@@ -1,0 +1,16 @@
+===== probe: traits_generics
+rattle: COMPILE OK (404 ms)
+rustc:  COMPILE OK (279 ms)
+rattle run: exit=0
+--- rattle stdout:
+  | shape with 4 sides, area 4.00
+  | triangle area 6.0
+  | total square area = 13.0
+  | consts 4 3
+  | pair larger = 9
+  | biggest f64 = 7.25
+  | biggest i32 = 8
+  | show = <"hi">
+rustc run:  exit=0
+stdout: MATCH (exit rattle=0 rustc=0)
+===== end traits_generics

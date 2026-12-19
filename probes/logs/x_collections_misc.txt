@@ -1,0 +1,17 @@
+===== probe: x_collections_misc
+rattle: COMPILE OK (395 ms)
+rustc:  COMPILE OK (354 ms)
+rattle run: exit=0
+--- rattle stdout:
+  | min-heap [1, 3, 5, 8]
+  | list pop Some(2) Some(1)
+  | diag 15
+  | get_mut 42
+  | loop value 42
+  | opt ? Some('A') None
+  | const arr 17
+  | tuple sort [(1, "z"), (2, "a"), (2, "b")]
+  | ordering less
+rustc run:  exit=0
+stdout: MATCH (exit rattle=0 rustc=0)
+===== end x_collections_misc

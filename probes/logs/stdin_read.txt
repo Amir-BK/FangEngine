@@ -1,0 +1,10 @@
+===== probe: stdin_read
+rattle: COMPILE OK (412 ms)
+rustc:  COMPILE OK (299 ms)
+rattle run: exit=0
+--- rattle stdout:
+  | skip 'abc'
+  | lines 4 total 35
+rustc run:  exit=0
+stdout: MATCH (exit rattle=0 rustc=0)
+===== end stdin_read

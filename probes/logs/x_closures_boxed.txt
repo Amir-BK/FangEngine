@@ -1,0 +1,13 @@
+===== probe: x_closures_boxed
+rattle: COMPILE OK (398 ms)
+rustc:  COMPILE OK (296 ms)
+rattle run: exit=0
+--- rattle stdout:
+  | compose 10
+  | once owned!
+  | boxed ops [11, 30]
+  | fnmut 4
+  | fn pointers 4 25
+rustc run:  exit=0
+stdout: MATCH (exit rattle=0 rustc=0)
+===== end x_closures_boxed

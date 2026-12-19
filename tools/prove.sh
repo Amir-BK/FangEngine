@@ -1,0 +1,68 @@
+#!/bin/bash
+# Proves memory safety of Fang and every example with Rattle's Bazel rules and copies the verified
+# executables to build/<name>-proved.   Run inside WSL (as root):  bash tools/prove.sh [crate ...]
+#   RATTLE_REPO  a checkout of github.com/anthropics/rattle (default /root/rattle)
+#   PROOF_DIR    scratch workspace (default /root/fangproof)
+# With no arguments it proves everything; otherwise only the named binaries (and what they depend on).
+set -uo pipefail
+P=$(cd "$(dirname "$0")/.." && pwd)
+REPO=${RATTLE_REPO:-/root/rattle}
+R=${PROOF_DIR:-/root/fangproof}
+LIBS="worldgen"
+BINS="asteroids demo world worldcheck worldbench"
+[ $# -gt 0 ] && BINS="$*"
+
+rm -rf "$R" && mkdir -p "$R/fang" "$R/examples" && cd "$R" || exit 1
+cp -r "$P/fang/src" fang/src
+cp "$REPO/rattle/tests/outside/.bazelrc" . 2>/dev/null || true
+sed -i "s|\.\./\.\.|$REPO/rattle|g" .bazelrc 2>/dev/null || true
+cp "$REPO/rattle/.bazelversion" . 2>/dev/null || true
+cat > MODULE.bazel <<M
+bazel_dep(name = "rattle")
+local_path_override(module_name = "rattle", path = "$REPO/rattle")
+M
+touch BUILD.bazel
+cat > fang/BUILD.bazel <<'B'
+load("@rattle//bazel:rules.bzl", "rattle_library")
+rattle_library(
+    name = "fang",
+    deps = ["@rattle//library/std"],
+    visibility = ["//visibility:public"],
+)
+B
+for lib in $LIBS; do
+  mkdir -p "examples/$lib" && cp -r "$P/examples/$lib/src" "examples/$lib/src"
+  cat > "examples/$lib/BUILD.bazel" <<B
+load("@rattle//bazel:rules.bzl", "rattle_library")
+rattle_library(
+    name = "$lib",
+    deps = ["@rattle//library/std", "//fang"],
+    visibility = ["//visibility:public"],
+)
+B
+done
+TARGETS="//fang"
+for ex in $LIBS; do TARGETS="$TARGETS //examples/$ex"; done
+for ex in $BINS; do
+  D=""; case $ex in world*) D=", \"//examples/worldgen\"";; esac
+  mkdir -p "examples/$ex" && cp -r "$P/examples/$ex/src" "examples/$ex/src"
+  cat > "examples/$ex/BUILD.bazel" <<B
+load("@rattle//bazel:rules.bzl", "rattle_binary")
+rattle_binary(
+    name = "$ex",
+    deps = ["@rattle//library/std", "//fang"$D],
+)
+B
+  TARGETS="$TARGETS //examples/$ex"
+done
+START=$(date +%s)
+bazel build $TARGETS 2>&1 | grep -v -E '^\s+bazel-bin|^\[' | tail -60
+STATUS=${PIPESTATUS[0]}
+END=$(date +%s)
+echo "bazel build exit status: $STATUS; wall time: $((END - START)) s"
+mkdir -p "$P/build"
+for ex in $BINS; do
+  f=bazel-bin/examples/$ex/$ex
+  if [ -f "$f" ]; then cp -f "$f" "$P/build/$ex-proved" && echo "proved: build/$ex-proved"; else echo "NOT PROVED: $ex"; fi
+done
+exit $STATUS

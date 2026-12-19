@@ -1,0 +1,21 @@
+===== probe: float_math
+rattle: COMPILE OK (388 ms)
+rustc:  COMPILE OK (262 ms)
+rattle run: exit=0
+--- rattle stdout:
+  | f64 sin 0.479426 cos 0.877583 tan 0.546302
+  | atan2 0.463648
+  | exp 2.718282 ln 2.302585
+  | powf 1.4142 powi 1024.0000
+  | sqrt 1.414214 abs 3.5 floor -4
+  | mul_add 7.0000
+  | hypot 5.0000
+  | clamp 5 0
+  | pi f32 3.14159 deg 180.000
+  | cos PI f32 -1.00000
+  | f32 third 0.33333
+  | f32 sin 0.24740 hypot 5.00000
+  | powf f32 2.82843 sqrt f32 1.41421 ln f32 1.60944
+rustc run:  exit=0
+stdout: MATCH (exit rattle=0 rustc=0)
+===== end float_math

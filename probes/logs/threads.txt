@@ -1,0 +1,13 @@
+===== probe: threads
+rattle: COMPILE OK (396 ms)
+rustc:  COMPILE OK (427 ms)
+rattle run: exit=0
+--- rattle stdout:
+  | join value 42
+  | mutex total 400
+  | atomic hits 4
+  | returns [0, 10, 20, 30]
+  | channel [0, 1, 4]
+rustc run:  exit=0
+stdout: MATCH (exit rattle=0 rustc=0)
+===== end threads

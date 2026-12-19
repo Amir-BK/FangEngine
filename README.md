@@ -4,27 +4,35 @@ Hey Claude, make a game engine using Anthropic's new Rattle programming language
 
 Fang is a minimal software 3D engine, a small three.js-style toolkit, written for
 [Rattle](https://github.com/anthropics/rattle), Anthropic's Rust-like, dependently-typed language.
-It comes with two examples, a 3D asteroids game and a demo scene, and a bridge that lets you play
-them in a browser.
+It comes with three examples (a 3D asteroids game, an explorable procedural world and a demo
+scene) and a bridge that lets you play them in a browser.
 
 ![Title screen](docs/title.png)
 ![Gameplay](docs/gameplay.png)
+![Procedural world](docs/world-town.png)
 
 ## Status: no mistakes (so far)
 
-**Fang and both examples compile with the Rattle compiler and run.** The first Rattle build needed
-no source changes.
+**Everything here compiles with the Rattle compiler, runs, and is proved memory-safe by it.**
 
-- Built with `rattle build --unproved` using the fully bootstrapped compiler, at commit `3237c14`
-  of the Rattle repository.
-- The code was first developed against ordinary `rustc`, in a conservative subset of Rattle's Rust
-  dialect (plain `.rs` files). Over a 9,000-frame scripted run of asteroids, the Rattle and `rustc`
-  builds produce byte-identical frames at every one of the 36 frames sampled (every 250th).
-- Speed, headless at 640x360 on a Ryzen 9 9950X3D under WSL: about 550 frames/s for Rattle's default
-  dev build, about 640 with `-O3`, and about 640 for `rustc -O`. Compiling Rattle's standard
-  library, Fang and one example takes about 4.5 seconds.
-- **Nothing is formally verified.** `--unproved` skips every proof, and Rattle makes no guarantees
-  for such builds. Proving anything about Fang would be the interesting next step.
+- **Compiles unchanged.** The code was first developed against ordinary `rustc`, as plain `.rs`
+  files in Rattle's Rust dialect. The first Rattle build needed no source changes. Built with the
+  fully bootstrapped compiler at commit `3237c14` of the Rattle repository.
+- **Same output as `rustc`.** For every example, the Rattle dev build, the Rattle `-O3` build and
+  the `rustc -O` build produce byte-identical frames at the end of multi-thousand-frame scripted
+  runs (and at every 250th frame of a 9,000-frame asteroids run).
+- **Proved.** `tools/prove.sh` runs Rattle's normal verified build through Bazel. With no contracts
+  or annotations from us, Rattle generates and checks a proof for the engine, the world generator
+  and every example, and emits verified executables. That takes about two minutes cold (mostly
+  Rattle's own standard library) and under 30 seconds warm.
+- **What the proof covers.** It is the Rust dialect's automatic safety proof: no undefined
+  behaviour, so no out-of-bounds writes or use-after-free. It does not rule out panics (a bad index
+  or an integer overflow aborts the program instead), and it says nothing about drawing the right
+  picture. Functional correctness would need hand-written contracts.
+- **Speed.** Headless at 640x360 on a Ryzen 9 9950X3D under WSL, asteroids runs at about 550
+  frames/s as a Rattle dev build, 640 at `-O3` and 640 under `rustc -O`. The world example runs at
+  about 240, 290 and 280 while flying fast. A small program builds in about 0.4 seconds including
+  Rattle's standard library; an example with the engine takes about 5.
 
 ## How it works
 
@@ -67,12 +75,59 @@ nearest rock. Gameplay constants live in `examples/asteroids/src/game/tune.rs`.
 
 Controls: arrows or WASD steer, Shift thrusts, Space fires, X brakes, Enter restarts.
 
-## The language subset
+## Example: procedural world (`examples/world/`, `examples/worldgen/`)
 
-To maximise the odds of compiling under Rattle unchanged, the code avoids closures, iterator
-adapters, user-defined traits and generics, `dyn`, `Box`, string formatting, `unsafe`, and every
-float method beyond `sqrt`, `abs`, `floor`, `min` and `max`. It is index loops and plain structs
-throughout.
+An endless, seeded world streamed in chunks around the camera: terrain, biomes (temperate, desert,
+swamp), lakes, a road network with towns, houses, three kinds of tree, and rocks. Fly or walk through
+it; Enter switches seed.
+
+![Town from the air](docs/world-town.png)
+![Street level](docs/world-street.png)
+![Lake](docs/world-lake.png)
+
+The generator is a port of part of the world generator from ZombieGame, a private JavaScript and
+three.js game by the same author, used here with permission.
+
+- **Faithful ports**, checked value by value against the original JavaScript by
+  `tools/golden/golden.mjs`: the integer hashes and seeded random streams, every value-noise
+  variant, the height-field layers with their real constants, biome weights, town and road-lattice
+  placement, building lots, lake placement and shape, tree kinds, and ground colouring. About
+  31,000 samples agree exactly or to within 1e-12.
+- **Simplified or original to this example:** tree and rock scatter rules, house shapes, lake beds,
+  water shading, and roads draped on the terrain instead of cut into it.
+- **Not ported:** swamp pools, sea and coast, the game's newer simplex-based terrain, organic towns,
+  house interiors, caves and highways. Because of the missing pools and a town rule, the full height
+  function agrees with the original at 77 of 90 test points, and all 17 that are away from lakes.
+
+Generation speed, same height-field workload (4 million samples, identical checksums), timed from
+outside the process, best of three:
+
+| Implementation | Seconds |
+|---|---|
+| Node.js, original JavaScript | 0.88 |
+| `rustc -O` | 0.42 |
+| Rattle, dev build | 0.41 |
+| Rattle, `-O3` | 0.30 |
+
+The golden check and the benchmark's JavaScript side import the original game's sources, so they
+only run with access to that repository (`--root`). The Rattle side needs nothing from it.
+
+Controls: left/right turn, up/down move, Shift rises, X descends, Space goes fast, Enter next seed.
+
+## The language subset, and why it was unnecessary
+
+The engine and examples avoid closures, iterator adapters, user-defined traits and generics, `dyn`,
+`Box`, string formatting, `unsafe`, and all float methods beyond `sqrt`, `abs`, `floor`, `min` and
+`max`. Fang even carries its own `sin` and `cos`. That caution came from reading Rattle's sources
+before a compiler existed.
+
+It turned out not to be needed. `probes/` holds 26 small programs covering 116 everyday Rust
+features: closures, iterator chains, traits and generics, trait objects, `format!` and `println!`,
+the usual derives, `HashMap` and friends, slice helpers, float math, `?` and `let else`, `Rc<RefCell>`,
+threads and channels. All 26 compile and run under Rattle, and 25 match `rustc` exactly. The one
+difference is deliberate: integer overflow aborts in Rattle where `rustc -O` wraps. See
+[probes/RESULTS.md](probes/RESULTS.md) for the table and for what was not tested (async, complex
+macros, file and network I/O).
 
 ## Building and running
 
@@ -84,7 +139,8 @@ Rattle has no prebuilt compiler, so bootstrap it once, then build:
 
 ```sh
 bash tools/bootstrap-rattle.sh     # clones and bootstraps the Rattle compiler; takes hours
-bash tools/build.sh                # writes build/asteroids and build/demo; add -O3 for a release build
+bash tools/build.sh                # writes build/<example> for every example; add -O3 for a release build
+bash tools/prove.sh                # verified build of everything with Bazel; writes build/<example>-proved
 ```
 
 `build.sh` compiles Rattle's standard library from source alongside Fang, so it doesn't need Bazel.
@@ -93,14 +149,14 @@ It uses the bootstrap's final compiler if it exists and the stage-2 compiler oth
 Optional cross-check with `rustc`:
 
 ```sh
-bash tools/build-rustc.sh          # writes build/asteroids-rustc and build/demo-rustc
+bash tools/build-rustc.sh          # writes build/<example>-rustc
 ```
 
 Play in a browser:
 
 ```sh
 cd bridge && npm install
-node server.mjs -- wsl -d rattle -u root -- /mnt/d/Rattlesnake/build/asteroids
+node server.mjs -- wsl -d rattle -u root -- /mnt/d/Rattlesnake/build/asteroids   # or build/world
 # then open http://localhost:8787
 ```
 
@@ -112,17 +168,18 @@ node bridge/snapshot.mjs --frames 120 --keys 0x10 --out shot.png -- <game comman
 
 ## Known gaps
 
-- No proofs: the code has no contracts and is built with `--unproved`.
-- The avoided language features (closures, iterators, traits and so on) were never tried, so the
-  subset is probably stricter than Rattle requires.
-- Clearing a wave has never been observed in testing. Death, game over and restart were exercised
-  only in temporary test scenarios.
-- Collisions are sphere-only, bullets are one pixel wide, and there is no sound.
+- The proofs cover memory safety only; there are no hand-written contracts.
+- Asteroids: clearing a wave has never been observed in testing, collisions are sphere-only, and
+  there is no sound.
+- World: no level of detail beyond fog and a 13x13 chunk ring, relief is gentle, and an occasional
+  house stands on a lake shore.
+- It is a CPU rasterizer streaming raw frames to a canvas. It will not compete with a GPU renderer;
+  the interesting results are the build, generation and proof numbers.
 
 ## How this was made
 
 Written by Claude (Anthropic's AI model) with Claude Code. A lead session did the design and review
-and delegated the engine, the game and the bridge to cheaper subagents.
+and delegated the engine, the examples, the bridge and the language probes to cheaper subagents.
 
 ## Licence
 

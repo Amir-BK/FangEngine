@@ -1,0 +1,29 @@
+===== probe: x_strings_fmt
+rattle: COMPILE OK (400 ms)
+rustc:  COMPILE OK (305 ms)
+rattle run: exit=0
+--- rattle stdout:
+  | line 0 [alpha]
+  | line 1 [beta]
+  | line 2 []
+  | line 3 [gamma]
+  | l at byte 3
+  | l at byte 4
+  | strip Some("1.2")
+  | dyn width [     42]
+  | dyn prec [1.23]
+  | sci 1.2345e3
+  | plus +5 -5
+  | f64 debug 1.0 0.30000000000000004
+  | nan NaN inf inf
+  | x=1 y=2
+  | as_str hello world to_owned lit
+  | char from A a
+  | from_str_radix Ok(255)
+  | try_from true Ok(7)
+  | i128 56713727820156410577229101238628035242
+  | abs_diff 7 pow 81
+  | usize max true
+rustc run:  exit=0
+stdout: MATCH (exit rattle=0 rustc=0)
+===== end x_strings_fmt

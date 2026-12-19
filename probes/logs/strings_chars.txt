@@ -1,0 +1,22 @@
+===== probe: strings_chars
+rattle: COMPILE OK (433 ms)
+rustc:  COMPILE OK (442 ms)
+rattle run: exit=0
+--- rattle stdout:
+  | trim [Hello, Wörld 42]
+  | chars count 15 bytes 16
+  | alpha HelloWörld
+  | upper HELLO, WÖRLD 42
+  | split ["a", "b", "", "c"]
+  | parsed [1, 2, 3]
+  | parse bad is_err true
+  | slice el
+  | bytes sum 532
+  | rev chars ['o', 'l']
+  | is_digit true is_alpha true
+  | contains true starts true
+  | char to digit Some(9)
+  | replace heLLo
+rustc run:  exit=0
+stdout: MATCH (exit rattle=0 rustc=0)
+===== end strings_chars

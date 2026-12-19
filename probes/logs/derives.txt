@@ -1,0 +1,18 @@
+===== probe: derives
+rattle: COMPILE OK (394 ms)
+rustc:  COMPILE OK (350 ms)
+rattle run: exit=0
+--- rattle stdout:
+  | copy: Id { n: 1, tag: 2 } Id { n: 1, tag: 2 } eq=true
+  | ord: true Less
+  | sorted: [Id { n: 0, tag: 9 }, Id { n: 1, tag: 2 }, Id { n: 1, tag: 3 }]
+  | default: Config { name: "", level: 0, on: false }
+  | clone: Config { name: "x", level: 0, on: false } eq=false
+  | defaults id: Id { n: 0, tag: 0 }
+  | hash set len = 2
+  | color max = Blue
+  | partial_cmp = Some(Greater)
+  | color eq true
+rustc run:  exit=0
+stdout: MATCH (exit rattle=0 rustc=0)
+===== end derives

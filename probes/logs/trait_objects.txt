@@ -1,0 +1,14 @@
+===== probe: trait_objects
+rattle: COMPILE OK (394 ms)
+rustc:  COMPILE OK (299 ms)
+rattle run: exit=0
+--- rattle stdout:
+  | box: Woof
+  | ref: CAT7 MAKES A SOUND
+  | zoo: Dog / Woof
+  | zoo: Cat9 / Cat9 makes a sound
+  | zoo: Cat2 / Cat2 makes a sound
+  | names = ["Dog", "Cat9", "Cat2"]
+rustc run:  exit=0
+stdout: MATCH (exit rattle=0 rustc=0)
+===== end trait_objects

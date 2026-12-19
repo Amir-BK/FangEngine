@@ -1,0 +1,9 @@
+===== probe: x_unsafe_block
+rattle: COMPILE OK (417 ms)
+rustc:  COMPILE OK (273 ms)
+rattle run: exit=0
+--- rattle stdout:
+  | unsafe deref 5
+rustc run:  exit=0
+stdout: MATCH (exit rattle=0 rustc=0)
+===== end x_unsafe_block

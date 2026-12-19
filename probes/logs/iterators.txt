@@ -1,0 +1,18 @@
+===== probe: iterators
+rattle: COMPILE OK (383 ms)
+rustc:  COMPILE OK (316 ms)
+rattle run: exit=0
+--- rattle stdout:
+  | sum loop = 21
+  | iter_mut = [11, 21, 31]
+  | enumerate idx 2 val 3
+  | map/filter/sum = 56
+  | zip = [(1, 'a'), (2, 'b'), (3, 'c')]
+  | collect = [2, 4, 6, 8, 10, 12]
+  | rev = [4, 3, 2, 1, 0]
+  | step_by = [0, 5, 10, 15]
+  | inclusive sum = 55
+  | rev step = [9, 6, 3, 0]
+rustc run:  exit=0
+stdout: MATCH (exit rattle=0 rustc=0)
+===== end iterators

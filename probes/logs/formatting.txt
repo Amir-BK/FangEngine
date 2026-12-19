@@ -1,0 +1,29 @@
+===== probe: formatting
+rattle: COMPILE OK (402 ms)
+rustc:  COMPILE OK (296 ms)
+rattle run: exit=0
+--- rattle stdout:
+  | plain 42 and str
+  | debug Point { x: 1, y: -2 }
+  | pretty Point {
+  |     x: 3,
+  |     y: 4,
+  | }
+  | float 3.142
+  | right [     abc]
+  | left  [12      ]
+  | zero  [00042]
+  | hex ff bin 101
+  | positional a 2 a
+  | inline 3.14
+  | format! = 7-Word("hi")
+  | enum debug Num(5) Word("x")
+  | built = abcd12
+  | joined a,b
+--- rattle stderr (first 5):
+  ! this goes to stderr
+rustc run:  exit=0
+--- rustc stderr (first 5):
+  ! this goes to stderr
+stdout: MATCH (exit rattle=0 rustc=0)
+===== end formatting

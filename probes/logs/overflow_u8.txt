@@ -1,0 +1,17 @@
+===== probe: overflow_u8
+rattle: COMPILE OK (392 ms)
+rustc:  COMPILE OK (272 ms)
+/mnt/d/Rattlesnake/probes/run.sh: line 71: 318770 Illegal instruction     timeout 20 "$W/probe" alpha beta < "$STDIN_FILE" > "$W/rattle.out" 2> "$W/rattle.err"
+rattle run: exit=132
+--- rattle stdout:
+  | before 253
+--- rattle stderr (first 5):
+  ! panicked at /tmp/tmp.xGMZK9r2Sz/main.rs:4:13:
+  ! attempt to add with overflow
+  ! timeout: the monitored command dumped core
+rustc run:  exit=0
+stdout: DIFFER (exit rattle=132 rustc=0)
+--- diff rattle(<) vs rustc(>):
+  1a2
+  > after 0
+===== end overflow_u8

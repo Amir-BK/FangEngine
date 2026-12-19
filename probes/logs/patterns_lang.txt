@@ -1,0 +1,22 @@
+===== probe: patterns_lang
+rattle: COMPILE OK (397 ms)
+rustc:  COMPILE OK (297 ms)
+rattle run: exit=0
+--- rattle stdout:
+  | area Circle { r: 1.0 } = 3
+  | area Rect(2.0, 3.0) = 6
+  | area Empty = 0
+  | destructure 3 -4
+  | nested 1 4
+  | slice pats 0 5 15
+  | 3 2 1 
+  | labelled break (6, 7)
+  | const fn 49 static hey
+  | inner shadow
+  | outer 10
+  | tuple struct 2.5
+  | impl Trait [0, 3, 6, 9]
+  | matches! true false
+rustc run:  exit=0
+stdout: MATCH (exit rattle=0 rustc=0)
+===== end patterns_lang

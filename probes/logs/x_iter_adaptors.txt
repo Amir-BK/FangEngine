@@ -1,0 +1,24 @@
+===== probe: x_iter_adaptors
+rattle: COMPILE OK (400 ms)
+rustc:  COMPILE OK (379 ms)
+rattle run: exit=0
+--- rattle stdout:
+  | fold 31
+  | flat_map [3, 30, 1, 10, 4, 40]
+  | take_while [3, 1, 4, 1]
+  | skip [9, 2, 6]
+  | chain [1, 2, 7, 8]
+  | min_by_key Some(5)
+  | max f64 7.25
+  | max_by Some(7.25)
+  | sum f64 8.75
+  | peekable ups 4
+  | last Some(6) count 5
+  | any true all true
+  | sorted+dedup [9, 6, 5, 4, 3, 2, 1]
+  | strings sorted ["a", "b"]
+  | rev string cba
+  | flatten [1, 2, 3]
+rustc run:  exit=0
+stdout: MATCH (exit rattle=0 rustc=0)
+===== end x_iter_adaptors

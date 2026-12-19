@@ -1,0 +1,16 @@
+// worldgen - the numeric half of the FangEngine "world" example: ports of the world generator of the
+// ZombieGame JavaScript/three.js game (hashes, value noise, biome weights, zones, town roads and lots, the legacy
+// height field, ground colours, tree styles). Pure functions of a seed and a point, no rendering and no I/O, so the
+// same code is checked against the original JavaScript (examples/worldcheck, tools/golden) and benchmarked.
+// All of it is f64/u32 maths with the same operation order as the JavaScript so results agree to the last bit
+// wherever only + - * / and floor are involved.
+pub mod biome;
+pub mod colour;
+pub mod hash;
+pub mod noise;
+pub mod rng;
+pub mod roads;
+pub mod terrain;
+pub mod trees;
+pub mod water;
+pub mod zones;

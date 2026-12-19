@@ -35,6 +35,38 @@ impl Framebuffer {
         }
     }
 
+    // Fills rows y0..y1 (clipped) with a vertical blend from `top` (row y0) to `bottom` (row y1 - 1): colour only, depth is
+    // untouched. For a sky behind a scene that is drawn afterwards.
+    pub fn gradient_rows(&mut self, y0: i32, y1: i32, top: Color, bottom: Color) {
+        let mut ya = y0;
+        let mut yb = y1;
+        if ya < 0 {
+            ya = 0;
+        }
+        if yb > self.height {
+            yb = self.height;
+        }
+        let mut sp = y1 - y0 - 1;
+        if sp < 1 {
+            sp = 1;
+        }
+        let span = sp as f32;
+        let mut y = ya;
+        while y < yb {
+            let c = top.mix(bottom, ((y - y0) as f32) / span);
+            let mut x = 0;
+            while x < self.width {
+                let o = ((y * self.width + x) * 4) as usize;
+                self.color[o] = c.r;
+                self.color[o + 1] = c.g;
+                self.color[o + 2] = c.b;
+                self.color[o + 3] = 255;
+                x += 1;
+            }
+            y += 1;
+        }
+    }
+
     // Bounds-checked, ignores depth.
     pub fn set_pixel(&mut self, x: i32, y: i32, c: Color) {
         if x < 0 || y < 0 || x >= self.width || y >= self.height {

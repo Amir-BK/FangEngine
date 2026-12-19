@@ -1,0 +1,18 @@
+===== probe: x_ops_sugar
+rattle: COMPILE OK (399 ms)
+rustc:  COMPILE OK (269 ms)
+rattle run: exit=0
+--- rattle stdout:
+  | unary neg V(-1, 2)
+  | sub_assign V(-2, 1)
+  | sub V(3, -3) add V(-1, -1)
+  | cast 44 4294967295 3
+  | u8 as char B
+  | to_degrees f64 180.0000
+  | rem -1 div -3 abs 7
+  | bitops 27 3 228
+  | shift 32 16
+  | bool ops true true
+rustc run:  exit=0
+stdout: MATCH (exit rattle=0 rustc=0)
+===== end x_ops_sugar

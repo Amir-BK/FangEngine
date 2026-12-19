@@ -1,0 +1,9 @@
+===== probe: x_macros_unsafe
+rattle: COMPILE OK (394 ms)
+rustc:  COMPILE OK (261 ms)
+rattle run: exit=0
+--- rattle stdout:
+  | macro 49
+rustc run:  exit=0
+stdout: MATCH (exit rattle=0 rustc=0)
+===== end x_macros_unsafe

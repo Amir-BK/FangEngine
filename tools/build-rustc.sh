@@ -1,10 +1,14 @@
 #!/bin/bash
 # Stand-in build with real rustc, for checking the code without the Rattle compiler.
-# Run on Linux from anywhere; writes build/asteroids-rustc and build/demo-rustc.
+# Run on Linux from anywhere; writes build/<example>-rustc (and libfang/libworldgen rlibs).
+#   EXAMPLES  which examples to build (default: all of them)
 set -e
 cd "$(dirname "$0")/.."
 mkdir -p build
-rustc --edition 2021 -O -A dead_code --crate-type rlib --crate-name fang -o build/libfang.rlib fang/src/lib.rs
-for ex in asteroids demo; do
-  rustc --edition 2021 -O --extern fang=build/libfang.rlib -o build/$ex-rustc examples/$ex/src/main.rs
+EXAMPLES=${EXAMPLES:-"asteroids demo world worldcheck worldbench"}
+# -D warnings: the code must build with no warnings (dead code is allowed in the libraries, whose API is wider than any one example)
+rustc --edition 2021 -O -A dead_code -D warnings --crate-type rlib --crate-name fang -o build/libfang.rlib fang/src/lib.rs
+rustc --edition 2021 -O -A dead_code -D warnings --crate-type rlib --crate-name worldgen -o build/libworldgen.rlib examples/worldgen/src/lib.rs
+for ex in $EXAMPLES; do
+  rustc --edition 2021 -O -D warnings --extern fang=build/libfang.rlib --extern worldgen=build/libworldgen.rlib -o build/$ex-rustc examples/$ex/src/main.rs
 done

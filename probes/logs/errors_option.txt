@@ -1,0 +1,22 @@
+===== probe: errors_option
+rattle: COMPILE OK (394 ms)
+rustc:  COMPILE OK (287 ms)
+rattle run: exit=0
+--- rattle stdout:
+  | compute ok Ok(12)
+  | compute err Err("div 1 by zero")
+  | compute err2 Err("div 10 by zero")
+  | first_even Some(6)
+  | map None
+  | unwrap_or -7
+  | and_then Some(500)
+  | pick Ok(20) / Err("no even")
+  | classify -5 neg
+  | classify 0 zero
+  | classify 4 even
+  | classify 7 odd
+  | nothing got 3
+  | ifelse 8 -1
+rustc run:  exit=0
+stdout: MATCH (exit rattle=0 rustc=0)
+===== end errors_option

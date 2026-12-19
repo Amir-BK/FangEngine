@@ -1,0 +1,20 @@
+===== probe: std_misc
+rattle: COMPILE OK (409 ms)
+rustc:  COMPILE OK (333 ms)
+rattle run: exit=0
+--- rattle stdout:
+  | argc 3
+  | arg alpha
+  | arg beta
+  | sum 499500 elapsed_nonneg true
+  | swap 2 1
+  | replace old 2 new 10
+  | take got taken left ''
+  | rc [1, 2, 3] count 2
+  | tree total 15
+  | tree Node(Leaf(4), Node(Leaf(5), Leaf(6)))
+  | wrapping 4 checked None Some(255) saturating 255
+  | i32 wrapping_mul -2
+rustc run:  exit=0
+stdout: MATCH (exit rattle=0 rustc=0)
+===== end std_misc

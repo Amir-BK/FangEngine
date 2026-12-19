@@ -1,0 +1,11 @@
+===== probe: x_assoc_type_generic
+rattle: COMPILE OK (394 ms)
+rustc:  COMPILE OK (266 ms)
+rattle run: exit=0
+--- rattle stdout:
+  | assoc first Some(4)
+  | display [3.5]
+  | phantom 9
+rustc run:  exit=0
+stdout: MATCH (exit rattle=0 rustc=0)
+===== end x_assoc_type_generic

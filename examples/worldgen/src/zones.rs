@@ -1,0 +1,442 @@
+// worldgen::zones - biomes.js: zone candidates per 8x8-chunk region (forest 65%, lake 20%, open field), the forest score field,
+// zone of a chunk (forest / plain / lake), desert dunes. A lake is shaped by the water-field (water.rs) and cached with its
+// 80-unit cover rectangles (LakeCache).
+
+use crate::biome::{biome_weights, DESERT, SWAMP, TEMPERATE};
+use crate::hash::{mix, Seed};
+use crate::noise::lattice_noise;
+use crate::rng::MixRng;
+use crate::roads::{organic_radius, town_at, OMT_F, TOWN_REGION};
+use crate::water::{cover_rects, depth, make_field, Field};
+
+pub const CHUNK: i32 = 1000;
+pub const CHUNK_F: f64 = 1000.0;
+pub const REGION: f64 = 8000.0;
+pub const SPAWN_KEEP: f64 = 850.0; // spawn clearing 450 + margin 400
+pub const FOREST_REACH: f64 = 0.66;
+pub const FOREST_THRESHOLD: f64 = 0.43;
+pub const WARP: f64 = 1800.0;
+pub const EDGE_NOISE: f64 = 1.7;
+
+pub const ZONE_PLAIN: i32 = 0;
+pub const ZONE_FOREST: i32 = 1;
+pub const ZONE_LAKE: i32 = 2;
+
+pub const CAND_NONE: i32 = 0;
+pub const CAND_FOREST: i32 = 1;
+pub const CAND_LAKE: i32 = 2;
+
+#[derive(Clone, Copy)]
+pub struct Candidate {
+    pub kind: i32,
+    pub x: f64,
+    pub y: f64,
+    pub r: f64,
+}
+
+// candidate(seed, rx, ry) of biomes.js (without the forced spawn lake and forest).
+pub fn candidate(seed: &Seed, rx: i32, ry: i32) -> Candidate {
+    let mut r = MixRng::region(seed, rx, ry, 0x2077);
+    let roll = r.next();
+    let x = (rx as f64) * REGION + REGION / 2.0 + (r.next() - 0.5) * 2000.0;
+    let y = (ry as f64) * REGION + REGION / 2.0 + (r.next() - 0.5) * 2000.0;
+    let radius = 1500.0 + r.next() * 1500.0;
+    let forest_r = 3000.0 + r.next() * 2000.0;
+    if roll < 0.65 {
+        return Candidate { kind: CAND_FOREST, x: x, y: y, r: forest_r };
+    }
+    let mut lake_top = 0.85;
+    if roll < 0.85 && roll >= 0.75 {
+        // an oasis is rarer: the region is a desert with probability equal to its weight
+        let mut d = MixRng::region(seed, rx, ry, 0xde5e);
+        let w = biome_weights(seed, (rx as f64) * REGION + REGION / 2.0, (ry as f64) * REGION + REGION / 2.0);
+        if d.next() < w.desert {
+            lake_top = 0.75;
+        }
+    }
+    if roll < lake_top {
+        return Candidate { kind: CAND_LAKE, x: x, y: y, r: radius };
+    }
+    Candidate { kind: CAND_NONE, x: x, y: y, r: 0.0 }
+}
+
+#[derive(Clone, Copy)]
+pub struct Lake {
+    pub x: f64,
+    pub y: f64,
+    pub r: f64,
+}
+
+// rolledLake(seed, rx, ry): the lake of a region, shrunk (1, .8, .65) until it clears the spawn area and the towns, or none.
+pub fn lake_for_region(seed: &Seed, rx: i32, ry: i32) -> Option<Lake> {
+    let c = candidate(seed, rx, ry);
+    if c.kind != CAND_LAKE {
+        return None;
+    }
+    let shrinks = [1.0, 0.8, 0.65];
+    for s in 0..3 {
+        let r = c.r * shrinks[s];
+        if r < 1500.0 {
+            break;
+        }
+        if (c.x * c.x + c.y * c.y).sqrt() > r + SPAWN_KEEP && off_towns(seed, c.x, c.y, r) {
+            return Some(Lake { x: c.x, y: c.y, r: r });
+        }
+    }
+    None
+}
+
+// A lake keeps off the towns: false when its disc reaches into one's radius.
+fn off_towns(seed: &Seed, x: f64, y: f64, r: f64) -> bool {
+    let span = (TOWN_REGION as f64) * OMT_F;
+    let tx = (x / span + 0.5).floor() as i32;
+    let ty = (y / span + 0.5).floor() as i32;
+    for j in (ty - 1)..(ty + 2) {
+        for i in (tx - 1)..(tx + 2) {
+            let t = town_at(seed, i, j);
+            if t.ok {
+                let dx = x - (t.cx as f64) * OMT_F;
+                let dy = y - (t.cy as f64) * OMT_F;
+                if (dx * dx + dy * dy).sqrt() < r + organic_radius(&t) {
+                    return false;
+                }
+            }
+        }
+    }
+    true
+}
+
+// A region's lake with its shape: the water-field and the rectangles of the cells that hold or touch water.
+pub struct LakeShape {
+    pub live: bool,
+    pub sh: u32,
+    pub rx: i32,
+    pub ry: i32,
+    pub has: bool,
+    pub lake: Lake,
+    pub field: Field,
+    pub rects: Vec<[f64; 4]>,
+    pub stamp: u32, // last use, for eviction
+}
+
+const LAKE_SLOTS: usize = 64;
+
+// The shapes of the lakes seen lately (a shape costs a few milliseconds to build and never changes).
+pub struct LakeCache {
+    pub s: Vec<LakeShape>,
+    pub tick: u32,
+}
+
+impl LakeCache {
+    pub fn new() -> LakeCache {
+        let mut s: Vec<LakeShape> = Vec::new();
+        for _i in 0..LAKE_SLOTS {
+            s.push(LakeShape { live: false, sh: 0, rx: 0, ry: 0, has: false, lake: Lake { x: 0.0, y: 0.0, r: 0.0 }, field: Field::empty(), rects: Vec::new(), stamp: 0 });
+        }
+        LakeCache { s: s, tick: 0 }
+    }
+
+    pub fn is_cached(&self, seed: &Seed, rx: i32, ry: i32) -> bool {
+        for i in 0..LAKE_SLOTS {
+            let e = &self.s[i];
+            if e.live && e.sh == seed.sh && e.rx == rx && e.ry == ry {
+                return true;
+            }
+        }
+        false
+    }
+
+    // Index of the shape of region (rx, ry), built when it is not cached (`has` is false for a region without a lake).
+    pub fn slot(&mut self, seed: &Seed, rx: i32, ry: i32) -> usize {
+        for i in 0..LAKE_SLOTS {
+            let e = &self.s[i];
+            if e.live && e.sh == seed.sh && e.rx == rx && e.ry == ry {
+                self.tick = self.tick.wrapping_add(1);
+                self.s[i].stamp = self.tick;
+                return i;
+            }
+        }
+        let mut shape = LakeShape { live: true, sh: seed.sh, rx: rx, ry: ry, has: false, lake: Lake { x: 0.0, y: 0.0, r: 0.0 }, field: Field::empty(), rects: Vec::new(), stamp: 0 };
+        if let Some(l) = lake_for_region(seed, rx, ry) {
+            let bayou = biome_weights(seed, l.x, l.y).swamp > 0.5;
+            let mut rng = MixRng::region(seed, rx, ry, 0x1a4e);
+            let salt = mix(seed.sh, mix(rx as u32, ry as u32));
+            let f = make_field(&mut rng, salt, l.x, l.y, l.r, bayou);
+            shape.rects = cover_rects(&f, l.x, l.y, l.r);
+            shape.field = f;
+            shape.lake = l;
+            shape.has = true;
+        }
+        // the least recently used slot goes
+        let mut victim = 0usize;
+        for i in 0..LAKE_SLOTS {
+            if !self.s[i].live {
+                victim = i;
+                break;
+            }
+            if self.s[i].stamp < self.s[victim].stamp {
+                victim = i;
+            }
+        }
+        self.tick = self.tick.wrapping_add(1);
+        shape.stamp = self.tick;
+        self.s[victim] = shape;
+        victim
+    }
+}
+
+pub const MAX_LAKES: usize = 25;
+
+// The lakes that can matter to one chunk (those within the altitude falloff of 8000 units): their fields, and the
+// rectangles of their cover for the distance to the water.
+#[derive(Clone, Copy)]
+pub struct Lakes {
+    pub n: usize,
+    pub f: [Field; 25],
+}
+
+pub fn lakes_near(seed: &Seed, cache: &mut LakeCache, cx: i32, cy: i32, rects: &mut Vec<[f64; 4]>) -> Lakes {
+    let mut out = Lakes { n: 0, f: [Field::empty(); 25] };
+    let rx = ((cx as f64) * CHUNK_F / REGION).floor() as i32;
+    let ry = ((cy as f64) * CHUNK_F / REGION).floor() as i32;
+    let mx = ((cx as f64) + 0.5) * CHUNK_F;
+    let my = ((cy as f64) + 0.5) * CHUNK_F;
+    for j in (ry - 2)..(ry + 3) {
+        for i in (rx - 2)..(rx + 3) {
+            let s = cache.slot(seed, i, j);
+            if !cache.s[s].has {
+                continue;
+            }
+            let l = cache.s[s].lake;
+            let dx = mx - l.x;
+            let dy = my - l.y;
+            if (dx * dx + dy * dy).sqrt() - l.r - 710.0 > 8200.0 {
+                continue;
+            }
+            if out.n < MAX_LAKES {
+                out.f[out.n] = cache.s[s].field;
+                out.n += 1;
+                for k in 0..cache.s[s].rects.len() {
+                    rects.push(cache.s[s].rects[k]);
+                }
+            }
+        }
+    }
+    out
+}
+
+// The depth of the deepest lake at a point (positive in the water, about minus the distance to the shore outside), -1e9 none.
+pub fn lakes_depth(lakes: &Lakes, x: f64, y: f64) -> f64 {
+    let mut g = -1.0e9;
+    for i in 0..lakes.n {
+        let d = depth(&lakes.f[i], x, y);
+        if d > g {
+            g = d;
+        }
+    }
+    g
+}
+
+// ---------------------------------------------------------------- forests
+
+// Forest lobes round a region: the forest candidates of the 3 x 3 regions, [x, y, radius].
+#[derive(Clone, Copy)]
+pub struct Lobes {
+    pub rx: i32,
+    pub ry: i32,
+    pub live: bool,
+    pub n: usize,
+    pub l: [[f64; 3]; 9],
+}
+
+impl Lobes {
+    pub fn new() -> Lobes {
+        Lobes { rx: 0, ry: 0, live: false, n: 0, l: [[0.0; 3]; 9] }
+    }
+    pub fn ensure(&mut self, seed: &Seed, rx: i32, ry: i32) {
+        if self.live && self.rx == rx && self.ry == ry {
+            return;
+        }
+        self.live = true;
+        self.rx = rx;
+        self.ry = ry;
+        self.n = 0;
+        for j in (ry - 1)..(ry + 2) {
+            for i in (rx - 1)..(rx + 2) {
+                let c = candidate(seed, i, j);
+                if c.kind == CAND_FOREST {
+                    self.l[self.n] = [c.x, c.y, c.r * FOREST_REACH];
+                    self.n += 1;
+                }
+            }
+        }
+    }
+}
+
+fn bio_smooth(t: f64) -> f64 {
+    let c = if t < 0.0 {
+        0.0
+    } else if t > 1.0 {
+        1.0
+    } else {
+        t
+    };
+    c * c * (3.0 - 2.0 * c)
+}
+
+// forestScore(seed, sHash, x, y): above FOREST_THRESHOLD is forest. Organic-town clearings are not ported.
+pub fn forest_score(seed: &Seed, lobes: &mut Lobes, x: f64, y: f64) -> f64 {
+    let sh = seed.sh;
+    let from_spawn = x * x + y * y;
+    if from_spawn < 1200.0 * 1200.0 && from_spawn.sqrt() < SPAWN_KEEP - 150.0 + 400.0 * lattice_noise(sh ^ 0x73, x / 500.0, y / 500.0) {
+        return 0.0;
+    }
+    lobes.ensure(seed, (x / REGION).floor() as i32, (y / REGION).floor() as i32);
+    let wx = lattice_noise(sh ^ 0x51, x / 2600.0, y / 2600.0) - 0.5;
+    let wy = lattice_noise(sh ^ 0x52, x / 2600.0, y / 2600.0) - 0.5;
+    let mut wild = 0.0;
+    for k in 0..lobes.n {
+        let dx = x + wx * WARP - lobes.l[k][0];
+        let dy = y + wy * WARP - lobes.l[k][1];
+        let reach = lobes.l[k][2];
+        let d2 = dx * dx + dy * dy;
+        if d2 >= 2.56 * reach * reach {
+            continue;
+        }
+        let d = d2.sqrt() / reach;
+        wild += bio_smooth((1.6 - d) / 1.2);
+    }
+    let mut copse = (lattice_noise(sh ^ 0x71, x / 1700.0, y / 1700.0) - 0.74).max(0.0) * 3.0;
+    if copse > 0.0 {
+        copse = (copse + (lattice_noise(sh ^ 0x74, x / 320.0, y / 320.0) - 0.5) * 0.5).max(0.0);
+    }
+    let base = wild.min(1.0);
+    if base == 0.0 {
+        return copse;
+    }
+    let detail = 0.55 * lattice_noise(sh ^ 0x61, x / 3200.0, y / 3200.0) + 0.3 * lattice_noise(sh ^ 0x62, x / 950.0, y / 950.0) + 0.15 * lattice_noise(sh ^ 0x63, x / 320.0, y / 320.0);
+    let rough = EDGE_NOISE * (base * 4.0).min(1.0);
+    let mut score = base * 1.25 + (detail - 0.5) * rough + copse;
+    if base > 0.6 {
+        score -= 0.8 * bio_smooth((lattice_noise(sh ^ 0x72, x / 1400.0, y / 1400.0) - 0.76) / 0.08) * bio_smooth((base - 0.6) / 0.3);
+    }
+    score
+}
+
+// forestChunk: the chunk centre and at least two of the four points 300 off it are forest.
+pub fn forest_chunk(seed: &Seed, lobes: &mut Lobes, x: f64, y: f64) -> bool {
+    if forest_score(seed, lobes, x, y) <= FOREST_THRESHOLD {
+        return false;
+    }
+    let mut n = 0;
+    for k in 0..4 {
+        let ox = if k & 1 != 0 { 300.0 } else { -300.0 };
+        let oy = if k & 2 != 0 { 300.0 } else { -300.0 };
+        if forest_score(seed, lobes, x + ox, y + oy) > FOREST_THRESHOLD {
+            n += 1;
+        }
+    }
+    n >= 2
+}
+
+// zoneForChunk (grid towns): lake over lake water at the chunk centre, forest where the forest field says so, else plain.
+pub fn zone_for_chunk(seed: &Seed, lakes: &Lakes, lobes: &mut Lobes, cx: i32, cy: i32) -> i32 {
+    let x = ((cx as f64) + 0.5) * CHUNK_F;
+    let y = ((cy as f64) + 0.5) * CHUNK_F;
+    if lakes_depth(lakes, x, y) > 0.0 {
+        return ZONE_LAKE;
+    }
+    if forest_chunk(seed, lobes, x, y) {
+        return ZONE_FOREST;
+    }
+    ZONE_PLAIN
+}
+
+pub fn zone_name(z: i32) -> &'static str {
+    if z == ZONE_FOREST {
+        return "FOREST";
+    }
+    if z == ZONE_LAKE {
+        return "LAKE";
+    }
+    "PLAIN"
+}
+
+// chunkBiome(seed, cx, cy): desert / swamp / temperate picked per chunk with probability equal to its weight at the centre.
+pub fn chunk_biome(seed: &Seed, cx: i32, cy: i32) -> i32 {
+    let w = biome_weights(seed, ((cx as f64) + 0.5) * CHUNK_F, ((cy as f64) + 0.5) * CHUNK_F);
+    let roll = MixRng::region(seed, cx, cy, 0xb10e).next();
+    if roll < w.desert {
+        return DESERT;
+    }
+    if roll < w.desert + w.swamp {
+        return SWAMP;
+    }
+    TEMPERATE
+}
+
+pub fn zone_factor(z: i32) -> f64 {
+    if z == ZONE_FOREST {
+        return 1.0;
+    }
+    if z == ZONE_PLAIN {
+        return 0.7;
+    }
+    0.4
+}
+
+// regionalAtChunk(seed, cx, cy): biome factor x zone factor of the relief amplitude.
+pub fn regional_at_chunk(seed: &Seed, lakes: &Lakes, lobes: &mut Lobes, cx: i32, cy: i32) -> f64 {
+    let w = biome_weights(seed, ((cx as f64) + 0.5) * CHUNK_F, ((cy as f64) + 0.5) * CHUNK_F);
+    let biome = w.temperate * 1.0 + w.desert * 0.6 + w.swamp * 0.1;
+    biome * zone_factor(zone_for_chunk(seed, lakes, lobes, cx, cy))
+}
+
+// duneAtChunk: 1 in the forest chunks of a desert ('dunes'), else 0.
+pub fn dune_at_chunk(seed: &Seed, lakes: &Lakes, lobes: &mut Lobes, cx: i32, cy: i32) -> f64 {
+    if chunk_biome(seed, cx, cy) == DESERT && zone_for_chunk(seed, lakes, lobes, cx, cy) == ZONE_FOREST {
+        return 1.0;
+    }
+    0.0
+}
+
+
+// spotBiome(seed, x, y): the biome of one spot for props, picked by the weights against a clumpy noise roll (about 700 units per
+// patch, plus a little per-spot jitter), so a border band shows patches that thin out instead of chunk squares.
+pub fn spot_biome(seed: &Seed, x: f64, y: f64) -> i32 {
+    let w = biome_weights(seed, x, y);
+    if w.temperate >= 1.0 {
+        return TEMPERATE;
+    }
+    if w.desert >= 1.0 {
+        return DESERT;
+    }
+    if w.swamp >= 1.0 {
+        return SWAMP;
+    }
+    let salt = seed.sh ^ 0x5b07;
+    let fu = x / 700.0;
+    let fv = y / 700.0;
+    let fiu = fu.floor();
+    let fiv = fv.floor();
+    let su = fu - fiu;
+    let sv = fv - fiv;
+    let tu = su * su * (3.0 - 2.0 * su);
+    let tv = sv * sv * (3.0 - 2.0 * sv);
+    let iu = fiu as i32;
+    let iv = fiv as i32;
+    let n = (lat(salt, iu, iv) * (1.0 - tu) + lat(salt, iu + 1, iv) * tu) * (1.0 - tv) + (lat(salt, iu, iv + 1) * (1.0 - tu) + lat(salt, iu + 1, iv + 1) * tu) * tv;
+    let jitter = lat(salt, (x / 37.0).floor() as i32 + 7919, (y / 37.0).floor() as i32 - 104729) - 0.5;
+    let roll = ((n - 0.5) * 1.7 + 0.5 + jitter * 0.3).max(0.0).min(0.999);
+    if roll < w.desert {
+        return DESERT;
+    }
+    if roll < w.desert + w.swamp {
+        return SWAMP;
+    }
+    TEMPERATE
+}
+
+fn lat(salt: u32, a: i32, b: i32) -> f64 {
+    (mix(mix(salt, a as u32), b as u32) as f64) / 4294967296.0
+}

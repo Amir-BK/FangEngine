@@ -1,0 +1,9 @@
+===== probe: hello
+rattle: COMPILE OK (397 ms)
+rustc:  COMPILE OK (255 ms)
+rattle run: exit=0
+--- rattle stdout:
+  | hello 3
+rustc run:  exit=0
+stdout: MATCH (exit rattle=0 rustc=0)
+===== end hello

@@ -1,0 +1,20 @@
+===== probe: collections
+rattle: COMPILE OK (398 ms)
+rustc:  COMPILE OK (399 ms)
+rattle run: exit=0
+--- rattle stdout:
+  | hash cat = 2
+  | hash dog = 1
+  | hash end = 1
+  | hash the = 3
+  | get: Some(3) None
+  | btree = {1: "a", 2: "b", 3: "c"}
+  | 1a 2b 3c 
+  | found b
+  | hs len 2 has2 true
+  | dq = [0, 1, 2]
+  | pop front Some(0) back Some(2)
+  | vec in map Some([5])
+rustc run:  exit=0
+stdout: MATCH (exit rattle=0 rustc=0)
+===== end collections

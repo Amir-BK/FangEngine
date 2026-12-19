@@ -5,6 +5,7 @@
 // normalized). Depth buffer holds [0, 1] (0 = near plane, 1 = far plane).
 // Fog applies to draw_mesh only; lines and points are never fogged.
 
+use crate::batch::Batch;
 use crate::camera::Camera;
 use crate::color::Color;
 use crate::frame::Framebuffer;
@@ -261,6 +262,8 @@ pub struct Renderer {
     pub fog_color: Color,
     pub fog_start: f32,
     pub fog_end: f32,
+    // triangles that reached the rasterizer since begin_frame (drawn, not culled)
+    pub tris_drawn: u32,
     view: Mat4,
     vp: Mat4,
     cam_pos: Vec3,
@@ -271,6 +274,7 @@ pub struct Renderer {
     sec_y: f32,
     world: Vec<Vec3>,
     clip: Vec<V4>,
+    codes: Vec<u32>,
 }
 
 impl Renderer {
@@ -283,6 +287,7 @@ impl Renderer {
             fog_color: Color::BLACK,
             fog_start: 60.0,
             fog_end: 300.0,
+            tris_drawn: 0,
             view: Mat4::IDENTITY,
             vp: Mat4::IDENTITY,
             cam_pos: Vec3::ZERO,
@@ -293,6 +298,7 @@ impl Renderer {
             sec_y: 1.0,
             world: Vec::new(),
             clip: Vec::new(),
+            codes: Vec::new(),
         }
     }
 
@@ -303,6 +309,7 @@ impl Renderer {
     // Clears the framebuffer + depth and caches camera matrices. Call once per frame.
     pub fn begin_frame(&mut self, clear: Color) {
         self.fb.clear(clear);
+        self.tris_drawn = 0;
         let aspect = self.aspect();
         self.view = self.camera.view_matrix();
         let proj = self.camera.projection(aspect);
@@ -419,27 +426,114 @@ impl Renderer {
                 }
             }
 
-            if oa | ob | oc == 0 {
-                fill_triangle(&mut self.fb, ca, cb, cc, col.r, col.g, col.b);
-            } else {
-                let mut poly = Poly { v: [ca; 12], n: 3 };
-                poly.v[1] = cb;
-                poly.v[2] = cc;
-                let any = oa | ob | oc;
-                for p in 0..PLANES {
-                    if (any >> (p as u32)) & 1 != 0 {
-                        poly = clip_plane(poly, p);
-                        if poly.n < 3 {
-                            break;
-                        }
-                    }
-                }
-                if poly.n >= 3 {
-                    for i in 1..(poly.n - 1) {
-                        fill_triangle(&mut self.fb, poly.v[0], poly.v[i], poly.v[i + 1], col.r, col.g, col.b);
+            self.emit_tri(ca, cb, cc, oa, ob, oc, col);
+        }
+    }
+
+    // Rasterizes one shaded triangle given in clip space, clipping it first when an outcode says it must be.
+    fn emit_tri(&mut self, ca: V4, cb: V4, cc: V4, oa: u32, ob: u32, oc: u32, col: Color) {
+        self.tris_drawn += 1;
+        if oa | ob | oc == 0 {
+            fill_triangle(&mut self.fb, ca, cb, cc, col.r, col.g, col.b);
+        } else {
+            let mut poly = Poly { v: [ca; 12], n: 3 };
+            poly.v[1] = cb;
+            poly.v[2] = cc;
+            let any = oa | ob | oc;
+            for p in 0..PLANES {
+                if (any >> (p as u32)) & 1 != 0 {
+                    poly = clip_plane(poly, p);
+                    if poly.n < 3 {
+                        break;
                     }
                 }
             }
+            if poly.n >= 3 {
+                for i in 1..(poly.n - 1) {
+                    fill_triangle(&mut self.fb, poly.v[0], poly.v[i], poly.v[i + 1], col.r, col.g, col.b);
+                }
+            }
+        }
+    }
+
+    // Draws a static batch (see fang::batch) translated by `offset`: per-triangle colours, cached face normals,
+    // flat shading, fog and the same clipping as draw_mesh. Only a translation is supported, which is all scenery needs
+    // and lets the vertex work stay small. Frustum-culled by the batch's bounding sphere.
+    pub fn draw_batch(&mut self, b: &Batch, offset: Vec3) {
+        let nv = b.positions.len();
+        let nt = b.colors.len();
+        if nv == 0 || nt == 0 || b.indices.len() < nt * 3 || b.normals.len() < nt {
+            return;
+        }
+        let cv = self.view.transform_point(b.center + offset);
+        let rad = b.radius;
+        let depth = -cv.z;
+        if depth + rad < self.camera.near || depth - rad > self.camera.far {
+            return;
+        }
+        if cv.x.abs() - self.tan_x * depth > rad * self.sec_x {
+            return;
+        }
+        if cv.y.abs() - self.tan_y * depth > rad * self.sec_y {
+            return;
+        }
+        while self.world.len() < nv {
+            self.world.push(Vec3::ZERO);
+            self.clip.push(V4 { x: 0.0, y: 0.0, z: 0.0, w: 1.0 });
+            self.codes.push(0);
+        }
+        for i in 0..nv {
+            let w = b.positions[i] + offset;
+            self.world[i] = w;
+            let c = v4(self.vp.transform_point4(w));
+            self.clip[i] = c;
+            self.codes[i] = outcode(c);
+        }
+        let fog_range = self.fog_end - self.fog_start;
+        let fog_start2 = self.fog_start * self.fog_start;
+        for t in 0..nt {
+            let ia = b.indices[t * 3] as usize;
+            let ib = b.indices[t * 3 + 1] as usize;
+            let ic = b.indices[t * 3 + 2] as usize;
+            if ia >= nv || ib >= nv || ic >= nv {
+                continue;
+            }
+            let pa = self.world[ia];
+            let n = b.normals[t];
+            if n.dot(self.cam_pos - pa) <= 0.0 {
+                continue;
+            }
+            let oa = self.codes[ia];
+            let ob = self.codes[ib];
+            let oc = self.codes[ic];
+            if oa & ob & oc != 0 {
+                continue;
+            }
+            let mut diff = n.dot(self.light_n);
+            if diff < 0.0 {
+                diff = 0.0;
+            }
+            let mut lit = self.ambient + (1.0 - self.ambient) * diff;
+            if lit > 1.0 {
+                lit = 1.0;
+            }
+            let mut col = b.colors[t].scaled(lit);
+            if fog_range > 0.0 {
+                let mid = (pa + self.world[ib] + self.world[ic]) * (1.0 / 3.0);
+                let dv = mid - self.cam_pos;
+                let d2 = dv.dot(dv);
+                if d2 > fog_start2 {
+                    let mut f = (d2.sqrt() - self.fog_start) / fog_range;
+                    if f > 1.0 {
+                        f = 1.0;
+                    }
+                    col = col.mix(self.fog_color, f);
+                }
+            }
+            let ca = self.clip[ia];
+            let cb = self.clip[ib];
+            let cc = self.clip[ic];
+            self.emit_tri(ca, cb, cc, oa, ob, oc, col);
         }
     }
 

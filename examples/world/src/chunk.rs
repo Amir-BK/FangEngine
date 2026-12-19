@@ -1,0 +1,182 @@
+// chunk - one 1000-unit chunk of the world turned into a fang Batch: terrain on the 100-unit relief nodes (one fang unit per
+// node), water, roads, buildings, trees and rocks. Also the height of the mesh itself, which the camera collides with.
+
+use fang::batch::Batch;
+use fang::color::Color;
+use fang::math::Vec3;
+use worldgen::biome::{biome_weights, Weights};
+use worldgen::colour::{land_colour, mix3, relief_colour, wet_shore, Look, LAKE_SAND, WET_BAND};
+use worldgen::hash::Seed;
+use worldgen::noise::{smooth, vnoise2};
+use worldgen::terrain::{Cache, Ctx, HEIGHT_SCALE};
+
+use crate::gfx::Pal;
+use crate::scatter;
+use crate::shapes::{pt, tri_out};
+use crate::town;
+
+pub const WATER_Y: f64 = -1.5; // game units
+pub const CELLS: usize = 10;
+pub const NODES: usize = 11;
+
+pub struct Chunk {
+    pub live: bool,
+    pub cx: i32,
+    pub cy: i32,
+    pub land: Batch,
+    pub hn: [f32; 121], // mesh height of every node, game units
+}
+
+impl Chunk {
+    pub fn empty() -> Chunk {
+        Chunk { live: false, cx: 0, cy: 0, land: Batch::new(), hn: [0.0f32; 121] }
+    }
+}
+
+// The height of the terrain mesh at (lx, ly), game units local to the chunk (0..1000): the two triangles of each cell.
+pub fn surf(hn: &[f32; 121], lx: f64, ly: f64) -> f64 {
+    let fx = lx / 100.0;
+    let fy = ly / 100.0;
+    let mut i = fx.floor() as i32;
+    let mut j = fy.floor() as i32;
+    if i < 0 {
+        i = 0;
+    }
+    if i > 9 {
+        i = 9;
+    }
+    if j < 0 {
+        j = 0;
+    }
+    if j > 9 {
+        j = 9;
+    }
+    let mut u = fx - (i as f64);
+    let mut v = fy - (j as f64);
+    if u < 0.0 {
+        u = 0.0;
+    }
+    if u > 1.0 {
+        u = 1.0;
+    }
+    if v < 0.0 {
+        v = 0.0;
+    }
+    if v > 1.0 {
+        v = 1.0;
+    }
+    let k = (j as usize) * NODES + (i as usize);
+    let h00 = hn[k] as f64;
+    let h10 = hn[k + 1] as f64;
+    let h01 = hn[k + NODES] as f64;
+    let h11 = hn[k + NODES + 1] as f64;
+    if u + v <= 1.0 {
+        h00 + u * (h10 - h00) + v * (h01 - h00)
+    } else {
+        h11 + (1.0 - u) * (h01 - h11) + (1.0 - v) * (h10 - h11)
+    }
+}
+
+fn ground_colour(ctx: &Ctx, look: &Look, pal: &Pal, x: f64, y: f64, h: f64, slope: f64, w: Weights) -> Color {
+    let rn = ctx.road_near(x, y);
+    let mut dirt = 0.0;
+    if rn < 330.0 {
+        let mut e = rn - 120.0;
+        if e < 0.0 {
+            e = 0.0;
+        }
+        dirt = (1.0 - e / 210.0) * 0.55;
+    }
+    let c0 = land_colour(&ctx.seed, x, y, w, dirt, look);
+    let c1 = relief_colour(c0, h, slope, look, HEIGHT_SCALE);
+    // wet bank and lake bed
+    let g = ctx.depth(x, y);
+    if g > -WET_BAND {
+        let c2 = wet_shore(c1, g, 60.0, LAKE_SAND, vnoise2(x / 90.0, y / 90.0, 40));
+        return pal.c(c2);
+    }
+    pal.c(c1)
+}
+
+// Shallow to deep by lakeDeepness of the water-field (positive = deep), blended over about 250 units.
+fn water_colour(pal: &Pal, deepness: f64) -> Color {
+    let mut t = 0.5 + deepness / 250.0;
+    if t < 0.0 {
+        t = 0.0;
+    }
+    if t > 1.0 {
+        t = 1.0;
+    }
+    pal.c(mix3(pal.water_shallow, pal.water_deep, smooth(t)))
+}
+
+pub fn build(seed: &Seed, cache: &mut Cache, look: &Look, pal: &Pal, cx: i32, cy: i32) -> Chunk {
+    let ctx = Ctx::new(seed, cache, cx, cy);
+    let ox = (cx as f64) * 1000.0;
+    let oy = (cy as f64) * 1000.0;
+    let mut ch = Chunk::empty();
+    ch.live = true;
+    ch.cx = cx;
+    ch.cy = cy;
+    // node heights (the relief nodes with the lot pads blended in, and the lake bed dug in)
+    for j in 0..NODES {
+        for i in 0..NODES {
+            let x = ox + (i as f64) * 100.0;
+            let y = oy + (j as f64) * 100.0;
+            ch.hn[j * NODES + i] = (ctx.ground(x, y) + ctx.bed(x, y)) as f32;
+        }
+    }
+    let mut b = Batch::new();
+    for j in 0..NODES {
+        for i in 0..NODES {
+            b.add_vertex(pt((i as f64) * 100.0, ch.hn[j * NODES + i] as f64, (j as f64) * 100.0));
+        }
+    }
+    let up = Vec3::new(0.0, -1.0, 0.0);
+    for j in 0..CELLS {
+        for i in 0..CELLS {
+            let k = j * NODES + i;
+            let h00 = ch.hn[k] as f64;
+            let h10 = ch.hn[k + 1] as f64;
+            let h01 = ch.hn[k + NODES] as f64;
+            let h11 = ch.hn[k + NODES + 1] as f64;
+            let xc = ox + ((i as f64) + 0.5) * 100.0;
+            let yc = oy + ((j as f64) + 0.5) * 100.0;
+            let w = biome_weights(seed, xc, yc);
+            let v00 = k as u32;
+            let v10 = (k + 1) as u32;
+            let v01 = (k + NODES) as u32;
+            let v11 = (k + NODES + 1) as u32;
+            // (v00, v01, v10) and (v10, v01, v11), centroids a third / two thirds into the cell
+            let ha = (h00 + h01 + h10) / 3.0;
+            let sa = (((h10 - h00) * (h10 - h00) + (h01 - h00) * (h01 - h00)).sqrt()) / 100.0;
+            let ca = ground_colour(&ctx, look, pal, ox + ((i as f64) + 0.3333) * 100.0, oy + ((j as f64) + 0.3333) * 100.0, ha, sa, w);
+            b.add_tri(v00, v01, v10, ca);
+            let hb = (h10 + h01 + h11) / 3.0;
+            let sb = (((h11 - h01) * (h11 - h01) + (h11 - h10) * (h11 - h10)).sqrt()) / 100.0;
+            let cb = ground_colour(&ctx, look, pal, ox + ((i as f64) + 0.6667) * 100.0, oy + ((j as f64) + 0.6667) * 100.0, hb, sb, w);
+            b.add_tri(v10, v01, v11, cb);
+            // water: a flat quad over every cell with a corner below the surface (the depth test cuts the shore)
+            let lo = h00.min(h10).min(h01).min(h11);
+            if lo < WATER_Y {
+                let wy = WATER_Y;
+                let x0 = (i as f64) * 100.0;
+                let y0 = (j as f64) * 100.0;
+                let a = b.add_vertex(pt(x0, wy, y0));
+                let c = b.add_vertex(pt(x0, wy, y0 + 100.0));
+                let d = b.add_vertex(pt(x0 + 100.0, wy, y0));
+                let e = b.add_vertex(pt(x0 + 100.0, wy, y0 + 100.0));
+                let wa = water_colour(pal, ctx.deepness(ox + x0 + 33.3, oy + y0 + 33.3));
+                let wb = water_colour(pal, ctx.deepness(ox + x0 + 66.7, oy + y0 + 66.7));
+                tri_out(&mut b, a, c, d, up, wa);
+                tri_out(&mut b, d, c, e, up, wb);
+            }
+        }
+    }
+    town::add_roads(&mut b, &ctx, pal, cx, cy);
+    town::add_buildings(&mut b, &ctx, pal, cx, cy);
+    scatter::add_scatter(&mut b, &ctx, pal, &ch.hn, cx, cy);
+    b.finish();
+    ch.land = b;
+    ch
+}

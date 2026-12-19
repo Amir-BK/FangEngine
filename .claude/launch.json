@@ -12,6 +12,12 @@
       "runtimeExecutable": "node",
       "runtimeArgs": ["D:/Rattlesnake/bridge/server.mjs"],
       "port": 8787
+    },
+    {
+      "name": "world",
+      "runtimeExecutable": "node",
+      "runtimeArgs": ["D:/Rattlesnake/bridge/server.mjs", "--", "wsl", "-d", "rattle", "-u", "root", "--", "/mnt/d/Rattlesnake/build/world"],
+      "port": 8787
     }
   ]
 }

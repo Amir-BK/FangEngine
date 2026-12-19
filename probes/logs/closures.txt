@@ -1,0 +1,17 @@
+===== probe: closures
+rattle: COMPILE OK (404 ms)
+rustc:  COMPILE OK (266 ms)
+rattle run: exit=0
+--- rattle stdout:
+  | f(1) = 2
+  | add_base(5) = 15
+  | total = 7
+  | moved len = 5
+  | apply_impl = 42
+  | apply_gen = -1
+  | apply_gen named = 100
+  | make_adder = 15
+  | captured via generic = 11
+rustc run:  exit=0
+stdout: MATCH (exit rattle=0 rustc=0)
+===== end closures

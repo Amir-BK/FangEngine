@@ -1,0 +1,13 @@
+===== probe: exit_code
+rattle: COMPILE OK (393 ms)
+rustc:  COMPILE OK (255 ms)
+rattle run: exit=3
+--- rattle stdout:
+  | before exit
+--- rattle stderr (first 5):
+  ! err line
+rustc run:  exit=3
+--- rustc stderr (first 5):
+  ! err line
+stdout: MATCH (exit rattle=3 rustc=3)
+===== end exit_code
