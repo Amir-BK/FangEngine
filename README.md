@@ -10,18 +10,21 @@ them in a browser.
 ![Title screen](docs/title.png)
 ![Gameplay](docs/gameplay.png)
 
-## Status: mistakes pending
+## Status: no mistakes (so far)
 
-**This code has not been compiled by Rattle yet.** Rattle ships no prebuilt compiler; it bootstraps
-from source in four to six hours, and that was still running when this was published. Until it
-finishes:
+**Fang and both examples compile with the Rattle compiler and run.** The first Rattle build needed
+no source changes.
 
-- Everything here is written in a conservative subset of Rattle's Rust dialect (plain `.rs` files)
-  and is checked with ordinary `rustc`. The screenshots come from that `rustc` build.
-- The subset was chosen by reading Rattle's sources and docs, not by running its compiler, so the
-  first real Rattle build will probably need fixes.
-- `tools/build.sh`, the Rattle build script, has never been run.
-- Nothing is formally verified. The plan is `rattle build --unproved`, which skips proofs entirely.
+- Built with `rattle build --unproved` using the stage-2 compiler from Rattle's bootstrap, at commit
+  `3237c14` of the Rattle repository. The final stage-5 compiler was still building at the time.
+- The code was first developed against ordinary `rustc`, in a conservative subset of Rattle's Rust
+  dialect (plain `.rs` files). The Rattle and `rustc` builds produce byte-identical frames over a
+  9,000-frame scripted run of asteroids, and for the demo scene.
+- Speed, headless at 640x360 on a Ryzen 9 9950X3D under WSL: about 550 frames/s for Rattle's default
+  dev build, about 630 with `-O3`, and about 640 for `rustc -O`. Compiling Rattle's standard
+  library, Fang and one example takes about 4.5 seconds.
+- **Nothing is formally verified.** `--unproved` skips every proof, and Rattle makes no guarantees
+  for such builds. Proving anything about Fang would be the interesting next step.
 
 ## How it works
 
@@ -77,24 +80,27 @@ You need x86-64 Linux (WSL works) and Node.js. The Rattle scripts and the bridge
 assume a WSL distro named `rattle` with this repository at `D:\Rattlesnake`; adjust them for your
 machine.
 
-Stand-in build with `rustc`, which is the only build that works today:
-
-```sh
-bash tools/build-rustc.sh          # writes build/asteroids-rustc and build/demo-rustc
-```
-
-Rattle build, untested as described above:
+Rattle has no prebuilt compiler, so bootstrap it once, then build:
 
 ```sh
 bash tools/bootstrap-rattle.sh     # clones and bootstraps the Rattle compiler; takes hours
-bash tools/build.sh                # builds Rattle's library, then build/asteroids and build/demo
+bash tools/build.sh                # writes build/asteroids and build/demo; add -O3 for a release build
+```
+
+`build.sh` compiles Rattle's standard library from source alongside Fang, so it doesn't need Bazel.
+It uses the bootstrap's final compiler if it exists and the stage-2 compiler otherwise.
+
+Optional cross-check with `rustc`:
+
+```sh
+bash tools/build-rustc.sh          # writes build/asteroids-rustc and build/demo-rustc
 ```
 
 Play in a browser:
 
 ```sh
 cd bridge && npm install
-node server.mjs -- wsl -d rattle -u root -- /mnt/d/Rattlesnake/build/asteroids-rustc
+node server.mjs -- wsl -d rattle -u root -- /mnt/d/Rattlesnake/build/asteroids
 # then open http://localhost:8787
 ```
 
@@ -106,7 +112,10 @@ node bridge/snapshot.mjs --frames 120 --keys 0x10 --out shot.png -- <game comman
 
 ## Known gaps
 
-- Not yet compiled or run with Rattle; performance under Rattle is unknown.
+- No proofs: the code has no contracts and is built with `--unproved`.
+- Built with the bootstrap's stage-2 compiler, not yet with the final one.
+- The avoided language features (closures, iterators, traits and so on) were never tried, so the
+  subset is probably stricter than Rattle requires.
 - Clearing a wave has never been observed in testing. Death, game over and restart were exercised
   only in temporary test scenarios.
 - Collisions are sphere-only, bullets are one pixel wide, and there is no sound.
