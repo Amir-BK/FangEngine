@@ -15,13 +15,13 @@ them in a browser.
 **Fang and both examples compile with the Rattle compiler and run.** The first Rattle build needed
 no source changes.
 
-- Built with `rattle build --unproved` using the stage-2 compiler from Rattle's bootstrap, at commit
-  `3237c14` of the Rattle repository. The final stage-5 compiler was still building at the time.
+- Built with `rattle build --unproved` using the fully bootstrapped compiler, at commit `3237c14`
+  of the Rattle repository.
 - The code was first developed against ordinary `rustc`, in a conservative subset of Rattle's Rust
   dialect (plain `.rs` files). Over a 9,000-frame scripted run of asteroids, the Rattle and `rustc`
   builds produce byte-identical frames at every one of the 36 frames sampled (every 250th).
 - Speed, headless at 640x360 on a Ryzen 9 9950X3D under WSL: about 550 frames/s for Rattle's default
-  dev build, about 630 with `-O3`, and about 640 for `rustc -O`. Compiling Rattle's standard
+  dev build, about 640 with `-O3`, and about 640 for `rustc -O`. Compiling Rattle's standard
   library, Fang and one example takes about 4.5 seconds.
 - **Nothing is formally verified.** `--unproved` skips every proof, and Rattle makes no guarantees
   for such builds. Proving anything about Fang would be the interesting next step.
@@ -113,7 +113,6 @@ node bridge/snapshot.mjs --frames 120 --keys 0x10 --out shot.png -- <game comman
 ## Known gaps
 
 - No proofs: the code has no contracts and is built with `--unproved`.
-- Built with the bootstrap's stage-2 compiler, not yet with the final one.
 - The avoided language features (closures, iterators, traits and so on) were never tried, so the
   subset is probably stricter than Rattle requires.
 - Clearing a wave has never been observed in testing. Death, game over and restart were exercised
@@ -125,3 +124,7 @@ node bridge/snapshot.mjs --frames 120 --keys 0x10 --out shot.png -- <game comman
 Written by Claude (Anthropic's AI model) in a single Claude Code session. The first line of this
 file is the spirit of the request, not its exact wording. A lead session did the design and review and delegated the engine, the
 game and the bridge to cheaper subagents.
+
+## Licence
+
+MIT. See [LICENSE](LICENSE).
