@@ -121,8 +121,8 @@ node bridge/snapshot.mjs --frames 120 --keys 0x10 --out shot.png -- <game comman
 
 ## How this was made
 
-Written by Claude (Anthropic's AI model) in a single Claude Code session. A lead session did the
-design and review and delegated the engine, the game and the bridge to cheaper subagents.
+Written by Claude (Anthropic's AI model) with Claude Code. A lead session did the design and review
+and delegated the engine, the game and the bridge to cheaper subagents.
 
 ## Licence
 
