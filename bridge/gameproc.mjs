@@ -1,5 +1,6 @@
 // gameproc.mjs - host side of the FANG v1 lockstep protocol.
 // spawnGame(cmd, args, opts) -> { pid, ready, step(keys, dtMs), close(), exited }
+// keys is a 16-bit mask: bits 0..7 go in packet byte 0, bits 8..15 in byte 2 (see fang/src/host.rs).
 // opts.onStderr(text) receives game stderr (default: forwarded to our stderr).
 // opts.onExit(code, signal) is called when the game process exits.
 import { spawn } from 'node:child_process';
@@ -100,7 +101,7 @@ export function spawnGame(cmd, args = [], opts = {}) {
       if (dead) throw dead;
       if (pending) throw new Error('step already in flight');
       const dt = Math.min(100, Math.max(1, Math.round(dtMs)));
-      const cmd = Buffer.from([keys & 0xff, dt, 0, 0]);
+      const cmd = Buffer.from([keys & 0xff, dt, (keys >> 8) & 0xff, 0]); // keys: 16-bit mask, low byte first; byte 3 is spare
       const frame = new Promise((resolve, reject) => { pending = { resolve, reject }; });
       child.stdin.write(cmd, (err) => { if (err) fail(err); });
       return frame;

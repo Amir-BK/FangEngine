@@ -11,6 +11,7 @@ use crate::color::Color;
 use crate::frame::Framebuffer;
 use crate::math::{Mat4, Vec3};
 use crate::mesh::Mesh;
+use crate::skin::SkinMesh;
 
 // Clip planes: 0 near, 1 far, 2..5 = +x, -x, +y, -y at GUARD * w (a guard band
 // wider than the screen keeps raster coordinates small and precise).
@@ -275,6 +276,7 @@ pub struct Renderer {
     world: Vec<Vec3>,
     clip: Vec<V4>,
     codes: Vec<u32>,
+    skin_mats: Vec<Mat4>,
 }
 
 impl Renderer {
@@ -299,6 +301,7 @@ impl Renderer {
             world: Vec::new(),
             clip: Vec::new(),
             codes: Vec::new(),
+            skin_mats: Vec::new(),
         }
     }
 
@@ -520,6 +523,112 @@ impl Renderer {
             let mut col = b.colors[t].scaled(lit);
             if fog_range > 0.0 {
                 let mid = (pa + self.world[ib] + self.world[ic]) * (1.0 / 3.0);
+                let dv = mid - self.cam_pos;
+                let d2 = dv.dot(dv);
+                if d2 > fog_start2 {
+                    let mut f = (d2.sqrt() - self.fog_start) / fog_range;
+                    if f > 1.0 {
+                        f = 1.0;
+                    }
+                    col = col.mix(self.fog_color, f);
+                }
+            }
+            let ca = self.clip[ia];
+            let cb = self.clip[ib];
+            let cc = self.clip[ic];
+            self.emit_tri(ca, cb, cc, oa, ob, oc, col);
+        }
+    }
+
+    // Draws a rigidly skinned mesh (see fang::skin): `bones` are the model-space matrices of the bones in the current pose
+    // (Skeleton::world) and `model` places the model in the world. Per-triangle colours, flat shading from the posed face
+    // normals, fog, backface culling and clipping as in draw_mesh. The mesh is rejected when its bounding sphere (about the
+    // model origin, scaled by `model`) is outside the frustum.
+    pub fn draw_skinned(&mut self, mesh: &SkinMesh, bones: &[Mat4], model: &Mat4) {
+        let nv = mesh.positions.len();
+        let nt = mesh.colors.len();
+        if nv == 0 || nt == 0 || mesh.bones.len() < nv || mesh.indices.len() < nt * 3 {
+            return;
+        }
+        let center = model.transform_point(Vec3::ZERO);
+        let s0 = model.transform_dir(Vec3::new(1.0, 0.0, 0.0)).length();
+        let s1 = model.transform_dir(Vec3::new(0.0, 1.0, 0.0)).length();
+        let s2 = model.transform_dir(Vec3::new(0.0, 0.0, 1.0)).length();
+        let rad = mesh.radius * s0.max(s1).max(s2);
+        let cv = self.view.transform_point(center);
+        let depth = -cv.z;
+        if depth + rad < self.camera.near || depth - rad > self.camera.far {
+            return;
+        }
+        if cv.x.abs() - self.tan_x * depth > rad * self.sec_x {
+            return;
+        }
+        if cv.y.abs() - self.tan_y * depth > rad * self.sec_y {
+            return;
+        }
+        let nb = bones.len();
+        self.skin_mats.clear();
+        for b in 0..nb {
+            self.skin_mats.push(model.mul(&bones[b]));
+        }
+        while self.world.len() < nv {
+            self.world.push(Vec3::ZERO);
+        }
+        while self.clip.len() < nv {
+            self.clip.push(V4 { x: 0.0, y: 0.0, z: 0.0, w: 1.0 });
+        }
+        while self.codes.len() < nv {
+            self.codes.push(0);
+        }
+        for i in 0..nv {
+            let b = mesh.bones[i] as usize;
+            if b >= nb {
+                // a vertex whose bone is missing from `bones`: park it behind the camera so its triangles are clipped away
+                self.world[i] = self.cam_pos;
+                self.clip[i] = V4 { x: 0.0, y: 0.0, z: -1.0, w: -1.0 };
+                self.codes[i] = outcode(self.clip[i]);
+                continue;
+            }
+            let w = self.skin_mats[b].transform_point(mesh.positions[i]);
+            self.world[i] = w;
+            let c = v4(self.vp.transform_point4(w));
+            self.clip[i] = c;
+            self.codes[i] = outcode(c);
+        }
+        let fog_range = self.fog_end - self.fog_start;
+        let fog_start2 = self.fog_start * self.fog_start;
+        for t in 0..nt {
+            let ia = mesh.indices[t * 3] as usize;
+            let ib = mesh.indices[t * 3 + 1] as usize;
+            let ic = mesh.indices[t * 3 + 2] as usize;
+            if ia >= nv || ib >= nv || ic >= nv {
+                continue;
+            }
+            let pa = self.world[ia];
+            let pb = self.world[ib];
+            let pc = self.world[ic];
+            let n = (pb - pa).cross(pc - pa);
+            if n.dot(self.cam_pos - pa) <= 0.0 {
+                continue;
+            }
+            let oa = self.codes[ia];
+            let ob = self.codes[ib];
+            let oc = self.codes[ic];
+            if oa & ob & oc != 0 {
+                continue;
+            }
+            let nn = n.normalized();
+            let mut diff = nn.dot(self.light_n);
+            if diff < 0.0 {
+                diff = 0.0;
+            }
+            let mut lit = self.ambient + (1.0 - self.ambient) * diff;
+            if lit > 1.0 {
+                lit = 1.0;
+            }
+            let mut col = mesh.colors[t].scaled(lit);
+            if fog_range > 0.0 {
+                let mid = (pa + pb + pc) * (1.0 / 3.0);
                 let dv = mid - self.cam_pos;
                 let d2 = dv.dot(dv);
                 if d2 > fog_start2 {

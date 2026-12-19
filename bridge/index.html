@@ -45,14 +45,20 @@ const BITS = {
   Space: 32,
   Enter: 64, NumpadEnter: 64,
   KeyX: 128,
+  KeyC: 256,                      // second key byte: C camera/mode, Q / E strafe
+  KeyQ: 512,
+  KeyE: 1024,
+  BracketLeft: 2048, Minus: 2048,       // view distance down / up (world)
+  BracketRight: 4096, Equal: 4096,
 };
-const LEGEND = 'Arrows/WASD move   Shift thrust   Space fire   Enter restart   X brake';
+const LEGEND = 'Arrows/WASD move   Shift thrust   Space fire   Enter restart   X brake   (world: C camera, Q/E strafe, - + view distance)';
 
 const held = new Set();          // physical key codes currently down
 let ws = null;
 let exitMsg = null;
 let w = 640, h = 360;
 let frames = 0, fps = 0;
+let stepMs = 0, stepMax = 0;      // time the game takes per frame, measured by the bridge
 
 function computeMask() {
   let m = 0;
@@ -132,6 +138,9 @@ function connect() {
         overlay.style.display = 'none';
         lastMask = -1;
         updateMask();
+      } else if (m.type === 'stats') {
+        stepMs = m.stepMs;
+        stepMax = m.stepMax;
       } else if (m.type === 'exit') {
         exitMsg = m.message || 'game exited';
       }
@@ -151,7 +160,8 @@ setInterval(() => {
   fps = frames;
   frames = 0;
   const live = ws && ws.readyState === WebSocket.OPEN;
-  hud.textContent = live ? `${fps} fps\n${LEGEND}` : `disconnected\n${LEGEND}`;
+  const cost = stepMs > 0 ? `   game ${stepMs.toFixed(1)} ms/frame (max ${stepMax.toFixed(1)}, about ${Math.round(1000 / stepMs)} fps uncapped)` : '';
+  hud.textContent = live ? `${fps} fps shown${cost}\n${LEGEND}` : `disconnected\n${LEGEND}`;
 }, 1000);
 
 layout();

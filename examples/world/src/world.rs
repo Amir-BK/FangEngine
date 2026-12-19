@@ -9,8 +9,10 @@ use worldgen::terrain::Cache;
 use crate::chunk::{build, surf, Chunk};
 use crate::gfx::Pal;
 
-pub const R: i32 = 6; // chunks loaded on each side of the camera chunk
-pub const W: i32 = 13; // 2 * R + 1
+pub const R_MIN: i32 = 2;
+pub const R_DEFAULT: i32 = 6;
+pub const R_MAX: i32 = 14; // the most chunks loaded on each side of the camera chunk
+pub const W: i32 = 29; // 2 * R_MAX + 1
 
 pub struct World {
     pub seed: Seed,
@@ -20,6 +22,7 @@ pub struct World {
     look: Look,
     pub pal: Pal,
     pub slots: Vec<Chunk>,
+    pub radius: i32, // view distance: chunks streamed and drawn on each side of the camera chunk
 }
 
 pub fn slot_of(cx: i32, cy: i32) -> usize {
@@ -34,7 +37,7 @@ impl World {
         for _i in 0..(W * W) {
             slots.push(Chunk::empty());
         }
-        World { seed: Seed::new(names), seed_idx: 0, live: 0, cache: Cache::new(), look: Look::new(), pal: Pal::new(), slots: slots }
+        World { seed: Seed::new(names), seed_idx: 0, live: 0, cache: Cache::new(), look: Look::new(), pal: Pal::new(), slots: slots, radius: R_DEFAULT }
     }
 
     // Starts over with another seed: every chunk is dropped.
@@ -111,8 +114,9 @@ impl World {
             let mut best = 1 << 20;
             let mut bx = 0;
             let mut by = 0;
-            for dy in -R..(R + 1) {
-                for dx in -R..(R + 1) {
+            let rad = self.radius;
+            for dy in -rad..(rad + 1) {
+                for dx in -rad..(rad + 1) {
                     let d = dx * dx + dy * dy;
                     if d < best && !self.has(ccx + dx, ccy + dy) {
                         best = d;

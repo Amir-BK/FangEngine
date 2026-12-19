@@ -1,19 +1,19 @@
 // snapshot.mjs - headless check: run the game for N frames, write PNG(s), print fps and mean RGB.
 // Usage: node snapshot.mjs (--frames N | --script file.json) --keys 0x10 --out shot.png [--every N] -- <game cmd...>
-// --script file.json: array of [frameCount, mask] pairs played in order.
+// --script file.json: array of [frameCount, mask] pairs played in order. Masks are 16 bits (bits 8..15 = second key byte).
 import { readFileSync, writeFileSync } from 'node:fs';
 import { deflateSync } from 'node:zlib';
 import { spawnGame } from './gameproc.mjs';
 
 const DT_MS = 16;
 const usage = () => {
-  console.error('usage: node snapshot.mjs (--frames N | --script file.json) [--keys 0xNN] --out file.png [--every N] -- <game cmd...>');
+  console.error('usage: node snapshot.mjs (--frames N | --script file.json) [--keys 0xNNNN] --out file.png [--every N] [--crop x,y,w,h] [--scale k] -- <game cmd...>');
   process.exit(2);
 };
 
 // ---- args ----
 const argv = process.argv.slice(2);
-const opt = { frames: null, keys: 0, out: null, every: 0, script: null };
+const opt = { frames: null, keys: 0, out: null, every: 0, script: null, crop: null, scale: 1 };
 let gameCmd = null;
 for (let i = 0; i < argv.length; i++) {
   const a = argv[i];
@@ -26,12 +26,14 @@ for (let i = 0; i < argv.length; i++) {
     case '--out': opt.out = val; break;
     case '--every': opt.every = Number(val); break;
     case '--script': opt.script = val; break;
+    case '--crop': opt.crop = val.split(',').map(Number); break; // x,y,w,h in pixels: write only that part of the frame
+    case '--scale': opt.scale = Number(val); break;           // integer enlargement (nearest neighbour) of what is written
     default: usage();
   }
 }
 if (!gameCmd || gameCmd.length === 0) usage();
 if (!opt.out && !opt.every) usage();
-if (!Number.isInteger(opt.keys) || opt.keys < 0 || opt.keys > 255) usage();
+if (!Number.isInteger(opt.keys) || opt.keys < 0 || opt.keys > 0xffff) usage();
 
 let segments;
 if (opt.script) {
@@ -104,6 +106,24 @@ function meanRgb(rgba) {
   return [r / n, g / n, b / n];
 }
 
+// Optional --crop x,y,w,h and --scale k: the written image is the cropped region enlarged k times (for looking closely at small figures).
+function cropScale(width, height, rgba) {
+  let x0 = 0, y0 = 0, w = width, h = height;
+  if (opt.crop) {
+    [x0, y0, w, h] = opt.crop;
+    if (!(x0 >= 0 && y0 >= 0 && w > 0 && h > 0 && x0 + w <= width && y0 + h <= height)) throw new Error('--crop is outside the frame');
+  }
+  const k = Math.max(1, Math.floor(opt.scale));
+  if (!opt.crop && k === 1) return { width, height, rgba };
+  const out = Buffer.alloc(w * k * h * k * 4);
+  for (let y = 0; y < h * k; y++) {
+    for (let x = 0; x < w * k; x++) {
+      rgba.copy(out, (y * w * k + x) * 4, ((y0 + Math.floor(y / k)) * width + x0 + Math.floor(x / k)) * 4, ((y0 + Math.floor(y / k)) * width + x0 + Math.floor(x / k)) * 4 + 4);
+    }
+  }
+  return { width: w * k, height: h * k, rgba: out };
+}
+
 // ---- run ----
 const game = spawnGame(gameCmd[0], gameCmd.slice(1));
 const { width, height } = await game.ready;
@@ -118,7 +138,8 @@ for (const [count, mask] of segments) {
     n++;
     if (opt.every && n % opt.every === 0) {
       const name = `${baseName ?? 'shot'}-${String(n).padStart(4, '0')}.png`;
-      writeFileSync(name, encodePng(width, height, frame));
+      const c = cropScale(width, height, frame);
+      writeFileSync(name, encodePng(c.width, c.height, c.rgba));
       console.log(`wrote ${name}`);
     }
   }
@@ -128,8 +149,9 @@ await game.close();
 
 if (!frame) throw new Error('no frames produced');
 if (opt.out) {
-  writeFileSync(opt.out, encodePng(width, height, frame));
-  console.log(`wrote ${opt.out} (${width}x${height})`);
+  const c = cropScale(width, height, frame);
+  writeFileSync(opt.out, encodePng(c.width, c.height, c.rgba));
+  console.log(`wrote ${opt.out} (${c.width}x${c.height})`);
 }
 const [r, g, b] = meanRgb(frame);
 console.log(`frames: ${n} in ${seconds.toFixed(3)} s`);

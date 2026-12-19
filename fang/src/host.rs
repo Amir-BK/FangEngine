@@ -1,7 +1,9 @@
 // fang::host - "FANG v1" display protocol, lockstep over stdin/stdout.
 //   out: header "FANG" + width u16 LE + height u16 LE, then one RGBA8 frame per input
-//   in : 4 bytes per frame: byte0 key bitmask, byte1 dt in milliseconds, bytes 2-3 ignored
+//   in : 4 bytes per frame: byte0 key bitmask, byte1 dt in milliseconds, byte2 second key bitmask, byte3 ignored
 // Key bits (0..7): left, right, up, down, thrust, fire, restart, brake.
+// Second mask (byte 2, bridge key mask bits 8..15): bit 0 camera/mode (C), bit 1 strafe left (Q), bit 2 strafe right (E),
+// bits 3..7 spare. Programs that only read `keys` behave exactly as with the original protocol, which sent 0 there.
 
 use std::io::{Read, Write};
 
@@ -11,6 +13,7 @@ use crate::frame::Framebuffer;
 pub struct Input {
     pub keys: u8,
     pub dt: f32, // seconds
+    pub keys2: u8,
 }
 
 impl Input {
@@ -37,6 +40,22 @@ impl Input {
     }
     pub fn brake(&self) -> bool {
         self.keys & 128 != 0
+    }
+    // Second mask.
+    pub fn camera(&self) -> bool {
+        self.keys2 & 1 != 0
+    }
+    pub fn strafe_left(&self) -> bool {
+        self.keys2 & 2 != 0
+    }
+    pub fn strafe_right(&self) -> bool {
+        self.keys2 & 4 != 0
+    }
+    pub fn less(&self) -> bool {
+        self.keys2 & 8 != 0
+    }
+    pub fn more(&self) -> bool {
+        self.keys2 & 16 != 0
     }
 }
 
@@ -74,7 +93,7 @@ impl Host {
         if r.is_err() {
             return None;
         }
-        Some(Input { keys: buf[0], dt: (buf[1] as f32) * 0.001 })
+        Some(Input { keys: buf[0], dt: (buf[1] as f32) * 0.001, keys2: buf[2] })
     }
 
     // Sends one frame (width*height*4 bytes) and flushes.

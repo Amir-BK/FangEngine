@@ -215,6 +215,33 @@ impl Quat {
         let t = q.cross(v) * 2.0;
         v + t * self.w + q.cross(t)
     }
+    pub fn dot(self, o: Quat) -> f32 {
+        self.x * o.x + self.y * o.y + self.z * o.z + self.w * o.w
+    }
+    // Normalised linear interpolation along the shorter arc (t = 0 gives self, 1 gives o). Cheap, and indistinguishable
+    // from slerp for the small steps between animation frames.
+    pub fn nlerp(self, o: Quat, t: f32) -> Quat {
+        let s = if self.dot(o) < 0.0 { -t } else { t };
+        let k = 1.0 - t;
+        Quat { x: self.x * k + o.x * s, y: self.y * k + o.y * s, z: self.z * k + o.z * s, w: self.w * k + o.w * s }.normalized()
+    }
+    // Spherical interpolation along the shorter arc; falls back to nlerp for nearly parallel quaternions.
+    pub fn slerp(self, o: Quat, t: f32) -> Quat {
+        let mut c = self.dot(o);
+        let mut b = o;
+        if c < 0.0 {
+            c = -c;
+            b = Quat { x: -o.x, y: -o.y, z: -o.z, w: -o.w };
+        }
+        if c > 0.9995 {
+            return self.nlerp(b, t);
+        }
+        let s = (1.0 - c * c).sqrt();
+        let omega = atan2(s, c);
+        let wa = sin((1.0 - t) * omega) / s;
+        let wb = sin(t * omega) / s;
+        Quat { x: self.x * wa + b.x * wb, y: self.y * wa + b.y * wb, z: self.z * wa + b.z * wb, w: self.w * wa + b.w * wb }
+    }
 }
 
 // ---------------------------------------------------------------- Mat4
@@ -365,6 +392,24 @@ impl Mat4 {
         r.m[6] = z.y;
         r.m[10] = z.z;
         r.m[14] = -z.dot(eye);
+        r
+    }
+    // Inverse of a rigid transform (rotation + translation only, no scale): transposed rotation, rotated negated translation.
+    pub fn inverse_rigid(&self) -> Mat4 {
+        let m = &self.m;
+        let mut r = Mat4::IDENTITY;
+        r.m[0] = m[0];
+        r.m[1] = m[4];
+        r.m[2] = m[8];
+        r.m[4] = m[1];
+        r.m[5] = m[5];
+        r.m[6] = m[9];
+        r.m[8] = m[2];
+        r.m[9] = m[6];
+        r.m[10] = m[10];
+        r.m[12] = -(m[0] * m[12] + m[1] * m[13] + m[2] * m[14]);
+        r.m[13] = -(m[4] * m[12] + m[5] * m[13] + m[6] * m[14]);
+        r.m[14] = -(m[8] * m[12] + m[9] * m[13] + m[10] * m[14]);
         r
     }
     // Affine point transform (w = 1, result w ignored).

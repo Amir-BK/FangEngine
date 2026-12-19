@@ -1,4 +1,5 @@
 // Fang - a minimal software 3D engine.
+pub mod anim;
 pub mod batch;
 pub mod camera;
 pub mod color;
@@ -9,3 +10,4 @@ pub mod math;
 pub mod mesh;
 pub mod render;
 pub mod rng;
+pub mod skin;

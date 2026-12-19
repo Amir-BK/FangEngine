@@ -45,7 +45,7 @@ browser canvas  <--WebSocket-->  Node bridge  <--stdin/stdout-->  game (Linux ex
 
 The protocol ("FANG v1") is lockstep. The game writes an 8-byte header (`FANG`, width and height as
 little-endian u16). Then for every 4 bytes of input it receives (key bitmask, frame time in
-milliseconds, two spare bytes) it writes back one RGBA frame. The game never reads a clock, so a run
+milliseconds, a second key bitmask, one spare byte) it writes back one RGBA frame. The game never reads a clock, so a run
 is fully determined by its input, which makes headless screenshots and soak tests trivial.
 
 ## The engine (`fang/`, about 1,700 lines)
@@ -79,7 +79,10 @@ Controls: arrows or WASD steer, Shift thrusts, Space fires, X brakes, Enter rest
 
 An endless, seeded world streamed in chunks around the camera: terrain, biomes (temperate, desert,
 swamp), lakes, a road network with towns, houses, three kinds of tree, and rocks. Fly or walk through
-it; Enter switches seed.
+it; Enter switches seed. A third-person character runs through it, with a skeleton, four animation
+clips and a boom camera, all drawn by the same software rasterizer.
+
+![Character running through a town](docs/character-run.gif)
 
 ![Town from the air](docs/world-town.png)
 ![Street level](docs/world-street.png)
@@ -112,7 +115,27 @@ outside the process, best of three:
 The golden check and the benchmark's JavaScript side import the original game's sources, so they
 only run with access to that repository (`--root`). The Rattle side needs nothing from it.
 
-Controls: left/right turn, up/down move, Shift rises, X descends, Space goes fast, Enter next seed.
+The character is a code-generated low-poly body (the generator is ported from ZombieGame) rigidly
+skinned to a 22-bone skeleton. The clip is chosen from ground speed and its playback rate follows
+the speed, so planted feet do not slide at steady speeds. The engine side is generic: `fang::anim`
+(skeleton, clips, cross-fading) and `fang::skin` with `Renderer::draw_skinned`.
+
+Skeleton and animations: Universal Animation Library (Standard) by Quaternius
+(https://quaternius.com), CC0 1.0. Only the 22 bones and four clips are in the repository, as a
+generated table (`examples/world/src/rigdata.rs`, made by `tools/rig/export-rig.mjs`); see
+`examples/world/RIG-LICENSE.txt`.
+
+View distance is adjustable while running, from 2 to 14 chunks each way (the fog and far plane
+follow). Headless at `-O3`: about 300 frames/s at the default 6 chunks with the character, and about
+135 frames/s at 14 chunks (841 chunks loaded, about 67,000 triangles in view). In the browser the
+page shows the displayed rate, which the bridge caps at 60, and the time the game itself takes per
+frame.
+
+Controls, character mode: up/down run, left/right turn the camera, Q/E strafe, Shift walks, Space
+sprints, X close-up, C switches to free-fly, - and + change the view distance, Enter next seed.
+Free-fly: arrows move, Shift rises, X descends, Space goes fast.
+
+There is no collision with houses or trees yet.
 
 ## The language subset, and why it was unnecessary
 
@@ -171,10 +194,31 @@ node bridge/snapshot.mjs --frames 120 --keys 0x10 --out shot.png -- <game comman
 - The proofs cover memory safety only; there are no hand-written contracts.
 - Asteroids: clearing a wave has never been observed in testing, collisions are sphere-only, and
   there is no sound.
-- World: no level of detail beyond fog and a 13x13 chunk ring, relief is gentle, and an occasional
-  house stands on a lake shore.
+- World: no level of detail beyond fog and the chunk ring, relief is gentle, an occasional house
+  stands on a lake shore, the character walks through houses and trees, and roads draped on the terrain show faint
+  streaks where they fight with the ground for depth.
 - It is a CPU rasterizer streaming raw frames to a canvas. It will not compete with a GPU renderer;
   the interesting results are the build, generation and proof numbers.
+
+## Is Rattle useful for games?
+
+Not today, and not because of the language. It compiled ordinary Rust unchanged, matched `rustc`
+for speed and proved everything memory-safe with no annotations. What rules it out is where its
+programs can run:
+
+- **x86-64 Linux only.** No browsers, Windows, macOS, consoles or phones.
+- **No GPU.** Hence the CPU rasterizer and the bridge. Fine at 640x360, never competitive with a
+  GPU renderer.
+- **No ecosystem.** No package manager and no windowing, audio, input or physics libraries.
+- **Everything here also compiles with plain Rust**, which has all of the above, and safe Rust
+  already gives nearly the same memory-safety guarantee.
+- **Its real selling point is untested here.** Proving behaviour (chunk borders always meet, a
+  generator is a pure function of its seed) needs hand-written contracts, which this project never
+  attempted.
+
+Where it could matter: game servers and world generation, deterministic simulation, parsers of
+untrusted input (packets, saves, mods), and offline tools. Rattle is a research preview and was
+never pitched for games; this was an off-label test.
 
 ## How this was made
 

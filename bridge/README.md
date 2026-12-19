@@ -13,4 +13,6 @@ Headless snapshot (PNG, fps, mean RGB):
     node snapshot.mjs --frames 120 --every 30 --out shot.png -- node fake-game.mjs
     node snapshot.mjs --script plan.json --out end.png -- node fake-game.mjs   # [[frames, mask], ...]
 
-Keys: arrows/WASD move, Shift thrust, Space fire, Enter restart, X brake.
+Keys: arrows/WASD move, Shift thrust, Space fire, Enter restart, X brake; C, Q, E (second key byte, used by the world example: camera mode, strafe left/right); - and + (or [ and ]) change the world's view distance (bits 11 and 12).
+The page shows the frames per second displayed and, from the server's `stats` messages, the time the game takes per frame.
+The key mask is 16 bits: bits 0..7 are packet byte 0, bits 8..15 packet byte 2 (`--keys 0x0104` = up + C).

@@ -69,7 +69,7 @@ wss.on('connection', (ws) => {
     } catch {
       return;
     }
-    if (msg && msg.type === 'keys' && Number.isInteger(msg.mask)) keys = msg.mask & 0xff;
+    if (msg && msg.type === 'keys' && Number.isInteger(msg.mask)) keys = msg.mask & 0xffff;
   });
 
   ws.on('error', () => {}); // a 'close' always follows
@@ -91,6 +91,7 @@ wss.on('connection', (ws) => {
     const frameBytes = size.width * size.height * 4;
     let last = performance.now();
 
+    let statSum = 0, statMax = 0, statCount = 0, statAt = performance.now();
     while (running) {
       const t0 = performance.now();
       const dt = clamp(Math.round(t0 - last), 1, 100);
@@ -99,6 +100,15 @@ wss.on('connection', (ws) => {
       let frame;
       try {
         frame = await game.step(keys, dt);
+        // How long the game took for this frame (simulate, render, and the pipe both ways); reported twice a second.
+        const took = performance.now() - t0;
+        statSum += took;
+        statMax = Math.max(statMax, took);
+        statCount += 1;
+        if (t0 - statAt >= 500) {
+          sendJson({ type: 'stats', stepMs: statSum / statCount, stepMax: statMax });
+          statSum = 0; statMax = 0; statCount = 0; statAt = t0;
+        }
       } catch (err) {
         if (running) finish(err.message);
         break;
