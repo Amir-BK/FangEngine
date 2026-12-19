@@ -48,7 +48,7 @@ little-endian u16). Then for every 4 bytes of input it receives (key bitmask, fr
 milliseconds, a second key bitmask, one spare byte) it writes back one RGBA frame. The game never reads a clock, so a run
 is fully determined by its input, which makes headless screenshots and soak tests trivial.
 
-## The engine (`fang/`, about 1,700 lines)
+## The engine (`fang/`, about 2,400 lines)
 
 A library crate with no dependencies beyond Rattle's `core` and `std`.
 
@@ -57,6 +57,8 @@ A library crate with no dependencies beyond Rattle's `core` and `std`.
 | `math` | `Vec3`, `Quat`, column-major `Mat4`, and its own `sin`/`cos`/`tan`/`atan2` (Rattle's floats have no plain trig methods) |
 | `mesh` | Indexed triangle meshes; generators for a cube, icosphere, lumpy rock and ship |
 | `render` | Z-buffered, flat-shaded triangle rasterizer with backface culling, near-plane clipping, frustum rejection and distance fog; depth-tested 3D lines and points |
+| `anim` | Skeletons, looping clips, cross-fading and forward kinematics |
+| `skin` | Rigidly skinned meshes (one bone per vertex), drawn with `Renderer::draw_skinned` |
 | `camera` | Quaternion-oriented perspective camera |
 | `frame` | RGBA framebuffer with depth, 2D pixels, rectangles and lines |
 | `font` | Built-in 5x7 bitmap font and number drawing (no `format!` needed) |
@@ -126,8 +128,8 @@ generated table (`examples/world/src/rigdata.rs`, made by `tools/rig/export-rig.
 `examples/world/RIG-LICENSE.txt`.
 
 View distance is adjustable while running, from 2 to 14 chunks each way (the fog and far plane
-follow). Headless at `-O3`: about 300 frames/s at the default 6 chunks with the character, and about
-135 frames/s at 14 chunks (841 chunks loaded, about 67,000 triangles in view). In the browser the
+follow). Headless at `-O3`: about 300 frames/s at the default 6 chunks with the character, and roughly
+135 to 155 frames/s at 14 chunks (841 chunks loaded, 55,000 to 67,000 triangles in view). In the browser the
 page shows the displayed rate, which the bridge caps at 60, and the time the game itself takes per
 frame.
 

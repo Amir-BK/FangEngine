@@ -383,7 +383,7 @@ fn main() {
             value(&mut r.fb, x4, 64, clamp_i32((ch.speed - ch.foot_speed()).abs() as f64));
         }
         if char_mode {
-            label(&mut r.fb, 8, HEIGHT - 12, "UP/DOWN RUN  LEFT/RIGHT CAMERA  Q/E STRAFE  SHIFT WALK  SPACE SPRINT  X CLOSE  C FLY  -/+ VIEW  ENTER SEED");
+            label(&mut r.fb, 8, HEIGHT - 12, "UP/DOWN RUN  LEFT/RIGHT TURN  Q/E STRAFE  SHIFT WALK  SPACE SPRINT  X ZOOM  C FLY  -/+ VIEW  ENTER SEED");
         } else {
             label(&mut r.fb, 8, HEIGHT - 12, "ARROWS MOVE  SHIFT UP  X DOWN  SPACE FAST  C CHARACTER  -/+ VIEW  ENTER SEED");
         }
