@@ -17,7 +17,11 @@ const [gameCmd, ...gameArgs] = userCmd.length
   ? userCmd
   : ['wsl', '-d', 'rattle', '-u', 'root', '--', '/mnt/d/Rattlesnake/build/asteroids'];
 
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+// Windows timers are only good to ~16 ms, so a plain setTimeout would halve the frame rate.
+// Yield to the event loop until the deadline instead; that costs some CPU while a client is connected.
+const waitUntil = async (deadline) => {
+  while (performance.now() < deadline) await new Promise((r) => setImmediate(r));
+};
 const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
 
 const server = http.createServer(async (req, res) => {
@@ -106,8 +110,7 @@ wss.on('connection', (ws) => {
         ws.send(frame, { binary: true });
       }
 
-      const wait = MIN_STEP_MS - (performance.now() - t0);
-      if (wait > 0) await sleep(wait);
+      await waitUntil(t0 + MIN_STEP_MS);
     }
   })();
 });

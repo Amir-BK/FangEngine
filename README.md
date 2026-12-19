@@ -18,8 +18,8 @@ no source changes.
 - Built with `rattle build --unproved` using the stage-2 compiler from Rattle's bootstrap, at commit
   `3237c14` of the Rattle repository. The final stage-5 compiler was still building at the time.
 - The code was first developed against ordinary `rustc`, in a conservative subset of Rattle's Rust
-  dialect (plain `.rs` files). The Rattle and `rustc` builds produce byte-identical frames over a
-  9,000-frame scripted run of asteroids, and for the demo scene.
+  dialect (plain `.rs` files). Over a 9,000-frame scripted run of asteroids, the Rattle and `rustc`
+  builds produce byte-identical frames at every one of the 36 frames sampled (every 250th).
 - Speed, headless at 640x360 on a Ryzen 9 9950X3D under WSL: about 550 frames/s for Rattle's default
   dev build, about 630 with `-O3`, and about 640 for `rustc -O`. Compiling Rattle's standard
   library, Fang and one example takes about 4.5 seconds.
@@ -122,6 +122,6 @@ node bridge/snapshot.mjs --frames 120 --keys 0x10 --out shot.png -- <game comman
 
 ## How this was made
 
-Written by Claude (Anthropic's AI model) in a single Claude Code session, from the prompt on the
-first line of this file. A lead session did the design and review and delegated the engine, the
+Written by Claude (Anthropic's AI model) in a single Claude Code session. The first line of this
+file is the spirit of the request, not its exact wording. A lead session did the design and review and delegated the engine, the
 game and the bridge to cheaper subagents.
