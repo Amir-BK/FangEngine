@@ -1,0 +1,161 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>FANG bridge</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #101014; overflow: hidden; }
+  body { display: flex; align-items: center; justify-content: center; }
+  canvas { display: block; image-rendering: pixelated; background: #000; }
+  #hud {
+    position: fixed; left: 8px; top: 8px; padding: 4px 8px; border-radius: 4px;
+    background: rgba(0, 0, 0, 0.5); color: #9aa; font: 12px/1.4 Consolas, monospace;
+    pointer-events: none; white-space: pre;
+  }
+  #overlay {
+    position: fixed; inset: 0; display: none; flex-direction: column;
+    align-items: center; justify-content: center; gap: 12px;
+    background: rgba(0, 0, 0, 0.7); color: #ddd; font: 16px sans-serif;
+  }
+  #overlay button { font: 14px sans-serif; padding: 6px 14px; cursor: pointer; }
+</style>
+</head>
+<body>
+<canvas id="screen" width="640" height="360"></canvas>
+<div id="hud">connecting...</div>
+<div id="overlay">
+  <div id="msg"></div>
+  <button id="reconnect">reconnect</button>
+</div>
+<script>
+const canvas = document.getElementById('screen');
+const ctx = canvas.getContext('2d');
+const hud = document.getElementById('hud');
+const overlay = document.getElementById('overlay');
+const msg = document.getElementById('msg');
+document.getElementById('reconnect').addEventListener('click', connect);
+
+const BITS = {
+  ArrowLeft: 1, KeyA: 1,
+  ArrowRight: 2, KeyD: 2,
+  ArrowUp: 4, KeyW: 4,
+  ArrowDown: 8, KeyS: 8,
+  ShiftLeft: 16, ShiftRight: 16,
+  Space: 32,
+  Enter: 64, NumpadEnter: 64,
+  KeyX: 128,
+};
+const LEGEND = 'Arrows/WASD move   Shift thrust   Space fire   Enter restart   X brake';
+
+const held = new Set();          // physical key codes currently down
+let ws = null;
+let exitMsg = null;
+let w = 640, h = 360;
+let frames = 0, fps = 0;
+
+function computeMask() {
+  let m = 0;
+  for (const code of held) m |= BITS[code];
+  return m;
+}
+
+function send(obj) {
+  if (ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(obj));
+}
+
+let lastMask = 0;
+function updateMask() {
+  const m = computeMask();
+  if (m === lastMask) return;
+  lastMask = m;
+  send({ type: 'keys', mask: m });
+}
+
+function isBridgeKey(e) { return Object.prototype.hasOwnProperty.call(BITS, e.code); }
+
+addEventListener('keydown', (e) => {
+  if (!isBridgeKey(e)) return;
+  e.preventDefault();
+  if (e.repeat) return;
+  held.add(e.code);
+  updateMask();
+});
+addEventListener('keyup', (e) => {
+  if (!isBridgeKey(e)) return;
+  e.preventDefault();
+  held.delete(e.code);
+  updateMask();
+});
+addEventListener('blur', () => {
+  held.clear();
+  updateMask();
+});
+
+function layout() {
+  const aw = innerWidth, ah = innerHeight;
+  let cw, ch;
+  if (aw / ah > w / h) { ch = ah; cw = ah * w / h; }
+  else { cw = aw; ch = aw * h / w; }
+  canvas.style.width = Math.floor(cw) + 'px';
+  canvas.style.height = Math.floor(ch) + 'px';
+}
+addEventListener('resize', layout);
+
+function showOverlay(text) {
+  msg.textContent = text;
+  overlay.style.display = 'flex';
+}
+
+function draw(buf) {
+  const px = new Uint8ClampedArray(buf);
+  if (px.length !== w * h * 4) return;
+  ctx.putImageData(new ImageData(px, w, h), 0, 0);
+  frames++;
+}
+
+function connect() {
+  if (ws) ws.onclose = null;
+  exitMsg = null;
+  const scheme = location.protocol === 'https:' ? 'wss' : 'ws';
+  ws = new WebSocket(`${scheme}://${location.host}/ws`);
+  ws.binaryType = 'arraybuffer';
+  ws.onmessage = (ev) => {
+    if (typeof ev.data === 'string') {
+      const m = JSON.parse(ev.data);
+      if (m.type === 'hello') {
+        w = m.width;
+        h = m.height;
+        canvas.width = w;
+        canvas.height = h;
+        layout();
+        overlay.style.display = 'none';
+        lastMask = -1;
+        updateMask();
+      } else if (m.type === 'exit') {
+        exitMsg = m.message || 'game exited';
+      }
+      return;
+    }
+    draw(ev.data);
+  };
+  ws.onclose = () => {
+    held.clear();
+    lastMask = 0;
+    showOverlay(exitMsg ? `Game exited: ${exitMsg}` : 'Disconnected from the game bridge.');
+    hud.textContent = 'disconnected';
+  };
+}
+
+setInterval(() => {
+  fps = frames;
+  frames = 0;
+  const live = ws && ws.readyState === WebSocket.OPEN;
+  hud.textContent = live ? `${fps} fps\n${LEGEND}` : `disconnected\n${LEGEND}`;
+}, 1000);
+
+layout();
+connect();
+</script>
+</body>
+</html>

@@ -1,0 +1,17 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "asteroids-rustc",
+      "runtimeExecutable": "node",
+      "runtimeArgs": ["D:/Rattlesnake/bridge/server.mjs", "--", "wsl", "-d", "rattle", "-u", "root", "--", "/mnt/d/Rattlesnake/build/asteroids-rustc"],
+      "port": 8787
+    },
+    {
+      "name": "asteroids",
+      "runtimeExecutable": "node",
+      "runtimeArgs": ["D:/Rattlesnake/bridge/server.mjs"],
+      "port": 8787
+    }
+  ]
+}

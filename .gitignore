@@ -1,0 +1,4 @@
+upstream/
+build/
+node_modules/
+bridge/test.png
