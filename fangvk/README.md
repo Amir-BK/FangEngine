@@ -1,17 +1,24 @@
 # fangvk
 
 A Vulkan 1.0 back end for Fang, in the same Rust dialect as the rest of the repository: the sources compile unchanged under
-rustc and under the Rattle compiler. It draws offscreen (no window, no swapchain) and reads each frame back into
-`fang::frame::Framebuffer`, so `Host::present`, the HUD font and the FANG stdin/stdout protocol keep working and the bridge
-needs no changes. The software renderer in `fang` is untouched and stays the reference.
+rustc and under the Rattle compiler. It has two modes. Offscreen (the default) draws into an image and reads each frame back
+into `fang::frame::Framebuffer`, so `Host::present`, the HUD font and the FANG stdin/stdout protocol keep working and the
+bridge needs no changes. Window mode (`worldvk --window`) opens an X window through xcb, presents through a swapchain, takes
+the keyboard from the window and draws the HUD on the GPU: no readback and no pipe. The software renderer in `fang` is
+untouched and stays the reference.
 
 - `src/sys.rs`: hand-written bindings for the part of Vulkan 1.0 that is used (constants, `#[repr(C)]` structs, one `extern "C"` block).
 - `src/gpu.rs`: `Gpu`: instance and device, 4x MSAA colour and D32 depth (reverse-Z), one render pass, a world pipeline and a
   fullscreen sky pipeline, static meshes (`upload_mesh`, `draw_mesh`, `release_mesh`), a dynamic mesh for skinned characters
-  (`draw_dynamic`), per-frame camera and environment (`begin_frame`, `end_frame`). Every `VkResult` is checked and comes back as `Err(String)`.
+  (`draw_dynamic`), per-frame camera and environment (`begin_frame`, then `end_frame` or `end_frame_present`), an overlay
+  (`hud_rect`, `hud_text`: flat rectangles in pixel coordinates drawn last, no depth, no textures), and for a window
+  (`Gpu::new_windowed`) the surface, swapchain and presentation. Every `VkResult` is checked and comes back as `Err(String)`.
+- `src/xcb.rs`: hand-written bindings for the part of libxcb that the window uses (checked against the headers like `sys.rs`).
+- `src/window.rs`: `Window`: an xcb window (title, close button, resize request) and the keyboard as the FANG 16-bit key mask.
 - `src/mesh.rs`: the 20-byte `Vertex` (position, normal as snorm8, colour as unorm8) and conversions from `fang::mesh::Batch` and skinned meshes.
 - `src/spv.rs`: GENERATED SPIR-V words. Do not edit; edit `shaders/*.{vert,frag}` and run `bash tools/shaders.sh` (needs `glslangValidator`).
-- `fang` itself has no `extern` blocks; only this crate links to `libvulkan.so.1`. `unsafe` is confined to this crate, each block with a one-line reason.
+- `src/spv.rs`'s sources are `shaders/{world,sky,hud}.{vert,frag}`.
+- `fang` itself has no `extern` blocks; only this crate links to `libvulkan.so.1` and `libxcb.so.1`. `unsafe` is confined to this crate, each block with a one-line reason.
 
 ## Binding self-check
 
@@ -19,8 +26,9 @@ The bindings were written from the specification, so they are checked against th
 
     bash tools/check-vk-layout.sh      # needs libvulkan-dev, a C compiler and rustc
 
-It parses `src/sys.rs`, compares every constant with its `VK_*` value, and compares `size_of`, `align_of` and the offset of every field of
-all 61 structs with what the C compiler says (481 checks). The same check is built with the Rattle compiler by
+It parses `src/sys.rs` and `src/xcb.rs`, compares every constant with its `VK_*` (`XCB_*`) value, and compares `size_of`, `align_of` and the
+offset of every field of all 79 structs (69 Vulkan, 10 xcb) with what the C compiler says (650 checks; it needs `libvulkan-dev` and
+`libxcb1-dev`). The same check is built with the Rattle compiler by
 `TARGET=vkcheck bash tools/build-vk.sh` (binary `build/vkcheck`), so layouts are known to agree in both.
 
 ## Build and run (in the WSL distro, as for the other examples)
@@ -29,7 +37,8 @@ all 61 structs with what the C compiler says (481 checks). The same check is bui
     bash tools/build-vk-rustc.sh       # rustc stand-in; writes build/worldvk-rustc
 
 `worldvk` is the world example (`examples/worldvk`, sharing `examples/worldlib` with the software `world`). Run it through the bridge
-like any other example (`worldvk` entry in `.claude/launch.json`). Needs a Vulkan driver (Mesa llvmpipe is enough) and `libvulkan.so.1`.
+like any other example (`worldvk` entry in `.claude/launch.json`), or in a window (below). Needs a Vulkan driver (Mesa llvmpipe is
+enough), `libvulkan.so.1` and `libxcb.so.1` (the latter only has to be loadable; offscreen never connects to X).
 
 Environment variables read by `fangvk`: `FANG_VK_VALIDATE=1` (turn on `VK_LAYER_KHRONOS_validation` and print its messages to stderr; a
 count is printed at exit; needs `vulkan-validationlayers`), `FANG_VK_MSAA=n` (1, 2, 4, 8; falls back to what the device supports),
@@ -39,12 +48,50 @@ count is printed at exit; needs `vulkan-validationlayers`), `FANG_VK_MSAA=n` (1,
 
 On any Vulkan failure the program prints one line to stderr and exits with status 1.
 
+## Window mode
+
+    bash tools/run-worldvk.sh [--gpu] [--window] [NAME=value ...]     # runs build/worldvk-o3 (BIN=path for another)
+
+`--window` (or `FANG_VK_WINDOW=1`) opens a 1280x720 (`FANG_VK_SIZE`) X window titled "FangEngine worldvk", presents through a Vulkan
+swapchain and takes keys from the window; `--gpu` sets `VK_ICD_FILENAMES` and `LD_LIBRARY_PATH` for the Mesa dzn driver (the RTX
+through D3D12; experimental) instead of the default llvmpipe. A window opened from WSL appears on the Windows desktop (WSLg).
+
+- **Keys.** The bridge's: arrows or WASD, Shift, Space, Enter, X, C, Q, E, `-`/`[` and `=`/`]`. Escape or closing the window
+  (WM_DELETE_WINDOW) ends the program with status 0.
+- **Frame time.** There is no host driving it, so `dt` is the real time between frames (1 to 100 ms, as in the protocol). The
+  offscreen mode stays clockless and deterministic.
+- **How a frame goes.** The scene is drawn at its own size (4x MSAA, then resolved) as in the offscreen mode; the HUD is drawn over
+  it by the GPU (the 5x7 font as rectangles, horizontal runs of lit pixels merged); then one command buffer blits the picture
+  to the acquired swapchain image (scaled to fit, aspect kept, black bars) and one submit and one present follow. The previous
+  frame's fence is waited for at the next `begin_frame`, so CPU work on a frame overlaps the GPU's work on the last. A window
+  resize (or an out-of-date / suboptimal swapchain) rebuilds the swapchain; the scene's render size does not change.
+- **Present mode.** FIFO (vsync) by default. `FANG_VK_VSYNC=0` asks for IMMEDIATE, else MAILBOX, else falls back to FIFO. The mode
+  actually used is printed at start and in the summary; a figure measured in FIFO is the display's rate, not the renderer's. (Under
+  WSLg the compositor, not the driver, decides what is shown; dzn in FIFO did not hold frames to 60 Hz in our runs.)
+- **Switches** (besides the offscreen ones): `FANG_VK_VSYNC=0|1`; `FANG_VK_FRAMES=n` (leave after n frames); `FANG_VK_KEYS=mask` (keys
+  held throughout, the bridge's 16-bit mask, decimal or `0x..`); `FANG_VK_SCRIPT=[[frames,mask],...]` (the snapshot tool's script
+  format, played from the first frame, then no keys; the mask bit `0x8000` is Escape); `FANG_VK_RESIZE=frame:WxH,...` (ask the
+  window manager for a size at a frame, to exercise the swapchain rebuild); `FANG_VK_CAPTURE=path` (on the last frame, also read
+  the finished picture back once, HUD included, and write it as a PPM); with `FANG_VK_VALIDATE=1` all of this runs under the
+  validation layer.
+- **Summary.** At exit one line goes to stderr: device, present mode, frames (the first 30 are left out of the statistics),
+  mean and worst frame time, the mean per-frame time of each stage (window poll, game, chunk upload, recording, HUD, waiting for the
+  previous frame's fence, acquire, submit, present), triangles, and how often the swapchain was rebuilt.
+- **Errors.** No `DISPLAY`, no X server, a driver without `VK_KHR_xcb_surface` / `VK_KHR_swapchain`, no format or present mode: one
+  line on stderr and status 1.
+
 ## Known limits
 
-- Offscreen only; one frame in flight (the frame is waited for and copied out before the next begins).
+- One frame in flight (offscreen: the frame is waited for and copied out before the next begins; window: the fence is waited for
+  at the next `begin_frame`). The window path uses one queue for drawing and presenting, one acquire semaphore and one render-finished
+  semaphore per swapchain image. A minimized window skips presenting (it does not sleep, so with vsync off it spins).
+- X only (xcb), no Wayland; no mouse, no fullscreen, no window icon or minimum size; the key map is the Linux evdev one (X keycode = evdev + 8).
+- The overlay is drawn in the scene's pixels (1280x720), so in a bigger window the text is scaled by the blit, not re-rasterized.
 - One `vkAllocateMemory` per mesh (no sub-allocator); fine for hundreds of chunks, not for tens of thousands.
 - Push constants only (no descriptor sets, no textures); flat-shaded vertices; no shadows.
 - Lighting and fog use the software renderer's formulas, evaluated per fragment in 8-bit sRGB space, so frames match in look but not bit for bit.
-- Vulkan 1.0 core only. Tested only on Mesa llvmpipe (CPU): timings say nothing about a real GPU, and a GPU where host memory is not
-  coherent (the `FANG_VK_STAGING=1` path is tested, but only on llvmpipe) has not been tried.
-- The proved build (`tools/prove.sh`) does not cover this crate: Bazel builds it fine without a verdict (`proved = False`, `cc_deps` on libvulkan, `const_eval = True` on the crate), but a verdict would need a `.rt` declaration with a `requires` for each of the 56 foreign functions.
+- Vulkan 1.0 core plus VK_KHR_surface, VK_KHR_xcb_surface and VK_KHR_swapchain. Tested on Mesa llvmpipe (CPU) and, in WSL, on an RTX 5080
+  through Mesa's experimental dzn driver (not conformant; its only host-visible memory type is uncached, so mapped readbacks are slow:
+  see the timings in the repository README). A GPU where host memory is not coherent has not been tried (the `FANG_VK_STAGING=1`
+  path is tested on llvmpipe).
+- The proved build (`tools/prove.sh`) does not cover this crate: Bazel builds it fine without a verdict (`proved = False`, `cc_deps` on libvulkan and libxcb, `const_eval = True` on the crate), but a verdict would need a `.rt` declaration with a `requires` for each of the 90 foreign functions (73 Vulkan, 17 xcb).

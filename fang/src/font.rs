@@ -154,3 +154,8 @@ pub fn draw_number(fb: &mut Framebuffer, x: i32, y: i32, scale: i32, color: Colo
     }
     (n as i32) * 6 * scale - scale
 }
+
+// The seven rows of a glyph (bit 4 is the leftmost pixel), for renderers that draw text themselves instead of through a Framebuffer.
+pub fn glyph_rows(ch: u8) -> [u8; 7] {
+    GLYPHS[glyph_index(ch)]
+}

@@ -25,11 +25,14 @@ pub struct Chunk {
     pub cy: i32,
     pub land: Batch,
     pub hn: [f32; 121], // mesh height of every node, game units
+    pub lift: Vec<u8>,  // how far the road surface stands above the terrain in each 20-unit cell (LIFT_N x LIFT_N), 0 off the roads
 }
+
+pub const LIFT_N: usize = 50;
 
 impl Chunk {
     pub fn empty() -> Chunk {
-        Chunk { live: false, cx: 0, cy: 0, land: Batch::new(), hn: [0.0f32; 121] }
+        Chunk { live: false, cx: 0, cy: 0, land: Batch::new(), hn: [0.0f32; 121], lift: Vec::new() }
     }
 }
 
@@ -173,7 +176,9 @@ pub fn build(seed: &Seed, cache: &mut Cache, look: &Look, pal: &Pal, cx: i32, cy
             }
         }
     }
-    town::add_roads(&mut b, &ctx, pal, cx, cy);
+    let mut lift = vec![0u8; LIFT_N * LIFT_N];
+    town::add_roads(&mut b, &ctx, pal, &mut lift, cx, cy);
+    ch.lift = lift;
     town::add_buildings(&mut b, &ctx, pal, cx, cy);
     scatter::add_scatter(&mut b, &ctx, pal, &ch.hn, cx, cy);
     b.finish();

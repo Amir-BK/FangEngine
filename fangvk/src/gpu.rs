@@ -3,19 +3,23 @@
 // vertices, lit and fogged per fragment), static meshes in GPU memory, one dynamic vertex buffer for things that change every
 // frame (the skinned character), and a read-back of the finished image into a fang Framebuffer.
 //
-// Frame: begin_frame, any number of draw_mesh / draw_dynamic, end_frame (which waits for the GPU and fills the framebuffer).
+// Frame: begin_frame, any number of draw_mesh / draw_dynamic / hud_*, then end_frame (offscreen: waits for the GPU and fills the
+// framebuffer) or end_frame_present (windowed, see Gpu::new_windowed: blits the finished image to a swapchain image and presents it;
+// the GPU is waited for at the next begin_frame, not before).
 //
 // Everything that can fail returns an Err(String) that names the Vulkan call and its VkResult. Handles are created in a fixed
 // order and stored as they are made, so dropping a Gpu (also one whose creation failed half way) destroys exactly what exists.
 // Tuning from the environment: FANG_VK_VALIDATE=1 enables the Khronos validation layer (messages go to stderr and are
 // counted), FANG_VK_MSAA=1|2|4|8 asks for a sample count, FANG_VK_DEVICE=n picks a physical device, FANG_VK_STAGING=1
-// forces static meshes through a staging buffer even where they could be written directly.
+// forces static meshes through a staging buffer even where they could be written directly. The window (xcb) is made by
+// fangvk::window; this module only gets its connection and id.
 
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Instant;
 
 use fang::camera::Camera;
 use fang::color::Color;
+use fang::font;
 use fang::frame::Framebuffer;
 use fang::math::Vec3;
 
@@ -34,6 +38,9 @@ pub fn validation_counts() -> (u32, u32) {
 const FRAME_PUSH_BYTES: u32 = 128;
 const SKY_PUSH_BYTES: u32 = 96;
 const DYNAMIC_BYTES: usize = 8 << 20;
+const HUD_VERTEX_BYTES: usize = 12;
+const HUD_MAX_VERTICES: usize = 60000;
+const MODULES: usize = 6;
 
 // What the scene looks like: the light, the fog and the sky. Colours are 8-bit, as everywhere in Fang.
 #[derive(Clone, Copy)]
@@ -54,8 +61,27 @@ pub struct Stats {
     pub draws: u32,
     pub culled: u32, // meshes skipped because they are outside the view
     pub submit_us: u64,
-    pub wait_us: u64,
+    pub wait_us: u64, // offscreen: waiting for the frame just submitted; windowed: waiting for the previous frame (at begin_frame)
     pub readback_us: u64,
+    pub acquire_us: u64, // windowed: getting the next swapchain image (this is where the display's refresh rate shows)
+    pub present_us: u64, // windowed: vkQueuePresentKHR
+}
+
+// One corner of an overlay rectangle: a position in normalized device coordinates and a colour. (Pixel positions are turned into
+// these by hud_rect.)
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct HudVertex {
+    x: f32,
+    y: f32,
+    color: [u8; 4],
+}
+
+// The window a Gpu presents to: the xcb connection and window id from fangvk::window::Window.
+#[derive(Clone, Copy)]
+pub struct WindowTarget {
+    pub connection: usize,
+    pub window: u32,
 }
 
 pub type MeshId = usize;
@@ -109,10 +135,30 @@ pub struct Gpu {
     dyn_mem: u64,
     dyn_ptr: *mut u8,
     dyn_cursor: usize,
-    modules: [u64; 4],
+    modules: [u64; MODULES],
     layout: u64,
     pipe_world: u64,
     pipe_sky: u64,
+    pipe_hud: u64,
+    hud_verts: Vec<HudVertex>,
+    // windowed mode (all zero offscreen)
+    windowed: bool,
+    vsync: bool,
+    target: WindowTarget,
+    surface: u64,
+    swapchain: u64,
+    sc_images: Vec<u64>,
+    sc_format: u32,
+    sc_extent: VkExtent2D,
+    present_mode: u32,
+    present_fallback: bool,
+    blit_linear: bool,
+    acquire_sem: u64,
+    render_sems: Vec<u64>,
+    submitted: bool, // a frame is on the queue and its fence not yet waited for
+    rebuild: bool,   // the swapchain no longer fits the window (or does not exist yet)
+    minimized: bool, // the window has no area: nothing to present to
+    recreations: u32,
     meshes: Vec<MeshSlot>,
     free_slots: Vec<usize>,
     pending_free: Vec<(u64, u64)>,
@@ -192,6 +238,22 @@ impl Gpu {
         Ok(g)
     }
 
+    // Creates a renderer that presents to a window (made by fangvk::window::Window, which has to outlive the Gpu): frames of
+    // width x height pixels are drawn offscreen as before and scaled to the window by a blit (the aspect ratio is kept, the rest
+    // is black). `vsync` false asks for an immediate or mailbox present mode, which falls back to FIFO where there is none.
+    pub fn new_windowed(width: i32, height: i32, target: &WindowTarget, vsync: bool) -> Result<Gpu, String> {
+        if width < 1 || height < 1 || width > 8192 || height > 8192 {
+            return Err(format!("unsupported frame size {}x{}", width, height));
+        }
+        let mut g = Gpu::blank(width, height);
+        g.windowed = true;
+        g.vsync = vsync;
+        g.target = *target;
+        // on an error `g` is dropped here and releases what had been made
+        g.init()?;
+        Ok(g)
+    }
+
     fn blank(width: i32, height: i32) -> Gpu {
         Gpu {
             width: width,
@@ -238,10 +300,29 @@ impl Gpu {
             dyn_mem: 0,
             dyn_ptr: std::ptr::null_mut(),
             dyn_cursor: 0,
-            modules: [0u64; 4],
+            modules: [0u64; MODULES],
             layout: 0,
             pipe_world: 0,
             pipe_sky: 0,
+            pipe_hud: 0,
+            hud_verts: Vec::new(),
+            windowed: false,
+            vsync: true,
+            target: WindowTarget { connection: 0, window: 0 },
+            surface: 0,
+            swapchain: 0,
+            sc_images: Vec::new(),
+            sc_format: 0,
+            sc_extent: VkExtent2D { width: 0, height: 0 },
+            present_mode: PRESENT_MODE_FIFO_KHR,
+            present_fallback: false,
+            blit_linear: false,
+            acquire_sem: 0,
+            render_sems: Vec::new(),
+            submitted: false,
+            rebuild: false,
+            minimized: false,
+            recreations: 0,
             meshes: Vec::new(),
             free_slots: Vec::new(),
             pending_free: Vec::new(),
@@ -249,12 +330,15 @@ impl Gpu {
             frame_pc: [0.0f32; 32],
             planes: [[0.0f32; 4]; 6],
             dynamic_overflow: false,
-            stats: Stats { triangles: 0, draws: 0, culled: 0, submit_us: 0, wait_us: 0, readback_us: 0 },
+            stats: Stats { triangles: 0, draws: 0, culled: 0, submit_us: 0, wait_us: 0, readback_us: 0, acquire_us: 0, present_us: 0 },
         }
     }
 
     fn init(&mut self) -> Result<(), String> {
         self.create_instance()?;
+        if self.windowed {
+            self.create_surface()?;
+        }
         self.pick_device()?;
         self.create_device()?;
         self.create_commands()?;
@@ -262,14 +346,19 @@ impl Gpu {
         self.create_render_pass()?;
         self.create_pipelines()?;
         self.create_dynamic_buffer()?;
+        if self.windowed {
+            self.create_sync()?;
+            self.create_swapchain()?;
+        }
         eprintln!(
-            "fangvk: {} ({}), {}x{}, {}x MSAA{}",
+            "fangvk: {} ({}), {}x{}, {}x MSAA{}{}",
             self.device_name,
             if self.validating { "validation on" } else { "no validation" },
             self.width,
             self.height,
             self.samples,
-            if self.staging { ", staged uploads" } else { "" }
+            if self.staging { ", staged uploads" } else { "" },
+            if self.windowed { format!(", window {}x{}, present mode {}", self.sc_extent.width, self.sc_extent.height, self.present_mode_name()) } else { String::new() }
         );
         Ok(())
     }
@@ -290,6 +379,42 @@ impl Gpu {
         self.height
     }
 
+    pub fn is_windowed(&self) -> bool {
+        self.windowed
+    }
+
+    // The swapchain's present mode: "FIFO", "IMMEDIATE" or "MAILBOX" (with " (fallback)" when FIFO is not what was asked for).
+    pub fn present_mode_name(&self) -> String {
+        let n = match self.present_mode {
+            PRESENT_MODE_IMMEDIATE_KHR => "IMMEDIATE",
+            PRESENT_MODE_MAILBOX_KHR => "MAILBOX",
+            PRESENT_MODE_FIFO_KHR => "FIFO",
+            PRESENT_MODE_FIFO_RELAXED_KHR => "FIFO_RELAXED",
+            _ => "unknown",
+        };
+        if self.present_fallback {
+            return format!("{} (fallback: the one asked for is not offered)", n);
+        }
+        n.to_string()
+    }
+
+    // How many times the swapchain was rebuilt (a window resize, or a present that said it was out of date).
+    pub fn swapchain_recreations(&self) -> u32 {
+        self.recreations
+    }
+
+    // The swapchain's size in pixels (0 x 0 while the window has no area).
+    pub fn swapchain_size(&self) -> (i32, i32) {
+        (self.sc_extent.width as i32, self.sc_extent.height as i32)
+    }
+
+    // Tells the renderer the window is now width x height: if that is not what the swapchain has, it is rebuilt at the next frame.
+    pub fn note_window_size(&mut self, width: i32, height: i32) {
+        if width != self.sc_extent.width as i32 || height != self.sc_extent.height as i32 {
+            self.rebuild = true;
+        }
+    }
+
     // ---- instance and device ---------------------------------------------------------------------------------------
 
     fn create_instance(&mut self) -> Result<(), String> {
@@ -307,8 +432,15 @@ impl Gpu {
             api_version: API_VERSION_1_0,
         };
         let layers: [*const u8; 1] = [b"VK_LAYER_KHRONOS_validation\0".as_ptr()];
-        let exts: [*const u8; 1] = [b"VK_EXT_debug_utils\0".as_ptr()];
         let n = if self.validating { 1 } else { 0 };
+        let mut exts: Vec<*const u8> = Vec::new();
+        if self.validating {
+            exts.push(b"VK_EXT_debug_utils\0".as_ptr());
+        }
+        if self.windowed {
+            exts.push(b"VK_KHR_surface\0".as_ptr());
+            exts.push(b"VK_KHR_xcb_surface\0".as_ptr());
+        }
         let info = VkInstanceCreateInfo {
             s_type: STRUCTURE_TYPE_INSTANCE_CREATE_INFO,
             p_next: null(),
@@ -316,17 +448,30 @@ impl Gpu {
             p_application_info: &app,
             enabled_layer_count: n,
             pp_enabled_layer_names: layers.as_ptr(),
-            enabled_extension_count: n,
+            enabled_extension_count: exts.len() as u32,
             pp_enabled_extension_names: exts.as_ptr(),
         };
         let mut inst: VkInstance = 0;
         // SAFETY: `info` and everything it points to outlive the call; `inst` is a valid out pointer
         let r = unsafe { vkCreateInstance(&info, null(), &mut inst) };
+        if r == ERROR_EXTENSION_NOT_PRESENT && self.windowed {
+            return Err("this Vulkan driver cannot present to an X window (it lacks VK_KHR_surface or VK_KHR_xcb_surface, or the validation layer is not installed)".to_string());
+        }
         vk("vkCreateInstance", r)?;
         self.instance = inst;
         if self.validating {
             self.create_messenger()?;
         }
+        Ok(())
+    }
+
+    fn create_surface(&mut self) -> Result<(), String> {
+        let info = VkXcbSurfaceCreateInfoKHR { s_type: STRUCTURE_TYPE_XCB_SURFACE_CREATE_INFO_KHR, p_next: null(), flags: 0, connection: self.target.connection, window: self.target.window };
+        let mut surf: u64 = 0;
+        // SAFETY: valid instance; the connection and window come from a live fangvk::window::Window
+        let r = unsafe { vkCreateXcbSurfaceKHR(self.instance, &info, null(), &mut surf) };
+        vk("vkCreateXcbSurfaceKHR", r)?;
+        self.surface = surf;
         Ok(())
     }
 
@@ -403,6 +548,9 @@ impl Gpu {
             }
         }
         if best < 0 {
+            if self.windowed {
+                return Err("no Vulkan device has a graphics queue that can present to the window".to_string());
+            }
             return Err("no Vulkan device with a graphics queue found".to_string());
         }
         let phys = devices[best as usize];
@@ -471,6 +619,15 @@ impl Gpu {
         unsafe { vkGetPhysicalDeviceQueueFamilyProperties(dev, &mut n, fams.as_mut_ptr()) };
         for i in 0..(n as usize) {
             if fams[i].queue_flags & QUEUE_GRAPHICS_BIT != 0 && fams[i].queue_count > 0 {
+                if self.surface != 0 {
+                    // windowed: the queue has to be able to present to the surface too
+                    let mut supported: u32 = 0;
+                    // SAFETY: valid physical device, a family index below the count, the surface and an out pointer
+                    let r = unsafe { vkGetPhysicalDeviceSurfaceSupportKHR(dev, i as u32, self.surface, &mut supported) };
+                    if r != SUCCESS || supported == 0 {
+                        continue;
+                    }
+                }
                 return Some(i as u32);
             }
         }
@@ -480,6 +637,7 @@ impl Gpu {
     fn create_device(&mut self) -> Result<(), String> {
         let prio: [f32; 1] = [1.0];
         let qinfo = VkDeviceQueueCreateInfo { s_type: STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO, p_next: null(), flags: 0, queue_family_index: self.family, queue_count: 1, p_queue_priorities: prio.as_ptr() };
+        let dev_exts: [*const u8; 1] = [b"VK_KHR_swapchain\0".as_ptr()];
         let info = VkDeviceCreateInfo {
             s_type: STRUCTURE_TYPE_DEVICE_CREATE_INFO,
             p_next: null(),
@@ -488,13 +646,16 @@ impl Gpu {
             p_queue_create_infos: &qinfo,
             enabled_layer_count: 0,
             pp_enabled_layer_names: null(),
-            enabled_extension_count: 0,
-            pp_enabled_extension_names: null(),
+            enabled_extension_count: if self.windowed { 1 } else { 0 },
+            pp_enabled_extension_names: dev_exts.as_ptr(),
             p_enabled_features: null(),
         };
         let mut dev: VkDevice = 0;
         // SAFETY: `info` and what it points to outlive the call
         let r = unsafe { vkCreateDevice(self.phys, &info, null(), &mut dev) };
+        if r == ERROR_EXTENSION_NOT_PRESENT && self.windowed {
+            return Err(format!("{} does not support VK_KHR_swapchain", self.device_name));
+        }
         vk("vkCreateDevice", r)?;
         self.device = dev;
         let mut q: VkQueue = 0;
@@ -885,6 +1046,8 @@ impl Gpu {
         self.modules[1] = self.shader_module(&spv::WORLD_FRAG)?;
         self.modules[2] = self.shader_module(&spv::SKY_VERT)?;
         self.modules[3] = self.shader_module(&spv::SKY_FRAG)?;
+        self.modules[4] = self.shader_module(&spv::HUD_VERT)?;
+        self.modules[5] = self.shader_module(&spv::HUD_FRAG)?;
 
         let range = VkPushConstantRange { stage_flags: SHADER_STAGE_VERTEX_BIT | SHADER_STAGE_FRAGMENT_BIT, offset: 0, size: FRAME_PUSH_BYTES };
         let linfo = VkPipelineLayoutCreateInfo {
@@ -911,6 +1074,24 @@ impl Gpu {
             VkPipelineShaderStageCreateInfo { s_type: STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, p_next: null(), flags: 0, stage: SHADER_STAGE_VERTEX_BIT, module: self.modules[2], p_name: entry, p_specialization_info: null() },
             VkPipelineShaderStageCreateInfo { s_type: STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, p_next: null(), flags: 0, stage: SHADER_STAGE_FRAGMENT_BIT, module: self.modules[3], p_name: entry, p_specialization_info: null() },
         ];
+        let hud_stages: [VkPipelineShaderStageCreateInfo; 2] = [
+            VkPipelineShaderStageCreateInfo { s_type: STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, p_next: null(), flags: 0, stage: SHADER_STAGE_VERTEX_BIT, module: self.modules[4], p_name: entry, p_specialization_info: null() },
+            VkPipelineShaderStageCreateInfo { s_type: STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, p_next: null(), flags: 0, stage: SHADER_STAGE_FRAGMENT_BIT, module: self.modules[5], p_name: entry, p_specialization_info: null() },
+        ];
+        let hud_binding = VkVertexInputBindingDescription { binding: 0, stride: HUD_VERTEX_BYTES as u32, input_rate: VERTEX_INPUT_RATE_VERTEX };
+        let hud_attrs: [VkVertexInputAttributeDescription; 2] = [
+            VkVertexInputAttributeDescription { location: 0, binding: 0, format: FORMAT_R32G32_SFLOAT, offset: 0 },
+            VkVertexInputAttributeDescription { location: 1, binding: 0, format: FORMAT_R8G8B8A8_UNORM, offset: 8 },
+        ];
+        let vin_hud = VkPipelineVertexInputStateCreateInfo {
+            s_type: STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO,
+            p_next: null(),
+            flags: 0,
+            vertex_binding_description_count: 1,
+            p_vertex_binding_descriptions: &hud_binding,
+            vertex_attribute_description_count: 2,
+            p_vertex_attribute_descriptions: hud_attrs.as_ptr(),
+        };
         let binding = VkVertexInputBindingDescription { binding: 0, stride: VERTEX_BYTES as u32, input_rate: VERTEX_INPUT_RATE_VERTEX };
         let attrs: [VkVertexInputAttributeDescription; 3] = [
             VkVertexInputAttributeDescription { location: 0, binding: 0, format: FORMAT_R32G32B32_SFLOAT, offset: 0 },
@@ -1007,7 +1188,7 @@ impl Gpu {
             p_attachments: &blend_att,
             blend_constants: [0.0; 4],
         };
-        let infos: [VkGraphicsPipelineCreateInfo; 2] = [
+        let infos: [VkGraphicsPipelineCreateInfo; 3] = [
             VkGraphicsPipelineCreateInfo {
                 s_type: STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO,
                 p_next: null(),
@@ -1050,13 +1231,36 @@ impl Gpu {
                 base_pipeline_handle: 0,
                 base_pipeline_index: -1,
             },
+            // the overlay: flat-coloured rectangles over the finished picture, no depth, no culling
+            VkGraphicsPipelineCreateInfo {
+                s_type: STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO,
+                p_next: null(),
+                flags: 0,
+                stage_count: 2,
+                p_stages: hud_stages.as_ptr(),
+                p_vertex_input_state: &vin_hud,
+                p_input_assembly_state: &assembly,
+                p_tessellation_state: null(),
+                p_viewport_state: &vstate,
+                p_rasterization_state: &raster_sky,
+                p_multisample_state: &multisample,
+                p_depth_stencil_state: &depth_sky,
+                p_color_blend_state: &blend,
+                p_dynamic_state: null(),
+                layout: layout,
+                render_pass: self.render_pass,
+                subpass: 0,
+                base_pipeline_handle: 0,
+                base_pipeline_index: -1,
+            },
         ];
-        let mut pipes: [u64; 2] = [0u64; 2];
-        // SAFETY: the infos and all they point to (locals above) live until the call returns; `pipes` has room for two
-        let r = unsafe { vkCreateGraphicsPipelines(self.device, 0, 2, infos.as_ptr(), null(), pipes.as_mut_ptr()) };
-        // a failed call may still have made one of the two, so keep whatever handles there are
+        let mut pipes: [u64; 3] = [0u64; 3];
+        // SAFETY: the infos and all they point to (locals above) live until the call returns; `pipes` has room for three
+        let r = unsafe { vkCreateGraphicsPipelines(self.device, 0, 3, infos.as_ptr(), null(), pipes.as_mut_ptr()) };
+        // a failed call may still have made some of them, so keep whatever handles there are
         self.pipe_sky = pipes[0];
         self.pipe_world = pipes[1];
+        self.pipe_hud = pipes[2];
         vk("vkCreateGraphicsPipelines", r)?;
         Ok(())
     }
@@ -1207,8 +1411,8 @@ impl Gpu {
         self.meshes[id].memory = 0;
         self.meshes[id].vertices = 0;
         self.free_slots.push(id);
-        if self.in_frame {
-            // the command buffer being recorded may still draw it: wait for the frame to end first
+        if self.in_frame || self.submitted {
+            // the command buffer being recorded, or a frame still on the queue, may draw it: free it when that frame is done
             self.pending_free.push((buf, mem));
         } else {
             self.destroy_buffer(buf, mem);
@@ -1226,6 +1430,17 @@ impl Gpu {
     pub fn begin_frame(&mut self, camera: &Camera, env: &Environment) -> Result<(), String> {
         if self.in_frame {
             return Err("begin_frame called twice without end_frame".to_string());
+        }
+        // windowed frames are not waited for when they are submitted: the command buffer, the dynamic vertex buffer and any mesh
+        // released since then are free again only now
+        let mut waited_us: u64 = 0;
+        if self.submitted {
+            let tw = Instant::now();
+            let f = self.fence;
+            self.wait_fence(f)?;
+            self.submitted = false;
+            waited_us = tw.elapsed().as_micros() as u64;
+            self.free_pending();
         }
         let aspect = (self.width as f32) / (self.height as f32);
         let view = camera.view_matrix();
@@ -1324,8 +1539,96 @@ impl Gpu {
         }
         self.dyn_cursor = 0;
         self.dynamic_overflow = false;
-        self.stats = Stats { triangles: 0, draws: 0, culled: 0, submit_us: 0, wait_us: 0, readback_us: 0 };
+        self.stats = Stats { triangles: 0, draws: 0, culled: 0, submit_us: 0, wait_us: 0, readback_us: 0, acquire_us: 0, present_us: 0 };
+        self.stats.wait_us = waited_us;
         Ok(())
+    }
+
+    // Frees the meshes that were released while a frame that might draw them was in flight.
+    fn free_pending(&mut self) {
+        let pending: Vec<(u64, u64)> = std::mem::take(&mut self.pending_free);
+        for (b, m) in pending {
+            self.destroy_buffer(b, m);
+        }
+    }
+
+    // ---- overlay (HUD) ---------------------------------------------------------------------------------------------
+
+    // Adds a solid rectangle to the overlay, drawn over the finished picture at the end of the frame. Pixel coordinates are those
+    // of the frame (the top left is 0, 0), whatever the size of the window. Drawn in the order they are added.
+    pub fn hud_rect(&mut self, x: i32, y: i32, w: i32, h: i32, c: Color) {
+        if w <= 0 || h <= 0 || self.hud_verts.len() + 6 > HUD_MAX_VERTICES {
+            return;
+        }
+        let sx = 2.0 / (self.width as f32);
+        let sy = 2.0 / (self.height as f32);
+        let x0 = (x as f32) * sx - 1.0;
+        let x1 = ((x + w) as f32) * sx - 1.0;
+        let y0 = (y as f32) * sy - 1.0;
+        let y1 = ((y + h) as f32) * sy - 1.0;
+        let col = [c.r, c.g, c.b, 255u8];
+        let a = HudVertex { x: x0, y: y0, color: col };
+        let b = HudVertex { x: x1, y: y0, color: col };
+        let d = HudVertex { x: x1, y: y1, color: col };
+        let e = HudVertex { x: x0, y: y1, color: col };
+        self.hud_verts.push(a);
+        self.hud_verts.push(b);
+        self.hud_verts.push(d);
+        self.hud_verts.push(a);
+        self.hud_verts.push(d);
+        self.hud_verts.push(e);
+    }
+
+    // Adds text in fang's 5x7 font to the overlay, as the rectangles of its lit pixels: a row of a glyph is one rectangle per run
+    // of lit pixels. A pixel of the font is `scale` pixels of the frame; a character advances 6 of them.
+    pub fn hud_text(&mut self, x: i32, y: i32, scale: i32, c: Color, text: &str) {
+        let bytes = text.as_bytes();
+        let mut cx = x;
+        for i in 0..bytes.len() {
+            let rows = font::glyph_rows(bytes[i]);
+            for row in 0..7 {
+                let bits = rows[row];
+                let mut col = 0;
+                while col < 5 {
+                    if (bits >> (4 - col)) & 1 == 0 {
+                        col += 1;
+                        continue;
+                    }
+                    let start = col;
+                    while col < 5 && (bits >> (4 - col)) & 1 != 0 {
+                        col += 1;
+                    }
+                    self.hud_rect(cx + (start as i32) * scale, y + (row as i32) * scale, ((col - start) as i32) * scale, scale, c);
+                }
+            }
+            cx += 6 * scale;
+        }
+    }
+
+    // Draws the overlay inside the render pass (so it is part of the picture that is read back or presented) and empties it.
+    fn record_overlay(&mut self) {
+        if self.hud_verts.is_empty() || !self.in_frame {
+            self.hud_verts.clear();
+            return;
+        }
+        let bytes = self.hud_verts.len() * HUD_VERTEX_BYTES;
+        if self.dyn_cursor + bytes > DYNAMIC_BYTES {
+            self.dynamic_overflow = true;
+            self.hud_verts.clear();
+            return;
+        }
+        // SAFETY: dyn_ptr maps DYNAMIC_BYTES bytes and the range [cursor, cursor + bytes) is inside them
+        unsafe { std::ptr::copy_nonoverlapping(self.hud_verts.as_ptr() as *const u8, self.dyn_ptr.add(self.dyn_cursor), bytes) };
+        let offs: [u64; 1] = [self.dyn_cursor as u64];
+        let bufs: [u64; 1] = [self.dyn_buf];
+        // SAFETY: recording inside the render pass; the overlay pipeline belongs to it; the vertices were just written
+        unsafe {
+            vkCmdBindPipeline(self.cmd, PIPELINE_BIND_POINT_GRAPHICS, self.pipe_hud);
+            vkCmdBindVertexBuffers(self.cmd, 0, 1, bufs.as_ptr(), offs.as_ptr());
+            vkCmdDraw(self.cmd, self.hud_verts.len() as u32, 1, 0, 0);
+        }
+        self.dyn_cursor += (bytes + 15) & !15usize;
+        self.hud_verts.clear();
     }
 
     // Is a sphere (centre in the renderer's space, as the draw offsets are) at least partly inside the view frustum?
@@ -1409,6 +1712,7 @@ impl Gpu {
             return Err(format!("the framebuffer is {}x{}, the renderer {}x{}", fb.width, fb.height, self.width, self.height));
         }
         let t0 = Instant::now();
+        self.record_overlay();
         // SAFETY: recording, inside the render pass
         unsafe { vkCmdEndRenderPass(self.cmd) };
         let region = VkBufferImageCopy {
@@ -1468,14 +1772,454 @@ impl Gpu {
         self.stats.wait_us = t2.duration_since(t1).as_micros() as u64;
         self.stats.readback_us = t3.duration_since(t2).as_micros() as u64;
         // meshes released during the frame can go now
-        let pending: Vec<(u64, u64)> = std::mem::take(&mut self.pending_free);
-        for (b, m) in pending {
-            self.destroy_buffer(b, m);
+        self.free_pending();
+        if self.dynamic_overflow {
+            return Err(format!("the dynamic vertex buffer ({} bytes) overflowed", DYNAMIC_BYTES));
+        }
+        Ok(())
+    }
+
+    // ---- windowed frames -------------------------------------------------------------------------------------------
+
+    // Ends the frame like end_frame, but presents it: the finished image is blitted to the next swapchain image (scaled to fit,
+    // the aspect ratio kept, black around it) and queued for display. The GPU is not waited for here but at the next begin_frame,
+    // so the CPU can start on the next frame meanwhile. `capture`: if given, the finished picture (overlay included, at the
+    // frame's own size) is also read back into it, which does wait for the GPU.
+    pub fn end_frame_present(&mut self, capture: Option<&mut Framebuffer>) -> Result<(), String> {
+        if !self.windowed {
+            return Err("end_frame_present needs a renderer made with new_windowed".to_string());
+        }
+        if !self.in_frame {
+            return Err("end_frame_present called without begin_frame".to_string());
+        }
+        let capturing = capture.is_some();
+        if let Some(fb) = capture.as_ref() {
+            if fb.width != self.width || fb.height != self.height || fb.color.len() != (self.width as usize) * (self.height as usize) * 4 {
+                return Err(format!("the capture framebuffer is not {}x{}", self.width, self.height));
+            }
+        }
+        let t0 = Instant::now();
+        self.record_overlay();
+        // SAFETY: recording, inside the render pass
+        unsafe { vkCmdEndRenderPass(self.cmd) };
+        if capturing {
+            self.record_readback();
+        }
+        // the next swapchain image; a swapchain that no longer fits is rebuilt first (and again if the driver says out of date)
+        let ta = Instant::now();
+        let mut index: u32 = 0;
+        let mut have = false;
+        let mut tries = 0;
+        while tries < 4 {
+            tries += 1;
+            if self.rebuild {
+                self.create_swapchain()?;
+            }
+            if self.minimized {
+                break;
+            }
+            // SAFETY: valid device, swapchain and semaphore (unsignaled: the last use was waited for); `index` is a valid out pointer
+            let r = unsafe { vkAcquireNextImageKHR(self.device, self.swapchain, u64::MAX, self.acquire_sem, 0, &mut index) };
+            if r == SUCCESS || r == SUBOPTIMAL_KHR {
+                have = true;
+                break;
+            }
+            if r == ERROR_OUT_OF_DATE_KHR {
+                self.rebuild = true;
+                continue;
+            }
+            vk("vkAcquireNextImageKHR", r)?;
+        }
+        if !have && !self.minimized {
+            return Err("the swapchain stays out of date".to_string());
+        }
+        let acquire_us = ta.elapsed().as_micros() as u64;
+        if have {
+            self.record_blit(index as usize);
+        }
+        // SAFETY: recording
+        let r = unsafe { vkEndCommandBuffer(self.cmd) };
+        self.in_frame = false;
+        vk("vkEndCommandBuffer", r)?;
+        let cmds: [VkCommandBuffer; 1] = [self.cmd];
+        let wait_sems: [u64; 1] = [self.acquire_sem];
+        let wait_stage: [u32; 1] = [PIPELINE_STAGE_TRANSFER_BIT];
+        let signal_sems: [u64; 1] = [if have { self.render_sems[index as usize] } else { 0 }];
+        let submit = VkSubmitInfo {
+            s_type: STRUCTURE_TYPE_SUBMIT_INFO,
+            p_next: null(),
+            wait_semaphore_count: if have { 1 } else { 0 },
+            p_wait_semaphores: wait_sems.as_ptr(),
+            p_wait_dst_stage_mask: wait_stage.as_ptr(),
+            command_buffer_count: 1,
+            p_command_buffers: cmds.as_ptr(),
+            signal_semaphore_count: if have { 1 } else { 0 },
+            p_signal_semaphores: signal_sems.as_ptr(),
+        };
+        // SAFETY: the submit info points at live locals; the fence is unsignaled
+        let r = unsafe { vkQueueSubmit(self.queue, 1, &submit, self.fence) };
+        vk("vkQueueSubmit", r)?;
+        self.submitted = true;
+        let t1 = Instant::now();
+        self.stats.acquire_us = acquire_us;
+        let whole_us = t1.duration_since(t0).as_micros() as u64;
+        self.stats.submit_us = if whole_us > acquire_us { whole_us - acquire_us } else { 0 };
+        if have {
+            let chains: [u64; 1] = [self.swapchain];
+            let indices: [u32; 1] = [index];
+            let pinfo = VkPresentInfoKHR {
+                s_type: STRUCTURE_TYPE_PRESENT_INFO_KHR,
+                p_next: null(),
+                wait_semaphore_count: 1,
+                p_wait_semaphores: signal_sems.as_ptr(),
+                swapchain_count: 1,
+                p_swapchains: chains.as_ptr(),
+                p_image_indices: indices.as_ptr(),
+                p_results: std::ptr::null_mut(),
+            };
+            // SAFETY: the present info points at live locals; the image was acquired and its blit is on the queue
+            let r = unsafe { vkQueuePresentKHR(self.queue, &pinfo) };
+            if r == ERROR_OUT_OF_DATE_KHR {
+                self.rebuild = true;
+            } else if r == SUBOPTIMAL_KHR {
+                if self.surface_extent_differs() {
+                    self.rebuild = true;
+                }
+            } else {
+                vk("vkQueuePresentKHR", r)?;
+            }
+            self.stats.present_us = t1.elapsed().as_micros() as u64;
+        }
+        if capturing {
+            let f = self.fence;
+            self.wait_fence(f)?;
+            self.submitted = false;
+            self.free_pending();
+            let n = (self.width as usize) * (self.height as usize) * 4;
+            if let Some(fb) = capture {
+                // SAFETY: the readback buffer is mapped, holds n bytes, and the fence says the GPU is done with it; fb.color has n bytes
+                unsafe { memcpy(fb.color.as_mut_ptr() as *mut std::ffi::c_void, self.readback_ptr as *const std::ffi::c_void, n) };
+            }
         }
         if self.dynamic_overflow {
             return Err(format!("the dynamic vertex buffer ({} bytes) overflowed", DYNAMIC_BYTES));
         }
         Ok(())
+    }
+
+    // Copies the finished colour image into the readback buffer (the commands only; the caller waits for the fence).
+    fn record_readback(&mut self) {
+        let region = VkBufferImageCopy {
+            buffer_offset: 0,
+            buffer_row_length: 0,
+            buffer_image_height: 0,
+            image_subresource: VkImageSubresourceLayers { aspect_mask: IMAGE_ASPECT_COLOR_BIT, mip_level: 0, base_array_layer: 0, layer_count: 1 },
+            image_offset: VkOffset3D { x: 0, y: 0, z: 0 },
+            image_extent: extent3(self.width, self.height),
+        };
+        // SAFETY: the render pass left the image in TRANSFER_SRC_OPTIMAL; the buffer holds width * height * 4 bytes
+        unsafe { vkCmdCopyImageToBuffer(self.cmd, self.color_image, IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, self.readback_buf, 1, &region) };
+        let barrier = VkBufferMemoryBarrier {
+            s_type: STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER,
+            p_next: null(),
+            src_access_mask: ACCESS_TRANSFER_WRITE_BIT,
+            dst_access_mask: ACCESS_HOST_READ_BIT,
+            src_queue_family_index: QUEUE_FAMILY_IGNORED,
+            dst_queue_family_index: QUEUE_FAMILY_IGNORED,
+            buffer: self.readback_buf,
+            offset: 0,
+            size: WHOLE_SIZE,
+        };
+        // SAFETY: recording; makes the copy's writes visible to the host reads after the fence
+        unsafe { vkCmdPipelineBarrier(self.cmd, PIPELINE_STAGE_TRANSFER_BIT, PIPELINE_STAGE_HOST_BIT, 0, 0, std::ptr::null(), 1, &barrier, 0, std::ptr::null()) };
+    }
+
+    // Records the copy of the finished picture to swapchain image `index`, scaled to fit with the aspect ratio kept.
+    fn record_blit(&mut self, index: usize) {
+        let image = self.sc_images[index];
+        let sw = self.sc_extent.width as i64;
+        let sh = self.sc_extent.height as i64;
+        let fw = self.width as i64;
+        let fh = self.height as i64;
+        // the largest rectangle of the frame's shape that fits the image, centred
+        let (mut dw, mut dh) = if sw * fh <= sh * fw { (sw, (fh * sw + fw / 2) / fw) } else { ((fw * sh + fh / 2) / fh, sh) };
+        dw = dw.max(1).min(sw);
+        dh = dh.max(1).min(sh);
+        let dx = (sw - dw) / 2;
+        let dy = (sh - dh) / 2;
+        let range = VkImageSubresourceRange { aspect_mask: IMAGE_ASPECT_COLOR_BIT, base_mip_level: 0, level_count: 1, base_array_layer: 0, layer_count: 1 };
+        let to_dst = VkImageMemoryBarrier {
+            s_type: STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER,
+            p_next: null(),
+            src_access_mask: 0,
+            dst_access_mask: ACCESS_TRANSFER_WRITE_BIT,
+            old_layout: IMAGE_LAYOUT_UNDEFINED,
+            new_layout: IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+            src_queue_family_index: QUEUE_FAMILY_IGNORED,
+            dst_queue_family_index: QUEUE_FAMILY_IGNORED,
+            image: image,
+            subresource_range: range,
+        };
+        // SAFETY: recording outside the render pass; the acquire semaphore is waited for at the transfer stage
+        unsafe { vkCmdPipelineBarrier(self.cmd, PIPELINE_STAGE_TRANSFER_BIT, PIPELINE_STAGE_TRANSFER_BIT, 0, 0, std::ptr::null(), 0, std::ptr::null(), 1, &to_dst) };
+        if dw < sw || dh < sh {
+            let black = VkClearValue { v: [0.0, 0.0, 0.0, 1.0] };
+            // SAFETY: recording; the image is in TRANSFER_DST_OPTIMAL and was created with the transfer destination usage
+            unsafe { vkCmdClearColorImage(self.cmd, image, IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &black, 1, &range) };
+        }
+        let layers = VkImageSubresourceLayers { aspect_mask: IMAGE_ASPECT_COLOR_BIT, mip_level: 0, base_array_layer: 0, layer_count: 1 };
+        let blit = VkImageBlit {
+            src_subresource: layers,
+            src_offsets: [VkOffset3D { x: 0, y: 0, z: 0 }, VkOffset3D { x: self.width, y: self.height, z: 1 }],
+            dst_subresource: layers,
+            dst_offsets: [VkOffset3D { x: dx as i32, y: dy as i32, z: 0 }, VkOffset3D { x: (dx + dw) as i32, y: (dy + dh) as i32, z: 1 }],
+        };
+        let same = dw == fw && dh == fh;
+        let filter = if self.blit_linear && !same { FILTER_LINEAR } else { FILTER_NEAREST };
+        // SAFETY: recording; the source is in TRANSFER_SRC_OPTIMAL (the render pass's final layout), the destination in TRANSFER_DST_OPTIMAL
+        unsafe { vkCmdBlitImage(self.cmd, self.color_image, IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, image, IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &blit, filter) };
+        let to_present = VkImageMemoryBarrier {
+            s_type: STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER,
+            p_next: null(),
+            src_access_mask: ACCESS_TRANSFER_WRITE_BIT,
+            dst_access_mask: 0,
+            old_layout: IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+            new_layout: IMAGE_LAYOUT_PRESENT_SRC_KHR,
+            src_queue_family_index: QUEUE_FAMILY_IGNORED,
+            dst_queue_family_index: QUEUE_FAMILY_IGNORED,
+            image: image,
+            subresource_range: range,
+        };
+        // SAFETY: recording; the semaphore signalled by the submit makes the presentation wait for all of this
+        unsafe { vkCmdPipelineBarrier(self.cmd, PIPELINE_STAGE_TRANSFER_BIT, PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, 0, 0, std::ptr::null(), 0, std::ptr::null(), 1, &to_present) };
+    }
+
+    // ---- swapchain -------------------------------------------------------------------------------------------------
+
+    fn surface_caps(&self) -> Result<VkSurfaceCapabilitiesKHR, String> {
+        let mut caps = VkSurfaceCapabilitiesKHR {
+            min_image_count: 0,
+            max_image_count: 0,
+            current_extent: VkExtent2D { width: 0, height: 0 },
+            min_image_extent: VkExtent2D { width: 0, height: 0 },
+            max_image_extent: VkExtent2D { width: 0, height: 0 },
+            max_image_array_layers: 0,
+            supported_transforms: 0,
+            current_transform: 0,
+            supported_composite_alpha: 0,
+            supported_usage_flags: 0,
+        };
+        // SAFETY: valid physical device and surface; `caps` is a valid out pointer
+        let r = unsafe { vkGetPhysicalDeviceSurfaceCapabilitiesKHR(self.phys, self.surface, &mut caps) };
+        vk("vkGetPhysicalDeviceSurfaceCapabilitiesKHR", r)?;
+        Ok(caps)
+    }
+
+    // The size the surface (the window) has now, when the driver says (an X window always has one).
+    fn surface_extent(&self) -> Result<(u32, u32), String> {
+        let caps = self.surface_caps()?;
+        let mut w = caps.current_extent.width;
+        let mut h = caps.current_extent.height;
+        if w == 0xFFFFFFFF || h == 0xFFFFFFFF {
+            // the surface takes the size of the swapchain: use the frame's, within the limits
+            w = (self.width as u32).max(caps.min_image_extent.width).min(caps.max_image_extent.width);
+            h = (self.height as u32).max(caps.min_image_extent.height).min(caps.max_image_extent.height);
+        }
+        Ok((w, h))
+    }
+
+    fn surface_extent_differs(&self) -> bool {
+        match self.surface_extent() {
+            Ok((w, h)) => w != self.sc_extent.width || h != self.sc_extent.height,
+            Err(_) => true,
+        }
+    }
+
+    fn create_sync(&mut self) -> Result<(), String> {
+        let info = VkSemaphoreCreateInfo { s_type: STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO, p_next: null(), flags: 0 };
+        let mut sem: u64 = 0;
+        // SAFETY: valid device and info
+        let r = unsafe { vkCreateSemaphore(self.device, &info, null(), &mut sem) };
+        vk("vkCreateSemaphore", r)?;
+        self.acquire_sem = sem;
+        Ok(())
+    }
+
+    // Makes the swapchain, or makes it again for the window's size now (the old one is retired and destroyed). With a window
+    // that has no area there is nothing to make: `minimized` is set and `rebuild` stays, so that the next frame tries again.
+    fn create_swapchain(&mut self) -> Result<(), String> {
+        let caps = self.surface_caps()?;
+        let (w, h) = self.surface_extent()?;
+        if w == 0 || h == 0 {
+            self.minimized = true;
+            self.rebuild = true;
+            return Ok(());
+        }
+        // the format: 8-bit UNORM, so that the blit copies the colour channels as they are
+        let mut n: u32 = 0;
+        // SAFETY: valid physical device and surface; a null array asks only for the count
+        let r = unsafe { vkGetPhysicalDeviceSurfaceFormatsKHR(self.phys, self.surface, &mut n, std::ptr::null_mut()) };
+        vk("vkGetPhysicalDeviceSurfaceFormatsKHR", r)?;
+        let mut formats: Vec<VkSurfaceFormatKHR> = vec![VkSurfaceFormatKHR { format: 0, color_space: 0 }; n as usize];
+        // SAFETY: `formats` has room for `n` entries
+        let r = unsafe { vkGetPhysicalDeviceSurfaceFormatsKHR(self.phys, self.surface, &mut n, formats.as_mut_ptr()) };
+        if r != SUCCESS && r != INCOMPLETE {
+            vk("vkGetPhysicalDeviceSurfaceFormatsKHR", r)?;
+        }
+        let mut format = 0u32;
+        for want in [FORMAT_B8G8R8A8_UNORM, FORMAT_R8G8B8A8_UNORM] {
+            for i in 0..(n as usize).min(formats.len()) {
+                if format == 0 && formats[i].format == want && formats[i].color_space == COLOR_SPACE_SRGB_NONLINEAR_KHR {
+                    format = want;
+                }
+            }
+        }
+        if format == 0 {
+            return Err("the window surface offers neither B8G8R8A8_UNORM nor R8G8B8A8_UNORM".to_string());
+        }
+        if caps.supported_usage_flags & IMAGE_USAGE_TRANSFER_DST_BIT == 0 {
+            return Err("swapchain images cannot be written by a transfer on this surface".to_string());
+        }
+        // the blit needs the formats to allow it; linear filtering is used when the source supports it
+        let mut fsrc = VkFormatProperties { linear_tiling_features: 0, optimal_tiling_features: 0, buffer_features: 0 };
+        let mut fdst = fsrc;
+        // SAFETY: valid physical device and out pointers
+        unsafe {
+            vkGetPhysicalDeviceFormatProperties(self.phys, FORMAT_R8G8B8A8_UNORM, &mut fsrc);
+            vkGetPhysicalDeviceFormatProperties(self.phys, format, &mut fdst);
+        }
+        if fsrc.optimal_tiling_features & FORMAT_FEATURE_BLIT_SRC_BIT == 0 || fdst.optimal_tiling_features & FORMAT_FEATURE_BLIT_DST_BIT == 0 {
+            return Err("this device cannot blit the frame to the swapchain format".to_string());
+        }
+        self.blit_linear = fsrc.optimal_tiling_features & FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT != 0;
+        // the present mode: FIFO always exists; without vsync an immediate (or else mailbox) mode if there is one
+        let mut pm: u32 = 0;
+        // SAFETY: valid physical device and surface; a null array asks only for the count
+        let r = unsafe { vkGetPhysicalDeviceSurfacePresentModesKHR(self.phys, self.surface, &mut pm, std::ptr::null_mut()) };
+        vk("vkGetPhysicalDeviceSurfacePresentModesKHR", r)?;
+        let mut modes: Vec<u32> = vec![0u32; pm as usize];
+        // SAFETY: `modes` has room for `pm` entries
+        let r = unsafe { vkGetPhysicalDeviceSurfacePresentModesKHR(self.phys, self.surface, &mut pm, modes.as_mut_ptr()) };
+        if r != SUCCESS && r != INCOMPLETE {
+            vk("vkGetPhysicalDeviceSurfacePresentModesKHR", r)?;
+        }
+        let mut has_fifo = false;
+        let mut has_immediate = false;
+        let mut has_mailbox = false;
+        for i in 0..modes.len() {
+            if modes[i] == PRESENT_MODE_FIFO_KHR {
+                has_fifo = true;
+            }
+            if modes[i] == PRESENT_MODE_IMMEDIATE_KHR {
+                has_immediate = true;
+            }
+            if modes[i] == PRESENT_MODE_MAILBOX_KHR {
+                has_mailbox = true;
+            }
+        }
+        let mut mode = PRESENT_MODE_FIFO_KHR;
+        self.present_fallback = false;
+        if !self.vsync {
+            if has_immediate {
+                mode = PRESENT_MODE_IMMEDIATE_KHR;
+            } else if has_mailbox {
+                mode = PRESENT_MODE_MAILBOX_KHR;
+            } else {
+                self.present_fallback = true;
+            }
+        }
+        if !has_fifo && mode == PRESENT_MODE_FIFO_KHR {
+            return Err("the window surface offers no FIFO present mode".to_string());
+        }
+        let mut count = caps.min_image_count + 1;
+        if caps.max_image_count > 0 && count > caps.max_image_count {
+            count = caps.max_image_count;
+        }
+        // opaque if the surface allows it, else the first mode it does
+        let mut alpha = COMPOSITE_ALPHA_OPAQUE_BIT_KHR;
+        if caps.supported_composite_alpha & alpha == 0 {
+            alpha = caps.supported_composite_alpha & caps.supported_composite_alpha.wrapping_neg();
+        }
+        let old = self.swapchain;
+        let info = VkSwapchainCreateInfoKHR {
+            s_type: STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR,
+            p_next: null(),
+            flags: 0,
+            surface: self.surface,
+            min_image_count: count,
+            image_format: format,
+            image_color_space: COLOR_SPACE_SRGB_NONLINEAR_KHR,
+            image_extent: VkExtent2D { width: w, height: h },
+            image_array_layers: 1,
+            image_usage: IMAGE_USAGE_TRANSFER_DST_BIT,
+            image_sharing_mode: SHARING_MODE_EXCLUSIVE,
+            queue_family_index_count: 0,
+            p_queue_family_indices: null(),
+            pre_transform: caps.current_transform,
+            composite_alpha: alpha,
+            present_mode: mode,
+            clipped: TRUE,
+            old_swapchain: old,
+        };
+        // everything that uses the old swapchain (and its semaphores) has to be over
+        // SAFETY: valid device
+        unsafe { vkDeviceWaitIdle(self.device) };
+        if self.submitted {
+            // a frame is on the queue (it is done now): its fence is signaled and has to be reset before the next submit
+            let f = self.fence;
+            self.wait_fence(f)?;
+            self.submitted = false;
+        }
+        self.free_pending();
+        let mut sc: u64 = 0;
+        // SAFETY: `info` and what it points to outlive the call; the old swapchain is retired by it
+        let r = unsafe { vkCreateSwapchainKHR(self.device, &info, null(), &mut sc) };
+        vk("vkCreateSwapchainKHR", r)?;
+        if old != 0 {
+            // SAFETY: the device is idle and the old swapchain was retired by the call above
+            unsafe { vkDestroySwapchainKHR(self.device, old, null()) };
+        }
+        self.swapchain = sc;
+        self.sc_format = format;
+        self.sc_extent = VkExtent2D { width: w, height: h };
+        self.present_mode = mode;
+        let mut ni: u32 = 0;
+        // SAFETY: valid device and swapchain; a null array asks only for the count
+        let r = unsafe { vkGetSwapchainImagesKHR(self.device, sc, &mut ni, std::ptr::null_mut()) };
+        vk("vkGetSwapchainImagesKHR", r)?;
+        let mut images: Vec<u64> = vec![0u64; ni as usize];
+        // SAFETY: `images` has room for `ni` handles
+        let r = unsafe { vkGetSwapchainImagesKHR(self.device, sc, &mut ni, images.as_mut_ptr()) };
+        if r != SUCCESS && r != INCOMPLETE {
+            vk("vkGetSwapchainImagesKHR", r)?;
+        }
+        self.sc_images = images;
+        // one render-finished semaphore per image: the presentation of an image has finished with it by the time it is acquired again
+        self.destroy_render_sems();
+        let sinfo = VkSemaphoreCreateInfo { s_type: STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO, p_next: null(), flags: 0 };
+        for _i in 0..self.sc_images.len() {
+            let mut sem: u64 = 0;
+            // SAFETY: valid device and info
+            let r = unsafe { vkCreateSemaphore(self.device, &sinfo, null(), &mut sem) };
+            if r != SUCCESS {
+                vk("vkCreateSemaphore", r)?;
+            }
+            self.render_sems.push(sem);
+        }
+        if old != 0 {
+            self.recreations += 1;
+        }
+        self.minimized = false;
+        self.rebuild = false;
+        Ok(())
+    }
+
+    fn destroy_render_sems(&mut self) {
+        let sems: Vec<u64> = std::mem::take(&mut self.render_sems);
+        for sem in sems {
+            // SAFETY: the device is idle (callers wait) and `sem` was made from it
+            unsafe { vkDestroySemaphore(self.device, sem, null()) };
+        }
     }
 }
 
@@ -1484,10 +2228,7 @@ impl Drop for Gpu {
         if self.device != 0 {
             // SAFETY: valid device; nothing can still be using what is destroyed below once the queue is idle
             unsafe { vkDeviceWaitIdle(self.device) };
-            let pending: Vec<(u64, u64)> = std::mem::take(&mut self.pending_free);
-            for (b, m) in pending {
-                self.destroy_buffer(b, m);
-            }
+            self.free_pending();
             for i in 0..self.meshes.len() {
                 let (b, m) = (self.meshes[i].buffer, self.meshes[i].memory);
                 self.meshes[i].buffer = 0;
@@ -1498,13 +2239,24 @@ impl Drop for Gpu {
             self.destroy_buffer(b, m);
             let (b, m) = (self.readback_buf, self.readback_mem);
             self.destroy_buffer(b, m);
+            self.destroy_render_sems();
             let d = self.device;
+            if self.acquire_sem != 0 {
+                // SAFETY: made from this device; the queue is idle
+                unsafe { vkDestroySemaphore(d, self.acquire_sem, null()) };
+            }
+            if self.swapchain != 0 {
+                // a swapchain exists only if the device was made with VK_KHR_swapchain (its function is not loaded otherwise)
+                // SAFETY: made from this device; the queue is idle
+                unsafe { vkDestroySwapchainKHR(d, self.swapchain, null()) };
+            }
             // SAFETY (each call below): the handle is either 0 (a no-op) or was created from this device and is idle
             unsafe {
                 vkDestroyPipeline(d, self.pipe_world, null());
                 vkDestroyPipeline(d, self.pipe_sky, null());
+                vkDestroyPipeline(d, self.pipe_hud, null());
                 vkDestroyPipelineLayout(d, self.layout, null());
-                for i in 0..4 {
+                for i in 0..MODULES {
                     vkDestroyShaderModule(d, self.modules[i], null());
                 }
                 vkDestroyFramebuffer(d, self.framebuffer, null());
@@ -1536,7 +2288,12 @@ impl Drop for Gpu {
                     destroy(self.instance, self.messenger, null());
                 }
             }
-            // SAFETY: the device is destroyed
+            if self.surface != 0 {
+                // SAFETY: the swapchain made from the surface is gone
+                unsafe { vkDestroySurfaceKHR(self.instance, self.surface, null()) };
+                self.surface = 0;
+            }
+            // SAFETY: the device and the surface are destroyed
             unsafe { vkDestroyInstance(self.instance, null()) };
             self.instance = 0;
         }

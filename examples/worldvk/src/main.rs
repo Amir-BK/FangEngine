@@ -1,24 +1,33 @@
 // Fang world on Vulkan: the same world, controls, HUD and seeds as examples/world, drawn by the GPU backend (fangvk) at
 // 1280 x 720 with multisampling, per-fragment lighting and fog, and a sky. worldlib has everything that is not drawing; this file
-// uploads each streamed chunk's batch as a GPU mesh, skins the figure on the CPU into the dynamic vertex buffer, and sends
-// the finished frame down the FANG protocol with the HUD drawn on top.
-// Environment: FANG_VK_SIZE=WxH (default 1280x720), FANG_VK_VIEW=n (starting view distance in chunks, default 8), FANG_VK_TIMING=1 (print
-// where the time goes, every 120 frames, to stderr), and fangvk's own (FANG_VK_VALIDATE, FANG_VK_MSAA, FANG_VK_DEVICE).
+// uploads each streamed chunk's batch as a GPU mesh and skins the figure on the CPU into the dynamic vertex buffer. Two ways to run:
+//   offscreen (the default): the finished frame is read back, the HUD drawn on it by the CPU, and it goes down the FANG protocol
+//     (stdin/stdout) to the bridge; no clock and no window, so a run is a function of its input.
+//   --window (or FANG_VK_WINDOW=1): a window on the X server; frames are presented through a swapchain with no readback and no pipe,
+//     the HUD is drawn by the GPU as rectangles, keys come from the window, and the time between frames is the real one.
+// Environment, both: FANG_VK_SIZE=WxH (default 1280x720), FANG_VK_VIEW=n (starting view distance in chunks, default 8), and fangvk's
+// own (FANG_VK_VALIDATE, FANG_VK_MSAA, FANG_VK_DEVICE). Offscreen: FANG_VK_TIMING=1 (print where the time goes, every 120 frames, to
+// stderr). Window: FANG_VK_VSYNC=0|1 (default 1), FANG_VK_FRAMES=n (leave after n frames), FANG_VK_KEYS=mask (keys held all the time:
+// the bridge's 16-bit mask, decimal or 0x..), FANG_VK_SCRIPT=[[frames,mask],...] (the snapshot tool's script format: keys for a
+// number of frames, in turn; then none; the mask bit 0x8000 is Escape), FANG_VK_RESIZE=frame:WxH[,frame:WxH...] (ask the window
+// manager for a new window size at a frame), FANG_VK_CAPTURE=path (write the last frame, HUD included, as a PPM).
 
 use std::time::Instant;
 
 use fang::camera::Camera;
 use fang::frame::Framebuffer;
-use fang::host::Host;
+use fang::host::{Host, Input};
 use fang::math::{Mat4, Vec3};
-use fangvk::gpu::{Environment, Gpu, MeshId};
+use fangvk::gpu::{Environment, Gpu, MeshId, WindowTarget};
 use fangvk::mesh::{push_batch, push_skinned, Vertex};
-use worldlib::game::{Game, FOG, SKY_TOP};
+use fangvk::window::{Window, KEY_ESCAPE};
+use worldlib::game::{push_label, push_value, Game, HudText, FOG, SKY_TOP};
 use worldlib::world;
 
 const DEFAULT_WIDTH: i32 = 1280;
 const DEFAULT_HEIGHT: i32 = 720;
 const DEFAULT_VIEW: i32 = 8; // chunks each way; the software world starts at 6, and a frame this size is still fast enough
+const WARMUP_FRAMES: u64 = 30; // the first frames of a window run (chunk streaming, first-use costs) are left out of its statistics
 
 fn fail(what: &str, e: String) -> ! {
     eprintln!("worldvk: {}: {}", what, e);
@@ -48,6 +57,144 @@ struct Resident {
     cx: i32,
     cy: i32,
 }
+
+fn sub0(a: u64, b: u64) -> u64 {
+    if a > b {
+        a - b
+    } else {
+        0
+    }
+}
+
+fn micros(t: Instant) -> u64 {
+    t.elapsed().as_micros() as u64
+}
+
+fn environment(reach: f32) -> Environment {
+    Environment {
+        light_dir: Vec3::new(0.45, 0.85, 0.35),
+        ambient: 0.6,
+        fog_color: FOG,
+        fog_start: (reach - 2.0) * 0.586,
+        fog_end: reach - 2.0,
+        sky_top: SKY_TOP,
+        sun_glow: 0.35,
+    }
+}
+
+// The game's world on the GPU: which chunk is in which mesh, and the scratch space of a frame.
+struct Scene {
+    resident: Vec<Resident>,
+    verts: Vec<Vertex>,
+    skin_verts: Vec<Vertex>,
+    skin_mats: Vec<Mat4>,
+    skin_posed: Vec<Vec3>,
+    camera: Camera,
+}
+
+impl Scene {
+    fn new(game: &Game) -> Scene {
+        let mut camera = Camera::new();
+        camera.near = 0.05;
+        Scene {
+            resident: vec![Resident { mesh: None, cx: 0, cy: 0 }; game.world.slots.len()],
+            verts: Vec::new(),
+            skin_verts: Vec::new(),
+            skin_mats: Vec::new(),
+            skin_posed: Vec::new(),
+            camera: camera,
+        }
+    }
+
+    // The GPU copy of every chunk that has been replaced or dropped goes now; the ones that came into view are uploaded.
+    fn upload(&mut self, gpu: &mut Gpu, game: &Game) {
+        for i in 0..game.world.slots.len() {
+            let s = &game.world.slots[i];
+            let r = self.resident[i];
+            if let Some(m) = r.mesh {
+                if !s.live || s.cx != r.cx || s.cy != r.cy {
+                    gpu.release_mesh(m);
+                    self.resident[i].mesh = None;
+                }
+            }
+        }
+        let rad = game.world.radius;
+        for dy in -rad..(rad + 1) {
+            for dx in -rad..(rad + 1) {
+                if let Some(i) = game.world.get(game.ccx + dx, game.ccy + dy) {
+                    if self.resident[i].mesh.is_none() {
+                        let s = &game.world.slots[i];
+                        self.verts.clear();
+                        push_batch(&s.land, &mut self.verts);
+                        match gpu.upload_mesh(&self.verts) {
+                            Ok(m) => self.resident[i] = Resident { mesh: Some(m), cx: s.cx, cy: s.cy },
+                            Err(e) => fail("cannot upload a chunk", e),
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // Starts the frame and records the sky, the chunks in view and the figure.
+    fn record(&mut self, gpu: &mut Gpu, game: &mut Game) {
+        let rad = game.world.radius;
+        self.camera.far = game.reach + 10.0;
+        self.camera.position = game.cam_pos;
+        self.camera.orientation = game.cam_orient;
+        if let Err(e) = gpu.begin_frame(&self.camera, &environment(game.reach)) {
+            fail("begin_frame", e);
+        }
+        for dy in -rad..(rad + 1) {
+            for dx in -rad..(rad + 1) {
+                if let Some(i) = game.world.get(game.ccx + dx, game.ccy + dy) {
+                    if let Some(m) = self.resident[i].mesh {
+                        gpu.draw_mesh(m, Vec3::new((dx * 10) as f32, 0.0, (dy * 10) as f32));
+                    }
+                }
+            }
+        }
+        let model = game.ch.pose(game.ox, game.oy);
+        self.skin_verts.clear();
+        push_skinned(game.ch.mesh(), game.ch.bones(), &model, &mut self.skin_mats, &mut self.skin_posed, &mut self.skin_verts);
+        gpu.draw_dynamic(&self.skin_verts);
+    }
+}
+
+fn new_game() -> Game {
+    let mut game = Game::new();
+    game.world.radius = DEFAULT_VIEW;
+    if let Ok(v) = std::env::var("FANG_VK_VIEW") {
+        if let Ok(n) = v.parse::<i32>() {
+            game.world.radius = n.max(world::R_MIN).min(world::R_MAX);
+        }
+    }
+    game
+}
+
+fn main() {
+    let (width, height) = frame_size();
+    let mut windowed = false;
+    if let Ok(v) = std::env::var("FANG_VK_WINDOW") {
+        windowed = v == "1";
+    }
+    let args: Vec<String> = std::env::args().collect();
+    for i in 1..args.len() {
+        if args[i] == "--window" {
+            windowed = true;
+        } else {
+            eprintln!("worldvk: unknown argument {} (the only one is --window)", args[i]);
+            std::process::exit(2);
+        }
+    }
+    if windowed {
+        run_window(width, height);
+    } else {
+        run_offscreen(width, height);
+    }
+}
+
+// ---- offscreen: through the FANG protocol ------------------------------------------------------------------------------
 
 // Time spent in each part of the frame loop, microseconds, summed over a report period.
 struct Timing {
@@ -87,12 +234,7 @@ impl Timing {
     }
 }
 
-fn micros(t: Instant) -> u64 {
-    t.elapsed().as_micros() as u64
-}
-
-fn main() {
-    let (width, height) = frame_size();
+fn run_offscreen(width: i32, height: i32) {
     let mut gpu = match Gpu::new(width, height) {
         Ok(g) => g,
         Err(e) => fail("cannot start Vulkan", e),
@@ -100,30 +242,8 @@ fn main() {
     let mut host = Host::new(width, height);
     let mut fb = Framebuffer::new(width, height);
 
-    let mut game = Game::new();
-    game.world.radius = DEFAULT_VIEW;
-    if let Ok(v) = std::env::var("FANG_VK_VIEW") {
-        if let Ok(n) = v.parse::<i32>() {
-            game.world.radius = n.max(world::R_MIN).min(world::R_MAX);
-        }
-    }
-    let mut camera = Camera::new();
-    camera.near = 0.05;
-    let env = |reach: f32| Environment {
-        light_dir: Vec3::new(0.45, 0.85, 0.35),
-        ambient: 0.6,
-        fog_color: FOG,
-        fog_start: (reach - 2.0) * 0.586,
-        fog_end: reach - 2.0,
-        sky_top: SKY_TOP,
-        sun_glow: 0.35,
-    };
-
-    let mut resident: Vec<Resident> = vec![Resident { mesh: None, cx: 0, cy: 0 }; game.world.slots.len()];
-    let mut verts: Vec<Vertex> = Vec::new();
-    let mut skin_verts: Vec<Vertex> = Vec::new();
-    let mut skin_mats: Vec<Mat4> = Vec::new();
-    let mut skin_posed: Vec<Vec3> = Vec::new();
+    let mut game = new_game();
+    let mut scene = Scene::new(&game);
     let scale = (width / 640).max(1);
     let mut timing = Timing { on: false, frames: 0, update: 0, upload: 0, record: 0, submit: 0, wait: 0, readback: 0, hud: 0, present: 0, triangles: 0 };
     if let Ok(v) = std::env::var("FANG_VK_TIMING") {
@@ -139,56 +259,12 @@ fn main() {
         game.update(&input);
         timing.update += micros(t);
 
-        // the GPU copy of every chunk that has been replaced or dropped goes now; the ones that came into view are uploaded
         let t = Instant::now();
-        for i in 0..game.world.slots.len() {
-            let s = &game.world.slots[i];
-            let r = resident[i];
-            if let Some(m) = r.mesh {
-                if !s.live || s.cx != r.cx || s.cy != r.cy {
-                    gpu.release_mesh(m);
-                    resident[i].mesh = None;
-                }
-            }
-        }
-        let rad = game.world.radius;
-        for dy in -rad..(rad + 1) {
-            for dx in -rad..(rad + 1) {
-                if let Some(i) = game.world.get(game.ccx + dx, game.ccy + dy) {
-                    if resident[i].mesh.is_none() {
-                        let s = &game.world.slots[i];
-                        verts.clear();
-                        push_batch(&s.land, &mut verts);
-                        match gpu.upload_mesh(&verts) {
-                            Ok(m) => resident[i] = Resident { mesh: Some(m), cx: s.cx, cy: s.cy },
-                            Err(e) => fail("cannot upload a chunk", e),
-                        }
-                    }
-                }
-            }
-        }
+        scene.upload(&mut gpu, &game);
         timing.upload += micros(t);
 
         let t = Instant::now();
-        camera.far = game.reach + 10.0;
-        camera.position = game.cam_pos;
-        camera.orientation = game.cam_orient;
-        if let Err(e) = gpu.begin_frame(&camera, &env(game.reach)) {
-            fail("begin_frame", e);
-        }
-        for dy in -rad..(rad + 1) {
-            for dx in -rad..(rad + 1) {
-                if let Some(i) = game.world.get(game.ccx + dx, game.ccy + dy) {
-                    if let Some(m) = resident[i].mesh {
-                        gpu.draw_mesh(m, Vec3::new((dx * 10) as f32, 0.0, (dy * 10) as f32));
-                    }
-                }
-            }
-        }
-        let model = game.ch.pose(game.ox, game.oy);
-        skin_verts.clear();
-        push_skinned(game.ch.mesh(), game.ch.bones(), &model, &mut skin_mats, &mut skin_posed, &mut skin_verts);
-        gpu.draw_dynamic(&skin_verts);
+        scene.record(&mut gpu, &mut game);
         timing.record += micros(t);
 
         if let Err(e) = gpu.end_frame(&mut fb) {
@@ -210,4 +286,340 @@ fn main() {
         timing.report();
     }
     // the GPU resources go when `gpu` is dropped, with a count of the validation messages if validation was on
+}
+
+// ---- window --------------------------------------------------------------------------------------------------------------
+
+// Every number in a string, in order (so "[[30,0],[2,4096]]" and "100:800x600" both work).
+fn numbers(s: &str) -> Vec<u64> {
+    let mut out: Vec<u64> = Vec::new();
+    let mut cur: u64 = 0;
+    let mut inside = false;
+    for b in s.bytes() {
+        if b >= 48 && b <= 57 {
+            cur = (cur * 10 + ((b - 48) as u64)).min(1_000_000_000);
+            inside = true;
+        } else if inside {
+            out.push(cur);
+            cur = 0;
+            inside = false;
+        }
+    }
+    if inside {
+        out.push(cur);
+    }
+    out
+}
+
+// A key mask in decimal or as 0x...; 0 if unset or unreadable.
+fn env_mask(name: &str) -> u16 {
+    let v = match std::env::var(name) {
+        Ok(v) => v,
+        Err(_) => return 0,
+    };
+    let t = v.trim();
+    let mut m: u64 = 0;
+    if t.starts_with("0x") || t.starts_with("0X") {
+        for b in t.bytes().skip(2) {
+            let d = if b >= 48 && b <= 57 {
+                (b - 48) as u64
+            } else if b >= 97 && b <= 102 {
+                (b - 97 + 10) as u64
+            } else if b >= 65 && b <= 70 {
+                (b - 65 + 10) as u64
+            } else {
+                eprintln!("worldvk: ignoring {}={} (not a number)", name, v);
+                return 0;
+            };
+            m = (m * 16 + d).min(0xFFFF);
+        }
+    } else {
+        for b in t.bytes() {
+            if b < 48 || b > 57 {
+                eprintln!("worldvk: ignoring {}={} (not a number)", name, v);
+                return 0;
+            }
+            m = (m * 10 + ((b - 48) as u64)).min(0xFFFF);
+        }
+    }
+    m as u16
+}
+
+fn env_frames() -> Option<u64> {
+    match std::env::var("FANG_VK_FRAMES") {
+        Ok(v) => match v.trim().parse::<u64>() {
+            Ok(n) => Some(n),
+            Err(_) => {
+                eprintln!("worldvk: ignoring FANG_VK_FRAMES={} (want a number)", v);
+                None
+            }
+        },
+        Err(_) => None,
+    }
+}
+
+// The keys of the scripted segment frame `frame` falls in (none after the last segment).
+fn script_mask(script: &[(u64, u16)], frame: u64) -> u16 {
+    let mut end: u64 = 0;
+    for i in 0..script.len() {
+        end += script[i].0;
+        if frame < end {
+            return script[i].1;
+        }
+    }
+    0
+}
+
+// Milliseconds with one decimal, as text ("7.3").
+fn tenths(ms: f64) -> String {
+    let t = (ms * 10.0 + 0.5) as i64;
+    format!("{}.{}", t / 10, t % 10)
+}
+
+// Writes the picture as a binary PPM (P6).
+fn write_ppm(path: &str, fb: &Framebuffer) -> Result<(), String> {
+    let n = (fb.width as usize) * (fb.height as usize);
+    let mut out: Vec<u8> = format!("P6\n{} {}\n255\n", fb.width, fb.height).into_bytes();
+    out.reserve(n * 3);
+    for i in 0..n {
+        out.push(fb.color[i * 4]);
+        out.push(fb.color[i * 4 + 1]);
+        out.push(fb.color[i * 4 + 2]);
+    }
+    match std::fs::write(path, out) {
+        Ok(()) => Ok(()),
+        Err(e) => Err(format!("cannot write {}: {}", path, e)),
+    }
+}
+
+// Sums of what the frames after the warm-up cost, in microseconds (and the frame times in milliseconds).
+struct WindowStats {
+    frames: u64,
+    sum_ms: f64,
+    worst_ms: f64,
+    poll: u64,
+    game: u64,
+    upload: u64,
+    record: u64,
+    hud: u64,
+    wait: u64,
+    submit: u64,
+    acquire: u64,
+    present: u64,
+    triangles: u64,
+}
+
+fn run_window(width: i32, height: i32) {
+    let vsync = match std::env::var("FANG_VK_VSYNC") {
+        Ok(v) => v != "0",
+        Err(_) => true,
+    };
+    let max_frames = env_frames();
+    let held = env_mask("FANG_VK_KEYS");
+    let mut script: Vec<(u64, u16)> = Vec::new();
+    if let Ok(v) = std::env::var("FANG_VK_SCRIPT") {
+        let nums = numbers(&v);
+        let mut i = 0;
+        while i + 1 < nums.len() {
+            script.push((nums[i], nums[i + 1].min(0xFFFF) as u16));
+            i += 2;
+        }
+    }
+    let mut resizes: Vec<(u64, i32, i32)> = Vec::new();
+    if let Ok(v) = std::env::var("FANG_VK_RESIZE") {
+        let nums = numbers(&v);
+        let mut i = 0;
+        while i + 2 < nums.len() {
+            resizes.push((nums[i], nums[i + 1] as i32, nums[i + 2] as i32));
+            i += 3;
+        }
+    }
+    let capture_path: Option<String> = match std::env::var("FANG_VK_CAPTURE") {
+        Ok(v) => Some(v),
+        Err(_) => None,
+    };
+
+    // the window is declared first so that it is dropped last: the swapchain needs its connection until it is gone
+    let mut window = match Window::open("FangEngine worldvk", width, height) {
+        Ok(w) => w,
+        Err(e) => fail("cannot open a window", e),
+    };
+    let target = WindowTarget { connection: window.connection(), window: window.id() };
+    let mut gpu = match Gpu::new_windowed(width, height, &target, vsync) {
+        Ok(g) => g,
+        Err(e) => fail("cannot start Vulkan with a window", e),
+    };
+    let mut game = new_game();
+    let mut scene = Scene::new(&game);
+    let scale = (width / 640).max(1);
+    let mut capture_fb = Framebuffer::new(if capture_path.is_some() { width } else { 1 }, if capture_path.is_some() { height } else { 1 });
+    let mut items: Vec<HudText> = Vec::new();
+    let mut stats = WindowStats { frames: 0, sum_ms: 0.0, worst_ms: 0.0, poll: 0, game: 0, upload: 0, record: 0, hud: 0, wait: 0, submit: 0, acquire: 0, present: 0, triangles: 0 };
+
+    // the frame-rate line of the HUD, refreshed every quarter of a second
+    let mut hud_fps: u64 = 0;
+    let mut hud_avg_ms: f64 = 0.0;
+    let mut hud_worst_ms: f64 = 0.0;
+    let mut hud_count: u64 = 0;
+    let mut hud_sum_ms: f64 = 0.0;
+    let mut hud_peak_ms: f64 = 0.0;
+
+    // a short run (FANG_VK_FRAMES at most the warm-up) is measured whole
+    let warmup = match max_frames {
+        Some(n) => {
+            if n <= WARMUP_FRAMES {
+                0
+            } else {
+                WARMUP_FRAMES
+            }
+        }
+        None => WARMUP_FRAMES,
+    };
+    let mut frame: u64 = 0;
+    let mut last_ms: f64 = 16.0;
+    let mut last = Instant::now();
+    loop {
+        let t = Instant::now();
+        if let Err(e) = window.poll() {
+            fail("window", e);
+        }
+        if window.take_resized() {
+            let (w, h) = window.size();
+            gpu.note_window_size(w, h);
+        }
+        for i in 0..resizes.len() {
+            if resizes[i].0 == frame {
+                if let Err(e) = window.resize(resizes[i].1, resizes[i].2) {
+                    fail("window", e);
+                }
+            }
+        }
+        let mask = window.keys() | held | script_mask(&script, frame);
+        let quit = window.closed() || mask & KEY_ESCAPE != 0;
+        let final_frame = quit || match max_frames {
+            Some(n) => frame + 1 >= n,
+            None => false,
+        };
+        let capturing = final_frame && capture_path.is_some();
+        if quit && !capturing {
+            break;
+        }
+        if let Some(0) = max_frames {
+            break;
+        }
+        let poll_us = micros(t);
+
+        let dt = (last_ms.max(1.0).min(100.0) / 1000.0) as f32;
+        let input = Input { keys: (mask & 0xFF) as u8, dt: dt, keys2: ((mask >> 8) & 0x1F) as u8 };
+        let t = Instant::now();
+        game.update(&input);
+        let game_us = micros(t);
+
+        let t = Instant::now();
+        scene.upload(&mut gpu, &game);
+        let upload_us = micros(t);
+
+        let t = Instant::now();
+        scene.record(&mut gpu, &mut game);
+        let record_us = sub0(micros(t), gpu.stats.wait_us);
+
+        let t = Instant::now();
+        items.clear();
+        game.hud_items(height, scale, gpu.stats.triangles as i32, &mut items);
+        let mode = gpu.present_mode_name();
+        let short = match mode.split(' ').next() {
+            Some(m) => m.to_string(),
+            None => String::new(),
+        };
+        let mut x = push_label(&mut items, 8 * scale, 76 * scale, scale, "FPS");
+        x = push_value(&mut items, x, 76 * scale, scale, hud_fps as i32);
+        x = push_label(&mut items, x + 6 * scale, 76 * scale, scale, "FRAME");
+        x = push_label(&mut items, x, 76 * scale, scale, &format!("{} MS", tenths(hud_avg_ms)));
+        x = push_label(&mut items, x + 6 * scale, 76 * scale, scale, "WORST");
+        x = push_label(&mut items, x, 76 * scale, scale, &format!("{} MS", tenths(hud_worst_ms)));
+        push_label(&mut items, x + 6 * scale, 76 * scale, scale, &short);
+        for it in items.iter() {
+            gpu.hud_text(it.x, it.y, it.scale, it.color, &it.text);
+        }
+        let hud_us = micros(t);
+
+        let res = if capturing { gpu.end_frame_present(Some(&mut capture_fb)) } else { gpu.end_frame_present(None) };
+        if let Err(e) = res {
+            fail("end_frame_present", e);
+        }
+
+        // the real time of this iteration (the next one's dt, the HUD line, the summary)
+        let now = Instant::now();
+        let ms = (now.duration_since(last).as_micros() as f64) / 1000.0;
+        last = now;
+        last_ms = ms;
+        hud_count += 1;
+        hud_sum_ms += ms;
+        if ms > hud_peak_ms {
+            hud_peak_ms = ms;
+        }
+        if hud_sum_ms >= 250.0 {
+            hud_fps = ((hud_count as f64) * 1000.0 / hud_sum_ms + 0.5) as u64;
+            hud_avg_ms = hud_sum_ms / (hud_count as f64);
+            hud_worst_ms = hud_peak_ms;
+            hud_count = 0;
+            hud_sum_ms = 0.0;
+            hud_peak_ms = 0.0;
+        }
+        if frame >= warmup {
+            stats.frames += 1;
+            stats.sum_ms += ms;
+            if ms > stats.worst_ms {
+                stats.worst_ms = ms;
+            }
+            stats.poll += poll_us;
+            stats.game += game_us;
+            stats.upload += upload_us;
+            stats.record += record_us;
+            stats.hud += hud_us;
+            stats.wait += gpu.stats.wait_us;
+            stats.submit += gpu.stats.submit_us;
+            stats.acquire += gpu.stats.acquire_us;
+            stats.present += gpu.stats.present_us;
+            stats.triangles += gpu.stats.triangles as u64;
+        }
+        if capturing {
+            if let Some(path) = capture_path.as_ref() {
+                if let Err(e) = write_ppm(path, &capture_fb) {
+                    fail("capture", e);
+                }
+            }
+        }
+        frame += 1;
+        if final_frame {
+            break;
+        }
+    }
+
+    let n = stats.frames.max(1);
+    let mean = stats.sum_ms / (n as f64);
+    eprintln!(
+        "worldvk: summary: {} | present {} | {} frames ({} measured) | frame time mean {:.2} ms ({:.1} fps) worst {:.2} ms | per frame us: poll {} game {} upload {} record {} hud {} fence-wait {} acquire {} submit {} present {} | {} triangles | swapchain rebuilt {} times, now {}x{}",
+        gpu.device_name(),
+        gpu.present_mode_name(),
+        frame,
+        stats.frames,
+        mean,
+        1000.0 / mean.max(0.000001),
+        stats.worst_ms,
+        stats.poll / n,
+        stats.game / n,
+        stats.upload / n,
+        stats.record / n,
+        stats.hud / n,
+        stats.wait / n,
+        stats.acquire / n,
+        stats.submit / n,
+        stats.present / n,
+        stats.triangles / n,
+        gpu.swapchain_recreations(),
+        gpu.swapchain_size().0,
+        gpu.swapchain_size().1
+    );
+    // the GPU resources go when `gpu` is dropped (then the window closes)
 }

@@ -49,6 +49,7 @@ pub struct Character {
     pub x: f64, // game units, the world's x
     pub y: f64, // game units, the world's y (the renderer's z)
     pub z: f64, // height of the feet, game units
+    road: f64,  // how far the road under the figure stands above the terrain, eased so a kerb is a step and not a jump
     pub yaw: f32, // heading, same convention as the cameras: forward is (-sin yaw, -cos yaw) in (x, y)
     pub speed: f32,
     pub wading: bool,
@@ -80,7 +81,7 @@ impl Character {
             natural[c] = rigdata::CLIP_SPEED[c] * upm;
         }
         let anim = Animator::new(&skel, rigdata::CLIP_IDLE);
-        Character { x: 0.0, y: 0.0, z: 0.0, yaw: 0.0, speed: 0.0, wading: false, gait: rigdata::CLIP_IDLE, skel: skel, clips: clips, mesh: mesh, anim: anim, mats: Vec::new(), units_per_metre: upm, natural: natural }
+        Character { x: 0.0, y: 0.0, z: 0.0, road: 0.0, yaw: 0.0, speed: 0.0, wading: false, gait: rigdata::CLIP_IDLE, skel: skel, clips: clips, mesh: mesh, anim: anim, mats: Vec::new(), units_per_metre: upm, natural: natural }
     }
 
     // Puts the figure at a spot, standing still, facing the way a camera with this yaw looks.
@@ -88,6 +89,7 @@ impl Character {
         self.x = x;
         self.y = y;
         self.yaw = yaw;
+        self.road = 0.0;
         self.speed = 0.0;
         self.gait = rigdata::CLIP_IDLE;
         self.anim = Animator::new(&self.skel, rigdata::CLIP_IDLE);
@@ -136,8 +138,10 @@ impl Character {
     // Stands the figure on the ground at its position (waist deep in water: it wades below the surface instead of sinking).
     pub fn ground(&mut self, world: &World) {
         let g = world.surface(self.x, self.y);
+        let step = world.footing(self.x, self.y) - g;
+        self.road += (step - self.road) * 0.3;
         self.wading = g < WATER_Y - 2.0;
-        self.z = g.max(WATER_Y - 25.0);
+        self.z = (g + self.road).max(WATER_Y - 25.0);
     }
 
     fn rate_for(&self, clip: usize, speed: f32) -> f32 {
@@ -285,7 +289,7 @@ impl Boom {
             let sx = px + (cx - px) * f;
             let sy = py + (cy - py) * f;
             let sa = pa + (ca - pa) * f;
-            let g = world.surface(sx, sy).max(WATER_Y);
+            let g = world.footing(sx, sy).max(WATER_Y);
             if sa < g + CLEARANCE {
                 limit = ((i - 1) as f32) / (steps as f32);
                 break;
@@ -301,7 +305,7 @@ impl Boom {
         let x = px + (cx - px) * t;
         let y = py + (cy - py) * t;
         let mut alt = pa + (ca - pa) * t;
-        let g = world.surface(x, y).max(WATER_Y);
+        let g = world.footing(x, y).max(WATER_Y);
         if alt < g + CLEARANCE {
             alt = g + CLEARANCE;
         }

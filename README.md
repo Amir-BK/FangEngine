@@ -153,27 +153,37 @@ rasterizer: 1280x720, 4x multisampling, lighting and fog per fragment, and a sky
   declarations in Rattle, and a link step that joins the program to a small C-linked image that
   pulls in `libvulkan.so.1`. No compiler fork. The bindings (61 structs) are hand-written and a
   script checks every size, offset and constant against the system Vulkan header.
-- **Offscreen.** There is no window or swapchain yet. Each frame is rendered offscreen, read back
-  and sent through the same protocol and bridge as everything else.
+- **Window or browser.** `worldvk --window` opens a window (xcb bindings, also hand-written),
+  presents through a swapchain and reads the keyboard from the window; the HUD is drawn on the GPU.
+  Without `--window` each frame is rendered offscreen, read back and sent through the same protocol
+  and bridge as everything else.
 - **Checked.** The Khronos validation layers report no errors or warnings over scripted runs and a
   6,500-frame soak. Rattle dev, Rattle `-O3` and `rustc` builds give byte-identical frames. The
   software world example is bit-for-bit unchanged.
-- **Runs on a real GPU, but getting the pixels out dominates.** Tested on an RTX 5080 through
-  Mesa's Vulkan-on-D3D12 driver in WSL (built from source; experimental and not conformant), and
-  on Mesa's CPU driver llvmpipe. With about 99,000 triangles in view at 1280x720 with 4x
-  multisampling, the GPU renders a frame in about 1.8 ms where llvmpipe takes about 13.5 ms. But
-  with no window, every frame is read back (about 5 ms from uncached GPU memory) and piped to the
-  bridge (about 4 ms), so end to end it is about 80 frames/s at the default view and 67 at the
-  maximum, against 84 and 62 on llvmpipe, and 322 and 185 for the software rasterizer at 640x360.
-  A window with a swapchain would remove both costs; that is not built. Validation is clean on
-  both drivers.
-- **Not proved.** A verified build refuses the 56 foreign functions until each is given a contract
+- **On a real GPU.** Tested on an RTX 5080 through Mesa's Vulkan-on-D3D12 driver in WSL (built
+  from source; experimental and not conformant) and on Mesa's CPU driver, llvmpipe. 1280x720, 4x
+  multisampling, vsync off, on a Ryzen 9 9950X3D:
+
+  | | RTX 5080 | llvmpipe (CPU) |
+  |---|---|---|
+  | Window, default view (28,000 triangles) | about 210 frames/s | about 110 |
+  | Window, maximum view (91,000 triangles) | 185 to 215 | 52 |
+  | Browser bridge, default view | 80 | 84 |
+  | Browser bridge, maximum view | 67 | 62 |
+
+  In the window, the GPU's frame is mostly the present call (3 to 4 ms through WSLg's compositor;
+  one run in several it drops to 0.4 ms and the rate passes 700). Through the bridge, reading the
+  frame back (5 ms) and the pipe (4 ms) cost more than rendering. Validation is clean on both
+  drivers, including forced swapchain rebuilds. The software rasterizer does 322 and 185 at 640x360.
+  The real keyboard and the window's close button were exercised only with synthetic X events.
+- **Not proved.** A verified build refuses the 90 foreign functions (73 Vulkan, 17 xcb) until each is given a contract
   in Rattle's proof language, and fangvk's own pointer code would then need proofs too. The
   unverified build works. The rest of the repository is still proved.
 - **Shaders are GLSL**, compiled to SPIR-V by `tools/shaders.sh` and committed as a generated table.
 
-Build with `bash tools/build-vk.sh -O3` (needs `libvulkan.so.1` and a C compiler), run the
-`worldvk` binary through the bridge like the others. See `fangvk/README.md`.
+Build with `bash tools/build-vk.sh -O3` (needs `libvulkan.so.1`, `libxcb.so.1` and a C compiler).
+Run `bash tools/run-worldvk.sh --window` for a window (`--gpu` selects the D3D12 driver in WSL), or
+run the `worldvk` binary through the bridge like the others. See `fangvk/README.md`.
 
 Prior art: [RattleSnake](https://github.com/SamG-Coder/RattleSnake) runs Vulkan and DirectX 12
 natively on Windows by way of a forked compiler that lowers Rattle to C, and
@@ -282,8 +292,8 @@ programs can run:
 - **x86-64 Linux only.** No browsers, Windows, macOS, consoles or phones.
 - **A GPU is reachable, with caveats.** An earlier version of this page said there was no route to
   a GPU. That was wrong: Rattle's C interface reaches the Vulkan loader (see the Vulkan backend
-  above). But that code is outside the proofs, there is still no window, and on WSL the GPU is only
-  reachable through an experimental driver.
+  above). But that code is outside the proofs, the window needed hand-written X11 bindings, and on WSL
+  the GPU is only reachable through an experimental driver.
 - **No ecosystem.** No package manager and no windowing, audio, input or physics libraries.
 - **Everything here also compiles with plain Rust**, which has all of this without the caveats, and safe Rust
   already gives nearly the same memory-safety guarantee.

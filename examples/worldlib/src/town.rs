@@ -9,6 +9,7 @@ use worldgen::rng::MixRng;
 use worldgen::roads::{dir_x, dir_y, OMT, WN};
 use worldgen::terrain::{Ctx, STOREY};
 
+use crate::chunk::LIFT_N;
 use crate::gfx::Pal;
 use crate::shapes::{pt, quad_pts, tri_pts};
 
@@ -33,7 +34,7 @@ fn open_node(ctx: &Ctx, x: i32, y: i32) -> bool {
 }
 
 // A flat quad on the ground in the frame of a road: origin (ax, ay), direction (dx, dy), t along it, o across (to the left).
-fn road_quad(b: &mut Batch, ctx: &Ctx, ox: f64, oy: f64, ax: f64, ay: f64, dx: f64, dy: f64, t0: f64, t1: f64, o0: f64, o1: f64, lift: f64, col: Color) {
+fn road_quad(b: &mut Batch, ctx: &Ctx, lifts: &mut Vec<u8>, ox: f64, oy: f64, ax: f64, ay: f64, dx: f64, dy: f64, t0: f64, t1: f64, o0: f64, o1: f64, lift: f64, col: Color) {
     let nx = -dy;
     let ny = dx;
     let x00 = ax + dx * t0 + nx * o0;
@@ -48,12 +49,28 @@ fn road_quad(b: &mut Batch, ctx: &Ctx, ox: f64, oy: f64, ax: f64, ay: f64, dx: f
     let h10 = ctx.ground(x10, y10) + lift;
     let h11 = ctx.ground(x11, y11) + lift;
     let h01 = ctx.ground(x01, y01) + lift;
+    // remember the lift of the asphalt and kerbs for whoever stands here (lane markings are too thin to matter)
+    if lift < LIFT_DASH && lifts.len() == LIFT_N * LIFT_N {
+        let cell = 1000.0 / (LIFT_N as f64);
+        let cx0 = (((x00.min(x11) - ox) / cell).floor() as i32).max(0);
+        let cx1 = (((x00.max(x11) - ox) / cell).ceil() as i32).min(LIFT_N as i32);
+        let cy0 = (((y00.min(y11) - oy) / cell).floor() as i32).max(0);
+        let cy1 = (((y00.max(y11) - oy) / cell).ceil() as i32).min(LIFT_N as i32);
+        for yy in cy0..cy1 {
+            for xx in cx0..cx1 {
+                let i = (yy as usize) * LIFT_N + (xx as usize);
+                if (lifts[i] as f64) < lift {
+                    lifts[i] = lift as u8;
+                }
+            }
+        }
+    }
     let low = h00.min(h10).min(h11).min(h01) - 200.0;
     let below = pt((x00 + x11) * 0.5 - ox, low, (y00 + y11) * 0.5 - oy);
     quad_pts(b, pt(x00 - ox, h00, y00 - oy), pt(x10 - ox, h10, y10 - oy), pt(x11 - ox, h11, y11 - oy), pt(x01 - ox, h01, y01 - oy), below, col);
 }
 
-pub fn add_roads(b: &mut Batch, ctx: &Ctx, pal: &Pal, cx: i32, cy: i32) {
+pub fn add_roads(b: &mut Batch, ctx: &Ctx, pal: &Pal, lifts: &mut Vec<u8>, cx: i32, cy: i32) {
     let x_lo = (cx as f64) * 1000.0;
     let y_lo = (cy as f64) * 1000.0;
     let x_hi = x_lo + 1000.0;
@@ -85,15 +102,15 @@ pub fn add_roads(b: &mut Batch, ctx: &Ctx, pal: &Pal, cx: i32, cy: i32) {
             }
             let patch = hash2(s[0] * 11 + (st as i32), s[1] * 7 + s[3] * 3, 91) > 0.82;
             let asphalt = if patch { pal.asphalt_patch } else { pal.asphalt };
-            road_quad(b, ctx, x_lo, y_lo, ax, ay, dx, dy, t0, t1, -CURB_IN, CURB_IN, LIFT_ASPHALT, asphalt);
+            road_quad(b, ctx, lifts, x_lo, y_lo, ax, ay, dx, dy, t0, t1, -CURB_IN, CURB_IN, LIFT_ASPHALT, asphalt);
             let k0 = t0.max(kt0);
             let k1 = t1.min(kt1);
             if k1 > k0 {
-                road_quad(b, ctx, x_lo, y_lo, ax, ay, dx, dy, k0, k1, CURB_IN, HALF, LIFT_KERB, pal.kerb);
-                road_quad(b, ctx, x_lo, y_lo, ax, ay, dx, dy, k0, k1, -HALF, -CURB_IN, LIFT_KERB, pal.kerb);
+                road_quad(b, ctx, lifts, x_lo, y_lo, ax, ay, dx, dy, k0, k1, CURB_IN, HALF, LIFT_KERB, pal.kerb);
+                road_quad(b, ctx, lifts, x_lo, y_lo, ax, ay, dx, dy, k0, k1, -HALF, -CURB_IN, LIFT_KERB, pal.kerb);
             }
             if st % 2 == 0 && t0 >= kt0 && t1 <= kt1 {
-                road_quad(b, ctx, x_lo, y_lo, ax, ay, dx, dy, t0 + 16.0, t1 - 16.0, -5.0, 5.0, LIFT_DASH, pal.dash);
+                road_quad(b, ctx, lifts, x_lo, y_lo, ax, ay, dx, dy, t0 + 16.0, t1 - 16.0, -5.0, 5.0, LIFT_DASH, pal.dash);
             }
         }
     }
@@ -111,7 +128,7 @@ pub fn add_roads(b: &mut Batch, ctx: &Ctx, pal: &Pal, cx: i32, cy: i32) {
                 continue;
             }
             if open_node(ctx, nx, ny) {
-                road_quad(b, ctx, x_lo, y_lo, px, py, 1.0, 0.0, -HALF, HALF, -HALF, HALF, LIFT_ASPHALT, pal.asphalt);
+                road_quad(b, ctx, lifts, x_lo, y_lo, px, py, 1.0, 0.0, -HALF, HALF, -HALF, HALF, LIFT_ASPHALT, pal.asphalt);
             }
         }
     }

@@ -6,7 +6,7 @@ use worldgen::colour::Look;
 use worldgen::roads::floor_div;
 use worldgen::terrain::Cache;
 
-use crate::chunk::{build, surf, Chunk};
+use crate::chunk::{build, surf, Chunk, LIFT_N};
 use crate::gfx::Pal;
 
 pub const R_MIN: i32 = 2;
@@ -141,6 +141,28 @@ impl World {
         let cy = (gy / 1000.0).floor() as i32;
         match self.get(cx, cy) {
             Some(i) => surf(&self.slots[i].hn, gx - (cx as f64) * 1000.0, gy - (cy as f64) * 1000.0),
+            None => 0.0,
+        }
+    }
+
+    // Height of what is drawn to stand on: the terrain mesh, or the road surface where there is one.
+    pub fn footing(&self, gx: f64, gy: f64) -> f64 {
+        let cx = (gx / 1000.0).floor() as i32;
+        let cy = (gy / 1000.0).floor() as i32;
+        match self.get(cx, cy) {
+            Some(i) => {
+                let c = &self.slots[i];
+                let lx = gx - (cx as f64) * 1000.0;
+                let ly = gy - (cy as f64) * 1000.0;
+                let mut h = surf(&c.hn, lx, ly);
+                if c.lift.len() == LIFT_N * LIFT_N {
+                    let n = LIFT_N as f64;
+                    let xi = ((lx * n / 1000.0) as usize).min(LIFT_N - 1);
+                    let yi = ((ly * n / 1000.0) as usize).min(LIFT_N - 1);
+                    h += c.lift[yi * LIFT_N + xi] as f64;
+                }
+                h
+            }
             None => 0.0,
         }
     }

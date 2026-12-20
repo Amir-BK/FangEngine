@@ -316,63 +316,73 @@ impl Game {
     // Draws the HUD onto `fb` with every size multiplied by `scale` (1 is the 640 x 360 layout). `tris` is the number of
     // triangles the renderer drew.
     pub fn draw_hud(&self, fb: &mut Framebuffer, scale: i32, tris: i32) {
+        let mut items: Vec<HudText> = Vec::new();
+        self.hud_items(fb.height, scale, tris, &mut items);
+        for it in items.iter() {
+            font::draw_text(fb, it.x, it.y, it.scale, it.color, &it.text);
+        }
+    }
+
+    // The HUD as a list of texts to draw, in drawing order (a shadow comes before the text over it): the one description that
+    // every renderer draws from. `height` is the frame's height in pixels.
+    pub fn hud_items(&self, height: i32, scale: i32, tris: i32, out: &mut Vec<HudText>) {
         let s = scale;
-        let height = fb.height;
-        font::draw_text(fb, 9 * s, 9 * s, 2 * s, Color::rgb(30, 40, 60), "FANG WORLD");
-        font::draw_text(fb, 8 * s, 8 * s, 2 * s, Color::WHITE, "FANG WORLD");
+        out.push(HudText { x: 9 * s, y: 9 * s, scale: 2 * s, color: shadow(), text: "FANG WORLD".to_string() });
+        out.push(HudText { x: 8 * s, y: 8 * s, scale: 2 * s, color: Color::WHITE, text: "FANG WORLD".to_string() });
         let ch = &self.ch;
         let cam = &self.cam;
         let world = &self.world;
-        let mut x = label(fb, 8 * s, 28 * s, s, "SEED");
-        x = label(fb, x, 28 * s, s, SEEDS[world.seed_idx]);
+        let mut x = push_label(out, 8 * s, 28 * s, s, "SEED");
+        x = push_label(out, x, 28 * s, s, SEEDS[world.seed_idx]);
         let (bx, by) = if self.char_mode { (ch.x, ch.y) } else { (cam.x, cam.y) };
         let b = biome_at(&world.seed, bx, by);
-        label(fb, x, 28 * s, s, biome_name(b));
-        let mut x2 = label(fb, 8 * s, 40 * s, s, if self.char_mode { "CHARACTER" } else { "FREE-FLY" });
-        x2 = label(fb, x2, 40 * s, s, "X");
-        x2 = value(fb, x2, 40 * s, s, clamp_i32(if self.char_mode { ch.x } else { cam.x }));
-        x2 = label(fb, x2, 40 * s, s, "Y");
-        x2 = value(fb, x2, 40 * s, s, clamp_i32(if self.char_mode { ch.y } else { cam.y }));
+        push_label(out, x, 28 * s, s, biome_name(b));
+        let mut x2 = push_label(out, 8 * s, 40 * s, s, if self.char_mode { "CHARACTER" } else { "FREE-FLY" });
+        x2 = push_label(out, x2, 40 * s, s, "X");
+        x2 = push_value(out, x2, 40 * s, s, clamp_i32(if self.char_mode { ch.x } else { cam.x }));
+        x2 = push_label(out, x2, 40 * s, s, "Y");
+        x2 = push_value(out, x2, 40 * s, s, clamp_i32(if self.char_mode { ch.y } else { cam.y }));
         if self.char_mode {
-            x2 = label(fb, x2, 40 * s, s, "PACE");
-            label(fb, x2, 40 * s, s, GAIT_NAMES[ch.gait]);
+            x2 = push_label(out, x2, 40 * s, s, "PACE");
+            push_label(out, x2, 40 * s, s, GAIT_NAMES[ch.gait]);
         } else {
-            x2 = label(fb, x2, 40 * s, s, "ALT");
-            value(fb, x2, 40 * s, s, clamp_i32(cam.alt - self.ground));
+            x2 = push_label(out, x2, 40 * s, s, "ALT");
+            push_value(out, x2, 40 * s, s, clamp_i32(cam.alt - self.ground));
         }
-        let mut x3 = label(fb, 8 * s, 52 * s, s, "CHUNK");
-        x3 = value(fb, x3, 52 * s, s, self.ccx);
-        x3 = value(fb, x3, 52 * s, s, self.ccy);
-        x3 = label(fb, x3 + 6 * s, 52 * s, s, "LOADED");
-        x3 = value(fb, x3, 52 * s, s, world.live as i32);
-        x3 = label(fb, x3 + 6 * s, 52 * s, s, "VIEW");
-        value(fb, x3, 52 * s, s, world.radius);
-        let mut x4 = label(fb, 8 * s, 64 * s, s, "TRIS");
-        x4 = value(fb, x4, 64 * s, s, tris);
-        x4 = label(fb, x4 + 6 * s, 64 * s, s, "SPEED");
-        x4 = value(fb, x4, 64 * s, s, clamp_i32(self.speed_now as f64));
+        let mut x3 = push_label(out, 8 * s, 52 * s, s, "CHUNK");
+        x3 = push_value(out, x3, 52 * s, s, self.ccx);
+        x3 = push_value(out, x3, 52 * s, s, self.ccy);
+        x3 = push_label(out, x3 + 6 * s, 52 * s, s, "LOADED");
+        x3 = push_value(out, x3, 52 * s, s, world.live as i32);
+        x3 = push_label(out, x3 + 6 * s, 52 * s, s, "VIEW");
+        push_value(out, x3, 52 * s, s, world.radius);
+        let mut x4 = push_label(out, 8 * s, 64 * s, s, "TRIS");
+        x4 = push_value(out, x4, 64 * s, s, tris);
+        x4 = push_label(out, x4 + 6 * s, 64 * s, s, "SPEED");
+        x4 = push_value(out, x4, 64 * s, s, clamp_i32(self.speed_now as f64));
         if self.char_mode {
-            x4 = label(fb, x4 + 6 * s, 64 * s, s, "SLIDE");
-            value(fb, x4, 64 * s, s, clamp_i32((ch.speed - ch.foot_speed()).abs() as f64));
+            x4 = push_label(out, x4 + 6 * s, 64 * s, s, "SLIDE");
+            push_value(out, x4, 64 * s, s, clamp_i32((ch.speed - ch.foot_speed()).abs() as f64));
         }
         if self.char_mode {
-            label(fb, 8 * s, height - 12 * s, s, "UP/DOWN RUN  LEFT/RIGHT TURN  Q/E STRAFE  SHIFT WALK  SPACE SPRINT  X ZOOM  C FLY  -/+ VIEW  ENTER SEED");
+            push_label(out, 8 * s, height - 12 * s, s, "UP/DOWN RUN  LEFT/RIGHT TURN  Q/E STRAFE  SHIFT WALK  SPACE SPRINT  X ZOOM  C FLY  -/+ VIEW  ENTER SEED");
         } else {
-            label(fb, 8 * s, height - 12 * s, s, "ARROWS MOVE  SHIFT UP  X DOWN  SPACE FAST  C CHARACTER  -/+ VIEW  ENTER SEED");
+            push_label(out, 8 * s, height - 12 * s, s, "ARROWS MOVE  SHIFT UP  X DOWN  SPACE FAST  C CHARACTER  -/+ VIEW  ENTER SEED");
         }
     }
 }
 
-fn draw_signed(fb: &mut Framebuffer, x: i32, y: i32, scale: i32, col: Color, v: i32) -> i32 {
-    let mut cx = x;
-    let mut mag = v as i64;
-    if v < 0 {
-        font::draw_char(fb, cx, y, scale, col, 45);
-        cx += 6 * scale;
-        mag = 0 - mag;
-    }
-    let w = font::draw_number(fb, cx, y, scale, col, mag as u32);
-    cx + w + 6 * scale
+// One piece of HUD text: where, how big (a pixel of the 5x7 font is `scale` pixels), what colour.
+pub struct HudText {
+    pub x: i32,
+    pub y: i32,
+    pub scale: i32,
+    pub color: Color,
+    pub text: String,
+}
+
+fn shadow() -> Color {
+    Color::rgb(30, 40, 60)
 }
 
 fn clamp_i32(v: f64) -> i32 {
@@ -385,13 +395,18 @@ fn clamp_i32(v: f64) -> i32 {
     v as i32
 }
 
-fn label(fb: &mut Framebuffer, x: i32, y: i32, scale: i32, text: &str) -> i32 {
-    font::draw_text(fb, x + scale, y + scale, scale, Color::rgb(30, 40, 60), text);
-    font::draw_text(fb, x, y, scale, Color::WHITE, text);
+// A label: white text over a one-pixel shadow. Returns the x where the next item goes.
+pub fn push_label(out: &mut Vec<HudText>, x: i32, y: i32, scale: i32, text: &str) -> i32 {
+    out.push(HudText { x: x + scale, y: y + scale, scale: scale, color: shadow(), text: text.to_string() });
+    out.push(HudText { x: x, y: y, scale: scale, color: Color::WHITE, text: text.to_string() });
     x + font::text_width(text, scale) + 6 * scale
 }
 
-fn value(fb: &mut Framebuffer, x: i32, y: i32, scale: i32, v: i32) -> i32 {
-    draw_signed(fb, x + scale, y + scale, scale, Color::rgb(30, 40, 60), v);
-    draw_signed(fb, x, y, scale, Color::rgb(255, 244, 200), v)
+// A number in the value colour over a shadow. Returns the x where the next item goes.
+pub fn push_value(out: &mut Vec<HudText>, x: i32, y: i32, scale: i32, v: i32) -> i32 {
+    let text = format!("{}", v);
+    out.push(HudText { x: x + scale, y: y + scale, scale: scale, color: shadow(), text: text.clone() });
+    let next = x + font::text_width(&text, scale) + 6 * scale;
+    out.push(HudText { x: x, y: y, scale: scale, color: Color::rgb(255, 244, 200), text: text });
+    next
 }

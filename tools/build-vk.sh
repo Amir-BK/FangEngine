@@ -1,5 +1,5 @@
 #!/bin/bash
-# Builds the Vulkan example (fangvk and examples/worldvk) with the Rattle compiler, on x86-64 Linux (WSL).
+# Builds the Vulkan example (fangvk and examples/worldvk) with the Rattle compiler, on x86-64 Linux (WSL). Links libvulkan and libxcb.
 # Usage: bash tools/build-vk.sh [-O3]        writes build/worldvk (build/worldvk-o3 with -O3)
 #   TARGET       the binary to build: worldvk (default), vkcheck (the struct layout check, see tools/check-vk-layout.sh)
 #   RATTLE_REPO  a checkout of github.com/anthropics/rattle (default /root/rattle)
@@ -105,7 +105,7 @@ objects=()
 for n in $STD_NAMES; do objects+=("$STD/$n.object"); done
 for d in $(closure "$TARGET" | unique); do objects+=("$W/$d.object"); done
 step "$RATTLE" "$W" "$TARGET" imports "${objects[@]}"
-cc "$W/$TARGET.imports" -pthread -l:libvulkan.so.1 -o "$W/image"
+cc "$W/$TARGET.imports" -pthread -l:libvulkan.so.1 -l:libxcb.so.1 -o "$W/image"
 step "$RATTLE" "$W" "$TARGET" link --unproved --image "$W/image" "${objects[@]}"
 OUT=$P/build/$TARGET$SUFFIX
 cp "$W/$TARGET.link" "$OUT.new" && chmod +x "$OUT.new" && mv -f "$OUT.new" "$OUT"

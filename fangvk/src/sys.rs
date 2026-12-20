@@ -30,6 +30,9 @@ pub type VkPipelineLayout = u64;
 pub type VkRenderPass = u64;
 pub type VkFramebuffer = u64;
 pub type VkFence = u64;
+pub type VkSemaphore = u64;
+pub type VkSurfaceKHR = u64;
+pub type VkSwapchainKHR = u64;
 pub type VkDebugUtilsMessengerEXT = u64;
 
 // ---- results -------------------------------------------------------------------------------------------------------
@@ -49,6 +52,9 @@ pub const ERROR_INCOMPATIBLE_DRIVER: i32 = -9;
 pub const ERROR_TOO_MANY_OBJECTS: i32 = -10;
 pub const ERROR_FORMAT_NOT_SUPPORTED: i32 = -11;
 pub const ERROR_FRAGMENTED_POOL: i32 = -12;
+pub const SUBOPTIMAL_KHR: i32 = 1000001003;
+pub const ERROR_SURFACE_LOST_KHR: i32 = -1000000000;
+pub const ERROR_OUT_OF_DATE_KHR: i32 = -1000001004;
 
 // ---- structure types -----------------------------------------------------------------------------------------------
 pub const STRUCTURE_TYPE_APPLICATION_INFO: u32 = 0;
@@ -58,6 +64,7 @@ pub const STRUCTURE_TYPE_DEVICE_CREATE_INFO: u32 = 3;
 pub const STRUCTURE_TYPE_SUBMIT_INFO: u32 = 4;
 pub const STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO: u32 = 5;
 pub const STRUCTURE_TYPE_FENCE_CREATE_INFO: u32 = 8;
+pub const STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO: u32 = 9;
 pub const STRUCTURE_TYPE_BUFFER_CREATE_INFO: u32 = 12;
 pub const STRUCTURE_TYPE_IMAGE_CREATE_INFO: u32 = 14;
 pub const STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO: u32 = 15;
@@ -79,6 +86,10 @@ pub const STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO: u32 = 40;
 pub const STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO: u32 = 42;
 pub const STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO: u32 = 43;
 pub const STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER: u32 = 44;
+pub const STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER: u32 = 45;
+pub const STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR: u32 = 1000001000;
+pub const STRUCTURE_TYPE_PRESENT_INFO_KHR: u32 = 1000001001;
+pub const STRUCTURE_TYPE_XCB_SURFACE_CREATE_INFO_KHR: u32 = 1000005000;
 pub const STRUCTURE_TYPE_DEBUG_UTILS_MESSENGER_CREATE_INFO_EXT: u32 = 1000128004;
 
 // ---- version, names ------------------------------------------------------------------------------------------------
@@ -107,12 +118,17 @@ pub const MEMORY_PROPERTY_HOST_CACHED_BIT: u32 = 8;
 // ---- formats, images -----------------------------------------------------------------------------------------------
 pub const FORMAT_R32G32B32_SFLOAT: u32 = 106;
 pub const FORMAT_R8G8B8A8_UNORM: u32 = 37;
+pub const FORMAT_B8G8R8A8_UNORM: u32 = 44;
+pub const FORMAT_R32G32_SFLOAT: u32 = 103;
 pub const FORMAT_R8G8B8A8_SNORM: u32 = 38;
 pub const FORMAT_D32_SFLOAT: u32 = 126;
 pub const FORMAT_D32_SFLOAT_S8_UINT: u32 = 130;
 
 pub const FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT: u32 = 512;
 pub const FORMAT_FEATURE_COLOR_ATTACHMENT_BIT: u32 = 128;
+pub const FORMAT_FEATURE_BLIT_SRC_BIT: u32 = 1024;
+pub const FORMAT_FEATURE_BLIT_DST_BIT: u32 = 2048;
+pub const FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT: u32 = 4096;
 
 pub const IMAGE_TYPE_2D: u32 = 1;
 pub const IMAGE_VIEW_TYPE_2D: u32 = 1;
@@ -121,8 +137,11 @@ pub const IMAGE_LAYOUT_UNDEFINED: u32 = 0;
 pub const IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL: u32 = 2;
 pub const IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL: u32 = 3;
 pub const IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL: u32 = 6;
+pub const IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL: u32 = 7;
+pub const IMAGE_LAYOUT_PRESENT_SRC_KHR: u32 = 1000001002;
 
 pub const IMAGE_USAGE_TRANSFER_SRC_BIT: u32 = 1;
+pub const IMAGE_USAGE_TRANSFER_DST_BIT: u32 = 2;
 pub const IMAGE_USAGE_COLOR_ATTACHMENT_BIT: u32 = 16;
 pub const IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT: u32 = 32;
 
@@ -157,6 +176,7 @@ pub const PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT: u32 = 1024;
 pub const PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT: u32 = 256;
 pub const PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT: u32 = 512;
 pub const PIPELINE_STAGE_TRANSFER_BIT: u32 = 4096;
+pub const PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT: u32 = 8192;
 pub const PIPELINE_STAGE_HOST_BIT: u32 = 16384;
 
 pub const ACCESS_COLOR_ATTACHMENT_WRITE_BIT: u32 = 256;
@@ -188,6 +208,17 @@ pub const COLOR_COMPONENT_G_BIT: u32 = 2;
 pub const COLOR_COMPONENT_B_BIT: u32 = 4;
 pub const COLOR_COMPONENT_A_BIT: u32 = 8;
 pub const LOGIC_OP_COPY: u32 = 3;
+
+// ---- window system integration (VK_KHR_surface, VK_KHR_xcb_surface, VK_KHR_swapchain) -----------------------------------
+pub const COLOR_SPACE_SRGB_NONLINEAR_KHR: u32 = 0;
+pub const PRESENT_MODE_IMMEDIATE_KHR: u32 = 0;
+pub const PRESENT_MODE_MAILBOX_KHR: u32 = 1;
+pub const PRESENT_MODE_FIFO_KHR: u32 = 2;
+pub const PRESENT_MODE_FIFO_RELAXED_KHR: u32 = 3;
+pub const COMPOSITE_ALPHA_OPAQUE_BIT_KHR: u32 = 1;
+pub const SURFACE_TRANSFORM_IDENTITY_BIT_KHR: u32 = 1;
+pub const FILTER_NEAREST: u32 = 0;
+pub const FILTER_LINEAR: u32 = 1;
 
 // ---- command buffers -----------------------------------------------------------------------------------------------
 pub const COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT: u32 = 2;
@@ -869,6 +900,106 @@ pub struct VkFenceCreateInfo {
 
 #[repr(C)]
 #[derive(Clone, Copy)]
+pub struct VkImageMemoryBarrier {
+    pub s_type: u32,
+    pub p_next: *const u8,
+    pub src_access_mask: u32,
+    pub dst_access_mask: u32,
+    pub old_layout: u32,
+    pub new_layout: u32,
+    pub src_queue_family_index: u32,
+    pub dst_queue_family_index: u32,
+    pub image: u64,
+    pub subresource_range: VkImageSubresourceRange,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct VkImageBlit {
+    pub src_subresource: VkImageSubresourceLayers,
+    pub src_offsets: [VkOffset3D; 2],
+    pub dst_subresource: VkImageSubresourceLayers,
+    pub dst_offsets: [VkOffset3D; 2],
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct VkSemaphoreCreateInfo {
+    pub s_type: u32,
+    pub p_next: *const u8,
+    pub flags: u32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct VkXcbSurfaceCreateInfoKHR {
+    pub s_type: u32,
+    pub p_next: *const u8,
+    pub flags: u32,
+    pub connection: usize, // xcb_connection_t *
+    pub window: u32,       // xcb_window_t
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct VkSurfaceFormatKHR {
+    pub format: u32,
+    pub color_space: u32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct VkSurfaceCapabilitiesKHR {
+    pub min_image_count: u32,
+    pub max_image_count: u32,
+    pub current_extent: VkExtent2D,
+    pub min_image_extent: VkExtent2D,
+    pub max_image_extent: VkExtent2D,
+    pub max_image_array_layers: u32,
+    pub supported_transforms: u32,
+    pub current_transform: u32,
+    pub supported_composite_alpha: u32,
+    pub supported_usage_flags: u32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct VkSwapchainCreateInfoKHR {
+    pub s_type: u32,
+    pub p_next: *const u8,
+    pub flags: u32,
+    pub surface: u64,
+    pub min_image_count: u32,
+    pub image_format: u32,
+    pub image_color_space: u32,
+    pub image_extent: VkExtent2D,
+    pub image_array_layers: u32,
+    pub image_usage: u32,
+    pub image_sharing_mode: u32,
+    pub queue_family_index_count: u32,
+    pub p_queue_family_indices: *const u32,
+    pub pre_transform: u32,
+    pub composite_alpha: u32,
+    pub present_mode: u32,
+    pub clipped: u32,
+    pub old_swapchain: u64,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct VkPresentInfoKHR {
+    pub s_type: u32,
+    pub p_next: *const u8,
+    pub wait_semaphore_count: u32,
+    pub p_wait_semaphores: *const u64,
+    pub swapchain_count: u32,
+    pub p_swapchains: *const u64,
+    pub p_image_indices: *const u32,
+    pub p_results: *mut i32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
 pub struct VkDebugUtilsMessengerCallbackDataEXT {
     pub s_type: u32,
     pub p_next: *const u8,
@@ -977,8 +1108,28 @@ unsafe extern "C" {
         buffer_barrier_count: u32,
         buffer_barriers: *const VkBufferMemoryBarrier,
         image_barrier_count: u32,
-        image_barriers: *const u8,
+        image_barriers: *const VkImageMemoryBarrier,
     );
+
+    pub fn vkCreateSemaphore(device: VkDevice, info: *const VkSemaphoreCreateInfo, alloc: *const u8, out: *mut u64) -> i32;
+    pub fn vkDestroySemaphore(device: VkDevice, semaphore: u64, alloc: *const u8);
+    pub fn vkCmdBlitImage(cmd: VkCommandBuffer, src: u64, src_layout: u32, dst: u64, dst_layout: u32, count: u32, regions: *const VkImageBlit, filter: u32);
+    // the colour is a VkClearColorValue (a union of four floats, ints or uints) in C; four floats are all that is used
+    pub fn vkCmdClearColorImage(cmd: VkCommandBuffer, image: u64, layout: u32, color: *const VkClearValue, range_count: u32, ranges: *const VkImageSubresourceRange);
+
+    // window system integration; the loader exports these (VK_KHR_surface and VK_KHR_xcb_surface are instance extensions,
+    // VK_KHR_swapchain a device one)
+    pub fn vkCreateXcbSurfaceKHR(instance: VkInstance, info: *const VkXcbSurfaceCreateInfoKHR, alloc: *const u8, out: *mut u64) -> i32;
+    pub fn vkDestroySurfaceKHR(instance: VkInstance, surface: u64, alloc: *const u8);
+    pub fn vkGetPhysicalDeviceSurfaceSupportKHR(device: VkPhysicalDevice, family: u32, surface: u64, supported: *mut u32) -> i32;
+    pub fn vkGetPhysicalDeviceSurfaceCapabilitiesKHR(device: VkPhysicalDevice, surface: u64, caps: *mut VkSurfaceCapabilitiesKHR) -> i32;
+    pub fn vkGetPhysicalDeviceSurfaceFormatsKHR(device: VkPhysicalDevice, surface: u64, count: *mut u32, formats: *mut VkSurfaceFormatKHR) -> i32;
+    pub fn vkGetPhysicalDeviceSurfacePresentModesKHR(device: VkPhysicalDevice, surface: u64, count: *mut u32, modes: *mut u32) -> i32;
+    pub fn vkCreateSwapchainKHR(device: VkDevice, info: *const VkSwapchainCreateInfoKHR, alloc: *const u8, out: *mut u64) -> i32;
+    pub fn vkDestroySwapchainKHR(device: VkDevice, swapchain: u64, alloc: *const u8);
+    pub fn vkGetSwapchainImagesKHR(device: VkDevice, swapchain: u64, count: *mut u32, images: *mut u64) -> i32;
+    pub fn vkAcquireNextImageKHR(device: VkDevice, swapchain: u64, timeout: u64, semaphore: u64, fence: u64, index: *mut u32) -> i32;
+    pub fn vkQueuePresentKHR(queue: VkQueue, info: *const VkPresentInfoKHR) -> i32;
 
     // The loader does not export the functions of VK_EXT_debug_utils, so they are fetched by name (see DebugFns in gpu.rs).
     pub fn vkGetInstanceProcAddr(instance: VkInstance, name: *const u8) -> usize;
@@ -1003,6 +1154,9 @@ pub fn result_name(r: i32) -> &'static str {
         ERROR_TOO_MANY_OBJECTS => "VK_ERROR_TOO_MANY_OBJECTS",
         ERROR_FORMAT_NOT_SUPPORTED => "VK_ERROR_FORMAT_NOT_SUPPORTED",
         ERROR_FRAGMENTED_POOL => "VK_ERROR_FRAGMENTED_POOL",
+        SUBOPTIMAL_KHR => "VK_SUBOPTIMAL_KHR",
+        ERROR_SURFACE_LOST_KHR => "VK_ERROR_SURFACE_LOST_KHR",
+        ERROR_OUT_OF_DATE_KHR => "VK_ERROR_OUT_OF_DATE_KHR",
         _ => "an unknown VkResult",
     }
 }
