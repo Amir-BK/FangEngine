@@ -4,19 +4,57 @@
     {
       "name": "asteroids-rustc",
       "runtimeExecutable": "node",
-      "runtimeArgs": ["D:/Rattlesnake/bridge/server.mjs", "--", "wsl", "-d", "rattle", "-u", "root", "--", "/mnt/d/Rattlesnake/build/asteroids-rustc"],
+      "runtimeArgs": [
+        "D:/Rattlesnake/bridge/server.mjs",
+        "--",
+        "wsl",
+        "-d",
+        "rattle",
+        "-u",
+        "root",
+        "--",
+        "/mnt/d/Rattlesnake/build/asteroids-rustc"
+      ],
       "port": 8787
     },
     {
       "name": "asteroids",
       "runtimeExecutable": "node",
-      "runtimeArgs": ["D:/Rattlesnake/bridge/server.mjs"],
+      "runtimeArgs": [
+        "D:/Rattlesnake/bridge/server.mjs"
+      ],
       "port": 8787
     },
     {
       "name": "world",
       "runtimeExecutable": "node",
-      "runtimeArgs": ["D:/Rattlesnake/bridge/server.mjs", "--", "wsl", "-d", "rattle", "-u", "root", "--", "/mnt/d/Rattlesnake/build/world"],
+      "runtimeArgs": [
+        "D:/Rattlesnake/bridge/server.mjs",
+        "--",
+        "wsl",
+        "-d",
+        "rattle",
+        "-u",
+        "root",
+        "--",
+        "/mnt/d/Rattlesnake/build/world"
+      ],
+      "port": 8787
+    },
+    {
+      "name": "radiance",
+      "runtimeExecutable": "node",
+      "runtimeArgs": [
+        "D:/Rattlesnake/bridge/server.mjs",
+        "--",
+        "wsl",
+        "-d",
+        "rattle",
+        "-u",
+        "root",
+        "--",
+        "/mnt/d/Rattlesnake/build/radiance"
+      ],
       "port": 8787
     }
   ]
