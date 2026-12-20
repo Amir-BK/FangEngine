@@ -1,0 +1,58 @@
+//! A scripted run through the rules kernel. `scripted` is proved total and what it ends with is stated; `main` only prints
+//! (printing is IO, and a program that does IO can promise nothing about itself, so the promise sits on `scripted`).
+
+use rules::{hit_player, kill, spawn, step, weapon_for, Event, Run, Weapon};
+
+/// 50 zombies are asked for under a cap of 30 (30 are made), the player is hurt, two zombies die and a blow of 70 ends the run.
+#[total]
+fn scripted() -> Run
+    ensures { result.alive ≡ 28 × result.kills ≡ 2 × result.cap ≡ 30 × result.hp ≡ pos 0 × result.overrun ≡ true }
+{
+    let run = Run::new(30);
+    let (run, _) = spawn(run, 50);
+    let run = hit_player(run, 40);
+    let run = kill(run, 6);
+    let run = kill(run, 10);
+    hit_player(run, 70)
+}
+
+fn weapon_name(w: Weapon) -> &'static str {
+    match w {
+        Weapon::Pistol => "PISTOL",
+        Weapon::Smg => "SMG",
+        Weapon::Rifle => "RIFLE",
+        Weapon::Mg => "MG",
+    }
+}
+
+#[unconfined]
+fn show(label: &str, run: &Run) {
+    println!(
+        "{}: hp {} level {} xp {} kills {} alive {}/{} overrun {} weapon {}",
+        label,
+        run.hp(),
+        run.level(),
+        run.xp(),
+        run.kills(),
+        run.alive(),
+        run.cap(),
+        run.is_overrun(),
+        weapon_name(weapon_for(run.level()))
+    );
+}
+
+#[unconfined]
+fn main() {
+    show("scripted (its result is proved)", &scripted());
+    // The same kind of story through `step`, whose guarantee is that every event leaves a valid run.
+    let run = step(Run::new(30), Event::Spawn(50));
+    show("spawn 50 under cap 30", &run);
+    let run = step(run, Event::Hit(40));
+    show("hit 40", &run);
+    let run = step(run, Event::Kill(1000));
+    show("a kill worth 1000 (clamped)", &run);
+    let run = step(run, Event::Hit(70));
+    show("hit 70", &run);
+    let run = step(run, Event::Kill(5));
+    show("a kill after the end is ignored", &run);
+}

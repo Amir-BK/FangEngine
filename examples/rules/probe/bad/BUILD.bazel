@@ -1,0 +1,8 @@
+load("@rattle//bazel:rules.bzl", "rattle_binary")
+
+# The same, with one call that violates a precondition: this must NOT build.
+rattle_binary(
+    name = "probe_bad",
+    deps = ["@rattle//library/std", "//examples/rules"],
+    tags = ["manual"],
+)

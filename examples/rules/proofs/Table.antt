@@ -1,0 +1,55 @@
+-- Facts about the XP table, by computing: `AllLe` and `Positive` are checked on the whole table by `refl`, and a
+-- general lemma about lists turns that check into a statement about every index.
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, List, [], cond, false, leb, true, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≡◌, ◌≤◌, ◌∷◌
+from native.List use get_or, length
+from Rattle.rules.specs use spent, xp_need
+from Rattle.rules.types use XP_NEED
+from std.Path use ap, refl
+
+abbrev pub AllLe : ℕ → List ℕ → Bool
+AllLe b [] = true
+AllLe b (x ∷ xs) = cond (leb x b) (AllLe b xs) false
+
+pub all_le-get : (b : ℕ) (xs : List ℕ) → AllLe b xs ≡ true → (i : ℕ) → get_or xs i 0 ≤ b
+all_le-get b [] h i = omega
+all_le-get b (x ∷ xs) h zero = grind
+all_le-get b (x ∷ xs) h (suc i) = all_le-get b xs grind i
+
+pub xp_need_le : (l : ℕ) → xp_need l ≤ 277307840
+xp_need_le l = all_le-get 277307840 XP_NEED refl (l - 1)
+
+abbrev pub AllGe : ℕ → List ℕ → Bool
+AllGe b [] = true
+AllGe b (x ∷ xs) = cond (leb b x) (AllGe b xs) false
+
+pub all_ge-get : (b : ℕ) (xs : List ℕ) → AllGe b xs ≡ true → (i : ℕ) → i < length xs → b ≤ get_or xs i 0
+all_ge-get b [] h i lt = absurd omega
+all_ge-get b (x ∷ xs) h zero lt = grind
+all_ge-get b (x ∷ xs) h (suc i) lt = all_ge-get b xs grind i omega
+
+pub xp_need_pos : (l : ℕ) → 1 ≤ l → l ≤ 99 → 1 ≤ xp_need l
+xp_need_pos l a b = all_ge-get 1 XP_NEED refl (l - 1) omega
+
+-- each row is at most the next
+abbrev pub Adj : List ℕ → Bool
+Adj [] = true
+Adj (x ∷ []) = true
+Adj (x ∷ (y ∷ rest)) = cond (leb x y) (Adj (y ∷ rest)) false
+
+pub adj-get : (xs : List ℕ) → Adj xs ≡ true → (i : ℕ) → suc i < length xs → get_or xs i 0 ≤ get_or xs (suc i) 0
+adj-get [] h i lt = absurd omega
+adj-get (x ∷ []) h i lt = absurd omega
+adj-get (x ∷ (y ∷ rest)) h zero lt = grind
+adj-get (x ∷ (y ∷ rest)) h (suc i) lt = adj-get (y ∷ rest) grind i omega
+
+pub xp_need_mono : (l : ℕ) → 1 ≤ l → l < 99 → xp_need l ≤ xp_need (l + 1)
+xp_need_mono l a b =
+  let e : l + 1 - 1 ≡ suc (l - 1) = omega in
+  rw e (adj-get XP_NEED refl (l - 1) omega)
+
+pub spent_next : (l : ℕ) → 1 ≤ l → spent l ≡ spent (l - 1) + xp_need l
+spent_next zero h = absurd omega
+spent_next (suc n) h = rw (ap spent (let e : suc n - 1 ≡ n = omega in e)) refl

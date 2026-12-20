@@ -277,6 +277,29 @@ Rattle has none, so this version runs the transposed merge by hand.
 Controls: arrows move, Space switches
 the lamp, Enter the next room.
 
+## Proved gameplay rules (`examples/rules/`)
+
+Everything above uses only Rattle's automatic memory-safety proof. This crate is the first to use
+the language's contracts. It is the integer bookkeeping of the onslaught mode (hit points, kills,
+experience and levels, the alive cap, spawning, the weapon for a level), written in native Rattle
+(`.rt`) with stated guarantees that the compiler proves for every possible input:
+
+- a `Run` always has 0 to 100 hit points, a level from 1 to 99, less experience than its level
+  needs, no more zombies alive than the cap, and is over exactly when hit points are 0;
+- every operation, and `step` over any event, never panics, terminates and returns a valid `Run`;
+- no addition or subtraction can overflow; spawning makes exactly `min(budget, cap - alive)`;
+  the weapon never gets worse as the level rises.
+
+About 165 lines of code, 45 of contracts and 60 of hand-written proof (table facts and one loop
+invariant); the rest is discharged automatically. A re-proof after an edit takes 2 to 8 seconds.
+Planting an off-by-one on the cap, an underflow at zero, or a levelling loop that stops early is
+refused at build time with a concrete counterexample. `bash tools/prove-rules.sh build` proves it;
+`examples/rules/README.md` explains the files.
+
+The costs: a `.rs` file cannot carry a contract, so proved code leaves the "also compiles with
+`rustc`" subset, and the game does not call this crate yet. Floats are outside what the automatic
+prover handles, so movement and physics are not candidates.
+
 ## The language subset, and why it was unnecessary
 
 The engine and examples avoid closures, iterator adapters, user-defined traits and generics, `dyn`,

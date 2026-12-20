@@ -1,0 +1,38 @@
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
+    inl, inr, leb, length, ltb, max, min, not, pos, refl, take, true, ℕ, ℤ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌*ℤ◌, ◌++◌,
+    ◌+◌, ◌+ℤ◌, ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌≥◌, ◌⊎◌
+from native.List use get_or
+from Rattle.rules.types use XP_NEED
+
+pub record Run : Type 0 where
+  pub hp : ℤ
+  pub level : ℕ
+  pub xp : ℕ
+  pub kills : ℕ
+  pub alive : ℕ
+  pub cap : ℕ
+  pub overrun : Bool
+
+abbrev pub start : ℕ → Run
+start cap = record { hp = pos 100; level = 1; xp = 0; kills = 0; alive = 0; cap = cap; overrun = false }
+
+-- XP needed to leave `level` (1-based) for the next level.
+abbrev pub xp_need : ℕ → ℕ
+xp_need level = get_or XP_NEED (level - 1) 0
+
+-- The weapon tier for a level: 0 pistol, 1 SMG (from level 3), 2 rifle (from 5), 3 machine gun (from 8).
+abbrev pub tier : ℕ → ℕ
+tier level = cond (leb 8 level) 3 (cond (leb 5 level) 2 (cond (leb 3 level) 1 0))
+
+-- XP spent on levels 1..n, so that a player at level `l` with `xp` has earned `spent (l - 1) + xp` in all.
+abbrev pub spent : ℕ → ℕ
+spent zero = 0
+spent (suc n) = spent n + xp_need (suc n)
+
+-- What every `Run` satisfies (the `ghost` fields of `Run`, stated for a model value so that callers can use it).
+abbrev pub Valid : Run → Type 0
+Valid r =
+  (pos 0 ≤ℤ r.hp) × (r.hp ≤ℤ pos 100) × (1 ≤ r.level) × (r.level ≤ 99) × (r.xp < xp_need r.level) × (r.alive ≤ r.cap)
+    × ((r.hp ≡ pos 0 → r.overrun ≡ true) × (r.overrun ≡ true → r.hp ≡ pos 0))

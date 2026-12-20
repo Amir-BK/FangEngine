@@ -1,0 +1,283 @@
+//! The rules kernel of the onslaught (horde) mode: integer bookkeeping for hit points, experience, levels, the weapon,
+//! the number of zombies alive and the spawn budget. Written in plain Rattle (a `.rt` file) so that it can carry contracts.
+
+#![targets("x86_64-linux")]
+#![total]
+
+use core::marker::Model;
+
+pub const MAX_HP: i32 = 100;
+pub const MAX_LEVEL: u32 = 99;
+
+/// XP needed to go from level `l` to the next is `XP_NEED[l - 1]`: round(3 + 7.5 (l - 1) 1.14^(l - 1)), computed with the
+/// game's own f32 loop. Level 99 is the last row, since the kernel stops levelling there.
+const XP_NEED: [u32; 99] = [
+    3, 12, 22, 36, 54, 75, 102, 134, 174,
+    223, 281, 352, 437, 539, 660, 806, 979, 1186,
+    1431, 1721, 2065, 2471, 2950, 3515, 4181, 4965, 5885,
+    6967, 8236, 9724, 11467, 13507, 15895, 18686, 21946, 25754,
+    30198, 35382, 41425, 48467, 56668, 66216, 77327, 90251, 105278,
+    122745, 143038, 166608, 193973, 225736, 262590, 305339, 354912, 412380,
+    478982, 556151, 645539, 749056, 868904, 1007629, 1168165, 1353903, 1568752,
+    1817221, 2104515, 2436633, 2820496, 3264082, 3776591, 4368627, 5052412, 5842031,
+    6753716, 7806169, 9020936, 10422838, 12040462, 13906732, 16059566, 18542620, 21406164,
+    24708064, 28514936, 32903452, 37961864, 43791720, 50509884, 58250816, 67169208, 77443048,
+    89277040, 102906664, 118602760, 136676800, 157486928, 181445056, 209024688, 240770304, 277307840,
+];
+
+#[derive(Clone, Copy)]
+pub enum State {
+    Playing,
+    Overrun,
+}
+
+#[derive(Clone, Copy)]
+pub enum Weapon {
+    Pistol,
+    Smg,
+    Rifle,
+    Mg,
+}
+
+/// What happened in the game; `step` applies one to a run.
+#[derive(Clone, Copy)]
+pub enum Event {
+    /// The player takes this much damage (a negative amount is ignored).
+    Hit(i32),
+    /// A zombie dies and is worth this much XP (at most `MAX_GAIN` counts).
+    Kill(u32),
+    /// The director asks for this many new zombies.
+    Spawn(u32),
+}
+
+pub const MAX_GAIN: u32 = 1000;
+
+#[derive(Clone, Copy)]
+pub struct Run {
+    hp: i32,
+    level: u32,
+    xp: u32,
+    kills: u32,
+    alive: u32,
+    cap: u32,
+    state: State,
+    ghost hp_range: { pos 0 ≤ℤ hp × hp ≤ℤ pos 100 },
+    ghost level_range: { 1 ≤ level × level ≤ 99 },
+    ghost xp_below: { xp < specs.xp_need level },
+    ghost room: { alive ≤ cap },
+    ghost overrun_iff_dead: { (hp ≡ pos 0 → state ≡ true) × (state ≡ true → hp ≡ pos 0) },
+}
+
+impl Model for State {
+    ghost Value = { Bool };
+    ghost Playing = { false };
+    ghost Overrun = { true };
+}
+
+impl Model for Weapon {
+    ghost Value = { ℕ };
+    ghost Pistol = { 0 };
+    ghost Smg = { 1 };
+    ghost Rifle = { 2 };
+    ghost Mg = { 3 };
+}
+
+impl Model for Run {
+    ghost Value = { specs.Run };
+    ghost Run = { λ hp level xp kills alive cap state. record { hp = hp; level = level; xp = xp; kills = kills; alive = alive; cap = cap; overrun = state } };
+}
+
+/// XP needed to leave `level` for the next one (from the table, see `XP_NEED`). Positive, never more than 277307840 (so
+/// adding a kill's XP cannot overflow), and never more than the next level's need: the table is non-decreasing.
+#[total]
+pub fn xp_needed(level: u32) -> u32
+    requires { 1 ≤ level × level ≤ 99 }
+    ensures table { result ≡ specs.xp_need level }
+    ensures positive { 0 < result }
+    ensures bounded { result ≤ 277307840 }
+    ensures non_decreasing { level < 99 → result ≤ specs.xp_need (level + 1) }
+{
+    XP_NEED[(level - 1) as usize]
+}
+
+impl Run {
+    #[total]
+    pub fn new(cap: u32) -> Run
+        ensures start { result ≡ specs.start cap }
+        ensures valid { specs.Valid result }
+    {
+        Run { hp: 100, level: 1, xp: 0, kills: 0, alive: 0, cap: cap, state: State::Playing }
+    }
+
+    #[total]
+    pub fn hp(&self) -> i32
+        ensures { result ≡ self.now.hp }
+    {
+        self.hp
+    }
+
+    #[total]
+    pub fn level(&self) -> u32
+        ensures { result ≡ self.now.level }
+    {
+        self.level
+    }
+
+    #[total]
+    pub fn xp(&self) -> u32
+        ensures { result ≡ self.now.xp }
+    {
+        self.xp
+    }
+
+    #[total]
+    pub fn kills(&self) -> u32
+        ensures { result ≡ self.now.kills }
+    {
+        self.kills
+    }
+
+    #[total]
+    pub fn alive(&self) -> u32
+        ensures { result ≡ self.now.alive }
+    {
+        self.alive
+    }
+
+    #[total]
+    pub fn cap(&self) -> u32
+        ensures { result ≡ self.now.cap }
+    {
+        self.cap
+    }
+
+    #[total]
+    pub fn is_overrun(&self) -> bool
+        ensures { result ≡ self.now.overrun }
+    {
+        match self.state {
+            State::Playing => false,
+            State::Overrun => true,
+        }
+    }
+}
+
+/// The player takes `damage`. Once the run is overrun nothing changes.
+#[total]
+pub fn hit_player(run: Run, damage: i32) -> Run
+    ensures valid { specs.Valid result }
+    ensures untouched { run.overrun ≡ true → result ≡ run }
+    ensures ignored { run.overrun ≡ false → damage ≤ℤ pos 0 → result ≡ run }
+    ensures wounded { run.overrun ≡ false → pos 0 <ℤ damage → damage <ℤ run.hp → result.hp ≡ run.hp -ℤ damage × result.overrun ≡ false }
+    ensures killed { run.overrun ≡ false → pos 0 <ℤ damage → run.hp ≤ℤ damage → result.hp ≡ pos 0 × result.overrun ≡ true }
+    ensures same_rest { result.level ≡ run.level × result.xp ≡ run.xp × result.kills ≡ run.kills × result.alive ≡ run.alive × result.cap ≡ run.cap }
+{
+    match run.state {
+        State::Overrun => run,
+        State::Playing => {
+            if damage <= 0 {
+                run
+            } else if damage >= run.hp {
+                Run { hp: 0, level: run.level, xp: run.xp, kills: run.kills, alive: run.alive, cap: run.cap, state: State::Overrun }
+            } else {
+                Run { hp: run.hp - damage, level: run.level, xp: run.xp, kills: run.kills, alive: run.alive, cap: run.cap, state: State::Playing }
+            }
+        }
+    }
+}
+
+/// A zombie dies. The kill counts (saturating at `u32::MAX`), one fewer is alive, and its XP (at most `MAX_GAIN`) may
+/// bring levels. At the top level the XP stops one short of the next level.
+#[total]
+pub fn kill(run: Run, xp_gain: u32) -> Run
+    requires { 0 < run.alive }
+    ensures kills { result.kills ≡ min (run.kills + 1) 4294967295 }
+    ensures alive { result.alive + 1 ≡ run.alive }
+    ensures level_never_drops { run.level ≤ result.level }
+    ensures xp_below { result.xp < specs.xp_need result.level }
+    ensures xp_is_kept { specs.spent (result.level - 1) + result.xp ≤ specs.spent (run.level - 1) + run.xp + min xp_gain 1000 }
+    ensures xp_is_exact_below_the_top { result.level < 99 → specs.spent (result.level - 1) + result.xp ≡ specs.spent (run.level - 1) + run.xp + min xp_gain 1000 }
+    ensures untouched { result.hp ≡ run.hp × result.cap ≡ run.cap × result.overrun ≡ run.overrun }
+    ensures valid { specs.Valid result }
+{
+    let gain = if xp_gain > MAX_GAIN { MAX_GAIN } else { xp_gain };
+    let mut level = run.level;
+    let mut xp = run.xp + gain;
+    'up: while level < MAX_LEVEL {
+        let need = xp_needed(level);
+        if xp < need {
+            break;
+        }
+        xp -= need;
+        level += 1;
+    }
+    if level >= MAX_LEVEL {
+        let need = xp_needed(level);
+        if xp >= need {
+            xp = need - 1;
+        }
+    }
+    let kills = if run.kills < 4294967295 { run.kills + 1 } else { run.kills };
+    Run { hp: run.hp, level: level, xp: xp, kills: kills, alive: run.alive - 1, cap: run.cap, state: run.state }
+}
+
+/// The director asks for `budget` zombies; only as many as fit under the cap are made.
+#[total]
+pub fn spawn(run: Run, budget: u32) -> (Run, u32)
+    ensures valid { specs.Valid result.0 }
+    ensures within_budget { result.1 ≤ budget }
+    ensures alive_within_cap { result.0.alive ≤ run.cap × result.0.cap ≡ run.cap }
+    ensures exact { result.1 ≡ min budget (run.cap - run.alive) }
+    ensures only_alive_changes { result.0 ≡ record run { alive = run.alive + result.1 } }
+{
+    let room = run.cap - run.alive;
+    let n = if budget <= room { budget } else { room };
+    (Run { hp: run.hp, level: run.level, xp: run.xp, kills: run.kills, alive: run.alive + n, cap: run.cap, state: run.state }, n)
+}
+
+/// The weapon for a level: pistol, then SMG from level 3, rifle from 5 and machine gun from 8.
+#[total]
+pub fn weapon_for(level: u32) -> Weapon
+    ensures tier { result ≡ specs.tier level }
+    ensures never_downgrades { (later : ℕ) → level ≤ later → result ≤ specs.tier later }
+{
+    if level >= 8 {
+        Weapon::Mg
+    } else if level >= 5 {
+        Weapon::Rifle
+    } else if level >= 3 {
+        Weapon::Smg
+    } else {
+        Weapon::Pistol
+    }
+}
+
+/// One event of the game applied to a run: a hit goes to `hit_player`, a kill (counted only while playing and with someone
+/// alive) to `kill`, a spawn request to `spawn`.
+#[total]
+pub fn step(run: Run, event: Event) -> Run
+    ensures valid { specs.Valid result }
+    ensures cap_is_fixed { result.cap ≡ run.cap }
+    ensures hit { (d : ℤ) → event ≡ types.Hit d → run.overrun ≡ true → result ≡ run }
+    ensures hit_wounds { (d : ℤ) → event ≡ types.Hit d → run.overrun ≡ false → pos 0 <ℤ d → d <ℤ run.hp → result.hp ≡ run.hp -ℤ d × result.overrun ≡ false }
+    ensures hit_kills { (d : ℤ) → event ≡ types.Hit d → run.overrun ≡ false → pos 0 <ℤ d → run.hp ≤ℤ d → result.hp ≡ pos 0 × result.overrun ≡ true }
+    ensures kill_counts { (g : ℕ) → event ≡ types.Kill g → run.overrun ≡ false → 0 < run.alive → result.alive + 1 ≡ run.alive × result.kills ≡ min (run.kills + 1) 4294967295 }
+    ensures kill_ignored_when_overrun { (g : ℕ) → event ≡ types.Kill g → run.overrun ≡ true → result ≡ run }
+    ensures kill_ignored_when_empty { (g : ℕ) → event ≡ types.Kill g → run.alive ≡ 0 → result ≡ run }
+    ensures spawn_fills_up_to_cap { (b : ℕ) → event ≡ types.Spawn b → result ≡ record run { alive = run.alive + min b (run.cap - run.alive) } }
+{
+    match event {
+        Event::Hit(damage) => hit_player(run, damage),
+        Event::Kill(gain) => match run.state {
+            State::Playing => {
+                if run.alive > 0 {
+                    kill(run, gain)
+                } else {
+                    run
+                }
+            }
+            State::Overrun => run,
+        },
+        Event::Spawn(budget) => spawn(run, budget).0,
+    }
+}

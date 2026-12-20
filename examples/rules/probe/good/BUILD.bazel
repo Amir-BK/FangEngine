@@ -1,0 +1,8 @@
+load("@rattle//bazel:rules.bzl", "rattle_binary")
+
+# A Rust-dialect (.rs) program calling the proved .rt crate with every precondition met.
+rattle_binary(
+    name = "probe_good",
+    deps = ["@rattle//library/std", "//examples/rules"],
+    tags = ["manual"],
+)

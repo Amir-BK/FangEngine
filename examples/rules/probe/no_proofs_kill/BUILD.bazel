@@ -1,0 +1,8 @@
+load("@rattle//bazel:rules.bzl", "rattle_binary")
+
+# A Rust-dialect program with NO proofs/ folder that calls `kill`, which has a `requires`.
+rattle_binary(
+    name = "probe_no_proofs_kill",
+    deps = ["@rattle//library/std", "//examples/rules"],
+    tags = ["manual"],
+)

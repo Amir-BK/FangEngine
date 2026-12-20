@@ -1,0 +1,15 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌≤◌, ◌<◌, min
+from Rattle.rules.crate.given use kill-given
+from Rattle.rules.specs use spent
+from std.Path use ◌≡◌
+
+abbrev pub kill {𝓁} : kill-given {𝓁, _}
+kill = record {
+  up = λ now.
+    (1 ≤ now.level) × (now.level ≤ 99) × (now.fields_of-run.level ≤ now.level)
+    × (spent (now.level - 1) + now.xp ≡ spent (now.fields_of-run.level - 1) + now.fields_of-run.xp + now.gain);
+  up-measure = λ now. 99 - now.level;
+}

@@ -1,0 +1,7 @@
+load("@rattle//bazel:rules.bzl", "rattle_library")
+
+# A contract written in a .rs file: this must NOT build.
+rattle_library(
+    name = "contract_in_rs",
+    tags = ["manual"],
+)

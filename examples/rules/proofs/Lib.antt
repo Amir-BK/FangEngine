@@ -1,0 +1,7 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+mod Table
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.rules.crate.proofs.Table use spent_next, xp_need_le, xp_need_mono, xp_need_pos
+
+pub ruleset default_tactic = (auto, xp_need_le, xp_need_pos, xp_need_mono, spent_next)

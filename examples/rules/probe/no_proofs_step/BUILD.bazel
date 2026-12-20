@@ -1,0 +1,8 @@
+load("@rattle//bazel:rules.bzl", "rattle_binary")
+
+# A Rust-dialect program with NO proofs/ folder, calling only functions that have no `requires`.
+rattle_binary(
+    name = "probe_no_proofs_step",
+    deps = ["@rattle//library/std", "//examples/rules"],
+    tags = ["manual"],
+)
