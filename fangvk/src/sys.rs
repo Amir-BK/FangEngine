@@ -117,6 +117,7 @@ pub const MEMORY_PROPERTY_HOST_CACHED_BIT: u32 = 8;
 
 // ---- formats, images -----------------------------------------------------------------------------------------------
 pub const FORMAT_R32G32B32_SFLOAT: u32 = 106;
+pub const FORMAT_R32G32B32A32_SFLOAT: u32 = 109;
 pub const FORMAT_R8G8B8A8_UNORM: u32 = 37;
 pub const FORMAT_B8G8R8A8_UNORM: u32 = 44;
 pub const FORMAT_R32G32_SFLOAT: u32 = 103;
@@ -191,6 +192,7 @@ pub const DEPENDENCY_BY_REGION_BIT: u32 = 1;
 pub const SHADER_STAGE_VERTEX_BIT: u32 = 1;
 pub const SHADER_STAGE_FRAGMENT_BIT: u32 = 16;
 pub const VERTEX_INPUT_RATE_VERTEX: u32 = 0;
+pub const VERTEX_INPUT_RATE_INSTANCE: u32 = 1;
 pub const PRIMITIVE_TOPOLOGY_TRIANGLE_LIST: u32 = 3;
 pub const POLYGON_MODE_FILL: u32 = 0;
 pub const CULL_MODE_NONE: u32 = 0;

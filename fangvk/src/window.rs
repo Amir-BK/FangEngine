@@ -37,6 +37,8 @@ fn key_bit(code: u8) -> u16 {
         // view distance down: minus, [   up: equals, ]
         20 | 34 => 2048,
         21 | 35 => 4096,
+        // O: the onslaught mode
+        32 => 8192,
         _ => 0,
     }
 }

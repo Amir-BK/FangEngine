@@ -12,6 +12,19 @@ use worldlib::game::{Game, FOG, SKY_TOP};
 
 const WIDTH: i32 = 640;
 const HEIGHT: i32 = 360;
+const HORDE_LOD: f32 = 1.0; // renderer units (100 game units): nearer than this a zombie is drawn with the detailed body, else the low-detail one
+const HORDE_CAP: usize = 400; // the most zombies alive at once in the onslaught mode that this renderer holds at about 60 frames a second
+
+// A non-negative number from an environment variable, if it is set and is one.
+fn env_count(name: &str) -> Option<usize> {
+    match std::env::var(name) {
+        Ok(v) => match v.trim().parse::<usize>() {
+            Ok(n) => Some(n),
+            Err(_) => None,
+        },
+        Err(_) => None,
+    }
+}
 
 fn main() {
     let mut host = Host::new(WIDTH, HEIGHT);
@@ -25,7 +38,21 @@ fn main() {
     r.ambient = 0.6;
 
     let mut game = Game::new();
+    // onslaught mode (key O): FANG_HORDE=n starts every run with n zombies alive and holds the count, FANG_HORDE_LOD=n sets the distance (game units) within which
+    // the detailed body is used, FANG_HORDE_NAIVE=1 skins every figure on its own
+    game.onslaught.horde_cap = HORDE_CAP;
+    game.onslaught.lod_dist = HORDE_LOD;
+    if let Some(n) = env_count("FANG_HORDE") {
+        game.onslaught.stress = n.min(4000);
+    }
+    if let Some(n) = env_count("FANG_HORDE_LOD") {
+        game.onslaught.lod_dist = (n as f32) * 0.01; // game units within which the detailed body is used
+    }
+    if let Some(n) = env_count("FANG_HORDE_NAIVE") {
+        game.onslaught.naive = n == 1;
+    }
     let half_tan = tan(r.camera.fov_y * 0.5);
+    let mut announced = false;
 
     loop {
         let input = match host.poll() {
@@ -33,6 +60,12 @@ fn main() {
             None => break,
         };
         game.update(&input);
+        game.update_horde(&input);
+        if game.onslaught.on && !announced {
+            announced = true;
+            let (hi, lo) = game.onslaught.triangle_counts();
+            eprintln!("world: onslaught: zombie body {} triangles ({} in the low-detail variant), at most {} alive", hi, lo, game.onslaught.horde_cap);
+        }
         // the fog and far plane follow the view distance
         let reach = game.reach;
         r.camera.far = reach + 10.0;
@@ -42,6 +75,10 @@ fn main() {
         r.camera.orientation = game.cam_orient;
 
         r.begin_frame(FOG);
+        if game.onslaught.on {
+            let cull = r.cull_view();
+            game.onslaught.prepare(game.ox, game.oy, &cull, r.fog_end);
+        }
         // sky: blue at the top fading into the fog colour at the horizon
         let mut hy = (HEIGHT as f32) * 0.5 + (HEIGHT as f32) * 0.5 * tan(game.cam.pitch) / half_tan;
         if hy > (HEIGHT as f32) {
@@ -59,6 +96,7 @@ fn main() {
             }
         }
         game.ch.draw(&mut r, game.ox, game.oy);
+        game.onslaught.draw(&mut r, game.ox, game.oy);
         game.draw_hud(&mut r.fb, 1, r.tris_drawn as i32);
 
         host.present(&r.fb);

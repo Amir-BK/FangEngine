@@ -5,7 +5,7 @@
 
 use crate::anim::Skeleton;
 use crate::color::Color;
-use crate::math::Vec3;
+use crate::math::{Mat4, Vec3};
 
 pub struct SkinMesh {
     pub positions: Vec<Vec3>, // in the space of the vertex's bone
@@ -41,5 +41,74 @@ impl SkinMesh {
 
     pub fn triangle_count(&self) -> usize {
         self.indices.len() / 3
+    }
+}
+
+// A skinned mesh held in one pose, in the skeleton's model space: the posed vertices, the unit normal of every triangle and
+// the bounding sphere of the pose. One of these can be drawn any number of times, each with its own model matrix and tint
+// (Renderer::draw_posed), which is how a crowd shares a few poses. The triangles' colours and indices stay in the SkinMesh.
+pub struct PosedMesh {
+    pub positions: Vec<Vec3>,
+    pub normals: Vec<Vec3>, // one per triangle, unit length (ZERO for a degenerate triangle)
+    pub center: Vec3,       // bounding sphere of the posed vertices
+    pub radius: f32,
+}
+
+impl PosedMesh {
+    pub fn new() -> PosedMesh {
+        PosedMesh { positions: Vec::new(), normals: Vec::new(), center: Vec3::ZERO, radius: 0.0 }
+    }
+}
+
+impl SkinMesh {
+    // Poses the mesh into `out`, reusing its buffers: `bones` are the model-space bone matrices of the pose
+    // (Skeleton::world). A vertex whose bone is missing from `bones` goes to the origin.
+    pub fn pose_into(&self, bones: &[Mat4], out: &mut PosedMesh) {
+        let nv = self.positions.len();
+        let nt = self.colors.len();
+        out.positions.clear();
+        out.normals.clear();
+        out.center = Vec3::ZERO;
+        out.radius = 0.0;
+        if nv == 0 || nt == 0 || self.bones.len() < nv || self.indices.len() < nt * 3 {
+            return;
+        }
+        let nb = bones.len();
+        for i in 0..nv {
+            let b = self.bones[i] as usize;
+            if b < nb {
+                out.positions.push(bones[b].transform_point(self.positions[i]));
+            } else {
+                out.positions.push(Vec3::ZERO);
+            }
+        }
+        for t in 0..nt {
+            let ia = self.indices[t * 3] as usize;
+            let ib = self.indices[t * 3 + 1] as usize;
+            let ic = self.indices[t * 3 + 2] as usize;
+            if ia >= nv || ib >= nv || ic >= nv {
+                out.normals.push(Vec3::ZERO);
+                continue;
+            }
+            let pa = out.positions[ia];
+            out.normals.push((out.positions[ib] - pa).cross(out.positions[ic] - pa).normalized());
+        }
+        let mut lo = out.positions[0];
+        let mut hi = lo;
+        for i in 1..nv {
+            let p = out.positions[i];
+            lo = Vec3::new(lo.x.min(p.x), lo.y.min(p.y), lo.z.min(p.z));
+            hi = Vec3::new(hi.x.max(p.x), hi.y.max(p.y), hi.z.max(p.z));
+        }
+        let c = (lo + hi) * 0.5;
+        let mut m = 0.0f32;
+        for i in 0..nv {
+            let l = (out.positions[i] - c).length_sq();
+            if l > m {
+                m = l;
+            }
+        }
+        out.center = c;
+        out.radius = m.sqrt();
     }
 }

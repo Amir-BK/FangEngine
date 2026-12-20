@@ -29,6 +29,7 @@ pub struct Look {
     pub shoes: Color,
     pub dark: Color,
     pub hair: Color,
+    pub torn: bool, // ragged clothes: a bare belly and short sleeves
 }
 
 impl Look {
@@ -41,6 +42,20 @@ impl Look {
             shoes: Color::rgb(0x22, 0x28, 0x2c),
             dark: Color::rgb(0x2d, 0x3c, 0x46).scaled(0.55),
             hair: Color::rgb(0x4a, 0x35, 0x26),
+            torn: false,
+        }
+    }
+
+    // The undead of the onslaught mode: grey-green skin, drab clothes in tatters. Drawn with a per-zombie tint on top.
+    pub fn zombie() -> Look {
+        Look {
+            skin: Color::rgb(0x9a, 0xb4, 0x86),
+            top: Color::rgb(0x7a, 0x6c, 0x5a),
+            bottom: Color::rgb(0x4c, 0x4e, 0x58),
+            shoes: Color::rgb(0x2a, 0x26, 0x22),
+            dark: Color::rgb(0x18, 0x10, 0x0e),
+            hair: Color::rgb(0x36, 0x32, 0x2a),
+            torn: true,
         }
     }
 }
@@ -63,6 +78,7 @@ struct Body<'a> {
     look: Look,
     min_y: f32,
     max_y: f32,
+    low: bool, // the low-detail variant: four- and eight-sided rings, every other ring, no eyes, thumbs or back hair
 }
 
 fn unit(v: Vec3) -> Vec3 {
@@ -72,6 +88,13 @@ fn unit(v: Vec3) -> Vec3 {
 // The corners of one ring as (side, depth) offsets: a rectangle with cut corners (8), or with each corner rounded in two
 // steps (12). Appended to `out`.
 fn ring_points(hw: f32, hd: f32, c: f32, sides: usize, out: &mut Vec<(f32, f32)>) {
+    if sides == 4 {
+        out.push((hw, hd));
+        out.push((hw, -hd));
+        out.push((-hw, -hd));
+        out.push((-hw, hd));
+        return;
+    }
     if sides != 12 {
         out.push((hw - c, hd));
         out.push((hw, hd - c));
@@ -138,6 +161,44 @@ impl<'a> Body<'a> {
     // (one colour = all of them); a cap takes the colour of the segment next to it. `depth_ref` is the direction the rings'
     // depth runs along (default: forward, or up for a loft that runs forward).
     fn loft(&mut self, rings: &[Ring], sides: usize, caps: [bool; 2], regions: &[Color], depth_ref: Option<Vec3>) {
+        if !self.low {
+            self.loft_rings(rings, sides, caps, regions, depth_ref);
+            return;
+        }
+        // low detail: half the sides, and every other ring of a long loft (the last one always stays)
+        let nr = rings.len();
+        let mut keep: Vec<usize> = Vec::new();
+        if nr >= 5 {
+            let mut i = 0;
+            while i < nr {
+                keep.push(i);
+                i += 2;
+            }
+            if keep[keep.len() - 1] != nr - 1 {
+                keep.push(nr - 1);
+            }
+        } else {
+            for i in 0..nr {
+                keep.push(i);
+            }
+        }
+        let mut rs: Vec<Ring> = Vec::new();
+        for k in 0..keep.len() {
+            let r = &rings[keep[k]];
+            rs.push(Ring { c: r.c, w: r.w, d: r.d, chamfer: r.chamfer, bone: r.bone });
+        }
+        let mut cols: Vec<Color> = Vec::new();
+        if regions.len() == 1 {
+            cols.push(regions[0]);
+        } else {
+            for k in 0..(keep.len() - 1) {
+                cols.push(regions[keep[k]]);
+            }
+        }
+        self.loft_rings(&rs, if sides == 12 { 8 } else { 4 }, caps, &cols, depth_ref);
+    }
+
+    fn loft_rings(&mut self, rings: &[Ring], sides: usize, caps: [bool; 2], regions: &[Color], depth_ref: Option<Vec3>) {
         let nr = rings.len();
         if nr < 2 {
             return;
@@ -255,7 +316,12 @@ impl<'a> Body<'a> {
 
 // Builds the figure on `skel`'s rest pose. Returns the mesh and the figure's height (model units, feet to crown).
 pub fn build(skel: &Skeleton, look: &Look) -> (SkinMesh, f32) {
-    let mut b = Body { skel: skel, mesh: SkinMesh::new(), k: 1.0, hips: Vec3::ZERO, look: *look, min_y: 1.0e9, max_y: -1.0e9 };
+    build_detail(skel, look, false)
+}
+
+// The same figure with `low` true: the low-detail variant for crowds seen from afar (about a quarter of the triangles).
+pub fn build_detail(skel: &Skeleton, look: &Look, low: bool) -> (SkinMesh, f32) {
+    let mut b = Body { skel: skel, mesh: SkinMesh::new(), k: 1.0, hips: Vec3::ZERO, look: *look, min_y: 1.0e9, max_y: -1.0e9, low: low };
     b.hips = b.joint("Hips");
     let head = b.joint("Head");
     let k = (head - b.hips).length() / HIPS_TO_HEAD;
@@ -297,7 +363,10 @@ pub fn build(skel: &Skeleton, look: &Look) -> (SkinMesh, f32) {
         let at = Vec3::new(j.x, j.y + dy * k, leg_z + (zf + zb) * 0.5 * k);
         trunk.push(b.ring(at, 2.0 * hw, zf - zb, bone, 0.38));
     }
-    let tr = [lk.bottom, lk.bottom, lk.top, lk.top, lk.top, lk.top, lk.top, lk.top, lk.top, lk.top];
+    let mut tr = [lk.bottom, lk.bottom, lk.top, lk.top, lk.top, lk.top, lk.top, lk.top, lk.top, lk.top];
+    if lk.torn {
+        tr[3] = lk.skin;
+    }
     b.loft(&trunk, 8, [true, true], &tr, None);
 
     // Neck: runs into the chest and the head, so no end caps.
@@ -317,6 +386,9 @@ pub fn build(skel: &Skeleton, look: &Look) -> (SkinMesh, f32) {
     }
     b.loft(&head_rings, 12, [true, true], &[lk.skin], None);
     for si in 0..2 {
+        if low {
+            break;
+        }
         let s = if si == 0 { 1.0f32 } else { -1.0 };
         let e0 = skull + b.up(11.0) + b.fwd(9.6) + b.side(5.0 * s);
         let e1 = skull + b.up(11.0) + b.fwd(12.0) + b.side(5.0 * s);
@@ -328,9 +400,11 @@ pub fn build(skel: &Skeleton, look: &Look) -> (SkinMesh, f32) {
     let hc0 = top(17.5) + b.fwd(-0.6);
     let hc1 = top(26.0) + b.fwd(-0.6);
     b.block(bone_head, lk.hair, hc0, hc1, 24.2, 25.0, 0.86, 0.3, 2.0);
-    let hb0 = top(9.0) + b.fwd(-11.2);
-    let hb1 = top(19.0) + b.fwd(-11.6);
-    b.block(bone_head, lk.hair, hb0, hb1, 21.0, 4.5, 1.0, 0.3, 1.2);
+    if !low {
+        let hb0 = top(9.0) + b.fwd(-11.2);
+        let hb1 = top(19.0) + b.fwd(-11.6);
+        b.block(bone_head, lk.hair, hb0, hb1, 21.0, 4.5, 1.0, 0.3, 1.2);
+    }
 
     for si in 0..2 {
         let a_name = if si == 0 { "LeftArm" } else { "RightArm" };
@@ -362,14 +436,20 @@ pub fn build(skel: &Skeleton, look: &Look) -> (SkinMesh, f32) {
             b.ring(h_at(10.0), 7.6, 10.8, bone_h, 0.28),
             b.ring(h_at(12.5), 5.0, 8.0, bone_h, 0.28),
         ];
-        let ar = [lk.top, lk.top, lk.top, lk.top, lk.skin, lk.skin, lk.skin, lk.skin, lk.skin, lk.skin];
+        let mut ar = [lk.top, lk.top, lk.top, lk.top, lk.skin, lk.skin, lk.skin, lk.skin, lk.skin, lk.skin];
+        if lk.torn {
+            ar[2] = lk.skin;
+            ar[3] = lk.skin;
+        }
         b.loft(&arm, 8, [false, true], &ar, None);
         // Thumb: a short wedge forward and down from the palm.
         let thumb = [
             b.ring(h_at(2.7) + Vec3::new(0.0, -0.8 * k, 4.6 * k), 5.4, 5.0, bone_h, 0.35),
             b.ring(h_at(10.7) + Vec3::new(0.0, -1.4 * k, 6.6 * k), 4.2, 4.0, bone_h, 0.35),
         ];
-        b.loft(&thumb, 8, [false, true], &[lk.skin], None);
+        if !low {
+            b.loft(&thumb, 8, [false, true], &[lk.skin], None);
+        }
 
         // Leg: one shape from inside the hip to the ankle.
         let l1 = if si == 0 { "LeftUpLeg" } else { "RightUpLeg" };

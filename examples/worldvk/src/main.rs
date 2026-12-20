@@ -11,22 +11,30 @@
 // the bridge's 16-bit mask, decimal or 0x..), FANG_VK_SCRIPT=[[frames,mask],...] (the snapshot tool's script format: keys for a
 // number of frames, in turn; then none; the mask bit 0x8000 is Escape), FANG_VK_RESIZE=frame:WxH[,frame:WxH...] (ask the window
 // manager for a new window size at a frame), FANG_VK_CAPTURE=path (write the last frame, HUD included, as a PPM).
+// Onslaught mode (key O, see worldlib's onslaught.rs): the zombies are instanced posed meshes (fangvk's horde_draw: one draw per pose);
+// FANG_HORDE=n starts every run with n zombies alive and holds the count, FANG_HORDE_LOD=n sets the distance (game units) within which
+// the detailed body is used, FANG_HORDE_NAIVE=1 skins and draws every figure on its own
+// instead (for comparison; the dynamic vertex buffer holds about a hundred).
 
 use std::time::Instant;
 
 use fang::camera::Camera;
+use fang::color::Color;
 use fang::frame::Framebuffer;
 use fang::host::{Host, Input};
 use fang::math::{Mat4, Vec3};
+use fang::render::CullView;
 use fangvk::gpu::{Environment, Gpu, MeshId, WindowTarget};
-use fangvk::mesh::{push_batch, push_skinned, Vertex};
+use fangvk::mesh::{push_batch, push_ribbon, push_skinned, HordeInstance, Vertex};
 use fangvk::window::{Window, KEY_ESCAPE};
 use worldlib::game::{push_label, push_value, Game, HudText, FOG, SKY_TOP};
+use worldlib::onslaught::{BUCKETS, POSES};
 use worldlib::world;
 
 const DEFAULT_WIDTH: i32 = 1280;
 const DEFAULT_HEIGHT: i32 = 720;
 const DEFAULT_VIEW: i32 = 8; // chunks each way; the software world starts at 6, and a frame this size is still fast enough
+const HORDE_CAP: usize = 3000; // the most zombies alive at once in the onslaught mode
 const WARMUP_FRAMES: u64 = 30; // the first frames of a window run (chunk streaming, first-use costs) are left out of its statistics
 
 fn fail(what: &str, e: String) -> ! {
@@ -90,6 +98,15 @@ struct Scene {
     skin_mats: Vec<Mat4>,
     skin_posed: Vec<Vec3>,
     camera: Camera,
+    // the crowd (onslaught mode)
+    horde_ready: bool,
+    bones: Vec<Mat4>,
+    batch: Vec<HordeInstance>,
+    ribbon: Vec<Vertex>,
+    t_prepare: u64, // microseconds this frame spent building the draw list, posing the buckets and filling the instances
+    t_pose: u64,
+    t_fill: u64,
+    announced: bool,
 }
 
 impl Scene {
@@ -103,6 +120,14 @@ impl Scene {
             skin_mats: Vec::new(),
             skin_posed: Vec::new(),
             camera: camera,
+            horde_ready: false,
+            bones: Vec::new(),
+            batch: Vec::new(),
+            ribbon: Vec::new(),
+            t_prepare: 0,
+            t_pose: 0,
+            t_fill: 0,
+            announced: false,
         }
     }
 
@@ -142,6 +167,21 @@ impl Scene {
         self.camera.far = game.reach + 10.0;
         self.camera.position = game.cam_pos;
         self.camera.orientation = game.cam_orient;
+        self.t_prepare = 0;
+        self.t_pose = 0;
+        self.t_fill = 0;
+        if game.onslaught.on && !self.announced {
+            self.announced = true;
+            let (hi, lo) = game.onslaught.triangle_counts();
+            eprintln!("worldvk: onslaught: zombie body {} triangles ({} in the low-detail variant), at most {} alive", hi, lo, game.onslaught.horde_cap);
+        }
+        if game.onslaught.on {
+            // the draw list does not need the GPU, so it is built before begin_frame waits for the last frame
+            let t = Instant::now();
+            let cull = CullView::new(&self.camera, (gpu.width() as f32) / (gpu.height() as f32));
+            game.onslaught.prepare(game.ox, game.oy, &cull, game.reach - 2.0);
+            self.t_prepare = micros(t);
+        }
         if let Err(e) = gpu.begin_frame(&self.camera, &environment(game.reach)) {
             fail("begin_frame", e);
         }
@@ -158,11 +198,96 @@ impl Scene {
         self.skin_verts.clear();
         push_skinned(game.ch.mesh(), game.ch.bones(), &model, &mut self.skin_mats, &mut self.skin_posed, &mut self.skin_verts);
         gpu.draw_dynamic(&self.skin_verts);
+        if game.onslaught.on {
+            self.draw_horde(gpu, game);
+        }
+    }
+
+    // The onslaught zombies and the shots' tracers. Shared poses: each bucket in use is skinned once into its region of the
+    // persistent buffer, then every instance of it goes down in one instanced draw. With `naive`: every figure is skinned
+    // into the dynamic buffer and drawn on its own.
+    fn draw_horde(&mut self, gpu: &mut Gpu, game: &mut Game) {
+        let ox = game.ox;
+        let oy = game.oy;
+        let on = &mut game.onslaught;
+        if on.naive {
+            let t = Instant::now();
+            for b in 0..BUCKETS {
+                let (a, e) = on.bucket_range(b);
+                for i in a..e {
+                    let model = on.instances[i].model;
+                    on.pose_bones(b % POSES, &mut self.bones);
+                    self.skin_verts.clear();
+                    push_skinned(on.mesh(b / POSES), &self.bones, &model, &mut self.skin_mats, &mut self.skin_posed, &mut self.skin_verts);
+                    gpu.draw_dynamic(&self.skin_verts);
+                }
+            }
+            self.t_pose = micros(t);
+        } else {
+            if !self.horde_ready {
+                let most = on.mesh(0).triangle_count().max(on.mesh(1).triangle_count()) * 3;
+                if let Err(e) = gpu.horde_reserve(BUCKETS, most, on.horde_cap + 256) {
+                    fail("cannot reserve the instancing buffer", e);
+                }
+                self.horde_ready = true;
+            }
+            let t = Instant::now();
+            for b in 0..BUCKETS {
+                let (a, e) = on.bucket_range(b);
+                if a == e {
+                    continue;
+                }
+                on.pose_bones(b % POSES, &mut self.bones);
+                self.skin_verts.clear();
+                push_skinned(on.mesh(b / POSES), &self.bones, &Mat4::IDENTITY, &mut self.skin_mats, &mut self.skin_posed, &mut self.skin_verts);
+                gpu.horde_set_pose(b, &self.skin_verts);
+            }
+            self.t_pose = micros(t);
+            let t = Instant::now();
+            for b in 0..BUCKETS {
+                let (a, e) = on.bucket_range(b);
+                if a == e {
+                    continue;
+                }
+                self.batch.clear();
+                for i in a..e {
+                    self.batch.push(HordeInstance::new(&on.instances[i].model, on.instances[i].tint));
+                }
+                gpu.horde_draw(b, &self.batch);
+            }
+            self.t_fill = micros(t);
+        }
+        if !on.tracers.is_empty() {
+            self.ribbon.clear();
+            let light = environment(game.reach).light_dir.normalized();
+            for k in 0..on.tracers.len() {
+                let tr = on.tracers[k];
+                let a = Vec3::new(((tr.ax - ox) * 0.01) as f32, tr.az * 0.01, ((tr.ay - oy) * 0.01) as f32);
+                let b = Vec3::new(((tr.bx - ox) * 0.01) as f32, tr.bz * 0.01, ((tr.by - oy) * 0.01) as f32);
+                push_ribbon(a, b, 0.012, self.camera.position, light, Color::rgb(255, 236, 140), &mut self.ribbon);
+            }
+            gpu.draw_dynamic(&self.ribbon);
+        }
     }
 }
 
 fn new_game() -> Game {
     let mut game = Game::new();
+    game.onslaught.horde_cap = HORDE_CAP;
+    game.onslaught.lod_dist = 5.0;
+    if let Ok(v) = std::env::var("FANG_HORDE") {
+        if let Ok(n) = v.trim().parse::<usize>() {
+            game.onslaught.stress = n.min(5000);
+        }
+    }
+    if let Ok(v) = std::env::var("FANG_HORDE_LOD") {
+        if let Ok(n) = v.trim().parse::<u32>() {
+            game.onslaught.lod_dist = (n as f32) * 0.01; // game units within which the detailed body is used
+        }
+    }
+    if let Ok(v) = std::env::var("FANG_HORDE_NAIVE") {
+        game.onslaught.naive = v.trim() == "1";
+    }
     game.world.radius = DEFAULT_VIEW;
     if let Ok(v) = std::env::var("FANG_VK_VIEW") {
         if let Ok(n) = v.parse::<i32>() {
@@ -209,6 +334,10 @@ struct Timing {
     hud: u64,
     present: u64,
     triangles: u64,
+    sim: u64, // the onslaught mode: the zombies' simulation, and (inside record) the draw list, posing and instance filling
+    prepare: u64,
+    pose: u64,
+    fill: u64,
 }
 
 impl Timing {
@@ -218,7 +347,7 @@ impl Timing {
         }
         let n = self.frames as u64;
         eprintln!(
-            "worldvk: per frame (us, mean of {}): game {} upload {} record {} submit {} gpu-wait {} readback {} hud {} pipe {}; {} triangles",
+            "worldvk: per frame (us, mean of {}): game {} upload {} record {} submit {} gpu-wait {} readback {} hud {} pipe {}; {} triangles; horde sim {} prepare {} pose {} fill {} (the last three are part of record)",
             n,
             self.update / n,
             self.upload / n,
@@ -228,9 +357,13 @@ impl Timing {
             self.readback / n,
             self.hud / n,
             self.present / n,
-            self.triangles / n
+            self.triangles / n,
+            self.sim / n,
+            self.prepare / n,
+            self.pose / n,
+            self.fill / n
         );
-        *self = Timing { on: true, frames: 0, update: 0, upload: 0, record: 0, submit: 0, wait: 0, readback: 0, hud: 0, present: 0, triangles: 0 };
+        *self = Timing { on: true, frames: 0, update: 0, upload: 0, record: 0, submit: 0, wait: 0, readback: 0, hud: 0, present: 0, triangles: 0, sim: 0, prepare: 0, pose: 0, fill: 0 };
     }
 }
 
@@ -245,7 +378,7 @@ fn run_offscreen(width: i32, height: i32) {
     let mut game = new_game();
     let mut scene = Scene::new(&game);
     let scale = (width / 640).max(1);
-    let mut timing = Timing { on: false, frames: 0, update: 0, upload: 0, record: 0, submit: 0, wait: 0, readback: 0, hud: 0, present: 0, triangles: 0 };
+    let mut timing = Timing { on: false, frames: 0, update: 0, upload: 0, record: 0, submit: 0, wait: 0, readback: 0, hud: 0, present: 0, triangles: 0, sim: 0, prepare: 0, pose: 0, fill: 0 };
     if let Ok(v) = std::env::var("FANG_VK_TIMING") {
         timing.on = v == "1";
     }
@@ -258,6 +391,9 @@ fn run_offscreen(width: i32, height: i32) {
         let t = Instant::now();
         game.update(&input);
         timing.update += micros(t);
+        let t = Instant::now();
+        game.update_horde(&input);
+        timing.sim += micros(t);
 
         let t = Instant::now();
         scene.upload(&mut gpu, &game);
@@ -266,6 +402,9 @@ fn run_offscreen(width: i32, height: i32) {
         let t = Instant::now();
         scene.record(&mut gpu, &mut game);
         timing.record += micros(t);
+        timing.prepare += scene.t_prepare;
+        timing.pose += scene.t_pose;
+        timing.fill += scene.t_fill;
 
         if let Err(e) = gpu.end_frame(&mut fb) {
             fail("end_frame", e);
@@ -407,6 +546,10 @@ struct WindowStats {
     acquire: u64,
     present: u64,
     triangles: u64,
+    sim: u64, // the onslaught mode: the simulation, then (all inside record) the draw list, posing the buckets, filling the instances
+    prepare: u64,
+    pose: u64,
+    fill: u64,
 }
 
 fn run_window(width: i32, height: i32) {
@@ -454,7 +597,7 @@ fn run_window(width: i32, height: i32) {
     let scale = (width / 640).max(1);
     let mut capture_fb = Framebuffer::new(if capture_path.is_some() { width } else { 1 }, if capture_path.is_some() { height } else { 1 });
     let mut items: Vec<HudText> = Vec::new();
-    let mut stats = WindowStats { frames: 0, sum_ms: 0.0, worst_ms: 0.0, poll: 0, game: 0, upload: 0, record: 0, hud: 0, wait: 0, submit: 0, acquire: 0, present: 0, triangles: 0 };
+    let mut stats = WindowStats { frames: 0, sum_ms: 0.0, worst_ms: 0.0, poll: 0, game: 0, upload: 0, record: 0, hud: 0, wait: 0, submit: 0, acquire: 0, present: 0, triangles: 0, sim: 0, prepare: 0, pose: 0, fill: 0 };
 
     // the frame-rate line of the HUD, refreshed every quarter of a second
     let mut hud_fps: u64 = 0;
@@ -510,10 +653,13 @@ fn run_window(width: i32, height: i32) {
         let poll_us = micros(t);
 
         let dt = (last_ms.max(1.0).min(100.0) / 1000.0) as f32;
-        let input = Input { keys: (mask & 0xFF) as u8, dt: dt, keys2: ((mask >> 8) & 0x1F) as u8 };
+        let input = Input { keys: (mask & 0xFF) as u8, dt: dt, keys2: ((mask >> 8) & 0x3F) as u8 };
         let t = Instant::now();
         game.update(&input);
         let game_us = micros(t);
+        let t = Instant::now();
+        game.update_horde(&input);
+        let sim_us = micros(t);
 
         let t = Instant::now();
         scene.upload(&mut gpu, &game);
@@ -576,6 +722,10 @@ fn run_window(width: i32, height: i32) {
             stats.game += game_us;
             stats.upload += upload_us;
             stats.record += record_us;
+            stats.sim += sim_us;
+            stats.prepare += scene.t_prepare;
+            stats.pose += scene.t_pose;
+            stats.fill += scene.t_fill;
             stats.hud += hud_us;
             stats.wait += gpu.stats.wait_us;
             stats.submit += gpu.stats.submit_us;
@@ -599,7 +749,7 @@ fn run_window(width: i32, height: i32) {
     let n = stats.frames.max(1);
     let mean = stats.sum_ms / (n as f64);
     eprintln!(
-        "worldvk: summary: {} | present {} | {} frames ({} measured) | frame time mean {:.2} ms ({:.1} fps) worst {:.2} ms | per frame us: poll {} game {} upload {} record {} hud {} fence-wait {} acquire {} submit {} present {} | {} triangles | swapchain rebuilt {} times, now {}x{}",
+        "worldvk: summary: {} | present {} | {} frames ({} measured) | frame time mean {:.2} ms ({:.1} fps) worst {:.2} ms | per frame us: poll {} game {} upload {} record {} hud {} fence-wait {} acquire {} submit {} present {} | horde us: sim {} prepare {} pose {} fill {} (prepare, pose and fill are part of record) | {} triangles | swapchain rebuilt {} times, now {}x{}",
         gpu.device_name(),
         gpu.present_mode_name(),
         frame,
@@ -616,6 +766,10 @@ fn run_window(width: i32, height: i32) {
         stats.acquire / n,
         stats.submit / n,
         stats.present / n,
+        stats.sim / n,
+        stats.prepare / n,
+        stats.pose / n,
+        stats.fill / n,
         stats.triangles / n,
         gpu.swapchain_recreations(),
         gpu.swapchain_size().0,

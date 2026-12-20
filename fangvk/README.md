@@ -10,14 +10,16 @@ untouched and stays the reference.
 - `src/sys.rs`: hand-written bindings for the part of Vulkan 1.0 that is used (constants, `#[repr(C)]` structs, one `extern "C"` block).
 - `src/gpu.rs`: `Gpu`: instance and device, 4x MSAA colour and D32 depth (reverse-Z), one render pass, a world pipeline and a
   fullscreen sky pipeline, static meshes (`upload_mesh`, `draw_mesh`, `release_mesh`), a dynamic mesh for skinned characters
-  (`draw_dynamic`), per-frame camera and environment (`begin_frame`, then `end_frame` or `end_frame_present`), an overlay
+  (`draw_dynamic`), instanced draws of shared posed meshes for crowds (`horde_reserve`, `horde_set_pose`, `horde_draw`: a
+  third pipeline and one persistent buffer, see "Instancing"), per-frame camera and environment (`begin_frame`, then `end_frame` or `end_frame_present`), an overlay
   (`hud_rect`, `hud_text`: flat rectangles in pixel coordinates drawn last, no depth, no textures), and for a window
   (`Gpu::new_windowed`) the surface, swapchain and presentation. Every `VkResult` is checked and comes back as `Err(String)`.
 - `src/xcb.rs`: hand-written bindings for the part of libxcb that the window uses (checked against the headers like `sys.rs`).
 - `src/window.rs`: `Window`: an xcb window (title, close button, resize request) and the keyboard as the FANG 16-bit key mask.
-- `src/mesh.rs`: the 20-byte `Vertex` (position, normal as snorm8, colour as unorm8) and conversions from `fang::mesh::Batch` and skinned meshes.
+- `src/mesh.rs`: the 20-byte `Vertex` (position, normal as snorm8, colour as unorm8) and conversions from `fang::mesh::Batch` and skinned meshes;
+  the 52-byte `HordeInstance` (three rows of the model matrix and a tint) for the instanced pipeline; `push_ribbon` (a camera-facing quad for a tracer line).
 - `src/spv.rs`: GENERATED SPIR-V words. Do not edit; edit `shaders/*.{vert,frag}` and run `bash tools/shaders.sh` (needs `glslangValidator`).
-- `src/spv.rs`'s sources are `shaders/{world,sky,hud}.{vert,frag}`.
+- `src/spv.rs`'s sources are `shaders/{world,sky,hud}.{vert,frag}` and `shaders/horde.vert` (the instanced vertex stage; it pairs with the world fragment shader).
 - `fang` itself has no `extern` blocks; only this crate links to `libvulkan.so.1` and `libxcb.so.1`. `unsafe` is confined to this crate, each block with a one-line reason.
 
 ## Binding self-check
@@ -44,7 +46,10 @@ Environment variables read by `fangvk`: `FANG_VK_VALIDATE=1` (turn on `VK_LAYER_
 count is printed at exit; needs `vulkan-validationlayers`), `FANG_VK_MSAA=n` (1, 2, 4, 8; falls back to what the device supports),
 `FANG_VK_DEVICE=n` (physical device index), `FANG_VK_STAGING=1` (force staged uploads even when memory is host visible).
 `worldvk` also reads `FANG_VK_SIZE=WxH` (default 1280x720), `FANG_VK_VIEW=n` (starting view distance in chunks, default 8) and
-`FANG_VK_TIMING=1` (per-frame cost breakdown on stderr every 120 frames).
+`FANG_VK_TIMING=1` (per-frame cost breakdown on stderr every 120 frames). The onslaught mode (key `O`; see "Instancing") reads
+`FANG_HORDE=n` (a run starts with n zombies alive and keeps the count; the player cannot die), `FANG_HORDE_LOD=n` (distance in game
+units within which the detailed body is used; default 500) and `FANG_HORDE_NAIVE=1` (skin and draw every zombie on its own, for
+comparison).
 
 On any Vulkan failure the program prints one line to stderr and exits with status 1.
 
@@ -56,7 +61,7 @@ On any Vulkan failure the program prints one line to stderr and exits with statu
 swapchain and takes keys from the window; `--gpu` sets `VK_ICD_FILENAMES` and `LD_LIBRARY_PATH` for the Mesa dzn driver (the RTX
 through D3D12; experimental) instead of the default llvmpipe. A window opened from WSL appears on the Windows desktop (WSLg).
 
-- **Keys.** The bridge's: arrows or WASD, Shift, Space, Enter, X, C, Q, E, `-`/`[` and `=`/`]`. Escape or closing the window
+- **Keys.** The bridge's: arrows or WASD, Shift, Space, Enter, X, C, Q, E, O (X keycode 32; the onslaught mode, `0x2000` in the mask), `-`/`[` and `=`/`]`. Escape or closing the window
   (WM_DELETE_WINDOW) ends the program with status 0.
 - **Frame time.** There is no host driving it, so `dt` is the real time between frames (1 to 100 ms, as in the protocol). The
   offscreen mode stays clockless and deterministic.
@@ -76,9 +81,29 @@ through D3D12; experimental) instead of the default llvmpipe. A window opened fr
   validation layer.
 - **Summary.** At exit one line goes to stderr: device, present mode, frames (the first 30 are left out of the statistics),
   mean and worst frame time, the mean per-frame time of each stage (window poll, game, chunk upload, recording, HUD, waiting for the
-  previous frame's fence, acquire, submit, present), triangles, and how often the swapchain was rebuilt.
+  previous frame's fence, acquire, submit, present), the horde stages (simulation, prepare, pose, fill; the last three are part of recording),
+  triangles, and how often the swapchain was rebuilt.
 - **Errors.** No `DISPLAY`, no X server, a driver without `VK_KHR_xcb_surface` / `VK_KHR_swapchain`, no format or present mode: one
   line on stderr and status 1.
+
+## Instancing (onslaught mode, "skeletal mesh instancing test")
+
+Key `O` starts and ends a run of the onslaught mode (zombie hordes, an auto-firing weapon; see `examples/worldlib/src/onslaught.rs`).
+Every zombie is an instance of one of a few shared posed meshes, so the cost of skinning depends on the number of poses in use, not on
+the number of zombies: the walk, jog, attack and death clips are sampled at a few phases each (31 poses), each pose in two levels of
+detail (62 buckets); every bucket that has an instance is skinned once per frame on the CPU, and each zombie picks its bucket from its
+phase and distance.
+
+- **Draw.** `Gpu::horde_reserve(poses, verts_per_pose, instances)` makes one host-visible, persistently mapped buffer (pose regions, then the
+  instance records), once; no memory is allocated per frame. `horde_set_pose(slot, &[Vertex])` writes a skinned pose in model space;
+  `horde_draw(slot, &[HordeInstance])` appends the instances and records one `vkCmdDraw` with `instanceCount` for the slot. Frames that
+  draw nothing of this cost nothing.
+- **Pipeline.** `horde.vert` takes binding 0 (per vertex, the 20-byte `Vertex`) and binding 1 (per instance,
+  `VERTEX_INPUT_RATE_INSTANCE`: three `vec4` rows of an affine model matrix and an unorm8 tint, locations 3 to 6), and writes what
+  `world.vert` writes, so the existing `world.frag` is used unchanged. The existing shader words did not change.
+- **Culling** is on the CPU, by bounding sphere against the view frustum and the fog end, before an instance is written.
+- **Layout check.** `tools/check-vk-layout.sh` also checks the size and offsets of `Vertex` and `HordeInstance`, which the pipeline
+  description in `gpu.rs` writes by hand.
 
 ## Known limits
 
@@ -87,7 +112,7 @@ through D3D12; experimental) instead of the default llvmpipe. A window opened fr
   semaphore per swapchain image. A minimized window skips presenting (it does not sleep, so with vsync off it spins).
 - X only (xcb), no Wayland; no mouse, no fullscreen, no window icon or minimum size; the key map is the Linux evdev one (X keycode = evdev + 8).
 - The overlay is drawn in the scene's pixels (1280x720), so in a bigger window the text is scaled by the blit, not re-rasterized.
-- One `vkAllocateMemory` per mesh (no sub-allocator); fine for hundreds of chunks, not for tens of thousands.
+- One `vkAllocateMemory` per mesh (no sub-allocator); fine for hundreds of chunks, not for tens of thousands. The instanced buffer is one more allocation, made once.
 - Push constants only (no descriptor sets, no textures); flat-shaded vertices; no shadows.
 - Lighting and fog use the software renderer's formulas, evaluated per fragment in 8-bit sRGB space, so frames match in look but not bit for bit.
 - Vulkan 1.0 core plus VK_KHR_surface, VK_KHR_xcb_surface and VK_KHR_swapchain. Tested on Mesa llvmpipe (CPU) and, in WSL, on an RTX 5080

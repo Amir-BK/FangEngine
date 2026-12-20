@@ -6,6 +6,7 @@ pub mod character;
 pub mod chunk;
 pub mod game;
 pub mod gfx;
+pub mod onslaught;
 pub mod rigdata;
 pub mod scatter;
 pub mod shapes;

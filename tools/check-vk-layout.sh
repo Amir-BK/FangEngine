@@ -72,6 +72,13 @@ head -1 "$T/out.txt"
   grep '^O ' "$T/out.txt" | while read -r _ s f off; do
     echo "    total += 1; if offset_of!($s, $f) != $off { println!(\"offset of $s.$f: {} (C: $off)\", offset_of!($s, $f)); bad += 1; }"
   done
+  # the vertex formats the pipelines in gpu.rs describe (attribute offsets and strides are written there by hand): the vertex of
+  # every mesh and the per-instance record of the instanced pipeline (shaders/horde.vert)
+  echo '    use fangvk::mesh::{HordeInstance, Vertex, INSTANCE_BYTES, VERTEX_BYTES};'
+  echo '    total += 1; if size_of::<Vertex>() != 20 || VERTEX_BYTES != 20 { println!("size of Vertex: {} (gpu.rs assumes 20)", size_of::<Vertex>()); bad += 1; }'
+  echo '    total += 3; if offset_of!(Vertex, pos) != 0 || offset_of!(Vertex, normal) != 12 || offset_of!(Vertex, color) != 16 { println!("offsets in Vertex differ from the attribute offsets 0, 12, 16 of gpu.rs"); bad += 1; }'
+  echo '    total += 1; if size_of::<HordeInstance>() != 52 || INSTANCE_BYTES != 52 || align_of::<HordeInstance>() != 4 { println!("size of HordeInstance: {} (gpu.rs assumes 52)", size_of::<HordeInstance>()); bad += 1; }'
+  echo '    total += 4; if offset_of!(HordeInstance, row0) != 0 || offset_of!(HordeInstance, row1) != 16 || offset_of!(HordeInstance, row2) != 32 || offset_of!(HordeInstance, tint) != 48 { println!("offsets in HordeInstance differ from the attribute offsets 0, 16, 32, 48 of gpu.rs"); bad += 1; }'
   echo '    if bad != 0 { println!("{} of {} layout checks failed", bad, total); std::process::exit(1); }'
   echo '    println!("layout: all {} checks passed ({} structs)", total, '"$(echo "$structs" | wc -w)"');'
   echo '}'

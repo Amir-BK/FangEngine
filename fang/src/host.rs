@@ -3,7 +3,7 @@
 //   in : 4 bytes per frame: byte0 key bitmask, byte1 dt in milliseconds, byte2 second key bitmask, byte3 ignored
 // Key bits (0..7): left, right, up, down, thrust, fire, restart, brake.
 // Second mask (byte 2, bridge key mask bits 8..15): bit 0 camera/mode (C), bit 1 strafe left (Q), bit 2 strafe right (E),
-// bits 3..7 spare. Programs that only read `keys` behave exactly as with the original protocol, which sent 0 there.
+// bit 3 view distance down (- or [), bit 4 view distance up (+ or ]), bit 5 O (onslaught mode, world example), bits 6..7 spare. Programs that only read `keys` behave exactly as with the original protocol, which sent 0 there.
 
 use std::io::{Read, Write};
 
@@ -56,6 +56,10 @@ impl Input {
     }
     pub fn more(&self) -> bool {
         self.keys2 & 16 != 0
+    }
+    // O: the onslaught mode of the world example (key mask bit 0x2000).
+    pub fn onslaught(&self) -> bool {
+        self.keys2 & 32 != 0
     }
 }
 

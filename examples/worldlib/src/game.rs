@@ -9,6 +9,7 @@
 //   space (fire)  sprint                                    space (fire)  go fast
 //   X (brake)     hold: close-up camera
 //   C switches between the two modes, - and + change the view distance, enter (restart) starts the next seed.
+//   O starts the onslaught mode (onslaught.rs: zombie hordes, an automatic weapon, many instanced figures); O again ends it.
 
 use fang::color::Color;
 use fang::font;
@@ -20,6 +21,7 @@ use worldgen::roads::{hub, town_at};
 
 use crate::character::{Boom, Character, GAIT_NAMES};
 use crate::chunk::WATER_Y;
+use crate::onslaught::{self, Onslaught};
 use crate::world::{self, World};
 
 pub const SEEDS: [&str; 6] = ["dead-signal", "ashfall", "mirelands", "cinder-fork", "salt-flats", "greenwater"];
@@ -95,6 +97,7 @@ pub struct Game {
     pub ch: Character,
     pub boom: Boom,
     pub char_mode: bool,
+    pub onslaught: Onslaught,
     snap: bool, // put the boom camera straight behind the figure (first frame, mode switch, new seed)
     prev_restart: bool,
     prev_camera: bool,
@@ -125,6 +128,7 @@ impl Game {
             ch: ch,
             boom: boom,
             char_mode: true,
+            onslaught: Onslaught::new(),
             snap: true,
             prev_restart: false,
             prev_camera: false,
@@ -150,6 +154,7 @@ impl Game {
             let next = (self.world.seed_idx + 1) % SEEDS.len();
             begin_seed(&mut self.world, &mut self.cam, &mut self.ch, &mut self.boom, next);
             self.snap = true;
+            self.onslaught.stop(); // the zombies belong to the old world
         }
         self.prev_restart = input.restart();
         if input.camera() && !self.prev_camera {
@@ -313,6 +318,12 @@ impl Game {
         self.speed_now = speed_now;
     }
 
+    // The onslaught mode's simulation for this frame (O starts and ends a run): call after update(). A separate call so that
+    // a host can time it on its own.
+    pub fn update_horde(&mut self, input: &Input) {
+        self.onslaught.update(input.dt, input.onslaught(), &self.world, self.ch.x, self.ch.y, self.ch.z);
+    }
+
     // Draws the HUD onto `fb` with every size multiplied by `scale` (1 is the 640 x 360 layout). `tris` is the number of
     // triangles the renderer drew.
     pub fn draw_hud(&self, fb: &mut Framebuffer, scale: i32, tris: i32) {
@@ -369,6 +380,42 @@ impl Game {
         } else {
             push_label(out, 8 * s, height - 12 * s, s, "ARROWS MOVE  SHIFT UP  X DOWN  SPACE FAST  C CHARACTER  -/+ VIEW  ENTER SEED");
         }
+        if self.onslaught.on {
+            self.onslaught_hud(height, s, out);
+        }
+    }
+
+    // The onslaught rows of the HUD (two rows under the others, and a banner when the run is lost or won).
+    fn onslaught_hud(&self, height: i32, s: i32, out: &mut Vec<HudText>) {
+        let o = &self.onslaught;
+        let (mm, ss) = o.clock();
+        let clock = format!("{}{}:{}{}", mm / 10, mm % 10, ss / 10, ss % 10);
+        let y1 = 88 * s;
+        let y2 = 100 * s;
+        let mut x = push_label(out, 8 * s, y1, s, "ONSLAUGHT");
+        x = push_label(out, x, y1, s, &clock);
+        x = push_label(out, x, y1, s, "HP");
+        x = push_value(out, x, y1, s, o.hp as i32);
+        x = push_label(out, x, y1, s, "LV");
+        x = push_value(out, x, y1, s, o.level);
+        x = push_label(out, x, y1, s, o.weapon_label());
+        x = push_label(out, x, y1, s, "KILLS");
+        x = push_value(out, x, y1, s, o.kills);
+        x = push_label(out, x, y1, s, "ALIVE");
+        push_value(out, x, y1, s, o.alive() as i32);
+        let mut x2 = push_label(out, 8 * s, y2, s, "POSES");
+        x2 = push_value(out, x2, y2, s, o.poses_used);
+        x2 = push_label(out, x2, y2, s, "INSTANCES");
+        x2 = push_label(out, x2, y2, s, &format!("{}/{}", o.drawn, o.culled));
+        push_label(out, x2, y2, s, "O ENDS");
+        let width = 640 * s;
+        if o.state == onslaught::STATE_OVERRUN {
+            let w = font::text_width("OVERRUN", 5 * s);
+            push_big(out, (width - w) / 2, height / 2 - 40 * s, 5 * s, Color::rgb(255, 70, 60), "OVERRUN");
+        } else if o.time >= onslaught::SURVIVE_TIME && o.time < onslaught::SURVIVE_TIME + 10.0 {
+            let w = font::text_width("YOU SURVIVED", 4 * s);
+            push_big(out, (width - w) / 2, height / 2 - 40 * s, 4 * s, Color::rgb(150, 255, 150), "YOU SURVIVED");
+        }
     }
 }
 
@@ -379,6 +426,12 @@ pub struct HudText {
     pub scale: i32,
     pub color: Color,
     pub text: String,
+}
+
+// Large text over a shadow (the banners).
+fn push_big(out: &mut Vec<HudText>, x: i32, y: i32, scale: i32, color: Color, text: &str) {
+    out.push(HudText { x: x + scale / 2, y: y + scale / 2, scale: scale, color: shadow(), text: text.to_string() });
+    out.push(HudText { x: x, y: y, scale: scale, color: color, text: text.to_string() });
 }
 
 fn shadow() -> Color {

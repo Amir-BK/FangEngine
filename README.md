@@ -190,6 +190,33 @@ natively on Windows by way of a forked compiler that lowers Rattle to C, and
 [rattle-vulkan](https://github.com/Raikzer/rattle-vulkan) showed the official C interface reaching
 a Vulkan device. No code from either is used here.
 
+### Onslaught: a skeletal mesh instancing test
+
+Press `O` in the world (either renderer) and zombies converge on the character, who fires
+automatically at the nearest one. Press `O` again to end it. It is off by default and changes
+nothing while off. The rules follow the onslaught mode of the game the world came from: a spawn
+curve that climbs from 9 zombies at ten seconds to 3,000 at fifteen minutes, walkers, runners and
+brutes, experience and levels that upgrade the weapon from pistol to machine gun. Bosses, co-op and
+level-up choices are left out, and since nothing here collides with buildings, zombies chase in a
+straight line and only push each other apart.
+
+![3,000 zombies on the Vulkan backend](docs/horde-vulkan.png)
+
+The point is the drawing. Zombies use the character's rig with a recoloured body (1,240 triangles,
+324 in the distant variant). Each frame a small set of shared poses is skinned once (up to 31:
+walk, jog, attack and death phases) and every zombie is an instance of one of them, with its own
+position, facing, scale and tint. On Vulkan that is one instanced draw per pose from a persistent
+buffer. The rig has no attack or death clip, so those are improvised from the idle and sprint clips
+plus a lean in the instance transform.
+
+- **Vulkan, RTX 5080, in a window:** 3,000 zombies at about 220 to 410 frames/s depending on the
+  view (up to 320,000 triangles); posing costs about 0.1 to 0.5 ms and the simulation 0.5 ms.
+- **Software renderer:** capped at 400 zombies; 90 frames/s with 200 and 62 with 400 packed around
+  the character at 640x360. There, filling triangles is the cost, so sharing poses buys nothing.
+- `FANG_HORDE=n` starts with n zombies at once and keeps the player alive, for measuring.
+- A scripted run gives the same final frame in the dev, -O3, proved and `rustc` builds, and the
+  mode passes the memory-safety proof with no annotations.
+
 ## Example: 2D lights (`examples/radiance/`, about 700 lines)
 
 A top-down room with walls, coloured lights and a patch of fog. You move a box around and switch

@@ -1,7 +1,8 @@
 // fangvk::gpu - the Vulkan renderer: an offscreen colour target (4x multisampled with a resolve, when the device can) and a depth
 // target, one render pass, a sky pipeline (a screen-covering triangle) and a scenery pipeline (position, normal, colour
 // vertices, lit and fogged per fragment), static meshes in GPU memory, one dynamic vertex buffer for things that change every
-// frame (the skinned character), and a read-back of the finished image into a fang Framebuffer.
+// frame (the skinned character), instanced drawing of posed meshes (horde_reserve, horde_set_pose, horde_draw: a persistent
+// buffer with a vertex region per pose and one per-instance matrix and tint, a crowd in one draw call per pose), and a read-back of the finished image into a fang Framebuffer.
 //
 // Frame: begin_frame, any number of draw_mesh / draw_dynamic / hud_*, then end_frame (offscreen: waits for the GPU and fills the
 // framebuffer) or end_frame_present (windowed, see Gpu::new_windowed: blits the finished image to a swapchain image and presents it;
@@ -23,7 +24,7 @@ use fang::font;
 use fang::frame::Framebuffer;
 use fang::math::Vec3;
 
-use crate::mesh::{Vertex, VERTEX_BYTES};
+use crate::mesh::{HordeInstance, Vertex, INSTANCE_BYTES, VERTEX_BYTES};
 use crate::spv;
 use crate::sys::*;
 
@@ -40,7 +41,7 @@ const SKY_PUSH_BYTES: u32 = 96;
 const DYNAMIC_BYTES: usize = 8 << 20;
 const HUD_VERTEX_BYTES: usize = 12;
 const HUD_MAX_VERTICES: usize = 60000;
-const MODULES: usize = 6;
+const MODULES: usize = 7;
 
 // What the scene looks like: the light, the fog and the sky. Colours are 8-bit, as everywhere in Fang.
 #[derive(Clone, Copy)]
@@ -140,6 +141,17 @@ pub struct Gpu {
     pipe_world: u64,
     pipe_sky: u64,
     pipe_hud: u64,
+    pipe_horde: u64,
+    horde_buf: u64,
+    horde_mem: u64,
+    horde_ptr: *mut u8,
+    horde_poses: usize,      // pose regions in the horde buffer
+    horde_pose_bytes: usize, // size of one region
+    horde_inst_base: usize,  // where the instances start in the buffer
+    horde_inst_cap: usize,   // how many instances fit
+    horde_inst_used: usize,  // instances written this frame
+    horde_verts: Vec<u32>,   // vertices in each pose region
+    horde_bound: bool,       // the horde pipeline is the bound one
     hud_verts: Vec<HudVertex>,
     // windowed mode (all zero offscreen)
     windowed: bool,
@@ -305,6 +317,17 @@ impl Gpu {
             pipe_world: 0,
             pipe_sky: 0,
             pipe_hud: 0,
+            pipe_horde: 0,
+            horde_buf: 0,
+            horde_mem: 0,
+            horde_ptr: std::ptr::null_mut(),
+            horde_poses: 0,
+            horde_pose_bytes: 0,
+            horde_inst_base: 0,
+            horde_inst_cap: 0,
+            horde_inst_used: 0,
+            horde_verts: Vec::new(),
+            horde_bound: false,
             hud_verts: Vec::new(),
             windowed: false,
             vsync: true,
@@ -1048,6 +1071,7 @@ impl Gpu {
         self.modules[3] = self.shader_module(&spv::SKY_FRAG)?;
         self.modules[4] = self.shader_module(&spv::HUD_VERT)?;
         self.modules[5] = self.shader_module(&spv::HUD_FRAG)?;
+        self.modules[6] = self.shader_module(&spv::HORDE_VERT)?;
 
         let range = VkPushConstantRange { stage_flags: SHADER_STAGE_VERTEX_BIT | SHADER_STAGE_FRAGMENT_BIT, offset: 0, size: FRAME_PUSH_BYTES };
         let linfo = VkPipelineLayoutCreateInfo {
@@ -1078,6 +1102,33 @@ impl Gpu {
             VkPipelineShaderStageCreateInfo { s_type: STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, p_next: null(), flags: 0, stage: SHADER_STAGE_VERTEX_BIT, module: self.modules[4], p_name: entry, p_specialization_info: null() },
             VkPipelineShaderStageCreateInfo { s_type: STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, p_next: null(), flags: 0, stage: SHADER_STAGE_FRAGMENT_BIT, module: self.modules[5], p_name: entry, p_specialization_info: null() },
         ];
+        // the crowd: the world pipeline's vertex shader with a per-instance matrix and tint, shaded by the same fragment shader
+        let horde_stages: [VkPipelineShaderStageCreateInfo; 2] = [
+            VkPipelineShaderStageCreateInfo { s_type: STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, p_next: null(), flags: 0, stage: SHADER_STAGE_VERTEX_BIT, module: self.modules[6], p_name: entry, p_specialization_info: null() },
+            VkPipelineShaderStageCreateInfo { s_type: STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, p_next: null(), flags: 0, stage: SHADER_STAGE_FRAGMENT_BIT, module: self.modules[1], p_name: entry, p_specialization_info: null() },
+        ];
+        let horde_bindings: [VkVertexInputBindingDescription; 2] = [
+            VkVertexInputBindingDescription { binding: 0, stride: VERTEX_BYTES as u32, input_rate: VERTEX_INPUT_RATE_VERTEX },
+            VkVertexInputBindingDescription { binding: 1, stride: INSTANCE_BYTES as u32, input_rate: VERTEX_INPUT_RATE_INSTANCE },
+        ];
+        let horde_attrs: [VkVertexInputAttributeDescription; 7] = [
+            VkVertexInputAttributeDescription { location: 0, binding: 0, format: FORMAT_R32G32B32_SFLOAT, offset: 0 },
+            VkVertexInputAttributeDescription { location: 1, binding: 0, format: FORMAT_R8G8B8A8_SNORM, offset: 12 },
+            VkVertexInputAttributeDescription { location: 2, binding: 0, format: FORMAT_R8G8B8A8_UNORM, offset: 16 },
+            VkVertexInputAttributeDescription { location: 3, binding: 1, format: FORMAT_R32G32B32A32_SFLOAT, offset: 0 },
+            VkVertexInputAttributeDescription { location: 4, binding: 1, format: FORMAT_R32G32B32A32_SFLOAT, offset: 16 },
+            VkVertexInputAttributeDescription { location: 5, binding: 1, format: FORMAT_R32G32B32A32_SFLOAT, offset: 32 },
+            VkVertexInputAttributeDescription { location: 6, binding: 1, format: FORMAT_R8G8B8A8_UNORM, offset: 48 },
+        ];
+        let vin_horde = VkPipelineVertexInputStateCreateInfo {
+            s_type: STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO,
+            p_next: null(),
+            flags: 0,
+            vertex_binding_description_count: 2,
+            p_vertex_binding_descriptions: horde_bindings.as_ptr(),
+            vertex_attribute_description_count: 7,
+            p_vertex_attribute_descriptions: horde_attrs.as_ptr(),
+        };
         let hud_binding = VkVertexInputBindingDescription { binding: 0, stride: HUD_VERTEX_BYTES as u32, input_rate: VERTEX_INPUT_RATE_VERTEX };
         let hud_attrs: [VkVertexInputAttributeDescription; 2] = [
             VkVertexInputAttributeDescription { location: 0, binding: 0, format: FORMAT_R32G32_SFLOAT, offset: 0 },
@@ -1188,7 +1239,7 @@ impl Gpu {
             p_attachments: &blend_att,
             blend_constants: [0.0; 4],
         };
-        let infos: [VkGraphicsPipelineCreateInfo; 3] = [
+        let infos: [VkGraphicsPipelineCreateInfo; 4] = [
             VkGraphicsPipelineCreateInfo {
                 s_type: STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO,
                 p_next: null(),
@@ -1253,14 +1304,37 @@ impl Gpu {
                 base_pipeline_handle: 0,
                 base_pipeline_index: -1,
             },
+            // instanced posed meshes: the scenery pass with a per-instance matrix and tint
+            VkGraphicsPipelineCreateInfo {
+                s_type: STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO,
+                p_next: null(),
+                flags: 0,
+                stage_count: 2,
+                p_stages: horde_stages.as_ptr(),
+                p_vertex_input_state: &vin_horde,
+                p_input_assembly_state: &assembly,
+                p_tessellation_state: null(),
+                p_viewport_state: &vstate,
+                p_rasterization_state: &raster_world,
+                p_multisample_state: &multisample,
+                p_depth_stencil_state: &depth_world,
+                p_color_blend_state: &blend,
+                p_dynamic_state: null(),
+                layout: layout,
+                render_pass: self.render_pass,
+                subpass: 0,
+                base_pipeline_handle: 0,
+                base_pipeline_index: -1,
+            },
         ];
-        let mut pipes: [u64; 3] = [0u64; 3];
-        // SAFETY: the infos and all they point to (locals above) live until the call returns; `pipes` has room for three
-        let r = unsafe { vkCreateGraphicsPipelines(self.device, 0, 3, infos.as_ptr(), null(), pipes.as_mut_ptr()) };
+        let mut pipes: [u64; 4] = [0u64; 4];
+        // SAFETY: the infos and all they point to (locals above) live until the call returns; `pipes` has room for four
+        let r = unsafe { vkCreateGraphicsPipelines(self.device, 0, 4, infos.as_ptr(), null(), pipes.as_mut_ptr()) };
         // a failed call may still have made some of them, so keep whatever handles there are
         self.pipe_sky = pipes[0];
         self.pipe_world = pipes[1];
         self.pipe_hud = pipes[2];
+        self.pipe_horde = pipes[3];
         vk("vkCreateGraphicsPipelines", r)?;
         Ok(())
     }
@@ -1538,6 +1612,8 @@ impl Gpu {
             vkCmdBindPipeline(self.cmd, PIPELINE_BIND_POINT_GRAPHICS, self.pipe_world);
         }
         self.dyn_cursor = 0;
+        self.horde_inst_used = 0;
+        self.horde_bound = false;
         self.dynamic_overflow = false;
         self.stats = Stats { triangles: 0, draws: 0, culled: 0, submit_us: 0, wait_us: 0, readback_us: 0, acquire_us: 0, present_us: 0 };
         self.stats.wait_us = waited_us;
@@ -1662,6 +1738,7 @@ impl Gpu {
         }
         let buf = self.meshes[id].buffer;
         let n = self.meshes[id].vertices;
+        self.use_world_pipeline();
         self.push_frame(offset);
         let offs: [u64; 1] = [0];
         let bufs: [u64; 1] = [buf];
@@ -1688,6 +1765,7 @@ impl Gpu {
         }
         // SAFETY: dyn_ptr maps DYNAMIC_BYTES bytes and the range [cursor, cursor + bytes) is inside them
         unsafe { std::ptr::copy_nonoverlapping(verts.as_ptr() as *const u8, self.dyn_ptr.add(self.dyn_cursor), bytes) };
+        self.use_world_pipeline();
         self.push_frame(Vec3::ZERO);
         let offs: [u64; 1] = [self.dyn_cursor as u64];
         let bufs: [u64; 1] = [self.dyn_buf];
@@ -1699,6 +1777,99 @@ impl Gpu {
         self.dyn_cursor += (bytes + 15) & !15usize;
         self.stats.draws += 1;
         self.stats.triangles += (verts.len() / 3) as u32;
+        true
+    }
+
+    // Makes the scenery pipeline the bound one again after instanced draws.
+    fn use_world_pipeline(&mut self) {
+        if self.horde_bound {
+            // SAFETY: recording inside the render pass; the pipeline belongs to it
+            unsafe { vkCmdBindPipeline(self.cmd, PIPELINE_BIND_POINT_GRAPHICS, self.pipe_world) };
+            self.horde_bound = false;
+        }
+    }
+
+    // ---- instanced meshes (a crowd) ---------------------------------------------------------------------------------
+
+    // Reserves the memory instanced drawing uses, once and for good: `poses` regions that each hold up to `verts_per_pose`
+    // vertices (a posed mesh, see horde_set_pose) and room for `instances` instances per frame, all in one persistently mapped
+    // buffer. Nothing is allocated per frame. Asking again for no more than what is reserved does nothing.
+    pub fn horde_reserve(&mut self, poses: usize, verts_per_pose: usize, instances: usize) -> Result<(), String> {
+        if self.horde_buf != 0 {
+            if poses <= self.horde_poses && verts_per_pose * VERTEX_BYTES <= self.horde_pose_bytes && instances <= self.horde_inst_cap {
+                return Ok(());
+            }
+            return Err("the instancing buffer is already reserved, with less room than asked for".to_string());
+        }
+        let pose_bytes = (verts_per_pose * VERTEX_BYTES + 15) & !15usize;
+        let base = poses * pose_bytes;
+        let total = base + instances * INSTANCE_BYTES;
+        if total == 0 {
+            return Ok(());
+        }
+        let (b, m, _f) = self.create_buffer(total as u64, BUFFER_USAGE_VERTEX_BUFFER_BIT, MEMORY_PROPERTY_HOST_VISIBLE_BIT | MEMORY_PROPERTY_HOST_COHERENT_BIT, 0)?;
+        self.horde_buf = b;
+        self.horde_mem = m;
+        self.horde_ptr = self.map(m)?;
+        self.horde_poses = poses;
+        self.horde_pose_bytes = pose_bytes;
+        self.horde_inst_base = base;
+        self.horde_inst_cap = instances;
+        self.horde_verts = vec![0u32; poses];
+        Ok(())
+    }
+
+    // Writes the vertices of one posed mesh (flat-shaded triangles in the mesh's own space, as mesh::push_skinned makes them with
+    // an identity model) into pose region `slot`, where horde_draw finds them. Call after begin_frame (the previous frame, which
+    // may be reading the buffer, has been waited for by then). False if the vertices do not fit the region.
+    pub fn horde_set_pose(&mut self, slot: usize, verts: &[Vertex]) -> bool {
+        let bytes = verts.len() * VERTEX_BYTES;
+        if self.horde_buf == 0 || slot >= self.horde_poses || bytes > self.horde_pose_bytes {
+            return false;
+        }
+        if !verts.is_empty() {
+            // SAFETY: the region [slot * pose_bytes, + bytes) is inside the mapping and `verts` has `bytes` bytes
+            unsafe { std::ptr::copy_nonoverlapping(verts.as_ptr() as *const u8, self.horde_ptr.add(slot * self.horde_pose_bytes), bytes) };
+        }
+        self.horde_verts[slot] = verts.len() as u32;
+        true
+    }
+
+    // Draws pose region `slot` once for every instance in `inst`: one instanced draw call, the instances copied into the
+    // instance part of the buffer. Instances outside the view should be left out by the caller (the vertex work is per instance).
+    // False if nothing was drawn (no such pose, nothing to draw, or the instance space of the frame is used up).
+    pub fn horde_draw(&mut self, slot: usize, inst: &[HordeInstance]) -> bool {
+        if !self.in_frame || self.horde_buf == 0 || slot >= self.horde_poses || inst.is_empty() {
+            return false;
+        }
+        let verts = self.horde_verts[slot];
+        if verts == 0 {
+            return false;
+        }
+        if self.horde_inst_used + inst.len() > self.horde_inst_cap {
+            self.dynamic_overflow = true;
+            return false;
+        }
+        let at = self.horde_inst_base + self.horde_inst_used * INSTANCE_BYTES;
+        // SAFETY: the instances [used, used + len) are inside the mapped instance part of the buffer
+        unsafe { std::ptr::copy_nonoverlapping(inst.as_ptr() as *const u8, self.horde_ptr.add(at), inst.len() * INSTANCE_BYTES) };
+        self.push_frame(Vec3::ZERO);
+        if !self.horde_bound {
+            // SAFETY: recording inside the render pass; the pipeline belongs to it
+            unsafe { vkCmdBindPipeline(self.cmd, PIPELINE_BIND_POINT_GRAPHICS, self.pipe_horde) };
+            self.horde_bound = true;
+        }
+        let offs: [u64; 2] = [(slot * self.horde_pose_bytes) as u64, at as u64];
+        let bufs: [u64; 2] = [self.horde_buf, self.horde_buf];
+        // SAFETY: recording with the horde pipeline bound; binding 0 holds `verts` vertices at the pose region, binding 1 one instance
+        // per drawn instance at `at`
+        unsafe {
+            vkCmdBindVertexBuffers(self.cmd, 0, 2, bufs.as_ptr(), offs.as_ptr());
+            vkCmdDraw(self.cmd, verts, inst.len() as u32, 0, 0);
+        }
+        self.horde_inst_used += inst.len();
+        self.stats.draws += 1;
+        self.stats.triangles += (verts / 3) * (inst.len() as u32);
         true
     }
 
@@ -1774,7 +1945,7 @@ impl Gpu {
         // meshes released during the frame can go now
         self.free_pending();
         if self.dynamic_overflow {
-            return Err(format!("the dynamic vertex buffer ({} bytes) overflowed", DYNAMIC_BYTES));
+            return Err(format!("the dynamic vertex buffer ({} bytes) or the instance space overflowed", DYNAMIC_BYTES));
         }
         Ok(())
     }
@@ -1902,7 +2073,7 @@ impl Gpu {
             }
         }
         if self.dynamic_overflow {
-            return Err(format!("the dynamic vertex buffer ({} bytes) overflowed", DYNAMIC_BYTES));
+            return Err(format!("the dynamic vertex buffer ({} bytes) or the instance space overflowed", DYNAMIC_BYTES));
         }
         Ok(())
     }
@@ -2237,6 +2408,8 @@ impl Drop for Gpu {
             }
             let (b, m) = (self.dyn_buf, self.dyn_mem);
             self.destroy_buffer(b, m);
+            let (b, m) = (self.horde_buf, self.horde_mem);
+            self.destroy_buffer(b, m);
             let (b, m) = (self.readback_buf, self.readback_mem);
             self.destroy_buffer(b, m);
             self.destroy_render_sems();
@@ -2255,6 +2428,7 @@ impl Drop for Gpu {
                 vkDestroyPipeline(d, self.pipe_world, null());
                 vkDestroyPipeline(d, self.pipe_sky, null());
                 vkDestroyPipeline(d, self.pipe_hud, null());
+                vkDestroyPipeline(d, self.pipe_horde, null());
                 vkDestroyPipelineLayout(d, self.layout, null());
                 for i in 0..MODULES {
                     vkDestroyShaderModule(d, self.modules[i], null());

@@ -98,3 +98,59 @@ pub fn push_skinned(mesh: &SkinMesh, bones: &[Mat4], model: &Mat4, scratch: &mut
         out.push(Vertex::new(pc, n, c));
     }
 }
+
+// One instance of a posed mesh for Gpu::horde_draw: the first three rows of its model matrix (a rotation, one uniform scale and a
+// translation; the bottom row is (0, 0, 0, 1) and is not stored) and a colour the mesh's colours are multiplied by. This is the
+// layout of the per-instance vertex binding that shaders/horde.vert reads (52 bytes, no padding).
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct HordeInstance {
+    pub row0: [f32; 4],
+    pub row1: [f32; 4],
+    pub row2: [f32; 4],
+    pub tint: [u8; 4], // r, g, b, a (the alpha is unused)
+}
+
+pub const INSTANCE_BYTES: usize = 52;
+
+impl HordeInstance {
+    // From a column-major matrix (fang::math::Mat4: element [column * 4 + row]).
+    pub fn new(model: &Mat4, tint: Color) -> HordeInstance {
+        let m = &model.m;
+        HordeInstance {
+            row0: [m[0], m[4], m[8], m[12]],
+            row1: [m[1], m[5], m[9], m[13]],
+            row2: [m[2], m[6], m[10], m[14]],
+            tint: [tint.r, tint.g, tint.b, 255],
+        }
+    }
+}
+
+// Appends a flat ribbon from `a` to `b` that faces the camera at `eye` (a bullet's tracer): two triangles, once with each winding,
+// so it shows from both sides. `normal` is the normal every vertex carries (pass the direction of the light to have it come out
+// at full brightness).
+pub fn push_ribbon(a: Vec3, b: Vec3, half_width: f32, eye: Vec3, normal: Vec3, color: Color, out: &mut Vec<Vertex>) {
+    let axis = b - a;
+    let mid = (a + b) * 0.5;
+    let side = axis.cross(eye - mid).normalized() * half_width;
+    if side.length_sq() <= 0.0 {
+        return;
+    }
+    let p0 = a - side;
+    let p1 = b - side;
+    let p2 = b + side;
+    let p3 = a + side;
+    let v = |p: Vec3| Vertex::new(p, normal, color);
+    out.push(v(p0));
+    out.push(v(p1));
+    out.push(v(p2));
+    out.push(v(p0));
+    out.push(v(p2));
+    out.push(v(p3));
+    out.push(v(p0));
+    out.push(v(p2));
+    out.push(v(p1));
+    out.push(v(p0));
+    out.push(v(p3));
+    out.push(v(p2));
+}
