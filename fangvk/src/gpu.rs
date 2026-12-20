@@ -1461,7 +1461,8 @@ impl Gpu {
             return Err("the framebuffer has the wrong size".to_string());
         }
         // SAFETY: the readback buffer is mapped, holds n bytes, and the fence says the GPU is done with it
-        unsafe { std::ptr::copy_nonoverlapping(self.readback_ptr as *const u8, fb.color.as_mut_ptr(), n) };
+        // libc's memcpy reads in wide blocks, which matters where the mapping is write-combined (uncached) memory
+        unsafe { memcpy(fb.color.as_mut_ptr() as *mut std::ffi::c_void, self.readback_ptr as *const std::ffi::c_void, n) };
         let t3 = Instant::now();
         self.stats.submit_us = t1.duration_since(t0).as_micros() as u64;
         self.stats.wait_us = t2.duration_since(t1).as_micros() as u64;

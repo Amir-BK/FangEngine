@@ -901,6 +901,8 @@ pub struct VkDebugUtilsMessengerCreateInfoEXT {
 // ---- functions -----------------------------------------------------------------------------------------------------
 // Every one of these is called through the loader (libvulkan.so.1); the allocator argument is always null.
 unsafe extern "C" {
+    // libc's, for reading mapped GPU memory in wide blocks
+    pub fn memcpy(dst: *mut std::ffi::c_void, src: *const std::ffi::c_void, n: usize) -> *mut std::ffi::c_void;
     pub fn vkCreateInstance(info: *const VkInstanceCreateInfo, alloc: *const u8, instance: *mut VkInstance) -> i32;
     pub fn vkDestroyInstance(instance: VkInstance, alloc: *const u8);
     pub fn vkEnumeratePhysicalDevices(instance: VkInstance, count: *mut u32, devices: *mut VkPhysicalDevice) -> i32;

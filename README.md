@@ -158,10 +158,15 @@ rasterizer: 1280x720, 4x multisampling, lighting and fog per fragment, and a sky
 - **Checked.** The Khronos validation layers report no errors or warnings over scripted runs and a
   6,500-frame soak. Rattle dev, Rattle `-O3` and `rustc` builds give byte-identical frames. The
   software world example is bit-for-bit unchanged.
-- **It has only been run on a CPU Vulkan driver.** The WSL distro used here exposes just Mesa's
-  llvmpipe, so the numbers say nothing about a real GPU: about 90 frames/s at 1280x720 at the
-  software example's view distance, about 58 at the maximum, against 322 and 185 for the software
-  rasterizer at 640x360. Behaviour on a hardware driver is untested.
+- **Runs on a real GPU, but getting the pixels out dominates.** Tested on an RTX 5080 through
+  Mesa's Vulkan-on-D3D12 driver in WSL (built from source; experimental and not conformant), and
+  on Mesa's CPU driver llvmpipe. With about 99,000 triangles in view at 1280x720 with 4x
+  multisampling, the GPU renders a frame in about 1.8 ms where llvmpipe takes about 13.5 ms. But
+  with no window, every frame is read back (about 5 ms from uncached GPU memory) and piped to the
+  bridge (about 4 ms), so end to end it is about 80 frames/s at the default view and 67 at the
+  maximum, against 84 and 62 on llvmpipe, and 322 and 185 for the software rasterizer at 640x360.
+  A window with a swapchain would remove both costs; that is not built. Validation is clean on
+  both drivers.
 - **Not proved.** A verified build refuses the 56 foreign functions until each is given a contract
   in Rattle's proof language, and fangvk's own pointer code would then need proofs too. The
   unverified build works. The rest of the repository is still proved.
@@ -277,8 +282,8 @@ programs can run:
 - **x86-64 Linux only.** No browsers, Windows, macOS, consoles or phones.
 - **A GPU is reachable, with caveats.** An earlier version of this page said there was no route to
   a GPU. That was wrong: Rattle's C interface reaches the Vulkan loader (see the Vulkan backend
-  above). But that code is outside the proofs, there is still no window, and it has only run on a
-  CPU driver here.
+  above). But that code is outside the proofs, there is still no window, and on WSL the GPU is only
+  reachable through an experimental driver.
 - **No ecosystem.** No package manager and no windowing, audio, input or physics libraries.
 - **Everything here also compiles with plain Rust**, which has all of this without the caveats, and safe Rust
   already gives nearly the same memory-safety guarantee.
