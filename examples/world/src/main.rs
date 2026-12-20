@@ -38,6 +38,12 @@ fn main() {
     r.ambient = 0.6;
 
     let mut game = Game::new();
+    // FANG_ORGANIC=1: start with organic towns (key T switches them on and off while running)
+    if let Ok(v) = std::env::var("FANG_ORGANIC") {
+        if v.trim() == "1" {
+            game.start_organic();
+        }
+    }
     // onslaught mode (key O): FANG_HORDE=n starts every run with n zombies alive and holds the count, FANG_HORDE_LOD=n sets the distance (game units) within which
     // the detailed body is used, FANG_HORDE_NAIVE=1 skins every figure on its own
     game.onslaught.horde_cap = HORDE_CAP;

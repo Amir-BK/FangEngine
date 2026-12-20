@@ -10,7 +10,9 @@
 // stderr). Window: FANG_VK_VSYNC=0|1 (default 1), FANG_VK_FRAMES=n (leave after n frames), FANG_VK_KEYS=mask (keys held all the time:
 // the bridge's 16-bit mask, decimal or 0x..), FANG_VK_SCRIPT=[[frames,mask],...] (the snapshot tool's script format: keys for a
 // number of frames, in turn; then none; the mask bit 0x8000 is Escape), FANG_VK_RESIZE=frame:WxH[,frame:WxH...] (ask the window
-// manager for a new window size at a frame), FANG_VK_CAPTURE=path (write the last frame, HUD included, as a PPM).
+// manager for a new window size at a frame), FANG_VK_CAPTURE=path (write the last frame, HUD included, as a PPM), FANG_VK_HEADLESS=1 (create
+// the window but never map it: for test runs, nothing appears on the desktop; the swapchain, presents and key script work as usual).
+// Organic towns (key T, or FANG_ORGANIC=1 to start with them): free-angle streets and lots instead of the lattice (worldgen::organic).
 // Onslaught mode (key O, see worldlib's onslaught.rs): the zombies are instanced posed meshes (fangvk's horde_draw: one draw per pose);
 // FANG_HORDE=n starts every run with n zombies alive and holds the count, FANG_HORDE_LOD=n sets the distance (game units) within which
 // the detailed body is used, FANG_HORDE_NAIVE=1 skins and draws every figure on its own
@@ -292,6 +294,12 @@ fn new_game() -> Game {
     if let Ok(v) = std::env::var("FANG_VK_VIEW") {
         if let Ok(n) = v.parse::<i32>() {
             game.world.radius = n.max(world::R_MIN).min(world::R_MAX);
+        }
+    }
+    // FANG_ORGANIC=1: start with organic towns (key T switches them on and off while running)
+    if let Ok(v) = std::env::var("FANG_ORGANIC") {
+        if v.trim() == "1" {
+            game.start_organic();
         }
     }
     game
@@ -583,10 +591,18 @@ fn run_window(width: i32, height: i32) {
     };
 
     // the window is declared first so that it is dropped last: the swapchain needs its connection until it is gone
-    let mut window = match Window::open("FangEngine worldvk", width, height) {
+    let headless = match std::env::var("FANG_VK_HEADLESS") {
+        Ok(v) => v == "1",
+        Err(_) => false,
+    };
+    let opened = if headless { Window::open_unmapped("FangEngine worldvk", width, height) } else { Window::open("FangEngine worldvk", width, height) };
+    let mut window = match opened {
         Ok(w) => w,
         Err(e) => fail("cannot open a window", e),
     };
+    if headless {
+        eprintln!("worldvk: headless: the window is created but never mapped, so nothing appears on the desktop");
+    }
     let target = WindowTarget { connection: window.connection(), window: window.id() };
     let mut gpu = match Gpu::new_windowed(width, height, &target, vsync) {
         Ok(g) => g,
@@ -653,7 +669,7 @@ fn run_window(width: i32, height: i32) {
         let poll_us = micros(t);
 
         let dt = (last_ms.max(1.0).min(100.0) / 1000.0) as f32;
-        let input = Input { keys: (mask & 0xFF) as u8, dt: dt, keys2: ((mask >> 8) & 0x3F) as u8 };
+        let input = Input { keys: (mask & 0xFF) as u8, dt: dt, keys2: ((mask >> 8) & 0x7F) as u8 };
         let t = Instant::now();
         game.update(&input);
         let game_us = micros(t);

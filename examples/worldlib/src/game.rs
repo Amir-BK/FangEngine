@@ -10,6 +10,7 @@
 //   X (brake)     hold: close-up camera
 //   C switches between the two modes, - and + change the view distance, enter (restart) starts the next seed.
 //   O starts the onslaught mode (onslaught.rs: zombie hordes, an automatic weapon, many instanced figures); O again ends it.
+//   T switches between grid towns and organic towns (worldgen::organic), in place; the HUD says ORGANIC while they are on.
 
 use fang::color::Color;
 use fang::font;
@@ -100,6 +101,7 @@ pub struct Game {
     pub onslaught: Onslaught,
     snap: bool, // put the boom camera straight behind the figure (first frame, mode switch, new seed)
     prev_restart: bool,
+    prev_organic: bool,
     prev_camera: bool,
     prev_more: bool,
     prev_less: bool,
@@ -131,6 +133,7 @@ impl Game {
             onslaught: Onslaught::new(),
             snap: true,
             prev_restart: false,
+            prev_organic: false,
             prev_camera: false,
             prev_more: false,
             prev_less: false,
@@ -146,6 +149,14 @@ impl Game {
         }
     }
 
+    // Starts with organic towns on (FANG_ORGANIC=1 in the binaries): the current seed begun again, as at the start.
+    pub fn start_organic(&mut self) {
+        self.world.organic = true;
+        let idx = self.world.seed_idx;
+        begin_seed(&mut self.world, &mut self.cam, &mut self.ch, &mut self.boom, idx);
+        self.snap = true;
+    }
+
     // One frame of input: moves the figure and the camera, streams chunks, and sets the camera pose and the view distance.
     pub fn update(&mut self, input: &Input) {
         let dt = input.dt;
@@ -157,6 +168,14 @@ impl Game {
             self.onslaught.stop(); // the zombies belong to the old world
         }
         self.prev_restart = input.restart();
+        // T: organic towns on / off, in place (the figure and the camera stay where they are; the ground around them is made at once)
+        if input.organic() && !self.prev_organic {
+            let on = !self.world.organic;
+            self.world.set_organic(on);
+            self.world.stream((self.ch.x / 1000.0).floor() as i32, (self.ch.y / 1000.0).floor() as i32, 1, 0);
+            self.world.stream((self.cam.x / 1000.0).floor() as i32, (self.cam.y / 1000.0).floor() as i32, 1, 0);
+        }
+        self.prev_organic = input.organic();
         if input.camera() && !self.prev_camera {
             self.char_mode = !self.char_mode;
             self.snap = true;
@@ -272,6 +291,7 @@ impl Game {
         let ccx = (self.cam.x / 1000.0).floor() as i32;
         let ccy = (self.cam.y / 1000.0).floor() as i32;
         self.world.prefetch_lakes(ccx, ccy);
+        self.world.prefetch_organic(ccx, ccy);
         self.world.stream(ccx, ccy, 1, if self.world.radius > world::R_DEFAULT { 3 } else { 1 });
 
         if !self.char_mode {
@@ -366,7 +386,10 @@ impl Game {
         x3 = push_label(out, x3 + 6 * s, 52 * s, s, "LOADED");
         x3 = push_value(out, x3, 52 * s, s, world.live as i32);
         x3 = push_label(out, x3 + 6 * s, 52 * s, s, "VIEW");
-        push_value(out, x3, 52 * s, s, world.radius);
+        x3 = push_value(out, x3, 52 * s, s, world.radius);
+        if world.organic {
+            push_label(out, x3, 52 * s, s, "ORGANIC");
+        }
         let mut x4 = push_label(out, 8 * s, 64 * s, s, "TRIS");
         x4 = push_value(out, x4, 64 * s, s, tris);
         x4 = push_label(out, x4 + 6 * s, 64 * s, s, "SPEED");

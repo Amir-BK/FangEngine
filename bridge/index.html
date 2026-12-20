@@ -51,8 +51,9 @@ const BITS = {
   BracketLeft: 2048, Minus: 2048,       // view distance down / up (world)
   BracketRight: 4096, Equal: 4096,
   KeyO: 8192,                           // world: onslaught mode on / off
+  KeyT: 16384,                          // world: organic towns on / off
 };
-const LEGEND = 'Arrows/WASD move   Shift thrust   Space fire   Enter restart   X brake   (world: C camera, Q/E strafe, - + view distance, O onslaught)';
+const LEGEND = 'Arrows/WASD move   Shift thrust   Space fire   Enter restart   X brake   (world: C camera, Q/E strafe, - + view distance, O onslaught, T organic towns)';
 
 const held = new Set();          // physical key codes currently down
 let ws = null;

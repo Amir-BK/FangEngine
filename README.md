@@ -182,6 +182,7 @@ rasterizer: 1280x720, 4x multisampling, lighting and fog per fragment, and a sky
 - **Shaders are GLSL**, compiled to SPIR-V by `tools/shaders.sh` and committed as a generated table.
 
 Build with `bash tools/build-vk.sh -O3` (needs `libvulkan.so.1`, `libxcb.so.1` and a C compiler).
+Add `--headless` to run the windowed path without showing a window (for tests).
 Run `bash tools/run-worldvk.sh --window` for a window (`--gpu` selects the D3D12 driver in WSL), or
 run the `worldvk` binary through the bridge like the others. See `fangvk/README.md`.
 
@@ -189,6 +190,33 @@ Prior art: [RattleSnake](https://github.com/SamG-Coder/RattleSnake) runs Vulkan 
 natively on Windows by way of a forked compiler that lowers Rattle to C, and
 [rattle-vulkan](https://github.com/Raikzer/rattle-vulkan) showed the official C interface reaching
 a Vulkan device. No code from either is used here.
+
+### Organic towns
+
+Press `T` (or start with `FANG_ORGANIC=1`) and towns are regenerated with streets grown as curves
+instead of a grid. It is off by default and changes nothing while off.
+
+![An organic town on the Vulkan backend](docs/organic-town.png)
+
+- **Street layout.** `worldgen/organic_streets.rs` is an exact port of the street-growing algorithm
+  of the game the world came from: roads from outside flow in as main streets and side streets
+  grow from them under local rules. `tools/check-organic.sh` runs the original JavaScript in node
+  and the port on 60 cases and compares every street point: the output is identical, with `rustc`
+  and with Rattle. To get there the port carries its own `sin`, `cos`, `atan2` (after fdlibm, with
+  Sun's notice) and `hypot` (computed the way V8 does), because the system maths library differs
+  from the browser's in the last digit.
+- **The rest is new here.** Roads between towns are cut at the town's edge and become its gates.
+  Street pieces of any angle are cut along the terrain mesh like the grid roads, in three layers
+  (kerb band, asphalt, lane dashes) that each have one colour and one height, so overlapping pieces
+  at bends and junctions cannot flicker. Lots are stepped along the street sides, houses face the
+  street and get a flattened pad. Districts, parks, farms and highways of the original are left out.
+- **Cost.** Laying out a town takes 2.5 to 8 ms once (measured with the `rustc` build) and is
+  cached; the software renderer walks through a town at about 256 frames/s with organic towns on
+  against 300 off.
+- A scripted run with the option on (and a horde on the curved streets) gives the same final frame
+  in the dev, -O3, proved and `rustc` builds; toggling on, off, on returns to the same frames.
+
+![A bend](docs/organic-bend.png)
 
 ### Onslaught: a skeletal mesh instancing test
 

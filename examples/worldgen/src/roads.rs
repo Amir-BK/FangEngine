@@ -313,11 +313,12 @@ pub fn build_town(seed: &Seed, t: &Town) -> TownGrid {
 pub struct TownCache {
     pub slots: [TownGrid; 12],
     pub next: usize,
+    pub organic: bool, // organic towns instead of lattice ones (organic.rs): the lattice leaves their streets and the connector cells inside their radius out
 }
 
 impl TownCache {
     pub fn new() -> TownCache {
-        TownCache { slots: [TownGrid::empty(); 12], next: 0 }
+        TownCache { slots: [TownGrid::empty(); 12], next: 0, organic: false }
     }
     // Index of the grid for region (tx, ty), building it if it is not cached (a region without a town gets an empty grid).
     pub fn slot(&mut self, seed: &Seed, tx: i32, ty: i32) -> usize {
@@ -427,11 +428,13 @@ pub struct Lattice {
     pub kind: [u8; 225],
     pub nseg: usize,
     pub seg: [[i32; 4]; 450],
+    pub nvirt: usize,
+    pub virt: [[i32; 3]; 16], // organic towns: [x, y, d]: the cell (x, y) is a road end whose road goes on in direction d (to a cell the lattice dropped)
 }
 
 impl Lattice {
     pub fn empty() -> Lattice {
-        Lattice { x0: 0, y0: 0, kind: [0u8; 225], nseg: 0, seg: [[0i32; 4]; 450] }
+        Lattice { x0: 0, y0: 0, kind: [0u8; 225], nseg: 0, seg: [[0i32; 4]; 450], nvirt: 0, virt: [[0i32; 3]; 16] }
     }
     // Kind of cell (x, y), 0 outside the window.
     pub fn at(&self, x: i32, y: i32) -> u8 {
@@ -441,6 +444,26 @@ impl Lattice {
             return 0;
         }
         self.kind[(gy * WN + gx) as usize]
+    }
+    fn add_virt(&mut self, x: i32, y: i32, d: i32) {
+        for i in 0..self.nvirt {
+            if self.virt[i][0] == x && self.virt[i][1] == y && self.virt[i][2] == d {
+                return;
+            }
+        }
+        if self.nvirt < 16 {
+            self.virt[self.nvirt] = [x, y, d];
+            self.nvirt += 1;
+        }
+    }
+    // Is there a road end at (x, y) whose road goes on, in direction d, into a dropped cell?
+    pub fn virt_at(&self, x: i32, y: i32, d: i32) -> bool {
+        for i in 0..self.nvirt {
+            if self.virt[i][0] == x && self.virt[i][1] == y && self.virt[i][2] == d {
+                return true;
+            }
+        }
+        false
     }
     fn set_conn(&mut self, x: i32, y: i32, k: u8) {
         let gx = x - self.x0;
@@ -482,9 +505,14 @@ pub fn build_lattice(seed: &Seed, cache: &mut TownCache, x0: i32, y0: i32) -> La
     let rx1 = region_of(x0 + WN - 1);
     let ry0 = region_of(y0);
     let ry1 = region_of(y0 + WN - 1);
+    let organic = cache.organic;
     for ry in ry0..(ry1 + 1) {
         for rx in rx0..(rx1 + 1) {
             let s = cache.slot(seed, rx, ry);
+            // an organic town has no lattice streets
+            if organic && town_at(seed, rx, ry).ok {
+                continue;
+            }
             for gy in 0..WN {
                 for gx in 0..WN {
                     let x = x0 + gx;
@@ -516,8 +544,22 @@ pub fn build_lattice(seed: &Seed, cache: &mut TownCache, x0: i32, y0: i32) -> La
                     let sy = sign(rr[3] - rr[1]);
                     let mut x = rr[0];
                     let mut y = rr[1];
+                    let mut px = x;
+                    let mut py = y;
                     loop {
-                        mark_conn(&towns, rx0, ry0, &mut lat, x, y);
+                        mark_conn(&towns, rx0, ry0, organic, &mut lat, x, y);
+                        if organic && (x != px || y != py) {
+                            // a road end at the edge of an organic town: the cell on the other side is dropped
+                            let a = org_inside(&towns, rx0, ry0, px, py);
+                            let b = org_inside(&towns, rx0, ry0, x, y);
+                            if a && !b {
+                                lat.add_virt(x, y, dir_of(px - x, py - y));
+                            } else if b && !a {
+                                lat.add_virt(px, py, dir_of(x - px, y - py));
+                            }
+                        }
+                        px = x;
+                        py = y;
                         if x == rr[2] && y == rr[3] {
                             break;
                         }
@@ -548,7 +590,34 @@ pub fn build_lattice(seed: &Seed, cache: &mut TownCache, x0: i32, y0: i32) -> La
 }
 
 // A connector cell is a street inside its region's town footprint, else a country road (roadCells in town-roads.js).
-fn mark_conn(towns: &[Town; 4], rx0: i32, ry0: i32, lat: &mut Lattice, x: i32, y: i32) {
+// Is the lattice cell (x, y) within the radius of an organic town (whose region it is in)? Such cells carry no lattice road.
+fn org_inside(towns: &[Town; 4], rx0: i32, ry0: i32, x: i32, y: i32) -> bool {
+    let tr = region_of(x) - rx0;
+    let tc = region_of(y) - ry0;
+    if tr < 0 || tr >= 2 || tc < 0 || tc >= 2 {
+        return false;
+    }
+    let t = towns[(tc * 2 + tr) as usize];
+    if !t.ok {
+        return false;
+    }
+    let dx = ((x - t.cx) as f64) * OMT_F;
+    let dy = ((y - t.cy) as f64) * OMT_F;
+    let r = organic_radius(&t);
+    dx * dx + dy * dy < r * r
+}
+
+// The direction index (0 N, 1 E, 2 S, 3 W) of a lattice step.
+fn dir_of(sx: i32, sy: i32) -> i32 {
+    for d in 0..4 {
+        if dir_x(d) == sx && dir_y(d) == sy {
+            return d;
+        }
+    }
+    0
+}
+
+fn mark_conn(towns: &[Town; 4], rx0: i32, ry0: i32, organic: bool, lat: &mut Lattice, x: i32, y: i32) {
     let gx = x - lat.x0;
     let gy = y - lat.y0;
     if gx < 0 || gy < 0 || gx >= WN || gy >= WN {
@@ -568,7 +637,12 @@ fn mark_conn(towns: &[Town; 4], rx0: i32, ry0: i32, lat: &mut Lattice, x: i32, y
         let dx = iabs(x - t.cx);
         let dy = iabs(y - t.cy);
         let m = if dx > dy { dx } else { dy };
-        if (m as f64) <= (t.size as f64) + FOOTPRINT_EXTRA {
+        if organic {
+            // the road ends at the town's circle (the stub and the gate come from organic.rs); outside it is a country road
+            if org_inside(towns, rx0, ry0, x, y) {
+                return;
+            }
+        } else if (m as f64) <= (t.size as f64) + FOOTPRINT_EXTRA {
             k = KIND_STREET;
         }
     }

@@ -22,10 +22,11 @@ const STEP: f64 = 96.0; // 10 steps per 960-unit segment
 
 // A node of the lattice that is not just the straight middle of a road gets a junction square and its kerbs stop short.
 fn open_node(ctx: &Ctx, x: i32, y: i32) -> bool {
-    let n = ctx.lat.at(x, y - 1) != 0;
-    let e = ctx.lat.at(x + 1, y) != 0;
-    let s = ctx.lat.at(x, y + 1) != 0;
-    let w = ctx.lat.at(x - 1, y) != 0;
+    // (a road that ends where an organic town begins goes on, as far as the node is concerned, into the cell the lattice dropped)
+    let n = ctx.lat.at(x, y - 1) != 0 || ctx.lat.virt_at(x, y, 0);
+    let e = ctx.lat.at(x + 1, y) != 0 || ctx.lat.virt_at(x, y, 1);
+    let s = ctx.lat.at(x, y + 1) != 0 || ctx.lat.virt_at(x, y, 2);
+    let w = ctx.lat.at(x - 1, y) != 0 || ctx.lat.virt_at(x, y, 3);
     let deg = (n as i32) + (e as i32) + (s as i32) + (w as i32);
     if deg == 2 && ((n && s) || (e && w)) {
         return false;
@@ -195,6 +196,109 @@ pub fn add_roads(b: &mut Batch, ctx: &Ctx, pal: &Pal, hn: &[f32; 121], lifts: &m
         }
     }
 }
+// A house on a lot, in the lot's frame: origin (lcx, lcy), front direction (fx, fy), width w across it and depth d, its front wall
+// front_b from the origin, centred `shift` sideways. `base` is the floor height of the pad it stands on.
+fn add_house(b: &mut Batch, ctx: &Ctx, pal: &Pal, ox: f64, oy: f64, lcx: f64, lcy: f64, fx: f64, fy: f64, w: f64, d: f64, front_b: f64, shift: f64, storeys: i32, wi: usize, ri: usize, pitched: bool, ridge_lat: bool, base: f64) {
+    let wall = pal.walls[wi];
+    let roof = pal.roofs[ri];
+    let lx = -fy;
+    let ly = fx;
+    let a0 = -w * 0.5 + shift;
+    let a1 = w * 0.5 + shift;
+    let b0 = front_b - d;
+    let b1 = front_b;
+    // corners (back-left, back-right, front-right, front-left) in game coordinates
+    let mut cxs = [0.0f64; 4];
+    let mut cys = [0.0f64; 4];
+    let ab = [[a0, b0], [a1, b0], [a1, b1], [a0, b1]];
+    for i in 0..4 {
+        cxs[i] = lcx + lx * ab[i][0] + fx * ab[i][1];
+        cys[i] = lcy + ly * ab[i][0] + fy * ab[i][1];
+    }
+    let mut floor_y = 1.0e9;
+    for i in 0..4 {
+        let g = ctx.ground(cxs[i], cys[i]);
+        if g < floor_y {
+            floor_y = g;
+        }
+    }
+    floor_y -= 10.0;
+    let top = base + (storeys as f64) * STOREY;
+    let plinth_top = base + 18.0;
+    let mid_x = lcx + lx * (shift) + fx * (b0 + b1) * 0.5;
+    let mid_y = lcy + ly * (shift) + fy * (b0 + b1) * 0.5;
+    let inside = pt(mid_x - ox, (floor_y + top) * 0.5, mid_y - oy);
+    // walls
+    for i in 0..4 {
+        let j = (i + 1) % 4;
+        let p0 = pt(cxs[i] - ox, floor_y, cys[i] - oy);
+        let p1 = pt(cxs[j] - ox, floor_y, cys[j] - oy);
+        let q1 = pt(cxs[j] - ox, plinth_top, cys[j] - oy);
+        let q0 = pt(cxs[i] - ox, plinth_top, cys[i] - oy);
+        quad_pts(b, p0, p1, q1, q0, inside, pal.plinth);
+        let t1 = pt(cxs[j] - ox, top, cys[j] - oy);
+        let t0 = pt(cxs[i] - ox, top, cys[i] - oy);
+        quad_pts(b, q0, q1, t1, t0, inside, wall);
+    }
+    // roof
+    let rh = (if ridge_lat { d } else { w }) * 0.32;
+    if pitched {
+        let mut pxs = [Vec3::ZERO; 4];
+        let mut mids = [Vec3::ZERO; 4]; // ridge height above the middle of edge i
+        for i in 0..4 {
+            let j = (i + 1) % 4;
+            pxs[i] = pt(cxs[i] - ox, top, cys[i] - oy);
+            mids[i] = pt((cxs[i] + cxs[j]) * 0.5 - ox, top + rh, (cys[i] + cys[j]) * 0.5 - oy);
+        }
+        if ridge_lat {
+            // ridge from the middle of edge 3 to the middle of edge 1: slopes on edges 0 and 2, gables on 3 and 1
+            quad_pts(b, pxs[0], pxs[1], mids[1], mids[3], inside, roof);
+            quad_pts(b, pxs[2], pxs[3], mids[3], mids[1], inside, roof);
+            tri_pts(b, pxs[3], pxs[0], mids[3], inside, wall);
+            tri_pts(b, pxs[1], pxs[2], mids[1], inside, wall);
+        } else {
+            quad_pts(b, pxs[1], pxs[2], mids[2], mids[0], inside, roof);
+            quad_pts(b, pxs[3], pxs[0], mids[0], mids[2], inside, roof);
+            tri_pts(b, pxs[0], pxs[1], mids[0], inside, wall);
+            tri_pts(b, pxs[2], pxs[3], mids[2], inside, wall);
+        }
+    } else {
+        quad_pts(b, pt(cxs[0] - ox, top + 6.0, cys[0] - oy), pt(cxs[1] - ox, top + 6.0, cys[1] - oy), pt(cxs[2] - ox, top + 6.0, cys[2] - oy), pt(cxs[3] - ox, top + 6.0, cys[3] - oy), inside, roof);
+    }
+    // door and windows on the front wall (a hair in front of it)
+    let fb = b1 + 2.0;
+    let am = (a0 + a1) * 0.5;
+    let door_hw = 32.0;
+    let fgx = lcx + fx * fb;
+    let fgy = lcy + fy * fb;
+    quad_pts(
+        b,
+        pt(fgx + lx * (am - door_hw) - ox, base + 18.0, fgy + ly * (am - door_hw) - oy),
+        pt(fgx + lx * (am + door_hw) - ox, base + 18.0, fgy + ly * (am + door_hw) - oy),
+        pt(fgx + lx * (am + door_hw) - ox, base + 78.0, fgy + ly * (am + door_hw) - oy),
+        pt(fgx + lx * (am - door_hw) - ox, base + 78.0, fgy + ly * (am - door_hw) - oy),
+        inside,
+        pal.door,
+    );
+    for s in 0..storeys {
+        let wy = base + (s as f64) * STOREY + 40.0;
+        for side in 0..3 {
+            if side == 1 && s == 0 {
+                continue;
+            }
+            let ac = am + (((side as f64) - 1.0) * w * 0.3);
+            quad_pts(
+                b,
+                pt(fgx + lx * (ac - 24.0) - ox, wy, fgy + ly * (ac - 24.0) - oy),
+                pt(fgx + lx * (ac + 24.0) - ox, wy, fgy + ly * (ac + 24.0) - oy),
+                pt(fgx + lx * (ac + 24.0) - ox, wy + 34.0, fgy + ly * (ac + 24.0) - oy),
+                pt(fgx + lx * (ac - 24.0) - ox, wy + 34.0, fgy + ly * (ac - 24.0) - oy),
+                inside,
+                pal.glass,
+            );
+        }
+    }
+}
 
 pub fn add_buildings(b: &mut Batch, ctx: &Ctx, pal: &Pal, cx: i32, cy: i32) {
     let x_lo = (cx as f64) * 1000.0;
@@ -231,108 +335,307 @@ pub fn add_buildings(b: &mut Batch, ctx: &Ctx, pal: &Pal, cx: i32, cy: i32) {
         }
         let pitched = r.next() < 0.7;
         let ridge_lat = r.next() < 0.7;
-        let wall = pal.walls[wi];
-        let roof = pal.roofs[ri];
         let fx = dir_x(lot.front) as f64;
         let fy = dir_y(lot.front) as f64;
-        let lx = -fy;
-        let ly = fx;
-        let a0 = -w * 0.5 + shift;
-        let a1 = w * 0.5 + shift;
-        let b0 = front_b - d;
-        let b1 = front_b;
-        // corners (back-left, back-right, front-right, front-left) in game coordinates
-        let mut cxs = [0.0f64; 4];
-        let mut cys = [0.0f64; 4];
-        let ab = [[a0, b0], [a1, b0], [a1, b1], [a0, b1]];
-        for i in 0..4 {
-            cxs[i] = lcx + lx * ab[i][0] + fx * ab[i][1];
-            cys[i] = lcy + ly * ab[i][0] + fy * ab[i][1];
+        add_house(b, ctx, pal, x_lo, y_lo, lcx, lcy, fx, fy, w, d, front_b, shift, storeys, wi, ri, pitched, ridge_lat, ctx.lot_h[k]);
+    }
+    // the lots of organic towns: each house faces its street, at the angle of the street there
+    for k in 0..ctx.olots.len() {
+        let lot = ctx.olots[k];
+        if lot.px < x_lo || lot.px >= x_hi || lot.py < y_lo || lot.py >= y_hi {
+            continue;
         }
-        let mut floor_y = 1.0e9;
-        for i in 0..4 {
-            let g = ctx.ground(cxs[i], cys[i]);
-            if g < floor_y {
-                floor_y = g;
+        let mut key = ctx.seed.key();
+        key.word("obld");
+        key.int(lot.tx as i64);
+        key.int(lot.ty as i64);
+        key.int(lot.idx as i64);
+        let mut r = MixRng::from_key(&key);
+        let mut storeys = 1 + (r.next() * 3.0) as i32;
+        if storeys > 3 {
+            storeys = 3;
+        }
+        let mut wi = (r.next() * 4.0) as usize;
+        if wi > 3 {
+            wi = 3;
+        }
+        let mut ri = (r.next() * 4.0) as usize;
+        if ri > 3 {
+            ri = 3;
+        }
+        let pitched = r.next() < 0.7;
+        let ridge_lat = r.next() < 0.7;
+        add_house(b, ctx, pal, x_lo, y_lo, lot.x, lot.y, lot.fx, lot.fy, lot.w, lot.d, lot.front_b, lot.shift, storeys, wi, ri, pitched, ridge_lat, lot.alt);
+    }
+}
+
+// ---------------------------------------------------------------- organic towns
+
+const LIFT_O_SHOULDER: f64 = 3.0;
+const LIFT_O_ASPHALT: f64 = 5.0;
+const LIFT_O_DASH: f64 = 7.0;
+const SHOULDER: f64 = 25.0; // the kerb band beyond the asphalt (worldgen::organic::SHOULDER)
+// a 16-gon around a point is circumscribed (its sides touch the circle), so that it covers the corner of a street's end
+const DISC_K: f64 = 1.0196;
+const DISC_COS: [f64; 16] = [1.0, 0.9238795325112867, 0.7071067811865476, 0.3826834323650898, 0.0, -0.3826834323650898, -0.7071067811865476, -0.9238795325112867, -1.0, -0.9238795325112867, -0.7071067811865476, -0.3826834323650898, 0.0, 0.3826834323650898, 0.7071067811865476, 0.9238795325112867];
+const DISC_SIN: [f64; 16] = [0.0, 0.3826834323650898, 0.7071067811865476, 0.9238795325112867, 1.0, 0.9238795325112867, 0.7071067811865476, 0.3826834323650898, 0.0, -0.3826834323650898, -0.7071067811865476, -0.9238795325112867, -1.0, -0.9238795325112867, -0.7071067811865476, -0.3826834323650898];
+
+// The part of the convex polygon `p` with a * x + b * y + c >= 0.
+fn clip_plane(p: &[(f64, f64)], a: f64, bb: f64, c: f64) -> Vec<(f64, f64)> {
+    let mut out: Vec<(f64, f64)> = Vec::new();
+    let n = p.len();
+    for k in 0..n {
+        let s = p[k];
+        let e = p[(k + 1) % n];
+        let ds = a * s.0 + bb * s.1 + c;
+        let de = a * e.0 + bb * e.1 + c;
+        if ds >= 0.0 {
+            out.push(s);
+        }
+        if (ds < 0.0 && de > 0.0) || (ds > 0.0 && de < 0.0) {
+            let t = ds / (ds - de);
+            out.push((s.0 + (e.0 - s.0) * t, s.1 + (e.1 - s.1) * t));
+        }
+    }
+    out
+}
+
+// Is the point inside the convex polygon (either winding)?
+fn inside_convex(p: &[(f64, f64)], x: f64, y: f64) -> bool {
+    let n = p.len();
+    let mut area = 0.0;
+    for k in 0..n {
+        let a = p[k];
+        let c = p[(k + 1) % n];
+        area += a.0 * c.1 - c.0 * a.1;
+    }
+    let sg = if area < 0.0 { -1.0 } else { 1.0 };
+    for k in 0..n {
+        let a = p[k];
+        let c = p[(k + 1) % n];
+        if sg * ((c.0 - a.0) * (y - a.1) - (c.1 - a.1) * (x - a.0)) < 0.0 {
+            return false;
+        }
+    }
+    true
+}
+
+// A patch of road surface of any convex shape (chunk-local game units): cut to the chunk, to each 100-unit cell of the terrain
+// mesh and to each side of the cell's diagonal, and every piece laid exactly `lift` above the mesh (as road_quad does for the
+// rectangles of the lattice). `mark`: remember the lift for whoever stands there (the 20-unit cells whose centre is inside).
+fn road_poly(b: &mut Batch, hn: &[f32; 121], lifts: &mut Vec<u8>, poly: &[(f64, f64)], lift: f64, col: Color, mark: bool) {
+    let mut p = clip_plane(poly, 1.0, 0.0, 0.0);
+    p = clip_plane(&p, -1.0, 0.0, 1000.0);
+    p = clip_plane(&p, 0.0, 1.0, 0.0);
+    p = clip_plane(&p, 0.0, -1.0, 1000.0);
+    if p.len() < 3 {
+        return;
+    }
+    let mut x0: f64 = 1.0e9;
+    let mut x1: f64 = -1.0e9;
+    let mut y0: f64 = 1.0e9;
+    let mut y1: f64 = -1.0e9;
+    for k in 0..p.len() {
+        x0 = x0.min(p[k].0);
+        x1 = x1.max(p[k].0);
+        y0 = y0.min(p[k].1);
+        y1 = y1.max(p[k].1);
+    }
+    if x1 - x0 < 0.01 || y1 - y0 < 0.01 {
+        return;
+    }
+    if mark && lifts.len() == LIFT_N * LIFT_N {
+        let cell = 1000.0 / (LIFT_N as f64);
+        let cx0 = ((x0 / cell).floor() as i32).max(0);
+        let cx1 = ((x1 / cell).ceil() as i32).min(LIFT_N as i32);
+        let cy0 = ((y0 / cell).floor() as i32).max(0);
+        let cy1 = ((y1 / cell).ceil() as i32).min(LIFT_N as i32);
+        for yy in cy0..cy1 {
+            for xx in cx0..cx1 {
+                let i = (yy as usize) * LIFT_N + (xx as usize);
+                if (lifts[i] as f64) < lift && inside_convex(&p, ((xx as f64) + 0.5) * cell, ((yy as f64) + 0.5) * cell) {
+                    lifts[i] = lift as u8;
+                }
             }
         }
-        floor_y -= 10.0;
-        let base = ctx.lot_h[k];
-        let top = base + (storeys as f64) * STOREY;
-        let plinth_top = base + 18.0;
-        let ox = x_lo;
-        let oy = y_lo;
-        let mid_x = lcx + lx * (shift) + fx * (b0 + b1) * 0.5;
-        let mid_y = lcy + ly * (shift) + fy * (b0 + b1) * 0.5;
-        let inside = pt(mid_x - ox, (floor_y + top) * 0.5, mid_y - oy);
-        // walls
-        for i in 0..4 {
-            let j = (i + 1) % 4;
-            let p0 = pt(cxs[i] - ox, floor_y, cys[i] - oy);
-            let p1 = pt(cxs[j] - ox, floor_y, cys[j] - oy);
-            let q1 = pt(cxs[j] - ox, plinth_top, cys[j] - oy);
-            let q0 = pt(cxs[i] - ox, plinth_top, cys[i] - oy);
-            quad_pts(b, p0, p1, q1, q0, inside, pal.plinth);
-            let t1 = pt(cxs[j] - ox, top, cys[j] - oy);
-            let t0 = pt(cxs[i] - ox, top, cys[i] - oy);
-            quad_pts(b, q0, q1, t1, t0, inside, wall);
-        }
-        // roof
-        let rh = (if ridge_lat { d } else { w }) * 0.32;
-        if pitched {
-            let mut pxs = [Vec3::ZERO; 4];
-            let mut mids = [Vec3::ZERO; 4]; // ridge height above the middle of edge i
-            for i in 0..4 {
-                let j = (i + 1) % 4;
-                pxs[i] = pt(cxs[i] - ox, top, cys[i] - oy);
-                mids[i] = pt((cxs[i] + cxs[j]) * 0.5 - ox, top + rh, (cys[i] + cys[j]) * 0.5 - oy);
+    }
+    let i0 = ((x0 / 100.0).floor() as i32).max(0).min(9);
+    let i1 = (((x1 / 100.0).ceil() as i32) - 1).max(0).min(9);
+    let j0 = ((y0 / 100.0).floor() as i32).max(0).min(9);
+    let j1 = (((y1 / 100.0).ceil() as i32) - 1).max(0).min(9);
+    for j in j0..j1 + 1 {
+        for i in i0..i1 + 1 {
+            let cx = (i as f64) * 100.0;
+            let cy = (j as f64) * 100.0;
+            let mut q: Vec<(f64, f64)> = Vec::new();
+            for k in 0..p.len() {
+                q.push(((p[k].0 - cx) / 100.0, (p[k].1 - cy) / 100.0));
             }
-            if ridge_lat {
-                // ridge from the middle of edge 3 to the middle of edge 1: slopes on edges 0 and 2, gables on 3 and 1
-                quad_pts(b, pxs[0], pxs[1], mids[1], mids[3], inside, roof);
-                quad_pts(b, pxs[2], pxs[3], mids[3], mids[1], inside, roof);
-                tri_pts(b, pxs[3], pxs[0], mids[3], inside, wall);
-                tri_pts(b, pxs[1], pxs[2], mids[1], inside, wall);
-            } else {
-                quad_pts(b, pxs[1], pxs[2], mids[2], mids[0], inside, roof);
-                quad_pts(b, pxs[3], pxs[0], mids[0], mids[2], inside, roof);
-                tri_pts(b, pxs[0], pxs[1], mids[0], inside, wall);
-                tri_pts(b, pxs[2], pxs[3], mids[2], inside, wall);
+            q = clip_plane(&q, 1.0, 0.0, 0.0);
+            q = clip_plane(&q, -1.0, 0.0, 1.0);
+            q = clip_plane(&q, 0.0, 1.0, 0.0);
+            q = clip_plane(&q, 0.0, -1.0, 1.0);
+            if q.len() < 3 {
+                continue;
             }
-        } else {
-            quad_pts(b, pt(cxs[0] - ox, top + 6.0, cys[0] - oy), pt(cxs[1] - ox, top + 6.0, cys[1] - oy), pt(cxs[2] - ox, top + 6.0, cys[2] - oy), pt(cxs[3] - ox, top + 6.0, cys[3] - oy), inside, roof);
-        }
-        // door and windows on the front wall (a hair in front of it)
-        let fb = b1 + 2.0;
-        let am = (a0 + a1) * 0.5;
-        let door_hw = 32.0;
-        let fgx = lcx + fx * fb;
-        let fgy = lcy + fy * fb;
-        quad_pts(
-            b,
-            pt(fgx + lx * (am - door_hw) - ox, base + 18.0, fgy + ly * (am - door_hw) - oy),
-            pt(fgx + lx * (am + door_hw) - ox, base + 18.0, fgy + ly * (am + door_hw) - oy),
-            pt(fgx + lx * (am + door_hw) - ox, base + 78.0, fgy + ly * (am + door_hw) - oy),
-            pt(fgx + lx * (am - door_hw) - ox, base + 78.0, fgy + ly * (am - door_hw) - oy),
-            inside,
-            pal.door,
-        );
-        for s in 0..storeys {
-            let wy = base + (s as f64) * STOREY + 40.0;
-            for side in 0..3 {
-                if side == 1 && s == 0 {
+            let k = (j as usize) * 11 + (i as usize);
+            let h00 = hn[k] as f64;
+            let h10 = hn[k + 1] as f64;
+            let h01 = hn[k + 11] as f64;
+            let h11 = hn[k + 12] as f64;
+            // a cell that is flat needs no cut along its diagonal
+            let flat = (h00 + h11 - h10 - h01).abs() < 0.05;
+            for side in 0..2 {
+                if flat && side == 1 {
+                    break;
+                }
+                let poly2 = if flat {
+                    q.clone()
+                } else if side == 0 {
+                    clip_plane(&q, -1.0, -1.0, 1.0)
+                } else {
+                    clip_plane(&q, 1.0, 1.0, -1.0)
+                };
+                if poly2.len() < 3 {
                     continue;
                 }
-                let ac = am + (((side as f64) - 1.0) * w * 0.3);
-                quad_pts(
-                    b,
-                    pt(fgx + lx * (ac - 24.0) - ox, wy, fgy + ly * (ac - 24.0) - oy),
-                    pt(fgx + lx * (ac + 24.0) - ox, wy, fgy + ly * (ac + 24.0) - oy),
-                    pt(fgx + lx * (ac + 24.0) - ox, wy + 34.0, fgy + ly * (ac + 24.0) - oy),
-                    pt(fgx + lx * (ac - 24.0) - ox, wy + 34.0, fgy + ly * (ac - 24.0) - oy),
-                    inside,
-                    pal.glass,
-                );
+                let mut pts: Vec<Vec3> = Vec::new();
+                for m in 0..poly2.len() {
+                    let (u, v) = poly2[m];
+                    let h = if side == 0 { h00 + u * (h10 - h00) + v * (h01 - h00) } else { h11 + (1.0 - u) * (h01 - h11) + (1.0 - v) * (h10 - h11) };
+                    pts.push(pt(cx + u * 100.0, h + lift, cy + v * 100.0));
+                }
+                let below = pts[0] + Vec3::new(0.0, -2.0, 0.0);
+                for m in 1..pts.len() - 1 {
+                    // skip slivers
+                    if (pts[m] - pts[0]).cross(pts[m + 1] - pts[0]).length() < 1e-7 {
+                        continue;
+                    }
+                    tri_pts(b, pts[0], pts[m], pts[m + 1], below, col);
+                }
+            }
+        }
+    }
+}
+
+// The four corners of a rectangle along (x1, y1)-(x2, y2), half width hw, chunk-local.
+fn strip(x1: f64, y1: f64, x2: f64, y2: f64, hw: f64, ox: f64, oy: f64) -> Vec<(f64, f64)> {
+    let dx = x2 - x1;
+    let dy = y2 - y1;
+    let l = (dx * dx + dy * dy).sqrt();
+    let nx = -dy / l * hw;
+    let ny = dx / l * hw;
+    vec![(x1 + nx - ox, y1 + ny - oy), (x2 + nx - ox, y2 + ny - oy), (x2 - nx - ox, y2 - ny - oy), (x1 - nx - ox, y1 - ny - oy)]
+}
+
+// The streets, joints, centre dashes and gate stubs of the organic towns near a chunk. Layers: the kerb band (the street widened by
+// 25 each side) at lift 3, the asphalt at lift 5, the dashes at lift 7; everything of a layer has one colour and one lift, so where
+// pieces overlap (bends, junctions) the overlap is in one plane in one colour and shows nothing.
+pub fn add_organic_roads(b: &mut Batch, ctx: &Ctx, pal: &Pal, hn: &[f32; 121], lifts: &mut Vec<u8>, cx: i32, cy: i32) {
+    let x_lo = (cx as f64) * 1000.0;
+    let y_lo = (cy as f64) * 1000.0;
+    let x_hi = x_lo + 1000.0;
+    let y_hi = y_lo + 1000.0;
+    for k in 0..ctx.opieces.len() {
+        let p = ctx.opieces[k];
+        let m = p.hw + SHOULDER + 5.0;
+        if p.x1.min(p.x2) - m >= x_hi || p.x1.max(p.x2) + m < x_lo || p.y1.min(p.y2) - m >= y_hi || p.y1.max(p.y2) + m < y_lo {
+            continue;
+        }
+        road_poly(b, hn, lifts, &strip(p.x1, p.y1, p.x2, p.y2, p.hw + SHOULDER, x_lo, y_lo), LIFT_O_SHOULDER, pal.kerb, true);
+        road_poly(b, hn, lifts, &strip(p.x1, p.y1, p.x2, p.y2, p.hw, x_lo, y_lo), LIFT_O_ASPHALT, pal.asphalt, true);
+        if p.d1 > p.d0 {
+            let dx = p.x2 - p.x1;
+            let dy = p.y2 - p.y1;
+            let l = (dx * dx + dy * dy).sqrt();
+            let ux = dx / l;
+            let uy = dy / l;
+            // dashes 64 long every 192, centred in the stretch
+            let span = p.d1 - p.d0;
+            let n = (((span + 128.0) / 192.0).floor() as i32).max(1);
+            let used = (n as f64) * 64.0 + ((n - 1) as f64) * 128.0;
+            let start = p.d0 + (span - used) * 0.5;
+            for q in 0..n {
+                let t0 = start + (q as f64) * 192.0;
+                let t1 = t0 + 64.0;
+                road_poly(b, hn, lifts, &strip(p.x1 + ux * t0, p.y1 + uy * t0, p.x1 + ux * t1, p.y1 + uy * t1, 5.0, x_lo, y_lo), LIFT_O_DASH, pal.dash, false);
+            }
+        }
+    }
+    for k in 0..ctx.onodes.len() {
+        let n = ctx.onodes[k];
+        let m = n.hw + SHOULDER + 5.0;
+        if n.x + m < x_lo || n.x - m >= x_hi || n.y + m < y_lo || n.y - m >= y_hi {
+            continue;
+        }
+        for layer in 0..2 {
+            let e = if layer == 0 { SHOULDER } else { 0.0 };
+            let lift = if layer == 0 { LIFT_O_SHOULDER } else { LIFT_O_ASPHALT };
+            let col = if layer == 0 { pal.kerb } else { pal.asphalt };
+            let mut poly: Vec<(f64, f64)> = Vec::new();
+            if n.kind == 1 {
+                // the wedge on the outside of the bend, between the corners of the two pieces' ends
+                let nax = -n.ay;
+                let nay = n.ax;
+                let nbx = -n.by;
+                let nby = n.bx;
+                let ha = n.hwa + e;
+                let hb = n.hwb + e;
+                let lax = n.x + nax * ha;
+                let lay = n.y + nay * ha;
+                let lbx = n.x + nbx * hb;
+                let lby = n.y + nby * hb;
+                let rax = n.x - nax * ha;
+                let ray = n.y - nay * ha;
+                let rbx = n.x - nbx * hb;
+                let rby = n.y - nby * hb;
+                // the wedge is on the outside of the turn: a turn toward the left normal has its gap on the right
+                let turn = n.ax * n.by - n.ay * n.bx;
+                if turn < 0.0 {
+                    poly.push((n.x - x_lo, n.y - y_lo));
+                    poly.push((lax - x_lo, lay - y_lo));
+                    poly.push((lbx - x_lo, lby - y_lo));
+                } else {
+                    poly.push((n.x - x_lo, n.y - y_lo));
+                    poly.push((rax - x_lo, ray - y_lo));
+                    poly.push((rbx - x_lo, rby - y_lo));
+                }
+                if (poly[1].0 - poly[2].0).abs() + (poly[1].1 - poly[2].1).abs() < 0.5 {
+                    continue;
+                }
+            } else {
+                let r = (n.hw + e) * DISC_K;
+                for q in 0..16 {
+                    poly.push((n.x + r * DISC_COS[q] - x_lo, n.y + r * DISC_SIN[q] - y_lo));
+                }
+            }
+            road_poly(b, hn, lifts, &poly, lift, col, true);
+        }
+    }
+    // gate stubs: the lattice road carried on from its last cell to where it meets the town (grid style: asphalt, kerbs, dashes)
+    let o = OMT as f64;
+    for k in 0..ctx.ostubs.len() {
+        let g = ctx.ostubs[k];
+        let ex = (g.kx as f64) * o;
+        let ey = (g.ky as f64) * o;
+        let len = ((g.gx - ex) * (g.gx - ex) + (g.gy - ey) * (g.gy - ey)).sqrt();
+        if len < 1.0 {
+            continue;
+        }
+        if ex.max(g.gx) + 130.0 < x_lo || ex.min(g.gx) - 130.0 >= x_hi || ey.max(g.gy) + 130.0 < y_lo || ey.min(g.gy) - 130.0 >= y_hi {
+            continue;
+        }
+        let dx = (g.gx - ex) / len;
+        let dy = (g.gy - ey) / len;
+        let steps = ((len / STEP).ceil() as i32).max(1);
+        for st in 0..steps {
+            let t0 = (st as f64) * STEP;
+            let t1 = (t0 + STEP).min(len);
+            road_quad(b, hn, lifts, x_lo, y_lo, ex, ey, dx, dy, t0, t1, -CURB_IN, CURB_IN, LIFT_ASPHALT, pal.asphalt);
+            road_quad(b, hn, lifts, x_lo, y_lo, ex, ey, dx, dy, t0, t1, CURB_IN, HALF, LIFT_KERB, pal.kerb);
+            road_quad(b, hn, lifts, x_lo, y_lo, ex, ey, dx, dy, t0, t1, -HALF, -CURB_IN, LIFT_KERB, pal.kerb);
+            if st % 2 == 0 && t1 - t0 >= STEP - 0.5 {
+                road_quad(b, hn, lifts, x_lo, y_lo, ex, ey, dx, dy, t0 + 16.0, t1 - 16.0, -5.0, 5.0, LIFT_DASH, pal.dash);
             }
         }
     }

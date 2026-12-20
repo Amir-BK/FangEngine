@@ -2,7 +2,7 @@
 // key mask. Events are polled, not waited for: the frame loop calls `poll` once a frame.
 //
 // The 16-bit key mask is the bridge's (bridge/index.html): bits 0..7 are left, right, up, down, thrust, fire, restart, brake
-// (byte 0 of the protocol), bits 8..12 are C, Q, E, view distance down, view distance up (byte 2). Bit 15 is Escape, which the
+// (byte 0 of the protocol), bits 8..12 are C, Q, E, view distance down, view distance up (byte 2), bit 13 is O (onslaught), bit 14 is T (organic towns). Bit 15 is Escape, which the
 // bridge does not have; it only asks the program to end.
 //
 // A window can be closed by the window manager (WM_DELETE_WINDOW arrives as a client message) or by Escape; either sets `closed`.
@@ -39,6 +39,8 @@ fn key_bit(code: u8) -> u16 {
         21 | 35 => 4096,
         // O: the onslaught mode
         32 => 8192,
+        // T: organic towns on / off
+        28 => 16384,
         _ => 0,
     }
 }
@@ -72,6 +74,16 @@ fn check(what: &str, e: *mut xcb_generic_error_t) -> Result<(), String> {
 impl Window {
     // Opens a window of `width` x `height` pixels and maps it. Needs DISPLAY (or the X server's address in it).
     pub fn open(title: &str, width: i32, height: i32) -> Result<Window, String> {
+        Window::open_mapped(title, width, height, true)
+    }
+
+    // The same, for test runs that must not put anything on the user's desktop: the window is created (so the surface, the
+    // swapchain, the presents and the events work as they do for a visible one) but never mapped.
+    pub fn open_unmapped(title: &str, width: i32, height: i32) -> Result<Window, String> {
+        Window::open_mapped(title, width, height, false)
+    }
+
+    fn open_mapped(title: &str, width: i32, height: i32, map: bool) -> Result<Window, String> {
         if width < 1 || height < 1 || width > 32767 || height > 32767 {
             return Err(format!("unsupported window size {}x{}", width, height));
         }
@@ -146,11 +158,13 @@ impl Window {
         // SAFETY: the cookie is from this connection
         let e = unsafe { xcb_request_check(conn, cookie) };
         check("setting WM_PROTOCOLS", e)?;
-        // SAFETY: valid connection and window
-        let cookie = unsafe { xcb_map_window_checked(conn, id) };
-        // SAFETY: the cookie is from this connection
-        let e = unsafe { xcb_request_check(conn, cookie) };
-        check("mapping the window", e)?;
+        if map {
+            // SAFETY: valid connection and window
+            let cookie = unsafe { xcb_map_window_checked(conn, id) };
+            // SAFETY: the cookie is from this connection
+            let e = unsafe { xcb_request_check(conn, cookie) };
+            check("mapping the window", e)?;
+        }
         // SAFETY: valid connection
         unsafe { xcb_flush(conn) };
         Ok(w)

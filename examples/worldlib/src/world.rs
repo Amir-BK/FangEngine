@@ -3,7 +3,7 @@
 
 use worldgen::hash::Seed;
 use worldgen::colour::Look;
-use worldgen::roads::floor_div;
+use worldgen::roads::{floor_div, town_at, Town, OMT_F, TOWN_REGION};
 use worldgen::terrain::Cache;
 
 use crate::chunk::{build, surf, Chunk, LIFT_N};
@@ -23,6 +23,7 @@ pub struct World {
     pub pal: Pal,
     pub slots: Vec<Chunk>,
     pub radius: i32, // view distance: chunks streamed and drawn on each side of the camera chunk
+    pub organic: bool, // organic towns (worldgen::organic) instead of grid towns
 }
 
 pub fn slot_of(cx: i32, cy: i32) -> usize {
@@ -37,7 +38,7 @@ impl World {
         for _i in 0..(W * W) {
             slots.push(Chunk::empty());
         }
-        World { seed: Seed::new(names), seed_idx: 0, live: 0, cache: Cache::new(), look: Look::new(), pal: Pal::new(), slots: slots, radius: R_DEFAULT }
+        World { seed: Seed::new(names), seed_idx: 0, live: 0, cache: Cache::new(), look: Look::new(), pal: Pal::new(), slots: slots, radius: R_DEFAULT, organic: false }
     }
 
     // Starts over with another seed: every chunk is dropped.
@@ -45,10 +46,58 @@ impl World {
         self.seed = Seed::new(name);
         self.seed_idx = idx;
         self.cache = Cache::new();
+        self.cache.towns.organic = self.organic;
         for i in 0..self.slots.len() {
             self.slots[i] = Chunk::empty();
         }
         self.live = 0;
+    }
+
+    // Switches between grid and organic towns, in place: the seed stays, every chunk is dropped and generated again as the camera
+    // needs it (the plans of the organic towns are kept: they do not depend on the option).
+    pub fn set_organic(&mut self, on: bool) {
+        self.organic = on;
+        self.cache.towns.organic = on;
+        for i in 0..self.slots.len() {
+            self.slots[i] = Chunk::empty();
+        }
+        self.live = 0;
+    }
+
+    // Makes the plan of the nearest organic town around the camera that has none yet (one per call: a plan takes a few
+    // milliseconds, so they are spread over frames instead of landing in the frame of the first chunk that needs one).
+    pub fn prefetch_organic(&mut self, ccx: i32, ccy: i32) {
+        if !self.organic {
+            return;
+        }
+        let reach = ((self.radius + 1) as f64) * 1000.0 + 9000.0;
+        let px = ((ccx as f64) + 0.5) * 1000.0;
+        let py = ((ccy as f64) + 0.5) * 1000.0;
+        let span = (TOWN_REGION as f64) * OMT_F;
+        let rx = (px / span + 0.5).floor() as i32;
+        let ry = (py / span + 0.5).floor() as i32;
+        let mut best = 1.0e18;
+        let mut found = false;
+        let mut bt = Town::none(0, 0);
+        for dy in -1..2 {
+            for dx in -1..2 {
+                let t = town_at(&self.seed, rx + dx, ry + dy);
+                if !t.ok || self.cache.org.is_cached(&self.seed, t.tx, t.ty) {
+                    continue;
+                }
+                let ex = (t.cx as f64) * OMT_F - px;
+                let ey = (t.cy as f64) * OMT_F - py;
+                let d = ex * ex + ey * ey;
+                if d < best && d < reach * reach {
+                    best = d;
+                    bt = t;
+                    found = true;
+                }
+            }
+        }
+        if found {
+            self.cache.org.slot(&self.seed, &mut self.cache.lakes, &bt);
+        }
     }
 
     pub fn has(&self, cx: i32, cy: i32) -> bool {

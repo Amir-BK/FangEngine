@@ -5,7 +5,7 @@ use fang::batch::Batch;
 use fang::color::Color;
 use worldgen::biome::{DESERT, SWAMP};
 use worldgen::hash::roll;
-use worldgen::terrain::{pad_distance, Ctx};
+use worldgen::terrain::Ctx;
 use worldgen::trees::{tree_style, AUTUMN, LEAFY_BLOBS, PINE};
 use worldgen::zones::{spot_biome, zone_for_chunk, Lobes, ZONE_FOREST};
 
@@ -55,13 +55,7 @@ pub fn add_scatter(b: &mut Batch, ctx: &Ctx, pal: &Pal, hn: &[f32; 121], cx: i32
             if ctx.road_near(x, y) < 250.0 {
                 continue;
             }
-            let mut on_pad = false;
-            for k in 0..ctx.npads {
-                if pad_distance(&ctx.pads[k], x, y) < 1.0 {
-                    on_pad = true;
-                }
-            }
-            if on_pad {
+            if ctx.on_pad(x, y) {
                 continue;
             }
             let lx = x - ox;

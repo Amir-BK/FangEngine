@@ -178,6 +178,7 @@ pub fn build(seed: &Seed, cache: &mut Cache, look: &Look, pal: &Pal, cx: i32, cy
     }
     let mut lift = vec![0u8; LIFT_N * LIFT_N];
     town::add_roads(&mut b, &ctx, pal, &ch.hn, &mut lift, cx, cy);
+    town::add_organic_roads(&mut b, &ctx, pal, &ch.hn, &mut lift, cx, cy);
     ch.lift = lift;
     town::add_buildings(&mut b, &ctx, pal, cx, cy);
     scatter::add_scatter(&mut b, &ctx, pal, &ch.hn, cx, cy);

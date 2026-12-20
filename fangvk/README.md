@@ -61,8 +61,10 @@ On any Vulkan failure the program prints one line to stderr and exits with statu
 swapchain and takes keys from the window; `--gpu` sets `VK_ICD_FILENAMES` and `LD_LIBRARY_PATH` for the Mesa dzn driver (the RTX
 through D3D12; experimental) instead of the default llvmpipe. A window opened from WSL appears on the Windows desktop (WSLg).
 
-- **Keys.** The bridge's: arrows or WASD, Shift, Space, Enter, X, C, Q, E, O (X keycode 32; the onslaught mode, `0x2000` in the mask), `-`/`[` and `=`/`]`. Escape or closing the window
+- **Keys.** The bridge's: arrows or WASD, Shift, Space, Enter, X, C, Q, E, O (X keycode 32; the onslaught mode, `0x2000` in the mask), T (X keycode 28; organic towns, `0x4000`), `-`/`[` and `=`/`]`. Escape or closing the window
   (WM_DELETE_WINDOW) ends the program with status 0.
+- **Organic towns.** Key `T` (or `FANG_ORGANIC=1` in the environment of `worldvk`, or of the software `world`) switches the world between the lattice's grid towns and organic towns (free-angle streets, lots on them, gate stubs where the roads between towns meet a town); the world is regenerated in place, same seed and position, and the HUD says ORGANIC while on.
+- **Headless.** `FANG_VK_HEADLESS=1` (`--headless` in `tools/run-worldvk.sh`, which implies `--window`) creates the X window but never maps it: nothing appears on the desktop, nothing waits for an expose or focus event, and the surface, swapchain, acquire, present, `FANG_VK_SCRIPT`, `FANG_VK_CAPTURE`, `FANG_VK_RESIZE` and the validation layer work as with a visible window (the startup line says "headless"; `xwininfo` shows `IsUnMapped`). Checked on both drivers: Mesa llvmpipe and, with `--gpu`, Mesa dzn (RTX 5080 through D3D12) both acquire and present on the unmapped window, so no Xvfb fallback is needed; it still needs an X server to connect to (under WSLg the one on `DISPLAY`). Use it for every unattended or test run.
 - **Frame time.** There is no host driving it, so `dt` is the real time between frames (1 to 100 ms, as in the protocol). The
   offscreen mode stays clockless and deterministic.
 - **How a frame goes.** The scene is drawn at its own size (4x MSAA, then resolved) as in the offscreen mode; the HUD is drawn over

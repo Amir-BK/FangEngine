@@ -8,7 +8,8 @@
 
 use crate::hash::Seed;
 use crate::noise::{exp, smooth, soft_min, vnoise_t};
-use crate::roads::{build_lattice, floor_div, lot_at, Lattice, Lot, TownCache, OMT, WN};
+use crate::organic::{lot_near, lot_pad, rpad_distance, OGate, ONode, OLot, OPiece, OrganicCache};
+use crate::roads::{build_lattice, floor_div, lot_at, organic_radius, region_of, town_at, Lattice, Lot, TownCache, OMT, OMT_F, WN};
 use crate::water::{deepness, depth};
 use crate::zones::{dune_at_chunk, lakes_depth, lakes_near, regional_at_chunk, LakeCache, Lakes, Lobes, CHUNK, CHUNK_F};
 
@@ -113,11 +114,12 @@ fn seg_dist(x: f64, y: f64, ax: f64, ay: f64, bx: f64, by: f64) -> f64 {
 pub struct Cache {
     pub towns: TownCache,
     pub lakes: LakeCache,
+    pub org: OrganicCache,
 }
 
 impl Cache {
     pub fn new() -> Cache {
-        Cache { towns: TownCache::new(), lakes: LakeCache::new() }
+        Cache { towns: TownCache::new(), lakes: LakeCache::new(), org: OrganicCache::new() }
     }
 }
 
@@ -137,6 +139,13 @@ pub struct Ctx {
     pub npads: usize,
     pub nodes: [f64; 121],
     pub road_nodes: [f64; 121], // distance to the nearest road centre line at each node (1e4 when far)
+    // organic towns (organic.rs), when the option is on: what lies within reach of this chunk
+    pub otowns: Vec<[f64; 3]>,  // centre and radius of every organic town within 10 km of the chunk
+    pub opieces: Vec<OPiece>,   // street pieces within 3.5 km of the chunk (the height field needs that far)
+    pub onodes: Vec<ONode>,     // the joints of the pieces near the chunk
+    pub ostubs: Vec<OGate>,     // gates of the towns near the chunk
+    pub olots: Vec<OLot>,       // lots whose pad can reach the chunk
+    pub rpads: Vec<[f64; 9]>,   // their pads (rotated rectangles, see organic::lot_pad)
 }
 
 pub fn clampi(v: i32, lo: i32, hi: i32) -> i32 {
@@ -191,12 +200,21 @@ impl Ctx {
             npads: 0,
             nodes: [0.0f64; 121],
             road_nodes: [0.0f64; 121],
+            otowns: Vec::new(),
+            opieces: Vec::new(),
+            onodes: Vec::new(),
+            ostubs: Vec::new(),
+            olots: Vec::new(),
+            rpads: Vec::new(),
         };
+        if cache.towns.organic {
+            c.add_organic(seed, cache, cx, cy);
+        }
         // lots of the 13 x 13 interior cells
         for j in 0..(WN - 2) {
             for i in 0..(WN - 2) {
                 let l = lot_at(seed, &c.lat, ix0 + i, iy0 + j);
-                if l.ok && c.nlots < 169 {
+                if l.ok && c.nlots < 169 && !c.in_organic((l.x * OMT) as f64, (l.y * OMT) as f64) {
                     c.lots[c.nlots] = l;
                     c.nlots += 1;
                 }
@@ -312,6 +330,20 @@ impl Ctx {
                 best = d;
             }
         }
+        for k in 0..self.opieces.len() {
+            let p = self.opieces[k];
+            let d = seg_dist(x, y, p.x1, p.y1, p.x2, p.y2);
+            if d < best {
+                best = d;
+            }
+        }
+        for k in 0..self.ostubs.len() {
+            let g = self.ostubs[k];
+            let d = seg_dist(x, y, g.gx, g.gy, (g.kx as f64) * OMT_F, (g.ky as f64) * OMT_F);
+            if d < best {
+                best = d;
+            }
+        }
         best
     }
 
@@ -342,6 +374,9 @@ impl Ctx {
         for k in 0..self.npads {
             let r = self.pads[k];
             d = d.min(rect_distance(x, y, r[0], r[1], r[2], r[3]) - BANK);
+        }
+        for k in 0..self.rpads.len() {
+            d = d.min(rpad_distance(&self.rpads[k], x, y, 1.0) - BANK);
         }
         let wd = self.water_dist(x, y);
         d = d.min(wd - FLAT_WATER);
@@ -389,6 +424,15 @@ impl Ctx {
             let w = 1.0 - smooth(d);
             sum += w;
             weighted += w * self.pads[k][4];
+        }
+        for k in 0..self.rpads.len() {
+            let d = rpad_distance(&self.rpads[k], x, y, BANK);
+            if d >= 1.0 {
+                continue;
+            }
+            let w = 1.0 - smooth(d);
+            sum += w;
+            weighted += w * self.rpads[k][6];
         }
         if sum == 0.0 {
             return free;
@@ -441,5 +485,98 @@ impl Ctx {
         let b = clampi(j - self.cy * 10, 0, 9) as usize;
         let n = &self.road_nodes;
         (n[b * 11 + a] * (1.0 - u) + n[b * 11 + a + 1] * u) * (1.0 - v) + (n[(b + 1) * 11 + a] * (1.0 - u) + n[(b + 1) * 11 + a + 1] * u) * v
+    }
+}
+
+impl Ctx {
+    // Is (x, y) inside (or within a lot's reach of) the circle of an organic town? Lattice lots there give way to the town's own.
+    pub fn in_organic(&self, x: f64, y: f64) -> bool {
+        for i in 0..self.otowns.len() {
+            let t = self.otowns[i];
+            let dx = x - t[0];
+            let dy = y - t[1];
+            let r = t[2] + 700.0;
+            if dx * dx + dy * dy < r * r {
+                return true;
+            }
+        }
+        false
+    }
+
+    // The organic towns near this chunk (the option is on): their plans are made (once) and what the chunk needs of them is
+    // copied: the street pieces and lots that can matter to the height field, which reads 3 km beyond the chunk.
+    fn add_organic(&mut self, seed: &Seed, cache: &mut Cache, cx: i32, cy: i32) {
+        let x0 = (cx as f64) * CHUNK_F;
+        let y0 = (cy as f64) * CHUNK_F;
+        let x1 = x0 + CHUNK_F;
+        let y1 = y0 + CHUNK_F;
+        let rxa = region_of(floor_div(x0 as i32 - 10500, OMT));
+        let rxb = region_of(floor_div(x1 as i32 + 10500, OMT));
+        let rya = region_of(floor_div(y0 as i32 - 10500, OMT));
+        let ryb = region_of(floor_div(y1 as i32 + 10500, OMT));
+        for ry in rya..(ryb + 1) {
+            for rx in rxa..(rxb + 1) {
+                let t = town_at(seed, rx, ry);
+                if !t.ok {
+                    continue;
+                }
+                let tcx = (t.cx as f64) * OMT_F;
+                let tcy = (t.cy as f64) * OMT_F;
+                let r = organic_radius(&t);
+                let ddx = (x0 - tcx).max(tcx - x1).max(0.0);
+                let ddy = (y0 - tcy).max(tcy - y1).max(0.0);
+                let dist = (ddx * ddx + ddy * ddy).sqrt();
+                if dist >= r + 10500.0 {
+                    continue;
+                }
+                self.otowns.push([tcx, tcy, r]);
+                if dist >= r + 3700.0 {
+                    continue;
+                }
+                let si = cache.org.slot(seed, &mut cache.lakes, &t);
+                let plan = &cache.org.slots[si];
+                for k in 0..plan.pieces.len() {
+                    let p = plan.pieces[k];
+                    let m = p.hw + 3500.0;
+                    if p.x1.min(p.x2) - m > x1 || p.x1.max(p.x2) + m < x0 || p.y1.min(p.y2) - m > y1 || p.y1.max(p.y2) + m < y0 {
+                        continue;
+                    }
+                    self.opieces.push(p);
+                }
+                for k in 0..plan.nodes.len() {
+                    let n = plan.nodes[k];
+                    let m = n.hw + 200.0;
+                    if n.x + m < x0 || n.x - m > x1 || n.y + m < y0 || n.y - m > y1 {
+                        continue;
+                    }
+                    self.onodes.push(n);
+                }
+                for k in 0..plan.gates.len() {
+                    self.ostubs.push(plan.gates[k]);
+                }
+                for k in 0..plan.lots.len() {
+                    let l = plan.lots[k];
+                    if lot_near(&l, x0, y0, x1, y1, 4100.0) {
+                        self.olots.push(l);
+                        self.rpads.push(lot_pad(&l));
+                    }
+                }
+            }
+        }
+    }
+
+    // Is (x, y) on a lot pad of the grid or an organic one (for what must stay off the houses)?
+    pub fn on_pad(&self, x: f64, y: f64) -> bool {
+        for k in 0..self.npads {
+            if pad_distance(&self.pads[k], x, y) < 1.0 {
+                return true;
+            }
+        }
+        for k in 0..self.rpads.len() {
+            if rpad_distance(&self.rpads[k], x, y, BANK) < 1.0 {
+                return true;
+            }
+        }
+        false
     }
 }
