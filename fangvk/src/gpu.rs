@@ -39,6 +39,7 @@ pub fn validation_counts() -> (u32, u32) {
 const FRAME_PUSH_BYTES: u32 = 128;
 const SKY_PUSH_BYTES: u32 = 96;
 const DYNAMIC_BYTES: usize = 8 << 20;
+const MAX_FRAME_DIM: i32 = 8192; // the largest frame side (the largest a window-sized frame is drawn at)
 const HUD_VERTEX_BYTES: usize = 12;
 const HUD_MAX_VERTICES: usize = 60000;
 const MODULES: usize = 7;
@@ -156,6 +157,7 @@ pub struct Gpu {
     // windowed mode (all zero offscreen)
     windowed: bool,
     vsync: bool,
+    follow_window: bool, // the frame is the swapchain's size: the render targets are made again when the window changes size
     target: WindowTarget,
     surface: u64,
     swapchain: u64,
@@ -171,6 +173,7 @@ pub struct Gpu {
     rebuild: bool,   // the swapchain no longer fits the window (or does not exist yet)
     minimized: bool, // the window has no area: nothing to present to
     recreations: u32,
+    frame_resizes: u32,
     meshes: Vec<MeshSlot>,
     free_slots: Vec<usize>,
     pending_free: Vec<(u64, u64)>,
@@ -250,16 +253,20 @@ impl Gpu {
         Ok(g)
     }
 
-    // Creates a renderer that presents to a window (made by fangvk::window::Window, which has to outlive the Gpu): frames of
-    // width x height pixels are drawn offscreen as before and scaled to the window by a blit (the aspect ratio is kept, the rest
-    // is black). `vsync` false asks for an immediate or mailbox present mode, which falls back to FIFO where there is none.
-    pub fn new_windowed(width: i32, height: i32, target: &WindowTarget, vsync: bool) -> Result<Gpu, String> {
+    // Creates a renderer that presents to a window (made by fangvk::window::Window, which has to outlive the Gpu). With `follow` false,
+    // frames of width x height pixels are drawn offscreen as before and scaled to the window by a blit (the aspect ratio is kept,
+    // the rest is black). With `follow` true, width x height is only the first size: the frame is the size of the swapchain (the
+    // window), and the render targets are made again whenever it changes (see `sync_window`); the blit then copies 1:1. A frame
+    // larger than 8192 pixels either way is drawn at 8192 and scaled. `vsync` false asks for an immediate or mailbox present mode,
+    // which falls back to FIFO where there is none.
+    pub fn new_windowed(width: i32, height: i32, target: &WindowTarget, vsync: bool, follow: bool) -> Result<Gpu, String> {
         if width < 1 || height < 1 || width > 8192 || height > 8192 {
             return Err(format!("unsupported frame size {}x{}", width, height));
         }
         let mut g = Gpu::blank(width, height);
         g.windowed = true;
         g.vsync = vsync;
+        g.follow_window = follow;
         g.target = *target;
         // on an error `g` is dropped here and releases what had been made
         g.init()?;
@@ -331,6 +338,7 @@ impl Gpu {
             hud_verts: Vec::new(),
             windowed: false,
             vsync: true,
+            follow_window: false,
             target: WindowTarget { connection: 0, window: 0 },
             surface: 0,
             swapchain: 0,
@@ -346,6 +354,7 @@ impl Gpu {
             rebuild: false,
             minimized: false,
             recreations: 0,
+            frame_resizes: 0,
             meshes: Vec::new(),
             free_slots: Vec::new(),
             pending_free: Vec::new(),
@@ -367,6 +376,7 @@ impl Gpu {
         self.create_commands()?;
         self.create_targets()?;
         self.create_render_pass()?;
+        self.create_framebuffer()?;
         self.create_pipelines()?;
         self.create_dynamic_buffer()?;
         if self.windowed {
@@ -436,6 +446,63 @@ impl Gpu {
         if width != self.sc_extent.width as i32 || height != self.sc_extent.height as i32 {
             self.rebuild = true;
         }
+    }
+
+    // For a renderer made with `follow`: makes the swapchain again if the window changed, then the render targets if they are not the
+    // swapchain's size (a window with no area keeps the old ones). Call it at a frame boundary, before anything that reads `width()`
+    // and `height()` for the coming frame (begin_frame calls it too, so a caller that does not care need not). True if the frame's
+    // size changed.
+    pub fn sync_window(&mut self) -> Result<bool, String> {
+        if !self.windowed || !self.follow_window || self.in_frame {
+            return Ok(false);
+        }
+        if self.rebuild {
+            if self.submitted {
+                let f = self.fence;
+                self.wait_fence(f)?;
+                self.submitted = false;
+                self.free_pending();
+            }
+            self.create_swapchain()?;
+        }
+        if self.minimized {
+            return Ok(false);
+        }
+        let w = (self.sc_extent.width as i32).min(MAX_FRAME_DIM);
+        let h = (self.sc_extent.height as i32).min(MAX_FRAME_DIM);
+        if w < 1 || h < 1 || (w == self.width && h == self.height) {
+            return Ok(false);
+        }
+        self.resize_frame(w, h)?;
+        Ok(true)
+    }
+
+    // Makes the colour, depth and resolve images, the framebuffer and the readback buffer again at a new size. The queue is waited for
+    // first. The pipelines keep their viewport (it is dynamic state), so nothing else depends on the size.
+    fn resize_frame(&mut self, width: i32, height: i32) -> Result<(), String> {
+        if self.in_frame {
+            return Err("the frame size cannot change inside a frame".to_string());
+        }
+        // SAFETY: valid device
+        unsafe { vkDeviceWaitIdle(self.device) };
+        if self.submitted {
+            let f = self.fence;
+            self.wait_fence(f)?;
+            self.submitted = false;
+        }
+        self.free_pending();
+        self.destroy_frame_targets();
+        self.width = width;
+        self.height = height;
+        self.create_frame_images()?;
+        self.create_framebuffer()?;
+        self.frame_resizes += 1;
+        Ok(())
+    }
+
+    // How many times the frame (the render targets) was made again at a new size.
+    pub fn frame_resizes(&self) -> u32 {
+        self.frame_resizes
     }
 
     // ---- instance and device ---------------------------------------------------------------------------------------
@@ -913,7 +980,13 @@ impl Gpu {
             Err(_) => false,
         };
 
-        let color_usage = if s > 1 { IMAGE_USAGE_COLOR_ATTACHMENT_BIT | IMAGE_USAGE_TRANSFER_SRC_BIT } else { IMAGE_USAGE_COLOR_ATTACHMENT_BIT | IMAGE_USAGE_TRANSFER_SRC_BIT };
+        self.create_frame_images()
+    }
+
+    // The images of the frame (colour, the multisampled colour, depth) and the readback buffer, at the current width and height.
+    fn create_frame_images(&mut self) -> Result<(), String> {
+        let s = self.samples;
+        let color_usage = IMAGE_USAGE_COLOR_ATTACHMENT_BIT | IMAGE_USAGE_TRANSFER_SRC_BIT;
         let (ci, cm, cv) = self.create_image(FORMAT_R8G8B8A8_UNORM, 1, color_usage, IMAGE_ASPECT_COLOR_BIT)?;
         self.color_image = ci;
         self.color_mem = cm;
@@ -936,6 +1009,40 @@ impl Gpu {
         self.readback_mem = rm;
         self.readback_ptr = self.map(rm)?;
         Ok(())
+    }
+
+    // Releases what create_frame_images and create_framebuffer made (the device is idle).
+    fn destroy_frame_targets(&mut self) {
+        let d = self.device;
+        // SAFETY (each call below): the handle is either 0 (a no-op) or was created from this device, which is idle
+        unsafe {
+            vkDestroyFramebuffer(d, self.framebuffer, null());
+            vkDestroyImageView(d, self.depth_view, null());
+            vkDestroyImage(d, self.depth_image, null());
+            vkDestroyImageView(d, self.msaa_view, null());
+            vkDestroyImage(d, self.msaa_image, null());
+            vkDestroyImageView(d, self.color_view, null());
+            vkDestroyImage(d, self.color_image, null());
+        }
+        self.framebuffer = 0;
+        self.depth_view = 0;
+        self.depth_image = 0;
+        self.msaa_view = 0;
+        self.msaa_image = 0;
+        self.color_view = 0;
+        self.color_image = 0;
+        let (dm, mm, cm) = (self.depth_mem, self.msaa_mem, self.color_mem);
+        self.depth_mem = 0;
+        self.msaa_mem = 0;
+        self.color_mem = 0;
+        self.free_memory(dm);
+        self.free_memory(mm);
+        self.free_memory(cm);
+        let (b, m) = (self.readback_buf, self.readback_mem);
+        self.readback_buf = 0;
+        self.readback_mem = 0;
+        self.readback_ptr = std::ptr::null_mut();
+        self.destroy_buffer(b, m);
     }
 
     fn create_render_pass(&mut self) -> Result<(), String> {
@@ -1032,7 +1139,14 @@ impl Gpu {
         let r = unsafe { vkCreateRenderPass(self.device, &info, null(), &mut rp) };
         vk("vkCreateRenderPass", r)?;
         self.render_pass = rp;
+        Ok(())
+    }
 
+    // The framebuffer over the frame's images (for the current size).
+    fn create_framebuffer(&mut self) -> Result<(), String> {
+        let msaa = self.samples > 1;
+        let count: u32 = if msaa { 3 } else { 2 };
+        let rp = self.render_pass;
         let views: [u64; 3] = if msaa { [self.msaa_view, self.depth_view, self.color_view] } else { [self.color_view, self.depth_view, 0] };
         let finfo = VkFramebufferCreateInfo {
             s_type: STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO,
@@ -1168,8 +1282,12 @@ impl Gpu {
             p_vertex_attribute_descriptions: null(),
         };
         let assembly = VkPipelineInputAssemblyStateCreateInfo { s_type: STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO, p_next: null(), flags: 0, topology: PRIMITIVE_TOPOLOGY_TRIANGLE_LIST, primitive_restart_enable: FALSE };
+        // viewport and scissor are dynamic state (set in begin_frame), so the frame can change size without making the pipelines again;
+        // the values here are placeholders the specification wants and ignores
         let viewport = VkViewport { x: 0.0, y: 0.0, width: self.width as f32, height: self.height as f32, min_depth: 0.0, max_depth: 1.0 };
         let scissor = VkRect2D { offset: VkOffset2D { x: 0, y: 0 }, extent: VkExtent2D { width: self.width as u32, height: self.height as u32 } };
+        let dynamic_states: [u32; 2] = [DYNAMIC_STATE_VIEWPORT, DYNAMIC_STATE_SCISSOR];
+        let dstate = VkPipelineDynamicStateCreateInfo { s_type: STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO, p_next: null(), flags: 0, dynamic_state_count: 2, p_dynamic_states: dynamic_states.as_ptr() };
         let vstate = VkPipelineViewportStateCreateInfo { s_type: STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO, p_next: null(), flags: 0, viewport_count: 1, p_viewports: &viewport, scissor_count: 1, p_scissors: &scissor };
         // The shader flips y to get an upright picture, and Vulkan judges winding as seen on the screen, so fang front faces (counter-clockwise) stay counter-clockwise.
         let raster_world = VkPipelineRasterizationStateCreateInfo {
@@ -1254,7 +1372,7 @@ impl Gpu {
                 p_multisample_state: &multisample,
                 p_depth_stencil_state: &depth_sky,
                 p_color_blend_state: &blend,
-                p_dynamic_state: null(),
+                p_dynamic_state: &dstate as *const VkPipelineDynamicStateCreateInfo as *const u8,
                 layout: layout,
                 render_pass: self.render_pass,
                 subpass: 0,
@@ -1275,7 +1393,7 @@ impl Gpu {
                 p_multisample_state: &multisample,
                 p_depth_stencil_state: &depth_world,
                 p_color_blend_state: &blend,
-                p_dynamic_state: null(),
+                p_dynamic_state: &dstate as *const VkPipelineDynamicStateCreateInfo as *const u8,
                 layout: layout,
                 render_pass: self.render_pass,
                 subpass: 0,
@@ -1297,7 +1415,7 @@ impl Gpu {
                 p_multisample_state: &multisample,
                 p_depth_stencil_state: &depth_sky,
                 p_color_blend_state: &blend,
-                p_dynamic_state: null(),
+                p_dynamic_state: &dstate as *const VkPipelineDynamicStateCreateInfo as *const u8,
                 layout: layout,
                 render_pass: self.render_pass,
                 subpass: 0,
@@ -1319,7 +1437,7 @@ impl Gpu {
                 p_multisample_state: &multisample,
                 p_depth_stencil_state: &depth_world,
                 p_color_blend_state: &blend,
-                p_dynamic_state: null(),
+                p_dynamic_state: &dstate as *const VkPipelineDynamicStateCreateInfo as *const u8,
                 layout: layout,
                 render_pass: self.render_pass,
                 subpass: 0,
@@ -1505,6 +1623,7 @@ impl Gpu {
         if self.in_frame {
             return Err("begin_frame called twice without end_frame".to_string());
         }
+        self.sync_window()?;
         // windowed frames are not waited for when they are submitted: the command buffer, the dynamic vertex buffer and any mesh
         // released since then are free again only now
         let mut waited_us: u64 = 0;
@@ -1604,6 +1723,13 @@ impl Gpu {
         };
         // SAFETY: the command buffer is recording; the clear values (colour, then depth) match the attachments
         unsafe { vkCmdBeginRenderPass(self.cmd, &rp, SUBPASS_CONTENTS_INLINE) };
+        let viewport = VkViewport { x: 0.0, y: 0.0, width: self.width as f32, height: self.height as f32, min_depth: 0.0, max_depth: 1.0 };
+        let scissor = VkRect2D { offset: VkOffset2D { x: 0, y: 0 }, extent: VkExtent2D { width: self.width as u32, height: self.height as u32 } };
+        // SAFETY: recording; every pipeline has viewport and scissor as dynamic state, and they hold for the rest of the pass
+        unsafe {
+            vkCmdSetViewport(self.cmd, 0, 1, &viewport);
+            vkCmdSetScissor(self.cmd, 0, 1, &scissor);
+        }
         // SAFETY: recording; the pipeline belongs to this render pass; the constants are SKY_PUSH_BYTES long
         unsafe {
             vkCmdBindPipeline(self.cmd, PIPELINE_BIND_POINT_GRAPHICS, self.pipe_sky);

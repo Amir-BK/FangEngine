@@ -10,7 +10,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import path from 'node:path';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
-const { spawnGame } = await import(pathToFileURL(path.join(here, '../../bridge/gameproc.mjs')).href);
+const { spawnGame, parseScript } = await import(pathToFileURL(path.join(here, '../../bridge/gameproc.mjs')).href);
 
 const argv = process.argv.slice(2);
 let frames = 600, keys = 0, script = null, cmd = null, dump = null;
@@ -22,16 +22,16 @@ for (let i = 0; i < argv.length; i++) {
   else if (argv[i] === '--') { cmd = argv.slice(i + 1); break; }
 }
 if (!cmd || !cmd.length) { console.error('usage: frames.mjs [--frames N --keys 0xNN | --script f.json] -- command...'); process.exit(2); }
-const segs = script ? JSON.parse(readFileSync(script, 'utf8')) : [[frames, keys]];
+const segs = parseScript(script ? JSON.parse(readFileSync(script, 'utf8')) : [[frames, keys]]);
 
 const game = spawnGame(cmd[0], cmd.slice(1));
 await game.ready;
 const times = [];
 let frame = null;
-for (const [count, mask] of segs) {
-  for (let i = 0; i < count; i++) {
+for (const seg of segs) {
+  for (let i = 0; i < seg.frames; i++) {
     const t = performance.now();
-    frame = await game.step(mask, 16);
+    frame = await game.step(seg.keys, 16, seg);
     times.push(performance.now() - t);
   }
 }

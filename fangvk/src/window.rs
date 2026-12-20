@@ -1,46 +1,68 @@
-// fangvk::window - a window on an X server (through xcb) that a Vulkan swapchain can present to, and the keyboard as the FANG
-// key mask. Events are polled, not waited for: the frame loop calls `poll` once a frame.
+// fangvk::window - a window on an X server (through xcb) that a Vulkan swapchain can present to, and the keyboard and mouse as the
+// FANG input. Events are polled, not waited for: the frame loop calls `poll` once a frame.
 //
-// The 16-bit key mask is the bridge's (bridge/index.html): bits 0..7 are left, right, up, down, thrust, fire, restart, brake
-// (byte 0 of the protocol), bits 8..12 are C, Q, E, view distance down, view distance up (byte 2), bit 13 is O (onslaught), bit 14 is T (organic towns). Bit 15 is Escape, which the
-// bridge does not have; it only asks the program to end.
+// The key mask is the bridge's (bridge/index.html, the table in fang::host and bridge/README.md): bits 0..7 are left, right, up,
+// down, thrust, fire, restart, brake, bits 8..12 are C, Q, E, view distance down, view distance up, bit 13 is O (onslaught), bit 14
+// is T (organic towns), bits 16..29 are the keys of protocol v2 (F G R V B 1 2 3 4 Tab PageUp PageDown comma period). Bit 15 is
+// Escape, which the bridge does not have; it only asks the program to end.
+//
+// Mouse: pointer motion is reported as relative look while the RIGHT button is held (deltas between successive motion events; no
+// warp or grab is needed, and X keeps sending motion to the window while the button is down even when the pointer leaves it). The
+// buttons (left, right, middle) are always reported, and the wheel (X buttons 4 and 5) counts notches. `take_mouse` returns what
+// has accumulated since the last call.
 //
 // A window can be closed by the window manager (WM_DELETE_WINDOW arrives as a client message) or by Escape; either sets `closed`.
 // Auto-repeat: the X server sends a release and a press with the same time stamp for every repeat, so a release is held back
 // until the next poll and dropped if the matching press follows.
 
 use crate::xcb::*;
+use fang::host::*;
 
-pub const KEY_ESCAPE: u16 = 0x8000;
+// (KEY_ESCAPE, bit 15, comes from fang::host with the rest of the table.)
 
 // X keycodes are Linux evdev codes plus 8. The mask bit a key sets (0 for a key that is not used).
-fn key_bit(code: u8) -> u16 {
+fn key_bit(code: u8) -> u64 {
     match code {
         9 => KEY_ESCAPE,
         // left / right / up / down: arrows and A D W S
-        113 | 38 => 1,
-        114 | 40 => 2,
-        111 | 25 => 4,
-        116 | 39 => 8,
+        113 | 38 => KEY_LEFT,
+        114 | 40 => KEY_RIGHT,
+        111 | 25 => KEY_UP,
+        116 | 39 => KEY_DOWN,
         // thrust: either shift
-        50 | 62 => 16,
+        50 | 62 => KEY_THRUST,
         // fire: space
-        65 => 32,
+        65 => KEY_FIRE,
         // restart: enter, keypad enter
-        36 | 104 => 64,
+        36 | 104 => KEY_RESTART,
         // brake: X
-        53 => 128,
+        53 => KEY_BRAKE,
         // C, Q, E
-        54 => 256,
-        24 => 512,
-        26 => 1024,
+        54 => KEY_C,
+        24 => KEY_Q,
+        26 => KEY_E,
         // view distance down: minus, [   up: equals, ]
-        20 | 34 => 2048,
-        21 | 35 => 4096,
+        20 | 34 => KEY_LESS,
+        21 | 35 => KEY_MORE,
         // O: the onslaught mode
-        32 => 8192,
+        32 => KEY_O,
         // T: organic towns on / off
-        28 => 16384,
+        28 => KEY_T,
+        // protocol v2: F, G, R, V, B; the number keys 1 to 4; Tab, PageUp, PageDown; comma, period
+        41 => KEY_F,
+        42 => KEY_G,
+        27 => KEY_R,
+        55 => KEY_V,
+        56 => KEY_B,
+        10 => KEY_1,
+        11 => KEY_2,
+        12 => KEY_3,
+        13 => KEY_4,
+        23 => KEY_TAB,
+        112 => KEY_PAGE_UP,
+        117 => KEY_PAGE_DOWN,
+        59 => KEY_COMMA,
+        60 => KEY_PERIOD,
         _ => 0,
     }
 }
@@ -57,6 +79,13 @@ pub struct Window {
     pending_age: u32,
     closed: bool,
     resized: bool,
+    buttons: u8,             // mouse buttons held: 1 left, 2 right, 4 middle
+    look: bool,              // the right button is down: motion is look
+    last_x: i32,             // where the last motion event of a look was
+    last_y: i32,
+    mouse_dx: i32,           // look motion since take_mouse, in window pixels
+    mouse_dy: i32,
+    mouse_wheel: i32,        // wheel notches since take_mouse
 }
 
 // What went wrong with a request, from the error xcb returns (null when it went well).
@@ -108,7 +137,7 @@ impl Window {
             return Err("cannot connect to the X server named by DISPLAY".to_string());
         }
         // from here on a Window owns the connection, and dropping it (on an error return too) closes it
-        let mut w = Window { conn: conn, id: 0, protocols: 0, delete: 0, width: width, height: height, down: [false; 256], pending: None, pending_age: 0, closed: false, resized: false };
+        let mut w = Window { conn: conn, id: 0, protocols: 0, delete: 0, width: width, height: height, down: [false; 256], pending: None, pending_age: 0, closed: false, resized: false, buttons: 0, look: false, last_x: 0, last_y: 0, mouse_dx: 0, mouse_dy: 0, mouse_wheel: 0 };
         // SAFETY: the connection is valid; the setup it returns lives as long as it does
         let setup = unsafe { xcb_get_setup(conn) };
         // SAFETY: `setup` is that setup
@@ -126,7 +155,7 @@ impl Window {
         let screen = unsafe { *it.data };
         // SAFETY: valid connection
         let id = unsafe { xcb_generate_id(conn) };
-        let events: [u32; 1] = [XCB_EVENT_MASK_KEY_PRESS | XCB_EVENT_MASK_KEY_RELEASE | XCB_EVENT_MASK_EXPOSURE | XCB_EVENT_MASK_STRUCTURE_NOTIFY | XCB_EVENT_MASK_FOCUS_CHANGE];
+        let events: [u32; 1] = [XCB_EVENT_MASK_KEY_PRESS | XCB_EVENT_MASK_KEY_RELEASE | XCB_EVENT_MASK_BUTTON_PRESS | XCB_EVENT_MASK_BUTTON_RELEASE | XCB_EVENT_MASK_BUTTON_MOTION | XCB_EVENT_MASK_EXPOSURE | XCB_EVENT_MASK_STRUCTURE_NOTIFY | XCB_EVENT_MASK_FOCUS_CHANGE];
         // SAFETY: valid connection, a fresh id, the root window and visual of the screen; `events` has the one value the mask names
         let cookie = unsafe {
             xcb_create_window_checked(
@@ -223,15 +252,30 @@ impl Window {
         self.closed
     }
 
-    // The keys that are down, as the 16-bit FANG mask.
-    pub fn keys(&self) -> u16 {
-        let mut m: u16 = 0;
+    // The keys that are down, as the FANG key mask.
+    pub fn keys(&self) -> u64 {
+        let mut m: u64 = 0;
         for c in 0..256 {
             if self.down[c] {
                 m |= key_bit(c as u8);
             }
         }
         m
+    }
+
+    // The mouse buttons held (1 left, 2 right, 4 middle).
+    pub fn buttons(&self) -> u8 {
+        self.buttons
+    }
+
+    // The look motion (right button held, in window pixels, + right and + down) and the wheel notches (+ away from the user) since
+    // the last call; the counts start again from zero.
+    pub fn take_mouse(&mut self) -> (i32, i32, i32) {
+        let r = (self.mouse_dx, self.mouse_dy, self.mouse_wheel);
+        self.mouse_dx = 0;
+        self.mouse_dy = 0;
+        self.mouse_wheel = 0;
+        r
     }
 
     // Asks the window manager for a new size; the new size is known when the ConfigureNotify arrives.
@@ -294,6 +338,43 @@ impl Window {
                         self.closed = true;
                     }
                 }
+            } else if kind == XCB_BUTTON_PRESS || kind == XCB_BUTTON_RELEASE {
+                // SAFETY: of these types the event is a xcb_button_press_event_t (a release has the same layout)
+                let b = unsafe { *(ev as *const xcb_button_press_event_t) };
+                let down = kind == XCB_BUTTON_PRESS;
+                // X buttons: 1 left, 2 middle, 3 right, 4 and 5 the wheel (up, down)
+                if b.detail == 1 || b.detail == 2 || b.detail == 3 {
+                    let bit: u8 = if b.detail == 1 {
+                        BUTTON_LEFT
+                    } else if b.detail == 3 {
+                        BUTTON_RIGHT
+                    } else {
+                        BUTTON_MIDDLE
+                    };
+                    if down {
+                        self.buttons |= bit;
+                    } else {
+                        self.buttons &= !bit;
+                    }
+                    if b.detail == 3 {
+                        self.look = down;
+                        self.last_x = b.event_x as i32;
+                        self.last_y = b.event_y as i32;
+                    }
+                } else if down && b.detail == 4 {
+                    self.mouse_wheel += 1;
+                } else if down && b.detail == 5 {
+                    self.mouse_wheel -= 1;
+                }
+            } else if kind == XCB_MOTION_NOTIFY {
+                // SAFETY: of this type the event is a xcb_motion_notify_event_t (the layout of a key press event)
+                let m = unsafe { *(ev as *const xcb_motion_notify_event_t) };
+                if self.look {
+                    self.mouse_dx += (m.event_x as i32) - self.last_x;
+                    self.mouse_dy += (m.event_y as i32) - self.last_y;
+                    self.last_x = m.event_x as i32;
+                    self.last_y = m.event_y as i32;
+                }
             } else {
                 self.apply_release();
                 if kind == XCB_CONFIGURE_NOTIFY {
@@ -317,6 +398,8 @@ impl Window {
                     for c in 0..256 {
                         self.down[c] = false;
                     }
+                    self.buttons = 0;
+                    self.look = false;
                 }
             }
             // SAFETY: freeing what xcb malloc'd, once

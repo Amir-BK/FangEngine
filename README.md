@@ -45,10 +45,12 @@ WebAssembly. Fang's core therefore rasterizes on the CPU and talks to a host ove
 browser canvas  <--WebSocket-->  Node bridge  <--stdin/stdout-->  game (Linux executable)
 ```
 
-The protocol ("FANG v1") is lockstep. The game writes an 8-byte header (`FANG`, width and height as
-little-endian u16). Then for every 4 bytes of input it receives (key bitmask, frame time in
-milliseconds, a second key bitmask, one spare byte) it writes back one RGBA frame. The game never reads a clock, so a run
-is fully determined by its input, which makes headless screenshots and soak tests trivial.
+The protocol ("FANG v2") is lockstep. The game writes a 10-byte header (`FANG`, version, width and
+height as little-endian u16). Then for every 20-byte input record it receives (frame time in
+milliseconds, mouse buttons, wheel, relative mouse motion, a 64-bit key mask) it advances one frame
+and writes the frame back. The game never reads a clock, so a script of inputs always gives the
+same frames. The mouse looks around: click the browser page to capture it, or hold the right button
+in the Vulkan window. `bridge/README.md` has the record layout, the key table and the script format.
 
 ## The engine (`fang/`, about 2,400 lines)
 
@@ -176,7 +178,7 @@ rasterizer: 1280x720, 4x multisampling, lighting and fog per fragment, and a sky
   frame back (5 ms) and the pipe (4 ms) cost more than rendering. Validation is clean on both
   drivers, including forced swapchain rebuilds. The software rasterizer does 322 and 185 at 640x360.
   The real keyboard and the window's close button were exercised only with synthetic X events.
-- **Not proved.** A verified build refuses the 90 foreign functions (73 Vulkan, 17 xcb) until each is given a contract
+- **Not proved.** A verified build refuses the 92 foreign functions (75 Vulkan, 17 xcb) until each is given a contract
   in Rattle's proof language, and fangvk's own pointer code would then need proofs too. The
   unverified build works. The rest of the repository is still proved.
 - **Shaders are GLSL**, compiled to SPIR-V by `tools/shaders.sh` and committed as a generated table.

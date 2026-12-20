@@ -239,11 +239,20 @@ const NEAR_PIVOT: f32 = 30.0;
 const BOOM_MIN_T: f32 = 0.15;
 const CLEARANCE: f64 = 10.0; // game units kept between the camera and the ground
 const CAM_TURN: f32 = 2.0; // radians per second
+// The mouse tilts the boom: the camera's angle above the pivot's height (0 = level with it, up positive) is the default one (the
+// atan of BOOM_UP over BOOM_BACK, 0.1853) plus `tilt`, kept between these limits so that the camera neither goes below the figure's
+// feet nor over the top. `tilt` is 0 until the mouse moves, and while it is 0 nothing below differs from the keyboard-only camera.
+const TILT_ANGLE_MIN: f32 = -0.3;
+const TILT_ANGLE_MAX: f32 = 1.45;
+const TILT_DEFAULT_ANGLE: f32 = 0.1853;
+pub const TILT_MIN: f32 = TILT_ANGLE_MIN - TILT_DEFAULT_ANGLE;
+pub const TILT_MAX: f32 = TILT_ANGLE_MAX - TILT_DEFAULT_ANGLE;
 
 pub struct Boom {
     pub yaw: f32,
     pub zoom: f32, // 0 = normal view, 1 = inspect
     pub t: f32,    // how far out the boom is (1 = full length, less when the ground is in the way)
+    pub tilt: f32, // the mouse's tilt of the boom, radians, + raises the camera (0 until the mouse moves)
 }
 
 pub struct View {
@@ -256,7 +265,13 @@ pub struct View {
 
 impl Boom {
     pub fn new(yaw: f32) -> Boom {
-        Boom { yaw: yaw, zoom: 0.0, t: 1.0 }
+        Boom { yaw: yaw, zoom: 0.0, t: 1.0, tilt: 0.0 }
+    }
+
+    // The mouse: turns the camera around the figure by `dyaw` (left positive) and tilts the boom by `dtilt` (up positive), within the limits.
+    pub fn look(&mut self, dyaw: f32, dtilt: f32) {
+        self.yaw = wrap_angle(self.yaw + dyaw);
+        self.tilt = clampf(self.tilt + dtilt, TILT_MIN, TILT_MAX);
     }
 
     // Turns the camera (`turn` -1..1, left positive as in the free-fly camera), eases the inspect zoom, and returns where the
@@ -270,6 +285,14 @@ impl Boom {
         let right = BOOM_RIGHT + (NEAR_RIGHT - BOOM_RIGHT) * z;
         let up = BOOM_UP + (NEAR_UP - BOOM_UP) * z;
         let pivot_up = BOOM_PIVOT + (NEAR_PIVOT - BOOM_PIVOT) * z;
+        let (back, up) = if self.tilt != 0.0 {
+            // the same boom length, swung up or down around the pivot
+            let len = (back * back + up * up).sqrt();
+            let a = clampf(atan2(up, back) + self.tilt, TILT_ANGLE_MIN, TILT_ANGLE_MAX);
+            (len * cos(a), len * sin(a))
+        } else {
+            (back, up)
+        };
         let fx = -(sin(self.yaw) as f64);
         let fy = -(cos(self.yaw) as f64);
         let rx = cos(self.yaw) as f64;

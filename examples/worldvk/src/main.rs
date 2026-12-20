@@ -5,11 +5,12 @@
 //     (stdin/stdout) to the bridge; no clock and no window, so a run is a function of its input.
 //   --window (or FANG_VK_WINDOW=1): a window on the X server; frames are presented through a swapchain with no readback and no pipe,
 //     the HUD is drawn by the GPU as rectangles, keys come from the window, and the time between frames is the real one.
-// Environment, both: FANG_VK_SIZE=WxH (default 1280x720), FANG_VK_VIEW=n (starting view distance in chunks, default 8), and fangvk's
+// Environment, both: FANG_VK_SIZE=WxH (offscreen: the frame size, default 1280x720; in a window: an explicit size that is rendered
+// at and scaled to the window by the blit, where without it the frame is the size of the window), FANG_VK_VIEW=n (starting view distance in chunks, default 8), and fangvk's
 // own (FANG_VK_VALIDATE, FANG_VK_MSAA, FANG_VK_DEVICE). Offscreen: FANG_VK_TIMING=1 (print where the time goes, every 120 frames, to
 // stderr). Window: FANG_VK_VSYNC=0|1 (default 1), FANG_VK_FRAMES=n (leave after n frames), FANG_VK_KEYS=mask (keys held all the time:
-// the bridge's 16-bit mask, decimal or 0x..), FANG_VK_SCRIPT=[[frames,mask],...] (the snapshot tool's script format: keys for a
-// number of frames, in turn; then none; the mask bit 0x8000 is Escape), FANG_VK_RESIZE=frame:WxH[,frame:WxH...] (ask the window
+// the bridge's key mask, decimal or 0x..), FANG_VK_SCRIPT=[[frames,mask],...] or [[frames,mask,dx,dy,buttons,wheel],...] (the
+// snapshot tool's script format: keys and mouse for a number of frames, in turn; then none; the mask bit 0x8000 is Escape), FANG_VK_RESIZE=frame:WxH[,frame:WxH...] (ask the window
 // manager for a new window size at a frame), FANG_VK_CAPTURE=path (write the last frame, HUD included, as a PPM), FANG_VK_HEADLESS=1 (create
 // the window but never map it: for test runs, nothing appears on the desktop; the swapchain, presents and key script work as usual).
 // Organic towns (key T, or FANG_ORGANIC=1 to start with them): free-angle streets and lots instead of the lattice (worldgen::organic).
@@ -23,13 +24,13 @@ use std::time::Instant;
 use fang::camera::Camera;
 use fang::color::Color;
 use fang::frame::Framebuffer;
-use fang::host::{Host, Input};
+use fang::host::{Host, Input, KEY_ESCAPE};
 use fang::math::{Mat4, Vec3};
 use fang::render::CullView;
 use fangvk::gpu::{Environment, Gpu, MeshId, WindowTarget};
 use fangvk::mesh::{push_batch, push_ribbon, push_skinned, HordeInstance, Vertex};
-use fangvk::window::{Window, KEY_ESCAPE};
-use worldlib::game::{push_label, push_value, Game, HudText, FOG, SKY_TOP};
+use fangvk::window::Window;
+use worldlib::game::{push_label, push_value, Game, HudText, FOG, MOUSE_SENS, SKY_TOP};
 use worldlib::onslaught::{BUCKETS, POSES};
 use worldlib::world;
 
@@ -37,6 +38,7 @@ const DEFAULT_WIDTH: i32 = 1280;
 const DEFAULT_HEIGHT: i32 = 720;
 const DEFAULT_VIEW: i32 = 8; // chunks each way; the software world starts at 6, and a frame this size is still fast enough
 const HORDE_CAP: usize = 3000; // the most zombies alive at once in the onslaught mode
+const WINDOW_MOUSE_SENS: f32 = 0.0025; // radians per window pixel of mouse motion (right button held)
 const WARMUP_FRAMES: u64 = 30; // the first frames of a window run (chunk streaming, first-use costs) are left out of its statistics
 
 fn fail(what: &str, e: String) -> ! {
@@ -44,20 +46,20 @@ fn fail(what: &str, e: String) -> ! {
     std::process::exit(1);
 }
 
-// FANG_VK_SIZE=WxH, else the default.
-fn frame_size() -> (i32, i32) {
+// FANG_VK_SIZE=WxH, else the default; the third is true when it was asked for.
+fn frame_size() -> (i32, i32, bool) {
     if let Ok(v) = std::env::var("FANG_VK_SIZE") {
         let parts: Vec<&str> = v.split('x').collect();
         if parts.len() == 2 {
             if let (Ok(w), Ok(h)) = (parts[0].parse::<i32>(), parts[1].parse::<i32>()) {
                 if w >= 64 && h >= 64 && w <= 4096 && h <= 4096 {
-                    return (w, h);
+                    return (w, h, true);
                 }
             }
         }
         eprintln!("worldvk: ignoring FANG_VK_SIZE={} (want WxH, 64 to 4096)", v);
     }
-    (DEFAULT_WIDTH, DEFAULT_HEIGHT)
+    (DEFAULT_WIDTH, DEFAULT_HEIGHT, false)
 }
 
 // The chunk of a world slot that is on the GPU.
@@ -306,7 +308,7 @@ fn new_game() -> Game {
 }
 
 fn main() {
-    let (width, height) = frame_size();
+    let (width, height, explicit_size) = frame_size();
     let mut windowed = false;
     if let Ok(v) = std::env::var("FANG_VK_WINDOW") {
         windowed = v == "1";
@@ -321,7 +323,7 @@ fn main() {
         }
     }
     if windowed {
-        run_window(width, height);
+        run_window(width, height, explicit_size);
     } else {
         run_offscreen(width, height);
     }
@@ -384,6 +386,8 @@ fn run_offscreen(width: i32, height: i32) {
     let mut fb = Framebuffer::new(width, height);
 
     let mut game = new_game();
+    // the bridge page gives mouse motion in pixels of this frame: keep the angle per physical movement as for a 640-pixel frame
+    game.mouse_sens = MOUSE_SENS * 640.0 / (width as f32);
     let mut scene = Scene::new(&game);
     let scale = (width / 640).max(1);
     let mut timing = Timing { on: false, frames: 0, update: 0, upload: 0, record: 0, submit: 0, wait: 0, readback: 0, hud: 0, present: 0, triangles: 0, sim: 0, prepare: 0, pose: 0, fill: 0 };
@@ -437,7 +441,7 @@ fn run_offscreen(width: i32, height: i32) {
 
 // ---- window --------------------------------------------------------------------------------------------------------------
 
-// Every number in a string, in order (so "[[30,0],[2,4096]]" and "100:800x600" both work).
+// Every non-negative number in a string, in order (so "100:800x600" works).
 fn numbers(s: &str) -> Vec<u64> {
     let mut out: Vec<u64> = Vec::new();
     let mut cur: u64 = 0;
@@ -458,8 +462,81 @@ fn numbers(s: &str) -> Vec<u64> {
     out
 }
 
+const MASK_LIMIT: u64 = 9_007_199_254_740_992; // 2^53, the most a JSON number holds exactly
+
+// One piece of a script: for `frames` frames the keys and mouse buttons are held, and the mouse moves by (dx, dy) and the wheel by
+// `wheel` notches on every one of them.
+#[derive(Clone, Copy)]
+struct Segment {
+    frames: u64,
+    keys: u64,
+    dx: i32,
+    dy: i32,
+    buttons: u8,
+    wheel: i32,
+}
+
+const NO_SEGMENT: Segment = Segment { frames: 0, keys: 0, dx: 0, dy: 0, buttons: 0, wheel: 0 };
+
+fn nth(g: &[i64], i: usize) -> i64 {
+    if i < g.len() {
+        g[i]
+    } else {
+        0
+    }
+}
+
+// A script as the snapshot tool reads it: [[frames,mask],...] or [[frames,mask,dx,dy,buttons,wheel],...] (JSON; the numbers of each
+// inner array in order, signed, missing trailing ones zero; anything that is not a number or a bracket is skipped). Malformed
+// input gives what could be read.
+fn parse_script(v: &str) -> Vec<Segment> {
+    let mut out: Vec<Segment> = Vec::new();
+    let mut depth: i32 = 0;
+    let mut group: Vec<i64> = Vec::new();
+    let mut cur: i64 = 0;
+    let mut neg = false;
+    let mut inside = false;
+    for b in v.bytes() {
+        if b >= 48 && b <= 57 {
+            cur = (cur * 10 + ((b - 48) as i64)).min(MASK_LIMIT as i64);
+            inside = true;
+            continue;
+        }
+        if inside {
+            group.push(if neg { -cur } else { cur });
+            cur = 0;
+            inside = false;
+        }
+        if b == 45 {
+            neg = true;
+        } else if b == 91 {
+            depth += 1;
+            if depth == 2 {
+                group.clear();
+            }
+            neg = false;
+        } else if b == 93 {
+            if depth == 2 && group.len() >= 2 {
+                out.push(Segment {
+                    frames: nth(&group, 0).max(0) as u64,
+                    keys: nth(&group, 1).max(0) as u64,
+                    dx: nth(&group, 2).max(-1_000_000).min(1_000_000) as i32,
+                    dy: nth(&group, 3).max(-1_000_000).min(1_000_000) as i32,
+                    buttons: nth(&group, 4).max(0).min(7) as u8,
+                    wheel: nth(&group, 5).max(-1_000_000).min(1_000_000) as i32,
+                });
+            }
+            depth -= 1;
+            neg = false;
+        } else {
+            neg = false;
+        }
+    }
+    out
+}
+
 // A key mask in decimal or as 0x...; 0 if unset or unreadable.
-fn env_mask(name: &str) -> u16 {
+fn env_mask(name: &str) -> u64 {
     let v = match std::env::var(name) {
         Ok(v) => v,
         Err(_) => return 0,
@@ -478,7 +555,7 @@ fn env_mask(name: &str) -> u16 {
                 eprintln!("worldvk: ignoring {}={} (not a number)", name, v);
                 return 0;
             };
-            m = (m * 16 + d).min(0xFFFF);
+            m = (m * 16 + d).min(MASK_LIMIT);
         }
     } else {
         for b in t.bytes() {
@@ -486,10 +563,10 @@ fn env_mask(name: &str) -> u16 {
                 eprintln!("worldvk: ignoring {}={} (not a number)", name, v);
                 return 0;
             }
-            m = (m * 10 + ((b - 48) as u64)).min(0xFFFF);
+            m = (m * 10 + ((b - 48) as u64)).min(MASK_LIMIT);
         }
     }
-    m as u16
+    m
 }
 
 fn env_frames() -> Option<u64> {
@@ -505,16 +582,22 @@ fn env_frames() -> Option<u64> {
     }
 }
 
-// The keys of the scripted segment frame `frame` falls in (none after the last segment).
-fn script_mask(script: &[(u64, u16)], frame: u64) -> u16 {
+// The scripted segment frame `frame` falls in (nothing pressed after the last one).
+fn script_at(script: &[Segment], frame: u64) -> Segment {
     let mut end: u64 = 0;
     for i in 0..script.len() {
-        end += script[i].0;
+        end += script[i].frames;
         if frame < end {
-            return script[i].1;
+            return script[i];
         }
     }
-    0
+    NO_SEGMENT
+}
+
+// The HUD scale for a frame of this size when it follows the window: about one pixel of the 5x7 font per 180 pixels of height (2 at
+// 720, 6 at 2055), no more than the width allows at 640 pixels a unit.
+fn window_hud_scale(width: i32, height: i32) -> i32 {
+    ((height + 180) / 360).min(width / 640).max(1)
 }
 
 // Milliseconds with one decimal, as text ("7.3").
@@ -560,21 +643,16 @@ struct WindowStats {
     fill: u64,
 }
 
-fn run_window(width: i32, height: i32) {
+fn run_window(width: i32, height: i32, explicit_size: bool) {
     let vsync = match std::env::var("FANG_VK_VSYNC") {
         Ok(v) => v != "0",
         Err(_) => true,
     };
     let max_frames = env_frames();
     let held = env_mask("FANG_VK_KEYS");
-    let mut script: Vec<(u64, u16)> = Vec::new();
+    let mut script: Vec<Segment> = Vec::new();
     if let Ok(v) = std::env::var("FANG_VK_SCRIPT") {
-        let nums = numbers(&v);
-        let mut i = 0;
-        while i + 1 < nums.len() {
-            script.push((nums[i], nums[i + 1].min(0xFFFF) as u16));
-            i += 2;
-        }
+        script = parse_script(&v);
     }
     let mut resizes: Vec<(u64, i32, i32)> = Vec::new();
     if let Ok(v) = std::env::var("FANG_VK_RESIZE") {
@@ -604,14 +682,22 @@ fn run_window(width: i32, height: i32) {
         eprintln!("worldvk: headless: the window is created but never mapped, so nothing appears on the desktop");
     }
     let target = WindowTarget { connection: window.connection(), window: window.id() };
-    let mut gpu = match Gpu::new_windowed(width, height, &target, vsync) {
+    // the frame is the size of the window (and follows it) unless FANG_VK_SIZE asked for a size: then it is that size, scaled to the window
+    let follow = !explicit_size;
+    let mut gpu = match Gpu::new_windowed(width, height, &target, vsync, follow) {
         Ok(g) => g,
         Err(e) => fail("cannot start Vulkan with a window", e),
     };
     let mut game = new_game();
+    // mouse motion in a window is in window pixels (one is about a pixel of the screen): 0.0025 rad each
+    game.mouse_sens = WINDOW_MOUSE_SENS;
     let mut scene = Scene::new(&game);
-    let scale = (width / 640).max(1);
-    let mut capture_fb = Framebuffer::new(if capture_path.is_some() { width } else { 1 }, if capture_path.is_some() { height } else { 1 });
+    let mut capture_fb = Framebuffer::new(1, 1); // made at the frame's size when it is wanted
+    let mut seen_keys: u64 = 0; // what the input of the run came to (reported in the summary: it is how a script's keys and mouse are checked)
+    let mut seen_buttons: u8 = 0;
+    let mut sum_dx: i64 = 0;
+    let mut sum_dy: i64 = 0;
+    let mut sum_wheel: i64 = 0;
     let mut items: Vec<HudText> = Vec::new();
     let mut stats = WindowStats { frames: 0, sum_ms: 0.0, worst_ms: 0.0, poll: 0, game: 0, upload: 0, record: 0, hud: 0, wait: 0, submit: 0, acquire: 0, present: 0, triangles: 0, sim: 0, prepare: 0, pose: 0, fill: 0 };
 
@@ -653,8 +739,13 @@ fn run_window(width: i32, height: i32) {
                 }
             }
         }
-        let mask = window.keys() | held | script_mask(&script, frame);
+        let seg = script_at(&script, frame);
+        let mask = window.keys() | held | seg.keys;
         let quit = window.closed() || mask & KEY_ESCAPE != 0;
+        // the frame follows the window (a no-op for a fixed size): done here so that everything below sees this frame's size
+        if let Err(e) = gpu.sync_window() {
+            fail("sync_window", e);
+        }
         let final_frame = quit || match max_frames {
             Some(n) => frame + 1 >= n,
             None => false,
@@ -669,7 +760,20 @@ fn run_window(width: i32, height: i32) {
         let poll_us = micros(t);
 
         let dt = (last_ms.max(1.0).min(100.0) / 1000.0) as f32;
-        let input = Input { keys: (mask & 0xFF) as u8, dt: dt, keys2: ((mask >> 8) & 0x7F) as u8 };
+        let (wdx, wdy, wwheel) = window.take_mouse();
+        let input = Input {
+            keys: mask & !KEY_ESCAPE,
+            dt: dt,
+            buttons: window.buttons() | seg.buttons,
+            dx: (wdx + seg.dx).max(-32768).min(32767),
+            dy: (wdy + seg.dy).max(-32768).min(32767),
+            wheel: (wwheel + seg.wheel).max(-128).min(127),
+        };
+        seen_keys |= input.keys;
+        seen_buttons |= input.buttons;
+        sum_dx += input.dx as i64;
+        sum_dy += input.dy as i64;
+        sum_wheel += input.wheel as i64;
         let t = Instant::now();
         game.update(&input);
         let game_us = micros(t);
@@ -687,7 +791,11 @@ fn run_window(width: i32, height: i32) {
 
         let t = Instant::now();
         items.clear();
-        game.hud_items(height, scale, gpu.stats.triangles as i32, &mut items);
+        // the HUD follows the frame's size: the same on-screen size of text in a bigger window (a fixed frame keeps the old rule)
+        let fw = gpu.width();
+        let fh = gpu.height();
+        let scale = if explicit_size { (fw / 640).max(1) } else { window_hud_scale(fw, fh) };
+        game.hud_items(fw, fh, scale, gpu.stats.triangles as i32, &mut items);
         let mode = gpu.present_mode_name();
         let short = match mode.split(' ').next() {
             Some(m) => m.to_string(),
@@ -705,6 +813,9 @@ fn run_window(width: i32, height: i32) {
         }
         let hud_us = micros(t);
 
+        if capturing && (capture_fb.width != gpu.width() || capture_fb.height != gpu.height()) {
+            capture_fb = Framebuffer::new(gpu.width(), gpu.height());
+        }
         let res = if capturing { gpu.end_frame_present(Some(&mut capture_fb)) } else { gpu.end_frame_present(None) };
         if let Err(e) = res {
             fail("end_frame_present", e);
@@ -765,7 +876,7 @@ fn run_window(width: i32, height: i32) {
     let n = stats.frames.max(1);
     let mean = stats.sum_ms / (n as f64);
     eprintln!(
-        "worldvk: summary: {} | present {} | {} frames ({} measured) | frame time mean {:.2} ms ({:.1} fps) worst {:.2} ms | per frame us: poll {} game {} upload {} record {} hud {} fence-wait {} acquire {} submit {} present {} | horde us: sim {} prepare {} pose {} fill {} (prepare, pose and fill are part of record) | {} triangles | swapchain rebuilt {} times, now {}x{}",
+        "worldvk: summary: {} | present {} | {} frames ({} measured) | frame time mean {:.2} ms ({:.1} fps) worst {:.2} ms | per frame us: poll {} game {} upload {} record {} hud {} fence-wait {} acquire {} submit {} present {} | horde us: sim {} prepare {} pose {} fill {} (prepare, pose and fill are part of record) | {} triangles | swapchain rebuilt {} times, now {}x{} | frame {}x{} (made again {} times, {}) | input: keys seen {:#x} buttons seen {} mouse travel dx {} dy {} wheel {}",
         gpu.device_name(),
         gpu.present_mode_name(),
         frame,
@@ -789,7 +900,16 @@ fn run_window(width: i32, height: i32) {
         stats.triangles / n,
         gpu.swapchain_recreations(),
         gpu.swapchain_size().0,
-        gpu.swapchain_size().1
+        gpu.swapchain_size().1,
+        gpu.width(),
+        gpu.height(),
+        gpu.frame_resizes(),
+        if explicit_size { "fixed size, scaled to the window" } else { "the size of the window" },
+        seen_keys,
+        seen_buttons,
+        sum_dx,
+        sum_dy,
+        sum_wheel
     );
     // the GPU resources go when `gpu` is dropped (then the window closes)
 }

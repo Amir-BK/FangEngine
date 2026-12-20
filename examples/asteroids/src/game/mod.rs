@@ -313,6 +313,14 @@ impl Game {
         let dq = Quat::from_axis_angle(Vec3::new(0.0, 1.0, 0.0), self.yaw_rate * dt)
             .mul(Quat::from_axis_angle(Vec3::new(1.0, 0.0, 0.0), self.pitch_rate * dt));
         self.q = self.q.mul(dq).normalized();
+        // the mouse aims too: dx yaws (right turns right), dy pitches (up pitches up), all at once
+        let mx = input.mouse_dx();
+        let my = input.mouse_dy();
+        if mx != 0 || my != 0 {
+            let dm = Quat::from_axis_angle(Vec3::new(0.0, 1.0, 0.0), -(mx as f32) * tune::MOUSE_SENS)
+                .mul(Quat::from_axis_angle(Vec3::new(1.0, 0.0, 0.0), -(my as f32) * tune::MOUSE_SENS));
+            self.q = self.q.mul(dm).normalized();
+        }
 
         let fwd = self.q.rotate(Vec3::new(0.0, 0.0, -1.0));
         self.thrusting = input.thrust();

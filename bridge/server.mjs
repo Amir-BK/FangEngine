@@ -1,11 +1,14 @@
-// server.mjs - HTTP + WebSocket bridge: one game process per WebSocket connection.
+// server.mjs - HTTP + WebSocket bridge (FANG protocol v2): one game process per WebSocket connection.
+// Page -> server messages (JSON text): {type:'hello', protocol:2}, {type:'keys', mask}, {type:'mouse', dx, dy, buttons, wheel}.
+// dx, dy and wheel are amounts since the page last sent: they are added up here and handed to the game one frame at a time
+// (clamped to what the record holds, the rest carried to the next frame); buttons and mask are states.
 // Usage: PORT=8787 node server.mjs -- node fake-game.mjs
 import http from 'node:http';
 import path from 'node:path';
 import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { WebSocketServer } from 'ws';
-import { spawnGame } from './gameproc.mjs';
+import { spawnGame, PROTOCOL_VERSION } from './gameproc.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.env.PORT) || 8787;
@@ -46,6 +49,7 @@ let connCount = 0;
 wss.on('connection', (ws) => {
   const id = ++connCount;
   let keys = 0;
+  let mdx = 0, mdy = 0, mwheel = 0, mbuttons = 0; // mouse motion and wheel not yet given to the game; the buttons held
   let running = true;
   const game = spawnGame(gameCmd, gameArgs, {
     onExit: (code, signal) => console.log(`[${id}] game exited (code ${code}, signal ${signal})`),
@@ -69,7 +73,17 @@ wss.on('connection', (ws) => {
     } catch {
       return;
     }
-    if (msg && msg.type === 'keys' && Number.isInteger(msg.mask)) keys = msg.mask & 0xffff;
+    if (!msg || typeof msg !== 'object') return;
+    if (msg.type === 'keys' && Number.isSafeInteger(msg.mask) && msg.mask >= 0) keys = msg.mask;
+    else if (msg.type === 'mouse') {
+      const n = (v) => (Number.isFinite(v) ? Math.max(-1e6, Math.min(1e6, v)) : 0);
+      mdx += n(msg.dx);
+      mdy += n(msg.dy);
+      mwheel += n(msg.wheel);
+      if (Number.isInteger(msg.buttons)) mbuttons = msg.buttons & 7;
+    } else if (msg.type === 'hello' && msg.protocol !== PROTOCOL_VERSION) {
+      finish(`protocol version mismatch: the page speaks ${msg.protocol}, the bridge speaks ${PROTOCOL_VERSION}`);
+    }
   });
 
   ws.on('error', () => {}); // a 'close' always follows
@@ -87,7 +101,7 @@ wss.on('connection', (ws) => {
       finish(err.message);
       return;
     }
-    sendJson({ type: 'hello', width: size.width, height: size.height });
+    sendJson({ type: 'hello', width: size.width, height: size.height, protocol: PROTOCOL_VERSION });
     const frameBytes = size.width * size.height * 4;
     let last = performance.now();
 
@@ -99,7 +113,13 @@ wss.on('connection', (ws) => {
 
       let frame;
       try {
-        frame = await game.step(keys, dt);
+        // the part of the accumulated mouse motion that fits the record goes now (rounded to whole pixels), the rest waits
+        const take = (v, lim) => Math.max(-lim, Math.min(lim, Math.trunc(v)));
+        const sx = take(mdx, 32767), sy = take(mdy, 32767), sw = take(mwheel, 127);
+        mdx -= sx;
+        mdy -= sy;
+        mwheel -= sw;
+        frame = await game.step(keys, dt, { dx: sx, dy: sy, wheel: sw, buttons: mbuttons });
         // How long the game took for this frame (simulate, render, and the pipe both ways); reported twice a second.
         const took = performance.now() - t0;
         statSum += took;

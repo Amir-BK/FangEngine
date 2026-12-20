@@ -1,9 +1,10 @@
 // snapshot.mjs - headless check: run the game for N frames, write PNG(s), print fps and mean RGB.
 // Usage: node snapshot.mjs (--frames N | --script file.json) --keys 0x10 --out shot.png [--every N] -- <game cmd...>
-// --script file.json: array of [frameCount, mask] pairs played in order. Masks are 16 bits (bits 8..15 = second key byte).
+// --script file.json: array of segments played in order: [frameCount, mask] or [frameCount, mask, dx, dy, buttons, wheel]. The mask is the
+// key mask (bits 0..15 as ever, above them the keys of FANG v2: see README.md); dx, dy and wheel are applied on every frame of the segment.
 import { readFileSync, writeFileSync } from 'node:fs';
 import { deflateSync } from 'node:zlib';
-import { spawnGame } from './gameproc.mjs';
+import { spawnGame, parseScript } from './gameproc.mjs';
 
 const DT_MS = 16;
 const usage = () => {
@@ -33,19 +34,15 @@ for (let i = 0; i < argv.length; i++) {
 }
 if (!gameCmd || gameCmd.length === 0) usage();
 if (!opt.out && !opt.every) usage();
-if (!Number.isInteger(opt.keys) || opt.keys < 0 || opt.keys > 0xffff) usage();
+if (!Number.isSafeInteger(opt.keys) || opt.keys < 0) usage();
 
 let segments;
 if (opt.script) {
-  segments = JSON.parse(readFileSync(opt.script, 'utf8'));
-  if (!Array.isArray(segments) || !segments.every((s) => Array.isArray(s) && s.length === 2)) {
-    throw new Error('--script must be a JSON array of [frameCount, mask] pairs');
-  }
+  segments = parseScript(JSON.parse(readFileSync(opt.script, 'utf8')));
 } else {
   if (!Number.isInteger(opt.frames) || opt.frames < 1) usage();
-  segments = [[opt.frames, opt.keys]];
+  segments = parseScript([[opt.frames, opt.keys]]);
 }
-const total = segments.reduce((n, [count]) => n + count, 0);
 
 // ---- PNG encoder (RGBA8, built-ins only) ----
 const CRC_TABLE = (() => {
@@ -132,9 +129,9 @@ const baseName = opt.out ? opt.out.replace(/\.png$/i, '') : null;
 let frame = null;
 let n = 0;
 const t0 = performance.now();
-for (const [count, mask] of segments) {
-  for (let i = 0; i < count; i++) {
-    frame = await game.step(mask, DT_MS);
+for (const seg of segments) {
+  for (let i = 0; i < seg.frames; i++) {
+    frame = await game.step(seg.keys, DT_MS, seg);
     n++;
     if (opt.every && n % opt.every === 0) {
       const name = `${baseName ?? 'shot'}-${String(n).padStart(4, '0')}.png`;

@@ -9,6 +9,9 @@
 //   space (fire)  sprint                                    space (fire)  go fast
 //   X (brake)     hold: close-up camera
 //   C switches between the two modes, - and + change the view distance, enter (restart) starts the next seed.
+//   The mouse (protocol v2; nothing changes while it does not move): character mode, dx turns the camera around the figure (the figure
+//   runs where the camera looks, as before) and dy tilts it up and down; free-fly, dx and dy look around (yaw, pitch) and the wheel changes
+//   the speed of flight. Sensitivity is `mouse_sens` radians per pixel of the frame; moving the mouse up looks up.
 //   O starts the onslaught mode (onslaught.rs: zombie hordes, an automatic weapon, many instanced figures); O again ends it.
 //   T switches between grid towns and organic towns (worldgen::organic), in place; the HUD says ORGANIC while they are on.
 
@@ -29,6 +32,13 @@ pub const SEEDS: [&str; 6] = ["dead-signal", "ashfall", "mirelands", "cinder-for
 const EYE: f64 = 60.0; // game units
 pub const FOG: Color = Color { r: 223, g: 233, b: 255 };
 pub const SKY_TOP: Color = Color { r: 120, g: 168, b: 226 };
+// Mouse look: radians per pixel of a 640-pixel-wide frame (a host with another width scales it), the limit of the free-fly pitch, and
+// the factor one wheel notch changes the flight speed by (the speed stays within FLY_MUL_MIN and FLY_MUL_MAX times the base).
+pub const MOUSE_SENS: f32 = 0.0035;
+const FLY_PITCH_LIMIT: f32 = 1.4;
+const FLY_NOTCH: f64 = 1.25;
+const FLY_MUL_MIN: f64 = 0.1;
+const FLY_MUL_MAX: f64 = 30.0;
 
 pub struct Cam {
     pub x: f64,
@@ -99,6 +109,9 @@ pub struct Game {
     pub boom: Boom,
     pub char_mode: bool,
     pub onslaught: Onslaught,
+    pub mouse_sens: f32, // radians per pixel of mouse motion (the host sets it for its frame size)
+    fly_pitch: f32,      // the mouse's pitch of the free-fly camera on top of the automatic one (0 until the mouse moves)
+    fly_mul: f64,        // the wheel's factor on the free-fly speed (1 until the wheel moves)
     snap: bool, // put the boom camera straight behind the figure (first frame, mode switch, new seed)
     prev_restart: bool,
     prev_organic: bool,
@@ -131,6 +144,9 @@ impl Game {
             boom: boom,
             char_mode: true,
             onslaught: Onslaught::new(),
+            mouse_sens: MOUSE_SENS,
+            fly_pitch: 0.0,
+            fly_mul: 1.0,
             snap: true,
             prev_restart: false,
             prev_organic: false,
@@ -179,6 +195,7 @@ impl Game {
         if input.camera() && !self.prev_camera {
             self.char_mode = !self.char_mode;
             self.snap = true;
+            self.fly_pitch = 0.0;
             if !self.char_mode {
                 // free-fly starts where the boom camera was; the figure stays where it stands
                 self.cam.alt = self.cam.alt.max(0.0);
@@ -198,7 +215,13 @@ impl Game {
 
         let mut ground = 0.0;
         let speed_now: f32;
+        let mouse_dx = input.mouse_dx();
+        let mouse_dy = input.mouse_dy();
         if self.char_mode {
+            // the mouse turns and tilts the camera first, so that this frame's run direction follows it (dx right = turn right)
+            if mouse_dx != 0 || mouse_dy != 0 {
+                self.boom.look(-(mouse_dx as f32) * self.mouse_sens, (mouse_dy as f32) * self.mouse_sens);
+            }
             // controls: the move direction is relative to the camera; the figure turns towards it
             let mut fwd = 0.0f32;
             if input.up() {
@@ -257,6 +280,26 @@ impl Game {
             // the figure stands still while the camera flies
             self.ch.step(dt, None, false, false);
             self.ch.animate(dt);
+            if mouse_dx != 0 {
+                self.cam.yaw -= (mouse_dx as f32) * self.mouse_sens;
+            }
+            if mouse_dy != 0 {
+                // up looks up; the pitch is the automatic one plus the mouse's offset, which the automatic one eases towards
+                let d = -(mouse_dy as f32) * self.mouse_sens;
+                let fp = (self.fly_pitch + d).max(-FLY_PITCH_LIMIT).min(FLY_PITCH_LIMIT);
+                self.cam.pitch = (self.cam.pitch + (fp - self.fly_pitch)).max(-1.5).min(1.5);
+                self.fly_pitch = fp;
+            }
+            let wheel = input.wheel();
+            if wheel > 0 {
+                for _i in 0..wheel.min(40) {
+                    self.fly_mul = (self.fly_mul * FLY_NOTCH).min(FLY_MUL_MAX);
+                }
+            } else if wheel < 0 {
+                for _i in 0..(-wheel).min(40) {
+                    self.fly_mul = (self.fly_mul / FLY_NOTCH).max(FLY_MUL_MIN);
+                }
+            }
             if input.left() {
                 self.cam.yaw += 1.5 * dt;
             }
@@ -264,7 +307,7 @@ impl Game {
                 self.cam.yaw -= 1.5 * dt;
             }
             let fast = input.fire();
-            let speed = if fast { 2600.0 } else { 520.0 };
+            let speed = (if fast { 2600.0 } else { 520.0 }) * self.fly_mul;
             let fx = -(sin(self.cam.yaw) as f64);
             let fy = -(cos(self.cam.yaw) as f64);
             let mut move_s = 0.0;
@@ -319,7 +362,7 @@ impl Game {
             if above > 1.0 {
                 above = 1.0;
             }
-            let target = -0.06 - 0.5 * (above as f32);
+            let target = -0.06 - 0.5 * (above as f32) + self.fly_pitch;
             self.cam.pitch += (target - self.cam.pitch) * (3.0 * dt).min(1.0);
         }
 
@@ -348,15 +391,15 @@ impl Game {
     // triangles the renderer drew.
     pub fn draw_hud(&self, fb: &mut Framebuffer, scale: i32, tris: i32) {
         let mut items: Vec<HudText> = Vec::new();
-        self.hud_items(fb.height, scale, tris, &mut items);
+        self.hud_items(fb.width, fb.height, scale, tris, &mut items);
         for it in items.iter() {
             font::draw_text(fb, it.x, it.y, it.scale, it.color, &it.text);
         }
     }
 
     // The HUD as a list of texts to draw, in drawing order (a shadow comes before the text over it): the one description that
-    // every renderer draws from. `height` is the frame's height in pixels.
-    pub fn hud_items(&self, height: i32, scale: i32, tris: i32, out: &mut Vec<HudText>) {
+    // every renderer draws from. `width` and `height` are the frame's size in pixels.
+    pub fn hud_items(&self, width: i32, height: i32, scale: i32, tris: i32, out: &mut Vec<HudText>) {
         let s = scale;
         out.push(HudText { x: 9 * s, y: 9 * s, scale: 2 * s, color: shadow(), text: "FANG WORLD".to_string() });
         out.push(HudText { x: 8 * s, y: 8 * s, scale: 2 * s, color: Color::WHITE, text: "FANG WORLD".to_string() });
@@ -404,12 +447,12 @@ impl Game {
             push_label(out, 8 * s, height - 12 * s, s, "ARROWS MOVE  SHIFT UP  X DOWN  SPACE FAST  C CHARACTER  -/+ VIEW  ENTER SEED");
         }
         if self.onslaught.on {
-            self.onslaught_hud(height, s, out);
+            self.onslaught_hud(width, height, s, out);
         }
     }
 
     // The onslaught rows of the HUD (two rows under the others, and a banner when the run is lost or won).
-    fn onslaught_hud(&self, height: i32, s: i32, out: &mut Vec<HudText>) {
+    fn onslaught_hud(&self, width: i32, height: i32, s: i32, out: &mut Vec<HudText>) {
         let o = &self.onslaught;
         let (mm, ss) = o.clock();
         let clock = format!("{}{}:{}{}", mm / 10, mm % 10, ss / 10, ss % 10);
@@ -431,7 +474,6 @@ impl Game {
         x2 = push_label(out, x2, y2, s, "INSTANCES");
         x2 = push_label(out, x2, y2, s, &format!("{}/{}", o.drawn, o.culled));
         push_label(out, x2, y2, s, "O ENDS");
-        let width = 640 * s;
         if o.state == onslaught::STATE_OVERRUN {
             let w = font::text_width("OVERRUN", 5 * s);
             push_big(out, (width - w) / 2, height / 2 - 40 * s, 5 * s, Color::rgb(255, 70, 60), "OVERRUN");

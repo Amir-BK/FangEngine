@@ -77,6 +77,7 @@ pub const STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO: u32 = 23;
 pub const STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO: u32 = 24;
 pub const STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO: u32 = 25;
 pub const STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO: u32 = 26;
+pub const STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO: u32 = 27;
 pub const STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO: u32 = 28;
 pub const STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO: u32 = 30;
 pub const STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO: u32 = 37;
@@ -170,6 +171,8 @@ pub const ATTACHMENT_LOAD_OP_DONT_CARE: u32 = 2;
 pub const ATTACHMENT_STORE_OP_STORE: u32 = 0;
 pub const ATTACHMENT_STORE_OP_DONT_CARE: u32 = 1;
 pub const PIPELINE_BIND_POINT_GRAPHICS: u32 = 0;
+pub const DYNAMIC_STATE_VIEWPORT: u32 = 0;
+pub const DYNAMIC_STATE_SCISSOR: u32 = 1;
 pub const SUBPASS_CONTENTS_INLINE: u32 = 0;
 
 pub const PIPELINE_STAGE_TOP_OF_PIPE_BIT: u32 = 1;
@@ -828,6 +831,16 @@ pub struct VkPipelineColorBlendStateCreateInfo {
 
 #[repr(C)]
 #[derive(Clone, Copy)]
+pub struct VkPipelineDynamicStateCreateInfo {
+    pub s_type: u32,
+    pub p_next: *const u8,
+    pub flags: u32,
+    pub dynamic_state_count: u32,
+    pub p_dynamic_states: *const u32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
 pub struct VkGraphicsPipelineCreateInfo {
     pub s_type: u32,
     pub p_next: *const u8,
@@ -1095,6 +1108,8 @@ unsafe extern "C" {
     pub fn vkCmdBeginRenderPass(cmd: VkCommandBuffer, info: *const VkRenderPassBeginInfo, contents: u32);
     pub fn vkCmdEndRenderPass(cmd: VkCommandBuffer);
     pub fn vkCmdBindPipeline(cmd: VkCommandBuffer, bind_point: u32, pipeline: u64);
+    pub fn vkCmdSetViewport(cmd: VkCommandBuffer, first: u32, count: u32, viewports: *const VkViewport);
+    pub fn vkCmdSetScissor(cmd: VkCommandBuffer, first: u32, count: u32, scissors: *const VkRect2D);
     pub fn vkCmdBindVertexBuffers(cmd: VkCommandBuffer, first: u32, count: u32, buffers: *const u64, offsets: *const u64);
     pub fn vkCmdPushConstants(cmd: VkCommandBuffer, layout: u64, stages: u32, offset: u32, size: u32, data: *const u8);
     pub fn vkCmdDraw(cmd: VkCommandBuffer, vertex_count: u32, instance_count: u32, first_vertex: u32, first_instance: u32);

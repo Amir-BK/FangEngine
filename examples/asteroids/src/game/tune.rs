@@ -15,6 +15,8 @@ pub const MAX_DT: f32 = 0.05;
 pub const YAW_RATE: f32 = 2.0; // rad/s at full input
 pub const PITCH_RATE: f32 = 1.7;
 pub const TURN_RESP: f32 = 9.0; // angular-velocity smoothing, 1/s
+// Mouse aiming (protocol v2): radians of yaw and pitch per pixel of mouse motion, on top of the keys; a ship that is not aimed with the mouse is unchanged.
+pub const MOUSE_SENS: f32 = 0.0035;
 pub const CAM_FOLLOW: f32 = 8.0; // camera orientation follow, 1/s
 pub const THRUST: f32 = 30.0;
 pub const MAX_SPEED: f32 = 36.0;
