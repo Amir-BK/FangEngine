@@ -166,8 +166,8 @@ rasterizer: 1280x720, 4x multisampling, lighting and fog per fragment, and a sky
 
   | | RTX 5080 | llvmpipe (CPU) |
   |---|---|---|
-  | Window, default view (28,000 triangles) | about 210 frames/s | about 110 |
-  | Window, maximum view (91,000 triangles) | 185 to 215 | 52 |
+  | Window, default view (35,000 triangles) | about 210 frames/s | about 110 |
+  | Window, maximum view (97,000 triangles) | 185 to 215 | about 50 |
   | Browser bridge, default view | 80 | 84 |
   | Browser bridge, maximum view | 67 | 62 |
 

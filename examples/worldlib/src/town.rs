@@ -33,29 +33,50 @@ fn open_node(ctx: &Ctx, x: i32, y: i32) -> bool {
     true
 }
 
-// A flat quad on the ground in the frame of a road: origin (ax, ay), direction (dx, dy), t along it, o across (to the left).
-fn road_quad(b: &mut Batch, ctx: &Ctx, lifts: &mut Vec<u8>, ox: f64, oy: f64, ax: f64, ay: f64, dx: f64, dy: f64, t0: f64, t1: f64, o0: f64, o1: f64, lift: f64, col: Color) {
+// One side of the diagonal of a terrain cell: the part of polygon `p` (cell-local u, v) with sign * (u + v - 1) <= 0.
+fn clip_diag(p: &[(f64, f64)], sign: f64) -> Vec<(f64, f64)> {
+    let mut out: Vec<(f64, f64)> = Vec::new();
+    let n = p.len();
+    for k in 0..n {
+        let a = p[k];
+        let c = p[(k + 1) % n];
+        let da = sign * (a.0 + a.1 - 1.0);
+        let dc = sign * (c.0 + c.1 - 1.0);
+        if da <= 0.0 {
+            out.push(a);
+        }
+        if (da < 0.0 && dc > 0.0) || (da > 0.0 && dc < 0.0) {
+            let t = da / (da - dc);
+            out.push((a.0 + (c.0 - a.0) * t, a.1 + (c.1 - a.1) * t));
+        }
+    }
+    out
+}
+
+// A patch of road surface in the frame of a road: origin (ax, ay), direction (dx, dy), t along it, o across (to the left). Roads run
+// along the axes, so the patch is a rectangle; the part of it inside the chunk is cut along the edges and diagonals of the terrain
+// mesh and every piece laid exactly `lift` above the mesh. So the road can neither dip under the ground nor float off it.
+fn road_quad(b: &mut Batch, hn: &[f32; 121], lifts: &mut Vec<u8>, ox: f64, oy: f64, ax: f64, ay: f64, dx: f64, dy: f64, t0: f64, t1: f64, o0: f64, o1: f64, lift: f64, col: Color) {
     let nx = -dy;
     let ny = dx;
-    let x00 = ax + dx * t0 + nx * o0;
-    let y00 = ay + dy * t0 + ny * o0;
-    let x10 = ax + dx * t1 + nx * o0;
-    let y10 = ay + dy * t1 + ny * o0;
-    let x11 = ax + dx * t1 + nx * o1;
-    let y11 = ay + dy * t1 + ny * o1;
-    let x01 = ax + dx * t0 + nx * o1;
-    let y01 = ay + dy * t0 + ny * o1;
-    let h00 = ctx.ground(x00, y00) + lift;
-    let h10 = ctx.ground(x10, y10) + lift;
-    let h11 = ctx.ground(x11, y11) + lift;
-    let h01 = ctx.ground(x01, y01) + lift;
+    let xa = ax + dx * t0 + nx * o0 - ox;
+    let ya = ay + dy * t0 + ny * o0 - oy;
+    let xb = ax + dx * t1 + nx * o1 - ox;
+    let yb = ay + dy * t1 + ny * o1 - oy;
+    let x0 = xa.min(xb).max(0.0);
+    let x1 = xa.max(xb).min(1000.0);
+    let y0 = ya.min(yb).max(0.0);
+    let y1 = ya.max(yb).min(1000.0);
+    if x1 - x0 < 0.01 || y1 - y0 < 0.01 {
+        return;
+    }
     // remember the lift of the asphalt and kerbs for whoever stands here (lane markings are too thin to matter)
     if lift < LIFT_DASH && lifts.len() == LIFT_N * LIFT_N {
         let cell = 1000.0 / (LIFT_N as f64);
-        let cx0 = (((x00.min(x11) - ox) / cell).floor() as i32).max(0);
-        let cx1 = (((x00.max(x11) - ox) / cell).ceil() as i32).min(LIFT_N as i32);
-        let cy0 = (((y00.min(y11) - oy) / cell).floor() as i32).max(0);
-        let cy1 = (((y00.max(y11) - oy) / cell).ceil() as i32).min(LIFT_N as i32);
+        let cx0 = ((x0 / cell).floor() as i32).max(0);
+        let cx1 = ((x1 / cell).ceil() as i32).min(LIFT_N as i32);
+        let cy0 = ((y0 / cell).floor() as i32).max(0);
+        let cy1 = ((y1 / cell).ceil() as i32).min(LIFT_N as i32);
         for yy in cy0..cy1 {
             for xx in cx0..cx1 {
                 let i = (yy as usize) * LIFT_N + (xx as usize);
@@ -65,12 +86,57 @@ fn road_quad(b: &mut Batch, ctx: &Ctx, lifts: &mut Vec<u8>, ox: f64, oy: f64, ax
             }
         }
     }
-    let low = h00.min(h10).min(h11).min(h01) - 200.0;
-    let below = pt((x00 + x11) * 0.5 - ox, low, (y00 + y11) * 0.5 - oy);
-    quad_pts(b, pt(x00 - ox, h00, y00 - oy), pt(x10 - ox, h10, y10 - oy), pt(x11 - ox, h11, y11 - oy), pt(x01 - ox, h01, y01 - oy), below, col);
+    let i0 = ((x0 / 100.0).floor() as i32).max(0).min(9);
+    let i1 = (((x1 / 100.0).ceil() as i32) - 1).max(0).min(9);
+    let j0 = ((y0 / 100.0).floor() as i32).max(0).min(9);
+    let j1 = (((y1 / 100.0).ceil() as i32) - 1).max(0).min(9);
+    for j in j0..j1 + 1 {
+        for i in i0..i1 + 1 {
+            let cx = (i as f64) * 100.0;
+            let cy = (j as f64) * 100.0;
+            let u0 = (x0.max(cx) - cx) / 100.0;
+            let u1 = (x1.min(cx + 100.0) - cx) / 100.0;
+            let v0 = (y0.max(cy) - cy) / 100.0;
+            let v1 = (y1.min(cy + 100.0) - cy) / 100.0;
+            if u1 - u0 < 1e-4 || v1 - v0 < 1e-4 {
+                continue;
+            }
+            let k = (j as usize) * 11 + (i as usize);
+            let h00 = hn[k] as f64;
+            let h10 = hn[k + 1] as f64;
+            let h01 = hn[k + 11] as f64;
+            let h11 = hn[k + 12] as f64;
+            let rect = [(u0, v0), (u1, v0), (u1, v1), (u0, v1)];
+            // a cell that is flat (most of a town is) needs no cut along its diagonal
+            let flat = (h00 + h11 - h10 - h01).abs() < 0.05;
+            for side in 0..2 {
+                if flat && side == 1 {
+                    break;
+                }
+                let poly = if flat { rect.to_vec() } else { clip_diag(&rect, if side == 0 { 1.0 } else { -1.0 }) };
+                if poly.len() < 3 {
+                    continue;
+                }
+                let mut pts: Vec<Vec3> = Vec::new();
+                for q in 0..poly.len() {
+                    let (u, v) = poly[q];
+                    let h = if side == 0 { h00 + u * (h10 - h00) + v * (h01 - h00) } else { h11 + (1.0 - u) * (h01 - h11) + (1.0 - v) * (h10 - h11) };
+                    pts.push(pt(cx + u * 100.0, h + lift, cy + v * 100.0));
+                }
+                let below = pts[0] + Vec3::new(0.0, -2.0, 0.0);
+                for q in 1..pts.len() - 1 {
+                    // skip slivers left by a corner that sits on the diagonal
+                    if (pts[q] - pts[0]).cross(pts[q + 1] - pts[0]).length() < 1e-7 {
+                        continue;
+                    }
+                    tri_pts(b, pts[0], pts[q], pts[q + 1], below, col);
+                }
+            }
+        }
+    }
 }
 
-pub fn add_roads(b: &mut Batch, ctx: &Ctx, pal: &Pal, lifts: &mut Vec<u8>, cx: i32, cy: i32) {
+pub fn add_roads(b: &mut Batch, ctx: &Ctx, pal: &Pal, hn: &[f32; 121], lifts: &mut Vec<u8>, cx: i32, cy: i32) {
     let x_lo = (cx as f64) * 1000.0;
     let y_lo = (cy as f64) * 1000.0;
     let x_hi = x_lo + 1000.0;
@@ -95,22 +161,18 @@ pub fn add_roads(b: &mut Batch, ctx: &Ctx, pal: &Pal, lifts: &mut Vec<u8>, cx: i
         for st in 0..10 {
             let t0 = (st as f64) * STEP;
             let t1 = t0 + STEP;
-            let mx = ax + dx * (t0 + t1) * 0.5;
-            let my = ay + dy * (t0 + t1) * 0.5;
-            if mx < x_lo || mx >= x_hi || my < y_lo || my >= y_hi {
-                continue;
-            }
             let patch = hash2(s[0] * 11 + (st as i32), s[1] * 7 + s[3] * 3, 91) > 0.82;
             let asphalt = if patch { pal.asphalt_patch } else { pal.asphalt };
-            road_quad(b, ctx, lifts, x_lo, y_lo, ax, ay, dx, dy, t0, t1, -CURB_IN, CURB_IN, LIFT_ASPHALT, asphalt);
+            // the asphalt stops at a junction square, like the kerbs: two road surfaces in the same plane would flicker
             let k0 = t0.max(kt0);
             let k1 = t1.min(kt1);
             if k1 > k0 {
-                road_quad(b, ctx, lifts, x_lo, y_lo, ax, ay, dx, dy, k0, k1, CURB_IN, HALF, LIFT_KERB, pal.kerb);
-                road_quad(b, ctx, lifts, x_lo, y_lo, ax, ay, dx, dy, k0, k1, -HALF, -CURB_IN, LIFT_KERB, pal.kerb);
+                road_quad(b, hn, lifts, x_lo, y_lo, ax, ay, dx, dy, k0, k1, -CURB_IN, CURB_IN, LIFT_ASPHALT, asphalt);
+                road_quad(b, hn, lifts, x_lo, y_lo, ax, ay, dx, dy, k0, k1, CURB_IN, HALF, LIFT_KERB, pal.kerb);
+                road_quad(b, hn, lifts, x_lo, y_lo, ax, ay, dx, dy, k0, k1, -HALF, -CURB_IN, LIFT_KERB, pal.kerb);
             }
             if st % 2 == 0 && t0 >= kt0 && t1 <= kt1 {
-                road_quad(b, ctx, lifts, x_lo, y_lo, ax, ay, dx, dy, t0 + 16.0, t1 - 16.0, -5.0, 5.0, LIFT_DASH, pal.dash);
+                road_quad(b, hn, lifts, x_lo, y_lo, ax, ay, dx, dy, t0 + 16.0, t1 - 16.0, -5.0, 5.0, LIFT_DASH, pal.dash);
             }
         }
     }
@@ -124,11 +186,11 @@ pub fn add_roads(b: &mut Batch, ctx: &Ctx, pal: &Pal, lifts: &mut Vec<u8>, cx: i
             let ny = ctx.lat.y0 + gy;
             let px = (nx as f64) * o;
             let py = (ny as f64) * o;
-            if px < x_lo || px >= x_hi || py < y_lo || py >= y_hi {
+            if px + HALF < x_lo || px - HALF >= x_hi || py + HALF < y_lo || py - HALF >= y_hi {
                 continue;
             }
             if open_node(ctx, nx, ny) {
-                road_quad(b, ctx, lifts, x_lo, y_lo, px, py, 1.0, 0.0, -HALF, HALF, -HALF, HALF, LIFT_ASPHALT, pal.asphalt);
+                road_quad(b, hn, lifts, x_lo, y_lo, px, py, 1.0, 0.0, -HALF, HALF, -HALF, HALF, LIFT_ASPHALT, pal.asphalt);
             }
         }
     }

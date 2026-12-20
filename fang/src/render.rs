@@ -120,13 +120,15 @@ fn fill_triangle(fb: &mut Framebuffer, a: V4, b: V4, c: V4, cr: u8, cg: u8, cb: 
     let ic = 1.0 / c.w;
     let x0 = (a.x * ia * 0.5 + 0.5) * fw;
     let y0 = (0.5 - a.y * ia * 0.5) * fh;
-    let z0 = a.z * ia * 0.5 + 0.5;
+    // Depth is stored as (z - w) / 2w: -1 at the near plane, 0 at the far plane. It orders like the usual 0..1 depth, but far
+    // values sit near zero, where a float is precise, so surfaces a hair apart stay apart in the distance.
+    let z0 = (a.z - a.w) * ia * 0.5;
     let mut x1 = (b.x * ib * 0.5 + 0.5) * fw;
     let mut y1 = (0.5 - b.y * ib * 0.5) * fh;
-    let mut z1 = b.z * ib * 0.5 + 0.5;
+    let mut z1 = (b.z - b.w) * ib * 0.5;
     let mut x2 = (c.x * ic * 0.5 + 0.5) * fw;
     let mut y2 = (0.5 - c.y * ic * 0.5) * fh;
-    let mut z2 = c.z * ic * 0.5 + 0.5;
+    let mut z2 = (c.z - c.w) * ic * 0.5;
 
     let mut det = (x1 - x0) * (y2 - y0) - (x2 - x0) * (y1 - y0);
     if det.is_nan() {
@@ -233,7 +235,7 @@ fn fill_triangle(fb: &mut Framebuffer, a: V4, b: V4, c: V4, cr: u8, cg: u8, cb: 
             let mut z = z0 + zdx * (pxs - x0) + zdy * (py - y0);
             let mut x = lo;
             while x <= hi {
-                if e0 >= tol && e1 >= tol && e2 >= tol && z >= 0.0 {
+                if e0 >= tol && e1 >= tol && e2 >= tol && z >= -1.0 {
                     let idx = (y * width + x) as usize;
                     if z < fb.depth[idx] {
                         fb.depth[idx] = z;
@@ -689,10 +691,10 @@ impl Renderer {
         let ib = 1.0 / cb.w;
         let x0 = (ca.x * ia * 0.5 + 0.5) * fw;
         let y0 = (0.5 - ca.y * ia * 0.5) * fh;
-        let z0 = ca.z * ia * 0.5 + 0.5;
+        let z0 = (ca.z - ca.w) * ia * 0.5;
         let x1 = (cb.x * ib * 0.5 + 0.5) * fw;
         let y1 = (0.5 - cb.y * ib * 0.5) * fh;
-        let z1 = cb.z * ib * 0.5 + 0.5;
+        let z1 = (cb.z - cb.w) * ib * 0.5;
         let dx = x1 - x0;
         let dy = y1 - y0;
         let len = dx.abs().max(dy.abs());
@@ -735,7 +737,7 @@ impl Renderer {
         let iw = 1.0 / c.w;
         let sx = ((c.x * iw * 0.5 + 0.5) * (self.fb.width as f32)).floor() as i32;
         let sy = ((0.5 - c.y * iw * 0.5) * (self.fb.height as f32)).floor() as i32;
-        let z = c.z * iw * 0.5 + 0.5;
+        let z = (c.z - c.w) * iw * 0.5;
         let mut size = size_px;
         if size < 1 {
             size = 1;
