@@ -1,0 +1,13 @@
+// worldlib - the part of the world example that does not draw: the chunk ring, the terrain / town / scatter / character
+// geometry as fang Batches and SkinMeshes, the character and its boom camera, and the game state with its controls and HUD
+// (game.rs). The software binary (examples/world) and the Vulkan one (examples/worldvk) are both a thin loop around it.
+pub mod body;
+pub mod character;
+pub mod chunk;
+pub mod game;
+pub mod gfx;
+pub mod rigdata;
+pub mod scatter;
+pub mod shapes;
+pub mod town;
+pub mod world;

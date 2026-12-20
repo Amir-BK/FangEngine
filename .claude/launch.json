@@ -42,6 +42,22 @@
       "port": 8787
     },
     {
+      "name": "worldvk",
+      "runtimeExecutable": "node",
+      "runtimeArgs": [
+        "D:/Rattlesnake/bridge/server.mjs",
+        "--",
+        "wsl",
+        "-d",
+        "rattle",
+        "-u",
+        "root",
+        "--",
+        "/mnt/d/Rattlesnake/build/worldvk"
+      ],
+      "port": 8787
+    },
+    {
       "name": "radiance",
       "runtimeExecutable": "node",
       "runtimeArgs": [

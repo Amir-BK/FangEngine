@@ -195,14 +195,29 @@ impl Character {
         self.natural[self.gait] * self.rate_for(self.gait, self.speed)
     }
 
-    // Draws the figure. (ox, oy) is the origin the renderer's coordinates are relative to, in game units (the camera chunk).
-    pub fn draw(&mut self, r: &mut Renderer, ox: f64, oy: f64) {
+    // Poses the skeleton for this frame and returns the matrix that places the model in the world; the bone matrices are then
+    // in bones() and the mesh in mesh(), for a renderer that skins the figure itself. (ox, oy) is the origin the renderer's
+    // coordinates are relative to, in game units (the camera chunk).
+    pub fn pose(&mut self, ox: f64, oy: f64) -> Mat4 {
         self.skel.world(&self.anim.pose, &mut self.mats);
         let scale = 0.01 * self.units_per_metre;
         let pos = Vec3::new(((self.x - ox) * 0.01) as f32, (self.z * 0.01) as f32, ((self.y - oy) * 0.01) as f32);
         // the model faces +Z; a heading `yaw` looks along (-sin yaw, -cos yaw), which is the model turned by yaw + pi
         let q = Quat::from_axis_angle(Vec3::new(0.0, 1.0, 0.0), self.yaw + PI);
-        let model = Mat4::trs(pos, q, scale);
+        Mat4::trs(pos, q, scale)
+    }
+
+    pub fn mesh(&self) -> &SkinMesh {
+        &self.mesh
+    }
+
+    pub fn bones(&self) -> &[Mat4] {
+        &self.mats
+    }
+
+    // Draws the figure with the software renderer; (ox, oy) as for pose.
+    pub fn draw(&mut self, r: &mut Renderer, ox: f64, oy: f64) {
+        let model = self.pose(ox, oy);
         r.draw_skinned(&self.mesh, &self.mats, &model);
     }
 }

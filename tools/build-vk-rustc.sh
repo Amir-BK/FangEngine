@@ -1,0 +1,12 @@
+#!/bin/bash
+# Stand-in build of the Vulkan example with real rustc (no Rattle compiler needed), on Linux. Writes build/worldvk-rustc and
+# build/libfangvk.rlib (and the rlibs that tools/build-rustc.sh makes). Needs libvulkan.so.1 at run time, nothing else.
+set -e
+cd "$(dirname "$0")/.."
+mkdir -p build
+EXAMPLES=" " bash tools/build-rustc.sh   # the rlibs only (a blank, since an empty value would mean the default list)
+rustc --edition 2021 -O -A dead_code -D warnings --crate-type rlib --crate-name fangvk -L dependency=build --extern fang=build/libfang.rlib -o build/libfangvk.rlib fangvk/src/lib.rs
+# the program is linked to the loader by hand: nothing in the sources names the library, as Rattle's link step needs it too
+rustc --edition 2021 -O -D warnings -L dependency=build --extern fang=build/libfang.rlib --extern worldgen=build/libworldgen.rlib --extern worldlib=build/libworldlib.rlib --extern fangvk=build/libfangvk.rlib -C link-arg=-l:libvulkan.so.1 -o build/worldvk-rustc.new examples/worldvk/src/main.rs
+mv -f build/worldvk-rustc.new build/worldvk-rustc  # the old file may be running ("Text file busy")
+ls -l build/worldvk-rustc

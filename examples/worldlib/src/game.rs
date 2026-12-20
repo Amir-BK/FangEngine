@@ -1,0 +1,397 @@
+// game - what the world example does each frame apart from drawing: reads the input (character mode with the boom camera, or
+// free-fly), moves the figure and the camera, streams the chunk ring, and works out where the camera is. Also the HUD, drawn
+// onto any framebuffer at any scale. The two binaries differ only in how they draw the chunks and the figure.
+//   character mode                                          free-fly mode
+//   up / down     run forward / back (camera relative)      up / down  forward / back
+//   left / right  turn the camera around the figure         left / right  turn
+//   Q / E         strafe left / right                       shift (thrust)  rise
+//   shift         walk (slow)                               X (brake)  descend
+//   space (fire)  sprint                                    space (fire)  go fast
+//   X (brake)     hold: close-up camera
+//   C switches between the two modes, - and + change the view distance, enter (restart) starts the next seed.
+
+use fang::color::Color;
+use fang::font;
+use fang::frame::Framebuffer;
+use fang::host::Input;
+use fang::math::{cos, sin, Quat, Vec3};
+use worldgen::biome::{biome_at, biome_name, DESERT, SWAMP};
+use worldgen::roads::{hub, town_at};
+
+use crate::character::{Boom, Character, GAIT_NAMES};
+use crate::chunk::WATER_Y;
+use crate::world::{self, World};
+
+pub const SEEDS: [&str; 6] = ["dead-signal", "ashfall", "mirelands", "cinder-fork", "salt-flats", "greenwater"];
+const EYE: f64 = 60.0; // game units
+pub const FOG: Color = Color { r: 223, g: 233, b: 255 };
+pub const SKY_TOP: Color = Color { r: 120, g: 168, b: 226 };
+
+pub struct Cam {
+    pub x: f64,
+    pub y: f64,
+    pub alt: f64,
+    pub yaw: f32,
+    pub pitch: f32,
+}
+
+// Where a seed starts: seed 0 at the spawn, the others at the first town in a desert or swamp (else any town) near the origin.
+fn start_point(idx: usize, name: &str) -> (f64, f64) {
+    if idx == 0 {
+        return (0.0, 0.0);
+    }
+    let seed = worldgen::hash::Seed::new(name);
+    let mut any_x = 0.0;
+    let mut any_y = 0.0;
+    let mut have_any = false;
+    for ring in 1..4 {
+        for ty in -ring..(ring + 1) {
+            for tx in -ring..(ring + 1) {
+                let t = town_at(&seed, tx, ty);
+                if !t.ok {
+                    continue;
+                }
+                let px = (t.cx as f64) * 960.0;
+                let py = (t.cy as f64) * 960.0;
+                let b = biome_at(&seed, px, py);
+                if b == DESERT || b == SWAMP {
+                    return (px, py);
+                }
+                if !have_any {
+                    have_any = true;
+                    any_x = px;
+                    any_y = py;
+                }
+            }
+        }
+    }
+    if have_any {
+        return (any_x, any_y);
+    }
+    let h = hub(&seed, 1, 0);
+    ((h.0 as f64) * 960.0, (h.1 as f64) * 960.0)
+}
+
+fn begin_seed(world: &mut World, cam: &mut Cam, ch: &mut Character, boom: &mut Boom, idx: usize) {
+    let name = SEEDS[idx];
+    world.set_seed(name, idx);
+    let p = start_point(idx, name);
+    cam.x = p.0;
+    cam.y = p.1;
+    cam.yaw = 0.0;
+    cam.pitch = -0.25;
+    let ccx = (cam.x / 1000.0).floor() as i32;
+    let ccy = (cam.y / 1000.0).floor() as i32;
+    world.stream(ccx, ccy, 3, 0);
+    cam.alt = world.surface(cam.x, cam.y).max(WATER_Y) + 1400.0;
+    ch.place(cam.x, cam.y, 0.0);
+    ch.ground(world);
+    *boom = Boom::new(0.0);
+}
+
+pub struct Game {
+    pub world: World,
+    pub cam: Cam,
+    pub ch: Character,
+    pub boom: Boom,
+    pub char_mode: bool,
+    snap: bool, // put the boom camera straight behind the figure (first frame, mode switch, new seed)
+    prev_restart: bool,
+    prev_camera: bool,
+    prev_more: bool,
+    prev_less: bool,
+    // results of the last update
+    pub ccx: i32, // the chunk the camera is in
+    pub ccy: i32,
+    pub ox: f64, // the origin of the renderer's coordinates, game units (the corner of the camera chunk)
+    pub oy: f64,
+    pub ground: f64,
+    pub speed_now: f32,
+    pub reach: f32,         // view distance in fang units: the fog ends a little short of it, the far plane a little beyond
+    pub cam_pos: Vec3,      // the camera in the renderer's coordinates
+    pub cam_orient: Quat,
+}
+
+impl Game {
+    pub fn new() -> Game {
+        let mut world = World::new(SEEDS[0]);
+        let mut cam = Cam { x: 0.0, y: 0.0, alt: 0.0, yaw: 0.0, pitch: -0.25 };
+        let mut ch = Character::new();
+        let mut boom = Boom::new(0.0);
+        begin_seed(&mut world, &mut cam, &mut ch, &mut boom, 0);
+        Game {
+            world: world,
+            cam: cam,
+            ch: ch,
+            boom: boom,
+            char_mode: true,
+            snap: true,
+            prev_restart: false,
+            prev_camera: false,
+            prev_more: false,
+            prev_less: false,
+            ccx: 0,
+            ccy: 0,
+            ox: 0.0,
+            oy: 0.0,
+            ground: 0.0,
+            speed_now: 0.0,
+            reach: (world::R_DEFAULT * 10) as f32,
+            cam_pos: Vec3::ZERO,
+            cam_orient: Quat::IDENTITY,
+        }
+    }
+
+    // One frame of input: moves the figure and the camera, streams chunks, and sets the camera pose and the view distance.
+    pub fn update(&mut self, input: &Input) {
+        let dt = input.dt;
+        let dtd = dt as f64;
+        if input.restart() && !self.prev_restart {
+            let next = (self.world.seed_idx + 1) % SEEDS.len();
+            begin_seed(&mut self.world, &mut self.cam, &mut self.ch, &mut self.boom, next);
+            self.snap = true;
+        }
+        self.prev_restart = input.restart();
+        if input.camera() && !self.prev_camera {
+            self.char_mode = !self.char_mode;
+            self.snap = true;
+            if !self.char_mode {
+                // free-fly starts where the boom camera was; the figure stays where it stands
+                self.cam.alt = self.cam.alt.max(0.0);
+            }
+        }
+        self.prev_camera = input.camera();
+        // view distance: [ and ] change how many chunks are streamed and drawn, and the fog and far plane with them
+        if input.more() && !self.prev_more && self.world.radius < world::R_MAX {
+            self.world.radius += 1;
+        }
+        if input.less() && !self.prev_less && self.world.radius > world::R_MIN {
+            self.world.radius -= 1;
+        }
+        self.prev_more = input.more();
+        self.prev_less = input.less();
+        self.reach = (self.world.radius * 10) as f32;
+
+        let mut ground = 0.0;
+        let speed_now: f32;
+        if self.char_mode {
+            // controls: the move direction is relative to the camera; the figure turns towards it
+            let mut fwd = 0.0f32;
+            if input.up() {
+                fwd += 1.0;
+            }
+            if input.down() {
+                fwd -= 1.0;
+            }
+            let mut strafe = 0.0f32;
+            if input.strafe_right() {
+                strafe += 1.0;
+            }
+            if input.strafe_left() {
+                strafe -= 1.0;
+            }
+            let mut turn = 0.0f32;
+            if input.left() {
+                turn += 1.0;
+            }
+            if input.right() {
+                turn -= 1.0;
+            }
+            // the camera's forward and right in the world's (x, y) plane
+            let fx = -sin(self.boom.yaw);
+            let fy = -cos(self.boom.yaw);
+            let rx = cos(self.boom.yaw);
+            let ry = -sin(self.boom.yaw);
+            let mut dx = fx * fwd + rx * strafe;
+            let mut dy = fy * fwd + ry * strafe;
+            let len = (dx * dx + dy * dy).sqrt();
+            let mut dir = None;
+            if len > 0.001 {
+                dx /= len;
+                dy /= len;
+                dir = Some((dx, dy));
+            }
+            // the ground under the figure has to exist before it moves on
+            let hx = (self.ch.x / 1000.0).floor() as i32;
+            let hy = (self.ch.y / 1000.0).floor() as i32;
+            self.world.stream(hx, hy, 1, 0);
+            self.ch.step(dt, dir, input.thrust(), input.fire());
+            let nx = (self.ch.x / 1000.0).floor() as i32;
+            let ny = (self.ch.y / 1000.0).floor() as i32;
+            self.world.stream(nx, ny, 1, 0);
+            self.ch.ground(&self.world);
+            self.ch.animate(dt);
+            speed_now = self.ch.speed;
+            let v = self.boom.update(&self.world, &self.ch, turn, input.brake(), dt, self.snap);
+            self.cam.x = v.x;
+            self.cam.y = v.y;
+            self.cam.alt = v.alt;
+            self.cam.yaw = v.yaw;
+            self.cam.pitch = v.pitch;
+            ground = self.ch.z;
+        } else {
+            // the figure stands still while the camera flies
+            self.ch.step(dt, None, false, false);
+            self.ch.animate(dt);
+            if input.left() {
+                self.cam.yaw += 1.5 * dt;
+            }
+            if input.right() {
+                self.cam.yaw -= 1.5 * dt;
+            }
+            let fast = input.fire();
+            let speed = if fast { 2600.0 } else { 520.0 };
+            let fx = -(sin(self.cam.yaw) as f64);
+            let fy = -(cos(self.cam.yaw) as f64);
+            let mut move_s = 0.0;
+            if input.up() {
+                move_s += speed;
+            }
+            if input.down() {
+                move_s -= speed * 0.6;
+            }
+            self.cam.x += fx * move_s * dtd;
+            self.cam.y += fy * move_s * dtd;
+            speed_now = move_s as f32;
+            let climb = if fast { 1500.0 } else { 450.0 };
+            if input.thrust() {
+                self.cam.alt += climb * dtd;
+            }
+            if input.brake() {
+                self.cam.alt -= climb * dtd;
+            }
+        }
+        self.snap = false;
+
+        // streaming: the chunk ring around the camera (one new chunk per frame)
+        let ccx = (self.cam.x / 1000.0).floor() as i32;
+        let ccy = (self.cam.y / 1000.0).floor() as i32;
+        self.world.prefetch_lakes(ccx, ccy);
+        self.world.stream(ccx, ccy, 1, if self.world.radius > world::R_DEFAULT { 3 } else { 1 });
+
+        if !self.char_mode {
+            // stay above the ground (the mesh itself, a little ahead too) and above the water
+            let fx = -(sin(self.cam.yaw) as f64);
+            let fy = -(cos(self.cam.yaw) as f64);
+            let mut g = self.world.surface(self.cam.x, self.cam.y);
+            let ahead = self.world.surface(self.cam.x + fx * 90.0, self.cam.y + fy * 90.0);
+            if ahead > g {
+                g = ahead;
+            }
+            if g < WATER_Y {
+                g = WATER_Y;
+            }
+            ground = g;
+            let floor_alt = ground + EYE;
+            if self.cam.alt < floor_alt {
+                self.cam.alt = floor_alt;
+            }
+            if self.cam.alt > 14000.0 {
+                self.cam.alt = 14000.0;
+            }
+            // look down more the higher we are
+            let mut above = (self.cam.alt - ground) / 4000.0;
+            if above > 1.0 {
+                above = 1.0;
+            }
+            let target = -0.06 - 0.5 * (above as f32);
+            self.cam.pitch += (target - self.cam.pitch) * (3.0 * dt).min(1.0);
+        }
+
+        // camera, rebased to its chunk (positions in fang units are exact within a chunk)
+        let ox = (ccx as f64) * 1000.0;
+        let oy = (ccy as f64) * 1000.0;
+        self.cam_pos = Vec3::new(((self.cam.x - ox) * 0.01) as f32, (self.cam.alt * 0.01) as f32, ((self.cam.y - oy) * 0.01) as f32);
+        let qy = Quat::from_axis_angle(Vec3::new(0.0, 1.0, 0.0), self.cam.yaw);
+        let qx = Quat::from_axis_angle(Vec3::new(1.0, 0.0, 0.0), self.cam.pitch);
+        self.cam_orient = qy.mul(qx).normalized();
+        self.ccx = ccx;
+        self.ccy = ccy;
+        self.ox = ox;
+        self.oy = oy;
+        self.ground = ground;
+        self.speed_now = speed_now;
+    }
+
+    // Draws the HUD onto `fb` with every size multiplied by `scale` (1 is the 640 x 360 layout). `tris` is the number of
+    // triangles the renderer drew.
+    pub fn draw_hud(&self, fb: &mut Framebuffer, scale: i32, tris: i32) {
+        let s = scale;
+        let height = fb.height;
+        font::draw_text(fb, 9 * s, 9 * s, 2 * s, Color::rgb(30, 40, 60), "FANG WORLD");
+        font::draw_text(fb, 8 * s, 8 * s, 2 * s, Color::WHITE, "FANG WORLD");
+        let ch = &self.ch;
+        let cam = &self.cam;
+        let world = &self.world;
+        let mut x = label(fb, 8 * s, 28 * s, s, "SEED");
+        x = label(fb, x, 28 * s, s, SEEDS[world.seed_idx]);
+        let (bx, by) = if self.char_mode { (ch.x, ch.y) } else { (cam.x, cam.y) };
+        let b = biome_at(&world.seed, bx, by);
+        label(fb, x, 28 * s, s, biome_name(b));
+        let mut x2 = label(fb, 8 * s, 40 * s, s, if self.char_mode { "CHARACTER" } else { "FREE-FLY" });
+        x2 = label(fb, x2, 40 * s, s, "X");
+        x2 = value(fb, x2, 40 * s, s, clamp_i32(if self.char_mode { ch.x } else { cam.x }));
+        x2 = label(fb, x2, 40 * s, s, "Y");
+        x2 = value(fb, x2, 40 * s, s, clamp_i32(if self.char_mode { ch.y } else { cam.y }));
+        if self.char_mode {
+            x2 = label(fb, x2, 40 * s, s, "PACE");
+            label(fb, x2, 40 * s, s, GAIT_NAMES[ch.gait]);
+        } else {
+            x2 = label(fb, x2, 40 * s, s, "ALT");
+            value(fb, x2, 40 * s, s, clamp_i32(cam.alt - self.ground));
+        }
+        let mut x3 = label(fb, 8 * s, 52 * s, s, "CHUNK");
+        x3 = value(fb, x3, 52 * s, s, self.ccx);
+        x3 = value(fb, x3, 52 * s, s, self.ccy);
+        x3 = label(fb, x3 + 6 * s, 52 * s, s, "LOADED");
+        x3 = value(fb, x3, 52 * s, s, world.live as i32);
+        x3 = label(fb, x3 + 6 * s, 52 * s, s, "VIEW");
+        value(fb, x3, 52 * s, s, world.radius);
+        let mut x4 = label(fb, 8 * s, 64 * s, s, "TRIS");
+        x4 = value(fb, x4, 64 * s, s, tris);
+        x4 = label(fb, x4 + 6 * s, 64 * s, s, "SPEED");
+        x4 = value(fb, x4, 64 * s, s, clamp_i32(self.speed_now as f64));
+        if self.char_mode {
+            x4 = label(fb, x4 + 6 * s, 64 * s, s, "SLIDE");
+            value(fb, x4, 64 * s, s, clamp_i32((ch.speed - ch.foot_speed()).abs() as f64));
+        }
+        if self.char_mode {
+            label(fb, 8 * s, height - 12 * s, s, "UP/DOWN RUN  LEFT/RIGHT TURN  Q/E STRAFE  SHIFT WALK  SPACE SPRINT  X ZOOM  C FLY  -/+ VIEW  ENTER SEED");
+        } else {
+            label(fb, 8 * s, height - 12 * s, s, "ARROWS MOVE  SHIFT UP  X DOWN  SPACE FAST  C CHARACTER  -/+ VIEW  ENTER SEED");
+        }
+    }
+}
+
+fn draw_signed(fb: &mut Framebuffer, x: i32, y: i32, scale: i32, col: Color, v: i32) -> i32 {
+    let mut cx = x;
+    let mut mag = v as i64;
+    if v < 0 {
+        font::draw_char(fb, cx, y, scale, col, 45);
+        cx += 6 * scale;
+        mag = 0 - mag;
+    }
+    let w = font::draw_number(fb, cx, y, scale, col, mag as u32);
+    cx + w + 6 * scale
+}
+
+fn clamp_i32(v: f64) -> i32 {
+    if v > 999999999.0 {
+        return 999999999;
+    }
+    if v < -999999999.0 {
+        return -999999999;
+    }
+    v as i32
+}
+
+fn label(fb: &mut Framebuffer, x: i32, y: i32, scale: i32, text: &str) -> i32 {
+    font::draw_text(fb, x + scale, y + scale, scale, Color::rgb(30, 40, 60), text);
+    font::draw_text(fb, x, y, scale, Color::WHITE, text);
+    x + font::text_width(text, scale) + 6 * scale
+}
+
+fn value(fb: &mut Framebuffer, x: i32, y: i32, scale: i32, v: i32) -> i32 {
+    draw_signed(fb, x + scale, y + scale, scale, Color::rgb(30, 40, 60), v);
+    draw_signed(fb, x, y, scale, Color::rgb(255, 244, 200), v)
+}

@@ -13,7 +13,8 @@ scene) and a bridge that lets you play them in a browser.
 
 ## Status: no mistakes (so far)
 
-**Everything here compiles with the Rattle compiler, runs, and is proved memory-safe by it.**
+**Everything here compiles with the Rattle compiler and runs, and everything except the Vulkan
+backend is proved memory-safe by it.**
 
 - **Compiles unchanged.** The code was first developed against ordinary `rustc`, as plain `.rs`
   files in Rattle's Rust dialect. The first Rattle build needed no source changes. Built with the
@@ -36,8 +37,9 @@ scene) and a bridge that lets you play them in a browser.
 
 ## How it works
 
-Rattle only targets x86-64 Linux with no libc, so there is no GPU, no window and no WebAssembly.
-Fang therefore rasterizes on the CPU and talks to a host over stdin/stdout:
+Rattle only targets x86-64 Linux, and a plain Rattle program has no libc, so no window and no
+WebAssembly. Fang's core therefore rasterizes on the CPU and talks to a host over stdin/stdout
+(the optional Vulkan backend below links a C image and reads its frames back into the same protocol):
 
 ```
 browser canvas  <--WebSocket-->  Node bridge  <--stdin/stdout-->  game (Linux executable)
@@ -139,6 +141,40 @@ Free-fly: arrows move, Shift rises, X descends, Space goes fast.
 
 There is no collision with houses or trees yet.
 
+## Vulkan backend (`fangvk/`, `examples/worldvk/`)
+
+The same world, character and controls drawn through Vulkan 1.0 instead of the software
+rasterizer: 1280x720, 4x multisampling, lighting and fog per fragment, and a sky pass.
+
+![The world through Vulkan](docs/world-vulkan.png)
+![Town from the air through Vulkan](docs/world-vulkan-air.png)
+
+- **How it reaches Vulkan.** With the official compiler and its documented C interface: `extern "C"`
+  declarations in Rattle, and a link step that joins the program to a small C-linked image that
+  pulls in `libvulkan.so.1`. No compiler fork. The bindings (61 structs) are hand-written and a
+  script checks every size, offset and constant against the system Vulkan header.
+- **Offscreen.** There is no window or swapchain yet. Each frame is rendered offscreen, read back
+  and sent through the same protocol and bridge as everything else.
+- **Checked.** The Khronos validation layers report no errors or warnings over scripted runs and a
+  6,500-frame soak. Rattle dev, Rattle `-O3` and `rustc` builds give byte-identical frames. The
+  software world example is bit-for-bit unchanged.
+- **It has only been run on a CPU Vulkan driver.** The WSL distro used here exposes just Mesa's
+  llvmpipe, so the numbers say nothing about a real GPU: about 90 frames/s at 1280x720 at the
+  software example's view distance, about 58 at the maximum, against 322 and 185 for the software
+  rasterizer at 640x360. Behaviour on a hardware driver is untested.
+- **Not proved.** A verified build refuses the 56 foreign functions until each is given a contract
+  in Rattle's proof language, and fangvk's own pointer code would then need proofs too. The
+  unverified build works. The rest of the repository is still proved.
+- **Shaders are GLSL**, compiled to SPIR-V by `tools/shaders.sh` and committed as a generated table.
+
+Build with `bash tools/build-vk.sh -O3` (needs `libvulkan.so.1` and a C compiler), run the
+`worldvk` binary through the bridge like the others. See `fangvk/README.md`.
+
+Prior art: [RattleSnake](https://github.com/SamG-Coder/RattleSnake) runs Vulkan and DirectX 12
+natively on Windows by way of a forked compiler that lowers Rattle to C, and
+[rattle-vulkan](https://github.com/Raikzer/rattle-vulkan) showed the official C interface reaching
+a Vulkan device. No code from either is used here.
+
 ## Example: 2D lights (`examples/radiance/`, about 700 lines)
 
 A top-down room with walls, coloured lights and a patch of fog. You move a box around and switch
@@ -162,10 +198,11 @@ Rattle has none, so this version runs the transposed merge by hand.
 - **Direct light only.** Walls block and fog absorbs, but nothing bounces.
 - **Speed.** About 14 ms a frame (about 70 frames/s headless) with the two families of lines on two
   threads; Rattle `-O3` and `rustc -O` are level, and the Rattle dev build takes about 22 ms.
+- **Proved.** It is in `tools/prove.sh` with the other examples, threads included.
 - **Same output everywhere.** Rattle dev, Rattle `-O3` and `rustc` give the same final frame on a
   scripted run through all three rooms, threads included.
 
-Build it with `EXAMPLES=radiance bash tools/build.sh -O3`. Controls: arrows move, Space switches
+Controls: arrows move, Space switches
 the lamp, Enter the next room.
 
 ## The language subset, and why it was unnecessary
@@ -238,10 +275,12 @@ for speed and proved everything memory-safe with no annotations. What rules it o
 programs can run:
 
 - **x86-64 Linux only.** No browsers, Windows, macOS, consoles or phones.
-- **No GPU.** Hence the CPU rasterizer and the bridge. Fine at 640x360, never competitive with a
-  GPU renderer.
+- **A GPU is reachable, with caveats.** An earlier version of this page said there was no route to
+  a GPU. That was wrong: Rattle's C interface reaches the Vulkan loader (see the Vulkan backend
+  above). But that code is outside the proofs, there is still no window, and it has only run on a
+  CPU driver here.
 - **No ecosystem.** No package manager and no windowing, audio, input or physics libraries.
-- **Everything here also compiles with plain Rust**, which has all of the above, and safe Rust
+- **Everything here also compiles with plain Rust**, which has all of this without the caveats, and safe Rust
   already gives nearly the same memory-safety guarantee.
 - **Its real selling point is untested here.** Proving behaviour (chunk borders always meet, a
   generator is a pure function of its seed) needs hand-written contracts, which this project never
