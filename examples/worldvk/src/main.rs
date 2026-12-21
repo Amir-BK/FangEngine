@@ -696,6 +696,14 @@ fn env_number(name: &str) -> Option<i64> {
 }
 
 // True if an environment variable is set to 1 (FANG_RELIEF=1 turns the mountain layer on).
+// FANG_VK_HUD=0: no text over the picture (for recording clips); read every frame, which costs a microsecond
+fn hud_hidden() -> bool {
+    match std::env::var("FANG_VK_HUD") {
+        Ok(v) => v.trim() == "0",
+        Err(_) => false,
+    }
+}
+
 fn env_on(name: &str) -> bool {
     match std::env::var(name) {
         Ok(v) => v.trim() == "1",
@@ -905,7 +913,9 @@ fn run_offscreen(width: i32, height: i32) {
         timing.triangles += gpu.stats.triangles as u64;
 
         let t = Instant::now();
-        game.draw_hud(&mut fb, scale, gpu.stats.triangles as i32);
+        if !hud_hidden() {
+            game.draw_hud(&mut fb, scale, gpu.stats.triangles as i32);
+        }
         timing.hud += micros(t);
 
         let t = Instant::now();
@@ -1438,6 +1448,9 @@ fn run_window(width: i32, height: i32, explicit_size: bool) {
         x = push_label(&mut items, x + 6 * scale, 76 * scale, scale, "WORST");
         x = push_label(&mut items, x, 76 * scale, scale, &format!("{} MS", tenths(hud_worst_ms)));
         push_label(&mut items, x + 6 * scale, 76 * scale, scale, &short);
+        if hud_hidden() {
+            items.clear();
+        }
         for it in items.iter() {
             gpu.hud_text(it.x, it.y, it.scale, it.color, &it.text);
         }
