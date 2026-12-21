@@ -11,9 +11,10 @@
 // the same in every map that holds it), so baking a new map does not touch it; a new seed (or the relief switch) drops them all.
 //
 // A tile reads airfields (and organic towns' plans) that cost milliseconds each the first time, several to a tile. Building does not do that
-// work: a wanted tile whose things are not cached yet waits (worldlib's tile_ready), and at most one of them is made a frame, among the
-// three kinds and only in a frame in which the chunk streaming placed no airfield ahead of need; other wanted tiles are built meanwhile. So
-// a stand-in can appear a few frames later, never different. While the host fills the view nothing waits.
+// work: a wanted tile whose things are not cached yet waits (`ready`, with worldlib's tile_ready), and at most one step of an airfield's
+// placement (worldgen::airfield) or one town plan is made a frame, among the three kinds and only in a frame in which the chunk streaming
+// took no such step ahead of need; other wanted tiles are built meanwhile. So a stand-in can appear some frames later, never different.
+// While the host fills the view nothing waits.
 //
 // No double trees and no hole: every chunk of the view has its own trees (detailed, or the far variant's, which are the stand-in's shape
 // where the real tree will be: scatter.rs), so tree.vert leaves out a stand-in whose chunk is in the square of chunks that are built right
@@ -101,7 +102,7 @@ pub struct TreeField {
     window_us: u64,
     window_frames: u64,
     window_worst: u64,
-    made: u64,          // airfields and town plans made so that this kind's tiles could be built (not in the building times)
+    made: u64,          // airfield steps and town plans made so that this kind's tiles could be built (not in the building times)
     worst_made_us: u64, // the longest of them
 }
 
@@ -227,7 +228,7 @@ impl TreeField {
     }
 
     // Between frames, before begin_frame: drops what is out of range, builds the nearest wanted tiles (a count a frame). `layer` is the far
-    // map in use; `fill` is true while the host is filling the view; `may_make` is the frame's one airfield or town plan (see the header).
+    // map in use; `fill` is true while the host is filling the view; `may_make` is the frame's one airfield step or town plan (see the header).
     pub fn update(&mut self, gpu: &mut Gpu, game: &mut Game, layer: &Layer, fill: bool, may_make: &mut bool) {
         let t0 = Instant::now();
         self.frames += 1;
@@ -357,7 +358,8 @@ impl TreeField {
         }
     }
 
-    // Are the airfields and town plans that `build` will read for this tile cached? (If not, maybe makes one: farforest::tile_ready.)
+    // Are the airfields and town plans that `build` will read for this tile cached? (If not, maybe works on one: a step of a missing
+    // airfield here, a town plan in farforest::tile_ready, which would place a whole airfield in the frame if it found one missing.)
     fn ready(&self, game: &mut Game, tx: i32, ty: i32, band: i32, may_make: &mut bool) -> bool {
         let seed = game.world.seed;
         let (air, margin) = if self.kind == 0 {
@@ -367,6 +369,18 @@ impl TreeField {
         } else {
             (true, if band == 0 { farroads::PLAN_MARGIN } else { -1.0 })
         };
+        if air {
+            let x0 = (tx as f64) * TILE_GU;
+            let y0 = (ty as f64) * TILE_GU;
+            let c = &mut game.world.cache;
+            if let Some(t) = c.air.missing(&seed, x0, y0, x0 + TILE_GU, y0 + TILE_GU) {
+                if *may_make {
+                    c.air.step(&seed, &mut c.towns, &mut c.lakes, &t);
+                    *may_make = false;
+                }
+                return false;
+            }
+        }
         tile_ready(&seed, &mut game.world.cache, tx, ty, air, margin, may_make)
     }
 
@@ -460,7 +474,7 @@ impl TreeField {
     pub fn report(&self) {
         let n = self.frames.max(1);
         eprintln!(
-            "worldvk: distant {}: {} tiles built ({} stand-ins), {} tiles and {} stand-ins live at the end; building {} us a frame on average, the worst frame {} us ({} us after the first second, {} frames over 8 ms); airfields and town plans made first: {} (the longest {} us, not in the building times); drawn per frame (before the ring cull in the vertex shader): {} on average, {} at most (SPAN {} units)",
+            "worldvk: distant {}: {} tiles built ({} stand-ins), {} tiles and {} stand-ins live at the end; building {} us a frame on average, the worst frame {} us ({} us after the first second, {} frames over 8 ms); airfield steps and town plans made first: {} (the longest {} us, not in the building times); drawn per frame (before the ring cull in the vertex shader): {} on average, {} at most (SPAN {} units)",
             self.name(),
             self.built_tiles,
             self.built_trees,
