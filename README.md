@@ -394,6 +394,19 @@ stand along the streets of the towns, grid and organic. Walk up to one, press `F
   original parks them only at its police lots). Zombies can still reach a driver, and the driven car
   does them no harm. Cars are kept and drawn within 7 chunks (210 m) of the camera.
 
+### Walk-in houses
+
+With `FANG_HOUSES=1` (both renderers; off by default, and then every frame is as before) the houses of
+one and two storeys within about 90 m of the camera have rooms. One can walk in at the front door,
+through the rooms and up the stair; windows are open holes one sees through, doors stand open, the
+camera comes in close and stays inside the walls, and zombies collide with the walls as the figure
+does. Cars, the aeroplane and the free-fly camera treat a house as solid, as before. Not there:
+furniture, doors that open and close, three storeys or narrow houses (they stay closed), zombies that
+find their way through a house, and walls that stop a shot or a blow. In the richer look the rooms are
+dim. The plans are hand-made stand-ins (`worldlib/src/planfixed.rs`) until the planner of
+`docs/design/houses.md` is joined in. `tools/check-walk.sh` walks through 19 houses and checks walls,
+floors and the camera in every frame.
+
 ## Example: 2D lights (`examples/radiance/`, about 700 lines)
 
 A top-down room with walls, coloured lights and a patch of fog. You move a box around and switch

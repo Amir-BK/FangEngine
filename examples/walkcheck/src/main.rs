@@ -435,6 +435,15 @@ fn free(g: &Game, x: f64, y: f64, z: f64, r: f64, scratch: &mut Vec<worldlib::ob
     (px - x).abs() + (py - y).abs() < 0.01
 }
 
+fn reverse(v: &mut Vec<(f64, f64)>) {
+    let n = v.len();
+    for i in 0..n / 2 {
+        let t = v[i];
+        v[i] = v[n - 1 - i];
+        v[n - 1 - i] = t;
+    }
+}
+
 // The grid the way is found on: a house's plan and some street round it, for one floor.
 struct Way {
     a0: f64,
@@ -548,7 +557,7 @@ fn find_way(g: &Game, geo: &Geo, k: usize, goal: (f64, f64), within: &Vec<Rect>,
         }
         at = from[at] as usize;
     }
-    cells.reverse();
+    reverse(&mut cells);
     // string it taut: from each point on to the farthest that is in a straight line
     let mut i = 0;
     path.push(cells[0]);
@@ -698,8 +707,9 @@ fn pick_houses(out: &mut Vec<Pick>, closed: &mut Vec<Pick>) {
                         let o = obs[n];
                         if narrow < 1 && o.house && o.own_cx == icx && o.own_cy == icy && o.top - o.z0 > 250.0 {
                             narrow += 1;
-                            let spec = HouseSpec { lcx: o.lot_x, lcy: o.lot_y, fx: o.ux, fy: o.uy, w: o.hu * 2.0, d: o.hv * 2.0, front_b: 0.0, shift: 0.0, storeys: 3, wi: 0, ri: 0, pitched: false, ridge_lat: false, base: o.z0 + 10.0 };
-                            closed.push(Pick { organic: organic, spec: HouseSpec { lcx: o.x, lcy: o.y, ..spec } });
+                            // the box's middle and axes, as much of a lot as check_closed reads
+                            let spec = HouseSpec { lcx: o.x, lcy: o.y, fx: o.ux, fy: o.uy, w: o.hu * 2.0, d: o.hv * 2.0, front_b: 0.0, shift: 0.0, storeys: 3, wi: 0, ri: 0, pitched: false, ridge_lat: false, base: o.z0 + 10.0 };
+                            closed.push(Pick { organic: organic, spec: spec });
                         }
                     }
                 }
@@ -1015,7 +1025,6 @@ fn check_closed(rep: &mut Report, p: &Pick) {
     let mut t = Tally::new();
     for side in 0..4 {
         let (ux, uy) = if side == 0 { (fx, fy) } else if side == 1 { (-fx, -fy) } else if side == 2 { (-fy, fx) } else { (fy, -fx) };
-        let half = if side < 2 { p.spec.w } else { p.spec.d };
         let reach = (p.spec.w + p.spec.d) * 0.5;
         let sx = x + ux * reach;
         let sy = y + uy * reach;
@@ -1038,7 +1047,6 @@ fn check_closed(rep: &mut Report, p: &Pick) {
         if u.abs() < p.spec.w * 0.5 && v.abs() < p.spec.d * 0.5 {
             entered += 1;
         }
-        let _ = half;
     }
     rep.line(entered == 0, &format!("closed house stays closed (got in from {} sides of 4)", entered));
 }
@@ -1262,7 +1270,7 @@ fn overland(g: &Game, to: (f64, f64)) -> Vec<(f64, f64)> {
         path.push((x0 + ((at % nx) as f64) * step, y0 + ((at / nx) as f64) * step));
         at = from[at] as usize;
     }
-    path.reverse();
+    reverse(&mut path);
     path
 }
 
