@@ -22,6 +22,7 @@
 // the camera are the far variant, default 16), FANG_VK_STREAM_MS=n (window: chunk-building budget per frame, default 2). Airfields (key G goes to the
 // nearest) and collision: FANG_AIRFIELD=0 and FANG_COLLIDE=0 turn them off; FANG_RELIEF=1 adds the mountain layer (worldgen's relief.rs; off by default, and then every frame is as before). The An-2 (worldlib's flight.rs) stands on the apron of the airfield the figure arrives at (F boards it near the plane): FANG_AUTOPILOT=takeoff|circuit flies it by script (take-off, or take-off, a left-hand circuit and a landing on the same strip), FANG_FLIGHT_CAM=chase|cockpit|flyby picks the camera it starts with (key V cycles), and the plane is skinned on the CPU into the dynamic vertex buffer like the figure. Window measurement: FANG_VK_SECONDS=n (leave after n seconds), FANG_VK_STILL_SECONDS=n
 // (hold the script back and fill the view first), FANG_VK_SCRIPT_MS=1 (script times in milliseconds), FANG_VK_SLOW_MS=n (report frames slower than n ms).
+// FANG_VK_FARTEST=1: a throwaway test of fangvk's textures and far pass (a test pattern drawn behind the world; off by default, see fangvk/README.md).
 
 use std::time::Instant;
 
@@ -33,6 +34,7 @@ use fang::host::{Host, Input, KEY_ESCAPE};
 use fang::math::{Mat4, Vec3};
 use fang::render::CullView;
 use fangvk::gpu::{Environment, Gpu, MeshId, WindowTarget};
+use fangvk::sys::{FORMAT_R16_UNORM, FORMAT_R32_SFLOAT, FORMAT_R8G8B8A8_UNORM};
 use fangvk::mesh::{push_batch, push_ribbon, push_skinned, HordeInstance, Vertex};
 use fangvk::window::Window;
 use worldlib::game::{push_label, push_value, Game, HudText, FOG, MOUSE_SENS, SKY_TOP};
@@ -91,6 +93,112 @@ fn micros(t: Instant) -> u64 {
     t.elapsed().as_micros() as u64
 }
 
+// ---- FANG_VK_FARTEST=1: a throwaway proof of the texture and far-pass plumbing (fangvk's texture_create, texture_upload, far_set,
+// draw_far). The far terrain replaces it. A 256x256 colour texture (a checkerboard over a gradient, shifted every 60 frames by a
+// re-upload) and a 256x256 height texture (a radial gradient, in the format the device filters best) are drawn behind the world.
+const FARTEST_SIZE: i32 = 256;
+const FARTEST_PERIOD: u64 = 60;
+
+struct FarTest {
+    color: usize,
+    frame: u64,
+}
+
+fn fartest_color(shift: i32) -> Vec<u8> {
+    let mut px: Vec<u8> = vec![0u8; (FARTEST_SIZE * FARTEST_SIZE * 4) as usize];
+    for y in 0..FARTEST_SIZE {
+        for x in 0..FARTEST_SIZE {
+            let check = ((x + shift) / 32 + y / 32) % 2 == 0;
+            let i = ((y * FARTEST_SIZE + x) * 4) as usize;
+            px[i] = x as u8;
+            px[i + 1] = y as u8;
+            px[i + 2] = if check { 255 } else { 64 };
+            px[i + 3] = 255;
+        }
+    }
+    px
+}
+
+fn fartest_height(format: u32) -> Vec<u8> {
+    let tb = fangvk::gpu::texel_bytes(format);
+    let mut px: Vec<u8> = vec![0u8; (FARTEST_SIZE * FARTEST_SIZE) as usize * tb];
+    for y in 0..FARTEST_SIZE {
+        for x in 0..FARTEST_SIZE {
+            let dx = (x - FARTEST_SIZE / 2) as f32;
+            let dy = (y - FARTEST_SIZE / 2) as f32;
+            let d = (dx * dx + dy * dy).sqrt() / 181.0;
+            let h = (1.0 - 0.7 * d).max(0.3).min(1.0);
+            let i = ((y * FARTEST_SIZE + x) as usize) * tb;
+            if format == FORMAT_R16_UNORM {
+                let v = (h * 65535.0) as u32;
+                px[i] = (v & 255) as u8;
+                px[i + 1] = (v >> 8) as u8;
+            } else if format == FORMAT_R32_SFLOAT {
+                let b = h.to_bits();
+                px[i] = (b & 255) as u8;
+                px[i + 1] = ((b >> 8) & 255) as u8;
+                px[i + 2] = ((b >> 16) & 255) as u8;
+                px[i + 3] = (b >> 24) as u8;
+            } else {
+                let v = (h * 65535.0) as u32;
+                px[i] = (v >> 8) as u8;
+                px[i + 1] = (v & 255) as u8;
+                px[i + 3] = 255;
+            }
+        }
+    }
+    px
+}
+
+impl FarTest {
+    fn new(gpu: &mut Gpu) -> FarTest {
+        let hf = gpu.height_format();
+        let color = match gpu.texture_create(FARTEST_SIZE, FARTEST_SIZE, FORMAT_R8G8B8A8_UNORM) {
+            Ok(t) => t,
+            Err(e) => fail("texture_create", e),
+        };
+        let height = match gpu.texture_create(FARTEST_SIZE, FARTEST_SIZE, hf) {
+            Ok(t) => t,
+            Err(e) => fail("texture_create", e),
+        };
+        if let Err(e) = gpu.texture_upload(color, &fartest_color(0)) {
+            fail("texture_upload", e);
+        }
+        if let Err(e) = gpu.texture_upload(height, &fartest_height(hf)) {
+            fail("texture_upload", e);
+        }
+        if let Err(e) = gpu.far_set(color, height) {
+            fail("far_set", e);
+        }
+        FarTest { color: color, frame: 0 }
+    }
+
+    // Between frames: every FARTEST_PERIOD frames the colour texture gets a shifted pattern.
+    fn before_frame(&mut self, gpu: &mut Gpu) {
+        if self.frame > 0 && self.frame % FARTEST_PERIOD == 0 {
+            let shift = ((self.frame / FARTEST_PERIOD) * 8) as i32;
+            if let Err(e) = gpu.texture_upload(self.color, &fartest_color(shift)) {
+                fail("texture_upload", e);
+            }
+        }
+        self.frame += 1;
+    }
+
+    // Right after begin_frame: the far pass with a constant tint (the first vec4 of the uniform block).
+    fn draw(&self, gpu: &mut Gpu) {
+        let tint: [f32; 4] = [1.0, 0.85, 0.7, 1.0];
+        let mut bytes: Vec<u8> = Vec::new();
+        for k in 0..4 {
+            let b = tint[k].to_bits();
+            bytes.push((b & 255) as u8);
+            bytes.push(((b >> 8) & 255) as u8);
+            bytes.push(((b >> 16) & 255) as u8);
+            bytes.push((b >> 24) as u8);
+        }
+        gpu.draw_far(&bytes);
+    }
+}
+
 fn environment(reach: f32) -> Environment {
     Environment {
         light_dir: Vec3::new(0.45, 0.85, 0.35),
@@ -122,6 +230,8 @@ struct Scene {
     announced: bool,
     in_view: u32, // chunks within the view radius that are loaded, and their triangles (before culling)
     tris_in_view: u64,
+    fartest_on: bool, // FANG_VK_FARTEST=1
+    fartest: Option<FarTest>, // made at the first frame
 }
 
 impl Scene {
@@ -145,6 +255,8 @@ impl Scene {
             announced: false,
             in_view: 0,
             tris_in_view: 0,
+            fartest_on: env_on("FANG_VK_FARTEST"),
+            fartest: None,
         }
     }
 
@@ -205,8 +317,19 @@ impl Scene {
             game.onslaught.prepare(game.ox, game.oy, &cull, game.reach - 2.0);
             self.t_prepare = micros(t);
         }
+        if self.fartest_on {
+            if self.fartest.is_none() {
+                self.fartest = Some(FarTest::new(gpu));
+            }
+            if let Some(ft) = self.fartest.as_mut() {
+                ft.before_frame(gpu);
+            }
+        }
         if let Err(e) = gpu.begin_frame(&self.camera, &environment(game.reach)) {
             fail("begin_frame", e);
+        }
+        if let Some(ft) = self.fartest.as_ref() {
+            ft.draw(gpu);
         }
         for dy in -rad..(rad + 1) {
             for dx in -rad..(rad + 1) {

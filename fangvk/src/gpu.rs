@@ -45,10 +45,12 @@ const STAGING_BYTES: usize = 16 << 20; // the persistent staging buffer that upl
 const MAX_FRAME_DIM: i32 = 8192; // the largest frame side (the largest a window-sized frame is drawn at)
 const HUD_VERTEX_BYTES: usize = 12;
 const HUD_MAX_VERTICES: usize = 60000;
-const MODULES: usize = 7;
+const MODULES: usize = 8;
+const FAR_PARAM_BYTES: usize = 256; // the uniform buffer of the far pass (Gpu::draw_far)
 const BOUND_WORLD: u32 = 0; // the scenery pipelines, as bound_pipe says which one is bound
 const BOUND_HORDE: u32 = 1;
 const BOUND_BLEND: u32 = 2;
+const BOUND_FAR: u32 = 3; // the far-terrain pipeline (its own layout): the next scenery draw binds its pipeline again
 
 // What the scene looks like: the light, the fog and the sky. Colours are 8-bit, as everywhere in Fang.
 #[derive(Clone, Copy)]
@@ -101,6 +103,31 @@ fn sub_u64(a: u64, b: u64) -> u64 {
 }
 
 pub type MeshId = usize;
+pub type TextureId = usize;
+
+// The bytes one texel of a texture format takes (0 for a format that texture_create does not accept).
+pub fn texel_bytes(format: u32) -> usize {
+    if format == FORMAT_R8G8B8A8_UNORM || format == FORMAT_R32_SFLOAT {
+        return 4;
+    }
+    if format == FORMAT_R16_UNORM {
+        return 2;
+    }
+    0
+}
+
+// A 2D texture: an image (one mip level) in device memory that the shaders sample, with the view of it.
+struct TextureSlot {
+    live: bool,
+    ready: bool, // has been through its first layout transition (a live texture is in SHADER_READ_ONLY_OPTIMAL between uploads)
+    image: u64,
+    mem: u64,
+    view: u64,
+    width: i32,
+    height: i32,
+    format: u32,
+    bytes: usize,
+}
 
 // One big buffer with its memory that meshes are carved out of: `free` is the list of unused ranges (offset, length), sorted by offset and
 // merged where they touch. `ptr` is the whole block mapped (host visible memory) or null (device-local: uploads go through staging).
@@ -179,6 +206,25 @@ pub struct Gpu {
     pipe_hud: u64,
     pipe_horde: u64,
     pipe_blend: u64,
+    // textures and the far pass (see texture_create, far_set, draw_far)
+    height_fmt: u32,
+    push_limit: u32,
+    ubo_limit: u32,
+    sampler: u64,
+    set_layout: u64,
+    far_layout: u64,
+    desc_pool: u64,
+    desc_set: u64,
+    pipe_far: u64,
+    far_buf: u64,
+    far_mem: u64,
+    far_ptr: *mut u8,
+    far_color: usize,
+    far_height: usize,
+    far_bound: bool, // far_set has been called: the descriptor set holds two textures
+    far_drawn: bool, // draw_far has been called in this frame
+    textures: Vec<TextureSlot>,
+    tex_free: Vec<usize>,
     horde_buf: u64,
     horde_mem: u64,
     horde_ptr: *mut u8,
@@ -370,6 +416,24 @@ impl Gpu {
             pipe_hud: 0,
             pipe_horde: 0,
             pipe_blend: 0,
+            height_fmt: FORMAT_R8G8B8A8_UNORM,
+            push_limit: 0,
+            ubo_limit: 0,
+            sampler: 0,
+            set_layout: 0,
+            far_layout: 0,
+            desc_pool: 0,
+            desc_set: 0,
+            pipe_far: 0,
+            far_buf: 0,
+            far_mem: 0,
+            far_ptr: std::ptr::null_mut(),
+            far_color: 0,
+            far_height: 0,
+            far_bound: false,
+            far_drawn: false,
+            textures: Vec::new(),
+            tex_free: Vec::new(),
             horde_buf: 0,
             horde_mem: 0,
             horde_ptr: std::ptr::null_mut(),
@@ -432,6 +496,7 @@ impl Gpu {
         self.create_framebuffer()?;
         self.create_pipelines()?;
         self.create_dynamic_buffer()?;
+        self.create_far()?;
         if self.windowed {
             self.create_sync()?;
             self.create_swapchain()?;
@@ -707,6 +772,8 @@ impl Gpu {
         }
         self.device_name = name;
         self.max_allocations = props.limits.max_memory_allocation_count;
+        self.push_limit = props.limits.max_push_constants_size;
+        self.ubo_limit = props.limits.max_uniform_buffer_range;
         self.phys = phys;
         self.family = best_family;
         // SAFETY: valid physical device and out pointer
@@ -931,13 +998,19 @@ impl Gpu {
 
     // An image with its memory and a view of it: (image, memory, view). On error nothing is left allocated.
     fn create_image(&mut self, format: u32, samples: u32, usage: u32, aspect: u32) -> Result<(u64, u64, u64), String> {
+        let (w, h) = (self.width, self.height);
+        self.create_image_sized(format, samples, usage, aspect, w, h)
+    }
+
+    // Like create_image, for an image of width x height pixels.
+    fn create_image_sized(&mut self, format: u32, samples: u32, usage: u32, aspect: u32, width: i32, height: i32) -> Result<(u64, u64, u64), String> {
         let info = VkImageCreateInfo {
             s_type: STRUCTURE_TYPE_IMAGE_CREATE_INFO,
             p_next: null(),
             flags: 0,
             image_type: IMAGE_TYPE_2D,
             format: format,
-            extent: extent3(self.width, self.height),
+            extent: extent3(width, height),
             mip_levels: 1,
             array_layers: 1,
             samples: samples,
@@ -1562,6 +1635,585 @@ impl Gpu {
         Ok(())
     }
 
+    // ---- textures and the far pass ---------------------------------------------------------------------------------
+    //
+    // Textures: 2D images the shaders sample (one mip level, linear filtering, clamped at the edges: one sampler shared by all).
+    // texture_create makes one (filled with zeros), texture_upload replaces its whole content, any number of times, between frames
+    // or inside one; texture_release frees it, and whatever is left is freed with the Gpu. They do not depend on the frame size, so a
+    // window resize leaves them alone.
+    //
+    // The far pass: one extra pipeline (shaders/sky.vert's screen-covering triangle and shaders/far.frag) with its own pipeline layout:
+    // the same push constants as the scenery layout and one descriptor set: binding 0 and 1 are combined image samplers (far_set picks
+    // the textures), binding 2 is a 256-byte uniform buffer (draw_far writes it).
+
+    // The optimal-tiling features the device reports for a format.
+    fn format_features(&self, format: u32) -> u32 {
+        let mut p = VkFormatProperties { linear_tiling_features: 0, optimal_tiling_features: 0, buffer_features: 0 };
+        // SAFETY: valid physical device and out pointer
+        unsafe { vkGetPhysicalDeviceFormatProperties(self.phys, format, &mut p) };
+        p.optimal_tiling_features
+    }
+
+    // Can a texture of this format be sampled with linear filtering and filled by a copy?
+    fn texture_format_ok(&self, format: u32) -> bool {
+        let need = FORMAT_FEATURE_SAMPLED_IMAGE_BIT | FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT | FORMAT_FEATURE_TRANSFER_DST_BIT;
+        self.format_features(format) & need == need
+    }
+
+    // The format textures of height values should have: R16_UNORM (16-bit, filtered) if the device samples it with linear filtering,
+    // else R32_SFLOAT, else RGBA8 with the height packed in two channels: the red channel is the high byte and the green channel the
+    // low byte of a 16-bit value (the shader reads red + green / 256 in units of 1/255, so a shader that only wants a rough height can
+    // use the red channel). Decided at start-up, see the line fangvk prints.
+    pub fn height_format(&self) -> u32 {
+        self.height_fmt
+    }
+
+    // The largest push-constant block and the largest uniform-buffer range the device allows (bytes).
+    pub fn limits(&self) -> (u32, u32) {
+        (self.push_limit, self.ubo_limit)
+    }
+
+    fn create_far(&mut self) -> Result<(), String> {
+        if (self.ubo_limit as usize) < FAR_PARAM_BYTES {
+            return Err(format!("{} allows uniform buffers of only {} bytes", self.device_name, self.ubo_limit));
+        }
+        self.modules[7] = self.shader_module(&spv::FAR_FRAG)?;
+
+        // which formats the device can sample, and so which one holds heights
+        let feats16 = self.format_features(FORMAT_R16_UNORM);
+        let feats32 = self.format_features(FORMAT_R32_SFLOAT);
+        let sampled = FORMAT_FEATURE_SAMPLED_IMAGE_BIT;
+        let linear = FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT;
+        let ok16 = self.texture_format_ok(FORMAT_R16_UNORM);
+        let ok32 = self.texture_format_ok(FORMAT_R32_SFLOAT);
+        let mut chosen = "RGBA8 (height in two channels)";
+        self.height_fmt = FORMAT_R8G8B8A8_UNORM;
+        if ok16 {
+            self.height_fmt = FORMAT_R16_UNORM;
+            chosen = "R16_UNORM";
+        } else if ok32 {
+            self.height_fmt = FORMAT_R32_SFLOAT;
+            chosen = "R32_SFLOAT";
+        }
+        // FANG_VK_HEIGHTFMT=r32|rgba8 takes a lesser format, to try the paths a device that filters R16_UNORM never reaches
+        if let Ok(v) = std::env::var("FANG_VK_HEIGHTFMT") {
+            if v == "r32" && ok32 {
+                self.height_fmt = FORMAT_R32_SFLOAT;
+                chosen = "R32_SFLOAT (FANG_VK_HEIGHTFMT)";
+            } else if v == "rgba8" {
+                self.height_fmt = FORMAT_R8G8B8A8_UNORM;
+                chosen = "RGBA8 (height in two channels) (FANG_VK_HEIGHTFMT)";
+            }
+        }
+        eprintln!(
+            "fangvk: height textures: R16_UNORM sampled {} linear {}, R32_SFLOAT sampled {} linear {}; using {}; maxPushConstantsSize {}, maxUniformBufferRange {}",
+            feats16 & sampled != 0,
+            feats16 & linear != 0,
+            feats32 & sampled != 0,
+            feats32 & linear != 0,
+            chosen,
+            self.push_limit,
+            self.ubo_limit
+        );
+
+        // the sampler: linear, clamp to edge, no mipmaps, no anisotropy
+        let sinfo = VkSamplerCreateInfo {
+            s_type: STRUCTURE_TYPE_SAMPLER_CREATE_INFO,
+            p_next: null(),
+            flags: 0,
+            mag_filter: FILTER_LINEAR,
+            min_filter: FILTER_LINEAR,
+            mipmap_mode: SAMPLER_MIPMAP_MODE_NEAREST,
+            address_mode_u: SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE,
+            address_mode_v: SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE,
+            address_mode_w: SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE,
+            mip_lod_bias: 0.0,
+            anisotropy_enable: FALSE,
+            max_anisotropy: 1.0,
+            compare_enable: FALSE,
+            compare_op: COMPARE_OP_NEVER,
+            min_lod: 0.0,
+            max_lod: 0.0,
+            border_color: BORDER_COLOR_FLOAT_TRANSPARENT_BLACK,
+            unnormalized_coordinates: FALSE,
+        };
+        let mut sampler: u64 = 0;
+        // SAFETY: valid device and info
+        let r = unsafe { vkCreateSampler(self.device, &sinfo, null(), &mut sampler) };
+        vk("vkCreateSampler", r)?;
+        self.sampler = sampler;
+
+        // the descriptor set layout: two textures and the parameter block, all for the fragment stage
+        let bindings: [VkDescriptorSetLayoutBinding; 3] = [
+            VkDescriptorSetLayoutBinding { binding: 0, descriptor_type: DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, descriptor_count: 1, stage_flags: SHADER_STAGE_FRAGMENT_BIT, p_immutable_samplers: null() },
+            VkDescriptorSetLayoutBinding { binding: 1, descriptor_type: DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, descriptor_count: 1, stage_flags: SHADER_STAGE_FRAGMENT_BIT, p_immutable_samplers: null() },
+            VkDescriptorSetLayoutBinding { binding: 2, descriptor_type: DESCRIPTOR_TYPE_UNIFORM_BUFFER, descriptor_count: 1, stage_flags: SHADER_STAGE_FRAGMENT_BIT, p_immutable_samplers: null() },
+        ];
+        let sl_info = VkDescriptorSetLayoutCreateInfo { s_type: STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO, p_next: null(), flags: 0, binding_count: 3, p_bindings: bindings.as_ptr() };
+        let mut set_layout: u64 = 0;
+        // SAFETY: valid device; `bindings` outlives the call
+        let r = unsafe { vkCreateDescriptorSetLayout(self.device, &sl_info, null(), &mut set_layout) };
+        vk("vkCreateDescriptorSetLayout", r)?;
+        self.set_layout = set_layout;
+
+        // the pipeline layout: the scenery layout's push constants (so they stay valid across the two) and the set
+        let range = VkPushConstantRange { stage_flags: SHADER_STAGE_VERTEX_BIT | SHADER_STAGE_FRAGMENT_BIT, offset: 0, size: FRAME_PUSH_BYTES };
+        let sets: [u64; 1] = [set_layout];
+        let linfo = VkPipelineLayoutCreateInfo {
+            s_type: STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO,
+            p_next: null(),
+            flags: 0,
+            set_layout_count: 1,
+            p_set_layouts: sets.as_ptr(),
+            push_constant_range_count: 1,
+            p_push_constant_ranges: &range,
+        };
+        let mut layout: u64 = 0;
+        // SAFETY: valid device; `linfo`, `sets` and `range` outlive the call
+        let r = unsafe { vkCreatePipelineLayout(self.device, &linfo, null(), &mut layout) };
+        vk("vkCreatePipelineLayout", r)?;
+        self.far_layout = layout;
+
+        // the pool and the one set
+        let sizes: [VkDescriptorPoolSize; 2] = [
+            VkDescriptorPoolSize { type_: DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, descriptor_count: 2 },
+            VkDescriptorPoolSize { type_: DESCRIPTOR_TYPE_UNIFORM_BUFFER, descriptor_count: 1 },
+        ];
+        let pinfo = VkDescriptorPoolCreateInfo { s_type: STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO, p_next: null(), flags: 0, max_sets: 1, pool_size_count: 2, p_pool_sizes: sizes.as_ptr() };
+        let mut pool: u64 = 0;
+        // SAFETY: valid device; `pinfo` and `sizes` outlive the call
+        let r = unsafe { vkCreateDescriptorPool(self.device, &pinfo, null(), &mut pool) };
+        vk("vkCreateDescriptorPool", r)?;
+        self.desc_pool = pool;
+        let ainfo = VkDescriptorSetAllocateInfo { s_type: STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO, p_next: null(), descriptor_pool: pool, descriptor_set_count: 1, p_set_layouts: sets.as_ptr() };
+        let mut set: u64 = 0;
+        // SAFETY: valid device; the pool has room for the one set, `sets` outlives the call
+        let r = unsafe { vkAllocateDescriptorSets(self.device, &ainfo, &mut set) };
+        vk("vkAllocateDescriptorSets", r)?;
+        self.desc_set = set;
+
+        // the parameter block (binding 2 never changes: only its content does), zeroed
+        let (b, m, _f) = self.create_buffer(FAR_PARAM_BYTES as u64, BUFFER_USAGE_UNIFORM_BUFFER_BIT, MEMORY_PROPERTY_HOST_VISIBLE_BIT | MEMORY_PROPERTY_HOST_COHERENT_BIT, 0)?;
+        self.far_buf = b;
+        self.far_mem = m;
+        self.far_ptr = self.map(m)?;
+        // SAFETY: the buffer is mapped whole and holds FAR_PARAM_BYTES bytes
+        unsafe { std::ptr::write_bytes(self.far_ptr, 0u8, FAR_PARAM_BYTES) };
+        let binfo = VkDescriptorBufferInfo { buffer: b, offset: 0, range: FAR_PARAM_BYTES as u64 };
+        let write = VkWriteDescriptorSet {
+            s_type: STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
+            p_next: null(),
+            dst_set: set,
+            dst_binding: 2,
+            dst_array_element: 0,
+            descriptor_count: 1,
+            descriptor_type: DESCRIPTOR_TYPE_UNIFORM_BUFFER,
+            p_image_info: null(),
+            p_buffer_info: &binfo,
+            p_texel_buffer_view: null(),
+        };
+        // SAFETY: valid device; the set is not in use (nothing was recorded yet); `write` and `binfo` outlive the call
+        unsafe { vkUpdateDescriptorSets(self.device, 1, &write, 0, null()) };
+
+        self.create_far_pipeline()
+    }
+
+    // The far pipeline: the sky's state (screen-covering triangle, no depth test or write, no blending, the same multisampling with
+    // sample shading off) with the far fragment shader and its own layout.
+    fn create_far_pipeline(&mut self) -> Result<(), String> {
+        let entry = b"main\0".as_ptr();
+        let stages: [VkPipelineShaderStageCreateInfo; 2] = [
+            VkPipelineShaderStageCreateInfo { s_type: STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, p_next: null(), flags: 0, stage: SHADER_STAGE_VERTEX_BIT, module: self.modules[2], p_name: entry, p_specialization_info: null() },
+            VkPipelineShaderStageCreateInfo { s_type: STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, p_next: null(), flags: 0, stage: SHADER_STAGE_FRAGMENT_BIT, module: self.modules[7], p_name: entry, p_specialization_info: null() },
+        ];
+        let vin = VkPipelineVertexInputStateCreateInfo {
+            s_type: STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO,
+            p_next: null(),
+            flags: 0,
+            vertex_binding_description_count: 0,
+            p_vertex_binding_descriptions: null(),
+            vertex_attribute_description_count: 0,
+            p_vertex_attribute_descriptions: null(),
+        };
+        let assembly = VkPipelineInputAssemblyStateCreateInfo { s_type: STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO, p_next: null(), flags: 0, topology: PRIMITIVE_TOPOLOGY_TRIANGLE_LIST, primitive_restart_enable: FALSE };
+        // viewport and scissor are dynamic (set in begin_frame); these values are placeholders
+        let viewport = VkViewport { x: 0.0, y: 0.0, width: self.width as f32, height: self.height as f32, min_depth: 0.0, max_depth: 1.0 };
+        let scissor = VkRect2D { offset: VkOffset2D { x: 0, y: 0 }, extent: VkExtent2D { width: self.width as u32, height: self.height as u32 } };
+        let dynamic_states: [u32; 2] = [DYNAMIC_STATE_VIEWPORT, DYNAMIC_STATE_SCISSOR];
+        let dstate = VkPipelineDynamicStateCreateInfo { s_type: STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO, p_next: null(), flags: 0, dynamic_state_count: 2, p_dynamic_states: dynamic_states.as_ptr() };
+        let vstate = VkPipelineViewportStateCreateInfo { s_type: STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO, p_next: null(), flags: 0, viewport_count: 1, p_viewports: &viewport, scissor_count: 1, p_scissors: &scissor };
+        let raster = VkPipelineRasterizationStateCreateInfo {
+            s_type: STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO,
+            p_next: null(),
+            flags: 0,
+            depth_clamp_enable: FALSE,
+            rasterizer_discard_enable: FALSE,
+            polygon_mode: POLYGON_MODE_FILL,
+            cull_mode: CULL_MODE_NONE,
+            front_face: FRONT_FACE_COUNTER_CLOCKWISE,
+            depth_bias_enable: FALSE,
+            depth_bias_constant_factor: 0.0,
+            depth_bias_clamp: 0.0,
+            depth_bias_slope_factor: 0.0,
+            line_width: 1.0,
+        };
+        let multisample = VkPipelineMultisampleStateCreateInfo {
+            s_type: STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO,
+            p_next: null(),
+            flags: 0,
+            rasterization_samples: self.samples,
+            sample_shading_enable: FALSE,
+            min_sample_shading: 0.0,
+            p_sample_mask: null(),
+            alpha_to_coverage_enable: FALSE,
+            alpha_to_one_enable: FALSE,
+        };
+        let keep = VkStencilOpState { fail_op: STENCIL_OP_KEEP, pass_op: STENCIL_OP_KEEP, depth_fail_op: STENCIL_OP_KEEP, compare_op: COMPARE_OP_ALWAYS, compare_mask: 0, write_mask: 0, reference: 0 };
+        let depth = VkPipelineDepthStencilStateCreateInfo {
+            s_type: STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO,
+            p_next: null(),
+            flags: 0,
+            depth_test_enable: FALSE,
+            depth_write_enable: FALSE,
+            depth_compare_op: COMPARE_OP_GREATER,
+            depth_bounds_test_enable: FALSE,
+            stencil_test_enable: FALSE,
+            front: keep,
+            back: keep,
+            min_depth_bounds: 0.0,
+            max_depth_bounds: 1.0,
+        };
+        let blend_att = VkPipelineColorBlendAttachmentState {
+            blend_enable: FALSE,
+            src_color_blend_factor: BLEND_FACTOR_ONE,
+            dst_color_blend_factor: BLEND_FACTOR_ZERO,
+            color_blend_op: BLEND_OP_ADD,
+            src_alpha_blend_factor: BLEND_FACTOR_ONE,
+            dst_alpha_blend_factor: BLEND_FACTOR_ZERO,
+            alpha_blend_op: BLEND_OP_ADD,
+            color_write_mask: COLOR_COMPONENT_R_BIT | COLOR_COMPONENT_G_BIT | COLOR_COMPONENT_B_BIT | COLOR_COMPONENT_A_BIT,
+        };
+        let blend = VkPipelineColorBlendStateCreateInfo {
+            s_type: STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO,
+            p_next: null(),
+            flags: 0,
+            logic_op_enable: FALSE,
+            logic_op: LOGIC_OP_COPY,
+            attachment_count: 1,
+            p_attachments: &blend_att,
+            blend_constants: [0.0; 4],
+        };
+        let info = VkGraphicsPipelineCreateInfo {
+            s_type: STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO,
+            p_next: null(),
+            flags: 0,
+            stage_count: 2,
+            p_stages: stages.as_ptr(),
+            p_vertex_input_state: &vin,
+            p_input_assembly_state: &assembly,
+            p_tessellation_state: null(),
+            p_viewport_state: &vstate,
+            p_rasterization_state: &raster,
+            p_multisample_state: &multisample,
+            p_depth_stencil_state: &depth,
+            p_color_blend_state: &blend,
+            p_dynamic_state: &dstate as *const VkPipelineDynamicStateCreateInfo as *const u8,
+            layout: self.far_layout,
+            render_pass: self.render_pass,
+            subpass: 0,
+            base_pipeline_handle: 0,
+            base_pipeline_index: -1,
+        };
+        let mut pipe: u64 = 0;
+        // SAFETY: the info and all it points to (locals above) live until the call returns
+        let r = unsafe { vkCreateGraphicsPipelines(self.device, 0, 1, &info, null(), &mut pipe) };
+        self.pipe_far = pipe;
+        vk("vkCreateGraphicsPipelines", r)
+    }
+
+    // Waits for a frame that was submitted without being waited for (windowed mode), so that what it used can be changed.
+    fn settle(&mut self) -> Result<(), String> {
+        if self.submitted {
+            let f = self.fence;
+            self.wait_fence(f)?;
+            self.submitted = false;
+            self.free_pending();
+        }
+        Ok(())
+    }
+
+    // Makes the staging buffer at least `bytes` bytes large (the queue has to be idle and no copies queued).
+    fn ensure_staging(&mut self, bytes: usize) -> Result<(), String> {
+        if self.staging_buf != 0 && self.staging_size >= bytes {
+            return Ok(());
+        }
+        let (b, m) = (self.staging_buf, self.staging_mem);
+        self.destroy_buffer(b, m);
+        self.staging_buf = 0;
+        self.staging_mem = 0;
+        self.staging_ptr = std::ptr::null_mut();
+        self.staging_size = 0;
+        self.staging_used = 0;
+        let size = STAGING_BYTES.max((bytes + 0xfffff) & !0xfffff);
+        let visible = MEMORY_PROPERTY_HOST_VISIBLE_BIT | MEMORY_PROPERTY_HOST_COHERENT_BIT;
+        let (b, m, _f) = self.create_buffer(size as u64, BUFFER_USAGE_TRANSFER_SRC_BIT, visible, 0)?;
+        let p = match self.map(m) {
+            Ok(p) => p,
+            Err(e) => {
+                self.destroy_buffer(b, m);
+                return Err(e);
+            }
+        };
+        self.staging_buf = b;
+        self.staging_mem = m;
+        self.staging_ptr = p;
+        self.staging_size = size;
+        Ok(())
+    }
+
+    // Creates a 2D texture of width x height texels, filled with zeros. `format` is FORMAT_R8G8B8A8_UNORM (colour),
+    // FORMAT_R16_UNORM or FORMAT_R32_SFLOAT (use height_format() to know which one the device samples with linear filtering), and
+    // anything else (or a format the device does not filter linearly) is an error.
+    pub fn texture_create(&mut self, width: i32, height: i32, format: u32) -> Result<TextureId, String> {
+        let tb = texel_bytes(format);
+        if tb == 0 {
+            return Err(format!("texture format {} is not one texture_create accepts", format));
+        }
+        if width < 1 || height < 1 || width > 16384 || height > 16384 {
+            return Err(format!("unsupported texture size {}x{}", width, height));
+        }
+        if !self.texture_format_ok(format) {
+            return Err(format!("{} cannot sample texture format {} with linear filtering", self.device_name, format));
+        }
+        let (image, mem, view) = self.create_image_sized(format, SAMPLE_COUNT_1_BIT, IMAGE_USAGE_SAMPLED_BIT | IMAGE_USAGE_TRANSFER_DST_BIT, IMAGE_ASPECT_COLOR_BIT, width, height)?;
+        let slot = TextureSlot { live: true, ready: false, image: image, mem: mem, view: view, width: width, height: height, format: format, bytes: (width as usize) * (height as usize) * tb };
+        let id = match self.tex_free.pop() {
+            Some(i) => {
+                self.textures[i] = slot;
+                i
+            }
+            None => {
+                self.textures.push(slot);
+                self.textures.len() - 1
+            }
+        };
+        // the first transition (and a defined content)
+        let zeros: Vec<u8> = vec![0u8; self.textures[id].bytes];
+        if let Err(e) = self.texture_upload(id, &zeros) {
+            self.destroy_texture_image(id);
+            self.tex_free.push(id);
+            return Err(e);
+        }
+        Ok(id)
+    }
+
+    // Destroys the image of a texture slot (the GPU must be done with it).
+    fn destroy_texture_image(&mut self, id: usize) {
+        let (image, mem, view) = (self.textures[id].image, self.textures[id].mem, self.textures[id].view);
+        self.textures[id].live = false;
+        self.textures[id].image = 0;
+        self.textures[id].mem = 0;
+        self.textures[id].view = 0;
+        if self.device == 0 {
+            return;
+        }
+        // SAFETY: made from this device; callers make sure no submitted work uses them
+        unsafe {
+            vkDestroyImageView(self.device, view, null());
+            vkDestroyImage(self.device, image, null());
+        }
+        self.free_memory(mem);
+    }
+
+    // Frees a texture. Not while it is bound to the far pass (call far_set with other textures first), not inside a frame.
+    // Returns false if it was not freed.
+    pub fn texture_release(&mut self, id: TextureId) -> bool {
+        if self.in_frame || id >= self.textures.len() || !self.textures[id].live {
+            return false;
+        }
+        if self.far_bound && (self.far_color == id || self.far_height == id) {
+            return false;
+        }
+        if self.settle().is_err() {
+            return false;
+        }
+        self.destroy_texture_image(id);
+        self.tex_free.push(id);
+        true
+    }
+
+    // The size and format of a texture, or None for an id that is not a live texture.
+    pub fn texture_info(&self, id: TextureId) -> Option<(i32, i32, u32)> {
+        if id >= self.textures.len() || !self.textures[id].live {
+            return None;
+        }
+        Some((self.textures[id].width, self.textures[id].height, self.textures[id].format))
+    }
+
+    // Replaces the whole content of a texture with `data`: width * height texels in the texture's format, rows from the top, no
+    // padding (4 bytes a texel for RGBA8 and R32_SFLOAT, 2 for R16_UNORM, little endian). The copy goes through the staging buffer and
+    // is waited for, so the data is not needed afterwards. Callable between frames or inside one (draws recorded earlier in
+    // the frame then show the new content too, because the frame is submitted afterwards).
+    pub fn texture_upload(&mut self, id: TextureId, data: &[u8]) -> Result<(), String> {
+        if id >= self.textures.len() || !self.textures[id].live {
+            return Err(format!("texture_upload: {} is not a texture", id));
+        }
+        let bytes = self.textures[id].bytes;
+        if data.len() != bytes {
+            return Err(format!("texture_upload: {} bytes for a texture of {} bytes ({}x{})", data.len(), bytes, self.textures[id].width, self.textures[id].height));
+        }
+        // a frame still on the queue may be sampling the texture; queued mesh copies use the staging buffer
+        self.settle()?;
+        self.flush_uploads()?;
+        self.ensure_staging(bytes)?;
+        // SAFETY: the staging buffer is mapped whole, holds at least `bytes` bytes, and no copy is queued; `data` has `bytes` bytes
+        unsafe { std::ptr::copy_nonoverlapping(data.as_ptr(), self.staging_ptr, bytes) };
+        let image = self.textures[id].image;
+        let first = !self.textures[id].ready;
+        let range = VkImageSubresourceRange { aspect_mask: IMAGE_ASPECT_COLOR_BIT, base_mip_level: 0, level_count: 1, base_array_layer: 0, layer_count: 1 };
+        let to_dst = VkImageMemoryBarrier {
+            s_type: STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER,
+            p_next: null(),
+            src_access_mask: if first { 0 } else { ACCESS_SHADER_READ_BIT },
+            dst_access_mask: ACCESS_TRANSFER_WRITE_BIT,
+            old_layout: if first { IMAGE_LAYOUT_UNDEFINED } else { IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL },
+            new_layout: IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+            src_queue_family_index: QUEUE_FAMILY_IGNORED,
+            dst_queue_family_index: QUEUE_FAMILY_IGNORED,
+            image: image,
+            subresource_range: range,
+        };
+        let to_read = VkImageMemoryBarrier {
+            s_type: STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER,
+            p_next: null(),
+            src_access_mask: ACCESS_TRANSFER_WRITE_BIT,
+            dst_access_mask: ACCESS_SHADER_READ_BIT,
+            old_layout: IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+            new_layout: IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+            src_queue_family_index: QUEUE_FAMILY_IGNORED,
+            dst_queue_family_index: QUEUE_FAMILY_IGNORED,
+            image: image,
+            subresource_range: range,
+        };
+        let region = VkBufferImageCopy {
+            buffer_offset: 0,
+            buffer_row_length: 0,
+            buffer_image_height: 0,
+            image_subresource: VkImageSubresourceLayers { aspect_mask: IMAGE_ASPECT_COLOR_BIT, mip_level: 0, base_array_layer: 0, layer_count: 1 },
+            image_offset: VkOffset3D { x: 0, y: 0, z: 0 },
+            image_extent: extent3(self.textures[id].width, self.textures[id].height),
+        };
+        let begin = VkCommandBufferBeginInfo { s_type: STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO, p_next: null(), flags: COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT, p_inheritance_info: null() };
+        // SAFETY: the transfer command buffer is idle (every use waits for its fence)
+        let r = unsafe { vkBeginCommandBuffer(self.xfer_cmd, &begin) };
+        vk("vkBeginCommandBuffer", r)?;
+        let src_stage = if first { PIPELINE_STAGE_TOP_OF_PIPE_BIT } else { PIPELINE_STAGE_FRAGMENT_SHADER_BIT };
+        // SAFETY: recording; the image is in the old layout of the first barrier (nothing uses it: the queue is idle); the copy
+        // region is inside both the staging buffer (it holds `bytes` bytes) and the image
+        unsafe {
+            vkCmdPipelineBarrier(self.xfer_cmd, src_stage, PIPELINE_STAGE_TRANSFER_BIT, 0, 0, std::ptr::null(), 0, std::ptr::null(), 1, &to_dst);
+            vkCmdCopyBufferToImage(self.xfer_cmd, self.staging_buf, image, IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &region);
+            vkCmdPipelineBarrier(self.xfer_cmd, PIPELINE_STAGE_TRANSFER_BIT, PIPELINE_STAGE_FRAGMENT_SHADER_BIT, 0, 0, std::ptr::null(), 0, std::ptr::null(), 1, &to_read);
+        }
+        // SAFETY: the command buffer is recording
+        let r = unsafe { vkEndCommandBuffer(self.xfer_cmd) };
+        vk("vkEndCommandBuffer", r)?;
+        let cmds: [VkCommandBuffer; 1] = [self.xfer_cmd];
+        let submit = VkSubmitInfo {
+            s_type: STRUCTURE_TYPE_SUBMIT_INFO,
+            p_next: null(),
+            wait_semaphore_count: 0,
+            p_wait_semaphores: null(),
+            p_wait_dst_stage_mask: null(),
+            command_buffer_count: 1,
+            p_command_buffers: cmds.as_ptr(),
+            signal_semaphore_count: 0,
+            p_signal_semaphores: null(),
+        };
+        // SAFETY: the submit info points at live locals; the fence is unsignaled
+        let r = unsafe { vkQueueSubmit(self.queue, 1, &submit, self.xfer_fence) };
+        vk("vkQueueSubmit", r)?;
+        self.textures[id].ready = true;
+        self.wait_fence(self.xfer_fence)
+    }
+
+    // Binds two textures to the far pass: `color` (binding 0) and `height` (binding 1). May be called again with other textures,
+    // between frames (an Err inside one). Until it has been called, draw_far draws nothing.
+    pub fn far_set(&mut self, color: TextureId, height: TextureId) -> Result<(), String> {
+        if self.in_frame {
+            return Err("far_set called inside a frame".to_string());
+        }
+        if color >= self.textures.len() || !self.textures[color].live || height >= self.textures.len() || !self.textures[height].live {
+            return Err("far_set: not a texture".to_string());
+        }
+        // a frame still on the queue may be using the set
+        self.settle()?;
+        let infos: [VkDescriptorImageInfo; 2] = [
+            VkDescriptorImageInfo { sampler: self.sampler, image_view: self.textures[color].view, image_layout: IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL },
+            VkDescriptorImageInfo { sampler: self.sampler, image_view: self.textures[height].view, image_layout: IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL },
+        ];
+        let writes: [VkWriteDescriptorSet; 2] = [
+            VkWriteDescriptorSet {
+                s_type: STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
+                p_next: null(),
+                dst_set: self.desc_set,
+                dst_binding: 0,
+                dst_array_element: 0,
+                descriptor_count: 1,
+                descriptor_type: DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
+                p_image_info: &infos[0],
+                p_buffer_info: null(),
+                p_texel_buffer_view: null(),
+            },
+            VkWriteDescriptorSet {
+                s_type: STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
+                p_next: null(),
+                dst_set: self.desc_set,
+                dst_binding: 1,
+                dst_array_element: 0,
+                descriptor_count: 1,
+                descriptor_type: DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
+                p_image_info: &infos[1],
+                p_buffer_info: null(),
+                p_texel_buffer_view: null(),
+            },
+        ];
+        // SAFETY: valid device; the set is not in use (no frame is recording or on the queue); `writes` and `infos` outlive the call
+        unsafe { vkUpdateDescriptorSets(self.device, 2, writes.as_ptr(), 0, null()) };
+        self.far_color = color;
+        self.far_height = height;
+        self.far_bound = true;
+        Ok(())
+    }
+
+    // Draws the far pass: one screen-covering triangle that the far shader fills, no depth test or write (what is drawn after it,
+    // the scenery, covers it). Call it right after begin_frame, before any scenery draw. `params` (at most 256 bytes) become the
+    // far shader's uniform block (the rest of the block is zero); there is one block per frame, so a second call in the same frame
+    // does nothing. Returns false (and draws nothing) outside a frame, before far_set, for more than 256 bytes or a second call.
+    pub fn draw_far(&mut self, params: &[u8]) -> bool {
+        if !self.in_frame || !self.far_bound || self.far_drawn || params.len() > FAR_PARAM_BYTES {
+            return false;
+        }
+        // SAFETY: far_ptr maps FAR_PARAM_BYTES bytes, `params` is no longer than that, and the previous frame that read the block is done
+        // (begin_frame waited for it)
+        unsafe {
+            std::ptr::write_bytes(self.far_ptr, 0u8, FAR_PARAM_BYTES);
+            std::ptr::copy_nonoverlapping(params.as_ptr(), self.far_ptr, params.len());
+        }
+        let sets: [u64; 1] = [self.desc_set];
+        // SAFETY: recording inside the render pass; the pipeline belongs to it and its layout to the set, which holds two textures
+        // (far_set) in SHADER_READ_ONLY_OPTIMAL and the uniform buffer
+        unsafe {
+            vkCmdBindPipeline(self.cmd, PIPELINE_BIND_POINT_GRAPHICS, self.pipe_far);
+            vkCmdBindDescriptorSets(self.cmd, PIPELINE_BIND_POINT_GRAPHICS, self.far_layout, 0, 1, sets.as_ptr(), 0, std::ptr::null());
+            vkCmdDraw(self.cmd, 3, 1, 0, 0);
+        }
+        self.far_drawn = true;
+        // the next scenery draw binds its own pipeline again
+        self.bound_pipe = BOUND_FAR;
+        true
+    }
+
     // ---- meshes ----------------------------------------------------------------------------------------------------
     //
     // Mesh memory is a pool: a few large blocks (POOL_BLOCK_BYTES, each one buffer on one memory allocation) that meshes are
@@ -1977,6 +2629,7 @@ impl Gpu {
         self.horde_inst_used = 0;
         self.bound_pipe = BOUND_WORLD;
         self.dynamic_overflow = false;
+        self.far_drawn = false;
         self.stats = Stats { triangles: 0, draws: 0, culled: 0, submit_us: 0, wait_us: 0, readback_us: 0, acquire_us: 0, present_us: 0 };
         self.stats.wait_us = waited_us;
         Ok(())
@@ -2810,6 +3463,13 @@ impl Drop for Gpu {
             self.destroy_buffer(b, m);
             let (b, m) = (self.horde_buf, self.horde_mem);
             self.destroy_buffer(b, m);
+            let (b, m) = (self.far_buf, self.far_mem);
+            self.destroy_buffer(b, m);
+            for i in 0..self.textures.len() {
+                if self.textures[i].live {
+                    self.destroy_texture_image(i);
+                }
+            }
             let (b, m) = (self.readback_buf, self.readback_mem);
             self.destroy_buffer(b, m);
             self.destroy_render_sems();
@@ -2830,6 +3490,11 @@ impl Drop for Gpu {
                 vkDestroyPipeline(d, self.pipe_hud, null());
                 vkDestroyPipeline(d, self.pipe_horde, null());
                 vkDestroyPipeline(d, self.pipe_blend, null());
+                vkDestroyPipeline(d, self.pipe_far, null());
+                vkDestroyPipelineLayout(d, self.far_layout, null());
+                vkDestroyDescriptorPool(d, self.desc_pool, null());
+                vkDestroyDescriptorSetLayout(d, self.set_layout, null());
+                vkDestroySampler(d, self.sampler, null());
                 vkDestroyPipelineLayout(d, self.layout, null());
                 for i in 0..MODULES {
                     vkDestroyShaderModule(d, self.modules[i], null());

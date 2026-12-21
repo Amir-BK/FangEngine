@@ -80,6 +80,11 @@ pub const STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO: u32 = 26;
 pub const STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO: u32 = 27;
 pub const STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO: u32 = 28;
 pub const STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO: u32 = 30;
+pub const STRUCTURE_TYPE_SAMPLER_CREATE_INFO: u32 = 31;
+pub const STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO: u32 = 32;
+pub const STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO: u32 = 33;
+pub const STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO: u32 = 34;
+pub const STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET: u32 = 35;
 pub const STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO: u32 = 37;
 pub const STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO: u32 = 38;
 pub const STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO: u32 = 39;
@@ -123,9 +128,14 @@ pub const FORMAT_R8G8B8A8_UNORM: u32 = 37;
 pub const FORMAT_B8G8R8A8_UNORM: u32 = 44;
 pub const FORMAT_R32G32_SFLOAT: u32 = 103;
 pub const FORMAT_R8G8B8A8_SNORM: u32 = 38;
+pub const FORMAT_R16_UNORM: u32 = 70;
+pub const FORMAT_R32_SFLOAT: u32 = 100;
 pub const FORMAT_D32_SFLOAT: u32 = 126;
 pub const FORMAT_D32_SFLOAT_S8_UINT: u32 = 130;
 
+pub const FORMAT_FEATURE_SAMPLED_IMAGE_BIT: u32 = 1;
+pub const FORMAT_FEATURE_TRANSFER_SRC_BIT: u32 = 16384;
+pub const FORMAT_FEATURE_TRANSFER_DST_BIT: u32 = 32768;
 pub const FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT: u32 = 512;
 pub const FORMAT_FEATURE_COLOR_ATTACHMENT_BIT: u32 = 128;
 pub const FORMAT_FEATURE_BLIT_SRC_BIT: u32 = 1024;
@@ -138,12 +148,14 @@ pub const IMAGE_TILING_OPTIMAL: u32 = 0;
 pub const IMAGE_LAYOUT_UNDEFINED: u32 = 0;
 pub const IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL: u32 = 2;
 pub const IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL: u32 = 3;
+pub const IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL: u32 = 5;
 pub const IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL: u32 = 6;
 pub const IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL: u32 = 7;
 pub const IMAGE_LAYOUT_PRESENT_SRC_KHR: u32 = 1000001002;
 
 pub const IMAGE_USAGE_TRANSFER_SRC_BIT: u32 = 1;
 pub const IMAGE_USAGE_TRANSFER_DST_BIT: u32 = 2;
+pub const IMAGE_USAGE_SAMPLED_BIT: u32 = 4;
 pub const IMAGE_USAGE_COLOR_ATTACHMENT_BIT: u32 = 16;
 pub const IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT: u32 = 32;
 
@@ -162,6 +174,7 @@ pub const COMPONENT_SWIZZLE_IDENTITY: u32 = 0;
 // ---- buffers -------------------------------------------------------------------------------------------------------
 pub const BUFFER_USAGE_TRANSFER_SRC_BIT: u32 = 1;
 pub const BUFFER_USAGE_TRANSFER_DST_BIT: u32 = 2;
+pub const BUFFER_USAGE_UNIFORM_BUFFER_BIT: u32 = 16;
 pub const BUFFER_USAGE_VERTEX_BUFFER_BIT: u32 = 128;
 
 // ---- render pass ---------------------------------------------------------------------------------------------------
@@ -178,12 +191,14 @@ pub const SUBPASS_CONTENTS_INLINE: u32 = 0;
 
 pub const PIPELINE_STAGE_TOP_OF_PIPE_BIT: u32 = 1;
 pub const PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT: u32 = 1024;
+pub const PIPELINE_STAGE_FRAGMENT_SHADER_BIT: u32 = 128;
 pub const PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT: u32 = 256;
 pub const PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT: u32 = 512;
 pub const PIPELINE_STAGE_TRANSFER_BIT: u32 = 4096;
 pub const PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT: u32 = 8192;
 pub const PIPELINE_STAGE_HOST_BIT: u32 = 16384;
 
+pub const ACCESS_SHADER_READ_BIT: u32 = 32;
 pub const ACCESS_COLOR_ATTACHMENT_WRITE_BIT: u32 = 256;
 pub const ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT: u32 = 1024;
 pub const ACCESS_TRANSFER_READ_BIT: u32 = 2048;
@@ -216,6 +231,14 @@ pub const COLOR_COMPONENT_G_BIT: u32 = 2;
 pub const COLOR_COMPONENT_B_BIT: u32 = 4;
 pub const COLOR_COMPONENT_A_BIT: u32 = 8;
 pub const LOGIC_OP_COPY: u32 = 3;
+
+// ---- samplers, descriptors -----------------------------------------------------------------------------------------
+pub const SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE: u32 = 2;
+pub const SAMPLER_MIPMAP_MODE_NEAREST: u32 = 0;
+pub const BORDER_COLOR_FLOAT_TRANSPARENT_BLACK: u32 = 0;
+pub const COMPARE_OP_NEVER: u32 = 0;
+pub const DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER: u32 = 1;
+pub const DESCRIPTOR_TYPE_UNIFORM_BUFFER: u32 = 6;
 
 // ---- window system integration (VK_KHR_surface, VK_KHR_xcb_surface, VK_KHR_swapchain) -----------------------------------
 pub const COLOR_SPACE_SRGB_NONLINEAR_KHR: u32 = 0;
@@ -933,6 +956,108 @@ pub struct VkImageMemoryBarrier {
 
 #[repr(C)]
 #[derive(Clone, Copy)]
+pub struct VkSamplerCreateInfo {
+    pub s_type: u32,
+    pub p_next: *const u8,
+    pub flags: u32,
+    pub mag_filter: u32,
+    pub min_filter: u32,
+    pub mipmap_mode: u32,
+    pub address_mode_u: u32,
+    pub address_mode_v: u32,
+    pub address_mode_w: u32,
+    pub mip_lod_bias: f32,
+    pub anisotropy_enable: u32,
+    pub max_anisotropy: f32,
+    pub compare_enable: u32,
+    pub compare_op: u32,
+    pub min_lod: f32,
+    pub max_lod: f32,
+    pub border_color: u32,
+    pub unnormalized_coordinates: u32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct VkDescriptorSetLayoutBinding {
+    pub binding: u32,
+    pub descriptor_type: u32,
+    pub descriptor_count: u32,
+    pub stage_flags: u32,
+    pub p_immutable_samplers: *const u64,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct VkDescriptorSetLayoutCreateInfo {
+    pub s_type: u32,
+    pub p_next: *const u8,
+    pub flags: u32,
+    pub binding_count: u32,
+    pub p_bindings: *const VkDescriptorSetLayoutBinding,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct VkDescriptorPoolSize {
+    pub type_: u32,
+    pub descriptor_count: u32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct VkDescriptorPoolCreateInfo {
+    pub s_type: u32,
+    pub p_next: *const u8,
+    pub flags: u32,
+    pub max_sets: u32,
+    pub pool_size_count: u32,
+    pub p_pool_sizes: *const VkDescriptorPoolSize,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct VkDescriptorSetAllocateInfo {
+    pub s_type: u32,
+    pub p_next: *const u8,
+    pub descriptor_pool: u64,
+    pub descriptor_set_count: u32,
+    pub p_set_layouts: *const u64,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct VkDescriptorImageInfo {
+    pub sampler: u64,
+    pub image_view: u64,
+    pub image_layout: u32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct VkDescriptorBufferInfo {
+    pub buffer: u64,
+    pub offset: u64,
+    pub range: u64,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct VkWriteDescriptorSet {
+    pub s_type: u32,
+    pub p_next: *const u8,
+    pub dst_set: u64,
+    pub dst_binding: u32,
+    pub dst_array_element: u32,
+    pub descriptor_count: u32,
+    pub descriptor_type: u32,
+    pub p_image_info: *const VkDescriptorImageInfo,
+    pub p_buffer_info: *const VkDescriptorBufferInfo,
+    pub p_texel_buffer_view: *const u64,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
 pub struct VkImageBlit {
     pub src_subresource: VkImageSubresourceLayers,
     pub src_offsets: [VkOffset3D; 2],
@@ -1093,6 +1218,18 @@ unsafe extern "C" {
     pub fn vkDestroyPipelineLayout(device: VkDevice, layout: u64, alloc: *const u8);
     pub fn vkCreateGraphicsPipelines(device: VkDevice, cache: u64, count: u32, infos: *const VkGraphicsPipelineCreateInfo, alloc: *const u8, out: *mut u64) -> i32;
     pub fn vkDestroyPipeline(device: VkDevice, pipeline: u64, alloc: *const u8);
+
+    pub fn vkCreateSampler(device: VkDevice, info: *const VkSamplerCreateInfo, alloc: *const u8, out: *mut u64) -> i32;
+    pub fn vkDestroySampler(device: VkDevice, sampler: u64, alloc: *const u8);
+    pub fn vkCreateDescriptorSetLayout(device: VkDevice, info: *const VkDescriptorSetLayoutCreateInfo, alloc: *const u8, out: *mut u64) -> i32;
+    pub fn vkDestroyDescriptorSetLayout(device: VkDevice, layout: u64, alloc: *const u8);
+    pub fn vkCreateDescriptorPool(device: VkDevice, info: *const VkDescriptorPoolCreateInfo, alloc: *const u8, out: *mut u64) -> i32;
+    pub fn vkDestroyDescriptorPool(device: VkDevice, pool: u64, alloc: *const u8);
+    pub fn vkAllocateDescriptorSets(device: VkDevice, info: *const VkDescriptorSetAllocateInfo, out: *mut u64) -> i32;
+    // the copies argument (VkCopyDescriptorSet) is never used: always 0 copies and a null pointer
+    pub fn vkUpdateDescriptorSets(device: VkDevice, write_count: u32, writes: *const VkWriteDescriptorSet, copy_count: u32, copies: *const u8);
+    pub fn vkCmdBindDescriptorSets(cmd: VkCommandBuffer, bind_point: u32, layout: u64, first_set: u32, count: u32, sets: *const u64, dynamic_count: u32, dynamic_offsets: *const u32);
+    pub fn vkCmdCopyBufferToImage(cmd: VkCommandBuffer, src: u64, dst: u64, layout: u32, count: u32, regions: *const VkBufferImageCopy);
 
     pub fn vkCreateCommandPool(device: VkDevice, info: *const VkCommandPoolCreateInfo, alloc: *const u8, out: *mut u64) -> i32;
     pub fn vkDestroyCommandPool(device: VkDevice, pool: u64, alloc: *const u8);
