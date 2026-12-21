@@ -23,6 +23,8 @@
 //   throttle up: shift, page up, mouse wheel up   throttle down: ctrl, page down, mouse wheel down, X (flying has the wheel while aboard, free-fly speed otherwise)
 //   space  wheel brakes (the parking brake is on when boarding; the first throttle-up key or a tap of space lets it go; the lever's first 30 percent ask for a taxi speed)
 //   R flaps (0, 1/2, full)   V camera (chase, cockpit, fly-by)   B assist on / off   the mouse moves a virtual stick.
+//   FANG_HOUSES=1 (both binaries; off by default, and then nothing changes) builds the houses near the camera with rooms one can walk
+//   into (housewalk.rs, interior.rs): doors, windows, stairs, and a boom camera that stays inside them.
 //   FANG_CARS=1 (both binaries; off by default, and then nothing changes) parks cars at the kerbs of the towns (cars.rs). F near one
 //   gets in (the plane keeps F when it is nearer): up / down or W / S drive and brake (then reverse), left / right or A / D steer,
 //   space handbrake, the mouse looks around, F gets out once slow. C and G do nothing in a car.
@@ -213,6 +215,14 @@ impl Game {
         }
     }
 
+    // Walk-in houses (FANG_HOUSES=1 in the binaries): the current seed begun again, as at the start.
+    pub fn enable_houses(&mut self) {
+        self.world.set_houses(true);
+        let idx = self.world.seed_idx;
+        begin_seed(&mut self.world, &mut self.cam, &mut self.ch, &mut self.boom, idx);
+        self.snap = true;
+    }
+
     // Puts cars in the world (FANG_CARS=1 in the binaries).
     pub fn enable_cars(&mut self) {
         self.cars = Some(Cars::new());
@@ -364,9 +374,9 @@ impl Game {
         }
     }
 
-    // The figure is drawn unless it is in the plane.
+    // The figure is drawn unless it is in the plane or a car, or the camera is in it (indoors).
     pub fn character_visible(&self) -> bool {
-        !self.aboard() && !self.driving()
+        !self.aboard() && !self.driving() && !(self.char_mode && self.boom.close)
     }
 
     // Is a plane within reach of the figure's F?
@@ -656,8 +666,14 @@ impl Game {
             self.world.stream(hx, hy, 1, 0);
             let ox = self.ch.x;
             let oy = self.ch.y;
+            // standing in a house that has no rooms yet (walk-in houses): held until they are built
+            let held = self.world.shut_in(self.ch.x, self.ch.y);
+            if held {
+                self.ch.speed = 0.0;
+                dir = None;
+            }
             self.ch.step(dt, dir, input.thrust(), input.fire());
-            if self.world.collide {
+            if self.world.collide && !held {
                 self.ch.collide(ox, oy, &self.world, &mut self.obs_scratch);
                 if let Some(f) = &self.flight {
                     f.push_walker(&mut self.ch.x, &mut self.ch.y, BODY_RADIUS);
@@ -666,7 +682,9 @@ impl Game {
             let nx = (self.ch.x / 1000.0).floor() as i32;
             let ny = (self.ch.y / 1000.0).floor() as i32;
             self.world.stream(nx, ny, 1, 0);
-            self.ch.ground(&self.world);
+            if !held {
+                self.ch.ground(&self.world);
+            }
             self.ch.animate(dt);
             speed_now = self.ch.speed;
             let v = self.boom.update(&self.world, &self.ch, turn, input.brake(), dt, self.snap, &mut self.obs_scratch);
@@ -735,6 +753,7 @@ impl Game {
         let mut ccy = (self.cam.y / 1000.0).floor() as i32;
         self.world.prefetch_lakes(ccx, ccy);
         self.world.prefetch_organic(ccx, ccy);
+        self.world.prefetch_house(ccx, ccy);
         if self.host_streams {
             self.world.stream(ccx, ccy, 1, 0);
         } else {

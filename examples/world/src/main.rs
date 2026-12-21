@@ -56,6 +56,10 @@ fn main() {
 
     // FANG_AIRFIELD=0: no airfields (key G does nothing); FANG_COLLIDE=0: buildings, trunks and rocks do not stop anyone; FANG_RELIEF=1: the mountain layer (off by default)
     let mut game = Game::with_options(world::R_MAX, !env_off("FANG_AIRFIELD"), !env_off("FANG_COLLIDE"), env_on("FANG_RELIEF"));
+    // FANG_HOUSES=1: the houses near the camera have rooms one can walk into (worldlib's housewalk.rs)
+    if env_on("FANG_HOUSES") {
+        game.enable_houses();
+    }
     // FANG_CARS=1: cars parked in the towns, to be driven (worldlib's cars.rs)
     if env_on("FANG_CARS") {
         game.enable_cars();

@@ -174,7 +174,13 @@ impl Character {
         let step = world.footing(self.x, self.y) - g;
         self.road += (step - self.road) * 0.3;
         self.wading = g < WATER_Y - 2.0;
+        // a floor, stair or doorstep of an open house, from where the feet were (None with walk-in houses off)
+        let house = world.house_surface(self.x, self.y, self.z);
         self.z = (g + self.road).max(WATER_Y - 25.0);
+        if let Some(h) = house {
+            self.z = h;
+            self.wading = false;
+        }
     }
 
     fn rate_for(&self, clip: usize, speed: f32) -> f32 {
@@ -271,6 +277,16 @@ const NEAR_UP: f32 = 8.0;
 const NEAR_PIVOT: f32 = 30.0;
 const BOOM_MIN_T: f32 = 0.15;
 const CLEARANCE: f64 = 10.0; // game units kept between the camera and the ground
+// Indoors in an open house (world.houses): a shorter boom, more to the right and lower, over the shoulder, blended in as the figure
+// goes in. The camera then stands about 58 above the floor, under the lowest ceiling (71).
+const IN_BACK: f32 = 96.0;
+const IN_RIGHT: f32 = 16.0;
+const IN_UP: f32 = 14.0;
+const IN_PIVOT: f32 = 44.0;
+const WALL_GAP: f64 = 8.0; // kept between the camera and walls, floors and ceilings (the near plane's corners are 7.7 out)
+const HIDE_NEAR: f32 = 28.0; // the camera nearer the pivot than this: the figure is not drawn,
+const SHOW_FAR: f32 = 36.0; // until it is this far again
+const SIDES: [f32; 4] = [1.0, 0.5, 0.0, -0.5]; // how far to the right the indoor camera may stand, in IN_RIGHTs, best first
 const CAM_TURN: f32 = 2.0; // radians per second
 // The mouse tilts the boom: the camera's angle above the pivot's height (0 = level with it, up positive) is the default one (the
 // atan of BOOM_UP over BOOM_BACK, 0.1853) plus `tilt`, kept between these limits so that the camera neither goes below the figure's
@@ -286,6 +302,11 @@ pub struct Boom {
     pub zoom: f32, // 0 = normal view, 1 = inspect
     pub t: f32,    // how far out the boom is (1 = full length, less when the ground is in the way)
     pub tilt: f32, // the mouse's tilt of the boom, radians, + raises the camera (0 until the mouse moves)
+    // walk-in houses only (they stay 0, 1 and false without them)
+    pub inside: f32, // 0 outdoors, 1 with the indoor pose
+    pub side: f32,   // the share of the right offset in use: less where a wall or a door post is in the way of the full one
+    pub close: bool, // the camera is about to be in the figure: do not draw it
+    pub door: f32,   // as t, for an outer door the camera has to come in through: eased, not snapped
 }
 
 pub struct View {
@@ -298,7 +319,7 @@ pub struct View {
 
 impl Boom {
     pub fn new(yaw: f32) -> Boom {
-        Boom { yaw: yaw, zoom: 0.0, t: 1.0, tilt: 0.0 }
+        Boom { yaw: yaw, zoom: 0.0, t: 1.0, tilt: 0.0, inside: 0.0, side: 1.0, close: false, door: 1.0 }
     }
 
     // The mouse: turns the camera around the figure by `dyaw` (left positive) and tilts the boom by `dtilt` (up positive), within the limits.
@@ -314,10 +335,27 @@ impl Boom {
         let goal = if inspect { 1.0 } else { 0.0 };
         self.zoom += (goal - self.zoom) * (7.0 * dt).min(1.0);
         let z = self.zoom;
-        let back = BOOM_BACK + (NEAR_BACK - BOOM_BACK) * z;
-        let right = BOOM_RIGHT + (NEAR_RIGHT - BOOM_RIGHT) * z;
-        let up = BOOM_UP + (NEAR_UP - BOOM_UP) * z;
-        let pivot_up = BOOM_PIVOT + (NEAR_PIVOT - BOOM_PIVOT) * z;
+        let mut back = BOOM_BACK + (NEAR_BACK - BOOM_BACK) * z;
+        let mut right = BOOM_RIGHT + (NEAR_RIGHT - BOOM_RIGHT) * z;
+        let mut up = BOOM_UP + (NEAR_UP - BOOM_UP) * z;
+        let mut pivot_up = BOOM_PIVOT + (NEAR_PIVOT - BOOM_PIVOT) * z;
+        if world.houses {
+            let goal = if world.indoors(ch.x, ch.y, ch.z + 30.0) { 1.0 } else { 0.0 };
+            if snap {
+                self.inside = goal;
+            } else {
+                self.inside += (goal - self.inside) * (5.0 * dt).min(1.0);
+            }
+            if goal == 0.0 && self.inside < 0.002 {
+                self.inside = 0.0;
+            }
+            if self.inside > 0.0 {
+                back += (back.min(IN_BACK) - back) * self.inside;
+                right += (right.min(IN_RIGHT) - right) * self.inside;
+                up += (up.min(IN_UP) - up) * self.inside;
+                pivot_up += (pivot_up.max(IN_PIVOT) - pivot_up) * self.inside;
+            }
+        }
         let (back, up) = if self.tilt != 0.0 {
             // the same boom length, swung up or down around the pivot
             let len = (back * back + up * up).sqrt();
@@ -333,10 +371,32 @@ impl Boom {
         let px = ch.x;
         let py = ch.y;
         let pa = ch.z + pivot_up as f64;
+        let ca = pa + up as f64;
+        if world.houses {
+            // indoors, give up some of the right offset where that lets the camera stand farther out
+            let mut goal = 1.0f32;
+            if self.inside > 0.0 {
+                let mut best = -1.0f64;
+                for k in 0..SIDES.len() {
+                    let r = (right * SIDES[k]) as f64;
+                    let q = [px - fx * (back as f64) + rx * r, py - fy * (back as f64) + ry * r, ca];
+                    let f = world.house_enter([px, py, pa], q, WALL_GAP);
+                    if f > best + 0.05 {
+                        best = f;
+                        goal = SIDES[k];
+                    }
+                }
+            }
+            if snap {
+                self.side = goal;
+            } else {
+                self.side += (goal - self.side) * (8.0 * dt).min(1.0);
+            }
+            right *= self.side;
+        }
         // the camera with the boom at full length
         let cx = px - fx * (back as f64) + rx * (right as f64);
         let cy = py - fy * (back as f64) + ry * (right as f64);
-        let ca = pa + up as f64;
         // pull the boom in where the ground is in the way: the longest stretch whose sample points stay clear
         let mut limit = 1.0f32;
         let steps = 12;
@@ -350,18 +410,32 @@ impl Boom {
                 limit = ((i - 1) as f32) / (steps as f32);
                 break;
             }
-            if world.collide && world.inside_building(sx, sy, sa, scratch) {
+            if world.collide && world.boom_blocked(sx, sy, sa, scratch) {
                 limit = ((i - 1) as f32) / (steps as f32);
                 break;
             }
         }
-        let target = limit.max(BOOM_MIN_T);
+        let mut target = limit.max(BOOM_MIN_T);
+        if world.houses {
+            // a wall, floor or ceiling of an open house: as near the figure as it takes
+            target = target.min(world.house_enter([px, py, pa], [cx, cy, ca], WALL_GAP) as f32);
+        }
         if snap || target < self.t {
             self.t = target;
         } else {
             self.t += (target - self.t) * (4.0 * dt).min(1.0);
         }
-        let t = self.t as f64;
+        let mut reach = self.t;
+        if world.houses {
+            let goal = world.house_door([px, py, pa], [cx, cy, ca]) as f32;
+            if snap {
+                self.door = goal;
+            } else {
+                self.door += (goal - self.door) * (6.0 * dt).min(1.0);
+            }
+            reach = reach.min(self.door);
+        }
+        let t = reach as f64;
         let x = px + (cx - px) * t;
         let y = py + (cy - py) * t;
         let mut alt = pa + (ca - pa) * t;
@@ -373,7 +447,21 @@ impl Boom {
         let dx = px - x;
         let dy = py - y;
         let h = ((dx * dx + dy * dy) as f32).sqrt().max(1.0);
-        let pitch = atan2((pa - alt) as f32, h);
+        let mut pitch = atan2((pa - alt) as f32, h);
+        if world.houses {
+            let out = ((back * back + right * right + up * up) as f32).sqrt() * reach;
+            if out < HIDE_NEAR {
+                self.close = true;
+            } else if out > SHOW_FAR {
+                self.close = false;
+            }
+            if self.inside > 0.0 {
+                // as at full length, so that the view does not swing when the camera comes up to the pivot
+                let dx = px - cx;
+                let dy = py - cy;
+                pitch = atan2((pa - ca) as f32, ((dx * dx + dy * dy) as f32).sqrt().max(1.0));
+            }
+        }
         View { x: x, y: y, alt: alt, yaw: self.yaw, pitch: pitch }
     }
 }

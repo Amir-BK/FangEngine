@@ -91,6 +91,7 @@ struct Resident {
     cx: i32,
     cy: i32,
     detail: bool,
+    inner: bool, // built with rooms in its houses (FANG_HOUSES=1)
     epoch: u32, // World::epoch when it was made: another seed or town layout has other chunks in the same places
 }
 
@@ -434,7 +435,7 @@ impl Scene {
         let mut camera = Camera::new();
         camera.near = 0.05;
         Scene {
-            resident: vec![Resident { mesh: None, cx: 0, cy: 0, detail: true, epoch: 0 }; game.world.slots.len()],
+            resident: vec![Resident { mesh: None, cx: 0, cy: 0, detail: true, inner: false, epoch: 0 }; game.world.slots.len()],
             verts: Vec::new(),
             skin_verts: Vec::new(),
             skin_mats: Vec::new(),
@@ -472,7 +473,7 @@ impl Scene {
             let s = &game.world.slots[i];
             let r = self.resident[i];
             if let Some(m) = r.mesh {
-                if !s.live || s.cx != r.cx || s.cy != r.cy || s.detail != r.detail || r.epoch != game.world.epoch {
+                if !s.live || s.cx != r.cx || s.cy != r.cy || s.detail != r.detail || s.inner != r.inner || r.epoch != game.world.epoch {
                     gpu.release_mesh(m);
                     self.resident[i].mesh = None;
                 }
@@ -489,7 +490,7 @@ impl Scene {
                         self.verts.clear();
                         push_batch(&s.land, &mut self.verts);
                         match gpu.upload_mesh(&self.verts) {
-                            Ok(m) => self.resident[i] = Resident { mesh: Some(m), cx: s.cx, cy: s.cy, detail: s.detail, epoch: game.world.epoch },
+                            Ok(m) => self.resident[i] = Resident { mesh: Some(m), cx: s.cx, cy: s.cy, detail: s.detail, inner: s.inner, epoch: game.world.epoch },
                             Err(e) => fail("cannot upload a chunk", e),
                         }
                         // the GPU has it: the CPU copy of the geometry (the biggest part of a chunk) is not needed again
@@ -776,6 +777,10 @@ fn new_game(host_streams: bool) -> Game {
         } else {
             eprintln!("worldvk: ignoring FANG_VK_START={} (want x,y,alt,heading[,pitch])", v);
         }
+    }
+    // FANG_HOUSES=1: the houses near the camera have rooms one can walk into (worldlib's housewalk.rs)
+    if env_on("FANG_HOUSES") {
+        game.enable_houses();
     }
     // FANG_CARS=1: cars parked in the towns, to be driven (worldlib's cars.rs)
     if env_on("FANG_CARS") {
