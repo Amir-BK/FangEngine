@@ -2,7 +2,7 @@
 // the game, number for number: the undamaged boxes and wheels of the sedan, the pickup and the police car (carParts) and a scripted
 // 20 s drive with nothing in the way (stepCar, 1200 steps of 1/60 s).
 //
-//   node tools/golden/cars.mjs [--root D:/Repositories/ZombieGame/public] [--tolerance 0] -- <carcheck golden command...>
+//   node tools/golden/cars.mjs [--root D:/Repositories/ZombieGame/public] [--tolerance 0] -- <carcheck command...>   (`golden` is appended)
 //   node tools/golden/cars.mjs --file out.txt            (compare a saved `carcheck golden` output instead of running it)
 //
 // carcheck prints every number as the decimal value of the f64's bits. The default tolerance is 0: the values must be the same to the
@@ -21,7 +21,7 @@ for (let i = 0; i < argv.length; i++) {
   else if (argv[i] === '--') { cmd = argv.slice(i + 1); break; }
   else { console.error('unknown argument', argv[i]); process.exit(2); }
 }
-if (!file && !(cmd && cmd.length)) { console.error('usage: cars.mjs [--root dir] [--tolerance t] (--file out.txt | -- command...)'); process.exit(2); }
+if (!file && !(cmd && cmd.length)) { console.error('usage: cars.mjs [--root dir] [--tolerance t] (--file out.txt | -- carcheck command...)'); process.exit(2); }
 
 const imp = (f) => import(pathToFileURL(path.join(root, f)).href);
 const model = await imp('car-model.js');

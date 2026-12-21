@@ -18,7 +18,7 @@ use worldlib::cardrive::{blocked, step_free, world_point, CarState, HALF_LENGTH,
 use worldlib::carmodel::{car_parts, PICKUP, SEDAN, STYLES};
 use worldlib::cars::{Car, Cars};
 use worldlib::chunk::WATER_Y;
-use worldlib::game::{Game, HudText};
+use worldlib::game::{Game, HudText, SEEDS};
 use worldlib::obstacle::{Obstacle, KIND_BOX, KIND_CAR};
 use worldlib::parkedcars::{parked_cars, Parked, CAR_GAP, MAX_PER_CHUNK};
 use worldlib::world::World;
@@ -800,8 +800,10 @@ fn main() {
         return;
     }
     let mut rep = Report { fails: 0 };
-    check_parked(&mut rep, "dead-signal", 0, false);
-    check_parked(&mut rep, "dead-signal", 0, true);
+    for i in 0..SEEDS.len() {
+        check_parked(&mut rep, SEEDS[i], i, false);
+        check_parked(&mut rep, SEEDS[i], i, true);
+    }
     check_drive(&mut rep);
     check_crashes(&mut rep);
     if rep.fails == 0 {

@@ -376,8 +376,9 @@ stand along the streets of the towns, grid and organic. Walk up to one, press `F
   chunk only (about 25 in the 390 m square round the start of the default seed). A car follows the
   ground, and stops dead at a house, a tree, a rock, the hangar, the aeroplane, another car or water.
   Standing cars stop walkers and zombies, and a car you leave stays there as long as the program runs.
-  `tools/check-cars.sh` drives the real game through all of this and requires the same text from the
-  `rustc`, Rattle and Rattle -O3 builds.
+  `tools/check-cars.sh` checks the parked cars of six seeds, and in the real game the walk to a car,
+  getting in and out, the street, the stop at a house, a parked car and a lake, and that a car left
+  behind is still there; the text is the same from the `rustc`, Rattle and Rattle -O3 builds.
 - **Controls:** `F` near a car gets in (the plane keeps `F` when it is nearer); up/down or `W`/`S`
   drive and brake, then reverse; left/right or `A`/`D` steer; Space is the handbrake; the mouse looks
   around; `F` gets out once slower than 9 km/h. Top speed is 65 km/h.
