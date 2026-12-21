@@ -306,14 +306,19 @@ fn end_capture(s: &mut State) {
     unsafe { SetCursor(s.cursor) };
 }
 
-// The keys, the buttons and the capture are let go (the window lost the focus, so their releases would never be seen).
-fn release_all(s: &mut State) {
+// The keys and the buttons are let go, and the game's capture of the cursor ends.
+fn release_inputs(s: &mut State) {
     for c in 0..256 {
         s.down[c] = false;
     }
     s.buttons = 0;
     s.look = false;
     end_capture(s);
+}
+
+// The keys, the buttons and the capture are let go (the window lost the focus, so their releases would never be seen).
+fn release_all(s: &mut State) {
+    release_inputs(s);
     // SAFETY: plain call
     unsafe { ReleaseCapture() };
 }
@@ -405,8 +410,9 @@ fn handle(s: &mut State, msg: u32, wparam: WPARAM, lparam: LPARAM) -> Option<LRE
         }
         WM_ERASEBKGND => Some(1),
         WM_ENTERSIZEMOVE => {
-            // Windows swallows the releases of keys and buttons held when its loop starts: nothing stays down
-            release_all(s);
+            // Windows swallows the releases of keys and buttons held when its loop starts: nothing stays down (the mouse capture is
+            // the loop's own now, so it is left alone)
+            release_inputs(s);
             enter_modal(s, MODAL_SIZE);
             None
         }
@@ -415,7 +421,7 @@ fn handle(s: &mut State, msg: u32, wparam: WPARAM, lparam: LPARAM) -> Option<LRE
             None
         }
         WM_ENTERMENULOOP => {
-            release_all(s);
+            release_inputs(s);
             enter_modal(s, MODAL_MENU);
             None
         }
