@@ -129,15 +129,6 @@ pub fn texel_bytes(format: u32) -> usize {
     0
 }
 
-// Rows of a texture waiting for the next begin_frame (texture_upload_rows): where they go and where their bytes are in `band_data`.
-#[derive(Clone, Copy)]
-struct Band {
-    tex: usize,
-    y: i32,
-    rows: i32,
-    offset: usize,
-}
-
 // A 2D texture: an image (one mip level) in device memory that the shaders sample, with the view of it.
 struct TextureSlot {
     live: bool,
@@ -149,6 +140,13 @@ struct TextureSlot {
     height: i32,
     format: u32,
     bytes: usize,
+    // texture_upload_rows: a staging buffer of the texture's size, made at the first use, filled a few rows a call from the top
+    rows_buf: u64,
+    rows_mem: u64,
+    rows_ptr: *mut u8,
+    rows_filled: i32, // rows of the buffer that hold the content being collected
+    rows_due: bool,   // all of them do: the next begin_frame copies the buffer to the image
+    rows_sent: bool,  // that copy is in a frame whose fence has not been waited for
 }
 
 // One big buffer with its memory that meshes are carved out of: `free` is the list of unused ranges (offset, length), sorted by offset and
@@ -251,14 +249,6 @@ pub struct Gpu {
     far_drawn: bool, // draw_far has been called in this frame
     textures: Vec<TextureSlot>,
     tex_free: Vec<usize>,
-    bands: Vec<Band>,   // rows to copy into textures at the next begin_frame (texture_upload_rows) and their bytes
-    band_data: Vec<u8>, // grows to the most a frame has asked for; `band_used` of it holds bytes
-    band_used: usize,
-    band_buf: u64,      // the staging buffer of the bands (its own: the frame's command buffer reads it, so it is written only between a frame's fence and its submit)
-    band_mem: u64,
-    band_ptr: *mut u8,
-    band_size: usize,
-    band_us: u64,       // what the last begin_frame spent on them
     horde_buf: u64,
     horde_mem: u64,
     horde_ptr: *mut u8,
@@ -472,14 +462,6 @@ impl Gpu {
             far_drawn: false,
             textures: Vec::new(),
             tex_free: Vec::new(),
-            bands: Vec::new(),
-            band_data: Vec::new(),
-            band_used: 0,
-            band_buf: 0,
-            band_mem: 0,
-            band_ptr: std::ptr::null_mut(),
-            band_size: 0,
-            band_us: 0,
             horde_buf: 0,
             horde_mem: 0,
             horde_ptr: std::ptr::null_mut(),
@@ -1747,8 +1729,8 @@ impl Gpu {
     //
     // Textures: 2D images the shaders sample (one mip level, linear filtering, clamped at the edges: one sampler shared by all).
     // texture_create makes one (filled with zeros), texture_upload replaces its whole content, any number of times, between frames
-    // or inside one; texture_upload_rows replaces some of its rows at the next begin_frame with no wait (for content spread over
-    // frames); texture_release frees it, and whatever is left is freed with the Gpu. They do not depend on the frame size, so a
+    // or inside one; texture_upload_rows replaces it from rows collected over several calls, without waiting for the GPU (for content
+    // spread over frames); texture_release frees it, and whatever is left is freed with the Gpu. They do not depend on the frame size, so a
     // window resize leaves them alone.
     //
     // The far pass: one extra pipeline (shaders/sky.vert's screen-covering triangle and shaders/far.frag) with its own pipeline layout:
@@ -2097,7 +2079,7 @@ impl Gpu {
             return Err(format!("{} cannot sample texture format {} with linear filtering", self.device_name, format));
         }
         let (image, mem, view) = self.create_image_sized(format, SAMPLE_COUNT_1_BIT, IMAGE_USAGE_SAMPLED_BIT | IMAGE_USAGE_TRANSFER_DST_BIT, IMAGE_ASPECT_COLOR_BIT, width, height)?;
-        let slot = TextureSlot { live: true, ready: false, image: image, mem: mem, view: view, width: width, height: height, format: format, bytes: (width as usize) * (height as usize) * tb };
+        let slot = TextureSlot { live: true, ready: false, image: image, mem: mem, view: view, width: width, height: height, format: format, bytes: (width as usize) * (height as usize) * tb, rows_buf: 0, rows_mem: 0, rows_ptr: std::ptr::null_mut(), rows_filled: 0, rows_due: false, rows_sent: false };
         let id = match self.tex_free.pop() {
             Some(i) => {
                 self.textures[i] = slot;
@@ -2125,9 +2107,14 @@ impl Gpu {
         self.textures[id].image = 0;
         self.textures[id].mem = 0;
         self.textures[id].view = 0;
+        let (rows_buf, rows_mem) = (self.textures[id].rows_buf, self.textures[id].rows_mem);
+        self.textures[id].rows_buf = 0;
+        self.textures[id].rows_mem = 0;
+        self.textures[id].rows_ptr = std::ptr::null_mut();
         if self.device == 0 {
             return;
         }
+        self.destroy_buffer(rows_buf, rows_mem);
         // SAFETY: made from this device; callers make sure no submitted work uses them
         unsafe {
             vkDestroyImageView(self.device, view, null());
@@ -2148,7 +2135,6 @@ impl Gpu {
         if self.settle().is_err() {
             return false;
         }
-        self.cancel_rows(id);
         self.destroy_texture_image(id);
         self.tex_free.push(id);
         true
@@ -2174,7 +2160,9 @@ impl Gpu {
         if data.len() != bytes {
             return Err(format!("texture_upload: {} bytes for a texture of {} bytes ({}x{})", data.len(), bytes, self.textures[id].width, self.textures[id].height));
         }
-        self.cancel_rows(id); // rows still waiting are older than this
+        // rows still being collected are older than this
+        self.textures[id].rows_filled = 0;
+        self.textures[id].rows_due = false;
         // a frame still on the queue may be sampling the texture; queued mesh copies use the staging buffer
         self.settle()?;
         self.flush_uploads()?;
@@ -2250,10 +2238,13 @@ impl Gpu {
         self.wait_fence(self.xfer_fence)
     }
 
-    // Replaces some whole rows of a texture, starting at row `y`, with `data` (a whole number of rows, laid out as for texture_upload),
-    // without stopping anything: the bytes are copied here, and the next begin_frame puts the GPU's copy at the start of its own
-    // command buffer, ahead of the render pass, so that frame and every later one see them. Between frames only. For content that is
-    // too large to replace in one frame: fill a texture the far pass is not using a few rows a frame, then bind it with far_set.
+    // Replaces a texture's content from rows collected over several calls, for content too large to replace in one frame. `data` is a
+    // whole number of rows (laid out as for texture_upload) starting at row `y`, which is 0 (starting over) or where the last call
+    // ended. The bytes go into a staging buffer of the texture's own; once the last row is in, the next begin_frame copies the whole
+    // image at the head of its command buffer, ahead of the render pass, so that frame and every later one see it (until then the
+    // texture keeps its content). Nothing waits for the GPU unless a new start comes while the copy of the one before is still on the
+    // queue. The copy is of the whole image because a queue may allow no other (a transfer granularity of 0, as dzn's reports).
+    // Between frames only.
     pub fn texture_upload_rows(&mut self, id: TextureId, y: i32, data: &[u8]) -> Result<(), String> {
         if self.in_frame {
             return Err("texture_upload_rows called inside a frame".to_string());
@@ -2262,61 +2253,18 @@ impl Gpu {
             return Err(format!("texture_upload_rows: {} is not a texture", id));
         }
         let height = self.textures[id].height;
-        let row = self.textures[id].bytes / (height as usize);
-        if data.is_empty() || data.len() % row != 0 || y < 0 || (y as usize) + data.len() / row > (height as usize) {
-            return Err(format!("texture_upload_rows: {} bytes at row {} of a texture of {} rows of {} bytes", data.len(), y, height, row));
+        let bytes = self.textures[id].bytes;
+        let row = bytes / (height as usize);
+        if data.is_empty() || data.len() % row != 0 || (y != 0 && y != self.textures[id].rows_filled) || y < 0 || (y as usize) + data.len() / row > (height as usize) {
+            return Err(format!("texture_upload_rows: {} bytes at row {} of a texture of {} rows of {} bytes with {} rows collected", data.len(), y, height, row, self.textures[id].rows_filled));
         }
-        // a copy's offset in the buffer has to be a multiple of 4 (and of the texel size)
-        let at = (self.band_used + 3) / 4 * 4;
-        let end = at + data.len();
-        if self.band_data.len() < end {
-            let mut bigger: Vec<u8> = vec![0u8; (end + 0xfffff) & !0xfffff];
-            // SAFETY: both hold at least band_used bytes and do not overlap
-            unsafe { std::ptr::copy_nonoverlapping(self.band_data.as_ptr(), bigger.as_mut_ptr(), self.band_used) };
-            self.band_data = bigger;
+        if self.textures[id].rows_sent {
+            self.settle()?;
+            self.textures[id].rows_sent = false;
         }
-        // SAFETY: band_data holds at least `end` bytes, `data` has `end - at` of them
-        unsafe { std::ptr::copy_nonoverlapping(data.as_ptr(), self.band_data.as_mut_ptr().add(at), data.len()) };
-        self.bands.push(Band { tex: id, y: y, rows: (data.len() / row) as i32, offset: at });
-        self.band_used = end;
-        Ok(())
-    }
-
-    // The microseconds the last begin_frame spent on the rows of texture_upload_rows (0 if there were none).
-    pub fn rows_us(&self) -> u64 {
-        self.band_us
-    }
-
-    // Forgets the rows waiting for a texture.
-    fn cancel_rows(&mut self, id: usize) {
-        let mut kept: Vec<Band> = Vec::new();
-        for b in self.bands.iter() {
-            if b.tex != id {
-                kept.push(*b);
-            }
-        }
-        self.bands = kept;
-        if self.bands.is_empty() {
-            self.band_used = 0;
-        }
-    }
-
-    // Puts the waiting rows into their staging buffer, growing it if need be. No submitted frame may be using it (begin_frame).
-    fn stage_rows(&mut self) -> Result<(), String> {
-        let bytes = self.band_used;
-        if self.bands.is_empty() {
-            return Ok(());
-        }
-        if self.band_buf == 0 || self.band_size < bytes {
-            let (b, m) = (self.band_buf, self.band_mem);
-            self.destroy_buffer(b, m);
-            self.band_buf = 0;
-            self.band_mem = 0;
-            self.band_ptr = std::ptr::null_mut();
-            self.band_size = 0;
-            let size = (bytes + 0xfffff) & !0xfffff;
+        if self.textures[id].rows_buf == 0 {
             let visible = MEMORY_PROPERTY_HOST_VISIBLE_BIT | MEMORY_PROPERTY_HOST_COHERENT_BIT;
-            let (b, m, _f) = self.create_buffer(size as u64, BUFFER_USAGE_TRANSFER_SRC_BIT, visible, 0)?;
+            let (b, m, _f) = self.create_buffer(bytes as u64, BUFFER_USAGE_TRANSFER_SRC_BIT, visible, 0)?;
             let p = match self.map(m) {
                 Ok(p) => p,
                 Err(e) => {
@@ -2324,28 +2272,32 @@ impl Gpu {
                     return Err(e);
                 }
             };
-            self.band_buf = b;
-            self.band_mem = m;
-            self.band_ptr = p;
-            self.band_size = size;
+            self.textures[id].rows_buf = b;
+            self.textures[id].rows_mem = m;
+            self.textures[id].rows_ptr = p;
         }
-        // SAFETY: the buffer is mapped whole and holds at least `bytes` bytes, and the GPU is not reading it
-        unsafe { std::ptr::copy_nonoverlapping(self.band_data.as_ptr(), self.band_ptr, bytes) };
+        // SAFETY: the buffer is mapped whole and holds `bytes` bytes, the rows are inside it, and no frame on the queue reads it
+        unsafe { std::ptr::copy_nonoverlapping(data.as_ptr(), self.textures[id].rows_ptr.add((y as usize) * row), data.len()) };
+        self.textures[id].rows_filled = y + ((data.len() / row) as i32);
+        self.textures[id].rows_due = self.textures[id].rows_filled == height;
         Ok(())
     }
 
-    // Records the copies of the staged rows into the frame's command buffer (recording, outside a render pass).
+    // Records the copies of the textures whose rows are all in (the frame's command buffer: recording, outside a render pass).
     fn record_rows(&mut self) {
-        for k in 0..self.bands.len() {
-            let b = self.bands[k];
-            let image = self.textures[b.tex].image;
+        for id in 0..self.textures.len() {
+            if !self.textures[id].live || !self.textures[id].rows_due {
+                continue;
+            }
+            let image = self.textures[id].image;
+            let buffer = self.textures[id].rows_buf;
             let range = VkImageSubresourceRange { aspect_mask: IMAGE_ASPECT_COLOR_BIT, base_mip_level: 0, level_count: 1, base_array_layer: 0, layer_count: 1 };
             let to_dst = VkImageMemoryBarrier {
                 s_type: STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER,
                 p_next: null(),
                 src_access_mask: ACCESS_SHADER_READ_BIT,
                 dst_access_mask: ACCESS_TRANSFER_WRITE_BIT,
-                old_layout: IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, // not UNDEFINED: the rows copied before have to stay
+                old_layout: IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
                 new_layout: IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
                 src_queue_family_index: QUEUE_FAMILY_IGNORED,
                 dst_queue_family_index: QUEUE_FAMILY_IGNORED,
@@ -2365,23 +2317,24 @@ impl Gpu {
                 subresource_range: range,
             };
             let region = VkBufferImageCopy {
-                buffer_offset: b.offset as u64,
+                buffer_offset: 0,
                 buffer_row_length: 0,
                 buffer_image_height: 0,
                 image_subresource: VkImageSubresourceLayers { aspect_mask: IMAGE_ASPECT_COLOR_BIT, mip_level: 0, base_array_layer: 0, layer_count: 1 },
-                image_offset: VkOffset3D { x: 0, y: b.y, z: 0 },
-                image_extent: extent3(self.textures[b.tex].width, b.rows),
+                image_offset: VkOffset3D { x: 0, y: 0, z: 0 },
+                image_extent: extent3(self.textures[id].width, self.textures[id].height),
             };
             // SAFETY: recording outside a render pass; the image is in SHADER_READ_ONLY_OPTIMAL (every texture is between uploads); the
-            // rows are inside the image and their bytes inside the band buffer (stage_rows)
+            // buffer holds the whole image
             unsafe {
                 vkCmdPipelineBarrier(self.cmd, PIPELINE_STAGE_FRAGMENT_SHADER_BIT, PIPELINE_STAGE_TRANSFER_BIT, 0, 0, std::ptr::null(), 0, std::ptr::null(), 1, &to_dst);
-                vkCmdCopyBufferToImage(self.cmd, self.band_buf, image, IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &region);
+                vkCmdCopyBufferToImage(self.cmd, buffer, image, IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &region);
                 vkCmdPipelineBarrier(self.cmd, PIPELINE_STAGE_TRANSFER_BIT, PIPELINE_STAGE_FRAGMENT_SHADER_BIT, 0, 0, std::ptr::null(), 0, std::ptr::null(), 1, &to_read);
             }
+            self.textures[id].rows_due = false;
+            self.textures[id].rows_filled = 0;
+            self.textures[id].rows_sent = true;
         }
-        self.bands.clear();
-        self.band_used = 0;
     }
 
     // Binds two textures to the far pass: `color` (binding 0) and `height` (binding 1). May be called again with other textures,
@@ -2857,21 +2810,18 @@ impl Gpu {
         sky[22] = l.z;
         sky[23] = env.sun_glow;
 
+        for k in 0..self.textures.len() {
+            self.textures[k].rows_sent = false; // the frame before is done
+        }
         if self.far_rebind {
             self.write_far_set();
         }
-        let rows_at = Instant::now();
-        let have_rows = !self.bands.is_empty();
-        self.stage_rows()?;
-        let staged_us = rows_at.elapsed().as_micros() as u64;
         let begin = VkCommandBufferBeginInfo { s_type: STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO, p_next: null(), flags: COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT, p_inheritance_info: null() };
         // SAFETY: the command buffer is idle: the last frame waited for its fence
         let r = unsafe { vkBeginCommandBuffer(self.cmd, &begin) };
         vk("vkBeginCommandBuffer", r)?;
         self.in_frame = true;
-        let record_at = Instant::now();
         self.record_rows();
-        self.band_us = if have_rows { staged_us + record_at.elapsed().as_micros() as u64 } else { 0 };
         let clears: [VkClearValue; 3] = [
             VkClearValue { v: [self.frame_pc[28], self.frame_pc[29], self.frame_pc[30], 1.0] },
             VkClearValue { v: [0.0, 0.0, 0.0, 0.0] },
@@ -3822,8 +3772,6 @@ impl Drop for Gpu {
                 self.destroy_buffer(b.buffer, b.memory);
             }
             let (b, m) = (self.staging_buf, self.staging_mem);
-            self.destroy_buffer(b, m);
-            let (b, m) = (self.band_buf, self.band_mem);
             self.destroy_buffer(b, m);
             let (b, m) = (self.dyn_buf, self.dyn_mem);
             self.destroy_buffer(b, m);
