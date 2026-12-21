@@ -91,6 +91,7 @@ struct Resident {
     cx: i32,
     cy: i32,
     detail: bool,
+    epoch: u32, // World::epoch when it was made: another seed or town layout has other chunks in the same places
 }
 
 fn sub0(a: u64, b: u64) -> u64 {
@@ -433,7 +434,7 @@ impl Scene {
         let mut camera = Camera::new();
         camera.near = 0.05;
         Scene {
-            resident: vec![Resident { mesh: None, cx: 0, cy: 0, detail: true }; game.world.slots.len()],
+            resident: vec![Resident { mesh: None, cx: 0, cy: 0, detail: true, epoch: 0 }; game.world.slots.len()],
             verts: Vec::new(),
             skin_verts: Vec::new(),
             skin_mats: Vec::new(),
@@ -471,7 +472,7 @@ impl Scene {
             let s = &game.world.slots[i];
             let r = self.resident[i];
             if let Some(m) = r.mesh {
-                if !s.live || s.cx != r.cx || s.cy != r.cy || s.detail != r.detail {
+                if !s.live || s.cx != r.cx || s.cy != r.cy || s.detail != r.detail || r.epoch != game.world.epoch {
                     gpu.release_mesh(m);
                     self.resident[i].mesh = None;
                 }
@@ -488,7 +489,7 @@ impl Scene {
                         self.verts.clear();
                         push_batch(&s.land, &mut self.verts);
                         match gpu.upload_mesh(&self.verts) {
-                            Ok(m) => self.resident[i] = Resident { mesh: Some(m), cx: s.cx, cy: s.cy, detail: s.detail },
+                            Ok(m) => self.resident[i] = Resident { mesh: Some(m), cx: s.cx, cy: s.cy, detail: s.detail, epoch: game.world.epoch },
                             Err(e) => fail("cannot upload a chunk", e),
                         }
                         // the GPU has it: the CPU copy of the geometry (the biggest part of a chunk) is not needed again

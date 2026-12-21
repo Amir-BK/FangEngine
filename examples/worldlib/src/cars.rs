@@ -141,6 +141,7 @@ fn bake(b: &mut Batch, m: &SkinMesh, c: &Car, ox: f64, oy: f64) {
         b.add_vertex(model.transform_point(p));
     }
     for t in 0..m.colors.len() {
+        b.mat = m.mats[t];
         b.add_tri(base + m.indices[t * 3], base + m.indices[t * 3 + 1], base + m.indices[t * 3 + 2], m.colors[t]);
     }
 }

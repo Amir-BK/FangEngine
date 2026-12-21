@@ -104,9 +104,12 @@ pub fn push_skinned(mesh: &SkinMesh, bones: &[Mat4], model: &Mat4, scratch: &mut
         let pc = posed[ic];
         let n = (pb - pa).cross(pc - pa).normalized();
         let c = mesh.colors[t];
-        out.push(Vertex::new(pa, n, c));
-        out.push(Vertex::new(pb, n, c));
-        out.push(Vertex::new(pc, n, c));
+        let m = if t < mesh.mats.len() { mesh.mats[t] as i8 } else { 0 };
+        for p in [pa, pb, pc] {
+            let mut v = Vertex::new(p, n, c);
+            v.normal[3] = m;
+            out.push(v);
+        }
     }
 }
 

@@ -7,6 +7,7 @@
 // same formula as game x, y (cardrive::world_point), so with a car heading east +y is south. In the mesh, Fang X is car x, Fang Y is
 // car z and Fang Z is car y.
 
+use fang::batch::{MAT_ENAMEL, MAT_GLASS, MAT_PLAIN};
 use fang::color::Color;
 use fang::math::{cos, sin, Vec3, TWO_PI};
 use fang::skin::SkinMesh;
@@ -421,6 +422,11 @@ pub fn car_mesh(style: u8, paint: u8) -> SkinMesh {
     let mut wheel = 0usize;
     for b in boxes.iter() {
         let col = role_colour(b.role, style, paint);
+        m.mat = match b.role {
+            ROLE_BODY | ROLE_BED | ROLE_CHROME | ROLE_BLUE | ROLE_RED => MAT_ENAMEL,
+            ROLE_GLASS => MAT_GLASS,
+            _ => MAT_PLAIN,
+        };
         if b.wheel {
             add_wheel(&mut m, 1 + wheel / 2, b, col);
             wheel += 1;

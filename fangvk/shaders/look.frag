@@ -42,6 +42,7 @@ const int BARK = 12;
 const int ROCK = 13;
 const int CONCRETE = 14;
 const int DIRT = 15;
+const int ENAMEL = 17;
 
 // How much of the sun reaches the point: the finest shadow map it is inside, nine taps of the hardware's 2 x 2 filter.
 float sun_shadow(vec3 pos, vec3 n, float nl) {
@@ -169,9 +170,6 @@ void main() {
         float grain = lk_noise(w.xz, 64.0);
         col = mix(col, vec3(dot(col, vec3(0.30, 0.59, 0.11))), 0.75);
         col *= 0.70 + 0.16 * a + 0.12 * b + 0.30 * seen(0.016, pixel) * (grain - 0.5);
-        // cracks: where two smooth fields cross
-        float r = abs(lk_noise(w.xz, 1.0) + 0.35 * lk_noise(w.xz, 8.0) - 0.68);
-        col *= 1.0 - 0.16 * seen(0.03, pixel) * (1.0 - smoothstep(0.0, 0.022, r)) * smoothstep(0.45, 0.6, a);
         spec = 0.10;
         gloss = 12.0;
     } else if (mat == GLASS) {
@@ -179,6 +177,10 @@ void main() {
         mirror = 0.12 + 0.75 * pow(1.0 - max(dot(-view, n), 0.0), 4.0);
         spec = 1.6;
         gloss = 220.0;
+    } else if (mat == ENAMEL) {
+        mirror = 0.05 + 0.45 * pow(1.0 - max(dot(-view, n), 0.0), 4.0);
+        spec = 0.9;
+        gloss = 70.0;
     } else if (mat == FOLIAGE) {
         vec2 q = vec2(w.x + 0.7 * w.y, w.z - 0.6 * w.y);
         float a = lk_noise(q, 4.0);

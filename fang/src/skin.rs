@@ -12,12 +12,14 @@ pub struct SkinMesh {
     pub bones: Vec<u32>,      // bone of each vertex
     pub indices: Vec<u32>,
     pub colors: Vec<Color>, // one per triangle
+    pub mats: Vec<u8>,      // one per triangle: what it is made of (fang::batch MAT_ constants; the software renderer does not look)
+    pub mat: u8,            // what the next triangles are made of
     pub radius: f32,        // bounding radius of the bind pose about the model origin
 }
 
 impl SkinMesh {
     pub fn new() -> SkinMesh {
-        SkinMesh { positions: Vec::new(), bones: Vec::new(), indices: Vec::new(), colors: Vec::new(), radius: 0.0 }
+        SkinMesh { positions: Vec::new(), bones: Vec::new(), indices: Vec::new(), colors: Vec::new(), mats: Vec::new(), mat: 0, radius: 0.0 }
     }
 
     // A vertex at `bind` (a model-space point in the skeleton's rest pose) that follows `bone`.
@@ -37,6 +39,7 @@ impl SkinMesh {
         self.indices.push(b);
         self.indices.push(c);
         self.colors.push(color);
+        self.mats.push(self.mat);
     }
 
     pub fn triangle_count(&self) -> usize {

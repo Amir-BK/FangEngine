@@ -38,6 +38,7 @@ pub struct World {
     pub relief: bool, // the mountain layer (worldgen::relief); FANG_RELIEF=1 turns it on (off by default)
     pub built_detail: u32, // chunks built so far, by variant (counters for the hosts' reports)
     pub built_far: u32,
+    pub epoch: u32, // goes up whenever every chunk is dropped: a copy of a chunk made under another number is of an older world
 }
 
 impl World {
@@ -52,7 +53,7 @@ impl World {
         for _i in 0..(w * w) {
             slots.push(Chunk::empty());
         }
-        let mut world = World { seed: Seed::new(names), seed_idx: 0, live: 0, cache: Cache::new(), look: Look::new(), pal: Pal::new(), slots: slots, radius: R_DEFAULT, rmax: rm, w: w, detail: DETAIL_ALL, organic: false, collide: true, airfield: true, relief: false, built_detail: 0, built_far: 0 };
+        let mut world = World { seed: Seed::new(names), seed_idx: 0, live: 0, cache: Cache::new(), look: Look::new(), pal: Pal::new(), slots: slots, radius: R_DEFAULT, rmax: rm, w: w, detail: DETAIL_ALL, organic: false, collide: true, airfield: true, relief: false, built_detail: 0, built_far: 0, epoch: 0 };
         world.cache.air.on = true;
         world
     }
@@ -75,6 +76,7 @@ impl World {
             self.slots[i] = Chunk::empty();
         }
         self.live = 0;
+        self.epoch = self.epoch.wrapping_add(1);
     }
 
     // Starts over with another seed: every chunk is dropped.

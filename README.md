@@ -371,6 +371,8 @@ biplane stands on the apron: walk up, press `F` to board, and fly.
 
 ### Driving: cars at the kerb
 
+![Driving down a street in the richer look](docs/look-drive.png)
+
 With `FANG_CARS=1` (both renderers; off by default, and then every frame is as before) sedans and pickups
 stand along the streets of the towns, grid and organic. Walk up to one, press `F`, drive it, and get out.
 
