@@ -154,6 +154,7 @@ fn sun_direction(far: bool) -> Vec3 {
 // FAR_RADIUS_FRACTION of the maps' width, with the scenery's lighting, the sun's shadows and the fog. The chunks are drawn over it.
 const FAR_BUDGET: usize = 5000; // the work of a background bake in a frame (FarBaker::step_budget's units, about 1.2 ms), whatever the clock says
 const FAR_UPLOAD_ROWS: usize = 128; // rows of the finished maps sent to the GPU in a frame
+const FAR_HASTE: f64 = 0.8; // a bake is hurried to be done when the camera has this share of its way to FAR_SYNC behind it (FarView::budget)
 const FAR_SYNC: f64 = 0.15625; // the camera may be this far (of the width, each axis) from the centre of the maps before they are all made at once
 const FAR_TRIGGER: f64 = 0.125; // beyond this a new map is baked in the background
 const FAR_RADIUS_FRACTION: f64 = 0.34375; // 0.5 - FAR_TRIGGER - 1/32: what is always inside the maps round the camera
@@ -379,8 +380,8 @@ impl FarView {
         self.upload(gpu);
     }
 
-    // The work of this frame's bake step: FAR_BUDGET, or more if at the camera's speed the maps in use would run out (FAR_SYNC) before
-    // the next ones are in. A function of the camera's path only.
+    // The work of this frame's bake step: FAR_BUDGET, or more if at the camera's speed the next maps would not be in by the time the
+    // camera has covered FAR_HASTE of what is left before the maps in use run out (FAR_SYNC). A function of the camera's path only.
     fn budget(&self, px: f64, py: f64) -> usize {
         if self.speed <= 0.0 {
             return FAR_BUDGET;
@@ -388,7 +389,7 @@ impl FarView {
         let ext = farmap::extent();
         let off = (px - (self.baker.front.ox + ext * 0.5)).abs().max((py - (self.baker.front.oy + ext * 0.5)).abs());
         let spare = (farmap::N / FAR_UPLOAD_ROWS + 16) as f64;
-        let frames = ((ext * FAR_SYNC - off) / self.speed - spare).max(1.0);
+        let frames = (FAR_HASTE * (ext * FAR_SYNC - off) / self.speed - spare).max(1.0);
         FAR_BUDGET.max(((self.baker.cost_left() as f64) * 1.25 / frames) as usize)
     }
 
