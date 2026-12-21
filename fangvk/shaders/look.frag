@@ -43,6 +43,7 @@ const int ROCK = 13;
 const int CONCRETE = 14;
 const int DIRT = 15;
 const int ENAMEL = 17;
+const int INDOOR = 64; // added to a material inside a house
 
 // How much of the sun reaches the point: the finest shadow map it is inside, nine taps of the hardware's 2 x 2 filter.
 float sun_shadow(vec3 pos, vec3 n, float nl) {
@@ -89,6 +90,8 @@ void main() {
     float pixel = max(length(dx), length(dy)); // the size of a pixel on the surface, units
     vec3 col = lk_linear(v_color);
     int mat = int(v_mat + 0.5);
+    bool indoor = mat >= INDOOR;
+    mat = indoor ? mat - INDOOR : mat;
     float spec = 0.0;   // strength of the sun's reflection
     float gloss = 20.0;
     float mirror = 0.0; // share of the sky's reflection
@@ -230,7 +233,7 @@ void main() {
         sun = sun_shadow(pos, gn, clamp(dot(gn, l), 0.0, 1.0)) * lk_cloud_shade(w, l);
     }
     vec3 light = lk_sun(l);
-    vec3 lit = col * (light * (diff * sun) + lk_ambient(n));
+    vec3 lit = col * (light * (diff * sun) + (indoor ? lk_room(n) : lk_ambient(n)));
     if (mirror > 0.0) {
         vec3 r = reflect(view, n);
         r.y = abs(r.y);

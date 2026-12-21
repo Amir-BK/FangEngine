@@ -6,7 +6,7 @@
 // is solid over some heights. A face is drawn only where a solid meets something that is not, so no two faces share a plane and nothing
 // is left open however the walls of a plan meet.
 
-use fang::batch::{Batch, MAT_CONCRETE, MAT_PLAIN, MAT_PLASTER, MAT_SHINGLE, MAT_TILE, MAT_WOOD};
+use fang::batch::{Batch, MAT_CONCRETE, MAT_INDOOR, MAT_PLAIN, MAT_PLASTER, MAT_SHINGLE, MAT_TILE, MAT_WOOD};
 use fang::color::Color;
 use fang::math::Vec3;
 use worldgen::houseplan::{HousePlan, ROOM_BATHROOM, ROOM_BEDROOM, ROOM_HALL, ROOM_KITCHEN, ROOM_LIVING};
@@ -234,10 +234,10 @@ fn sides(b: &mut Batch, fr: &Frame, h: &HouseWalk, pal: &Pal, paint: &Paint, cel
             let other = cells[to as usize];
             let lo = lo.max(h.floor_z(k));
             if other.wall {
-                b.mat = MAT_PLAIN;
+                b.mat = MAT_PLAIN | MAT_INDOOR;
                 face(b, fr, axis, p, u0, u1, lo, hi, dir, paint.trim);
             } else {
-                b.mat = MAT_PLASTER;
+                b.mat = MAT_PLASTER | MAT_INDOOR;
                 face(b, fr, axis, p, u0, u1, lo, hi, dir, room_colour(pal, other.room));
             }
         }
@@ -270,15 +270,15 @@ fn storey(b: &mut Batch, fr: &Frame, h: &HouseWalk, pal: &Pal, paint: &Paint, g:
             let threshold = c.wall && c.door && c.c0 <= fz + 0.01;
             if (!c.wall || threshold) && !c.hole {
                 if c.room == ROOM_KITCHEN || c.room == ROOM_BATHROOM {
-                    b.mat = MAT_CONCRETE;
+                    b.mat = MAT_CONCRETE | MAT_INDOOR;
                     face(b, fr, FACE_H, fz, u0, u1, v0, v1, 1.0, paint.tile);
                 } else {
-                    b.mat = MAT_WOOD;
+                    b.mat = MAT_WOOD | MAT_INDOOR;
                     face(b, fr, FACE_H, fz, u0, u1, v0, v1, 1.0, paint.wood);
                 }
             }
             if !c.wall && !c.up_hole {
-                b.mat = MAT_PLASTER;
+                b.mat = MAT_PLASTER | MAT_INDOOR;
                 face(b, fr, FACE_H, cz, u0, u1, v0, v1, -1.0, paint.ceiling);
             }
             if c.wall && c.c0 < c.c1 {
@@ -293,7 +293,7 @@ fn storey(b: &mut Batch, fr: &Frame, h: &HouseWalk, pal: &Pal, paint: &Paint, g:
             // the edge of the floor round a stair hole, where no wall of the storey below covers it
             if c.hole {
                 let z0 = h.ceil_z(k - 1);
-                b.mat = MAT_PLAIN;
+                b.mat = MAT_PLAIN | MAT_INDOOR;
                 for e in 0..4 {
                     let (oi, oj) = if e == 0 { (i as i32 - 1, j as i32) } else if e == 1 { (i as i32 + 1, j as i32) } else if e == 2 { (i as i32, j as i32 - 1) } else { (i as i32, j as i32 + 1) };
                     if oi < 0 || oj < 0 || oi >= nx as i32 || oj >= ny as i32 {
@@ -320,7 +320,7 @@ fn stair(b: &mut Batch, fr: &Frame, h: &HouseWalk, pal: &Pal, n: usize) {
     let tread_col = pal.hex(0xb07c4c);
     let side_col = pal.hex(0x83603f);
     let riser_col = pal.hex(0xcbb99a);
-    b.mat = MAT_WOOD;
+    b.mat = MAT_WOOD | MAT_INDOOR;
     let along_a = s.up == 1 || s.up == 3;
     let dir = if s.up == 1 || s.up == 2 { 1.0 } else { -1.0 }; // the way it climbs, along its axis
     for t in 0..TREADS {
@@ -351,7 +351,7 @@ fn stair(b: &mut Batch, fr: &Frame, h: &HouseWalk, pal: &Pal, n: usize) {
 fn rail(b: &mut Batch, fr: &Frame, h: &HouseWalk, pal: &Pal, n: usize) {
     let r = h.rails[n];
     let k = r.b;
-    b.mat = MAT_WOOD;
+    b.mat = MAT_WOOD | MAT_INDOOR;
     fr.cuboid(b, k.a0, k.a1, k.f0, k.f1, k.z1 - 3.0, k.z1, pal.hex(0x8a5a34));
     let (lo, hi) = if r.along_i { (k.a0, k.a1) } else { (k.f0, k.f1) };
     let posts = (((hi - lo) / 22.0).ceil() as i32).max(1);
@@ -377,7 +377,7 @@ fn frame(b: &mut Batch, fr: &Frame, pal: &Pal, c: &Cut, rich: bool) {
     let v_in = if out > 0.0 { c.t0 } else { c.t1 };
     let proud_out = if c.side >= 0 && rich { 5.0 } else { 1.5 };
     let (v0, v1) = (v_out + out * proud_out, v_in - out * 1.5);
-    b.mat = MAT_PLAIN;
+    b.mat = if c.side < 0 { MAT_PLAIN | MAT_INDOOR } else { MAT_PLAIN };
     if c.door {
         cut_box(b, fr, c, c.lo - 5.0, c.lo + 1.0, v0, v1, c.z0, c.z1 - 1.0, trim);
         cut_box(b, fr, c, c.hi - 1.0, c.hi + 5.0, v0, v1, c.z0, c.z1 - 1.0, trim);
@@ -404,11 +404,11 @@ fn frame(b: &mut Batch, fr: &Frame, pal: &Pal, c: &Cut, rich: bool) {
 fn leaf(b: &mut Batch, fr: &Frame, h: &HouseWalk, pal: &Pal, n: usize, rich: bool) {
     let l = h.leaves[n];
     let k = l.b;
-    b.mat = MAT_WOOD;
+    b.mat = MAT_WOOD | MAT_INDOOR;
     cuboid(b, fr, &k, pal.door);
     if rich {
         // a knob on each side, near the free end
-        b.mat = MAT_PLAIN;
+        b.mat = MAT_PLAIN | MAT_INDOOR;
         let z = k.z0 + 32.0;
         if l.along_i {
             let u = k.a1 - 6.0;
@@ -468,7 +468,7 @@ fn steps(b: &mut Batch, fr: &Frame, h: &HouseWalk, pal: &Pal) {
 
 // Everything of an open house but its roof. `fr` is the house's frame relative to the chunk.
 pub(crate) fn draw(b: &mut Batch, pal: &Pal, fr: &Frame, h: &HouseWalk, plan: &HousePlan, wall_mat: u8) {
-    let paint = Paint { wall: pal.walls[h.spec.wi], wall_mat: wall_mat, plinth: pal.plinth, trim: pal.marker, ceiling: pal.hex(0xf4f0e6), wood: pal.hex(0x9d6f47), tile: pal.hex(0xbba98c) };
+    let paint = Paint { wall: pal.walls[h.spec.wi], wall_mat: wall_mat, plinth: pal.plinth, trim: pal.marker, ceiling: pal.hex(0xf4f0e6), wood: pal.hex(0x957a60), tile: pal.hex(0xbba98c) };
     // every edge of every wall, hole, room and stair cuts the grid, the same one for every storey, so that the storeys' faces meet
     let mut g = Grid { xs: Vec::new(), ys: Vec::new(), nx: 0, ny: 0 };
     add_line(&mut g.xs, h.a0, h.a0, h.a1);

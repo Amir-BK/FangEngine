@@ -7,7 +7,7 @@ use worldgen::hash::Seed;
 use worldgen::houseplan::{HousePlan, OPEN_FRONT, OPEN_WINDOW};
 use worldgen::terrain::{Ctx, STOREY};
 
-use crate::planfixed::house_plan;
+use worldgen::houseplanner::house_plan;
 use crate::town::{self, HouseSpec};
 
 pub const OUTER_T: f64 = 12.0; // wall thickness, outer and inner

@@ -26,6 +26,7 @@ pub const MAT_ROCK: u8 = 13;
 pub const MAT_CONCRETE: u8 = 14;
 pub const MAT_DIRT: u8 = 15;
 pub const MAT_ENAMEL: u8 = 17; // glossy paint: the body of a car
+pub const MAT_INDOOR: u8 = 64; // added to a material: inside a house, where the light of the room falls on it instead of the sky's
 pub const MAT_PAINT: u8 = 16; // markings on a road: drawn plain, and they throw no shadow
 
 pub struct Batch {

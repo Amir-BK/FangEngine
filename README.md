@@ -404,9 +404,9 @@ through the rooms and up the stair; windows are open holes one sees through, doo
 camera comes in close and stays inside the walls, and zombies collide with the walls as the figure
 does. Cars, the aeroplane and the free-fly camera treat a house as solid, as before. Not there:
 furniture, doors that open and close, three storeys or narrow houses (they stay closed), zombies that
-find their way through a house, and walls that stop a shot or a blow. In the richer look the rooms are
-dim. The plans are hand-made stand-ins (`worldlib/src/planfixed.rs`) until the planner of
-`docs/design/houses.md` is joined in. `tools/check-walk.sh` walks through 19 houses and checks walls,
+find their way through a house, and walls that stop a shot or a blow.
+The plans come from ZombieGame's house planner (`worldgen/src/houseplanner.rs`), one for every
+lot and always the same one. `tools/check-walk.sh` walks through 19 houses and checks walls,
 floors and the camera in every frame.
 
 ## Example: 2D lights (`examples/radiance/`, about 700 lines)

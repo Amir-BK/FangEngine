@@ -21,7 +21,6 @@ pub mod interior;
 pub mod obstacle;
 pub mod onslaught;
 pub mod parkedcars;
-pub mod planfixed;
 pub mod rigdata;
 pub mod scatter;
 pub mod shapes;

@@ -49,6 +49,14 @@ vec3 lk_ambient(vec3 n) {
     return n.y > 0.0 ? mix(side, sky, n.y) : mix(side, below, -n.y);
 }
 
+// The light in a room by day: what comes in at the windows and goes round between the walls, a little warm, brightest on the ceiling
+// (which the floor lights) and different on walls that meet, so that corners show.
+vec3 lk_room(vec3 n) {
+    float side = 0.74 + 0.16 * abs(n.x) + 0.05 * n.z;
+    float k = n.y > 0.0 ? mix(side, 0.92, n.y) : mix(side, 1.02, -n.y);
+    return vec3(1.00, 0.94, 0.85) * k;
+}
+
 // The sky without clouds, in linear light.
 vec3 lk_sky(vec3 ray, vec3 l) {
     float y = max(ray.y, 0.0);

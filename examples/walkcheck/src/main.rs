@@ -351,7 +351,9 @@ fn check_frame(g: &Game, geo: &Geo, t: &mut Tally, last_z: f64) {
         }
     } else {
         // the ground, or the steps at a door
-        z < geo.floor_z(0) + 0.6 && z > g.world.surface(g.ch.x, g.ch.y) - 4.0
+        // (which may lie above the floor on a slope)
+        let ground = g.world.surface(g.ch.x, g.ch.y);
+        z < geo.floor_z(0).max(ground) + 0.6 && z > ground - 4.0
     };
     if !ok {
         t.off_floor += 1;
@@ -1038,7 +1040,8 @@ fn check_house(rep: &mut Report, p: &Pick) {
     if tris.is_none() {
         return;
     }
-    rep.line(tris.unwrap_or(0) < 8000, "triangles of the house's inside are bounded (under 8000)");
+    // the planner's largest houses have about 13500; a chunk with rooms takes 0.7 ms to build on average, 1.5 ms at worst (rustc)
+    rep.line(tris.unwrap_or(0) < 20000, "triangles of the house's inside are bounded (under 20000)");
     wait(&mut g, 10, &mut t, &mut script);
     let res = tour(&mut g, &geo, &mut t, &mut script, 0);
     rep.line(res.ok, &format!("in at the front door, round and out again{}{}", if res.ok { "" } else { ": " }, res.why));

@@ -44,8 +44,8 @@ The switch is `FANG_HOUSES=1` (`Game::enable_houses`). With it off no chunk, obs
 
 **Files.** `worldlib/src/housewalk.rs` stretches a plan over the footprint into walls, holes, floors, stairs, rails, doorsteps and door leaves, and
 answers what walkers and the camera ask. `interior.rs` draws the same lists. `town.rs` draws an open house in place of the closed one (same walls,
-plinth, roof, chimney, porch), `chunk.rs` and `world.rs` hold the third chunk variant, the plans and the queries, `planfixed.rs` holds hand-made
-plans with the planner's signature. `examples/walkcheck` and `tools/check-walk.sh` check it.
+plinth, roof, chimney, porch), `chunk.rs` and `world.rs` hold the third chunk variant, the plans and the queries. The plans are `worldgen::houseplanner::house_plan`'s,
+asked for in one place (`housewalk::make_plan`): 0.4 ms each on average, 2.4 ms at worst (rustc). `examples/walkcheck` and `tools/check-walk.sh` check it.
 
 **As the design says:** which houses open, the footprint, wall thicknesses, door widening, floors 18 above the base and 90 apart, stairs, steps
 outside, plans by the lot's seed, interiors only near (3 chunks, kept to 5), at most one plan a frame, mesh and walls made together.

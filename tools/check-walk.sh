@@ -31,11 +31,14 @@ O=build/walk
 mkdir -p "$O"
 if [ $BUILD = 1 ]; then
   for v in $BUILDS; do
+    ok=1
     case $v in
-      rustc) EXAMPLES=walkcheck bash tools/build-rustc.sh 2>&1 | grep -E '^(error|warning)' -A7 || true ;;
-      dev) EXAMPLES=walkcheck bash tools/build.sh 2>&1 | grep -i -E '^(error|warning)' -A7 || true ;;
-      o3) EXAMPLES=walkcheck OUT_SUFFIX=-o3 bash tools/build.sh -O3 2>&1 | grep -i -E '^(error|warning)' -A7 || true ;;
+      rustc) EXAMPLES=walkcheck bash tools/build-rustc.sh > "$O/build-$v.txt" 2>&1 || ok=0 ;;
+      dev) EXAMPLES=walkcheck bash tools/build.sh > "$O/build-$v.txt" 2>&1 || ok=0 ;;
+      o3) EXAMPLES=walkcheck OUT_SUFFIX=-o3 bash tools/build.sh -O3 > "$O/build-$v.txt" 2>&1 || ok=0 ;;
     esac
+    # never go on with the program of an earlier build
+    if [ $ok = 0 ]; then echo "build $v FAILED" >&2; tail -30 "$O/build-$v.txt" >&2; exit 1; fi
   done
 fi
 status=0
