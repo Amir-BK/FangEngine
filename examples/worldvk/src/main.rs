@@ -1167,6 +1167,9 @@ struct WindowStats {
     fill: u64,
 }
 
+// a `poll` longer than this was a stall of the window system, not of a frame
+const STALL_US: u64 = 50_000;
+
 fn run_window(width: i32, height: i32, explicit_size: bool) {
     let vsync = match std::env::var("FANG_VK_VSYNC") {
         Ok(v) => v != "0",
@@ -1293,6 +1296,11 @@ fn run_window(width: i32, height: i32, explicit_size: bool) {
         let t = Instant::now();
         if let Err(e) = window.poll() {
             fail("window", e);
+        }
+        // Windows keeps `poll` inside its own loop while the window is dragged or resized: that time is not a frame's, so the
+        // clock starts again (no long step, and nothing in the frame times)
+        if micros(t) > STALL_US {
+            last = Instant::now();
         }
         if window.take_resized() {
             let (w, h) = window.size();
@@ -1548,6 +1556,8 @@ fn run_window(width: i32, height: i32, explicit_size: bool) {
             break;
         }
     }
+    // the cursor is free during the report and the GPU teardown
+    window.set_capture(false);
 
     let pool = gpu.pool_stats();
     let n = stats.frames.max(1);
