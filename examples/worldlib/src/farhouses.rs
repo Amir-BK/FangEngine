@@ -23,10 +23,10 @@ use worldgen::airfield::Airfield;
 use worldgen::hash::Seed;
 use worldgen::organic::OLot;
 use worldgen::organic_rng::js_atan2;
-use worldgen::roads::{build_lattice, floor_div, lot_at, organic_radius, OMT, OMT_F, WN};
+use worldgen::roads::{build_lattice, floor_div, lot_at, OMT, OMT_F, WN};
 use worldgen::terrain::Cache;
 
-use crate::farforest::{in_town, towns_near, TreeInst, SPAN_GU, TILE_GU};
+use crate::farforest::{in_town, town_reaches, towns_near, TreeInst, SPAN_GU, TILE_GU};
 use crate::farmap::Layer;
 use crate::gfx::Pal;
 use crate::town::{far_rise, grid_spec_of, house_centre, organic_spec_of, HouseSpec};
@@ -34,6 +34,7 @@ use crate::town::{far_rise, grid_spec_of, house_centre, organic_spec_of, HouseSp
 pub const MARGIN_GU: f64 = 1000.0; // how far outside its tile's corner the record's frame starts
 pub const DIM_MIN: f64 = 300.0; // the smallest width or depth the 3 bits hold
 pub const DIM_STEP: f64 = 75.0;
+pub const PLAN_MARGIN: f64 = 800.0; // an organic town's plan is read by the tiles its circle, widened by this, reaches
 
 fn dim_code(v: f64) -> u32 {
     (((v - DIM_MIN) / DIM_STEP + 0.5).floor().max(0.0).min(7.0)) as u32
@@ -120,12 +121,7 @@ pub fn build_tile(seed: &Seed, cache: &mut Cache, layer: &Layer, pal: &Pal, tx: 
     if organic {
         for k in 0..towns.len() {
             let t = towns[k];
-            let r = organic_radius(&t);
-            let tcx = (t.cx as f64) * OMT_F;
-            let tcy = (t.cy as f64) * OMT_F;
-            let ddx = (ox - tcx).max(tcx - x1).max(0.0);
-            let ddy = (oy - tcy).max(tcy - y1).max(0.0);
-            if ddx * ddx + ddy * ddy >= (r + 800.0) * (r + 800.0) {
+            if !town_reaches(&t, tx, ty, PLAN_MARGIN) {
                 continue;
             }
             let si = cache.org.slot(seed, &mut cache.lakes, &t);

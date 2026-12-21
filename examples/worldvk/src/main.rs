@@ -176,6 +176,7 @@ struct FarView {
     radius: f32,  // renderer units
     forest: [f32; 3],
     water: [f32; 3],
+    shallow: [f32; 3],
     // counters, reported when the run ends
     first_ms: f64,
     bakes: u32,
@@ -224,7 +225,8 @@ impl FarView {
             Err(e) => fail("texture_create", e),
         };
         let pal = &game.world.pal;
-        let wc = pal.c(mix3(pal.water_shallow, pal.water_deep, 0.5));
+        let wc = pal.c(pal.water_deep);
+        let sc = pal.c(mix3(pal.water_shallow, pal.water_deep, 0.25));
         let fc = pal.canopy[0];
         let mut fv = FarView {
             baker: FarBaker::new(),
@@ -237,6 +239,7 @@ impl FarView {
             radius: (farmap::extent() * FAR_RADIUS_FRACTION * 0.01) as f32,
             forest: [(fc.r as f32) / 255.0 * 0.85, (fc.g as f32) / 255.0 * 0.85, (fc.b as f32) / 255.0 * 0.85],
             water: [(wc.r as f32) / 255.0, (wc.g as f32) / 255.0, (wc.b as f32) / 255.0],
+            shallow: [(sc.r as f32) / 255.0, (sc.g as f32) / 255.0, (sc.b as f32) / 255.0],
             first_ms: 0.0,
             bakes: 0,
             sync_bakes: 0,
@@ -370,6 +373,7 @@ impl FarView {
         // the square the chunks fill (chunk (ccx + dx) spans x from ox + dx * 1000), in the maps' frame
         push4(&mut b, (ux - rad * 10.0) as f32, (uz - rad * 10.0) as f32, (ux + (rad + 1.0) * 10.0) as f32, (uz + (rad + 1.0) * 10.0) as f32);
         push4(&mut b, 20.0, if self.depth { 1.0 } else { 0.0 }, camera.near, camera.far);
+        push4(&mut b, self.shallow[0], self.shallow[1], self.shallow[2], 0.0);
         gpu.draw_far(&b);
     }
 
@@ -425,6 +429,7 @@ struct Scene {
     roads: Option<trees::TreeField>,  // the road strips (the same switch; FANG_VK_ROADS=0 leaves them out), made at the first frame
     tree_fill: bool,      // the host is filling the view (the window loop before a measured run): tiles are built many a frame
     tree_far: f32,        // the far plane the trees need (renderer units)
+    air_placed: bool,     // the host placed an airfield ahead of need this frame: the stand-ins make nothing (trees.rs)
     light: Vec3,          // towards the sun
     cars: cardraw::CarDraw, // FANG_CARS=1: the cars on the GPU
 }
@@ -457,6 +462,7 @@ impl Scene {
             houses: None,
             roads: None,
             tree_fill: false,
+            air_placed: false,
             tree_far: if env_on("FANG_VK_FAR") && env_on("FANG_VK_TREES") { trees::far_plane() } else { 0.0 },
             light: sun_direction(env_on("FANG_VK_FAR")),
             cars: cardraw::CarDraw::new(),
@@ -536,19 +542,21 @@ impl Scene {
             }
         }
         if self.trees_on {
-            // the stand-in trees beyond the chunks: tiles are kept between frames (before begin_frame: they upload)
+            // the stand-in trees beyond the chunks: tiles are kept between frames (before begin_frame: they upload); one airfield or town
+            // plan a frame is made for them (trees.rs)
+            let mut may_make = !self.air_placed;
             if self.trees.is_none() {
                 self.trees = Some(trees::TreeField::new(gpu, game, 0));
             }
             if let (Some(tf), Some(fv)) = (self.trees.as_mut(), self.far.as_ref()) {
-                tf.update(gpu, game, &fv.baker.front, self.tree_fill);
+                tf.update(gpu, game, &fv.baker.front, self.tree_fill, &mut may_make);
             }
             if !env_off("FANG_VK_HOUSES") {
                 if self.houses.is_none() {
                     self.houses = Some(trees::TreeField::new(gpu, game, 1));
                 }
                 if let (Some(hf), Some(fv)) = (self.houses.as_mut(), self.far.as_ref()) {
-                    hf.update(gpu, game, &fv.baker.front, self.tree_fill);
+                    hf.update(gpu, game, &fv.baker.front, self.tree_fill, &mut may_make);
                 }
             }
             if !env_off("FANG_VK_ROADS") {
@@ -556,7 +564,7 @@ impl Scene {
                     self.roads = Some(trees::TreeField::new(gpu, game, 2));
                 }
                 if let (Some(rf), Some(fv)) = (self.roads.as_mut(), self.far.as_ref()) {
-                    rf.update(gpu, game, &fv.baker.front, self.tree_fill);
+                    rf.update(gpu, game, &fv.baker.front, self.tree_fill, &mut may_make);
                 }
             }
         }
@@ -705,6 +713,14 @@ fn env_number(name: &str) -> Option<i64> {
 }
 
 // True if an environment variable is set to 1 (FANG_RELIEF=1 turns the mountain layer on).
+// FANG_VK_HUD=0: no text over the picture (for recording clips); read every frame, which costs a microsecond
+fn hud_hidden() -> bool {
+    match std::env::var("FANG_VK_HUD") {
+        Ok(v) => v.trim() == "0",
+        Err(_) => false,
+    }
+}
+
 fn env_on(name: &str) -> bool {
     match std::env::var(name) {
         Ok(v) => v.trim() == "1",
@@ -921,7 +937,9 @@ fn run_offscreen(width: i32, height: i32) {
         timing.triangles += gpu.stats.triangles as u64;
 
         let t = Instant::now();
-        game.draw_hud(&mut fb, scale, gpu.stats.triangles as i32);
+        if !hud_hidden() {
+            game.draw_hud(&mut fb, scale, gpu.stats.triangles as i32);
+        }
         timing.hud += micros(t);
 
         let t = Instant::now();
@@ -1173,6 +1191,9 @@ struct WindowStats {
     fill: u64,
 }
 
+// a `poll` longer than this was a stall of the window system, not of a frame
+const STALL_US: u64 = 50_000;
+
 fn run_window(width: i32, height: i32, explicit_size: bool) {
     let vsync = match std::env::var("FANG_VK_VSYNC") {
         Ok(v) => v != "0",
@@ -1300,6 +1321,11 @@ fn run_window(width: i32, height: i32, explicit_size: bool) {
         if let Err(e) = window.poll() {
             fail("window", e);
         }
+        // Windows keeps `poll` inside its own loop while the window is dragged or resized: that time is not a frame's, so the
+        // clock starts again (no long step, and nothing in the frame times)
+        if micros(t) > STALL_US {
+            last = Instant::now();
+        }
         if window.take_resized() {
             let (w, h) = window.size();
             gpu.note_window_size(w, h);
@@ -1403,9 +1429,10 @@ fn run_window(width: i32, height: i32, explicit_size: bool) {
         let mut built_now: u64 = 0;
         let mut air_us: u64 = 0;
         let mut build_us: u64 = 0;
+        scene.air_placed = false;
         if game.world.airfield {
             let ta = Instant::now();
-            game.world.prefetch_airfields(game.ccx, game.ccy);
+            scene.air_placed = game.world.prefetch_airfields(game.ccx, game.ccy);
             air_us = micros(ta);
         }
         loop {
@@ -1454,6 +1481,9 @@ fn run_window(width: i32, height: i32, explicit_size: bool) {
         x = push_label(&mut items, x + 6 * scale, 76 * scale, scale, "WORST");
         x = push_label(&mut items, x, 76 * scale, scale, &format!("{} MS", tenths(hud_worst_ms)));
         push_label(&mut items, x + 6 * scale, 76 * scale, scale, &short);
+        if hud_hidden() {
+            items.clear();
+        }
         for it in items.iter() {
             gpu.hud_text(it.x, it.y, it.scale, it.color, &it.text);
         }
@@ -1551,6 +1581,8 @@ fn run_window(width: i32, height: i32, explicit_size: bool) {
             break;
         }
     }
+    // the cursor is free during the report and the GPU teardown
+    window.set_capture(false);
 
     let pool = gpu.pool_stats();
     let n = stats.frames.max(1);

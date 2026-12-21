@@ -33,7 +33,9 @@ pub const PAD_MARGIN: f64 = 150.0; // the pad is this much larger than what is d
 pub const GATHER: f64 = 6500.0; // a chunk gathers an airfield whose pad or track is at most this far from the chunk square
 pub const RT_CAP: f64 = 12000.0;
 pub const MAX_REACH: f64 = 61000.0; // the farthest any part of an airfield (bank and track included) can be from its town's centre
-pub const AIR_SLOTS: usize = 64;
+// The towns kept. The distant stand-ins (worldlib's tile_ready) ask for every town within their radius, about a hundred at 12 km, and a
+// cache that cannot hold them all places the same airfields again and again. A slot is under 200 bytes.
+pub const AIR_SLOTS: usize = 256;
 const TRIES: i32 = 24;
 const SPAWN_TRIES: i32 = 64;
 const TRACK_MAX: f64 = 14000.0; // the longest track
@@ -293,17 +295,39 @@ impl AirCache {
         if !self.on {
             return;
         }
-        let mx = (x0 + x1) * 0.5;
-        let my = (y0 + y1) * 0.5;
-        let half = ((x1 - x0) * 0.5 + (y1 - y0) * 0.5) * 0.7072; // the chunk's half diagonal, a little over
         let mut ts: Vec<Town> = Vec::new();
-        self.towns_within(seed, mx, my, GATHER + half, &mut ts);
+        let (mx, my, reach) = self.towns_of_square(seed, x0, y0, x1, y1, &mut ts);
         for k in 0..ts.len() {
             let af = self.get(seed, towns, lakes, &ts[k]);
-            if af.ok && af.gather_distance(mx, my) <= GATHER + half {
+            if af.ok && af.gather_distance(mx, my) <= reach {
                 out.push(af);
             }
         }
+    }
+
+    // The towns `near` asks about for a square (appended to `ts`), the square's middle and the distance it gathers within.
+    fn towns_of_square(&self, seed: &Seed, x0: f64, y0: f64, x1: f64, y1: f64, ts: &mut Vec<Town>) -> (f64, f64, f64) {
+        let mx = (x0 + x1) * 0.5;
+        let my = (y0 + y1) * 0.5;
+        let half = ((x1 - x0) * 0.5 + (y1 - y0) * 0.5) * 0.7072; // the chunk's half diagonal, a little over
+        self.towns_within(seed, mx, my, GATHER + half, ts);
+        (mx, my, GATHER + half)
+    }
+
+    // A town whose airfield `near` would have to place for the square (None: all are cached, or airfields are off), for a caller that
+    // places them one at a time (`get`) before it asks for the square.
+    pub fn missing(&self, seed: &Seed, x0: f64, y0: f64, x1: f64, y1: f64) -> Option<Town> {
+        if !self.on {
+            return None;
+        }
+        let mut ts: Vec<Town> = Vec::new();
+        self.towns_of_square(seed, x0, y0, x1, y1, &mut ts);
+        for k in 0..ts.len() {
+            if !self.is_cached(seed, ts[k].tx, ts[k].ty) {
+                return Some(ts[k]);
+            }
+        }
+        None
     }
 
     // Places one airfield that is missing, among the towns whose airfield could be within `reach` of the point. True if it did.
