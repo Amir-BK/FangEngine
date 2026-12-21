@@ -151,8 +151,8 @@ impl World {
         }
     }
 
-    // Places the airfield of one town that has none yet, among those that can touch what the camera sees (one per call: placing one
-    // takes a few milliseconds). True if it did.
+    // Takes a step towards placing the airfield of one town that has none yet, among those that can touch what the camera sees (a whole
+    // placement takes up to a few tens of milliseconds, a step about 3 at most: worldgen::airfield). True if it did.
     pub fn prefetch_airfields(&mut self, ccx: i32, ccy: i32) -> bool {
         if !self.airfield {
             return false;

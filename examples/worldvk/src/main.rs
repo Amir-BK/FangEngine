@@ -552,7 +552,7 @@ impl Scene {
             }
         }
         if self.trees_on {
-            // the stand-in trees beyond the chunks: tiles are kept between frames (before begin_frame: they upload); one airfield or town
+            // the stand-in trees beyond the chunks: tiles are kept between frames (before begin_frame: they upload); one airfield step or town
             // plan a frame is made for them (trees.rs)
             let mut may_make = !self.air_placed;
             if self.trees.is_none() {
@@ -1191,7 +1191,7 @@ struct WindowStats {
     lag_frames: u64, // frames with anything unbuilt inside the view
     view_tris: u64,  // triangles of the loaded chunks inside the view (before culling), summed over frames
     view_chunks: u64,
-    build_max_us: u64,    // the longest single chunk build, and the longest airfield placement
+    build_max_us: u64,    // the longest single chunk build, and the longest airfield step
     air_max_us: u64,
     filled_frames: u64,   // frames after the view was first full (the lag statistics count these only)
     plain_sum: u64, // chunks in the far variant inside the detail radius (waiting for their upgrade), summed over frames, and the most at once
@@ -1447,7 +1447,7 @@ fn run_window(width: i32, height: i32, explicit_size: bool) {
         game.update(&input);
         let game_us = micros(t);
         // the chunks beyond the 3 x 3: for about stream_ms a frame, the nearest missing one (or the nearest of the wrong variant) first, and at least
-        // one; the airfields the view can touch are placed here too, one a frame (a few milliseconds each)
+        // one; the airfields the view can touch are placed here too, one step of a placement a frame (worldgen::airfield)
         let t = Instant::now();
         let mut built_now: u64 = 0;
         let mut air_us: u64 = 0;
@@ -1611,7 +1611,7 @@ fn run_window(width: i32, height: i32, explicit_size: bool) {
     let n = stats.frames.max(1);
     let mean = stats.sum_ms / (n as f64);
     eprintln!(
-        "worldvk: summary: {} | present {} | {} frames ({} measured) | frame time mean {:.2} ms ({:.1} fps) worst {:.2} ms | per frame us: poll {} game {} upload {} record {} hud {} fence-wait {} acquire {} submit {} present {} | horde us: sim {} prepare {} pose {} fill {} (prepare, pose and fill are part of record) | far view: stream {} us, {} chunks built ({:.1}/s), longest chunk build {} us, longest airfield placement {} us, unbuilt frontier lag (after the view was first full) mean {:.2} max {:.2} chunks ({} of {} frames behind), chunks inside the detail radius still in the far variant mean {} max {}, in view {} chunks {} triangles, pool {} blocks {} MB reserved {} MB used (view {}, max {}, detail {}) | {} triangles drawn | swapchain rebuilt {} times, now {}x{} | frame {}x{} (made again {} times, {}) | input: keys seen {:#x} buttons seen {} mouse travel dx {} dy {} wheel {}",
+        "worldvk: summary: {} | present {} | {} frames ({} measured) | frame time mean {:.2} ms ({:.1} fps) worst {:.2} ms | per frame us: poll {} game {} upload {} record {} hud {} fence-wait {} acquire {} submit {} present {} | horde us: sim {} prepare {} pose {} fill {} (prepare, pose and fill are part of record) | far view: stream {} us, {} chunks built ({:.1}/s), longest chunk build {} us, longest airfield step {} us, unbuilt frontier lag (after the view was first full) mean {:.2} max {:.2} chunks ({} of {} frames behind), chunks inside the detail radius still in the far variant mean {} max {}, in view {} chunks {} triangles, pool {} blocks {} MB reserved {} MB used (view {}, max {}, detail {}) | {} triangles drawn | swapchain rebuilt {} times, now {}x{} | frame {}x{} (made again {} times, {}) | input: keys seen {:#x} buttons seen {} mouse travel dx {} dy {} wheel {}",
         gpu.device_name(),
         gpu.present_mode_name(),
         frame,
