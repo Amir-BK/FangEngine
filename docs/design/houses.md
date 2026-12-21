@@ -12,6 +12,14 @@ stairs.js, stairs-reach.js; the walls and windows of `planTemplate` (plan-walls.
 order, so a golden comparison with the JavaScript is exact: whole plans, every seed, no tolerance. Then `house_plan(...)` turns the result
 into `HousePlan`. No furniture yet.
 
+Built (`examples/worldgen/src/house*.rs`, `houseplanner.rs` has `house_plan`; `tools/check-houses.sh` checks it): the golden text of 600 plans
+(bungalow 2 x 2, bungalow 3 x 2, family 3 x 2, seeds 0..199) is byte-identical to the JavaScript's, and 3600 converted plans pass the
+eight properties of `housecheck`. Differences from the JavaScript: door swings and double doors are not ported (the plan text has no
+flags for them); the reachability test for stairs is brute force over the walls, not the game's grid search (the stairs match on the golden seeds, nothing more is claimed); the WFC has no propagation
+because no pair of residential tiles is forbidden, so only the collapse is ported; `house_plan` retries seeds s .. s + 15 (16 tries) when a
+plan falls back to one room or a family house has no stair that fits, and no seed of 0..1199 needed a retry. Timing (rustc, WSL, seeds 0..999):
+one storey mean 0.02 to 0.04 ms, worst 2 ms; two storeys mean 3.7 ms, worst 17 ms.
+
 ## 2. The house in the world (worldlib)
 
 - **The footprint does not change.** A plan is a grid of cells (24 or 36 across, 24 deep) stretched over the `HouseSpec`'s w and d. Walls have
