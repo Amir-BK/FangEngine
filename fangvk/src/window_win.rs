@@ -585,8 +585,10 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
 }
 
 // The FANG_VK_WINTEST=1 self-test, run from `poll` on a window that is not shown: a move, a resize and a menu loop of Windows' own,
-// each entered and left with posted messages, and a WM_CLOSE inside one. The thread is put on a desktop of its own first, so the
-// loops can move the cursor and open menus without touching the user's. Every `poll` that returns inside a loop is one frame.
+// each entered and left with posted messages, and a WM_CLOSE inside one. Move and size are asked for in their mouse forms: the
+// keyboard forms (the plain SC_MOVE, SC_SIZE and the arrow keys) move the real cursor, from any desktop. The thread is put on a
+// desktop of its own first, so that nothing of the loops (a menu, a drag outline) is on the screen. Every `poll` that returns inside
+// a loop is one frame.
 struct WinTest {
     case: usize,   // 0 move, 1 size, 2 menu, 3 close
     polls: u32,    // polls since the case started
@@ -610,6 +612,28 @@ fn private_desktop() -> bool {
     desktop != 0 && unsafe { SetThreadDesktop(desktop) } != 0
 }
 
+// The mouse forms of move and size only start with the left button down: this says so to this thread alone.
+fn wintest_button(down: bool) {
+    let mut keys = [0u8; 256];
+    keys[1] = if down { 0x80 } else { 0 }; // VK_LBUTTON
+    // SAFETY: the 256 bytes the call reads
+    unsafe { SetKeyboardState(keys.as_ptr()) };
+}
+
+// The self-test's resize from outside the size loop; a height of 0 leaves no client area.
+fn wintest_resize(hwnd: HWND, w: i32, h: i32) {
+    let mut rect = RECT { left: 0, top: 0, right: w, bottom: h };
+    // SAFETY: a valid rectangle
+    unsafe { AdjustWindowRectEx(&mut rect, WS_OVERLAPPEDWINDOW, 0, 0) };
+    let outer = if h == 0 { 0 } else { rect.bottom - rect.top };
+    // SAFETY: a valid window
+    unsafe { SetWindowPos(hwnd, 0, 0, 0, rect.right - rect.left, outer, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE) };
+    let mut client = RECT { left: 0, top: 0, right: 0, bottom: 0 };
+    // SAFETY: a valid window and out pointer
+    unsafe { GetClientRect(hwnd, &mut client) };
+    eprintln!("wintest: inside the size loop: asked for a client of {}x{}, it is {}x{}", w, h, client.right, client.bottom);
+}
+
 impl WinTest {
     fn new() -> WinTest {
         WinTest { case: 0, polls: 0, inside: 0, leaving: false, failed: false, closing: false, since: std::time::Instant::now(), sizes: Vec::new() }
@@ -621,10 +645,12 @@ impl WinTest {
         s.closed = true; // ends the run
     }
 
-    // Before a `poll` dispatches: posts what the case needs next.
-    fn step(&mut self, s: &mut State) {
+    // Before a `poll` dispatches: posts what the case needs next. The result is a client size the caller is to set now (setting it
+    // runs the window procedure, so it cannot be done here, where the State is borrowed).
+    fn step(&mut self, s: &mut State) -> Option<(i32, i32)> {
+        let mut resize = None;
         if self.failed || self.closing {
-            return;
+            return None;
         }
         let hwnd = s.hwnd;
         let post = |msg: u32, wparam: usize, lparam: isize| {
@@ -634,16 +660,17 @@ impl WinTest {
         self.polls += 1;
         // the first polls of the run are left alone; then the loop is asked for
         if self.case == 0 && self.polls < 20 {
-            return;
+            return None;
         }
         let start = if self.case == 0 { 20 } else { 2 };
         if self.polls == start {
+            wintest_button(self.case != 2);
             match self.case {
-                1 => post(WM_SYSCOMMAND, SC_SIZE, 0),
+                1 => post(WM_SYSCOMMAND, SC_SIZE_BOTTOMRIGHT, 0),
                 2 => post(WM_SYSCOMMAND, SC_KEYMENU, 32),
-                _ => post(WM_SYSCOMMAND, SC_MOVE, 0),
+                _ => post(WM_SYSCOMMAND, SC_MOVE_MOUSE, 0),
             }
-            return;
+            return None;
         }
         if s.modal != 0 {
             if self.inside == 0 {
@@ -655,34 +682,20 @@ impl WinTest {
                 if self.sizes.last() != Some(&size) {
                     self.sizes.push(size);
                 }
-                // the arrows are the loop's own keyboard resizing: the first picks the edge, the next ones move it
-                if self.inside >= 5 && self.inside <= 8 {
-                    post(WM_KEYDOWN, VK_RIGHT, 0);
-                }
-                // and sizes set from outside, one of them with no client area
+                // sizes set from outside the loop, one of them with no client area (there is no mouse to drag the edge with)
                 let other = if self.inside == 15 { Some((800, 450)) } else if self.inside == 22 { Some((400, 0)) } else if self.inside == 30 { Some((960, 540)) } else { None };
-                if let Some((w, h)) = other {
-                    let mut rect = RECT { left: 0, top: 0, right: w, bottom: h };
-                    // SAFETY: a valid rectangle, then a valid window
-                    unsafe {
-                        AdjustWindowRectEx(&mut rect, WS_OVERLAPPEDWINDOW, 0, 0);
-                        SetWindowPos(hwnd, 0, 0, 0, rect.right - rect.left, if h == 0 { 0 } else { rect.bottom - rect.top }, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
-                    }
-                    let mut client = RECT { left: 0, top: 0, right: 0, bottom: 0 };
-                    // SAFETY: a valid window and out pointer
-                    unsafe { GetClientRect(hwnd, &mut client) };
-                    eprintln!("wintest: inside the size loop: asked for a client of {}x{}, it is {}x{}", w, h, client.right, client.bottom);
-                }
+                resize = other;
             }
             if self.inside >= WINTEST_FRAMES && !self.leaving {
                 self.leaving = true;
                 if self.case == 3 {
                     self.closing = true;
                     post(WM_CLOSE, 0, 0);
-                } else if self.case == 1 {
-                    post(WM_KEYDOWN, VK_RETURN, 0); // accepts the size
-                } else {
+                } else if self.case == 2 {
                     post(WM_CANCELMODE, 0, 0);
+                } else {
+                    wintest_button(false);
+                    post(WM_LBUTTONUP, 0, 0); // the button that the drag is of is let go
                 }
             }
             if self.inside > 10 * WINTEST_FRAMES {
@@ -692,7 +705,7 @@ impl WinTest {
             // out of the loop again
             if self.inside < WINTEST_FRAMES {
                 self.fail(s, "the modal loop ended by itself");
-                return;
+                return None;
             }
             let ms = (self.since.elapsed().as_micros() as f64) / 1000.0 / (self.inside as f64);
             eprintln!("wintest: PASS {}: {} frames inside the modal loop ({:.1} ms each), then out of it", WINTEST_CASES[self.case], self.inside, ms);
@@ -700,7 +713,7 @@ impl WinTest {
                 eprintln!("wintest: client sizes seen inside the size loop: {:?}", self.sizes);
                 if self.sizes.len() < 3 {
                     self.fail(s, "the size did not change inside the loop");
-                    return;
+                    return None;
                 }
             }
             self.case += 1;
@@ -710,6 +723,7 @@ impl WinTest {
         } else if self.polls > start + 20 {
             self.fail(s, "no modal loop was entered");
         }
+        resize
     }
 
     // When the window goes: `unwound` says that no modal loop was left suspended.
@@ -947,8 +961,12 @@ impl Window {
     pub fn poll(&mut self) -> Result<(), String> {
         let state = self.state;
         if let Some(t) = self.test.as_mut() {
-            // SAFETY: the State lives as long as the Window; nothing else refers to it here
-            t.step(unsafe { &mut *state });
+            // SAFETY: the State lives as long as the Window; nothing else refers to it during `step`, which calls nothing that sends
+            // a message
+            let resize = t.step(unsafe { &mut *state });
+            if let Some((w, h)) = resize {
+                wintest_resize(self.hwnd, w, h);
+            }
         }
         if self.s().pump_fiber == 0 {
             dispatch_messages();

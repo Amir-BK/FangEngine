@@ -78,8 +78,9 @@ pub const WM_ENTERMENULOOP: u32 = 0x0211;
 pub const WM_EXITMENULOOP: u32 = 0x0212;
 pub const WM_ENTERSIZEMOVE: u32 = 0x0231;
 pub const WM_EXITSIZEMOVE: u32 = 0x0232;
-pub const SC_SIZE: usize = 0xF000;
-pub const SC_MOVE: usize = 0xF010;
+// the low four bits say the mouse form, which drags from where the cursor is (the plain SC_MOVE and SC_SIZE are the keyboard's)
+pub const SC_SIZE_BOTTOMRIGHT: usize = 0xF000 + 8;
+pub const SC_MOVE_MOUSE: usize = 0xF010 + 2;
 pub const SC_KEYMENU: usize = 0xF100;
 
 pub const FIBER_FLAG_FLOAT_SWITCH: u32 = 1;
@@ -218,6 +219,7 @@ unsafe extern "system" {
     pub fn SendMessageW(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT;
     pub fn CreateDesktopW(name: *const u16, device: *const u16, devmode: *const u8, flags: u32, access: u32, security: *const u8) -> usize;
     pub fn SetThreadDesktop(desktop: usize) -> i32;
+    pub fn SetKeyboardState(state: *const u8) -> i32; // the calling thread's idea of the keys, nothing outside it
 }
 
 // ---- the Vulkan loader (vulkan-1.dll; the build script links an import library made from the names in sys.rs and here) -----
