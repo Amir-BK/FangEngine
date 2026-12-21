@@ -4,7 +4,9 @@
 // checks against is worked out here from the plan and the lot, not from the game's collision lists.
 //   walkcheck            PASS / FAIL lines, "ALL PASS" last, exit status 1 on a failure; the same text every run
 //   walkcheck list       the houses taken
-//   walkcheck route K    a script of input for bridge/snapshot.mjs that walks from the spawn into house K (of list), upstairs if it can
+//   walkcheck views K    camera positions for tools/shot.sh looking at house K (of list) and into its rooms
+//   walkcheck route K N  a script of input for bridge/snapshot.mjs that walks from the spawn to house K (of list) and stops in its room
+//                        N (counted from 1 through the storeys; 0: outside the front door)
 
 use fang::batch::Batch;
 use fang::host::{Input, KEY_LEFT, KEY_O, KEY_RIGHT, KEY_THRUST, KEY_UP};
@@ -18,6 +20,7 @@ use worldlib::town::HouseSpec;
 use worldlib::world::World;
 
 const DT: f32 = 1.0 / 60.0;
+const SHOT_DT: f32 = 0.016; // bridge/snapshot.mjs's frame, so that a route replays there as it was walked here
 
 fn mix(h: u64, v: u64) -> u64 {
     (h ^ v).wrapping_mul(1099511628211)
@@ -276,13 +279,14 @@ struct Tally {
     cam_line: u32,
     plans_max: u32,
     builds_max: u32,
+    dt: f32,      // the frame's length for walk and wait
     outside: u32, // frames in a row with the camera out of doors and the figure well inside
     first: Vec<String>,
 }
 
 impl Tally {
     fn new() -> Tally {
-        Tally { frames: 0, in_wall: 0, off_floor: 0, steep: 0, cam_wall: 0, cam_line: 0, plans_max: 0, builds_max: 0, outside: 0, first: Vec::new() }
+        Tally { frames: 0, in_wall: 0, off_floor: 0, steep: 0, cam_wall: 0, cam_line: 0, plans_max: 0, builds_max: 0, dt: DT, outside: 0, first: Vec::new() }
     }
 
     fn note(&mut self, what: &str, a: f64, f: f64, z: f64) {
@@ -596,6 +600,7 @@ fn walk(g: &mut Game, geo: &Geo, path: &Vec<(f64, f64)>, t: &mut Tally, script: 
                 keys |= KEY_THRUST; // walk
             }
             let mut i = input(keys);
+            i.dt = t.dt;
             i.dx = mdx;
             let last_z = g.ch.z;
             frame(g, &i, t);
@@ -609,7 +614,9 @@ fn walk(g: &mut Game, geo: &Geo, path: &Vec<(f64, f64)>, t: &mut Tally, script: 
 // Stands still for n frames.
 fn wait(g: &mut Game, n: u32, t: &mut Tally, script: &mut Vec<(u64, i32)>) {
     for _i in 0..n {
-        frame(g, &input(0), t);
+        let mut i = input(0);
+        i.dt = t.dt;
+        frame(g, &i, t);
         script.push((0, 0));
     }
 }
@@ -789,9 +796,9 @@ struct Walked {
     climbed: bool, // the stair took the figure the way the plan says, and back
 }
 
-// In at the front door, into every room, up the stair and into every room there, down and out. `upstairs_end`: stop upstairs (for
-// pictures).
-fn tour(g: &mut Game, geo: &Geo, t: &mut Tally, script: &mut Vec<(u64, i32)>, upstairs_end: bool) -> Walked {
+// In at the front door, into every room, up the stair and into every room there, down and out. `stop` > 0: stop in that room, counted
+// from 1 through the storeys (for pictures).
+fn tour(g: &mut Game, geo: &Geo, t: &mut Tally, script: &mut Vec<(u64, i32)>, stop: u32) -> Walked {
     let mut scratch = Vec::new();
     let mut res = Walked { ok: true, rooms: 0, reached: 0, why: String::new(), climbed: true };
     let door = front_door(geo);
@@ -856,10 +863,32 @@ fn tour(g: &mut Game, geo: &Geo, t: &mut Tally, script: &mut Vec<(u64, i32)>, up
                 res.reached += 1;
             }
             wait(g, 20, t, script);
+            if res.rooms == stop {
+                // turn to where the room is widest open: the corner of it farthest from here
+                let mut far = (a, f);
+                let mut fd = 0.0;
+                for q in 0..rects.len() {
+                    for c in 0..4 {
+                        let p = (if c % 2 == 0 { rects[q].a0 } else { rects[q].a1 }, if c < 2 { rects[q].f0 } else { rects[q].f1 });
+                        let d = (p.0 - a) * (p.0 - a) + (p.1 - f) * (p.1 - f);
+                        if d > fd {
+                            fd = d;
+                            far = p;
+                        }
+                    }
+                }
+                let (x, y) = housewalk::to_world(&geo.spec, far.0, far.1);
+                let want = atan2(-(x - g.ch.x) as f32, -(y - g.ch.y) as f32);
+                let mdx = (-wrap_angle(want - g.boom.yaw) / MOUSE_SENS).round() as i32;
+                let mut i = input(0);
+                i.dt = t.dt;
+                i.dx = mdx;
+                frame(g, &i, t);
+                script.push((0, mdx));
+                wait(g, 60, t, script);
+                return res;
+            }
         }
-    }
-    if upstairs_end {
-        return res;
     }
     if geo.spec.storeys > 1 {
         let (foot, head) = geo.stair_ends();
@@ -927,7 +956,7 @@ fn check_house(rep: &mut Report, p: &Pick) {
     }
     rep.line(tris.unwrap_or(0) < 8000, "triangles of the house's inside are bounded (under 8000)");
     wait(&mut g, 10, &mut t, &mut script);
-    let res = tour(&mut g, &geo, &mut t, &mut script, false);
+    let res = tour(&mut g, &geo, &mut t, &mut script, 0);
     rep.line(res.ok, &format!("in at the front door, round and out again{}{}", if res.ok { "" } else { ": " }, res.why));
     rep.line(res.reached == res.rooms, &format!("every room reached ({} of {})", res.reached, res.rooms));
     if geo.spec.storeys > 1 {
@@ -1149,8 +1178,154 @@ fn run_checks() -> bool {
     rep.fails == 0
 }
 
+// A view of the house from (a, f) towards (b, g), for tools/shot.sh: X Y ALT HEADING PITCH.
+fn view(geo: &Geo, name: &str, from: (f64, f64), to: (f64, f64), alt: f64, pitch: i32) {
+    let (x, y) = housewalk::to_world(&geo.spec, from.0, from.1);
+    let (u, v) = housewalk::to_world(&geo.spec, to.0, to.1);
+    let mut h = (atan2((u - x) as f32, -(v - y) as f32) * 57.29578).round() as i32;
+    if h < 0 {
+        h += 360;
+    }
+    println!("{} {} {} {} {} {}", name, x.round() as i64, y.round() as i64, alt.round() as i64, h, pitch);
+}
+
+// Views of house n of the list: the front door from the street, every room from a corner of it, the stair from below and above.
+fn print_views(p: &Pick) {
+    let g = new_game(p.organic, true);
+    let geo = geo_of(&g, &p.spec);
+    let door = front_door(&geo);
+    let street = door_point(&geo, &door, 230.0);
+    let aside = if door.along_i { (street.0 + 90.0, street.1) } else { (street.0, street.1 + 90.0) };
+    view(&geo, "street", aside, door_point(&geo, &door, 0.0), geo.floor_z(0) + 80.0, -6);
+    for k in 0..geo.spec.storeys as usize {
+        for r in 0..geo.plan.floors[k].rooms.len() {
+            let (rects, mid) = room_rects(&geo, k, r);
+            let q = rects[0];
+            let corner = (q.a0 + 22.0, q.f0 + 22.0);
+            let other = (q.a1 - 22.0, q.f1 - 22.0);
+            let kind = geo.plan.floors[k].rooms[r].kind;
+            view(&geo, &format!("floor{}-room{}-kind{}-a", k, r, kind), corner, mid, geo.floor_z(k) + 62.0, -16);
+            view(&geo, &format!("floor{}-room{}-kind{}-b", k, r, kind), other, mid, geo.floor_z(k) + 62.0, -16);
+        }
+    }
+    if geo.spec.storeys > 1 {
+        let (foot, head) = geo.stair_ends();
+        view(&geo, "stair-below", foot, head, geo.floor_z(0) + 55.0, 14);
+        view(&geo, "stair-above", head, foot, geo.floor_z(1) + 66.0, -34);
+    }
+}
+
+// A way from the spawn over open ground to a point of the world, on a coarse grid.
+fn overland(g: &Game, to: (f64, f64)) -> Vec<(f64, f64)> {
+    let step = 16.0;
+    let x0 = g.ch.x.min(to.0) - 600.0;
+    let y0 = g.ch.y.min(to.1) - 600.0;
+    let nx = (((g.ch.x - to.0).abs() + 1200.0) / step) as usize + 1;
+    let ny = (((g.ch.y - to.1).abs() + 1200.0) / step) as usize + 1;
+    let mut scratch = Vec::new();
+    let mut from: Vec<i32> = vec![-1; nx * ny];
+    let mut queue: Vec<usize> = Vec::new();
+    let si = ((g.ch.x - x0) / step).round() as usize;
+    let sj = ((g.ch.y - y0) / step).round() as usize;
+    let gi = ((to.0 - x0) / step).round() as usize;
+    let gj = ((to.1 - y0) / step).round() as usize;
+    from[sj * nx + si] = (sj * nx + si) as i32;
+    queue.push(sj * nx + si);
+    let mut head = 0;
+    while head < queue.len() && from[gj * nx + gi] < 0 {
+        let at = queue[head];
+        head += 1;
+        for e in 0..4 {
+            let i = (at % nx) as i32 + if e == 0 { 1 } else if e == 1 { -1 } else { 0 };
+            let j = (at / nx) as i32 + if e == 2 { 1 } else if e == 3 { -1 } else { 0 };
+            if i < 0 || j < 0 || i >= nx as i32 || j >= ny as i32 {
+                continue;
+            }
+            let next = (j as usize) * nx + i as usize;
+            if from[next] >= 0 {
+                continue;
+            }
+            let x = x0 + (i as f64) * step;
+            let y = y0 + (j as f64) * step;
+            if free(g, x, y, g.world.footing(x, y), 20.0, &mut scratch) {
+                from[next] = at as i32;
+                queue.push(next);
+            }
+        }
+    }
+    let mut path: Vec<(f64, f64)> = Vec::new();
+    let mut at = gj * nx + gi;
+    if from[at] < 0 {
+        return path;
+    }
+    while from[at] as usize != at {
+        path.push((x0 + ((at % nx) as f64) * step, y0 + ((at / nx) as f64) * step));
+        at = from[at] as usize;
+    }
+    path.reverse();
+    path
+}
+
+// The input that takes the figure from the spawn into house n, to stop in its room number `room`: [[frames,keys,dx,dy,buttons,wheel]].
+fn print_route(p: &Pick, room: u32) {
+    let mut g = new_game(p.organic, true);
+    let geo = geo_of(&g, &p.spec);
+    let door = front_door(&geo);
+    let street = door_point(&geo, &door, 150.0);
+    let (x, y) = housewalk::to_world(&geo.spec, street.0, street.1);
+    let mut t = Tally::new();
+    t.dt = SHOT_DT;
+    let mut script: Vec<(u64, i32)> = Vec::new();
+    wait(&mut g, 30, &mut t, &mut script);
+    let way = overland(&g, (x, y));
+    let mut local: Vec<(f64, f64)> = Vec::new();
+    for n in 0..way.len() {
+        if n % 6 == 5 || n + 1 == way.len() {
+            local.push(housewalk::to_local(&geo.spec, way[n].0, way[n].1));
+        }
+    }
+    let there = local.len() > 0 && walk(&mut g, &geo, &local, &mut t, &mut script);
+    wait(&mut g, 60, &mut t, &mut script);
+    if there && room > 0 {
+        tour(&mut g, &geo, &mut t, &mut script, room);
+    }
+    eprintln!("route ends at {},{} height {}", g.ch.x.round() as i64, g.ch.y.round() as i64, g.ch.z.round() as i64);
+    let mut out = String::from("[");
+    let mut n = 0;
+    while n < script.len() {
+        let mut m = n + 1;
+        while m < script.len() && script[m] == script[n] {
+            m += 1;
+        }
+        if n > 0 {
+            out.push(',');
+        }
+        out.push_str(&format!("[{},{},{},0,0,0]", m - n, script[n].0, script[n].1));
+        n = m;
+    }
+    out.push(']');
+    println!("{}", out);
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().collect();
+    if args.len() > 2 && args[1] == "route" {
+        let mut picks: Vec<Pick> = Vec::new();
+        let mut closed: Vec<Pick> = Vec::new();
+        pick_houses(&mut picks, &mut closed);
+        let n: usize = args[2].parse().unwrap_or(0);
+        let room: u32 = if args.len() > 3 { args[3].parse().unwrap_or(0) } else { 0 };
+        print_route(&picks[n.min(picks.len() - 1)], room);
+        return;
+    }
+    if args.len() > 2 && args[1] == "views" {
+        let mut picks: Vec<Pick> = Vec::new();
+        let mut closed: Vec<Pick> = Vec::new();
+        pick_houses(&mut picks, &mut closed);
+        let n: usize = args[2].parse().unwrap_or(0);
+        print_views(&picks[n.min(picks.len() - 1)]);
+        return;
+    }
     if args.len() > 1 && args[1] == "list" {
         let mut picks: Vec<Pick> = Vec::new();
         let mut closed: Vec<Pick> = Vec::new();

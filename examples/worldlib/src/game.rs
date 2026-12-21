@@ -215,12 +215,13 @@ impl Game {
         }
     }
 
-    // Walk-in houses (FANG_HOUSES=1 in the binaries): the current seed begun again, as at the start.
+    // Walk-in houses (FANG_HOUSES=1 in the binaries). Every chunk is dropped; the ones round the camera are made again at once, and
+    // nothing else moves.
     pub fn enable_houses(&mut self) {
         self.world.set_houses(true);
-        let idx = self.world.seed_idx;
-        begin_seed(&mut self.world, &mut self.cam, &mut self.ch, &mut self.boom, idx);
-        self.snap = true;
+        let ccx = (self.cam.x / 1000.0).floor() as i32;
+        let ccy = (self.cam.y / 1000.0).floor() as i32;
+        self.world.stream(ccx, ccy, 3, 0);
     }
 
     // Puts cars in the world (FANG_CARS=1 in the binaries).
