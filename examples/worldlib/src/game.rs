@@ -23,6 +23,9 @@
 //   throttle up: shift, page up, mouse wheel up   throttle down: ctrl, page down, mouse wheel down, X (flying has the wheel while aboard, free-fly speed otherwise)
 //   space  wheel brakes (the parking brake is on when boarding; the first throttle-up key or a tap of space lets it go; the lever's first 30 percent ask for a taxi speed)
 //   R flaps (0, 1/2, full)   V camera (chase, cockpit, fly-by)   B assist on / off   the mouse moves a virtual stick.
+//   FANG_CARS=1 (both binaries; off by default, and then nothing changes) parks cars at the kerbs of the towns (cars.rs). F near one
+//   gets in (the plane keeps F when it is nearer): up / down or W / S drive and brake (then reverse), left / right or A / D steer,
+//   space handbrake, the mouse looks around, F gets out once slow. C and G do nothing in a car.
 //   FANG_AUTOPILOT=takeoff|circuit (both binaries) boards, taxis, takes off and flies by itself; FANG_FLIGHT_CAM=chase|cockpit|flyby.
 
 use fang::color::Color;
@@ -35,6 +38,8 @@ use worldgen::airfield::Airfield;
 use worldgen::biome::{biome_at, biome_name, DESERT, SWAMP};
 use worldgen::roads::{hub, town_at};
 
+use crate::cardrive::KMH_PER_SPEED;
+use crate::cars::{Cars, EXIT_SPEED};
 use crate::character::{Boom, Character, BODY_RADIUS, GAIT_NAMES};
 use crate::chunk::WATER_Y;
 use crate::flight::{self, Flight, PlaneView, GU};
@@ -125,6 +130,7 @@ pub struct Game {
     pub char_mode: bool,
     pub onslaught: Onslaught,
     pub flight: Option<Flight>, // the aeroplane (flight.rs); present when the world has airfields
+    pub cars: Option<Cars>,     // the cars (cars.rs); present with FANG_CARS=1 (enable_cars)
     pub alt_cap: f64, // the free-fly camera goes no higher than this, game units
     pub host_streams: bool, // the host builds the chunks beyond the 3 x 3 itself (a timed loop, world.build_next); update() builds none
     obs_scratch: Vec<Obstacle>,
@@ -180,6 +186,7 @@ impl Game {
             char_mode: true,
             onslaught: Onslaught::new(),
             flight: flight,
+            cars: None,
             alt_cap: 14000.0,
             host_streams: false,
             obs_scratch: Vec::new(),
@@ -203,6 +210,68 @@ impl Game {
             reach: (world::R_DEFAULT * 10) as f32,
             cam_pos: Vec3::ZERO,
             cam_orient: Quat::IDENTITY,
+        }
+    }
+
+    // Puts cars in the world (FANG_CARS=1 in the binaries).
+    pub fn enable_cars(&mut self) {
+        self.cars = Some(Cars::new());
+    }
+
+    // Is the player in a car?
+    pub fn driving(&self) -> bool {
+        match &self.cars {
+            Some(c) => c.driving(),
+            None => false,
+        }
+    }
+
+    // The car F would take: one within reach of the figure, unless the plane is in reach and nearer.
+    pub fn car_in_reach(&self) -> Option<(f64, usize, usize)> {
+        let cars = match &self.cars {
+            Some(c) => c,
+            None => return None,
+        };
+        if !self.char_mode || self.aboard() || cars.driving() {
+            return None;
+        }
+        let car = match cars.in_reach(self.ch.x, self.ch.y) {
+            Some(c) => c,
+            None => return None,
+        };
+        if self.plane_in_reach() {
+            if let Some(f) = &self.flight {
+                if f.axis_distance(self.ch.x, self.ch.y) - 1.7 * GU <= car.0 {
+                    return None;
+                }
+            }
+        }
+        Some(car)
+    }
+
+    // F in a car: the figure beside it, the boom camera behind, once the car is slow and there is room.
+    fn leave_car(&mut self) {
+        let mut out: Option<(f64, f64, f32)> = None;
+        if let Some(c) = self.cars.as_mut() {
+            out = c.leave(&mut self.world, self.flight.as_ref());
+        }
+        if let Some((x, y, yaw)) = out {
+            self.ch.place(x, y, yaw);
+            self.ch.ground(&self.world);
+            self.boom = Boom::new(yaw);
+            self.cam.x = x;
+            self.cam.y = y;
+            self.snap = true;
+        }
+    }
+
+    // The world is about to change under the car (another seed or town layout): the player is out, the car stays behind.
+    fn abandon_car(&mut self) {
+        if let Some(c) = self.cars.as_mut() {
+            if c.driving() {
+                c.abandon(&mut self.world);
+                self.snap = true;
+            }
         }
     }
 
@@ -297,7 +366,7 @@ impl Game {
 
     // The figure is drawn unless it is in the plane.
     pub fn character_visible(&self) -> bool {
-        !self.aboard()
+        !self.aboard() && !self.driving()
     }
 
     // Is a plane within reach of the figure's F?
@@ -345,6 +414,9 @@ impl Game {
 
     // G: the airfield (aboard it does nothing; after a crash it puts a fresh plane on the spot).
     fn press_gear(&mut self) {
+        if self.driving() {
+            return;
+        }
         if self.aboard() {
             if self.crashed_aboard() {
                 self.reset_plane();
@@ -396,6 +468,16 @@ impl Game {
             }
             return;
         }
+        if self.driving() {
+            self.leave_car();
+            return;
+        }
+        if let Some((_d, group, k)) = self.car_in_reach() {
+            if let Some(c) = self.cars.as_mut() {
+                c.board(&mut self.world, group, k, self.boom.yaw, (self.cam.x, self.cam.y, self.cam.alt));
+            }
+            return;
+        }
         if self.plane_in_reach() {
             if let Some(f) = self.flight.as_mut() {
                 f.board();
@@ -432,6 +514,7 @@ impl Game {
         let dtd = dt as f64;
         if input.restart() && !self.prev_restart {
             let next = (self.world.seed_idx + 1) % SEEDS.len();
+            self.abandon_car();
             begin_seed(&mut self.world, &mut self.cam, &mut self.ch, &mut self.boom, next);
             self.snap = true;
             self.onslaught.stop(); // the zombies belong to the old world
@@ -450,6 +533,7 @@ impl Game {
         // T: organic towns on / off, in place (the figure and the camera stay where they are; the ground around them is made at once)
         if input.organic() && !self.prev_organic {
             let on = !self.world.organic;
+            self.abandon_car();
             self.world.set_organic(on);
             self.world.stream((self.ch.x / 1000.0).floor() as i32, (self.ch.y / 1000.0).floor() as i32, 1, 0);
             self.world.stream((self.cam.x / 1000.0).floor() as i32, (self.cam.y / 1000.0).floor() as i32, 1, 0);
@@ -464,7 +548,8 @@ impl Game {
         }
         self.prev_board = input.board();
         let flying = self.aboard();
-        if input.camera() && !self.prev_camera && !flying {
+        let driving = self.driving();
+        if input.camera() && !self.prev_camera && !flying && !driving {
             self.char_mode = !self.char_mode;
             self.snap = true;
             self.fly_pitch = 0.0;
@@ -505,6 +590,25 @@ impl Game {
             } else {
                 speed_now = 0.0;
             }
+        } else if driving {
+            // the car drives, the figure goes with it, and the camera is the car's (finished after the streaming)
+            if let Some(c) = self.cars.as_mut() {
+                c.step(&mut self.world, self.flight.as_ref(), input, self.mouse_sens);
+            }
+            let mut speed = 0.0;
+            if let Some(c) = &self.cars {
+                if let Some(d) = c.driven {
+                    self.ch.x = d.state.x;
+                    self.ch.y = d.state.y;
+                    self.ch.z = d.z;
+                    speed = d.state.speed;
+                }
+            }
+            self.ch.speed = 0.0;
+            self.cam.x = self.ch.x;
+            self.cam.y = self.ch.y;
+            speed_now = speed.abs() as f32;
+            ground = self.ch.z;
         } else if self.char_mode {
             // the mouse turns and tilts the camera first, so that this frame's run direction follows it (dx right = turn right)
             if mouse_dx != 0 || mouse_dy != 0 {
@@ -655,6 +759,23 @@ impl Game {
             ccy = (self.cam.y / 1000.0).floor() as i32;
             self.world.stream(ccx, ccy, 1, 0);
         }
+        if driving {
+            if let Some(c) = self.cars.as_mut() {
+                let p = c.camera(&self.world);
+                self.cam.x = p.0;
+                self.cam.y = p.1;
+                self.cam.alt = p.2;
+                self.cam.pitch = c.cam_pitch;
+                self.cam.yaw = c.cam_yaw;
+            }
+            ccx = (self.cam.x / 1000.0).floor() as i32;
+            ccy = (self.cam.y / 1000.0).floor() as i32;
+            self.world.stream(ccx, ccy, 1, 0);
+        }
+        // the parked cars of the chunks near the camera (a few chunks a frame), and their place in the collision
+        if let Some(c) = self.cars.as_mut() {
+            c.stream(&mut self.world, ccx, ccy);
+        }
         if !self.char_mode {
             // stay above the ground (the mesh itself, a little ahead too) and above the water
             let fx = -(sin(self.cam.yaw) as f64);
@@ -740,13 +861,16 @@ impl Game {
         let b = biome_at(&world.seed, bx, by);
         push_label(out, x, 28 * s, s, biome_name(b));
         let aboard = self.aboard();
-        let mut x2 = push_label(out, 8 * s, 40 * s, s, if aboard { "AIRCRAFT" } else if self.char_mode { "CHARACTER" } else { "FREE-FLY" });
+        let driving = self.driving();
+        let mut x2 = push_label(out, 8 * s, 40 * s, s, if aboard { "AIRCRAFT" } else if driving { "CAR" } else if self.char_mode { "CHARACTER" } else { "FREE-FLY" });
         x2 = push_label(out, x2, 40 * s, s, "X");
         x2 = push_value(out, x2, 40 * s, s, clamp_i32(if self.char_mode { ch.x } else { cam.x }));
         x2 = push_label(out, x2, 40 * s, s, "Y");
         x2 = push_value(out, x2, 40 * s, s, clamp_i32(if self.char_mode { ch.y } else { cam.y }));
         if aboard {
             // the instruments are in the rows at the bottom
+        } else if driving {
+            // the speed is in the rows at the bottom
         } else if self.char_mode {
             x2 = push_label(out, x2, 40 * s, s, "PACE");
             push_label(out, x2, 40 * s, s, GAIT_NAMES[ch.gait]);
@@ -768,12 +892,14 @@ impl Game {
         x4 = push_value(out, x4, 64 * s, s, tris);
         x4 = push_label(out, x4 + 6 * s, 64 * s, s, "SPEED");
         x4 = push_value(out, x4, 64 * s, s, clamp_i32(self.speed_now as f64));
-        if self.char_mode && !aboard {
+        if self.char_mode && !aboard && !driving {
             x4 = push_label(out, x4 + 6 * s, 64 * s, s, "SLIDE");
             push_value(out, x4, 64 * s, s, clamp_i32((ch.speed - ch.foot_speed()).abs() as f64));
         }
         if aboard {
             push_label(out, 8 * s, height - 12 * s, s, "W/S PITCH  A/D ROLL  Q/E RUDDER  SHIFT/CTRL THROTTLE  SPACE BRAKES  R FLAPS  V VIEW  B ASSIST  F EXIT");
+        } else if driving {
+            push_label(out, 8 * s, height - 12 * s, s, "W/S DRIVE AND BRAKE  A/D STEER  SPACE HANDBRAKE  MOUSE LOOK  F GET OUT");
         } else if self.char_mode {
             push_label(out, 8 * s, height - 12 * s, s, "UP/DOWN RUN  LEFT/RIGHT TURN  Q/E STRAFE  SHIFT WALK  SPACE SPRINT  X ZOOM  C FLY  -/+ VIEW  ENTER SEED");
         } else {
@@ -783,6 +909,15 @@ impl Game {
             if let Some(f) = &self.flight {
                 flight_hud(f, width, height, s, out);
             }
+        } else if driving {
+            let kmh = round_i32(speed_kmh(self.speed_now));
+            let mut x5 = push_label(out, 8 * s, height - 24 * s, s, "KM/H");
+            x5 = push_value(out, x5, height - 24 * s, s, kmh);
+            if (self.speed_now as f64) < EXIT_SPEED {
+                push_label(out, x5, height - 24 * s, s, "F GET OUT");
+            }
+        } else if self.car_in_reach().is_some() {
+            push_label(out, 8 * s, height - 24 * s, s, if world.airfield { "G AIRFIELD  F DRIVE" } else { "F DRIVE" });
         } else if world.airfield {
             push_label(out, 8 * s, height - 24 * s, s, if self.plane_in_reach() { "G AIRFIELD  F BOARD" } else { "G AIRFIELD" });
         }
@@ -838,6 +973,11 @@ fn push_value_text(out: &mut Vec<HudText>, x: i32, y: i32, scale: i32, text: &st
     out.push(HudText { x: x + scale, y: y + scale, scale: scale, color: shadow(), text: text.to_string() });
     out.push(HudText { x: x, y: y, scale: scale, color: Color::rgb(255, 244, 200), text: text.to_string() });
     x + font::text_width(text, scale) + 6 * scale
+}
+
+// A car's speed (game units a second) in km/h.
+fn speed_kmh(v: f32) -> f32 {
+    v * (KMH_PER_SPEED as f32)
 }
 
 fn round_i32(v: f32) -> i32 {

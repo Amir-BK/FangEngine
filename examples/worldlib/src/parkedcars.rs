@@ -1,0 +1,291 @@
+// parkedcars - the cars parked at the kerb of the town streets: a pure function of the seed and a chunk, after kerbPoses and
+// parkedCarsForChunk of the ZombieGame JavaScript game (public/parked-cars.js). Only the kerb is here (this world has no driveways,
+// parking lots or roller doors), on the streets of the lattice towns and on those of the organic towns. Every draw is a seeded hash
+// of the piece of street, so the answer does not depend on which chunk asks, on the order the chunks come in, or on any clock.
+//
+// The rules: a car stands 85 to 105 units from the centre line of a lattice street (of an organic one, hw - 48 to hw - 54, inside
+// its asphalt), along the street, either way round; no two cars closer than CAR_GAP; none near a junction or the end of a street,
+// across another street, on a house, at an airfield, in water or at the spawn point; at most MAX_PER_CHUNK in a chunk.
+
+use worldgen::hash::Key;
+use worldgen::organic::OPiece;
+use worldgen::organic_rng::{js_cos, js_sin};
+use worldgen::rng::MixRng;
+use worldgen::roads::{KIND_STREET, OMT_F};
+use worldgen::terrain::Ctx;
+
+use crate::cardrive::{hits_box, CarState};
+use crate::carmodel::{PAINTS, PICKUP, SEDAN};
+use crate::town;
+
+// The chance of a car in each slot (a slot is 480 units of street, two to a lattice segment). The original rolls 0.1 for a car at
+// the kerb of a road segment and 0.25 for one in each house's driveway; there are no driveways here, so the kerb takes both, which
+// comes to about this per slot.
+pub const KERB_SHARE: f64 = 0.18;
+pub const PICKUP_SHARE: f64 = 0.35;
+pub const MAX_PER_CHUNK: usize = 3;
+pub const CAR_GAP: f64 = 220.0;
+pub const SPAWN_CLEAR: f64 = 450.0 + 90.0;
+
+const SLOT: f64 = 480.0;
+const MIN_HW: f64 = 90.0; // a narrower organic street (a close, a dirt track) has no room for a parked car and a passing one
+const HOUSE_MARGIN: f64 = 20.0;
+const AIRFIELD_CLEAR: f64 = 300.0;
+const WATER_CLEAR: f64 = 40.0;
+
+#[derive(Clone, Copy)]
+pub struct Parked {
+    pub x: f64,
+    pub y: f64,
+    pub angle: f64,
+    pub style: u8,
+    pub paint: u8,
+    rank: f64,      // of two cars too close, the one with the higher rank stays
+    across: bool,   // on an organic street: the other streets have to be checked
+}
+
+// The draws of one slot, always all of them: the car it would hold, and whether it holds one.
+fn draw(r: &mut MixRng) -> (bool, f64, f64, f64, u8, u8, f64) {
+    let keep = r.next();
+    let along = r.next();
+    let side = if r.next() < 0.5 { 1.0 } else { -1.0 };
+    let off = r.next();
+    let style = if r.next() < 1.0 - PICKUP_SHARE { SEDAN } else { PICKUP };
+    let paint = ((r.next() * (PAINTS as f64)) as usize).min(PAINTS - 1) as u8;
+    let rank = r.next();
+    (keep < KERB_SHARE, along, side, off, style, paint, rank)
+}
+
+// The candidates of the lattice's town streets near the chunk: two slots a segment, well clear of the nodes at both ends.
+fn lattice_candidates(ctx: &Ctx, x0: f64, y0: f64, out: &mut Vec<Parked>) {
+    let m = CAR_GAP + 110.0;
+    for k in 0..ctx.lat.nseg {
+        let s = ctx.lat.seg[k];
+        if ctx.lat.at(s[0], s[1]) != KIND_STREET || ctx.lat.at(s[2], s[3]) != KIND_STREET {
+            continue;
+        }
+        let ax = (s[0] as f64) * OMT_F;
+        let ay = (s[1] as f64) * OMT_F;
+        let bx = (s[2] as f64) * OMT_F;
+        let by = (s[3] as f64) * OMT_F;
+        if ax.max(bx) + m < x0 || ax.min(bx) - m > x0 + 1000.0 || ay.max(by) + m < y0 || ay.min(by) - m > y0 + 1000.0 {
+            continue;
+        }
+        let horizontal = s[1] == s[3];
+        let dx = if horizontal { 1.0 } else { 0.0 };
+        let dy = if horizontal { 0.0 } else { 1.0 };
+        let mut key = ctx.seed.key();
+        key.word("car");
+        key.int(s[0] as i64);
+        key.int(s[1] as i64);
+        key.int(s[2] as i64);
+        key.int(s[3] as i64);
+        let mut r = MixRng::from_key(&key);
+        let flip = if r.next() < 0.5 { 3.141592653589793 } else { 0.0 };
+        for slot in 0..2 {
+            let (keep, along, side, off, style, paint, rank) = draw(&mut r);
+            if !keep {
+                continue;
+            }
+            // 240 to 370 along the segment, or 590 to 720: a car length clear of the junction squares, CAR_GAP apart from each other
+            let t = (if slot == 0 { 240.0 } else { 590.0 }) + 130.0 * along;
+            let o = 85.0 + 20.0 * off;
+            let angle = (if horizontal { 0.0 } else { 1.5707963267948966 }) + flip;
+            out.push(Parked { x: ax + dx * t - dy * side * o, y: ay + dy * t + dx * side * o, angle: angle, style: style, paint: paint, rank: rank, across: false });
+        }
+    }
+}
+
+// The piece's length, or 0 when it takes no parked cars.
+fn parking_length(p: &OPiece) -> f64 {
+    if p.hw < MIN_HW {
+        return 0.0;
+    }
+    let dx = p.x2 - p.x1;
+    let dy = p.y2 - p.y1;
+    (dx * dx + dy * dy).sqrt()
+}
+
+// Is a point inside one of the organic towns (where its streets are)?
+fn in_town(ctx: &Ctx, x: f64, y: f64) -> bool {
+    for i in 0..ctx.otowns.len() {
+        let t = ctx.otowns[i];
+        let dx = x - t[0];
+        let dy = y - t[1];
+        if dx * dx + dy * dy < t[2] * t[2] {
+            return true;
+        }
+    }
+    false
+}
+
+// The candidates of the organic streets: a slot every 480 units or less of a piece, with the chance of a car scaled to its length.
+fn organic_candidates(ctx: &Ctx, x0: f64, y0: f64, out: &mut Vec<Parked>) {
+    let m = CAR_GAP + 200.0;
+    for k in 0..ctx.opieces.len() {
+        let p = ctx.opieces[k];
+        if p.x1.max(p.x2) + m < x0 || p.x1.min(p.x2) - m > x0 + 1000.0 || p.y1.max(p.y2) + m < y0 || p.y1.min(p.y2) - m > y0 + 1000.0 {
+            continue;
+        }
+        let len = parking_length(&p);
+        if len < 1.0 || !in_town(ctx, (p.x1 + p.x2) * 0.5, (p.y1 + p.y2) * 0.5) {
+            continue;
+        }
+        let ux = (p.x2 - p.x1) / len;
+        let uy = (p.y2 - p.y1) / len;
+        let mut key: Key = ctx.seed.key();
+        key.word("ocar");
+        key.int(p.x1.floor() as i64);
+        key.int(p.y1.floor() as i64);
+        key.int(p.x2.floor() as i64);
+        key.int(p.y2.floor() as i64);
+        let mut r = MixRng::from_key(&key);
+        let flip = r.next() < 0.5;
+        let slots = ((len / SLOT) as i32) + 1;
+        let sl = len / (slots as f64);
+        let heading = atan2_fine(uy, ux);
+        for slot in 0..slots {
+            // the chance of a car is per 480 units: a short slot has one that much less often
+            let gate = r.next() * SLOT;
+            let (keep, along, side, off, style, paint, rank) = draw(&mut r);
+            if !keep || gate >= sl {
+                continue;
+            }
+            let t = ((slot as f64) + along) * sl;
+            let o = p.hw - 48.0 - 6.0 * off;
+            let angle = if flip { heading + 3.141592653589793 } else { heading };
+            out.push(Parked { x: p.x1 + ux * t - uy * side * o, y: p.y1 + uy * t + ux * side * o, angle: angle, style: style, paint: paint, rank: rank, across: true });
+        }
+    }
+}
+
+// The angle of the unit vector (x, y), to full precision: fang's atan2 and two steps of Newton's method on the sine of the error.
+pub fn atan2_fine(y: f64, x: f64) -> f64 {
+    let mut a = fang::math::atan2(y as f32, x as f32) as f64;
+    for _i in 0..2 {
+        a += y * js_cos(a) - x * js_sin(a);
+    }
+    a
+}
+
+fn point_seg(px: f64, py: f64, p: &OPiece) -> f64 {
+    let vx = p.x2 - p.x1;
+    let vy = p.y2 - p.y1;
+    let l2 = vx * vx + vy * vy;
+    let mut t = 0.0;
+    if l2 > 0.0 {
+        t = (((px - p.x1) * vx + (py - p.y1) * vy) / l2).min(1.0).max(0.0);
+    }
+    let dx = px - (p.x1 + t * vx);
+    let dy = py - (p.y1 + t * vy);
+    (dx * dx + dy * dy).sqrt()
+}
+
+// Is a car of an organic street in the way of a junction, of the end of a street or of another street?
+fn in_the_way(ctx: &Ctx, c: &Parked) -> bool {
+    for k in 0..ctx.onodes.len() {
+        let n = ctx.onodes[k];
+        if n.kind != 2 {
+            continue;
+        }
+        let dx = c.x - n.x;
+        let dy = c.y - n.y;
+        let need = n.hw + 110.0;
+        if dx * dx + dy * dy < need * need {
+            return true;
+        }
+    }
+    let ux = js_cos(c.angle);
+    let uy = js_sin(c.angle);
+    for k in 0..ctx.opieces.len() {
+        let p = ctx.opieces[k];
+        let dx = p.x2 - p.x1;
+        let dy = p.y2 - p.y1;
+        let l = (dx * dx + dy * dy).sqrt();
+        if l < 1.0 {
+            continue;
+        }
+        // a piece running another way (the car's own street bends a little from piece to piece)
+        if ((ux * dy - uy * dx) / l).abs() > 0.35 && point_seg(c.x, c.y, &p) < p.hw + 100.0 {
+            return true;
+        }
+    }
+    false
+}
+
+// Would the car stand on a house (the footprint the house's collision volume has, and a margin)?
+fn on_house(car: &CarState, s: &town::HouseSpec) -> bool {
+    let c = town::house_centre(s);
+    hits_box(car, c.0, c.1, -s.fy, s.fx, s.w * 0.5 + HOUSE_MARGIN, s.d * 0.5 + HOUSE_MARGIN)
+}
+
+// May a car stand where the candidate is?
+fn pose_is_free(ctx: &Ctx, c: &Parked) -> bool {
+    if (c.x * c.x + c.y * c.y).sqrt() < SPAWN_CLEAR {
+        return false;
+    }
+    if c.across && in_the_way(ctx, c) {
+        return false;
+    }
+    for k in 0..ctx.air.len() {
+        if ctx.air[k].footprint_distance(c.x, c.y) < AIRFIELD_CLEAR {
+            return false;
+        }
+    }
+    let car = CarState::at(c.x, c.y, c.angle);
+    for k in 0..ctx.nlots {
+        let lot = ctx.lots[k];
+        let dx = (lot.x as f64) * OMT_F - c.x;
+        let dy = (lot.y as f64) * OMT_F - c.y;
+        if dx.abs() < 1200.0 && dy.abs() < 1200.0 && on_house(&car, &town::grid_spec_of(&ctx.seed, &lot, 0.0)) {
+            return false;
+        }
+    }
+    for k in 0..ctx.olots.len() {
+        let lot = ctx.olots[k];
+        if (lot.px - c.x).abs() < 1200.0 && (lot.py - c.y).abs() < 1200.0 && on_house(&car, &town::organic_spec_of(&ctx.seed, &lot)) {
+            return false;
+        }
+    }
+    for k in 0..5 {
+        let dx = if k == 1 || k == 2 { 100.0 } else if k == 3 || k == 4 { -100.0 } else { 0.0 };
+        let dy = if k == 1 || k == 3 { 100.0 } else if k == 2 || k == 4 { -100.0 } else { 0.0 };
+        if ctx.depth(c.x + dx, c.y + dy) > -WATER_CLEAR {
+            return false;
+        }
+    }
+    true
+}
+
+// The cars parked in the chunk of `ctx` (those whose middle is in it), into `out`, which is emptied first.
+pub fn parked_cars(ctx: &Ctx, out: &mut Vec<Parked>) {
+    out.clear();
+    let x0 = (ctx.cx as f64) * 1000.0;
+    let y0 = (ctx.cy as f64) * 1000.0;
+    let mut all: Vec<Parked> = Vec::new();
+    lattice_candidates(ctx, x0, y0, &mut all);
+    organic_candidates(ctx, x0, y0, &mut all);
+    for i in 0..all.len() {
+        let c = all[i];
+        if !(c.x >= x0 && c.x < x0 + 1000.0 && c.y >= y0 && c.y < y0 + 1000.0) {
+            continue;
+        }
+        if out.len() >= MAX_PER_CHUNK {
+            break;
+        }
+        // of two candidates too close the higher rank stays: decided on the candidates alone, so that neighbouring chunks agree
+        let mut beaten = false;
+        for j in 0..all.len() {
+            let o = all[j];
+            let dx = o.x - c.x;
+            let dy = o.y - c.y;
+            if j != i && dx * dx + dy * dy < CAR_GAP * CAR_GAP && (o.rank > c.rank || (o.rank == c.rank && j < i)) {
+                beaten = true;
+                break;
+            }
+        }
+        if !beaten && pose_is_free(ctx, &c) {
+            out.push(c);
+        }
+    }
+}

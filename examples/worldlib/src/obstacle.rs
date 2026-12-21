@@ -10,6 +10,7 @@ pub const KIND_BOX: u8 = 0; // a building
 pub const KIND_TRUNK: u8 = 1; // a tree: the trunk (and the crown above it)
 pub const KIND_ROCK: u8 = 2;
 pub const KIND_POLE: u8 = 3; // the windsock pole
+pub const KIND_CAR: u8 = 4; // a car that stands (cars.rs puts them into the chunk they are in): a box like a building, flat on top
 
 pub const RIDGE_NONE: u8 = 0; // a flat roof: a slab `rise` above the walls
 pub const RIDGE_U: u8 = 1; // the ridge runs along u: the roof falls away with |v|
@@ -49,9 +50,14 @@ impl Obstacle {
         o
     }
 
+    // Is the footprint a rectangle (else a circle)?
+    pub fn is_box(&self) -> bool {
+        self.kind == KIND_BOX || self.kind == KIND_CAR
+    }
+
     // The farthest the obstacle reaches from its centre in plan (a crown counts).
     pub fn reach(&self) -> f64 {
-        if self.kind == KIND_BOX {
+        if self.is_box() {
             (self.hu * self.hu + self.hv * self.hv).sqrt()
         } else {
             self.hu.max(self.crown_r)
@@ -72,7 +78,7 @@ impl Obstacle {
     // Pushes a circle (x, y, r) out of the obstacle's footprint (walls, trunk, rock: the crown is above a walker) if it overlaps it.
     // True if it moved. A centre inside the rectangle is pushed out through the nearest side.
     pub fn push_out(&self, x: &mut f64, y: &mut f64, r: f64) -> bool {
-        if self.kind == KIND_BOX {
+        if self.is_box() {
             let dx = *x - self.x;
             let dy = *y - self.y;
             let lu = dx * self.ux + dy * self.uy;
@@ -130,7 +136,7 @@ impl Obstacle {
     // Does a sphere (x, y, z, r) touch the obstacle's volume? Returns the outward direction (not normalised: the vector from the
     // nearest point of the volume to the centre, or straight up when the centre is inside) if it does.
     pub fn sphere_hit(&self, x: f64, y: f64, z: f64, r: f64) -> Option<[f64; 3]> {
-        if self.kind == KIND_BOX {
+        if self.is_box() {
             let dx = x - self.x;
             let dy = y - self.y;
             let lu = dx * self.ux + dy * self.uy;
