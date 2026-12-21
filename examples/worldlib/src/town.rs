@@ -467,7 +467,7 @@ fn add_house(b: &mut Batch, ctx: &Ctx, pal: &Pal, ox: f64, oy: f64, s: &HouseSpe
 
 // The houses of a chunk: the lots whose centre is in it are drawn (and every house within reach of the chunk becomes an obstacle,
 // so the collision of a chunk knows the houses that overhang it from the next one).
-pub fn add_buildings(b: &mut Batch, ctx: &Ctx, pal: &Pal, obs: &mut Vec<Obstacle>, cx: i32, cy: i32, detail: bool) {
+pub fn add_buildings(b: &mut Batch, ctx: &Ctx, pal: &Pal, obs: &mut Vec<Obstacle>, cx: i32, cy: i32) {
     let x_lo = (cx as f64) * 1000.0;
     let y_lo = (cy as f64) * 1000.0;
     let x_hi = x_lo + 1000.0;
@@ -482,7 +482,7 @@ pub fn add_buildings(b: &mut Batch, ctx: &Ctx, pal: &Pal, obs: &mut Vec<Obstacle
         }
         let spec = grid_spec(ctx, k);
         if inside {
-            add_house(b, ctx, pal, x_lo, y_lo, &spec, detail);
+            add_house(b, ctx, pal, x_lo, y_lo, &spec, true); // doors and windows at any distance: a far chunk's house would grow them on approach
         }
         obs.push(house_obstacle(&spec));
     }
@@ -495,7 +495,7 @@ pub fn add_buildings(b: &mut Batch, ctx: &Ctx, pal: &Pal, obs: &mut Vec<Obstacle
         }
         let spec = organic_spec(ctx, k);
         if inside {
-            add_house(b, ctx, pal, x_lo, y_lo, &spec, detail);
+            add_house(b, ctx, pal, x_lo, y_lo, &spec, true); // doors and windows at any distance: a far chunk's house would grow them on approach
         }
         obs.push(house_obstacle(&spec));
     }

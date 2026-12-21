@@ -320,7 +320,7 @@ biplane stands on the apron: walk up, press `F` to board, and fly.
   camera, view 48) on the RTX 5080 through dzn. It lives in the Vulkan
   back end only; with it off every frame is exactly what it was.
 - **Distant trees** (`FANG_VK_TREES=1` with `FANG_VK_FAR=1`, off by default; `FANG_VK_TREES_KM`, default
-  4, at most 8; `examples/worldlib/src/farforest.rs`, `examples/worldvk/src/trees.rs`,
+  8, at most 12; `examples/worldlib/src/farforest.rs`, `examples/worldvk/src/trees.rs`,
   `fangvk/shaders/tree.vert`): beyond the chunks with real trees the forest goes on as stand-ins, two
   stacked cones of 10 triangles, drawn as instances (12 bytes each) standing on the far terrain's
   height. They sit on the very cells the real scatter uses (the same hash, the same forest odds, no

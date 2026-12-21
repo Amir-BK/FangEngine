@@ -225,6 +225,13 @@ impl Game {
         self.arrive_at(af, false);
     }
 
+    // Starts on foot beside the plane of the nearest airfield (worldvk's FANG_VK_AT_PLANE): what G does, as the figure, so that F boards.
+    pub fn start_at_plane(&mut self) {
+        self.go_to_airfield();
+        self.char_mode = true;
+        self.snap = true;
+    }
+
     // Puts the free-fly camera at a point of the world, `alt` game units up, facing a compass heading in degrees (0 north, 90 east) with the
     // free-fly height limit raised to `alt` if that is higher (FANG_VK_START in worldvk: to look at a place without flying there). The
     // figure stands below it. `pitch` is the angle of the view above the horizon in degrees.

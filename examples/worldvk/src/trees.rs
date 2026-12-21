@@ -4,7 +4,7 @@
 //
 // The tiles are 8 x 8 chunks. They live in a fixed square array that wraps (a tile has the slot its coordinates give modulo the width), so
 // there is no hash table and the order of everything is a function of the camera's path. Each frame the tiles whose middle is within the radius
-// (FANG_VK_TREES_KM, default 4, at most 8) of the camera and that are not wholly under real trees are wanted, each for the thinning band its
+// (FANG_VK_TREES_KM, default 8, at most 12) of the camera and that are not wholly under real trees are wanted, each for the thinning band its
 // distance gives; the wanted ones that are missing or were built for another band are built nearest first, a fixed number a frame
 // (FANG_VK_TREES_RATE, default 2; a count and not a clock, so that a run is the same on every build; while the host fills the view before a
 // measured run it is 60). A tile that is no longer wanted is released. A tile does not depend on which far map it was read from (a texel is
@@ -34,8 +34,8 @@ use worldlib::game::Game;
 
 use crate::{env_number, fail, micros, FarView};
 
-const DEFAULT_KM: f64 = 4.0;
-const MAX_KM: f64 = 8.0;
+const DEFAULT_KM: f64 = 8.0;
+const MAX_KM: f64 = 12.0;
 const DEFAULT_RATE: usize = 2; // tiles built in a frame
 const FILL_RATE: usize = 60; // while the host fills the view
 const SIDES: usize = 5; // the cones' sides
@@ -91,7 +91,7 @@ fn wrap(a: i32, w: i32) -> i32 {
     ((a % w) + w) % w
 }
 
-// The radius of the forest in kilometres: FANG_VK_TREES_KM (default 4, 0.5 to 8).
+// The radius of the forest in kilometres: FANG_VK_TREES_KM (default 8, 0.5 to 12).
 pub fn radius_km() -> f64 {
     let mut km = DEFAULT_KM;
     if let Ok(v) = std::env::var("FANG_VK_TREES_KM") {

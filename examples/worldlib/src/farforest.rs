@@ -4,8 +4,8 @@
 //
 // The world is cut into tiles of 8 x 8 chunks (240 m, 8,000 game units). A tile holds the same candidate spots the chunks' scatter has
 // (scatter.rs: one spot to each 200-unit cell, the same hashes, so a stand-in is exactly where the real tree would be and the forest has
-// no seam where the real trees end), decided by the same roll against a probability that comes from the far map's share of forest (the
-// chunks use 0.5 in a forest zone and 0.2 elsewhere; a desert has none and a swamp 0.4 and 0.28), times the keep factor of the
+// no seam where the real trees end), decided by the same roll against the chunks' own probability (0.5 in a chunk of a forest zone and
+// 0.2 elsewhere, by the same forest field at the chunk's middle; a desert has none and a swamp 0.4 and 0.28), times the keep factor of the
 // tile's distance band: the farther the tile, the thinner the forest and the bigger each stand-in, so that the crowns still cover about
 // what they would and the number of trees stays in budget. The tree line follows scatter.rs too (none above about 190 m, none on
 // ground steeper than 40%, thinned in between, mountain layer only). Height, slope, forest share and nearness to a lake come from the
@@ -19,10 +19,10 @@
 
 use worldgen::biome::{field_weights, DESERT, SWAMP, TEMPERATE};
 use worldgen::hash::{roll, Seed};
-use worldgen::noise::{clamp01, smooth};
+use worldgen::noise::smooth;
 use worldgen::roads::{floor_div, organic_radius, region_of, town_at, Town, FOOTPRINT_EXTRA, OMT, OMT_F};
 use worldgen::trees::{tree_style, AUTUMN, PINE};
-use worldgen::zones::spot_biome;
+use worldgen::zones::{forest_chunk, spot_biome, Lobes};
 
 use crate::chunk::WATER_Y;
 use crate::farmap::Layer;
@@ -35,10 +35,10 @@ pub const SPAN_GU: f64 = 12800.0; // what the 16 bits of a stand-in's x and z co
 pub const BANDS: usize = 6;
 
 // The thinning bands: the distance from the camera to the middle of the tile, in kilometres, up to which a band goes (the last one has no end).
-const BAND_KM: [f64; 5] = [1.0, 1.6, 2.4, 3.4, 5.0];
+const BAND_KM: [f64; 5] = [1.5, 2.5, 4.0, 6.0, 9.0];
 // of the spots the chunks would put a tree on, the share that get a stand-in, and how much bigger the stand-in is
-const BAND_KEEP: [f64; 6] = [1.0, 0.6, 0.4, 0.27, 0.18, 0.12];
-const BAND_SCALE: [f64; 6] = [1.0, 1.25, 1.55, 1.9, 2.35, 2.9];
+const BAND_KEEP: [f64; 6] = [1.0, 0.7, 0.5, 0.35, 0.25, 0.18];
+const BAND_SCALE: [f64; 6] = [1.0, 1.18, 1.4, 1.65, 1.95, 2.3];
 const GU_PER_KM: f64 = 33333.333333333336;
 
 // One stand-in as the GPU record wants it (fangvk's TreeInstance has the same twelve bytes): the position in the tile's corner frame as
@@ -115,6 +115,21 @@ pub fn build_tile(seed: &Seed, layer: &Layer, pal: &Pal, tx: i32, ty: i32, band:
         return;
     }
 
+    // the chunks' own rule, chunk by chunk (scatter.rs): forest or not by the forest field at the chunk's middle, never over a lake
+    let mut lobes = Lobes::new();
+    let mut forest = [false; 64];
+    for cj in 0..TILE_CHUNKS {
+        for ci in 0..TILE_CHUNKS {
+            let mx = ox + ((ci as f64) + 0.5) * 1000.0;
+            let my = oy + ((cj as f64) + 0.5) * 1000.0;
+            let lake = match layer.ground_at(mx, my) {
+                Some(g) => g.low < WATER_Y,
+                None => false,
+            };
+            forest[(cj * TILE_CHUNKS + ci) as usize] = !lake && forest_chunk(seed, &mut lobes, mx, my);
+        }
+    }
+
     for jj in 0..CELLS {
         for ii in 0..CELLS {
             let gx = tx * CELLS + ii;
@@ -139,11 +154,10 @@ pub fn build_tile(seed: &Seed, layer: &Layer, pal: &Pal, tx: i32, ty: i32, band:
             if bi == DESERT {
                 continue;
             }
-            // a forest share of about a quarter is where forest_score crosses the threshold of a forest zone
-            let f = smooth(clamp01((g.share - 0.2) / 0.12));
-            let mut tree_p = 0.2 + 0.3 * f;
+            let in_forest = forest[((jj / 5) * TILE_CHUNKS + ii / 5) as usize];
+            let mut tree_p = if in_forest { 0.5 } else { 0.2 };
             if bi == SWAMP {
-                tree_p = 0.28 + 0.12 * f;
+                tree_p = if in_forest { 0.4 } else { 0.28 };
             }
             if rt >= tree_p * keep_b {
                 continue;
@@ -159,7 +173,7 @@ pub fn build_tile(seed: &Seed, layer: &Layer, pal: &Pal, tx: i32, ty: i32, band:
                     continue;
                 }
             }
-            let hs = if g.share > 0.26 { 1.45 } else { 1.0 };
+            let hs = if in_forest { 1.45 } else { 1.0 };
             let ts = tree_style(x, y, hs);
             let swamp = bi == SWAMP;
             let mut height = ts.height * scale;

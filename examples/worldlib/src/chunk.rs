@@ -202,7 +202,7 @@ pub fn build(seed: &Seed, cache: &mut Cache, look: &Look, pal: &Pal, cx: i32, cy
     let mut obs: Vec<Obstacle> = Vec::new();
     airfield::add_airfields(&mut b, &ctx, pal, &ch.hn, &mut lift, &mut obs, cx, cy, detail);
     ch.lift = lift;
-    town::add_buildings(&mut b, &ctx, pal, &mut obs, cx, cy, detail);
+    town::add_buildings(&mut b, &ctx, pal, &mut obs, cx, cy);
     scatter::add_scatter(&mut b, &ctx, pal, &ch.hn, &mut obs, cx, cy, detail);
     b.finish();
     ch.tris = b.triangle_count() as u32;
