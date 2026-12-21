@@ -129,6 +129,15 @@ pub fn texel_bytes(format: u32) -> usize {
     0
 }
 
+// Rows of a texture waiting for the next begin_frame (texture_upload_rows): where they go and where their bytes are in `band_data`.
+#[derive(Clone, Copy)]
+struct Band {
+    tex: usize,
+    y: i32,
+    rows: i32,
+    offset: usize,
+}
+
 // A 2D texture: an image (one mip level) in device memory that the shaders sample, with the view of it.
 struct TextureSlot {
     live: bool,
@@ -237,10 +246,19 @@ pub struct Gpu {
     far_ptr: *mut u8,
     far_color: usize,
     far_height: usize,
-    far_bound: bool, // far_set has been called: the descriptor set holds two textures
+    far_bound: bool, // far_set has been called: the descriptor set holds two textures, or will at the next begin_frame
+    far_rebind: bool, // far_set's textures are not in the descriptor set yet
     far_drawn: bool, // draw_far has been called in this frame
     textures: Vec<TextureSlot>,
     tex_free: Vec<usize>,
+    bands: Vec<Band>,   // rows to copy into textures at the next begin_frame (texture_upload_rows) and their bytes
+    band_data: Vec<u8>, // grows to the most a frame has asked for; `band_used` of it holds bytes
+    band_used: usize,
+    band_buf: u64,      // the staging buffer of the bands (its own: the frame's command buffer reads it, so it is written only between a frame's fence and its submit)
+    band_mem: u64,
+    band_ptr: *mut u8,
+    band_size: usize,
+    band_us: u64,       // what the last begin_frame spent on them
     horde_buf: u64,
     horde_mem: u64,
     horde_ptr: *mut u8,
@@ -450,9 +468,18 @@ impl Gpu {
             far_color: 0,
             far_height: 0,
             far_bound: false,
+            far_rebind: false,
             far_drawn: false,
             textures: Vec::new(),
             tex_free: Vec::new(),
+            bands: Vec::new(),
+            band_data: Vec::new(),
+            band_used: 0,
+            band_buf: 0,
+            band_mem: 0,
+            band_ptr: std::ptr::null_mut(),
+            band_size: 0,
+            band_us: 0,
             horde_buf: 0,
             horde_mem: 0,
             horde_ptr: std::ptr::null_mut(),
@@ -1720,7 +1747,8 @@ impl Gpu {
     //
     // Textures: 2D images the shaders sample (one mip level, linear filtering, clamped at the edges: one sampler shared by all).
     // texture_create makes one (filled with zeros), texture_upload replaces its whole content, any number of times, between frames
-    // or inside one; texture_release frees it, and whatever is left is freed with the Gpu. They do not depend on the frame size, so a
+    // or inside one; texture_upload_rows replaces some of its rows at the next begin_frame with no wait (for content spread over
+    // frames); texture_release frees it, and whatever is left is freed with the Gpu. They do not depend on the frame size, so a
     // window resize leaves them alone.
     //
     // The far pass: one extra pipeline (shaders/sky.vert's screen-covering triangle and shaders/far.frag) with its own pipeline layout:
@@ -2120,6 +2148,7 @@ impl Gpu {
         if self.settle().is_err() {
             return false;
         }
+        self.cancel_rows(id);
         self.destroy_texture_image(id);
         self.tex_free.push(id);
         true
@@ -2145,6 +2174,7 @@ impl Gpu {
         if data.len() != bytes {
             return Err(format!("texture_upload: {} bytes for a texture of {} bytes ({}x{})", data.len(), bytes, self.textures[id].width, self.textures[id].height));
         }
+        self.cancel_rows(id); // rows still waiting are older than this
         // a frame still on the queue may be sampling the texture; queued mesh copies use the staging buffer
         self.settle()?;
         self.flush_uploads()?;
@@ -2220,8 +2250,143 @@ impl Gpu {
         self.wait_fence(self.xfer_fence)
     }
 
+    // Replaces some whole rows of a texture, starting at row `y`, with `data` (a whole number of rows, laid out as for texture_upload),
+    // without stopping anything: the bytes are copied here, and the next begin_frame puts the GPU's copy at the start of its own
+    // command buffer, ahead of the render pass, so that frame and every later one see them. Between frames only. For content that is
+    // too large to replace in one frame: fill a texture the far pass is not using a few rows a frame, then bind it with far_set.
+    pub fn texture_upload_rows(&mut self, id: TextureId, y: i32, data: &[u8]) -> Result<(), String> {
+        if self.in_frame {
+            return Err("texture_upload_rows called inside a frame".to_string());
+        }
+        if id >= self.textures.len() || !self.textures[id].live {
+            return Err(format!("texture_upload_rows: {} is not a texture", id));
+        }
+        let height = self.textures[id].height;
+        let row = self.textures[id].bytes / (height as usize);
+        if data.is_empty() || data.len() % row != 0 || y < 0 || (y as usize) + data.len() / row > (height as usize) {
+            return Err(format!("texture_upload_rows: {} bytes at row {} of a texture of {} rows of {} bytes", data.len(), y, height, row));
+        }
+        // a copy's offset in the buffer has to be a multiple of 4 (and of the texel size)
+        let at = (self.band_used + 3) / 4 * 4;
+        let end = at + data.len();
+        if self.band_data.len() < end {
+            let mut bigger: Vec<u8> = vec![0u8; (end + 0xfffff) & !0xfffff];
+            // SAFETY: both hold at least band_used bytes and do not overlap
+            unsafe { std::ptr::copy_nonoverlapping(self.band_data.as_ptr(), bigger.as_mut_ptr(), self.band_used) };
+            self.band_data = bigger;
+        }
+        // SAFETY: band_data holds at least `end` bytes, `data` has `end - at` of them
+        unsafe { std::ptr::copy_nonoverlapping(data.as_ptr(), self.band_data.as_mut_ptr().add(at), data.len()) };
+        self.bands.push(Band { tex: id, y: y, rows: (data.len() / row) as i32, offset: at });
+        self.band_used = end;
+        Ok(())
+    }
+
+    // The microseconds the last begin_frame spent on the rows of texture_upload_rows (0 if there were none).
+    pub fn rows_us(&self) -> u64 {
+        self.band_us
+    }
+
+    // Forgets the rows waiting for a texture.
+    fn cancel_rows(&mut self, id: usize) {
+        let mut kept: Vec<Band> = Vec::new();
+        for b in self.bands.iter() {
+            if b.tex != id {
+                kept.push(*b);
+            }
+        }
+        self.bands = kept;
+        if self.bands.is_empty() {
+            self.band_used = 0;
+        }
+    }
+
+    // Puts the waiting rows into their staging buffer, growing it if need be. No submitted frame may be using it (begin_frame).
+    fn stage_rows(&mut self) -> Result<(), String> {
+        let bytes = self.band_used;
+        if self.bands.is_empty() {
+            return Ok(());
+        }
+        if self.band_buf == 0 || self.band_size < bytes {
+            let (b, m) = (self.band_buf, self.band_mem);
+            self.destroy_buffer(b, m);
+            self.band_buf = 0;
+            self.band_mem = 0;
+            self.band_ptr = std::ptr::null_mut();
+            self.band_size = 0;
+            let size = (bytes + 0xfffff) & !0xfffff;
+            let visible = MEMORY_PROPERTY_HOST_VISIBLE_BIT | MEMORY_PROPERTY_HOST_COHERENT_BIT;
+            let (b, m, _f) = self.create_buffer(size as u64, BUFFER_USAGE_TRANSFER_SRC_BIT, visible, 0)?;
+            let p = match self.map(m) {
+                Ok(p) => p,
+                Err(e) => {
+                    self.destroy_buffer(b, m);
+                    return Err(e);
+                }
+            };
+            self.band_buf = b;
+            self.band_mem = m;
+            self.band_ptr = p;
+            self.band_size = size;
+        }
+        // SAFETY: the buffer is mapped whole and holds at least `bytes` bytes, and the GPU is not reading it
+        unsafe { std::ptr::copy_nonoverlapping(self.band_data.as_ptr(), self.band_ptr, bytes) };
+        Ok(())
+    }
+
+    // Records the copies of the staged rows into the frame's command buffer (recording, outside a render pass).
+    fn record_rows(&mut self) {
+        for k in 0..self.bands.len() {
+            let b = self.bands[k];
+            let image = self.textures[b.tex].image;
+            let range = VkImageSubresourceRange { aspect_mask: IMAGE_ASPECT_COLOR_BIT, base_mip_level: 0, level_count: 1, base_array_layer: 0, layer_count: 1 };
+            let to_dst = VkImageMemoryBarrier {
+                s_type: STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER,
+                p_next: null(),
+                src_access_mask: ACCESS_SHADER_READ_BIT,
+                dst_access_mask: ACCESS_TRANSFER_WRITE_BIT,
+                old_layout: IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, // not UNDEFINED: the rows copied before have to stay
+                new_layout: IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                src_queue_family_index: QUEUE_FAMILY_IGNORED,
+                dst_queue_family_index: QUEUE_FAMILY_IGNORED,
+                image: image,
+                subresource_range: range,
+            };
+            let to_read = VkImageMemoryBarrier {
+                s_type: STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER,
+                p_next: null(),
+                src_access_mask: ACCESS_TRANSFER_WRITE_BIT,
+                dst_access_mask: ACCESS_SHADER_READ_BIT,
+                old_layout: IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                new_layout: IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                src_queue_family_index: QUEUE_FAMILY_IGNORED,
+                dst_queue_family_index: QUEUE_FAMILY_IGNORED,
+                image: image,
+                subresource_range: range,
+            };
+            let region = VkBufferImageCopy {
+                buffer_offset: b.offset as u64,
+                buffer_row_length: 0,
+                buffer_image_height: 0,
+                image_subresource: VkImageSubresourceLayers { aspect_mask: IMAGE_ASPECT_COLOR_BIT, mip_level: 0, base_array_layer: 0, layer_count: 1 },
+                image_offset: VkOffset3D { x: 0, y: b.y, z: 0 },
+                image_extent: extent3(self.textures[b.tex].width, b.rows),
+            };
+            // SAFETY: recording outside a render pass; the image is in SHADER_READ_ONLY_OPTIMAL (every texture is between uploads); the
+            // rows are inside the image and their bytes inside the band buffer (stage_rows)
+            unsafe {
+                vkCmdPipelineBarrier(self.cmd, PIPELINE_STAGE_FRAGMENT_SHADER_BIT, PIPELINE_STAGE_TRANSFER_BIT, 0, 0, std::ptr::null(), 0, std::ptr::null(), 1, &to_dst);
+                vkCmdCopyBufferToImage(self.cmd, self.band_buf, image, IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &region);
+                vkCmdPipelineBarrier(self.cmd, PIPELINE_STAGE_TRANSFER_BIT, PIPELINE_STAGE_FRAGMENT_SHADER_BIT, 0, 0, std::ptr::null(), 0, std::ptr::null(), 1, &to_read);
+            }
+        }
+        self.bands.clear();
+        self.band_used = 0;
+    }
+
     // Binds two textures to the far pass: `color` (binding 0) and `height` (binding 1). May be called again with other textures,
-    // between frames (an Err inside one). Until it has been called, draw_far draws nothing.
+    // between frames (an Err inside one). Until it has been called, draw_far draws nothing. It does not wait for the GPU: the next
+    // begin_frame puts the textures in the descriptor set, once the frame before it is done with the set.
     pub fn far_set(&mut self, color: TextureId, height: TextureId) -> Result<(), String> {
         if self.in_frame {
             return Err("far_set called inside a frame".to_string());
@@ -2229,8 +2394,16 @@ impl Gpu {
         if color >= self.textures.len() || !self.textures[color].live || height >= self.textures.len() || !self.textures[height].live {
             return Err("far_set: not a texture".to_string());
         }
-        // a frame still on the queue may be using the set
-        self.settle()?;
+        self.far_color = color;
+        self.far_height = height;
+        self.far_bound = true;
+        self.far_rebind = true;
+        Ok(())
+    }
+
+    // Writes far_set's textures into the far pass's descriptor set. No submitted or recording frame may be using it (begin_frame).
+    fn write_far_set(&mut self) {
+        let (color, height) = (self.far_color, self.far_height);
         let infos: [VkDescriptorImageInfo; 2] = [
             VkDescriptorImageInfo { sampler: self.sampler, image_view: self.textures[color].view, image_layout: IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL },
             VkDescriptorImageInfo { sampler: self.sampler, image_view: self.textures[height].view, image_layout: IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL },
@@ -2263,10 +2436,7 @@ impl Gpu {
         ];
         // SAFETY: valid device; the set is not in use (no frame is recording or on the queue); `writes` and `infos` outlive the call
         unsafe { vkUpdateDescriptorSets(self.device, 2, writes.as_ptr(), 0, null()) };
-        self.far_color = color;
-        self.far_height = height;
-        self.far_bound = true;
-        Ok(())
+        self.far_rebind = false;
     }
 
     // Draws the far pass: one screen-covering triangle that the far shader fills, no depth test or write (what is drawn after it,
@@ -2687,11 +2857,21 @@ impl Gpu {
         sky[22] = l.z;
         sky[23] = env.sun_glow;
 
+        if self.far_rebind {
+            self.write_far_set();
+        }
+        let rows_at = Instant::now();
+        let have_rows = !self.bands.is_empty();
+        self.stage_rows()?;
+        let staged_us = rows_at.elapsed().as_micros() as u64;
         let begin = VkCommandBufferBeginInfo { s_type: STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO, p_next: null(), flags: COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT, p_inheritance_info: null() };
         // SAFETY: the command buffer is idle: the last frame waited for its fence
         let r = unsafe { vkBeginCommandBuffer(self.cmd, &begin) };
         vk("vkBeginCommandBuffer", r)?;
         self.in_frame = true;
+        let record_at = Instant::now();
+        self.record_rows();
+        self.band_us = if have_rows { staged_us + record_at.elapsed().as_micros() as u64 } else { 0 };
         let clears: [VkClearValue; 3] = [
             VkClearValue { v: [self.frame_pc[28], self.frame_pc[29], self.frame_pc[30], 1.0] },
             VkClearValue { v: [0.0, 0.0, 0.0, 0.0] },
@@ -3642,6 +3822,8 @@ impl Drop for Gpu {
                 self.destroy_buffer(b.buffer, b.memory);
             }
             let (b, m) = (self.staging_buf, self.staging_mem);
+            self.destroy_buffer(b, m);
+            let (b, m) = (self.band_buf, self.band_mem);
             self.destroy_buffer(b, m);
             let (b, m) = (self.dyn_buf, self.dyn_mem);
             self.destroy_buffer(b, m);
