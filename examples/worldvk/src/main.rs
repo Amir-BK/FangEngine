@@ -18,10 +18,15 @@
 // FANG_HORDE=n starts every run with n zombies alive and holds the count, FANG_HORDE_LOD=n sets the distance (game units) within which
 // the detailed body is used, FANG_HORDE_NAIVE=1 skins and draws every figure on its own
 // instead (for comparison; the dynamic vertex buffer holds about a hundred).
+// Far view: FANG_VK_MAXVIEW=n (the farthest - and + go, default 48, at most 64; it sizes the chunk store), FANG_VK_DETAIL=n (chunks farther than n from
+// the camera are the far variant, default 16), FANG_VK_STREAM_MS=n (window: chunk-building budget per frame, default 2). Airfields (key G goes to the
+// nearest) and collision: FANG_AIRFIELD=0 and FANG_COLLIDE=0 turn them off. Window measurement: FANG_VK_SECONDS=n (leave after n seconds), FANG_VK_STILL_SECONDS=n
+// (hold the script back and fill the view first), FANG_VK_SCRIPT_MS=1 (script times in milliseconds), FANG_VK_SLOW_MS=n (report frames slower than n ms).
 
 use std::time::Instant;
 
 use fang::camera::Camera;
+use fang::batch::Batch;
 use fang::color::Color;
 use fang::frame::Framebuffer;
 use fang::host::{Host, Input, KEY_ESCAPE};
@@ -37,6 +42,9 @@ use worldlib::world;
 const DEFAULT_WIDTH: i32 = 1280;
 const DEFAULT_HEIGHT: i32 = 720;
 const DEFAULT_VIEW: i32 = 8; // chunks each way; the software world starts at 6, and a frame this size is still fast enough
+const DEFAULT_MAX_VIEW: i32 = 48; // the farthest -/+ goes (FANG_VK_MAXVIEW, at most 64)
+const DEFAULT_DETAIL: i32 = 16; // chunks within this distance get everything, farther ones the far variant (FANG_VK_DETAIL)
+const STREAM_MS: f64 = 2.0; // a window run builds chunks for about this long each frame (FANG_VK_STREAM_MS), the nearest first
 const HORDE_CAP: usize = 3000; // the most zombies alive at once in the onslaught mode
 const WINDOW_MOUSE_SENS: f32 = 0.0025; // radians per window pixel of mouse motion (right button held)
 const WARMUP_FRAMES: u64 = 30; // the first frames of a window run (chunk streaming, first-use costs) are left out of its statistics
@@ -68,6 +76,7 @@ struct Resident {
     mesh: Option<MeshId>,
     cx: i32,
     cy: i32,
+    detail: bool,
 }
 
 fn sub0(a: u64, b: u64) -> u64 {
@@ -111,6 +120,8 @@ struct Scene {
     t_pose: u64,
     t_fill: u64,
     announced: bool,
+    in_view: u32, // chunks within the view radius that are loaded, and their triangles (before culling)
+    tris_in_view: u64,
 }
 
 impl Scene {
@@ -118,7 +129,7 @@ impl Scene {
         let mut camera = Camera::new();
         camera.near = 0.05;
         Scene {
-            resident: vec![Resident { mesh: None, cx: 0, cy: 0 }; game.world.slots.len()],
+            resident: vec![Resident { mesh: None, cx: 0, cy: 0, detail: true }; game.world.slots.len()],
             verts: Vec::new(),
             skin_verts: Vec::new(),
             skin_mats: Vec::new(),
@@ -132,21 +143,25 @@ impl Scene {
             t_pose: 0,
             t_fill: 0,
             announced: false,
+            in_view: 0,
+            tris_in_view: 0,
         }
     }
 
     // The GPU copy of every chunk that has been replaced or dropped goes now; the ones that came into view are uploaded.
-    fn upload(&mut self, gpu: &mut Gpu, game: &Game) {
+    fn upload(&mut self, gpu: &mut Gpu, game: &mut Game) {
         for i in 0..game.world.slots.len() {
             let s = &game.world.slots[i];
             let r = self.resident[i];
             if let Some(m) = r.mesh {
-                if !s.live || s.cx != r.cx || s.cy != r.cy {
+                if !s.live || s.cx != r.cx || s.cy != r.cy || s.detail != r.detail {
                     gpu.release_mesh(m);
                     self.resident[i].mesh = None;
                 }
             }
         }
+        self.in_view = 0;
+        self.tris_in_view = 0;
         let rad = game.world.radius;
         for dy in -rad..(rad + 1) {
             for dx in -rad..(rad + 1) {
@@ -156,10 +171,14 @@ impl Scene {
                         self.verts.clear();
                         push_batch(&s.land, &mut self.verts);
                         match gpu.upload_mesh(&self.verts) {
-                            Ok(m) => self.resident[i] = Resident { mesh: Some(m), cx: s.cx, cy: s.cy },
+                            Ok(m) => self.resident[i] = Resident { mesh: Some(m), cx: s.cx, cy: s.cy, detail: s.detail },
                             Err(e) => fail("cannot upload a chunk", e),
                         }
+                        // the GPU has it: the CPU copy of the geometry (the biggest part of a chunk) is not needed again
+                        game.world.slots[i].land = Batch::new();
                     }
+                    self.in_view += 1;
+                    self.tris_in_view += game.world.slots[i].tris as u64;
                 }
             }
         }
@@ -275,8 +294,43 @@ impl Scene {
     }
 }
 
-fn new_game() -> Game {
-    let mut game = Game::new();
+// A non-negative number from an environment variable, if it is set and is one.
+fn env_number(name: &str) -> Option<i64> {
+    match std::env::var(name) {
+        Ok(v) => match v.trim().parse::<i64>() {
+            Ok(n) => Some(n),
+            Err(_) => {
+                eprintln!("worldvk: ignoring {}={} (want a number)", name, v);
+                None
+            }
+        },
+        Err(_) => None,
+    }
+}
+
+fn env_off(name: &str) -> bool {
+    match std::env::var(name) {
+        Ok(v) => v.trim() == "0",
+        Err(_) => false,
+    }
+}
+
+// `host_streams`: the window loop builds the chunks beyond the 3 x 3 itself, within a time budget (the offscreen path builds a few
+// per frame: no clock, so a run is a function of its input).
+fn new_game(host_streams: bool) -> Game {
+    let mut max_view = DEFAULT_MAX_VIEW;
+    if let Some(n) = env_number("FANG_VK_MAXVIEW") {
+        max_view = (n as i32).max(world::R_MIN).min(world::R_LIMIT);
+    }
+    // FANG_AIRFIELD=0: no airfields (key G does nothing); FANG_COLLIDE=0: buildings, trunks and rocks do not stop anyone
+    let mut game = Game::with_options(max_view, !env_off("FANG_AIRFIELD"), !env_off("FANG_COLLIDE"));
+    game.host_streams = host_streams;
+    // FANG_VK_DETAIL=n: chunks farther than n from the camera are built as the far variant (no scatter, plain houses, asphalt only)
+    let mut detail = DEFAULT_DETAIL;
+    if let Some(n) = env_number("FANG_VK_DETAIL") {
+        detail = n as i32;
+    }
+    game.world.set_detail(detail);
     game.onslaught.horde_cap = HORDE_CAP;
     game.onslaught.lod_dist = 5.0;
     if let Ok(v) = std::env::var("FANG_HORDE") {
@@ -292,10 +346,10 @@ fn new_game() -> Game {
     if let Ok(v) = std::env::var("FANG_HORDE_NAIVE") {
         game.onslaught.naive = v.trim() == "1";
     }
-    game.world.radius = DEFAULT_VIEW;
+    game.world.radius = DEFAULT_VIEW.min(game.world.rmax);
     if let Ok(v) = std::env::var("FANG_VK_VIEW") {
         if let Ok(n) = v.parse::<i32>() {
-            game.world.radius = n.max(world::R_MIN).min(world::R_MAX);
+            game.world.radius = n.max(world::R_MIN).min(game.world.rmax);
         }
     }
     // FANG_ORGANIC=1: start with organic towns (key T switches them on and off while running)
@@ -385,7 +439,7 @@ fn run_offscreen(width: i32, height: i32) {
     let mut host = Host::new(width, height);
     let mut fb = Framebuffer::new(width, height);
 
-    let mut game = new_game();
+    let mut game = new_game(false);
     // the bridge page gives mouse motion in pixels of this frame: keep the angle per physical movement as for a 640-pixel frame
     game.mouse_sens = MOUSE_SENS * 640.0 / (width as f32);
     let mut scene = Scene::new(&game);
@@ -408,7 +462,7 @@ fn run_offscreen(width: i32, height: i32) {
         timing.sim += micros(t);
 
         let t = Instant::now();
-        scene.upload(&mut gpu, &game);
+        scene.upload(&mut gpu, &mut game);
         timing.upload += micros(t);
 
         let t = Instant::now();
@@ -594,6 +648,18 @@ fn script_at(script: &[Segment], frame: u64) -> Segment {
     NO_SEGMENT
 }
 
+// The same with the index of the segment (usize::MAX after the last one).
+fn script_index(script: &[Segment], frame: u64) -> usize {
+    let mut end: u64 = 0;
+    for i in 0..script.len() {
+        end += script[i].frames;
+        if frame < end {
+            return i;
+        }
+    }
+    usize::MAX
+}
+
 // The HUD scale for a frame of this size when it follows the window: about one pixel of the 5x7 font per 180 pixels of height (2 at
 // 720, 6 at 2055), no more than the width allows at 640 pixels a unit.
 fn window_hud_scale(width: i32, height: i32) -> i32 {
@@ -625,6 +691,18 @@ fn write_ppm(path: &str, fb: &Framebuffer) -> Result<(), String> {
 // Sums of what the frames after the warm-up cost, in microseconds (and the frame times in milliseconds).
 struct WindowStats {
     frames: u64,
+    stream_us: u64, // building chunks (the timed loop)
+    built: u64,     // chunks built in the measured frames
+    lag_sum: f64,   // per frame: how many chunks short of the view radius the nearest unbuilt chunk is
+    lag_max: f64,
+    lag_frames: u64, // frames with anything unbuilt inside the view
+    view_tris: u64,  // triangles of the loaded chunks inside the view (before culling), summed over frames
+    view_chunks: u64,
+    build_max_us: u64,    // the longest single chunk build, and the longest airfield placement
+    air_max_us: u64,
+    filled_frames: u64,   // frames after the view was first full (the lag statistics count these only)
+    plain_sum: u64, // chunks in the far variant inside the detail radius (waiting for their upgrade), summed over frames, and the most at once
+    plain_max: u32,
     sum_ms: f64,
     worst_ms: f64,
     poll: u64,
@@ -649,6 +727,35 @@ fn run_window(width: i32, height: i32, explicit_size: bool) {
         Err(_) => true,
     };
     let max_frames = env_frames();
+    let max_seconds: Option<f64> = match env_number("FANG_VK_SECONDS") {
+        Some(n) => Some(n.max(0) as f64),
+        None => None,
+    };
+    // FANG_VK_STILL_SECONDS=n: for the first n seconds the script is held back and the chunks are built as fast as they can be (20 ms a frame), so
+    // that a measured flight starts with the view filled; the statistics start with the script
+    let still_seconds: f64 = match env_number("FANG_VK_STILL_SECONDS") {
+        Some(n) => n.max(0) as f64,
+        None => 0.0,
+    };
+    // FANG_VK_SCRIPT_MS=1: the first number of each segment of FANG_VK_SCRIPT is milliseconds since the script started instead of frames (so a script
+    // means the same at any frame rate), and its wheel notches are applied once, on the first frame of the segment
+    let script_ms = match std::env::var("FANG_VK_SCRIPT_MS") {
+        Ok(v) => v.trim() == "1",
+        Err(_) => false,
+    };
+    let mut last_seg: usize = usize::MAX - 1;
+    let mut script_frame0: u64 = 0;
+    let mut view_filled = false;
+    // FANG_VK_SLOW_MS=n: print where the time went for every frame slower than n milliseconds (after the first 30)
+    let slow_ms: f64 = match env_number("FANG_VK_SLOW_MS") {
+        Some(n) => n.max(1) as f64,
+        None => 0.0,
+    };
+    let mut script_started = still_seconds <= 0.0;
+    let mut stream_ms = STREAM_MS;
+    if let Some(n) = env_number("FANG_VK_STREAM_MS") {
+        stream_ms = n.max(0) as f64;
+    }
     let held = env_mask("FANG_VK_KEYS");
     let mut script: Vec<Segment> = Vec::new();
     if let Ok(v) = std::env::var("FANG_VK_SCRIPT") {
@@ -688,7 +795,7 @@ fn run_window(width: i32, height: i32, explicit_size: bool) {
         Ok(g) => g,
         Err(e) => fail("cannot start Vulkan with a window", e),
     };
-    let mut game = new_game();
+    let mut game = new_game(true);
     // mouse motion in a window is in window pixels (one is about a pixel of the screen): 0.0025 rad each
     game.mouse_sens = WINDOW_MOUSE_SENS;
     let mut scene = Scene::new(&game);
@@ -699,7 +806,7 @@ fn run_window(width: i32, height: i32, explicit_size: bool) {
     let mut sum_dy: i64 = 0;
     let mut sum_wheel: i64 = 0;
     let mut items: Vec<HudText> = Vec::new();
-    let mut stats = WindowStats { frames: 0, sum_ms: 0.0, worst_ms: 0.0, poll: 0, game: 0, upload: 0, record: 0, hud: 0, wait: 0, submit: 0, acquire: 0, present: 0, triangles: 0, sim: 0, prepare: 0, pose: 0, fill: 0 };
+    let mut stats = WindowStats { frames: 0, stream_us: 0, built: 0, lag_sum: 0.0, lag_max: 0.0, lag_frames: 0, view_tris: 0, view_chunks: 0, build_max_us: 0, air_max_us: 0, filled_frames: 0, plain_sum: 0, plain_max: 0, sum_ms: 0.0, worst_ms: 0.0, poll: 0, game: 0, upload: 0, record: 0, hud: 0, wait: 0, submit: 0, acquire: 0, present: 0, triangles: 0, sim: 0, prepare: 0, pose: 0, fill: 0 };
 
     // the frame-rate line of the HUD, refreshed every quarter of a second
     let mut hud_fps: u64 = 0;
@@ -722,6 +829,9 @@ fn run_window(width: i32, height: i32, explicit_size: bool) {
     };
     let mut frame: u64 = 0;
     let mut last_ms: f64 = 16.0;
+    // the clocks of the script and of FANG_VK_SECONDS start here, after the window, the device and the first chunks exist
+    let run_start = Instant::now();
+    let mut script_t0 = Instant::now();
     let mut last = Instant::now();
     loop {
         let t = Instant::now();
@@ -739,14 +849,34 @@ fn run_window(width: i32, height: i32, explicit_size: bool) {
                 }
             }
         }
-        let seg = script_at(&script, frame);
+        if !script_started && run_start.elapsed().as_secs_f64() >= still_seconds {
+            script_started = true;
+            script_frame0 = frame;
+            script_t0 = Instant::now();
+        }
+        let mut seg = NO_SEGMENT;
+        if script_started {
+            let at = if script_ms { script_t0.elapsed().as_millis() as u64 } else { frame - script_frame0 };
+            seg = script_at(&script, at);
+            if script_ms {
+                let idx = script_index(&script, at);
+                if idx == last_seg {
+                    seg.wheel = 0;
+                }
+                last_seg = idx;
+            }
+        }
         let mask = window.keys() | held | seg.keys;
         let quit = window.closed() || mask & KEY_ESCAPE != 0;
         // the frame follows the window (a no-op for a fixed size): done here so that everything below sees this frame's size
         if let Err(e) = gpu.sync_window() {
             fail("sync_window", e);
         }
-        let final_frame = quit || match max_frames {
+        let out_of_time = match max_seconds {
+            Some(sec) => run_start.elapsed().as_secs_f64() >= still_seconds + sec,
+            None => false,
+        };
+        let final_frame = quit || out_of_time || match max_frames {
             Some(n) => frame + 1 >= n,
             None => false,
         };
@@ -777,12 +907,37 @@ fn run_window(width: i32, height: i32, explicit_size: bool) {
         let t = Instant::now();
         game.update(&input);
         let game_us = micros(t);
+        // the chunks beyond the 3 x 3: for about stream_ms a frame, the nearest missing one (or the nearest of the wrong variant) first, and at least
+        // one; the airfields the view can touch are placed here too, one a frame (a few milliseconds each)
+        let t = Instant::now();
+        let mut built_now: u64 = 0;
+        let mut air_us: u64 = 0;
+        let mut build_us: u64 = 0;
+        if game.world.airfield {
+            let ta = Instant::now();
+            game.world.prefetch_airfields(game.ccx, game.ccy);
+            air_us = micros(ta);
+        }
+        loop {
+            let tb = Instant::now();
+            if !game.world.build_next(game.ccx, game.ccy) {
+                break;
+            }
+            build_us = build_us.max(micros(tb));
+            built_now += 1;
+            if (t.elapsed().as_micros() as f64) >= (if script_started { stream_ms } else { 20.0 }) * 1000.0 {
+                break;
+            }
+        }
+        let stream_us = micros(t);
+        let (front, plain) = game.world.frontier(game.ccx, game.ccy);
+        let lag = ((game.world.radius + 1) as f64 - front).max(0.0);
         let t = Instant::now();
         game.update_horde(&input);
         let sim_us = micros(t);
 
         let t = Instant::now();
-        scene.upload(&mut gpu, &game);
+        scene.upload(&mut gpu, &mut game);
         let upload_us = micros(t);
 
         let t = Instant::now();
@@ -826,6 +981,9 @@ fn run_window(width: i32, height: i32, explicit_size: bool) {
         let ms = (now.duration_since(last).as_micros() as f64) / 1000.0;
         last = now;
         last_ms = ms;
+        if slow_ms > 0.0 && ms >= slow_ms && frame >= WARMUP_FRAMES {
+            eprintln!("worldvk: slow frame {}: {:.1} ms (game {} stream {} [airfield {} longest build {}] upload {} record {} wait {} acquire {} submit {} present {} hud {} us, {} chunks built)", frame, ms, game_us, stream_us, air_us, build_us, upload_us, record_us, gpu.stats.wait_us, gpu.stats.acquire_us, gpu.stats.submit_us, gpu.stats.present_us, hud_us, built_now);
+        }
         hud_count += 1;
         hud_sum_ms += ms;
         if ms > hud_peak_ms {
@@ -839,7 +997,7 @@ fn run_window(width: i32, height: i32, explicit_size: bool) {
             hud_sum_ms = 0.0;
             hud_peak_ms = 0.0;
         }
-        if frame >= warmup {
+        if frame >= warmup + script_frame0 && script_started {
             stats.frames += 1;
             stats.sum_ms += ms;
             if ms > stats.worst_ms {
@@ -848,6 +1006,33 @@ fn run_window(width: i32, height: i32, explicit_size: bool) {
             stats.poll += poll_us;
             stats.game += game_us;
             stats.upload += upload_us;
+            stats.stream_us += stream_us;
+            if build_us > stats.build_max_us {
+                stats.build_max_us = build_us;
+            }
+            if air_us > stats.air_max_us {
+                stats.air_max_us = air_us;
+            }
+            stats.built += built_now;
+            if lag == 0.0 {
+                view_filled = true;
+            }
+            if view_filled {
+                stats.filled_frames += 1;
+                stats.lag_sum += lag;
+                if lag > stats.lag_max {
+                    stats.lag_max = lag;
+                }
+                if lag > 0.0 {
+                    stats.lag_frames += 1;
+                }
+            }
+            stats.view_tris += scene.tris_in_view;
+            stats.view_chunks += scene.in_view as u64;
+            stats.plain_sum += plain as u64;
+            if plain > stats.plain_max {
+                stats.plain_max = plain;
+            }
             stats.record += record_us;
             stats.sim += sim_us;
             stats.prepare += scene.t_prepare;
@@ -873,10 +1058,11 @@ fn run_window(width: i32, height: i32, explicit_size: bool) {
         }
     }
 
+    let pool = gpu.pool_stats();
     let n = stats.frames.max(1);
     let mean = stats.sum_ms / (n as f64);
     eprintln!(
-        "worldvk: summary: {} | present {} | {} frames ({} measured) | frame time mean {:.2} ms ({:.1} fps) worst {:.2} ms | per frame us: poll {} game {} upload {} record {} hud {} fence-wait {} acquire {} submit {} present {} | horde us: sim {} prepare {} pose {} fill {} (prepare, pose and fill are part of record) | {} triangles | swapchain rebuilt {} times, now {}x{} | frame {}x{} (made again {} times, {}) | input: keys seen {:#x} buttons seen {} mouse travel dx {} dy {} wheel {}",
+        "worldvk: summary: {} | present {} | {} frames ({} measured) | frame time mean {:.2} ms ({:.1} fps) worst {:.2} ms | per frame us: poll {} game {} upload {} record {} hud {} fence-wait {} acquire {} submit {} present {} | horde us: sim {} prepare {} pose {} fill {} (prepare, pose and fill are part of record) | far view: stream {} us, {} chunks built ({:.1}/s), longest chunk build {} us, longest airfield placement {} us, unbuilt frontier lag (after the view was first full) mean {:.2} max {:.2} chunks ({} of {} frames behind), chunks inside the detail radius still in the far variant mean {} max {}, in view {} chunks {} triangles, pool {} blocks {} MB reserved {} MB used (view {}, max {}, detail {}) | {} triangles drawn | swapchain rebuilt {} times, now {}x{} | frame {}x{} (made again {} times, {}) | input: keys seen {:#x} buttons seen {} mouse travel dx {} dy {} wheel {}",
         gpu.device_name(),
         gpu.present_mode_name(),
         frame,
@@ -897,6 +1083,25 @@ fn run_window(width: i32, height: i32, explicit_size: bool) {
         stats.prepare / n,
         stats.pose / n,
         stats.fill / n,
+        stats.stream_us / n,
+        stats.built,
+        (stats.built as f64) * 1000.0 / stats.sum_ms.max(0.001),
+        stats.build_max_us,
+        stats.air_max_us,
+        stats.lag_sum / (stats.filled_frames.max(1) as f64),
+        stats.lag_max,
+        stats.lag_frames,
+        stats.filled_frames,
+        stats.plain_sum / n,
+        stats.plain_max,
+        stats.view_chunks / n,
+        stats.view_tris / n,
+        pool.0,
+        pool.1 >> 20,
+        pool.2 >> 20,
+        game.world.radius,
+        game.world.rmax,
+        game.world.detail,
         stats.triangles / n,
         gpu.swapchain_recreations(),
         gpu.swapchain_size().0,

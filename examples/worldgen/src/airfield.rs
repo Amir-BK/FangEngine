@@ -1,0 +1,719 @@
+// worldgen::airfield - one airfield for every town of size village or larger: a 600 m x 40 m grass runway at any heading, a small
+// apron beside one end with a hangar, a windsock, and a dirt track to the nearest road. It is a pure function of the seed and the
+// town (placed once, cached in AirCache), and the same in grid and organic mode (only the track differs: it ends on the nearest road
+// of the mode's own lattice).
+//
+// Frame: the runway's centre (cx, cy), unit axis (dx, dy) from threshold A (u = -HALF_LEN) to threshold B (u = +HALF_LEN) and the unit
+// normal n = (-dy, dx) (v). World = (cx + dx u - dy v, cy + dy u + dx v). Game units: 1 m = 33.33 units.
+//
+// Placement: 24 tries (more for the spawn town, with relaxed rules and a note in `relaxed`), each a runway centre 1.5 to 3 town radii
+// from the town centre, any heading, an apron side and end. A try must lie on land, clear of the town's own area and of every other
+// town's, clear of lakes (2200 units round the strip), and the flattest (the height range of the long-wave altitude along the strip,
+// at most 240 units = 7 m) wins after one more test: no road of the lattice within 2500 units of the strip or the apron (a lot sits
+// beside a road, so none can land here, and no connector crosses the runway). The pad height is the middle of the range.
+//
+// Terrain: the runway and the apron are two flat pads of the same height (rotated rectangles, the format of organic::lot_pad, with a
+// bank of BANK = 667 units, 20 m, like the 80-unit bank of a lot pad). Everything that reads the pads (relief nodes and the ground
+// blend, terrain.rs) gets the airfields that can reach its chunk from AirCache::near: any pad whose rectangle is within GATHER of the
+// chunk. The influence of a pad stops 3000 (REACH) + 667 (bank) + 141 (GUARD) = 3808 units from its rectangle, and a node of the chunk
+// is inside the chunk square, so every chunk that a pad can touch gathers it and all of them see the same numbers.
+
+use crate::hash::Seed;
+use crate::rng::MixRng;
+use crate::roads::{build_lattice, floor_div, organic_radius, town_at, Town, TownCache, LAND_MIN_X, OMT, OMT_F, TOWN_REGION, VILLAGE, WN};
+use crate::terrain::{altitude_with, rect_distance};
+use crate::water::{cos64, sin64};
+use crate::zones::{lake_for_region, Lake, LakeCache, REGION};
+
+pub const HALF_LEN: f64 = 10000.0; // 600 m runway
+pub const HALF_WID: f64 = 665.0; // 40 m wide
+pub const BANK: f64 = 667.0; // the blend into the surroundings, 20 m
+pub const PAD_MARGIN: f64 = 150.0; // the pad is this much larger than what is drawn on it
+pub const GATHER: f64 = 6500.0; // a chunk gathers an airfield whose pad or track is at most this far from the chunk square
+pub const RT_CAP: f64 = 12000.0;
+pub const MAX_REACH: f64 = 61000.0; // the farthest any part of an airfield (bank and track included) can be from its town's centre
+pub const AIR_SLOTS: usize = 64;
+const TRIES: i32 = 24;
+const SPAWN_TRIES: i32 = 64;
+const TRACK_MAX: f64 = 14000.0; // the longest track
+const TAU: f64 = 6.283185307179586;
+const PI: f64 = 3.141592653589793;
+
+// The apron (local frame u, v, half u, half v) and what is on it, relative to the runway.
+const APRON_HU: f64 = 2400.0;
+const APRON_HV: f64 = 1280.0;
+const APRON_V0: f64 = 1220.0; // centre of the apron beyond the runway edge
+const HANGAR_HU: f64 = 550.0;
+const HANGAR_HV: f64 = 400.0;
+const HANGAR_V0: f64 = 1900.0;
+const PARK_V0: f64 = 700.0;
+
+#[derive(Clone, Copy)]
+pub struct Airfield {
+    pub ok: bool,
+    pub sh: u32,
+    pub tx: i32, // the town's region
+    pub ty: i32,
+    pub relaxed: i32, // 0: placed by the plain rules; 1..3: the spawn town needed the rules relaxed (see compute)
+    pub cx: f64,
+    pub cy: f64,
+    pub dx: f64,
+    pub dy: f64,
+    pub alt: f64,   // height of the pad
+    pub side: f64,  // +1: the apron is on the left (+n) of the axis, -1 on the right
+    pub end: f64,   // +1: the apron is at the B end, -1 at the A end
+    pub range: f64, // the spread of the altitude under the strip before levelling
+    pub track: [[f64; 4]; 2], // the dirt track (from the apron to the nearest road), world coordinates, for grid and organic towns
+    pub has_track: [bool; 2],
+}
+
+impl Airfield {
+    pub fn none(sh: u32, tx: i32, ty: i32) -> Airfield {
+        Airfield { ok: false, sh: sh, tx: tx, ty: ty, relaxed: 0, cx: 0.0, cy: 0.0, dx: 1.0, dy: 0.0, alt: 0.0, side: 1.0, end: 1.0, range: 0.0, track: [[0.0; 4]; 2], has_track: [false; 2] }
+    }
+
+    // Runway frame to world.
+    pub fn world(&self, u: f64, v: f64) -> (f64, f64) {
+        (self.cx + self.dx * u - self.dy * v, self.cy + self.dy * u + self.dx * v)
+    }
+
+    // World to the runway frame.
+    pub fn local(&self, x: f64, y: f64) -> (f64, f64) {
+        let ex = x - self.cx;
+        let ey = y - self.cy;
+        (ex * self.dx + ey * self.dy, -ex * self.dy + ey * self.dx)
+    }
+
+    // The apron as (u, v, half u, half v) in the runway frame.
+    pub fn apron(&self) -> [f64; 4] {
+        [self.end * (HALF_LEN - 3500.0), self.side * (HALF_WID + APRON_V0), APRON_HU, APRON_HV]
+    }
+
+    // The hangar's footprint as (u, v, half u, half v); its front (the big door) faces the runway.
+    pub fn hangar(&self) -> [f64; 4] {
+        [self.end * (HALF_LEN - 3500.0), self.side * (HALF_WID + HANGAR_V0), HANGAR_HU, HANGAR_HV]
+    }
+
+    // Where the aeroplane is parked: the apron point, in front of the hangar, and the unit direction it faces (towards the runway).
+    pub fn park_pos(&self) -> (f64, f64) {
+        self.world(self.end * (HALF_LEN - 3500.0), self.side * (HALF_WID + PARK_V0))
+    }
+    pub fn park_dir(&self) -> (f64, f64) {
+        (self.dy * self.side, -self.dx * self.side) // -side * n
+    }
+
+    // The windsock pole's foot (on the apron's edge by the runway).
+    pub fn pole_pos(&self) -> (f64, f64) {
+        self.world(self.end * (HALF_LEN - 3500.0) + 1800.0, self.side * (HALF_WID + 330.0))
+    }
+
+    // The two thresholds (the middle of each end of the runway) and the heading from A to B.
+    pub fn threshold_a(&self) -> (f64, f64) {
+        self.world(-HALF_LEN, 0.0)
+    }
+    pub fn threshold_b(&self) -> (f64, f64) {
+        self.world(HALF_LEN, 0.0)
+    }
+
+    // The two flat pads, in the format of organic::lot_pad ([cx, cy, lx, ly, half along l, half across, height, bank, 0]).
+    pub fn pads(&self) -> [[f64; 9]; 2] {
+        let a = self.apron();
+        let ac = self.world(a[0], a[1]);
+        [
+            [self.cx, self.cy, self.dx, self.dy, HALF_LEN + PAD_MARGIN, HALF_WID + PAD_MARGIN, self.alt, BANK, 0.0],
+            [ac.0, ac.1, self.dx, self.dy, a[2] + PAD_MARGIN, a[3] + PAD_MARGIN, self.alt, BANK, 0.0],
+        ]
+    }
+
+    // Distance from a point to the runway or the apron (0 on them).
+    pub fn footprint_distance(&self, x: f64, y: f64) -> f64 {
+        let (u, v) = self.local(x, y);
+        let a = self.apron();
+        let d0 = rect_distance(u, v, -HALF_LEN, -HALF_WID, HALF_LEN, HALF_WID);
+        let d1 = rect_distance(u, v, a[0] - a[2], a[1] - a[3], a[0] + a[2], a[1] + a[3]);
+        d0.min(d1)
+    }
+
+    // Distance from a point to the pad rectangles (the ones the terrain flattens).
+    pub fn pad_distance(&self, x: f64, y: f64) -> f64 {
+        let (u, v) = self.local(x, y);
+        let a = self.apron();
+        let d0 = rect_distance(u, v, -HALF_LEN - PAD_MARGIN, -HALF_WID - PAD_MARGIN, HALF_LEN + PAD_MARGIN, HALF_WID + PAD_MARGIN);
+        let d1 = rect_distance(u, v, a[0] - a[2] - PAD_MARGIN, a[1] - a[3] - PAD_MARGIN, a[0] + a[2] + PAD_MARGIN, a[1] + a[3] + PAD_MARGIN);
+        d0.min(d1)
+    }
+
+    // Distance to the nearest of the pads and the tracks of both modes: what decides whether a chunk takes the airfield into account.
+    pub fn gather_distance(&self, x: f64, y: f64) -> f64 {
+        self.pad_distance(x, y).min(self.track_distance(false, x, y)).min(self.track_distance(true, x, y))
+    }
+
+    // Distance from a point to the dirt track of the given mode (grid 0 or organic 1), 1e12 when there is none.
+    pub fn track_distance(&self, organic: bool, x: f64, y: f64) -> f64 {
+        let m = if organic { 1 } else { 0 };
+        if !self.has_track[m] {
+            return 1.0e12;
+        }
+        let t = self.track[m];
+        seg_dist(x, y, t[0], t[1], t[2], t[3])
+    }
+
+    // Is a point on the runway, the apron or the track, or within `clear` of them?
+    pub fn clear_of(&self, organic: bool, x: f64, y: f64, clear: f64) -> bool {
+        self.footprint_distance(x, y) > clear && self.track_distance(organic, x, y) > clear * 0.4
+    }
+}
+
+fn seg_dist(x: f64, y: f64, ax: f64, ay: f64, bx: f64, by: f64) -> f64 {
+    let vx = bx - ax;
+    let vy = by - ay;
+    let l2 = vx * vx + vy * vy;
+    let mut t = 0.0;
+    if l2 != 0.0 {
+        t = (((x - ax) * vx + (y - ay) * vy) / l2).min(1.0).max(0.0);
+    }
+    let ex = x - (ax + t * vx);
+    let ey = y - (ay + t * vy);
+    (ex * ex + ey * ey).sqrt()
+}
+
+// The nearest point of a segment to a point.
+fn seg_point(x: f64, y: f64, ax: f64, ay: f64, bx: f64, by: f64) -> (f64, f64) {
+    let vx = bx - ax;
+    let vy = by - ay;
+    let l2 = vx * vx + vy * vy;
+    let mut t = 0.0;
+    if l2 != 0.0 {
+        t = (((x - ax) * vx + (y - ay) * vy) / l2).min(1.0).max(0.0);
+    }
+    (ax + t * vx, ay + t * vy)
+}
+
+// The reach of a town for the purposes of placement: what its streets and its organic circle can cover (capped; the lattice road test
+// is what really keeps the strip off the streets).
+pub fn town_reach(t: &Town) -> f64 {
+    let grid = ((2 * t.size + 1) as f64) * OMT_F;
+    organic_radius(t).max(grid).min(RT_CAP)
+}
+
+// ---------------------------------------------------------------- the cache
+
+#[derive(Clone, Copy)]
+struct Entry {
+    live: bool,
+    af: Airfield,
+    stamp: u32,
+}
+
+// The airfields of the towns seen lately (an entry with ok false remembers that the town has none), and the switch that turns
+// airfields off altogether (FANG_AIRFIELD=0).
+pub struct AirCache {
+    pub on: bool,
+    slots: Vec<Entry>,
+    tick: u32,
+}
+
+impl AirCache {
+    pub fn new() -> AirCache {
+        let mut slots: Vec<Entry> = Vec::new();
+        for _i in 0..AIR_SLOTS {
+            slots.push(Entry { live: false, af: Airfield::none(0, 0, 0), stamp: 0 });
+        }
+        AirCache { on: false, slots: slots, tick: 0 }
+    }
+
+    pub fn is_cached(&self, seed: &Seed, tx: i32, ty: i32) -> bool {
+        for i in 0..AIR_SLOTS {
+            let e = &self.slots[i];
+            if e.live && e.af.sh == seed.sh && e.af.tx == tx && e.af.ty == ty {
+                return true;
+            }
+        }
+        false
+    }
+
+    // The airfield of a town (ok false if it has none), placed when it is not cached.
+    pub fn get(&mut self, seed: &Seed, towns: &mut TownCache, lakes: &mut LakeCache, t: &Town) -> Airfield {
+        for i in 0..AIR_SLOTS {
+            let e = self.slots[i];
+            if e.live && e.af.sh == seed.sh && e.af.tx == t.tx && e.af.ty == t.ty {
+                self.tick = self.tick.wrapping_add(1);
+                self.slots[i].stamp = self.tick;
+                return e.af;
+            }
+        }
+        let af = if t.ok && t.class >= VILLAGE { compute(seed, towns, lakes, t) } else { Airfield::none(seed.sh, t.tx, t.ty) };
+        let mut victim = 0usize;
+        for i in 0..AIR_SLOTS {
+            if !self.slots[i].live {
+                victim = i;
+                break;
+            }
+            if self.slots[i].stamp < self.slots[victim].stamp {
+                victim = i;
+            }
+        }
+        self.tick = self.tick.wrapping_add(1);
+        self.slots[victim] = Entry { live: true, af: af, stamp: self.tick };
+        af
+    }
+
+    // The towns whose airfield could be within `reach` of a point (a cheap test by region, then the town itself): calls `f` style
+    // through a vector of towns.
+    fn towns_within(&self, seed: &Seed, px: f64, py: f64, reach: f64, out: &mut Vec<Town>) {
+        let span = (TOWN_REGION as f64) * OMT_F;
+        let rx = (px / span + 0.5).floor() as i32;
+        let ry = (py / span + 0.5).floor() as i32;
+        let n = ((reach + MAX_REACH + 14400.0) / span).ceil() as i32 + 1;
+        for j in (ry - n)..(ry + n + 1) {
+            for i in (rx - n)..(rx + n + 1) {
+                let bx = (((i as f64) * span - px).abs() - 14400.0).max(0.0);
+                let by = (((j as f64) * span - py).abs() - 14400.0).max(0.0);
+                if (bx * bx + by * by).sqrt() > MAX_REACH + reach {
+                    continue;
+                }
+                let t = town_at(seed, i, j);
+                if !t.ok || t.class < VILLAGE {
+                    continue;
+                }
+                let ex = (t.cx as f64) * OMT_F - px;
+                let ey = (t.cy as f64) * OMT_F - py;
+                if (ex * ex + ey * ey).sqrt() > MAX_REACH + reach {
+                    continue;
+                }
+                out.push(t);
+            }
+        }
+    }
+
+    // Every airfield whose pad can reach the chunk square [x0, x1] x [y0, y1] (within GATHER of it): placed first if need be. The
+    // towns are looked up by region, so a chunk far from any town costs a few hashes.
+    pub fn near(&mut self, seed: &Seed, towns: &mut TownCache, lakes: &mut LakeCache, x0: f64, y0: f64, x1: f64, y1: f64, out: &mut Vec<Airfield>) {
+        if !self.on {
+            return;
+        }
+        let mx = (x0 + x1) * 0.5;
+        let my = (y0 + y1) * 0.5;
+        let half = ((x1 - x0) * 0.5 + (y1 - y0) * 0.5) * 0.7072; // the chunk's half diagonal, a little over
+        let mut ts: Vec<Town> = Vec::new();
+        self.towns_within(seed, mx, my, GATHER + half, &mut ts);
+        for k in 0..ts.len() {
+            let af = self.get(seed, towns, lakes, &ts[k]);
+            if af.ok && af.gather_distance(mx, my) <= GATHER + half {
+                out.push(af);
+            }
+        }
+    }
+
+    // Places one airfield that is missing, among the towns whose airfield could be within `reach` of the point. True if it did.
+    pub fn prefetch(&mut self, seed: &Seed, towns: &mut TownCache, lakes: &mut LakeCache, px: f64, py: f64, reach: f64) -> bool {
+        if !self.on {
+            return false;
+        }
+        let mut ts: Vec<Town> = Vec::new();
+        self.towns_within(seed, px, py, reach, &mut ts);
+        let mut best: f64 = 1.0e18;
+        let mut bi = ts.len();
+        for k in 0..ts.len() {
+            if self.is_cached(seed, ts[k].tx, ts[k].ty) {
+                continue;
+            }
+            let ex = (ts[k].cx as f64) * OMT_F - px;
+            let ey = (ts[k].cy as f64) * OMT_F - py;
+            let d = ex * ex + ey * ey;
+            if d < best {
+                best = d;
+                bi = k;
+            }
+        }
+        if bi == ts.len() {
+            return false;
+        }
+        let t = ts[bi];
+        self.get(seed, towns, lakes, &t);
+        true
+    }
+
+    // The nearest airfield to a point among those of the towns within `reach` (placing the ones that are missing).
+    pub fn nearest(&mut self, seed: &Seed, towns: &mut TownCache, lakes: &mut LakeCache, px: f64, py: f64, reach: f64) -> Option<Airfield> {
+        if !self.on {
+            return None;
+        }
+        let mut ts: Vec<Town> = Vec::new();
+        self.towns_within(seed, px, py, reach, &mut ts);
+        let mut best: f64 = 1.0e18;
+        let mut found: Option<Airfield> = None;
+        for k in 0..ts.len() {
+            let af = self.get(seed, towns, lakes, &ts[k]);
+            if !af.ok {
+                continue;
+            }
+            let ex = af.cx - px;
+            let ey = af.cy - py;
+            let d = ex * ex + ey * ey;
+            if d < best {
+                best = d;
+                found = Some(af);
+            }
+        }
+        found
+    }
+}
+
+// ---------------------------------------------------------------- placement
+
+// The lattice road segments (world coordinates) of the windows that cover the box, for grid or organic towns.
+fn lattice_segments(seed: &Seed, towns: &mut TownCache, organic: bool, x0: f64, y0: f64, x1: f64, y1: f64, out: &mut Vec<[f64; 4]>) {
+    let saved = towns.organic;
+    towns.organic = organic;
+    let ix0 = floor_div(x0 as i32, OMT) - 1;
+    let ix1 = floor_div(x1 as i32, OMT) + 1;
+    let iy0 = floor_div(y0 as i32, OMT) - 1;
+    let iy1 = floor_div(y1 as i32, OMT) + 1;
+    let mut wy = iy0;
+    while wy <= iy1 {
+        let mut wx = ix0;
+        while wx <= ix1 {
+            let lat = build_lattice(seed, towns, wx, wy);
+            for k in 0..lat.nseg {
+                let s = lat.seg[k];
+                out.push([(s[0] as f64) * OMT_F, (s[1] as f64) * OMT_F, (s[2] as f64) * OMT_F, (s[3] as f64) * OMT_F]);
+            }
+            wx += WN - 2;
+        }
+        wy += WN - 2;
+    }
+    towns.organic = saved;
+}
+
+// The distance from the segment (given in the runway frame) to an axis-aligned rectangle of that frame, to within a few units
+// (sampled every 120 units).
+fn seg_rect_distance(u1: f64, v1: f64, u2: f64, v2: f64, r: &[f64; 4]) -> f64 {
+    let steps = (((u2 - u1).abs() + (v2 - v1).abs()) / 120.0).ceil().max(1.0) as i32;
+    let mut best: f64 = 1.0e12;
+    for s in 0..(steps + 1) {
+        let f = (s as f64) / (steps as f64);
+        let u = u1 + (u2 - u1) * f;
+        let v = v1 + (v2 - v1) * f;
+        let d = rect_distance(u, v, r[0] - r[2], r[1] - r[3], r[0] + r[2], r[1] + r[3]);
+        if d < best {
+            best = d;
+        }
+    }
+    best
+}
+
+// Lakes (centre and radius) of the regions near a box, with the radius the shape can reach.
+fn lakes_around(seed: &Seed, x0: f64, y0: f64, x1: f64, y1: f64, out: &mut Vec<(i32, i32, Lake)>) {
+    let i0 = ((x0 - 17000.0) / REGION).floor() as i32;
+    let i1 = ((x1 + 17000.0) / REGION).floor() as i32;
+    let j0 = ((y0 - 17000.0) / REGION).floor() as i32;
+    let j1 = ((y1 + 17000.0) / REGION).floor() as i32;
+    for j in j0..(j1 + 1) {
+        for i in i0..(i1 + 1) {
+            if let Some(l) = lake_for_region(seed, i, j) {
+                out.push((i, j, l));
+            }
+        }
+    }
+}
+
+// Does any of the points come within `clear` of the water of the lakes (their cover rectangles)? A lake far from every point is not
+// even built.
+fn water_conflict(seed: &Seed, lakes: &mut LakeCache, around: &Vec<(i32, i32, Lake)>, pts: &Vec<(f64, f64)>, clear: f64) -> bool {
+    for k in 0..around.len() {
+        let l = around[k].2;
+        let mut near = false;
+        for p in 0..pts.len() {
+            let ex = pts[p].0 - l.x;
+            let ey = pts[p].1 - l.y;
+            if (ex * ex + ey * ey).sqrt() < l.r * 1.6 + clear + 400.0 {
+                near = true;
+                break;
+            }
+        }
+        if !near {
+            continue;
+        }
+        let s = lakes.slot(seed, around[k].0, around[k].1);
+        if !lakes.s[s].has {
+            continue;
+        }
+        for q in 0..lakes.s[s].rects.len() {
+            let r = lakes.s[s].rects[q];
+            for p in 0..pts.len() {
+                if rect_distance(pts[p].0, pts[p].1, r[0], r[1], r[2], r[3]) < clear {
+                    return true;
+                }
+            }
+        }
+    }
+    false
+}
+
+// A candidate before the road test.
+#[derive(Clone, Copy)]
+struct Cand {
+    af: Airfield,
+}
+
+struct Rules {
+    max_range: f64,
+    road_margin: f64,
+    d_lo: f64,
+    d_hi: f64,
+    tries: i32,
+}
+
+fn rules(pass: i32) -> Rules {
+    match pass {
+        0 => Rules { max_range: 240.0, road_margin: 2500.0, d_lo: 1.5, d_hi: 3.0, tries: TRIES },
+        1 => Rules { max_range: 700.0, road_margin: 2500.0, d_lo: 1.5, d_hi: 3.0, tries: SPAWN_TRIES },
+        2 => Rules { max_range: 1000.0, road_margin: 1500.0, d_lo: 1.5, d_hi: 3.0, tries: SPAWN_TRIES },
+        _ => Rules { max_range: 1600.0, road_margin: 1200.0, d_lo: 1.2, d_hi: 4.0, tries: SPAWN_TRIES },
+    }
+}
+
+fn compute(seed: &Seed, towns: &mut TownCache, lakes: &mut LakeCache, t: &Town) -> Airfield {
+    let spawn = t.tx == 0 && t.ty == 0;
+    let passes = if spawn { 4 } else { 1 };
+    for pass in 0..passes {
+        let r = rules(pass);
+        if let Some(mut af) = search(seed, towns, lakes, t, &r) {
+            af.relaxed = pass;
+            return af;
+        }
+    }
+    Airfield::none(seed.sh, t.tx, t.ty)
+}
+
+fn search(seed: &Seed, towns: &mut TownCache, lakes: &mut LakeCache, t: &Town, r: &Rules) -> Option<Airfield> {
+    let tcx = (t.cx as f64) * OMT_F;
+    let tcy = (t.cy as f64) * OMT_F;
+    let rt = town_reach(t);
+    // the other towns near enough to matter: (centre, reach)
+    let mut others: Vec<[f64; 3]> = Vec::new();
+    for j in (t.ty - 2)..(t.ty + 3) {
+        for i in (t.tx - 2)..(t.tx + 3) {
+            if i == t.tx && j == t.ty {
+                continue;
+            }
+            let o = town_at(seed, i, j);
+            if o.ok {
+                others.push([(o.cx as f64) * OMT_F, (o.cy as f64) * OMT_F, town_reach(&o)]);
+            }
+        }
+    }
+    let mut cands: Vec<Cand> = Vec::new();
+    for i in 0..r.tries {
+        let mut k = seed.key();
+        k.word("airfield");
+        k.int(t.tx as i64);
+        k.int(t.ty as i64);
+        k.int(i as i64);
+        let mut g = MixRng::from_key(&k);
+        let a = g.next() * TAU;
+        let d = rt * (r.d_lo + (r.d_hi - r.d_lo) * g.next());
+        let h = a + PI * 0.5 + (g.next() - 0.5) * 1.2 * PI;
+        let side = if g.next() < 0.5 { 1.0 } else { -1.0 };
+        let end = if g.next() < 0.5 { 1.0 } else { -1.0 };
+        let mut af = Airfield::none(seed.sh, t.tx, t.ty);
+        af.ok = true;
+        af.cx = tcx + d * cos64(a);
+        af.cy = tcy + d * sin64(a);
+        af.dx = cos64(h);
+        af.dy = sin64(h);
+        af.side = side;
+        af.end = end;
+        // on land: every corner of the strip and the apron
+        let mut land = true;
+        let ap = af.apron();
+        let ex = HALF_LEN + 3000.0;
+        let ey = ap[1].abs() + APRON_HV + 3000.0;
+        let corners = [af.world(-ex, -ey), af.world(ex, -ey), af.world(ex, ey), af.world(-ex, ey)];
+        let mut bx0: f64 = 1.0e12;
+        let mut bx1: f64 = -1.0e12;
+        let mut by0: f64 = 1.0e12;
+        let mut by1: f64 = -1.0e12;
+        for c in 0..4 {
+            bx0 = bx0.min(corners[c].0);
+            bx1 = bx1.max(corners[c].0);
+            by0 = by0.min(corners[c].1);
+            by1 = by1.max(corners[c].1);
+            if corners[c].0 < LAND_MIN_X + 6000.0 {
+                land = false;
+            }
+        }
+        if !land {
+            continue;
+        }
+        // clear of the towns (their reach and 1500 more)
+        let own = af.local(tcx, tcy);
+        let mut clear = rect_distance(own.0, own.1, -HALF_LEN, -HALF_WID, HALF_LEN, HALF_WID) >= rt + 1500.0 && rect_distance(own.0, own.1, ap[0] - ap[2], ap[1] - ap[3], ap[0] + ap[2], ap[1] + ap[3]) >= rt + 1500.0;
+        for o in 0..others.len() {
+            if !clear {
+                break;
+            }
+            let l = af.local(others[o][0], others[o][1]);
+            if rect_distance(l.0, l.1, -HALF_LEN, -ap[1].abs() - APRON_HV, HALF_LEN, ap[1].abs() + APRON_HV) < others[o][2] + 1500.0 {
+                clear = false;
+            }
+        }
+        if !clear {
+            continue;
+        }
+        // the strip's sample points: along the axis every 500 units, and along the far edge of the apron
+        let mut pts: Vec<(f64, f64)> = Vec::new();
+        let mut u = -HALF_LEN;
+        while u <= HALF_LEN + 0.5 {
+            pts.push(af.world(u, 0.0));
+            u += 500.0;
+        }
+        let far = ap[1] + af.side * APRON_HV;
+        for q in 0..5 {
+            pts.push(af.world(ap[0] + ((q as f64) - 2.0) * 1000.0, far));
+        }
+        // lakes: none near the strip; and the water's distance (a circle's worth) for the altitude
+        let mut around: Vec<(i32, i32, Lake)> = Vec::new();
+        lakes_around(seed, bx0, by0, bx1, by1, &mut around);
+        if water_conflict(seed, lakes, &around, &pts, 2450.0) {
+            continue;
+        }
+        // the spread of the altitude under the strip and the apron
+        let mut lo: f64 = 1.0e12;
+        let mut hi: f64 = -1.0e12;
+        let mut su = -HALF_LEN;
+        while su <= HALF_LEN + 0.5 {
+            for sv in 0..3 {
+                let p = af.world(su, ((sv as f64) - 1.0) * HALF_WID);
+                let alt = alt_at(seed, &around, p.0, p.1);
+                lo = lo.min(alt);
+                hi = hi.max(alt);
+            }
+            su += 1000.0;
+        }
+        for q in 0..5 {
+            let p = af.world(ap[0] + ((q as f64) - 2.0) * 1000.0, ap[1] + af.side * (APRON_HV * 0.9));
+            let alt = alt_at(seed, &around, p.0, p.1);
+            lo = lo.min(alt);
+            hi = hi.max(alt);
+        }
+        af.range = hi - lo;
+        af.alt = (hi + lo) * 0.5;
+        if af.range > r.max_range {
+            continue;
+        }
+        cands.push(Cand { af: af });
+    }
+    // the flattest first; the first that passes the road test wins
+    let mut done = vec![false; cands.len()];
+    for _round in 0..cands.len() {
+        let mut bi = cands.len();
+        let mut br: f64 = 1.0e18;
+        for c in 0..cands.len() {
+            if !done[c] && cands[c].af.range < br {
+                br = cands[c].af.range;
+                bi = c;
+            }
+        }
+        if bi == cands.len() {
+            break;
+        }
+        done[bi] = true;
+        let mut af = cands[bi].af;
+        let ap = af.apron();
+        let m = r.road_margin + 400.0;
+        let ex = HALF_LEN + m;
+        let ey = ap[1].abs() + APRON_HV + m;
+        let corners = [af.world(-ex, -ey), af.world(ex, -ey), af.world(ex, ey), af.world(-ex, ey)];
+        let mut bx0: f64 = 1.0e12;
+        let mut bx1: f64 = -1.0e12;
+        let mut by0: f64 = 1.0e12;
+        let mut by1: f64 = -1.0e12;
+        for c in 0..4 {
+            bx0 = bx0.min(corners[c].0);
+            bx1 = bx1.max(corners[c].0);
+            by0 = by0.min(corners[c].1);
+            by1 = by1.max(corners[c].1);
+        }
+        let mut segs: Vec<[f64; 4]> = Vec::new();
+        lattice_segments(seed, towns, false, bx0, by0, bx1, by1, &mut segs);
+        let run = [0.0, 0.0, HALF_LEN, HALF_WID];
+        let mut roads_clear = true;
+        for s in 0..segs.len() {
+            let a = af.local(segs[s][0], segs[s][1]);
+            let b = af.local(segs[s][2], segs[s][3]);
+            if seg_rect_distance(a.0, a.1, b.0, b.1, &run) < r.road_margin || seg_rect_distance(a.0, a.1, b.0, b.1, &ap) < r.road_margin {
+                roads_clear = false;
+                break;
+            }
+        }
+        if !roads_clear {
+            continue;
+        }
+        // the track, for grid towns and for organic towns
+        let far = af.world(ap[0], ap[1] + af.side * APRON_HV);
+        let mut around: Vec<(i32, i32, Lake)> = Vec::new();
+        lakes_around(seed, far.0 - 15000.0, far.1 - 15000.0, far.0 + 15000.0, far.1 + 15000.0, &mut around);
+        for mode in 0..2 {
+            let mut roads: Vec<[f64; 4]> = Vec::new();
+            lattice_segments(seed, towns, mode == 1, far.0 - 14500.0, far.1 - 14500.0, far.0 + 14500.0, far.1 + 14500.0, &mut roads);
+            // the nearest road points, nearest first; the first whose straight line from the apron clears the runway and the water
+            let mut tried = vec![false; roads.len()];
+            for _n in 0..6 {
+                let mut bs = roads.len();
+                let mut bd: f64 = 1.0e18;
+                for s in 0..roads.len() {
+                    if tried[s] {
+                        continue;
+                    }
+                    let d = seg_dist(far.0, far.1, roads[s][0], roads[s][1], roads[s][2], roads[s][3]);
+                    if d < bd {
+                        bd = d;
+                        bs = s;
+                    }
+                }
+                if bs == roads.len() || bd > TRACK_MAX {
+                    break;
+                }
+                tried[bs] = true;
+                let q = seg_point(far.0, far.1, roads[bs][0], roads[bs][1], roads[bs][2], roads[bs][3]);
+                let lf = af.local(far.0, far.1);
+                let lq = af.local(q.0, q.1);
+                if seg_rect_distance(lf.0, lf.1, lq.0, lq.1, &[0.0, 0.0, HALF_LEN + 700.0, HALF_WID + 700.0]) < 1.0 {
+                    continue;
+                }
+                let steps = ((bd / 300.0).ceil() as i32).max(1);
+                let mut tp: Vec<(f64, f64)> = Vec::new();
+                for s in 0..(steps + 1) {
+                    let f = (s as f64) / (steps as f64);
+                    tp.push((far.0 + (q.0 - far.0) * f, far.1 + (q.1 - far.1) * f));
+                }
+                if water_conflict(seed, lakes, &around, &tp, 400.0) {
+                    continue;
+                }
+                af.track[mode] = [far.0, far.1, q.0, q.1];
+                af.has_track[mode] = true;
+                break;
+            }
+        }
+        return Some(af);
+    }
+    None
+}
+
+// The long-wave altitude at a point with the water's effect (the nearest lake circle, 0.9 of its radius: a good enough stand-in for
+// the cover rectangles for choosing a flat place).
+fn alt_at(seed: &Seed, lakes: &Vec<(i32, i32, Lake)>, x: f64, y: f64) -> f64 {
+    let mut wd: f64 = 1.0e12;
+    for k in 0..lakes.len() {
+        let l = lakes[k].2;
+        let ex = x - l.x;
+        let ey = y - l.y;
+        let d = ((ex * ex + ey * ey).sqrt() - l.r * 0.9).max(0.0);
+        if d < wd {
+            wd = d;
+        }
+    }
+    altitude_with(seed.sh, x, y, wd)
+}

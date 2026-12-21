@@ -10,7 +10,9 @@ use worldgen::hash::Seed;
 use worldgen::noise::{smooth, vnoise2};
 use worldgen::terrain::{Cache, Ctx, HEIGHT_SCALE};
 
+use crate::airfield;
 use crate::gfx::Pal;
+use crate::obstacle::Obstacle;
 use crate::scatter;
 use crate::shapes::{pt, tri_out};
 use crate::town;
@@ -26,13 +28,16 @@ pub struct Chunk {
     pub land: Batch,
     pub hn: [f32; 121], // mesh height of every node, game units
     pub lift: Vec<u8>,  // how far the road surface stands above the terrain in each 20-unit cell (LIFT_N x LIFT_N), 0 off the roads
+    pub obs: Vec<Obstacle>, // what stops a walker or an aeroplane here: houses that reach into the chunk, trees, rocks, the hangar
+    pub detail: bool, // built with everything (false: the far variant: no scatter, plain houses, asphalt only)
+    pub tris: u32, // triangles of `land` when it was built (it may be dropped after an upload)
 }
 
 pub const LIFT_N: usize = 50;
 
 impl Chunk {
     pub fn empty() -> Chunk {
-        Chunk { live: false, cx: 0, cy: 0, land: Batch::new(), hn: [0.0f32; 121], lift: Vec::new() }
+        Chunk { live: false, cx: 0, cy: 0, land: Batch::new(), hn: [0.0f32; 121], lift: Vec::new(), obs: Vec::new(), detail: true, tris: 0 }
     }
 }
 
@@ -113,7 +118,9 @@ fn water_colour(pal: &Pal, deepness: f64) -> Color {
     pal.c(mix3(pal.water_shallow, pal.water_deep, smooth(t)))
 }
 
-pub fn build(seed: &Seed, cache: &mut Cache, look: &Look, pal: &Pal, cx: i32, cy: i32) -> Chunk {
+// `detail` false builds the far variant: the same terrain and water, but no trees or rocks, no kerbs, dashes, doors or windows (houses are
+// plain boxes with roofs, roads asphalt only, airfields without their markings).
+pub fn build(seed: &Seed, cache: &mut Cache, look: &Look, pal: &Pal, cx: i32, cy: i32, detail: bool) -> Chunk {
     let ctx = Ctx::new(seed, cache, cx, cy);
     let ox = (cx as f64) * 1000.0;
     let oy = (cy as f64) * 1000.0;
@@ -121,6 +128,7 @@ pub fn build(seed: &Seed, cache: &mut Cache, look: &Look, pal: &Pal, cx: i32, cy
     ch.live = true;
     ch.cx = cx;
     ch.cy = cy;
+    ch.detail = detail;
     // node heights (the relief nodes with the lot pads blended in, and the lake bed dug in)
     for j in 0..NODES {
         for i in 0..NODES {
@@ -177,12 +185,18 @@ pub fn build(seed: &Seed, cache: &mut Cache, look: &Look, pal: &Pal, cx: i32, cy
         }
     }
     let mut lift = vec![0u8; LIFT_N * LIFT_N];
-    town::add_roads(&mut b, &ctx, pal, &ch.hn, &mut lift, cx, cy);
-    town::add_organic_roads(&mut b, &ctx, pal, &ch.hn, &mut lift, cx, cy);
+    town::add_roads(&mut b, &ctx, pal, &ch.hn, &mut lift, cx, cy, detail);
+    town::add_organic_roads(&mut b, &ctx, pal, &ch.hn, &mut lift, cx, cy, detail);
+    let mut obs: Vec<Obstacle> = Vec::new();
+    airfield::add_airfields(&mut b, &ctx, pal, &ch.hn, &mut lift, &mut obs, cx, cy, detail);
     ch.lift = lift;
-    town::add_buildings(&mut b, &ctx, pal, cx, cy);
-    scatter::add_scatter(&mut b, &ctx, pal, &ch.hn, cx, cy);
+    town::add_buildings(&mut b, &ctx, pal, &mut obs, cx, cy, detail);
+    if detail {
+        scatter::add_scatter(&mut b, &ctx, pal, &ch.hn, &mut obs, cx, cy);
+    }
     b.finish();
+    ch.tris = b.triangle_count() as u32;
+    ch.obs = obs;
     ch.land = b;
     ch
 }

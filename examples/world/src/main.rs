@@ -9,6 +9,7 @@ use fang::math::{tan, Vec3};
 use fang::render::Renderer;
 
 use worldlib::game::{Game, FOG, SKY_TOP};
+use worldlib::world;
 
 const WIDTH: i32 = 640;
 const HEIGHT: i32 = 360;
@@ -26,6 +27,14 @@ fn env_count(name: &str) -> Option<usize> {
     }
 }
 
+// True if an environment variable is set to 0 (FANG_AIRFIELD=0, FANG_COLLIDE=0 turn those off).
+fn env_off(name: &str) -> bool {
+    match std::env::var(name) {
+        Ok(v) => v.trim() == "0",
+        Err(_) => false,
+    }
+}
+
 fn main() {
     let mut host = Host::new(WIDTH, HEIGHT);
     let mut r = Renderer::new(WIDTH, HEIGHT);
@@ -37,7 +46,8 @@ fn main() {
     r.light_dir = Vec3::new(0.45, 0.85, 0.35);
     r.ambient = 0.6;
 
-    let mut game = Game::new();
+    // FANG_AIRFIELD=0: no airfields (key G does nothing); FANG_COLLIDE=0: buildings, trunks and rocks do not stop anyone
+    let mut game = Game::with_options(world::R_MAX, !env_off("FANG_AIRFIELD"), !env_off("FANG_COLLIDE"));
     // FANG_ORGANIC=1: start with organic towns (key T switches them on and off while running)
     if let Ok(v) = std::env::var("FANG_ORGANIC") {
         if v.trim() == "1" {

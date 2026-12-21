@@ -26,6 +26,7 @@ use fang::skin::{PosedMesh, SkinMesh};
 use crate::body;
 use crate::character::{wrap_angle, PLAYER_HEIGHT};
 use crate::chunk::WATER_Y;
+use crate::obstacle::Obstacle;
 use crate::rigdata;
 use crate::world::World;
 
@@ -202,6 +203,8 @@ pub struct Onslaught {
     pub drawn: i32,
     pub culled: i32,
     pub poses_used: i32,
+    pub slid: u32, // zombies that were pushed out of a building, tree or rock in the last frame (world.collide)
+    obs_scratch: Vec<Obstacle>,
 }
 
 // The number alive the director aims for after `t` seconds of the run, and how fast that number is growing.
@@ -368,6 +371,8 @@ impl Onslaught {
             drawn: 0,
             culled: 0,
             poses_used: 0,
+            slid: 0,
+            obs_scratch: Vec::new(),
         }
     }
 
@@ -672,6 +677,7 @@ impl Onslaught {
         let over = self.state != STATE_RUNNING;
         let mut damage = 0.0f32;
         let blend = (BLEND_RATE * dt).min(1.0);
+        let mut slid = 0u32;
         for i in 0..n {
             let mut z = self.zs[i];
             let kind = z.kind as usize;
@@ -715,8 +721,19 @@ impl Onslaught {
             let tvy = fy * sp + self.sepy[i];
             z.vx += (tvx - z.vx) * blend;
             z.vy += (tvy - z.vy) * blend;
+            let ox = z.x;
+            let oy = z.y;
             z.x += (z.vx * dt) as f64;
             z.y += (z.vy * dt) as f64;
+            if world.collide && dt > 0.0 {
+                // slide along buildings, trunks and rocks: pushed out, and the velocity becomes the motion that was left, so a crowd
+                // running at a wall flows along it
+                if world.collide_circle(&mut z.x, &mut z.y, KIND_RADIUS[kind] as f64 * 0.5, z.z, &mut self.obs_scratch) {
+                    z.vx = ((z.x - ox) / (dt as f64)) as f32;
+                    z.vy = ((z.y - oy) / (dt as f64)) as f32;
+                    slid += 1;
+                }
+            }
             // stand on the ground (wading waist deep in water, as the character does); easing steps up kerbs
             if let Some(g) = ground_at(world, z.x, z.y) {
                 z.wading = g.0 < WATER_Y - 2.0;
@@ -740,6 +757,7 @@ impl Onslaught {
             }
             self.zs[i] = z;
         }
+        self.slid = slid;
         if damage > 0.0 && self.stress == 0 {
             self.hp -= damage;
             if self.hp <= 0.0 {

@@ -6,6 +6,7 @@
 // Not ported: the coast/sea, the pads of gas stations, bases, labs, camps and big buildings, swamp pools, and the averaging of
 // overlapping lot pads.
 
+use crate::airfield::{AirCache, Airfield};
 use crate::hash::Seed;
 use crate::noise::{exp, smooth, soft_min, vnoise_t};
 use crate::organic::{lot_near, lot_pad, rpad_distance, OGate, ONode, OLot, OPiece, OrganicCache};
@@ -115,11 +116,12 @@ pub struct Cache {
     pub towns: TownCache,
     pub lakes: LakeCache,
     pub org: OrganicCache,
+    pub air: AirCache, // the airfields (airfield.rs); off until `air.on` is set
 }
 
 impl Cache {
     pub fn new() -> Cache {
-        Cache { towns: TownCache::new(), lakes: LakeCache::new(), org: OrganicCache::new() }
+        Cache { towns: TownCache::new(), lakes: LakeCache::new(), org: OrganicCache::new(), air: AirCache::new() }
     }
 }
 
@@ -146,6 +148,10 @@ pub struct Ctx {
     pub ostubs: Vec<OGate>,     // gates of the towns near the chunk
     pub olots: Vec<OLot>,       // lots whose pad can reach the chunk
     pub rpads: Vec<[f64; 9]>,   // their pads (rotated rectangles, see organic::lot_pad)
+    // airfields (airfield.rs): those whose pads can reach this chunk, and their pads (rotated rectangles with a bank of their own in [7])
+    pub air: Vec<Airfield>,
+    pub apads: Vec<[f64; 9]>,
+    pub organic: bool, // the towns are organic (the track of an airfield differs)
 }
 
 pub fn clampi(v: i32, lo: i32, hi: i32) -> i32 {
@@ -206,15 +212,28 @@ impl Ctx {
             ostubs: Vec::new(),
             olots: Vec::new(),
             rpads: Vec::new(),
+            air: Vec::new(),
+            apads: Vec::new(),
+            organic: cache.towns.organic,
         };
         if cache.towns.organic {
             c.add_organic(seed, cache, cx, cy);
+        }
+        if cache.air.on {
+            let x0 = (cx as f64) * CHUNK_F;
+            let y0 = (cy as f64) * CHUNK_F;
+            cache.air.near(seed, &mut cache.towns, &mut cache.lakes, x0, y0, x0 + CHUNK_F, y0 + CHUNK_F, &mut c.air);
+            for k in 0..c.air.len() {
+                let p = c.air[k].pads();
+                c.apads.push(p[0]);
+                c.apads.push(p[1]);
+            }
         }
         // lots of the 13 x 13 interior cells
         for j in 0..(WN - 2) {
             for i in 0..(WN - 2) {
                 let l = lot_at(seed, &c.lat, ix0 + i, iy0 + j);
-                if l.ok && c.nlots < 169 && !c.in_organic((l.x * OMT) as f64, (l.y * OMT) as f64) {
+                if l.ok && c.nlots < 169 && !c.in_organic((l.x * OMT) as f64, (l.y * OMT) as f64) && c.air_clear((l.x * OMT) as f64, (l.y * OMT) as f64, 1100.0) {
                     c.lots[c.nlots] = l;
                     c.nlots += 1;
                 }
@@ -378,6 +397,9 @@ impl Ctx {
         for k in 0..self.rpads.len() {
             d = d.min(rpad_distance(&self.rpads[k], x, y, 1.0) - BANK);
         }
+        for k in 0..self.apads.len() {
+            d = d.min(rpad_distance(&self.apads[k], x, y, 1.0) - self.apads[k][7]);
+        }
         let wd = self.water_dist(x, y);
         d = d.min(wd - FLAT_WATER);
         d = (d - GUARD).max(0.0);
@@ -433,6 +455,15 @@ impl Ctx {
             let w = 1.0 - smooth(d);
             sum += w;
             weighted += w * self.rpads[k][6];
+        }
+        for k in 0..self.apads.len() {
+            let d = rpad_distance(&self.apads[k], x, y, self.apads[k][7]);
+            if d >= 1.0 {
+                continue;
+            }
+            let w = 1.0 - smooth(d);
+            sum += w;
+            weighted += w * self.apads[k][6];
         }
         if sum == 0.0 {
             return free;
@@ -563,6 +594,16 @@ impl Ctx {
                 }
             }
         }
+    }
+
+    // Is (x, y) farther than `clear` from every runway, apron and airfield track near this chunk? (No lot, tree or rock there.)
+    pub fn air_clear(&self, x: f64, y: f64, clear: f64) -> bool {
+        for k in 0..self.air.len() {
+            if !self.air[k].clear_of(self.organic, x, y, clear) {
+                return false;
+            }
+        }
+        true
     }
 
     // Is (x, y) on a lot pad of the grid or an organic one (for what must stay off the houses)?

@@ -1,6 +1,10 @@
-// world - the ring of streamed chunks around the camera. A chunk lives in the slot (cx mod W, cy mod W); the nearest missing
-// one is generated, at most a few per frame, so crossing into new country costs about the same every frame.
+// world - the ring of streamed chunks around the camera. A chunk lives in the slot (cx mod W, cy mod W), W = 2 * rmax + 1 for the
+// largest view distance the host asked for (the software renderer 14, the Vulkan one up to 64); the nearest missing one is generated,
+// a few per frame, so crossing into new country costs about the same every frame. Chunks farther than `detail` chunks from the camera
+// are built as the far variant (chunk::build): when the camera moves they are rebuilt in the other variant, with a margin of
+// DETAIL_HYST chunks so that a chunk on the edge does not flap.
 
+use worldgen::airfield::Airfield;
 use worldgen::hash::Seed;
 use worldgen::colour::Look;
 use worldgen::roads::{floor_div, town_at, Town, OMT_F, TOWN_REGION};
@@ -11,8 +15,10 @@ use crate::gfx::Pal;
 
 pub const R_MIN: i32 = 2;
 pub const R_DEFAULT: i32 = 6;
-pub const R_MAX: i32 = 14; // the most chunks loaded on each side of the camera chunk
-pub const W: i32 = 29; // 2 * R_MAX + 1
+pub const R_MAX: i32 = 14; // the most chunks loaded on each side of the camera chunk by default (the software renderer's limit)
+pub const R_LIMIT: i32 = 64; // the most any host may ask for
+pub const DETAIL_ALL: i32 = 4000; // `detail` value meaning every chunk is built with everything
+pub const DETAIL_HYST: i32 = 2;
 
 pub struct World {
     pub seed: Seed,
@@ -23,34 +29,59 @@ pub struct World {
     pub pal: Pal,
     pub slots: Vec<Chunk>,
     pub radius: i32, // view distance: chunks streamed and drawn on each side of the camera chunk
+    pub rmax: i32,   // the largest radius this world can hold
+    pub w: i32,      // slots per side: 2 * rmax + 1
+    pub detail: i32, // chunks within this distance of the camera get everything; farther ones the far variant (DETAIL_ALL: all)
     pub organic: bool, // organic towns (worldgen::organic) instead of grid towns
-}
-
-pub fn slot_of(cx: i32, cy: i32) -> usize {
-    let a = ((cx % W) + W) % W;
-    let b = ((cy % W) + W) % W;
-    (b * W + a) as usize
+    pub collide: bool, // buildings, trunks and rocks stop the figure and the zombies (FANG_COLLIDE=0 turns it off)
+    pub airfield: bool, // airfields (worldgen::airfield); FANG_AIRFIELD=0 turns them off
+    pub built_detail: u32, // chunks built so far, by variant (counters for the hosts' reports)
+    pub built_far: u32,
 }
 
 impl World {
     pub fn new(names: &str) -> World {
+        World::with_max(names, R_MAX)
+    }
+
+    pub fn with_max(names: &str, rmax: i32) -> World {
+        let rm = rmax.max(R_MIN).min(R_LIMIT);
+        let w = 2 * rm + 1;
         let mut slots: Vec<Chunk> = Vec::new();
-        for _i in 0..(W * W) {
+        for _i in 0..(w * w) {
             slots.push(Chunk::empty());
         }
-        World { seed: Seed::new(names), seed_idx: 0, live: 0, cache: Cache::new(), look: Look::new(), pal: Pal::new(), slots: slots, radius: R_DEFAULT, organic: false }
+        let mut world = World { seed: Seed::new(names), seed_idx: 0, live: 0, cache: Cache::new(), look: Look::new(), pal: Pal::new(), slots: slots, radius: R_DEFAULT, rmax: rm, w: w, detail: DETAIL_ALL, organic: false, collide: true, airfield: true, built_detail: 0, built_far: 0 };
+        world.cache.air.on = true;
+        world
+    }
+
+    pub fn slot_of(&self, cx: i32, cy: i32) -> usize {
+        let a = ((cx % self.w) + self.w) % self.w;
+        let b = ((cy % self.w) + self.w) % self.w;
+        (b * self.w + a) as usize
+    }
+
+    fn fresh_cache(&self) -> Cache {
+        let mut c = Cache::new();
+        c.towns.organic = self.organic;
+        c.air.on = self.airfield;
+        c
+    }
+
+    fn drop_all(&mut self) {
+        for i in 0..self.slots.len() {
+            self.slots[i] = Chunk::empty();
+        }
+        self.live = 0;
     }
 
     // Starts over with another seed: every chunk is dropped.
     pub fn set_seed(&mut self, name: &str, idx: usize) {
         self.seed = Seed::new(name);
         self.seed_idx = idx;
-        self.cache = Cache::new();
-        self.cache.towns.organic = self.organic;
-        for i in 0..self.slots.len() {
-            self.slots[i] = Chunk::empty();
-        }
-        self.live = 0;
+        self.cache = self.fresh_cache();
+        self.drop_all();
     }
 
     // Switches between grid and organic towns, in place: the seed stays, every chunk is dropped and generated again as the camera
@@ -58,10 +89,19 @@ impl World {
     pub fn set_organic(&mut self, on: bool) {
         self.organic = on;
         self.cache.towns.organic = on;
-        for i in 0..self.slots.len() {
-            self.slots[i] = Chunk::empty();
-        }
-        self.live = 0;
+        self.drop_all();
+    }
+
+    // Airfields on or off (off: the world as it was without them); every chunk is dropped.
+    pub fn set_airfield(&mut self, on: bool) {
+        self.airfield = on;
+        self.cache.air.on = on;
+        self.drop_all();
+    }
+
+    // The largest view distance this world was made for (the host's choice), and the distance within which chunks get everything.
+    pub fn set_detail(&mut self, chunks: i32) {
+        self.detail = chunks.max(1).min(DETAIL_ALL);
     }
 
     // Makes the plan of the nearest organic town around the camera that has none yet (one per call: a plan takes a few
@@ -100,13 +140,32 @@ impl World {
         }
     }
 
+    // Places the airfield of one town that has none yet, among those that can touch what the camera sees (one per call: placing one
+    // takes a few milliseconds). True if it did.
+    pub fn prefetch_airfields(&mut self, ccx: i32, ccy: i32) -> bool {
+        if !self.airfield {
+            return false;
+        }
+        // the corner of the square view, and the 6500 + half a chunk that a chunk there gathers beyond itself
+        let reach = ((self.radius + 1) as f64) * 1414.3 + 8000.0;
+        let px = ((ccx as f64) + 0.5) * 1000.0;
+        let py = ((ccy as f64) + 0.5) * 1000.0;
+        self.cache.air.prefetch(&self.seed, &mut self.cache.towns, &mut self.cache.lakes, px, py, reach)
+    }
+
+    // The airfield nearest to a point (by its centre), among the towns within 100 km; None if airfields are off or there is none.
+    // Places the ones it has to (a few milliseconds each).
+    pub fn airfield_near(&mut self, x: f64, y: f64) -> Option<Airfield> {
+        self.cache.air.nearest(&self.seed, &mut self.cache.towns, &mut self.cache.lakes, x, y, 40000.0)
+    }
+
     pub fn has(&self, cx: i32, cy: i32) -> bool {
-        let s = &self.slots[slot_of(cx, cy)];
+        let s = &self.slots[self.slot_of(cx, cy)];
         s.live && s.cx == cx && s.cy == cy
     }
 
     pub fn get(&self, cx: i32, cy: i32) -> Option<usize> {
-        let i = slot_of(cx, cy);
+        let i = self.slot_of(cx, cy);
         let s = &self.slots[i];
         if s.live && s.cx == cx && s.cy == cy {
             return Some(i);
@@ -114,11 +173,27 @@ impl World {
         None
     }
 
-    fn build_at(&mut self, cx: i32, cy: i32) {
-        let ch = build(&self.seed, &mut self.cache, &self.look, &self.pal, cx, cy);
-        let i = slot_of(cx, cy);
+    // Which variant a chunk at squared distance d2 (in chunks) from the camera should be: new chunks by the radius, built ones keep
+    // theirs while they are within DETAIL_HYST chunks of it.
+    fn want_detail(&self, d2: i32, current: Option<bool>) -> bool {
+        let r = self.detail;
+        match current {
+            Some(true) => d2 <= (r + DETAIL_HYST) * (r + DETAIL_HYST),
+            Some(false) => d2 <= r * r,
+            None => d2 <= r * r,
+        }
+    }
+
+    fn build_at(&mut self, cx: i32, cy: i32, detail: bool) {
+        let ch = build(&self.seed, &mut self.cache, &self.look, &self.pal, cx, cy, detail);
+        let i = self.slot_of(cx, cy);
         if !self.slots[i].live {
             self.live += 1;
+        }
+        if detail {
+            self.built_detail += 1;
+        } else {
+            self.built_far += 1;
         }
         self.slots[i] = ch;
     }
@@ -131,8 +206,10 @@ impl World {
         let mut best = 1 << 20;
         let mut bx = 0;
         let mut by = 0;
-        for dy in -3..4 {
-            for dx in -3..4 {
+        // the regions that the view reaches (a region is 8 chunks wide), at least 3 each way
+        let rr = ((self.radius + 8) / 8 + 1).max(3);
+        for dy in -rr..(rr + 1) {
+            for dx in -rr..(rr + 1) {
                 let d = dx * dx + dy * dy;
                 if d < best && !self.cache.lakes.is_cached(&self.seed, rx + dx, ry + dy) {
                     best = d;
@@ -146,38 +223,101 @@ impl World {
         }
     }
 
-    // Makes sure the 3 x 3 chunks around (ccx, ccy) exist (whatever it costs), then generates up to `budget` more, nearest
-    // first, inside the loaded square. Returns how many were generated.
+    // The next chunk to build around (ccx, ccy), nearest first: a missing one, or one of the wrong variant (a far chunk that came
+    // within the detail radius is built again with everything; a detailed one that fell out of it, with the margin, in the far
+    // variant, but only when nothing else is waiting). (cx, cy, detail).
+    pub fn next_job(&self, ccx: i32, ccy: i32) -> Option<(i32, i32, bool)> {
+        let rad = self.radius;
+        let mut best = 1 << 28;
+        let mut job = (0, 0, true);
+        for dy in -rad..(rad + 1) {
+            for dx in -rad..(rad + 1) {
+                let d = dx * dx + dy * dy;
+                if d >= best {
+                    continue;
+                }
+                match self.get(ccx + dx, ccy + dy) {
+                    None => {
+                        best = d;
+                        job = (ccx + dx, ccy + dy, self.want_detail(d, None));
+                    }
+                    Some(i) => {
+                        let cur = self.slots[i].detail;
+                        let want = self.want_detail(d, Some(cur));
+                        if want != cur {
+                            // a downgrade is only an optimisation: after everything else
+                            let prio = if want { d } else { d + (1 << 20) };
+                            if prio < best {
+                                best = prio;
+                                job = (ccx + dx, ccy + dy, want);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if best == (1 << 28) {
+            return None;
+        }
+        Some(job)
+    }
+
+    // The streaming frontier: how far from the camera chunk (in chunks) the nearest chunk inside the view that is not built is (about
+    // 1.41 * (radius + 1) when nothing is missing: the view is a square), and how many chunks are built in the far variant that are
+    // within the detail radius (waiting for their upgrade: they are drawn, only plainer than they will be).
+    pub fn frontier(&self, ccx: i32, ccy: i32) -> (f64, u32) {
+        let rad = self.radius;
+        let mut best = 2 * (rad + 1) * (rad + 1);
+        let mut plain = 0u32;
+        for dy in -rad..(rad + 1) {
+            for dx in -rad..(rad + 1) {
+                let d = dx * dx + dy * dy;
+                match self.get(ccx + dx, ccy + dy) {
+                    None => {
+                        if d < best {
+                            best = d;
+                        }
+                    }
+                    Some(i) => {
+                        if !self.slots[i].detail && self.want_detail(d, Some(false)) {
+                            plain += 1;
+                        }
+                    }
+                }
+            }
+        }
+        ((best as f64).sqrt(), plain)
+    }
+
+    // Builds the next chunk that next_job names. False if there is nothing to build.
+    pub fn build_next(&mut self, ccx: i32, ccy: i32) -> bool {
+        match self.next_job(ccx, ccy) {
+            Some((cx, cy, detail)) => {
+                self.build_at(cx, cy, detail);
+                true
+            }
+            None => false,
+        }
+    }
+
+    // Makes sure the (2 * near + 1)^2 chunks around (ccx, ccy) exist (whatever it costs), then builds up to `budget` more, nearest
+    // first, inside the loaded square. Returns how many were built.
     pub fn stream(&mut self, ccx: i32, ccy: i32, near: i32, budget: i32) -> i32 {
         let mut built = 0;
         for dy in -near..(near + 1) {
             for dx in -near..(near + 1) {
                 if !self.has(ccx + dx, ccy + dy) {
-                    self.build_at(ccx + dx, ccy + dy);
+                    let d = self.want_detail(dx * dx + dy * dy, None);
+                    self.build_at(ccx + dx, ccy + dy, d);
                     built += 1;
                 }
             }
         }
         let mut n = 0;
         while n < budget {
-            let mut best = 1 << 20;
-            let mut bx = 0;
-            let mut by = 0;
-            let rad = self.radius;
-            for dy in -rad..(rad + 1) {
-                for dx in -rad..(rad + 1) {
-                    let d = dx * dx + dy * dy;
-                    if d < best && !self.has(ccx + dx, ccy + dy) {
-                        best = d;
-                        bx = dx;
-                        by = dy;
-                    }
-                }
-            }
-            if best == (1 << 20) {
+            if !self.build_next(ccx, ccy) {
                 break;
             }
-            self.build_at(ccx + bx, ccy + by);
             n += 1;
             built += 1;
         }

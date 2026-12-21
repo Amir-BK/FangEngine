@@ -14,17 +14,20 @@
 //   the speed of flight. Sensitivity is `mouse_sens` radians per pixel of the frame; moving the mouse up looks up.
 //   O starts the onslaught mode (onslaught.rs: zombie hordes, an automatic weapon, many instanced figures); O again ends it.
 //   T switches between grid towns and organic towns (worldgen::organic), in place; the HUD says ORGANIC while they are on.
+//   G puts the figure and the camera on the apron of the nearest airfield (worldgen::airfield; FANG_AIRFIELD=0 in the binaries turns airfields off).
+//   Buildings, trunks and rocks stop the figure and the zombies, which slide along them (collide.rs; FANG_COLLIDE=0 turns it off).
 
 use fang::color::Color;
 use fang::font;
 use fang::frame::Framebuffer;
 use fang::host::Input;
-use fang::math::{cos, sin, Quat, Vec3};
+use fang::math::{atan2, cos, sin, Quat, Vec3};
 use worldgen::biome::{biome_at, biome_name, DESERT, SWAMP};
 use worldgen::roads::{hub, town_at};
 
 use crate::character::{Boom, Character, GAIT_NAMES};
 use crate::chunk::WATER_Y;
+use crate::obstacle::Obstacle;
 use crate::onslaught::{self, Onslaught};
 use crate::world::{self, World};
 
@@ -109,12 +112,15 @@ pub struct Game {
     pub boom: Boom,
     pub char_mode: bool,
     pub onslaught: Onslaught,
+    pub host_streams: bool, // the host builds the chunks beyond the 3 x 3 itself (a timed loop, world.build_next); update() builds none
+    obs_scratch: Vec<Obstacle>,
     pub mouse_sens: f32, // radians per pixel of mouse motion (the host sets it for its frame size)
     fly_pitch: f32,      // the mouse's pitch of the free-fly camera on top of the automatic one (0 until the mouse moves)
     fly_mul: f64,        // the wheel's factor on the free-fly speed (1 until the wheel moves)
     snap: bool, // put the boom camera straight behind the figure (first frame, mode switch, new seed)
     prev_restart: bool,
     prev_organic: bool,
+    prev_gear: bool,
     prev_camera: bool,
     prev_more: bool,
     prev_less: bool,
@@ -132,7 +138,14 @@ pub struct Game {
 
 impl Game {
     pub fn new() -> Game {
-        let mut world = World::new(SEEDS[0]);
+        Game::with_options(world::R_MAX, true, true)
+    }
+
+    // A game whose world holds views up to `rmax` chunks, with airfields and collision on or off.
+    pub fn with_options(rmax: i32, airfield: bool, collide: bool) -> Game {
+        let mut world = World::with_max(SEEDS[0], rmax);
+        world.set_airfield(airfield);
+        world.collide = collide;
         let mut cam = Cam { x: 0.0, y: 0.0, alt: 0.0, yaw: 0.0, pitch: -0.25 };
         let mut ch = Character::new();
         let mut boom = Boom::new(0.0);
@@ -144,12 +157,15 @@ impl Game {
             boom: boom,
             char_mode: true,
             onslaught: Onslaught::new(),
+            host_streams: false,
+            obs_scratch: Vec::new(),
             mouse_sens: MOUSE_SENS,
             fly_pitch: 0.0,
             fly_mul: 1.0,
             snap: true,
             prev_restart: false,
             prev_organic: false,
+            prev_gear: false,
             prev_camera: false,
             prev_more: false,
             prev_less: false,
@@ -173,6 +189,31 @@ impl Game {
         self.snap = true;
     }
 
+    // G: the figure and the camera to the apron of the nearest airfield, facing the runway (nothing if there is none).
+    pub fn go_to_airfield(&mut self) {
+        let (px, py) = if self.char_mode { (self.ch.x, self.ch.y) } else { (self.cam.x, self.cam.y) };
+        let af = match self.world.airfield_near(px, py) {
+            Some(a) => a,
+            None => return,
+        };
+        let p = af.park_pos();
+        let d = af.park_dir();
+        let yaw = atan2(-(d.0 as f32), -(d.1 as f32));
+        let ccx = (p.0 / 1000.0).floor() as i32;
+        let ccy = (p.1 / 1000.0).floor() as i32;
+        self.world.stream(ccx, ccy, 2, 0);
+        self.ch.place(p.0, p.1, yaw);
+        self.ch.ground(&self.world);
+        self.boom = Boom::new(yaw);
+        self.cam.x = p.0;
+        self.cam.y = p.1;
+        self.cam.yaw = yaw;
+        self.cam.pitch = -0.25;
+        self.cam.alt = af.alt + 400.0;
+        self.snap = true;
+        self.fly_pitch = 0.0;
+    }
+
     // One frame of input: moves the figure and the camera, streams chunks, and sets the camera pose and the view distance.
     pub fn update(&mut self, input: &Input) {
         let dt = input.dt;
@@ -192,6 +233,10 @@ impl Game {
             self.world.stream((self.cam.x / 1000.0).floor() as i32, (self.cam.y / 1000.0).floor() as i32, 1, 0);
         }
         self.prev_organic = input.organic();
+        if input.gear() && !self.prev_gear {
+            self.go_to_airfield();
+        }
+        self.prev_gear = input.gear();
         if input.camera() && !self.prev_camera {
             self.char_mode = !self.char_mode;
             self.snap = true;
@@ -203,7 +248,7 @@ impl Game {
         }
         self.prev_camera = input.camera();
         // view distance: [ and ] change how many chunks are streamed and drawn, and the fog and far plane with them
-        if input.more() && !self.prev_more && self.world.radius < world::R_MAX {
+        if input.more() && !self.prev_more && self.world.radius < self.world.rmax {
             self.world.radius += 1;
         }
         if input.less() && !self.prev_less && self.world.radius > world::R_MIN {
@@ -262,14 +307,19 @@ impl Game {
             let hx = (self.ch.x / 1000.0).floor() as i32;
             let hy = (self.ch.y / 1000.0).floor() as i32;
             self.world.stream(hx, hy, 1, 0);
+            let ox = self.ch.x;
+            let oy = self.ch.y;
             self.ch.step(dt, dir, input.thrust(), input.fire());
+            if self.world.collide {
+                self.ch.collide(ox, oy, &self.world, &mut self.obs_scratch);
+            }
             let nx = (self.ch.x / 1000.0).floor() as i32;
             let ny = (self.ch.y / 1000.0).floor() as i32;
             self.world.stream(nx, ny, 1, 0);
             self.ch.ground(&self.world);
             self.ch.animate(dt);
             speed_now = self.ch.speed;
-            let v = self.boom.update(&self.world, &self.ch, turn, input.brake(), dt, self.snap);
+            let v = self.boom.update(&self.world, &self.ch, turn, input.brake(), dt, self.snap, &mut self.obs_scratch);
             self.cam.x = v.x;
             self.cam.y = v.y;
             self.cam.alt = v.alt;
@@ -335,7 +385,14 @@ impl Game {
         let ccy = (self.cam.y / 1000.0).floor() as i32;
         self.world.prefetch_lakes(ccx, ccy);
         self.world.prefetch_organic(ccx, ccy);
-        self.world.stream(ccx, ccy, 1, if self.world.radius > world::R_DEFAULT { 3 } else { 1 });
+        if self.host_streams {
+            self.world.stream(ccx, ccy, 1, 0);
+        } else {
+            self.world.stream(ccx, ccy, 1, if self.world.radius > world::R_DEFAULT { 3 } else { 1 });
+        }
+        if self.world.airfield && !self.host_streams {
+            self.world.prefetch_airfields(ccx, ccy);
+        }
 
         if !self.char_mode {
             // stay above the ground (the mesh itself, a little ahead too) and above the water
@@ -445,6 +502,9 @@ impl Game {
             push_label(out, 8 * s, height - 12 * s, s, "UP/DOWN RUN  LEFT/RIGHT TURN  Q/E STRAFE  SHIFT WALK  SPACE SPRINT  X ZOOM  C FLY  -/+ VIEW  ENTER SEED");
         } else {
             push_label(out, 8 * s, height - 12 * s, s, "ARROWS MOVE  SHIFT UP  X DOWN  SPACE FAST  C CHARACTER  -/+ VIEW  ENTER SEED");
+        }
+        if world.airfield {
+            push_label(out, 8 * s, height - 24 * s, s, "G AIRFIELD");
         }
         if self.onslaught.on {
             self.onslaught_hud(width, height, s, out);

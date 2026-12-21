@@ -39,6 +39,9 @@ pub fn validation_counts() -> (u32, u32) {
 const FRAME_PUSH_BYTES: u32 = 128;
 const SKY_PUSH_BYTES: u32 = 96;
 const DYNAMIC_BYTES: usize = 8 << 20;
+const POOL_BLOCK_BYTES: u64 = 16 << 20; // a block of the mesh memory pool (a request larger than this gets a block of its own)
+const POOL_ALIGN: u64 = 64; // every mesh starts at a multiple of this inside its block
+const STAGING_BYTES: usize = 16 << 20; // the persistent staging buffer that uploads to device-local blocks go through
 const MAX_FRAME_DIM: i32 = 8192; // the largest frame side (the largest a window-sized frame is drawn at)
 const HUD_VERTEX_BYTES: usize = 12;
 const HUD_MAX_VERTICES: usize = 60000;
@@ -86,12 +89,41 @@ pub struct WindowTarget {
     pub window: u32,
 }
 
+fn sub_u64(a: u64, b: u64) -> u64 {
+    if a > b {
+        a - b
+    } else {
+        0
+    }
+}
+
 pub type MeshId = usize;
+
+// One big buffer with its memory that meshes are carved out of: `free` is the list of unused ranges (offset, length), sorted by offset and
+// merged where they touch. `ptr` is the whole block mapped (host visible memory) or null (device-local: uploads go through staging).
+struct Block {
+    buffer: u64,
+    memory: u64,
+    size: u64,
+    ptr: *mut u8,
+    free: Vec<(u64, u64)>,
+}
+
+// A copy waiting for flush_uploads: from the staging buffer to a block.
+#[derive(Clone, Copy)]
+struct StagedCopy {
+    dst: u64,
+    dst_offset: u64,
+    src_offset: u64,
+    size: u64,
+}
 
 struct MeshSlot {
     live: bool,
-    buffer: u64,
-    memory: u64,
+    buffer: u64, // the block's buffer
+    block: usize,
+    offset: u64, // where the mesh starts in it
+    bytes: u64, // the range it holds (aligned)
     vertices: u32,
     center: Vec3, // bounding sphere of the vertices as given (before the draw call's offset)
     radius: f32,
@@ -176,7 +208,15 @@ pub struct Gpu {
     frame_resizes: u32,
     meshes: Vec<MeshSlot>,
     free_slots: Vec<usize>,
-    pending_free: Vec<(u64, u64)>,
+    pending_free: Vec<(usize, u64, u64)>, // ranges released while a frame that may draw them is in flight: (block, offset, bytes)
+    blocks: Vec<Block>,
+    pool_used: u64,
+    staging_buf: u64,
+    staging_mem: u64,
+    staging_ptr: *mut u8,
+    staging_size: usize,
+    staging_used: usize,
+    copies: Vec<StagedCopy>,
     in_frame: bool,
     frame_pc: [f32; 32],
     planes: [[f32; 4]; 6],
@@ -358,6 +398,14 @@ impl Gpu {
             meshes: Vec::new(),
             free_slots: Vec::new(),
             pending_free: Vec::new(),
+            blocks: Vec::new(),
+            pool_used: 0,
+            staging_buf: 0,
+            staging_mem: 0,
+            staging_ptr: std::ptr::null_mut(),
+            staging_size: 0,
+            staging_used: 0,
+            copies: Vec::new(),
             in_frame: false,
             frame_pc: [0.0f32; 32],
             planes: [[0.0f32; 4]; 6],
@@ -1466,11 +1514,18 @@ impl Gpu {
     }
 
     // ---- meshes ----------------------------------------------------------------------------------------------------
+    //
+    // Mesh memory is a pool: a few large blocks (POOL_BLOCK_BYTES, each one buffer on one memory allocation) that meshes are
+    // carved out of, so a world of thousands of chunks costs a handful of vkAllocateMemory calls (the driver's limit is a few
+    // thousand) and uploading or evicting a chunk allocates nothing from the driver. A released range goes back to its block's free
+    // list (merged with its neighbours) and the next mesh that fits reuses it. In host-visible memory a mesh is written straight
+    // in; in device-local memory it is copied into the persistent staging buffer and the copies of a frame go to the queue together
+    // (flush_uploads, called at begin_frame), one submission and one wait per frame instead of one per mesh.
 
     // Copies a vertex array into GPU memory for good (until release_mesh). The vertices are in the mesh's own space; draw_mesh
-    // places it with an offset.
+    // places it with an offset. Call between frames (before begin_frame): a mesh uploaded in the middle of a frame is copied at once.
     pub fn upload_mesh(&mut self, verts: &[Vertex]) -> Result<MeshId, String> {
-        let mut slot = MeshSlot { live: true, buffer: 0, memory: 0, vertices: verts.len() as u32, center: Vec3::ZERO, radius: 0.0 };
+        let mut slot = MeshSlot { live: true, buffer: 0, block: 0, offset: 0, bytes: 0, vertices: verts.len() as u32, center: Vec3::ZERO, radius: 0.0 };
         if !verts.is_empty() {
             // bounding sphere: centre of the box, farthest vertex
             let mut lo = Vec3::new(verts[0].pos[0], verts[0].pos[1], verts[0].pos[2]);
@@ -1491,9 +1546,11 @@ impl Gpu {
             slot.radius = m.sqrt();
             let bytes = verts.len() * VERTEX_BYTES;
             let src = verts.as_ptr() as *const u8;
-            let (buf, mem) = self.upload_bytes(src, bytes)?;
-            slot.buffer = buf;
-            slot.memory = mem;
+            let (block, offset, taken) = self.upload_bytes(src, bytes)?;
+            slot.buffer = self.blocks[block].buffer;
+            slot.block = block;
+            slot.offset = offset;
+            slot.bytes = taken;
         }
         if let Some(i) = self.free_slots.pop() {
             self.meshes[i] = slot;
@@ -1503,63 +1560,186 @@ impl Gpu {
         Ok(self.meshes.len() - 1)
     }
 
-    // A vertex buffer holding `bytes` bytes from `src`: written directly when the memory it got is host visible, else through
-    // a staging buffer and a copy on the queue.
-    fn upload_bytes(&mut self, src: *const u8, bytes: usize) -> Result<(u64, u64), String> {
-        let usage = BUFFER_USAGE_VERTEX_BUFFER_BIT | BUFFER_USAGE_TRANSFER_DST_BIT;
-        let visible = MEMORY_PROPERTY_HOST_VISIBLE_BIT | MEMORY_PROPERTY_HOST_COHERENT_BIT;
-        if !self.staging {
-            let (buf, mem, flags) = self.create_buffer(bytes as u64, usage, 0, MEMORY_PROPERTY_DEVICE_LOCAL_BIT | visible)?;
-            if flags & visible == visible {
-                match self.map(mem) {
-                    Ok(p) => {
-                        // SAFETY: the mapping covers the whole buffer (at least `bytes`) and `src` has `bytes` bytes
-                        unsafe { std::ptr::copy_nonoverlapping(src, p, bytes) };
-                        // SAFETY: the memory is mapped
-                        unsafe { vkUnmapMemory(self.device, mem) };
-                        return Ok((buf, mem));
-                    }
-                    Err(e) => {
-                        self.destroy_buffer(buf, mem);
-                        return Err(e);
-                    }
+    // Room for `bytes` bytes in the pool, written from `src`: (block, offset, bytes taken).
+    fn upload_bytes(&mut self, src: *const u8, bytes: usize) -> Result<(usize, u64, u64), String> {
+        let (block, offset, taken) = self.pool_alloc(bytes as u64)?;
+        let p = self.blocks[block].ptr;
+        if !p.is_null() {
+            // SAFETY: the block is mapped whole and [offset, offset + taken) is inside it; `src` has `bytes` bytes
+            unsafe { std::ptr::copy_nonoverlapping(src, p.add(offset as usize), bytes) };
+            return Ok((block, offset, taken));
+        }
+        if let Err(e) = self.stage(src, bytes, block, offset) {
+            self.pool_free(block, offset, taken);
+            return Err(e);
+        }
+        Ok((block, offset, taken))
+    }
+
+    // Finds `bytes` bytes (rounded up to POOL_ALIGN) in a block, or makes a block. (block, offset, bytes taken)
+    fn pool_alloc(&mut self, bytes: u64) -> Result<(usize, u64, u64), String> {
+        let need = (bytes + POOL_ALIGN - 1) / POOL_ALIGN * POOL_ALIGN;
+        for b in 0..self.blocks.len() {
+            // the smallest free range that is big enough
+            let mut best = usize::MAX;
+            let mut best_len = u64::MAX;
+            for k in 0..self.blocks[b].free.len() {
+                let len = self.blocks[b].free[k].1;
+                if len >= need && len < best_len {
+                    best = k;
+                    best_len = len;
                 }
             }
-            self.destroy_buffer(buf, mem);
+            if best != usize::MAX {
+                let (off, len) = self.blocks[b].free[best];
+                if len == need {
+                    self.blocks[b].free.remove(best);
+                } else {
+                    self.blocks[b].free[best] = (off + need, len - need);
+                }
+                self.pool_used += need;
+                return Ok((b, off, need));
+            }
         }
-        // device-local buffer, filled from a host-visible staging buffer
-        let (buf, mem, _flags) = self.create_buffer(bytes as u64, usage, 0, MEMORY_PROPERTY_DEVICE_LOCAL_BIT)?;
-        let (sbuf, smem, _sflags) = match self.create_buffer(bytes as u64, BUFFER_USAGE_TRANSFER_SRC_BIT, visible, 0) {
-            Ok(x) => x,
-            Err(e) => {
+        // no room: a new block
+        let size = need.max(POOL_BLOCK_BYTES);
+        let usage = BUFFER_USAGE_VERTEX_BUFFER_BIT | BUFFER_USAGE_TRANSFER_DST_BIT;
+        let visible = MEMORY_PROPERTY_HOST_VISIBLE_BIT | MEMORY_PROPERTY_HOST_COHERENT_BIT;
+        let mut made = None;
+        if !self.staging {
+            let (buf, mem, flags) = self.create_buffer(size, usage, 0, MEMORY_PROPERTY_DEVICE_LOCAL_BIT | visible)?;
+            if flags & visible == visible {
+                made = Some((buf, mem, true));
+            } else {
                 self.destroy_buffer(buf, mem);
-                return Err(e);
+            }
+        }
+        let (buf, mem, direct) = match made {
+            Some(x) => x,
+            None => {
+                let (buf, mem, _flags) = self.create_buffer(size, usage, 0, MEMORY_PROPERTY_DEVICE_LOCAL_BIT)?;
+                (buf, mem, false)
             }
         };
-        let result = self.copy_through_staging(src, bytes, sbuf, smem, buf);
-        self.destroy_buffer(sbuf, smem);
-        match result {
-            Ok(()) => Ok((buf, mem)),
-            Err(e) => {
-                self.destroy_buffer(buf, mem);
-                Err(e)
+        let mut ptr: *mut u8 = std::ptr::null_mut();
+        if direct {
+            ptr = match self.map(mem) {
+                Ok(p) => p,
+                Err(e) => {
+                    self.destroy_buffer(buf, mem);
+                    return Err(e);
+                }
+            };
+        }
+        let mut free: Vec<(u64, u64)> = Vec::new();
+        if size > need {
+            free.push((need, size - need));
+        }
+        self.blocks.push(Block { buffer: buf, memory: mem, size: size, ptr: ptr, free: free });
+        self.pool_used += need;
+        Ok((self.blocks.len() - 1, 0, need))
+    }
+
+    // Gives a range back to its block's free list, merged with the ranges that touch it.
+    fn pool_free(&mut self, block: usize, offset: u64, bytes: u64) {
+        if block >= self.blocks.len() {
+            return;
+        }
+        self.pool_used = sub_u64(self.pool_used, bytes);
+        let free = &mut self.blocks[block].free;
+        let mut at = free.len();
+        for k in 0..free.len() {
+            if free[k].0 > offset {
+                at = k;
+                break;
             }
+        }
+        free.insert(at, (offset, bytes));
+        // merge with the next range, then with the previous one
+        if at + 1 < free.len() && free[at].0 + free[at].1 == free[at + 1].0 {
+            free[at].1 += free[at + 1].1;
+            free.remove(at + 1);
+        }
+        if at > 0 && free[at - 1].0 + free[at - 1].1 == free[at].0 {
+            free[at - 1].1 += free[at].1;
+            free.remove(at);
         }
     }
 
-    fn copy_through_staging(&mut self, src: *const u8, bytes: usize, sbuf: u64, smem: u64, dst: u64) -> Result<(), String> {
-        let p = self.map(smem)?;
-        // SAFETY: the staging buffer holds `bytes` bytes and is mapped; `src` has `bytes` bytes
-        unsafe { std::ptr::copy_nonoverlapping(src, p, bytes) };
-        // SAFETY: the memory is mapped
-        unsafe { vkUnmapMemory(self.device, smem) };
+    // The mesh pool: (blocks, bytes reserved from the driver, bytes in use by meshes).
+    pub fn pool_stats(&self) -> (usize, u64, u64) {
+        let mut total = 0u64;
+        for b in self.blocks.iter() {
+            total += b.size;
+        }
+        (self.blocks.len(), total, self.pool_used)
+    }
+
+    // Queues a copy of `bytes` bytes from `src` to a device-local block through the staging buffer.
+    fn stage(&mut self, src: *const u8, bytes: usize, block: usize, offset: u64) -> Result<(), String> {
+        let visible = MEMORY_PROPERTY_HOST_VISIBLE_BIT | MEMORY_PROPERTY_HOST_COHERENT_BIT;
+        if self.staging_buf != 0 && bytes > self.staging_size {
+            // a mesh bigger than the staging buffer: send what is queued, and make a staging buffer that fits
+            self.flush_uploads()?;
+            let (b, m) = (self.staging_buf, self.staging_mem);
+            self.destroy_buffer(b, m);
+            self.staging_buf = 0;
+            self.staging_mem = 0;
+            self.staging_ptr = std::ptr::null_mut();
+            self.staging_size = 0;
+        }
+        if self.staging_buf == 0 {
+            let size = STAGING_BYTES.max((bytes + 0xfffff) & !0xfffff);
+            let (b, m, _f) = self.create_buffer(size as u64, BUFFER_USAGE_TRANSFER_SRC_BIT, visible, 0)?;
+            let p = match self.map(m) {
+                Ok(p) => p,
+                Err(e) => {
+                    self.destroy_buffer(b, m);
+                    return Err(e);
+                }
+            };
+            self.staging_buf = b;
+            self.staging_mem = m;
+            self.staging_ptr = p;
+            self.staging_size = size;
+            self.staging_used = 0;
+        }
+        if self.staging_used + bytes > self.staging_size {
+            self.flush_uploads()?;
+        }
+        // SAFETY: the staging buffer is mapped whole, [used, used + bytes) is inside it, and `src` has `bytes` bytes
+        unsafe { std::ptr::copy_nonoverlapping(src, self.staging_ptr.add(self.staging_used), bytes) };
+        self.copies.push(StagedCopy { dst: self.blocks[block].buffer, dst_offset: offset, src_offset: self.staging_used as u64, size: bytes as u64 });
+        self.staging_used = (self.staging_used + bytes + (POOL_ALIGN as usize) - 1) / (POOL_ALIGN as usize) * (POOL_ALIGN as usize);
+        if self.in_frame {
+            // a frame is being recorded and may draw this mesh: it has to be there already
+            self.flush_uploads()?;
+        }
+        Ok(())
+    }
+
+    // Sends the queued staging copies to the queue (one submission) and waits for them. Nothing queued: nothing happens.
+    fn flush_uploads(&mut self) -> Result<(), String> {
+        if self.copies.is_empty() {
+            return Ok(());
+        }
         let begin = VkCommandBufferBeginInfo { s_type: STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO, p_next: null(), flags: COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT, p_inheritance_info: null() };
         // SAFETY: the transfer command buffer is idle (every use waits for its fence)
         let r = unsafe { vkBeginCommandBuffer(self.xfer_cmd, &begin) };
         vk("vkBeginCommandBuffer", r)?;
-        let region = VkBufferCopy { src_offset: 0, dst_offset: 0, size: bytes as u64 };
-        // SAFETY: both buffers are at least `bytes` long and have the transfer usages
-        unsafe { vkCmdCopyBuffer(self.xfer_cmd, sbuf, dst, 1, &region) };
+        let mut regions: Vec<VkBufferCopy> = Vec::new();
+        let mut k = 0;
+        while k < self.copies.len() {
+            // the copies to one block go in one command
+            let dst = self.copies[k].dst;
+            regions.clear();
+            while k < self.copies.len() && self.copies[k].dst == dst {
+                regions.push(VkBufferCopy { src_offset: self.copies[k].src_offset, dst_offset: self.copies[k].dst_offset, size: self.copies[k].size });
+                k += 1;
+            }
+            // SAFETY: every region is inside the staging buffer and inside the destination block, both with the transfer usages
+            unsafe { vkCmdCopyBuffer(self.xfer_cmd, self.staging_buf, dst, regions.len() as u32, regions.as_ptr()) };
+        }
         // SAFETY: the command buffer is recording
         let r = unsafe { vkEndCommandBuffer(self.xfer_cmd) };
         vk("vkEndCommandBuffer", r)?;
@@ -1578,6 +1758,8 @@ impl Gpu {
         // SAFETY: the submit info points at live locals; the fence is unsignaled
         let r = unsafe { vkQueueSubmit(self.queue, 1, &submit, self.xfer_fence) };
         vk("vkQueueSubmit", r)?;
+        self.copies.clear();
+        self.staging_used = 0;
         self.wait_fence(self.xfer_fence)
     }
 
@@ -1591,23 +1773,27 @@ impl Gpu {
         vk("vkResetFences", r)
     }
 
-    // Frees a mesh's GPU memory. Safe to call between frames only (not between begin_frame and end_frame).
+    // Gives a mesh's range back to the pool. Safe to call between frames only (not between begin_frame and end_frame).
     pub fn release_mesh(&mut self, id: MeshId) {
         if id >= self.meshes.len() || !self.meshes[id].live {
             return;
         }
-        let buf = self.meshes[id].buffer;
-        let mem = self.meshes[id].memory;
+        let block = self.meshes[id].block;
+        let offset = self.meshes[id].offset;
+        let bytes = self.meshes[id].bytes;
         self.meshes[id].live = false;
         self.meshes[id].buffer = 0;
-        self.meshes[id].memory = 0;
+        self.meshes[id].bytes = 0;
         self.meshes[id].vertices = 0;
         self.free_slots.push(id);
+        if bytes == 0 {
+            return;
+        }
         if self.in_frame || self.submitted {
-            // the command buffer being recorded, or a frame still on the queue, may draw it: free it when that frame is done
-            self.pending_free.push((buf, mem));
+            // the command buffer being recorded, or a frame still on the queue, may draw it: the range is reused when that frame is done
+            self.pending_free.push((block, offset, bytes));
         } else {
-            self.destroy_buffer(buf, mem);
+            self.pool_free(block, offset, bytes);
         }
     }
 
@@ -1624,6 +1810,7 @@ impl Gpu {
             return Err("begin_frame called twice without end_frame".to_string());
         }
         self.sync_window()?;
+        self.flush_uploads()?;
         // windowed frames are not waited for when they are submitted: the command buffer, the dynamic vertex buffer and any mesh
         // released since then are free again only now
         let mut waited_us: u64 = 0;
@@ -1748,9 +1935,9 @@ impl Gpu {
 
     // Frees the meshes that were released while a frame that might draw them was in flight.
     fn free_pending(&mut self) {
-        let pending: Vec<(u64, u64)> = std::mem::take(&mut self.pending_free);
-        for (b, m) in pending {
-            self.destroy_buffer(b, m);
+        let pending: Vec<(usize, u64, u64)> = std::mem::take(&mut self.pending_free);
+        for (b, o, n) in pending {
+            self.pool_free(b, o, n);
         }
     }
 
@@ -1866,7 +2053,7 @@ impl Gpu {
         let n = self.meshes[id].vertices;
         self.use_world_pipeline();
         self.push_frame(offset);
-        let offs: [u64; 1] = [0];
+        let offs: [u64; 1] = [self.meshes[id].offset];
         let bufs: [u64; 1] = [buf];
         // SAFETY: recording with the scenery pipeline bound; the buffer holds `n` vertices
         unsafe {
@@ -2526,12 +2713,12 @@ impl Drop for Gpu {
             // SAFETY: valid device; nothing can still be using what is destroyed below once the queue is idle
             unsafe { vkDeviceWaitIdle(self.device) };
             self.free_pending();
-            for i in 0..self.meshes.len() {
-                let (b, m) = (self.meshes[i].buffer, self.meshes[i].memory);
-                self.meshes[i].buffer = 0;
-                self.meshes[i].memory = 0;
-                self.destroy_buffer(b, m);
+            let blocks: Vec<Block> = std::mem::take(&mut self.blocks);
+            for b in blocks.iter() {
+                self.destroy_buffer(b.buffer, b.memory);
             }
+            let (b, m) = (self.staging_buf, self.staging_mem);
+            self.destroy_buffer(b, m);
             let (b, m) = (self.dyn_buf, self.dyn_mem);
             self.destroy_buffer(b, m);
             let (b, m) = (self.horde_buf, self.horde_mem);

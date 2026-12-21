@@ -11,6 +11,7 @@ use worldgen::terrain::{Ctx, STOREY};
 
 use crate::chunk::LIFT_N;
 use crate::gfx::Pal;
+use crate::obstacle::{Obstacle, KIND_BOX, RIDGE_NONE, RIDGE_U, RIDGE_V};
 use crate::shapes::{pt, quad_pts, tri_pts};
 
 const HALF: f64 = 120.0; // half of the road width (ROAD_W 240)
@@ -19,6 +20,7 @@ const LIFT_ASPHALT: f64 = 5.0;
 const LIFT_KERB: f64 = 7.0;
 const LIFT_DASH: f64 = 8.0;
 const STEP: f64 = 96.0; // 10 steps per 960-unit segment
+const HOUSE_REACH: f64 = 1500.0; // a house is within this of its lot's centre (which chunk it belongs to)
 
 // A node of the lattice that is not just the straight middle of a road gets a junction square and its kerbs stop short.
 fn open_node(ctx: &Ctx, x: i32, y: i32) -> bool {
@@ -137,7 +139,7 @@ fn road_quad(b: &mut Batch, hn: &[f32; 121], lifts: &mut Vec<u8>, ox: f64, oy: f
     }
 }
 
-pub fn add_roads(b: &mut Batch, ctx: &Ctx, pal: &Pal, hn: &[f32; 121], lifts: &mut Vec<u8>, cx: i32, cy: i32) {
+pub fn add_roads(b: &mut Batch, ctx: &Ctx, pal: &Pal, hn: &[f32; 121], lifts: &mut Vec<u8>, cx: i32, cy: i32, detail: bool) {
     let x_lo = (cx as f64) * 1000.0;
     let y_lo = (cy as f64) * 1000.0;
     let x_hi = x_lo + 1000.0;
@@ -169,10 +171,12 @@ pub fn add_roads(b: &mut Batch, ctx: &Ctx, pal: &Pal, hn: &[f32; 121], lifts: &m
             let k1 = t1.min(kt1);
             if k1 > k0 {
                 road_quad(b, hn, lifts, x_lo, y_lo, ax, ay, dx, dy, k0, k1, -CURB_IN, CURB_IN, LIFT_ASPHALT, asphalt);
-                road_quad(b, hn, lifts, x_lo, y_lo, ax, ay, dx, dy, k0, k1, CURB_IN, HALF, LIFT_KERB, pal.kerb);
-                road_quad(b, hn, lifts, x_lo, y_lo, ax, ay, dx, dy, k0, k1, -HALF, -CURB_IN, LIFT_KERB, pal.kerb);
+                if detail {
+                    road_quad(b, hn, lifts, x_lo, y_lo, ax, ay, dx, dy, k0, k1, CURB_IN, HALF, LIFT_KERB, pal.kerb);
+                    road_quad(b, hn, lifts, x_lo, y_lo, ax, ay, dx, dy, k0, k1, -HALF, -CURB_IN, LIFT_KERB, pal.kerb);
+                }
             }
-            if st % 2 == 0 && t0 >= kt0 && t1 <= kt1 {
+            if detail && st % 2 == 0 && t0 >= kt0 && t1 <= kt1 {
                 road_quad(b, hn, lifts, x_lo, y_lo, ax, ay, dx, dy, t0 + 16.0, t1 - 16.0, -5.0, 5.0, LIFT_DASH, pal.dash);
             }
         }
@@ -196,25 +200,151 @@ pub fn add_roads(b: &mut Batch, ctx: &Ctx, pal: &Pal, hn: &[f32; 121], lifts: &m
         }
     }
 }
-// A house on a lot, in the lot's frame: origin (lcx, lcy), front direction (fx, fy), width w across it and depth d, its front wall
-// front_b from the origin, centred `shift` sideways. `base` is the floor height of the pad it stands on.
-fn add_house(b: &mut Batch, ctx: &Ctx, pal: &Pal, ox: f64, oy: f64, lcx: f64, lcy: f64, fx: f64, fy: f64, w: f64, d: f64, front_b: f64, shift: f64, storeys: i32, wi: usize, ri: usize, pitched: bool, ridge_lat: bool, base: f64) {
-    let wall = pal.walls[wi];
-    let roof = pal.roofs[ri];
+// A house on a lot: everything the mesh and the obstacle (collision) are made from, so that they cannot disagree. In the lot's frame:
+// origin (lcx, lcy), front direction (fx, fy), width w across it and depth d, its front wall front_b from the origin, centred `shift`
+// sideways. `base` is the floor height of the pad it stands on.
+#[derive(Clone, Copy)]
+struct HouseSpec {
+    lcx: f64,
+    lcy: f64,
+    fx: f64,
+    fy: f64,
+    w: f64,
+    d: f64,
+    front_b: f64,
+    shift: f64,
+    storeys: i32,
+    wi: usize,
+    ri: usize,
+    pitched: bool,
+    ridge_lat: bool,
+    base: f64,
+}
+
+// The house of grid lot k of the context (the draws of the lot's generator, in order).
+fn grid_spec(ctx: &Ctx, k: usize) -> HouseSpec {
+    let lot = ctx.lots[k];
+    let mut key = ctx.seed.key();
+    key.word("bld");
+    key.int(lot.x as i64);
+    key.int(lot.y as i64);
+    let mut r = MixRng::from_key(&key);
+    let w = 520.0 + r.next() * 280.0;
+    let d = 400.0 + r.next() * 220.0;
+    let front_b = 690.0 - r.next() * 40.0;
+    let shift = (r.next() - 0.5) * 80.0;
+    let mut storeys = 1 + (r.next() * (if lot.town { 3.0 } else { 2.0 })) as i32;
+    if storeys > 3 {
+        storeys = 3;
+    }
+    let mut wi = (r.next() * 4.0) as usize;
+    if wi > 3 {
+        wi = 3;
+    }
+    let mut ri = (r.next() * 4.0) as usize;
+    if ri > 3 {
+        ri = 3;
+    }
+    let pitched = r.next() < 0.7;
+    let ridge_lat = r.next() < 0.7;
+    let fx = dir_x(lot.front) as f64;
+    let fy = dir_y(lot.front) as f64;
+    HouseSpec { lcx: (lot.x * OMT) as f64, lcy: (lot.y * OMT) as f64, fx: fx, fy: fy, w: w, d: d, front_b: front_b, shift: shift, storeys: storeys, wi: wi, ri: ri, pitched: pitched, ridge_lat: ridge_lat, base: ctx.lot_h[k] }
+}
+
+// The house of organic lot k of the context: it faces its street, at the angle of the street there.
+fn organic_spec(ctx: &Ctx, k: usize) -> HouseSpec {
+    let lot = ctx.olots[k];
+    let mut key = ctx.seed.key();
+    key.word("obld");
+    key.int(lot.tx as i64);
+    key.int(lot.ty as i64);
+    key.int(lot.idx as i64);
+    let mut r = MixRng::from_key(&key);
+    let mut storeys = 1 + (r.next() * 3.0) as i32;
+    if storeys > 3 {
+        storeys = 3;
+    }
+    let mut wi = (r.next() * 4.0) as usize;
+    if wi > 3 {
+        wi = 3;
+    }
+    let mut ri = (r.next() * 4.0) as usize;
+    if ri > 3 {
+        ri = 3;
+    }
+    let pitched = r.next() < 0.7;
+    let ridge_lat = r.next() < 0.7;
+    HouseSpec { lcx: lot.x, lcy: lot.y, fx: lot.fx, fy: lot.fy, w: lot.w, d: lot.d, front_b: lot.front_b, shift: lot.shift, storeys: storeys, wi: wi, ri: ri, pitched: pitched, ridge_lat: ridge_lat, base: lot.alt }
+}
+
+// The four corners of the house (back-left, back-right, front-right, front-left) in game coordinates, as (x, y).
+fn house_corners(s: &HouseSpec, cxs: &mut [f64; 4], cys: &mut [f64; 4]) {
+    let lx = -s.fy;
+    let ly = s.fx;
+    let a0 = -s.w * 0.5 + s.shift;
+    let a1 = s.w * 0.5 + s.shift;
+    let b0 = s.front_b - s.d;
+    let b1 = s.front_b;
+    let ab = [[a0, b0], [a1, b0], [a1, b1], [a0, b1]];
+    for i in 0..4 {
+        cxs[i] = s.lcx + lx * ab[i][0] + s.fx * ab[i][1];
+        cys[i] = s.lcy + ly * ab[i][0] + s.fy * ab[i][1];
+    }
+}
+
+// The height of the roof ridge above the top of the walls (a pitched roof rises to a ridge; a flat one is a slab 6 units up).
+fn roof_rise(s: &HouseSpec) -> f64 {
+    (if s.ridge_lat { s.d } else { s.w }) * 0.32
+}
+
+// The collision volume of a house: the footprint rectangle, from the floor to the walls' top, with the roof's profile above.
+fn house_obstacle(s: &HouseSpec) -> Obstacle {
+    let lx = -s.fy;
+    let ly = s.fx;
+    let am = s.shift;
+    let bm = (s.front_b - s.d + s.front_b) * 0.5;
+    let top = s.base + (s.storeys as f64) * STOREY;
+    let mut o = Obstacle::new(KIND_BOX);
+    o.x = s.lcx + lx * am + s.fx * bm;
+    o.y = s.lcy + ly * am + s.fy * bm;
+    o.ux = lx;
+    o.uy = ly;
+    o.hu = s.w * 0.5;
+    o.hv = s.d * 0.5;
+    o.z0 = s.base - 10.0;
+    o.top = top;
+    if s.pitched {
+        o.rise = roof_rise(s);
+        o.ridge = if s.ridge_lat { RIDGE_U } else { RIDGE_V }; // lateral ridge: along the lot's lateral axis (u)
+    } else {
+        o.rise = 6.0;
+        o.ridge = RIDGE_NONE;
+    }
+    o
+}
+
+// Draws a house. `detail` false: the plain box (one quad a wall, no plinth, door or windows) with its roof.
+fn add_house(b: &mut Batch, ctx: &Ctx, pal: &Pal, ox: f64, oy: f64, s: &HouseSpec, detail: bool) {
+    let wall = pal.walls[s.wi];
+    let roof = pal.roofs[s.ri];
+    let fx = s.fx;
+    let fy = s.fy;
     let lx = -fy;
     let ly = fx;
-    let a0 = -w * 0.5 + shift;
-    let a1 = w * 0.5 + shift;
-    let b0 = front_b - d;
-    let b1 = front_b;
+    let w = s.w;
+    let storeys = s.storeys;
+    let base = s.base;
+    let a0 = -s.w * 0.5 + s.shift;
+    let a1 = s.w * 0.5 + s.shift;
+    let b0 = s.front_b - s.d;
+    let b1 = s.front_b;
     // corners (back-left, back-right, front-right, front-left) in game coordinates
     let mut cxs = [0.0f64; 4];
     let mut cys = [0.0f64; 4];
-    let ab = [[a0, b0], [a1, b0], [a1, b1], [a0, b1]];
-    for i in 0..4 {
-        cxs[i] = lcx + lx * ab[i][0] + fx * ab[i][1];
-        cys[i] = lcy + ly * ab[i][0] + fy * ab[i][1];
-    }
+    house_corners(s, &mut cxs, &mut cys);
+    let lcx = s.lcx;
+    let lcy = s.lcy;
     let mut floor_y = 1.0e9;
     for i in 0..4 {
         let g = ctx.ground(cxs[i], cys[i]);
@@ -225,24 +355,30 @@ fn add_house(b: &mut Batch, ctx: &Ctx, pal: &Pal, ox: f64, oy: f64, lcx: f64, lc
     floor_y -= 10.0;
     let top = base + (storeys as f64) * STOREY;
     let plinth_top = base + 18.0;
-    let mid_x = lcx + lx * (shift) + fx * (b0 + b1) * 0.5;
-    let mid_y = lcy + ly * (shift) + fy * (b0 + b1) * 0.5;
+    let mid_x = lcx + lx * (s.shift) + fx * (b0 + b1) * 0.5;
+    let mid_y = lcy + ly * (s.shift) + fy * (b0 + b1) * 0.5;
     let inside = pt(mid_x - ox, (floor_y + top) * 0.5, mid_y - oy);
     // walls
     for i in 0..4 {
         let j = (i + 1) % 4;
         let p0 = pt(cxs[i] - ox, floor_y, cys[i] - oy);
         let p1 = pt(cxs[j] - ox, floor_y, cys[j] - oy);
-        let q1 = pt(cxs[j] - ox, plinth_top, cys[j] - oy);
-        let q0 = pt(cxs[i] - ox, plinth_top, cys[i] - oy);
-        quad_pts(b, p0, p1, q1, q0, inside, pal.plinth);
-        let t1 = pt(cxs[j] - ox, top, cys[j] - oy);
-        let t0 = pt(cxs[i] - ox, top, cys[i] - oy);
-        quad_pts(b, q0, q1, t1, t0, inside, wall);
+        if detail {
+            let q1 = pt(cxs[j] - ox, plinth_top, cys[j] - oy);
+            let q0 = pt(cxs[i] - ox, plinth_top, cys[i] - oy);
+            quad_pts(b, p0, p1, q1, q0, inside, pal.plinth);
+            let t1 = pt(cxs[j] - ox, top, cys[j] - oy);
+            let t0 = pt(cxs[i] - ox, top, cys[i] - oy);
+            quad_pts(b, q0, q1, t1, t0, inside, wall);
+        } else {
+            let t1 = pt(cxs[j] - ox, top, cys[j] - oy);
+            let t0 = pt(cxs[i] - ox, top, cys[i] - oy);
+            quad_pts(b, p0, p1, t1, t0, inside, wall);
+        }
     }
     // roof
-    let rh = (if ridge_lat { d } else { w }) * 0.32;
-    if pitched {
+    let rh = roof_rise(s);
+    if s.pitched {
         let mut pxs = [Vec3::ZERO; 4];
         let mut mids = [Vec3::ZERO; 4]; // ridge height above the middle of edge i
         for i in 0..4 {
@@ -250,7 +386,7 @@ fn add_house(b: &mut Batch, ctx: &Ctx, pal: &Pal, ox: f64, oy: f64, lcx: f64, lc
             pxs[i] = pt(cxs[i] - ox, top, cys[i] - oy);
             mids[i] = pt((cxs[i] + cxs[j]) * 0.5 - ox, top + rh, (cys[i] + cys[j]) * 0.5 - oy);
         }
-        if ridge_lat {
+        if s.ridge_lat {
             // ridge from the middle of edge 3 to the middle of edge 1: slopes on edges 0 and 2, gables on 3 and 1
             quad_pts(b, pxs[0], pxs[1], mids[1], mids[3], inside, roof);
             quad_pts(b, pxs[2], pxs[3], mids[3], mids[1], inside, roof);
@@ -264,6 +400,9 @@ fn add_house(b: &mut Batch, ctx: &Ctx, pal: &Pal, ox: f64, oy: f64, lcx: f64, lc
         }
     } else {
         quad_pts(b, pt(cxs[0] - ox, top + 6.0, cys[0] - oy), pt(cxs[1] - ox, top + 6.0, cys[1] - oy), pt(cxs[2] - ox, top + 6.0, cys[2] - oy), pt(cxs[3] - ox, top + 6.0, cys[3] - oy), inside, roof);
+    }
+    if !detail {
+        return;
     }
     // door and windows on the front wall (a hair in front of it)
     let fb = b1 + 2.0;
@@ -280,10 +419,10 @@ fn add_house(b: &mut Batch, ctx: &Ctx, pal: &Pal, ox: f64, oy: f64, lcx: f64, lc
         inside,
         pal.door,
     );
-    for s in 0..storeys {
-        let wy = base + (s as f64) * STOREY + 40.0;
+    for st in 0..storeys {
+        let wy = base + (st as f64) * STOREY + 40.0;
         for side in 0..3 {
-            if side == 1 && s == 0 {
+            if side == 1 && st == 0 {
                 continue;
             }
             let ac = am + (((side as f64) - 1.0) * w * 0.3);
@@ -300,7 +439,9 @@ fn add_house(b: &mut Batch, ctx: &Ctx, pal: &Pal, ox: f64, oy: f64, lcx: f64, lc
     }
 }
 
-pub fn add_buildings(b: &mut Batch, ctx: &Ctx, pal: &Pal, cx: i32, cy: i32) {
+// The houses of a chunk: the lots whose centre is in it are drawn (and every house within reach of the chunk becomes an obstacle,
+// so the collision of a chunk knows the houses that overhang it from the next one).
+pub fn add_buildings(b: &mut Batch, ctx: &Ctx, pal: &Pal, obs: &mut Vec<Obstacle>, cx: i32, cy: i32, detail: bool) {
     let x_lo = (cx as f64) * 1000.0;
     let y_lo = (cy as f64) * 1000.0;
     let x_hi = x_lo + 1000.0;
@@ -309,63 +450,28 @@ pub fn add_buildings(b: &mut Batch, ctx: &Ctx, pal: &Pal, cx: i32, cy: i32) {
         let lot = ctx.lots[k];
         let lcx = (lot.x * OMT) as f64;
         let lcy = (lot.y * OMT) as f64;
-        if lcx < x_lo || lcx >= x_hi || lcy < y_lo || lcy >= y_hi {
+        let inside = lcx >= x_lo && lcx < x_hi && lcy >= y_lo && lcy < y_hi;
+        if !inside && (lcx < x_lo - HOUSE_REACH || lcx >= x_hi + HOUSE_REACH || lcy < y_lo - HOUSE_REACH || lcy >= y_hi + HOUSE_REACH) {
             continue;
         }
-        let mut key = ctx.seed.key();
-        key.word("bld");
-        key.int(lot.x as i64);
-        key.int(lot.y as i64);
-        let mut r = MixRng::from_key(&key);
-        let w = 520.0 + r.next() * 280.0;
-        let d = 400.0 + r.next() * 220.0;
-        let front_b = 690.0 - r.next() * 40.0;
-        let shift = (r.next() - 0.5) * 80.0;
-        let mut storeys = 1 + (r.next() * (if lot.town { 3.0 } else { 2.0 })) as i32;
-        if storeys > 3 {
-            storeys = 3;
+        let spec = grid_spec(ctx, k);
+        if inside {
+            add_house(b, ctx, pal, x_lo, y_lo, &spec, detail);
         }
-        let mut wi = (r.next() * 4.0) as usize;
-        if wi > 3 {
-            wi = 3;
-        }
-        let mut ri = (r.next() * 4.0) as usize;
-        if ri > 3 {
-            ri = 3;
-        }
-        let pitched = r.next() < 0.7;
-        let ridge_lat = r.next() < 0.7;
-        let fx = dir_x(lot.front) as f64;
-        let fy = dir_y(lot.front) as f64;
-        add_house(b, ctx, pal, x_lo, y_lo, lcx, lcy, fx, fy, w, d, front_b, shift, storeys, wi, ri, pitched, ridge_lat, ctx.lot_h[k]);
+        obs.push(house_obstacle(&spec));
     }
     // the lots of organic towns: each house faces its street, at the angle of the street there
     for k in 0..ctx.olots.len() {
         let lot = ctx.olots[k];
-        if lot.px < x_lo || lot.px >= x_hi || lot.py < y_lo || lot.py >= y_hi {
+        let inside = lot.px >= x_lo && lot.px < x_hi && lot.py >= y_lo && lot.py < y_hi;
+        if !inside && (lot.px < x_lo - HOUSE_REACH || lot.px >= x_hi + HOUSE_REACH || lot.py < y_lo - HOUSE_REACH || lot.py >= y_hi + HOUSE_REACH) {
             continue;
         }
-        let mut key = ctx.seed.key();
-        key.word("obld");
-        key.int(lot.tx as i64);
-        key.int(lot.ty as i64);
-        key.int(lot.idx as i64);
-        let mut r = MixRng::from_key(&key);
-        let mut storeys = 1 + (r.next() * 3.0) as i32;
-        if storeys > 3 {
-            storeys = 3;
+        let spec = organic_spec(ctx, k);
+        if inside {
+            add_house(b, ctx, pal, x_lo, y_lo, &spec, detail);
         }
-        let mut wi = (r.next() * 4.0) as usize;
-        if wi > 3 {
-            wi = 3;
-        }
-        let mut ri = (r.next() * 4.0) as usize;
-        if ri > 3 {
-            ri = 3;
-        }
-        let pitched = r.next() < 0.7;
-        let ridge_lat = r.next() < 0.7;
-        add_house(b, ctx, pal, x_lo, y_lo, lot.x, lot.y, lot.fx, lot.fy, lot.w, lot.d, lot.front_b, lot.shift, storeys, wi, ri, pitched, ridge_lat, lot.alt);
+        obs.push(house_obstacle(&spec));
     }
 }
 
@@ -423,7 +529,7 @@ fn inside_convex(p: &[(f64, f64)], x: f64, y: f64) -> bool {
 // A patch of road surface of any convex shape (chunk-local game units): cut to the chunk, to each 100-unit cell of the terrain
 // mesh and to each side of the cell's diagonal, and every piece laid exactly `lift` above the mesh (as road_quad does for the
 // rectangles of the lattice). `mark`: remember the lift for whoever stands there (the 20-unit cells whose centre is inside).
-fn road_poly(b: &mut Batch, hn: &[f32; 121], lifts: &mut Vec<u8>, poly: &[(f64, f64)], lift: f64, col: Color, mark: bool) {
+pub fn road_poly(b: &mut Batch, hn: &[f32; 121], lifts: &mut Vec<u8>, poly: &[(f64, f64)], lift: f64, col: Color, mark: bool) {
     let mut p = clip_plane(poly, 1.0, 0.0, 0.0);
     p = clip_plane(&p, -1.0, 0.0, 1000.0);
     p = clip_plane(&p, 0.0, 1.0, 0.0);
@@ -519,7 +625,7 @@ fn road_poly(b: &mut Batch, hn: &[f32; 121], lifts: &mut Vec<u8>, poly: &[(f64, 
 }
 
 // The four corners of a rectangle along (x1, y1)-(x2, y2), half width hw, chunk-local.
-fn strip(x1: f64, y1: f64, x2: f64, y2: f64, hw: f64, ox: f64, oy: f64) -> Vec<(f64, f64)> {
+pub fn strip(x1: f64, y1: f64, x2: f64, y2: f64, hw: f64, ox: f64, oy: f64) -> Vec<(f64, f64)> {
     let dx = x2 - x1;
     let dy = y2 - y1;
     let l = (dx * dx + dy * dy).sqrt();
@@ -531,7 +637,7 @@ fn strip(x1: f64, y1: f64, x2: f64, y2: f64, hw: f64, ox: f64, oy: f64) -> Vec<(
 // The streets, joints, centre dashes and gate stubs of the organic towns near a chunk. Layers: the kerb band (the street widened by
 // 25 each side) at lift 3, the asphalt at lift 5, the dashes at lift 7; everything of a layer has one colour and one lift, so where
 // pieces overlap (bends, junctions) the overlap is in one plane in one colour and shows nothing.
-pub fn add_organic_roads(b: &mut Batch, ctx: &Ctx, pal: &Pal, hn: &[f32; 121], lifts: &mut Vec<u8>, cx: i32, cy: i32) {
+pub fn add_organic_roads(b: &mut Batch, ctx: &Ctx, pal: &Pal, hn: &[f32; 121], lifts: &mut Vec<u8>, cx: i32, cy: i32, detail: bool) {
     let x_lo = (cx as f64) * 1000.0;
     let y_lo = (cy as f64) * 1000.0;
     let x_hi = x_lo + 1000.0;
@@ -542,9 +648,11 @@ pub fn add_organic_roads(b: &mut Batch, ctx: &Ctx, pal: &Pal, hn: &[f32; 121], l
         if p.x1.min(p.x2) - m >= x_hi || p.x1.max(p.x2) + m < x_lo || p.y1.min(p.y2) - m >= y_hi || p.y1.max(p.y2) + m < y_lo {
             continue;
         }
-        road_poly(b, hn, lifts, &strip(p.x1, p.y1, p.x2, p.y2, p.hw + SHOULDER, x_lo, y_lo), LIFT_O_SHOULDER, pal.kerb, true);
+        if detail {
+            road_poly(b, hn, lifts, &strip(p.x1, p.y1, p.x2, p.y2, p.hw + SHOULDER, x_lo, y_lo), LIFT_O_SHOULDER, pal.kerb, true);
+        }
         road_poly(b, hn, lifts, &strip(p.x1, p.y1, p.x2, p.y2, p.hw, x_lo, y_lo), LIFT_O_ASPHALT, pal.asphalt, true);
-        if p.d1 > p.d0 {
+        if detail && p.d1 > p.d0 {
             let dx = p.x2 - p.x1;
             let dy = p.y2 - p.y1;
             let l = (dx * dx + dy * dy).sqrt();
@@ -569,6 +677,9 @@ pub fn add_organic_roads(b: &mut Batch, ctx: &Ctx, pal: &Pal, hn: &[f32; 121], l
             continue;
         }
         for layer in 0..2 {
+            if layer == 0 && !detail {
+                continue;
+            }
             let e = if layer == 0 { SHOULDER } else { 0.0 };
             let lift = if layer == 0 { LIFT_O_SHOULDER } else { LIFT_O_ASPHALT };
             let col = if layer == 0 { pal.kerb } else { pal.asphalt };
@@ -632,9 +743,11 @@ pub fn add_organic_roads(b: &mut Batch, ctx: &Ctx, pal: &Pal, hn: &[f32; 121], l
             let t0 = (st as f64) * STEP;
             let t1 = (t0 + STEP).min(len);
             road_quad(b, hn, lifts, x_lo, y_lo, ex, ey, dx, dy, t0, t1, -CURB_IN, CURB_IN, LIFT_ASPHALT, pal.asphalt);
-            road_quad(b, hn, lifts, x_lo, y_lo, ex, ey, dx, dy, t0, t1, CURB_IN, HALF, LIFT_KERB, pal.kerb);
-            road_quad(b, hn, lifts, x_lo, y_lo, ex, ey, dx, dy, t0, t1, -HALF, -CURB_IN, LIFT_KERB, pal.kerb);
-            if st % 2 == 0 && t1 - t0 >= STEP - 0.5 {
+            if detail {
+                road_quad(b, hn, lifts, x_lo, y_lo, ex, ey, dx, dy, t0, t1, CURB_IN, HALF, LIFT_KERB, pal.kerb);
+                road_quad(b, hn, lifts, x_lo, y_lo, ex, ey, dx, dy, t0, t1, -HALF, -CURB_IN, LIFT_KERB, pal.kerb);
+            }
+            if detail && st % 2 == 0 && t1 - t0 >= STEP - 0.5 {
                 road_quad(b, hn, lifts, x_lo, y_lo, ex, ey, dx, dy, t0 + 16.0, t1 - 16.0, -5.0, 5.0, LIFT_DASH, pal.dash);
             }
         }

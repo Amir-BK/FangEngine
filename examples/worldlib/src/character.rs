@@ -14,6 +14,7 @@ use fang::skin::SkinMesh;
 
 use crate::body;
 use crate::chunk::WATER_Y;
+use crate::obstacle::Obstacle;
 use crate::rigdata;
 use crate::world::World;
 
@@ -28,6 +29,8 @@ const ACCEL: f32 = 900.0;
 const DECEL: f32 = 1400.0;
 const TURN_RATE: f32 = 9.0; // radians per second at most, as in ZombieGame
 const WADE_FACTOR: f32 = 0.55;
+pub const BODY_RADIUS: f64 = 12.0; // the figure's footprint for collision, game units (36 cm)
+const SUBSTEP: f64 = 6.0; // the figure moves in steps no longer than this against the obstacles, so that nothing is tunnelled
 
 pub const GAIT_NAMES: [&str; 4] = ["IDLE", "WALK", "RUN", "SPRINT"];
 
@@ -133,6 +136,36 @@ impl Character {
         let d = (self.speed * dt) as f64;
         self.x += fx * d;
         self.y += fy * d;
+    }
+
+    // Moves the figure again from where it was at the start of the frame (ox, oy) to where step() put it, in substeps no longer than
+    // SUBSTEP, pushing it out of buildings, trunks and rocks after each, so that it slides along them. The speed is scaled down by how
+    // much of the intended way it got (a head-on run stops, a graze barely slows). True if anything was in the way.
+    pub fn collide(&mut self, ox: f64, oy: f64, world: &World, scratch: &mut Vec<Obstacle>) -> bool {
+        let dx = self.x - ox;
+        let dy = self.y - oy;
+        let dist = (dx * dx + dy * dy).sqrt();
+        if dist < 1.0e-9 {
+            return false;
+        }
+        let n = ((dist / SUBSTEP).ceil() as i32).max(1);
+        let sx = dx / (n as f64);
+        let sy = dy / (n as f64);
+        self.x = ox;
+        self.y = oy;
+        let mut hit = false;
+        for _i in 0..n {
+            self.x += sx;
+            self.y += sy;
+            if world.collide_circle(&mut self.x, &mut self.y, BODY_RADIUS, self.z, scratch) {
+                hit = true;
+            }
+        }
+        if hit {
+            let progress = (((self.x - ox) * dx + (self.y - oy) * dy) / (dist * dist)).max(0.0).min(1.0) as f32;
+            self.speed *= 0.3 + 0.7 * progress;
+        }
+        hit
     }
 
     // Stands the figure on the ground at its position (waist deep in water: it wades below the surface instead of sinking).
@@ -276,7 +309,7 @@ impl Boom {
 
     // Turns the camera (`turn` -1..1, left positive as in the free-fly camera), eases the inspect zoom, and returns where the
     // camera is and which way it looks. `snap` puts the boom at full length at once.
-    pub fn update(&mut self, world: &World, ch: &Character, turn: f32, inspect: bool, dt: f32, snap: bool) -> View {
+    pub fn update(&mut self, world: &World, ch: &Character, turn: f32, inspect: bool, dt: f32, snap: bool, scratch: &mut Vec<Obstacle>) -> View {
         self.yaw = wrap_angle(self.yaw + turn * CAM_TURN * dt);
         let goal = if inspect { 1.0 } else { 0.0 };
         self.zoom += (goal - self.zoom) * (7.0 * dt).min(1.0);
@@ -314,6 +347,10 @@ impl Boom {
             let sa = pa + (ca - pa) * f;
             let g = world.footing(sx, sy).max(WATER_Y);
             if sa < g + CLEARANCE {
+                limit = ((i - 1) as f32) / (steps as f32);
+                break;
+            }
+            if world.collide && world.inside_building(sx, sy, sa, scratch) {
                 limit = ((i - 1) as f32) / (steps as f32);
                 break;
             }

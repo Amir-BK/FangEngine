@@ -4,6 +4,7 @@
 // same code is checked against the original JavaScript (examples/worldcheck, tools/golden) and benchmarked.
 // All of it is f64/u32 maths with the same operation order as the JavaScript so results agree to the last bit
 // wherever only + - * / and floor are involved.
+pub mod airfield;
 pub mod biome;
 pub mod colour;
 pub mod hash;

@@ -11,6 +11,7 @@ use worldgen::zones::{spot_biome, zone_for_chunk, Lobes, ZONE_FOREST};
 
 use crate::chunk::{surf, WATER_Y};
 use crate::gfx::Pal;
+use crate::obstacle::{Obstacle, KIND_ROCK, KIND_TRUNK};
 use crate::shapes::{blob, cone, prism};
 
 fn scaled_blob(i: usize, k: f64) -> [f64; 5] {
@@ -21,7 +22,9 @@ fn tinted(c: Color, t: f64) -> Color {
     c.scaled(t as f32)
 }
 
-pub fn add_scatter(b: &mut Batch, ctx: &Ctx, pal: &Pal, hn: &[f32; 121], cx: i32, cy: i32) {
+const AIR_CLEAR: f64 = 500.0; // no tree or rock this close (15 m) to a runway, an apron or a track
+
+pub fn add_scatter(b: &mut Batch, ctx: &Ctx, pal: &Pal, hn: &[f32; 121], obs: &mut Vec<Obstacle>, cx: i32, cy: i32) {
     let ox = (cx as f64) * 1000.0;
     let oy = (cy as f64) * 1000.0;
     let mut lobes = Lobes::new();
@@ -58,6 +61,9 @@ pub fn add_scatter(b: &mut Batch, ctx: &Ctx, pal: &Pal, hn: &[f32; 121], cx: i32
             if ctx.on_pad(x, y) {
                 continue;
             }
+            if !ctx.air_clear(x, y, AIR_CLEAR) {
+                continue;
+            }
             let lx = x - ox;
             let ly = y - oy;
             let h = surf(hn, lx, ly);
@@ -71,12 +77,19 @@ pub fn add_scatter(b: &mut Batch, ctx: &Ctx, pal: &Pal, hn: &[f32; 121], cx: i32
                 let trunk_col = if swamp { pal.cypress_trunk } else { pal.trunk };
                 let th = if swamp { ts.height * 1.15 } else { ts.height };
                 prism(b, lx, ly, h - 4.0, ts.trunk_r, ts.trunk_h * 1.15 + 4.0, 4, false, trunk_col);
+                let mut tree = Obstacle::circle(KIND_TRUNK, x, y, ts.trunk_r, h - 4.0, h + ts.trunk_h * 1.15);
                 if ts.kind == PINE && !swamp {
                     for i in 0..3 {
                         let c = tinted(pal.canopy[i], ts.tint);
                         cone(b, lx, ly, h + ts.layer_z[i], ts.layer_r[i], ts.layer_h * 1.1, 6, c);
                     }
+                    tree.crown_r = ts.layer_r[0];
+                    tree.crown_z0 = h + ts.layer_z[0];
+                    tree.crown_top = h + ts.layer_z[2] + ts.layer_h * 1.1;
                 } else {
+                    let mut reach: f64 = 0.0;
+                    let mut lo: f64 = 1.0e9;
+                    let mut hi: f64 = -1.0e9;
                     for i in 0..4 {
                         let bl = if ts.kind == PINE { scaled_blob(i, th / 116.0) } else { ts.blobs[i] };
                         let tone = if bl[4] > 0.5 { 1 } else { 0 };
@@ -89,17 +102,26 @@ pub fn add_scatter(b: &mut Batch, ctx: &Ctx, pal: &Pal, hn: &[f32; 121], cx: i32
                         };
                         let k = th / ts.height;
                         blob(b, lx + bl[0], ly + bl[1], h + bl[2] * k, bl[3] * k, bl[3] * k * 0.85, bl[3] * k, 5, (gx * 31 + gy * 17 + (i as i32)) as u32, tinted(base_col, ts.tint));
+                        reach = reach.max((bl[0] * bl[0] + bl[1] * bl[1]).sqrt() + bl[3] * k);
+                        lo = lo.min(bl[2] * k - bl[3] * k * 0.7);
+                        hi = hi.max(bl[2] * k + bl[3] * k * 0.85);
                     }
+                    tree.crown_r = reach;
+                    tree.crown_z0 = h + lo;
+                    tree.crown_top = h + hi;
                 }
+                obs.push(tree);
             } else if is_cactus {
                 let ch = 70.0 + 70.0 * seed_h;
                 prism(b, lx, ly, h - 3.0, 9.0, ch, 5, true, pal.saguaro);
                 prism(b, lx + 16.0, ly + 4.0, h + ch * 0.35, 5.5, ch * 0.4, 4, true, pal.saguaro);
+                obs.push(Obstacle::circle(KIND_TRUNK, x, y, 9.0, h - 3.0, h + ch));
             } else {
                 let r = 18.0 + 40.0 * seed_h;
                 let sq = 0.65 + 0.3 * roll(gx, gy, 25);
                 let shade = 0.85 + 0.25 * roll(gx, gy, 26);
                 blob(b, lx, ly, h + r * 0.1, r, r * sq, r * (0.8 + 0.3 * roll(gx, gy, 27)), 6, (gx * 13 + gy * 7) as u32, tinted(pal.rock, shade));
+                obs.push(Obstacle::circle(KIND_ROCK, x, y, r * 0.9, h, h + r * 0.1 + r * sq));
             }
         }
     }

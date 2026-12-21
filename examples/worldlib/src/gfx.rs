@@ -3,7 +3,7 @@
 // on worldgen's own x ** 2.4.
 
 use fang::color::Color;
-use worldgen::colour::{hex_rgb, pow24, Rgb, ASPHALT, ASPHALT_PATCH, AUTUMN, CANOPY, CYPRESS_LEAF, CYPRESS_TRUNK, DASH, DOOR, GLASS, KERB, LEAF, PLINTH, ROCK, ROOFS, SAGUARO, TRUNK, WALLS, WATER_DEEP, WATER_SHALLOW};
+use worldgen::colour::{hex_rgb, pow24, Rgb, ASPHALT, ASPHALT_PATCH, AUTUMN, CANOPY, CYPRESS_LEAF, CYPRESS_TRUNK, DASH, DOOR, GLASS, GRAVEL, KERB, LEAF, PLINTH, ROCK, ROOFS, SAGUARO, TRUNK, WALLS, WATER_DEEP, WATER_SHALLOW};
 
 const LUT_N: usize = 4096;
 
@@ -44,6 +44,11 @@ pub struct Pal {
     pub cypress_trunk: Color,
     pub rock: Color,
     pub saguaro: Color,
+    pub runway: Color, // the airfield: worn grass, gravel, dirt track, white markings, orange windsock
+    pub apron: Color,
+    pub track: Color,
+    pub marker: Color,
+    pub sock: Color,
     pub water_shallow: Rgb,
     pub water_deep: Rgb,
 }
@@ -74,6 +79,11 @@ impl Pal {
             cypress_trunk: Color::BLACK,
             rock: Color::BLACK,
             saguaro: Color::BLACK,
+            runway: Color::BLACK,
+            apron: Color::BLACK,
+            track: Color::BLACK,
+            marker: Color::BLACK,
+            sock: Color::BLACK,
             water_shallow: hex_rgb(WATER_SHALLOW),
             water_deep: hex_rgb(WATER_DEEP),
         };
@@ -100,6 +110,11 @@ impl Pal {
         p.cypress_trunk = p.hex(CYPRESS_TRUNK);
         p.rock = p.hex(ROCK);
         p.saguaro = p.hex(SAGUARO);
+        p.runway = p.hex(0x8e9a62);
+        p.apron = p.hex(GRAVEL);
+        p.track = p.hex(0x9c8560);
+        p.marker = p.hex(DASH);
+        p.sock = p.hex(0xe86a24);
         p
     }
 
