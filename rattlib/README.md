@@ -57,7 +57,7 @@ print
 look
 ```
 
-Build and check, from Git Bash in the repository's top folder:
+Build and check, from Git Bash in the repository's top folder (without `EXAMPLES=` the library's own examples are built instead):
 
 ```
 bash tools/wsl.sh EXAMPLES=mygame tools/build-rattlib.sh      # writes build/mygame-rustc
@@ -114,6 +114,9 @@ On Linux: `bash tools/build-rattlib.sh` with `EXAMPLES=mygame`, then `build/myga
 Make the app and loop. Call `next` once a frame; never `break` out of the loop. Draw inside the loop. A frame takes up to 20000
 draw calls and a text up to 1000 characters.
 
+Everything on this page is imported from `rattlib` (`use rattlib::{vec3, App, Color, Key};`). The rest is ordinary Rust with its standard
+library: `Vec`, structs, enums, closures and `format!` are all fine.
+
 In your own helper functions take `app: &mut App` (or `&App` if they only draw and read input: the camera, `state_`, `check` and
 `mesh` calls need `&mut`).
 
@@ -138,7 +141,7 @@ In your own helper functions take `app: &mut App` (or `&App` if they only draw a
 
 The font has `A-Z 0-9` and space `. , : ; - + = ! ? / % < > ( ) [ ] _ ' " # *`. Small letters show as capitals.
 
-3D, positions `vec3`, sizes `f32`:
+3D, positions `vec3`, sizes `f32`, `cells` an `i32`:
 
 | Call | What it draws |
 |---|---|
@@ -152,7 +155,7 @@ The font has `A-Z 0-9` and space `. , : ; - + = ! ? / % < > ( ) [ ] _ ' " # *`. 
 | `app.mesh(&corners) -> MeshId` | **before the loop**: your own shape, a list of `vec3`, three to a triangle |
 | `app.draw_mesh(mesh, position, scale, color)` | draws it, both sides |
 
-Camera (the last call of a frame counts, and it stays until set again):
+Camera, points and offsets `vec3`, the rest `f32` (the last call of a frame counts, and it stays until set again):
 
 | Call | What it does |
 |---|---|
@@ -165,15 +168,15 @@ Names, for the **next** draw call (`app.name("ball").sphere(...)` or two stateme
 | Call | What it does |
 |---|---|
 | `app.name(name)` | calls with a name are listed by `look`, and a warning if they are never visible; no spaces in it |
-| `app.name_i(name, i)` | the name with a number, for loops: `coin0`, `coin1`. One name is for one call a frame |
+| `app.name_i(name, i)` | the name with a number (`i32`), for loops: `app.name_i("coin", i).cube(...)` gives `coin0`, `coin1`. One name is for one call a frame |
 | `app.turn(yaw, pitch, roll)` | turns the next 3D shape about its centre (chain: `app.turn(a, 0.0, 0.0).name("car").cube(...)`) |
 
 Input:
 
 | Call | What it tells |
 |---|---|
-| `app.down(key) -> bool` | the key is held |
-| `app.pressed(key) -> bool` | it went down in this frame (one time for each press) |
+| `app.down(key) -> bool` | the key is held: for moving and steering |
+| `app.pressed(key) -> bool` | it went down in this frame (one time for each press): for jumping, firing, menus |
 | `app.released(key) -> bool` | it came up in this frame |
 | `app.mouse_down(b)`, `mouse_pressed(b)`, `mouse_released(b)` | the same for `Mouse::Left`, `Right`, `Middle` |
 | `app.mouse_dx()`, `app.mouse_dy() -> f32` | motion in this frame in pixels, +x right, +y down. There is **no mouse position** |
@@ -189,7 +192,7 @@ Time, size and random numbers:
 |---|---|
 | `app.dt() -> f32` | seconds this frame stands for |
 | `app.time() -> f32` | seconds since the first frame |
-| `app.frame() -> i32` | 1 on the first frame |
+| `app.frame() -> i32` | 1 on the first frame, so after `wait 7` the last frame played was 7; for something every 8 frames use `app.frame() % 8 == 0` |
 | `app.width()`, `app.height() -> i32` | the screen |
 | `app.random(lo, hi) -> f32` | from `lo` up to `hi` |
 | `app.random_i(lo, hi) -> i32` | a whole number, both ends included |
