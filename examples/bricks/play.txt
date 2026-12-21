@@ -1,0 +1,69 @@
+# Wins the game: every brick broken with no life lost. One step a line; a frame is 1/60 s.
+wait 1
+expect lives 3
+expect bricks 24
+look
+space 1
+wait 49
+right 33
+wait 66
+left 38
+wait 60
+left 31
+wait 67
+left 49
+wait 55
+left 55
+wait 55
+right 19
+wait 111
+right 2
+wait 128
+right 6
+wait 110
+left 6
+wait 130
+right 9
+wait 6
+left 7
+wait 128
+right 8
+left 9
+# about half way
+print
+expect score 130
+expect bricks 11
+expect lives 3
+wait 133
+right 8
+wait 9
+right 14
+wait 15
+right 8
+wait 9
+right 14
+wait 15
+right 9
+wait 1
+left 31
+wait 83
+right 31
+wait 67
+right 49
+wait 75
+left 70
+wait 80
+right 59
+wait 71
+right 8
+wait 108
+right 61
+wait 225
+left 10
+wait 4
+wait 30
+expect won true
+expect bricks 0
+expect score 240
+print
+look
