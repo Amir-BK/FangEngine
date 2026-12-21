@@ -71,7 +71,7 @@ pub struct TreeField {
     organic: bool,
     pub radius: f64, // game units
     roads_radius: f64, // game units: kind 2 builds the ordinary roads of the tiles within this, the airfields only beyond
-    pub clear_air: bool, // kind 0: leave the spots near an airfield's surfaces free (FANG_VK_ROADS on)
+    pub clear_air: bool, // kind 0: leave the spots near an airfield's surfaces free, as the chunks do (on; a tile waits for its airfields)
     reach: i32,      // tiles from the camera's tile that the array has to hold each way
     w: i32,          // the array's width in tiles
     tiles: Vec<Tile>,
@@ -181,7 +181,7 @@ impl TreeField {
             organic: false,
             radius: radius,
             roads_radius: rkm * 1000.0 / 0.03,
-            clear_air: false,
+            clear_air: true,
             reach: reach,
             w: w,
             tiles: vec![blank; (w * w) as usize],
@@ -361,7 +361,8 @@ impl TreeField {
     fn ready(&self, game: &mut Game, tx: i32, ty: i32, band: i32, may_make: &mut bool) -> bool {
         let seed = game.world.seed;
         let (air, margin) = if self.kind == 0 {
-            (self.clear_air, -1.0)
+            // band 0 reads the organic towns' plans within 1800 units (farforest.rs: TileGround)
+            (self.clear_air, if band == 0 { 1800.0 } else { -1.0 })
         } else if self.kind == 1 {
             (true, farhouses::PLAN_MARGIN)
         } else {
