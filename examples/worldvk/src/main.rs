@@ -170,6 +170,7 @@ struct FarView {
     baker: FarBaker,
     color: usize,
     height: usize,
+    lakes: usize, // the lake table (farmap::Layer::lakes)
     kind: u32,
     bytes: Vec<u8>,
     depth: bool,  // FANG_VK_TREES: the pass writes the depth of the ground it finds (far.frag)
@@ -225,6 +226,10 @@ impl FarView {
             Ok(t) => t,
             Err(e) => fail("texture_create", e),
         };
+        let lakes = match gpu.texture_create(4 * farmap::LAKE_REGIONS as i32, farmap::LAKE_REGIONS as i32, FORMAT_R8G8B8A8_UNORM) {
+            Ok(t) => t,
+            Err(e) => fail("texture_create", e),
+        };
         let pal = &game.world.pal;
         let wc = pal.c(pal.water_deep);
         let sc = pal.c(mix3(pal.water_shallow, pal.water_deep, 0.25));
@@ -233,6 +238,7 @@ impl FarView {
             baker: FarBaker::new(),
             color: color,
             height: height,
+            lakes: lakes,
             kind: kind,
             bytes: Vec::new(),
             depth: env_on("FANG_VK_TREES"),
@@ -256,7 +262,7 @@ impl FarView {
         let t = Instant::now();
         fv.bake_whole(gpu, game);
         fv.first_ms = (micros(t) as f64) / 1000.0;
-        if let Err(e) = gpu.far_set(fv.color, fv.height) {
+        if let Err(e) = gpu.far_set(fv.color, fv.height, fv.lakes) {
             fail("far_set", e);
         }
         eprintln!(
@@ -279,7 +285,7 @@ impl FarView {
         (game.ox + (game.cam_pos.x as f64) * 100.0, game.oy + (game.cam_pos.z as f64) * 100.0)
     }
 
-    // The maps in use go to the GPU (both, in the one gap between frames).
+    // The maps in use go to the GPU (all three, in the one gap between frames).
     fn upload(&mut self, gpu: &mut Gpu) {
         let t = Instant::now();
         farmap::pack_height(&self.baker.front, self.kind, &mut self.bytes);
@@ -287,6 +293,9 @@ impl FarView {
             fail("texture_upload", e);
         }
         if let Err(e) = gpu.texture_upload(self.color, &self.baker.front.color) {
+            fail("texture_upload", e);
+        }
+        if let Err(e) = gpu.texture_upload(self.lakes, &self.baker.front.lakes) {
             fail("texture_upload", e);
         }
         self.highest = (self.baker.front.highest() * 0.01) as f32 + 0.05;
@@ -375,13 +384,16 @@ impl FarView {
         push4(&mut b, (ux - rad * 10.0) as f32, (uz - rad * 10.0) as f32, (ux + (rad + 1.0) * 10.0) as f32, (uz + (rad + 1.0) * 10.0) as f32);
         push4(&mut b, 20.0, if self.depth { 1.0 } else { 0.0 }, camera.near, camera.far);
         push4(&mut b, self.shallow[0], self.shallow[1], self.shallow[2], 0.0);
+        // where the maps' corner lies in the first region of the lake table
+        let region = worldgen::zones::REGION;
+        push4(&mut b, ((l.ox - (l.ox / region).floor() * region) * 0.01) as f32, ((l.oy - (l.oy / region).floor() * region) * 0.01) as f32, 0.0, 0.0);
         gpu.draw_far(&b);
     }
 
     fn report(&self) {
         let n = self.steps.max(1);
         eprintln!(
-            "worldvk: far terrain: {} background bakes ({} frames each, {} us a frame on average, the worst {} us; the swap, two uploads, the worst {} us), {} whole bakes (the last {} us)",
+            "worldvk: far terrain: {} background bakes ({} frames each, {} us a frame on average, the worst {} us; the swap, three uploads, the worst {} us), {} whole bakes (the last {} us)",
             self.bakes,
             (farmap::N + FAR_ROWS - 1) / FAR_ROWS,
             self.step_us / n,
