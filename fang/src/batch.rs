@@ -27,6 +27,8 @@ pub const MAT_CONCRETE: u8 = 14;
 pub const MAT_DIRT: u8 = 15;
 pub const MAT_ENAMEL: u8 = 17; // glossy paint: the body of a car
 pub const MAT_PAINT: u8 = 16; // markings on a road: drawn plain, and they throw no shadow
+pub const MAT_GRASS: u8 = 18; // blades of ground cover: shaded as the ground under them
+pub const MAT_LEAF: u8 = 19; // small leaves: ferns, reeds and the sprays on the near trees' crowns
 
 pub struct Batch {
     pub positions: Vec<Vec3>,

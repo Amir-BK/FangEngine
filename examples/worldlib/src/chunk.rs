@@ -4,12 +4,14 @@
 use fang::batch::{Batch, MAT_GROUND, MAT_PLAIN, MAT_WATER};
 use fang::color::Color;
 use fang::math::Vec3;
+use worldgen::airfield::Airfield;
 use worldgen::biome::{biome_weights, Weights};
 use worldgen::colour::{land_colour, mix3, mountain_colour, relief_colour, wet_shore, Look, LAKE_SAND, WET_BAND};
 use worldgen::hash::Seed;
 use worldgen::relief;
 use worldgen::noise::{smooth, vnoise2};
 use worldgen::terrain::{Cache, Ctx, HEIGHT_SCALE};
+use worldgen::zones::{zone_for_chunk, Lobes, ZONE_FOREST};
 
 use crate::airfield;
 use crate::gfx::Pal;
@@ -32,13 +34,17 @@ pub struct Chunk {
     pub obs: Vec<Obstacle>, // what stops a walker or an aeroplane here: houses that reach into the chunk, trees, rocks, the hangar
     pub detail: bool, // built with everything (false: the far variant: trees as two cones, plain houses, asphalt only)
     pub tris: u32, // triangles of `land` when it was built (it may be dropped after an upload)
+    // what the ground cover needs after `land` has gone to the GPU; only filled for a detailed chunk of the richer look (groundcover.rs)
+    pub gcol: Vec<Color>,   // the ground's colour at every node
+    pub forest: bool,       // a forest chunk
+    pub air: Vec<Airfield>, // the airfields near enough to keep clear of
 }
 
 pub const LIFT_N: usize = 50;
 
 impl Chunk {
     pub fn empty() -> Chunk {
-        Chunk { live: false, cx: 0, cy: 0, land: Batch::new(), hn: [0.0f32; 121], lift: Vec::new(), obs: Vec::new(), detail: true, tris: 0 }
+        Chunk { live: false, cx: 0, cy: 0, land: Batch::new(), hn: [0.0f32; 121], lift: Vec::new(), obs: Vec::new(), detail: true, tris: 0, gcol: Vec::new(), forest: false, air: Vec::new() }
     }
 }
 
@@ -187,6 +193,16 @@ pub fn build(seed: &Seed, cache: &mut Cache, look: &Look, pal: &Pal, cx: i32, cy
     }
     if pal.rich {
         smooth_ground(&mut b, &ctx, look, pal, &ch.hn, ox, oy);
+        if detail {
+            for i in 0..b.smooth_colors.len() {
+                ch.gcol.push(b.smooth_colors[i]);
+            }
+            for k in 0..ctx.air.len() {
+                ch.air.push(ctx.air[k]);
+            }
+            let mut lobes = Lobes::new();
+            ch.forest = zone_for_chunk(seed, &ctx.lakes, &mut lobes, cx, cy) == ZONE_FOREST;
+        }
     }
     let up = Vec3::new(0.0, -1.0, 0.0);
     for j in 0..CELLS {

@@ -328,7 +328,9 @@ biplane stands on the apron: walk up, press `F` to board, and fly.
   the sun casts shadows, the sky lights the shaded sides and has clouds that shade the ground, and
   every surface has a pattern (boards, bricks, shingles, corrugated tiles, asphalt, grass, bark) worked out
   in the shader from its place in the world, so there are still no texture files. The ground is
-  shaded smoothly, and houses get eaves, chimneys, framed windows on all four sides and a porch. With it off every
+  shaded smoothly, and houses get eaves, chimneys, framed windows on all four sides and a porch. Near the camera
+  grass, flowers, ferns, reeds and dry tufts stand on the ground and sway in the wind, the trees have roots, ragged
+  crowns and drooping pine tiers, and bushes grow among them (`examples/worldlib/src/groundcover.rs`, `foliage.rs`). With it off every
   frame is exactly what it was, and the software renderer does not have it. Picture: [docs/look-street.png](docs/look-street.png).
 - **Distant trees** (`FANG_VK_TREES=1` with `FANG_VK_FAR=1`, off by default; `FANG_VK_TREES_KM`, default
   8, at most 12; `examples/worldlib/src/farforest.rs`, `examples/worldvk/src/trees.rs`,

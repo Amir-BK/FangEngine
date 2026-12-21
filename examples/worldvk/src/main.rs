@@ -50,6 +50,7 @@ use worldlib::onslaught::{BUCKETS, POSES};
 use worldlib::world;
 
 mod cardraw;
+mod plants;
 mod trees;
 
 const DEFAULT_WIDTH: i32 = 1280;
@@ -432,6 +433,7 @@ struct Scene {
     air_placed: bool,     // the host placed an airfield ahead of need this frame: the stand-ins make nothing (trees.rs)
     light: Vec3,          // towards the sun
     cars: cardraw::CarDraw, // FANG_CARS=1: the cars on the GPU
+    plants: Option<plants::PlantField>, // ground cover and leaf sprays (the richer look), made at the first frame
 }
 
 impl Scene {
@@ -466,6 +468,7 @@ impl Scene {
             tree_far: if env_on("FANG_VK_FAR") && env_on("FANG_VK_TREES") { trees::far_plane() } else { 0.0 },
             light: sun_direction(env_on("FANG_VK_FAR")),
             cars: cardraw::CarDraw::new(),
+            plants: None,
         }
     }
 
@@ -572,6 +575,19 @@ impl Scene {
             Some(fv) => fv.radius,
             None => 0.0,
         };
+        if gpu.look_on() {
+            if self.plants.is_none() {
+                self.plants = Some(match plants::PlantField::new(gpu, game) {
+                    Ok(p) => p,
+                    Err(e) => fail("cannot make the plants", e),
+                });
+            }
+            if let Some(pf) = self.plants.as_mut() {
+                if let Err(e) = pf.update(gpu, game) {
+                    fail("cannot upload the plants", e);
+                }
+            }
+        }
         let env = environment(game.reach, far_radius, self.light);
         gpu.look_origin(game.ox * 0.01, game.oy * 0.01);
         if let Err(e) = gpu.begin_frame(&self.camera, &env) {
@@ -588,6 +604,9 @@ impl Scene {
                     }
                 }
             }
+        }
+        if let Some(pf) = self.plants.as_ref() {
+            pf.draw(gpu, game);
         }
         if let Some(tf) = self.trees.as_mut() {
             tf.draw(gpu, game);

@@ -57,3 +57,18 @@ washing line, a vegetable patch. Placed by rules from HouseSpec and the streets 
 Owns: new worldgen/src/furnish.rs (which piece stands where in a HousePlan, pure) and new worldlib/src/furniture.rs (their meshes and boxes). Per room kind as ZombieGame's ROOM_FURNITURE (furniture-types.js; the shapes of
 PIECE_PARTS in furniture-models.js are ours to port): bed, wardrobe, nightstand, desk, sofa, armchair, coffee table, rug, bookshelf, tv, dining table with chairs, counter, stove, fridge, sink, bath, toilet, lamps, pictures. Real sizes for a figure of 60 units
 (1.8 m): a counter is 30 high. Backs to walls, clear of doors, windows (only low pieces under them), the stair and its landings, and every room stays walkable from door to door for a body of radius 12. Not hooked into the world: `houses` is not finished; the lead joins them.
+
+## As built
+
+### 1. Plants
+
+- **Ground cover is a layer of its own**, not part of the chunk mesh: `worldlib/src/groundcover.rs` places plants from what a chunk keeps after its mesh is uploaded (heights, road lift cells, ground colours, obstacles),
+  `worldvk/src/plants.rs` makes the chunks near the camera two a frame, before they are close enough to see, and `fangvk/shaders/plant.vert` draws each kind instanced. A plant shrinks into its foot between about half of its
+  range and the end of it (60 m on the ground, 84 m for leaves in the crowns), each at its own distance, so nothing pops. Above 4000 units nothing is made or drawn. Plants receive shadows and throw none.
+- **Grass grows out of its ground:** a tuft has the ground's own colour at that spot, the same light and the same noise as the ground under it, darker at the foot and lighter at the tip.
+- **Trees** (`worldlib/src/foliage.rs`): the same spot, height, crown width, colour and obstacle as before. A broadleaf crown has the same four lumps plus three small ones, a pine five drooping tiers, both have roots.
+  The sprays of leaves round them are near detail only, part of the ground cover's layer, so the far chunks and the stand-ins beyond them are untouched.
+- **Read "pads" as airfield pads and aprons.** A lot pad covers a town house's whole plot, garden included, so lawns and flower beds grow there; the strip before a house's front is left free.
+- **Not done:** plants do not know the paths, drives and fences of slice 4 (they need keep-out boxes when it lands); the stand-ins beyond the built chunks draw a broadleaf tree as two cones, as before.
+- **Check:** `bash tools/wsl.sh EXAMPLES=plantcheck tools/build-rustc.sh`, then `build/plantcheck-rustc` in WSL.
+- **Cost:** COSTLINE

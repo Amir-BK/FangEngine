@@ -55,6 +55,7 @@ const BOUND_BLEND: u32 = 2;
 const BOUND_FAR: u32 = 3; // the far-terrain pipeline (its own layout): the next scenery draw binds its pipeline again
 const SHAPE_STEP: f32 = 4194304.0; // what draw_trees adds to the ring number for the house shape, twice for the road strip (tree.vert reads floor(ring / 2^22) as the mode)
 const BOUND_TREES: u32 = 4; // the distant-tree pipeline (instanced stand-ins, see draw_trees)
+const BOUND_PLANTS: u32 = 5; // the look's plant pipeline (look.rs draw_plants); it has no twin without the look
 
 // What the scene looks like: the light, the fog and the sky. Colours are 8-bit, as everywhere in Fang.
 #[derive(Clone, Copy)]
