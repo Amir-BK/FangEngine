@@ -28,6 +28,8 @@
 // beyond the chunks (FANG_VK_HOUSES=0 leaves them out), and the distant roads: flat strips of road, runway and apron on the far ground (FANG_VK_ROADS=0
 // leaves them out, and with them the forest's clearance round the airfields; FANG_VK_ROADS_KM=k is the radius of the ordinary roads, default 6, the runways
 // and aprons go as far as the trees). With FANG_VK_FAR=1 the starting view is 24 chunks unless FANG_VK_VIEW says otherwise.
+// Measuring (offscreen, tools/check-pop.sh): FANG_VK_FILL=1 (the first frame builds the whole view and its stand-ins), FANG_VK_RANGE=n (in frame n the
+// fog runs from the eye to RANGE_END and is black, the sky too; from frame n + 1 it is white: white minus black is each pixel's distance).
 
 use std::time::Instant;
 
@@ -54,6 +56,7 @@ mod trees;
 const DEFAULT_WIDTH: i32 = 1280;
 const DEFAULT_HEIGHT: i32 = 720;
 const FAR_VIEW: i32 = 24; // the starting view with FANG_VK_FAR=1 (and no FANG_VK_VIEW)
+const RANGE_END: f32 = 800.0; // FANG_VK_RANGE: the distance (renderer units) at which the fog is complete
 const DEFAULT_VIEW: i32 = 8; // chunks each way; the software world starts at 6, and a frame this size is still fast enough
 const DEFAULT_MAX_VIEW: i32 = 48; // the farthest -/+ goes (FANG_VK_MAXVIEW, at most 64)
 const DEFAULT_DETAIL: i32 = 16; // chunks within this distance get everything, farther ones the far variant (FANG_VK_DETAIL)
@@ -429,6 +432,7 @@ struct Scene {
     tree_far: f32,        // the far plane the trees need (renderer units)
     air_placed: bool,     // the host placed an airfield ahead of need this frame: the stand-ins make nothing (trees.rs)
     light: Vec3,          // towards the sun
+    range: u8,            // FANG_VK_RANGE: this frame shows distance, 1 in black, 2 in white (0: the usual picture)
 }
 
 impl Scene {
@@ -462,6 +466,7 @@ impl Scene {
             air_placed: false,
             tree_far: if env_on("FANG_VK_FAR") && env_on("FANG_VK_TREES") { trees::far_plane() } else { 0.0 },
             light: sun_direction(env_on("FANG_VK_FAR")),
+            range: 0,
         }
     }
 
@@ -565,7 +570,15 @@ impl Scene {
             Some(fv) => fv.radius,
             None => 0.0,
         };
-        let env = environment(game.reach, far_radius, self.light);
+        let mut env = environment(game.reach, far_radius, self.light);
+        if self.range > 0 {
+            let c = if self.range == 1 { Color::rgb(0, 0, 0) } else { Color::rgb(255, 255, 255) };
+            env.fog_color = c;
+            env.sky_top = c;
+            env.sun_glow = 0.0;
+            env.fog_start = 0.0;
+            env.fog_end = RANGE_END;
+        }
         if let Err(e) = gpu.begin_frame(&self.camera, &env) {
             fail("begin_frame", e);
         }
@@ -888,6 +901,12 @@ fn run_offscreen(width: i32, height: i32) {
     if let Ok(v) = std::env::var("FANG_VK_TIMING") {
         timing.on = v == "1";
     }
+    let fill = env_on("FANG_VK_FILL");
+    let range_at = match env_number("FANG_VK_RANGE") {
+        Some(n) => n,
+        None => 0,
+    };
+    let mut frame: i64 = 0;
 
     loop {
         let input = match host.poll() {
@@ -900,6 +919,14 @@ fn run_offscreen(width: i32, height: i32) {
         let t = Instant::now();
         game.update_horde(&input);
         timing.sim += micros(t);
+        frame += 1;
+        if fill {
+            game.world.stream(game.ccx, game.ccy, game.world.radius, 0);
+            scene.tree_fill = true;
+        }
+        if range_at > 0 && frame >= range_at {
+            scene.range = if frame == range_at { 1 } else { 2 };
+        }
 
         let t = Instant::now();
         scene.upload(&mut gpu, &mut game);
