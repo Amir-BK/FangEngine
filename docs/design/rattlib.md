@@ -1,0 +1,94 @@
+# rattlib: a small game library for programs written by agents
+
+raylib's scope (a window, a loop, shapes, text, 3D, a camera, input, collisions), made for an author that cannot see the screen and works
+in a loop of edit, build, run, read. Three rules follow, and they decide every question the text below leaves open:
+
+1. **Everything can be read as text.** A run without a window prints the program's own state and what is on the screen, by name.
+2. **Every run can be repeated exactly.** No clock, no global randomness: the same script of input gives the same text and the same pixels.
+3. **A mistake says so.** What a human would see at a glance (it is behind the camera, off the screen, the text does not fit) is a warning
+   with a name, the numbers, and what to change.
+
+## A program
+
+```rust
+use rattlib::{App, Color, Key, vec3};
+
+fn main() {
+    let mut app = App::new("roller", 640, 360);
+    let mut x = 0.0;
+    while app.next() {
+        if app.down(Key::Right) { x += 3.0 * app.dt(); }
+
+        app.clear(Color::SKY);
+        app.camera_look(vec3(x, 4.0, 8.0), vec3(x, 0.0, 0.0));
+        app.name("floor").cube(vec3(0.0, -0.5, 0.0), vec3(20.0, 1.0, 20.0), Color::GREEN);
+        app.name("ball").sphere(vec3(x, 1.0, 0.0), 1.0, Color::RED);
+        app.name("title").text(8, 8, 2, Color::WHITE, "ROLL");
+
+        app.state_f("x", x);
+        app.check(x < 10.0, "the ball stays on the floor");
+    }
+}
+```
+
+A plain loop, plain functions and plain data. No traits to implement, no macros, no closures, no lifetimes in the author's code, no error
+values to handle in the common path. The signatures above are the shape, not the letter; keep them that simple.
+
+## Crates
+
+- `rattlib/` depends on `fang` only, so that the Rattle proofs cover it. Drawing calls go into a list (`DrawList`, plain data: kind, name,
+  numbers, colour). `next()` finishes the frame before: it renders the list with fang's software renderer, prints what was asked for,
+  presents, and reads the next input.
+- `rattlib-vk/` depends on `rattlib`, `fang` and `fangvk` and plays the same list back on Vulkan, windowed or offscreen. Only the loop's
+  first lines differ. Meshes are handles made once (`app.mesh(...)` returns an id), which suits both backends.
+
+## Running (the same for every program, read from the command line by App::new)
+
+| Command | What it does |
+|---|---|
+| `prog` | speaks FANG v2 on stdin and stdout (the bridge page and `bridge/snapshot.mjs`), as every example does |
+| `prog --run SCRIPT` | no window: plays the script and prints text |
+| `prog --window` | (rattlib-vk) a window |
+| `prog --help` | lists these, the keys the program has asked about and the names of its state values |
+
+A script is text, one step on a line: `right 60` (hold for 60 frames), `right+space 1`, `wait 30`, `mouse 5 0 10`, `print` (state now),
+`look` (what is on the screen now), `shot FILE.png`, `expect score 3`, `expect x > 2.5`. A frame is 1/60 s. A line that is not
+understood stops the run and names the line and what was expected. The exit status is 0 only when every `expect` and every `check` held.
+
+Text comes out one fact on a line, `word key=value ...`, so that grep and diff work:
+
+```
+state frame=60 x=3.000 score=1
+see frame=60 name=ball kind=sphere screen=402,181 size=38x38 depth=8.1 visible=100%
+warn frame=60 name=coin behind the camera: it is at (0, 1, 12), the camera is at (0, 4, 8) looking towards -z
+fail frame=61 check="the ball stays on the floor"
+done frames=120 checks=2 failed=0 pixels=9f31c0de
+```
+
+`see` tells what a player would see: the screen box and the share of its pixels that nothing covers. `pixels` is a hash of all frames.
+
+## What is in the first version
+
+- 2D: rectangle, outline, line, circle, triangle, text (with its width as a function), numbers.
+- 3D: cube, sphere, cylinder, cone, plane, grid, line, a mesh built from triangles; position, turn and size; camera by look-at, orbit and follow.
+- Input: `down`, `pressed` (this frame), `released`, mouse motion, buttons and wheel, for the keys of FANG v2 as an enum.
+- Collisions as pure functions: point, circle, rectangle (2D); sphere, box, ray (3D).
+- Seeded random numbers (`app.random(lo, hi)`), time (`dt`, `time`, `frame`), colours, sin and cos that are the same on every build.
+- Not there, and said so in the documentation: textures, sound, files, networking.
+
+## Warnings (each once per name, then a count)
+
+Behind the camera; outside the screen; smaller than a pixel; fully hidden by one named thing; NaN or infinite numbers; text past the edge
+of the screen; drawing before `clear`; a name used twice in a frame; a state value that changes its type; nothing drawn at all.
+
+## Documentation
+
+`rattlib/README.md` is written for an agent that has never seen the library and will read nothing else: one page to start from, every
+function in one line with its units and axes, the script language, a table of warnings with their usual cause, and how to build and run a new
+program. Whatever a reader would have to guess is a fault in the page.
+
+## Done when
+
+- Two example programs (one 2D, one 3D), each with a script that passes, and the same text and pixels from the rustc and the Rattle build.
+- Every warning has a program in the check that triggers it, and a run of the examples triggers none.
+- An agent given only the README writes a new small game whose checks pass. (The lead runs this one.)

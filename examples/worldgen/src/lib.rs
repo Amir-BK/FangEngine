@@ -8,6 +8,7 @@ pub mod airfield;
 pub mod biome;
 pub mod colour;
 pub mod hash;
+pub mod houseplan;
 pub mod noise;
 pub mod organic;
 pub mod organic_rng;
