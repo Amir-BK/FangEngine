@@ -705,7 +705,7 @@ fn new_game(host_streams: bool) -> Game {
     // FANG_AIRFIELD=0: no airfields (key G does nothing); FANG_COLLIDE=0: buildings, trunks and rocks do not stop anyone; FANG_RELIEF=1: the mountain layer (off by default)
     let mut game = Game::with_options(max_view, !env_off("FANG_AIRFIELD"), !env_off("FANG_COLLIDE"), env_on("FANG_RELIEF"));
     game.host_streams = host_streams;
-    // FANG_VK_DETAIL=n: chunks farther than n from the camera are built as the far variant (no scatter, plain houses, asphalt only)
+    // FANG_VK_DETAIL=n: chunks farther than n from the camera are built as the far variant (trees as two cones, plain houses, asphalt only)
     let mut detail = DEFAULT_DETAIL;
     if let Some(n) = env_number("FANG_VK_DETAIL") {
         detail = n as i32;
@@ -1170,6 +1170,11 @@ fn run_window(width: i32, height: i32, explicit_size: bool) {
     if let Some(n) = env_number("FANG_VK_STREAM_MS") {
         stream_ms = n.max(0) as f64;
     }
+    // FANG_VK_FPS=n: no more than n frames a second (a test switch: it spins until the frame's time is up, to see a slow display's streaming)
+    let cap_ms: f64 = match env_number("FANG_VK_FPS") {
+        Some(n) => 1000.0 / (n.max(1) as f64),
+        None => 0.0,
+    };
     let held = env_mask("FANG_VK_KEYS");
     let mut script: Vec<Segment> = Vec::new();
     if let Ok(v) = std::env::var("FANG_VK_SCRIPT") {
@@ -1392,6 +1397,9 @@ fn run_window(width: i32, height: i32, explicit_size: bool) {
         }
 
         // the real time of this iteration (the next one's dt, the HUD line, the summary)
+        if cap_ms > 0.0 {
+            while (last.elapsed().as_micros() as f64) < cap_ms * 1000.0 {}
+        }
         let now = Instant::now();
         let ms = (now.duration_since(last).as_micros() as f64) / 1000.0;
         last = now;

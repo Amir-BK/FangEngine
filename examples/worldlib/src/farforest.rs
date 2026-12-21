@@ -13,8 +13,8 @@
 // that holds it, so a tile does not change when the map is baked again (only when the seed does).
 //
 // Not known here, and so not avoided: roads, pads and airfields (their footprints need the chunk context). Beyond the chunks they
-// are not drawn at all, so nothing is on them; between the detail radius and the edge of the chunk view there are roads that a
-// stand-in can stand on. Towns are known (a town is a function of its region): no stand-in stands inside a town's footprint (the grid's
+// are not drawn at all, so nothing is on them; inside the chunk view no stand-in is drawn (every chunk has its own trees, the far
+// variant's as this file's shape: scatter.rs). Towns are known (a town is a function of its region): no stand-in stands inside a town's footprint (the grid's
 // square of streets and lots, an organic town's circle), where the houses' own stand-ins (farhouses.rs) are.
 
 use worldgen::biome::{field_weights, DESERT, SWAMP, TEMPERATE};

@@ -7,8 +7,8 @@
 //           forest share), plus the mountain layer when it is on; flat water (WATER) inside the discs of the lakes;
 //   colour: the middle grass tone with a slow patchwork of lush and dry, the three biome grounds blended by weight, then
 //           relief_colour and mountain_colour by height and slope exactly as chunk.rs does, as 8-bit sRGB (what the vertices
-//           hold); the alpha byte is the share of forest, which the shader tints in with distance (chunks beyond the detail radius
-//           have no trees, so at the join the ground has to be the bare ground colour).
+//           hold); the alpha byte is the share of forest, which the shader tints in with distance (from the edge of the chunk view,
+//           where the ground between the trees is the bare ground colour).
 // A bake takes a few rows a call (`FarBaker::step`), so the host spreads it over frames by count: no clock in here. No drawing.
 
 use worldgen::biome::{field_weights, Weights};

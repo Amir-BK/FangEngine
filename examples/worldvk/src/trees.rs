@@ -10,12 +10,14 @@
 // measured run it is 60). A tile that is no longer wanted is released. A tile does not depend on which far map it was read from (a texel is
 // the same in every map that holds it), so baking a new map does not touch it; a new seed (or the relief switch) drops them all.
 //
-// No double trees: tree.vert leaves out a stand-in whose chunk has real trees (the chunk view's square, within the detail radius), by the
-// number `ring` that draw_trees passes; whole tiles that are covered are not built at all.
+// No double trees and no hole: every chunk of the view has its own trees (detailed, or the far variant's, which are the stand-in's shape
+// where the real tree will be: scatter.rs), so tree.vert leaves out a stand-in whose chunk is in the square of chunks that are built right
+// now (the view's square once streaming has caught up; smaller while it has not, so ground whose chunk is still missing keeps its
+// stand-ins), by the number `ring` that draw_trees passes; whole tiles that are covered are not built at all.
 //
 // The same code keeps the distant houses (kind 1: worldlib's farhouses decides where they stand; the shape is a box with a gable roof, drawn by
 // the same pipeline in tree.vert's house mode). They have no thinning bands (a house is drawn at its size at any distance), and every chunk of
-// the view square has its real houses, detailed or not, so the ring is the view square less its outer chunk with no disc: a stand-in is left
+// the view square has its real houses, detailed or not, so the ring is the built square less its outer chunk: a stand-in is left
 // out when its middle is within `rad - 1` chunks, and a real house is never more than a chunk from its lot's middle, so there is no gap; the
 // outer ring of chunks can show a stand-in and the real house together.
 
@@ -37,7 +39,7 @@ const MAX_KM: f64 = 8.0;
 const DEFAULT_RATE: usize = 2; // tiles built in a frame
 const FILL_RATE: usize = 60; // while the host fills the view
 const SIDES: usize = 5; // the cones' sides
-const NO_DISC: i32 = 32767; // the houses' ring has no disc (tree.vert: a disc that holds every chunk of the square)
+const NO_DISC: i32 = 32767; // the ring has no disc (tree.vert: a disc that holds every chunk of the square)
 const RING_SHIFT: f32 = 32768.0; // tree.vert's ring number: square half-width * RING_SHIFT + the disc's squared radius
 
 #[derive(Clone, Copy)]
@@ -349,12 +351,14 @@ impl TreeField {
         }
     }
 
-    // The ring of the kind: the half-width of the view's square in chunks, and the squared radius of the disc (see the header).
+    // The ring of the kind: the half-width in chunks of the square whose stand-ins are left out, and the squared radius of the disc
+    // (none: see the header).
     fn ring_of(&self, game: &Game) -> (i32, i32) {
+        let built = built_square(game);
         if self.kind == 0 {
-            (game.world.radius, (game.world.detail * game.world.detail).min(32767))
+            (built.max(0), NO_DISC)
         } else {
-            ((game.world.radius - 1).max(0), NO_DISC)
+            ((built - 1).max(0), NO_DISC)
         }
     }
 
@@ -376,6 +380,22 @@ impl TreeField {
             SPAN_GU * 0.01
         );
     }
+}
+
+// The half-width (in chunks) of the largest square round the camera's chunk in which every chunk is built: the view's radius when nothing
+// is missing, less while the streaming is behind (-1: not even the camera's own chunk).
+fn built_square(game: &Game) -> i32 {
+    let rad = game.world.radius;
+    let mut miss = rad + 1;
+    for dy in -rad..(rad + 1) {
+        for dx in -rad..(rad + 1) {
+            let d = dx.abs().max(dy.abs());
+            if d < miss && !game.world.has(game.ccx + dx, game.ccy + dy) {
+                miss = d;
+            }
+        }
+    }
+    miss - 1
 }
 
 // The one shape every stand-in is drawn as, in the units tree.vert expects: crown radius 1 across and height 1 up, the foot at 0. Two

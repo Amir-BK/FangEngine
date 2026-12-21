@@ -1,5 +1,9 @@
 // scatter - trees (pine, leafy, autumn; swamp cypress; desert saguaro) and rocks, placed on a 200-unit tile grid with integer
 // hashes: every tile may hold one thing. Kept off roads, lot pads and water.
+//
+// A chunk of the far variant (`detail` false) gets the same trees in the same places, each as the ten triangles of the distant forest's
+// stand-in (two flat cones, farforest.rs and worldvk's trees.rs: the same height, crown width and colour), no rocks and no collision. So
+// nothing appears or vanishes where the detailed chunks end: a tree only changes its shape there.
 
 use fang::batch::Batch;
 use fang::color::Color;
@@ -25,7 +29,20 @@ fn tinted(c: Color, t: f64) -> Color {
 
 const AIR_CLEAR: f64 = 500.0; // no tree or rock this close (15 m) to a runway, an apron or a track
 
-pub fn add_scatter(b: &mut Batch, ctx: &Ctx, pal: &Pal, hn: &[f32; 121], obs: &mut Vec<Obstacle>, cx: i32, cy: i32) {
+// The colour between two palette entries, tinted.
+fn mean_tinted(c0: Color, c1: Color, t: f64) -> Color {
+    let m = |a: u8, c: u8| ((((a as f64) + (c as f64)) * 0.5 * t).max(0.0).min(255.0)) as u8;
+    Color::rgb(m(c0.r, c1.r), m(c0.g, c1.g), m(c0.b, c1.b))
+}
+
+// A tree of the far variant: the stand-in's two cones of five sides (tree.vert's shape: the lower one from the foot to 0.62 of the height,
+// the upper one 0.64 as wide from 0.40 to the top, the lower one a little darker).
+fn far_tree(b: &mut Batch, lx: f64, ly: f64, h: f64, height: f64, radius: f64, col: Color) {
+    cone(b, lx, ly, h - 0.03 * height, radius, 0.65 * height, 5, col.scaled(214.0 / 255.0));
+    cone(b, lx, ly, h + 0.40 * height, radius * 0.64, 0.60 * height, 5, col);
+}
+
+pub fn add_scatter(b: &mut Batch, ctx: &Ctx, pal: &Pal, hn: &[f32; 121], obs: &mut Vec<Obstacle>, cx: i32, cy: i32, detail: bool) {
     let ox = (cx as f64) * 1000.0;
     let oy = (cy as f64) * 1000.0;
     let mut lobes = Lobes::new();
@@ -56,6 +73,9 @@ pub fn add_scatter(b: &mut Batch, ctx: &Ctx, pal: &Pal, hn: &[f32; 121], obs: &m
             if !is_tree && !is_cactus && !is_rock {
                 continue;
             }
+            if !detail && is_rock {
+                continue;
+            }
             if ctx.road_near(x, y) < 250.0 {
                 continue;
             }
@@ -82,6 +102,28 @@ pub fn add_scatter(b: &mut Batch, ctx: &Ctx, pal: &Pal, hn: &[f32; 121], obs: &m
                 }
             }
             let seed_h = roll(gx, gy, 24);
+            if !detail {
+                if is_tree {
+                    let ts = tree_style(x, y, hs);
+                    let swamp = bi == SWAMP;
+                    let th = if swamp { ts.height * 1.15 } else { ts.height };
+                    let ratio = if ts.kind == PINE && !swamp { (ts.canopy_r / ts.height).min(0.6) } else { 0.4 };
+                    let col = if swamp {
+                        mean_tinted(pal.cypress[0], pal.cypress[1], ts.tint)
+                    } else if ts.kind == PINE {
+                        tinted(pal.canopy[1], ts.tint)
+                    } else if ts.kind == AUTUMN {
+                        mean_tinted(pal.autumn[0], pal.autumn[1], ts.tint)
+                    } else {
+                        mean_tinted(pal.leaf[0], pal.leaf[1], ts.tint)
+                    };
+                    far_tree(b, lx, ly, h, th, ratio * th, col);
+                } else {
+                    let ch = 70.0 + 70.0 * seed_h;
+                    prism(b, lx, ly, h - 3.0, 9.0, ch, 5, true, pal.saguaro);
+                }
+                continue;
+            }
             if is_tree {
                 let ts = tree_style(x, y, hs);
                 let swamp = bi == SWAMP;

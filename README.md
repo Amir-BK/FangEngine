@@ -331,10 +331,11 @@ biplane stands on the apron: walk up, press `F` to board, and fly.
   at 8 km. Tiles of 8 x 8 chunks are built two a frame (a fixed count, not a clock, so a run is the
   same on every build), kept, and dropped when out of range. The far pass writes the depth of the
   ground it finds (only outside the chunk square), so ridges hide the stand-ins behind them and the
-  real scenery covers them; a stand-in whose chunk has real trees is left out by the vertex shader.
-  Not known to the tiles: roads, pads and airfields beyond the detail radius, so between
-  the detail radius and the edge of a view larger than the detail radius a stand-in can stand on a
-  road or a lawn; towns are known (no stand-in tree inside a town's footprint beyond the chunks). Measured on the RTX 5080 through dzn at 1280x720 (-O3, 4x MSAA, view 12, 45 s of
+  real scenery covers them; a stand-in whose chunk is built is left out by the vertex shader.
+  Every chunk of the view carries its own trees: beyond the detail radius each one is the
+  stand-in's two cones, standing where the full tree will be, so nothing appears or vanishes
+  where the detail ends. Not known to the tiles beyond the chunk view: roads, pads and airfields;
+  towns are known (no stand-in tree inside a town's footprint). Measured on the RTX 5080 through dzn at 1280x720 (-O3, 4x MSAA, view 12, 45 s of
   forward flight over forest country, no vsync): mean frame 0.91 ms without and 1.19 ms with the
   stand-ins, a rise of 0.28 ms (1.76 ms at 8 km); 29,000 stand-ins drawn per frame on average and
   51,000 at the most after the frustum cull; tile building 20 us a frame on average and 0.6 ms at
