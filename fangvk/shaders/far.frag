@@ -24,7 +24,7 @@ layout(set = 0, binding = 2) uniform Far {
 layout(location = 0) in vec2 v_ndc;
 layout(location = 0) out vec4 out_color;
 
-const int MAX_STEPS = 480;
+const int MAX_STEPS = 576;
 const int REFINE = 7;
 const int SHADOW_STEPS = 64;
 const float SHADOW_SOFT = 5.0;  // the penumbra: the least clearance over the march, times this over the distance (lower is softer)

@@ -21,7 +21,7 @@ use worldgen::zones::{forest_score, lake_for_region, Lobes, REGION};
 
 use crate::gfx::Pal;
 
-pub const N: usize = 768; // texels a side
+pub const N: usize = 2048; // texels a side
 pub const TEXEL: f64 = 2000.0; // game units a texel (60 m)
 pub const HSPAN: f64 = 65535.0; // heights are stored as (h + HZERO) / HSPAN in 16 bits (one game unit a step: tops at 1,960 m)
 pub const HZERO: f64 = 32.0;
