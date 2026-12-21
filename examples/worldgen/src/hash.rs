@@ -125,6 +125,7 @@ pub struct Seed {
     pub sh: u32,
     pub name: [u8; 32],
     pub len: usize,
+    pub relief: bool, // the mountain layer is on (relief.rs); the seed's own hash is the same either way
 }
 
 impl Seed {
@@ -142,7 +143,7 @@ impl Seed {
         for i in 0..n {
             h = (h ^ (name[i] as u32)).wrapping_mul(16777619);
         }
-        Seed { sh: h, name: name, len: n }
+        Seed { sh: h, name: name, len: n, relief: false }
     }
     // A key that starts with the seed name: seed|...
     pub fn key(&self) -> Key {

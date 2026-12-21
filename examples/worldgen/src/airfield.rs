@@ -19,6 +19,7 @@
 // is inside the chunk square, so every chunk that a pad can touch gathers it and all of them see the same numbers.
 
 use crate::hash::Seed;
+use crate::relief::{range_near, AIR_MARGIN};
 use crate::rng::MixRng;
 use crate::roads::{build_lattice, floor_div, organic_radius, town_at, Town, TownCache, LAND_MIN_X, OMT, OMT_F, TOWN_REGION, VILLAGE, WN};
 use crate::terrain::{altitude_with, rect_distance};
@@ -545,6 +546,10 @@ fn search(seed: &Seed, towns: &mut TownCache, lakes: &mut LakeCache, t: &Town, r
             }
         }
         if !land {
+            continue;
+        }
+        // the mountain layer: nowhere near a massif (the circuit is flown over flat ground)
+        if range_near(seed, af.cx, af.cy, AIR_MARGIN) {
             continue;
         }
         // clear of the towns (their reach and 1500 more)

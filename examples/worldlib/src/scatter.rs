@@ -5,6 +5,7 @@ use fang::batch::Batch;
 use fang::color::Color;
 use worldgen::biome::{DESERT, SWAMP};
 use worldgen::hash::roll;
+use worldgen::noise::smooth;
 use worldgen::terrain::Ctx;
 use worldgen::trees::{tree_style, AUTUMN, LEAFY_BLOBS, PINE};
 use worldgen::zones::{spot_biome, zone_for_chunk, Lobes, ZONE_FOREST};
@@ -69,6 +70,16 @@ pub fn add_scatter(b: &mut Batch, ctx: &Ctx, pal: &Pal, hn: &[f32; 121], obs: &m
             let h = surf(hn, lx, ly);
             if h < WATER_Y + 5.0 {
                 continue;
+            }
+            // the mountain layer: fewer trees (and cacti) as the ground rises (above about 100 m, none above 190 m) and steepens (none over 40%)
+            if ctx.seed.relief && !is_rock {
+                let sx = (surf(hn, lx + 40.0, ly) - surf(hn, lx - 40.0, ly)) / 80.0;
+                let sy = (surf(hn, lx, ly + 40.0) - surf(hn, lx, ly - 40.0)) / 80.0;
+                let steep = (sx * sx + sy * sy).sqrt();
+                let keep = (1.0 - smooth(((h - 3000.0) / 3300.0).max(0.0).min(1.0))) * (1.0 - smooth(((steep - 0.15) / 0.25).max(0.0).min(1.0)));
+                if roll(gx, gy, 28) >= keep {
+                    continue;
+                }
             }
             let seed_h = roll(gx, gy, 24);
             if is_tree {

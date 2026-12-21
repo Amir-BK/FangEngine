@@ -9,6 +9,7 @@
 use crate::airfield::{AirCache, Airfield};
 use crate::hash::Seed;
 use crate::noise::{exp, smooth, soft_min, vnoise_t};
+use crate::relief::height_at;
 use crate::organic::{lot_near, lot_pad, rpad_distance, OGate, ONode, OLot, OPiece, OrganicCache};
 use crate::roads::{build_lattice, floor_div, lot_at, organic_radius, region_of, town_at, Lattice, Lot, TownCache, OMT, OMT_F, WN};
 use crate::water::{deepness, depth};
@@ -403,7 +404,10 @@ impl Ctx {
         let wd = self.water_dist(x, y);
         d = d.min(wd - FLAT_WATER);
         d = (d - GUARD).max(0.0);
-        let alt = altitude_with(sh, x, y, wd);
+        let mut alt = altitude_with(sh, x, y, wd);
+        if self.seed.relief {
+            alt += height_at(sh, x, y);
+        }
         if d == 0.0 {
             return alt;
         }

@@ -12,6 +12,9 @@ use fang::math::{Vec3, PI};
 use flightlib::model::{Controls, Crash};
 use worldgen::airfield::{HALF_LEN, HALF_WID};
 use worldgen::airfield::Airfield;
+use worldgen::hash::Seed;
+use worldgen::relief;
+use worldgen::terrain::{Cache, Ctx};
 use worldlib::flight::{Flight, WorldGround, GU};
 use worldlib::game::Game;
 
@@ -94,9 +97,20 @@ fn input(keys: u64) -> Input {
     Input { keys: keys, dt: DT, buttons: 0, dx: 0, dy: 0, wheel: 0 }
 }
 
+// `aircheck relief` runs everything with the mountain layer on (worldgen::relief); no argument: the world as it was.
+fn relief_on() -> bool {
+    let args: Vec<String> = std::env::args().collect();
+    for i in 1..args.len() {
+        if args[i] == "relief" {
+            return true;
+        }
+    }
+    false
+}
+
 // A small game (the ring of chunks as small as it goes), at the start of seed `k` (Enter k times).
 fn new_game(k: usize) -> Game {
-    let mut g = Game::with_options(4, true, true);
+    let mut g = Game::with_options(4, true, true, relief_on());
     g.world.radius = 2;
     for _i in 0..k {
         g.update(&input(KEY_RESTART));
@@ -398,8 +412,66 @@ fn check_crash(r: &mut Report) {
     r.check("c0b", f.placed && !f.plane.crashed() && !f.aboard, "F after a crash puts a fresh plane on the apron", &format!("{} m from the parking spot", fx(dist2(f.plane.pos, Vec3::new((af.park_pos().0 / GU) as f32, f.plane.pos.y, (af.park_pos().1 / GU) as f32)), 2)));
 }
 
+// ---------------------------------------------------------------- the mountain layer: the borders between chunks
+// `aircheck relief`: for 150 chunks inside the ranges (and their east and south neighbours) the ground along the shared edge, every 10 units,
+// computed from each of the two chunks' own contexts, is equal bit for bit.
+fn check_seams(r: &mut Report) {
+    let mut seed = Seed::new("dead-signal");
+    seed.relief = true;
+    let mut cache = Cache::new();
+    let mut picked = 0;
+    let mut borders = 0;
+    let mut samples = 0;
+    let mut bad = 0;
+    let mut highest: f64 = 0.0;
+    let mut j = -400;
+    while j < 400 && picked < 150 {
+        let mut i = -400;
+        while i < 400 && picked < 150 {
+            let h = relief::height(&seed, ((i * 7) as f64) * 1000.0 + 500.0, ((j * 7) as f64) * 1000.0 + 500.0);
+            if h > 1200.0 {
+                picked += 1;
+                let cx = i * 7;
+                let cy = j * 7;
+                let a = Ctx::new(&seed, &mut cache, cx, cy);
+                let e = Ctx::new(&seed, &mut cache, cx + 1, cy);
+                let s = Ctx::new(&seed, &mut cache, cx, cy + 1);
+                let x = ((cx + 1) as f64) * 1000.0;
+                let y = ((cy + 1) as f64) * 1000.0;
+                for k in 0..101 {
+                    let t = (k as f64) * 10.0;
+                    let ga = a.ground(x, (cy as f64) * 1000.0 + t);
+                    let gb = e.ground(x, (cy as f64) * 1000.0 + t);
+                    let gc = a.ground((cx as f64) * 1000.0 + t, y);
+                    let gd = s.ground((cx as f64) * 1000.0 + t, y);
+                    samples += 2;
+                    if ga.to_bits() != gb.to_bits() {
+                        bad += 1;
+                    }
+                    if gc.to_bits() != gd.to_bits() {
+                        bad += 1;
+                    }
+                    if ga > highest {
+                        highest = ga;
+                    }
+                    if gc > highest {
+                        highest = gc;
+                    }
+                }
+                borders += 2;
+            }
+            i += 1;
+        }
+        j += 1;
+    }
+    r.check("s1", bad == 0 && borders >= 200, "heights along the shared edge of neighbouring chunks agree bit for bit", &format!("{} borders in the ranges, {} samples, {} different, highest ground sampled {} m", borders, samples, bad, fx((highest / GU) as f32, 0)));
+}
+
 fn main() {
     let mut r = Report { fails: 0 };
+    if relief_on() {
+        check_seams(&mut r);
+    }
     for k in 0..SEEDS {
         check_parked(&mut r, k);
     }

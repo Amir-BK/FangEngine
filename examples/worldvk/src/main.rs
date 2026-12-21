@@ -20,7 +20,7 @@
 // instead (for comparison; the dynamic vertex buffer holds about a hundred).
 // Far view: FANG_VK_MAXVIEW=n (the farthest - and + go, default 48, at most 64; it sizes the chunk store), FANG_VK_DETAIL=n (chunks farther than n from
 // the camera are the far variant, default 16), FANG_VK_STREAM_MS=n (window: chunk-building budget per frame, default 2). Airfields (key G goes to the
-// nearest) and collision: FANG_AIRFIELD=0 and FANG_COLLIDE=0 turn them off. The An-2 (worldlib's flight.rs) stands on the apron of the airfield the figure arrives at (F boards it near the plane): FANG_AUTOPILOT=takeoff|circuit flies it by script (take-off, or take-off, a left-hand circuit and a landing on the same strip), FANG_FLIGHT_CAM=chase|cockpit|flyby picks the camera it starts with (key V cycles), and the plane is skinned on the CPU into the dynamic vertex buffer like the figure. Window measurement: FANG_VK_SECONDS=n (leave after n seconds), FANG_VK_STILL_SECONDS=n
+// nearest) and collision: FANG_AIRFIELD=0 and FANG_COLLIDE=0 turn them off; FANG_RELIEF=1 adds the mountain layer (worldgen's relief.rs; off by default, and then every frame is as before). The An-2 (worldlib's flight.rs) stands on the apron of the airfield the figure arrives at (F boards it near the plane): FANG_AUTOPILOT=takeoff|circuit flies it by script (take-off, or take-off, a left-hand circuit and a landing on the same strip), FANG_FLIGHT_CAM=chase|cockpit|flyby picks the camera it starts with (key V cycles), and the plane is skinned on the CPU into the dynamic vertex buffer like the figure. Window measurement: FANG_VK_SECONDS=n (leave after n seconds), FANG_VK_STILL_SECONDS=n
 // (hold the script back and fill the view first), FANG_VK_SCRIPT_MS=1 (script times in milliseconds), FANG_VK_SLOW_MS=n (report frames slower than n ms).
 
 use std::time::Instant;
@@ -330,6 +330,14 @@ fn env_number(name: &str) -> Option<i64> {
     }
 }
 
+// True if an environment variable is set to 1 (FANG_RELIEF=1 turns the mountain layer on).
+fn env_on(name: &str) -> bool {
+    match std::env::var(name) {
+        Ok(v) => v.trim() == "1",
+        Err(_) => false,
+    }
+}
+
 fn env_off(name: &str) -> bool {
     match std::env::var(name) {
         Ok(v) => v.trim() == "0",
@@ -344,8 +352,8 @@ fn new_game(host_streams: bool) -> Game {
     if let Some(n) = env_number("FANG_VK_MAXVIEW") {
         max_view = (n as i32).max(world::R_MIN).min(world::R_LIMIT);
     }
-    // FANG_AIRFIELD=0: no airfields (key G does nothing); FANG_COLLIDE=0: buildings, trunks and rocks do not stop anyone
-    let mut game = Game::with_options(max_view, !env_off("FANG_AIRFIELD"), !env_off("FANG_COLLIDE"));
+    // FANG_AIRFIELD=0: no airfields (key G does nothing); FANG_COLLIDE=0: buildings, trunks and rocks do not stop anyone; FANG_RELIEF=1: the mountain layer (off by default)
+    let mut game = Game::with_options(max_view, !env_off("FANG_AIRFIELD"), !env_off("FANG_COLLIDE"), env_on("FANG_RELIEF"));
     game.host_streams = host_streams;
     // FANG_VK_DETAIL=n: chunks farther than n from the camera are built as the far variant (no scatter, plain houses, asphalt only)
     let mut detail = DEFAULT_DETAIL;

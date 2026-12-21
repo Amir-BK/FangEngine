@@ -35,6 +35,7 @@ pub struct World {
     pub organic: bool, // organic towns (worldgen::organic) instead of grid towns
     pub collide: bool, // buildings, trunks and rocks stop the figure and the zombies (FANG_COLLIDE=0 turns it off)
     pub airfield: bool, // airfields (worldgen::airfield); FANG_AIRFIELD=0 turns them off
+    pub relief: bool, // the mountain layer (worldgen::relief); FANG_RELIEF=1 turns it on (off by default)
     pub built_detail: u32, // chunks built so far, by variant (counters for the hosts' reports)
     pub built_far: u32,
 }
@@ -51,7 +52,7 @@ impl World {
         for _i in 0..(w * w) {
             slots.push(Chunk::empty());
         }
-        let mut world = World { seed: Seed::new(names), seed_idx: 0, live: 0, cache: Cache::new(), look: Look::new(), pal: Pal::new(), slots: slots, radius: R_DEFAULT, rmax: rm, w: w, detail: DETAIL_ALL, organic: false, collide: true, airfield: true, built_detail: 0, built_far: 0 };
+        let mut world = World { seed: Seed::new(names), seed_idx: 0, live: 0, cache: Cache::new(), look: Look::new(), pal: Pal::new(), slots: slots, radius: R_DEFAULT, rmax: rm, w: w, detail: DETAIL_ALL, organic: false, collide: true, airfield: true, relief: false, built_detail: 0, built_far: 0 };
         world.cache.air.on = true;
         world
     }
@@ -79,6 +80,7 @@ impl World {
     // Starts over with another seed: every chunk is dropped.
     pub fn set_seed(&mut self, name: &str, idx: usize) {
         self.seed = Seed::new(name);
+        self.seed.relief = self.relief;
         self.seed_idx = idx;
         self.cache = self.fresh_cache();
         self.drop_all();
@@ -96,6 +98,15 @@ impl World {
     pub fn set_airfield(&mut self, on: bool) {
         self.airfield = on;
         self.cache.air.on = on;
+        self.drop_all();
+    }
+
+    // The mountain layer on or off (off: the world as it was without it); every chunk is dropped and the caches start over (the lakes,
+    // towns and airfields of a seed are not the same with the layer on).
+    pub fn set_relief(&mut self, on: bool) {
+        self.relief = on;
+        self.seed.relief = on;
+        self.cache = self.fresh_cache();
         self.drop_all();
     }
 

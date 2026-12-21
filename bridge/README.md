@@ -18,7 +18,7 @@ Headless snapshot (PNG, fps, mean RGB):
 Keyboard: arrows/WASD move, Shift thrust, Space fire, Enter restart, X brake; C, Q, E (camera mode, strafe left/right in the world
 example); - and + (or [ and ]) change the world's view distance; O starts and ends the world's onslaught mode (zombie hordes with an
 automatic weapon; see examples/worldlib/src/onslaught.rs); T switches the world between grid towns and organic towns
-(`FANG_ORGANIC=1` in the environment of the world binary starts with them on). G puts the world's figure and camera on the apron of the nearest airfield (`FANG_AIRFIELD=0` in the environment of the world binary turns airfields off, and with them the key; `FANG_COLLIDE=0` lets the figure and the zombies walk through buildings, trees and rocks again). F R V B, 1 to 4, Tab, PageUp, PageDown, comma and period
+(`FANG_ORGANIC=1` in the environment of the world binary starts with them on). G puts the world's figure and camera on the apron of the nearest airfield (`FANG_AIRFIELD=0` in the environment of the world binary turns airfields off, and with them the key; `FANG_COLLIDE=0` lets the figure and the zombies walk through buildings, trees and rocks again). `FANG_RELIEF=1` in the environment of the world binary adds mountain ranges to the ground (off by default; with it off every frame is as before; there is no far-terrain ring, so the mountains appear at the edge of the view distance) F R V B, 1 to 4, Tab, PageUp, PageDown, comma and period
 are sent too (protocol v2; the examples do not use them yet). Keys with Ctrl, Alt or Meta held are left to the browser.
 
 Mouse: click the picture to capture the mouse (pointer lock); then movement is relative look, the wheel and the three buttons are

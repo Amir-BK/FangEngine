@@ -81,6 +81,9 @@ pub const CYPRESS_TRUNK: u32 = 0x6b5a44;
 pub const CYPRESS_LEAF: [u32; 2] = [0x4c7a46, 0x5f8f52];
 pub const COAST_SAND: [u32; 3] = [0xe6d6a4, 0xefe2b6, 0xf5ebc8];
 pub const COAST_WET: u32 = 0xc9b98a;
+pub const MOUNTAIN_ROCK: u32 = 0x8d867a; // bare rock on steep ground (the mountain layer)
+pub const MOUNTAIN_HIGH: u32 = 0xb7b2aa; // paler rock high up
+pub const MOUNTAIN_SNOW: u32 = 0xf2f5f9;
 pub const SKY: u32 = 0xdfe9ff; // hemisphere sky of LIGHT
 pub const SUN: u32 = 0xfff4e2;
 
@@ -102,6 +105,9 @@ pub struct Look {
     pub mud: Rgb,
     pub beach: [Rgb; 3],
     pub wet: Rgb,
+    pub mrock: Rgb, // the mountain layer's tones: rock, high rock, snow
+    pub mhigh: Rgb,
+    pub msnow: Rgb,
 }
 
 impl Look {
@@ -122,6 +128,9 @@ impl Look {
             mud: hex_rgb(SWAMP_MUD),
             beach: [hex_rgb(COAST_SAND[0]), hex_rgb(COAST_SAND[1]), hex_rgb(COAST_SAND[2])],
             wet: hex_rgb(COAST_WET),
+            mrock: hex_rgb(MOUNTAIN_ROCK),
+            mhigh: hex_rgb(MOUNTAIN_HIGH),
+            msnow: hex_rgb(MOUNTAIN_SNOW),
         }
     }
 }
@@ -156,6 +165,21 @@ pub fn relief_colour(c: Rgb, height: f64, slope: f64, look: &Look, height_scale:
     let tone = if height < 0.0 { look.hollow } else { mix3(look.hollow, look.top, elevation) };
     let c2 = mix3(c, tone, 0.24 * exposure);
     mix3(c2, look.slope, (slope * 2.1).min(0.42) * exposure)
+}
+
+// The mountain layer's tint over relief_colour: bare rock where it is steep, paler rock above about 100 m, snow above about 190 m (the
+// line wanders with `jitter` in [0, 1) and snow slides off the steepest ground). Heights in game units, slope as a ratio.
+pub fn mountain_colour(c: Rgb, height: f64, slope: f64, jitter: f64, look: &Look) -> Rgb {
+    let rock = smooth(((slope - 0.14) / 0.2).max(0.0).min(1.0)) * 0.85;
+    let high = smooth(((height - 3000.0) / 3500.0).max(0.0).min(1.0));
+    let mut out = mix3(c, look.mhigh, high * 0.65);
+    out = mix3(out, look.mrock, rock);
+    let line = 6300.0 + (jitter - 0.5) * 1400.0;
+    let snow = smooth(((height - line) / 700.0).max(0.0).min(1.0)) * (1.0 - smooth(((slope - 0.3) / 0.25).max(0.0).min(1.0)) * 0.8);
+    if snow > 0.0 {
+        out = mix3(out, look.msnow, snow);
+    }
+    out
 }
 
 fn cover_share(n: f64, at: f64, max: f64) -> f64 {

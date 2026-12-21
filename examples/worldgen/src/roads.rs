@@ -4,6 +4,7 @@
 
 use crate::biome::{biome_at, biome_weights, DESERT, SWAMP};
 use crate::hash::{js_round, Seed};
+use crate::relief::{range_near, run_near, ROAD_MARGIN, TOWN_MARGIN};
 use crate::rng::MixRng;
 
 pub const OMT: i32 = 960;
@@ -131,6 +132,9 @@ pub fn town_at(seed: &Seed, tx: i32, ty: i32) -> Town {
         if cx > tx * TOWN_REGION + room {
             return Town::none(tx, ty);
         }
+    }
+    if !spawn && range_near(seed, (cx as f64) * OMT_F, (cy as f64) * OMT_F, TOWN_MARGIN) {
+        return Town::none(tx, ty);
     }
     Town { ok: true, tx: tx, ty: ty, cx: cx, cy: cy, size: size, class: class }
 }
@@ -373,7 +377,7 @@ pub struct Runs {
     pub r: [[i32; 4]; 3],
 }
 
-pub fn connector(seed: &Seed, ax: i32, ay: i32, bx: i32, by: i32, horizontal: bool) -> Runs {
+fn connector_raw(seed: &Seed, ax: i32, ay: i32, bx: i32, by: i32, horizontal: bool) -> Runs {
     let mut out = Runs { n: 0, r: [[0i32; 4]; 3] };
     if !hub_on_land(ax) || !hub_on_land(bx) {
         return out;
@@ -408,6 +412,21 @@ pub fn connector(seed: &Seed, ax: i32, ay: i32, bx: i32, by: i32, horizontal: bo
         out.r[2] = [bx, my, bx, by];
     }
     out.n = 3;
+    out
+}
+
+// The runs of connector A -> B. With the mountain layer on, a connector that comes within ROAD_MARGIN of a massif's foot is dropped
+// (relief.rs: the road grid is dense enough that a road would otherwise have to climb every range; the hubs stay).
+pub fn connector(seed: &Seed, ax: i32, ay: i32, bx: i32, by: i32, horizontal: bool) -> Runs {
+    let out = connector_raw(seed, ax, ay, bx, by, horizontal);
+    if seed.relief {
+        for q in 0..out.n {
+            let rr = out.r[q];
+            if run_near(seed, (rr[0] as f64) * OMT_F, (rr[1] as f64) * OMT_F, (rr[2] as f64) * OMT_F, (rr[3] as f64) * OMT_F, ROAD_MARGIN) {
+                return Runs { n: 0, r: [[0i32; 4]; 3] };
+            }
+        }
+    }
     out
 }
 

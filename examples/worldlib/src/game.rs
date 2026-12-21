@@ -15,6 +15,7 @@
 //   O starts the onslaught mode (onslaught.rs: zombie hordes, an automatic weapon, many instanced figures); O again ends it.
 //   T switches between grid towns and organic towns (worldgen::organic), in place; the HUD says ORGANIC while they are on.
 //   G puts the figure and the camera on the apron of the nearest airfield (worldgen::airfield; FANG_AIRFIELD=0 in the binaries turns airfields off).
+//   FANG_RELIEF=1 in the binaries puts mountains in the world (worldgen::relief; off by default, and then nothing changes).
 //   Buildings, trunks and rocks stop the figure and the zombies, which slide along them (collide.rs; FANG_COLLIDE=0 turns it off).
 //   The An-2 (flight.rs): one stands on the apron of the airfield nearest the spawn; G arrives beside it. F within 6 m boards it, F again
 //   leaves it (on the ground, below 5 km/h); after a crash F or G puts a fresh plane back. Aboard (the figure is hidden, C does nothing):
@@ -61,11 +62,12 @@ pub struct Cam {
 }
 
 // Where a seed starts: seed 0 at the spawn, the others at the first town in a desert or swamp (else any town) near the origin.
-fn start_point(idx: usize, name: &str) -> (f64, f64) {
+fn start_point(idx: usize, name: &str, relief: bool) -> (f64, f64) {
     if idx == 0 {
         return (0.0, 0.0);
     }
-    let seed = worldgen::hash::Seed::new(name);
+    let mut seed = worldgen::hash::Seed::new(name);
+    seed.relief = relief;
     let mut any_x = 0.0;
     let mut any_y = 0.0;
     let mut have_any = false;
@@ -100,7 +102,7 @@ fn start_point(idx: usize, name: &str) -> (f64, f64) {
 fn begin_seed(world: &mut World, cam: &mut Cam, ch: &mut Character, boom: &mut Boom, idx: usize) {
     let name = SEEDS[idx];
     world.set_seed(name, idx);
-    let p = start_point(idx, name);
+    let p = start_point(idx, name, world.relief);
     cam.x = p.0;
     cam.y = p.1;
     cam.yaw = 0.0;
@@ -149,13 +151,14 @@ pub struct Game {
 
 impl Game {
     pub fn new() -> Game {
-        Game::with_options(world::R_MAX, true, true)
+        Game::with_options(world::R_MAX, true, true, false)
     }
 
-    // A game whose world holds views up to `rmax` chunks, with airfields and collision on or off.
-    pub fn with_options(rmax: i32, airfield: bool, collide: bool) -> Game {
+    // A game whose world holds views up to `rmax` chunks, with airfields and collision on or off, and the mountain layer on (off by default).
+    pub fn with_options(rmax: i32, airfield: bool, collide: bool, relief: bool) -> Game {
         let mut world = World::with_max(SEEDS[0], rmax);
         world.set_airfield(airfield);
+        world.set_relief(relief);
         world.collide = collide;
         let mut cam = Cam { x: 0.0, y: 0.0, alt: 0.0, yaw: 0.0, pitch: -0.25 };
         let mut ch = Character::new();

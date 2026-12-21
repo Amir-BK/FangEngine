@@ -12,6 +12,7 @@ pub mod noise;
 pub mod organic;
 pub mod organic_rng;
 pub mod organic_streets;
+pub mod relief;
 pub mod rng;
 pub mod roads;
 pub mod terrain;

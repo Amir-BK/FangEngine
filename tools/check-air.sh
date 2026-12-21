@@ -3,7 +3,8 @@
 # every line PASS ("ALL PASS" last, exit status 0), and the printed text identical between the builds (same sha256). aircheck drives the real game
 # (worldlib's Game, with the An-2) with synthetic input on the real airfields of the first three seeds: the plane parked for 60 s, the scripted
 # take-off (centre line, lift-off before the end of the strip, 90 s of flight), a crash into the hangar. The result texts are
-# build/air/check-{rustc,dev,o3}.txt.
+# build/air/check-{rustc,dev,o3}.txt. The same run with the mountain layer on (`aircheck relief`, which also checks that chunk borders in the ranges
+# agree bit for bit) is required to pass too, with the same text from the three builds: build/air/check-relief-{rustc,dev,o3}.txt.
 #   bash tools/check-air.sh            build and check
 #   bash tools/check-air.sh --no-build check the binaries already in build/
 # Run from Git Bash on Windows (the compilers are in the WSL distro `rattle`, as for tools/build.sh) or on Linux.
@@ -38,6 +39,22 @@ for v in rustc dev o3; do
   if "$bin" > "$O/check-$v.txt"; then :; else status=1; fi
   echo "== $v: $(grep -c '^PASS' "$O/check-$v.txt") PASS, $(grep -c '^FAIL' "$O/check-$v.txt") FAIL"
 done
+# the same checks with the mountain layer on (`aircheck relief`, FANG_RELIEF=1 in the hosts), plus the seams between chunks in the ranges
+for v in rustc dev o3; do
+  case $v in rustc) bin=build/aircheck-rustc ;; dev) bin=build/aircheck ;; o3) bin=build/aircheck-o3 ;; esac
+  if "$bin" relief > "$O/check-relief-$v.txt"; then :; else status=1; fi
+  echo "== relief $v: $(grep -c '^PASS' "$O/check-relief-$v.txt") PASS, $(grep -c '^FAIL' "$O/check-relief-$v.txt") FAIL"
+done
+grep -E '^(FAIL|PASS s1)' "$O/check-relief-rustc.txt" || true
+HR=$(sha256sum "$O/check-relief-rustc.txt" | cut -d' ' -f1)
+for v in dev o3; do
+  if [ "$(sha256sum "$O/check-relief-$v.txt" | cut -d' ' -f1)" != "$HR" ]; then
+    echo "relief $v text DIFFERS from rustc" >&2
+    diff "$O/check-relief-rustc.txt" "$O/check-relief-$v.txt" >&2 || true
+    status=1
+  fi
+done
+grep -q '^ALL PASS$' "$O/check-relief-rustc.txt" || status=1
 cat "$O/check-rustc.txt"
 H=$(sha256sum "$O/check-rustc.txt" | cut -d' ' -f1)
 for v in dev o3; do
@@ -51,5 +68,6 @@ for v in dev o3; do
 done
 grep -q '^ALL PASS$' "$O/check-rustc.txt" || status=1
 echo "sha256 $H"
+echo "with the mountain layer on: $(tail -1 "$O/check-relief-rustc.txt"), all three builds the same text, sha256 $HR"
 if [ $status = 0 ]; then echo "OK"; else echo "FAILED" >&2; fi
 exit $status

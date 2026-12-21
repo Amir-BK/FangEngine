@@ -27,6 +27,14 @@ fn env_count(name: &str) -> Option<usize> {
     }
 }
 
+// True if an environment variable is set to 1 (FANG_RELIEF=1 turns the mountain layer on).
+fn env_on(name: &str) -> bool {
+    match std::env::var(name) {
+        Ok(v) => v.trim() == "1",
+        Err(_) => false,
+    }
+}
+
 // True if an environment variable is set to 0 (FANG_AIRFIELD=0, FANG_COLLIDE=0 turn those off).
 fn env_off(name: &str) -> bool {
     match std::env::var(name) {
@@ -46,8 +54,8 @@ fn main() {
     r.light_dir = Vec3::new(0.45, 0.85, 0.35);
     r.ambient = 0.6;
 
-    // FANG_AIRFIELD=0: no airfields (key G does nothing); FANG_COLLIDE=0: buildings, trunks and rocks do not stop anyone
-    let mut game = Game::with_options(world::R_MAX, !env_off("FANG_AIRFIELD"), !env_off("FANG_COLLIDE"));
+    // FANG_AIRFIELD=0: no airfields (key G does nothing); FANG_COLLIDE=0: buildings, trunks and rocks do not stop anyone; FANG_RELIEF=1: the mountain layer (off by default)
+    let mut game = Game::with_options(world::R_MAX, !env_off("FANG_AIRFIELD"), !env_off("FANG_COLLIDE"), env_on("FANG_RELIEF"));
     // FANG_AUTOPILOT=takeoff|circuit: board the An-2 on the first frame and fly it by script; FANG_FLIGHT_CAM=chase|cockpit|flyby: the camera aboard
     if let Ok(v) = std::env::var("FANG_AUTOPILOT") {
         game.set_autopilot(v.trim());

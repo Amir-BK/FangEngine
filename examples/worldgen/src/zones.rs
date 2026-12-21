@@ -5,6 +5,7 @@
 use crate::biome::{biome_weights, DESERT, SWAMP, TEMPERATE};
 use crate::hash::{mix, Seed};
 use crate::noise::lattice_noise;
+use crate::relief::{range_near, LAKE_MARGIN};
 use crate::rng::MixRng;
 use crate::roads::{organic_radius, town_at, OMT_F, TOWN_REGION};
 use crate::water::{cover_rects, depth, make_field, Field};
@@ -71,6 +72,10 @@ pub struct Lake {
 pub fn lake_for_region(seed: &Seed, rx: i32, ry: i32) -> Option<Lake> {
     let c = candidate(seed, rx, ry);
     if c.kind != CAND_LAKE {
+        return None;
+    }
+    // the mountain layer: no lake at the foot of a massif (its height is 0 only outside the footprints)
+    if range_near(seed, c.x, c.y, c.r + 710.0 + LAKE_MARGIN) {
         return None;
     }
     let shrinks = [1.0, 0.8, 0.65];

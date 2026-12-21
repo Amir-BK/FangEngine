@@ -281,6 +281,13 @@ biplane stands on the apron: walk up, press `F` to board, and fly.
   along them. The obstacles are made from the same specifications as the meshes.
 - `FANG_AIRFIELD=0` and `FANG_COLLIDE=0` turn airfields (with the plane) and collision off; with
   both off, every earlier scripted run gives exactly the frame it gave before.
+- **Relief** (`FANG_RELIEF=1`, off by default; `worldgen/src/relief.rs`): a mountain layer for the
+  world. Long ranges, up to about 350 m high, are added to the ground as a pure function of the
+  seed and the point, like everything else. They are rock-coloured with snow on the high parts,
+  and the trees thin out on steep and high ground. Towns, roads, lakes and airfields are never
+  placed in or next to a range, so they keep their flat ground, and the area round the start stays
+  flat. There is no far-terrain ring yet, so the mountains come into view only at the edge of the
+  view distance. With the switch off every frame is exactly what it was.
 
 ![A 48-chunk view from the air](docs/far-view.png)
 
