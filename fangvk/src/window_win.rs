@@ -4,8 +4,10 @@
 // the window procedure below; that writes into a State that the Window owns (a Box, so its address is stable) and finds it again
 // through the window's GWLP_USERDATA.
 //
-// The key mask is the bridge's (see window.rs for its layout); keys come from virtual-key codes (so the letters follow the keyboard
-// layout), with the left and right Shift and Ctrl told apart by the scan code and the extended-key bit. Escape is reported in the
+// The key mask is the bridge's (see window.rs for its layout). The letters, digits and punctuation keys are positional, as with the X
+// keycodes of window.rs: they are told by the scan code, so the layout does not move them (on AZERTY the keys where a US keyboard has
+// W A S D still move). The others come from virtual-key codes, which no layout moves; the left and right Shift and Ctrl are told apart
+// by the scan code and the extended-key bit. Escape is reported in the
 // mask like any key and does not close the window: the program decides (a captured mouse is released by it, otherwise it ends the
 // run). Closing the window (WM_CLOSE) sets `closed`. Alt and F10 do not open the system menu (it would stop the frame loop); Alt+F4 works.
 //
@@ -16,6 +18,7 @@
 // raw input cannot be registered, the cursor is put back at the middle of the window after every motion and the distance it moved
 // is the delta. Losing the focus (or WM_ACTIVATE inactive) releases the keys, the buttons and the capture. A window that is not
 // shown (open_unmapped) never captures. The buttons (left, right, middle) are always reported; the wheel counts notches.
+// Closing or destroying the window releases the capture at once (dropping the Window does too, so a panic releases it).
 //
 // The process is made per-monitor DPI aware before the window is made, so sizes are real pixels.
 
@@ -67,6 +70,43 @@ fn key_bit(vk: usize) -> u64 {
         VK_NEXT => KEY_PAGE_DOWN,
         VK_OEM_COMMA => KEY_COMMA,
         VK_OEM_PERIOD => KEY_PERIOD,
+        _ => 0,
+    }
+}
+
+// The virtual-key code that a US keyboard gives the key at this scan code (0: not one of the letter, digit or punctuation keys
+// the mask uses). For these keys the scan code is the X keycode of window.rs minus 8.
+fn us_key(scan: usize) -> usize {
+    match scan {
+        // 1 2 3 4
+        0x02 => 0x31,
+        0x03 => 0x32,
+        0x04 => 0x33,
+        0x05 => 0x34,
+        0x0C => VK_OEM_MINUS,
+        0x0D => VK_OEM_PLUS,
+        // Q W E R T O [ ]
+        0x10 => 0x51,
+        0x11 => 0x57,
+        0x12 => 0x45,
+        0x13 => 0x52,
+        0x14 => 0x54,
+        0x18 => 0x4F,
+        0x1A => VK_OEM_4,
+        0x1B => VK_OEM_6,
+        // A S D F G
+        0x1E => 0x41,
+        0x1F => 0x53,
+        0x20 => 0x44,
+        0x21 => 0x46,
+        0x22 => 0x47,
+        // X C V B comma period
+        0x2D => 0x58,
+        0x2E => 0x43,
+        0x2F => 0x56,
+        0x30 => 0x42,
+        0x33 => VK_OEM_COMMA,
+        0x34 => VK_OEM_PERIOD,
         _ => 0,
     }
 }
@@ -140,7 +180,7 @@ fn update_clip(s: &mut State) {
 }
 
 fn begin_capture(s: &mut State) {
-    if s.captured || !s.visible {
+    if s.captured || !s.visible || s.closed {
         return;
     }
     let dev = RAWINPUTDEVICE { usUsagePage: 1, usUsage: 2, dwFlags: 0, hwndTarget: s.hwnd };
@@ -194,6 +234,19 @@ fn key_event(s: &mut State, wparam: WPARAM, lparam: LPARAM, down: bool) {
     } else if vk == VK_CONTROL {
         // the right control key is the extended one
         vk = if (lparam >> 24) & 1 != 0 { VK_RCONTROL } else { VK_LCONTROL };
+    } else {
+        // positional keys are stored under their US code. A scan code of 0 is injected input: its virtual-key code is all there
+        // is. The extended keys (media keys among them, which repeat these scan codes) are not positions of the main block.
+        let scan = ((lparam >> 16) & 0xFF) as usize;
+        if scan != 0 && (lparam >> 24) & 1 == 0 {
+            let us = us_key(scan);
+            if us != 0 {
+                vk = us;
+            } else if (vk >= 0x30 && vk <= 0x5A) || (vk >= 0xBA && vk <= 0xE2) {
+                // a layout put a letter, digit or punctuation code on a key that is none of ours
+                vk = 0;
+            }
+        }
     }
     if !down && (vk == VK_LSHIFT || vk == VK_RSHIFT) {
         // with both Shift keys held Windows sends no release for the first one let go, so any Shift release lets go of both (the
@@ -248,11 +301,14 @@ fn raw_motion(s: &mut State, lparam: LPARAM) {
 fn handle(s: &mut State, msg: u32, wparam: WPARAM, lparam: LPARAM) -> Option<LRESULT> {
     match msg {
         WM_CLOSE => {
+            // at once: the program may take a while to tear down before it drops the Window
             s.closed = true;
+            end_capture(s);
             Some(0)
         }
         WM_DESTROY => {
             s.closed = true;
+            end_capture(s);
             None
         }
         WM_ERASEBKGND => Some(1),

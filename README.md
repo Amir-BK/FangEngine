@@ -319,7 +319,9 @@ biplane stands on the apron: walk up, press `F` to board, and fly.
   off the light is the usual one). When the camera has moved an eighth of the map's width from its
   centre, the next map is baked in the background, four rows a frame (2.1 ms on average, 3 ms at
   the worst), and swapped in. With it on, ranges stand on the horizon from the ground and from
-  the air. It costs about 0.07 ms a frame at 1280x720 and 0.18 ms at 1920x1080 (one 12 s run each, a still
+  the air. Lakes and ponds are there too, round and where the chunks will put them: the heights round
+  each are a shallow basin from which the shader works out the shore, finer than the 60 m texels.
+  It costs about 0.07 ms a frame at 1280x720 and 0.18 ms at 1920x1080 (one 12 s run each, a still
   camera, view 48) on the RTX 5080 through dzn. It lives in the Vulkan
   back end only; with it off every frame is exactly what it was.
 - **Distant trees** (`FANG_VK_TREES=1` with `FANG_VK_FAR=1`, off by default; `FANG_VK_TREES_KM`, default
@@ -473,7 +475,7 @@ node bridge/snapshot.mjs --frames 120 --keys 0x10 --out shot.png -- <game comman
 - The proofs cover memory safety only; there are no hand-written contracts.
 - Asteroids: clearing a wave has never been observed in testing, collisions are sphere-only, and
   there is no sound.
-- World: no level of detail beyond fog and the chunk ring (the Vulkan build has the distant-terrain pass for the ground and, with `FANG_VK_TREES=1`, stand-in trees and houses out to 12 km and roads, runways and aprons as flat strips out to 6 and 12 km: no distant lakes' shores), relief is gentle, an occasional house
+- World: no level of detail beyond fog and the chunk ring (the Vulkan build has the distant-terrain pass for the ground and, with `FANG_VK_TREES=1`, stand-in trees and houses out to 12 km and roads, runways and aprons as flat strips out to 6 and 12 km, and lakes as round ponds: their irregular shores only come with the chunks), relief is gentle, an occasional house
   stands on a lake shore, the character walks through houses and trees, and roads draped on the terrain show faint
   streaks where they fight with the ground for depth.
 - It is a CPU rasterizer streaming raw frames to a canvas. It will not compete with a GPU renderer;

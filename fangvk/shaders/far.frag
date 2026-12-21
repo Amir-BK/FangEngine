@@ -11,6 +11,7 @@
 //   v[6]  fog rgb, fog start                           v[7]  sky top rgb, fog end               v[8]  sun glow, shadow floor, highest
 //   ground, forest ramp start                          v[9]  forest ramp end, forest rgb        v[10] water rgb, height bias
 //   v[11] the chunk view's square (min x, min z, max x, max z)                                  v[12] bias feather, depth switch, near, far
+//   v[13] the pale rim of the water rgb (v[10] is the deep)
 // Depth: with the depth switch off (v[12].y = 0) the pass writes 0, the cleared value, so nothing changes (the scenery covers it, as it
 // always did). With it on (distant trees) the pass writes the depth of the ground it found, by the formula the scenery's projection gives
 // (reversed: 1 at the near plane, 0 at the far one, n (f - d) / ((f - n) d) for a point d in front of the eye), but only where that ground
@@ -31,6 +32,8 @@ const float SHADOW_SOFT = 5.0;  // the penumbra: the least clearance over the ma
 const float WRAP = 0.45;        // far from the eye the diffuse term wraps round the terminator (the faces turned from the sun fade, not flat)
 const float GAP_NEAR = 30.0; // units: the far surface is lowered fully within this distance of an eye that is under it, and not at all beyond GAP_FAR
 const float GAP_FAR = 300.0;
+const float LAKE_BASIN = 0.12;  // worldlib::farmap::LAKE_BASIN, in units
+const float LAKE_SHORE = 0.75;  // worldlib::farmap::BASIN_SHORE
 
 float g_extent;
 float g_texel;
@@ -75,6 +78,35 @@ float ground(vec2 p) {
         h -= g_gap * (1.0 - smoothstep(GAP_NEAR, GAP_FAR, length(p - g_eye)));
     }
     return h;
+}
+
+// The height a texel holds (units), as stored: no filtering, bias or gap.
+float raw_height(ivec2 i) {
+    float v;
+    if (g_packed) {
+        v = texel_height(i);
+    } else {
+        v = texelFetch(u_height, clamp(i, ivec2(0), ivec2(int(g_n) - 1)), 0).r;
+    }
+    return v * g_span - g_zero;
+}
+
+// How much of the pixel at p is water (x) and how far from the shore it is, 0 the pale rim to 1 the deep (y); `px` the pixel's size there. Round a lake the map's heights are LAKE_BASIN * (q - LAKE_SHORE),
+// q = (d^2 - R^2) / texel^2 with d the distance to the lake's centre and R the radius of its water (worldlib::farmap). The bilinear value
+// of the four texels is above that quadratic by exactly u(1-u) + v(1-v) texels^2, so taking that off gives the disc back from the 60 m
+// texels. Dry land is never below zero, which leaves it at least LAKE_BASIN / 4 above the threshold: more than the soft edge reaches.
+vec2 water(vec2 p, float px) {
+    vec2 t = p / g_texel - 0.5;
+    ivec2 i = ivec2(floor(t));
+    vec2 f = t - floor(t);
+    float a = raw_height(i);
+    float b = raw_height(i + ivec2(1, 0));
+    float c = raw_height(i + ivec2(0, 1));
+    float d = raw_height(i + ivec2(1, 1));
+    float v = mix(mix(a, b, f.x), mix(c, d, f.x), f.y) + LAKE_BASIN * (LAKE_SHORE - f.x * (1.0 - f.x) - f.y * (1.0 - f.y));
+    vec2 slope = vec2(mix(b - a, d - c, f.y), mix(c - a, d - b, f.x)) - LAKE_BASIN * (1.0 - 2.0 * f);
+    float soft = clamp(length(slope) / g_texel * px, 1.0e-4, 0.5 * LAKE_BASIN);
+    return vec2(clamp(0.5 - v / soft, 0.0, 1.0), smoothstep(0.05, 0.3, -v / LAKE_BASIN));
 }
 
 // A little ground detail that the 60 m texels cannot hold: value noise, used to roughen the shading normal on slopes and to vary the colour.
@@ -169,6 +201,7 @@ void main() {
 
     vec3 ray = v0.xyz + (v_ndc.x * v0.w) * v1.xyz - (v_ndc.y * v1.w) * v2.xyz;
     ray = normalize(ray);
+    float pixel = v1.w * fwidth(v_ndc.y); // the angle of a pixel
     vec3 sky = sky_colour(ray, v7.rgb, v6.rgb, light, v8.x);
 
     float horiz = max(length(ray.xz), 1.0e-4);
@@ -250,9 +283,11 @@ void main() {
     float steep = clamp(length(n.xz) / max(n.y, 0.05), 0.0, 1.0);
     float keep = (1.0 - smoothstep(30.0, 63.0, ground(p.xz))) * (1.0 - smoothstep(0.15, 0.4, steep));
     col = mix(col, v9.yzw, tex.a * ramp * 0.55 * keep);
-    // water: the maps are a little below zero inside a lake
-    float wet = clamp(-ground(p.xz) / 0.006, 0.0, 1.0);
-    col = mix(col, v10.rgb, wet);
+    // water: flat, deep with a pale rim, as the chunks colour it
+    vec2 lake = water(p.xz, t * pixel);
+    float wet = lake.x;
+    col = mix(col, mix(far.v[13].rgb, v10.rgb, lake.y), wet);
+    n = normalize(mix(n, vec3(0.0, 1.0, 0.0), wet));
     // detail the texels cannot hold: roughens the shading normal (more where the ground is steep) and varies the colour a little, less
     // and less with distance (it is far smaller than a pixel beyond a few kilometres)
     float dfade = 1.0 - smoothstep(600.0, 2800.0, t);
@@ -264,7 +299,7 @@ void main() {
     col *= 1.0 + (value_noise(q / 9.0) - 0.5) * 0.2 * dfade * (1.0 - wet);
 
     float ambient = v5.w;
-    float wrap = WRAP * ramp;
+    float wrap = WRAP * ramp * (1.0 - wet); // not on water: the chunks' water is as flat and lit straight
     float diff = clamp((dot(n, light) + wrap) / (1.0 + wrap), 0.0, 1.0);
     float lit = min(ambient + (1.0 - ambient) * diff, 1.0);
     // the sun's shadow, faded in beyond the chunk view (the chunks cast none and receive none, so near the join it would only make a step)

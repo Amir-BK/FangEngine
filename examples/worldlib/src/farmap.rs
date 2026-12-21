@@ -4,12 +4,19 @@
 // point of the world has the same height and colour in every map that covers it, and re-centring the map moves nothing). Heights and
 // colours are pure functions of the seed and the point (no `Ctx`, which costs a few milliseconds a chunk):
 //   height: the long-wave altitude and the hill layer of the legacy field (the hills' regional factor guessed from the biome and the
-//           forest share), plus the mountain layer when it is on; flat water (WATER) inside the discs of the lakes;
+//           forest share), plus the mountain layer when it is on; a shallow basin round every lake, below zero at its water;
 //   colour: the middle grass tone with a slow patchwork of lush and dry, the three biome grounds blended by weight, then
 //           relief_colour and mountain_colour by height and slope exactly as chunk.rs does, as 8-bit sRGB (what the vertices
 //           hold); the alpha byte is the share of forest, which the shader tints in with distance (from the edge of the chunk view,
 //           where the ground between the trees is the bare ground colour).
 // A bake takes a few rows a call (`FarBaker::step`), so the host spreads it over frames by count: no clock in here. No drawing.
+//
+// Water. A lake is at most a few texels across, so a height that says only "wet" or "dry" at a texel's centre loses the small ones and
+// draws the rest as blocks. The heights round a lake are therefore LAKE_BASIN * (q - BASIN_SHORE) with q = (d^2 - R^2) / TEXEL^2, d the
+// distance to the lake's centre and R the radius of its water (the least q where two lakes are near). The bilinear value of a quadratic
+// lies above it by exactly u(1-u) + v(1-v) texels^2 (u, v the place in the cell), which far.frag takes off: the shore it draws is the
+// disc itself, however small and wherever it lies among the texels. No extra channel on the GPU; dry land is never below zero. The map
+// keeps q beside the heights for `Layer::ground_at`, which has to know the water as the pass draws it.
 
 use worldgen::biome::{field_weights, Weights};
 use worldgen::colour::{mix3, mountain_colour, relief_colour, Look, Rgb};
@@ -19,14 +26,22 @@ use worldgen::relief;
 use worldgen::terrain::{altitude_with, hills_raw, spawn_mask, GUARD, HEIGHT_SCALE, HILL_CAP, REACH};
 use worldgen::zones::{forest_score, lake_for_region, Lobes, REGION};
 
+use crate::chunk::WATER_Y;
 use crate::gfx::Pal;
 
 pub const N: usize = 2048; // texels a side
 pub const TEXEL: f64 = 2000.0; // game units a texel (60 m)
 pub const HSPAN: f64 = 65535.0; // heights are stored as (h + HZERO) / HSPAN in 16 bits (one game unit a step: tops at 1,960 m)
 pub const HZERO: f64 = 32.0;
-pub const WATER: f64 = -1.5; // the lake surface, game units (chunk::WATER_Y): a texel inside a lake is this high
-pub const LAKE_SHARE: f64 = 0.75; // the disc of a lake as the map draws it, of the radius lake_for_region gives (the shore is irregular)
+pub const LAKE_SHARE: f64 = 0.75; // the disc the altitude falls off to, of the radius lake_for_region gives
+pub const LAKE_WATER: f64 = 0.65; // the radius of the water, of the same: the disc closest in area to the chunks' irregular lake
+pub const LAKE_BASIN: f64 = 12.0; // game units of height a texel^2 of q (see the top; far.frag has this and BASIN_SHORE)
+pub const BASIN_SHORE: f64 = 0.75; // q at height zero; above 0.5, the most the shader takes off, so that dry land stays dry
+const BASIN_KEEP: f64 = 4.8; // up to this q the height is the basin itself (every corner of a cell that a shore crosses is below it)
+const BASIN_END: f64 = 8.0; // from this q it is the land's own, blended between
+const SHORE_KEEP: f64 = 0.25; // q up to which `ground_at` calls a point shore (about 10 m out from the water)
+const Q_ZERO: f64 = 2.0; // q is kept as (q + Q_ZERO) * Q_STEPS in a byte
+const Q_STEPS: f64 = 32.0;
 
 pub const KIND_R16: u32 = 0; // pack_height: R16_UNORM
 pub const KIND_R32: u32 = 1; // R32_SFLOAT, the same 0..1 value
@@ -55,11 +70,12 @@ pub struct Layer {
     pub valid: bool,
     pub height: Vec<u16>, // N x N, row j (world y) then column i (world x)
     pub color: Vec<u8>,   // N x N x 4: sRGB red, green, blue, share of forest (0..255)
+    pub shore: Vec<u8>,   // N x N: q of the nearest lake as a byte (255: none near); not uploaded
 }
 
 impl Layer {
     pub fn new() -> Layer {
-        Layer { ox: 0.0, oy: 0.0, sh: 0, relief: false, valid: false, height: vec![0u16; N * N], color: vec![0u8; N * N * 4] }
+        Layer { ox: 0.0, oy: 0.0, sh: 0, relief: false, valid: false, height: vec![0u16; N * N], color: vec![0u8; N * N * 4], shore: vec![255u8; N * N] }
     }
 
     // The highest texel, game units.
@@ -116,8 +132,11 @@ impl Layer {
 
     // What the far map says about the ground at a world point, from the one bilinear cell that holds it (so a caller that wants the height,
     // the slope, the lowest corner and the forest share pays for four texel reads, not four calls): `h` is `height_at`, `slope` the rise over
-    // the run of that cell's surface at the point, `low` the lowest of the cell's four heights (below zero: a lake is within a texel), `share`
-    // the share of forest (0..1, bilinear). None where the cell is not inside the map (a point within a texel of its edge).
+    // the run of that cell's surface at the point, `low` the lowest of the cell's four heights, `share` the share of forest (0..1,
+    // bilinear). In a cell by a lake the heights are the basin's and not the land's (see the top), so there `low` tells of the water
+    // instead: below WATER_Y where the pass draws water at the point, below WATER_Y + 5 within about 10 m of it, higher everywhere else;
+    // and `h` is not below zero on dry ground, where the basin dips under it (a caller takes h < 0 for water). None where the cell is not
+    // inside the map (a point within a texel of its edge).
     pub fn ground_at(&self, x: f64, y: f64) -> Option<Ground> {
         let gx = (x - self.ox) / TEXEL - 0.5;
         let gy = (y - self.oy) / TEXEL - 0.5;
@@ -138,7 +157,7 @@ impl Layer {
         let h10 = (self.height[k10] as f64) * HSPAN / 65535.0 - HZERO;
         let h01 = (self.height[k01] as f64) * HSPAN / 65535.0 - HZERO;
         let h11 = (self.height[k11] as f64) * HSPAN / 65535.0 - HZERO;
-        let h = (h00 * (1.0 - u) + h10 * u) * (1.0 - v) + (h01 * (1.0 - u) + h11 * u) * v;
+        let mut h = (h00 * (1.0 - u) + h10 * u) * (1.0 - v) + (h01 * (1.0 - u) + h11 * u) * v;
         let dx = ((h10 - h00) * (1.0 - v) + (h11 - h01) * v) / TEXEL;
         let dy = ((h01 - h00) * (1.0 - u) + (h11 - h10) * u) / TEXEL;
         let a00 = self.color[k00 * 4 + 3] as f64;
@@ -146,7 +165,20 @@ impl Layer {
         let a01 = self.color[k01 * 4 + 3] as f64;
         let a11 = self.color[k11 * 4 + 3] as f64;
         let share = ((a00 * (1.0 - u) + a10 * u) * (1.0 - v) + (a01 * (1.0 - u) + a11 * u) * v) / 255.0;
-        Some(Ground { h: h, slope: (dx * dx + dy * dy).sqrt(), low: h00.min(h10).min(h01).min(h11), share: share })
+        let mut low = h00.min(h10).min(h01).min(h11);
+        let s00 = self.shore[k00];
+        let s10 = self.shore[k10];
+        let s01 = self.shore[k01];
+        let s11 = self.shore[k11];
+        if (s00.min(s10).min(s01).min(s11) as f64) / Q_STEPS - Q_ZERO < BASIN_KEEP {
+            // the disc back from the four texels, as far.frag has it
+            let q = (((s00 as f64) * (1.0 - u) + (s10 as f64) * u) * (1.0 - v) + ((s01 as f64) * (1.0 - u) + (s11 as f64) * u) * v) / Q_STEPS - Q_ZERO - u * (1.0 - u) - v * (1.0 - v);
+            low = WATER_Y + q * (5.0 / SHORE_KEEP);
+            if q >= 0.0 {
+                h = h.max(0.0);
+            }
+        }
+        Some(Ground { h: h, slope: (dx * dx + dy * dy).sqrt(), low: low, share: share })
     }
 
     fn texel_channel(&self, i: i32, j: i32, c: usize) -> f64 {
@@ -238,7 +270,7 @@ pub struct FarBaker {
     lake_ry: i32,
     lake_rx0: i32,
     lake_nreg: usize,
-    lakes: Vec<[f64; 3]>, // the lake of each region round the current row of regions, 3 rows: x, y, radius (0: none)
+    lakes: Vec<[f64; 3]>, // the lake of each region round the current row of regions, 3 rows: x, y, radius as rolled (0: none)
 }
 
 impl FarBaker {
@@ -357,7 +389,7 @@ impl FarBaker {
                 let at = r * nreg + k;
                 if at < self.lakes.len() {
                     match lake_for_region(&self.seed, rx, ry - 1 + (r as i32)) {
-                        Some(l) => self.lakes[at] = [l.x, l.y, l.r * LAKE_SHARE],
+                        Some(l) => self.lakes[at] = [l.x, l.y, l.r],
                         None => self.lakes[at] = [0.0, 0.0, 0.0],
                     }
                 }
@@ -366,11 +398,12 @@ impl FarBaker {
         self.lake_ry = ry;
     }
 
-    // The distance from (x, y) to the nearest lake disc (negative inside; 1e12 with none in the nine regions round it) at [0], and how
-    // much of the texel is lake, 0..1 (a soft disc edge a texel wide), at [1].
+    // The distance from (x, y) to the nearest of the discs the altitude falls off to (negative inside; 1e12 with no lake in the nine
+    // regions round it) at [0], and the least q = (d^2 - R^2) / TEXEL^2 of their water discs (see the top) at [1].
     fn lake_near(&self, x: f64, y: f64) -> [f64; 2] {
         let k0 = (x / REGION).floor() as i32 - self.lake_rx0;
         let mut best = 1.0e12;
+        let mut low = 1.0e12;
         for r in 0..3usize {
             for dk in -1..2 {
                 let k = k0 + dk;
@@ -387,13 +420,18 @@ impl FarBaker {
                 }
                 let dx = x - l[0];
                 let dy = y - l[1];
-                let d = (dx * dx + dy * dy).sqrt() - l[2];
+                let d = (dx * dx + dy * dy).sqrt() - l[2] * LAKE_SHARE;
                 if d < best {
                     best = d;
                 }
+                let rw = l[2] * LAKE_WATER;
+                let q = (dx * dx + dy * dy - rw * rw) / (TEXEL * TEXEL);
+                if q < low {
+                    low = q;
+                }
             }
         }
-        [best, clamp01(0.5 - best / TEXEL)]
+        [best, low]
     }
 
     fn height_row(&mut self, j: usize) {
@@ -407,11 +445,14 @@ impl FarBaker {
             let fo = forest_share(&seed, &mut self.lobes, x, y);
             let lk = self.lake_near(x, y);
             let mut h = point_height(&seed, x, y, &w, fo, lk[0]);
-            if lk[1] > 0.0 {
-                h = h + (WATER - h) * lk[1];
+            if lk[1] < BASIN_END {
+                let basin = LAKE_BASIN * (lk[1] - BASIN_SHORE);
+                let land = smooth(clamp01((lk[1] - BASIN_KEEP) / (BASIN_END - BASIN_KEEP)));
+                h = basin + (h - basin) * land;
             }
             let s = ((h + HZERO) / HSPAN * 65535.0 + 0.5).max(0.0).min(65535.0);
             self.back.height[jj * N + i] = s as u16;
+            self.back.shore[jj * N + i] = ((lk[1] + Q_ZERO) * Q_STEPS + 0.5).max(0.0).min(255.0) as u8;
             self.back.color[(jj * N + i) * 4 + 3] = (fo * 255.0 + 0.5) as u8;
         }
     }
