@@ -22,7 +22,9 @@ use crate::zones::{lakes_depth, lakes_near, LakeCache, Lakes, CHUNK_F};
 pub const SHOULDER: f64 = 25.0; // the kerb band beyond the asphalt, each side
 pub const GATE_HW: f64 = 95.0; // half the asphalt of the connector roads
 pub const MAX_LOTS: usize = 1400;
-pub const TOWN_SLOTS: usize = 8;
+// The plans kept. The distant houses and streets read every organic town within their radius (about 130 of them in a flight at 12 km);
+// a plan is about 10 KB (25 KB at the most seen).
+pub const TOWN_SLOTS: usize = 256;
 
 // Half the asphalt width of a street whose layout width is `w`.
 pub fn half_width(w: f64) -> f64 {

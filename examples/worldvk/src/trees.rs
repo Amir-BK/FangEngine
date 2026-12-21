@@ -10,6 +10,11 @@
 // measured run it is 60). A tile that is no longer wanted is released. A tile does not depend on which far map it was read from (a texel is
 // the same in every map that holds it), so baking a new map does not touch it; a new seed (or the relief switch) drops them all.
 //
+// A tile reads airfields (and organic towns' plans) that cost milliseconds each the first time, several to a tile. Building does not do that
+// work: a wanted tile whose things are not cached yet waits (worldlib's tile_ready), and at most one of them is made a frame, among the
+// three kinds and only in a frame in which the chunk streaming placed no airfield ahead of need; other wanted tiles are built meanwhile. So
+// a stand-in can appear a few frames later, never different. While the host fills the view nothing waits.
+//
 // No double trees and no hole: every chunk of the view has its own trees (detailed, or the far variant's, which are the stand-in's shape
 // where the real tree will be: scatter.rs), so tree.vert leaves out a stand-in whose chunk is in the square of chunks that are built right
 // now (the view's square once streaming has caught up; smaller while it has not, so ground whose chunk is still missing keeps its
@@ -33,7 +38,7 @@ use fang::color::Color;
 use fang::math::{cos, sin, Vec3, PI};
 use fangvk::gpu::{Gpu, MeshId};
 use fangvk::mesh::{TreeInstance, Vertex};
-use worldlib::farforest::{band_for, build_tile, tile_is_covered, TreeInst, SPAN_GU, TILE_CHUNKS, TILE_GU};
+use worldlib::farforest::{band_for, build_tile, tile_is_covered, tile_ready, TreeInst, SPAN_GU, TILE_CHUNKS, TILE_GU};
 use worldlib::farhouses;
 use worldlib::farroads;
 use worldlib::farmap::Layer;
@@ -46,6 +51,7 @@ const DEFAULT_ROADS_KM: f64 = 6.0; // the radius of the ordinary roads (the airf
 const MAX_KM: f64 = 16.0;
 const DEFAULT_RATE: usize = 2; // tiles built in a frame
 const FILL_RATE: usize = 60; // while the host fills the view
+const MAX_WAIT: usize = 32; // the most tiles a kind passes over in a frame because their inputs are not cached
 const SIDES: usize = 5; // the cones' sides
 const NO_DISC: i32 = 32767; // the ring has no disc (tree.vert: a disc that holds every chunk of the square)
 const RING_SHIFT: f32 = 32768.0; // tree.vert's ring number: square half-width * RING_SHIFT + the disc's squared radius
@@ -95,6 +101,8 @@ pub struct TreeField {
     window_us: u64,
     window_frames: u64,
     window_worst: u64,
+    made: u64,          // airfields and town plans made so that this kind's tiles could be built (not in the building times)
+    worst_made_us: u64, // the longest of them
 }
 
 fn wrap(a: i32, w: i32) -> i32 {
@@ -202,6 +210,8 @@ impl TreeField {
             window_us: 0,
             window_frames: 0,
             window_worst: 0,
+            made: 0,
+            worst_made_us: 0,
         }
     }
 
@@ -217,8 +227,8 @@ impl TreeField {
     }
 
     // Between frames, before begin_frame: drops what is out of range, builds the nearest wanted tiles (a count a frame). `layer` is the far
-    // map in use; `fill` is true while the host is filling the view.
-    pub fn update(&mut self, gpu: &mut Gpu, game: &mut Game, layer: &Layer, fill: bool) {
+    // map in use; `fill` is true while the host is filling the view; `may_make` is the frame's one airfield or town plan (see the header).
+    pub fn update(&mut self, gpu: &mut Gpu, game: &mut Game, layer: &Layer, fill: bool, may_make: &mut bool) {
         let t0 = Instant::now();
         self.frames += 1;
         let seed = game.world.seed;
@@ -276,7 +286,10 @@ impl TreeField {
             }
         }
         let n = if fill { FILL_RATE.max(self.rate) } else { self.rate };
-        for _k in 0..n {
+        let mut built = 0usize;
+        let mut waited = 0usize;
+        let mut made_us: u64 = 0;
+        while built < n && waited < MAX_WAIT {
             if self.cands.is_empty() {
                 break;
             }
@@ -290,9 +303,24 @@ impl TreeField {
                 }
             }
             let c = self.cands.swap_remove(best);
+            if !fill {
+                let had = *may_make;
+                let t = Instant::now();
+                let ready = self.ready(game, c.2, c.3, c.4, may_make);
+                if had && !*may_make {
+                    made_us = micros(t);
+                    self.made += 1;
+                    self.worst_made_us = self.worst_made_us.max(made_us);
+                }
+                if !ready {
+                    waited += 1;
+                    continue;
+                }
+            }
             self.build(gpu, game, layer, c.1, c.2, c.3, c.4);
+            built += 1;
         }
-        let us = micros(t0);
+        let us = micros(t0).saturating_sub(made_us);
         self.build_us = us;
         self.sum_us += us;
         self.window_us += us;
@@ -327,6 +355,19 @@ impl TreeField {
             self.window_frames = 0;
             self.window_worst = 0;
         }
+    }
+
+    // Are the airfields and town plans that `build` will read for this tile cached? (If not, maybe makes one: farforest::tile_ready.)
+    fn ready(&self, game: &mut Game, tx: i32, ty: i32, band: i32, may_make: &mut bool) -> bool {
+        let seed = game.world.seed;
+        let (air, margin) = if self.kind == 0 {
+            (self.clear_air, -1.0)
+        } else if self.kind == 1 {
+            (true, farhouses::PLAN_MARGIN)
+        } else {
+            (true, if band == 0 { farroads::PLAN_MARGIN } else { -1.0 })
+        };
+        tile_ready(&seed, &mut game.world.cache, tx, ty, air, margin, may_make)
     }
 
     fn build(&mut self, gpu: &mut Gpu, game: &mut Game, layer: &Layer, slot: usize, tx: i32, ty: i32, band: i32) {
@@ -419,7 +460,7 @@ impl TreeField {
     pub fn report(&self) {
         let n = self.frames.max(1);
         eprintln!(
-            "worldvk: distant {}: {} tiles built ({} stand-ins), {} tiles and {} stand-ins live at the end; building {} us a frame on average, the worst frame {} us ({} us after the first second, {} frames over 8 ms); drawn per frame (before the ring cull in the vertex shader): {} on average, {} at most (SPAN {} units)",
+            "worldvk: distant {}: {} tiles built ({} stand-ins), {} tiles and {} stand-ins live at the end; building {} us a frame on average, the worst frame {} us ({} us after the first second, {} frames over 8 ms); airfields and town plans made first: {} (the longest {} us, not in the building times); drawn per frame (before the ring cull in the vertex shader): {} on average, {} at most (SPAN {} units)",
             self.name(),
             self.built_tiles,
             self.built_trees,
@@ -429,6 +470,8 @@ impl TreeField {
             self.worst_us,
             self.worst_late_us,
             self.over8,
+            self.made,
+            self.worst_made_us,
             self.sum_drawn / n,
             self.max_drawn,
             SPAN_GU * 0.01

@@ -82,6 +82,55 @@ pub fn band_scale(band: i32) -> f64 {
     BAND_SCALE[(band.max(0) as usize).min(BANDS - 1)]
 }
 
+// Does the circle of town `t`'s streets, widened by `margin`, reach the square of tile (tx, ty)? The organic towns whose plan a tile of
+// houses or streets reads.
+pub fn town_reaches(t: &Town, tx: i32, ty: i32, margin: f64) -> bool {
+    let ox = (tx as f64) * TILE_GU;
+    let oy = (ty as f64) * TILE_GU;
+    let r = organic_radius(t) + margin;
+    let tcx = (t.cx as f64) * OMT_F;
+    let tcy = (t.cy as f64) * OMT_F;
+    let ddx = (ox - tcx).max(tcx - (ox + TILE_GU)).max(0.0);
+    let ddy = (oy - tcy).max(tcy - (oy + TILE_GU)).max(0.0);
+    ddx * ddx + ddy * ddy < r * r
+}
+
+// Is what building tile (tx, ty) would otherwise have to make first (milliseconds each, once) in the world's caches already: the airfields
+// of its square (with `air`), and, in a world of organic towns and with `plan_margin` not negative, the plans of the towns that reach it
+// by that margin? If not, one of them is made when `may_make` is set (which this then clears) and the answer is false: the tile waits.
+// A caller that asks before each tile with one `may_make` a frame therefore makes at most one a frame. It does not change what a tile
+// holds, only when it can be built without the work.
+pub fn tile_ready(seed: &Seed, cache: &mut Cache, tx: i32, ty: i32, air: bool, plan_margin: f64, may_make: &mut bool) -> bool {
+    let ox = (tx as f64) * TILE_GU;
+    let oy = (ty as f64) * TILE_GU;
+    let x1 = ox + TILE_GU;
+    let y1 = oy + TILE_GU;
+    if air {
+        if let Some(t) = cache.air.missing(seed, ox, oy, x1, y1) {
+            if *may_make {
+                cache.air.get(seed, &mut cache.towns, &mut cache.lakes, &t);
+                *may_make = false;
+            }
+            return false;
+        }
+    }
+    if plan_margin >= 0.0 && cache.towns.organic {
+        let mut towns: Vec<Town> = Vec::new();
+        towns_near(seed, ox, oy, x1, y1, &mut towns);
+        for k in 0..towns.len() {
+            let t = towns[k];
+            if town_reaches(&t, tx, ty, plan_margin) && !cache.org.is_cached(seed, t.tx, t.ty) {
+                if *may_make {
+                    cache.org.slot(seed, &mut cache.lakes, &t);
+                    *may_make = false;
+                }
+                return false;
+            }
+        }
+    }
+    true
+}
+
 // The stand-ins of tile (tx, ty) for a band, appended to `out` (which is cleared first).
 pub fn build_tile(seed: &Seed, cache: &mut Cache, layer: &Layer, pal: &Pal, tx: i32, ty: i32, band: i32, organic: bool, clear_air: bool, out: &mut Vec<TreeInst>) {
     out.clear();

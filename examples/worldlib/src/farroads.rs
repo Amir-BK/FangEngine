@@ -38,10 +38,10 @@ use fang::color::Color;
 use worldgen::airfield::{Airfield, HALF_LEN, HALF_WID};
 use worldgen::hash::Seed;
 use worldgen::organic_rng::js_atan2;
-use worldgen::roads::{build_lattice, floor_div, organic_radius, OMT, OMT_F};
+use worldgen::roads::{build_lattice, floor_div, OMT, OMT_F};
 use worldgen::terrain::Cache;
 
-use crate::farforest::{towns_near, TreeInst, TILE_GU};
+use crate::farforest::{town_reaches, towns_near, TreeInst, TILE_GU};
 use crate::farmap::Layer;
 use crate::gfx::Pal;
 
@@ -56,6 +56,7 @@ const CELL: f64 = 250.0; // the size of the cells the runway and the apron are c
 const OVERLAP: f64 = 1.0; // what every strip is larger than its exact size, each way, before rounding up
 const LIFT_ASPHALT: f64 = 3.0; // game units over the track and the runway (the chunks have 5 over 3)
 const LIFT_APRON: f64 = 6.0; // over the runway, which it overlaps (the chunks have 4 over 3)
+pub const PLAN_MARGIN: f64 = 1500.0; // an organic town's plan is read by the tiles its circle, widened by this, reaches
 const NODE_SHARE: f64 = 0.9; // a junction's disc (radius hw * 1.0196) is drawn as a square this much of the radius to a side
 const TAU: f64 = 6.283185307179586;
 
@@ -298,12 +299,7 @@ pub fn build_tile(seed: &Seed, cache: &mut Cache, layer: &Layer, pal: &Pal, tx: 
         towns_near(seed, ox, oy, x1, y1, &mut towns);
         for k in 0..towns.len() {
             let t = towns[k];
-            let r = organic_radius(&t);
-            let tcx = (t.cx as f64) * OMT_F;
-            let tcy = (t.cy as f64) * OMT_F;
-            let ddx = (ox - tcx).max(tcx - x1).max(0.0);
-            let ddy = (oy - tcy).max(tcy - y1).max(0.0);
-            if ddx * ddx + ddy * ddy >= (r + 1500.0) * (r + 1500.0) {
+            if !town_reaches(&t, tx, ty, PLAN_MARGIN) {
                 continue;
             }
             let si = cache.org.slot(seed, &mut cache.lakes, &t);

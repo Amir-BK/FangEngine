@@ -423,6 +423,7 @@ struct Scene {
     roads: Option<trees::TreeField>,  // the road strips (the same switch; FANG_VK_ROADS=0 leaves them out), made at the first frame
     tree_fill: bool,      // the host is filling the view (the window loop before a measured run): tiles are built many a frame
     tree_far: f32,        // the far plane the trees need (renderer units)
+    air_placed: bool,     // the host placed an airfield ahead of need this frame: the stand-ins make nothing (trees.rs)
     light: Vec3,          // towards the sun
 }
 
@@ -454,6 +455,7 @@ impl Scene {
             houses: None,
             roads: None,
             tree_fill: false,
+            air_placed: false,
             tree_far: if env_on("FANG_VK_FAR") && env_on("FANG_VK_TREES") { trees::far_plane() } else { 0.0 },
             light: sun_direction(env_on("FANG_VK_FAR")),
         }
@@ -529,19 +531,21 @@ impl Scene {
             }
         }
         if self.trees_on {
-            // the stand-in trees beyond the chunks: tiles are kept between frames (before begin_frame: they upload)
+            // the stand-in trees beyond the chunks: tiles are kept between frames (before begin_frame: they upload); one airfield or town
+            // plan a frame is made for them (trees.rs)
+            let mut may_make = !self.air_placed;
             if self.trees.is_none() {
                 self.trees = Some(trees::TreeField::new(gpu, game, 0));
             }
             if let (Some(tf), Some(fv)) = (self.trees.as_mut(), self.far.as_ref()) {
-                tf.update(gpu, game, &fv.baker.front, self.tree_fill);
+                tf.update(gpu, game, &fv.baker.front, self.tree_fill, &mut may_make);
             }
             if !env_off("FANG_VK_HOUSES") {
                 if self.houses.is_none() {
                     self.houses = Some(trees::TreeField::new(gpu, game, 1));
                 }
                 if let (Some(hf), Some(fv)) = (self.houses.as_mut(), self.far.as_ref()) {
-                    hf.update(gpu, game, &fv.baker.front, self.tree_fill);
+                    hf.update(gpu, game, &fv.baker.front, self.tree_fill, &mut may_make);
                 }
             }
             if !env_off("FANG_VK_ROADS") {
@@ -549,7 +553,7 @@ impl Scene {
                     self.roads = Some(trees::TreeField::new(gpu, game, 2));
                 }
                 if let (Some(rf), Some(fv)) = (self.roads.as_mut(), self.far.as_ref()) {
-                    rf.update(gpu, game, &fv.baker.front, self.tree_fill);
+                    rf.update(gpu, game, &fv.baker.front, self.tree_fill, &mut may_make);
                 }
             }
         }
@@ -1387,9 +1391,10 @@ fn run_window(width: i32, height: i32, explicit_size: bool) {
         let mut built_now: u64 = 0;
         let mut air_us: u64 = 0;
         let mut build_us: u64 = 0;
+        scene.air_placed = false;
         if game.world.airfield {
             let ta = Instant::now();
-            game.world.prefetch_airfields(game.ccx, game.ccy);
+            scene.air_placed = game.world.prefetch_airfields(game.ccx, game.ccy);
             air_us = micros(ta);
         }
         loop {
