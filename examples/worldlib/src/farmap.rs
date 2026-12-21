@@ -49,7 +49,7 @@ const SHORE_KEEP: f64 = 330.0; // how far out from the water `ground_at` still c
 //   4..6   the radius of the main lobe, likewise
 //   6      the number of lobes (0: the region has no lake)
 //   7..16  the other three lobes: centre x and y from the lake's centre as (b / 127.5 - 1) main radii, radius as b / 255 main radii
-pub const LAKE_REGIONS: usize = N * (TEXEL as usize) / (REGION as usize) + 1;
+pub const LAKE_REGIONS: usize = 513; // N * TEXEL / REGION + 1 (far.frag has it too)
 pub const LAKE_BYTES: usize = 16;
 
 pub const KIND_R16: u32 = 0; // pack_height: R16_UNORM
@@ -177,7 +177,7 @@ impl Layer {
         let ry = ((y / REGION).floor() - (self.oy / REGION).floor()).max(0.0).min((LAKE_REGIONS - 1) as f64);
         let at = ((ry as usize) * LAKE_REGIONS + (rx as usize)) * LAKE_BYTES;
         let mut shore = 1.0e6;
-        if self.lakes[at + 6] > 0 {
+        if at + LAKE_BYTES <= self.lakes.len() && self.lakes[at + 6] > 0 {
             let mut rec = [0u8; 16];
             for b in 0..LAKE_BYTES {
                 rec[b] = self.lakes[at + b];
@@ -506,8 +506,10 @@ impl FarBaker {
                     let tj = row - ((self.back.oy / REGION).floor() as i32);
                     if ti >= 0 && (ti as usize) < LAKE_REGIONS && tj >= 0 && (tj as usize) < LAKE_REGIONS {
                         let to = ((tj as usize) * LAKE_REGIONS + (ti as usize)) * LAKE_BYTES;
-                        for b in 0..LAKE_BYTES {
-                            self.back.lakes[to + b] = rec[b];
+                        if to + LAKE_BYTES <= self.back.lakes.len() {
+                            for b in 0..LAKE_BYTES {
+                                self.back.lakes[to + b] = rec[b];
+                            }
                         }
                     }
                 }

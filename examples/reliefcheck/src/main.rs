@@ -1369,8 +1369,12 @@ fn far_lakes(name: &str, x: f64, y: f64, half_km: f64) {
     let mut treed = 0u64;
     let step = 100.0;
     let cells = (REGION / step) as i32;
-    for ry in ((y - half) / REGION).floor() as i32..((y + half) / REGION).floor() as i32 + 1 {
-        for rx in ((x - half) / REGION).floor() as i32..((x + half) / REGION).floor() as i32 + 1 {
+    let rx0 = ((x - half) / REGION).floor() as i32;
+    let rx1 = ((x + half) / REGION).floor() as i32 + 1;
+    let ry0 = ((y - half) / REGION).floor() as i32;
+    let ry1 = ((y + half) / REGION).floor() as i32 + 1;
+    for ry in ry0..ry1 {
+        for rx in rx0..rx1 {
             let s = shapes.slot(&seed, rx, ry);
             let has = shapes.s[s].has;
             if has {

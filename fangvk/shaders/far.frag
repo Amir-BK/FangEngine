@@ -119,7 +119,7 @@ float shore_distance(vec2 p) {
 // How much of the pixel at p is water (x) and how far from the shore it is, 0 the pale rim to 1 the deep (y); `px` the pixel's size there.
 vec2 water(vec2 p, float px) {
     float s = shore_distance(p);
-    return vec2(clamp(0.5 - s / clamp(px, 1.0e-3, 2.0), 0.0, 1.0), smoothstep(0.8, 6.0, -s));
+    return vec2(clamp(0.5 - s / clamp(px, 1.0e-3, 8.0), 0.0, 1.0), smoothstep(0.8, 6.0, -s));
 }
 
 // A little ground detail that the 60 m texels cannot hold: value noise, used to roughen the shading normal on slopes and to vary the colour.
