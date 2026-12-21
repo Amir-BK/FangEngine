@@ -5,8 +5,8 @@
 // plan with no upper floor (the game does not plan a bungalow stair; planStairs returns None for it, see plan_stairs).
 // The stair search draws from its rng once for every candidate it pushes (the tie-break key), so the order of the candidates
 // decides the draws: the loops below are the original's loops.
-// The flood fill of reachableFrom is brute force over the walls (the original hashes the walls into a grid first; the set of
-// blocked nodes is the same, so the answer is the same).
+// The flood fill of reachableFrom runs over a map of blocked nodes that the walls mark (the original asks each node about the walls
+// hashed near it; the set of blocked nodes is the same, so the answer is the same).
 // std only; the walls, boxes and grids are plain Vecs.
 
 use crate::houserooms::{Plan, Door, KIND_FRONT, BATHROOM, HALL, LIVING, BEDROOM};
@@ -442,41 +442,55 @@ impl Reach {
     }
 }
 
-fn walkable(walls: &Vec<BoxF>, bw: f64, bh: f64, i: i32, j: i32, gw: i32, gh: i32, radius: f64, step: f64) -> bool {
-    if i < 0 || i >= gw || j < 0 || j >= gh {
-        return false;
-    }
-    let node_x = i as f64 * step;
-    let node_y = j as f64 * step;
-    if node_x - radius < 0.0 || node_x + radius > bw || node_y - radius < 0.0 || node_y + radius > bh {
-        return false;
+// Which nodes a walker of `radius` cannot stand on: too near the edge of the plan, or closer than the radius to a wall. Every wall marks
+// the nodes round it, which is far less work than asking every node about every wall; the test itself is isWalkable's.
+fn blocked_nodes(walls: &Vec<BoxF>, bw: f64, bh: f64, gw: i32, gh: i32, radius: f64, step: f64) -> Vec<bool> {
+    let mut blocked: Vec<bool> = vec![false; (gw * gh) as usize];
+    for j in 0..gh {
+        for i in 0..gw {
+            let node_x = i as f64 * step;
+            let node_y = j as f64 * step;
+            if node_x - radius < 0.0 || node_x + radius > bw || node_y - radius < 0.0 || node_y + radius > bh {
+                blocked[(j * gw + i) as usize] = true;
+            }
+        }
     }
     for w in walls.iter() {
         let x0 = w.x - w.w / 2.0;
         let x1 = w.x + w.w / 2.0;
         let y0 = w.y - w.h / 2.0;
         let y1 = w.y + w.h / 2.0;
-        let closest_x = if node_x < x0 {
-            x0
-        } else if node_x > x1 {
-            x1
-        } else {
-            node_x
-        };
-        let closest_y = if node_y < y0 {
-            y0
-        } else if node_y > y1 {
-            y1
-        } else {
-            node_y
-        };
-        let dx = node_x - closest_x;
-        let dy = node_y - closest_y;
-        if dx * dx + dy * dy < radius * radius {
-            return false;
+        let i0 = (((x0 - radius) / step).floor() as i32).max(0);
+        let i1 = (((x1 + radius) / step).ceil() as i32).min(gw - 1);
+        let j0 = (((y0 - radius) / step).floor() as i32).max(0);
+        let j1 = (((y1 + radius) / step).ceil() as i32).min(gh - 1);
+        for j in j0..(j1 + 1) {
+            for i in i0..(i1 + 1) {
+                let node_x = i as f64 * step;
+                let node_y = j as f64 * step;
+                let closest_x = if node_x < x0 {
+                    x0
+                } else if node_x > x1 {
+                    x1
+                } else {
+                    node_x
+                };
+                let closest_y = if node_y < y0 {
+                    y0
+                } else if node_y > y1 {
+                    y1
+                } else {
+                    node_y
+                };
+                let dx = node_x - closest_x;
+                let dy = node_y - closest_y;
+                if dx * dx + dy * dy < radius * radius {
+                    blocked[(j * gw + i) as usize] = true;
+                }
+            }
         }
     }
-    true
+    blocked
 }
 
 pub fn reachable_from(walls: &Vec<BoxF>, bw: f64, bh: f64, start: (f64, f64), radius: f64, step: f64) -> Reach {
@@ -485,6 +499,7 @@ pub fn reachable_from(walls: &Vec<BoxF>, bw: f64, bh: f64, start: (f64, f64), ra
     let total = (gw * gh) as usize;
     let mut visited: Vec<u8> = vec![0; total];
     let none = Reach { gw, gh, visited: Vec::new(), ok: false, step };
+    let blocked = blocked_nodes(walls, bw, bh, gw, gh, radius, step);
     let mut sx = js_round(start.0 / step) as i32;
     let mut sy = js_round(start.1 / step) as i32;
     if sx < 0 {
@@ -499,7 +514,7 @@ pub fn reachable_from(walls: &Vec<BoxF>, bw: f64, bh: f64, start: (f64, f64), ra
     if sy >= gh {
         sy = gh - 1;
     }
-    if !walkable(walls, bw, bh, sx, sy, gw, gh, radius, step) {
+    if blocked[(sy * gw + sx) as usize] {
         let mut found = false;
         let mut r: i32 = 1;
         while r <= 3 && !found {
@@ -510,7 +525,7 @@ pub fn reachable_from(walls: &Vec<BoxF>, bw: f64, bh: f64, start: (f64, f64), ra
                     if !(di.abs() != r && dj.abs() != r) {
                         let nx = sx + di;
                         let ny = sy + dj;
-                        if nx >= 0 && nx < gw && ny >= 0 && ny < gh && walkable(walls, bw, bh, nx, ny, gw, gh, radius, step) {
+                        if nx >= 0 && nx < gw && ny >= 0 && ny < gh && !blocked[(ny * gw + nx) as usize] {
                             sx = nx;
                             sy = ny;
                             found = true;
@@ -550,7 +565,7 @@ pub fn reachable_from(walls: &Vec<BoxF>, bw: f64, bh: f64, start: (f64, f64), ra
             if visited[idx] != 0 {
                 continue;
             }
-            if walkable(walls, bw, bh, ni, nj, gw, gh, radius, step) {
+            if !blocked[idx] {
                 visited[idx] = 1;
                 qx.push(ni);
                 qy.push(nj);
