@@ -212,7 +212,27 @@ impl Geo {
                 if outer {
                     line += if o.at <= 0.01 { OUTER_T * 0.5 } else { -OUTER_T * 0.5 };
                 }
-                g.doors.push(Door { floor: k, along_i: o.along_i, mid: (lo + hi) * 0.5, half: (hi - lo).max(DOOR_MIN) * 0.5, line: line });
+                // widened about its middle, but not into a wall that crosses this one
+                let mid = (lo + hi) * 0.5;
+                let half = (hi - lo).max(DOOR_MIN) * 0.5;
+                let mut left = if o.along_i { a0 } else { f0 } + OUTER_T;
+                let mut right = if o.along_i { a1 } else { f1 } - OUTER_T;
+                for m in 0..g.walls.len() {
+                    let (wk, _outer, r) = g.walls[m];
+                    let (u0, u1, v0, v1) = if o.along_i { (r.a0, r.a1, r.f0, r.f1) } else { (r.f0, r.f1, r.a0, r.a1) };
+                    // a crossing wall: longer across this wall's line than along it, and reaching it
+                    if wk != k || v1 - v0 <= u1 - u0 || line < v0 - 7.0 || line > v1 + 7.0 {
+                        continue;
+                    }
+                    if (u0 + u1) * 0.5 < mid {
+                        left = left.max(u1);
+                    } else {
+                        right = right.min(u0);
+                    }
+                }
+                let lo = (mid - half).max(left).min(right - 2.0 * half).max(left);
+                let hi = (lo + 2.0 * half).min(right);
+                g.doors.push(Door { floor: k, along_i: o.along_i, mid: (lo + hi) * 0.5, half: (hi - lo) * 0.5, line: line });
             }
         }
         g
@@ -281,12 +301,23 @@ struct Tally {
     builds_max: u32,
     dt: f32,      // the frame's length for walk and wait
     outside: u32, // frames in a row with the camera out of doors and the figure well inside
+    tris_max: u32,
+    // the camera over the frames with the figure indoors
+    indoor: u32,
+    hidden: u32,    // of those, the figure not drawn
+    shown_near: u32, // drawn although the camera is in it
+    reach_sum: u64, // camera to figure, summed
+    jump_max: u32,  // the largest change of that in one frame
+    door_turns: u32, // times it changed from coming in to going out or back, with the figure in a doorway
+    door_frames: u32,
+    last_reach: f64,
+    way: i32,
     first: Vec<String>,
 }
 
 impl Tally {
     fn new() -> Tally {
-        Tally { frames: 0, in_wall: 0, off_floor: 0, steep: 0, cam_wall: 0, cam_line: 0, plans_max: 0, builds_max: 0, dt: DT, outside: 0, first: Vec::new() }
+        Tally { frames: 0, in_wall: 0, off_floor: 0, steep: 0, cam_wall: 0, cam_line: 0, plans_max: 0, builds_max: 0, dt: DT, outside: 0, tris_max: 0, indoor: 0, hidden: 0, shown_near: 0, reach_sum: 0, jump_max: 0, door_turns: 0, door_frames: 0, last_reach: -1.0, way: 0, first: Vec::new() }
     }
 
     fn note(&mut self, what: &str, a: f64, f: f64, z: f64) {
@@ -374,6 +405,41 @@ fn check_frame(g: &Game, geo: &Geo, t: &mut Tally, last_z: f64) {
         t.cam_wall += 1;
         t.note("camera in or beyond a wall", ca, cf, calt - geo.floor_z(0));
     }
+    // how the camera stands to the figure indoors
+    if inside {
+        let dx = g.cam.x - g.ch.x;
+        let dy = g.cam.y - g.ch.y;
+        let dz = calt - (z + 44.0);
+        let reach = (dx * dx + dy * dy + dz * dz).sqrt();
+        t.indoor += 1;
+        t.reach_sum += reach as u64;
+        if !g.character_visible() {
+            t.hidden += 1;
+        } else if (dx * dx + dy * dy).sqrt() < 14.0 && calt < z + 62.0 {
+            t.shown_near += 1;
+            t.note("figure drawn with the camera in it", a, f, z - geo.floor_z(0));
+        }
+        if t.last_reach >= 0.0 {
+            let d = reach - t.last_reach;
+            if d.abs() as u32 > t.jump_max {
+                t.jump_max = d.abs() as u32;
+            }
+            let now = if d > 1.5 { 1 } else if d < -1.5 { -1 } else { 0 };
+            if geo.in_door(k, a, f, 6.0) {
+                t.door_frames += 1;
+                if now != 0 && t.way != 0 && now != t.way {
+                    t.door_turns += 1;
+                }
+            }
+            if now != 0 {
+                t.way = now;
+            }
+        }
+        t.last_reach = reach;
+    } else {
+        t.last_reach = -1.0;
+        t.way = 0;
+    }
     // a clear line from the camera to the figure's head
     if inside && g.character_visible() {
         let (ha, hf, hz) = (a, f, z + 52.0);
@@ -414,6 +480,7 @@ fn check_frame(g: &Game, geo: &Geo, t: &mut Tally, last_z: f64) {
 fn frame(g: &mut Game, i: &Input, t: &mut Tally) {
     let plans = g.world.plans_made;
     let builds = g.world.interiors_built;
+    let tris = g.world.house_tris_built;
     g.update(i);
     g.update_horde(i);
     t.frames += 1;
@@ -424,6 +491,10 @@ fn frame(g: &mut Game, i: &Input, t: &mut Tally) {
     }
     if b > t.builds_max {
         t.builds_max = b;
+    }
+    let n = g.world.house_tris_built - tris;
+    if n > t.tris_max {
+        t.tris_max = n;
     }
 }
 
@@ -684,7 +755,7 @@ fn pick_houses(out: &mut Vec<Pick>, closed: &mut Vec<Pick>) {
                     for n in 0..g.world.slots[slot].lots.len() {
                         let s = g.world.slots[slot].lots[n];
                         let plan = housewalk::make_plan(&g.world.seed, &s);
-                        let up = if s.storeys > 1 { plan.floors[0].stairs[0].up } else { 9 };
+                        let up = if s.storeys > 1 && plan.floors[0].stairs.len() > 0 { plan.floors[0].stairs[0].up } else { 9 };
                         let q = quadrant(&s);
                         let mut new_q = true;
                         let mut new_up = s.storeys > 1;
@@ -752,9 +823,12 @@ fn front_door(geo: &Geo) -> Door {
         let o = geo.plan.floors[0].openings[n];
         if o.kind == OPEN_FRONT {
             let mid = if o.along_i { (geo.a(o.from) + geo.a(o.to)) * 0.5 } else { (geo.f(o.from) + geo.f(o.to)) * 0.5 };
+            // the door on the same line of the same outer wall (a door shifted off a crossing wall is near the plan's middle, not on it)
+            let line = if o.along_i { geo.f(o.at) } else { geo.a(o.at) };
             for m in 0..geo.doors.len() {
-                if geo.doors[m].floor == 0 && geo.doors[m].along_i == o.along_i && (geo.doors[m].mid - mid).abs() < 0.1 {
-                    return geo.doors[m];
+                let d = geo.doors[m];
+                if d.floor == 0 && d.along_i == o.along_i && (d.line - line).abs() <= OUTER_T * 0.5 + 0.1 && (d.mid - mid).abs() < DOOR_MIN {
+                    return d;
                 }
             }
         }
@@ -968,7 +1042,7 @@ fn check_house(rep: &mut Report, p: &Pick) {
     wait(&mut g, 10, &mut t, &mut script);
     let res = tour(&mut g, &geo, &mut t, &mut script, 0);
     rep.line(res.ok, &format!("in at the front door, round and out again{}{}", if res.ok { "" } else { ": " }, res.why));
-    rep.line(res.reached == res.rooms, &format!("every room reached ({} of {})", res.reached, res.rooms));
+    rep.line(res.reached == res.rooms && res.rooms > 0, &format!("every room reached ({} of {})", res.reached, res.rooms));
     if geo.spec.storeys > 1 {
         rep.line(res.climbed, "climbing moves the figure the way the plan's stair goes");
     }
@@ -976,7 +1050,11 @@ fn check_house(rep: &mut Report, p: &Pick) {
     rep.line(t.off_floor == 0 && t.steep == 0, &format!("height always on a floor, stair, step or ground ({} off, {} jumps)", t.off_floor, t.steep));
     rep.line(t.cam_wall == 0, &format!("camera never in or beyond a wall ({} frames)", t.cam_wall));
     rep.line(t.cam_line == 0, &format!("camera always has a clear line to the head ({} frames without)", t.cam_line));
-    rep.line(t.plans_max <= 1, &format!("at most {} house plan a frame, {} house builds a frame at most", t.plans_max, t.builds_max));
+    rep.line(t.plans_max <= 1, &format!("at most {} house plan a frame", t.plans_max));
+    rep.line(t.tris_max <= 40000, &format!("at most {} chunks with rooms built in a frame, {} triangles of rooms (40000 at most)", t.builds_max, t.tris_max));
+    let indoor = t.indoor.max(1);
+    rep.line(t.shown_near == 0, &format!("the figure is not drawn when the camera is in it ({} frames)", t.shown_near));
+    println!("     camera indoors: figure hidden {} percent of {} frames, mean reach {}, largest step {}, {} turns in {} doorway frames", t.hidden * 100 / indoor, t.indoor, t.reach_sum / (indoor as u64), t.jump_max, t.door_turns, t.door_frames);
     for n in 0..t.first.len() {
         println!("{}", t.first[n]);
     }
@@ -1071,7 +1149,7 @@ fn check_zombies(rep: &mut Report, p: &Pick) {
     let ok = path.len() > 0 && walk(&mut g, &geo, &path, &mut t, &mut script);
     g.onslaught.stress = 120;
     frame(&mut g, &input(KEY_O), &mut t);
-    println!("-- a horde round the figure in a house{}", if ok { "" } else { " (the walk in failed)" });
+    println!("-- a horde round the figure in a house of {} storeys{}", geo.spec.storeys, if ok { "" } else { " (the walk in failed)" });
     let mut at: Vec<(f64, f64, f64, u8)> = Vec::new();
     let mut in_wall = 0;
     let mut floating = 0;
@@ -1094,8 +1172,12 @@ fn check_zombies(rep: &mut Report, p: &Pick) {
             }
             if a > geo.a0 && a < geo.a1 && f > geo.f0 && f < geo.f1 {
                 now += 1;
-                // easing onto a floor takes a few frames; above the storey it stands on would be floating
-                if z > geo.floor_z(k) + 20.0 && geo.stair().is_none() {
+                // easing onto a floor takes a few frames; well above the storey it is on, and not on the stair, would be floating
+                let on_stair = match geo.stair() {
+                    Some((r, _up)) => r.has(a, f, 8.0),
+                    None => false,
+                };
+                if z > geo.floor_z(k) + 20.0 && !on_stair {
                     floating += 1;
                 }
             }
@@ -1172,8 +1254,13 @@ fn run_checks() -> bool {
         check_closed(&mut rep, &closed[n]);
     }
     rep.line(closed.len() > 0, "a house that stays closed was found");
-    if picks.len() > 0 {
-        check_zombies(&mut rep, &picks[0]);
+    for storeys in 1..3 {
+        for n in 0..picks.len() {
+            if picks[n].spec.storeys == storeys {
+                check_zombies(&mut rep, &picks[n]);
+                break;
+            }
+        }
     }
     let (cars_off, all_off) = car_boxes(false);
     let (cars_on, all_on) = car_boxes(true);

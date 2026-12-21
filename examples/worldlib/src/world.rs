@@ -50,6 +50,7 @@ pub struct World {
     pub eye_cy: i32,
     pub plans_made: u32, // counters for walkcheck
     pub interiors_built: u32,
+    pub house_tris_built: u32, // triangles of house interiors made by chunk builds
 }
 
 impl World {
@@ -64,7 +65,7 @@ impl World {
         for _i in 0..(w * w) {
             slots.push(Chunk::empty());
         }
-        let mut world = World { seed: Seed::new(names), seed_idx: 0, live: 0, cache: Cache::new(), look: Look::new(), pal: Pal::new(), slots: slots, radius: R_DEFAULT, rmax: rm, w: w, detail: DETAIL_ALL, organic: false, collide: true, airfield: true, relief: false, built_detail: 0, built_far: 0, epoch: 0, houses: false, plans: Vec::new(), eye_cx: 0, eye_cy: 0, plans_made: 0, interiors_built: 0 };
+        let mut world = World { seed: Seed::new(names), seed_idx: 0, live: 0, cache: Cache::new(), look: Look::new(), pal: Pal::new(), slots: slots, radius: R_DEFAULT, rmax: rm, w: w, detail: DETAIL_ALL, organic: false, collide: true, airfield: true, relief: false, built_detail: 0, built_far: 0, epoch: 0, houses: false, plans: Vec::new(), eye_cx: 0, eye_cy: 0, plans_made: 0, interiors_built: 0, house_tris_built: 0 };
         world.cache.air.on = true;
         world
     }
@@ -227,7 +228,10 @@ impl World {
         let inner = self.houses && dx * dx + dy * dy <= INNER_R * INNER_R;
         let ch = build_with(&self.seed, &mut self.cache, &self.look, &self.pal, cx, cy, detail, self.houses, inner, &self.plans);
         if ch.open.len() > 0 {
-            self.interiors_built += 1;
+            self.interiors_built = self.interiors_built.wrapping_add(1);
+            for k in 0..ch.open.len() {
+                self.house_tris_built = self.house_tris_built.wrapping_add(ch.open[k].tris);
+            }
         }
         let i = self.slot_of(cx, cy);
         if !self.slots[i].live {

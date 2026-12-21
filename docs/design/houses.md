@@ -51,8 +51,9 @@ outside, plans by the lot's seed, interiors only near (3 chunks, kept to 5), at 
 - The camera: indoors the boom is 96 back, 16 right, 14 up from a pivot 44 above the feet (58 above the floor), eased in as the figure goes in.
   The right offset gives way where a wall or door post is in its way. It shortens 8 short of any wall, floor or ceiling, and the figure is not
   drawn (no fade) when the camera is within 28 of the pivot.
-- "No view through a wall": the camera may follow the figure in at an outer door, so for a moment it stands outside and looks in through the
-  doorway, past the front wall. Once the figure is 40 in, the doorway counts as shut for it and it comes in (eased).
+- "No view through a wall": the camera may follow the figure in at an outer door. While the figure is less than 40 inside that door, also when it
+  stands there, the camera can be on the porch looking in through the doorway, with the front wall round it. Farther in, the doorway counts as shut
+  for the camera and it comes in (eased).
 - A figure left standing indoors by a camera that flew away, and found in a house without rooms, is held still until they are built.
 
 **Limits.** A house that comes within reach changes its windows and front door from the closed house's even spacing to the plan's (walls and roof
