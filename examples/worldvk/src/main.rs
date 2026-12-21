@@ -174,6 +174,7 @@ struct FarView {
     radius: f32,  // renderer units
     forest: [f32; 3],
     water: [f32; 3],
+    shallow: [f32; 3],
     // counters, reported when the run ends
     first_ms: f64,
     bakes: u32,
@@ -222,7 +223,8 @@ impl FarView {
             Err(e) => fail("texture_create", e),
         };
         let pal = &game.world.pal;
-        let wc = pal.c(mix3(pal.water_shallow, pal.water_deep, 0.5));
+        let wc = pal.c(pal.water_deep);
+        let sc = pal.c(mix3(pal.water_shallow, pal.water_deep, 0.25));
         let fc = pal.canopy[0];
         let mut fv = FarView {
             baker: FarBaker::new(),
@@ -235,6 +237,7 @@ impl FarView {
             radius: (farmap::extent() * FAR_RADIUS_FRACTION * 0.01) as f32,
             forest: [(fc.r as f32) / 255.0 * 0.85, (fc.g as f32) / 255.0 * 0.85, (fc.b as f32) / 255.0 * 0.85],
             water: [(wc.r as f32) / 255.0, (wc.g as f32) / 255.0, (wc.b as f32) / 255.0],
+            shallow: [(sc.r as f32) / 255.0, (sc.g as f32) / 255.0, (sc.b as f32) / 255.0],
             first_ms: 0.0,
             bakes: 0,
             sync_bakes: 0,
@@ -368,6 +371,7 @@ impl FarView {
         // the square the chunks fill (chunk (ccx + dx) spans x from ox + dx * 1000), in the maps' frame
         push4(&mut b, (ux - rad * 10.0) as f32, (uz - rad * 10.0) as f32, (ux + (rad + 1.0) * 10.0) as f32, (uz + (rad + 1.0) * 10.0) as f32);
         push4(&mut b, 20.0, if self.depth { 1.0 } else { 0.0 }, camera.near, camera.far);
+        push4(&mut b, self.shallow[0], self.shallow[1], self.shallow[2], 0.0);
         gpu.draw_far(&b);
     }
 
