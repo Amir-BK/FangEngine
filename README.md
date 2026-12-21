@@ -406,7 +406,7 @@ does. Cars, the aeroplane and the free-fly camera treat a house as solid, as bef
 furniture, doors that open and close, three storeys or narrow houses (they stay closed), zombies that
 find their way through a house, and walls that stop a shot or a blow.
 The plans come from ZombieGame's house planner (`worldgen/src/houseplanner.rs`), one for every
-lot and always the same one. `tools/check-walk.sh` walks through 19 houses and checks walls,
+lot and always the same one. `tools/check-walk.sh` walks through 16 houses and checks walls,
 floors and the camera in every frame.
 
 ## Example: 2D lights (`examples/radiance/`, about 700 lines)
