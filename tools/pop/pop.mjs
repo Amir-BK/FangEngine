@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawnGame } from '../../bridge/gameproc.mjs';
-import { CLASSES, THRESHOLD, compare, cropPicture, diffPicture, png, toRgb, worstWindows } from './compare.mjs';
+import { CLASSES, THRESHOLD, compare, cropPicture, diffPicture, percentile99, png, toRgb, worstWindows } from './compare.mjs';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 const OUT = resolve(ROOT, 'build/pop');
@@ -42,8 +42,9 @@ function wslPath(p) {
 async function render(view, chunks, extra) {
   const env = {
     VK_ICD_FILENAMES: '/opt/mesa-dzn/share/vulkan/icd.d/dzn_icd.x86_64.json', LD_LIBRARY_PATH: '/usr/lib/wsl/lib',
-    FANG_RELIEF: '1', FANG_VK_FAR: '1', FANG_VK_TREES: '1', FANG_VK_SIZE: SIZE, FANG_VK_HUD: '0', FANG_VK_FILL: '1', FANG_VK_TREES_RATE: '4000',
-    FANG_VK_VIEW: String(chunks), FANG_VK_START: view.join(','), ...extra, FANG_VK_RANGE: String(FRAMES + 1),
+    FANG_RELIEF: '1', FANG_VK_FAR: '1', FANG_VK_TREES: '1', ...extra,
+    // the measurement's own settings, which FANG_X=value cannot change
+    FANG_VK_SIZE: SIZE, FANG_VK_HUD: '0', FANG_VK_FILL: '1', FANG_VK_TREES_RATE: '4000', FANG_VK_VIEW: String(chunks), FANG_VK_START: view.join(','), FANG_VK_RANGE: String(FRAMES + 1),
   };
   const bin = `${wslPath(ROOT)}/build/worldvk-rustc`;
   const args = ['-d', 'rattle', '-u', 'root', '--', 'env', ...Object.entries(env).map(([k, v]) => `${k}=${v}`), bin];
@@ -66,11 +67,12 @@ async function render(view, chunks, extra) {
 
 async function runView(name, v, opt) {
   const view = { x: v[0], y: v[1], alt: v[2], heading: v[3], pitch: v[4] };
+  const file = opt.prefix + name;
   const [a, b] = await Promise.all([render(v, opt.standinView, opt.env), render(v, TRUTH_VIEW, opt.env)]);
   const r = compare(a, b, a.width, a.height, view);
   const files = {
-    standin: resolve(OUT, `${name}-standin.png`), truth: resolve(OUT, `${name}-truth.png`),
-    diff: resolve(OUT, `${name}-diff.png`), crop: resolve(OUT, `${name}-crop.png`),
+    standin: resolve(OUT, `${file}-standin.png`), truth: resolve(OUT, `${file}-truth.png`),
+    diff: resolve(OUT, `${file}-diff.png`), crop: resolve(OUT, `${file}-crop.png`),
   };
   for (const f of Object.values(files)) rmSync(f, { force: true });
   writeFileSync(files.standin, png(a.width, a.height, toRgb(a.img)));
@@ -95,9 +97,11 @@ function total(results) {
   const ring = results.reduce((a, r) => a + r.ring, 0) || 1;
   const near = results.reduce((a, r) => a + r.near, 0) || 1;
   const wsum = (f) => results.reduce((a, r) => a + f(r) * r.ring, 0) / ring;
+  const hist = new Array(256).fill(0);
+  for (const r of results) r.hist.forEach((n, d) => { hist[d] += n; });
   return {
     ringShare: results.reduce((a, r) => a + r.ringShare, 0) / results.length,
-    differ: wsum((r) => r.differ), mean: wsum((r) => r.mean), p99: Math.max(...results.map((r) => r.p99)),
+    differ: wsum((r) => r.differ), mean: wsum((r) => r.mean), p99: percentile99(hist),
     byClass: Object.fromEntries(CLASSES.map((c) => [c, wsum((r) => r.byClass[c])])),
     groundTone: [0, 1, 2].map((k) => Math.round(wsum((r) => r.groundTone[k]) * 10) / 10),
     nearDiff: results.reduce((a, r) => a + r.nearDiff * r.near, 0) / near,
@@ -105,12 +109,12 @@ function total(results) {
 }
 
 async function main(argv) {
-  const opt = { quick: false, json: false, standinView: STANDIN_VIEW, env: {}, names: [], custom: [] };
+  const opt = { quick: false, json: false, standinView: STANDIN_VIEW, prefix: '', env: {}, names: [], custom: [] };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === '--quick') opt.quick = true;
     else if (a === '--json') opt.json = true;
-    else if (a === '--null') opt.standinView = 48;
+    else if (a === '--null') [opt.standinView, opt.prefix] = [48, 'null-'];
     else if (a === '--view') {
       const v = String(argv[++i]).split(',').map(Number);
       if (v.length !== 5 || v.some((n) => !Number.isFinite(n))) throw new Error('--view wants X,Y,ALT,HEADING,PITCH');
@@ -141,10 +145,11 @@ async function main(argv) {
   };
   await Promise.all([worker(), worker()]);
   const sum = total(results);
+  for (const r of results) delete r.hist;
   console.log(line('TOTAL', sum));
-  console.log(`pictures: ${OUT}/NAME-{crop,diff,standin,truth}.png (crop: the worst places; stand-in | truth | difference)`);
+  console.log(`pictures: ${OUT}/${opt.prefix}NAME-{crop,diff,standin,truth}.png (crop: the worst places; stand-in | truth | difference)`);
   if (opt.json) {
-    const file = resolve(OUT, 'pop.json');
+    const file = resolve(OUT, `${opt.prefix}pop.json`);
     writeFileSync(file, JSON.stringify({ standinView: opt.standinView, truthView: TRUTH_VIEW, threshold: THRESHOLD, classes: CLASSES, total: sum, views: results }, null, 1));
     console.log(`json: ${file}`);
   }

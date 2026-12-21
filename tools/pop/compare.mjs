@@ -79,6 +79,16 @@ function classes(img, n) {
 
 // ---- the comparison ----
 
+// The difference that 99 of 100 counted pixels are at or under (hist: pixels by difference, 0 to 255).
+export function percentile99(hist) {
+  const all = hist.reduce((a, n) => a + n, 0);
+  for (let d = 0, seen = 0; d < hist.length; d++) {
+    seen += hist[d];
+    if (all && seen >= 0.99 * all) return d;
+  }
+  return 0;
+}
+
 // The least difference (largest channel) between pixel i of `a` and the 3 x 3 pixels round its place in `b`: an edge that moved by one
 // pixel, or was smoothed differently, is no difference.
 function nearest(a, b, x, y, width, height) {
@@ -144,16 +154,11 @@ export function compare(standin, truth, width, height, view) {
       }
     }
   }
-  let p99 = 0;
-  for (let d = 0, seen = 0; d < 256; d++) {
-    seen += hist[d];
-    if (ring && seen >= 0.99 * ring) { p99 = d; break; }
-  }
   return {
     width, height, mask, diff, cause,
     stats: {
       ring, ringShare: ring / n, over, sum,
-      differ: ring ? over / ring : 0, mean: ring ? sum / ring : 0, p99,
+      differ: ring ? over / ring : 0, mean: ring ? sum / ring : 0, p99: percentile99(hist), hist,
       byClass: Object.fromEntries(CLASSES.map((c, k) => [c, ring ? byClass[k] / ring : 0])),
       truthToStandin: matrix,
       groundTone: ground ? tone.map((v) => Math.round(v / ground * 10) / 10) : [0, 0, 0], // stand-in minus truth, ground in both
