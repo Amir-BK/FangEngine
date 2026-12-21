@@ -25,7 +25,9 @@
 // FANG_VK_FAR=1 (with FANG_RELIEF=1 for something to see): the distant terrain, a ray-marched height map out to about 16 km behind the chunks, with sun shadows and haze (off by default; for the GPU path, see fangvk/README.md). FANG_VK_SUN=azimuth,elevation (degrees) moves the sun.
 // FANG_VK_TREES=1 (with FANG_VK_FAR=1; off by default, and then every frame is as before): stand-in trees beyond the chunks, FANG_VK_TREES_KM=k (radius, default 12,
 // at most 16) and FANG_VK_TREES_RATE=n (tiles built a frame, default 2); see trees.rs. The same switch brings the stand-in houses of the towns
-// beyond the chunks (FANG_VK_HOUSES=0 leaves them out). With FANG_VK_FAR=1 the starting view is 24 chunks unless FANG_VK_VIEW says otherwise.
+// beyond the chunks (FANG_VK_HOUSES=0 leaves them out), and the distant roads: flat strips of road, runway and apron on the far ground (FANG_VK_ROADS=0
+// leaves them out, and with them the forest's clearance round the airfields; FANG_VK_ROADS_KM=k is the radius of the ordinary roads, default 6, the runways
+// and aprons go as far as the trees). With FANG_VK_FAR=1 the starting view is 24 chunks unless FANG_VK_VIEW says otherwise.
 
 use std::time::Instant;
 
@@ -418,6 +420,7 @@ struct Scene {
     trees_on: bool,       // FANG_VK_TREES=1 (with the far pass): stand-in trees beyond the chunks, see trees.rs
     trees: Option<trees::TreeField>, // made at the first frame
     houses: Option<trees::TreeField>, // the stand-in houses (the same switch; FANG_VK_HOUSES=0 leaves them out), made at the first frame
+    roads: Option<trees::TreeField>,  // the road strips (the same switch; FANG_VK_ROADS=0 leaves them out), made at the first frame
     tree_fill: bool,      // the host is filling the view (the window loop before a measured run): tiles are built many a frame
     tree_far: f32,        // the far plane the trees need (renderer units)
     light: Vec3,          // towards the sun
@@ -449,6 +452,7 @@ impl Scene {
             trees_on: env_on("FANG_VK_FAR") && env_on("FANG_VK_TREES"),
             trees: None,
             houses: None,
+            roads: None,
             tree_fill: false,
             tree_far: if env_on("FANG_VK_FAR") && env_on("FANG_VK_TREES") { trees::far_plane() } else { 0.0 },
             light: sun_direction(env_on("FANG_VK_FAR")),
@@ -540,6 +544,14 @@ impl Scene {
                     hf.update(gpu, game, &fv.baker.front, self.tree_fill);
                 }
             }
+            if !env_off("FANG_VK_ROADS") {
+                if self.roads.is_none() {
+                    self.roads = Some(trees::TreeField::new(gpu, game, 2));
+                }
+                if let (Some(rf), Some(fv)) = (self.roads.as_mut(), self.far.as_ref()) {
+                    rf.update(gpu, game, &fv.baker.front, self.tree_fill);
+                }
+            }
         }
         let far_radius = match self.far.as_ref() {
             Some(fv) => fv.radius,
@@ -566,6 +578,9 @@ impl Scene {
         }
         if let Some(hf) = self.houses.as_mut() {
             hf.draw(gpu, game);
+        }
+        if let Some(rf) = self.roads.as_mut() {
+            rf.draw(gpu, game);
         }
         if game.character_visible() {
             let model = game.ch.pose(game.ox, game.oy);
@@ -907,6 +922,9 @@ fn run_offscreen(width: i32, height: i32) {
     }
     if let Some(hf) = scene.houses.as_ref() {
         hf.report();
+    }
+    if let Some(rf) = scene.roads.as_ref() {
+        rf.report();
     }
     // the GPU resources go when `gpu` is dropped, with a count of the validation messages if validation was on
 }
@@ -1584,6 +1602,9 @@ fn run_window(width: i32, height: i32, explicit_size: bool) {
     }
     if let Some(hf) = scene.houses.as_ref() {
         hf.report();
+    }
+    if let Some(rf) = scene.roads.as_ref() {
+        rf.report();
     }
     // the GPU resources go when `gpu` is dropped (then the window closes)
 }

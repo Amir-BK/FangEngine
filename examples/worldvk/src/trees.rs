@@ -20,6 +20,12 @@
 // the view square has its real houses, detailed or not, so the ring is the built square less its outer chunk: a stand-in is left
 // out when its middle is within `rad - 1` chunks, and a real house is never more than a chunk from its lot's middle, so there is no gap; the
 // outer ring of chunks can show a stand-in and the real house together.
+//
+// And the distant roads (kind 2: worldlib's farroads decides where the flat strips of road, runway and apron lie; the shape is a flat quad,
+// drawn in tree.vert's road mode). Every chunk of the view square draws its own roads, so the ring is the built square, as the trees' (a strip
+// is cut so that it lies in one chunk and is left out by that chunk). The kind has two radii: the tiles of the whole forest's radius are
+// built, but those beyond FANG_VK_ROADS_KM (default 6, at most the forest's) get only the airfields' surfaces (their "band" is 1, 0 within).
+// FANG_VK_ROADS=0 leaves the kind out (main.rs), and with it the airfield clearance the forest keeps.
 
 use std::time::Instant;
 
@@ -29,12 +35,14 @@ use fangvk::gpu::{Gpu, MeshId};
 use fangvk::mesh::{TreeInstance, Vertex};
 use worldlib::farforest::{band_for, build_tile, tile_is_covered, TreeInst, SPAN_GU, TILE_CHUNKS, TILE_GU};
 use worldlib::farhouses;
+use worldlib::farroads;
 use worldlib::farmap::Layer;
 use worldlib::game::Game;
 
 use crate::{env_number, fail, micros, FarView};
 
 const DEFAULT_KM: f64 = 12.0;
+const DEFAULT_ROADS_KM: f64 = 6.0; // the radius of the ordinary roads (the airfields' surfaces go as far as the forest)
 const MAX_KM: f64 = 16.0;
 const DEFAULT_RATE: usize = 2; // tiles built in a frame
 const FILL_RATE: usize = 60; // while the host fills the view
@@ -53,9 +61,11 @@ struct Tile {
 }
 
 pub struct TreeField {
-    kind: usize, // 0 trees, 1 houses
+    kind: usize, // 0 trees, 1 houses, 2 road strips
     organic: bool,
     pub radius: f64, // game units
+    roads_radius: f64, // game units: kind 2 builds the ordinary roads of the tiles within this, the airfields only beyond
+    pub clear_air: bool, // kind 0: leave the spots near an airfield's surfaces free (FANG_VK_ROADS on)
     reach: i32,      // tiles from the camera's tile that the array has to hold each way
     w: i32,          // the array's width in tiles
     tiles: Vec<Tile>,
@@ -103,6 +113,19 @@ pub fn radius_km() -> f64 {
     km
 }
 
+// The radius of the ordinary roads in kilometres: FANG_VK_ROADS_KM (default 6, 0.5 to the forest's radius).
+pub fn roads_km() -> f64 {
+    let top = radius_km();
+    let mut km = DEFAULT_ROADS_KM.min(top);
+    if let Ok(v) = std::env::var("FANG_VK_ROADS_KM") {
+        match v.trim().parse::<f64>() {
+            Ok(n) => km = n.max(0.5).min(top),
+            Err(_) => eprintln!("worldvk: ignoring FANG_VK_ROADS_KM={} (want kilometres)", v),
+        }
+    }
+    km
+}
+
 // The far plane the camera needs for the trees (renderer units): one plane for the chunks, the trees and the far ground.
 pub fn far_plane() -> f32 {
     (radius_km() * 1000.0 / 3.0) as f32 + 30.0
@@ -119,19 +142,38 @@ impl TreeField {
             Ok(v) => v == "1",
             Err(_) => false,
         };
-        let shape = if kind == 0 { tree_shape(game) } else { house_shape(game) };
+        let shape = if kind == 0 {
+            tree_shape(game)
+        } else if kind == 1 {
+            house_shape(game)
+        } else {
+            road_shape()
+        };
         if let Err(e) = gpu.trees_shape(kind, &shape) {
             fail("trees_shape", e);
         }
         let radius = km * 1000.0 / 0.03;
+        let rkm = roads_km();
         let reach = (radius / TILE_GU).ceil() as i32 + 1;
         let w = 2 * reach + 3;
         let blank = Tile { tx: 0, ty: 0, band: -1, live: false, mesh: None, count: 0 };
-        eprintln!("worldvk: distant {}: stand-ins out to {} km in tiles of {} chunks ({} triangles each, {} bytes an instance), {} built a frame", if kind == 0 { "trees" } else { "houses" }, km, TILE_CHUNKS, shape.len() / 3, fangvk::mesh::TREE_INSTANCE_BYTES, rate);
+        let name = if kind == 0 {
+            "trees"
+        } else if kind == 1 {
+            "houses"
+        } else {
+            "roads"
+        };
+        eprintln!("worldvk: distant {}: stand-ins out to {} km in tiles of {} chunks ({} triangles each, {} bytes an instance), {} built a frame", name, km, TILE_CHUNKS, shape.len() / 3, fangvk::mesh::TREE_INSTANCE_BYTES, rate);
+        if kind == 2 {
+            eprintln!("worldvk: distant roads: streets and country roads out to {} km, runways, aprons and tracks to {} km", rkm, km);
+        }
         TreeField {
             kind: kind,
             organic: false,
             radius: radius,
+            roads_radius: rkm * 1000.0 / 0.03,
+            clear_air: false,
             reach: reach,
             w: w,
             tiles: vec![blank; (w * w) as usize],
@@ -220,7 +262,13 @@ impl TreeField {
                     }
                     continue;
                 }
-                let band = if self.kind == 0 { band_for(dist) } else { 0 };
+                let band = if self.kind == 0 {
+                    band_for(dist)
+                } else if self.kind == 2 && dist >= self.roads_radius {
+                    1 // beyond the ordinary roads' radius: the airfields' surfaces only
+                } else {
+                    0
+                };
                 if t.live && t.tx == tx && t.ty == ty && t.band == band {
                     continue;
                 }
@@ -284,9 +332,11 @@ impl TreeField {
     fn build(&mut self, gpu: &mut Gpu, game: &mut Game, layer: &Layer, slot: usize, tx: i32, ty: i32, band: i32) {
         let seed = game.world.seed;
         if self.kind == 0 {
-            build_tile(&seed, layer, &game.world.pal, tx, ty, band, game.world.organic, &mut self.scratch);
-        } else {
+            build_tile(&seed, &mut game.world.cache, layer, &game.world.pal, tx, ty, band, game.world.organic, self.clear_air, &mut self.scratch);
+        } else if self.kind == 1 {
             farhouses::build_tile(&seed, &mut game.world.cache, layer, &game.world.pal, tx, ty, &mut self.scratch);
+        } else {
+            farroads::build_tile(&seed, &mut game.world.cache, layer, &game.world.pal, tx, ty, band == 0, &mut self.scratch);
         }
         self.release(gpu, slot);
         self.built_tiles += 1;
@@ -302,12 +352,14 @@ impl TreeField {
                 hi = hi.max(t.y);
             }
             // a sphere round the tile's trees in the tile's own frame (renderer units): the square 80 across, the heights, a tree
-            // (a house's frame starts MARGIN_GU out from the tile's corner, and a house is at most 12 units tall and 5 across)
+            // (a house's frame starts MARGIN_GU out from the tile's corner, and a house is at most 12 units tall and 5 across; a road
+            // strip is at most 10 units from its middle, which is in the tile, and lifted a little more)
             let half = (TILE_GU * 0.005) as f32;
-            let shift = if self.kind == 0 { 0.0 } else { (farhouses::MARGIN_GU * 0.01) as f32 };
+            let shift = if self.kind == 1 { (farhouses::MARGIN_GU * 0.01) as f32 } else { 0.0 };
+            let slack = if self.kind == 2 { 11.0 } else { 8.5 };
             let rise = ((hi - lo) as f32) * 0.005;
             let center = Vec3::new(half + shift, ((lo as f32) + (hi as f32)) * 0.005, half + shift);
-            let radius = (half * half * 2.0 + rise * rise).sqrt() + 8.5 + shift;
+            let radius = (half * half * 2.0 + rise * rise).sqrt() + slack + shift;
             match gpu.upload_trees(&self.inst, center, radius) {
                 Ok(m) => mesh = Some(m),
                 Err(e) => fail("upload_trees", e),
@@ -329,7 +381,7 @@ impl TreeField {
                 continue;
             }
             if let Some(m) = t.mesh {
-                let back = if self.kind == 0 { 0.0 } else { farhouses::MARGIN_GU };
+                let back = if self.kind == 1 { farhouses::MARGIN_GU } else { 0.0 };
                 let off = Vec3::new((((t.tx as f64) * TILE_GU - back - game.ox) * 0.01) as f32, 0.0, (((t.ty as f64) * TILE_GU - back - game.oy) * 0.01) as f32);
                 if gpu.draw_trees(self.kind, m, off, ring) {
                     drawn += t.count as u64;
@@ -346,8 +398,10 @@ impl TreeField {
     fn name(&self) -> &'static str {
         if self.kind == 0 {
             "trees"
-        } else {
+        } else if self.kind == 1 {
             "houses"
+        } else {
+            "roads"
         }
     }
 
@@ -355,10 +409,10 @@ impl TreeField {
     // (none: see the header).
     fn ring_of(&self, game: &Game) -> (i32, i32) {
         let built = built_square(game);
-        if self.kind == 0 {
-            (built.max(0), NO_DISC)
-        } else {
+        if self.kind == 1 {
             ((built - 1).max(0), NO_DISC)
+        } else {
+            (built.max(0), NO_DISC)
         }
     }
 
@@ -464,6 +518,18 @@ fn house_shape(game: &Game) -> Vec<Vertex> {
         face(&mut v, [p(-1.0, 1.0, z), p(1.0, 1.0, z), p(1.0, 2.0, 0.0)], p(0.0, 1.0, z), roof);
         face(&mut v, [p(-1.0, 1.0, z), p(1.0, 2.0, 0.0), p(-1.0, 2.0, 0.0)], p(0.0, 1.0, z), roof);
     }
+    v
+}
+
+// The one shape every road strip is drawn as, in the units tree.vert's road mode expects: a flat quad, x (along the strip) and z (across)
+// from -1 to 1, y 0, facing up; two triangles. Its colour is the record's tint.
+fn road_shape() -> Vec<Vertex> {
+    let mut v: Vec<Vertex> = Vec::new();
+    let p = |x: f32, z: f32| Vec3::new(x, 0.0, z);
+    let up = Vec3::new(0.0, 1.0, 0.0);
+    let col = [255u8, 255, 255, 255];
+    face(&mut v, [p(-1.0, -1.0), p(1.0, -1.0), p(1.0, 1.0)], up, col);
+    face(&mut v, [p(-1.0, -1.0), p(1.0, 1.0), p(-1.0, 1.0)], up, col);
     v
 }
 

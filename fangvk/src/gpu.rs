@@ -51,7 +51,7 @@ const BOUND_WORLD: u32 = 0; // the scenery pipelines, as bound_pipe says which o
 const BOUND_HORDE: u32 = 1;
 const BOUND_BLEND: u32 = 2;
 const BOUND_FAR: u32 = 3; // the far-terrain pipeline (its own layout): the next scenery draw binds its pipeline again
-const SHAPE_STEP: f32 = 4194304.0; // what draw_trees adds to the ring number for the house shape (tree.vert reads floor(ring / 2^22) as the mode)
+const SHAPE_STEP: f32 = 4194304.0; // what draw_trees adds to the ring number for the house shape, twice for the road strip (tree.vert reads floor(ring / 2^22) as the mode)
 const BOUND_TREES: u32 = 4; // the distant-tree pipeline (instanced stand-ins, see draw_trees)
 
 // What the scene looks like: the light, the fog and the sky. Colours are 8-bit, as everywhere in Fang.
@@ -220,7 +220,7 @@ pub struct Gpu {
     pipe_horde: u64,
     pipe_blend: u64,
     pipe_trees: u64,
-    tree_mesh: [usize; 2],   // the shared shapes (uploaded meshes) the stand-ins are instances of: 0 the tree, 1 the house; usize::MAX before trees_shape
+    tree_mesh: [usize; 3],   // the shared shapes (uploaded meshes) the stand-ins are instances of: 0 the tree, 1 the house, 2 the road strip; usize::MAX before trees_shape
     tree_vp: [f32; 16],      // the view-projection matrix of the tree pass: the scenery's with a depth row that keeps its precision at kilometres (begin_frame)
     // textures and the far pass (see texture_create, far_set, draw_far)
     height_fmt: u32,
@@ -433,7 +433,7 @@ impl Gpu {
             pipe_horde: 0,
             pipe_blend: 0,
             pipe_trees: 0,
-            tree_mesh: [usize::MAX; 2],
+            tree_mesh: [usize::MAX; 3],
             tree_vp: [0.0f32; 16],
             height_fmt: FORMAT_R8G8B8A8_UNORM,
             push_limit: 0,
@@ -3032,9 +3032,9 @@ impl Gpu {
     // released with release_mesh, staged and freed by the same rules, and culled by its bounding sphere). A draw (draw_trees) places the
     // tile with an offset like draw_mesh does, so the records stay in tile coordinates and do not change when the renderer's origin moves.
 
-    // Uploads the shape of a slot of stand-ins (0 the tree, 1 the house; once each; asking again replaces it).
+    // Uploads the shape of a slot of stand-ins (0 the tree, 1 the house, 2 the road strip; once each; asking again replaces it).
     pub fn trees_shape(&mut self, slot: usize, verts: &[Vertex]) -> Result<(), String> {
-        if slot > 1 {
+        if slot > 2 {
             return Err(format!("trees_shape: no slot {}", slot));
         }
         if self.tree_mesh[slot] != usize::MAX {
@@ -3072,7 +3072,7 @@ impl Gpu {
     // tree.vert reads to leave out the trees that the chunks' own trees stand for (see worldvk). False if nothing was drawn (outside
     // the view, no shape, an empty batch).
     pub fn draw_trees(&mut self, slot: usize, id: MeshId, offset: Vec3, ring: f32) -> bool {
-        if slot > 1 || !self.in_frame || self.tree_mesh[slot] == usize::MAX || id >= self.meshes.len() || !self.meshes[id].live || self.meshes[id].vertices == 0 {
+        if slot > 2 || !self.in_frame || self.tree_mesh[slot] == usize::MAX || id >= self.meshes.len() || !self.meshes[id].live || self.meshes[id].vertices == 0 {
             return false;
         }
         let shape = self.tree_mesh[slot];

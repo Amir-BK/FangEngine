@@ -27,7 +27,7 @@ fn tinted(c: Color, t: f64) -> Color {
     c.scaled(t as f32)
 }
 
-const AIR_CLEAR: f64 = 500.0; // no tree or rock this close (15 m) to a runway, an apron or a track
+pub const AIR_CLEAR: f64 = 500.0; // no tree or rock this close (15 m) to a runway, an apron or a track (the distant forest keeps it too: farforest.rs)
 
 // The colour between two palette entries, tinted.
 fn mean_tinted(c0: Color, c1: Color, t: f64) -> Color {

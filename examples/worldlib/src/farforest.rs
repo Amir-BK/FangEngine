@@ -12,21 +12,28 @@
 // far map that is displayed (Layer::ground_at), so the trees stand on the surface the far pass marches; a texel is the same in every map
 // that holds it, so a tile does not change when the map is baked again (only when the seed does).
 //
-// Not known here, and so not avoided: roads, pads and airfields (their footprints need the chunk context). Beyond the chunks they
-// are not drawn at all, so nothing is on them; inside the chunk view no stand-in is drawn (every chunk has its own trees, the far
-// variant's as this file's shape: scatter.rs). Towns are known (a town is a function of its region): no stand-in stands inside a town's footprint (the grid's
-// square of streets and lots, an organic town's circle), where the houses' own stand-ins (farhouses.rs) are.
+// Not known here, and so not avoided: roads and pads (their footprints need the chunk context; the strips farroads.rs draws on the far
+// ground are not kept clear of trees either). Airfields are known (a function of the seed, cached in the world's cache; placing one
+// costs milliseconds once): when the caller asks (`clear_air`: the distant roads are on) no stand-in stands within scatter.rs's AIR_CLEAR of
+// a runway, an apron or the airfield's track, as the chunks keep, so none stands on the strips farroads.rs draws there; with it off the tile
+// is a function of the seed, the tile, the band and the map alone. Inside the chunk view no stand-in is drawn (every chunk has its own
+// trees, the far variant's as this file's shape: scatter.rs). Towns are known (a town is a function of its region): no stand-in stands
+// inside a town's footprint (the grid's square of streets and lots, an organic town's circle), where the houses' own stand-ins
+// (farhouses.rs) are.
 
+use worldgen::airfield::Airfield;
 use worldgen::biome::{field_weights, DESERT, SWAMP, TEMPERATE};
 use worldgen::hash::{roll, Seed};
 use worldgen::noise::smooth;
 use worldgen::roads::{floor_div, organic_radius, region_of, town_at, Town, FOOTPRINT_EXTRA, OMT, OMT_F};
+use worldgen::terrain::Cache;
 use worldgen::trees::{tree_style, AUTUMN, PINE};
 use worldgen::zones::{forest_chunk, spot_biome, Lobes};
 
 use crate::chunk::WATER_Y;
 use crate::farmap::Layer;
 use crate::gfx::Pal;
+use crate::scatter::AIR_CLEAR;
 
 pub const TILE_CHUNKS: i32 = 8;
 pub const TILE_GU: f64 = 8000.0; // a tile's side, game units
@@ -76,10 +83,15 @@ pub fn band_scale(band: i32) -> f64 {
 }
 
 // The stand-ins of tile (tx, ty) for a band, appended to `out` (which is cleared first).
-pub fn build_tile(seed: &Seed, layer: &Layer, pal: &Pal, tx: i32, ty: i32, band: i32, organic: bool, out: &mut Vec<TreeInst>) {
+pub fn build_tile(seed: &Seed, cache: &mut Cache, layer: &Layer, pal: &Pal, tx: i32, ty: i32, band: i32, organic: bool, clear_air: bool, out: &mut Vec<TreeInst>) {
     out.clear();
     let mut towns: Vec<Town> = Vec::new();
     towns_near(seed, (tx as f64) * TILE_GU, (ty as f64) * TILE_GU, ((tx + 1) as f64) * TILE_GU, ((ty + 1) as f64) * TILE_GU, &mut towns);
+    // the airfields whose surfaces can be near the tile (a function of the seed, cached in the world's cache; none with `clear_air` false)
+    let mut air: Vec<Airfield> = Vec::new();
+    if clear_air {
+        cache.air.near(seed, &mut cache.towns, &mut cache.lakes, (tx as f64) * TILE_GU, (ty as f64) * TILE_GU, ((tx + 1) as f64) * TILE_GU, ((ty + 1) as f64) * TILE_GU, &mut air);
+    }
     let keep_b = band_keep(band);
     let scale = band_scale(band);
     let ox = (tx as f64) * TILE_GU;
@@ -160,6 +172,17 @@ pub fn build_tile(seed: &Seed, layer: &Layer, pal: &Pal, tx: i32, ty: i32, band:
                 tree_p = if in_forest { 0.4 } else { 0.28 };
             }
             if rt >= tree_p * keep_b {
+                continue;
+            }
+            // none near a runway, an apron or the airfield's track, as the chunks keep (scatter.rs: air_clear)
+            let mut on_air = false;
+            for a in 0..air.len() {
+                if !air[a].clear_of(organic, x, y, AIR_CLEAR) {
+                    on_air = true;
+                    break;
+                }
+            }
+            if on_air {
                 continue;
             }
             // water: the lowest corner of the map cell (a lake texel is 1.5 units under zero) and the shore margin scatter.rs keeps

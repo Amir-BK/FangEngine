@@ -10,6 +10,11 @@
 // centimetres to hide trees behind a ridge. fog_color.w carries the ring: the chunks' own trees stand in the chunks within
 // R = floor(ring / 32768) chunks of the camera's (a square) that are also within sqrt(ring - R * 32768) of it (a disc); a stand-in
 // there would be a second tree beside the real one, so it is left out (moved out of the clip volume).
+//
+// Three modes, by floor(fog_color.w / 2^22) (Gpu::draw_trees adds the shape's slot times 2^22 to the ring): 0 the trees above, 1 the
+// distant houses (a unit house, scaled by the record's width, depth, storeys and rise), 2 the distant roads: flat strips of road, runway
+// and apron lying on the far ground (a quad; its length, width, slope and direction are in the record, see the road branch below and
+// worldlib's farroads.rs). The ring of a road strip is the trees' (the built square of chunks), the strip's position being its middle's.
 layout(location = 0) in vec3 in_pos;
 layout(location = 1) in vec3 in_normal;
 layout(location = 2) in vec4 in_color;
@@ -28,14 +33,27 @@ layout(location = 0) flat out vec3 v_normal;
 layout(location = 1) flat out vec3 v_color;
 layout(location = 2) out vec3 v_rel; // position relative to the camera
 
+const float ROAD_LIFT = 0.06;           // renderer units (a hundred game units each): 6 game units
+const float ROAD_LIFT_PER_UNIT = 3.0e-4; // more for every unit of distance from the eye (0.3 m a kilometre: 1.3 m at 4 km, 3.8 m at 12 km)
+
 void main() {
-    float lx = in_at.x * 128.0;
-    float lz = in_at.y * 128.0;
-    float wx = pc.offset_fog_start.x + lx;
-    float wz = pc.offset_fog_start.z + lz;
     float ring = pc.fog_color.w;
     float mode = floor(ring / 4194304.0);
     ring -= mode * 4194304.0;
+    float lx = in_at.x * 128.0;
+    float lz = in_at.y * 128.0;
+    uint road_w = 0u;
+    if (mode > 1.5) {
+        // road mode: x and z hold the middle in 12 bits each (steps of 2 game units = 0.02), and the four bits above each hold half of the
+        // strip's half width (the low half in x, the high half in z)
+        uint px = uint(in_at.x * 65535.0 + 0.5);
+        uint pz = uint(in_at.y * 65535.0 + 0.5);
+        lx = float(px & 4095u) * 0.02;
+        lz = float(pz & 4095u) * 0.02;
+        road_w = (px >> 12) | ((pz >> 12) << 4);
+    }
+    float wx = pc.offset_fog_start.x + lx;
+    float wz = pc.offset_fog_start.z + lz;
     float rr = floor(ring / 32768.0);
     float d2 = ring - rr * 32768.0;
     float cx = floor(wx / 10.0);
@@ -52,6 +70,31 @@ void main() {
     float turn = float(packed_turn >> 8) * (6.2831853 / 256.0);
     float cs = cos(turn);
     float sn = sin(turn);
+    if (mode > 1.5) {
+        // a strip of road, runway or apron lying on the ground: the shape is a flat quad from -1 to 1 in x (along the strip) and z (across);
+        // the shape byte is the half length in steps of 4 game units (0.04), road_w the half width in the same steps, and the fourth byte of
+        // the tint the rise from the strip's start (x = -1) to its end (x = 1) as a signed byte in steps of 3 game units (0.03). The strip
+        // is lifted off the ground it was measured on by ROAD_LIFT + ROAD_LIFT_PER_UNIT * its distance from the eye: the far pass writes
+        // the depth of the ground it marched to, and that depth is only good to a fraction of the distance, so a strip at the ground's own
+        // height fights it in a dither (found by trial: 6 game units and 10 more for every kilometre leave a runway whole at 1 to 3 km and a street
+        // whole near the chunks, less shows the ground through it).
+        float hl = float(packed_turn & 255u) * 0.04;
+        float hwid = float(road_w) * 0.04;
+        float sz = floor(in_tint.a * 255.0 + 0.5);
+        if (sz > 127.5) {
+            sz -= 256.0;
+        }
+        float rise = sz * 0.03;
+        vec3 rworld = vec3(wx + in_pos.x * hl * cs + in_pos.z * hwid * sn, ground + 0.5 * rise * in_pos.x, wz - in_pos.x * hl * sn + in_pos.z * hwid * cs);
+        rworld.y += ROAD_LIFT + ROAD_LIFT_PER_UNIT * length(rworld - pc.cam_fog_end.xyz);
+        vec4 rc = pc.vp * vec4(rworld, 1.0);
+        gl_Position = vec4(rc.x, -rc.y, rc.z, rc.w);
+        vec3 rn = normalize(vec3(-rise / (2.0 * max(hl, 1.0e-4)), 1.0, 0.0));
+        v_normal = vec3(rn.x * cs, rn.y, -rn.x * sn);
+        v_color = in_tint.rgb;
+        v_rel = rworld - pc.cam_fog_end.xyz;
+        return;
+    }
     if (mode > 0.5) {
         uint sb = packed_turn & 255u;
         float hw = (300.0 + 75.0 * float((sb >> 3) & 7u)) * 0.005;
