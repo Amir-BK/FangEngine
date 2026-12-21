@@ -45,7 +45,7 @@ const STAGING_BYTES: usize = 16 << 20; // the persistent staging buffer that upl
 const MAX_FRAME_DIM: i32 = 8192; // the largest frame side (the largest a window-sized frame is drawn at)
 const HUD_VERTEX_BYTES: usize = 12;
 const HUD_MAX_VERTICES: usize = 60000;
-const MODULES: usize = 9;
+const MODULES: usize = 10;
 const FAR_PARAM_BYTES: usize = 256; // the uniform buffer of the far pass (Gpu::draw_far)
 const BOUND_WORLD: u32 = 0; // the scenery pipelines, as bound_pipe says which one is bound
 const BOUND_HORDE: u32 = 1;
@@ -53,6 +53,9 @@ const BOUND_BLEND: u32 = 2;
 const BOUND_FAR: u32 = 3; // the far-terrain pipeline (its own layout): the next scenery draw binds its pipeline again
 const SHAPE_STEP: f32 = 4194304.0; // what draw_trees adds to the ring number for the house shape, twice for the road strip (tree.vert reads floor(ring / 2^22) as the mode)
 const BOUND_TREES: u32 = 4; // the distant-tree pipeline (instanced stand-ins, see draw_trees)
+const BOUND_ROADS: u32 = 5; // the same for the distant road strips (slot 2), which blend (road.frag)
+const BLEND_SRC_ALPHA: u32 = 6; // VkBlendFactor
+const BLEND_ONE_MINUS_SRC_ALPHA: u32 = 7;
 
 // What the scene looks like: the light, the fog and the sky. Colours are 8-bit, as everywhere in Fang.
 #[derive(Clone, Copy)]
@@ -220,6 +223,7 @@ pub struct Gpu {
     pipe_horde: u64,
     pipe_blend: u64,
     pipe_trees: u64,
+    pipe_roads: u64,
     tree_mesh: [usize; 3],   // the shared shapes (uploaded meshes) the stand-ins are instances of: 0 the tree, 1 the house, 2 the road strip; usize::MAX before trees_shape
     tree_vp: [f32; 16],      // the view-projection matrix of the tree pass: the scenery's with a depth row that keeps its precision at kilometres (begin_frame)
     // textures and the far pass (see texture_create, far_set, draw_far)
@@ -433,6 +437,7 @@ impl Gpu {
             pipe_horde: 0,
             pipe_blend: 0,
             pipe_trees: 0,
+            pipe_roads: 0,
             tree_mesh: [usize::MAX; 3],
             tree_vp: [0.0f32; 16],
             height_fmt: FORMAT_R8G8B8A8_UNORM,
@@ -1344,6 +1349,7 @@ impl Gpu {
         self.modules[5] = self.shader_module(&spv::HUD_FRAG)?;
         self.modules[6] = self.shader_module(&spv::HORDE_VERT)?;
         self.modules[8] = self.shader_module(&spv::TREE_VERT)?;
+        self.modules[9] = self.shader_module(&spv::ROAD_FRAG)?;
 
         let range = VkPushConstantRange { stage_flags: SHADER_STAGE_VERTEX_BIT | SHADER_STAGE_FRAGMENT_BIT, offset: 0, size: FRAME_PUSH_BYTES };
         let linfo = VkPipelineLayoutCreateInfo {
@@ -1406,6 +1412,11 @@ impl Gpu {
         let tree_stages: [VkPipelineShaderStageCreateInfo; 2] = [
             VkPipelineShaderStageCreateInfo { s_type: STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, p_next: null(), flags: 0, stage: SHADER_STAGE_VERTEX_BIT, module: self.modules[8], p_name: entry, p_specialization_info: null() },
             VkPipelineShaderStageCreateInfo { s_type: STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, p_next: null(), flags: 0, stage: SHADER_STAGE_FRAGMENT_BIT, module: self.modules[1], p_name: entry, p_specialization_info: null() },
+        ];
+        // the distant road strips: the trees' vertex stage and input, their own fragment shader for the alpha
+        let road_stages: [VkPipelineShaderStageCreateInfo; 2] = [
+            VkPipelineShaderStageCreateInfo { s_type: STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, p_next: null(), flags: 0, stage: SHADER_STAGE_VERTEX_BIT, module: self.modules[8], p_name: entry, p_specialization_info: null() },
+            VkPipelineShaderStageCreateInfo { s_type: STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, p_next: null(), flags: 0, stage: SHADER_STAGE_FRAGMENT_BIT, module: self.modules[9], p_name: entry, p_specialization_info: null() },
         ];
         let tree_bindings: [VkVertexInputBindingDescription; 2] = [
             VkVertexInputBindingDescription { binding: 0, stride: VERTEX_BYTES as u32, input_rate: VERTEX_INPUT_RATE_VERTEX },
@@ -1562,7 +1573,24 @@ impl Gpu {
             p_attachments: &blend_att_on,
             blend_constants: [0.0; 4],
         };
-        let infos: [VkGraphicsPipelineCreateInfo; 6] = [
+        // road strips: blended over what is there by the shader's alpha, the target's alpha left alone
+        let mut blend_att_road = blend_att;
+        blend_att_road.blend_enable = TRUE;
+        blend_att_road.src_color_blend_factor = BLEND_SRC_ALPHA;
+        blend_att_road.dst_color_blend_factor = BLEND_ONE_MINUS_SRC_ALPHA;
+        blend_att_road.src_alpha_blend_factor = BLEND_FACTOR_ZERO;
+        blend_att_road.dst_alpha_blend_factor = BLEND_FACTOR_ONE;
+        let blend_road = VkPipelineColorBlendStateCreateInfo {
+            s_type: STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO,
+            p_next: null(),
+            flags: 0,
+            logic_op_enable: FALSE,
+            logic_op: LOGIC_OP_COPY,
+            attachment_count: 1,
+            p_attachments: &blend_att_road,
+            blend_constants: [0.0; 4],
+        };
+        let infos: [VkGraphicsPipelineCreateInfo; 7] = [
             VkGraphicsPipelineCreateInfo {
                 s_type: STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO,
                 p_next: null(),
@@ -1693,10 +1721,32 @@ impl Gpu {
                 base_pipeline_handle: 0,
                 base_pipeline_index: -1,
             },
+            // the distant road strips: the same, with blending (depth written, so crossing strips do not add up)
+            VkGraphicsPipelineCreateInfo {
+                s_type: STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO,
+                p_next: null(),
+                flags: 0,
+                stage_count: 2,
+                p_stages: road_stages.as_ptr(),
+                p_vertex_input_state: &vin_trees,
+                p_input_assembly_state: &assembly,
+                p_tessellation_state: null(),
+                p_viewport_state: &vstate,
+                p_rasterization_state: &raster_world,
+                p_multisample_state: &multisample,
+                p_depth_stencil_state: &depth_world,
+                p_color_blend_state: &blend_road,
+                p_dynamic_state: &dstate as *const VkPipelineDynamicStateCreateInfo as *const u8,
+                layout: layout,
+                render_pass: self.render_pass,
+                subpass: 0,
+                base_pipeline_handle: 0,
+                base_pipeline_index: -1,
+            },
         ];
-        let mut pipes: [u64; 6] = [0u64; 6];
-        // SAFETY: the infos and all they point to (locals above) live until the call returns; `pipes` has room for six
-        let r = unsafe { vkCreateGraphicsPipelines(self.device, 0, 6, infos.as_ptr(), null(), pipes.as_mut_ptr()) };
+        let mut pipes: [u64; 7] = [0u64; 7];
+        // SAFETY: the infos and all they point to (locals above) live until the call returns; `pipes` has room for seven
+        let r = unsafe { vkCreateGraphicsPipelines(self.device, 0, 7, infos.as_ptr(), null(), pipes.as_mut_ptr()) };
         // a failed call may still have made some of them, so keep whatever handles there are
         self.pipe_sky = pipes[0];
         self.pipe_world = pipes[1];
@@ -1704,6 +1754,7 @@ impl Gpu {
         self.pipe_horde = pipes[3];
         self.pipe_blend = pipes[4];
         self.pipe_trees = pipes[5];
+        self.pipe_roads = pipes[6];
         vk("vkCreateGraphicsPipelines", r)?;
         Ok(())
     }
@@ -2938,6 +2989,8 @@ impl Gpu {
                 pipe = self.pipe_blend;
             } else if which == BOUND_TREES {
                 pipe = self.pipe_trees;
+            } else if which == BOUND_ROADS {
+                pipe = self.pipe_roads;
             }
             // SAFETY: recording inside the render pass; the pipeline belongs to it
             unsafe { vkCmdBindPipeline(self.cmd, PIPELINE_BIND_POINT_GRAPHICS, pipe) };
@@ -3086,7 +3139,8 @@ impl Gpu {
         }
         let count = self.meshes[id].vertices;
         let verts = self.meshes[shape].vertices;
-        self.use_pipeline(BOUND_TREES);
+        let pipe = if slot == 2 { BOUND_ROADS } else { BOUND_TREES };
+        self.use_pipeline(pipe);
         // the scenery's push constants with the tree pass's matrix, the tile's offset and the ring number
         let mut pc = self.frame_pc;
         for i in 0..16 {
@@ -3096,6 +3150,9 @@ impl Gpu {
         pc[17] = offset.y;
         pc[18] = offset.z;
         pc[31] = ring + (slot as f32) * SHAPE_STEP; // tree.vert: the slot above the ring's 2^22
+        if slot == 2 {
+            pc[17] = (self.height as f32) * 0.5; // the road strips measure their width in pixels (their offset has no height)
+        }
         // SAFETY: recording; pc is FRAME_PUSH_BYTES long
         unsafe { vkCmdPushConstants(self.cmd, self.layout, SHADER_STAGE_VERTEX_BIT | SHADER_STAGE_FRAGMENT_BIT, 0, FRAME_PUSH_BYTES, pc.as_ptr() as *const u8) };
         let offs: [u64; 2] = [self.meshes[shape].offset, self.meshes[id].offset];
@@ -3675,6 +3732,7 @@ impl Drop for Gpu {
                 vkDestroyPipeline(d, self.pipe_horde, null());
                 vkDestroyPipeline(d, self.pipe_blend, null());
                 vkDestroyPipeline(d, self.pipe_trees, null());
+                vkDestroyPipeline(d, self.pipe_roads, null());
                 vkDestroyPipeline(d, self.pipe_far, null());
                 vkDestroyPipelineLayout(d, self.far_layout, null());
                 vkDestroyDescriptorPool(d, self.desc_pool, null());
