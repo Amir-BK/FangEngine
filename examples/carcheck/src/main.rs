@@ -793,13 +793,11 @@ fn route(drive: u32, style: Option<u8>, rich: bool) {
 }
 
 fn main() {
-    let mut args: Vec<String> = Vec::new();
+    let args: Vec<String> = std::env::args().collect();
     let mut rich = false;
-    for a in std::env::args() {
-        if a == "look" {
+    for i in 1..args.len() {
+        if args[i] == "look" {
             rich = true;
-        } else {
-            args.push(a);
         }
     }
     if args.len() > 1 && args[1] == "golden" {
@@ -811,7 +809,7 @@ fn main() {
         return;
     }
     if args.len() > 2 && args[1] == "route" {
-        let style = if args.len() > 3 { Some(args[3].parse::<u8>().unwrap_or(0)) } else { None };
+        let style = if args.len() > 3 && args[3] != "look" { Some(args[3].parse::<u8>().unwrap_or(0)) } else { None };
         route(args[2].parse::<u32>().unwrap_or(0), style, rich);
         return;
     }

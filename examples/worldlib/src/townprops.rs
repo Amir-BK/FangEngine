@@ -85,6 +85,8 @@ pub const GATE_HW: f64 = 30.0; // half the gap of a gate
 pub const DOOR_HW: f64 = 36.0; // half the width kept free before a door
 pub const DRIVE_HW: f64 = 50.0; // half a drive (a car is 90 wide)
 const CELL_HALF: f64 = 480.0; // half a lattice lot
+const ORG_LAMP_SPACE: f64 = 640.0; // from one lamp to the next along an organic street
+const BUSH_SIDES: usize = 7;
 
 const S_NONE: u8 = 0;
 const S_PICKET: u8 = 1;
@@ -1072,7 +1074,6 @@ fn in_town(ctx: &Ctx, x: f64, y: f64) -> bool {
 // Lamps (and now and then a hydrant) along the organic streets: one wherever the distance along the street's own direction passes a
 // multiple of the spacing, so that the pieces of a street carry one row between them and no chunk needs the whole street.
 fn organic_props(ctx: &Ctx, sc: &mut Scene) {
-    const SPACE: f64 = 640.0;
     for k in 0..sc.pieces.len() {
         let p = sc.pieces[k];
         if p.hw < 70.0 || !near_box(sc.cx, sc.cy, p.x1.min(p.x2), p.y1.min(p.y2), p.x1.max(p.x2), p.y1.max(p.y2), 300.0) || !in_town(ctx, (p.x1 + p.x2) * 0.5, (p.y1 + p.y2) * 0.5) {
@@ -1095,9 +1096,9 @@ fn organic_props(ctx: &Ctx, sc: &mut Scene) {
             dy = -dy;
         }
         let s0 = x0 * dx + y0 * dy;
-        let mut n = (s0 / SPACE).ceil();
-        while n * SPACE < s0 + len {
-            let t = n * SPACE - s0;
+        let mut n = (s0 / ORG_LAMP_SPACE).ceil();
+        while n * ORG_LAMP_SPACE < s0 + len {
+            let t = n * ORG_LAMP_SPACE - s0;
             let side = if ((n as i64) & 1) == 0 { 1.0 } else { -1.0 };
             let nx = -dy * side;
             let ny = dx * side;
@@ -1554,13 +1555,12 @@ fn draw_flowers(b: &mut Batch, pal: &Pal, hn: &[f32; 121], l: &Local, p: &Prop) 
 
 // A round bush: two rings and a top (shapes.rs blob has one ring, which up close reads as a gem).
 fn bush(b: &mut Batch, x: f64, y: f64, g: f64, r: f64, seed: u32, col: Color) {
-    const SIDES: usize = 7;
     let top = pt(x, g + r * 1.5, y);
     let inside = pt(x, g + r * 0.6, y);
-    let mut lo = [inside; SIDES];
-    let mut hi = [inside; SIDES];
-    for k in 0..SIDES {
-        let an = (k as f64) * 6.283185307179586 / (SIDES as f64);
+    let mut lo = [inside; BUSH_SIDES];
+    let mut hi = [inside; BUSH_SIDES];
+    for k in 0..BUSH_SIDES {
+        let an = (k as f64) * 6.283185307179586 / (BUSH_SIDES as f64);
         let cs = cos(an as f32) as f64;
         let sn = sin(an as f32) as f64;
         let j = r * (1.0 + 0.16 * jit(seed, k as u32));
@@ -1568,8 +1568,8 @@ fn bush(b: &mut Batch, x: f64, y: f64, g: f64, r: f64, seed: u32, col: Color) {
         hi[k] = pt(x + cs * j * 0.72, g + r * 1.15, y + sn * j * 0.72);
     }
     let dark = col.scaled(0.82);
-    for k in 0..SIDES {
-        let k1 = (k + 1) % SIDES;
+    for k in 0..BUSH_SIDES {
+        let k1 = (k + 1) % BUSH_SIDES;
         let foot = pt(x, g - 1.0, y);
         tri_pts(b, lo[k], lo[k1], foot, inside, dark);
         quad_pts(b, lo[k], lo[k1], hi[k1], hi[k], inside, col);

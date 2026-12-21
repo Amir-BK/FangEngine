@@ -5,6 +5,7 @@
 //   towncheck places    where the houses round the start are, for taking pictures
 //   towncheck count     triangles and building time of the dressing, a chunk of the town areas
 
+use fang::math::{atan2, cos, sin, PI};
 use worldgen::hash::Seed;
 use worldgen::terrain::{Cache, Ctx};
 use worldlib::cardrive::{car_obstacle, hits_obstacle, CarState};
@@ -98,12 +99,26 @@ fn prop_obstacles(w: &World, a: &Area, out: &mut Vec<Obstacle>) {
     }
 }
 
+fn mix(h: u64, v: u64) -> u64 {
+    (h ^ v).wrapping_mul(1099511628211)
+}
+
+fn name(a: &Area, check: &str) -> String {
+    format!("{}.{}", a.tag, check)
+}
+
 fn hash_props(list: &[Prop]) -> u64 {
     let mut h = 1469598103934665603u64;
     for p in list.iter() {
-        for v in [p.kind as u64, p.x.to_bits(), p.y.to_bits(), p.ux.to_bits(), p.uy.to_bits(), p.len.to_bits(), p.wid.to_bits(), p.tint as u64, p.seed as u64] {
-            h = (h ^ v).wrapping_mul(1099511628211);
-        }
+        h = mix(h, p.kind as u64);
+        h = mix(h, p.x.to_bits());
+        h = mix(h, p.y.to_bits());
+        h = mix(h, p.ux.to_bits());
+        h = mix(h, p.uy.to_bits());
+        h = mix(h, p.len.to_bits());
+        h = mix(h, p.wid.to_bits());
+        h = mix(h, p.tint as u64);
+        h = mix(h, p.seed as u64);
     }
     h
 }
@@ -216,7 +231,6 @@ fn check_area(rep: &mut Report, a: &Area) {
     let side = 2 * R + 1;
     let ccx = chunk_of(a.x);
     let ccy = chunk_of(a.y);
-    let id = |s: &str| format!("{}.{}", a.tag, s);
 
     // the lists: forward with one cache, backwards with another
     let mut lists: Vec<Vec<Prop>> = Vec::new();
@@ -248,7 +262,11 @@ fn check_area(rep: &mut Report, a: &Area) {
     for p in all.iter() {
         count[p.kind as usize] += 1;
     }
-    rep.check(&id("order"), differ == 0 && all.len() > 0, "the same props in any order of chunks", &format!("{} props in {} chunks, {} chunks differ; by kind {:?}", all.len(), side * side, differ, count));
+    let mut kinds = String::new();
+    for k in 0..PROP_KINDS {
+        kinds.push_str(&format!(" {}", count[k]));
+    }
+    rep.check(&name(a, "order"), differ == 0 && all.len() > 0, "the same props in any order of chunks", &format!("{} props in {} chunks, {} chunks differ; by kind{}", all.len(), side * side, differ, kinds));
     // and from the context of a neighbouring chunk
     let mut foreign = 0;
     let mut tried = 0;
@@ -267,7 +285,7 @@ fn check_area(rep: &mut Report, a: &Area) {
             }
         }
     }
-    rep.check(&id("window"), foreign == 0, "the same props from a neighbour's context", &format!("{} of {} chunks differ", foreign, tried));
+    rep.check(&name(a, "window"), foreign == 0, "the same props from a neighbour's context", &format!("{} of {} chunks differ", foreign, tried));
 
     let w = world_of(a, true);
     let mut props: Vec<Obstacle> = Vec::new();
@@ -321,7 +339,7 @@ fn check_area(rep: &mut Report, a: &Area) {
             }
         }
     }
-    rep.check(&id("road"), on_road == 0 && in_junction == 0 && on_airfield == 0, "nothing solid on a road, a junction or an airfield", &format!("{} on a road, {} in a junction, {} on an airfield or its track", on_road, in_junction, on_airfield));
+    rep.check(&name(a, "road"), on_road == 0 && in_junction == 0 && on_airfield == 0, "nothing solid on a road, a junction or an airfield", &format!("{} on a road, {} in a junction, {} on an airfield or its track", on_road, in_junction, on_airfield));
 
     // paths and drives: nothing solid stands on one (a chunk's strips against all the prop obstacles)
     let mut blocked = 0;
@@ -353,7 +371,7 @@ fn check_area(rep: &mut Report, a: &Area) {
             }
         }
     }
-    rep.check(&id("paths"), blocked == 0 && strips > 0, "door paths and drives are free", &format!("{} strips, {} things on them", strips, blocked));
+    rep.check(&name(a, "paths"), blocked == 0 && strips > 0, "door paths and drives are free", &format!("{} strips, {} things on them", strips, blocked));
 
     // parked cars: nothing overlaps one, nor lies where it drives to leave
     let mut cars: Vec<Parked> = Vec::new();
@@ -366,7 +384,7 @@ fn check_area(rep: &mut Report, a: &Area) {
     let mut hemmed = 0;
     for c in cars.iter() {
         for k in -3..4 {
-            let s = CarState::at(c.x + c.angle.cos() * 50.0 * (k as f64), c.y + c.angle.sin() * 50.0 * (k as f64), c.angle);
+            let s = CarState::at(c.x + (cos(c.angle as f32) as f64) * 50.0 * (k as f64), c.y + (sin(c.angle as f32) as f64) * 50.0 * (k as f64), c.angle);
             let mut hit = false;
             for o in props.iter() {
                 if (o.x - s.x).abs() < 200.0 && (o.y - s.y).abs() < 200.0 && hits_obstacle(&s, o) {
@@ -382,7 +400,7 @@ fn check_area(rep: &mut Report, a: &Area) {
             }
         }
     }
-    rep.check(&id("cars"), hemmed == 0 && cars.len() > 0, "every parked car is free to leave", &format!("{} parked cars, {} hemmed in", cars.len(), hemmed));
+    rep.check(&name(a, "cars"), hemmed == 0 && cars.len() > 0, "every parked car is free to leave", &format!("{} parked cars, {} hemmed in", cars.len(), hemmed));
 
     // houses, trees, rocks
     let mut in_house = 0;
@@ -402,7 +420,7 @@ fn check_area(rep: &mut Report, a: &Area) {
             }
         }
     }
-    rep.check(&id("solid"), in_house == 0 && in_tree == 0 && props.len() > 0, "nothing in a house, a tree or a rock", &format!("{} obstacles of the dressing, {} in houses, {} in trees or rocks", props.len(), in_house, in_tree));
+    rep.check(&name(a, "solid"), in_house == 0 && in_tree == 0 && props.len() > 0, "nothing in a house, a tree or a rock", &format!("{} obstacles of the dressing, {} in houses, {} in trees or rocks", props.len(), in_house, in_tree));
 
     // the walk: every house of the chunks that have houses
     let mut chunks = 0;
@@ -466,8 +484,8 @@ fn check_area(rep: &mut Report, a: &Area) {
             }
         }
     }
-    rep.check(&id("walk"), no_door == 0 && doors > 0 && chunks >= 12, "from the street to every door", &format!("{} doors in {} chunks, {} shut off", doors, chunks, no_door));
-    rep.check(&id("back"), no_garden == 0 && gardens > 0, "and on into the back garden", &format!("{} gardens, {} shut off", gardens, no_garden));
+    rep.check(&name(a, "walk"), no_door == 0 && doors > 0 && chunks >= 12, "from the street to every door", &format!("{} doors in {} chunks, {} shut off", doors, chunks, no_door));
+    rep.check(&name(a, "back"), no_garden == 0 && gardens > 0, "and on into the back garden", &format!("{} gardens, {} shut off", gardens, no_garden));
 
     // the look off: none of it
     let plain = world_of(a, false);
@@ -479,7 +497,7 @@ fn check_area(rep: &mut Report, a: &Area) {
             fences += 1;
         }
     }
-    rep.check(&id("off"), fences == 0, "with the look off there is none of it", &format!("{} fences", fences));
+    rep.check(&name(a, "off"), fences == 0, "with the look off there is none of it", &format!("{} fences", fences));
 }
 
 // Do two footprints overlap? (Points of the smaller, pushed out of the larger.)
@@ -533,7 +551,7 @@ fn places() {
             if (c.0 - a.x).abs() + (c.1 - a.y).abs() < 2600.0 && n < 12 {
                 n += 1;
                 // the compass heading of its front (0 north, 90 east)
-                let h = (s.fx.atan2(-s.fy).to_degrees() + 360.0) % 360.0;
+                let h = (atan2(s.fx as f32, -s.fy as f32) * 180.0 / PI + 360.0) % 360.0;
                 println!("  house at {:.0} {:.0} floor {:.0} faces {:.0} (origin {:.0} {:.0} front_b {:.0} w {:.0} d {:.0} shift {:.0})", c.0, c.1, s.base, h, s.lcx, s.lcy, s.front_b, s.w, s.d, s.shift);
             }
         }
@@ -547,8 +565,8 @@ fn count() {
         let mut most = 0u32;
         let mut base = 0u64;
         let mut n = 0u64;
-        let mut micros = 0u128;
-        let mut slowest = 0u128;
+        let mut micros = 0u64;
+        let mut slowest = 0u64;
         for dy in -R..(R + 1) {
             for dx in -R..(R + 1) {
                 let cx = chunk_of(a.x) + dx;
@@ -565,7 +583,7 @@ fn count() {
                 let mut obs: Vec<Obstacle> = Vec::new();
                 let start = std::time::Instant::now();
                 add_props(&mut b, &ctx, &rich.pal, &rich.slots[j].hn, &mut obs, cx, cy, true);
-                let took = start.elapsed().as_micros();
+                let took = start.elapsed().as_micros() as u64;
                 micros += took;
                 slowest = slowest.max(took);
                 let t = b.triangle_count() as u32;
@@ -575,7 +593,7 @@ fn count() {
                 n += 1;
             }
         }
-        println!("{}: {} chunks, dressing {} triangles a chunk on average, {} at most; the rest of a rich chunk {} on average; {} us a chunk to work out and build, {} at most", a.tag, n, extra / n, most, base / n, micros / (n as u128), slowest);
+        println!("{}: {} chunks, dressing {} triangles a chunk on average, {} at most; the rest of a rich chunk {} on average; {} us a chunk to work out and build, {} at most", a.tag, n, extra / n, most, base / n, micros / n, slowest);
     }
 }
 
