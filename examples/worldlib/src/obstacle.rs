@@ -11,6 +11,7 @@ pub const KIND_TRUNK: u8 = 1; // a tree: the trunk (and the crown above it)
 pub const KIND_ROCK: u8 = 2;
 pub const KIND_POLE: u8 = 3; // the windsock pole
 pub const KIND_CAR: u8 = 4; // a car that stands (cars.rs puts them into the chunk they are in): a box like a building, flat on top
+pub const KIND_FENCE: u8 = 5; // a fence, hedge, shed or bench of the towns (townprops.rs): a low box, no roof (not a building)
 
 pub const RIDGE_NONE: u8 = 0; // a flat roof: a slab `rise` above the walls
 pub const RIDGE_U: u8 = 1; // the ridge runs along u: the roof falls away with |v|
@@ -52,7 +53,7 @@ impl Obstacle {
 
     // Is the footprint a rectangle (else a circle)?
     pub fn is_box(&self) -> bool {
-        self.kind == KIND_BOX || self.kind == KIND_CAR
+        self.kind == KIND_BOX || self.kind == KIND_CAR || self.kind == KIND_FENCE
     }
 
     // The farthest the obstacle reaches from its centre in plan (a crown counts).

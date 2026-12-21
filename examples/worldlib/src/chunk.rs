@@ -17,6 +17,7 @@ use crate::obstacle::Obstacle;
 use crate::scatter;
 use crate::shapes::{pt, tri_out};
 use crate::town;
+use crate::townprops;
 
 pub const WATER_Y: f64 = -1.5; // game units
 pub const CELLS: usize = 10;
@@ -240,6 +241,9 @@ pub fn build(seed: &Seed, cache: &mut Cache, look: &Look, pal: &Pal, cx: i32, cy
     ch.lift = lift;
     town::add_buildings(&mut b, &ctx, pal, &mut obs, cx, cy, detail);
     scatter::add_scatter(&mut b, &ctx, pal, &ch.hn, &mut obs, cx, cy, detail);
+    if pal.rich {
+        townprops::add_props(&mut b, &ctx, pal, &ch.hn, &mut obs, cx, cy, detail); // fences, lamps, gardens
+    }
     b.finish();
     ch.tris = b.triangle_count() as u32;
     ch.obs = obs;

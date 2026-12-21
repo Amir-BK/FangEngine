@@ -8,6 +8,7 @@
 //   carcheck route N [S]  a tool: the input script (for bridge/snapshot.mjs, mouse and keys only) that walks the real binaries from the
 //                       spawn to the nearest parked car (of style S), gets in and drives N frames along its street (N = 0: stops short
 //                       of the car).
+// The word `look` among the arguments runs the check, or the route, with the richer look on (towns have fences, lamps and gardens).
 // Every number is printed as an integer, a fixed-point text built by hand or the hex of its bits, so the text is the same from every
 // build; tools/check-cars.sh compares them. Exit status 1 if anything fails.
 
@@ -168,9 +169,12 @@ fn parked_hash(list: &[Parked]) -> u64 {
     h
 }
 
-fn new_game(organic: bool) -> Game {
+fn new_game(organic: bool, rich: bool) -> Game {
     let mut g = Game::with_options(8, true, true, false);
     g.world.radius = 8;
+    if rich {
+        g.world.set_rich(true);
+    }
     g.enable_cars();
     if organic {
         g.start_organic();
@@ -241,7 +245,7 @@ fn fouled(g: &Game, s: &CarState) -> bool {
     false
 }
 
-fn check_parked(rep: &mut Report, seed_name: &str, seed_idx: usize, organic: bool) {
+fn check_parked(rep: &mut Report, seed_name: &str, seed_idx: usize, organic: bool, rich: bool) {
     let tag = if organic { "p.organic" } else { "p.grid" };
     let mut a: Vec<Parked> = Vec::new();
     let mut b: Vec<Parked> = Vec::new();
@@ -267,6 +271,7 @@ fn check_parked(rep: &mut Report, seed_name: &str, seed_idx: usize, organic: boo
     // against the built world: every chunk of the area loaded
     let mut w = World::with_max(seed_name, AREA + 2);
     w.set_organic(organic);
+    w.set_rich(rich);
     w.radius = AREA + 2;
     w.stream(0, 0, AREA + 1, 0);
     let mut obs: Vec<Obstacle> = Vec::new();
@@ -346,8 +351,8 @@ fn something_ahead(g: &Game, s: &CarState, ahead: f64) -> bool {
     blocked(&moved, &g.world, None, &mut obs)
 }
 
-fn check_drive(rep: &mut Report) {
-    let mut g = new_game(false);
+fn check_drive(rep: &mut Report, rich: bool) {
+    let mut g = new_game(false, rich);
     settle(&mut g);
     let mut all: Vec<Car> = Vec::new();
     standing(&g, 0, 0, 3, &mut all);
@@ -561,8 +566,8 @@ fn check_drive(rep: &mut Report) {
 }
 
 // Into a parked car from behind: stops dead, not into it. At a lake: never a wheel in the water.
-fn check_crashes(rep: &mut Report) {
-    let mut g = new_game(false);
+fn check_crashes(rep: &mut Report, rich: bool) {
+    let mut g = new_game(false, rich);
     settle(&mut g);
     let mut all: Vec<Car> = Vec::new();
     standing(&g, 0, 0, 3, &mut all);
@@ -716,8 +721,11 @@ fn play(g: &mut Game, keys: u64, dx: i32, script: &mut Vec<(u32, u64, i32)>) {
     }
 }
 
-fn route(drive: u32, style: Option<u8>) {
+fn route(drive: u32, style: Option<u8>, rich: bool) {
     let mut g = Game::with_options(worldlib::world::R_MAX, true, true, false);
+    if rich {
+        g.world.set_rich(true);
+    }
     g.enable_cars();
     let mut script: Vec<(u32, u64, i32)> = Vec::new();
     for _i in 0..200 {
@@ -785,7 +793,15 @@ fn route(drive: u32, style: Option<u8>) {
 }
 
 fn main() {
-    let args: Vec<String> = std::env::args().collect();
+    let mut args: Vec<String> = Vec::new();
+    let mut rich = false;
+    for a in std::env::args() {
+        if a == "look" {
+            rich = true;
+        } else {
+            args.push(a);
+        }
+    }
     if args.len() > 1 && args[1] == "golden" {
         golden();
         return;
@@ -796,16 +812,16 @@ fn main() {
     }
     if args.len() > 2 && args[1] == "route" {
         let style = if args.len() > 3 { Some(args[3].parse::<u8>().unwrap_or(0)) } else { None };
-        route(args[2].parse::<u32>().unwrap_or(0), style);
+        route(args[2].parse::<u32>().unwrap_or(0), style, rich);
         return;
     }
     let mut rep = Report { fails: 0 };
     for i in 0..SEEDS.len() {
-        check_parked(&mut rep, SEEDS[i], i, false);
-        check_parked(&mut rep, SEEDS[i], i, true);
+        check_parked(&mut rep, SEEDS[i], i, false, rich);
+        check_parked(&mut rep, SEEDS[i], i, true, rich);
     }
-    check_drive(&mut rep);
-    check_crashes(&mut rep);
+    check_drive(&mut rep, rich);
+    check_crashes(&mut rep, rich);
     if rep.fails == 0 {
         println!("ALL PASS");
     } else {
