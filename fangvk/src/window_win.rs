@@ -4,12 +4,21 @@
 // the window procedure below; that writes into a State that the Window owns (a Box, so its address is stable) and finds it again
 // through the window's GWLP_USERDATA.
 //
+// Frames during a move or resize: while the title bar or an edge is dragged (or a system menu is open) Windows runs its own message
+// loop inside the dispatch of one message and does not return until the drag ends. So the messages are dispatched on a second
+// fiber (same thread): `poll` switches to it, it empties the queue and switches back. Inside such a loop a window timer runs, and its
+// WM_TIMER switches back from inside the loop, so `poll` returns and a frame is drawn; the next `poll` resumes the loop where it was.
+// Windows timers have a floor of 10 ms and by default tick every 15.6 ms, so during a drag about 65 frames a second are drawn. Where
+// there is no fiber to be had (the thread is one already, as for a second window) `poll` dispatches directly and the picture holds
+// during a drag.
+// FANG_VK_WINTEST=1 with a window that is not shown runs a self-test of this (tools/check-win-window.sh).
+//
 // The key mask is the bridge's (see window.rs for its layout). The letters, digits and punctuation keys are positional, as with the X
 // keycodes of window.rs: they are told by the scan code, so the layout does not move them (on AZERTY the keys where a US keyboard has
 // W A S D still move). The others come from virtual-key codes, which no layout moves; the left and right Shift and Ctrl are told apart
 // by the scan code and the extended-key bit. Escape is reported in the
 // mask like any key and does not close the window: the program decides (a captured mouse is released by it, otherwise it ends the
-// run). Closing the window (WM_CLOSE) sets `closed`. Alt and F10 do not open the system menu (it would stop the frame loop); Alt+F4 works.
+// run). Closing the window (WM_CLOSE) sets `closed`. Alt and F10 do not open the system menu (it would take the keys); Alt+F4 works.
 //
 // Mouse: not captured, as on X, pointer motion is relative look while the RIGHT button is held (deltas between successive
 // WM_MOUSEMOVE; the window holds the mouse capture while any button is down, so motion outside it still arrives). Captured
@@ -113,6 +122,10 @@ fn us_key(scan: usize) -> usize {
 
 const VK_F4: usize = 0x73;
 const CLASS_NAME: &str = "FangEngineWindow";
+const MODAL_TIMER: usize = 1; // the id of the window timer that runs during Windows' modal loops
+const MODAL_SIZE: u8 = 1; // in the move / size loop
+const MODAL_MENU: u8 = 2; // in a menu loop
+const PUMP_STACK: usize = 1 << 20; // reserved for the fiber the window procedure runs on
 
 // Everything the window procedure changes.
 struct State {
@@ -138,6 +151,85 @@ struct State {
     centre_y: i32,
     centre_sx: i32, // and in screen coordinates
     centre_sy: i32,
+    main_fiber: usize, // the fiber the program runs on (0: the messages are dispatched directly, without fibers)
+    pump_fiber: usize, // the fiber that dispatches the messages
+    on_pump: bool,     // `poll` has switched to the pump fiber: only then may the window procedure switch back
+    modal: u8,         // the modal loops Windows is in (MODAL_SIZE, MODAL_MENU); the timer runs while this is not 0
+}
+
+// Dispatches every message of the thread that has arrived (inside a modal loop one of them keeps the call for the whole drag).
+fn dispatch_messages() {
+    let mut msg = MSG { hwnd: 0, message: 0, wParam: 0, lParam: 0, time: 0, pt: POINT { x: 0, y: 0 }, lPrivate: 0 };
+    // SAFETY: a valid out pointer; a null window takes the messages of every window of this thread
+    while unsafe { PeekMessageW(&mut msg, 0, 0, 0, PM_REMOVE) } != 0 {
+        // SAFETY: the message PeekMessageW filled in
+        unsafe { DispatchMessageW(&msg) };
+    }
+}
+
+// The pump fiber: empties the queue, goes back to the program, and again. It never returns (that would end the thread).
+unsafe extern "system" fn pump(param: *mut u8) {
+    let state = param as *const State;
+    loop {
+        dispatch_messages();
+        // SAFETY: the State outlives the fiber (Drop deletes the fiber first), and `main_fiber` is the fiber that switched here
+        unsafe { SwitchToFiber((*state).main_fiber) };
+    }
+}
+
+// Makes the two fibers. Leaves them 0 (direct dispatch) where the thread is a fiber already or Windows refuses.
+fn start_fibers(state: *mut State) {
+    // SAFETY: plain call
+    if unsafe { IsThreadAFiber() } != 0 {
+        return;
+    }
+    // SAFETY: the thread is not a fiber
+    let main = unsafe { ConvertThreadToFiberEx(std::ptr::null_mut(), FIBER_FLAG_FLOAT_SWITCH) };
+    if main == 0 {
+        return;
+    }
+    // SAFETY: `pump` never returns; its argument is the State, which outlives the fiber
+    let fiber = unsafe { CreateFiberEx(0, PUMP_STACK, FIBER_FLAG_FLOAT_SWITCH, pump, state as *mut u8) };
+    if fiber == 0 {
+        // SAFETY: this thread was converted above
+        unsafe { ConvertFiberToThread() };
+        return;
+    }
+    // SAFETY: nothing else refers to the State during these writes
+    unsafe {
+        (*state).main_fiber = main;
+        (*state).pump_fiber = fiber;
+    }
+}
+
+// Goes to the pump fiber until it switches back. No reference to the State is held across the switch: the window procedure writes it.
+fn run_pump(state: *mut State) {
+    // SAFETY: the pointer is the Window's State; the caller is on the main fiber and `pump_fiber` is a live fiber
+    unsafe {
+        (*state).on_pump = true;
+        SwitchToFiber((*state).pump_fiber);
+        (*state).on_pump = false;
+    }
+}
+
+// Windows enters a modal loop: the timer that gets `poll` to return from inside it. Without a timer the loop is not noted (the
+// picture holds, as without fibers).
+fn enter_modal(s: &mut State, which: u8) {
+    // SAFETY: a valid window; no callback, so the timer sends WM_TIMER
+    if s.pump_fiber != 0 && unsafe { SetTimer(s.hwnd, MODAL_TIMER, 1, 0) } != 0 {
+        s.modal |= which;
+    }
+}
+
+fn leave_modal(s: &mut State, which: u8) {
+    if s.modal == 0 {
+        return;
+    }
+    s.modal &= !which;
+    if s.modal == 0 {
+        // SAFETY: a valid window and the timer set on it
+        unsafe { KillTimer(s.hwnd, MODAL_TIMER) };
+    }
 }
 
 fn wide(s: &str) -> Vec<u16> {
@@ -312,6 +404,22 @@ fn handle(s: &mut State, msg: u32, wparam: WPARAM, lparam: LPARAM) -> Option<LRE
             None
         }
         WM_ERASEBKGND => Some(1),
+        WM_ENTERSIZEMOVE => {
+            enter_modal(s, MODAL_SIZE);
+            None
+        }
+        WM_EXITSIZEMOVE => {
+            leave_modal(s, MODAL_SIZE);
+            None
+        }
+        WM_ENTERMENULOOP => {
+            enter_modal(s, MODAL_MENU);
+            None
+        }
+        WM_EXITMENULOOP => {
+            leave_modal(s, MODAL_MENU);
+            None
+        }
         WM_SIZE => {
             if wparam != SIZE_MINIMIZED {
                 let w = lo(lparam) as u16 as i32;
@@ -361,7 +469,7 @@ fn handle(s: &mut State, msg: u32, wparam: WPARAM, lparam: LPARAM) -> Option<LRE
         }
         WM_SYSKEYDOWN | WM_SYSKEYUP => {
             key_event(s, wparam, lparam, msg == WM_SYSKEYDOWN);
-            // Alt+F4 closes the window; every other Alt key would start the system menu, which stops the frame loop
+            // Alt+F4 closes the window; every other Alt key would start the system menu, which takes the keys
             if wparam & 0xFF == VK_F4 {
                 None
             } else {
@@ -453,6 +561,17 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
         // SAFETY: a valid window
         let p = unsafe { GetWindowLongPtrW(hwnd, GWLP_USERDATA) } as *mut State;
         if !p.is_null() {
+            if msg == WM_TIMER && wparam == MODAL_TIMER {
+                // inside a modal loop, dispatched by `poll`: back to the program for a frame; the next `poll` returns here. Read
+                // through the raw pointer: the program changes the State before the switch returns.
+                // SAFETY: as below; `main_fiber` is the fiber that switched to this one
+                unsafe {
+                    if (*p).on_pump && (*p).modal != 0 {
+                        SwitchToFiber((*p).main_fiber);
+                    }
+                }
+                return 0;
+            }
             // SAFETY: the pointer is the Box<State> of the Window, which outlives the window (Drop destroys it first); the
             // procedure runs on the thread that polls, never inside a borrow of the State
             let s = unsafe { &mut *p };
@@ -465,10 +584,163 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
     unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
 }
 
+// The FANG_VK_WINTEST=1 self-test, run from `poll` on a window that is not shown: a move, a resize and a menu loop of Windows' own,
+// each entered and left with posted messages, and a WM_CLOSE inside one. Move and size are asked for in their mouse forms: the
+// keyboard forms (the plain SC_MOVE, SC_SIZE and the arrow keys) move the real cursor, from any desktop. The thread is put on a
+// desktop of its own first, so that nothing of the loops (a menu, a drag outline) is on the screen. Every `poll` that returns inside
+// a loop is one frame.
+struct WinTest {
+    case: usize,   // 0 move, 1 size, 2 menu, 3 close
+    polls: u32,    // polls since the case started
+    inside: u32,   // of them, those that returned inside the modal loop
+    leaving: bool, // the message that ends the loop is posted
+    failed: bool,
+    closing: bool, // WM_CLOSE is posted inside the last loop
+    since: std::time::Instant,
+    sizes: Vec<(i32, i32)>, // the client sizes seen inside the size loop
+}
+
+const WINTEST_FRAMES: u32 = 40;
+const WINTEST_CASES: [&str; 4] = ["move", "size", "menu", "close"];
+
+// Puts the thread on a new desktop (which is never the one on the screen). It must have no window yet.
+fn private_desktop() -> bool {
+    let name = wide("FangEngineWinTest");
+    // SAFETY: a valid name, the other arguments are the documented nulls
+    let desktop = unsafe { CreateDesktopW(name.as_ptr(), std::ptr::null(), std::ptr::null(), 0, GENERIC_ALL, std::ptr::null()) };
+    // SAFETY: the handle is the one just made (kept open until the process ends)
+    desktop != 0 && unsafe { SetThreadDesktop(desktop) } != 0
+}
+
+// The mouse forms of move and size only start with the left button down: this says so to this thread alone.
+fn wintest_button(down: bool) {
+    let mut keys = [0u8; 256];
+    keys[1] = if down { 0x80 } else { 0 }; // VK_LBUTTON
+    // SAFETY: the 256 bytes the call reads
+    unsafe { SetKeyboardState(keys.as_ptr()) };
+}
+
+// The self-test's resize from outside the size loop; a height of 0 leaves no client area.
+fn wintest_resize(hwnd: HWND, w: i32, h: i32) {
+    let mut rect = RECT { left: 0, top: 0, right: w, bottom: h };
+    // SAFETY: a valid rectangle
+    unsafe { AdjustWindowRectEx(&mut rect, WS_OVERLAPPEDWINDOW, 0, 0) };
+    let outer = if h == 0 { 0 } else { rect.bottom - rect.top };
+    // SAFETY: a valid window
+    unsafe { SetWindowPos(hwnd, 0, 0, 0, rect.right - rect.left, outer, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE) };
+    let mut client = RECT { left: 0, top: 0, right: 0, bottom: 0 };
+    // SAFETY: a valid window and out pointer
+    unsafe { GetClientRect(hwnd, &mut client) };
+    eprintln!("wintest: inside the size loop: asked for a client of {}x{}, it is {}x{}", w, h, client.right, client.bottom);
+}
+
+impl WinTest {
+    fn new() -> WinTest {
+        WinTest { case: 0, polls: 0, inside: 0, leaving: false, failed: false, closing: false, since: std::time::Instant::now(), sizes: Vec::new() }
+    }
+
+    fn fail(&mut self, s: &mut State, why: &str) {
+        eprintln!("wintest: FAIL {}: {}", WINTEST_CASES[self.case], why);
+        self.failed = true;
+        s.closed = true; // ends the run
+    }
+
+    // Before a `poll` dispatches: posts what the case needs next. The result is a client size the caller is to set now (setting it
+    // runs the window procedure, so it cannot be done here, where the State is borrowed).
+    fn step(&mut self, s: &mut State) -> Option<(i32, i32)> {
+        let mut resize = None;
+        if self.failed || self.closing {
+            return None;
+        }
+        let hwnd = s.hwnd;
+        let post = |msg: u32, wparam: usize, lparam: isize| {
+            // SAFETY: a valid window of this thread
+            unsafe { PostMessageW(hwnd, msg, wparam, lparam) };
+        };
+        self.polls += 1;
+        // the first polls of the run are left alone; then the loop is asked for
+        if self.case == 0 && self.polls < 20 {
+            return None;
+        }
+        let start = if self.case == 0 { 20 } else { 2 };
+        if self.polls == start {
+            wintest_button(self.case != 2);
+            match self.case {
+                1 => post(WM_SYSCOMMAND, SC_SIZE_BOTTOMRIGHT, 0),
+                2 => post(WM_SYSCOMMAND, SC_KEYMENU, 32),
+                _ => post(WM_SYSCOMMAND, SC_MOVE_MOUSE, 0),
+            }
+            return None;
+        }
+        if s.modal != 0 {
+            if self.inside == 0 {
+                self.since = std::time::Instant::now();
+            }
+            self.inside += 1;
+            if self.case == 1 {
+                let size = (s.width, s.height);
+                if self.sizes.last() != Some(&size) {
+                    self.sizes.push(size);
+                }
+                // sizes set from outside the loop, one of them with no client area (there is no mouse to drag the edge with)
+                let other = if self.inside == 15 { Some((800, 450)) } else if self.inside == 22 { Some((400, 0)) } else if self.inside == 30 { Some((960, 540)) } else { None };
+                resize = other;
+            }
+            if self.inside >= WINTEST_FRAMES && !self.leaving {
+                self.leaving = true;
+                if self.case == 3 {
+                    self.closing = true;
+                    post(WM_CLOSE, 0, 0);
+                } else if self.case == 2 {
+                    post(WM_CANCELMODE, 0, 0);
+                } else {
+                    wintest_button(false);
+                    post(WM_LBUTTONUP, 0, 0); // the button that the drag is of is let go
+                }
+            }
+            if self.inside > 10 * WINTEST_FRAMES {
+                self.fail(s, "the modal loop does not end");
+            }
+        } else if self.inside > 0 {
+            // out of the loop again
+            if self.inside < WINTEST_FRAMES {
+                self.fail(s, "the modal loop ended by itself");
+                return None;
+            }
+            let ms = (self.since.elapsed().as_micros() as f64) / 1000.0 / (self.inside as f64);
+            eprintln!("wintest: PASS {}: {} frames inside the modal loop ({:.1} ms each), then out of it", WINTEST_CASES[self.case], self.inside, ms);
+            if self.case == 1 {
+                eprintln!("wintest: client sizes seen inside the size loop: {:?}", self.sizes);
+                if self.sizes.len() < 3 {
+                    self.fail(s, "the size did not change inside the loop");
+                    return None;
+                }
+            }
+            self.case += 1;
+            self.polls = 0;
+            self.inside = 0;
+            self.leaving = false;
+        } else if self.polls > start + 20 {
+            self.fail(s, "no modal loop was entered");
+        }
+        resize
+    }
+
+    // When the window goes: `unwound` says that no modal loop was left suspended.
+    fn verdict(&self, unwound: bool) {
+        let ok = !self.failed && self.closing && self.inside >= WINTEST_FRAMES && unwound;
+        if self.closing {
+            eprintln!("wintest: {} close: {} frames inside the modal loop, WM_CLOSE inside it, loop left: {}", if ok { "PASS" } else { "FAIL" }, self.inside, unwound);
+        }
+        eprintln!("wintest: {}", if ok { "PASS" } else { "FAIL" });
+    }
+}
+
 pub struct Window {
     state: *mut State,
     hwnd: HWND,
     instance: HINSTANCE,
+    test: Option<WinTest>,
 }
 
 impl Window {
@@ -537,7 +809,21 @@ impl Window {
             centre_y: 0,
             centre_sx: 0,
             centre_sy: 0,
+            main_fiber: 0,
+            pump_fiber: 0,
+            on_pump: false,
+            modal: 0,
         }));
+        // the self-test only ever runs on a window that is not shown, and on a desktop of its own
+        let testing = !show && match std::env::var("FANG_VK_WINTEST") {
+            Ok(v) => v == "1",
+            Err(_) => false,
+        };
+        if testing && !private_desktop() {
+            // SAFETY: the State was made above and no window has it
+            drop(unsafe { Box::from_raw(state) });
+            return Err("FANG_VK_WINTEST: cannot make a desktop for the test".to_string());
+        }
         let full_title = wide(&format!("{} - click to capture the mouse, Esc releases it", title));
         // SAFETY: valid strings; the last argument is the State's address, which WM_NCCREATE hands to the window procedure
         let hwnd = unsafe { CreateWindowExW(0, class.as_ptr(), full_title.as_ptr(), WS_OVERLAPPEDWINDOW, CW_USEDEFAULT, CW_USEDEFAULT, rect.right - rect.left, rect.bottom - rect.top, 0, 0, instance, state as usize) };
@@ -546,7 +832,8 @@ impl Window {
             drop(unsafe { Box::from_raw(state) });
             return Err("cannot create a window".to_string());
         }
-        let mut w = Window { state: state, hwnd: hwnd, instance: instance };
+        start_fibers(state);
+        let mut w = Window { state: state, hwnd: hwnd, instance: instance, test: if testing { Some(WinTest::new()) } else { None } };
         let mut client = RECT { left: 0, top: 0, right: 0, bottom: 0 };
         // SAFETY: a valid window and out pointer
         unsafe { GetClientRect(hwnd, &mut client) };
@@ -573,8 +860,9 @@ impl Window {
     }
 
     fn sm(&mut self) -> &mut State {
-        // SAFETY: the State lives as long as the Window; the window procedure only runs inside `poll`, `resize` and `drop`, which
-        // hold no borrow of it across the call that dispatches
+        // SAFETY: the State lives as long as the Window; the window procedure only runs inside `poll`, `resize` and `drop` (and
+        // whatever else on this thread makes Windows send a message), which hold no borrow of it across the call that dispatches.
+        // A pump fiber suspended in the window procedure holds no borrow of it either
         unsafe { &mut *self.state }
     }
 
@@ -668,13 +956,22 @@ impl Window {
         Ok(())
     }
 
-    // Handles every message that has arrived.
+    // Handles every message that has arrived. While Windows is in its move, size or menu loop this returns at each tick of the
+    // timer with the loop suspended, so that the caller can draw.
     pub fn poll(&mut self) -> Result<(), String> {
-        let mut msg = MSG { hwnd: 0, message: 0, wParam: 0, lParam: 0, time: 0, pt: POINT { x: 0, y: 0 }, lPrivate: 0 };
-        // SAFETY: a valid out pointer; a null window takes the messages of every window of this thread
-        while unsafe { PeekMessageW(&mut msg, 0, 0, 0, PM_REMOVE) } != 0 {
-            // SAFETY: the message PeekMessageW filled in
-            unsafe { DispatchMessageW(&msg) };
+        let state = self.state;
+        if let Some(t) = self.test.as_mut() {
+            // SAFETY: the State lives as long as the Window; nothing else refers to it during `step`, which calls nothing that sends
+            // a message
+            let resize = t.step(unsafe { &mut *state });
+            if let Some((w, h)) = resize {
+                wintest_resize(self.hwnd, w, h);
+            }
+        }
+        if self.s().pump_fiber == 0 {
+            dispatch_messages();
+        } else {
+            run_pump(state);
         }
         Ok(())
     }
@@ -683,10 +980,35 @@ impl Window {
 impl Drop for Window {
     fn drop(&mut self) {
         end_capture(self.sm());
+        // closed (or done) in the middle of a drag or a menu: end Windows' loop and let the pump fiber run out of it. The timer is
+        // still on, so every switch comes back.
+        if self.s().modal != 0 && !std::thread::panicking() {
+            // SAFETY: a valid window
+            unsafe { SendMessageW(self.hwnd, WM_CANCELMODE, 0, 0) };
+            let mut tries = 0;
+            while self.s().modal != 0 && tries < 100 {
+                run_pump(self.state);
+                tries += 1;
+            }
+        }
+        if let Some(t) = self.test.as_ref() {
+            t.verdict(self.s().modal == 0);
+        }
+        if self.s().modal != 0 {
+            // SAFETY: a valid window and the timer set on it
+            unsafe { KillTimer(self.hwnd, MODAL_TIMER) };
+        }
         if self.hwnd != 0 {
             // SAFETY: a valid window, not used again
             unsafe { DestroyWindow(self.hwnd) };
             self.hwnd = 0;
+        }
+        if self.s().pump_fiber != 0 {
+            // SAFETY: the pump fiber is not the running one and is not switched to again; then the thread is a plain thread again
+            unsafe {
+                DeleteFiber(self.s().pump_fiber);
+                ConvertFiberToThread();
+            }
         }
         // SAFETY: the State was made by Box::into_raw in `open_shown` and the window that pointed at it is gone
         drop(unsafe { Box::from_raw(self.state) });

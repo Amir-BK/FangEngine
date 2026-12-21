@@ -1305,7 +1305,7 @@ fn run_window(width: i32, height: i32, explicit_size: bool) {
         if let Err(e) = window.poll() {
             fail("window", e);
         }
-        // Windows keeps `poll` inside its own loop while the window is dragged or resized: that time is not a frame's, so the
+        // `poll` returns during a drag or resize too (window_win.rs); if the window system still holds it, that time is not a frame's, so the
         // clock starts again (no long step, and nothing in the frame times)
         if micros(t) > STALL_US {
             last = Instant::now();

@@ -1,6 +1,6 @@
 // fangvk::win32 - hand-written bindings for the part of the Windows API (kernel32 and user32) that the Windows window uses
 // (window_win.rs): a window class and a window, the message queue, the cursor, the clip rectangle, raw mouse input and DPI
-// awareness; and the Vulkan Win32 surface (VK_KHR_win32_surface, exported by the loader, vulkan-1.dll). Written from the headers
+// awareness; fibers, a window timer and a second desktop (for the frames during a move or resize, and their self-test); and the Vulkan Win32 surface (VK_KHR_win32_surface, exported by the loader, vulkan-1.dll). Written from the headers
 // (winuser.h, vulkan_win32.h). Only the Windows build compiles this file (lib.rs); the layout check (tools/check-vk-layout.sh) reads
 // sys.rs and xcb.rs only and does not cover these declarations.
 // Handles are pointers in C and usize here, as the Vulkan dispatchable handles are; a LRESULT or LPARAM is isize, a WPARAM usize.
@@ -71,6 +71,22 @@ pub const WM_MBUTTONDOWN: u32 = 0x0207;
 pub const WM_MBUTTONUP: u32 = 0x0208;
 pub const WM_MOUSEWHEEL: u32 = 0x020A;
 pub const WM_CAPTURECHANGED: u32 = 0x0215;
+pub const WM_CANCELMODE: u32 = 0x001F;
+pub const WM_SYSCOMMAND: u32 = 0x0112;
+pub const WM_TIMER: u32 = 0x0113;
+pub const WM_ENTERMENULOOP: u32 = 0x0211;
+pub const WM_EXITMENULOOP: u32 = 0x0212;
+pub const WM_ENTERSIZEMOVE: u32 = 0x0231;
+pub const WM_EXITSIZEMOVE: u32 = 0x0232;
+// the low four bits say the mouse form, which drags from where the cursor is (the plain SC_MOVE and SC_SIZE are the keyboard's)
+pub const SC_SIZE_BOTTOMRIGHT: usize = 0xF000 + 8;
+pub const SC_MOVE_MOUSE: usize = 0xF010 + 2;
+pub const SC_KEYMENU: usize = 0xF100;
+
+pub const FIBER_FLAG_FLOAT_SWITCH: u32 = 1;
+pub const GENERIC_ALL: u32 = 0x10000000;
+
+pub type FIBER_ROUTINE = unsafe extern "system" fn(*mut u8);
 
 // virtual-key codes the window maps to the FANG key mask
 pub const VK_BACK: usize = 0x08;
@@ -163,6 +179,13 @@ pub const RAWINPUT_LASTY_OFFSET: usize = 40;
 #[link(name = "kernel32")]
 unsafe extern "system" {
     pub fn GetModuleHandleW(name: *const u16) -> HINSTANCE;
+    // fibers (a fiber is a usize here, as the handles are)
+    pub fn IsThreadAFiber() -> i32;
+    pub fn ConvertThreadToFiberEx(param: *mut u8, flags: u32) -> usize;
+    pub fn ConvertFiberToThread() -> i32;
+    pub fn CreateFiberEx(stack_commit: usize, stack_reserve: usize, flags: u32, start: FIBER_ROUTINE, param: *mut u8) -> usize;
+    pub fn SwitchToFiber(fiber: usize);
+    pub fn DeleteFiber(fiber: usize);
 }
 
 #[link(name = "user32")]
@@ -190,6 +213,13 @@ unsafe extern "system" {
     pub fn RegisterRawInputDevices(devices: *const RAWINPUTDEVICE, count: u32, size: u32) -> i32;
     pub fn GetRawInputData(raw: usize, command: u32, data: *mut u8, size: *mut u32, header_size: u32) -> u32;
     pub fn SetProcessDpiAwarenessContext(context: isize) -> i32;
+    pub fn SetTimer(hwnd: HWND, id: usize, elapse_ms: u32, proc_: usize) -> usize;
+    pub fn KillTimer(hwnd: HWND, id: usize) -> i32;
+    pub fn PostMessageW(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> i32;
+    pub fn SendMessageW(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT;
+    pub fn CreateDesktopW(name: *const u16, device: *const u16, devmode: *const u8, flags: u32, access: u32, security: *const u8) -> usize;
+    pub fn SetThreadDesktop(desktop: usize) -> i32;
+    pub fn SetKeyboardState(state: *const u8) -> i32; // the calling thread's idea of the keys, nothing outside it
 }
 
 // ---- the Vulkan loader (vulkan-1.dll; the build script links an import library made from the names in sys.rs and here) -----
