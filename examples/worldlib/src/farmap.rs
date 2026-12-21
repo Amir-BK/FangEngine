@@ -133,9 +133,10 @@ impl Layer {
     // What the far map says about the ground at a world point, from the one bilinear cell that holds it (so a caller that wants the height,
     // the slope, the lowest corner and the forest share pays for four texel reads, not four calls): `h` is `height_at`, `slope` the rise over
     // the run of that cell's surface at the point, `low` the lowest of the cell's four heights, `share` the share of forest (0..1,
-    // bilinear). In a cell by a lake the heights are the basin's and not the land's (see the top), and `low` tells of the water instead:
-    // below WATER_Y where the pass draws water at the point, below WATER_Y + 5 within about 10 m of it, higher everywhere else. None where
-    // the cell is not inside the map (a point within a texel of its edge).
+    // bilinear). In a cell by a lake the heights are the basin's and not the land's (see the top), so there `low` tells of the water
+    // instead: below WATER_Y where the pass draws water at the point, below WATER_Y + 5 within about 10 m of it, higher everywhere else;
+    // and `h` is not below zero on dry ground, where the basin dips under it (a caller takes h < 0 for water). None where the cell is not
+    // inside the map (a point within a texel of its edge).
     pub fn ground_at(&self, x: f64, y: f64) -> Option<Ground> {
         let gx = (x - self.ox) / TEXEL - 0.5;
         let gy = (y - self.oy) / TEXEL - 0.5;
@@ -156,7 +157,7 @@ impl Layer {
         let h10 = (self.height[k10] as f64) * HSPAN / 65535.0 - HZERO;
         let h01 = (self.height[k01] as f64) * HSPAN / 65535.0 - HZERO;
         let h11 = (self.height[k11] as f64) * HSPAN / 65535.0 - HZERO;
-        let h = (h00 * (1.0 - u) + h10 * u) * (1.0 - v) + (h01 * (1.0 - u) + h11 * u) * v;
+        let mut h = (h00 * (1.0 - u) + h10 * u) * (1.0 - v) + (h01 * (1.0 - u) + h11 * u) * v;
         let dx = ((h10 - h00) * (1.0 - v) + (h11 - h01) * v) / TEXEL;
         let dy = ((h01 - h00) * (1.0 - u) + (h11 - h10) * u) / TEXEL;
         let a00 = self.color[k00 * 4 + 3] as f64;
@@ -173,6 +174,9 @@ impl Layer {
             // the disc back from the four texels, as far.frag has it
             let q = (((s00 as f64) * (1.0 - u) + (s10 as f64) * u) * (1.0 - v) + ((s01 as f64) * (1.0 - u) + (s11 as f64) * u) * v) / Q_STEPS - Q_ZERO - u * (1.0 - u) - v * (1.0 - v);
             low = WATER_Y + q * (5.0 / SHORE_KEEP);
+            if q >= 0.0 {
+                h = h.max(0.0);
+            }
         }
         Some(Ground { h: h, slope: (dx * dx + dy * dy).sqrt(), low: low, share: share })
     }
