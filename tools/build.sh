@@ -14,7 +14,7 @@ L=$REPO/rattle/library
 RATTLE=${RATTLE:-$REPO/rattle/build/rattle}
 [ -x "$RATTLE" ] || RATTLE=$REPO/rattle/build/stage2/rattle
 [ -x "$RATTLE" ] || { echo "error: no Rattle compiler found; run tools/bootstrap-rattle.sh" >&2; exit 1; }
-EXAMPLES=${EXAMPLES:-"asteroids demo world worldcheck worldbench radiance"}
+EXAMPLES=${EXAMPLES:-"asteroids demo world worldcheck worldbench radiance flightcheck flightview"}
 OUT_SUFFIX=${OUT_SUFFIX:-}
 
 # Compile from a copy on the Linux filesystem, which is much faster than a Windows mount under WSL.
@@ -26,6 +26,7 @@ for ex in $EXAMPLES; do
   DEPS=core,std,fang
   EXTRA=""
   case $ex in
+    flightcheck|flightview) DEPS=core,std,fang,flightlib; EXTRA="flightlib=$W/examples/flightlib/src/lib.rs,core,std,fang" ;;
     world) DEPS=core,std,fang,worldgen,worldlib; EXTRA="worldgen=$W/examples/worldgen/src/lib.rs,core,std worldlib=$W/examples/worldlib/src/lib.rs,core,std,fang,worldgen" ;;
     world*) DEPS=core,std,fang,worldgen; EXTRA="worldgen=$W/examples/worldgen/src/lib.rs,core,std" ;;
   esac

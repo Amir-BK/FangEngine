@@ -1,0 +1,830 @@
+// model - a rigid-body flight model of the An-2, simple enough to read.
+//
+// Frames: see geom.rs. Body axes are the model frame (X right, Y up, nose to -Z); a pitch rate is the body X rate (nose up
+// positive), a roll rate is minus the body Z rate (right wing down positive) and a yaw rate is minus the body Y rate (nose right
+// positive). World axes: X east, Y up, Z south; heading 0 is north (-Z), 90 degrees is east (+X).
+//
+// The step is fixed at 120 Hz: `Plane::step(dt, ..)` collects the caller's dt and runs as many substeps as it holds, so a given
+// sequence of inputs gives the same flight whatever frame rate drives it (to within the time left over in the collector).
+//
+// What it models: lift and drag from the angle of attack with a flap- and slat-dependent stall that mushes rather than snaps,
+// sideslip force, control and damping moments in all three axes proportional to the dynamic pressure, a propeller whose thrust
+// falls with airspeed, a slipstream that adds dynamic pressure over the wing roots and the tail (so the controls bite and the wing
+// lifts during the take-off roll and at the stall), engine torque, ground effect, three wheels as spring dampers with rolling,
+// braking and side friction (deadbeat, so a parked plane really stands still), a steerable tail wheel, and crash detection.
+
+use fang::math::{atan2, clamp, Mat4, Quat, Vec3, PI};
+
+use crate::an2::{self, Pose, Surfaces};
+use crate::geom::*;
+
+pub const GRAVITY: f32 = 9.80665;
+const RHO0: f32 = 1.225;
+pub const MASS: f32 = 4500.0;
+pub const STEP: f32 = 1.0 / 120.0;
+
+const S_WING: f32 = WING_AREA;
+const CHORD: f32 = 2.4;
+const SPAN_REF: f32 = 18.2;
+const I_PITCH: f32 = 22000.0; // about the body X axis
+const I_YAW: f32 = 33000.0; // about the body Y axis
+const I_ROLL: f32 = 16000.0; // about the body Z axis
+
+// Lift: slope per radian, the zero-lift angle (clean and the shift the flaps give), the stall angle measured from zero lift.
+const CL_SLOPE: f32 = 5.0;
+const ALPHA0: f32 = -0.05;
+const ALPHA0_FLAP: f32 = -0.17; // extra zero-lift angle at full flaps (about +0.85 CL)
+const X_STALL: f32 = 0.45; // stall angle from the zero-lift angle, clean (the slats are what makes it this large)
+const X_STALL_FLAP: f32 = 0.12; // extra stall range from the zero-lift angle that full flaps add (the angle itself drops)
+// Drag
+const CD0: f32 = 0.036;
+const CD0_FLAP: f32 = 0.045;
+const K_INDUCED: f32 = 0.14;
+// Moments
+const CM0: f32 = 0.115;
+const CM0_FLAP: f32 = -0.11;
+const CM_ALPHA: f32 = -1.4;
+const CM_ELEV: f32 = 1.2; // per radian of elevator
+const CM_Q: f32 = -14.0;
+const MAX_ELEV: f32 = 0.44; // radians of elevator at full stick
+const CL_AIL: f32 = 0.05; // per unit of aileron
+const CL_P: f32 = -0.45;
+const CL_BETA: f32 = -0.09;
+const CL_R: f32 = 0.10;
+const CN_BETA: f32 = 0.12;
+const CN_RUD: f32 = 0.07; // per radian
+const MAX_RUD: f32 = 0.44;
+const CN_R: f32 = -0.40;
+const CN_AIL: f32 = -0.006;
+const CY_BETA: f32 = -0.55;
+// Engine
+const P_MAX: f32 = 745000.0;
+const T_STATIC: f32 = 14500.0;
+const DISC_AREA: f32 = 10.18;
+const FS_WING: f32 = 0.08; // share of the slipstream's dynamic pressure that reaches the wing
+const FS_TAIL: f32 = 0.10;
+const ENGINE_TORQUE_MAX: f32 = 3200.0; // N m at full power
+// Landing gear
+const GEAR_K: f32 = 170000.0; // N per metre, per main wheel
+const GEAR_C: f32 = 14000.0; // N s per metre
+const TAIL_K: f32 = 60000.0;
+const TAIL_C: f32 = 6000.0;
+const HARD_LANDING_LOAD: f32 = 95000.0; // N on one main wheel
+const MAIN_BRAKE_MU: f32 = 0.45;
+
+#[derive(Clone, Copy, PartialEq)]
+pub enum Surface {
+    Runway,
+    Grass,
+    Dirt,
+    Sand,
+    Water,
+}
+
+impl Surface {
+    // rolling resistance coefficient
+    fn rolling(self) -> f32 {
+        match self {
+            Surface::Runway => 0.02,
+            Surface::Grass => 0.045,
+            Surface::Dirt => 0.06,
+            Surface::Sand => 0.12,
+            Surface::Water => 0.5,
+        }
+    }
+    // side (tyre) friction coefficient
+    fn grip(self) -> f32 {
+        match self {
+            Surface::Runway => 0.9,
+            Surface::Grass => 0.65,
+            Surface::Dirt => 0.6,
+            Surface::Sand => 0.5,
+            Surface::Water => 0.1,
+        }
+    }
+}
+
+// What the world tells the flight model: the ground height (metres, the same axes as the plane) and its surface under a point.
+pub trait Ground {
+    fn height(&self, x: f32, z: f32) -> f32;
+    fn surface(&self, x: f32, z: f32) -> Surface;
+}
+
+// Level ground of one surface at one height.
+pub struct FlatGround {
+    pub level: f32,
+    pub surface: Surface,
+}
+
+impl FlatGround {
+    pub fn new(level: f32, surface: Surface) -> FlatGround {
+        FlatGround { level: level, surface: surface }
+    }
+}
+
+impl Ground for FlatGround {
+    fn height(&self, _x: f32, _z: f32) -> f32 {
+        self.level
+    }
+    fn surface(&self, _x: f32, _z: f32) -> Surface {
+        self.surface
+    }
+}
+
+#[derive(Clone, Copy, PartialEq)]
+pub enum Crash {
+    None,
+    HardLanding,
+    WingTip,
+    Nose,
+    Belly,
+    Tail,
+    Water,
+}
+
+impl Crash {
+    pub fn name(self) -> &'static str {
+        match self {
+            Crash::None => "none",
+            Crash::HardLanding => "hard landing",
+            Crash::WingTip => "wing tip strike",
+            Crash::Nose => "nose / propeller strike",
+            Crash::Belly => "belly strike",
+            Crash::Tail => "tail strike",
+            Crash::Water => "water",
+        }
+    }
+}
+
+// The pilot's inputs. elevator: +1 pulls the nose up; aileron: +1 rolls right; rudder: +1 yaws right; throttle 0..1; flaps 0..1
+// (the An-2's take-off setting is about 0.5, landing 1.0); brakes 0..1; trim -1..1 shifts the elevator's zero (+ nose up).
+// With `assist` on, the elevator asks for a climb angle (0 holds the flight path level), the aileron for a bank angle (0 holds
+// wings level) and the rudder is coordinated automatically; on the ground the assist does nothing. `engine` false cuts the engine.
+#[derive(Clone, Copy)]
+pub struct Controls {
+    pub elevator: f32,
+    pub aileron: f32,
+    pub rudder: f32,
+    pub throttle: f32,
+    pub flaps: f32,
+    pub brakes: f32,
+    pub trim: f32,
+    pub assist: bool,
+    pub engine: bool,
+}
+
+impl Controls {
+    pub fn new() -> Controls {
+        Controls { elevator: 0.0, aileron: 0.0, rudder: 0.0, throttle: 0.0, flaps: 0.0, brakes: 0.0, trim: 0.0, assist: false, engine: true }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq)]
+pub enum CameraKind {
+    Chase,
+    Cockpit,
+    FlyBy,
+}
+
+// The instruments.
+#[derive(Clone, Copy)]
+pub struct Readouts {
+    pub ias_kmh: f32,
+    pub ground_speed_kmh: f32,
+    pub altitude_msl: f32,
+    pub altitude_agl: f32,
+    pub vertical_speed: f32, // m/s, + up
+    pub heading_deg: f32,    // 0..360, 0 north
+    pub pitch_deg: f32,
+    pub bank_deg: f32, // + right wing down
+    pub rpm: f32,
+    pub flaps: f32,
+    pub throttle: f32,
+    pub g_load: f32,
+    pub stall_warning: bool,
+    pub on_ground: bool,
+    pub aoa_deg: f32,
+}
+
+#[derive(Clone, Copy)]
+pub struct Plane {
+    pub pos: Vec3,   // centre of gravity, metres
+    pub vel: Vec3,   // m/s, world axes
+    pub att: Quat,   // body -> world
+    pub omega: Vec3, // rad/s, body axes (X pitch up, Y yaw left, Z roll left)
+    pub wind: Vec3,  // m/s, the air's own motion (default calm)
+    pub power: f32,  // engine power fraction 0..1 (lags the throttle)
+    pub throttle: f32,
+    pub rpm: f32,
+    pub flaps: f32,
+    pub elev: f32,
+    pub ail: f32,
+    pub rud: f32,
+    pub brakes: f32,
+    pub prop_angle: f32,
+    pub time: f32,
+    pub crash: Crash,
+    pub wheel_load: [f32; 3], // N on the left main, right main and tail wheel
+    pub g_load: f32,
+    pub alpha: f32,
+    pub stall_frac: f32,
+    ap_int: f32,
+    acc: f32,
+    ground_below: f32,
+    cam_pos: Vec3,
+    cam_dir: Vec3,
+    fly_pos: Vec3,
+}
+
+// The attitude of the plane sitting on its three wheels on level ground: the pitch (nose up) and the height of the centre of
+// gravity above the ground when the wheels just touch.
+pub fn rest_pose() -> (f32, f32) {
+    let dy = MAIN_LEFT.y - TAIL_WHEEL.y;
+    let dz = MAIN_LEFT.z - TAIL_WHEEL.z;
+    let th = atan2(-dy, -dz);
+    let c = fang::math::cos(th);
+    let s = fang::math::sin(th);
+    // height of a contact point after pitching nose up by th: y' = y cos - z sin
+    let h = -(MAIN_LEFT.y * c - MAIN_LEFT.z * s);
+    (th, h)
+}
+
+fn sqrt4(x: f32) -> f32 {
+    x.sqrt().sqrt()
+}
+
+// the lift curve in the angle from zero lift: odd, linear to 70% of the stall angle, rounded to the peak, then a gentle drop
+fn lift_curve(x: f32, xs: f32) -> f32 {
+    let ax = x.abs();
+    let sgn = if x < 0.0 { -1.0 } else { 1.0 };
+    let x1 = 0.7 * xs;
+    let peak = CL_SLOPE * (x1 + 0.5 * (xs - x1));
+    let v;
+    if ax <= x1 {
+        v = CL_SLOPE * ax;
+    } else if ax <= xs {
+        let d = ax - x1;
+        v = CL_SLOPE * x1 + CL_SLOPE * d - CL_SLOPE * d * d / (2.0 * (xs - x1));
+    } else {
+        // post-stall: 35% down over the next 0.15 rad, then toward the flat-plate curve
+        let u = clamp((ax - xs) / 0.15, 0.0, 1.0);
+        let low = peak * (1.0 - 0.35 * u);
+        let w = clamp((ax - xs - 0.15) / 0.5, 0.0, 1.0);
+        let fp = 1.1 * fang::math::sin(2.0 * ax);
+        v = low * (1.0 - w) + fp * w;
+    }
+    sgn * v
+}
+
+impl Plane {
+    // A plane parked on level ground at (x, z) with `heading` (radians, 0 north, clockwise), ground at height `ground`, engine idle.
+    pub fn parked(x: f32, z: f32, heading: f32, ground: f32) -> Plane {
+        let (th, h) = rest_pose();
+        let mut p = Plane::blank(Vec3::new(x, ground + h, z), heading);
+        p.att = attitude(heading, th, 0.0);
+        p.update_cameras();
+        p.cam_pos = p.chase_target();
+        p.fly_pos = p.pos + Vec3::new(22.0, 4.0, 22.0);
+        p
+    }
+
+    // A plane with its centre of gravity at `pos`, level, flying at `speed` m/s along `heading`. (`pos` is where the centre of
+    // gravity is: a position near the ground needs `parked`.)
+    pub fn new(pos: Vec3, heading: f32) -> Plane {
+        Plane::airborne(pos, heading, 0.0)
+    }
+
+    pub fn airborne(pos: Vec3, heading: f32, speed: f32) -> Plane {
+        let mut p = Plane::blank(pos, heading);
+        p.vel = attitude(heading, 0.0, 0.0).rotate(Vec3::new(0.0, 0.0, -speed));
+        p.power = 0.5;
+        p.throttle = 0.5;
+        p.rpm = 1500.0;
+        let trim = trim_elevator(speed, 0.0, p.rho());
+        p.elev = trim;
+        p.ap_int = trim;
+        p.cam_pos = p.chase_target();
+        p.fly_pos = p.pos + Vec3::new(22.0, 4.0, 22.0);
+        p
+    }
+
+    fn blank(pos: Vec3, heading: f32) -> Plane {
+        Plane {
+            pos: pos,
+            vel: Vec3::ZERO,
+            att: attitude(heading, 0.0, 0.0),
+            omega: Vec3::ZERO,
+            wind: Vec3::ZERO,
+            power: 0.05,
+            throttle: 0.0,
+            rpm: 700.0,
+            flaps: 0.0,
+            elev: 0.0,
+            ail: 0.0,
+            rud: 0.0,
+            brakes: 0.0,
+            prop_angle: 0.0,
+            time: 0.0,
+            crash: Crash::None,
+            wheel_load: [0.0, 0.0, 0.0],
+            g_load: 1.0,
+            alpha: 0.0,
+            stall_frac: 0.0,
+            ap_int: 0.0,
+            acc: 0.0,
+            ground_below: pos.y,
+            cam_pos: pos,
+            cam_dir: Vec3::new(0.0, 0.0, -1.0),
+            fly_pos: pos,
+        }
+    }
+
+    // Sets the attitude from heading (radians), pitch (nose up) and bank (right wing down), all in radians.
+    pub fn set_attitude(&mut self, heading: f32, pitch: f32, bank: f32) {
+        self.att = attitude(heading, pitch, bank);
+    }
+
+    pub fn crashed(&self) -> bool {
+        self.crash != Crash::None
+    }
+    pub fn crash_reason(&self) -> Crash {
+        self.crash
+    }
+
+    // Advances by `dt` seconds (any size: the collector runs fixed 1/120 s substeps and keeps the remainder).
+    pub fn step<G: Ground>(&mut self, dt: f32, c: &Controls, ground: &G) {
+        self.acc += dt;
+        let mut n = 0;
+        while self.acc >= STEP && n < 600 {
+            self.acc -= STEP;
+            n += 1;
+            self.substep(STEP, c, ground);
+        }
+        if n >= 600 {
+            self.acc = 0.0;
+        }
+        self.update_cameras();
+    }
+
+    fn rho(&self) -> f32 {
+        let h = self.pos.y.max(0.0);
+        RHO0 * (1.0 - 8.3e-5 * h).max(0.4)
+    }
+
+    // body-frame unit axes in the world
+    fn forward(&self) -> Vec3 {
+        self.att.rotate(Vec3::new(0.0, 0.0, -1.0))
+    }
+
+    pub fn bank_pitch_heading(&self) -> (f32, f32, f32) {
+        let f = self.att.rotate(Vec3::new(0.0, 0.0, -1.0));
+        let r = self.att.rotate(Vec3::new(1.0, 0.0, 0.0));
+        let u = self.att.rotate(Vec3::new(0.0, 1.0, 0.0));
+        let hz = (f.x * f.x + f.z * f.z).sqrt();
+        let pitch = atan2(f.y, hz);
+        let bank = atan2(-r.y, u.y);
+        let mut hd = atan2(f.x, -f.z);
+        if hd < 0.0 {
+            hd += 2.0 * PI;
+        }
+        (bank, pitch, hd)
+    }
+
+    fn substep<G: Ground>(&mut self, h: f32, c: &Controls, ground: &G) {
+        if self.crash != Crash::None {
+            self.time += h;
+            return;
+        }
+        let rho = self.rho();
+        let sigma = rho / RHO0;
+        let vrel = self.vel - self.wind;
+        let vb = self.att.conjugate().rotate(vrel);
+        let va = vb.length();
+        let u = -vb.z; // forward airspeed
+        let alpha = if va > 0.5 { atan2(-vb.y, u) } else { 0.0 };
+        let vh = (vb.y * vb.y + vb.z * vb.z).sqrt();
+        let beta = if va > 0.5 { atan2(vb.x, vh) } else { 0.0 };
+        self.alpha = alpha;
+        let q_dyn = 0.5 * rho * va * va;
+        let (bank, _pitch, _hd) = self.bank_pitch_heading();
+        let p_roll = -self.omega.z;
+        let q_pitch = self.omega.x;
+        let r_yaw = -self.omega.y;
+
+        // ---- stall state
+        let flap = self.flaps;
+        let xs = X_STALL + X_STALL_FLAP * flap;
+        let a0 = ALPHA0 + ALPHA0_FLAP * flap;
+        let xa = alpha - a0;
+        let stall_frac = clamp((xa.abs() - (xs - 0.04)) / 0.12, 0.0, 1.0);
+        self.stall_frac = stall_frac;
+
+        // ---- weight on the wheels decides whether the assist may act (it is for flying)
+        let on_wheels = self.wheel_load[0] + self.wheel_load[1] + self.wheel_load[2] > 0.3 * MASS * GRAVITY;
+
+        // ---- control targets (pilot or assist)
+        let mut e_t = c.elevator;
+        let mut a_t = c.aileron;
+        let mut r_t = c.rudder;
+        let mut rate = 2.8;
+        let assist_on = c.assist && !on_wheels && va > 15.0;
+        if !assist_on {
+            // the assist's trim follows the elevator, so that switching it on is smooth
+            self.ap_int = clamp(self.elev, -0.5, 0.5);
+        }
+        if assist_on {
+            let gs = clamp(50.0 / va.max(15.0), 0.6, 3.5);
+            let bank_t = c.aileron * 0.8;
+            a_t = clamp(2.2 * gs * (bank_t - bank), -1.0, 1.0);
+            let hs = (vrel.x * vrel.x + vrel.z * vrel.z).sqrt();
+            let gamma = atan2(vrel.y, hs.max(1.0));
+            let gam_t = c.elevator * 0.15;
+            let gerr = gam_t - gamma;
+            self.ap_int = clamp(self.ap_int + 0.6 * gerr * h, -0.5, 0.5);
+            let qc = clamp(2.2 * gerr, -0.3, 0.3);
+            let gs2 = clamp(2500.0 / (va * va).max(400.0), 0.4, 3.0);
+            e_t = self.ap_int + gs2 * 1.1 * (qc - q_pitch);
+            // keep clear of the stall: pull no harder than the angle just under it
+            let lim = xs - 0.10 + a0;
+            if alpha > lim {
+                e_t = e_t - 6.0 * (alpha - lim);
+            }
+            e_t = clamp(e_t, -1.0, 1.0);
+            r_t = clamp(c.rudder + 3.0 * gs * beta, -1.0, 1.0);
+            rate = 4.0;
+        }
+        self.elev = approach(self.elev, e_t, rate * h);
+        self.ail = approach(self.ail, a_t, rate * h);
+        self.rud = approach(self.rud, r_t, rate * 1.2 * h);
+        self.brakes = approach(self.brakes, clamp(c.brakes, 0.0, 1.0), 4.0 * h);
+        self.throttle = approach(self.throttle, clamp(c.throttle, 0.0, 1.0), 0.9 * h);
+        self.flaps = approach(self.flaps, clamp(c.flaps, 0.0, 1.0), 0.25 * h);
+        let target_power = if c.engine { 0.05 + 0.95 * self.throttle } else { 0.0 };
+        self.power = approach(self.power, target_power, h / 0.7);
+        self.rpm = if c.engine { 700.0 + 1500.0 * self.power } else { self.rpm * (1.0 - 0.8 * h) };
+        let delta_e = clamp(self.elev + if c.assist { 0.0 } else { 0.4 * c.trim }, -1.0, 1.0) * MAX_ELEV;
+        let delta_r = self.rud * MAX_RUD;
+
+        // ---- thrust
+        let u_pos = u.max(0.0);
+        let pwr = P_MAX * self.power * (0.3 + 0.7 * sigma);
+        let tstat = T_STATIC * self.power * (1.35 - 0.35 * self.power) * (0.3 + 0.7 * sigma);
+        let a_k = tstat * 0.001;
+        let eta = clamp(0.55 + 0.0035 * u_pos, 0.55, 0.80); // the propeller works better the faster it flies
+        let b_k = eta * pwr / u_pos.max(1.0) * 0.001;
+        let mut thrust = 0.0;
+        if a_k > 1.0e-6 && b_k > 1.0e-6 {
+            let a4 = a_k * a_k * a_k * a_k;
+            let b4 = b_k * b_k * b_k * b_k;
+            thrust = 1000.0 * a_k * b_k / sqrt4(a4 + b4);
+        }
+        // windmilling / idling propeller drag
+        let windmill = 0.5 * rho * u_pos * u_pos * DISC_AREA * if c.engine { 0.06 * (1.0 - self.power) } else { 0.10 };
+        thrust = thrust - windmill;
+        let slip = thrust.max(0.0) / DISC_AREA;
+        let q_wing = q_dyn + FS_WING * slip;
+        let q_tail = q_dyn + FS_TAIL * slip;
+
+        // ---- lift, drag, side force (body axes)
+        let cl = lift_curve(xa, xs) + 0.0;
+        let aoa_abs = alpha.abs();
+        let mut cd = CD0 + CD0_FLAP * flap;
+        // ground effect: induced drag drops near the ground (the wings are about 2 m above the centre of gravity's lowest point)
+        let hw = (self.pos.y - self.ground_below + 0.4).max(0.5);
+        let ge = clamp((10.0 * hw / SPAN_REF) * (10.0 * hw / SPAN_REF), 0.0, 1.0e6);
+        let phi = ge / (1.0 + ge);
+        let cd_induced = K_INDUCED * cl * cl * phi; // the induced drag follows the wing's own dynamic pressure
+        let sin_a = fang::math::sin(aoa_abs);
+        cd = cd + 1.3 * sin_a * sin_a * clamp((aoa_abs - 0.25) / 0.3, 0.0, 1.0);
+        cd = cd + 0.9 * beta * beta;
+        let mut f_b = Vec3::ZERO;
+        if va > 0.5 {
+            let vhat = vb * (1.0 / va);
+            let ld = Vec3::new(0.0, -vhat.z, vhat.y);
+            let ldl = ld.length();
+            if ldl > 1.0e-3 {
+                f_b = f_b + ld * (q_wing * S_WING * cl / ldl);
+            }
+            f_b = f_b - vhat * (S_WING * (q_dyn * cd + q_wing * cd_induced));
+            f_b.x = f_b.x + q_dyn * S_WING * CY_BETA * beta + q_tail * S_WING * 0.12 * delta_r;
+        }
+        // thrust acts along the nose
+        f_b.z = f_b.z - thrust;
+
+        // ---- moments (pilot sense), then body axes
+        let vr = va.max(12.0);
+        let ail_eff = self.ail * (1.0 - 0.6 * stall_frac);
+        let a_eff = clamp(alpha, -0.7, 0.7);
+        let flap_cm = CM0 + CM0_FLAP * flap;
+        let stall_nose = 0.30 * stall_frac;
+        let m_pitch = S_WING * CHORD
+            * (q_dyn * (flap_cm + CM_ALPHA * a_eff - stall_nose) + q_tail * (CM_ELEV * delta_e + CM_Q * (CHORD / (2.0 * vr)) * q_pitch));
+        let qsb = q_dyn * S_WING * SPAN_REF;
+        let torque = ENGINE_TORQUE_MAX * self.power;
+        let l_roll = qsb * (CL_AIL * ail_eff + CL_P * (SPAN_REF / (2.0 * vr)) * p_roll + CL_BETA * beta + CL_R * (SPAN_REF / (2.0 * vr)) * r_yaw)
+            - torque;
+        let n_yaw = qsb * (CN_BETA * beta + CN_R * (SPAN_REF / (2.0 * vr)) * r_yaw + CN_AIL * ail_eff)
+            + q_tail * S_WING * SPAN_REF * CN_RUD * delta_r
+            - 0.8 * torque * clamp(1.0 - u_pos / 40.0, 0.0, 1.0);
+        let mut m_b = Vec3::new(m_pitch, -n_yaw, -l_roll);
+
+        // ---- gravity and contacts
+        let mut f_w = self.att.rotate(f_b) + Vec3::new(0.0, -MASS * GRAVITY, 0.0);
+        let w_omega = self.att.rotate(self.omega);
+        let pts = [MAIN_LEFT, MAIN_RIGHT, TAIL_WHEEL];
+        let mut new_load = [0.0f32; 3];
+        let mut crash = Crash::None;
+        let fwd = self.forward();
+        let mut fh = Vec3::new(fwd.x, 0.0, fwd.z);
+        if fh.length_sq() < 1.0e-6 {
+            fh = Vec3::new(0.0, 0.0, -1.0);
+        }
+        fh = fh.normalized();
+        let ground_speed = (self.vel.x * self.vel.x + self.vel.z * self.vel.z).sqrt();
+        let steer = if ground_speed < 14.0 { self.rud * 0.5 * clamp(1.0 - ground_speed / 14.0, 0.0, 1.0) } else { 0.0 };
+        let mut ground_here = ground.height(self.pos.x, self.pos.z);
+        for i in 0..3 {
+            let rb = pts[i];
+            let rw = self.att.rotate(rb);
+            let pw = self.pos + rw;
+            let gh = ground.height(pw.x, pw.z);
+            let pen = gh - pw.y;
+            if i == 0 {
+                ground_here = gh;
+            }
+            if pen <= 0.0 {
+                continue;
+            }
+            let surf = ground.surface(pw.x, pw.z);
+            if surf == Surface::Water {
+                crash = Crash::Water;
+            }
+            let vc = self.vel + w_omega.cross(rw);
+            let (k, cd_) = if i == 2 { (TAIL_K, TAIL_C) } else { (GEAR_K, GEAR_C) };
+            let mut n = k * pen - cd_ * vc.y;
+            if pen > 0.4 {
+                n = n + 600000.0 * (pen - 0.4);
+            }
+            if n < 0.0 {
+                n = 0.0;
+            }
+            new_load[i] = n;
+            if i < 2 && n > HARD_LANDING_LOAD {
+                crash = Crash::HardLanding;
+            }
+            // wheel axes on the ground: the heading (the tail wheel's steered), and the right-hand side
+            let mut fw = fh;
+            if i == 2 {
+                let cs = fang::math::cos(steer);
+                let sn = fang::math::sin(steer);
+                // steer right = the wheel turns toward +X when the nose points to -Z
+                fw = Vec3::new(fh.x * cs + fh.z * sn, 0.0, -fh.x * sn + fh.z * cs);
+            }
+            let rt = Vec3::new(-fw.z, 0.0, fw.x);
+            let v_long = vc.dot(fw);
+            let v_lat = vc.dot(rt);
+            let mc = if i == 2 { 700.0 } else { 1500.0 };
+            let mu_roll = surf.rolling();
+            let mu_brk = if i < 2 { MAIN_BRAKE_MU * self.brakes } else { 0.0 };
+            let f_long = -clamp(mc * v_long / h, -(mu_roll + mu_brk) * n, (mu_roll + mu_brk) * n);
+            let f_lat = -clamp(mc * v_lat / h, -surf.grip() * n, surf.grip() * n);
+            let fc = Vec3::new(0.0, n, 0.0) + fw * f_long + rt * f_lat;
+            f_w = f_w + fc;
+            let tb = self.att.conjugate().rotate(rw.cross(fc));
+            m_b = m_b + tb;
+        }
+        self.wheel_load = new_load;
+        self.ground_below = ground_here;
+        // crash points
+        for i in 0..CRASH_POINTS.len() {
+            let pw = self.pos + self.att.rotate(CRASH_POINTS[i]);
+            let gh = ground.height(pw.x, pw.z);
+            if pw.y < gh && crash == Crash::None {
+                crash = match CRASH_KIND[i] {
+                    0 => Crash::WingTip,
+                    1 => Crash::Nose,
+                    2 => Crash::Belly,
+                    _ => Crash::Tail,
+                };
+            }
+        }
+        if self.pos.y < ground.height(self.pos.x, self.pos.z) - 0.2 {
+            crash = Crash::Belly;
+        }
+
+        // ---- integrate
+        let acc_nongrav = (f_w - Vec3::new(0.0, -MASS * GRAVITY, 0.0)) * (1.0 / MASS);
+        let up_w = self.att.rotate(Vec3::new(0.0, 1.0, 0.0));
+        self.g_load = acc_nongrav.dot(up_w) / GRAVITY;
+        // gyroscopic coupling of the rigid body
+        let w = self.omega;
+        let gyro = Vec3::new(w.y * w.z * (I_ROLL - I_YAW), w.z * w.x * (I_PITCH - I_ROLL), w.x * w.y * (I_YAW - I_PITCH));
+        let wd = Vec3::new((m_b.x - gyro.x) / I_PITCH, (m_b.y - gyro.y) / I_YAW, (m_b.z - gyro.z) / I_ROLL);
+        self.omega = self.omega + wd * h;
+        self.vel = self.vel + f_w * (h / MASS);
+        self.pos = self.pos + self.vel * h;
+        let dq = self.att.mul(Quat::new(self.omega.x, self.omega.y, self.omega.z, 0.0));
+        self.att = Quat::new(
+            self.att.x + 0.5 * h * dq.x,
+            self.att.y + 0.5 * h * dq.y,
+            self.att.z + 0.5 * h * dq.z,
+            self.att.w + 0.5 * h * dq.w,
+        )
+        .normalized();
+        // propeller angle follows the engine rpm
+        self.prop_angle = self.prop_angle + self.rpm * (2.0 * PI / 60.0) * h * 0.5;
+        if self.prop_angle > 2.0 * PI * 64.0 {
+            self.prop_angle = self.prop_angle - 2.0 * PI * 64.0;
+        }
+        self.time += h;
+        if crash != Crash::None {
+            self.crash = crash;
+            self.vel = Vec3::ZERO;
+            self.omega = Vec3::ZERO;
+        }
+    }
+
+    // ---------------------------------------------------------------- instruments
+
+    pub fn readouts(&self) -> Readouts {
+        let rho = self.rho();
+        let vrel = self.vel - self.wind;
+        let q = 0.5 * rho * vrel.length_sq();
+        let ias = (2.0 * q / RHO0).sqrt() * 3.6;
+        let (bank, pitch, hd) = self.bank_pitch_heading();
+        let gs = (self.vel.x * self.vel.x + self.vel.z * self.vel.z).sqrt();
+        let lowest = self.lowest_point();
+        let agl = self.pos.y - self.ground_below - lowest;
+        let lim = X_STALL + X_STALL_FLAP * self.flaps + ALPHA0 + ALPHA0_FLAP * self.flaps - 0.08;
+        let wheels = self.wheel_load[0] + self.wheel_load[1] + self.wheel_load[2];
+        Readouts {
+            ias_kmh: ias,
+            ground_speed_kmh: gs * 3.6,
+            altitude_msl: self.pos.y,
+            altitude_agl: agl,
+            vertical_speed: self.vel.y,
+            heading_deg: hd * 180.0 / PI,
+            pitch_deg: pitch * 180.0 / PI,
+            bank_deg: bank * 180.0 / PI,
+            rpm: self.rpm,
+            flaps: self.flaps,
+            throttle: self.throttle,
+            g_load: self.g_load,
+            stall_warning: self.alpha > lim && wheels < 1.0 && ias > 20.0,
+            on_ground: wheels > 1.0,
+            aoa_deg: self.alpha * 180.0 / PI,
+        }
+    }
+
+    // The height of the wheel bottoms below the centre of gravity (a positive number), for the height above ground.
+    fn lowest_point(&self) -> f32 {
+        let mut m = 0.0f32;
+        let pts = [MAIN_LEFT, MAIN_RIGHT, TAIL_WHEEL];
+        for i in 0..3 {
+            let y = -self.att.rotate(pts[i]).y;
+            if y > m {
+                m = y;
+            }
+        }
+        m
+    }
+
+    // Total mechanical energy per unit mass of the point mass (J/kg), for checks.
+    pub fn specific_energy(&self) -> f32 {
+        GRAVITY * self.pos.y + 0.5 * self.vel.length_sq()
+    }
+
+    // ---------------------------------------------------------------- matrices and cameras
+
+    // The deflections of the control surfaces as they are now (for the model's pose).
+    pub fn surfaces(&self) -> Surfaces {
+        Surfaces { elevator: self.elev, aileron: self.ail, rudder: self.rud, flaps: self.flaps }
+    }
+
+    // The bone matrices of the An-2 mesh for the current surfaces and propeller angle.
+    pub fn pose(&self) -> Pose {
+        an2::pose(&self.surfaces(), self.prop_angle)
+    }
+
+    // model -> world, in metres (rotation and translation, no scale)
+    pub fn model_matrix(&self) -> Mat4 {
+        let mut m = Mat4::from_quat(self.att);
+        m.m[12] = self.pos.x;
+        m.m[13] = self.pos.y;
+        m.m[14] = self.pos.z;
+        m
+    }
+
+    fn chase_target(&self) -> Vec3 {
+        let f = self.forward();
+        let mut fh = Vec3::new(f.x, 0.0, f.z);
+        if fh.length_sq() < 1.0e-4 {
+            fh = Vec3::new(0.0, 0.0, -1.0);
+        }
+        fh = fh.normalized();
+        self.pos - fh * 24.0 + Vec3::new(0.0, 6.5, 0.0)
+    }
+
+    fn update_cameras(&mut self) {
+        // the chase camera follows the plane's heading with a lag
+        let want = self.chase_target();
+        self.cam_pos = self.cam_pos.lerp(want, 0.12);
+        // the fly-by camera stays put until the plane is far away or has passed, then jumps ahead of it
+        let d = self.pos - self.fly_pos;
+        let f = self.forward();
+        let dist = d.length();
+        let passed = d.dot(f) > 40.0;
+        if dist > 220.0 || passed && dist > 60.0 {
+            let mut fh = Vec3::new(f.x, 0.0, f.z);
+            if fh.length_sq() < 1.0e-4 {
+                fh = Vec3::new(0.0, 0.0, -1.0);
+            }
+            fh = fh.normalized();
+            let side = Vec3::new(-fh.z, 0.0, fh.x);
+            let mut p = self.pos + fh * (self.vel.length() * 2.0 + 40.0) + side * 18.0;
+            p.y = self.pos.y.max(p.y - 0.0) - 2.0;
+            if p.y < self.ground_below + 2.0 {
+                p.y = self.ground_below + 2.0;
+            }
+            self.fly_pos = p;
+        }
+        self.cam_dir = (self.pos - self.cam_pos).normalized();
+    }
+
+    // The camera as (eye, target, up), in metres in the world axes.
+    pub fn camera(&self, kind: CameraKind) -> (Vec3, Vec3, Vec3) {
+        let up = Vec3::new(0.0, 1.0, 0.0);
+        match kind {
+            CameraKind::Chase => (self.cam_pos, self.pos + self.forward() * 4.0 + Vec3::new(0.0, 1.0, 0.0), up),
+            CameraKind::Cockpit => {
+                let eye = self.pos + self.att.rotate(PILOT_EYE);
+                let look = eye + self.att.rotate(Vec3::new(0.0, 0.0, -10.0));
+                (eye, look, self.att.rotate(up))
+            }
+            CameraKind::FlyBy => (self.fly_pos, self.pos, up),
+        }
+    }
+}
+
+// The elevator setting (-1..1) that balances the pitching moment in level flight at `speed` m/s with the flaps at `flaps`.
+pub fn trim_elevator(speed: f32, flaps: f32, rho: f32) -> f32 {
+    let q = 0.5 * rho * speed.max(10.0) * speed.max(10.0);
+    let cl = MASS * GRAVITY / (q * S_WING);
+    let alpha = cl / CL_SLOPE + ALPHA0 + ALPHA0_FLAP * flaps;
+    let cm = CM0 + CM0_FLAP * flaps + CM_ALPHA * alpha;
+    clamp(-cm / CM_ELEV / MAX_ELEV, -1.0, 1.0)
+}
+
+fn approach(v: f32, target: f32, max_step: f32) -> f32 {
+    let d = target - v;
+    if d > max_step {
+        return v + max_step;
+    }
+    if d < -max_step {
+        return v - max_step;
+    }
+    target
+}
+
+// heading (clockwise from north, radians), pitch up, bank right wing down -> body-to-world attitude
+pub fn attitude(heading: f32, pitch: f32, bank: f32) -> Quat {
+    let qy = Quat::from_axis_angle(Vec3::new(0.0, 1.0, 0.0), -heading);
+    let qp = Quat::from_axis_angle(Vec3::new(1.0, 0.0, 0.0), pitch);
+    let qr = Quat::from_axis_angle(Vec3::new(0.0, 0.0, -1.0), bank);
+    qy.mul(qp).mul(qr).normalized()
+}
+
+// ---------------------------------------------------------------- mouse and keys
+
+// A virtual stick for mouse flying: mouse motion moves it, it creeps back to the centre when the mouse is still.
+#[derive(Clone, Copy)]
+pub struct VirtualStick {
+    pub x: f32, // + right
+    pub y: f32, // + pull (nose up)
+    pub sensitivity: f32,
+    pub recentre: f32, // per second, the share of the deflection that returns
+    pub invert: bool,
+}
+
+impl VirtualStick {
+    pub fn new() -> VirtualStick {
+        VirtualStick { x: 0.0, y: 0.0, sensitivity: 1.0 / 90.0, recentre: 0.35, invert: false }
+    }
+    // dx, dy: mouse motion in pixels (+ right, + down), dt in seconds. Moving the mouse down pulls the stick back (nose up) unless inverted.
+    pub fn feed(&mut self, dx: i32, dy: i32, dt: f32) {
+        self.x = clamp(self.x + (dx as f32) * self.sensitivity, -1.0, 1.0);
+        let sy = if self.invert { -1.0 } else { 1.0 };
+        self.y = clamp(self.y + (dy as f32) * self.sensitivity * sy, -1.0, 1.0);
+        if dx == 0 && dy == 0 {
+            let k = clamp(1.0 - self.recentre * dt, 0.0, 1.0);
+            self.x = self.x * k;
+            self.y = self.y * k;
+        }
+    }
+    pub fn aileron(&self) -> f32 {
+        self.x
+    }
+    pub fn elevator(&self) -> f32 {
+        self.y
+    }
+}
