@@ -94,6 +94,12 @@ impl World {
         self.drop_all();
     }
 
+    // The richer geometry on or off (Pal::rich); every chunk is dropped, those built with the first view included.
+    pub fn set_rich(&mut self, on: bool) {
+        self.pal.rich = on;
+        self.drop_all();
+    }
+
     // Airfields on or off (off: the world as it was without them); every chunk is dropped.
     pub fn set_airfield(&mut self, on: bool) {
         self.airfield = on;

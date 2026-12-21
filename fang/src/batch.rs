@@ -25,6 +25,7 @@ pub const MAT_BARK: u8 = 12;
 pub const MAT_ROCK: u8 = 13;
 pub const MAT_CONCRETE: u8 = 14;
 pub const MAT_DIRT: u8 = 15;
+pub const MAT_PAINT: u8 = 16; // markings on a road: drawn plain, and they throw no shadow
 
 pub struct Batch {
     pub positions: Vec<Vec3>,

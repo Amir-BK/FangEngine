@@ -727,7 +727,9 @@ fn new_game(host_streams: bool) -> Game {
         detail = n as i32;
     }
     game.world.set_detail(detail);
-    game.world.pal.rich = env_on("FANG_VK_LOOK"); // the richer look: smooth ground and houses with eaves, framed windows and chimneys
+    if env_on("FANG_VK_LOOK") {
+        game.world.set_rich(true); // the richer look: smooth ground and houses with eaves, framed windows and chimneys
+    }
     game.onslaught.horde_cap = HORDE_CAP;
     game.onslaught.lod_dist = 5.0;
     if let Ok(v) = std::env::var("FANG_HORDE") {

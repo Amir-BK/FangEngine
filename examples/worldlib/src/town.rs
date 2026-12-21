@@ -1,7 +1,7 @@
 // town - the road lattice of a chunk (asphalt, kerbs, centre dashes, junction squares draped on the ground) and the simple box
 // buildings on the lots beside the roads (walls, plinth, gable or flat roof, door and windows, colours by hash from the palette).
 
-use fang::batch::{Batch, MAT_ASPHALT, MAT_BRICK, MAT_CONCRETE, MAT_GLASS, MAT_PLAIN, MAT_PLASTER, MAT_SHINGLE, MAT_SIDING, MAT_TILE, MAT_WOOD};
+use fang::batch::{Batch, MAT_ASPHALT, MAT_BRICK, MAT_CONCRETE, MAT_GLASS, MAT_PAINT, MAT_PLAIN, MAT_PLASTER, MAT_SHINGLE, MAT_SIDING, MAT_TILE, MAT_WOOD};
 use fang::color::Color;
 use fang::math::Vec3;
 use worldgen::hash::{hash2, Seed};
@@ -181,7 +181,7 @@ pub fn add_roads(b: &mut Batch, ctx: &Ctx, pal: &Pal, hn: &[f32; 121], lifts: &m
                 }
             }
             if detail && st % 2 == 0 && t0 >= kt0 && t1 <= kt1 {
-                b.mat = MAT_PLAIN;
+                b.mat = MAT_PAINT;
                 road_quad(b, hn, lifts, x_lo, y_lo, ax, ay, dx, dy, t0 + 16.0, t1 - 16.0, -5.0, 5.0, LIFT_DASH, pal.dash);
             }
         }
@@ -911,7 +911,7 @@ pub fn add_organic_roads(b: &mut Batch, ctx: &Ctx, pal: &Pal, hn: &[f32; 121], l
             for q in 0..n {
                 let t0 = start + (q as f64) * 192.0;
                 let t1 = t0 + 64.0;
-                b.mat = MAT_PLAIN;
+                b.mat = MAT_PAINT;
                 road_poly(b, hn, lifts, &strip(p.x1 + ux * t0, p.y1 + uy * t0, p.x1 + ux * t1, p.y1 + uy * t1, 5.0, x_lo, y_lo), LIFT_O_DASH, pal.dash, false);
             }
         }
@@ -998,7 +998,7 @@ pub fn add_organic_roads(b: &mut Batch, ctx: &Ctx, pal: &Pal, hn: &[f32; 121], l
                 road_quad(b, hn, lifts, x_lo, y_lo, ex, ey, dx, dy, t0, t1, -HALF, -CURB_IN, LIFT_KERB, pal.kerb);
             }
             if detail && st % 2 == 0 && t1 - t0 >= STEP - 0.5 {
-                b.mat = MAT_PLAIN;
+                b.mat = MAT_PAINT;
                 road_quad(b, hn, lifts, x_lo, y_lo, ex, ey, dx, dy, t0 + 16.0, t1 - 16.0, -5.0, 5.0, LIFT_DASH, pal.dash);
             }
         }

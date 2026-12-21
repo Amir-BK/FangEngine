@@ -67,6 +67,11 @@ float sun_shadow(vec3 pos, vec3 n, float nl) {
     return 1.0;
 }
 
+// A thin line (a joint, a lip) `width` units wide: how much of it to draw, fading to its average before it is a pixel wide.
+float line_seen(float width, float pixel) {
+    return clamp(1.5 * width / pixel - 0.5, 0.0, 1.0);
+}
+
 // 1 while a pattern of `size` units is several pixels wide, 0 when it is smaller than about two.
 float seen(float size, float pixel) {
     return clamp(1.6 - 3.2 * pixel / size, 0.0, 1.0);
@@ -99,7 +104,7 @@ void main() {
         float f = b - k;
         float s = seen(0.06, pixel);
         float tone = lk_hash(ivec2(int(k), int(floor(along / 1.3 + 0.37 * k))));
-        col *= 1.0 + s * (0.10 * (tone - 0.5) - 0.42 * smoothstep(0.80, 0.97, f) + 0.05 * f);
+        col *= 1.0 + s * (0.10 * (tone - 0.5) - 0.42 * mix(0.11, smoothstep(0.80, 0.97, f), line_seen(0.007, pixel)) + 0.05 * f);
         n = normalize(n + vec3(0.0, -0.10 * s, 0.0));
         col *= 0.93 + 0.14 * lk_noise(vec2(along, up), 0.5);
     } else if (mat == BRICK) {
@@ -112,7 +117,8 @@ void main() {
         float tone = lk_hash(ivec2(int(floor(c)), int(k)));
         vec3 brick = col * vec3(0.92, 0.60, 0.48) * (0.78 + 0.45 * tone);
         vec3 far_brick = col * vec3(0.92, 0.66, 0.56);
-        col = mix(far_brick, mix(brick, col * 0.95, mortar), s);
+        float ms = line_seen(0.0045, pixel);
+        col = mix(far_brick, mix(brick, col * 0.95, mix(0.20, mortar, ms)), s);
         col *= 0.90 + 0.20 * lk_noise(vec2(along, up), 0.5);
     } else if (mat == PLASTER) {
         float a = lk_noise(vec2(along, up), 1.0) * 0.6 + lk_noise(vec2(along, up), 8.0) * 0.4;
@@ -129,7 +135,7 @@ void main() {
             float s = seen(0.075, pixel);
             float tone = lk_hash(ivec2(int(floor(c)), int(k)));
             float gap = smoothstep(0.92, 0.98, fract(c));
-            col *= 1.0 + s * (0.34 * (tone - 0.5) - 0.45 * smoothstep(0.86, 1.0, 1.0 - f) - 0.25 * gap);
+            col *= 1.0 + s * (0.34 * (tone - 0.5) - 0.45 * mix(0.07, smoothstep(0.86, 1.0, 1.0 - f), line_seen(0.007, pixel)) - 0.25 * mix(0.05, gap, line_seen(0.005, pixel)));
             col *= 0.88 + 0.24 * lk_noise(vec2(along, up), 0.5);
         }
     } else if (mat == TILE) {

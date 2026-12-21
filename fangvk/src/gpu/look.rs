@@ -346,7 +346,7 @@ impl Gpu {
         let a_world: [VkVertexInputAttributeDescription; 3] = [a_pos, a_normal, a_color];
         let a_horde: [VkVertexInputAttributeDescription; 7] = [a_pos, a_normal, a_color, rows[0], rows[1], rows[2], attr(6, 1, FORMAT_R8G8B8A8_UNORM, 48)];
         let a_trees: [VkVertexInputAttributeDescription; 5] = [a_pos, a_normal, a_color, attr(3, 1, FORMAT_R16G16B16A16_UNORM, 0), attr(4, 1, FORMAT_R8G8B8A8_UNORM, 8)];
-        let a_shadow: [VkVertexInputAttributeDescription; 1] = [a_pos];
+        let a_shadow: [VkVertexInputAttributeDescription; 2] = [a_pos, a_normal];
         let a_shadow_horde: [VkVertexInputAttributeDescription; 4] = [a_pos, rows[0], rows[1], rows[2]];
         let in_none = vertex_input(&[], &[]);
         let in_world = vertex_input(&b_world, &a_world);

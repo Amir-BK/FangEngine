@@ -1,6 +1,9 @@
 #version 450
-// The shadow maps of the richer look: positions only, seen from the sun. With HORDE the instanced crowd (the bindings of horde.vert).
+// The shadow maps of the richer look: positions (and the material: road paint, 16, lies a little above the road and throws no shadow), seen from the sun. With HORDE the instanced crowd (the bindings of horde.vert).
 layout(location = 0) in vec3 in_pos;
+#ifndef HORDE
+layout(location = 1) in vec4 in_normal; // the fourth: the material
+#endif
 #ifdef HORDE
 layout(location = 3) in vec4 in_row0;
 layout(location = 4) in vec4 in_row1;
@@ -20,4 +23,9 @@ void main() {
     vec3 world = in_pos + pc.offset.xyz;
 #endif
     gl_Position = pc.light * vec4(world, 1.0);
+#ifndef HORDE
+    if (int(in_normal.w * 127.0 + 0.5) == 16) {
+        gl_Position = vec4(2.0, 2.0, 2.0, 1.0); // all three corners at one point outside: nothing is drawn
+    }
+#endif
 }
