@@ -165,6 +165,7 @@ pub struct Onslaught {
     pub state: u8,
     pub time: f32,
     pub hp: f32,
+    pub safe: bool, // the player cannot be hurt (set by the game while the aeroplane is high above the ground)
     pub level: i32,
     pub xp: i32,
     pub kills: i32,
@@ -335,6 +336,7 @@ impl Onslaught {
             state: STATE_RUNNING,
             time: 0.0,
             hp: PLAYER_HP,
+            safe: false,
             level: 1,
             xp: 0,
             kills: 0,
@@ -758,7 +760,7 @@ impl Onslaught {
             self.zs[i] = z;
         }
         self.slid = slid;
-        if damage > 0.0 && self.stress == 0 {
+        if damage > 0.0 && self.stress == 0 && !self.safe {
             self.hp -= damage;
             if self.hp <= 0.0 {
                 self.hp = 0.0;

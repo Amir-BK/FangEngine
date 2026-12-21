@@ -140,6 +140,7 @@ pub enum Crash {
     Belly,
     Tail,
     Water,
+    Obstacle,
 }
 
 impl Crash {
@@ -152,6 +153,7 @@ impl Crash {
             Crash::Belly => "belly strike",
             Crash::Tail => "tail strike",
             Crash::Water => "water",
+            Crash::Obstacle => "obstacle",
         }
     }
 }
@@ -349,6 +351,24 @@ impl Plane {
     }
     pub fn crash_reason(&self) -> Crash {
         self.crash
+    }
+
+    // The world's verdict: the plane has hit something the flight model does not know (a building, a tree, a rock). It stops where
+    // it is, as after any crash (the first reason stays). `reason` is usually Crash::Obstacle.
+    pub fn crash_into(&mut self, reason: Crash) {
+        if self.crash == Crash::None && reason != Crash::None {
+            self.crash = reason;
+            self.vel = Vec3::ZERO;
+            self.omega = Vec3::ZERO;
+        }
+    }
+
+    // Puts the chase camera at its place behind the plane and the fly-by camera ahead of it at once (after the plane was put
+    // somewhere, so that the first frame does not show the camera sliding from where it was).
+    pub fn snap_cameras(&mut self) {
+        self.cam_pos = self.chase_target();
+        self.fly_pos = self.pos + Vec3::new(22.0, 4.0, 22.0);
+        self.update_cameras();
     }
 
     // Advances by `dt` seconds (any size: the collector runs fixed 1/120 s substeps and keeps the remainder).

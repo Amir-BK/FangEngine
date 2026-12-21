@@ -731,6 +731,12 @@ fn low_mesh() -> SkinMesh {
 
 // ------------------------------------------------------------------------------------------------ the whole
 
+// One mesh of the plane to be drawn and the bone matrices it is posed with (see An2::parts).
+pub struct Part<'a> {
+    pub mesh: &'a SkinMesh,
+    pub bones: Vec<Mat4>,
+}
+
 pub struct An2 {
     pub body: SkinMesh,
     pub prop: SkinMesh,
@@ -773,6 +779,30 @@ impl An2 {
     // the disc, `low` the distant variant (always with the disc).
     pub fn draw(&self, r: &mut Renderer, model: &Mat4, pose: &Pose, rpm: f32, low: bool) {
         self.draw_with(r, model, pose, rpm, low, true);
+    }
+
+    // What draw_with draws, as data: the body (the low variant when `low`) and then the propeller or the disc, each with its bones, for a
+    // renderer that skins the plane itself (the Vulkan world). `model` is the same matrix as for draw_with.
+    pub fn parts<'a>(&'a self, pose: &Pose, rpm: f32, low: bool, prop: bool) -> Vec<Part<'a>> {
+        let mut out: Vec<Part<'a>> = Vec::new();
+        if low {
+            out.push(Part { mesh: &self.low, bones: vec![Mat4::IDENTITY] });
+        } else {
+            let mut bones: Vec<Mat4> = Vec::new();
+            for i in 0..BODY_BONES {
+                bones.push(pose.body[i]);
+            }
+            out.push(Part { mesh: &self.body, bones: bones });
+        }
+        if !prop {
+            return out;
+        }
+        if low || rpm >= DISC_RPM {
+            out.push(Part { mesh: &self.disc, bones: vec![pose.prop] });
+        } else {
+            out.push(Part { mesh: &self.prop, bones: vec![pose.prop] });
+        }
+        out
     }
 
     // The same, with the propeller left out when `prop` is false (the view from the cockpit does not want the blades in the way).

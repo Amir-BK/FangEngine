@@ -9,7 +9,7 @@ P=$(cd "$(dirname "$0")/.." && pwd)
 REPO=${RATTLE_REPO:-/root/rattle}
 R=${PROOF_DIR:-/root/fangproof}
 LIBS="worldgen worldlib flightlib"
-BINS="asteroids demo world worldcheck worldbench radiance flightcheck flightview"
+BINS="asteroids demo world worldcheck worldbench radiance flightcheck flightview aircheck"
 [ $# -gt 0 ] && BINS="$*"
 
 rm -rf "$R" && mkdir -p "$R/fang" "$R/examples" && cd "$R" || exit 1
@@ -31,7 +31,7 @@ rattle_library(
 )
 B
 for lib in $LIBS; do
-  D=""; case $lib in worldlib) D=', "//examples/worldgen"';; esac
+  D=""; case $lib in worldlib) D=', "//examples/worldgen", "//examples/flightlib"';; esac
   mkdir -p "examples/$lib" && cp -r "$P/examples/$lib/src" "examples/$lib/src"
   cat > "examples/$lib/BUILD.bazel" <<B
 load("@rattle//bazel:rules.bzl", "rattle_library")
@@ -45,7 +45,7 @@ done
 TARGETS="//fang"
 for ex in $LIBS; do TARGETS="$TARGETS //examples/$ex"; done
 for ex in $BINS; do
-  D=""; case $ex in flight*) D=", \"//examples/flightlib\"";; world) D=", \"//examples/worldgen\", \"//examples/worldlib\"";; world*) D=", \"//examples/worldgen\"";; esac
+  D=""; case $ex in flight*) D=", \"//examples/flightlib\"";; world) D=", \"//examples/worldgen\", \"//examples/worldlib\", \"//examples/flightlib\"";; aircheck) D=", \"//examples/worldgen\", \"//examples/worldlib\", \"//examples/flightlib\"";; world*) D=", \"//examples/worldgen\"";; esac
   mkdir -p "examples/$ex" && cp -r "$P/examples/$ex/src" "examples/$ex/src"
   cat > "examples/$ex/BUILD.bazel" <<B
 load("@rattle//bazel:rules.bzl", "rattle_binary")

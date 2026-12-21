@@ -28,11 +28,12 @@ START=$(date +%s)
 # The crates, in an order where each comes after those it depends on.
 root_fang=fang/src/lib.rs;                 deps_fang=""
 root_worldgen=examples/worldgen/src/lib.rs; deps_worldgen=""
-root_worldlib=examples/worldlib/src/lib.rs; deps_worldlib="fang worldgen"
+root_flightlib=examples/flightlib/src/lib.rs; deps_flightlib="fang"
+root_worldlib=examples/worldlib/src/lib.rs; deps_worldlib="fang worldgen flightlib"
 root_fangvk=fangvk/src/lib.rs;             deps_fangvk="fang"
-root_worldvk=examples/worldvk/src/main.rs; deps_worldvk="fang worldgen worldlib fangvk"
+root_worldvk=examples/worldvk/src/main.rs; deps_worldvk="fang worldgen flightlib worldlib fangvk"
 root_vkcheck=build/vkcheck-src/main.rs;        deps_vkcheck="fang fangvk"
-ALL="fang worldgen worldlib fangvk"
+ALL="fang worldgen flightlib worldlib fangvk"
 case $TARGET in
   worldvk) CRATES="$ALL worldvk" ;;
   vkcheck) CRATES="fang fangvk vkcheck" ;;

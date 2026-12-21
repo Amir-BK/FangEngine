@@ -31,7 +31,10 @@ let m = units::render_matrix(&plane.model_matrix(), Vec3::ZERO);
 an2.draw(&mut renderer, &m, &plane.pose(), plane.rpm, far);   // pose(): bones of rudder, elevators, ailerons, flaps and the propeller
 let rd = plane.readouts();                           // ias_kmh, altitude_msl, altitude_agl, vertical_speed (m/s), heading_deg, rpm, flaps, g_load, stall_warning, on_ground, ...
 let (eye, target, up) = plane.camera(CameraKind::Chase);      // metres; Cockpit, FlyBy too
-plane.crashed(); plane.crash_reason().name();        // "hard landing", "wing tip", "nose", "belly", "tail", "water"
+plane.crashed(); plane.crash_reason().name();        // "hard landing", "wing tip", "nose", "belly", "tail", "water", "obstacle"
+plane.crash_into(Crash::Obstacle);                   // the host's own crash (a building, a tree): stops the plane, keeps the first reason
+plane.snap_cameras();                                // the cameras jump to where they belong (after the plane is placed, so they do not fly in from elsewhere)
+for p in an2.parts(&plane.pose(), plane.rpm, far, true) { /* p.mesh: &SkinMesh, p.bones: Vec<Mat4> */ }   // the same meshes and poses as draw, for a host that skins them itself (worldvk)
 ```
 
 * `Ground` (implemented by the world): `height(x, z) -> f32` metres and `surface(x, z) -> Surface` (`Runway, Grass, Dirt, Sand, Water`).
@@ -45,6 +48,7 @@ plane.crashed(); plane.crash_reason().name();        // "hard landing", "wing ti
 * `plane.wind` (Vec3, m/s, world axes) is the air's velocity; the model flies in the moving air.
 * `pilot::Pilot::takeoff(&plane)` / `landing(&plane)` fly the plane by script (`controls(&plane, dt)`), used by the checks and the viewer's `--demo`.
 * `geom`: `PROP_HUB`, `PILOT_EYE`, `MAIN_LEFT/RIGHT`, `TAIL_WHEEL`, `CRASH_POINTS`, `BOUNDS_MIN/MAX`, `BOUNDING_RADIUS`, wheel radii (metres, model frame).
+* Worldlib uses it in `worldlib/src/flight.rs` (the plane on the airfields' aprons of the procedural world, flyable in the software `world` and in `worldvk`; see `bridge/README.md`, "Flying"). `Crash::Obstacle` and `crash_into` are for the host's own sweep against buildings, trees and rocks; `An2::parts` gives a host the meshes and bone matrices to skin itself.
 * `An2::draw_with(.., prop: false)` leaves the propeller out (the cockpit view). `rpm >= an2::DISC_RPM` swaps the blades for a disc-fan of wedges.
 
 ## Mesh

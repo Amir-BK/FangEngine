@@ -7,6 +7,6 @@ mkdir -p build
 EXAMPLES=" " bash tools/build-rustc.sh   # the rlibs only (a blank, since an empty value would mean the default list)
 rustc --edition 2021 -O -A dead_code -D warnings --crate-type rlib --crate-name fangvk -L dependency=build --extern fang=build/libfang.rlib -o build/libfangvk.rlib fangvk/src/lib.rs
 # the program is linked to the loader by hand: nothing in the sources names the library, as Rattle's link step needs it too
-rustc --edition 2021 -O -D warnings -L dependency=build --extern fang=build/libfang.rlib --extern worldgen=build/libworldgen.rlib --extern worldlib=build/libworldlib.rlib --extern fangvk=build/libfangvk.rlib -C link-arg=-l:libvulkan.so.1 -C link-arg=-l:libxcb.so.1 -o build/worldvk-rustc.new examples/worldvk/src/main.rs
+rustc --edition 2021 -O -D warnings -L dependency=build --extern fang=build/libfang.rlib --extern worldgen=build/libworldgen.rlib --extern worldlib=build/libworldlib.rlib --extern flightlib=build/libflightlib.rlib --extern fangvk=build/libfangvk.rlib -C link-arg=-l:libvulkan.so.1 -C link-arg=-l:libxcb.so.1 -o build/worldvk-rustc.new examples/worldvk/src/main.rs
 mv -f build/worldvk-rustc.new build/worldvk-rustc  # the old file may be running ("Text file busy")
 ls -l build/worldvk-rustc

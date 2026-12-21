@@ -48,6 +48,13 @@ fn main() {
 
     // FANG_AIRFIELD=0: no airfields (key G does nothing); FANG_COLLIDE=0: buildings, trunks and rocks do not stop anyone
     let mut game = Game::with_options(world::R_MAX, !env_off("FANG_AIRFIELD"), !env_off("FANG_COLLIDE"));
+    // FANG_AUTOPILOT=takeoff|circuit: board the An-2 on the first frame and fly it by script; FANG_FLIGHT_CAM=chase|cockpit|flyby: the camera aboard
+    if let Ok(v) = std::env::var("FANG_AUTOPILOT") {
+        game.set_autopilot(v.trim());
+    }
+    if let Ok(v) = std::env::var("FANG_FLIGHT_CAM") {
+        game.set_flight_camera(v.trim());
+    }
     // FANG_ORGANIC=1: start with organic towns (key T switches them on and off while running)
     if let Ok(v) = std::env::var("FANG_ORGANIC") {
         if v.trim() == "1" {
@@ -111,7 +118,14 @@ fn main() {
                 }
             }
         }
-        game.ch.draw(&mut r, game.ox, game.oy);
+        if game.character_visible() {
+            game.ch.draw(&mut r, game.ox, game.oy);
+        }
+        if let Some(v) = game.plane_view() {
+            if let Some(f) = &game.flight {
+                f.draw(&mut r, &v);
+            }
+        }
         game.onslaught.draw(&mut r, game.ox, game.oy);
         game.draw_hud(&mut r.fb, 1, r.tris_drawn as i32);
 

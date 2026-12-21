@@ -6,6 +6,7 @@ pub mod body;
 pub mod character;
 pub mod chunk;
 pub mod collide;
+pub mod flight;
 pub mod game;
 pub mod gfx;
 pub mod obstacle;

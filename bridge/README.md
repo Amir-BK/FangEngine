@@ -57,10 +57,10 @@ Key mask (a JS number below 2^53 on the bridge side; `fang::host::KEY_*` in the 
 | Bit | Mask | Key | Bit | Mask | Key |
 |---|---|---|---|---|---|
 | 0 | 0x1 | left (Arrow Left, A) | 16 | 0x10000 | F: board / leave a vehicle |
-| 1 | 0x2 | right (Arrow Right, D) | 17 | 0x20000 | G: landing gear / spare |
-| 2 | 0x4 | up (Arrow Up, W) | 18 | 0x40000 | R |
+| 1 | 0x2 | right (Arrow Right, D) | 17 | 0x20000 | G: airfield / landing gear |
+| 2 | 0x4 | up (Arrow Up, W) | 18 | 0x40000 | R: flaps |
 | 3 | 0x8 | down (Arrow Down, S) | 19 | 0x80000 | V: camera view |
-| 4 | 0x10 | thrust (Shift) | 20 | 0x100000 | B: brakes |
+| 4 | 0x10 | thrust (Shift) | 20 | 0x100000 | B: assist |
 | 5 | 0x20 | fire (Space) | 21 | 0x200000 | 1 |
 | 6 | 0x40 | restart (Enter) | 22 | 0x400000 | 2 |
 | 7 | 0x80 | brake (X) | 23 | 0x800000 | 3 |
@@ -84,3 +84,24 @@ segments. `[frames, mask]` holds the key mask for that many frames, as ever. `[f
 `[60, 4, 6, 0]` runs forward for 60 frames while moving the mouse 6 pixels right per frame; `buttons` is held for the segment. For a
 single wheel notch use a one-frame segment. Masks above 16 bits are plain JSON numbers (`67108864` = PageUp). `gameproc.mjs` exports
 `parseScript` and `encodeInput`, which the tools share.
+
+## Flying
+
+The world games (`examples/world`, `examples/worldvk`) have an Antonov An-2 biplane (`examples/flightlib`) on the apron of every airfield.
+`G` takes the figure to the nearest airfield, a few metres from the plane; `F` within about 6 m boards it, `F` again leaves it (on the
+ground, below 5 km/h; the figure steps out beside the door). After a crash `F` (or `G`) puts a fresh plane back on the apron.
+Aboard (the assist is on, `B` toggles it): Up/Down elevator (Down pulls), Left/Right aileron, `Q`/`E` rudder (it steers on the
+ground), Shift throttle up and `X` throttle down (held, eased), Space wheel brakes, `R` flaps (0, 1/2, 1, 1/2, ...), `V` camera (chase,
+cockpit, fly-by), `-`/`+` view distance, the mouse the stick (as in `flightview`). The parking brake is on when you board and lets go
+when you tap Space or pass 60% throttle. The HUD shows IAS, ALT (MSL and above the ground), VS, HDG, throttle, RPM, flaps, G, assist,
+brakes, a blinking STALL, and `CRASHED: <reason> - F TO RESET`. Crashing is flying into the ground badly or into a building, tree or
+rock. The zombies of the onslaught mode do no damage to a player more than 3 m up.
+
+For scripted runs: `FANG_AUTOPILOT=takeoff` boards the plane, taxis onto the runway, lines up and takes off and climbs straight;
+`FANG_AUTOPILOT=circuit` also flies a left-hand circuit and lands on the same strip (`flightlib`'s `Pilot::landing` does the final
+approach and flare); `FANG_FLIGHT_CAM=chase|cockpit|flyby` is the camera it starts with. Both work in both hosts and are a function
+of the seed and the input only. Key masks for a script: `F` 0x10000, `G` 0x20000, `R` 0x40000, `V` 0x80000, `B` 0x100000, `Q` 0x200,
+`E` 0x400, Shift 0x10, `X` 0x80, Space 0x20 (`build/shots/board.json` takes off from the keyboard, `crash.json` flies into a building).
+`tools/check-air.sh` is the headless check (`examples/aircheck`: the parked plane, take-off and circuit on six seeds, a crash into a
+hangar; the same text from rustc and from both Rattle builds).
+

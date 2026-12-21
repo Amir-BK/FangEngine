@@ -227,8 +227,8 @@ automatically at the nearest one. Press `O` again to end it. It is off by defaul
 nothing while off. The rules follow the onslaught mode of the game the world came from: a spawn
 curve that climbs from 9 zombies at ten seconds to 3,000 at fifteen minutes, walkers, runners and
 brutes, experience and levels that upgrade the weapon from pistol to machine gun. Bosses, co-op and
-level-up choices are left out, and since nothing here collides with buildings, zombies chase in a
-straight line and only push each other apart.
+level-up choices are left out. Zombies chase in a straight line, push each other apart and slide
+along buildings, trees and rocks.
 
 ![3,000 zombies on the Vulkan backend](docs/horde-vulkan.png)
 
@@ -246,6 +246,43 @@ plus a lean in the instance transform.
 - `FANG_HORDE=n` starts with n zombies at once and keeps the player alive, for measuring.
 - A scripted run gives the same final frame in the dev, -O3, proved and `rustc` builds, and the
   mode passes the memory-safety proof with no annotations.
+
+### Flying: an An-2, airfields and a far view
+
+Every village or larger town has a 600 by 40 m grass airstrip outside it, with an apron, a hangar, a
+windsock and a dirt track to the nearest road. Press `G` to go to the nearest one. An Antonov An-2
+biplane stands on the apron: walk up, press `F` to board, and fly.
+
+![The An-2 over the procedural world on the Vulkan backend](docs/an2-flight.png)
+
+- **The plane** (`examples/flightlib/`) is built in code: 1,704 triangles, with moving rudder,
+  elevators, ailerons, flaps and propeller. The flight model is a rigid body with wings, tail,
+  propeller and sprung wheels, tuned by feel to the published figures: it is plausible, not
+  calibrated. `tools/check-flight.sh` runs 14 checks (take-off, cruise, stall behaviour, a turn, a
+  landing, crashes, energy, frame-rate independence) and requires the printed numbers to be
+  identical in the `rustc`, Rattle and Rattle -O3 builds.
+- **Controls aboard:** up/down pitch (down pulls), left/right roll, `Q`/`E` rudder, Shift/`X`
+  throttle, Space brakes, `R` flaps, `V` camera (chase, cockpit, fly-by), `B` assist, `F` to get
+  out once stopped. The mouse moves a virtual stick. With assist on (the default) the stick asks
+  for a climb angle and a bank angle, so the keyboard is enough. Flying into a building, a tree or
+  the water ends the flight; `F` puts a fresh plane back on the apron.
+- **In the world** (`worldlib/src/flight.rs`): the flight model stands on the same ground the
+  character walks on, and `tools/check-air.sh` drives the real game on six seeds: the scripted
+  take-off stays within 4 m of the centre line and lifts off after about 290 m, a full left-hand
+  circuit lands back on the same strip every time, and a parked plane does not move. The text is
+  again identical across the three builds. `FANG_AUTOPILOT=takeoff|circuit` flies it by itself.
+- **Far view** (Vulkan only): the view distance now goes to 48 chunks (1.4 km) each way,
+  `FANG_VK_MAXVIEW` up to 64. Chunks beyond 16 are built as a lighter variant without trees and
+  small objects, chunk building is spread over frames, and mesh memory comes from pooled blocks.
+  At 48 chunks that is 9,409 chunks and 2.2 million triangles loaded, about 600,000 drawn after
+  culling; flying across it on an RTX 5080 through dzn took 3.7 to 4.1 ms a frame on average.
+  From high up you can see where the trees stop.
+- **Collision:** buildings, tree trunks and rocks stop the character and the zombies, which slide
+  along them. The obstacles are made from the same specifications as the meshes.
+- `FANG_AIRFIELD=0` and `FANG_COLLIDE=0` turn airfields (with the plane) and collision off; with
+  both off, every earlier scripted run gives exactly the frame it gave before.
+
+![A 48-chunk view from the air](docs/far-view.png)
 
 ## Example: 2D lights (`examples/radiance/`, about 700 lines)
 

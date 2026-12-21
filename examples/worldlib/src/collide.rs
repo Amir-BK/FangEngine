@@ -88,6 +88,16 @@ impl World {
     // and the terrain (the mesh with the road and runway surfaces on it, and the water) of the loaded chunks. Returns the first
     // contact. The sphere is sampled every half radius (at least 4, at most 40 units), so nothing thinner than that is missed.
     pub fn obstacle_hit(&self, p0: [f64; 3], p1: [f64; 3], radius: f64) -> Option<Hit> {
+        self.sweep(p0, p1, radius, true)
+    }
+
+    // The same sweep against the buildings, trees, rocks, the hangar and the pole only: the terrain and the water are not tested (the
+    // aeroplane's flight model has its own ground contact), so a point that is under the surface still finds what stands near it.
+    pub fn obstacle_sweep(&self, p0: [f64; 3], p1: [f64; 3], radius: f64) -> Option<Hit> {
+        self.sweep(p0, p1, radius, false)
+    }
+
+    fn sweep(&self, p0: [f64; 3], p1: [f64; 3], radius: f64, terrain: bool) -> Option<Hit> {
         let dx = p1[0] - p0[0];
         let dy = p1[1] - p0[1];
         let dz = p1[2] - p0[2];
@@ -102,7 +112,7 @@ impl World {
             let z = p0[2] + dz * t;
             let cx = (x / 1000.0).floor() as i32;
             let cy = (y / 1000.0).floor() as i32;
-            if self.has(cx, cy) {
+            if terrain && self.has(cx, cy) {
                 let g = self.footing(x, y).max(WATER_Y);
                 if z - radius < g {
                     return Some(Hit { t: t, x: x, y: y, z: z, nx: 0.0, ny: 0.0, nz: 1.0, kind: HIT_TERRAIN });

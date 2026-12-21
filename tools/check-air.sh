@@ -1,0 +1,55 @@
+#!/bin/bash
+# Builds examples/aircheck three ways (rustc -D warnings, the Rattle compiler dev build, the Rattle compiler -O3), runs the three and requires:
+# every line PASS ("ALL PASS" last, exit status 0), and the printed text identical between the builds (same sha256). aircheck drives the real game
+# (worldlib's Game, with the An-2) with synthetic input on the real airfields of the first three seeds: the plane parked for 60 s, the scripted
+# take-off (centre line, lift-off before the end of the strip, 90 s of flight), a crash into the hangar. The result texts are
+# build/air/check-{rustc,dev,o3}.txt.
+#   bash tools/check-air.sh            build and check
+#   bash tools/check-air.sh --no-build check the binaries already in build/
+# Run from Git Bash on Windows (the compilers are in the WSL distro `rattle`, as for tools/build.sh) or on Linux.
+set -euo pipefail
+P=$(cd "$(dirname "$0")/.." && pwd)
+if [ "$(uname -s)" != Linux ] && command -v wsl.exe >/dev/null 2>&1; then
+  lp=$(echo "$P" | sed 's#^/\([a-zA-Z]\)/#/mnt/\L\1/#')
+  export MSYS_NO_PATHCONV=1
+  wsl.exe -d "${RATTLE_DISTRO:-rattle}" -u root -- bash -lc "bash $lp/tools/check-air.sh $*"
+  exit $?
+fi
+BUILD=1
+for a in "$@"; do
+  case $a in
+    --no-build) BUILD=0 ;;
+    *) echo "usage: $0 [--no-build]" >&2; exit 2 ;;
+  esac
+done
+cd "$P"
+export RUSTUP_TOOLCHAIN=${RUSTUP_TOOLCHAIN:-nightly-2026-08-15}
+O=build/air
+mkdir -p "$O"
+if [ $BUILD = 1 ]; then
+  EXAMPLES=aircheck bash tools/build-rustc.sh 2>&1 | grep -E '^(error|warning)' -A7 || true
+  EXAMPLES=aircheck bash tools/build.sh 2>&1 | grep -i -E '^(error|warning)' -A7 || true
+  EXAMPLES=aircheck OUT_SUFFIX=-o3 bash tools/build.sh -O3 2>&1 | grep -i -E '^(error|warning)' -A7 || true
+fi
+status=0
+for v in rustc dev o3; do
+  case $v in rustc) bin=build/aircheck-rustc ;; dev) bin=build/aircheck ;; o3) bin=build/aircheck-o3 ;; esac
+  [ -x "$bin" ] || { echo "missing $bin" >&2; exit 1; }
+  if "$bin" > "$O/check-$v.txt"; then :; else status=1; fi
+  echo "== $v: $(grep -c '^PASS' "$O/check-$v.txt") PASS, $(grep -c '^FAIL' "$O/check-$v.txt") FAIL"
+done
+cat "$O/check-rustc.txt"
+H=$(sha256sum "$O/check-rustc.txt" | cut -d' ' -f1)
+for v in dev o3; do
+  if [ "$(sha256sum "$O/check-$v.txt" | cut -d' ' -f1)" = "$H" ]; then
+    echo "$v text identical to rustc"
+  else
+    echo "$v text DIFFERS from rustc" >&2
+    diff "$O/check-rustc.txt" "$O/check-$v.txt" >&2 || true
+    status=1
+  fi
+done
+grep -q '^ALL PASS$' "$O/check-rustc.txt" || status=1
+echo "sha256 $H"
+if [ $status = 0 ]; then echo "OK"; else echo "FAILED" >&2; fi
+exit $status
