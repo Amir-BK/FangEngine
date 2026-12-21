@@ -20,7 +20,7 @@
 // instead (for comparison; the dynamic vertex buffer holds about a hundred).
 // Far view: FANG_VK_MAXVIEW=n (the farthest - and + go, default 48, at most 64; it sizes the chunk store), FANG_VK_DETAIL=n (chunks farther than n from
 // the camera are the far variant, default 16), FANG_VK_STREAM_MS=n (window: chunk-building budget per frame, default 2). Airfields (key G goes to the
-// nearest) and collision: FANG_AIRFIELD=0 and FANG_COLLIDE=0 turn them off; FANG_RELIEF=1 adds the mountain layer (worldgen's relief.rs; off by default, and then every frame is as before). The An-2 (worldlib's flight.rs) stands on the apron of the airfield the figure arrives at (F boards it near the plane): FANG_AUTOPILOT=takeoff|circuit flies it by script (take-off, or take-off, a left-hand circuit and a landing on the same strip), FANG_FLIGHT_CAM=chase|cockpit|flyby picks the camera it starts with (key V cycles), and the plane is skinned on the CPU into the dynamic vertex buffer like the figure. Window measurement: FANG_VK_SECONDS=n (leave after n seconds), FANG_VK_STILL_SECONDS=n
+// nearest) and collision: FANG_AIRFIELD=0 and FANG_COLLIDE=0 turn them off; FANG_RELIEF=1 adds the mountain layer (worldgen's relief.rs; off by default, and then every frame is as before). The An-2 (worldlib's flight.rs) stands on the apron of the airfield the figure arrives at (F boards it near the plane): FANG_AUTOPILOT=takeoff|circuit flies it by script (take-off, or take-off, a left-hand circuit and a landing on the same strip), FANG_FLIGHT_CAM=chase|cockpit|flyby picks the camera it starts with (key V cycles), and the plane is skinned on the CPU into the dynamic vertex buffer like the figure. FANG_CARS=1 parks cars in the towns (worldlib's cars.rs, cardraw.rs; off by default). Window measurement: FANG_VK_SECONDS=n (leave after n seconds), FANG_VK_STILL_SECONDS=n
 // (hold the script back and fill the view first), FANG_VK_SCRIPT_MS=1 (script times in milliseconds), FANG_VK_SLOW_MS=n (report frames slower than n ms).
 // FANG_VK_FAR=1 (with FANG_RELIEF=1 for something to see): the distant terrain, a ray-marched height map out to about 16 km behind the chunks, with sun shadows and haze (off by default; for the GPU path, see fangvk/README.md). FANG_VK_SUN=azimuth,elevation (degrees) moves the sun.
 // FANG_VK_TREES=1 (with FANG_VK_FAR=1; off by default, and then every frame is as before): stand-in trees beyond the chunks, FANG_VK_TREES_KM=k (radius, default 12,
@@ -49,6 +49,7 @@ use worldlib::game::{push_label, push_value, Game, HudText, FOG, MOUSE_SENS, SKY
 use worldlib::onslaught::{BUCKETS, POSES};
 use worldlib::world;
 
+mod cardraw;
 mod trees;
 
 const DEFAULT_WIDTH: i32 = 1280;
@@ -424,6 +425,7 @@ struct Scene {
     tree_fill: bool,      // the host is filling the view (the window loop before a measured run): tiles are built many a frame
     tree_far: f32,        // the far plane the trees need (renderer units)
     light: Vec3,          // towards the sun
+    cars: cardraw::CarDraw, // FANG_CARS=1: the cars on the GPU
 }
 
 impl Scene {
@@ -456,11 +458,15 @@ impl Scene {
             tree_fill: false,
             tree_far: if env_on("FANG_VK_FAR") && env_on("FANG_VK_TREES") { trees::far_plane() } else { 0.0 },
             light: sun_direction(env_on("FANG_VK_FAR")),
+            cars: cardraw::CarDraw::new(),
         }
     }
 
     // The GPU copy of every chunk that has been replaced or dropped goes now; the ones that came into view are uploaded.
     fn upload(&mut self, gpu: &mut Gpu, game: &mut Game) {
+        if let Err(e) = self.cars.upload(gpu, game) {
+            fail("cannot upload the cars", e);
+        }
         for i in 0..game.world.slots.len() {
             let s = &game.world.slots[i];
             let r = self.resident[i];
@@ -583,6 +589,7 @@ impl Scene {
         if let Some(rf) = self.roads.as_mut() {
             rf.draw(gpu, game);
         }
+        self.cars.draw(gpu, game, &mut self.skin_mats, &mut self.skin_posed);
         if game.character_visible() {
             let model = game.ch.pose(game.ox, game.oy);
             self.skin_verts.clear();
@@ -768,6 +775,10 @@ fn new_game(host_streams: bool) -> Game {
         } else {
             eprintln!("worldvk: ignoring FANG_VK_START={} (want x,y,alt,heading[,pitch])", v);
         }
+    }
+    // FANG_CARS=1: cars parked in the towns, to be driven (worldlib's cars.rs)
+    if env_on("FANG_CARS") {
+        game.enable_cars();
     }
     // FANG_AUTOPILOT=takeoff|circuit: board the An-2 on the first frame and fly it by script; FANG_FLIGHT_CAM=chase|cockpit|flyby: the camera aboard
     if let Ok(v) = std::env::var("FANG_AUTOPILOT") {

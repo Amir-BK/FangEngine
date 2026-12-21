@@ -369,6 +369,29 @@ biplane stands on the apron: walk up, press `F` to board, and fly.
 
 ![A 48-chunk view from the air](docs/far-view.png)
 
+### Driving: cars at the kerb
+
+With `FANG_CARS=1` (both renderers; off by default, and then every frame is as before) sedans and pickups
+stand along the streets of the towns, grid and organic. Walk up to one, press `F`, drive it, and get out.
+
+- **Ported from ZombieGame:** the undamaged sedan, pickup and police car (`worldlib/src/carmodel.rs`)
+  and the driving step (`cardrive.rs`). `tools/golden/cars.mjs` compares the 744 numbers of the three
+  models and a scripted 20 s drive (6,000 numbers) with the original JavaScript: all identical to the
+  last bit.
+- **In the world** (`parkedcars.rs`, `cars.rs`): where cars are parked depends on the seed and the
+  chunk only (about 25 in the 390 m square round the start of the default seed). A car follows the
+  ground, and stops dead at a house, a tree, a rock, the hangar, the aeroplane, another car or water.
+  Standing cars stop walkers and zombies, and a car you leave stays there as long as the program runs.
+  `tools/check-cars.sh` checks the parked cars of six seeds, and in the real game the walk to a car,
+  getting in and out, the street, the stop at a house, a parked car and a lake, and that a car left
+  behind is still there; the text is the same from the `rustc`, Rattle and Rattle -O3 builds.
+- **Controls:** `F` near a car gets in (the plane keeps `F` when it is nearer); up/down or `W`/`S`
+  drive and brake, then reverse; left/right or `A`/`D` steer; Space is the handbrake; the mouse looks
+  around; `F` gets out once slower than 9 km/h. Top speed is 65 km/h.
+- **Not there:** damage, fuel, the other vehicles of the original, and police cars at the kerb (the
+  original parks them only at its police lots). Zombies can still reach a driver, and the driven car
+  does them no harm. Cars are kept and drawn within 7 chunks (210 m) of the camera.
+
 ## Example: 2D lights (`examples/radiance/`, about 700 lines)
 
 A top-down room with walls, coloured lights and a patch of fog. You move a box around and switch

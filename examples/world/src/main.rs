@@ -56,6 +56,10 @@ fn main() {
 
     // FANG_AIRFIELD=0: no airfields (key G does nothing); FANG_COLLIDE=0: buildings, trunks and rocks do not stop anyone; FANG_RELIEF=1: the mountain layer (off by default)
     let mut game = Game::with_options(world::R_MAX, !env_off("FANG_AIRFIELD"), !env_off("FANG_COLLIDE"), env_on("FANG_RELIEF"));
+    // FANG_CARS=1: cars parked in the towns, to be driven (worldlib's cars.rs)
+    if env_on("FANG_CARS") {
+        game.enable_cars();
+    }
     // FANG_AUTOPILOT=takeoff|circuit: board the An-2 on the first frame and fly it by script; FANG_FLIGHT_CAM=chase|cockpit|flyby: the camera aboard
     if let Ok(v) = std::env::var("FANG_AUTOPILOT") {
         game.set_autopilot(v.trim());
@@ -125,6 +129,9 @@ fn main() {
                     r.draw_batch(&game.world.slots[i].land, Vec3::new((dx * 10) as f32, 0.0, (dy * 10) as f32));
                 }
             }
+        }
+        if let Some(c) = &game.cars {
+            c.draw(&mut r, game.ccx, game.ccy, game.ox, game.oy, game.world.radius);
         }
         if game.character_visible() {
             game.ch.draw(&mut r, game.ox, game.oy);

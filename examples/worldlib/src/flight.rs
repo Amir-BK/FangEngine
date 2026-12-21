@@ -304,8 +304,13 @@ impl Flight {
 
     // Is a point (game units) within reach of the plane's door, so that F boards? The plane has to be there and stand still.
     pub fn in_reach(&self, x: f64, y: f64) -> bool {
+        self.axis_distance(x, y) <= BOARD_REACH * GU
+    }
+
+    // The distance of a point from the fuselage's axis (game units); 1e12 when there is no plane to board.
+    pub fn axis_distance(&self, x: f64, y: f64) -> f64 {
         if !self.placed || self.aboard || self.plane.crashed() {
-            return false;
+            return 1.0e12;
         }
         // distance to the fuselage's axis from the nose to the tail, on the ground plan
         let (nx, ny) = self.model_to_game(0.0, -5.0);
@@ -319,7 +324,7 @@ impl Flight {
         }
         let ex = x - (nx + vx * t);
         let ey = y - (ny + vy * t);
-        (ex * ex + ey * ey).sqrt() <= BOARD_REACH * GU
+        (ex * ex + ey * ey).sqrt()
     }
 
     // The player boards: the engine runs, the parking brake is on, the assist is on, the camera is the chase.

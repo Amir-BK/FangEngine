@@ -3,6 +3,9 @@
 // (game.rs). The software binary (examples/world) and the Vulkan one (examples/worldvk) are both a thin loop around it.
 pub mod airfield;
 pub mod body;
+pub mod cardrive;
+pub mod carmodel;
+pub mod cars;
 pub mod character;
 pub mod chunk;
 pub mod collide;
@@ -15,6 +18,7 @@ pub mod game;
 pub mod gfx;
 pub mod obstacle;
 pub mod onslaught;
+pub mod parkedcars;
 pub mod rigdata;
 pub mod scatter;
 pub mod shapes;
