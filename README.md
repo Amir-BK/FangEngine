@@ -286,8 +286,22 @@ biplane stands on the apron: walk up, press `F` to board, and fly.
   seed and the point, like everything else. They are rock-coloured with snow on the high parts,
   and the trees thin out on steep and high ground. Towns, roads, lakes and airfields are never
   placed in or next to a range, so they keep their flat ground, and the area round the start stays
-  flat. There is no far-terrain ring yet, so the mountains come into view only at the edge of the
-  view distance. With the switch off every frame is exactly what it was.
+  flat. With the switch off every frame is exactly what it was. In the software renderer the
+  mountains come into view only at the edge of the view distance; the Vulkan build can draw them
+  much farther out (next item).
+- **Distant terrain** (`FANG_VK_FAR=1` in `worldvk`, off by default; `examples/worldlib/src/farmap.rs`,
+  `fangvk/shaders/far.frag`): beyond the chunks, the ground is not meshed at all. The CPU bakes a
+  768 x 768 height map and colour map of the world round the camera (60 m texels, 46 km wide, from
+  the same height and colour functions the chunks use, about a third of a second for the first map),
+  and a full-screen fragment shader marches a ray through that height field for every pixel, with
+  sun shadows cast by the mountains, the same fog as the chunks and a fade into the sky at 15.8 km.
+  When the camera has moved an eighth of the map's width from its centre, the next map is baked in
+  the background, four rows a frame, and swapped in. With it on, ranges stand on the horizon from the
+  ground and from the air. It costs about 0.05 ms a frame at 1280x720 and 0.12 ms at 1920x1080 (one 12 s run each) on
+  the RTX 5080 through dzn. It lives in the Vulkan back end only; with it off every frame is
+  exactly what it was.
+
+![A mountain range on the horizon, from 255 m up, with the distant terrain on](docs/far-terrain.png)
 
 ![A 48-chunk view from the air](docs/far-view.png)
 
@@ -401,7 +415,7 @@ node bridge/snapshot.mjs --frames 120 --keys 0x10 --out shot.png -- <game comman
 - The proofs cover memory safety only; there are no hand-written contracts.
 - Asteroids: clearing a wave has never been observed in testing, collisions are sphere-only, and
   there is no sound.
-- World: no level of detail beyond fog and the chunk ring, relief is gentle, an occasional house
+- World: no level of detail beyond fog and the chunk ring (the Vulkan build has the distant-terrain pass for the ground only: no distant trees or buildings), relief is gentle, an occasional house
   stands on a lake shore, the character walks through houses and trees, and roads draped on the terrain show faint
   streaks where they fight with the ground for depth.
 - It is a CPU rasterizer streaming raw frames to a canvas. It will not compete with a GPU renderer;

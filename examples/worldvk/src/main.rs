@@ -22,7 +22,7 @@
 // the camera are the far variant, default 16), FANG_VK_STREAM_MS=n (window: chunk-building budget per frame, default 2). Airfields (key G goes to the
 // nearest) and collision: FANG_AIRFIELD=0 and FANG_COLLIDE=0 turn them off; FANG_RELIEF=1 adds the mountain layer (worldgen's relief.rs; off by default, and then every frame is as before). The An-2 (worldlib's flight.rs) stands on the apron of the airfield the figure arrives at (F boards it near the plane): FANG_AUTOPILOT=takeoff|circuit flies it by script (take-off, or take-off, a left-hand circuit and a landing on the same strip), FANG_FLIGHT_CAM=chase|cockpit|flyby picks the camera it starts with (key V cycles), and the plane is skinned on the CPU into the dynamic vertex buffer like the figure. Window measurement: FANG_VK_SECONDS=n (leave after n seconds), FANG_VK_STILL_SECONDS=n
 // (hold the script back and fill the view first), FANG_VK_SCRIPT_MS=1 (script times in milliseconds), FANG_VK_SLOW_MS=n (report frames slower than n ms).
-// FANG_VK_FARTEST=1: a throwaway test of fangvk's textures and far pass (a test pattern drawn behind the world; off by default, see fangvk/README.md).
+// FANG_VK_FAR=1 (with FANG_RELIEF=1 for something to see): the distant terrain, a ray-marched height map out to about 16 km behind the chunks, with sun shadows and haze (off by default; for the GPU path, see fangvk/README.md). FANG_VK_SUN=azimuth,elevation (degrees) moves the sun.
 
 use std::time::Instant;
 
@@ -34,6 +34,9 @@ use fang::host::{Host, Input, KEY_ESCAPE};
 use fang::math::{Mat4, Vec3};
 use fang::render::CullView;
 use fangvk::gpu::{Environment, Gpu, MeshId, WindowTarget};
+use fang::math::{cos, sin, PI};
+use worldgen::colour::mix3;
+use worldlib::farmap::{self, FarBaker};
 use fangvk::sys::{FORMAT_R16_UNORM, FORMAT_R32_SFLOAT, FORMAT_R8G8B8A8_UNORM};
 use fangvk::mesh::{push_batch, push_ribbon, push_skinned, HordeInstance, Vertex};
 use fangvk::window::Window;
@@ -93,121 +96,285 @@ fn micros(t: Instant) -> u64 {
     t.elapsed().as_micros() as u64
 }
 
-// ---- FANG_VK_FARTEST=1: a throwaway proof of the texture and far-pass plumbing (fangvk's texture_create, texture_upload, far_set,
-// draw_far). The far terrain replaces it. A 256x256 colour texture (a checkerboard over a gradient, shifted every 60 frames by a
-// re-upload) and a 256x256 height texture (a radial gradient, in the format the device filters best) are drawn behind the world.
-const FARTEST_SIZE: i32 = 256;
-const FARTEST_PERIOD: u64 = 60;
-
-struct FarTest {
-    color: usize,
-    frame: u64,
-}
-
-fn fartest_color(shift: i32) -> Vec<u8> {
-    let mut px: Vec<u8> = vec![0u8; (FARTEST_SIZE * FARTEST_SIZE * 4) as usize];
-    for y in 0..FARTEST_SIZE {
-        for x in 0..FARTEST_SIZE {
-            let check = ((x + shift) / 32 + y / 32) % 2 == 0;
-            let i = ((y * FARTEST_SIZE + x) * 4) as usize;
-            px[i] = x as u8;
-            px[i + 1] = y as u8;
-            px[i + 2] = if check { 255 } else { 64 };
-            px[i + 3] = 255;
-        }
+// What the light does and where the fog runs (renderer units). `far` is the radius of the far pass, or 0 when it is off: then the fog
+// ends a little short of the chunk view, as ever; with the pass on it runs out to the far terrain's distance instead. `light` is the
+// direction towards the sun (FANG_VK_SUN, or the usual one).
+fn environment(reach: f32, far: f32, light: Vec3) -> Environment {
+    let mut fog_start = (reach - 2.0) * 0.586;
+    let mut fog_end = reach - 2.0;
+    if far > 0.0 {
+        fog_start = far * FAR_FOG_START;
+        fog_end = far * FAR_FOG_END;
     }
-    px
-}
-
-fn fartest_height(format: u32) -> Vec<u8> {
-    let tb = fangvk::gpu::texel_bytes(format);
-    let mut px: Vec<u8> = vec![0u8; (FARTEST_SIZE * FARTEST_SIZE) as usize * tb];
-    for y in 0..FARTEST_SIZE {
-        for x in 0..FARTEST_SIZE {
-            let dx = (x - FARTEST_SIZE / 2) as f32;
-            let dy = (y - FARTEST_SIZE / 2) as f32;
-            let d = (dx * dx + dy * dy).sqrt() / 181.0;
-            let h = (1.0 - 0.7 * d).max(0.3).min(1.0);
-            let i = ((y * FARTEST_SIZE + x) as usize) * tb;
-            if format == FORMAT_R16_UNORM {
-                let v = (h * 65535.0) as u32;
-                px[i] = (v & 255) as u8;
-                px[i + 1] = (v >> 8) as u8;
-            } else if format == FORMAT_R32_SFLOAT {
-                let b = h.to_bits();
-                px[i] = (b & 255) as u8;
-                px[i + 1] = ((b >> 8) & 255) as u8;
-                px[i + 2] = ((b >> 16) & 255) as u8;
-                px[i + 3] = (b >> 24) as u8;
-            } else {
-                let v = (h * 65535.0) as u32;
-                px[i] = (v >> 8) as u8;
-                px[i + 1] = (v & 255) as u8;
-                px[i + 3] = 255;
-            }
-        }
-    }
-    px
-}
-
-impl FarTest {
-    fn new(gpu: &mut Gpu) -> FarTest {
-        let hf = gpu.height_format();
-        let color = match gpu.texture_create(FARTEST_SIZE, FARTEST_SIZE, FORMAT_R8G8B8A8_UNORM) {
-            Ok(t) => t,
-            Err(e) => fail("texture_create", e),
-        };
-        let height = match gpu.texture_create(FARTEST_SIZE, FARTEST_SIZE, hf) {
-            Ok(t) => t,
-            Err(e) => fail("texture_create", e),
-        };
-        if let Err(e) = gpu.texture_upload(color, &fartest_color(0)) {
-            fail("texture_upload", e);
-        }
-        if let Err(e) = gpu.texture_upload(height, &fartest_height(hf)) {
-            fail("texture_upload", e);
-        }
-        if let Err(e) = gpu.far_set(color, height) {
-            fail("far_set", e);
-        }
-        FarTest { color: color, frame: 0 }
-    }
-
-    // Between frames: every FARTEST_PERIOD frames the colour texture gets a shifted pattern.
-    fn before_frame(&mut self, gpu: &mut Gpu) {
-        if self.frame > 0 && self.frame % FARTEST_PERIOD == 0 {
-            let shift = ((self.frame / FARTEST_PERIOD) * 8) as i32;
-            if let Err(e) = gpu.texture_upload(self.color, &fartest_color(shift)) {
-                fail("texture_upload", e);
-            }
-        }
-        self.frame += 1;
-    }
-
-    // Right after begin_frame: the far pass with a constant tint (the first vec4 of the uniform block).
-    fn draw(&self, gpu: &mut Gpu) {
-        let tint: [f32; 4] = [1.0, 0.85, 0.7, 1.0];
-        let mut bytes: Vec<u8> = Vec::new();
-        for k in 0..4 {
-            let b = tint[k].to_bits();
-            bytes.push((b & 255) as u8);
-            bytes.push(((b >> 8) & 255) as u8);
-            bytes.push(((b >> 16) & 255) as u8);
-            bytes.push((b >> 24) as u8);
-        }
-        gpu.draw_far(&bytes);
-    }
-}
-
-fn environment(reach: f32) -> Environment {
     Environment {
-        light_dir: Vec3::new(0.45, 0.85, 0.35),
+        light_dir: light,
         ambient: 0.6,
         fog_color: FOG,
-        fog_start: (reach - 2.0) * 0.586,
-        fog_end: reach - 2.0,
+        fog_start: fog_start,
+        fog_end: fog_end,
         sky_top: SKY_TOP,
         sun_glow: 0.35,
+    }
+}
+
+// FANG_VK_SUN=azimuth,elevation (degrees; azimuth 0 is north, 90 east): where the sun is, for the pictures that want long shadows. Unset: the
+// usual light, about 56 degrees up, which no mountain of this world shadows anything with.
+fn sun_direction() -> Vec3 {
+    let usual = Vec3::new(0.45, 0.85, 0.35);
+    if let Ok(v) = std::env::var("FANG_VK_SUN") {
+        let parts: Vec<&str> = v.split(',').collect();
+        if parts.len() == 2 {
+            if let (Ok(az), Ok(el)) = (parts[0].trim().parse::<f32>(), parts[1].trim().parse::<f32>()) {
+                let a = az * PI / 180.0;
+                let e = el * PI / 180.0;
+                return Vec3::new(cos(e) * sin(a), sin(e), -cos(e) * cos(a));
+            }
+        }
+        eprintln!("worldvk: ignoring FANG_VK_SUN={} (want azimuth,elevation in degrees)", v);
+    }
+    usual
+}
+
+// ---- FANG_VK_FAR=1: the distant terrain. worldlib's farmap bakes a height map and a colour map round the camera (on the CPU, a fixed
+// number of rows a frame, so a run is the same on every build); fangvk's far pass ray-marches them behind the world (far.frag), out to
+// FAR_RADIUS_FRACTION of the maps' width, with the scenery's lighting, the sun's shadows and the fog. The chunks are drawn over it.
+const FAR_ROWS: usize = 4; // rows of the maps baked in a frame, whatever the clock says
+const FAR_SYNC: f64 = 0.15625; // the camera may be this far (of the width, each axis) from the centre of the maps before they are all made at once
+const FAR_TRIGGER: f64 = 0.125; // beyond this a new map is baked in the background
+const FAR_RADIUS_FRACTION: f64 = 0.34375; // 0.5 - FAR_TRIGGER - 1/32: what is always inside the maps round the camera
+const FAR_FOG_START: f32 = 0.15; // of the radius
+const FAR_FOG_END: f32 = 0.9;
+const FAR_SHADOW_FLOOR: f32 = 0.55; // what is left of the light in the shade of a mountain
+const FAR_BIAS: f32 = 0.0; // renderer units the far ground is lowered inside the chunk view (to keep it from poking above the chunks)
+
+struct FarView {
+    baker: FarBaker,
+    color: usize,
+    height: usize,
+    kind: u32,
+    bytes: Vec<u8>,
+    highest: f32, // renderer units
+    radius: f32,  // renderer units
+    forest: [f32; 3],
+    water: [f32; 3],
+    // counters, reported when the run ends
+    first_ms: f64,
+    bakes: u32,
+    sync_bakes: u32,
+    steps: u64,
+    step_us: u64,
+    worst_step_us: u64,
+    worst_swap_us: u64,
+    frames: u64,           // frames seen by update
+    started: Vec<u64>,     // the frames at which a background bake began and at which its map went in, in turn
+    swapped: Vec<u64>,
+    sync_us: u64,
+}
+
+fn push_f32(out: &mut Vec<u8>, v: f32) {
+    let b = v.to_bits();
+    out.push((b & 255) as u8);
+    out.push(((b >> 8) & 255) as u8);
+    out.push(((b >> 16) & 255) as u8);
+    out.push((b >> 24) as u8);
+}
+
+fn push4(out: &mut Vec<u8>, a: f32, b: f32, c: f32, d: f32) {
+    push_f32(out, a);
+    push_f32(out, b);
+    push_f32(out, c);
+    push_f32(out, d);
+}
+
+impl FarView {
+    fn new(gpu: &mut Gpu, game: &Game) -> FarView {
+        let hf = gpu.height_format();
+        let kind = if hf == FORMAT_R16_UNORM {
+            farmap::KIND_R16
+        } else if hf == FORMAT_R32_SFLOAT {
+            farmap::KIND_R32
+        } else {
+            farmap::KIND_RGBA8
+        };
+        let color = match gpu.texture_create(farmap::N as i32, farmap::N as i32, FORMAT_R8G8B8A8_UNORM) {
+            Ok(t) => t,
+            Err(e) => fail("texture_create", e),
+        };
+        let height = match gpu.texture_create(farmap::N as i32, farmap::N as i32, hf) {
+            Ok(t) => t,
+            Err(e) => fail("texture_create", e),
+        };
+        let pal = &game.world.pal;
+        let wc = pal.c(mix3(pal.water_shallow, pal.water_deep, 0.5));
+        let fc = pal.canopy[0];
+        let mut fv = FarView {
+            baker: FarBaker::new(),
+            color: color,
+            height: height,
+            kind: kind,
+            bytes: Vec::new(),
+            highest: 0.0,
+            radius: (farmap::extent() * FAR_RADIUS_FRACTION * 0.01) as f32,
+            forest: [(fc.r as f32) / 255.0 * 0.85, (fc.g as f32) / 255.0 * 0.85, (fc.b as f32) / 255.0 * 0.85],
+            water: [(wc.r as f32) / 255.0, (wc.g as f32) / 255.0, (wc.b as f32) / 255.0],
+            first_ms: 0.0,
+            bakes: 0,
+            sync_bakes: 0,
+            steps: 0,
+            step_us: 0,
+            worst_step_us: 0,
+            worst_swap_us: 0,
+            frames: 0,
+            started: Vec::new(),
+            swapped: Vec::new(),
+            sync_us: 0,
+        };
+        let t = Instant::now();
+        fv.bake_whole(gpu, game);
+        fv.first_ms = (micros(t) as f64) / 1000.0;
+        if let Err(e) = gpu.far_set(fv.color, fv.height) {
+            fail("far_set", e);
+        }
+        eprintln!(
+            "worldvk: far terrain: maps {} x {} texels of {} m, {} km wide, drawn out to {} km; first map {:.0} ms ({} rows a frame, so a background bake takes {} frames); height texture format {}",
+            farmap::N,
+            farmap::N,
+            farmap::TEXEL * 0.03,
+            farmap::extent() * 0.00003,
+            (fv.radius as f64) * 0.003,
+            fv.first_ms,
+            FAR_ROWS,
+            (farmap::N + FAR_ROWS - 1) / FAR_ROWS,
+            if kind == farmap::KIND_R16 { "R16_UNORM" } else if kind == farmap::KIND_R32 { "R32_SFLOAT" } else { "RGBA8 (two bytes)" }
+        );
+        fv
+    }
+
+    // The camera in the game's own coordinates (game units, f64): the renderer's origin plus the f32 position within the chunk.
+    fn camera_xy(game: &Game) -> (f64, f64) {
+        (game.ox + (game.cam_pos.x as f64) * 100.0, game.oy + (game.cam_pos.z as f64) * 100.0)
+    }
+
+    // The maps in use go to the GPU (both, in the one gap between frames).
+    fn upload(&mut self, gpu: &mut Gpu) {
+        let t = Instant::now();
+        farmap::pack_height(&self.baker.front, self.kind, &mut self.bytes);
+        if let Err(e) = gpu.texture_upload(self.height, &self.bytes) {
+            fail("texture_upload", e);
+        }
+        if let Err(e) = gpu.texture_upload(self.color, &self.baker.front.color) {
+            fail("texture_upload", e);
+        }
+        self.highest = (self.baker.front.highest() * 0.01) as f32 + 0.05;
+        let us = micros(t);
+        if us > self.worst_swap_us {
+            self.worst_swap_us = us;
+        }
+    }
+
+    fn bake_whole(&mut self, gpu: &mut Gpu, game: &Game) {
+        let (px, py) = FarView::camera_xy(game);
+        let seed = game.world.seed;
+        self.baker.bake_now(&game.world.pal, &seed, px, py);
+        self.upload(gpu);
+    }
+
+    // Between frames: keeps the maps right for the seed and the camera. A new seed or a jump (the camera outside what the maps are good for)
+    // bakes everything at once; otherwise, past an eighth of the width from the centre, a new map is made a few rows a frame and swapped in
+    // when it is complete.
+    fn update(&mut self, gpu: &mut Gpu, game: &Game) {
+        self.frames += 1;
+        let (px, py) = FarView::camera_xy(game);
+        let seed = game.world.seed;
+        let ext = farmap::extent();
+        if !self.baker.covers(&seed, px, py, ext * FAR_SYNC) {
+            let t = Instant::now();
+            self.bake_whole(gpu, game);
+            self.sync_bakes += 1;
+            self.started.push(self.frames);
+            self.swapped.push(self.frames);
+            self.sync_us = micros(t);
+            return;
+        }
+        if !self.baker.active {
+            if self.baker.covers(&seed, px, py, ext * FAR_TRIGGER) {
+                return;
+            }
+            self.baker.start(&seed, px, py);
+            self.started.push(self.frames);
+        }
+        let t = Instant::now();
+        let done = self.baker.step(&game.world.pal, FAR_ROWS);
+        let us = micros(t);
+        self.steps += 1;
+        self.step_us += us;
+        if us > self.worst_step_us {
+            self.worst_step_us = us;
+        }
+        if done {
+            self.baker.swap();
+            self.upload(gpu);
+            self.bakes += 1;
+            self.swapped.push(self.frames);
+        }
+    }
+
+    // Right after begin_frame: the far pass, with this frame's camera. Everything in renderer units, relative to the corner of the maps; the
+    // camera's place is worked out in f64 from the game units.
+    fn draw(&self, gpu: &mut Gpu, camera: &Camera, game: &Game, env: &Environment) {
+        let l = &self.baker.front;
+        let aspect = (gpu.width() as f32) / (gpu.height() as f32);
+        let tan_y = 1.0 / camera.projection(aspect).m[5];
+        let tan_x = tan_y * aspect;
+        let fwd = camera.forward();
+        let right = camera.right();
+        let up = camera.up();
+        let light = env.light_dir.normalized();
+        let ux = (game.ox - l.ox) * 0.01; // the chunk camera's origin in the maps' frame
+        let uz = (game.oy - l.oy) * 0.01;
+        let cx = (ux + (camera.position.x as f64)) as f32;
+        let cz = (uz + (camera.position.z as f64)) as f32;
+        let rad = game.world.radius as f64;
+        let mut b: Vec<u8> = Vec::with_capacity(256);
+        push4(&mut b, fwd.x, fwd.y, fwd.z, tan_x);
+        push4(&mut b, right.x, right.y, right.z, tan_y);
+        push4(&mut b, up.x, up.y, up.z, if self.kind == farmap::KIND_RGBA8 { 1.0 } else { 0.0 });
+        push4(&mut b, cx, camera.position.y, cz, self.radius);
+        push4(&mut b, (farmap::extent() * 0.01) as f32, (farmap::TEXEL * 0.01) as f32, (farmap::HSPAN * 0.01) as f32, (farmap::HZERO * 0.01) as f32);
+        push4(&mut b, light.x, light.y, light.z, env.ambient);
+        push4(&mut b, (env.fog_color.r as f32) / 255.0, (env.fog_color.g as f32) / 255.0, (env.fog_color.b as f32) / 255.0, env.fog_start);
+        push4(&mut b, (env.sky_top.r as f32) / 255.0, (env.sky_top.g as f32) / 255.0, (env.sky_top.b as f32) / 255.0, env.fog_end);
+        push4(&mut b, env.sun_glow, FAR_SHADOW_FLOOR, self.highest, game.reach);
+        push4(&mut b, game.reach * 1.6, self.forest[0], self.forest[1], self.forest[2]);
+        push4(&mut b, self.water[0], self.water[1], self.water[2], FAR_BIAS);
+        // the square the chunks fill (chunk (ccx + dx) spans x from ox + dx * 1000), in the maps' frame
+        push4(&mut b, (ux - rad * 10.0) as f32, (uz - rad * 10.0) as f32, (ux + (rad + 1.0) * 10.0) as f32, (uz + (rad + 1.0) * 10.0) as f32);
+        push4(&mut b, 20.0, 0.0, 0.0, 0.0);
+        gpu.draw_far(&b);
+    }
+
+    fn report(&self) {
+        let n = self.steps.max(1);
+        eprintln!(
+            "worldvk: far terrain: {} background bakes ({} frames each, {} us a frame on average, the worst {} us; the swap, two uploads, the worst {} us), {} whole bakes (the last {} us)",
+            self.bakes,
+            (farmap::N + FAR_ROWS - 1) / FAR_ROWS,
+            self.step_us / n,
+            self.worst_step_us,
+            self.worst_swap_us,
+            self.sync_bakes,
+            self.sync_us
+        );
+        let mut at = String::new();
+        for k in 0..self.started.len() {
+            if k > 0 {
+                at.push_str(", ");
+            }
+            let s = self.started[k];
+            let e = if k < self.swapped.len() { self.swapped[k] } else { 0 };
+            at.push_str(&format!("{}-{}", s, e));
+        }
+        eprintln!("worldvk: far terrain: frames of each bake (started-swapped, counted in frames of this run): {}", at);
     }
 }
 
@@ -230,8 +397,9 @@ struct Scene {
     announced: bool,
     in_view: u32, // chunks within the view radius that are loaded, and their triangles (before culling)
     tris_in_view: u64,
-    fartest_on: bool, // FANG_VK_FARTEST=1
-    fartest: Option<FarTest>, // made at the first frame
+    far_on: bool, // FANG_VK_FAR=1
+    far: Option<FarView>, // made at the first frame
+    light: Vec3,          // towards the sun
 }
 
 impl Scene {
@@ -255,8 +423,9 @@ impl Scene {
             announced: false,
             in_view: 0,
             tris_in_view: 0,
-            fartest_on: env_on("FANG_VK_FARTEST"),
-            fartest: None,
+            far_on: env_on("FANG_VK_FAR"),
+            far: None,
+            light: sun_direction(),
         }
     }
 
@@ -317,19 +486,24 @@ impl Scene {
             game.onslaught.prepare(game.ox, game.oy, &cull, game.reach - 2.0);
             self.t_prepare = micros(t);
         }
-        if self.fartest_on {
-            if self.fartest.is_none() {
-                self.fartest = Some(FarTest::new(gpu));
+        if self.far_on {
+            if self.far.is_none() {
+                self.far = Some(FarView::new(gpu, game));
             }
-            if let Some(ft) = self.fartest.as_mut() {
-                ft.before_frame(gpu);
+            if let Some(fv) = self.far.as_mut() {
+                fv.update(gpu, game);
             }
         }
-        if let Err(e) = gpu.begin_frame(&self.camera, &environment(game.reach)) {
+        let far_radius = match self.far.as_ref() {
+            Some(fv) => fv.radius,
+            None => 0.0,
+        };
+        let env = environment(game.reach, far_radius, self.light);
+        if let Err(e) = gpu.begin_frame(&self.camera, &env) {
             fail("begin_frame", e);
         }
-        if let Some(ft) = self.fartest.as_ref() {
-            ft.draw(gpu);
+        if let Some(fv) = self.far.as_ref() {
+            fv.draw(gpu, &self.camera, game, &env);
         }
         for dy in -rad..(rad + 1) {
             for dx in -rad..(rad + 1) {
@@ -427,7 +601,7 @@ impl Scene {
         }
         if !on.tracers.is_empty() {
             self.ribbon.clear();
-            let light = environment(game.reach).light_dir.normalized();
+            let light = self.light.normalized();
             for k in 0..on.tracers.len() {
                 let tr = on.tracers[k];
                 let a = Vec3::new(((tr.ax - ox) * 0.01) as f32, tr.az * 0.01, ((tr.ay - oy) * 0.01) as f32);
@@ -503,6 +677,22 @@ fn new_game(host_streams: bool) -> Game {
     if let Ok(v) = std::env::var("FANG_VK_VIEW") {
         if let Ok(n) = v.parse::<i32>() {
             game.world.radius = n.max(world::R_MIN).min(game.world.rmax);
+        }
+    }
+    // FANG_VK_START=x,y,alt,heading[,pitch]: the free-fly camera starts at game point (x, y), alt game units up, facing a compass heading in degrees
+    // (0 north, 90 east) and pitch degrees (default -5); the free-fly height limit rises to alt if need be. For looking at a place without flying there.
+    if let Ok(v) = std::env::var("FANG_VK_START") {
+        let parts: Vec<&str> = v.split(',').collect();
+        let mut nums: Vec<f64> = Vec::new();
+        for p in parts.iter() {
+            if let Ok(n) = p.trim().parse::<f64>() {
+                nums.push(n);
+            }
+        }
+        if nums.len() == 4 || nums.len() == 5 {
+            game.put_camera(nums[0], nums[1], nums[2], nums[3], if nums.len() == 5 { nums[4] } else { -5.0 });
+        } else {
+            eprintln!("worldvk: ignoring FANG_VK_START={} (want x,y,alt,heading[,pitch])", v);
         }
     }
     // FANG_AUTOPILOT=takeoff|circuit: board the An-2 on the first frame and fly it by script; FANG_FLIGHT_CAM=chase|cockpit|flyby: the camera aboard
@@ -649,6 +839,9 @@ fn run_offscreen(width: i32, height: i32) {
         timing.present += micros(t);
         timing.frames += 1;
         timing.report();
+    }
+    if let Some(fv) = scene.far.as_ref() {
+        fv.report();
     }
     // the GPU resources go when `gpu` is dropped, with a count of the validation messages if validation was on
 }
@@ -1276,5 +1469,8 @@ fn run_window(width: i32, height: i32, explicit_size: bool) {
         sum_dy,
         sum_wheel
     );
+    if let Some(fv) = scene.far.as_ref() {
+        fv.report();
+    }
     // the GPU resources go when `gpu` is dropped (then the window closes)
 }

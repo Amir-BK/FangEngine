@@ -14,6 +14,7 @@ use worldgen::airfield::Airfield;
 use worldlib::flight::Flight;
 use worldgen::colour::Look;
 use worldlib::chunk;
+use worldlib::farmap;
 use worldlib::gfx::Pal;
 use worldgen::hash::Seed;
 use worldgen::relief;
@@ -609,6 +610,178 @@ fn bench(name: &str) {
     }
 }
 
+
+// ---------------------------------------------------------------- the far map
+
+// reliefcheck far SEED X Y [R [ROWS]]: bakes the far maps centred on game point (X, Y) and prints the cost (the whole map, and ROWS rows at a
+// time), then compares the map with the chunks' own ground along the ring of chunks R (default 48) from the camera chunk: height differences
+// (far minus chunk, game units) at the chunk nodes, and the colour differences (8-bit sRGB) between the map and the mean of the chunk's ground
+// colour over a 5 x 5 spread of points.
+fn far_check(name: &str, x: f64, y: f64, ring: i32, rows: usize) {
+    let seed = seed_of(name, true);
+    let pal = Pal::new();
+    let mut baker = farmap::FarBaker::new();
+    let t = Instant::now();
+    baker.bake_now(&pal, &seed, x, y);
+    let ms = (t.elapsed().as_micros() as f64) / 1000.0;
+    println!("far map {} x {} texels of {} units ({} km a side): whole bake {} ms ({} us a texel)", farmap::N, farmap::N, fx(farmap::TEXEL, 0), fx(farmap::extent() / GU / 1000.0, 1), fx(ms, 0), fx(ms * 1000.0 / ((farmap::N * farmap::N) as f64), 2));
+    baker.start(&seed, x + farmap::extent() * 0.125, y);
+    let mut worst = 0.0f64;
+    let mut calls = 0;
+    loop {
+        let t = Instant::now();
+        let done = baker.step(&pal, rows);
+        let us = (t.elapsed().as_micros() as f64) / 1000.0;
+        if us > worst {
+            worst = us;
+        }
+        calls += 1;
+        if done {
+            break;
+        }
+    }
+    println!("{} rows at a time: {} calls, the slowest {} ms", rows, calls, fx(worst, 2));
+    // the overlap of the map in use and the one just baked (centred an eighth of the width away, one axis): the same texels of the world, so
+    // heights have to agree exactly and colours too (except within 2 texels of the border, where the slope is taken against the edge)
+    {
+        let a = &baker.front;
+        let b = &baker.back;
+        let di = ((b.ox - a.ox) / farmap::TEXEL).round() as i32;
+        let dj = ((b.oy - a.oy) / farmap::TEXEL).round() as i32;
+        let n = farmap::N as i32;
+        let mut hdiff = 0i32;
+        let mut cdiff = 0i32;
+        let mut cbad = 0u32;
+        let mut compared = 0u32;
+        for j in 2..(n - 2) {
+            for i in 2..(n - 2) {
+                let ai = i + di;
+                let aj = j + dj;
+                if ai < 2 || aj < 2 || ai >= n - 2 || aj >= n - 2 {
+                    continue;
+                }
+                let kb = (j * n + i) as usize;
+                let ka = (aj * n + ai) as usize;
+                let d = ((b.height[kb] as i32) - (a.height[ka] as i32)).abs();
+                if d > hdiff {
+                    hdiff = d;
+                }
+                for c in 0..4 {
+                    let e = ((b.color[kb * 4 + c] as i32) - (a.color[ka * 4 + c] as i32)).abs();
+                    if e > cdiff {
+                        cdiff = e;
+                    }
+                    if e > 0 {
+                        cbad += 1;
+                    }
+                }
+                compared += 1;
+            }
+        }
+        println!("overlap of two maps {} texels apart ({} compared): height differs by at most {} steps of 0.25 units, colour by at most {} (of 255; {} channel values differ)", di.abs().max(dj.abs()), compared, hdiff, cdiff, cbad);
+    }
+    let ccx = (x / CHUNK_F).floor() as i32;
+    let ccy = (y / CHUNK_F).floor() as i32;
+    let look = Look::new();
+    let mut cache = Cache::new();
+    cache.air.on = true;
+    let layer = &baker.front;
+    let mut hmax = -1.0e9f64;
+    let mut hmin = 1.0e9f64;
+    let mut hsum = 0.0f64;
+    let mut hmax_at = (0.0f64, 0.0f64, 0.0f64, 0.0f64);
+    let mut hmin_at = (0.0f64, 0.0f64, 0.0f64, 0.0f64);
+    let mut hn = 0u32;
+    let mut cmax = [0.0f64; 3];
+    let mut csum = [0.0f64; 3];
+    let mut csgn = [0.0f64; 3];
+    let mut worst_big = 0.0f64;
+    let mut worst_info = String::new();
+    let mut wet_n = 0;
+    let mut cn = 0u32;
+    let mut worst_c = (0i32, 0i32);
+    for k in 0..(8 * ring) {
+        // walk round the square ring
+        let s = k % (2 * ring);
+        let (dx, dy) = match k / (2 * ring) {
+            0 => (-ring + s, -ring),
+            1 => (ring, -ring + s),
+            2 => (ring - s, ring),
+            _ => (-ring, ring - s),
+        };
+        let cx = ccx + dx;
+        let cy = ccy + dy;
+        let ctx = Ctx::new(&seed, &mut cache, cx, cy);
+        for j in 0..5 {
+            for i in 0..5 {
+                let px = (cx as f64) * CHUNK_F + 100.0 + (i as f64) * 200.0;
+                let py = (cy as f64) * CHUNK_F + 100.0 + (j as f64) * 200.0;
+                if ctx.depth(px, py) > -250.0 {
+                    continue; // by a lake: the altitude fades towards the water, which the map only guesses
+                }
+                let hc = ctx.ground(px, py) + ctx.bed(px, py);
+                let hf = layer.height_at(px, py);
+                let d = hf - hc;
+                if d > hmax {
+                    hmax = d;
+                    hmax_at = (px, py, hc, hf);
+                }
+                if d < hmin {
+                    hmin = d;
+                    hmin_at = (px, py, hc, hf);
+                }
+                hsum += d;
+                hn += 1;
+            }
+        }
+        // colour: the chunk's ground over a spread of points against the map at the chunk centre
+        let mut mean = [0.0f64; 3];
+        let mut m = 0.0;
+        let mut wet = false;
+        for j in 0..5 {
+            for i in 0..5 {
+                let px = (cx as f64) * CHUNK_F + 100.0 + (i as f64) * 200.0;
+                let py = (cy as f64) * CHUNK_F + 100.0 + (j as f64) * 200.0;
+                let h = ctx.ground(px, py);
+                if ctx.depth(px, py) > -250.0 {
+                    wet = true;
+                }
+                let w = worldgen::biome::biome_weights(&seed, px, py);
+                let c = chunk::ground_colour(&ctx, &look, &pal, px, py, h, ctx.slope(px, py), w);
+                mean[0] += c.r as f64;
+                mean[1] += c.g as f64;
+                mean[2] += c.b as f64;
+                m += 1.0;
+            }
+        }
+        if wet {
+            wet_n += 1;
+            continue;
+        }
+        let f = layer.color_at(((cx as f64) + 0.5) * CHUNK_F, ((cy as f64) + 0.5) * CHUNK_F);
+        let mut big = 0.0f64;
+        for c in 0..3 {
+            let d = (f[c] - mean[c] / m).abs();
+            if d > cmax[c] {
+                cmax[c] = d;
+            }
+            csum[c] += d;
+            csgn[c] += f[c] - mean[c] / m;
+            if d > big {
+                big = d;
+            }
+        }
+        if big > worst_big {
+            worst_big = big;
+            worst_c = (cx, cy);
+            worst_info = format!("far {} {} {} (forest {}), chunks' mean {} {} {}, ground {} units, slope {}", fx(f[0], 0), fx(f[1], 0), fx(f[2], 0), fx(f[3], 0), fx(mean[0] / m, 0), fx(mean[1] / m, 0), fx(mean[2] / m, 0), fx(ctx.ground(((cx as f64) + 0.5) * CHUNK_F, ((cy as f64) + 0.5) * CHUNK_F), 0), fx(ctx.slope(((cx as f64) + 0.5) * CHUNK_F, ((cy as f64) + 0.5) * CHUNK_F), 2));
+        }
+        cn += 1;
+    }
+    println!("ring {} (camera chunk {}, {}): height far minus chunk: max {} min {} mean {} units ({} m / {} m / {} m), {} samples", ring, ccx, ccy, fx(hmax, 1), fx(hmin, 1), fx(hsum / (hn as f64), 1), fx(hmax / GU, 1), fx(hmin / GU, 1), fx(hsum / (hn as f64) / GU, 1), hn);
+    println!("largest excess at ({}, {}): chunk {} far {}; largest deficit at ({}, {}): chunk {} far {}", fx(hmax_at.0, 0), fx(hmax_at.1, 0), fx(hmax_at.2, 1), fx(hmax_at.3, 1), fx(hmin_at.0, 0), fx(hmin_at.1, 0), fx(hmin_at.2, 1), fx(hmin_at.3, 1));
+    println!("colour difference (8-bit) over {} chunks ({} by lakes left out): signed mean (far minus chunk) r {} g {} b {}; largest r {} g {} b {}, mean r {} g {} b {}; the worst chunk {}, {}: {}", cn, wet_n, fx(csgn[0] / (cn as f64), 1), fx(csgn[1] / (cn as f64), 1), fx(csgn[2] / (cn as f64), 1), fx(cmax[0], 0), fx(cmax[1], 0), fx(cmax[2], 0), fx(csum[0] / (cn as f64), 1), fx(csum[1] / (cn as f64), 1), fx(csum[2] / (cn as f64), 1), worst_c.0, worst_c.1, worst_info);
+}
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     if args.len() < 3 {
@@ -679,6 +852,13 @@ fn main() {
         let cy = args[4].parse::<f64>().unwrap_or(0.0);
         let rr = args[5].parse::<f64>().unwrap_or(600000.0);
         spots(&name, cx, cy, rr);
+    } else if args[1] == "far" {
+        // reliefcheck far SEED X Y [R [ROWS]]: the far maps (cost, and the agreement with the chunks along the ring of chunks R from the camera)
+        let x = args[3].parse::<f64>().unwrap_or(0.0);
+        let y = args[4].parse::<f64>().unwrap_or(0.0);
+        let ring = if args.len() > 5 { args[5].parse::<i32>().unwrap_or(48) } else { 48 };
+        let rows = if args.len() > 6 { args[6].parse::<usize>().unwrap_or(2) } else { 2 };
+        far_check(&name, x, y, ring, rows);
     } else if args[1] == "bench" {
         bench(&name);
     } else if args[1] == "ground" {

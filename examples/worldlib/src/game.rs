@@ -124,6 +124,7 @@ pub struct Game {
     pub char_mode: bool,
     pub onslaught: Onslaught,
     pub flight: Option<Flight>, // the aeroplane (flight.rs); present when the world has airfields
+    pub alt_cap: f64, // the free-fly camera goes no higher than this, game units
     pub host_streams: bool, // the host builds the chunks beyond the 3 x 3 itself (a timed loop, world.build_next); update() builds none
     obs_scratch: Vec<Obstacle>,
     pub mouse_sens: f32, // radians per pixel of mouse motion (the host sets it for its frame size)
@@ -178,6 +179,7 @@ impl Game {
             char_mode: true,
             onslaught: Onslaught::new(),
             flight: flight,
+            alt_cap: 14000.0,
             host_streams: false,
             obs_scratch: Vec::new(),
             mouse_sens: MOUSE_SENS,
@@ -220,6 +222,34 @@ impl Game {
             None => return,
         };
         self.arrive_at(af, false);
+    }
+
+    // Puts the free-fly camera at a point of the world, `alt` game units up, facing a compass heading in degrees (0 north, 90 east) with the
+    // free-fly height limit raised to `alt` if that is higher (FANG_VK_START in worldvk: to look at a place without flying there). The
+    // figure stands below it. `pitch` is the angle of the view above the horizon in degrees.
+    pub fn put_camera(&mut self, x: f64, y: f64, alt: f64, heading: f64, pitch: f64) {
+        let ccx = (x / 1000.0).floor() as i32;
+        let ccy = (y / 1000.0).floor() as i32;
+        self.world.stream(ccx, ccy, 3, 0);
+        let yaw = (-heading * 0.017453292519943295) as f32;
+        self.ch.place(x, y, yaw);
+        self.ch.ground(&self.world);
+        self.boom = Boom::new(yaw);
+        self.cam.x = x;
+        self.cam.y = y;
+        self.cam.yaw = yaw;
+        let ground = self.world.surface(x, y).max(WATER_Y);
+        let above = ((alt - ground) / 4000.0).max(0.0).min(1.0);
+        let level = (pitch * 0.017453292519943295) as f32;
+        self.cam.alt = alt;
+        self.alt_cap = self.alt_cap.max(alt);
+        self.char_mode = false;
+        self.snap = true;
+        self.fly_pitch = level + 0.06 + 0.5 * (above as f32); // what makes the automatic pitch come to `level`
+        self.cam.pitch = level;
+        if let Some(f) = self.flight.as_mut() {
+            f.begin(x, y);
+        }
     }
 
     // The figure and the camera beside the plane's parking spot of an airfield; with `fresh` a new plane is put on the spot first (after a
@@ -634,8 +664,8 @@ impl Game {
             if self.cam.alt < floor_alt {
                 self.cam.alt = floor_alt;
             }
-            if self.cam.alt > 14000.0 {
-                self.cam.alt = 14000.0;
+            if self.cam.alt > self.alt_cap {
+                self.cam.alt = self.alt_cap;
             }
             // look down more the higher we are
             let mut above = (self.cam.alt - ground) / 4000.0;

@@ -85,7 +85,7 @@ pub fn surf(hn: &[f32; 121], lx: f64, ly: f64) -> f64 {
     }
 }
 
-fn ground_colour(ctx: &Ctx, look: &Look, pal: &Pal, x: f64, y: f64, h: f64, slope: f64, w: Weights) -> Color {
+pub fn ground_colour(ctx: &Ctx, look: &Look, pal: &Pal, x: f64, y: f64, h: f64, slope: f64, w: Weights) -> Color {
     let rn = ctx.road_near(x, y);
     let mut dirt = 0.0;
     if rn < 330.0 {
