@@ -49,14 +49,14 @@ for p in an2.parts(&plane.pose(), plane.rpm, far, true) { /* p.mesh: &SkinMesh, 
 * `pilot::Pilot::takeoff(&plane)` / `landing(&plane)` fly the plane by script (`controls(&plane, dt)`), used by the checks and the viewer's `--demo`.
 * `geom`: `PROP_HUB`, `PILOT_EYE`, `MAIN_LEFT/RIGHT`, `TAIL_WHEEL`, `CRASH_POINTS`, `BOUNDS_MIN/MAX`, `BOUNDING_RADIUS`, wheel radii (metres, model frame).
 * Worldlib uses it in `worldlib/src/flight.rs` (the plane on the airfields' aprons of the procedural world, flyable in the software `world` and in `worldvk`; see `bridge/README.md`, "Flying"). `Crash::Obstacle` and `crash_into` are for the host's own sweep against buildings, trees and rocks; `An2::parts` gives a host the meshes and bone matrices to skin itself.
-* `An2::draw_with(.., prop: false)` leaves the propeller out (the cockpit view). `rpm >= an2::DISC_RPM` swaps the blades for a disc-fan of wedges.
+* `An2::draw_with(.., prop: false)` leaves the propeller out (the cockpit view). `rpm >= an2::DISC_RPM` swaps the blades for the spinner alone plus a see-through disc: a full ring in 24 segments that looks the same at every angle, so the spin does not show. The disc is not part of `draw_with` or `parts`: draw it after everything opaque, blended with `an2::DISC_ALPHA` (`An2::draw_disc` with `Renderer::draw_skinned_blend`, or `An2::disc_part` and `Gpu::draw_dynamic_blend`). A distant plane at rest (below `DISC_RPM`) keeps its blades.
 
 ## Mesh
 
 Flat shaded, per-triangle colours, CCW front faces, a `SkinMesh` with eight bones: body, rudder, two elevators, two ailerons (upper wing),
 two flaps (lower wing, inner trailing edge); the propeller is a separate mesh posed by one bone (`pose.prop`). Livery: white, blue cheat
-line and wing tips, silver cowl, grey belly, no airline marks. 1704 triangles (blades), 1632 (disc), the far variant (`low`, drawn beyond
-about 350 m) 316 plus the disc.
+line and wing tips, silver cowl, grey belly, no airline marks. 1704 triangles (blades), 1800 (spinner and disc), the far variant (`low`, drawn beyond
+about 350 m) 252, without the propeller.
 
 ## Facts used (Wikipedia, "Antonov An-2", and general knowledge)
 

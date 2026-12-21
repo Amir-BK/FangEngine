@@ -10,7 +10,8 @@ untouched and stays the reference.
 - `src/sys.rs`: hand-written bindings for the part of Vulkan 1.0 that is used (constants, `#[repr(C)]` structs, one `extern "C"` block).
 - `src/gpu.rs`: `Gpu`: instance and device, 4x MSAA colour and D32 depth (reverse-Z), one render pass, a world pipeline and a
   fullscreen sky pipeline, static meshes (`upload_mesh`, `draw_mesh`, `release_mesh`), a dynamic mesh for skinned characters
-  (`draw_dynamic`), instanced draws of shared posed meshes for crowds (`horde_reserve`, `horde_set_pose`, `horde_draw`: a
+  (`draw_dynamic`; `draw_dynamic_blend` draws the same blended over the picture by a constant alpha, depth tested but not written, in a
+  pipeline of its own, for the see-through propeller disc: draw it after everything opaque), instanced draws of shared posed meshes for crowds (`horde_reserve`, `horde_set_pose`, `horde_draw`: a
   third pipeline and one persistent buffer, see "Instancing"), per-frame camera and environment (`begin_frame`, then `end_frame` or `end_frame_present`), an overlay
   (`hud_rect`, `hud_text`: flat rectangles in pixel coordinates drawn last, no depth, no textures), and for a window
   (`Gpu::new_windowed`) the surface, swapchain and presentation. Every `VkResult` is checked and comes back as `Err(String)`.

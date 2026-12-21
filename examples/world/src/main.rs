@@ -127,6 +127,12 @@ fn main() {
             }
         }
         game.onslaught.draw(&mut r, game.ox, game.oy);
+        // the see-through propeller disc goes over everything opaque, under the HUD
+        if let Some(v) = game.plane_view() {
+            if let Some(f) = &game.flight {
+                f.draw_disc(&mut r, &v);
+            }
+        }
         game.draw_hud(&mut r.fb, 1, r.tris_drawn as i32);
 
         host.present(&r.fb);

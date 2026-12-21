@@ -46,6 +46,9 @@ const MAX_FRAME_DIM: i32 = 8192; // the largest frame side (the largest a window
 const HUD_VERTEX_BYTES: usize = 12;
 const HUD_MAX_VERTICES: usize = 60000;
 const MODULES: usize = 7;
+const BOUND_WORLD: u32 = 0; // the scenery pipelines, as bound_pipe says which one is bound
+const BOUND_HORDE: u32 = 1;
+const BOUND_BLEND: u32 = 2;
 
 // What the scene looks like: the light, the fog and the sky. Colours are 8-bit, as everywhere in Fang.
 #[derive(Clone, Copy)]
@@ -175,6 +178,7 @@ pub struct Gpu {
     pipe_sky: u64,
     pipe_hud: u64,
     pipe_horde: u64,
+    pipe_blend: u64,
     horde_buf: u64,
     horde_mem: u64,
     horde_ptr: *mut u8,
@@ -184,7 +188,7 @@ pub struct Gpu {
     horde_inst_cap: usize,   // how many instances fit
     horde_inst_used: usize,  // instances written this frame
     horde_verts: Vec<u32>,   // vertices in each pose region
-    horde_bound: bool,       // the horde pipeline is the bound one
+    bound_pipe: u32,         // which of the scenery pipelines is bound (BOUND_WORLD, BOUND_HORDE, BOUND_BLEND)
     hud_verts: Vec<HudVertex>,
     // windowed mode (all zero offscreen)
     windowed: bool,
@@ -365,6 +369,7 @@ impl Gpu {
             pipe_sky: 0,
             pipe_hud: 0,
             pipe_horde: 0,
+            pipe_blend: 0,
             horde_buf: 0,
             horde_mem: 0,
             horde_ptr: std::ptr::null_mut(),
@@ -374,7 +379,7 @@ impl Gpu {
             horde_inst_cap: 0,
             horde_inst_used: 0,
             horde_verts: Vec::new(),
-            horde_bound: false,
+            bound_pipe: BOUND_WORLD,
             hud_verts: Vec::new(),
             windowed: false,
             vsync: true,
@@ -1336,6 +1341,9 @@ impl Gpu {
         let scissor = VkRect2D { offset: VkOffset2D { x: 0, y: 0 }, extent: VkExtent2D { width: self.width as u32, height: self.height as u32 } };
         let dynamic_states: [u32; 2] = [DYNAMIC_STATE_VIEWPORT, DYNAMIC_STATE_SCISSOR];
         let dstate = VkPipelineDynamicStateCreateInfo { s_type: STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO, p_next: null(), flags: 0, dynamic_state_count: 2, p_dynamic_states: dynamic_states.as_ptr() };
+        // the see-through pipeline also takes its blend constant (the alpha of a draw) from the command buffer
+        let dynamic_states_blend: [u32; 3] = [DYNAMIC_STATE_VIEWPORT, DYNAMIC_STATE_SCISSOR, DYNAMIC_STATE_BLEND_CONSTANTS];
+        let dstate_blend = VkPipelineDynamicStateCreateInfo { s_type: STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO, p_next: null(), flags: 0, dynamic_state_count: 3, p_dynamic_states: dynamic_states_blend.as_ptr() };
         let vstate = VkPipelineViewportStateCreateInfo { s_type: STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO, p_next: null(), flags: 0, viewport_count: 1, p_viewports: &viewport, scissor_count: 1, p_scissors: &scissor };
         // The shader flips y to get an upright picture, and Vulkan judges winding as seen on the screen, so fang front faces (counter-clockwise) stay counter-clockwise.
         let raster_world = VkPipelineRasterizationStateCreateInfo {
@@ -1385,6 +1393,9 @@ impl Gpu {
         let mut depth_sky = depth_world;
         depth_sky.depth_test_enable = FALSE;
         depth_sky.depth_write_enable = FALSE;
+        // see-through: depth tested as the world's, but not written, so what is drawn later still shows behind it
+        let mut depth_blend = depth_world;
+        depth_blend.depth_write_enable = FALSE;
         let blend_att = VkPipelineColorBlendAttachmentState {
             blend_enable: FALSE,
             src_color_blend_factor: BLEND_FACTOR_ONE,
@@ -1405,7 +1416,22 @@ impl Gpu {
             p_attachments: &blend_att,
             blend_constants: [0.0; 4],
         };
-        let infos: [VkGraphicsPipelineCreateInfo; 4] = [
+        // result = src * c + dst * (1 - c), with c the blend constant (set per draw)
+        let mut blend_att_on = blend_att;
+        blend_att_on.blend_enable = TRUE;
+        blend_att_on.src_color_blend_factor = BLEND_FACTOR_CONSTANT_ALPHA;
+        blend_att_on.dst_color_blend_factor = BLEND_FACTOR_ONE_MINUS_CONSTANT_ALPHA;
+        let blend_on = VkPipelineColorBlendStateCreateInfo {
+            s_type: STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO,
+            p_next: null(),
+            flags: 0,
+            logic_op_enable: FALSE,
+            logic_op: LOGIC_OP_COPY,
+            attachment_count: 1,
+            p_attachments: &blend_att_on,
+            blend_constants: [0.0; 4],
+        };
+        let infos: [VkGraphicsPipelineCreateInfo; 5] = [
             VkGraphicsPipelineCreateInfo {
                 s_type: STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO,
                 p_next: null(),
@@ -1492,15 +1518,38 @@ impl Gpu {
                 base_pipeline_handle: 0,
                 base_pipeline_index: -1,
             },
+            // see-through scenery: the world pipeline blended over the picture by a constant, depth tested and not written
+            VkGraphicsPipelineCreateInfo {
+                s_type: STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO,
+                p_next: null(),
+                flags: 0,
+                stage_count: 2,
+                p_stages: world_stages.as_ptr(),
+                p_vertex_input_state: &vin_world,
+                p_input_assembly_state: &assembly,
+                p_tessellation_state: null(),
+                p_viewport_state: &vstate,
+                p_rasterization_state: &raster_world,
+                p_multisample_state: &multisample,
+                p_depth_stencil_state: &depth_blend,
+                p_color_blend_state: &blend_on,
+                p_dynamic_state: &dstate_blend as *const VkPipelineDynamicStateCreateInfo as *const u8,
+                layout: layout,
+                render_pass: self.render_pass,
+                subpass: 0,
+                base_pipeline_handle: 0,
+                base_pipeline_index: -1,
+            },
         ];
-        let mut pipes: [u64; 4] = [0u64; 4];
-        // SAFETY: the infos and all they point to (locals above) live until the call returns; `pipes` has room for four
-        let r = unsafe { vkCreateGraphicsPipelines(self.device, 0, 4, infos.as_ptr(), null(), pipes.as_mut_ptr()) };
+        let mut pipes: [u64; 5] = [0u64; 5];
+        // SAFETY: the infos and all they point to (locals above) live until the call returns; `pipes` has room for five
+        let r = unsafe { vkCreateGraphicsPipelines(self.device, 0, 5, infos.as_ptr(), null(), pipes.as_mut_ptr()) };
         // a failed call may still have made some of them, so keep whatever handles there are
         self.pipe_sky = pipes[0];
         self.pipe_world = pipes[1];
         self.pipe_hud = pipes[2];
         self.pipe_horde = pipes[3];
+        self.pipe_blend = pipes[4];
         vk("vkCreateGraphicsPipelines", r)?;
         Ok(())
     }
@@ -1926,7 +1975,7 @@ impl Gpu {
         }
         self.dyn_cursor = 0;
         self.horde_inst_used = 0;
-        self.horde_bound = false;
+        self.bound_pipe = BOUND_WORLD;
         self.dynamic_overflow = false;
         self.stats = Stats { triangles: 0, draws: 0, culled: 0, submit_us: 0, wait_us: 0, readback_us: 0, acquire_us: 0, present_us: 0 };
         self.stats.wait_us = waited_us;
@@ -2093,12 +2142,54 @@ impl Gpu {
         true
     }
 
-    // Makes the scenery pipeline the bound one again after instanced draws.
+    // Like draw_dynamic, but blended over the picture: the colour is src * alpha/255 + dst * (1 - alpha/255), depth is tested and
+    // not written. Draw it after everything opaque (the software renderer's draw_skinned_blend is its counterpart).
+    pub fn draw_dynamic_blend(&mut self, verts: &[Vertex], alpha: u8) -> bool {
+        if !self.in_frame || verts.is_empty() || alpha == 0 {
+            return false;
+        }
+        let bytes = verts.len() * VERTEX_BYTES;
+        if self.dyn_cursor + bytes > DYNAMIC_BYTES {
+            self.dynamic_overflow = true;
+            return false;
+        }
+        // SAFETY: dyn_ptr maps DYNAMIC_BYTES bytes and the range [cursor, cursor + bytes) is inside them
+        unsafe { std::ptr::copy_nonoverlapping(verts.as_ptr() as *const u8, self.dyn_ptr.add(self.dyn_cursor), bytes) };
+        self.use_pipeline(BOUND_BLEND);
+        self.push_frame(Vec3::ZERO);
+        let c = (alpha as f32) / 255.0;
+        let constants: [f32; 4] = [c, c, c, c];
+        let offs: [u64; 1] = [self.dyn_cursor as u64];
+        let bufs: [u64; 1] = [self.dyn_buf];
+        // SAFETY: recording with the see-through pipeline bound, whose blend constants are dynamic; the vertices were just written at that offset
+        unsafe {
+            vkCmdSetBlendConstants(self.cmd, constants.as_ptr());
+            vkCmdBindVertexBuffers(self.cmd, 0, 1, bufs.as_ptr(), offs.as_ptr());
+            vkCmdDraw(self.cmd, verts.len() as u32, 1, 0, 0);
+        }
+        self.dyn_cursor += (bytes + 15) & !15usize;
+        self.stats.draws += 1;
+        self.stats.triangles += (verts.len() / 3) as u32;
+        true
+    }
+
+    // Makes the scenery pipeline the bound one again after instanced or see-through draws.
     fn use_world_pipeline(&mut self) {
-        if self.horde_bound {
+        self.use_pipeline(BOUND_WORLD);
+    }
+
+    // Binds one of the scenery pipelines unless it is the bound one already.
+    fn use_pipeline(&mut self, which: u32) {
+        if self.bound_pipe != which {
+            let mut pipe = self.pipe_world;
+            if which == BOUND_HORDE {
+                pipe = self.pipe_horde;
+            } else if which == BOUND_BLEND {
+                pipe = self.pipe_blend;
+            }
             // SAFETY: recording inside the render pass; the pipeline belongs to it
-            unsafe { vkCmdBindPipeline(self.cmd, PIPELINE_BIND_POINT_GRAPHICS, self.pipe_world) };
-            self.horde_bound = false;
+            unsafe { vkCmdBindPipeline(self.cmd, PIPELINE_BIND_POINT_GRAPHICS, pipe) };
+            self.bound_pipe = which;
         }
     }
 
@@ -2167,11 +2258,7 @@ impl Gpu {
         // SAFETY: the instances [used, used + len) are inside the mapped instance part of the buffer
         unsafe { std::ptr::copy_nonoverlapping(inst.as_ptr() as *const u8, self.horde_ptr.add(at), inst.len() * INSTANCE_BYTES) };
         self.push_frame(Vec3::ZERO);
-        if !self.horde_bound {
-            // SAFETY: recording inside the render pass; the pipeline belongs to it
-            unsafe { vkCmdBindPipeline(self.cmd, PIPELINE_BIND_POINT_GRAPHICS, self.pipe_horde) };
-            self.horde_bound = true;
-        }
+        self.use_pipeline(BOUND_HORDE);
         let offs: [u64; 2] = [(slot * self.horde_pose_bytes) as u64, at as u64];
         let bufs: [u64; 2] = [self.horde_buf, self.horde_buf];
         // SAFETY: recording with the horde pipeline bound; binding 0 holds `verts` vertices at the pose region, binding 1 one instance
@@ -2742,6 +2829,7 @@ impl Drop for Gpu {
                 vkDestroyPipeline(d, self.pipe_sky, null());
                 vkDestroyPipeline(d, self.pipe_hud, null());
                 vkDestroyPipeline(d, self.pipe_horde, null());
+                vkDestroyPipeline(d, self.pipe_blend, null());
                 vkDestroyPipelineLayout(d, self.layout, null());
                 for i in 0..MODULES {
                     vkDestroyShaderModule(d, self.modules[i], null());

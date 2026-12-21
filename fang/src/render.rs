@@ -109,7 +109,9 @@ fn clip_plane(src: Poly, plane: usize) -> Poly {
 }
 
 // Rasterizes one triangle given in clip space (already clipped to the guard band).
-fn fill_triangle(fb: &mut Framebuffer, a: V4, b: V4, c: V4, cr: u8, cg: u8, cb: u8) {
+// `alpha` is 0 for an opaque fill (writes colour and depth). Otherwise the fill is blended over what is there, colour =
+// (src * alpha + dst * (255 - alpha) + 127) / 255 in integers, with the same depth test and no depth write.
+fn fill_triangle(fb: &mut Framebuffer, a: V4, b: V4, c: V4, cr: u8, cg: u8, cb: u8, alpha: u32) {
     if a.w < 1.0e-6 || b.w < 1.0e-6 || c.w < 1.0e-6 {
         return;
     }
@@ -238,12 +240,19 @@ fn fill_triangle(fb: &mut Framebuffer, a: V4, b: V4, c: V4, cr: u8, cg: u8, cb: 
                 if e0 >= tol && e1 >= tol && e2 >= tol && z >= -1.0 {
                     let idx = (y * width + x) as usize;
                     if z < fb.depth[idx] {
-                        fb.depth[idx] = z;
                         let o = idx * 4;
-                        fb.color[o] = cr;
-                        fb.color[o + 1] = cg;
-                        fb.color[o + 2] = cb;
-                        fb.color[o + 3] = 255;
+                        if alpha == 0 {
+                            fb.depth[idx] = z;
+                            fb.color[o] = cr;
+                            fb.color[o + 1] = cg;
+                            fb.color[o + 2] = cb;
+                            fb.color[o + 3] = 255;
+                        } else {
+                            let ia = 255 - alpha;
+                            fb.color[o] = ((cr as u32 * alpha + fb.color[o] as u32 * ia + 127) / 255) as u8;
+                            fb.color[o + 1] = ((cg as u32 * alpha + fb.color[o + 1] as u32 * ia + 127) / 255) as u8;
+                            fb.color[o + 2] = ((cb as u32 * alpha + fb.color[o + 2] as u32 * ia + 127) / 255) as u8;
+                        }
                     }
                 }
                 e0 += a0;
@@ -491,15 +500,15 @@ impl Renderer {
                 }
             }
 
-            self.emit_tri(ca, cb, cc, oa, ob, oc, col);
+            self.emit_tri(ca, cb, cc, oa, ob, oc, col, 0);
         }
     }
 
     // Rasterizes one shaded triangle given in clip space, clipping it first when an outcode says it must be.
-    fn emit_tri(&mut self, ca: V4, cb: V4, cc: V4, oa: u32, ob: u32, oc: u32, col: Color) {
+    fn emit_tri(&mut self, ca: V4, cb: V4, cc: V4, oa: u32, ob: u32, oc: u32, col: Color, alpha: u32) {
         self.tris_drawn += 1;
         if oa | ob | oc == 0 {
-            fill_triangle(&mut self.fb, ca, cb, cc, col.r, col.g, col.b);
+            fill_triangle(&mut self.fb, ca, cb, cc, col.r, col.g, col.b, alpha);
         } else {
             let mut poly = Poly { v: [ca; 12], n: 3 };
             poly.v[1] = cb;
@@ -515,7 +524,7 @@ impl Renderer {
             }
             if poly.n >= 3 {
                 for i in 1..(poly.n - 1) {
-                    fill_triangle(&mut self.fb, poly.v[0], poly.v[i], poly.v[i + 1], col.r, col.g, col.b);
+                    fill_triangle(&mut self.fb, poly.v[0], poly.v[i], poly.v[i + 1], col.r, col.g, col.b, alpha);
                 }
             }
         }
@@ -598,7 +607,7 @@ impl Renderer {
             let ca = self.clip[ia];
             let cb = self.clip[ib];
             let cc = self.clip[ic];
-            self.emit_tri(ca, cb, cc, oa, ob, oc, col);
+            self.emit_tri(ca, cb, cc, oa, ob, oc, col, 0);
         }
     }
 
@@ -607,6 +616,19 @@ impl Renderer {
     // normals, fog, backface culling and clipping as in draw_mesh. The mesh is rejected when its bounding sphere (about the
     // model origin, scaled by `model`) is outside the frustum.
     pub fn draw_skinned(&mut self, mesh: &SkinMesh, bones: &[Mat4], model: &Mat4) {
+        self.skinned(mesh, bones, model, 0);
+    }
+
+    // As draw_skinned, but blended over the frame by `alpha` (0 draws nothing, 255 is solid): depth is tested but not written, so it
+    // is drawn after everything opaque. Backfaces are culled, so a see-through disc needs both faces in the mesh.
+    pub fn draw_skinned_blend(&mut self, mesh: &SkinMesh, bones: &[Mat4], model: &Mat4, alpha: u8) {
+        if alpha == 0 {
+            return;
+        }
+        self.skinned(mesh, bones, model, alpha as u32);
+    }
+
+    fn skinned(&mut self, mesh: &SkinMesh, bones: &[Mat4], model: &Mat4, alpha: u32) {
         let nv = mesh.positions.len();
         let nt = mesh.colors.len();
         if nv == 0 || nt == 0 || mesh.bones.len() < nv || mesh.indices.len() < nt * 3 {
@@ -704,7 +726,7 @@ impl Renderer {
             let ca = self.clip[ia];
             let cb = self.clip[ib];
             let cc = self.clip[ic];
-            self.emit_tri(ca, cb, cc, oa, ob, oc, col);
+            self.emit_tri(ca, cb, cc, oa, ob, oc, col, alpha);
         }
     }
 
@@ -811,7 +833,7 @@ impl Renderer {
             let ca = self.clip[ia];
             let cb = self.clip[ib];
             let cc = self.clip[ic];
-            self.emit_tri(ca, cb, cc, oa, ob, oc, col);
+            self.emit_tri(ca, cb, cc, oa, ob, oc, col, 0);
         }
     }
 

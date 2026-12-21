@@ -5,9 +5,10 @@
 //   body   8 bones: 0 the airframe (fixed), 1 rudder, 2 left elevator, 3 right elevator, 4 left aileron (upper wing), 5 right aileron,
 //          6 left flap (lower wing), 7 right flap
 //   prop   1 bone: the four blades and the spinner, spinning about the propeller axis
-//   disc   1 bone: the fast-propeller stand-in, a fan of dark wedges with gaps between them (the renderer has no blending, so the
-//          gaps are what makes it look see-through) and a yellow tip ring
-//   low    the whole plane as one bone in under 400 triangles, for the distance (drawn with the disc)
+//   spinner 1 bone: the spinner cone alone, drawn with the disc (the blades mesh has its own)
+//   disc   1 bone: the fast-propeller stand-in, a full ring (grey blades, yellow tips) that is the same at every angle, so the spin
+//          does not show; drawn blended (DISC_ALPHA) after everything opaque, see An2::disc_part
+//   low    the whole plane as one bone in under 400 triangles, for the distance
 // Livery: white upper fuselage, a blue cheat line, grey belly, blue rudder, wing tips and cowl lip in silver-grey, black and yellow
 // propeller. No registration or airline mark.
 
@@ -35,6 +36,8 @@ pub const MAX_RUDDER_DEFLECTION: f32 = 0.5;
 pub const MAX_FLAP_DEFLECTION: f32 = 0.6;
 // Above this engine speed (rpm) the blades are replaced by the disc.
 pub const DISC_RPM: f32 = 1000.0;
+// How much of the disc's own colour is blended over what is behind it (0..255).
+pub const DISC_ALPHA: u8 = 70;
 
 const WHITE: Color = Color { r: 232, g: 232, b: 224 };
 const BLUE: Color = Color { r: 36, g: 84, b: 150 };
@@ -641,7 +644,21 @@ pub fn prop_mesh() -> SkinMesh {
         m.loft(&vec![rings[0].clone(), rings[1].clone()], &cols, Some(BLADE), None);
         m.loft(&vec![rings[1].clone(), rings[2].clone()], &tipcols, None, Some(YELLOW));
     }
-    // spinner: a cone from the hub forward
+    spinner(&mut m);
+    m.m
+}
+
+// the spinner alone, for the plane with the disc
+pub fn spinner_mesh() -> SkinMesh {
+    let mut m = M::new();
+    m.part(0, PROP_HUB);
+    spinner(&mut m);
+    m.m
+}
+
+// a cone from the hub forward (the part of the propeller mesh must be set)
+fn spinner(m: &mut M) {
+    let o = PROP_HUB;
     let mut rr: Vec<Vec<Vec3>> = Vec::new();
     let st = [[0.0f32, 0.3], [-0.2, 0.26], [-0.4, 0.0]];
     for i in 0..3 {
@@ -654,23 +671,22 @@ pub fn prop_mesh() -> SkinMesh {
     }
     let sc = [BLUE; 8];
     m.loft(&rr, &sc, Some(BLUE), None);
-    m.m
 }
 
 fn polar(o: Vec3, r: f32, a: f32) -> Vec3 {
     o + Vec3::new(r * cos(a), r * sin(a), 0.0)
 }
 
-// the propeller disc: eight wedges between radius 0.3 and 1.8 with gaps between them, a ring of yellow tips; seen from both sides
+// the propeller disc: a full ring in 24 segments, radius 0.3 to 1.5 grey and 1.5 to 1.8 yellow, both faces (the renderer culls backfaces)
 pub fn disc_mesh() -> SkinMesh {
     let mut m = M::new();
     m.part(0, PROP_HUB);
     let o = PROP_HUB;
-    let wedges = 8;
+    let segs = 24;
     let fwd = Vec3::new(0.0, 0.0, -1.0);
-    for w in 0..wedges {
-        let a0 = (w as f32) * 2.0 * PI / (wedges as f32);
-        let a1 = a0 + 0.42;
+    for w in 0..segs {
+        let a0 = (w as f32) * 2.0 * PI / (segs as f32);
+        let a1 = ((w + 1) as f32) * 2.0 * PI / (segs as f32);
         m.quad(polar(o, 0.3, a0), polar(o, 1.5, a0), polar(o, 1.5, a1), polar(o, 0.3, a1), fwd, BLADE);
         m.quad(polar(o, 0.3, a0), polar(o, 1.5, a0), polar(o, 1.5, a1), polar(o, 0.3, a1), -fwd, BLADE);
         m.quad(polar(o, 1.5, a0), polar(o, 1.8, a0), polar(o, 1.8, a1), polar(o, 1.5, a1), fwd, YELLOW);
@@ -740,6 +756,7 @@ pub struct Part<'a> {
 pub struct An2 {
     pub body: SkinMesh,
     pub prop: SkinMesh,
+    pub spinner: SkinMesh,
     pub disc: SkinMesh,
     pub low: SkinMesh,
 }
@@ -754,12 +771,14 @@ impl An2 {
         struts(&mut m);
         tail(&mut m);
         gear(&mut m);
-        An2 { body: m.m, prop: prop_mesh(), disc: disc_mesh(), low: low_mesh() }
+        An2 { body: m.m, prop: prop_mesh(), spinner: spinner_mesh(), disc: disc_mesh(), low: low_mesh() }
     }
 
-    // triangles of the detailed plane with the blades (and with the disc instead), and of the low-detail plane with its disc
+    // triangles of the detailed plane with the blades, of the detailed plane with the spinner and the disc instead, and of the
+    // low-detail plane (without a propeller)
     pub fn triangle_counts(&self) -> (usize, usize, usize) {
-        (self.body.triangle_count() + self.prop.triangle_count(), self.body.triangle_count() + self.disc.triangle_count(), self.low.triangle_count() + self.disc.triangle_count())
+        let prop = self.spinner.triangle_count() + self.disc.triangle_count();
+        (self.body.triangle_count() + self.prop.triangle_count(), self.body.triangle_count() + prop, self.low.triangle_count())
     }
 
     // The box (min, max, model metres) around the body in the rest pose, the propeller blades excluded.
@@ -775,13 +794,13 @@ impl An2 {
         (lo, hi)
     }
 
-    // Draws the plane: `model` maps model metres to the renderer (units::render_matrix), `pose` the bones, `rpm` picks the blades or
-    // the disc, `low` the distant variant (always with the disc).
+    // Draws the opaque plane: `model` maps model metres to the renderer (units::render_matrix), `pose` the bones, `rpm` picks the
+    // blades or the spinner alone (the disc is drawn separately, see draw_disc), `low` the distant variant.
     pub fn draw(&self, r: &mut Renderer, model: &Mat4, pose: &Pose, rpm: f32, low: bool) {
         self.draw_with(r, model, pose, rpm, low, true);
     }
 
-    // What draw_with draws, as data: the body (the low variant when `low`) and then the propeller or the disc, each with its bones, for a
+    // What draw_with draws, as data: the body (the low variant when `low`) and then the propeller or the spinner, each with its bones, for a
     // renderer that skins the plane itself (the Vulkan world). `model` is the same matrix as for draw_with.
     pub fn parts<'a>(&'a self, pose: &Pose, rpm: f32, low: bool, prop: bool) -> Vec<Part<'a>> {
         let mut out: Vec<Part<'a>> = Vec::new();
@@ -797,12 +816,28 @@ impl An2 {
         if !prop {
             return out;
         }
-        if low || rpm >= DISC_RPM {
-            out.push(Part { mesh: &self.disc, bones: vec![pose.prop] });
+        if rpm >= DISC_RPM {
+            out.push(Part { mesh: &self.spinner, bones: vec![pose.prop] });
         } else {
             out.push(Part { mesh: &self.prop, bones: vec![pose.prop] });
         }
         out
+    }
+
+    // The see-through disc of a plane at full power, to be drawn blended with DISC_ALPHA after everything opaque; None when the
+    // propeller is not drawn or turns slowly enough for the blades. (`_low`: the distant plane has the same disc.)
+    pub fn disc_part<'a>(&'a self, pose: &Pose, rpm: f32, _low: bool, prop: bool) -> Option<Part<'a>> {
+        if !prop || rpm < DISC_RPM {
+            return None;
+        }
+        Some(Part { mesh: &self.disc, bones: vec![pose.prop] })
+    }
+
+    // Draws the disc blended (software renderer), if there is one.
+    pub fn draw_disc(&self, r: &mut Renderer, model: &Mat4, pose: &Pose, rpm: f32, low: bool, prop: bool) {
+        if self.disc_part(pose, rpm, low, prop).is_some() {
+            r.draw_skinned_blend(&self.disc, &[pose.prop], model, DISC_ALPHA);
+        }
     }
 
     // The same, with the propeller left out when `prop` is false (the view from the cockpit does not want the blades in the way).
@@ -815,8 +850,8 @@ impl An2 {
         if !prop {
             return;
         }
-        if low || rpm >= DISC_RPM {
-            r.draw_skinned(&self.disc, &[pose.prop], model);
+        if rpm >= DISC_RPM {
+            r.draw_skinned(&self.spinner, &[pose.prop], model);
         } else {
             r.draw_skinned(&self.prop, &[pose.prop], model);
         }

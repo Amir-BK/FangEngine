@@ -60,7 +60,7 @@ A library crate with no dependencies beyond Rattle's `core` and `std`.
 |---|---|
 | `math` | `Vec3`, `Quat`, column-major `Mat4`, and its own `sin`/`cos`/`tan`/`atan2` (Rattle's floats have no plain trig methods) |
 | `mesh` | Indexed triangle meshes; generators for a cube, icosphere, lumpy rock and ship |
-| `render` | Z-buffered, flat-shaded triangle rasterizer with backface culling, near-plane clipping, frustum rejection and distance fog; depth-tested 3D lines and points |
+| `render` | Z-buffered, flat-shaded triangle rasterizer with backface culling, near-plane clipping, frustum rejection and distance fog; depth-tested 3D lines and points; constant-alpha blended skinned meshes (depth tested, not written) |
 | `anim` | Skeletons, looping clips, cross-fading and forward kinematics |
 | `skin` | Rigidly skinned meshes (one bone per vertex), drawn with `Renderer::draw_skinned` |
 | `camera` | Quaternion-oriented perspective camera |

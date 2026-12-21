@@ -236,6 +236,16 @@ impl Scene {
         if game.onslaught.on {
             self.draw_horde(gpu, game);
         }
+        // the see-through propeller disc goes over everything opaque (zombies and tracers included)
+        if let Some(v) = game.plane_view() {
+            if let Some(f) = &game.flight {
+                if let Some(p) = f.disc_part(&v) {
+                    self.skin_verts.clear();
+                    push_skinned(p.mesh, &p.bones, &v.model, &mut self.skin_mats, &mut self.skin_posed, &mut self.skin_verts);
+                    gpu.draw_dynamic_blend(&self.skin_verts, f.disc_alpha());
+                }
+            }
+        }
     }
 
     // The onslaught zombies and the shots' tracers. Shared poses: each bucket in use is skinned once into its region of the

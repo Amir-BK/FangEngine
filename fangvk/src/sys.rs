@@ -173,6 +173,7 @@ pub const ATTACHMENT_STORE_OP_DONT_CARE: u32 = 1;
 pub const PIPELINE_BIND_POINT_GRAPHICS: u32 = 0;
 pub const DYNAMIC_STATE_VIEWPORT: u32 = 0;
 pub const DYNAMIC_STATE_SCISSOR: u32 = 1;
+pub const DYNAMIC_STATE_BLEND_CONSTANTS: u32 = 4;
 pub const SUBPASS_CONTENTS_INLINE: u32 = 0;
 
 pub const PIPELINE_STAGE_TOP_OF_PIPE_BIT: u32 = 1;
@@ -207,6 +208,8 @@ pub const COMPARE_OP_GREATER: u32 = 4;
 pub const STENCIL_OP_KEEP: u32 = 0;
 pub const BLEND_FACTOR_ZERO: u32 = 0;
 pub const BLEND_FACTOR_ONE: u32 = 1;
+pub const BLEND_FACTOR_CONSTANT_ALPHA: u32 = 12;
+pub const BLEND_FACTOR_ONE_MINUS_CONSTANT_ALPHA: u32 = 13;
 pub const BLEND_OP_ADD: u32 = 0;
 pub const COLOR_COMPONENT_R_BIT: u32 = 1;
 pub const COLOR_COMPONENT_G_BIT: u32 = 2;
@@ -1110,6 +1113,7 @@ unsafe extern "C" {
     pub fn vkCmdBindPipeline(cmd: VkCommandBuffer, bind_point: u32, pipeline: u64);
     pub fn vkCmdSetViewport(cmd: VkCommandBuffer, first: u32, count: u32, viewports: *const VkViewport);
     pub fn vkCmdSetScissor(cmd: VkCommandBuffer, first: u32, count: u32, scissors: *const VkRect2D);
+    pub fn vkCmdSetBlendConstants(cmd: VkCommandBuffer, constants: *const f32);
     pub fn vkCmdBindVertexBuffers(cmd: VkCommandBuffer, first: u32, count: u32, buffers: *const u64, offsets: *const u64);
     pub fn vkCmdPushConstants(cmd: VkCommandBuffer, layout: u64, stages: u32, offset: u32, size: u32, data: *const u8);
     pub fn vkCmdDraw(cmd: VkCommandBuffer, vertex_count: u32, instance_count: u32, first_vertex: u32, first_instance: u32);

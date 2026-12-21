@@ -12,7 +12,7 @@
 use fang::host::{Input, KEY_B, KEY_R, KEY_V};
 use fang::math::{atan2, clamp, cos, sin, Mat4, Quat, Vec3, PI};
 use fang::render::Renderer;
-use flightlib::an2::{An2, Part, Pose};
+use flightlib::an2::{An2, Part, Pose, DISC_ALPHA};
 use flightlib::geom::CRASH_POINTS;
 use flightlib::model::{CameraKind, Controls, Crash, FlatGround, Ground, Plane, Surface, VirtualStick};
 use flightlib::pilot::{heading_rudder, wings_level, wrap_pi, Pilot};
@@ -616,6 +616,21 @@ impl Flight {
     // Draws the plane with the software renderer.
     pub fn draw(&self, r: &mut Renderer, v: &PlaneView) {
         self.an2.draw_with(r, &v.model, &v.pose, v.rpm, v.low, v.prop);
+    }
+
+    // Draws the see-through propeller disc of a plane at full power (software renderer); call it after everything opaque.
+    pub fn draw_disc(&self, r: &mut Renderer, v: &PlaneView) {
+        self.an2.draw_disc(r, &v.model, &v.pose, v.rpm, v.low, v.prop);
+    }
+
+    // How opaque the disc is drawn (0..255), for a renderer that blends it itself.
+    pub fn disc_alpha(&self) -> u8 {
+        DISC_ALPHA
+    }
+
+    // The disc's mesh and bone for a renderer that skins it itself, drawn blended with DISC_ALPHA after everything opaque.
+    pub fn disc_part<'a>(&'a self, v: &PlaneView) -> Option<Part<'a>> {
+        self.an2.disc_part(&v.pose, v.rpm, v.low, v.prop)
     }
 
     // The meshes and bones of the plane for a renderer that skins it itself: with `v.model` as the model matrix.

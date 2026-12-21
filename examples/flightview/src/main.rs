@@ -566,7 +566,9 @@ fn main() {
         let (surf, prop_angle, rpm) = if orbit { (orbit_surf, orbit_prop, orbit_rpm) } else { (plane.surfaces(), plane.prop_angle, plane.rpm) };
         let pose = an2::pose(&surf, prop_angle);
         let far_away = (eye - plane.pos).length() > 350.0;
-        an.draw_with(&mut r, &model, &pose, rpm, far_away, orbit || cam_kind != CameraKind::Cockpit);
+        let show_prop = orbit || cam_kind != CameraKind::Cockpit;
+        an.draw_with(&mut r, &model, &pose, rpm, far_away, show_prop);
+        an.draw_disc(&mut r, &model, &pose, rpm, far_away, show_prop);
 
         let cam_name = match cam_kind {
             CameraKind::Chase => "CHASE",
