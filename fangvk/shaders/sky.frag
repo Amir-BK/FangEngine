@@ -24,7 +24,8 @@ void main() {
     vec3 ray = pc.fwd_tan_x.xyz + (v_ndc.x * pc.fwd_tan_x.w) * pc.right_tan_y.xyz - (v_ndc.y * pc.right_tan_y.w) * pc.up.xyz;
     ray = normalize(ray);
 #ifdef LOOK
-    out_color = vec4(lk_finish(lk_sky_full(ray, pc.light.xyz, vec3(pc.top.w, pc.up.w, pc.horizon.w))), 1.0);
+    vec3 sky = lk_sky_full(ray, pc.light.xyz, vec3(pc.top.w, pc.up.w, pc.horizon.w));
+    out_color = vec4(lk_finish(sky), 1.0 - smoothstep(2.5, 8.0, sky.g)); // alpha below 1 glows (post_bright.frag): the sun's disc
     return;
 #endif
     float t = clamp(ray.y / 0.55, 0.0, 1.0);

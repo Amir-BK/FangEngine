@@ -224,6 +224,7 @@ pub const COMPARE_OP_GREATER: u32 = 4;
 pub const STENCIL_OP_KEEP: u32 = 0;
 pub const BLEND_FACTOR_ZERO: u32 = 0;
 pub const BLEND_FACTOR_ONE: u32 = 1;
+pub const BLEND_FACTOR_ONE_MINUS_SRC_ALPHA: u32 = 7;
 pub const BLEND_FACTOR_CONSTANT_ALPHA: u32 = 12;
 pub const BLEND_FACTOR_ONE_MINUS_CONSTANT_ALPHA: u32 = 13;
 pub const BLEND_OP_ADD: u32 = 0;

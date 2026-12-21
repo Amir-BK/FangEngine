@@ -92,6 +92,7 @@ void main() {
     float spec = 0.0;   // strength of the sun's reflection
     float gloss = 20.0;
     float mirror = 0.0; // share of the sky's reflection
+    float glint = 0.0;  // how bright the sun's reflection is: a bright one glows
     float wrap = 0.0;   // light that goes round (leaves)
     // along the wall (horizontal) and up it, or across a roof and down its slope
     vec2 flat_n = length(n.xz) > 0.02 ? normalize(n.xz) : vec2(1.0, 0.0);
@@ -238,7 +239,8 @@ void main() {
     }
     if (spec > 0.0 && sun > 0.0) {
         vec3 h = normalize(l - view);
-        lit += light * (spec * sun * pow(max(dot(n, h), 0.0), gloss));
+        glint = spec * sun * pow(max(dot(n, h), 0.0), gloss);
+        lit += light * glint;
     }
-    out_color = vec4(lk_finish(lk_haze(lit, v_rel, l, pc.offset_fog_start.w, pc.cam_fog_end.w)), 1.0);
+    out_color = vec4(lk_finish(lk_haze(lit, v_rel, l, pc.offset_fog_start.w, pc.cam_fog_end.w)), 1.0 - smoothstep(0.35, 1.2, glint)); // alpha below 1 glows (post_bright.frag)
 }

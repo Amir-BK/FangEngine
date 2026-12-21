@@ -976,7 +976,7 @@ fn push_value_text(out: &mut Vec<HudText>, x: i32, y: i32, scale: i32, text: &st
 }
 
 // A car's speed (game units a second) in km/h.
-fn speed_kmh(v: f32) -> f32 {
+pub fn speed_kmh(v: f32) -> f32 {
     v * (KMH_PER_SPEED as f32)
 }
 
