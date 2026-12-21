@@ -734,6 +734,19 @@ fn new_game(organic: bool, houses: bool) -> Game {
     g
 }
 
+// The game a house is checked in: every other one in the richer look, whose towns have fences, hedges and lamps.
+fn game_for(p: &Pick) -> Game {
+    let mut g = new_game(p.organic, true);
+    if rich_for(p) {
+        g.world.set_rich(true);
+    }
+    g
+}
+
+fn rich_for(p: &Pick) -> bool {
+    p.spec.storeys == 1 || (p.spec.lcy.floor() as i64) % 2 == 0
+}
+
 // Houses of the chunks round the spawn: for each kind of town, houses of one and two storeys, each heading once, and every way the
 // stairs of their plans climb.
 fn pick_houses(out: &mut Vec<Pick>, closed: &mut Vec<Pick>) {
@@ -1018,7 +1031,7 @@ fn geo_of(g: &Game, s: &HouseSpec) -> Geo {
 }
 
 fn check_house(rep: &mut Report, p: &Pick) {
-    let mut g = new_game(p.organic, true);
+    let mut g = game_for(p);
     let geo = geo_of(&g, &p.spec);
     let up = match geo.stair() {
         Some((_r, u)) => u,
@@ -1065,7 +1078,7 @@ fn check_house(rep: &mut Report, p: &Pick) {
 
 // Straight in and out through the front door: the camera must not jump in and out.
 fn check_door(rep: &mut Report, p: &Pick) {
-    let mut g = new_game(p.organic, true);
+    let mut g = game_for(p);
     let geo = geo_of(&g, &p.spec);
     let door = front_door(&geo);
     let street = door_point(&geo, &door, 110.0);
@@ -1097,7 +1110,7 @@ fn check_door(rep: &mut Report, p: &Pick) {
 }
 
 fn check_closed(rep: &mut Report, p: &Pick) {
-    let mut g = new_game(p.organic, true);
+    let mut g = game_for(p);
     let (x, y) = (p.spec.lcx, p.spec.lcy);
     let (fx, fy) = (p.spec.fx, p.spec.fy);
     // the obstacle's middle and its axis across the front: walk at it from the four sides
@@ -1134,7 +1147,7 @@ fn check_closed(rep: &mut Report, p: &Pick) {
 
 // A horde round a figure standing in a house: none in a wall, none off the floors.
 fn check_zombies(rep: &mut Report, p: &Pick) {
-    let mut g = new_game(p.organic, true);
+    let mut g = game_for(p);
     let geo = geo_of(&g, &p.spec);
     let door = front_door(&geo);
     let inside = door_point(&geo, &door, -(OUTER_T + 34.0));
@@ -1290,7 +1303,7 @@ fn view(geo: &Geo, name: &str, from: (f64, f64), to: (f64, f64), alt: f64, pitch
 
 // Views of house n of the list: the front door from the street, every room from a corner of it, the stair from below and above.
 fn print_views(p: &Pick) {
-    let g = new_game(p.organic, true);
+    let g = game_for(p);
     let geo = geo_of(&g, &p.spec);
     let door = front_door(&geo);
     let street = door_point(&geo, &door, 230.0);
@@ -1367,7 +1380,7 @@ fn overland(g: &Game, to: (f64, f64)) -> Vec<(f64, f64)> {
 
 // The input that takes the figure from the spawn into house n, to stop in its room number `room`: [[frames,keys,dx,dy,buttons,wheel]].
 fn print_route(p: &Pick, room: u32) {
-    let mut g = new_game(p.organic, true);
+    let mut g = game_for(p);
     let geo = geo_of(&g, &p.spec);
     let door = front_door(&geo);
     let street = door_point(&geo, &door, 150.0);

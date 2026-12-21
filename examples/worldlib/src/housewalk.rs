@@ -253,7 +253,19 @@ pub fn house_seed(seed: &Seed, s: &HouseSpec) -> u32 {
 
 // The one place the planner is asked for a plan.
 pub fn make_plan(seed: &Seed, s: &HouseSpec) -> HousePlan {
-    house_plan(house_seed(seed, s), modules_for(s), s.storeys)
+    let plan = house_plan(house_seed(seed, s), modules_for(s), s.storeys);
+    let mut door = 0.0;
+    for n in 0..plan.floors[0].openings.len() {
+        let o = plan.floors[0].openings[n];
+        if o.kind == OPEN_FRONT {
+            door = (o.from + o.to) * 0.5 - (plan.cw as f64) * 0.5;
+        }
+    }
+    // the door on the side the closed house has it
+    if door * (s.door() - s.shift) < 0.0 {
+        return plan.mirrored();
+    }
+    plan
 }
 
 // Can the house be built to this plan?

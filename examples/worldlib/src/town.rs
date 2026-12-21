@@ -230,6 +230,17 @@ pub struct HouseSpec {
     pub base: f64,
 }
 
+impl HouseSpec {
+    // Where the front door is, across the front, in the richer look and in a house one can walk into. The planner puts it a quarter of the
+    // width from one end of a small house and a twelfth beside the middle of a wide one; which side is the lot's own draw, and the plan is
+    // mirrored to it (housewalk::make_plan). So the closed house, its path and its gate know the door without a plan.
+    pub fn door(&self) -> f64 {
+        let part = if crate::housewalk::modules_for(self) == 2 { 0.25 } else { 1.0 / 12.0 };
+        let side = if hash2(self.lcx.floor() as i32, self.lcy.floor() as i32, 347) < 0.5 { -1.0 } else { 1.0 };
+        self.shift + side * part * self.w
+    }
+}
+
 // The house of grid lot k of the context (the draws of the lot's generator, in order).
 fn grid_spec(ctx: &Ctx, k: usize) -> HouseSpec {
     grid_spec_of(&ctx.seed, &ctx.lots[k], ctx.lot_h[k])
@@ -541,24 +552,25 @@ fn rich_house(b: &mut Batch, pal: &Pal, ox: f64, oy: f64, s: &HouseSpec, wall_ma
     let f0 = s.front_b - s.d;
     let f1 = s.front_b;
     let am = s.shift;
+    let dm = s.door();
     let fm = (f0 + f1) * 0.5;
     // the door: a frame, two steps and a small roof over it
     let sill = s.base + 18.0;
     b.mat = MAT_WOOD;
-    fr.cuboid(b, am - 17.0, am + 17.0, f1 - 1.0, f1 + 2.5, sill, sill + 70.0, pal.door);
+    fr.cuboid(b, dm - 17.0, dm + 17.0, f1 - 1.0, f1 + 2.5, sill, sill + 70.0, pal.door);
     b.mat = MAT_PLAIN;
-    fr.cuboid(b, am - 23.0, am - 17.0, f1 - 1.0, f1 + 6.0, sill, sill + 76.0, trim);
-    fr.cuboid(b, am + 17.0, am + 23.0, f1 - 1.0, f1 + 6.0, sill, sill + 76.0, trim);
-    fr.cuboid(b, am - 17.0, am + 17.0, f1 - 1.0, f1 + 6.0, sill + 70.0, sill + 76.0, trim);
-    fr.cuboid(b, am + 10.0, am + 13.0, f1 + 2.0, f1 + 5.0, sill + 32.0, sill + 36.0, pal.sock); // the knob
+    fr.cuboid(b, dm - 23.0, dm - 17.0, f1 - 1.0, f1 + 6.0, sill, sill + 76.0, trim);
+    fr.cuboid(b, dm + 17.0, dm + 23.0, f1 - 1.0, f1 + 6.0, sill, sill + 76.0, trim);
+    fr.cuboid(b, dm - 17.0, dm + 17.0, f1 - 1.0, f1 + 6.0, sill + 70.0, sill + 76.0, trim);
+    fr.cuboid(b, dm + 10.0, dm + 13.0, f1 + 2.0, f1 + 5.0, sill + 32.0, sill + 36.0, pal.sock); // the knob
     b.mat = MAT_CONCRETE;
-    fr.cuboid(b, am - 34.0, am + 34.0, f1, f1 + 30.0, s.base - 12.0, sill, pal.kerb);
-    fr.cuboid(b, am - 34.0, am + 34.0, f1 + 30.0, f1 + 46.0, s.base - 12.0, s.base + 9.0, pal.kerb);
+    fr.cuboid(b, dm - 34.0, dm + 34.0, f1, f1 + 30.0, s.base - 12.0, sill, pal.kerb);
+    fr.cuboid(b, dm - 34.0, dm + 34.0, f1 + 30.0, f1 + 46.0, s.base - 12.0, s.base + 9.0, pal.kerb);
     b.mat = roof_mat;
-    fr.cuboid(b, am - 42.0, am + 42.0, f1, f1 + 40.0, sill + 82.0, sill + 88.0, roof);
+    fr.cuboid(b, dm - 42.0, dm + 42.0, f1, f1 + 40.0, sill + 82.0, sill + 88.0, roof);
     b.mat = MAT_PLAIN;
-    fr.cuboid(b, am - 40.0, am - 35.0, f1 + 33.0, f1 + 38.0, s.base - 12.0, sill + 82.0, trim);
-    fr.cuboid(b, am + 35.0, am + 40.0, f1 + 33.0, f1 + 38.0, s.base - 12.0, sill + 82.0, trim);
+    fr.cuboid(b, dm - 40.0, dm - 35.0, f1 + 33.0, f1 + 38.0, s.base - 12.0, sill + 82.0, trim);
+    fr.cuboid(b, dm + 35.0, dm + 40.0, f1 + 33.0, f1 + 38.0, s.base - 12.0, sill + 82.0, trim);
     // windows: evenly spaced along each wall, on every storey
     for side in 0..4 {
         let long = side < 2;
@@ -569,7 +581,7 @@ fn rich_house(b: &mut Batch, pal: &Pal, ox: f64, oy: f64, s: &HouseSpec, wall_ma
             let h0 = s.base + (st as f64) * STOREY + 44.0;
             for k in 0..n {
                 let u = mid + ((k as f64) + 0.5 - (n as f64) * 0.5) * (half * 2.0 - 60.0) / (n as f64);
-                if side == 0 && st == 0 && (u - am).abs() < 74.0 {
+                if side == 0 && st == 0 && (u - dm).abs() < 74.0 {
                     continue; // the door is there
                 }
                 rich_window(b, &fr, pal, s, side, u, h0, 21.0, 38.0, near);

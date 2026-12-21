@@ -85,3 +85,55 @@ impl Floor {
         -1
     }
 }
+
+impl HousePlan {
+    // The same house the other way round: left and right change places.
+    pub fn mirrored(&self) -> HousePlan {
+        let mut p = self.clone();
+        let cw = self.cw as f64;
+        for k in 0..p.floors.len() {
+            let f = &mut p.floors[k];
+            for r in 0..f.rooms.len() {
+                for q in 0..f.rooms[r].rects.len() {
+                    // the walls stand half a cell beyond a rectangle's edges, but not at the ends of the house
+                    let x = f.rooms[r].rects[q];
+                    f.rooms[r].rects[q][0] = if x[2] >= cw { 0.0 } else { cw - x[2] - 1.0 };
+                    f.rooms[r].rects[q][2] = if x[0] <= 0.0 { cw } else { cw - x[0] - 1.0 };
+                }
+            }
+            for n in 0..f.walls.len() {
+                let w = f.walls[n];
+                if w.along_i {
+                    f.walls[n].from = cw - w.to;
+                    f.walls[n].to = cw - w.from;
+                } else {
+                    f.walls[n].at = cw - w.at;
+                }
+            }
+            for n in 0..f.openings.len() {
+                let o = f.openings[n];
+                if o.along_i {
+                    f.openings[n].from = cw - o.to;
+                    f.openings[n].to = cw - o.from;
+                } else {
+                    f.openings[n].at = cw - o.at;
+                    f.openings[n].a = o.b;
+                    f.openings[n].b = o.a;
+                }
+            }
+            for n in 0..f.stairs.len() {
+                let s = f.stairs[n];
+                f.stairs[n].rect[0] = cw - s.rect[2];
+                f.stairs[n].rect[2] = cw - s.rect[0];
+                f.stairs[n].up = if s.up == 1 {
+                    3
+                } else if s.up == 3 {
+                    1
+                } else {
+                    s.up
+                };
+            }
+        }
+        p
+    }
+}

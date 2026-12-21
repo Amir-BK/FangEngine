@@ -52,6 +52,17 @@ Owns: a new townprops.rs with one small hook in chunk.rs, new obstacle kinds onl
 paths from the door to the street, drives beside the house, street lamps (street-lamps.js) and wooden poles with wires, mailboxes, bins, benches, a few signs, a hydrant; back gardens with a shed, a
 washing line, a vegetable patch. Placed by rules from HouseSpec and the streets of both town types. Lamps, poles, fences and hedges stop people and cars; doors, drives, parked cars and junctions stay free (`tools/check-cars.sh`, rustc part, still passes with the look on and off).
 
+### As built
+
+worldlib/src/townprops.rs, one hook in chunk.rs, only with the look on. `list_props` is the rules (plain data, one chunk's props, the same from any neighbour's context); `add_props` turns the list into mesh and obstacles.
+The check is examples/towncheck (`bash tools/wsl.sh EXAMPLES=towncheck tools/build-rustc.sh`, then build/towncheck-rustc in WSL; `count` and `places` are its two tools). `carcheck look` runs the car check with the look on.
+
+- One front style a street (picket, hedge, rail or none; about one house in five has its own), side and back fences a house. Lattice towns have poles with wires along most streets; organic ones have lamps only.
+- Verge things stand at least 152 from a lattice road's middle, so a parked car never meets one whether or not cars are on. Fences are a new obstacle kind, KIND_FENCE: low, and not a house.
+- Far chunks (past the detail radius, about 480 m) draw only the sheds. A fence there is about 2 pixels high; nothing shows at the 720 m stand-in line.
+- Where a tree, rock or cactus may stand is worked out again from scatter.rs's rules (`spot_on`): change both together. towncheck compares with the built world.
+- Not done: zombies do not steer round fences; the small ground plants of the look do not keep off the paths, drives and soil.
+
 ## 5. Furniture (branch `look-rooms`, on top of the planner)
 
 Owns: new worldgen/src/furnish.rs (which piece stands where in a HousePlan, pure) and new worldlib/src/furniture.rs (their meshes and boxes). Per room kind as ZombieGame's ROOM_FURNITURE (furniture-types.js; the shapes of

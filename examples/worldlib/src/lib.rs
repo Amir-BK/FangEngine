@@ -26,4 +26,5 @@ pub mod rigdata;
 pub mod scatter;
 pub mod shapes;
 pub mod town;
+pub mod townprops;
 pub mod world;

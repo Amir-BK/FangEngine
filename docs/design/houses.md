@@ -55,6 +55,10 @@ on average, 1.9 at worst); the chunk is built with rooms when all of its houses 
 before the walls do, so that a crowd is not pushed off a table into a wall. The planner's walls end on whole cells and stand on half ones:
 `house_plan` ends each on the line of the wall it meets (`joined`).
 
+**The front door** is known without a plan: the planner only ever puts it a quarter of the width from one end (two modules) or a twelfth beside
+the middle (three). `HouseSpec::door` draws the side for the lot, `make_plan` mirrors the plan to it, and in the richer look the closed house and
+the garden (`townprops.rs`: path, gate, mailbox) use the same place, so nothing moves when a house opens. The windows still do.
+
 **Where it differs:**
 - The walls are not in the chunk's obstacle list. They are lists of their own in the chunk, asked through `World`; walkers skip the box of an open
   house and cars, the aeroplane and the free-fly camera keep it. `cars.rs` rewrites the end of the obstacle list, and every obstacle query would

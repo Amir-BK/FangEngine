@@ -218,6 +218,17 @@ void main() {
         float b = lk_noise(q, 16.0);
         col *= 0.66 + 0.40 * a + 0.26 * seen(0.06, pixel) * b;
         n = normalize(n + 0.5 * vec3(a - 0.5, 0.0, b - 0.5));
+    } else if (mat == CONCRETE && indoor) {
+        // floor tiles of 33 cm in two shades, with their joints
+        vec2 q = w.xz / 0.11;
+        ivec2 c = ivec2(floor(q));
+        vec2 f = abs(fract(q) - 0.5);
+        float s = seen(0.11, pixel);
+        col = mix(col, vec3(dot(col, vec3(0.30, 0.59, 0.11))) * vec3(1.28, 1.24, 1.16), 0.75);
+        col *= 1.0 + s * ((((c.x + c.y) & 1) == 0 ? 0.10 : -0.16) + 0.06 * (lk_hash(c) - 0.5));
+        col *= 1.0 - 0.35 * line_seen(0.003, pixel) * s * smoothstep(0.478, 0.488, max(f.x, f.y));
+        spec = 0.15;
+        gloss = 40.0;
     } else if (mat == CONCRETE) {
         vec2 q = abs(n.y) > 0.6 ? w.xz : vec2(along, up);
         col *= 0.82 + 0.22 * lk_noise(q, 1.0) + 0.16 * seen(0.03, pixel) * (lk_noise(q, 32.0) - 0.5);
