@@ -92,7 +92,9 @@ On Linux: `bash tools/build-rattlib.sh` with `EXAMPLES=mygame`, then `build/myga
 2. Write `play.txt`. Start with `wait 1` and `look`: is everything where you meant it to be?
 3. To find out how long to hold a key, add `print` and read the values. Speed 120 pixels a second is 2 pixels a frame.
 4. Add `expect` lines for the goal, so that the script fails if the game breaks.
-5. Every `warn` line is something a player would see as a fault. Fix it (the check fails on any).
+5. Every `warn` line is something a player would see as a fault. Fix it (the check fails on any). A named thing that is meant to
+   leave the view, such as a gem the camera turns away from, still warns: give it no name (then `look` does not list it and you
+   test it through a `state_` value), or run `check-rattlib.sh --allow-warnings`.
 
 ## Coordinates
 
@@ -151,7 +153,7 @@ Camera (the last call of a frame counts, and it stays until set again):
 | Call | What it does |
 |---|---|
 | `app.camera_look(eye, target)` | at `eye`, looking at `target`; +y is up on the screen (looking straight down, -z is up) |
-| `app.camera_orbit(target, yaw, pitch, distance)` | looks at `target`; yaw 0 is from +z looking to -z, positive pitch looks down |
+| `app.camera_orbit(target, yaw, pitch, distance)` | looks at `target`; yaw 0 is from +z looking to -z, positive pitch looks down. With the `yaw` of `turn` it stays behind a thing that faces -z |
 | `app.camera_follow(target, offset, speed)` | trails towards `target + offset` (try speed 5) and looks at `target`; call every frame |
 
 Names, for the **next** draw call (`app.name("ball").sphere(...)` or two statements):
