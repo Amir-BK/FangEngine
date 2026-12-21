@@ -57,3 +57,14 @@ washing line, a vegetable patch. Placed by rules from HouseSpec and the streets 
 Owns: new worldgen/src/furnish.rs (which piece stands where in a HousePlan, pure) and new worldlib/src/furniture.rs (their meshes and boxes). Per room kind as ZombieGame's ROOM_FURNITURE (furniture-types.js; the shapes of
 PIECE_PARTS in furniture-models.js are ours to port): bed, wardrobe, nightstand, desk, sofa, armchair, coffee table, rug, bookshelf, tv, dining table with chairs, counter, stove, fridge, sink, bath, toilet, lamps, pictures. Real sizes for a figure of 60 units
 (1.8 m): a counter is 30 high. Backs to walls, clear of doors, windows (only low pieces under them), the stair and its landings, and every room stays walkable from door to door for a body of radius 12. Not hooked into the world: `houses` is not finished; the lead joins them.
+
+## As built
+
+### 3. The screen
+
+- **Chain** (`fangvk/src/gpu/post.rs`): the scene goes into an image of its own with a sampleable depth, then distance (R32F), occlusion at half size, two blur passes, a glow at quarter size and one composing pass into the old colour image, with the text on top. Readback, resizing and the window blit see the same image as before. With the look off nothing of this is made.
+- **Alpha of the scene** means glow: scenery writes 1, the sun's disc (`sky.frag`, `far.frag`) and the glints (`look.frag`) write less, and it also weakens the occlusion there. A shader that writes another alpha by accident will glow.
+- **Edges**: there was already 4x MSAA; it stays and nothing was added.
+- **Occlusion** takes the share of sky light from how bright the pixel is (a finished picture does not say), reaches 1.2 m and fades out between 84 and 192 m.
+- **Text**: our own strokes (`gpu/glyphs.rs`). The clean screen shows speed and height (plane), km/h (car), the F prompt on foot, the onslaught score and a key hint for 8 s after a change of mode. **Tab** (not H: Tab is already a key on every host) brings back the full debug text. `FANG_VK_HUD=0` still hides everything.
+- **Gaps**: the world has no lit windows, so only the sun and glints glow. In free flight the clean screen shows only the hint. The clean plane screen has no throttle or flaps.
