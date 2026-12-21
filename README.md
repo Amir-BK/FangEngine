@@ -424,6 +424,13 @@ Rattle has none, so this version runs the transposed merge by hand.
 Controls: arrows move, Space switches
 the lamp, Enter the next room.
 
+## rattlib: a small game library (`rattlib/`)
+
+A library in raylib's spirit for programs written by agents, which cannot see the screen: every run can be played from a script of key
+presses, repeats exactly, and says in text what is on the screen by name and what looks wrong. It draws in software or, with one changed
+line, on Vulkan (`rattlib-vk/`). Two small games use it (`examples/bricks/`, `examples/roller/`). To write one, read
+[rattlib/README.md](rattlib/README.md); `bash tools/check-rattlib.sh` checks the library.
+
 ## Proved gameplay rules (`examples/rules/`)
 
 Everything above uses only Rattle's automatic memory-safety proof. This crate is the first to use

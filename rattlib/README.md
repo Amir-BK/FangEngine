@@ -1,0 +1,292 @@
+# rattlib
+
+A small game library in Rust for a program that cannot see the screen. You draw by name, run with a script of key presses and
+read text: what is on the screen, your own values, and warnings. The same script always gives the same text and pixels.
+
+## Start here
+
+`examples/mygame/src/main.rs` (make the folders; any name instead of `mygame`, with letters, digits and `_`):
+
+```rust
+use rattlib::{rects_touch, App, Color, Key, Rect};
+
+const W: i32 = 320;
+const H: i32 = 180;
+
+fn main() {
+    let mut app = App::new("mygame", W, H);
+    let mut x = 20.0f32; // the player's left edge, in pixels
+    let coin = Rect::new(200.0, 80.0, 16.0, 16.0);
+    let mut score = 0;
+
+    while app.next() {
+        // 1. input and rules: move by speed * app.dt()
+        if app.down(Key::Right) { x += 120.0 * app.dt(); }
+        if app.down(Key::Left) { x -= 120.0 * app.dt(); }
+        x = x.max(0.0).min((W - 16) as f32);
+        if score == 0 && rects_touch(Rect::new(x, 80.0, 16.0, 16.0), coin) {
+            score += 1;
+        }
+
+        // 2. picture: clear first, then draw back to front
+        app.clear(Color::DARK_BLUE);
+        if score == 0 {
+            app.name("coin").rect(200, 80, 16, 16, Color::YELLOW);
+        }
+        app.name("player").rect(x as i32, 80, 16, 16, Color::CYAN);
+        app.name("score").text(8, 8, 2, Color::WHITE, &format!("SCORE {}", score));
+
+        // 3. what the script can print and test
+        app.state_i("score", score);
+        app.state_f("x", x);
+        app.check(x >= 0.0, "the player is on the screen");
+    }
+}
+```
+
+`examples/mygame/play.txt` (a script that wins):
+
+```
+wait 1
+look
+expect score 0
+right 90
+expect score 1
+expect x > 180
+print
+look
+```
+
+Build and check, from Git Bash in the repository's top folder:
+
+```
+bash tools/wsl.sh EXAMPLES=mygame tools/build-rattlib.sh      # writes build/mygame-rustc
+bash tools/wsl.sh EXAMPLES=mygame tools/check-rattlib.sh      # builds, runs play.txt twice; OK or FAILED
+```
+
+The check prints only the warnings, failures and the last line. The whole text is in `build/rattlib/mygame-rustc.txt`:
+
+```
+screen frame=1 width=320 height=180 named=3 unnamed=0
+see frame=1 name=coin kind=rect screen=200,80 size=16x16 visible=100%
+see frame=1 name=player kind=rect screen=20,80 size=16x16 visible=100%
+see frame=1 name=score kind=text screen=8,8 size=82x14 visible=100% text="SCORE 0"
+state frame=91 score=1 x=200.000
+screen frame=91 width=320 height=180 named=2 unnamed=0
+see frame=91 name=player kind=rect screen=200,80 size=16x16 visible=100%
+see frame=91 name=score kind=text screen=8,8 size=80x14 visible=100% text="SCORE 1"
+done frames=91 checks=1 expects=3 failed=0 warnings=0 pixels=edb08cb5
+```
+
+To run the built program with any script, or to see the picture (`shot` in the script):
+
+```
+MSYS_NO_PATHCONV=1 wsl -d rattle -u root --cd "$(pwd -W)" -- ./build/mygame-rustc --run examples/mygame/play.txt
+```
+
+On Linux: `bash tools/build-rattlib.sh` with `EXAMPLES=mygame`, then `build/mygame-rustc --run examples/mygame/play.txt`.
+
+## How to work
+
+1. Write the rules and the picture. Give every thing you care about a `name`, and every value you care about a `state_`.
+2. Write `play.txt`. Start with `wait 1` and `look`: is everything where you meant it to be?
+3. To find out how long to hold a key, add `print` and read the values. Speed 120 pixels a second is 2 pixels a frame.
+4. Add `expect` lines for the goal, so that the script fails if the game breaks.
+5. Every `warn` line is something a player would see as a fault. Fix it (the check fails on any).
+
+## Coordinates
+
+- **Time.** One frame is 1/60 s in a script. `app.dt()` is that in seconds.
+- **2D** is in pixels. (0, 0) is the top left corner, **+x right, +y down**. 2D is always drawn on top of 3D, later calls on top of
+  earlier ones. A rectangle is given by its top left corner and full width and height; a circle by its centre and radius.
+- **3D** is in world units. **+x right, +y up, +z towards the default camera** (so "forward", into the screen, is -z). Positions are
+  centres. `size` is the FULL width; `radius` is half. Nearer things hide farther ones, whatever the order of the calls.
+- **Camera.** By default at (0, 5, 10) looking at (0, 0, 0), 60 degrees from top to bottom. Nothing nearer than 0.1 or farther than
+  1000 is drawn.
+- **Angles** are in radians (`PI` is half a turn). `turn(yaw, pitch, roll)`: positive yaw turns counterclockwise seen from above
+  (+x goes to -z); positive pitch tips the top towards +z; positive roll turns counterclockwise seen from the default camera
+  (+x goes to +y). A thing that faces -z and is turned by `yaw` faces `vec3(-sin(yaw), 0.0, -cos(yaw))`.
+
+## Every function
+
+Make the app and loop. Call `next` once a frame; never `break` out of the loop.
+
+| Call | What it does |
+|---|---|
+| `App::new(title, width, height)` | the screen in pixels, each side 16 to 2048; reads the command line |
+| `app.next() -> bool` | shows the frame just drawn and reads the next input; false when the run is over |
+
+2D, all coordinates `i32` pixels:
+
+| Call | What it draws |
+|---|---|
+| `app.clear(color)` | paints the screen; **first in every frame** (it erases what was drawn before it) |
+| `app.rect(x, y, w, h, color)` | filled rectangle, top left corner and full size |
+| `app.rect_outline(x, y, w, h, color)` | its one pixel border |
+| `app.line(x1, y1, x2, y2, color)` | one pixel line, both ends included |
+| `app.circle(x, y, radius, color)` | filled circle about (x, y), 2 * radius across |
+| `app.triangle(x1, y1, x2, y2, x3, y3, color)` | filled triangle, corners in either order |
+| `app.text(x, y, scale, color, text)` | top left corner; a character is 5 x 7 times `scale` pixels, 6 * scale apart |
+| `app.number(x, y, scale, color, value)` | an `i32` as text |
+| `app.text_width(text, scale) -> i32` | its width in pixels; centre it with `(app.width() - app.text_width(s, 2)) / 2` |
+
+The font has `A-Z 0-9` and space `. , : ; - + = ! ? / % < > ( ) [ ] _ ' " # *`. Small letters show as capitals.
+
+3D, positions `vec3`, sizes `f32`:
+
+| Call | What it draws |
+|---|---|
+| `app.cube(center, size, color)` | a box; `size` is a `vec3` of full widths along x, y, z |
+| `app.sphere(center, radius, color)` | a ball |
+| `app.cylinder(center, radius, height, color)` | upright: `height` along y, centred |
+| `app.cone(center, radius, height, color)` | the same with its point at the top |
+| `app.plane(center, width_x, depth_z, color)` | a level floor, full sizes, seen from both sides |
+| `app.grid(center, cells, spacing, color)` | lines on a level square of `cells` x `cells`, each `spacing` wide |
+| `app.line3d(from, to, color)` | a one pixel line |
+| `app.mesh(&corners) -> MeshId` | **before the loop**: your own shape, a list of `vec3`, three to a triangle |
+| `app.draw_mesh(mesh, position, scale, color)` | draws it, both sides |
+
+Camera (the last call of a frame counts, and it stays until set again):
+
+| Call | What it does |
+|---|---|
+| `app.camera_look(eye, target)` | at `eye`, looking at `target`; +y is up on the screen (looking straight down, -z is up) |
+| `app.camera_orbit(target, yaw, pitch, distance)` | looks at `target`; yaw 0 is from +z looking to -z, positive pitch looks down |
+| `app.camera_follow(target, offset, speed)` | trails towards `target + offset` (try speed 5) and looks at `target`; call every frame |
+
+Names, for the **next** draw call (`app.name("ball").sphere(...)` or two statements):
+
+| Call | What it does |
+|---|---|
+| `app.name(name)` | calls with a name are listed by `look` and checked for visual mistakes; no spaces in it |
+| `app.name_i(name, i)` | the name with a number, for loops: `coin0`, `coin1`. One name is for one call a frame |
+| `app.turn(yaw, pitch, roll)` | turns the next 3D shape about its centre (chain: `app.turn(a, 0.0, 0.0).name("car").cube(...)`) |
+
+Input:
+
+| Call | What it tells |
+|---|---|
+| `app.down(key) -> bool` | the key is held |
+| `app.pressed(key) -> bool` | it went down in this frame (one time for each press) |
+| `app.released(key) -> bool` | it came up in this frame |
+| `app.mouse_down(b)`, `mouse_pressed(b)`, `mouse_released(b)` | the same for `Mouse::Left`, `Right`, `Middle` |
+| `app.mouse_dx()`, `app.mouse_dy() -> f32` | motion in this frame in pixels, +x right, +y down. There is **no mouse position** |
+| `app.mouse_wheel() -> f32` | notches in this frame, + away from the user |
+
+Keys (`Key::Left` is the script word `left`): `Left Right Up Down Shift Space Enter X C Q E Minus Plus O T F G R V B Num1 Num2
+Num3 Num4 Tab PageUp PageDown Comma Period Ctrl`. There are no others; no WASD.
+
+Time, size and random numbers:
+
+| Call | What it gives |
+|---|---|
+| `app.dt() -> f32` | seconds this frame stands for |
+| `app.time() -> f32` | seconds since the first frame |
+| `app.frame() -> i32` | 1 on the first frame |
+| `app.width()`, `app.height() -> i32` | the screen |
+| `app.random(lo, hi) -> f32` | from `lo` up to `hi` |
+| `app.random_i(lo, hi) -> i32` | a whole number, both ends included |
+| `app.seed(n)` | a different, still repeatable, series (`u32`) |
+
+State and checks:
+
+| Call | What it does |
+|---|---|
+| `app.state_i(name, i32)`, `state_f(name, f32)`, `state_b(name, bool)`, `state_s(name, &str)` | a value for `print` and `expect`; it stays until set again |
+| `app.check(ok, what)` | must be true in every frame; a failure is printed once and the run fails |
+
+Plain data: `vec2(x, y)`, `vec3(x, y, z)` with `.x .y .z`, `+ -`, `* f32` (write `v * 2.0`, not `2.0 * v`), `+= -= *=`, `.dot(o)`,
+`.length()`, `.distance(o)`, `.normalized()`, `.cross(o)` (3D), `Vec3::ZERO`. `Rect::new(x, y, w, h)` in `f32`. `Color::rgb(r, g, b)` and
+`BLACK WHITE GRAY LIGHT_GRAY DARK_GRAY RED GREEN DARK_GREEN BLUE DARK_BLUE SKY CYAN YELLOW ORANGE PURPLE PINK BROWN`.
+
+Maths that gives the same result in every build: `rattlib::{sin, cos, atan2, PI}` (`atan2(y, x)`); do not use `f32::sin` and its kin.
+`abs`, `sqrt`, `floor`, `min`, `max` of `f32` are fine.
+
+Collisions (touching counts). Boxes are **centre and full size**, as `cube`:
+
+| Call | |
+|---|---|
+| `point_in_rect(p, rect)`, `point_in_circle(p, center, radius)` | 2D, `p` and `center` are `vec2` |
+| `rects_touch(a, b)`, `circles_touch(c1, r1, c2, r2)`, `circle_rect_touch(center, radius, rect)` | 2D |
+| `point_in_box(p, center, size)`, `point_in_sphere(p, center, radius)` | 3D, all `vec3` but the radius |
+| `spheres_touch(c1, r1, c2, r2)`, `boxes_touch(c1, size1, c2, size2)`, `sphere_box_touch(center, radius, box_center, size)` | 3D |
+| `ray_sphere(origin, dir, center, radius)`, `ray_box(origin, dir, center, size) -> Option<f32>` | distance along the ray to the hit |
+
+A 3D frame looks like this (inside the loop):
+
+```rust
+app.clear(Color::SKY);
+app.camera_look(vec3(0.0, 4.0, 8.0), vec3(0.0, 0.0, 0.0));
+app.name("floor").cube(vec3(0.0, -0.5, 0.0), vec3(10.0, 1.0, 10.0), Color::GREEN); // its top is at y = 0
+app.name("ball").sphere(vec3(0.0, 1.0, 0.0), 1.0, Color::RED);                    // resting on it
+app.name("title").text(8, 8, 2, Color::WHITE, "ROLL");
+```
+
+## The script
+
+One step a line; `#` starts a comment. The whole file is checked before the first frame.
+
+| Step | Meaning |
+|---|---|
+| `right 60` | hold the key for 60 frames |
+| `right+space 1` | several keys at once (mouse buttons too: `mouse_left`, `mouse_right`, `mouse_middle`) |
+| `wait 30` | 30 frames with nothing held |
+| `mouse 5 0 10` or `mouse 5 0 10 mouse_left` | the mouse moves 5 right, 0 down in each of 10 frames |
+| `wheel 1 1` | wheel notches in each frame |
+| `print` | the state values now |
+| `look` | what is on the screen now |
+| `shot FILE.png` | saves the picture (the folder must exist) |
+| `expect score 3`, `expect x > 2.5`, `expect won true`, `expect who "a b"` | fails the run if not so; `== != < <= > >=`; floats are equal to 3 decimals |
+
+Number keys are `num1` to `num4` (or `1` to `4`). `print`, `look`, `shot` and `expect` are about the last frame played, so a script
+cannot start with them. A key held in two steps one after the other stays held: to press it twice, put `wait 1` between.
+
+## The text
+
+| Line | Read it as |
+|---|---|
+| `state frame=N a=1 b=2.500` | your `state_` values |
+| `screen frame=N width= height= named= unnamed= camera= towards=` | head of `look`; `towards` is the camera's direction |
+| `see frame=N name= kind= screen=X,Y size=WxH depth= visible=P%` | one named call. `screen` and `size` are the box of the pixels it covers, on the screen; `visible` is how many of them are not covered by something else; `depth` (3D) is the distance to its centre |
+| `... visible=0% why=W` | nothing of it is seen: `behind_camera`, `off_screen`, `too_small`, `camera_inside` or `covered` (then `by=` names the one that covers it, or `several`, `unnamed`) |
+| `... edge=cut` | part of it is outside the screen |
+| `warn frame=N name= KIND: ...` | a fault a player would see; printed once, and a count of the frames at the end |
+| `fail frame=N check="..."` or `line=L expect="..." got ...` | a check or an expect that did not hold |
+| `done frames= checks= expects= failed= warnings= pixels=` | the end; `pixels` is a hash of all frames |
+
+Exit status: 0 all checks and expects held (warnings do not change it, but `check-rattlib.sh` fails on them), 1 something failed,
+2 the script or the arguments are wrong.
+
+## Warnings
+
+Visual ones are given for **named** calls only, so leave scenery that may be out of view without a name.
+
+| Warning | Usual cause | Fix |
+|---|---|---|
+| `behind the camera` | a z with the wrong sign: forward is -z | move it, or set the camera with `camera_look` |
+| `outside the screen` | 2D: pixels beyond width or height; 3D: the camera does not look there | the line gives the numbers |
+| `smaller than a pixel` | size 0 or nearly, or very far | make it bigger or nearer |
+| `hidden` | drawn under another 2D call, or behind or inside a 3D thing | draw it later (2D), move it or the camera (3D) |
+| `not a number` | divided by zero (`normalized()` of zero is safe, `x / 0.0` is not) | guard the division |
+| `text past the edge` | the text is wider than the room | place it with `app.text_width`, or a smaller scale |
+| `drawn before clear` | `clear` is not the first call, or is missing | put `app.clear(color)` at the top of the picture |
+| `name used twice` | a loop with `name` | `name_i(name, i)` |
+| `state changed type` | `state_i` and `state_f` for one name | use one |
+| `nothing drawn` | no pixel at all in a frame | check the camera and the coordinates |
+| `missing character` | a character the font lacks | use one it has |
+| `bad argument` | a negative size, `turn` on a 2D shape, a `name` with no draw call, ... | the line says which call and value |
+
+## Other ways to run
+
+- `build/mygame-rustc --help`: the keys your program asks about in its first frame, its state values and names.
+- No argument: speaks FANG v2 on stdin and stdout, for the bridge page (`bridge/README.md`). Text then goes to stderr.
+- **Vulkan and a window**: change `App::new(` to `rattlib_vk::app(` (no other line changes), build the same way, then
+  `build/mygame-rustc --run ...` draws offscreen with Vulkan and `build/mygame-rustc --window` opens a window (Linux; it needs
+  libvulkan and a display). The text is the same as without Vulkan; only `pixels=` differs. In a window Escape quits, and mouse
+  motion arrives while the right button is held.
+- The whole library check: `bash tools/check-rattlib.sh` (`--help` lists its options).
+
+## Not there
+
+Textures, sprites, images, sound, files, networking, a mouse position, text input, 2D rotation, lights or shadows of your own,
+transparency, more than one camera or font. A program that needs one of these needs something else than rattlib.
