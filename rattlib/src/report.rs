@@ -1,5 +1,6 @@
 // The text a run prints: one fact a line, `word key=value ...`. Also what it keeps count of: warnings, checks and state values.
 
+use std::collections::HashMap;
 use std::io::Write;
 
 use crate::script::Op;
@@ -85,6 +86,16 @@ struct Warning {
     last: u32,
 }
 
+// A name that was drawn and not visible. A thing that leaves the view is ordinary play; one that was never visible in the whole run is
+// a mistake, so these are held back until the run is over and dropped as soon as the name shows a pixel.
+struct Unseen {
+    kind: &'static str,
+    name: String,
+    detail: String, // of the first frame
+    first: u32,
+    frames: u32,
+}
+
 struct Check {
     what: String,
     fails: u32,
@@ -96,6 +107,8 @@ pub struct Report {
     pub sink: Sink,
     pub output: String, // Sink::Captured
     warnings: Vec<Warning>,
+    visible: HashMap<String, u32>, // every name that has shown a pixel, and the first frame it did (never listed, so its order is of no matter)
+    unseen: Vec<Unseen>,
     checks: Vec<Check>,
     state: Vec<(String, Value)>,
     pub expects: u32,
@@ -105,7 +118,7 @@ pub struct Report {
 
 impl Report {
     pub fn new(sink: Sink) -> Report {
-        Report { sink: sink, output: String::new(), warnings: Vec::new(), checks: Vec::new(), state: Vec::new(), expects: 0, expects_failed: 0, other_failures: 0 }
+        Report { sink: sink, output: String::new(), warnings: Vec::new(), visible: HashMap::new(), unseen: Vec::new(), checks: Vec::new(), state: Vec::new(), expects: 0, expects_failed: 0, other_failures: 0 }
     }
 
     pub fn line(&mut self, s: &str) {
@@ -141,6 +154,44 @@ impl Report {
         self.warnings.push(Warning { kind: kind, name: name.to_string(), frames: 1, first: frame, last: frame });
         let line = if kind == WARN_NOTHING { format!("warn frame={} {}: {}", frame, kind, detail) } else { format!("warn frame={} name={} {}: {}", frame, name, kind, detail) };
         self.line(&line);
+    }
+
+    // The call `name` shows at least one pixel in this frame.
+    pub fn was_visible(&mut self, frame: u32, name: &str) {
+        if self.visible.contains_key(name) {
+            return;
+        }
+        self.visible.insert(name.to_string(), frame);
+        for i in 0..self.unseen.len() {
+            if self.unseen[i].name == name {
+                self.unseen.remove(i);
+                return;
+            }
+        }
+    }
+
+    pub fn has_been_visible(&self, name: &str) -> bool {
+        self.visible.contains_key(name)
+    }
+
+    // It was drawn in this frame and shows nothing, for the reason `kind`; a warning if that stays so until the end of the run.
+    pub fn not_visible(&mut self, frame: u32, kind: &'static str, name: &str, detail: &str) {
+        for i in 0..self.unseen.len() {
+            if self.unseen[i].name == name {
+                self.unseen[i].frames += 1;
+                return;
+            }
+        }
+        self.unseen.push(Unseen { kind: kind, name: name.to_string(), detail: detail.to_string(), first: frame, frames: 1 });
+    }
+
+    // The end of the run: what was never visible is a warning now.
+    pub fn settle(&mut self) {
+        let unseen = std::mem::take(&mut self.unseen);
+        for u in unseen.iter() {
+            let detail = format!("{} (never visible, drawn in {} frame{})", u.detail, u.frames, if u.frames == 1 { "" } else { "s" });
+            self.warn(u.first, u.kind, &u.name, &detail);
+        }
     }
 
     pub fn warning_count(&self) -> usize {

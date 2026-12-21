@@ -92,9 +92,9 @@ On Linux: `bash tools/build-rattlib.sh` with `EXAMPLES=mygame`, then `build/myga
 2. Write `play.txt`. Start with `wait 1` and `look`: is everything where you meant it to be?
 3. To find out how long to hold a key, add `print` and read the values. Speed 120 pixels a second is 2 pixels a frame.
 4. Add `expect` lines for the goal, so that the script fails if the game breaks.
-5. Every `warn` line is something a player would see as a fault. Fix it (the check fails on any). A named thing that is meant to
-   leave the view, such as a gem the camera turns away from, still warns: give it no name (then `look` does not list it and you
-   test it through a `state_` value), or run `check-rattlib.sh --allow-warnings`.
+5. Every `warn` line is something a player would see as a fault. Fix it (the check fails on any). Name everything that matters: a
+   named thing may leave the view and come back, and `look` says where it is; only one that is never visible in the whole run is
+   a warning.
 
 ## Coordinates
 
@@ -164,7 +164,7 @@ Names, for the **next** draw call (`app.name("ball").sphere(...)` or two stateme
 
 | Call | What it does |
 |---|---|
-| `app.name(name)` | calls with a name are listed by `look` and checked for visual mistakes; no spaces in it |
+| `app.name(name)` | calls with a name are listed by `look`, and a warning if they are never visible; no spaces in it |
 | `app.name_i(name, i)` | the name with a number, for loops: `coin0`, `coin1`. One name is for one call a frame |
 | `app.turn(yaw, pitch, roll)` | turns the next 3D shape about its centre (chain: `app.turn(a, 0.0, 0.0).name("car").cube(...)`) |
 
@@ -257,7 +257,7 @@ cannot start with them. A key held in two steps one after the other stays held: 
 | `see frame=N name= kind= screen=X,Y size=WxH depth= visible=P%` | one named call. `screen` and `size` are the box of the pixels it covers, on the screen; `visible` is how many of them are not covered by something else; `depth` (3D) is the distance to its centre |
 | `... visible=0% why=W` | nothing of it is seen: `behind_camera`, `off_screen`, `too_small`, `camera_inside` or `covered` (then `by=` names the one that covers it, or `several`, `unnamed`) |
 | `... edge=cut` | part of it is outside the screen |
-| `warn frame=N name= KIND: ...` | a fault a player would see; printed once, and a count of the frames at the end |
+| `warn frame=N name= KIND: ...` | a fault a player would see; printed once, with a count of the frames |
 | `fail frame=N check="..."` or `line=L expect="..." got ...` | a check or an expect that did not hold |
 | `done frames= checks= expects= failed= warnings= pixels=` | the end; `pixels` is a hash of all frames |
 
@@ -266,7 +266,8 @@ Exit status: 0 all checks and expects held (warnings do not change it, but `chec
 
 ## Warnings
 
-Visual ones are given for **named** calls only, so leave scenery that may be out of view without a name.
+The first four are for **named** things that were not visible in any frame of the run. They come at the end, with the numbers of the
+first frame it was drawn in; a thing that was visible once never gets them. The others come at once.
 
 | Warning | Usual cause | Fix |
 |---|---|---|

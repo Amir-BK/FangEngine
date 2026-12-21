@@ -144,10 +144,9 @@ pub fn draw(app: &mut App, g: &Game, flag: MeshId) {
     app.camera_follow(g.ball, vec3(0.0, 6.0, 8.0), 6.0);
 
     app.plane(vec3(3.0, -7.0, -12.0), 80.0, 80.0, Color::BLUE);
-    // the platforms have no name: the ones behind are meant to leave the view
     for i in 0..PLATFORMS.len() {
         let (center, size) = PLATFORMS[i];
-        app.cube(center, size, if i % 2 == 0 { Color::GREEN } else { Color::DARK_GREEN });
+        app.name_i("platform", i as i32).cube(center, size, if i % 2 == 0 { Color::GREEN } else { Color::DARK_GREEN });
     }
     let spin = app.time() * 3.0;
     for i in 0..COINS {

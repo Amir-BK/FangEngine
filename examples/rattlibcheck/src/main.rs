@@ -262,11 +262,35 @@ fn warnings(t: &mut Tally) {
     let twice = play("wait 3", |a: &mut App| {
         a.clear(Color::BLACK);
         a.rect(0, 0, 5, 5, w);
-        a.name("gone").rect(400, 0, 5, 5, w);
+        a.name("long").text(300, 0, 2, w, "LONG");
     });
     let lines = twice.output().lines().filter(|l| l.starts_with("warn ")).count();
-    t.text("a repeated warning is said once, then counted", lines == 2 && has_line(&twice, "warn name=gone outside the screen: in 3 frames, first 1, last 3"), &twice.output());
+    t.text("a repeated warning is said once, then counted", lines == 2 && has_line(&twice, "warn name=long text past the edge: in 3 frames, first 1, last 3"), &twice.output());
     t.text("warnings alone do not fail a run", twice.status() == 0 && has_line(&twice, "done frames=3 checks=0 expects=0 failed=0 warnings=1 "), &twice.output());
+}
+
+// Leaving the view is ordinary play. Only what was never visible in the whole run is a mistake, and that is said at its end.
+fn never_visible(t: &mut Tally) {
+    let w = Color::WHITE;
+    let moving = |from: i32, step: i32| {
+        play("wait 3\nlook\nwait 1", |a: &mut App| {
+            a.clear(Color::BLACK);
+            a.rect(0, 0, 5, 5, w);
+            a.name("thing").rect(from + step * a.frame(), 0, 5, 5, w);
+        })
+    };
+    let leaves = moving(270, 20);
+    t.text("a thing that leaves the view is no warning", !warned(&leaves) && has_line(&leaves, "see frame=3 name=thing kind=rect visible=0% why=off_screen"), &leaves.output());
+    let comes = moving(380, -20);
+    t.text("a thing that comes into view is no warning", !warned(&comes) && has_line(&comes, "see frame=3 name=thing kind=rect visible=0% why=off_screen"), &comes.output());
+    let never = moving(400, 1);
+    let line = "warn frame=1 name=thing outside the screen: it covers x 401..406 y 0..5 on a 320x180 screen; move it or turn the camera (never visible, drawn in 4 frames)";
+    t.text("a thing that is never visible is one warning, at the end", has_line(&never, line) && never.output().lines().filter(|l| l.starts_with("warn ")).count() == 1, &never.output());
+    let under = shot(|a| {
+        a.name("coin").rect(10, 10, 20, 20, w);
+        a.rect(0, 0, 100, 100, Color::RED)
+    });
+    t.text("a thing under one without a name is a warning", has_line(&under, "warn frame=1 name=coin hidden: every one of its 400 pixels is covered by a call without a name"), &under.output());
 }
 
 fn collisions(t: &mut Tally) {
@@ -640,6 +664,7 @@ fn rest(t: &mut Tally) {
 fn main() {
     let mut t = Tally { failed: 0 };
     warnings(&mut t);
+    never_visible(&mut t);
     collisions(&mut t);
     scripts(&mut t);
     pictures(&mut t);

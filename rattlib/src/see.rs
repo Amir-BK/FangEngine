@@ -68,8 +68,8 @@ fn place_words(cmd: &Cmd, s: &Shape, list: &DrawList) -> String {
     }
 }
 
-// Builds `seen` from the frame just drawn and gives the warnings. Visual warnings are for named calls (scenery without a name may
-// well be out of view); text past the edge and an empty screen are for all.
+// Builds `seen` from the frame just drawn and gives the warnings. That a thing is not visible is held against named calls only, and only
+// when it stays so for the whole run (Report::settle); text past the edge and an empty screen are said at once, for all calls.
 pub fn analyse(frame: u32, list: &DrawList, shapes: &[Shape], screen: &mut Screen, assets: &crate::list::Assets, seen: &mut Vec<Seen>, report: &mut Report) {
     seen.clear();
     let mut total = 0u64;
@@ -110,44 +110,45 @@ pub fn analyse(frame: u32, list: &DrawList, shapes: &[Shape], screen: &mut Scree
         }
         if s.pixels == 0 {
             one.why = why_unseen(&s);
-            if named {
+            if named && !report.has_been_visible(&cmd.name) {
                 if one.why == "behind_camera" {
                     let detail = format!("{}; move one of them", place_words(cmd, &s, list));
-                    report.warn(frame, WARN_BEHIND, &cmd.name, &detail);
+                    report.not_visible(frame, WARN_BEHIND, &cmd.name, &detail);
                 } else if one.why == "off_screen" {
                     // text off the screen has had its warning above
                     if cmd.kind != Kind::Text {
                         let detail = format!("{}; move it or turn the camera", place_words(cmd, &s, list));
-                        report.warn(frame, WARN_OUTSIDE, &cmd.name, &detail);
+                        report.not_visible(frame, WARN_OUTSIDE, &cmd.name, &detail);
                     }
                 } else if one.why == "camera_inside" {
                     let detail = format!("the camera is inside it; {}", place_words(cmd, &s, list));
-                    report.warn(frame, WARN_HIDDEN, &cmd.name, &detail);
+                    report.not_visible(frame, WARN_HIDDEN, &cmd.name, &detail);
                 } else {
                     let detail = format!("it covers no whole pixel; make it bigger or bring it nearer ({})", place_words(cmd, &s, list));
-                    report.warn(frame, WARN_TINY, &cmd.name, &detail);
+                    report.not_visible(frame, WARN_TINY, &cmd.name, &detail);
                 }
             }
         } else if s.shown == 0 {
             one.why = "covered";
             let owners = screen.covering(list, assets, i);
+            one.by = "several".to_string();
             if owners.len() == 1 && owners[0] != 0 {
                 let other = &list.cmds[owners[0] as usize - 1];
-                if other.name.is_empty() {
-                    one.by = "unnamed".to_string();
-                } else {
-                    one.by = other.name.clone();
-                    if named {
-                        let detail = format!(
-                            "every one of its {} pixels is covered by \"{}\"; draw it after that one (2D) or move it in front (3D)",
-                            s.pixels, other.name
-                        );
-                        report.warn(frame, WARN_HIDDEN, &cmd.name, &detail);
-                    }
-                }
-            } else {
-                one.by = "several".to_string();
+                one.by = if other.name.is_empty() { "unnamed".to_string() } else { other.name.clone() };
             }
+            if named && !report.has_been_visible(&cmd.name) {
+                let what = if one.by == "several" {
+                    "several other calls".to_string()
+                } else if one.by == "unnamed" {
+                    "a call without a name".to_string()
+                } else {
+                    quoted(&one.by)
+                };
+                let detail = format!("every one of its {} pixels is covered by {}; draw it after that (2D) or move it in front (3D)", s.pixels, what);
+                report.not_visible(frame, WARN_HIDDEN, &cmd.name, &detail);
+            }
+        } else if named {
+            report.was_visible(frame, &cmd.name);
         }
         seen.push(one);
     }

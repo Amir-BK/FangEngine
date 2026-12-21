@@ -253,6 +253,7 @@ impl App {
                         true
                     }
                     None => {
+                        self.report.get_mut().settle();
                         self.mode = Mode::Done;
                         false
                     }
@@ -269,6 +270,7 @@ impl App {
                         true
                     }
                     Ok(None) => {
+                        self.report.get_mut().settle();
                         self.mode = Mode::Done;
                         false
                     }
@@ -422,6 +424,7 @@ impl App {
     fn finish_run(&mut self) {
         self.mode = Mode::Done;
         let report = self.report.get_mut();
+        report.settle();
         report.repeats();
         let failed = report.failed();
         let s = format!(
