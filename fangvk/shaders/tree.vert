@@ -1,0 +1,66 @@
+#version 450
+// Distant trees, instanced: the scenery's vertex format from binding 0 (one small shape: a tree of height 1 above its foot and crown
+// radius 1, in a few flat faces) and, from binding 1 with one record per tree, where it stands in its tile (x and z unorm16 across
+// 128 renderer units from the tile's corner, y unorm16 in game units, so 0.01 renderer units a step), how it is turned and shaped (the
+// fourth unorm16 holds turn * 256 + shape), and its colour and size (unorm8: red, green, blue, and the height in steps of 3 game
+// units). Shaded by world.frag, so lighting and fog are those of every other mesh.
+//
+// The matrix in the push constants is not the scenery's: its depth row is already the reversed depth (z = n (f - w) / (f - n), see
+// Gpu::begin_frame), because the usual (w - z) / 2 loses its precision at kilometres, and the far pass has to agree with this to a few
+// centimetres to hide trees behind a ridge. fog_color.w carries the ring: the chunks' own trees stand in the chunks within
+// R = floor(ring / 32768) chunks of the camera's (a square) that are also within sqrt(ring - R * 32768) of it (a disc); a stand-in
+// there would be a second tree beside the real one, so it is left out (moved out of the clip volume).
+layout(location = 0) in vec3 in_pos;
+layout(location = 1) in vec3 in_normal;
+layout(location = 2) in vec4 in_color;
+layout(location = 3) in vec4 in_at;
+layout(location = 4) in vec4 in_tint;
+
+layout(push_constant) uniform Frame {
+    mat4 vp;
+    vec4 offset_fog_start; // xyz: the tile's corner (renderer units), w: fog start
+    vec4 cam_fog_end;      // xyz: camera position, w: fog end
+    vec4 light_ambient;    // xyz: unit vector towards the light, w: ambient
+    vec4 fog_color;        // rgb, w: the ring
+} pc;
+
+layout(location = 0) flat out vec3 v_normal;
+layout(location = 1) flat out vec3 v_color;
+layout(location = 2) out vec3 v_rel; // position relative to the camera
+
+void main() {
+    float lx = in_at.x * 128.0;
+    float lz = in_at.y * 128.0;
+    float wx = pc.offset_fog_start.x + lx;
+    float wz = pc.offset_fog_start.z + lz;
+    float ring = pc.fog_color.w;
+    float rr = floor(ring / 32768.0);
+    float d2 = ring - rr * 32768.0;
+    float cx = floor(wx / 10.0);
+    float cz = floor(wz / 10.0);
+    if (abs(cx) <= rr && abs(cz) <= rr && cx * cx + cz * cz <= d2) {
+        gl_Position = vec4(0.0, 0.0, -1.0, 1.0);
+        v_normal = vec3(0.0, 1.0, 0.0);
+        v_color = vec3(0.0);
+        v_rel = vec3(0.0);
+        return;
+    }
+    float ground = in_at.z * 655.35;
+    uint packed_turn = uint(in_at.w * 65535.0 + 0.5);
+    float turn = float(packed_turn >> 8) * (6.2831853 / 256.0);
+    float shape = float(packed_turn & 255u) / 255.0;
+    float height = in_tint.a * 255.0 * 0.03;
+    float radius = shape * 0.6 * height; // the crown radius is up to 0.6 of the height
+    float cs = cos(turn);
+    float sn = sin(turn);
+    // the shape's x, z are in crown radii, its y in heights; turned about the vertical, then scaled
+    vec3 p = vec3(in_pos.x * radius, in_pos.y * height, in_pos.z * radius);
+    vec3 world = vec3(wx + p.x * cs + p.z * sn, ground + p.y, wz - p.x * sn + p.z * cs);
+    vec4 c = pc.vp * vec4(world, 1.0);
+    gl_Position = vec4(c.x, -c.y, c.z, c.w);
+    // a normal of the scaled shape: the shape's normal over the scale, turned the same way (world.frag normalizes)
+    vec3 n = vec3(in_normal.x / max(radius, 1.0e-4), in_normal.y / max(height, 1.0e-4), in_normal.z / max(radius, 1.0e-4));
+    v_normal = vec3(n.x * cs + n.z * sn, n.y, -n.x * sn + n.z * cs);
+    v_color = in_color.rgb * in_tint.rgb;
+    v_rel = world - pc.cam_fog_end.xyz;
+}

@@ -79,6 +79,10 @@ head -1 "$T/out.txt"
   echo '    total += 3; if offset_of!(Vertex, pos) != 0 || offset_of!(Vertex, normal) != 12 || offset_of!(Vertex, color) != 16 { println!("offsets in Vertex differ from the attribute offsets 0, 12, 16 of gpu.rs"); bad += 1; }'
   echo '    total += 1; if size_of::<HordeInstance>() != 52 || INSTANCE_BYTES != 52 || align_of::<HordeInstance>() != 4 { println!("size of HordeInstance: {} (gpu.rs assumes 52)", size_of::<HordeInstance>()); bad += 1; }'
   echo '    total += 4; if offset_of!(HordeInstance, row0) != 0 || offset_of!(HordeInstance, row1) != 16 || offset_of!(HordeInstance, row2) != 32 || offset_of!(HordeInstance, tint) != 48 { println!("offsets in HordeInstance differ from the attribute offsets 0, 16, 32, 48 of gpu.rs"); bad += 1; }'
+  # and the per-instance record of the distant-tree pipeline (shaders/tree.vert): two attributes at offsets 0 and 8
+  echo '    use fangvk::mesh::{TreeInstance, TREE_INSTANCE_BYTES};'
+  echo '    total += 1; if size_of::<TreeInstance>() != 12 || TREE_INSTANCE_BYTES != 12 || align_of::<TreeInstance>() != 2 { println!("size of TreeInstance: {} (gpu.rs assumes 12)", size_of::<TreeInstance>()); bad += 1; }'
+  echo '    total += 2; if offset_of!(TreeInstance, pos) != 0 || offset_of!(TreeInstance, tint) != 8 { println!("offsets in TreeInstance differ from the attribute offsets 0, 8 of gpu.rs"); bad += 1; }'
   echo '    if bad != 0 { println!("{} of {} layout checks failed", bad, total); std::process::exit(1); }'
   echo '    println!("layout: all {} checks passed ({} structs)", total, '"$(echo "$structs" | wc -w)"');'
   echo '}'

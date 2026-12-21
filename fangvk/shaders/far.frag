@@ -10,7 +10,11 @@
 //   v[4]  map width, texel width, height span, height zero (all units)       v[5]  light xyz (unit), ambient
 //   v[6]  fog rgb, fog start                           v[7]  sky top rgb, fog end               v[8]  sun glow, shadow floor, highest
 //   ground, forest ramp start                          v[9]  forest ramp end, forest rgb        v[10] water rgb, height bias
-//   v[11] the chunk view's square (min x, min z, max x, max z)                                  v[12] bias feather, march steps, ...
+//   v[11] the chunk view's square (min x, min z, max x, max z)                                  v[12] bias feather, depth switch, near, far
+// Depth: with the depth switch off (v[12].y = 0) the pass writes 0, the cleared value, so nothing changes (the scenery covers it, as it
+// always did). With it on (distant trees) the pass writes the depth of the ground it found, by the formula the scenery's projection gives
+// (reversed: 1 at the near plane, 0 at the far one, n (f - d) / ((f - n) d) for a point d in front of the eye), but only where that ground
+// is outside the chunk view's square; inside it the chunks cover the ground and the pass writes 0 as before.
 layout(set = 0, binding = 0) uniform sampler2D u_color;
 layout(set = 0, binding = 1) uniform sampler2D u_height;
 layout(set = 0, binding = 2) uniform Far {
@@ -23,6 +27,10 @@ layout(location = 0) out vec4 out_color;
 const int MAX_STEPS = 480;
 const int REFINE = 7;
 const int SHADOW_STEPS = 64;
+const float SHADOW_SOFT = 5.0;  // the penumbra: the least clearance over the march, times this over the distance (lower is softer)
+const float WRAP = 0.45;        // far from the eye the diffuse term wraps round the terminator (the faces turned from the sun fade, not flat)
+const float GAP_NEAR = 30.0; // units: the far surface is lowered fully within this distance of an eye that is under it, and not at all beyond GAP_FAR
+const float GAP_FAR = 300.0;
 
 float g_extent;
 float g_texel;
@@ -33,6 +41,8 @@ bool g_packed;
 vec4 g_square;
 float g_bias;
 float g_feather;
+vec2 g_eye;
+float g_gap;
 
 float texel_height(ivec2 i) {
     int n = int(g_n);
@@ -59,6 +69,10 @@ float ground(vec2 p) {
     if (g_bias > 0.0) {
         vec2 d = max(max(g_square.xy - p, p - g_square.zw), vec2(0.0));
         h -= g_bias * (1.0 - smoothstep(0.0, g_feather, length(d)));
+    }
+    if (g_gap > 0.0) {
+        // the eye is below this (coarser) surface: lower it round the eye, so that the view ray can leave it (see main)
+        h -= g_gap * (1.0 - smoothstep(GAP_NEAR, GAP_FAR, length(p - g_eye)));
     }
     return h;
 }
@@ -118,7 +132,7 @@ float sun_shadow(vec3 p, vec3 l, float hmax) {
         if (c < 0.0) {
             return 0.0;
         }
-        res = min(res, 12.0 * c / s);
+        res = min(res, SHADOW_SOFT * c / s);
         s += max(c * 0.8, 0.015 * s + g_texel * 0.2);
     }
     return smoothstep(0.0, 1.0, res);
@@ -149,6 +163,9 @@ void main() {
     float radius = v3.w;
     vec3 light = normalize(v5.xyz);
     float hmax = v8.z;
+    g_eye = o.xz;
+    g_gap = 0.0;
+    g_gap = max(ground(o.xz) - o.y + 0.15, 0.0);
 
     vec3 ray = v0.xyz + (v_ndc.x * v0.w) * v1.xyz - (v_ndc.y * v1.w) * v2.xyz;
     ray = normalize(ray);
@@ -157,6 +174,7 @@ void main() {
     float horiz = max(length(ray.xz), 1.0e-4);
     float t_max = radius / horiz;
     float t = 0.0;
+    gl_FragDepth = 0.0;
     if (o.y > hmax) {
         if (ray.y >= 0.0) {
             out_color = vec4(sky, 1.0);
@@ -209,6 +227,16 @@ void main() {
     t = 0.5 * (a + b);
     vec3 p = o + ray * t;
 
+    // depth of the ground found (see the top): only outside the chunk view's square
+    vec4 v12 = far.v[12];
+    if (v12.y > 0.5) {
+        bool inside = p.x >= g_square.x - 1.0 && p.x <= g_square.z + 1.0 && p.z >= g_square.y - 1.0 && p.z <= g_square.w + 1.0;
+        float d = t * dot(ray, v0.xyz);
+        if (!inside && d > v12.z) {
+            gl_FragDepth = clamp(v12.z * (v12.w - d) / ((v12.w - v12.z) * d), 0.0, 1.0);
+        }
+    }
+
     // the surface: normal from the height field, colour from the colour map
     float e = 0.6 * g_texel;
     float hx = ground(p.xz + vec2(e, 0.0)) - ground(p.xz - vec2(e, 0.0));
@@ -236,7 +264,8 @@ void main() {
     col *= 1.0 + (value_noise(q / 9.0) - 0.5) * 0.2 * dfade * (1.0 - wet);
 
     float ambient = v5.w;
-    float diff = max(dot(n, light), 0.0);
+    float wrap = WRAP * ramp;
+    float diff = clamp((dot(n, light) + wrap) / (1.0 + wrap), 0.0, 1.0);
     float lit = min(ambient + (1.0 - ambient) * diff, 1.0);
     // the sun's shadow, faded in beyond the chunk view (the chunks cast none and receive none, so near the join it would only make a step)
     float sh = 1.0;

@@ -683,17 +683,18 @@ impl Dist {
     }
 }
 
-// reliefcheck settle SEED [HALF_KM]: every town, connector road, lake and airfield of a square of the world (centre (400000, 300000), half side HALF_KM
-// km, default 25), and the lots and airfield pads of one chunk in 9 of it, with the layer on and off. Prints how many each loses, how far the
-// ones it drops really are from the nearest ground the layer lifts (against the margin they were dropped for), and every kept one that is
+// reliefcheck settle SEED [HALF_KM [CX_KM CY_KM]]: every town, connector road, lake and airfield of a square of the world (centre (CX_KM, CY_KM) km,
+// default (12, 9) = (400000, 300000) units; half side HALF_KM km, default 25), and the lots and airfield pads of one chunk in 9 of it, with the
+// layer on and off. Prints how many each loses, how far the ones it drops really are from the nearest ground the layer lifts (against the margin they
+// were dropped for), and every kept one that is
 // closer than the safety distance (SAFE, 600 units) to such ground. The truth is the height itself, sampled around each item.
-fn settle(name: &str, half_km: f64) {
+fn settle(name: &str, half_km: f64, centre_km: [f64; 2]) {
     let on = seed_of(name, true);
     let off = seed_of(name, false);
     let sh = on.sh;
     let half = half_km * 1000.0 * GU;
-    let cx0 = 400000.0;
-    let cy0 = 300000.0;
+    let cx0 = centre_km[0] * 1000.0 * GU;
+    let cy0 = centre_km[1] * 1000.0 * GU;
     let safe = 600.0;
     let span = (TOWN_REGION as f64) * OMT_F;
     let tx0 = ((cx0 - half) / span).floor() as i32;
@@ -1411,7 +1412,9 @@ fn main() {
         }
     } else if args[1] == "settle" {
         let half = if args.len() > 3 { args[3].parse::<f64>().unwrap_or(25.0) } else { 25.0 };
-        settle(&name, half);
+        let cx = if args.len() > 5 { args[4].parse::<f64>().unwrap_or(12.0) } else { 12.0 };
+        let cy = if args.len() > 5 { args[5].parse::<f64>().unwrap_or(9.0) } else { 9.0 };
+        settle(&name, half, [cx, cy]);
     } else if args[1] == "shape" {
         shape(&name);
     } else if args[1] == "layer" {

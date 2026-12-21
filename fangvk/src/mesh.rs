@@ -154,3 +154,16 @@ pub fn push_ribbon(a: Vec3, b: Vec3, half_width: f32, eye: Vec3, normal: Vec3, c
     out.push(v(p3));
     out.push(v(p2));
 }
+
+// One distant tree for Gpu::upload_trees / draw_trees: where it stands in its tile, how it is turned and shaped, its colour and size. This
+// is the layout of the per-instance vertex binding that shaders/tree.vert reads (12 bytes, no padding): `pos` is read as four unorm16
+// (x and z across 128 renderer units from the tile's corner, y in game units up to 65,535, and the turn and the shape packed as
+// turn * 256 + shape, both bytes), `tint` as four unorm8 (the tree's colour, and its height in steps of 3 game units).
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct TreeInstance {
+    pub pos: [u16; 4],
+    pub tint: [u8; 4],
+}
+
+pub const TREE_INSTANCE_BYTES: usize = 12;

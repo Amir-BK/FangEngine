@@ -37,6 +37,15 @@ pub fn extent() -> f64 {
     (N as f64) * TEXEL
 }
 
+// What `Layer::ground_at` reports about a point.
+#[derive(Clone, Copy)]
+pub struct Ground {
+    pub h: f64,
+    pub slope: f64,
+    pub low: f64,
+    pub share: f64,
+}
+
 // One map: where it is, which world it is of, and its texels.
 pub struct Layer {
     pub ox: f64, // the world position of the corner (the lowest x and y), game units, a multiple of TEXEL
@@ -103,6 +112,41 @@ impl Layer {
             out[c] = (a * (1.0 - u) + b * u) * (1.0 - v) + (d * (1.0 - u) + e * u) * v;
         }
         out
+    }
+
+    // What the far map says about the ground at a world point, from the one bilinear cell that holds it (so a caller that wants the height,
+    // the slope, the lowest corner and the forest share pays for four texel reads, not four calls): `h` is `height_at`, `slope` the rise over
+    // the run of that cell's surface at the point, `low` the lowest of the cell's four heights (below zero: a lake is within a texel), `share`
+    // the share of forest (0..1, bilinear). None where the cell is not inside the map (a point within a texel of its edge).
+    pub fn ground_at(&self, x: f64, y: f64) -> Option<Ground> {
+        let gx = (x - self.ox) / TEXEL - 0.5;
+        let gy = (y - self.oy) / TEXEL - 0.5;
+        let fi = gx.floor();
+        let fj = gy.floor();
+        if fi < 0.0 || fj < 0.0 || fi + 1.0 > ((N - 1) as f64) || fj + 1.0 > ((N - 1) as f64) {
+            return None;
+        }
+        let u = gx - fi;
+        let v = gy - fj;
+        let i = fi as usize;
+        let j = fj as usize;
+        let k00 = j * N + i;
+        let k10 = k00 + 1;
+        let k01 = k00 + N;
+        let k11 = k01 + 1;
+        let h00 = (self.height[k00] as f64) * HSPAN / 65535.0 - HZERO;
+        let h10 = (self.height[k10] as f64) * HSPAN / 65535.0 - HZERO;
+        let h01 = (self.height[k01] as f64) * HSPAN / 65535.0 - HZERO;
+        let h11 = (self.height[k11] as f64) * HSPAN / 65535.0 - HZERO;
+        let h = (h00 * (1.0 - u) + h10 * u) * (1.0 - v) + (h01 * (1.0 - u) + h11 * u) * v;
+        let dx = ((h10 - h00) * (1.0 - v) + (h11 - h01) * v) / TEXEL;
+        let dy = ((h01 - h00) * (1.0 - u) + (h11 - h10) * u) / TEXEL;
+        let a00 = self.color[k00 * 4 + 3] as f64;
+        let a10 = self.color[k10 * 4 + 3] as f64;
+        let a01 = self.color[k01 * 4 + 3] as f64;
+        let a11 = self.color[k11 * 4 + 3] as f64;
+        let share = ((a00 * (1.0 - u) + a10 * u) * (1.0 - v) + (a01 * (1.0 - u) + a11 * u) * v) / 255.0;
+        Some(Ground { h: h, slope: (dx * dx + dy * dy).sqrt(), low: h00.min(h10).min(h01).min(h11), share: share })
     }
 
     fn texel_channel(&self, i: i32, j: i32, c: usize) -> f64 {

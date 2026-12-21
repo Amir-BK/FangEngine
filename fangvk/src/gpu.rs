@@ -24,7 +24,7 @@ use fang::font;
 use fang::frame::Framebuffer;
 use fang::math::Vec3;
 
-use crate::mesh::{HordeInstance, Vertex, INSTANCE_BYTES, VERTEX_BYTES};
+use crate::mesh::{HordeInstance, TreeInstance, Vertex, INSTANCE_BYTES, TREE_INSTANCE_BYTES, VERTEX_BYTES};
 use crate::spv;
 use crate::sys::*;
 
@@ -45,12 +45,13 @@ const STAGING_BYTES: usize = 16 << 20; // the persistent staging buffer that upl
 const MAX_FRAME_DIM: i32 = 8192; // the largest frame side (the largest a window-sized frame is drawn at)
 const HUD_VERTEX_BYTES: usize = 12;
 const HUD_MAX_VERTICES: usize = 60000;
-const MODULES: usize = 8;
+const MODULES: usize = 9;
 const FAR_PARAM_BYTES: usize = 256; // the uniform buffer of the far pass (Gpu::draw_far)
 const BOUND_WORLD: u32 = 0; // the scenery pipelines, as bound_pipe says which one is bound
 const BOUND_HORDE: u32 = 1;
 const BOUND_BLEND: u32 = 2;
 const BOUND_FAR: u32 = 3; // the far-terrain pipeline (its own layout): the next scenery draw binds its pipeline again
+const BOUND_TREES: u32 = 4; // the distant-tree pipeline (instanced stand-ins, see draw_trees)
 
 // What the scene looks like: the light, the fog and the sky. Colours are 8-bit, as everywhere in Fang.
 #[derive(Clone, Copy)]
@@ -206,6 +207,9 @@ pub struct Gpu {
     pipe_hud: u64,
     pipe_horde: u64,
     pipe_blend: u64,
+    pipe_trees: u64,
+    tree_mesh: usize,        // the shared tree shape (an uploaded mesh) the stand-in trees are instances of; usize::MAX before trees_shape
+    tree_vp: [f32; 16],      // the view-projection matrix of the tree pass: the scenery's with a depth row that keeps its precision at kilometres (begin_frame)
     // textures and the far pass (see texture_create, far_set, draw_far)
     height_fmt: u32,
     push_limit: u32,
@@ -416,6 +420,9 @@ impl Gpu {
             pipe_hud: 0,
             pipe_horde: 0,
             pipe_blend: 0,
+            pipe_trees: 0,
+            tree_mesh: usize::MAX,
+            tree_vp: [0.0f32; 16],
             height_fmt: FORMAT_R8G8B8A8_UNORM,
             push_limit: 0,
             ubo_limit: 0,
@@ -1312,6 +1319,7 @@ impl Gpu {
         self.modules[4] = self.shader_module(&spv::HUD_VERT)?;
         self.modules[5] = self.shader_module(&spv::HUD_FRAG)?;
         self.modules[6] = self.shader_module(&spv::HORDE_VERT)?;
+        self.modules[8] = self.shader_module(&spv::TREE_VERT)?;
 
         let range = VkPushConstantRange { stage_flags: SHADER_STAGE_VERTEX_BIT | SHADER_STAGE_FRAGMENT_BIT, offset: 0, size: FRAME_PUSH_BYTES };
         let linfo = VkPipelineLayoutCreateInfo {
@@ -1368,6 +1376,32 @@ impl Gpu {
             p_vertex_binding_descriptions: horde_bindings.as_ptr(),
             vertex_attribute_description_count: 7,
             p_vertex_attribute_descriptions: horde_attrs.as_ptr(),
+        };
+        // the distant trees: one shape (binding 0, the scenery's vertex) instanced from a per-instance record (binding 1: four unorm16
+        // for the position in its tile and the packed turn and shape, four unorm8 for the colour and the size), shaded by world.frag
+        let tree_stages: [VkPipelineShaderStageCreateInfo; 2] = [
+            VkPipelineShaderStageCreateInfo { s_type: STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, p_next: null(), flags: 0, stage: SHADER_STAGE_VERTEX_BIT, module: self.modules[8], p_name: entry, p_specialization_info: null() },
+            VkPipelineShaderStageCreateInfo { s_type: STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, p_next: null(), flags: 0, stage: SHADER_STAGE_FRAGMENT_BIT, module: self.modules[1], p_name: entry, p_specialization_info: null() },
+        ];
+        let tree_bindings: [VkVertexInputBindingDescription; 2] = [
+            VkVertexInputBindingDescription { binding: 0, stride: VERTEX_BYTES as u32, input_rate: VERTEX_INPUT_RATE_VERTEX },
+            VkVertexInputBindingDescription { binding: 1, stride: TREE_INSTANCE_BYTES as u32, input_rate: VERTEX_INPUT_RATE_INSTANCE },
+        ];
+        let tree_attrs: [VkVertexInputAttributeDescription; 5] = [
+            VkVertexInputAttributeDescription { location: 0, binding: 0, format: FORMAT_R32G32B32_SFLOAT, offset: 0 },
+            VkVertexInputAttributeDescription { location: 1, binding: 0, format: FORMAT_R8G8B8A8_SNORM, offset: 12 },
+            VkVertexInputAttributeDescription { location: 2, binding: 0, format: FORMAT_R8G8B8A8_UNORM, offset: 16 },
+            VkVertexInputAttributeDescription { location: 3, binding: 1, format: FORMAT_R16G16B16A16_UNORM, offset: 0 },
+            VkVertexInputAttributeDescription { location: 4, binding: 1, format: FORMAT_R8G8B8A8_UNORM, offset: 8 },
+        ];
+        let vin_trees = VkPipelineVertexInputStateCreateInfo {
+            s_type: STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO,
+            p_next: null(),
+            flags: 0,
+            vertex_binding_description_count: 2,
+            p_vertex_binding_descriptions: tree_bindings.as_ptr(),
+            vertex_attribute_description_count: 5,
+            p_vertex_attribute_descriptions: tree_attrs.as_ptr(),
         };
         let hud_binding = VkVertexInputBindingDescription { binding: 0, stride: HUD_VERTEX_BYTES as u32, input_rate: VERTEX_INPUT_RATE_VERTEX };
         let hud_attrs: [VkVertexInputAttributeDescription; 2] = [
@@ -1504,7 +1538,7 @@ impl Gpu {
             p_attachments: &blend_att_on,
             blend_constants: [0.0; 4],
         };
-        let infos: [VkGraphicsPipelineCreateInfo; 5] = [
+        let infos: [VkGraphicsPipelineCreateInfo; 6] = [
             VkGraphicsPipelineCreateInfo {
                 s_type: STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO,
                 p_next: null(),
@@ -1613,16 +1647,39 @@ impl Gpu {
                 base_pipeline_handle: 0,
                 base_pipeline_index: -1,
             },
+            // the distant trees: the scenery pass with an instance record per tree (shaders/tree.vert)
+            VkGraphicsPipelineCreateInfo {
+                s_type: STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO,
+                p_next: null(),
+                flags: 0,
+                stage_count: 2,
+                p_stages: tree_stages.as_ptr(),
+                p_vertex_input_state: &vin_trees,
+                p_input_assembly_state: &assembly,
+                p_tessellation_state: null(),
+                p_viewport_state: &vstate,
+                p_rasterization_state: &raster_world,
+                p_multisample_state: &multisample,
+                p_depth_stencil_state: &depth_world,
+                p_color_blend_state: &blend,
+                p_dynamic_state: &dstate as *const VkPipelineDynamicStateCreateInfo as *const u8,
+                layout: layout,
+                render_pass: self.render_pass,
+                subpass: 0,
+                base_pipeline_handle: 0,
+                base_pipeline_index: -1,
+            },
         ];
-        let mut pipes: [u64; 5] = [0u64; 5];
-        // SAFETY: the infos and all they point to (locals above) live until the call returns; `pipes` has room for five
-        let r = unsafe { vkCreateGraphicsPipelines(self.device, 0, 5, infos.as_ptr(), null(), pipes.as_mut_ptr()) };
+        let mut pipes: [u64; 6] = [0u64; 6];
+        // SAFETY: the infos and all they point to (locals above) live until the call returns; `pipes` has room for six
+        let r = unsafe { vkCreateGraphicsPipelines(self.device, 0, 6, infos.as_ptr(), null(), pipes.as_mut_ptr()) };
         // a failed call may still have made some of them, so keep whatever handles there are
         self.pipe_sky = pipes[0];
         self.pipe_world = pipes[1];
         self.pipe_hud = pipes[2];
         self.pipe_horde = pipes[3];
         self.pipe_blend = pipes[4];
+        self.pipe_trees = pipes[5];
         vk("vkCreateGraphicsPipelines", r)?;
         Ok(())
     }
@@ -1873,9 +1930,11 @@ impl Gpu {
             s_type: STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO,
             p_next: null(),
             flags: 0,
-            depth_test_enable: FALSE,
-            depth_write_enable: FALSE,
-            depth_compare_op: COMPARE_OP_GREATER,
+            // the pass always passes (it covers the screen) and writes the depth its shader gives: 0 (the cleared value) unless the
+            // host asked for the ground's depth (far.frag); a write needs the test enabled, so the test is on with ALWAYS
+            depth_test_enable: TRUE,
+            depth_write_enable: TRUE,
+            depth_compare_op: COMPARE_OP_ALWAYS,
             depth_bounds_test_enable: FALSE,
             stencil_test_enable: FALSE,
             front: keep,
@@ -2528,6 +2587,20 @@ impl Gpu {
         let proj = camera.projection(aspect);
         let vp = proj.mul(&view);
         let l = env.light_dir.normalized();
+        // the tree pass's matrix: vp with the depth row written out as the reversed depth itself, z = n (f - w) / (f - n) with w the clip
+        // w (the distance in front of the eye), so that z / w = n (f - d) / ((f - n) d) is what the far pass computes for the same point.
+        // The scenery's vertex shader gets there as (w - z) / 2, a difference of two large numbers that loses its precision at
+        // kilometres; this one keeps it.
+        let near = camera.near;
+        let far = camera.far;
+        let k0 = near * far / (far - near);
+        let k1 = near / (far - near);
+        for c in 0..4 {
+            self.tree_vp[c * 4] = vp.m[c * 4];
+            self.tree_vp[c * 4 + 1] = vp.m[c * 4 + 1];
+            self.tree_vp[c * 4 + 2] = -k1 * vp.m[c * 4 + 3] + if c == 3 { k0 } else { 0.0 };
+            self.tree_vp[c * 4 + 3] = vp.m[c * 4 + 3];
+        }
         // push constants of the scenery pass: vp, (offset, fog start), (camera, fog end), (light, ambient), fog colour
         for i in 0..16 {
             self.frame_pc[i] = vp.m[i];
@@ -2839,6 +2912,8 @@ impl Gpu {
                 pipe = self.pipe_horde;
             } else if which == BOUND_BLEND {
                 pipe = self.pipe_blend;
+            } else if which == BOUND_TREES {
+                pipe = self.pipe_trees;
             }
             // SAFETY: recording inside the render pass; the pipeline belongs to it
             unsafe { vkCmdBindPipeline(self.cmd, PIPELINE_BIND_POINT_GRAPHICS, pipe) };
@@ -2923,6 +2998,88 @@ impl Gpu {
         self.horde_inst_used += inst.len();
         self.stats.draws += 1;
         self.stats.triangles += (verts / 3) * (inst.len() as u32);
+        true
+    }
+
+    // ---- distant trees (instanced stand-ins) ------------------------------------------------------------------------
+    //
+    // One small shape (trees_shape: the vertices of a tree of height 1 and crown radius 1, see shaders/tree.vert) is drawn once for every
+    // tree of a batch: a batch (upload_trees) is a tile's worth of 12-byte instance records, kept in the mesh pool like a mesh (so it is
+    // released with release_mesh, staged and freed by the same rules, and culled by its bounding sphere). A draw (draw_trees) places the
+    // tile with an offset like draw_mesh does, so the records stay in tile coordinates and do not change when the renderer's origin moves.
+
+    // Uploads the tree shape (once; asking again replaces it).
+    pub fn trees_shape(&mut self, verts: &[Vertex]) -> Result<(), String> {
+        if self.tree_mesh != usize::MAX {
+            let old = self.tree_mesh;
+            self.release_mesh(old);
+            self.tree_mesh = usize::MAX;
+        }
+        let id = self.upload_mesh(verts)?;
+        self.tree_mesh = id;
+        Ok(())
+    }
+
+    // Copies a batch of tree instances into GPU memory (until release_mesh). `center` and `radius` are a bounding sphere of the trees
+    // in the batch's own space (what draw_trees adds its offset to), for culling. Call between frames.
+    pub fn upload_trees(&mut self, inst: &[TreeInstance], center: Vec3, radius: f32) -> Result<MeshId, String> {
+        let mut slot = MeshSlot { live: true, buffer: 0, block: 0, offset: 0, bytes: 0, vertices: inst.len() as u32, center: center, radius: radius };
+        if !inst.is_empty() {
+            let bytes = inst.len() * TREE_INSTANCE_BYTES;
+            let src = inst.as_ptr() as *const u8;
+            let (block, offset, taken) = self.upload_bytes(src, bytes)?;
+            slot.buffer = self.blocks[block].buffer;
+            slot.block = block;
+            slot.offset = offset;
+            slot.bytes = taken;
+        }
+        if let Some(i) = self.free_slots.pop() {
+            self.meshes[i] = slot;
+            return Ok(i);
+        }
+        self.meshes.push(slot);
+        Ok(self.meshes.len() - 1)
+    }
+
+    // Draws a batch of trees: the shape once for every instance, the batch placed by `offset` (renderer units). `ring` is the number
+    // tree.vert reads to leave out the trees that the chunks' own trees stand for (see worldvk). False if nothing was drawn (outside
+    // the view, no shape, an empty batch).
+    pub fn draw_trees(&mut self, id: MeshId, offset: Vec3, ring: f32) -> bool {
+        if !self.in_frame || self.tree_mesh == usize::MAX || id >= self.meshes.len() || !self.meshes[id].live || self.meshes[id].vertices == 0 {
+            return false;
+        }
+        let shape = self.tree_mesh;
+        if !self.meshes[shape].live || self.meshes[shape].vertices == 0 {
+            return false;
+        }
+        let center = self.meshes[id].center + offset;
+        if !self.visible(center, self.meshes[id].radius) {
+            self.stats.culled += 1;
+            return false;
+        }
+        let count = self.meshes[id].vertices;
+        let verts = self.meshes[shape].vertices;
+        self.use_pipeline(BOUND_TREES);
+        // the scenery's push constants with the tree pass's matrix, the tile's offset and the ring number
+        let mut pc = self.frame_pc;
+        for i in 0..16 {
+            pc[i] = self.tree_vp[i];
+        }
+        pc[16] = offset.x;
+        pc[17] = offset.y;
+        pc[18] = offset.z;
+        pc[31] = ring;
+        // SAFETY: recording; pc is FRAME_PUSH_BYTES long
+        unsafe { vkCmdPushConstants(self.cmd, self.layout, SHADER_STAGE_VERTEX_BIT | SHADER_STAGE_FRAGMENT_BIT, 0, FRAME_PUSH_BYTES, pc.as_ptr() as *const u8) };
+        let offs: [u64; 2] = [self.meshes[shape].offset, self.meshes[id].offset];
+        let bufs: [u64; 2] = [self.meshes[shape].buffer, self.meshes[id].buffer];
+        // SAFETY: recording with the tree pipeline bound; binding 0 holds `verts` vertices (the shape) and binding 1 `count` instance records
+        unsafe {
+            vkCmdBindVertexBuffers(self.cmd, 0, 2, bufs.as_ptr(), offs.as_ptr());
+            vkCmdDraw(self.cmd, verts, count, 0, 0);
+        }
+        self.stats.draws += 1;
+        self.stats.triangles += (verts / 3) * count;
         true
     }
 
@@ -3490,6 +3647,7 @@ impl Drop for Gpu {
                 vkDestroyPipeline(d, self.pipe_hud, null());
                 vkDestroyPipeline(d, self.pipe_horde, null());
                 vkDestroyPipeline(d, self.pipe_blend, null());
+                vkDestroyPipeline(d, self.pipe_trees, null());
                 vkDestroyPipeline(d, self.pipe_far, null());
                 vkDestroyPipelineLayout(d, self.far_layout, null());
                 vkDestroyDescriptorPool(d, self.desc_pool, null());

@@ -1,0 +1,210 @@
+// farforest - trees beyond the chunks: where the stand-ins of the distant forest stand (worldvk's FANG_VK_TREES=1, drawn as instances of one
+// small shape on top of the far terrain). No drawing and no Vulkan in here, and no clock: a tile's trees are a pure function of the seed, the
+// tile, the thinning band it is built for and the far map it stands on.
+//
+// The world is cut into tiles of 8 x 8 chunks (240 m, 8,000 game units). A tile holds the same candidate spots the chunks' scatter has
+// (scatter.rs: one spot to each 200-unit cell, the same hashes, so a stand-in is exactly where the real tree would be and the forest has
+// no seam where the real trees end), decided by the same roll against a probability that comes from the far map's share of forest (the
+// chunks use 0.5 in a forest zone and 0.2 elsewhere; a desert has none and a swamp 0.4 and 0.28), times the keep factor of the
+// tile's distance band: the farther the tile, the thinner the forest and the bigger each stand-in, so that the crowns still cover about
+// what they would and the number of trees stays in budget. The tree line follows scatter.rs too (none above about 190 m, none on
+// ground steeper than 40%, thinned in between, mountain layer only). Height, slope, forest share and nearness to a lake come from the
+// far map that is displayed (Layer::ground_at), so the trees stand on the surface the far pass marches; a texel is the same in every map
+// that holds it, so a tile does not change when the map is baked again (only when the seed does).
+//
+// Not known here, and so not avoided: roads, towns, pads and airfields (their footprints need the chunk context). Beyond the chunks they
+// are not drawn at all, so nothing is on them; between the detail radius and the edge of the chunk view there are towns and roads
+// that a stand-in can stand on.
+
+use worldgen::biome::{field_weights, DESERT, SWAMP, TEMPERATE};
+use worldgen::hash::{roll, Seed};
+use worldgen::noise::{clamp01, smooth};
+use worldgen::trees::{tree_style, AUTUMN, PINE};
+use worldgen::zones::spot_biome;
+
+use crate::chunk::WATER_Y;
+use crate::farmap::Layer;
+use crate::gfx::Pal;
+
+pub const TILE_CHUNKS: i32 = 8;
+pub const TILE_GU: f64 = 8000.0; // a tile's side, game units
+const CELLS: i32 = 40; // cells of 200 units across a tile
+pub const SPAN_GU: f64 = 12800.0; // what the 16 bits of a stand-in's x and z cover (128 renderer units)
+pub const BANDS: usize = 6;
+
+// The thinning bands: the distance from the camera to the middle of the tile, in kilometres, up to which a band goes (the last one has no end).
+const BAND_KM: [f64; 5] = [1.0, 1.6, 2.4, 3.4, 5.0];
+// of the spots the chunks would put a tree on, the share that get a stand-in, and how much bigger the stand-in is
+const BAND_KEEP: [f64; 6] = [1.0, 0.6, 0.4, 0.27, 0.18, 0.12];
+const BAND_SCALE: [f64; 6] = [1.0, 1.25, 1.55, 1.9, 2.35, 2.9];
+const GU_PER_KM: f64 = 33333.333333333336;
+
+// One stand-in as the GPU record wants it (fangvk's TreeInstance has the same twelve bytes): the position in the tile's corner frame as
+// 16 bits across SPAN_GU, the height of the ground in game units, the turn and the shape of the crown (turn * 256 + shape), the colour
+// and the height in steps of 3 game units.
+#[derive(Clone, Copy)]
+pub struct TreeInst {
+    pub x: u16,
+    pub z: u16,
+    pub y: u16,
+    pub w: u16,
+    pub r: u8,
+    pub g: u8,
+    pub b: u8,
+    pub size: u8,
+}
+
+// The band for a tile whose middle is `dist` game units from the camera.
+pub fn band_for(dist: f64) -> i32 {
+    let km = dist / GU_PER_KM;
+    let mut b = 0usize;
+    while b < 5 && km >= BAND_KM[b] {
+        b += 1;
+    }
+    b as i32
+}
+
+// The share of the chunks' spots that get a tree in a band, and the size factor.
+pub fn band_keep(band: i32) -> f64 {
+    BAND_KEEP[(band.max(0) as usize).min(BANDS - 1)]
+}
+
+pub fn band_scale(band: i32) -> f64 {
+    BAND_SCALE[(band.max(0) as usize).min(BANDS - 1)]
+}
+
+// The stand-ins of tile (tx, ty) for a band, appended to `out` (which is cleared first).
+pub fn build_tile(seed: &Seed, layer: &Layer, pal: &Pal, tx: i32, ty: i32, band: i32, out: &mut Vec<TreeInst>) {
+    out.clear();
+    let keep_b = band_keep(band);
+    let scale = band_scale(band);
+    let ox = (tx as f64) * TILE_GU;
+    let oy = (ty as f64) * TILE_GU;
+
+    // the biome of the whole tile when the middle and the corners agree (the weights change over kilometres), else one spot at a time
+    let mut all_t = true;
+    let mut all_d = true;
+    let mut all_s = true;
+    for k in 0..5 {
+        let px = ox + if k == 1 || k == 3 { TILE_GU } else if k == 4 { TILE_GU * 0.5 } else { 0.0 };
+        let py = oy + if k == 2 || k == 3 { TILE_GU } else if k == 4 { TILE_GU * 0.5 } else { 0.0 };
+        let w = field_weights(seed.sh, px, py);
+        if w.temperate < 1.0 {
+            all_t = false;
+        }
+        if w.desert < 1.0 {
+            all_d = false;
+        }
+        if w.swamp < 1.0 {
+            all_s = false;
+        }
+    }
+    let mut tile_biome = -1;
+    if all_t {
+        tile_biome = TEMPERATE;
+    } else if all_d {
+        tile_biome = DESERT;
+    } else if all_s {
+        tile_biome = SWAMP;
+    }
+    if tile_biome == DESERT {
+        return;
+    }
+
+    for jj in 0..CELLS {
+        for ii in 0..CELLS {
+            let gx = tx * CELLS + ii;
+            let gy = ty * CELLS + jj;
+            let rt = roll(gx, gy, 21);
+            if rt >= 0.5 * keep_b {
+                continue; // no spot has a probability above 0.5
+            }
+            let x = ((gx as f64) + 0.15 + 0.7 * roll(gx, gy, 22)) * 200.0;
+            let y = ((gy as f64) + 0.15 + 0.7 * roll(gx, gy, 23)) * 200.0;
+            let g = match layer.ground_at(x, y) {
+                Some(g) => g,
+                None => continue,
+            };
+            let mut bi = tile_biome;
+            if bi < 0 {
+                bi = spot_biome(seed, x, y);
+            }
+            if bi == DESERT {
+                continue;
+            }
+            // a forest share of about a quarter is where forest_score crosses the threshold of a forest zone
+            let f = smooth(clamp01((g.share - 0.2) / 0.12));
+            let mut tree_p = 0.2 + 0.3 * f;
+            if bi == SWAMP {
+                tree_p = 0.28 + 0.12 * f;
+            }
+            if rt >= tree_p * keep_b {
+                continue;
+            }
+            // water: the lowest corner of the map cell (a lake texel is 1.5 units under zero) and the shore margin scatter.rs keeps
+            if g.low < WATER_Y + 5.0 {
+                continue;
+            }
+            // the mountain layer's tree line, as scatter.rs
+            if seed.relief {
+                let keep = (1.0 - smooth(((g.h - 3000.0) / 3300.0).max(0.0).min(1.0))) * (1.0 - smooth(((g.slope - 0.15) / 0.25).max(0.0).min(1.0)));
+                if roll(gx, gy, 28) >= keep {
+                    continue;
+                }
+            }
+            let hs = if g.share > 0.26 { 1.45 } else { 1.0 };
+            let ts = tree_style(x, y, hs);
+            let swamp = bi == SWAMP;
+            let mut height = ts.height * scale;
+            if swamp {
+                height = height * 1.15;
+            }
+            let ratio = if ts.kind == PINE && !swamp { ts.canopy_r / ts.height } else { 0.4 };
+            let base = if swamp {
+                mean_colour(pal.cypress[0].r, pal.cypress[0].g, pal.cypress[0].b, pal.cypress[1].r, pal.cypress[1].g, pal.cypress[1].b)
+            } else if ts.kind == PINE {
+                [pal.canopy[1].r as f64, pal.canopy[1].g as f64, pal.canopy[1].b as f64]
+            } else if ts.kind == AUTUMN {
+                mean_colour(pal.autumn[0].r, pal.autumn[0].g, pal.autumn[0].b, pal.autumn[1].r, pal.autumn[1].g, pal.autumn[1].b)
+            } else {
+                mean_colour(pal.leaf[0].r, pal.leaf[0].g, pal.leaf[0].b, pal.leaf[1].r, pal.leaf[1].g, pal.leaf[1].b)
+            };
+            let lx = (x - ox) / SPAN_GU * 65535.0 + 0.5;
+            let lz = (y - oy) / SPAN_GU * 65535.0 + 0.5;
+            let turn = (roll(gx, gy, 29) * 256.0) as u32;
+            let shape = ((ratio / 0.6).min(1.0) * 255.0 + 0.5) as u32;
+            out.push(TreeInst {
+                x: lx.max(0.0).min(65535.0) as u16,
+                z: lz.max(0.0).min(65535.0) as u16,
+                y: (g.h + 0.5).max(0.0).min(65535.0) as u16,
+                w: (turn.min(255) * 256 + shape.min(255)) as u16,
+                r: (base[0] * ts.tint).max(0.0).min(255.0) as u8,
+                g: (base[1] * ts.tint).max(0.0).min(255.0) as u8,
+                b: (base[2] * ts.tint).max(0.0).min(255.0) as u8,
+                size: (height / 3.0 + 0.5).max(1.0).min(255.0) as u8,
+            });
+        }
+    }
+}
+
+fn mean_colour(r0: u8, g0: u8, b0: u8, r1: u8, g1: u8, b1: u8) -> [f64; 3] {
+    [((r0 as f64) + (r1 as f64)) * 0.5, ((g0 as f64) + (g1 as f64)) * 0.5, ((b0 as f64) + (b1 as f64)) * 0.5]
+}
+
+// Does a tile hold nothing that would not be left out as a real tree's twin: is every chunk of it (the extreme ones, which is enough for
+// a region that is the meeting of a square and a disc) inside the square of half-width `rad` chunks round the camera's chunk and within
+// sqrt(d2) chunks of it? `ccx`, `ccy` are the camera's chunk. (The vertex shader leaves a stand-in out exactly when its own chunk is.)
+pub fn tile_is_covered(tx: i32, ty: i32, ccx: i32, ccy: i32, rad: i32, d2: i32) -> bool {
+    let lo_x = tx * TILE_CHUNKS - ccx;
+    let hi_x = lo_x + TILE_CHUNKS - 1;
+    let lo_y = ty * TILE_CHUNKS - ccy;
+    let hi_y = lo_y + TILE_CHUNKS - 1;
+    for k in 0..4 {
+        let dx = if k % 2 == 0 { lo_x } else { hi_x };
+        let dy = if k < 2 { lo_y } else { hi_y };
+        if dx.abs() > rad || dy.abs() > rad || dx * dx + dy * dy > d2 {
+            return false;
+        }
+    }
+    true
+}

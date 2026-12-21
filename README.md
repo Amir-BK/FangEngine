@@ -315,6 +315,26 @@ biplane stands on the apron: walk up, press `F` to board, and fly.
   the air. It costs about 0.07 ms a frame at 1280x720 and 0.18 ms at 1920x1080 (one 12 s run each, a still
   camera, view 48) on the RTX 5080 through dzn. It lives in the Vulkan
   back end only; with it off every frame is exactly what it was.
+- **Distant trees** (`FANG_VK_TREES=1` with `FANG_VK_FAR=1`, off by default; `FANG_VK_TREES_KM`, default
+  4, at most 8; `examples/worldlib/src/farforest.rs`, `examples/worldvk/src/trees.rs`,
+  `fangvk/shaders/tree.vert`): beyond the chunks with real trees the forest goes on as stand-ins, two
+  stacked cones of 10 triangles, drawn as instances (12 bytes each) standing on the far terrain's
+  height. They sit on the very cells the real scatter uses (the same hash, the same forest odds, no
+  trees in lakes, above the tree line or on steep ground), so the density is the same at the seam,
+  and they thin out with distance (a keep share of 1, 0.6, 0.4, 0.27, 0.18 and 0.12 in bands at 1, 1.6,
+  2.4, 3.4 and 5 km, the kept ones grown 1.0 to 2.9 times to hold the cover) so that the count stays
+  in the low hundreds of thousands: about 122,000 stand-ins live at 4 km over forest country, 218,000
+  at 8 km. Tiles of 8 x 8 chunks are built two a frame (a fixed count, not a clock, so a run is the
+  same on every build), kept, and dropped when out of range. The far pass writes the depth of the
+  ground it finds (only outside the chunk square), so ridges hide the stand-ins behind them and the
+  real scenery covers them; a stand-in whose chunk has real trees is left out by the vertex shader.
+  Not known to the tiles: roads, towns, pads and airfields beyond the detail radius, so between
+  the detail radius and the edge of a view larger than the detail radius a stand-in can stand on a
+  road or a lawn. Measured on the RTX 5080 through dzn at 1280x720 (-O3, 4x MSAA, view 12, 45 s of
+  forward flight over forest country, no vsync): mean frame 0.91 ms without and 1.19 ms with the
+  stand-ins, a rise of 0.28 ms (1.76 ms at 8 km); 29,000 stand-ins drawn per frame on average and
+  51,000 at the most after the frustum cull; tile building 20 us a frame on average and 0.6 ms at
+  the worst after the first second (6.6 ms while the view first fills).
 
 ![A range seen from 300 m up with the distant terrain on, in the low sun: crest, spurs, snow, and the shadow of one ridge on the next](docs/far-terrain.png)
 
@@ -430,7 +450,7 @@ node bridge/snapshot.mjs --frames 120 --keys 0x10 --out shot.png -- <game comman
 - The proofs cover memory safety only; there are no hand-written contracts.
 - Asteroids: clearing a wave has never been observed in testing, collisions are sphere-only, and
   there is no sound.
-- World: no level of detail beyond fog and the chunk ring (the Vulkan build has the distant-terrain pass for the ground only: no distant trees or buildings), relief is gentle, an occasional house
+- World: no level of detail beyond fog and the chunk ring (the Vulkan build has the distant-terrain pass for the ground and, with `FANG_VK_TREES=1`, stand-in trees out to 4 to 8 km: no distant buildings, roads or lakes' shores), relief is gentle, an occasional house
   stands on a lake shore, the character walks through houses and trees, and roads draped on the terrain show faint
   streaks where they fight with the ground for depth.
 - It is a CPU rasterizer streaming raw frames to a canvas. It will not compete with a GPU renderer;

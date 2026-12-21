@@ -23,6 +23,8 @@
 // nearest) and collision: FANG_AIRFIELD=0 and FANG_COLLIDE=0 turn them off; FANG_RELIEF=1 adds the mountain layer (worldgen's relief.rs; off by default, and then every frame is as before). The An-2 (worldlib's flight.rs) stands on the apron of the airfield the figure arrives at (F boards it near the plane): FANG_AUTOPILOT=takeoff|circuit flies it by script (take-off, or take-off, a left-hand circuit and a landing on the same strip), FANG_FLIGHT_CAM=chase|cockpit|flyby picks the camera it starts with (key V cycles), and the plane is skinned on the CPU into the dynamic vertex buffer like the figure. Window measurement: FANG_VK_SECONDS=n (leave after n seconds), FANG_VK_STILL_SECONDS=n
 // (hold the script back and fill the view first), FANG_VK_SCRIPT_MS=1 (script times in milliseconds), FANG_VK_SLOW_MS=n (report frames slower than n ms).
 // FANG_VK_FAR=1 (with FANG_RELIEF=1 for something to see): the distant terrain, a ray-marched height map out to about 16 km behind the chunks, with sun shadows and haze (off by default; for the GPU path, see fangvk/README.md). FANG_VK_SUN=azimuth,elevation (degrees) moves the sun.
+// FANG_VK_TREES=1 (with FANG_VK_FAR=1; off by default, and then every frame is as before): stand-in trees beyond the chunks, FANG_VK_TREES_KM=k (radius, default 4,
+// at most 8) and FANG_VK_TREES_RATE=n (tiles built a frame, default 2); see trees.rs.
 
 use std::time::Instant;
 
@@ -43,6 +45,8 @@ use fangvk::window::Window;
 use worldlib::game::{push_label, push_value, Game, HudText, FOG, MOUSE_SENS, SKY_TOP};
 use worldlib::onslaught::{BUCKETS, POSES};
 use worldlib::world;
+
+mod trees;
 
 const DEFAULT_WIDTH: i32 = 1280;
 const DEFAULT_HEIGHT: i32 = 720;
@@ -161,6 +165,7 @@ struct FarView {
     height: usize,
     kind: u32,
     bytes: Vec<u8>,
+    depth: bool,  // FANG_VK_TREES: the pass writes the depth of the ground it finds (far.frag)
     highest: f32, // renderer units
     radius: f32,  // renderer units
     forest: [f32; 3],
@@ -221,6 +226,7 @@ impl FarView {
             height: height,
             kind: kind,
             bytes: Vec::new(),
+            depth: env_on("FANG_VK_TREES"),
             highest: 0.0,
             radius: (farmap::extent() * FAR_RADIUS_FRACTION * 0.01) as f32,
             forest: [(fc.r as f32) / 255.0 * 0.85, (fc.g as f32) / 255.0 * 0.85, (fc.b as f32) / 255.0 * 0.85],
@@ -357,7 +363,7 @@ impl FarView {
         push4(&mut b, self.water[0], self.water[1], self.water[2], FAR_BIAS);
         // the square the chunks fill (chunk (ccx + dx) spans x from ox + dx * 1000), in the maps' frame
         push4(&mut b, (ux - rad * 10.0) as f32, (uz - rad * 10.0) as f32, (ux + (rad + 1.0) * 10.0) as f32, (uz + (rad + 1.0) * 10.0) as f32);
-        push4(&mut b, 20.0, 0.0, 0.0, 0.0);
+        push4(&mut b, 20.0, if self.depth { 1.0 } else { 0.0 }, camera.near, camera.far);
         gpu.draw_far(&b);
     }
 
@@ -407,6 +413,10 @@ struct Scene {
     tris_in_view: u64,
     far_on: bool, // FANG_VK_FAR=1
     far: Option<FarView>, // made at the first frame
+    trees_on: bool,       // FANG_VK_TREES=1 (with the far pass): stand-in trees beyond the chunks, see trees.rs
+    trees: Option<trees::TreeField>, // made at the first frame
+    tree_fill: bool,      // the host is filling the view (the window loop before a measured run): tiles are built many a frame
+    tree_far: f32,        // the far plane the trees need (renderer units)
     light: Vec3,          // towards the sun
 }
 
@@ -433,6 +443,10 @@ impl Scene {
             tris_in_view: 0,
             far_on: env_on("FANG_VK_FAR"),
             far: None,
+            trees_on: env_on("FANG_VK_FAR") && env_on("FANG_VK_TREES"),
+            trees: None,
+            tree_fill: false,
+            tree_far: if env_on("FANG_VK_FAR") && env_on("FANG_VK_TREES") { trees::far_plane() } else { 0.0 },
             light: sun_direction(env_on("FANG_VK_FAR")),
         }
     }
@@ -477,6 +491,10 @@ impl Scene {
     fn record(&mut self, gpu: &mut Gpu, game: &mut Game) {
         let rad = game.world.radius;
         self.camera.far = game.reach + 10.0;
+        if self.trees_on {
+            // one far plane for the chunks, the trees and the far ground: the trees reach kilometres, and two planes would order them wrongly
+            self.camera.far = self.camera.far.max(self.tree_far);
+        }
         self.camera.position = game.cam_pos;
         self.camera.orientation = game.cam_orient;
         self.t_prepare = 0;
@@ -502,6 +520,15 @@ impl Scene {
                 fv.update(gpu, game);
             }
         }
+        if self.trees_on {
+            // the stand-in trees beyond the chunks: tiles are kept between frames (before begin_frame: they upload)
+            if self.trees.is_none() {
+                self.trees = Some(trees::TreeField::new(gpu, game));
+            }
+            if let (Some(tf), Some(fv)) = (self.trees.as_mut(), self.far.as_ref()) {
+                tf.update(gpu, game, &fv.baker.front, self.tree_fill);
+            }
+        }
         let far_radius = match self.far.as_ref() {
             Some(fv) => fv.radius,
             None => 0.0,
@@ -521,6 +548,9 @@ impl Scene {
                     }
                 }
             }
+        }
+        if let Some(tf) = self.trees.as_mut() {
+            tf.draw(gpu, game);
         }
         if game.character_visible() {
             let model = game.ch.pose(game.ox, game.oy);
@@ -850,6 +880,9 @@ fn run_offscreen(width: i32, height: i32) {
     }
     if let Some(fv) = scene.far.as_ref() {
         fv.report();
+    }
+    if let Some(tf) = scene.trees.as_ref() {
+        tf.report();
     }
     // the GPU resources go when `gpu` is dropped, with a count of the validation messages if validation was on
 }
@@ -1302,6 +1335,7 @@ fn run_window(width: i32, height: i32, explicit_size: bool) {
         let upload_us = micros(t);
 
         let t = Instant::now();
+        scene.tree_fill = !script_started;
         scene.record(&mut gpu, &mut game);
         let record_us = sub0(micros(t), gpu.stats.wait_us);
 
@@ -1479,6 +1513,9 @@ fn run_window(width: i32, height: i32, explicit_size: bool) {
     );
     if let Some(fv) = scene.far.as_ref() {
         fv.report();
+    }
+    if let Some(tf) = scene.trees.as_ref() {
+        tf.report();
     }
     // the GPU resources go when `gpu` is dropped (then the window closes)
 }
