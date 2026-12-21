@@ -174,14 +174,9 @@ fn cells_of(g: &Grid, h: &HouseWalk, plan: &HousePlan, k: usize) -> Vec<Cell> {
             }
             let ci = (a - h.a0) / (h.a1 - h.a0) * (plan.cw as f64);
             let cj = (f - h.f0) / (h.f1 - h.f0) * (plan.ch as f64);
-            let rooms = &plan.floors[k].rooms;
-            for r in 0..rooms.len() {
-                for q in 0..rooms[r].rects.len() {
-                    let x = rooms[r].rects[q];
-                    if ci >= x[0] && ci <= x[2] && cj >= x[1] && cj <= x[3] {
-                        c.room = rooms[r].kind;
-                    }
-                }
+            let r = plan.floors[k].room_at(ci, cj, plan.cw, plan.ch);
+            if r >= 0 {
+                c.room = plan.floors[k].rooms[r as usize].kind;
             }
             for n in 0..h.stairs.len() {
                 let s = h.stairs[n];
@@ -412,10 +407,10 @@ fn leaf(b: &mut Batch, fr: &Frame, h: &HouseWalk, pal: &Pal, n: usize, rich: boo
         let z = k.z0 + 32.0;
         if l.along_i {
             let u = k.a1 - 6.0;
-            fr.cuboid(b, u - 1.5, u + 1.5, k.f0 - 2.5, k.f1 + 2.5, z, z + 3.0, pal.sock);
+            fr.cuboid(b, u - 1.5, u + 1.5, k.f0 - 2.5, k.f1 + 2.5, z, z + 3.0, pal.hex(0xb59a5c));
         } else {
             let u = k.f1 - 6.0;
-            fr.cuboid(b, k.a0 - 2.5, k.a1 + 2.5, u - 1.5, u + 1.5, z, z + 3.0, pal.sock);
+            fr.cuboid(b, k.a0 - 2.5, k.a1 + 2.5, u - 1.5, u + 1.5, z, z + 3.0, pal.hex(0xb59a5c));
         }
     }
 }
@@ -493,11 +488,11 @@ pub(crate) fn draw(b: &mut Batch, pal: &Pal, fr: &Frame, h: &HouseWalk, plan: &H
         let rooms = &plan.floors[k].rooms;
         for r in 0..rooms.len() {
             for q in 0..rooms[r].rects.len() {
-                let x = rooms[r].rects[q];
-                add_line(&mut g.xs, h.a0 + x[0] * h.spec.w / (plan.cw as f64), h.a0, h.a1);
-                add_line(&mut g.xs, h.a0 + x[2] * h.spec.w / (plan.cw as f64), h.a0, h.a1);
-                add_line(&mut g.ys, h.f0 + x[1] * h.spec.d / (plan.ch as f64), h.f0, h.f1);
-                add_line(&mut g.ys, h.f0 + x[3] * h.spec.d / (plan.ch as f64), h.f0, h.f1);
+                let x = rooms[r].rects[q]; // the walls stand half a cell beyond
+                add_line(&mut g.xs, h.a0 + (x[0] + 0.5) * h.spec.w / (plan.cw as f64), h.a0, h.a1);
+                add_line(&mut g.xs, h.a0 + (x[2] + 0.5) * h.spec.w / (plan.cw as f64), h.a0, h.a1);
+                add_line(&mut g.ys, h.f0 + (x[1] + 0.5) * h.spec.d / (plan.ch as f64), h.f0, h.f1);
+                add_line(&mut g.ys, h.f0 + (x[3] + 0.5) * h.spec.d / (plan.ch as f64), h.f0, h.f1);
             }
         }
     }

@@ -402,8 +402,9 @@ With `FANG_HOUSES=1` (both renderers; off by default, and then every frame is as
 one and two storeys within about 90 m of the camera have rooms. One can walk in at the front door,
 through the rooms and up the stair; windows are open holes one sees through, doors stand open, the
 camera comes in close and stays inside the walls, and zombies collide with the walls as the figure
-does. Cars, the aeroplane and the free-fly camera treat a house as solid, as before. Not there:
-furniture, doors that open and close, three storeys or narrow houses (they stay closed), zombies that
+does. The rooms are furnished (`worldgen/src/furnish.rs` places the pieces, `worldlib/src/furniture.rs`
+draws them), always with a free way from door to door. Cars, the aeroplane and the free-fly camera
+treat a house as solid, as before. Not there: doors that open and close, three storeys or narrow houses (they stay closed), zombies that
 find their way through a house, and walls that stop a shot or a blow.
 The plans come from ZombieGame's house planner (`worldgen/src/houseplanner.rs`), one for every
 lot and always the same one. `tools/check-walk.sh` walks through 16 houses and checks walls,

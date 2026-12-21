@@ -41,7 +41,9 @@ pub struct Opening {
 #[derive(Clone)]
 pub struct Room {
     pub kind: u8,
-    pub rects: Vec<[f64; 4]>, // i0, j0, i1, j1: rectangles that do not overlap and make up the room
+    // i0, j0, i1, j1: rectangles that do not overlap and make up the room. The walls between rooms stand half a cell beyond their edges:
+    // to ask whose a point is, look it up half a cell back (Floor::room_at).
+    pub rects: Vec<[f64; 4]>,
 }
 
 // A straight flight from this floor to the next over the rectangle i0, j0, i1, j1. `up` is the way one climbs: 0 towards the back
@@ -65,4 +67,21 @@ pub struct HousePlan {
     pub cw: i32,
     pub ch: i32,
     pub floors: Vec<Floor>, // the ground floor first
+}
+
+impl Floor {
+    // The room a point (in cells) is in, by the walls round it; cw and ch are the plan's. -1 if none.
+    pub fn room_at(&self, i: f64, j: f64, cw: i32, ch: i32) -> i32 {
+        let i = (i - 0.5).max(0.01).min(cw as f64 - 0.01);
+        let j = (j - 0.5).max(0.01).min(ch as f64 - 0.01);
+        for r in 0..self.rooms.len() {
+            for q in 0..self.rooms[r].rects.len() {
+                let x = self.rooms[r].rects[q];
+                if i >= x[0] && i <= x[2] && j >= x[1] && j <= x[3] {
+                    return r as i32;
+                }
+            }
+        }
+        -1
+    }
 }

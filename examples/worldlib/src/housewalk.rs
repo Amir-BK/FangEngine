@@ -3,11 +3,13 @@
 // stops you cannot disagree. Everything is in the house's own frame: `a` across the front, `f` forward (both game units from the lot's
 // origin, as town.rs has it), and the height in game units.
 
+use worldgen::furnish::{furnish_room, Piece};
 use worldgen::hash::Seed;
 use worldgen::houseplan::{HousePlan, OPEN_FRONT, OPEN_WINDOW};
 use worldgen::terrain::{Ctx, STOREY};
 
 use worldgen::houseplanner::house_plan;
+use crate::furniture::piece_box;
 use crate::town::{self, HouseSpec};
 
 pub const OUTER_T: f64 = 12.0; // wall thickness, outer and inner
@@ -211,6 +213,7 @@ pub struct HouseWalk {
     pub cover: Vec<Block>,  // only the camera minds these: the top ceiling, the roof over the front door, the treads
     pub steps: Vec<DoorStep>,
     pub leaves: Vec<WallRun>, // the door leaves, standing open
+    pub pieces: Vec<Block>,   // the furniture that stops a walker
     pub tris: u32,           // triangles drawn for the inside and the openings
 }
 
@@ -265,8 +268,37 @@ pub struct PlanSlot {
     pub cx: i32, // the chunk it belongs to
     pub cy: i32,
     pub plan: HousePlan,
+    pub pieces: Vec<Piece>, // the furniture of the rooms done so far, storey by storey
+    pub floor: usize,       // the next room to furnish; past the last storey when all are done
+    pub room: usize,
 }
 
+impl PlanSlot {
+    pub fn new(seed: &Seed, s: &HouseSpec, cx: i32, cy: i32) -> PlanSlot {
+        PlanSlot { x: s.lcx, y: s.lcy, cx: cx, cy: cy, plan: make_plan(seed, s), pieces: Vec::new(), floor: 0, room: 0 }
+    }
+
+    pub fn ready(&self) -> bool {
+        self.floor >= self.plan.floors.len()
+    }
+
+    // Furnishes one more room.
+    pub fn furnish_next(&mut self, seed: &Seed, s: &HouseSpec) {
+        if self.ready() {
+            return;
+        }
+        if self.room < self.plan.floors[self.floor].rooms.len() {
+            furnish_room(&self.plan, s.w, s.d, house_seed(seed, s), self.floor, self.room, &mut self.pieces);
+            self.room += 1;
+        }
+        if self.room >= self.plan.floors[self.floor].rooms.len() {
+            self.floor += 1;
+            self.room = 0;
+        }
+    }
+}
+
+// The house's slot, whether or not it is ready.
 pub fn find_plan(plans: &Vec<PlanSlot>, s: &HouseSpec) -> Option<usize> {
     for i in 0..plans.len() {
         if plans[i].x == s.lcx && plans[i].y == s.lcy {
@@ -441,6 +473,7 @@ impl HouseWalk {
             cover: Vec::new(),
             steps: Vec::new(),
             leaves: Vec::new(),
+            pieces: Vec::new(),
             tris: 0,
         };
         h.add_walls(plan);
@@ -452,6 +485,18 @@ impl HouseWalk {
         h.add_rails();
         h.add_steps(ctx);
         h
+    }
+
+    // The furniture that stops walkers.
+    pub fn add_pieces(&mut self, pieces: &Vec<Piece>) {
+        for n in 0..pieces.len() {
+            let p = &pieces[n];
+            if p.blocks {
+                let b = piece_box(p);
+                let z = self.floor_z(0);
+                self.pieces.push(Block::new(self.a0 + b.x0, self.a0 + b.x1, self.f0 + b.y0, self.f0 + b.y1, z + b.z0, z + b.z1));
+            }
+        }
     }
 
     fn cell_a(&self, plan: &HousePlan, i: f64) -> f64 {
@@ -916,6 +961,13 @@ impl HouseWalk {
         }
         let (mut a, mut f) = to_local(&self.spec, *x, *y);
         let mut moved = false;
+        for i in 0..self.pieces.len() {
+            let b = self.pieces[i];
+            // furniture is never stepped onto, however low; walls come after it, so that a crowd is not pushed off a table into one
+            if z + HEAD > b.z0 && z < b.z1 - 1.0 && push_rect(&mut a, &mut f, r, &b) {
+                moved = true;
+            }
+        }
         for i in 0..self.solid.len() {
             let b = self.solid[i];
             if z + HEAD > b.z0 && z + STEP_UP < b.z1 && push_rect(&mut a, &mut f, r, &b) {

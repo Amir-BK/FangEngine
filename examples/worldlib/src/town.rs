@@ -1,17 +1,17 @@
 // town - the road lattice of a chunk (asphalt, kerbs, centre dashes, junction squares draped on the ground) and the simple box
 // buildings on the lots beside the roads (walls, plinth, gable or flat roof, door and windows, colours by hash from the palette).
 
-use fang::batch::{Batch, MAT_ASPHALT, MAT_BRICK, MAT_CONCRETE, MAT_GLASS, MAT_PAINT, MAT_PLAIN, MAT_PLASTER, MAT_SHINGLE, MAT_SIDING, MAT_TILE, MAT_WOOD};
+use fang::batch::{Batch, MAT_ASPHALT, MAT_BRICK, MAT_CONCRETE, MAT_GLASS, MAT_INDOOR, MAT_PAINT, MAT_PLAIN, MAT_PLASTER, MAT_SHINGLE, MAT_SIDING, MAT_TILE, MAT_WOOD};
 use fang::color::Color;
 use fang::math::Vec3;
 use worldgen::hash::{hash2, Seed};
-use worldgen::houseplan::HousePlan;
 use worldgen::organic::OLot;
 use worldgen::rng::MixRng;
 use worldgen::roads::{dir_x, dir_y, Lot, OMT, WN};
 use worldgen::terrain::{Ctx, STOREY};
 
 use crate::chunk::LIFT_N;
+use crate::furniture::{add_piece, Place};
 use crate::gfx::Pal;
 use crate::housewalk::{self, HouseWalk, PlanSlot};
 use crate::interior;
@@ -620,17 +620,27 @@ fn plain_roof(b: &mut Batch, pal: &Pal, ox: f64, oy: f64, s: &HouseSpec, cxs: &[
 }
 
 // A house with rooms: its walls with their openings and everything inside (interior.rs), under the closed house's roof.
-fn add_open_house(b: &mut Batch, ctx: &Ctx, pal: &Pal, ox: f64, oy: f64, s: &HouseSpec, plan: &HousePlan) -> HouseWalk {
+fn add_open_house(b: &mut Batch, ctx: &Ctx, pal: &Pal, ox: f64, oy: f64, s: &HouseSpec, slot: &PlanSlot) -> HouseWalk {
     let mut cxs = [0.0f64; 4];
     let mut cys = [0.0f64; 4];
     house_corners(s, &mut cxs, &mut cys);
     let floor_y = wall_foot(ctx, &cxs, &cys);
     let top = s.base + (s.storeys as f64) * STOREY;
-    let mut walk = HouseWalk::new(ctx, s, plan, floor_y, pal.rich);
+    let mut walk = HouseWalk::new(ctx, s, &slot.plan, floor_y, pal.rich);
+    walk.add_pieces(&slot.pieces);
     let wall_mat = wall_material(s);
     let before = b.colors.len();
     let fr = Frame { x: s.lcx - ox, y: s.lcy - oy, fx: s.fx, fy: s.fy };
-    interior::draw(b, pal, &fr, &walk, plan, wall_mat);
+    interior::draw(b, pal, &fr, &walk, &slot.plan, wall_mat);
+    let (px, py) = housewalk::to_world(s, walk.a0, walk.f0);
+    let at = Place { x: px - ox, y: py - oy, ux: -s.fy, uy: s.fx, vx: s.fx, vy: s.fy, z: walk.floor_z(0) };
+    let first = b.mats.len();
+    for n in 0..slot.pieces.len() {
+        add_piece(b, &slot.pieces[n], &at, pal);
+    }
+    for n in first..b.mats.len() {
+        b.mats[n] |= MAT_INDOOR;
+    }
     walk.tris = (b.colors.len() - before) as u32;
     if pal.rich {
         rich_roof(b, pal, ox, oy, s, wall_mat);
@@ -673,8 +683,13 @@ pub fn openable_lots(ctx: &Ctx, cx: i32, cy: i32, out: &mut Vec<HouseSpec>) {
 
 pub fn all_planned(lots: &Vec<HouseSpec>, plans: &Vec<PlanSlot>) -> bool {
     for k in 0..lots.len() {
-        if housewalk::find_plan(plans, &lots[k]).is_none() {
-            return false;
+        match housewalk::find_plan(plans, &lots[k]) {
+            Some(i) => {
+                if !plans[i].ready() {
+                    return false;
+                }
+            }
+            None => return false,
         }
     }
     true
@@ -685,7 +700,7 @@ fn draw_house(b: &mut Batch, ctx: &Ctx, pal: &Pal, ox: f64, oy: f64, spec: &Hous
     if inner && housewalk::may_open(spec) {
         if let Some(i) = housewalk::find_plan(plans, spec) {
             if housewalk::fits(spec, &plans[i].plan) {
-                open.push(add_open_house(b, ctx, pal, ox, oy, spec, &plans[i].plan));
+                open.push(add_open_house(b, ctx, pal, ox, oy, spec, &plans[i]));
                 return;
             }
         }

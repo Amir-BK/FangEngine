@@ -14,6 +14,7 @@ use crate::chunk::{build_with, surf, Chunk, LIFT_N};
 use crate::gfx::Pal;
 use crate::housewalk::{self, PlanSlot};
 use crate::obstacle::Obstacle;
+use crate::town;
 
 pub const R_MIN: i32 = 2;
 pub const R_DEFAULT: i32 = 6;
@@ -330,17 +331,11 @@ impl World {
     }
 
     fn planned(&self, i: usize) -> bool {
-        let c = &self.slots[i];
-        for k in 0..c.lots.len() {
-            if housewalk::find_plan(&self.plans, &c.lots[k]).is_none() {
-                return false;
-            }
-        }
-        true
+        town::all_planned(&self.slots[i].lots, &self.plans)
     }
 
-    // Once a frame: makes the plan of one house that wants one, in the nearest chunk that is to have rooms (at most one a frame: a plan
-    // may take tens of milliseconds), and forgets the plans of chunks far behind.
+    // Once a frame: makes the plan of one house that wants one, or furnishes one room of it, in the nearest chunk that is to have rooms
+    // (one such step a frame, each a millisecond or two at most), and forgets the plans of chunks far behind.
     pub fn prefetch_house(&mut self, ccx: i32, ccy: i32) {
         if !self.houses {
             return;
@@ -369,7 +364,11 @@ impl World {
                         continue;
                     }
                     for n in 0..self.slots[i].lots.len() {
-                        if housewalk::find_plan(&self.plans, &self.slots[i].lots[n]).is_none() {
+                        let done = match housewalk::find_plan(&self.plans, &self.slots[i].lots[n]) {
+                            Some(p) => self.plans[p].ready(),
+                            None => false,
+                        };
+                        if !done {
                             best = d;
                             slot = i;
                             lot = n;
@@ -381,10 +380,14 @@ impl World {
         }
         if best <= INNER_R * INNER_R {
             let s = self.slots[slot].lots[lot];
-            let plan = housewalk::make_plan(&self.seed, &s);
-            let (cx, cy) = (self.slots[slot].cx, self.slots[slot].cy);
-            self.plans.push(PlanSlot { x: s.lcx, y: s.lcy, cx: cx, cy: cy, plan: plan });
-            self.plans_made = self.plans_made.wrapping_add(1);
+            match housewalk::find_plan(&self.plans, &s) {
+                Some(p) => self.plans[p].furnish_next(&self.seed, &s),
+                None => {
+                    let (cx, cy) = (self.slots[slot].cx, self.slots[slot].cy);
+                    self.plans.push(PlanSlot::new(&self.seed, &s, cx, cy));
+                    self.plans_made = self.plans_made.wrapping_add(1);
+                }
+            }
         }
     }
 

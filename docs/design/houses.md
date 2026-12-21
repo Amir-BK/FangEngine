@@ -50,6 +50,11 @@ asked for in one place (`housewalk::make_plan`): 0.4 ms each on average, 2.4 ms 
 **As the design says:** which houses open, the footprint, wall thicknesses, door widening, floors 18 above the base and 90 apart, stairs, steps
 outside, plans by the lot's seed, interiors only near (3 chunks, kept to 5), at most one plan a frame, mesh and walls made together.
 
+**Furniture** (`furnish.rs`, slice 5 of `look2.md`): the plan's slot in `World::plans` is furnished one room a frame after the plan is made (0.5 ms
+on average, 1.9 at worst); the chunk is built with rooms when all of its houses are done (1.2 ms on average, 2.3 at worst). Pieces push walkers
+before the walls do, so that a crowd is not pushed off a table into a wall. The planner's walls end on whole cells and stand on half ones:
+`house_plan` ends each on the line of the wall it meets (`joined`).
+
 **Where it differs:**
 - The walls are not in the chunk's obstacle list. They are lists of their own in the chunk, asked through `World`; walkers skip the box of an open
   house and cars, the aeroplane and the free-fly camera keep it. `cars.rs` rewrites the end of the obstacle list, and every obstacle query would

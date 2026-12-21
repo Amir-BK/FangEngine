@@ -134,15 +134,49 @@ pub fn house_plan(seed: u32, modules_w: i32, storeys: i32) -> HousePlan {
         let p = plan_seed(s, modules_w, storeys);
         let good = !p.plan.fallback && (storeys < 2 || p.stair.is_some());
         if good {
-            return convert(&p.plan, p.stair.as_ref());
+            return joined(convert(&p.plan, p.stair.as_ref()));
         }
         last = Some(p);
     }
     // every try failed: the last one, converted as it is (the checks report it)
     match last {
-        Some(p) => convert(&p.plan, p.stair.as_ref()),
-        None => convert(&fallback_plan(modules_w, 2), None),
+        Some(p) => joined(convert(&p.plan, p.stair.as_ref())),
+        None => joined(convert(&fallback_plan(modules_w, 2), None)),
     }
+}
+
+// Walls end on whole cells while the walls they meet stand half a cell further: ends every inner wall on the line of the wall it meets, so
+// that no slit is left between the two and none sticks out behind the other.
+fn joined(mut plan: HousePlan) -> HousePlan {
+    const NEAR: f64 = 0.6;
+    for k in 0..plan.floors.len() {
+        let was = plan.floors[k].walls.clone();
+        for n in 0..was.len() {
+            let w = was[n];
+            if w.outer {
+                continue;
+            }
+            for end in 0..2 {
+                let e = if end == 0 { w.from } else { w.to };
+                let mut best = NEAR;
+                let mut line = e;
+                for m in 0..was.len() {
+                    let c = was[m];
+                    let away = (c.at - e).abs();
+                    if c.along_i != w.along_i && away < best && w.at > c.from - NEAR && w.at < c.to + NEAR {
+                        best = away;
+                        line = c.at;
+                    }
+                }
+                if end == 0 {
+                    plan.floors[k].walls[n].from = line;
+                } else {
+                    plan.floors[k].walls[n].to = line;
+                }
+            }
+        }
+    }
+    plan
 }
 
 // The room kind of houseplan.rs for a planner room type.

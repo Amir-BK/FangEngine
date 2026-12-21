@@ -351,6 +351,7 @@ struct Room {
     nx: usize,
     ny: usize,
     base: Vec<bool>,           // free for a body in the empty room
+    open: Vec<bool>,           // and with the pieces placed so far
     goals: Vec<Vec<usize>>,    // grid points by door and stair: any one of a list will do
     group: Vec<usize>,         // for each goal, the first goal the empty room connects it with (a room may be in two parts)
     faces: Vec<Face>,
@@ -425,25 +426,54 @@ impl Room {
         seen
     }
 
+    // The open grid points that `p` takes from a body.
+    fn covered(&self, p: &Piece) -> Vec<usize> {
+        let r = p.rect();
+        let near = self.points_in(&r.grown(BODY_TEST), &self.open);
+        let mut out: Vec<usize> = Vec::new();
+        for m in 0..near.len() {
+            let (x, y) = self.point(near[m] % self.nx, near[m] / self.nx);
+            if r.dist2(x, y) < BODY_TEST * BODY_TEST {
+                out.push(near[m]);
+            }
+        }
+        out
+    }
+
+    // Puts a piece into the room for good.
+    fn place(&mut self, p: Piece) {
+        if p.blocks {
+            let gone = self.covered(&p);
+            for m in 0..gone.len() {
+                self.open[gone[m]] = false;
+            }
+        }
+        self.pieces.push(p);
+    }
+
+    // Works `open` out again, after pieces were taken away.
+    fn reopen(&mut self) {
+        self.open = self.base.clone();
+        for n in 0..self.pieces.len() {
+            let p = self.pieces[n];
+            if p.blocks {
+                let gone = self.covered(&p);
+                for m in 0..gone.len() {
+                    self.open[gone[m]] = false;
+                }
+            }
+        }
+    }
+
     // With `p` added: does every door still reach every other one and the stair, and can one still get to where pieces are used?
     fn walkable(&self, p: &Piece, zone: Option<Rect>) -> bool {
         if !p.blocks {
             return true;
         }
-        let mut open = self.base.clone();
-        for n in 0..self.pieces.len() + 1 {
-            let q = if n < self.pieces.len() { self.pieces[n] } else { *p };
-            if !q.blocks {
-                continue;
-            }
-            let r = q.rect();
-            let near = self.points_in(&r.grown(BODY_TEST), &open);
-            for m in 0..near.len() {
-                let (x, y) = self.point(near[m] % self.nx, near[m] / self.nx);
-                if r.dist2(x, y) < BODY_TEST * BODY_TEST {
-                    open[near[m]] = false;
-                }
-            }
+        let mut open = self.open.clone();
+        let gone = self.covered(p);
+        for m in 0..gone.len() {
+            open[gone[m]] = false;
         }
         // every part of the room still in one piece, and everything in use reached from some door
         let mut used: Vec<bool> = vec![false; open.len()];
@@ -732,7 +762,7 @@ fn take(room: &mut Room, list: &mut Vec<(f64, Piece)>, zone: f64) -> Option<Piec
         let p = list[best].1;
         let z = if zone > 0.0 { Some(front_zone(&p, zone)) } else { None };
         if room.walkable(&p, z) {
-            room.pieces.push(p);
+            room.place(p);
             if let Some(z) = z {
                 room.keep.push(z);
             }
@@ -794,7 +824,7 @@ fn put(st: &Storey, plan: &HousePlan, room: &mut Room, p: Piece) -> bool {
     if !st.fits(plan, room, &p, None) || !room.walkable(&p, None) {
         return false;
     }
-    room.pieces.push(p);
+    room.place(p);
     true
 }
 
@@ -1072,6 +1102,7 @@ fn dining(st: &Storey, plan: &HousePlan, room: &mut Room) -> bool {
                     }
                 }
             }
+            room.reopen();
         }
     }
     false
@@ -1363,6 +1394,7 @@ fn new_room(st: &Storey, plan: &HousePlan, floor: usize, index: usize, seed: u32
         nx: nx,
         ny: ny,
         base: vec![false; nx * ny],
+        open: Vec::new(),
         goals: Vec::new(),
         group: Vec::new(),
         faces: Vec::new(),
@@ -1389,6 +1421,7 @@ fn new_room(st: &Storey, plan: &HousePlan, floor: usize, index: usize, seed: u32
             room.base[j * nx + i] = free;
         }
     }
+    room.open = room.base.clone();
     for n in 0..st.geo.holes.len() {
         let h = st.geo.holes[n];
         if !h.door || (h.a != index as i32 && h.b != index as i32) {
@@ -1465,26 +1498,31 @@ fn new_room(st: &Storey, plan: &HousePlan, floor: usize, index: usize, seed: u32
 // The furniture of a house `width` wide and `depth` deep (units) to this plan. The same arguments give the same list.
 pub fn furnish(plan: &HousePlan, width: f64, depth: f64, seed: u32) -> Vec<Piece> {
     let mut out: Vec<Piece> = Vec::new();
-    let house = mix(seed, 0x4655524e);
     for k in 0..plan.floors.len() {
-        let st = Storey { geo: floor_geo(plan, width, depth, k), cells: cell_rooms(plan, k), w: width, d: depth };
         for r in 0..plan.floors[k].rooms.len() {
-            let mut room = new_room(&st, plan, k, r, seed, house);
-            if room.kind == ROOM_BEDROOM {
-                bedroom(&st, plan, &mut room);
-            } else if room.kind == ROOM_LIVING {
-                living(&st, plan, &mut room);
-            } else if room.kind == ROOM_KITCHEN {
-                kitchen(&st, plan, &mut room);
-            } else if room.kind == ROOM_BATHROOM {
-                bathroom(&st, plan, &mut room);
-            } else if room.kind == ROOM_HALL {
-                hall(&st, plan, &mut room);
-            }
-            for n in 0..room.pieces.len() {
-                out.push(room.pieces[n]);
-            }
+            furnish_room(plan, width, depth, seed, k, r, &mut out);
         }
     }
     out
+}
+
+// The same for room r of storey k alone, added to `out`: a room a frame is what a game can spare (a house takes several milliseconds).
+pub fn furnish_room(plan: &HousePlan, width: f64, depth: f64, seed: u32, k: usize, r: usize, out: &mut Vec<Piece>) {
+    let house = mix(seed, 0x4655524e);
+    let st = Storey { geo: floor_geo(plan, width, depth, k), cells: cell_rooms(plan, k), w: width, d: depth };
+    let mut room = new_room(&st, plan, k, r, seed, house);
+    if room.kind == ROOM_BEDROOM {
+        bedroom(&st, plan, &mut room);
+    } else if room.kind == ROOM_LIVING {
+        living(&st, plan, &mut room);
+    } else if room.kind == ROOM_KITCHEN {
+        kitchen(&st, plan, &mut room);
+    } else if room.kind == ROOM_BATHROOM {
+        bathroom(&st, plan, &mut room);
+    } else if room.kind == ROOM_HALL {
+        hall(&st, plan, &mut room);
+    }
+    for n in 0..room.pieces.len() {
+        out.push(room.pieces[n]);
+    }
 }
