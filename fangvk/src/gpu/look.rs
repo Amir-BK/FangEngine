@@ -46,6 +46,7 @@ struct Caster {
 pub struct Look {
     pub on: bool,
     origin: [f32; 2], // where the renderer's origin is in the world, repeating every 4096 units (Gpu::look_origin)
+    pub(super) time: f32, // seconds, repeating (Gpu::look_time)
     cmd: VkCommandBuffer,
     set_layout: u64,
     layout: u64,
@@ -76,6 +77,7 @@ impl Look {
         Look {
             on: false,
             origin: [0.0; 2],
+            time: 0.0,
             cmd: 0,
             set_layout: 0,
             layout: 0,
@@ -133,6 +135,13 @@ impl Gpu {
     pub fn look_origin(&mut self, x: f64, z: f64) {
         let p = 4096.0f64;
         self.look.origin = [(x - (x / p).floor() * p) as f32, (z - (z / p).floor() * p) as f32];
+    }
+
+    // The time for what moves in the look (the water), seconds. It repeats every 65536: the wave speeds in look.glsl are whole
+    // sixteenths of a noise unit a second, so that nothing jumps when it starts again. Call before begin_frame.
+    pub fn look_time(&mut self, seconds: f64) {
+        let p = 65536.0f64;
+        self.look.time = (seconds - (seconds / p).floor() * p) as f32;
     }
 
     // Everything of the look that lives as long as the renderer.
@@ -582,6 +591,7 @@ impl Gpu {
         }
         block[CASCADES * 16 + 4] = self.look.origin[0];
         block[CASCADES * 16 + 5] = self.look.origin[1];
+        block[CASCADES * 16 + 6] = self.look.time;
         // SAFETY: the block is mapped, BLOCK_BYTES long, and the previous frame that read it is done (begin_frame waited for it)
         unsafe { std::ptr::copy_nonoverlapping(block.as_ptr() as *const u8, self.look.block_ptr, BLOCK_BYTES) };
     }

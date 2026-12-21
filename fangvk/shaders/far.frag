@@ -298,7 +298,10 @@ void main() {
     // water: flat, deep with a pale rim, as the chunks colour it
     vec2 lake = water(p.xz, t * pixel);
     float wet = lake.x;
+#ifndef LOOK
+// (in the look the water is put in by its own light below, and v[13] holds the eye and the time)
     col = mix(col, mix(far.v[13].rgb, v10.rgb, lake.y), wet);
+#endif
     n = normalize(mix(n, vec3(0.0, 1.0, 0.0), wet));
     // detail the texels cannot hold: roughens the shading normal (more where the ground is steep) and varies the colour a little, less
     // and less with distance (it is far smaller than a pixel beyond a few kilometres)
@@ -322,11 +325,12 @@ void main() {
 #ifdef LOOK
     // the ground's own pattern as look.frag has it, as far as it shows at this distance, and the same light
     vec3 w = at + (p - o);
-    vec3 base = mix(lk_ground(lk_linear(col), w.xz, length(p - o) / 700.0), lk_linear(col) * 0.55, wet);
-    vec3 lcol = base * (lk_sun(light) * (diff * sh * lk_cloud_shade(w, light)) + lk_ambient(n));
+    float clouds = lk_cloud_shade(w, light);
+    vec3 lcol = lk_ground(lk_linear(col), w.xz, length(p - o) / 700.0) * (lk_sun(light) * (diff * sh * clouds) + lk_ambient(n));
     if (wet > 0.0) {
-        float facing = max(-ray.y, 0.0);
-        lcol = mix(lcol, lk_sky(vec3(ray.x, abs(ray.y), ray.z), light), wet * (0.06 + 0.80 * pow(1.0 - facing, 4.0)));
+        // the chunks' water (look.glsl), with every ripple too small to see
+        vec3 up = vec3(0.0, 1.0, 0.0);
+        lcol = mix(lcol, lk_water_light(lk_water_albedo(lake.y), up, ray, light, sh * clouds, w, 1.0), wet);
     }
     col = lk_finish(lk_haze(lcol, p - o, light, v6.w, v7.w));
     col = mix(col, sky, smoothstep(0.9 * radius, radius, length((p - o).xz)));

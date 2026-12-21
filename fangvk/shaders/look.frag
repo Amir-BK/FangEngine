@@ -15,7 +15,7 @@ layout(set = 0, binding = 0) uniform sampler2DShadow u_shadow;
 layout(set = 0, binding = 1) uniform Look {
     mat4 cascade[4]; // from the renderer's space to the shadow map of each distance: x and y 0 to 1, z the depth
     vec4 texel;      // the size of one texel of each, renderer units
-    vec4 origin;     // where the renderer's origin is in the world (x, z; repeats every 4096 units)
+    vec4 origin;     // where the renderer's origin is in the world (x, z; repeats every 4096 units); z: the time, seconds
 } lk;
 
 layout(location = 0) in vec3 v_normal;
@@ -76,6 +76,43 @@ float line_seen(float width, float pixel) {
 // 1 while a pattern of `size` units is several pixels wide, 0 when it is smaller than about two.
 float seen(float size, float pixel) {
     return clamp(1.6 - 3.2 * pixel / size, 0.0, 1.0);
+}
+
+// A lake. The vertex colour is not a colour here but chunk.rs's water_data: the depth over the bed, the distance from the shore and the
+// shallow to deep share. The water thins to the wet sand of the bed at its edge, along a line that noise makes of the mesh's straight
+// one, with a little foam on it.
+vec3 water(vec3 pos, vec3 w, vec3 view, vec3 l, float pixel) {
+    float depth = v_color.r * 48.0 - 4.0;  // game units (3 cm)
+    float shore = v_color.g * 1000.0 - 200.0;
+    float t = lk.origin.z;
+    vec2 p = w.xz;
+    float ragged = mix(0.5, lk_noise(p, 2.0), clamp(1.6 - 3.2 * pixel * 2.0, 0.0, 1.0));
+    float fine = mix(0.5, lk_noise(p + vec2(0.0625, 0.125) * t, 8.0), clamp(1.6 - 3.2 * pixel * 8.0, 0.0, 1.0));
+    // far off the edge is where the mesh has it and the shallows are the rim's colour, as the far pass has them
+    float near = 1.0 - smoothstep(40.0, 200.0, length(v_rel));
+    float in_water = depth - near * (3.2 * ragged * ragged + 1.2 * fine);
+    float there = smoothstep(-0.3, 0.9 + min(10.0 * pixel, 2.0), in_water);
+    float sun = sun_shadow(pos, vec3(0.0, 1.0, 0.0), clamp(l.y, 0.0, 1.0)) * lk_cloud_shade(w, l);
+    vec3 up = vec3(0.0, 1.0, 0.0);
+    vec3 bed = lk_water_bed(p, pixel);
+    vec3 dry = bed * (lk_sun(l) * (max(l.y, 0.0) * sun) + lk_ambient(up));
+    if (there <= 0.0) {
+        return dry;
+    }
+    float deep = clamp(0.6 * smoothstep(0.0, 450.0, shore) + 0.4 * v_color.b, 0.0, 1.0);
+    float clear = near * exp(-max(shore, 0.0) / 130.0) * (1.0 - smoothstep(4.0, 20.0, depth));
+    vec3 albedo = mix(lk_water_albedo(deep), bed * vec3(0.62, 0.86, 0.80), 0.85 * clear);
+    float lost;
+    vec3 n = lk_water_normal(p, t, pixel, lost);
+    vec3 col = lk_water_light(albedo, n, view, l, sun, w, lost);
+    // foam: a broken line at the edge and a fainter one a little out that comes and goes
+    float line = smoothstep(-0.2, 0.6, in_water) * (1.0 - smoothstep(0.9, 2.2, in_water));
+    float swell = abs(fract(t / 9.0 + lk_noise(p, 0.5)) * 2.0 - 1.0);
+    float outer = smoothstep(2.2, 3.2, in_water) * (1.0 - smoothstep(3.4, 4.6, in_water)) * swell;
+    float froth = smoothstep(0.45, 0.62, mix(0.5, lk_noise(p + vec2(-0.125, 0.0625) * t, 4.0), clamp(1.6 - 3.2 * pixel * 4.0, 0.0, 1.0)) * 0.6 + 0.4 * fine);
+    float foam = (line + 0.4 * outer) * froth * (1.0 - smoothstep(0.02, 0.2, pixel)) * (1.0 - smoothstep(20.0, 90.0, shore));
+    col = mix(col, vec3(0.75, 0.78, 0.76) * (lk_sun(l) * (max(l.y, 0.0) * sun) + lk_ambient(up)), 0.6 * foam);
+    return mix(dry, col, there);
 }
 
 void main() {
@@ -191,16 +228,6 @@ void main() {
         col = mix(col, col * vec3(1.25, 1.1, 0.7), 0.35 * b);
         n = normalize(n + 0.7 * seen(0.2, pixel) * vec3(a - 0.5, 0.0, b - 0.5));
         wrap = 0.35;
-    } else if (mat == WATER) {
-        float s = seen(0.12, pixel);
-        float a = lk_noise(w.xz, 1.0) - lk_noise(w.xz + vec2(0.35, 0.0), 1.0);
-        float b = lk_noise(w.xz, 1.0) - lk_noise(w.xz + vec2(0.0, 0.35), 1.0);
-        float c = lk_noise(w.xz, 8.0) - lk_noise(w.xz + vec2(0.05, 0.0), 8.0);
-        n = normalize(vec3(0.10 * a + 0.05 * s * c, 1.0, 0.10 * b - 0.05 * s * c));
-        col *= 0.55;
-        mirror = 0.06 + 0.80 * pow(1.0 - max(dot(-view, n), 0.0), 4.0);
-        spec = 2.2;
-        gloss = 260.0;
     } else if (mat == WOOD) {
         float k = floor(along / 0.09);
         float f = fract(along / 0.09);
@@ -220,6 +247,15 @@ void main() {
         col *= 0.82 + 0.22 * lk_noise(q, 1.0) + 0.16 * seen(0.03, pixel) * (lk_noise(q, 32.0) - 0.5);
     } else if (mat == DIRT) {
         col *= 0.74 + 0.22 * lk_noise(w.xz, 0.25) + 0.16 * lk_noise(w.xz, 2.0) + 0.26 * seen(0.03, pixel) * (lk_noise(w.xz, 32.0) - 0.5);
+    }
+
+    if (mat == WATER) {
+        out_color = vec4(lk_finish(lk_haze(water(pos, w, view, l, pixel), v_rel, l, pc.offset_fog_start.w, pc.cam_fog_end.w)), 1.0);
+        return;
+    }
+    if (mat == GROUND && pos.y < 0.0) {
+        // only a lake's bed lies below zero: the ground at the water's edge is the wet sand the water thins to (the water is at -0.015)
+        col = mix(col, lk_water_bed(w.xz, pixel), smoothstep(0.001, 0.012, -pos.y));
     }
 
     vec3 gn = normalize(v_normal);

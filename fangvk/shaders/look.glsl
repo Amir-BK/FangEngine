@@ -130,3 +130,91 @@ vec3 lk_finish(vec3 c) {
     c = clamp((c * (2.51 * c + 0.03)) / (c * (2.43 * c + 0.59) + 0.14), 0.0, 1.0);
     return max(1.055 * pow(c, vec3(1.0 / 2.4)) - 0.055, vec3(0.0));
 }
+
+// ---- WATER: shared by look.frag and far.frag, so that the far lakes and the near ones are one water. ----
+
+// The colour of the water by itself (linear, a surface's albedo): t 0 at the pale rim, 1 where it is deep.
+vec3 lk_water_albedo(float t) {
+    return mix(lk_linear(vec3(0.40, 0.62, 0.64)), lk_linear(vec3(0.22, 0.45, 0.62)), t) * 0.75;
+}
+
+// The bed at the water's edge and under the shallows: wet sand with a few darker stones (linear). The wet ground beside the water is
+// drawn in this colour too, so that no line shows where one stops and the other starts.
+vec3 lk_water_bed(vec2 p, float pixel) {
+    float a = lk_noise(p + 3.0, 1.0);
+    float b = mix(0.5, lk_noise(p + 7.0, 16.0), clamp(1.6 - 3.2 * pixel * 16.0, 0.0, 1.0));
+    vec3 c = lk_linear(vec3(0.65, 0.59, 0.45));
+    return c * (0.70 + 0.40 * a + 0.45 * (b - 0.5));
+}
+
+// Value noise and its slope for each cell of the lattice: x the value, yz the slope. Repeats as lk_noise does.
+vec3 lk_noised(vec2 p, float freq) {
+    vec2 q = p * freq;
+    vec2 i = floor(q);
+    vec2 f = q - i;
+    vec2 u = f * f * (3.0 - 2.0 * f);
+    vec2 du = 6.0 * f * (1.0 - f);
+    ivec2 m = ivec2(int(4096.0 * freq) - 1);
+    ivec2 c = ivec2(i) & m;
+    ivec2 d = (c + ivec2(1)) & m;
+    float h00 = lk_hash(c);
+    float h10 = lk_hash(ivec2(d.x, c.y));
+    float h01 = lk_hash(ivec2(c.x, d.y));
+    float h11 = lk_hash(d);
+    float k = h00 - h10 - h01 + h11;
+    return vec3(h00 + (h10 - h00) * u.x + (h01 - h00) * u.y + k * u.x * u.y, du * vec2(h10 - h00 + k * u.y, h01 - h00 + k * u.x));
+}
+
+// One layer of ripples: the slope it gives the surface. `turn` has whole numbers only (it turns and shrinks the lattice and keeps the
+// 4096 period), `drift` is in sixteenths (see Gpu::look_time). A layer whose cells near a few pixels fades out and is counted in `lost`.
+vec2 lk_ripple(vec2 p, mat2 turn, float freq, vec2 drift, float t, float amp, float pixel, inout float lost) {
+    float size = length(turn[0]);
+    float shown = clamp(0.4 / (freq * size * pixel) - 0.4, 0.0, 1.0);
+    lost += 0.25 * (1.0 - shown);
+    if (shown <= 0.0) {
+        return vec2(0.0);
+    }
+    vec3 n = lk_noised(turn * p + drift * t, freq);
+    return (n.yz * turn) / size * (amp * shown);
+}
+
+// The normal of a calm lake at p: four layers of ripples drifting across each other, stronger where the wind touches the water.
+// `lost` (0 to 1) is how much of them is too small to see here: the sun's reflection is widened by it.
+vec3 lk_water_normal(vec2 p, float t, float pixel, out float lost) {
+    lost = 0.0;
+    float wind = 0.35 + 1.3 * smoothstep(0.25, 0.75, lk_noise(p + vec2(0.125, 0.0625) * t, 0.0625));
+    vec2 g = lk_ripple(p, mat2(2.0, 1.0, -1.0, 2.0), 0.25, vec2(0.125, 0.0625), t, 0.022, pixel, lost);
+    g += lk_ripple(p, mat2(1.0, -3.0, 3.0, 1.0), 0.5, vec2(-0.1875, 0.125), t, 0.022, pixel, lost);
+    g += lk_ripple(p, mat2(3.0, 2.0, -2.0, 3.0), 1.0, vec2(0.125, -0.25), t, 0.022, pixel, lost);
+    g += lk_ripple(p, mat2(1.0, 3.0, -3.0, 1.0), 2.0, vec2(0.3125, 0.1875), t, 0.020, pixel, lost);
+    g *= wind;
+    return normalize(vec3(-g.x, 1.0, -g.y));
+}
+
+// The sky as the water mirrors it: the sky of lk_sky with the clouds, which are what shows the water to be a mirror.
+vec3 lk_water_sky(vec3 r, vec3 l, vec3 at) {
+    vec3 col = lk_sky(r, l);
+    vec2 p = at.xz + r.xz * ((LK_CLOUD_H - at.y) / max(r.y, 0.02));
+    float a = smoothstep(0.52, 0.70, lk_cloud_field(p)) * smoothstep(0.015, 0.16, r.y) * 0.92;
+    return mix(col, vec3(1.0, 0.97, 0.92) * 1.05, a);
+}
+
+// The light of a water surface at `at` seen along `view`: the colour from below, the sky's reflection by the angle, and the sun's
+// glitter. `sun` is how much of the sun reaches it.
+vec3 lk_water_light(vec3 albedo, vec3 n, vec3 view, vec3 l, float sun, vec3 at, float lost) {
+    vec3 light = lk_sun(l);
+    vec3 col = albedo * (light * (max(dot(n, l), 0.0) * sun) + lk_ambient(n));
+    vec3 r = reflect(view, n);
+    r.y = abs(r.y);
+    float c = max(dot(-view, n), 0.0);
+    // unresolved ripples keep a flat lake from being a perfect mirror at a low angle
+    float fresnel = 0.03 + (0.90 - 0.30 * lost) * pow(1.0 - c, 5.0);
+    col = mix(col, lk_water_sky(r, l, at), fresnel);
+    if (sun > 0.0) {
+        vec3 h = normalize(l - view);
+        float gloss = mix(700.0, 110.0, lost);
+        float f = 0.02 + 0.98 * pow(1.0 - max(dot(-view, h), 0.0), 5.0);
+        col += light * (sun * f * (gloss + 8.0) * 0.045 * pow(max(dot(n, h), 0.0), gloss));
+    }
+    return col;
+}

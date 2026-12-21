@@ -57,3 +57,18 @@ washing line, a vegetable patch. Placed by rules from HouseSpec and the streets 
 Owns: new worldgen/src/furnish.rs (which piece stands where in a HousePlan, pure) and new worldlib/src/furniture.rs (their meshes and boxes). Per room kind as ZombieGame's ROOM_FURNITURE (furniture-types.js; the shapes of
 PIECE_PARTS in furniture-models.js are ours to port): bed, wardrobe, nightstand, desk, sofa, armchair, coffee table, rug, bookshelf, tv, dining table with chairs, counter, stove, fridge, sink, bath, toilet, lamps, pictures. Real sizes for a figure of 60 units
 (1.8 m): a counter is 30 high. Backs to walls, clear of doors, windows (only low pieces under them), the stair and its landings, and every room stays walkable from door to door for a body of radius 12. Not hooked into the world: `houses` is not finished; the lead joins them.
+
+## As built
+
+### 2. Water
+
+- In the look a water quad's corner colour is data, not a colour (chunk.rs `water_data`): the depth over the mesh's bed, the distance from the
+  shore and the shallow to deep share. The water triangles share their diagonal with the ground's, so the depth is exactly zero where the two cut.
+- look.frag `water` draws the lake: four layers of drifting ripples, the sky and clouds mirrored, the sun's glitter, colour by depth and shore
+  distance, a clear shallow over painted sand, a ragged edge with a little foam. No blending: the bed is painted by the water itself. The ground
+  below zero (only lake beds) is drawn as the same wet sand.
+- look.glsl has what far.frag shares, so the far lakes are the same water with every ripple too small to see. This also mends the white rim of
+  the far lakes: the look wrote the eye into the block's `v[13]`, which far.frag still read as the rim colour.
+- The time is `Game::seconds`, sent with `Gpu::look_time`. Every pattern repeats with the 4096-unit frame of the noise.
+- Not done: no reflection of the shore's trees and houses; the far lakes are still the discs farmap draws, so a lake that straddles the edge of
+  the chunk view changes its outline there.
