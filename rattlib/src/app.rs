@@ -29,6 +29,16 @@ enum Mode {
     Done,
 }
 
+// Eight hex digits.
+fn hex(v: u32) -> String {
+    let digits = "0123456789abcdef".as_bytes();
+    let mut s = String::new();
+    for i in 0..8 {
+        s.push(digits[((v >> (28 - 4 * i)) & 15) as usize] as char);
+    }
+    s
+}
+
 // What the drawing calls of a frame leave behind.
 pub(crate) struct Recording {
     pub(crate) list: DrawList,
@@ -415,13 +425,13 @@ impl App {
         report.repeats();
         let failed = report.failed();
         let s = format!(
-            "done frames={} checks={} expects={} failed={} warnings={} pixels={:08x}",
+            "done frames={} checks={} expects={} failed={} warnings={} pixels={}",
             self.frame,
             report.checks(),
             report.expects,
             failed,
             report.warning_count(),
-            self.hash
+            hex(self.hash)
         );
         report.line(&s);
         self.status = if failed > 0 { 1 } else { 0 };

@@ -239,6 +239,26 @@ fn warnings(t: &mut Tally) {
         &shot(|a| a.turn(1.0, 0.0, 0.0).rect(0, 0, 5, 5, w)),
         &shot(|a| a.turn(1.0, 0.0, 0.0).cube(Vec3::ZERO, vec3(1.0, 1.0, 1.0), w)),
     );
+    let mut early_draw = App::captured("check", W, H, "wait 1");
+    early_draw.name("title").text(8, 8, 1, w, "HI");
+    while early_draw.next() {
+        early_draw.clear(Color::BLACK);
+        early_draw.rect(0, 0, 5, 5, w);
+    }
+    pair(t, "bad argument: drawn before the first next", "warn frame=0 name=title bad argument: text was called before the first app.next()", &early_draw, &ordered);
+    pair(
+        t,
+        "bad argument: an empty text with a name",
+        "warn frame=1 name=message bad argument: text(\"\") draws nothing",
+        &shot(|a| {
+            a.rect(0, 0, 5, 5, w);
+            a.name("message").text(5, 5, 1, w, "")
+        }),
+        &shot(|a| {
+            a.rect(0, 0, 5, 5, w);
+            a.text(5, 5, 1, w, "")
+        }),
+    );
     let twice = play("wait 3", |a: &mut App| {
         a.clear(Color::BLACK);
         a.rect(0, 0, 5, 5, w);

@@ -84,6 +84,13 @@ impl App {
     fn add(&self, mut cmd: Cmd) {
         let mut rec = self.rec.borrow_mut();
         cmd.name = std::mem::take(&mut rec.name);
+        if self.frame == 0 {
+            // the first next() would wipe it
+            let detail = format!("{} was called before the first app.next() and is not drawn; draw inside `while app.next()`", cmd.kind.word());
+            self.warn(WARN_ARGUMENT, &cmd.name, &detail);
+            rec.turn = None;
+            return;
+        }
         if let Some(turn) = rec.turn.take() {
             if cmd.kind.is_3d() {
                 cmd.turn = turn;
@@ -185,7 +192,10 @@ impl App {
             self.warn(WARN_ARGUMENT, &self.waiting(), &d);
         }
         if text.is_empty() {
-            self.rec.borrow_mut().name.clear();
+            // nothing to draw; a name says the author expects to see something
+            if !self.waiting().is_empty() {
+                return self.refuse("text(\"\") draws nothing, so the name is not listed; skip the call when there is nothing to say");
+            }
             return;
         }
         for ch in text.chars() {

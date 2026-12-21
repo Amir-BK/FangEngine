@@ -111,7 +111,11 @@ On Linux: `bash tools/build-rattlib.sh` with `EXAMPLES=mygame`, then `build/myga
 
 ## Every function
 
-Make the app and loop. Call `next` once a frame; never `break` out of the loop.
+Make the app and loop. Call `next` once a frame; never `break` out of the loop. Draw inside the loop. A frame takes up to 20000
+draw calls and a text up to 1000 characters.
+
+In your own helper functions take `app: &mut App` (or `&App` if they only draw and read input: the camera, `state_`, `check` and
+`mesh` calls need `&mut`).
 
 | Call | What it does |
 |---|---|
@@ -176,7 +180,8 @@ Input:
 | `app.mouse_wheel() -> f32` | notches in this frame, + away from the user |
 
 Keys (`Key::Left` is the script word `left`): `Left Right Up Down Shift Space Enter X C Q E Minus Plus O T F G R V B Num1 Num2
-Num3 Num4 Tab PageUp PageDown Comma Period Ctrl`. There are no others; no WASD.
+Num3 Num4 Tab PageUp PageDown Comma Period Ctrl`. There are no others. In a window and in the bridge page W A S D are the arrow
+keys; in a script write `up left down right`.
 
 Time, size and random numbers:
 
@@ -276,7 +281,7 @@ Visual ones are given for **named** calls only, so leave scenery that may be out
 | `state changed type` | `state_i` and `state_f` for one name | use one |
 | `nothing drawn` | no pixel at all in a frame | check the camera and the coordinates |
 | `missing character` | a character the font lacks | use one it has |
-| `bad argument` | a negative size, `turn` on a 2D shape, a `name` with no draw call, ... | the line says which call and value |
+| `bad argument` | a negative size, `turn` on a 2D shape, a `name` with no draw call or with an empty text, drawing before the first `next` | the line says which call and value |
 
 ## Other ways to run
 
