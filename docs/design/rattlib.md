@@ -78,6 +78,9 @@ done frames=120 checks=2 failed=0 pixels=9f31c0de
 
 ## Warnings (each once per name, then a count)
 
+As built: the first four are said at the end of the run, for names that were visible in no frame. A thing that leaves the view is ordinary
+play; if it warned, authors would take its name away and lose the text about it.
+
 Behind the camera; outside the screen; smaller than a pixel; fully hidden by one named thing; NaN or infinite numbers; text past the edge
 of the screen; drawing before `clear`; a name used twice in a frame; a state value that changes its type; nothing drawn at all.
 

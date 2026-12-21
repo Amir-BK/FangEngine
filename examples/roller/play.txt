@@ -1,0 +1,31 @@
+# Takes all six coins, jumping both gaps, and reaches the flag.
+wait 1
+expect coins 0
+look
+# to the far end of the first platform and over the gap
+up 54
+up+space 1
+# along the narrow platform to the first three coins
+up 95
+right+up 4
+expect coins 3
+expect falls 0
+print
+look
+# across the walkway, where two more lie
+up 38
+right+up 2
+right 68
+right+up 2
+# the second jump, up to the last platform
+up 14
+up+space 1
+up 76
+wait 30
+expect won true
+expect coins 6
+expect falls 0
+expect x > 5.5
+expect z < -21
+print
+look

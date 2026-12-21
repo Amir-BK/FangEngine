@@ -1,7 +1,7 @@
 #!/bin/bash
-# Builds the Vulkan example (fangvk and examples/worldvk) with the Rattle compiler, on x86-64 Linux (WSL). Links libvulkan and libxcb.
+# Builds the Vulkan example (fangvk and examples/worldvk, or rattlib's examples/rollervk) with the Rattle compiler, on x86-64 Linux (WSL). Links libvulkan and libxcb.
 # Usage: bash tools/build-vk.sh [-O3]        writes build/worldvk (build/worldvk-o3 with -O3)
-#   TARGET       the binary to build: worldvk (default), vkcheck (the struct layout check, see tools/check-vk-layout.sh)
+#   TARGET       the binary to build: worldvk (default), rollervk, vkcheck (the struct layout check, see tools/check-vk-layout.sh)
 #   RATTLE_REPO  a checkout of github.com/anthropics/rattle (default /root/rattle)
 #   RATTLE       the compiler (default: the bootstrap's build/rattle, else its stage-2 compiler)
 #   FANG_CACHE   where the compiled standard library is kept between runs (default /root/.cache/fang)
@@ -33,17 +33,22 @@ root_worldlib=examples/worldlib/src/lib.rs; deps_worldlib="fang worldgen flightl
 root_fangvk=fangvk/src/lib.rs;             deps_fangvk="fang"
 root_worldvk=examples/worldvk/src/main.rs; deps_worldvk="fang worldgen flightlib worldlib fangvk"
 root_vkcheck=build/vkcheck-src/main.rs;        deps_vkcheck="fang fangvk"
+root_rattlib=rattlib/src/lib.rs;           deps_rattlib="fang"
+root_rattlib_vk=rattlib-vk/src/lib.rs;     deps_rattlib_vk="fang fangvk rattlib"
+root_rollerlib=examples/rollerlib/src/lib.rs; deps_rollerlib="fang rattlib"
+root_rollervk=examples/rollervk/src/main.rs; deps_rollervk="fang fangvk rattlib rattlib_vk rollerlib"
 ALL="fang worldgen flightlib worldlib fangvk"
 case $TARGET in
   worldvk) CRATES="$ALL worldvk" ;;
   vkcheck) CRATES="fang fangvk vkcheck" ;;
+  rollervk) CRATES="fang fangvk rattlib rattlib_vk rollerlib rollervk" ;;
   *) echo "error: unknown TARGET $TARGET" >&2; exit 2 ;;
 esac
 
 # Compile from a copy on the Linux filesystem, which is much faster than a Windows mount under WSL.
 W=$(mktemp -d)
 trap 'rm -rf "$W"' EXIT
-cp -r "$P/fang" "$P/fangvk" "$P/examples" "$W/"
+cp -r "$P/fang" "$P/fangvk" "$P/rattlib" "$P/rattlib-vk" "$P/examples" "$W/"
 mkdir -p "$P/build"
 [ "$TARGET" != vkcheck ] || { mkdir -p "$W/build/vkcheck-src"; cp "$P/build/vkcheck-src/main.rs" "$W/build/vkcheck-src/"; }
 
