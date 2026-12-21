@@ -3,7 +3,7 @@
 // uploads each streamed chunk's batch as a GPU mesh and skins the figure on the CPU into the dynamic vertex buffer. Two ways to run:
 //   offscreen (the default): the finished frame is read back, the HUD drawn on it by the CPU, and it goes down the FANG protocol
 //     (stdin/stdout) to the bridge; no clock and no window, so a run is a function of its input.
-//   --window (or FANG_VK_WINDOW=1): a window on the X server; frames are presented through a swapchain with no readback and no pipe,
+//   --window (or FANG_VK_WINDOW=1): a window (on the X server, or a Win32 window in the Windows build); frames are presented through a swapchain with no readback and no pipe,
 //     the HUD is drawn by the GPU as rectangles, keys come from the window, and the time between frames is the real one.
 // Environment, both: FANG_VK_SIZE=WxH (offscreen: the frame size, default 1280x720; in a window: an explicit size that is rendered
 // at and scaled to the window by the blit, where without it the frame is the size of the window), FANG_VK_VIEW=n (starting view distance in chunks, default 8), and fangvk's
@@ -33,7 +33,7 @@ use fang::camera::Camera;
 use fang::batch::Batch;
 use fang::color::Color;
 use fang::frame::Framebuffer;
-use fang::host::{Host, Input, KEY_ESCAPE};
+use fang::host::{Host, Input, BUTTON_LEFT, KEY_ESCAPE};
 use fang::math::{Mat4, Vec3};
 use fang::render::CullView;
 use fangvk::gpu::{Environment, Gpu, MeshId, WindowTarget};
@@ -1211,7 +1211,7 @@ fn run_window(width: i32, height: i32, explicit_size: bool) {
     if headless {
         eprintln!("worldvk: headless: the window is created but never mapped, so nothing appears on the desktop");
     }
-    let target = WindowTarget { connection: window.connection(), window: window.id() };
+    let target = WindowTarget { connection: window.connection(), window: window.id() as usize };
     // the frame is the size of the window (and follows it) unless FANG_VK_SIZE asked for a size: then it is that size, scaled to the window
     let follow = !explicit_size;
     let mut gpu = match Gpu::new_windowed(width, height, &target, vsync, follow) {
@@ -1256,6 +1256,11 @@ fn run_window(width: i32, height: i32, explicit_size: bool) {
     let run_start = Instant::now();
     let mut script_t0 = Instant::now();
     let mut last = Instant::now();
+    // mouse capture (the Windows window; the X window never captures, so none of this happens there): a click in the window captures the
+    // mouse and is not passed to the game; Escape while captured lets it go and is not a quit; losing the focus lets it go (the window does that)
+    let mut prev_left = false; // the left button was down at the last frame
+    let mut swallow_left = false; // the click that captured is still down: the game does not see it
+    let mut swallow_esc = false; // the Escape that released the capture is still down
     loop {
         let t = Instant::now();
         if let Err(e) = window.poll() {
@@ -1289,7 +1294,35 @@ fn run_window(width: i32, height: i32, explicit_size: bool) {
                 last_seg = idx;
             }
         }
-        let mask = window.keys() | held | seg.keys;
+        let mut win_keys = window.keys();
+        let mut win_buttons = window.buttons();
+        if window.can_capture() && !headless {
+            if window.captured() {
+                if win_keys & KEY_ESCAPE != 0 {
+                    window.set_capture(false);
+                    swallow_esc = true;
+                }
+            } else if win_buttons & BUTTON_LEFT != 0 && !prev_left {
+                window.set_capture(true);
+                swallow_left = window.captured();
+            }
+            prev_left = win_buttons & BUTTON_LEFT != 0;
+            if swallow_left {
+                if prev_left {
+                    win_buttons &= !BUTTON_LEFT;
+                } else {
+                    swallow_left = false;
+                }
+            }
+            if swallow_esc {
+                if win_keys & KEY_ESCAPE != 0 {
+                    win_keys &= !KEY_ESCAPE;
+                } else {
+                    swallow_esc = false;
+                }
+            }
+        }
+        let mask = win_keys | held | seg.keys;
         let quit = window.closed() || mask & KEY_ESCAPE != 0;
         // the frame follows the window (a no-op for a fixed size): done here so that everything below sees this frame's size
         if let Err(e) = gpu.sync_window() {
@@ -1317,7 +1350,7 @@ fn run_window(width: i32, height: i32, explicit_size: bool) {
         let input = Input {
             keys: mask & !KEY_ESCAPE,
             dt: dt,
-            buttons: window.buttons() | seg.buttons,
+            buttons: win_buttons | seg.buttons,
             dx: (wdx + seg.dx).max(-32768).min(32767),
             dy: (wdy + seg.dy).max(-32768).min(32767),
             wheel: (wwheel + seg.wheel).max(-128).min(127),

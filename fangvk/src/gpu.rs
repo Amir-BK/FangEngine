@@ -12,7 +12,7 @@
 // order and stored as they are made, so dropping a Gpu (also one whose creation failed half way) destroys exactly what exists.
 // Tuning from the environment: FANG_VK_VALIDATE=1 enables the Khronos validation layer (messages go to stderr and are
 // counted), FANG_VK_MSAA=1|2|4|8 asks for a sample count, FANG_VK_DEVICE=n picks a physical device, FANG_VK_STAGING=1
-// forces static meshes through a staging buffer even where they could be written directly. The window (xcb) is made by
+// forces static meshes through a staging buffer even where they could be written directly. The window (xcb, or Win32) is made by
 // fangvk::window; this module only gets its connection and id.
 
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -89,12 +89,23 @@ struct HudVertex {
     color: [u8; 4],
 }
 
-// The window a Gpu presents to: the xcb connection and window id from fangvk::window::Window.
+// The window a Gpu presents to, from fangvk::window::Window: on Linux the xcb connection and window id, on Windows the module
+// handle (HINSTANCE) and window handle (HWND) of the Win32 window.
 #[derive(Clone, Copy)]
 pub struct WindowTarget {
     pub connection: usize,
-    pub window: u32,
+    pub window: usize,
 }
+
+// The instance extension that makes a surface from the window, and what to say when the driver lacks it.
+#[cfg(not(windows))]
+const SURFACE_EXTENSION: &[u8] = b"VK_KHR_xcb_surface\0";
+#[cfg(windows)]
+const SURFACE_EXTENSION: &[u8] = b"VK_KHR_win32_surface\0";
+#[cfg(not(windows))]
+const NO_SURFACE_MESSAGE: &str = "this Vulkan driver cannot present to an X window (it lacks VK_KHR_surface or VK_KHR_xcb_surface, or the validation layer is not installed)";
+#[cfg(windows)]
+const NO_SURFACE_MESSAGE: &str = "this Vulkan driver cannot present to a window (it lacks VK_KHR_surface or VK_KHR_win32_surface, or the validation layer is not installed)";
 
 fn sub_u64(a: u64, b: u64) -> u64 {
     if a > b {
@@ -655,7 +666,7 @@ impl Gpu {
         }
         if self.windowed {
             exts.push(b"VK_KHR_surface\0".as_ptr());
-            exts.push(b"VK_KHR_xcb_surface\0".as_ptr());
+            exts.push(SURFACE_EXTENSION.as_ptr());
         }
         let info = VkInstanceCreateInfo {
             s_type: STRUCTURE_TYPE_INSTANCE_CREATE_INFO,
@@ -671,7 +682,7 @@ impl Gpu {
         // SAFETY: `info` and everything it points to outlive the call; `inst` is a valid out pointer
         let r = unsafe { vkCreateInstance(&info, null(), &mut inst) };
         if r == ERROR_EXTENSION_NOT_PRESENT && self.windowed {
-            return Err("this Vulkan driver cannot present to an X window (it lacks VK_KHR_surface or VK_KHR_xcb_surface, or the validation layer is not installed)".to_string());
+            return Err(NO_SURFACE_MESSAGE.to_string());
         }
         vk("vkCreateInstance", r)?;
         self.instance = inst;
@@ -681,8 +692,20 @@ impl Gpu {
         Ok(())
     }
 
+    #[cfg(windows)]
     fn create_surface(&mut self) -> Result<(), String> {
-        let info = VkXcbSurfaceCreateInfoKHR { s_type: STRUCTURE_TYPE_XCB_SURFACE_CREATE_INFO_KHR, p_next: null(), flags: 0, connection: self.target.connection, window: self.target.window };
+        let info = crate::win32::VkWin32SurfaceCreateInfoKHR { s_type: crate::win32::STRUCTURE_TYPE_WIN32_SURFACE_CREATE_INFO_KHR, p_next: null(), flags: 0, hinstance: self.target.connection, hwnd: self.target.window };
+        let mut surf: u64 = 0;
+        // SAFETY: valid instance; the module and window handles come from a live fangvk::window::Window
+        let r = unsafe { crate::win32::vkCreateWin32SurfaceKHR(self.instance, &info, null(), &mut surf) };
+        vk("vkCreateWin32SurfaceKHR", r)?;
+        self.surface = surf;
+        Ok(())
+    }
+
+    #[cfg(not(windows))]
+    fn create_surface(&mut self) -> Result<(), String> {
+        let info = VkXcbSurfaceCreateInfoKHR { s_type: STRUCTURE_TYPE_XCB_SURFACE_CREATE_INFO_KHR, p_next: null(), flags: 0, connection: self.target.connection, window: self.target.window as u32 };
         let mut surf: u64 = 0;
         // SAFETY: valid instance; the connection and window come from a live fangvk::window::Window
         let r = unsafe { vkCreateXcbSurfaceKHR(self.instance, &info, null(), &mut surf) };

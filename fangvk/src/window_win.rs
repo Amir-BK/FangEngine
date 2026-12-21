@@ -1,0 +1,638 @@
+// fangvk::window (Windows) - a Win32 window that a Vulkan swapchain can present to (VK_KHR_win32_surface), and the keyboard and mouse
+// as the FANG input: the same public API as the xcb window of window.rs (lib.rs picks this file as `window` when it is built for
+// Windows). Events are polled, not waited for: the frame loop calls `poll` once a frame, which dispatches the thread's messages to
+// the window procedure below; that writes into a State that the Window owns (a Box, so its address is stable) and finds it again
+// through the window's GWLP_USERDATA.
+//
+// The key mask is the bridge's (see window.rs for its layout); keys come from virtual-key codes (so the letters follow the keyboard
+// layout), with the left and right Shift and Ctrl told apart by the scan code and the extended-key bit. Escape is reported in the
+// mask like any key and does not close the window: the program decides (a captured mouse is released by it, otherwise it ends the
+// run). Closing the window (WM_CLOSE) sets `closed`. Alt and F10 do not open the system menu (it would stop the frame loop); Alt+F4 works.
+//
+// Mouse: not captured, as on X, pointer motion is relative look while the RIGHT button is held (deltas between successive
+// WM_MOUSEMOVE; the window holds the mouse capture while any button is down, so motion outside it still arrives). Captured
+// (`set_capture(true)`, which the program calls when the user clicks in the window): the cursor is hidden and clipped to the
+// client rectangle, and relative motion comes from raw input (WM_INPUT, with no acceleration), always, without a button held; if
+// raw input cannot be registered, the cursor is put back at the middle of the window after every motion and the distance it moved
+// is the delta. Losing the focus (or WM_ACTIVATE inactive) releases the keys, the buttons and the capture. A window that is not
+// shown (open_unmapped) never captures. The buttons (left, right, middle) are always reported; the wheel counts notches.
+//
+// The process is made per-monitor DPI aware before the window is made, so sizes are real pixels.
+
+use crate::win32::*;
+use fang::host::*;
+
+// The mask bit a virtual-key code sets (0 for a key that is not used).
+fn key_bit(vk: usize) -> u64 {
+    match vk {
+        VK_ESCAPE => KEY_ESCAPE,
+        // left / right / up / down: arrows and A D W S
+        VK_LEFT | 0x41 => KEY_LEFT,
+        VK_RIGHT | 0x44 => KEY_RIGHT,
+        VK_UP | 0x57 => KEY_UP,
+        VK_DOWN | 0x53 => KEY_DOWN,
+        // thrust: either shift
+        VK_LSHIFT | VK_RSHIFT => KEY_THRUST,
+        // fire: space
+        VK_SPACE => KEY_FIRE,
+        // restart: enter, keypad enter
+        VK_RETURN => KEY_RESTART,
+        // Ctrl (either one): throttle down aboard an aircraft
+        VK_LCONTROL | VK_RCONTROL => KEY_CTRL,
+        // brake: X
+        0x58 => KEY_BRAKE,
+        // C, Q, E
+        0x43 => KEY_C,
+        0x51 => KEY_Q,
+        0x45 => KEY_E,
+        // view distance down: minus, [   up: equals, ]
+        VK_OEM_MINUS | VK_OEM_4 => KEY_LESS,
+        VK_OEM_PLUS | VK_OEM_6 => KEY_MORE,
+        // O: the onslaught mode
+        0x4F => KEY_O,
+        // T: organic towns on / off
+        0x54 => KEY_T,
+        // protocol v2: F, G, R, V, B; the number keys 1 to 4; Tab, PageUp, PageDown; comma, period
+        0x46 => KEY_F,
+        0x47 => KEY_G,
+        0x52 => KEY_R,
+        0x56 => KEY_V,
+        0x42 => KEY_B,
+        0x31 => KEY_1,
+        0x32 => KEY_2,
+        0x33 => KEY_3,
+        0x34 => KEY_4,
+        VK_TAB => KEY_TAB,
+        VK_PRIOR => KEY_PAGE_UP,
+        VK_NEXT => KEY_PAGE_DOWN,
+        VK_OEM_COMMA => KEY_COMMA,
+        VK_OEM_PERIOD => KEY_PERIOD,
+        _ => 0,
+    }
+}
+
+const VK_F4: usize = 0x73;
+const CLASS_NAME: &str = "FangEngineWindow";
+
+// Everything the window procedure changes.
+struct State {
+    hwnd: HWND,
+    cursor: usize, // the arrow cursor, put back when the capture ends
+    visible: bool,
+    width: i32,
+    height: i32,
+    down: [bool; 256], // by virtual-key code, the shift and control keys as their left and right codes
+    closed: bool,
+    resized: bool,
+    buttons: u8, // mouse buttons held: 1 left, 2 right, 4 middle
+    look: bool,  // the right button is down (not captured): motion is look
+    last_x: i32, // where the last motion message of a look was
+    last_y: i32,
+    mouse_dx: i32, // look motion since take_mouse, in window pixels
+    mouse_dy: i32,
+    mouse_wheel: i32, // wheel notches since take_mouse
+    wheel_rem: i32,   // the part of a notch (120 units) a smooth wheel has turned so far
+    captured: bool,
+    raw: bool,      // raw input is registered (the captured motion comes from WM_INPUT)
+    centre_x: i32,  // the middle of the client area, in client coordinates (for the re-centring fallback)
+    centre_y: i32,
+    centre_sx: i32, // and in screen coordinates
+    centre_sy: i32,
+}
+
+fn wide(s: &str) -> Vec<u16> {
+    let mut v: Vec<u16> = s.encode_utf16().collect();
+    v.push(0);
+    v
+}
+
+fn lo(v: isize) -> i32 {
+    ((v as usize) & 0xFFFF) as u16 as i16 as i32
+}
+
+fn hi(v: isize) -> i32 {
+    (((v as usize) >> 16) & 0xFFFF) as u16 as i16 as i32
+}
+
+fn le_i32(b: &[u8], at: usize) -> i32 {
+    i32::from_le_bytes([b[at], b[at + 1], b[at + 2], b[at + 3]])
+}
+
+// Clips the cursor to the client area and notes where its middle is.
+fn update_clip(s: &mut State) {
+    let mut r = RECT { left: 0, top: 0, right: 0, bottom: 0 };
+    // SAFETY: a valid window and a valid out pointer
+    unsafe { GetClientRect(s.hwnd, &mut r) };
+    let mut tl = POINT { x: r.left, y: r.top };
+    let mut br = POINT { x: r.right, y: r.bottom };
+    // SAFETY: valid window, valid out pointers
+    unsafe {
+        ClientToScreen(s.hwnd, &mut tl);
+        ClientToScreen(s.hwnd, &mut br);
+    }
+    let clip = RECT { left: tl.x, top: tl.y, right: br.x, bottom: br.y };
+    // SAFETY: `clip` is a valid rectangle
+    unsafe { ClipCursor(&clip) };
+    s.centre_x = (r.right - r.left) / 2;
+    s.centre_y = (r.bottom - r.top) / 2;
+    s.centre_sx = (tl.x + br.x) / 2;
+    s.centre_sy = (tl.y + br.y) / 2;
+}
+
+fn begin_capture(s: &mut State) {
+    if s.captured || !s.visible {
+        return;
+    }
+    let dev = RAWINPUTDEVICE { usUsagePage: 1, usUsage: 2, dwFlags: 0, hwndTarget: s.hwnd };
+    // SAFETY: one valid device description of the size given
+    s.raw = unsafe { RegisterRawInputDevices(&dev, 1, std::mem::size_of::<RAWINPUTDEVICE>() as u32) } != 0;
+    update_clip(s);
+    // SAFETY: a null cursor hides it
+    unsafe { SetCursor(0) };
+    s.captured = true;
+    if !s.raw {
+        // SAFETY: plain call
+        unsafe { SetCursorPos(s.centre_sx, s.centre_sy) };
+    }
+}
+
+fn end_capture(s: &mut State) {
+    if !s.captured {
+        return;
+    }
+    s.captured = false;
+    // SAFETY: a null rectangle lifts the clip
+    unsafe { ClipCursor(std::ptr::null()) };
+    if s.raw {
+        // removing a device takes no window
+        let dev = RAWINPUTDEVICE { usUsagePage: 1, usUsage: 2, dwFlags: RIDEV_REMOVE, hwndTarget: 0 };
+        // SAFETY: one valid device description of the size given
+        unsafe { RegisterRawInputDevices(&dev, 1, std::mem::size_of::<RAWINPUTDEVICE>() as u32) };
+        s.raw = false;
+    }
+    // SAFETY: the handle is the system's arrow cursor
+    unsafe { SetCursor(s.cursor) };
+}
+
+// The keys, the buttons and the capture are let go (the window lost the focus, so their releases would never be seen).
+fn release_all(s: &mut State) {
+    for c in 0..256 {
+        s.down[c] = false;
+    }
+    s.buttons = 0;
+    s.look = false;
+    end_capture(s);
+    // SAFETY: plain call
+    unsafe { ReleaseCapture() };
+}
+
+fn key_event(s: &mut State, wparam: WPARAM, lparam: LPARAM, down: bool) {
+    let mut vk = wparam & 0xFF;
+    if vk == VK_SHIFT {
+        // the scan code of the right shift key is 0x36
+        vk = if (lparam >> 16) & 0xFF == 0x36 { VK_RSHIFT } else { VK_LSHIFT };
+    } else if vk == VK_CONTROL {
+        // the right control key is the extended one
+        vk = if (lparam >> 24) & 1 != 0 { VK_RCONTROL } else { VK_LCONTROL };
+    }
+    if !down && (vk == VK_LSHIFT || vk == VK_RSHIFT) {
+        // with both Shift keys held Windows sends no release for the first one let go, so any Shift release lets go of both (the
+        // key that is still held repeats its press and sets itself again)
+        s.down[VK_LSHIFT] = false;
+        s.down[VK_RSHIFT] = false;
+    } else {
+        s.down[vk] = down;
+    }
+}
+
+fn button_event(s: &mut State, bit: u8, down: bool, lparam: LPARAM) {
+    if down {
+        if s.buttons == 0 {
+            // the window keeps the mouse while a button is down, so the release is seen outside the window too
+            // SAFETY: a valid window
+            unsafe { SetCapture(s.hwnd) };
+        }
+        s.buttons |= bit;
+    } else {
+        s.buttons &= !bit;
+        if s.buttons == 0 {
+            // SAFETY: plain call
+            unsafe { ReleaseCapture() };
+        }
+    }
+    if bit == BUTTON_RIGHT {
+        s.look = down;
+        s.last_x = lo(lparam);
+        s.last_y = hi(lparam);
+    }
+}
+
+fn raw_motion(s: &mut State, lparam: LPARAM) {
+    let mut buf = [0u8; 64];
+    let mut size: u32 = 64;
+    // SAFETY: `buf` holds `size` bytes; the handle is the one this WM_INPUT carries
+    let n = unsafe { GetRawInputData(lparam as usize, RID_INPUT, buf.as_mut_ptr(), &mut size, RAWINPUT_HEADER_SIZE) };
+    if n == u32::MAX || (n as usize) < RAWINPUT_LASTY_OFFSET + 4 {
+        return;
+    }
+    let kind = u32::from_le_bytes([buf[0], buf[1], buf[2], buf[3]]);
+    let flags = u16::from_le_bytes([buf[RAWINPUT_FLAGS_OFFSET], buf[RAWINPUT_FLAGS_OFFSET + 1]]);
+    if kind != RIM_TYPEMOUSE || flags & MOUSE_MOVE_ABSOLUTE != 0 {
+        return;
+    }
+    s.mouse_dx += le_i32(&buf, RAWINPUT_LASTX_OFFSET);
+    s.mouse_dy += le_i32(&buf, RAWINPUT_LASTY_OFFSET);
+}
+
+// One message. None: the default window procedure should see it too.
+fn handle(s: &mut State, msg: u32, wparam: WPARAM, lparam: LPARAM) -> Option<LRESULT> {
+    match msg {
+        WM_CLOSE => {
+            s.closed = true;
+            Some(0)
+        }
+        WM_DESTROY => {
+            s.closed = true;
+            None
+        }
+        WM_ERASEBKGND => Some(1),
+        WM_SIZE => {
+            if wparam != SIZE_MINIMIZED {
+                let w = lo(lparam) as u16 as i32;
+                let h = hi(lparam) as u16 as i32;
+                if w > 0 && h > 0 && (w != s.width || h != s.height) {
+                    s.width = w;
+                    s.height = h;
+                    s.resized = true;
+                }
+                if s.captured {
+                    update_clip(s);
+                }
+            }
+            None
+        }
+        WM_MOVE => {
+            if s.captured {
+                update_clip(s);
+            }
+            None
+        }
+        WM_ACTIVATE => {
+            if wparam & 0xFFFF == WA_INACTIVE {
+                release_all(s);
+            }
+            None
+        }
+        WM_KILLFOCUS => {
+            release_all(s);
+            None
+        }
+        WM_CAPTURECHANGED => {
+            // another window took the mouse from us: the buttons' releases will not come
+            if lparam as usize != s.hwnd {
+                s.buttons = 0;
+                s.look = false;
+            }
+            None
+        }
+        WM_KEYDOWN => {
+            key_event(s, wparam, lparam, true);
+            Some(0)
+        }
+        WM_KEYUP => {
+            key_event(s, wparam, lparam, false);
+            Some(0)
+        }
+        WM_SYSKEYDOWN | WM_SYSKEYUP => {
+            key_event(s, wparam, lparam, msg == WM_SYSKEYDOWN);
+            // Alt+F4 closes the window; every other Alt key would start the system menu, which stops the frame loop
+            if wparam & 0xFF == VK_F4 {
+                None
+            } else {
+                Some(0)
+            }
+        }
+        WM_LBUTTONDOWN => {
+            button_event(s, BUTTON_LEFT, true, lparam);
+            Some(0)
+        }
+        WM_LBUTTONUP => {
+            button_event(s, BUTTON_LEFT, false, lparam);
+            Some(0)
+        }
+        WM_RBUTTONDOWN => {
+            button_event(s, BUTTON_RIGHT, true, lparam);
+            Some(0)
+        }
+        WM_RBUTTONUP => {
+            button_event(s, BUTTON_RIGHT, false, lparam);
+            Some(0)
+        }
+        WM_MBUTTONDOWN => {
+            button_event(s, BUTTON_MIDDLE, true, lparam);
+            Some(0)
+        }
+        WM_MBUTTONUP => {
+            button_event(s, BUTTON_MIDDLE, false, lparam);
+            Some(0)
+        }
+        WM_MOUSEWHEEL => {
+            // + away from the user, 120 units a notch (a smooth wheel sends fractions of it)
+            s.wheel_rem += hi(wparam as isize);
+            let notches = s.wheel_rem / 120;
+            s.mouse_wheel += notches;
+            s.wheel_rem -= notches * 120;
+            Some(0)
+        }
+        WM_MOUSEMOVE => {
+            let x = lo(lparam);
+            let y = hi(lparam);
+            if s.captured {
+                if !s.raw {
+                    let dx = x - s.centre_x;
+                    let dy = y - s.centre_y;
+                    if dx != 0 || dy != 0 {
+                        s.mouse_dx += dx;
+                        s.mouse_dy += dy;
+                        // SAFETY: plain call
+                        unsafe { SetCursorPos(s.centre_sx, s.centre_sy) };
+                    }
+                }
+            } else if s.look {
+                s.mouse_dx += x - s.last_x;
+                s.mouse_dy += y - s.last_y;
+                s.last_x = x;
+                s.last_y = y;
+            }
+            Some(0)
+        }
+        WM_INPUT => {
+            if s.captured && s.raw {
+                raw_motion(s, lparam);
+            }
+            // the default procedure frees the input data
+            None
+        }
+        WM_SETCURSOR => {
+            if s.captured && (lparam as usize & 0xFFFF) as u32 == HTCLIENT {
+                // SAFETY: a null cursor hides it
+                unsafe { SetCursor(0) };
+                Some(1)
+            } else {
+                None
+            }
+        }
+        _ => None,
+    }
+}
+
+unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+    if msg == WM_NCCREATE {
+        // SAFETY: for this message lparam points at a CREATESTRUCTW, whose first member is the lpCreateParams that `open` passed:
+        // the address of the window's State
+        let state = unsafe { *(lparam as *const usize) };
+        // SAFETY: a valid window
+        unsafe { SetWindowLongPtrW(hwnd, GWLP_USERDATA, state as isize) };
+    } else {
+        // SAFETY: a valid window
+        let p = unsafe { GetWindowLongPtrW(hwnd, GWLP_USERDATA) } as *mut State;
+        if !p.is_null() {
+            // SAFETY: the pointer is the Box<State> of the Window, which outlives the window (Drop destroys it first); the
+            // procedure runs on the thread that polls, never inside a borrow of the State
+            let s = unsafe { &mut *p };
+            if let Some(r) = handle(s, msg, wparam, lparam) {
+                return r;
+            }
+        }
+    }
+    // SAFETY: the arguments are the ones this procedure got
+    unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
+}
+
+pub struct Window {
+    state: *mut State,
+    hwnd: HWND,
+    instance: HINSTANCE,
+}
+
+impl Window {
+    // Opens a window with a client area of `width` x `height` pixels and shows it.
+    pub fn open(title: &str, width: i32, height: i32) -> Result<Window, String> {
+        Window::open_shown(title, width, height, true)
+    }
+
+    // The same, for test runs that must not put anything on the user's desktop: the window is created (so the surface, the
+    // swapchain, the presents and the events work as they do for a visible one) but never shown, and it never captures the mouse.
+    pub fn open_unmapped(title: &str, width: i32, height: i32) -> Result<Window, String> {
+        Window::open_shown(title, width, height, false)
+    }
+
+    fn open_shown(title: &str, width: i32, height: i32, show: bool) -> Result<Window, String> {
+        if width < 1 || height < 1 || width > 32767 || height > 32767 {
+            return Err(format!("unsupported window size {}x{}", width, height));
+        }
+        // SAFETY: plain call; it fails harmlessly where the process has a DPI mode already
+        unsafe { SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
+        // SAFETY: a null name is this process's module
+        let instance = unsafe { GetModuleHandleW(std::ptr::null()) };
+        // SAFETY: the system's arrow cursor
+        let cursor = unsafe { LoadCursorW(0, IDC_ARROW) };
+        let class = wide(CLASS_NAME);
+        let wc = WNDCLASSEXW {
+            cbSize: std::mem::size_of::<WNDCLASSEXW>() as u32,
+            style: 0,
+            lpfnWndProc: Some(wndproc),
+            cbClsExtra: 0,
+            cbWndExtra: 0,
+            hInstance: instance,
+            hIcon: 0,
+            hCursor: cursor,
+            hbrBackground: 0,
+            lpszMenuName: std::ptr::null(),
+            lpszClassName: class.as_ptr(),
+            hIconSm: 0,
+        };
+        // SAFETY: `wc` and the name it points to are valid for the call; a second window of the process finds the class there
+        // already, which is no harm
+        unsafe { RegisterClassExW(&wc) };
+        let mut rect = RECT { left: 0, top: 0, right: width, bottom: height };
+        // SAFETY: a valid rectangle
+        unsafe { AdjustWindowRectEx(&mut rect, WS_OVERLAPPEDWINDOW, 0, 0) };
+        let state = Box::into_raw(Box::new(State {
+            hwnd: 0,
+            cursor: cursor,
+            visible: show,
+            width: width,
+            height: height,
+            down: [false; 256],
+            closed: false,
+            resized: false,
+            buttons: 0,
+            look: false,
+            last_x: 0,
+            last_y: 0,
+            mouse_dx: 0,
+            mouse_dy: 0,
+            mouse_wheel: 0,
+            wheel_rem: 0,
+            captured: false,
+            raw: false,
+            centre_x: 0,
+            centre_y: 0,
+            centre_sx: 0,
+            centre_sy: 0,
+        }));
+        let full_title = wide(&format!("{} - click to capture the mouse, Esc releases it", title));
+        // SAFETY: valid strings; the last argument is the State's address, which WM_NCCREATE hands to the window procedure
+        let hwnd = unsafe { CreateWindowExW(0, class.as_ptr(), full_title.as_ptr(), WS_OVERLAPPEDWINDOW, CW_USEDEFAULT, CW_USEDEFAULT, rect.right - rect.left, rect.bottom - rect.top, 0, 0, instance, state as usize) };
+        if hwnd == 0 {
+            // SAFETY: the State was made above and no window has it
+            drop(unsafe { Box::from_raw(state) });
+            return Err("cannot create a window".to_string());
+        }
+        let mut w = Window { state: state, hwnd: hwnd, instance: instance };
+        let mut client = RECT { left: 0, top: 0, right: 0, bottom: 0 };
+        // SAFETY: a valid window and out pointer
+        unsafe { GetClientRect(hwnd, &mut client) };
+        {
+            let s = w.sm();
+            s.hwnd = hwnd;
+            // the system may have made the window smaller than asked (a screen that is too small): the real size is the one
+            if client.right > 0 && client.bottom > 0 {
+                s.width = client.right;
+                s.height = client.bottom;
+            }
+            s.resized = false;
+        }
+        if show {
+            // SAFETY: a valid window
+            unsafe { ShowWindow(hwnd, SW_SHOWNORMAL) };
+        }
+        Ok(w)
+    }
+
+    fn s(&self) -> &State {
+        // SAFETY: the State lives as long as the Window
+        unsafe { &*self.state }
+    }
+
+    fn sm(&mut self) -> &mut State {
+        // SAFETY: the State lives as long as the Window; the window procedure only runs inside `poll`, `resize` and `drop`, which
+        // hold no borrow of it across the call that dispatches
+        unsafe { &mut *self.state }
+    }
+
+    // The module handle (HINSTANCE) and window handle (HWND) that a Vulkan Win32 surface is made from.
+    pub fn connection(&self) -> usize {
+        self.instance
+    }
+
+    pub fn id(&self) -> usize {
+        self.hwnd
+    }
+
+    // The client area's size in pixels as the last WM_SIZE (or the creation) said.
+    pub fn size(&self) -> (i32, i32) {
+        (self.s().width, self.s().height)
+    }
+
+    // True once if the size changed since the last call.
+    pub fn take_resized(&mut self) -> bool {
+        let s = self.sm();
+        let r = s.resized;
+        s.resized = false;
+        r
+    }
+
+    pub fn closed(&self) -> bool {
+        self.s().closed
+    }
+
+    // The keys that are down, as the FANG key mask.
+    pub fn keys(&self) -> u64 {
+        let mut m: u64 = 0;
+        let s = self.s();
+        for c in 0..256 {
+            if s.down[c] {
+                m |= key_bit(c);
+            }
+        }
+        m
+    }
+
+    // The mouse buttons held (1 left, 2 right, 4 middle).
+    pub fn buttons(&self) -> u8 {
+        self.s().buttons
+    }
+
+    // The look motion (right button held, or any motion while captured; in window pixels, + right and + down) and the wheel notches
+    // (+ away from the user) since the last call; the counts start again from zero.
+    pub fn take_mouse(&mut self) -> (i32, i32, i32) {
+        let s = self.sm();
+        let r = (s.mouse_dx, s.mouse_dy, s.mouse_wheel);
+        s.mouse_dx = 0;
+        s.mouse_dy = 0;
+        s.mouse_wheel = 0;
+        r
+    }
+
+    // Whether the mouse can be captured at all: not in a window that is never shown.
+    pub fn can_capture(&self) -> bool {
+        self.s().visible
+    }
+
+    pub fn captured(&self) -> bool {
+        self.s().captured
+    }
+
+    // Captures the mouse (cursor hidden and clipped to the window, relative motion without a button held) or lets it go. Does
+    // nothing in a window that is not shown.
+    pub fn set_capture(&mut self, on: bool) {
+        let s = self.sm();
+        if on {
+            begin_capture(s);
+        } else {
+            end_capture(s);
+        }
+    }
+
+    // Asks for a new client size; the new size is known when WM_SIZE has been handled (inside this call).
+    pub fn resize(&mut self, width: i32, height: i32) -> Result<(), String> {
+        if width < 1 || height < 1 || width > 32767 || height > 32767 {
+            return Err(format!("unsupported window size {}x{}", width, height));
+        }
+        let mut rect = RECT { left: 0, top: 0, right: width, bottom: height };
+        // SAFETY: a valid rectangle
+        unsafe { AdjustWindowRectEx(&mut rect, WS_OVERLAPPEDWINDOW, 0, 0) };
+        // SAFETY: a valid window; the WM_SIZE this sends is handled before the call returns
+        let ok = unsafe { SetWindowPos(self.hwnd, 0, 0, 0, rect.right - rect.left, rect.bottom - rect.top, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE) };
+        if ok == 0 {
+            return Err("resizing the window failed".to_string());
+        }
+        Ok(())
+    }
+
+    // Handles every message that has arrived.
+    pub fn poll(&mut self) -> Result<(), String> {
+        let mut msg = MSG { hwnd: 0, message: 0, wParam: 0, lParam: 0, time: 0, pt: POINT { x: 0, y: 0 }, lPrivate: 0 };
+        // SAFETY: a valid out pointer; a null window takes the messages of every window of this thread
+        while unsafe { PeekMessageW(&mut msg, 0, 0, 0, PM_REMOVE) } != 0 {
+            // SAFETY: the message PeekMessageW filled in
+            unsafe { DispatchMessageW(&msg) };
+        }
+        Ok(())
+    }
+}
+
+impl Drop for Window {
+    fn drop(&mut self) {
+        end_capture(self.sm());
+        if self.hwnd != 0 {
+            // SAFETY: a valid window, not used again
+            unsafe { DestroyWindow(self.hwnd) };
+            self.hwnd = 0;
+        }
+        // SAFETY: the State was made by Box::into_raw in `open_shown` and the window that pointed at it is gone
+        drop(unsafe { Box::from_raw(self.state) });
+    }
+}

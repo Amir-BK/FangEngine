@@ -254,6 +254,18 @@ impl Window {
         self.closed
     }
 
+    // Mouse capture (cursor hidden, relative motion without a button) exists in the Windows window only; here the mouse is look-while-
+    // right-button-held as ever (see "Pointer findings" in README.md), so these do nothing.
+    pub fn can_capture(&self) -> bool {
+        false
+    }
+
+    pub fn captured(&self) -> bool {
+        false
+    }
+
+    pub fn set_capture(&mut self, _on: bool) {}
+
     // The keys that are down, as the FANG key mask.
     pub fn keys(&self) -> u64 {
         let mut m: u64 = 0;
