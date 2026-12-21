@@ -12,28 +12,32 @@
 // far map that is displayed (Layer::ground_at), so the trees stand on the surface the far pass marches; a texel is the same in every map
 // that holds it, so a tile does not change when the map is baked again (only when the seed does).
 //
-// Not known here, and so not avoided: roads and pads (their footprints need the chunk context; the strips farroads.rs draws on the far
-// ground are not kept clear of trees either). Airfields are known (a function of the seed, cached in the world's cache; placing one
-// costs milliseconds once): when the caller asks (`clear_air`: the distant roads are on) no stand-in stands within scatter.rs's AIR_CLEAR of
-// a runway, an apron or the airfield's track, as the chunks keep, so none stands on the strips farroads.rs draws there; with it off the tile
-// is a function of the seed, the tile, the band and the map alone. Inside the chunk view no stand-in is drawn (every chunk has its own
-// trees, the far variant's as this file's shape: scatter.rs). Towns are known (a town is a function of its region): no stand-in stands
-// inside a town's footprint (the grid's square of streets and lots, an organic town's circle), where the houses' own stand-ins
-// (farhouses.rs) are.
+// Roads and lot pads are kept clear as the chunks keep them (scatter.rs: may_stand), in towns too: the tile gathers what a chunk's context
+// (terrain.rs: Ctx) knows of them, the road centre lines (the lattice window; an organic town's streets and gate stubs) and the pads (the
+// grid lots' rectangles, derived here as Ctx::new derives them; an organic town's from its cached plan), and asks the same questions of
+// them. An organic town's plan costs many milliseconds to make, so only band 0 asks for it (the chunks that near make the same plans);
+// in the farther bands no stand-in stands inside an organic town's circle, which needs no plan. Airfields are a function of the seed,
+// cached in the world's cache, and placing one costs about 12 ms (more than a frame's share of tile building), so they are looked at
+// only when the caller asks (`clear_air`): then no lot beside them and no stand-in within scatter.rs's AIR_CLEAR of a runway, an apron
+// or the airfield's track, as the chunks keep. Without it (worldvk never sets it) stand-ins stand there. Inside the chunk view no
+// stand-in is drawn (every chunk has its own trees, the far variant's as this file's shape: scatter.rs).
+//
+// Water and the tree line are the two rules that are only close: the chunks decide them by their own ground (and the lakes' shapes, which
+// cost milliseconds to build), and here the far map stands in for both (the lowest corner of the map cell; its height and slope).
 
 use worldgen::airfield::Airfield;
 use worldgen::biome::{field_weights, DESERT, SWAMP, TEMPERATE};
 use worldgen::hash::{roll, Seed};
-use worldgen::noise::smooth;
-use worldgen::roads::{floor_div, organic_radius, region_of, town_at, Town, FOOTPRINT_EXTRA, OMT, OMT_F};
-use worldgen::terrain::Cache;
+use worldgen::organic::{lot_pad, rpad_distance, town_gates, OGate};
+use worldgen::roads::{build_lattice, dir_x, dir_y, floor_div, lot_at, organic_radius, region_of, town_at, Lattice, Lot, Town, FOOTPRINT_EXTRA, OMT, OMT_F};
+use worldgen::terrain::{pad_distance, Cache, BANK, NODE, TOUCH_BANK};
 use worldgen::trees::{tree_style, AUTUMN, PINE};
 use worldgen::zones::{forest_chunk, spot_biome, Lobes};
 
 use crate::chunk::WATER_Y;
 use crate::farmap::Layer;
 use crate::gfx::Pal;
-use crate::scatter::AIR_CLEAR;
+use crate::scatter::{may_stand, spot_of, tree_chance, tree_line, AIR_CLEAR};
 
 pub const TILE_CHUNKS: i32 = 8;
 pub const TILE_GU: f64 = 8000.0; // a tile's side, game units
@@ -47,6 +51,8 @@ const BAND_KM: [f64; 5] = [1.5, 2.5, 4.0, 6.0, 9.0];
 const BAND_KEEP: [f64; 6] = [1.0, 0.7, 0.5, 0.35, 0.25, 0.18];
 const BAND_SCALE: [f64; 6] = [1.0, 1.18, 1.4, 1.65, 1.95, 2.3];
 const GU_PER_KM: f64 = 33333.333333333336;
+const ROAD_BIN: f64 = 700.0; // a road line is in a chunk's bin if it comes this close to the chunk (see road_near)
+const ROAD_FAR: f64 = 392.0; // from here on Ctx::road_near is above ROAD_CLEAR: it is at least the distance less a node cell's diagonal
 
 // One stand-in as the GPU record wants it (fangvk's TreeInstance has the same twelve bytes): the position in the tile's corner frame as
 // 16 bits across SPAN_GU, the height of the ground in game units, the turn and the shape of the crown (turn * 256 + shape), the colour
@@ -134,13 +140,6 @@ pub fn tile_ready(seed: &Seed, cache: &mut Cache, tx: i32, ty: i32, air: bool, p
 // The stand-ins of tile (tx, ty) for a band, appended to `out` (which is cleared first).
 pub fn build_tile(seed: &Seed, cache: &mut Cache, layer: &Layer, pal: &Pal, tx: i32, ty: i32, band: i32, organic: bool, clear_air: bool, out: &mut Vec<TreeInst>) {
     out.clear();
-    let mut towns: Vec<Town> = Vec::new();
-    towns_near(seed, (tx as f64) * TILE_GU, (ty as f64) * TILE_GU, ((tx + 1) as f64) * TILE_GU, ((ty + 1) as f64) * TILE_GU, &mut towns);
-    // the airfields whose surfaces can be near the tile (a function of the seed, cached in the world's cache; none with `clear_air` false)
-    let mut air: Vec<Airfield> = Vec::new();
-    if clear_air {
-        cache.air.near(seed, &mut cache.towns, &mut cache.lakes, (tx as f64) * TILE_GU, (ty as f64) * TILE_GU, ((tx + 1) as f64) * TILE_GU, ((ty + 1) as f64) * TILE_GU, &mut air);
-    }
     let keep_b = band_keep(band);
     let scale = band_scale(band);
     let ox = (tx as f64) * TILE_GU;
@@ -176,6 +175,13 @@ pub fn build_tile(seed: &Seed, cache: &mut Cache, layer: &Layer, pal: &Pal, tx: 
         return;
     }
 
+    // the airfields near the tile (only with `clear_air`), and the roads and pads
+    let mut air: Vec<Airfield> = Vec::new();
+    if clear_air {
+        cache.air.near(seed, &mut cache.towns, &mut cache.lakes, ox, oy, ox + TILE_GU, oy + TILE_GU, &mut air);
+    }
+    let ground = TileGround::new(seed, cache, &air, organic, band == 0, ox, oy);
+
     // the chunks' own rule, chunk by chunk (scatter.rs): forest or not by the forest field at the chunk's middle, never over a lake
     let mut lobes = Lobes::new();
     let mut forest = [false; 64];
@@ -199,9 +205,8 @@ pub fn build_tile(seed: &Seed, cache: &mut Cache, layer: &Layer, pal: &Pal, tx: 
             if rt >= 0.5 * keep_b {
                 continue; // no spot has a probability above 0.5
             }
-            let x = ((gx as f64) + 0.15 + 0.7 * roll(gx, gy, 22)) * 200.0;
-            let y = ((gy as f64) + 0.15 + 0.7 * roll(gx, gy, 23)) * 200.0;
-            if in_town(&towns, organic, x, y, 0.0) {
+            let (x, y) = spot_of(gx, gy);
+            if in_town(&ground.closed, true, x, y, 0.0) {
                 continue;
             }
             let g = match layer.ground_at(x, y) {
@@ -215,23 +220,14 @@ pub fn build_tile(seed: &Seed, cache: &mut Cache, layer: &Layer, pal: &Pal, tx: 
             if bi == DESERT {
                 continue;
             }
-            let in_forest = forest[((jj / 5) * TILE_CHUNKS + ii / 5) as usize];
-            let mut tree_p = if in_forest { 0.5 } else { 0.2 };
-            if bi == SWAMP {
-                tree_p = if in_forest { 0.4 } else { 0.28 };
-            }
-            if rt >= tree_p * keep_b {
+            let chunk = ((jj / 5) * TILE_CHUNKS + ii / 5) as usize;
+            let in_forest = forest[chunk];
+            if rt >= tree_chance(in_forest, bi) * keep_b {
                 continue;
             }
-            // none near a runway, an apron or the airfield's track, as the chunks keep (scatter.rs: air_clear)
-            let mut on_air = false;
-            for a in 0..air.len() {
-                if !air[a].clear_of(organic, x, y, AIR_CLEAR) {
-                    on_air = true;
-                    break;
-                }
-            }
-            if on_air {
+            // off the roads and the pads, and (with `clear_air`, as the chunks keep) away from a runway, an apron and the airfield's track
+            let air_clear = clear_of_all(&air, organic, x, y, AIR_CLEAR); // true with no airfields gathered
+            if !may_stand(ground.road_near(chunk, x, y), ground.on_pad(chunk, x, y), air_clear) {
                 continue;
             }
             // water: the lowest corner of the map cell (a lake texel is 1.5 units under zero) and the shore margin scatter.rs keeps
@@ -240,8 +236,7 @@ pub fn build_tile(seed: &Seed, cache: &mut Cache, layer: &Layer, pal: &Pal, tx: 
             }
             // the mountain layer's tree line, as scatter.rs
             if seed.relief {
-                let keep = (1.0 - smooth(((g.h - 3000.0) / 3300.0).max(0.0).min(1.0))) * (1.0 - smooth(((g.slope - 0.15) / 0.25).max(0.0).min(1.0)));
-                if roll(gx, gy, 28) >= keep {
+                if roll(gx, gy, 28) >= tree_line(g.h, g.slope) {
                     continue;
                 }
             }
@@ -323,6 +318,234 @@ pub fn in_town(towns: &[Town], organic: bool, x: f64, y: f64, extra: f64) -> boo
         }
     }
     false
+}
+
+fn clear_of_all(air: &Vec<Airfield>, organic: bool, x: f64, y: f64, clear: f64) -> bool {
+    for a in 0..air.len() {
+        if !air[a].clear_of(organic, x, y, clear) {
+            return false;
+        }
+    }
+    true
+}
+
+// Distance from a point to the segment (terrain.rs: seg_dist, the same operations, so the same value).
+fn seg_dist(x: f64, y: f64, s: &[f64; 4]) -> f64 {
+    let vx = s[2] - s[0];
+    let vy = s[3] - s[1];
+    let l2 = vx * vx + vy * vy;
+    let mut t = 0.0;
+    if l2 != 0.0 {
+        t = (((x - s[0]) * vx + (y - s[1]) * vy) / l2).min(1.0).max(0.0);
+    }
+    let dx = x - (s[0] + t * vx);
+    let dy = y - (s[1] + t * vy);
+    (dx * dx + dy * dy).sqrt()
+}
+
+// The distance to the nearest of the lines, at most 1e4 (terrain.rs: road_reach and the road nodes' cap).
+fn reach_of(lines: &Vec<[f64; 4]>, x: f64, y: f64) -> f64 {
+    let mut best = 1.0e4;
+    for k in 0..lines.len() {
+        let d = seg_dist(x, y, &lines[k]);
+        if d < best {
+            best = d;
+        }
+    }
+    best
+}
+
+// What a tile knows of the roads and the lot pads of its chunks, sorted by chunk (the index of `forest` in build_tile), so that a spot
+// looks only at what can matter to it. It answers Ctx::road_near and Ctx::on_pad (terrain.rs) as the spot's own chunk would.
+struct TileGround {
+    ox: f64,
+    oy: f64,
+    roads: Vec<Vec<[f64; 4]>>, // centre lines
+    pads: Vec<Vec<[f64; 9]>>,  // the grid's lot pads: rectangles along the axes (terrain.rs)
+    rpads: Vec<Vec<[f64; 9]>>, // an organic town's: rotated rectangles (organic.rs)
+    closed: Vec<Town>,         // organic towns whose plan was not asked for: nothing stands inside their circle
+}
+
+// The chunks of the tile that the box (x0, y0)-(x1, y1) touches: first and last column and row, empty when it misses the tile.
+fn chunks_of(ox: f64, oy: f64, x0: f64, y0: f64, x1: f64, y1: f64) -> [i32; 4] {
+    let i0 = ((x0 - ox) / 1000.0).floor().max(0.0) as i32;
+    let j0 = ((y0 - oy) / 1000.0).floor().max(0.0) as i32;
+    let i1 = ((x1 - ox) / 1000.0).floor().min((TILE_CHUNKS - 1) as f64) as i32;
+    let j1 = ((y1 - oy) / 1000.0).floor().min((TILE_CHUNKS - 1) as f64) as i32;
+    [i0, j0, i1, j1]
+}
+
+impl TileGround {
+    // `plans`: take the streets and lots of organic towns from their plans (else only their gate stubs, and the town goes in `closed`).
+    fn new(seed: &Seed, cache: &mut Cache, air: &Vec<Airfield>, organic: bool, plans: bool, ox: f64, oy: f64) -> TileGround {
+        let mut g = TileGround { ox: ox, oy: oy, roads: Vec::new(), pads: Vec::new(), rpads: Vec::new(), closed: Vec::new() };
+        for _k in 0..(TILE_CHUNKS * TILE_CHUNKS) {
+            g.roads.push(Vec::new());
+            g.pads.push(Vec::new());
+            g.rpads.push(Vec::new());
+        }
+        let x1 = ox + TILE_GU;
+        let y1 = oy + TILE_GU;
+        let mut towns: Vec<Town> = Vec::new();
+        if organic {
+            towns_near(seed, ox - 2000.0, oy - 2000.0, x1 + 2000.0, y1 + 2000.0, &mut towns);
+        }
+        // the lattice from two cells before the tile's corner: every lot whose pad can reach the tile, and its neighbours, are inside it
+        let ix0 = floor_div(ox as i32, OMT);
+        let iy0 = floor_div(oy as i32, OMT);
+        let lat = build_lattice(seed, &mut cache.towns, ix0 - 2, iy0 - 2);
+        for k in 0..lat.nseg {
+            let s = lat.seg[k];
+            g.add_road([(s[0] * OMT) as f64, (s[1] * OMT) as f64, (s[2] * OMT) as f64, (s[3] * OMT) as f64]);
+        }
+        if lat.nseg > 0 {
+            g.add_grid_pads(seed, &lat, air, &towns, organic, ix0 - 1, iy0 - 1);
+        }
+        // an organic town's streets, gate stubs and pads (the lattice has neither streets nor lots inside its circle)
+        for k in 0..towns.len() {
+            let t = towns[k];
+            let tcx = (t.cx as f64) * OMT_F;
+            let tcy = (t.cy as f64) * OMT_F;
+            let ddx = (ox - tcx).max(tcx - x1).max(0.0);
+            let ddy = (oy - tcy).max(tcy - y1).max(0.0);
+            let r = organic_radius(&t) + 1800.0;
+            if ddx * ddx + ddy * ddy >= r * r {
+                continue;
+            }
+            if !plans {
+                // the stubs that join the lattice's roads to the town need no plan
+                let gates = town_gates(seed, &t, organic_radius(&t));
+                for m in 0..gates.len() {
+                    g.add_stub(&gates[m]);
+                }
+                g.closed.push(t);
+                continue;
+            }
+            let si = cache.org.slot(seed, &mut cache.lakes, &t);
+            let plan = &cache.org.slots[si];
+            for m in 0..plan.pieces.len() {
+                let p = plan.pieces[m];
+                g.add_road([p.x1, p.y1, p.x2, p.y2]);
+            }
+            for m in 0..plan.gates.len() {
+                g.add_stub(&plan.gates[m]);
+            }
+            for m in 0..plan.lots.len() {
+                let p = lot_pad(&plan.lots[m]);
+                let h = (p[4] * p[4] + p[5] * p[5]).sqrt() + BANK;
+                let c = chunks_of(ox, oy, p[0] - h, p[1] - h, p[0] + h, p[1] + h);
+                for j in c[1]..(c[3] + 1) {
+                    for i in c[0]..(c[2] + 1) {
+                        g.rpads[(j * TILE_CHUNKS + i) as usize].push(p);
+                    }
+                }
+            }
+        }
+        g
+    }
+
+    fn add_road(&mut self, s: [f64; 4]) {
+        let c = chunks_of(self.ox, self.oy, s[0].min(s[2]) - ROAD_BIN, s[1].min(s[3]) - ROAD_BIN, s[0].max(s[2]) + ROAD_BIN, s[1].max(s[3]) + ROAD_BIN);
+        for j in c[1]..(c[3] + 1) {
+            for i in c[0]..(c[2] + 1) {
+                self.roads[(j * TILE_CHUNKS + i) as usize].push(s);
+            }
+        }
+    }
+
+    // The road between a town's gate and the lattice cell where the country road resumes.
+    fn add_stub(&mut self, q: &OGate) {
+        self.add_road([q.gx, q.gy, (q.kx as f64) * OMT_F, (q.ky as f64) * OMT_F]);
+    }
+
+    // The pads of the grid lots round the tile, as Ctx::new makes them (terrain.rs): a lot is left out inside an organic town or near an
+    // airfield; its pad is 960 across, reaches 240 further toward its road, and toward a neighbouring lot stops short with a narrow bank.
+    // `bx`, `by`: the lattice cell of the first of the 13 x 13 lots looked at (the tile's cells and one more round).
+    fn add_grid_pads(&mut self, seed: &Seed, lat: &Lattice, air: &Vec<Airfield>, towns: &Vec<Town>, organic: bool, bx: i32, by: i32) {
+        let none = Lot { ok: false, x: 0, y: 0, front: 0, town: false };
+        let mut lots = [none; 169];
+        for j in 0..13 {
+            for i in 0..13 {
+                let l = lot_at(seed, lat, bx + i, by + j);
+                if !l.ok {
+                    continue;
+                }
+                let lx = (l.x * OMT) as f64;
+                let ly = (l.y * OMT) as f64;
+                if (organic && in_town(towns, true, lx, ly, 200.0)) || !clear_of_all(air, organic, lx, ly, 1100.0) {
+                    continue;
+                }
+                lots[(j * 13 + i) as usize] = l;
+            }
+        }
+        for j in 1..12 {
+            for i in 1..12 {
+                let lot = lots[(j * 13 + i) as usize];
+                if !lot.ok {
+                    continue;
+                }
+                let lx = (lot.x * OMT) as f64;
+                let ly = (lot.y * OMT) as f64;
+                // sides: left, top, right, bottom: [extension, bank]
+                let mut ext = [0.0f64; 4];
+                let mut bank = [0.0f64; 4];
+                for s in 0..4 {
+                    let dx = if s == 0 { -1 } else if s == 2 { 1 } else { 0 };
+                    let dy = if s == 1 { -1 } else if s == 3 { 1 } else { 0 };
+                    if lots[((j + dy) * 13 + i + dx) as usize].ok {
+                        ext[s] = -TOUCH_BANK;
+                        bank[s] = TOUCH_BANK;
+                    } else {
+                        ext[s] = if dir_x(lot.front) == dx && dir_y(lot.front) == dy { 240.0 } else { 0.0 };
+                        bank[s] = BANK;
+                    }
+                }
+                let p = [lx - 480.0 - ext[0], ly - 480.0 - ext[1], lx + 480.0 + ext[2], ly + 480.0 + ext[3], 0.0, bank[0], bank[1], bank[2], bank[3]];
+                let c = chunks_of(self.ox, self.oy, p[0] - p[5], p[1] - p[6], p[2] + p[7], p[3] + p[8]);
+                for cj in c[1]..(c[3] + 1) {
+                    for ci in c[0]..(c[2] + 1) {
+                        self.pads[(cj * TILE_CHUNKS + ci) as usize].push(p);
+                    }
+                }
+            }
+        }
+    }
+
+    // Ctx::road_near for a spot of chunk `chunk`: the distance to the nearest road line at the four 100-unit nodes round the spot, blended.
+    // Far from every road (ROAD_FAR) the blend cannot come near ROAD_CLEAR and 1e4 is returned without it. The chunk's bin holds every line
+    // within ROAD_BIN of the chunk, more than the nodes of a spot nearer than ROAD_FAR can be nearest to.
+    fn road_near(&self, chunk: usize, x: f64, y: f64) -> f64 {
+        let lines = &self.roads[chunk];
+        if reach_of(lines, x, y) >= ROAD_FAR {
+            return 1.0e4;
+        }
+        let fi = (x / NODE).floor();
+        let fj = (y / NODE).floor();
+        let u = x / NODE - fi;
+        let v = y / NODE - fj;
+        let x0 = fi * NODE;
+        let y0 = fj * NODE;
+        let x1 = (fi + 1.0) * NODE;
+        let y1 = (fj + 1.0) * NODE;
+        (reach_of(lines, x0, y0) * (1.0 - u) + reach_of(lines, x1, y0) * u) * (1.0 - v) + (reach_of(lines, x0, y1) * (1.0 - u) + reach_of(lines, x1, y1) * u) * v
+    }
+
+    // Ctx::on_pad for a spot of chunk `chunk`.
+    fn on_pad(&self, chunk: usize, x: f64, y: f64) -> bool {
+        let pads = &self.pads[chunk];
+        for k in 0..pads.len() {
+            if pad_distance(&pads[k], x, y) < 1.0 {
+                return true;
+            }
+        }
+        let rpads = &self.rpads[chunk];
+        for k in 0..rpads.len() {
+            if rpad_distance(&rpads[k], x, y, BANK) < 1.0 {
+                return true;
+            }
+        }
+        false
+    }
 }
 
 fn mean_colour(r0: u8, g0: u8, b0: u8, r1: u8, g1: u8, b1: u8) -> [f64; 3] {

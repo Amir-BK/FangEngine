@@ -1,5 +1,6 @@
 // scatter - trees (pine, leafy, autumn; swamp cypress; desert saguaro) and rocks, placed on a 200-unit tile grid with integer
-// hashes: every tile may hold one thing. Kept off roads, lot pads and water.
+// hashes: every tile may hold one thing. Kept off roads, lot pads and water. The rules for where a tree stands (spot_of, tree_chance,
+// may_stand, tree_line) are functions here that the distant forest's stand-ins use too (farforest.rs), so that the two cannot drift apart.
 //
 // A chunk of the far variant (`detail` false) gets the same trees in the same places, each as the ten triangles of the distant forest's
 // stand-in (two flat cones, farforest.rs and worldvk's trees.rs: the same height, crown width and colour), no rocks and no collision. So
@@ -29,6 +30,39 @@ fn tinted(c: Color, t: f64) -> Color {
 
 pub const AIR_CLEAR: f64 = 500.0; // no tree or rock this close (15 m) to a runway, an apron or a track (the distant forest keeps it too: farforest.rs)
 
+pub const ROAD_CLEAR: f64 = 250.0; // nothing closer than this to a road's centre line (the distance as Ctx::road_near gives it)
+
+// The one spot of the 200-unit cell (gx, gy), game units.
+pub fn spot_of(gx: i32, gy: i32) -> (f64, f64) {
+    (((gx as f64) + 0.15 + 0.7 * roll(gx, gy, 22)) * 200.0, ((gy as f64) + 0.15 + 0.7 * roll(gx, gy, 23)) * 200.0)
+}
+
+// The share of the spots that hold a tree, by the chunk's zone and the spot's biome: a cell's tree roll (roll 21) is below this.
+pub fn tree_chance(forest: bool, bi: i32) -> f64 {
+    if bi == DESERT {
+        return 0.0;
+    }
+    if bi == SWAMP {
+        return if forest { 0.4 } else { 0.28 };
+    }
+    if forest {
+        return 0.5;
+    }
+    0.2
+}
+
+// May anything stand at a spot, as far as roads, lots and airfields go? `road` is the distance to the nearest road centre line, `on_pad`
+// whether the spot is on a lot's pad or its bank, `air_clear` whether it is AIR_CLEAR away from every airfield's surfaces.
+pub fn may_stand(road: f64, on_pad: bool, air_clear: bool) -> bool {
+    road >= ROAD_CLEAR && !on_pad && air_clear
+}
+
+// The mountain layer's tree line: the share of the trees (and cacti) that stay at height `h` on ground of steepness `steep` (rise over
+// run); a tree stays when its cell's roll 28 is below this. Above about 100 m fewer, none above 190 m; none on ground over 40%.
+pub fn tree_line(h: f64, steep: f64) -> f64 {
+    (1.0 - smooth(((h - 3000.0) / 3300.0).max(0.0).min(1.0))) * (1.0 - smooth(((steep - 0.15) / 0.25).max(0.0).min(1.0)))
+}
+
 // The colour between two palette entries, tinted.
 fn mean_tinted(c0: Color, c1: Color, t: f64) -> Color {
     let m = |a: u8, c: u8| ((((a as f64) + (c as f64)) * 0.5 * t).max(0.0).min(255.0)) as u8;
@@ -53,18 +87,15 @@ pub fn add_scatter(b: &mut Batch, ctx: &Ctx, pal: &Pal, hn: &[f32; 121], obs: &m
             let gx = cx * 5 + ii;
             let gy = cy * 5 + jj;
             let rt = roll(gx, gy, 21);
-            let x = ((gx as f64) + 0.15 + 0.7 * roll(gx, gy, 22)) * 200.0;
-            let y = ((gy as f64) + 0.15 + 0.7 * roll(gx, gy, 23)) * 200.0;
+            let (x, y) = spot_of(gx, gy);
             let bi = spot_biome(&ctx.seed, x, y);
-            let mut tree_p = if forest { 0.5 } else { 0.2 };
+            let tree_p = tree_chance(forest, bi);
             let mut rock_p = 0.05;
             let mut cactus_p = 0.0;
             if bi == DESERT {
-                tree_p = 0.0;
                 cactus_p = 0.07;
                 rock_p = 0.09;
             } else if bi == SWAMP {
-                tree_p = if forest { 0.4 } else { 0.28 };
                 rock_p = 0.02;
             }
             let is_tree = rt < tree_p;
@@ -76,13 +107,7 @@ pub fn add_scatter(b: &mut Batch, ctx: &Ctx, pal: &Pal, hn: &[f32; 121], obs: &m
             if !detail && is_rock {
                 continue;
             }
-            if ctx.road_near(x, y) < 250.0 {
-                continue;
-            }
-            if ctx.on_pad(x, y) {
-                continue;
-            }
-            if !ctx.air_clear(x, y, AIR_CLEAR) {
+            if !may_stand(ctx.road_near(x, y), ctx.on_pad(x, y), ctx.air_clear(x, y, AIR_CLEAR)) {
                 continue;
             }
             let lx = x - ox;
@@ -91,13 +116,12 @@ pub fn add_scatter(b: &mut Batch, ctx: &Ctx, pal: &Pal, hn: &[f32; 121], obs: &m
             if h < WATER_Y + 5.0 {
                 continue;
             }
-            // the mountain layer: fewer trees (and cacti) as the ground rises (above about 100 m, none above 190 m) and steepens (none over 40%)
+            // the mountain layer's tree line
             if ctx.seed.relief && !is_rock {
                 let sx = (surf(hn, lx + 40.0, ly) - surf(hn, lx - 40.0, ly)) / 80.0;
                 let sy = (surf(hn, lx, ly + 40.0) - surf(hn, lx, ly - 40.0)) / 80.0;
                 let steep = (sx * sx + sy * sy).sqrt();
-                let keep = (1.0 - smooth(((h - 3000.0) / 3300.0).max(0.0).min(1.0))) * (1.0 - smooth(((steep - 0.15) / 0.25).max(0.0).min(1.0)));
-                if roll(gx, gy, 28) >= keep {
+                if roll(gx, gy, 28) >= tree_line(h, steep) {
                     continue;
                 }
             }

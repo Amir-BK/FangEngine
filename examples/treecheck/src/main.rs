@@ -1,0 +1,266 @@
+// treecheck - do the distant forest's stand-ins (worldlib::farforest) stand where the chunks' trees (worldlib::scatter) do? Headless, with
+// rustc only: `bash tools/wsl.sh EXAMPLES=treecheck tools/build-rustc.sh`, then run build/treecheck-rustc in WSL (about a minute).
+//
+// Around a few places (open country, a country road, a grid town, the airfield, a mountain side), with grid and with organic towns,
+// relief on as in the flights, every chunk of 2 x 2 tiles is built as the game builds it and its trees are compared, spot by spot (one to a 200-unit cell),
+// with what build_tile says for band 0: `missing` = a tree of the chunk with no stand-in, `extra` = a stand-in where the chunk has no
+// tree. Each mismatch is put down to the rule that decided it. In the farther bands only `extra` counts (they thin the forest out), so
+// their stand-ins must be trees of the chunks too. What is left there and in band 0 is water and the tree line, which the chunks decide
+// by their own ground, and airfields, which worldvk does not ask the tiles to keep clear (`clear_air` false here as there). `print` is a hash of the chunks' own geometry and obstacles (both variants), to show that a
+// change here or in farforest.rs leaves the chunks as they were.
+
+use worldgen::biome::{DESERT, SWAMP};
+use worldgen::colour::Look;
+use worldgen::hash::roll;
+use worldgen::relief;
+use worldgen::roads::{connector, floor_div, hub, region_of, town_at, OMT};
+use worldgen::terrain::Ctx;
+use worldgen::zones::{spot_biome, zone_for_chunk, Lobes, ZONE_FOREST};
+use worldlib::chunk::{self, surf, WATER_Y};
+use worldlib::farforest::{build_tile, TreeInst, BANDS, SPAN_GU, TILE_GU};
+use worldlib::farmap::FarBaker;
+use worldlib::obstacle::KIND_TRUNK;
+use worldlib::world::World;
+
+const WHY: [&str; 8] = ["road", "pad", "airfield", "water", "forest-flag", "tree-line", "town-skip", "other"];
+
+fn mix(h: u64, v: u64) -> u64 {
+    (h ^ v).wrapping_mul(0x100000001b3)
+}
+
+fn print_of(c: &chunk::Chunk) -> u64 {
+    let mut h: u64 = 0xcbf29ce484222325;
+    for p in c.land.positions.iter() {
+        h = mix(mix(mix(h, p.x.to_bits() as u64), p.y.to_bits() as u64), p.z.to_bits() as u64);
+    }
+    for col in c.land.colors.iter() {
+        h = mix(h, ((col.r as u64) << 16) | ((col.g as u64) << 8) | (col.b as u64));
+    }
+    for o in c.obs.iter() {
+        h = mix(mix(mix(mix(h, o.kind as u64), o.x.to_bits()), o.y.to_bits()), o.crown_top.to_bits());
+    }
+    h
+}
+
+// The cells (gx, gy) of the stand-ins of a tile.
+fn cells_of(list: &[TreeInst], tx: i32, ty: i32) -> Vec<(i32, i32)> {
+    let mut out = Vec::new();
+    for t in list.iter() {
+        let x = (tx as f64) * TILE_GU + (t.x as f64) / 65535.0 * SPAN_GU;
+        let y = (ty as f64) * TILE_GU + (t.z as f64) / 65535.0 * SPAN_GU;
+        out.push(((x / 200.0).floor() as i32, (y / 200.0).floor() as i32));
+    }
+    out.sort();
+    out
+}
+
+fn counts(n: &[u32; 8]) -> String {
+    let mut s = String::new();
+    for k in 0..8 {
+        if n[k] > 0 {
+            s.push_str(&format!(" {} {}", WHY[k], n[k]));
+        }
+    }
+    s
+}
+
+fn main() {
+    let name = worldlib::game::SEEDS[0]; // the game's first seed
+    let mut world = World::new(name);
+    world.set_relief(true);
+    let seed = world.seed;
+    let look = Look::new();
+    let mut baker = FarBaker::new();
+    baker.bake_now(&world.pal, &seed, 1610000.0, -230000.0);
+
+    // the grid town nearest the country place
+    let country = (1627130.0f64, -262805.0f64);
+    let rx = region_of(floor_div(country.0 as i32, OMT));
+    let ry = region_of(floor_div(country.1 as i32, OMT));
+    let mut town = country;
+    let mut best = 1.0e18;
+    for dy in -2..3 {
+        for dx in -2..3 {
+            let t = town_at(&seed, rx + dx, ry + dy);
+            if !t.ok {
+                continue;
+            }
+            let x = (t.cx as f64) * 960.0;
+            let y = (t.cy as f64) * 960.0;
+            let d = (x - country.0) * (x - country.0) + (y - country.1) * (y - country.1);
+            if d < best {
+                best = d;
+                town = (x, y);
+            }
+        }
+    }
+    // the middle of the first run of a connector between two hubs near the country place, away from both ends' towns
+    let mut road = country;
+    'hubs: for dy in 0..4 {
+        for dx in 0..4 {
+            let a = hub(&seed, rx + dx, ry + dy);
+            let b = hub(&seed, rx + dx + 1, ry + dy);
+            let runs = connector(&seed, a.0, a.1, b.0, b.1, true);
+            if runs.n == 3 {
+                road = (((runs.r[1][0] + runs.r[1][2]) as f64) * 480.0, ((runs.r[1][1] + runs.r[1][3]) as f64) * 480.0);
+                break 'hubs;
+            }
+        }
+    }
+    // the first ground at the height of the tree line's lower part, going east
+    let mut mountain = country;
+    for k in 0..4000 {
+        let x = country.0 + (k as f64) * 500.0;
+        let h = relief::height_at(seed.sh, x, country.1);
+        if h > 3500.0 && h < 5500.0 {
+            mountain = (x, country.1);
+            break;
+        }
+    }
+    let places = [
+        ("country", country.0, country.1),
+        ("road", road.0, road.1),
+        ("town", town.0, town.1),
+        ("airfield", 1595953.0, -212432.0),
+        ("mountain", mountain.0, mountain.1),
+    ];
+
+    for organic in [false, true] {
+        world.set_organic(organic);
+        for place in places.iter() {
+            let tx0 = ((place.1 - TILE_GU * 0.5) / TILE_GU).floor() as i32;
+            let ty0 = ((place.2 - TILE_GU * 0.5) / TILE_GU).floor() as i32;
+            let mut print: u64 = 0;
+            let mut real = 0u32;
+            let mut stand = 0u32;
+            let mut missing = [0u32; 8];
+            let mut extra = [0u32; 8];
+            let mut far_extra = [0u32; BANDS];
+            let mut far_n = [0u32; BANDS];
+            for ty in ty0..(ty0 + 2) {
+                for tx in tx0..(tx0 + 2) {
+                    let mut lists: Vec<Vec<(i32, i32)>> = Vec::new();
+                    for band in 0..BANDS {
+                        let mut out = Vec::new();
+                        build_tile(&seed, &mut world.cache, &baker.front, &world.pal, tx, ty, band as i32, organic, false, &mut out); // as worldvk
+                        lists.push(cells_of(&out, tx, ty));
+                    }
+                    let mut all: Vec<(i32, i32)> = Vec::new();
+                    for cy in (ty * 8)..(ty * 8 + 8) {
+                        for cx in (tx * 8)..(tx * 8 + 8) {
+                            let c = chunk::build(&seed, &mut world.cache, &look, &world.pal, cx, cy, true);
+                            let f = chunk::build(&seed, &mut world.cache, &look, &world.pal, cx, cy, false);
+                            print = mix(mix(print, print_of(&c)), print_of(&f));
+                            let mut trees: Vec<(i32, i32)> = Vec::new();
+                            for o in c.obs.iter() {
+                                if o.kind == KIND_TRUNK && spot_biome(&seed, o.x, o.y) != DESERT {
+                                    trees.push(((o.x / 200.0).floor() as i32, (o.y / 200.0).floor() as i32));
+                                }
+                            }
+                            real += trees.len() as u32;
+                            all.extend(trees.iter());
+                            let ctx = Ctx::new(&seed, &mut world.cache, cx, cy);
+                            let mut lobes = Lobes::new();
+                            let forest = zone_for_chunk(&seed, &ctx.lakes, &mut lobes, cx, cy) == ZONE_FOREST;
+                            for jj in 0..5 {
+                                for ii in 0..5 {
+                                    let gx = cx * 5 + ii;
+                                    let gy = cy * 5 + jj;
+                                    let has = trees.contains(&(gx, gy));
+                                    let far = lists[0].binary_search(&(gx, gy)).is_ok();
+                                    if far {
+                                        stand += 1;
+                                    }
+                                    if has == far {
+                                        continue;
+                                    }
+                                    let x = ((gx as f64) + 0.15 + 0.7 * roll(gx, gy, 22)) * 200.0;
+                                    let y = ((gy as f64) + 0.15 + 0.7 * roll(gx, gy, 23)) * 200.0;
+                                    let swamp = spot_biome(&seed, x, y) == SWAMP;
+                                    let chance = if forest { if swamp { 0.4 } else { 0.5 } } else if swamp { 0.28 } else { 0.2 };
+                                    let rolled = roll(gx, gy, 21) < chance;
+                                    let wet = surf(&c.hn, x - (cx as f64) * 1000.0, y - (cy as f64) * 1000.0) < WATER_Y + 5.0;
+                                    if far {
+                                        let why = if ctx.road_near(x, y) < 250.0 {
+                                            0
+                                        } else if ctx.on_pad(x, y) {
+                                            1
+                                        } else if !ctx.air_clear(x, y, 500.0) {
+                                            2
+                                        } else if wet {
+                                            3
+                                        } else if !rolled {
+                                            4
+                                        } else {
+                                            5
+                                        };
+                                        extra[why] += 1;
+                                    } else {
+                                        let g = baker.front.ground_at(x, y);
+                                        let map_wet = match g {
+                                            Some(g) => g.low < WATER_Y + 5.0,
+                                            None => true,
+                                        };
+                                        let mut towns = Vec::new();
+                                        worldlib::farforest::towns_near(&seed, x, y, x, y, &mut towns);
+                                        let why = if worldlib::farforest::in_town(&towns, organic, x, y, 0.0) {
+                                            6
+                                        } else if map_wet {
+                                            3
+                                        } else if seed.relief && map_treeline_cut(g.map(|g| (g.h, g.slope)), gx, gy) {
+                                            5
+                                        } else {
+                                            4
+                                        };
+                                        missing[why] += 1;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    all.sort();
+                    for band in 1..BANDS {
+                        far_n[band] += lists[band].len() as u32;
+                        for cell in lists[band].iter() {
+                            if all.binary_search(cell).is_err() {
+                                far_extra[band] += 1;
+                            }
+                        }
+                    }
+                }
+            }
+            let sum_m: u32 = missing.iter().sum();
+            let sum_e: u32 = extra.iter().sum();
+            println!(
+                "{} {} ({}, {}): chunk trees {}, band 0 stand-ins {}, missing {} [{}], extra {} [{}], print {:016x}",
+                if organic { "organic" } else { "grid" },
+                place.0,
+                place.1,
+                place.2,
+                real,
+                stand,
+                sum_m,
+                counts(&missing).trim(),
+                sum_e,
+                counts(&extra).trim(),
+                print
+            );
+            let mut line = String::from("    farther bands, stand-ins that are no chunk tree:");
+            for band in 1..BANDS {
+                line.push_str(&format!(" band {} {}/{}", band, far_extra[band], far_n[band]));
+            }
+            println!("{}", line);
+        }
+    }
+}
+
+// Does the far map's tree line (farforest.rs) take this spot away?
+fn map_treeline_cut(g: Option<(f64, f64)>, gx: i32, gy: i32) -> bool {
+    match g {
+        Some((h, slope)) => {
+            let keep = (1.0 - worldgen::noise::smooth(((h - 3000.0) / 3300.0).max(0.0).min(1.0))) * (1.0 - worldgen::noise::smooth(((slope - 0.15) / 0.25).max(0.0).min(1.0)));
+            roll(gx, gy, 28) >= keep
+        }
+        None => false,
+    }
+}
