@@ -282,26 +282,41 @@ biplane stands on the apron: walk up, press `F` to board, and fly.
 - `FANG_AIRFIELD=0` and `FANG_COLLIDE=0` turn airfields (with the plane) and collision off; with
   both off, every earlier scripted run gives exactly the frame it gave before.
 - **Relief** (`FANG_RELIEF=1`, off by default; `worldgen/src/relief.rs`): a mountain layer for the
-  world. Long ranges, up to about 350 m high, are added to the ground as a pure function of the
-  seed and the point, like everything else. They are rock-coloured with snow on the high parts,
-  and the trees thin out on steep and high ground. Towns, roads, lakes and airfields are never
-  placed in or next to a range, so they keep their flat ground, and the area round the start stays
-  flat. With the switch off every frame is exactly what it was. In the software renderer the
-  mountains come into view only at the edge of the view distance; the Vulkan build can draw them
-  much farther out (next item).
+  world. Ranges are added to the ground as a pure function of the seed and the point, like
+  everything else. They have a sharp crest line with spurs and side valleys running down from it,
+  and they differ in width: broad massifs with the highest peaks (about 1,000 m, 1,300 m at the
+  most), narrow ridges, and gaps and passes between. Flanks are 20 to 30% steep on the median,
+  about 100% at the 99th percentile, 250% at the single worst place in a 4,000-chunk square, and
+  fall into a long foot that leaves the ground with zero slope. About a tenth of the land is under
+  a range. They are rock-coloured with banding on steep ground, snow above a noisy snow line on
+  the gentler slopes, and the trees stop at a tree line that depends on height and slope (the
+  chunks and the distant terrain use one rule). Towns, roads, lakes and airfields are never placed
+  in or next to a range, so they keep their flat ground (`tools/check-relief.sh` samples the world
+  with the layer off and on for three seeds and fails if a town, road, lake, airfield or lot that
+  is kept lies on lifted ground or within 18 m of it; the layer drops about 12 to 18% of the
+  towns, 17 to 24% of the connector roads, 12 to 19% of the lakes and 22 to 27% of the airfields).
+  The area within 7.2 km of the start is exactly the world without the layer (ranges grow in
+  from there). With the switch off every frame is exactly what it was. In the software renderer
+  the mountains come into view only at the edge of the view distance; the Vulkan build can draw
+  them much farther out (next item). A chunk in a range takes about 270 us to build against
+  135 us without the layer; elsewhere the layer costs 3 us.
 - **Distant terrain** (`FANG_VK_FAR=1` in `worldvk`, off by default; `examples/worldlib/src/farmap.rs`,
   `fangvk/shaders/far.frag`): beyond the chunks, the ground is not meshed at all. The CPU bakes a
   768 x 768 height map and colour map of the world round the camera (60 m texels, 46 km wide, from
-  the same height and colour functions the chunks use, about a third of a second for the first map),
-  and a full-screen fragment shader marches a ray through that height field for every pixel, with
-  sun shadows cast by the mountains, the same fog as the chunks and a fade into the sky at 15.8 km.
-  When the camera has moved an eighth of the map's width from its centre, the next map is baked in
-  the background, four rows a frame, and swapped in. With it on, ranges stand on the horizon from the
-  ground and from the air. It costs about 0.05 ms a frame at 1280x720 and 0.12 ms at 1920x1080 (one 12 s run each) on
-  the RTX 5080 through dzn. It lives in the Vulkan back end only; with it off every frame is
-  exactly what it was.
+  the same height and colour functions the chunks use, about 0.4 s for the first map; the height
+  has one game unit, 3 cm, to a step and reaches 1,960 m), and a full-screen fragment shader marches
+  a ray through that height field for every pixel, with sun shadows cast by the mountains, a little
+  fine noise on the ground, the same fog as the chunks and a fade into the sky at 15.8 km. Unless
+  `FANG_VK_SUN` says otherwise, the pass turns the sun down to 27 degrees above the horizon in the
+  west-south-west, so that the ranges have a lit and a shaded side and cast shadows (with the pass
+  off the light is the usual one). When the camera has moved an eighth of the map's width from its
+  centre, the next map is baked in the background, four rows a frame (2.1 ms on average, 3 ms at
+  the worst), and swapped in. With it on, ranges stand on the horizon from the ground and from
+  the air. It costs about 0.07 ms a frame at 1280x720 and 0.18 ms at 1920x1080 (one 12 s run each, a still
+  camera, view 48) on the RTX 5080 through dzn. It lives in the Vulkan
+  back end only; with it off every frame is exactly what it was.
 
-![A mountain range on the horizon, from 255 m up, with the distant terrain on](docs/far-terrain.png)
+![A range seen from 300 m up with the distant terrain on, in the low sun: crest, spurs, snow, and the shadow of one ridge on the next](docs/far-terrain.png)
 
 ![A 48-chunk view from the air](docs/far-view.png)
 

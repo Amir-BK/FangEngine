@@ -288,7 +288,19 @@ fn check_takeoff(r: &mut Report, k: usize) {
 fn check_circuit(r: &mut Report, k: usize) {
     let mut g = new_game(k);
     g.set_autopilot("circuit");
-    let id = format!("r{}", k);
+    circuit_run(r, g, &format!("r{}", k));
+}
+
+// `aircheck relief film X Y`: the scripted circuit as FANG_VK_START=X,Y,... with FANG_AUTOPILOT=circuit starts it (seed 0, "dead-signal"): the camera is put at
+// (X, Y) and the plane of the nearest airfield is boarded.
+fn check_film(r: &mut Report, x: f64, y: f64) {
+    let mut g = new_game(0);
+    g.put_camera(x, y, 4000.0, 0.0, -5.0);
+    g.set_autopilot("circuit");
+    circuit_run(r, g, "film");
+}
+
+fn circuit_run(r: &mut Report, mut g: Game, id: &str) {
     let mut t = 0.0f32;
     let mut airborne = false;
     let mut landing_phase = false;
@@ -413,17 +425,68 @@ fn check_crash(r: &mut Report) {
 }
 
 // ---------------------------------------------------------------- the mountain layer: the borders between chunks
-// `aircheck relief`: for 150 chunks inside the ranges (and their east and south neighbours) the ground along the shared edge, every 10 units,
-// computed from each of the two chunks' own contexts, is equal bit for bit.
+// `aircheck relief`: for 150 chunks inside the ranges, and 100 more on the steepest ground the layer has (a slope over 100% over 100 units
+// somewhere in the chunk), with their east and south neighbours, the ground along the shared edge, every 10 units, computed from each of the two
+// chunks' own contexts, is equal bit for bit.
+struct Seams {
+    borders: i32,
+    samples: i32,
+    bad: i32,
+    highest: f64,
+    steepest: f64,
+}
+
+fn seam_chunk(seed: &Seed, cache: &mut Cache, cx: i32, cy: i32, acc: &mut Seams) {
+    let a = Ctx::new(seed, cache, cx, cy);
+    let e = Ctx::new(seed, cache, cx + 1, cy);
+    let s = Ctx::new(seed, cache, cx, cy + 1);
+    let x = ((cx + 1) as f64) * 1000.0;
+    let y = ((cy + 1) as f64) * 1000.0;
+    for k in 0..101 {
+        let t = (k as f64) * 10.0;
+        let ga = a.ground(x, (cy as f64) * 1000.0 + t);
+        let gb = e.ground(x, (cy as f64) * 1000.0 + t);
+        let gc = a.ground((cx as f64) * 1000.0 + t, y);
+        let gd = s.ground((cx as f64) * 1000.0 + t, y);
+        acc.samples += 2;
+        if ga.to_bits() != gb.to_bits() {
+            acc.bad += 1;
+        }
+        if gc.to_bits() != gd.to_bits() {
+            acc.bad += 1;
+        }
+        if ga > acc.highest {
+            acc.highest = ga;
+        }
+        if gc > acc.highest {
+            acc.highest = gc;
+        }
+    }
+    acc.borders += 2;
+}
+
+// The steepest slope of the layer over the nodes of a chunk (100-unit steps).
+fn chunk_steepness(seed: &Seed, cx: i32, cy: i32) -> f64 {
+    let mut worst: f64 = 0.0;
+    for j in 0..10 {
+        for i in 0..10 {
+            let x = ((cx * 10 + i) as f64) * 100.0;
+            let y = ((cy * 10 + j) as f64) * 100.0;
+            let h = relief::height(seed, x, y);
+            let dx = (relief::height(seed, x + 100.0, y) - h).abs();
+            let dy = (relief::height(seed, x, y + 100.0) - h).abs();
+            worst = worst.max(dx).max(dy);
+        }
+    }
+    worst / 100.0
+}
+
 fn check_seams(r: &mut Report) {
     let mut seed = Seed::new("dead-signal");
     seed.relief = true;
     let mut cache = Cache::new();
+    let mut acc = Seams { borders: 0, samples: 0, bad: 0, highest: 0.0, steepest: 0.0 };
     let mut picked = 0;
-    let mut borders = 0;
-    let mut samples = 0;
-    let mut bad = 0;
-    let mut highest: f64 = 0.0;
     let mut j = -400;
     while j < 400 && picked < 150 {
         let mut i = -400;
@@ -431,44 +494,62 @@ fn check_seams(r: &mut Report) {
             let h = relief::height(&seed, ((i * 7) as f64) * 1000.0 + 500.0, ((j * 7) as f64) * 1000.0 + 500.0);
             if h > 1200.0 {
                 picked += 1;
-                let cx = i * 7;
-                let cy = j * 7;
-                let a = Ctx::new(&seed, &mut cache, cx, cy);
-                let e = Ctx::new(&seed, &mut cache, cx + 1, cy);
-                let s = Ctx::new(&seed, &mut cache, cx, cy + 1);
-                let x = ((cx + 1) as f64) * 1000.0;
-                let y = ((cy + 1) as f64) * 1000.0;
-                for k in 0..101 {
-                    let t = (k as f64) * 10.0;
-                    let ga = a.ground(x, (cy as f64) * 1000.0 + t);
-                    let gb = e.ground(x, (cy as f64) * 1000.0 + t);
-                    let gc = a.ground((cx as f64) * 1000.0 + t, y);
-                    let gd = s.ground((cx as f64) * 1000.0 + t, y);
-                    samples += 2;
-                    if ga.to_bits() != gb.to_bits() {
-                        bad += 1;
-                    }
-                    if gc.to_bits() != gd.to_bits() {
-                        bad += 1;
-                    }
-                    if ga > highest {
-                        highest = ga;
-                    }
-                    if gc > highest {
-                        highest = gc;
-                    }
-                }
-                borders += 2;
+                seam_chunk(&seed, &mut cache, i * 7, j * 7, &mut acc);
             }
             i += 1;
         }
         j += 1;
     }
-    r.check("s1", bad == 0 && borders >= 200, "heights along the shared edge of neighbouring chunks agree bit for bit", &format!("{} borders in the ranges, {} samples, {} different, highest ground sampled {} m", borders, samples, bad, fx((highest / GU) as f32, 0)));
+    // the steepest ground: chunks (on a grid of 3 chunks, in the ranges) whose steepest node step is over 100% of the spacing, the steepest first
+    // found by a pass that keeps the 100 worst
+    let mut steep: Vec<[f64; 3]> = Vec::new();
+    let mut j = -700;
+    while j < 700 {
+        let mut i = -700;
+        while i < 700 {
+            let h = relief::height(&seed, ((i * 3) as f64) * 1000.0 + 500.0, ((j * 3) as f64) * 1000.0 + 500.0);
+            if h > 600.0 {
+                let st = chunk_steepness(&seed, i * 3, j * 3);
+                if st > 1.0 {
+                    steep.push([(i * 3) as f64, (j * 3) as f64, st]);
+                }
+            }
+            i += 1;
+        }
+        j += 1;
+    }
+    steep.sort_by(|a, b| b[2].partial_cmp(&a[2]).unwrap());
+    let nsteep = steep.len().min(100);
+    for k in 0..nsteep {
+        if steep[k][2] > acc.steepest {
+            acc.steepest = steep[k][2];
+        }
+        seam_chunk(&seed, &mut cache, steep[k][0] as i32, steep[k][1] as i32, &mut acc);
+    }
+    r.check(
+        "s1",
+        acc.bad == 0 && acc.borders >= 200 && nsteep >= 20,
+        "heights along the shared edge of neighbouring chunks agree bit for bit",
+        &format!("{} borders in the ranges (100 of the chunks on the steepest ground, up to {}% over 100 units), {} samples, {} different, highest ground sampled {} m", acc.borders, fx((acc.steepest * 100.0) as f32, 0), acc.samples, acc.bad, fx((acc.highest / GU) as f32, 0)),
+    );
 }
 
 fn main() {
     let mut r = Report { fails: 0 };
+    let args: Vec<String> = std::env::args().collect();
+    for i in 1..args.len() {
+        if args[i] == "film" && i + 2 < args.len() {
+            let x = args[i + 1].parse::<f64>().unwrap_or(0.0);
+            let y = args[i + 2].parse::<f64>().unwrap_or(0.0);
+            check_film(&mut r, x, y);
+            if r.fails == 0 {
+                println!("ALL PASS");
+                return;
+            }
+            println!("{} FAILED", r.fails);
+            std::process::exit(1);
+        }
+    }
     if relief_on() {
         check_seams(&mut r);
     }

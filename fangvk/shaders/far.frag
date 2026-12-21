@@ -20,9 +20,9 @@ layout(set = 0, binding = 2) uniform Far {
 layout(location = 0) in vec2 v_ndc;
 layout(location = 0) out vec4 out_color;
 
-const int MAX_STEPS = 320;
+const int MAX_STEPS = 480;
 const int REFINE = 7;
-const int SHADOW_STEPS = 40;
+const int SHADOW_STEPS = 64;
 
 float g_extent;
 float g_texel;
@@ -106,7 +106,7 @@ float sun_shadow(vec3 p, vec3 l, float hmax) {
     if (l.y < 0.01) {
         return 0.0;
     }
-    float s_max = min((hmax - p.y) / l.y, 700.0);
+    float s_max = min((hmax - p.y) / l.y, 1800.0);
     float s = g_texel * 0.35;
     float res = 1.0;
     for (int i = 0; i < SHADOW_STEPS; i++) {
@@ -176,7 +176,7 @@ void main() {
             break;
         }
         float c = p.y - ground(p.xz);
-        float floor_step = 0.012 * t + 0.05;
+        float floor_step = 0.016 * t + 0.05;
         if (c < 0.0) {
             if (above) {
                 hit = true;
@@ -210,7 +210,7 @@ void main() {
     vec3 p = o + ray * t;
 
     // the surface: normal from the height field, colour from the colour map
-    float e = g_texel;
+    float e = 0.6 * g_texel;
     float hx = ground(p.xz + vec2(e, 0.0)) - ground(p.xz - vec2(e, 0.0));
     float hz = ground(p.xz + vec2(0.0, e)) - ground(p.xz - vec2(0.0, e));
     vec3 n = normalize(vec3(-hx, 2.0 * e, -hz));
@@ -223,7 +223,7 @@ void main() {
     float keep = (1.0 - smoothstep(30.0, 63.0, ground(p.xz))) * (1.0 - smoothstep(0.15, 0.4, steep));
     col = mix(col, v9.yzw, tex.a * ramp * 0.55 * keep);
     // water: the maps are a little below zero inside a lake
-    float wet = clamp(-ground(p.xz) / 0.012, 0.0, 1.0);
+    float wet = clamp(-ground(p.xz) / 0.006, 0.0, 1.0);
     col = mix(col, v10.rgb, wet);
     // detail the texels cannot hold: roughens the shading normal (more where the ground is steep) and varies the colour a little, less
     // and less with distance (it is far smaller than a pixel beyond a few kilometres)

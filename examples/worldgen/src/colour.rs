@@ -167,15 +167,25 @@ pub fn relief_colour(c: Rgb, height: f64, slope: f64, look: &Look, height_scale:
     mix3(c2, look.slope, (slope * 2.1).min(0.42) * exposure)
 }
 
-// The mountain layer's tint over relief_colour: bare rock where it is steep, paler rock above about 100 m, snow above about 190 m (the
-// line wanders with `jitter` in [0, 1) and snow slides off the steepest ground). Heights in game units, slope as a ratio.
-pub fn mountain_colour(c: Rgb, height: f64, slope: f64, jitter: f64, look: &Look) -> Rgb {
-    let rock = smooth(((slope - 0.14) / 0.2).max(0.0).min(1.0)) * 0.85;
-    let high = smooth(((height - 3000.0) / 3500.0).max(0.0).min(1.0));
-    let mut out = mix3(c, look.mhigh, high * 0.65);
-    out = mix3(out, look.mrock, rock);
-    let line = 6300.0 + (jitter - 0.5) * 1400.0;
-    let snow = smooth(((height - line) / 700.0).max(0.0).min(1.0)) * (1.0 - smooth(((slope - 0.3) / 0.25).max(0.0).min(1.0)) * 0.8);
+// The mountain layer's tint over relief_colour: one rule for the chunks and for the far map. Heights in game units (100 / 3 a metre),
+// `slope` a ratio over a fixed baseline (relief::slope_at), `jitter` slow noise in [0, 1) (a few hundred units), `fine` quicker noise in
+// [0, 1) (the far map, whose texels are too big for it, passes 0.5). From the bottom: the green gives way to rock at a ragged tree line
+// (about 125 m; scatter.rs has no trees above 190 m), rock shows on steep ground whatever the height and over most of the ground high up,
+// in bands (strata) of two tones that get paler with height, and snow settles above a noisy line (about 500 m) except where it is steep.
+pub fn mountain_colour(c: Rgb, height: f64, slope: f64, jitter: f64, fine: f64, look: &Look) -> Rgb {
+    let tree = 4200.0 + (jitter - 0.5) * 2400.0;
+    let alpine = smooth(clamp01((height - tree) / 5000.0));
+    let steep = smooth(clamp01((slope - 0.26) / 0.36));
+    let high = smooth(clamp01((height - 6000.0) / 14000.0));
+    let u = height / 380.0 + jitter * 5.0 + fine * 0.6;
+    let band = smooth(((u - u.floor()) * 2.0 - 1.0).abs());
+    let dark = mix3(look.mrock, [look.mrock[0] * 0.72, look.mrock[1] * 0.70, look.mrock[2] * 0.68], 0.8);
+    let pale = mix3(look.mrock, look.mhigh, high);
+    let rock = mix3(mix3(dark, look.mrock, high * 0.5), pale, band * 0.8 + 0.1);
+    let w = (alpine * 0.6).max(steep * 0.95);
+    let mut out = mix3(c, rock, w);
+    let line = 17000.0 + (jitter - 0.5) * 5200.0 + (fine - 0.5) * 900.0;
+    let snow = smooth(clamp01((height - line) / 3200.0)) * (1.0 - smooth(clamp01((slope - 0.46) / 0.4)) * 0.9);
     if snow > 0.0 {
         out = mix3(out, look.msnow, snow);
     }

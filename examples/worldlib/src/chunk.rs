@@ -7,6 +7,7 @@ use fang::math::Vec3;
 use worldgen::biome::{biome_weights, Weights};
 use worldgen::colour::{land_colour, mix3, mountain_colour, relief_colour, wet_shore, Look, LAKE_SAND, WET_BAND};
 use worldgen::hash::Seed;
+use worldgen::relief;
 use worldgen::noise::{smooth, vnoise2};
 use worldgen::terrain::{Cache, Ctx, HEIGHT_SCALE};
 
@@ -96,9 +97,17 @@ pub fn ground_colour(ctx: &Ctx, look: &Look, pal: &Pal, x: f64, y: f64, h: f64, 
         dirt = (1.0 - e / 210.0) * 0.55;
     }
     let c0 = land_colour(&ctx.seed, x, y, w, dirt, look);
-    let mut c1 = relief_colour(c0, h, slope, look, HEIGHT_SCALE);
+    let mut sl = slope;
+    let mut mount = -1.0;
     if ctx.seed.relief {
-        c1 = mountain_colour(c1, h, slope, vnoise2(x / 800.0, y / 800.0, 41), look);
+        mount = relief::slope_at(ctx.seed.sh, x, y);
+        if mount >= 0.0 {
+            sl = mount;
+        }
+    }
+    let mut c1 = relief_colour(c0, h, sl, look, HEIGHT_SCALE);
+    if mount >= 0.0 {
+        c1 = mountain_colour(c1, h, mount, vnoise2(x / 800.0, y / 800.0, 41), vnoise2(x / 130.0, y / 130.0, 42), look);
     }
     // wet bank and lake bed
     let g = ctx.depth(x, y);

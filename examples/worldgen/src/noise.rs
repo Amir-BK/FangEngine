@@ -37,6 +37,30 @@ pub fn vnoise_t(sh: u32, salt: u32, x: f64, y: f64, wave: f64) -> f64 {
     a * (1.0 - fy) + b * fy
 }
 
+// vnoise_t with its gradient: [value, d/dx, d/dy] (the smoothstep blend differentiated by hand; the value is vnoise_t's).
+pub fn vnoise_t_d(sh: u32, salt: u32, x: f64, y: f64, wave: f64) -> [f64; 3] {
+    let gx = x / wave;
+    let gy = y / wave;
+    let fx0 = gx.floor();
+    let fy0 = gy.floor();
+    let x0 = fx0 as i32;
+    let y0 = fy0 as i32;
+    let tx = gx - fx0;
+    let ty = gy - fy0;
+    let fx = smooth(tx);
+    let fy = smooth(ty);
+    let k = mix(sh, salt);
+    let a = corner(k, x0, y0);
+    let b = corner(k, x0 + 1, y0);
+    let c = corner(k, x0, y0 + 1);
+    let d = corner(k, x0 + 1, y0 + 1);
+    let ab = a * (1.0 - fx) + b * fx;
+    let cd = c * (1.0 - fx) + d * fx;
+    let dfx = 6.0 * tx * (1.0 - tx) / wave;
+    let dfy = 6.0 * ty * (1.0 - ty) / wave;
+    [ab * (1.0 - fy) + cd * fy, ((b - a) * (1.0 - fy) + (d - c) * fy) * dfx, (cd - ab) * dfy]
+}
+
 // vnoise(sh, salt, x, y, wave) of macro-biome.js: a + (b - a) * fx.
 pub fn vnoise_b(sh: u32, salt: u32, x: f64, y: f64, wave: f64) -> f64 {
     let gx = x / wave;

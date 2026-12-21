@@ -133,7 +133,8 @@ pub fn town_at(seed: &Seed, tx: i32, ty: i32) -> Town {
             return Town::none(tx, ty);
         }
     }
-    if !spawn && range_near(seed, (cx as f64) * OMT_F, (cy as f64) * OMT_F, TOWN_MARGIN) {
+    // the mountain layer: the town's streets and lots (they reach about size + FOOTPRINT_EXTRA lattice cells from its centre) stay clear of a range
+    if !spawn && range_near(seed, (cx as f64) * OMT_F, (cy as f64) * OMT_F, ((size as f64) + FOOTPRINT_EXTRA) * OMT_F + TOWN_MARGIN) {
         return Town::none(tx, ty);
     }
     Town { ok: true, tx: tx, ty: ty, cx: cx, cy: cy, size: size, class: class }
@@ -377,7 +378,7 @@ pub struct Runs {
     pub r: [[i32; 4]; 3],
 }
 
-fn connector_raw(seed: &Seed, ax: i32, ay: i32, bx: i32, by: i32, horizontal: bool) -> Runs {
+pub fn connector_raw(seed: &Seed, ax: i32, ay: i32, bx: i32, by: i32, horizontal: bool) -> Runs {
     let mut out = Runs { n: 0, r: [[0i32; 4]; 3] };
     if !hub_on_land(ax) || !hub_on_land(bx) {
         return out;

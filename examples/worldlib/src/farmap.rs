@@ -23,7 +23,7 @@ use crate::gfx::Pal;
 
 pub const N: usize = 768; // texels a side
 pub const TEXEL: f64 = 2000.0; // game units a texel (60 m)
-pub const HSPAN: f64 = 16384.0; // heights are stored as (h + HZERO) / HSPAN in 16 bits (0.25 game units a step)
+pub const HSPAN: f64 = 65535.0; // heights are stored as (h + HZERO) / HSPAN in 16 bits (one game unit a step: tops at 1,960 m)
 pub const HZERO: f64 = 32.0;
 pub const WATER: f64 = -1.5; // the lake surface, game units (chunk::WATER_Y): a texel inside a lake is this high
 pub const LAKE_SHARE: f64 = 0.75; // the disc of a lake as the map draws it, of the radius lake_for_region gives (the shore is irregular)
@@ -383,12 +383,19 @@ impl FarBaker {
             let h = self.back.texel_height(ii, jv).max(0.0);
             let gx = (self.back.texel_height(ii + 1, jv) - self.back.texel_height(ii - 1, jv)) / (2.0 * TEXEL);
             let gy = (self.back.texel_height(ii, jv + 1) - self.back.texel_height(ii, jv - 1)) / (2.0 * TEXEL);
-            let slope = (gx * gx + gy * gy).sqrt();
+            let mut slope = (gx * gx + gy * gy).sqrt();
+            let mut mount = -1.0;
+            if seed.relief {
+                mount = relief::slope_at(seed.sh, x, y);
+                if mount >= 0.0 {
+                    slope = mount;
+                }
+            }
             let w = field_weights(seed.sh, x, y);
             let c0 = base_colour(&seed, &self.look, x, y, &w);
             let mut c = relief_colour(c0, h, slope, &self.look, HEIGHT_SCALE);
-            if seed.relief {
-                c = mountain_colour(c, h, slope, vnoise2(x / 800.0, y / 800.0, 41), &self.look);
+            if mount >= 0.0 {
+                c = mountain_colour(c, h, mount, vnoise2(x / 800.0, y / 800.0, 41), 0.5, &self.look);
             }
             let col = pal.c(c);
             let k = (jj * N + i) * 4;

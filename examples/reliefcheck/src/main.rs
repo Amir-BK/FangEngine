@@ -18,7 +18,7 @@ use worldlib::farmap;
 use worldlib::gfx::Pal;
 use worldgen::hash::Seed;
 use worldgen::relief;
-use worldgen::roads::{connector, hub, town_at, OMT_F, TOWN_REGION};
+use worldgen::roads::{connector, connector_raw, hub, town_at, OMT_F, TOWN_REGION};
 use worldgen::terrain::{altitude_raw, spawn_mask, Cache, Ctx};
 use worldgen::zones::{lake_for_region, CHUNK_F};
 
@@ -102,8 +102,8 @@ fn map(name: &str, out: &str, size: i32, cpp: i32, ccx: i32, ccy: i32) {
             let h = coarse(&seed, x, y);
             let hx = coarse(&seed, x + unit, y) - coarse(&seed, x - unit, y);
             let hy = coarse(&seed, x, y + unit) - coarse(&seed, x, y - unit);
-            let shade = (-(hx + hy) * 0.0016).max(-40.0).min(40.0);
-            let g = (40.0 + 190.0 * (h / 9000.0).min(1.0) + shade).max(0.0).min(255.0) as u8;
+            let shade = (-(hx + hy) * 0.012).max(-90.0).min(90.0);
+            let g = (40.0 + 190.0 * (h / 30000.0).min(1.0) + shade).max(0.0).min(255.0) as u8;
             put_px(&mut img, size, size, px, py, [g, g, g]);
         }
     }
@@ -220,29 +220,71 @@ fn spots(name: &str, cx: f64, cy: f64, rr: f64) {
             }
             let x = (t.cx as f64) * OMT_F;
             let y = (t.cy as f64) * OMT_F;
+            // the nearest high ground (over 270 m) in 24 directions, and the highest ground on that ray
             let mut best_d = 1.0e9;
             let mut best_a = 0.0;
+            let mut best_h = 0.0;
             for k in 0..24 {
                 let a = 6.283185307179586 * (k as f64) / 24.0;
                 let mut d = 4000.0;
-                while d <= 60000.0 {
-                    if relief::height(&seed, x + d * a.cos(), y + d * a.sin()) > 2000.0 {
+                while d <= 150000.0 {
+                    if relief::height(&seed, x + d * a.cos(), y + d * a.sin()) > 9000.0 {
                         if d < best_d {
                             best_d = d;
                             best_a = a;
+                            let mut top = 0.0;
+                            let mut e = d;
+                            while e < d + 60000.0 {
+                                let h = relief::height(&seed, x + e * a.cos(), y + e * a.sin());
+                                if h > top {
+                                    top = h;
+                                }
+                                e += 1000.0;
+                            }
+                            best_h = top;
                         }
                         break;
                     }
                     d += 2000.0;
                 }
             }
-            if best_d > 60000.0 {
+            if best_d > 150000.0 {
                 continue;
             }
-            let mut line = format!("town class {} at ({}, {}): high ground {} units away towards {} deg (0 east, 90 south)", t.class, fx(x, 0), fx(y, 0), fx(best_d, 0), fx(best_a.to_degrees(), 0));
+            let mut line = format!("town class {} at ({}, {}): high ground (over 270 m) {} units away towards {} deg (0 east, 90 south), up to {} m on that line behind it", t.class, fx(x, 0), fx(y, 0), fx(best_d, 0), fx(best_a.to_degrees(), 0), fx(best_h / GU, 0));
             if t.class >= 1 {
                 let af = cache.air.get(&seed, &mut cache.towns, &mut cache.lakes, &t);
                 if af.ok {
+                    // the high ground (over 270 m) and the foot of the nearest range, as seen from the airfield's own centre
+                    let mut fd = 1.0e9;
+                    let mut fa = 0.0;
+                    let mut ft = 0.0;
+                    let mut foot = 1.0e9;
+                    for k in 0..72 {
+                        let a = 6.283185307179586 * (k as f64) / 72.0;
+                        let mut d = 1000.0;
+                        let mut top = 0.0;
+                        let mut first = 1.0e9;
+                        while d <= 150000.0 {
+                            let h = relief::height(&seed, af.cx + d * a.cos(), af.cy + d * a.sin());
+                            if h > 0.0 && first > 1.0e8 {
+                                first = d;
+                            }
+                            if h > top {
+                                top = h;
+                            }
+                            if h > 9000.0 && d < fd {
+                                fd = d;
+                                fa = a;
+                                ft = top;
+                            }
+                            d += 1000.0;
+                        }
+                        if first < foot {
+                            foot = first;
+                        }
+                    }
+                    line.push_str(&format!("; seen from the airfield: foot of the nearest range {} units away, high ground (over 270 m) {} units away towards compass {} deg, {} m high on that line", fx(foot, 0), fx(fd, 0), fx(((fa.to_degrees() + 90.0) + 360.0) % 360.0, 0), fx(ft / GU, 0)));
                     line.push_str(&format!("; airfield at ({}, {}) axis ({}, {}) alt {}, standing view yaw {} rad, looking at {} deg heading", fx(af.cx, 0), fx(af.cy, 0), fx(af.dx, 2), fx(af.dy, 2), fx(af.alt, 0), fx(Flight::arrival_at(&af).2 as f64, 3), fx(-(Flight::arrival_at(&af).2 as f64).to_degrees(), 0)));
                 }
             }
@@ -468,6 +510,501 @@ fn chunk_stats(name: &str) {
     }
 }
 
+
+// reliefcheck shape SEED: the layer alone over 2000 x 2000 chunks (a sample every 4 chunks) and, for the largest steps, a dense pass: heights in
+// metres, the share of the ground above 50 / 150 / 400 m, the slope (the 100-unit mesh's, as a ratio) inside the footprints, the largest
+// height step between adjacent mesh nodes (100 units) and between adjacent texels of the far map (2000 units), the highest point.
+fn shape(name: &str) {
+    let seed = seed_of(name, true);
+    let sh = seed.sh;
+    let mut n = 0u64;
+    let mut inside = 0u64;
+    let mut over = [0u64; 4];
+    let mut hmax = 0.0f64;
+    let mut hmax_at = (0.0f64, 0.0f64);
+    let mut slopes: Vec<f32> = Vec::new();
+    let mut steps2: Vec<f32> = Vec::new();
+    let mut best: Vec<[f64; 3]> = Vec::new();
+    for j in 0..500 {
+        for i in 0..500 {
+            let x = ((i * 4 - 1000) as f64) * CHUNK_F + 500.0;
+            let y = ((j * 4 - 1000) as f64) * CHUNK_F + 500.0;
+            let h = relief::height_at(sh, x, y);
+            n += 1;
+            if h > 0.0 {
+                inside += 1;
+                let gx = (relief::height_at(sh, x + 50.0, y) - relief::height_at(sh, x - 50.0, y)) / 100.0;
+                let gy = (relief::height_at(sh, x, y + 50.0) - relief::height_at(sh, x, y - 50.0)) / 100.0;
+                let sl = (gx * gx + gy * gy).sqrt();
+                slopes.push(sl as f32);
+                let s2 = (relief::height_at(sh, x + 2000.0, y) - h).abs().max((relief::height_at(sh, x, y + 2000.0) - h).abs());
+                steps2.push((s2 / 2000.0) as f32);
+                if sl > 0.9 || h > 20000.0 {
+                    best.push([x, y, sl]);
+                }
+            }
+            if h > 50.0 * GU {
+                over[0] += 1;
+            }
+            if h > 150.0 * GU {
+                over[1] += 1;
+            }
+            if h > 400.0 * GU {
+                over[2] += 1;
+            }
+            if h > 800.0 * GU {
+                over[3] += 1;
+            }
+            if h > hmax {
+                hmax = h;
+                hmax_at = (x, y);
+            }
+        }
+    }
+    let p50 = pct(&mut slopes, 0.5);
+    let p90 = pct(&mut slopes, 0.9);
+    let p99 = pct(&mut slopes, 0.99);
+    let smax = pct(&mut slopes, 1.0);
+    let t50 = pct(&mut steps2, 0.5);
+    let t99 = pct(&mut steps2, 0.99);
+    // the dense pass: 100 x 100 nodes round up to 60 of the steep or tall samples
+    let mut node_max = 0.0f64;
+    let mut node_at = (0.0f64, 0.0f64);
+    let mut slope_dense_max = 0.0f64;
+    let mut tex_max = 0.0f64;
+    let mut dense_n = 0u64;
+    let mut hdense = 0.0f64;
+    let stride = (best.len() / 60).max(1);
+    let mut k = 0;
+    while k < best.len() {
+        let x0 = best[k][0] - 5000.0;
+        let y0 = best[k][1] - 5000.0;
+        for b in 0..100 {
+            for a in 0..100 {
+                let x = x0 + (a as f64) * 100.0;
+                let y = y0 + (b as f64) * 100.0;
+                let h = relief::height_at(sh, x, y);
+                let dx = (relief::height_at(sh, x + 100.0, y) - h).abs();
+                let dy = (relief::height_at(sh, x, y + 100.0) - h).abs();
+                if dx.max(dy) > node_max {
+                    node_max = dx.max(dy);
+                    node_at = (x, y);
+                }
+                let hx = relief::height_at(sh, x + 2000.0, y);
+                let hy = relief::height_at(sh, x, y + 2000.0);
+                tex_max = tex_max.max((hx - h).abs()).max((hy - h).abs());
+                let sl = ((dx * dx + dy * dy).sqrt()) / 100.0;
+                slope_dense_max = slope_dense_max.max(sl);
+                hdense = hdense.max(h);
+                dense_n += 1;
+            }
+        }
+        k += stride;
+    }
+    println!("-- {} (layer only, {} samples of 4 chunks, footprints cover {}% of them)", name, n, fx(100.0 * (inside as f64) / (n as f64), 1));
+    println!(
+        "highest {} m at ({}, {}); above 50 m {}%, 150 m {}%, 400 m {}%, 800 m {}% of the ground; slope inside the footprints (100-unit step) median {}%, 90th {}%, 99th {}%, largest sample {}%",
+        fx(hmax / GU, 0),
+        fx(hmax_at.0, 0),
+        fx(hmax_at.1, 0),
+        fx(100.0 * (over[0] as f64) / (n as f64), 2),
+        fx(100.0 * (over[1] as f64) / (n as f64), 2),
+        fx(100.0 * (over[2] as f64) / (n as f64), 2),
+        fx(100.0 * (over[3] as f64) / (n as f64), 2),
+        fx(100.0 * p50, 0),
+        fx(100.0 * p90, 0),
+        fx(100.0 * p99, 0),
+        fx(100.0 * smax, 0)
+    );
+    println!(
+        "far texels (2000 units): median step slope {}%, 99th {}%; dense pass over {} nodes of the steep and tall places (highest {} m): largest step between adjacent mesh nodes {} m ({}% of 100 units, the steepest triangle edge), largest between texels 2000 units apart {} m ({}%)",
+        fx(100.0 * t50, 0),
+        fx(100.0 * t99, 0),
+        dense_n,
+        fx(hdense / GU, 0),
+        fx(node_max / GU, 2),
+        fx(100.0 * node_max / 100.0, 0),
+        fx(tex_max / GU, 1),
+        fx(100.0 * tex_max / 2000.0, 0)
+    );
+    println!("largest node step at ({}, {})", fx(node_at.0, 0), fx(node_at.1, 0));
+    let _ = slope_dense_max;
+}
+
+
+// ---------------------------------------------------------------- the settlements against the ranges, by direct sampling
+
+// The distance from a point to the nearest point where the layer is above 0, found by looking along 24 directions in steps of 100 units out
+// to `maxd` (maxd when there is none; 0 where the layer is above 0 at the point itself). Does not use the distance estimate.
+fn near_height(sh: u32, x: f64, y: f64, maxd: f64) -> f64 {
+    if relief::height_at(sh, x, y) > 0.0 {
+        return 0.0;
+    }
+    let mut best = maxd;
+    for k in 0..24 {
+        let a = 6.283185307179586 * (k as f64) / 24.0;
+        let ca = a.cos();
+        let sa = a.sin();
+        let mut d = 100.0;
+        while d < best {
+            if relief::height_at(sh, x + d * ca, y + d * sa) > 0.0 {
+                best = d;
+                break;
+            }
+            d += 100.0;
+        }
+    }
+    best
+}
+
+struct Dist {
+    v: Vec<f32>,
+}
+
+impl Dist {
+    fn new() -> Dist {
+        Dist { v: Vec::new() }
+    }
+    fn add(&mut self, d: f64) {
+        self.v.push(d as f32);
+    }
+    // "n 123: min 0 p10 .. median .. p90 .. max .." in the unit given (units / div)
+    fn text(&mut self, div: f64) -> String {
+        if self.v.len() == 0 {
+            return String::from("none");
+        }
+        let n = self.v.len();
+        let a = pct(&mut self.v, 0.0) / div;
+        let b = pct(&mut self.v, 0.1) / div;
+        let c = pct(&mut self.v, 0.5) / div;
+        let d = pct(&mut self.v, 0.9) / div;
+        let e = pct(&mut self.v, 1.0) / div;
+        format!("n {} min {} p10 {} median {} p90 {} max {}", n, fx(a, 2), fx(b, 2), fx(c, 2), fx(d, 2), fx(e, 2))
+    }
+}
+
+// reliefcheck settle SEED [HALF_KM]: every town, connector road, lake and airfield of a square of the world (centre (400000, 300000), half side HALF_KM
+// km, default 25), and the lots and airfield pads of one chunk in 9 of it, with the layer on and off. Prints how many each loses, how far the
+// ones it drops really are from the nearest ground the layer lifts (against the margin they were dropped for), and every kept one that is
+// closer than the safety distance (SAFE, 600 units) to such ground. The truth is the height itself, sampled around each item.
+fn settle(name: &str, half_km: f64) {
+    let on = seed_of(name, true);
+    let off = seed_of(name, false);
+    let sh = on.sh;
+    let half = half_km * 1000.0 * GU;
+    let cx0 = 400000.0;
+    let cy0 = 300000.0;
+    let safe = 600.0;
+    let span = (TOWN_REGION as f64) * OMT_F;
+    let tx0 = ((cx0 - half) / span).floor() as i32;
+    let tx1 = ((cx0 + half) / span).floor() as i32;
+    let ty0 = ((cy0 - half) / span).floor() as i32;
+    let ty1 = ((cy0 + half) / span).floor() as i32;
+    println!("-- {}: {} x {} km square, relief on against off (safety distance {} units = {} m)", name, fx(2.0 * half_km, 0), fx(2.0 * half_km, 0), fx(safe, 0), fx(safe / GU, 0));
+    // the area: how much of the ground is under a range, and within the margins of one (a grid sample every 1500 units)
+    {
+        let n = ((2.0 * half) / 1500.0) as i32;
+        let mut total = 0u64;
+        let mut under = 0u64;
+        let mut within = [0u64; 4];
+        let margins = [1200.0, 11000.0, 14000.0, 45000.0];
+        for j in 0..n {
+            for i in 0..n {
+                let x = cx0 - half + ((i as f64) + 0.5) * 1500.0;
+                let y = cy0 - half + ((j as f64) + 0.5) * 1500.0;
+                if x < -108000.0 {
+                    continue;
+                }
+                total += 1;
+                if relief::height_at(sh, x, y) > 0.0 {
+                    under += 1;
+                }
+                let d = relief::range_dist_at(sh, x, y);
+                for m in 0..4 {
+                    if d < margins[m] {
+                        within[m] += 1;
+                    }
+                }
+            }
+        }
+        println!(
+            "land area: {}% under a range; within 1200 units of one {}%, 11000 {}%, 14000 {}%, 45000 {}% (by the distance estimate)",
+            fx(100.0 * (under as f64) / (total as f64), 1),
+            fx(100.0 * (within[0] as f64) / (total as f64), 1),
+            fx(100.0 * (within[1] as f64) / (total as f64), 1),
+            fx(100.0 * (within[2] as f64) / (total as f64), 1),
+            fx(100.0 * (within[3] as f64) / (total as f64), 1)
+        );
+    }
+    // towns, connectors, airfields
+    let mut towns_off = 0;
+    let mut towns_on = 0;
+    let mut t_drop = Dist::new();
+    let mut t_keep = Dist::new();
+    let mut t_bad = 0;
+    let mut conn_off = 0;
+    let mut conn_on = 0;
+    let mut c_drop = Dist::new();
+    let mut c_bad = 0;
+    let mut c_keep = Dist::new();
+    let mut af_off = 0;
+    let mut af_on = 0;
+    let mut a_drop = Dist::new();
+    let mut a_keep = Dist::new();
+    let mut a_bad = 0;
+    let mut cache_off = Cache::new();
+    cache_off.air.on = true;
+    let mut cache_on = Cache::new();
+    cache_on.air.on = true;
+    for ty in ty0..(ty1 + 1) {
+        for tx in tx0..(tx1 + 1) {
+            let t0 = town_at(&off, tx, ty);
+            let t1 = town_at(&on, tx, ty);
+            if t0.ok {
+                towns_off += 1;
+            }
+            if t1.ok {
+                towns_on += 1;
+            }
+            if t0.ok {
+                let x = (t0.cx as f64) * OMT_F;
+                let y = (t0.cy as f64) * OMT_F;
+                let reach = ((t0.size as f64) + 2.5) * OMT_F;
+                let margin = reach + relief::TOWN_MARGIN;
+                let d = near_height(sh, x, y, 3.0 * margin + 4000.0);
+                if !t1.ok {
+                    t_drop.add(d / margin);
+                    if d > 1.5 * margin {
+                        println!("  town dropped, but lifted ground is {} margins away: ({}, {}) size {} estimate {}", fx(d / margin, 2), fx(x, 0), fx(y, 0), t0.size, fx(relief::range_dist_at(sh, x, y), 0));
+                    }
+                } else {
+                    t_keep.add(d / margin);
+                    if d < reach + safe {
+                        t_bad += 1;
+                    }
+                }
+            }
+            if t0.ok && t0.class >= 1 {
+                let a0 = cache_off.air.get(&off, &mut cache_off.towns, &mut cache_off.lakes, &t0);
+                if a0.ok {
+                    af_off += 1;
+                    // the airfield of the same town with the layer on (none when the town or its site was dropped)
+                    let mut kept = false;
+                    let mut a1 = a0;
+                    if t1.ok {
+                        a1 = cache_on.air.get(&on, &mut cache_on.towns, &mut cache_on.lakes, &t1);
+                        kept = a1.ok;
+                    }
+                    let d = near_height(sh, a0.cx, a0.cy, 3.0 * relief::AIR_MARGIN);
+                    if kept {
+                        af_on += 1;
+                        a_keep.add(d / relief::AIR_MARGIN);
+                        // its pads: every corner and the middle of the runway and the apron
+                        let p = a1.pads();
+                        for q in 0..2 {
+                            for ca in 0..9 {
+                                let fu = ((ca % 3) as f64) - 1.0;
+                                let fv = ((ca / 3) as f64) - 1.0;
+                                let x = p[q][0] + p[q][2] * p[q][4] * fu - p[q][3] * p[q][5] * fv;
+                                let y = p[q][1] + p[q][3] * p[q][4] * fu + p[q][2] * p[q][5] * fv;
+                                if near_height(sh, x, y, safe) < safe {
+                                    a_bad += 1;
+                                }
+                            }
+                        }
+                    } else {
+                        a_drop.add(d / relief::AIR_MARGIN);
+                    }
+                }
+            }
+            // connectors of this region: east and south
+            let a = hub(&off, tx, ty);
+            let e = hub(&off, tx + 1, ty);
+            let so = hub(&off, tx, ty + 1);
+            let a1 = hub(&on, tx, ty);
+            let e1 = hub(&on, tx + 1, ty);
+            let s1 = hub(&on, tx, ty + 1);
+            for pass in 0..2 {
+                let r0 = if pass == 0 { connector(&off, a.0, a.1, e.0, e.1, true) } else { connector(&off, a.0, a.1, so.0, so.1, false) };
+                let r1 = if pass == 0 { connector(&on, a1.0, a1.1, e1.0, e1.1, true) } else { connector(&on, a1.0, a1.1, s1.0, s1.1, false) };
+                if r0.n > 0 {
+                    conn_off += 1;
+                }
+                // a kept connector is the one the layer-on world has (its hubs may have moved where a town was dropped); a dropped one is
+                // measured as the layer-off world has it
+                let rk = if r1.n > 0 {
+                    r1
+                } else if pass == 0 {
+                    connector_raw(&on, a1.0, a1.1, e1.0, e1.1, true)
+                } else {
+                    connector_raw(&on, a1.0, a1.1, s1.0, s1.1, false)
+                };
+                if rk.n > 0 {
+                    // the nearest ground of the layer to the run, sampled every 400 units
+                    let mut dm = 1.0e9f64;
+                    for q in 0..rk.n {
+                        let rr = rk.r[q];
+                        let x0 = (rr[0] as f64) * OMT_F;
+                        let y0 = (rr[1] as f64) * OMT_F;
+                        let x1 = (rr[2] as f64) * OMT_F;
+                        let y1 = (rr[3] as f64) * OMT_F;
+                        let len = ((x1 - x0) * (x1 - x0) + (y1 - y0) * (y1 - y0)).sqrt();
+                        let steps = ((len / 400.0).ceil() as i32).max(1);
+                        for k in 0..(steps + 1) {
+                            let f = (k as f64) / (steps as f64);
+                            let d = near_height(sh, x0 + (x1 - x0) * f, y0 + (y1 - y0) * f, 4.0 * relief::ROAD_MARGIN);
+                            if d < dm {
+                                dm = d;
+                            }
+                        }
+                    }
+                    if r1.n > 0 {
+                        conn_on += 1;
+                        c_keep.add(dm / relief::ROAD_MARGIN);
+                        if dm < safe {
+                            c_bad += 1;
+                            println!("  kept road within {} units of lifted ground, first run ({}, {}) - ({}, {})", fx(dm, 0), fx((r1.r[0][0] as f64) * OMT_F, 0), fx((r1.r[0][1] as f64) * OMT_F, 0), fx((r1.r[0][2] as f64) * OMT_F, 0), fx((r1.r[0][3] as f64) * OMT_F, 0));
+                        }
+                    } else {
+                        c_drop.add(dm / relief::ROAD_MARGIN);
+                    }
+                }
+            }
+        }
+    }
+    println!("towns: {} off, {} on ({}% lost); a dropped town's distance to the nearest ground the layer lifts, in margins (reach of its streets + {}): {}", towns_off, towns_on, fx(100.0 * ((towns_off - towns_on) as f64) / (towns_off as f64), 1), fx(relief::TOWN_MARGIN, 0), t_drop.text(1.0));
+    println!("  kept towns, same measure: {}; kept towns with their reach + safety distance not clear of the layer: {}", t_keep.text(1.0), t_bad);
+    println!("connector roads: {} off, {} on ({}% lost); a dropped one's (as the layer-on hubs would have it) nearest approach to lifted ground, in margins ({}): {}", conn_off, conn_on, fx(100.0 * ((conn_off - conn_on) as f64) / (conn_off as f64), 1), fx(relief::ROAD_MARGIN, 0), c_drop.text(1.0));
+    println!("  kept roads, same measure: {}; kept roads closer than the safety distance: {}", c_keep.text(1.0), c_bad);
+    println!("airfields: {} off, {} on ({}% lost); a dropped one's distance from its centre to lifted ground, in margins ({}): {}", af_off, af_on, fx(100.0 * ((af_off - af_on) as f64) / (af_off as f64), 1), fx(relief::AIR_MARGIN, 0), a_drop.text(1.0));
+    println!("  kept airfields, same measure: {}; kept airfield pads (9 points of the runway and the apron) closer than the safety distance: {}", a_keep.text(1.0), a_bad);
+    // lakes
+    let mut lakes_off = 0;
+    let mut lakes_on = 0;
+    let mut l_drop = Dist::new();
+    let mut l_keep = Dist::new();
+    let mut l_bad = 0;
+    let rx0 = ((cx0 - half) / 8000.0).floor() as i32;
+    let rx1 = ((cx0 + half) / 8000.0).floor() as i32;
+    let ry0 = ((cy0 - half) / 8000.0).floor() as i32;
+    let ry1 = ((cy0 + half) / 8000.0).floor() as i32;
+    for ry in ry0..(ry1 + 1) {
+        for rx in rx0..(rx1 + 1) {
+            let l0 = lake_for_region(&off, rx, ry);
+            let l1 = lake_for_region(&on, rx, ry);
+            if let Some(l) = l0 {
+                lakes_off += 1;
+                let edge = l.r + 710.0;
+                let margin = edge + relief::LAKE_MARGIN;
+                // the nearest lifted ground to the disc: from the centre, less the radius
+                let d = (near_height(sh, l.x, l.y, 3.0 * margin + 20000.0) - edge).max(0.0);
+                match l1 {
+                    Some(_) => {
+                        lakes_on += 1;
+                        l_keep.add(d / relief::LAKE_MARGIN);
+                        if d < safe {
+                            l_bad += 1;
+                        }
+                    }
+                    None => l_drop.add(d / relief::LAKE_MARGIN),
+                }
+            } else if l1.is_some() {
+                lakes_on += 1; // a lake that only exists with the layer on (a town that was dropped gave way to it)
+            }
+        }
+    }
+    println!("lakes: {} off, {} on ({}% lost, a few come in where a dropped town made room); a dropped one's gap between its shore (radius + 710) and lifted ground, in margins ({}): {}", lakes_off, lakes_on, fx(100.0 * ((lakes_off - lakes_on) as f64) / (lakes_off as f64), 1), fx(relief::LAKE_MARGIN, 0), l_drop.text(1.0));
+    println!("  kept lakes, same measure: {}; kept lakes closer than the safety distance: {}", l_keep.text(1.0), l_bad);
+    // lots and pads of one chunk in 9
+    let mut lots_off = 0u64;
+    let mut lots_on = 0u64;
+    let mut apads_off = 0u64;
+    let mut apads_on = 0u64;
+    let mut p_bad = 0u64;
+    let mut p_dist = Dist::new();
+    let ccx0 = ((cx0 - half) / CHUNK_F) as i32;
+    let ccy0 = ((cy0 - half) / CHUNK_F) as i32;
+    let nch = ((2.0 * half) / CHUNK_F) as i32;
+    let mut cj = 0;
+    while cj < nch {
+        let mut ci = 0;
+        while ci < nch {
+            let cx = ccx0 + ci;
+            let cy = ccy0 + cj;
+            if (cx as f64) * CHUNK_F < -108000.0 {
+                ci += 9;
+                continue;
+            }
+            let ox = (cx as f64) * CHUNK_F;
+            let oy = (cy as f64) * CHUNK_F;
+            let c0 = Ctx::new(&off, &mut cache_off, cx, cy);
+            let c1 = Ctx::new(&on, &mut cache_on, cx, cy);
+            // lots whose centre is in this chunk (the context holds those of the neighbours too)
+            for k in 0..c0.npads {
+                let p = c0.pads[k];
+                let mx = (p[0] + p[2]) * 0.5;
+                let my = (p[1] + p[3]) * 0.5;
+                if mx >= ox && mx < ox + CHUNK_F && my >= oy && my < oy + CHUNK_F {
+                    lots_off += 1;
+                }
+            }
+            for k in 0..c0.rpads.len() {
+                let p = c0.rpads[k];
+                if p[0] >= ox && p[0] < ox + CHUNK_F && p[1] >= oy && p[1] < oy + CHUNK_F {
+                    lots_off += 1;
+                }
+            }
+            for k in 0..c1.npads {
+                let p = c1.pads[k];
+                let mx = (p[0] + p[2]) * 0.5;
+                let my = (p[1] + p[3]) * 0.5;
+                if mx >= ox && mx < ox + CHUNK_F && my >= oy && my < oy + CHUNK_F {
+                    lots_on += 1;
+                    for a in 0..9 {
+                        let x = p[0] + (p[2] - p[0]) * ((a % 3) as f64) * 0.5;
+                        let y = p[1] + (p[3] - p[1]) * ((a / 3) as f64) * 0.5;
+                        let d = near_height(sh, x, y, 4.0 * safe);
+                        p_dist.add(d);
+                        if d < safe {
+                            p_bad += 1;
+                        }
+                    }
+                }
+            }
+            for k in 0..c1.rpads.len() {
+                let p = c1.rpads[k];
+                if p[0] >= ox && p[0] < ox + CHUNK_F && p[1] >= oy && p[1] < oy + CHUNK_F {
+                    lots_on += 1;
+                    for a in 0..9 {
+                        let fu = ((a % 3) as f64) - 1.0;
+                        let fv = ((a / 3) as f64) - 1.0;
+                        let x = p[0] + p[2] * p[4] * fu - p[3] * p[5] * fv;
+                        let y = p[1] + p[3] * p[4] * fu + p[2] * p[5] * fv;
+                        let d = near_height(sh, x, y, 4.0 * safe);
+                        p_dist.add(d);
+                        if d < safe {
+                            p_bad += 1;
+                        }
+                    }
+                }
+            }
+            apads_off += c0.apads.len() as u64;
+            apads_on += c1.apads.len() as u64;
+            ci += 9;
+        }
+        cj += 9;
+    }
+    println!("lots (one chunk in 9): {} off, {} on ({}% lost); airfield pad rectangles in those chunks: {} off, {} on", lots_off, lots_on, fx(100.0 * ((lots_off - lots_on) as f64) / (lots_off.max(1) as f64), 1), apads_off, apads_on);
+    println!("  kept lots, 9 points each: distance to lifted ground (units, searched out to {}): {}; points closer than the safety distance: {}", fx(4.0 * safe, 0), p_dist.text(1.0), p_bad);
+    let bad = t_bad + c_bad + a_bad + l_bad + (p_bad as i32);
+    if bad == 0 {
+        println!("RESULT {}: no kept settlement within the safety distance of lifted ground", name);
+    } else {
+        println!("RESULT {}: {} kept items too close to lifted ground", name, bad);
+        std::process::exit(1);
+    }
+}
+
 // ---------------------------------------------------------------- the ceiling without the exclusion
 
 fn ceiling(name: &str) {
@@ -569,7 +1106,7 @@ fn ceiling(name: &str) {
 // second: in the ranges, and on the plain, with the layer on and off.
 fn bench(name: &str) {
     println!("-- {}: microseconds per chunk (15 x 15 chunks, second round with warm caches)", name);
-    let spots: [[i32; 2]; 2] = [[492, -138], [-20, 40]];
+    let spots: [[i32; 2]; 2] = [[500, 590], [-20, 40]];
     let look = Look::new();
     let pal = Pal::new();
     for sp in 0..2 {
@@ -809,7 +1346,8 @@ fn main() {
         for k in 0..steps {
             let x = x0 + dx / l * step * (k as f64);
             let y = y0 + dy / l * step * (k as f64);
-            println!("{} ({}, {}) layer {} m, foot at least {} units away", k, fx(x, 0), fx(y, 0), fx(relief::height(&seed, x, y) / GU, 0), fx(worldgen::relief::range_dist_at(seed.sh, x, y), 0));
+            let d = relief::shape_at(seed.sh, x, y);
+            println!("{} ({}, {}) layer {} m, foot at least {} units away; phi {} rc {} q {} ridges {}", k, fx(x, 0), fx(y, 0), fx(d[0] / GU, 0), fx(worldgen::relief::range_dist_at(seed.sh, x, y), 0), fx(d[1], 0), fx(d[2], 0), fx(d[3], 3), fx(d[4], 3));
         }
     } else if args[1] == "peaks" {
         // reliefcheck peaks SEED CX CY R: the highest points of the layer within R units of (CX, CY), at least 30000 units apart
@@ -824,7 +1362,7 @@ fn main() {
                 let x = cx + (i as f64) * 3000.0;
                 let y = cy + (j as f64) * 3000.0;
                 let h = relief::height(&seed, x, y);
-                if h < 4200.0 {
+                if h < 12000.0 {
                     continue;
                 }
                 let mut near = false;
@@ -871,6 +1409,11 @@ fn main() {
             let c = Ctx::new(&seed, &mut cache, (x / CHUNK_F).floor() as i32, (y / CHUNK_F).floor() as i32);
             println!("relief {}: ground {} units ({} m), layer {} units", if pass == 1 { "on" } else { "off" }, fx(c.ground(x, y), 0), fx(c.ground(x, y) / GU, 1), fx(relief::height(&seed, x, y), 0));
         }
+    } else if args[1] == "settle" {
+        let half = if args.len() > 3 { args[3].parse::<f64>().unwrap_or(25.0) } else { 25.0 };
+        settle(&name, half);
+    } else if args[1] == "shape" {
+        shape(&name);
     } else if args[1] == "layer" {
         layer_stats(&name);
     } else if args[1] == "stats" {

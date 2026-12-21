@@ -6,40 +6,67 @@
 // sea west of LAND_MIN_X (roads::hub_on_land): with the switch on, no town, no connector road, no lake and no airfield is placed
 // within a margin of a range, and the height is exactly 0 outside the ranges' footprints.
 //
-// The ranges are the bands round the n = 1/2 contour of a long-wave value noise (wavelength LONG, about 9 km): f = |2 n - 1| is 0 on
-// the crest line and the footprint is f < BAND (shrinking to nothing round the spawn). The height is
-//   HMAX * amp * smooth(1 - f / BAND) * (FLOOR + (1 - FLOOR) * crest),
-// amp: a slower noise, so the range rises and falls along its length; crest: two octaves of 1 - (2 n - 1)^2, so the flanks carry
-// sub-ridges and side valleys, not one smooth slope. The foot starts with a zero slope. f has a Lipschitz bound, so `range_dist` can say
-// how far a point is from the nearest footprint (at least) without looking around: that is what keeps the settlements out.
+// Where a range is. A long-wave value noise (wavelength LONG, about 10 km) is bent by a slow warp (so that its contours meander instead of
+// running in smooth loops) and g = 2 n - 1 is 0 on a contour: the crest line of a range. phi = |g| / |grad g| (with a floor under the
+// gradient, so that the flat tops and hollows of the noise are not taken for ranges) is about the distance to the crest line in game
+// units. The footprint is phi < rc, with rc the local half-width: a slower noise (SLOW) opens and closes it, so that a range is a broad
+// massif here, a narrow ridge there and has gaps (rc = 0: no range at all) between; rc is also 0 within the spawn's clear zone and grows to
+// RC_MAX over SPAWN_R1 beyond it. `field` is that (phi, rc); the height and the distance to the footprint both come from it, so they
+// cannot disagree.
+//
+// How high it is. q = 1 - phi / rc is 0 at the foot and 1 on the crest line. The height is
+//   Hs * q^1.75 * (DMIN + (1 - DMIN) * ridges)
+//   Hs: HMAX (a slow noise lowers it to AMP_LO of it) times (rc / RC_MAX)^0.75: a wide range is tall, a narrow one low, and the
+//       height does not outrun the flank's slope;
+//   q^1.75: a ridge line at the crest (the |g| gives it a crease) falling in concave flanks, steep high up and flattening into a long
+//       foot that leaves the ground with zero slope;
+//   ridges: four octaves of (1 - |2 n - 1|)^2, each rotated against the last (a bilinear value noise has creases along its grid) and
+//       each weighted by the one before it, so that the flanks carry spurs and side valleys, and the valleys stay smooth while the
+//       ridges get the detail; the weights 0.56, 0.24, 0.07 and 0.02 fall faster than the wavelengths (110, 42, 19 and 9 thousand
+//       units), or the finest octave would set the slope; the sum is bent by r (1.7 - 0.7 r), which fills the lows a little. The
+//       finest octave has a wavelength of 9000 units, 90 mesh nodes and 4.5 texels of the far map. The layer reaches about 1,000 m
+//       (1,300 m at most) and its flanks are 20 to 30% steep on the median, 100% at the 99th percentile, 250% at the worst place
+//       (reliefcheck shape).
 // Pure function of the seed and the point.
+//
+// How far it is. `range_dist_at` is the excess phi - rc over the size of its gradient (first order, taken on the same field: the distance to
+// the footprint where its edge is straight); inside the spawn's zone it is the distance to the zone's edge, SPAWN_R0 + SPAWN_CLEAR from the
+// spawn. A place is near a range if that is less than the margin of what is placed there. tools/check-relief.sh looks for the footprint
+// around every settlement by direct sampling (24 rays of 100 units' step) and fails if one is where the height is above 0 or closer than 600
+// units.
 
-use crate::noise::{smooth, soft_min, vnoise_t};
+use crate::noise::{clamp01, smooth, vnoise_t, vnoise_t_d};
 use crate::hash::Seed;
 
 pub const LONG: f64 = 330000.0; // wavelength of the noise that places the ranges
-pub const BAND: f64 = 0.09; // footprint: |2 n - 1| below this
-pub const HMAX: f64 = 13000.0; // crest height of the tallest range, game units (390 m)
-pub const SLOPE: f64 = 0.30; // the steepest the smooth flank of a range is meant to be
-pub const SLOW: f64 = 130000.0; // wavelength of the noise that raises and lowers a range along its length
-pub const WAVE_A: f64 = 52000.0; // the crest octaves
-pub const WAVE_B: f64 = 20000.0;
-pub const WAVE_C: f64 = 9500.0; // fine ridges and gullies on the flanks, a tenth of the height
-pub const FINE: f64 = 0.08;
-pub const FLOOR: f64 = 0.32; // the share of the height that every point of the footprint has
-pub const SPAWN_R0: f64 = 90000.0; // no range within this distance of the spawn, and they grow to full width at R0 + R1
+pub const WARP_WL: f64 = 140000.0; // the warp of that noise
+pub const WARP_AMP: f64 = 34000.0;
+pub const G0: f64 = 1.2e-6; // the floor under the gradient of g, per game unit (the noise's own is about 5e-6)
+pub const RC_MAX: f64 = 80000.0; // the widest half-width of a footprint, game units (2.4 km)
+pub const SLOW: f64 = 480000.0; // wavelength of the noise that widens and narrows a range
+pub const W_LO: f64 = 0.38; // the footprint has no width where that noise is below this, and its full width above W_LO + W_SPAN
+pub const W_SPAN: f64 = 0.36;
+pub const HMAX: f64 = 50000.0; // the highest crest, game units (1,500 m)
+pub const AMP_LO: f64 = 0.55; // the crest of a range is HMAX times this much plus the rest of it by a slow noise
+pub const AMP_WL: f64 = 210000.0;
+pub const DMIN: f64 = 0.12; // the share of the height a smooth flank (no ridges at all) has
+pub const OCT1: f64 = 110000.0; // the ridge octaves, wavelengths in game units
+pub const OCT2: f64 = 42000.0;
+pub const OCT3: f64 = 19000.0;
+pub const OCT4: f64 = 9000.0;
+pub const SPAWN_R0: f64 = 90000.0; // nothing changes within this distance of the spawn (2.7 km): no range, and no settlement is dropped
+pub const SPAWN_CLEAR: f64 = 150000.0; // the ranges start this far beyond it (7.2 km from the spawn: the scripted flights of tools/check-air.sh stay inside, and it is more than any margin) and grow to full width over SPAWN_R1
 pub const SPAWN_R1: f64 = 130000.0;
-pub const TOWN_MARGIN: f64 = 11000.0; // no town centre this close to a footprint
+pub const TOWN_MARGIN: f64 = 1200.0; // no town this close to a range, besides the reach of its own streets and lots (roads.rs)
 pub const ROAD_MARGIN: f64 = 3000.0; // no connector road this close
 pub const LAKE_MARGIN: f64 = 1700.0; // no lake (its radius plus this) this close
-pub const AIR_MARGIN: f64 = 14000.0; // no airfield centre this close
-// |grad f| <= 2 * sqrt(2) * 1.5 / LONG (the bilinear blend of smoothed corner values in [0, 1)), and the footprint's own shrinking near the
-// spawn adds BAND * 1.5 / SPAWN_R1
-const LIPSCHITZ: f64 = 2.0 * 1.4142135623730951 * 1.5 / LONG + BAND * 1.5 / SPAWN_R1;
+pub const AIR_MARGIN: f64 = 30000.0; // no airfield centre this close (0.9 km: the circuit is flown 80 m above the ground, 800 m beside the runway, and the foot of a range rises slowly)
+const DH: f64 = 300.0; // the step of the numerical gradient of the excess
+const GMIN: f64 = 0.5; // the estimate of the distance does not trust a gradient of the excess smaller than this
 
-// 0 within SPAWN_R0 of the spawn, 1 beyond SPAWN_R0 + SPAWN_R1.
+// The spawn's clear zone: 0 until SPAWN_R0 + SPAWN_CLEAR from the spawn, 1 beyond that plus SPAWN_R1.
 fn spawn_ramp(x: f64, y: f64) -> f64 {
-    let t = ((x * x + y * y).sqrt() - SPAWN_R0) / SPAWN_R1;
+    let t = ((x * x + y * y).sqrt() - (SPAWN_R0 + SPAWN_CLEAR)) / SPAWN_R1;
     if t <= 0.0 {
         return 0.0;
     }
@@ -49,47 +76,116 @@ fn spawn_ramp(x: f64, y: f64) -> f64 {
     smooth(t)
 }
 
-// How far inside the footprint's threshold a point is: positive outside, negative inside (|2 n - 1| minus the local band width).
-fn excess(sh: u32, x: f64, y: f64) -> f64 {
-    let f = (2.0 * vnoise_t(sh, 0x7e1f, x, y, LONG) - 1.0).abs();
-    f - BAND * spawn_ramp(x, y)
+// The layout at a point: [phi, u, v], the distance to the crest line (about, game units) and the warped place where the other noises are
+// read. Needs no more than the warp and the layout noise, so that the places that are surely outside every footprint are found at once.
+fn layout(sh: u32, x: f64, y: f64) -> [f64; 3] {
+    let na = vnoise_t_d(sh, 0x7e30, x, y, WARP_WL);
+    let nb = vnoise_t_d(sh, 0x7e31, x + 41000.0, y - 17000.0, WARP_WL);
+    let a2 = 2.0 * WARP_AMP;
+    let u = x + WARP_AMP * (2.0 * na[0] - 1.0);
+    let v = y + WARP_AMP * (2.0 * nb[0] - 1.0);
+    let ng = vnoise_t_d(sh, 0x7e1f, u, v, LONG);
+    // g = 2 n - 1 read at the warped place: the chain rule through the warp's Jacobian
+    let gu = 2.0 * ng[1];
+    let gv = 2.0 * ng[2];
+    let gx = gu * (1.0 + a2 * na[1]) + gv * (a2 * nb[1]);
+    let gy = gu * (a2 * na[2]) + gv * (1.0 + a2 * nb[2]);
+    let g = 2.0 * ng[0] - 1.0;
+    [g.abs() / (gx * gx + gy * gy + G0 * G0).sqrt(), u, v]
+}
+
+// The half-width of the footprint at a warped place (0: none).
+fn half_width(sh: u32, s: f64, u: f64, v: f64) -> f64 {
+    RC_MAX * s * smooth(clamp01((vnoise_t(sh, 0x7e20, u, v, SLOW) - W_LO) / W_SPAN))
+}
+
+// [phi, rc] at a point, for the distance estimate: phi - rc is positive outside the footprints. Where the width noise is under W_LO (no range
+// at all) rc goes on below 0 as a straight line, so that the excess keeps growing there instead of being phi alone, which is small near
+// every crest line, footprint or none.
+fn field(sh: u32, x: f64, y: f64) -> [f64; 2] {
+    let s = spawn_ramp(x, y);
+    if s <= 0.0 {
+        return [1.0e9, 0.0];
+    }
+    let l = layout(sh, x, y);
+    let t = (vnoise_t(sh, 0x7e20, l[1], l[2], SLOW) - W_LO) / W_SPAN;
+    if t < 0.0 {
+        return [l[0], RC_MAX * s * t];
+    }
+    [l[0], RC_MAX * s * smooth(clamp01(t))]
+}
+
+fn ridge(n: f64) -> f64 {
+    let r = 1.0 - (2.0 * n - 1.0).abs();
+    r * r
+}
+
+// The ridges of the flanks, 0 to 1: octave k is a ridge noise weighted by the octave before it.
+fn ridges(sh: u32, x: f64, y: f64) -> f64 {
+    let r1 = ridge(vnoise_t(sh, 0x7e40, x, y, OCT1));
+    let r2 = ridge(vnoise_t(sh, 0x7e41, 0.8 * x + 0.6 * y, 0.8 * y - 0.6 * x, OCT2)) * (0.25 + 0.75 * r1);
+    let r3 = ridge(vnoise_t(sh, 0x7e42, 0.28 * x + 0.96 * y, 0.28 * y - 0.96 * x, OCT3)) * (0.25 + 0.75 * r2);
+    let r4 = ridge(vnoise_t(sh, 0x7e43, 0.6 * y - 0.8 * x, -0.6 * x - 0.8 * y, OCT4)) * (0.25 + 0.75 * r3);
+    let r = 0.56 * r1 + 0.24 * r2 + 0.07 * r3 + 0.02 * r4;
+    r * (1.7 - 0.7 * r)
 }
 
 // The height the layer adds at a point (0 outside the footprints).
 pub fn height_at(sh: u32, x: f64, y: f64) -> f64 {
-    let s = spawn_ramp(x, y);
-    if s <= 0.0 {
-        return 0.0;
-    }
-    let f = (2.0 * vnoise_t(sh, 0x7e1f, x, y, LONG) - 1.0).abs();
-    let w = BAND * s;
-    if f >= w {
-        return 0.0;
-    }
-    let env = smooth(1.0 - f / w);
-    // how far the foot is from the crest here (to first order): the height is kept under what a slope of SLOPE can climb in that distance,
-    // so a band that the noise squeezes into a narrow ridge does not become a wall
-    let gx = (vnoise_t(sh, 0x7e1f, x + 200.0, y, LONG) - vnoise_t(sh, 0x7e1f, x - 200.0, y, LONG)) / 400.0;
-    let gy = (vnoise_t(sh, 0x7e1f, x, y + 200.0, LONG) - vnoise_t(sh, 0x7e1f, x, y - 200.0, LONG)) / 400.0;
-    let grad = 2.0 * (gx * gx + gy * gy).sqrt();
-    let reach = w / grad.max(1.0e-9);
-    let amp = 0.45 + 0.55 * vnoise_t(sh, 0x7e20, x, y, SLOW);
-    let a = 2.0 * vnoise_t(sh, 0x7e21, x, y, WAVE_A) - 1.0;
-    let b = 2.0 * vnoise_t(sh, 0x7e22, x, y, WAVE_B) - 1.0;
-    let crest = 0.72 * (1.0 - a * a) + 0.28 * (1.0 - b * b);
-    let hl = soft_min(HMAX * amp, SLOPE * reach / 1.5);
-    let c = 2.0 * vnoise_t(sh, 0x7e23, x, y, WAVE_C) - 1.0;
-    let fine = (1.0 - c.abs()) - 0.55;
-    hl * env * (FLOOR + (1.0 - FLOOR) * crest + FINE * fine)
+    shape_at(sh, x, y)[0]
 }
 
-// A lower bound for the distance from a point to the nearest footprint (0 inside one).
+// The height and the numbers it is made of: [height, phi, rc, q, ridges] (for reliefcheck).
+pub fn shape_at(sh: u32, x: f64, y: f64) -> [f64; 5] {
+    let s = spawn_ramp(x, y);
+    if s <= 0.0 {
+        return [0.0, 0.0, 0.0, 0.0, 0.0];
+    }
+    let l = layout(sh, x, y);
+    if l[0] >= RC_MAX * s {
+        return [0.0, l[0], 0.0, 0.0, 0.0];
+    }
+    let rc = half_width(sh, s, l[1], l[2]);
+    if l[0] >= rc {
+        return [0.0, l[0], rc, 0.0, 0.0];
+    }
+    let q = 1.0 - l[0] / rc;
+    let sq = q.sqrt();
+    let amp = AMP_LO + (1.0 - AMP_LO) * vnoise_t(sh, 0x7e21, l[1], l[2], AMP_WL);
+    let r = ridges(sh, l[1], l[2]);
+    let rr = (rc / RC_MAX).sqrt();
+    [HMAX * amp * rr * rr.sqrt() * q * sq * sq.sqrt() * (DMIN + (1.0 - DMIN) * r), l[0], rc, q, r]
+}
+
+// The slope of the layer at a point as the colours see it, a ratio over a fixed 200-unit baseline (not the mesh's own triangle, which
+// shifts with the grid: the chunks and the far map must agree), or -1 where the layer is 0 (there the ground's own slope is used).
+pub fn slope_at(sh: u32, x: f64, y: f64) -> f64 {
+    if height_at(sh, x, y) <= 0.0 {
+        return -1.0;
+    }
+    let gx = (height_at(sh, x + 100.0, y) - height_at(sh, x - 100.0, y)) / 200.0;
+    let gy = (height_at(sh, x, y + 100.0) - height_at(sh, x, y - 100.0)) / 200.0;
+    (gx * gx + gy * gy).sqrt()
+}
+
+// A distance to the nearest footprint (0 inside one): the excess phi - rc over the size of its gradient, which is about 1 (phi is a distance)
+// where the edge is straight.
 pub fn range_dist_at(sh: u32, x: f64, y: f64) -> f64 {
-    let e = excess(sh, x, y);
+    let r = (x * x + y * y).sqrt();
+    let start = SPAWN_R0 + SPAWN_CLEAR;
+    if r < start {
+        return start - r;
+    }
+    let f0 = field(sh, x, y);
+    let e = f0[0] - f0[1];
     if e <= 0.0 {
         return 0.0;
     }
-    e / LIPSCHITZ
+    let fx = field(sh, x + DH, y);
+    let fy = field(sh, x, y + DH);
+    let dx = (fx[0] - fx[1] - e) / DH;
+    let dy = (fy[0] - fy[1] - e) / DH;
+    e / (dx * dx + dy * dy).sqrt().max(GMIN)
 }
 
 pub fn height(seed: &Seed, x: f64, y: f64) -> f64 {

@@ -118,9 +118,15 @@ fn environment(reach: f32, far: f32, light: Vec3) -> Environment {
 }
 
 // FANG_VK_SUN=azimuth,elevation (degrees; azimuth 0 is north, 90 east): where the sun is, for the pictures that want long shadows. Unset: the
-// usual light, about 56 degrees up, which no mountain of this world shadows anything with.
-fn sun_direction() -> Vec3 {
-    let usual = Vec3::new(0.45, 0.85, 0.35);
+// usual light, about 56 degrees up, which no mountain of this world shadows anything with; with the distant terrain on (`far`) the sun is
+// FAR_SUN_ELEVATION degrees up in the west-south-west, so that the ranges stand in light and shade.
+fn sun_direction(far: bool) -> Vec3 {
+    let mut usual = Vec3::new(0.45, 0.85, 0.35);
+    if far {
+        let a = FAR_SUN_AZIMUTH * PI / 180.0;
+        let e = FAR_SUN_ELEVATION * PI / 180.0;
+        usual = Vec3::new(cos(e) * sin(a), sin(e), -cos(e) * cos(a));
+    }
     if let Ok(v) = std::env::var("FANG_VK_SUN") {
         let parts: Vec<&str> = v.split(',').collect();
         if parts.len() == 2 {
@@ -144,6 +150,8 @@ const FAR_TRIGGER: f64 = 0.125; // beyond this a new map is baked in the backgro
 const FAR_RADIUS_FRACTION: f64 = 0.34375; // 0.5 - FAR_TRIGGER - 1/32: what is always inside the maps round the camera
 const FAR_FOG_START: f32 = 0.15; // of the radius
 const FAR_FOG_END: f32 = 0.9;
+const FAR_SUN_AZIMUTH: f32 = 245.0; // the default sun of the far pass, degrees (see sun_direction)
+const FAR_SUN_ELEVATION: f32 = 27.0;
 const FAR_SHADOW_FLOOR: f32 = 0.55; // what is left of the light in the shade of a mountain
 const FAR_BIAS: f32 = 0.0; // renderer units the far ground is lowered inside the chunk view (to keep it from poking above the chunks)
 
@@ -425,7 +433,7 @@ impl Scene {
             tris_in_view: 0,
             far_on: env_on("FANG_VK_FAR"),
             far: None,
-            light: sun_direction(),
+            light: sun_direction(env_on("FANG_VK_FAR")),
         }
     }
 
