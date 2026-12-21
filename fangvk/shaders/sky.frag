@@ -1,8 +1,11 @@
 #version 450
+#ifdef LOOK
+#extension GL_GOOGLE_include_directive : require
+#endif
 // The sky: the view ray's elevation picks a colour from the horizon (the fog colour, which the distant scenery fades into)
 // up to the zenith colour, plus a soft glow towards the light.
 layout(push_constant) uniform Sky {
-    vec4 top;         // rgb
+    vec4 top;         // rgb (with LOOK, w of top, horizon and up: the eye's place in the world, x, z and y)
     vec4 horizon;     // rgb
     vec4 fwd_tan_x;   // xyz: camera forward, w: tan(fov_x / 2)
     vec4 right_tan_y; // xyz: camera right, w: tan(fov_y / 2)
@@ -13,9 +16,17 @@ layout(push_constant) uniform Sky {
 layout(location = 0) in vec2 v_ndc;
 layout(location = 0) out vec4 out_color;
 
+#ifdef LOOK
+#include "look.glsl"
+#endif
+
 void main() {
     vec3 ray = pc.fwd_tan_x.xyz + (v_ndc.x * pc.fwd_tan_x.w) * pc.right_tan_y.xyz - (v_ndc.y * pc.right_tan_y.w) * pc.up.xyz;
     ray = normalize(ray);
+#ifdef LOOK
+    out_color = vec4(lk_finish(lk_sky_full(ray, pc.light.xyz, vec3(pc.top.w, pc.up.w, pc.horizon.w))), 1.0);
+    return;
+#endif
     float t = clamp(ray.y / 0.55, 0.0, 1.0);
     t = t * (2.0 - t); // eases out: no visible edge at the horizon
     vec3 col = mix(pc.horizon.rgb, pc.top.rgb, t);

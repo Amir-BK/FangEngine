@@ -558,6 +558,7 @@ impl Scene {
             None => 0.0,
         };
         let env = environment(game.reach, far_radius, self.light);
+        gpu.look_origin(game.ox * 0.01, game.oy * 0.01);
         if let Err(e) = gpu.begin_frame(&self.camera, &env) {
             fail("begin_frame", e);
         }
@@ -726,6 +727,7 @@ fn new_game(host_streams: bool) -> Game {
         detail = n as i32;
     }
     game.world.set_detail(detail);
+    game.world.pal.rich = env_on("FANG_VK_LOOK"); // the richer look: smooth ground and houses with eaves, framed windows and chimneys
     game.onslaught.horde_cap = HORDE_CAP;
     game.onslaught.lod_dist = 5.0;
     if let Ok(v) = std::env::var("FANG_HORDE") {

@@ -7,18 +7,43 @@
 use crate::color::Color;
 use crate::math::Vec3;
 
+// What a triangle is made of. The software renderer does not look at it; the Vulkan backend's richer look (fangvk's look.frag) draws a
+// pattern for each. Set Batch::mat before adding triangles.
+pub const MAT_PLAIN: u8 = 0;
+pub const MAT_SIDING: u8 = 1;
+pub const MAT_BRICK: u8 = 2;
+pub const MAT_PLASTER: u8 = 3;
+pub const MAT_SHINGLE: u8 = 4;
+pub const MAT_TILE: u8 = 5;
+pub const MAT_GROUND: u8 = 6;
+pub const MAT_ASPHALT: u8 = 7;
+pub const MAT_GLASS: u8 = 8;
+pub const MAT_FOLIAGE: u8 = 9;
+pub const MAT_WATER: u8 = 10;
+pub const MAT_WOOD: u8 = 11;
+pub const MAT_BARK: u8 = 12;
+pub const MAT_ROCK: u8 = 13;
+pub const MAT_CONCRETE: u8 = 14;
+pub const MAT_DIRT: u8 = 15;
+
 pub struct Batch {
     pub positions: Vec<Vec3>,
     pub indices: Vec<u32>,
     pub colors: Vec<Color>, // one per triangle
     pub normals: Vec<Vec3>, // one per triangle, unit length (ZERO for a degenerate triangle)
+    pub mats: Vec<u8>,      // one per triangle (MAT_ constants)
+    pub mat: u8,            // what the next triangles are made of
+    // The first vertices of the batch may carry a colour and a normal of their own (both lists the same length, or empty): a renderer
+    // that can blend across a triangle uses them in place of the triangle's, so that rolling ground shows no facets.
+    pub smooth_colors: Vec<Color>,
+    pub smooth_normals: Vec<Vec3>,
     pub center: Vec3,       // bounding sphere
     pub radius: f32,
 }
 
 impl Batch {
     pub fn new() -> Batch {
-        Batch { positions: Vec::new(), indices: Vec::new(), colors: Vec::new(), normals: Vec::new(), center: Vec3::ZERO, radius: 0.0 }
+        Batch { positions: Vec::new(), indices: Vec::new(), colors: Vec::new(), normals: Vec::new(), mats: Vec::new(), mat: MAT_PLAIN, smooth_colors: Vec::new(), smooth_normals: Vec::new(), center: Vec3::ZERO, radius: 0.0 }
     }
     pub fn add_vertex(&mut self, p: Vec3) -> u32 {
         self.positions.push(p);
@@ -33,6 +58,7 @@ impl Batch {
         self.indices.push(b);
         self.indices.push(c);
         self.colors.push(color);
+        self.mats.push(self.mat);
         self.normals.push((pb - pa).cross(pc - pa).normalized());
     }
     // A quad a-b-c-d (CCW seen from the front) as two triangles.

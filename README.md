@@ -322,6 +322,12 @@ biplane stands on the apron: walk up, press `F` to board, and fly.
   the air. It costs about 0.07 ms a frame at 1280x720 and 0.18 ms at 1920x1080 (one 12 s run each, a still
   camera, view 48) on the RTX 5080 through dzn. It lives in the Vulkan
   back end only; with it off every frame is exactly what it was.
+- **The richer look** (`FANG_VK_LOOK=1`, off by default; `fangvk/shaders/look.frag`, `fangvk/src/gpu/look.rs`):
+  the sun casts shadows, the sky lights the shaded sides and has clouds that shade the ground, and
+  every surface has a pattern (boards, bricks, shingles, corrugated tiles, asphalt, grass, bark) worked out
+  in the shader from its place in the world, so there are still no texture files. The ground is
+  shaded smoothly, and houses get eaves, chimneys, framed windows on all four sides and a porch. With it off every
+  frame is exactly what it was, and the software renderer does not have it. Picture: [docs/look-street.png](docs/look-street.png).
 - **Distant trees** (`FANG_VK_TREES=1` with `FANG_VK_FAR=1`, off by default; `FANG_VK_TREES_KM`, default
   8, at most 12; `examples/worldlib/src/farforest.rs`, `examples/worldvk/src/trees.rs`,
   `fangvk/shaders/tree.vert`): beyond the chunks with real trees the forest goes on as stand-ins, two

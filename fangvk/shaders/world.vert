@@ -4,7 +4,15 @@
 // below turn it into Vulkan's (y down, depth 0..w) with a reversed depth range, so that near is 1 and far is 0 and a float
 // depth buffer keeps its precision to the far plane.
 layout(location = 0) in vec3 in_pos;
+#ifdef LOOK
+layout(location = 1) in vec4 in_normal4; // the fourth: the material
+#define in_normal in_normal4.xyz
+#define FLAT
+layout(location = 3) flat out float v_mat;
+#else
 layout(location = 1) in vec3 in_normal;
+#define FLAT flat
+#endif
 layout(location = 2) in vec4 in_color;
 
 layout(push_constant) uniform Frame {
@@ -15,14 +23,17 @@ layout(push_constant) uniform Frame {
     vec4 fog_color;        // rgb
 } pc;
 
-layout(location = 0) flat out vec3 v_normal;
-layout(location = 1) flat out vec3 v_color;
+layout(location = 0) FLAT out vec3 v_normal;
+layout(location = 1) FLAT out vec3 v_color;
 layout(location = 2) out vec3 v_rel; // position relative to the camera
 
 void main() {
     vec3 world = in_pos + pc.offset_fog_start.xyz;
     vec4 c = pc.vp * vec4(world, 1.0);
     gl_Position = vec4(c.x, -c.y, (c.w - c.z) * 0.5, c.w);
+#ifdef LOOK
+    v_mat = in_normal4.w * 127.0;
+#endif
     v_normal = in_normal;
     v_color = in_color.rgb;
     v_rel = world - pc.cam_fog_end.xyz;

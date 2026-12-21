@@ -16,7 +16,15 @@
 // and apron lying on the far ground (a quad; its length, width, slope and direction are in the record, see the road branch below and
 // worldlib's farroads.rs). The ring of a road strip is the trees' (the built square of chunks), the strip's position being its middle's.
 layout(location = 0) in vec3 in_pos;
+#ifdef LOOK
+layout(location = 1) in vec4 in_normal4; // the fourth: the material
+#define in_normal in_normal4.xyz
+#define FLAT
+layout(location = 3) flat out float v_mat;
+#else
 layout(location = 1) in vec3 in_normal;
+#define FLAT flat
+#endif
 layout(location = 2) in vec4 in_color;
 layout(location = 3) in vec4 in_at;
 layout(location = 4) in vec4 in_tint;
@@ -29,14 +37,17 @@ layout(push_constant) uniform Frame {
     vec4 fog_color;        // rgb, w: the ring
 } pc;
 
-layout(location = 0) flat out vec3 v_normal;
-layout(location = 1) flat out vec3 v_color;
+layout(location = 0) FLAT out vec3 v_normal;
+layout(location = 1) FLAT out vec3 v_color;
 layout(location = 2) out vec3 v_rel; // position relative to the camera
 
 const float ROAD_LIFT = 0.06;           // renderer units (a hundred game units each): 6 game units
 const float ROAD_LIFT_PER_UNIT = 3.0e-4; // more for every unit of distance from the eye (0.3 m a kilometre: 1.3 m at 4 km, 3.8 m at 12 km)
 
 void main() {
+#ifdef LOOK
+    v_mat = 9.0; // leaves
+#endif
     float ring = pc.fog_color.w;
     float mode = floor(ring / 4194304.0);
     ring -= mode * 4194304.0;
@@ -78,6 +89,9 @@ void main() {
         // the depth of the ground it marched to, and that depth is only good to a fraction of the distance, so a strip at the ground's own
         // height fights it in a dither (found by trial: 6 game units and 10 more for every kilometre leave a runway whole at 1 to 3 km and a street
         // whole near the chunks, less shows the ground through it).
+#ifdef LOOK
+        v_mat = 7.0; // asphalt
+#endif
         float hl = float(packed_turn & 255u) * 0.04;
         float hwid = float(road_w) * 0.04;
         float sz = floor(in_tint.a * 255.0 + 0.5);
@@ -102,6 +116,9 @@ void main() {
         float wall = (float(sb >> 6) + 1.0) * 0.9 + 0.1;
         float rise = in_tint.a * 255.0 * 0.03;
         bool roof = in_color.a < 0.5;
+#ifdef LOOK
+        v_mat = roof ? 4.0 : 3.0; // shingles, plaster
+#endif
         float py = in_pos.y <= 1.0 ? in_pos.y * wall : wall + (in_pos.y - 1.0) * rise;
         vec3 q = vec3(in_pos.x * hw, py, in_pos.z * hd);
         vec3 hworld = vec3(wx + q.x * cs + q.z * sn, ground + q.y, wz - q.x * sn + q.z * cs);

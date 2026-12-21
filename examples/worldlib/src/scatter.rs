@@ -5,7 +5,7 @@
 // stand-in (two flat cones, farforest.rs and worldvk's trees.rs: the same height, crown width and colour), no rocks and no collision. So
 // nothing appears or vanishes where the detailed chunks end: a tree only changes its shape there.
 
-use fang::batch::Batch;
+use fang::batch::{Batch, MAT_BARK, MAT_FOLIAGE, MAT_PLAIN, MAT_ROCK};
 use fang::color::Color;
 use worldgen::biome::{DESERT, SWAMP};
 use worldgen::hash::roll;
@@ -101,6 +101,7 @@ pub fn add_scatter(b: &mut Batch, ctx: &Ctx, pal: &Pal, hn: &[f32; 121], obs: &m
                     continue;
                 }
             }
+            b.mat = MAT_PLAIN;
             let seed_h = roll(gx, gy, 24);
             if !detail {
                 if is_tree {
@@ -117,6 +118,7 @@ pub fn add_scatter(b: &mut Batch, ctx: &Ctx, pal: &Pal, hn: &[f32; 121], obs: &m
                     } else {
                         mean_tinted(pal.leaf[0], pal.leaf[1], ts.tint)
                     };
+                    b.mat = MAT_FOLIAGE;
                     far_tree(b, lx, ly, h, th, ratio * th, col);
                 } else {
                     let ch = 70.0 + 70.0 * seed_h;
@@ -129,7 +131,9 @@ pub fn add_scatter(b: &mut Batch, ctx: &Ctx, pal: &Pal, hn: &[f32; 121], obs: &m
                 let swamp = bi == SWAMP;
                 let trunk_col = if swamp { pal.cypress_trunk } else { pal.trunk };
                 let th = if swamp { ts.height * 1.15 } else { ts.height };
+                b.mat = MAT_BARK;
                 prism(b, lx, ly, h - 4.0, ts.trunk_r, ts.trunk_h * 1.15 + 4.0, 4, false, trunk_col);
+                b.mat = MAT_FOLIAGE;
                 let mut tree = Obstacle::circle(KIND_TRUNK, x, y, ts.trunk_r, h - 4.0, h + ts.trunk_h * 1.15);
                 if ts.kind == PINE && !swamp {
                     for i in 0..3 {
@@ -172,6 +176,7 @@ pub fn add_scatter(b: &mut Batch, ctx: &Ctx, pal: &Pal, hn: &[f32; 121], obs: &m
             } else {
                 let r = 18.0 + 40.0 * seed_h;
                 let sq = 0.65 + 0.3 * roll(gx, gy, 25);
+                b.mat = MAT_ROCK;
                 let shade = 0.85 + 0.25 * roll(gx, gy, 26);
                 blob(b, lx, ly, h + r * 0.1, r, r * sq, r * (0.8 + 0.3 * roll(gx, gy, 27)), 6, (gx * 13 + gy * 7) as u32, tinted(pal.rock, shade));
                 obs.push(Obstacle::circle(KIND_ROCK, x, y, r * 0.9, h, h + r * 0.1 + r * sq));

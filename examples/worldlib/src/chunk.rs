@@ -1,7 +1,7 @@
 // chunk - one 1000-unit chunk of the world turned into a fang Batch: terrain on the 100-unit relief nodes (one fang unit per
 // node), water, roads, buildings, trees and rocks. Also the height of the mesh itself, which the camera collides with.
 
-use fang::batch::Batch;
+use fang::batch::{Batch, MAT_GROUND, MAT_PLAIN, MAT_WATER};
 use fang::color::Color;
 use fang::math::Vec3;
 use worldgen::biome::{biome_weights, Weights};
@@ -130,6 +130,36 @@ fn water_colour(pal: &Pal, deepness: f64) -> Color {
     pal.c(mix3(pal.water_shallow, pal.water_deep, smooth(t)))
 }
 
+// The ground nodes' own colours and normals, for a renderer that blends them across the triangles. Both are functions of the place, so
+// the chunks on either side of an edge agree. The heights just outside the chunk come from the same relief; a lot's pad that only the
+// neighbour knows can turn a normal at the edge by a hair.
+fn smooth_ground(b: &mut Batch, ctx: &Ctx, look: &Look, pal: &Pal, hn: &[f32; 121], ox: f64, oy: f64) {
+    let n = NODES as i32;
+    for j in 0..n {
+        for i in 0..n {
+            let x = ox + (i as f64) * 100.0;
+            let y = oy + (j as f64) * 100.0;
+            let mut h = [0.0f64; 4];
+            for k in 0..4 {
+                let ii = i + if k == 0 { -1 } else if k == 1 { 1 } else { 0 };
+                let jj = j + if k == 2 { -1 } else if k == 3 { 1 } else { 0 };
+                if ii >= 0 && ii < n && jj >= 0 && jj < n {
+                    h[k] = hn[(jj * n + ii) as usize] as f64;
+                } else {
+                    let px = ox + (ii as f64) * 100.0;
+                    let py = oy + (jj as f64) * 100.0;
+                    h[k] = ctx.ground(px, py) + ctx.bed(px, py);
+                }
+            }
+            let gx = (h[1] - h[0]) / 200.0;
+            let gy = (h[3] - h[2]) / 200.0;
+            b.smooth_normals.push(Vec3::new(-gx as f32, 1.0, -gy as f32).normalized());
+            let w = biome_weights(&ctx.seed, x, y);
+            b.smooth_colors.push(ground_colour(ctx, look, pal, x, y, hn[(j * n + i) as usize] as f64, (gx * gx + gy * gy).sqrt(), w));
+        }
+    }
+}
+
 // `detail` false builds the far variant: the same terrain and water, trees as the distant forest's two-cone shape, no rocks, no kerbs, dashes, doors or windows (houses are
 // plain boxes with roofs, roads asphalt only, airfields without their markings).
 pub fn build(seed: &Seed, cache: &mut Cache, look: &Look, pal: &Pal, cx: i32, cy: i32, detail: bool) -> Chunk {
@@ -155,6 +185,9 @@ pub fn build(seed: &Seed, cache: &mut Cache, look: &Look, pal: &Pal, cx: i32, cy
             b.add_vertex(pt((i as f64) * 100.0, ch.hn[j * NODES + i] as f64, (j as f64) * 100.0));
         }
     }
+    if pal.rich {
+        smooth_ground(&mut b, &ctx, look, pal, &ch.hn, ox, oy);
+    }
     let up = Vec3::new(0.0, -1.0, 0.0);
     for j in 0..CELLS {
         for i in 0..CELLS {
@@ -174,6 +207,7 @@ pub fn build(seed: &Seed, cache: &mut Cache, look: &Look, pal: &Pal, cx: i32, cy
             let ha = (h00 + h01 + h10) / 3.0;
             let sa = (((h10 - h00) * (h10 - h00) + (h01 - h00) * (h01 - h00)).sqrt()) / 100.0;
             let ca = ground_colour(&ctx, look, pal, ox + ((i as f64) + 0.3333) * 100.0, oy + ((j as f64) + 0.3333) * 100.0, ha, sa, w);
+            b.mat = MAT_GROUND;
             b.add_tri(v00, v01, v10, ca);
             let hb = (h10 + h01 + h11) / 3.0;
             let sb = (((h11 - h01) * (h11 - h01) + (h11 - h10) * (h11 - h10)).sqrt()) / 100.0;
@@ -189,6 +223,7 @@ pub fn build(seed: &Seed, cache: &mut Cache, look: &Look, pal: &Pal, cx: i32, cy
                 let c = b.add_vertex(pt(x0, wy, y0 + 100.0));
                 let d = b.add_vertex(pt(x0 + 100.0, wy, y0));
                 let e = b.add_vertex(pt(x0 + 100.0, wy, y0 + 100.0));
+                b.mat = MAT_WATER;
                 let wa = water_colour(pal, ctx.deepness(ox + x0 + 33.3, oy + y0 + 33.3));
                 let wb = water_colour(pal, ctx.deepness(ox + x0 + 66.7, oy + y0 + 66.7));
                 tri_out(&mut b, a, c, d, up, wa);
@@ -196,13 +231,14 @@ pub fn build(seed: &Seed, cache: &mut Cache, look: &Look, pal: &Pal, cx: i32, cy
             }
         }
     }
+    b.mat = MAT_PLAIN;
     let mut lift = vec![0u8; LIFT_N * LIFT_N];
     town::add_roads(&mut b, &ctx, pal, &ch.hn, &mut lift, cx, cy, detail);
     town::add_organic_roads(&mut b, &ctx, pal, &ch.hn, &mut lift, cx, cy, detail);
     let mut obs: Vec<Obstacle> = Vec::new();
     airfield::add_airfields(&mut b, &ctx, pal, &ch.hn, &mut lift, &mut obs, cx, cy, detail);
     ch.lift = lift;
-    town::add_buildings(&mut b, &ctx, pal, &mut obs, cx, cy);
+    town::add_buildings(&mut b, &ctx, pal, &mut obs, cx, cy, detail);
     scatter::add_scatter(&mut b, &ctx, pal, &ch.hn, &mut obs, cx, cy, detail);
     b.finish();
     ch.tris = b.triangle_count() as u32;

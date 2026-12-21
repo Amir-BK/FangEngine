@@ -1,0 +1,697 @@
+// fangvk::gpu::look - the richer look (FANG_VK_LOOK=1): the sun casts shadows, every material has a pattern, the sky has clouds. Off by
+// default, and then nothing here runs and every frame is what it was.
+//
+// A program draws exactly as before. Every opaque draw call also leaves a note of what it drew (Caster), and when the frame ends the
+// notes are drawn once more from the sun into four shadow maps, each for a larger square round the camera (CASCADES), in a command
+// buffer of their own that goes to the queue in front of the frame's. So the frame can be recorded first and the shadows after it, and
+// a mesh behind the camera still throws its shadow into the picture (the note is made before the draw call's own frustum test).
+//
+// The scenery's pipelines have a twin here with the same state, the shaders of the look and one descriptor set: the shadow maps (one
+// depth image in four tiles) and a uniform block with the four matrices. The far pass has a twin too, with its own old set.
+
+use super::*;
+
+pub const CASCADES: usize = 4;
+const RADII: [f32; CASCADES] = [9.0, 34.0, 120.0, 330.0]; // half the side of each map's square, renderer units (3 m)
+const MAP_SIDE: i32 = 4096; // the whole image; a tile is half of it each way
+const TILE: i32 = MAP_SIDE / 2;
+const REACH_UP: f32 = 160.0; // how far towards the sun beyond the square something can still throw a shadow into it
+const BLOCK_BYTES: usize = CASCADES * 64 + 32;
+const LOOK_MODULES: usize = 8;
+const LOOK_PIPES: usize = 8;
+
+const P_SKY: usize = 0;
+const P_WORLD: usize = 1;
+const P_HORDE: usize = 2;
+const P_BLEND: usize = 3;
+const P_TREES: usize = 4;
+const P_FAR: usize = 5;
+const P_SHADOW: usize = 6;
+const P_SHADOW_HORDE: usize = 7;
+
+// Something a frame drew that throws a shadow: `verts` vertices at `offset` of `buffer`, moved by `at`; with `count` above 0 a crowd of
+// that many instances whose records start at `inst` of the same buffer (a crowd has no bounding sphere: radius below 0).
+#[derive(Clone, Copy)]
+struct Caster {
+    buffer: u64,
+    offset: u64,
+    verts: u32,
+    inst: u64,
+    count: u32,
+    at: Vec3,
+    center: Vec3,
+    radius: f32,
+}
+
+pub struct Look {
+    pub on: bool,
+    origin: [f32; 2], // where the renderer's origin is in the world, repeating every 4096 units (Gpu::look_origin)
+    cmd: VkCommandBuffer,
+    set_layout: u64,
+    layout: u64,
+    pool: u64,
+    set: u64,
+    block_buf: u64,
+    block_mem: u64,
+    block_ptr: *mut u8,
+    image: u64,
+    mem: u64,
+    view: u64,
+    sampler: u64,
+    pass: u64,
+    framebuffer: u64,
+    modules: [u64; LOOK_MODULES],
+    pipes: [u64; LOOK_PIPES],
+    casters: Vec<Caster>,
+    // of the frame being recorded: the directions across the shadow maps, and the middle of each square
+    right: Vec3,
+    up: Vec3,
+    sun: Vec3,
+    middle: [Vec3; CASCADES],
+    clip: [[f32; 16]; CASCADES],
+}
+
+impl Look {
+    pub fn off() -> Look {
+        Look {
+            on: false,
+            origin: [0.0; 2],
+            cmd: 0,
+            set_layout: 0,
+            layout: 0,
+            pool: 0,
+            set: 0,
+            block_buf: 0,
+            block_mem: 0,
+            block_ptr: std::ptr::null_mut(),
+            image: 0,
+            mem: 0,
+            view: 0,
+            sampler: 0,
+            pass: 0,
+            framebuffer: 0,
+            modules: [0u64; LOOK_MODULES],
+            pipes: [0u64; LOOK_PIPES],
+            casters: Vec::new(),
+            right: Vec3::ZERO,
+            up: Vec3::ZERO,
+            sun: Vec3::ZERO,
+            middle: [Vec3::ZERO; CASCADES],
+            clip: [[0.0f32; 16]; CASCADES],
+        }
+    }
+}
+
+fn stage(kind: u32, module: u64) -> VkPipelineShaderStageCreateInfo {
+    VkPipelineShaderStageCreateInfo { s_type: STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, p_next: null(), flags: 0, stage: kind, module: module, p_name: b"main\0".as_ptr(), p_specialization_info: null() }
+}
+
+fn vertex_input(bindings: &[VkVertexInputBindingDescription], attrs: &[VkVertexInputAttributeDescription]) -> VkPipelineVertexInputStateCreateInfo {
+    VkPipelineVertexInputStateCreateInfo {
+        s_type: STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO,
+        p_next: null(),
+        flags: 0,
+        vertex_binding_description_count: bindings.len() as u32,
+        p_vertex_binding_descriptions: bindings.as_ptr(),
+        vertex_attribute_description_count: attrs.len() as u32,
+        p_vertex_attribute_descriptions: attrs.as_ptr(),
+    }
+}
+
+fn attr(location: u32, binding: u32, format: u32, offset: u32) -> VkVertexInputAttributeDescription {
+    VkVertexInputAttributeDescription { location: location, binding: binding, format: format, offset: offset }
+}
+
+impl Gpu {
+    // Is the richer look on (FANG_VK_LOOK=1)? A program may want to send richer geometry then.
+    pub fn look_on(&self) -> bool {
+        self.look.on
+    }
+
+    // Tells the look where the renderer's origin is in the world (x and z in renderer units), so that the patterns of the ground, the
+    // walls and the clouds stay where they are when the origin moves. Call before begin_frame.
+    pub fn look_origin(&mut self, x: f64, z: f64) {
+        let p = 4096.0f64;
+        self.look.origin = [(x - (x / p).floor() * p) as f32, (z - (z / p).floor() * p) as f32];
+    }
+
+    // Everything of the look that lives as long as the renderer.
+    pub(super) fn create_look(&mut self) -> Result<(), String> {
+        let ainfo = VkCommandBufferAllocateInfo { s_type: STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO, p_next: null(), command_pool: self.cmd_pool, level: COMMAND_BUFFER_LEVEL_PRIMARY, command_buffer_count: 1 };
+        let mut cmd: VkCommandBuffer = 0;
+        // SAFETY: valid device and pool; room for the one buffer
+        let r = unsafe { vkAllocateCommandBuffers(self.device, &ainfo, &mut cmd) };
+        vk("vkAllocateCommandBuffers", r)?;
+        self.look.cmd = cmd;
+
+        let (image, mem, view) = self.create_image_sized(self.depth_format, 1, IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | IMAGE_USAGE_SAMPLED_BIT, IMAGE_ASPECT_DEPTH_BIT, MAP_SIDE, MAP_SIDE)?;
+        self.look.image = image;
+        self.look.mem = mem;
+        self.look.view = view;
+        let smooth = self.format_features(self.depth_format) & FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT != 0;
+        let filter = if smooth { FILTER_LINEAR } else { FILTER_NEAREST };
+        let sinfo = VkSamplerCreateInfo {
+            s_type: STRUCTURE_TYPE_SAMPLER_CREATE_INFO,
+            p_next: null(),
+            flags: 0,
+            mag_filter: filter,
+            min_filter: filter,
+            mipmap_mode: SAMPLER_MIPMAP_MODE_NEAREST,
+            address_mode_u: SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE,
+            address_mode_v: SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE,
+            address_mode_w: SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE,
+            mip_lod_bias: 0.0,
+            anisotropy_enable: FALSE,
+            max_anisotropy: 1.0,
+            compare_enable: TRUE,
+            compare_op: COMPARE_OP_LESS_OR_EQUAL,
+            min_lod: 0.0,
+            max_lod: 0.0,
+            border_color: BORDER_COLOR_FLOAT_TRANSPARENT_BLACK,
+            unnormalized_coordinates: FALSE,
+        };
+        let mut sampler: u64 = 0;
+        // SAFETY: valid device and info
+        let r = unsafe { vkCreateSampler(self.device, &sinfo, null(), &mut sampler) };
+        vk("vkCreateSampler", r)?;
+        self.look.sampler = sampler;
+
+        self.create_shadow_pass()?;
+        self.create_look_set()?;
+        self.create_look_pipelines()?;
+        self.look.on = true;
+        eprintln!("fangvk: the richer look is on: {} shadow maps of {} x {}{}", CASCADES, TILE, TILE, if smooth { "" } else { " (unfiltered)" });
+        Ok(())
+    }
+
+    // The render pass of the shadow maps: one depth image, cleared, and ready to be sampled when the pass ends.
+    fn create_shadow_pass(&mut self) -> Result<(), String> {
+        let depth = VkAttachmentDescription {
+            flags: 0,
+            format: self.depth_format,
+            samples: 1,
+            load_op: ATTACHMENT_LOAD_OP_CLEAR,
+            store_op: ATTACHMENT_STORE_OP_STORE,
+            stencil_load_op: ATTACHMENT_LOAD_OP_DONT_CARE,
+            stencil_store_op: ATTACHMENT_STORE_OP_DONT_CARE,
+            initial_layout: IMAGE_LAYOUT_UNDEFINED,
+            final_layout: IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL,
+        };
+        let depth_ref = VkAttachmentReference { attachment: 0, layout: IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL };
+        let subpass = VkSubpassDescription {
+            flags: 0,
+            pipeline_bind_point: PIPELINE_BIND_POINT_GRAPHICS,
+            input_attachment_count: 0,
+            p_input_attachments: null(),
+            color_attachment_count: 0,
+            p_color_attachments: null(),
+            p_resolve_attachments: null(),
+            p_depth_stencil_attachment: &depth_ref,
+            preserve_attachment_count: 0,
+            p_preserve_attachments: null(),
+        };
+        let tests = PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT | PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT;
+        let deps: [VkSubpassDependency; 2] = [
+            // the last frame has to be done reading the maps before they are written again
+            VkSubpassDependency { src_subpass: SUBPASS_EXTERNAL, dst_subpass: 0, src_stage_mask: PIPELINE_STAGE_FRAGMENT_SHADER_BIT, dst_stage_mask: tests, src_access_mask: ACCESS_SHADER_READ_BIT, dst_access_mask: ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT, dependency_flags: 0 },
+            // and they have to be written before this frame (the next command buffer) reads them
+            VkSubpassDependency { src_subpass: 0, dst_subpass: SUBPASS_EXTERNAL, src_stage_mask: tests, dst_stage_mask: PIPELINE_STAGE_FRAGMENT_SHADER_BIT, src_access_mask: ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT, dst_access_mask: ACCESS_SHADER_READ_BIT, dependency_flags: 0 },
+        ];
+        let info = VkRenderPassCreateInfo {
+            s_type: STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO,
+            p_next: null(),
+            flags: 0,
+            attachment_count: 1,
+            p_attachments: &depth,
+            subpass_count: 1,
+            p_subpasses: &subpass,
+            dependency_count: 2,
+            p_dependencies: deps.as_ptr(),
+        };
+        let mut pass: u64 = 0;
+        // SAFETY: valid device; the info and everything it points to live until the call returns
+        let r = unsafe { vkCreateRenderPass(self.device, &info, null(), &mut pass) };
+        vk("vkCreateRenderPass", r)?;
+        self.look.pass = pass;
+        let views: [u64; 1] = [self.look.view];
+        let finfo = VkFramebufferCreateInfo {
+            s_type: STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO,
+            p_next: null(),
+            flags: 0,
+            render_pass: pass,
+            attachment_count: 1,
+            p_attachments: views.as_ptr(),
+            width: MAP_SIDE as u32,
+            height: MAP_SIDE as u32,
+            layers: 1,
+        };
+        let mut fb: u64 = 0;
+        // SAFETY: the view belongs to this device and matches the render pass
+        let r = unsafe { vkCreateFramebuffer(self.device, &finfo, null(), &mut fb) };
+        vk("vkCreateFramebuffer", r)?;
+        self.look.framebuffer = fb;
+        Ok(())
+    }
+
+    // The descriptor set (0: the shadow maps, 1: the uniform block) and the pipeline layout: the scenery's push constants, so that they
+    // stay valid from one to the other, and the set.
+    fn create_look_set(&mut self) -> Result<(), String> {
+        let bindings: [VkDescriptorSetLayoutBinding; 2] = [
+            VkDescriptorSetLayoutBinding { binding: 0, descriptor_type: DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, descriptor_count: 1, stage_flags: SHADER_STAGE_FRAGMENT_BIT, p_immutable_samplers: null() },
+            VkDescriptorSetLayoutBinding { binding: 1, descriptor_type: DESCRIPTOR_TYPE_UNIFORM_BUFFER, descriptor_count: 1, stage_flags: SHADER_STAGE_FRAGMENT_BIT, p_immutable_samplers: null() },
+        ];
+        let sl_info = VkDescriptorSetLayoutCreateInfo { s_type: STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO, p_next: null(), flags: 0, binding_count: 2, p_bindings: bindings.as_ptr() };
+        let mut set_layout: u64 = 0;
+        // SAFETY: valid device; `bindings` outlives the call
+        let r = unsafe { vkCreateDescriptorSetLayout(self.device, &sl_info, null(), &mut set_layout) };
+        vk("vkCreateDescriptorSetLayout", r)?;
+        self.look.set_layout = set_layout;
+        let range = VkPushConstantRange { stage_flags: SHADER_STAGE_VERTEX_BIT | SHADER_STAGE_FRAGMENT_BIT, offset: 0, size: FRAME_PUSH_BYTES };
+        let sets: [u64; 1] = [set_layout];
+        let linfo = VkPipelineLayoutCreateInfo {
+            s_type: STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO,
+            p_next: null(),
+            flags: 0,
+            set_layout_count: 1,
+            p_set_layouts: sets.as_ptr(),
+            push_constant_range_count: 1,
+            p_push_constant_ranges: &range,
+        };
+        let mut layout: u64 = 0;
+        // SAFETY: valid device; `linfo`, `sets` and `range` outlive the call
+        let r = unsafe { vkCreatePipelineLayout(self.device, &linfo, null(), &mut layout) };
+        vk("vkCreatePipelineLayout", r)?;
+        self.look.layout = layout;
+        let sizes: [VkDescriptorPoolSize; 2] = [
+            VkDescriptorPoolSize { type_: DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, descriptor_count: 1 },
+            VkDescriptorPoolSize { type_: DESCRIPTOR_TYPE_UNIFORM_BUFFER, descriptor_count: 1 },
+        ];
+        let pinfo = VkDescriptorPoolCreateInfo { s_type: STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO, p_next: null(), flags: 0, max_sets: 1, pool_size_count: 2, p_pool_sizes: sizes.as_ptr() };
+        let mut pool: u64 = 0;
+        // SAFETY: valid device; `pinfo` and `sizes` outlive the call
+        let r = unsafe { vkCreateDescriptorPool(self.device, &pinfo, null(), &mut pool) };
+        vk("vkCreateDescriptorPool", r)?;
+        self.look.pool = pool;
+        let ainfo = VkDescriptorSetAllocateInfo { s_type: STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO, p_next: null(), descriptor_pool: pool, descriptor_set_count: 1, p_set_layouts: sets.as_ptr() };
+        let mut set: u64 = 0;
+        // SAFETY: valid device; the pool has room for the one set, `sets` outlives the call
+        let r = unsafe { vkAllocateDescriptorSets(self.device, &ainfo, &mut set) };
+        vk("vkAllocateDescriptorSets", r)?;
+        self.look.set = set;
+        let (b, m, _f) = self.create_buffer(BLOCK_BYTES as u64, BUFFER_USAGE_UNIFORM_BUFFER_BIT, MEMORY_PROPERTY_HOST_VISIBLE_BIT | MEMORY_PROPERTY_HOST_COHERENT_BIT, 0)?;
+        self.look.block_buf = b;
+        self.look.block_mem = m;
+        self.look.block_ptr = self.map(m)?;
+        // SAFETY: the buffer is mapped whole and holds BLOCK_BYTES bytes
+        unsafe { std::ptr::write_bytes(self.look.block_ptr, 0u8, BLOCK_BYTES) };
+        let iinfo = VkDescriptorImageInfo { sampler: self.look.sampler, image_view: self.look.view, image_layout: IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL };
+        let binfo = VkDescriptorBufferInfo { buffer: b, offset: 0, range: BLOCK_BYTES as u64 };
+        let writes: [VkWriteDescriptorSet; 2] = [
+            VkWriteDescriptorSet { s_type: STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, p_next: null(), dst_set: set, dst_binding: 0, dst_array_element: 0, descriptor_count: 1, descriptor_type: DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, p_image_info: &iinfo, p_buffer_info: null(), p_texel_buffer_view: null() },
+            VkWriteDescriptorSet { s_type: STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, p_next: null(), dst_set: set, dst_binding: 1, dst_array_element: 0, descriptor_count: 1, descriptor_type: DESCRIPTOR_TYPE_UNIFORM_BUFFER, p_image_info: null(), p_buffer_info: &binfo, p_texel_buffer_view: null() },
+        ];
+        // SAFETY: valid device; the set is not in use (nothing was recorded yet); the writes and what they point to outlive the call
+        unsafe { vkUpdateDescriptorSets(self.device, 2, writes.as_ptr(), 0, null()) };
+        Ok(())
+    }
+
+    fn create_look_pipelines(&mut self) -> Result<(), String> {
+        self.look.modules[0] = self.shader_module(&spv::LOOK_FRAG)?;
+        self.look.modules[1] = self.shader_module(&spv::LOOK_WORLD_VERT)?;
+        self.look.modules[2] = self.shader_module(&spv::LOOK_HORDE_VERT)?;
+        self.look.modules[3] = self.shader_module(&spv::LOOK_TREE_VERT)?;
+        self.look.modules[4] = self.shader_module(&spv::LOOK_SKY_FRAG)?;
+        self.look.modules[5] = self.shader_module(&spv::LOOK_FAR_FRAG)?;
+        self.look.modules[6] = self.shader_module(&spv::SHADOW_VERT)?;
+        self.look.modules[7] = self.shader_module(&spv::SHADOW_HORDE_VERT)?;
+        let m = self.look.modules;
+        let (v, f) = (SHADER_STAGE_VERTEX_BIT, SHADER_STAGE_FRAGMENT_BIT);
+        let s_sky: [VkPipelineShaderStageCreateInfo; 2] = [stage(v, self.modules[2]), stage(f, m[4])];
+        let s_world: [VkPipelineShaderStageCreateInfo; 2] = [stage(v, m[1]), stage(f, m[0])];
+        let s_horde: [VkPipelineShaderStageCreateInfo; 2] = [stage(v, m[2]), stage(f, m[0])];
+        let s_trees: [VkPipelineShaderStageCreateInfo; 2] = [stage(v, m[3]), stage(f, m[0])];
+        let s_far: [VkPipelineShaderStageCreateInfo; 2] = [stage(v, self.modules[2]), stage(f, m[5])];
+        let s_shadow: [VkPipelineShaderStageCreateInfo; 1] = [stage(v, m[6])];
+        let s_shadow_horde: [VkPipelineShaderStageCreateInfo; 1] = [stage(v, m[7])];
+
+        // the vertex layouts of the scenery, the crowd and the stand-ins (as gpu.rs has them)
+        let per_vertex = VkVertexInputBindingDescription { binding: 0, stride: VERTEX_BYTES as u32, input_rate: VERTEX_INPUT_RATE_VERTEX };
+        let b_world: [VkVertexInputBindingDescription; 1] = [per_vertex];
+        let b_horde: [VkVertexInputBindingDescription; 2] = [per_vertex, VkVertexInputBindingDescription { binding: 1, stride: INSTANCE_BYTES as u32, input_rate: VERTEX_INPUT_RATE_INSTANCE }];
+        let b_trees: [VkVertexInputBindingDescription; 2] = [per_vertex, VkVertexInputBindingDescription { binding: 1, stride: TREE_INSTANCE_BYTES as u32, input_rate: VERTEX_INPUT_RATE_INSTANCE }];
+        let a_pos = attr(0, 0, FORMAT_R32G32B32_SFLOAT, 0);
+        let a_normal = attr(1, 0, FORMAT_R8G8B8A8_SNORM, 12);
+        let a_color = attr(2, 0, FORMAT_R8G8B8A8_UNORM, 16);
+        let rows = [attr(3, 1, FORMAT_R32G32B32A32_SFLOAT, 0), attr(4, 1, FORMAT_R32G32B32A32_SFLOAT, 16), attr(5, 1, FORMAT_R32G32B32A32_SFLOAT, 32)];
+        let a_world: [VkVertexInputAttributeDescription; 3] = [a_pos, a_normal, a_color];
+        let a_horde: [VkVertexInputAttributeDescription; 7] = [a_pos, a_normal, a_color, rows[0], rows[1], rows[2], attr(6, 1, FORMAT_R8G8B8A8_UNORM, 48)];
+        let a_trees: [VkVertexInputAttributeDescription; 5] = [a_pos, a_normal, a_color, attr(3, 1, FORMAT_R16G16B16A16_UNORM, 0), attr(4, 1, FORMAT_R8G8B8A8_UNORM, 8)];
+        let a_shadow: [VkVertexInputAttributeDescription; 1] = [a_pos];
+        let a_shadow_horde: [VkVertexInputAttributeDescription; 4] = [a_pos, rows[0], rows[1], rows[2]];
+        let in_none = vertex_input(&[], &[]);
+        let in_world = vertex_input(&b_world, &a_world);
+        let in_horde = vertex_input(&b_horde, &a_horde);
+        let in_trees = vertex_input(&b_trees, &a_trees);
+        let in_shadow = vertex_input(&b_world, &a_shadow);
+        let in_shadow_horde = vertex_input(&b_horde, &a_shadow_horde);
+
+        let assembly = VkPipelineInputAssemblyStateCreateInfo { s_type: STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO, p_next: null(), flags: 0, topology: PRIMITIVE_TOPOLOGY_TRIANGLE_LIST, primitive_restart_enable: FALSE };
+        // viewport and scissor are dynamic; these values are placeholders
+        let viewport = VkViewport { x: 0.0, y: 0.0, width: self.width as f32, height: self.height as f32, min_depth: 0.0, max_depth: 1.0 };
+        let scissor = VkRect2D { offset: VkOffset2D { x: 0, y: 0 }, extent: VkExtent2D { width: self.width as u32, height: self.height as u32 } };
+        let vstate = VkPipelineViewportStateCreateInfo { s_type: STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO, p_next: null(), flags: 0, viewport_count: 1, p_viewports: &viewport, scissor_count: 1, p_scissors: &scissor };
+        let states: [u32; 3] = [DYNAMIC_STATE_VIEWPORT, DYNAMIC_STATE_SCISSOR, DYNAMIC_STATE_BLEND_CONSTANTS];
+        let dyn2 = VkPipelineDynamicStateCreateInfo { s_type: STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO, p_next: null(), flags: 0, dynamic_state_count: 2, p_dynamic_states: states.as_ptr() };
+        let dyn3 = VkPipelineDynamicStateCreateInfo { s_type: STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO, p_next: null(), flags: 0, dynamic_state_count: 3, p_dynamic_states: states.as_ptr() };
+        let raster = VkPipelineRasterizationStateCreateInfo {
+            s_type: STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO,
+            p_next: null(),
+            flags: 0,
+            depth_clamp_enable: FALSE,
+            rasterizer_discard_enable: FALSE,
+            polygon_mode: POLYGON_MODE_FILL,
+            cull_mode: CULL_MODE_BACK_BIT,
+            front_face: FRONT_FACE_COUNTER_CLOCKWISE,
+            depth_bias_enable: FALSE,
+            depth_bias_constant_factor: 0.0,
+            depth_bias_clamp: 0.0,
+            depth_bias_slope_factor: 0.0,
+            line_width: 1.0,
+        };
+        let mut raster_screen = raster;
+        raster_screen.cull_mode = CULL_MODE_NONE;
+        // both sides of everything throw shadows (a roof is one sheet), pushed away from the sun by their slope
+        let mut raster_shadow = raster_screen;
+        raster_shadow.depth_bias_enable = TRUE;
+        raster_shadow.depth_bias_slope_factor = 1.5;
+        let samples = VkPipelineMultisampleStateCreateInfo {
+            s_type: STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO,
+            p_next: null(),
+            flags: 0,
+            rasterization_samples: self.samples,
+            sample_shading_enable: FALSE,
+            min_sample_shading: 0.0,
+            p_sample_mask: null(),
+            alpha_to_coverage_enable: FALSE,
+            alpha_to_one_enable: FALSE,
+        };
+        let mut samples_shadow = samples;
+        samples_shadow.rasterization_samples = 1;
+        let keep = VkStencilOpState { fail_op: STENCIL_OP_KEEP, pass_op: STENCIL_OP_KEEP, depth_fail_op: STENCIL_OP_KEEP, compare_op: COMPARE_OP_ALWAYS, compare_mask: 0, write_mask: 0, reference: 0 };
+        let depth = VkPipelineDepthStencilStateCreateInfo {
+            s_type: STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO,
+            p_next: null(),
+            flags: 0,
+            depth_test_enable: TRUE,
+            depth_write_enable: TRUE,
+            depth_compare_op: COMPARE_OP_GREATER,
+            depth_bounds_test_enable: FALSE,
+            stencil_test_enable: FALSE,
+            front: keep,
+            back: keep,
+            min_depth_bounds: 0.0,
+            max_depth_bounds: 1.0,
+        };
+        let mut depth_none = depth;
+        depth_none.depth_test_enable = FALSE;
+        depth_none.depth_write_enable = FALSE;
+        let mut depth_seen = depth; // see-through: tested, not written
+        depth_seen.depth_write_enable = FALSE;
+        let mut depth_far = depth; // the far pass writes the depth its shader gives
+        depth_far.depth_compare_op = COMPARE_OP_ALWAYS;
+        let mut depth_shadow = depth; // the nearest to the sun stays
+        depth_shadow.depth_compare_op = COMPARE_OP_LESS_OR_EQUAL;
+        let att = VkPipelineColorBlendAttachmentState {
+            blend_enable: FALSE,
+            src_color_blend_factor: BLEND_FACTOR_ONE,
+            dst_color_blend_factor: BLEND_FACTOR_ZERO,
+            color_blend_op: BLEND_OP_ADD,
+            src_alpha_blend_factor: BLEND_FACTOR_ONE,
+            dst_alpha_blend_factor: BLEND_FACTOR_ZERO,
+            alpha_blend_op: BLEND_OP_ADD,
+            color_write_mask: COLOR_COMPONENT_R_BIT | COLOR_COMPONENT_G_BIT | COLOR_COMPONENT_B_BIT | COLOR_COMPONENT_A_BIT,
+        };
+        let mut att_on = att;
+        att_on.blend_enable = TRUE;
+        att_on.src_color_blend_factor = BLEND_FACTOR_CONSTANT_ALPHA;
+        att_on.dst_color_blend_factor = BLEND_FACTOR_ONE_MINUS_CONSTANT_ALPHA;
+        let blend = VkPipelineColorBlendStateCreateInfo { s_type: STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO, p_next: null(), flags: 0, logic_op_enable: FALSE, logic_op: LOGIC_OP_COPY, attachment_count: 1, p_attachments: &att, blend_constants: [0.0; 4] };
+        let mut blend_on = blend;
+        blend_on.p_attachments = &att_on;
+        let mut blend_none = blend;
+        blend_none.attachment_count = 0;
+        blend_none.p_attachments = null();
+
+        let world = VkGraphicsPipelineCreateInfo {
+            s_type: STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO,
+            p_next: null(),
+            flags: 0,
+            stage_count: 2,
+            p_stages: s_world.as_ptr(),
+            p_vertex_input_state: &in_world,
+            p_input_assembly_state: &assembly,
+            p_tessellation_state: null(),
+            p_viewport_state: &vstate,
+            p_rasterization_state: &raster,
+            p_multisample_state: &samples,
+            p_depth_stencil_state: &depth,
+            p_color_blend_state: &blend,
+            p_dynamic_state: &dyn2 as *const VkPipelineDynamicStateCreateInfo as *const u8,
+            layout: self.look.layout,
+            render_pass: self.render_pass,
+            subpass: 0,
+            base_pipeline_handle: 0,
+            base_pipeline_index: -1,
+        };
+        let mut infos: [VkGraphicsPipelineCreateInfo; LOOK_PIPES] = [world; LOOK_PIPES];
+        infos[P_SKY].p_stages = s_sky.as_ptr();
+        infos[P_SKY].p_vertex_input_state = &in_none;
+        infos[P_SKY].p_rasterization_state = &raster_screen;
+        infos[P_SKY].p_depth_stencil_state = &depth_none;
+        infos[P_HORDE].p_stages = s_horde.as_ptr();
+        infos[P_HORDE].p_vertex_input_state = &in_horde;
+        infos[P_BLEND].p_depth_stencil_state = &depth_seen;
+        infos[P_BLEND].p_color_blend_state = &blend_on;
+        infos[P_BLEND].p_dynamic_state = &dyn3 as *const VkPipelineDynamicStateCreateInfo as *const u8;
+        infos[P_TREES].p_stages = s_trees.as_ptr();
+        infos[P_TREES].p_vertex_input_state = &in_trees;
+        infos[P_FAR].p_stages = s_far.as_ptr();
+        infos[P_FAR].p_vertex_input_state = &in_none;
+        infos[P_FAR].p_rasterization_state = &raster_screen;
+        infos[P_FAR].p_depth_stencil_state = &depth_far;
+        infos[P_FAR].layout = self.far_layout;
+        for k in [P_SHADOW, P_SHADOW_HORDE] {
+            infos[k].stage_count = 1;
+            infos[k].p_rasterization_state = &raster_shadow;
+            infos[k].p_multisample_state = &samples_shadow;
+            infos[k].p_depth_stencil_state = &depth_shadow;
+            infos[k].p_color_blend_state = &blend_none;
+            infos[k].render_pass = self.look.pass;
+        }
+        infos[P_SHADOW].p_stages = s_shadow.as_ptr();
+        infos[P_SHADOW].p_vertex_input_state = &in_shadow;
+        infos[P_SHADOW_HORDE].p_stages = s_shadow_horde.as_ptr();
+        infos[P_SHADOW_HORDE].p_vertex_input_state = &in_shadow_horde;
+        let mut pipes: [u64; LOOK_PIPES] = [0u64; LOOK_PIPES];
+        // SAFETY: the infos and all they point to (locals above) live until the call returns; `pipes` has room for all of them
+        let r = unsafe { vkCreateGraphicsPipelines(self.device, 0, LOOK_PIPES as u32, infos.as_ptr(), null(), pipes.as_mut_ptr()) };
+        // a failed call may still have made some of them, so keep whatever handles there are
+        self.look.pipes = pipes;
+        vk("vkCreateGraphicsPipelines", r)
+    }
+
+    // The twin of one of the scenery pipelines.
+    pub(super) fn look_pipe(&self, which: u32) -> u64 {
+        let k = if which == BOUND_HORDE {
+            P_HORDE
+        } else if which == BOUND_BLEND {
+            P_BLEND
+        } else if which == BOUND_TREES {
+            P_TREES
+        } else {
+            P_WORLD
+        };
+        self.look.pipes[k]
+    }
+
+    pub(super) fn look_sky_pipe(&self) -> u64 {
+        self.look.pipes[P_SKY]
+    }
+
+    pub(super) fn look_far_pipe(&self) -> u64 {
+        self.look.pipes[P_FAR]
+    }
+
+    // The look's descriptor set, for the pipeline that was just bound (the far pass binds another in its place).
+    pub(super) fn look_bind_set(&mut self) {
+        let sets: [u64; 1] = [self.look.set];
+        // SAFETY: recording; the set was made for this layout, its image and buffer live as long as the renderer
+        unsafe { vkCmdBindDescriptorSets(self.cmd, PIPELINE_BIND_POINT_GRAPHICS, self.look.layout, 0, 1, sets.as_ptr(), 0, std::ptr::null()) };
+    }
+
+    // The eye's place in the world (repeating), as the sky and the far pass want it.
+    pub(super) fn look_eye(&self) -> [f32; 3] {
+        [self.look.origin[0] + self.frame_pc[20], self.frame_pc[21], self.look.origin[1] + self.frame_pc[22]]
+    }
+
+    // At the start of a frame: where the four shadow maps lie. Each square's middle moves in whole texels, so that the edges of the
+    // shadows do not crawl when the camera moves.
+    pub(super) fn look_begin(&mut self, camera: &Camera, sun: Vec3) {
+        self.look.casters.clear();
+        let side = Vec3::new(0.0, 1.0, 0.0).cross(sun);
+        let right = if side.length_sq() > 1.0e-6 { side.normalized() } else { Vec3::new(1.0, 0.0, 0.0) };
+        let up = sun.cross(right);
+        self.look.right = right;
+        self.look.up = up;
+        self.look.sun = sun;
+        let mut block = [0.0f32; BLOCK_BYTES / 4];
+        for i in 0..CASCADES {
+            let r = RADII[i];
+            let texel = 2.0 * r / (TILE as f32);
+            let c = camera.position + camera.forward() * (r * 0.62);
+            let a = (c.dot(right) / texel).floor() * texel;
+            let b = (c.dot(up) / texel).floor() * texel;
+            let d = c.dot(sun);
+            self.look.middle[i] = right * a + up * b + sun * d;
+            let deep = r + REACH_UP;
+            // clip space: x and y -1 to 1 across the square, z 0 (towards the sun) to 1
+            let mut m = [0.0f32; 16];
+            m[0] = right.x / r;
+            m[4] = right.y / r;
+            m[8] = right.z / r;
+            m[12] = -a / r;
+            m[1] = up.x / r;
+            m[5] = up.y / r;
+            m[9] = up.z / r;
+            m[13] = -b / r;
+            let k = -0.5 / deep;
+            m[2] = sun.x * k;
+            m[6] = sun.y * k;
+            m[10] = sun.z * k;
+            m[14] = 0.5 - d * k;
+            m[15] = 1.0;
+            self.look.clip[i] = m;
+            // for the lookup: x and y 0 to 1
+            for j in 0..4 {
+                block[i * 16 + j * 4] = m[j * 4] * 0.5 + if j == 3 { 0.5 } else { 0.0 };
+                block[i * 16 + j * 4 + 1] = m[j * 4 + 1] * 0.5 + if j == 3 { 0.5 } else { 0.0 };
+                block[i * 16 + j * 4 + 2] = m[j * 4 + 2];
+                block[i * 16 + j * 4 + 3] = m[j * 4 + 3];
+            }
+            block[CASCADES * 16 + i] = texel;
+        }
+        block[CASCADES * 16 + 4] = self.look.origin[0];
+        block[CASCADES * 16 + 5] = self.look.origin[1];
+        // SAFETY: the block is mapped, BLOCK_BYTES long, and the previous frame that read it is done (begin_frame waited for it)
+        unsafe { std::ptr::copy_nonoverlapping(block.as_ptr() as *const u8, self.look.block_ptr, BLOCK_BYTES) };
+    }
+
+    // Notes of what the frame draws (see Caster).
+    pub(super) fn look_cast(&mut self, buffer: u64, offset: u64, verts: u32, at: Vec3, center: Vec3, radius: f32) {
+        if self.look.on {
+            self.look.casters.push(Caster { buffer: buffer, offset: offset, verts: verts, inst: 0, count: 0, at: at, center: center, radius: radius });
+        }
+    }
+
+    pub(super) fn look_cast_crowd(&mut self, buffer: u64, offset: u64, verts: u32, inst: u64, count: u32) {
+        if self.look.on {
+            self.look.casters.push(Caster { buffer: buffer, offset: offset, verts: verts, inst: inst, count: count, at: Vec3::ZERO, center: Vec3::ZERO, radius: -1.0 });
+        }
+    }
+
+    // At the end of a frame: the shadow maps' own command buffer, which the caller submits in front of the frame's.
+    pub(super) fn look_record_shadows(&mut self) -> Result<VkCommandBuffer, String> {
+        let cmd = self.look.cmd;
+        let begin = VkCommandBufferBeginInfo { s_type: STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO, p_next: null(), flags: COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT, p_inheritance_info: null() };
+        // SAFETY: the command buffer is idle: begin_frame waited for the last frame
+        let r = unsafe { vkBeginCommandBuffer(cmd, &begin) };
+        vk("vkBeginCommandBuffer", r)?;
+        let clear = VkClearValue { v: [1.0, 0.0, 0.0, 0.0] };
+        let rp = VkRenderPassBeginInfo {
+            s_type: STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO,
+            p_next: null(),
+            render_pass: self.look.pass,
+            framebuffer: self.look.framebuffer,
+            render_area: VkRect2D { offset: VkOffset2D { x: 0, y: 0 }, extent: VkExtent2D { width: MAP_SIDE as u32, height: MAP_SIDE as u32 } },
+            clear_value_count: 1,
+            p_clear_values: &clear,
+        };
+        // SAFETY: recording; the clear value matches the one attachment
+        unsafe { vkCmdBeginRenderPass(cmd, &rp, SUBPASS_CONTENTS_INLINE) };
+        for i in 0..CASCADES {
+            let x = ((i & 1) as i32) * TILE;
+            let y = ((i >> 1) as i32) * TILE;
+            let viewport = VkViewport { x: x as f32, y: y as f32, width: TILE as f32, height: TILE as f32, min_depth: 0.0, max_depth: 1.0 };
+            let scissor = VkRect2D { offset: VkOffset2D { x: x, y: y }, extent: VkExtent2D { width: TILE as u32, height: TILE as u32 } };
+            // SAFETY: recording; the shadow pipelines have viewport and scissor as dynamic state
+            unsafe {
+                vkCmdSetViewport(cmd, 0, 1, &viewport);
+                vkCmdSetScissor(cmd, 0, 1, &scissor);
+            }
+            let mut pc = [0.0f32; 32];
+            for k in 0..16 {
+                pc[k] = self.look.clip[i][k];
+            }
+            let r = RADII[i];
+            let mut bound = usize::MAX;
+            for c in self.look.casters.iter() {
+                if c.radius >= 0.0 {
+                    let d = c.center - self.look.middle[i];
+                    if d.dot(self.look.right).abs() > r + c.radius || d.dot(self.look.up).abs() > r + c.radius || d.dot(self.look.sun).abs() > r + REACH_UP + c.radius {
+                        continue;
+                    }
+                }
+                let want = if c.count > 0 { P_SHADOW_HORDE } else { P_SHADOW };
+                pc[16] = c.at.x;
+                pc[17] = c.at.y;
+                pc[18] = c.at.z;
+                let bufs: [u64; 2] = [c.buffer, c.buffer];
+                let offs: [u64; 2] = [c.offset, c.inst];
+                // SAFETY: recording inside the pass the pipelines were made for; the caster's buffers hold what the frame's own draw call
+                // read from them; pc is FRAME_PUSH_BYTES long
+                unsafe {
+                    if bound != want {
+                        vkCmdBindPipeline(cmd, PIPELINE_BIND_POINT_GRAPHICS, self.look.pipes[want]);
+                        bound = want;
+                    }
+                    vkCmdPushConstants(cmd, self.look.layout, SHADER_STAGE_VERTEX_BIT | SHADER_STAGE_FRAGMENT_BIT, 0, FRAME_PUSH_BYTES, pc.as_ptr() as *const u8);
+                    vkCmdBindVertexBuffers(cmd, 0, if c.count > 0 { 2 } else { 1 }, bufs.as_ptr(), offs.as_ptr());
+                    vkCmdDraw(cmd, c.verts, if c.count > 0 { c.count } else { 1 }, 0, 0);
+                }
+            }
+        }
+        // SAFETY: recording, inside the render pass
+        unsafe { vkCmdEndRenderPass(cmd) };
+        // SAFETY: recording
+        let r = unsafe { vkEndCommandBuffer(cmd) };
+        vk("vkEndCommandBuffer", r)?;
+        Ok(cmd)
+    }
+
+    // Releases everything of the look (the device is idle). Handles that were never made are 0, which every call below ignores.
+    pub(super) fn destroy_look(&mut self) {
+        let d = self.device;
+        let (b, m) = (self.look.block_buf, self.look.block_mem);
+        self.destroy_buffer(b, m);
+        // SAFETY (each call below): the handle is either 0 (a no-op) or was created from this device, which is idle
+        unsafe {
+            for i in 0..LOOK_PIPES {
+                vkDestroyPipeline(d, self.look.pipes[i], null());
+            }
+            for i in 0..LOOK_MODULES {
+                vkDestroyShaderModule(d, self.look.modules[i], null());
+            }
+            vkDestroyPipelineLayout(d, self.look.layout, null());
+            vkDestroyDescriptorPool(d, self.look.pool, null());
+            vkDestroyDescriptorSetLayout(d, self.look.set_layout, null());
+            vkDestroySampler(d, self.look.sampler, null());
+            vkDestroyFramebuffer(d, self.look.framebuffer, null());
+            vkDestroyRenderPass(d, self.look.pass, null());
+            vkDestroyImageView(d, self.look.view, null());
+            vkDestroyImage(d, self.look.image, null());
+        }
+        let m = self.look.mem;
+        self.free_memory(m);
+        self.look = Look::off();
+    }
+}

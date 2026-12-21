@@ -13,7 +13,7 @@ use fang::skin::SkinMesh;
 #[derive(Clone, Copy)]
 pub struct Vertex {
     pub pos: [f32; 3],
-    pub normal: [i8; 4], // x, y, z as signed normalized bytes (the fourth is unused)
+    pub normal: [i8; 4], // x, y, z as signed normalized bytes, and the material (fang::batch MAT_ constants; only the richer look reads it)
     pub color: [u8; 4],  // r, g, b, a
 }
 
@@ -29,6 +29,16 @@ impl Vertex {
     pub fn new(p: Vec3, n: Vec3, c: Color) -> Vertex {
         Vertex { pos: [p.x, p.y, p.z], normal: [snorm(n.x), snorm(n.y), snorm(n.z), 0], color: [c.r, c.g, c.b, 255] }
     }
+}
+
+// Vertex i of a batch in a triangle with normal n, colour c and material m: a vertex with a colour and a normal of its own keeps those.
+fn batch_vertex(b: &Batch, i: usize, n: Vec3, c: Color, m: u8) -> Vertex {
+    let mut v = Vertex::new(b.positions[i], n, c);
+    if i < b.smooth_normals.len() && i < b.smooth_colors.len() {
+        v = Vertex::new(b.positions[i], b.smooth_normals[i], b.smooth_colors[i]);
+    }
+    v.normal[3] = m as i8;
+    v
 }
 
 // Appends the triangles of a batch (positions as stored; the draw call adds the batch's offset).
@@ -48,9 +58,10 @@ pub fn push_batch(b: &Batch, out: &mut Vec<Vertex>) {
         }
         let n = b.normals[t];
         let c = b.colors[t];
-        out.push(Vertex::new(b.positions[ia], n, c));
-        out.push(Vertex::new(b.positions[ib], n, c));
-        out.push(Vertex::new(b.positions[ic], n, c));
+        let m = if t < b.mats.len() { b.mats[t] } else { 0 };
+        out.push(batch_vertex(b, ia, n, c, m));
+        out.push(batch_vertex(b, ib, n, c, m));
+        out.push(batch_vertex(b, ic, n, c, m));
     }
 }
 

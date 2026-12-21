@@ -183,6 +183,16 @@ A full-screen "far terrain" pass that ray-marches a height map and a colour map 
 - **Validation.** 0 errors and 0 warnings on llvmpipe and dzn, 1x and 4x MSAA, with two resizes (the summary line says the swapchain was rebuilt 2 times), a seed switch (Enter; the whole map is baked at once, 243 to 248 ms in the -O3 build) and a scripted flight with a background bake (all of rustc, Rattle and Rattle -O3 on llvmpipe, 320x180; on dzn a 130 s flight with 13 bakes and two resizes, run before the last shader edit, which changed only the shading).
 
 
+## The richer look
+
+`FANG_VK_LOOK=1` (off by default; with it off every frame is what it was). Read once in `Gpu::init`; `Gpu::look_on()` tells whether it is on, and `Gpu::look_origin(x, z)` before `begin_frame` says where the renderer's origin is in the world, so that the patterns stay put when the origin moves.
+
+- **Shadows.** Every opaque draw call also notes what it drew. At the end of the frame the notes are drawn from the sun into four shadow maps (squares of 18, 68, 240 and 660 units round the camera, four 2048 x 2048 tiles of one depth image) in a command buffer submitted in front of the frame's. The program draws as before. The far terrain, the stand-in trees, houses and roads beyond the chunks throw no such shadows.
+- **Materials.** The fourth byte of a vertex's normal, unused before, holds a material number (`fang::batch::MAT_*`; set `Batch::mat` before adding triangles). `look.frag` has a pattern for each, a function of the world position; a pattern fades to its average before its features get smaller than a pixel.
+- **Smooth ground.** A batch may carry a colour and a normal for its first vertices (`Batch::smooth_colors`, `smooth_normals`); `push_batch` uses them. The software renderer ignores them and the material.
+- **One light.** `look.glsl` (sun, sky light, clouds, haze, tone curve, the ground's wide patches) is included by the scenery's, the sky's and the far pass's shaders. The noise repeats every 4096 units (12 km), a power of two, so nothing jumps when the coordinates wrap.
+- **Shaders.** `tools/shaders.sh` compiles the same sources with `-DLOOK` for the twins (`LOOK_*` in `spv.rs`).
+
 ## Distant trees
 
 `FANG_VK_TREES=1` in `worldvk` (needs `FANG_VK_FAR=1`, off by default; with it off every frame is what it was) continues the forest beyond the chunks with stand-in trees standing on the far terrain. `FANG_VK_TREES_KM=k` is the radius (default 12, 0.5 to 16) and `FANG_VK_TREES_RATE=n` the tiles built in a frame (default 2; the host builds 60 a frame while it fills the view before a scripted or measured run). The placement is `worldlib/src/farforest.rs`, the tile bookkeeping `worldvk/src/trees.rs`; this crate has the pipeline.

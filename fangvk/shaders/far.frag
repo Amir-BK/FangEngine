@@ -1,4 +1,7 @@
 #version 450
+#ifdef LOOK
+#extension GL_GOOGLE_include_directive : require
+#endif
 // The far pass: distant terrain, ray-marched through a height map and a colour map (baked by worldlib::farmap, drawn behind the world).
 // Everything is in renderer units (chunk = 10, a unit is 100 game units), with positions relative to the corner of the maps, so that the
 // fog numbers are literally the scenery's. The view ray is built as sky.frag builds it; a ray that finds no ground gets the sky's
@@ -23,6 +26,10 @@ layout(set = 0, binding = 2) uniform Far {
 
 layout(location = 0) in vec2 v_ndc;
 layout(location = 0) out vec4 out_color;
+
+#ifdef LOOK
+#include "look.glsl"
+#endif
 
 const int MAX_STEPS = 576;
 const int REFINE = 7;
@@ -169,7 +176,12 @@ void main() {
 
     vec3 ray = v0.xyz + (v_ndc.x * v0.w) * v1.xyz - (v_ndc.y * v1.w) * v2.xyz;
     ray = normalize(ray);
+#ifdef LOOK
+    vec3 at = far.v[13].xyz; // the eye's place in the world
+    vec3 sky = lk_finish(lk_sky_full(ray, light, at));
+#else
     vec3 sky = sky_colour(ray, v7.rgb, v6.rgb, light, v8.x);
+#endif
 
     float horiz = max(length(ray.xz), 1.0e-4);
     float t_max = radius / horiz;
@@ -272,6 +284,20 @@ void main() {
     if (ramp > 0.0) {
         sh = mix(1.0, sun_shadow(p + n * (g_texel * 0.1), light, hmax), ramp);
     }
+#ifdef LOOK
+    // the ground's own pattern as look.frag has it, as far as it shows at this distance, and the same light
+    vec3 w = at + (p - o);
+    vec3 base = mix(lk_ground(lk_linear(col), w.xz, length(p - o) / 700.0), lk_linear(col) * 0.55, wet);
+    vec3 lcol = base * (lk_sun(light) * (diff * sh * lk_cloud_shade(w, light)) + lk_ambient(n));
+    if (wet > 0.0) {
+        float facing = max(-ray.y, 0.0);
+        lcol = mix(lcol, lk_sky(vec3(ray.x, abs(ray.y), ray.z), light), wet * (0.06 + 0.80 * pow(1.0 - facing, 4.0)));
+    }
+    col = lk_finish(lk_haze(lcol, p - o, light, v6.w, v7.w));
+    col = mix(col, sky, smoothstep(0.9 * radius, radius, length((p - o).xz)));
+    out_color = vec4(col, 1.0);
+    return;
+#endif
     lit *= mix(v8.y, 1.0, sh);
     col *= lit;
 

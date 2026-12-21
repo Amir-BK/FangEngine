@@ -3,7 +3,7 @@
 // white edge markers every 50 m, the hangar and the windsock, and the dirt track to the nearest road. Layers (lift above the mesh):
 // runway and track 3, apron 4, markings 6; the roads of towns are at 5 and above, and no layer shares a plane with another.
 
-use fang::batch::Batch;
+use fang::batch::{Batch, MAT_DIRT, MAT_GROUND, MAT_PLAIN, MAT_SIDING, MAT_TILE, MAT_WOOD};
 use fang::color::Color;
 use fang::math::{cos, sin, Vec3};
 use worldgen::airfield::{Airfield, HALF_LEN, HALF_WID};
@@ -101,6 +101,7 @@ fn add_hangar(b: &mut Batch, af: &Airfield, pal: &Pal, ox: f64, oy: f64, detail:
     let roof = pal.roofs[1];
     for i in 0..4 {
         let j = (i + 1) % 4;
+        b.mat = MAT_SIDING;
         quad_pts(b, pt(cx[i], floor, cy[i]), pt(cx[j], floor, cy[j]), pt(cx[j], top, cy[j]), pt(cx[i], top, cy[i]), inside, wall);
     }
     // the gabled roof: the ridge runs along the runway (u), from the middle of the left end to the middle of the right end
@@ -111,7 +112,9 @@ fn add_hangar(b: &mut Batch, af: &Airfield, pal: &Pal, ox: f64, oy: f64, detail:
         pxs[i] = pt(cx[i], top, cy[i]);
         mids[i] = pt((cx[i] + cx[j]) * 0.5, top + HANGAR_RISE, (cy[i] + cy[j]) * 0.5);
     }
+    b.mat = MAT_TILE;
     quad_pts(b, pxs[0], pxs[1], mids[1], mids[3], inside, roof);
+    b.mat = MAT_TILE;
     quad_pts(b, pxs[2], pxs[3], mids[3], mids[1], inside, roof);
     tri_pts(b, pxs[3], pxs[0], mids[3], inside, wall);
     tri_pts(b, pxs[1], pxs[2], mids[1], inside, wall);
@@ -120,6 +123,7 @@ fn add_hangar(b: &mut Batch, af: &Airfield, pal: &Pal, ox: f64, oy: f64, detail:
         let door_hw = h[2] * 0.7;
         let a = af.world(h[0] - door_hw, h[1] - s * (h[3] + 2.0));
         let c = af.world(h[0] + door_hw, h[1] - s * (h[3] + 2.0));
+        b.mat = MAT_WOOD;
         quad_pts(b, pt(a.0 - ox, floor + 10.0, a.1 - oy), pt(c.0 - ox, floor + 10.0, c.1 - oy), pt(c.0 - ox, floor + 160.0, c.1 - oy), pt(a.0 - ox, floor + 160.0, a.1 - oy), inside, pal.door);
     }
 }
@@ -127,6 +131,7 @@ fn add_hangar(b: &mut Batch, af: &Airfield, pal: &Pal, ox: f64, oy: f64, detail:
 // The windsock: a pole with three tapering bands (orange, white, orange) streaming downwind.
 fn add_sock(b: &mut Batch, af: &Airfield, pal: &Pal, x: f64, y: f64, base: f64) {
     // the pole
+    b.mat = MAT_PLAIN;
     prism(b, x, y, base, 5.0, POLE_H, 4, false, pal.marker);
     // the sock: a light breeze along the runway's axis, three bands narrowing downwind and drooping a little
     let wx = af.dx * 0.8;
@@ -184,13 +189,16 @@ pub fn add_airfields(b: &mut Batch, ctx: &Ctx, pal: &Pal, hn: &[f32; 121], lifts
         // the runway and the apron
         if af.footprint_distance(mx, my) < 1000.0 {
             let rw = rect_poly(&af, -HALF_LEN, HALF_LEN, -HALF_WID, HALF_WID, x_lo, y_lo);
+            b.mat = MAT_GROUND;
             road_poly(b, hn, lifts, &rw, LIFT_RUNWAY, pal.runway, true);
             let aw = rect_poly(&af, ap[0] - ap[2], ap[0] + ap[2], ap[1] - ap[3], ap[1] + ap[3], x_lo, y_lo);
+            b.mat = MAT_DIRT;
             road_poly(b, hn, lifts, &aw, LIFT_APRON, pal.apron, true);
             if detail {
                 // centre dashes: 24 m long, every 60 m
                 let mut u = -HALF_LEN + 1000.0;
                 while u + 800.0 < HALF_LEN - 1000.0 {
+                    b.mat = MAT_PLAIN;
                     road_poly(b, hn, lifts, &rect_poly(&af, u, u + 800.0, -30.0, 30.0, x_lo, y_lo), LIFT_MARK, pal.marker, false);
                     u += 2000.0;
                 }
@@ -199,6 +207,7 @@ pub fn add_airfields(b: &mut Batch, ctx: &Ctx, pal: &Pal, hn: &[f32; 121], lifts
                     for q in 0..6 {
                         let v = ((q as f64) - 2.5) * 200.0;
                         let (u0, u1) = if end == 0 { (-HALF_LEN + 200.0, -HALF_LEN + 700.0) } else { (HALF_LEN - 700.0, HALF_LEN - 200.0) };
+                        b.mat = MAT_PLAIN;
                         road_poly(b, hn, lifts, &rect_poly(&af, u0, u1, v - 40.0, v + 40.0, x_lo, y_lo), LIFT_MARK, pal.marker, false);
                     }
                 }
@@ -211,6 +220,7 @@ pub fn add_airfields(b: &mut Batch, ctx: &Ctx, pal: &Pal, hn: &[f32; 121], lifts
                             let lx = p.0 - x_lo;
                             let ly = p.1 - y_lo;
                             let g = surf(hn, lx, ly);
+                            b.mat = MAT_PLAIN;
                             add_box(b, lx, ly, g, 18.0, 18.0, 36.0, af.dx, af.dy, pal.marker);
                         }
                     }
@@ -223,6 +233,7 @@ pub fn add_airfields(b: &mut Batch, ctx: &Ctx, pal: &Pal, hn: &[f32; 121], lifts
             let t = af.track[m];
             let d = af.track_distance(ctx.organic, mx, my);
             if d < 1000.0 {
+                b.mat = MAT_DIRT;
                 road_poly(b, hn, lifts, &strip(t[0], t[1], t[2], t[3], TRACK_HW, x_lo, y_lo), LIFT_TRACK, pal.track, true);
             }
         }

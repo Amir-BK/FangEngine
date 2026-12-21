@@ -28,6 +28,8 @@ use crate::mesh::{HordeInstance, TreeInstance, Vertex, INSTANCE_BYTES, TREE_INST
 use crate::spv;
 use crate::sys::*;
 
+mod look; // the richer look: shadows, materials, clouds (FANG_VK_LOOK=1)
+
 static VALIDATION_ERRORS: AtomicU32 = AtomicU32::new(0);
 static VALIDATION_WARNINGS: AtomicU32 = AtomicU32::new(0);
 
@@ -287,6 +289,7 @@ pub struct Gpu {
     frame_pc: [f32; 32],
     planes: [[f32; 4]; 6],
     dynamic_overflow: bool,
+    look: look::Look,
     pub stats: Stats,
 }
 
@@ -498,6 +501,7 @@ impl Gpu {
             frame_pc: [0.0f32; 32],
             planes: [[0.0f32; 4]; 6],
             dynamic_overflow: false,
+            look: look::Look::off(),
             stats: Stats { triangles: 0, draws: 0, culled: 0, submit_us: 0, wait_us: 0, readback_us: 0, acquire_us: 0, present_us: 0 },
         }
     }
@@ -516,6 +520,11 @@ impl Gpu {
         self.create_pipelines()?;
         self.create_dynamic_buffer()?;
         self.create_far()?;
+        if let Ok(v) = std::env::var("FANG_VK_LOOK") {
+            if v == "1" {
+                self.create_look()?;
+            }
+        }
         if self.windowed {
             self.create_sync()?;
             self.create_swapchain()?;
@@ -2283,11 +2292,18 @@ impl Gpu {
             std::ptr::write_bytes(self.far_ptr, 0u8, FAR_PARAM_BYTES);
             std::ptr::copy_nonoverlapping(params.as_ptr(), self.far_ptr, params.len());
         }
+        let mut pipe = self.pipe_far;
+        if self.look.on {
+            pipe = self.look_far_pipe();
+            let eye = self.look_eye();
+            // SAFETY: v[13] of the block (far.frag) is inside its FAR_PARAM_BYTES bytes
+            unsafe { std::ptr::copy_nonoverlapping(eye.as_ptr() as *const u8, self.far_ptr.add(13 * 16), 12) };
+        }
         let sets: [u64; 1] = [self.desc_set];
         // SAFETY: recording inside the render pass; the pipeline belongs to it and its layout to the set, which holds two textures
         // (far_set) in SHADER_READ_ONLY_OPTIMAL and the uniform buffer
         unsafe {
-            vkCmdBindPipeline(self.cmd, PIPELINE_BIND_POINT_GRAPHICS, self.pipe_far);
+            vkCmdBindPipeline(self.cmd, PIPELINE_BIND_POINT_GRAPHICS, pipe);
             vkCmdBindDescriptorSets(self.cmd, PIPELINE_BIND_POINT_GRAPHICS, self.far_layout, 0, 1, sets.as_ptr(), 0, std::ptr::null());
             vkCmdDraw(self.cmd, 3, 1, 0, 0);
         }
@@ -2686,6 +2702,15 @@ impl Gpu {
         sky[21] = l.y;
         sky[22] = l.z;
         sky[23] = env.sun_glow;
+        let mut pipe_sky = self.pipe_sky;
+        if self.look.on {
+            pipe_sky = self.look_sky_pipe();
+            let eye = self.look_eye();
+            sky[3] = eye[0];
+            sky[7] = eye[2];
+            sky[19] = eye[1];
+            self.look_begin(camera, l);
+        }
 
         let begin = VkCommandBufferBeginInfo { s_type: STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO, p_next: null(), flags: COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT, p_inheritance_info: null() };
         // SAFETY: the command buffer is idle: the last frame waited for its fence
@@ -2717,14 +2742,15 @@ impl Gpu {
         }
         // SAFETY: recording; the pipeline belongs to this render pass; the constants are SKY_PUSH_BYTES long
         unsafe {
-            vkCmdBindPipeline(self.cmd, PIPELINE_BIND_POINT_GRAPHICS, self.pipe_sky);
+            vkCmdBindPipeline(self.cmd, PIPELINE_BIND_POINT_GRAPHICS, pipe_sky);
             vkCmdPushConstants(self.cmd, self.layout, SHADER_STAGE_VERTEX_BIT | SHADER_STAGE_FRAGMENT_BIT, 0, SKY_PUSH_BYTES, sky.as_ptr() as *const u8);
             vkCmdDraw(self.cmd, 3, 1, 0, 0);
             vkCmdBindPipeline(self.cmd, PIPELINE_BIND_POINT_GRAPHICS, self.pipe_world);
         }
         self.dyn_cursor = 0;
         self.horde_inst_used = 0;
-        self.bound_pipe = BOUND_WORLD;
+        // (with the look on, the first draw binds its own pipeline and set)
+        self.bound_pipe = if self.look.on { u32::MAX } else { BOUND_WORLD };
         self.dynamic_overflow = false;
         self.far_drawn = false;
         self.stats = Stats { triangles: 0, draws: 0, culled: 0, submit_us: 0, wait_us: 0, readback_us: 0, acquire_us: 0, present_us: 0 };
@@ -2844,6 +2870,7 @@ impl Gpu {
             return false;
         }
         let center = self.meshes[id].center + offset;
+        self.look_cast(self.meshes[id].buffer, self.meshes[id].offset, self.meshes[id].vertices, offset, center, self.meshes[id].radius);
         if !self.visible(center, self.meshes[id].radius) {
             self.stats.culled += 1;
             return false;
@@ -2877,6 +2904,8 @@ impl Gpu {
         }
         // SAFETY: dyn_ptr maps DYNAMIC_BYTES bytes and the range [cursor, cursor + bytes) is inside them
         unsafe { std::ptr::copy_nonoverlapping(verts.as_ptr() as *const u8, self.dyn_ptr.add(self.dyn_cursor), bytes) };
+        // how big it is does not matter much: a figure or a machine near the eye (radius below 0: in every shadow map)
+        self.look_cast(self.dyn_buf, self.dyn_cursor as u64, verts.len() as u32, Vec3::ZERO, Vec3::ZERO, -1.0);
         self.use_world_pipeline();
         self.push_frame(Vec3::ZERO);
         let offs: [u64; 1] = [self.dyn_cursor as u64];
@@ -2939,8 +2968,14 @@ impl Gpu {
             } else if which == BOUND_TREES {
                 pipe = self.pipe_trees;
             }
+            if self.look.on {
+                pipe = self.look_pipe(which);
+            }
             // SAFETY: recording inside the render pass; the pipeline belongs to it
             unsafe { vkCmdBindPipeline(self.cmd, PIPELINE_BIND_POINT_GRAPHICS, pipe) };
+            if self.look.on {
+                self.look_bind_set();
+            }
             self.bound_pipe = which;
         }
     }
@@ -3009,6 +3044,7 @@ impl Gpu {
         let at = self.horde_inst_base + self.horde_inst_used * INSTANCE_BYTES;
         // SAFETY: the instances [used, used + len) are inside the mapped instance part of the buffer
         unsafe { std::ptr::copy_nonoverlapping(inst.as_ptr() as *const u8, self.horde_ptr.add(at), inst.len() * INSTANCE_BYTES) };
+        self.look_cast_crowd(self.horde_buf, (slot * self.horde_pose_bytes) as u64, verts, at as u64, inst.len() as u32);
         self.push_frame(Vec3::ZERO);
         self.use_pipeline(BOUND_HORDE);
         let offs: [u64; 2] = [(slot * self.horde_pose_bytes) as u64, at as u64];
@@ -3150,15 +3186,18 @@ impl Gpu {
         let r = unsafe { vkEndCommandBuffer(self.cmd) };
         self.in_frame = false;
         vk("vkEndCommandBuffer", r)?;
-        let cmds: [VkCommandBuffer; 1] = [self.cmd];
+        // the shadow maps, if any, go in front of the picture that reads them
+        let shadows = if self.look.on { self.look_record_shadows()? } else { 0 };
+        let first = if self.look.on { 0 } else { 1 };
+        let cmds: [VkCommandBuffer; 2] = [shadows, self.cmd];
         let submit = VkSubmitInfo {
             s_type: STRUCTURE_TYPE_SUBMIT_INFO,
             p_next: null(),
             wait_semaphore_count: 0,
             p_wait_semaphores: null(),
             p_wait_dst_stage_mask: null(),
-            command_buffer_count: 1,
-            p_command_buffers: cmds.as_ptr(),
+            command_buffer_count: 2 - (first as u32),
+            p_command_buffers: &cmds[first],
             signal_semaphore_count: 0,
             p_signal_semaphores: null(),
         };
@@ -3249,7 +3288,10 @@ impl Gpu {
         let r = unsafe { vkEndCommandBuffer(self.cmd) };
         self.in_frame = false;
         vk("vkEndCommandBuffer", r)?;
-        let cmds: [VkCommandBuffer; 1] = [self.cmd];
+        // the shadow maps, if any, go in front of the picture that reads them
+        let shadows = if self.look.on { self.look_record_shadows()? } else { 0 };
+        let first = if self.look.on { 0 } else { 1 };
+        let cmds: [VkCommandBuffer; 2] = [shadows, self.cmd];
         let wait_sems: [u64; 1] = [self.acquire_sem];
         let wait_stage: [u32; 1] = [PIPELINE_STAGE_TRANSFER_BIT];
         let signal_sems: [u64; 1] = [if have { self.render_sems[index as usize] } else { 0 }];
@@ -3259,8 +3301,8 @@ impl Gpu {
             wait_semaphore_count: if have { 1 } else { 0 },
             p_wait_semaphores: wait_sems.as_ptr(),
             p_wait_dst_stage_mask: wait_stage.as_ptr(),
-            command_buffer_count: 1,
-            p_command_buffers: cmds.as_ptr(),
+            command_buffer_count: 2 - (first as u32),
+            p_command_buffers: &cmds[first],
             signal_semaphore_count: if have { 1 } else { 0 },
             p_signal_semaphores: signal_sems.as_ptr(),
         };
@@ -3637,6 +3679,7 @@ impl Drop for Gpu {
             // SAFETY: valid device; nothing can still be using what is destroyed below once the queue is idle
             unsafe { vkDeviceWaitIdle(self.device) };
             self.free_pending();
+            self.destroy_look();
             let blocks: Vec<Block> = std::mem::take(&mut self.blocks);
             for b in blocks.iter() {
                 self.destroy_buffer(b.buffer, b.memory);

@@ -1,7 +1,7 @@
 // town - the road lattice of a chunk (asphalt, kerbs, centre dashes, junction squares draped on the ground) and the simple box
 // buildings on the lots beside the roads (walls, plinth, gable or flat roof, door and windows, colours by hash from the palette).
 
-use fang::batch::Batch;
+use fang::batch::{Batch, MAT_ASPHALT, MAT_BRICK, MAT_CONCRETE, MAT_GLASS, MAT_PLAIN, MAT_PLASTER, MAT_SHINGLE, MAT_SIDING, MAT_TILE, MAT_WOOD};
 use fang::color::Color;
 use fang::math::Vec3;
 use worldgen::hash::{hash2, Seed};
@@ -171,13 +171,17 @@ pub fn add_roads(b: &mut Batch, ctx: &Ctx, pal: &Pal, hn: &[f32; 121], lifts: &m
             let k0 = t0.max(kt0);
             let k1 = t1.min(kt1);
             if k1 > k0 {
+                b.mat = MAT_ASPHALT;
                 road_quad(b, hn, lifts, x_lo, y_lo, ax, ay, dx, dy, k0, k1, -CURB_IN, CURB_IN, LIFT_ASPHALT, asphalt);
                 if detail {
+                    b.mat = MAT_CONCRETE;
                     road_quad(b, hn, lifts, x_lo, y_lo, ax, ay, dx, dy, k0, k1, CURB_IN, HALF, LIFT_KERB, pal.kerb);
+                    b.mat = MAT_CONCRETE;
                     road_quad(b, hn, lifts, x_lo, y_lo, ax, ay, dx, dy, k0, k1, -HALF, -CURB_IN, LIFT_KERB, pal.kerb);
                 }
             }
             if detail && st % 2 == 0 && t0 >= kt0 && t1 <= kt1 {
+                b.mat = MAT_PLAIN;
                 road_quad(b, hn, lifts, x_lo, y_lo, ax, ay, dx, dy, t0 + 16.0, t1 - 16.0, -5.0, 5.0, LIFT_DASH, pal.dash);
             }
         }
@@ -196,6 +200,7 @@ pub fn add_roads(b: &mut Batch, ctx: &Ctx, pal: &Pal, hn: &[f32; 121], lifts: &m
                 continue;
             }
             if open_node(ctx, nx, ny) {
+                b.mat = MAT_ASPHALT;
                 road_quad(b, hn, lifts, x_lo, y_lo, px, py, 1.0, 0.0, -HALF, HALF, -HALF, HALF, LIFT_ASPHALT, pal.asphalt);
             }
         }
@@ -350,8 +355,212 @@ fn house_obstacle(s: &HouseSpec) -> Obstacle {
     o
 }
 
+// What the walls of a house are made of, from its own look numbers (a brick house has the warm wall colours' tint in the pattern).
+fn wall_material(s: &HouseSpec) -> u8 {
+    let k = (s.wi * 5 + s.ri * 3 + (s.storeys as usize)) % 7;
+    if k < 3 {
+        MAT_SIDING
+    } else if k < 5 {
+        MAT_BRICK
+    } else {
+        MAT_PLASTER
+    }
+}
+
+// A box in a house's own frame: `a` across the front, `f` forward, both game units from the lot's origin, `h` up.
+struct Frame {
+    x: f64,
+    y: f64,
+    fx: f64,
+    fy: f64,
+}
+
+impl Frame {
+    fn at(&self, a: f64, f: f64, h: f64) -> Vec3 {
+        pt(self.x - self.fy * a + self.fx * f, h, self.y + self.fx * a + self.fy * f)
+    }
+
+    fn cuboid(&self, b: &mut Batch, a0: f64, a1: f64, f0: f64, f1: f64, h0: f64, h1: f64, col: Color) {
+        let inside = self.at((a0 + a1) * 0.5, (f0 + f1) * 0.5, (h0 + h1) * 0.5);
+        let p = [self.at(a0, f0, h0), self.at(a1, f0, h0), self.at(a1, f1, h0), self.at(a0, f1, h0), self.at(a0, f0, h1), self.at(a1, f0, h1), self.at(a1, f1, h1), self.at(a0, f1, h1)];
+        quad_pts(b, p[4], p[5], p[6], p[7], inside, col);
+        quad_pts(b, p[0], p[1], p[2], p[3], inside, col);
+        for i in 0..4 {
+            let j = (i + 1) % 4;
+            quad_pts(b, p[i], p[j], p[j + 4], p[i + 4], inside, col);
+        }
+    }
+}
+
+// A window on one wall: `side` 0 front, 1 back, 2 and 3 the ends; `u` its middle along the wall, from `h0` up, half width `hw`, height
+// `hh`. A pane a little behind a frame that stands out of the wall, with a bar across the middle and a sill. Not `near` (a far chunk, where
+// the frame is thinner than a pixel): two flat panes, the frame's and the glass's.
+fn rich_window(b: &mut Batch, fr: &Frame, pal: &Pal, s: &HouseSpec, side: usize, u: f64, h0: f64, hw: f64, hh: f64, near: bool) {
+    let trim = pal.marker;
+    let out = 5.0; // the frame's depth out of the wall
+    let t = 5.0; // its width
+    // from the wall's own frame (along, outwards) to the house's
+    let place = |b: &mut Batch, u0: f64, u1: f64, o0: f64, o1: f64, y0: f64, y1: f64, col: Color| {
+        if side == 0 {
+            fr.cuboid(b, u0, u1, s.front_b + o0, s.front_b + o1, y0, y1, col);
+        } else if side == 1 {
+            fr.cuboid(b, u0, u1, s.front_b - s.d - o1, s.front_b - s.d - o0, y0, y1, col);
+        } else if side == 2 {
+            fr.cuboid(b, s.shift + s.w * 0.5 + o0, s.shift + s.w * 0.5 + o1, u0, u1, y0, y1, col);
+        } else {
+            fr.cuboid(b, s.shift - s.w * 0.5 - o1, s.shift - s.w * 0.5 - o0, u0, u1, y0, y1, col);
+        }
+    };
+    if !near {
+        let flat = |b: &mut Batch, w: f64, y0: f64, y1: f64, o: f64, col: Color| {
+            let p = |a: f64, y: f64| {
+                if side == 0 {
+                    fr.at(a, s.front_b + o, y)
+                } else if side == 1 {
+                    fr.at(a, s.front_b - s.d - o, y)
+                } else if side == 2 {
+                    fr.at(s.shift + s.w * 0.5 + o, a, y)
+                } else {
+                    fr.at(s.shift - s.w * 0.5 - o, a, y)
+                }
+            };
+            quad_pts(b, p(u - w, y0), p(u + w, y0), p(u + w, y1), p(u - w, y1), fr.at(s.shift, s.front_b - s.d * 0.5, y0), col);
+        };
+        b.mat = MAT_PLAIN;
+        flat(b, hw + t, h0 - t, h0 + hh + t, 1.0, trim);
+        b.mat = MAT_GLASS;
+        flat(b, hw, h0, h0 + hh, 3.0, pal.glass);
+        return;
+    }
+    b.mat = MAT_GLASS;
+    place(b, u - hw, u + hw, -1.0, 1.5, h0, h0 + hh, pal.glass);
+    b.mat = MAT_PLAIN;
+    place(b, u - hw - t, u - hw, -1.0, out, h0 - t, h0 + hh + t, trim);
+    place(b, u + hw, u + hw + t, -1.0, out, h0 - t, h0 + hh + t, trim);
+    place(b, u - hw, u + hw, -1.0, out, h0 + hh, h0 + hh + t, trim);
+    place(b, u - hw - t - 3.0, u + hw + t + 3.0, -1.0, out + 4.0, h0 - t - 3.0, h0, trim);
+    place(b, u - 1.5, u + 1.5, -1.0, out - 2.0, h0, h0 + hh, trim);
+}
+
+// Everything of a house above its walls and on them, for the richer look: a roof with thickness that overhangs the walls, a chimney,
+// framed windows on all four sides, and a door with a frame, steps and a little roof. The walls, their height and the ridge are the plain
+// house's, so the collision and the distant stand-ins still fit.
+fn rich_house(b: &mut Batch, pal: &Pal, ox: f64, oy: f64, s: &HouseSpec, wall_mat: u8, near: bool) {
+    let fr = Frame { x: s.lcx - ox, y: s.lcy - oy, fx: s.fx, fy: s.fy };
+    let wall = pal.walls[s.wi];
+    let roof = pal.roofs[s.ri];
+    let trim = pal.marker;
+    let roof_mat = if (s.ri + s.wi) % 3 == 0 { MAT_TILE } else { MAT_SHINGLE };
+    let a0 = s.shift - s.w * 0.5;
+    let a1 = s.shift + s.w * 0.5;
+    let f0 = s.front_b - s.d;
+    let f1 = s.front_b;
+    let am = s.shift;
+    let fm = (f0 + f1) * 0.5;
+    let top = s.base + (s.storeys as f64) * STOREY;
+    if s.pitched {
+        let rh = roof_rise(s);
+        let thick = 7.0;
+        // half the span the roof slopes over, and half the length of the ridge
+        let span = if s.ridge_lat { s.d * 0.5 } else { s.w * 0.5 };
+        let len = (if s.ridge_lat { s.w * 0.5 } else { s.d * 0.5 }) + 18.0;
+        let slope = rh / span;
+        let over = (12.0 / slope).min(26.0).max(8.0); // eaves past the walls, less on a steep roof so that they stay above the windows
+        let at = |v: f64, u: f64, h: f64| if s.ridge_lat { fr.at(am + u, fm + v, h) } else { fr.at(am + v, fm + u, h) };
+        // gables: the wall up to the ridge
+        b.mat = wall_mat;
+        let inner = at(0.0, 0.0, top);
+        for e in 0..2 {
+            let u = if e == 0 { len - 18.0 } else { 18.0 - len };
+            tri_pts(b, at(-span, u, top), at(span, u, top), at(0.0, u, top + rh), inner, wall);
+        }
+        let low = top - slope * over;
+        for k in 0..2 {
+            let sg = if k == 0 { 1.0 } else { -1.0 };
+            let v = sg * (span + over);
+            let mid = at(sg * span * 0.5, 0.0, top + rh * 0.5 + thick * 0.5 - 2.0);
+            b.mat = roof_mat;
+            quad_pts(b, at(0.0, -len, top + rh + thick), at(0.0, len, top + rh + thick), at(v, len, low + thick), at(v, -len, low + thick), mid, roof);
+            b.mat = MAT_WOOD;
+            quad_pts(b, at(0.0, -len, top + rh), at(0.0, len, top + rh), at(v, len, low), at(v, -len, low), at(sg * span * 0.5, 0.0, top + rh + 20.0), trim);
+            b.mat = MAT_PLAIN;
+            quad_pts(b, at(v, -len, low - 3.0), at(v, len, low - 3.0), at(v, len, low + thick), at(v, -len, low + thick), mid, trim);
+            for e in 0..2 {
+                let u = if e == 0 { len } else { -len };
+                quad_pts(b, at(0.0, u, top + rh - 4.0), at(v, u, low - 4.0), at(v, u, low + thick), at(0.0, u, top + rh + thick), mid, trim);
+            }
+        }
+        if (s.wi + s.storeys as usize) % 3 != 0 {
+            // a chimney near one end of the ridge, a little down the slope
+            let cu = (len - 18.0) * 0.55 * (if s.ri % 2 == 0 { 1.0 } else { -1.0 });
+            let cv = span * 0.22;
+            let (ca, cf) = if s.ridge_lat { (am + cu, fm + cv) } else { (am + cv, fm + cu) };
+            b.mat = MAT_BRICK;
+            fr.cuboid(b, ca - 17.0, ca + 17.0, cf - 17.0, cf + 17.0, top + rh * 0.4, top + rh + 34.0, pal.walls[2]);
+            b.mat = MAT_CONCRETE;
+            fr.cuboid(b, ca - 21.0, ca + 21.0, cf - 21.0, cf + 21.0, top + rh + 34.0, top + rh + 41.0, pal.kerb);
+        }
+    } else {
+        // a flat roof behind a parapet
+        b.mat = MAT_SHINGLE;
+        let q = [fr.at(a0, f0, top + 4.0), fr.at(a1, f0, top + 4.0), fr.at(a1, f1, top + 4.0), fr.at(a0, f1, top + 4.0)];
+        quad_pts(b, q[0], q[1], q[2], q[3], fr.at(am, fm, top - 50.0), roof);
+        b.mat = MAT_CONCRETE;
+        let (o, t, h) = (5.0, 9.0, 20.0);
+        fr.cuboid(b, a0 - o, a1 + o, f1 - t, f1 + o, top - 8.0, top + h, trim);
+        fr.cuboid(b, a0 - o, a1 + o, f0 - o, f0 + t, top - 8.0, top + h, trim);
+        fr.cuboid(b, a0 - o, a0 + t, f0 + t, f1 - t, top - 8.0, top + h, trim);
+        fr.cuboid(b, a1 - t, a1 + o, f0 + t, f1 - t, top - 8.0, top + h, trim);
+        b.mat = MAT_PLAIN;
+        fr.cuboid(b, am - 90.0, am - 40.0, fm - 30.0, fm + 20.0, top + 4.0, top + 34.0, pal.apron); // a ventilator
+    }
+    // corner boards
+    if wall_mat == MAT_SIDING {
+        b.mat = MAT_PLAIN;
+        for k in 0..4 {
+            let ca = if k & 1 == 0 { a0 } else { a1 };
+            let cf = if k & 2 == 0 { f0 } else { f1 };
+            fr.cuboid(b, ca - 5.0, ca + 5.0, cf - 5.0, cf + 5.0, s.base + 18.0, top, trim);
+        }
+    }
+    // the door: a frame, two steps and a small roof over it
+    let sill = s.base + 18.0;
+    b.mat = MAT_WOOD;
+    fr.cuboid(b, am - 17.0, am + 17.0, f1 - 1.0, f1 + 2.5, sill, sill + 70.0, pal.door);
+    b.mat = MAT_PLAIN;
+    fr.cuboid(b, am - 23.0, am - 17.0, f1 - 1.0, f1 + 6.0, sill, sill + 76.0, trim);
+    fr.cuboid(b, am + 17.0, am + 23.0, f1 - 1.0, f1 + 6.0, sill, sill + 76.0, trim);
+    fr.cuboid(b, am - 17.0, am + 17.0, f1 - 1.0, f1 + 6.0, sill + 70.0, sill + 76.0, trim);
+    fr.cuboid(b, am + 10.0, am + 13.0, f1 + 2.0, f1 + 5.0, sill + 32.0, sill + 36.0, pal.sock); // the knob
+    b.mat = MAT_CONCRETE;
+    fr.cuboid(b, am - 34.0, am + 34.0, f1, f1 + 30.0, s.base - 12.0, sill, pal.kerb);
+    fr.cuboid(b, am - 34.0, am + 34.0, f1 + 30.0, f1 + 46.0, s.base - 12.0, s.base + 9.0, pal.kerb);
+    b.mat = roof_mat;
+    fr.cuboid(b, am - 42.0, am + 42.0, f1, f1 + 40.0, sill + 82.0, sill + 88.0, roof);
+    b.mat = MAT_PLAIN;
+    fr.cuboid(b, am - 40.0, am - 35.0, f1 + 33.0, f1 + 38.0, s.base - 12.0, sill + 82.0, trim);
+    fr.cuboid(b, am + 35.0, am + 40.0, f1 + 33.0, f1 + 38.0, s.base - 12.0, sill + 82.0, trim);
+    // windows: evenly spaced along each wall, on every storey
+    for side in 0..4 {
+        let long = side < 2;
+        let half = if long { s.w * 0.5 } else { s.d * 0.5 };
+        let mid = if long { am } else { fm };
+        let n = ((half * 2.0 - 60.0) / 150.0).floor().max(1.0) as i32;
+        for st in 0..s.storeys {
+            let h0 = s.base + (st as f64) * STOREY + 44.0;
+            for k in 0..n {
+                let u = mid + ((k as f64) + 0.5 - (n as f64) * 0.5) * (half * 2.0 - 60.0) / (n as f64);
+                if side == 0 && st == 0 && (u - am).abs() < 74.0 {
+                    continue; // the door is there
+                }
+                rich_window(b, &fr, pal, s, side, u, h0, 21.0, 38.0, near);
+            }
+        }
+    }
+}
+
 // Draws a house. `detail` false: the plain box (one quad a wall, no plinth, door or windows) with its roof.
-fn add_house(b: &mut Batch, ctx: &Ctx, pal: &Pal, ox: f64, oy: f64, s: &HouseSpec, detail: bool) {
+fn add_house(b: &mut Batch, ctx: &Ctx, pal: &Pal, ox: f64, oy: f64, s: &HouseSpec, detail: bool, near: bool) {
     let wall = pal.walls[s.wi];
     let roof = pal.roofs[s.ri];
     let fx = s.fx;
@@ -384,6 +593,7 @@ fn add_house(b: &mut Batch, ctx: &Ctx, pal: &Pal, ox: f64, oy: f64, s: &HouseSpe
     let mid_x = lcx + lx * (s.shift) + fx * (b0 + b1) * 0.5;
     let mid_y = lcy + ly * (s.shift) + fy * (b0 + b1) * 0.5;
     let inside = pt(mid_x - ox, (floor_y + top) * 0.5, mid_y - oy);
+    let wall_mat = wall_material(s);
     // walls
     for i in 0..4 {
         let j = (i + 1) % 4;
@@ -392,7 +602,9 @@ fn add_house(b: &mut Batch, ctx: &Ctx, pal: &Pal, ox: f64, oy: f64, s: &HouseSpe
         if detail {
             let q1 = pt(cxs[j] - ox, plinth_top, cys[j] - oy);
             let q0 = pt(cxs[i] - ox, plinth_top, cys[i] - oy);
+            b.mat = MAT_CONCRETE;
             quad_pts(b, p0, p1, q1, q0, inside, pal.plinth);
+            b.mat = wall_mat;
             let t1 = pt(cxs[j] - ox, top, cys[j] - oy);
             let t0 = pt(cxs[i] - ox, top, cys[i] - oy);
             quad_pts(b, q0, q1, t1, t0, inside, wall);
@@ -401,6 +613,11 @@ fn add_house(b: &mut Batch, ctx: &Ctx, pal: &Pal, ox: f64, oy: f64, s: &HouseSpe
             let t0 = pt(cxs[i] - ox, top, cys[i] - oy);
             quad_pts(b, p0, p1, t1, t0, inside, wall);
         }
+    }
+    if pal.rich && detail {
+        rich_house(b, pal, ox, oy, s, wall_mat, near);
+        b.mat = MAT_PLAIN;
+        return;
     }
     // roof
     let rh = roof_rise(s);
@@ -467,7 +684,7 @@ fn add_house(b: &mut Batch, ctx: &Ctx, pal: &Pal, ox: f64, oy: f64, s: &HouseSpe
 
 // The houses of a chunk: the lots whose centre is in it are drawn (and every house within reach of the chunk becomes an obstacle,
 // so the collision of a chunk knows the houses that overhang it from the next one).
-pub fn add_buildings(b: &mut Batch, ctx: &Ctx, pal: &Pal, obs: &mut Vec<Obstacle>, cx: i32, cy: i32) {
+pub fn add_buildings(b: &mut Batch, ctx: &Ctx, pal: &Pal, obs: &mut Vec<Obstacle>, cx: i32, cy: i32, detail: bool) {
     let x_lo = (cx as f64) * 1000.0;
     let y_lo = (cy as f64) * 1000.0;
     let x_hi = x_lo + 1000.0;
@@ -482,7 +699,7 @@ pub fn add_buildings(b: &mut Batch, ctx: &Ctx, pal: &Pal, obs: &mut Vec<Obstacle
         }
         let spec = grid_spec(ctx, k);
         if inside {
-            add_house(b, ctx, pal, x_lo, y_lo, &spec, true); // doors and windows at any distance: a far chunk's house would grow them on approach
+            add_house(b, ctx, pal, x_lo, y_lo, &spec, true, detail); // doors and windows at any distance: a far chunk's house would grow them on approach
         }
         obs.push(house_obstacle(&spec));
     }
@@ -495,7 +712,7 @@ pub fn add_buildings(b: &mut Batch, ctx: &Ctx, pal: &Pal, obs: &mut Vec<Obstacle
         }
         let spec = organic_spec(ctx, k);
         if inside {
-            add_house(b, ctx, pal, x_lo, y_lo, &spec, true); // doors and windows at any distance: a far chunk's house would grow them on approach
+            add_house(b, ctx, pal, x_lo, y_lo, &spec, true, detail); // doors and windows at any distance: a far chunk's house would grow them on approach
         }
         obs.push(house_obstacle(&spec));
     }
@@ -675,8 +892,10 @@ pub fn add_organic_roads(b: &mut Batch, ctx: &Ctx, pal: &Pal, hn: &[f32; 121], l
             continue;
         }
         if detail {
+            b.mat = MAT_CONCRETE;
             road_poly(b, hn, lifts, &strip(p.x1, p.y1, p.x2, p.y2, p.hw + SHOULDER, x_lo, y_lo), LIFT_O_SHOULDER, pal.kerb, true);
         }
+        b.mat = MAT_ASPHALT;
         road_poly(b, hn, lifts, &strip(p.x1, p.y1, p.x2, p.y2, p.hw, x_lo, y_lo), LIFT_O_ASPHALT, pal.asphalt, true);
         if detail && p.d1 > p.d0 {
             let dx = p.x2 - p.x1;
@@ -692,6 +911,7 @@ pub fn add_organic_roads(b: &mut Batch, ctx: &Ctx, pal: &Pal, hn: &[f32; 121], l
             for q in 0..n {
                 let t0 = start + (q as f64) * 192.0;
                 let t1 = t0 + 64.0;
+                b.mat = MAT_PLAIN;
                 road_poly(b, hn, lifts, &strip(p.x1 + ux * t0, p.y1 + uy * t0, p.x1 + ux * t1, p.y1 + uy * t1, 5.0, x_lo, y_lo), LIFT_O_DASH, pal.dash, false);
             }
         }
@@ -746,6 +966,7 @@ pub fn add_organic_roads(b: &mut Batch, ctx: &Ctx, pal: &Pal, hn: &[f32; 121], l
                     poly.push((n.x + r * DISC_COS[q] - x_lo, n.y + r * DISC_SIN[q] - y_lo));
                 }
             }
+            b.mat = if col.r == pal.kerb.r { MAT_CONCRETE } else { MAT_ASPHALT };
             road_poly(b, hn, lifts, &poly, lift, col, true);
         }
     }
@@ -768,12 +989,16 @@ pub fn add_organic_roads(b: &mut Batch, ctx: &Ctx, pal: &Pal, hn: &[f32; 121], l
         for st in 0..steps {
             let t0 = (st as f64) * STEP;
             let t1 = (t0 + STEP).min(len);
+            b.mat = MAT_ASPHALT;
             road_quad(b, hn, lifts, x_lo, y_lo, ex, ey, dx, dy, t0, t1, -CURB_IN, CURB_IN, LIFT_ASPHALT, pal.asphalt);
             if detail {
+                b.mat = MAT_CONCRETE;
                 road_quad(b, hn, lifts, x_lo, y_lo, ex, ey, dx, dy, t0, t1, CURB_IN, HALF, LIFT_KERB, pal.kerb);
+                b.mat = MAT_CONCRETE;
                 road_quad(b, hn, lifts, x_lo, y_lo, ex, ey, dx, dy, t0, t1, -HALF, -CURB_IN, LIFT_KERB, pal.kerb);
             }
             if detail && st % 2 == 0 && t1 - t0 >= STEP - 0.5 {
+                b.mat = MAT_PLAIN;
                 road_quad(b, hn, lifts, x_lo, y_lo, ex, ey, dx, dy, t0 + 16.0, t1 - 16.0, -5.0, 5.0, LIFT_DASH, pal.dash);
             }
         }
