@@ -330,6 +330,9 @@ biplane stands on the apron: walk up, press `F` to board, and fly.
   in the shader from its place in the world, so there are still no texture files. The ground is
   shaded smoothly, and houses get eaves, chimneys, framed windows on all four sides and a porch. With it off every
   frame is exactly what it was, and the software renderer does not have it. Picture: [docs/look-street.png](docs/look-street.png).
+  After the scene it darkens corners (ambient occlusion), lets the sun glow and tones the greens down (`FANG_VK_AO=0`,
+  `FANG_VK_BLOOM=0` and `FANG_VK_GRADE=0` switch each off). The screen shows only speed, height and a short key hint;
+  **Tab** brings back the full debug text.
 - **Distant trees** (`FANG_VK_TREES=1` with `FANG_VK_FAR=1`, off by default; `FANG_VK_TREES_KM`, default
   8, at most 12; `examples/worldlib/src/farforest.rs`, `examples/worldvk/src/trees.rs`,
   `fangvk/shaders/tree.vert`): beyond the chunks with real trees the forest goes on as stand-ins, two

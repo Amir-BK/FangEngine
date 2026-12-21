@@ -57,7 +57,7 @@ void main() {
     }
     if (pc.v.y > 0.5) {
         vec3 glow = textureLod(u_glow, gl_FragCoord.xy / pc.size.xy, 0.0).rgb * vec3(1.0, 0.92, 0.78);
-        c = 1.0 - (1.0 - clamp(c, 0.0, 1.0)) * (1.0 - min(glow * 1.1, vec3(1.0))); // as light added on film: it never clips
+        c = 1.0 - (1.0 - clamp(c, 0.0, 1.0)) * (1.0 - min(glow * 2.5, vec3(1.0))); // as light added on film: it never clips
     }
     out_color = vec4(c, 1.0);
 }

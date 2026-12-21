@@ -211,9 +211,12 @@ void main() {
     float pixel = v1.w * fwidth(v_ndc.y); // the angle of a pixel
 #ifdef LOOK
     vec3 at = far.v[13].xyz; // the eye's place in the world
-    vec3 sky = lk_finish(lk_sky_full(ray, light, at));
+    vec3 raw = lk_sky_full(ray, light, at);
+    vec3 sky = lk_finish(raw);
+    float sky_alpha = 1.0 - smoothstep(2.5, 8.0, raw.g); // below 1 glows, as in sky.frag
 #else
     vec3 sky = sky_colour(ray, v7.rgb, v6.rgb, light, v8.x);
+    float sky_alpha = 1.0;
 #endif
 
     float horiz = max(length(ray.xz), 1.0e-4);
@@ -222,7 +225,7 @@ void main() {
     gl_FragDepth = 0.0;
     if (o.y > hmax) {
         if (ray.y >= 0.0) {
-            out_color = vec4(sky, 1.0);
+            out_color = vec4(sky, sky_alpha);
             return;
         }
         t = (o.y - hmax) / (-ray.y);
@@ -255,7 +258,7 @@ void main() {
         t += max(c * 0.6, floor_step);
     }
     if (!hit) {
-        out_color = vec4(sky, 1.0);
+        out_color = vec4(sky, sky_alpha);
         return;
     }
     float a = t_prev;
