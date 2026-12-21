@@ -13,10 +13,11 @@ use worldgen::terrain::{Cache, Ctx, HEIGHT_SCALE};
 
 use crate::airfield;
 use crate::gfx::Pal;
+use crate::housewalk::{HouseWalk, PlanSlot};
 use crate::obstacle::Obstacle;
 use crate::scatter;
 use crate::shapes::{pt, tri_out};
-use crate::town;
+use crate::town::{self, HouseSpec};
 
 pub const WATER_Y: f64 = -1.5; // game units
 pub const CELLS: usize = 10;
@@ -32,13 +33,18 @@ pub struct Chunk {
     pub obs: Vec<Obstacle>, // what stops a walker or an aeroplane here: houses that reach into the chunk, trees, rocks, the hangar
     pub detail: bool, // built with everything (false: the far variant: trees as two cones, plain houses, asphalt only)
     pub tris: u32, // triangles of `land` when it was built (it may be dropped after an upload)
+    // Walk-in houses (all empty and false with the switch off): the houses this chunk draws that may be opened, those it was built with
+    // rooms, and whether it was built as the variant with rooms. Mesh and walls change together because both are here.
+    pub lots: Vec<HouseSpec>,
+    pub open: Vec<HouseWalk>,
+    pub inner: bool,
 }
 
 pub const LIFT_N: usize = 50;
 
 impl Chunk {
     pub fn empty() -> Chunk {
-        Chunk { live: false, cx: 0, cy: 0, land: Batch::new(), hn: [0.0f32; 121], lift: Vec::new(), obs: Vec::new(), detail: true, tris: 0 }
+        Chunk { live: false, cx: 0, cy: 0, land: Batch::new(), hn: [0.0f32; 121], lift: Vec::new(), obs: Vec::new(), detail: true, tris: 0, lots: Vec::new(), open: Vec::new(), inner: false }
     }
 }
 
@@ -163,6 +169,12 @@ fn smooth_ground(b: &mut Batch, ctx: &Ctx, look: &Look, pal: &Pal, hn: &[f32; 12
 // `detail` false builds the far variant: the same terrain and water, trees as the distant forest's two-cone shape, no rocks, no kerbs, dashes, doors or windows (houses are
 // plain boxes with roofs, roads asphalt only, airfields without their markings).
 pub fn build(seed: &Seed, cache: &mut Cache, look: &Look, pal: &Pal, cx: i32, cy: i32, detail: bool) -> Chunk {
+    build_with(seed, cache, look, pal, cx, cy, detail, false, false, &Vec::new())
+}
+
+// As build, with walk-in houses when `houses`: `inner` asks for the variant with rooms, which is built only if `plans` has the plan of
+// every house of the chunk that may be opened (no plan is made here).
+pub fn build_with(seed: &Seed, cache: &mut Cache, look: &Look, pal: &Pal, cx: i32, cy: i32, detail: bool, houses: bool, inner: bool, plans: &Vec<PlanSlot>) -> Chunk {
     let ctx = Ctx::new(seed, cache, cx, cy);
     let ox = (cx as f64) * 1000.0;
     let oy = (cy as f64) * 1000.0;
@@ -238,7 +250,11 @@ pub fn build(seed: &Seed, cache: &mut Cache, look: &Look, pal: &Pal, cx: i32, cy
     let mut obs: Vec<Obstacle> = Vec::new();
     airfield::add_airfields(&mut b, &ctx, pal, &ch.hn, &mut lift, &mut obs, cx, cy, detail);
     ch.lift = lift;
-    town::add_buildings(&mut b, &ctx, pal, &mut obs, cx, cy, detail);
+    if houses && detail {
+        town::openable_lots(&ctx, cx, cy, &mut ch.lots);
+        ch.inner = inner && town::all_planned(&ch.lots, plans);
+    }
+    town::add_buildings(&mut b, &ctx, pal, &mut obs, cx, cy, detail, ch.inner, plans, &mut ch.open);
     scatter::add_scatter(&mut b, &ctx, pal, &ch.hn, &mut obs, cx, cy, detail);
     b.finish();
     ch.tris = b.triangle_count() as u32;

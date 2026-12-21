@@ -54,6 +54,17 @@ impl World {
     // it slides along them. Three passes settle a corner. True if it moved.
     pub fn collide_circle(&self, x: &mut f64, y: &mut f64, r: f64, z: f64, scratch: &mut Vec<Obstacle>) -> bool {
         self.obstacles_near(*x, *y, r + 6.0, scratch);
+        if self.houses {
+            // an open house is its walls, not its box
+            let mut keep = 0;
+            for k in 0..scratch.len() {
+                if !self.opened(&scratch[k]) {
+                    scratch[keep] = scratch[k];
+                    keep += 1;
+                }
+            }
+            scratch.truncate(keep);
+        }
         let mut hit = false;
         for _pass in 0..3 {
             let mut moved = false;
@@ -64,6 +75,9 @@ impl World {
                 if scratch[k].push_out(x, y, r) {
                     moved = true;
                 }
+            }
+            if self.houses && self.push_houses(x, y, r, z) {
+                moved = true;
             }
             if !moved {
                 break;
@@ -78,6 +92,21 @@ impl World {
         self.obstacles_near(x, y, 4.0, scratch);
         for k in 0..scratch.len() {
             if scratch[k].kind == KIND_BOX && scratch[k].sphere_hit(x, y, z, 4.0).is_some() {
+                return true;
+            }
+        }
+        false
+    }
+
+    // inside_building for the figure's boom camera: an open house is solid only from its roof up (its walls, floors and ceilings are
+    // tested as they are, world.house_enter).
+    pub fn boom_blocked(&self, x: f64, y: f64, z: f64, scratch: &mut Vec<Obstacle>) -> bool {
+        self.obstacles_near(x, y, 4.0, scratch);
+        for k in 0..scratch.len() {
+            if scratch[k].kind == KIND_BOX && scratch[k].sphere_hit(x, y, z, 4.0).is_some() {
+                if self.houses && self.opened(&scratch[k]) && z <= scratch[k].top + 4.0 {
+                    continue;
+                }
                 return true;
             }
         }

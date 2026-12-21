@@ -32,11 +32,18 @@ pub struct Obstacle {
     pub crown_r: f64, // a tree's crown: a cylinder of this radius from crown_z0 up to the tree's top (`crown_top`)
     pub crown_z0: f64,
     pub crown_top: f64,
+    // A house's box says which house it is: the lot's origin and the chunk that draws it, so that a walker can tell whether that house is
+    // open (world.rs, `opened`). Not a house: `house` is false.
+    pub house: bool,
+    pub lot_x: f64,
+    pub lot_y: f64,
+    pub own_cx: i32,
+    pub own_cy: i32,
 }
 
 impl Obstacle {
     pub fn new(kind: u8) -> Obstacle {
-        Obstacle { kind: kind, ridge: RIDGE_NONE, x: 0.0, y: 0.0, ux: 1.0, uy: 0.0, hu: 0.0, hv: 0.0, z0: 0.0, top: 0.0, rise: 0.0, crown_r: 0.0, crown_z0: 0.0, crown_top: 0.0 }
+        Obstacle { kind: kind, ridge: RIDGE_NONE, x: 0.0, y: 0.0, ux: 1.0, uy: 0.0, hu: 0.0, hv: 0.0, z0: 0.0, top: 0.0, rise: 0.0, crown_r: 0.0, crown_z0: 0.0, crown_top: 0.0, house: false, lot_x: 0.0, lot_y: 0.0, own_cx: 0, own_cy: 0 }
     }
 
     pub fn circle(kind: u8, x: f64, y: f64, r: f64, z0: f64, top: f64) -> Obstacle {

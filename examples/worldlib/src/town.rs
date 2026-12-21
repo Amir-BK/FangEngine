@@ -5,6 +5,7 @@ use fang::batch::{Batch, MAT_ASPHALT, MAT_BRICK, MAT_CONCRETE, MAT_GLASS, MAT_PA
 use fang::color::Color;
 use fang::math::Vec3;
 use worldgen::hash::{hash2, Seed};
+use worldgen::houseplan::HousePlan;
 use worldgen::organic::OLot;
 use worldgen::rng::MixRng;
 use worldgen::roads::{dir_x, dir_y, Lot, OMT, WN};
@@ -12,6 +13,8 @@ use worldgen::terrain::{Ctx, STOREY};
 
 use crate::chunk::LIFT_N;
 use crate::gfx::Pal;
+use crate::housewalk::{self, HouseWalk, PlanSlot};
+use crate::interior;
 use crate::obstacle::{Obstacle, KIND_BOX, RIDGE_NONE, RIDGE_U, RIDGE_V};
 use crate::shapes::{pt, quad_pts, tri_pts};
 
@@ -345,6 +348,9 @@ fn house_obstacle(s: &HouseSpec) -> Obstacle {
     o.hv = s.d * 0.5;
     o.z0 = s.base - 10.0;
     o.top = top;
+    o.house = true;
+    o.lot_x = s.lcx;
+    o.lot_y = s.lcy;
     if s.pitched {
         o.rise = roof_rise(s);
         o.ridge = if s.ridge_lat { RIDGE_U } else { RIDGE_V }; // lateral ridge: along the lot's lateral axis (u)
@@ -368,19 +374,19 @@ fn wall_material(s: &HouseSpec) -> u8 {
 }
 
 // A box in a house's own frame: `a` across the front, `f` forward, both game units from the lot's origin, `h` up.
-struct Frame {
-    x: f64,
-    y: f64,
-    fx: f64,
-    fy: f64,
+pub(crate) struct Frame {
+    pub x: f64,
+    pub y: f64,
+    pub fx: f64,
+    pub fy: f64,
 }
 
 impl Frame {
-    fn at(&self, a: f64, f: f64, h: f64) -> Vec3 {
+    pub fn at(&self, a: f64, f: f64, h: f64) -> Vec3 {
         pt(self.x - self.fy * a + self.fx * f, h, self.y + self.fx * a + self.fy * f)
     }
 
-    fn cuboid(&self, b: &mut Batch, a0: f64, a1: f64, f0: f64, f1: f64, h0: f64, h1: f64, col: Color) {
+    pub fn cuboid(&self, b: &mut Batch, a0: f64, a1: f64, f0: f64, f1: f64, h0: f64, h1: f64, col: Color) {
         let inside = self.at((a0 + a1) * 0.5, (f0 + f1) * 0.5, (h0 + h1) * 0.5);
         let p = [self.at(a0, f0, h0), self.at(a1, f0, h0), self.at(a1, f1, h0), self.at(a0, f1, h0), self.at(a0, f0, h1), self.at(a1, f0, h1), self.at(a1, f1, h1), self.at(a0, f1, h1)];
         quad_pts(b, p[4], p[5], p[6], p[7], inside, col);
@@ -442,10 +448,9 @@ fn rich_window(b: &mut Batch, fr: &Frame, pal: &Pal, s: &HouseSpec, side: usize,
     place(b, u - 1.5, u + 1.5, -1.0, out - 2.0, h0, h0 + hh, trim);
 }
 
-// Everything of a house above its walls and on them, for the richer look: a roof with thickness that overhangs the walls, a chimney,
-// framed windows on all four sides, and a door with a frame, steps and a little roof. The walls, their height and the ridge are the plain
-// house's, so the collision and the distant stand-ins still fit.
-fn rich_house(b: &mut Batch, pal: &Pal, ox: f64, oy: f64, s: &HouseSpec, wall_mat: u8, near: bool) {
+// The roof, the chimney and the corner boards of a house in the richer look: a roof with thickness that overhangs the walls. The walls,
+// their height and the ridge are the plain house's, so the collision and the distant stand-ins still fit.
+fn rich_roof(b: &mut Batch, pal: &Pal, ox: f64, oy: f64, s: &HouseSpec, wall_mat: u8) {
     let fr = Frame { x: s.lcx - ox, y: s.lcy - oy, fx: s.fx, fy: s.fy };
     let wall = pal.walls[s.wi];
     let roof = pal.roofs[s.ri];
@@ -523,6 +528,20 @@ fn rich_house(b: &mut Batch, pal: &Pal, ox: f64, oy: f64, s: &HouseSpec, wall_ma
             fr.cuboid(b, ca - 5.0, ca + 5.0, cf - 5.0, cf + 5.0, s.base + 18.0, top, trim);
         }
     }
+}
+
+// Everything of a closed house above its walls and on them, for the richer look: the roof, framed windows on all four sides, and a door
+// with a frame, steps and a little roof.
+fn rich_house(b: &mut Batch, pal: &Pal, ox: f64, oy: f64, s: &HouseSpec, wall_mat: u8, near: bool) {
+    rich_roof(b, pal, ox, oy, s, wall_mat);
+    let fr = Frame { x: s.lcx - ox, y: s.lcy - oy, fx: s.fx, fy: s.fy };
+    let roof = pal.roofs[s.ri];
+    let trim = pal.marker;
+    let roof_mat = if (s.ri + s.wi) % 3 == 0 { MAT_TILE } else { MAT_SHINGLE };
+    let f0 = s.front_b - s.d;
+    let f1 = s.front_b;
+    let am = s.shift;
+    let fm = (f0 + f1) * 0.5;
     // the door: a frame, two steps and a small roof over it
     let sill = s.base + 18.0;
     b.mat = MAT_WOOD;
@@ -559,10 +578,124 @@ fn rich_house(b: &mut Batch, pal: &Pal, ox: f64, oy: f64, s: &HouseSpec, wall_ma
     }
 }
 
+// The foot of a house's walls: below the ground at its lowest corner.
+fn wall_foot(ctx: &Ctx, cxs: &[f64; 4], cys: &[f64; 4]) -> f64 {
+    let mut floor_y = 1.0e9;
+    for i in 0..4 {
+        let g = ctx.ground(cxs[i], cys[i]);
+        if g < floor_y {
+            floor_y = g;
+        }
+    }
+    floor_y - 10.0
+}
+
+fn plain_roof(b: &mut Batch, pal: &Pal, ox: f64, oy: f64, s: &HouseSpec, cxs: &[f64; 4], cys: &[f64; 4], top: f64, inside: Vec3) {
+    let wall = pal.walls[s.wi];
+    let roof = pal.roofs[s.ri];
+    let rh = roof_rise(s);
+    if s.pitched {
+        let mut pxs = [Vec3::ZERO; 4];
+        let mut mids = [Vec3::ZERO; 4]; // ridge height above the middle of edge i
+        for i in 0..4 {
+            let j = (i + 1) % 4;
+            pxs[i] = pt(cxs[i] - ox, top, cys[i] - oy);
+            mids[i] = pt((cxs[i] + cxs[j]) * 0.5 - ox, top + rh, (cys[i] + cys[j]) * 0.5 - oy);
+        }
+        if s.ridge_lat {
+            // ridge from the middle of edge 3 to the middle of edge 1: slopes on edges 0 and 2, gables on 3 and 1
+            quad_pts(b, pxs[0], pxs[1], mids[1], mids[3], inside, roof);
+            quad_pts(b, pxs[2], pxs[3], mids[3], mids[1], inside, roof);
+            tri_pts(b, pxs[3], pxs[0], mids[3], inside, wall);
+            tri_pts(b, pxs[1], pxs[2], mids[1], inside, wall);
+        } else {
+            quad_pts(b, pxs[1], pxs[2], mids[2], mids[0], inside, roof);
+            quad_pts(b, pxs[3], pxs[0], mids[0], mids[2], inside, roof);
+            tri_pts(b, pxs[0], pxs[1], mids[0], inside, wall);
+            tri_pts(b, pxs[2], pxs[3], mids[2], inside, wall);
+        }
+    } else {
+        quad_pts(b, pt(cxs[0] - ox, top + 6.0, cys[0] - oy), pt(cxs[1] - ox, top + 6.0, cys[1] - oy), pt(cxs[2] - ox, top + 6.0, cys[2] - oy), pt(cxs[3] - ox, top + 6.0, cys[3] - oy), inside, roof);
+    }
+}
+
+// A house with rooms: its walls with their openings and everything inside (interior.rs), under the closed house's roof.
+fn add_open_house(b: &mut Batch, ctx: &Ctx, pal: &Pal, ox: f64, oy: f64, s: &HouseSpec, plan: &HousePlan) -> HouseWalk {
+    let mut cxs = [0.0f64; 4];
+    let mut cys = [0.0f64; 4];
+    house_corners(s, &mut cxs, &mut cys);
+    let floor_y = wall_foot(ctx, &cxs, &cys);
+    let top = s.base + (s.storeys as f64) * STOREY;
+    let mut walk = HouseWalk::new(ctx, s, plan, floor_y, pal.rich);
+    let wall_mat = wall_material(s);
+    let before = b.colors.len();
+    let fr = Frame { x: s.lcx - ox, y: s.lcy - oy, fx: s.fx, fy: s.fy };
+    interior::draw(b, pal, &fr, &walk, plan, wall_mat);
+    walk.tris = (b.colors.len() - before) as u32;
+    if pal.rich {
+        rich_roof(b, pal, ox, oy, s, wall_mat);
+    } else {
+        let mid = house_centre(s);
+        b.mat = wall_mat;
+        plain_roof(b, pal, ox, oy, s, &cxs, &cys, top, pt(mid.0 - ox, (floor_y + top) * 0.5, mid.1 - oy));
+    }
+    b.mat = MAT_PLAIN;
+    walk
+}
+
+// The houses a chunk draws that may be opened, in the order it draws them.
+pub fn openable_lots(ctx: &Ctx, cx: i32, cy: i32, out: &mut Vec<HouseSpec>) {
+    let x_lo = (cx as f64) * 1000.0;
+    let y_lo = (cy as f64) * 1000.0;
+    let x_hi = x_lo + 1000.0;
+    let y_hi = y_lo + 1000.0;
+    for k in 0..ctx.nlots {
+        let lot = ctx.lots[k];
+        let lcx = (lot.x * OMT) as f64;
+        let lcy = (lot.y * OMT) as f64;
+        if lcx >= x_lo && lcx < x_hi && lcy >= y_lo && lcy < y_hi {
+            let spec = grid_spec(ctx, k);
+            if housewalk::may_open(&spec) {
+                out.push(spec);
+            }
+        }
+    }
+    for k in 0..ctx.olots.len() {
+        let lot = ctx.olots[k];
+        if lot.px >= x_lo && lot.px < x_hi && lot.py >= y_lo && lot.py < y_hi {
+            let spec = organic_spec(ctx, k);
+            if housewalk::may_open(&spec) {
+                out.push(spec);
+            }
+        }
+    }
+}
+
+pub fn all_planned(lots: &Vec<HouseSpec>, plans: &Vec<PlanSlot>) -> bool {
+    for k in 0..lots.len() {
+        if housewalk::find_plan(plans, &lots[k]).is_none() {
+            return false;
+        }
+    }
+    true
+}
+
+// A house a chunk draws: with rooms when the chunk is built that way (`inner`) and its plan fits it, closed otherwise.
+fn draw_house(b: &mut Batch, ctx: &Ctx, pal: &Pal, ox: f64, oy: f64, spec: &HouseSpec, detail: bool, inner: bool, plans: &Vec<PlanSlot>, open: &mut Vec<HouseWalk>) {
+    if inner && housewalk::may_open(spec) {
+        if let Some(i) = housewalk::find_plan(plans, spec) {
+            if housewalk::fits(spec, &plans[i].plan) {
+                open.push(add_open_house(b, ctx, pal, ox, oy, spec, &plans[i].plan));
+                return;
+            }
+        }
+    }
+    add_house(b, ctx, pal, ox, oy, spec, true, detail); // doors and windows at any distance: a far chunk's house would grow them on approach
+}
+
 // Draws a house. `detail` false: the plain box (one quad a wall, no plinth, door or windows) with its roof.
 fn add_house(b: &mut Batch, ctx: &Ctx, pal: &Pal, ox: f64, oy: f64, s: &HouseSpec, detail: bool, near: bool) {
     let wall = pal.walls[s.wi];
-    let roof = pal.roofs[s.ri];
     let fx = s.fx;
     let fy = s.fy;
     let lx = -fy;
@@ -580,14 +713,7 @@ fn add_house(b: &mut Batch, ctx: &Ctx, pal: &Pal, ox: f64, oy: f64, s: &HouseSpe
     house_corners(s, &mut cxs, &mut cys);
     let lcx = s.lcx;
     let lcy = s.lcy;
-    let mut floor_y = 1.0e9;
-    for i in 0..4 {
-        let g = ctx.ground(cxs[i], cys[i]);
-        if g < floor_y {
-            floor_y = g;
-        }
-    }
-    floor_y -= 10.0;
+    let floor_y = wall_foot(ctx, &cxs, &cys);
     let top = base + (storeys as f64) * STOREY;
     let plinth_top = base + 18.0;
     let mid_x = lcx + lx * (s.shift) + fx * (b0 + b1) * 0.5;
@@ -619,31 +745,7 @@ fn add_house(b: &mut Batch, ctx: &Ctx, pal: &Pal, ox: f64, oy: f64, s: &HouseSpe
         b.mat = MAT_PLAIN;
         return;
     }
-    // roof
-    let rh = roof_rise(s);
-    if s.pitched {
-        let mut pxs = [Vec3::ZERO; 4];
-        let mut mids = [Vec3::ZERO; 4]; // ridge height above the middle of edge i
-        for i in 0..4 {
-            let j = (i + 1) % 4;
-            pxs[i] = pt(cxs[i] - ox, top, cys[i] - oy);
-            mids[i] = pt((cxs[i] + cxs[j]) * 0.5 - ox, top + rh, (cys[i] + cys[j]) * 0.5 - oy);
-        }
-        if s.ridge_lat {
-            // ridge from the middle of edge 3 to the middle of edge 1: slopes on edges 0 and 2, gables on 3 and 1
-            quad_pts(b, pxs[0], pxs[1], mids[1], mids[3], inside, roof);
-            quad_pts(b, pxs[2], pxs[3], mids[3], mids[1], inside, roof);
-            tri_pts(b, pxs[3], pxs[0], mids[3], inside, wall);
-            tri_pts(b, pxs[1], pxs[2], mids[1], inside, wall);
-        } else {
-            quad_pts(b, pxs[1], pxs[2], mids[2], mids[0], inside, roof);
-            quad_pts(b, pxs[3], pxs[0], mids[0], mids[2], inside, roof);
-            tri_pts(b, pxs[0], pxs[1], mids[0], inside, wall);
-            tri_pts(b, pxs[2], pxs[3], mids[2], inside, wall);
-        }
-    } else {
-        quad_pts(b, pt(cxs[0] - ox, top + 6.0, cys[0] - oy), pt(cxs[1] - ox, top + 6.0, cys[1] - oy), pt(cxs[2] - ox, top + 6.0, cys[2] - oy), pt(cxs[3] - ox, top + 6.0, cys[3] - oy), inside, roof);
-    }
+    plain_roof(b, pal, ox, oy, s, &cxs, &cys, top, inside);
     if !detail {
         return;
     }
@@ -684,7 +786,7 @@ fn add_house(b: &mut Batch, ctx: &Ctx, pal: &Pal, ox: f64, oy: f64, s: &HouseSpe
 
 // The houses of a chunk: the lots whose centre is in it are drawn (and every house within reach of the chunk becomes an obstacle,
 // so the collision of a chunk knows the houses that overhang it from the next one).
-pub fn add_buildings(b: &mut Batch, ctx: &Ctx, pal: &Pal, obs: &mut Vec<Obstacle>, cx: i32, cy: i32, detail: bool) {
+pub fn add_buildings(b: &mut Batch, ctx: &Ctx, pal: &Pal, obs: &mut Vec<Obstacle>, cx: i32, cy: i32, detail: bool, inner: bool, plans: &Vec<PlanSlot>, open: &mut Vec<HouseWalk>) {
     let x_lo = (cx as f64) * 1000.0;
     let y_lo = (cy as f64) * 1000.0;
     let x_hi = x_lo + 1000.0;
@@ -699,9 +801,12 @@ pub fn add_buildings(b: &mut Batch, ctx: &Ctx, pal: &Pal, obs: &mut Vec<Obstacle
         }
         let spec = grid_spec(ctx, k);
         if inside {
-            add_house(b, ctx, pal, x_lo, y_lo, &spec, true, detail); // doors and windows at any distance: a far chunk's house would grow them on approach
+            draw_house(b, ctx, pal, x_lo, y_lo, &spec, detail, inner, plans, open);
         }
-        obs.push(house_obstacle(&spec));
+        let mut o = house_obstacle(&spec);
+        o.own_cx = (lcx / 1000.0).floor() as i32;
+        o.own_cy = (lcy / 1000.0).floor() as i32;
+        obs.push(o);
     }
     // the lots of organic towns: each house faces its street, at the angle of the street there
     for k in 0..ctx.olots.len() {
@@ -712,9 +817,12 @@ pub fn add_buildings(b: &mut Batch, ctx: &Ctx, pal: &Pal, obs: &mut Vec<Obstacle
         }
         let spec = organic_spec(ctx, k);
         if inside {
-            add_house(b, ctx, pal, x_lo, y_lo, &spec, true, detail); // doors and windows at any distance: a far chunk's house would grow them on approach
+            draw_house(b, ctx, pal, x_lo, y_lo, &spec, detail, inner, plans, open);
         }
-        obs.push(house_obstacle(&spec));
+        let mut o = house_obstacle(&spec);
+        o.own_cx = (lot.px / 1000.0).floor() as i32;
+        o.own_cy = (lot.py / 1000.0).floor() as i32;
+        obs.push(o);
     }
 }
 

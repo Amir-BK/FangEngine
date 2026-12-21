@@ -37,3 +37,34 @@ one storey mean 0.02 to 0.04 ms, worst 2 ms; two storeys mean 3.7 ms, worst 17 m
 - **Camera.** The boom shortens at walls and ceilings and the figure fades out when the camera is about to enter it. No view through a wall, ever.
 - **Looks.** Plaster walls and ceilings, wooden floors, door frames with the leaf open, window openings with a frame and no glass, a stair with treads and a rail. Every surface has its `mat`.
 - **Not now:** furniture, opening and closing doors, three storeys, zombies that find their way through a house.
+
+## As built (part 2: walking)
+
+The switch is `FANG_HOUSES=1` (`Game::enable_houses`). With it off no chunk, obstacle, frame or text differs from before.
+
+**Files.** `worldlib/src/housewalk.rs` stretches a plan over the footprint into walls, holes, floors, stairs, rails, doorsteps and door leaves, and
+answers what walkers and the camera ask. `interior.rs` draws the same lists. `town.rs` draws an open house in place of the closed one (same walls,
+plinth, roof, chimney, porch), `chunk.rs` and `world.rs` hold the third chunk variant, the plans and the queries, `planfixed.rs` holds hand-made
+plans with the planner's signature. `examples/walkcheck` and `tools/check-walk.sh` check it.
+
+**As the design says:** which houses open, the footprint, wall thicknesses, door widening, floors 18 above the base and 90 apart, stairs, steps
+outside, plans by the lot's seed, interiors only near (3 chunks, kept to 5), at most one plan a frame, mesh and walls made together.
+
+**Where it differs:**
+- The walls are not in the chunk's obstacle list. They are lists of their own in the chunk, asked through `World`; walkers skip the box of an open
+  house and cars, the aeroplane and the free-fly camera keep it. `cars.rs` rewrites the end of the obstacle list, and every obstacle query would
+  have had to pass the walls of a whole neighbourhood.
+- A door is widened between the crossing walls on either side of it, so a widened door may move off its middle.
+- A stair comes in from any wall it runs along, by that wall's half thickness.
+- The camera: indoors the boom is 96 back, 16 right, 14 up from a pivot 44 above the feet (58 above the floor), eased in as the figure goes in.
+  The right offset gives way where a wall or door post is in its way. It shortens 8 short of any wall, floor or ceiling, and the figure is not
+  drawn (no fade) when the camera is within 28 of the pivot.
+- "No view through a wall": the camera may follow the figure in at an outer door. While the figure is less than 40 inside that door, also when it
+  stands there, the camera can be on the porch looking in through the doorway, with the front wall round it. Farther in, the doorway counts as shut
+  for the camera and it comes in (eased).
+- A figure left standing indoors by a camera that flew away, and found in a house without rooms, is held still until they are built.
+
+**Limits.** A house that comes within reach changes its windows and front door from the closed house's even spacing to the plan's (walls and roof
+stay); in the plain look the glass panes go too. A plan's upper storey with no stair cannot be reached. Zombies do not find their way through a house,
+and their blows and the figure's shots do not stop at walls. The richer look has no light of its own indoors: rooms are dim and ceilings darkest.
+

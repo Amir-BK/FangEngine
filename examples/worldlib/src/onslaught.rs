@@ -383,6 +383,15 @@ impl Onslaught {
         (self.meshes[0].triangle_count(), self.meshes[1].triangle_count())
     }
 
+    // Where the zombies are (walkcheck): x, y, the feet's height and the kind.
+    pub fn positions(&self, out: &mut Vec<(f64, f64, f64, u8)>) {
+        out.clear();
+        for i in 0..self.zs.len() {
+            let z = self.zs[i];
+            out.push((z.x, z.y, z.z, z.kind));
+        }
+    }
+
     pub fn alive(&self) -> usize {
         self.zs.len()
     }
@@ -739,7 +748,12 @@ impl Onslaught {
             // stand on the ground (wading waist deep in water, as the character does); easing steps up kerbs
             if let Some(g) = ground_at(world, z.x, z.y) {
                 z.wading = g.0 < WATER_Y - 2.0;
-                let target = g.1.max(WATER_Y - 25.0);
+                let mut target = g.1.max(WATER_Y - 25.0);
+                // the floors, stairs and doorsteps of open houses, as for the figure
+                if let Some(h) = world.house_surface(z.x, z.y, z.z) {
+                    target = h;
+                    z.wading = false;
+                }
                 z.z += (target - z.z) * ((30.0 * dt).min(1.0) as f64);
             }
             // the walk cycle runs at the pace the feet move at; the attack cycle at its own
