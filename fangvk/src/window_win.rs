@@ -405,6 +405,8 @@ fn handle(s: &mut State, msg: u32, wparam: WPARAM, lparam: LPARAM) -> Option<LRE
         }
         WM_ERASEBKGND => Some(1),
         WM_ENTERSIZEMOVE => {
+            // Windows swallows the releases of keys and buttons held when its loop starts: nothing stays down
+            release_all(s);
             enter_modal(s, MODAL_SIZE);
             None
         }
@@ -413,6 +415,7 @@ fn handle(s: &mut State, msg: u32, wparam: WPARAM, lparam: LPARAM) -> Option<LRE
             None
         }
         WM_ENTERMENULOOP => {
+            release_all(s);
             enter_modal(s, MODAL_MENU);
             None
         }
