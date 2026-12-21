@@ -73,8 +73,9 @@ const BITS = {
   PageDown: 2 ** 27,
   Comma: 2 ** 28,
   Period: 2 ** 29,
+  ControlLeft: 2 ** 30, ControlRight: 2 ** 30,   // throttle down aboard an aircraft (bit 30; Ctrl plus another key is the browser's, see CTRL_KEYS)
 };
-const LEGEND = 'Arrows/WASD move   Shift thrust   Space fire   Enter restart   X brake   (world: C camera, Q/E strafe, - + view distance, O onslaught, T organic towns; mouse: look, wheel = fly speed)   other keys: F G R V B 1-4 Tab PgUp PgDn , .';
+const LEGEND = 'Arrows/WASD move   Shift thrust   Space fire   Enter restart   X brake   (world: C camera, Q/E strafe, - + view distance, O onslaught, T organic towns; mouse: look, wheel = fly speed; aircraft: W/S pitch, A/D roll, Q/E rudder, Shift/Ctrl/PgUp/PgDn/wheel throttle, Space brakes, R flaps, V view, B assist, F board / leave)   other keys: F G R V B 1-4 Tab PgUp PgDn , .';
 
 const held = new Set();          // physical key codes currently down
 let ws = null;
@@ -106,9 +107,15 @@ function updateMask() {
 
 function isBridgeKey(e) { return Object.prototype.hasOwnProperty.call(BITS, e.code); }
 
+// With Ctrl held (it is a key of its own now: throttle down) only these go on to the game, so that the arrows and Space still fly the plane while it is
+// down; every other Ctrl+key (Ctrl+R, Ctrl+W, Ctrl+Tab, ...) stays the browser's. Alt and Meta shortcuts stay the browser's as before. Ctrl+W closes
+// the tab and no page can stop it: fly with the arrows while Ctrl is down.
+const CTRL_KEYS = new Set(['ControlLeft', 'ControlRight', 'ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Space', 'ShiftLeft', 'ShiftRight']);
+
 addEventListener('keydown', (e) => {
   if (!isBridgeKey(e)) return;
-  if (e.ctrlKey || e.metaKey || e.altKey) return; // browser shortcuts (Ctrl+R, Alt+Left, ...) stay the browser's
+  if (e.metaKey || e.altKey) return; // browser shortcuts (Alt+Left, ...) stay the browser's
+  if (e.ctrlKey && !CTRL_KEYS.has(e.code)) return;
   e.preventDefault();
   if (e.repeat) return;
   held.add(e.code);

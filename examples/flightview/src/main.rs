@@ -2,9 +2,10 @@
 //
 //   W / Up        push the nose down        S / Down      pull the nose up
 //   A / Left      roll left                 D / Right     roll right
-//   Q / E         rudder left / right (steers the tail wheel on the ground)
-//   Shift or PageUp   throttle up           X or PageDown     throttle down
-//   F flaps (0, 1/2, full)   B wheel brakes on / off (on at the start, they let go when the throttle passes 60 percent)   V camera (chase, cockpit, fly-by)   G assist on / off   1 engine on / off
+//   Q / E         rudder left / right (on the ground the whole pedal: the tail wheel and the main wheel on the inside of the turn brake)
+//   Shift, PageUp or the mouse wheel up   throttle up        Ctrl, X, PageDown or the wheel down   throttle down (at 0 to 30 percent the lever asks for a taxi speed)
+//   Space         wheel brakes (held)       B parking brake on / off (on at the start; the first touch of the throttle or a tap of Space lets it go)
+//   F flaps (0, 1/2, full)   V camera (chase, cockpit, fly-by)   G assist on / off   1 engine on / off
 //   R or Enter    start again on the runway
 //   Mouse         a virtual stick (the mouse moves it, it creeps back to the centre); the keys add to it
 //
@@ -16,13 +17,14 @@ use fang::batch::Batch;
 use fang::color::Color;
 use fang::font;
 use fang::host::{Host, Input};
-use fang::math::{clamp, cos, sin, Vec3, PI};
+use fang::math::{cos, sin, Vec3, PI};
 use fang::render::Renderer;
 use fang::rng::Rng;
 
 use flightlib::an2::{self, An2, Surfaces};
 use flightlib::model::{CameraKind, Controls, Ground, Plane, Surface, VirtualStick};
-use flightlib::pilot::{heading_rudder, wings_level, Pilot};
+use flightlib::pilot::Pilot;
+use flightlib::player::{key_stick, Keys, Player};
 use flightlib::units;
 
 const W: i32 = 640;
@@ -305,7 +307,7 @@ fn hud_line(r: &mut Renderer, y: i32, label: &str, v: i32, unit: &str) {
     font::draw_text(&mut r.fb, x + 2, y, 1, Color::rgb(160, 190, 210), unit);
 }
 
-fn draw_hud(r: &mut Renderer, plane: &Plane, assist: bool, brakes: bool, cam: &str, mouse_stick: &VirtualStick, frame: u32) {
+fn draw_hud(r: &mut Renderer, plane: &Plane, assist: bool, park: bool, brakes: bool, lever: f32, cam: &str, mouse_stick: &VirtualStick, frame: u32) {
     let rd = plane.readouts();
     r.fb.fill_rect(2, 2, 130, 82, Color::rgb(16, 28, 44));
     hud_line(r, 6, "IAS", ri(rd.ias_kmh), "KMH");
@@ -316,14 +318,16 @@ fn draw_hud(r: &mut Renderer, plane: &Plane, assist: bool, brakes: bool, cam: &s
     hud_line(r, 56, "RPM", ri(rd.rpm), "");
     hud_line(r, 66, "FLAPS", ri(rd.flaps * 100.0), "%");
     hud_line(r, 76, "G", ri(rd.g_load * 10.0), "/10");
-    let thr = ri(rd.throttle * 100.0);
+    let thr = ri(lever * 100.0);
     font::draw_text(&mut r.fb, 80, 66, 1, Color::rgb(200, 230, 255), "THR");
     put_int(r, 104, 66, Color::WHITE, thr);
     let mut flags = String::new();
     if assist {
         flags.push_str("ASSIST ");
     }
-    if brakes {
+    if park {
+        flags.push_str("PARK BRAKE ");
+    } else if brakes {
         flags.push_str("BRAKES ");
     }
     font::draw_text(&mut r.fb, 140, 6, 1, Color::rgb(255, 214, 90), &flags);
@@ -432,10 +436,10 @@ fn main() {
     }
     let mut pilot = if demo == 2 { Pilot::landing(&plane) } else { Pilot::takeoff(&plane) };
     let mut ctl = Controls::new();
-    ctl.brakes = if demo == 0 && !orbit { 1.0 } else { 0.0 };
     let mut stick = VirtualStick::new();
     let mut prev_keys: u64 = 0;
-    let mut hold_heading = 0.0f32;
+    let mut player = Player::new();
+    player.board(&plane);
     let mut frame: u32 = 0;
     let mut orbit_prop = 0.0f32;
 
@@ -449,8 +453,8 @@ fn main() {
         prev_keys = input.keys;
         if rising & (fang::host::KEY_RESTART | fang::host::KEY_R) != 0 {
             plane = new_plane();
+            player.board(&plane);
             ctl = Controls::new();
-            ctl.brakes = 1.0;
             stick = VirtualStick::new();
         }
         if rising & fang::host::KEY_V != 0 {
@@ -464,7 +468,7 @@ fn main() {
             ctl.flaps = cycle_flaps(ctl.flaps);
         }
         if rising & fang::host::KEY_B != 0 {
-            ctl.brakes = if ctl.brakes > 0.5 { 0.0 } else { 1.0 };
+            player.parking = !player.parking;
         }
         if rising & fang::host::KEY_G != 0 {
             ctl.assist = !ctl.assist;
@@ -477,61 +481,30 @@ fn main() {
             let c = pilot.controls(&plane, dt);
             ctl = c;
         } else if !orbit {
-            // keys and mouse
+            // keys and mouse: the stick and the pedals here, the lever, the brakes and the steering on the ground in flightlib's Player
             stick.feed(input.mouse_dx(), input.mouse_dy(), dt);
-            let mut e = stick.elevator();
-            let mut a = stick.aileron();
+            let (e, a) = key_stick(stick.elevator(), stick.aileron(), input.down(), input.up(), input.right(), input.left());
             let mut ru = 0.0;
-            if input.down() {
-                e += 0.5;
-            }
-            if input.up() {
-                e -= 0.5;
-            }
-            if input.right() {
-                a += 0.55;
-            }
-            if input.left() {
-                a -= 0.55;
-            }
             if input.strafe_right() {
-                ru += 0.7;
+                ru += 1.0;
             }
             if input.strafe_left() {
-                ru -= 0.7;
+                ru -= 1.0;
             }
-            let rd = plane.readouts();
-            let (_b, _p, hd) = plane.bank_pitch_heading();
-            // on the ground with the assist on the plane keeps its heading and its wings level by itself
-            if ctl.assist && rd.on_ground && ru == 0.0 {
-                if rd.ground_speed_kmh < 8.0 {
-                    hold_heading = hd;
-                }
-                ru = heading_rudder(&plane, hold_heading);
-                if a == 0.0 {
-                    a = wings_level(&plane);
-                }
-            } else {
-                hold_heading = hd;
-            }
-            if input.thrust() || input.page_up() {
-                ctl.throttle = clamp(ctl.throttle + 0.4 * dt, 0.0, 1.0);
-            }
-            if input.brake() || input.page_down() {
-                ctl.throttle = clamp(ctl.throttle - 0.4 * dt, 0.0, 1.0);
-            }
-            ctl.elevator = clamp(e, -1.0, 1.0);
-            ctl.aileron = clamp(a, -1.0, 1.0);
-            ctl.rudder = clamp(ru, -1.0, 1.0);
+            let k = Keys {
+                elevator: e,
+                aileron: a,
+                rudder: ru,
+                throttle_up: input.thrust() || input.page_up(),
+                throttle_down: input.ctrl() || input.brake() || input.page_down(),
+                notches: input.wheel(),
+                space: input.fire(),
+            };
+            ctl = player.controls(&plane, &ctl, &k, dt);
         }
 
         if !orbit {
-            // the parking brake lets go as the throttle comes up past half (full power against locked brakes would stand the plane on its nose)
-            let mut drive = ctl;
-            if demo == 0 {
-                drive.brakes = ctl.brakes * clamp((0.6 - ctl.throttle) / 0.1, 0.0, 1.0);
-            }
-            plane.step(dt, &drive, &field);
+            plane.step(dt, &ctl, &field);
         } else {
             orbit_prop += orbit_rpm * 2.0 * PI / 60.0 * dt * 0.5;
         }
@@ -576,7 +549,10 @@ fn main() {
             CameraKind::FlyBy => "FLY-BY",
         };
         if !orbit {
-            draw_hud(&mut r, &plane, ctl.assist, ctl.brakes > 0.5 && (demo != 0 || ctl.throttle < 0.6), cam_name, &stick, frame);
+            let lever = if demo != 0 { plane.readouts().throttle } else { player.lever };
+            let park = demo == 0 && player.parking;
+            let brakes = if demo != 0 { ctl.brakes > 0.5 } else { player.braking };
+            draw_hud(&mut r, &plane, ctl.assist, park, brakes, lever, cam_name, &stick, frame);
         }
         host.present(&r.fb);
         frame = frame.wrapping_add(1);

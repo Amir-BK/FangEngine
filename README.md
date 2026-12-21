@@ -258,14 +258,18 @@ biplane stands on the apron: walk up, press `F` to board, and fly.
 - **The plane** (`examples/flightlib/`) is built in code: 1,704 triangles, with moving rudder,
   elevators, ailerons, flaps and propeller. The flight model is a rigid body with wings, tail,
   propeller and sprung wheels, tuned by feel to the published figures: it is plausible, not
-  calibrated. `tools/check-flight.sh` runs 14 checks (take-off, cruise, stall behaviour, a turn, a
+  calibrated. `tools/check-flight.sh` runs 20 checks (six of them the keyboard player: taxi, turns, take-off roll; take-off, cruise, stall behaviour, a turn, a
   landing, crashes, energy, frame-rate independence) and requires the printed numbers to be
   identical in the `rustc`, Rattle and Rattle -O3 builds.
-- **Controls aboard:** up/down pitch (down pulls), left/right roll, `Q`/`E` rudder, Shift/`X`
-  throttle, Space brakes, `R` flaps, `V` camera (chase, cockpit, fly-by), `B` assist, `F` to get
-  out once stopped. The mouse moves a virtual stick. With assist on (the default) the stick asks
-  for a climb angle and a bank angle, so the keyboard is enough. Flying into a building, a tree or
-  the water ends the flight; `F` puts a fresh plane back on the apron.
+- **Controls aboard:** up/down (or `W`/`S`) pitch (down/`S` pulls), left/right (or `A`/`D`) roll, `Q`/`E` rudder,
+  throttle up with Left Shift, PageUp or the mouse wheel up, down with Left Ctrl, PageDown or the wheel down (`X` still works),
+  Space brakes, `R` flaps, `V` camera (chase, cockpit, fly-by), `B` assist, `F` to get out once stopped. The mouse moves a
+  virtual stick. With assist on (the default) the stick asks for a climb angle and a bank angle, so the keyboard is enough.
+  On the ground the rudder keys are the whole pedal (the tail wheel and the inside main wheel brake: the plane turns on the
+  spot or in a circle of about 17 m at taxi power); the parking brake is on when you board and lets go on the first press of a
+  throttle key (or a tap of Space); the first 30 percent of the lever ask for a taxi speed (about 10, 17 and 24 km/h at 10, 20
+  and 30 percent), and with assist on the plane keeps the heading it has when you let go of the pedal. Flying into a building,
+  a tree or the water ends the flight; `F` puts a fresh plane back on the apron.
 - **In the world** (`worldlib/src/flight.rs`): the flight model stands on the same ground the
   character walks on, and `tools/check-air.sh` drives the real game on six seeds: the scripted
   take-off stays within 4 m of the centre line and lifts off after about 290 m, a full left-hand

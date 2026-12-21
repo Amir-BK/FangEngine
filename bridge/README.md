@@ -19,7 +19,7 @@ Keyboard: arrows/WASD move, Shift thrust, Space fire, Enter restart, X brake; C,
 example); - and + (or [ and ]) change the world's view distance; O starts and ends the world's onslaught mode (zombie hordes with an
 automatic weapon; see examples/worldlib/src/onslaught.rs); T switches the world between grid towns and organic towns
 (`FANG_ORGANIC=1` in the environment of the world binary starts with them on). G puts the world's figure and camera on the apron of the nearest airfield (`FANG_AIRFIELD=0` in the environment of the world binary turns airfields off, and with them the key; `FANG_COLLIDE=0` lets the figure and the zombies walk through buildings, trees and rocks again). `FANG_RELIEF=1` in the environment of the world binary adds mountain ranges to the ground (off by default; with it off every frame is as before; ranges up to about 1,000 m with sharp crests and side valleys, the area within 7.2 km of the start unchanged, no town, road, lake or airfield in or next to a range, see the README; in the software renderer the mountains appear at the edge of the view distance; the Vulkan `worldvk` has `FANG_VK_FAR=1`, a distant-terrain pass that draws them out to about 16 km (and `FANG_VK_TREES=1` with it, stand-in trees out to `FANG_VK_TREES_KM` km, default 4 and at most 8, so that the forests go on beyond the chunks and hide behind the ridges; `FANG_VK_TREES_RATE` tiles built a frame, default 2; about 120,000 stand-ins at 4 km, 29,000 drawn on average and 0.28 ms of frame time on the RTX 5080 at 1280x720), see fangvk/README.md; with it on the light is a low sun (27 degrees up, from the west-south-west) unless `FANG_VK_SUN=azimuth,elevation` in degrees sets the light direction (also useful for the test pictures), and `FANG_VK_START=x,y,altitude,heading[,pitch]` puts the camera there, in game units and degrees) F R V B, 1 to 4, Tab, PageUp, PageDown, comma and period
-are sent too (protocol v2; the examples do not use them yet). Keys with Ctrl, Alt or Meta held are left to the browser.
+are sent too (protocol v2; the examples do not use them yet). Keys with Alt or Meta held are left to the browser, and so are Ctrl combinations other than Ctrl itself with the arrows, Space or Shift (Ctrl is the throttle-down key aboard an aircraft; Ctrl+W would close the tab, so hold Ctrl with the arrows).
 
 Mouse: click the picture to capture the mouse (pointer lock); then movement is relative look, the wheel and the three buttons are
 sent, and Escape releases it. A note in the corner of the page says so. Motion is converted from CSS pixels to pixels of the game's
@@ -70,8 +70,8 @@ Key mask (a JS number below 2^53 on the bridge side; `fang::host::KEY_*` in the 
 | 11 | 0x800 | view distance down (- or [) | 27 | 0x8000000 | PageDown |
 | 12 | 0x1000 | view distance up (+ or ]) | 28 | 0x10000000 | comma |
 | 13 | 0x2000 | O: onslaught mode | 29 | 0x20000000 | period |
-| 14 | 0x4000 | T: organic towns | 30..63 | | unassigned |
-| 15 | 0x8000 | Escape (the window path of worldvk only; the page never sends it and games do not see it) | | | |
+| 14 | 0x4000 | T: organic towns | 30 | 0x40000000 | Ctrl (either one): throttle down aboard an aircraft |
+| 15 | 0x8000 | Escape (the window path of worldvk only; the page never sends it and games do not see it) | 31..63 | | unassigned |
 
 Bits 0..15 are what v1 sent as bytes 0 and 2 (`--keys 0x0104` = up + C). Toggles (C, O, T, Enter, F...) act on the rising edge: a
 snapshot script that presses O has to release it before pressing it a second time.
@@ -82,7 +82,7 @@ A script (`snapshot.mjs --script`, `tools/bench/frames.mjs --script`, `FANG_VK_S
 segments. `[frames, mask]` holds the key mask for that many frames, as ever. `[frames, mask, dx, dy, buttons, wheel]` adds the mouse
 (missing trailing fields are 0): `dx`, `dy` (pixels of the frame) and `wheel` (notches) are applied on EVERY frame of the segment, so
 `[60, 4, 6, 0]` runs forward for 60 frames while moving the mouse 6 pixels right per frame; `buttons` is held for the segment. For a
-single wheel notch use a one-frame segment. Masks above 16 bits are plain JSON numbers (`67108864` = PageUp). `gameproc.mjs` exports
+single wheel notch use a one-frame segment. Masks above 16 bits are plain JSON numbers (`67108864` = PageUp, `1073741824` = Ctrl). `gameproc.mjs` exports
 `parseScript` and `encodeInput`, which the tools share.
 
 ## Flying
@@ -90,18 +90,25 @@ single wheel notch use a one-frame segment. Masks above 16 bits are plain JSON n
 The world games (`examples/world`, `examples/worldvk`) have an Antonov An-2 biplane (`examples/flightlib`) on the apron of every airfield.
 `G` takes the figure to the nearest airfield, a few metres from the plane; `F` within about 6 m boards it, `F` again leaves it (on the
 ground, below 5 km/h; the figure steps out beside the door). After a crash `F` (or `G`) puts a fresh plane back on the apron.
-Aboard (the assist is on, `B` toggles it): Up/Down elevator (Down pulls), Left/Right aileron, `Q`/`E` rudder (it steers on the
-ground), Shift throttle up and `X` throttle down (held, eased), Space wheel brakes, `R` flaps (0, 1/2, 1, 1/2, ...), `V` camera (chase,
-cockpit, fly-by), `-`/`+` view distance, the mouse the stick (as in `flightview`). The parking brake is on when you board and lets go
-when you tap Space or pass 60% throttle. The HUD shows IAS, ALT (MSL and above the ground), VS, HDG, throttle, RPM, flaps, G, assist,
-brakes, a blinking STALL, and `CRASHED: <reason> - F TO RESET`. Crashing is flying into the ground badly or into a building, tree or
-rock. The zombies of the onslaught mode do no damage to a player more than 3 m up.
+Aboard (the assist is on, `B` toggles it): Up/Down or `W`/`S` elevator (Down/`S` pulls), Left/Right or `A`/`D` aileron, `Q`/`E` rudder,
+throttle up with Shift, PageUp or the mouse wheel up and down with Ctrl, PageDown or the wheel down (`X` too; the keys ease the lever at
+40%/s, a wheel notch is 5%; in the page the wheel reaches the game only while the pointer is captured), Space wheel brakes, `R` flaps
+(0, 1/2, 1, 1/2, ...), `V` camera (chase, cockpit, fly-by), `-`/`+` view distance, the mouse the stick (as in `flightview`). Flying
+takes priority: while aboard the wheel is the throttle, not the free-fly speed. On the ground the rudder keys are the whole pedal: the
+tail wheel and the main wheel on the inside of the turn brake (`Controls.steer_brake`), so the plane pivots in a circle of about 17 m
+at taxi power and a 90 degree turn onto the runway at 10-25 km/h takes about 6 s of pedal; the braking fades out by 80-100 km/h and
+the steering with it. The first 30% of the lever ask for a taxi speed (10, 17 and 24 km/h at 10, 20, 30%), above 40% it is plain
+power. The parking brake is on when you board and lets go on the first throttle-up key press (or wheel notch up) or a tap of Space;
+Space held is the wheel brakes. With the assist on the plane holds the heading it has when you let go of the pedal (it never swings
+back to an older one). The HUD shows IAS, ALT (MSL and above the ground), VS, HDG, the lever, RPM, flaps, G, assist, PARK BRAKE (with a
+banner) or BRAKES, a blinking STALL, and `CRASHED: <reason> - F TO RESET`. Crashing is flying into the ground badly or into a
+building, tree or rock. The zombies of the onslaught mode do no damage to a player more than 3 m up.
 
 For scripted runs: `FANG_AUTOPILOT=takeoff` boards the plane, taxis onto the runway, lines up and takes off and climbs straight;
 `FANG_AUTOPILOT=circuit` also flies a left-hand circuit and lands on the same strip (`flightlib`'s `Pilot::landing` does the final
 approach and flare); `FANG_FLIGHT_CAM=chase|cockpit|flyby` is the camera it starts with. Both work in both hosts and are a function
 of the seed and the input only. Key masks for a script: `F` 0x10000, `G` 0x20000, `R` 0x40000, `V` 0x80000, `B` 0x100000, `Q` 0x200,
-`E` 0x400, Shift 0x10, `X` 0x80, Space 0x20 (`build/shots/board.json` takes off from the keyboard, `crash.json` flies into a building).
+`E` 0x400, Shift 0x10, `X` 0x80, Ctrl 0x40000000, Space 0x20 (`build/shots/board.json` takes off from the keyboard; `crash.json` taxis across the runway into the scenery beyond it; `board-old.json` and `crash-old.json` are the scripts of the old controls, which now both crash).
 `tools/check-air.sh` is the headless check (`examples/aircheck`: the parked plane, take-off and circuit on six seeds, a crash into a
 hangar; the same text from rustc and from both Rattle builds). With the mountain layer on (`aircheck relief`) it also checks that chunk borders in the ranges, including the steepest ground, agree bit for bit; `aircheck relief film X Y` flies the scripted circuit from the airfield nearest to game point (X, Y) in the layer's world (seed `dead-signal`). `tools/check-relief.sh` is the settlement check of the layer: three seeds, the world with the layer off against on, no kept town, road, lake, airfield or lot on or within 18 m of lifted ground, found by direct sampling.
 

@@ -40,7 +40,7 @@ for p in an2.parts(&plane.pose(), plane.rpm, far, true) { /* p.mesh: &SkinMesh, 
 * `Ground` (implemented by the world): `height(x, z) -> f32` metres and `surface(x, z) -> Surface` (`Runway, Grass, Dirt, Sand, Water`).
   `FlatGround::new(level, surface)` is a flat one. The model samples it under each wheel, under the wing and at the crash points.
 * `Controls`: elevator (+1 pull, nose up), aileron (+1 roll right), rudder (+1 yaw right), each -1..1; throttle 0..1; flaps 0..1
-  (0.5 take-off, 1 landing); brakes 0..1; trim; `assist` (see below); `engine` false cuts the engine.
+  (0.5 take-off, 1 landing); brakes 0..1 (both main wheels); `steer_brake` -1..1 (+1 brakes the right main wheel only, so the plane turns right; 0 for an autopilot, and then nothing changes); trim; `assist` (see below); `engine` false cuts the engine.
 * Assist (`controls.assist`, only in the air): the elevator then asks for a climb angle (0 = hold the flight path level), the aileron for a
   bank angle (0 = wings level, 1 = about 46 degrees), the rudder is coordinated by itself, and an angle-of-attack limiter keeps it from
   stalling by accident. With it off the plane is a plain stable aeroplane (it still wants trimming). On the ground it does nothing.
@@ -81,7 +81,18 @@ rustc invocations for `fang`, `flightlib`, `flightcheck`, `flightview`.
 
 `bash tools/build-flight.sh` builds it (and flightcheck) as `build/flightview-rustc`, `build/flightview`, `build/flightview-o3`. FANG v2
 program, 640x360, software renderer, a runway on a patchwork of fields, a hangar and trees. Keys: W/S or Up/Down pitch (S/Down pull),
-A/D or Left/Right roll, Q/E rudder, Shift or PageUp / X or PageDown throttle, F flaps (0, 1/2, 1), B brakes (on at the start, they let go
-past 60 percent throttle), V camera (chase, cockpit, fly-by), G assist, 1 engine, R or Enter restart; the mouse is a virtual stick
+A/D or Left/Right roll, Q/E rudder (the whole pedal on the ground), Shift, PageUp or the wheel up / Ctrl, X, PageDown or the wheel down throttle,
+Space wheel brakes (held), B parking brake (on at the start; the first touch of the throttle or a tap of Space lets it go), F flaps (0, 1/2, 1),
+V camera (chase, cockpit, fly-by), G assist, 1 engine, R or Enter restart; the mouse is a virtual stick
 (the square at the bottom right shows it). Arguments for headless captures: `--demo takeoff|landing`, `--cam chase|cockpit|flyby`,
 `--orbit YAW PITCH DIST [ELEV AIL RUD FLAPS RPM]` (parked plane seen from outside).
+
+## The player's controls (`flightlib::player`)
+
+`Player::controls(&plane, &base, &keys, dt)` turns the keys of a human into `Controls` and is shared by `flightview` and the world's `Flight`
+(an autopilot never uses it): the throttle lever (keys 40%/s, a wheel notch 5%) with a taxi-speed governor on its first 30% (ground speed
+0 to 6.5 m/s; blended into plain power between 30% and 40%), the parking brake (on at `board`, released by a throttle-up key, a wheel
+notch up or a tap of Space), the wheel brakes while Space is held (capped and eased off with speed so that a stop from taxi speed does not
+tip the plane on its tail), the rudder on the ground at full travel with `steer_brake` of the inside wheel (gain 0.4, fading out between 11 and
+25 m/s), and the heading hold that captures the heading once the yaw rate has settled after the pedal is released. `flightcheck` checks it
+(p1 to p6: taxi speeds, parking brake, 360 degree pivots, a 90 degree turn, full pedal at 40 km/h, a take-off roll by keys alone).

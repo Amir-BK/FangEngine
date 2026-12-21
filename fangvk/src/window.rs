@@ -3,7 +3,7 @@
 //
 // The key mask is the bridge's (bridge/index.html, the table in fang::host and bridge/README.md): bits 0..7 are left, right, up,
 // down, thrust, fire, restart, brake, bits 8..12 are C, Q, E, view distance down, view distance up, bit 13 is O (onslaught), bit 14
-// is T (organic towns), bits 16..29 are the keys of protocol v2 (F G R V B 1 2 3 4 Tab PageUp PageDown comma period). Bit 15 is
+// is T (organic towns), bits 16..29 are the keys of protocol v2 (F G R V B 1 2 3 4 Tab PageUp PageDown comma period), bit 30 is Ctrl (either one). Bit 15 is
 // Escape, which the bridge does not have; it only asks the program to end.
 //
 // Mouse: pointer motion is reported as relative look while the RIGHT button is held (deltas between successive motion events; no
@@ -35,6 +35,8 @@ fn key_bit(code: u8) -> u64 {
         65 => KEY_FIRE,
         // restart: enter, keypad enter
         36 | 104 => KEY_RESTART,
+        // Ctrl (either one): throttle down aboard an aircraft
+        37 | 105 => KEY_CTRL,
         // brake: X
         53 => KEY_BRAKE,
         // C, Q, E

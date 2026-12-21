@@ -159,8 +159,9 @@ impl Crash {
 }
 
 // The pilot's inputs. elevator: +1 pulls the nose up; aileron: +1 rolls right; rudder: +1 yaws right; throttle 0..1; flaps 0..1
-// (the An-2's take-off setting is about 0.5, landing 1.0); brakes 0..1; trim -1..1 shifts the elevator's zero (+ nose up).
-// With `assist` on, the elevator asks for a climb angle (0 holds the flight path level), the aileron for a bank angle (0 holds
+// (the An-2's take-off setting is about 0.5, landing 1.0); brakes 0..1 (both main wheels); steer_brake -1..1, the differential braking
+// of the main wheels (+1 brakes the right wheel and turns the plane right, -1 the left; on top of `brakes`, 0 for every scripted pilot);
+// trim -1..1 shifts the elevator's zero (+ nose up). With `assist` on, the elevator asks for a climb angle (0 holds the flight path level), the aileron for a bank angle (0 holds
 // wings level) and the rudder is coordinated automatically; on the ground the assist does nothing. `engine` false cuts the engine.
 #[derive(Clone, Copy)]
 pub struct Controls {
@@ -170,6 +171,7 @@ pub struct Controls {
     pub throttle: f32,
     pub flaps: f32,
     pub brakes: f32,
+    pub steer_brake: f32,
     pub trim: f32,
     pub assist: bool,
     pub engine: bool,
@@ -177,7 +179,7 @@ pub struct Controls {
 
 impl Controls {
     pub fn new() -> Controls {
-        Controls { elevator: 0.0, aileron: 0.0, rudder: 0.0, throttle: 0.0, flaps: 0.0, brakes: 0.0, trim: 0.0, assist: false, engine: true }
+        Controls { elevator: 0.0, aileron: 0.0, rudder: 0.0, throttle: 0.0, flaps: 0.0, brakes: 0.0, steer_brake: 0.0, trim: 0.0, assist: false, engine: true }
     }
 }
 
@@ -223,6 +225,7 @@ pub struct Plane {
     pub ail: f32,
     pub rud: f32,
     pub brakes: f32,
+    pub steer_brk: f32, // the differential braking now (-1 left wheel .. +1 right wheel)
     pub prop_angle: f32,
     pub time: f32,
     pub crash: Crash,
@@ -325,6 +328,7 @@ impl Plane {
             ail: 0.0,
             rud: 0.0,
             brakes: 0.0,
+            steer_brk: 0.0,
             prop_angle: 0.0,
             time: 0.0,
             crash: Crash::None,
@@ -477,6 +481,7 @@ impl Plane {
         self.ail = approach(self.ail, a_t, rate * h);
         self.rud = approach(self.rud, r_t, rate * 1.2 * h);
         self.brakes = approach(self.brakes, clamp(c.brakes, 0.0, 1.0), 4.0 * h);
+        self.steer_brk = approach(self.steer_brk, clamp(c.steer_brake, -1.0, 1.0), 6.0 * h);
         self.throttle = approach(self.throttle, clamp(c.throttle, 0.0, 1.0), 0.9 * h);
         self.flaps = approach(self.flaps, clamp(c.flaps, 0.0, 1.0), 0.25 * h);
         let target_power = if c.engine { 0.05 + 0.95 * self.throttle } else { 0.0 };
@@ -605,7 +610,14 @@ impl Plane {
             let v_lat = vc.dot(rt);
             let mc = if i == 2 { 700.0 } else { 1500.0 };
             let mu_roll = surf.rolling();
-            let mu_brk = if i < 2 { MAIN_BRAKE_MU * self.brakes } else { 0.0 };
+            // the wheel brakes, and on top of them the differential braking of the wheel on the inside of the turn
+            let mut brk = self.brakes;
+            if i == 0 {
+                brk = clamp(brk + (-self.steer_brk).max(0.0), 0.0, 1.0);
+            } else if i == 1 {
+                brk = clamp(brk + self.steer_brk.max(0.0), 0.0, 1.0);
+            }
+            let mu_brk = if i < 2 { MAIN_BRAKE_MU * brk } else { 0.0 };
             let f_long = -clamp(mc * v_long / h, -(mu_roll + mu_brk) * n, (mu_roll + mu_brk) * n);
             let f_lat = -clamp(mc * v_lat / h, -surf.grip() * n, surf.grip() * n);
             let fc = Vec3::new(0.0, n, 0.0) + fw * f_long + rt * f_lat;

@@ -19,8 +19,9 @@
 //   Buildings, trunks and rocks stop the figure and the zombies, which slide along them (collide.rs; FANG_COLLIDE=0 turns it off).
 //   The An-2 (flight.rs): one stands on the apron of the airfield nearest the spawn; G arrives beside it. F within 6 m boards it, F again
 //   leaves it (on the ground, below 5 km/h); after a crash F or G puts a fresh plane back. Aboard (the figure is hidden, C does nothing):
-//   up / down elevator (down pulls)         left / right  aileron          Q / E  rudder (it steers on the ground)
-//   shift  throttle up, X  throttle down    space  wheel brakes (the parking brake is on when boarding; a tap of space or 60 percent throttle lets it go)
+//   up / down or W / S elevator (down pulls)   left / right or A / D aileron   Q / E  rudder (on the ground the whole pedal, with the inside wheel braked)
+//   throttle up: shift, page up, mouse wheel up   throttle down: ctrl, page down, mouse wheel down, X (flying has the wheel while aboard, free-fly speed otherwise)
+//   space  wheel brakes (the parking brake is on when boarding; the first throttle-up key or a tap of space lets it go; the lever's first 30 percent ask for a taxi speed)
 //   R flaps (0, 1/2, full)   V camera (chase, cockpit, fly-by)   B assist on / off   the mouse moves a virtual stick.
 //   FANG_AUTOPILOT=takeoff|circuit (both binaries) boards, taxis, takes off and flies by itself; FANG_FLIGHT_CAM=chase|cockpit|flyby.
 
@@ -765,7 +766,7 @@ impl Game {
             push_value(out, x4, 64 * s, s, clamp_i32((ch.speed - ch.foot_speed()).abs() as f64));
         }
         if aboard {
-            push_label(out, 8 * s, height - 12 * s, s, "UP/DOWN PITCH  L/R ROLL  Q/E RUDDER  SHIFT/X THROTTLE  SPACE BRAKES  R FLAPS  V VIEW  B ASSIST  F EXIT");
+            push_label(out, 8 * s, height - 12 * s, s, "W/S PITCH  A/D ROLL  Q/E RUDDER  SHIFT/CTRL THROTTLE  SPACE BRAKES  R FLAPS  V VIEW  B ASSIST  F EXIT");
         } else if self.char_mode {
             push_label(out, 8 * s, height - 12 * s, s, "UP/DOWN RUN  LEFT/RIGHT TURN  Q/E STRAFE  SHIFT WALK  SPACE SPRINT  X ZOOM  C FLY  -/+ VIEW  ENTER SEED");
         } else {
@@ -859,7 +860,9 @@ fn flight_hud(f: &Flight, width: i32, height: i32, s: i32, out: &mut Vec<HudText
     x = push_label(out, x, y1, s, "G");
     push_value_text(out, x, y1, s, &flight::tenths(rd.g_load));
     let mut x2 = push_label(out, 8 * s, y2, s, "THR");
-    x2 = push_value(out, x2, y2, s, round_i32(rd.throttle * 100.0));
+    // the lever the player has set (the engine behind it follows, and on the ground at taxi power it is governed)
+    let lever = if f.auto.mode != flight::AUTO_OFF { rd.throttle } else { f.player.lever };
+    x2 = push_value(out, x2, y2, s, round_i32(lever * 100.0));
     x2 = push_label(out, x2, y2, s, "RPM");
     x2 = push_value(out, x2, y2, s, round_i32(rd.rpm));
     x2 = push_label(out, x2, y2, s, "FLAPS");
@@ -867,7 +870,9 @@ fn flight_hud(f: &Flight, width: i32, height: i32, s: i32, out: &mut Vec<HudText
     if f.ctl.assist {
         x2 = push_label(out, x2, y2, s, "ASSIST");
     }
-    if f.braking {
+    if f.player.parking {
+        x2 = push_label(out, x2, y2, s, "PARK BRAKE");
+    } else if f.player.braking {
         x2 = push_label(out, x2, y2, s, "BRAKES");
     }
     let cam = match f.cam_kind {
@@ -879,6 +884,12 @@ fn flight_hud(f: &Flight, width: i32, height: i32, s: i32, out: &mut Vec<HudText
     if rd.stall_warning && (f.frame / 8) % 2 == 0 && !f.plane.crashed() {
         let w = font::text_width("STALL", 3 * s);
         push_big(out, (width - w) / 2, height / 2 + 30 * s, 3 * s, Color::rgb(255, 80, 60), "STALL");
+    }
+    if f.player.parking && !f.plane.crashed() {
+        // why the plane does not move
+        let text = "PARKING BRAKE - THROTTLE UP OR TAP SPACE";
+        let w = font::text_width(text, 2 * s);
+        push_big(out, (width - w) / 2, height / 2 + 30 * s, 2 * s, Color::rgb(255, 200, 60), text);
     }
     if f.plane.crashed() {
         let text = format!("CRASHED: {} - F TO RESET", f.plane.crash_reason().name());

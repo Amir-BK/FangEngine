@@ -3,13 +3,18 @@
 //   * the plane parked for 60 s does not move or crash (once in the game's own loop, once with the flight model stepping over the world's ground),
 //   * the scripted take-off (FANG_AUTOPILOT=takeoff) boards, taxis onto the runway, keeps within the strip's half width of the centre line until it
 //     lifts off, lifts off before the end of the strip, and does not crash in the 90 s of flight after lift-off,
-//   * a plane that is flown into a building or a tree crashes with the reason "obstacle", and F puts a fresh one back.
+//   * a plane that is flown into a building or a tree crashes with the reason "obstacle", and F puts a fresh one back,
+//   * (k lines) the player at the keyboard: F boards on the apron, a quarter of the lever lets the parking brake go and taxis steadily, Space stops it,
+//     the rudder keys pivot it through 360 degrees either way in a small circle and turn it 90 degrees onto the runway (the heading hold keeps the new
+//     heading), full pedal at 40 km/h neither strikes a wing tip nor loops it, and Shift alone rolls it down the strip and off.
+//   `aircheck relief session X Y KEYS` is a tool, not a check: it plays a key list (T Shift, Q, E, S Space, U up, D down, X, C Ctrl, R flaps; 0 nothing; ":" seconds) from the
+//   airfield nearest game point (X, Y) and prints where the plane is (runway frame) twice a second, for writing the scripts of the taxi pictures.
 // Every number is printed as an integer or a fixed-point text built by hand (no float formatting), so the text is the same from every build;
 // tools/check-air.sh compares them. Exit status 1 if anything fails.
 
-use fang::host::{Input, KEY_F, KEY_G, KEY_RESTART};
+use fang::host::{Input, KEY_E, KEY_F, KEY_FIRE, KEY_G, KEY_Q, KEY_RESTART, KEY_THRUST};
 use fang::math::{Vec3, PI};
-use flightlib::model::{Controls, Crash};
+use flightlib::model::{Controls, Crash, Plane};
 use worldgen::airfield::{HALF_LEN, HALF_WID};
 use worldgen::airfield::Airfield;
 use worldgen::hash::Seed;
@@ -20,6 +25,7 @@ use worldlib::game::Game;
 
 const DT: f32 = 1.0 / 60.0;
 const SEEDS: usize = 6;
+const KEY_SEEDS: usize = 3; // the sessions by key run on this many seeds
 const FLIGHT_SECONDS: f32 = 90.0;
 
 struct Report {
@@ -534,9 +540,353 @@ fn check_seams(r: &mut Report) {
     );
 }
 
+// ---------------------------------------------------------------- a person at the keyboard on the ground
+// The keys of a person (Shift for power, Q and E for the pedals, Space for the brakes) through the real game, on the real airfield: the
+// plane lined up on the runway (the apron has a hangar next to it, which a turn in the open should not have to avoid), or on the apron
+// where the game puts it. Sessions are lists of (keys, seconds).
+
+// A game with the player aboard on the runway of the home airfield, `along` metres from its centre in the take-off direction, facing it.
+fn aboard_on_runway(k: usize, along: f32) -> Game {
+    let mut g = new_game(k);
+    g.update(&input(KEY_G));
+    g.update(&input(0));
+    let af = home(fl(&g));
+    let tx = (-af.end * af.dx) as f32;
+    let tz = (-af.end * af.dy) as f32;
+    let heading = fang::math::atan2(tx, -tz);
+    let cx = (af.cx / GU) as f32 + tx * along;
+    let cz = (af.cy / GU) as f32 + tz * along;
+    // the ground there has to exist before the plane is put on it
+    g.world.stream(((cx as f64) * GU / 1000.0).floor() as i32, ((cz as f64) * GU / 1000.0).floor() as i32, 1, 0);
+    let ground = (g.world.footing((cx as f64) * GU, (cz as f64) * GU) / GU) as f32;
+    {
+        let f = fl_mut(&mut g);
+        f.plane = Plane::parked(cx, cz, heading, ground);
+        f.board();
+        f.placed = true;
+    }
+    g
+}
+
+// A game with the player aboard on the apron, as F does it.
+fn aboard_on_apron(k: usize) -> Game {
+    let mut g = new_game(k);
+    g.update(&input(KEY_G));
+    g.update(&input(0));
+    g.update(&input(KEY_F));
+    g.update(&input(0));
+    g
+}
+
+// What a session has done to the plane: heading change (right positive), the box its centre has been in, the speed, the bank.
+struct Trk {
+    turned: f32,
+    last: f32,
+    x_min: f32,
+    x_max: f32,
+    z_min: f32,
+    z_max: f32,
+    max_bank: f32,
+    crashed: bool,
+    t: f32,
+}
+
+impl Trk {
+    fn new(g: &Game) -> Trk {
+        let f = fl(g);
+        let rd = f.plane.readouts();
+        Trk { turned: 0.0, last: rd.heading_deg, x_min: f.plane.pos.x, x_max: f.plane.pos.x, z_min: f.plane.pos.z, z_max: f.plane.pos.z, max_bank: 0.0, crashed: false, t: 0.0 }
+    }
+    fn reset_box(&mut self, g: &Game) {
+        let f = fl(g);
+        self.x_min = f.plane.pos.x;
+        self.x_max = f.plane.pos.x;
+        self.z_min = f.plane.pos.z;
+        self.z_max = f.plane.pos.z;
+        self.turned = 0.0;
+    }
+    fn feed(&mut self, g: &Game) {
+        let f = fl(g);
+        let rd = f.plane.readouts();
+        let mut d = rd.heading_deg - self.last;
+        if d > 180.0 {
+            d -= 360.0;
+        }
+        if d < -180.0 {
+            d += 360.0;
+        }
+        self.turned += d;
+        self.last = rd.heading_deg;
+        self.x_min = self.x_min.min(f.plane.pos.x);
+        self.x_max = self.x_max.max(f.plane.pos.x);
+        self.z_min = self.z_min.min(f.plane.pos.z);
+        self.z_max = self.z_max.max(f.plane.pos.z);
+        self.max_bank = self.max_bank.max(rd.bank_deg.abs());
+        if f.plane.crashed() {
+            self.crashed = true;
+        }
+        self.t += DT;
+    }
+    // the radius of the circle (about the middle of the box) the centre has stayed in
+    fn circle(&self) -> f32 {
+        0.5 * (self.x_max - self.x_min).max(self.z_max - self.z_min)
+    }
+}
+
+fn hold_keys(g: &mut Game, tr: &mut Trk, keys: u64, secs: f32) {
+    let n = (secs * 60.0 + 0.5) as i32;
+    for _ in 0..n {
+        g.update(&input(keys));
+        tr.feed(g);
+    }
+}
+
+fn speed_kmh(g: &Game) -> f32 {
+    fl(g).plane.readouts().ground_speed_kmh
+}
+
+// kq1: on the apron after F: the parking brake holds; a touch of the throttle lets it go; at about 25 percent the plane taxis along steadily.
+fn check_keys_taxi(r: &mut Report, k: usize) {
+    let mut g = aboard_on_apron(k);
+    r.check(&format!("k{}a", k), g.aboard(), "F boards the plane on the apron", "");
+    if !g.aboard() {
+        return;
+    }
+    let mut tr = Trk::new(&g);
+    let p0 = fl(&g).plane.pos;
+    hold_keys(&mut g, &mut tr, 0, 3.0);
+    let idle = dist2(fl(&g).plane.pos, p0);
+    // Shift for 0.7 s (a quarter of the lever), then nothing
+    hold_keys(&mut g, &mut tr, KEY_THRUST, 0.7);
+    hold_keys(&mut g, &mut tr, 0, 6.0);
+    let rolled = dist2(fl(&g).plane.pos, p0);
+    let mut lo = 1.0e9f32;
+    let mut hi = 0.0f32;
+    let mut sum = 0.0f32;
+    for _ in 0..90 {
+        hold_keys(&mut g, &mut tr, 0, DT);
+        let v = speed_kmh(&g);
+        lo = lo.min(v);
+        hi = hi.max(v);
+        sum += v;
+        if tr.crashed {
+            break;
+        }
+    }
+    let mean = sum / 90.0;
+    let ok = idle < 0.1 && rolled > 5.0 && mean > 10.0 && mean < 25.0 && hi - lo < 3.0 && !tr.crashed;
+    r.check(&format!("k{}b", k), ok, "a quarter of the lever lets the parking brake go and gives a steady taxi", &format!("{} m in 3 s of nothing, {} m in the next 6.7 s, then {} km/h (between {} and {} km/h over 1.5 s), {}", fx(idle, 2), fx(rolled, 1), fx(mean, 1), fx(lo, 1), fx(hi, 1), if tr.crashed { fl(&g).plane.crash_reason().name() } else { "no crash" }));
+    // the brake key stops it
+    hold_keys(&mut g, &mut tr, KEY_FIRE, 4.0);
+    let stopped = speed_kmh(&g);
+    r.check(&format!("k{}c", k), stopped < 1.0 && !tr.crashed, "Space brakes the taxiing plane to a stop", &format!("{} km/h after 4 s, {}", fx(stopped, 1), if tr.crashed { fl(&g).plane.crash_reason().name() } else { "no crash" }));
+}
+
+// kp: from the runway at taxi power the pedal turns the plane through 360 degrees either way inside a small circle; the heading hold
+// then keeps the heading it has.
+fn check_keys_pivot(r: &mut Report, k: usize) {
+    let mut ok = true;
+    let mut text = String::new();
+    for di in 0..2 {
+        let key = if di == 0 { KEY_Q } else { KEY_E };
+        let mut g = aboard_on_runway(k, 0.0);
+        g.world.collide = false; // the circle goes out over the grass beside the strip, where somebody planted trees: the ground handling is what is checked
+        let mut tr = Trk::new(&g);
+        hold_keys(&mut g, &mut tr, KEY_THRUST, 0.625);
+        hold_keys(&mut g, &mut tr, 0, 6.0);
+        tr.reset_box(&g);
+        let t0 = tr.t;
+        let mut guard = 0;
+        while tr.turned.abs() < 360.0 && guard < 60 * 60 && !tr.crashed {
+            hold_keys(&mut g, &mut tr, key, DT);
+            guard += 1;
+        }
+        let took = tr.t - t0;
+        let rad = tr.circle();
+        let v = speed_kmh(&g);
+        if tr.turned.abs() < 360.0 || tr.crashed || rad > 25.0 || took > 40.0 {
+            ok = false;
+        }
+        text.push_str(&format!("{}: {} deg in {} s inside a circle of {} m at {} km/h; ", if di == 0 { "left" } else { "right" }, fx(tr.turned.abs(), 0), fx(took, 1), fx(rad, 1), fx(v, 0)));
+    }
+    r.check(&format!("kp{}", k), ok, "from the runway the pedals pivot the plane through 360 degrees either way at taxi power", &text);
+}
+
+// kt: a 90 degree turn at taxi speed: the pedal is let go a little before, the plane settles on the new heading and keeps it.
+fn check_keys_turn(r: &mut Report, k: usize) {
+    let mut ok = true;
+    let mut text = String::new();
+    for di in 0..2 {
+        let key = if di == 0 { KEY_Q } else { KEY_E };
+        let mut g = aboard_on_runway(k, 0.0);
+        g.world.collide = false; // the circle goes out over the grass beside the strip, where somebody planted trees: the ground handling is what is checked
+        let mut tr = Trk::new(&g);
+        hold_keys(&mut g, &mut tr, KEY_THRUST, 0.625);
+        hold_keys(&mut g, &mut tr, 0, 8.0);
+        let v0 = speed_kmh(&g);
+        tr.turned = 0.0;
+        let mut guard = 0;
+        while tr.turned.abs() < 87.0 && guard < 60 * 20 && !tr.crashed {
+            hold_keys(&mut g, &mut tr, key, DT);
+            guard += 1;
+        }
+        let t_turn = (guard as f32) / 60.0;
+        hold_keys(&mut g, &mut tr, 0, 6.0);
+        let h6 = tr.turned;
+        hold_keys(&mut g, &mut tr, 0, 12.0);
+        let h18 = tr.turned;
+        let swing = (h18 - h6).abs();
+        if tr.crashed || h18.abs() < 83.0 || h18.abs() > 97.0 || swing > 1.5 || t_turn > 10.0 || v0 < 10.0 || v0 > 25.0 {
+            ok = false;
+        }
+        text.push_str(&format!("{}: at {} km/h the pedal for {} s, {} deg 6 s after, {} deg 18 s after; ", if di == 0 { "left" } else { "right" }, fx(v0, 0), fx(t_turn, 1), fx(h6.abs(), 1), fx(h18.abs(), 1)));
+    }
+    r.check(&format!("kt{}", k), ok, "a 90 degree turn onto the runway at taxi speed, and the heading hold keeps the new heading", &text);
+}
+
+// kf: the pedal held to the stop from 40 km/h on: no crash, no tipping.
+fn check_keys_full(r: &mut Report, k: usize) {
+    let mut ok = true;
+    let mut text = String::new();
+    for di in 0..2 {
+        let key = if di == 0 { KEY_Q } else { KEY_E };
+        let mut g = aboard_on_runway(k, -200.0);
+        let mut tr = Trk::new(&g);
+        hold_keys(&mut g, &mut tr, KEY_THRUST, 1.25);
+        let mut guard = 0;
+        while speed_kmh(&g) < 40.0 && guard < 60 * 20 {
+            hold_keys(&mut g, &mut tr, 0, DT);
+            guard += 1;
+        }
+        let v0 = speed_kmh(&g);
+        tr.turned = 0.0;
+        tr.max_bank = 0.0;
+        hold_keys(&mut g, &mut tr, key, 8.0);
+        if tr.crashed || tr.max_bank > 12.0 || v0 < 39.0 {
+            ok = false;
+        }
+        text.push_str(&format!("{}: from {} km/h, 8 s of pedal: {} deg turned, bank at most {}, {}; ", if di == 0 { "left" } else { "right" }, fx(v0, 0), fx(tr.turned.abs(), 0), fx(tr.max_bank, 1), if tr.crashed { fl(&g).plane.crash_reason().name() } else { "no crash" }));
+    }
+    r.check(&format!("kf{}", k), ok, "the pedal held to the stop from 40 km/h: no strike, no ground loop", &text);
+}
+
+// kr: a take-off roll with Shift and nothing else, the assist on (as it is after F): it stays on the strip's centre line until 100 km/h and lifts off.
+fn check_keys_roll(r: &mut Report, k: usize) {
+    let mut g = aboard_on_runway(k, -270.0);
+    let af = home(fl(&g));
+    let mut tr = Trk::new(&g);
+    let mut max_v = 0.0f32;
+    let mut max_hd = 0.0f32;
+    let mut lift: Option<(f32, f32)> = None;
+    let mut roll100 = 0.0f32;
+    let h0 = fl(&g).plane.readouts().heading_deg;
+    let p0 = fl(&g).plane.pos;
+    let mut guard = 0;
+    while guard < 60 * 40 && !tr.crashed && lift.is_none() {
+        hold_keys(&mut g, &mut tr, KEY_THRUST, DT);
+        guard += 1;
+        let f = fl(&g);
+        let rd = f.plane.readouts();
+        let (_u, v) = af.local((f.plane.pos.x as f64) * GU, (f.plane.pos.z as f64) * GU);
+        if rd.ground_speed_kmh < 100.0 {
+            max_v = max_v.max(((v / GU) as f32).abs());
+            let mut dh = rd.heading_deg - h0;
+            if dh > 180.0 {
+                dh -= 360.0;
+            }
+            if dh < -180.0 {
+                dh += 360.0;
+            }
+            max_hd = max_hd.max(dh.abs());
+            roll100 = dist2(f.plane.pos, p0);
+        }
+        if !rd.on_ground && rd.altitude_agl > 0.3 {
+            lift = Some((tr.t, dist2(f.plane.pos, p0)));
+        }
+    }
+    let half_wid = (HALF_WID / GU) as f32;
+    let (lt, ld) = match lift {
+        Some(x) => x,
+        None => (0.0, 0.0),
+    };
+    let ok = lift.is_some() && !tr.crashed && max_v < 0.25 * half_wid && max_hd < 6.0;
+    r.check(&format!("kr{}", k), ok, "a take-off roll with Shift alone keeps the centre line and lifts off", &format!("off the centre line by at most {} m and {} deg until 100 km/h (after {} m), airborne after {} s and {} m, {}", fx(max_v, 2), fx(max_hd, 1), fx(roll100, 0), fx(lt, 1), fx(ld, 0), if tr.crashed { fl(&g).plane.crash_reason().name() } else { "no crash" }));
+}
+
+// A key list as text, "T:0.7,0:5,Q:3" (seconds each; T Shift, Q, E, S Space, U up, D down, X, C Ctrl, R flaps, 0 nothing; several with +).
+fn key_of(c: char) -> u64 {
+    match c {
+        'T' => KEY_THRUST,
+        'Q' => KEY_Q,
+        'E' => KEY_E,
+        'S' => KEY_FIRE,
+        'U' => fang::host::KEY_UP,
+        'D' => fang::host::KEY_DOWN,
+        'X' => fang::host::KEY_BRAKE,
+        'C' => fang::host::KEY_CTRL,
+        'R' => fang::host::KEY_R,
+        _ => 0,
+    }
+}
+
+// `aircheck [relief] session X Y KEYS`: as FANG_VK_START=X,Y puts the camera there, G goes to the nearest airfield, F boards, then the keys, in
+// 16 ms frames like the bridge's snapshot tool; prints where the plane is (runway frame) twice a second.
+fn session(x: f64, y: f64, keys: &str) {
+    let mut g = new_game(0);
+    g.put_camera(x, y, 4000.0, 0.0, -5.0);
+    for _ in 0..30 {
+        g.update(&Input { keys: 0, dt: 0.016, buttons: 0, dx: 0, dy: 0, wheel: 0 });
+    }
+    g.update(&Input { keys: KEY_G, dt: 0.016, buttons: 0, dx: 0, dy: 0, wheel: 0 });
+    g.update(&Input { keys: 0, dt: 0.016, buttons: 0, dx: 0, dy: 0, wheel: 0 });
+    g.update(&Input { keys: fang::host::KEY_C, dt: 0.016, buttons: 0, dx: 0, dy: 0, wheel: 0 });
+    g.update(&Input { keys: 0, dt: 0.016, buttons: 0, dx: 0, dy: 0, wheel: 0 });
+    g.update(&Input { keys: KEY_F, dt: 0.016, buttons: 0, dx: 0, dy: 0, wheel: 0 });
+    g.update(&Input { keys: 0, dt: 0.016, buttons: 0, dx: 0, dy: 0, wheel: 0 });
+    let af = home(fl(&g));
+    let ht = fang::math::atan2((-af.end * af.dx) as f32, -((-af.end * af.dy) as f32)) * 180.0 / PI;
+    println!("aboard {} runway centre ({}, {}) m, take-off heading {} deg, apron end {}, side {}", g.aboard(), fx((af.cx / GU) as f32, 0), fx((af.cy / GU) as f32, 0), fx(ht, 0), af.end, af.side);
+    let mut t = 0.0f32;
+    let mut next = 0.0f32;
+    for seg in keys.split(',') {
+        let mut parts = seg.split(':');
+        let ks = parts.next().unwrap_or("0");
+        let secs = parts.next().unwrap_or("0").parse::<f32>().unwrap_or(0.0);
+        let mut mask = 0u64;
+        for c in ks.chars() {
+            mask |= key_of(c);
+        }
+        let n = (secs / 0.016 + 0.5) as i32;
+        for _ in 0..n {
+            g.update(&Input { keys: mask, dt: 0.016, buttons: 0, dx: 0, dy: 0, wheel: 0 });
+            t += 0.016;
+            if t >= next {
+                next += 0.5;
+                let f = fl(&g);
+                let rd = f.plane.readouts();
+                let (u, v) = af.local((f.plane.pos.x as f64) * GU, (f.plane.pos.z as f64) * GU);
+                let mut dh = rd.heading_deg - ht;
+                if dh > 180.0 {
+                    dh -= 360.0;
+                }
+                if dh < -180.0 {
+                    dh += 360.0;
+                }
+                println!("t {} [{}] u {} v {} dh {} gs {} agl {} thr {} {}", fx(t, 1), ks, fx((u / GU) as f32, 1), fx((v / GU) as f32, 1), fx(dh, 1), fx(rd.ground_speed_kmh, 0), fx(rd.altitude_agl, 1), fx(f.player.lever, 2), if f.plane.crashed() { f.plane.crash_reason().name() } else { "" });
+            }
+        }
+    }
+}
+
 fn main() {
     let mut r = Report { fails: 0 };
     let args: Vec<String> = std::env::args().collect();
+    for i in 1..args.len() {
+        if args[i] == "session" && i + 3 < args.len() {
+            session(args[i + 1].parse::<f64>().unwrap_or(0.0), args[i + 2].parse::<f64>().unwrap_or(0.0), &args[i + 3]);
+            return;
+        }
+    }
     for i in 1..args.len() {
         if args[i] == "film" && i + 2 < args.len() {
             let x = args[i + 1].parse::<f64>().unwrap_or(0.0);
@@ -563,6 +913,13 @@ fn main() {
         check_circuit(&mut r, k);
     }
     check_crash(&mut r);
+    for k in 0..KEY_SEEDS {
+        check_keys_taxi(&mut r, k);
+        check_keys_pivot(&mut r, k);
+        check_keys_turn(&mut r, k);
+        check_keys_full(&mut r, k);
+        check_keys_roll(&mut r, k);
+    }
     if r.fails == 0 {
         println!("ALL PASS");
     } else {

@@ -15,7 +15,8 @@ use fang::render::Renderer;
 use flightlib::an2::{An2, Part, Pose, DISC_ALPHA};
 use flightlib::geom::CRASH_POINTS;
 use flightlib::model::{CameraKind, Controls, Crash, FlatGround, Ground, Plane, Surface, VirtualStick};
-use flightlib::pilot::{heading_rudder, wings_level, wrap_pi, Pilot};
+use flightlib::pilot::{heading_rudder, wrap_pi, Pilot};
+use flightlib::player::{Keys, Player, key_stick};
 use flightlib::units;
 use worldgen::airfield::{Airfield, HALF_LEN, HALF_WID};
 
@@ -138,9 +139,8 @@ pub struct Flight {
     pub aboard: bool,
     pub cam_kind: CameraKind,
     pub stick: VirtualStick,
-    pub ctl: Controls, // what the player has set: throttle, flaps, assist
-    pub parking: bool, // the parking brake (on when boarding)
-    pub braking: bool, // the wheel brakes that are applied now (for the HUD)
+    pub ctl: Controls, // what the player has set apart from the throttle lever: flaps, assist
+    pub player: Player, // the keys as controls: the lever, the parking brake and the wheel brakes, the ground steering
     pub home: Option<Airfield>,
     pub frame: u32,
     pub auto: Auto,
@@ -155,9 +155,7 @@ pub struct Flight {
     near: Option<Airfield>,
     near_at: (f64, f64),
     near_valid: bool,
-    hold_heading: f32,
     prev_keys: u64,
-    prev_space: bool,
     scratch: Vec<Obstacle>,
 }
 
@@ -173,8 +171,7 @@ impl Flight {
             cam_kind: CameraKind::Chase,
             stick: VirtualStick::new(),
             ctl: Controls::new(),
-            parking: true,
-            braking: false,
+            player: Player::new(),
             home: None,
             frame: 0,
             auto: Auto::new(&plane),
@@ -189,9 +186,7 @@ impl Flight {
             near: None,
             near_at: (0.0, 0.0),
             near_valid: false,
-            hold_heading: 0.0,
             prev_keys: 0,
-            prev_space: false,
             scratch: Vec::new(),
         }
     }
@@ -207,7 +202,7 @@ impl Flight {
         self.near = None;
         self.near_valid = false;
         self.ctl = Controls::new();
-        self.parking = true;
+        self.player = Player::new();
         self.stick = VirtualStick::new();
         self.auto.started = false;
         self.auto.phase = 0;
@@ -286,7 +281,7 @@ impl Flight {
         self.settled = true;
         self.aboard = false;
         self.ctl = Controls::new();
-        self.parking = true;
+        self.player = Player::new();
         self.stick = VirtualStick::new();
         self.near_valid = false;
         self.home = Some(*af);
@@ -334,9 +329,8 @@ impl Flight {
         self.ctl = Controls::new();
         self.ctl.assist = true;
         self.ctl.flaps = self.plane.flaps;
-        self.parking = true;
-        self.prev_space = false;
-        self.hold_heading = self.plane.bank_pitch_heading().2;
+        self.player = Player::new();
+        self.player.board(&self.plane);
         self.plane.snap_cameras();
         self.stick = VirtualStick::new();
     }
@@ -430,7 +424,8 @@ impl Flight {
         self.up = up;
     }
 
-    // The keys and the mouse as controls (as in examples/flightview).
+    // The keys and the mouse as controls (as in examples/flightview): the stick and the pedal keys here, the lever, the brakes and the
+    // steering on the ground in flightlib's `Player`.
     fn keyboard_controls(&mut self, input: &Input, rising: u64, mouse_scale: f32) -> Controls {
         let dt = input.dt;
         if rising & KEY_B != 0 {
@@ -447,70 +442,26 @@ impl Flight {
         }
         self.stick.sensitivity = (1.0 / 90.0) * mouse_scale;
         self.stick.feed(input.mouse_dx(), input.mouse_dy(), dt);
-        let mut e = self.stick.elevator();
-        let mut a = self.stick.aileron();
+        // down pulls, up pushes, left and right roll
+        let (e, a) = key_stick(self.stick.elevator(), self.stick.aileron(), input.down(), input.up(), input.right(), input.left());
         let mut ru = 0.0;
-        if input.down() {
-            e += 0.5;
-        }
-        if input.up() {
-            e -= 0.5;
-        }
-        if input.right() {
-            a += 0.55;
-        }
-        if input.left() {
-            a -= 0.55;
-        }
         if input.strafe_right() {
-            ru += 0.7;
+            ru += 1.0;
         }
         if input.strafe_left() {
-            ru -= 0.7;
+            ru -= 1.0;
         }
-        let rd = self.plane.readouts();
-        let (_b, _p, hd) = self.plane.bank_pitch_heading();
-        // on the ground with the assist on, the plane keeps its heading and its wings level by itself
-        if self.ctl.assist && rd.on_ground && ru == 0.0 {
-            if rd.ground_speed_kmh < 8.0 {
-                self.hold_heading = hd;
-            }
-            ru = heading_rudder(&self.plane, self.hold_heading);
-            if a == 0.0 {
-                a = wings_level(&self.plane);
-            }
-        } else {
-            self.hold_heading = hd;
-        }
-        if input.thrust() || input.page_up() {
-            self.ctl.throttle = clamp(self.ctl.throttle + 0.4 * dt, 0.0, 1.0);
-        }
-        if input.brake() || input.page_down() {
-            self.ctl.throttle = clamp(self.ctl.throttle - 0.4 * dt, 0.0, 1.0);
-        }
-        // the wheel brakes: Space holds them; the parking brake is on at the start, goes when Space is let go, and lets go
-        // by itself as the throttle passes 60 percent
-        let space = input.fire();
-        if self.prev_space && !space {
-            self.parking = false;
-        }
-        self.prev_space = space;
-        if self.ctl.throttle >= 0.6 {
-            self.parking = false;
-        }
-        let mut brakes = 0.0;
-        if space {
-            brakes = 1.0;
-        } else if self.parking {
-            brakes = clamp((0.6 - self.ctl.throttle) / 0.1, 0.0, 1.0);
-        }
-        self.braking = brakes > 0.5;
-        let mut c = self.ctl;
-        c.elevator = clamp(e, -1.0, 1.0);
-        c.aileron = clamp(a, -1.0, 1.0);
-        c.rudder = clamp(ru, -1.0, 1.0);
-        c.brakes = brakes;
-        c
+        let k = Keys {
+            elevator: e,
+            aileron: a,
+            rudder: ru,
+            // Shift, Page Up and the wheel give power; Ctrl, X and Page Down take it away
+            throttle_up: input.thrust() || input.page_up(),
+            throttle_down: input.ctrl() || input.brake() || input.page_down(),
+            notches: input.wheel(),
+            space: input.fire(),
+        };
+        self.player.controls(&self.plane, &self.ctl, &k, dt)
     }
 
     // The sweep of the plane's extremities from where they were at the start of the frame to where they are: a hit on a building, a tree,
@@ -675,8 +626,8 @@ impl Flight {
         let (_b, _p, hd) = self.plane.bank_pitch_heading();
         let mut c = Controls::new();
         self.auto.t += dt;
-        self.parking = false;
-        self.braking = false;
+        self.player.parking = false;
+        self.player.braking = false;
         if self.auto.phase == 0 {
             // taxi onto the runway: follow a heading that turns from the way the plane faces to the runway's as it comes to the centre line
             let (w, _along) = self.line_pos(self.plane.pos.x, self.plane.pos.z);

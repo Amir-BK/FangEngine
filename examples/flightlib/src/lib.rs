@@ -4,4 +4,5 @@ pub mod an2;
 pub mod geom;
 pub mod model;
 pub mod pilot;
+pub mod player;
 pub mod units;

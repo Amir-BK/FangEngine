@@ -1,10 +1,12 @@
 // flightcheck - scripted flights of the An-2 flight model over flat ground at height 0, headless. Prints PASS / FAIL for each
 // invariant with the numbers measured. Every number is printed as an integer or a fixed-point text built by hand (no float
 // formatting), so the output is byte-identical between rustc and Rattle builds, and `tools/check-flight.sh` compares the hashes.
-// Exit status 1 if anything fails.
+// Exit status 1 if anything fails. p1 to p6 drive flightlib::player (the keyboard player): taxi speeds on the lever's first 30 percent, the parking brake,
+// pivots and a 90 degree turn on the spot or at taxi speed, the full pedal at 40 km/h, and a take-off roll by keys alone.
 
 use fang::math::{atan2, clamp, Vec3, PI};
 use flightlib::pilot::{wings_level, wrap_pi, Phase, Pilot, SpeedHold};
+use flightlib::player::{Keys, Player};
 use flightlib::an2::An2;
 use flightlib::geom::{BOUNDS_MAX, BOUNDS_MIN};
 use flightlib::model::{CameraKind, Controls, Crash, FlatGround, Plane, Surface, GRAVITY};
@@ -627,6 +629,318 @@ fn check_m(r: &mut Report) {
     );
 }
 
+
+// ---------------------------------------------------------------- p: the player on the ground (flightlib::player)
+// What a person at the keyboard does on the ground, through `Player`, the way the hosts call it: board, throttle by key, pedals by key.
+struct Rig {
+    p: Plane,
+    pl: Player,
+    base: Controls,
+    g: FlatGround,
+    t: f32,
+    turned: f32, // the heading change so far, radians, + to the right
+    last_hd: f32,
+    x_min: f32, // the box the plane's centre has been in
+    x_max: f32,
+    z_min: f32,
+    z_max: f32,
+    max_bank: f32,
+    max_yaw: f32,
+}
+
+impl Rig {
+    fn new(surface: Surface, heading: f32) -> Rig {
+        let p = Plane::parked(0.0, 0.0, heading, 0.0);
+        let mut pl = Player::new();
+        pl.board(&p);
+        let mut base = Controls::new();
+        base.assist = true;
+        let (_b, _pi, hd) = p.bank_pitch_heading();
+        Rig { p: p, pl: pl, base: base, g: FlatGround::new(0.0, surface), t: 0.0, turned: 0.0, last_hd: hd, x_min: 0.0, x_max: 0.0, z_min: 0.0, z_max: 0.0, max_bank: 0.0, max_yaw: 0.0 }
+    }
+
+    fn frame(&mut self, r: &mut Report, k: &Keys) {
+        let dt = 1.0 / 60.0;
+        let c = self.pl.controls(&self.p, &self.base, k, dt);
+        step(r, &mut self.p, dt, &c, &self.g);
+        self.t += dt;
+        let (b, _pi, hd) = self.p.bank_pitch_heading();
+        self.turned += wrap_pi(hd - self.last_hd);
+        self.last_hd = hd;
+        self.x_min = self.x_min.min(self.p.pos.x);
+        self.x_max = self.x_max.max(self.p.pos.x);
+        self.z_min = self.z_min.min(self.p.pos.z);
+        self.z_max = self.z_max.max(self.p.pos.z);
+        self.max_bank = self.max_bank.max(b.abs());
+        self.max_yaw = self.max_yaw.max(self.p.omega.y.abs());
+    }
+
+    // `secs` seconds with the throttle-up key and a pedal (-1, 0, 1) held.
+    fn hold(&mut self, r: &mut Report, secs: f32, up: bool, rudder: f32) {
+        let mut k = Keys::none();
+        k.throttle_up = up;
+        k.rudder = rudder;
+        let n = (secs * 60.0 + 0.5) as i32;
+        for _ in 0..n {
+            self.frame(r, &k);
+        }
+    }
+
+    fn gs_kmh(&self) -> f32 {
+        self.p.readouts().ground_speed_kmh
+    }
+
+    fn heading_deg(&self) -> f32 {
+        self.p.readouts().heading_deg
+    }
+
+    // The radius of the circle (about the middle of the box) the plane's centre has stayed in.
+    fn extent(&self) -> f32 {
+        let w = self.x_max - self.x_min;
+        let d = self.z_max - self.z_min;
+        0.5 * w.max(d)
+    }
+}
+
+fn surf_name(s: Surface) -> &'static str {
+    if s == Surface::Runway {
+        "asphalt"
+    } else {
+        "grass"
+    }
+}
+
+fn deg(rad: f32) -> f32 {
+    rad * 180.0 / PI
+}
+
+// p1: after the first touch of the throttle the plane creeps at taxi power: the lever's 10, 20 and 30 percent give 3 steady speeds.
+fn check_p1(r: &mut Report) {
+    let mut ok = true;
+    let mut text = String::new();
+    let levers = [0.10f32, 0.20, 0.30];
+    for si in 0..2 {
+        let surf = if si == 0 { Surface::Runway } else { Surface::Grass };
+        text.push_str(surf_name(surf));
+        text.push(':');
+        for li in 0..3 {
+            let mut rig = Rig::new(surf, 0.0);
+            rig.hold(r, levers[li] / 0.4, true, 0.0);
+            rig.hold(r, 25.0, false, 0.0);
+            // the speed over the next 10 s: its mean and its spread
+            let mut lo = 1.0e9f32;
+            let mut hi = 0.0f32;
+            let mut sum = 0.0f32;
+            let n = 600;
+            for _ in 0..n {
+                rig.hold(r, 1.0 / 60.0, false, 0.0);
+                let v = rig.gs_kmh();
+                lo = lo.min(v);
+                hi = hi.max(v);
+                sum += v;
+            }
+            let mean = sum / (n as f32);
+            if levers[li] > 0.15 && (mean < 10.0 || mean > 25.0 || hi - lo > 3.0) {
+                ok = false;
+            }
+            if rig.p.crashed() || mean < 2.0 {
+                ok = false;
+            }
+            text.push_str(&format!(" {}%->{} km/h (+-{})", fx(levers[li] * 100.0, 0), fx(mean, 1), fx(0.5 * (hi - lo), 1)));
+        }
+        text.push_str("; ");
+    }
+    r.check("p1", ok, "taxi power: the lever's 10, 20 and 30 percent give steady speeds", &text);
+}
+
+
+// p2: the parking brake holds the plane until the first touch of the throttle (a key or a notch of the wheel) or a tap of the brake key.
+fn check_p2(r: &mut Report) {
+    let surfaces = [Surface::Runway, Surface::Grass];
+    let mut ok = true;
+    let mut text = String::new();
+    for si in 0..2 {
+        // untouched for 8 s with the engine idling: it does not move
+        let mut rig = Rig::new(surfaces[si], 0.0);
+        rig.hold(r, 8.0, false, 0.0);
+        let held = hdist(&rig.p, 0.0, 0.0);
+        let still = rig.pl.parking && held < 0.05;
+        // throttle key: the brake goes and it rolls
+        let mut rig2 = Rig::new(surfaces[si], 0.0);
+        rig2.hold(r, 0.1, true, 0.0);
+        let released = !rig2.pl.parking;
+        rig2.hold(r, 8.0, false, 0.0);
+        let rolled = hdist(&rig2.p, 0.0, 0.0);
+        // a notch of the wheel does the same
+        let mut rig3 = Rig::new(surfaces[si], 0.0);
+        let mut k = Keys::none();
+        k.notches = 1;
+        rig3.frame(r, &k);
+        let notch = !rig3.pl.parking && (rig3.pl.lever - 0.05).abs() < 1.0e-4;
+        // a tap of the brake key lets it go without any power; held it is a brake
+        let mut rig4 = Rig::new(surfaces[si], 0.0);
+        let mut ks = Keys::none();
+        ks.space = true;
+        for _ in 0..12 {
+            rig4.frame(r, &ks);
+        }
+        let held_space = rig4.pl.parking;
+        rig4.frame(r, &Keys::none());
+        let tapped = !rig4.pl.parking && !rig4.pl.braking;
+        if !(still && released && rolled > 3.0 && notch && held_space && tapped) {
+            ok = false;
+        }
+        text.push_str(&format!("{}: 8 s untouched moved {} m, after a key {} m in 8 s, wheel notch lever {}, tap {}; ", surf_name(surfaces[si]), fx(held, 3), fx(rolled, 1), fx(rig3.pl.lever, 2), tapped));
+    }
+    r.check("p2", ok, "the parking brake holds until the throttle comes up or the brake key is tapped", &text);
+}
+
+// p3: at taxi power the plane pivots through 360 degrees either way inside a small circle.
+fn check_p3(r: &mut Report) {
+    let surfaces = [Surface::Runway, Surface::Grass];
+    let mut ok = true;
+    let mut text = String::new();
+    let mut worst_r = 0.0f32;
+    let mut worst_t = 0.0f32;
+    for si in 0..2 {
+        for di in 0..2 {
+            let dir = if di == 0 { -1.0f32 } else { 1.0 };
+            let mut rig = Rig::new(surfaces[si], 0.0);
+            rig.hold(r, 0.625, true, 0.0); // lever 25 percent
+            rig.hold(r, 6.0, false, 0.0); // rolling at about taxi speed
+            // from here the pedal is held until the plane has come round
+            rig.x_min = rig.p.pos.x;
+            rig.x_max = rig.p.pos.x;
+            rig.z_min = rig.p.pos.z;
+            rig.z_max = rig.p.pos.z;
+            rig.turned = 0.0;
+            let t0 = rig.t;
+            let mut k = Keys::none();
+            k.rudder = dir;
+            let mut guard = 0;
+            while rig.turned.abs() < 2.0 * PI && guard < 60 * 60 && !rig.p.crashed() {
+                rig.frame(r, &k);
+                guard += 1;
+            }
+            let took = rig.t - t0;
+            let rad = rig.extent();
+            if rig.turned.abs() < 2.0 * PI || rig.p.crashed() || rad > 25.0 || took > 40.0 {
+                ok = false;
+            }
+            worst_r = worst_r.max(rad);
+            worst_t = worst_t.max(took);
+            text.push_str(&format!("{} {}: {} s, circle {} m, {} km/h, bank {}; ", surf_name(surfaces[si]), if di == 0 { "left" } else { "right" }, fx(took, 1), fx(rad, 1), fx(rig.gs_kmh(), 0), fx(deg(rig.max_bank), 1)));
+        }
+    }
+    r.check("p3", ok, "pivots through 360 degrees both ways at taxi power inside a 25 m circle", &text);
+}
+
+// p4: a 90 degree turn from the taxi line at 10 to 25 km/h: the pedal is let go ahead of the new heading, the plane comes to rest on it and
+// the heading hold keeps what it has (it does not swing back to the old heading).
+fn check_p4(r: &mut Report) {
+    let surfaces = [Surface::Runway, Surface::Grass];
+    let mut ok = true;
+    let mut text = String::new();
+    for si in 0..2 {
+        for di in 0..2 {
+            let dir = if di == 0 { -1.0f32 } else { 1.0 };
+            let mut rig = Rig::new(surfaces[si], 0.0);
+            rig.hold(r, 0.625, true, 0.0);
+            rig.hold(r, 8.0, false, 0.0);
+            let speed = rig.gs_kmh();
+            let hd0 = rig.heading_deg();
+            rig.turned = 0.0;
+            let mut k = Keys::none();
+            k.rudder = dir;
+            let mut guard = 0;
+            while rig.turned.abs() < 0.5 * PI - 0.07 && guard < 60 * 30 && !rig.p.crashed() {
+                rig.frame(r, &k);
+                guard += 1;
+            }
+            let t_turn = guard as f32 / 60.0;
+            // the pedal is let go: 6 s later, and 12 s after that, what is the heading?
+            rig.hold(r, 6.0, false, 0.0);
+            let h6 = rig.turned;
+            let g6 = rig.gs_kmh();
+            rig.hold(r, 12.0, false, 0.0);
+            let h18 = rig.turned;
+            let swing = deg((h18 - h6).abs());
+            let total = deg(h18.abs());
+            if rig.p.crashed() || total < 80.0 || total > 105.0 || swing > 1.5 || t_turn > 10.0 || speed < 10.0 || speed > 25.0 || g6 < 5.0 {
+                ok = false;
+            }
+            let _ = hd0;
+            text.push_str(&format!("{} {}: at {} km/h, pedal {} s, then {} deg after 6 s and {} deg after 18 s ({} km/h); ", surf_name(surfaces[si]), if di == 0 { "left" } else { "right" }, fx(speed, 0), fx(t_turn, 1), fx(deg(h6.abs()), 1), fx(total, 1), fx(g6, 0)));
+        }
+    }
+    r.check("p4", ok, "a 90 degree turn onto the runway at taxi speed, and the heading hold keeps the new heading", &text);
+}
+
+// p5: the pedal held to the stop at up to 40 km/h and a little over, on the power that gives it: no strike, no ground loop.
+fn check_p5(r: &mut Report) {
+    let surfaces = [Surface::Runway, Surface::Grass];
+    let mut ok = true;
+    let mut text = String::new();
+    for si in 0..2 {
+        for di in 0..2 {
+            let dir = if di == 0 { -1.0f32 } else { 1.0 };
+            let mut rig = Rig::new(surfaces[si], 0.0);
+            // up to 50 percent on the lever, then the key is let go and the plane runs up to 40 km/h
+            rig.hold(r, 1.25, true, 0.0);
+            let mut guard = 0;
+            while rig.gs_kmh() < 40.0 && guard < 60 * 20 {
+                rig.hold(r, 1.0 / 60.0, false, 0.0);
+                guard += 1;
+            }
+            let v0 = rig.gs_kmh();
+            rig.max_bank = 0.0;
+            rig.max_yaw = 0.0;
+            rig.turned = 0.0;
+            rig.hold(r, 10.0, false, dir);
+            let v1 = rig.gs_kmh();
+            if rig.p.crashed() || v0 < 39.0 || deg(rig.max_bank) > 12.0 || rig.p.readouts().pitch_deg > 20.0 {
+                ok = false;
+            }
+            text.push_str(&format!("{} {}: from {} km/h, 10 s of pedal: {} deg turned, at {} km/h, bank at most {}, yaw rate at most {} deg/s, {}; ", surf_name(surfaces[si]), if di == 0 { "left" } else { "right" }, fx(v0, 0), fx(deg(rig.turned.abs()), 0), fx(v1, 0), fx(deg(rig.max_bank), 1), fx(deg(rig.max_yaw), 0), if rig.p.crashed() { rig.p.crash_reason().name() } else { "no crash" }));
+        }
+    }
+    r.check("p5", ok, "the pedal held to the stop at 40 km/h: no wing tip strike, no ground loop", &text);
+}
+
+// p6: a take-off roll with the throttle key and nothing else, the assist on: it keeps the runway's heading and stays on the strip.
+fn check_p6(r: &mut Report) {
+    let mut rig = Rig::new(Surface::Runway, 0.0);
+    let mut max_x = 0.0f32;
+    let mut max_hd = 0.0f32;
+    let mut at100 = 0.0f32;
+    let mut lift = -1.0f32;
+    let mut guard = 0;
+    while guard < 60 * 40 && !rig.p.crashed() {
+        rig.hold(r, 1.0 / 60.0, true, 0.0);
+        guard += 1;
+        let rd = rig.p.readouts();
+        if lift < 0.0 && rd.ground_speed_kmh < 100.0 {
+            max_x = max_x.max(rig.p.pos.x.abs());
+            let h = if rd.heading_deg > 180.0 { rd.heading_deg - 360.0 } else { rd.heading_deg };
+            max_hd = max_hd.max(h.abs());
+            at100 = -rig.p.pos.z;
+        }
+        if lift < 0.0 && !rd.on_ground {
+            lift = rig.t;
+        }
+        if rd.altitude_agl > 30.0 {
+            break;
+        }
+    }
+    let ok = !rig.p.crashed() && max_x < 5.0 && max_hd < 5.0 && lift > 0.0;
+    r.check(
+        "p6",
+        ok,
+        "take-off roll with the throttle key alone and the assist on",
+        &format!("off the centre line by at most {} m and {} deg until 100 km/h, 100 km/h after {} m, airborne after {} s, {}", fx(max_x, 2), fx(max_hd, 1), fx(at100, 0), fx(lift, 1), if rig.p.crashed() { rig.p.crash_reason().name() } else { "no crash" }),
+    );
+}
+
 fn main() {
     let mut r = Report { fails: 0, nan_steps: 0 };
     check_m(&mut r);
@@ -641,6 +955,12 @@ fn main() {
     check_i(&mut r);
     check_j(&mut r);
     check_x(&mut r);
+    check_p1(&mut r);
+    check_p2(&mut r);
+    check_p3(&mut r);
+    check_p4(&mut r);
+    check_p5(&mut r);
+    check_p6(&mut r);
     if r.fails == 0 {
         println!("ALL PASS");
     } else {
