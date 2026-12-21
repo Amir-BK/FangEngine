@@ -20,7 +20,8 @@ use worldgen::hash::Seed;
 use worldgen::relief;
 use worldgen::roads::{connector, connector_raw, hub, town_at, OMT_F, TOWN_REGION};
 use worldgen::terrain::{altitude_raw, spawn_mask, Cache, Ctx};
-use worldgen::zones::{lake_for_region, CHUNK_F};
+use worldgen::water::depth;
+use worldgen::zones::{lake_for_region, LakeCache, CHUNK_F, REGION};
 
 fn fx(v: f64, d: u32) -> String {
     let mut scale = 1.0f64;
@@ -1217,6 +1218,33 @@ fn far_check(name: &str, x: f64, y: f64, ring: i32, rows: usize) {
             }
         }
         println!("overlap of two maps {} texels apart ({} compared): height differs by at most {} steps of 0.25 units, colour by at most {} (of 255; {} channel values differ)", di.abs().max(dj.abs()), compared, hdiff, cdiff, cbad);
+        // and their lake tables, over the regions both hold
+        let rn = farmap::LAKE_REGIONS as i32;
+        let ri = ((b.ox / REGION).floor() - (a.ox / REGION).floor()) as i32;
+        let rj = ((b.oy / REGION).floor() - (a.oy / REGION).floor()) as i32;
+        let mut lbad = 0u32;
+        let mut lakes = 0u32;
+        let mut both = 0u32;
+        for j in 0..rn {
+            for i in 0..rn {
+                if i + ri < 0 || j + rj < 0 || i + ri >= rn || j + rj >= rn {
+                    continue;
+                }
+                let kb = ((j * rn + i) as usize) * farmap::LAKE_BYTES;
+                let ka = (((j + rj) * rn + i + ri) as usize) * farmap::LAKE_BYTES;
+                both += 1;
+                if b.lakes[kb + 6] > 0 {
+                    lakes += 1;
+                }
+                for c in 0..farmap::LAKE_BYTES {
+                    if b.lakes[kb + c] != a.lakes[ka + c] {
+                        lbad += 1;
+                        break;
+                    }
+                }
+            }
+        }
+        println!("lake tables: {} regions in both ({} with a lake), {} records differ", both, lakes, lbad);
     }
     let ccx = (x / CHUNK_F).floor() as i32;
     let ccy = (y / CHUNK_F).floor() as i32;
@@ -1320,6 +1348,101 @@ fn far_check(name: &str, x: f64, y: f64, ring: i32, rows: usize) {
     println!("largest excess at ({}, {}): chunk {} far {}; largest deficit at ({}, {}): chunk {} far {}", fx(hmax_at.0, 0), fx(hmax_at.1, 0), fx(hmax_at.2, 1), fx(hmax_at.3, 1), fx(hmin_at.0, 0), fx(hmin_at.1, 0), fx(hmin_at.2, 1), fx(hmin_at.3, 1));
     println!("colour difference (8-bit) over {} chunks ({} by lakes left out): signed mean (far minus chunk) r {} g {} b {}; largest r {} g {} b {}, mean r {} g {} b {}; the worst chunk {}, {}: {}", cn, wet_n, fx(csgn[0] / (cn as f64), 1), fx(csgn[1] / (cn as f64), 1), fx(csgn[2] / (cn as f64), 1), fx(cmax[0], 0), fx(cmax[1], 0), fx(cmax[2], 0), fx(csum[0] / (cn as f64), 1), fx(csum[1] / (cn as f64), 1), fx(csum[2] / (cn as f64), 1), worst_c.0, worst_c.1, worst_info);
 }
+// ---------------------------------------------------------------- the far lakes
+
+// reliefcheck lakes SEED X Y [HALF_KM]: bakes the far maps centred on game point (X, Y) and compares the water the far pass draws there
+// (Layer::ground_at: low below WATER_Y) with the chunks' lakes (the water-field) over every region within HALF_KM (default 6) of the point,
+// sampled every 3 m: the overlap (shared area over joint area), and the share of the real water where farforest.rs may put a stand-in tree
+// (low not below WATER_Y + 5). Then, for the first 80 lakes, the far surface minus the chunks' (water plane or ground) within 120 m of them.
+fn far_lakes(name: &str, x: f64, y: f64, half_km: f64) {
+    let seed = seed_of(name, true);
+    let pal = Pal::new();
+    let mut baker = farmap::FarBaker::new();
+    baker.bake_now(&pal, &seed, x, y);
+    let layer = &baker.front;
+    let half = half_km * 1000.0 * GU;
+    let mut shapes = LakeCache::new();
+    let mut lakes: Vec<[f64; 2]> = Vec::new();
+    let mut real = 0u64;
+    let mut drawn = 0u64;
+    let mut both = 0u64;
+    let mut treed = 0u64;
+    let step = 100.0;
+    let cells = (REGION / step) as i32;
+    for ry in ((y - half) / REGION).floor() as i32..((y + half) / REGION).floor() as i32 + 1 {
+        for rx in ((x - half) / REGION).floor() as i32..((x + half) / REGION).floor() as i32 + 1 {
+            let s = shapes.slot(&seed, rx, ry);
+            let has = shapes.s[s].has;
+            if has {
+                lakes.push([shapes.s[s].lake.x, shapes.s[s].lake.y]);
+            }
+            // (a lake lies wholly inside its region)
+            for j in 0..cells {
+                for i in 0..cells {
+                    let px = (rx as f64) * REGION + ((i as f64) + 0.5) * step;
+                    let py = (ry as f64) * REGION + ((j as f64) + 0.5) * step;
+                    let low = match layer.ground_at(px, py) {
+                        Some(g) => g.low,
+                        None => continue,
+                    };
+                    let truth = has && depth(&shapes.s[s].field, px, py) > 0.0;
+                    let wet = low < chunk::WATER_Y;
+                    if truth {
+                        real += 1;
+                        if low >= chunk::WATER_Y + 5.0 {
+                            treed += 1;
+                        }
+                    }
+                    if wet {
+                        drawn += 1;
+                    }
+                    if truth && wet {
+                        both += 1;
+                    }
+                }
+            }
+        }
+    }
+    println!(
+        "{} lakes within {} km: overlap {} (far water {}% of the real area, {}% of the real water not drawn); a stand-in tree can stand on {}% of the real water",
+        lakes.len(),
+        fx(half_km, 1),
+        fx((both as f64) / ((real + drawn - both) as f64), 3),
+        fx(100.0 * (drawn as f64) / (real as f64), 1),
+        fx(100.0 * ((real - both) as f64) / (real as f64), 1),
+        fx(100.0 * (treed as f64) / (real as f64), 3)
+    );
+    let mut cache = Cache::new();
+    cache.air.on = true;
+    // [dry, water]: max, min, sum, count
+    let mut st = [[-1.0e9f64, 1.0e9, 0.0, 0.0]; 2];
+    for k in 0..lakes.len().min(80) {
+        let ccx = (lakes[k][0] / CHUNK_F).floor() as i32;
+        let ccy = (lakes[k][1] / CHUNK_F).floor() as i32;
+        for cy in (ccy - 4)..(ccy + 5) {
+            for cx in (ccx - 4)..(ccx + 5) {
+                let ctx = Ctx::new(&seed, &mut cache, cx, cy);
+                for j in 0..5 {
+                    for i in 0..5 {
+                        let px = (cx as f64) * CHUNK_F + 100.0 + (i as f64) * 200.0;
+                        let py = (cy as f64) * CHUNK_F + 100.0 + (j as f64) * 200.0;
+                        let hc = ctx.ground(px, py) + ctx.bed(px, py);
+                        let w = if hc < chunk::WATER_Y { 1 } else { 0 };
+                        let d = layer.height_at(px, py) - hc.max(chunk::WATER_Y);
+                        st[w][0] = st[w][0].max(d);
+                        st[w][1] = st[w][1].min(d);
+                        st[w][2] += d;
+                        st[w][3] += 1.0;
+                    }
+                }
+            }
+        }
+    }
+    for w in 0..2 {
+        println!("far minus chunk within 120 m of {} lakes, {}: max {} m, min {} m, mean {} m, {} samples", lakes.len().min(80), if w == 0 { "land " } else { "water" }, fx(st[w][0] / GU, 1), fx(st[w][1] / GU, 1), fx(st[w][2] / st[w][3] / GU, 2), st[w][3] as u64);
+    }
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     if args.len() < 3 {
@@ -1398,6 +1521,11 @@ fn main() {
         let ring = if args.len() > 5 { args[5].parse::<i32>().unwrap_or(48) } else { 48 };
         let rows = if args.len() > 6 { args[6].parse::<usize>().unwrap_or(2) } else { 2 };
         far_check(&name, x, y, ring, rows);
+    } else if args[1] == "lakes" {
+        let x = args[3].parse::<f64>().unwrap_or(0.0);
+        let y = args[4].parse::<f64>().unwrap_or(0.0);
+        let half = if args.len() > 5 { args[5].parse::<f64>().unwrap_or(6.0) } else { 6.0 };
+        far_lakes(&name, x, y, half);
     } else if args[1] == "bench" {
         bench(&name);
     } else if args[1] == "ground" {

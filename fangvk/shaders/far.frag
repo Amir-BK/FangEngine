@@ -11,7 +11,7 @@
 //   v[6]  fog rgb, fog start                           v[7]  sky top rgb, fog end               v[8]  sun glow, shadow floor, highest
 //   ground, forest ramp start                          v[9]  forest ramp end, forest rgb        v[10] water rgb, height bias
 //   v[11] the chunk view's square (min x, min z, max x, max z)                                  v[12] bias feather, depth switch, near, far
-//   v[13] the pale rim of the water rgb (v[10] is the deep)
+//   v[13] the pale rim of the water rgb (v[10] is the deep)                                     v[14] the maps' corner within the lake table's first region
 // Depth: with the depth switch off (v[12].y = 0) the pass writes 0, the cleared value, so nothing changes (the scenery covers it, as it
 // always did). With it on (distant trees) the pass writes the depth of the ground it found, by the formula the scenery's projection gives
 // (reversed: 1 at the near plane, 0 at the far one, n (f - d) / ((f - n) d) for a point d in front of the eye), but only where that ground
@@ -21,6 +21,7 @@ layout(set = 0, binding = 1) uniform sampler2D u_height;
 layout(set = 0, binding = 2) uniform Far {
     vec4 v[16];
 } far;
+layout(set = 0, binding = 3) uniform sampler2D u_lakes; // worldlib::farmap: the lake table, four texels a region
 
 layout(location = 0) in vec2 v_ndc;
 layout(location = 0) out vec4 out_color;
@@ -32,8 +33,8 @@ const float SHADOW_SOFT = 5.0;  // the penumbra: the least clearance over the ma
 const float WRAP = 0.45;        // far from the eye the diffuse term wraps round the terminator (the faces turned from the sun fade, not flat)
 const float GAP_NEAR = 30.0; // units: the far surface is lowered fully within this distance of an eye that is under it, and not at all beyond GAP_FAR
 const float GAP_FAR = 300.0;
-const float LAKE_BASIN = 0.12;  // worldlib::farmap::LAKE_BASIN, in units
-const float LAKE_SHORE = 0.75;  // worldlib::farmap::BASIN_SHORE
+const float LAKE_REGION = 80.0; // worldgen::zones::REGION, in units
+const int LAKE_REGIONS = 513;   // worldlib::farmap::LAKE_REGIONS
 
 float g_extent;
 float g_texel;
@@ -80,33 +81,45 @@ float ground(vec2 p) {
     return h;
 }
 
-// The height a texel holds (units), as stored: no filtering, bias or gap.
-float raw_height(ivec2 i) {
-    float v;
-    if (g_packed) {
-        v = texel_height(i);
-    } else {
-        v = texelFetch(u_height, clamp(i, ivec2(0), ivec2(int(g_n) - 1)), 0).r;
-    }
-    return v * g_span - g_zero;
+// One lobe (worldlib::farmap's record: offsets in main radii rm) joined on to the distance s: water.rs's smooth union.
+float lobe(float s, vec2 q, vec3 b, float rm) {
+    float t = length(q - (b.xy / 127.5 - 1.0) * rm) - b.z / 255.0 * rm;
+    float k = 0.25 * rm;
+    float h = max(k - abs(s - t), 0.0) / k;
+    return min(s, t) - h * h * k * 0.25;
 }
 
-// How much of the pixel at p is water (x) and how far from the shore it is, 0 the pale rim to 1 the deep (y); `px` the pixel's size there. Round a lake the map's heights are LAKE_BASIN * (q - LAKE_SHORE),
-// q = (d^2 - R^2) / texel^2 with d the distance to the lake's centre and R the radius of its water (worldlib::farmap). The bilinear value
-// of the four texels is above that quadratic by exactly u(1-u) + v(1-v) texels^2, so taking that off gives the disc back from the 60 m
-// texels. Dry land is never below zero, which leaves it at least LAKE_BASIN / 4 above the threshold: more than the soft edge reaches.
+// The distance from p to the shore of the lake of its region, units, negative in the water (worldlib::farmap: the table and its records; a
+// lake's water lies wholly inside its region, so there is no other to look at). Large where the region has none.
+float shore_distance(vec2 p) {
+    vec2 w = p + far.v[14].xy;
+    ivec2 r = clamp(ivec2(floor(w / LAKE_REGION)), ivec2(0), ivec2(LAKE_REGIONS - 1));
+    ivec2 at = ivec2(4 * r.x, r.y);
+    vec4 b = floor(texelFetch(u_lakes, at + ivec2(1, 0), 0) * 255.0 + 0.5); // main radius (2), lobes, lobe 1 x
+    int n = int(b.z);
+    if (n == 0) {
+        return 1.0e6;
+    }
+    vec4 a = floor(texelFetch(u_lakes, at, 0) * 255.0 + 0.5);                // centre x (2), y (2)
+    vec4 c = floor(texelFetch(u_lakes, at + ivec2(2, 0), 0) * 255.0 + 0.5);  // lobe 1 y r, lobe 2 x y
+    vec4 d = floor(texelFetch(u_lakes, at + ivec2(3, 0), 0) * 255.0 + 0.5);  // lobe 2 r, lobe 3 x y r
+    float rm = (b.x + 256.0 * b.y) * 0.01;
+    vec2 q = w - vec2(r) * LAKE_REGION - vec2(a.x + 256.0 * a.y, a.z + 256.0 * a.w) * 0.01;
+    float s = length(q) - rm;
+    s = lobe(s, q, vec3(b.w, c.x, c.y), rm);
+    if (n > 2) {
+        s = lobe(s, q, vec3(c.z, c.w, d.x), rm);
+    }
+    if (n > 3) {
+        s = lobe(s, q, d.yzw, rm);
+    }
+    return s;
+}
+
+// How much of the pixel at p is water (x) and how far from the shore it is, 0 the pale rim to 1 the deep (y); `px` the pixel's size there.
 vec2 water(vec2 p, float px) {
-    vec2 t = p / g_texel - 0.5;
-    ivec2 i = ivec2(floor(t));
-    vec2 f = t - floor(t);
-    float a = raw_height(i);
-    float b = raw_height(i + ivec2(1, 0));
-    float c = raw_height(i + ivec2(0, 1));
-    float d = raw_height(i + ivec2(1, 1));
-    float v = mix(mix(a, b, f.x), mix(c, d, f.x), f.y) + LAKE_BASIN * (LAKE_SHORE - f.x * (1.0 - f.x) - f.y * (1.0 - f.y));
-    vec2 slope = vec2(mix(b - a, d - c, f.y), mix(c - a, d - b, f.x)) - LAKE_BASIN * (1.0 - 2.0 * f);
-    float soft = clamp(length(slope) / g_texel * px, 1.0e-4, 0.5 * LAKE_BASIN);
-    return vec2(clamp(0.5 - v / soft, 0.0, 1.0), smoothstep(0.05, 0.3, -v / LAKE_BASIN));
+    float s = shore_distance(p);
+    return vec2(clamp(0.5 - s / clamp(px, 1.0e-3, 2.0), 0.0, 1.0), smoothstep(0.8, 6.0, -s));
 }
 
 // A little ground detail that the 60 m texels cannot hold: value noise, used to roughen the shading normal on slopes and to vary the colour.
