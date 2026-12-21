@@ -57,3 +57,23 @@ washing line, a vegetable patch. Placed by rules from HouseSpec and the streets 
 Owns: new worldgen/src/furnish.rs (which piece stands where in a HousePlan, pure) and new worldlib/src/furniture.rs (their meshes and boxes). Per room kind as ZombieGame's ROOM_FURNITURE (furniture-types.js; the shapes of
 PIECE_PARTS in furniture-models.js are ours to port): bed, wardrobe, nightstand, desk, sofa, armchair, coffee table, rug, bookshelf, tv, dining table with chairs, counter, stove, fridge, sink, bath, toilet, lamps, pictures. Real sizes for a figure of 60 units
 (1.8 m): a counter is 30 high. Backs to walls, clear of doors, windows (only low pieces under them), the stair and its landings, and every room stays walkable from door to door for a body of radius 12. Not hooked into the world: `houses` is not finished; the lead joins them.
+
+## As built
+
+### 5. Furniture
+
+Not joined to the world. `worldgen::furnish::furnish(plan, width, depth, seed)` gives the pieces (units in the house frame: x along the plan's i,
+y along j, turn 0 faces +y, then +x, -y, -x), `worldlib::furniture::add_piece(batch, piece, &Place, &Pal)` their meshes, `piece_box(piece)`
+their boxes (heights from the ground floor); only pieces with `blocks` stop a walker (rugs, pictures, mirrors and the lamp on a nightstand
+do not). `examples/furnishcheck` checks the rules over 1000 seeds of each house kind at three sizes; `examples/furnishview` draws a floor
+from above or all kinds in rows. Neither is in the default list of `tools/build-rustc.sh`.
+
+- **Geometry** (walls, widened doors, stair) repeats `housewalk.rs` of branch `houses` as it was on 2026-12-22; `floor_geo` is where to
+  keep the two the same, or to replace one by the other.
+- **Joining** (lead): the house frame's origin in the world is `to_world(a0, f0)`, `ux, uy = (-fy, fx)`, `vx, vy = (fx, fy)`, `z` the ground
+  floor. Door leaves standing open are not known to `furnish`: a leaf flat on a wall passes behind the furniture (4 units are left), a leaf
+  standing free and longer than 45 may cross a piece.
+- **The plan's walls** end on whole cells while the walls they meet stand at half cells, which leaves stubs and slits of up to half a cell.
+  A piece is therefore kept inside its room by its corners as well as by the walls.
+- A room of the planner may be in two parts, each with its own door; the walking test holds for each part. In some houses the walls and
+  stair alone do not connect all doors of a room for a body of 14 (furnishcheck prints how many rooms); furniture cuts nothing more.

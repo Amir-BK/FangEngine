@@ -7,6 +7,7 @@
 pub mod airfield;
 pub mod biome;
 pub mod colour;
+pub mod furnish;
 pub mod hash;
 pub mod houseplan;
 pub mod houseplanner;

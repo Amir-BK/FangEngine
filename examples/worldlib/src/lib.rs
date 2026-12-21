@@ -14,6 +14,7 @@ pub mod farhouses;
 pub mod farmap;
 pub mod farroads;
 pub mod flight;
+pub mod furniture;
 pub mod game;
 pub mod gfx;
 pub mod housewalk;
