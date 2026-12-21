@@ -34,6 +34,8 @@ void main() {
     float wx = pc.offset_fog_start.x + lx;
     float wz = pc.offset_fog_start.z + lz;
     float ring = pc.fog_color.w;
+    float mode = floor(ring / 4194304.0);
+    ring -= mode * 4194304.0;
     float rr = floor(ring / 32768.0);
     float d2 = ring - rr * 32768.0;
     float cx = floor(wx / 10.0);
@@ -48,11 +50,29 @@ void main() {
     float ground = in_at.z * 655.35;
     uint packed_turn = uint(in_at.w * 65535.0 + 0.5);
     float turn = float(packed_turn >> 8) * (6.2831853 / 256.0);
+    float cs = cos(turn);
+    float sn = sin(turn);
+    if (mode > 0.5) {
+        uint sb = packed_turn & 255u;
+        float hw = (300.0 + 75.0 * float((sb >> 3) & 7u)) * 0.005;
+        float hd = (300.0 + 75.0 * float(sb & 7u)) * 0.005;
+        float wall = (float(sb >> 6) + 1.0) * 0.9 + 0.1;
+        float rise = in_tint.a * 255.0 * 0.03;
+        bool roof = in_color.a < 0.5;
+        float py = in_pos.y <= 1.0 ? in_pos.y * wall : wall + (in_pos.y - 1.0) * rise;
+        vec3 q = vec3(in_pos.x * hw, py, in_pos.z * hd);
+        vec3 hworld = vec3(wx + q.x * cs + q.z * sn, ground + q.y, wz - q.x * sn + q.z * cs);
+        vec4 hc = pc.vp * vec4(hworld, 1.0);
+        gl_Position = vec4(hc.x, -hc.y, hc.z, hc.w);
+        vec3 hn = vec3(in_normal.x / hw, in_normal.y / (roof ? max(rise, 1.0e-4) : wall), in_normal.z / hd);
+        v_normal = vec3(hn.x * cs + hn.z * sn, hn.y, -hn.x * sn + hn.z * cs);
+        v_color = roof ? in_tint.rgb : in_color.rgb;
+        v_rel = hworld - pc.cam_fog_end.xyz;
+        return;
+    }
     float shape = float(packed_turn & 255u) / 255.0;
     float height = in_tint.a * 255.0 * 0.03;
     float radius = shape * 0.6 * height; // the crown radius is up to 0.6 of the height
-    float cs = cos(turn);
-    float sn = sin(turn);
     // the shape's x, z are in crown radii, its y in heights; turned about the vertical, then scaled
     vec3 p = vec3(in_pos.x * radius, in_pos.y * height, in_pos.z * radius);
     vec3 world = vec3(wx + p.x * cs + p.z * sn, ground + p.y, wz - p.x * sn + p.z * cs);

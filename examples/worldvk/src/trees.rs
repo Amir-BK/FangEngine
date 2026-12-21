@@ -12,6 +12,12 @@
 //
 // No double trees: tree.vert leaves out a stand-in whose chunk has real trees (the chunk view's square, within the detail radius), by the
 // number `ring` that draw_trees passes; whole tiles that are covered are not built at all.
+//
+// The same code keeps the distant houses (kind 1: worldlib's farhouses decides where they stand; the shape is a box with a gable roof, drawn by
+// the same pipeline in tree.vert's house mode). They have no thinning bands (a house is drawn at its size at any distance), and every chunk of
+// the view square has its real houses, detailed or not, so the ring is the view square less its outer chunk with no disc: a stand-in is left
+// out when its middle is within `rad - 1` chunks, and a real house is never more than a chunk from its lot's middle, so there is no gap; the
+// outer ring of chunks can show a stand-in and the real house together.
 
 use std::time::Instant;
 
@@ -20,6 +26,7 @@ use fang::math::{cos, sin, Vec3, PI};
 use fangvk::gpu::{Gpu, MeshId};
 use fangvk::mesh::{TreeInstance, Vertex};
 use worldlib::farforest::{band_for, build_tile, tile_is_covered, TreeInst, SPAN_GU, TILE_CHUNKS, TILE_GU};
+use worldlib::farhouses;
 use worldlib::farmap::Layer;
 use worldlib::game::Game;
 
@@ -30,6 +37,7 @@ const MAX_KM: f64 = 8.0;
 const DEFAULT_RATE: usize = 2; // tiles built in a frame
 const FILL_RATE: usize = 60; // while the host fills the view
 const SIDES: usize = 5; // the cones' sides
+const NO_DISC: i32 = 32767; // the houses' ring has no disc (tree.vert: a disc that holds every chunk of the square)
 const RING_SHIFT: f32 = 32768.0; // tree.vert's ring number: square half-width * RING_SHIFT + the disc's squared radius
 
 #[derive(Clone, Copy)]
@@ -43,6 +51,8 @@ struct Tile {
 }
 
 pub struct TreeField {
+    kind: usize, // 0 trees, 1 houses
+    organic: bool,
     pub radius: f64, // game units
     reach: i32,      // tiles from the camera's tile that the array has to hold each way
     w: i32,          // the array's width in tiles
@@ -97,7 +107,7 @@ pub fn far_plane() -> f32 {
 }
 
 impl TreeField {
-    pub fn new(gpu: &mut Gpu, game: &Game) -> TreeField {
+    pub fn new(gpu: &mut Gpu, game: &Game, kind: usize) -> TreeField {
         let km = radius_km();
         let mut rate = DEFAULT_RATE;
         if let Some(n) = env_number("FANG_VK_TREES_RATE") {
@@ -107,16 +117,18 @@ impl TreeField {
             Ok(v) => v == "1",
             Err(_) => false,
         };
-        let shape = tree_shape(game);
-        if let Err(e) = gpu.trees_shape(&shape) {
+        let shape = if kind == 0 { tree_shape(game) } else { house_shape(game) };
+        if let Err(e) = gpu.trees_shape(kind, &shape) {
             fail("trees_shape", e);
         }
         let radius = km * 1000.0 / 0.03;
         let reach = (radius / TILE_GU).ceil() as i32 + 1;
         let w = 2 * reach + 3;
         let blank = Tile { tx: 0, ty: 0, band: -1, live: false, mesh: None, count: 0 };
-        eprintln!("worldvk: distant trees: stand-ins out to {} km in tiles of {} chunks ({} triangles each, {} bytes an instance), {} built a frame", km, TILE_CHUNKS, shape.len() / 3, fangvk::mesh::TREE_INSTANCE_BYTES, rate);
+        eprintln!("worldvk: distant {}: stand-ins out to {} km in tiles of {} chunks ({} triangles each, {} bytes an instance), {} built a frame", if kind == 0 { "trees" } else { "houses" }, km, TILE_CHUNKS, shape.len() / 3, fangvk::mesh::TREE_INSTANCE_BYTES, rate);
         TreeField {
+            kind: kind,
+            organic: false,
             radius: radius,
             reach: reach,
             w: w,
@@ -162,23 +174,23 @@ impl TreeField {
 
     // Between frames, before begin_frame: drops what is out of range, builds the nearest wanted tiles (a count a frame). `layer` is the far
     // map in use; `fill` is true while the host is filling the view.
-    pub fn update(&mut self, gpu: &mut Gpu, game: &Game, layer: &Layer, fill: bool) {
+    pub fn update(&mut self, gpu: &mut Gpu, game: &mut Game, layer: &Layer, fill: bool) {
         let t0 = Instant::now();
         self.frames += 1;
         let seed = game.world.seed;
-        if !self.seeded || seed.sh != self.sh || seed.relief != self.relief {
+        if !self.seeded || seed.sh != self.sh || seed.relief != self.relief || game.world.organic != self.organic {
             for s in 0..self.tiles.len() {
                 self.release(gpu, s);
             }
             self.sh = seed.sh;
             self.relief = seed.relief;
+            self.organic = game.world.organic;
             self.seeded = true;
         }
         let (px, py) = FarView::camera_xy(game);
         let ctx = (px / TILE_GU).floor() as i32;
         let cty = (py / TILE_GU).floor() as i32;
-        let rad = game.world.radius;
-        let d2 = (game.world.detail * game.world.detail).min(32767);
+        let (rad, d2) = self.ring_of(game);
         let w = self.w;
 
         // out of the array's window: gone
@@ -206,7 +218,7 @@ impl TreeField {
                     }
                     continue;
                 }
-                let band = band_for(dist);
+                let band = if self.kind == 0 { band_for(dist) } else { 0 };
                 if t.live && t.tx == tx && t.ty == ty && t.band == band {
                     continue;
                 }
@@ -251,7 +263,8 @@ impl TreeField {
         }
         if self.timing && self.window_frames >= 120 {
             eprintln!(
-                "worldvk: trees: update {} us a frame (the worst {}), {} tiles live, {} stand-ins live, {} built so far ({} tiles), {} drawn last frame",
+                "worldvk: {}: update {} us a frame (the worst {}), {} tiles live, {} stand-ins live, {} built so far ({} tiles), {} drawn last frame",
+                self.name(),
                 self.window_us / self.window_frames,
                 self.window_worst,
                 self.live_tiles,
@@ -266,9 +279,13 @@ impl TreeField {
         }
     }
 
-    fn build(&mut self, gpu: &mut Gpu, game: &Game, layer: &Layer, slot: usize, tx: i32, ty: i32, band: i32) {
+    fn build(&mut self, gpu: &mut Gpu, game: &mut Game, layer: &Layer, slot: usize, tx: i32, ty: i32, band: i32) {
         let seed = game.world.seed;
-        build_tile(&seed, layer, &game.world.pal, tx, ty, band, &mut self.scratch);
+        if self.kind == 0 {
+            build_tile(&seed, layer, &game.world.pal, tx, ty, band, game.world.organic, &mut self.scratch);
+        } else {
+            farhouses::build_tile(&seed, &mut game.world.cache, layer, &game.world.pal, tx, ty, &mut self.scratch);
+        }
         self.release(gpu, slot);
         self.built_tiles += 1;
         self.built_trees += self.scratch.len() as u64;
@@ -283,10 +300,12 @@ impl TreeField {
                 hi = hi.max(t.y);
             }
             // a sphere round the tile's trees in the tile's own frame (renderer units): the square 80 across, the heights, a tree
+            // (a house's frame starts MARGIN_GU out from the tile's corner, and a house is at most 12 units tall and 5 across)
             let half = (TILE_GU * 0.005) as f32;
+            let shift = if self.kind == 0 { 0.0 } else { (farhouses::MARGIN_GU * 0.01) as f32 };
             let rise = ((hi - lo) as f32) * 0.005;
-            let center = Vec3::new(half, ((lo as f32) + (hi as f32)) * 0.005, half);
-            let radius = (half * half * 2.0 + rise * rise).sqrt() + 8.5;
+            let center = Vec3::new(half + shift, ((lo as f32) + (hi as f32)) * 0.005, half + shift);
+            let radius = (half * half * 2.0 + rise * rise).sqrt() + 8.5 + shift;
             match gpu.upload_trees(&self.inst, center, radius) {
                 Ok(m) => mesh = Some(m),
                 Err(e) => fail("upload_trees", e),
@@ -299,8 +318,7 @@ impl TreeField {
 
     // After the chunks are drawn: the tiles in view, one instanced draw each.
     pub fn draw(&mut self, gpu: &mut Gpu, game: &Game) {
-        let rad = game.world.radius;
-        let d2 = (game.world.detail * game.world.detail).min(32767);
+        let (rad, d2) = self.ring_of(game);
         let ring = (rad as f32) * RING_SHIFT + (d2 as f32);
         let mut drawn: u64 = 0;
         for s in 0..self.tiles.len() {
@@ -309,8 +327,9 @@ impl TreeField {
                 continue;
             }
             if let Some(m) = t.mesh {
-                let off = Vec3::new((((t.tx as f64) * TILE_GU - game.ox) * 0.01) as f32, 0.0, (((t.ty as f64) * TILE_GU - game.oy) * 0.01) as f32);
-                if gpu.draw_trees(m, off, ring) {
+                let back = if self.kind == 0 { 0.0 } else { farhouses::MARGIN_GU };
+                let off = Vec3::new((((t.tx as f64) * TILE_GU - back - game.ox) * 0.01) as f32, 0.0, (((t.ty as f64) * TILE_GU - back - game.oy) * 0.01) as f32);
+                if gpu.draw_trees(self.kind, m, off, ring) {
                     drawn += t.count as u64;
                 }
             }
@@ -322,10 +341,28 @@ impl TreeField {
         }
     }
 
+    fn name(&self) -> &'static str {
+        if self.kind == 0 {
+            "trees"
+        } else {
+            "houses"
+        }
+    }
+
+    // The ring of the kind: the half-width of the view's square in chunks, and the squared radius of the disc (see the header).
+    fn ring_of(&self, game: &Game) -> (i32, i32) {
+        if self.kind == 0 {
+            (game.world.radius, (game.world.detail * game.world.detail).min(32767))
+        } else {
+            ((game.world.radius - 1).max(0), NO_DISC)
+        }
+    }
+
     pub fn report(&self) {
         let n = self.frames.max(1);
         eprintln!(
-            "worldvk: distant trees: {} tiles built ({} stand-ins), {} tiles and {} stand-ins live at the end; building {} us a frame on average, the worst frame {} us ({} us after the first second, {} frames over 8 ms); drawn per frame (before the ring cull in the vertex shader): {} on average, {} at most (SPAN {} units)",
+            "worldvk: distant {}: {} tiles built ({} stand-ins), {} tiles and {} stand-ins live at the end; building {} us a frame on average, the worst frame {} us ({} us after the first second, {} frames over 8 ms); drawn per frame (before the ring cull in the vertex shader): {} on average, {} at most (SPAN {} units)",
+            self.name(),
             self.built_tiles,
             self.built_trees,
             self.live_tiles,
@@ -371,4 +408,62 @@ fn cone(out: &mut Vec<Vertex>, y0: f32, r: f32, y1: f32, col: Color) {
         out.push(Vertex::new(p1, n, col));
         out.push(Vertex::new(p2, n, col));
     }
+}
+
+// The one shape every distant house is drawn as, in the units tree.vert's house mode expects: x and z from -1 to 1 (half the width, half the
+// depth), y 0 at the floor, 1 at the eaves and 2 at the ridge (along x). Walls the palette's four near-whites' mean (alpha 255); the roof
+// (alpha 0: the record's tint colours it): two slopes. Fourteen triangles, each wound so that its own normal faces outwards.
+fn house_shape(game: &Game) -> Vec<Vertex> {
+    let w = &game.world.pal.walls;
+    let mut r: u32 = 0;
+    let mut g: u32 = 0;
+    let mut b: u32 = 0;
+    for i in 0..4 {
+        r += w[i].r as u32;
+        g += w[i].g as u32;
+        b += w[i].b as u32;
+    }
+    let wall = [(r / 4) as u8, (g / 4) as u8, (b / 4) as u8, 255];
+    let roof = [255u8, 255, 255, 0];
+    let mut v: Vec<Vertex> = Vec::new();
+    // front and back walls (z = 1, -1), then the sides (x = 1, -1) with their gables
+    let p = |x: f32, y: f32, z: f32| Vec3::new(x, y, z);
+    face(&mut v, [p(-1.0, 0.0, 1.0), p(1.0, 0.0, 1.0), p(1.0, 1.0, 1.0)], p(0.0, 0.0, 1.0), wall);
+    face(&mut v, [p(-1.0, 0.0, 1.0), p(1.0, 1.0, 1.0), p(-1.0, 1.0, 1.0)], p(0.0, 0.0, 1.0), wall);
+    face(&mut v, [p(-1.0, 0.0, -1.0), p(1.0, 0.0, -1.0), p(1.0, 1.0, -1.0)], p(0.0, 0.0, -1.0), wall);
+    face(&mut v, [p(-1.0, 0.0, -1.0), p(1.0, 1.0, -1.0), p(-1.0, 1.0, -1.0)], p(0.0, 0.0, -1.0), wall);
+    for s in [1.0f32, -1.0f32].iter() {
+        let x = *s;
+        face(&mut v, [p(x, 0.0, -1.0), p(x, 0.0, 1.0), p(x, 1.0, 1.0)], p(x, 0.0, 0.0), wall);
+        face(&mut v, [p(x, 0.0, -1.0), p(x, 1.0, 1.0), p(x, 1.0, -1.0)], p(x, 0.0, 0.0), wall);
+        face(&mut v, [p(x, 1.0, -1.0), p(x, 1.0, 1.0), p(x, 2.0, 0.0)], p(x, 0.0, 0.0), wall);
+    }
+    // the two slopes: normals (0, 1, +-1) in the unit shape
+    for s in [1.0f32, -1.0f32].iter() {
+        let z = *s;
+        face(&mut v, [p(-1.0, 1.0, z), p(1.0, 1.0, z), p(1.0, 2.0, 0.0)], p(0.0, 1.0, z), roof);
+        face(&mut v, [p(-1.0, 1.0, z), p(1.0, 2.0, 0.0), p(-1.0, 2.0, 0.0)], p(0.0, 1.0, z), roof);
+    }
+    v
+}
+
+// One triangle with the normal `n` (the direction it faces, not necessarily unit), wound to agree with it.
+fn face(out: &mut Vec<Vertex>, t: [Vec3; 3], n: Vec3, col: [u8; 4]) {
+    let geo = (t[1] - t[0]).cross(t[2] - t[0]);
+    let mut a = t[1];
+    let mut b = t[2];
+    if geo.dot(n) < 0.0 {
+        a = t[2];
+        b = t[1];
+    }
+    let nn = n.normalized();
+    let mk = |p: Vec3| Vertex { pos: [p.x, p.y, p.z], normal: [snorm(nn.x), snorm(nn.y), snorm(nn.z), 0], color: col };
+    out.push(mk(t[0]));
+    out.push(mk(a));
+    out.push(mk(b));
+}
+
+fn snorm(v: f32) -> i8 {
+    let c = v.max(-1.0).min(1.0);
+    (c * 127.0 + if c < 0.0 { -0.5 } else { 0.5 }) as i8
 }

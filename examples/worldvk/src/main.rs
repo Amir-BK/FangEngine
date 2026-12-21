@@ -24,7 +24,8 @@
 // (hold the script back and fill the view first), FANG_VK_SCRIPT_MS=1 (script times in milliseconds), FANG_VK_SLOW_MS=n (report frames slower than n ms).
 // FANG_VK_FAR=1 (with FANG_RELIEF=1 for something to see): the distant terrain, a ray-marched height map out to about 16 km behind the chunks, with sun shadows and haze (off by default; for the GPU path, see fangvk/README.md). FANG_VK_SUN=azimuth,elevation (degrees) moves the sun.
 // FANG_VK_TREES=1 (with FANG_VK_FAR=1; off by default, and then every frame is as before): stand-in trees beyond the chunks, FANG_VK_TREES_KM=k (radius, default 4,
-// at most 8) and FANG_VK_TREES_RATE=n (tiles built a frame, default 2); see trees.rs.
+// at most 8) and FANG_VK_TREES_RATE=n (tiles built a frame, default 2); see trees.rs. The same switch brings the stand-in houses of the towns
+// beyond the chunks (FANG_VK_HOUSES=0 leaves them out). With FANG_VK_FAR=1 the starting view is 24 chunks unless FANG_VK_VIEW says otherwise.
 
 use std::time::Instant;
 
@@ -50,6 +51,7 @@ mod trees;
 
 const DEFAULT_WIDTH: i32 = 1280;
 const DEFAULT_HEIGHT: i32 = 720;
+const FAR_VIEW: i32 = 24; // the starting view with FANG_VK_FAR=1 (and no FANG_VK_VIEW)
 const DEFAULT_VIEW: i32 = 8; // chunks each way; the software world starts at 6, and a frame this size is still fast enough
 const DEFAULT_MAX_VIEW: i32 = 48; // the farthest -/+ goes (FANG_VK_MAXVIEW, at most 64)
 const DEFAULT_DETAIL: i32 = 16; // chunks within this distance get everything, farther ones the far variant (FANG_VK_DETAIL)
@@ -415,6 +417,7 @@ struct Scene {
     far: Option<FarView>, // made at the first frame
     trees_on: bool,       // FANG_VK_TREES=1 (with the far pass): stand-in trees beyond the chunks, see trees.rs
     trees: Option<trees::TreeField>, // made at the first frame
+    houses: Option<trees::TreeField>, // the stand-in houses (the same switch; FANG_VK_HOUSES=0 leaves them out), made at the first frame
     tree_fill: bool,      // the host is filling the view (the window loop before a measured run): tiles are built many a frame
     tree_far: f32,        // the far plane the trees need (renderer units)
     light: Vec3,          // towards the sun
@@ -445,6 +448,7 @@ impl Scene {
             far: None,
             trees_on: env_on("FANG_VK_FAR") && env_on("FANG_VK_TREES"),
             trees: None,
+            houses: None,
             tree_fill: false,
             tree_far: if env_on("FANG_VK_FAR") && env_on("FANG_VK_TREES") { trees::far_plane() } else { 0.0 },
             light: sun_direction(env_on("FANG_VK_FAR")),
@@ -523,10 +527,18 @@ impl Scene {
         if self.trees_on {
             // the stand-in trees beyond the chunks: tiles are kept between frames (before begin_frame: they upload)
             if self.trees.is_none() {
-                self.trees = Some(trees::TreeField::new(gpu, game));
+                self.trees = Some(trees::TreeField::new(gpu, game, 0));
             }
             if let (Some(tf), Some(fv)) = (self.trees.as_mut(), self.far.as_ref()) {
                 tf.update(gpu, game, &fv.baker.front, self.tree_fill);
+            }
+            if !env_off("FANG_VK_HOUSES") {
+                if self.houses.is_none() {
+                    self.houses = Some(trees::TreeField::new(gpu, game, 1));
+                }
+                if let (Some(hf), Some(fv)) = (self.houses.as_mut(), self.far.as_ref()) {
+                    hf.update(gpu, game, &fv.baker.front, self.tree_fill);
+                }
             }
         }
         let far_radius = match self.far.as_ref() {
@@ -551,6 +563,9 @@ impl Scene {
         }
         if let Some(tf) = self.trees.as_mut() {
             tf.draw(gpu, game);
+        }
+        if let Some(hf) = self.houses.as_mut() {
+            hf.draw(gpu, game);
         }
         if game.character_visible() {
             let model = game.ch.pose(game.ox, game.oy);
@@ -711,7 +726,9 @@ fn new_game(host_streams: bool) -> Game {
     if let Ok(v) = std::env::var("FANG_HORDE_NAIVE") {
         game.onslaught.naive = v.trim() == "1";
     }
-    game.world.radius = DEFAULT_VIEW.min(game.world.rmax);
+    // with the far pass the chunks are not all there is to see: the view starts at 24 chunks (720 m), where the stand-in houses begin
+    let default_view = if env_on("FANG_VK_FAR") { FAR_VIEW } else { DEFAULT_VIEW };
+    game.world.radius = default_view.min(game.world.rmax);
     if let Ok(v) = std::env::var("FANG_VK_VIEW") {
         if let Ok(n) = v.parse::<i32>() {
             game.world.radius = n.max(world::R_MIN).min(game.world.rmax);
@@ -883,6 +900,9 @@ fn run_offscreen(width: i32, height: i32) {
     }
     if let Some(tf) = scene.trees.as_ref() {
         tf.report();
+    }
+    if let Some(hf) = scene.houses.as_ref() {
+        hf.report();
     }
     // the GPU resources go when `gpu` is dropped, with a count of the validation messages if validation was on
 }
@@ -1516,6 +1536,9 @@ fn run_window(width: i32, height: i32, explicit_size: bool) {
     }
     if let Some(tf) = scene.trees.as_ref() {
         tf.report();
+    }
+    if let Some(hf) = scene.houses.as_ref() {
+        hf.report();
     }
     // the GPU resources go when `gpu` is dropped (then the window closes)
 }

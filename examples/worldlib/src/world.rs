@@ -24,7 +24,7 @@ pub struct World {
     pub seed: Seed,
     pub seed_idx: usize,
     pub live: u32,
-    cache: Cache,
+    pub cache: Cache,
     look: Look,
     pub pal: Pal,
     pub slots: Vec<Chunk>,

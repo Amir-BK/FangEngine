@@ -51,6 +51,7 @@ const BOUND_WORLD: u32 = 0; // the scenery pipelines, as bound_pipe says which o
 const BOUND_HORDE: u32 = 1;
 const BOUND_BLEND: u32 = 2;
 const BOUND_FAR: u32 = 3; // the far-terrain pipeline (its own layout): the next scenery draw binds its pipeline again
+const SHAPE_STEP: f32 = 4194304.0; // what draw_trees adds to the ring number for the house shape (tree.vert reads floor(ring / 2^22) as the mode)
 const BOUND_TREES: u32 = 4; // the distant-tree pipeline (instanced stand-ins, see draw_trees)
 
 // What the scene looks like: the light, the fog and the sky. Colours are 8-bit, as everywhere in Fang.
@@ -208,7 +209,7 @@ pub struct Gpu {
     pipe_horde: u64,
     pipe_blend: u64,
     pipe_trees: u64,
-    tree_mesh: usize,        // the shared tree shape (an uploaded mesh) the stand-in trees are instances of; usize::MAX before trees_shape
+    tree_mesh: [usize; 2],   // the shared shapes (uploaded meshes) the stand-ins are instances of: 0 the tree, 1 the house; usize::MAX before trees_shape
     tree_vp: [f32; 16],      // the view-projection matrix of the tree pass: the scenery's with a depth row that keeps its precision at kilometres (begin_frame)
     // textures and the far pass (see texture_create, far_set, draw_far)
     height_fmt: u32,
@@ -421,7 +422,7 @@ impl Gpu {
             pipe_horde: 0,
             pipe_blend: 0,
             pipe_trees: 0,
-            tree_mesh: usize::MAX,
+            tree_mesh: [usize::MAX; 2],
             tree_vp: [0.0f32; 16],
             height_fmt: FORMAT_R8G8B8A8_UNORM,
             push_limit: 0,
@@ -3008,15 +3009,18 @@ impl Gpu {
     // released with release_mesh, staged and freed by the same rules, and culled by its bounding sphere). A draw (draw_trees) places the
     // tile with an offset like draw_mesh does, so the records stay in tile coordinates and do not change when the renderer's origin moves.
 
-    // Uploads the tree shape (once; asking again replaces it).
-    pub fn trees_shape(&mut self, verts: &[Vertex]) -> Result<(), String> {
-        if self.tree_mesh != usize::MAX {
-            let old = self.tree_mesh;
+    // Uploads the shape of a slot of stand-ins (0 the tree, 1 the house; once each; asking again replaces it).
+    pub fn trees_shape(&mut self, slot: usize, verts: &[Vertex]) -> Result<(), String> {
+        if slot > 1 {
+            return Err(format!("trees_shape: no slot {}", slot));
+        }
+        if self.tree_mesh[slot] != usize::MAX {
+            let old = self.tree_mesh[slot];
             self.release_mesh(old);
-            self.tree_mesh = usize::MAX;
+            self.tree_mesh[slot] = usize::MAX;
         }
         let id = self.upload_mesh(verts)?;
-        self.tree_mesh = id;
+        self.tree_mesh[slot] = id;
         Ok(())
     }
 
@@ -3044,11 +3048,11 @@ impl Gpu {
     // Draws a batch of trees: the shape once for every instance, the batch placed by `offset` (renderer units). `ring` is the number
     // tree.vert reads to leave out the trees that the chunks' own trees stand for (see worldvk). False if nothing was drawn (outside
     // the view, no shape, an empty batch).
-    pub fn draw_trees(&mut self, id: MeshId, offset: Vec3, ring: f32) -> bool {
-        if !self.in_frame || self.tree_mesh == usize::MAX || id >= self.meshes.len() || !self.meshes[id].live || self.meshes[id].vertices == 0 {
+    pub fn draw_trees(&mut self, slot: usize, id: MeshId, offset: Vec3, ring: f32) -> bool {
+        if slot > 1 || !self.in_frame || self.tree_mesh[slot] == usize::MAX || id >= self.meshes.len() || !self.meshes[id].live || self.meshes[id].vertices == 0 {
             return false;
         }
-        let shape = self.tree_mesh;
+        let shape = self.tree_mesh[slot];
         if !self.meshes[shape].live || self.meshes[shape].vertices == 0 {
             return false;
         }
@@ -3068,7 +3072,7 @@ impl Gpu {
         pc[16] = offset.x;
         pc[17] = offset.y;
         pc[18] = offset.z;
-        pc[31] = ring;
+        pc[31] = ring + (slot as f32) * SHAPE_STEP; // tree.vert: the slot above the ring's 2^22
         // SAFETY: recording; pc is FRAME_PUSH_BYTES long
         unsafe { vkCmdPushConstants(self.cmd, self.layout, SHADER_STAGE_VERTEX_BIT | SHADER_STAGE_FRAGMENT_BIT, 0, FRAME_PUSH_BYTES, pc.as_ptr() as *const u8) };
         let offs: [u64; 2] = [self.meshes[shape].offset, self.meshes[id].offset];

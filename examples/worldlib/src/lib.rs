@@ -7,6 +7,7 @@ pub mod character;
 pub mod chunk;
 pub mod collide;
 pub mod farforest;
+pub mod farhouses;
 pub mod farmap;
 pub mod flight;
 pub mod game;

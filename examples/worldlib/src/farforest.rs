@@ -12,13 +12,15 @@
 // far map that is displayed (Layer::ground_at), so the trees stand on the surface the far pass marches; a texel is the same in every map
 // that holds it, so a tile does not change when the map is baked again (only when the seed does).
 //
-// Not known here, and so not avoided: roads, towns, pads and airfields (their footprints need the chunk context). Beyond the chunks they
-// are not drawn at all, so nothing is on them; between the detail radius and the edge of the chunk view there are towns and roads
-// that a stand-in can stand on.
+// Not known here, and so not avoided: roads, pads and airfields (their footprints need the chunk context). Beyond the chunks they
+// are not drawn at all, so nothing is on them; between the detail radius and the edge of the chunk view there are roads that a
+// stand-in can stand on. Towns are known (a town is a function of its region): no stand-in stands inside a town's footprint (the grid's
+// square of streets and lots, an organic town's circle), where the houses' own stand-ins (farhouses.rs) are.
 
 use worldgen::biome::{field_weights, DESERT, SWAMP, TEMPERATE};
 use worldgen::hash::{roll, Seed};
 use worldgen::noise::{clamp01, smooth};
+use worldgen::roads::{floor_div, organic_radius, region_of, town_at, Town, FOOTPRINT_EXTRA, OMT, OMT_F};
 use worldgen::trees::{tree_style, AUTUMN, PINE};
 use worldgen::zones::spot_biome;
 
@@ -74,8 +76,10 @@ pub fn band_scale(band: i32) -> f64 {
 }
 
 // The stand-ins of tile (tx, ty) for a band, appended to `out` (which is cleared first).
-pub fn build_tile(seed: &Seed, layer: &Layer, pal: &Pal, tx: i32, ty: i32, band: i32, out: &mut Vec<TreeInst>) {
+pub fn build_tile(seed: &Seed, layer: &Layer, pal: &Pal, tx: i32, ty: i32, band: i32, organic: bool, out: &mut Vec<TreeInst>) {
     out.clear();
+    let mut towns: Vec<Town> = Vec::new();
+    towns_near(seed, (tx as f64) * TILE_GU, (ty as f64) * TILE_GU, ((tx + 1) as f64) * TILE_GU, ((ty + 1) as f64) * TILE_GU, &mut towns);
     let keep_b = band_keep(band);
     let scale = band_scale(band);
     let ox = (tx as f64) * TILE_GU;
@@ -121,6 +125,9 @@ pub fn build_tile(seed: &Seed, layer: &Layer, pal: &Pal, tx: i32, ty: i32, band:
             }
             let x = ((gx as f64) + 0.15 + 0.7 * roll(gx, gy, 22)) * 200.0;
             let y = ((gy as f64) + 0.15 + 0.7 * roll(gx, gy, 23)) * 200.0;
+            if in_town(&towns, organic, x, y, 0.0) {
+                continue;
+            }
             let g = match layer.ground_at(x, y) {
                 Some(g) => g,
                 None => continue,
@@ -185,6 +192,51 @@ pub fn build_tile(seed: &Seed, layer: &Layer, pal: &Pal, tx: i32, ty: i32, band:
             });
         }
     }
+}
+
+// The towns whose footprint can reach the rectangle (x0, y0)-(x1, y1) (game units), appended to `out` (which is cleared first). A town's
+// streets and lots stay within 5,200 units of its centre (the largest, an organic town of 4,450 and its lots), and its centre is in its
+// region (40 x 40 lattice cells), so the regions of the rectangle widened by that are enough.
+pub fn towns_near(seed: &Seed, x0: f64, y0: f64, x1: f64, y1: f64, out: &mut Vec<Town>) {
+    out.clear();
+    let m = 5200.0;
+    let rx0 = region_of(floor_div((x0 - m).floor() as i32, OMT));
+    let rx1 = region_of(floor_div((x1 + m).floor() as i32, OMT));
+    let ry0 = region_of(floor_div((y0 - m).floor() as i32, OMT));
+    let ry1 = region_of(floor_div((y1 + m).floor() as i32, OMT));
+    for ry in ry0..(ry1 + 1) {
+        for rx in rx0..(rx1 + 1) {
+            let t = town_at(seed, rx, ry);
+            if t.ok {
+                out.push(t);
+            }
+        }
+    }
+}
+
+// Is the point inside a town's footprint (widened by `extra` game units)? Grid towns: the square of lattice cells their streets cover, plus
+// the lots beside them (FOOTPRINT_EXTRA and one cell); organic towns: the circle of their streets and a lot's depth beyond. `organic` is
+// the world's option (the lattice has no streets inside an organic town's circle).
+pub fn in_town(towns: &[Town], organic: bool, x: f64, y: f64, extra: f64) -> bool {
+    for k in 0..towns.len() {
+        let t = towns[k];
+        if organic {
+            let dx = x - (t.cx as f64) * OMT_F;
+            let dy = y - (t.cy as f64) * OMT_F;
+            let r = organic_radius(&t) + 500.0 + extra;
+            if dx * dx + dy * dy < r * r {
+                return true;
+            }
+        } else {
+            let dx = (x / OMT_F - (t.cx as f64)).abs();
+            let dy = (y / OMT_F - (t.cy as f64)).abs();
+            let r = (t.size as f64) + FOOTPRINT_EXTRA + 1.0 + extra / OMT_F;
+            if dx < r && dy < r {
+                return true;
+            }
+        }
+    }
+    false
 }
 
 fn mean_colour(r0: u8, g0: u8, b0: u8, r1: u8, g1: u8, b1: u8) -> [f64; 3] {

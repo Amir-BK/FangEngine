@@ -4,9 +4,10 @@
 use fang::batch::Batch;
 use fang::color::Color;
 use fang::math::Vec3;
-use worldgen::hash::hash2;
+use worldgen::hash::{hash2, Seed};
+use worldgen::organic::OLot;
 use worldgen::rng::MixRng;
-use worldgen::roads::{dir_x, dir_y, OMT, WN};
+use worldgen::roads::{dir_x, dir_y, Lot, OMT, WN};
 use worldgen::terrain::{Ctx, STOREY};
 
 use crate::chunk::LIFT_N;
@@ -204,27 +205,31 @@ pub fn add_roads(b: &mut Batch, ctx: &Ctx, pal: &Pal, hn: &[f32; 121], lifts: &m
 // origin (lcx, lcy), front direction (fx, fy), width w across it and depth d, its front wall front_b from the origin, centred `shift`
 // sideways. `base` is the floor height of the pad it stands on.
 #[derive(Clone, Copy)]
-struct HouseSpec {
-    lcx: f64,
-    lcy: f64,
-    fx: f64,
-    fy: f64,
-    w: f64,
-    d: f64,
-    front_b: f64,
-    shift: f64,
-    storeys: i32,
-    wi: usize,
-    ri: usize,
-    pitched: bool,
-    ridge_lat: bool,
-    base: f64,
+pub struct HouseSpec {
+    pub lcx: f64,
+    pub lcy: f64,
+    pub fx: f64,
+    pub fy: f64,
+    pub w: f64,
+    pub d: f64,
+    pub front_b: f64,
+    pub shift: f64,
+    pub storeys: i32,
+    pub wi: usize,
+    pub ri: usize,
+    pub pitched: bool,
+    pub ridge_lat: bool,
+    pub base: f64,
 }
 
 // The house of grid lot k of the context (the draws of the lot's generator, in order).
 fn grid_spec(ctx: &Ctx, k: usize) -> HouseSpec {
-    let lot = ctx.lots[k];
-    let mut key = ctx.seed.key();
+    grid_spec_of(&ctx.seed, &ctx.lots[k], ctx.lot_h[k])
+}
+
+// The house of a grid lot standing on a pad of height `base` (what the distant houses use, with the height of the far map).
+pub fn grid_spec_of(seed: &Seed, lot: &Lot, base: f64) -> HouseSpec {
+    let mut key = seed.key();
     key.word("bld");
     key.int(lot.x as i64);
     key.int(lot.y as i64);
@@ -249,13 +254,17 @@ fn grid_spec(ctx: &Ctx, k: usize) -> HouseSpec {
     let ridge_lat = r.next() < 0.7;
     let fx = dir_x(lot.front) as f64;
     let fy = dir_y(lot.front) as f64;
-    HouseSpec { lcx: (lot.x * OMT) as f64, lcy: (lot.y * OMT) as f64, fx: fx, fy: fy, w: w, d: d, front_b: front_b, shift: shift, storeys: storeys, wi: wi, ri: ri, pitched: pitched, ridge_lat: ridge_lat, base: ctx.lot_h[k] }
+    HouseSpec { lcx: (lot.x * OMT) as f64, lcy: (lot.y * OMT) as f64, fx: fx, fy: fy, w: w, d: d, front_b: front_b, shift: shift, storeys: storeys, wi: wi, ri: ri, pitched: pitched, ridge_lat: ridge_lat, base: base }
 }
 
 // The house of organic lot k of the context: it faces its street, at the angle of the street there.
 fn organic_spec(ctx: &Ctx, k: usize) -> HouseSpec {
-    let lot = ctx.olots[k];
-    let mut key = ctx.seed.key();
+    organic_spec_of(&ctx.seed, &ctx.olots[k])
+}
+
+// The house of an organic lot of a town's plan.
+pub fn organic_spec_of(seed: &Seed, lot: &OLot) -> HouseSpec {
+    let mut key = seed.key();
     key.word("obld");
     key.int(lot.tx as i64);
     key.int(lot.ty as i64);
@@ -296,6 +305,23 @@ fn house_corners(s: &HouseSpec, cxs: &mut [f64; 4], cys: &mut [f64; 4]) {
 // The height of the roof ridge above the top of the walls (a pitched roof rises to a ridge; a flat one is a slab 6 units up).
 fn roof_rise(s: &HouseSpec) -> f64 {
     (if s.ridge_lat { s.d } else { s.w }) * 0.32
+}
+
+// The rise of the roof as the distant stand-in draws it: the ridge's height for a pitched roof, 6 units for a flat one.
+pub fn far_rise(s: &HouseSpec) -> f64 {
+    if s.pitched {
+        roof_rise(s)
+    } else {
+        6.0
+    }
+}
+
+// The middle of the house's footprint in game coordinates (as the obstacle has it).
+pub fn house_centre(s: &HouseSpec) -> (f64, f64) {
+    let lx = -s.fy;
+    let ly = s.fx;
+    let bm = s.front_b - s.d * 0.5;
+    (s.lcx + lx * s.shift + s.fx * bm, s.lcy + ly * s.shift + s.fy * bm)
 }
 
 // The collision volume of a house: the footprint rectangle, from the floor to the walls' top, with the roof's profile above.

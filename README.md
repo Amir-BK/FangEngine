@@ -332,13 +332,27 @@ biplane stands on the apron: walk up, press `F` to board, and fly.
   same on every build), kept, and dropped when out of range. The far pass writes the depth of the
   ground it finds (only outside the chunk square), so ridges hide the stand-ins behind them and the
   real scenery covers them; a stand-in whose chunk has real trees is left out by the vertex shader.
-  Not known to the tiles: roads, towns, pads and airfields beyond the detail radius, so between
+  Not known to the tiles: roads, pads and airfields beyond the detail radius, so between
   the detail radius and the edge of a view larger than the detail radius a stand-in can stand on a
-  road or a lawn. Measured on the RTX 5080 through dzn at 1280x720 (-O3, 4x MSAA, view 12, 45 s of
+  road or a lawn; towns are known (no stand-in tree inside a town's footprint beyond the chunks). Measured on the RTX 5080 through dzn at 1280x720 (-O3, 4x MSAA, view 12, 45 s of
   forward flight over forest country, no vsync): mean frame 0.91 ms without and 1.19 ms with the
   stand-ins, a rise of 0.28 ms (1.76 ms at 8 km); 29,000 stand-ins drawn per frame on average and
   51,000 at the most after the frustum cull; tile building 20 us a frame on average and 0.6 ms at
   the worst after the first second (6.6 ms while the view first fills).
+- **Distant houses** (the same switch, `FANG_VK_TREES=1` with `FANG_VK_FAR=1`, out to the same
+  `FANG_VK_TREES_KM`; `FANG_VK_HOUSES=0` leaves them out; `examples/worldlib/src/farhouses.rs`, the
+  same tile bookkeeping in `examples/worldvk/src/trees.rs`, the house mode of
+  `fangvk/shaders/tree.vert`): beyond the chunks the towns' houses go on as stand-ins, a box with a
+  gable roof (14 triangles) drawn by the trees' pipeline as 12-byte instances. They are the real
+  houses: the same lots (the grid's lattice lots, with the organic-town and airfield filters of a
+  chunk, and the organic towns' own), the same footprint, storeys and roof colour (width and depth
+  rounded to 75 units, walls one colour, no plinth, door or windows), on the far map's height. With
+  the far pass on, `worldvk` starts at view 24 (720 m) instead of 8 unless `FANG_VK_VIEW` is given,
+  so the chunks' houses reach 720 m and the stand-ins carry on to 4 km (8 at most). About 1,700 are
+  live round a town at 4 km; one flight over a town cost 0.08 ms a frame (2.02 ms against 1.94 ms,
+  1280x720 on the RTX 5080 through dzn, -O3). A stand-in is left out when its middle is within
+  `rad - 1` chunks of the camera's, so there is no gap at the edge of the chunk view and the outer
+  ring of chunks can show a stand-in and the real house together.
 
 ![A range seen from 300 m up with the distant terrain on, in the low sun: crest, spurs, snow, and the shadow of one ridge on the next](docs/far-terrain.png)
 
@@ -454,7 +468,7 @@ node bridge/snapshot.mjs --frames 120 --keys 0x10 --out shot.png -- <game comman
 - The proofs cover memory safety only; there are no hand-written contracts.
 - Asteroids: clearing a wave has never been observed in testing, collisions are sphere-only, and
   there is no sound.
-- World: no level of detail beyond fog and the chunk ring (the Vulkan build has the distant-terrain pass for the ground and, with `FANG_VK_TREES=1`, stand-in trees out to 4 to 8 km: no distant buildings, roads or lakes' shores), relief is gentle, an occasional house
+- World: no level of detail beyond fog and the chunk ring (the Vulkan build has the distant-terrain pass for the ground and, with `FANG_VK_TREES=1`, stand-in trees and houses out to 4 to 8 km: no distant roads or lakes' shores), relief is gentle, an occasional house
   stands on a lake shore, the character walks through houses and trees, and roads draped on the terrain show faint
   streaks where they fight with the ground for depth.
 - It is a CPU rasterizer streaming raw frames to a canvas. It will not compete with a GPU renderer;
