@@ -28,12 +28,13 @@ fn two(n: u32) -> String {
 pub struct Clock {
     pub hour: f64, // 0 to 24
     pub day: u32,  // the first is 1; it goes up at midnight
+    pub passed: f64, // hours that have gone by in advance(); set() does not move it
     rate: f64,     // hours a second
 }
 
 impl Clock {
     pub fn new() -> Clock {
-        Clock { hour: START_HOUR, day: 1, rate: 24.0 / (60.0 * DAY_MINUTES) }
+        Clock { hour: START_HOUR, day: 1, passed: 0.0, rate: 24.0 / (60.0 * DAY_MINUTES) }
     }
 
     // FANG_DAY: the minutes a day takes (nothing or less is ignored).
@@ -67,6 +68,7 @@ impl Clock {
     pub fn advance(&mut self, dt: f64) -> Turn {
         let was = night::is_night(self.hour);
         self.hour += self.rate * dt;
+        self.passed += self.rate * dt;
         while self.hour >= 24.0 {
             self.hour -= 24.0;
             self.day += 1;
@@ -79,6 +81,15 @@ impl Clock {
         } else {
             Turn::Nothing
         }
+    }
+
+    // The seconds of play until the clock next shows `hour` (a whole day if it shows it now).
+    pub fn seconds_until(&self, hour: f64) -> f64 {
+        let mut left = hour - self.hour;
+        if left <= 0.0 {
+            left += 24.0;
+        }
+        left / self.rate
     }
 
     pub fn is_night(&self) -> bool {

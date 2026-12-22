@@ -788,6 +788,81 @@ fn check_car(c: &mut Check) {
     c.line(!hit && z.alive() && z.hp > 2.0, "a crawling one does not");
 }
 
+// A spot on each of the two lower floors of a house, away from the stair and well apart.
+fn two_floors(h: &HouseWalk) -> Option<((f64, f64, f64), (f64, f64, f64))> {
+    let mut rng = Rng::new(5);
+    let mut up: Option<(f64, f64, f64)> = None;
+    for _n in 0..400 {
+        let a = h.a0 + 30.0 + (rng.next_f32() as f64) * (h.a1 - h.a0 - 60.0);
+        let f = h.f0 + 30.0 + (rng.next_f32() as f64) * (h.f1 - h.f0 - 60.0);
+        let mut near_stair = false;
+        for i in 0..h.stairs.len() {
+            let b = h.stairs[i].b;
+            if a > b.a0 - 30.0 && a < b.a1 + 30.0 && f > b.f0 - 30.0 && f < b.f1 + 30.0 {
+                near_stair = true;
+            }
+        }
+        let k = if up.is_none() { 1 } else { 0 };
+        let (mut x, mut y) = to_world(&h.spec, a, f);
+        let z = h.floor_z(k);
+        if near_stair || h.push(&mut x, &mut y, 16.0, z) || !h.indoors(x, y, z + 30.0) {
+            continue;
+        }
+        match up {
+            None => up = Some((x, y, z)),
+            Some(u) => {
+                if flat(u.0, u.1, x, y) > 150.0 {
+                    return Some(((x, y, z), u));
+                }
+            }
+        }
+    }
+    None
+}
+
+// A hunter downstairs finds the stair to somebody upstairs.
+fn check_stairs(c: &mut Check) {
+    let mut g = quiet();
+    idle(&mut g, 900);
+    let mut floors: Vec<((f64, f64, f64), (f64, f64, f64))> = Vec::new();
+    for i in 0..g.world.slots.len() {
+        let chunk = &g.world.slots[i];
+        if !chunk.live {
+            continue;
+        }
+        for k in 0..chunk.open.len() {
+            let h = &chunk.open[k];
+            if h.storeys > 1 && floors.len() < 4 && flat(h.cx, h.cy, g.ch.x, g.ch.y) < 2200.0 {
+                if let Some(pair) = two_floors(h) {
+                    floors.push(pair);
+                }
+            }
+        }
+    }
+    let mut got = 0;
+    for n in 0..floors.len() {
+        let (down, up) = floors[n];
+        survival_mut(&mut g).foes.list.clear();
+        g.ch.x = up.0;
+        g.ch.y = up.1;
+        g.ch.z = up.2;
+        let id = spawn(&mut g, down.0, down.1, 0.0, Mind::Hunt, true);
+        survival_mut(&mut g).foes.list[0].z = down.2;
+        for _t in 0..1800 {
+            frame(&mut g, &input(0, 0));
+            survival_mut(&mut g).needs = Needs::new();
+            survival_mut(&mut g).dead = false;
+            let z = get(&g, id);
+            if (z.z - g.ch.z).abs() < 30.0 && flat(z.x, z.y, g.ch.x, g.ch.y) < 80.0 {
+                got += 1;
+                break;
+            }
+        }
+    }
+    println!("      hunted up the stairs: {} of {}", got, floors.len());
+    c.line(floors.len() > 0 && got == floors.len(), "a hunter climbs the stair to somebody upstairs");
+}
+
 pub fn run(c: &mut Check) {
     check_life(c);
     check_senses(c);
@@ -796,6 +871,7 @@ pub fn run(c: &mut Check) {
     check_dawn(c);
     check_lunge(c);
     check_doors(c);
+    check_stairs(c);
     check_walls(c);
     check_population(c);
     check_car(c);
@@ -1009,7 +1085,41 @@ fn timed(count: u32, steps: u32) -> (f64, f64, f64, usize) {
     (total / steps as f64, times[times.len() * 99 / 100], worst, survival(&g).foes.awake())
 }
 
+// Times Survival::step while the player is carried across country at a car's pace: chunks are planned and residents come and go.
+fn travelled(steps: u32) -> (f64, f64, f64) {
+    let mut g = quiet();
+    idle(&mut g, 600);
+    let mut total = 0.0;
+    let mut worst = 0.0;
+    let mut times: Vec<f64> = Vec::new();
+    for _f in 0..steps {
+        let i = input(0, 0);
+        g.ch.x += 7.5;
+        g.ch.y += 3.0;
+        g.ch.z = g.world.footing(g.ch.x, g.ch.y);
+        g.update(&i);
+        let start = Instant::now();
+        g.update_horde(&i);
+        let ms = start.elapsed().as_secs_f64() * 1000.0;
+        total += ms;
+        if ms > worst {
+            worst = ms;
+        }
+        let mut k = 0;
+        while k < times.len() && times[k] < ms {
+            k += 1;
+        }
+        times.insert(k, ms);
+        survival_mut(&mut g).needs = Needs::new();
+        survival_mut(&mut g).dead = false;
+    }
+    println!("      {} awake and {} waiting at the end", survival(&g).foes.awake(), survival(&g).foes.stored);
+    (total / steps as f64, times[times.len() * 99 / 100], worst)
+}
+
 fn stress() {
+    let (mean, p99, worst) = travelled(3600);
+    println!("travelling:        mean {:.3} ms, 99th percentile {:.3} ms, worst {:.3} ms", mean, p99, worst);
     let (mean, p99, worst, _n) = timed(0, 1800);
     println!("residents only:    mean {:.3} ms, 99th percentile {:.3} ms, worst {:.3} ms", mean, p99, worst);
     let (mean, p99, worst, _n) = timed(120, 1800);

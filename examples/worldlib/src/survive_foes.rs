@@ -20,7 +20,7 @@ use crate::character::Boom;
 use crate::character::Character;
 use crate::chunk::WATER_Y;
 use crate::farforest::{in_town, towns_near};
-use crate::housewalk::{self, to_local, to_world, Cut, HouseWalk};
+use crate::housewalk::{self, to_local, to_world, Cut, Flight, HouseWalk, WallRun};
 use crate::obstacle::{Obstacle, KIND_BOX};
 use crate::onslaught::{self, Figure};
 use crate::survive::{EventKind, Step, Survival, CHEST};
@@ -566,6 +566,13 @@ fn walkable(h: &HouseWalk, p: (f64, f64), q: (f64, f64), z: f64, floor: usize, r
             return false;
         }
     }
+    // nor through the rail round a stair hole, which the eye goes over
+    for i in 0..h.rails.len() {
+        let w = h.rails[i];
+        if w.floor == floor && meets([w.b.a0 - r, w.b.f0 - r], [w.b.a1 + r, w.b.f1 + r], p, q) {
+            return false;
+        }
+    }
     let na = -(q.1 - p.1) / len * r;
     let nf = (q.0 - p.0) / len * r;
     for k in 0..3 {
@@ -605,19 +612,27 @@ fn graph_of(graphs: &mut Vec<Graph>, h: &HouseWalk, floor: usize) -> usize {
         }
     }
     let m = BODY + 5.0;
+    let mut runs: Vec<WallRun> = Vec::new(); // what stands in the way on this storey: walls and rails
     for n in 0..h.walls.len() {
-        let w = h.walls[n];
-        if w.floor != floor {
-            continue;
+        if h.walls[n].floor == floor {
+            runs.push(h.walls[n]);
         }
+    }
+    for n in 0..h.rails.len() {
+        if h.rails[n].floor == floor {
+            runs.push(h.rails[n]);
+        }
+    }
+    for n in 0..runs.len() {
+        let w = runs[n];
         let corners = [(w.b.a0 - m, w.b.f0 - m), (w.b.a1 + m, w.b.f0 - m), (w.b.a0 - m, w.b.f1 + m), (w.b.a1 + m, w.b.f1 + m)];
         for k in 0..4 {
             let (a, f) = corners[k];
             // a wall end that runs into another wall has no way round it
             let mut free = a > h.a0 + BODY && a < h.a1 - BODY && f > h.f0 + BODY && f < h.f1 - BODY;
-            for o in 0..h.walls.len() {
-                let v = h.walls[o];
-                if v.floor == floor && a > v.b.a0 - BODY && a < v.b.a1 + BODY && f > v.b.f0 - BODY && f < v.b.f1 + BODY {
+            for o in 0..runs.len() {
+                let v = runs[o];
+                if a > v.b.a0 - BODY && a < v.b.a1 + BODY && f > v.b.f0 - BODY && f < v.b.f1 + BODY {
                     free = false;
                 }
             }
@@ -646,12 +661,35 @@ fn graph_of(graphs: &mut Vec<Graph>, h: &HouseWalk, floor: usize) -> usize {
     graphs.len() - 1
 }
 
+// The points at the foot and at the head of a flight.
+fn flight_ends(s: &Flight) -> ((f64, f64), (f64, f64)) {
+    let ma = (s.b.a0 + s.b.a1) * 0.5;
+    let mf = (s.b.f0 + s.b.f1) * 0.5;
+    if s.up == 0 {
+        ((ma, s.b.f1 + 14.0), (ma, s.b.f0 - 14.0))
+    } else if s.up == 1 {
+        ((s.b.a0 - 14.0, mf), (s.b.a1 + 14.0, mf))
+    } else if s.up == 2 {
+        ((ma, s.b.f0 - 14.0), (ma, s.b.f1 + 14.0))
+    } else {
+        ((s.b.a1 + 14.0, mf), (s.b.a0 - 14.0, mf))
+    }
+}
+
 // The next point on the way from p to q, both in one house (in its frame, with their feet's heights): straight if a body can walk
 // there, else by the shortest way through the inner doorways; to another storey by its stair.
 fn inside_the_house(graphs: &mut Vec<Graph>, h: &HouseWalk, p: (f64, f64), pz: f64, q: (f64, f64), qz: f64) -> (f64, f64) {
     let from = storey_of(h, pz);
     let to = storey_of(h, qz);
     let mut goal = q;
+    // on a flight, between two floors: to its end first
+    for i in 0..h.stairs.len() {
+        let s = h.stairs[i];
+        if s.b.has(p.0, p.1) && pz > h.floor_z(s.floor) + 3.0 && pz < h.floor_z(s.floor + 1) - 3.0 {
+            let (foot, head) = flight_ends(&s);
+            return if to > s.floor { head } else { foot };
+        }
+    }
     if from != to {
         let low = from.min(to);
         for i in 0..h.stairs.len() {
@@ -659,18 +697,7 @@ fn inside_the_house(graphs: &mut Vec<Graph>, h: &HouseWalk, p: (f64, f64), pz: f
             if s.floor != low {
                 continue;
             }
-            let ma = (s.b.a0 + s.b.a1) * 0.5;
-            let mf = (s.b.f0 + s.b.f1) * 0.5;
-            // the foot and the head of the flight
-            let (foot, head) = if s.up == 0 {
-                ((ma, s.b.f1 + 14.0), (ma, s.b.f0 - 14.0))
-            } else if s.up == 1 {
-                ((s.b.a0 - 14.0, mf), (s.b.a1 + 14.0, mf))
-            } else if s.up == 2 {
-                ((ma, s.b.f0 - 14.0), (ma, s.b.f1 + 14.0))
-            } else {
-                ((s.b.a1 + 14.0, mf), (s.b.a0 - 14.0, mf))
-            };
+            let (foot, head) = flight_ends(&s);
             let (start, end) = if from < to { (foot, head) } else { (head, foot) };
             if s.b.has(p.0, p.1) || flat(p.0, p.1, start.0, start.1) < 16.0 {
                 return end;
@@ -1520,7 +1547,9 @@ impl Survival {
         // ---- the way it wants to go
         let mut wading = false;
         if z.act == Move::Free {
-            if mx * mx + my * my > 0.0 {
+            // one that hunts somebody on another floor has not arrived by standing beneath them
+            let storey_off = z.mind == Mind::Hunt && (prey.z - z.z).abs() > RISE_LIMIT && prey.house.is_some();
+            if mx * mx + my * my > 0.0 || storey_off {
                 wading = world.footing(z.x, z.y) < WATER_Y - 2.0 && world.house_surface(z.x, z.y, z.z).is_none();
                 let pace = if wading { WADE } else { 1.0 };
                 if z.mind == Mind::Wander {

@@ -12,6 +12,12 @@ mod sight;
 
 fn main() {
     foes::modes();
+    // `survivalcheck golden-needs`: only the needs and bag printer, for tools/golden/survival-needs.mjs
+    if std::env::args().any(|a| a == "golden-needs") {
+        needs::golden();
+        return;
+    }
+    if loot::golden_asked() { return; } // `golden-loot`: the loot tables for tools/golden
     let mut c = harness::Check::new();
     sight::run(&mut c);
     foes::run(&mut c);
