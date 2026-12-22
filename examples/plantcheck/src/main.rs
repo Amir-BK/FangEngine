@@ -4,7 +4,8 @@
 // In squares of chunks around open country, woods, two towns, the airfield, a desert, a swamp and a mountain side, with grid and with
 // organic towns: what stops a walker is the same with the look on and off; no plant stands on a road, a kerb, a runway's paving or
 // against a house; only reeds stand in water; no plant of the ground is taller than a knee (reeds aside); the same chunk gives the
-// same plants twice; a chunk of the plain look gives none. Prints one line per place and PASS or FAIL.
+// same plants twice; a chunk of the plain look gives none. Prints one line per place, the longest it took to place one chunk's plants
+// (the program does that for two chunks a frame at most) and PASS or FAIL.
 
 use worldlib::chunk::{surf, LIFT_N, WATER_Y};
 use worldlib::groundcover::{self, Plant, FIRST_CROWN, KINDS, REED};
@@ -42,6 +43,9 @@ fn same_plant(a: &Plant, b: &Plant) -> bool {
 
 fn main() {
     let mut bad = 0u32;
+    let mut slowest = 0u128; // microseconds, one chunk's ground and crowns
+    let mut spent = 0u128;
+    let mut chunks = 0u128;
     for k in 0..KINDS {
         let t = groundcover::template(k);
         if t.triangle_count() == 0 || t.smooth_colors.len() != t.positions.len() || t.smooth_normals.len() != t.positions.len() {
@@ -80,7 +84,9 @@ fn main() {
                     if !list.is_empty() {
                         wrong[5] += 1;
                     }
+                    let start = std::time::Instant::now();
                     groundcover::cover(&rich.seed, a, organic, &mut list);
+                    let mut took = start.elapsed().as_micros();
                     groundcover::cover(&rich.seed, a, organic, &mut again);
                     if list.len() != again.len() {
                         wrong[5] += 1;
@@ -115,7 +121,12 @@ fn main() {
                         }
                     }
                     list.clear();
+                    let start = std::time::Instant::now();
                     groundcover::crowns(&rich.seed, &rich.pal, a, &mut list);
+                    took += start.elapsed().as_micros();
+                    slowest = slowest.max(took);
+                    spent += took;
+                    chunks += 1;
                     leaves += list.len();
                     for p in list.iter() {
                         if (p.kind as usize) < FIRST_CROWN {
@@ -142,6 +153,7 @@ fn main() {
             );
         }
     }
+    println!("placing a chunk's plants: {} us on average, {} us at the worst, over {} chunks", spent / chunks, slowest, chunks);
     if bad == 0 {
         println!("PASS plantcheck");
     } else {

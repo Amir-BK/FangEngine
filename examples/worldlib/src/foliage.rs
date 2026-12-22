@@ -230,7 +230,7 @@ pub fn bush(b: &mut Batch, lx: f64, ly: f64, h: f64, s: f64, turn: f64, col: Col
         let by = (blobs[i][0] * q + blobs[i][1] * c) * s;
         let r = blobs[i][2] * s;
         let rings = if i == 0 { 2 } else { 1 };
-        clump(b, lx + bx, ly + by, h + r * 0.55, r * 0.74, r * 0.82, 5, rings, seed.wrapping_add(i as u32), shaded(col, 0.72 + 0.08 * (i as f64)));
+        clump(b, lx + bx, ly + by, h + r * 0.55, r * 0.74, r * 0.82, 5, rings, seed.wrapping_add(i as u32), shaded(col, 0.88 + 0.08 * (i as f64)));
         // leaves all over the lump, standing out of it: they make the bush's outline
         let mid = pt(lx + bx, h + r * 0.4, ly + by);
         for k in 0..16 {
@@ -243,8 +243,8 @@ pub fn bush(b: &mut Batch, lx: f64, ly: f64, h: f64, s: f64, turn: f64, col: Col
             let z = h + r * (0.55 + 0.63 * up);
             let p0 = pt(lx + bx + out * u + 0.30 * r * v, z - 0.06 * r, ly + by + out * v - 0.30 * r * u);
             let p1 = pt(lx + bx + out * u - 0.30 * r * v, z + 0.06 * r, ly + by + out * v + 0.30 * r * u);
-            let tip = pt(lx + bx + r * 1.28 * flat * u, h + r * (0.65 + 1.15 * up), ly + by + r * 1.28 * flat * v);
-            tri_pts(b, p0, p1, tip, mid, shaded(col, 0.95 + 0.3 * up + 0.12 * jit(seed ^ 5, n)));
+            let tip = pt(lx + bx + r * 1.14 * flat * u, h + r * (0.62 + 0.95 * up), ly + by + r * 1.14 * flat * v);
+            tri_pts(b, p0, p1, tip, mid, shaded(col, 1.02 + 0.22 * up + 0.12 * jit(seed ^ 5, n)));
         }
     }
 }

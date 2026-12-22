@@ -71,4 +71,6 @@ PIECE_PARTS in furniture-models.js are ours to port): bed, wardrobe, nightstand,
 - **Read "pads" as airfield pads and aprons.** A lot pad covers a town house's whole plot, garden included, so lawns and flower beds grow there; the strip before a house's front is left free.
 - **Not done:** plants do not know the paths, drives and fences of slice 4 (they need keep-out boxes when it lands); the stand-ins beyond the built chunks draw a broadleaf tree as two cones, as before.
 - **Check:** `bash tools/wsl.sh EXAMPLES=plantcheck tools/build-rustc.sh`, then `build/plantcheck-rustc` in WSL.
-- **Cost:** COSTLINE
+- **Cost,** 1280x720 with the far view and distant trees, the look on, two runs each, before and after, in ms a frame: a flight round the airfield 5.87 and 5.66, then 7.79 and 5.78 (the 7.79 did not come back);
+  flying low through a wood 6.03 and 5.57, then 5.62 and 5.59; standing in it 5.46 and 5.83, then 5.68 and 6.24. So 0.0 to 0.4 ms. With the look off the runs differ by noise only. Placing a chunk's
+  plants takes 0.15 ms on average and 0.32 ms at the worst (at most two chunks a frame); chunk builds are as before. About 0.3 to 0.5 million more triangles near woods.
