@@ -605,9 +605,6 @@ impl TreeField {
         self.release(gpu, slot);
         self.built_tiles += 1;
         self.built_trees += self.scratch.len() as u64;
-        self.release(gpu, slot);
-        self.built_tiles += 1;
-        self.built_trees += self.scratch.len() as u64;
         let mut lo: u16 = 65535;
         let mut hi: u16 = 0;
         for t in self.scratch.iter() {
