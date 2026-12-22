@@ -116,6 +116,9 @@ fn density() -> bool {
             }
         }
         println!("{} on the island: {:?}", SEEDS[n], &isle[5..]);
+        if isle[5] != 1 || isle[9] < 3 {
+            ok = false;
+        }
         if all[5] > 3 || all[8] < 2 || all[8] > 20 || all[9] < 5 || all[10] < 3 {
             ok = false;
         }
