@@ -2,7 +2,8 @@
 
 `FANG_VK_FOREST=1` (needs `FANG_VK_LOOK=1`; off by default, and then every frame is what it was). Trees get real branches, thousands of
 leaves and their natural size: 12 to 20 m in a forest, where the plain ones are 4 to 6.5 m. The branching follows EZ-Tree
-(github.com/dgreenheck/ez-tree, MIT, Copyright (c) 2024 Daniel Greenheck), written again for Fang. None of its textures are used.
+(github.com/dgreenheck/ez-tree, MIT, Copyright (c) 2024 Daniel Greenheck; the licence is in `THIRD-PARTY.md`), written again for Fang. None
+of its textures are used. To see it: `tools\fly.cmd "FANG_VK_LOOK=1" "FANG_VK_FOREST=1"`, then for instance `tp 1862500 28500` in the console (F1).
 
 ## One mesh a variant, drawn many times
 
@@ -14,6 +15,10 @@ gets the detail its distance needs.
 fair sample of the crown for every n. A tree with share `keep` of its blades draws the first `keep * total`; the last quarter of those
 are shrinking to nothing, and the rest are larger, so that the crown stays as full. `keep` falls with the square of the distance.
 Bark has three meshes, swapped where the difference is hidden in the crown.
+
+**Near leaves are leaflets.** A blade is about half a metre, right from a few tree heights away and cardboard overhead. Within one to two
+heights each blade gives way to a spray of five leaflets made from it, one mesh shrinking while the other grows. A pine's blades are drawn at half
+their width, since they stand for needles.
 
 ## The generator (`examples/worldlib/src/eztree.rs`)
 
@@ -58,25 +63,34 @@ pub fn tree(species: usize, variant: usize) -> TreeMesh;
 
 - **Lists of a frame, not batches of a chunk.** Each frame `groves.rs` goes through the chunks' trees (a chunk's sphere first, then its
   trees), gives each tree its `keep` and bark level, and sorts them into lists by variant and by the power of two above `keep`. A list is one draw:
-  its vertex count is that of the list's largest `keep`, the shader shrinks each tree's surplus blades. About 8 variants x 8 steps for
-  leaves and x 3 for bark: under 100 draws, however many chunks.
+  its vertex count is that of the list's largest `keep`, the shader shrinks each tree's surplus blades. At most 8 variants x (9 steps for
+  leaves + 3 for bark + 1 for leaflets) = 104 draws, however many chunks.
 - **Record**, 40 bytes: foot and height (4 floats, renderer units), cos and sin of the turn, spread (a factor on x and z) and `keep`
   (4 floats), the crown's and the trunk's colour (4 bytes each). They go into a mapped buffer of the frame, as the crowd's do.
 - **Push constants**: the scenery's 128 bytes; the fog colour's four floats carry the wind's time, the origin in the world (x, z) and
   the number of blades of the shape.
 - **Shadows**: a pipeline of its own (`grove.vert` with `SHADOW`), and casters that name the maps they are for. Each of the four maps has its own list,
-  with only as many blades as its texels can show.
+  with only as many blades as its texels can show. The lists of the two wide maps serve four frames each, taking turns, with a margin for how far
+  the map moves meanwhile.
+- **Light** (`look.frag`, material `CROWN`, which `grove.vert` gives the leaves): light falls through leaves and from one to the next, so
+  the shaded side and the underside of a crown are deep green, not black.
+- `FANG_VK_FOREST_LEAVES=k` keeps k times as many blades at every distance. `FANG_VK_TIMING=1` prints what the lists cost and hold.
 
 ## The world
 
 - **Switch**: `Pal::forest`, beside `Pal::rich`: `scatter.rs` and `farforest.rs` both have the palette. `tree_style` stays as it is;
-  `scatter::grown` makes the tall style from it, and every user goes through that.
+  `worldlib/src/grove.rs` makes the tall style from it, and both go through that, so a tree and its stand-in agree.
 - **Size**: about three times the plain height in a forest and 2.7 in the open, one in six a sapling. More of a forest's spots hold a tree,
   and broadleaf and pine stand in patches. No tree is above 765 units (23 m), the most a stand-in's record can say.
-- **Beyond the chunks** a stand-in grows in width, not in height, where its band asks for a bigger one.
+- **Beyond the chunks** a stand-in grows mostly in width where its band asks for a bigger one. One shape holds a pine and a round crown, and
+  the lowest bit of a record's turn says which of the two `tree.vert` draws.
+- **The floor**: under a tall wood stand ferns in drifts with thin grass between them (`groundcover::cover`).
+- **Known limits.** Crowns stop aircraft, not walkers. `townprops.rs` still reckons with the plain trees when it looks for a free spot, so beside
+  a town a tree may touch a fence. Falling into a crown is falling through it: there is nothing to climb.
 - **Chunks** of both variants list their trees and draw none, so nothing changes at the edge of the detail; the swap to the stand-ins is
   at the edge of the chunk view. The sprays of leaves of the plain trees (`groundcover::crowns`) are left out.
 
 ## Checks
 
-`examples/eztreecheck`: the contract above for every variant, a hash of all of them, and pictures drawn by the software renderer.
+`examples/eztreecheck`: the contract above for every variant, a hash of all of them, and pictures drawn by a small rasteriser of its own.
+`examples/treecheck` with the word `forest`: every tree of a chunk has its stand-in, and the other way round.

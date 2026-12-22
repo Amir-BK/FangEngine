@@ -480,12 +480,12 @@ pub fn cover(seed: &Seed, pal: &Pal, ch: &Chunk, organic: bool, out: &mut Vec<Pl
                 }
             } else if under && pal.forest {
                 // the floor of a tall wood: ferns in drifts, thin grass between them
-                let ferns = ((clump - 0.34) * 2.6).max(0.05).min(0.62);
+                let ferns = ((clump - 0.40) * 2.4).max(0.04).min(0.44);
                 if r < ferns {
                     kind = FERN;
                     size = 11.0 + 13.0 * s * (0.5 + clump);
                     col = blend(ground, if tall > 0.5 { Color::rgb(70, 118, 46) } else { Color::rgb(92, 128, 50) }, 0.75);
-                } else if r < ferns + 0.50 * lush {
+                } else if r < ferns + 0.34 * lush {
                     kind = GRASS;
                     size = 6.0 + 6.0 * s;
                 } else {

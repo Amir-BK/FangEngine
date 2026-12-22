@@ -66,6 +66,11 @@ impl Gpu {
         Some(first as u32)
     }
 
+    // The records this frame has loaded so far.
+    pub fn grove_used(&self) -> usize {
+        self.grove.used
+    }
+
     // Is a sphere in the renderer's space at least partly in the view?
     pub fn in_view(&self, center: Vec3, radius: f32) -> bool {
         self.visible(center, radius)

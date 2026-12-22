@@ -3,7 +3,11 @@
 // draw each: how many of its blades a tree keeps falls with the square of its distance, and the shader fades the surplus out, so that nothing
 // pops. The shadow maps have lists of their own, with only as many blades as their texels can show.
 //
-// FANG_VK_FOREST_LEAVES=k (default 1) keeps k times as many blades at every distance.
+// The two wide shadow maps cover hundreds of metres and thousands of trees, and little of that changes from one frame to the next: their
+// lists are made anew every REUSE frames (and when the chunk under the camera changes, which moves the origin) and drawn again in between.
+//
+// FANG_VK_FOREST_LEAVES=k (default 1) keeps k times as many blades at every distance. With FANG_VK_TIMING=1 it prints every 200 frames
+// what the lists cost and hold.
 
 use fang::math::{cos, sin, Vec3};
 use fangvk::gpu::{Gpu, GroveDraw, MeshId};
@@ -18,13 +22,16 @@ const PARTS: usize = STEPS + BARKS + 1; // of a shape: its lists of leaves, thos
 const LEAFLETS: usize = STEPS + BARKS;
 const LISTS: usize = SHAPES * PARTS;
 const MAPS: usize = 4;
+const LASTING: usize = 2; // shadow maps from this one on keep their lists for REUSE frames
+const REUSE: u64 = 4;
+const DRIFT: f32 = 4.0; // units the map may move meanwhile: so much farther out are trees taken in
 const ROOM: usize = 200000; // records of a frame
 // All of a tree's blades are drawn up to this many of its heights from the eye.
-const FULL: f32 = 3.4;
+const FULL: f32 = 2.8;
 const WHOLE: f32 = 4.0 / 3.0; // the share kept at which no blade is shrinking (grove.vert)
 // Near the eye a blade is a spray of leaflets: all of a tree up to so many heights from it, none from so many.
-const FINE: f32 = 1.8;
-const COARSE: f32 = 2.6;
+const FINE: f32 = 1.2;
+const COARSE: f32 = 1.8;
 const SPRAY: usize = 5; // leaflets of a blade
 const FEWEST: f32 = 30.0; // blades of the farthest tree
 const BARK_NEAR: f32 = 4.0; // heights from the eye up to which the bark has every twig, and then its larger branches
@@ -32,6 +39,13 @@ const BARK_MIDDLE: f32 = 22.0;
 // Of a tree in each shadow map: how many blades, and which bark (BARKS: none).
 const MAP_BLADES: [f32; MAPS] = [1600.0, 420.0, 60.0, 24.0];
 const MAP_BARK: [usize; MAPS] = [1, 1, 2, BARKS];
+
+// The lists of one wide shadow map, and what they were made for.
+struct Kept {
+    lists: Vec<List>,
+    home: (i64, i64),
+    frame: u64, // 0: never made
+}
 
 struct Shape {
     bark: [MeshId; BARKS],
@@ -51,6 +65,11 @@ pub struct Groves {
     shapes: Vec<Shape>,
     lists: Vec<List>,
     leaves: f32,
+    kept: Vec<Kept>,
+    frame: u64,
+    picture: u64, // triangles in the last frame's picture
+    timing: bool,
+    us: [u64; 2], // of the frames since the last line: all of them, and the worst
     pub drawn: usize, // trees in the last frame's view
 }
 
@@ -152,6 +171,14 @@ fn step_of(keep: f32) -> usize {
     k
 }
 
+fn empty_lists() -> Vec<List> {
+    let mut lists = Vec::new();
+    for _k in 0..LISTS {
+        lists.push(List { trees: Vec::new(), keep: 0.0 });
+    }
+    lists
+}
+
 impl Groves {
     pub fn new(gpu: &mut Gpu) -> Result<Groves, String> {
         let mut shapes = Vec::new();
@@ -176,17 +203,21 @@ impl Groves {
             }
         }
         gpu.grove_reserve(ROOM)?;
-        let mut lists = Vec::new();
-        for _k in 0..LISTS {
-            lists.push(List { trees: Vec::new(), keep: 0.0 });
+        let mut kept = Vec::new();
+        for _m in LASTING..MAPS {
+            kept.push(Kept { lists: empty_lists(), home: (0, 0), frame: 0 });
         }
+        let timing = match std::env::var("FANG_VK_TIMING") {
+            Ok(v) => v == "1",
+            Err(_) => false,
+        };
         let mut leaves = 1.0f32;
         if let Ok(v) = std::env::var("FANG_VK_FOREST_LEAVES") {
             if let Ok(k) = v.trim().parse::<f32>() {
                 leaves = k.max(0.05).min(20.0);
             }
         }
-        Ok(Groves { shapes: shapes, lists: lists, leaves: leaves, drawn: 0 })
+        Ok(Groves { shapes: shapes, lists: empty_lists(), leaves: leaves, kept: kept, frame: 0, picture: 0, timing: timing, us: [0, 0], drawn: 0 })
     }
 
     fn put(&mut self, t: &GroveTree, foot: Vec3, keep: f32, bark: usize, fine: f32) {
@@ -213,8 +244,8 @@ impl Groves {
         }
     }
 
-    // Sends the lists to the GPU, draws them (or, with `map`, casts their shadows into that map) and empties them.
-    fn flush(&mut self, gpu: &mut Gpu, time: f32, map: Option<usize>) {
+    // Sends the lists to the GPU, draws them (or, with `map`, casts their shadows into that map).
+    fn send(&mut self, gpu: &mut Gpu, time: f32, map: Option<usize>) {
         for k in 0..LISTS {
             if self.lists[k].trees.is_empty() {
                 continue;
@@ -237,12 +268,18 @@ impl Groves {
                 match map {
                     None => {
                         gpu.grove_draw(&d);
+                        self.picture += (d.verts / 3) as u64 * count as u64;
                     }
                     Some(m) => gpu.grove_cast(&d, m),
                 }
             }
-            self.lists[k].trees.clear();
-            self.lists[k].keep = 0.0;
+        }
+    }
+
+    fn clear(&mut self) {
+        for l in self.lists.iter_mut() {
+            l.trees.clear();
+            l.keep = 0.0;
         }
     }
 
@@ -250,8 +287,30 @@ impl Groves {
     pub fn draw(&mut self, gpu: &mut Gpu, game: &Game, rad: i32) {
         let eye = game.cam_pos;
         let time = (game.seconds - (game.seconds / 3600.0).floor() * 3600.0) as f32;
+        let start = std::time::Instant::now();
         self.drawn = 0;
+        self.picture = 0;
+        self.frame += 1;
+        let home = (game.ccx as i64, game.ccy as i64);
         for pass in 0..(MAPS + 1) {
+            let map = if pass == 0 { None } else { Some(pass - 1) };
+            let lasting = pass > LASTING;
+            let mut slack = 0.0f32;
+            if lasting {
+                let m = pass - 1 - LASTING;
+                std::mem::swap(&mut self.lists, &mut self.kept[m].lists);
+                let k = &mut self.kept[m];
+                // the maps take turns
+                if k.frame != 0 && k.home == home && (self.frame + 2 * m as u64) % REUSE != 0 {
+                    self.send(gpu, time, map);
+                    std::mem::swap(&mut self.lists, &mut self.kept[m].lists);
+                    continue;
+                }
+                k.home = home;
+                k.frame = self.frame;
+                slack = DRIFT;
+            }
+            self.clear();
             for dy in -rad..(rad + 1) {
                 for dx in -rad..(rad + 1) {
                     let i = match game.world.get(game.ccx + dx, game.ccy + dy) {
@@ -265,7 +324,7 @@ impl Groves {
                     let half = (wood.high - wood.low) * 0.005;
                     let mid = Vec3::new((dx * 10) as f32 + 5.0, wood.low * 0.01 + half, (dy * 10) as f32 + 5.0);
                     let far = (9.8f32 * 9.8 + half * half).sqrt(); // the chunk's corner and a crown's reach beyond it
-                    let seen = if pass == 0 { gpu.in_view(mid, far) } else { gpu.in_shadow_map(pass - 1, mid, far) };
+                    let seen = if pass == 0 { gpu.in_view(mid, far) } else { gpu.in_shadow_map(pass - 1, mid, far + slack) };
                     if !seen {
                         continue;
                     }
@@ -276,7 +335,7 @@ impl Groves {
                         let c = Vec3::new(foot.x, foot.y + 0.5 * height, foot.z);
                         let blades = self.shapes[(t.species as usize) * VARIANTS + (t.variant as usize)].blades as f32;
                         if pass > 0 {
-                            if gpu.in_shadow_map(pass - 1, c, 0.68 * height) {
+                            if gpu.in_shadow_map(pass - 1, c, 0.68 * height + slack) {
                                 self.put(&t, foot, (MAP_BLADES[pass - 1] / blades).min(1.0), MAP_BARK[pass - 1], 0.0);
                             }
                             continue;
@@ -294,7 +353,18 @@ impl Groves {
                     }
                 }
             }
-            self.flush(gpu, time, if pass == 0 { None } else { Some(pass - 1) });
+            self.send(gpu, time, map);
+            if lasting {
+                std::mem::swap(&mut self.lists, &mut self.kept[pass - 1 - LASTING].lists);
+            }
+        }
+        if self.timing {
+            let us = start.elapsed().as_micros() as u64;
+            self.us = [self.us[0] + us, self.us[1].max(us)];
+            if self.frame % 200 == 0 {
+                eprintln!("worldvk: groves: {} us a frame (the worst {}), {} trees in view, {} records, {} thousand triangles in the picture", self.us[0] / 200, self.us[1], self.drawn, gpu.grove_used(), self.picture / 1000);
+                self.us = [0, 0];
+            }
         }
     }
 }

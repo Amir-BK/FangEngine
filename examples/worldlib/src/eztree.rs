@@ -845,11 +845,10 @@ fn bark_mesh(sk: &Skeleton, sides: [usize; 4], parts: [usize; 4]) -> Vec<Vert> {
         let mut rings = Vec::new();
         if level == 0 {
             let first = br.secs[0];
-            let up = Vec3::new(0.0, 1.0, 0.0);
-            let x = Vec3::new(1.0, 0.0, 0.0);
-            rings.push(Sec { p: Vec3::new(first.p.x, -0.03, first.p.z), d: up, u: x, r: first.r * 1.6 });
+            // the foot rings lie as the first section does, or the foot is twisted against the trunk
+            rings.push(Sec { p: Vec3::new(first.p.x, -0.03, first.p.z), d: first.d, u: first.u, r: first.r * 1.6 });
             if parts[0] > 6 {
-                rings.push(Sec { p: Vec3::new(first.p.x, 0.0, first.p.z), d: up, u: x, r: first.r * 1.32 });
+                rings.push(Sec { p: Vec3::new(first.p.x, 0.0, first.p.z), d: first.d, u: first.u, r: first.r * 1.32 });
             }
         }
         thinned(&br.secs, parts[level], &mut rings);

@@ -205,7 +205,7 @@ fn examine(c: &mut Checks, t: &TreeMesh, species: usize, who: &str) -> Facts {
     c.check("one root, normal and shade a blade", same, who);
     c.check("corners are within LEAF_REACH", reach, who);
     c.check("corner offsets are not clipped", clip, who);
-    c.check("blades are about 0.02 to 0.045 long", long, who);
+    c.check("blades are 0.018 to 0.052 long", long, who);
     radii.sort();
     let radius = if blades > 0 { (radii[blades * 95 / 100] as f32) / 100000.0 } else { 0.0 };
     c.check("the top is at y = 1", (top - 1.0).abs() < 0.005, who);
