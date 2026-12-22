@@ -113,11 +113,11 @@ impl CloudPass {
 
     // The size of the half-size target for a frame of width x height (and whether the march is at half size at all).
     pub fn low_size(&mut self, width: i32, height: i32) -> (i32, i32) {
-        self.half = match std::env::var("FANG_VK_CLOUD_HALF") {
-            Ok(v) if v == "1" => true,
-            Ok(v) if v == "0" => false,
-            _ => (width as i64) * (height as i64) > HALF_ABOVE,
+        let set = match std::env::var("FANG_VK_CLOUD_HALF") {
+            Ok(v) => v,
+            Err(_) => String::new(),
         };
+        self.half = set == "1" || (set != "0" && (width as i64) * (height as i64) > HALF_ABOVE);
         let (w, h) = if self.half { ((width + 1) / 2, (height + 1) / 2) } else { (1, 1) };
         self.low_extent = VkExtent2D { width: w as u32, height: h as u32 };
         let p = &mut self.params;
