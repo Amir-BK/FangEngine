@@ -18,8 +18,8 @@ record() {
     FANG_VK_FRAMES=$frames FANG_VK_SCRIPT="$script" FANG_TAPE=$D/$n.tape "$@" ./build/worldvk.exe --window > $D/$n.record.log 2>&1
 }
 I=8589934592; E=1024; F=65536; ESC=32768; R=262144
-# on foot in a town at night: typed commands, shots, the bag opened with I and closed with Escape, running, a door, a new window size
-FOOT="[[60,0],[4,$R],[150,0],[20,0,0,0,2],[4,0,4,0,3],[30,0,4,0,2],[4,0,4,0,3],[30,0,4,0,2],[4,0,0,0,3],[30,0],[4,$I],[30,0,3,2],[4,0,0,0,1],[20,0],[4,$ESC],[100,36,3,0],[4,$E],[60,4],[6,0,0,0,1,0],[100,37,-2,0],[60,36]]"
+# on foot in a town at night: typed commands, the bag opened with I and closed with Escape (early: a machine under load gives the zombies time), shots, running, a door, a new window size
+FOOT="[[60,0],[4,$I],[30,0,3,2],[4,0,0,0,1],[20,0],[4,$ESC],[30,0],[4,$R],[150,0],[20,0,0,0,2],[4,0,4,0,3],[30,0,4,0,2],[4,0,4,0,3],[30,0,4,0,2],[4,0,0,0,3],[100,36,3,0],[4,$E],[60,4],[6,0,0,0,1,0],[100,37,-2,0],[60,36]]"
 # to a car, in, off with it, out again
 CAR="[[30,0],[4,$F],[60,0],[150,4],[80,5],[100,4],[60,6],[60,128],[4,$F],[60,36,3,0]]"
 printf 'world dead-signal grid\nplace rock 60 60 size 1.5\n' > $D/edits.txt
