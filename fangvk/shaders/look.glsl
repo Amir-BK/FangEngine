@@ -88,6 +88,19 @@ vec3 lk_sky(vec3 ray, vec3 l) {
 }
 #else
 #include "night.glsl"
+#include "weather.glsl"
+#endif
+
+// The flat clouds cover more of the sky in bad weather: what is added to their field. A branch, so that without weather the sums round as ever.
+#ifdef LK_TIME
+float lk_thick(float field) {
+    if (day.air.w > 0.0) {
+        return field + 0.42 * day.air.w;
+    }
+    return field;
+}
+#else
+#define lk_thick(field) field
 #endif
 
 const float LK_CLOUD_H = 500.0; // units: 1,500 m
@@ -130,6 +143,11 @@ float lk_cloud_shade(vec3 at, vec3 l) {
         return 1.0 - 0.78 * taken * smoothstep(0.02, 0.14, l.y) * (1.0 - smoothstep(lk.vol.z, lk.vol.z + 200.0, at.y));
     }
     vec2 p = at.xz + l.xz * ((LK_CLOUD_H - at.y) / max(l.y, 0.15));
+#ifdef LK_TIME
+    if (day.air.w > 0.0) {
+        return 1.0 - 0.55 * smoothstep(0.54, 0.72, lk_thick(lk_cloud_field(p)));
+    }
+#endif
     return 1.0 - 0.55 * smoothstep(0.54, 0.72, lk_cloud_field(p));
 }
 
@@ -144,7 +162,15 @@ float lk_haze_share(float dist, float start, float end) {
 vec3 lk_haze(vec3 col, vec3 rel, vec3 l, float start, float end) {
     float dist = length(rel);
     vec3 dir = rel / max(dist, 1.0e-4);
+#ifdef LK_TIME
+    float share = lk_haze_share(dist, start, end);
+    if (day.haze.x > 0.0) {
+        share += (1.0 - share) * wx_haze(dir, dist);
+    }
+    return mix(col, lk_sky(normalize(vec3(dir.x, 0.0, dir.z)), l), share);
+#else
     return mix(col, lk_sky(normalize(vec3(dir.x, 0.0, dir.z)), l), lk_haze_share(dist, start, end));
+#endif
 }
 
 // The world's own greens are the plain look's, bright and a little blue; in real light grass and leaves are darker and yellower.
@@ -247,7 +273,7 @@ vec3 lk_water_sky(vec3 r, vec3 l, vec3 at) {
         a = textureLod(u_vol, fract(q / LK_VOL_PERIOD), 0.0).g * smoothstep(0.015, 0.16, r.y) * 0.92;
     } else {
         vec2 p = at.xz + r.xz * ((LK_CLOUD_H - at.y) / max(r.y, 0.02));
-        a = smoothstep(0.52, 0.70, lk_cloud_field(p)) * smoothstep(0.015, 0.16, r.y) * 0.92;
+        a = smoothstep(0.52, 0.70, lk_thick(lk_cloud_field(p))) * smoothstep(0.015, 0.16, r.y) * 0.92;
     }
 #ifndef LK_TIME
     return mix(col, vec3(1.0, 0.97, 0.92) * 1.05, a);

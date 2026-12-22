@@ -11,10 +11,10 @@ use worldlib::game::Game;
 
 use crate::daylight::Daylight;
 
-const LINES: usize = 10; // of what was said, over the line being typed
+const LINES: usize = 12; // of what was said, over the line being typed
 const MAX_LINE: usize = 100;
 const WIDE: usize = 100; // of an answer: longer ones go on in the next line
-const HELP: [&str; 9] = [
+const HELP: [&str; 10] = [
     "tp town        the nearest town (tp town 2: the second nearest ...)",
     "tp airfield    nearest field    heli / plane    change aircraft",
     "tp car         beside the nearest parked car (F gets in)",
@@ -23,6 +23,7 @@ const HELP: [&str; 9] = [
     "towns          the towns around, nearest first",
     "where          where you are",
     "time 21:30     the time of day (with the richer look)",
+    "weather rain   or clear, windy, storm, snow, blizzard, auto (the world's own), off (with the richer look)",
     "help edit      changing the world: place, remove, undo, save",
 ];
 
@@ -198,6 +199,14 @@ impl Console {
                     self.say("the time of day needs the richer look (FANG_VK_LOOK=1)");
                 } else if !day.set(arg) {
                     self.say("time HH:MM");
+                }
+            }
+            "weather" => {
+                if look {
+                    let said = crate::weather::command(game, arg);
+                    self.say(&said);
+                } else {
+                    self.say("the weather needs the richer look (FANG_VK_LOOK=1)");
                 }
             }
             _ => self.say(&format!("no command {} (type help)", words[0])),

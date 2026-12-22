@@ -54,6 +54,7 @@ pub struct CloudPass {
     module: u64,
     pipe: u64,
     cover: f32,
+    usual: f32, // the cover without weather
     params: [f32; 56],
     // the half-size march: its render pass and pipeline, and the target (made and freed by Gpu with the frame's images)
     half: bool,
@@ -114,7 +115,7 @@ pub fn wanted(depth_format: u32) -> bool {
 
 impl CloudPass {
     pub fn off() -> CloudPass {
-        CloudPass { on: false, done: false, ubo: 0, ubo_mem: 0, ubo_ptr: std::ptr::null_mut(), set_layout: 0, layout: 0, pool: 0, set: 0, sampler: 0, module: 0, pipe: 0, cover: COVER, params: [0.0; 56],
+        CloudPass { on: false, done: false, ubo: 0, ubo_mem: 0, ubo_ptr: std::ptr::null_mut(), set_layout: 0, layout: 0, pool: 0, set: 0, sampler: 0, module: 0, pipe: 0, cover: COVER, usual: COVER, params: [0.0; 56],
             half: false, low_pass: 0, low_module: 0, low_pipe: 0, low_image: 0, low_mem: 0, low_view: 0, low_fb: 0, low_extent: VkExtent2D { width: 1, height: 1 },
             mode: 0, look_set: 0, look_layout: 0, look_modules: [0; 4], look_pipes: [0; 4], shade_module: 0, shade_pipe: 0, shade_image: 0, shade_mem: 0, shade_view: 0, shade_fb: 0 }
     }
@@ -345,6 +346,7 @@ impl CloudPass {
             Ok(v) => v.trim().parse::<f32>().unwrap_or(COVER).max(0.0).min(1.0),
             Err(_) => COVER,
         };
+        self.usual = self.cover;
         if samples > 1 {
             self.module = shader_module(device, &spv::CLOUD_FRAG)?;
         } else {
@@ -780,6 +782,11 @@ impl CloudPass {
             p[44 + k] = high * AT_BASE[k];
             p[48 + k] = high * AT_TOP[k];
         }
+    }
+
+    // How far bad weather closes the sky from now on (before look()): 0 leaves the usual cover, or FANG_VK_CLOUD_COVER's, 1 is all of it.
+    pub fn close(&mut self, closed: f32) {
+        self.cover = self.usual + (1.0 - self.usual) * closed.max(0.0).min(1.0);
     }
 
     // Where the renderer's origin lies in the world (renderer units, x east and z south) and the game's time in seconds: the clouds are

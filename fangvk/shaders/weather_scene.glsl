@@ -1,0 +1,114 @@
+// weather_scene.glsl - a surface of the scenery in the rain and under the snow (weather.glsl has the air and the ground far away). Included by
+// look.frag when it is compiled with LK_TIME, after the materials' names and seen().
+
+const int RAINDROP = 30;  // a streak of rain or a flake (fang::batch has no name for them: only worldvk's weather.rs makes them)
+const int SNOWFLAKE = 31;
+
+// The rain and the snow in the air are not a surface: they have the light of the sky round them and of the lamps.
+vec3 wx_falling(int mat, vec3 pos) {
+    vec3 around = 0.5 * (day.amb_up.rgb + day.amb_side.rgb) + 0.25 * day.key.rgb;
+    vec3 lamps = day.horizon.w > 0.0 ? nt_lamps(pos, vec3(0.0, 1.0, 0.0)) : vec3(0.0);
+    lamps += nt_headlamps(pos, normalize(day.car.xyz - pos + vec3(0.0, 1.0e-3, 0.0)));
+    return mat == SNOWFLAKE ? (around * 1.6 + lamps) * vec3(0.92, 0.95, 1.0) : around * 1.35 + 0.8 * lamps;
+}
+
+bool wx_driven(vec3 pos) {
+    vec3 rel = pos - day.car.xyz;
+    return day.car_dir.w > 0.0 && dot(rel, rel) < (day.car_dir.w + 0.4) * (day.car_dir.w + 0.4);
+}
+
+// The street lamps in a wet road: the long bright streak under each of them.
+vec3 wx_lamps(vec3 pos, vec3 n, vec3 view, float gloss) {
+    vec3 sum = vec3(0.0);
+    int count = int(day.amb_below.w + 0.5);
+    vec3 r = reflect(view, n);
+    for (int i = 0; i < count; i++) {
+        vec3 to = day.lamp[i].xyz - pos;
+        float d2 = dot(to, to);
+        if (d2 > 900.0) {
+            continue;
+        }
+        vec3 dir = to * inversesqrt(max(d2, 1.0e-6));
+        // rough water stretches a light up and down far more than sideways
+        vec3 off = dir - r;
+        off.y *= 0.30;
+        float hit = exp(-dot(off, off) * gloss);
+        sum += (day.lamp[i].w < 0.0 ? vec3(0.30, 0.16, 0.06) : vec3(1.0, 0.70, 0.42)) * (hit * abs(day.lamp[i].w) * (1.0 - d2 / 900.0));
+    }
+    return sum * (0.5 / day.zenith.w);
+}
+
+// `gn` is the surface's own normal, without its pattern. Changes its colour, normal and shine; returns how wet it is to the eye (0 to 1).
+float wx_surface(int mat, vec3 w, vec3 pos, vec3 gn, vec3 view, float pixel, inout vec3 col, inout vec3 n, inout float spec, inout float gloss, inout float mirror, inout float through) {
+    float wet = day.air.x;
+    float cover = day.air.y;
+    bool leafy = mat == FOLIAGE || mat == LEAF;
+    bool hard = mat == STREET || mat == ASPHALT || mat == PAINT || mat == KERB || mat == CONCRETE;
+    bool soft = mat == GROUND || mat == VERGE || mat == DIRT || mat == GRASS;
+    bool roof = mat == SHINGLE || mat == TILE;
+    bool car = mat == CARPAINT || mat == CARGLASS || mat == TAILLAMP || mat == ENAMEL;
+    bool wall = mat == SIDING || mat == BRICK || mat == PLASTER;
+    bool other = mat == WOOD || mat == BARK || mat == ROCK;
+    if (!(leafy || hard || soft || roof || car || wall || other)) {
+        return 0.0; // glass is wet and dry alike; people, and what has no material
+    }
+    float shine = 0.0;
+    if (wet > 0.0) {
+        float facing = smoothstep(-0.2, 0.6, gn.y);
+        float dark = hard ? 0.42 : mat == DIRT || mat == VERGE || roof ? 0.38 : wall || other ? 0.28 : car ? 0.0 : 0.22;
+        col *= 1.0 - dark * wet * mix(0.45, 1.0, facing);
+        float film = hard ? 1.0 : roof ? 0.6 : car ? 0.5 : leafy ? 0.25 : other ? 0.3 : 0.0;
+        float puddle = 0.0;
+        if ((hard || mat == DIRT || mat == VERGE || mat == GROUND) && gn.y > 0.99) {
+            float a = 0.62 * lk_noise(w.xz + 131.0, 0.5) + 0.38 * lk_noise(w.xz + 17.0, 2.0);
+            float most = hard ? 0.60 : mat == GROUND ? 0.80 : 0.70;
+            puddle = smoothstep(0.0, 0.05, a - mix(1.0, most, wet)) * smoothstep(0.99, 0.997, gn.y) * clamp(1.6 - 1.2 * pixel, 0.0, 1.0);
+        }
+        float c = max(dot(-view, gn), 0.0);
+        float grazing = pow(1.0 - c, 5.0);
+        if (film > 0.0) {
+            mirror = max(mirror, wet * film * facing * (0.02 + 0.42 * grazing));
+            spec = max(spec, 0.28 * wet * film * facing);
+            gloss = mix(gloss, max(gloss, 60.0), wet * film);
+            shine = wet * film * facing * 0.6;
+        }
+        if (puddle > 0.0) {
+            vec2 g = wx_rings(w.xz, lk.origin.z, day.air.z, pixel);
+            n = normalize(mix(n, vec3(-g.x, 1.0, -g.y), puddle));
+            col *= 1.0 - 0.45 * puddle;
+            float cp = max(dot(-view, n), 0.0);
+            mirror = mix(mirror, 0.04 + 0.80 * pow(1.0 - cp, 5.0), puddle);
+            gloss = mix(gloss, 300.0, puddle);
+            shine = mix(shine, 1.0, puddle);
+        } else if (hard) {
+            n = normalize(mix(n, gn, 0.5 * wet)); // the film of water levels the grain
+        }
+    }
+    if (cover > 0.0 && !(car && wx_driven(pos))) {
+        // ZombieGame's classes (snow-look.js SNOW_CLASSES): where on the way to full cover it begins, how steep it may be, the most there is
+        float start = hard ? 0.35 : leafy || car || other ? 0.15 : 0.0;
+        float most = mat == KERB ? 0.40 : hard ? 0.80 : mat == GRASS ? 0.35 : wall ? 0.0 : 1.0;
+        float steep = leafy ? 0.10 : car || other ? 0.35 : 0.50;
+        float a = clamp((cover - start) / (1.0 - start), 0.0, 1.0);
+        float up = leafy ? 0.65 * gn.y + 0.35 * n.y : gn.y;
+        float lies = wx_lying(w.xz, pixel, a) * most * smoothstep(steep - 0.05, steep + 0.30, up);
+        if (mat == STREET || mat == PAINT) {
+            // wheels keep two tracks a little clearer than the rest: broken up along the road by noise, not drawn as lines
+            lies *= 0.75 + 0.25 * lk_noise(w.xz + 9.0, 0.5);
+        }
+        if (lies > 0.0) {
+            if (mat == PAINT) {
+                col = mix(col, vec3(0.055, 0.058, 0.065), smoothstep(0.1, 0.7, lies)); // the lines go under with the road
+            }
+            float bump = lk_noise(w.xz, 2.0) - 0.5;
+            float grain = seen(0.03, pixel) * (lk_noise(w.xz + 3.0, 64.0) - 0.5);
+            col = mix(col, WX_SNOW * (1.0 + 0.10 * bump + 0.10 * grain), lies);
+            n = normalize(mix(n, normalize(gn + vec3(0.10 * bump, 0.0, 0.08 * bump)), 0.85 * lies));
+            mirror *= 1.0 - lies;
+            spec *= 1.0 - lies;
+            through *= 1.0 - lies;
+            shine *= 1.0 - lies;
+        }
+    }
+    return shine;
+}

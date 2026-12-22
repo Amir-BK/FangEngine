@@ -11,7 +11,7 @@ text is byte for byte as before.
 - **Three layers.** `worldgen/src/weather.rs`: the rules, no state of the game. `worldlib/src/skies.rs`: `Skies`, the state in `Game` (`game.skies: Option<Skies>`), moved on by the
   steps' own dt, never by a clock on the wall. `worldvk/src/weather.rs`: what is drawn. Nothing in the first two knows how it is drawn.
 - **Switch.** `FANG_WEATHER=auto` (the seed's own spells) or `clear`, `windy`, `rain`, `storm`, `snow`, `blizzard` (held); the console's `weather WORD` the same while playing.
-  A change by hand eases in over some seconds, `FANG_WEATHER` starts with the ground already wet or white. `tools/fly.cmd` and `tools/survive.cmd` set `auto`.
+  A change by hand eases in over some seconds, `FANG_WEATHER` starts with the ground already wet or white. `tools/survive.cmd` sets `auto`; `tools/fly.cmd` does not, as it has not got the richer look.
 - **It is seen in the richer look** (`FANG_VK_LOOK=1`), and brings a time of day with it (12:00 if none is set): the weather changes the block of light that `daylight.rs` already
   sends, so the scenery, the sky, the distant ground and the clouds stay one picture. All shader code for it is inside `LK_TIME`: the pictures without a time cannot change.
 - **Survival reads it as the original does**: in rain zombies see (up to 35 %) and hear (up to 40 %) less far. Being cold and wet waits for the slice that brings warmth.
@@ -21,13 +21,28 @@ text is byte for byte as before.
 | Thing | How |
 |---|---|
 | Light | sun and shadows fade, sky and ambient go grey (storm: slate), stars and moon go, exposure as it was; lamps and windows come on in a dark storm |
-| Clouds | the share of the sky covered rises (`Gpu::cloud_cover`), the wind drives them faster (their clock runs faster) |
+| Clouds | the share of the sky covered rises (`Gpu::close_sky`), the wind drives them faster (their clock runs faster) |
 | Haze | rain and snow thicken the air near the ground: a haze with a density and a height, in `lk_haze`, so that from an aeroplane it lies below |
 | Ground | wet: darker, glossy, puddles where it is flat, rings in them; snow: by the way a surface faces, soft ground first, roads later and never all |
-| In the air | streaks and flakes in a box round the camera, places a pure function of time; none under a roof |
+| In the air | streaks and flakes in two boxes round the camera, repeating through the world; none under a building's roof |
 | Lightning | the strikes of the rules: a flash of the sky and the light, and a bolt; never more than three flashes a second |
 
 ## Not in this slice
 
 Sound (rain, thunder, wind with the weather): the branch `audio-design` rewrites every sound file; it comes after that is merged. Tracks in the snow, wet or white cars that shed it,
 warmth, slippery roads, wind on aeroplanes.
+
+## As built
+
+- **Off is as before.** Pictures without `FANG_WEATHER`, with and without a time of day and clouds, hash the same as before the slice. That needed branches in the shaders: a term
+  that is zero still changes how a driver rounds the sum around it (six pixels of a meadow, by the shadow of the flat clouds).
+- **The rules** agree with the JavaScript in 702,822 numbers to 1.1e-12 (`tools/check-weather.sh`, then `tools/golden/weather.mjs` where node is).
+- **A bolt is drawn eight times farther off than it strikes.** The rules let it strike within 6,000 game units, which is 180 m; here one looks to the horizon.
+- **Lightning is rare**: about four strikes a minute within reach in a full storm, with quiet minutes between, as in the original.
+- **Above the clouds the sun shines**: the gloom goes between 270 and 400 units of the camera's height (810 to 1,200 m).
+- **Costs**: with the weather off nothing that can be measured. On, measured in pairs in one run (40 frames with, 40 without) on a machine that others were using:
+  rain about 2 % of a frame, a blizzard 4 to 16 %, a storm in a lit street 10 %, a storm in flight 4 %: about 1 ms at the most when a frame takes 10 ms.
+- **The seam to the distant ground** (`check-pop.sh --quick`): 0.7 % of its pixels differ in snow, 6.7 % on a clear day.
+
+Not done: plants do not sway more in a wind (only the clouds, the rain and the snow feel it); puddles lie under porches too; the rain is kept off by a building's box, so a
+porch or a tree gives no shelter; there is no fog spell, as the original has none; the hour of the weather is not saved, a run starts at the seed's first spell.

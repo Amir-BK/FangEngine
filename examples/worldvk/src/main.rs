@@ -25,6 +25,7 @@
 // when the run is over), FANG_VK_HIST_AFTER=n (the end's counts of slow frames and the five worst begin n seconds into the script, default 5; frames.rs).
 // FANG_VK_FAR=1 (with FANG_RELIEF=1 for something to see): the distant terrain, a ray-marched height map out to about 16 km behind the chunks, with sun shadows and haze (off by default; for the GPU path, see fangvk/README.md). FANG_VK_SUN=azimuth,elevation (degrees) moves the sun.
 // FANG_VK_CLOUDS=1 (off by default; fangvk's clouds.rs, "Clouds" in fangvk/README.md): cumulus to fly through, FANG_VK_CLOUD_COVER=0..1, FANG_VK_CLOUD_HALF=0|1 (else by frame size).
+// FANG_WEATHER=auto|clear|windy|rain|storm|snow|blizzard (off by default; needs the look): weather.rs; FANG_REDUCE_FLASHES=1: gentle lightning.
 // FANG_VK_SOUND=1 (off by default): the world is heard; see sound.rs for its other switches.
 // FANG_CMD="tp town; time 21:00": console commands to start with (console.rs; ` or F1 opens the console in the window), before the
 // first frame or, with FANG_CMD_AT=N, after the Nth frame's update.
@@ -69,6 +70,7 @@ mod dash; // the instruments of the car and the plane, in the richer look
 mod figures; // the dressed player and crowd of the richer look
 mod plants;
 mod screen; // the clean overlay of the richer look
+mod weather; // rain, snow, storms (FANG_WEATHER)
 mod sound; // what is heard (FANG_VK_SOUND=1)
 mod held; // survival: what is drawn in the hand and on the ground
 mod survhud; // survival: its words on the screen
@@ -620,6 +622,7 @@ struct Scene {
     range: u8,            // FANG_VK_RANGE: this frame shows distance, 1 in black, 2 in white (0: the usual picture)
     plants: Option<plants::PlantField>, // ground cover and leaf sprays (the richer look), made at the first frame
     day: daylight::Daylight,            // the time of day (the richer look)
+    weather: weather::Weather,          // what the weather looks like
     cloud_time: f64,      // seconds of game time (the sum of the frames' dt): the wind of the clouds (FANG_VK_CLOUDS)
     again: bool,          // the frame is being drawn once more: nothing is streamed, built or baked
     split: frames::Split, // where this frame's `record` went (frames.rs)
@@ -666,6 +669,7 @@ impl Scene {
             range: 0,
             plants: None,
             day: daylight::Daylight::new(env_on("FANG_VK_LOOK")),
+            weather: weather::Weather::new(),
             cloud_time: 0.0,
             again: false,
             split: frames::NO_SPLIT,
@@ -673,6 +677,14 @@ impl Scene {
             birds: None,
             dt: 0.0,
         }
+    }
+
+    // After the game's update: the weather of now to the light and the clouds, and the clouds' clock.
+    fn weather_step(&mut self, gpu: &mut Gpu, game: &Game, dt: f32) {
+        self.day.air = self.weather.update(game, dt);
+        self.day.on = self.day.on || self.day.air.is_some();
+        gpu.close_sky(self.weather.closed);
+        self.cloud_time += dt as f64 * self.weather.cloud_pace;
     }
 
     // Stand-in tiles built and far maps swapped in so far (frames.rs says which frame did).
@@ -947,6 +959,9 @@ impl Scene {
                 }
             }
         }
+        if self.range == 0 {
+            self.weather.draw(gpu, game);
+        }
         self.split.dynamic = micros(t);
     }
 
@@ -1184,6 +1199,7 @@ fn new_game(host_streams: bool) -> Game {
             s.set_clock(std::env::var("FANG_TIME").ok(), std::env::var("FANG_DAY").ok());
         }
     }
+    weather::from_env(&mut game, env_on("FANG_VK_LOOK"));
     game
 }
 
@@ -1313,7 +1329,7 @@ fn run_offscreen(width: i32, height: i32) {
         screen.update(&input, &mut game);
         scene.day.update(&input, gpu.look_on());
         screen.dash.lamps = scene.day.lamps_on();
-        scene.cloud_time += input.dt as f64;
+        scene.weather_step(&mut gpu, &game, input.dt);
         timing.update += micros(t);
         let t = Instant::now();
         game.update_horde(&input);
@@ -1956,7 +1972,7 @@ fn run_window(width: i32, height: i32, explicit_size: bool) {
         screen.update(&input, &mut game);
         scene.day.update(&input, gpu.look_on());
         screen.dash.lamps = scene.day.lamps_on();
-        scene.cloud_time += input.dt as f64;
+        scene.weather_step(&mut gpu, &game, input.dt);
         let game_us = micros(t);
         trace_traffic(&game, frame + 1, trace_every);
         sound.frame(&game, input.dt);

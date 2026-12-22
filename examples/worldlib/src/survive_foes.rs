@@ -1446,7 +1446,7 @@ impl Survival {
         if (prey.z - z.z).abs() > SEE_RISE {
             return false;
         }
-        let range = senses::sight_range(prey.sneaking, prey.light);
+        let range = senses::sight_range(prey.sneaking, prey.light * self.senses.0);
         if !senses::in_view(prey.x - z.x, prey.y - z.y, -(sin(z.yaw) as f64), -(cos(z.yaw) as f64), range) {
             return false;
         }
@@ -1472,8 +1472,8 @@ impl Survival {
             }
             // the ray only where it decides
             let ear = [z.x, z.y, z.z + EYE * foe::def(z.kind).scale];
-            let wall = d > noise.radius * senses::WALL_HEARING && world.sight_blocked(ear, [noise.x, noise.y, noise.z + 40.0], &mut self.scratch).is_some();
-            if senses::hears(d, noise.radius, 1.0, wall) {
+            let wall = d > noise.radius * self.senses.1 * senses::WALL_HEARING && world.sight_blocked(ear, [noise.x, noise.y, noise.z + 40.0], &mut self.scratch).is_some();
+            if senses::hears(d, noise.radius, self.senses.1, wall) {
                 return Some((noise.x, noise.y));
             }
         }

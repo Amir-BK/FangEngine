@@ -457,7 +457,12 @@ void main() {
     // the ground's own pattern as look.frag has it, as far as it shows at this distance, and the same light
     vec3 w = at + (p - o);
     float clouds = lk_cloud_shade(w, light);
+#ifdef LK_TIME
+    vec3 bare = wx_ground(lk_ground(lk_linear(col), w.xz, length(p - o) / 700.0), w.xz, length(p - o) / 700.0, n.y);
+    vec3 lcol = bare * (lk_sun(light) * (diff * sh * clouds) + lk_ambient(n));
+#else
     vec3 lcol = lk_ground(lk_linear(col), w.xz, length(p - o) / 700.0) * (lk_sun(light) * (diff * sh * clouds) + lk_ambient(n));
+#endif
     // the wet sand round the water, as the chunks have it
     float shore = (1.0 - smoothstep(0.3, 1.4, lake.z)) * (1.0 - wet);
     if (shore > 0.0) {
