@@ -31,6 +31,10 @@ const int REFINE = 7;
 const int SHADOW_STEPS = 64;
 const float SHADOW_SOFT = 5.0;  // the penumbra: the least clearance over the march, times this over the distance (lower is softer)
 const float WRAP = 0.45;        // far from the eye the diffuse term wraps round the terminator (the faces turned from the sun fade, not flat)
+// The light the chunks do not have (the sun's shadow, the wrap) fades in with the distance outside the chunk view's square, units: none at
+// the join, so that the far ground is lit there as the chunks are, all of it 2.7 km out.
+const float JOIN_NEAR = 80.0;
+const float JOIN_FAR = 900.0;
 const float GAP_NEAR = 30.0; // units: the far surface is lowered fully within this distance of an eye that is under it, and not at all beyond GAP_FAR
 const float GAP_FAR = 300.0;
 const float LAKE_REGION = 80.0; // worldgen::zones::REGION, in units
@@ -55,6 +59,11 @@ float texel_height(ivec2 i) {
     return (t.r * 65280.0 + t.g * 255.0) / 65535.0;
 }
 
+// How far a point is outside the chunk view's square, units (0 inside).
+float beyond_chunks(vec2 p) {
+    return length(max(max(g_square.xy - p, p - g_square.zw), vec2(0.0)));
+}
+
 // The height of the ground at a point (units, relative to the maps' corner).
 float ground(vec2 p) {
     float h;
@@ -71,8 +80,7 @@ float ground(vec2 p) {
     }
     h = h * g_span - g_zero;
     if (g_bias > 0.0) {
-        vec2 d = max(max(g_square.xy - p, p - g_square.zw), vec2(0.0));
-        h -= g_bias * (1.0 - smoothstep(0.0, g_feather, length(d)));
+        h -= g_bias * (1.0 - smoothstep(0.0, g_feather, beyond_chunks(p)));
     }
     if (g_gap > 0.0) {
         // the eye is below this (coarser) surface: lower it round the eye, so that the view ray can leave it (see main)
@@ -312,13 +320,14 @@ void main() {
     col *= 1.0 + (value_noise(q / 9.0) - 0.5) * 0.2 * dfade * (1.0 - wet);
 
     float ambient = v5.w;
-    float wrap = WRAP * ramp * (1.0 - wet); // not on water: the chunks' water is as flat and lit straight
+    float away = smoothstep(JOIN_NEAR, JOIN_FAR, beyond_chunks(p.xz));
+    float wrap = WRAP * away * (1.0 - wet); // not on water: the chunks' water is as flat and lit straight
     float diff = clamp((dot(n, light) + wrap) / (1.0 + wrap), 0.0, 1.0);
     float lit = min(ambient + (1.0 - ambient) * diff, 1.0);
-    // the sun's shadow, faded in beyond the chunk view (the chunks cast none and receive none, so near the join it would only make a step)
+    // the sun's shadow (the chunks cast none and receive none, so near the join it would only make a step)
     float sh = 1.0;
-    if (ramp > 0.0) {
-        sh = mix(1.0, sun_shadow(p + n * (g_texel * 0.1), light, hmax), ramp);
+    if (away > 0.0) {
+        sh = mix(1.0, sun_shadow(p + n * (g_texel * 0.1), light, hmax), away);
     }
     lit *= mix(v8.y, 1.0, sh);
     col *= lit;
