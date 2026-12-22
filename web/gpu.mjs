@@ -7,8 +7,8 @@ const MAKE = { BUFFER: 1, IMAGE: 2, VIEW: 3, SAMPLER: 4, MODULE: 5, LAYOUT: 6, P
 const OP = { BEGIN_PASS: 1, NEXT_SUBPASS: 2, END_PASS: 3, PIPELINE: 4, VIEWPORT: 5, SCISSOR: 6, BLEND: 7, VERTEX_BUFFERS: 8, PUSH: 9, DRAW: 10, COPY_BUFFER: 11, COPY_TO_IMAGE: 12, BLIT: 13, CLEAR: 14, DISPATCH: 15, SETS: 16, READ: 17 };
 
 // Vulkan's numbers, as far as the renderer uses them
-const TEXTURE_FORMAT = { 37: 'rgba8unorm', 44: 'bgra8unorm', 70: 'r16unorm', 100: 'r32float', 126: 'depth32float' };
-const TEXEL_BYTES = { rgba8unorm: 4, bgra8unorm: 4, r16unorm: 2, r32float: 4 };
+const TEXTURE_FORMAT = { 37: 'rgba8unorm', 44: 'bgra8unorm', 100: 'r32float', 126: 'depth32float' };
+const TEXEL_BYTES = { rgba8unorm: 4, bgra8unorm: 4, r32float: 4 };
 const VERTEX_FORMAT = { 37: 'unorm8x4', 38: 'snorm8x4', 91: 'unorm16x4', 100: 'float32', 103: 'float32x2', 106: 'float32x3', 109: 'float32x4' };
 const COMPARE = ['never', 'less', 'equal', 'less-equal', 'greater', 'not-equal', 'greater-equal', 'always'];
 const FACTOR = { 0: 'zero', 1: 'one', 2: 'src', 3: 'one-minus-src', 4: 'dst', 5: 'one-minus-dst', 6: 'src-alpha', 7: 'one-minus-src-alpha', 8: 'dst-alpha', 9: 'one-minus-dst-alpha', 12: 'constant', 13: 'one-minus-constant' };
@@ -27,7 +27,7 @@ export async function createGpu(canvas) {
   if (!navigator.gpu) throw new Error('This browser has no WebGPU.');
   const adapter = await navigator.gpu.requestAdapter({ powerPreference: 'high-performance' });
   if (!adapter) throw new Error('This browser has WebGPU, but no graphics device for it.');
-  const wanted = ['texture-formats-tier1', 'float32-filterable'].filter((f) => adapter.features.has(f));
+  const wanted = ['float32-filterable'].filter((f) => adapter.features.has(f));
   const device = await adapter.requestDevice({
     requiredFeatures: wanted,
     requiredLimits: { maxTextureDimension2D: adapter.limits.maxTextureDimension2D, maxBufferSize: adapter.limits.maxBufferSize },
@@ -60,8 +60,7 @@ class WebGpu {
     this.blits = new Map();
     this.imports = {
       caps: (out) => {
-        const w = this.words();
-        w.set([device.features.has('texture-formats-tier1') ? 1 : 0, device.features.has('float32-filterable') ? 1 : 0, device.limits.maxTextureDimension2D, 0], out >>> 2);
+        this.words().set([device.features.has('float32-filterable') ? 1 : 0, device.limits.maxTextureDimension2D], out >>> 2);
       },
       name: (out, room) => {
         const n = Math.min(this.name.length, room);

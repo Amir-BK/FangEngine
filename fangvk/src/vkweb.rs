@@ -22,7 +22,7 @@ use std::cell::RefCell;
 
 #[link(wasm_import_module = "gpu")]
 unsafe extern "C" {
-    // `out`: 4 words: 1 if 16-bit unorm textures can be filtered, 1 if 32-bit float ones can, the largest texture side, 0
+    // `out`: 2 words: 1 if 32-bit float textures can be filtered, the largest texture side
     fn caps(out: *mut u32);
     // the adapter's name as UTF-8, at most `room` bytes; returns the length
     fn name(out: *mut u8, room: u32) -> u32;
@@ -171,7 +171,7 @@ unsafe extern "C" fn vkEnumeratePhysicalDevices(_instance: VkInstance, count: *m
 
 #[unsafe(no_mangle)]
 unsafe extern "C" fn vkGetPhysicalDeviceProperties(_device: VkPhysicalDevice, props: *mut VkPhysicalDeviceProperties) {
-    let mut c = [0u32; 4];
+    let mut c = [0u32; 2];
     unsafe {
         caps(c.as_mut_ptr());
         let p = &mut *props;
@@ -179,7 +179,7 @@ unsafe extern "C" fn vkGetPhysicalDeviceProperties(_device: VkPhysicalDevice, pr
         p.device_type = PHYSICAL_DEVICE_TYPE_OTHER;
         let n = name(p.device_name.as_mut_ptr(), 255) as usize;
         p.device_name[n.min(255)] = 0;
-        p.limits.max_image_dimension_2d = c[2];
+        p.limits.max_image_dimension_2d = c[1];
         p.limits.max_uniform_buffer_range = 65536;
         p.limits.max_storage_buffer_range = 128 << 20;
         p.limits.max_push_constants_size = 128;
@@ -218,15 +218,15 @@ unsafe extern "C" fn vkGetPhysicalDeviceMemoryProperties(_device: VkPhysicalDevi
 }
 
 fn format_features(format: u32) -> u32 {
-    let mut c = [0u32; 4];
-    // SAFETY: room for the 4 words
+    let mut c = [0u32; 2];
+    // SAFETY: room for the 2 words
     unsafe { caps(c.as_mut_ptr()) };
     let moved = FORMAT_FEATURE_SAMPLED_IMAGE_BIT | FORMAT_FEATURE_TRANSFER_SRC_BIT | FORMAT_FEATURE_TRANSFER_DST_BIT;
     let linear = FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT;
     match format {
         FORMAT_R8G8B8A8_UNORM | FORMAT_B8G8R8A8_UNORM => moved | linear | FORMAT_FEATURE_COLOR_ATTACHMENT_BIT | FORMAT_FEATURE_BLIT_SRC_BIT | FORMAT_FEATURE_BLIT_DST_BIT,
-        FORMAT_R16_UNORM if c[0] != 0 => moved | linear,
-        FORMAT_R32_SFLOAT => moved | FORMAT_FEATURE_COLOR_ATTACHMENT_BIT | if c[1] != 0 { linear } else { 0 },
+        // (no R16_UNORM: where WebGPU has it at all, it cannot be filtered)
+        FORMAT_R32_SFLOAT => moved | FORMAT_FEATURE_COLOR_ATTACHMENT_BIT | if c[0] != 0 { linear } else { 0 },
         // (linear: a shadow map's comparisons are filtered)
         FORMAT_D32_SFLOAT => FORMAT_FEATURE_SAMPLED_IMAGE_BIT | linear | FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT,
         _ => 0,
@@ -243,11 +243,11 @@ unsafe extern "C" fn vkGetPhysicalDeviceImageFormatProperties(_device: VkPhysica
     if format_features(format) == 0 {
         return ERROR_FORMAT_NOT_SUPPORTED;
     }
-    let mut c = [0u32; 4];
+    let mut c = [0u32; 2];
     unsafe {
         caps(c.as_mut_ptr());
         // WebGPU has one sample or four
-        *props = VkImageFormatProperties { max_extent: VkExtent3D { width: c[2], height: c[2], depth: 1 }, max_mip_levels: 1, max_array_layers: 1, sample_counts: SAMPLE_COUNT_1_BIT | SAMPLE_COUNT_4_BIT, max_resource_size: 1 << 31 };
+        *props = VkImageFormatProperties { max_extent: VkExtent3D { width: c[1], height: c[1], depth: 1 }, max_mip_levels: 1, max_array_layers: 1, sample_counts: SAMPLE_COUNT_1_BIT | SAMPLE_COUNT_4_BIT, max_resource_size: 1 << 31 };
     }
     SUCCESS
 }
