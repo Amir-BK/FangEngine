@@ -148,7 +148,7 @@ text. `hear.sh play motor pickup drive`, `... 3000@1` for steady revs and load, 
 - **Blocks there are:** sine, saw, pulse, noise, drift, lowpass, highpass, bandpass, tube, drive, limiter, grains, engine. Not yet, because no sound
   needed them: sample, echo, envelope.
 - **A is the old motor.** Rendered beside the original `motor.ck` in WebChucK at eight steady states (car and pickup; 750, 3000 and 5000 rpm; open and
-  closed throttle) every band agrees within 2.2 dB, most within 1.5, and the band of the firing rate within 0.3. Pops were not compared.
+  closed throttle) every band agrees within 2.2 dB, most within 1.5, and the band that holds the firing rate within 0.4 (0.7 for the car's idle). Pops were not compared.
   The tyre squeal is left out: tyres get a patch of their own in step 3. The aeroplane has no original.
 - **B's V8 burbles because of its layout:** at 1500 rpm, with everything random off, what lies between the firing harmonics is 11.5 dB under them;
   with eight cylinders in line it is 39.5 dB under.
