@@ -40,6 +40,7 @@ const FRAME_PUSH_BYTES: u32 = 128;
 const SKY_PUSH_BYTES: u32 = 96;
 const DYNAMIC_BYTES: usize = 8 << 20;
 const POOL_BLOCK_BYTES: u64 = 16 << 20; // a block of the mesh memory pool (a request larger than this gets a block of its own)
+const POOL_RESERVE_BLOCKS: usize = 10; // a window run gets this many blocks at the start: one made during a flight costs that frame 3 to 7 ms
 const POOL_ALIGN: u64 = 64; // every mesh starts at a multiple of this inside its block
 const STAGING_BYTES: usize = 16 << 20; // the persistent staging buffer that uploads to device-local blocks go through
 const MAX_FRAME_DIM: i32 = 8192; // the largest frame side (the largest a window-sized frame is drawn at)
@@ -543,6 +544,11 @@ impl Gpu {
             if self.staging { ", staged uploads" } else { "" },
             if self.windowed { format!(", window {}x{}, present mode {}", self.sc_extent.width, self.sc_extent.height, self.present_mode_name()) } else { String::new() }
         );
+        if self.windowed {
+            while self.blocks.len() < POOL_RESERVE_BLOCKS {
+                self.new_block(POOL_BLOCK_BYTES)?;
+            }
+        }
         Ok(())
     }
 
@@ -2414,9 +2420,20 @@ impl Gpu {
                 return Ok((b, off, need));
             }
         }
-        // no room: a new block
+        // no room: a new block, and the range is its beginning
+        let b = self.new_block(need.max(POOL_BLOCK_BYTES))?;
+        if self.blocks[b].size > need {
+            self.blocks[b].free[0] = (need, self.blocks[b].size - need);
+        } else {
+            self.blocks[b].free.clear();
+        }
+        self.pool_used += need;
+        Ok((b, 0, need))
+    }
+
+    // Makes a block of `size` bytes, all of it free; returns its index.
+    fn new_block(&mut self, size: u64) -> Result<usize, String> {
         let t = Instant::now();
-        let size = need.max(POOL_BLOCK_BYTES);
         let usage = BUFFER_USAGE_VERTEX_BUFFER_BIT | BUFFER_USAGE_TRANSFER_DST_BIT;
         let visible = MEMORY_PROPERTY_HOST_VISIBLE_BIT | MEMORY_PROPERTY_HOST_COHERENT_BIT;
         let mut made = None;
@@ -2425,7 +2442,10 @@ impl Gpu {
             if flags & visible == visible {
                 made = Some((buf, mem, true));
             } else {
+                // no device-local memory the host can write (dzn has none): from here on every block is filled through the staging
+                // buffer, without first allocating one that is thrown away (a few milliseconds each time)
                 self.destroy_buffer(buf, mem);
+                self.staging = true;
             }
         }
         let (buf, mem, direct) = match made {
@@ -2445,15 +2465,10 @@ impl Gpu {
                 }
             };
         }
-        let mut free: Vec<(u64, u64)> = Vec::new();
-        if size > need {
-            free.push((need, size - need));
-        }
-        self.blocks.push(Block { buffer: buf, memory: mem, size: size, ptr: ptr, free: free });
+        self.blocks.push(Block { buffer: buf, memory: mem, size: size, ptr: ptr, free: vec![(0, size)] });
         self.work.blocks += 1;
         self.work.block_us += t.elapsed().as_micros() as u64;
-        self.pool_used += need;
-        Ok((self.blocks.len() - 1, 0, need))
+        Ok(self.blocks.len() - 1)
     }
 
     // Gives a range back to its block's free list, merged with the ranges that touch it.
