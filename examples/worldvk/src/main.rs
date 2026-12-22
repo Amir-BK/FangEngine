@@ -312,11 +312,11 @@ impl FarView {
         if let Err(e) = gpu.far_set(fv.color, fv.height, fv.lakes) {
             fail("far_set", e);
         }
-        // one band to every texture, which changes nothing (not all its rows): the staging buffers for bands are made now, and not in
-        // the first frame of an upload (a few milliseconds each)
+        // all rows but the last to every texture, which changes nothing (a copy waits for all of them): the staging buffers are made and
+        // their memory is touched now, and not in the first upload (a band then took 2 to 3 ms)
         let (c, h, l, sc, sh, sl) = (fv.color, fv.height, fv.lakes, fv.spare_color, fv.spare_height, fv.spare_lakes);
-        fv.send_rows(gpu, c, h, l, 0, FAR_UPLOAD_ROWS);
-        fv.send_rows(gpu, sc, sh, sl, 0, FAR_UPLOAD_ROWS);
+        fv.send_rows(gpu, c, h, l, 0, farmap::N - 1);
+        fv.send_rows(gpu, sc, sh, sl, 0, farmap::N - 1);
         eprintln!(
             "worldvk: far terrain: maps {} x {} texels of {} m, {} km wide, drawn out to {} km; first map {:.0} ms; a background bake does {} units of work a frame and uploads {} rows a frame; height texture format {}",
             farmap::N,
