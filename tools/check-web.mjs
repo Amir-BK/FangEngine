@@ -20,6 +20,9 @@ const VIEWS = {
   look: 'FANG_VK_LOOK=1',
   survival: `${FAR} FANG_SURVIVAL=1`,
   far: `${FAR} FANG_VK_START=1627130,-262805,12000,297,-8`,
+  // on a device that cannot filter float textures: the heights are packed in RGBA8 (the native build is told to do the same)
+  packed: `${FAR} FANG_VK_START=1627130,-262805,12000,297,-8 FANG_VK_HEIGHTFMT=rgba8`,
+  birds: 'FANG_VK_LOOK=1 FANG_VK_BIRDS=4096', // the one user of compute shaders
 };
 const [WIDTH, HEIGHT, FRAMES] = [1280, 720, 3];
 const COMMON = `FANG_VK_SIZE=${WIDTH}x${HEIGHT} FANG_VK_PREFILL=${FRAMES}`; // the whole view is built in the first frame
@@ -45,7 +48,7 @@ function native(view, env) {
 // Runs in the page: the program in its offscreen mode, for a number of frames with nothing pressed.
 async function inPage(env, frames) {
   const [{ createGpu }, { createWasi, Exit }] = await Promise.all([import('/gpu.mjs'), import('/wasi.mjs')]);
-  const gpu = await createGpu(document.createElement('canvas'), { wait: true });
+  const gpu = await createGpu(document.createElement('canvas'), { wait: true, plain: env.FANG_VK_HEIGHTFMT === 'rgba8' });
   const wasi = createWasi({ env, out() {}, err: (line) => console.log(line) });
   const module = await WebAssembly.compileStreaming(fetch('/worldvk.wasm'));
   const imports = { wasi_snapshot_preview1: wasi.importsFor(module), gpu: gpu.imports };
@@ -124,28 +127,33 @@ for (const n of names) if (!VIEWS[n]) throw new Error(`no view ${n}: ${Object.ke
 for (const f of ['build/web/worldvk.wasm', 'build/worldvk-rustc']) if (!existsSync(f)) throw new Error(`${f} is not built (see --help)`);
 mkdirSync('build/shots', { recursive: true });
 const server = await serve('build/web');
-const results = await Promise.all(
-  (names.length ? names : Object.keys(VIEWS)).map(async (view) => {
-    const env = `${COMMON} ${VIEWS[view]}`.split(' ');
-    try {
-      const [ours, png] = await Promise.all([browser(server.url, view, env), native(view, env)]);
-      const theirs = readPng(png);
-      let [sum, off] = [0, 0];
-      for (let i = 0; i < theirs.length; i += 4) {
-        const d = Math.max(Math.abs(ours.rgba[i] - theirs[i]), Math.abs(ours.rgba[i + 1] - theirs[i + 1]), Math.abs(ours.rgba[i + 2] - theirs[i + 2]));
-        sum += d;
-        if (d > 40) off++;
-      }
-      const mean = sum / (WIDTH * HEIGHT);
-      const percent = (100 * off) / (WIDTH * HEIGHT);
-      const good = mean <= MAX_MEAN && percent <= MAX_FAR_OFF && ours.errors.length === 0;
-      console.log(`${good ? 'PASS' : 'FAIL'} ${view}: ${mean.toFixed(3)} of 255 apart on average, ${percent.toFixed(3)}% of the pixels more than 40${ours.errors.map((e) => `\n  WebGPU: ${e}`).join('')}`);
-      return good;
-    } catch (e) {
-      console.log(`FAIL ${view}: ${e.message}`);
-      return false;
+const todo = names.length ? names : Object.keys(VIEWS);
+const results = [];
+// three at a time: each is two programs that fill a view
+const worker = async () => {
+  while (todo.length > 0) results.push(await compare(todo.shift()));
+};
+await Promise.all([worker(), worker(), worker()]);
+async function compare(view) {
+  const env = `${COMMON} ${VIEWS[view]}`.split(' ');
+  try {
+    const [ours, png] = await Promise.all([browser(server.url, view, env), native(view, env)]);
+    const theirs = readPng(png);
+    let [sum, off] = [0, 0];
+    for (let i = 0; i < theirs.length; i += 4) {
+      const d = Math.max(Math.abs(ours.rgba[i] - theirs[i]), Math.abs(ours.rgba[i + 1] - theirs[i + 1]), Math.abs(ours.rgba[i + 2] - theirs[i + 2]));
+      sum += d;
+      if (d > 40) off++;
     }
-  }),
-);
+    const mean = sum / (WIDTH * HEIGHT);
+    const percent = (100 * off) / (WIDTH * HEIGHT);
+    const good = mean <= MAX_MEAN && percent <= MAX_FAR_OFF && ours.errors.length === 0;
+    console.log(`${good ? 'PASS' : 'FAIL'} ${view}: ${mean.toFixed(3)} of 255 apart on average, ${percent.toFixed(3)}% of the pixels more than 40${ours.errors.map((e) => `\n  WebGPU: ${e}`).join('')}`);
+    return good;
+  } catch (e) {
+    console.log(`FAIL ${view}: ${e.message}`);
+    return false;
+  }
+}
 server.close();
 process.exit(results.every(Boolean) ? 0 : 1);

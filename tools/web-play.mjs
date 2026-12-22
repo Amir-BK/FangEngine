@@ -49,7 +49,9 @@ try {
     const real = window.requestAnimationFrame.bind(window);
     window.requestAnimationFrame = (f) => real((now) => {
       const a = performance.now();
+      const before = fang.gpu.frame.submits;
       f(now);
+      if (fang.gpu.frame.submits === before) return; // nothing drawn: shaders are being compiled
       if (last) { t.gaps.push(a - last); t.work.push(performance.now() - a); }
       last = a;
     });

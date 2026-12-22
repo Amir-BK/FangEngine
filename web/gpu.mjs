@@ -24,12 +24,12 @@ const PUSH_STRIDE = 256; // the least step of a uniform block's offset that ever
 const GAP = 4096; // pieces of a mapped buffer nearer than this are copied as one
 
 // `wait`: make every pipeline at once and in turn, for a program that draws many frames without returning to the browser. Without it they
-// are made side by side: draw nothing until `ready` resolves.
-export async function createGpu(canvas, { wait = false } = {}) {
+// are made side by side: draw nothing until `ready` resolves. `plain`: without what only some devices have, to try that path.
+export async function createGpu(canvas, { wait = false, plain = false } = {}) {
   if (!navigator.gpu) throw new Error('This browser has no WebGPU.');
   const adapter = await navigator.gpu.requestAdapter({ powerPreference: 'high-performance' });
   if (!adapter) throw new Error('This browser has WebGPU, but no graphics device for it.');
-  const wanted = ['float32-filterable'].filter((f) => adapter.features.has(f));
+  const wanted = ['float32-filterable'].filter((f) => !plain && adapter.features.has(f));
   const device = await adapter.requestDevice({
     requiredFeatures: wanted,
     requiredLimits: { maxTextureDimension2D: adapter.limits.maxTextureDimension2D, maxBufferSize: adapter.limits.maxBufferSize },
