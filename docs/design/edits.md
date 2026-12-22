@@ -228,3 +228,47 @@ is a console command under the hood: the same lines, the same answers, the same 
 
 Checks: `editcheck` drives `Pointer` with scripted `Input`s, every cell of the table and every bullet, and compares the ghost's triangles with those that the chunk (or the cars' group) gets when it is put down.
 `tools/check-edit-play.sh` gets a run that clicks: what was clicked together and saved gives the same picture as the saved file loaded.
+
+## As built: edit mode
+
+`worldlib/src/pointer.rs` (the mode), `editor.rs` (its way into the commands: `point`, `click_place`, `click_move`, `click_remove`, `click_undo`), `things.rs` (the kept listings), `worldvk/src/pointerdraw.rs` (ghost, frame,
+words). The ghost uses `scatter::draw_placed`, `townprops::draw_placed` and `Cars::ghost`, each the code that draws the placed thing.
+
+What differs from the design above:
+
+- The screen of death in survival hides the mode too, like the open bag.
+- A moved thing faces you like a new one; it keeps its size and colour, and what the wheel added starts at nothing.
+- Ctrl and 1 to 9 stay the game's. Q and E are the mode's, so while it is on they neither strafe nor work the rudder. Survival's line of keys and its `E ...` prompts still name E.
+- Looking down with nothing within reach the label is "too far to reach: come nearer"; with an empty hand the right button on bare ground answers as `remove` does, with the nearest thing.
+- `edit` leaves the console open: the mode starts to act when the console is closed.
+- The frame is the rectangle round the projected cylinder, at least 28 pixels each way (a lamp far off is a few pixels wide).
+- The words: in the richer look the keys are at the foot and the hand's line and the answer over the line "F drive"; in survival, in a car and aboard the three are over the bars or the instruments. In the plain look they are over its
+  bottom rows. The richer look's own line of keys is not shown meanwhile.
+- The ghost is left out of a frame that has no room for it in the dynamic vertex buffer (`Gpu::dynamic_free`): a buffer that overflows ends the run. A tree's ghost is 2 to 11 KB of the 8 MB and a car's (richer look) 156 KB;
+  8.1 MB were free in survival with 40 zombies.
+- `FANG_CMD` got `at N`: what follows runs after frame N (the play check turns the mode on at the start and saves after the clicks). With a `FANG_CMD`, the answers to clicks go to stderr (`worldvk: edit:`).
+
+Checked by `examples/editcheck` (`pointer.rs`: scripted `Input`s, and the ghost against what the chunk or the cars' group gains, for every entry of the list, both looks, also in a forest) and `bash tools/check-edit-play.sh`
+(clicked together, saved and loaded: the same picture).
+
+Cost: with the listings kept, a `what` in the start town takes 22 ms the first time and under 0.1 ms again (`editcheck times`; with nothing kept, `what`, `remove` and `place` take 15 to 18 ms).
+
+In the frame (`pointer::aim`: the look, at most one listing, the ghost), measured in the flights below: with an empty hand 23 us a frame on average, 1.6 ms at worst (1901 frames); with a car in the hand, its ghost made again as one flies, 0.1
+and 0.3 ms on average, 7 and 12 ms at worst (the second with the machine loaded by others).
+
+Frame times in a hidden 1280x720 window (vsync off, richer look, cars), flying east and back over the start town for 30 s, mean / worst in ms, two rounds:
+
+| | first | second |
+|---|---|---|
+| mode off | 14.2 / 61 | 9.8 / 27 |
+| mode on, empty hand | 17.7 / 521 | 12.4 / 531 |
+| mode on, a car in the hand | 9.6 / 168 | 10.8 / 249 |
+
+The machine was shared (load 3 to 28): the same setting gave means from 8 to 21 ms over five rounds, so no difference between off and on can be told from these. The frames of 0.2 to 0.5 s are waits for a staged upload or for the
+present, not the mode's work, and runs with the mode off had them too.
+
+A hidden window took F2, E, a left click and two right clicks from `FANG_VK_SCRIPT` (it cannot capture the mouse, so the right button counted on release).
+
+Not done: the Windows build was compiled and not run; no mouse or keyboard was at the game, so how the keys and the clicks feel is untried. The new key codes of the two windows were never hit by a real key (scripts give the mask), and that
+F2 types nothing into the console rests on reading `fangvk/src/typing.rs`. The Rattle compiler built worldvk, and that binary was not run. While a thing is framed `aim` reads the whole edit text again each frame for its label; it was timed
+only with a few lines. In a car and aboard only one thing each was placed, and the layout looked at.
