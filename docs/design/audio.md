@@ -1,0 +1,128 @@
+# Sound: patches that agents write and people tune
+
+Status: a proposal. Nothing here is built. The questions at the end are the owner's.
+
+Fang can already play blips: `rattlib/src/synth.rs` renders tones and `fangsound` sends mono samples to Windows. It cannot make a sound that
+follows the game (an engine, wind, tyres), has no filters and no position, and the world (`worldvk`) is silent. This adds that.
+
+## The idea, and what it takes from MetaSounds
+
+From MetaSounds: a sound is a graph with typed inputs that the game drives, every playing sound is its own instance, and one graph has
+many presets. Left out: the visual node editor. It is the expensive half, an agent cannot use it, and it would be a second way to write
+the same thing. Instead there are three things:
+
+1. **A patch**, a short text file: the structure of a sound. Agents mostly write these.
+2. **A preset**, a list of knob values for a patch: car, pickup, aeroplane. People mostly turn these.
+3. **A bench**, a local page with a slider for every knob. It is generated from the patch, so nobody builds a panel per sound.
+
+Why this is not ChucK again: a patch is data, not a program. It has no loops, no time, no threads and no machine to load. Its cost is known
+before it plays, a mistake is an error with a line number, and it always gives the same samples.
+
+## A patch
+
+The shape, not the letter:
+
+```
+patch motor
+about  A piston engine heard from outside: cylinders firing into a pipe.
+
+in    rpm        800   rpm   300..8000   smooth 20 ms
+in    load       0     0..1              smooth 40 ms     # how far the throttle is open
+
+knob  cylinders  4     1..12             Number of cylinders
+knob  rough      0.4   0..1              Uneven firing, strongest at idle
+knob  pipe_len   1.9   m     0.3..6      Exhaust length: longer is deeper
+knob  box_hz     420   Hz    100..2000   Ring of the body and silencer
+knob  breath     0.3   0..1              Intake noise under load
+
+fire  = engine    rpm=rpm load=load cylinders=cylinders uneven=rough
+pipe  = tube      in=fire length=pipe_len reflect=0.7
+box   = bandpass  in=pipe hz=box_hz q=2
+hiss  = noise     seed=1
+air   = bandpass  in=hiss*fire hz=900+1800*load q=1
+out   = 0.6*pipe + 0.4*box + breath*load*air
+```
+
+- **`in`** is what the game drives. **`knob`** is what a person tunes. Both have a unit, a range and a default; a value out of range is a warning.
+- **One line, one named step.** A line uses only lines above it, so there are no cycles; blocks that need feedback (a pipe, an echo) have
+  it inside. Any named step can be listened to alone.
+- **About sixteen blocks, fixed:** sine, saw, pulse, noise, sample, engine, lowpass, highpass, bandpass, tube, echo, envelope, grains
+  (random short bursts: gravel, rain, pops), drive, smooth, mix. A new block is Rust code and a decision, not something a patch can do.
+- **`sample`** plays a WAV. Synthesis is good at engines, wind, tyres and rain, and poor at groans, voices and guns.
+
+## Agent first, with a person in charge
+
+An agent cannot hear, so every sound can be read:
+
+- `tools/hear.sh motor/pickup` plays **scenarios** (idle, pull away through the gears, lift off, a sweep) without a device and writes a WAV,
+  a picture of the spectrum, and text: loudness, eight frequency bands, the pitch found against the firing rate expected, clicks, clipping.
+- Two versions are compared the same way: `low band +3 dB at idle, rest unchanged`.
+- These numbers catch what is broken, silent, too loud or changed. They do not say that a sound is good. Only listening does.
+
+So a person has the last word, and the files hold it:
+
+- **Bench:** sliders, the scenarios, a car to drive with the keys, A/B between two versions, and a note field. The sound comes from the same Rust code
+  as in the game, streamed to the page. There is no second synthesiser in JavaScript.
+- **Structure and values are separate files,** so an agent changing a patch and a person turning knobs do not overwrite each other.
+- **`keep`** on a preset value means a person set it: agents leave it, and the check fails if one changes it.
+- **Approve** stores the measurements of the scenarios beside the preset. A later change to an approved sound fails the check and says what
+  moved, as `check-frames.sh` does for pictures, until a person approves it again.
+- In the running game a changed file is loaded again without a restart.
+
+## The motor
+
+Two parts, because the car has no engine: `CarState` is speed and steering, matched bit for bit to the original game.
+
+**Drivetrain** (`worldlib/src/drivetrain.rs`, new): speed and throttle in; revs, gear, load, tyre slip and overrun out. It only reads the car.
+It starts from ZombieGame's `motor-sim.js` (gears, launch revs, pops when the throttle closes) and adds the dip of the clutch at a change
+and engine braking. **The dashboard being built now on `surv-dash` makes up its own gears in `dash.rs`; both must read this one**, or the needle and the
+sound disagree. The aeroplane already has `rpm`, `power` and airspeed.
+
+**Voice:** the old ChucK motor was one pulse wave through fixed filters, which is why it sounded like a synthesiser. The `engine` block follows
+the crank and fires each cylinder at its own angle, a little different every time; the `tube` is a real delay with a reflection. The character then comes
+from numbers a designer knows: cylinders, firing order, exhaust length, silencer.
+
+| Preset | What it proves |
+|---|---|
+| car | four even cylinders, the ordinary case |
+| pickup | a rough V8: uneven firing must be heard as a burble |
+| aeroplane | the An-2's nine-cylinder radial, plus its propeller |
+
+## Where the code goes
+
+- **`fangsynth/`**, a new crate on `fang` only: patch reader, blocks, voices, mixer. No `unsafe`, so the automatic proof should cover it.
+  Steps are an enum in a flat list, 64 samples at a time; inputs are eased inside each piece, so nothing steps audibly.
+- **Same samples in every build.** The probes compare `exp` and `powf` only to a few decimals, so exp and tanh are written in `fang`, as sin
+  is. Each voice has its own seeded random numbers.
+- **`fangsound/`** gains stereo and stays the only code that touches the device.
+- **Position:** distance, left and right, muffling with distance, Doppler. Needed for a passing aeroplane or a zombie behind you.
+- **rattlib stays mono and as it is:** its `audio=` hashes do not move. It may use patches later.
+- **Off by default** in the world until approved. Scripted runs stay byte for byte as before.
+
+**Gaps.** Sound is fed from the frame loop 60 ms ahead, so a longer frame is a hole, and a hole in an engine is far more audible than in a blip. The
+worst frame measured on native Windows was 22 ms; the 150 to 270 ms stalls in `fangvk/README.md` are the WSL driver, which has no sound anyway.
+So: stay on the frame loop, and count gaps in a timed flight. Any gap, and mixing moves to a thread of its own.
+
+**Budget** (targets, not measurements): one engine at most 1% of a core, everything at most 5%. The ChucK motor took 1.9% of a core on this machine.
+
+## Order
+
+| Step | What | Done when |
+|---|---|---|
+| 1 | `fangsynth`, `hear.sh`, the motor with three presets | the owner has listened to the WAVs and says it is worth going on |
+| 2 | the bench: sliders, A/B, keep, approve | the owner retunes the pickup without touching a file |
+| 3 | in the world: drivetrain, stereo and position, car, aeroplane, tyres by surface, wind | a drive and a flight with no gap, and unchanged pictures |
+| 4 | survival: steps, shots, groans, doors, from `Survival::events` | the scripted night prints a sound for every event |
+
+Step 1 comes first and alone because everything else is worthless if the motor does not sound good.
+
+Step 4 replaces "Sound of the world" in `survival.md`, which plans the same sounds on `rattlib/src/synth.rs`. That one makes fixed tones and
+cannot follow an engine or wind; two synthesisers in one game would be a mistake.
+
+**Not in this:** music of any kind; anything from ZombieGame's `sfx/` or its timbre patches (not ours); sound output on Linux; reverb per room.
+
+## Open questions
+
+1. **Bench or files?** The proposal is the bench. Without it (edit the preset, hear it at once in the game) step 2 mostly disappears, but only
+   people comfortable with text files can tune.
+2. **Recordings?** The proposal allows them, and only our own. Without them, groans and guns are synthesised and will sound it.
