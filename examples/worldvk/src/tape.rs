@@ -134,11 +134,12 @@ fn text_of(hex: &str) -> Option<String> {
 pub struct Recorder {
     file: std::fs::File,
     broken: bool,    // a write failed: nothing more is written
-    waiting: String, // not written yet: what came out of the last frame goes with what enters the next, one write a frame
+    waiting: String, // not written yet
     dt: u32,         // of the frame before
     size: (i32, i32),
     hold_right: bool,
     frames: u64,
+    stamped: u64, // the frames of the last fingerprint
     every: u64,
     begun_us: u64,
     cost_us: u64, // what recording took, all frames and the longest
@@ -179,7 +180,7 @@ impl Recorder {
         }
         head.push_str("go\n");
         eprintln!("worldvk: tape: recording to {}", path);
-        Some(Recorder { file: file, broken: false, waiting: head, dt: 0, size: (0, 0), hold_right: false, frames: 0, every: every(), begun_us: 0, cost_us: 0, worst_us: 0 })
+        Some(Recorder { file: file, broken: false, waiting: head, dt: 0, size: (0, 0), hold_right: false, frames: 0, stamped: 0, every: every(), begun_us: 0, cost_us: 0, worst_us: 0 })
     }
 
     // What was typed for the frame that comes, before the console has it: a command can be what crashes.
@@ -249,12 +250,17 @@ impl Recorder {
         if self.frames % self.every == 0 {
             self.stamp(game);
         }
+        self.write(); // now: what goes wrong before the next frame begins is not this one's doing
         let us = self.begun_us + t.elapsed().as_micros() as u64;
         self.cost_us += us;
         self.worst_us = self.worst_us.max(us);
     }
 
     fn stamp(&mut self, game: &Game) {
+        if self.stamped == self.frames {
+            return;
+        }
+        self.stamped = self.frames;
         let parts = game.fingerprint();
         self.waiting.push_str(&format!("h {}", self.frames));
         for i in 0..PARTS {
@@ -263,8 +269,14 @@ impl Recorder {
         self.waiting.push('\n');
     }
 
-    // All of it so far, into the file.
-    pub fn write(&mut self) {
+    // For a report: the game as it is now, whatever the frame, and everything in the file. False when the tape could not be written.
+    pub fn mark(&mut self, game: &Game) -> bool {
+        self.stamp(game);
+        self.write();
+        !self.broken
+    }
+
+    fn write(&mut self) {
         if !self.broken {
             if let Err(e) = self.file.write_all(self.waiting.as_bytes()) {
                 eprintln!("worldvk: tape: {}: nothing more is recorded", e);
@@ -275,9 +287,7 @@ impl Recorder {
     }
 
     pub fn close(&mut self, game: &Game) {
-        if self.frames % self.every != 0 {
-            self.stamp(game);
-        }
+        self.stamp(game);
         self.waiting.push_str(&format!("end {}\n", self.frames));
         self.write();
         eprintln!("worldvk: tape: {} frames recorded, in {} us altogether, at most {} us in a frame", self.frames, self.cost_us, self.worst_us);
@@ -532,8 +542,10 @@ impl Player {
         if let Some(s) = &game.survival {
             eprintln!("worldvk: tape: survival {}", s.report());
         }
-        // with no fingerprint compared nothing was shown
-        let ok = self.parted.is_none() && self.short == 0 && self.same > 0;
+        let ok = self.parted.is_none() && self.short == 0;
+        if ok && self.same == 0 {
+            refuse(&format!("nothing to compare: the tape's first fingerprint is after frame {}", self.marks.first().map_or(0, |m| m.0)));
+        }
         if self.unfinished && self.frames == self.steps.len() as u64 {
             eprintln!("worldvk: tape: alive after the frame the session did not finish");
         }

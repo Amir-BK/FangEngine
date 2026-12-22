@@ -143,7 +143,7 @@ a line without one. No line: `new`.
 - **A crash happens again** in the same frame: one in a console command (the tape ends in its `y` line) and one while a frame is drawn (it ends in `c=`).
   `tape.sh play` then ends with status 3; with 4 if it died elsewhere. The console's `crash` and `crash later` are there for this check. A session
   that was killed (its console window closed) looks like a crash too, hence `crashed?` in the list; playing it ends `alive`.
-- **Cost:** a write a frame now, 10 to 45 us a frame on average, at most 0.3 ms, in three sessions.
+- **Cost:** two writes a frame now, 45 to 90 us a frame on average, at most 0.3 to 8 ms, in six sessions side by side on a machine that was busy with other builds.
 - **Limits.** The line takes small letters, as the console does, up to 200 characters. What is pointed at names zombies, animals, the things of edit mode, houses and
   the ground; not cars being driven, other aeroplanes, containers or doors. The sounds that are playing go on while the game waits. The menu's
   settings and pauses are on the tape, the menu is not: a replay's picture does not show it. Of two sessions in one run of the launcher `FANG_TAPE=FILE` keeps the last; the

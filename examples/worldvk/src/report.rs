@@ -38,7 +38,8 @@ const DARK: Color = Color { r: 16, g: 16, b: 16 };
 pub struct Reports {
     folder: String,
     session: String, // S12
-    filed: u64,
+    pub taped: bool, // the session's tape is good so far
+    keep: bool,      // a report was filed or tried: the tape stays
     times: Vec<Frame>, // a ring
     at: usize,
     note: String,
@@ -93,7 +94,7 @@ impl Reports {
             }
         };
         match take(&format!("{}/sessions", folder), 'S') {
-            Ok(session) => Some(Reports { folder: folder, session: session, filed: 0, times: Vec::with_capacity(KEPT), at: 0, note: String::new(), noted: None }),
+            Ok(session) => Some(Reports { folder: folder, session: session, taped: true, keep: false, times: Vec::with_capacity(KEPT), at: 0, note: String::new(), noted: None }),
             Err(e) => {
                 eprintln!("worldvk: report: {}", e);
                 None
@@ -132,10 +133,28 @@ impl Reports {
                 }
             }
         }
-        if self.filed == 0 {
+        if !self.keep && !self.named() {
             let _ = std::fs::remove_file(&tape);
             let _ = std::fs::remove_dir(format!("{}/sessions/{}", self.folder, self.session));
         }
+    }
+
+    // Is there a report on this session by another way (report.sh new, while the game runs)?
+    fn named(&self) -> bool {
+        let line = format!("session {}", self.session);
+        let entries = match std::fs::read_dir(&self.folder) {
+            Ok(e) => e,
+            Err(_) => return true,
+        };
+        for entry in entries {
+            if let Ok(e) = entry {
+                let text = std::fs::read_to_string(format!("{}/{}/report.txt", self.folder, e.file_name().to_string_lossy())).unwrap_or(String::new());
+                if text.lines().any(|l| l.trim_end() == line) {
+                    return true;
+                }
+            }
+        }
+        false
     }
 
     // F8. The game stands still in here: `frames` have been played, the last one is on the screen. `keys`: what a run without a person types.
@@ -195,7 +214,8 @@ impl Reports {
                 if let Some(p) = &picture {
                     let what = thing.clone().unwrap_or(String::new());
                     self.note = match self.write(game, p, frames, text.trim(), at, &what) {
-                        Ok(name) => format!("{} is filed. Thank you.", name),
+                        Ok(name) if self.taped => format!("{} is filed. Thank you.", name),
+                        Ok(name) => format!("{} is filed, but the session could not be written down.", name),
                         Err(e) => format!("not filed: {}", e),
                     };
                     eprintln!("worldvk: report: {}", self.note);
@@ -237,6 +257,7 @@ impl Reports {
     }
 
     fn write(&mut self, game: &Game, picture: &Framebuffer, frames: u64, text: &str, at: (i32, i32), thing: &str) -> Result<String, String> {
+        self.keep = true;
         let name = take(&self.folder, 'R')?;
         let dir = format!("{}/{}", self.folder, name);
         let mut s = format!("report 1\ntext {}\nsession {}\nframe {}\nseconds {:.2}\nbuild {}\n", text, self.session, frames, game.seconds, tape::build());
@@ -252,8 +273,8 @@ impl Reports {
         s.push_str(&self.lines());
         write_ppm(&format!("{}/picture.ppm", dir), picture)?;
         // last, and what the tools look for: a folder with it is whole
-        std::fs::write(format!("{}/report.txt", dir), s).map_err(|e| format!("cannot write in {}: {}", dir, e))?;
-        self.filed += 1;
+        let part = format!("{}/report.part", dir);
+        std::fs::write(&part, s).and_then(|_| std::fs::rename(&part, format!("{}/report.txt", dir))).map_err(|e| format!("cannot write in {}: {}", dir, e))?;
         Ok(name)
     }
 

@@ -11,6 +11,7 @@
 [ "$1" = "--help" ] && { sed -n '2,11p' "$0"; exit 0; }
 [ $# -ge 2 ] || { sed -n '4,10p' "$0" >&2; exit 2; }
 cmd=$1; f=$2; shift 2
+clean() { tr -cd '[:print:]\n'; }   # nothing on a tape reaches the terminal as a control character
 [ -f "$f" ] || { echo "tape.sh: no such file: $f" >&2; exit 2; }
 f=$(cd "$(dirname "$f")" && pwd)/$(basename "$f")
 start=$PWD
@@ -29,7 +30,7 @@ if [ "$cmd" = show ]; then
         *) echo "$l" ;;
       esac
     done
-  } | tr -cd '[:print:]\n'   # nothing on a tape reaches the terminal as a control character
+  } | clean
   exit 0
 fi
 [ "$cmd" = play ] || { echo "tape.sh: $cmd? show or play" >&2; exit 2; }
@@ -45,6 +46,8 @@ while [ $# -gt 0 ]; do
   shift
 done
 case "$frame" in *[!0-9]*) echo "tape.sh: --frame $frame: a number of frames" >&2; exit 2 ;; esac
+n=$(grep -c '^f' "$f")
+[ "${frame:-0}" -le "$n" ] || { echo "tape.sh: the tape has only $n frames, not $frame" >&2; exit 2; }
 
 for v in $(compgen -e FANG_); do unset "$v"; done   # the caller's switches are not the tape's
 work=$(mktemp -d "${TMPDIR:-/tmp}/tape.XXXXXX"); trap 'rm -rf "$work"' EXIT
@@ -55,7 +58,7 @@ while IFS= read -r l; do
   case "$l" in
     go) break ;;
     "set "*) n=${l#set }; n=${n%%=*}
-      case "$known" in *" $n "*) e+=("${l#set }") ;; *) echo "tape.sh: the tape sets $n, which is not a switch of tapes: left out" >&2 ;; esac ;;
+      case "$known" in *" $n "*) e+=("${l#set }") ;; *) echo "tape.sh: the tape sets $n, which is not a switch of tapes: left out" | clean >&2 ;; esac ;;
     "edits "*) : > "$work/edits.txt"; edits=1 ;;
     "| "*|"|") l=${l#|}; echo "${l# }" >> "$work/edits.txt" ;;
   esac
@@ -77,11 +80,11 @@ fi
 rc=$?
 stamp=build/worldvk.build; [ "$(uname)" = Linux ] && stamp=build/worldvk-rustc.build
 here=$(cat "$stamp" 2> /dev/null); there=$(sed -n 's/^build //p;/^go$/q' "$f" | head -1)
-[ "$here" = "$there" ] || echo "note: recorded with $there, played with ${here:-unknown}"
-grep -a 'tape: ' "$work/log" | sed 's/^worldvk: tape: //'
+[ "$here" = "$there" ] || echo "note: recorded with $there, played with ${here:-unknown}" | clean
+grep -a 'tape: ' "$work/log" | sed 's/^worldvk: tape: //' | clean
 if ! grep -aq 'tape: \(same\|different\) ' "$work/log"; then
   [ $rc = 2 ] && exit 2
-  grep -av 'tape: ' "$work/log" | tail -5 | tr -cd '[:print:]\n'
+  grep -av 'tape: ' "$work/log" | tail -5 | clean
   grep -aq 'tape: playing' "$work/log" || exit 2   # it never got to the tape
   if grep -aq 'tape: at frame=.* did not finish' "$work/log" && ! grep -aq 'tape: diverged' "$work/log"; then
     echo "died in the frame the session did not finish"; exit 3

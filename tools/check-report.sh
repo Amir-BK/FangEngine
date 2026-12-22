@@ -27,6 +27,7 @@ game fly 420 "[[60,0],[360,4]]" "$wait20~the wing is blue|" FANG_SURVIVAL=0 FANG
 # from the launcher: down to Launch, Enter; then in the game the menu (Escape), a shorter view and a slower mouse, a report over the menu, on with the game
 d="[1,8],[1,0]"; l="[1,1],[1,0]"
 game menu 460 "[[2,0],$d,$d,$d,$d,$d,$d,$d,[1,64],[60,0],[2,32768],[4,0],$d,$d,$d,$d,$d,$l,$l,$d,$l,$l,$l,[60,0],[2,32768],[30,0],[200,4,2,0]]" "$(printf '%130s' "")~the menu|" FANG_VK_LAUNCHER=1 FANG_SETTINGS=$D/settings.txt FANG_MENU_LOG=1 &
+game early 90 "[[90,4]]" "$(printf '%20s' "")~early|" "FANG_CMD=tp town" &
 game none 200 "[[60,4],[60,0]]" "" "FANG_CMD=tp town" "FANG_TAPE=$D/none.tape" &
 game crash 900 "[[900,4]]" "$wait20\`crash|" "FANG_CMD=tp town" &
 game later 900 "[[900,4]]" "$wait20\`crash later|" "FANG_CMD=tp town" &
@@ -51,6 +52,7 @@ run() { local o=$1; shift; report "$@" > $D/$o.out 2>&1; echo $? > $D/$o.status;
 run picture foot play R1 --full --picture $D/picture.png &
 run check foot check R1 &
 run second foot check R2 &
+run early early check R1 &
 run whole foot crash S1 &
 run edited edit crash S1 &
 run flown fly crash S1 &
@@ -60,6 +62,12 @@ run died later crash S1 &
 wait
 result() { [ "$(cat $D/$1.status)" = $2 ] && grep -qE -- "$3" $D/$1.out; verdict $? "$4"; }
 result check 0 '^R1: reproduced machine same frames=[0-9]+$' "the replay gets to the report's frame, the same"
+printf 'tape 1\nbuild \033]0;x\007\ngo\nf c=0\n\033]0;x\007\n' > $D/bad.tape
+bash tools/tape.sh play $D/bad.tape > $D/bad.out 2>&1; [ $? = 2 ] && ! grep -q "$(printf '\033')" $D/bad.out; verdict $? "a tape's control characters do not reach the terminal"
+bash tools/tape.sh play $D/foot/sessions/S1/tape --frame 9999 > $D/far.out 2>&1; [ $? = 2 ]; verdict $? "a frame that is not on the tape is refused"
+grep -q "^h $(sed -n 's/^frame //p' $D/early/R1/report.txt) " $D/early/sessions/S1/tape; verdict $? "the tape has the game's fingerprint at the report's very frame"
+result early 0 '^R1: reproduced machine same' "a report in the first second is checked too"
+[ -f $D/early/sessions/S1/tape ] && [ "$(ls $D/early | tr '\n' ' ')" = "R1 sessions " ]; verdict $? "(one report there)"
 result second 0 '^R2: reproduced machine same' "and to the second one's"
 result whole 0 '^same frames=640 of=640 ' "the whole session, through its two reports, is the same again"
 result edited 0 '^same frames=460 of=460 ' "a session in edit mode, through a report, is the same again"

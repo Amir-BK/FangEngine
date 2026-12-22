@@ -108,7 +108,7 @@ cmd_show() {
   say "state: $STATE"
   if [ -f "$D/log.txt" ]; then say "log:"; out < "$D/log.txt"; else say "log: none"; fi
   if [ ! -s "$D/picture.png" ] && [ -f "$D/picture.ppm" ]; then
-    node "$(own "$ROOT/bridge/ppm2png.mjs")" "$(own "$D/picture.ppm")" "$(own "$D/picture.png")" > /dev/null 2>&1 || say "picture: could not make the png (node?)"
+    node "$(own "$ROOT/bridge/ppm2png.mjs")" "$(own "$D/picture.ppm")" "$(own "$D/part.png")" > /dev/null 2>&1 && mv "$D/part.png" "$D/picture.png" || say "picture: could not make the png (node?)"
   fi
   if [ -s "$D/picture.png" ]; then rm -f "$D/picture.ppm"; say "picture: $(own "$D/picture.png")"; else say "picture: none"; fi
   if [ -f "$F/sessions/$SESSION/tape" ]; then say "tape: $(own "$F/sessions/$SESSION/tape")"; else say "tape: none for $SESSION"; fi

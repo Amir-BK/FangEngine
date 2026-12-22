@@ -2308,9 +2308,10 @@ fn run_session(
         if typed.contains(typing::REPORT) {
             typed = typed.chars().filter(|c| *c != typing::REPORT).collect();
             if let (Some(r), true) = (reports.as_mut(), frame > 0) {
-                if let Some(t) = record.as_mut() {
-                    t.write();
-                }
+                r.taped = match record.as_mut() {
+                    Some(t) => t.mark(&game),
+                    None => false,
+                };
                 let menu = if pause_menu.open { Some((&pause_menu, &*settings)) } else { None };
                 r.ask(window, &mut gpu, &mut game, &mut scene, &screen, &console, &mut rates, menu, frame, &mut to_type, headless);
                 // the game goes on as if no time had passed, and does not see the keys and buttons that are still down
