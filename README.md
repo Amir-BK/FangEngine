@@ -331,8 +331,8 @@ biplane stands on the apron: walk up, press `F` to board, and fly.
   stacked cones of 10 triangles, drawn as instances (12 bytes each) standing on the far terrain's
   height. They sit on the very cells the real scatter uses (the same hash, the same forest odds, no
   trees in lakes, above the tree line or on steep ground), so the density is the same at the seam,
-  and they thin out with distance (a keep share of 1, 0.7, 0.5, 0.35, 0.25, 0.18 and 0.1 in bands
-  from 1.5, 2.5, 4, 6, 9 and 14 km, the kept ones grown 1.18 to 3 times to hold the cover). Tiles of
+  and they thin out with distance (a keep share of 1, 0.7, 0.5, 0.35, 0.25 and 0.18, the last five
+  from 1.5, 2.5, 4, 6 and 9 km, the kept ones grown 1.18 to 2.3 times to hold the cover). Tiles of
   8 x 8 chunks are built two a frame (a fixed count, not a clock, so a run is the same on every
   build), kept, and dropped when out of range; the wanted set is looked at again when the camera has
   moved 15 m or crossed a chunk line. The tiles of a block of 4 x 4 share one instance buffer and one
@@ -348,11 +348,11 @@ biplane stands on the apron: walk up, press `F` to board, and fly.
   mountains' tree line (the far map stands in for the chunks' own ground), and organic towns farther
   than 1.5 km have no stand-in trees inside their circle (their plans are too dear to make out there).
   `examples/treecheck` counts the differences. Measured on the RTX 5080 through dzn at 1280x720 (4x MSAA, view 24, `tools/flight-timing.sh` with
-  the horizon full, two runs each): mean frame 3.8 and 3.9 ms with a tree radius of 12 km before the
-  blocks and the light shape, 3.5 and 2.9 ms with 24 km after (1.1 million stand-ins live instead of
-  390,000, about 400 draw calls for the trees). A full 24 km is 31,800 tiles: at two a frame and 60
-  frames a second the horizon takes 4.4 minutes to fill, nearest first (12 km: 1.1 minutes), and
-  at cruising speed the builder is close to its limit there, so the far edge can trail a little.
+  the horizon full, two runs each, back to back): mean frame 3.50 and 3.75 ms with a tree radius of
+  12 km before the blocks and the light shape, 3.45 and 3.91 ms with 24 km after (1.58 million
+  stand-ins live instead of 390,000, about 400 draw calls for the trees). A full 24 km is 31,800
+  tiles: at two a frame and 60 frames a second the horizon takes 4.4 minutes to fill, nearest first
+  (12 km: 1.1 minutes); in cruise about 94 tiles a second are wanted of the 120 there are.
 - **Distant houses** (the same switch, `FANG_VK_TREES=1` with `FANG_VK_FAR=1`, out to 12 km, or to
   `FANG_VK_TREES_KM` up to 16 if that is set; `FANG_VK_HOUSES=0` leaves them out; `examples/worldlib/src/farhouses.rs`, the
   same tile bookkeeping in `examples/worldvk/src/trees.rs`, the house mode of
