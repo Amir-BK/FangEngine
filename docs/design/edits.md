@@ -256,19 +256,20 @@ Cost: with the listings kept, a `what` in the start town takes 22 ms the first t
 In the frame (`pointer::aim`: the look, at most one listing, the ghost), measured in the flights below: with an empty hand 23 us a frame on average, 1.6 ms at worst (1901 frames); with a car in the hand, its ghost made again as one flies, 0.1
 and 0.3 ms on average, 7 and 12 ms at worst (the second with the machine loaded by others).
 
-Frame times in a hidden 1280x720 window (vsync off, richer look, cars), flying east and back over the start town for 30 s, mean / worst in ms, two rounds:
+Frame times of the Windows program in a hidden 1280x720 window (vsync off, richer look, cars, houses), flying over the start town for 8 s, in turns, mean / worst in ms:
 
-| | first | second |
-|---|---|---|
-| mode off | 14.2 / 61 | 9.8 / 27 |
-| mode on, empty hand | 17.7 / 521 | 12.4 / 531 |
-| mode on, a car in the hand | 9.6 / 168 | 10.8 / 249 |
+| | first | second | third | `aim` and what goes with it, us a frame |
+|---|---|---|---|---|
+| mode off | 2.39 / 34 | 2.34 / 47 | 2.00 / 36 | 1 |
+| mode on, empty hand | 2.51 / 46 | 3.05 / 38 | 2.59 / 15 | 38 to 43 |
+| mode on, a car in the hand | 2.52 / 16 | 2.21 / 28 | 2.98 / 11 | 147 to 165 |
 
-The machine was shared (load 3 to 28): the same setting gave means from 8 to 21 ms over five rounds, so no difference between off and on can be told from these. The frames of 0.2 to 0.5 s are waits for a staged upload or for the
-present, not the mode's work, and runs with the mode off had them too.
+The machine was loaded by others (load 44), so the means are noise beyond the last column; the worst frames are no worse with the mode on.
 
 A hidden window took F2, E, a left click and two right clicks from `FANG_VK_SCRIPT` (it cannot capture the mouse, so the right button counted on release).
 
-Not done: the Windows build was compiled and not run; no mouse or keyboard was at the game, so how the keys and the clicks feel is untried. The new key codes of the two windows were never hit by a real key (scripts give the mask), and that
+The Windows program did the same clicks from a script in a hidden window (place, turn, colour, move, undo, leave, save).
+
+Not done: no mouse or keyboard was at the game, so how the keys and the clicks feel is untried. The new key codes of the two windows were never hit by a real key (scripts give the mask), and that
 F2 types nothing into the console rests on reading `fangvk/src/typing.rs`. The Rattle compiler built worldvk, and that binary was not run. The times above are with a few lines of
 edits. In a car and aboard only one thing each was placed, and the layout looked at.
