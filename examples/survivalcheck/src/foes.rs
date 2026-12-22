@@ -8,6 +8,7 @@ use std::time::Instant;
 use fang::host::{KEY_C, KEY_RESTART, KEY_THRUST, KEY_UP};
 use fang::math::{atan2, cos, sin};
 use fang::rng::Rng;
+use survival::door::{self, Bash};
 use survival::foe;
 use survival::needs::Needs;
 use survival::night;
@@ -954,6 +955,23 @@ fn mind_word(m: Mind) -> &'static str {
 
 fn golden() {
     let mut rng = Rng::new(20261222);
+    println!("G doors {} {} {} {} {}", door::HP, door::REACH, door::BASH_DELAY, door::BASH_GRACE, door::KEEP_RANGE);
+    for k in 0..foe::COUNT {
+        // one of each kind at a door, now and then pushed off it for a few steps: when it strikes, and how hard
+        println!("G basher {}", foe::def(k as u8).name);
+        let mut b = Bash::none();
+        let mut left = 0;
+        let mut touching = false;
+        for n in 0..3000 {
+            if left == 0 {
+                touching = !touching;
+                left = 1 + pick(&mut rng, if touching { 300 } else { 40 });
+            }
+            left -= 1;
+            let now = (n as f64) / 60.0;
+            println!("G bash {} {} {}", now, touching, door::bash(&mut b, touching, k as u8, now, 1.0 / 60.0));
+        }
+    }
     for k in 0..foe::COUNT {
         let d = foe::def(k as u8);
         let a = d.attack;

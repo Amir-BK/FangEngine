@@ -1,6 +1,6 @@
 // survival-foes.mjs - checks the Rust port of ZombieGame's zombie senses, minds and tables (examples/survival/src/senses.rs, foe.rs)
 // against the ORIGINAL JavaScript (senses.js, public/enemy-types.js, public/zombie-attack.js, population.js, public/macro-biome.js,
-// public/vehicles.js, sim/vehicles.js, sim/bodies.js, sim/knockdown.js).
+// public/structure-attack.js, public/damage-stage.js, public/door-reach.js, public/vehicles.js, sim/vehicles.js, sim/bodies.js, sim/knockdown.js).
 //
 //   node tools/golden/survival-foes.mjs [--root D:/Repositories/ZombieGame] --compare FILE     FILE: what `survivalcheck golden` prints
 //
@@ -30,6 +30,9 @@ const { BIOME_RULES } = await imp('public/macro-biome.js');
 const { zombieImpactDamage, CAR_RULES } = await imp('public/vehicles.js');
 const { carThrow } = await imp('sim/vehicles.js');
 const { BODIES } = await imp('sim/bodies.js');
+const structure = await imp('public/structure-attack.js');
+const { GENERATED_DOOR_HP } = await imp('public/damage-stage.js');
+const { DOOR_RANGE } = await imp('public/door-reach.js');
 const { KNOCKDOWN } = await imp('sim/knockdown.js');
 
 const BIOMES = ['temperate', 'desert', 'swamp'];
@@ -47,7 +50,7 @@ function check(tag, ok, line, got) {
 const same = (tag, words, rust, js, line) => check(tag, rust.length === js.length && rust.every((v, i) => String(v) === String(js[i])), line, js.join(' '));
 const zombie = (kind) => ENEMY_TYPES[kind];
 
-let life = null;
+let life = null, basher = null;
 for (const line of readFileSync(file, 'utf8').split('\n')) {
   const w = line.trim().split(' ');
   if (w[0] !== 'G') continue;
@@ -66,6 +69,12 @@ for (const line of readFileSync(file, 'utf8').split('\n')) {
   } else if (tag === 'carrules') {
     check(tag, num(a[0]) === CAR_RULES.minHitSpeed && Math.abs(num(a[1]) - CAR_RULES.zombieDamagePerSpeed) < 1e-12 && num(a[2]) === CAR_RULES.hitCooldown
       && num(a[3]) === KNOCKDOWN.downSeconds && num(a[4]) === KNOCKDOWN.getUpSeconds, line, JSON.stringify([CAR_RULES.minHitSpeed, CAR_RULES.hitCooldown, KNOCKDOWN]));
+  } else if (tag === 'doors') {
+    same(tag, a, a, [GENERATED_DOOR_HP, DOOR_RANGE, structure.BLOCKED_DELAY, structure.BLOCKED_GRACE, senses.HUNT.keepRange], line);
+  } else if (tag === 'basher') {
+    basher = { kind: a[0] };
+  } else if (tag === 'bash') {
+    same(tag, a, [a[2]], [structure.stepStructureAttack(basher, a[1] === 'true' ? { id: 1, kind: 'door' } : null, num(a[0]), 1 / 60)], line);
   } else if (tag === 'noises') {
     // the footstep radii are written out in sim/players.js, not exported
     same(tag, a, a, [senses.HUNT.memory, 0.65, 25, 110, 160, 0.6], line);
