@@ -15,10 +15,12 @@ run from a script and checked from text, without anybody looking at a screen.
 
 - **One source, two compilers.** The code is Rattle's Rust dialect. The Rattle compiler and `rustc`
   build it unchanged and give byte-identical frames on scripted runs.
-- **Proved.** Everything except the Vulkan backend is proved memory-safe by Rattle with no annotations.
+- **Proved.** Everything except the Vulkan backend and the Windows sound output is proved memory-safe by
+  Rattle with no annotations.
   One crate goes further and proves gameplay rules with contracts ([below](#proved-gameplay-rules-examplesrules)).
 - **An endless world from a seed:** terrain, three biomes, lakes, towns on a road network, mountain
-  ranges, airfields. The generator is ported from a JavaScript game and checked value by value against it.
+  ranges, airfields. Much of the generator is ported from a JavaScript game, and the ported parts are
+  checked value by value against it; the mountains and airfields are new.
 - **A long view:** real geometry to 720 m, then ray-marched terrain to 42 km with stand-in forests to
   24 km, houses to 12 km, roads and runways ([Flying](#flying-an-an-2-airfields-and-a-far-view)).
 - **A look without texture files:** sun shadows, surface patterns computed in shaders, swaying grass,
@@ -36,11 +38,12 @@ switch. To try the lot on Windows: `tools\fly.cmd FANG_VK_LOOK=1 FANG_VK_CLOUDS=
 
 The project is also a test of how agents build software together.
 
-- **Every run is a script.** A game never reads a clock: a list of key presses always gives the same
-  frames, on every compiler, so an agent can replay any moment and compare.
+- **Every run can be a script.** Offscreen, a game never reads a clock: a list of key presses always gives
+  the same frames, with either compiler, so an agent can replay any moment and compare.
 - **Checks instead of looking.** Popping at the edge of the view, frame times in flight, take-offs
-  and landings on six seeds, parked cars, walks through 16 houses: each is a shell script that prints
-  PASS or FAIL. `tools/check-all.sh` runs the whole matrix in about four minutes.
+  and landings on six seeds, parked cars, walks through 16 houses: each has a shell script that answers
+  in text, with a verdict or with numbers to compare. `tools/check-all.sh` runs the standard set (builds,
+  proofs, flight, default pictures) in about four minutes.
 - **Agents in parallel.** Each agent works in its own checkout with its own build folder, nothing
   opens a visible window, and shared resources queue behind locks ([AGENTS.md](AGENTS.md)).
 - **rattlib** ([rattlib/README.md](rattlib/README.md)) is the same idea as a library, in raylib's
@@ -56,7 +59,7 @@ Earlier pictures, from the software renderer:
 ## Status: no mistakes (so far)
 
 **Everything here compiles with the Rattle compiler and runs, and everything except the Vulkan
-backend is proved memory-safe by it.**
+backend and the Windows sound output is proved memory-safe by it.**
 
 - **Compiles unchanged.** The code was first developed against ordinary `rustc`, as plain `.rs`
   files in Rattle's Rust dialect. The first Rattle build needed no source changes. Built with the
@@ -184,7 +187,7 @@ aside (the figure keeps facing ahead), left/right turn the camera, Shift walks, 
 sprints, X close-up, C switches to free-fly, - and + change the view distance, Enter next seed.
 Free-fly: arrows move and turn, A/D go sideways, Shift rises, X descends, Space goes fast.
 
-There is no collision with houses or trees yet.
+Houses, trees and rocks stop the character (`FANG_COLLIDE=0` turns that off).
 
 ## Vulkan backend (`fangvk/`, `examples/worldvk/`)
 
@@ -605,13 +608,14 @@ node bridge/snapshot.mjs --frames 120 --keys 0x10 --out shot.png -- <game comman
 
 ## Known gaps
 
-- The proofs cover memory safety only; there are no hand-written contracts.
+- The proofs of the engine and the games cover memory safety only; the one crate with hand-written contracts
+  (`examples/rules/`) is not used by the game yet.
 - Asteroids: clearing a wave has never been observed in testing, collisions are sphere-only, and
   there is no sound.
 - World: no level of detail beyond fog and the chunk ring (the Vulkan build has the distant-terrain pass for the ground and, with `FANG_VK_TREES=1`, stand-in trees out to 24 km, houses out to 12 km and roads, runways and aprons as flat strips out to 6 and 12 km, and lakes with their lobes, though the ripple of their shores only comes with the chunks), relief is gentle, an occasional house
-  stands on a lake shore, the character walks through houses and trees, and roads draped on the terrain show faint
+  stands on a lake shore, and roads draped on the terrain show faint
   streaks where they fight with the ground for depth.
-- It is a CPU rasterizer streaming raw frames to a canvas. It will not compete with a GPU renderer;
+- Without the Vulkan backend it is a CPU rasterizer streaming raw frames to a canvas. That will not compete with a GPU renderer;
   the interesting results are the build, generation and proof numbers.
 
 ## Is Rattle useful for games?
@@ -628,9 +632,9 @@ programs can run:
 - **No ecosystem.** No package manager and no windowing, audio, input or physics libraries.
 - **Everything here also compiles with plain Rust**, which has all of this without the caveats, and safe Rust
   already gives nearly the same memory-safety guarantee.
-- **Its real selling point is untested here.** Proving behaviour (chunk borders always meet, a
-  generator is a pure function of its seed) needs hand-written contracts, which this project never
-  attempted.
+- **Its real selling point is barely tested here.** Proving behaviour (chunk borders always meet, a
+  generator is a pure function of its seed) needs hand-written contracts, which this project has only
+  for one small crate of integer game rules.
 
 Where it could matter: game servers and world generation, deterministic simulation, parsers of
 untrusted input (packets, saves, mods), and offline tools. Rattle is a research preview and was
