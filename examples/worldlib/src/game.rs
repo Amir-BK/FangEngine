@@ -1007,6 +1007,7 @@ impl Game {
             if !held {
                 self.ch.ground(&self.world);
             }
+            self.ch.set_sneaking(gait.sneak);
             self.ch.animate(dt);
             speed_now = self.ch.speed;
             let v = self.boom.update(&self.world, &self.ch, turn, gait.inspect, dt, self.snap, &mut self.obs_scratch);
@@ -1018,6 +1019,7 @@ impl Game {
             ground = self.ch.z;
         } else {
             // the figure stands still while the camera flies
+            self.ch.set_sneaking(false);
             self.ch.step(dt, None, None, false, false);
             self.ch.animate(dt);
             if mouse_dx != 0 {

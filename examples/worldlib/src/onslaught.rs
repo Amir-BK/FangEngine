@@ -118,6 +118,8 @@ struct Zombie {
     stagger: f32,
     stagger_gap: f32,
     wading: bool,
+    stuck: f32,
+    side: f32,
     id: u32,
 }
 
@@ -582,6 +584,8 @@ impl Onslaught {
             stagger: 0.0,
             stagger_gap: 0.0,
             wading: false,
+            stuck: 0.0,
+            side: if self.next_id & 1 == 0 { 1.0 } else { -1.0 },
             id: self.next_id,
         };
         self.next_id = self.next_id.wrapping_add(1);
@@ -805,8 +809,15 @@ impl Onslaught {
             if in_reach || z.stagger > 0.0 {
                 sp = 0.0;
             }
-            let fx = -sin(z.yaw);
-            let fy = -cos(z.yaw);
+            let mut fx = -sin(z.yaw);
+            let mut fy = -cos(z.yaw);
+            if z.stuck > 0.2 && !in_reach && z.stagger <= 0.0 {
+                // steer around blocking obstacles smoothly
+                let sx = -fy * z.side;
+                let sy = fx * z.side;
+                fx = fx * 0.35 + sx * 0.93;
+                fy = fy * 0.35 + sy * 0.93;
+            }
             let tvx = fx * sp + self.sepx[i];
             let tvy = fy * sp + self.sepy[i];
             z.vx += (tvx - z.vx) * blend;
@@ -815,6 +826,7 @@ impl Onslaught {
             let oy = z.y;
             z.x += (z.vx * dt) as f64;
             z.y += (z.vy * dt) as f64;
+            let mut blocked = false;
             if world.collide && dt > 0.0 {
                 // slide along buildings, trunks and rocks: pushed out, and the velocity becomes the motion that was left, so a crowd
                 // running at a wall flows along it
@@ -822,7 +834,22 @@ impl Onslaught {
                     z.vx = ((z.x - ox) / (dt as f64)) as f32;
                     z.vy = ((z.y - oy) / (dt as f64)) as f32;
                     slid += 1;
+                    blocked = true;
                 }
+            }
+            if !in_reach && z.stagger <= 0.0 && sp > 1.0 {
+                let moved = (((z.x - ox) * (z.x - ox) + (z.y - oy) * (z.y - oy)).sqrt()) as f32;
+                if blocked || moved < sp * dt * 0.5 {
+                    z.stuck += dt;
+                    if z.stuck > 2.5 {
+                        z.side = -z.side;
+                        z.stuck = 0.25;
+                    }
+                } else {
+                    z.stuck = 0.0;
+                }
+            } else {
+                z.stuck = 0.0;
             }
             // stand on the ground (wading waist deep in water, as the character does); easing steps up kerbs
             if let Some(g) = ground_at(world, z.x, z.y) {
