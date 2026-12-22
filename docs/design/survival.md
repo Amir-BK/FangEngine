@@ -322,4 +322,6 @@ Shared files touched: `worldlib/src/game.rs` (the car's drag after the step), `s
 - A zombie that chases or hunts and is up against a shut door for 1 s beats on it: 1 of its 6 points every 2 s (a feral every 3 s), so a walker is through after about
   11 s and several are faster. Others leave doors alone. Each blow is heard 300 units away, and a hunt does not run out while the player is within 600.
 - Events: `Door` (1 open, 0 shut), `DoorHit`, `DoorBroken`.
+- The numbers and the timing of the blows are compared with the original by `tools/golden/survival-foes.mjs`. Different on purpose: front doors are single, 42 wide
+  (the plan has double ones), and the player cannot break a door.
 - **Not there:** the sound of doors, mending and boarding up, the player breaking a door, zombies that open one.

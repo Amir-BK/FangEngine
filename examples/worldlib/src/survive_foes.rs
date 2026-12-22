@@ -1643,7 +1643,7 @@ impl Survival {
             let (wx, wy) = if intended > 0.0 { (mx, my) } else { held };
             let wants = (wx * wx + wy * wy).sqrt();
             let mut at_door = false;
-            if wants > 0.0 && gone < wants * 0.5 && !z.sees && (z.mind == Mind::Hunt || z.mind == Mind::Chase) {
+            if wants > 0.0 && gone < wants * 0.5 && (z.mind == Mind::Hunt || z.mind == Mind::Chase) {
                 if let Some(at) = world.door_ahead(z.x, z.y, z.z, r, wx / wants, wy / wants, door::BASH_TOUCH, door::BASH_AHEAD) {
                     at_door = true;
                     if d <= door::KEEP_RANGE {

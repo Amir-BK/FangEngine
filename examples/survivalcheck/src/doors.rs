@@ -208,6 +208,17 @@ fn check_use(c: &mut Check) {
     quiet(&mut g, KEY_UP, 60);
     let inside = before(&g, &spec);
     c.line(inside < -30.0 && survival(&g).player.indoors, "one walks in");
+    // E held down for a while, as a finger does
+    stand(&mut g, &spec, 40.0);
+    let mut turns = 0;
+    for _n in 0..15 {
+        quiet(&mut g, KEY_E, 1);
+        turns += seen(&g, EventKind::Door);
+    }
+    quiet(&mut g, 0, 1);
+    let once = turns == 1 && !house(&g, at).doors[at.n].open;
+    quiet(&mut g, KEY_E, 15);
+    c.line(once && house(&g, at).doors[at.n].open, "E held down works it once");
     // a zombie in the doorway
     stand(&mut g, &spec, 40.0);
     let (zx, zy) = housewalk::to_world(&spec, spec.door(), spec.front_b - 6.0);
@@ -303,7 +314,63 @@ fn check_bash(c: &mut Check, g: &mut Game, spec: &HouseSpec) {
     c.line(!survival(g).dead && g.world.doors.list.is_empty() && ajar == 0 && open == 0, "a new life begins with every door whole and shut again");
 }
 
+// A hunter on the porch and the player at a front window, where it sees them: it still comes in by the door.
+fn check_window(c: &mut Check) {
+    let mut g = new_game();
+    quiet(&mut g, 0, 900);
+    let mut specs: Vec<(HouseSpec, f64)> = Vec::new();
+    for i in 0..g.world.slots.len() {
+        for k in 0..g.world.slots[i].open.len() {
+            let h = &g.world.slots[i].open[k];
+            let mut best = 1.0e9;
+            for n in 0..h.cuts.len() {
+                let w = &h.cuts[n];
+                let mid = (w.lo + w.hi) * 0.5;
+                if !w.door && w.floor == 0 && w.side == 1 && (mid - h.spec.door()).abs() < (best - h.spec.door()).abs() {
+                    best = mid;
+                }
+            }
+            if best < 1.0e8 {
+                specs.push((h.spec, best));
+            }
+        }
+    }
+    let mut tried = 0;
+    let mut struck = 0;
+    let mut saw = 0;
+    for n in 0..specs.len().min(6) {
+        let (spec, at) = specs[n];
+        let floor = spec.base + housewalk::GROUND_UP;
+        let (mut px, mut py) = housewalk::to_world(&spec, at, spec.front_b - 40.0);
+        g.world.push_houses(&mut px, &mut py, 14.0, floor);
+        survival_mut(&mut g).foes.list.clear();
+        g.ch.place(px, py, 0.0);
+        g.ch.z = floor;
+        frame(&mut g, &input(0, 0));
+        let porch = housewalk::to_world(&spec, spec.door(), spec.front_b + 30.0);
+        survival_mut(&mut g).foes.spawn(foe::WALKER, porch.0, porch.1, floor, atan2(spec.fx as f32, spec.fy as f32), Mind::Hunt, true);
+        tried += 1;
+        let mut looked = false;
+        for _t in 0..1200 {
+            survival_mut(&mut g).needs = Needs::new();
+            frame(&mut g, &input(0, 0));
+            let s = survival(&g);
+            looked = looked || (s.foes.list.len() > 0 && s.foes.list[0].sees);
+            if seen(&g, EventKind::DoorHit) > 0 {
+                struck += 1;
+                break;
+            }
+        }
+        if looked {
+            saw += 1;
+        }
+    }
+    println!("      somebody at a front window: {} of {} hunters on the porch beat on the door, {} saw them", struck, tried, saw);
+    c.line(tried >= 5 && struck * 4 >= tried * 3, "a hunter at the door beats on it though somebody is at the window");
+}
+
 pub fn run(c: &mut Check) {
     check_same(c);
     check_use(c);
+    check_window(c);
 }
