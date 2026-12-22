@@ -426,7 +426,7 @@ fn house_obstacle(s: &HouseSpec) -> Obstacle {
 }
 
 // What the walls of a house are made of, from its own look numbers (a brick house has the warm wall colours' tint in the pattern).
-fn wall_material(s: &HouseSpec) -> u8 {
+pub fn wall_material(s: &HouseSpec) -> u8 {
     let k = (s.wi * 5 + s.ri * 3 + (s.storeys as usize)) % 7;
     if k < 3 {
         MAT_SIDING

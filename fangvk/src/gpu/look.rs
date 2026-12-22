@@ -20,8 +20,8 @@ const MAP_SIDE: i32 = 4096; // the whole image; a tile is half of it each way
 const TILE: i32 = MAP_SIDE / 2;
 const REACH_UP: f32 = 160.0; // how far towards the sun beyond the square something can still throw a shadow into it
 const BLOCK_BYTES: usize = CASCADES * 64 + 32;
-const LOOK_MODULES: usize = 9;
-const LOOK_PIPES: usize = 9;
+const LOOK_MODULES: usize = 10;
+const LOOK_PIPES: usize = 10;
 // the block of the time of day (shaders/night.glsl): 11 vectors and the lamps
 pub const DAY_LAMPS: usize = 48;
 pub const DAY_HEAD: usize = 11;
@@ -36,6 +36,7 @@ const P_FAR: usize = 5;
 const P_SHADOW: usize = 6;
 const P_SHADOW_HORDE: usize = 7;
 const P_PLANTS: usize = 8; // ground cover and the sprays of leaves (draw_plants): they receive shadows and throw none
+const P_ROADS: usize = 9; // the distant road strips, which blend by the alpha road.frag would give (look.frag with ROAD)
 
 // Something a frame drew that throws a shadow: `verts` vertices at `offset` of `buffer`, moved by `at`; with `count` above 0 a crowd of
 // that many instances whose records start at `inst` of the same buffer (a crowd has no bounding sphere: radius below 0).
@@ -78,7 +79,7 @@ pub struct Look {
     day_buf: u64,
     day_mem: u64,
     day_ptr: *mut u8,
-    day_modules: [u64; 3],
+    day_modules: [u64; 4],
     day_pipes: [u64; LOOK_PIPES],
     day_far_layout: u64, // the far set as set 0 and the look's as set 1
     // of the frame being recorded: the directions across the shadow maps, and the middle of each square
@@ -117,7 +118,7 @@ impl Look {
             day_buf: 0,
             day_mem: 0,
             day_ptr: std::ptr::null_mut(),
-            day_modules: [0u64; 3],
+            day_modules: [0u64; 4],
             day_pipes: [0u64; LOOK_PIPES],
             day_far_layout: 0,
             right: Vec3::ZERO,
@@ -153,6 +154,16 @@ impl Gpu {
     // Is the richer look on (FANG_VK_LOOK=1)? A program may want to send richer geometry then.
     pub fn look_on(&self) -> bool {
         self.look.on
+    }
+
+    // Leaves the look and its passes over the picture out of the frames that follow (`rest`), or puts them back: the same shapes in the plain
+    // light and its linear fog, which a measuring frame can read distances from. Call between frames; nothing happens without the look.
+    pub fn look_rest(&mut self, rest: bool) {
+        if self.look.pipes[0] == 0 || self.in_frame {
+            return;
+        }
+        self.look.on = !rest;
+        self.post.on = !rest;
     }
 
     // Tells the look where the renderer's origin is in the world (x and z in renderer units), so that the patterns of the ground, the
@@ -192,6 +203,7 @@ impl Gpu {
         self.look.day_modules[0] = self.shader_module(&spv::TIME_FRAG)?;
         self.look.day_modules[1] = self.shader_module(&spv::TIME_SKY_FRAG)?;
         self.look.day_modules[2] = self.shader_module(&spv::TIME_FAR_FRAG)?;
+        self.look.day_modules[3] = self.shader_module(&spv::TIME_ROAD_FRAG)?;
         let range = VkPushConstantRange { stage_flags: SHADER_STAGE_VERTEX_BIT | SHADER_STAGE_FRAGMENT_BIT, offset: 0, size: FRAME_PUSH_BYTES };
         let sets: [u64; 2] = [self.set_layout, self.look.set_layout];
         let linfo = VkPipelineLayoutCreateInfo {
@@ -210,7 +222,7 @@ impl Gpu {
         self.look.day_far_layout = layout;
         let m = self.look.day_modules;
         let mut pipes = [0u64; LOOK_PIPES];
-        let made = self.make_look_pipelines(m[0], m[1], m[2], layout, &mut pipes);
+        let made = self.make_look_pipelines(m[0], m[3], m[1], m[2], layout, &mut pipes);
         self.look.day_pipes = pipes;
         made
     }
@@ -418,23 +430,25 @@ impl Gpu {
         self.look.modules[6] = self.shader_module(&spv::SHADOW_VERT)?;
         self.look.modules[7] = self.shader_module(&spv::SHADOW_HORDE_VERT)?;
         self.look.modules[8] = self.shader_module(&spv::PLANT_VERT)?;
+        self.look.modules[9] = self.shader_module(&spv::LOOK_ROAD_FRAG)?;
         let m = self.look.modules;
         let mut pipes = [0u64; LOOK_PIPES];
         let far_layout = self.far_layout;
-        let made = self.make_look_pipelines(m[0], m[4], m[5], far_layout, &mut pipes);
+        let made = self.make_look_pipelines(m[0], m[9], m[4], m[5], far_layout, &mut pipes);
         // a failed call may still have made some of them, so keep whatever handles there are
         self.look.pipes = pipes;
         made
     }
 
-    // The pipelines of the look with these fragment shaders (scenery, sky, far pass) into `pipes`.
-    fn make_look_pipelines(&mut self, scenery: u64, sky: u64, far: u64, far_layout: u64, pipes: &mut [u64; LOOK_PIPES]) -> Result<(), String> {
+    // The pipelines of the look with these fragment shaders (scenery, distant roads, sky, far pass) into `pipes`.
+    fn make_look_pipelines(&mut self, scenery: u64, road: u64, sky: u64, far: u64, far_layout: u64, pipes: &mut [u64; LOOK_PIPES]) -> Result<(), String> {
         let m = self.look.modules;
         let (v, f) = (SHADER_STAGE_VERTEX_BIT, SHADER_STAGE_FRAGMENT_BIT);
         let s_sky: [VkPipelineShaderStageCreateInfo; 2] = [stage(v, self.modules[2]), stage(f, sky)];
         let s_world: [VkPipelineShaderStageCreateInfo; 2] = [stage(v, m[1]), stage(f, scenery)];
         let s_horde: [VkPipelineShaderStageCreateInfo; 2] = [stage(v, m[2]), stage(f, scenery)];
         let s_trees: [VkPipelineShaderStageCreateInfo; 2] = [stage(v, m[3]), stage(f, scenery)];
+        let s_roads: [VkPipelineShaderStageCreateInfo; 2] = [stage(v, m[3]), stage(f, road)];
         let s_far: [VkPipelineShaderStageCreateInfo; 2] = [stage(v, self.modules[2]), stage(f, far)];
         let s_plants: [VkPipelineShaderStageCreateInfo; 2] = [stage(v, m[8]), stage(f, scenery)];
         let s_shadow: [VkPipelineShaderStageCreateInfo; 1] = [stage(v, m[6])];
@@ -544,6 +558,14 @@ impl Gpu {
         let blend = VkPipelineColorBlendStateCreateInfo { s_type: STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO, p_next: null(), flags: 0, logic_op_enable: FALSE, logic_op: LOGIC_OP_COPY, attachment_count: 1, p_attachments: &att, blend_constants: [0.0; 4] };
         let mut blend_on = blend;
         blend_on.p_attachments = &att_on;
+        let mut att_road = att; // by the shader's alpha; the picture's own alpha, the glow, stays
+        att_road.blend_enable = TRUE;
+        att_road.src_color_blend_factor = BLEND_SRC_ALPHA;
+        att_road.dst_color_blend_factor = BLEND_ONE_MINUS_SRC_ALPHA;
+        att_road.src_alpha_blend_factor = BLEND_FACTOR_ZERO;
+        att_road.dst_alpha_blend_factor = BLEND_FACTOR_ONE;
+        let mut blend_road = blend;
+        blend_road.p_attachments = &att_road;
         let mut blend_none = blend;
         blend_none.attachment_count = 0;
         blend_none.p_attachments = null();
@@ -581,6 +603,9 @@ impl Gpu {
         infos[P_BLEND].p_dynamic_state = &dyn3 as *const VkPipelineDynamicStateCreateInfo as *const u8;
         infos[P_TREES].p_stages = s_trees.as_ptr();
         infos[P_TREES].p_vertex_input_state = &in_trees;
+        infos[P_ROADS].p_stages = s_roads.as_ptr();
+        infos[P_ROADS].p_vertex_input_state = &in_trees;
+        infos[P_ROADS].p_color_blend_state = &blend_road;
         // the plants' instance records are the stand-in trees' (mesh.rs TreeInstance); blades and leaves are seen from both sides
         infos[P_PLANTS].p_stages = s_plants.as_ptr();
         infos[P_PLANTS].p_vertex_input_state = &in_trees;
@@ -615,6 +640,8 @@ impl Gpu {
             P_BLEND
         } else if which == BOUND_TREES {
             P_TREES
+        } else if which == BOUND_ROADS {
+            P_ROADS
         } else if which == BOUND_PLANTS {
             P_PLANTS
         } else {
@@ -858,7 +885,7 @@ impl Gpu {
                 vkDestroyPipeline(d, self.look.pipes[i], null());
                 vkDestroyPipeline(d, self.look.day_pipes[i], null());
             }
-            for i in 0..3 {
+            for i in 0..4 {
                 vkDestroyShaderModule(d, self.look.day_modules[i], null());
             }
             vkDestroyPipelineLayout(d, self.look.day_far_layout, null());

@@ -45,6 +45,12 @@ camel() { # the C member name of a Rust field: Vulkan's are camelCase (snake_cas
   while read -r name val; do
     echo "  if ((unsigned long long)($name) != (unsigned long long)(${val}ULL)) { printf(\"constant mismatch: $name is %llu in the header, ${val} in xcb.rs\\n\", (unsigned long long)($name)); bad++; }"
   done
+  # the offsets sys.rs writes by hand into VkPhysicalDeviceLimits (only its first fields are in the struct there)
+  for pair in LIMITS_COMPUTE_WORK_GROUP_COUNT_AT:maxComputeWorkGroupCount LIMITS_COMPUTE_WORK_GROUP_INVOCATIONS_AT:maxComputeWorkGroupInvocations LIMITS_COMPUTE_WORK_GROUP_SIZE_AT:maxComputeWorkGroupSize; do
+    name=${pair%%:*}; member=${pair##*:}
+    val=$(sed -n -E "s/^pub const $name: usize = ([0-9]+);.*/\1/p" "$SYS")
+    echo "  if (offsetof(VkPhysicalDeviceLimits, $member) != ${val:-0}) { printf(\"offset of $member is %zu in the header, ${val:-missing} in sys.rs\\n\", offsetof(VkPhysicalDeviceLimits, $member)); bad++; }"
+  done
   echo '  printf("constants checked\n");'
   for s in $structs; do echo "  printf(\"S $s %zu %zu\\n\", sizeof($s), (size_t)_Alignof($s));"; done
   while read -r s f; do

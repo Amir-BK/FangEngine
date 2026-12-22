@@ -28,6 +28,8 @@
 //  * size: the roof's colour (2 bits, an index into the palette's four), then the roof's rise in steps of RISE_STEP (6 bits).
 // A house's size is DIM_MIN + DIM_STEP * code; a hangar's BIG_MIN + BIG_STEP * code, and its walls are HANGAR_WALL + 10 high.
 
+use fang::batch::MAT_BRICK;
+use fang::color::Color;
 use worldgen::airfield::Airfield;
 use worldgen::hash::Seed;
 use worldgen::organic::OLot;
@@ -39,7 +41,7 @@ use worldgen::zones::{lake_for_region, Lake, REGION};
 use crate::farforest::{in_town, town_reaches, towns_near, TreeInst, SPAN_GU, TILE_GU};
 use crate::farmap::{Layer, LAKE_SHARE};
 use crate::gfx::Pal;
-use crate::town::{far_rise, grid_spec_of, house_centre, organic_spec_of, HouseSpec};
+use crate::town::{far_rise, grid_spec_of, house_centre, organic_spec_of, wall_material, HouseSpec};
 
 pub const MARGIN_GU: f64 = 1000.0; // how far outside its tile's corner the record's frame starts
 pub const POS_STEP: f64 = SPAN_GU / 4096.0; // a step of x and z
@@ -104,7 +106,10 @@ fn house(s: &HouseSpec, ground: f64, pal: &Pal) -> Block {
     // the ridge runs along the lot's lateral axis (-fy, fx) for a lateral ridge or a flat roof, else along the front (fx, fy)
     let along_lateral = s.ridge_lat || !s.pitched;
     let (dx, dy, along, across) = if along_lateral { (-s.fy, s.fx, s.w, s.d) } else { (s.fx, s.fy, s.d, s.w) };
-    let c = pal.walls[s.wi];
+    let mut c = pal.walls[s.wi];
+    if pal.rich && wall_material(s) == MAT_BRICK {
+        c = Color::rgb(c.scaled(0.963).r, c.scaled(0.828).g, c.scaled(0.768).b); // look.frag's bricks seen from afar (far_brick)
+    }
     Block { x: cx, y: cy, dx: dx, dy: dy, along: code(along, DIM_MIN, DIM_STEP), across: code(across, DIM_MIN, DIM_STEP), storeys: (s.storeys - 1).max(0).min(2) as u32, rise: far_rise(s), floor: s.base - 10.0, ground: ground, wall: [c.r, c.g, c.b], roof: s.ri }
 }
 

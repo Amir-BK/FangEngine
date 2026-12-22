@@ -4,11 +4,11 @@
 // point of the world has the same height and colour in every map that covers it, and re-centring the map moves nothing). Heights and
 // colours are pure functions of the seed and the point (no `Ctx`, which costs a few milliseconds a chunk):
 //   height: the long-wave altitude and the hill layer of the legacy field (the hills' regional factor guessed from the biome and the
-//           forest share), plus the mountain layer when it is on; flat in the lakes, and the hills low beside them as the chunks have them;
-//   colour: the middle grass tone with a slow patchwork of lush and dry, the three biome grounds blended by weight, then
-//           relief_colour and mountain_colour by height and slope exactly as chunk.rs does, as 8-bit sRGB (what the vertices
-//           hold); the alpha byte is the share of forest, which the shader tints in with distance (from the edge of the chunk view,
-//           where the ground between the trees is the bare ground colour).
+//           forest share), plus the mountain layer when it is on; flat in the lakes, and the hills low beside them, roads and lots as the chunks have them (airfields excepted);
+//   colour: the mean of the chunks' ground patches (`Means`, all of them smaller than a texel), the three biome grounds blended by
+//           weight, then relief_colour and mountain_colour by height and slope exactly as chunk.rs does, as 8-bit sRGB (what the
+//           vertices hold); the alpha byte is the share of forest, which the shader tints in beyond the stand-in trees. The variation
+//           round the mean is the shader's (far.frag: the chunks' own patches near the join, a slow patchwork farther out).
 // A bake takes a few rows a call (`FarBaker::step`), so the host spreads it over frames by count: no clock in here. No drawing.
 //
 // Water. A lake is one to three texels across and has two to four lobes, smaller than a texel, so no map at this spacing can hold its shape.
@@ -19,12 +19,13 @@
 // a map has tens of thousands. The warp cannot be added back: its wavelengths are multiples of the fitted radius.
 
 use worldgen::biome::{field_weights, Weights};
-use worldgen::colour::{mix3, mountain_colour, relief_colour, Look, Rgb};
+use worldgen::colour::{cover_colour, grass_colour, mix3, mountain_colour, pow24, relief_colour, Look, Rgb};
 use worldgen::hash::Seed;
 use worldgen::noise::{clamp01, smooth, soft_min, vnoise2};
 use worldgen::relief;
 use worldgen::rng::MixRng;
-use worldgen::terrain::{altitude_with, hills_raw, spawn_mask, FLAT_WATER, GUARD, HEIGHT_SCALE, HILL_CAP, REACH};
+use worldgen::roads::{build_town, connector, hub, lot_at, region_of, town_at, Lattice, FOOTPRINT_EXTRA, GW, KIND_STREET, MARGIN, OMT_F, TOWN_REGION, WN};
+use worldgen::terrain::{altitude_with, hills_raw, rect_distance, spawn_mask, BANK, FLAT_ROAD, FLAT_WATER, GUARD, HEIGHT_SCALE, HILL_CAP, REACH};
 use worldgen::water::{cos64, sin64, SHORE_INSET};
 use worldgen::zones::{forest_score, lake_for_region, Lake, Lobes, REGION};
 
@@ -51,6 +52,22 @@ const SHORE_KEEP: f64 = 330.0; // how far out from the water `ground_at` still c
 //   7..16  the other three lobes: centre x and y from the lake's centre as (b / 127.5 - 1) main radii, radius as b / 255 main radii
 pub const LAKE_REGIONS: usize = 513; // N * TEXEL / REGION + 1 (far.frag has it too)
 pub const LAKE_BYTES: usize = 16;
+
+// The flat ground round roads and lots (FarBaker: the functions from towns_reach on)
+const ROOM_FULL: u16 = 2859; // REACH - GUARD, rounded up: no road or lot near
+const ROAD_KEEP: f64 = 120.0 + FLAT_ROAD + GUARD; // the hills have no room this close to a road's centre line
+const PAD_KEEP: f64 = BANK + GUARD; // nor this close to a lot
+const TOWNS_PER_ROW: usize = 8; // town regions stamped for every row of the map that a call of step asks for
+
+// What `FarBaker::step_budget` counts, in units of about a quarter of a microsecond (rustc -O on a desktop CPU): a texel's height,
+// a texel's colour, what a colour texel on a mountain costs on top (relief::slope_at), filling one more row of the lake table, and
+// stamping the streets and lots of a town region.
+const COST_HEIGHT: usize = 2;
+const COST_COLOUR: usize = 1;
+const COST_MOUNTAIN: usize = 2;
+const COST_LAKES: usize = 1300;
+const COST_TOWN: usize = 100; // the mean of a map's town regions; one with a town costs up to four times it
+const SEGMENT: usize = 256; // texels of a row made between two looks at the budget
 
 pub const KIND_R16: u32 = 0; // pack_height: R16_UNORM
 pub const KIND_R32: u32 = 1; // R32_SFLOAT, the same 0..1 value
@@ -202,8 +219,13 @@ impl Layer {
 
 // The height texels as the bytes of a texture of the given kind (KIND_*), N x N texels, rows from the top (low y first).
 pub fn pack_height(layer: &Layer, kind: u32, out: &mut Vec<u8>) {
+    pack_height_rows(layer, kind, 0, N, out);
+}
+
+// The same for the rows j0 to j1 (not included) only.
+pub fn pack_height_rows(layer: &Layer, kind: u32, j0: usize, j1: usize, out: &mut Vec<u8>) {
     out.clear();
-    for k in 0..(N * N) {
+    for k in (j0 * N)..(j1 * N) {
         let v = layer.height[k];
         if kind == KIND_R16 {
             out.push((v & 255) as u8);
@@ -245,27 +267,62 @@ pub fn point_height(seed: &Seed, x: f64, y: f64, w: &Weights, forest: f64, water
     h.max(0.0)
 }
 
-// The ground colour of a point before the relief tones (linear): the middle grass tone, patches of lush and dry on a 6 km scale (the
-// small patches of the chunks average out), the biome grounds blended by weight.
-pub fn base_colour(seed: &Seed, look: &Look, x: f64, y: f64, w: &Weights) -> Rgb {
-    let o = (seed.sh % 997) as f64;
-    let n = vnoise2(x / 6000.0 + 3.0 + o, y / 6000.0 - 5.0 - o * 0.37, 51);
-    let mut c = mix3(look.tones[1], look.cover_soil, 0.12); // the chunks' patches of litter and bare soil, on average
-    if n > 0.5 {
-        c = mix3(c, look.cover_lush, (n - 0.5) * 0.7);
-    } else {
-        c = mix3(c, look.cover_dry, (0.5 - n) * 0.5);
+// The mean colour of each biome ground over the patches of the chunks (all of them smaller than a texel), as the screen averages them: the
+// mean of the 8-bit sRGB vertex colours, turned back to linear so that the relief tones apply as they do in chunk.rs. `grass` is the
+// temperate mean as sRGB 0..1 (far.frag lays the patches' variation round it near the join).
+#[derive(Clone, Copy)]
+pub struct Means {
+    pub temperate: Rgb,
+    pub sand: Rgb,
+    pub swamp: Rgb,
+    pub grass: [f32; 3],
+    pub made: bool,
+}
+
+const MEAN_SIDE: usize = 64; // MEAN_SIDE x MEAN_SIDE points, MEAN_STEP units apart, of a world of its own (not the map's: every map the same)
+const MEAN_STEP: f64 = 997.0;
+
+pub fn ground_means(pal: &Pal, look: &Look) -> Means {
+    let seed = Seed::new("far");
+    let mut sum = [[0.0f64; 3]; 3];
+    for j in 0..MEAN_SIDE {
+        for i in 0..MEAN_SIDE {
+            let x = (i as f64) * MEAN_STEP;
+            let y = (j as f64) * MEAN_STEP;
+            let patch = vnoise2(x / 500.0 + 3.0, y / 500.0 - 7.0, 5);
+            let c = [
+                pal.c(cover_colour(&seed, x, y, grass_colour(&seed, x, y, &look.tones), look)),
+                pal.c(mix3(grass_colour(&seed, x, y, &look.sand), look.ochre, (patch - 0.55).max(0.0) * 1.6)),
+                pal.c(grass_colour(&seed, x, y, &look.swamp)),
+            ];
+            for k in 0..3 {
+                sum[k][0] += c[k].r as f64;
+                sum[k][1] += c[k].g as f64;
+                sum[k][2] += c[k].b as f64;
+            }
+        }
     }
+    let mut enc = [[0.0f64; 3]; 3]; // sRGB 0..1
+    let mut lin = [[0.0f64; 3]; 3];
+    for k in 0..3 {
+        for n in 0..3 {
+            enc[k][n] = sum[k][n] / ((MEAN_SIDE * MEAN_SIDE) as f64) / 255.0;
+            lin[k][n] = pow24((enc[k][n] + 0.055) / 1.055); // (every ground colour is above the curve's linear foot)
+        }
+    }
+    Means { temperate: lin[0], sand: lin[1], swamp: lin[2], grass: [enc[0][0] as f32, enc[0][1] as f32, enc[0][2] as f32], made: true }
+}
+
+// The ground colour of a point before the relief tones (linear): the biome grounds' means blended by weight, as land_colour blends them.
+fn base_colour(m: &Means, w: &Weights) -> Rgb {
     let wd = w.desert;
     let ws = w.swamp;
-    if wd > 0.0 || ws > 0.0 {
-        let patch = vnoise2(x / 7000.0 + 3.0, y / 7000.0 - 7.0, 5);
-        let sand = mix3(look.sand[1], look.ochre, (patch - 0.55).max(0.0) * 0.8);
-        let olive = look.swamp[1];
-        let wt = 1.0 - wd - ws;
-        c = [c[0] * wt + sand[0] * wd + olive[0] * ws, c[1] * wt + sand[1] * wd + olive[1] * ws, c[2] * wt + sand[2] * wd + olive[2] * ws];
+    let c = m.temperate;
+    if wd <= 0.0 && ws <= 0.0 {
+        return c;
     }
-    c
+    let wt = 1.0 - wd - ws;
+    [c[0] * wt + m.sand[0] * wd + m.swamp[0] * ws, c[1] * wt + m.sand[1] * wd + m.swamp[1] * ws, c[2] * wt + m.sand[2] * wd + m.swamp[2] * ws]
 }
 
 // A lake as the far map draws it: the lobes of the chunks' water-field, without its warp, as its record in the lake table says.
@@ -360,21 +417,43 @@ fn shore_distance(l: &FarLake, x: f64, y: f64) -> f64 {
     s
 }
 
-// The baker: a map being made in `back` while `front` is the one in use. Rows are made `step` at a time (heights one row ahead of the
-// colours, which need the neighbouring rows for the slope).
+// The town region that holds world coordinate c (either axis).
+fn region_at(c: f64) -> i32 {
+    region_of((c / OMT_F).floor() as i32)
+}
+
+// A lattice window with one street cell, west of its middle: what lot_at is asked about a cell that is beside a street.
+fn street_window() -> Lattice {
+    let mut l = Lattice::empty();
+    l.kind[WN as usize] = KIND_STREET;
+    l
+}
+
+// The baker: a map being made in `back` while `front` is the one in use. Rows are made a few at a time (`step`) or in pieces of rows
+// by a cost budget (`step_budget`): heights one row ahead of the colours, which need the neighbouring rows for the slope.
 pub struct FarBaker {
     pub front: Layer,
     pub back: Layer,
     pub active: bool,
     pub h_rows: usize, // rows of `back` with their heights
     pub c_rows: usize, // rows of `back` with their colours
+    h_cols: usize,     // texels of row h_rows made by step_budget so far, and of row c_rows
+    c_cols: usize,
     seed: Seed,
     look: Look,
+    pub means: Means, // made at the first step
     lobes: Lobes,
     lake_ry: i32,
     lake_rx0: i32,
     lake_nreg: usize,
     lakes: Vec<FarLake>, // the lake of each region round the current row of regions, 3 rows
+    room: Vec<u16>, // N x N: how far the hills at a texel are from the nearest road or lot, game units (ROOM_FULL: free)
+    beside: Lattice, // a window with one street cell, west of its middle: what lot_at is asked about a cell beside a street
+    town_rx0: i32, // the town regions that reach the map: the first, how many a row and in all, and how many are stamped
+    town_ry0: i32,
+    town_cols: usize,
+    town_count: usize,
+    town_next: usize,
 }
 
 impl FarBaker {
@@ -385,13 +464,23 @@ impl FarBaker {
             active: false,
             h_rows: 0,
             c_rows: 0,
+            h_cols: 0,
+            c_cols: 0,
             seed: Seed::new("far"),
             look: Look::new(),
+            means: Means { temperate: [0.0; 3], sand: [0.0; 3], swamp: [0.0; 3], grass: [0.0; 3], made: false },
             lobes: Lobes::new(),
             lake_ry: 0,
             lake_rx0: 0,
             lake_nreg: 0,
             lakes: Vec::new(),
+            room: vec![ROOM_FULL; N * N],
+            beside: street_window(),
+            town_rx0: 0,
+            town_ry0: 0,
+            town_cols: 1,
+            town_count: 0,
+            town_next: 0,
         }
     }
 
@@ -409,10 +498,24 @@ impl FarBaker {
         self.back.relief = seed.relief;
         self.back.valid = false;
         self.active = true;
+        // a bake thrown away half way leaves stamps in the rows it did not reach (the rows made have been cleared one by one)
+        if self.town_next > 0 && self.h_rows < N {
+            for k in 0..self.room.len() {
+                self.room[k] = ROOM_FULL;
+            }
+        }
         self.h_rows = 0;
         self.c_rows = 0;
+        self.h_cols = 0;
+        self.c_cols = 0;
         self.lake_ry = 0x7fffffff;
         self.lobes = Lobes::new();
+        // the town regions that reach the map: those under it and one more on every side
+        self.town_rx0 = region_at(self.back.ox) - 1;
+        self.town_ry0 = region_at(self.back.oy) - 1;
+        self.town_cols = (region_at(self.back.ox + extent()) + 2 - self.town_rx0).max(1) as usize;
+        self.town_count = self.town_cols * ((region_at(self.back.oy + extent()) + 2 - self.town_ry0).max(1) as usize);
+        self.town_next = 0;
     }
 
     // Makes up to `rows` more rows; true when the map is complete (call `swap` then).
@@ -420,17 +523,22 @@ impl FarBaker {
         if !self.active {
             return false;
         }
+        if !self.means.made {
+            self.means = ground_means(pal, &self.look);
+        }
+        // the town regions first, ahead of the rows: a row waits until those round it are in (the first calls of a bake make no row)
+        self.stamp_towns(rows.min(N) * TOWNS_PER_ROW);
         let hend = (self.h_rows + rows).min(N);
-        while self.h_rows < hend {
+        while self.h_rows < hend && self.towns_reach(self.h_rows) {
             let j = self.h_rows;
-            self.height_row(j);
+            self.height_row(j, 0, N);
             self.h_rows += 1;
         }
         // a colour row needs the heights of the row after it (unless it is the last)
         let cend = if self.h_rows >= N { N } else { self.h_rows.max(1) - 1 };
         while self.c_rows < cend {
             let j = self.c_rows;
-            self.colour_row(pal, j);
+            self.colour_row(pal, j, 0, N);
             self.c_rows += 1;
         }
         if self.c_rows >= N {
@@ -438,6 +546,69 @@ impl FarBaker {
             return true;
         }
         false
+    }
+
+    // Makes about `budget` cost units (see COST_HEIGHT) more of the map, in pieces of a row, so that a step costs about the same
+    // wherever it falls; true when the map is complete. The map is the same whatever the budgets. Not to be mixed with `step` within
+    // one bake.
+    pub fn step_budget(&mut self, pal: &Pal, budget: usize) -> bool {
+        if !self.active {
+            return false;
+        }
+        if !self.means.made {
+            self.means = ground_means(pal, &self.look);
+        }
+        let mut spent = 0usize;
+        while spent < budget && self.c_rows < N {
+            // a colour row needs the heights of the row after it (unless it is the last)
+            let cend = if self.h_rows >= N { N } else { self.h_rows.max(1) - 1 };
+            if self.c_rows < cend {
+                let j = self.c_rows;
+                let i0 = self.c_cols;
+                let i1 = (i0 + SEGMENT).min(N);
+                let mountain = self.colour_row(pal, j, i0, i1);
+                spent += (i1 - i0) * COST_COLOUR + mountain * COST_MOUNTAIN;
+                self.c_cols = i1;
+                if i1 >= N {
+                    self.c_cols = 0;
+                    self.c_rows += 1;
+                }
+            } else if self.h_cols == 0 && !self.towns_reach(self.h_rows) {
+                // the town regions round the next row come first
+                self.stamp_towns(1);
+                spent += COST_TOWN;
+            } else {
+                let j = self.h_rows;
+                let i0 = self.h_cols;
+                let i1 = (i0 + SEGMENT).min(N);
+                if i0 == 0 {
+                    let y = self.back.oy + ((j as f64) + 0.5) * TEXEL;
+                    if (y / REGION).floor() as i32 != self.lake_ry {
+                        // the first row of a bake fills all three rows of the table, later ones slide it by one
+                        spent += if j == 0 { 3 * COST_LAKES } else { COST_LAKES };
+                    }
+                }
+                self.height_row(j, i0, i1);
+                spent += (i1 - i0) * COST_HEIGHT;
+                self.h_cols = i1;
+                if i1 >= N {
+                    self.h_cols = 0;
+                    self.h_rows += 1;
+                }
+            }
+        }
+        if self.c_rows >= N {
+            self.back.valid = true;
+            return true;
+        }
+        false
+    }
+
+    // What is left of the bake in cost units, without the extras for mountains and the lake table (under a tenth more on the maps
+    // measured).
+    pub fn cost_left(&self) -> usize {
+        ((N - self.h_rows) * N - self.h_cols) * COST_HEIGHT + ((N - self.c_rows) * N - self.c_cols) * COST_COLOUR
+            + (self.town_count - self.town_next) * COST_TOWN
     }
 
     // The finished map becomes the one in use.
@@ -462,6 +633,137 @@ impl FarBaker {
         let cx = self.front.ox + extent() * 0.5;
         let cy = self.front.oy + extent() * 0.5;
         (x - cx).abs() <= reach && (y - cy).abs() <= reach
+    }
+
+    // ---- The flat ground of the settlements. The chunks hold the hills down round roads and lots (terrain.rs, relief_node: the hills'
+    // room is the distance to the nearest road less its margin, or to the nearest lot pad less its bank), which puts a town's floor
+    // metres below the free hills. So does the map: before a row of heights is made, the town regions round it have stamped the room
+    // they leave into `room`. The roads are the grid's (every town's streets and the country connectors); the lots are the chunks' own rolls (lot_at) for
+    // every cell beside a street and beside a connector inside a town (countryside lots, one cell in twenty beside a road, are left
+    // out). Not flattened: airfields (placing one takes about 12 ms) and the free-angle streets of organic towns (the baker does not
+    // know of that switch: the ground is flattened along the grid streets the town would have had).
+
+    // Has every town region that reaches row j of the map been stamped? (Its own row of regions and one on each side.)
+    fn towns_reach(&self, j: usize) -> bool {
+        let y = self.back.oy + ((j as f64) + 0.5) * TEXEL;
+        let rows = (region_of((y / OMT_F).floor() as i32) + 1 - self.town_ry0 + 1).max(0) as usize;
+        self.town_next >= (rows * self.town_cols).min(self.town_count)
+    }
+
+    // Stamps up to `count` more town regions, row by row from the lowest y.
+    fn stamp_towns(&mut self, count: usize) {
+        let end = (self.town_next + count).min(self.town_count);
+        while self.town_next < end {
+            let tx = self.town_rx0 + ((self.town_next % self.town_cols) as i32);
+            let ty = self.town_ry0 + ((self.town_next / self.town_cols) as i32);
+            self.stamp_town(tx, ty);
+            self.stamp_connectors(tx, ty);
+            self.town_next += 1;
+        }
+    }
+
+    // The streets of the town of region (tx, ty), and the lots beside them.
+    fn stamp_town(&mut self, tx: i32, ty: i32) {
+        let t = town_at(&self.seed, tx, ty);
+        if !t.ok {
+            return;
+        }
+        let g = build_town(&self.seed, &t);
+        let lo_x = tx * TOWN_REGION - TOWN_REGION / 2 + MARGIN;
+        let lo_y = ty * TOWN_REGION - TOWN_REGION / 2 + MARGIN;
+        for y in (lo_y - 1)..(lo_y + GW + 1) {
+            for x in (lo_x - 1)..(lo_x + GW + 1) {
+                if g.has(x, y) {
+                    let cx = (x as f64) * OMT_F;
+                    let cy = (y as f64) * OMT_F;
+                    if g.has(x + 1, y) {
+                        self.stamp(cx, cy, cx + OMT_F, cy, ROAD_KEEP);
+                    }
+                    if g.has(x, y + 1) {
+                        self.stamp(cx, cy, cx, cy + OMT_F, ROAD_KEEP);
+                    }
+                } else if g.has(x - 1, y) || g.has(x + 1, y) || g.has(x, y - 1) || g.has(x, y + 1) {
+                    self.stamp_lot(x, y);
+                }
+            }
+        }
+    }
+
+    // The lot of the cell (x, y), which is beside a street, if the chunks' rule puts a house there (lot_at's roll).
+    fn stamp_lot(&mut self, x: i32, y: i32) {
+        self.beside.x0 = x - 1;
+        self.beside.y0 = y - 1;
+        if lot_at(&self.seed, &self.beside, x, y).ok {
+            let cx = (x as f64) * OMT_F;
+            let cy = (y as f64) * OMT_F;
+            let half = 0.5 * OMT_F;
+            self.stamp(cx - half, cy - half, cx + half, cy + half, PAD_KEEP);
+        }
+    }
+
+    // The connectors from region (tx, ty)'s hub to the next one east and south, with the lots beside them inside the two towns.
+    fn stamp_connectors(&mut self, tx: i32, ty: i32) {
+        let a = hub(&self.seed, tx, ty);
+        for pass in 0..2 {
+            let (nx, ny) = if pass == 0 { (tx + 1, ty) } else { (tx, ty + 1) };
+            let e = hub(&self.seed, nx, ny);
+            let runs = connector(&self.seed, a.0, a.1, e.0, e.1, pass == 0);
+            if runs.n == 0 {
+                continue;
+            }
+            let towns = [town_at(&self.seed, tx, ty), town_at(&self.seed, nx, ny)];
+            for q in 0..runs.n.min(3) {
+                let r = runs.r[q];
+                let x0 = r[0].min(r[2]);
+                let y0 = r[1].min(r[3]);
+                let x1 = r[0].max(r[2]);
+                let y1 = r[1].max(r[3]);
+                self.stamp((x0 as f64) * OMT_F, (y0 as f64) * OMT_F, (x1 as f64) * OMT_F, (y1 as f64) * OMT_F, ROAD_KEEP);
+                for k in 0..2 {
+                    let t = towns[k];
+                    if !t.ok {
+                        continue;
+                    }
+                    // inside the town's footprint the run is a street: the lots on both sides of it
+                    let f = t.size + (FOOTPRINT_EXTRA as i32);
+                    let flat = y0 == y1;
+                    for y in y0.max(t.cy - f)..(y1.min(t.cy + f) + 1) {
+                        for x in x0.max(t.cx - f)..(x1.min(t.cx + f) + 1) {
+                            let (sx, sy) = if flat { (0, 1) } else { (1, 0) };
+                            self.stamp_lot(x - sx, y - sy);
+                            self.stamp_lot(x + sx, y + sy);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // Lowers the room of the texels (of the rows not yet made) near the rectangle [x0, y0, x1, y1] (a road: a flat one) to their
+    // distance from it less `keep`.
+    fn stamp(&mut self, x0: f64, y0: f64, x1: f64, y1: f64, keep: f64) {
+        let reach = keep + (ROOM_FULL as f64);
+        let ox = self.back.ox;
+        let oy = self.back.oy;
+        let last = (N - 1) as f64;
+        let ia = ((x0 - reach - ox) / TEXEL - 0.5).ceil().max(0.0);
+        let ib = ((x1 + reach - ox) / TEXEL - 0.5).floor().min(last);
+        let ja = ((y0 - reach - oy) / TEXEL - 0.5).ceil().max(self.h_rows as f64);
+        let jb = ((y1 + reach - oy) / TEXEL - 0.5).floor().min(last);
+        if ia > ib || ja > jb {
+            return;
+        }
+        for j in (ja as usize)..((jb as usize) + 1) {
+            let y = oy + ((j as f64) + 0.5) * TEXEL;
+            for i in (ia as usize)..((ib as usize) + 1) {
+                let x = ox + ((i as f64) + 0.5) * TEXEL;
+                let d = (rect_distance(x, y, x0, y0, x1, y1) - keep).max(0.0);
+                let k = j * N + i;
+                if k < self.room.len() && d < (self.room[k] as f64) {
+                    self.room[k] = d as u16;
+                }
+            }
+        }
     }
 
     // The lake discs of the three rows of regions round the one that holds world y (the altitude falls off to 0 within 8 km of water, a
@@ -553,12 +855,13 @@ impl FarBaker {
         [disc, shore]
     }
 
-    fn height_row(&mut self, j: usize) {
+    // The texels i0 to i1 (not included) of row j.
+    fn height_row(&mut self, j: usize, i0: usize, i1: usize) {
         let jj = j.min(N - 1);
         let y = self.back.oy + ((jj as f64) + 0.5) * TEXEL;
         self.ensure_lakes(y);
         let seed = self.seed;
-        for i in 0..N {
+        for i in i0..i1 {
             let x = self.back.ox + ((i as f64) + 0.5) * TEXEL;
             let w = field_weights(seed.sh, x, y);
             let fo = forest_share(&seed, &mut self.lobes, x, y);
@@ -566,6 +869,9 @@ impl FarBaker {
             // flat in the water, and the hills held down beside it by the chunks' own rule (terrain.rs, relief_node)
             let water_d = if lk[1] <= 0.0 { 0.0 } else { lk[0] };
             let hill_d = (lk[1] - LAKE_COVER - FLAT_WATER - GUARD).max(0.0).min(REACH - GUARD);
+            // and beside roads and lots (the stamps of the town regions; the row's room is free again for the next bake)
+            let hill_d = hill_d.min(self.room[jj * N + i] as f64);
+            self.room[jj * N + i] = ROOM_FULL;
             let h = point_height(&seed, x, y, &w, fo, water_d, hill_d);
             let s = ((h + HZERO) / HSPAN * 65535.0 + 0.5).max(0.0).min(65535.0);
             self.back.height[jj * N + i] = s as u16;
@@ -573,11 +879,13 @@ impl FarBaker {
         }
     }
 
-    fn colour_row(&mut self, pal: &Pal, j: usize) {
+    // The texels i0 to i1 (not included) of row j; how many of them are on a mountain.
+    fn colour_row(&mut self, pal: &Pal, j: usize, i0: usize, i1: usize) -> usize {
         let jj = j.min(N - 1);
         let y = self.back.oy + ((jj as f64) + 0.5) * TEXEL;
         let seed = self.seed;
-        for i in 0..N {
+        let mut mountain = 0usize;
+        for i in i0..i1 {
             let x = self.back.ox + ((i as f64) + 0.5) * TEXEL;
             let ii = i as i32;
             let jv = jj as i32;
@@ -590,10 +898,11 @@ impl FarBaker {
                 mount = relief::slope_at(seed.sh, x, y);
                 if mount >= 0.0 {
                     slope = mount;
+                    mountain += 1;
                 }
             }
             let w = field_weights(seed.sh, x, y);
-            let c0 = base_colour(&seed, &self.look, x, y, &w);
+            let c0 = base_colour(&self.means, &w);
             let mut c = relief_colour(c0, h, slope, &self.look, HEIGHT_SCALE);
             if mount >= 0.0 {
                 c = mountain_colour(c, h, mount, vnoise2(x / 800.0, y / 800.0, 41), 0.5, &self.look);
@@ -604,5 +913,6 @@ impl FarBaker {
             self.back.color[k + 1] = col.g;
             self.back.color[k + 2] = col.b;
         }
+        mountain
     }
 }

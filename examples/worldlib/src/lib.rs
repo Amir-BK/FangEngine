@@ -32,4 +32,5 @@ pub mod shapes;
 pub mod street;
 pub mod town;
 pub mod townprops;
+pub mod traffic;
 pub mod world;

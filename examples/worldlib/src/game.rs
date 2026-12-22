@@ -29,6 +29,7 @@
 //   gets in (the plane keeps F when it is nearer): up / down or W / S drive and brake (then reverse), left / right or A / D steer,
 //   space handbrake, the mouse looks around, F gets out once slow. C and G do nothing in a car.
 //   FANG_AUTOPILOT=takeoff|circuit (both binaries) boards, taxis, takes off and flies by itself; FANG_FLIGHT_CAM=chase|cockpit|flyby.
+//   FANG_TRAFFIC=n (both binaries; off by default) puts n other aeroplanes in the sky (traffic.rs).
 
 use fang::color::Color;
 use fang::font;
@@ -47,6 +48,7 @@ use crate::chunk::WATER_Y;
 use crate::flight::{self, Flight, PlaneView, GU};
 use crate::obstacle::Obstacle;
 use crate::onslaught::{self, Onslaught};
+use crate::traffic::{PlayerAt, Traffic, TrafficView};
 use crate::world::{self, World};
 
 pub const SEEDS: [&str; 6] = ["dead-signal", "ashfall", "mirelands", "cinder-fork", "salt-flats", "greenwater"];
@@ -133,6 +135,7 @@ pub struct Game {
     pub onslaught: Onslaught,
     pub flight: Option<Flight>, // the aeroplane (flight.rs); present when the world has airfields
     pub cars: Option<Cars>,     // the cars (cars.rs); present with FANG_CARS=1 (enable_cars)
+    pub traffic: Option<Traffic>, // the other aeroplanes (traffic.rs); None unless set_traffic asked for some
     pub alt_cap: f64, // the free-fly camera goes no higher than this, game units
     pub host_streams: bool, // the host builds the chunks beyond the 3 x 3 itself (a timed loop, world.build_next); update() builds none
     obs_scratch: Vec<Obstacle>,
@@ -190,6 +193,7 @@ impl Game {
             onslaught: Onslaught::new(),
             flight: flight,
             cars: None,
+            traffic: None,
             alt_cap: 14000.0,
             host_streams: false,
             obs_scratch: Vec::new(),
@@ -421,6 +425,32 @@ impl Game {
         }
     }
 
+    // FANG_TRAFFIC: n other aeroplanes in the sky (0: none).
+    pub fn set_traffic(&mut self, n: usize) {
+        self.traffic = if n > 0 { Some(Traffic::new(n)) } else { None };
+    }
+
+    // The other aeroplanes to draw this frame, out to `range` game units from the camera. Call after update().
+    pub fn traffic_views(&self, range: f64) -> Vec<TrafficView> {
+        match &self.traffic {
+            Some(t) => t.views(self.ox, self.oy, (self.cam.x, self.cam.y, self.cam.alt), self.cam_orient.rotate(Vec3::new(0.0, 0.0, -1.0)), range),
+            None => Vec::new(),
+        }
+    }
+
+    // The other aeroplanes' step: after the player's plane has moved and the camera is placed.
+    fn update_traffic(&mut self, dt: f32) {
+        let mut home = None;
+        let mut player = PlayerAt { x: self.ch.x / GU, y: self.ch.y / GU, aboard: false };
+        if let Some(f) = &self.flight {
+            home = f.home;
+            player.aboard = f.aboard;
+        }
+        if let Some(t) = self.traffic.as_mut() {
+            t.update(&mut self.world, home, player, dt);
+        }
+    }
+
     // FANG_FLIGHT_CAM: "chase", "cockpit" or "flyby".
     pub fn set_flight_camera(&mut self, name: &str) {
         if let Some(f) = self.flight.as_mut() {
@@ -544,6 +574,9 @@ impl Game {
             // aboard, the plane is left behind first: the new seed has its own plane, at its own airfield
             if let Some(f) = self.flight.as_mut() {
                 f.begin(self.cam.x, self.cam.y);
+            }
+            if let Some(t) = self.traffic.as_mut() {
+                t.reset();
             }
         }
         self.prev_restart = input.restart();
@@ -855,6 +888,7 @@ impl Game {
         self.oy = oy;
         self.ground = ground;
         self.speed_now = speed_now;
+        self.update_traffic(dt);
     }
 
     // The onslaught mode's simulation for this frame (O starts and ends a run): call after update(). A separate call so that
