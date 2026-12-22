@@ -43,6 +43,7 @@ const int ENAMEL = 17;
 const int GRASS = 18;
 const int LEAF = 19;
 const int CROWN = 30; // the leaves of the branching trees (grove.vert gives them this number)
+const int FARCROWN = 31; // a branching tree's stand-in beyond the chunks (tree.vert)
 const int CARPAINT = 23;
 const int CARGLASS = 24;
 const int TAILLAMP = 25;
@@ -340,10 +341,16 @@ void main() {
         col *= 0.90 + 0.22 * lk_noise(vec2(w.x + 0.7 * w.y, w.z - 0.6 * w.y), 16.0);
         wrap = 0.45;
         through = 0.18;
-    } else if (mat == CROWN) {
+    } else if (mat == CROWN || mat == FARCROWN) {
         // light falls through leaves and from one to the next: the shaded side of a crown is a deep green, not black
         col = lk_green(col);
         col *= 0.92 + 0.20 * lk_noise(vec2(w.x + 0.7 * w.y, w.z - 0.6 * w.y), 4.0);
+        if (mat == FARCROWN) {
+            // a few smooth faces stand for a crown of thousands of leaves: clumps in the light and gaps in the shade
+            vec2 q = vec2(w.x + 0.6 * w.y, w.z - 0.8 * w.y);
+            float clumps = 0.6 * lk_noise(q, 1.0) + 0.4 * lk_noise(q + 9.0, 2.0);
+            col *= 0.96 + 1.5 * (clumps - 0.5) * clamp(1.6 - 0.8 * pixel, 0.0, 1.0);
+        }
         wrap = 0.60;
         through = 0.30;
         inner = 0.75;

@@ -249,6 +249,9 @@ void main() {
         v_rel = vec3(0.0);
         return;
     }
+    if (part < 3u) {
+        v_mat = 31.0; // look.frag's FARCROWN: lit as the trees of the chunks
+    }
 #endif
     float shape = float(packed_turn & 255u) / 255.0;
     float height = in_tint.a * 255.0 * 0.03;
