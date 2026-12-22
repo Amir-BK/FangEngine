@@ -1,7 +1,7 @@
 #!/bin/bash
 # Builds the Vulkan example (fangvk and examples/worldvk, or rattlib's examples/rollervk) with the Rattle compiler, on x86-64 Linux (WSL). Links libvulkan and libxcb.
 # Usage: bash tools/build-vk.sh [-O3]        writes build/worldvk (build/worldvk-o3 with -O3)
-#   TARGET       the binary to build: worldvk (default), rollervk, vkcheck (the struct layout check, see tools/check-vk-layout.sh)
+#   TARGET       the binary to build: worldvk (default), rollervk, picturesvk, vkcheck (the struct layout check, see tools/check-vk-layout.sh)
 #   RATTLE_REPO  a checkout of github.com/anthropics/rattle (default /root/rattle)
 #   RATTLE       the compiler (default: the bootstrap's build/rattle, else its stage-2 compiler)
 #   FANG_CACHE   where the compiled standard library is kept between runs (default /root/.cache/fang)
@@ -38,11 +38,14 @@ root_fangsound=fangsound/src/lib.rs;       deps_fangsound=""
 root_rattlib_vk=rattlib-vk/src/lib.rs;     deps_rattlib_vk="fang fangvk fangsound rattlib"
 root_rollerlib=examples/rollerlib/src/lib.rs; deps_rollerlib="fang rattlib"
 root_rollervk=examples/rollervk/src/main.rs; deps_rollervk="fang fangvk fangsound rattlib rattlib_vk rollerlib"
+root_pictureslib=examples/pictureslib/src/lib.rs; deps_pictureslib="fang rattlib"
+root_picturesvk=examples/picturesvk/src/main.rs; deps_picturesvk="fang fangvk fangsound rattlib rattlib_vk pictureslib"
 ALL="fang worldgen flightlib worldlib fangvk"
 case $TARGET in
   worldvk) CRATES="$ALL worldvk" ;;
   vkcheck) CRATES="fang fangvk vkcheck" ;;
   rollervk) CRATES="fang fangvk fangsound rattlib rattlib_vk rollerlib rollervk" ;;
+  picturesvk) CRATES="fang fangvk fangsound rattlib rattlib_vk pictureslib picturesvk" ;;
   *) echo "error: unknown TARGET $TARGET" >&2; exit 2 ;;
 esac
 

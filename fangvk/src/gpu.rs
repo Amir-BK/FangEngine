@@ -31,6 +31,8 @@ use crate::sys::*;
 mod glyphs; // the letters of the look's overlay, from strokes of our own
 mod look; // the richer look: shadows, materials, clouds (FANG_VK_LOOK=1)
 mod post; // what the look does to the finished scene (ambient occlusion, glow, grade) and its overlay
+mod sprite; // pictures, texel by texel (rattlib's sprites and textured shapes)
+pub use sprite::PictureVertex;
 
 static VALIDATION_ERRORS: AtomicU32 = AtomicU32::new(0);
 static VALIDATION_WARNINGS: AtomicU32 = AtomicU32::new(0);
@@ -295,6 +297,7 @@ pub struct Gpu {
     dynamic_overflow: bool,
     look: look::Look,
     post: post::Post,
+    sprites: sprite::Sprites,
     pub stats: Stats,
 }
 
@@ -509,6 +512,7 @@ impl Gpu {
             dynamic_overflow: false,
             look: look::Look::off(),
             post: post::Post::off(),
+            sprites: sprite::Sprites::off(),
             stats: Stats { triangles: 0, draws: 0, culled: 0, submit_us: 0, wait_us: 0, readback_us: 0, acquire_us: 0, present_us: 0 },
         }
     }
@@ -3716,6 +3720,7 @@ impl Drop for Gpu {
             self.free_pending();
             self.destroy_post();
             self.destroy_look();
+            self.destroy_sprites();
             let blocks: Vec<Block> = std::mem::take(&mut self.blocks);
             for b in blocks.iter() {
                 self.destroy_buffer(b.buffer, b.memory);

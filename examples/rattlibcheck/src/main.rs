@@ -1,6 +1,9 @@
 // rattlib's own checks: one PASS or FAIL a line, "ALL PASS" last, status 1 if anything failed. The text is the same in every
 // run and every build. Every warning has a case that triggers it and one close by that does not.
 
+use rattlib::image::ImageId;
+use rattlib::inflate::unzlib;
+use rattlib::png::decode;
 use rattlib::*;
 
 const W: i32 = 320;
@@ -661,6 +664,935 @@ fn rest(t: &mut Tally) {
     t.check("text_width: 6 pixels a character, none after the last", text_width("AB", 2) == 22 && text_width("", 3) == 0);
 }
 
+// ---------------------------------------------------------------- pictures
+
+const CLEAR_ROWS: [&str; 2] = ["..", ".."];
+
+// r g . over b . y: lopsided, so that a flip or a turn shows.
+fn six(a: &mut App) -> ImageId {
+    a.image_text(&["rg.", "b.y"], &[('r', Color::RED), ('g', Color::GREEN), ('b', Color::BLUE), ('y', Color::YELLOW)])
+}
+
+fn letter(c: Color) -> char {
+    let all = [(Color::BLACK, '.'), (Color::RED, 'r'), (Color::GREEN, 'g'), (Color::BLUE, 'b'), (Color::YELLOW, 'y'), (Color::WHITE, 'w')];
+    for (color, ch) in all {
+        if color.r == c.r && color.g == c.g && color.b == c.b {
+            return ch;
+        }
+    }
+    '?'
+}
+
+// The w x h pixels from (x, y), a letter for each colour, rows divided by '/'.
+fn area(app: &App, x: i32, y: i32, w: i32, h: i32) -> String {
+    let mut s = String::new();
+    for row in y..y + h {
+        if row > y {
+            s.push('/');
+        }
+        for col in x..x + w {
+            s.push(letter(app.pixel(col, row)));
+        }
+    }
+    s
+}
+
+fn shows(t: &mut Tally, name: &str, app: &App, x: i32, y: i32, w: i32, h: i32, want: &str) {
+    let got = area(app, x, y, w, h);
+    let ok = got == want;
+    t.check(name, ok);
+    if !ok {
+        println!("    | wanted {} got {}", want, got);
+    }
+}
+
+fn sprites(t: &mut Tally) {
+    let w = Color::WHITE;
+    let plain = shot(|a| {
+        let p = six(a);
+        a.name("s").sprite(p, 10, 10, 1);
+    });
+    shows(t, "sprite: one screen pixel a picture pixel, '.' is clear", &plain, 9, 9, 5, 4, "...../.rg../.b.y./.....");
+    t.text("sprite: its line in look", has_line(&plain, "see frame=1 name=s kind=sprite screen=10,10 size=3x2 visible=100%"), &plain.output());
+    let ok = match plain.seen("s") {
+        Some(s) => s.pixels == 4 && s.shown == 4,
+        None => false,
+    };
+    t.text("sprite: clear pixels are not counted", ok, &plain.output());
+    let big = shot(|a| {
+        let p = six(a);
+        a.sprite(p, 10, 10, 2);
+    });
+    shows(t, "sprite: scaled, sharp", &big, 10, 10, 6, 4, "rrgg../rrgg../bb..yy/bb..yy");
+    let flips = shot(|a| {
+        let p = six(a);
+        a.flip(true, false).sprite(p, 10, 10, 1);
+        a.flip(false, true).sprite(p, 20, 10, 1);
+        a.flip(true, true).sprite(p, 30, 10, 1);
+        a.flip(false, false).sprite(p, 40, 10, 1);
+    });
+    shows(t, "sprite: flipped left to right", &flips, 10, 10, 3, 2, ".gr/y.b");
+    shows(t, "sprite: flipped upside down", &flips, 20, 10, 3, 2, "b.y/rg.");
+    shows(t, "sprite: flipped both ways", &flips, 30, 10, 3, 2, "y.b/.gr");
+    shows(t, "sprite: flip(false, false) changes nothing", &flips, 40, 10, 3, 2, "rg./b.y");
+    // a turn is about the middle: (11.5, 11) here, and the 2 x 3 box starts on a whole pixel
+    let turns = shot(|a| {
+        let p = six(a);
+        a.rotate(PI / 2.0).name("q").sprite(p, 10, 10, 1);
+        a.rotate(PI).sprite(p, 20, 10, 1);
+        a.rotate(-PI / 2.0).sprite(p, 30, 10, 1);
+        a.rotate(2.0 * PI).sprite(p, 40, 10, 1);
+    });
+    t.text("sprite: a quarter turn swaps its sides", has_line(&turns, "see frame=1 name=q kind=sprite screen=10,9 size=2x3 visible=100%"), &turns.output());
+    shows(t, "sprite: a quarter turn is counterclockwise", &turns, 10, 9, 2, 3, ".y/g./rb");
+    shows(t, "sprite: half a turn", &turns, 20, 10, 3, 2, "y.b/.gr");
+    shows(t, "sprite: a quarter turn the other way", &turns, 30, 9, 2, 3, "br/.g/y.");
+    shows(t, "sprite: a whole turn", &turns, 40, 10, 3, 2, "rg./b.y");
+    let parts = shot(|a| {
+        let p = six(a);
+        a.part(0, 0, 2, 1).sprite(p, 10, 10, 1);
+        a.part(2, 1, 1, 1).sprite(p, 20, 10, 3);
+        a.part(0, 0, 2, 2).flip(true, false).sprite(p, 30, 10, 1);
+    });
+    shows(t, "sprite: part of a picture", &parts, 10, 10, 3, 2, "rg./...");
+    shows(t, "sprite: part, scaled", &parts, 20, 10, 4, 3, "yyy./yyy./yyy.");
+    shows(t, "sprite: part, flipped within itself", &parts, 30, 10, 2, 2, "gr/.b");
+    let tints = shot(|a| {
+        let p = a.image_text(&["w"], &[('w', Color::WHITE)]);
+        a.tint(Color::RED).sprite(p, 10, 10, 2);
+        a.tint(Color::WHITE).sprite(p, 20, 10, 2);
+    });
+    shows(t, "sprite: tint multiplies the colours", &tints, 10, 10, 2, 2, "rr/rr");
+    shows(t, "sprite: a white tint keeps them", &tints, 20, 10, 2, 2, "ww/ww");
+    let made = shot(|a| {
+        let p = a.image(2, 2, &[Some(Color::RED), None, None, Some(Color::BLUE)]);
+        a.sprite(p, 10, 10, 1);
+        let (wide, high) = a.image_size(p);
+        a.state_i("size", wide * 10 + high);
+    });
+    shows(t, "image: from colours, None is clear", &made, 10, 10, 2, 2, "r./.b");
+    t.check("image_size", area(&made, 0, 0, 1, 1) == "." && made.output().contains("done frames=1"));
+    let order = shot(|a| {
+        let p = six(a);
+        a.sprite(p, 10, 10, 2);
+        a.rect(10, 10, 2, 2, Color::WHITE);
+        a.rect(20, 10, 6, 4, Color::WHITE);
+        a.sprite(p, 20, 10, 2);
+    });
+    shows(t, "sprite: a later rect covers it", &order, 10, 10, 4, 2, "wwgg/wwgg");
+    shows(t, "sprite: it covers an earlier rect, but for its clear pixels", &order, 20, 10, 6, 4, "rrggww/rrggww/bbwwyy/bbwwyy");
+    let holes = shot(|a| {
+        let p = six(a);
+        a.name("under").rect(10, 10, 6, 4, w);
+        a.sprite(p, 10, 10, 2);
+    });
+    t.text("see: what is behind clear pixels stays visible", has_line(&holes, "see frame=1 name=under kind=rect screen=10,10 size=6x4 visible=33%"), &holes.output());
+    let under = shot(|a| {
+        let p = six(a);
+        a.name("s").sprite(p, 10, 10, 10);
+        a.name("lid").rect(0, 0, 100, 100, Color::RED);
+    });
+    t.text("sprite: hidden under one named thing", has_line(&under, "warn frame=1 name=s hidden: every one of its 400 pixels is covered by \"lid\""), &under.output());
+    matches(t, "a sprite", |a| {
+        let p = six(a);
+        a.name("s").sprite(p, 20, 30, 5)
+    });
+    matches(t, "a sprite off two edges", |a| {
+        let p = six(a);
+        a.name("s").sprite(p, -7, 171, 6)
+    });
+    matches(t, "a sprite turned freely", |a| {
+        let p = six(a);
+        a.rotate(0.7).flip(true, false).name("s").sprite(p, 100, 60, 9)
+    });
+    let far = shot(|a| {
+        let p = six(a);
+        a.sprite(p, -2000000000, 2000000000, 64);
+        a.rotate(1.0).sprite(p, 2147483647, -2147483647, 64);
+        a.name("s").sprite(p, -1000, 0, 64);
+    });
+    t.text("sprite: positions far outside", has_line(&far, "warn frame=1 name=s outside the screen:"), &far.output());
+}
+
+fn sprite_warnings(t: &mut Tally) {
+    let dot = |a: &mut App| a.rect(0, 0, 5, 5, Color::WHITE);
+    let fine = shot(|a| {
+        let p = six(a);
+        a.name("s").sprite(p, 10, 10, 1);
+    });
+    pair(
+        t,
+        "a part outside the picture",
+        "warn frame=1 name=s bad argument: part(2, 0, 2, 1) is not inside the picture, which is 3x2",
+        &shot(|a| {
+            dot(a);
+            let p = six(a);
+            a.part(2, 0, 2, 1).name("s").sprite(p, 10, 10, 1);
+        }),
+        &fine,
+    );
+    pair(
+        t,
+        "a sprite of no picture",
+        "warn frame=1 name=s bad argument: sprite(7, ...): there is no such picture",
+        &shot(|a| {
+            dot(a);
+            a.name("s").sprite(ImageId(7), 10, 10, 1);
+        }),
+        &fine,
+    );
+    pair(
+        t,
+        "scale 0",
+        "warn frame=1 name=s bad argument: sprite(scale=0): the scale is from 1 to 64",
+        &shot(|a| {
+            let p = six(a);
+            a.name("s").sprite(p, 10, 10, 0);
+        }),
+        &fine,
+    );
+    pair(
+        t,
+        "a sprite modifier before a rect",
+        "warn frame=1 name=box bad argument: flip() before rect: it goes before app.sprite",
+        &shot(|a| a.flip(true, false).name("box").rect(10, 10, 5, 5, Color::WHITE)),
+        &fine,
+    );
+    pair(
+        t,
+        "a modifier before no call",
+        "warn frame=1 name=- bad argument: tint() was not followed by a draw call in this frame",
+        &shot(|a| {
+            dot(a);
+            a.tint(Color::RED);
+        }),
+        &fine,
+    );
+    pair(
+        t,
+        "turn before a sprite",
+        "warn frame=1 name=s bad argument: turn() before sprite: only 3D shapes turn (app.rotate(angle) turns a sprite)",
+        &shot(|a| {
+            let p = six(a);
+            a.turn(1.0, 0.0, 0.0).name("s").sprite(p, 10, 10, 1);
+        }),
+        &fine,
+    );
+    pair(
+        t,
+        "texture before a sprite",
+        "warn frame=1 name=s bad argument: texture() before sprite: sprite takes its picture as its first argument",
+        &shot(|a| {
+            let p = six(a);
+            a.texture(p).name("s").sprite(p, 10, 10, 1);
+        }),
+        &fine,
+    );
+    pair(
+        t,
+        "texture before a sphere",
+        "warn frame=1 name=ball bad argument: texture() before sphere: only cube, plane and draw_mesh wear a picture",
+        &shot(|a| {
+            let p = six(a);
+            a.texture(p).name("ball").sphere(Vec3::ZERO, 1.0, Color::WHITE);
+        }),
+        &shot(|a| {
+            let p = six(a);
+            a.texture(p).name("box").cube(Vec3::ZERO, vec3(1.0, 1.0, 1.0), Color::WHITE);
+        }),
+    );
+    let tri = [vec3(0.0, 0.0, 0.0), vec3(2.0, 0.0, 0.0), vec3(0.0, 2.0, 0.0)];
+    let places = [vec2(0.0, 1.0), vec2(1.0, 1.0), vec2(0.0, 0.0)];
+    pair(
+        t,
+        "texture on a mesh without picture positions",
+        "warn frame=1 name=m bad argument: texture() before draw_mesh of a mesh without picture positions: make it with app.mesh_uv",
+        &shot(|a| {
+            let p = six(a);
+            let m = a.mesh(&tri);
+            a.texture(p).name("m").draw_mesh(m, Vec3::ZERO, 1.0, Color::WHITE);
+        }),
+        &shot(|a| {
+            let p = six(a);
+            let m = a.mesh_uv(&tri, &places);
+            a.texture(p).name("m").draw_mesh(m, Vec3::ZERO, 1.0, Color::WHITE);
+        }),
+    );
+    pair(
+        t,
+        "too few picture positions",
+        "warn frame=1 name=- bad argument: mesh_uv() got 3 corners and 2 picture positions",
+        &shot(|a| {
+            dot(a);
+            a.mesh_uv(&tri, &[vec2(0.0, 0.0), vec2(1.0, 0.0)]);
+        }),
+        &fine,
+    );
+    let zero = 0.0f32;
+    pair(
+        t,
+        "a turn that is not a number",
+        "warn frame=1 name=s not a number: rotate() got an angle that is not a number",
+        &shot(|a| {
+            dot(a);
+            let p = six(a);
+            a.rotate(zero / zero).name("s").sprite(p, 10, 10, 1);
+        }),
+        &fine,
+    );
+    pair(
+        t,
+        "only clear pixels",
+        "warn frame=1 name=s only clear pixels: every pixel of it on the screen is clear",
+        &shot(|a| {
+            dot(a);
+            let p = a.image_text(&CLEAR_ROWS, &[]);
+            a.name("s").sprite(p, 10, 10, 4);
+        }),
+        &shot(|a| {
+            let p = a.image_text(&CLEAR_ROWS, &[]);
+            let q = six(a);
+            a.name("s").sprite(q, 10, 10, 4);
+            a.sprite(p, 40, 10, 4);
+        }),
+    );
+    pair(
+        t,
+        "image: the wrong number of pixels",
+        "warn frame=1 name=image0 bad argument: image(2, 2, ...) got 3 pixels; it needs width * height = 4",
+        &shot(|a| {
+            dot(a);
+            a.image(2, 2, &[None, None, None]);
+        }),
+        &shot(|a| {
+            dot(a);
+            a.image(2, 2, &[None, None, None, None]);
+        }),
+    );
+    pair(
+        t,
+        "image_text: a letter with no colour",
+        "warn frame=1 name=image0 bad argument: image_text: row 1 has 'q', which is not in the list of colours; add ('q', color)",
+        &shot(|a| {
+            dot(a);
+            a.image_text(&["r.", ".q"], &[('r', Color::RED)]);
+        }),
+        &fine,
+    );
+    pair(
+        t,
+        "image_text: rows of different lengths",
+        "warn frame=1 name=image0 bad argument: image_text: row 1 has 1 characters and the longest has 2",
+        &shot(|a| {
+            dot(a);
+            a.image_text(&["r.", "r"], &[('r', Color::RED)]);
+        }),
+        &fine,
+    );
+    pair(
+        t,
+        "image_text: a colour for '.'",
+        "warn frame=1 name=image0 bad argument: image_text: '.' is always clear",
+        &shot(|a| {
+            dot(a);
+            a.image_text(&["r."], &[('r', Color::RED), ('.', Color::BLUE)]);
+        }),
+        &fine,
+    );
+    pair(
+        t,
+        "image_text: no rows",
+        "warn frame=1 name=image0 bad argument: image_text got 0 rows",
+        &shot(|a| {
+            dot(a);
+            a.image_text(&[], &[]);
+        }),
+        &fine,
+    );
+}
+
+// Are two pictures the same, pixel for pixel?
+fn same_pixels(a: &App, b: &App) -> bool {
+    for y in 0..H {
+        for x in 0..W {
+            let (p, q) = (a.pixel(x, y), b.pixel(x, y));
+            if p.r != q.r || p.g != q.g || p.b != q.b {
+                return false;
+            }
+        }
+    }
+    true
+}
+
+// 'r', 'g', 'b' or 'y' for a lit pixel of that colour, whatever its brightness; '.' for black.
+fn hue(c: Color) -> char {
+    let (r, g, b) = (c.r as i32, c.g as i32, c.b as i32);
+    if r + g + b == 0 {
+        '.'
+    } else if r > 2 * g && r > 2 * b {
+        'r'
+    } else if g > 2 * r && g > b {
+        'g'
+    } else if b > 2 * r && b > g {
+        'b'
+    } else if r > 2 * b && g > 2 * b {
+        'y'
+    } else {
+        '?'
+    }
+}
+
+fn textures(t: &mut Tally) {
+    let w = Color::WHITE;
+    let size = vec3(4.0, 4.0, 4.0);
+    let quarters = |a: &mut App| a.image_text(&["rg", "by"], &[('r', Color::RED), ('g', Color::GREEN), ('b', Color::BLUE), ('y', Color::YELLOW)]);
+    // each side face, and the top, seen square on: the picture upright, r top left
+    let eyes = [("front", vec3(0.0, 0.0, 10.0)), ("back", vec3(0.0, 0.0, -10.0)), ("right", vec3(10.0, 0.0, 0.0)), ("left", vec3(-10.0, 0.0, 0.0)), ("top", vec3(0.0, 10.0, 0.0))];
+    for (side, eye) in eyes {
+        let app = shot(|a| {
+            a.camera_look(eye, Vec3::ZERO);
+            let p = quarters(a);
+            a.texture(p).name("box").cube(Vec3::ZERO, size, w);
+        });
+        let mut got = String::new();
+        for (x, y) in [(140, 70), (180, 70), (140, 110), (180, 110)] {
+            got.push(hue(app.pixel(x, y)));
+        }
+        t.check(&format!("texture: on the {} of a cube the picture is upright", side), got == "rgby");
+        if got != "rgby" {
+            println!("    | got {}", got);
+        }
+    }
+    // a floor: the picture's top is towards -z
+    let floor = shot(|a| {
+        a.camera_look(vec3(0.0, 10.0, 0.0), Vec3::ZERO);
+        let p = quarters(a);
+        a.texture(p).plane(Vec3::ZERO, 4.0, 4.0, w);
+    });
+    let mut got = String::new();
+    for (x, y) in [(140, 70), (180, 70), (140, 110), (180, 110)] {
+        got.push(hue(floor.pixel(x, y)));
+    }
+    t.check("texture: on a plane the picture's top is towards -z", got == "rgby");
+    // a picture of one white pixel changes nothing: the same light as without one
+    let bare = shot(|a| a.turn(0.7, 0.4, 0.2).name("s").cube(Vec3::ZERO, size, Color::ORANGE));
+    let white = shot(|a| {
+        let p = a.image_text(&["w"], &[('w', Color::WHITE)]);
+        a.texture(p).turn(0.7, 0.4, 0.2).name("s").cube(Vec3::ZERO, size, Color::ORANGE);
+    });
+    t.text("texture: lit as a shape without one, the colour is its tint", same_pixels(&bare, &white), &white.output());
+    matches(t, "a textured cube", |a| {
+        let p = a.image_text(&["w"], &[('w', Color::WHITE)]);
+        a.texture(p).turn(0.5, 0.3, 0.1).name("s").cube(Vec3::ZERO, vec3(3.0, 1.0, 1.0), Color::WHITE)
+    });
+    matches(t, "a textured floor under the camera", |a| {
+        let p = quarters(a);
+        a.texture(p).name("s").plane(vec3(0.0, -2.0, 0.0), 500.0, 500.0, Color::WHITE)
+    });
+    matches(t, "a plane with a picture full of holes", |a| {
+        let p = six(a);
+        a.texture(p).turn(0.0, PI / 2.0, 0.0).name("s").plane(Vec3::ZERO, 6.0, 4.0, Color::WHITE)
+    });
+    let veil = shot(|a| {
+        let p = a.image_text(&["w.", ".w"], &[('w', Color::WHITE)]);
+        a.name("ball").sphere(Vec3::ZERO, 1.0, Color::RED);
+        a.texture(p).turn(0.0, PI / 2.0, 0.0).name("veil").plane(vec3(0.0, 0.0, 3.0), 6.0, 6.0, Color::BLUE);
+    });
+    let ok = match veil.seen("ball") {
+        Some(s) => s.visible >= 30 && s.visible <= 70,
+        None => false,
+    };
+    t.text("texture: one sees through clear pixels, in 3D", ok, &veil.output());
+    let inside = shot(|a| {
+        a.rect(0, 0, 5, 5, Color::WHITE);
+        let p = quarters(a);
+        a.texture(p).name("room").cube(vec3(0.0, 0.0, 10.0), size, w);
+    });
+    t.text("warning: camera inside a textured cube", has_line(&inside, "warn frame=1 name=room hidden: the camera is inside it"), &inside.output());
+    // picture positions beyond 1 repeat it: four times red and green across the screen
+    let stripes = shot(|a| {
+        let p = a.image_text(&["rg"], &[('r', Color::RED), ('g', Color::GREEN)]);
+        let c = [vec3(-4.0, -2.0, 0.0), vec3(4.0, -2.0, 0.0), vec3(4.0, 2.0, 0.0), vec3(-4.0, -2.0, 0.0), vec3(4.0, 2.0, 0.0), vec3(-4.0, 2.0, 0.0)];
+        let u = [vec2(0.0, 1.0), vec2(4.0, 1.0), vec2(4.0, 0.0), vec2(0.0, 1.0), vec2(4.0, 0.0), vec2(0.0, 0.0)];
+        let m = a.mesh_uv(&c, &u);
+        a.texture(p).name("s").draw_mesh(m, Vec3::ZERO, 1.0, Color::WHITE);
+    });
+    let mut got = String::new();
+    let (mut x0, mut x1) = (0, 0);
+    if let Some(s) = stripes.seen("s") {
+        x0 = s.x;
+        x1 = s.x + s.w;
+    }
+    for i in 0..8 {
+        got.push(hue(stripes.pixel(x0 + (x1 - x0) * (2 * i + 1) / 16, H / 2)));
+    }
+    t.check("mesh_uv: beyond 1 the picture repeats", got == "rgrgrgrg");
+    if got != "rgrgrgrg" {
+        println!("    | got {} from {} to {}", got, x0, x1);
+    }
+}
+
+// ---- PNG files and the unpacking, made here byte by byte
+
+fn crc(data: &[u8]) -> u32 {
+    let mut c = 0xffff_ffffu32;
+    for i in 0..data.len() {
+        c ^= data[i] as u32;
+        for _ in 0..8 {
+            c = if c & 1 != 0 { 0xedb8_8320 ^ (c >> 1) } else { c >> 1 };
+        }
+    }
+    c ^ 0xffff_ffff
+}
+
+fn adler(data: &[u8]) -> u32 {
+    let (mut a, mut b) = (1u32, 0u32);
+    for i in 0..data.len() {
+        a = (a + data[i] as u32) % 65521;
+        b = (b + a) % 65521;
+    }
+    b * 65536 + a
+}
+
+fn be(out: &mut Vec<u8>, v: u32) {
+    out.extend_from_slice(&[(v >> 24) as u8, (v >> 16) as u8, (v >> 8) as u8, v as u8]);
+}
+
+// Bits into bytes, the first one lowest.
+struct Bits {
+    out: Vec<u8>,
+    used: u32, // of the last byte
+}
+
+impl Bits {
+    fn put(&mut self, value: u32, n: u32) {
+        for i in 0..n {
+            if self.used == 0 {
+                self.out.push(0);
+            }
+            let last = self.out.len() - 1;
+            self.out[last] |= (((value >> i) & 1) << self.used) as u8;
+            self.used = (self.used + 1) % 8;
+        }
+    }
+
+    // A Huffman code: most significant bit first.
+    fn code(&mut self, value: u32, n: u32) {
+        for i in 0..n {
+            self.put((value >> (n - 1 - i)) & 1, 1);
+        }
+    }
+}
+
+// How many bytes from `at` on repeat the one before it, up to 258.
+fn run_at(data: &[u8], at: usize) -> usize {
+    let mut n = 0;
+    while at > 0 && at + n < data.len() && data[at + n] == data[at - 1] && n < 258 {
+        n += 1;
+    }
+    n
+}
+
+// A zlib stream of `data`: kind 0 stored blocks of at most 7 bytes, 1 a block with the fixed codes, 2 a block with codes of its
+// own. Runs of 258 equal bytes become copies.
+fn zlib(data: &[u8], kind: u32) -> Vec<u8> {
+    let mut b = Bits { out: vec![0x78, 0x01], used: 0 };
+    if kind == 0 {
+        let mut at = 0;
+        loop {
+            let len = (data.len() - at).min(7);
+            b.put(if at + len == data.len() { 1 } else { 0 }, 1);
+            b.put(0, 2);
+            b.used = 0;
+            b.out.extend_from_slice(&[len as u8, 0, !(len as u8), 0xff]);
+            b.out.extend_from_slice(&data[at..at + len]);
+            at += len;
+            if at >= data.len() {
+                break;
+            }
+        }
+    } else {
+        b.put(1, 1);
+        b.put(kind, 2);
+        if kind == 2 {
+            // literals 0 to 255 are 9 bits, the end mark and the copy of 258 are 2; the one distance (1) is 1 bit
+            b.put(286 - 257, 5);
+            b.put(5 - 1, 5);
+            b.put(18 - 4, 4);
+            // the code of the code lengths: 9 is 00; 0, 1, 2, 16, 17, 18 are 010 to 111
+            let order = [16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1];
+            for s in order {
+                b.put(if s == 9 { 2 } else if s == 0 || s == 1 || s == 2 || s >= 16 { 3 } else { 0 }, 3);
+            }
+            b.code(0, 2); // literal 0: 9
+            for _ in 0..42 {
+                b.code(5, 3); // 16: the same again
+                b.put(3, 2); // six times
+            }
+            b.code(5, 3);
+            b.put(0, 2); // three times: 256 literals
+            b.code(4, 3); // 2: the end mark
+            b.code(7, 3); // 18: zeros
+            b.put(28 - 11, 7);
+            b.code(4, 3); // 2: the copy of 258
+            b.code(3, 3); // 1: distance 1
+            b.code(6, 3); // 17: zeros
+            b.put(4 - 3, 3);
+        }
+        let mut at = 0;
+        while at < data.len() {
+            let run = run_at(data, at);
+            if run == 258 {
+                if kind == 1 {
+                    b.code(0xc5, 8); // length 258
+                    b.code(0, 5); // distance 1
+                } else {
+                    b.code(1, 2);
+                    b.code(0, 1);
+                }
+                at += run;
+                continue;
+            }
+            let v = data[at] as u32;
+            if kind == 2 {
+                b.code(256 + v, 9);
+            } else if v < 144 {
+                b.code(0x30 + v, 8);
+            } else {
+                b.code(0x190 + v - 144, 9);
+            }
+            at += 1;
+        }
+        b.code(0, if kind == 1 { 7 } else { 2 }); // the end mark
+    }
+    let mut out = b.out;
+    be(&mut out, adler(data));
+    out
+}
+
+fn chunk(out: &mut Vec<u8>, kind: &str, data: &[u8]) {
+    be(out, data.len() as u32);
+    let mut body = kind.as_bytes().to_vec();
+    body.extend_from_slice(data);
+    out.extend_from_slice(&body);
+    be(out, crc(&body));
+}
+
+// What a PNG file is to be made of.
+struct Made {
+    width: u32,
+    height: u32,
+    depth: u8,
+    kind: u8,
+    interlace: u8,
+    plte: Vec<u8>,
+    trns: Vec<u8>,
+    rows: Vec<u8>, // height rows, each a filter byte and the filtered bytes
+    packing: u32,  // see zlib
+    pieces: usize, // of the IDAT
+}
+
+fn made(width: u32, height: u32, kind: u8, rows: &[u8]) -> Made {
+    Made { width: width, height: height, depth: 8, kind: kind, interlace: 0, plte: Vec::new(), trns: Vec::new(), rows: rows.to_vec(), packing: 1, pieces: 1 }
+}
+
+fn png_of(m: &Made) -> Vec<u8> {
+    let mut out: Vec<u8> = vec![137, 80, 78, 71, 13, 10, 26, 10];
+    let mut head: Vec<u8> = Vec::new();
+    be(&mut head, m.width);
+    be(&mut head, m.height);
+    head.extend_from_slice(&[m.depth, m.kind, 0, 0, m.interlace]);
+    chunk(&mut out, "IHDR", &head);
+    chunk(&mut out, "tEXt", b"a chunk to be skipped");
+    if !m.plte.is_empty() {
+        chunk(&mut out, "PLTE", &m.plte);
+    }
+    if !m.trns.is_empty() {
+        chunk(&mut out, "tRNS", &m.trns);
+    }
+    let z = zlib(&m.rows, m.packing);
+    let step = z.len() / m.pieces + 1;
+    let mut at = 0;
+    while at < z.len() {
+        let len = step.min(z.len() - at);
+        chunk(&mut out, "IDAT", &z[at..at + len]);
+        at += len;
+    }
+    chunk(&mut out, "IEND", &[]);
+    out
+}
+
+// Does the file read as `want`, RGBA bytes row by row?
+fn reads(t: &mut Tally, name: &str, m: &Made, want: &[u8]) {
+    let ok = match decode(&png_of(m)) {
+        Ok(image) => image.width == m.width as i32 && image.height == m.height as i32 && image.rgba == want,
+        Err(e) => {
+            println!("    | {}", e);
+            false
+        }
+    };
+    t.check(&format!("png: {}", name), ok);
+}
+
+// Is the file refused with a message that says `says`?
+fn refused(t: &mut Tally, name: &str, data: &[u8], says: &str) {
+    let (ok, got) = match decode(data) {
+        Ok(_) => (false, "it was read".to_string()),
+        Err(e) => (e.contains(says), e),
+    };
+    t.check(&format!("png: {} is refused", name), ok);
+    if !ok {
+        println!("    | {}", got);
+    }
+}
+
+// The filter of PNG, applied: the reader has to undo it. `bytes` are rows of `row` bytes.
+fn filtered(bytes: &[u8], row: usize, step: usize, filter: u8) -> Vec<u8> {
+    let mut out: Vec<u8> = Vec::new();
+    for y in 0..bytes.len() / row {
+        out.push(filter);
+        for i in 0..row {
+            let at = y * row + i;
+            let a = if i >= step { bytes[at - step] as i32 } else { 0 };
+            let b = if y > 0 { bytes[at - row] as i32 } else { 0 };
+            let c = if y > 0 && i >= step { bytes[at - row - step] as i32 } else { 0 };
+            let guess = if filter == 1 {
+                a
+            } else if filter == 2 {
+                b
+            } else if filter == 3 {
+                (a + b) / 2
+            } else if filter == 4 {
+                let p = a + b - c;
+                let (pa, pb, pc) = ((p - a).abs(), (p - b).abs(), (p - c).abs());
+                if pa <= pb && pa <= pc {
+                    a
+                } else if pb <= pc {
+                    b
+                } else {
+                    c
+                }
+            } else {
+                0
+            };
+            out.push(bytes[at].wrapping_sub(guess as u8));
+        }
+    }
+    out
+}
+
+// The next of a fixed series of numbers, for test data.
+fn noise(state: &mut u32) -> u8 {
+    *state = state.wrapping_mul(1664525).wrapping_add(1013904223);
+    (*state >> 24) as u8
+}
+
+fn png_files(t: &mut Tally) {
+    // every colour type, 3 x 2
+    let rgba: [u8; 24] = [255, 0, 0, 255, 0, 255, 0, 127, 0, 0, 255, 128, 9, 8, 7, 0, 200, 100, 50, 255, 1, 2, 3, 255];
+    let mut rows = vec![0u8];
+    rows.extend_from_slice(&rgba[0..12]);
+    rows.push(0);
+    rows.extend_from_slice(&rgba[12..24]);
+    reads(t, "RGBA", &made(3, 2, 6, &rows), &rgba);
+    let rgb: [u8; 20] = [0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 9, 8, 7, 200, 100, 50, 1, 2, 3];
+    let solid: [u8; 24] = [255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, 9, 8, 7, 255, 200, 100, 50, 255, 1, 2, 3, 255];
+    reads(t, "RGB", &made(3, 2, 2, &rgb), &solid);
+    let mut keyed = made(3, 2, 2, &rgb);
+    keyed.trns = vec![0, 9, 0, 8, 0, 7];
+    let mut want = solid;
+    want[15] = 0;
+    reads(t, "RGB with one colour clear", &keyed, &want);
+    let grey: [u8; 8] = [0, 0, 128, 255, 0, 7, 8, 9];
+    let greys: [u8; 24] = [0, 0, 0, 255, 128, 128, 128, 255, 255, 255, 255, 255, 7, 7, 7, 255, 8, 8, 8, 255, 9, 9, 9, 255];
+    reads(t, "grey", &made(3, 2, 0, &grey), &greys);
+    let mut keyed = made(3, 2, 0, &grey);
+    keyed.trns = vec![0, 128];
+    let mut want = greys;
+    want[7] = 0;
+    reads(t, "grey with one value clear", &keyed, &want);
+    let alpha: [u8; 14] = [0, 0, 255, 128, 100, 255, 0, 0, 7, 1, 8, 2, 9, 3];
+    let want: [u8; 24] = [0, 0, 0, 255, 128, 128, 128, 100, 255, 255, 255, 0, 7, 7, 7, 1, 8, 8, 8, 2, 9, 9, 9, 3];
+    reads(t, "grey and alpha", &made(3, 2, 4, &alpha), &want);
+    let mut pal = made(3, 2, 3, &[0, 0, 1, 2, 0, 2, 1, 0]);
+    pal.plte = vec![255, 0, 0, 0, 255, 0, 0, 0, 255];
+    pal.trns = vec![255, 0]; // the third colour has no entry: it is solid
+    let want: [u8; 24] = [255, 0, 0, 255, 0, 255, 0, 0, 0, 0, 255, 255, 0, 0, 255, 255, 0, 255, 0, 0, 255, 0, 0, 255];
+    reads(t, "palette with transparency", &pal, &want);
+
+    // every filter and every way of packing, on a picture of noise and runs: 37 x 29 RGBA and 301 x 9 grey
+    let mut state = 1u32;
+    let mut bytes: Vec<u8> = Vec::new();
+    for i in 0..37 * 4 * 29 {
+        let v = noise(&mut state);
+        bytes.push(if (i / 400) % 2 == 0 { v } else { 7 });
+    }
+    for filter in 0..5 {
+        for packing in 0..3 {
+            let mut m = made(37, 29, 6, &filtered(&bytes, 37 * 4, 4, filter));
+            m.packing = packing;
+            m.pieces = 1 + filter as usize;
+            reads(t, &format!("filter {}, packing {}", filter, packing), &m, &bytes);
+        }
+    }
+    let mut flat: Vec<u8> = Vec::new();
+    for _ in 0..9 {
+        flat.push(0);
+        for _ in 0..301 {
+            flat.push(0);
+        }
+    }
+    let mut black: Vec<u8> = Vec::new();
+    for _ in 0..301 * 9 {
+        black.extend_from_slice(&[0, 0, 0, 255]);
+    }
+    for packing in 1..3 {
+        let mut m = made(301, 9, 0, &flat);
+        m.packing = packing;
+        reads(t, &format!("long copies, packing {}", packing), &m, &black);
+    }
+
+    // what rattlib's own writer makes reads back the same
+    let app = shot(|a| {
+        a.name("s").sphere(Vec3::ZERO, 3.0, Color::RED);
+        a.text(5, 5, 3, Color::WHITE, "SHOT");
+    });
+    let mut fb = fang::frame::Framebuffer::new(W, H);
+    for y in 0..H {
+        for x in 0..W {
+            let c = app.pixel(x, y);
+            let o = ((y * W + x) * 4) as usize;
+            fb.color[o] = c.r;
+            fb.color[o + 1] = c.g;
+            fb.color[o + 2] = c.b;
+            fb.color[o + 3] = 255;
+        }
+    }
+    let file = rattlib::png::encode(&fb);
+    let same = match decode(&file) {
+        Ok(image) => image.width == W && image.height == H && image.rgba == fb.color,
+        Err(e) => {
+            println!("    | {}", e);
+            false
+        }
+    };
+    t.check("png: what shot writes reads back the same", same);
+
+    // damage
+    let good = png_of(&made(3, 2, 6, &rows));
+    let mut all = true;
+    for len in 0..good.len() {
+        all = all && decode(&good[..len]).is_err();
+    }
+    t.check("png: every cut off length is refused", all);
+    let mut all = true;
+    for at in 0..good.len() {
+        for bit in [1u8, 128] {
+            let mut bad = good.clone();
+            bad[at] ^= bit;
+            all = all && decode(&bad).is_err();
+        }
+    }
+    t.check("png: every damaged byte is refused", all);
+    // the unpacking itself, which the CRC keeps damaged files from: it must end, with bytes or an error
+    let data = &bytes[0..600];
+    for packing in 0..3 {
+        let z = zlib(data, packing);
+        let round = match unzlib(&z, data.len()) {
+            Ok(v) => v == data,
+            Err(e) => {
+                println!("    | {}", e);
+                false
+            }
+        };
+        t.check(&format!("unzlib: packing {} comes back", packing), round);
+        let mut all = true;
+        for len in 0..z.len() {
+            all = all && unzlib(&z[..len], data.len()).is_err();
+        }
+        t.check(&format!("unzlib: packing {}, cut off anywhere, is an error", packing), all);
+        let mut wrong = 0;
+        for at in 0..z.len() {
+            for bit in [1u8, 4, 32, 128] {
+                let mut bad = z.clone();
+                bad[at] ^= bit;
+                if let Ok(v) = unzlib(&bad, data.len()) {
+                    if v != data {
+                        wrong += 1;
+                    }
+                }
+            }
+        }
+        t.check(&format!("unzlib: packing {}, damaged, never gives other bytes", packing), wrong == 0);
+    }
+    let mut state = 5u32;
+    let mut ends = true;
+    for i in 0..3000 {
+        let mut junk = vec![0x78u8, 0x01];
+        for _ in 0..(i % 90) {
+            junk.push(noise(&mut state));
+        }
+        if let Ok(v) = unzlib(&junk, 100) {
+            ends = ends && v.len() == 100;
+        }
+    }
+    t.check("unzlib: 3000 streams of noise", ends);
+    refused(t, "a file that is no PNG", b"GIF89a and so on", "not a PNG file");
+    let mut bad = good.clone();
+    let n = bad.len();
+    bad[n - 1] ^= 1;
+    refused(t, "a wrong CRC", &bad, "wrong CRC");
+    refused(t, "a size of 0", &png_of(&made(0, 2, 6, &rows)), "its size is 0x2");
+    refused(t, "a height of 0", &png_of(&made(3, 0, 6, &rows)), "its size is 3x0");
+    refused(t, "a picture too wide", &png_of(&made(2049, 1, 0, &[0, 0])), "the largest is 2048 a side");
+    refused(t, "a size of billions", &png_of(&made(4294967295, 4294967295, 6, &[0, 0])), "the largest is 2048 a side");
+    let mut m = made(3, 2, 6, &rows);
+    m.depth = 16;
+    refused(t, "16 bits", &png_of(&m), "16 bits a channel");
+    let mut m = made(3, 2, 6, &rows);
+    m.interlace = 1;
+    refused(t, "an interlaced picture", &png_of(&m), "interlaced");
+    refused(t, "a colour type of no meaning", &png_of(&made(3, 2, 5, &rows)), "colour type 5");
+    refused(t, "an unknown filter", &png_of(&made(1, 1, 0, &[9, 0])), "unknown filter 9");
+    let mut zeros: Vec<u8> = Vec::new();
+    for _ in 0..200000 {
+        zeros.push(0);
+    }
+    refused(t, "a little file that unpacks to much (1x1)", &png_of(&made(1, 1, 0, &zeros)), "more pixel data than the size says");
+    refused(t, "less data than the size says", &png_of(&made(9, 9, 6, &rows)), "less pixel data");
+    let mut m = made(3, 2, 3, &[0, 0, 1, 2, 0, 2, 1, 0]);
+    refused(t, "a palette picture without a palette", &png_of(&m), "no palette");
+    m.plte = vec![1, 2, 3];
+    refused(t, "a colour outside the palette", &png_of(&m), "names colour 1 of a palette with 1");
+}
+
+// load_image: a file made here, and what a missing and a broken one say.
+fn loading(t: &mut Tally) {
+    let path = "build/rattlibcheck-image.png";
+    let mut m = made(2, 1, 6, &[0, Color::RED.r, Color::RED.g, Color::RED.b, 255, 0, 0, 0, 0]);
+    m.packing = 2;
+    let written = std::fs::write(path, png_of(&m)).is_ok();
+    t.check("load_image: the check can write its file (run it from the repository's top folder)", written);
+    let app = shot(|a| {
+        let p = a.load_image("build/rattlibcheck-image.png");
+        a.name("s").sprite(p, 10, 10, 2);
+    });
+    shows(t, "load_image: draws the file", &app, 10, 10, 4, 2, "rr../rr..");
+    let _ = std::fs::write(path, b"not a picture");
+    let mut broken = App::captured("check", W, H, "wait 1");
+    broken.load_image("build/rattlibcheck-image.png");
+    let ran = broken.next();
+    t.text("load_image: a broken file ends the run, status 2", !ran && broken.status() == 2 && has_line(&broken, "load_image(\"build/rattlibcheck-image.png\"): it is not a PNG file"), &broken.output());
+    let _ = std::fs::remove_file(path);
+    let mut missing = App::captured("check", W, H, "wait 1");
+    missing.load_image("build/rattlibcheck-image.png");
+    let ran = missing.next();
+    t.text("load_image: a missing file ends the run, status 2", !ran && missing.status() == 2 && has_line(&missing, "load_image(\"build/rattlibcheck-image.png\"): cannot read the file"), &missing.output());
+    let mut folder = App::captured("check", W, H, "wait 1");
+    folder.load_image("build");
+    t.text("load_image: a folder is not a file", folder.status() == 2 && has_line(&folder, "load_image(\"build\"): it is not a file"), &folder.output());
+}
+
 fn main() {
     let mut t = Tally { failed: 0 };
     warnings(&mut t);
@@ -671,6 +1603,11 @@ fn main() {
     cameras(&mut t);
     rest(&mut t);
     sounds(&mut t);
+    sprites(&mut t);
+    sprite_warnings(&mut t);
+    textures(&mut t);
+    png_files(&mut t);
+    loading(&mut t);
     if t.failed > 0 {
         println!("{} FAILED", t.failed);
         std::process::exit(1);

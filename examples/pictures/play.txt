@@ -1,0 +1,12 @@
+# Both pages, a few frames each so that the turning things meet several angles.
+wait 1
+look
+expect page 1
+wait 40
+look
+space 1
+expect page 2
+wait 1
+look
+wait 40
+look

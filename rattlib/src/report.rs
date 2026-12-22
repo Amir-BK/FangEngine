@@ -80,6 +80,7 @@ pub const WARN_ARGUMENT: &str = "bad argument";
 pub const WARN_LOUD: &str = "too loud";
 pub const WARN_SILENT: &str = "silent";
 pub const WARN_EVERY: &str = "started every frame";
+pub const WARN_CLEAR_PICTURE: &str = "only clear pixels";
 
 struct Warning {
     kind: &'static str,

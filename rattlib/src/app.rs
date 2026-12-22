@@ -9,6 +9,7 @@ use fang::host::{Host, Input};
 use fang::rng::Rng;
 
 use crate::backend::Backend;
+use crate::image::Extras;
 use crate::input::{button_bit, key_bit, key_names, Key, Mouse, BUTTONS};
 use crate::list::{Assets, DrawList};
 use crate::png;
@@ -45,6 +46,7 @@ pub(crate) struct Recording {
     pub(crate) list: DrawList,
     pub(crate) name: String,       // waiting for the next draw call
     pub(crate) turn: Option<Vec3>, // the same
+    pub(crate) extras: Extras,     // the same, for pictures
     pub(crate) names: HashMap<String, u32>,
     pub(crate) cleared: bool,
 }
@@ -187,12 +189,13 @@ impl App {
                 list: DrawList { width: w, height: h, clear: Color::BLACK, eye: vec3(0.0, 5.0, 10.0), target: Vec3::ZERO, cmds: Vec::new() },
                 name: String::new(),
                 turn: None,
+                extras: Extras::none(),
                 names: HashMap::new(),
                 cleared: false,
             }),
             width: w,
             height: h,
-            assets: Assets { ball: fang::mesh::icosphere(2), meshes: Vec::new() },
+            assets: Assets { ball: fang::mesh::icosphere(2), meshes: Vec::new(), uvs: Vec::new(), images: Vec::new() },
             report: RefCell::new(Report::new(sink)),
             screen: Screen::new(w, h),
             shapes: Vec::new(),
@@ -372,6 +375,11 @@ impl App {
         }
         if rec.turn.take().is_some() {
             report.warn(frame, WARN_ARGUMENT, "", "turn() was not followed by a draw call in this frame");
+        }
+        let words = std::mem::replace(&mut rec.extras, Extras::none()).waiting();
+        for i in 0..words.len() {
+            let detail = format!("{}() was not followed by a draw call in this frame", words[i]);
+            report.warn(frame, WARN_ARGUMENT, "", &detail);
         }
         if !rec.cleared && !rec.list.cmds.is_empty() {
             report.warn(frame, WARN_CLEAR, &rec.list.cmds[0].name, "this frame never called clear(); call app.clear(color) first in the loop");
@@ -567,6 +575,18 @@ impl App {
         self.report.get_mut().line(&text);
     }
 
+    // Something the program cannot go on without is missing or broken: status 2, as for a script that does not parse.
+    pub(crate) fn give_up(&mut self, problem: &str) {
+        if self.report.get_mut().sink == Sink::Captured {
+            self.report.get_mut().line(problem);
+            self.mode = Mode::Done;
+            self.status = 2;
+            return;
+        }
+        eprintln!("{}: {}", self.title, problem);
+        std::process::exit(2);
+    }
+
     // ---- time and size ----
 
     // Seconds the frame stands for: 1/60 in a script, the real time of the last frame in a window.
@@ -741,6 +761,23 @@ impl App {
             self.report.get_mut().line(&s);
         }
         self.finish_run();
+    }
+
+    // How many pixels of the last finished frame a second renderer drew otherwise than the software one (0 without one).
+    pub fn renderer_difference(&self) -> u32 {
+        if self.backend.is_none() {
+            return 0;
+        }
+        let (a, b) = (&self.screen.fb.color, &self.picture.color);
+        let mut n = 0;
+        let mut i = 0;
+        while i + 3 < a.len() && i + 3 < b.len() {
+            if a[i] != b[i] || a[i + 1] != b[i + 1] || a[i + 2] != b[i + 2] {
+                n += 1;
+            }
+            i += 4;
+        }
+        n
     }
 
     // The text of a captured run so far.

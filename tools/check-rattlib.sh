@@ -1,17 +1,18 @@
 #!/bin/bash
 # Checks rattlib: rattlibcheck passes, each game's examples/NAME/play.txt passes with no warning, and two runs give the same bytes.
 # No sound is played: each game's mix is written to build/rattlib/NAME.wav (rattlibcheck leaves sound-NAME.wav of the ready sounds).
-#   bash tools/check-rattlib.sh                    build with rustc and check bricks, roller and rattlibcheck
+#   bash tools/check-rattlib.sh                    build with rustc and check bricks, roller, rattlibcheck, pictures and skyhop
 #   EXAMPLES=mygame bash tools/check-rattlib.sh    only your own program examples/mygame (it needs a play.txt)
 #   --no-build         check the programs already in build/
 #   --allow-warnings   a warn line does not fail the check
-#   --vk               also play roller on Vulkan, offscreen: the same text but for the pixels
+#   --vk               also play roller and pictures on Vulkan, offscreen: the same text but for the pixels; counts the pixels
+#                      that differ in pictures
 #   --rattle           also build with the Rattle compiler (dev and -O3) and require the same text as rustc's
 # Run from Git Bash on Windows (it goes on in the WSL distro) or on Linux. The texts are kept in build/rattlib/.
 [ "$1" = "--help" ] && { sed -n '2,10p' "$0"; exit 0; }
 set -euo pipefail
 cd "$(dirname "$0")/.."
-EXAMPLES=${EXAMPLES:-"bricks roller rattlibcheck"}
+EXAMPLES=${EXAMPLES:-"bricks roller rattlibcheck pictures skyhop"}
 EXAMPLES=${EXAMPLES//,/ }
 if [ "$(uname -s)" != Linux ] && command -v wsl.exe >/dev/null 2>&1; then
   exec bash tools/wsl.sh "EXAMPLES=${EXAMPLES// /,}" tools/check-rattlib.sh "$@"   # no spaces cross into WSL
@@ -75,7 +76,7 @@ for ex in $EXAMPLES; do
   [ "$ex" = rattlibcheck ] || [ -f "examples/$ex/play.txt" ] || { echo "error: examples/$ex/play.txt is missing" >&2; exit 1; }
 done
 if [ $BUILD = 1 ]; then
-  more=""; [ $VK = 1 ] && more="rollervk"
+  more=""; [ $VK = 1 ] && more="rollervk picturesvk"
   EXAMPLES="$EXAMPLES $more" bash tools/build-rattlib.sh
 fi
 
@@ -98,6 +99,13 @@ for ex in $EXAMPLES; do
   fi
 done
 
+# A picture file that is not there ends the program: status 2 and a line that names it.
+case " $EXAMPLES " in *" pictures "*)
+  printf 'wait 1\nenter 1\n' > "$O/missing.txt"
+  code=0; build/pictures-rustc --run "$O/missing.txt" > "$O/missing.out" 2>&1 || code=$?
+  [ $code = 2 ] && grep -q 'load_image("build/no-such-picture.png"): cannot read the file' "$O/missing.out" || fail "pictures: a missing picture file: status $code, not 2 with its name (see $O/missing.out)"
+esac
+
 # Vulkan: rollerlib's game again. The text is the software run's but for the hash of the pictures.
 no_pixels() { sed 's/ pixels=[0-9a-f]*$//' "$1"; }
 run_vk() { # BINARY OUTFILE (what fangvk says about the device goes to stderr)
@@ -114,6 +122,22 @@ if [ $VK = 1 ]; then
   [ "$(no_pixels "$O/vk-sw.txt")" = "$(no_pixels "$O/vk-rustc.txt")" ] || fail "rollervk: its text is not roller's"
   cmp -s "$O/vk-sw.wav" "$O/vk.wav" || fail "rollervk: its sound is not roller's"
   echo "== rollervk: $(tail -1 "$O/vk-rustc.txt")"
+
+  # Pictures. picturesvk says after each frame how many of its pixels differ from the software renderer's. With one sample a pixel
+  # the 2D page (1) has none, and the 3D page (2) under two hundred, all on its sphere, which wears no picture (fang's shader rounds
+  # its light differently); pictures on shapes read the same picture pixel in both. With 4 samples (the default) 3D edges are smoothed.
+  [ -x build/picturesvk-rustc ] || { echo "missing build/picturesvk-rustc" >&2; exit 1; }
+  build/pictures-rustc --run examples/pictures/play.txt > "$O/pictures-sw.txt" || fail "pictures: exit status not 0"
+  for samples in 1 4; do
+    FANG_VK_MSAA=$samples build/picturesvk-rustc --run examples/pictures/play.txt > "$O/picturesvk-$samples.txt" 2> "$O/picturesvk-$samples.log" || fail "picturesvk: exit status not 0 (see $O/picturesvk-$samples.log)"
+    [ "$(no_pixels "$O/pictures-sw.txt")" = "$(no_pixels "$O/picturesvk-$samples.txt")" ] || fail "picturesvk: its text is not pictures'"
+    worst() { sed -n "s/^differs frame=[0-9]* page=$1 pixels=//p" "$O/picturesvk-$samples.log" | sort -n | tail -1; }
+    two=$(worst 1); three=$(worst 2)
+    echo "== picturesvk, $samples sample(s) a pixel: at most $two pixels of 57600 differ on the 2D page, $three on the 3D page"
+    [ "$two" = 0 ] || fail "picturesvk: the 2D page differs from software"
+    if [ $samples = 1 ]; then limit=250; else limit=1500; fi
+    [ -n "$three" ] && [ "$three" -le $limit ] || fail "picturesvk: the 3D page differs from software in more than $limit pixels"
+  done
 fi
 
 if [ $RATTLE_TOO = 1 ]; then

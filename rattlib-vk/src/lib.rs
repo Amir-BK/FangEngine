@@ -17,18 +17,21 @@ use fang::color::Color as FColor;
 use fang::frame::Framebuffer;
 use fang::host::{Input, KEY_ESCAPE};
 use fang::math::tan;
-use fangvk::gpu::{Environment, Gpu, WindowTarget};
+use fangvk::gpu::{Environment, Gpu, PictureVertex, WindowTarget};
 use fangvk::mesh::{push_ribbon, Vertex};
 use fangvk::window::Window;
 use rattlib::backend::Backend;
-use rattlib::geom::{self, Segment, Span, Tri};
-use rattlib::list::{Assets, DrawList};
+use rattlib::geom::{self, Segment, Span, TexTri, Tri};
+use rattlib::image::{sprite_map, tinted};
+use rattlib::list::{Assets, Cmd, DrawList, Kind};
 use rattlib::{App, Color};
 
 // What one frame takes: fangvk's overlay holds this many rectangles, and its vertex buffer this many corners of 3D (with room
 // left for the overlay).
 const MAX_RECTS: usize = 10000;
 const MAX_VERTICES: usize = 360000;
+// The same buffer in bytes, for a frame with pictures: a corner of 3D takes 20, a corner of a picture 64.
+const WORLD_BYTES: usize = MAX_VERTICES * 20;
 
 #[cfg(windows)]
 const ON_WINDOWS: bool = true;
@@ -65,6 +68,12 @@ pub struct VkBackend {
     spans: Vec<Span>,
     patches: Vec<Patch>,
     sound: Option<fangsound::Device>, // opened with the window
+    // pictures
+    pictures: Vec<usize>,                 // the renderer's number of each of the program's pictures
+    stickers: Vec<(usize, usize)>,        // the sprites: (how many patches are under it, the call)
+    worn: Vec<PictureVertex>,             // the corners of the shapes that wear a picture
+    runs: Vec<(usize, usize)>,            // (picture, how many corners of `worn`)
+    textured: Vec<TexTri>,
 }
 
 fn to_color(c: Color) -> FColor {
@@ -88,12 +97,19 @@ impl VkBackend {
             spans: Vec::new(),
             patches: Vec::new(),
             sound: None,
+            pictures: Vec::new(),
+            stickers: Vec::new(),
+            worn: Vec::new(),
+            runs: Vec::new(),
+            textured: Vec::new(),
         }
     }
 
     // The 3D calls of the list as triangles in the world.
     fn build_world(&mut self, list: &DrawList, assets: &Assets) {
         self.verts.clear();
+        self.worn.clear();
+        self.runs.clear();
         let eye = list.eye;
         let forward = (list.target - eye).normalized();
         let light = geom::LIGHT.normalized();
@@ -103,6 +119,10 @@ impl VkBackend {
         for i in 0..list.cmds.len() {
             let cmd = &list.cmds[i];
             if !cmd.kind.is_3d() {
+                continue;
+            }
+            if cmd.image >= 0 {
+                self.build_worn(cmd, assets, eye);
                 continue;
             }
             self.tris.clear();
@@ -137,9 +157,14 @@ impl VkBackend {
     // The 2D calls as rectangles: rows of the same width that follow each other are one.
     fn build_overlay(&mut self, list: &DrawList) {
         self.patches.clear();
+        self.stickers.clear();
         for i in 0..list.cmds.len() {
             let cmd = &list.cmds[i];
             if cmd.kind.is_3d() {
+                continue;
+            }
+            if cmd.kind == Kind::Sprite {
+                self.stickers.push((self.patches.len(), i));
                 continue;
             }
             self.spans.clear();
@@ -155,6 +180,131 @@ impl VkBackend {
                 }
             }
         }
+    }
+
+    // A shape with a picture, lit here as the software renderer lights it.
+    fn build_worn(&mut self, cmd: &Cmd, assets: &Assets, eye: rattlib::Vec3) {
+        self.textured.clear();
+        geom::textured_triangles(cmd, assets, eye, &mut self.textured);
+        for t in 0..self.textured.len() {
+            let tri = self.textured[t];
+            let lit = geom::shade(tri.n);
+            let color = [tri.color.r as f32 / 255.0 * lit, tri.color.g as f32 / 255.0 * lit, tri.color.b as f32 / 255.0 * lit];
+            let uv = tri.uv;
+            let rect = [uv[0].x.min(uv[1].x).min(uv[2].x), uv[0].y.min(uv[1].y).min(uv[2].y), uv[0].x.max(uv[1].x).max(uv[2].x), uv[0].y.max(uv[1].y).max(uv[2].y)];
+            let at = [tri.a, tri.b, tri.c];
+            for k in 0..3 {
+                self.worn.push(PictureVertex { pos: [at[k].x, at[k].y, at[k].z], uv: [uv[k].x, uv[k].y], rect: rect, color: color, map: [0.0; 4] });
+            }
+        }
+        let count = self.textured.len() * 3;
+        let image = cmd.image as usize;
+        let n = self.runs.len();
+        if n > 0 && self.runs[n - 1].0 == image {
+            self.runs[n - 1].1 += count;
+        } else if count > 0 {
+            self.runs.push((image, count));
+        }
+    }
+
+    // The two triangles of a sprite, cut to the frame.
+    fn sticker(&self, cmd: &Cmd, out: &mut Vec<PictureVertex>) {
+        let m = sprite_map(cmd);
+        let (x0, y0) = (m.x0.max(0), m.y0.max(0));
+        let (x1, y1) = (m.x1.min(self.width), m.y1.min(self.height));
+        if x0 >= x1 || y0 >= y1 {
+            return;
+        }
+        let rect = [m.rect[0] as f32, m.rect[1] as f32, m.rect[2] as f32, m.rect[3] as f32];
+        let color = [cmd.color.r as f32 / 255.0, cmd.color.g as f32 / 255.0, cmd.color.b as f32 / 255.0];
+        let corners = [(x0, y0), (x1, y0), (x1, y1), (x0, y0), (x1, y1), (x0, y1)];
+        // the fragment shader works out each pixel's place itself, as SpriteMap::at does
+        for k in 0..6 {
+            let (x, y) = corners[k];
+            out.push(PictureVertex { pos: [x as f32, y as f32, 0.0], uv: [m.u, m.v], rect: rect, color: color, map: [m.ux, m.uy, m.vx, m.vy] });
+        }
+    }
+
+    // The 2D of the frame in the order it was made: the rectangles, and between them the sprites (those of one picture that follow
+    // each other in one draw). Only the first MAX_RECTS rectangles, and what is under them.
+    fn overlay(&mut self, list: &DrawList) {
+        let n = self.patches.len().min(MAX_RECTS);
+        let mut batch: Vec<PictureVertex> = Vec::new();
+        let mut of = 0usize;
+        let mut s = 0;
+        for i in 0..n + 1 {
+            while s < self.stickers.len() && self.stickers[s].0 == i {
+                let cmd = &list.cmds[self.stickers[s].1];
+                let picture = self.pictures[cmd.image as usize];
+                if picture != of {
+                    self.draw_batch(of, &mut batch);
+                    of = picture;
+                }
+                self.sticker(cmd, &mut batch);
+                s += 1;
+            }
+            if i < n {
+                self.draw_batch(of, &mut batch);
+                let p = self.patches[i];
+                if let Some(gpu) = self.gpu.as_mut() {
+                    gpu.hud_rect(p.x0, p.y0, p.x1 - p.x0, p.y1 - p.y0, to_color(p.color));
+                }
+            }
+        }
+        self.draw_batch(of, &mut batch);
+    }
+
+    fn draw_batch(&mut self, picture: usize, batch: &mut Vec<PictureVertex>) {
+        if batch.is_empty() {
+            return;
+        }
+        if let Some(gpu) = self.gpu.as_mut() {
+            gpu.picture_draw_overlay(picture, batch);
+        }
+        batch.clear();
+    }
+
+    // What the overlay could not take is painted on the picture that came back, in its order.
+    fn paint_rest(&self, list: &DrawList, assets: &Assets, fb: &mut Framebuffer) {
+        if self.patches.len() <= MAX_RECTS {
+            return;
+        }
+        let mut s = 0;
+        while s < self.stickers.len() && self.stickers[s].0 <= MAX_RECTS {
+            s += 1;
+        }
+        for i in MAX_RECTS..self.patches.len() + 1 {
+            while s < self.stickers.len() && self.stickers[s].0 == i {
+                let cmd = &list.cmds[self.stickers[s].1];
+                let m = sprite_map(cmd);
+                let image = &assets.images[cmd.image as usize];
+                for y in m.y0.max(0)..m.y1.min(self.height) {
+                    for x in m.x0.max(0)..m.x1.min(self.width) {
+                        if let Some((u, v)) = m.at(x, y) {
+                            if let Some(t) = image.texel(u, v) {
+                                self.paint(fb, x, y, tinted(t, cmd.color));
+                            }
+                        }
+                    }
+                }
+                s += 1;
+            }
+            if i < self.patches.len() {
+                let p = self.patches[i];
+                for y in p.y0..p.y1 {
+                    for x in p.x0..p.x1 {
+                        self.paint(fb, x, y, p.color);
+                    }
+                }
+            }
+        }
+    }
+
+    fn paint(&self, fb: &mut Framebuffer, x: i32, y: i32, c: Color) {
+        let o = ((y * self.width + x) * 4) as usize;
+        fb.color[o] = c.r;
+        fb.color[o + 1] = c.g;
+        fb.color[o + 2] = c.b;
     }
 
     // Records the frame; the caller ends it.
@@ -173,18 +323,28 @@ impl VkBackend {
             sky_top: to_color(list.clear), // a sky of one colour is clear(color)
             sun_glow: 0.0,
         };
+        if !self.worn.is_empty() && self.verts.len() * 20 + self.worn.len() * 64 > WORLD_BYTES {
+            return Err("Vulkan: this frame has more 3D than one frame takes: draw fewer spheres, meshes and pictures".to_string());
+        }
         let camera = geom::camera(list.eye, list.target);
         let gpu = match self.gpu.as_mut() {
             Some(g) => g,
             None => return Err("Vulkan: no device".to_string()),
         };
+        // pictures made since the last frame
+        for i in self.pictures.len()..assets.images.len() {
+            let image = &assets.images[i];
+            self.pictures.push(gpu.picture_create(image.width, image.height, &image.rgba)?);
+        }
         gpu.begin_frame(&camera, &env)?;
         gpu.draw_dynamic(&self.verts);
-        let n = self.patches.len().min(MAX_RECTS);
-        for i in 0..n {
-            let p = self.patches[i];
-            gpu.hud_rect(p.x0, p.y0, p.x1 - p.x0, p.y1 - p.y0, to_color(p.color));
+        let mut at = 0;
+        for i in 0..self.runs.len() {
+            let (image, count) = self.runs[i];
+            gpu.picture_draw_world(self.pictures[image], &self.worn[at..at + count]);
+            at += count;
         }
+        self.overlay(list);
         Ok(())
     }
 }
@@ -198,18 +358,7 @@ impl Backend for VkBackend {
         if let Some(gpu) = self.gpu.as_mut() {
             gpu.end_frame(fb)?;
         }
-        // what the overlay could not take is painted on the picture that came back
-        for i in MAX_RECTS..self.patches.len() {
-            let p = self.patches[i];
-            for y in p.y0..p.y1 {
-                for x in p.x0..p.x1 {
-                    let o = ((y * self.width + x) * 4) as usize;
-                    fb.color[o] = p.color.r;
-                    fb.color[o + 1] = p.color.g;
-                    fb.color[o + 2] = p.color.b;
-                }
-            }
-        }
+        self.paint_rest(list, assets, fb);
         Ok(())
     }
 
