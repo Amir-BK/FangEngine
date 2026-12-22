@@ -25,6 +25,9 @@ layout(location = 3) flat in float v_mat;
 
 layout(location = 0) out vec4 out_color;
 
+#ifdef LK_TIME
+#define LK_DAY_SET 0 // the look's own set (night.glsl)
+#endif
 #include "look.glsl"
 
 const int SIDING = 1;
@@ -47,6 +50,10 @@ const int GRASS = 18;
 const int LEAF = 19;
 const int INDOOR = 64; // added to a material inside a house
 const int LIT = 32; // added to a material that can give light of its own
+#ifdef LK_TIME
+const int LAMPGLASS = 29; // the glass of a street lamp or a porch lamp (fang::batch MAT_LAMP)
+#include "night_scene.glsl"
+#endif
 
 // How much of the sun reaches the point: the finest shadow map it is inside, nine taps of the hardware's 2 x 2 filter.
 float sun_shadow(vec3 pos, vec3 n, float nl) {
@@ -315,6 +322,9 @@ void main() {
     float sun = 0.0;
     if (diff > 0.0) {
         sun = sun_shadow(pos, gn, clamp(dot(gn, l), 0.0, 1.0)) * lk_cloud_shade(w, l);
+#ifdef LK_TIME
+        sun = nt_sun(sun, w, l, indoor);
+#endif
     }
     vec3 light = lk_sun(l);
     vec3 lit = col * (light * (diff * sun) + (indoor ? lk_room(n) : lk_ambient(n)));
@@ -332,5 +342,12 @@ void main() {
         glint = spec * sun * pow(max(dot(n, h), 0.0), gloss);
         lit += light * glint;
     }
+#ifndef LK_TIME
     out_color = vec4(lk_finish(lk_haze(lit, v_rel, l, pc.offset_fog_start.w, pc.cam_fog_end.w)), 1.0 - smoothstep(0.35, 1.2, glint)); // alpha below 1 glows (post_bright.frag)
+#else
+    float glow;
+    lit = nt_surface(lit, col, v_color, n, pos, w, mat, indoor, shines, glow);
+    glow *= 1.0 - 0.5 * smoothstep(60.0, 400.0, length(v_rel));
+    out_color = vec4(lk_finish(lk_haze(lit, v_rel, l, pc.offset_fog_start.w, pc.cam_fog_end.w)), 1.0 - max(smoothstep(0.35, 1.2, glint), glow));
+#endif
 }

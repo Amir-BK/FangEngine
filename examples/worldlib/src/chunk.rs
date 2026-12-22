@@ -16,6 +16,7 @@ use worldgen::zones::{zone_for_chunk, Lobes, ZONE_FOREST};
 use crate::airfield;
 use crate::gfx::Pal;
 use crate::housewalk::{HouseWalk, PlanSlot};
+use crate::nightlights::Lamp;
 use crate::obstacle::Obstacle;
 use crate::scatter;
 use crate::shapes::{pt, tri_out};
@@ -46,13 +47,14 @@ pub struct Chunk {
     pub forest: bool,       // a forest chunk
     pub air: Vec<Airfield>, // the airfields near enough to keep clear of
     pub keep: Vec<[f64; 6]>, // ground the towns' dressing covers (townprops.rs): x, y, direction, half its length and half its width
+    pub lamps: Vec<Lamp>,    // the street and porch lamps of the chunk (nightlights.rs), far variant included; the richer look only
 }
 
 pub const LIFT_N: usize = 50;
 
 impl Chunk {
     pub fn empty() -> Chunk {
-        Chunk { live: false, cx: 0, cy: 0, land: Batch::new(), hn: [0.0f32; 121], lift: Vec::new(), obs: Vec::new(), detail: true, tris: 0, lots: Vec::new(), open: Vec::new(), inner: false, gcol: Vec::new(), forest: false, air: Vec::new(), keep: Vec::new() }
+        Chunk { live: false, cx: 0, cy: 0, land: Batch::new(), hn: [0.0f32; 121], lift: Vec::new(), obs: Vec::new(), detail: true, tris: 0, lots: Vec::new(), open: Vec::new(), inner: false, gcol: Vec::new(), forest: false, air: Vec::new(), keep: Vec::new(), lamps: Vec::new() }
     }
 }
 
@@ -307,7 +309,7 @@ pub fn build_with(seed: &Seed, cache: &mut Cache, look: &Look, pal: &Pal, cx: i3
     let mut empty: Vec<(i32, i32)> = Vec::new();
     scatter::add_scatter(&mut b, &ctx, pal, &ch.hn, &mut obs, cx, cy, detail, &mut empty);
     if pal.rich {
-        townprops::add_props(&mut b, &ctx, pal, &ch.hn, &mut obs, &mut ch.keep, cx, cy, detail); // fences, lamps, gardens
+        townprops::add_props_lit(&mut b, &ctx, pal, &ch.hn, &mut obs, &mut ch.keep, &mut ch.lamps, cx, cy, detail); // fences, lamps, gardens
         if detail {
             scatter::add_bushes(&mut b, &ctx, pal, &ch.hn, &obs, &ch.keep, &empty, cx, cy, ch.forest);
         }

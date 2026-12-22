@@ -198,6 +198,7 @@ A full-screen "far terrain" pass that ray-marches a height map and a colour map 
 - **Alpha of the scene image.** A scenery shader writes alpha 1. Less than 1 means "this glows" (1 - alpha is the strength; the sun and glints), and it also weakens the occlusion there. A new shader that writes something else will glow by accident.
 - **Switches.** `FANG_VK_AO=0`, `FANG_VK_BLOOM=0`, `FANG_VK_GRADE=0`. `FANG_VK_HUD=0` still hides all text.
 - **Text.** `gpu/glyphs.rs` holds the letters as strokes and makes a distance image at start; `text.vert`/`text.frag` draw them. `hud_text` and `hud_rect` use it when the look is on; `hud_label` draws proportional text.
+- **Time of day.** `Gpu::look_day(Some(&block))` before `begin_frame` switches the look to the light of that block (`DAY_FLOATS` floats: sun, moon, the hour's colours, the driven car and up to `DAY_LAMPS` = 48 lamps; `night.glsl` names them), `look_day(None)` back. These are other shader variants (`TIME_*` in `spv.rs`, `-DLK_TIME`) and pipelines, made at the first use, so a program that never calls it draws what it drew before. `env.light_dir` is then the direction of the shadows (the sun or the moon). A thing with `MAT_LIT` shines at night (`night_scene.glsl`): window glass of the palette's blue, `MAT_LAMP` (lamp glass), and any other colour on the driven car (its lamps).
 
 ## Distant trees
 

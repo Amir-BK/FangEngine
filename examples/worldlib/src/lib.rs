@@ -21,6 +21,7 @@ pub mod gfx;
 pub mod groundcover;
 pub mod housewalk;
 pub mod interior;
+pub mod nightlights;
 pub mod obstacle;
 pub mod onslaught;
 pub mod parkedcars;
