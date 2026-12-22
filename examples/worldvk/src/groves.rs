@@ -287,6 +287,9 @@ impl Groves {
     pub fn draw(&mut self, gpu: &mut Gpu, game: &Game, rad: i32) {
         let eye = game.cam_pos;
         let time = (game.seconds - (game.seconds / 3600.0).floor() * 3600.0) as f32;
+        if !gpu.look_on() {
+            return; // a frame that measures distances (FANG_VK_RANGE): nothing here would be drawn, and the lists it kept would be empty
+        }
         let start = std::time::Instant::now();
         self.drawn = 0;
         self.picture = 0;

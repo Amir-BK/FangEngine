@@ -80,6 +80,9 @@ pub fn tree(species: usize, variant: usize) -> TreeMesh;
 same time): in a forest 6.3 ms a frame without it and 10.5 with it, above one 7.2 and 10.6, on a wooded hillside 6.5 and 10.2. The lists
 take 0.2 to 0.6 ms of the CPU; the rest is the GPU's, most of it leaves in the picture near the camera and little of it shadows.
 
+**Measuring.** The frames that show distances (`FANG_VK_RANGE`, so `tools/check-pop.sh`) are drawn without the look and so without these trees:
+there a tree's pixels have the distance of what is behind it.
+
 ## The world
 
 - **Switch**: `Pal::forest`, beside `Pal::rich`: `scatter.rs` and `farforest.rs` both have the palette. `tree_style` stays as it is;
