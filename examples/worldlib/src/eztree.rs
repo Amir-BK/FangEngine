@@ -436,7 +436,9 @@ fn pine_skeleton(rng: &mut Rng, v: &Pine) -> Skeleton {
         let cone = (1.0 - k).max(0.0);
         let shape = cone * v.full.min(1.0) + (1.0 - v.full) * cone.sqrt();
         let foot_in = 0.75 + 0.25 * (k * 8.0).min(1.0);
-        let len = (radius * shape * foot_in * (1.0 + v.vary * rng.sym()) + 0.022).min(radius * 1.15);
+        let len = radius * shape * foot_in * (1.0 + v.vary * rng.sym());
+        // and near the apex no longer than a narrow point allows, however steeply the branches rise
+        let len = (len + 0.022 * (cone * 6.0).min(1.0)).min(radius * 1.15).min((0.975 - y) * 0.55).max(0.006);
         let angle = v.low + (v.high - v.low) * k + 0.10 * rng.sym();
         let out = Vec3::new(cos(turn), 0.0, sin(turn));
         let d = (up * cos(angle) + out * sin(angle)).normalized();
@@ -451,7 +453,7 @@ fn pine_skeleton(rng: &mut Rng, v: &Pine) -> Skeleton {
             let sign = if (j + i) % 2 == 0 { 1.0 } else { -1.0 };
             let a = rng.range(0.75, 1.05);
             let d = (from.d * cos(a) + flat * (sign * sin(a)) + up * (0.18 * rng.sym() - 0.08)).normalized();
-            let l = (len * 0.50 * (1.0 - 0.55 * t) * rng.range(0.75, 1.15)).max(0.015);
+            let l = (len * 0.50 * (1.0 - 0.55 * t) * rng.range(0.75, 1.15)).max(0.004);
             let g = Growth { sections: 2, taper: 0.8, gnarl: 0.06, twist: 0.0, force: v.lift * 0.3 };
             sides.push(grow(rng, from.p, d, l, from.r * 0.6, g));
             owner.push(mains.len());
@@ -483,6 +485,15 @@ fn pine_skeleton(rng: &mut Rng, v: &Pine) -> Skeleton {
         let at = along(&trunk, 0.92 + 0.08 * ((i as f32) + rng.unit()) / 34.0);
         sk.places.push(Place { p: at.p, d: up, mass: mass });
     }
+    // the top thins to a leader: fewer places the higher up (the same number of blades, so the others go lower down)
+    let mut kept = Vec::new();
+    for i in 0..sk.places.len() {
+        let share = ((0.98 - sk.places[i].p.y) / 0.12).max(0.10).min(1.0);
+        if rng.unit() < share * share {
+            kept.push(sk.places[i]);
+        }
+    }
+    sk.places = kept;
     sk.branches.push(Branch { level: 0, secs: trunk });
     for i in 0..mains.len() {
         let mut secs = Vec::new();
@@ -582,9 +593,10 @@ fn pine_blades(rng: &mut Rng, sk: &Skeleton, v: &Pine) -> Vec<Blade> {
         let w = at.d.cross(u);
         let a = (i as f32 % 1024.0) * 2.39996 + 0.6 * rng.sym();
         let side = u * cos(a) + w * sin(a);
-        let axis = at.d * 0.75 + side * 0.85 - up * 0.22;
+        let apex = ((root.y - 0.86) / 0.09).max(0.0).min(1.0);
+        let axis = at.d * (0.75 - 0.40 * apex) + side * (0.85 - 0.40 * apex) - up * 0.22 + up * (1.20 * apex);
         let face = up + rng.vec() * 0.9;
-        let len = v.size * rng.range(0.80, 1.12);
+        let len = v.size * rng.range(0.80, 1.12) * (1.0 - 0.34 * apex);
         let j = rng.vec();
         let tone = rng.sym();
         out.push(blade(root, axis, face, len, len * rng.range(0.36, 0.46), at.mass, j, tone));
