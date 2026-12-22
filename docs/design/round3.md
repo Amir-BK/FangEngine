@@ -76,6 +76,8 @@ and that every street corner carries its data (`bash tools/wsl.sh EXAMPLES=stree
 - Stop lines and crossings only at lattice junctions of three or four streets (`street::arm_marks`), so the roads between towns have none.
 - Ground near the eye: short blades, worn soil, crumbs and pebbles over the colour of `meadow()` (which is unchanged, so the tufts match), gone by about 14 m.
 - Organic streets: bends are mitred, the same surfaces follow them.
-- Cost: COSTLINE
-- Not done: organic junctions have no rounded corners, crossings or stop lines. The stand-ins past the drawn chunks still show plain road (check-pop's numbers are the same as before).
+- Cost: at 1280 x 720 the frame is limited by the CPU and two street views showed no difference beyond noise (medians of three back-to-back runs: 6.40 base against 6.31 ms, and 7.20 against 6.96 ms). At 3840 x 2160, where the GPU shows, they cost 0.5 ms more
+  (9.64 base against 10.17 ms), which is about 0.06 ms at 1280 x 720. Towns have 2 to 7% more triangles.
+- Known fault: the gravel verge and the ramps lie over ground that walkers stand on (`lift` marks only the paving, as before), so feet there are drawn up to 7 units (21 cm) inside them.
+- Not done: organic junctions have no rounded corners, crossings or stop lines. The stand-ins past the drawn chunks still show plain road.
 - An older fault seen on the way, not fixed (main.rs): with `FANG_ORGANIC=1` the start position `FANG_VK_START` is lost, because the organic restart runs after it.

@@ -39,7 +39,11 @@ pub(crate) fn sides(ctx: &Ctx, x: i32, y: i32) -> [bool; 4] {
 
 // A node of the lattice that is not just the straight middle of a road gets a junction square and its kerbs stop short.
 fn open_node(ctx: &Ctx, x: i32, y: i32) -> bool {
-    let [n, e, s, w] = sides(ctx, x, y);
+    let way = sides(ctx, x, y);
+    let n = way[0];
+    let e = way[1];
+    let s = way[2];
+    let w = way[3];
     let deg = (n as i32) + (e as i32) + (s as i32) + (w as i32);
     if deg == 2 && ((n && s) || (e && w)) {
         return false;

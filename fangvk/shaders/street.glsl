@@ -221,7 +221,8 @@ vec3 sk_asphalt(vec2 p, float across, vec2 dir, float half_width, float wear, Fo
             float slat = mix(0.45, sk_line(mod(x, 4.0) - 2.0, 1.0, wide_along), sk_seen(3.0, f));
             col = mix(col, vec3(0.135, 0.130, 0.124), frame);
             col = mix(col, mix(vec3(0.090, 0.080, 0.072), vec3(0.022), slat), grate);
-            spec += 0.04 * frame;
+            // (the holes catch no light: under a low sun the slats would else shine as the road does)
+            spec = spec * (1.0 - grate) + 0.04 * frame;
         }
     }
     // a manhole in one lane, now and then
