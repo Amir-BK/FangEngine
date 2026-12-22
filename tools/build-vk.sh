@@ -31,9 +31,10 @@ START=$(date +%s)
 root_fang=fang/src/lib.rs;                 deps_fang=""
 root_worldgen=examples/worldgen/src/lib.rs; deps_worldgen=""
 root_flightlib=examples/flightlib/src/lib.rs; deps_flightlib="fang"
-root_worldlib=examples/worldlib/src/lib.rs; deps_worldlib="fang worldgen flightlib"
+root_survival=examples/survival/src/lib.rs; deps_survival="fang"
+root_worldlib=examples/worldlib/src/lib.rs; deps_worldlib="fang worldgen flightlib survival"
 root_fangvk=fangvk/src/lib.rs;             deps_fangvk="fang"
-root_worldvk=examples/worldvk/src/main.rs; deps_worldvk="fang worldgen flightlib worldlib fangvk"
+root_worldvk=examples/worldvk/src/main.rs; deps_worldvk="fang worldgen flightlib survival worldlib fangvk"
 root_vkcheck=build/vkcheck-src/main.rs;        deps_vkcheck="fang fangvk"
 root_rattlib=rattlib/src/lib.rs;           deps_rattlib="fang"
 root_fangsound=fangsound/src/lib.rs;       deps_fangsound=""
@@ -42,7 +43,7 @@ root_rollerlib=examples/rollerlib/src/lib.rs; deps_rollerlib="fang rattlib"
 root_rollervk=examples/rollervk/src/main.rs; deps_rollervk="fang fangvk fangsound rattlib rattlib_vk rollerlib"
 root_pictureslib=examples/pictureslib/src/lib.rs; deps_pictureslib="fang rattlib"
 root_picturesvk=examples/picturesvk/src/main.rs; deps_picturesvk="fang fangvk fangsound rattlib rattlib_vk pictureslib"
-ALL="fang worldgen flightlib worldlib fangvk"
+ALL="fang worldgen flightlib survival worldlib fangvk"
 case $TARGET in
   worldvk) CRATES="$ALL worldvk" ;;
   vkcheck) CRATES="fang fangvk vkcheck" ;;

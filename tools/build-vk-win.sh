@@ -50,10 +50,11 @@ fi
 rustc $F -A dead_code -D warnings --crate-type rlib --crate-name fang -o $O/libfang.rlib fang/src/lib.rs
 rustc $F -A dead_code -D warnings --crate-type rlib --crate-name worldgen -o $O/libworldgen.rlib examples/worldgen/src/lib.rs
 rustc $F -A dead_code -D warnings --crate-type rlib --crate-name flightlib --extern fang=$O/libfang.rlib -o $O/libflightlib.rlib examples/flightlib/src/lib.rs
-rustc $F -A dead_code -D warnings --crate-type rlib --crate-name worldlib --extern fang=$O/libfang.rlib --extern worldgen=$O/libworldgen.rlib --extern flightlib=$O/libflightlib.rlib -o $O/libworldlib.rlib examples/worldlib/src/lib.rs
+rustc $F -A dead_code -D warnings --crate-type rlib --crate-name survival --extern fang=$O/libfang.rlib -o $O/libsurvival.rlib examples/survival/src/lib.rs
+rustc $F -A dead_code -D warnings --crate-type rlib --crate-name worldlib --extern fang=$O/libfang.rlib --extern worldgen=$O/libworldgen.rlib --extern flightlib=$O/libflightlib.rlib --extern survival=$O/libsurvival.rlib -o $O/libworldlib.rlib examples/worldlib/src/lib.rs
 rustc $F -A dead_code -D warnings --crate-type rlib --crate-name fangvk --extern fang=$O/libfang.rlib -o $O/libfangvk.rlib fangvk/src/lib.rs
 # the program is linked to the loader by hand, as on Linux: nothing in the sources names the library
-rustc $F -D warnings --extern fang=$O/libfang.rlib --extern worldgen=$O/libworldgen.rlib --extern worldlib=$O/libworldlib.rlib --extern flightlib=$O/libflightlib.rlib --extern fangvk=$O/libfangvk.rlib -C link-arg=-L$O -C link-arg=-lvulkan-1 -o $O/worldvk.exe.new examples/worldvk/src/main.rs
+rustc $F -D warnings --extern fang=$O/libfang.rlib --extern worldgen=$O/libworldgen.rlib --extern worldlib=$O/libworldlib.rlib --extern flightlib=$O/libflightlib.rlib --extern survival=$O/libsurvival.rlib --extern fangvk=$O/libfangvk.rlib -C link-arg=-L$O -C link-arg=-lvulkan-1 -o $O/worldvk.exe.new examples/worldvk/src/main.rs
 mv -f $O/worldvk.exe.new build/worldvk.exe  # the old file may be running
 ls -l build/worldvk.exe
 echo "needs: $(x86_64-w64-mingw32-objdump -p build/worldvk.exe | grep 'DLL Name' | awk '{print $3}' | tr '\n' ' ')"

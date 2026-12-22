@@ -18,6 +18,7 @@ use crate::chunk::WATER_Y;
 use crate::obstacle::Obstacle;
 use crate::people;
 use crate::rigdata;
+use crate::survive_held::{self, Overlay};
 use crate::world::World;
 
 pub const PLAYER_HEIGHT: f32 = 60.0; // game units
@@ -75,6 +76,7 @@ pub struct Character {
     clips: Vec<Clip>,
     mesh: SkinMesh,
     dressed: Option<SoftMesh>, // the survivor of the richer look (people.rs); None: the clay figure
+    pub arms: Overlay, // survival's blows and aiming, on top of the clip (survive_held.rs); off without survival
     anim: Animator,
     mats: Vec<Mat4>,
     units_per_metre: f32, // game units per model metre
@@ -99,7 +101,7 @@ impl Character {
             natural[c] = rigdata::CLIP_SPEED[c] * upm;
         }
         let anim = Animator::new(&skel, rigdata::CLIP_IDLE);
-        Character { x: 0.0, y: 0.0, z: 0.0, road: 0.0, yaw: 0.0, speed: 0.0, aside: 0.0, legs: 0.0, back: false, wading: false, gait: rigdata::CLIP_IDLE, skel: skel, clips: clips, mesh: mesh, dressed: None, anim: anim, mats: Vec::new(), units_per_metre: upm, natural: natural }
+        Character { x: 0.0, y: 0.0, z: 0.0, road: 0.0, yaw: 0.0, speed: 0.0, aside: 0.0, legs: 0.0, back: false, wading: false, gait: rigdata::CLIP_IDLE, skel: skel, clips: clips, mesh: mesh, dressed: None, arms: Overlay::none(), anim: anim, mats: Vec::new(), units_per_metre: upm, natural: natural }
     }
 
     // The dressed figure on or off (the richer look). It stands, moves and is sized exactly as the clay one.
@@ -123,6 +125,12 @@ impl Character {
         self.back = false;
         self.gait = rigdata::CLIP_IDLE;
         self.anim = Animator::new(&self.skel, rigdata::CLIP_IDLE);
+    }
+
+    // Turns on the spot towards `yaw`, as fast as when walking.
+    pub fn turn_to(&mut self, yaw: f32, dt: f32) {
+        let max_turn = TURN_RATE * dt;
+        self.yaw = wrap_angle(self.yaw + clampf(wrap_angle(yaw - self.yaw) * (14.0 * dt).min(1.0), -max_turn, max_turn));
     }
 
     // Moves the figure for dt seconds. `dir` is the wanted direction of travel as a unit vector (x, y) in game axes, or None
@@ -344,7 +352,11 @@ impl Character {
     // in bones() and the mesh in mesh(), for a renderer that skins the figure itself. (ox, oy) is the origin the renderer's
     // coordinates are relative to, in game units (the camera chunk).
     pub fn pose(&mut self, ox: f64, oy: f64) -> Mat4 {
-        if self.legs == 0.0 {
+        if self.arms.on {
+            let mut p = self.sidestep(); // the clip's pose unchanged when the legs are straight
+            survive_held::pose_arms(&self.skel, &mut p, &self.arms);
+            self.skel.world(&p, &mut self.mats);
+        } else if self.legs == 0.0 {
             self.skel.world(&self.anim.pose, &mut self.mats);
         } else {
             let p = self.sidestep();
@@ -355,6 +367,11 @@ impl Character {
         // the model faces +Z; a heading `yaw` looks along (-sin yaw, -cos yaw), which is the model turned by yaw + pi
         let q = Quat::from_axis_angle(Vec3::new(0.0, 1.0, 0.0), self.yaw + PI);
         Mat4::trs(pos, q, scale)
+    }
+
+    // Game units to a model metre.
+    pub fn units_per_metre(&self) -> f32 {
+        self.units_per_metre
     }
 
     pub fn mesh(&self) -> &SkinMesh {
@@ -382,6 +399,11 @@ const NEAR_BACK: f32 = 80.0;
 const NEAR_RIGHT: f32 = 6.0;
 const NEAR_UP: f32 = 8.0;
 const NEAR_PIVOT: f32 = 30.0;
+// Survival's aim (Boom::shoulder): as close, but over the right shoulder, so that the figure is out of the cross-hair's way and the gun is seen
+const AIM_RIGHT: f32 = 27.0;
+const AIM_UP: f32 = 15.0; // the same angle over the length as BOOM_UP, so that the cross-hair keeps its place when the aim begins
+const AIM_PIVOT: f32 = 46.0;
+pub const LEVEL_TILT: f32 = -0.13; // the tilt survival starts with: nearly level, the cross-hair on a zombie down the street
 const BOOM_MIN_T: f32 = 0.15;
 const CLEARANCE: f64 = 10.0; // game units kept between the camera and the ground
 // Indoors in an open house (world.houses): a shorter boom, more to the right and lower, over the shoulder, blended in as the figure
@@ -407,6 +429,7 @@ pub const TILT_MAX: f32 = TILT_ANGLE_MAX - TILT_DEFAULT_ANGLE;
 pub struct Boom {
     pub yaw: f32,
     pub zoom: f32, // 0 = normal view, 1 = inspect
+    pub shoulder: bool, // the inspect view is survival's aim
     pub t: f32,    // how far out the boom is (1 = full length, less when the ground is in the way)
     pub tilt: f32, // the mouse's tilt of the boom, radians, + raises the camera (0 until the mouse moves)
     // walk-in houses only (they stay 0, 1 and false without them)
@@ -426,7 +449,7 @@ pub struct View {
 
 impl Boom {
     pub fn new(yaw: f32) -> Boom {
-        Boom { yaw: yaw, zoom: 0.0, t: 1.0, tilt: 0.0, inside: 0.0, side: 1.0, close: false, door: 1.0 }
+        Boom { yaw: yaw, zoom: 0.0, shoulder: false, t: 1.0, tilt: 0.0, inside: 0.0, side: 1.0, close: false, door: 1.0 }
     }
 
     // The mouse: turns the camera around the figure by `dyaw` (left positive) and tilts the boom by `dtilt` (up positive), within the limits.
@@ -443,9 +466,10 @@ impl Boom {
         self.zoom += (goal - self.zoom) * (7.0 * dt).min(1.0);
         let z = self.zoom;
         let mut back = BOOM_BACK + (NEAR_BACK - BOOM_BACK) * z;
-        let mut right = BOOM_RIGHT + (NEAR_RIGHT - BOOM_RIGHT) * z;
-        let mut up = BOOM_UP + (NEAR_UP - BOOM_UP) * z;
-        let mut pivot_up = BOOM_PIVOT + (NEAR_PIVOT - BOOM_PIVOT) * z;
+        let (near_right, near_up, near_pivot) = if self.shoulder { (AIM_RIGHT, AIM_UP, AIM_PIVOT) } else { (NEAR_RIGHT, NEAR_UP, NEAR_PIVOT) };
+        let mut right = BOOM_RIGHT + (near_right - BOOM_RIGHT) * z;
+        let mut up = BOOM_UP + (near_up - BOOM_UP) * z;
+        let mut pivot_up = BOOM_PIVOT + (near_pivot - BOOM_PIVOT) * z;
         if world.houses {
             let goal = if world.indoors(ch.x, ch.y, ch.z + 30.0) { 1.0 } else { 0.0 };
             if snap {

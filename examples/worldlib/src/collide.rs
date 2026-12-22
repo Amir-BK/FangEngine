@@ -3,7 +3,7 @@
 // (for the aeroplane of the next slice). Nothing here allocates per query: the caller passes the scratch vector.
 
 use crate::chunk::WATER_Y;
-use crate::obstacle::{Obstacle, KIND_BOX};
+use crate::obstacle::{Obstacle, KIND_BOX, KIND_CAR, KIND_ROCK, KIND_TRUNK, RIDGE_U, RIDGE_V};
 use crate::world::World;
 
 pub const HIT_TERRAIN: u8 = 255; // `kind` of a hit on the ground or the water; else the obstacle's kind (obstacle::KIND_*)
@@ -20,6 +20,82 @@ pub struct Hit {
     pub ny: f64,
     pub nz: f64,
     pub kind: u8,
+}
+
+// How far below an obstacle's own bottom it still stops a line of sight: on a slope the walls go on into the ground.
+const SIGHT_UNDER: f64 = 40.0;
+const SIGHT_HOUSE_SPAN: f64 = 1000.0; // as world.rs: nothing of a house is farther than this from the chunk that draws it
+
+// Keeps the part of the stretch [t0, t1] where g0 + t * g1 <= 0; false when nothing is left.
+fn clip(t0: &mut f64, t1: &mut f64, g0: f64, g1: f64) -> bool {
+    if g1.abs() < 1.0e-12 {
+        return g0 <= 0.0;
+    }
+    let t = -g0 / g1;
+    if g1 > 0.0 {
+        *t1 = t1.min(t);
+    } else {
+        *t0 = t0.max(t);
+    }
+    *t0 < *t1
+}
+
+// Where the line from p along d (the whole way: p + d) first is inside a building, a car, a trunk or a rock; 2.0 if it never is.
+// `roof_only`: of an open house only what is above its walls counts (the walls are asked of the house itself).
+fn sight_enter(o: &Obstacle, p: [f64; 3], d: [f64; 3], roof_only: bool) -> f64 {
+    let mut t0 = 0.0f64;
+    let mut t1 = 1.0f64;
+    let dx = p[0] - o.x;
+    let dy = p[1] - o.y;
+    let bottom = if roof_only { o.top - 1.0 } else { o.z0 - SIGHT_UNDER };
+    if !clip(&mut t0, &mut t1, bottom - p[2], -d[2]) {
+        return 2.0;
+    }
+    if o.is_box() {
+        let lu = dx * o.ux + dy * o.uy;
+        let lv = -dx * o.uy + dy * o.ux;
+        let du = d[0] * o.ux + d[1] * o.uy;
+        let dv = -d[0] * o.uy + d[1] * o.ux;
+        let inside = clip(&mut t0, &mut t1, lu - o.hu, du) && clip(&mut t0, &mut t1, -lu - o.hu, -du) && clip(&mut t0, &mut t1, lv - o.hv, dv) && clip(&mut t0, &mut t1, -lv - o.hv, -dv);
+        if !inside {
+            return 2.0;
+        }
+        // under the roof: a pitched one is two planes falling away from the ridge
+        let (k, dk) = if o.ridge == RIDGE_U {
+            (o.rise * lv / o.hv.max(1.0), o.rise * dv / o.hv.max(1.0))
+        } else if o.ridge == RIDGE_V {
+            (o.rise * lu / o.hu.max(1.0), o.rise * du / o.hu.max(1.0))
+        } else {
+            (0.0, 0.0)
+        };
+        let over = p[2] - o.top - o.rise;
+        if !clip(&mut t0, &mut t1, over + k, d[2] + dk) || !clip(&mut t0, &mut t1, over - k, d[2] - dk) {
+            return 2.0;
+        }
+        return t0;
+    }
+    // a trunk or a rock: a standing cylinder
+    if !clip(&mut t0, &mut t1, p[2] - o.top, d[2]) {
+        return 2.0;
+    }
+    let a = d[0] * d[0] + d[1] * d[1];
+    let b = dx * d[0] + dy * d[1];
+    let c = dx * dx + dy * dy - o.hu * o.hu;
+    if a < 1.0e-12 {
+        return if c <= 0.0 { t0 } else { 2.0 };
+    }
+    let disc = b * b - a * c;
+    if disc <= 0.0 {
+        return 2.0;
+    }
+    let root = disc.sqrt();
+    t0 = t0.max((-b - root) / a);
+    t1 = t1.min((-b + root) / a);
+    if t0 < t1 {
+        t0
+    } else {
+        2.0
+    }
 }
 
 impl World {
@@ -85,6 +161,73 @@ impl World {
             hit = true;
         }
         hit
+    }
+
+    // Is the line from a to b (game units: x, y, height) stopped on the way? The answer is how far it gets, as a fraction of the way
+    // (0 at a, 1 at b), or None if it is free. Stopped by: closed houses and hangars (walls and roof), the walls, floors and roofs of
+    // open houses (their doorways and window holes let it through), tree trunks (not the crowns), rocks and standing cars. Not by
+    // the ground, fences and hedges, the windsock pole, furniture, or anything that moves. Only loaded chunks count. `scratch` is
+    // working space.
+    pub fn sight_blocked(&self, a: [f64; 3], b: [f64; 3], scratch: &mut Vec<Obstacle>) -> Option<f64> {
+        let d = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
+        let x0 = a[0].min(b[0]);
+        let x1 = a[0].max(b[0]);
+        let y0 = a[1].min(b[1]);
+        let y1 = a[1].max(b[1]);
+        // what reaches into the line's rectangle
+        scratch.clear();
+        let m = 130.0;
+        let cy0 = ((y0 - m) / 1000.0).floor() as i32;
+        let cy1 = ((y1 + m) / 1000.0).floor() as i32;
+        let cx0 = ((x0 - m) / 1000.0).floor() as i32;
+        let cx1 = ((x1 + m) / 1000.0).floor() as i32;
+        for cy in cy0..(cy1 + 1) {
+            for cx in cx0..(cx1 + 1) {
+                if let Some(i) = self.get(cx, cy) {
+                    let list = &self.slots[i].obs;
+                    for k in 0..list.len() {
+                        let o = &list[k];
+                        let kind = o.kind;
+                        if kind != KIND_BOX && kind != KIND_CAR && kind != KIND_TRUNK && kind != KIND_ROCK {
+                            continue;
+                        }
+                        let reach = if o.is_box() { o.reach() } else { o.hu };
+                        if o.x + reach >= x0 && o.x - reach <= x1 && o.y + reach >= y0 && o.y - reach <= y1 {
+                            scratch.push(*o);
+                        }
+                    }
+                }
+            }
+        }
+        let mut best = 2.0f64;
+        for k in 0..scratch.len() {
+            let roof_only = self.houses && self.opened(&scratch[k]);
+            best = best.min(sight_enter(&scratch[k], a, d, roof_only));
+        }
+        if self.houses {
+            let hy0 = ((y0 - SIGHT_HOUSE_SPAN) / 1000.0).floor() as i32;
+            let hy1 = ((y1 + SIGHT_HOUSE_SPAN) / 1000.0).floor() as i32;
+            let hx0 = ((x0 - SIGHT_HOUSE_SPAN) / 1000.0).floor() as i32;
+            let hx1 = ((x1 + SIGHT_HOUSE_SPAN) / 1000.0).floor() as i32;
+            for cy in hy0..(hy1 + 1) {
+                for cx in hx0..(hx1 + 1) {
+                    if let Some(i) = self.get(cx, cy) {
+                        let open = &self.slots[i].open;
+                        for k in 0..open.len() {
+                            let t = open[k].sight(a, b);
+                            if t < 1.0 {
+                                best = best.min(t);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if best <= 1.0 {
+            Some(best)
+        } else {
+            None
+        }
     }
 
     // Is the point inside a building (walls, up to the roof)? For the boom camera.

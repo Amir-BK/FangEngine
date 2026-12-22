@@ -1118,4 +1118,65 @@ impl HouseWalk {
         }
         best
     }
+
+    // Where a line of sight from p to q (world game units: x, y, height) is stopped by the house, as a fraction of the way; 1.0 if
+    // nothing of it is in the way. Walls stop it except through their doorways and window holes; floors and the top ceiling stop it
+    // too. Furniture, rails, stairs and door leaves do not.
+    pub fn sight(&self, p: [f64; 3], q: [f64; 3]) -> f64 {
+        let dx = p[0] - self.cx;
+        let dy = p[1] - self.cy;
+        let len = (q[0] - p[0]).abs() + (q[1] - p[1]).abs();
+        if dx * dx + dy * dy > (self.reach + len) * (self.reach + len) {
+            return 1.0;
+        }
+        let (pa, pf) = to_local(&self.spec, p[0], p[1]);
+        let (qa, qf) = to_local(&self.spec, q[0], q[1]);
+        let from = [pa, pf, p[2]];
+        let to = [qa, qf, q[2]];
+        let mut best = 1.0f64;
+        for i in 0..self.walls.len() {
+            let w = self.walls[i];
+            // in at ta, out at tb
+            let ta = enter_box(from, to, &w.b, 0.0);
+            if ta >= best {
+                continue;
+            }
+            let tb = 1.0 - enter_box(to, from, &w.b, 0.0);
+            let mut through = false;
+            for n in 0..self.cuts.len() {
+                let c = self.cuts[n];
+                if c.floor != w.floor || c.along_i != w.along_i {
+                    continue;
+                }
+                let (q0, q1) = if w.along_i { (w.b.f0, w.b.f1) } else { (w.b.a0, w.b.a1) };
+                if c.t1.min(q1) - c.t0.max(q0) <= 0.5 {
+                    continue;
+                }
+                // a hole lets the line through if it is inside the hole where it enters the wall and where it leaves it
+                let k = if w.along_i { 0 } else { 1 };
+                let mut inside = true;
+                for t in [ta, tb] {
+                    let u = from[k] + (to[k] - from[k]) * t;
+                    let z = from[2] + (to[2] - from[2]) * t;
+                    if u < c.lo || u > c.hi || z < c.z0 || z > c.z1 {
+                        inside = false;
+                    }
+                }
+                if inside {
+                    through = true;
+                    break;
+                }
+            }
+            if !through {
+                best = ta;
+            }
+        }
+        let floors = self.floors.len();
+        let top = if self.cover.is_empty() { 0 } else { 1 };
+        for i in 0..floors + top {
+            let b = if i < floors { self.floors[i] } else { self.cover[0] };
+            best = best.min(enter_box(from, to, &b, 0.0));
+        }
+        best
+    }
 }
