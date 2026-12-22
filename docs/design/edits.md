@@ -86,7 +86,7 @@ Nothing stops a thing from being placed on a road or in a wall; the check says i
 
 ## Not now
 
-The pointer, houses and furniture, fences to place, ground and roads.
+Houses and furniture, fences to place, ground and roads.
 
 ## As built
 
@@ -183,3 +183,93 @@ the frame it is typed in; `place` with X Y and `undo` under 1 ms; then about 1.2
 Typed into a hidden window key by key (`FANG_VK_TYPE`, free flight and survival), with the last frames looked at: the text, the cross and what was placed. No frame of those 16-second runs took longer than 29 ms.
 
 Not done: the looks from a driven car and from the plane are not tested apart from the camera's.
+
+# Edit mode: aim and click
+
+F2, or `edit` in the console, turns it on and off, in any mode of the game. One aims with the middle of the view, as the console does: the mouse is what looks around, and there is no second cursor to learn. Every click
+is a console command under the hood: the same lines, the same answers, the same `undo` and `save`.
+
+| | With an empty hand | With a thing in the hand |
+|---|---|---|
+| shown | a frame round the thing aimed at, its name, distance and origin | the thing itself, see-through, where it would stand |
+| left button | picks up a thing that the file placed, to move it | puts it there; the hand keeps one more (a moved thing: the hand is empty again) |
+| right button | removes the thing | empties the hand (a moved thing stays where it was) |
+| wheel | - | turns it by 15 degrees; with Ctrl the size of a tree or rock by a tenth |
+| R | - | the next colour of a car |
+| Q, E | the last or the first thing of the list in the hand | the one before or after it; past the ends the hand is empty |
+| Z | takes back the last change | the same |
+
+- **Two states, no guessing.** Whether a click places or takes is seen before it is made: with something in the hand things are not aimed at, without they are.
+- **A click does what the last picture showed**, though the view has moved a little since. Only the thing or the place is remembered, never a line number: the line is looked up when the click comes. When the edits change by another way
+  (Z, a typed command) the aim starts over and a thing being moved is let go.
+- **The list in the hand**: tree pine, leafy, autumn, cypress, cactus, rock, car sedan, pickup, lamp, mailbox, bin, bench, hydrant, sign, shed, table, shrub; what the console would refuse here (cars without FANG_CARS=1, dressing without the look) is left out.
+- **The ghost is the thing.** It is drawn by the code that draws a placed one, from the line that the click would add, on the ground that is there. So what lands is what was seen (a tree in the richer look gets its fine sprays of leaves only when it stands). Without a place for it (the sky, too far, a
+  house without room before it) there is no ghost and the label says why.
+- **Turn**: a thing faces you, to the nearest 15 degrees, plus what the wheel has added; so it stays in line with a street while one walks. One being moved keeps the turn it stood with instead. The size and the added turn stay with the hand until another thing is taken.
+- **Moving** is one change: the `place` line is replaced, where it stands in the text, when it is put down, not when it is picked up, so that one `undo` brings it back and leaving the mode loses nothing.
+- **A seed's thing is not moved**: its exact look has no line to be written in. The label says that the right button removes it.
+- **Reach**: 3000 units (90 m), against 8000 for a typed command. One wants to see what one clicks at.
+- **The keys of the mode are not the game's** while it is on: no shots, no weapon change, no doors. Everything else goes on (walking, flying, driving, zombies). The mouse buttons and keys that are down when the mode changes count only
+  after they were let go. While the console or the survival game's bag is open the mode does nothing and hides its frame and ghost.
+- **A window that cannot capture the mouse** (Linux) looks round with the right button held: there the right button counts when it is let go without having moved more than 4 pixels.
+- At the bottom a line of keys, the thing in the hand, the changes not saved; the last answer for four seconds. Leaving the program does not ask: `save` is typed.
+
+## How it is made
+
+- `worldlib/src/pointer.rs`, without a renderer: `Pointer` on `Game`. `keys(game, &Input) -> Input` before the game's update takes the mode's clicks and keys out of the input and does what they say (everything after it in
+  the frame gets that input, the bag and the instruments too); `aim(game)` after it finds what `Game::view`
+  looks at. What the host draws is read from it: the frame's cylinder, the ghost's batch and place, the texts.
+- **The listing is kept.** A look of the console builds the listings of all chunks on its way, 30 to 50 ms. `Editor` keeps them now (`Chunks`), asks `World::touched` for each, starts over with another `World::epoch` or look, and drops the farthest beyond 48, never during a look. `aim` builds at most one
+  missing listing a frame and has no target until the way is complete (a click does nothing then). The console's commands use the same ones and are quicker for it. The answers do not depend on what is kept.
+- The ghost is built again only when its line or the ground under it changes.
+- worldvk draws the ghost with `draw_dynamic_blend` and the frame as eight corners on the HUD, round the projected cylinder, so that it is seen through leaves and at night.
+- F2 and Z are new bits of the key mask (`fang::host`, both windows of fangvk).
+- Off, the mode costs nothing and changes no picture.
+
+Checks: `editcheck` drives `Pointer` with scripted `Input`s, every cell of the table and every bullet, and compares the ghost's triangles with those that the chunk (or the cars' group) gets when it is put down.
+`tools/check-edit-play.sh` gets a run that clicks: what was clicked together and saved gives the same picture as the saved file loaded.
+
+## As built: edit mode
+
+`worldlib/src/pointer.rs` (the mode), `editor.rs` (its way into the commands: `point`, `click_place`, `click_move`, `click_remove`, `click_undo`), `things.rs` (the kept listings), `worldvk/src/pointerdraw.rs` (ghost, frame,
+words). The ghost uses `scatter::draw_placed`, `townprops::draw_placed` and `Cars::ghost`, each the code that draws the placed thing.
+
+What differs from the design above:
+
+- The screen of death in survival hides the mode too, like the open bag.
+- The line of keys has "Left move" only while the thing aimed at is a placed one.
+- Ctrl and 1 to 9 stay the game's. Q and E are the mode's, so while it is on they neither strafe nor work the rudder. Survival's line of keys and its `E ...` prompts still name E.
+- Looking down with nothing within reach the label is "too far to reach: come nearer"; with an empty hand the right button on bare ground answers as `remove` does, with the nearest thing.
+- `edit` closes the console when it turns the mode on.
+- The frame is the rectangle round the projected cylinder, at least 28 pixels each way (a lamp far off is a few pixels wide).
+- The words: in the richer look the keys are at the foot and the hand's line and the answer over the line "F drive"; in survival, in a car and aboard the three are over the bars or the instruments. In the plain look they are over its
+  bottom rows. The richer look's own line of keys is not shown meanwhile.
+- The ghost is left out of a frame that has no room for it in the dynamic vertex buffer (`Gpu::dynamic_free`): a buffer that overflows ends the run. A tree's ghost is 2 to 11 KB of the 8 MB and a car's (richer look) 156 KB;
+  8.1 MB were free in survival with 40 zombies.
+- `FANG_CMD` got `at N`: what follows runs after frame N (the play check turns the mode on at the start and saves after the clicks). With a `FANG_CMD`, the answers to clicks go to stderr (`worldvk: edit:`).
+
+Checked by `world/editcheck` (`pointer.rs`: scripted `Input`s, and the ghost against what the chunk or the cars' group gains, for every entry of the list, both looks, also in a forest) and `bash tools/check-edit-play.sh`
+(clicked together, saved and loaded: the same picture).
+
+Cost: with the listings kept, a `what` in the start town takes 22 ms the first time and under 0.1 ms again (`editcheck times`; with nothing kept, `what`, `remove` and `place` take 15 to 18 ms).
+
+In the frame (`pointer::aim`: the look, at most one listing, the ghost), measured in the flights below: with an empty hand 23 us a frame on average, 1.6 ms at worst (1901 frames); with a car in the hand, its ghost made again as one flies, 0.1
+and 0.3 ms on average, 7 and 12 ms at worst (the second with the machine loaded by others).
+
+Frame times of the Windows program in a hidden 1280x720 window (vsync off, richer look, cars, houses), flying over the start town for 8 s, in turns, mean / worst in ms:
+
+| | first | second | third | `aim` and what goes with it, us a frame |
+|---|---|---|---|---|
+| mode off | 2.39 / 34 | 2.34 / 47 | 2.00 / 36 | 1 |
+| mode on, empty hand | 2.51 / 46 | 3.05 / 38 | 2.59 / 15 | 38 to 43 |
+| mode on, a car in the hand | 2.52 / 16 | 2.21 / 28 | 2.98 / 11 | 147 to 165 |
+
+The machine was loaded by others (load 44), so the means are noise beyond the last column; the worst frames are no worse with the mode on.
+
+A hidden window took F2, E, a left click and two right clicks from `FANG_VK_SCRIPT` (it cannot capture the mouse, so the right button counted on release).
+
+The Windows program did the same clicks from a script in a hidden window (place, turn, colour, move, undo, leave, save).
+
+Not done: no mouse or keyboard was at the game, so how the keys and the clicks feel is untried. The new key codes of the two windows were never hit by a real key (scripts give the mask), and that
+F2 types nothing into the console rests on reading `fangvk/src/typing.rs`. The Rattle compiler built worldvk, and that binary was not run. The times above are with a few lines of
+edits. In a car and aboard only one thing each was placed, and the layout looked at.

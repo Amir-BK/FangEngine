@@ -75,7 +75,9 @@ Key mask (a JS number below 2^53 on the bridge side; `fang::host::KEY_*` in the 
 | | | | 33 | 0x200000000 | I: the bag (survival) |
 | | | | 34..38 | 0x400000000 .. 0x4000000000 | 5 6 7 8 9: the hotbar (survival) |
 | | | | 39 | 0x8000000000 | M: map (survival, to come) |
-| | | | 40..63 | | unassigned |
+| | | | 40 | 0x10000000000 | F2: edit mode on / off (world) |
+| | | | 41 | 0x20000000000 | Z: undo in edit mode (world) |
+| | | | 42..63 | | unassigned |
 
 Bits 0..15 are what v1 sent as bytes 0 and 2 (`--keys 0x0104` = up + C). Toggles (C, O, T, Enter, F...) act on the rising edge: a
 snapshot script that presses O has to release it before pressing it a second time.

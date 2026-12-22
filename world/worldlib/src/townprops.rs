@@ -1932,6 +1932,42 @@ fn draw_thing(b: &mut Batch, pal: &Pal, l: &Local, p: &Prop, g: f64) {
     b.mat = MAT_PLAIN;
 }
 
+// One prop into a detailed chunk's batch: all but a wire (it hangs to the next pole) and the porch (town.rs draws it).
+fn draw_prop(b: &mut Batch, pal: &Pal, hn: &[f32; 121], l: &Local, p: &Prop, g: f64) {
+    if p.kind <= PROP_BOARD {
+        draw_fence(b, pal, hn, l, p);
+    } else if p.kind == PROP_PATH || p.kind == PROP_DRIVE || p.kind == PROP_SLAB || p.kind == PROP_SOIL {
+        draw_strip(b, pal, hn, l, p);
+    } else if p.kind == PROP_SHED {
+        draw_shed(b, pal, l, p, g, true);
+    } else if p.kind == PROP_WASHING {
+        draw_washing(b, pal, l, p, g, hn);
+    } else if p.kind == PROP_VEG {
+        draw_veg(b, pal, hn, l, p);
+    } else if p.kind == PROP_FLOWERS {
+        draw_flowers(b, pal, hn, l, p);
+    } else if p.kind == PROP_SHRUB {
+        draw_shrub(b, pal, l, p, g);
+    } else if p.kind == PROP_TABLE {
+        draw_table(b, pal, l, p, g);
+    } else {
+        draw_thing(b, pal, l, p, g);
+    }
+}
+
+// The dressing a line of an edit file places, as it is drawn in the chunk (cx, cy) it stands in (for the pointer's ghost). False for
+// what is not dressing.
+pub fn draw_placed(b: &mut Batch, pal: &Pal, hn: &[f32; 121], place: &Place, cx: i32, cy: i32) -> bool {
+    let p = match placed_prop(place) {
+        Some(p) => p,
+        None => return false,
+    };
+    let l = Local { x: p.x - (cx as f64) * CHUNK, y: p.y - (cy as f64) * CHUNK, ux: p.ux, uy: p.uy };
+    draw_prop(b, pal, hn, &l, &p, surf(hn, l.x, l.y));
+    b.mat = MAT_PLAIN;
+    true
+}
+
 // The props of the chunk drawn into its batch, and what of them stops people and cars. `detail` false (a chunk hundreds of metres
 // away, where a fence is a pixel high): only the sheds, plainly, so that nothing big turns up on the way there.
 pub fn add_props(b: &mut Batch, ctx: &Ctx, pal: &Pal, hn: &[f32; 121], obs: &mut Vec<Obstacle>, keep: &mut Vec<[f64; 6]>, cx: i32, cy: i32, detail: bool) {
@@ -1991,26 +2027,10 @@ pub fn add_props_lit(b: &mut Batch, ctx: &Ctx, pal: &Pal, hn: &[f32; 121], obs: 
         if p.kind == PROP_PORCH {
             continue;
         }
-        if p.kind <= PROP_BOARD {
-            draw_fence(b, pal, hn, &l, &p);
-        } else if p.kind == PROP_PATH || p.kind == PROP_DRIVE || p.kind == PROP_SLAB || p.kind == PROP_SOIL {
-            draw_strip(b, pal, hn, &l, &p);
-        } else if p.kind == PROP_WIRE {
+        if p.kind == PROP_WIRE {
             draw_wire(b, pal, ctx, hn, &l, &p);
-        } else if p.kind == PROP_SHED {
-            draw_shed(b, pal, &l, &p, g, true);
-        } else if p.kind == PROP_WASHING {
-            draw_washing(b, pal, &l, &p, g, hn);
-        } else if p.kind == PROP_VEG {
-            draw_veg(b, pal, hn, &l, &p);
-        } else if p.kind == PROP_FLOWERS {
-            draw_flowers(b, pal, hn, &l, &p);
-        } else if p.kind == PROP_SHRUB {
-            draw_shrub(b, pal, &l, &p, g);
-        } else if p.kind == PROP_TABLE {
-            draw_table(b, pal, &l, &p, g);
         } else {
-            draw_thing(b, pal, &l, &p, g);
+            draw_prop(b, pal, hn, &l, &p, g);
         }
         if i < first_placed {
             obstacle_of(&p, g, obs);

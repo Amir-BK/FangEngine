@@ -1,6 +1,7 @@
 // console - a line to type commands into while playing: ` (the key left of 1) or F1 opens and closes it, Escape closes it. While it is
 // open the game sees no keys and no mouse, but goes on. FANG_CMD="tp town; time 21:00" runs commands before the first frame, in any mode
-// (FANG_CMD_AT=N: after the Nth frame's update instead). The words that edit the world are worldlib's (editor.rs).
+// (FANG_CMD_AT=N: after the Nth frame's update instead; `at N` among them: what follows, after the Nth). The words that edit the world
+// are worldlib's (editor.rs); `edit` turns edit mode on and off (pointer.rs).
 
 use fang::color::Color;
 use fang::math::{atan2, cos, sin};
@@ -23,7 +24,7 @@ const HELP: [&str; 9] = [
     "towns          the towns around, nearest first",
     "where          where you are",
     "time 21:30     the time of day (with the richer look)",
-    "help edit      changing the world: place, remove, undo, save",
+    "help edit      changing the world; edit (F2): aim and click",
 ];
 
 pub struct Console {
@@ -35,16 +36,18 @@ pub struct Console {
     back: Option<(f64, f64, f32)>,
     later: Option<(u64, String)>, // FANG_CMD waiting for its frame
     echo: bool,                   // what is said goes to stderr too (FANG_CMD)
+    scripted: bool,               // there is a FANG_CMD: the answers to clicks go to stderr as well
 }
 
 impl Console {
     pub fn new() -> Console {
-        Console { open: false, line: String::new(), said: Vec::new(), history: Vec::new(), at: 0, back: None, later: None, echo: false }
+        Console { open: false, line: String::new(), said: Vec::new(), history: Vec::new(), at: 0, back: None, later: None, echo: false, scripted: false }
     }
 
     // FANG_CMD: commands to begin with, separated by semicolons.
     pub fn start(&mut self, game: &mut Game, day: &mut Daylight, look: bool) {
         if let Ok(v) = std::env::var("FANG_CMD") {
+            self.scripted = true;
             let at = match std::env::var("FANG_CMD_AT") {
                 Ok(n) => n.trim().parse::<u64>().unwrap_or(0),
                 Err(_) => 0,
@@ -72,10 +75,27 @@ impl Console {
 
     fn script(&mut self, commands: &str, game: &mut Game, day: &mut Daylight, look: bool) {
         self.echo = true;
-        for part in commands.split(';') {
-            self.run(part, game, day, look);
+        let parts: Vec<&str> = commands.split(';').collect();
+        for i in 0..parts.len() {
+            let w: Vec<&str> = parts[i].split_whitespace().collect();
+            if w.len() == 2 && w[0] == "at" {
+                if let Ok(n) = w[1].parse::<u64>() {
+                    self.later = Some((n, parts[(i + 1)..].join(";")));
+                    break;
+                }
+            }
+            self.run(parts[i], game, day, look);
         }
         self.echo = false;
+    }
+
+    // The answers of clicks in edit mode.
+    pub fn clicked(&self, answers: Vec<String>) {
+        if self.scripted {
+            for a in answers.iter() {
+                eprintln!("worldvk: edit: {}", a);
+            }
+        }
     }
 
     // What was typed since the last frame.
@@ -100,7 +120,7 @@ impl Console {
                 self.history.push(line.clone());
                 self.at = self.history.len();
                 if self.run(&line, game, day, look) {
-                    self.open = false; // it moved the player: let them see where
+                    self.open = false; // let them see where they are now, or what they aim at
                 }
             } else if c == typing::BACKSPACE {
                 self.line.pop();
@@ -146,7 +166,7 @@ impl Console {
         }
     }
 
-    // One command. True if it moved the player.
+    // One command. True if the console is to close after it: it moved the player, or turned edit mode on.
     fn run(&mut self, line: &str, game: &mut Game, day: &mut Daylight, look: bool) -> bool {
         let words: Vec<&str> = line.split_whitespace().collect();
         if words.is_empty() {
@@ -165,6 +185,11 @@ impl Console {
             return false;
         }
         match words[0] {
+            "edit" => {
+                game.pointer.on = !game.pointer.on;
+                self.say(if game.pointer.on { "edit mode on: aim and click (F2 leaves it)" } else { "edit mode off" });
+                return game.pointer.on; // the console closes: the mode is at work only without it
+            }
             "help" => {
                 for i in 0..HELP.len() {
                     self.say(HELP[i]);
