@@ -17,8 +17,13 @@ const FLY: i32 = 1;
 const CAR: i32 = 2;
 const PLANE: i32 = 3;
 
-const REGULAR: f32 = 1.05; // stroke radius of the letters (hud_label)
-const BOLD: f32 = 1.4;
+// Plain on purpose: white and light grey, and red for what has gone wrong.
+const WHITE: Color = Color { r: 255, g: 255, b: 255 };
+const GREY: Color = Color { r: 200, g: 200, b: 200 };
+const RED: Color = Color { r: 255, g: 80, b: 70 };
+
+const KEY_GAP: i32 = 5; // font pixels between a key and what it does, and to the next key
+const PAIR_GAP: i32 = 12;
 
 pub struct Screen {
     pub debug: bool, // Tab: the debug text instead of the clean overlay
@@ -65,7 +70,10 @@ impl Screen {
         self.items.clear();
         game.hud_items(gpu.width(), gpu.height(), scale, gpu.stats.triangles as i32, &mut self.items);
         for it in self.items.iter() {
-            gpu.hud_text(it.x, it.y, it.scale, it.color, &it.text);
+            // its values and notices are tinted; here they are white, but for the red ones
+            let c = it.color;
+            let plain = if c.r > 128 && c.g >= 128 { WHITE } else { c };
+            gpu.hud_text(it.x, it.y, it.scale, plain, &it.text);
         }
     }
 
@@ -73,31 +81,33 @@ impl Screen {
         let h = gpu.height() as f32;
         // the size of everything follows the frame's height (1 at 720 lines), but no smaller than can still be read
         let u = (h / 720.0).max(0.7);
+        let left = (36.0 * u) as i32;
+        let foot = (h - 58.0 * u) as i32;
         if self.mode == PLANE {
             if let Some(f) = &game.flight {
                 let rd = f.plane.readouts();
-                let x = measure(gpu, 36.0 * u, h - 58.0 * u, u, &format!("{}", nearest(rd.ias_kmh)), "km/h");
-                measure(gpu, x + 30.0 * u, h - 58.0 * u, u, &format!("{}", nearest(rd.altitude_agl.max(0.0))), "m");
+                let x = measure(gpu, left, foot, u, &format!("{}", nearest(rd.ias_kmh)), "km/h");
+                measure(gpu, x + (30.0 * u) as i32, foot, u, &format!("{}", nearest(rd.altitude_agl.max(0.0))), "m");
                 if f.plane.crashed() {
                     let text = format!("CRASHED: {} - F TO RESET", f.plane.crash_reason().name());
-                    banner(gpu, 0.5 * h - 50.0 * u, 24.0 * u, Color::rgb(255, 86, 70), &text);
+                    banner(gpu, 0.5 * h - 50.0 * u, 24.0 * u, RED, &text);
                 } else {
                     if rd.stall_warning && (f.frame / 8) % 2 == 0 {
-                        banner(gpu, 0.5 * h + 70.0 * u, 34.0 * u, Color::rgb(255, 96, 72), "STALL");
+                        banner(gpu, 0.5 * h + 70.0 * u, 34.0 * u, RED, "STALL");
                     }
                     if f.player.parking {
-                        banner(gpu, 0.5 * h + 120.0 * u, 18.0 * u, Color::rgb(255, 208, 96), "Parking brake: throttle up or tap Space");
+                        banner(gpu, 0.5 * h + 120.0 * u, 18.0 * u, WHITE, "Parking brake: throttle up or tap Space");
                     }
                 }
             }
         } else if self.mode == CAR {
-            measure(gpu, 36.0 * u, h - 58.0 * u, u, &format!("{}", nearest(speed_kmh(game.speed_now))), "km/h");
+            measure(gpu, left, foot, u, &format!("{}", nearest(speed_kmh(game.speed_now))), "km/h");
         } else if self.mode == WALK {
             // what F would do here
             if game.car_in_reach().is_some() {
-                prompt(gpu, h - 62.0 * u, u, "F", "drive");
+                prompt(gpu, foot, u, "F", "drive");
             } else if game.plane_in_reach() {
-                prompt(gpu, h - 62.0 * u, u, "F", "board");
+                prompt(gpu, foot, u, "F", "board");
             }
         }
         if game.onslaught.on {
@@ -112,11 +122,11 @@ impl Screen {
         } else if self.mode == CAR {
             keys(gpu, u, shown, &["W S", "drive and brake", "A D", "steer", "Space", "handbrake", "F", "get out", ".", "time", "Tab", "info"]);
         } else if self.mode == FLY {
-            keys(gpu, u, shown, &["WASD", "move", "Shift", "up", "X", "down", "Space", "fast", "C", "walk", ".", "time", "Tab", "info"]);
+            keys(gpu, u, shown, &["WASD", "move", "Shift", "up", "X", "down", "Space", "fast", "C", "walk", "F1", "console", ".", "time", "Tab", "info"]);
         } else if game.world.airfield {
-            keys(gpu, u, shown, &["WASD", "move", "Shift", "walk", "Space", "sprint", "C", "fly", "G", "airfield", ".", "time", "Tab", "info"]);
+            keys(gpu, u, shown, &["WASD", "move", "Shift", "walk", "Space", "sprint", "C", "fly", "G", "airfield", "F1", "console", ".", "time", "Tab", "info"]);
         } else {
-            keys(gpu, u, shown, &["WASD", "move", "Shift", "walk", "Space", "sprint", "C", "fly", ".", "time", "Tab", "info"]);
+            keys(gpu, u, shown, &["WASD", "move", "Shift", "walk", "Space", "sprint", "C", "fly", "F1", "console", ".", "time", "Tab", "info"]);
         }
     }
 }
@@ -129,53 +139,50 @@ fn nearest(v: f32) -> i32 {
     }
 }
 
-// A large number with its small unit, from pixel x on. Returns where it ends.
-fn measure(gpu: &mut Gpu, x: f32, base: f32, u: f32, number: &str, unit: &str) -> f32 {
-    let white = Color::rgb(255, 255, 255);
-    gpu.hud_label(x, base, 40.0 * u, BOLD, white, 1.0, number);
-    let x = x + gpu.hud_label_width(40.0 * u, BOLD, number) + 9.0 * u;
-    gpu.hud_label(x, base, 17.0 * u, REGULAR, Color::rgb(214, 226, 240), 1.0, unit);
-    x + gpu.hud_label_width(17.0 * u, REGULAR, unit)
+// A font pixel's size for text whose capitals are about `cap` pixels high.
+fn size(cap: f32) -> i32 {
+    ((cap / 7.0 + 0.5) as i32).max(1)
 }
 
-// Large text in the middle of the frame.
+// A number with its small unit, from pixel x on, its foot at `base`. Returns where it ends.
+fn measure(gpu: &mut Gpu, x: i32, base: i32, u: f32, number: &str, unit: &str) -> i32 {
+    let (large, small) = (size(28.0 * u), size(14.0 * u));
+    gpu.hud_label(x, base - 7 * large, large, WHITE, 1.0, number);
+    let x = x + gpu.hud_label_width(large, number) + 4 * small;
+    gpu.hud_label(x, base - 7 * small, small, GREY, 1.0, unit);
+    x + gpu.hud_label_width(small, unit)
+}
+
+// Large text in the middle of the frame, its foot at `base`.
 fn banner(gpu: &mut Gpu, base: f32, cap: f32, color: Color, text: &str) {
-    let x = 0.5 * ((gpu.width() as f32) - gpu.hud_label_width(cap, BOLD, text));
-    gpu.hud_label(x, base, cap, BOLD, color, 1.0, text);
+    let scale = size(cap);
+    let x = (gpu.width() - gpu.hud_label_width(scale, text)) / 2;
+    gpu.hud_label(x, base as i32 - 7 * scale, scale, color, 1.0, text);
 }
 
 // A key and what it does, in the middle.
-fn prompt(gpu: &mut Gpu, base: f32, u: f32, key: &str, what: &str) {
-    let cap = 18.0 * u;
-    let gap = 10.0 * u;
-    let kw = gpu.hud_label_width(cap, BOLD, key);
-    let x = 0.5 * ((gpu.width() as f32) - kw - gap - gpu.hud_label_width(cap, REGULAR, what));
-    gpu.hud_label(x, base, cap, BOLD, Color::rgb(255, 214, 120), 1.0, key);
-    gpu.hud_label(x + kw + gap, base, cap, REGULAR, Color::rgb(255, 255, 255), 1.0, what);
+fn prompt(gpu: &mut Gpu, base: i32, u: f32, key: &str, what: &str) {
+    let scale = size(21.0 * u);
+    let kw = gpu.hud_label_width(scale, key) + 6 * scale;
+    let x = (gpu.width() - kw - gpu.hud_label_width(scale, what)) / 2;
+    gpu.hud_label(x, base - 7 * scale, scale, WHITE, 1.0, key);
+    gpu.hud_label(x + kw, base - 7 * scale, scale, GREY, 1.0, what);
 }
 
 // The line of keys at the bottom: `pairs` is key, what, key, what, ... It is made smaller if the frame is too narrow for it.
 fn keys(gpu: &mut Gpu, u: f32, alpha: f32, pairs: &[&str]) {
-    let w = gpu.width() as f32;
-    let mut cap = 13.0 * u;
-    let mut total = 0.0f32;
+    let mut units = 0; // the line's width in font pixels
     for i in 0..pairs.len() {
-        total += gpu.hud_label_width(cap, if i % 2 == 0 { BOLD } else { REGULAR }, pairs[i]) + if i % 2 == 0 { 0.55 * cap } else { 1.7 * cap };
+        units += gpu.hud_label_width(1, pairs[i]) + if i % 2 == 0 { KEY_GAP } else { PAIR_GAP };
     }
-    total -= 1.7 * cap;
-    let fit = (w - 20.0) / total.max(1.0);
-    if fit < 1.0 {
-        cap *= fit;
-        total *= fit;
-    }
-    let mut x = 0.5 * (w - total);
-    let base = (gpu.height() as f32) - 20.0 * u;
+    units -= PAIR_GAP;
+    let scale = size(14.0 * u).min((gpu.width() - 20) / units.max(1)).max(1);
+    let mut x = (gpu.width() - units * scale) / 2;
+    let y = gpu.height() - (20.0 * u) as i32 - 7 * scale;
     for i in 0..pairs.len() {
         let key = i % 2 == 0;
-        let weight = if key { BOLD } else { REGULAR };
-        let color = if key { Color::rgb(255, 214, 120) } else { Color::rgb(236, 242, 250) };
-        gpu.hud_label(x, base, cap, weight, color, alpha, pairs[i]);
-        x += gpu.hud_label_width(cap, weight, pairs[i]) + if key { 0.55 * cap } else { 1.7 * cap };
+        gpu.hud_label(x, y, scale, if key { WHITE } else { GREY }, alpha, pairs[i]);
+        x += (gpu.hud_label_width(1, pairs[i]) + if key { KEY_GAP } else { PAIR_GAP }) * scale;
     }
 }
 
@@ -184,11 +191,11 @@ fn score(gpu: &mut Gpu, game: &Game, u: f32) {
     let o = &game.onslaught;
     let (mm, ss) = o.clock();
     let line = format!("{}{}:{}{}    HP {}    LV {}    {}    KILLS {}", mm / 10, mm % 10, ss / 10, ss % 10, o.hp as i32, o.level, o.weapon_label(), o.kills);
-    gpu.hud_label(36.0 * u, 44.0 * u, 18.0 * u, BOLD, Color::rgb(255, 255, 255), 1.0, &line);
+    gpu.hud_label((36.0 * u) as i32, (26.0 * u) as i32, size(14.0 * u), WHITE, 1.0, &line);
     let middle = 0.5 * (gpu.height() as f32) - 50.0 * u;
     if o.state == onslaught::STATE_OVERRUN {
-        banner(gpu, middle, 44.0 * u, Color::rgb(255, 86, 70), "OVERRUN");
+        banner(gpu, middle, 44.0 * u, RED, "OVERRUN");
     } else if o.time >= onslaught::SURVIVE_TIME && o.time < onslaught::SURVIVE_TIME + 10.0 {
-        banner(gpu, middle, 36.0 * u, Color::rgb(160, 255, 160), "YOU SURVIVED");
+        banner(gpu, middle, 36.0 * u, WHITE, "YOU SURVIVED");
     }
 }

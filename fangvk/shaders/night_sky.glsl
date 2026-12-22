@@ -40,7 +40,7 @@ vec3 lk_sky_full(vec3 ray, vec3 l, vec3 at) {
         col = mix(col, vec3(2.6, 2.7, 3.0) * (0.55 + 0.45 * smoothstep(0.35, 0.65, sea)), disc * day.amb_side.w);
     }
     float rise = LK_CLOUD_H - at.y;
-    if (ray.y > 0.015 && rise > 1.0) {
+    if (lk.vol.w <= 0.0 && ray.y > 0.015 && rise > 1.0) {
         vec2 p = at.xz + ray.xz * (rise / ray.y);
         float n = lk_cloud_field(p);
         float a = smoothstep(0.52, 0.70, n);

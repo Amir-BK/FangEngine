@@ -1,4 +1,7 @@
 #version 450
+#ifdef LOOK
+#extension GL_GOOGLE_include_directive : require
+#endif
 // The cloud layer (FANG_VK_CLOUDS=1, clouds.rs): fair-weather cumulus ray-marched between a flat base and a highest top, drawn over the
 // finished scene, and their shadows on the ground. Everything is in renderer units (100 game units, 3 m), y the world's height.
 // Four parts: the field (cloud_density, the only thing that samples the noise textures), the scene's depth (scene_depth, the only thing
@@ -17,10 +20,15 @@
 //   v[9] the scenery's fog start and end, -, - v[10] the sun's colour              v[11] ambient colour at the base   v[12] at the top
 //   v[13] the frame's size, the half-size target's size (pixels)
 
+// With the richer look (LOOK; and LK_TIME: with a time of day) the light, the haze and the tone curve are look.glsl's: the march adds up
+// linear light and lk_finish encodes it at the end (v[10] to v[12] and the fog's colour are not read). The shadows then are not laid over
+// the finished ground here but taken out of its sunlight by the scenery's own shaders, from a map that this shader draws once a frame
+// (SHADOW: one period of the field seen along the light; look.glsl lk_cloud_shade).
+
 // ---- the scene's depth (reversed: 1 near, 0 far and where nothing was drawn) ----------------------------------------------------
 // Switch points: SINGLE_SAMPLE (shaders.sh) for a 1-sample depth, DEPTH_SAMPLED for a multisampled depth read as a texture instead
 // of as the subpass's input attachment (the descriptor at binding 0 then has to be a sampled image, clouds.rs).
-#if defined(LOW)
+#if defined(LOW) || defined(SHADOW)
 // the half-size march reads no depth
 #elif defined(DEPTH_SAMPLED)
 layout(set = 0, binding = 0) uniform sampler2DMS u_depth;
@@ -36,12 +44,16 @@ float scene_depth(int i) { return subpassLoad(u_depth, i).r; }
 layout(set = 0, binding = 1) uniform Cloud { vec4 v[14]; } c;
 layout(set = 0, binding = 2) uniform sampler2D u_weather; // clouds.rs weather_map: cover, height, the widest cover nearby
 layout(set = 0, binding = 3) uniform sampler2D u_noise;   // clouds.rs noise_atlas: 64^3 as 8 x 8 bordered slices
-#ifndef LOW
+#if !defined(LOW) && !defined(SHADOW)
 layout(set = 0, binding = 4) uniform sampler2D u_low;     // the half-size march: rgb light, a transmittance (see main)
 #endif
 
 layout(location = 0) in vec2 v_ndc;
 layout(location = 0) out vec4 out_color;
+
+#ifdef LOOK
+#include "look.glsl"
+#endif
 
 // ---- the field --------------------------------------------------------------------------------------------------------------
 const float PERIOD = 7680.0;        // the weather map (clouds.rs PERIOD)
@@ -222,6 +234,14 @@ vec4 march(vec3 eye, vec3 ray, float t_near, float t_far, float jitter, out vec4
         float mu = dot(ray, light);
         float phase = 0.55 * henyey(mu, 0.55) + 0.45 * henyey(mu, -0.2);
         phase = 0.72 + 0.28 * min(phase, 5.0);
+#ifdef LOOK
+        vec3 sun = lk_sun(light) * 0.66;
+        vec3 up = lk_ambient(vec3(0.0, 1.0, 0.0));
+        vec3 side = lk_ambient(vec3(1.0, 0.0, 0.0));
+        vec3 veil = lk_sky(normalize(vec3(ray.x, 0.0, ray.z)), light);
+        vec3 under = mix(side, veil, 0.3) * 0.62; // the light from around at the base and at the top
+        vec3 over = mix(side, up, 0.6) * 0.80;
+#endif
         // Coarse steps through empty air (their places jittered). The first sample near a cloud (in its smooth shape, which is much
         // thicker than a step) goes back one step and looks on in short ones at fixed places; the first of those inside the cloud is
         // followed back to the surface by halving, and the short steps inside start there. So the edge is where it is and not where a
@@ -297,11 +317,19 @@ vec4 march(vec3 eye, vec3 ray, float t_near, float t_far, float jitter, out vec4
                 // direct light, with a slower second term for the light scattered many times inside the cloud
                 float e = max(max(exp(-tau), 0.55 * exp(-0.18 * tau)), 0.12);
                 float h = clamp((p.y - base) / (top - base), 0.0, 1.0);
+#ifdef LOOK
+                vec3 ambient = mix(under, over, smoothstep(0.0, 0.55, h));
+#else
                 vec3 ambient = mix(c.v[11].rgb, c.v[12].rgb, smoothstep(0.0, 0.55, h));
+#endif
                 // thin stuff glows, thick is grey: what gives the flat base its form
                 ambient *= 1.1 - 0.2 * d;
+#ifdef LOOK
+                vec3 lit = mix(ambient + sun * (e * phase), veil, lk_haze_share(at, c.v[6].w, c.v[7].w));
+#else
                 vec3 lit = ambient + c.v[10].rgb * (e * phase * 0.46);
                 lit = mix(lit, c.v[6].rgb, 0.92 * haze(at, c.v[6].w, c.v[7].w));
+#endif
                 float keep = exp(-d * EXTINCTION * seg);
                 if (!passed && t + seg >= t_near) {
                     float part = exp(-d * EXTINCTION * max(t_near - t, 0.0));
@@ -329,13 +357,25 @@ vec4 march(vec3 eye, vec3 ray, float t_near, float t_far, float jitter, out vec4
             t += seg;
         }
     }
+#ifdef LOOK
+    // the light so far belongs to the share 1 - through: encoded as a colour of its own and weighed again below
+    vec3 shown = lk_finish(col / max(1.0 - through, 1.0e-3));
+    vec3 near_shown = lk_finish(near_sum.rgb / max(1.0 - near_sum.a, 1.0e-3));
+#endif
     // the last little bit of transparency goes (the march stopped there)
     through = max(through - OPAQUE, 0.0) / (1.0 - OPAQUE);
     if (passed) {
         near_sum.a = max(near_sum.a - OPAQUE, 0.0) / (1.0 - OPAQUE);
     } else {
         near_sum = vec4(col, through);
+#ifdef LOOK
+        near_shown = shown;
+#endif
     }
+#ifdef LOOK
+    near_sum.rgb = near_shown * (1.0 - near_sum.a);
+    col = shown * (1.0 - through);
+#endif
     return vec4(col, through);
 }
 
@@ -374,7 +414,27 @@ float jitter_here() {
     return fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
 }
 
-#ifdef LOW
+#ifdef SHADOW
+// A pixel of the map is a place on the plane of the base, one period of the field in all: r what the lower part of the clouds along the
+// light through it takes of the sun, g what they hide of the sky from straight below.
+void main() {
+    vec2 q = gl_FragCoord.xy * (PERIOD / 1024.0);
+    vec3 light = c.v[5].xyz;
+    vec2 lean = light.xz / max(light.y, 0.08);
+    float base = c.v[8].x;
+    float span = 0.45 * (c.v[8].y - base);
+    float sum = 0.0;
+    float above = 0.0;
+    for (int j = 0; j < 3; j++) {
+        float up = span * (float(j) + 0.5) / 3.0;
+        g_dist = LUMP_FAR; // the broad shapes only
+        sum += cloud_density(vec3(q.x + lean.x * up, base + up, q.y + lean.y * up), c.v[8].w);
+        above += cloud_density(vec3(q.x, base + up, q.y), c.v[8].w);
+    }
+    float k = (span / 3.0) * EXTINCTION * 0.6;
+    out_color = vec4(1.0 - exp(-sum * k), 1.0 - exp(-above * k), 0.0, 1.0);
+}
+#elif defined(LOW)
 // A pixel of the half-size target stands for the four of the frame round its centre; its ray runs through the whole band.
 void main() {
     vec3 ray = ray_at(gl_FragCoord.xy * 4.0 / c.v[13].xy - 1.0);
@@ -441,9 +501,11 @@ void main() {
     }
 
     float shade = 0.0;
+#ifndef LOOK
     if (solid > 0.0 && t_near < T_MAX) {
         shade = ground_shade(eye + origin + ray * t_near) * solid * (1.0 - haze(t_near, c.v[9].x, c.v[9].y));
     }
+#endif
     out_color = composite(far_sum, near_sum, near_share, shade);
 }
 #endif

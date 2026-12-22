@@ -138,9 +138,10 @@ follow). Headless at `-O3`: about 300 frames/s at the default 6 chunks with the 
 page shows the displayed rate, which the bridge caps at 60, and the time the game itself takes per
 frame.
 
-Controls, character mode: up/down run, left/right turn the camera, Q/E strafe, Shift walks, Space
+Controls, character mode: up or W runs, down or S steps back, A/D or Q/E step
+aside (the figure keeps facing ahead), left/right turn the camera, Shift walks, Space
 sprints, X close-up, C switches to free-fly, - and + change the view distance, Enter next seed.
-Free-fly: arrows move, Shift rises, X descends, Space goes fast.
+Free-fly: arrows move and turn, A/D go sideways, Shift rises, X descends, Space goes fast.
 
 There is no collision with houses or trees yet.
 
@@ -329,15 +330,18 @@ biplane stands on the apron: walk up, press `F` to board, and fly.
   camera, view 48) on the RTX 5080 through dzn. It lives in the Vulkan
   back end only; with it off every frame is exactly what it was.
 - **The richer look** (`FANG_VK_LOOK=1`, off by default; `fangvk/shaders/look.frag`, `fangvk/src/gpu/look.rs`):
-  the sun casts shadows, the sky lights the shaded sides and has clouds that shade the ground, and
+  the sun casts shadows, the sky lights the shaded sides and has clouds that shade the ground (`FANG_VK_CLOUDS=1`: volumetric ones to fly through), and
   every surface has a pattern (boards, bricks, shingles, corrugated tiles, asphalt, grass, bark) worked out
   in the shader from its place in the world, so there are still no texture files. The ground is
   shaded smoothly, and houses get eaves, chimneys, framed windows on all four sides and a porch. Near the camera
   grass, flowers, ferns, reeds and dry tufts stand on the ground and sway in the wind, the trees have roots, ragged
   crowns and drooping pine tiers, and bushes grow among them (`examples/worldlib/src/groundcover.rs`, `foliage.rs`). With it off every
   frame is exactly what it was, and the software renderer does not have it. Pictures: [a street](docs/look-street.png),
-  [night](docs/look-night.png), [the crowd](docs/look-people.png), [from the air](docs/look-air.png). To try all of it on Windows:
+  [night](docs/look-night.png), [the crowd](docs/look-people.png), [from the air](docs/look-air.png), [clouds at sunset](docs/look-clouds.png). To try all of it on Windows:
   `tools\fly.cmd FANG_VK_LOOK=1 FANG_CARS=1 FANG_HOUSES=1`.
+- **The console** (worldvk's window, with or without the look; `examples/worldvk/src/console.rs`): F1 or the key left of 1 opens a line for
+  commands: `tp town` (`tp town 2`: the second nearest), `tp airfield` (beside the plane, which comes along), `tp spawn`, `tp X Y`, `tp back`,
+  `towns`, `where`, `time 21:30`, `help`. Escape closes it. `FANG_CMD="tp town; time 21:00"` runs commands at the start, also offscreen.
   Streets have raised kerbs, pavements, worn asphalt, manholes, stop lines and crossings (`examples/worldlib/src/street.rs`); rocks are cut
   stone; the player is a dressed person and every zombie an individual (`examples/worldlib/src/people.rs`).
   After the scene it darkens corners (ambient occlusion), lets the sun glow and tones the greens down (`FANG_VK_AO=0`,

@@ -45,7 +45,7 @@ pub struct Pal {
     pub cypress_trunk: Color,
     pub rock: Color,
     pub saguaro: Color,
-    pub runway: Color, // the airfield: worn grass, gravel, dirt track, white markings, orange windsock
+    pub runway: Color, // the airfield: tarmac, gravel, dirt track, white markings, orange windsock
     pub apron: Color,
     pub track: Color,
     pub marker: Color,
@@ -112,7 +112,7 @@ impl Pal {
         p.cypress_trunk = p.hex(CYPRESS_TRUNK);
         p.rock = p.hex(ROCK);
         p.saguaro = p.hex(SAGUARO);
-        p.runway = p.hex(0x8e9a62);
+        p.runway = p.hex(0x6b6e75);
         p.apron = p.hex(GRAVEL);
         p.track = p.hex(0x9c8560);
         p.marker = p.hex(DASH);

@@ -18,6 +18,7 @@ use crate::sys::*;
 
 pub const PERIOD: f64 = 7680.0; // renderer units (23 km): the weather map repeats; the 3D noise periods (480 and 96) divide it
 pub const PARAM_BYTES: usize = 224; // fourteen vec4, see cloud.frag
+pub const SHADE_SIDE: i32 = 1024; // the map of what the clouds do to the light (cloud.frag with SHADOW): texels across one PERIOD
 const HALF_ABOVE: i64 = 2560 * 1440; // pixels of the frame
 pub const WEATHER_N: usize = 512; // texels of the weather map (15 units, 45 m each), stored with a border of one texel
 pub const VOLUME_N: usize = 64; // voxels a side of the noise volume, stored as 8 x 8 slices with a border of one texel
@@ -64,7 +65,22 @@ pub struct CloudPass {
     pub low_view: u64,
     low_fb: u64,
     low_extent: VkExtent2D,
+    // with the richer look: its set as set 1, the pipelines that read it (without and with a time of day), and the map of the shade
+    pub mode: usize, // of the frame being recorded: 0 without the look, LOOK or TIMED with it
+    look_set: u64,
+    look_layout: u64,
+    look_modules: [u64; 4],
+    look_pipes: [u64; 4], // of LOOK and TIMED each: the clouds, the half-size march
+    shade_module: u64,
+    shade_pipe: u64,
+    pub shade_image: u64,
+    pub shade_mem: u64,
+    pub shade_view: u64,
+    shade_fb: u64,
 }
+
+pub const LOOK: usize = 1;
+pub const TIMED: usize = 2;
 
 fn vk(what: &str, r: i32) -> Result<(), String> {
     if r == SUCCESS {
@@ -93,22 +109,14 @@ pub fn wanted(depth_format: u32) -> bool {
         eprintln!("fangvk: no clouds: the depth buffer is not D32_SFLOAT");
         return false;
     }
-    // the richer look has a sky with flat clouds of its own, and passes after the scene that this one is not joined with yet
-    let look = match std::env::var("FANG_VK_LOOK") {
-        Ok(v) => v == "1",
-        Err(_) => false,
-    };
-    if on && look {
-        eprintln!("fangvk: FANG_VK_CLOUDS is ignored with FANG_VK_LOOK=1, which has clouds of its own");
-        return false;
-    }
     on
 }
 
 impl CloudPass {
     pub fn off() -> CloudPass {
         CloudPass { on: false, done: false, ubo: 0, ubo_mem: 0, ubo_ptr: std::ptr::null_mut(), set_layout: 0, layout: 0, pool: 0, set: 0, sampler: 0, module: 0, pipe: 0, cover: COVER, params: [0.0; 56],
-            half: false, low_pass: 0, low_module: 0, low_pipe: 0, low_image: 0, low_mem: 0, low_view: 0, low_fb: 0, low_extent: VkExtent2D { width: 1, height: 1 } }
+            half: false, low_pass: 0, low_module: 0, low_pipe: 0, low_image: 0, low_mem: 0, low_view: 0, low_fb: 0, low_extent: VkExtent2D { width: 1, height: 1 },
+            mode: 0, look_set: 0, look_layout: 0, look_modules: [0; 4], look_pipes: [0; 4], shade_module: 0, shade_pipe: 0, shade_image: 0, shade_mem: 0, shade_view: 0, shade_fb: 0 }
     }
 
     // The subpass that the see-through draw and the overlay belong to.
@@ -203,8 +211,9 @@ impl CloudPass {
     }
 
     // The render pass with the cloud subpass: the attachments of the plain one (multisampled colour, depth, resolve; or colour and
-    // depth), so the framebuffer is made the same way.
-    pub fn render_pass(&self, device: VkDevice, depth_format: u32, samples: u32) -> Result<u64, String> {
+    // depth), so the framebuffer is made the same way. `kept`: for the richer look, whose passes over the picture read the colour and the
+    // depth (post.rs); it differs in what happens to them at the end only, so the same pipelines go with both.
+    pub fn render_pass(&self, device: VkDevice, depth_format: u32, samples: u32, kept: bool) -> Result<u64, String> {
         let msaa = samples > 1;
         let color = VkAttachmentDescription {
             flags: 0,
@@ -215,14 +224,14 @@ impl CloudPass {
             stencil_load_op: ATTACHMENT_LOAD_OP_DONT_CARE,
             stencil_store_op: ATTACHMENT_STORE_OP_DONT_CARE,
             initial_layout: IMAGE_LAYOUT_UNDEFINED,
-            final_layout: if msaa { IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL } else { IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL },
+            final_layout: if msaa || kept { IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL } else { IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL },
         };
         let depth = VkAttachmentDescription {
             flags: 0,
             format: depth_format,
             samples: samples,
             load_op: ATTACHMENT_LOAD_OP_CLEAR,
-            store_op: ATTACHMENT_STORE_OP_DONT_CARE,
+            store_op: if kept { ATTACHMENT_STORE_OP_STORE } else { ATTACHMENT_STORE_OP_DONT_CARE },
             stencil_load_op: ATTACHMENT_LOAD_OP_DONT_CARE,
             stencil_store_op: ATTACHMENT_STORE_OP_DONT_CARE,
             initial_layout: IMAGE_LAYOUT_UNDEFINED,
@@ -237,7 +246,7 @@ impl CloudPass {
             stencil_load_op: ATTACHMENT_LOAD_OP_DONT_CARE,
             stencil_store_op: ATTACHMENT_STORE_OP_DONT_CARE,
             initial_layout: IMAGE_LAYOUT_UNDEFINED,
-            final_layout: IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+            final_layout: if kept { IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL } else { IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL },
         };
         let attachments: [VkAttachmentDescription; 3] = [color, depth, resolve];
         let color_ref = VkAttachmentReference { attachment: 0, layout: IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL };
@@ -440,14 +449,119 @@ impl CloudPass {
         // SAFETY: valid device; the set is not in use (nothing was recorded yet); `writes`, `binfo` and `infos` outlive the call
         unsafe { vkUpdateDescriptorSets(device, 3, writes.as_ptr(), 0, std::ptr::null()) };
 
-        self.pipe = self.create_pipeline(device, render_pass, 1, samples, vert, self.module, TRUE)?;
-        self.low_pipe = self.create_pipeline(device, self.low_pass, 0, 1, vert, self.low_module, FALSE)?;
+        self.pipe = self.create_pipeline(device, self.layout, render_pass, 1, samples, vert, self.module, TRUE)?;
+        self.low_pipe = self.create_pipeline(device, self.layout, self.low_pass, 0, 1, vert, self.low_module, FALSE)?;
         Ok(())
+    }
+
+    // With the richer look: the layout with the look's set as set 1, the framebuffer and the pipeline of the shade's map (its image has
+    // been made: shade_view), and the pipelines for the light without a time of day.
+    pub fn create_look(&mut self, device: VkDevice, render_pass: u64, samples: u32, vert: u64, look_layout: u64, look_set: u64) -> Result<(), String> {
+        self.look_set = look_set;
+        let range = VkPushConstantRange { stage_flags: SHADER_STAGE_VERTEX_BIT | SHADER_STAGE_FRAGMENT_BIT, offset: 0, size: 128 };
+        let sets: [u64; 2] = [self.set_layout, look_layout];
+        let linfo = VkPipelineLayoutCreateInfo {
+            s_type: STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO,
+            p_next: std::ptr::null(),
+            flags: 0,
+            set_layout_count: 2,
+            p_set_layouts: sets.as_ptr(),
+            push_constant_range_count: 1,
+            p_push_constant_ranges: &range,
+        };
+        let mut layout: u64 = 0;
+        // SAFETY: valid device; `linfo`, `sets` and `range` outlive the call
+        let r = unsafe { vkCreatePipelineLayout(device, &linfo, std::ptr::null(), &mut layout) };
+        vk("vkCreatePipelineLayout", r)?;
+        self.look_layout = layout;
+        let views: [u64; 1] = [self.shade_view];
+        let info = VkFramebufferCreateInfo {
+            s_type: STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO,
+            p_next: std::ptr::null(),
+            flags: 0,
+            render_pass: self.low_pass,
+            attachment_count: 1,
+            p_attachments: views.as_ptr(),
+            width: SHADE_SIDE as u32,
+            height: SHADE_SIDE as u32,
+            layers: 1,
+        };
+        let mut fb: u64 = 0;
+        // SAFETY: the view belongs to this device and matches the render pass
+        let r = unsafe { vkCreateFramebuffer(device, &info, std::ptr::null(), &mut fb) };
+        vk("vkCreateFramebuffer", r)?;
+        self.shade_fb = fb;
+        self.shade_module = shader_module(device, &spv::CLOUD_SHADOW_FRAG)?;
+        self.shade_pipe = self.create_pipeline(device, self.layout, self.low_pass, 0, 1, vert, self.shade_module, FALSE)?;
+        self.create_look_pipes(device, render_pass, samples, vert, LOOK)
+    }
+
+    // The clouds and their half-size march in the look's light: `mode` LOOK, or TIMED for the light of a time of day (made at the first one).
+    pub fn create_look_pipes(&mut self, device: VkDevice, render_pass: u64, samples: u32, vert: u64, mode: usize) -> Result<(), String> {
+        let k = (mode - LOOK) * 2;
+        self.look_modules[k] = if mode == TIMED {
+            if samples > 1 { shader_module(device, &spv::TIME_CLOUD_FRAG)? } else { shader_module(device, &spv::TIME_CLOUD1_FRAG)? }
+        } else {
+            if samples > 1 { shader_module(device, &spv::LOOK_CLOUD_FRAG)? } else { shader_module(device, &spv::LOOK_CLOUD1_FRAG)? }
+        };
+        self.look_modules[k + 1] = if mode == TIMED { shader_module(device, &spv::TIME_CLOUD_LOW_FRAG)? } else { shader_module(device, &spv::LOOK_CLOUD_LOW_FRAG)? };
+        self.look_pipes[k] = self.create_pipeline(device, self.look_layout, render_pass, 1, samples, vert, self.look_modules[k], TRUE)?;
+        self.look_pipes[k + 1] = self.create_pipeline(device, self.look_layout, self.low_pass, 0, 1, vert, self.look_modules[k + 1], FALSE)?;
+        Ok(())
+    }
+
+    // Binds this frame's pipeline (`k` 0: the clouds, 1: the half-size march) and its sets.
+    fn bind(&self, cmd: VkCommandBuffer, k: usize) {
+        let sets: [u64; 2] = [self.set, self.look_set];
+        let mut pipe = if k == 0 { self.pipe } else { self.low_pipe };
+        let mut layout = self.layout;
+        let mut count = 1;
+        if self.mode != 0 {
+            pipe = self.look_pipes[(self.mode - LOOK) * 2 + k];
+            layout = self.look_layout;
+            count = 2;
+        }
+        // SAFETY: recording inside the render pass the pipeline was made for; its layout was made from the layouts of these sets
+        unsafe {
+            vkCmdBindPipeline(cmd, PIPELINE_BIND_POINT_GRAPHICS, pipe);
+            vkCmdBindDescriptorSets(cmd, PIPELINE_BIND_POINT_GRAPHICS, layout, 0, count, sets.as_ptr(), 0, std::ptr::null());
+        }
+    }
+
+    // The map of what the clouds do to the light, for the look's shaders: after the parameters are in place (record_low), before the scene.
+    fn record_shade(&self, cmd: VkCommandBuffer) {
+        let area = VkRect2D { offset: VkOffset2D { x: 0, y: 0 }, extent: VkExtent2D { width: SHADE_SIDE as u32, height: SHADE_SIDE as u32 } };
+        let begin = VkRenderPassBeginInfo {
+            s_type: STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO,
+            p_next: std::ptr::null(),
+            render_pass: self.low_pass,
+            framebuffer: self.shade_fb,
+            render_area: area,
+            clear_value_count: 0,
+            p_clear_values: std::ptr::null(),
+        };
+        let viewport = VkViewport { x: 0.0, y: 0.0, width: SHADE_SIDE as f32, height: SHADE_SIDE as f32, min_depth: 0.0, max_depth: 1.0 };
+        let sets: [u64; 1] = [self.set];
+        // SAFETY: recording outside a render pass; the pipeline belongs to the low pass and its layout to the set
+        unsafe {
+            vkCmdBeginRenderPass(cmd, &begin, SUBPASS_CONTENTS_INLINE);
+            vkCmdSetViewport(cmd, 0, 1, &viewport);
+            vkCmdSetScissor(cmd, 0, 1, &area);
+            vkCmdBindPipeline(cmd, PIPELINE_BIND_POINT_GRAPHICS, self.shade_pipe);
+            vkCmdBindDescriptorSets(cmd, PIPELINE_BIND_POINT_GRAPHICS, self.layout, 0, 1, sets.as_ptr(), 0, std::ptr::null());
+            vkCmdDraw(cmd, 3, 1, 0, 0);
+            vkCmdEndRenderPass(cmd);
+        }
+    }
+
+    // For the look's block: from places counted from `origin` (Gpu::look_origin) to the clouds' own, the height of their base, and 1.
+    pub fn for_look(&self, origin: [f32; 2]) -> [f32; 4] {
+        [self.params[16] - origin[0], self.params[17] - origin[1], BASE, 1.0]
     }
 
     // A pipeline of the screen-covering triangle without depth: subpass 1's (premultiplied alpha over the colour, BLEND_ALPHA_*) or
     // the half-size march's (no blending).
-    fn create_pipeline(&self, device: VkDevice, render_pass: u64, subpass: u32, samples: u32, vert: u64, frag: u64, blending: u32) -> Result<u64, String> {
+    fn create_pipeline(&self, device: VkDevice, layout: u64, render_pass: u64, subpass: u32, samples: u32, vert: u64, frag: u64, blending: u32) -> Result<u64, String> {
         let entry = b"main\0".as_ptr();
         let stages: [VkPipelineShaderStageCreateInfo; 2] = [
             VkPipelineShaderStageCreateInfo { s_type: STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, p_next: std::ptr::null(), flags: 0, stage: SHADER_STAGE_VERTEX_BIT, module: vert, p_name: entry, p_specialization_info: std::ptr::null() },
@@ -546,7 +660,7 @@ impl CloudPass {
             p_depth_stencil_state: &depth,
             p_color_blend_state: &blend,
             p_dynamic_state: &dstate as *const VkPipelineDynamicStateCreateInfo as *const u8,
-            layout: self.layout,
+            layout: layout,
             render_pass: render_pass,
             subpass: subpass,
             base_pipeline_handle: 0,
@@ -680,6 +794,9 @@ impl CloudPass {
     pub fn record_low(&mut self, cmd: VkCommandBuffer) {
         // SAFETY: ubo_ptr maps PARAM_BYTES bytes, which `params` is, and the last frame that read them is done (begin_frame waited)
         unsafe { std::ptr::copy_nonoverlapping(self.params.as_ptr() as *const u8, self.ubo_ptr, PARAM_BYTES) };
+        if self.mode != 0 {
+            self.record_shade(cmd);
+        }
         let area = VkRect2D { offset: VkOffset2D { x: 0, y: 0 }, extent: self.low_extent };
         let begin = VkRenderPassBeginInfo {
             s_type: STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO,
@@ -691,15 +808,13 @@ impl CloudPass {
             p_clear_values: std::ptr::null(),
         };
         let viewport = VkViewport { x: 0.0, y: 0.0, width: self.low_extent.width as f32, height: self.low_extent.height as f32, min_depth: 0.0, max_depth: 1.0 };
-        let sets: [u64; 1] = [self.set];
-        // SAFETY: recording outside a render pass; the pipeline belongs to the low pass and its layout to the set
+        // SAFETY: recording outside a render pass; the pipeline belongs to the low pass and its layout to the sets
         unsafe {
             vkCmdBeginRenderPass(cmd, &begin, SUBPASS_CONTENTS_INLINE);
             if self.half {
                 vkCmdSetViewport(cmd, 0, 1, &viewport);
                 vkCmdSetScissor(cmd, 0, 1, &area);
-                vkCmdBindPipeline(cmd, PIPELINE_BIND_POINT_GRAPHICS, self.low_pipe);
-                vkCmdBindDescriptorSets(cmd, PIPELINE_BIND_POINT_GRAPHICS, self.layout, 0, 1, sets.as_ptr(), 0, std::ptr::null());
+                self.bind(cmd, 1);
                 vkCmdDraw(cmd, 3, 1, 0, 0);
             }
             vkCmdEndRenderPass(cmd);
@@ -708,12 +823,10 @@ impl CloudPass {
 
     // Moves on to subpass 1 and draws the clouds. Called once a frame, after everything opaque.
     pub fn record(&mut self, cmd: VkCommandBuffer) {
-        let sets: [u64; 1] = [self.set];
-        // SAFETY: recording in subpass 0 of the two-subpass render pass; the pipeline belongs to subpass 1 and its layout to the set
+        // SAFETY: recording in subpass 0 of the two-subpass render pass; the pipeline belongs to subpass 1 and its layout to the sets
         unsafe {
             vkCmdNextSubpass(cmd, SUBPASS_CONTENTS_INLINE);
-            vkCmdBindPipeline(cmd, PIPELINE_BIND_POINT_GRAPHICS, self.pipe);
-            vkCmdBindDescriptorSets(cmd, PIPELINE_BIND_POINT_GRAPHICS, self.layout, 0, 1, sets.as_ptr(), 0, std::ptr::null());
+            self.bind(cmd, 0);
             vkCmdDraw(cmd, 3, 1, 0, 0);
         }
         self.done = true;
@@ -730,6 +843,14 @@ impl CloudPass {
             vkDestroyShaderModule(device, self.module, std::ptr::null());
             vkDestroyPipeline(device, self.low_pipe, std::ptr::null());
             vkDestroyShaderModule(device, self.low_module, std::ptr::null());
+            for i in 0..4 {
+                vkDestroyPipeline(device, self.look_pipes[i], std::ptr::null());
+                vkDestroyShaderModule(device, self.look_modules[i], std::ptr::null());
+            }
+            vkDestroyPipeline(device, self.shade_pipe, std::ptr::null());
+            vkDestroyShaderModule(device, self.shade_module, std::ptr::null());
+            vkDestroyFramebuffer(device, self.shade_fb, std::ptr::null());
+            vkDestroyPipelineLayout(device, self.look_layout, std::ptr::null());
             vkDestroyRenderPass(device, self.low_pass, std::ptr::null());
         }
     }

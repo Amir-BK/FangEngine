@@ -31,6 +31,7 @@
 //
 // The process is made per-monitor DPI aware before the window is made, so sizes are real pixels.
 
+use crate::typing;
 use crate::win32::*;
 use fang::host::*;
 
@@ -39,8 +40,10 @@ fn key_bit(vk: usize) -> u64 {
     match vk {
         VK_ESCAPE => KEY_ESCAPE,
         // left / right / up / down: arrows and A D W S
-        VK_LEFT | 0x41 => KEY_LEFT,
-        VK_RIGHT | 0x44 => KEY_RIGHT,
+        VK_LEFT => KEY_LEFT,
+        VK_RIGHT => KEY_RIGHT,
+        0x41 => KEY_LEFT | KEY_A,
+        0x44 => KEY_RIGHT | KEY_D,
         VK_UP | 0x57 => KEY_UP,
         VK_DOWN | 0x53 => KEY_DOWN,
         // thrust: either shift
@@ -135,6 +138,7 @@ struct State {
     width: i32,
     height: i32,
     down: [bool; 256], // by virtual-key code, the shift and control keys as their left and right codes
+    typed: String,     // what the keys typed since take_typed
     closed: bool,
     resized: bool,
     buttons: u8, // mouse buttons held: 1 left, 2 right, 4 middle
@@ -323,6 +327,31 @@ fn release_all(s: &mut State) {
     unsafe { ReleaseCapture() };
 }
 
+// What a key press (or its repeat, but for the console's key, which would open and close it) types; the arrows are the extended keys,
+// not those of the number pad.
+fn type_key(s: &mut State, lparam: LPARAM) {
+    let scan = ((lparam >> 16) & 0xFF) as usize;
+    let extended = (lparam >> 24) & 1 != 0;
+    let repeat = (lparam >> 30) & 1 != 0; // the key was down already
+    if s.typed.len() >= typing::MAX_TYPED || s.down[VK_LCONTROL] || s.down[VK_RCONTROL] {
+        return;
+    }
+    let c = if extended && scan == 0x48 {
+        Some(typing::UP)
+    } else if extended && scan == 0x50 {
+        Some(typing::DOWN)
+    } else if extended && scan != 0x1C {
+        None
+    } else {
+        typing::typed(scan, s.down[VK_LSHIFT] || s.down[VK_RSHIFT])
+    };
+    if let Some(c) = c {
+        if !(repeat && c == typing::CONSOLE) {
+            s.typed.push(c);
+        }
+    }
+}
+
 fn key_event(s: &mut State, wparam: WPARAM, lparam: LPARAM, down: bool) {
     let mut vk = wparam & 0xFF;
     if vk == VK_SHIFT {
@@ -469,6 +498,7 @@ fn handle(s: &mut State, msg: u32, wparam: WPARAM, lparam: LPARAM) -> Option<LRE
             None
         }
         WM_KEYDOWN => {
+            type_key(s, lparam);
             key_event(s, wparam, lparam, true);
             Some(0)
         }
@@ -802,6 +832,7 @@ impl Window {
             width: width,
             height: height,
             down: [false; 256],
+            typed: String::new(),
             closed: false,
             resized: false,
             buttons: 0,
@@ -911,6 +942,11 @@ impl Window {
             }
         }
         m
+    }
+
+    // What was typed since the last call (typing.rs), key repeats too.
+    pub fn take_typed(&mut self) -> String {
+        std::mem::take(&mut self.sm().typed)
     }
 
     // The mouse buttons held (1 left, 2 right, 4 middle).

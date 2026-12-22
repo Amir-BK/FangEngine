@@ -271,6 +271,19 @@ impl Daylight {
         d
     }
 
+    // The console's `time HH:MM`. False if that is not a time.
+    pub fn set(&mut self, text: &str) -> bool {
+        match parse_time(text) {
+            Some(h) => {
+                self.hours = h;
+                self.on = true;
+                self.label = LABEL_SECONDS;
+                true
+            }
+            None => false,
+        }
+    }
+
     // Once a frame: the key and the passing of the day.
     pub fn update(&mut self, input: &Input, look: bool) {
         if !look {
@@ -289,7 +302,7 @@ impl Daylight {
         self.label = (self.label - input.dt).max(0.0);
     }
 
-    // The time on the screen for a few seconds after a step (with the look's own letters).
+    // The time on the screen for a few seconds after a step (only with the look).
     pub fn draw_label(&self, gpu: &mut Gpu) {
         if self.label <= 0.0 {
             return;
@@ -299,8 +312,9 @@ impl Daylight {
         text.push(':');
         text.push_str(&two(minutes % 60));
         let u = (gpu.height() as f32 / 720.0).max(0.7);
-        let x = 0.5 * (gpu.width() as f32 - gpu.hud_label_width(22.0 * u, 1.4, &text));
-        gpu.hud_label(x, 46.0 * u, 22.0 * u, 1.4, Color::rgb(255, 255, 255), self.label.min(1.0), &text);
+        let scale = ((3.0 * u + 0.5) as i32).max(1);
+        let x = (gpu.width() - gpu.hud_label_width(scale, &text)) / 2;
+        gpu.hud_label(x, (24.0 * u) as i32, scale, Color::rgb(255, 255, 255), self.label.min(1.0), &text);
     }
 
     // Before begin_frame: the light of the hour and the lamps to the renderer, and the sun or moon to the environment.

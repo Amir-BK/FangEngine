@@ -12,11 +12,6 @@ layout(push_constant) uniform Frame {
 } pc;
 
 layout(set = 0, binding = 0) uniform sampler2DShadow u_shadow;
-layout(set = 0, binding = 1) uniform Look {
-    mat4 cascade[4]; // from the renderer's space to the shadow map of each distance: x and y 0 to 1, z the depth
-    vec4 texel;      // the size of one texel of each, renderer units
-    vec4 origin;     // where the renderer's origin is in the world (x, z; repeats every 4096 units); z: the time, seconds
-} lk;
 
 layout(location = 0) in vec3 v_normal;
 layout(location = 1) in vec3 v_color;
@@ -25,9 +20,7 @@ layout(location = 3) flat in float v_mat;
 
 layout(location = 0) out vec4 out_color;
 
-#ifdef LK_TIME
-#define LK_DAY_SET 0 // the look's own set (night.glsl)
-#endif
+#define LK_SET 0 // the look's own set
 #include "look.glsl"
 #include "people.glsl"
 

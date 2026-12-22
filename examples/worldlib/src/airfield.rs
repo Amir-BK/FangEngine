@@ -6,7 +6,7 @@
 // one that only the detailed chunks had would appear at the detail radius (480 m); it costs a few hundred triangles on the few
 // chunks of an airfield.
 
-use fang::batch::{Batch, MAT_DIRT, MAT_GROUND, MAT_PLAIN, MAT_SIDING, MAT_TILE, MAT_WOOD};
+use fang::batch::{Batch, MAT_ASPHALT, MAT_DIRT, MAT_PAINT, MAT_PLAIN, MAT_SIDING, MAT_TILE, MAT_WOOD};
 use fang::color::Color;
 use fang::math::{cos, sin, Vec3};
 use worldgen::airfield::{Airfield, HALF_LEN, HALF_WID};
@@ -190,12 +190,12 @@ pub fn add_airfields(b: &mut Batch, ctx: &Ctx, pal: &Pal, hn: &[f32; 121], lifts
         // the runway and the apron
         if af.footprint_distance(mx, my) < 1000.0 {
             let rw = rect_poly(&af, -HALF_LEN, HALF_LEN, -HALF_WID, HALF_WID, x_lo, y_lo);
-            b.mat = MAT_GROUND;
+            b.mat = MAT_ASPHALT;
             road_poly(b, hn, lifts, &rw, LIFT_RUNWAY, pal.runway, true);
             let aw = rect_poly(&af, ap[0] - ap[2], ap[0] + ap[2], ap[1] - ap[3], ap[1] + ap[3], x_lo, y_lo);
             b.mat = MAT_DIRT;
             road_poly(b, hn, lifts, &aw, LIFT_APRON, pal.apron, true);
-            b.mat = MAT_PLAIN;
+            b.mat = MAT_PAINT;
             // centre dashes: 24 m long, every 60 m
             let mut u = -HALF_LEN + 1000.0;
             while u + 800.0 < HALF_LEN - 1000.0 {
@@ -211,6 +211,7 @@ pub fn add_airfields(b: &mut Batch, ctx: &Ctx, pal: &Pal, hn: &[f32; 121], lifts
                 }
             }
             // white edge markers every 50 m
+            b.mat = MAT_PLAIN;
             for q in 0..13 {
                 for side in 0..2 {
                     let v = if side == 0 { HALF_WID + 90.0 } else { -HALF_WID - 90.0 };

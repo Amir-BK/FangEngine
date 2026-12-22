@@ -10,6 +10,7 @@ pub mod gpu;
 pub mod mesh;
 pub mod spv;
 pub mod sys;
+pub mod typing;
 #[cfg(not(windows))]
 pub mod window;
 #[cfg(not(windows))]
