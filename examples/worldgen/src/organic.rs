@@ -101,6 +101,7 @@ pub struct OLot {
 pub struct OrganicTown {
     pub live: bool,
     pub sh: u32,
+    pub island: u32,
     pub tx: i32,
     pub ty: i32,
     pub ok: bool,
@@ -116,7 +117,7 @@ pub struct OrganicTown {
 
 impl OrganicTown {
     pub fn empty() -> OrganicTown {
-        OrganicTown { live: false, sh: 0, tx: 0, ty: 0, ok: false, cx: 0.0, cy: 0.0, r: 0.0, pieces: Vec::new(), nodes: Vec::new(), gates: Vec::new(), lots: Vec::new(), stamp: 0 }
+        OrganicTown { live: false, sh: 0, island: 0, tx: 0, ty: 0, ok: false, cx: 0.0, cy: 0.0, r: 0.0, pieces: Vec::new(), nodes: Vec::new(), gates: Vec::new(), lots: Vec::new(), stamp: 0 }
     }
 }
 
@@ -137,7 +138,7 @@ impl OrganicCache {
     pub fn is_cached(&self, seed: &Seed, tx: i32, ty: i32) -> bool {
         for i in 0..TOWN_SLOTS {
             let s = &self.slots[i];
-            if s.live && s.sh == seed.sh && s.tx == tx && s.ty == ty {
+            if s.live && s.sh == seed.sh && s.island == seed.island && s.tx == tx && s.ty == ty {
                 return true;
             }
         }
@@ -148,7 +149,7 @@ impl OrganicCache {
     pub fn slot(&mut self, seed: &Seed, lakes: &mut LakeCache, t: &Town) -> usize {
         for i in 0..TOWN_SLOTS {
             let s = &self.slots[i];
-            if s.live && s.sh == seed.sh && s.tx == t.tx && s.ty == t.ty {
+            if s.live && s.sh == seed.sh && s.island == seed.island && s.tx == t.tx && s.ty == t.ty {
                 self.tick = self.tick.wrapping_add(1);
                 self.slots[i].stamp = self.tick;
                 return i;
@@ -501,7 +502,7 @@ pub fn build_organic(seed: &Seed, lc: &mut LakeCache, t: &Town) -> OrganicTown {
         n.y += cyw;
         wn.push(n);
     }
-    OrganicTown { live: true, sh: seed.sh, tx: t.tx, ty: t.ty, ok: true, cx: cxw, cy: cyw, r: limit, pieces: wp, nodes: wn, gates: gates, lots: lots, stamp: 0 }
+    OrganicTown { live: true, sh: seed.sh, island: seed.island, tx: t.tx, ty: t.ty, ok: true, cx: cxw, cy: cyw, r: limit, pieces: wp, nodes: wn, gates: gates, lots: lots, stamp: 0 }
 }
 
 // The nodes where pieces meet, and for every piece the node at each end (-1: none).
@@ -775,7 +776,16 @@ fn place_lots(seed: &Seed, t: &Town, lay: &Layout, pieces: &Vec<OPiece>, lakes: 
                 if pl.fits(rcx, rcy, lx, ly, fx, fy, hu, hv) {
                     let wx = rcx + cxw;
                     let wy = rcy + cyw;
-                    let wd = water_dist(rects, wx, wy);
+                    if seed.island > 0 && !crate::island::on_land(seed, wx, wy, crate::island::BEACH + 600.0) {
+                        continue;
+                    }
+                    let mut wd = water_dist(rects, wx, wy);
+                    if seed.island > 0 {
+                        let cd = crate::island::coast_dist(seed, wx, wy).max(0.0);
+                        if cd < wd {
+                            wd = cd;
+                        }
+                    }
                     let alt = altitude_with(seed.sh, wx, wy, wd);
                     let idx = lots.len() as i32;
                     lots.push(OLot { x: ox + cxw, y: oy + cyw, fx: fx, fy: fy, w: w, d: d, front_b: front_b, shift: shift, alt: alt, idx: idx, tx: t.tx, ty: t.ty, px: wx, py: wy, phw: hu + 60.0, phd: hv + 60.0 });

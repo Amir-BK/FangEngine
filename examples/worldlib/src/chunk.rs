@@ -121,7 +121,7 @@ pub fn ground_colour(ctx: &Ctx, look: &Look, pal: &Pal, x: f64, y: f64, h: f64, 
     let mut sl = slope;
     let mut mount = -1.0;
     if ctx.seed.relief {
-        mount = relief::slope_at(ctx.seed.sh, x, y);
+        mount = relief::slope(&ctx.seed, x, y);
         if mount >= 0.0 {
             sl = mount;
         }
@@ -129,6 +129,19 @@ pub fn ground_colour(ctx: &Ctx, look: &Look, pal: &Pal, x: f64, y: f64, h: f64, 
     let mut c1 = relief_colour(c0, h, sl, look, HEIGHT_SCALE);
     if mount >= 0.0 {
         c1 = mountain_colour(c1, h, mount, vnoise2(x / 800.0, y / 800.0, 41), vnoise2(x / 130.0, y / 130.0, 42), look);
+    }
+    // coastal sandy beach and wet surf edge (island mode)
+    if ctx.seed.island > 0 {
+        let sd = worldgen::island::sea_depth(&ctx.seed, x, y);
+        if sd > -worldgen::island::BEACH {
+            let jitter = (vnoise2(x / 350.0, y / 350.0, 43) - 0.5) * 260.0;
+            let bt = 1.0 - smooth(((-sd + jitter - worldgen::island::BEACH * 0.3) / (worldgen::island::BEACH * 0.7)).max(0.0).min(1.0));
+            c1 = mix3(c1, worldgen::colour::grass_colour(&ctx.seed, x, y, &look.beach), bt);
+            if sd > -160.0 {
+                c1 = wet_shore(c1, sd, 140.0, look.wet, vnoise2(x / 90.0, y / 90.0, 40));
+                return pal.c(c1);
+            }
+        }
     }
     // wet bank and lake bed
     let g = ctx.depth(x, y);

@@ -131,10 +131,17 @@ pub fn town_at(seed: &Seed, tx: i32, ty: i32) -> Town {
         cx = tx * TOWN_REGION + js_round((r.next() * 2.0 - 1.0) * (room as f64)) as i32;
         cy = ty * TOWN_REGION + js_round((r.next() * 2.0 - 1.0) * (room as f64)) as i32;
     }
-    let west = (LAND_MIN_X / OMT_F).ceil() as i32 + size + FOOTPRINT_EXTRA.ceil() as i32;
-    if cx < west {
-        cx = west;
-        if cx > tx * TOWN_REGION + room {
+    if seed.island == 0 {
+        let west = (LAND_MIN_X / OMT_F).ceil() as i32 + size + FOOTPRINT_EXTRA.ceil() as i32;
+        if cx < west {
+            cx = west;
+            if cx > tx * TOWN_REGION + room {
+                return Town::none(tx, ty);
+            }
+        }
+    } else if !spawn {
+        let need = ((size as f64) + FOOTPRINT_EXTRA) * OMT_F + crate::island::BEACH + 1200.0;
+        if !crate::island::on_land(seed, (cx as f64) * OMT_F, (cy as f64) * OMT_F, need) {
             return Town::none(tx, ty);
         }
     }
@@ -326,6 +333,7 @@ struct Region {
     live: bool,
     sh: u32,
     relief: bool,
+    island: u32,
     town: Town,
     runs: [Runs; 2],
     ok: [u8; 2],
@@ -348,7 +356,7 @@ impl TownCache {
     }
     pub fn of(nx: i32, ny: i32) -> TownCache {
         let n = (nx * ny) as usize;
-        let none = Region { live: false, sh: 0, relief: false, town: Town::none(0, 0), runs: [Runs { n: 0, r: [[0i32; 4]; 3] }; 2], ok: [0u8; 2] };
+        let none = Region { live: false, sh: 0, relief: false, island: 0, town: Town::none(0, 0), runs: [Runs { n: 0, r: [[0i32; 4]; 3] }; 2], ok: [0u8; 2] };
         TownCache { grids: vec![TownGrid::empty(); n], regions: vec![none; n], nx: nx, ny: ny, organic: false }
     }
     fn index(&self, tx: i32, ty: i32) -> usize {
@@ -360,7 +368,7 @@ impl TownCache {
     fn region(&mut self, seed: &Seed, tx: i32, ty: i32) -> usize {
         let i = self.index(tx, ty);
         let r = &self.regions[i];
-        if r.live && r.sh == seed.sh && r.relief == seed.relief && r.town.tx == tx && r.town.ty == ty {
+        if r.live && r.sh == seed.sh && r.relief == seed.relief && r.island == seed.island && r.town.tx == tx && r.town.ty == ty {
             return i;
         }
         let town = town_at(seed, tx, ty);
@@ -368,7 +376,7 @@ impl TownCache {
         let e = hub(seed, tx + 1, ty);
         let s = hub(seed, tx, ty + 1);
         let runs = [connector_raw(seed, a.0, a.1, e.0, e.1, true), connector_raw(seed, a.0, a.1, s.0, s.1, false)];
-        self.regions[i] = Region { live: true, sh: seed.sh, relief: seed.relief, town: town, runs: runs, ok: [0u8; 2] };
+        self.regions[i] = Region { live: true, sh: seed.sh, relief: seed.relief, island: seed.island, town: town, runs: runs, ok: [0u8; 2] };
         self.grids[i].live = false;
         i
     }
@@ -437,6 +445,13 @@ pub fn hub_on_land(x: i32) -> bool {
     (x as f64) * OMT_F >= LAND_MIN_X
 }
 
+pub fn hub_land(seed: &Seed, x: i32, y: i32) -> bool {
+    if seed.island == 0 {
+        return hub_on_land(x);
+    }
+    crate::island::on_land(seed, (x as f64) * OMT_F, (y as f64) * OMT_F, crate::island::BEACH + 800.0)
+}
+
 // The straight runs of connector A -> B (axis-aligned, one bend or two): n runs of [x0, y0, x1, y1].
 #[derive(Clone, Copy)]
 pub struct Runs {
@@ -446,7 +461,7 @@ pub struct Runs {
 
 pub fn connector_raw(seed: &Seed, ax: i32, ay: i32, bx: i32, by: i32, horizontal: bool) -> Runs {
     let mut out = Runs { n: 0, r: [[0i32; 4]; 3] };
-    if !hub_on_land(ax) || !hub_on_land(bx) {
+    if !hub_land(seed, ax, ay) || !hub_land(seed, bx, by) {
         return out;
     }
     if biome_at(seed, (ax * OMT) as f64, (ay * OMT) as f64) == DESERT {
@@ -490,6 +505,14 @@ pub fn connector(seed: &Seed, ax: i32, ay: i32, bx: i32, by: i32, horizontal: bo
 
 // The runs, or none of them when one is too close to a massif.
 fn off_ranges(seed: &Seed, out: Runs) -> Runs {
+    if seed.island > 0 {
+        for q in 0..out.n {
+            let rr = out.r[q];
+            if !crate::island::run_on_land(seed, (rr[0] as f64) * OMT_F, (rr[1] as f64) * OMT_F, (rr[2] as f64) * OMT_F, (rr[3] as f64) * OMT_F, crate::island::BEACH + 500.0) {
+                return Runs { n: 0, r: [[0i32; 4]; 3] };
+            }
+        }
+    }
     if seed.relief {
         for q in 0..out.n {
             let rr = out.r[q];

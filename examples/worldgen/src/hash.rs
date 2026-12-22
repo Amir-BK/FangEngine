@@ -127,6 +127,7 @@ pub struct Seed {
     pub len: usize,
     pub relief: bool, // the mountain layer is on (relief.rs); the seed's own hash is the same either way
     pub rolled: bool, // lakes lie where the original game rolls them, on roads too (zones.rs): only for comparing with it (worldcheck)
+    pub island: u32,  // island mode radius in game units (island.rs); 0 means off (endless continent)
 }
 
 impl Seed {
@@ -144,7 +145,7 @@ impl Seed {
         for i in 0..n {
             h = (h ^ (name[i] as u32)).wrapping_mul(16777619);
         }
-        Seed { sh: h, name: name, len: n, relief: false, rolled: false }
+        Seed { sh: h, name: name, len: n, relief: false, rolled: false, island: 0 }
     }
     // A key that starts with the seed name: seed|...
     pub fn key(&self) -> Key {
