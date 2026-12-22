@@ -109,6 +109,12 @@ For scripted runs: `FANG_AUTOPILOT=takeoff` boards the plane, taxis onto the run
 approach and flare); `FANG_FLIGHT_CAM=chase|cockpit|flyby` is the camera it starts with. Both work in both hosts and are a function
 of the seed and the input only. Key masks for a script: `F` 0x10000, `G` 0x20000, `R` 0x40000, `V` 0x80000, `B` 0x100000, `Q` 0x200,
 `E` 0x400, Shift 0x10, `X` 0x80, Ctrl 0x40000000, Space 0x20 (`build/shots/board.json` takes off from the keyboard; `crash.json` taxis across the runway into the scenery beyond it; `board-old.json` and `crash-old.json` are the scripts of the old controls, which now both crash).
+Traffic: `FANG_TRAFFIC=n` (up to 16; off by default) puts other An-2s in the sky, in both hosts (`worldlib/src/traffic.rs`). They
+follow scripted paths, not the flight model: taxi, take off, fly to another airfield, fly its pattern, land, taxi back, wait, go
+again. While the player is aboard near the home airfield none of them flies below 125 m inside the player's circuit or uses its
+strip. They are drawn out to 6.5 km with `FANG_VK_FAR=1`, else as far as the view; `FANG_TRAFFIC_TRACE=n` (Vulkan) prints where
+each is every n frames. They have no sound and nothing collides with them.
+
 `tools/check-air.sh` is the headless check (`examples/aircheck`: the parked plane, take-off and circuit on six seeds, a crash into a
 hangar; the same text from rustc and from both Rattle builds). With the mountain layer on (`aircheck relief`) it also checks that chunk borders in the ranges, including the steepest ground, agree bit for bit; `aircheck relief film X Y` flies the scripted circuit from the airfield nearest to game point (X, Y) in the layer's world (seed `dead-signal`). `tools/check-relief.sh` is the settlement check of the layer: three seeds, the world with the layer off against on, no kept town, road, lake, airfield or lot on or within 18 m of lifted ground, found by direct sampling.
 
