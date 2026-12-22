@@ -48,7 +48,34 @@ pub fn tree(species: usize, variant: usize) -> TreeMesh;
   each as `(offset / LEAF_REACH * 0.5 + 0.5) * 255`; `color[3]` is a shade, 200 is 1.0: darker inside the crown and under it, lighter
   at the top and outside, and a little random. `normal` is the direction from the crown's inside outwards, leaning up, with some
   jitter, and the same for the whole blade. A blade is a pointed leaf or a short spray of needles, folded a little along its middle.
-  Broadleaf 6,000 to 8,000 blades, pine 7,000 to 9,000. Their order is a shuffle.
+  Broadleaf 6,000 to 8,000 blades, pine 7,000 to 9,000.
+- **Order of the blades.** Every prefix covers the crown evenly, not only on average: the first 30 blades already outline it, without
+  a hole or a lump (a stratified or farthest-first order for the first few hundred, a shuffle after them).
+- Bark and leaves are separate meshes because the shader finds a blade's number in `gl_VertexIndex / 6`. Neither has a colour of its
+  own: an instance brings the crown's and the trunk's.
+
+## Drawing (`fangvk/src/gpu/grove.rs`, `fangvk/shaders/grove.vert`, `examples/worldvk/src/groves.rs`)
+
+- **Lists of a frame, not batches of a chunk.** Each frame `groves.rs` goes through the chunks' trees (a chunk's sphere first, then its
+  trees), gives each tree its `keep` and bark level, and sorts them into lists by variant and by the power of two above `keep`. A list is one draw:
+  its vertex count is that of the list's largest `keep`, the shader shrinks each tree's surplus blades. About 8 variants x 8 steps for
+  leaves and x 3 for bark: under 100 draws, however many chunks.
+- **Record**, 40 bytes: foot and height (4 floats, renderer units), cos and sin of the turn, spread (a factor on x and z) and `keep`
+  (4 floats), the crown's and the trunk's colour (4 bytes each). They go into a mapped buffer of the frame, as the crowd's do.
+- **Push constants**: the scenery's 128 bytes; the fog colour's four floats carry the wind's time, the origin in the world (x, z) and
+  the number of blades of the shape.
+- **Shadows**: a pipeline of its own (`grove.vert` with `SHADOW`), and casters that name the maps they are for. Each of the four maps has its own list,
+  with only as many blades as its texels can show.
+
+## The world
+
+- **Switch**: `Pal::forest`, beside `Pal::rich`: `scatter.rs` and `farforest.rs` both have the palette. `tree_style` stays as it is;
+  `scatter::grown` makes the tall style from it, and every user goes through that.
+- **Size**: about three times the plain height in a forest and 2.7 in the open, one in six a sapling. More of a forest's spots hold a tree,
+  and broadleaf and pine stand in patches. No tree is above 765 units (23 m), the most a stand-in's record can say.
+- **Beyond the chunks** a stand-in grows in width, not in height, where its band asks for a bigger one.
+- **Chunks** of both variants list their trees and draw none, so nothing changes at the edge of the detail; the swap to the stand-ins is
+  at the edge of the chunk view. The sprays of leaves of the plain trees (`groundcover::crowns`) are left out.
 
 ## Checks
 
