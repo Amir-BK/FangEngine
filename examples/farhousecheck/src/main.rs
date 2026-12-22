@@ -147,6 +147,10 @@ fn survey(world: &mut World) {
     let mut strip = [0u32; 2]; // of those, on the runway itself or within 10 m of it
     let mut none = 0u32;
     let mut moved = 0u32; // not at the first of its places
+    let mut unlike = 0u32; // whose own chunk, a chunk beside it or whose tile puts it elsewhere than the whole list does
+    let mut undrawn = 0u32; // moved, and not exactly one tower's boxes among its tile's stand-ins or no eaves in its chunk's mesh
+    let look = Look::new();
+    let mut baker = FarBaker::new();
     for af in air.iter() {
         let tw = match af.tower(&air) {
             Some(t) => t,
@@ -155,7 +159,36 @@ fn survey(world: &mut World) {
                 continue;
             }
         };
-        moved += (tw != af.tower(&Vec::new()).expect("no place on its own")) as u32;
+        let away = tw != af.tower(&Vec::new()).expect("no place on its own");
+        moved += away as u32;
+        let c = af.world(tw[0], tw[1]);
+        let (cx, cy) = ((c.0 / 1000.0).floor() as i32, (c.1 / 1000.0).floor() as i32);
+        let mut same = true;
+        for dy in -1..2 {
+            for dx in -1..2 {
+                same = same && af.tower(&Ctx::new(&seed, &mut world.cache, cx + dx, cy + dy).air) == Some(tw);
+            }
+        }
+        let (tx, ty) = ((c.0 / TILE_GU).floor() as i32, (c.1 / TILE_GU).floor() as i32);
+        let (x0, y0) = (tx as f64 * TILE_GU, ty as f64 * TILE_GU);
+        let mut list = Vec::new();
+        world.cache.air.near(&seed, &mut world.cache.towns, &mut world.cache.lakes, x0, y0, x0 + TILE_GU, y0 + TILE_GU, &mut list);
+        same = same && af.tower(&list) == Some(tw);
+        unlike += !same as u32;
+        if away {
+            baker.bake_now(&world.pal, &seed, c.0, c.1);
+            let (mut out, mut owners) = (Vec::new(), Vec::new());
+            build_tile(&seed, &mut world.cache, &baker.front, &world.pal, tx, ty, &mut out, &mut owners);
+            let mesh = chunk::build(&seed, &mut world.cache, &look, &world.pal, cx, cy, false).land.positions.clone();
+            let mut boxes = 0;
+            for t in out.iter() {
+                let u = unpack(t, x0, y0, &[[0; 3]; 4]);
+                if (u.x - c.0).abs() < 10.0 && (u.y - c.1).abs() < 10.0 && drawn_by(&mesh, (cx, cy), &u) {
+                    boxes += 1;
+                }
+            }
+            undrawn += (boxes != TOWER.len()) as u32;
+        }
         for other in air.iter() {
             if other.tx == af.tx && other.ty == af.ty {
                 continue;
@@ -207,7 +240,7 @@ fn survey(world: &mut World) {
         worst[4] = worst[4].min(((h[0] - tw[0]).abs() - h[2] - tw[2]).max((h[1] - tw[1]).abs() - h[3] - tw[3]));
     }
     println!(
-        "towers of {} airfields: the nearest in units: grid track {:.0}, organic track {:.0}, parked aircraft {:.0}, pole {:.0}, hangar {:.0}; {} with a track nearer than 100; on another airfield's surface {} towers and {} hangars, on or beside its runway {} and {}; {} towers moved for a neighbour, {} airfields without",
+        "towers of {} airfields: the nearest in units: grid track {:.0}, organic track {:.0}, parked aircraft {:.0}, pole {:.0}, hangar {:.0}; {} with a track nearer than 100; on another airfield's surface {} towers and {} hangars, on or beside its runway {} and {}; {} towers moved for a neighbour ({} of them not the same near and far), {} placed differently by a chunk or a tile, {} airfields without",
         air.len(),
         worst[0],
         worst[1],
@@ -220,6 +253,8 @@ fn survey(world: &mut World) {
         strip[0],
         strip[1],
         moved,
+        undrawn,
+        unlike,
         none
     );
 }

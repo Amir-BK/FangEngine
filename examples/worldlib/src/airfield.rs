@@ -41,7 +41,7 @@ const TOWER_MAST: f64 = 170.0;
 // The colour of a box of the tower.
 pub fn tower_paint(pal: &Pal, k: usize) -> Color {
     if k == TOWER_CAB {
-        pal.hex(0x2c4454) // dark glass
+        pal.hex(0x2c4454) // dark glass (tree.vert knows it by its red, under 0.25, where every wall of a house is lighter)
     } else if k == 1 {
         pal.sock
     } else {

@@ -448,7 +448,7 @@ fn check_tower(r: &mut Report) {
     let mut air: Vec<Airfield> = Vec::new();
     let seed = g.world.seed;
     let wc = &mut g.world.cache;
-    wc.air.near(&seed, &mut wc.towns, &mut wc.lakes, af.cx, af.cy, af.cx, af.cy, &mut air);
+    wc.air.near(&seed, &mut wc.towns, &mut wc.lakes, af.cx - 11000.0, af.cy - 11000.0, af.cx + 11000.0, af.cy + 11000.0, &mut air);
     let t = match af.tower(&air) {
         Some(t) => t,
         None => {

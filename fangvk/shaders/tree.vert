@@ -199,6 +199,9 @@ void main() {
         float rise = float(paint & 63u) * 0.06;
 #ifdef LOOK
         v_mat = roof ? 4.0 : (door ? 11.0 : 3.0); // shingles, the wood of a hangar's door, plaster
+        if (!roof && !door && in_tint.r < 0.25) {
+            v_mat = 40.0; // no wall is this dark but the glass of a control tower's cab, lit by night as in the chunks (MAT_GLASS + MAT_LIT)
+        }
 #endif
         float py = in_pos.y <= 1.0 ? in_pos.y * wall : wall + (in_pos.y - 1.0) * rise;
         vec3 q = vec3(in_pos.x * hw, py, in_pos.z * hd + (door ? 0.02 : 0.0));
