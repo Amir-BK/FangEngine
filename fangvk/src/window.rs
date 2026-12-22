@@ -365,7 +365,8 @@ impl Window {
                         _ => typing::typed((code as usize).saturating_sub(8), shift),
                     };
                     if let Some(c) = c {
-                        if self.typed.len() < typing::MAX_TYPED && !self.down[37] && !self.down[105] {
+                        let again = repeat && c == typing::CONSOLE; // held, it would open and close the console
+                        if self.typed.len() < typing::MAX_TYPED && !self.down[37] && !self.down[105] && !again {
                             self.typed.push(c);
                         }
                     }
