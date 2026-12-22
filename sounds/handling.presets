@@ -1,0 +1,82 @@
+preset dry
+label The trigger of an empty gun
+click1 0.6
+hz1 3100
+level 0.7
+
+preset magazine
+label A magazine or clip out, and a full one in
+click1 0.5
+at1 0.18
+hz1 2300
+click2 0.45
+at2 0.85
+hz2 1500
+click3 0.8
+at3 1.05
+hz3 1900
+cloth 0.5
+cloth_len 0.75
+level 0.6
+
+preset rounds
+label Rounds pushed in one by one
+click1 0.4
+at1 0.1
+hz1 2000
+row 0.6
+row_rate 2.2
+row_from 0.35
+row_len 2
+cloth 0.4
+cloth_len 2.3
+level 0.6
+
+preset ready
+label The action closed on a loaded gun
+click1 0.6
+hz1 1700
+click2 1
+at2 0.11
+hz2 2300
+level 0.65
+
+preset pick_up
+label Something taken
+cloth 1
+cloth_len 0.22
+click1 0.15
+at1 0.05
+hz1 1800
+level 0.6
+
+preset put_down
+label Something dropped
+put 0.8
+cloth 0.4
+cloth_len 0.15
+level 0.6
+
+preset eat
+label Eaten, drunk or put on
+cloth 1.1
+cloth_len 0.7
+click1 0.2
+at1 0.12
+hz1 3600
+level 0.55
+
+preset search
+label Rummaging
+cloth 1.3
+cloth_len 2.3
+click1 0.2
+at1 0.5
+hz1 1300
+click2 0.15
+at2 1.2
+hz2 2100
+click3 0.2
+at3 1.9
+hz3 900
+level 0.5

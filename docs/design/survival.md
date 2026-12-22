@@ -76,7 +76,7 @@ Then the lead joins them, balances one night, and writes the scripted run.
   `flightlib` already know. Only with the look on. The numbers of today stay when `FANG_VK_DASH=0`.
 - **Rivers, on paper** (`worldgen/src/rivers.rs`): ZombieGame's river network (`public/rivers.js`) is a pure function of the seed, but its water sits in a height field (`terrain-field.js`) that we never ported, so it cannot simply be switched on. First the network alone, exact against the JavaScript, with nothing in the world changed;
   then a design for carving valleys into our own ground (chunks, far map, roads with bridges or causeways, lots, tree rules, zombies and cars at the water). Built only after that design is read.
-- **Sound of the world** (after wave 1): steps, shots, groans, engine, wind and birds from our own patches (`fangsynth`, [audio.md](audio.md), whose step 3 brought engine, tyres and wind), driven by the events. Nothing from ZombieGame's `sfx/` or `music/`.
+- **Sound of the world** (after wave 1): steps, shots, groans, engine, wind and birds from our own patches (`fangsynth`, [audio.md](audio.md), whose step 3 brought engine, tyres and wind and step 4 the rest, but for birds), driven by the events. Nothing from ZombieGame's `sfx/` or `music/`.
 
 ## Rules for every slice
 
@@ -219,7 +219,7 @@ joined zombies and weapons. The sizes stay the original's halves.
 - **The scripted life** (`survivalcheck/src/life.rs`, part of `tools/check-survival.sh`, which `check-all.sh` runs): with keys and buttons it picks up the things at the start, searches cupboards until it has supplies, is hungry and thirsty by 17:00, eats and drinks,
   fires a shot that draws a walker, lives through night 1, stands still through night 2, dies, starts again. The same text from rustc, Rattle and Rattle `-O3`. Three things are not played: it is put in front of each cupboard (the walk into a house is loot's check), the pistol comes from `give`, and night 2 is brought on by `night`.
 - **To play on Windows:** `tools\survive.cmd`.
-- **Not there yet:** the sound of the survival world (doors too), fuel and damage of cars, the map on M (M moves a stack between bag and container), saving.
+- **Not there yet:** fuel and damage of cars, the map on M (M moves a stack between bag and container), saving.
 
 ## As built: loot
 
@@ -347,4 +347,4 @@ Shared files touched: `worldlib/src/game.rs` (the car's drag after the step), `s
 - Events: `Door` (1 open, 0 shut), `DoorHit`, `DoorBroken`.
 - The numbers and the timing of the blows are compared with the original by `tools/golden/survival-foes.mjs`. Different on purpose: front doors are single, 42 wide
   (the plan has double ones), and the player cannot break a door.
-- **Not there:** the sound of doors, mending and boarding up, the player breaking a door, zombies that open one.
+- **Not there:** mending and boarding up, the player breaking a door, zombies that open one.
