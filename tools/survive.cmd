@@ -2,7 +2,7 @@
 rem Opens the survival game in a window on Windows, on the real GPU, with everything on: the look, clouds, cars, houses, the far view.
 rem Runs build\worldvk.exe, which tools/build-vk-win.sh builds (in the WSL distro).
 rem Click in the window to capture the mouse, Esc lets it go (Esc again ends the program).
-rem WASD and mouse; left button hits or fires, right button aims, R reloads, E takes and searches, I is the bag, 1 to 9 what you
+rem WASD and mouse; left button hits or fires, right button aims, R reloads, E takes, searches and works doors, I is the bag, 1 to 9 what you
 rem hold, eat or drink, C sneaks, Shift runs, F gets in and out of a car. Night falls at 20:00. F1 opens a line for commands (help lists them).
 rem Extra NAME=value pairs go to worldvk; quote each one, for instance   tools\survive.cmd "FANG_VK_SIZE=1920x1080" "FANG_TIME=19"
 rem With sound: "FANG_SOUND_VOLUME=0.4" makes it quieter, "FANG_VK_SOUND=0" turns it off. A value must not have a comma in it.

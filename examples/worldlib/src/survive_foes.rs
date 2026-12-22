@@ -9,6 +9,7 @@
 
 use fang::math::{atan2, cos, sin, PI};
 use fang::rng::Rng;
+use survival::door::{self, Bash};
 use survival::foe::{self, FoeKind};
 use survival::senses::{self, Brain, Mind};
 use worldgen::biome::biome_at;
@@ -19,6 +20,7 @@ use crate::cardrive::{world_point, HALF_LENGTH, HALF_WIDTH};
 use crate::character::Boom;
 use crate::character::Character;
 use crate::chunk::WATER_Y;
+use crate::doors::DoorAt;
 use crate::farforest::{in_town, towns_near};
 use crate::housewalk::{self, to_local, to_world, Cut, Flight, HouseWalk, WallRun};
 use crate::obstacle::{Obstacle, KIND_BOX};
@@ -27,6 +29,7 @@ use crate::survive::{EventKind, Step, Survival, CHEST};
 use crate::town::HouseSpec;
 use crate::world::World;
 
+const BLOW: f64 = 0.7; // seconds one swings at a door before the blow lands
 const FALL: f64 = 0.6; // seconds a dying one takes to go down
 const RISE_LIMIT: f64 = 40.0; // nobody bites another storey
 const SEE_RISE: f64 = 260.0; // nor sees something this much higher or lower (an aeroplane)
@@ -125,6 +128,7 @@ pub struct Zombie {
     pub way_x: f64,     // the way point it walks to while a house is in the way,
     pub way_y: f64,
     pub way_t: f64,     // and how long it still keeps it
+    pub bash: Bash,     // the door it is beating on
 }
 
 impl Zombie {
@@ -142,7 +146,7 @@ fn blank(id: u32, kind: FoeKind, x: f64, y: f64, z: f64, yaw: f32, speed: f64, m
         0.0
     };
     let side = if id & 1 == 0 { 1.0 } else { -1.0 };
-    Zombie { id: id, kind: kind, x: x, y: y, z: z, yaw: yaw, hp: foe::def(kind).hp, speed: speed, mind: mind, goal_x: x, goal_y: y, timer: senses::IDLE_MIN, act: Move::Free, act_t: 0.0, bitten: false, recover: 0.0, stagger: 0.0, phase: 0.0, pack: pack, down: -1.0, hunt: hunt, face_x: -(sin(yaw) as f64), face_y: -(cos(yaw) as f64), sees: false, look_t: ((id % 12) as f64) / 60.0, ready: 0.0, dir_x: 0.0, dir_y: 0.0, moved: 0.0, stuck: 0.0, side: side, anchor_x: x, anchor_y: y, idle: 0.0, rest: 0.0, knock: 0.0, car_wait: 0.0, resident: false, home_x: x, home_y: y, inside: OUTDOORS, lot_x: 0.0, lot_y: 0.0, way_x: x, way_y: y, way_t: 0.0 }
+    Zombie { id: id, kind: kind, x: x, y: y, z: z, yaw: yaw, hp: foe::def(kind).hp, speed: speed, mind: mind, goal_x: x, goal_y: y, timer: senses::IDLE_MIN, act: Move::Free, act_t: 0.0, bitten: false, recover: 0.0, stagger: 0.0, phase: 0.0, pack: pack, down: -1.0, hunt: hunt, face_x: -(sin(yaw) as f64), face_y: -(cos(yaw) as f64), sees: false, look_t: ((id % 12) as f64) / 60.0, ready: 0.0, dir_x: 0.0, dir_y: 0.0, moved: 0.0, stuck: 0.0, side: side, anchor_x: x, anchor_y: y, idle: 0.0, rest: 0.0, knock: 0.0, car_wait: 0.0, resident: false, home_x: x, home_y: y, inside: OUTDOORS, lot_x: 0.0, lot_y: 0.0, way_x: x, way_y: y, way_t: 0.0, bash: Bash::none() }
 }
 
 #[derive(Clone, Copy)]
@@ -186,6 +190,7 @@ struct Rec {
 pub struct Foes {
     pub list: Vec<Zombie>, // the ones in the world, the fallen among them
     pub noises: Vec<Noise>, // made since the last foes_step, which answers and clears them
+    pub knocks: Vec<(DoorAt, f64)>, // the blows of this step on doors, and their damage (survive_doors.rs lands and clears them)
     pub stored: usize,      // alive but not in the world (population kept per chunk)
     pub car_drag: f64,      // what the driven car keeps of its speed after this step's hits (Game::update_horde applies it)
     next_id: u32,
@@ -237,7 +242,7 @@ impl Foes {
             cell_pos.push(0);
         }
         cell_start.push(0);
-        Foes { list: Vec::new(), noises: Vec::new(), stored: 0, car_drag: 1.0, next_id: 1, rng: Rng::new(seed | 1), bite_wait: 0.0, records: Vec::new(), start_x: 0.0, start_y: 0.0, age: 0.0, step_t: 0.0, cursor: 0, around: around, cell_of: Vec::new(), cell_start: cell_start, cell_pos: cell_pos, cell_items: Vec::new(), graphs: Vec::new() }
+        Foes { list: Vec::new(), noises: Vec::new(), knocks: Vec::new(), stored: 0, car_drag: 1.0, next_id: 1, rng: Rng::new(seed | 1), bite_wait: 0.0, records: Vec::new(), start_x: 0.0, start_y: 0.0, age: 0.0, step_t: 0.0, cursor: 0, around: around, cell_of: Vec::new(), cell_start: cell_start, cell_pos: cell_pos, cell_items: Vec::new(), graphs: Vec::new() }
     }
 
     // Puts a zombie into the world (a switched-off kind becomes a walker). Answers its id.
@@ -391,7 +396,7 @@ fn flat(ax: f64, ay: f64, bx: f64, by: f64) -> f64 {
 }
 
 // The radius a zombie takes to walls and trees: less than its body, as in the crowd of the onslaught, so that it fits a door.
-fn wall_radius(kind: FoeKind) -> f64 {
+pub fn wall_radius(kind: FoeKind) -> f64 {
     (foe::def(kind).radius * 0.6).min(12.0)
 }
 
@@ -556,6 +561,7 @@ fn storey_of(h: &HouseWalk, z: f64) -> usize {
 }
 
 // Can a body of radius r walk straight from p to q (house frame) at height z: the middle line and one along each side are free?
+// Shut doors do not count: the way goes through them, and who gets there has to break them down.
 fn walkable(h: &HouseWalk, p: (f64, f64), q: (f64, f64), z: f64, floor: usize, r: f64) -> bool {
     let len = flat(p.0, p.1, q.0, q.1);
     if len < 1.0e-6 {
@@ -581,7 +587,7 @@ fn walkable(h: &HouseWalk, p: (f64, f64), q: (f64, f64), z: f64, floor: usize, r
         let s = (k as f64) - 1.0;
         let a = to_world(&h.spec, p.0 + na * s, p.1 + nf * s);
         let b = to_world(&h.spec, q.0 + na * s, q.1 + nf * s);
-        if h.sight([a.0, a.1, z], [b.0, b.1, z]) < 1.0 {
+        if h.sight_walls([a.0, a.1, z], [b.0, b.1, z]) < 1.0 {
             return false;
         }
     }
@@ -1550,6 +1556,7 @@ impl Survival {
         }
         // ---- the way it wants to go
         let mut wading = false;
+        let mut held = (0.0, 0.0); // the step it does not take because the player is that near (or behind the door it is at)
         if z.act == Move::Free {
             // one that hunts somebody on another floor has not arrived by standing beneath them
             let storey_off = z.mind == Mind::Hunt && (prey.z - z.z).abs() > RISE_LIMIT && prey.house.is_some();
@@ -1581,6 +1588,7 @@ impl Survival {
             }
             // near enough to the player: no further
             if bites && level && d <= reach - foe::PLAYER_OVERLAP && mx * dx + my * dy > 0.0 {
+                held = (mx, my);
                 mx = 0.0;
                 my = 0.0;
             }
@@ -1630,9 +1638,28 @@ impl Survival {
                 z.recover = def.attack.recover_miss;
             }
         } else if z.act == Move::Free {
-            // pressed against something: step round it, and give up if that leads nowhere
-            if intended > 0.0 && !wading {
-                let gone = ((z.x - ox) * mx + (z.y - oy) * my) / intended;
+            // a shut door between it and its quarry: beat it down
+            let gone = if intended > 0.0 { ((z.x - ox) * mx + (z.y - oy) * my) / intended } else { 0.0 };
+            let (wx, wy) = if intended > 0.0 { (mx, my) } else { held };
+            let wants = (wx * wx + wy * wy).sqrt();
+            let mut at_door = false;
+            if wants > 0.0 && gone < wants * 0.5 && !z.sees && (z.mind == Mind::Hunt || z.mind == Mind::Chase) {
+                if let Some(at) = world.door_ahead(z.x, z.y, z.z, r, wx / wants, wy / wants, door::BASH_TOUCH, door::BASH_AHEAD) {
+                    at_door = true;
+                    if d <= door::KEEP_RANGE {
+                        z.hunt = z.hunt.max(1.0);
+                    }
+                    let damage = door::bash(&mut z.bash, true, z.kind, self.foes.age, dt);
+                    if damage > 0.0 {
+                        self.foes.knocks.push((at, damage));
+                    }
+                }
+            }
+            if !at_door && z.bash.pressed > 0.0 {
+                door::bash(&mut z.bash, false, z.kind, self.foes.age, dt);
+            }
+            // pressed against something else: step round it, and give up if that leads nowhere
+            if intended > 0.0 && !wading && !at_door {
                 if gone < intended * 0.5 {
                     z.stuck += dt;
                     if z.stuck > STUCK_AFTER {
@@ -1760,6 +1787,11 @@ impl Survival {
                 let whole = def.attack.windup + def.attack.lunge_time;
                 let t = if z.act == Move::Windup { z.act_t } else { def.attack.windup + z.act_t };
                 let phase = ((t / whole) as f32).min(0.999);
+                pose = onslaught::attack_pose(phase);
+                lean = onslaught::attack_lean(phase);
+            } else if z.bash.beating() && z.bash.next - self.foes.age < BLOW {
+                // the arms come down on the door as the blow lands
+                let phase = (1.0 - (z.bash.next - self.foes.age) / BLOW).max(0.0).min(0.999) as f32;
                 pose = onslaught::attack_pose(phase);
                 lean = onslaught::attack_lean(phase);
             }

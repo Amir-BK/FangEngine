@@ -36,7 +36,7 @@ one storey mean 0.02 to 0.04 ms, worst 2 ms; two storeys mean 3.7 ms, worst 17 m
   stop the aeroplane and the camera.
 - **Camera.** The boom shortens at walls and ceilings and the figure fades out when the camera is about to enter it. No view through a wall, ever.
 - **Looks.** Plaster walls and ceilings, wooden floors, door frames with the leaf open, window openings with a frame and no glass, a stair with treads and a rail. Every surface has its `mat`.
-- **Not now:** furniture, opening and closing doors, three storeys, zombies that find their way through a house.
+- **Not now:** furniture, opening and closing doors (survival has them: "Doors that work"), three storeys, zombies that find their way through a house.
 
 ## As built (part 2: walking)
 
@@ -72,6 +72,18 @@ the garden (`townprops.rs`: path, gate, mailbox) use the same place, so nothing 
   stands there, the camera can be on the porch looking in through the doorway, with the front wall round it. Farther in, the doorway counts as shut
   for the camera and it comes in (eased).
 - A figure left standing indoors by a camera that flew away, and found in a house without rooms, is held still until they are built.
+
+**Doors that work** (`World::doors.worked`, which only `Game::enable_survival` sets; without it every door stands open in the chunk's mesh and a
+closed house is drawn as ever). `worldlib/src/doors.rs` has the doors, `survival/src/door.rs` the rules, `worldlib/src/survive_doors.rs` the player and
+the zombies.
+- **State.** `World::doors` lists the doors that are not as they were made (shut and whole), by the house's lot and the door's number. It outlives the
+  chunks. `HouseWalk::doors` are the doors of a house with rooms; `hang` reads the list. A new life empties it.
+- **What a door stops.** Shut: the whole hole, for walkers, the camera and sight. Open: its leaf, only where that stands out into the room at an outer door.
+  Broken: nothing. `sight_walls` ignores doors; the zombies' ways through a house are found with it, so they lead to a shut door, which is then beaten down.
+- **Drawn every frame** (`World::draw_doors`, about 100 triangles a door near by) and not in the mesh, so that a door that moves rebuilds nothing.
+- **The same from afar.** The front door is 42 wide (not the plan's double one) at `HouseSpec::door`, `HouseSpec::door_h` high, with its frame, steps and roof to
+  match, in the closed house as in the open one; one left open or broken shows a dim hall in the closed house. `survivalcheck doors` compares the
+  two houses' triangles for every house round the start, grid and organic, plain and richer look. The knob may change its side: the hinge is the plan's.
 
 **Limits.** A house that comes within reach changes its windows and front door from the closed house's even spacing to the plan's (walls and roof
 stay); in the plain look the glass panes go too. A plan's upper storey with no stair cannot be reached. Zombies do not find their way through a house,

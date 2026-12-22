@@ -18,7 +18,7 @@ use worldlib::obstacle::KIND_BOX;
 use worldlib::survive::EventKind;
 use worldlib::survive_foes::{Body, Move, Zombie, INDOORS, INDOORS_WAITING};
 
-use crate::harness::{frame, input, new_game, report, seen, survival, survival_mut, Check};
+use crate::harness::{frame, input, new_game, report, seen, set_all_doors, survival, survival_mut, Check};
 
 // ---- helpers --------------------------------------------------------------------------------------------------------------
 
@@ -388,8 +388,9 @@ fn spot(h: &HouseWalk) -> Option<(f64, f64)> {
     None
 }
 
-// Zombies that hunt somebody inside walk round the house and in by a door.
-fn check_doors(c: &mut Check) {
+// Zombies that hunt somebody inside walk round the house and in by a door: straight in where they stand open, and where all are shut
+// (`shut`) by beating down those on the way.
+fn check_doors(c: &mut Check, shut: bool) {
     let mut g = quiet();
     let start = (g.ch.x, g.ch.y);
     let places = [(0.0, 0.0), (1500.0, 800.0), (-1600.0, 1200.0), (900.0, -1900.0), (-2200.0, -1500.0), (3200.0, 100.0)];
@@ -448,13 +449,16 @@ fn check_doors(c: &mut Check) {
             let ground = g.world.footing(bx, by);
             g.world.collide_circle(&mut fx, &mut fy, 20.0, ground, &mut scratch);
             tried += 1;
+            if !shut {
+                set_all_doors(&mut g, true);
+            }
             survival_mut(&mut g).foes.list.clear();
             g.ch.x = x;
             g.ch.y = y;
             g.ch.z = floor;
             let id = spawn(&mut g, fx, fy, 0.0, Mind::Hunt, true);
             let mut arrived = false;
-            for _t in 0..1800 {
+            for _t in 0..(if shut { 4800 } else { 1800 }) {
                 frame(&mut g, &input(0, 0));
                 survival_mut(&mut g).needs = Needs::new();
                 survival_mut(&mut g).dead = false;
@@ -476,8 +480,8 @@ fn check_doors(c: &mut Check) {
             idle(&mut g, 2);
         }
     }
-    println!("      hunted into the house: {} of {}", got_in, tried);
-    c.line(tried >= 8 && got_in * 4 >= tried * 3, "a hunter comes round the house and in by a door");
+    println!("      hunted into the house{}: {} of {}", if shut { " through shut doors" } else { "" }, got_in, tried);
+    c.line(tried >= 8 && got_in * 4 >= tried * 3, if shut { "with every door shut it beats down those on its way" } else { "a hunter comes round the house and in by a door" });
 }
 
 // Residents who live in a house stand in it once it has its rooms.
@@ -918,7 +922,8 @@ pub fn run(c: &mut Check) {
     check_noise_order(c);
     check_dawn(c);
     check_lunge(c);
-    check_doors(c);
+    check_doors(c, false);
+    check_doors(c, true);
     check_stairs(c);
     check_indoors(c);
     check_walls(c);

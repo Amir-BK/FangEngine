@@ -197,6 +197,15 @@ fn reach_of(t: &Target) -> f64 {
     }
 }
 
+// The score of something `d` away, `facing` the cosine of how far to the side it is (less is better); None if it is not in front.
+pub fn score_of(d: f64, facing: f64) -> Option<f64> {
+    if facing < FACING {
+        None
+    } else {
+        Some(d + (1.0 - facing) * TURN_COST)
+    }
+}
+
 // A box lying at (x, y) with its bottom at z: `len` along the direction `turn`, `wide` across, `high` up.
 fn slab(out: &mut Batch, x: f64, y: f64, z: f64, turn: f32, along: f64, len: f64, wide: f64, high: f64, col: Color) {
     let ux = cos(turn) as f64;
@@ -414,10 +423,7 @@ impl Survival {
             }
         };
         let facing = toward(qx, qy).max(toward(t.x, t.y));
-        if facing < FACING {
-            return None;
-        }
-        let mut s = d + (1.0 - facing) * TURN_COST;
+        let mut s = score_of(d, facing)?;
         if t.key.what == ON_GROUND && d <= AT_FEET {
             s -= AT_FEET;
         }
@@ -434,8 +440,8 @@ impl Survival {
         Some(s)
     }
 
-    // The thing, piece or body E would act on: the nearest and most in front.
-    fn find_target(&mut self, world: &World) -> Option<Target> {
+    // The thing, piece or body E would act on, the nearest and most in front, and its score.
+    fn find_target(&mut self, world: &World) -> (Option<Target>, f64) {
         let mut best: Option<Target> = None;
         let mut near = 1.0e12;
         let (px, py) = (self.player.x, self.player.y);
@@ -503,7 +509,7 @@ impl Survival {
                 }
             }
         }
-        best
+        (best, near)
     }
 
     // Searched and nothing left in it.
@@ -668,11 +674,16 @@ impl Survival {
         } else if self.loot.search.is_some() {
             self.search_step(s);
         } else if !self.bag_open {
-            self.loot.target = self.find_target(world);
+            let (target, score) = self.find_target(world);
+            self.loot.target = target;
+            self.door = self.find_door(world, score); // a door that is nearer than that
             if s.keys.interact && !self.loot.closed {
-                if let Some(t) = self.loot.target {
+                if let Some(u) = self.door {
+                    self.use_door(world, u);
+                    self.door = self.find_door(world, score);
+                } else if let Some(t) = self.loot.target {
                     self.use_target(world, t);
-                    self.loot.target = if self.loot.search.is_none() && self.loot.container.is_none() { self.find_target(world) } else { None };
+                    self.loot.target = if self.loot.search.is_none() && self.loot.container.is_none() { self.find_target(world).0 } else { None };
                 }
             }
         }
@@ -689,6 +700,9 @@ impl Survival {
         }
         if self.bag_open || self.loot.search.is_some() {
             return None;
+        }
+        if let Some(u) = &self.door {
+            return Some(if u.occupied { "Doorway blocked".to_string() } else if u.open { "Close door".to_string() } else { "Open door".to_string() });
         }
         let t = self.loot.target?;
         let mut words = String::new();
