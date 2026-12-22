@@ -1,0 +1,125 @@
+// Exercise the same placement, hunger, animation and alarm paths as a running life.
+use fang::batch::Batch;
+use survival::item;
+use survival::loot;
+use survival::needs::{Consumed, Needs};
+use worldgen::furnish::Piece;
+use worldgen::houseplan::ROOM_KITCHEN;
+use worldlib::chunk::WATER_Y;
+use worldlib::obstacle::{Obstacle, KIND_ROCK};
+use worldlib::survive_loot::{room_things, shape, Loot};
+use worldlib::wildlife::{Animal, Wildlife, DEER, FOX, RABBIT};
+
+use crate::harness::{frame, input, new_game, survival, Check};
+
+fn provisions(c: &mut Check) {
+    let mut pieces = Vec::new();
+    for kind in [loot::COUNTER, loot::FRIDGE, loot::SINK, loot::DESK, loot::TV] {
+        pieces.push(Piece { kind: kind, floor: 0, room: 0, x: 0.0, y: 0.0, hx: 0.0, hy: 0.0, base: 0.0, height: 0.0, turn: 0, blocks: false, house: 0, tint: 0 });
+    }
+    let mut counts = [0u32; item::COUNT];
+    let mut rolled = Vec::new();
+    let mut fits = true;
+    for house in 0..300 {
+        room_things(house, &pieces, 0, 0, ROOM_KITCHEN, &mut rolled);
+        for r in rolled.iter() {
+            let id = r.stack.item;
+            counts[id as usize] += 1;
+            let piece = if r.at == loot::NOWHERE { 0 } else { pieces[r.at].kind };
+            fits = fits && match id {
+                item::JAM | item::TWINE => piece == loot::COUNTER,
+                item::CHEESE => piece == loot::FRIDGE,
+                item::SOAP => piece == loot::SINK,
+                item::BATTERIES => piece == loot::TV,
+                item::TAPE => piece == loot::DESK,
+                item::MUSHROOMS | item::BERRIES => false,
+                _ => true,
+            };
+        }
+    }
+    let mut edible = true;
+    let mut drawn = true;
+    for i in item::BREAD as usize..item::COUNT {
+        let id = i as u8;
+        if id != item::MUSHROOMS && id != item::BERRIES {
+            fits = fits && counts[i] > 0;
+        }
+        let mut b = Batch::new();
+        shape(&mut b, 0.0, 0.0, 0.0, 0.4, id);
+        drawn = drawn && b.triangle_count() >= 24 && item::find(item::WORDS[i]) == Some(id);
+        let mut needs = Needs::new();
+        needs.food = 50.0;
+        let used = needs.consume(item::def(id));
+        if id <= item::MUSHROOMS {
+            edible = edible && used == Consumed::Ate && needs.food > 50.0;
+        } else {
+            edible = edible && used == Consumed::Nothing;
+        }
+    }
+    c.line(fits, "pantry food and supplies match the furniture, wild foods stay outdoors");
+    c.line(edible && drawn, "ten new objects have meshes and bag names, only the six foods feed the player");
+}
+
+pub fn run(c: &mut Check) {
+    provisions(c);
+    let mut g = new_game();
+    g.teleport(22500.0, 0.0, 0.0);
+    frame(&mut g, &input(0, 0));
+    let s = survival(&g);
+    let mut p = s.player;
+    let mut w = Wildlife::new();
+    let mut loot = Loot::new();
+    w.step(&g.world, &p, s.seed, 0.016, false, &mut loot);
+    let mut ok = !w.animals.is_empty() && !loot.ground.is_empty();
+    for a in w.animals.iter() {
+        ok = ok && a.z > WATER_Y && a.z == g.world.footing(a.x, a.y) && !g.world.indoors(a.x, a.y, a.z + 8.0);
+    }
+    for v in loot.ground.iter() {
+        ok = ok && v.z > WATER_Y && (v.stack.item == item::BERRIES || v.stack.item == item::MUSHROOMS);
+    }
+    c.line(ok, "wildlife and forage placed on dry ground in the countryside");
+    loot.ground.clear();
+    p.x += 12000.0;
+    w.step(&g.world, &p, s.seed, 0.016, false, &mut loot);
+    p.x -= 12000.0;
+    w.step(&g.world, &p, s.seed, 0.016, false, &mut loot);
+    c.line(loot.ground.is_empty(), "returning to a picked patch does not replenish it");
+
+    // A level, open test paddock with a single rock directly in the path of a fleeing deer.
+    let seed = s.seed;
+    let at = g.world.slot_of(22, 0);
+    let slot = &mut g.world.slots[at];
+    slot.obs.clear();
+    slot.air.clear();
+    slot.hn = [5.0; 121];
+    slot.lift.clear();
+    slot.obs.push(Obstacle::circle(KIND_ROCK, 22600.0, 500.0, 22.0, 5.0, 39.0));
+    p.x = 22260.0;
+    p.y = 500.0;
+    p.z = 5.0;
+    p.sneaking = true;
+    w.animals.clear();
+    w.animals.push(Animal::new(DEER, 22500.0, 500.0, 5.0, 0));
+    w.step(&g.world, &p, seed, 0.016, false, &mut loot);
+    let quiet = w.animals[0].alarm == 0.0;
+    let mut avoided = true;
+    for i in 0..54 {
+        w.step(&g.world, &p, seed, 0.016, i == 0, &mut loot);
+        let a = w.animals[0];
+        let dx = a.x - 22600.0;
+        let dy = a.y - 500.0;
+        avoided = avoided && dx * dx + dy * dy >= 43.0 * 43.0;
+    }
+    let deer = w.animals[0];
+    c.line(quiet && deer.alarm > 0.0 && deer.x > 22540.0 && avoided, "a deer ignores a distant sneak, bolts at a shot and keeps clear of a rock");
+    p.x = 22100.0;
+    w.animals.clear();
+    w.animals.push(Animal::new(FOX, 22450.0, 720.0, 5.0, 0));
+    w.animals.push(Animal::new(RABBIT, 22680.0, 720.0, 5.0, 0));
+    for _i in 0..24 {
+        w.step(&g.world, &p, seed, 0.016, false, &mut loot);
+    }
+    let mut b = Batch::new();
+    w.draw(22000.0, 0.0, &mut b);
+    c.line(w.animals[0].x > 22470.0 && w.animals[1].x > 22700.0 && w.animals[1].alarm > 0.0 && b.triangle_count() > 200, "a fox follows a rabbit, the rabbit bounds away and both draw");
+}

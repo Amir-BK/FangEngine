@@ -250,6 +250,22 @@ kind, x, y, z }`, `id` never reused in a life).
 **For other slices.** `use_prompt` also says `Take all` or `Close` while a window is open; `close_container` also ends a search. A search makes noise through `foes.noise`
 from `loot_step`, which runs after `foes_step`: that must hear the list before clearing it (in wave 0 it clears at its start, so nothing would hear a rummage).
 
+### Wildlife and local supplies
+
+In Survival, use `C` to sneak up on wildlife. Deer graze in clearings, rabbits hop away from foxes, and foxes sniff the ground and
+give chase. Moving fast or firing a shot scares animals at greater distances. These are ambient animals with no damage or drops.
+On a fresh default world, try `tp 21160 -1470` in the F1 console to see a deer or `tp 22263 530` for a fox.
+
+The world seed and chunk coordinates choose a resident and a forage patch independently. Chunks with at least four trees have
+a 55% chance of wildlife and a 30% chance of forage. Open country gets 38% and 11%. A built-up chunk has a 20% chance of a rabbit
+or fox and no forage. Each chunk gets ten attempts to find enough dry, gently sloped ground clear of obstacles. Mushrooms grow
+within 230 game units of a trunk and berries farther away. Press `E` to gather them. A harvested patch stays empty for the rest of the life.
+
+For each food roll in suitable furniture or a kitchen, a 55% chance replaces the food with a local choice. Look for cheese or
+pears in fridges, jam or bread in counters and bread or pears on tables. Each room also has a 26% chance to add a supply if it
+has matching furniture. Look for soap near plumbing, batteries in TV stands or nightstands, tape in desks or shoe cabinets and
+twine in wardrobes, dressers or counters. These four supplies stack in the bag and have no crafting recipes yet.
+
 ## As built: fight
 
 Fists, bat, knife, hatchet, pistol, shotgun and rifle: the weapons whose items exist. `survival/src/weapon.rs` has the rules (the original's numbers; `tools/golden/survival-fight.mjs` compares the table, the pellet fan, the recoil

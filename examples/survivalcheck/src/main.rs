@@ -12,6 +12,7 @@ mod loot;
 mod needs;
 mod night;
 mod sight;
+mod wildlife;
 
 // `survivalcheck foes loot`: only those parts (they do not depend on each other).
 fn part(name: &str) -> bool {
@@ -34,6 +35,7 @@ fn main() {
     if part("fight") { fight::run(&mut c); }
     if part("needs") { needs::run(&mut c); }
     if part("loot") { loot::run(&mut c); }
+    if part("wildlife") { wildlife::run(&mut c); }
     if part("night") { night::run(&mut c); }
     if part("life") { life::run(&mut c); }
     if c.failures == 0 {
