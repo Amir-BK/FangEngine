@@ -15,7 +15,7 @@ use crate::things::{self, Chunks, Thing};
 use crate::Tally;
 
 // The first thing of `kind` near the start town that has no other of its kind within 30, away from its chunk's edges.
-pub fn lone(chunks: &mut Chunks, w: &mut World, look: &Look, kind: u8) -> Option<Thing> {
+pub fn lone(chunks: &mut Chunks, w: &mut World, kind: u8) -> Option<Thing> {
     for ring in 0..13 {
         for dy in -ring..(ring + 1) {
             for dx in -ring..(ring + 1) {
@@ -23,12 +23,12 @@ pub fn lone(chunks: &mut Chunks, w: &mut World, look: &Look, kind: u8) -> Option
                 if dx.abs() != ring && dy.abs() != ring {
                     continue;
                 }
-                let i = chunks.get(w, look, 1 + dx, -2 + dy);
+                let i = chunks.get(w, 1 + dx, -2 + dy);
                 for k in 0..chunks.list[i].things.len() {
                     let t = chunks.list[i].things[k];
                     let lx = t.x - (chunks.list[i].cx as f64) * 1000.0;
                     let ly = t.y - (chunks.list[i].cy as f64) * 1000.0;
-                    if t.kind == kind && lx > 60.0 && lx < 940.0 && ly > 60.0 && ly < 940.0 && chunks.within(w, look, kind, t.x, t.y, 30.0).len() == 1 {
+                    if t.kind == kind && lx > 60.0 && lx < 940.0 && ly > 60.0 && ly < 940.0 && chunks.within(w, kind, t.x, t.y, 30.0).len() == 1 {
                         return Some(t);
                     }
                 }
@@ -206,9 +206,9 @@ pub fn run(t: &mut Tally) {
     let look = Look::new();
     let mut w = things::world_for(0, false, false);
     let mut chunks = Chunks::new();
-    let tree = lone(&mut chunks, &mut w, &look, edits::TREE);
-    let rock = lone(&mut chunks, &mut w, &look, edits::ROCK);
-    let bush = lone(&mut chunks, &mut w, &look, edits::BUSH);
+    let tree = lone(&mut chunks, &mut w, edits::TREE);
+    let rock = lone(&mut chunks, &mut w, edits::ROCK);
+    let bush = lone(&mut chunks, &mut w, edits::BUSH);
     let (tree, rock, bush) = match (tree, rock, bush) {
         (Some(a), Some(b), Some(c)) => (a, b, c),
         _ => {

@@ -120,8 +120,8 @@ pub fn pose(s: &Surfaces, prop_angle: f32) -> Pose {
 
 // ------------------------------------------------------------------------------------------------ the builder
 
-struct M {
-    m: SkinMesh,
+pub(crate) struct M {
+    pub(crate) m: SkinMesh,
     bone: u32,
     pivot: Vec3,
 }
@@ -135,12 +135,12 @@ fn centroid(r: &Vec<Vec3>) -> Vec3 {
 }
 
 impl M {
-    fn new() -> M {
+    pub(crate) fn new() -> M {
         M { m: SkinMesh::new(), bone: 0, pivot: Vec3::ZERO }
     }
 
     // The following geometry (given in model coordinates) follows `bone`, whose pivot in the model is `pivot`.
-    fn part(&mut self, bone: usize, pivot: Vec3) {
+    pub(crate) fn part(&mut self, bone: usize, pivot: Vec3) {
         self.bone = bone as u32;
         self.pivot = pivot;
     }
@@ -176,7 +176,7 @@ impl M {
 
     // A tube through consecutive rings of equal length (a convex section): quad k of each segment gets cols[k]; the ends are capped
     // when a cap colour is given. Every face is wound away from the loft's axis.
-    fn loft(&mut self, rings: &Vec<Vec<Vec3>>, cols: &[Color], cap0: Option<Color>, cap1: Option<Color>) {
+    pub(crate) fn loft(&mut self, rings: &Vec<Vec<Vec3>>, cols: &[Color], cap0: Option<Color>, cap1: Option<Color>) {
         let ns = rings.len();
         if ns < 2 {
             return;
@@ -221,7 +221,7 @@ impl M {
     }
 
     // An axis-aligned box.
-    fn cuboid(&mut self, c: Vec3, hx: f32, hy: f32, hz: f32, col: Color) {
+    pub(crate) fn cuboid(&mut self, c: Vec3, hx: f32, hy: f32, hz: f32, col: Color) {
         let r0 = vec![Vec3::new(c.x - hx, c.y - hy, c.z - hz), Vec3::new(c.x + hx, c.y - hy, c.z - hz), Vec3::new(c.x + hx, c.y + hy, c.z - hz), Vec3::new(c.x - hx, c.y + hy, c.z - hz)];
         let r1 = vec![Vec3::new(c.x - hx, c.y - hy, c.z + hz), Vec3::new(c.x + hx, c.y - hy, c.z + hz), Vec3::new(c.x + hx, c.y + hy, c.z + hz), Vec3::new(c.x - hx, c.y + hy, c.z + hz)];
         let cols = [col, col, col, col];
@@ -229,7 +229,7 @@ impl M {
     }
 
     // A streamlined rod from p0 to p1: thin across X, `d` across the other direction.
-    fn rod(&mut self, p0: Vec3, p1: Vec3, w: f32, d: f32, col: Color) {
+    pub(crate) fn rod(&mut self, p0: Vec3, p1: Vec3, w: f32, d: f32, col: Color) {
         let axis = (p1 - p0).normalized();
         let mut u = axis.cross(Vec3::new(0.0, 0.0, 1.0)).normalized();
         if u.length_sq() < 0.5 {
@@ -245,7 +245,7 @@ impl M {
     }
 
     // A flat plate: the polygon `poly` (points as (y, z)) extruded from x0 to x1, with a colour per edge and one for the faces.
-    fn plate(&mut self, poly: &[(f32, f32)], x0: f32, x1: f32, edge: Color, face: Color) {
+    pub(crate) fn plate(&mut self, poly: &[(f32, f32)], x0: f32, x1: f32, edge: Color, face: Color) {
         let mut r0: Vec<Vec3> = Vec::new();
         let mut r1: Vec<Vec3> = Vec::new();
         let mut cols: Vec<Color> = Vec::new();
@@ -300,7 +300,7 @@ fn fus_at(z: f32) -> (f32, f32, f32) {
     (FUS[0][1], FUS[0][2], FUS[0][3])
 }
 
-fn fus_ring(s: &[f32; 5]) -> Vec<Vec3> {
+pub(crate) fn fus_ring(s: &[f32; 5]) -> Vec<Vec3> {
     let z = s[0];
     let hw = s[1];
     let bot = s[2];

@@ -237,7 +237,7 @@ impl Survival {
         // the recoil comes back from when the gun is ready again (recoil.js counts from the shot; at these guns' cooldowns
         // nothing would ever be left of it)
         let bloom = weapon::bloom_recovered(self.fight.bloom, (self.fight.shot - def.cooldown).max(0.0));
-        let pull = s.keys.attack || s.keys.attack_now;
+        let pull = s.keys.attack_now || (s.keys.attack && !weapon::classic(w));
         let free = self.fight.cooldown <= 1.0e-9;
         let mut fire = false;
         let mut blow = false;
@@ -251,7 +251,7 @@ impl Survival {
                     self.fight.loaded[w as usize] -= 1;
                     self.fight.cooldown += def.cooldown;
                     self.fight.shot = 0.0;
-                    self.fight.ready = GUN_READY;
+                    self.fight.ready = if weapon::classic(w) { GUN_READY.max(def.cooldown) } else { GUN_READY };
                     self.event(EventKind::Shot, px, py, pz, w as f64);
                 } else if self.bag.count(def.ammo) > 0 {
                     self.start_reload(w);
@@ -339,6 +339,8 @@ impl Survival {
         } else {
             (turned.rotate(stance.forward), turned.rotate(stance.up))
         };
+        // While the right hand cycles a rifle the left hand still holds the fore-end steady.
+        let grip = grip - model.transform_dir(survive_held::hand_motion(holding, stance.forward, stance.up));
         let place = [ch.x + (grip.x as f64) * 100.0, ch.y + (grip.z as f64) * 100.0, (grip.y as f64) * 100.0];
         self.fight.held = Some(InHand { weapon: w, at: place, forward: forward, up: up });
     }
@@ -474,7 +476,8 @@ impl Survival {
     pub fn fight_props(&self, ox: f64, oy: f64, out: &mut Batch) {
         let place = |p: [f64; 3]| Vec3::new(((p[0] - ox) * 0.01) as f32, (p[2] * 0.01) as f32, ((p[1] - oy) * 0.01) as f32);
         if let Some(h) = self.fight.held {
-            survive_held::build_weapon(out, h.weapon, place(h.at), h.forward, h.up);
+            let reload = if self.fight.reload_left > 0.0 { (1.0 - self.fight.reload_left / weapon::def(h.weapon).reload) as f32 } else { -1.0 };
+            survive_held::draw_action(out, h.weapon, place(h.at), h.forward, h.up, self.fight.shot as f32, reload, self.fight.loaded[h.weapon as usize] == 0);
             if weapon::def(h.weapon).gun && self.fight.shot < FLASH_LIFE {
                 let size = if h.weapon == weapon::PISTOL { 2.0 } else { 3.2 };
                 survive_held::build_flash(out, place(h.muzzle()), h.forward, size);

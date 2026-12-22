@@ -2,16 +2,18 @@
 // largest view distance the host asked for (the software renderer 14, the Vulkan one up to 64); the nearest missing one is generated,
 // a few per frame, so crossing into new country costs about the same every frame. Chunks farther than `detail` chunks from the camera
 // are built as the far variant (chunk::build): when the camera moves they are rebuilt in the other variant, with a margin of
-// DETAIL_HYST chunks so that a chunk on the edge does not flap.
+// DETAIL_HYST chunks so that a chunk on the edge does not flap. A chunk that an edit has touched since (change_edits) is stale: it is
+// built again where it stands, and the old one serves until then.
 
 use worldgen::airfield::Airfield;
-use worldgen::edits::Edits;
+use worldgen::edits::{self, Edits};
 use worldgen::hash::Seed;
 use worldgen::colour::Look;
 use worldgen::roads::{floor_div, town_at, Town, OMT_F, TOWN_REGION};
 use worldgen::terrain::Cache;
 
 use crate::chunk::{build_with, surf, Chunk, LIFT_N};
+use crate::doors::Doors;
 use crate::gfx::Pal;
 use crate::housewalk::{self, PlanSlot};
 use crate::obstacle::Obstacle;
@@ -26,13 +28,76 @@ pub const DETAIL_HYST: i32 = 2;
 pub const INNER_R: i32 = 3; // chunks this near the camera's have rooms in their houses (walk-in houses),
 pub const INNER_KEEP: i32 = 5; // and keep them out to here
 const HOUSE_SPAN: f64 = 1000.0; // nothing of a house is farther than this from the chunk that draws it
+const WIRE_SPAN: f64 = 480.0; // a wire goes with the pole at either of its ends, this far off (townprops.rs)
+const PLANE: [f64; 4] = [-1.0e18, -1.0e18, 1.0e18, 1.0e18]; // a rectangle (x0, y0, x1, y1) that holds everything
+
+// An edit as numbers, its line left out (deleting one renumbers the rest): kind, x, y, a removal's radius or -1 for a placing, and
+// the placing's variant, size, turn and paint.
+type Mark = [f64; 8];
+
+fn marks(e: &Edits) -> (Vec<Mark>, Vec<Mark>) {
+    let mut removals: Vec<Mark> = Vec::new();
+    for i in 0..e.removals.len() {
+        let r = e.removals[i];
+        removals.push([r.kind as f64, r.x, r.y, r.r, 0.0, 0.0, 0.0, 0.0]);
+    }
+    let mut places: Vec<Mark> = Vec::new();
+    for i in 0..e.places.len() {
+        let p = e.places[i];
+        places.push([p.kind as f64, p.x, p.y, -1.0, p.variant as f64, p.size, p.turn, p.paint as f64]);
+    }
+    (removals, places)
+}
+
+// Where an edit can change anything: a placing at its own place, a removal in its circle, one that takes poles also along the wires.
+fn reach_of(m: &Mark) -> [f64; 4] {
+    let mut r = m[3].max(0.0);
+    if m[3] >= 0.0 && (m[0] == edits::POLE as f64 || m[0] == edits::ALL as f64) {
+        r += WIRE_SPAN;
+    }
+    [m[1] - r, m[2] - r, m[1] + r, m[2] + r]
+}
+
+// The rectangles of the marks that only one of the two lists has, appended to `out`. An edit at a time leaves the two alike at both
+// ends, so only what is between is matched one for one.
+fn changed(a: &[Mark], b: &[Mark], out: &mut Vec<[f64; 4]>) {
+    let mut lo = 0;
+    while lo < a.len() && lo < b.len() && a[lo] == b[lo] {
+        lo += 1;
+    }
+    let mut ha = a.len();
+    let mut hb = b.len();
+    while ha > lo && hb > lo && a[ha - 1] == b[hb - 1] {
+        ha -= 1;
+        hb -= 1;
+    }
+    let mut used = vec![false; hb - lo];
+    for i in lo..ha {
+        let mut found = false;
+        for j in lo..hb {
+            if !used[j - lo] && a[i] == b[j] {
+                used[j - lo] = true;
+                found = true;
+                break;
+            }
+        }
+        if !found {
+            out.push(reach_of(&a[i]));
+        }
+    }
+    for j in lo..hb {
+        if !used[j - lo] {
+            out.push(reach_of(&b[j]));
+        }
+    }
+}
 
 pub struct World {
     pub seed: Seed,
     pub seed_idx: usize,
     pub live: u32,
     pub cache: Cache,
-    look: Look,
+    pub(crate) look: Look,
     pub pal: Pal,
     pub slots: Vec<Chunk>,
     pub radius: i32, // view distance: chunks streamed and drawn on each side of the camera chunk
@@ -48,13 +113,16 @@ pub struct World {
     pub epoch: u32, // goes up whenever every chunk is dropped: a copy of a chunk made under another number is of an older world
     pub houses: bool, // walk-in houses (FANG_HOUSES=1; off by default, and then nothing changes)
     pub plans: Vec<PlanSlot>, // the plans of the houses near the camera
+    pub doors: Doors, // whether doors work (survival), and those that are not as they were made
     pub eye_cx: i32, // the chunk the camera was in when the streaming last ran
     pub eye_cy: i32,
     pub plans_made: u32, // counters for walkcheck
     pub interiors_built: u32,
     pub house_tris_built: u32, // triangles of house interiors made by chunk builds
     pub edits: Edits,      // the edit file's (worldgen::edits); `cache.edits` has them only in the world they are for
-    pub edits_stamp: u32,  // goes up whenever `edits` is replaced: what is kept of the old world starts over
+    pub edits_stamp: u32,  // goes up whenever `edits` is replaced: what is kept of the old world asks `touched` since the number it has
+    log: Vec<(u32, [f64; 4])>, // the rectangles each of those changes reaches, with the number it made
+    made: u32,             // chunks built, ever: the number the last one got (Chunk::made)
 }
 
 impl World {
@@ -69,7 +137,7 @@ impl World {
         for _i in 0..(w * w) {
             slots.push(Chunk::empty());
         }
-        let mut world = World { seed: Seed::new(names), seed_idx: 0, live: 0, cache: Cache::new(), look: Look::new(), pal: Pal::new(), slots: slots, radius: R_DEFAULT, rmax: rm, w: w, detail: DETAIL_ALL, organic: false, collide: true, airfield: true, relief: false, built_detail: 0, built_far: 0, epoch: 0, houses: false, plans: Vec::new(), eye_cx: 0, eye_cy: 0, plans_made: 0, interiors_built: 0, house_tris_built: 0, edits: Edits::none(), edits_stamp: 0 };
+        let mut world = World { seed: Seed::new(names), seed_idx: 0, live: 0, cache: Cache::new(), look: Look::new(), pal: Pal::new(), slots: slots, radius: R_DEFAULT, rmax: rm, w: w, detail: DETAIL_ALL, organic: false, collide: true, airfield: true, relief: false, built_detail: 0, built_far: 0, epoch: 0, houses: false, plans: Vec::new(), doors: Doors::none(), eye_cx: 0, eye_cy: 0, plans_made: 0, interiors_built: 0, house_tris_built: 0, edits: Edits::none(), edits_stamp: 0, log: Vec::new(), made: 0 };
         world.cache.air.on = true;
         world
     }
@@ -109,8 +177,48 @@ impl World {
     pub fn set_edits(&mut self, edits: Edits) {
         self.edits = edits;
         self.edits_stamp = self.edits_stamp.wrapping_add(1);
+        self.log.push((self.edits_stamp, PLANE));
         self.install_edits();
         self.drop_all();
+    }
+
+    // The edits replaced while playing (the console): nothing is dropped. Where the old and the new ones differ is logged, and the
+    // chunks there are marked stale.
+    pub fn change_edits(&mut self, edits: Edits) {
+        let old = marks(&self.cache.edits);
+        self.edits = edits;
+        self.install_edits();
+        let new = marks(&self.cache.edits);
+        let mut rects: Vec<[f64; 4]> = Vec::new();
+        changed(&old.0, &new.0, &mut rects);
+        changed(&old.1, &new.1, &mut rects);
+        let since = self.edits_stamp;
+        self.edits_stamp = self.edits_stamp.wrapping_add(1);
+        for i in 0..rects.len() {
+            self.log.push((self.edits_stamp, rects[i]));
+        }
+        for i in 0..self.slots.len() {
+            let (live, cx, cy) = (self.slots[i].live, self.slots[i].cx, self.slots[i].cy);
+            let x = (cx as f64) * 1000.0;
+            let y = (cy as f64) * 1000.0;
+            if live && self.touched(since, [x, y, x + 1000.0, y + 1000.0]) {
+                self.slots[i].stale = true;
+            }
+        }
+    }
+
+    // Has any change of the edits since `edits_stamp` was `since` reached the rectangle (x0, y0, x1, y1)? What every keeper of
+    // something built from the world asks: the chunks, the cars' groups, the stand-ins' tiles.
+    pub fn touched(&self, since: u32, rect: [f64; 4]) -> bool {
+        let mut i = self.log.len();
+        while i > 0 && self.log[i - 1].0 > since {
+            i -= 1;
+            let r = self.log[i].1;
+            if r[0] <= rect[2] && r[2] >= rect[0] && r[1] <= rect[3] && r[3] >= rect[1] {
+                return true;
+            }
+        }
+        false
     }
 
     // Starts over with another seed: every chunk is dropped.
@@ -120,6 +228,7 @@ impl World {
         self.seed_idx = idx;
         self.cache = self.fresh_cache();
         self.install_edits();
+        self.doors.list.clear();
         self.drop_all();
     }
 
@@ -129,6 +238,7 @@ impl World {
         self.organic = on;
         self.cache.towns.organic = on;
         self.install_edits();
+        self.doors.list.clear();
         self.drop_all();
     }
 
@@ -253,8 +363,16 @@ impl World {
     fn build_at(&mut self, cx: i32, cy: i32, detail: bool) {
         let dx = cx - self.eye_cx;
         let dy = cy - self.eye_cy;
-        let inner = self.houses && dx * dx + dy * dy <= INNER_R * INNER_R;
-        let ch = build_with(&self.seed, &mut self.cache, &self.look, &self.pal, cx, cy, detail, self.houses, inner, &self.plans);
+        let mut inner = self.houses && dx * dx + dy * dy <= INNER_R * INNER_R;
+        if let Some(i) = self.get(cx, cy) {
+            // built again for an edit: a house does not close, or open, because of one beside it
+            if self.slots[i].stale {
+                inner = self.slots[i].inner;
+            }
+        }
+        let mut ch = build_with(&self.seed, &mut self.cache, &self.look, &self.pal, cx, cy, detail, self.houses, inner, &self.plans, &self.doors);
+        self.made = self.made.wrapping_add(1);
+        ch.made = self.made;
         if ch.open.len() > 0 {
             self.interiors_built = self.interiors_built.wrapping_add(1);
             for k in 0..ch.open.len() {
@@ -299,7 +417,7 @@ impl World {
         }
     }
 
-    // The next chunk to build around (ccx, ccy), nearest first: a missing one, or one of the wrong variant (a far chunk that came
+    // The next chunk to build around (ccx, ccy), nearest first: a missing one, a stale one (as it is), or one of the wrong variant (a far chunk that came
     // within the detail radius is built again with everything; a detailed one that fell out of it, with the margin, in the far
     // variant, but only when nothing else is waiting). (cx, cy, detail).
     pub fn next_job(&self, ccx: i32, ccy: i32) -> Option<(i32, i32, bool)> {
@@ -319,6 +437,11 @@ impl World {
                     }
                     Some(i) => {
                         let cur = self.slots[i].detail;
+                        if self.slots[i].stale {
+                            best = d;
+                            job = (ccx + dx, ccy + dy, cur);
+                            continue;
+                        }
                         let want = self.want_detail(d, Some(cur));
                         if self.houses && cur && want == cur {
                             let prio = self.rooms_due(i, d);
@@ -620,19 +743,26 @@ impl World {
         }
     }
 
-    // Makes sure the (2 * near + 1)^2 chunks around (ccx, ccy) exist (whatever it costs), then builds up to `budget` more, nearest
-    // first, inside the loaded square. Returns how many were built.
+    // Makes sure the (2 * near + 1)^2 chunks around (ccx, ccy) exist and none of them is stale (whatever it costs: a figure or a car
+    // here stands on them, and some callers never ask for more), then builds up to `budget` more, nearest first, inside the loaded
+    // square. Returns how many were built.
     pub fn stream(&mut self, ccx: i32, ccy: i32, near: i32, budget: i32) -> i32 {
         self.eye_cx = ccx;
         self.eye_cy = ccy;
         let mut built = 0;
         for dy in -near..(near + 1) {
             for dx in -near..(near + 1) {
-                if !self.has(ccx + dx, ccy + dy) {
-                    let d = self.want_detail(dx * dx + dy * dy, None);
-                    self.build_at(ccx + dx, ccy + dy, d);
-                    built += 1;
-                }
+                let d = match self.get(ccx + dx, ccy + dy) {
+                    None => self.want_detail(dx * dx + dy * dy, None),
+                    Some(i) => {
+                        if !self.slots[i].stale {
+                            continue;
+                        }
+                        self.slots[i].detail
+                    }
+                };
+                self.build_at(ccx + dx, ccy + dy, d);
+                built += 1;
             }
         }
         let mut n = 0;

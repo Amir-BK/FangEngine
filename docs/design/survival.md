@@ -7,7 +7,7 @@ ZombieGame's survival is about 14,000 lines of server rules and more on the clie
 
 1. **First playable (this document).** One player: hunger, thirst, health, stamina; a populated world whose zombies see and hear; fists, bats and guns with magazines;
    houses to search; a bag; night with a horde that comes for you; death and a new start.
-2. **Second round.** Doors that open and close, boarding up, the beacon and nights survived, crafting, skills, saving, fuel and car damage, zombies that find their way
+2. **Second round.** Doors that open and close (done, see "Doors"), boarding up, the beacon and nights survived, crafting, skills, saving, fuel and car damage, zombies that find their way
    through houses, more zombie kinds, weather and warmth.
 3. **Later or never.** Co-op, chat, quests and camps, animals, farming, caves and labs, basements, extraction raids, turrets.
 
@@ -23,11 +23,11 @@ zombies, kill them, live through one night's pack, then die and start again. And
   `worldvk`. So the rules can be compared with the original (`tools/golden/survival.mjs`) and are covered by the automatic proof.
 - **Exact or fresh.** Tables and pure rules (weapons, foods, needs, kinds, senses, skills, recipes) are exact ports, compared value by value with the JavaScript by the golden script; a difference on purpose is written down
   here. Population, loot placement and the horde's arrival are written fresh to the same numbers, because the originals are entangled with the server.
-- **One crowd.** There is one way to draw a zombie: `Onslaught`'s poses, buckets and instances. Survival has its own `Zombie` (state, senses, floor) and hands the drawer a list of `onslaught::Figure { x, y, z, yaw, lean, kind, variant, pose, id }`
+- **One crowd.** There is one way to draw a zombie: `Onslaught`'s poses, buckets and instances. Survival has its own `Zombie` (state, senses, floor) and hands the drawer a list of `onslaught::Figure { x, y, z, yaw, lean, kind, variant, pose, id, doll }`
   through a new `Onslaught::prepare_figures`. No second mesh, rig or instance path.
 - **One clock.** `worldlib/src/clock.rs`: the hour of the day as game state, advanced by `dt`; `FANG_TIME` sets it and `FANG_DAY` is the minutes a day takes (survival's default: start 08:00, 30 minutes a day). Night is 20:00 to 05:30. With survival on, worldvk's
   `daylight.rs` follows this clock; without it nothing changes. Rules never read `daylight.rs`.
-- **One question about sight.** `World::sight_blocked(a, b, scratch) -> Option<f64>` in `collide.rs` (points in game units, answers how far along the ray it is stopped): house walls (open door and window holes let it through), closed houses, trunks, rocks, hangars, cars. Senses, bullets, tracers and
+- **One question about sight.** `World::sight_blocked(a, b, scratch) -> Option<f64>` in `collide.rs` (points in game units, answers how far along the ray it is stopped): house walls and shut doors (open doors and window holes let it through), closed houses, trunks, rocks, hangars, cars. Senses, bullets, tracers and
   "can I reach that" all use it. It is tested against the walls the walker collides with.
 - **Aim.** Along the camera: the ray through the middle of the frame, from the figure's chest to what that ray first meets. Left button attacks, right button aims (closer camera, steadier). ZombieGame's flat aim cone becomes a cone round this ray; its ranges and spreads stay.
 - **Events.** `Survival::events: Vec<Event>` is cleared at the start of a step and filled during it (`Event { kind, x, y, z, amount }`: shot, swing, hit, hurt, zombie noticed, zombie died, door, search done, picked up, night falls, dawn, died ...). The screen, sound and checks read it; nothing else reaches into the rules for them.
@@ -110,7 +110,7 @@ It checks that the parts are connected, not the balance: ten walkers beat a play
 - `Gait { walk, sprint, strafe_keys, look, inspect, face_camera, halt }`.
 - Drawing: `Survival::figures` into `Onslaught::prepare_figures(figures, tracers, ox, oy, cull, fog_end)`, used by both binaries; `Survival::props(ox, oy, batch)` (triangles for things with no mesh of their own) is drawn by
   `world` and by `worldvk/src/held.rs`. `Screen` owns `survhud::SurvHud` (`update(input, &mut Game)`, `draw(gpu, game, u)`). The software world shows `Survival::report` and `use_prompt` through `Game::hud_items`.
-- `World::sight_blocked(a, b, scratch) -> Option<f64>`: the share of the way from a to b (0 to 1) at which the line is stopped. Fences, hedges, the windsock pole, furniture, door leaves and the ground do not stop it
+- `World::sight_blocked(a, b, scratch) -> Option<f64>`: the share of the way from a to b (0 to 1) at which the line is stopped. Fences, hedges, the windsock pole, furniture, open door leaves and the ground do not stop it (a shut door does)
   (`Survival::aim` walks the ground itself; a slice that needs the ground to hide something must too). `Clock` is `worldlib/src/clock.rs`; night is `survival::night`.
 
 ### Signatures the slices fill in
@@ -219,7 +219,7 @@ joined zombies and weapons. The sizes stay the original's halves.
 - **The scripted life** (`survivalcheck/src/life.rs`, part of `tools/check-survival.sh`, which `check-all.sh` runs): with keys and buttons it picks up the things at the start, searches cupboards until it has supplies, is hungry and thirsty by 17:00, eats and drinks,
   fires a shot that draws a walker, lives through night 1, stands still through night 2, dies, starts again. The same text from rustc, Rattle and Rattle `-O3`. Three things are not played: it is put in front of each cupboard (the walk into a house is loot's check), the pistol comes from `give`, and night 2 is brought on by `night`.
 - **To play on Windows:** `tools\survive.cmd`.
-- **Not there yet:** the sound of the survival world, doors that close, fuel and damage of cars, the map on M (M moves a stack between bag and container), saving.
+- **Not there yet:** the sound of the survival world (doors too), fuel and damage of cars, the map on M (M moves a stack between bag and container), saving.
 
 ## As built: loot
 
@@ -301,13 +301,34 @@ checks in `survivalcheck/src/foes.rs`; `tools/golden/survival-foes.mjs` compares
 - One that makes no headway for 8 s gives up for 5 s (the night's pack never, and nobody while it sees the player).
 - **Ways through houses** are not a general route finder: the outer door that makes the shortest way, round the corners to it, inside by a small graph per storey (the inner doorways and the free ends of walls and stair rails, made once) and by the stair.
   Furniture is not in it. A hunter came from behind the house to the player inside in 11 of 13 houses in 30 s (the other two ended in his room, about 100 off, against furniture) and up the stair in 2 of 2.
-- **Car:** hurt, pushed or thrown as `sim/vehicles.js`; the car keeps 0.9 of its speed per zombie hit (`foe::CAR_SLOWING`; the original does not slow it, only dents it, which Fang has not). `Step` only reads the cars, so the step leaves
+- **Nobody is a statue.** One that stops finishes its stride (`Zombie::legs`) and then stands about in `POSE_IDLE`, 40 shared poses of a sway made on top of the idle clip, whose own breath is too small to see. Those over 2000 units off
+  notice nothing, as in the original, but stroll like the near ones (`foe_far`, with dice of its own, so that nobody else's change); those in houses stay put, their rooms may not be loaded.
+- **Ragdolls** (`ragdoll.rs`): whoever a car hits or anything kills becomes a `Doll`, 15 points on sticks stepped 180 times a second against the ground, walls, trunks, parked cars and the driven car (two boxes: bonnet and cabin), at rest after two
+  to five seconds. It starts from the bones the figure had in the frame before (`Onslaught::figure_bones`), so nothing jumps, and the zombie's place follows it: the dead are searched where they lie. One that lives through a knock gets up from
+  how it lies in `GET_UP_SECONDS`, once it has stopped rolling. Up to 72 at once, each with a bucket of its own in the drawer (`DOLLS`), skinned again only while it moves; past that the one dead longest falls back to the shared death pose.
+  The bones always have the zombie's own build (`zombie_look`), also in the plain styles that draw everybody alike: the fall must not depend on how it is drawn. There a body changes size by a few percent when it is hit.
+- **Car:** hurt as `sim/vehicles.js`; how far they go is the ragdoll's business (`car_push` and `car_throw` are kept for the comparison only: used as they were, they moved the body the whole way in one frame). About 10 m at 48 km/h, 15 m at 65. The car keeps 0.9 of its speed per zombie hit (`foe::CAR_SLOWING`; the original does not slow it, only dents it, which Fang has not). `Step` only reads the cars, so the step leaves
   `foes.car_drag` and `Game::update_horde` applies it.
 
 For other slices: `foes.bodies(&mut Vec<Body>)` (id, kind, place, seconds left; at most 60 lie, 120 s), `foes.waiting(&mut Vec<Zombie>)`, `senses::{think, Brain}`, `foe::{habitat, resident_count, car_damage, car_push, car_throw}`.
 
 Cost of the whole `Survival::step` (`survivalcheck stress`, twice, others building on the machine): 150 awake, 120 of them hunting a player indoors, mean 0.09 to 0.11 ms, 99th percentile 0.27 to 0.32 ms, worst 0.84 ms; travelling across country
 (chunks planned, residents coming and going) worst 0.09 ms; a shot that 120 idle ones must each cast a line for, worst 0.51 ms in that step.
+With ragdolls (three runs, 60 steps a second): 10 bodies falling at once, mean 0.15 to 0.16 ms, worst step 0.29 ms; 40 at once, mean 0.45 to 0.51 ms, worst 1.16 ms. A body at rest is not stepped.
 
 Not there: soldiers (no army bases) and police garrisons (no stations; police are only the 1.5 % roll), brutes (off, as in the original), planked windows, lake chunks as their own habitat (water just takes no resident), zombies breaking anything.
 Shared files touched: `worldlib/src/game.rs` (the car's drag after the step), `survivalcheck/src/main.rs` (`foes::modes()`), `survivalcheck/src/fight.rs` (two calls of `foes::hunters`). The Rattle compiler and the proofs were not run.
+
+## Doors
+
+`survival/src/door.rs` (rules, from ZombieGame's structure-attack.js, damage-stage.js and door-reach.js), `worldlib/src/survive_doors.rs` (glue), `worldlib/src/doors.rs`
+(the doors: see "Doors that work" in houses.md); checks in `survivalcheck/src/doors.rs`.
+
+- Every door is shut when a life begins. E opens and shuts the one in front of the player, within 70 of its middle and in a clear line; it competes with what E would
+  take or search, and the nearer and more in front wins. A door swings for 0.3 s; what it stops changes at once. It does not shut on anybody ("Doorway blocked").
+- A zombie that chases or hunts and is up against a shut door for 1 s beats on it: 1 of its 6 points every 2 s (a feral every 3 s), so a walker is through after about
+  11 s and several are faster. Others leave doors alone. Each blow is heard 300 units away, and a hunt does not run out while the player is within 600.
+- Events: `Door` (1 open, 0 shut), `DoorHit`, `DoorBroken`.
+- The numbers and the timing of the blows are compared with the original by `tools/golden/survival-foes.mjs`. Different on purpose: front doors are single, 42 wide
+  (the plan has double ones), and the player cannot break a door.
+- **Not there:** the sound of doors, mending and boarding up, the player breaking a door, zombies that open one.

@@ -174,7 +174,15 @@ fn plane(gpu: &mut Gpu, f: &Flight, u: f32) {
     let r = 70.0 * u;
     let cy = foot - r;
     let step = 2.0 * r + 6.0 * u;
-    airspeed(gpu, 20.0 * u + r, cy, r, u, rd.ias_kmh, rd.flaps);
+    if f.helicopter.is_some() {
+        let cx = 20.0 * u + r;
+        face(gpu, cx, cy, r);
+        text(gpu, cx, cy - 11.0 * u, 21.0 * u, WHITE, &format!("{}", (rd.ground_speed_kmh + 0.5) as i32));
+        text(gpu, cx, cy + 10.0 * u, 10.0 * u, GREY, "KM/H");
+        text(gpu, cx, cy + 33.0 * u, 10.0 * u, AMBER, &format!("{} RPM", (rd.rpm + 0.5) as i32));
+    } else {
+        airspeed(gpu, 20.0 * u + r, cy, r, u, rd.ias_kmh, rd.flaps);
+    }
     let up = f.plane.att.conjugate().rotate(Vec3::new(0.0, 1.0, 0.0));
     horizon(gpu, 20.0 * u + r + step, cy, r, u, up);
     altimeter(gpu, 20.0 * u + r + 2.0 * step, cy, r, u, rd.altitude_agl.max(0.0));
@@ -186,6 +194,9 @@ fn plane(gpu: &mut Gpu, f: &Flight, u: f32) {
     let rx = bars - 8.0 * u - s;
     climb(gpu, rx - 2.0 * next, sy, s, u, rd.vertical_speed);
     heading(gpu, rx - next, sy, s, u, rd.heading_deg);
+    if f.helicopter.is_some() {
+        return;
+    }
     revs(gpu, rx, sy, s, u, rd.rpm);
     rect(gpu, bars, foot - 124.0 * u, 80.0 * u, 124.0 * u, FACE, FACE_COVER);
     let lever = if by_hand { f.player.lever } else { rd.throttle };

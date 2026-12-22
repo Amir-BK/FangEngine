@@ -1,25 +1,29 @@
 // console - a line to type commands into while playing: ` (the key left of 1) or F1 opens and closes it, Escape closes it. While it is
-// open the game sees no keys and no mouse, but goes on. FANG_CMD="tp town; time 21:00" runs commands before the first frame, in any mode.
+// open the game sees no keys and no mouse, but goes on. FANG_CMD="tp town; time 21:00" runs commands before the first frame, in any mode
+// (FANG_CMD_AT=N: after the Nth frame's update instead). The words that edit the world are worldlib's (editor.rs).
 
 use fang::color::Color;
+use fang::math::{atan2, cos, sin};
 use fangvk::gpu::Gpu;
 use fangvk::typing;
+use worldlib::editor;
 use worldlib::game::Game;
 
 use crate::daylight::Daylight;
 
 const LINES: usize = 10; // of what was said, over the line being typed
-const MAX_LINE: usize = 60;
+const MAX_LINE: usize = 100;
+const WIDE: usize = 100; // of an answer: longer ones go on in the next line
 const HELP: [&str; 9] = [
     "tp town        the nearest town (tp town 2: the second nearest ...)",
-    "tp airfield    beside the plane of the nearest airfield",
+    "tp airfield    nearest field    heli / plane    change aircraft",
     "tp car         beside the nearest parked car (F gets in)",
-    "tp spawn       where the world starts",
+    "tp spawn       where the world starts (tp back: where you were before the last tp)",
     "tp X Y         a place, in the units that where shows",
-    "tp back        where you were before the last tp",
     "towns          the towns around, nearest first",
     "where          where you are",
     "time 21:30     the time of day (with the richer look)",
+    "help edit      changing the world: place, remove, undo, save",
 ];
 
 pub struct Console {
@@ -29,23 +33,49 @@ pub struct Console {
     history: Vec<String>,
     at: usize, // the line of the history shown (its length: the new one)
     back: Option<(f64, f64, f32)>,
+    later: Option<(u64, String)>, // FANG_CMD waiting for its frame
+    echo: bool,                   // what is said goes to stderr too (FANG_CMD)
 }
 
 impl Console {
     pub fn new() -> Console {
-        Console { open: false, line: String::new(), said: Vec::new(), history: Vec::new(), at: 0, back: None }
+        Console { open: false, line: String::new(), said: Vec::new(), history: Vec::new(), at: 0, back: None, later: None, echo: false }
     }
 
     // FANG_CMD: commands to begin with, separated by semicolons.
     pub fn start(&mut self, game: &mut Game, day: &mut Daylight, look: bool) {
         if let Ok(v) = std::env::var("FANG_CMD") {
-            for part in v.split(';') {
-                self.run(part, game, day, look);
-            }
-            for s in self.said.iter() {
-                eprintln!("worldvk: console: {}", s);
+            let at = match std::env::var("FANG_CMD_AT") {
+                Ok(n) => n.trim().parse::<u64>().unwrap_or(0),
+                Err(_) => 0,
+            };
+            if at == 0 {
+                self.script(&v, game, day, look);
+            } else {
+                self.later = Some((at, v));
             }
         }
+    }
+
+    // After the game's update of frame `frame` (the first is 1).
+    pub fn frame(&mut self, frame: u64, game: &mut Game, day: &mut Daylight, look: bool) {
+        let due = match &self.later {
+            Some(l) => l.0 == frame,
+            None => false,
+        };
+        if due {
+            if let Some((_, commands)) = self.later.take() {
+                self.script(&commands, game, day, look);
+            }
+        }
+    }
+
+    fn script(&mut self, commands: &str, game: &mut Game, day: &mut Daylight, look: bool) {
+        self.echo = true;
+        for part in commands.split(';') {
+            self.run(part, game, day, look);
+        }
+        self.echo = false;
     }
 
     // What was typed since the last frame.
@@ -87,8 +117,30 @@ impl Console {
         }
     }
 
+    // One answer, wrapped at spaces.
     fn say(&mut self, s: &str) {
-        self.said.push(s.to_string());
+        let mut row = String::new();
+        let mut first = true;
+        for word in s.split(' ') {
+            if !first && row.len() + 1 + word.len() > WIDE {
+                self.say_row(row);
+                row = String::new();
+                first = true;
+            }
+            if !first {
+                row.push(' ');
+            }
+            row.push_str(word);
+            first = false;
+        }
+        self.say_row(row);
+    }
+
+    fn say_row(&mut self, row: String) {
+        if self.echo {
+            eprintln!("worldvk: console: {}", row);
+        }
+        self.said.push(row);
         while self.said.len() > LINES {
             self.said.remove(0);
         }
@@ -105,14 +157,29 @@ impl Console {
         if self.survival_run(words[0], line.trim(), game) {
             return false;
         }
+        let (eye, dir) = game.view();
+        if let Some(said) = editor::command(game, line, eye, dir) {
+            for s in said.iter() {
+                self.say(s);
+            }
+            return false;
+        }
         match words[0] {
             "help" => {
                 for i in 0..HELP.len() {
                     self.say(HELP[i]);
                 }
                 if game.survival.is_some() {
-                    self.say("give ITEM [N]   heal   night   fly   (survival)");
+                    self.say("give ITEM [N]   heal   night   zombies [N]   fly   (survival)");
                 }
+            }
+            "heli" | "plane" => {
+                let from = game.at();
+                if game.select_aircraft(words[0] == "heli") {
+                    self.back = Some(from);
+                    return true;
+                }
+                self.say("no airfield nearby");
             }
             "tp" => return self.travel(arg, arg2, game),
             "towns" => {
@@ -153,6 +220,19 @@ impl Console {
                 if !s.clock.set(rest) {
                     self.say("time HH:MM");
                 }
+                return true;
+            }
+            if word == "zombies" {
+                // walkers in front of the figure, or of the car it drives, and they come
+                let count = if rest.is_empty() { 6 } else { rest.parse::<usize>().unwrap_or(0).min(40) };
+                let mut yaw = s.player.yaw;
+                if let Some(cars) = &game.cars {
+                    if let Some(d) = &cars.driven {
+                        yaw = atan2(-cos(d.state.angle as f32), -sin(d.state.angle as f32));
+                    }
+                }
+                s.foes_hunters(&game.world, s.player.x, s.player.y, yaw, count);
+                self.say(&format!("{} zombies", count));
                 return true;
             }
             if let Some(said) = s.command(word, rest) {
@@ -222,6 +302,10 @@ impl Console {
         gpu.hud_text(8 * scale, y, scale, Color::rgb(255, 255, 255), &format!("> {}", self.line));
         let x = 8 * scale + ((self.line.len() as i32) + 2) * 6 * scale;
         gpu.hud_rect(x, y, scale.max(2), 7 * scale, Color::rgb(255, 255, 255));
+        // the middle of the view: what `what` and `remove` look at
+        let (cx, cy) = (w / 2, gpu.height() / 2);
+        gpu.hud_rect(cx - 4 * scale - scale / 2, cy - scale / 2, 9 * scale, scale, Color::rgb(255, 255, 255));
+        gpu.hud_rect(cx - scale / 2, cy - 4 * scale - scale / 2, scale, 9 * scale, Color::rgb(255, 255, 255));
     }
 }
 

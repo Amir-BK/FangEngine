@@ -16,6 +16,8 @@ use fang::math::{atan2, clamp, cos, sin, Mat4, Quat, Vec3, PI};
 use fang::render::Renderer;
 use flightlib::an2::{An2, Part, Pose, DISC_ALPHA};
 use flightlib::geom::CRASH_POINTS;
+use flightlib::helicopter;
+use fang::skin::SkinMesh;
 use flightlib::model::{CameraKind, Controls, Crash, FlatGround, Ground, Plane, Surface, VirtualStick};
 use flightlib::pilot::{heading_rudder, wrap_pi, Pilot};
 use flightlib::player::{Keys, Player, key_stick};
@@ -48,6 +50,7 @@ const SWEEP_POINTS: [usize; 9] = [0, 1, 2, 3, 4, 5, 6, 8, 9]; // crash points sw
 const SWEEP_RADIUS: f64 = 10.0; // game units (30 cm)
 const NEAR_REFRESH: f64 = 3000.0; // the airfield under the plane is looked up again after this many game units
 // the fuselage as three walking obstacles: (model z, radius in metres)
+const CABIN_CIRCLES: [(f32, f32); 3] = [(-1.55, 1.12), (0.2, 1.27), (1.55, 0.83)];
 const BODY_CIRCLES: [(f32, f32); 3] = [(-4.0, 1.6), (-0.5, 1.9), (3.0, 1.6)];
 
 // A fixed-point text of a number with one decimal, for the HUD.
@@ -143,6 +146,7 @@ impl Auto {
 
 pub struct Flight {
     pub an2: An2,
+    pub helicopter: Option<SkinMesh>,
     pub plane: Plane,         // its positions are metres from `origin`
     pub origin: (f64, f64),   // the flight model's (x, z) = (0, 0) in metres of the world; moved by `rebase_at` only
     pub placed: bool,  // the plane exists (it has been put on the apron)
@@ -175,6 +179,7 @@ impl Flight {
         let plane = Plane::parked(0.0, 0.0, 0.0, 0.0);
         Flight {
             an2: An2::new(),
+            helicopter: None,
             plane: plane,
             origin: (0.0, 0.0),
             placed: false,
@@ -315,18 +320,22 @@ impl Flight {
         let heading = atan2(d.0 as f32, -(d.1 as f32));
         let ground = (world.footing(p.0, p.1) / GU) as f32;
         let (px, pz) = self.rebase_at(p.0, p.1);
-        let mut plane = Plane::parked(px, pz, heading, ground);
-        // settle it on its springs on level ground at that height, so that the rest pose does not depend on when the chunk came
-        let flat = FlatGround::new(ground, Surface::Runway);
-        let mut c = Controls::new();
-        c.brakes = 1.0;
-        for _i in 0..240 {
-            plane.step(1.0 / 60.0, &c, &flat);
-        }
-        plane.vel = Vec3::ZERO;
-        plane.omega = Vec3::ZERO;
-        plane.snap_cameras();
-        self.plane = plane;
+        self.plane = if self.helicopter.is_some() {
+            Plane::helicopter(px, pz, heading, ground)
+        } else {
+            let mut plane = Plane::parked(px, pz, heading, ground);
+            // settle it on its springs on level ground at that height, so that the rest pose does not depend on when the chunk came
+            let flat = FlatGround::new(ground, Surface::Runway);
+            let mut c = Controls::new();
+            c.brakes = 1.0;
+            for _i in 0..240 {
+                plane.step(1.0 / 60.0, &c, &flat);
+            }
+            plane.vel = Vec3::ZERO;
+            plane.omega = Vec3::ZERO;
+            plane.snap_cameras();
+            plane
+        };
         self.placed = true;
         self.settled = true;
         self.aboard = false;
@@ -363,8 +372,9 @@ impl Flight {
             return 1.0e12;
         }
         // distance to the fuselage's axis from the nose to the tail, on the ground plan
-        let (nx, ny) = self.model_to_game(0.0, -5.0);
-        let (tx, ty) = self.model_to_game(0.0, 5.5);
+        let (nose, tail) = if self.helicopter.is_some() { (-2.4, 1.7) } else { (-5.0, 5.5) };
+        let (nx, ny) = self.model_to_game(0.0, nose);
+        let (tx, ty) = self.model_to_game(0.0, tail);
         let vx = tx - nx;
         let vy = ty - ny;
         let l2 = vx * vx + vy * vy;
@@ -386,6 +396,9 @@ impl Flight {
         self.ctl.flaps = self.plane.flaps;
         self.player = Player::new();
         self.player.board(&self.plane);
+        if self.helicopter.is_some() {
+            self.player.parking = false;
+        }
         self.plane.snap_cameras();
         self.stick = VirtualStick::new();
     }
@@ -402,6 +415,9 @@ impl Flight {
         self.settled = true;
         self.plane.vel = Vec3::ZERO;
         self.plane.omega = Vec3::ZERO;
+        if self.helicopter.is_some() {
+            self.plane.rpm = 0.0;
+        }
         let (x, y) = self.model_to_game(DOOR_X, DOOR_Z);
         let (px, py, _pz) = self.pos_game();
         let yaw = atan2(-((px - x) as f32), -((py - y) as f32));
@@ -414,10 +430,11 @@ impl Flight {
             return false;
         }
         let mut moved = false;
+        let circles = if self.helicopter.is_some() { CABIN_CIRCLES } else { BODY_CIRCLES };
         for _pass in 0..2 {
-            for k in 0..BODY_CIRCLES.len() {
-                let (cx, cy) = self.model_to_game(0.0, BODY_CIRCLES[k].0);
-                let rr = (BODY_CIRCLES[k].1 as f64) * GU + r;
+            for k in 0..circles.len() {
+                let (cx, cy) = self.model_to_game(0.0, circles[k].0);
+                let rr = (circles[k].1 as f64) * GU + r;
                 let dx = *x - cx;
                 let dy = *y - cy;
                 let d2 = dx * dx + dy * dy;
@@ -464,7 +481,7 @@ impl Flight {
                 CameraKind::FlyBy => CameraKind::Chase,
             };
         }
-        let drive = if self.auto.mode != AUTO_OFF { self.auto_controls(dt) } else { self.keyboard_controls(input, rising, mouse_scale) };
+        let drive = if self.helicopter.is_some() { Controls::new() } else if self.auto.mode != AUTO_OFF { self.auto_controls(dt) } else { self.keyboard_controls(input, rising, mouse_scale) };
         // the ground under and around the plane
         let (px, py, _pz) = self.pos_game();
         world.stream((px / 1000.0).floor() as i32, (py / 1000.0).floor() as i32, 1, 0);
@@ -472,11 +489,23 @@ impl Flight {
         let before = self.plane;
         {
             let g = WorldGround::new(&*world, self.near, self.origin);
-            self.plane.step(dt, &drive, &g);
+            if self.helicopter.is_some() {
+                let axis = |a: bool, b: bool| -> f32 { (if a { 1.0 } else { 0.0 }) - (if b { 1.0 } else { 0.0 }) };
+                let lift = axis(input.thrust() || input.page_up(), input.ctrl() || input.brake() || input.page_down());
+                let cyclic = Vec3::new(axis(input.right(), input.left()), lift, axis(input.down(), input.up()));
+                self.plane.step_helicopter(dt, cyclic, axis(input.strafe_right(), input.strafe_left()), &g);
+            } else {
+                self.plane.step(dt, &drive, &g);
+            }
         }
         self.sweep(&*world, &before);
         let (eye, tgt, up) = self.plane.camera(self.cam_kind);
         self.eye = eye;
+        if self.helicopter.is_some() && self.cam_kind == CameraKind::Chase {
+            let ahead = self.plane.drawn_pos() - eye;
+            let offset = Vec3::new(-ahead.z, 0.0, ahead.x).normalized() * 2.8;
+            self.eye = self.plane.drawn_pos().lerp(eye, 0.64) + Vec3::new(0.0, 1.25, 0.0) + offset;
+        }
         self.tgt = tgt;
         self.up = up;
     }
@@ -530,8 +559,25 @@ impl Flight {
         if self.plane.vel.length_sq() < 0.0025 && self.plane.omega.length_sq() < 0.0001 {
             return;
         }
-        for k in 0..SWEEP_POINTS.len() {
-            let m = CRASH_POINTS[SWEEP_POINTS[k]];
+        let rotor = self.helicopter.is_some();
+        let count = if rotor { 14 } else { SWEEP_POINTS.len() };
+        for k in 0..count {
+            let m = if rotor {
+                match k {
+                    0 => Vec3::new(0.0, 0.0, -2.6),
+                    1 => Vec3::new(0.0, 0.98, 6.46),
+                    2 => Vec3::new(-1.1, -1.2, 0.0),
+                    3 => Vec3::new(1.1, -1.2, 0.0),
+                    4 => Vec3::new(0.0, -0.5, 0.0),
+                    5 => Vec3::new(0.0, 1.97, 0.0),
+                    _ => {
+                        let a = (k - 6) as f32 * PI / 4.0;
+                        Vec3::new(5.3 * cos(a), 1.97, 5.3 * sin(a))
+                    }
+                }
+            } else {
+                CRASH_POINTS[SWEEP_POINTS[k]]
+            };
             let a = before.pos + before.att.rotate(m);
             let b = self.plane.pos + self.plane.att.rotate(m);
             let (ax, ay, ah) = self.game_of(a);
@@ -624,11 +670,20 @@ impl Flight {
 
     // Draws the plane with the software renderer.
     pub fn draw(&self, r: &mut Renderer, v: &PlaneView) {
+        if self.helicopter.is_some() {
+            for p in self.parts(v).iter() {
+                r.draw_skinned(p.mesh, &p.bones, &v.model);
+            }
+            return;
+        }
         self.an2.draw_with(r, &v.model, &v.pose, v.rpm, v.low, v.prop);
     }
 
     // Draws the see-through propeller disc of a plane at full power (software renderer); call it after everything opaque.
     pub fn draw_disc(&self, r: &mut Renderer, v: &PlaneView) {
+        if self.helicopter.is_some() {
+            return;
+        }
         self.an2.draw_disc(r, &v.model, &v.pose, v.rpm, v.low, v.prop);
     }
 
@@ -639,11 +694,20 @@ impl Flight {
 
     // The disc's mesh and bone for a renderer that skins it itself, drawn blended with DISC_ALPHA after everything opaque.
     pub fn disc_part<'a>(&'a self, v: &PlaneView) -> Option<Part<'a>> {
+        if self.helicopter.is_some() {
+            return None;
+        }
         self.an2.disc_part(&v.pose, v.rpm, v.low, v.prop)
     }
 
     // The meshes and bones of the plane for a renderer that skins it itself: with `v.model` as the model matrix.
     pub fn parts<'a>(&'a self, v: &PlaneView) -> Vec<Part<'a>> {
+        if let Some(mesh) = &self.helicopter {
+            if !v.prop {
+                return Vec::new(); // unobstructed pilot view
+            }
+            return vec![helicopter::part(mesh, self.plane.prop_angle)];
+        }
         self.an2.parts(&v.pose, v.rpm, v.low, v.prop)
     }
 

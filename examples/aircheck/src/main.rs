@@ -3,7 +3,7 @@
 //   * the plane parked for 60 s does not move or crash (once in the game's own loop, once with the flight model stepping over the world's ground),
 //   * the scripted take-off (FANG_AUTOPILOT=takeoff) boards, taxis onto the runway, keeps within the strip's half width of the centre line until it
 //     lifts off, lifts off before the end of the strip, and does not crash in the 90 s of flight after lift-off,
-//   * a plane that is flown into a building or a tree crashes with the reason "obstacle", and F puts a fresh one back,
+//   * a plane that is flown into a building, the control tower or a tree crashes with the reason "obstacle", and F puts a fresh one back,
 //   * (k lines) the player at the keyboard: F boards on the apron, a quarter of the lever lets the parking brake go and taxis steadily, Space stops it,
 //     the rudder keys pivot it through 360 degrees either way in a small circle and turn it 90 degrees onto the runway (the heading hold keeps the new
 //     heading), full pedal at 40 km/h neither strikes a wing tip nor loops it, and Shift alone rolls it down the strip and off.
@@ -12,7 +12,7 @@
 // Every number is printed as an integer or a fixed-point text built by hand (no float formatting), so the text is the same from every build;
 // tools/check-air.sh compares them. Exit status 1 if anything fails.
 
-use fang::host::{Input, KEY_E, KEY_F, KEY_FIRE, KEY_G, KEY_Q, KEY_RESTART, KEY_THRUST};
+use fang::host::{Input, KEY_CTRL, KEY_UP, KEY_E, KEY_F, KEY_FIRE, KEY_G, KEY_Q, KEY_RESTART, KEY_THRUST};
 use fang::math::{Vec3, PI};
 use flightlib::model::{Controls, Crash, Plane};
 use worldgen::airfield::{HALF_LEN, HALF_WID};
@@ -145,6 +145,37 @@ fn world_pos(f: &Flight) -> Vec3 {
 }
 
 // ---------------------------------------------------------------- the plane parked
+fn check_helicopter(r: &mut Report) {
+    let mut g = new_game(0);
+    let found = g.select_aircraft(true);
+    g.update(&input(0));
+    g.update(&input(KEY_F));
+    r.check("heli", found && g.in_helicopter(), "F boards the helicopter", "");
+    for _i in 0..240 {
+        g.update(&input(KEY_THRUST));
+    }
+    let alt = fl(&g).plane.readouts().altitude_agl;
+    g.update(&input(KEY_F));
+    for _i in 0..120 {
+        g.update(&input(0));
+    }
+    let p = fl(&g).plane;
+    r.check("heli", alt > 10.0 && g.in_helicopter() && p.vel.length() < 0.05 && p.rpm > 315.0, "vertical lift, hover and no mid-air exit", "");
+    for _i in 0..36 {
+        g.update(&input(KEY_E | KEY_UP));
+    }
+    let q = fl(&g).plane;
+    r.check("heli", q.vel.length() > 0.8 && q.omega.y < -0.5, "cyclic moves and pedals turn", "");
+    for _i in 0..420 {
+        g.update(&input(KEY_CTRL));
+    }
+    r.check("heli", fl(&g).can_leave(), "lands on skids without a runway roll", "");
+    g.update(&input(KEY_F));
+    r.check("heli", !g.aboard() && g.plane_in_reach(), "leaves beside the cabin", "");
+    let switched = g.select_aircraft(false);
+    r.check("heli", switched && fl(&g).helicopter.is_none() && g.plane_in_reach(), "switches back to the An-2", "");
+}
+
 fn check_parked(r: &mut Report, k: usize) {
     let mut g = new_game(k);
     g.update(&input(KEY_G));
@@ -437,6 +468,54 @@ fn check_crash(r: &mut Report) {
     let (gx, gy, _gz) = f.pos_game();
     let off = (((gx - af.park_pos().0) / GU) as f32, ((gy - af.park_pos().1) / GU) as f32);
     r.check("c0b", f.placed && !f.plane.crashed() && !f.aboard, "F after a crash puts a fresh plane on the apron", &format!("{} m from the parking spot", fx((off.0 * off.0 + off.1 * off.1).sqrt(), 2)));
+}
+
+// The control tower: a level flight at its cab, from the runway's side and from 25 m up, is a crash by an obstacle there.
+fn check_tower(r: &mut Report) {
+    let mut g = new_game(0);
+    g.update(&input(KEY_G));
+    g.update(&input(0));
+    let af = home(fl(&g));
+    let mut air: Vec<Airfield> = Vec::new();
+    let seed = g.world.seed;
+    let wc = &mut g.world.cache;
+    wc.air.near(&seed, &mut wc.towns, &mut wc.lakes, af.cx - 11000.0, af.cy - 11000.0, af.cx + 11000.0, af.cy + 11000.0, &mut air);
+    let t = match af.tower(&air) {
+        Some(t) => t,
+        None => {
+            r.check("c1", false, "the airfield has a control tower", "no place for it");
+            return;
+        }
+    };
+    let c = af.world(t[0], t[1]);
+    {
+        let f = fl_mut(&mut g);
+        let d = af.park_dir();
+        let tx = -(d.0 as f32);
+        let tz = -(d.1 as f32);
+        let heading = fang::math::atan2(tx, -tz);
+        let (px, pz) = f.rebase_at(c.0 - (tx as f64) * 60.0 * GU, c.1 - (tz as f64) * 60.0 * GU);
+        f.plane = flightlib::model::Plane::airborne(Vec3::new(px, (af.alt / GU) as f32 + 25.0, pz), heading, 40.0);
+        f.board();
+        f.placed = true;
+    }
+    let mut reason = "";
+    let mut far = 0.0f32;
+    let mut up = 0.0f32;
+    for _i in 0..600 {
+        g.update(&input(0));
+        let f = fl(&g);
+        if f.plane.crashed() {
+            let (x, y, z) = f.pos_game();
+            let dx = (x - c.0) as f32;
+            let dy = (y - c.1) as f32;
+            reason = f.plane.crash_reason().name();
+            far = (dx * dx + dy * dy).sqrt() / (GU as f32);
+            up = ((z - af.alt) / GU) as f32;
+            break;
+        }
+    }
+    r.check("c1", reason == Crash::Obstacle.name() && far < 20.0 && up > 10.0, "flying into the control tower is a crash by an obstacle", &format!("{} {} m from its middle, {} m above the apron", reason, fx(far, 1), fx(up, 1)));
 }
 
 // ---------------------------------------------------------------- the mountain layer: the borders between chunks
@@ -914,6 +993,7 @@ fn main() {
             std::process::exit(1);
         }
     }
+    check_helicopter(&mut r);
     if relief_on() {
         check_seams(&mut r);
     }
@@ -927,6 +1007,7 @@ fn main() {
         check_circuit(&mut r, k);
     }
     check_crash(&mut r);
+    check_tower(&mut r);
     for k in 0..KEY_SEEDS {
         check_keys_taxi(&mut r, k);
         check_keys_pivot(&mut r, k);

@@ -44,6 +44,7 @@ use worldgen::roads::{hub, town_at};
 
 use crate::cardrive::KMH_PER_SPEED;
 use crate::cars::{Cars, EXIT_SPEED};
+use crate::editor::Editor;
 use crate::character::{Boom, Character, BODY_RADIUS, GAIT_NAMES};
 use crate::chunk::WATER_Y;
 use crate::flight::{self, Flight, PlaneView, GU};
@@ -139,6 +140,7 @@ pub struct Game {
     pub flight: Option<Flight>, // the aeroplane (flight.rs); present when the world has airfields
     pub cars: Option<Cars>,     // the cars (cars.rs); present with FANG_CARS=1 (enable_cars)
     pub traffic: Option<Traffic>, // the other aeroplanes (traffic.rs); None unless set_traffic asked for some
+    pub editor: Editor,           // the edit file as the console changes it (editor.rs)
     pub alt_cap: f64, // the free-fly camera goes no higher than this, game units
     pub host_streams: bool, // the host builds the chunks beyond the 3 x 3 itself (a timed loop, world.build_next); update() builds none
     obs_scratch: Vec<Obstacle>,
@@ -198,6 +200,7 @@ impl Game {
             flight: flight,
             cars: None,
             traffic: None,
+            editor: Editor::new(),
             alt_cap: 14000.0,
             host_streams: false,
             obs_scratch: Vec::new(),
@@ -243,6 +246,22 @@ impl Game {
         self.world.stream(ccx, ccy, 3, 0);
     }
 
+    // The eye and the direction the picture is drawn with, in game units (x east, y south, height): update()'s, whoever's camera it was
+    // (free flight, the boom, a car's, the plane's, over the shoulder); before the first frame, and after a teleport until
+    // the next one, the camera as it was put.
+    pub fn view(&self) -> ([f64; 3], [f64; 3]) {
+        let (eye, q) = if self.seconds == 0.0 || self.snap {
+            let qy = Quat::from_axis_angle(Vec3::new(0.0, 1.0, 0.0), self.cam.yaw);
+            let qx = Quat::from_axis_angle(Vec3::new(1.0, 0.0, 0.0), self.cam.pitch);
+            ([self.cam.x, self.cam.y, self.cam.alt], qy.mul(qx).normalized())
+        } else {
+            let p = self.cam_pos;
+            ([self.ox + (p.x as f64) * 100.0, self.oy + (p.z as f64) * 100.0, (p.y as f64) * 100.0], self.cam_orient)
+        };
+        let f = q.rotate(Vec3::new(0.0, 0.0, -1.0));
+        (eye, [f.x as f64, f.z as f64, f.y as f64])
+    }
+
     // Puts cars in the world (FANG_CARS=1 in the binaries).
     pub fn enable_cars(&mut self) {
         self.cars = Some(Cars::new());
@@ -251,7 +270,10 @@ impl Game {
     // FANG_SURVIVAL=1: the survival game, with houses one can walk into and cars. The player is put on foot where the camera is.
     // Call it last, after the other switches.
     pub fn enable_survival(&mut self) {
-        if !self.world.houses {
+        if !self.world.houses || !self.world.doors.worked {
+            // doors work here (doors.rs)
+            self.world.doors.worked = true;
+            self.world.doors.full = survival::door::HP;
             self.enable_houses();
         }
         if self.cars.is_none() {
@@ -266,6 +288,7 @@ impl Game {
 
     // Survival from the beginning, where the figure stands.
     fn new_life(&mut self) {
+        self.world.reset_doors();
         let mut s = Survival::new(&self.world);
         if let Some(old) = &self.survival {
             s.clock = old.clock_at_start;
@@ -476,6 +499,32 @@ impl Game {
         self.snap = true;
         self.fly_pitch = 0.0;
         true
+    }
+
+    // The console selects what stands on the one aircraft parking spot.
+    pub fn select_aircraft(&mut self, rotor: bool) -> bool {
+        let p = self.at();
+        let af = match self.world.airfield_near(p.0, p.1) {
+            Some(a) => a,
+            None => return false,
+        };
+        self.get_out();
+        if let Some(f) = self.flight.as_mut() {
+            f.set_auto(flight::AUTO_OFF);
+            f.helicopter = if rotor { Some(flightlib::helicopter::mesh()) } else { None };
+        } else {
+            return false;
+        }
+        self.char_mode = true;
+        self.arrive_at(af, true);
+        true
+    }
+
+    pub fn in_helicopter(&self) -> bool {
+        match &self.flight {
+            Some(f) => f.aboard && f.helicopter.is_some(),
+            None => false,
+        }
     }
 
     // To the nearest airfield, beside the plane (key G goes there on foot only, and the plane may be at another one). False if there is none.
@@ -1260,7 +1309,9 @@ impl Game {
                 return;
             }
         }
-        if aboard {
+        if self.in_helicopter() {
+            push_label(out, 8 * s, height - 12 * s, s, "WASD MOVE  Q/E TURN  SHIFT/CTRL CLIMB/DESCEND  V VIEW  F EXIT");
+        } else if aboard {
             push_label(out, 8 * s, height - 12 * s, s, "W/S PITCH  A/D ROLL  Q/E RUDDER  SHIFT/CTRL THROTTLE  SPACE BRAKES  R FLAPS  V VIEW  B ASSIST  F EXIT");
         } else if driving {
             push_label(out, 8 * s, height - 12 * s, s, "W/S DRIVE AND BRAKE  A/D STEER  SPACE HANDBRAKE  MOUSE LOOK  F GET OUT");
@@ -1370,6 +1421,12 @@ fn flight_hud(f: &Flight, width: i32, height: i32, s: i32, out: &mut Vec<HudText
     x = push_value(out, x, y1, s, round_i32(rd.heading_deg) % 360);
     x = push_label(out, x, y1, s, "G");
     push_value_text(out, x, y1, s, &flight::tenths(rd.g_load));
+    if f.helicopter.is_some() && !f.plane.crashed() {
+        let x = push_label(out, 8 * s, y2, s, "ROTOR RPM");
+        let x = push_value(out, x, y2, s, round_i32(rd.rpm));
+        push_label(out, x, y2, s, if rd.rpm < 315.0 { "STARTING" } else if rd.on_ground { "SHIFT TO LIFT" } else { "RELEASE TO HOVER" });
+        return;
+    }
     let mut x2 = push_label(out, 8 * s, y2, s, "THR");
     // the lever the player has set (the engine behind it follows, and on the ground at taxi power it is governed)
     let lever = if f.auto.mode != flight::AUTO_OFF { rd.throttle } else { f.player.lever };

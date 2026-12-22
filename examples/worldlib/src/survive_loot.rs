@@ -155,6 +155,15 @@ pub fn room_things(house: u32, pieces: &Vec<Piece>, floor: usize, room: usize, k
     }
     loot::room_loot(room_seed(house, floor, room), kind, &kinds, out);
     for i in 0..out.len() {
+        // Vary the rifle in this room without changing rarity or consuming another loot roll.
+        if out[i].stack.item == item::RIFLE {
+            out[i].stack.item = match mix(room_seed(house, floor, room), i as u32) % 4 {
+                1 => item::MOSIN,
+                2 => item::GARAND,
+                3 => item::WINCHESTER,
+                _ => item::RIFLE,
+            };
+        }
         if out[i].at != loot::NOWHERE {
             out[i].at = own[out[i].at];
         }
@@ -163,7 +172,7 @@ pub fn room_things(house: u32, pieces: &Vec<Piece>, floor: usize, room: usize, k
 
 // The word for an item in a prompt.
 fn word(id: item::ItemId) -> &'static str {
-    const SHORT: [&str; item::COUNT] = ["beans", "soup", "ration bar", "chips", "chocolate", "crackers", "apple", "peanut butter", "soda", "cereal", "MRE", "water", "bandages", "medkit", "bat", "knife", "hatchet", "pistol", "shotgun", "rifle", "rounds", "shells", "rifle rounds", "wood", "nails", "cloth", "scrap", "clothes"];
+    const SHORT: [&str; item::COUNT] = ["beans", "soup", "ration bar", "chips", "chocolate", "crackers", "apple", "peanut butter", "soda", "cereal", "MRE", "water", "bandages", "medkit", "bat", "knife", "hatchet", "pistol", "shotgun", "rifle", "rounds", "shells", "rifle rounds", "wood", "nails", "cloth", "scrap", "clothes", "Mosin-Nagant", "M1 Garand", "Winchester"];
     if (id as usize) < SHORT.len() {
         SHORT[id as usize]
     } else {
@@ -194,6 +203,15 @@ fn reach_of(t: &Target) -> f64 {
         loot::BODY_REACH
     } else {
         loot::REACH
+    }
+}
+
+// The score of something `d` away, `facing` the cosine of how far to the side it is (less is better); None if it is not in front.
+pub fn score_of(d: f64, facing: f64) -> Option<f64> {
+    if facing < FACING {
+        None
+    } else {
+        Some(d + (1.0 - facing) * TURN_COST)
     }
 }
 
@@ -240,6 +258,10 @@ fn shape(out: &mut Batch, x: f64, y: f64, z: f64, turn: f32, id: item::ItemId) {
     } else if id == item::PISTOL {
         slab(out, x, y, z, turn, 1.0, 13.0, 3.2, 2.6, dark);
         slab(out, x - (sin(turn) as f64) * -3.6, y + (cos(turn) as f64) * -3.6, z, turn, -3.5, 4.0, 6.0, 2.4, Color::rgb(70, 56, 46));
+    } else if survival::weapon::classic(item::def(id).weapon) {
+        let axis = Vec3::new(cos(turn), 0.0, sin(turn));
+        let up = Vec3::new(sin(turn), 0.0, -cos(turn));
+        crate::survive_held::build_weapon(out, item::def(id).weapon, pt(x, z + 1.0, y) - axis * 0.08, axis, up);
     } else if id == item::SHOTGUN || id == item::RIFLE {
         slab(out, x, y, z, turn, 6.0, 26.0, 2.0, 2.0, dark);
         slab(out, x, y, z, turn, -12.0, 12.0, 4.0, 2.6, wood);
@@ -414,10 +436,7 @@ impl Survival {
             }
         };
         let facing = toward(qx, qy).max(toward(t.x, t.y));
-        if facing < FACING {
-            return None;
-        }
-        let mut s = d + (1.0 - facing) * TURN_COST;
+        let mut s = score_of(d, facing)?;
         if t.key.what == ON_GROUND && d <= AT_FEET {
             s -= AT_FEET;
         }
@@ -434,8 +453,8 @@ impl Survival {
         Some(s)
     }
 
-    // The thing, piece or body E would act on: the nearest and most in front.
-    fn find_target(&mut self, world: &World) -> Option<Target> {
+    // The thing, piece or body E would act on, the nearest and most in front, and its score.
+    fn find_target(&mut self, world: &World) -> (Option<Target>, f64) {
         let mut best: Option<Target> = None;
         let mut near = 1.0e12;
         let (px, py) = (self.player.x, self.player.y);
@@ -503,7 +522,7 @@ impl Survival {
                 }
             }
         }
-        best
+        (best, near)
     }
 
     // Searched and nothing left in it.
@@ -668,11 +687,16 @@ impl Survival {
         } else if self.loot.search.is_some() {
             self.search_step(s);
         } else if !self.bag_open {
-            self.loot.target = self.find_target(world);
+            let (target, score) = self.find_target(world);
+            self.loot.target = target;
+            self.door = self.find_door(world, score); // a door that is nearer than that
             if s.keys.interact && !self.loot.closed {
-                if let Some(t) = self.loot.target {
+                if let Some(u) = self.door {
+                    self.use_door(world, u);
+                    self.door = self.find_door(world, score);
+                } else if let Some(t) = self.loot.target {
                     self.use_target(world, t);
-                    self.loot.target = if self.loot.search.is_none() && self.loot.container.is_none() { self.find_target(world) } else { None };
+                    self.loot.target = if self.loot.search.is_none() && self.loot.container.is_none() { self.find_target(world).0 } else { None };
                 }
             }
         }
@@ -689,6 +713,9 @@ impl Survival {
         }
         if self.bag_open || self.loot.search.is_some() {
             return None;
+        }
+        if let Some(u) = &self.door {
+            return Some(if u.occupied { "Doorway blocked".to_string() } else if u.open { "Close door".to_string() } else { "Open door".to_string() });
         }
         let t = self.loot.target?;
         let mut words = String::new();

@@ -26,7 +26,8 @@
 // FANG_VK_FAR=1 (with FANG_RELIEF=1 for something to see): the distant terrain, a ray-marched height map out to about 16 km behind the chunks, with sun shadows and haze (off by default; for the GPU path, see fangvk/README.md). FANG_VK_SUN=azimuth,elevation (degrees) moves the sun.
 // FANG_VK_CLOUDS=1 (off by default; fangvk's clouds.rs, "Clouds" in fangvk/README.md): cumulus to fly through, FANG_VK_CLOUD_COVER=0..1, FANG_VK_CLOUD_HALF=0|1 (else by frame size).
 // FANG_VK_SOUND=1 (off by default): the world is heard; see sound.rs for its other switches.
-// FANG_CMD="tp town; time 21:00": console commands to start with (console.rs; ` or F1 opens the console in the window).
+// FANG_CMD="tp town; time 21:00": console commands to start with (console.rs; ` or F1 opens the console in the window), before the
+// first frame or, with FANG_CMD_AT=N, after the Nth frame's update.
 // FANG_TRAFFIC=n (off by default): n other aeroplanes in the sky (worldlib's traffic.rs), drawn out to 6.5 km with FANG_VK_FAR=1, else as far as the view; FANG_TRAFFIC_TRACE=n prints
 // each one's state every n frames.
 // FANG_VK_TREES=1 (with FANG_VK_FAR=1; off by default, and then every frame is as before): stand-in trees beyond the chunks, FANG_VK_TREES_KM=k (radius, default 24,
@@ -58,11 +59,11 @@ use fangvk::sys::{FORMAT_R16_UNORM, FORMAT_R32_SFLOAT, FORMAT_R8G8B8A8_UNORM};
 use fangvk::mesh::{push_batch, push_ribbon, push_skinned, HordeInstance, Vertex};
 use fangvk::window::Window;
 use worldlib::game::{push_label, push_value, Game, HudText, FOG, MOUSE_SENS, SKY_TOP};
-use worldlib::onslaught::{Figure, BUCKETS, POSES};
+use worldlib::onslaught::{Figure, BUCKETS};
 use worldlib::world;
 
 mod cardraw;
-mod console; // the line for commands (` or F1): teleporting, the time of day
+mod console; // the line for commands (` or F1): teleporting, the time of day, editing the world
 mod daylight; // the time of day (FANG_TIME, FANG_DAY, the period key)
 mod dash; // the instruments of the car and the plane, in the richer look
 mod figures; // the dressed player and crowd of the richer look
@@ -119,6 +120,8 @@ struct Resident {
     cy: i32,
     detail: bool,
     inner: bool, // built with rooms in its houses (FANG_HOUSES=1)
+    ajar: u32,   // Chunk::ajar
+    made: u32,   // Chunk::made: built again in its place for an edit
     epoch: u32, // World::epoch when it was made: another seed or town layout has other chunks in the same places
 }
 
@@ -630,7 +633,7 @@ impl Scene {
         let mut camera = Camera::new();
         camera.near = 0.05;
         Scene {
-            resident: vec![Resident { mesh: None, cx: 0, cy: 0, detail: true, inner: false, epoch: 0 }; game.world.slots.len()],
+            resident: vec![Resident { mesh: None, cx: 0, cy: 0, detail: true, inner: false, ajar: 0, made: 0, epoch: 0 }; game.world.slots.len()],
             verts: Vec::new(),
             skin_verts: Vec::new(),
             skin_mats: Vec::new(),
@@ -703,7 +706,7 @@ impl Scene {
             let s = &game.world.slots[i];
             let r = self.resident[i];
             if let Some(m) = r.mesh {
-                if !s.live || s.cx != r.cx || s.cy != r.cy || s.detail != r.detail || s.inner != r.inner || r.epoch != game.world.epoch {
+                if !s.live || s.cx != r.cx || s.cy != r.cy || s.detail != r.detail || s.inner != r.inner || s.ajar != r.ajar || s.made != r.made || r.epoch != game.world.epoch {
                     gpu.release_mesh(m);
                     self.resident[i].mesh = None;
                 }
@@ -720,7 +723,7 @@ impl Scene {
                         self.verts.clear();
                         push_batch(&s.land, &mut self.verts);
                         match gpu.upload_mesh(&self.verts) {
-                            Ok(m) => self.resident[i] = Resident { mesh: Some(m), cx: s.cx, cy: s.cy, detail: s.detail, inner: s.inner, epoch: game.world.epoch },
+                            Ok(m) => self.resident[i] = Resident { mesh: Some(m), cx: s.cx, cy: s.cy, detail: s.detail, inner: s.inner, ajar: s.ajar, made: s.made, epoch: game.world.epoch },
                             Err(e) => fail("cannot upload a chunk", e),
                         }
                         // the GPU has it: the CPU copy of the geometry (the biggest part of a chunk) is not needed again
@@ -771,7 +774,7 @@ impl Scene {
             // its zombies go down the onslaught's drawing path
             let cull = CullView::new(&self.camera, (gpu.width() as f32) / (gpu.height() as f32));
             s.figures(&mut self.figs);
-            game.onslaught.prepare_figures(&self.figs, s.tracers(), game.ox, game.oy, &cull, game.reach - 2.0);
+            game.onslaught.prepare_figures(&self.figs, s.dolls(), s.tracers(), game.ox, game.oy, &cull, game.reach - 2.0);
         }
         if self.far_on && !self.again {
             let t = Instant::now();
@@ -960,9 +963,9 @@ impl Scene {
                 let (a, e) = on.bucket_range(b);
                 for i in a..e {
                     let model = on.instances[i].model;
-                    on.pose_bones(b % POSES, &mut self.bones);
+                    on.bucket_bones(b, &mut self.bones);
                     self.skin_verts.clear();
-                    push_skinned(on.mesh(b / POSES), &self.bones, &model, &mut self.skin_mats, &mut self.skin_posed, &mut self.skin_verts);
+                    push_skinned(on.mesh(on.bucket_lod(b)), &self.bones, &model, &mut self.skin_mats, &mut self.skin_posed, &mut self.skin_verts);
                     gpu.draw_dynamic(&self.skin_verts);
                 }
             }
@@ -989,9 +992,9 @@ impl Scene {
                 if a == e {
                     continue;
                 }
-                on.pose_bones(b % POSES, &mut self.bones);
+                on.bucket_bones(b, &mut self.bones);
                 self.skin_verts.clear();
-                push_skinned(on.mesh(b / POSES), &self.bones, &Mat4::IDENTITY, &mut self.skin_mats, &mut self.skin_posed, &mut self.skin_verts);
+                push_skinned(on.mesh(on.bucket_lod(b)), &self.bones, &Mat4::IDENTITY, &mut self.skin_mats, &mut self.skin_posed, &mut self.skin_verts);
                 gpu.horde_set_pose(b, &self.skin_verts);
             }
             self.t_pose = micros(t);
@@ -1268,7 +1271,8 @@ fn run_offscreen(width: i32, height: i32) {
     game.mouse_sens = MOUSE_SENS * 640.0 / (width as f32);
     let mut scene = Scene::new(&game);
     let mut screen = screen::Screen::new();
-    console::Console::new().start(&mut game, &mut scene.day, gpu.look_on());
+    let mut console = console::Console::new();
+    console.start(&mut game, &mut scene.day, gpu.look_on());
     let scale = (width / 640).max(1);
     let mut timing = Timing { on: false, frames: 0, update: 0, upload: 0, record: 0, submit: 0, wait: 0, readback: 0, hud: 0, present: 0, triangles: 0, sim: 0, prepare: 0, pose: 0, fill: 0 };
     if let Ok(v) = std::env::var("FANG_VK_TIMING") {
@@ -1316,6 +1320,7 @@ fn run_offscreen(width: i32, height: i32) {
         follow_clock(&mut scene.day, &game, gpu.look_on());
         timing.sim += micros(t);
         frame += 1;
+        console.frame(frame as u64, &mut game, &mut scene.day, gpu.look_on());
         trace_traffic(&game, frame as u64, trace_every);
         sound.frame(&game, input.dt);
         let filling = fill || frame <= prefill;
@@ -1946,6 +1951,7 @@ fn run_window(width: i32, height: i32, explicit_size: bool) {
         sum_wheel += input.wheel as i64;
         let t = Instant::now();
         game.update(&input);
+        console.frame(frame + 1, &mut game, &mut scene.day, gpu.look_on());
         screen.set_size(gpu.width(), gpu.height());
         screen.update(&input, &mut game);
         scene.day.update(&input, gpu.look_on());

@@ -5,15 +5,17 @@ use fang::batch::{Batch, MAT_ASPHALT, MAT_BRICK, MAT_CONCRETE, MAT_GLASS, MAT_IN
 use fang::color::Color;
 use fang::math::Vec3;
 use worldgen::hash::{hash2, Seed};
+use worldgen::houseplan::HousePlan;
 use worldgen::organic::OLot;
 use worldgen::rng::MixRng;
 use worldgen::roads::{dir_x, dir_y, Lot, KERB_W, OMT, ROAD_HALF, ROAD_HW, SETBACK, WN};
 use worldgen::terrain::{Ctx, STOREY};
 
 use crate::chunk::LIFT_N;
+use crate::doors::{Doors, BRASS, FRONT_HALF};
 use crate::furniture::{add_piece, Place};
 use crate::gfx::Pal;
-use crate::housewalk::{self, HouseWalk, PlanSlot};
+use crate::housewalk::{self, HouseWalk, PlanSlot, DOOR_H, GROUND_UP};
 use crate::interior;
 use crate::nightlights;
 use crate::obstacle::{Obstacle, KIND_BOX, RIDGE_NONE, RIDGE_U, RIDGE_V};
@@ -293,6 +295,24 @@ impl HouseSpec {
         let side = if hash2(self.lcx.floor() as i32, self.lcy.floor() as i32, 347) < 0.5 { -1.0 } else { 1.0 };
         self.shift + side * part * self.w
     }
+
+    // How high its doorway is: a house of one storey has its ceiling in the way (housewalk.rs, add_cuts).
+    pub fn door_h(&self) -> f64 {
+        if self.storeys > 1 { DOOR_H } else { DOOR_H.min(STOREY - GROUND_UP - 4.0) }
+    }
+}
+
+// How a closed house shows its front door.
+#[derive(Clone, Copy)]
+struct Front {
+    working: bool, // doors work (doors.rs): it is as wide, and hangs as, the one the open house will have there
+    open: bool,    // it was left open, or is broken down: one looks into a dim hall
+}
+
+// The dim hall behind an open front door, from afar.
+fn hall(b: &mut Batch, pal: &Pal, s: &HouseSpec) -> Color {
+    b.mat = MAT_PLASTER | MAT_INDOOR | if nightlights::at_home(s, 0, s.door(), s.front_b) { MAT_LIT } else { 0 };
+    pal.hex(0x6e5a48)
 }
 
 // The house of grid lot k of the context (the draws of the lot's generator, in order).
@@ -609,7 +629,7 @@ fn rich_roof(b: &mut Batch, pal: &Pal, ox: f64, oy: f64, s: &HouseSpec, wall_mat
 
 // Everything of a closed house above its walls and on them, for the richer look: the roof, framed windows on all four sides, and a door
 // with a frame, steps and a little roof.
-fn rich_house(b: &mut Batch, pal: &Pal, ox: f64, oy: f64, s: &HouseSpec, wall_mat: u8, near: bool) {
+fn rich_house(b: &mut Batch, pal: &Pal, ox: f64, oy: f64, s: &HouseSpec, wall_mat: u8, near: bool, front: Front) {
     rich_roof(b, pal, ox, oy, s, wall_mat);
     let fr = Frame { x: s.lcx - ox, y: s.lcy - oy, fx: s.fx, fy: s.fy };
     let roof = pal.roofs[s.ri];
@@ -622,21 +642,31 @@ fn rich_house(b: &mut Batch, pal: &Pal, ox: f64, oy: f64, s: &HouseSpec, wall_ma
     let fm = (f0 + f1) * 0.5;
     // the door: a frame, two steps and a small roof over it
     let sill = s.base + 18.0;
-    b.mat = MAT_WOOD;
-    fr.cuboid(b, dm - 17.0, dm + 17.0, f1 - 1.0, f1 + 2.5, sill, sill + 70.0, pal.door);
+    // half the width of the door and of its hole, and the door's height: where doors work, those of the open house (interior.rs)
+    let (dw, hw, dh) = if front.working { (FRONT_HALF - 1.0, FRONT_HALF, s.door_h() - 1.0) } else { (17.0, 17.0, 70.0) };
+    if front.open {
+        let dim = hall(b, pal, s);
+        fr.cuboid(b, dm - dw, dm + dw, f1 - 1.0, f1 + 0.5, sill, sill + dh, dim);
+    } else {
+        b.mat = MAT_WOOD;
+        fr.cuboid(b, dm - dw, dm + dw, f1 - 1.0, f1 + 2.5, sill, sill + dh, pal.door);
+    }
     b.mat = MAT_PLAIN;
-    fr.cuboid(b, dm - 23.0, dm - 17.0, f1 - 1.0, f1 + 6.0, sill, sill + 76.0, trim);
-    fr.cuboid(b, dm + 17.0, dm + 23.0, f1 - 1.0, f1 + 6.0, sill, sill + 76.0, trim);
-    fr.cuboid(b, dm - 17.0, dm + 17.0, f1 - 1.0, f1 + 6.0, sill + 70.0, sill + 76.0, trim);
-    fr.cuboid(b, dm + 10.0, dm + 13.0, f1 + 2.0, f1 + 5.0, sill + 32.0, sill + 36.0, pal.sock); // the knob
+    fr.cuboid(b, dm - dw - 6.0, dm - dw, f1 - 1.0, f1 + 6.0, sill, sill + dh + 6.0, trim);
+    fr.cuboid(b, dm + dw, dm + dw + 6.0, f1 - 1.0, f1 + 6.0, sill, sill + dh + 6.0, trim);
+    fr.cuboid(b, dm - dw, dm + dw, f1 - 1.0, f1 + 6.0, sill + dh, sill + dh + 6.0, trim);
+    if !front.open {
+        let knob = if front.working { pal.hex(BRASS) } else { pal.sock };
+        fr.cuboid(b, dm + dw - 7.0, dm + dw - 4.0, f1 + 2.0, f1 + 5.0, sill + 32.0, sill + 36.0, knob);
+    }
     b.mat = MAT_CONCRETE;
-    fr.cuboid(b, dm - 34.0, dm + 34.0, f1, f1 + 30.0, s.base - 12.0, sill, pal.kerb);
-    fr.cuboid(b, dm - 34.0, dm + 34.0, f1 + 30.0, f1 + 46.0, s.base - 12.0, s.base + 9.0, pal.kerb);
+    fr.cuboid(b, dm - hw - 17.0, dm + hw + 17.0, f1, f1 + 30.0, s.base - 12.0, sill, pal.kerb);
+    fr.cuboid(b, dm - hw - 17.0, dm + hw + 17.0, f1 + 30.0, f1 + 46.0, s.base - 12.0, s.base + 9.0, pal.kerb);
     b.mat = roof_mat;
-    fr.cuboid(b, dm - 42.0, dm + 42.0, f1, f1 + 40.0, sill + 82.0, sill + 88.0, roof);
+    fr.cuboid(b, dm - hw - 25.0, dm + hw + 25.0, f1, f1 + 40.0, sill + 82.0, sill + 88.0, roof);
     b.mat = MAT_PLAIN;
-    fr.cuboid(b, dm - 40.0, dm - 35.0, f1 + 33.0, f1 + 38.0, s.base - 12.0, sill + 82.0, trim);
-    fr.cuboid(b, dm + 35.0, dm + 40.0, f1 + 33.0, f1 + 38.0, s.base - 12.0, sill + 82.0, trim);
+    fr.cuboid(b, dm - hw - 23.0, dm - hw - 18.0, f1 + 33.0, f1 + 38.0, s.base - 12.0, sill + 82.0, trim);
+    fr.cuboid(b, dm + hw + 18.0, dm + hw + 23.0, f1 + 33.0, f1 + 38.0, s.base - 12.0, sill + 82.0, trim);
     // windows: evenly spaced along each wall, on every storey
     for side in 0..4 {
         let long = side < 2;
@@ -698,14 +728,17 @@ fn plain_roof(b: &mut Batch, pal: &Pal, ox: f64, oy: f64, s: &HouseSpec, cxs: &[
 }
 
 // A house with rooms: its walls with their openings and everything inside (interior.rs), under the closed house's roof.
-fn add_open_house(b: &mut Batch, ctx: &Ctx, pal: &Pal, ox: f64, oy: f64, s: &HouseSpec, slot: &PlanSlot) -> HouseWalk {
+fn add_open_house(b: &mut Batch, ctx: &Ctx, pal: &Pal, ox: f64, oy: f64, s: &HouseSpec, slot: &PlanSlot, doors: &Doors) -> HouseWalk {
     let mut cxs = [0.0f64; 4];
     let mut cys = [0.0f64; 4];
     house_corners(s, &mut cxs, &mut cys);
     let floor_y = wall_foot(ctx, &cxs, &cys);
     let top = s.base + (s.storeys as f64) * STOREY;
-    let mut walk = HouseWalk::new(ctx, s, &slot.plan, floor_y, pal.rich);
+    let mut walk = HouseWalk::new(ctx, s, &slot.plan, floor_y, pal.rich, doors);
     walk.add_pieces(&slot.pieces);
+    if pal.rich {
+        light_doors(&mut walk, &slot.plan);
+    }
     let wall_mat = wall_material(s);
     let before = b.colors.len();
     let fr = Frame { x: s.lcx - ox, y: s.lcy - oy, fx: s.fx, fy: s.fy };
@@ -732,6 +765,23 @@ fn add_open_house(b: &mut Batch, ctx: &Ctx, pal: &Pal, ox: f64, oy: f64, s: &Hou
     }
     b.mat = MAT_PLAIN;
     walk
+}
+
+// Tells the doors that work which of the rooms beside them are lit.
+fn light_doors(h: &mut HouseWalk, plan: &HousePlan) {
+    if h.doors.is_empty() {
+        return;
+    }
+    let lit = nightlights::lit_rooms(h, plan);
+    for n in 0..h.doors.len() {
+        let c = h.cuts[h.doors[n].cut];
+        let u = (c.lo + c.hi) * 0.5;
+        for k in 0..2 {
+            let v = if k == 0 { c.t0 - 10.0 } else { c.t1 + 10.0 };
+            let (a, f) = if c.along_i { (u, v) } else { (v, u) };
+            h.doors[n].lit[k] = nightlights::lit_at(&lit, h, plan, c.floor, a, f);
+        }
+    }
 }
 
 // The houses a chunk draws that may be opened, in the order it draws them.
@@ -776,21 +826,34 @@ pub fn all_planned(lots: &Vec<HouseSpec>, plans: &Vec<PlanSlot>) -> bool {
     true
 }
 
+// How many of a chunk's houses are closed ones that show an open front door.
+pub fn count_ajar(lots: &Vec<HouseSpec>, open: &Vec<HouseWalk>, doors: &Doors) -> u32 {
+    let mut n = 0;
+    for k in 0..lots.len() {
+        let s = &lots[k];
+        if doors.front_open(s) && !open.iter().any(|h| h.spec.lcx == s.lcx && h.spec.lcy == s.lcy) {
+            n += 1;
+        }
+    }
+    n
+}
+
 // A house a chunk draws: with rooms when the chunk is built that way (`inner`) and its plan fits it, closed otherwise.
-fn draw_house(b: &mut Batch, ctx: &Ctx, pal: &Pal, ox: f64, oy: f64, spec: &HouseSpec, detail: bool, inner: bool, plans: &Vec<PlanSlot>, open: &mut Vec<HouseWalk>) {
+fn draw_house(b: &mut Batch, ctx: &Ctx, pal: &Pal, ox: f64, oy: f64, spec: &HouseSpec, detail: bool, inner: bool, plans: &Vec<PlanSlot>, doors: &Doors, open: &mut Vec<HouseWalk>) {
     if inner && housewalk::may_open(spec) {
         if let Some(i) = housewalk::find_plan(plans, spec) {
             if housewalk::fits(spec, &plans[i].plan) {
-                open.push(add_open_house(b, ctx, pal, ox, oy, spec, &plans[i]));
+                open.push(add_open_house(b, ctx, pal, ox, oy, spec, &plans[i], doors));
                 return;
             }
         }
     }
-    add_house(b, ctx, pal, ox, oy, spec, true, detail); // doors and windows at any distance: a far chunk's house would grow them on approach
+    let front = Front { working: doors.worked, open: doors.worked && doors.front_open(spec) };
+    add_house(b, ctx, pal, ox, oy, spec, true, detail, front); // doors and windows at any distance: a far chunk's house would grow them on approach
 }
 
 // Draws a house. `detail` false: the plain box (one quad a wall, no plinth, door or windows) with its roof.
-fn add_house(b: &mut Batch, ctx: &Ctx, pal: &Pal, ox: f64, oy: f64, s: &HouseSpec, detail: bool, near: bool) {
+fn add_house(b: &mut Batch, ctx: &Ctx, pal: &Pal, ox: f64, oy: f64, s: &HouseSpec, detail: bool, near: bool, front: Front) {
     let wall = pal.walls[s.wi];
     let fx = s.fx;
     let fy = s.fy;
@@ -837,7 +900,7 @@ fn add_house(b: &mut Batch, ctx: &Ctx, pal: &Pal, ox: f64, oy: f64, s: &HouseSpe
         }
     }
     if pal.rich && detail {
-        rich_house(b, pal, ox, oy, s, wall_mat, near);
+        rich_house(b, pal, ox, oy, s, wall_mat, near, front);
         b.mat = MAT_PLAIN;
         return;
     }
@@ -848,18 +911,21 @@ fn add_house(b: &mut Batch, ctx: &Ctx, pal: &Pal, ox: f64, oy: f64, s: &HouseSpe
     // door and windows on the front wall (a hair in front of it)
     let fb = b1 + 2.0;
     let am = (a0 + a1) * 0.5;
-    let door_hw = 32.0;
+    // where doors work the door is where the open house has it, and as large
+    let (dm, door_hw, door_top) = if front.working { (s.door(), FRONT_HALF - 1.0, 17.0 + s.door_h()) } else { (am, 32.0, 78.0) };
+    let door_col = if front.open { hall(b, pal, s) } else { pal.door };
     let fgx = lcx + fx * fb;
     let fgy = lcy + fy * fb;
     quad_pts(
         b,
-        pt(fgx + lx * (am - door_hw) - ox, base + 18.0, fgy + ly * (am - door_hw) - oy),
-        pt(fgx + lx * (am + door_hw) - ox, base + 18.0, fgy + ly * (am + door_hw) - oy),
-        pt(fgx + lx * (am + door_hw) - ox, base + 78.0, fgy + ly * (am + door_hw) - oy),
-        pt(fgx + lx * (am - door_hw) - ox, base + 78.0, fgy + ly * (am - door_hw) - oy),
+        pt(fgx + lx * (dm - door_hw) - ox, base + 18.0, fgy + ly * (dm - door_hw) - oy),
+        pt(fgx + lx * (dm + door_hw) - ox, base + 18.0, fgy + ly * (dm + door_hw) - oy),
+        pt(fgx + lx * (dm + door_hw) - ox, base + door_top, fgy + ly * (dm + door_hw) - oy),
+        pt(fgx + lx * (dm - door_hw) - ox, base + door_top, fgy + ly * (dm - door_hw) - oy),
         inside,
-        pal.door,
+        door_col,
     );
+    b.mat = MAT_PLAIN;
     for st in 0..storeys {
         let wy = base + (st as f64) * STOREY + 40.0;
         for side in 0..3 {
@@ -882,7 +948,7 @@ fn add_house(b: &mut Batch, ctx: &Ctx, pal: &Pal, ox: f64, oy: f64, s: &HouseSpe
 
 // The houses of a chunk: the lots whose centre is in it are drawn (and every house within reach of the chunk becomes an obstacle,
 // so the collision of a chunk knows the houses that overhang it from the next one).
-pub fn add_buildings(b: &mut Batch, ctx: &Ctx, pal: &Pal, obs: &mut Vec<Obstacle>, cx: i32, cy: i32, detail: bool, inner: bool, plans: &Vec<PlanSlot>, open: &mut Vec<HouseWalk>) {
+pub fn add_buildings(b: &mut Batch, ctx: &Ctx, pal: &Pal, obs: &mut Vec<Obstacle>, cx: i32, cy: i32, detail: bool, inner: bool, plans: &Vec<PlanSlot>, doors: &Doors, open: &mut Vec<HouseWalk>) {
     let x_lo = (cx as f64) * 1000.0;
     let y_lo = (cy as f64) * 1000.0;
     let x_hi = x_lo + 1000.0;
@@ -897,7 +963,7 @@ pub fn add_buildings(b: &mut Batch, ctx: &Ctx, pal: &Pal, obs: &mut Vec<Obstacle
         }
         let spec = grid_spec(ctx, k);
         if inside {
-            draw_house(b, ctx, pal, x_lo, y_lo, &spec, detail, inner, plans, open);
+            draw_house(b, ctx, pal, x_lo, y_lo, &spec, detail, inner, plans, doors, open);
         }
         let mut o = house_obstacle(&spec);
         o.own_cx = (lcx / 1000.0).floor() as i32;
@@ -913,7 +979,7 @@ pub fn add_buildings(b: &mut Batch, ctx: &Ctx, pal: &Pal, obs: &mut Vec<Obstacle
         }
         let spec = organic_spec(ctx, k);
         if inside {
-            draw_house(b, ctx, pal, x_lo, y_lo, &spec, detail, inner, plans, open);
+            draw_house(b, ctx, pal, x_lo, y_lo, &spec, detail, inner, plans, doors, open);
         }
         let mut o = house_obstacle(&spec);
         o.own_cx = (lot.px / 1000.0).floor() as i32;

@@ -138,7 +138,7 @@ fn main() {
         if let Some(s) = &game.survival {
             let cull = r.cull_view();
             s.figures(&mut figures);
-            game.onslaught.prepare_figures(&figures, s.tracers(), game.ox, game.oy, &cull, r.fog_end);
+            game.onslaught.prepare_figures(&figures, s.dolls(), s.tracers(), game.ox, game.oy, &cull, r.fog_end);
         }
         // sky: blue at the top fading into the fog colour at the horizon
         let mut hy = (HEIGHT as f32) * 0.5 + (HEIGHT as f32) * 0.5 * tan(game.cam.pitch) / half_tan;
@@ -178,6 +178,7 @@ fn main() {
         if let Some(s) = &game.survival {
             let mut props = Batch::new();
             s.props(game.ox, game.oy, &mut props);
+            game.world.draw_doors(game.cam.x, game.cam.y, game.ox, game.oy, &mut props);
             props.finish();
             r.draw_batch(&props, Vec3::ZERO);
         }

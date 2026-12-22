@@ -1,5 +1,5 @@
 // obstacle - what a chunk keeps for collision: the building footprints (oriented rectangles with a wall height and a roof profile),
-// tree trunks and crowns, rocks, the airfield's hangar and windsock pole. They are made by the same functions that make the meshes
+// tree trunks and crowns, rocks, the airfield's hangar, control tower and windsock pole. They are made by the same functions that make the meshes
 // (town.rs, scatter.rs, airfield.rs), from the same numbers, so the two cannot disagree. The functions here are plain geometry: a
 // circle pushed out of an obstacle (walking), and a sphere tested against it (a sweep, for the aeroplane).
 //

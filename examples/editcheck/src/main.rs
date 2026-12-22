@@ -5,8 +5,10 @@
 // `relief` as a last word turns the mountain layer on (it takes trees off the heights). tools/edits.sh builds and runs this.
 
 mod cars;
+mod console;
 mod dressing;
 mod parser;
+mod partial;
 mod report;
 mod same;
 mod things;
@@ -56,6 +58,8 @@ fn main() {
     trees::run(&mut t);
     dressing::run(&mut t);
     cars::run(&mut t);
+    partial::run(&mut t);
+    console::run(&mut t);
     if t.failed == 0 {
         println!("ALL PASS ({} checks)", t.passed);
     } else {

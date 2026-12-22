@@ -1,0 +1,720 @@
+// editor - the edit file changed while playing (docs/design/edits.md, "Editing while playing: the console"): place, remove, what, undo,
+// save, edits, help edit. The file's text is the one truth: a command makes, adds or deletes lines and the whole is parsed again, so
+// what was done and what is saved cannot differ. The eye and the direction are handed in (Game::view), so no renderer is needed.
+
+use worldgen::edits::{self, Edits};
+
+use crate::chunk::{surf, LIFT_N, WATER_Y};
+use crate::editfile;
+use crate::game::{Game, SEEDS};
+use crate::things::{sort_near, Chunks, Info, Thing};
+use crate::world::World;
+
+const REACH: f64 = 8000.0; // how far a look goes
+const MARCH: f64 = 10.0; // the steps in which it looks for the ground
+const NEAR: f64 = 60.0; // a look at the ground takes the thing this near
+const SEARCH: f64 = 2000.0; // how far the nearest of a kind is named when a removal takes nothing
+const METRES: f64 = 0.03; // of a game unit
+
+const HELP: [&str; 8] = [
+    "place THING X Y turn D size S paint N    all after THING may be left out, no X Y: where you look",
+    "  THING: tree pine/leafy/autumn/cypress/cactus, rock, car sedan/pickup, lamp, mailbox, bin,",
+    "  bench, hydrant, sign, shed, table, shrub",
+    "remove KIND X Y within R    all may be left out, no KIND: what you look at, all needs within R",
+    "  KIND: those and pole washing veg flowers fence hedge path drive paving soil all",
+    "what   what you look at          undo   take back the last change",
+    "save FILE   write the edits, no FILE: where they came from. save FILE over: over another file",
+    "edits   how many edits, how many changes are not saved, which file",
+];
+
+// The text before a change, the change's number and what it did.
+struct Step {
+    lines: Vec<String>,
+    id: u32,
+    done: String,
+}
+
+pub struct Editor {
+    lines: Vec<String>, // the file's, comments included; empty until there is a file or an edit
+    file: String,       // the one it came from or was last saved to; empty: none
+    known: Vec<String>, // the files it has read or written: `save` writes over no other
+    past: Vec<Step>,
+    saved: Vec<u32>, // the numbers of the changes the file has
+    ids: u32,
+}
+
+// What a look meets: a thing, and where the ray ends on the ground or a house.
+struct Seen {
+    thing: Option<Thing>,
+    point: Option<[f64; 3]>,
+    house: bool,
+}
+
+fn text_of(lines: &[String]) -> String {
+    let mut s = String::new();
+    for i in 0..lines.len() {
+        s.push_str(&lines[i]);
+        s.push('\n');
+    }
+    s
+}
+
+fn parsed(lines: &[String]) -> Result<Edits, String> {
+    if lines.len() == 0 {
+        return Ok(Edits::none());
+    }
+    editfile::parse(&text_of(lines)).map_err(|errors| errors[0].clone())
+}
+
+fn towns(organic: bool) -> &'static str {
+    if organic {
+        "organic"
+    } else {
+        "grid"
+    }
+}
+
+// The `world` line of the world shown.
+fn world_line(game: &Game) -> String {
+    format!("world {} {}", SEEDS[game.world.seed_idx], towns(game.world.organic))
+}
+
+// What is wrong with a line by itself, without the number it would have.
+fn probe(game: &Game, line: &str) -> Result<Edits, String> {
+    let text = format!("{}\n{}\n", world_line(game), line);
+    editfile::parse(&text).map_err(|errors| match errors[0].find(": ") {
+        Some(i) => String::from(&errors[0][(i + 2)..]),
+        None => errors[0].clone(),
+    })
+}
+
+// A kind that is not drawn is not touched.
+fn refused(game: &Game, kind: u8) -> Result<(), String> {
+    if kind == edits::CAR && game.cars.is_none() {
+        return Err(String::from("there are no cars here: start with FANG_CARS=1"));
+    }
+    if kind != edits::CAR && kind != edits::TREE && kind != edits::ROCK && kind != edits::ALL && !game.world.is_rich() {
+        return Err(format!("no {} without the richer look: start with FANG_VK_LOOK=1", edits::KINDS[kind as usize]));
+    }
+    Ok(())
+}
+
+// Is a listed thing there to be seen? Not the kinds that are not drawn, nor a car the player took.
+fn shown(game: &Game, t: &Thing) -> bool {
+    if t.kind == edits::CAR {
+        match &game.cars {
+            Some(c) => !c.took(&game.world, t.cx, t.cy, t.n),
+            None => false,
+        }
+    } else {
+        t.kind == edits::TREE || t.kind == edits::ROCK || game.world.is_rich()
+    }
+}
+
+// The line of `e` that placed a thing, if a line did.
+fn placed_by(e: &Edits, t: &Thing) -> Option<u32> {
+    let mut line = None;
+    for i in 0..e.places.len() {
+        let p = e.places[i];
+        if p.kind == t.kind && p.x == t.x && p.y == t.y {
+            line = Some(p.line);
+        }
+    }
+    line
+}
+
+// The shown things of `kind` within r of (x, y): the seed's, and the lines of the placed ones.
+fn split(game: &mut Game, chunks: &mut Chunks, e: &Edits, kind: u8, x: f64, y: f64, r: f64) -> (usize, Vec<u32>) {
+    let list = chunks.within(&mut game.world, kind, x, y, r);
+    let mut seed = 0;
+    let mut lines: Vec<u32> = Vec::new();
+    for i in 0..list.len() {
+        let t = list[i].1;
+        if !shown(game, &t) {
+            continue;
+        }
+        match placed_by(e, &t) {
+            Some(l) => {
+                if !lines.contains(&l) {
+                    lines.push(l);
+                }
+            }
+            None => seed += 1,
+        }
+    }
+    (seed, lines)
+}
+
+// The nearest shown thing of `kind` to (x, y), as the end of a refusal.
+fn nearest(game: &mut Game, chunks: &mut Chunks, kind: u8, x: f64, y: f64) -> String {
+    let name = if kind == edits::ALL { "thing" } else { edits::KINDS[kind as usize] };
+    let mut r = SEARCH * 0.25;
+    while r <= SEARCH {
+        let mut list = chunks.within(&mut game.world, kind, x, y, r);
+        sort_near(&mut list);
+        for i in 0..list.len() {
+            let (d, t) = list[i];
+            if shown(game, &t) {
+                return format!("the nearest {}: {} {}, {} m from there", edits::KINDS[t.kind as usize], t.x.round(), t.y.round(), (d * METRES).round());
+            }
+        }
+        r *= 4.0;
+    }
+    format!("no {} within {} m", name, (SEARCH * METRES).round())
+}
+
+// The height of what is drawn to stand on in a listed chunk, or of the water.
+fn height(c: &Info, x: f64, y: f64) -> f64 {
+    let lx = x - (c.cx as f64) * 1000.0;
+    let ly = y - (c.cy as f64) * 1000.0;
+    let mut h = surf(&c.hn, lx, ly);
+    if c.lift.len() == LIFT_N * LIFT_N {
+        let n = LIFT_N as f64;
+        let xi = ((lx * n / 1000.0) as usize).min(LIFT_N - 1);
+        let yi = ((ly * n / 1000.0) as usize).min(LIFT_N - 1);
+        h += c.lift[yi * LIFT_N + xi] as f64;
+    }
+    h.max(WATER_Y)
+}
+
+fn at(eye: [f64; 3], dir: [f64; 3], t: f64) -> [f64; 3] {
+    [eye[0] + dir[0] * t, eye[1] + dir[1] * t, eye[2] + dir[2] * t]
+}
+
+fn under(w: &mut World, chunks: &mut Chunks, p: [f64; 3]) -> bool {
+    let i = chunks.get(w, edits::chunk_of(p[0]), edits::chunk_of(p[1]));
+    p[2] <= height(&chunks.list[i], p[0], p[1])
+}
+
+// How far along the ray it enters a thing's cylinder.
+fn enters(t: &Thing, eye: [f64; 3], dir: [f64; 3]) -> Option<f64> {
+    let px = eye[0] - t.x;
+    let py = eye[1] - t.y;
+    let a = dir[0] * dir[0] + dir[1] * dir[1];
+    let c = px * px + py * py - t.r * t.r;
+    let mut near = 0.0f64;
+    let mut far = REACH;
+    if a < 1.0e-12 {
+        if c > 0.0 {
+            return None;
+        }
+    } else {
+        let b = px * dir[0] + py * dir[1];
+        let disc = b * b - a * c;
+        if disc <= 0.0 {
+            return None;
+        }
+        near = near.max((-b - disc.sqrt()) / a);
+        far = far.min((-b + disc.sqrt()) / a);
+    }
+    if dir[2].abs() < 1.0e-12 {
+        if eye[2] < t.z0 || eye[2] > t.top {
+            return None;
+        }
+    } else {
+        let lo = (t.z0 - eye[2]) / dir[2];
+        let hi = (t.top - eye[2]) / dir[2];
+        near = near.max(lo.min(hi));
+        far = far.min(lo.max(hi));
+    }
+    if near <= far {
+        Some(near)
+    } else {
+        None
+    }
+}
+
+// The ray through the middle of the view: the first thing of `kind` (None: any that has a name) before the ground and the houses, else
+// the one nearest to where it meets the ground.
+fn look(game: &mut Game, chunks: &mut Chunks, kind: Option<u8>, eye: [f64; 3], dir: [f64; 3]) -> Seen {
+    let wanted = |k: u8| match kind {
+        Some(v) => v == k,
+        None => k != edits::BUSH,
+    };
+    let mut ground = REACH;
+    let mut t = 0.0;
+    while t < REACH {
+        if under(&mut game.world, chunks, at(eye, dir, t + MARCH)) {
+            let mut lo = t;
+            let mut hi = t + MARCH;
+            for _i in 0..8 {
+                let mid = (lo + hi) * 0.5;
+                if under(&mut game.world, chunks, at(eye, dir, mid)) {
+                    hi = mid;
+                } else {
+                    lo = mid;
+                }
+            }
+            ground = hi;
+            break;
+        }
+        t += MARCH;
+    }
+    // the chunks along the way, and beside it for what reaches over
+    let mut along: Vec<usize> = Vec::new();
+    let mut s = 0.0;
+    loop {
+        let p = at(eye, dir, s);
+        for k in 0..9 {
+            let x = p[0] + ((k % 3) as f64 - 1.0) * 200.0;
+            let y = p[1] + ((k / 3) as f64 - 1.0) * 200.0;
+            let i = chunks.get(&mut game.world, edits::chunk_of(x), edits::chunk_of(y));
+            if !along.contains(&i) {
+                along.push(i);
+            }
+        }
+        if s >= ground {
+            break;
+        }
+        s = (s + 200.0).min(ground);
+    }
+    let mut house = REACH;
+    let end = at(eye, dir, REACH);
+    let line = [end[0] - eye[0], end[1] - eye[1], end[2] - eye[2]];
+    for i in 0..along.len() {
+        let c = &chunks.list[along[i]];
+        for k in 0..c.houses.len() {
+            let o = &c.houses[k];
+            // an open house hides with its roof here, with its walls below
+            let roof_only = game.world.houses && game.world.opened(o);
+            let f = crate::collide::sight_enter(o, eye, line, roof_only);
+            if f > 0.0 && f <= 1.0 {
+                house = house.min(f * REACH);
+            }
+        }
+        if game.world.houses {
+            if let Some(j) = game.world.get(c.cx, c.cy) {
+                let open = &game.world.slots[j].open;
+                for k in 0..open.len() {
+                    let f = open[k].sight(eye, end);
+                    if f < 1.0 {
+                        house = house.min(f * REACH);
+                    }
+                }
+            }
+        }
+    }
+    let stop = ground.min(house);
+    let mut best: Option<(f64, Thing)> = None;
+    for i in 0..along.len() {
+        let list = &chunks.list[along[i]].things;
+        for k in 0..list.len() {
+            let thing = list[k];
+            if !wanted(thing.kind) || !shown(game, &thing) {
+                continue;
+            }
+            if let Some(d) = enters(&thing, eye, dir) {
+                if d <= stop + 1.0 && (best.is_none() || d < best.unwrap().0) {
+                    best = Some((d, thing));
+                }
+            }
+        }
+    }
+    let point = if stop < REACH { Some(at(eye, dir, stop)) } else { None };
+    let mut thing = best.map(|b| b.1);
+    if thing.is_none() && ground < house {
+        let p = at(eye, dir, ground);
+        let mut list = chunks.within(&mut game.world, edits::ALL, p[0], p[1], NEAR);
+        sort_near(&mut list);
+        for i in 0..list.len() {
+            let t = list[i].1;
+            if wanted(t.kind) && shown(game, &t) {
+                thing = Some(t);
+                break;
+            }
+        }
+    }
+    Seen { thing: thing, point: point, house: house < ground }
+}
+
+// How far from a wall a thing of a kind is put.
+fn clearance(kind: u8) -> f64 {
+    match kind {
+        edits::CAR => 75.0,
+        edits::SHED => 60.0,
+        edits::TREE | edits::ROCK => 40.0,
+        _ => 30.0,
+    }
+}
+
+// Is a place inside a house of the listed chunks, or nearer to its walls than `gap`?
+fn at_house(chunks: &Chunks, x: f64, y: f64, gap: f64) -> bool {
+    for i in 0..chunks.list.len() {
+        for o in chunks.list[i].houses.iter() {
+            let dx = x - o.x;
+            let dy = y - o.y;
+            if (dx * o.ux + dy * o.uy).abs() < o.hu + gap && (dy * o.ux - dx * o.uy).abs() < o.hv + gap {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+// A place in front of the house that was looked at at `p`, on the eye's side; None if there is none (straight down, or from indoors).
+fn before_house(chunks: &Chunks, p: [f64; 3], eye: [f64; 3], gap: f64) -> Option<(f64, f64)> {
+    let dx = eye[0] - p[0];
+    let dy = eye[1] - p[1];
+    let d = (dx * dx + dy * dy).sqrt();
+    let mut s = 0.0;
+    while s < d {
+        let (x, y) = ((p[0] + dx / d * s).round(), (p[1] + dy / d * s).round());
+        if !at_house(chunks, x, y, gap) {
+            return Some((x, y));
+        }
+        s += 5.0;
+    }
+    None
+}
+
+fn sky() -> String {
+    String::from("you are looking at the sky")
+}
+
+impl Editor {
+    pub fn new() -> Editor {
+        Editor { lines: Vec::new(), file: String::new(), known: Vec::new(), past: Vec::new(), saved: Vec::new(), ids: 0 }
+    }
+
+    // The file the game started with (editfile::from_env): its path and its text, which parses.
+    pub fn open(&mut self, path: &str, text: &str) {
+        *self = Editor::new();
+        for line in text.lines() {
+            self.lines.push(String::from(line));
+        }
+        self.file = String::from(path);
+        self.known.push(String::from(path));
+    }
+
+    // The text as `save` would write it now (empty while there is none).
+    pub fn text(&self) -> String {
+        text_of(&self.lines)
+    }
+
+    // Changes made or taken back since the file was read or written.
+    pub fn unsaved(&self) -> usize {
+        let mut same = 0;
+        while same < self.past.len() && same < self.saved.len() && self.past[same].id == self.saved[same] {
+            same += 1;
+        }
+        self.past.len() - same + self.saved.len() - same
+    }
+
+    fn not_saved(&self) -> String {
+        let n = self.unsaved();
+        format!("{} change{} not saved", n, if n == 1 { "" } else { "s" })
+    }
+
+    // Editing is for the world the text is for.
+    fn here(&self, game: &Game) -> Result<(), String> {
+        if self.lines.len() == 0 {
+            return Ok(());
+        }
+        let e = parsed(&self.lines)?;
+        if e.world != SEEDS[game.world.seed_idx] || e.organic != game.world.organic {
+            return Err(format!("the edits are for {} {}, this is {} {}: no editing here", e.world, towns(e.organic), SEEDS[game.world.seed_idx], towns(game.world.organic)));
+        }
+        Ok(())
+    }
+
+    // A new text, if it parses; `done` says what it did.
+    fn change(&mut self, game: &mut Game, lines: Vec<String>, done: String) -> Result<String, String> {
+        let e = parsed(&lines)?;
+        let old = std::mem::replace(&mut self.lines, lines);
+        self.ids += 1;
+        self.past.push(Step { lines: old, id: self.ids, done: done.clone() });
+        game.world.change_edits(e);
+        Ok(format!("{} ({})", done, self.not_saved()))
+    }
+
+    // The text without the lines numbered in `out`, and with `add` at its end; the first edit writes the `world` line before it.
+    fn with(&self, game: &Game, out: &[u32], add: Option<&str>) -> Vec<String> {
+        let mut lines: Vec<String> = Vec::new();
+        for i in 0..self.lines.len() {
+            if !out.contains(&((i + 1) as u32)) {
+                lines.push(self.lines[i].clone());
+            }
+        }
+        if let Some(a) = add {
+            if lines.len() == 0 {
+                lines.push(world_line(game));
+            }
+            lines.push(String::from(a));
+        }
+        lines
+    }
+
+    fn line_text(&self, n: u32) -> String {
+        String::from(self.lines[(n - 1) as usize].trim())
+    }
+
+    fn place(&mut self, game: &mut Game, w: &[&str], eye: [f64; 3], dir: [f64; 3]) -> Result<String, String> {
+        self.here(game)?;
+        let fixed = if w.len() > 1 && (w[1] == "tree" || w[1] == "car") { 3 } else { 2 };
+        let has_xy = w.len() > fixed && w[fixed].parse::<f64>().is_ok();
+        // the line, with a place to stand in for the one to be looked up
+        let mut words: Vec<&str> = Vec::new();
+        for i in 0..w.len() {
+            if i == fixed && !has_xy {
+                words.push("0");
+                words.push("0");
+            }
+            words.push(w[i]);
+        }
+        if w.len() == fixed && !has_xy {
+            words.push("0");
+            words.push("0");
+        }
+        let line = words.join(" ");
+        let p = probe(game, &line)?.places[0];
+        refused(game, p.kind)?;
+        let (mut x, mut y) = (p.x, p.y);
+        if !has_xy {
+            let mut chunks = Chunks::new();
+            let seen = look(game, &mut chunks, None, eye, dir);
+            let at = match seen.point {
+                Some(v) => v,
+                None => return Err(sky()),
+            };
+            x = at[0].round();
+            y = at[1].round();
+            if seen.house {
+                match before_house(&chunks, at, eye, clearance(p.kind)) {
+                    Some(v) => {
+                        x = v.0;
+                        y = v.1;
+                    }
+                    None => return Err(String::from("you are looking at a house: no room for it there")),
+                }
+            }
+        }
+        let mut out = String::new();
+        for i in 0..words.len() {
+            if i > 0 {
+                out.push(' ');
+            }
+            if !has_xy && i == fixed {
+                out.push_str(&format!("{}", x));
+            } else if !has_xy && i == fixed + 1 {
+                out.push_str(&format!("{}", y));
+            } else {
+                out.push_str(words[i]);
+            }
+        }
+        // without `turn`, a thing or a car faces you
+        if p.kind != edits::TREE && p.kind != edits::ROCK && !words.contains(&"turn") {
+            let d = ((eye[1] - y).atan2(eye[0] - x) * (180.0 / 3.141592653589793)).round();
+            out.push_str(&format!(" turn {}", if d < 0.0 { d + 360.0 } else { d + 0.0 }));
+        }
+        let lines = self.with(game, &[], Some(&out));
+        self.change(game, lines, format!("{}: adds 1", out))
+    }
+
+    // Takes one thing that was looked at: its `place` line, or a `remove` line that takes it alone if it can.
+    fn take(&mut self, game: &mut Game, chunks: &mut Chunks, t: Thing) -> Result<String, String> {
+        let e = parsed(&self.lines)?;
+        if let Some(n) = placed_by(&e, &t) {
+            let done = format!("{}: line taken out", self.line_text(n));
+            let lines = self.with(game, &[n], None);
+            return self.change(game, lines, done);
+        }
+        let (x, y) = (t.x.round(), t.y.round());
+        let mut line = format!("remove {} {} {}", edits::KINDS[t.kind as usize], x, y);
+        let (mut n, _) = split(game, chunks, &e, t.kind, x, y, edits::DEFAULT_WITHIN);
+        if n > 1 {
+            line.push_str(" within 1");
+            n = split(game, chunks, &e, t.kind, x, y, 1.0).0;
+        }
+        let lines = self.with(game, &[], Some(&line));
+        self.change(game, lines, format!("{}: takes {}", line, n))
+    }
+
+    fn remove(&mut self, game: &mut Game, w: &[&str], eye: [f64; 3], dir: [f64; 3]) -> Result<String, String> {
+        self.here(game)?;
+        let mut chunks = Chunks::new();
+        if w.len() == 1 {
+            let seen = look(game, &mut chunks, None, eye, dir);
+            return match seen.thing {
+                Some(t) => self.take(game, &mut chunks, t),
+                None => match seen.point {
+                    Some(p) => Err(format!("nothing there to remove; {}", nearest(game, &mut chunks, edits::ALL, p[0], p[1]))),
+                    None => Err(sky()),
+                },
+            };
+        }
+        let has_xy = w.len() > 2 && w[2].parse::<f64>().is_ok();
+        let first = if has_xy { 4 } else { 2 };
+        let mut test = format!("remove {}", w[1]);
+        if !has_xy {
+            test.push_str(" 0 0");
+        }
+        for i in 2..w.len() {
+            test.push(' ');
+            test.push_str(w[i]);
+        }
+        let r = probe(game, &test)?.removals[0];
+        refused(game, r.kind)?;
+        let within = w.len() > first;
+        if r.kind == edits::ALL && !within {
+            return Err(String::from("remove all needs within R"));
+        }
+        let (mut x, mut y) = (r.x, r.y);
+        if !has_xy {
+            let seen = look(game, &mut chunks, if within { None } else { Some(r.kind) }, eye, dir);
+            if !within {
+                if let Some(t) = seen.thing {
+                    return self.take(game, &mut chunks, t);
+                }
+            }
+            let p = match seen.point {
+                Some(v) => v,
+                None => return Err(sky()),
+            };
+            if !within {
+                return Err(format!("you are looking at no {}; {}", w[1], nearest(game, &mut chunks, r.kind, p[0], p[1])));
+            }
+            x = p[0].round();
+            y = p[1].round();
+        }
+        let mut line = if has_xy { format!("remove {} {} {}", w[1], w[2], w[3]) } else { format!("remove {} {} {}", w[1], x, y) };
+        for i in first..w.len() {
+            line.push(' ');
+            line.push_str(w[i]);
+        }
+        let e = parsed(&self.lines)?;
+        let (seed, placed) = split(game, &mut chunks, &e, r.kind, x, y, r.r);
+        if seed == 0 && placed.len() == 0 {
+            return Err(format!("{}: takes nothing, no line added; {}", line, nearest(game, &mut chunks, r.kind, x, y)));
+        }
+        let done = if placed.len() == 0 {
+            format!("{}: takes {}", line, seed)
+        } else if seed == 0 {
+            format!("{}: takes out {} placing line{}", line, placed.len(), if placed.len() == 1 { "" } else { "s" })
+        } else {
+            format!("{}: takes {}, and {} placing line{} out", line, seed, placed.len(), if placed.len() == 1 { "" } else { "s" })
+        };
+        let lines = self.with(game, &placed, if seed > 0 { Some(line.as_str()) } else { None });
+        self.change(game, lines, done)
+    }
+
+    fn what(&mut self, game: &mut Game, eye: [f64; 3], dir: [f64; 3]) -> Result<String, String> {
+        let mut chunks = Chunks::new();
+        let seen = look(game, &mut chunks, None, eye, dir);
+        let far = |x: f64, y: f64| (((x - eye[0]) * (x - eye[0]) + (y - eye[1]) * (y - eye[1])).sqrt() * METRES).round();
+        if let Some(t) = seen.thing {
+            // the lines as they stand, unless they are another world's: then what is here is the seed's
+            let by = match self.here(game) {
+                Ok(()) => placed_by(&parsed(&self.lines)?, &t),
+                Err(_) => None,
+            };
+            let from = match by {
+                Some(n) => format!("placed by line {}: {}", n, self.line_text(n)),
+                None => String::from("of the seed"),
+            };
+            return Ok(format!("{} at {} {}, {} m away, {}", edits::KINDS[t.kind as usize], t.x.round(), t.y.round(), far(t.x, t.y), from));
+        }
+        match seen.point {
+            Some(p) => Ok(format!("nothing there: {} at {} {}, {} m away", if seen.house { "a house" } else { "the ground" }, p[0].round(), p[1].round(), far(p[0], p[1]))),
+            None => Err(sky()),
+        }
+    }
+
+    fn undo(&mut self, game: &mut Game) -> Result<String, String> {
+        self.here(game)?;
+        let step = match self.past.pop() {
+            Some(s) => s,
+            None => return Err(String::from("nothing to undo")),
+        };
+        let e = parsed(&step.lines)?;
+        self.lines = step.lines;
+        game.world.change_edits(e);
+        Ok(format!("undone: {} ({})", step.done, self.not_saved()))
+    }
+
+    fn save(&mut self, game: &mut Game, w: &[&str]) -> Result<String, String> {
+        let over = w.len() == 3 && w[2] == "over";
+        if w.len() > 2 && !over {
+            return Err(String::from("save [FILE [over]]"));
+        }
+        let path = if w.len() > 1 { String::from(w[1]) } else { self.file.clone() };
+        if path.len() == 0 {
+            return Err(String::from("there is no file yet: save FILE"));
+        }
+        if !over && !self.known.contains(&path) && std::fs::metadata(path.as_str()).is_ok() {
+            return Err(format!("{} is there already and was neither read nor written: save {} over", path, path));
+        }
+        // a text with nothing in it yet still says its world, so that it can be read back
+        let text = if self.lines.len() == 0 { format!("{}\n", world_line(game)) } else { text_of(&self.lines) };
+        if let Err(e) = std::fs::write(path.as_str(), text.as_str()) {
+            return Err(format!("cannot write {}: {}", path, e));
+        }
+        self.saved.clear();
+        for i in 0..self.past.len() {
+            self.saved.push(self.past[i].id);
+        }
+        if !self.known.contains(&path) {
+            self.known.push(path.clone());
+        }
+        self.file = path.clone();
+        let e = parsed(&self.lines)?;
+        let n = e.removals.len() + e.places.len();
+        Ok(format!("saved {} edit{} to {}", n, if n == 1 { "" } else { "s" }, path))
+    }
+
+    fn count(&self) -> Result<String, String> {
+        let e = parsed(&self.lines)?;
+        let file = if self.file.len() == 0 { String::from("no file yet") } else { format!("file {}", self.file) };
+        let n = e.removals.len() + e.places.len();
+        Ok(format!("{} edit{} ({} remove, {} place lines), {}, {}", n, if n == 1 { "" } else { "s" }, e.removals.len(), e.places.len(), self.not_saved(), file))
+    }
+
+    fn run(&mut self, game: &mut Game, w: &[&str], eye: [f64; 3], dir: [f64; 3]) -> Vec<String> {
+        if w[0] == "help" {
+            let mut out = Vec::new();
+            for i in 0..HELP.len() {
+                out.push(String::from(HELP[i]));
+            }
+            return out;
+        }
+        let said = match w[0] {
+            "place" => self.place(game, w, eye, dir),
+            "remove" => self.remove(game, w, eye, dir),
+            "what" => self.what(game, eye, dir),
+            "undo" => self.undo(game),
+            "save" => self.save(game, w),
+            _ => self.count(),
+        };
+        let said = match said {
+            Ok(s) => s,
+            Err(s) => s,
+        };
+        vec![said]
+    }
+}
+
+// One line of the console. None: not one of the editor's words. `eye` in game units (x east, y south, height), `dir` the way the view
+// goes, in the same axes.
+pub fn command(game: &mut Game, line: &str, eye: [f64; 3], dir: [f64; 3]) -> Option<Vec<String>> {
+    let code = match line.find('#') {
+        Some(i) => &line[..i],
+        None => line,
+    };
+    let w: Vec<&str> = code.split_whitespace().collect();
+    if w.len() == 0 {
+        return None;
+    }
+    let mine = match w[0] {
+        "place" | "remove" | "what" | "undo" | "save" | "edits" => true,
+        "help" => w.len() > 1 && w[1] == "edit",
+        _ => false,
+    };
+    if !mine {
+        return None;
+    }
+    let n = (dir[0] * dir[0] + dir[1] * dir[1] + dir[2] * dir[2]).sqrt().max(1.0e-9);
+    let dir = [dir[0] / n, dir[1] / n, dir[2] / n];
+    let mut editor = std::mem::replace(&mut game.editor, Editor::new());
+    let said = editor.run(game, &w, eye, dir);
+    game.editor = editor;
+    Some(said)
+}

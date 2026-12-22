@@ -21,6 +21,7 @@ struct Resident {
     cx: i32,
     cy: i32,
     epoch: u32,
+    made: u32, // Chunk::made: plants of an earlier build are made again, and drawn until then
     batch: [Option<MeshId>; KINDS],
 }
 
@@ -58,7 +59,7 @@ impl PlantField {
             push_batch(&groundcover::template(k), &mut verts);
             shapes[k] = gpu.upload_mesh(&verts)?;
         }
-        let empty = Resident { live: false, cx: 0, cy: 0, epoch: 0, batch: [None; KINDS] };
+        let empty = Resident { live: false, cx: 0, cy: 0, epoch: 0, made: 0, batch: [None; KINDS] };
         Ok(PlantField { shapes: shapes, slots: vec![empty; game.world.slots.len()], list: Vec::new(), records: Vec::new() })
     }
 
@@ -104,7 +105,7 @@ impl PlantField {
                         continue;
                     }
                     if let Some(i) = game.world.get(cx, cy) {
-                        if !self.slots[i].live && game.world.slots[i].detail {
+                        if (!self.slots[i].live || self.slots[i].made != game.world.slots[i].made) && game.world.slots[i].detail {
                             best = d;
                             found = Some(i);
                         }
@@ -120,10 +121,11 @@ impl PlantField {
     }
 
     fn make(&mut self, gpu: &mut Gpu, game: &Game, i: usize) -> Result<(), String> {
+        self.release(gpu, i); // those of the chunk as it was
         let ch = &game.world.slots[i];
         groundcover::cover(&game.world.seed, ch, game.world.organic, &mut self.list);
         groundcover::crowns(&game.world.seed, &game.world.pal, ch, &mut self.list); // appends
-        self.slots[i] = Resident { live: true, cx: ch.cx, cy: ch.cy, epoch: game.world.epoch, batch: [None; KINDS] };
+        self.slots[i] = Resident { live: true, cx: ch.cx, cy: ch.cy, epoch: game.world.epoch, made: ch.made, batch: [None; KINDS] };
         for k in 0..KINDS {
             self.records.clear();
             let mut lo = 1.0e18f64;

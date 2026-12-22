@@ -7,7 +7,7 @@
 // its asphalt), along the street, either way round; no two cars closer than CAR_GAP; none near a junction or the end of a street,
 // across another street, on a house, at an airfield, in water or at the spawn point; at most MAX_PER_CHUNK in a chunk.
 
-use worldgen::edits::{self, chunk_of};
+use worldgen::edits::{self, chunk_of, Edits};
 use worldgen::hash::{hash2, js_round, Key};
 use worldgen::organic::OPiece;
 use worldgen::organic_rng::{js_cos, js_sin};
@@ -44,7 +44,7 @@ pub struct Parked {
     pub paint: u8,
     pub look: u8,   // its shape and wear in the richer look (carbody::variant), from the same draws
     pub n: i32,     // which car of its chunk it is, however an edit file changes the list: its number among the generated ones, or
-                    // from MAX_PER_CHUNK up one that the file places
+                    // for one the file places a number from MAX_PER_CHUNK up, of its place (placed_numbers)
     rank: f64,      // of two cars too close, the one with the higher rank stays
     across: bool,   // on an organic street: the other streets have to be checked
 }
@@ -303,6 +303,24 @@ pub fn parked_cars(ctx: &Ctx, out: &mut Vec<Parked>) {
     }
 }
 
+// The numbers of the cars `e` places in chunk (cx, cy), in the order of its lines: a hash of the place, so that another edit does not
+// make one into another, and no two alike.
+pub fn placed_numbers(e: &Edits, cx: i32, cy: i32) -> Vec<i32> {
+    let mut out: Vec<i32> = Vec::new();
+    for i in 0..e.places.len() {
+        let p = e.places[i];
+        if p.kind != edits::CAR || chunk_of(p.x) != cx || chunk_of(p.y) != cy {
+            continue;
+        }
+        let mut n = (MAX_PER_CHUNK as i32) + (hash2(js_round(p.x) as i32, js_round(p.y) as i32, 364) * 1.0e9) as i32;
+        while out.contains(&n) {
+            n += 1;
+        }
+        out.push(n);
+    }
+    out
+}
+
 // An edit file's removals, on the finished list so that the limit of a chunk does not let another in; then the cars it places, which
 // no rule keeps off anything and which the limit does not count.
 fn edit_cars(ctx: &Ctx, out: &mut Vec<Parked>) {
@@ -314,7 +332,8 @@ fn edit_cars(ctx: &Ctx, out: &mut Vec<Parked>) {
         }
     }
     out.truncate(kept);
-    let mut n = MAX_PER_CHUNK as i32;
+    let numbers = placed_numbers(&ctx.edits, ctx.cx, ctx.cy);
+    let mut k = 0;
     for i in 0..ctx.edits.places.len() {
         let p = ctx.edits.places[i];
         if p.kind != edits::CAR || chunk_of(p.x) != ctx.cx || chunk_of(p.y) != ctx.cy {
@@ -328,7 +347,7 @@ fn edit_cars(ctx: &Ctx, out: &mut Vec<Parked>) {
         let kind = if style == PICKUP { share + PICKUP_SHARE * hash2(hx, hy, 362) } else { share * hash2(hx, hy, 362) };
         let tone = ((p.paint as f64) + hash2(hx, hy, 363)) / (PAINTS as f64);
         let look = carbody::variant(style, kind, share, tone);
-        out.push(Parked { x: p.x, y: p.y, angle: p.turn * (3.141592653589793 / 180.0), style: style, paint: p.paint as u8, look: look, rank: 0.0, n: n, across: false });
-        n += 1;
+        out.push(Parked { x: p.x, y: p.y, angle: p.turn * (3.141592653589793 / 180.0), style: style, paint: p.paint as u8, look: look, rank: 0.0, n: numbers[k], across: false });
+        k += 1;
     }
 }
