@@ -39,9 +39,9 @@ use worldgen::airfield::Airfield;
 use worldgen::hash::Seed;
 use worldgen::organic::OLot;
 use worldgen::organic_rng::js_atan2;
-use worldgen::roads::{build_lattice, floor_div, lot_at, OMT, OMT_F, WN};
+use worldgen::roads::{build_lattice, floor_div, lot_at, TownCache, OMT, OMT_F, WN};
 use worldgen::terrain::{altitude_with, Cache};
-use worldgen::zones::{lake_for_region, Lake, REGION};
+use worldgen::zones::{lake_with, Lake, REGION};
 
 use crate::farforest::{in_town, town_reaches, towns_near, TreeInst, SPAN_GU, TILE_GU};
 use crate::farmap::{Layer, LAKE_SHARE};
@@ -145,9 +145,10 @@ fn lakes_round(seed: &Seed, tx: i32, ty: i32) -> Vec<Lake> {
     let rx = ((tx as f64) * TILE_GU / REGION).floor() as i32;
     let ry = ((ty as f64) * TILE_GU / REGION).floor() as i32;
     let mut out = Vec::new();
+    let mut towns = TownCache::new();
     for j in (ry - 1)..(ry + 2) {
         for i in (rx - 1)..(rx + 2) {
-            if let Some(l) = lake_for_region(seed, i, j) {
+            if let Some(l) = lake_with(seed, &mut towns, i, j) {
                 out.push(l);
             }
         }

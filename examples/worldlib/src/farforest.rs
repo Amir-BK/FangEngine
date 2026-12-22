@@ -37,11 +37,11 @@ use worldgen::hash::{roll, Seed};
 use worldgen::noise::{exp, smooth, soft_min};
 use worldgen::organic::{lot_pad, rpad_distance, town_gates, OGate};
 use worldgen::relief;
-use worldgen::roads::{build_lattice, dir_x, dir_y, floor_div, lot_at, organic_radius, region_of, town_at, Lattice, Lot, Town, FOOTPRINT_EXTRA, OMT, OMT_F};
+use worldgen::roads::{build_lattice, dir_x, dir_y, floor_div, lot_at, organic_radius, region_of, town_at, Lattice, Lot, Town, TownCache, FOOTPRINT_EXTRA, OMT, OMT_F};
 use worldgen::terrain::{altitude_with, hills_raw, pad_distance, rect_distance, spawn_mask, Cache, BANK, FLAT_ROAD, FLAT_WATER, GUARD, HILL_CAP, NODE, REACH, TOUCH_BANK};
 use worldgen::trees::{tree_style, PINE};
 use worldgen::water::{depth, Field};
-use worldgen::zones::{chunk_biome, forest_chunk, lake_for_region, lakes_near, spot_biome, zone_factor, zone_for_chunk, Lobes, REGION, ZONE_FOREST, ZONE_LAKE, ZONE_PLAIN};
+use worldgen::zones::{chunk_biome, forest_chunk, lake_with, lakes_near, spot_biome, zone_factor, zone_for_chunk, Lobes, REGION, ZONE_FOREST, ZONE_LAKE, ZONE_PLAIN};
 
 use crate::chunk::{surf, WATER_Y};
 use crate::farmap::Layer;
@@ -165,9 +165,10 @@ fn lake_regions(seed: &Seed, tx: i32, ty: i32) -> Vec<(i32, i32)> {
     let x1 = ox + TILE_GU;
     let y1 = oy + TILE_GU;
     let mut out: Vec<(i32, i32)> = Vec::new();
+    let mut towns = TownCache::new();
     for ry in (((oy - WET_BIN) / REGION).floor() as i32)..(((y1 + WET_BIN) / REGION).floor() as i32 + 1) {
         for rx in (((ox - WET_BIN) / REGION).floor() as i32)..(((x1 + WET_BIN) / REGION).floor() as i32 + 1) {
-            if let Some(l) = lake_for_region(seed, rx, ry) {
+            if let Some(l) = lake_with(seed, &mut towns, rx, ry) {
                 if rect_distance(l.x, l.y, ox, oy, x1, y1) < l.r + WET_BIN {
                     out.push((rx, ry));
                 }
