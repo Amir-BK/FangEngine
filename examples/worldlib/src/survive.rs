@@ -22,6 +22,7 @@ use crate::game::Cam;
 use crate::obstacle::Obstacle;
 use crate::onslaught::{Figure, Onslaught, Tracer};
 use crate::ragdoll::Doll;
+use crate::survive_doors::DoorUse;
 use crate::survive_fight::Fight;
 use crate::survive_foes::Foes;
 use crate::survive_loot::Loot;
@@ -47,6 +48,8 @@ pub enum EventKind {
     Attack,       // a zombie began a wind-up: its kind
     ZombieDied,   // its kind
     Door,         // a door opened or closed: 1 open, 0 closed
+    DoorHit,      // a zombie struck a door: the damage
+    DoorBroken,   // and broke it down
     SearchStarted,
     SearchDone,   // how many things were found
     PickedUp,     // the item
@@ -165,6 +168,7 @@ pub struct Survival {
     pub foes: Foes,
     pub fight: Fight,
     pub loot: Loot,
+    pub door: Option<DoorUse>, // the door E would work
     pub night: Night,
     pub seed: u32, // from the world's seed: what loot and the rest are drawn from
     pub scratch: Vec<Obstacle>,
@@ -203,6 +207,7 @@ impl Survival {
             foes: Foes::new(seed ^ 0x2f0e5),
             fight: Fight::new(seed ^ 0xf1647),
             loot: Loot::new(),
+            door: None,
             night: Night::new(seed ^ 0x2167),
             seed: seed,
             scratch: Vec::new(),
@@ -308,7 +313,10 @@ impl Survival {
         };
         let aim = self.aim(world, cam, ch);
         let s = Step { dt: dt, keys: keys, aim: aim, crowd: crowd, cars: cars, flight: flight };
+        world.step_doors(dt);
         self.foes_step(&s, world, ch, boom);
+        self.knock_doors(world);
+        self.door = None;
         if !self.dead {
             if on_foot {
                 self.fight_step(&s, world, ch, boom);

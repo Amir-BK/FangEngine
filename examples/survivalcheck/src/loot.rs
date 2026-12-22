@@ -19,7 +19,7 @@ use worldlib::survive::{Action, EventKind};
 use worldlib::survive_loot::{room_things, BodyRef};
 use worldlib::town::HouseSpec;
 
-use crate::harness::{frame, input, new_game, report, seen, survival, survival_mut, Check, DT};
+use crate::harness::{frame, input, new_game, report, seen, set_all_doors, survival, survival_mut, Check, DT};
 
 const HOUSES: usize = 200;
 const SECOND: u32 = 60; // frames
@@ -390,6 +390,7 @@ fn house(c: &mut Check) -> Option<Case> {
                 continue;
             }
             let (ga, gf, yaw) = before(&spec, &piece);
+            set_all_doors(&mut g, true);
             let way = way_in(&g, &spec, at, ga, gf);
             if way.len() == 0 || tried >= 12 {
                 continue;

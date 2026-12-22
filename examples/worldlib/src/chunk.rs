@@ -14,6 +14,7 @@ use worldgen::terrain::{Cache, Ctx, HEIGHT_SCALE};
 use worldgen::zones::{zone_for_chunk, Lobes, ZONE_FOREST};
 
 use crate::airfield;
+use crate::doors::Doors;
 use crate::gfx::Pal;
 use crate::housewalk::{HouseWalk, PlanSlot};
 use crate::nightlights::Lamp;
@@ -42,6 +43,7 @@ pub struct Chunk {
     pub lots: Vec<HouseSpec>,
     pub open: Vec<HouseWalk>,
     pub inner: bool,
+    pub ajar: u32, // how many of its closed houses show an open front door (doors.rs)
     // what the ground cover needs after `land` has gone to the GPU; only filled for a detailed chunk of the richer look (groundcover.rs)
     pub gcol: Vec<Color>,   // the ground's colour at every node
     pub forest: bool,       // a forest chunk
@@ -54,7 +56,7 @@ pub const LIFT_N: usize = 50;
 
 impl Chunk {
     pub fn empty() -> Chunk {
-        Chunk { live: false, cx: 0, cy: 0, land: Batch::new(), hn: [0.0f32; 121], lift: Vec::new(), obs: Vec::new(), detail: true, tris: 0, lots: Vec::new(), open: Vec::new(), inner: false, gcol: Vec::new(), forest: false, air: Vec::new(), keep: Vec::new(), lamps: Vec::new() }
+        Chunk { live: false, cx: 0, cy: 0, land: Batch::new(), hn: [0.0f32; 121], lift: Vec::new(), obs: Vec::new(), detail: true, tris: 0, lots: Vec::new(), open: Vec::new(), inner: false, ajar: 0, gcol: Vec::new(), forest: false, air: Vec::new(), keep: Vec::new(), lamps: Vec::new() }
     }
 }
 
@@ -191,12 +193,12 @@ fn smooth_ground(b: &mut Batch, ctx: &Ctx, look: &Look, pal: &Pal, hn: &[f32; 12
 // colour, rocks as four-sided pyramids, roads asphalt only (no kerbs or dashes). Houses are plain
 // boxes with roofs (the richer look: with their windows).
 pub fn build(seed: &Seed, cache: &mut Cache, look: &Look, pal: &Pal, cx: i32, cy: i32, detail: bool) -> Chunk {
-    build_with(seed, cache, look, pal, cx, cy, detail, false, false, &Vec::new())
+    build_with(seed, cache, look, pal, cx, cy, detail, false, false, &Vec::new(), &Doors::none())
 }
 
 // As build, with walk-in houses when `houses`: `inner` asks for the variant with rooms, which is built only if `plans` has the plan of
-// every house of the chunk that may be opened (no plan is made here).
-pub fn build_with(seed: &Seed, cache: &mut Cache, look: &Look, pal: &Pal, cx: i32, cy: i32, detail: bool, houses: bool, inner: bool, plans: &Vec<PlanSlot>) -> Chunk {
+// every house of the chunk that may be opened (no plan is made here). `doors`: whether doors work, and how they were left.
+pub fn build_with(seed: &Seed, cache: &mut Cache, look: &Look, pal: &Pal, cx: i32, cy: i32, detail: bool, houses: bool, inner: bool, plans: &Vec<PlanSlot>, doors: &Doors) -> Chunk {
     let ctx = Ctx::new(seed, cache, cx, cy);
     let ox = (cx as f64) * 1000.0;
     let oy = (cy as f64) * 1000.0;
@@ -306,7 +308,12 @@ pub fn build_with(seed: &Seed, cache: &mut Cache, look: &Look, pal: &Pal, cx: i3
         town::openable_lots(&ctx, cx, cy, &mut ch.lots);
         ch.inner = inner && town::all_planned(&ch.lots, plans);
     }
-    town::add_buildings(&mut b, &ctx, pal, &mut obs, cx, cy, detail, ch.inner, plans, &mut ch.open);
+    town::add_buildings(&mut b, &ctx, pal, &mut obs, cx, cy, detail, ch.inner, plans, doors, &mut ch.open);
+    if !doors.list.is_empty() {
+        let mut lots: Vec<HouseSpec> = Vec::new(); // `ch.lots` is empty in a far chunk
+        town::openable_lots(&ctx, cx, cy, &mut lots);
+        ch.ajar = town::count_ajar(&lots, &ch.open, doors);
+    }
     let mut empty: Vec<(i32, i32)> = Vec::new();
     scatter::add_scatter(&mut b, &ctx, pal, &ch.hn, &mut obs, cx, cy, detail, &mut empty);
     if pal.rich {

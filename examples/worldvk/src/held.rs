@@ -1,5 +1,5 @@
 // held - what survival draws with triangles of its own, Survival::props: things on the ground, the weapon in the figure's hand,
-// the muzzle flash and the marks (worldlib's survive_held.rs builds those; the software renderer draws the same batch). Owner:
+// the muzzle flash and the marks (worldlib's survive_held.rs builds those), and the doors (doors.rs; the software renderer draws the same batch). Owner:
 // the fight slice. Called after the zombies; nothing happens without survival.
 
 use fang::batch::Batch;
@@ -23,6 +23,7 @@ impl Held {
         };
         let mut batch = Batch::new();
         s.props(game.ox, game.oy, &mut batch);
+        game.world.draw_doors(game.cam.x, game.cam.y, game.ox, game.oy, &mut batch);
         if batch.triangle_count() == 0 {
             return;
         }

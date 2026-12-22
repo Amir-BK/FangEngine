@@ -9,6 +9,7 @@ use std::time::Instant;
 use fang::host::{KEY_C, KEY_RESTART, KEY_THRUST, KEY_UP};
 use fang::math::{atan2, cos, sin};
 use fang::rng::Rng;
+use survival::door::{self, Bash};
 use survival::foe;
 use survival::needs::Needs;
 use survival::night;
@@ -19,7 +20,7 @@ use worldlib::obstacle::KIND_BOX;
 use worldlib::survive::EventKind;
 use worldlib::survive_foes::{Body, Move, Zombie, INDOORS, INDOORS_WAITING};
 
-use crate::harness::{frame, input, new_game, report, seen, survival, survival_mut, Check};
+use crate::harness::{frame, input, new_game, report, seen, set_all_doors, survival, survival_mut, Check};
 
 // ---- helpers --------------------------------------------------------------------------------------------------------------
 
@@ -389,8 +390,9 @@ fn spot(h: &HouseWalk) -> Option<(f64, f64)> {
     None
 }
 
-// Zombies that hunt somebody inside walk round the house and in by a door.
-fn check_doors(c: &mut Check) {
+// Zombies that hunt somebody inside walk round the house and in by a door: straight in where they stand open, and where all are shut
+// (`shut`) by beating down those on the way.
+fn check_doors(c: &mut Check, shut: bool) {
     let mut g = quiet();
     let start = (g.ch.x, g.ch.y);
     let places = [(0.0, 0.0), (1500.0, 800.0), (-1600.0, 1200.0), (900.0, -1900.0), (-2200.0, -1500.0), (3200.0, 100.0)];
@@ -449,13 +451,16 @@ fn check_doors(c: &mut Check) {
             let ground = g.world.footing(bx, by);
             g.world.collide_circle(&mut fx, &mut fy, 20.0, ground, &mut scratch);
             tried += 1;
+            if !shut {
+                set_all_doors(&mut g, true);
+            }
             survival_mut(&mut g).foes.list.clear();
             g.ch.x = x;
             g.ch.y = y;
             g.ch.z = floor;
             let id = spawn(&mut g, fx, fy, 0.0, Mind::Hunt, true);
             let mut arrived = false;
-            for _t in 0..1800 {
+            for _t in 0..(if shut { 4800 } else { 1800 }) {
                 frame(&mut g, &input(0, 0));
                 survival_mut(&mut g).needs = Needs::new();
                 survival_mut(&mut g).dead = false;
@@ -477,8 +482,8 @@ fn check_doors(c: &mut Check) {
             idle(&mut g, 2);
         }
     }
-    println!("      hunted into the house: {} of {}", got_in, tried);
-    c.line(tried >= 8 && got_in * 4 >= tried * 3, "a hunter comes round the house and in by a door");
+    println!("      hunted into the house{}: {} of {}", if shut { " through shut doors" } else { "" }, got_in, tried);
+    c.line(tried >= 8 && got_in * 4 >= tried * 3, if shut { "with every door shut it beats down those on its way" } else { "a hunter comes round the house and in by a door" });
 }
 
 // Residents who live in a house stand in it once it has its rooms.
@@ -1122,7 +1127,8 @@ pub fn run(c: &mut Check) {
     check_noise_order(c);
     check_dawn(c);
     check_lunge(c);
-    check_doors(c);
+    check_doors(c, false);
+    check_doors(c, true);
     check_stairs(c);
     check_indoors(c);
     check_walls(c);
@@ -1155,6 +1161,23 @@ fn mind_word(m: Mind) -> &'static str {
 
 fn golden() {
     let mut rng = Rng::new(20261222);
+    println!("G doors {} {} {} {} {}", door::HP, door::REACH, door::BASH_DELAY, door::BASH_GRACE, door::KEEP_RANGE);
+    for k in 0..foe::COUNT {
+        // one of each kind at a door, now and then pushed off it for a few steps: when it strikes, and how hard
+        println!("G basher {}", foe::def(k as u8).name);
+        let mut b = Bash::none();
+        let mut left = 0;
+        let mut touching = false;
+        for n in 0..3000 {
+            if left == 0 {
+                touching = !touching;
+                left = 1 + pick(&mut rng, if touching { 300 } else { 40 });
+            }
+            left -= 1;
+            let now = (n as f64) / 60.0;
+            println!("G bash {} {} {}", now, touching, door::bash(&mut b, touching, k as u8, now, 1.0 / 60.0));
+        }
+    }
     for k in 0..foe::COUNT {
         let d = foe::def(k as u8);
         let a = d.attack;

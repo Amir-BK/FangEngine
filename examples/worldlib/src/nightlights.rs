@@ -36,6 +36,47 @@ pub fn porch_on(x: f64, y: f64) -> bool {
 // the closed house shows there; a room without a window goes by its middle. (ox, oy) is the chunk's corner.
 pub fn mark_rooms(b: &mut Batch, first: usize, h: &HouseWalk, plan: &HousePlan, ox: f64, oy: f64) {
     let s = &h.spec;
+    let lit = lit_rooms(h, plan);
+    let low = h.floor_z(0);
+    for t in first..b.mats.len() {
+        if b.mats[t] & MAT_INDOOR == 0 {
+            continue;
+        }
+        // The middle of the triangle's longest edge: the two halves of a quad share it, so they never disagree. A step off it is
+        // in the room the face is seen from.
+        let p = b.positions[b.indices[t * 3] as usize];
+        let q = b.positions[b.indices[t * 3 + 1] as usize];
+        let r = b.positions[b.indices[t * 3 + 2] as usize];
+        let (pq, qr, rp) = ((q - p).length_sq(), (r - q).length_sq(), (p - r).length_sq());
+        let m = if pq >= qr && pq >= rp {
+            (p + q) * 0.5
+        } else if qr >= rp {
+            (q + r) * 0.5
+        } else {
+            (r + p) * 0.5
+        };
+        let n = b.normals[t];
+        let x = (m.x as f64) * 100.0 + (n.x as f64) * 8.0 + ox - s.lcx;
+        let y = (m.z as f64) * 100.0 + (n.z as f64) * 8.0 + oy - s.lcy;
+        let z = (m.y as f64) * 100.0 + (n.y as f64) * 8.0;
+        let a = -s.fy * x + s.fx * y;
+        let f = s.fx * x + s.fy * y;
+        let k = (((z - low + 2.0) / STOREY).floor().max(0.0) as usize).min(lit.len() - 1);
+        if lit_at(&lit, h, plan, k, a, f) {
+            b.mats[t] |= MAT_LIT;
+        }
+    }
+}
+
+// Is the room at (a, f) of storey k one of the lit ones?
+pub fn lit_at(lit: &Vec<Vec<bool>>, h: &HouseWalk, plan: &HousePlan, k: usize, a: f64, f: f64) -> bool {
+    let room = plan.floors[k].room_at((a - h.a0) * (plan.cw as f64) / h.spec.w, (f - h.f0) * (plan.ch as f64) / h.spec.d, plan.cw, plan.ch);
+    room >= 0 && (room as usize) < lit[k].len() && lit[k][room as usize]
+}
+
+// Which rooms have somebody at home, storey by storey.
+pub fn lit_rooms(h: &HouseWalk, plan: &HousePlan) -> Vec<Vec<bool>> {
+    let s = &h.spec;
     let cw = plan.cw as f64;
     let ch = plan.ch as f64;
     let mid_a = (h.a0 + h.a1) * 0.5;
@@ -72,34 +113,5 @@ pub fn mark_rooms(b: &mut Batch, first: usize, h: &HouseWalk, plan: &HousePlan, 
         }
         lit.push(rooms);
     }
-    let low = h.floor_z(0);
-    for t in first..b.mats.len() {
-        if b.mats[t] & MAT_INDOOR == 0 {
-            continue;
-        }
-        // The middle of the triangle's longest edge: the two halves of a quad share it, so they never disagree. A step off it is
-        // in the room the face is seen from.
-        let p = b.positions[b.indices[t * 3] as usize];
-        let q = b.positions[b.indices[t * 3 + 1] as usize];
-        let r = b.positions[b.indices[t * 3 + 2] as usize];
-        let (pq, qr, rp) = ((q - p).length_sq(), (r - q).length_sq(), (p - r).length_sq());
-        let m = if pq >= qr && pq >= rp {
-            (p + q) * 0.5
-        } else if qr >= rp {
-            (q + r) * 0.5
-        } else {
-            (r + p) * 0.5
-        };
-        let n = b.normals[t];
-        let x = (m.x as f64) * 100.0 + (n.x as f64) * 8.0 + ox - s.lcx;
-        let y = (m.z as f64) * 100.0 + (n.z as f64) * 8.0 + oy - s.lcy;
-        let z = (m.y as f64) * 100.0 + (n.y as f64) * 8.0;
-        let a = -s.fy * x + s.fx * y;
-        let f = s.fx * x + s.fy * y;
-        let k = (((z - low + 2.0) / STOREY).floor().max(0.0) as usize).min(lit.len() - 1);
-        let room = plan.floors[k].room_at((a - h.a0) * cw / s.w, (f - h.f0) * ch / s.d, plan.cw, plan.ch);
-        if room >= 0 && (room as usize) < lit[k].len() && lit[k][room as usize] {
-            b.mats[t] |= MAT_LIT;
-        }
-    }
+    lit
 }

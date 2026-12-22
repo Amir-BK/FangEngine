@@ -3,6 +3,7 @@
 // The exit code is not 0 if anything fails. No clock: the same text on every run.
 
 mod balance;
+mod doors;
 mod fight;
 mod foes;
 mod harness;
@@ -11,6 +12,11 @@ mod loot;
 mod needs;
 mod night;
 mod sight;
+
+// `survivalcheck foes loot`: only those parts (they do not depend on each other).
+fn part(name: &str) -> bool {
+    std::env::args().count() < 2 || std::env::args().any(|a| a == name)
+}
 
 fn main() {
     foes::modes();
@@ -22,13 +28,14 @@ fn main() {
     }
     if loot::golden_asked() { return; } // `golden-loot`: the loot tables for tools/golden
     let mut c = harness::Check::new();
-    sight::run(&mut c);
-    foes::run(&mut c);
-    fight::run(&mut c);
-    needs::run(&mut c);
-    loot::run(&mut c);
-    night::run(&mut c);
-    life::run(&mut c);
+    if part("sight") { sight::run(&mut c); }
+    if part("doors") { doors::run(&mut c); }
+    if part("foes") { foes::run(&mut c); }
+    if part("fight") { fight::run(&mut c); }
+    if part("needs") { needs::run(&mut c); }
+    if part("loot") { loot::run(&mut c); }
+    if part("night") { night::run(&mut c); }
+    if part("life") { life::run(&mut c); }
     if c.failures == 0 {
         println!("ALL PASS");
     } else {

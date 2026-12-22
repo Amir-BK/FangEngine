@@ -2,6 +2,7 @@
 
 use fang::host::Input;
 use fang::math::{atan2, PI};
+use worldlib::doors::DoorAt;
 use worldlib::game::{Game, MOUSE_SENS};
 use worldlib::survive::{EventKind, Survival};
 
@@ -57,6 +58,17 @@ pub fn survival_mut(g: &mut Game) -> &mut Survival {
 pub fn frame(g: &mut Game, i: &Input) {
     g.update(i);
     g.update_horde(i);
+}
+
+// Opens (or shuts) every door of the houses that have rooms now: for checks that are about something else.
+pub fn set_all_doors(g: &mut Game, open: bool) {
+    for i in 0..g.world.slots.len() {
+        for k in 0..g.world.slots[i].open.len() {
+            for n in 0..g.world.slots[i].open[k].doors.len() {
+                g.world.set_door(DoorAt { slot: i, house: k, n: n }, open);
+            }
+        }
+    }
 }
 
 // How often the last step's events had `kind`.
