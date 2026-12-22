@@ -19,6 +19,8 @@
 //   v[15] the mean grass colour the colour map holds (sRGB), the seed's offsets of the ground noise (grass + 1000 * cover)
 //   v[16] island land radius in renderer units (0: off), shoreline wobble, beach width, 0
 //   v[17] island coastline harmonic phases (radians)
+//   v[18]..v[29] six small islands, two each: the middle (xy, world units) and the reach of the shore (z, 0: none); the phases of its
+//         second and third harmonic as unit vectors (worldgen::island::islet_dist)
 // Depth: with the depth switch off (v[12].y = 0) the pass writes 0, the cleared value, so nothing changes (the scenery covers it, as it
 // always did). With it on (distant trees) the pass writes the depth of the ground it found, by the formula the scenery's projection gives
 // (reversed: 1 at the near plane, 0 at the far one, n (f - d) / ((f - n) d) for a point d in front of the eye), but only where that ground
@@ -26,7 +28,7 @@
 layout(set = 0, binding = 0) uniform sampler2D u_color;
 layout(set = 0, binding = 1) uniform sampler2D u_height;
 layout(set = 0, binding = 2) uniform Far {
-    vec4 v[18];
+    vec4 v[30];
 } far;
 layout(set = 0, binding = 3) uniform sampler2D u_lakes; // worldlib::farmap: the lake table, four texels a region
 
@@ -149,7 +151,23 @@ float island_shore_distance(vec2 p) {
             + 0.18 * sin(5.0 * a + ph.z)
             + 0.12 * sin(8.0 * a + ph.w);
     float sr = lr * (1.0 - far.v[16].y * (v + 1.0) * 0.5);
-    return sr - length(w);
+    float best = sr - length(w);
+    if (best >= 0.0) {
+        return best;
+    }
+    for (int i = 18; i < 30; i += 2) {
+        vec2 q = w - far.v[i].xy;
+        float d = length(q);
+        if (far.v[i].z - d <= best || far.v[i].z <= 0.0) {
+            continue;
+        }
+        vec2 u = d > 0.01 ? q / d : vec2(1.0, 0.0);
+        vec4 h = far.v[i + 1];
+        float t = 0.6 * ((u.x * u.x - u.y * u.y) * h.x + 2.0 * u.x * u.y * h.y)
+                + 0.4 * (u.x * (4.0 * u.x * u.x - 3.0) * h.z + u.y * (3.0 - 4.0 * u.y * u.y) * h.w);
+        best = max(best, far.v[i].z * (1.0 - far.v[16].y * (t + 1.0) * 0.5) - d);
+    }
+    return best;
 }
 
 // How much of the pixel at p is water (x), how far from the shore it is, 0 the pale rim to 1 the deep (y), and the distance to the shore on

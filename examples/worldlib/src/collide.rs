@@ -163,10 +163,13 @@ impl World {
         if self.seed.island > 0 {
             let over = worldgen::island::sea_depth(&self.seed, *x, *y) + r - worldgen::island::DEEP_STOP;
             if over > 0.0 {
-                let dist = (*x * *x + *y * *y).sqrt();
+                let mid = worldgen::island::nearest_middle(&self.seed, *x, *y);
+                let dx = *x - mid.0;
+                let dy = *y - mid.1;
+                let dist = (dx * dx + dy * dy).sqrt();
                 if dist > 1.0 {
-                    *x -= (*x / dist) * over;
-                    *y -= (*y / dist) * over;
+                    *x -= (dx / dist) * over;
+                    *y -= (dy / dist) * over;
                 }
                 hit = true;
             }

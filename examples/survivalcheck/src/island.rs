@@ -151,4 +151,42 @@ pub fn run(c: &mut Check) {
         _ => false,
     };
     c.line(far_ok, "far map reports WATER_Y at sea and non-negative height inland");
+
+    // 9. The small islands: dry in the middle, near and far; the sea between is deep, and pushes a walker back to the island he left
+    let mut n = 0;
+    let mut dry = true;
+    let mut apart = true;
+    let mut back = true;
+    for i in 0..island::ISLETS {
+        let e = island::islet(seed.sh, seed.island, i);
+        if e.kind == island::ISLET_NONE {
+            continue;
+        }
+        n += 1;
+        g.world.stream((e.x / 1000.0).floor() as i32, (e.y / 1000.0).floor() as i32, 0, 0);
+        if island::coast_dist(&seed, e.x, e.y) < island::BEACH || g.world.surface(e.x, e.y) < 0.0 {
+            dry = false;
+        }
+        baker.bake_now(&g.world.pal, &seed, e.x, e.y);
+        match baker.front.ground_at(e.x, e.y) {
+            Some(q) => if q.h < 0.0 { dry = false; },
+            None => dry = false,
+        }
+        // towards the main island: open water, all of it nearer to one shore than the other
+        let l = (e.x * e.x + e.y * e.y).sqrt();
+        let ux = -e.x / l;
+        let uy = -e.y / l;
+        if island::coast_dist(&seed, e.x + ux * (e.r + 3000.0), e.y + uy * (e.r + 3000.0)) > -island::SURF {
+            apart = false;
+        }
+        let mut px = e.x + ux * (e.r + 2000.0);
+        let mut py = e.y + uy * (e.r + 2000.0);
+        let hit = g.world.collide_circle(&mut px, &mut py, 12.0, WATER_Y - 5.0, &mut scratch);
+        let left = ((px - e.x) * (px - e.x) + (py - e.y) * (py - e.y)).sqrt();
+        if !hit || left > e.r + island::DEEP_STOP || island::sea_depth(&seed, px, py) > island::DEEP_STOP + 60.0 {
+            back = false;
+        }
+    }
+    c.line(n > 0 && dry, "small islands are dry land, near and in the far map");
+    c.line(apart && back, "deep water parts the small islands from the main one and pushes a walker back to his own");
 }

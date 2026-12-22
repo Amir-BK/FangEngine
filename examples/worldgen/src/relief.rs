@@ -221,7 +221,7 @@ fn island_envelope(seed: &Seed, x: f64, y: f64) -> f64 {
     if sp <= 0.0 {
         return 0.0;
     }
-    let cd = island::coast_dist(seed, x, y);
+    let cd = island::main_dist(seed.sh, seed.island, x, y); // no mountains on the islets
     let co = smooth(clamp01((cd - ISLAND_COAST_CLEAR) / ISLAND_COAST_RAMP));
     sp * co
 }
@@ -298,7 +298,7 @@ pub fn range_dist(seed: &Seed, x: f64, y: f64) -> f64 {
     if r < clear {
         return clear - r;
     }
-    let cd = island::coast_dist(seed, x, y);
+    let cd = island::main_dist(seed.sh, seed.island, x, y);
     if cd <= ISLAND_COAST_CLEAR {
         return (ISLAND_COAST_CLEAR - cd) + 1000.0;
     }
