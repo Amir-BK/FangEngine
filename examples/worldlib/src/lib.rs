@@ -25,6 +25,7 @@ pub mod furniture;
 pub mod game;
 pub mod gfx;
 pub mod groundcover;
+pub mod grove; // the tall branching trees (Pal::forest)
 pub mod housewalk;
 pub mod interior;
 pub mod nightlights;

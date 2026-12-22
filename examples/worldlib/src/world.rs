@@ -252,6 +252,12 @@ impl World {
         self.drop_all();
     }
 
+    // Tall branching trees in place of the plain ones, with the richer look (Pal::forest); every chunk is dropped.
+    pub fn set_forest(&mut self, on: bool) {
+        self.pal.forest = on && self.pal.rich;
+        self.drop_all();
+    }
+
     // Walk-in houses on or off; every chunk is dropped.
     pub fn set_houses(&mut self, on: bool) {
         self.houses = on;

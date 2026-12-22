@@ -39,14 +39,16 @@ use worldgen::organic::{lot_pad, rpad_distance, town_gates, OGate};
 use worldgen::relief;
 use worldgen::roads::{build_lattice, dir_x, dir_y, floor_div, lot_at, organic_radius, region_of, town_at, Lattice, Lot, Town, TownCache, FOOTPRINT_EXTRA, OMT, OMT_F};
 use worldgen::terrain::{altitude_with, hills_raw, pad_distance, rect_distance, spawn_mask, Cache, BANK, FLAT_ROAD, FLAT_WATER, GUARD, HILL_CAP, NODE, REACH, TOUCH_BANK};
-use worldgen::trees::{tree_style, PINE};
+use worldgen::trees::{TreeStyle, PINE};
 use worldgen::water::{depth, Field};
 use worldgen::zones::{chunk_biome, forest_chunk, lake_with, lakes_near, spot_biome, zone_factor, zone_for_chunk, Lobes, REGION, ZONE_FOREST, ZONE_LAKE, ZONE_PLAIN};
 
 use crate::chunk::{surf, WATER_Y};
 use crate::farmap::Layer;
 use crate::gfx::Pal;
-use crate::scatter::{cactus_chance, cactus_height, far_colour, may_stand, placed_cell, placed_tree, spot_of, steep_at, too_wet, tree_chance, tree_line, AIR_CLEAR, ROAD_CLEAR, STAND_IN_LIFT};
+use crate::eztree;
+use crate::grove;
+use crate::scatter::{cactus_chance, cactus_height, far_colour, may_stand, placed_cell, placed_tree, spot_of, steep_at, too_wet, tree_line, ROAD_CLEAR, STAND_IN_LIFT};
 
 pub const TILE_CHUNKS: i32 = 8;
 pub const TILE_GU: f64 = 8000.0; // a tile's side, game units
@@ -222,6 +224,17 @@ fn stand_in(x: f64, y: f64, ox: f64, oy: f64, ground: f64, height: f64, ratio: f
     }
 }
 
+// The stand-in of a branching tree (grove.rs), `th` high as drawn. Where the band asks for a bigger one it grows wider, and higher only by
+// the root of that and up to what the record can say: such trees nearly touch, so it is the ground between them that has to be covered.
+fn tall_stand_in(x: f64, y: f64, ox: f64, oy: f64, ground: f64, th: f64, scale: f64, ts: &TreeStyle, swamp: bool, col: Color, turn_roll: f64) -> TreeInst {
+    let height = (th * scale.sqrt()).min(grove::TALLEST);
+    let radius = eztree::CROWN_R[grove::species_of(ts, swamp)] * grove::spread_of(ts, swamp) * th * scale;
+    let mut t = stand_in(x, y, ox, oy, ground, height, (radius / height).min(0.6), col, turn_roll);
+    // the lowest bit of the turn: a pine (0) or a round crown (1), see tree.vert
+    t.w = (t.w & 0xfeff) | if grove::species_of(ts, swamp) == eztree::PINE { 0 } else { 256 };
+    t
+}
+
 // The trees an edit file places in the tile (by their own place alone), thinned and enlarged by the band as the others are, by a hash of
 // their place; band 0 holds all.
 fn placed(seed: &Seed, cache: &mut Cache, layer: &Layer, pal: &Pal, tx: i32, ty: i32, band: i32, out: &mut Vec<TreeInst>) {
@@ -265,12 +278,19 @@ fn placed(seed: &Seed, cache: &mut Cache, layer: &Layer, pal: &Pal, tx: i32, ty:
             };
             !lake && forest_chunk(seed, &mut lobes, mx, my)
         };
-        let (ts, swamp, th, _, _) = placed_tree(p.variant, p.x, p.y, if forest { 1.45 } else { 1.0 }, p.size);
+        let hs = if forest { 1.45 } else { 1.0 };
+        let (ts, swamp, _, _, _) = placed_tree(p.variant, p.x, p.y, hs, p.size);
+        let ts = grove::raised(pal, ts, p.x, p.y, hs);
+        let th = if swamp { ts.height * 1.15 } else { ts.height };
         let pine = ts.kind == PINE && !swamp;
         let ratio = if pine { ts.canopy_r / ts.height } else { 0.4 };
         let lift = if pine { 1.0 } else { STAND_IN_LIFT };
         let col = far_colour(pal, ts.kind, swamp, ts.tint * lift);
-        out.push(stand_in(p.x, p.y, ox, oy, g.h, th * scale, ratio, col, roll(gx, gy, 29)));
+        if pal.forest {
+            out.push(tall_stand_in(p.x, p.y, ox, oy, g.h, th, scale, &ts, swamp, col, roll(gx, gy, 29)));
+        } else {
+            out.push(stand_in(p.x, p.y, ox, oy, g.h, th * scale, ratio, col, roll(gx, gy, 29)));
+        }
     }
 }
 
@@ -312,7 +332,7 @@ fn generated(seed: &Seed, cache: &mut Cache, layer: &Layer, pal: &Pal, tx: i32, 
         return;
     }
     // no spot of the tile has a probability above this
-    let most = if tile_biome == DESERT { cactus_chance(DESERT) } else { 0.5 };
+    let most = if tile_biome == DESERT { cactus_chance(DESERT) } else if pal.forest { grove::DENSEST } else { 0.5 };
 
     // the airfields near the tile (only with `clear_air`), and the roads and pads
     let mut air: Vec<Airfield> = Vec::new();
@@ -374,11 +394,11 @@ fn generated(seed: &Seed, cache: &mut Cache, layer: &Layer, pal: &Pal, tx: i32, 
             let chunk = ((jj / 5) * TILE_CHUNKS + ii / 5) as usize;
             let in_forest = forest[chunk];
             // a tree, or in the desert a saguaro (one of the two is 0)
-            if rt >= (tree_chance(in_forest, bi) + cactus_chance(bi)) * keep_b {
+            if rt >= (grove::chance(pal, in_forest, bi) + cactus_chance(bi)) * keep_b {
                 continue;
             }
             // off the roads and the pads, and (with `clear_air`, as the chunks keep) away from a runway, an apron and the airfield's track
-            let air_clear = clear_of_all(&air, organic, x, y, AIR_CLEAR); // true with no airfields gathered
+            let air_clear = clear_of_all(&air, organic, x, y, grove::air_room(pal)); // true with no airfields gathered
             if !may_stand(ground.road_near(chunk, x, y), ground.on_pad(chunk, x, y), air_clear) {
                 continue;
             }
@@ -412,7 +432,7 @@ fn generated(seed: &Seed, cache: &mut Cache, layer: &Layer, pal: &Pal, tx: i32, 
                 }
             }
             let hs = if in_forest { 1.45 } else { 1.0 };
-            let ts = tree_style(x, y, hs);
+            let ts = grove::style(pal, x, y, hs);
             let swamp = bi == SWAMP;
             let mut height = ts.height * scale;
             if swamp {
@@ -428,6 +448,10 @@ fn generated(seed: &Seed, cache: &mut Cache, layer: &Layer, pal: &Pal, tx: i32, 
                 col = pal.saguaro;
             }
             if gone.gone(edits::TREE, x, y) {
+                continue;
+            }
+            if pal.forest && bi != DESERT {
+                out.push(tall_stand_in(x, y, ox, oy, g.h, height / scale, scale, &ts, swamp, col, roll(gx, gy, 29)));
                 continue;
             }
             out.push(stand_in(x, y, ox, oy, g.h, height, ratio, col, roll(gx, gy, 29)));
