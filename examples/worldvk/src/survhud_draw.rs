@@ -80,7 +80,7 @@ impl SurvHud {
     // Dusk, night or dawn, under the clock and the objective.
     fn line(&self, gpu: &mut Gpu, l: &Layout) {
         if self.message_left > 0.0 {
-            word(gpu, l, l.w / 2, (96.0 * l.u) as i32, self.message, WHITE, self.message_left.min(1.0));
+            word(gpu, l, l.w / 2, (112.0 * l.u) as i32, self.message, WHITE, self.message_left.min(1.0));
         }
     }
 
@@ -240,11 +240,15 @@ impl SurvHud {
                 if over {
                     gpu.hud_panel(all.x, all.y, all.w, all.h, WHITE, 0.2);
                 }
-                gpu.hud_label(all.x, all.y + l.pad / 4, l.text, WHITE, 1.0, "T");
+                gpu.hud_label(all.x, all.y + l.pad / 4, l.text, WHITE, 1.0, "E");
                 gpu.hud_label(all.x + 11 * l.text, all.y + l.pad / 4, l.text, GREY, 1.0, "take all");
             }
         }
-        about(gpu, &l, told, self.in_found, self.carry.is_some());
+        let found = match &s.loot.container {
+            Some(c) => Some(c.items.len()),
+            None => None,
+        };
+        about(gpu, &l, told, self.in_found, self.carry.is_some(), found);
         // what is being dragged or carried, then the pointer over everything
         if let Some(i) = self.drag {
             if let Some(st) = s.bag.slot(i) {
@@ -261,14 +265,22 @@ impl SurvHud {
 }
 
 // Under the windows: what the marked thing is and does, and the keys.
-fn about(gpu: &mut Gpu, l: &Layout, told: Option<Stack>, in_found: bool, carrying: bool) {
+fn about(gpu: &mut Gpu, l: &Layout, told: Option<Stack>, in_found: bool, carrying: bool, found: Option<usize>) {
     let lower = if l.found.w > 0 { (l.bag.y + l.bag.h).max(l.found.y + l.found.h) } else { l.bag.y + l.bag.h };
-    let hint = if in_found {
-        "E or click take   T take all   I close"
-    } else if carrying {
-        "M or E put down   I close"
+    let hint = if carrying {
+        if found.is_some() { "M or Enter put down   I close" } else { "M or E put down   I close" }
     } else {
-        "E use   M move   X drop   I close"
+        match found {
+            Some(0) => "Enter use   X drop   E close",
+            Some(_) => {
+                if in_found {
+                    "Enter or click take   E take all   I close"
+                } else {
+                    "Enter use   M move   X drop   E take all"
+                }
+            }
+            None => "E use   M move   X drop   I close",
+        }
     };
     let mut title = String::new();
     let mut what = String::new();
@@ -392,10 +404,7 @@ fn clock(gpu: &mut Gpu, s: &Survival, l: &Layout) {
     let text = format!("day {}  {}", s.clock.day, s.clock.label());
     let y = (22.0 * l.u) as i32;
     word(gpu, l, l.w / 2, y, &text, WHITE, 0.9);
-    let objective: Option<String> = None; // JOIN(night): let objective = Some(s.objective());
-    if let Some(o) = objective {
-        word(gpu, l, l.w / 2, y + 12 * l.text, &o, GREY, 0.9);
-    }
+    word(gpu, l, l.w / 2, y + 12 * l.text, &s.objective(), GREY, 0.9);
 }
 
 fn row_high(l: &Layout) -> i32 {

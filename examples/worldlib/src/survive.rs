@@ -283,7 +283,8 @@ impl Survival {
             attack_now: free && clicked & BUTTON_LEFT != 0,
             aim: self.player.aiming,
             reload: pressed & KEY_R != 0,
-            interact: free && pressed & KEY_E != 0, // with a window open E is the window's (survhud.rs)
+            // with only the bag open E is the window's (survhud.rs); with a container open it is loot's
+            interact: pressed & KEY_E != 0 && !(self.bag_open && self.loot.container.is_none()),
             interact_held: input.keys & KEY_E != 0,
             wheel: if free { input.wheel } else { 0 },
         };

@@ -3,16 +3,18 @@
 // windows ask for things with Survival::act. Owner: the screen slice. Screen holds one, gives it every frame's input and size and
 // draws it in its clean overlay.
 //
-// With a window open (I, or a searched container): the mouse moves a pointer, click selects a pocket, double click or E uses it
-// (a weapon or anything else: takes it in hand), drag moves a stack, X drops the marked pocket (survive.rs), M picks a stack up
-// and puts it down with the arrows, a click or E on a found thing takes it, T or the "Take all" line takes everything, I or
-// Escape closes (Escape: main.rs). The figure stands while a window is open, so the arrows and WASD only move the mark.
+// With a window open (I, or a searched container): the mouse moves a pointer, click selects a pocket, double click uses it (a
+// weapon or anything else: takes it in hand), drag moves a stack, X drops the marked pocket, M picks a stack up and puts it down
+// with the arrows, I or Escape closes (Escape: main.rs). Enter acts on the mark: it takes the marked found thing, or uses the
+// marked pocket. A click takes a found thing, the "take all" line takes everything. E: with only the bag open it is like Enter;
+// with a container open it is not the screen's at all (survive_loot.rs: take all, or close an empty one). The figure stands while
+// a window is open, so the arrows and WASD only move the mark.
 //
 // Test switches (environment), for scripted runs without a person: FANG_SURVHUD_LOG=1 writes what happened, and the bag, to
 // stderr. FANG_SURVHUD_DEMO=found,search,low,die,carry makes a state that nothing in a script can reach yet, once, on the first
 // frame: a searched container, a search under way, a hurt and bleeding player, a dead one, a few things in the bag.
 
-use fang::host::{Input, BUTTON_LEFT, KEY_DOWN, KEY_E, KEY_LEFT, KEY_M, KEY_RIGHT, KEY_T, KEY_UP};
+use fang::host::{Input, BUTTON_LEFT, KEY_BRAKE, KEY_DOWN, KEY_E, KEY_LEFT, KEY_M, KEY_RESTART, KEY_RIGHT, KEY_UP};
 use survival::bag::{Stack, POCKETS};
 use survival::item::{self, Kind};
 use worldlib::game::Game;
@@ -300,10 +302,6 @@ impl SurvHud {
         if s.ui_open() && !s.player.on_foot {
             s.act(Action::Close);
         }
-        // a searched container comes with the bag beside it, so that I closes both and X drops
-        if s.loot.container.is_some() {
-            s.bag_open = true;
-        }
         if !s.ui_open() || s.dead || !s.player.on_foot {
             self.open = false;
             self.drag = None;
@@ -380,7 +378,7 @@ impl SurvHud {
         self.keys(s, pressed, n);
     }
 
-    // The arrows (and WASD), E, M and T.
+    // The arrows (and WASD), Enter, E, M and X.
     fn keys(&mut self, s: &mut Survival, pressed: u64, n: usize) {
         let dx: i32 = if pressed & KEY_LEFT != 0 { -1 } else if pressed & KEY_RIGHT != 0 { 1 } else { 0 };
         let dy: i32 = if pressed & KEY_UP != 0 { -1 } else if pressed & KEY_DOWN != 0 { 1 } else { 0 };
@@ -431,7 +429,9 @@ impl SurvHud {
                 }
             }
         }
-        if pressed & KEY_E != 0 {
+        // E is the screen's only without a container (with one it is loot's: take all, or close)
+        let act = pressed & KEY_RESTART != 0 || (pressed & KEY_E != 0 && s.loot.container.is_none());
+        if act {
             if self.in_found {
                 if self.found_at < n {
                     s.act(Action::Take(self.found_at));
@@ -450,8 +450,9 @@ impl SurvHud {
                 }
             }
         }
-        if pressed & KEY_T != 0 && n > 0 {
-            s.act(Action::TakeAll);
+        // survive.rs drops on X with the bag open; a container shows the bag without it being open
+        if pressed & KEY_BRAKE != 0 && s.loot.container.is_some() && !s.bag_open {
+            s.act(Action::Drop(s.selected));
         }
     }
 
@@ -510,7 +511,6 @@ fn demo(s: &mut Survival, what: &str) {
             items.push(Stack { item: item::AMMO_9, count: 15 });
             items.push(Stack { item: item::BANDAGE, count: 3 });
             s.loot.container = Some(Container { title: "Kitchen cupboard", items: items });
-            s.bag_open = true;
         } else if part == "search" {
             s.loot.search = Some(Search { done: 1.6, need: 2.5 });
         } else if part == "low" {
