@@ -152,6 +152,9 @@ pub fn bush_spot(ctx: &Ctx, hn: &[f32; 121], obs: &[Obstacle], keep: &[[f64; 6]]
     if h < WATER_Y + 5.0 || (ctx.seed.relief && h > 3000.0) {
         return None;
     }
+    if ctx.seed.island > 0 && worldgen::island::coast_dist(&ctx.seed, x, y) < worldgen::island::BEACH * 0.75 {
+        return None;
+    }
     for i in 0..obs.len() {
         let o = &obs[i];
         if o.kind == KIND_BOX || o.kind == KIND_FENCE || o.kind == KIND_POLE {
@@ -428,6 +431,9 @@ pub fn add_scatter(b: &mut Batch, ctx: &Ctx, pal: &Pal, hn: &[f32; 121], obs: &m
             let ly = y - oy;
             let h = surf(hn, lx, ly);
             if too_wet(h) {
+                continue;
+            }
+            if ctx.seed.island > 0 && !is_rock && worldgen::island::coast_dist(&ctx.seed, x, y) < worldgen::island::BEACH * 0.75 {
                 continue;
             }
             // the mountain layer's tree line

@@ -16,7 +16,7 @@ use fang::math::{atan2, clamp, cos, sin, Mat4, Quat, Vec3, PI};
 use fang::render::Renderer;
 use flightlib::an2::{An2, Part, Pose, DISC_ALPHA};
 use flightlib::geom::CRASH_POINTS;
-use flightlib::helicopter;
+use flightlib::helicopter::{self, HeliControls, HeliState};
 use fang::skin::SkinMesh;
 use flightlib::model::{CameraKind, Controls, Crash, FlatGround, Ground, Plane, Surface, VirtualStick};
 use flightlib::pilot::{heading_rudder, wrap_pi, Pilot};
@@ -392,7 +392,7 @@ impl Flight {
         self.aboard = true;
         self.settled = false;
         self.ctl = Controls::new();
-        self.ctl.assist = true;
+        self.ctl.assist = self.helicopter.is_none();
         self.ctl.flaps = self.plane.flaps;
         self.player = Player::new();
         self.player.board(&self.plane);
@@ -417,6 +417,9 @@ impl Flight {
         self.plane.omega = Vec3::ZERO;
         if self.helicopter.is_some() {
             self.plane.rpm = 0.0;
+            self.plane.power = 0.0;
+            self.plane.throttle = 0.0;
+            self.plane.heli = Some(HeliState::new());
         }
         let (x, y) = self.model_to_game(DOOR_X, DOOR_Z);
         let (px, py, _pz) = self.pos_game();
@@ -490,10 +493,25 @@ impl Flight {
         {
             let g = WorldGround::new(&*world, self.near, self.origin);
             if self.helicopter.is_some() {
+                if rising & KEY_B != 0 {
+                    self.ctl.assist = !self.ctl.assist;
+                }
+                self.stick.sensitivity = (1.0 / 90.0) * mouse_scale;
+                self.stick.feed(input.mouse_dx(), input.mouse_dy(), dt);
                 let axis = |a: bool, b: bool| -> f32 { (if a { 1.0 } else { 0.0 }) - (if b { 1.0 } else { 0.0 }) };
-                let lift = axis(input.thrust() || input.page_up(), input.ctrl() || input.brake() || input.page_down());
-                let cyclic = Vec3::new(axis(input.right(), input.left()), lift, axis(input.down(), input.up()));
-                self.plane.step_helicopter(dt, cyclic, axis(input.strafe_right(), input.strafe_left()), &g);
+                let pitch = clamp(self.stick.elevator() + 0.78 * axis(input.down(), input.up()), -1.0, 1.0);
+                let roll = clamp(self.stick.aileron() + 0.80 * axis(input.right(), input.left()), -1.0, 1.0);
+                let yaw = axis(input.strafe_right(), input.strafe_left());
+                let coll = axis(input.thrust() || input.page_up(), input.ctrl() || input.brake() || input.page_down());
+                let hc = HeliControls {
+                    pitch: pitch,
+                    roll: roll,
+                    yaw: yaw,
+                    collective: coll,
+                    trim_notches: input.wheel(),
+                    auto_hover: self.ctl.assist,
+                };
+                self.plane.step_helicopter(dt, &hc, &g);
             } else {
                 self.plane.step(dt, &drive, &g);
             }
@@ -503,8 +521,20 @@ impl Flight {
         self.eye = eye;
         if self.helicopter.is_some() && self.cam_kind == CameraKind::Chase {
             let ahead = self.plane.drawn_pos() - eye;
-            let offset = Vec3::new(-ahead.z, 0.0, ahead.x).normalized() * 2.8;
-            self.eye = self.plane.drawn_pos().lerp(eye, 0.64) + Vec3::new(0.0, 1.25, 0.0) + offset;
+            let h2 = ahead.x * ahead.x + ahead.z * ahead.z;
+            let side = if h2 > 0.25 {
+                Vec3::new(-ahead.z, 0.0, ahead.x) * (1.0 / h2.sqrt())
+            } else {
+                let r = self.plane.model_matrix();
+                let mut s = Vec3::new(r.m[0], 0.0, r.m[2]);
+                if s.length_sq() > 1.0e-4 {
+                    s = s.normalized();
+                } else {
+                    s = Vec3::new(1.0, 0.0, 0.0);
+                }
+                s
+            };
+            self.eye = self.plane.drawn_pos().lerp(eye, 0.64) + Vec3::new(0.0, 1.25, 0.0) + side * 2.8;
         }
         self.tgt = tgt;
         self.up = up;
@@ -706,7 +736,7 @@ impl Flight {
             if !v.prop {
                 return Vec::new(); // unobstructed pilot view
             }
-            return vec![helicopter::part(mesh, self.plane.prop_angle)];
+            return vec![helicopter::part(mesh, self.plane.drawn_prop_angle())];
         }
         self.an2.parts(&v.pose, v.rpm, v.low, v.prop)
     }

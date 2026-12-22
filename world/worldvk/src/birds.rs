@@ -79,6 +79,7 @@ pub struct Birds {
     flocks: [Flock; FLOCKS],
     sh: u32,
     relief: bool,
+    island: u32,
     at: (i32, i32), // the camera's cell when the places were chosen
     chosen: bool,
     placed: u64, // flocks placed (for the report)
@@ -163,7 +164,7 @@ fn floor_at(seed: &Seed, x: f64, y: f64) -> f64 {
             let mask = spawn_mask(px, py);
             let mut h = altitude_with(seed.sh, px, py, ALTITUDE_REACH) + hills_raw(seed.sh, px, py, 0.0, 1.0).min(HILL_CAP * REACH) * mask;
             if seed.relief {
-                h += relief::height_at(seed.sh, px, py);
+                h += relief::height(seed, px, py);
             }
             top = top.max(h);
         }
@@ -207,7 +208,7 @@ impl Birds {
         };
         let (groups, local) = c.limits();
         eprintln!("worldvk: birds: {} in {} flocks of up to {}, simulated on the GPU (the device allows {} work groups a dispatch, {} invocations a group)", total, slots, per, groups, local);
-        Birds { total: total, per: per, slots: slots, buffers: buffers, binds: binds, drawer: drawer, current: 0, flocks: [NO_FLOCK; FLOCKS], sh: 0, relief: false, at: (0, 0), chosen: false, placed: 0, steps: 0 }
+        Birds { total: total, per: per, slots: slots, buffers: buffers, binds: binds, drawer: drawer, current: 0, flocks: [NO_FLOCK; FLOCKS], sh: 0, relief: false, island: 0, at: (0, 0), chosen: false, placed: 0, steps: 0 }
     }
 
     // The camera's place on the ground, game units.
@@ -271,12 +272,13 @@ impl Birds {
     // Once a frame, before begin_frame: the places for the camera, and one step of `dt` seconds of every flock, queued for the GPU.
     pub fn update(&mut self, gpu: &mut Gpu, game: &Game, dt: f32) {
         let seed = game.world.seed;
-        if !self.chosen || seed.sh != self.sh || seed.relief != self.relief {
+        if !self.chosen || seed.sh != self.sh || seed.relief != self.relief || seed.island != self.island {
             for i in 0..FLOCKS {
                 self.flocks[i].live = false;
             }
             self.sh = seed.sh;
             self.relief = seed.relief;
+            self.island = seed.island;
             self.chosen = false;
         }
         let (px, py) = Birds::camera(game);

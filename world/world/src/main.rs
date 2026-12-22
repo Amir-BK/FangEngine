@@ -38,6 +38,16 @@ fn env_on(name: &str) -> bool {
 }
 
 // True if an environment variable is set to 0 (FANG_AIRFIELD=0, FANG_COLLIDE=0 turn those off).
+fn env_float(name: &str) -> Option<f64> {
+    match std::env::var(name) {
+        Ok(v) => match v.trim().parse::<f64>() {
+            Ok(n) => Some(n),
+            Err(_) => None,
+        },
+        Err(_) => None,
+    }
+}
+
 fn env_off(name: &str) -> bool {
     match std::env::var(name) {
         Ok(v) => v.trim() == "0",
@@ -58,6 +68,15 @@ fn main() {
 
     // FANG_AIRFIELD=0: no airfields (key G does nothing); FANG_COLLIDE=0: buildings, trunks and rocks do not stop anyone; FANG_RELIEF=1: the mountain layer (off by default)
     let mut game = Game::with_options(world::R_MAX, !env_off("FANG_AIRFIELD"), !env_off("FANG_COLLIDE"), env_on("FANG_RELIEF"));
+    // Island mode: on by default in survival; FANG_ISLAND=0 turns it off, FANG_ISLAND=1 or FANG_ISLAND_KM=k turns it on anywhere.
+    let survival = env_on("FANG_SURVIVAL");
+    if env_off("FANG_ISLAND") {
+        game.set_island(0);
+    } else if let Some(km) = env_float("FANG_ISLAND_KM") {
+        game.set_island(worldgen::island::radius_from_km(km));
+    } else if env_on("FANG_ISLAND") || survival {
+        game.set_island(worldgen::island::DEFAULT_RADIUS);
+    }
     // FANG_HOUSES=1: the houses near the camera have rooms one can walk into (worldlib's housewalk.rs)
     if env_on("FANG_HOUSES") {
         game.enable_houses();

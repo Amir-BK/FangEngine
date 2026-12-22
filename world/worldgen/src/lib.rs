@@ -17,6 +17,7 @@ pub mod houserooms;
 pub mod housestairs;
 pub mod housewalls;
 pub mod housewfc;
+pub mod island;
 pub mod noise;
 pub mod organic;
 pub mod outposts;

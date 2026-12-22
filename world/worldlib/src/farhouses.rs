@@ -204,6 +204,12 @@ fn lot_alt(seed: &Seed, lakes: &Vec<Lake>, x: f64, y: f64) -> f64 {
         let l = lakes[k];
         d = d.min(((x - l.x) * (x - l.x) + (y - l.y) * (y - l.y)).sqrt() - l.r * LAKE_SHARE);
     }
+    if seed.island > 0 {
+        let cd = worldgen::island::coast_dist(seed, x, y).max(0.0);
+        if cd < d {
+            d = cd;
+        }
+    }
     altitude_with(seed.sh, x, y, d)
 }
 
@@ -249,6 +255,9 @@ pub fn build_tile(seed: &Seed, cache: &mut Cache, layer: &Layer, pal: &Pal, tx: 
             let lcx = (lot.x * OMT) as f64;
             let lcy = (lot.y * OMT) as f64;
             if lcx < ox || lcx >= x1 || lcy < oy || lcy >= y1 {
+                continue;
+            }
+            if seed.island > 0 && !worldgen::island::on_land(seed, lcx, lcy, worldgen::island::BEACH + 600.0) {
                 continue;
             }
             if organic && in_town(&towns, true, lcx, lcy, 200.0) {
