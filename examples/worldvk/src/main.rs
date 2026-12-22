@@ -21,7 +21,8 @@
 // Far view: FANG_VK_MAXVIEW=n (the farthest - and + go, default 48, at most 64; it sizes the chunk store), FANG_VK_DETAIL=n (chunks farther than n from
 // the camera are the far variant, default 16), FANG_VK_STREAM_MS=n (window: chunk-building budget per frame, default 2). Airfields (key G goes to the
 // nearest) and collision: FANG_AIRFIELD=0 and FANG_COLLIDE=0 turn them off; FANG_RELIEF=1 adds the mountain layer (worldgen's relief.rs; off by default, and then every frame is as before). The An-2 (worldlib's flight.rs) stands on the apron of the airfield the figure arrives at (F boards it near the plane): FANG_AUTOPILOT=takeoff|circuit flies it by script (take-off, or take-off, a left-hand circuit and a landing on the same strip), FANG_FLIGHT_CAM=chase|cockpit|flyby picks the camera it starts with (key V cycles), and the plane is skinned on the CPU into the dynamic vertex buffer like the figure. Window measurement: FANG_VK_SECONDS=n (leave after n seconds), FANG_VK_STILL_SECONDS=n
-// (hold the script back and fill the view first), FANG_VK_SCRIPT_MS=1 (script times in milliseconds), FANG_VK_SLOW_MS=n (report frames slower than n ms).
+// (hold the script back and fill the view first), FANG_VK_SCRIPT_MS=1 (script times in milliseconds), FANG_VK_SLOW_MS=n (report frames slower than n ms,
+// when the run is over), FANG_VK_HIST_AFTER=n (the end's counts of slow frames and the five worst begin n seconds into the script, default 5; frames.rs).
 // FANG_VK_FAR=1 (with FANG_RELIEF=1 for something to see): the distant terrain, a ray-marched height map out to about 16 km behind the chunks, with sun shadows and haze (off by default; for the GPU path, see fangvk/README.md). FANG_VK_SUN=azimuth,elevation (degrees) moves the sun.
 // FANG_VK_TREES=1 (with FANG_VK_FAR=1; off by default, and then every frame is as before): stand-in trees beyond the chunks, FANG_VK_TREES_KM=k (radius, default 12,
 // at most 16) and FANG_VK_TREES_RATE=n (tiles built a frame, default 2); see trees.rs. The same switch brings the stand-in houses of the towns
@@ -51,6 +52,7 @@ use worldlib::game::{push_label, push_value, Game, HudText, FOG, MOUSE_SENS, SKY
 use worldlib::onslaught::{BUCKETS, POSES};
 use worldlib::world;
 
+mod frames;
 mod trees;
 
 const DEFAULT_WIDTH: i32 = 1280;
@@ -445,6 +447,7 @@ struct Scene {
     air_placed: bool,     // the host placed an airfield ahead of need this frame: the stand-ins make nothing (trees.rs)
     light: Vec3,          // towards the sun
     range: u8,            // FANG_VK_RANGE: this frame shows distance, 1 in black, 2 in white (0: the usual picture)
+    split: frames::Split, // where this frame's `record` went (frames.rs)
 }
 
 impl Scene {
@@ -479,6 +482,29 @@ impl Scene {
             tree_far: if env_on("FANG_VK_FAR") && env_on("FANG_VK_TREES") { trees::far_plane() } else { 0.0 },
             light: sun_direction(env_on("FANG_VK_FAR")),
             range: 0,
+            split: frames::NO_SPLIT,
+        }
+    }
+
+    // Stand-in tiles built and far maps swapped in so far (frames.rs says which frame did).
+    fn tiles_built(&self) -> u64 {
+        let mut n = 0;
+        if let Some(t) = self.trees.as_ref() {
+            n += t.built_tiles;
+        }
+        if let Some(h) = self.houses.as_ref() {
+            n += h.built_tiles;
+        }
+        if let Some(r) = self.roads.as_ref() {
+            n += r.built_tiles;
+        }
+        n
+    }
+
+    fn swaps(&self) -> u64 {
+        match self.far.as_ref() {
+            Some(fv) => fv.swapped.len() as u64,
+            None => 0,
         }
     }
 
@@ -531,6 +557,7 @@ impl Scene {
         self.t_prepare = 0;
         self.t_pose = 0;
         self.t_fill = 0;
+        self.split = frames::NO_SPLIT;
         if game.onslaught.on && !self.announced {
             self.announced = true;
             let (hi, lo) = game.onslaught.triangle_counts();
@@ -544,23 +571,28 @@ impl Scene {
             self.t_prepare = micros(t);
         }
         if self.far_on {
+            let t = Instant::now();
             if self.far.is_none() {
                 self.far = Some(FarView::new(gpu, game));
             }
             if let Some(fv) = self.far.as_mut() {
                 fv.update(gpu, game);
             }
+            self.split.far = micros(t);
         }
         if self.trees_on {
             // the stand-in trees beyond the chunks: tiles are kept between frames (before begin_frame: they upload); one airfield step or town
             // plan a frame is made for them (trees.rs)
             let mut may_make = !self.air_placed;
+            let t = Instant::now();
             if self.trees.is_none() {
                 self.trees = Some(trees::TreeField::new(gpu, game, 0));
             }
             if let (Some(tf), Some(fv)) = (self.trees.as_mut(), self.far.as_ref()) {
                 tf.update(gpu, game, &fv.baker.front, self.tree_fill, &mut may_make);
             }
+            self.split.trees = micros(t);
+            let t = Instant::now();
             if !env_off("FANG_VK_HOUSES") {
                 if self.houses.is_none() {
                     self.houses = Some(trees::TreeField::new(gpu, game, 1));
@@ -569,6 +601,8 @@ impl Scene {
                     hf.update(gpu, game, &fv.baker.front, self.tree_fill, &mut may_make);
                 }
             }
+            self.split.houses = micros(t);
+            let t = Instant::now();
             if !env_off("FANG_VK_ROADS") {
                 if self.roads.is_none() {
                     self.roads = Some(trees::TreeField::new(gpu, game, 2));
@@ -577,6 +611,7 @@ impl Scene {
                     rf.update(gpu, game, &fv.baker.front, self.tree_fill, &mut may_make);
                 }
             }
+            self.split.roads = micros(t);
         }
         let far_radius = match self.far.as_ref() {
             Some(fv) => fv.radius,
@@ -591,9 +626,12 @@ impl Scene {
             env.fog_start = 0.0;
             env.fog_end = RANGE_END;
         }
+        let t = Instant::now();
         if let Err(e) = gpu.begin_frame(&self.camera, &env) {
             fail("begin_frame", e);
         }
+        self.split.begin = sub0(micros(t), gpu.stats.wait_us);
+        let t = Instant::now();
         if let Some(fv) = self.far.as_ref() {
             fv.draw(gpu, &self.camera, game, &env);
         }
@@ -606,6 +644,8 @@ impl Scene {
                 }
             }
         }
+        self.split.chunks = micros(t);
+        let t = Instant::now();
         if let Some(tf) = self.trees.as_mut() {
             tf.draw(gpu, game);
         }
@@ -615,6 +655,8 @@ impl Scene {
         if let Some(rf) = self.roads.as_mut() {
             rf.draw(gpu, game);
         }
+        self.split.standins = micros(t);
+        let t = Instant::now();
         if game.character_visible() {
             let model = game.ch.pose(game.ox, game.oy);
             self.skin_verts.clear();
@@ -644,6 +686,7 @@ impl Scene {
                 }
             }
         }
+        self.split.dynamic = micros(t);
     }
 
     // The onslaught zombies and the shots' tracers. Shared poses: each bucket in use is skinned once into its region of the
@@ -870,12 +913,13 @@ struct Timing {
 }
 
 impl Timing {
-    fn report(&mut self) {
+    // Every 120 frames one line, into `out`: it is written when the run is over, so that writing is not measured.
+    fn report(&mut self, out: &mut Vec<String>) {
         if !self.on || self.frames < 120 {
             return;
         }
         let n = self.frames as u64;
-        eprintln!(
+        out.push(format!(
             "worldvk: per frame (us, mean of {}): game {} upload {} record {} submit {} gpu-wait {} readback {} hud {} pipe {}; {} triangles; horde sim {} prepare {} pose {} fill {} (the last three are part of record)",
             n,
             self.update / n,
@@ -891,7 +935,7 @@ impl Timing {
             self.prepare / n,
             self.pose / n,
             self.fill / n
-        );
+        ));
         *self = Timing { on: true, frames: 0, update: 0, upload: 0, record: 0, submit: 0, wait: 0, readback: 0, hud: 0, present: 0, triangles: 0, sim: 0, prepare: 0, pose: 0, fill: 0 };
     }
 }
@@ -919,6 +963,7 @@ fn run_offscreen(width: i32, height: i32) {
         None => 0,
     };
     let mut frame: i64 = 0;
+    let mut timing_lines: Vec<String> = Vec::new();
 
     loop {
         let input = match host.poll() {
@@ -969,7 +1014,10 @@ fn run_offscreen(width: i32, height: i32) {
         host.present(&fb);
         timing.present += micros(t);
         timing.frames += 1;
-        timing.report();
+        timing.report(&mut timing_lines);
+    }
+    for line in timing_lines.iter() {
+        eprintln!("{}", line);
     }
     if let Some(fv) = scene.far.as_ref() {
         fv.report();
@@ -1329,6 +1377,11 @@ fn run_window(width: i32, height: i32, explicit_size: bool) {
         None => WARMUP_FRAMES,
     };
     let mut frame: u64 = 0;
+    let hist_after = match env_number("FANG_VK_HIST_AFTER") {
+        Some(n) => n.max(0) as f64,
+        None => 5.0,
+    };
+    let mut log = frames::FrameLog::new(slow_ms, WARMUP_FRAMES, hist_after);
     let mut last_ms: f64 = 16.0;
     // the clocks of the script and of FANG_VK_SECONDS start here, after the window, the device and the first chunks exist
     let run_start = Instant::now();
@@ -1475,6 +1528,9 @@ fn run_window(width: i32, height: i32, explicit_size: bool) {
         let t = Instant::now();
         game.update_horde(&input);
         let sim_us = micros(t);
+        let tiles_before = scene.tiles_built();
+        let swaps_before = scene.swaps();
+        let work_before = gpu.work;
 
         let t = Instant::now();
         scene.upload(&mut gpu, &mut game);
@@ -1528,9 +1584,33 @@ fn run_window(width: i32, height: i32, explicit_size: bool) {
         let ms = (now.duration_since(last).as_micros() as f64) / 1000.0;
         last = now;
         last_ms = ms;
-        if slow_ms > 0.0 && ms >= slow_ms && frame >= WARMUP_FRAMES {
-            eprintln!("worldvk: slow frame {}: {:.1} ms (game {} stream {} [airfield {} longest build {}] upload {} record {} wait {} acquire {} submit {} present {} hud {} us, {} chunks built)", frame, ms, game_us, stream_us, air_us, build_us, upload_us, record_us, gpu.stats.wait_us, gpu.stats.acquire_us, gpu.stats.submit_us, gpu.stats.present_us, hud_us, built_now);
-        }
+        let work = gpu.work;
+        log.add(&frames::Frame {
+            frame: frame,
+            at_s: if script_started { script_t0.elapsed().as_secs_f64() } else { -1.0 },
+            ms: ms,
+            poll: poll_us,
+            game: game_us,
+            sim: sim_us,
+            stream: stream_us,
+            air: air_us,
+            longest_build: build_us,
+            upload: upload_us,
+            record: record_us,
+            wait: gpu.stats.wait_us,
+            acquire: gpu.stats.acquire_us,
+            submit: gpu.stats.submit_us,
+            present: gpu.stats.present_us,
+            hud: hud_us,
+            built: built_now,
+            split: scene.split,
+            tiles: scene.tiles_built() - tiles_before,
+            blocks: work.blocks - work_before.blocks,
+            block_us: work.block_us - work_before.block_us,
+            flush_us: work.flush_us - work_before.flush_us,
+            bytes: work.bytes - work_before.bytes,
+            swaps: scene.swaps() - swaps_before,
+        });
         hud_count += 1;
         hud_sum_ms += ms;
         if ms > hud_peak_ms {
@@ -1606,6 +1686,7 @@ fn run_window(width: i32, height: i32, explicit_size: bool) {
     }
     // the cursor is free during the report and the GPU teardown
     window.set_capture(false);
+    log.print_slow();
 
     let pool = gpu.pool_stats();
     let n = stats.frames.max(1);
@@ -1677,5 +1758,6 @@ fn run_window(width: i32, height: i32, explicit_size: bool) {
     if let Some(rf) = scene.roads.as_ref() {
         rf.report();
     }
+    log.print_histogram();
     // the GPU resources go when `gpu` is dropped (then the window closes)
 }
