@@ -22,6 +22,9 @@ const TOP: f32 = 520.0; // the highest tops, 1560 m
 const COVER: f32 = 0.3; // FANG_VK_CLOUD_COVER: the fraction of the ground with cloud above it
 const TIME_PERIOD: f64 = 19200.0; // seconds: cloud.frag's WIND (1.6, -0.4) moves (4, -1) PERIODs in it
 pub const SUN_COLOUR: [f32; 3] = [1.0, 0.955, 0.87]; // the scenery has no sun colour of its own (its light is white, a little warm in the sky's glow)
+// The share of the sky's colour that lights a cloud from around, at its base and at its top.
+const AT_BASE: [f32; 3] = [0.71, 0.73, 0.76];
+const AT_TOP: [f32; 3] = [0.87, 0.88, 0.90];
 // How the pass is blended. The colour is premultiplied (ONE, ONE_MINUS_SRC_ALPHA). The alpha is "coverage over": on a target whose
 // alpha is 1 (master's) it stays 1, and on one whose alpha says how much a pixel glows (1 none) a cloud takes the glow away.
 // Nothing reads the destination's alpha.
@@ -494,8 +497,8 @@ impl CloudPass {
         for k in 0..3 {
             let high = (fog[k] + (sky[k] - fog[k]) * 0.35) * around;
             p[40 + k] = sun[k] * direct;
-            p[44 + k] = high * [0.71, 0.73, 0.76][k];
-            p[48 + k] = high * [0.87, 0.88, 0.90][k];
+            p[44 + k] = high * AT_BASE[k];
+            p[48 + k] = high * AT_TOP[k];
         }
     }
 
