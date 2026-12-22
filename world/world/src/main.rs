@@ -2,7 +2,7 @@
 // camera (character mode, the default), or fly over it (free-fly mode). The controls are listed in worldlib's game.rs.
 // The terrain, roads, lots, biomes, trees and colours come from worldgen (a port of the game's generators); worldlib has the
 // geometry, the figure and its camera, the modes, the chunk ring and the HUD. This file is the software-rasterized picture of
-// it, 640 x 360 (examples/worldvk draws the same world with Vulkan).
+// it, 640 x 360 (world/worldvk draws the same world with Vulkan).
 
 use fang::batch::Batch;
 use fang::host::Host;

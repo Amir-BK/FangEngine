@@ -1,4 +1,4 @@
-// Fang world on Vulkan: the same world, controls, HUD and seeds as examples/world, drawn by the GPU backend (fangvk) at
+// Fang world on Vulkan: the same world, controls, HUD and seeds as world/world, drawn by the GPU backend (fangvk) at
 // 1280 x 720 with multisampling, per-fragment lighting and fog, and a sky. worldlib has everything that is not drawing; this file
 // uploads each streamed chunk's batch as a GPU mesh and skins the figure on the CPU into the dynamic vertex buffer. Two ways to run:
 //   offscreen (the default): the finished frame is read back, the HUD drawn on it by the CPU, and it goes down the FANG protocol

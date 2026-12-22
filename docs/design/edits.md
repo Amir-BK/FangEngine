@@ -70,7 +70,7 @@ Nothing stops a thing from being placed on a road or in a wall; the check says i
 
 ## Checking a file
 
-`examples/editcheck`, wrapped by `tools/edits.sh`:
+`world/editcheck`, wrapped by `tools/edits.sh`:
 
 - `check FILE` reads it, builds the chunks it touches and prints one line an edit, then a total. Exit status 0 when there is no error and no warning.
   ```
@@ -173,7 +173,7 @@ What differs from the design above:
 - After a `tp` in a script the view is the new place's at once. Before the first frame the view is the camera as it was put (`FANG_VK_START`); walking, the boom is not out yet, so a script that looks should use `FANG_CMD_AT` (N: after the Nth frame's update).
 - `save` with no edits yet writes the `world` line alone.
 
-Checked by `examples/editcheck` (the console's commands without a renderer, and partial rebuilds against worlds that had the text from the start) and `bash tools/check-edit-play.sh` (the same picture from typing and from
+Checked by `world/editcheck` (the console's commands without a renderer, and partial rebuilds against worlds that had the text from the start) and `bash tools/check-edit-play.sh` (the same picture from typing and from
 `FANG_EDITS`). That check draws the stand-ins only out to 6 km and fills them first: out to 24 km they are still streaming in a short run, and then the picture depends on what else was built; with 2100 frames to
 settle the two are the same there too.
 

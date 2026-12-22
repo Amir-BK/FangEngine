@@ -1,5 +1,5 @@
 #!/bin/bash
-# Checks the Rust port of the house planner (examples/worldgen/src/house*.rs, see docs/design/houses.md part 1) against the
+# Checks the Rust port of the house planner (world/worldgen/src/house*.rs, see docs/design/houses.md part 1) against the
 # original JavaScript (ZombieGame public/floorplan.js and the modules it uses, read by absolute path through tools/golden/houses.mjs;
 # set ZOMBIEGAME_PUBLIC to move it). Two checks, both must pass:
 #   1. golden: 600 plans (3 cases x seeds 0..199) printed by housecheck golden and by houses.mjs must be identical text.

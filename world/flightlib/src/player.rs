@@ -1,6 +1,6 @@
 // player - what a person at a keyboard and mouse asks of the An-2, as `Controls`: the throttle lever (keys and wheel), the taxi range of
 // the lever, the parking brake and the wheel brakes, the steering on the ground (rudder, differential braking and a heading hold) and the
-// stick. The two programs that can be flown by hand (examples/worldlib's flight.rs, examples/flightview) call `Player::controls` once a
+// stick. The two programs that can be flown by hand (world/worldlib's flight.rs, world/flightview) call `Player::controls` once a
 // frame with what the keys say; the scripted pilots (pilot.rs, the world's autopilot) do not use it, so their flights do not depend on it.
 //
 // On the ground the plane is steered by the tail wheel (it grips only below about 50 km/h) and by braking the main wheel on the inside of

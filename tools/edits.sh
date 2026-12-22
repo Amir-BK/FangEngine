@@ -1,5 +1,5 @@
 #!/bin/bash
-# Checks an edit file of the world (FANG_EDITS, docs/design/edits.md) or lists what can be removed somewhere (examples/editcheck).
+# Checks an edit file of the world (FANG_EDITS, docs/design/edits.md) or lists what can be removed somewhere (world/editcheck).
 # Usage (Git Bash on Windows, or Linux):
 #   bash tools/edits.sh check FILE                          what each edit does; exit 0 clean, 1 warnings, 2 the file is wrong
 #   bash tools/edits.sh things SEED grid|organic X Y R      what can be removed within R of (X, Y), nearest first

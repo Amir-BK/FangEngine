@@ -1,7 +1,7 @@
 // things - what stands in a chunk that an edit file could take away or has placed, found the way the game finds it: the built chunk's
 // obstacles (trees, cacti, rocks), the bushes by their rules, the towns' list of dressing and the parked cars. Built from the world's
 // settings and installed edits, never from the loaded chunks: the console's answers (editor.rs) and the edit file checker's
-// (examples/editcheck) do not depend on what happens to be loaded.
+// (world/editcheck) do not depend on what happens to be loaded.
 
 use fang::batch::Batch;
 use worldgen::edits;

@@ -1,4 +1,4 @@
-// flight - the An-2 (examples/flightlib) in the world: the one aeroplane that stands on the apron of the airfield nearest the spawn, the
+// flight - the An-2 (world/flightlib) in the world: the one aeroplane that stands on the apron of the airfield nearest the spawn, the
 // player boarding and leaving it, the controls, the ground the flight model flies over (the world's own footing, water and runway),
 // what the plane runs into, the cameras, and a scripted pilot (FANG_AUTOPILOT) for tests and captures.
 //
@@ -510,7 +510,7 @@ impl Flight {
         self.up = up;
     }
 
-    // The keys and the mouse as controls (as in examples/flightview): the stick and the pedal keys here, the lever, the brakes and the
+    // The keys and the mouse as controls (as in world/flightview): the stick and the pedal keys here, the lever, the brakes and the
     // steering on the ground in flightlib's `Player`.
     fn keyboard_controls(&mut self, input: &Input, rising: u64, mouse_scale: f32) -> Controls {
         let dt = input.dt;

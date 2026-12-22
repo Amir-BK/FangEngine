@@ -1,4 +1,4 @@
-// housecheck - checks worldgen's house planner (examples/worldgen/src/house*.rs, docs/design/houses.md part 1).
+// housecheck - checks worldgen's house planner (world/worldgen/src/house*.rs, docs/design/houses.md part 1).
 //   housecheck golden   prints the whole JavaScript-shaped plan (before conversion) of every case and seed, as tools/golden/houses.mjs
 //                       prints it from ZombieGame's original floorplan.js; the two texts must be identical.
 //   housecheck          checks the converted HousePlan of the same seeds plus 1000 more: one PASS or FAIL line per property,

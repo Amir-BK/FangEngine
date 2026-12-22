@@ -1,5 +1,5 @@
 #!/bin/bash
-# Builds examples/walkcheck three ways (rustc -D warnings, the Rattle compiler dev build, the Rattle compiler -O3), runs the three and requires:
+# Builds world/walkcheck three ways (rustc -D warnings, the Rattle compiler dev build, the Rattle compiler -O3), runs the three and requires:
 # every line PASS ("ALL PASS" last, exit status 0), and the printed text identical between the builds (same sha256). walkcheck drives the real game
 # (worldlib's Game with the walk-in houses of FANG_HOUSES=1) with synthetic input: houses of the grid and organic towns, in at the front door,
 # into every room, up the stair and out again, with the walls, the heights and the camera checked from the plan each frame, a horde round the

@@ -1,4 +1,4 @@
-// pilot - simple scripted pilots: the checks (examples/flightcheck) and the viewer's demo flights use them, and a world can use them
+// pilot - simple scripted pilots: the checks (world/flightcheck) and the viewer's demo flights use them, and a world can use them
 // to fly a plane that no one is flying. They look only at the plane's state and make `Controls`.
 
 use fang::math::{atan2, clamp, cos, sin, PI};

@@ -61,7 +61,7 @@ pub const BIG_STEP: f64 = 100.0;
 pub const RISE_STEP: f64 = 6.0;
 pub const GAP_STEP: f64 = 8.0;
 pub const PLAN_MARGIN: f64 = 800.0; // an organic town's plan is read by the tiles its circle, widened by this, reaches
-const HANGAR_WALL: f64 = 200.0; // airfield.rs's numbers (private there; examples/farhousecheck compares them with the chunk's hangar)
+const HANGAR_WALL: f64 = 200.0; // airfield.rs's numbers (private there; world/farhousecheck compares them with the chunk's hangar)
 const HANGAR_RISE: f64 = 120.0;
 const HANGAR_PAINT: usize = 1; // its walls' and its roof's place in the palette
 

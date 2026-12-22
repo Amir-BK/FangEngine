@@ -1,5 +1,5 @@
 #!/bin/bash
-# Builds the flight slice (fang + examples/flightlib + the binaries flightcheck and flightview) three ways, in Linux (WSL distro `rattle`):
+# Builds the flight slice (fang + world/flightlib + the binaries flightcheck and flightview) three ways, in Linux (WSL distro `rattle`):
 #   rustc   rustc -O -D warnings            -> build/flightcheck-rustc, build/flightview-rustc
 #   dev     the Rattle compiler, dev build  -> build/flightcheck,       build/flightview
 #   o3      the Rattle compiler, -O3        -> build/flightcheck-o3,    build/flightview-o3

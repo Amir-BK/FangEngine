@@ -2,7 +2,7 @@
 //
 // Source:  "Universal Animation Library (Standard)" by Quaternius (https://quaternius.com), file AnimationLibrary_Godot_Standard.glb
 //          sha-256 1b7bf67866360665426bb99e4c71bd619f19b408453c24e30f0c3071601eee5c
-// Licence: CC0 1.0 Universal (public domain dedication); see examples/world/RIG-LICENSE.txt.
+// Licence: CC0 1.0 Universal (public domain dedication); see world/world/RIG-LICENSE.txt.
 // Content: 22 body bones (fingers and the root dropped), the rest pose, and the clips Idle_Loop, Walk_Loop, Jog_Fwd_Loop, Sprint_Loop
 //          resampled at 30 fps. Rotations are local unit quaternions (x, y, z, w) per bone per frame, glTF conventions: right-handed,
 //          +Y up, the figure faces +Z, its left side is +X. Hips translation is per frame. Units are metres.

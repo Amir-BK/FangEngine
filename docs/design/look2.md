@@ -55,7 +55,7 @@ washing line, a vegetable patch. Placed by rules from HouseSpec and the streets 
 ### As built
 
 worldlib/src/townprops.rs, one hook in chunk.rs, only with the look on. `list_props` is the rules (plain data, one chunk's props, the same from any neighbour's context); `add_props` turns the list into mesh and obstacles.
-The check is examples/towncheck (`bash tools/wsl.sh EXAMPLES=towncheck tools/build-rustc.sh`, then build/towncheck-rustc in WSL; `count` and `places` are its two tools). `carcheck look` runs the car check with the look on.
+The check is world/towncheck (`bash tools/wsl.sh EXAMPLES=towncheck tools/build-rustc.sh`, then build/towncheck-rustc in WSL; `count` and `places` are its two tools). `carcheck look` runs the car check with the look on.
 
 - One front style a street (picket, hedge, rail or none; about one house in five has its own), side and back fences a house. Lattice towns have poles with wires along most streets; organic ones have lamps only.
 - Verge things stand at least 152 from a lattice road's middle, so a parked car never meets one whether or not cars are on. Fences are a new obstacle kind, KIND_FENCE: low, and not a house.
@@ -76,7 +76,7 @@ PIECE_PARTS in furniture-models.js are ours to port): bed, wardrobe, nightstand,
 Joined to the walk-in houses (docs/design/houses.md). `worldgen::furnish::furnish(plan, width, depth, seed)` gives the pieces (units in the house frame: x along the plan's i,
 y along j, turn 0 faces +y, then +x, -y, -x), `worldlib::furniture::add_piece(batch, piece, &Place, &Pal)` their meshes, `piece_box(piece)`
 their boxes (heights from the ground floor); only pieces with `blocks` stop a walker (rugs, pictures, mirrors and the lamp on a nightstand
-do not). `examples/furnishcheck` checks the rules over 1000 seeds of each house kind at three sizes; `examples/furnishview` draws a floor
+do not). `world/furnishcheck` checks the rules over 1000 seeds of each house kind at three sizes; `world/furnishview` draws a floor
 from above or all kinds in rows. Neither is in the default list of `tools/build-rustc.sh`.
 
 - A room of the planner may be in two parts, each with its own door; the walking test holds for each part. In some houses the walls and

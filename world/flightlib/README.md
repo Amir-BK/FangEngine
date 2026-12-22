@@ -4,7 +4,7 @@ A procedural low-poly An-2 biplane (`an2`), its flight model (`model`), scripted
 and the conversions to the world (`units`). Depends on `fang` only (std otherwise), plain worldlib style, written to build with the
 Rattle compiler and with `rustc -D warnings`. It does not depend on worldlib or worldgen; a world supplies the ground through a trait.
 
-Programs: `examples/flightcheck` (headless checks, `tools/check-flight.sh`), `examples/flightview` (FANG-protocol viewer, flyable).
+Programs: `world/flightcheck` (headless checks, `tools/check-flight.sh`), `world/flightview` (FANG-protocol viewer, flyable).
 
 ## Units and axes
 
@@ -77,7 +77,7 @@ Rattle -O3 builds must print byte-identical text. The numbers are printed fixed-
 `tools/build.sh`, `tools/build-rustc.sh`, `tools/prove.sh`: see the report of the slice; `tools/build-flight.sh` shows the Rattle and
 rustc invocations for `fang`, `flightlib`, `flightcheck`, `flightview`.
 
-## The viewer (`examples/flightview`)
+## The viewer (`world/flightview`)
 
 `bash tools/build-flight.sh` builds it (and flightcheck) as `build/flightview-rustc`, `build/flightview`, `build/flightview-o3`. FANG v2
 program, 640x360, software renderer, a runway on a patchwork of fields, a hangar and trees. Keys: W/S or Up/Down pitch (S/Down pull),

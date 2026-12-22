@@ -1,5 +1,5 @@
 #!/bin/bash
-# Builds the Vulkan example (fangvk and examples/worldvk, or rattlib's examples/rollervk) with the Rattle compiler, on x86-64 Linux (WSL). Links libvulkan and libxcb.
+# Builds the Vulkan example (fangvk and world/worldvk, or rattlib's examples/rollervk) with the Rattle compiler, on x86-64 Linux (WSL). Links libvulkan and libxcb.
 # Usage: bash tools/build-vk.sh [-O3]        writes build/worldvk (build/worldvk-o3 with -O3)
 #   TARGET       the binary to build: worldvk (default), rollervk, picturesvk, vkcheck (the struct layout check, see tools/check-vk-layout.sh)
 #   RATTLE_REPO  a checkout of github.com/anthropics/rattle (default /root/rattle)

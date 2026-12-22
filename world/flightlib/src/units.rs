@@ -1,6 +1,6 @@
 // units - conversions between the flight model's metres and the world's units.
 //
-// The world (examples/worldlib) works in game units: 1 metre = 100/3 game units, and 1 game unit = 0.01 renderer units, so one metre
+// The world (world/worldlib) works in game units: 1 metre = 100/3 game units, and 1 game unit = 0.01 renderer units, so one metre
 // is 1/3 of a renderer unit. Its game x is the renderer's X, its game y is the renderer's Z (shapes.rs `pt`), and the height is Y.
 // The flight model works in metres in the renderer's axes (X east, Y up, Z south): `to_render` is a pure scale, and
 // `to_game` / `from_game` turn a point into (game x, game y, height in game units) and back.

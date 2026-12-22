@@ -4,7 +4,7 @@
 //
 // Two halves. `list_props` is rules over plain data: from the houses and streets round a chunk it lists the props of that chunk (kind,
 // place, direction, size). `add_props` turns the list into mesh and obstacles. So the rules can be checked without drawing
-// (examples/towncheck).
+// (world/towncheck).
 //
 // A prop belongs to the chunk that holds its middle, and a line (a fence, a path) is cut where it crosses into the next chunk. Every
 // prop is worked out from its owner (a house, a piece of street) and what stands within a few hundred units of it, never from what

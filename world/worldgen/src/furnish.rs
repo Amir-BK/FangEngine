@@ -5,7 +5,7 @@
 // faces, in quarter turns: 0 +y (the front of the house), 1 +x, 2 -y, 3 -x. `hx` and `hy` are half sizes along x and y (already
 // turned). Heights are above the floor of the piece's storey.
 //
-// The walls, doors, windows and stair are worked out as worldlib's walk-in houses build them (examples/worldlib/src/housewalk.rs on
+// The walls, doors, windows and stair are worked out as worldlib's walk-in houses build them (world/worldlib/src/housewalk.rs on
 // branch `houses`): inner walls stand half a cell beyond the room rectangles, narrow doors are widened to 40 and pushed clear of
 // crossing walls.
 //
