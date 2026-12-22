@@ -119,7 +119,7 @@ a line without one. No line: `new`.
   `bash tools/tape.sh play FILE` plays it, `--frame N --picture OUT.png` stops at a frame and takes its picture, `show FILE` says what is on it.
 - Hooks in `run_window`: one `Step` a frame is filled from the window, or taken from the tape. Everything after that is the same code.
 - With every frame drawn (`--full`) the last picture of a replay was byte for byte the one the session itself showed (Windows, one size). Without it
-  only the last 240 frames are drawn: the birds, which move in the picture alone, may then be elsewhere, and a few far pixels a shade off.
+  only the last 240 frames are drawn: the birds, which move in the picture alone, may then be elsewhere, and hills at the horizon a shade off (up to 27 of 255 in 2 of a thousand bytes, in one check on the island).
 - **A replay's picture has one size**, the window's at the frame it ends on. The game gets the sizes as they were; a session whose window changed
   size is not drawn exactly as it was seen.
 - **Cost of recording:** 7 to 12 us a frame on average (two runs of 900 frames, timed in the recorder), at most 0.5 and 1.8 ms in a frame: the fingerprint and the write, once in 60.

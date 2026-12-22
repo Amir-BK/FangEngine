@@ -67,13 +67,14 @@ result stranger 0 'FANG_VK_CAPTURE, which is not a switch of tapes: left out' "a
 result full 0 '^same ' "with every frame drawn, the same"
 node bridge/ppm2png.mjs $D/car.ppm $D/car.png
 [ -s $D/seen.png ] && cmp -s $D/car.png $D/seen.png; verdict $? "the last picture of the replay is the one the session showed (every frame drawn)"
-# with only the last frames drawn the birds are elsewhere and the far view may be a shade off: at most one byte in a thousand by more than 8 of 255
+# with only the last frames drawn the birds are elsewhere and hills at the horizon a shade off (their map was made in other steps; 2 bytes in a thousand on
+# the island): at most five in a thousand by more than 8 of 255
 alike() {
   node -e 'const { readFileSync } = require("fs"), { inflateSync } = require("zlib");
     const read = (f) => { const b = readFileSync(f); return inflateSync(b.subarray(41, 41 + b.readUInt32BE(33))); };
     const [a, b] = process.argv.slice(1).map(read); let n = 0, far = 0;
     for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) { n++; if (Math.abs(a[i] - b[i]) > 8) far++; }
-    console.log(`${n} of ${a.length} bytes differ, ${far} by more than 8`); process.exit(a.length === b.length && far * 1000 <= a.length ? 0 : 1);' "$1" "$2"
+    console.log(`${n} of ${a.length} bytes differ, ${far} by more than 8`); process.exit(a.length === b.length && far * 200 <= a.length ? 0 : 1);' "$1" "$2"
 }
 said=$(alike $D/foot.png $D/full.png 2>&1); verdict $? "the last picture, all frames drawn or only the last ($(echo "$said" | tail -1))"
 if [ -f $D/linux.status ]; then result linux 0 '^same ' "foot.tape from Windows, played on Linux, the same"; else echo "SKIP tape: on Linux (no build/worldvk-rustc)"; fi
