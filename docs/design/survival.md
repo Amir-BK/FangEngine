@@ -277,6 +277,7 @@ in the manner of a Soviet or Czech small town. Without it nothing changes. `tool
 - **In the country** (`worldgen/src/outposts.rs`): at most one site in a tile of 240 m, on levelled ground clear of towns, roads, lots, lakes,
   airfields and mountains. Lookouts stand in woods, water towers near a settlement. The nuclear station has one candidate tile in every
   32 x 32, so there are 0 to 2 within 6 km of a start; bases, prisons and laboratories number about 1 to 9 of each there.
+  On an island every site keeps inland of the beach, and there is exactly one nuclear station (`outposts.rs`: `island_plant`).
 - **Models**: `worldlib/src/civic.rs` has the buildings (one plan gives the rooms, the doors and the windows, near and far) and
   `worldlib/src/outposts.rs` what stands in the yards: walls, watchtowers, cooling towers, tents, the shooting range.
 - **Supplies** (`survive_loot.rs`): each kind has its own, about one thing in two rooms out of three: ammunition and the odd pistol at the

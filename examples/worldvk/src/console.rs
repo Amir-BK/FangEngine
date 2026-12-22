@@ -15,21 +15,23 @@ use crate::daylight::Daylight;
 const LINES: usize = 10; // of what was said, over the line being typed
 const MAX_LINE: usize = 100;
 const WIDE: usize = 100; // of an answer: longer ones go on in the next line
-const HELP: [&str; 9] = [
+const HELP: [&str; 10] = [
     "tp town        the nearest town (tp town 2: the second nearest ...)",
     "tp airfield    nearest field    heli / plane    change aircraft",
     "tp car         beside the nearest parked car (F gets in)",
-    "tp spawn       where the world starts (tp back: where you were before the last tp)",
+    "tp spawn       where the world starts (tp coast: beach; tp back: last tp)",
     "tp X Y         a place, in the units that where shows",
     "towns          the towns around, nearest first",
     "where          where you are",
     "time 21:30     the time of day (with the richer look)",
+    "settings       open the settings menu (or press Esc)",
     "help edit      changing the world; edit (F2): aim and click",
 ];
 
 pub struct Console {
     pub open: bool,
     doomed: bool,
+    pub want_menu: bool,
     line: String,
     said: Vec<String>,
     history: Vec<String>,
@@ -42,7 +44,18 @@ pub struct Console {
 
 impl Console {
     pub fn new() -> Console {
-        Console { open: false, doomed: false, line: String::new(), said: Vec::new(), history: Vec::new(), at: 0, back: None, later: None, echo: false, scripted: false }
+        Console { open: false, doomed: false, want_menu: false, line: String::new(), said: Vec::new(), history: Vec::new(), at: 0, back: None, later: None, echo: false, scripted: false }
+    }
+
+    pub fn take_menu(&mut self) -> bool {
+        let m = self.want_menu;
+        self.want_menu = false;
+        m
+    }
+
+    // Runs preset semicolon-separated commands (e.g. from the launcher) before the first frame.
+    pub fn run_preset(&mut self, commands: &str, game: &mut Game, day: &mut Daylight, look: bool) {
+        self.script(commands, game, day, look);
     }
 
     // FANG_CMD: commands to begin with, separated by semicolons.
@@ -234,6 +247,10 @@ impl Console {
                     self.say("time HH:MM");
                 }
             }
+            "settings" | "menu" => {
+                self.want_menu = true;
+                return true;
+            }
             _ => self.say(&format!("no command {} (type help)", words[0])),
         }
         false
@@ -300,6 +317,17 @@ impl Console {
         } else if arg == "spawn" {
             let p = game.start_place();
             done = game.teleport(p.0, p.1, 0.0);
+        } else if arg == "coast" {
+            if game.world.island == 0 {
+                self.say("island mode is off");
+                return false;
+            }
+            let r = (from.0 * from.0 + from.1 * from.1).sqrt();
+            let (ux, uy) = if r > 100.0 { (from.0 / r, from.1 / r) } else { (1.0, 0.0) };
+            let sr = worldgen::island::shore_radius(game.world.seed.sh, game.world.island, ux, uy);
+            let px = ux * (sr - 500.0);
+            let py = uy * (sr - 500.0);
+            done = game.teleport(px, py, atan2(-ux as f32, -uy as f32));
         } else if arg == "back" {
             if let Some(p) = self.back {
                 done = game.teleport(p.0, p.1, p.2);
@@ -309,7 +337,7 @@ impl Console {
                 done = game.teleport(x, y, 0.0);
             }
         } else {
-            self.say("tp town | airfield | car | spawn | back | X Y");
+            self.say("tp town | airfield | car | spawn | coast | back | X Y");
             return false;
         }
         if done {

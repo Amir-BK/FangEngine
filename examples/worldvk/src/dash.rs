@@ -9,6 +9,7 @@ use fang::color::Color;
 use fang::host::Input;
 use fang::math::{atan2, cos, sin, Vec3, PI};
 use fangvk::gpu::Gpu;
+use flightlib::helicopter::{HeliState, MIN_FLY_RPM, NOMINAL_RPM, VNE_KMH};
 use flightlib::model::stall_ias_kmh;
 use worldlib::cardrive::{KMH_PER_SPEED, MAX_SPEED};
 use worldlib::flight::{Flight, AUTO_OFF};
@@ -31,6 +32,10 @@ const IDLE_RPM: f32 = 800.0;
 const AIR_TOP: f32 = 320.0; // the airspeed dial, km/h
 const LEVEL_TOP: f32 = 240.0; // about the model's greatest speed in level flight (flightcheck's check d): the green arc ends here
 const NEVER_EXCEED: f32 = 300.0; // the flight model has no such limit; the An-2's is about this
+const HELI_AIR_TOP: f32 = 260.0; // helicopter airspeed dial, km/h
+const HELI_ETL_KMH: f32 = 30.0; // hover-to-translational-lift mark, km/h
+const HELI_CRUISE_TOP: f32 = 200.0; // green arc ends here, km/h
+const HELI_RPM_TOP: f32 = 400.0; // rotor RPM dial top
 const HORIZON_SPAN: f32 = 0.6; // radians of pitch from the middle of the horizon to its rim
 
 // What the car does not have yet: the survival game fills these in (0 to 1), and each gauge is drawn only when it has a value.
@@ -40,6 +45,7 @@ pub struct Gauges {
 }
 
 pub struct Dash {
+    pub enabled: bool,
     pub gauges: Gauges,
     pub lamps: f32, // how far the head lamps are on (daylight.rs)
     handbrake: bool,
@@ -49,7 +55,11 @@ pub struct Dash {
 
 impl Dash {
     pub fn new() -> Dash {
-        Dash { gauges: Gauges { fuel: None, damage: None }, lamps: 0.0, handbrake: false, gear: 0, rpm: IDLE_RPM }
+        let enabled = match std::env::var("FANG_VK_DASH") {
+            Ok(v) => v.trim() != "0",
+            Err(_) => true,
+        };
+        Dash { enabled: enabled, gauges: Gauges { fuel: None, damage: None }, lamps: 0.0, handbrake: false, gear: 0, rpm: IDLE_RPM }
     }
 
     // Once a frame, after the game's update.
@@ -85,16 +95,18 @@ impl Dash {
 
     // Draws the instruments of what is being driven or flown. False when there are none to draw: the numbers are wanted then.
     pub fn draw(&self, gpu: &mut Gpu, game: &Game) -> bool {
-        if let Ok(v) = std::env::var("FANG_VK_DASH") {
-            if v.trim() == "0" {
-                return false;
-            }
+        if !self.enabled {
+            return false;
         }
         // one unit is a pixel of a 1280 x 720 frame; a narrow frame makes them smaller still, so that both corners fit
         let u = (gpu.height() as f32 / 720.0).min(gpu.width() as f32 / 1100.0).max(0.6);
         if game.aboard() {
             if let Some(f) = &game.flight {
-                plane(gpu, f, u);
+                if f.helicopter.is_some() {
+                    helicopter(gpu, f, u);
+                } else {
+                    plane(gpu, f, u);
+                }
                 return true;
             }
         }
@@ -174,15 +186,7 @@ fn plane(gpu: &mut Gpu, f: &Flight, u: f32) {
     let r = 70.0 * u;
     let cy = foot - r;
     let step = 2.0 * r + 6.0 * u;
-    if f.helicopter.is_some() {
-        let cx = 20.0 * u + r;
-        face(gpu, cx, cy, r);
-        text(gpu, cx, cy - 11.0 * u, 21.0 * u, WHITE, &format!("{}", (rd.ground_speed_kmh + 0.5) as i32));
-        text(gpu, cx, cy + 10.0 * u, 10.0 * u, GREY, "KM/H");
-        text(gpu, cx, cy + 33.0 * u, 10.0 * u, AMBER, &format!("{} RPM", (rd.rpm + 0.5) as i32));
-    } else {
-        airspeed(gpu, 20.0 * u + r, cy, r, u, rd.ias_kmh, rd.flaps);
-    }
+    airspeed(gpu, 20.0 * u + r, cy, r, u, rd.ias_kmh, rd.flaps);
     let up = f.plane.att.conjugate().rotate(Vec3::new(0.0, 1.0, 0.0));
     horizon(gpu, 20.0 * u + r + step, cy, r, u, up);
     altimeter(gpu, 20.0 * u + r + 2.0 * step, cy, r, u, rd.altitude_agl.max(0.0));
@@ -194,9 +198,6 @@ fn plane(gpu: &mut Gpu, f: &Flight, u: f32) {
     let rx = bars - 8.0 * u - s;
     climb(gpu, rx - 2.0 * next, sy, s, u, rd.vertical_speed);
     heading(gpu, rx - next, sy, s, u, rd.heading_deg);
-    if f.helicopter.is_some() {
-        return;
-    }
     revs(gpu, rx, sy, s, u, rd.rpm);
     rect(gpu, bars, foot - 124.0 * u, 80.0 * u, 124.0 * u, FACE, FACE_COVER);
     let lever = if by_hand { f.player.lever } else { rd.throttle };
@@ -209,6 +210,160 @@ fn plane(gpu: &mut Gpu, f: &Flight, u: f32) {
     let h = 20.0 * u;
     lamp(gpu, bars, foot - 124.0 * u - h - 4.0 * u, 80.0 * u, h, u, "BRAKE", f.player.parking || f.player.braking, AMBER);
     lamp(gpu, bars, foot - 124.0 * u - 2.0 * h - 8.0 * u, 80.0 * u, h, u, "STALL", rd.stall_warning, RED);
+    lamp(gpu, bars, foot - 124.0 * u - 3.0 * h - 12.0 * u, 80.0 * u, h, u, "ASSIST", f.ctl.assist, GREEN);
+}
+
+// Helicopter cockpit dashboard: bottom-left airspeed, horizon + slip ball, radar altimeter;
+// bottom-right VSI (with VRS arc), heading, rotor RPM, collective/torque bars, and status lamps.
+fn helicopter(gpu: &mut Gpu, f: &Flight, u: f32) {
+    let rd = f.plane.readouts();
+    let hs = f.plane.heli.unwrap_or(HeliState::new());
+    let foot = gpu.height() as f32 - 46.0 * u;
+    // bottom left: airspeed, horizon + slip ball, radar altimeter
+    let r = 70.0 * u;
+    let cy = foot - r;
+    let step = 2.0 * r + 6.0 * u;
+    heli_airspeed(gpu, 20.0 * u + r, cy, r, u, rd.ias_kmh);
+    let up = f.plane.att.conjugate().rotate(Vec3::new(0.0, 1.0, 0.0));
+    horizon(gpu, 20.0 * u + r + step, cy, r, u, up);
+    slip_ball(gpu, 20.0 * u + r + step, cy + r * 0.72, r * 0.48, u, hs.slip);
+    heli_altimeter(gpu, 20.0 * u + r + 2.0 * step, cy, r, u, rd.altitude_agl.max(0.0));
+    // bottom right: climb (VRS warning arc), heading, rotor RPM, collective & torque bars
+    let s = 62.0 * u;
+    let sy = foot - s;
+    let next = 2.0 * s + 6.0 * u;
+    let bars = gpu.width() as f32 - 20.0 * u - 80.0 * u;
+    let rx = bars - 8.0 * u - s;
+    heli_climb(gpu, rx - 2.0 * next, sy, s, u, rd.vertical_speed, hs.vrs > 0.15);
+    heading(gpu, rx - next, sy, s, u, rd.heading_deg);
+    rotor_rpm(gpu, rx, sy, s, u, rd.rpm);
+    rect(gpu, bars, foot - 124.0 * u, 80.0 * u, 124.0 * u, FACE, FACE_COVER);
+    color_bar(gpu, bars + 22.0 * u, foot - 102.0 * u, 80.0 * u, u, hs.collective, false, Some(hs.collective_cmd), WHITE);
+    text(gpu, bars + 22.0 * u, foot - 10.0 * u, 7.0 * u, GREY, "COL");
+    let trq_color = if hs.torque > 0.98 {
+        RED
+    } else if hs.torque > 0.85 {
+        AMBER
+    } else {
+        WHITE
+    };
+    let trq_share = (hs.torque / 1.15).max(0.0).min(1.0);
+    color_bar(gpu, bars + 58.0 * u, foot - 102.0 * u, 80.0 * u, u, trq_share, false, None, trq_color);
+    text(gpu, bars + 58.0 * u, foot - 10.0 * u, 7.0 * u, GREY, "TRQ");
+    text(gpu, bars + 40.0 * u, foot - 115.0 * u, 7.0 * u, WHITE, &format!("{}  {}", (hs.collective * 100.0 + 0.5) as i32, (hs.torque * 100.0 + 0.5) as i32));
+    // status & caution lamps
+    let lh = 18.0 * u;
+    let gap = 4.0 * u;
+    lamp(gpu, bars, foot - 124.0 * u - lh - gap, 80.0 * u, lh, u, "HOVER", hs.auto_hover, GREEN);
+    let low_rpm_red = !rd.on_ground && rd.rpm < 300.0;
+    let low_rpm_amber = rd.rpm < 312.0;
+    lamp(
+        gpu,
+        bars,
+        foot - 124.0 * u - 2.0 * lh - 2.0 * gap,
+        80.0 * u,
+        lh,
+        u,
+        "LOW RPM",
+        low_rpm_red || low_rpm_amber,
+        if low_rpm_red { RED } else { AMBER },
+    );
+    let vrs_lit = if hs.vrs > 0.35 { (f.frame / 8) % 2 == 0 } else { hs.vrs > 0.15 };
+    lamp(gpu, bars, foot - 124.0 * u - 3.0 * lh - 3.0 * gap, 80.0 * u, lh, u, "VRS", vrs_lit, RED);
+}
+
+// Helicopter airspeed: 0..260 km/h with hover/ETL band, green cruise, caution yellow, and VNE redline.
+fn heli_airspeed(gpu: &mut Gpu, cx: f32, cy: f32, r: f32, u: f32, ias: f32) {
+    face(gpu, cx, cy, r);
+    let at = |v: f32| -> f32 { -140.0 + 280.0 * (v / HELI_AIR_TOP).max(0.0).min(1.0) };
+    let (i, o) = (r * 0.85, r * 0.94);
+    ring(gpu, cx, cy, i, o, at(0.0), at(HELI_ETL_KMH), SKY, 0.9);
+    ring(gpu, cx, cy, i, o, at(HELI_ETL_KMH), at(HELI_CRUISE_TOP), GREEN, 1.0);
+    ring(gpu, cx, cy, i, o, at(HELI_CRUISE_TOP), at(VNE_KMH), YELLOW, 1.0);
+    ring(gpu, cx, cy, i, o, at(VNE_KMH), at(HELI_AIR_TOP), RED, 1.0);
+    ticks(gpu, cx, cy, r, u, 13, 2, at(0.0), at(HELI_AIR_TOP), WHITE);
+    let etl = at(HELI_ETL_KMH);
+    line(gpu, polar(cx, cy, r * 0.96, etl), polar(cx, cy, r * 0.78, etl), 2.0 * u, WHITE, 0.95);
+    let vne = at(VNE_KMH);
+    line(gpu, polar(cx, cy, r * 0.96, vne), polar(cx, cy, r * 0.74, vne), 2.5 * u, RED, 1.0);
+    for k in 1..7 {
+        let v = (k * 40) as f32;
+        let p = polar(cx, cy, r * 0.58, at(v));
+        text(gpu, p.0, p.1, 10.0 * u, GREY, &format!("{}", k * 40));
+    }
+    text(gpu, cx, cy + r * 0.71, 7.0 * u, GREY, "KM/H");
+    needle(gpu, cx, cy, r * 0.9, u, at(ias));
+    readout(gpu, cx - r * 0.1, cy + r * 0.42, 14.0 * u, &format!("{}", (ias + 0.5) as i32));
+}
+
+// Lateral slip / pedal-coordination inclinometer ball, centred at (cx, cy).
+fn slip_ball(gpu: &mut Gpu, cx: f32, cy: f32, half_w: f32, u: f32, slip: f32) {
+    let h = 11.0 * u;
+    rect(gpu, cx - half_w, cy - 0.5 * h, 2.0 * half_w, h, FACE, 0.9);
+    line(gpu, (cx - half_w, cy - 0.5 * h), (cx + half_w, cy - 0.5 * h), u, GREY, 0.75);
+    line(gpu, (cx - half_w, cy + 0.5 * h), (cx + half_w, cy + 0.5 * h), u, GREY, 0.75);
+    let bx = cx + slip.max(-1.0).min(1.0) * (half_w - 5.5 * u);
+    disc(gpu, bx, cy, 4.0 * u, WHITE, 1.0);
+    let mark = 5.8 * u;
+    line(gpu, (cx - mark, cy - 0.5 * h), (cx - mark, cy + 0.5 * h), 1.4 * u, AMBER, 0.95);
+    line(gpu, (cx + mark, cy - 0.5 * h), (cx + mark, cy + 0.5 * h), 1.4 * u, AMBER, 0.95);
+}
+
+// Radar altimeter: long hand 100 m per revolution, short hand 1000 m per revolution, green IGE band 0..10 m.
+fn heli_altimeter(gpu: &mut Gpu, cx: f32, cy: f32, r: f32, u: f32, agl: f32) {
+    face(gpu, cx, cy, r);
+    ring(gpu, cx, cy, r * 0.85, r * 0.94, 0.0, 36.0, GREEN, 0.95);
+    ticks(gpu, cx, cy, r, u, 20, 2, 0.0, 360.0, WHITE);
+    for k in 0..10 {
+        let p = polar(cx, cy, r * 0.7, 36.0 * (k as f32));
+        text(gpu, p.0, p.1, 11.0 * u, GREY, &format!("{}", k));
+    }
+    text(gpu, cx, cy - r * 0.25, 7.0 * u, GREY, "RAD ALT");
+    text(gpu, cx - r * 0.34, cy, 7.0 * u, GREY, "M");
+    needle(gpu, cx, cy, r * 0.52, 1.5 * u, 360.0 * (agl / 1000.0));
+    needle(gpu, cx, cy, r * 0.9, u, 360.0 * (agl / 100.0));
+    readout(gpu, cx, cy + r * 0.38, 14.0 * u, &format!("{}", (agl + 0.5) as i32));
+}
+
+// Vertical speed indicator with VRS sink caution arc (-4.5..-10 m/s).
+fn heli_climb(gpu: &mut Gpu, cx: f32, cy: f32, r: f32, u: f32, v: f32, vrs_warn: bool) {
+    face(gpu, cx, cy, r);
+    let at = |v: f32| -> f32 { -90.0 + 12.0 * v.max(-10.0).min(10.0) };
+    ring(gpu, cx, cy, r * 0.85, r * 0.94, at(-10.0), at(-4.5), if vrs_warn { RED } else { AMBER }, 0.9);
+    ticks(gpu, cx, cy, r, u, 20, 5, at(-10.0), at(10.0), WHITE);
+    let marks: [f32; 5] = [-10.0, -5.0, 0.0, 5.0, 10.0];
+    for i in 0..5 {
+        let p = polar(cx, cy, r * 0.68, at(marks[i]));
+        text(gpu, p.0, p.1, 11.0 * u, GREY, &format!("{}", marks[i].abs() as i32));
+    }
+    text(gpu, cx, cy - r * 0.26, 7.0 * u, GREY, "VSI");
+    text(gpu, cx + r * 0.52, cy, 7.0 * u, GREY, "M/S");
+    needle(gpu, cx, cy, r * 0.88, u, at(v));
+    let n = (v.abs() * 10.0 + 0.5) as i32;
+    let sign = if n == 0 { "" } else if v < 0.0 { "-" } else { "+" };
+    readout(gpu, cx, cy + r * 0.27, 14.0 * u, &format!("{}{}.{}", sign, n / 10, n % 10));
+}
+
+// Main rotor RPM gauge: nominal green 312..345 RPM (NOMINAL_RPM = 327).
+fn rotor_rpm(gpu: &mut Gpu, cx: f32, cy: f32, r: f32, u: f32, rpm: f32) {
+    face(gpu, cx, cy, r);
+    let at = |v: f32| -> f32 { -135.0 + 270.0 * (v / HELI_RPM_TOP).max(0.0).min(1.0) };
+    ring(gpu, cx, cy, r * 0.85, r * 0.94, at(0.0), at(295.0), RED, 0.85);
+    ring(gpu, cx, cy, r * 0.85, r * 0.94, at(295.0), at(312.0), AMBER, 1.0);
+    ring(gpu, cx, cy, r * 0.85, r * 0.94, at(312.0), at(345.0), GREEN, 1.0);
+    ring(gpu, cx, cy, r * 0.85, r * 0.94, at(345.0), at(HELI_RPM_TOP), RED, 1.0);
+    ticks(gpu, cx, cy, r, u, 16, 4, at(0.0), at(HELI_RPM_TOP), WHITE);
+    let nom = at(NOMINAL_RPM);
+    line(gpu, polar(cx, cy, r * 0.95, nom), polar(cx, cy, r * 0.78, nom), 1.8 * u, WHITE, 0.9);
+    let min_fly = at(MIN_FLY_RPM);
+    line(gpu, polar(cx, cy, r * 0.95, min_fly), polar(cx, cy, r * 0.82, min_fly), 1.6 * u, YELLOW, 0.9);
+    for k in 1..5 {
+        let p = polar(cx, cy, r * 0.62, at(100.0 * (k as f32)));
+        text(gpu, p.0, p.1, 11.0 * u, GREY, &format!("{}", k));
+    }
+    text(gpu, cx, cy - r * 0.24, 7.0 * u, GREY, "ROTOR");
+    needle(gpu, cx, cy, r * 0.88, u, at(rpm));
+    readout(gpu, cx, cy + r * 0.5, 14.0 * u, &format!("{}", (rpm + 0.5) as i32));
 }
 
 // The white arc is the range that needs flaps, between the two stalls with the engine idle (the slipstream lets the wing fly slower
@@ -379,17 +534,21 @@ fn revs(gpu: &mut Gpu, cx: f32, cy: f32, r: f32, u: f32, rpm: f32) {
 
 // An upright bar of a share 0 to 1: filled from the foot up, or (`hang`) from the top down; `mark`: a line at what has been asked for.
 fn bar(gpu: &mut Gpu, cx: f32, top: f32, h: f32, u: f32, share: f32, hang: bool, mark: Option<f32>) {
+    color_bar(gpu, cx, top, h, u, share, hang, mark, WHITE);
+}
+
+fn color_bar(gpu: &mut Gpu, cx: f32, top: f32, h: f32, u: f32, share: f32, hang: bool, mark: Option<f32>, color: Color) {
     let w = 12.0 * u;
     let s = share.max(0.0).min(1.0);
     rect(gpu, cx - 0.5 * w, top, w, h, DIM, 0.6);
     let fill = h * s;
-    rect(gpu, cx - 0.5 * w, if hang { top } else { top + h - fill }, w, fill, WHITE, 0.55);
+    rect(gpu, cx - 0.5 * w, if hang { top } else { top + h - fill }, w, fill, color, 0.72);
     for k in 0..3 {
         let y = top + h * 0.5 * (k as f32);
         line(gpu, (cx - 0.5 * w - 4.0 * u, y), (cx - 0.5 * w, y), u, GREY, 1.0);
     }
     let end = if hang { top + fill } else { top + h - fill };
-    line(gpu, (cx - 0.9 * w, end), (cx + 0.9 * w, end), 2.5 * u, WHITE, 1.0);
+    line(gpu, (cx - 0.9 * w, end), (cx + 0.9 * w, end), 2.5 * u, color, 1.0);
     if let Some(m) = mark {
         let m = m.max(0.0).min(1.0);
         let y = if hang { top + h * m } else { top + h * (1.0 - m) };

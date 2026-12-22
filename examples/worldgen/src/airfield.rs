@@ -61,6 +61,7 @@ const TOWER_HALF: f64 = 160.0;
 pub struct Airfield {
     pub ok: bool,
     pub sh: u32,
+    pub island: u32,
     pub tx: i32, // the town's region
     pub ty: i32,
     pub relaxed: i32, // 0: placed by the plain rules; 1..3: the spawn town needed the rules relaxed (see compute)
@@ -78,7 +79,7 @@ pub struct Airfield {
 
 impl Airfield {
     pub fn none(sh: u32, tx: i32, ty: i32) -> Airfield {
-        Airfield { ok: false, sh: sh, tx: tx, ty: ty, relaxed: 0, cx: 0.0, cy: 0.0, dx: 1.0, dy: 0.0, alt: 0.0, side: 1.0, end: 1.0, range: 0.0, track: [[0.0; 4]; 2], has_track: [false; 2] }
+        Airfield { ok: false, sh: sh, island: 0, tx: tx, ty: ty, relaxed: 0, cx: 0.0, cy: 0.0, dx: 1.0, dy: 0.0, alt: 0.0, side: 1.0, end: 1.0, range: 0.0, track: [[0.0; 4]; 2], has_track: [false; 2] }
     }
 
     // Runway frame to world.
@@ -265,7 +266,7 @@ impl AirCache {
     pub fn is_cached(&self, seed: &Seed, tx: i32, ty: i32) -> bool {
         for i in 0..AIR_SLOTS {
             let e = &self.slots[i];
-            if e.live && e.af.sh == seed.sh && e.af.tx == tx && e.af.ty == ty {
+            if e.live && e.af.sh == seed.sh && e.af.island == seed.island && e.af.tx == tx && e.af.ty == ty {
                 return true;
             }
         }
@@ -276,17 +277,18 @@ impl AirCache {
     pub fn get(&mut self, seed: &Seed, towns: &mut TownCache, lakes: &mut LakeCache, t: &Town) -> Airfield {
         for i in 0..AIR_SLOTS {
             let e = self.slots[i];
-            if e.live && e.af.sh == seed.sh && e.af.tx == t.tx && e.af.ty == t.ty {
+            if e.live && e.af.sh == seed.sh && e.af.island == seed.island && e.af.tx == t.tx && e.af.ty == t.ty {
                 self.tick = self.tick.wrapping_add(1);
                 self.slots[i].stamp = self.tick;
                 return e.af;
             }
         }
-        if self.job.live && self.job.sh == seed.sh && self.job.town.tx == t.tx && self.job.town.ty == t.ty {
+        if self.job.live && self.job.sh == seed.sh && self.job.island == seed.island && self.job.town.tx == t.tx && self.job.town.ty == t.ty {
             self.work(seed, towns, lakes, ALL);
             return self.job.af;
         }
-        let af = if t.ok && t.class >= VILLAGE { compute(seed, towns, lakes, t) } else { Airfield::none(seed.sh, t.tx, t.ty) };
+        let mut af = if t.ok && t.class >= VILLAGE { compute(seed, towns, lakes, t) } else { Airfield::none(seed.sh, t.tx, t.ty) };
+        af.island = seed.island;
         self.put(af);
         af
     }
@@ -294,15 +296,18 @@ impl AirCache {
     // One step of a placement (about 3 ms at most), for a caller that found town `t` missing. A placement that has been begun goes on
     // first, whatever its town, so that callers that ask for different towns never restart each other's.
     pub fn step(&mut self, seed: &Seed, towns: &mut TownCache, lakes: &mut LakeCache, t: &Town) {
-        if !(self.job.live && self.job.sh == seed.sh) {
+        if !(self.job.live && self.job.sh == seed.sh && self.job.island == seed.island) {
             if self.is_cached(seed, t.tx, t.ty) {
                 return;
             }
             if !(t.ok && t.class >= VILLAGE) {
-                self.put(Airfield::none(seed.sh, t.tx, t.ty));
+                let mut af = Airfield::none(seed.sh, t.tx, t.ty);
+                af.island = seed.island;
+                self.put(af);
                 return;
             }
             self.job = Job::new(seed.sh, t);
+            self.job.island = seed.island;
             self.job.live = true;
         }
         self.work(seed, towns, lakes, STEP_POINTS);
@@ -408,7 +413,7 @@ impl AirCache {
         if !self.on {
             return false;
         }
-        if self.job.live && self.job.sh == seed.sh {
+        if self.job.live && self.job.sh == seed.sh && self.job.island == seed.island {
             let t = self.job.town;
             self.step(seed, towns, lakes, &t);
             return true;
@@ -647,6 +652,7 @@ fn rules(pass: i32) -> Rules {
 struct Job {
     live: bool, // AirCache's pending one is in use
     sh: u32,
+    island: u32,
     town: Town,
     pass: i32, // the set of rules in use
     next: i32, // the next try
@@ -665,12 +671,13 @@ struct Job {
 
 impl Job {
     fn new(sh: u32, t: &Town) -> Job {
-        Job { live: false, sh: sh, town: *t, pass: 0, next: 0, cands: Vec::new(), done: Vec::new(), testing: false, road: 0, found: false, mode: 0, scan: Scan::new(), tried: Vec::new(), n: 0, lake: 0, af: Airfield::none(sh, t.tx, t.ty) }
+        Job { live: false, sh: sh, island: 0, town: *t, pass: 0, next: 0, cands: Vec::new(), done: Vec::new(), testing: false, road: 0, found: false, mode: 0, scan: Scan::new(), tried: Vec::new(), n: 0, lake: 0, af: Airfield::none(sh, t.tx, t.ty) }
     }
 }
 
 fn compute(seed: &Seed, towns: &mut TownCache, lakes: &mut LakeCache, t: &Town) -> Airfield {
     let mut job = Job::new(seed.sh, t);
+    job.island = seed.island;
     let mut b = Budget { spent: 0, max: ALL };
     advance(&mut job, seed, towns, lakes, &mut b);
     job.af
@@ -696,6 +703,7 @@ fn advance(job: &mut Job, seed: &Seed, towns: &mut TownCache, lakes: &mut LakeCa
         job.done = Vec::new();
     }
     job.af = Airfield::none(seed.sh, job.town.tx, job.town.ty);
+    job.af.island = seed.island;
     true
 }
 
@@ -821,6 +829,7 @@ fn try_site(job: &mut Job, seed: &Seed, towns: &mut TownCache, lakes: &mut LakeC
     let side = if g.next() < 0.5 { 1.0 } else { -1.0 };
     let end = if g.next() < 0.5 { 1.0 } else { -1.0 };
     let mut af = Airfield::none(seed.sh, t.tx, t.ty);
+    af.island = seed.island;
     af.ok = true;
     af.cx = tcx + d * cos64(a);
     af.cy = tcy + d * sin64(a);
@@ -843,15 +852,23 @@ fn try_site(job: &mut Job, seed: &Seed, towns: &mut TownCache, lakes: &mut LakeC
         bx1 = bx1.max(corners[c].0);
         by0 = by0.min(corners[c].1);
         by1 = by1.max(corners[c].1);
-        if corners[c].0 < LAND_MIN_X + 6000.0 {
+        if seed.island == 0 {
+            if corners[c].0 < LAND_MIN_X + 6000.0 {
+                land = false;
+            }
+        } else if !crate::island::on_land(seed, corners[c].0, corners[c].1, crate::island::BEACH + 1800.0) {
             land = false;
         }
+    }
+    if seed.island > 0 && !crate::island::on_land(seed, af.cx, af.cy, crate::island::BEACH + 1800.0) {
+        land = false;
     }
     if !land {
         return NO;
     }
     // the mountain layer: nowhere near a massif (the circuit is flown over flat ground)
-    if range_near(seed, af.cx, af.cy, AIR_MARGIN) {
+    let air_margin = if seed.island > 0 { crate::relief::ISLAND_AIR_MARGIN } else { AIR_MARGIN };
+    if range_near(seed, af.cx, af.cy, air_margin) {
         return NO;
     }
     // clear of the towns (their reach and 1500 more)
@@ -953,15 +970,26 @@ fn track_line(job: &mut Job, seed: &Seed, towns: &mut TownCache, lakes: &mut Lak
                 let f = (s as f64) / (steps as f64);
                 tp.push((far.0 + (q.0 - far.0) * f, far.1 + (q.1 - far.1) * f));
             }
-            let wet = water_conflict(seed, lakes, &around, &tp, 400.0, &mut job.lake, b);
-            if wet == MORE {
-                return MORE;
+            let mut dry_track = true;
+            if seed.island > 0 {
+                for p in 0..tp.len() {
+                    if !crate::island::on_land(seed, tp[p].0, tp[p].1, crate::island::BEACH + 200.0) {
+                        dry_track = false;
+                        break;
+                    }
+                }
             }
-            if wet == NO {
-                af.track[job.mode] = [far.0, far.1, q.0, q.1];
-                af.has_track[job.mode] = true;
-                job.af = af;
-                break;
+            if dry_track {
+                let wet = water_conflict(seed, lakes, &around, &tp, 400.0, &mut job.lake, b);
+                if wet == MORE {
+                    return MORE;
+                }
+                if wet == NO {
+                    af.track[job.mode] = [far.0, far.1, q.0, q.1];
+                    af.has_track[job.mode] = true;
+                    job.af = af;
+                    break;
+                }
             }
         }
         job.tried[bs] = true;
@@ -981,6 +1009,12 @@ fn alt_at(seed: &Seed, lakes: &Vec<(i32, i32, Lake)>, x: f64, y: f64) -> f64 {
         let d = ((ex * ex + ey * ey).sqrt() - l.r * 0.9).max(0.0);
         if d < wd {
             wd = d;
+        }
+    }
+    if seed.island > 0 {
+        let cd = crate::island::coast_dist(seed, x, y).max(0.0);
+        if cd < wd {
+            wd = cd;
         }
     }
     altitude_with(seed.sh, x, y, wd)

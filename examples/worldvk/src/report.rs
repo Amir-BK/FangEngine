@@ -12,7 +12,7 @@ use std::time::Instant;
 
 use fang::color::Color;
 use fang::frame::Framebuffer;
-use fang::host::{BUTTON_LEFT, KEY_ESCAPE};
+use fang::host::KEY_ESCAPE;
 use fangvk::gpu::Gpu;
 use fangvk::typing;
 use fangvk::window::Window;
@@ -20,6 +20,8 @@ use worldlib::game::Game;
 use worldlib::pointed::pointed;
 
 use crate::console::Console;
+use crate::menu::Menu;
+use crate::settings::Settings;
 use crate::frames::Frame;
 use crate::screen::Screen;
 use crate::tape::{self, Recorder};
@@ -137,12 +139,10 @@ impl Reports {
     }
 
     // F8. The game stands still in here: `frames` have been played, the last one is on the screen. `keys`: what a run without a person types.
-    pub fn ask(&mut self, window: &mut Window, gpu: &mut Gpu, game: &mut Game, scene: &mut Scene, screen: &Screen, console: &Console, rates: &mut Rates, frames: u64, keys: &mut Vec<char>, headless: bool) {
+    pub fn ask(&mut self, window: &mut Window, gpu: &mut Gpu, game: &mut Game, scene: &mut Scene, screen: &Screen, console: &Console, rates: &mut Rates, menu: Option<(&Menu, &Settings)>, frames: u64, keys: &mut Vec<char>, headless: bool) {
         let had = window.captured();
-        if window.can_capture() && !headless {
-            window.set_capture(true);
-        }
-        window.take_mouse();
+        window.set_capture(false); // the system's own pointer
+        let mut cursor = window.cursor();
         let mut picture: Option<Framebuffer> = None;
         let mut text = String::new();
         let mut at = placed().unwrap_or((gpu.width() / 2, gpu.height() / 2));
@@ -181,12 +181,9 @@ impl Reports {
                 break;
             }
             escape_up = escape_up || !escape;
-            // away from the window and back: a click takes the mouse again
-            if window.can_capture() && !headless && !window.captured() && window.buttons() & BUTTON_LEFT != 0 {
-                window.set_capture(true);
-            }
-            let (dx, dy, _) = window.take_mouse();
-            let to = ((at.0 + dx).max(0).min(gpu.width() - 1), (at.1 + dy).max(0).min(gpu.height() - 1));
+            let now = window.cursor();
+            let to = if now != cursor { gpu.window_to_frame(now.0, now.1) } else { at };
+            cursor = now;
             if to != at {
                 at = to;
                 thing = None;
@@ -208,7 +205,7 @@ impl Reports {
             }
 
             scene.record(gpu, game);
-            super::draw_hud(gpu, game, scene, screen, console, rates);
+            super::draw_hud(gpu, game, scene, screen, console, rates, menu);
             // the first picture is the report's: as the last frame was, without the form
             if picture.is_some() {
                 form(gpu, &text, at, thing.as_ref().map_or("", |t| t.as_str()));
@@ -232,8 +229,8 @@ impl Reports {
                 }
             }
         }
-        if !had {
-            window.set_capture(false);
+        if had {
+            window.set_capture(true);
         }
         window.take_mouse();
         window.take_typed();
@@ -356,9 +353,9 @@ fn form(gpu: &mut Gpu, text: &str, at: (i32, i32), thing: &str) {
 }
 
 // What a session writes its tape with: the reports' folder, else FANG_TAPE=FILE.
-pub fn recorder(reports: &Option<Reports>) -> Option<Recorder> {
+pub fn recorder(reports: &Option<Reports>, settings: &str) -> Option<Recorder> {
     match reports {
-        Some(r) => Recorder::new(&r.tape()),
-        None => Recorder::new(&std::env::var("FANG_TAPE").unwrap_or(String::new())),
+        Some(r) => Recorder::new(&r.tape(), settings),
+        None => Recorder::new(&std::env::var("FANG_TAPE").unwrap_or(String::new()), settings),
     }
 }

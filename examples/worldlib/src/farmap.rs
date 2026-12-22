@@ -94,6 +94,7 @@ pub struct Layer {
     pub oy: f64,
     pub sh: u32, // the seed hash and relief switch it was baked for
     pub relief: bool,
+    pub island: u32,
     pub valid: bool,
     pub height: Vec<u16>, // N x N, row j (world y) then column i (world x)
     pub color: Vec<u8>,   // N x N x 4: sRGB red, green, blue, share of forest (0..255)
@@ -102,7 +103,7 @@ pub struct Layer {
 
 impl Layer {
     pub fn new() -> Layer {
-        Layer { ox: 0.0, oy: 0.0, sh: 0, relief: false, valid: false, height: vec![0u16; N * N], color: vec![0u8; N * N * 4], lakes: vec![0u8; LAKE_REGIONS * LAKE_REGIONS * LAKE_BYTES] }
+        Layer { ox: 0.0, oy: 0.0, sh: 0, relief: false, island: 0, valid: false, height: vec![0u16; N * N], color: vec![0u8; N * N * 4], lakes: vec![0u8; LAKE_REGIONS * LAKE_REGIONS * LAKE_BYTES] }
     }
 
     // The highest texel, game units.
@@ -203,6 +204,12 @@ impl Layer {
             let l = decode_lake(&rec, (x / REGION).floor() * REGION, (y / REGION).floor() * REGION);
             shore = shore_distance(&l, x, y);
         }
+        if self.island > 0 {
+            let cd = worldgen::island::coast_dist_raw(self.sh, self.island, x, y);
+            if cd < shore {
+                shore = cd;
+            }
+        }
         let low = WATER_Y + shore * (5.0 / SHORE_KEEP);
         if shore < 0.0 {
             h = WATER_Y;
@@ -263,7 +270,7 @@ pub fn point_height(seed: &Seed, x: f64, y: f64, w: &Weights, forest: f64, water
     let raw = hills_raw(sh, x, y, 0.0, factor);
     h += soft_min(raw, HILL_CAP * hill_d) * mask;
     if seed.relief {
-        h += relief::height_at(sh, x, y);
+        h += relief::height(seed, x, y);
     }
     h.max(0.0)
 }
@@ -503,6 +510,7 @@ impl FarBaker {
         self.back.oy = FarBaker::corner_for(cam_y);
         self.back.sh = seed.sh;
         self.back.relief = seed.relief;
+        self.back.island = seed.island;
         self.back.valid = false;
         self.active = true;
         // a bake thrown away half way leaves stamps in the rows it did not reach (the rows made have been cleared one by one)
@@ -637,7 +645,7 @@ impl FarBaker {
 
     // Is the map in use the right one for this seed, and is the point within `reach` game units of its centre (both axes)?
     pub fn covers(&self, seed: &Seed, x: f64, y: f64, reach: f64) -> bool {
-        if !self.front.valid || self.front.sh != seed.sh || self.front.relief != seed.relief {
+        if !self.front.valid || self.front.sh != seed.sh || self.front.relief != seed.relief || self.front.island != seed.island {
             return false;
         }
         let cx = self.front.ox + extent() * 0.5;
@@ -895,12 +903,34 @@ impl FarBaker {
         let seed = self.seed;
         for i in i0..i1 {
             let x = self.back.ox + ((i as f64) + 0.5) * TEXEL;
+            let mut cd = 1.0e12;
+            if seed.island > 0 {
+                cd = worldgen::island::coast_dist(&seed, x, y);
+                if cd <= 0.0 {
+                    self.room[jj * N + i] = ROOM_FULL;
+                    self.back.height[jj * N + i] = (HZERO / HSPAN * 65535.0 + 0.5) as u16;
+                    self.back.color[(jj * N + i) * 4 + 3] = 0;
+                    continue;
+                }
+            }
             let w = field_weights(seed.sh, x, y);
-            let fo = forest_share(&seed, &mut self.lobes, x, y);
+            let mut fo = forest_share(&seed, &mut self.lobes, x, y);
             let lk = self.lake_near(x, y);
             // flat in the water, and the hills held down beside it by the chunks' own rule (terrain.rs, relief_node)
-            let water_d = if lk[1] <= 0.0 { 0.0 } else { lk[0] };
-            let hill_d = (lk[1] - LAKE_COVER - FLAT_WATER - GUARD).max(0.0).min(REACH - GUARD);
+            let mut water_d = if lk[1] <= 0.0 { 0.0 } else { lk[0] };
+            let mut hill_d = (lk[1] - LAKE_COVER - FLAT_WATER - GUARD).max(0.0).min(REACH - GUARD);
+            if seed.island > 0 {
+                if cd < water_d {
+                    water_d = cd;
+                }
+                let coast_hill = (cd - FLAT_WATER - GUARD).max(0.0);
+                if coast_hill < hill_d {
+                    hill_d = coast_hill;
+                }
+                if cd < worldgen::island::BEACH {
+                    fo *= smooth(((cd - worldgen::island::BEACH * 0.5) / (worldgen::island::BEACH * 0.5)).max(0.0).min(1.0));
+                }
+            }
             // and beside roads and lots (the stamps of the town regions; the row's room is free again for the next bake)
             let hill_d = hill_d.min(self.room[jj * N + i] as f64);
             self.room[jj * N + i] = ROOM_FULL;
@@ -927,7 +957,7 @@ impl FarBaker {
             let mut slope = (gx * gx + gy * gy).sqrt();
             let mut mount = -1.0;
             if seed.relief {
-                mount = relief::slope_at(seed.sh, x, y);
+                mount = relief::slope(&seed, x, y);
                 if mount >= 0.0 {
                     slope = mount;
                     mountain += 1;
@@ -938,6 +968,13 @@ impl FarBaker {
             let mut c = relief_colour(c0, h, slope, &self.look, HEIGHT_SCALE);
             if mount >= 0.0 {
                 c = mountain_colour(c, h, mount, vnoise2(x / 800.0, y / 800.0, 41), 0.5, &self.look);
+            }
+            if seed.island > 0 {
+                let cd = worldgen::island::coast_dist(&seed, x, y);
+                if cd < worldgen::island::BEACH {
+                    let bt = 1.0 - smooth(((cd - worldgen::island::BEACH * 0.3) / (worldgen::island::BEACH * 0.7)).max(0.0).min(1.0));
+                    c = mix3(c, mix3(self.look.beach[0], self.look.beach[2], 0.5), bt);
+                }
             }
             let col = pal.c(c);
             let k = (jj * N + i) * 4;

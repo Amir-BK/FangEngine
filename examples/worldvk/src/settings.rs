@@ -1,0 +1,620 @@
+// settings - persistent configuration for worldvk's launcher and in-game settings menu.
+// Saved as plain key=value lines in fang-settings.txt (or FANG_SETTINGS=path; "none" disables).
+// Explicit environment variables (FANG_VK_SIZE, FANG_VK_VSYNC, FANG_SOUND_VOLUME, etc.) always override file values.
+
+use fangvk::gpu::GpuOptions;
+use worldlib::world;
+
+pub const DEFAULT_SETTINGS_FILE: &str = "fang-settings.txt";
+pub const WINDOW_MOUSE_SENS: f32 = 0.0025; // base radians per window pixel at 100% sensitivity
+
+pub const RESOLUTIONS: [(i32, i32, &str); 7] = [
+    (0, 0, "Native"),
+    (800, 600, "800x600"),
+    (1280, 720, "1280x720"),
+    (1600, 900, "1600x900"),
+    (1920, 1080, "1920x1080"),
+    (2560, 1440, "2560x1440"),
+    (3840, 2160, "3840x2160"),
+];
+
+pub const MSAA_LEVELS: [u32; 4] = [1, 2, 4, 8];
+
+pub const TIME_PRESETS: [(&str, &str); 5] = [
+    ("Default", ""),
+    ("Morning 08:00", "08:00"),
+    ("Noon 12:00", "12:00"),
+    ("Dusk 19:30", "19:30"),
+    ("Night 22:30", "22:30"),
+];
+
+#[derive(Clone, Copy, PartialEq)]
+pub enum GameMode {
+    Survival,
+    Airlift,
+    Flight,
+    Sandbox,
+    Onslaught,
+}
+
+pub const MODE_COUNT: i32 = 5;
+
+impl GameMode {
+    pub fn index(&self) -> i32 {
+        match self {
+            GameMode::Survival => 0,
+            GameMode::Airlift => 1,
+            GameMode::Flight => 2,
+            GameMode::Sandbox => 3,
+            GameMode::Onslaught => 4,
+        }
+    }
+
+    pub fn from_index(i: i32) -> GameMode {
+        let k = ((i % MODE_COUNT) + MODE_COUNT) % MODE_COUNT;
+        match k {
+            0 => GameMode::Survival,
+            1 => GameMode::Airlift,
+            2 => GameMode::Flight,
+            3 => GameMode::Sandbox,
+            _ => GameMode::Onslaught,
+        }
+    }
+
+    pub fn step(&self, dir: i32) -> GameMode {
+        GameMode::from_index(self.index() + dir)
+    }
+
+    pub fn name(&self) -> &'static str {
+        match self {
+            GameMode::Survival => "Survival",
+            GameMode::Airlift => "Airlift",
+            GameMode::Flight => "Flight",
+            GameMode::Sandbox => "Sandbox",
+            GameMode::Onslaught => "Onslaught",
+        }
+    }
+
+    pub fn description(&self) -> &'static str {
+        match self {
+            GameMode::Survival => "Scavenge towns by day, survive the pack at night",
+            GameMode::Airlift => "Survival beside an aircraft with rifles and ammo",
+            GameMode::Flight => "Airfield start beside the An-2 with air traffic",
+            GameMode::Sandbox => "Open procedural world with cars, houses, and birds",
+            GameMode::Onslaught => "Endless zombie horde instancing arena",
+        }
+    }
+
+    pub fn key(&self) -> &'static str {
+        match self {
+            GameMode::Survival => "survival",
+            GameMode::Airlift => "airlift",
+            GameMode::Flight => "flight",
+            GameMode::Sandbox => "sandbox",
+            GameMode::Onslaught => "onslaught",
+        }
+    }
+
+    pub fn from_key(s: &str) -> Option<GameMode> {
+        let t = s.trim();
+        if t == "survival" {
+            Some(GameMode::Survival)
+        } else if t == "airlift" {
+            Some(GameMode::Airlift)
+        } else if t == "flight" {
+            Some(GameMode::Flight)
+        } else if t == "sandbox" {
+            Some(GameMode::Sandbox)
+        } else if t == "onslaught" {
+            Some(GameMode::Onslaught)
+        } else {
+            None
+        }
+    }
+}
+
+#[derive(Clone)]
+pub struct Settings {
+    pub mode: GameMode,
+    pub width: i32,  // 0 means native / follow window
+    pub height: i32, // 0 means native / follow window
+    pub fullscreen: bool,
+    pub vsync: bool,
+    pub msaa: u32,
+    pub sound: bool,
+    pub volume: i32,        // 0..=100
+    pub sensitivity: i32,   // 25..=250 (percent of WINDOW_MOUSE_SENS)
+    pub view_distance: i32, // 4..=48 chunks
+    pub look: bool,
+    pub clouds: bool,
+    pub ao: bool,
+    pub bloom: bool,
+    pub grade: bool,
+    pub far_terrain: bool,
+    pub organic: bool,
+    pub dash: bool,
+    pub debug_hud: bool,
+    pub time_preset: usize,
+    pub from_launcher: bool,
+}
+
+fn env_is_one(name: &str) -> bool {
+    match std::env::var(name) {
+        Ok(v) => v.trim() == "1",
+        Err(_) => false,
+    }
+}
+
+fn env_is_zero(name: &str) -> bool {
+    match std::env::var(name) {
+        Ok(v) => v.trim() == "0",
+        Err(_) => false,
+    }
+}
+
+fn parse_bool(v: &str) -> Option<bool> {
+    let t = v.trim();
+    if t == "1" || t == "true" || t == "on" || t == "yes" {
+        Some(true)
+    } else if t == "0" || t == "false" || t == "off" || t == "no" {
+        Some(false)
+    } else {
+        None
+    }
+}
+
+fn parse_resolution(v: &str) -> Option<(i32, i32)> {
+    let t = v.trim();
+    if t == "native" || t == "Native" || t == "0x0" {
+        return Some((0, 0));
+    }
+    let parts: Vec<&str> = t.split('x').collect();
+    if parts.len() == 2 {
+        if let (Ok(w), Ok(h)) = (parts[0].trim().parse::<i32>(), parts[1].trim().parse::<i32>()) {
+            if w >= 64 && h >= 64 && w <= 4096 && h <= 4096 {
+                return Some((w, h));
+            }
+        }
+    }
+    None
+}
+
+fn clamp_msaa(m: u32) -> u32 {
+    if m <= 1 {
+        1
+    } else if m <= 2 {
+        2
+    } else if m <= 4 {
+        4
+    } else {
+        8
+    }
+}
+
+pub fn settings_path(interactive: bool) -> Option<String> {
+    if let Ok(v) = std::env::var("FANG_SETTINGS") {
+        let t = v.trim();
+        if t.is_empty() || t == "none" || t == "0" {
+            return None;
+        }
+        return Some(t.to_string());
+    }
+    if interactive {
+        Some(DEFAULT_SETTINGS_FILE.to_string())
+    } else {
+        None
+    }
+}
+
+impl Settings {
+    pub fn launcher_defaults() -> Settings {
+        Settings {
+            mode: GameMode::Survival,
+            width: 1280,
+            height: 720,
+            fullscreen: false,
+            vsync: true,
+            msaa: 4,
+            sound: true,
+            volume: 80,
+            sensitivity: 100,
+            view_distance: 24,
+            look: true,
+            clouds: true,
+            ao: true,
+            bloom: true,
+            grade: true,
+            far_terrain: true,
+            organic: false,
+            dash: true,
+            debug_hud: false,
+            time_preset: 0,
+            from_launcher: true,
+        }
+    }
+
+    pub fn for_launcher(interactive: bool) -> Settings {
+        let mut s = Settings::launcher_defaults();
+        if let Some(path) = settings_path(interactive) {
+            s.load(&path);
+        }
+        s.from_launcher = true;
+        s.apply_env_overrides(false);
+        s
+    }
+
+    pub fn for_window(width: i32, height: i32, explicit_size: bool, interactive: bool) -> Settings {
+        let far = env_is_one("FANG_VK_FAR");
+        let mut s = Settings {
+            mode: GameMode::Sandbox,
+            width: if explicit_size { width } else { 0 },
+            height: if explicit_size { height } else { 0 },
+            fullscreen: false,
+            vsync: true,
+            msaa: 4,
+            sound: env_is_one("FANG_VK_SOUND"),
+            volume: 100,
+            sensitivity: 100,
+            view_distance: if far { 24 } else { 8 },
+            look: env_is_one("FANG_VK_LOOK"),
+            clouds: env_is_one("FANG_VK_CLOUDS"),
+            ao: !env_is_zero("FANG_VK_AO"),
+            bloom: !env_is_zero("FANG_VK_BLOOM"),
+            grade: !env_is_zero("FANG_VK_GRADE"),
+            far_terrain: far,
+            organic: env_is_one("FANG_ORGANIC"),
+            dash: !env_is_zero("FANG_VK_DASH"),
+            debug_hud: false,
+            time_preset: 0,
+            from_launcher: false,
+        };
+        if let Some(path) = settings_path(interactive) {
+            let mut loaded = s.clone();
+            if loaded.load(&path) {
+                if !explicit_size {
+                    s.width = loaded.width;
+                    s.height = loaded.height;
+                }
+                s.fullscreen = loaded.fullscreen;
+                s.vsync = loaded.vsync;
+                s.msaa = loaded.msaa;
+                s.volume = loaded.volume;
+                s.sensitivity = loaded.sensitivity;
+                s.dash = loaded.dash;
+                s.ao = loaded.ao;
+                s.bloom = loaded.bloom;
+                s.grade = loaded.grade;
+                s.debug_hud = loaded.debug_hud;
+            }
+        }
+        s.from_launcher = false;
+        s.apply_env_overrides(explicit_size);
+        s
+    }
+
+    pub fn apply_env_overrides(&mut self, explicit_size: bool) {
+        if explicit_size || std::env::var("FANG_VK_SIZE").is_ok() {
+            if let Ok(v) = std::env::var("FANG_VK_SIZE") {
+                if let Some((w, h)) = parse_resolution(&v) {
+                    self.width = w;
+                    self.height = h;
+                }
+            }
+        }
+        if let Ok(v) = std::env::var("FANG_VK_FULLSCREEN") {
+            if let Some(b) = parse_bool(&v) {
+                self.fullscreen = b;
+            }
+        }
+        if let Ok(v) = std::env::var("FANG_VK_VSYNC") {
+            self.vsync = v.trim() != "0";
+        }
+        if let Ok(v) = std::env::var("FANG_VK_MSAA") {
+            if let Ok(m) = v.trim().parse::<u32>() {
+                self.msaa = clamp_msaa(m);
+            }
+        }
+        if let Ok(v) = std::env::var("FANG_VK_SOUND") {
+            self.sound = v.trim() == "1";
+        }
+        if let Ok(v) = std::env::var("FANG_SOUND") {
+            if v.trim() == "0" {
+                self.sound = false;
+            }
+        }
+        if let Ok(v) = std::env::var("FANG_SOUND_VOLUME") {
+            if let Ok(f) = v.trim().parse::<f32>() {
+                if f >= 0.0 {
+                    self.volume = (f.min(1.0) * 100.0 + 0.5) as i32;
+                }
+            }
+        }
+        if let Ok(v) = std::env::var("FANG_VK_VIEW") {
+            if let Ok(n) = v.trim().parse::<i32>() {
+                self.view_distance = n.max(world::R_MIN).min(world::R_LIMIT);
+            }
+        }
+        if let Ok(v) = std::env::var("FANG_VK_LOOK") {
+            if let Some(b) = parse_bool(&v) {
+                self.look = b;
+            }
+        }
+        if let Ok(v) = std::env::var("FANG_VK_CLOUDS") {
+            if let Some(b) = parse_bool(&v) {
+                self.clouds = b;
+            }
+        }
+        if let Ok(v) = std::env::var("FANG_VK_AO") {
+            if let Some(b) = parse_bool(&v) {
+                self.ao = b;
+            }
+        }
+        if let Ok(v) = std::env::var("FANG_VK_BLOOM") {
+            if let Some(b) = parse_bool(&v) {
+                self.bloom = b;
+            }
+        }
+        if let Ok(v) = std::env::var("FANG_VK_GRADE") {
+            if let Some(b) = parse_bool(&v) {
+                self.grade = b;
+            }
+        }
+        if let Ok(v) = std::env::var("FANG_VK_FAR") {
+            if let Some(b) = parse_bool(&v) {
+                self.far_terrain = b;
+            }
+        }
+        if let Ok(v) = std::env::var("FANG_ORGANIC") {
+            if let Some(b) = parse_bool(&v) {
+                self.organic = b;
+            }
+        }
+        if let Ok(v) = std::env::var("FANG_VK_DASH") {
+            if let Some(b) = parse_bool(&v) {
+                self.dash = b;
+            }
+        }
+    }
+
+    pub fn load(&mut self, path: &str) -> bool {
+        let text = match std::fs::read_to_string(path) {
+            Ok(t) => t,
+            Err(_) => return false,
+        };
+        self.read(&text);
+        true
+    }
+
+    // All of them in one line, for a tape (tape.rs); read() takes it.
+    pub fn line(&self) -> String {
+        format!("launcher={};{}", if self.from_launcher { 1 } else { 0 }, self.text().replace("\n", ";"))
+    }
+
+    // Lines, or a line with semicolons between them.
+    pub fn read(&mut self, text: &str) {
+        for raw in text.split(|c: char| c == '\n' || c == ';') {
+            let line = raw.trim();
+            if line.is_empty() || line.starts_with('#') {
+                continue;
+            }
+            let eq = match line.find('=') {
+                Some(i) => i,
+                None => continue,
+            };
+            let key = line[..eq].trim();
+            let val = line[(eq + 1)..].trim();
+            if key == "mode" {
+                if let Some(m) = GameMode::from_key(val) {
+                    self.mode = m;
+                }
+            } else if key == "resolution" {
+                if let Some((w, h)) = parse_resolution(val) {
+                    self.width = w;
+                    self.height = h;
+                }
+            } else if key == "fullscreen" {
+                if let Some(b) = parse_bool(val) {
+                    self.fullscreen = b;
+                }
+            } else if key == "vsync" {
+                if let Some(b) = parse_bool(val) {
+                    self.vsync = b;
+                }
+            } else if key == "msaa" {
+                if let Ok(m) = val.parse::<u32>() {
+                    self.msaa = clamp_msaa(m);
+                }
+            } else if key == "sound" {
+                if let Some(b) = parse_bool(val) {
+                    self.sound = b;
+                }
+            } else if key == "volume" {
+                if let Ok(n) = val.parse::<i32>() {
+                    self.volume = n.max(0).min(100);
+                }
+            } else if key == "sensitivity" {
+                if let Ok(n) = val.parse::<i32>() {
+                    self.sensitivity = n.max(25).min(250);
+                }
+            } else if key == "view_distance" {
+                if let Ok(n) = val.parse::<i32>() {
+                    self.view_distance = n.max(4).min(48);
+                }
+            } else if key == "look" {
+                if let Some(b) = parse_bool(val) {
+                    self.look = b;
+                }
+            } else if key == "clouds" {
+                if let Some(b) = parse_bool(val) {
+                    self.clouds = b;
+                }
+            } else if key == "ao" {
+                if let Some(b) = parse_bool(val) {
+                    self.ao = b;
+                }
+            } else if key == "bloom" {
+                if let Some(b) = parse_bool(val) {
+                    self.bloom = b;
+                }
+            } else if key == "grade" {
+                if let Some(b) = parse_bool(val) {
+                    self.grade = b;
+                }
+            } else if key == "far_terrain" {
+                if let Some(b) = parse_bool(val) {
+                    self.far_terrain = b;
+                }
+            } else if key == "organic" {
+                if let Some(b) = parse_bool(val) {
+                    self.organic = b;
+                }
+            } else if key == "dash" {
+                if let Some(b) = parse_bool(val) {
+                    self.dash = b;
+                }
+            } else if key == "debug_hud" {
+                if let Some(b) = parse_bool(val) {
+                    self.debug_hud = b;
+                }
+            } else if key == "launcher" {
+                self.from_launcher = val == "1"; // on a tape only
+            } else if key == "time_preset" {
+                if let Ok(n) = val.parse::<usize>() {
+                    if n < TIME_PRESETS.len() {
+                        self.time_preset = n;
+                    }
+                }
+            }
+        }
+    }
+
+    pub fn text(&self) -> String {
+        let mut out = String::new();
+        out.push_str(&format!("mode={}\n", self.mode.key()));
+        out.push_str(&format!("resolution={}\n", if self.width == 0 || self.height == 0 { "native".to_string() } else { format!("{}x{}", self.width, self.height) }));
+        out.push_str(&format!("fullscreen={}\n", if self.fullscreen { 1 } else { 0 }));
+        out.push_str(&format!("vsync={}\n", if self.vsync { 1 } else { 0 }));
+        out.push_str(&format!("msaa={}\n", self.msaa));
+        out.push_str(&format!("sound={}\n", if self.sound { 1 } else { 0 }));
+        out.push_str(&format!("volume={}\n", self.volume));
+        out.push_str(&format!("sensitivity={}\n", self.sensitivity));
+        out.push_str(&format!("view_distance={}\n", self.view_distance));
+        out.push_str(&format!("look={}\n", if self.look { 1 } else { 0 }));
+        out.push_str(&format!("clouds={}\n", if self.clouds { 1 } else { 0 }));
+        out.push_str(&format!("ao={}\n", if self.ao { 1 } else { 0 }));
+        out.push_str(&format!("bloom={}\n", if self.bloom { 1 } else { 0 }));
+        out.push_str(&format!("grade={}\n", if self.grade { 1 } else { 0 }));
+        out.push_str(&format!("far_terrain={}\n", if self.far_terrain { 1 } else { 0 }));
+        out.push_str(&format!("organic={}\n", if self.organic { 1 } else { 0 }));
+        out.push_str(&format!("dash={}\n", if self.dash { 1 } else { 0 }));
+        out.push_str(&format!("debug_hud={}\n", if self.debug_hud { 1 } else { 0 }));
+        out.push_str(&format!("time_preset={}\n", self.time_preset));
+        out
+    }
+
+    pub fn save(&self, path: &str) -> Result<(), String> {
+        match std::fs::write(path, format!("# FangEngine settings\n{}", self.text())) {
+            Ok(()) => Ok(()),
+            Err(e) => Err(format!("cannot write {}: {}", path, e)),
+        }
+    }
+
+    pub fn gpu_options(&self) -> GpuOptions {
+        GpuOptions {
+            look: Some(self.look),
+            clouds: Some(self.clouds),
+            msaa: Some(self.msaa),
+            ao: Some(self.ao),
+            bloom: Some(self.bloom),
+            grade: Some(self.grade),
+        }
+    }
+
+    pub fn volume_f32(&self) -> f32 {
+        (self.volume.max(0).min(100) as f32) / 100.0
+    }
+
+    pub fn mouse_sens(&self) -> f32 {
+        WINDOW_MOUSE_SENS * (self.sensitivity.max(25).min(250) as f32) / 100.0
+    }
+
+    pub fn window_size(&self) -> (i32, i32) {
+        if self.width >= 64 && self.height >= 64 {
+            (self.width, self.height)
+        } else {
+            (1280, 720)
+        }
+    }
+
+    pub fn res_label(&self) -> String {
+        if self.width == 0 || self.height == 0 {
+            "Native".to_string()
+        } else {
+            format!("{}x{}", self.width, self.height)
+        }
+    }
+
+    pub fn step_resolution(&mut self, dir: i32) {
+        let mut idx: i32 = 2; // 1280x720 fallback if custom size
+        for i in 0..RESOLUTIONS.len() {
+            if RESOLUTIONS[i].0 == self.width && RESOLUTIONS[i].1 == self.height {
+                idx = i as i32;
+                break;
+            }
+        }
+        let n = RESOLUTIONS.len() as i32;
+        let next = ((idx + dir) % n + n) % n;
+        self.width = RESOLUTIONS[next as usize].0;
+        self.height = RESOLUTIONS[next as usize].1;
+    }
+
+    pub fn step_msaa(&mut self, dir: i32) {
+        let mut idx: i32 = 2;
+        for i in 0..MSAA_LEVELS.len() {
+            if MSAA_LEVELS[i] == self.msaa {
+                idx = i as i32;
+                break;
+            }
+        }
+        let n = MSAA_LEVELS.len() as i32;
+        let next = ((idx + dir) % n + n) % n;
+        self.msaa = MSAA_LEVELS[next as usize];
+    }
+
+    pub fn step_time_preset(&mut self, dir: i32) {
+        let n = TIME_PRESETS.len() as i32;
+        let next = (((self.time_preset as i32) + dir) % n + n) % n;
+        self.time_preset = next as usize;
+    }
+
+    pub fn time_preset_value(&self) -> &'static str {
+        TIME_PRESETS[self.time_preset.min(TIME_PRESETS.len() - 1)].1
+    }
+
+    pub fn time_preset_label(&self) -> &'static str {
+        TIME_PRESETS[self.time_preset.min(TIME_PRESETS.len() - 1)].0
+    }
+
+    pub fn summary(&self) -> String {
+        format!(
+            "mode={} res={} fs={} vsync={} msaa={} sound={} vol={} sens={} view={} look={} clouds={} ao={} bloom={} grade={} far={} organic={} dash={}",
+            self.mode.key(),
+            self.res_label(),
+            if self.fullscreen { 1 } else { 0 },
+            if self.vsync { 1 } else { 0 },
+            self.msaa,
+            if self.sound { 1 } else { 0 },
+            self.volume,
+            self.sensitivity,
+            self.view_distance,
+            if self.look { 1 } else { 0 },
+            if self.clouds { 1 } else { 0 },
+            if self.ao { 1 } else { 0 },
+            if self.bloom { 1 } else { 0 },
+            if self.grade { 1 } else { 0 },
+            if self.far_terrain { 1 } else { 0 },
+            if self.organic { 1 } else { 0 },
+            if self.dash { 1 } else { 0 }
+        )
+    }
+}

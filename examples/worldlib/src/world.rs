@@ -108,6 +108,7 @@ pub struct World {
     pub collide: bool, // buildings, trunks and rocks stop the figure and the zombies (FANG_COLLIDE=0 turns it off)
     pub airfield: bool, // airfields (worldgen::airfield); FANG_AIRFIELD=0 turns them off
     pub relief: bool, // the mountain layer (worldgen::relief); FANG_RELIEF=1 turns it on (off by default)
+    pub island: u32,  // island mode radius in game units (worldgen::island); 0 means off
     pub built_detail: u32, // chunks built so far, by variant (counters for the hosts' reports)
     pub built_far: u32,
     pub epoch: u32, // goes up whenever every chunk is dropped: a copy of a chunk made under another number is of an older world
@@ -137,7 +138,7 @@ impl World {
         for _i in 0..(w * w) {
             slots.push(Chunk::empty());
         }
-        let mut world = World { seed: Seed::new(names), seed_idx: 0, live: 0, cache: Cache::new(), look: Look::new(), pal: Pal::new(), slots: slots, radius: R_DEFAULT, rmax: rm, w: w, detail: DETAIL_ALL, organic: false, collide: true, airfield: true, relief: false, built_detail: 0, built_far: 0, epoch: 0, houses: false, plans: Vec::new(), doors: Doors::none(), eye_cx: 0, eye_cy: 0, plans_made: 0, interiors_built: 0, house_tris_built: 0, edits: Edits::none(), edits_stamp: 0, log: Vec::new(), made: 0 };
+        let mut world = World { seed: Seed::new(names), seed_idx: 0, live: 0, cache: Cache::new(), look: Look::new(), pal: Pal::new(), slots: slots, radius: R_DEFAULT, rmax: rm, w: w, detail: DETAIL_ALL, organic: false, collide: true, airfield: true, relief: false, island: 0, built_detail: 0, built_far: 0, epoch: 0, houses: false, plans: Vec::new(), doors: Doors::none(), eye_cx: 0, eye_cy: 0, plans_made: 0, interiors_built: 0, house_tris_built: 0, edits: Edits::none(), edits_stamp: 0, log: Vec::new(), made: 0 };
         world.cache.air.on = true;
         world
     }
@@ -227,6 +228,7 @@ impl World {
         self.seed = Seed::new(name);
         self.seed.civic = civic;
         self.seed.relief = self.relief;
+        self.seed.island = self.island;
         self.seed_idx = idx;
         self.cache = self.fresh_cache();
         self.install_edits();
@@ -274,6 +276,16 @@ impl World {
         self.seed.relief = on;
         self.cache = self.fresh_cache();
         self.install_edits();
+        self.drop_all();
+    }
+
+    // Island mode radius in game units (0 turns it off); every chunk is dropped and the caches start over.
+    pub fn set_island(&mut self, radius: u32) {
+        self.island = radius;
+        self.seed.island = radius;
+        self.cache = self.fresh_cache();
+        self.install_edits();
+        self.doors.list.clear();
         self.drop_all();
     }
 

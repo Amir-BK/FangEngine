@@ -6,14 +6,17 @@
 //   tape 1                       the version of this format
 //   build WORDS                  what the file PROGRAM.build beside the program says (the build scripts write the commit there)
 //   set FANG_NAME=value          every switch of SWITCHES that was set
+//   settings KEY=VALUE;...       the menu's settings (settings.rs), with launcher=1 for a session the launcher started; the size is not taken from it
 //   edits N                      the edit file (FANG_EDITS): N lines follow, each after "| "
 // then a line for every frame, `f` and those of these that are not as usual (nothing pressed, nothing built, the step, size and r of the frame before):
 //   t=HEX    the time step, the bits of the f32         k=HEX  keys          b=N  buttons     m=DX,DY  mouse    w=N  wheel     s=WxH  size
 //   x=1      Escape closed the console                  e=1    Escape closed survival's window              l=1  the view is being filled
 //   r=1/0    from here on the window cannot / can capture the mouse (edit mode turns the view otherwise)
+//   p=1      the menu is open: the game stands still
 //   c=N      always there, and the last: chunks built beyond the 3 x 3. All before the N is in the file before the frame is worked out, so a
 //            session that crashed ends in `c=` without a number: the frame that did it (a killed one does too: the frame it was in)
 // and between them
+//   settings KEY=VALUE;...       changed in the menu, for the frame of the next line
 //   y HEX                        typed (UTF-8), for the frame of the next line; in the file before the console reads it
 //   h N PART...                  after N frames: the fingerprint of the game (worldlib's fingerprint.rs), hexadecimal, 0 for a part that is not there
 //   end N                        the session ended, after N frames; a tape without it was cut off (a crash) and plays up to its last whole line or unfinished frame
@@ -30,7 +33,7 @@ const EVERY: u64 = 60; // frames between two fingerprints (FANG_TAPE_EVERY=N: an
 
 // The switches that change the game or the picture: the only ones a tape keeps, and the only ones tools/tape.sh takes from one (it reads
 // this list). None may name a file or a folder. Sound is not among them: it changes nothing in the game.
-pub const SWITCHES: [&str; 47] = [
+pub const SWITCHES: [&str; 49] = [
     "FANG_AIRFIELD",
     "FANG_AUTOPILOT",
     "FANG_CARS",
@@ -44,6 +47,8 @@ pub const SWITCHES: [&str; 47] = [
     "FANG_HORDE_LOD",
     "FANG_HORDE_NAIVE",
     "FANG_HOUSES",
+    "FANG_ISLAND",
+    "FANG_ISLAND_KM",
     "FANG_ORGANIC",
     "FANG_RELIEF",
     "FANG_SURVHUD_DEMO",
@@ -91,12 +96,14 @@ pub struct Step {
     pub height: i32,
     pub built: u64,
     pub fill: bool,
+    pub paused: bool,
+    pub settings: Option<String>,
     pub hold_right: bool, // edit mode: the window cannot capture the mouse (the pointer's own rule, by platform)
 }
 
 impl Step {
     pub fn new() -> Step {
-        Step { input: Input::idle(0.0), typed: String::new(), shut_console: false, shut_window: false, width: 0, height: 0, built: 0, fill: false, hold_right: false }
+        Step { input: Input::idle(0.0), typed: String::new(), shut_console: false, shut_window: false, width: 0, height: 0, built: 0, fill: false, paused: false, settings: None, hold_right: false }
     }
 }
 
@@ -140,7 +147,7 @@ pub struct Recorder {
 
 impl Recorder {
     // To the file `path`, None for no name or a file that cannot be written.
-    pub fn new(path: &str) -> Option<Recorder> {
+    pub fn new(path: &str, settings: &str) -> Option<Recorder> {
         if path.len() == 0 {
             return None;
         }
@@ -153,6 +160,7 @@ impl Recorder {
         };
         let mut head = String::from("tape 1\n");
         head.push_str(&format!("build {}\n", build()));
+        head.push_str(&format!("settings {}\n", settings));
         for i in 0..SWITCHES.len() {
             if let Ok(v) = std::env::var(SWITCHES[i]) {
                 if !v.contains('\n') {
@@ -180,6 +188,10 @@ impl Recorder {
             self.waiting.push_str(&format!("y {}\n", hex_of(text)));
             self.write();
         }
+    }
+
+    pub fn settings(&mut self, line: &str) {
+        self.waiting.push_str(&format!("settings {}\n", line));
     }
 
     // What enters a frame, before it is worked out.
@@ -219,6 +231,9 @@ impl Recorder {
         }
         if s.fill {
             line.push_str(" l=1");
+        }
+        if s.paused {
+            line.push_str(" p=1");
         }
         line.push_str(" c=");
         self.waiting.push_str(&line);
@@ -286,6 +301,7 @@ fn every() -> u64 {
 // ---- playing -------------------------------------------------------------------------------------------------------------
 
 pub struct Player {
+    pub settings: Option<String>, // the session began with
     pub steps: Vec<Step>,
     marks: Vec<(u64, [u64; PARTS])>,
     at: usize, // the next of `marks`
@@ -330,6 +346,8 @@ fn read_step(line: &str, last: &Step) -> Option<Step> {
             s.shut_window = v == "1";
         } else if name == "r" {
             s.hold_right = v == "1";
+        } else if name == "p" {
+            s.paused = v == "1";
         } else if name == "l" {
             s.fill = v == "1";
         } else {
@@ -363,10 +381,11 @@ impl Player {
             Ok(t) => t,
             Err(e) => refuse(&format!("cannot read {}: {}", path, e)),
         };
-        let mut p = Player { steps: Vec::new(), marks: Vec::new(), at: 0, frames: 0, same: 0, parted: None, short: 0, whole: false, unfinished: false, fast: std::env::var("FANG_TAPE_FAST").map_or(false, |v| v == "1") };
+        let mut p = Player { settings: None, steps: Vec::new(), marks: Vec::new(), at: 0, frames: 0, same: 0, parted: None, short: 0, whole: false, unfinished: false, fast: std::env::var("FANG_TAPE_FAST").map_or(false, |v| v == "1") };
         let mut set: Vec<(String, String)> = Vec::new();
         let mut going = false;
         let mut last = Step::new();
+        let mut changed: Option<String> = None;
         let mut typed: Option<String> = None; // of the frame whose line comes
         let complete = text.ends_with('\n');
         let lines: Vec<&str> = text.lines().collect();
@@ -378,6 +397,8 @@ impl Player {
             if !going {
                 if line == "go" {
                     going = true;
+                } else if let Some(rest) = line.strip_prefix("settings ") {
+                    p.settings = Some(rest.to_string());
                 } else if let Some(rest) = line.strip_prefix("set ") {
                     if let Some((name, v)) = rest.split_once('=') {
                         set.push((name.to_string(), v.to_string()));
@@ -392,7 +413,9 @@ impl Player {
                 }
                 p.unfinished = true;
             }
-            if let Some(v) = line.strip_prefix("y ") {
+            if let Some(v) = line.strip_prefix("settings ") {
+                changed = Some(v.to_string());
+            } else if let Some(v) = line.strip_prefix("y ") {
                 match text_of(v) {
                     Some(t) => typed = Some(t),
                     None => refuse(&format!("line {}: not a text: {}", i + 1, line)),
@@ -401,6 +424,7 @@ impl Player {
                 match read_step(line.strip_suffix("c=").unwrap_or(line), &last) {
                     Some(mut s) => {
                         last = s.clone();
+                        s.settings = changed.take();
                         s.typed = typed.take().unwrap_or(String::new());
                         if p.unfinished {
                             s.built = u64::MAX; // not known: all that are missing
