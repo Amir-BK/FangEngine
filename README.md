@@ -336,7 +336,7 @@ biplane stands on the apron: walk up, press `F` to board, and fly.
   grass, flowers, ferns, reeds and dry tufts stand on the ground and sway in the wind, the trees have roots, ragged
   crowns and drooping pine tiers, and bushes grow among them (`examples/worldlib/src/groundcover.rs`, `foliage.rs`). With it off every
   frame is exactly what it was, and the software renderer does not have it. Pictures: [a street](docs/look-street.png),
-  [night](docs/look-night.png), [the crowd](docs/look-people.png), [from the air](docs/look-air.png). To try all of it on Windows:
+  [night](docs/look-night.png), [the crowd](docs/look-people.png), [from the air](docs/look-air.png), [clouds at sunset](docs/look-clouds.png). To try all of it on Windows:
   `tools\fly.cmd FANG_VK_LOOK=1 FANG_CARS=1 FANG_HOUSES=1`.
 - **The console** (worldvk's window, with or without the look; `examples/worldvk/src/console.rs`): F1 or the key left of 1 opens a line for
   commands: `tp town` (`tp town 2`: the second nearest), `tp airfield` (beside the plane, which comes along), `tp spawn`, `tp X Y`, `tp back`,
