@@ -3,7 +3,7 @@
 pub struct Out;
 
 impl Out {
-    pub fn open() -> Option<Out> {
+    pub fn open(_channels: usize) -> Option<Out> {
         None
     }
 

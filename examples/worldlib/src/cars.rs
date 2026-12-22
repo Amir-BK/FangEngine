@@ -17,9 +17,10 @@ use worldgen::terrain::Ctx;
 
 use crate::carbody;
 use crate::cardrive::{self, car_obstacle, ground_pose, hits_circle, hits_obstacle, world_point, CarState, HALF_LENGTH, HALF_WIDTH};
-use crate::carmodel::{bone_rest, car_mesh, BONES, PAINTS, ROOF_TOP, STYLES, WHEEL_R, WHEEL_X, WHEEL_Y};
+use crate::carmodel::{bone_rest, car_mesh, BONES, PAINTS, PICKUP, ROOF_TOP, STYLES, WHEEL_R, WHEEL_X, WHEEL_Y};
 use crate::character::BODY_RADIUS;
 use crate::chunk::WATER_Y;
+use crate::drivetrain::{self, Drivetrain, Rules};
 use crate::flight::Flight;
 use crate::obstacle::{Obstacle, KIND_CAR};
 use crate::parkedcars::{parked_cars, Parked};
@@ -83,6 +84,11 @@ struct LeftCar {
     look: u8,
 }
 
+// The engine and gears of a style of car.
+fn rules_of(style: u8) -> &'static Rules {
+    if style == PICKUP { &drivetrain::PICKUP } else { &drivetrain::CAR }
+}
+
 // The car the player is in.
 #[derive(Clone, Copy)]
 pub struct Driven {
@@ -95,6 +101,7 @@ pub struct Driven {
     pub roll: f64,
     pub spin: f64,    // how far the wheels have turned, radians
     pub braking: bool, // the brake lamps are lit
+    pub train: Drivetrain, // the engine it would have, for the dials and the sound: nothing drives by it
 }
 
 // The driven car as a renderer draws it: the mesh (Cars::mesh), its bones and the model matrix.
@@ -357,6 +364,31 @@ impl Cars {
         self.rebuild(i, world);
     }
 
+    // Beside the driver's door of the parked car nearest to (x, y), and the heading that faces it: within `reach` chunks, or None.
+    pub fn nearest_door(world: &mut World, x: f64, y: f64, reach: i32) -> Option<(f64, f64, f32)> {
+        let seed = world.seed;
+        let ccx = (x / 1000.0).floor() as i32;
+        let ccy = (y / 1000.0).floor() as i32;
+        let mut parked: Vec<Parked> = Vec::new();
+        let mut best = 1.0e30;
+        let mut found: Option<(f64, f64, f32)> = None;
+        for cy in (ccy - reach)..(ccy + reach + 1) {
+            for cx in (ccx - reach)..(ccx + reach + 1) {
+                let ctx = Ctx::new(&seed, &mut world.cache, cx, cy);
+                parked_cars(&ctx, &mut parked);
+                for p in &parked {
+                    let d = (p.x - x) * (p.x - x) + (p.y - y) * (p.y - y);
+                    if d < best {
+                        best = d;
+                        let door = world_point(&CarState::at(p.x, p.y, p.angle), DOOR_X, DOOR_Y);
+                        found = Some((door.0, door.1, atan2((door.0 - p.x) as f32, (door.1 - p.y) as f32)));
+                    }
+                }
+            }
+        }
+        found
+    }
+
     // Once a frame, after the world has streamed: the nearest chunks without their cars get them, a few at a time.
     pub fn stream(&mut self, world: &mut World, ccx: i32, ccy: i32) {
         self.retag(world);
@@ -437,7 +469,7 @@ impl Cars {
                 }
             }
         }
-        self.driven = Some(Driven { state: CarState::at(c.state.x, c.state.y, c.state.angle), style: c.style, paint: c.paint, look: c.look, z: c.z, pitch: c.pitch, roll: c.roll, spin: 0.0, braking: false });
+        self.driven = Some(Driven { state: CarState::at(c.state.x, c.state.y, c.state.angle), style: c.style, paint: c.paint, look: c.look, z: c.z, pitch: c.pitch, roll: c.roll, spin: 0.0, braking: false, train: Drivetrain::new(rules_of(c.style)) });
         self.rebuild(i, world);
         self.sync(i, world);
         self.off = [camera.0 - c.state.x, camera.1 - c.state.y, camera.2 - (c.z + CAM_UP)];
@@ -538,7 +570,7 @@ impl Cars {
             self.ensure(look, paint);
         }
         let c = car_at(world, state, style, paint, look, -1, 0);
-        self.driven = Some(Driven { state: state, style: style, paint: paint, look: look, z: c.z, pitch: c.pitch, roll: c.roll, spin: 0.0, braking: false });
+        self.driven = Some(Driven { state: state, style: style, paint: paint, look: look, z: c.z, pitch: c.pitch, roll: c.roll, spin: 0.0, braking: false, train: Drivetrain::new(rules_of(style)) });
         self.off = [0.0, 0.0, 0.0];
         self.follow_yaw = atan2(-(cos(angle as f32)), -(sin(angle as f32)));
         self.look_yaw = 0.0;
@@ -573,6 +605,9 @@ impl Cars {
         d.state = cardrive::drive(&before, throttle, steer, input.fire(), dt, world, plane, &mut self.scratch);
         d.state.angle = wrap64(d.state.angle);
         d.braking = cardrive::braking(&before, throttle, input.fire());
+        // the handbrake is a brake to the engine too, whichever way the car goes
+        let pedal = if input.fire() { -(before.speed.max(-1.0).min(1.0)) } else { throttle };
+        d.train.step(rules_of(d.style), d.state.speed as f32, cardrive::MAX_SPEED as f32, pedal as f32, steer as f32, dt);
         // the wheels turn with the distance covered along the car's heading
         let h = world_point(&d.state, 1.0, 0.0);
         let along = (d.state.x - before.x) * (h.0 - d.state.x) + (d.state.y - before.y) * (h.1 - d.state.y);

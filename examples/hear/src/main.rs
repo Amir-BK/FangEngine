@@ -4,6 +4,8 @@
 //                                                       writes DIR/PATCH-PRESET-SCENARIO.wav and .png, prints a line for every half second
 //   hear compare A.wav B.wav                            how B differs from A, band by band
 //   hear speed PATCH PRESET                             how much of a processor core one voice takes (reads a clock; the rest does not)
+//   hear pass DIR                                       an aeroplane flies past a standing car, through the mixer, in stereo (DIR/pass.wav)
+//   hear look FILE.wav                                  a stereo recording (hear pass, or the world's FANG_VK_SOUND_WAV): loudness, sides, holes and clicks
 //   hear blocks                                         what a patch can be made of
 //   hear check                                          the synthesiser's own tests
 // Run from the root of the repository (it reads sounds/PATCH.patch and sounds/PATCH.presets); tools/hear.sh builds and runs it.
@@ -11,6 +13,7 @@
 
 mod check;
 mod measure;
+mod pass;
 mod scenario;
 
 use fangsynth::patch::blocks;
@@ -20,7 +23,7 @@ use measure::*;
 const HALF_SECOND: usize = RATE / 2;
 const FRAME: usize = RATE / 60;
 
-fn stop(why: &str) -> ! {
+pub fn stop(why: &str) -> ! {
     eprintln!("hear: {}", why);
     std::process::exit(2);
 }
@@ -35,7 +38,7 @@ fn read_text(file: &str) -> Option<String> {
     }
 }
 
-fn load(name: &str) -> (Patch, Vec<Preset>) {
+pub fn load(name: &str) -> (Patch, Vec<Preset>) {
     let file = format!("sounds/{}.patch", name);
     let text = match read_text(&file) {
         Some(t) => t,
@@ -60,7 +63,7 @@ fn load(name: &str) -> (Patch, Vec<Preset>) {
 }
 
 // The number of the preset called `name`.
-fn find(all: &Vec<Preset>, name: &str) -> usize {
+pub fn find(all: &Vec<Preset>, name: &str) -> usize {
     let mut s = String::new();
     for i in 0..all.len() {
         if all[i].name == name {
@@ -73,12 +76,12 @@ fn find(all: &Vec<Preset>, name: &str) -> usize {
 }
 
 // One place after the point.
-fn tenth(v: f32) -> String {
+pub fn tenth(v: f32) -> String {
     let n = (v.abs() * 10.0 + 0.5) as i32;
     format!("{}{}.{}", if v < 0.0 && n > 0 { "-" } else { "" }, n / 10, n % 10)
 }
 
-fn hex(v: u32) -> String {
+pub fn hex(v: u32) -> String {
     let digits = b"0123456789abcdef";
     let mut s = String::new();
     for i in 0..8 {
@@ -136,13 +139,13 @@ fn read_wav(file: &str) -> Vec<f32> {
     }
 }
 
-fn write(file: &str, bytes: &[u8]) {
+pub fn write(file: &str, bytes: &[u8]) {
     if std::fs::write(file, bytes).is_err() {
         stop(&format!("cannot write {}", file));
     }
 }
 
-fn bands(s: &Slice) -> String {
+pub fn bands(s: &Slice) -> String {
     let mut line = String::new();
     for b in 0..BANDS {
         line.push_str(&format!(" {}:{}", BAND_NAMES[b], db(s.bands[b]) as i32));
@@ -183,14 +186,12 @@ fn play(args: &[String]) -> bool {
             _ => stop(&format!("{}: \"{}\" is not a number", key, value)),
         }
     }
-    let inputs = [patch.input("rpm"), patch.input("load"), patch.input("pop")];
     let mut s = vec![0.0f32; moments.len() * FRAME];
     for i in 0..moments.len() {
         let m = moments[i];
-        let values = [m.rpm, m.load, m.pop];
-        for k in 0..3 {
-            if let Some(input) = inputs[k] {
-                voice.set(&patch, input, values[k]);
+        for k in 0..patch.inputs.len() {
+            if let Some(v) = m.of(&patch.inputs[k].name) {
+                voice.set(&patch, k, v);
             }
         }
         voice.render(&patch, &mut s[i * FRAME..(i + 1) * FRAME]);
@@ -225,9 +226,14 @@ fn play(args: &[String]) -> bool {
     while at + HALF_SECOND <= s.len() {
         let m = moments[(at + HALF_SECOND / 4) / FRAME];
         let b = slice(&f, &s, at, at + HALF_SECOND);
-        let fit = repeats(&s, at + HALF_SECOND / 4, m.rpm);
+        let fit = if m.rpm > 0.0 { repeats(&s, at + HALF_SECOND / 4, m.rpm) } else { 0.0 };
         fits += fit;
         slices += 1.0;
+        if m.rpm <= 0.0 {
+            println!("at={} speed={} skid={} loud={}  dB{}", tenth((at as f32) / (RATE as f32)), tenth(m.speed), tenth(m.skid), tenth(db(b.ear)), bands(&b));
+            at += HALF_SECOND;
+            continue;
+        }
         println!("at={} rpm={} load={} loud={} repeats={}%  dB{}", tenth((at as f32) / (RATE as f32)), m.rpm as i32, tenth(m.load), tenth(db(b.ear)), (fit * 100.0) as i32, bands(&b));
         at += HALF_SECOND;
     }
@@ -284,6 +290,9 @@ fn speed(name: &str, which: &str) {
         voice.set(&patch, r, 3000.0);
         voice.set(&patch, l, 1.0);
     }
+    if let Some(r) = patch.input("speed").or(patch.input("rush")) {
+        voice.set(&patch, r, 15.0);
+    }
     let mut s = vec![0.0f32; RATE];
     voice.render(&patch, &mut s);
     let start = std::time::Instant::now();
@@ -307,6 +316,12 @@ fn main() {
         }
         "compare" if args.len() == 3 => compare(&args[1], &args[2]),
         "speed" if args.len() == 3 => speed(&args[1], &args[2]),
+        "pass" if args.len() == 2 => pass::pass(&args[1]),
+        "look" if args.len() == 2 => {
+            if !pass::look(&args[1]) {
+                std::process::exit(1);
+            }
+        }
         "check" => {
             if !check::run() {
                 std::process::exit(1);
@@ -330,6 +345,6 @@ fn main() {
                 println!("{}{}: {}", b.name, s, b.about);
             }
         }
-        _ => stop("show PATCH | play PATCH PRESET SCENARIO DIR [alone=STEP] [KNOB=VALUE ...] | compare A.wav B.wav | speed PATCH PRESET | blocks | check"),
+        _ => stop("show PATCH | play PATCH PRESET SCENARIO DIR [alone=STEP] [KNOB=VALUE ...] | compare A.wav B.wav | speed PATCH PRESET | pass DIR | look FILE.wav | blocks | check"),
     }
 }

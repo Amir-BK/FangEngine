@@ -392,7 +392,18 @@ struct Aircraft {
     lift: f64, // raised over mountains
     prop: f32,
     rpm: f32,
+    heard: f32, // the same as it is heard: an engine takes its time to run up
     elevator: f32,
+}
+
+// Metres and m/s; the speed is in the renderer's axes (x east, y up, z south).
+#[derive(Clone, Copy)]
+pub struct TrafficSound {
+    pub x: f64,
+    pub y: f64,
+    pub z: f64,
+    pub vel: Vec3,
+    pub rpm: f32, // 0: the engine is off
 }
 
 // What the traffic needs to know of the player, metres.
@@ -489,6 +500,12 @@ impl Traffic {
 
     pub fn count(&self) -> usize {
         self.planes.len()
+    }
+
+    // What plane i sounds like, wherever it is (views leaves out what is not in sight).
+    pub fn sounding(&self, i: usize) -> TrafficSound {
+        let a = &self.planes[i];
+        TrafficSound { x: a.x, y: a.y, z: a.z, vel: Vec3::new(sin(a.hd), 0.0, -cos(a.hd)) * (a.v as f32), rpm: a.heard }
     }
 
     // A new seed: everything starts again.
@@ -728,7 +745,7 @@ impl Traffic {
     }
 
     fn blank(&self, field: Frame, cruise: f64) -> Aircraft {
-        Aircraft { legs: Vec::new(), li: 0, s: 0.0, to: field, from: field, cruise: cruise, trips: 0, x: field.cx, y: field.cy, z: field.run, hd: field.hd, pitch: rest_pose().0, bank: 0.0, v: 0.0, lift: 0.0, prop: 0.0, rpm: 0.0, elevator: 0.0 }
+        Aircraft { legs: Vec::new(), li: 0, s: 0.0, to: field, from: field, cruise: cruise, trips: 0, x: field.cx, y: field.cy, z: field.run, hd: field.hd, pitch: rest_pose().0, bank: 0.0, v: 0.0, lift: 0.0, prop: 0.0, rpm: 0.0, heard: 0.0, elevator: 0.0 }
     }
 
     // ------------------------------------------------------------ the rules
@@ -1003,6 +1020,7 @@ impl Traffic {
         } else {
             1800.0
         };
+        a.heard = if a.rpm <= 0.0 { 0.0 } else if a.heard <= 0.0 { a.rpm } else { a.heard + clamp(a.rpm - a.heard, -500.0 * dt, 350.0 * dt) };
         // the blades turn visibly only below the disc's speed (and slowly enough not to stand still on the screen)
         if a.rpm > 0.0 {
             a.prop += a.rpm * 0.006 * dt;

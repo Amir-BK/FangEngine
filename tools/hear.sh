@@ -1,12 +1,13 @@
 #!/bin/bash
 # Renders the sounds of sounds/*.patch without a sound device: WAV files, a picture of each and measurements as text, in build/hear/.
-#   bash tools/hear.sh                                 every preset of motor and motor_old in every scenario that suits it
+#   bash tools/hear.sh                                 every preset of the motors, tyres and wind in what suits it, and a pass-by in stereo
 #   bash tools/hear.sh play motor pickup drive         one of them; also  alone=STEP  and  KNOB=VALUE ...
 #   bash tools/hear.sh show motor | blocks | check | speed motor car | compare build/hear/A.wav build/hear/B.wav
+#   bash tools/hear.sh look FILE.wav                   a stereo recording of the world (FANG_VK_SOUND_WAV): loudness, sides, holes, clicks
 #   --no-build first: use build/hear-rustc as it is.   --rattle first: also build with the Rattle compiler (dev and -O3), play
 #   everything with all three and require the same samples and text. Nothing is played aloud.
 # Run from Git Bash on Windows (it goes on in the WSL distro) or on Linux.
-[ "$1" = "--help" ] && { sed -n '2,8p' "$0"; exit 0; }
+[ "$1" = "--help" ] && { sed -n '2,9p' "$0"; exit 0; }
 set -euo pipefail
 cd "$(dirname "$0")/.."
 if [ "$(uname -s)" != Linux ] && command -v wsl.exe >/dev/null 2>&1; then exec bash tools/wsl.sh tools/hear.sh "$@"; fi
@@ -71,6 +72,10 @@ play_all() {
       "$bin" play $m ${s%:*} ${s#*:} "$dir" > "$dir/$m-${s%:*}-${s#*:}.txt" & pids+=($!)
     done
   done
+  for s in tyres:car:road tyres:car:grass tyres:car:sand tyres:car:mud tyres:aeroplane:road wind:open:air; do
+    "$bin" play ${s//:/ } "$dir" > "$dir/${s//:/-}.txt" & pids+=($!)
+  done
+  { "$bin" pass "$dir" && "$bin" look "$dir/pass.wav"; } > "$dir/pass.txt" & pids+=($!)   # through the mixer, in stereo
   for p in "${pids[@]}"; do wait "$p" || status=1; done
   return $status
 }
@@ -92,5 +97,5 @@ if [ $# -gt 0 ]; then
 fi
 status=0
 play_all build/hear-rustc "$O" || status=1
-for f in "$O"/motor*-*-*.txt; do echo "$(basename "$f" .txt): $(grep '^whole' "$f")"; grep -h '^FAIL\|^warn' "$f" || true; done
+for f in "$O"/motor*-*-*.txt "$O"/tyres-*.txt "$O"/wind-*.txt "$O"/pass.txt; do echo "$(basename "$f" .txt): $(grep '^whole' "$f")"; grep -h '^FAIL\|^warn' "$f" || true; done
 exit $status

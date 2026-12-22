@@ -383,6 +383,11 @@ fn work(fun: Fun, a: f32, b: f32) -> f32 {
 impl Voice {
     // A voice of `patch`, with the knobs of `preset` or else as the patch has them.
     pub fn new(patch: &Patch, preset: Option<&Preset>) -> Voice {
+        Voice::varied(patch, preset, 0)
+    }
+
+    // The same with other random numbers for every `other` but 0, so that two of a kind do not move together.
+    pub fn varied(patch: &Patch, preset: Option<&Preset>, other: u32) -> Voice {
         let mut inputs: Vec<f32> = Vec::new();
         for p in &patch.inputs {
             inputs.push(p.start);
@@ -399,7 +404,7 @@ impl Voice {
         let mut states: Vec<State> = Vec::new();
         for op in &patch.ops {
             if let Op::Block { kind, state, .. } = op {
-                states.push(State::new(*kind, patch.seeds[*state]));
+                states.push(State::new(*kind, patch.seeds[*state].wrapping_add(other.wrapping_mul(7919))));
             }
         }
         let mut soft: Vec<f32> = Vec::new();

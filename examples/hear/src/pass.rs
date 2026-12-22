@@ -1,0 +1,146 @@
+// The mixer heard: a scene of its own, and what a stereo recording is like: how loud, where, and whether it breaks off or clicks.
+
+use fang::math::Vec3;
+use fangsynth::mix::{doppler, place, Heard, Mixer, Spot, MAX_INPUTS};
+use fangsynth::{wav, RATE};
+
+use crate::measure::{db, picture, slice, Fourier};
+use crate::{bands, find, hex, load, stop, tenth, write};
+
+const FRAME: usize = RATE / 60;
+
+// The inputs of a motor, whose first three are rpm, load and pop.
+fn motor(rpm: f32, load: f32) -> [f32; MAX_INPUTS] {
+    let mut i = [0.0f32; MAX_INPUTS];
+    i[0] = rpm;
+    i[1] = load;
+    i
+}
+
+// 16 seconds: a car stands to the right and is switched off after 12; an An-2 comes from the left at 55 m/s, 60 m up, and goes.
+pub fn pass(dir: &str) {
+    let mut m = Mixer::new();
+    let (patch, presets) = load("motor");
+    let car = find(&presets, "car");
+    let plane = find(&presets, "aeroplane");
+    let engine = m.add(patch, presets);
+    let (patch, presets) = load("wind");
+    let wind = m.add(patch, presets);
+    let right = Vec3::new(1.0, 0.0, 0.0);
+    let mut all: Vec<i16> = Vec::new();
+    for f in 0..16 * 60 {
+        let t = (f as f32) / 60.0;
+        let mut list: Vec<Heard> = Vec::new();
+        let at = Vec3::new(55.0 * (t - 8.0), 60.0, -40.0);
+        let rpm = 1900.0 * doppler(at, Vec3::new(55.0, 0.0, 0.0));
+        list.push(Heard { key: 3, patch: engine, preset: plane, spot: place(at, right, 22.0), inputs: motor(rpm, 0.8) });
+        if t < 12.0 {
+            list.push(Heard { key: 1, patch: engine, preset: car, spot: place(Vec3::new(12.0, 0.0, -6.0), right, 16.0), inputs: motor(750.0, 0.0) });
+        }
+        for i in 0..2u32 {
+            let mut inputs = [0.0f32; MAX_INPUTS];
+            inputs[0] = 0.25;
+            inputs[1] = 0.6;
+            list.push(Heard { key: 5 + i, patch: wind, preset: 0, spot: Spot { gain: 0.7, side: if i == 0 { -0.75 } else { 0.75 }, hz: 18000.0 }, inputs: inputs });
+        }
+        m.hear(&list);
+        let mut s = vec![0i16; 2 * FRAME];
+        m.render(&mut s);
+        all.extend_from_slice(&s);
+    }
+    let file = format!("{}/pass.wav", dir);
+    write(&file, &wav::encode(&all));
+    println!("wrote {}", file);
+}
+
+// Steps between two samples that nothing before them leads up to: where the change of a change is far above what it is around it.
+// 18 times was measured on recordings of the world: the hardest exhaust pulse reaches 16, and of breaks cut into them (5 ms left out)
+// four in five are above it.
+fn clicks(s: &[f32]) -> Vec<usize> {
+    let mut out: Vec<usize> = Vec::new();
+    let mut usual = 0.0f32;
+    for i in 3..s.len() {
+        let bend = ((s[i] - s[i - 1]) - (s[i - 1] - s[i - 2]) - ((s[i - 1] - s[i - 2]) - (s[i - 2] - s[i - 3]))).abs();
+        if i > 2000 && bend > 0.02 && bend > 18.0 * usual {
+            if out.is_empty() || i - out[out.len() - 1] > RATE / 100 {
+                out.push(i);
+            }
+        }
+        usual += (bend - usual) * 0.002;
+    }
+    out
+}
+
+pub fn look(file: &str) -> bool {
+    let bytes = match std::fs::read(file) {
+        Ok(b) => b,
+        Err(_) => stop(&format!("cannot read {}", file)),
+    };
+    let samples = match wav::decode(&bytes) {
+        Some(s) => s,
+        None => stop(&format!("{}: only stereo files of this synthesiser are read", file)),
+    };
+    let n = samples.len() / 2;
+    let mut left: Vec<f32> = Vec::new();
+    let mut right: Vec<f32> = Vec::new();
+    let mut both: Vec<f32> = Vec::new();
+    let mut hash = 2166136261u32;
+    let mut peak = 0.0f32;
+    let mut full = 0;
+    let mut hole = 0; // the longest run of samples that are exactly nothing, after the first sound
+    let mut run = 0;
+    for i in 0..n {
+        let l = (samples[2 * i] as f32) / 32767.0;
+        let r = (samples[2 * i + 1] as f32) / 32767.0;
+        left.push(l);
+        right.push(r);
+        both.push(0.5 * (l + r));
+        for v in [samples[2 * i], samples[2 * i + 1]] {
+            hash = (hash ^ (v as u16 as u32)).wrapping_mul(16777619);
+        }
+        let p = l.abs().max(r.abs());
+        peak = peak.max(p);
+        if p > 0.999 {
+            full += 1;
+        }
+        run = if p == 0.0 && peak > 0.0 { run + 1 } else { 0 };
+        hole = hole.max(run);
+    }
+    let f = Fourier::new();
+    let mut at = 0;
+    while at + RATE <= n {
+        let l = slice(&f, &left, at, at + RATE);
+        let r = slice(&f, &right, at, at + RATE);
+        let b = slice(&f, &both, at, at + RATE);
+        println!("at={} left={} right={}  dB{}", at / RATE, tenth(db(l.ear)), tenth(db(r.ear)), bands(&b));
+        at += RATE;
+    }
+    let mut c = clicks(&left);
+    c.extend(clicks(&right));
+    let mut where_ = String::new();
+    for i in 0..c.len().min(12) {
+        where_.push_str(&format!(" {}", tenth((c[i] as f32) / (RATE as f32))));
+    }
+    println!("whole seconds={} peak={}% full={} longest_silence_ms={} clicks={}{} samples={}", tenth((n as f32) / (RATE as f32)), (peak * 100.0) as i32, full, hole * 1000 / RATE, c.len(), where_, hex(hash));
+    let name = file.trim_end_matches(".wav");
+    write(&format!("{}.png", name), &rattlib::png::encode(&picture(&f, &both)));
+    println!("wrote {}.png", name);
+    let mut good = true;
+    if !(peak > 0.01) {
+        println!("FAIL {}: it is silent", file);
+        good = false;
+    }
+    if hole > RATE / 200 {
+        println!("FAIL {}: it breaks off for {} ms", file, hole * 1000 / RATE);
+        good = false;
+    }
+    if !c.is_empty() {
+        println!("FAIL {}: {} clicks", file, c.len());
+        good = false;
+    }
+    if full > 0 {
+        println!("FAIL {}: {} samples at full scale", file, full);
+        good = false;
+    }
+    good
+}

@@ -12,6 +12,7 @@ if not exist build\worldvk.exe (
   exit /b 1
 )
 set FANG_VK_WINDOW=1
+set FANG_VK_SOUND=1
 set FANG_SURVIVAL=1
 set FANG_VK_LOOK=1
 set FANG_VK_CLOUDS=1

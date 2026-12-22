@@ -32,6 +32,7 @@ pub mod people; // the dressed figures of the richer look
 pub mod rigdata;
 pub mod scatter;
 pub mod shapes;
+pub mod sounding;
 pub mod street;
 pub mod survive;
 pub mod survive_fight;
