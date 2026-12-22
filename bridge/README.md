@@ -72,7 +72,10 @@ Key mask (a JS number below 2^53 on the bridge side; `fang::host::KEY_*` in the 
 | 13 | 0x2000 | O: onslaught mode | 29 | 0x20000000 | period |
 | 14 | 0x4000 | T: organic towns | 30 | 0x40000000 | Ctrl (either one): throttle down aboard an aircraft |
 | 15 | 0x8000 | Escape (the window path of worldvk only; the page never sends it and games do not see it) | 31, 32 | 0x80000000, 0x100000000 | A, D (set together with left, right) |
-| | | | 33..63 | | unassigned |
+| | | | 33 | 0x200000000 | I: the bag (survival) |
+| | | | 34..38 | 0x400000000 .. 0x4000000000 | 5 6 7 8 9: the hotbar (survival) |
+| | | | 39 | 0x8000000000 | M: map (survival, to come) |
+| | | | 40..63 | | unassigned |
 
 Bits 0..15 are what v1 sent as bytes 0 and 2 (`--keys 0x0104` = up + C). Toggles (C, O, T, Enter, F...) act on the rising edge: a
 snapshot script that presses O has to release it before pressing it a second time.

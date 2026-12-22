@@ -4,11 +4,13 @@
 // geometry, the figure and its camera, the modes, the chunk ring and the HUD. This file is the software-rasterized picture of
 // it, 640 x 360 (examples/worldvk draws the same world with Vulkan).
 
+use fang::batch::Batch;
 use fang::host::Host;
 use fang::math::{tan, Vec3};
 use fang::render::Renderer;
 
 use worldlib::game::{Game, FOG, SKY_TOP};
+use worldlib::onslaught::Figure;
 use worldlib::world;
 
 const WIDTH: i32 = 640;
@@ -81,6 +83,14 @@ fn main() {
             game.start_organic();
         }
     }
+    // FANG_SURVIVAL=1: the survival game (worldlib's survive.rs). Last: the player goes on foot where the camera is by now.
+    // FANG_TIME=HH:MM and FANG_DAY=minutes set its clock.
+    if env_on("FANG_SURVIVAL") {
+        game.enable_survival();
+        if let Some(s) = game.survival.as_mut() {
+            s.set_clock(std::env::var("FANG_TIME").ok(), std::env::var("FANG_DAY").ok());
+        }
+    }
     // onslaught mode (key O): FANG_HORDE=n starts every run with n zombies alive and holds the count, FANG_HORDE_LOD=n sets the distance (game units) within which
     // the detailed body is used, FANG_HORDE_NAIVE=1 skins every figure on its own
     game.onslaught.horde_cap = HORDE_CAP;
@@ -96,6 +106,7 @@ fn main() {
     }
     let half_tan = tan(r.camera.fov_y * 0.5);
     let mut announced = false;
+    let mut figures: Vec<Figure> = Vec::new(); // survival: its zombies, listed for the crowd's drawing
 
     loop {
         let input = match host.poll() {
@@ -121,6 +132,11 @@ fn main() {
         if game.onslaught.on {
             let cull = r.cull_view();
             game.onslaught.prepare(game.ox, game.oy, &cull, r.fog_end);
+        }
+        if let Some(s) = &game.survival {
+            let cull = r.cull_view();
+            s.figures(&mut figures);
+            game.onslaught.prepare_figures(&figures, s.tracers(), game.ox, game.oy, &cull, r.fog_end);
         }
         // sky: blue at the top fading into the fog colour at the horizon
         let mut hy = (HEIGHT as f32) * 0.5 + (HEIGHT as f32) * 0.5 * tan(game.cam.pitch) / half_tan;
@@ -157,6 +173,12 @@ fn main() {
             }
         }
         game.onslaught.draw(&mut r, game.ox, game.oy);
+        if let Some(s) = &game.survival {
+            let mut props = Batch::new();
+            s.props(game.ox, game.oy, &mut props);
+            props.finish();
+            r.draw_batch(&props, Vec3::ZERO);
+        }
         // the see-through propeller disc goes over everything opaque, under the HUD
         if let Some(v) = game.plane_view() {
             if let Some(f) = &game.flight {

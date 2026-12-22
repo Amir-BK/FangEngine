@@ -32,7 +32,7 @@ run from a script and checked from text, without anybody looking at a screen.
 - **Other examples:** 3D asteroids playable in a browser, and 2D lighting with radiance cascades.
 
 Most of the newer features are behind switches and off by default; each section below names its
-switch. To try the lot on Windows: `tools\fly.cmd FANG_VK_LOOK=1 FANG_VK_CLOUDS=1 FANG_CARS=1 FANG_HOUSES=1`.
+switch. To play the survival game on Windows: `tools\survive.cmd` ([Survival](#survival)). To try the rest: `tools\fly.cmd FANG_VK_LOOK=1 FANG_VK_CLOUDS=1 FANG_CARS=1 FANG_HOUSES=1`.
 
 ## Built by agents, checked without eyes
 
@@ -389,8 +389,9 @@ biplane stands on the apron: walk up, press `F` to board, and fly.
   Streets have raised kerbs, pavements, worn asphalt, manholes, stop lines and crossings (`examples/worldlib/src/street.rs`); rocks are cut
   stone; the player is a dressed person and every zombie an individual (`examples/worldlib/src/people.rs`).
   After the scene it darkens corners (ambient occlusion), lets the sun glow and tones the greens down (`FANG_VK_AO=0`,
-  `FANG_VK_BLOOM=0` and `FANG_VK_GRADE=0` switch each off). The screen shows only speed, height and a short key hint;
-  **Tab** brings back the full debug text.
+  `FANG_VK_BLOOM=0` and `FANG_VK_GRADE=0` switch each off). The screen shows a short key hint and, in the car and the plane,
+  instrument dials (speed, revs and gear; airspeed, horizon, height, climb, heading, throttle, flaps; `FANG_VK_DASH=0` gives the
+  plain numbers); **Tab** brings back the full debug text.
 - **Time of day** (in the richer look; `FANG_TIME=HH:MM`, `FANG_DAY=MINUTES`, the `.` key; `examples/worldvk/src/daylight.rs`,
   `fangvk/shaders/night.glsl`): `FANG_TIME` sets the hour, `.` steps it on by one (with Shift back; tap it, Shift also climbs while
   flying) and `FANG_DAY=20` lets a whole day pass in 20 minutes of play: dawn, noon, dusk and a blue moonlit night with stars in which
@@ -479,6 +480,13 @@ stand along the streets of the towns, grid and organic. Walk up to one, press `F
 - **Not there:** damage, fuel, the other vehicles of the original, and police cars at the kerb (the
   original parks them only at its police lots). Zombies can still reach a driver, and the driven car
   does them no harm. Cars are kept and drawn within 7 chunks (210 m) of the camera.
+
+### Survival
+
+With `FANG_SURVIVAL=1` (off by default, and then every frame is as before) the town becomes a single-player survival game:
+search houses for food, water and weapons by day, and live through the pack that comes for you every night. The rules are ported
+from ZombieGame and compared with its JavaScript. `tools\survive.cmd` starts it on Windows; `tools/check-survival.sh` plays a whole
+life by script with three compilers' builds and compares the text. Design, keys and what is missing: [docs/design/survival.md](docs/design/survival.md).
 
 ### Walk-in houses
 

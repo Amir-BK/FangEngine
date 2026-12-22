@@ -1,0 +1,313 @@
+# Survival: the zombie game in the world
+
+The world has towns, walk-in houses, cars, an aeroplane, day and night and a crowd of zombies, but no reason to go anywhere. This is the design of the survival
+game on top of it, ported from ZombieGame ("That They May Live", the owner's own JavaScript game, `D:\Repositories\ZombieGame`; read only, its code may be ported).
+
+ZombieGame's survival is about 14,000 lines of server rules and more on the client, for 16 players. We do **not** port all of it at once. The order:
+
+1. **First playable (this document).** One player: hunger, thirst, health, stamina; a populated world whose zombies see and hear; fists, bats and guns with magazines;
+   houses to search; a bag; night with a horde that comes for you; death and a new start.
+2. **Second round.** Doors that open and close, boarding up, the beacon and nights survived, crafting, skills, saving, fuel and car damage, zombies that find their way
+   through houses, more zombie kinds, weather and warmth.
+3. **Later or never.** Co-op, chat, quests and camps, animals, farming, caves and labs, basements, extraction raids, turrets.
+
+**Done, for the first playable:** one scripted headless run with the same text from `rustc`, Rattle and Rattle `-O3`: search a house, eat and drink, arm yourself, fire a shot that draws
+zombies, kill them, live through one night's pack, then die and start again. And a person who starts `build\worldvk.exe` understands what to do without a manual.
+
+## Decisions every slice depends on
+
+- **Switch.** `FANG_SURVIVAL=1` in both binaries (`game.enable_survival()`). Off (the default) every frame and every text is byte for byte as before: no random draw of existing code may move. It turns
+  on houses and cars by itself. The onslaught (O) stays as it is and is off limits while survival is on.
+- **Two layers.** *Rules* are in a new crate `examples/survival` (crate name `survival`; depends on `fang` for `rng` only; no world, no drawing, no floats where an integer will do): items, bag, needs, weapons,
+  loot tables, zombie kinds and senses as pure functions of plain values. *Glue* is `worldlib/src/survive.rs` and files beside it (`survive_*.rs`): it owns the state (`Survival`), asks the world questions and calls the rules. Drawing is in
+  `worldvk`. So the rules can be compared with the original (`tools/golden/survival.mjs`) and are covered by the automatic proof.
+- **Exact or fresh.** Tables and pure rules (weapons, foods, needs, kinds, senses, skills, recipes) are exact ports, compared value by value with the JavaScript by the golden script; a difference on purpose is written down
+  here. Population, loot placement and the horde's arrival are written fresh to the same numbers, because the originals are entangled with the server.
+- **One crowd.** There is one way to draw a zombie: `Onslaught`'s poses, buckets and instances. Survival has its own `Zombie` (state, senses, floor) and hands the drawer a list of `onslaught::Figure { x, y, z, yaw, lean, kind, variant, pose, id }`
+  through a new `Onslaught::prepare_figures`. No second mesh, rig or instance path.
+- **One clock.** `worldlib/src/clock.rs`: the hour of the day as game state, advanced by `dt`; `FANG_TIME` sets it and `FANG_DAY` is the minutes a day takes (survival's default: start 08:00, 30 minutes a day). Night is 20:00 to 05:30. With survival on, worldvk's
+  `daylight.rs` follows this clock; without it nothing changes. Rules never read `daylight.rs`.
+- **One question about sight.** `World::sight_blocked(a, b, scratch) -> Option<f64>` in `collide.rs` (points in game units, answers how far along the ray it is stopped): house walls (open door and window holes let it through), closed houses, trunks, rocks, hangars, cars. Senses, bullets, tracers and
+  "can I reach that" all use it. It is tested against the walls the walker collides with.
+- **Aim.** Along the camera: the ray through the middle of the frame, from the figure's chest to what that ray first meets. Left button attacks, right button aims (closer camera, steadier). ZombieGame's flat aim cone becomes a cone round this ray; its ranges and spreads stay.
+- **Events.** `Survival::events: Vec<Event>` is cleared at the start of a step and filled during it (`Event { kind, x, y, z, amount }`: shot, swing, hit, hurt, zombie noticed, zombie died, door, search done, picked up, night falls, dawn, died ...). The screen, sound and checks read it; nothing else reaches into the rules for them.
+- **Text for checks.** `Survival::report(&self) -> String`, one line: time, health, food, water, stamina, weapon, rounds, zombies awake/alive, kills, place. `examples/survivalcheck` plays scripts through `Game` and prints it.
+
+### Keys, survival on foot only (in the car and the plane the keys are as now)
+
+| Key | Does | Key | Does |
+|---|---|---|---|
+| WASD, mouse | move, look | left button | attack or fire |
+| Shift | sprint (uses stamina) | right button | aim |
+| C | sneak on / off | R | reload |
+| E | use: search, pick up, door | 1 to 9 | the hotbar |
+| F | get in or out of a car or the plane | wheel | next, previous weapon |
+| I | bag (the world goes on) | X | drop what is selected in the bag |
+| M | map (second round) | Enter | after death: start again |
+
+Free-fly, seed change, G, O and T do nothing in survival (the console has `fly`, `tp`, and new `give`, `heal`, `night`). Tab stays the debug text. New bits in `fang/src/host.rs`: `KEY_I` 33, `KEY_5` to `KEY_9` 34 to 38, `KEY_M` 39; the X, Win32 and browser key maps and `bridge/README.md` follow. Only wave 0 touches these.
+
+## Wave 0: the frame (one builder, before everything else that is survival)
+
+Owns every shared file. A small game that runs end to end, with each rule in its simplest form behind the call that a later slice fills in:
+
+- the crate `survival` and `examples/survivalcheck`, in the tables of `build-rustc.sh`, `build-vk-rustc.sh`, `build-vk-win.sh`, `build-vk.sh`, `build.sh` and `prove.sh`;
+- the keys, the clock, `sight_blocked`, `Figure` and `prepare_figures`, `Event`, `report`;
+- `Survival` in worldlib with `step(&mut self, input, world, cars, flight, ch, boom)`; the hooks in `game.rs`, `main.rs` (both), `screen.rs` and `console.rs`;
+- a stub file per slice with its types and signatures fixed and documented: `needs.rs`, `item.rs`, `bag.rs`, `weapon.rs`, `foe.rs`, `senses.rs`, `loot.rs`, `night.rs` in the crate; `survive_foes.rs`, `survive_fight.rs`, `survive_loot.rs`, `survive_night.rs` in worldlib; `survhud.rs`, `held.rs` in worldvk;
+- enough behaviour to test the wiring: ten walkers near the start that walk to you and bite, fists that kill them, health, death, start again.
+
+## Wave 1: side by side, each in its own files
+
+| Slice | Files | What |
+|---|---|---|
+| **needs and bag** | `needs.rs`, `item.rs`, `bag.rs` | `survival.js`, `public/foods.js`, `stamina.js`, `status-effects.js`, `items.js`: food, water, health, stamina, bleeding, healing; items with stacks; the bag (10 pockets, stacking, moving, using) and a hotbar of nine |
+| **foes** | `foe.rs`, `senses.rs`, `survive_foes.rs` | `enemy-types.js`, `senses.js`, `sim/zombie-attack.js`, `population.js` (numbers per chunk by habitat): idle, wander, investigate, chase, hunt, the wind-up and lunge; zombies put into chunks as they come near and taken out far away, killed ones stay dead; at most 120 awake |
+| **fight** | `weapon.rs`, `survive_fight.rs`, `held.rs` | `weapons.js`, `attack-rules.js`, `reload.js`, `recoil.js`: fists, bat, knife, hatchet, pistol, shotgun, rifle; magazines, reload, spread, noise; stagger; tracers and muzzle flash; the weapon in the hand, our own shapes |
+| **loot** | `loot.rs`, `survive_loot.rs` | `loot-table.js`, `loot-rules.js`, `containers.js`: every cupboard, fridge, wardrobe, desk of `furnish.rs` can be searched (2.5 s), by room and kind, the same content for the same seed; bodies too; things lying on the ground; what was taken stays taken |
+| **night** | `night.rs`, `survive_night.rs` | the clock's day count; dusk warning; the pack that arrives in three pulses out of sight and hunts you; dawn; senses at night (sight 55%); score: nights lived, kills |
+| **screen** | `survhud.rs` | health, food, water, stamina; the clock and day; weapon and rounds; hotbar; what E would do; the search bar; bag and container windows by mouse and keys; damage flash and direction; the death screen. Plain and white like `screen.rs` |
+
+Then the lead joins them, balances one night, and writes the scripted run.
+
+## Beside it, independent of survival
+
+- **Dashboards** (`worldvk/src/dash.rs`): instruments on the screen in the car (speed with a needle, revs, gear, handbrake, lamps; room for fuel and damage) and the plane (airspeed with its coloured arcs, artificial horizon, altimeter, climb, heading, revs and throttle, flaps, stall, parking brake), drawn from what `cars.rs` and
+  `flightlib` already know. Only with the look on. The numbers of today stay when `FANG_VK_DASH=0`.
+- **Rivers, on paper** (`worldgen/src/rivers.rs`): ZombieGame's river network (`public/rivers.js`) is a pure function of the seed, but its water sits in a height field (`terrain-field.js`) that we never ported, so it cannot simply be switched on. First the network alone, exact against the JavaScript, with nothing in the world changed;
+  then a design for carving valleys into our own ground (chunks, far map, roads with bridges or causeways, lots, tree rules, zombies and cars at the water). Built only after that design is read.
+- **Sound of the world** (after wave 1): steps, shots, groans, engine, wind and birds from our own synthesiser (`rattlib/src/synth.rs`) on `fangsound`, driven by the events. Nothing from ZombieGame's `sfx/` or `music/`.
+
+## Rules for every slice
+
+The rules of [round3.md](round3.md) hold (dialect, only our own work, no visible window, no sound aloud, shaders through `shaders.sh`, pictures at eye height looked at by the maker). Also:
+
+- Work only in your files. A hook you miss in a shared file: add one line, and name it in the report.
+- No Rattle compiler, no proofs, no push, no merge to master. Never two builds at once in one worktree.
+- Everything deterministic: a run is decided by the seed and the input. No clock, no hash maps iterated in order of their hash, no address.
+- Checks: `build-vk-rustc.sh`, `check-frames.sh`, `survivalcheck`, and walkcheck, carcheck when you touch what they cover. With the switch off nothing changes; say how you know.
+- Cost: with 120 zombies awake the survival step stays under 1 ms, and no single frame over 3 ms because of it.
+- Leave "As built" here under a heading of your own, everything committed on your branch.
+
+## As built: wave 0
+
+The frame is in: `FANG_SURVIVAL=1` in `world` and `worldvk` puts the player on foot where the camera is (the start, or `FANG_VK_START`), with ten walkers in front who come one after another and bite;
+fists kill them; health, death, Enter for a new life. `examples/survivalcheck` checks the wiring (`bash tools/wsl.sh EXAMPLES=survivalcheck tools/build-rustc.sh`, then run `build/survivalcheck-rustc` in the WSL distro), one file per slice: a slice adds its checks to its own.
+It checks that the parts are connected, not the balance: ten walkers beat a player who only stands and swings (stamina gives out after eight blows).
+
+### How it is put together
+
+- `Game::survival: Option<Survival>`; `Game::enable_survival()`. `Game::update_horde` runs `Survival::step` and returns: the onslaught never runs. `Game::update` asks `Survival::gait(input) -> Gait` (walk, sprint, strafing, mouse look,
+  close camera, facing, halt) and leaves seed change, C, G and T alone; the console has `time`, `fly`, `give WORD [N]`, `heal`, `night` (words: `item::WORDS`).
+- `Game::toggle_fly()` is the console's `fly`. `Survival::set_clock(time, day)` takes `FANG_TIME` and `FANG_DAY`; `clock_at_start` is what Enter after death puts back.
+- `Survival::step(input, world, cars, flight, crowd, ch, boom, cam)`: the design's arguments, plus `crowd: &Onslaught` (`cycle_rate`, so that feet do not slide) and `cam` (the aim ray). In order: the windows' `Action`s and this file's own keys
+  (C, I, X, 1 to 9), the clock, the needs, `foes_step`, then on foot and alive `fight_step`, `loot_step`, and `night_step`; then death. `events` is cleared first.
+- A slice's step is `name_step(&mut self, s: &Step, world: &mut World, ch: &mut Character, boom: &mut Boom)` (night's has `turn` after them); a stub that does not use one names it with `_`. `Step { dt, keys: Keys, aim: Aim, crowd, cars, flight }`
+  is what it only reads: no struct here holds a `&mut`, which nothing in the repository did for the Rattle compiler before. `self.player: Player` has position, yaw, moving, sprinting, sneaking, aiming, on_foot, indoors.
+- Each glue file is one `impl Survival` block and the state struct of its field (`foes`, `fight`, `loot`, `night`), so a slice may call another's methods through `self` and add fields to its own struct freely.
+- For every slice (`survive.rs`): `event(kind, x, y, z, amount)`, `hurt_player(damage, from_x, from_y, from_z, bleed)`, `weapon() -> u8`, `ui_open() -> bool`, `act(Action)`, `command(word, arg) -> Option<String>`,
+  `report() -> String`, `report_lines(chars) -> Vec<String>` (for a narrow screen), and the fields `needs, bag, hand, selected, bag_open, sneaking, dead, kills, clock, scratch`.
+- `Gait { walk, sprint, strafe_keys, look, inspect, face_camera, halt }`.
+- Drawing: `Survival::figures` into `Onslaught::prepare_figures(figures, tracers, ox, oy, cull, fog_end)`, used by both binaries; `Survival::props(ox, oy, batch)` (triangles for things with no mesh of their own) is drawn by
+  `world` and by `worldvk/src/held.rs`. `Screen` owns `survhud::SurvHud` (`update(input, &mut Game)`, `draw(gpu, game, u)`). The software world shows `Survival::report` and `use_prompt` through `Game::hud_items`.
+- `World::sight_blocked(a, b, scratch) -> Option<f64>`: the share of the way from a to b (0 to 1) at which the line is stopped. Fences, hedges, the windsock pole, furniture, door leaves and the ground do not stop it
+  (`Survival::aim` walks the ground itself; a slice that needs the ground to hide something must too). `Clock` is `worldlib/src/clock.rs`; night is `survival::night`.
+
+### Signatures the slices fill in
+
+The bodies are the simplest that work. Public fields are part of the contract; add, do not rename.
+
+| File | Has |
+|---|---|
+| `needs.rs` | `Needs { health, food, water, stamina, winded, bleeding, .. }`: `new`, `tick(dt, Exertion) -> f64` (damage), `dead`, `hurt(f64)`, `bleed`, `can_sprint`, `can_swing(factor)`, `spend(f64)`, `consume(ItemDef) -> Consumed` |
+| `item.rs` | the ids (`BEANS` .. `DIRTY_CLOTHES`, `COUNT`), `ItemDef { name, kind, stack, pickup, food, water, heal, stops_bleeding, weapon }`, `def(id)`, `WORDS`, `find(word)`, `random_food(shop, roll)` (stub: beans) |
+| `bag.rs` | `Stack { item, count }`, `Bag { slots }`: `new`, `slot(i)`, `add -> u16`, `count -> u32`, `spend -> u32`, `take(i)`, `move_slot`, `use_slot(i, needs)`, `hotbar(n)`, `press(n, hand, needs)`, `clear` |
+| `foe.rs` | kinds `WALKER FERAL POLICE SOLDIER BRUTE`, `FoeDef`, `Attack`, `def`, `live_kind`, `roll_kind`, `per_chunk(habitat)`, `AWAKE_CAP`, `BITE_GAP`, `INTERRUPT_DELAY` |
+| `senses.rs` | `Mind`, the radii and times, `sight_range(sneaking, light)`, `in_view`, `hears`, `footstep_radius` |
+| `survive_foes.rs` | `Zombie`, `Move`, `Noise`, `Foes { list, noises, stored }`: `new(seed)`, `spawn(kind, x, y, z, yaw, mind, pack) -> id`, `awake`, `alive`, `noise(x, y, z, radius)`, `ray_hit(from, dir, reach)`; `Survival`: `foes_start(world, x, y, yaw)`, `foes_step(s, world, ch, boom)`, `hurt_zombie(world, i, damage, bullet, from_x, from_y, stagger, push) -> bool`, `foes_figures` |
+| `weapon.rs` | `FISTS .. RIFLE`, `WeaponDef`, `def`, `of_item`, `reload_amount`, `blow_reaches`, `BULLET_SPEED` |
+| `survive_fight.rs` | `Fight { cooldown, reload_left, loaded, swung, shot, tracers, rng }`; `Survival`: `rounds() -> (loaded, reserve)`, `cycle_weapon(dir)`, `fight_step(s, world, ch, boom)` |
+| `held.rs` | `Held::new`, `draw(gpu, game)` (draws the props; the weapon in the hand is to come) |
+| `loot.rs` | times and reaches, the container pieces of `furnish.rs`, `searchable`, `container_name`, `contents(seed, piece, room, out)`, `body_contents(seed, kind, out)` |
+| `survive_loot.rs` | `Ground`, `Search`, `Container`, `Loot { ground, search, container }`; `Survival`: `loot_step(s, world, ch, boom)`, `use_prompt`, `search_progress`, `drop_stack(stack, x, y, z)`, `take_from_container(i)`, `take_all`, `close_container`, `loot_props` |
+| `night.rs` | the hours, `is_night`, `sight_scale(hour)`, `pack_size(night)`, `pulse_size(night, p)`, `PULSE_AT`, `pack_kind(night, roll)`, the distances and arc |
+| `survive_night.rs` | `Night { nights, lived, rng, .. }`; `Survival::night_step(s, world, ch, boom, turn: clock::Turn)` |
+| `survhud.rs` | `SurvHud::new`, `update(input, &mut Game)`, `draw(gpu, game, u)`; asks with `Survival::act(Action)`: `Select Use Hold Move Drop Take TakeAll Close` |
+
+The step of 120 awake zombies has not been timed against its 1 ms.
+Not in wave 0: senses (the walkers just know where the player is), searching cupboards and bodies, pellets and spread, the pack's pulses, windows for the bag, a weapon in the hand, footstep noise, the population per chunk, a falling player.
+`build.sh`, `build-vk.sh` and `prove.sh` have the crate added but were not run (the lead runs the Rattle compiler and the proofs).
+
+## As built: screen
+
+`worldvk/src/survhud.rs` (state, `Layout`, mouse and keys), `survhud_draw.rs` (the pictures), `survhud_icons.rs` (12 x 12 things made in code). Only the richer look draws it; without it the report line stays. No change in fangvk.
+
+- On the screen: health, food, water and stamina low left (faint while full, red when low), bleeding and sneaking over them; the weapon and its rounds and reload low right; the hotbar of nine low in the middle, dim when nothing changes; day and hour on top;
+  the cross-hair, a mark on a hit, the red edge towards a blow, a dark edge near death; what E would do and the search bar; "It is getting dark", "Night", "Dawn"; the keys for the first ten seconds of a life; the death screen. In the car and plane only health (top left) and the clock.
+  F's prompt (screen.rs) moved over the hotbar in survival.
+- Windows: mouse pointer (relative motion), click marks, double click uses (a weapon: takes it in hand), drag moves, X drops, I and Escape close. Enter acts on the mark (takes the marked found thing, or uses the marked pocket); M picks a stack up and puts it down by keys; a click takes a found thing, the "take all" line takes all.
+  E with only the bag open is like Enter; with a container open it is loot's alone (take all, or close an empty one).
+- Hooks in shared files: `survive.rs`: the figure stands while a window is open (arrows and WASD are one set of bits for up and down, so they cannot both walk and choose), and with only the bag open E does not reach the world. `main.rs`: `screen.set_size` before `screen.update`, Escape closes the window before the
+  capture and quit logic, no daylight clock label in survival. `screen.rs`: `set_size`, the F prompt, survival's keys line left to survhud, `keys` is public.
+- To join: `// JOIN(fight)` in `survhud_draw.rs` (the cross-hair's spread). The night's objective line is joined.
+- Checks: `bash tools/check-survhud.sh` drives the windows with scripted mouse and keys and reads the program's log (`FANG_SURVHUD_LOG=1`). `FANG_SURVHUD_DEMO=found,search,low,die,carry` makes states a script cannot reach quickly (a searched container, a search under way).
+- Not done or doubtful: the Linux X window moves the pointer only while the right button is held (it has no capture); no scripted run walks to a real cupboard and searches it (the window checks use the made container).
+
+## As built: needs and bag
+
+`needs.rs`, `item.rs`, `bag.rs` (crate `survival`) and `examples/survivalcheck/src/needs.rs`; the comparison is `tools/golden/survival-needs.mjs`, run as `node tools/golden/survival-needs.mjs -- <survivalcheck command>` (the printer is `survivalcheck golden-needs`; `main` runs only the printer then). It imports ZombieGame's modules (`--root`, default `D:/Repositories/ZombieGame`, read only) and calls the originals: `tickSurvival`, `tickStatuses`, `tickRegen`, `spendStamina`, `regenStamina`, `consumeItem`, `addToInventory`, `moveItem`, `dropItem`, `spendAmmo`, `resolveFood`, `applyStatus`. What the script writes itself is only the composition of one step (the order of `sim/players.js` and the stamina part of `predictStep`), a stand-in for `damagePlayer` (`hp = max(0, hp - amount)`, `lastHurtAt = now`), the hotbar's `press` and the swing's cost test.
+
+**Result** (`node tools/golden/survival-needs.mjs -- ...`, PASS): the constants (19), all 27 items of the first playable (the pistol has no original row), the food weights of the three contexts (1000 rolls each), and 2000 seeded sequences of 100 operations each (ticks with changing exertion and dt from 16 ms to 15 s, blows, bleeds, eating and drinking, adding, moving, dropping, spending ammunition, hotbar keys, swings). 6,209,235 numbers, all bit-identical. The sequences reach every event: starve 697, bleed 8270, regen 200, winded 2866, refused 11962, merge 105, swap 1862, ate 1048, drank 110, healed 346, death 1894, ammunition 634, drop 1508, add 9094, a hotbar key that did not help 189. The script fails if one of them is zero.
+
+**Exact** (same numbers and order as the original): food and water running down (`/12`, `/9`, clamped to 0..100); starving: the time counts from the moment the first of the two ran out in the step, whole seconds, 3 a second; bleeding: stacks, a point of damage per 2 s of tick per stack, the newest stack clots after 40 s, a cure clears the tick; health regeneration: fed to 50, rested (stamina 100) and quiet for 10 s since the last damage, not bleeding, one point per 4 s of tick, capped at 100; stamina: a sprint costs 18 a second (times 1.5 below 20 water), a swing costs 12 times the weapon's factor, regeneration of 20 a second after a 1 s wait counted on the player's clock, winded until 12 (cleared only by regeneration, as in the original); eating and drinking refused when they would not help (the item is kept), a bandage or medkit heals 15 or 60 and clears the bleeding; ammunition spent from the later pockets; merging stacks up to the stack size, swapping when the target is full or another item; ten pockets; random food by context (general, shop, zombie) by the same rolls.
+
+Items: names, stack sizes, pick-up amounts, foods (food and water effects), bandage, medkit, the weapons' ammunition and the materials are the original's rows. **No new items.** The house and zombie-body loot of the first playable is covered by what is here: food, water, bandage, medkit, 9 mm, shotgun shells, .308, bat, knife, hatchet, shotgun, rifle, wood, nails, cloth, scrap, dirty clothes. Left out because nothing in the first playable uses them: 7.62 and 5.56 rounds and the AK-47 and service rifle (not in `weapon.rs`), the healing serum (over 8 s), raw meat, the cooking pot, the tools (hammer, saw, wrench), car parts, fuel, the backpacks and garments.
+
+**Differences on purpose**
+- No heat: the thirst factor is always 1. No nausea (raw meat and cooking are not in).
+- No body and no wounds (health.advanced), no endurance (AH-1), no skills, traits or rest: every multiplier is 1.
+- No serum (`healOver`).
+- The pistol is a bag item (`item::PISTOL`). In the original it is always owned and has no row, so the script skips it.
+- A dead player's needs are not ticked (`tick` returns 0). Eating is refused by `consume`; moving, dropping and pressing a key for a dead player are not done by the script on either side, and the glue must refuse them too (the bag itself does not check death).
+- The bag is always ten pockets: no backpacks, and stacks carry no durability or key, so `moveItem`'s extra rule does not arise.
+- The hotbar is the first nine pockets, key n is pocket n-1 (the layout slices and `hand` depend on it). Food, drink and healing in a key's pocket are used at once; anything else, an empty pocket included, is taken in hand (fists when empty). The original's hotbar differs: a layout per player with markers `@food`, `@water`, `@heal` (any food, the best healing item), pressing an empty slot does nothing, and pressing the weapon in hand again puts it away. Not built: that is a design choice for the lead (a layout would change what `hotbar` names).
+- A swing's stamina cost is `can_swing(factor)` then `spend(SWING_COST * factor)`, as `startMelee` charges it. Its cooldown, its combo and whether the blow lands are the fight slice's.
+
+**Added to the signatures** (nothing renamed or removed): `Needs` gained the fields `clock`, `regen_at`, `hurt_at` (the player's clock and the two times the rules compare); `regen_wait` and `quiet` are kept and refreshed each step, and `tick` now counts with the clock, so the countdowns that were there are no longer the rule. `Needs::tick` answers starving plus bleeding; `Exertion.sprinting` is the wish, and `tick` checks `can_sprint` itself. New constants `THIRST_BELOW`, `THIRST_MULT`, `REGEN_MIN`. New in `item`: `CTX_GENERAL`, `CTX_SHOP`, `CTX_ZOMBIE` and `food_in(context, roll)`; `random_food(shop, roll)` answers through it. `main.rs` of `survivalcheck` gained the `golden-needs` argument (three lines).
+
+**Checks.** `survivalcheck` (through `Game`, and the rules on their own): food and water run down, a key eats, sprinting, starving costs about 3 a second, a bleed stops after 40 s and costs about 20 health, a bandage is refused at full health and used when there is bleeding, the bag stacks, merges, swaps and spends, the hotbar is nine keys, food by context. `ALL PASS`. `build-rustc.sh` for `world` and `survivalcheck`, `build-vk-rustc.sh` and `check-frames.sh` pass. Not done: `check-all.sh`, the Rattle compiler and the proofs (the lead runs those).
+
+**Not in this slice:** the search and the containers (loot), the ground items and their pick-up, the hotbar's layout and markers, the serum, the nausea of raw meat, the heat, the wounds and the endurance, skills and the rest, garments, keys and backpacks.
+
+## As built: night
+
+`night.rs` (rules), `survive_night.rs` (glue), `clock.rs`; checks in `survivalcheck/src/night.rs`.
+
+- **The clock's hour decides, not `clock::Turn`.** `night_step` walks from the hour of the last step to the hour now and takes every boundary in order (warning 18:24, night 20:00, dawn 05:30), so long steps miss nothing; a
+  start inside the night or the console's `time` is seen as the state at the new hour. `Clock::passed` (hours gone by in `advance`) tells the two apart. A night ended by setting the clock gives `Dawn` but is not counted as lived.
+- **Dusk warning** 18:24: the original's 4 of 60 minutes, a fifteenth of the day. `sight_scale` now falls smoothly over dusk to 55% and comes back over the last 1.6 hours of the night, as daynight.js does; it was a step.
+- **Pack size** is the original's for one player and no beacon (each pulse of 25/35/40% halved upwards), unchanged by tuning:
+
+| Night | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 |
+|---|---|---|---|---|---|---|---|---|
+| Zombies | 6 | 8 | 10 | 11 | 14 | 16 | 18 | 20 |
+| Pulses | 2+2+2 | 2+3+3 | 3+3+4 | 3+4+4 | 4+5+5 | 4+6+6 | 5+6+7 | 5+7+8 |
+
+- **A late start** (`FANG_TIME=21:30`): the whole pack, its pulses at 0, 35 and 70% of the time left.
+- **Arrival:** 1400 to 1800 units, within 35 degrees of the night's direction (a hash of seed and night; a second, opposite one every fourth night). Never within 60 degrees of where the camera looks unless a wall hides head and legs
+  (hills are not counted as hiding), never in water, a house, a trunk, another zombie or an unloaded chunk. 8 places a step at most, again after 0.5 s; after 20 s without success any direction; then until dawn, when what has not arrived never does.
+  While the plane flies it waits; round a car or a parked plane it comes. With 120 zombies awake it waits too: the pack evicts nobody.
+- **`Pack`** is sent once a pulse, when all of it has arrived, with its number (a pulse cut off by dawn sends none).
+- **Dawn:** pack zombies get `pack = false` and `Mind::Idle` (the only two fields of a `Zombie` this slice writes).
+- **`Survival::objective()`**: at most 40 characters, countdowns in real minutes and seconds. Nothing draws it yet (screen slice).
+
+**Balance** (`bash tools/survival-balance.sh`, 30 s): a simple player with an average reaction plays from 19:50 to dawn at eight places. Lived, and the mean lowest health, with the
+joined zombies and weapons. The sizes stay the original's halves.
+
+| Way | Night 1 | Night 2 | Night 3 | Night 5 |
+|---|---|---|---|---|
+| Standing still, outside, in a house or in a parked car | 0/8 | 0/8 | 0/8 | 0/8 |
+| Bat, outside | 7/8, 60 | 7/8, 53 | 7/8, 45 | 7/8, 46 |
+| Bat, in a house | 8/8, 92 | 8/8, 81 | 7/8, 67 | 3/8, 22 |
+| Pistol (30 rounds) and bat, outside | 8/8, 97 | 8/8, 85 | 7/8, 79 | 6/8, 49 |
+
+**Cost:** the survival step while a pulse of 40 waited, in town, the camera facing its side: mean 0.005 ms, worst 0.04 ms.
+
+## As built: joined
+
+- **In a car or plane** (`Player::in_reach`): while it stands or crawls (a car under 100 units a second, 11 km/h; a plane that could be left, or is wrecked) zombies get at the player through it, from 18 units farther off. Moving, nothing bites. The dead neither drive, fly nor get in.
+- **The scripted life** (`survivalcheck/src/life.rs`, part of `tools/check-survival.sh`, which `check-all.sh` runs): with keys and buttons it picks up the things at the start, searches cupboards until it has supplies, is hungry and thirsty by 17:00, eats and drinks,
+  fires a shot that draws a walker, lives through night 1, stands still through night 2, dies, starts again. The same text from rustc, Rattle and Rattle `-O3`. Three things are not played: it is put in front of each cupboard (the walk into a house is loot's check), the pistol comes from `give`, and night 2 is brought on by `night`.
+- **To play on Windows:** `tools\survive.cmd`.
+- **Not there yet:** the sound of the survival world, doors that close, fuel and damage of cars, the map on M (M moves a stack between bag and container), saving.
+
+## As built: loot
+
+Searching, the container window's state, things on the ground and the loot tables: `survival/src/loot.rs`, `worldlib/src/survive_loot.rs`, `survivalcheck` (its loot
+file) and `tools/golden/survival-loot.mjs` (`survivalcheck golden-loot` printed to a file, then `--file`; tables, lists, search numbers, 2000 room rolls and 1000 body rolls
+are equal to the JavaScript). One line in `survivalcheck/src/main.rs` answers `golden-loot`.
+
+**How much.** The chances are per room, as in the original, whose houses have about 4 rooms; the world's have 6.9 on average, so a house here holds about 1.7 times as much.
+
+**Containers.** Every piece the original lists loot for: nightstand, wardrobe, dresser, desk, bookshelf, TV stand, table, counter, fridge, kitchen sink, basin, bathtub,
+toilet; and the shoe cabinet (ours). A room is rolled once as the original rolls it (zone `indoors.residential` and the room's row), from a seed of world, house, storey
+and room; each thing goes into a piece that lists it, else into any piece of the room, else onto the floor. So the order of visits changes nothing. E starts a search
+(2.5 s, a body 1.5 s; twice as long and half as loud when sneaking; one noise of radius 220 a second), then the window's state (`loot.container`) opens. E with a window
+takes all, or closes an empty one. What has been searched, and what is left in it, outlives the house.
+
+**Differences from the original, on purpose.** Furniture is searched for 2.5 s (the original opens it at once and only bodies take time); a blow ends a search (hunger and
+bleeding do not); one rolled thing in six lies on the floor of its room (the original: only in rooms without a container); a searched and empty piece offers nothing any more;
+a bedroom has 8% for a pistol (the original's player always has one, so no table holds it); a life begins with a tin, a bottle and a bat a few steps ahead.
+Not ported: the original's sure shotgun in the building nearest the start.
+
+**No item yet, so nothing is given:** pot, potatoSeed, carrotSeed, tomatoSeed, ak, ammo762, ammo556, schoolBag, hikingPack, cap, beanie, jacket, workGloves,
+workTrousers, workBoots, riotVisor, riotGloves, riotLegGuards. The rows stay in the tables, so the other chances are the original's. Which food a "food" is comes from
+`item::random_food`. Not ported: the yards' wood (`vicinity.residential`), and every zone but the residential one (all walk-in houses are homes).
+
+**Bodies.** `Survival::bodies` (private) answers `loot.bodies`, which nothing fills: joining the foes' bodies means answering from `Foes::bodies` there (`BodyRef { id,
+kind, x, y, z }`, `id` never reused in a life).
+
+**For other slices.** `use_prompt` also says `Take all` or `Close` while a window is open; `close_container` also ends a search. A search makes noise through `foes.noise`
+from `loot_step`, which runs after `foes_step`: that must hear the list before clearing it (in wave 0 it clears at its start, so nothing would hear a rummage).
+
+## As built: fight
+
+Fists, bat, knife, hatchet, pistol, shotgun and rifle: the weapons whose items exist. `survival/src/weapon.rs` has the rules (the original's numbers; `tools/golden/survival-fight.mjs` compares the table, the pellet fan, the recoil
+bloom, the head band and 1500 whole bullets with the JavaScript), `worldlib/src/survive_fight.rs` the step, `worldlib/src/survive_held.rs` the arm poses and the weapons' shapes, built in code.
+
+- A shot is decided on the frame of the click: one ray along the aim from level with the player, stopped by walls, cars, trunks and the ground, and the original's bullet stepping (30 ticks a second) picks the zombie
+  and says head or body. No travel time, no falloff. A bullet hurts and pushes (9, a brute 3) but does not stagger; a head shot is 2.5 times and passes a vest. Melee hits the nearest in the arc that no wall covers.
+- A held button repeats at the weapon's rate. An empty magazine with rounds in the bag is loaded by the trigger; with none it clicks (`Dry`, again after 0.4 s). Changing the weapon, dying or boarding stops a reload.
+- Spread: the shotgun's fan is the original's (flat, 0.30), the rifle's 0.10 from the hip is the original's. Ours: 0.02 from the hip for the pistol and shotgun, 0.04 more walking, 0.10 more sprinting, all halved aimed;
+  aimed, standing and rested a shot goes exactly where the cross-hair is. The recoil bloom (the original's numbers, there on automatics only) is on all three guns, and its clock starts when the gun is ready again.
+  `Fight::spread_now()` is the cone's half angle in radians, for the screen's cross-hair.
+- Unlike the original: a new gun's magazine is empty (wave 0), there is no fist combination (it needs skill levels) and no weapon without an item (spear, club, nail bat, the automatics, the bows).
+- Seen: right hand and left are turned to the weapon by two-bone IK on top of the clip (`Character::arms`, a `survive_held::Overlay`; off, the figure is posed as before). Aiming in survival looks over the right shoulder
+  (`Boom::shoulder`), so that the figure is not in the cross-hair and the gun is seen. Tracer, muzzle flash (`MAT_LAMP + MAT_LIT`: it glows at night and lights nothing), dust on a wall, a dark fleck on a hit zombie.
+- From the default camera a thrust, a punch and the middle of a swing are partly behind the figure's back.
+
+Checks: `bash tools/wsl.sh EXAMPLES=survivalcheck tools/build-rustc.sh`, run `build/survivalcheck-rustc` in the WSL distro; with `golden-fight` as its argument it also prints what the golden script reads
+(`node tools/golden/survival-fight.mjs --compare FILE`). Not run: the Rattle compiler.
+
+## As built: dashboards
+
+`examples/worldvk/src/dash.rs`, drawn by `screen.rs` in place of the speed (and height) numbers, only with the look on. Dark see-through dials in the two bottom corners, sized by the frame's height; the middle of the view stays free in the chase and cockpit
+cameras. `FANG_VK_DASH=0` brings the numbers back; the look off, or `FANG_VK_DASH=0`, gives the same pictures byte for byte as before. Tab's text and the STALL, parking brake and CRASHED words are as they were.
+
+- **Car:** speedometer to 70 km/h (the car reaches 65) with needle and number; rev gauge with a made-up gear (R, N, 1 to 4, changed up at 14, 28 and 45 km/h) and revs from speed and pedal; lamps for the handbrake and the head lamps (lit when `daylight.rs` has its lamps on,
+  so only with a time of day set). `Dash::gauges { fuel, damage }` are `Option<f32>` (0 to 1); each small gauge is drawn only when it has a value.
+- **Plane:** airspeed with its arcs, artificial horizon, height above ground (long hand 1000 m a turn, short 10 000), climb, heading card, revs, throttle lever, flaps with the chosen setting marked, STALL lamp and a BRAKE lamp (parking or wheel brakes).
+- **Airspeed arcs:** white between the 1 g stalls with full flaps (73 km/h) and with flaps up (83), green to about the top level speed (240; flightcheck's check d), yellow to 300, red above; a red mark at the stall for the flaps as they are. The stall speeds come from the model
+  (`flightlib::model::stall_ias_kmh`, new) and are with the engine idle: under power the slipstream lets the plane fly slower (flightcheck's check f holds level at 66 km/h with full flaps), so nothing is painted as impossible below them. The model has no never-exceed speed; 300 is about the real An-2's.
+- **Horizon:** taken from the world's up in the plane's own axes, not from bank and pitch angles, so it holds in every attitude. Checked against `set_attitude` for banks up to 180 and pitches up to 85 degrees, and in cockpit pictures at 45, -135 and -30 degrees of bank.
+  Past about 34 degrees of pitch the dial is all sky or all ground, with the ladder's lines (unnumbered) to read by.
+- **Drawing:** one new call, `Gpu::hud_triangle` (in `fangvk/src/gpu/post.rs`, a triangle with a colour and cover at each corner); edges fade over one pixel. No shader changed. CPU cost in the plane (the larger of the two) about 60 us a frame at 1280x720 and 95 us at 3840x2160,
+  in the car about half; the wait for the GPU did not change beyond the noise. Validation: no errors, no warnings.
+- **Hooks outside dash.rs:** `screen.rs` (the field, `update` and `draw`), `main.rs` (`mod dash`, the lamps each frame in both loops), `daylight.rs` (`lamps_on`), `flightlib/src/model.rs` (`stall_ias_kmh`), `fangvk/src/gpu/post.rs`.
+- **Not done:** fuel and damage have no values yet; the lettering is the 5x7 font, and the captions are small at 720 lines; the car has no in-car camera.
+
+## As built: foes
+
+The zombies are the original's: minds (idle, wander, investigate, chase, hunt), the wind-up and lunge, walls, doors and stairs, residents per chunk, bodies, being run over. Rules in `survival/{foe,senses}.rs`, glue in `worldlib/src/survive_foes.rs`,
+checks in `survivalcheck/src/foes.rs`; `tools/golden/survival-foes.mjs` compares senses, minds and tables with the JavaScript (`survivalcheck golden`; 28882 cases, all agree).
+
+- **A life starts with nobody within 600 units** (wave 0 put ten walkers in front). Checks that want somebody at hand call `crate::foes::hunters(&mut g)`; in the game's own terms that is `Survival::foes_hunters(world, x, y, yaw, count)`.
+- **Residents** are a pure function of the seed, the chunk and the place the life began: numbers by habitat and biome as `population.js`, planned when a chunk comes within 3 of the player, put into the world only where he cannot see it
+  (never within 300; within 1900 not in front of the camera with a free line), put away 4 chunks off as they are. At most 90 by day and 60 at night are in the world, so that the pack finds room under `AWAKE_CAP`; a quarter of that is held
+  for residents of houses, whose rooms come later than the streets. The killed stay dead. Past 1900 units a resident may appear in open view. What is left of a pack after dawn is kept like the residents.
+- **Numbers are never used twice in a life** (spawned ones count up, residents carry their chunk and place in the high half).
+- **Noises** are answered by the first `foes_step` that sees them, then cleared, so one made later in a step (a shot, a search) is heard in the next.
+- **Eyes** look every 0.2 s, spread over the steps, range and cone before the ray.
+- One that makes no headway for 8 s gives up for 5 s (the night's pack never, and nobody while it sees the player).
+- **Ways through houses** are not a general route finder: the outer door that makes the shortest way, round the corners to it, inside by a small graph per storey (the inner doorways and the free ends of walls and stair rails, made once) and by the stair.
+  Furniture is not in it. A hunter came from behind the house to the player inside in 11 of 13 houses in 30 s (the other two ended in his room, about 100 off, against furniture) and up the stair in 2 of 2.
+- **Car:** hurt, pushed or thrown as `sim/vehicles.js`; the car keeps 0.9 of its speed per zombie hit (`foe::CAR_SLOWING`; the original does not slow it, only dents it, which Fang has not). `Step` only reads the cars, so the step leaves
+  `foes.car_drag` and `Game::update_horde` applies it.
+
+For other slices: `foes.bodies(&mut Vec<Body>)` (id, kind, place, seconds left; at most 60 lie, 120 s), `foes.waiting(&mut Vec<Zombie>)`, `senses::{think, Brain}`, `foe::{habitat, resident_count, car_damage, car_push, car_throw}`.
+
+Cost of the whole `Survival::step` (`survivalcheck stress`, twice, others building on the machine): 150 awake, 120 of them hunting a player indoors, mean 0.09 to 0.11 ms, 99th percentile 0.27 to 0.32 ms, worst 0.84 ms; travelling across country
+(chunks planned, residents coming and going) worst 0.09 ms; a shot that 120 idle ones must each cast a line for, worst 0.51 ms in that step.
+
+Not there: soldiers (no army bases) and police garrisons (no stations; police are only the 1.5 % roll), brutes (off, as in the original), planked windows, lake chunks as their own habitat (water just takes no resident), zombies breaking anything.
+Shared files touched: `worldlib/src/game.rs` (the car's drag after the step), `survivalcheck/src/main.rs` (`foes::modes()`), `survivalcheck/src/fight.rs` (two calls of `foes::hunters`). The Rattle compiler and the proofs were not run.

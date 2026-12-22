@@ -835,6 +835,19 @@ impl Gpu {
         self.post.verts.push(e);
     }
 
+    // A triangle of the overlay with a colour and a cover (the fourth byte) at each corner, at places given in pixels of the frame but not
+    // bound to whole ones: a shape whose cover falls to nothing over its last pixel has a smooth edge. Only with the look on.
+    pub fn hud_triangle(&mut self, at: [[f32; 2]; 3], color: [[u8; 4]; 3]) {
+        if !self.post.on || self.post.verts.len() + 3 > TEXT_MAX_VERTICES {
+            return;
+        }
+        let sx = 2.0 / (self.width as f32);
+        let sy = 2.0 / (self.height as f32);
+        for i in 0..3 {
+            self.post.verts.push(TextVertex { pos: [at[i][0] * sx - 1.0, at[i][1] * sy - 1.0], color: color[i] });
+        }
+    }
+
     // hud_rect with the look on.
     pub(super) fn post_rect(&mut self, x: i32, y: i32, w: i32, h: i32, c: Color) {
         if w > 0 && h > 0 {

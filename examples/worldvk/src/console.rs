@@ -101,10 +101,16 @@ impl Console {
         }
         let arg = if words.len() > 1 { words[1] } else { "" };
         let arg2 = if words.len() > 2 { words[2] } else { "" };
+        if self.survival_run(words[0], line.trim(), game) {
+            return false;
+        }
         match words[0] {
             "help" => {
                 for i in 0..HELP.len() {
                     self.say(HELP[i]);
+                }
+                if game.survival.is_some() {
+                    self.say("give ITEM [N]   heal   night   fly   (survival)");
                 }
             }
             "tp" => return self.travel(arg, arg2, game),
@@ -127,6 +133,31 @@ impl Console {
                 }
             }
             _ => self.say(&format!("no command {} (type help)", words[0])),
+        }
+        false
+    }
+
+    // Survival's own words, and `time` for its clock. False: not one of them.
+    fn survival_run(&mut self, word: &str, line: &str, game: &mut Game) -> bool {
+        if game.survival.is_none() {
+            return false;
+        }
+        if word == "fly" {
+            game.toggle_fly();
+            return true;
+        }
+        let rest = line[word.len()..].trim();
+        if let Some(s) = game.survival.as_mut() {
+            if word == "time" {
+                if !s.clock.set(rest) {
+                    self.say("time HH:MM");
+                }
+                return true;
+            }
+            if let Some(said) = s.command(word, rest) {
+                self.say(&said);
+                return true;
+            }
         }
         false
     }

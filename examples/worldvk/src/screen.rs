@@ -9,6 +9,10 @@ use fangvk::gpu::Gpu;
 use worldlib::game::{speed_kmh, Game, HudText};
 use worldlib::onslaught;
 
+use crate::survhud::SurvHud;
+use crate::survhud_draw;
+use crate::dash::Dash;
+
 const HINT_SECONDS: f32 = 8.0; // the keys are shown this long ...
 const HINT_FADE: f32 = 2.0; // ... and then fade over this long
 
@@ -18,32 +22,41 @@ const CAR: i32 = 2;
 const PLANE: i32 = 3;
 
 // Plain on purpose: white and light grey, and red for what has gone wrong.
-const WHITE: Color = Color { r: 255, g: 255, b: 255 };
+pub const WHITE: Color = Color { r: 255, g: 255, b: 255 };
 const GREY: Color = Color { r: 200, g: 200, b: 200 };
-const RED: Color = Color { r: 255, g: 80, b: 70 };
+pub const RED: Color = Color { r: 255, g: 80, b: 70 };
 
 const KEY_GAP: i32 = 5; // font pixels between a key and what it does, and to the next key
 const PAIR_GAP: i32 = 12;
 
 pub struct Screen {
     pub debug: bool, // Tab: the debug text instead of the clean overlay
+    pub dash: Dash,  // the instruments of the car and the plane (dash.rs)
     prev_tab: bool,
     mode: i32,
     since: f32, // seconds of game time in this mode
     items: Vec<HudText>,
+    survival: SurvHud,
 }
 
 impl Screen {
     pub fn new() -> Screen {
-        Screen { debug: false, prev_tab: false, mode: -1, since: 0.0, items: Vec::new() }
+        Screen { debug: false, dash: Dash::new(), prev_tab: false, mode: -1, since: 0.0, items: Vec::new(), survival: SurvHud::new() }
+    }
+
+    // The frame survival's windows are clicked in; before update.
+    pub fn set_size(&mut self, width: i32, height: i32) {
+        self.survival.set_size(width, height);
     }
 
     // Once a frame, after the game's update.
-    pub fn update(&mut self, input: &Input, game: &Game) {
+    pub fn update(&mut self, input: &Input, game: &mut Game) {
+        self.survival.update(input, game);
         if input.tab() && !self.prev_tab {
             self.debug = !self.debug;
         }
         self.prev_tab = input.tab();
+        self.dash.update(input, game);
         let mode = if game.aboard() {
             PLANE
         } else if game.driving() {
@@ -83,11 +96,14 @@ impl Screen {
         let u = (h / 720.0).max(0.7);
         let left = (36.0 * u) as i32;
         let foot = (h - 58.0 * u) as i32;
+        let dashed = self.dash.draw(gpu, game); // the instruments stand in for the numbers below (FANG_VK_DASH=0: the numbers)
         if self.mode == PLANE {
             if let Some(f) = &game.flight {
                 let rd = f.plane.readouts();
-                let x = measure(gpu, left, foot, u, &format!("{}", nearest(rd.ias_kmh)), "km/h");
-                measure(gpu, x + (30.0 * u) as i32, foot, u, &format!("{}", nearest(rd.altitude_agl.max(0.0))), "m");
+                if !dashed {
+                    let x = measure(gpu, left, foot, u, &format!("{}", nearest(rd.ias_kmh)), "km/h");
+                    measure(gpu, x + (30.0 * u) as i32, foot, u, &format!("{}", nearest(rd.altitude_agl.max(0.0))), "m");
+                }
                 if f.plane.crashed() {
                     let text = format!("CRASHED: {} - F TO RESET", f.plane.crash_reason().name());
                     banner(gpu, 0.5 * h - 50.0 * u, 24.0 * u, RED, &text);
@@ -100,11 +116,19 @@ impl Screen {
                     }
                 }
             }
-        } else if self.mode == CAR {
+        } else if self.mode == CAR && !dashed {
             measure(gpu, left, foot, u, &format!("{}", nearest(speed_kmh(game.speed_now))), "km/h");
         } else if self.mode == WALK {
-            // what F would do here
-            if game.car_in_reach().is_some() {
+            // what F would do here (in survival: over the hotbar and over what E would do, and not with a window open)
+            let (foot, open) = match &game.survival {
+                Some(s) => {
+                    let above = if s.use_prompt().is_some() || s.search_progress().is_some() { 30.0 } else { 0.0 };
+                    ((h - (survhud_draw::PROMPT + above) * u) as i32, s.ui_open() || s.dead)
+                }
+                None => (foot, false),
+            };
+            if open {
+            } else if game.car_in_reach().is_some() {
                 prompt(gpu, foot, u, "F", "drive");
             } else if game.plane_in_reach() {
                 prompt(gpu, foot, u, "F", "board");
@@ -113,6 +137,7 @@ impl Screen {
         if game.onslaught.on {
             score(gpu, game, u);
         }
+        self.survival.draw(gpu, game, u);
         let shown = 1.0 - ((self.since - HINT_SECONDS) / HINT_FADE).max(0.0);
         if shown <= 0.0 {
             return;
@@ -121,6 +146,8 @@ impl Screen {
             keys(gpu, u, shown, &["W S", "pitch", "A D", "roll", "Q E", "rudder", "Shift Ctrl", "throttle", "Space", "brakes", "F", "leave", ".", "time", "Tab", "info"]);
         } else if self.mode == CAR {
             keys(gpu, u, shown, &["W S", "drive and brake", "A D", "steer", "Space", "handbrake", "F", "get out", ".", "time", "Tab", "info"]);
+        } else if self.mode == WALK && game.survival.is_some() {
+            // survival shows its own keys, after each new life (survhud_draw.rs)
         } else if self.mode == FLY {
             keys(gpu, u, shown, &["WASD", "move", "Shift", "up", "X", "down", "Space", "fast", "C", "walk", "F1", "console", ".", "time", "Tab", "info"]);
         } else if game.world.airfield {
@@ -140,7 +167,7 @@ fn nearest(v: f32) -> i32 {
 }
 
 // A font pixel's size for text whose capitals are about `cap` pixels high.
-fn size(cap: f32) -> i32 {
+pub fn size(cap: f32) -> i32 {
     ((cap / 7.0 + 0.5) as i32).max(1)
 }
 
@@ -154,14 +181,14 @@ fn measure(gpu: &mut Gpu, x: i32, base: i32, u: f32, number: &str, unit: &str) -
 }
 
 // Large text in the middle of the frame, its foot at `base`.
-fn banner(gpu: &mut Gpu, base: f32, cap: f32, color: Color, text: &str) {
+pub fn banner(gpu: &mut Gpu, base: f32, cap: f32, color: Color, text: &str) {
     let scale = size(cap);
     let x = (gpu.width() - gpu.hud_label_width(scale, text)) / 2;
     gpu.hud_label(x, base as i32 - 7 * scale, scale, color, 1.0, text);
 }
 
 // A key and what it does, in the middle.
-fn prompt(gpu: &mut Gpu, base: i32, u: f32, key: &str, what: &str) {
+pub fn prompt(gpu: &mut Gpu, base: i32, u: f32, key: &str, what: &str) {
     let scale = size(21.0 * u);
     let kw = gpu.hud_label_width(scale, key) + 6 * scale;
     let x = (gpu.width() - kw - gpu.hud_label_width(scale, what)) / 2;
@@ -170,7 +197,7 @@ fn prompt(gpu: &mut Gpu, base: i32, u: f32, key: &str, what: &str) {
 }
 
 // The line of keys at the bottom: `pairs` is key, what, key, what, ... It is made smaller if the frame is too narrow for it.
-fn keys(gpu: &mut Gpu, u: f32, alpha: f32, pairs: &[&str]) {
+pub fn keys(gpu: &mut Gpu, u: f32, alpha: f32, pairs: &[&str]) {
     let mut units = 0; // the line's width in font pixels
     for i in 0..pairs.len() {
         units += gpu.hud_label_width(1, pairs[i]) + if i % 2 == 0 { KEY_GAP } else { PAIR_GAP };

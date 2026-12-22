@@ -847,6 +847,13 @@ impl Plane {
     }
 }
 
+// The indicated airspeed, km/h, at which the wing is at the top of its lift curve in level 1 g flight with the flaps at `flaps`, engine
+// idle (the slipstream over the wing roots lowers it). For the instruments.
+pub fn stall_ias_kmh(flaps: f32) -> f32 {
+    let xs = X_STALL + X_STALL_FLAP * flaps;
+    (2.0 * MASS * GRAVITY / (RHO0 * S_WING * lift_curve(xs, xs))).sqrt() * 3.6
+}
+
 // The elevator setting (-1..1) that balances the pitching moment in level flight at `speed` m/s with the flaps at `flaps`.
 pub fn trim_elevator(speed: f32, flaps: f32, rho: f32) -> f32 {
     let q = 0.5 * rho * speed.max(10.0) * speed.max(10.0);
