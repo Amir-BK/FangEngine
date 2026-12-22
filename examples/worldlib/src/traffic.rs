@@ -10,7 +10,7 @@
 // LOW_M inside the player's circuit box (a departure waits on the ground for that, an arrival circles beside its pattern), and no
 // aircraft uses a strip the player is within STRIP_NEAR of. Cruise, overflight and holding heights are all above the player's circuit.
 // Each aircraft has one airfield to itself (where it stands, or where it is going; strips close enough to cross count as one), so two
-// do not meet on the ground.
+// do not meet on the ground. A route that would come within HILL_CLEAR of a mountain (the relief layer) is not taken.
 //
 // Lengths are metres (f64; x east, y south as in the world, heights up), headings radians (0 north, clockwise).
 
@@ -80,6 +80,7 @@ const SPAWN_HI: f64 = 5000.0;
 const SCAN_M: f64 = 7500.0; // airfields are looked for this far round the player
 const SCAN_AGAIN: f64 = 1500.0; // and again when the player has moved this far
 const SCAN_FRAMES: u32 = 6; // one town every so many frames, its placement made a step a frame
+const HILL_CLEAR: f64 = 30.0; // a route passes no closer than this above a mountain
 const SHARED: f64 = 700.0; // airfields this close are one to the traffic (their strips may cross)
 const HOP_LO: f64 = 1200.0; // a flight's destination is this far from where it starts
 const HOP_HI: f64 = 6500.0;
@@ -668,6 +669,9 @@ impl Traffic {
             let mut a = self.blank(dest, cruise);
             p.arrive(z, &dest, -1.0, z - dest.run);
             a.legs = p.legs;
+            if !self.clear_of_hills(&a.legs) {
+                a.legs = self.parked(&dest, 20.0 + 30.0 * g.next()); // a mountain in the way: it starts on the ground instead
+            }
             self.planes.push(a);
             return;
         }
@@ -765,6 +769,31 @@ impl Traffic {
         true
     }
 
+    // Do these legs pass well above every mountain? (Without the relief layer there is none in reach of their heights.)
+    fn clear_of_hills(&self, legs: &Vec<Leg>) -> bool {
+        if !self.seed.relief {
+            return true;
+        }
+        for i in 0..legs.len() {
+            let l = &legs[i];
+            if l.ground {
+                continue;
+            }
+            let steps = ((l.len / 100.0).ceil() as i32).max(1);
+            for k in 0..(steps + 1) {
+                let s = l.len * (k as f64) / (steps as f64);
+                let p = l.at(s);
+                let gx = p.0 * GU;
+                let gy = p.1 * GU;
+                let hill = relief::height(&self.seed, gx, gy);
+                if hill > 0.0 && (l.height(s) - HILL_CLEAR) * GU < altitude_with(self.seed.sh, gx, gy, 1.0e9) + hill {
+                    return false;
+                }
+            }
+        }
+        true
+    }
+
     // Leaves: to a free field some way off (now and then round the pattern and back), if a way there is open now.
     fn depart(&mut self, i: usize) -> bool {
         if i >= self.planes.len() {
@@ -790,7 +819,7 @@ impl Traffic {
             for side in 0..2 {
                 let pattern = if side == 0 { -1.0 } else { 1.0 };
                 let legs = trip(&here, &dest, pattern, cruise);
-                if self.open(&legs, 0, &here) && self.open(&legs, 0, &dest) {
+                if self.clear_of_hills(&legs) && self.open(&legs, 0, &here) && self.open(&legs, 0, &dest) {
                     let a = &mut self.planes[i];
                     a.legs = legs;
                     a.li = 0;
