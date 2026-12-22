@@ -2,16 +2,20 @@
 # Proves memory safety of Fang and every example with Rattle's Bazel rules and copies the verified
 # executables to build/<name>-proved.   Run inside WSL (as root):  bash tools/prove.sh [crate ...]
 #   RATTLE_REPO  a checkout of github.com/anthropics/rattle (default /root/rattle)
-#   PROOF_DIR    scratch workspace (default /root/fangproof)
+#   PROOF_DIR    scratch workspace (default /root/fangproof-shared); all checkouts use it, one after another
 # With no arguments it proves everything; otherwise only the named binaries (and what they depend on).
 set -uo pipefail
 P=$(cd "$(dirname "$0")/.." && pwd)
 REPO=${RATTLE_REPO:-/root/rattle}
-R=${PROOF_DIR:-/root/fangproof}
+R=${PROOF_DIR:-/root/fangproof-shared}
 LIBS="worldgen worldlib flightlib"
 BINS="asteroids demo world worldcheck worldbench radiance flightcheck flightview aircheck"
 [ $# -gt 0 ] && BINS="$*"
 
+# One proof at a time for this workspace, shared by all checkouts (a Bazel output base takes about 8 GB and a cold build, so there
+# is not one per checkout). Held until the script ends; bazel gets fd 9 closed, or its server would keep the lock.
+exec 9> "/tmp/fang-proof-$(printf %s "$R" | sha1sum | cut -c1-12).lock"
+flock -n 9 || { echo "waiting for another proof run in $R"; flock -w 3600 9 || { echo "error: $R is still locked after 60 min" >&2; exit 1; }; }
 rm -rf "$R" && mkdir -p "$R/fang" "$R/examples" && cd "$R" || exit 1
 cp -r "$P/fang/src" fang/src
 cp "$REPO/rattle/tests/outside/.bazelrc" . 2>/dev/null || true
@@ -57,7 +61,7 @@ B
   TARGETS="$TARGETS //examples/$ex"
 done
 START=$(date +%s)
-bazel build $TARGETS 2>&1 | grep -v -E '^\s+bazel-bin|^\[' | tail -60
+bazel build $TARGETS 9>&- 2>&1 | grep -v -E '^\s+bazel-bin|^\[' | tail -60
 STATUS=${PIPESTATUS[0]}
 END=$(date +%s)
 echo "bazel build exit status: $STATUS; wall time: $((END - START)) s"
