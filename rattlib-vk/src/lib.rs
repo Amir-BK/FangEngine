@@ -7,6 +7,9 @@
 // In a window: the frame keeps the program's size and is scaled to the window; Escape closes it; mouse motion arrives while the
 // right button is held. FANG_VK_HEADLESS=1 makes a window that is never shown and FANG_VK_FRAMES=N ends after N frames: both
 // are for trying the window path where nothing may appear on the desktop.
+//
+// Sound: a window opens the default device (fangsound, which names its switches: FANG_SOUND=0, FANG_SOUND_VOLUME, FANG_SOUND_LOG);
+// a hidden window sends it silence. On Windows a program started with no argument opens its window, so that a double click plays.
 
 use std::time::Instant;
 
@@ -26,6 +29,11 @@ use rattlib::{App, Color};
 // left for the overlay).
 const MAX_RECTS: usize = 10000;
 const MAX_VERTICES: usize = 360000;
+
+#[cfg(windows)]
+const ON_WINDOWS: bool = true;
+#[cfg(not(windows))]
+const ON_WINDOWS: bool = false;
 
 // The program's App, drawn by Vulkan.
 pub fn app(title: &str, width: i32, height: i32) -> App {
@@ -56,6 +64,7 @@ pub struct VkBackend {
     segs: Vec<Segment>,
     spans: Vec<Span>,
     patches: Vec<Patch>,
+    sound: Option<fangsound::Device>, // opened with the window
 }
 
 fn to_color(c: Color) -> FColor {
@@ -78,6 +87,7 @@ impl VkBackend {
             segs: Vec::new(),
             spans: Vec::new(),
             patches: Vec::new(),
+            sound: None,
         }
     }
 
@@ -219,6 +229,7 @@ impl Backend for VkBackend {
         let gpu = Gpu::new_windowed(width, height, &target, true, false)?;
         self.window = Some(window);
         self.gpu = Some(gpu);
+        self.sound = fangsound::Device::open(hidden);
         self.last = Instant::now();
         Ok(())
     }
@@ -269,5 +280,22 @@ impl Backend for VkBackend {
             Some(gpu) => gpu.end_frame_present(None),
             None => Err("Vulkan: no window".to_string()),
         }
+    }
+
+    fn sound_wanted(&mut self) -> Option<usize> {
+        match self.sound.as_mut() {
+            Some(d) => d.wanted(),
+            None => None,
+        }
+    }
+
+    fn sound_push(&mut self, samples: &[i16]) {
+        if let Some(d) = self.sound.as_mut() {
+            d.push(samples);
+        }
+    }
+
+    fn window_by_default(&self) -> bool {
+        ON_WINDOWS
     }
 }

@@ -448,13 +448,15 @@ impl Audio {
         s
     }
 
-    // Writes --wav FILE and says so; false when it cannot be written.
+    // Writes --wav FILE, and says so if the run made any sound (so that the text of a silent program does not change); false
+    // when it cannot be written.
     pub(crate) fn save(&mut self, frame: u32, report: &mut Report) -> bool {
         let file = match self.wav.take() {
             Some(f) => f,
             None => return true,
         };
         match std::fs::write(file.as_str(), wav::encode(&self.mixed)) {
+            Ok(_) if self.started == 0 => true,
             Ok(_) => {
                 let mut top = 0i64;
                 for i in 0..self.mixed.len() {

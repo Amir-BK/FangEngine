@@ -118,7 +118,7 @@ the last line gains `sounds=` and a hash. Warnings: `too loud` (the sum is cut o
 row). A sound starts at most once a frame, at most 32 play at a time.
 
 The device is `fangsound`, a crate of its own behind three `Backend` methods that do nothing by default: winmm on Windows, fed from the
-frame loop with about 50 ms queued, no thread and no lock. `FANG_SOUND=0` opens none, `FANG_SOUND_VOLUME=0` sends zeros, and a hidden
+frame loop with 60 ms queued, no thread and no lock. `FANG_SOUND=0` opens none, `FANG_SOUND_VOLUME=0` sends zeros, and a hidden
 window always sends zeros. A program that makes no sound prints what it printed before.
 
 Left out: Linux output (the WSL distro has no libasound to try a `dlopen` against, and untried device code is worse than none), stereo and
