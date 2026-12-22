@@ -200,8 +200,11 @@ At its top speed the car sits at the red line, 5200 rpm, as in the listening tes
 - **When they sound** is in `worldlib/src/survive_sounds.rs`, which only reads the game: `Survival::events`, the phase of the player's and the four nearest zombies' legs
   (a step falls where the foot lands), and a timer per zombie within 60 m for its moans. A voice follows its zombie and stops when that dies. At most four moan and four call out at once.
 - **Walls:** what is on the other side of a house wall is dull and at about half the loudness; through an open door or a window it is not.
-- **Silent on purpose:** a search that is done, the warnings of the night, its fall, the pack and dawn (the screen tells them; the pack is heard by its zombies), and damage by hunger, thirst and bleeding.
-- **Checked** by three more runs of `tools/hear-world.sh`, `walk`, `siege` and `hands`: every kind of event that has a sound happens in them and is heard, and no sound was without a voice. The
-  two crowd limits are why a siege has fewer snarls than attacks. Clicks are counted there but are no fault: a shot begins as hard as a break does.
-  A car hitting a zombie (`hit_car`) and wading are in no run.
-- **Cost:** 0.2 to 0.4% of a core for each while it sounds; at the height of the siege 29 begin within a second.
+- **Silent on purpose:** a search that is done, the warnings of the night, its fall, the pack and dawn (the screen tells them; the pack is heard by its zombies), damage by hunger, thirst and bleeding, and the animals, which have no events.
+- **Checked** by three more runs of `tools/hear-world.sh`, `walk`, `siege` and `hands`. With `FANG_VK_SOUND_LOG=1` the log has a line for every event, for every sound that begins and for every
+  event that is silent, with the reason ("enough of them call out", "the same blow"). A run fails if the numbers do not add up, or if what it is there for did not happen (the places are
+  coordinates: when the houses move, new ones have to be found). No sound was without a voice. A car hitting a zombie (`hit_car`) and wading are in no run.
+- **Clicks** in these three: where a sound has just begun, a sharp edge is taken for its beginning. That leaves little of the check in a crowd: of 40 cuts of 5 ms in the siege two
+  were called faults. The strict runs are the drive, the flight and the fly-by.
+- **Cost:** 0.2 to 0.4% of a core for each while it lasts. Added up from `hear.sh speed`: 4% walking among zombies, about 10% at the height of the siege (36 at once), over the 5% aimed at
+  above. It is on the sound's own thread. Most of it is voices that are silent already but whose patch lasts longer: ending those early is the first thing to do about it.

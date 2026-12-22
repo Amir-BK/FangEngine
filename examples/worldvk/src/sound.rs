@@ -208,14 +208,18 @@ impl Sound {
         }
     }
 
-    // What happened in the survival game, and every sound that begins now.
+    // What happened in the survival game, what of it is not heard and why, and every sound that begins now.
     fn say_new(&self, game: &Game, list: &Vec<Heard>) {
         if let Some(s) = &game.survival {
             for e in &s.events {
-                if e.x != s.player.x || e.y != s.player.y || e.amount >= 2.0 || name_of(e.kind) != "hurt" {
+                // hunger, thirst and bleeding hurt in every step
+                if e.x != s.player.x || e.y != s.player.y || name_of(e.kind) != "hurt" {
                     eprintln!("worldvk: event at {:.2} s: {}", self.seconds, name_of(e.kind));
                 }
             }
+        }
+        for q in &self.once.quiet {
+            eprintln!("worldvk: silent at {:.2} s: {} ({})", self.seconds, name_of(q.0), q.1);
         }
         for e in &self.emitters {
             if e.once != Some(0.0) {

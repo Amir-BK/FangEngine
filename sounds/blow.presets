@@ -58,7 +58,7 @@ thud_hz 72
 smack 0.7
 smack_hz 750
 wet 0.5
-level 0.9
+level 0.54
 
 preset falls
 label A body falls to the ground

@@ -71,8 +71,39 @@ fn clicks(s: &[f32]) -> Vec<usize> {
     out
 }
 
-// `struck`: there are shots and steps in it, which begin as hard as a break does: the clicks are told, but are no fault.
-pub fn look(file: &str, struck: bool) -> bool {
+// When the sounds that are played once began, from the lines "worldvk: once at T s: ..." of a run's log (FANG_VK_SOUND_LOG=1).
+// Each with the seconds for which it may be as sharp as a break.
+fn begun(log: &str) -> Vec<(f32, f32)> {
+    let bytes = match std::fs::read(log) {
+        Ok(b) => b,
+        Err(_) => stop(&format!("cannot read {}", log)),
+    };
+    let mut out = Vec::new();
+    // bridge/snapshot.mjs puts its [game] wherever a piece of the output begins, also inside a line
+    for line in String::from_utf8_lossy(&bytes).replace("[game] ", "").lines() {
+        if let Some(at) = line.find("once at ") {
+            let words: Vec<&str> = line[at + 8..].split_whitespace().collect();
+            if words.len() > 2 {
+                if let Ok(t) = words[0].parse::<f32>() {
+                    let works = words[2].starts_with("door/") || words[2].starts_with("gun/") || words[2].starts_with("handling/");
+                    out.push((t, if works { WORKS } else { JUST }));
+                }
+            }
+        }
+    }
+    out
+}
+
+const JUST: f32 = 0.15; // seconds: a step, a blow
+const WORKS: f32 = 0.6; // what has a latch, a bolt or a magazine that falls into place later
+const EARLY: f32 = 0.05; // the log says when a frame ended
+
+// `log`: of a run with shots and steps in it, which begin as hard as a break does: a click where one of them has just begun is no fault.
+pub fn look(file: &str, log: Option<&str>) -> bool {
+    let starts = match log {
+        Some(l) => begun(l),
+        None => Vec::new(),
+    };
     let bytes = match std::fs::read(file) {
         Ok(b) => b,
         Err(_) => stop(&format!("cannot read {}", file)),
@@ -118,11 +149,19 @@ pub fn look(file: &str, struck: bool) -> bool {
     }
     let mut c = clicks(&left);
     c.extend(clicks(&right));
+    let all = c.len();
+    c.retain(|i| {
+        let t = (*i as f32) / (RATE as f32);
+        !starts.iter().any(|s| t > s.0 - EARLY && t < s.0 + s.1)
+    });
     let mut where_ = String::new();
     for i in 0..c.len().min(12) {
         where_.push_str(&format!(" {}", tenth((c[i] as f32) / (RATE as f32))));
     }
     println!("whole seconds={} peak={}% full={} longest_silence_ms={} clicks={}{} samples={}", tenth((n as f32) / (RATE as f32)), (peak * 100.0) as i32, full, hole * 1000 / RATE, c.len(), where_, hex(hash));
+    if log.is_some() {
+        println!("{} sharp beginnings of the {} sounds in the log", all - c.len(), starts.len());
+    }
     let name = file.trim_end_matches(".wav");
     write(&format!("{}.png", name), &rattlib::png::encode(&picture(&f, &both)));
     println!("wrote {}.png", name);
@@ -135,7 +174,7 @@ pub fn look(file: &str, struck: bool) -> bool {
         println!("FAIL {}: it breaks off for {} ms", file, hole * 1000 / RATE);
         good = false;
     }
-    if !c.is_empty() && !struck {
+    if !c.is_empty() {
         println!("FAIL {}: {} clicks", file, c.len());
         good = false;
     }

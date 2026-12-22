@@ -128,7 +128,7 @@ open 0.6
 throat 1.05
 strain 2
 rasp 0
-level 0.6
+level 0.37
 
 preset player_death
 label The player dies

@@ -67,6 +67,7 @@ pub struct Once {
     foot: bool, // which half of the cycle the player's feet are in
     since: f32, // the player's last step
     lived: f64, // Survival::seconds a frame ago
+    pub quiet: Vec<(EventKind, &'static str)>, // what happened since the frame before and is not heard, and why
     pub scratch: Vec<Obstacle>, // for World::sight_blocked
 }
 
@@ -135,11 +136,12 @@ pub fn name_of(kind: EventKind) -> &'static str {
 
 impl Once {
     pub fn new() -> Once {
-        Once { rings: Vec::new(), near: Vec::new(), rng: Rng::new(0x50c4d), next: FIRST_KEY, foot: false, since: 1.0, lived: 0.0, scratch: Vec::new() }
+        Once { rings: Vec::new(), near: Vec::new(), rng: Rng::new(0x50c4d), next: FIRST_KEY, foot: false, since: 1.0, lived: 0.0, quiet: Vec::new(), scratch: Vec::new() }
     }
 
     // One frame of dt seconds: what is over goes, and what the last step of the game brought begins. Once a frame, or an event is heard twice.
     pub fn step(&mut self, game: &Game, dt: f32) {
+        self.quiet.clear();
         let mut k = 0;
         while k < self.rings.len() {
             let r = &mut self.rings[k];
@@ -204,6 +206,9 @@ impl Once {
                 }
             }
             if gone {
+                if r.who != 0 && r.age < 0.0 {
+                    self.quiet.push((EventKind::Noticed, "it died first"));
+                }
                 self.rings.remove(k);
             } else {
                 k += 1;
@@ -228,12 +233,17 @@ impl Once {
         let mut k = 0;
         while k < self.rings.len() {
             if self.rings[k].who == z.id {
+                if self.rings[k].age < 0.0 {
+                    // only a call at the sight of somebody is late
+                    self.quiet.push((EventKind::Noticed, "it attacks already"));
+                }
                 self.rings.remove(k);
             } else {
                 k += 1;
             }
         }
         if what > 0 && what < 3 && self.voices(false) >= CALLS_MOST {
+            self.quiet.push((if what == 1 { EventKind::Noticed } else { EventKind::Attack }, "enough of them call out"));
             return;
         }
         let near = if what == 0 { 3.0 } else { 4.5 };
@@ -271,6 +281,9 @@ impl Once {
                     who = Some(*z);
                 }
             }
+            if who.is_none() {
+                self.quiet.push((e.kind, "no zombie there"));
+            }
         }
         match e.kind {
             EventKind::Shot => {
@@ -300,6 +313,7 @@ impl Once {
                 for k in 0..number {
                     let o = s.events[k];
                     if o.kind == EventKind::Hit && flat(o.x, o.y, e.x, e.y) < 40.0 {
+                        self.quiet.push((e.kind, "the same blow"));
                         return;
                     }
                 }
@@ -373,8 +387,11 @@ impl Once {
             EventKind::Dropped => {
                 self.ring(game, "handling", "put_down", at, 5.0, 1.0);
             }
-            // the pack is heard by its zombies; the hours of the day and an opened cupboard make no sound
-            _ => {}
+            EventKind::DoorHit => self.quiet.push((e.kind, "the door breaks")),
+            EventKind::Hurt => {}
+            EventKind::SearchDone => self.quiet.push((e.kind, "the window shows it")),
+            EventKind::Pack => self.quiet.push((e.kind, "its zombies are heard")),
+            EventKind::NightWarning | EventKind::NightFalls | EventKind::Dawn => self.quiet.push((e.kind, "the screen says it")),
         }
     }
 
@@ -447,7 +464,7 @@ impl Once {
                 let feral = z.kind == foe::FERAL;
                 let hurry = ((z.speed / 150.0) as f32).max(0.3).min(1.0);
                 let force = if z.mind == Mind::Chase || z.mind == Mind::Hunt { hurry } else { 0.3 };
-                self.tread(game, if feral { "feral" } else { "walker" }, (z.x, z.y, z.z), force, 3.0, false);
+                self.tread(game, if feral { "feral" } else { "walker" }, (z.x, z.y, z.z), force, 2.0, false);
             }
         }
     }
