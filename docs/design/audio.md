@@ -1,6 +1,6 @@
 # Sound: patches that agents write and people tune
 
-Status: step 1 is built ("As built" at the end) and waits for the owner's ears. Steps 2 to 4 are a proposal.
+Status: step 1 is built ("As built" at the end); the owner listened on 2026-12-22 and finds it fine. Steps 2 to 4 are a proposal.
 
 Fang can already play blips: `rattlib/src/synth.rs` renders tones and `fangsound` sends mono samples to Windows. It cannot make a sound that
 follows the game (an engine, wind, tyres), has no filters and no position, and the world (`worldvk`) is silent. This adds that.
