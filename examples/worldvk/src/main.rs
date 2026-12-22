@@ -153,7 +153,8 @@ fn sun_direction(far: bool) -> Vec3 {
 }
 
 // ---- FANG_VK_FAR=1: the distant terrain. worldlib's farmap bakes a height map and a colour map round the camera (on the CPU, a fixed
-// amount of work a frame, so a run is the same on every build) into a spare pair of textures, a band of rows a frame; fangvk's far pass ray-marches them behind the world (far.frag), out to
+// amount of work a frame, so a run is the same on every build) into a spare set of textures, a band of rows a frame; fangvk's far
+// pass ray-marches them behind the world (far.frag), out to
 // FAR_RADIUS_FRACTION of the maps' width, with the scenery's lighting, the sun's shadows and the fog. The chunks are drawn over it.
 const FAR_BUDGET: usize = 5000; // the work of a background bake in a frame (FarBaker::step_budget's units, about 1.2 ms), whatever the clock says
 const FAR_UPLOAD_ROWS: usize = 128; // rows of the finished maps sent to the GPU in a frame
@@ -192,7 +193,7 @@ struct FarView {
     spare_color: usize, // the textures the next maps are uploaded to; the two sets change places at the swap
     spare_height: usize,
     spare_lakes: usize,
-    uploading: bool,  // the maps in baker.back are complete and going to the spare pair
+    uploading: bool,  // the maps in baker.back are complete and going to the spare textures
     up_rows: usize,   // rows of them sent so far
     up_top: u16,      // the highest height among those
     last_x: f64,      // the camera in the frame before, and its smoothed speed (game units a frame, the larger axis)

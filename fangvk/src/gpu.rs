@@ -2340,8 +2340,8 @@ impl Gpu {
         }
     }
 
-    // Binds two textures to the far pass: `color` (binding 0) and `height` (binding 1). May be called again with other textures,
-    // between frames (an Err inside one). Until it has been called, draw_far draws nothing. It does not wait for the GPU: the next
+    // Binds the far pass's textures: `color` (binding 0), `height` (binding 1) and the lake table (binding 3). May be called again
+    // with other textures, between frames (an Err inside one). Until it has been called, draw_far draws nothing. It does not wait for the GPU: the next
     // begin_frame puts the textures in the descriptor set, once the frame before it is done with the set.
     pub fn far_set(&mut self, color: TextureId, height: TextureId, lakes: TextureId) -> Result<(), String> {
         if self.in_frame {
