@@ -22,7 +22,7 @@ Several agents work on this repository at the same time. These rules keep them o
 | Popping where chunks replace stand-ins | `bash tools/check-pop.sh` (`--quick`: three views), after the build | 80 s (25 s) |
 | Frame times in flight | `bash tools/wsl.sh tools/flight-timing.sh NAME` | 1 min, queued |
 | Windows exe | `bash tools/wsl.sh tools/build-vk-win.sh` | 1 min |
-| The whole check matrix | `bash tools/check-all.sh` (`--quick`: without the proofs) | 4 min (3.5 min) |
+| The whole check matrix | `bash tools/check-all.sh` (`--quick`: without the proofs) | 4 min (3 min) |
 
 - Never open a visible window: every tool above runs hidden or offscreen.
 - The GPU and the CPU are shared. Timed flights queue behind a lock, but other agents' builds still make times noisy: run each
@@ -33,7 +33,7 @@ Several agents work on this repository at the same time. These rules keep them o
 ## The whole check matrix
 
 Anyone may run `bash tools/check-all.sh` (Git Bash, in your worktree), also while others run it. It prints PASS or FAIL per step
-and the hashes, and keeps the whole output in `build/check-all.log`. It takes about 4 min (`--quick` 3.5 min), most of it `check-air.sh`. Run one per
+and the hashes, and keeps the whole output in `build/check-all.log`. It takes about 4 min (`--quick` 3 min), most of it `check-air.sh`. Run one per
 checkout: a second one there would share its `build/` folder. `check-relief.sh` and `check-organic.sh` are not part of it; anyone may
 run them too.
 
