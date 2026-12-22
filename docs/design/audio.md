@@ -204,3 +204,4 @@ At its top speed the car sits at the red line, 5200 rpm, as in the listening tes
 - **Checked** by three more runs of `tools/hear-world.sh`, `walk`, `siege` and `hands`: every kind of event that has a sound happens in them and is heard, and no sound was without a voice. The
   two crowd limits are why a siege has fewer snarls than attacks. Clicks are counted there but are no fault: a shot begins as hard as a break does.
   A car hitting a zombie (`hit_car`) and wading are in no run.
+- **Cost:** 0.2 to 0.4% of a core for each while it sounds; at the height of the siege 29 begin within a second.
