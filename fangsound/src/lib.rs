@@ -1,7 +1,8 @@
 // fangsound - the sound device of a program's window: mono (or stereo: open_stereo) 16-bit samples at 44100 a second, asked for and handed over by the
-// frame loop (no thread, no callback, no lock). Windows: winmm's waveOut (winmm.rs). Elsewhere there is no device yet (none.rs),
-// which is not an error: the program runs silent, as it does on a machine with no sound card. All `unsafe` of sound is in here;
-// only what opens a window links this one (rattlib-vk, and the world's sound.rs, which keeps the device in a thread of its own).
+// frame loop (no thread, no callback, no lock). Windows: winmm's waveOut (winmm.rs). In a browser (wasm32): the page's Web Audio
+// (web.rs). Elsewhere there is no device yet (none.rs), which is not an error: the program runs silent, as it does on a machine with
+// no sound card. All `unsafe` of sound is in here; only what opens a window links this one (rattlib-vk, and the world's sound.rs,
+// which keeps the device in a thread of its own, or in a browser on the frame loop).
 //
 // Environment: FANG_SOUND=0 opens no device. FANG_SOUND_VOLUME=0..1 scales what is sent (0: the device runs and gets silence).
 // FANG_SOUND_LOG=1 says at the end, on stderr, what was sent and how far ahead of the device it ran. A window that is not shown
@@ -10,7 +11,10 @@
 #[cfg(windows)]
 #[path = "winmm.rs"]
 mod out;
-#[cfg(not(windows))]
+#[cfg(target_arch = "wasm32")]
+#[path = "web.rs"]
+mod out;
+#[cfg(not(any(windows, target_arch = "wasm32")))]
 #[path = "none.rs"]
 mod out;
 

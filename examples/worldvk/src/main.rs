@@ -1206,11 +1206,38 @@ fn main() {
             std::process::exit(2);
         }
     }
-    if windowed {
+    if windowed || in_browser() {
         run_window(width, height, explicit_size);
     } else {
         run_offscreen(width, height);
     }
+}
+
+// In a browser there is nothing but the page's canvas: always the window.
+#[cfg(target_arch = "wasm32")]
+fn in_browser() -> bool {
+    true
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn in_browser() -> bool {
+    false
+}
+
+// The frame loop: `step` draws one frame and says whether there is another. In a browser the page calls it, a frame at a time, and
+// this returns at once (fangvk's window_web.rs).
+#[cfg(target_arch = "wasm32")]
+fn frame_loop(mut window: Window, mut gpu: Gpu, mut step: impl FnMut(&mut Window, &mut Gpu) -> bool + 'static) {
+    fangvk::window::run(Box::new(move || step(&mut window, &mut gpu)));
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn frame_loop(mut window: Window, mut gpu: Gpu, mut step: impl FnMut(&mut Window, &mut Gpu) -> bool) {
+    while step(&mut window, &mut gpu) {}
+    // in this order: the swapchain needs the window's connection until the Gpu is gone
+    drop(step);
+    drop(gpu);
+    drop(window);
 }
 
 // ---- offscreen: through the FANG protocol ------------------------------------------------------------------------------
@@ -1718,7 +1745,7 @@ fn run_window(width: i32, height: i32, explicit_size: bool) {
         Err(_) => false,
     };
     let opened = if headless { Window::open_unmapped("FangEngine worldvk", width, height) } else { Window::open("FangEngine worldvk", width, height) };
-    let mut window = match opened {
+    let window = match opened {
         Ok(w) => w,
         Err(e) => fail("cannot open a window", e),
     };
@@ -1728,7 +1755,7 @@ fn run_window(width: i32, height: i32, explicit_size: bool) {
     let target = WindowTarget { connection: window.connection(), window: window.id() as usize };
     // the frame is the size of the window (and follows it) unless FANG_VK_SIZE asked for a size: then it is that size, scaled to the window
     let follow = !explicit_size;
-    let mut gpu = match Gpu::new_windowed(width, height, &target, vsync, follow) {
+    let gpu = match Gpu::new_windowed(width, height, &target, vsync, follow) {
         Ok(g) => g,
         Err(e) => fail("cannot start Vulkan with a window", e),
     };
@@ -1794,6 +1821,9 @@ fn run_window(width: i32, height: i32, explicit_size: bool) {
     let mut muted: u64 = 0; // keys that were down while the console was open: the game sees them again after they are let go
     // FANG_VK_TYPE=text (a run without a person at it): typed one character a frame from the first scripted frame on, | for Enter
     let mut to_type: Vec<char> = std::env::var("FANG_VK_TYPE").unwrap_or_default().chars().rev().collect();
+    // one call, one frame: the loop's body returns at its end, and a `break` (the run is over) goes on to the report
+    let step = move |window: &mut Window, gpu: &mut Gpu| -> bool {
+    let mut gpu = gpu;
     loop {
         let t = Instant::now();
         if let Err(e) = window.poll() {
@@ -2157,6 +2187,7 @@ fn run_window(width: i32, height: i32, explicit_size: bool) {
         if final_frame {
             break;
         }
+        return true;
     }
     // the cursor is free during the report and the GPU teardown
     window.set_capture(false);
@@ -2237,5 +2268,8 @@ fn run_window(width: i32, height: i32, explicit_size: bool) {
     if let Some(b) = scene.birds.as_ref() {
         b.report();
     }
+    false
+    };
     // the GPU resources go when `gpu` is dropped (then the window closes)
+    frame_loop(window, gpu, step);
 }

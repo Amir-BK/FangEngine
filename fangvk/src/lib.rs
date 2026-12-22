@@ -3,7 +3,8 @@
 // renderer. Windowed: a window (xcb on Linux, Win32 on Windows) and a swapchain (gpu::Gpu::new_windowed, window::Window), with the HUD
 // drawn by the GPU. All `unsafe` of the engine lives in this crate.
 // The window system is chosen at compile time with #[cfg(windows)]: window.rs and xcb.rs are the Linux build, window_win.rs (as the
-// module `window`) and win32.rs the Windows one (see "Native Windows build" in README.md; tools/build-vk-win.sh).
+// module `window`) and win32.rs the Windows one (see "Native Windows build" in README.md; tools/build-vk-win.sh). On wasm32 (a page
+// in a browser) window_web.rs is the module `window` (tools/build-web.sh).
 pub mod clouds;
 pub mod compute;
 pub mod gpu;
@@ -11,10 +12,13 @@ pub mod mesh;
 pub mod spv;
 pub mod sys;
 pub mod typing;
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_arch = "wasm32")))]
 pub mod window;
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_arch = "wasm32")))]
 pub mod xcb;
+#[cfg(target_arch = "wasm32")]
+#[path = "window_web.rs"]
+pub mod window;
 #[cfg(windows)]
 #[path = "window_win.rs"]
 pub mod window;
