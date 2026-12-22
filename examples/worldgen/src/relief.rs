@@ -215,13 +215,13 @@ fn island_spawn_clear(seed: &Seed) -> (f64, f64) {
     (clear, ramp)
 }
 
-fn island_envelope(seed: &Seed, x: f64, y: f64) -> f64 {
+// `cd`: island::main_dist there (there are no mountains on the islets).
+fn island_envelope(seed: &Seed, x: f64, y: f64, cd: f64) -> f64 {
     let (clear, ramp) = island_spawn_clear(seed);
     let sp = smooth(clamp01(((x * x + y * y).sqrt() - clear) / ramp));
     if sp <= 0.0 {
         return 0.0;
     }
-    let cd = island::main_dist(seed.sh, seed.island, x, y); // no mountains on the islets
     let co = smooth(clamp01((cd - ISLAND_COAST_CLEAR) / ISLAND_COAST_RAMP));
     sp * co
 }
@@ -242,7 +242,7 @@ fn layout_island(sh: u32, x: f64, y: f64) -> [f64; 3] {
 }
 
 fn field_island(seed: &Seed, x: f64, y: f64) -> [f64; 2] {
-    let s = island_envelope(seed, x, y);
+    let s = island_envelope(seed, x, y, island::main_dist(seed.sh, seed.island, x, y));
     if s <= 0.0 {
         return [1.0e9, 0.0];
     }
@@ -255,15 +255,19 @@ fn field_island(seed: &Seed, x: f64, y: f64) -> [f64; 2] {
 }
 
 fn height_island(seed: &Seed, x: f64, y: f64) -> f64 {
-    massif_island(seed, x, y) + island::cliff_height(seed, x, y)
+    let l = layout_island(seed.sh, x, y);
+    if l[0] >= ISLAND_RC_MAX {
+        return island::cliff_height(seed, x, y, None); // no mountain can reach here, wherever the coast is
+    }
+    let cd = island::main_dist(seed.sh, seed.island, x, y);
+    massif_island(seed, x, y, cd, l) + island::cliff_height(seed, x, y, Some(cd))
 }
 
-fn massif_island(seed: &Seed, x: f64, y: f64) -> f64 {
-    let s = island_envelope(seed, x, y);
+fn massif_island(seed: &Seed, x: f64, y: f64, cd: f64, l: [f64; 3]) -> f64 {
+    let s = island_envelope(seed, x, y, cd);
     if s <= 0.0 {
         return 0.0;
     }
-    let l = layout_island(seed.sh, x, y);
     if l[0] >= ISLAND_RC_MAX * s {
         return 0.0;
     }

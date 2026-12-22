@@ -198,4 +198,59 @@ pub fn run(c: &mut Check) {
     }
     c.line(n > 0 && dry, "small islands are dry land, near and in the far map");
     c.line(apart && back, "deep water parts the small islands from the main one and pushes a walker back to his own");
+
+    // 10. The coast of four worlds has cliffs, lagoons and bays, and no town stands in the water or on a cliff
+    let mut varied = true;
+    let mut clear = true;
+    for name in ["dead-signal", "ashfall", "mirelands", "cinder-fork"] {
+        let mut s = worldgen::hash::Seed::new(name);
+        s.relief = true;
+        s.island = island::DEFAULT_RADIUS;
+        let mut cliffs = 0;
+        let mut lagoons = 0;
+        let mut near = 1.0e12f64;
+        let mut far = 0.0f64;
+        for k in 0..360 {
+            let ang = (k as f64) * PI / 180.0;
+            let ux = cos64(ang);
+            let uy = sin64(ang);
+            let sr = island::shore_on_ray(&s, ux, uy);
+            near = near.min(sr);
+            far = far.max(sr);
+            let mut top = 0.0f64;
+            let mut wet = false;
+            for j in 1..60 {
+                let r = sr - (j as f64) * 200.0;
+                top = top.max(island::cliff_height(&s, ux * r, uy * r, None));
+                if island::main_dist(s.sh, s.island, ux * r, uy * r) < -100.0 {
+                    wet = true;
+                }
+            }
+            if top > 800.0 {
+                cliffs += 1;
+            }
+            if wet {
+                lagoons += 1;
+            }
+        }
+        println!("  {}: of 360 stretches {} cliffs, {} with water behind the shore; shore {} to {} m out", name, cliffs, lagoons, (near * 0.03) as i32, (far * 0.03) as i32);
+        if cliffs < 30 || lagoons < 30 || far - near < 60000.0 {
+            varied = false;
+        }
+        for ty in -13..14 {
+            for tx in -13..14 {
+                let t = town_at(&s, tx, ty);
+                if t.ok {
+                    let x = (t.cx as f64) * OMT_F;
+                    let y = (t.cy as f64) * OMT_F;
+                    if island::coast_dist(&s, x, y) < island::BEACH || island::cliff_height(&s, x, y, None) > 0.0 {
+                        println!("  {}: town at {} {} is {} from the shore", name, x, y, island::coast_dist(&s, x, y));
+                        clear = false;
+                    }
+                }
+            }
+        }
+    }
+    c.line(varied, "every coast has cliffs, lagoons and bays");
+    c.line(clear, "no town stands in the water or on a cliff");
 }

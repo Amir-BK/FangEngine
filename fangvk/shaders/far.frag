@@ -178,8 +178,9 @@ float coast_ripple(vec2 w, vec2 q, float d, vec4 len, vec4 amp, float scale) {
     }
     vec3 s = vec3(d, -q / max(length(q), 0.01));
     for (int i = 0; i < 4; i++) {
-        if (amp[i] > 0.0) {
-            s += amp[i] * scale * fade * coast_wave_d(w, len[i], 60 + i);
+        float k = scale * fade * (i < 2 ? 1.0 : step01((600.0 * scale - abs(s.x)) / (250.0 * scale)));
+        if (amp[i] > 0.0 && k > 0.0) {
+            s += amp[i] * k * coast_wave_d(w, len[i], 60 + i);
         }
     }
     return s.x / (1.0 + (max(length(s.yz), 1.0) - 1.0) * (1.0 - step01((abs(s.x) - 90.0) / 300.0)));

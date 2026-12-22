@@ -66,6 +66,7 @@ const LAGOON_RAMP: f64 = 0.3;
 const LAGOON_BAR: f64 = 6500.0; // from the sea to the middle of the lagoon
 const LAGOON_HALF: f64 = 3600.0;
 const LAGOON_SHALLOW: f64 = 0.3; // its depth against the open sea's: one can wade across
+const OPEN_SEA: f64 = 360000.0; // no islet reaches farther than this from the main island's circle
 const CLIFF_AT: f64 = -0.15; // the character below which cliffs rise
 const CLIFF_RAMP: f64 = 0.2;
 pub const CLIFF_REACH: f64 = 9000.0; // behind the edge the ground comes down again over this distance
@@ -122,7 +123,9 @@ fn ripple(sh: u32, x: f64, y: f64, mx: f64, my: f64, d: f64, len: &[f64; 4], amp
     let mut gx = (mx - x) / l;
     let mut gy = (my - y) / l;
     for i in 0..4 {
-        if amp[i] > 0.0 {
+        // the small coves only where the large ones have brought the shore near: most of the island needs one or two sizes, not four
+        let k = if i < 2 { k } else { k * step01((60000.0 * scale - s.abs()) / (25000.0 * scale)) };
+        if amp[i] > 0.0 && k > 0.0 {
             let w = wave_d(sh, x, y, len[i], RIPPLE_SALT + (i as i32));
             s += amp[i] * k * w[0];
             gx += amp[i] * k * w[1];
@@ -294,8 +297,22 @@ pub fn shore_on_ray(seed: &Seed, ux: f64, uy: f64) -> f64 {
 
 // How much of a cliff the coast about (x, y) is, 0 to 1, and the distance to the shore: the main island by its character, the small wild
 // islets always (they are rocks in the sea), the others never (their bases and runways need the room).
-fn cliff_at(seed: &Seed, x: f64, y: f64) -> (f64, f64) {
-    let d = main_dist(seed.sh, seed.island, x, y);
+// `main`: main_dist there, if the caller has it.
+fn cliff_at(seed: &Seed, x: f64, y: f64, main: Option<f64>) -> (f64, f64) {
+    // the quick answers first: well inland, or on a stretch without cliffs and not as far out as the islets
+    let r = (x * x + y * y).sqrt();
+    let scale = main_scale(seed.island);
+    let lr = land_radius(seed.island);
+    if r < lr * (1.0 - WOBBLE) - 120000.0 * scale - 14000.0 - CLIFF_REACH * 3.0 || r > lr + OPEN_SEA {
+        return (0.0, 1.0e9);
+    }
+    if r < lr && character(seed.sh, x, y) >= CLIFF_AT {
+        return (0.0, 1.0e9);
+    }
+    let d = match main {
+        Some(m) => m,
+        None => main_dist(seed.sh, seed.island, x, y),
+    };
     if d > 0.0 {
         if d >= CLIFF_REACH {
             return (0.0, d);
@@ -318,12 +335,12 @@ pub fn cliff_share(seed: &Seed, x: f64, y: f64) -> f64 {
     if seed.island == 0 || !seed.relief {
         return 0.0;
     }
-    cliff_at(seed, x, y).0
+    cliff_at(seed, x, y, None).0
 }
 
 // The height the cliffs add to the ground: up 27 to 60 m within a few metres of the shore, and gently down again inland.
-pub fn cliff_height(seed: &Seed, x: f64, y: f64) -> f64 {
-    let (k, d) = cliff_at(seed, x, y);
+pub fn cliff_height(seed: &Seed, x: f64, y: f64, main: Option<f64>) -> f64 {
+    let (k, d) = cliff_at(seed, x, y, main);
     if k <= 0.0 {
         return 0.0;
     }
@@ -361,6 +378,12 @@ pub fn inland(seed: &Seed, x: f64, y: f64) -> (f64, f64) {
 pub fn coast_dist_raw(sh: u32, radius: u32, x: f64, y: f64) -> f64 {
     if radius == 0 {
         return 1.0e12;
+    }
+    // the open sea beyond every islet (nearly all of the far map): no more than that it is deep and far from land
+    let r = (x * x + y * y).sqrt();
+    let lr = land_radius(radius);
+    if r > lr + OPEN_SEA {
+        return lr - r;
     }
     let mut best = main_dist(sh, radius, x, y);
     if best >= 0.0 {
