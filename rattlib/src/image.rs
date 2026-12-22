@@ -389,9 +389,14 @@ impl App {
             None => 0.0,
         };
         if !(angle - angle == 0.0) {
-            let name = self.waiting();
-            self.refuse("rotate() got an angle that is not a number; the sprite is not drawn");
-            self.picture_warn(WARN_NAN, &name, "rotate() got an angle that is not a number; look for a division by zero");
+            // one warning, not a bad argument as well: the call is dropped here as refuse() drops one
+            let name = {
+                let mut rec = self.rec.borrow_mut();
+                rec.turn = None;
+                rec.extras = Extras::none();
+                std::mem::take(&mut rec.name)
+            };
+            self.picture_warn(WARN_NAN, &name, "rotate() got an angle that is not a number, so the sprite is not drawn; look for a division by zero");
             return;
         }
         let mut cmd = Cmd::new(Kind::Sprite, match extras.tint {
