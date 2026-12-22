@@ -9,6 +9,7 @@ case "$W" in [A-Za-z]:*) d=$(echo "${W:0:1}" | tr 'A-Z' 'a-z'); W="/mnt/$d${W:2}
 mkdir -p build/shots; export MSYS_NO_PATHCONV=1; rc=0
 for pair in world-rustc:8353fe336c82a4ea0da2ed30518f88c4d7195bcb worldvk-rustc:e26b14010f8a869d74b0744d80aafdbe6367d6b9; do
   b=${pair%%:*}; want=${pair##*:}
+  rm -f build/shots/check-$b.png   # a run that fails must not pass on the last picture
   node bridge/snapshot.mjs --script tools/fixtures/final.json --out build/shots/check-$b.png -- wsl -d rattle -u root -- "$W/build/$b" >/dev/null 2>&1
   got=$(sha1sum build/shots/check-$b.png | awk '{print $1}')
   if [ "$got" = "$want" ]; then echo "PASS $b"; else echo "FAIL $b: $got, expected $want"; rc=1; fi

@@ -22,7 +22,7 @@ Several agents work on this repository at the same time. These rules keep them o
 | Popping where chunks replace stand-ins | `bash tools/check-pop.sh` (`--quick`: three views), after the build | 80 s (25 s) |
 | Frame times in flight | `bash tools/wsl.sh tools/flight-timing.sh NAME` | 1 min, queued |
 | Windows exe | `bash tools/wsl.sh tools/build-vk-win.sh` | 1 min |
-| Before you commit: the whole matrix | `bash tools/check-all.sh` (`--quick`: without the proofs) | 4 min (3.5 min) |
+| The whole check matrix | `bash tools/check-all.sh` (`--quick`: without the proofs) | 4 min (3.5 min) |
 
 - Never open a visible window: every tool above runs hidden or offscreen.
 - The GPU and the CPU are shared. Timed flights queue behind a lock, but other agents' builds still make times noisy: run each
