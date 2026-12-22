@@ -138,6 +138,13 @@ window_.fire('keydown', { code: 'ControlLeft' });
 window_.fire('keydown', { code: 'KeyW' });
 f = frame();
 check('Ctrl held types nothing', [f.typed, String(f.keys)], [[], String(KEYS.ControlLeft | KEYS.KeyW)]);
+let prevented = 0;
+const press = (code, extra) => window_.fire('keydown', { code, preventDefault: () => prevented++, ...extra });
+press('KeyR', { ctrlKey: true });
+press('KeyR', { altKey: true });
+check("Ctrl+R and Alt+R stay the browser's", [prevented, String(frame().keys)], [0, String(KEYS.ControlLeft | KEYS.KeyW)]);
+press('ArrowUp', { ctrlKey: true });
+check('Ctrl+arrow is the game\'s', [prevented, String(frame().keys)], [1, String(KEYS.ControlLeft | KEYS.KeyW | KEYS.ArrowUp)]);
 window_.fire('blur');
 check('blur lets go of everything', String(frame().keys), '0');
 

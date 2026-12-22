@@ -27,6 +27,9 @@ row([...letters('ASDFGHJKL'), 'Semicolon', 'Quote'], "asdfghjkl;'");
 row([...letters('ZXCVBNM'), 'Comma', 'Period', 'Slash'], 'zxcvbnm,./');
 
 export const RECORD_BYTES = 168;
+// With Ctrl held (throttle down) only these go on to the game, as in bridge/index.html: every other Ctrl+key (reload, close, ...)
+// stays the browser's.
+const CTRL_KEYS = new Set(['ControlLeft', 'ControlRight', 'ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Space', 'ShiftLeft', 'ShiftRight']);
 const MOST_TYPED = 64; // kept between two writes, as typing::MAX_TYPED
 const PER_RECORD = 32;
 const WHEEL_NOTCH = 100; // pixels of deltaY to a notch
@@ -123,8 +126,9 @@ export function createInput() {
       canvas = target;
       addEventListener('keydown', (e) => {
         gesture();
-        // the browser keeps its own: reload, the developer tools, full screen, and the system's key
-        if (e.metaKey || ['F5', 'F11', 'F12'].includes(e.code)) return;
+        // the browser keeps its own: shortcuts, reload, the developer tools, full screen
+        if (e.metaKey || e.altKey || ['F5', 'F11', 'F12'].includes(e.code)) return;
+        if (e.ctrlKey && !CTRL_KEYS.has(e.code)) return;
         if (e.code in KEYS || e.code in TYPED) e.preventDefault();
         input.keyDown(e.code, { shift: e.shiftKey, repeat: e.repeat });
       });
