@@ -6,16 +6,23 @@
 // shaders. The output is premultiplied: rgb the light the clouds add, a the share of what is behind that they take away.
 // The march stops at the scene's depth, read at every sample: where a pixel holds both near and far surfaces (a silhouette) the sum is
 // taken at both and mixed by their share.
+// Large frames (CloudPass::look) march the sky at half size: a variant of this shader (LOW, cloud_low.frag in shaders.sh) marches the
+// whole of every other ray each way into its own target, without the depth, before the scene's render pass; the full-size pass reads
+// that wherever no surface lies within the ray's band of cloud (sky, and ground beyond it) and marches itself only where one does
+// (mountainsides, the aeroplane up there), so that geometry stays sharp.
 // Parameters (clouds.rs CloudPass::look), v[n].xyzw:
 //   v[0] camera forward xyz, tan(fov_x / 2)     v[1] right xyz, tan(fov_y / 2)     v[2] up xyz, near     v[3] eye xyz, far
-//   v[4] the renderer's origin in the world x z (wrapped), cover, depth samples    v[5] light xyz (unit, to the sun), -
+//   v[4] the renderer's origin in the world x z (wrapped), cover, depth samples    v[5] light xyz (unit, to the sun), half size on
 //   v[6] fog rgb, the clouds' haze start        v[7] -, -, -, haze end             v[8] base, top, ground shadow strength, time (s)
 //   v[9] the scenery's fog start and end, -, - v[10] the sun's colour              v[11] ambient colour at the base   v[12] at the top
+//   v[13] the frame's size, the half-size target's size (pixels)
 
 // ---- the scene's depth (reversed: 1 near, 0 far and where nothing was drawn) ----------------------------------------------------
 // Switch points: SINGLE_SAMPLE (shaders.sh) for a 1-sample depth, DEPTH_SAMPLED for a multisampled depth read as a texture instead
 // of as the subpass's input attachment (the descriptor at binding 0 then has to be a sampled image, clouds.rs).
-#if defined(DEPTH_SAMPLED)
+#if defined(LOW)
+// the half-size march reads no depth
+#elif defined(DEPTH_SAMPLED)
 layout(set = 0, binding = 0) uniform sampler2DMS u_depth;
 float scene_depth(int i) { return texelFetch(u_depth, ivec2(gl_FragCoord.xy), i).r; }
 #elif defined(SINGLE_SAMPLE)
@@ -26,9 +33,12 @@ layout(input_attachment_index = 0, set = 0, binding = 0) uniform subpassInputMS 
 float scene_depth(int i) { return subpassLoad(u_depth, i).r; }
 #endif
 
-layout(set = 0, binding = 1) uniform Cloud { vec4 v[13]; } c;
+layout(set = 0, binding = 1) uniform Cloud { vec4 v[14]; } c;
 layout(set = 0, binding = 2) uniform sampler2D u_weather; // clouds.rs weather_map: cover, height, the widest cover nearby
 layout(set = 0, binding = 3) uniform sampler2D u_noise;   // clouds.rs noise_atlas: 64^3 as 8 x 8 bordered slices
+#ifndef LOW
+layout(set = 0, binding = 4) uniform sampler2D u_low;     // the half-size march: rgb light, a transmittance (see main)
+#endif
 
 layout(location = 0) in vec2 v_ndc;
 layout(location = 0) out vec4 out_color;
@@ -126,8 +136,13 @@ float cloud_density(vec3 world_pos, float time) {
 // ---- the march --------------------------------------------------------------------------------------------------------------
 const float EXTINCTION = 0.14;      // per unit at density 1
 const float T_MAX = 9000.0;         // 27 km: the clouds fade out before it
+#ifdef LOW
+const float STEP_BASE = 8.0;        // the half-size rays are twice as far apart, and their steps longer: about a quarter fewer
+const float STEP_GROW = 0.030;
+#else
 const float STEP_BASE = 6.0;
 const float STEP_GROW = 0.022;
+#endif
 const float REFINE = 0.5;           // inside and at the edge of a cloud the steps are this much shorter
 const int MAX_STEPS = 190;
 const int BISECT = 3;
@@ -169,13 +184,10 @@ float next_place(float t) {
     return (exp(k * STEP_GROW * REFINE) - 1.0) * (STEP_BASE / STEP_GROW);
 }
 
-// The clouds along the ray from the eye up to t_far: rgb their light, a what they let through; and in near_sum the same up to t_near
-// (the same thing unless the pixel is a silhouette). eye is in world coordinates.
-vec4 march(vec3 eye, vec3 ray, float t_near, float t_far, float jitter, out vec4 near_sum) {
+// The stretch of the ray, from the eye on, that lies between the base and the top and short of T_MAX (empty unless x < y).
+vec2 slab(vec3 eye, vec3 ray) {
     float base = c.v[8].x;
     float top = c.v[8].y;
-    float time = c.v[8].w;
-    vec3 light = c.v[5].xyz;
     float t_in = 0.0;
     float t_out = T_MAX;
     if (abs(ray.y) > 1.0e-5) {
@@ -186,6 +198,19 @@ vec4 march(vec3 eye, vec3 ray, float t_near, float t_far, float jitter, out vec4
     } else if (eye.y <= base || eye.y >= top) {
         t_out = 0.0;
     }
+    return vec2(t_in, t_out);
+}
+
+// The clouds along the ray from the eye up to t_far: rgb their light, a what they let through; and in near_sum the same up to t_near
+// (the same thing unless the pixel is a silhouette). eye is in world coordinates.
+vec4 march(vec3 eye, vec3 ray, float t_near, float t_far, float jitter, out vec4 near_sum) {
+    float base = c.v[8].x;
+    float top = c.v[8].y;
+    float time = c.v[8].w;
+    vec3 light = c.v[5].xyz;
+    vec2 band = slab(eye, ray);
+    float t_in = band.x;
+    float t_out = band.y;
     float t_end = min(t_out, t_far);
 
     vec3 col = vec3(0.0);
@@ -339,9 +364,28 @@ vec4 composite(vec4 far_sum, vec4 near_sum, float near_share, float shade) {
     return vec4(min(sum.rgb, vec3(1.0)), 1.0 - sum.a * (1.0 - shade));
 }
 
+// The unit ray through a point of the frame in normalised device coordinates.
+vec3 ray_at(vec2 ndc) {
+    return normalize(c.v[0].xyz + (ndc.x * c.v[0].w) * c.v[1].xyz - (ndc.y * c.v[1].w) * c.v[2].xyz);
+}
+
+// interleaved gradient noise: the same offset in a pixel every frame (there is no history to average over)
+float jitter_here() {
+    return fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
+}
+
+#ifdef LOW
+// A pixel of the half-size target stands for the four of the frame round its centre; its ray runs through the whole band.
+void main() {
+    vec3 ray = ray_at(gl_FragCoord.xy * 4.0 / c.v[13].xy - 1.0);
+    vec3 origin = vec3(c.v[4].x, 0.0, c.v[4].y);
+    vec4 near_sum;
+    out_color = march(c.v[3].xyz + origin, ray, 1.0e9, 1.0e9, jitter_here(), near_sum);
+}
+#else
 void main() {
     vec3 fwd = c.v[0].xyz;
-    vec3 ray = normalize(fwd + (v_ndc.x * c.v[0].w) * c.v[1].xyz - (v_ndc.y * c.v[1].w) * c.v[2].xyz);
+    vec3 ray = ray_at(v_ndc);
     vec3 eye = c.v[3].xyz;
     float near = c.v[2].w;
     float far = c.v[3].w;
@@ -380,11 +424,21 @@ void main() {
     near_share /= float(samples);
     solid /= float(samples);
 
-    // interleaved gradient noise: the same offset in a pixel every frame (there is no history to average over)
-    float jitter = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
     vec3 origin = vec3(c.v[4].x, 0.0, c.v[4].y);
     vec4 near_sum;
-    vec4 far_sum = march(eye + origin, ray, edge ? t_near : 1.0e9, t_far, jitter, near_sum);
+    vec4 far_sum;
+    vec2 band = slab(eye + origin, ray);
+    // is there a surface within the cloud band of this ray?
+    bool within = (t_far > band.x && t_far < band.y) || (edge && t_near > band.x && t_near < band.y);
+    if (c.v[5].w > 0.5 && !within) {
+        // each sum is the whole band (from the half-size march) or nothing
+        vec4 low = textureLod(u_low, gl_FragCoord.xy / (2.0 * c.v[13].zw), 0.0);
+        bool some = band.x < band.y;
+        far_sum = some && t_far >= band.y ? low : vec4(0.0, 0.0, 0.0, 1.0);
+        near_sum = !edge ? far_sum : some && t_near >= band.y ? low : vec4(0.0, 0.0, 0.0, 1.0);
+    } else {
+        far_sum = march(eye + origin, ray, edge ? t_near : 1.0e9, t_far, jitter_here(), near_sum);
+    }
 
     float shade = 0.0;
     if (solid > 0.0 && t_near < T_MAX) {
@@ -392,3 +446,4 @@ void main() {
     }
     out_color = composite(far_sum, near_sum, near_share, shade);
 }
+#endif

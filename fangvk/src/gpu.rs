@@ -1203,6 +1203,13 @@ impl Gpu {
         self.depth_image = di;
         self.depth_mem = dm;
         self.depth_view = dv;
+        if self.cloud.on {
+            let (w, h) = self.cloud.low_size(self.width, self.height);
+            let (li, lm, lv) = self.create_image_sized(FORMAT_R8G8B8A8_UNORM, SAMPLE_COUNT_1_BIT, IMAGE_USAGE_COLOR_ATTACHMENT_BIT | IMAGE_USAGE_SAMPLED_BIT, IMAGE_ASPECT_COLOR_BIT, w, h)?;
+            self.cloud.low_image = li;
+            self.cloud.low_mem = lm;
+            self.cloud.low_view = lv;
+        }
 
         let bytes = (self.width as u64) * (self.height as u64) * 4;
         let (rb, rm, _f) = self.create_buffer(bytes, BUFFER_USAGE_TRANSFER_DST_BIT, MEMORY_PROPERTY_HOST_VISIBLE_BIT | MEMORY_PROPERTY_HOST_COHERENT_BIT, 0)?;
@@ -1213,6 +1220,21 @@ impl Gpu {
     }
 
     // Releases what create_frame_images and create_framebuffer made (the device is idle).
+    // The half-size target of the cloud march and its framebuffer (all 0 without clouds). The GPU is idle.
+    fn destroy_cloud_target(&mut self) {
+        let d = self.device;
+        self.cloud.drop_framebuffer(d);
+        // SAFETY: the handles are 0 (a no-op) or were made from this device, which is idle
+        unsafe {
+            vkDestroyImageView(d, self.cloud.low_view, null());
+            vkDestroyImage(d, self.cloud.low_image, null());
+        }
+        let m = self.cloud.low_mem;
+        self.cloud.low_view = 0;
+        self.cloud.low_image = 0;
+        self.cloud.low_mem = 0;
+        self.free_memory(m);
+    }
     fn destroy_frame_targets(&mut self) {
         let d = self.device;
         // SAFETY (each call below): the handle is either 0 (a no-op) or was created from this device, which is idle
@@ -1225,6 +1247,7 @@ impl Gpu {
             vkDestroyImageView(d, self.color_view, null());
             vkDestroyImage(d, self.color_image, null());
         }
+        self.destroy_cloud_target();
         self.framebuffer = 0;
         self.depth_view = 0;
         self.depth_image = 0;
@@ -1249,6 +1272,7 @@ impl Gpu {
     fn create_render_pass(&mut self) -> Result<(), String> {
         let s = self.samples;
         if self.cloud.on {
+            self.cloud.create_low_pass(self.device)?;
             self.render_pass = self.cloud.render_pass(self.device, self.depth_format, s)?;
             return Ok(());
         }
@@ -1369,7 +1393,9 @@ impl Gpu {
         let r = unsafe { vkCreateFramebuffer(self.device, &finfo, null(), &mut fb) };
         vk("vkCreateFramebuffer", r)?;
         self.framebuffer = fb;
-        self.cloud.bind_depth(self.device, self.depth_view);
+        if self.cloud.on {
+            self.cloud.frame_targets(self.device, self.depth_view)?;
+        }
         Ok(())
     }
 
@@ -1840,7 +1866,7 @@ impl Gpu {
         self.cloud.ubo_ptr = self.map(m)?;
         let (wv, av) = (self.textures[weather].view, self.textures[atlas].view);
         self.cloud.create(self.device, self.render_pass, self.samples, self.modules[2], self.sampler, wv, av)?;
-        self.cloud.bind_depth(self.device, self.depth_view);
+        self.cloud.frame_targets(self.device, self.depth_view)?;
         Ok(())
     }
 
@@ -2995,6 +3021,9 @@ impl Gpu {
         self.record_rows();
         // the queued compute dispatches go before the render pass (nothing queued: nothing recorded)
         self.compute.record(self.cmd);
+        if self.cloud.on {
+            self.cloud.record_low(self.cmd); // a render pass of its own
+        }
         let clears: [VkClearValue; 3] = [
             VkClearValue { v: [self.frame_pc[28], self.frame_pc[29], self.frame_pc[30], 1.0] },
             VkClearValue { v: [0.0, 0.0, 0.0, 0.0] },
@@ -4016,6 +4045,7 @@ impl Drop for Gpu {
             self.destroy_buffer(b, m);
             let (b, m) = (self.cloud.ubo, self.cloud.ubo_mem);
             self.destroy_buffer(b, m);
+            self.destroy_cloud_target();
             self.cloud.destroy(self.device);
             for i in 0..self.textures.len() {
                 if self.textures[i].live {
