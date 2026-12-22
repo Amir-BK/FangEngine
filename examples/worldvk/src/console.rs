@@ -120,7 +120,7 @@ impl Console {
                 self.history.push(line.clone());
                 self.at = self.history.len();
                 if self.run(&line, game, day, look) {
-                    self.open = false; // it moved the player: let them see where
+                    self.open = false; // let them see where they are now, or what they aim at
                 }
             } else if c == typing::BACKSPACE {
                 self.line.pop();
@@ -166,7 +166,7 @@ impl Console {
         }
     }
 
-    // One command. True if it moved the player.
+    // One command. True if the console is to close after it: it moved the player, or turned edit mode on.
     fn run(&mut self, line: &str, game: &mut Game, day: &mut Daylight, look: bool) -> bool {
         let words: Vec<&str> = line.split_whitespace().collect();
         if words.is_empty() {
@@ -187,7 +187,8 @@ impl Console {
         match words[0] {
             "edit" => {
                 game.pointer.on = !game.pointer.on;
-                self.say(if game.pointer.on { "edit mode on: close the console, aim and click (F2 leaves it)" } else { "edit mode off" });
+                self.say(if game.pointer.on { "edit mode on: aim and click (F2 leaves it)" } else { "edit mode off" });
+                return game.pointer.on; // the console closes: the mode is at work only without it
             }
             "help" => {
                 for i in 0..HELP.len() {

@@ -160,7 +160,7 @@ fn empty_handed(t: &mut Tally) {
     on_thing(&mut g, &tree);
     let seen = g.pointer.frame();
     let label = String::from(g.pointer.label());
-    t.check(g.pointer.on && seen.map(|s| s.x == tree.x && s.y == tree.y) == Some(true) && label == "tree, 0 m, of the seed: right button removes it" && g.pointer.ghost().is_none(), "pointer: F2, empty hand: a frame round the thing aimed at, its name, distance and origin");
+    t.check(g.pointer.on && seen.map(|s| s.x == tree.x && s.y == tree.y) == Some(true) && label == "tree, 0 m, of the seed: right button removes it" && g.pointer.hints()[0] == "Right" && g.pointer.ghost().is_none(), "pointer: F2, empty hand: a frame round the thing aimed at, its name, distance and origin");
     left(&mut g);
     wheel(&mut g, 0, 1);
     press(&mut g, KEY_R);
@@ -186,7 +186,7 @@ fn empty_handed(t: &mut Tally) {
     let h0 = ground(&mut g, x, y);
     let lamp = Thing { kind: edits::LAMP, x: x, y: y, cx: 0, cy: 0, n: 0, r: 10.0, z0: h0, top: h0 + 165.0 };
     on_thing(&mut g, &lamp);
-    t.check(has(g.pointer.label(), "lamp, 0 m, placed: left button moves it"), "pointer: a placed thing says so");
+    t.check(has(g.pointer.label(), "lamp, 0 m, placed: left button moves it") && g.pointer.hints()[0] == "Left", "pointer: a placed thing says so");
     // (a comment is the line's own: written by hand here, as a file would have it)
     let written = g.editor.text().replace(&format!("turn 180\n"), "turn 180 # by the road\n");
     g.editor.open("", &written);
@@ -200,12 +200,14 @@ fn empty_handed(t: &mut Tally) {
     left(&mut g);
     let moved = g.editor.text();
     let replaced = text.replace(&format!("place lamp {} {} turn 180 # by the road", x, y), &format!("{} # by the road", line));
-    t.check(line == format!("place lamp {} {} turn 0", x2, y2) && moved == replaced && moved != text && g.pointer.held() == "" && has(&answer(&g), &format!(": moved from {} {}", x, y)), "pointer: put down, its line is replaced where it stands, and the hand is empty");
+    t.check(line == format!("place lamp {} {} turn 180", x2, y2) && moved == replaced && moved != text && g.pointer.held() == "" && has(&answer(&g), &format!(": moved from {} {}", x, y)), "pointer: put down, its line is replaced where it stands, its turn kept, and the hand is empty");
     press(&mut g, KEY_Z);
     t.check(g.editor.text() == text, "pointer: one undo brings a moved thing back");
     on_thing(&mut g, &lamp);
     left(&mut g);
     at_ground(&mut g, x2, y2);
+    wheel(&mut g, 0, -1);
+    t.check(has(g.pointer.would(), "turn 165") && g.pointer.held() == "moving: lamp, turned 345", "pointer: the wheel turns a thing being moved from how it stood");
     right(&mut g);
     t.check(g.pointer.held() == "" && g.editor.text() == text, "pointer: right empties the hand, a moved thing stays where it was");
     on_thing(&mut g, &lamp);

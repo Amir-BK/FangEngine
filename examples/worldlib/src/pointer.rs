@@ -32,6 +32,7 @@ struct Hand {
     kind: u8,
     size: f64,
     turn: i32, // what the wheel has added, degrees
+    own: Option<f64>, // the turn it stands with (a thing being moved); None: it faces you
     paint: u8,
     moved: Option<Thing>, // the placed thing being moved: its line is replaced when it is put down
 }
@@ -55,6 +56,7 @@ pub struct Pointer {
     line: String,  // with a thing in the hand: the line a click would add, or empty
     why: String,   // why there is none
     label: String, // what is aimed at
+    origin: Option<Origin>, // whether the file placed it, kept so that the text is read once and not every frame
     stamp: u32,    // World::edits_stamp and World::epoch as the mode last saw them
     epoch: u32,
     ghost: Batch,        // the thing in the hand where it would stand, in the coordinates of its chunk
@@ -65,6 +67,17 @@ pub struct Pointer {
     said: String,
     said_left: f32,
     news: Vec<String>, // answers the host has not taken yet (for its log)
+}
+
+// Of a thing aimed at, while the edits (World::edits_stamp, World::epoch) are as they were: its place in LIST if the file placed it.
+#[derive(Clone, Copy)]
+struct Origin {
+    stamp: u32,
+    epoch: u32,
+    kind: u8,
+    x: f64,
+    y: f64,
+    item: Option<usize>,
 }
 
 // What a `place` line of the list's thing `i` would be.
@@ -109,7 +122,7 @@ pub fn aim(game: &mut Game) {
 
 impl Pointer {
     pub fn new() -> Pointer {
-        Pointer { on: false, console: false, hold_right: false, was_on: false, prev_keys: 0, prev_buttons: 0, muted_keys: 0, muted_buttons: 0, right_down: false, right_moved: 0, hand: None, seen: false, thing: None, point: None, line: String::new(), why: String::new(), label: String::new(), stamp: 0, epoch: 0, ghost: Batch::new(), ghost_of: String::new(), ghost_on: (0, 0), ghost_chunk: (0, 0), taller: (0, 0, u32::MAX, 1.0), said: String::new(), said_left: 0.0, news: Vec::new() }
+        Pointer { on: false, console: false, hold_right: false, was_on: false, prev_keys: 0, prev_buttons: 0, muted_keys: 0, muted_buttons: 0, right_down: false, right_moved: 0, hand: None, seen: false, thing: None, point: None, line: String::new(), why: String::new(), label: String::new(), origin: None, stamp: 0, epoch: 0, ghost: Batch::new(), ghost_of: String::new(), ghost_on: (0, 0), ghost_chunk: (0, 0), taller: (0, 0, u32::MAX, 1.0), said: String::new(), said_left: 0.0, news: Vec::new() }
     }
 
     // Is the mode at work and to be seen? Not while the console or a window of survival is open, nor on its screen of death.
@@ -247,7 +260,7 @@ impl Pointer {
             None => {
                 if let Some(t) = self.thing {
                     if let Some((_, p)) = editor.placing(game, &t) {
-                        self.hand = Some(Hand { item: item_of(game, &p), kind: p.kind, size: p.size, turn: 0, paint: p.paint as u8, moved: Some(t) });
+                        self.hand = Some(Hand { item: item_of(game, &p), kind: p.kind, size: p.size, turn: 0, own: Some(p.turn), paint: p.paint as u8, moved: Some(t) });
                     }
                 }
                 return;
@@ -306,7 +319,7 @@ impl Pointer {
         if at >= 0 && at < list.len() as i32 {
             let i = list[at as usize];
             if let Some(p) = item(game, i) {
-                self.hand = Some(Hand { item: i, kind: p.kind, size: 1.0, turn: 0, paint: 0, moved: None });
+                self.hand = Some(Hand { item: i, kind: p.kind, size: 1.0, turn: 0, own: None, paint: 0, moved: None });
             }
         }
         self.seen = false;
@@ -359,11 +372,28 @@ impl Pointer {
     }
 
     // The words for the thing aimed at: its name, distance and origin, and what the buttons do with it.
-    fn describe(&self, game: &Game, editor: &Editor, t: &Thing, eye: [f64; 3]) -> String {
+    fn describe(&mut self, game: &Game, editor: &Editor, t: &Thing, eye: [f64; 3]) -> String {
         let m = editor::metres_from(eye, t.x, t.y);
-        match editor.placing(game, t) {
-            Some((_, p)) => format!("{}, {} m, placed: left button moves it, right removes it", LIST[item_of(game, &p)], m),
+        let (stamp, epoch) = (game.world.edits_stamp, game.world.epoch);
+        let known = match self.origin {
+            Some(o) => o.stamp == stamp && o.epoch == epoch && o.kind == t.kind && o.x == t.x && o.y == t.y,
+            None => false,
+        };
+        if !known {
+            let item = editor.placing(game, t).map(|p| item_of(game, &p.1));
+            self.origin = Some(Origin { stamp: stamp, epoch: epoch, kind: t.kind, x: t.x, y: t.y, item: item });
+        }
+        match self.movable() {
+            Some(i) => format!("{}, {} m, placed: left button moves it, right removes it", LIST[i], m),
             None => format!("{}, {} m, of the seed: right button removes it", edits::KINDS[t.kind as usize], m),
+        }
+    }
+
+    // The thing aimed at, in LIST, if the file placed it.
+    fn movable(&self) -> Option<usize> {
+        match self.origin {
+            Some(o) => o.item,
+            None => None,
         }
     }
 
@@ -474,7 +504,8 @@ impl Pointer {
     // The line of keys: key, what, key, what ...
     pub fn hints(&self) -> &'static [&'static str] {
         match self.hand {
-            None => &["Left", "move", "Right", "remove", "Q E", "take a thing", "Z", "undo", "F2", "leave"],
+            None if self.thing.is_some() && self.movable().is_some() => &["Left", "move", "Right", "remove", "Q E", "take a thing", "Z", "undo", "F2", "leave"],
+            None => &["Right", "remove", "Q E", "take a thing", "Z", "undo", "F2", "leave"],
             Some(h) => {
                 if grows(h.kind) {
                     &["Left", "put", "Right", "empty hand", "Ctrl Wheel", "size", "Q E", "other", "Z", "undo", "F2", "leave"]
@@ -501,7 +532,8 @@ impl Pointer {
     }
 }
 
-// The line that puts the thing in the hand at (x, y): it faces you, to the nearest TURN degrees, plus what the wheel has added.
+// The line that puts the thing in the hand at (x, y): it faces you, to the nearest TURN degrees, or stands as it stood if it is being
+// moved; plus what the wheel has added.
 fn line_of(h: &Hand, eye: [f64; 3], x: f64, y: f64) -> String {
     let mut s = format!("place {} {} {}", LIST[h.item], x, y);
     if grows(h.kind) {
@@ -509,8 +541,11 @@ fn line_of(h: &Hand, eye: [f64; 3], x: f64, y: f64) -> String {
             s.push_str(&format!(" size {}", h.size));
         }
     } else {
-        let you = ((editor::facing(eye, x, y) / (TURN as f64)).round() as i32) * TURN;
-        s.push_str(&format!(" turn {}", (you + h.turn) % 360));
+        let from = match h.own {
+            Some(d) => d,
+            None => (editor::facing(eye, x, y) / (TURN as f64)).round() * (TURN as f64),
+        };
+        s.push_str(&format!(" turn {}", (from + (h.turn as f64)) % 360.0));
     }
     if h.kind == edits::CAR && h.paint > 0 {
         s.push_str(&format!(" paint {}", h.paint));

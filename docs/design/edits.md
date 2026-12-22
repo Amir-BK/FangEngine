@@ -205,7 +205,7 @@ is a console command under the hood: the same lines, the same answers, the same 
 - **The list in the hand**: tree pine, leafy, autumn, cypress, cactus, rock, car sedan, pickup, lamp, mailbox, bin, bench, hydrant, sign, shed, table, shrub; what the console would refuse here (cars without FANG_CARS=1, dressing without the look) is left out.
 - **The ghost is the thing.** It is drawn by the code that draws a placed one, from the line that the click would add, on the ground that is there. So what lands is what was seen (a tree in the richer look gets its fine sprays of leaves only when it stands). Without a place for it (the sky, too far, a
   house without room before it) there is no ghost and the label says why.
-- **Turn**: a thing faces you, to the nearest 15 degrees, plus what the wheel has added; so it stays in line with a street while one walks. The size and the added turn stay with the hand until another thing is taken.
+- **Turn**: a thing faces you, to the nearest 15 degrees, plus what the wheel has added; so it stays in line with a street while one walks. One being moved keeps the turn it stood with instead. The size and the added turn stay with the hand until another thing is taken.
 - **Moving** is one change: the `place` line is replaced, where it stands in the text, when it is put down, not when it is picked up, so that one `undo` brings it back and leaving the mode loses nothing.
 - **A seed's thing is not moved**: its exact look has no line to be written in. The label says that the right button removes it.
 - **Reach**: 3000 units (90 m), against 8000 for a typed command. One wants to see what one clicks at.
@@ -237,10 +237,10 @@ words). The ghost uses `scatter::draw_placed`, `townprops::draw_placed` and `Car
 What differs from the design above:
 
 - The screen of death in survival hides the mode too, like the open bag.
-- A moved thing faces you like a new one; it keeps its size and colour, and what the wheel added starts at nothing.
+- The line of keys has "Left move" only while the thing aimed at is a placed one.
 - Ctrl and 1 to 9 stay the game's. Q and E are the mode's, so while it is on they neither strafe nor work the rudder. Survival's line of keys and its `E ...` prompts still name E.
 - Looking down with nothing within reach the label is "too far to reach: come nearer"; with an empty hand the right button on bare ground answers as `remove` does, with the nearest thing.
-- `edit` leaves the console open: the mode starts to act when the console is closed.
+- `edit` closes the console when it turns the mode on.
 - The frame is the rectangle round the projected cylinder, at least 28 pixels each way (a lamp far off is a few pixels wide).
 - The words: in the richer look the keys are at the foot and the hand's line and the answer over the line "F drive"; in survival, in a car and aboard the three are over the bars or the instruments. In the plain look they are over its
   bottom rows. The richer look's own line of keys is not shown meanwhile.
@@ -270,5 +270,5 @@ present, not the mode's work, and runs with the mode off had them too.
 A hidden window took F2, E, a left click and two right clicks from `FANG_VK_SCRIPT` (it cannot capture the mouse, so the right button counted on release).
 
 Not done: the Windows build was compiled and not run; no mouse or keyboard was at the game, so how the keys and the clicks feel is untried. The new key codes of the two windows were never hit by a real key (scripts give the mask), and that
-F2 types nothing into the console rests on reading `fangvk/src/typing.rs`. The Rattle compiler built worldvk, and that binary was not run. While a thing is framed `aim` reads the whole edit text again each frame for its label; it was timed
-only with a few lines. In a car and aboard only one thing each was placed, and the layout looked at.
+F2 types nothing into the console rests on reading `fangvk/src/typing.rs`. The Rattle compiler built worldvk, and that binary was not run. The times above are with a few lines of
+edits. In a car and aboard only one thing each was placed, and the layout looked at.
