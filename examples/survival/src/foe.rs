@@ -155,6 +155,7 @@ pub fn resident_count(habitat: u8, biome: i32, roll: f64) -> u32 {
 
 pub const CAR_MIN_HIT: f64 = 100.0; // game units a second: slower, and a car only nudges
 pub const CAR_DAMAGE_PER_SPEED: f64 = 1.0 / 150.0;
+pub const CAR_SLOWING: f64 = 0.9; // of its speed a car keeps for each one it hits (the original only dents it)
 pub const CAR_HIT_COOLDOWN: f64 = 0.5;
 pub const DOWN_SECONDS: f64 = 1.6; // a zombie knocked down lies this long
 pub const GET_UP_SECONDS: f64 = 1.0; // and takes this long to stand

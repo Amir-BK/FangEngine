@@ -740,8 +740,8 @@ fn check_population(c: &mut Check) {
 
 // ---- the car ----------------------------------------------------------------------------------------------------------------
 
-// The player drives at a zombie: answers its state after, and whether it was touched.
-fn run_over(speed: f64) -> (Zombie, u32, bool) {
+// The player drives at a zombie: answers its state after, the kills, whether it was touched, and the speed the car kept.
+fn run_over(speed: f64) -> (Zombie, u32, bool, f64) {
     let mut g = quiet();
     let (ux, uy) = lane(&mut g, 600.0);
     let (px, py) = (g.ch.x, g.ch.y);
@@ -769,15 +769,22 @@ fn run_over(speed: f64) -> (Zombie, u32, bool) {
         }
     }
     let kills = survival(&g).kills;
-    (get(&g, id), kills, hit)
+    let mut kept = 0.0;
+    if let Some(cars) = g.cars.as_ref() {
+        if let Some(d) = cars.driven.as_ref() {
+            kept = d.state.speed / speed;
+        }
+    }
+    (get(&g, id), kills, hit, kept)
 }
 
 fn check_car(c: &mut Check) {
-    let (z, kills, hit) = run_over(450.0);
+    let (z, kills, hit, kept) = run_over(450.0);
     c.line(hit && !z.alive() && kills == 1, "a fast car kills and throws");
-    let (z, kills, hit) = run_over(220.0);
+    c.line(kept < 0.91 && kept > 0.8, "and it is a little slower for it");
+    let (z, kills, hit, _kept) = run_over(220.0);
     c.line(hit && z.alive() && z.knock > 2.0 && z.hp < 2.1 && kills == 0, "a slower one hurts and knocks down");
-    let (z, _kills, hit) = run_over(70.0);
+    let (z, _kills, hit, _kept) = run_over(70.0);
     c.line(!hit && z.alive() && z.hp > 2.0, "a crawling one does not");
 }
 
