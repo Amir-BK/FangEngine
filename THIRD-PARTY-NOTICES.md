@@ -6,8 +6,7 @@ own licences. `AGENTS.md`, "Libraries: adapt, do not reinvent", says how to add 
 ## gilrs
 
 - Source: https://github.com/Arvamer/gilrs at `78581b7`, offered under Apache-2.0 or MIT; taken under MIT.
-- Used in: `fang/src/pad.rs` (the dead zone, the resting limits, the scaling), `fangvk/src/pad_win.rs` (how XInput is found and how often
-  empty slots are asked). Both modified.
+- Used in: `fang/src/pad.rs` (the dead zone), `fangvk/src/pad_win.rs` (how often empty slots are asked). Both modified.
 
 ```
 Copyright (c) 2016-2018 Mateusz Sieczko and other GilRs

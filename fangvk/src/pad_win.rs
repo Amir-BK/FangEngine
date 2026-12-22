@@ -1,9 +1,9 @@
 // fangvk::pad_win - the gamepads of Windows, through XInput: Xbox pads and those that pass for one. The DLL is looked up when the
 // window opens, so a machine without it has no pad and still runs. The first pad found is the player's; when it goes, the next.
 //
-// Asking for a pad that is not there is slow, so one empty slot is tried every 250 ms, all four in a
-// second. That rhythm, and which DLL answers, are adapted from gilrs, modified: https://github.com/Arvamer/gilrs at 78581b7
-// (gilrs-core/src/platform/windows_xinput/gamepad.rs), copyright (c) 2016-2018 Mateusz Sieczko and other GilRs Developers, taken
+// Asking for a pad that is not there is slow (0.12 ms, at times 2 ms and more), so one empty slot is tried every 250 ms, all four in a
+// second. That rhythm is adapted from gilrs, modified: https://github.com/Arvamer/gilrs at 78581b7 (spawn_thread in
+// gilrs-core/src/platform/windows_xinput/gamepad.rs), copyright (c) 2016-2018 Mateusz Sieczko and other GilRs Developers, taken
 // under its MIT licence (THIRD-PARTY-NOTICES.md).
 #![allow(non_snake_case)]
 

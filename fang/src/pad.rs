@@ -4,9 +4,8 @@
 // Who reads the device is the window (fangvk); which button is which key is a table of `Bind`, one per situation (`GAME` below for
 // a plain game, worldlib::padkeys for the world).
 //
-// `dead_zone`, the three resting limits and the way `from_xinput` scales are adapted from gilrs, modified:
-// https://github.com/Arvamer/gilrs at 78581b7 (gilrs/src/ev/filter.rs and gilrs-core/src/platform/windows_xinput/gamepad.rs), copyright
-// (c) 2016-2018 Mateusz Sieczko and other GilRs Developers, taken under its MIT licence (THIRD-PARTY-NOTICES.md).
+// `dead_zone` is adapted from gilrs, modified: https://github.com/Arvamer/gilrs at 78581b7 (apply_deadzone in gilrs/src/ev/filter.rs),
+// copyright (c) 2016-2018 Mateusz Sieczko and other GilRs Developers, taken under its MIT licence (THIRD-PARTY-NOTICES.md).
 
 use crate::host::*;
 
@@ -35,7 +34,7 @@ pub const PAD_STICK_LEFT: u32 = 1 << 20;
 pub const PAD_STICK_RIGHT: u32 = 1 << 21;
 const PAD_STICK: u32 = PAD_STICK_UP | PAD_STICK_DOWN | PAD_STICK_LEFT | PAD_STICK_RIGHT;
 
-// How far a worn stick or trigger may rest from its middle.
+// How far a worn stick or trigger may rest from its middle (the limits of XInput.h).
 const LEFT_REST: f32 = 7849.0 / 32767.0;
 const RIGHT_REST: f32 = 8689.0 / 32767.0;
 const TRIGGER_REST: f32 = 30.0 / 255.0;
