@@ -26,11 +26,11 @@
 // FANG_VK_FAR=1 (with FANG_RELIEF=1 for something to see): the distant terrain, a ray-marched height map out to about 16 km behind the chunks, with sun shadows and haze (off by default; for the GPU path, see fangvk/README.md). FANG_VK_SUN=azimuth,elevation (degrees) moves the sun.
 // FANG_TRAFFIC=n (off by default): n other aeroplanes in the sky (worldlib's traffic.rs), drawn out to 6.5 km with FANG_VK_FAR=1, else as far as the view; FANG_TRAFFIC_TRACE=n prints
 // each one's state every n frames.
-// FANG_VK_TREES=1 (with FANG_VK_FAR=1; off by default, and then every frame is as before): stand-in trees beyond the chunks, FANG_VK_TREES_KM=k (radius, default 12,
-// at most 16) and FANG_VK_TREES_RATE=n (tiles built a frame, default 2); see trees.rs. The same switch brings the stand-in houses of the towns
+// FANG_VK_TREES=1 (with FANG_VK_FAR=1; off by default, and then every frame is as before): stand-in trees beyond the chunks, FANG_VK_TREES_KM=k (radius, default 24,
+// at most 32; the houses and roads stay at 12 unless it is set, and go to at most 16) and FANG_VK_TREES_RATE=n (tiles built a frame, default 2); see trees.rs. The same switch brings the stand-in houses of the towns
 // beyond the chunks (FANG_VK_HOUSES=0 leaves them out), and the distant roads: flat strips of road, runway and apron on the far ground (FANG_VK_ROADS=0
 // leaves them out, and with them the forest's clearance round the airfields; FANG_VK_ROADS_KM=k is the radius of the ordinary roads, default 6, the runways
-// and aprons go as far as the trees). With FANG_VK_FAR=1 the starting view is 24 chunks unless FANG_VK_VIEW says otherwise.
+// and aprons go as far as the houses). With FANG_VK_FAR=1 the starting view is 24 chunks unless FANG_VK_VIEW says otherwise.
 // Measuring (offscreen, tools/check-pop.sh): FANG_VK_FILL=1 (the first frame builds the whole view and its stand-ins), FANG_VK_PREFILL=n (only the
 // first n frames do; then the streaming budget again), FANG_VK_RANGE=n (in frame n the fog runs from the eye to RANGE_END and is black, the sky too;
 // from frame n + 1 it is white: white minus black is each pixel's distance) or FANG_VK_RANGE=alpha (every frame is the usual picture with that
