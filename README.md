@@ -333,7 +333,7 @@ biplane stands on the apron: walk up, press `F` to board, and fly.
   stacked cones of 10 triangles, drawn as instances (12 bytes each) standing on the far terrain's
   height. They sit on the very cells the real scatter uses (the same hash, the same forest odds, no
   trees in lakes, above the tree line or on steep ground; the desert's saguaros too, as thin cones
-  as tall as the chunks' and in their green), so the density is the same at the seam,
+  as tall as the chunks' and in their green, out to 6 km: farther they are under a pixel), so the density is the same at the seam,
   and they thin out with distance (a keep share of 1, 0.7, 0.5, 0.35, 0.25 and 0.18, the last five
   from 1.5, 2.5, 4, 6 and 9 km, the kept ones grown 1.18 to 2.3 times to hold the cover). Tiles of
   8 x 8 chunks are built two a frame (a fixed count, not a clock, so a run is the same on every

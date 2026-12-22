@@ -70,6 +70,8 @@ const RING: i32 = TILE_CHUNKS + 2; // chunk middles across a tile and the ring r
 // A saguaro's stand-in is the trees' two cones drawn thin: this radius gives them the outline, seen from the side, of the chunks' five-sided
 // prism of radius 9.
 const CACTUS_R: f64 = 17.5;
+// The farthest band with saguaros (to 6 km): a 3 m plant grown 1.65 times is half a pixel wide at 720p there, and farther it cannot be seen.
+const CACTUS_BAND: i32 = 3;
 
 // One stand-in as the GPU record wants it (fangvk's TreeInstance has the same twelve bytes): the position in the tile's corner frame as
 // 16 bits across SPAN_GU, the height of the ground in game units, the turn and the shape of the crown (turn * 256 + shape), the colour
@@ -223,6 +225,10 @@ pub fn build_tile(seed: &Seed, cache: &mut Cache, layer: &Layer, pal: &Pal, tx: 
     } else if all_s {
         tile_biome = SWAMP;
     }
+    let cacti = band <= CACTUS_BAND;
+    if tile_biome == DESERT && !cacti {
+        return;
+    }
     // no spot of the tile has a probability above this
     let most = if tile_biome == DESERT { cactus_chance(DESERT) } else { 0.5 };
 
@@ -278,6 +284,9 @@ pub fn build_tile(seed: &Seed, cache: &mut Cache, layer: &Layer, pal: &Pal, tx: 
             let mut bi = tile_biome;
             if bi < 0 {
                 bi = spot_biome(seed, x, y);
+            }
+            if bi == DESERT && !cacti {
+                continue;
             }
             let chunk = ((jj / 5) * TILE_CHUNKS + ii / 5) as usize;
             let in_forest = forest[chunk];
