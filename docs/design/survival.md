@@ -196,19 +196,20 @@ Items: names, stack sizes, pick-up amounts, foods (food and water effects), band
 - **A late start** (`FANG_TIME=21:30`): the whole pack, its pulses at 0, 35 and 70% of the time left.
 - **Arrival:** 1400 to 1800 units, within 35 degrees of the night's direction (a hash of seed and night; a second, opposite one every fourth night). Never within 60 degrees of where the camera looks unless a wall hides head and legs
   (hills are not counted as hiding), never in water, a house, a trunk, another zombie or an unloaded chunk. 8 places a step at most, again after 0.5 s; after 20 s without success any direction; then until dawn, when what has not arrived never does.
-  In a car or the plane it waits. With 120 zombies awake it waits too: the pack evicts nobody.
+  In the plane it waits; round a car it comes. With 120 zombies awake it waits too: the pack evicts nobody.
 - **`Pack`** is sent once a pulse, when all of it has arrived, with its number (a pulse cut off by dawn sends none).
 - **Dawn:** pack zombies get `pack = false` and `Mind::Idle` (the only two fields of a `Zombie` this slice writes).
 - **`Survival::objective()`**: at most 40 characters, countdowns in real minutes and seconds. Nothing draws it yet (screen slice).
 
-**Balance: the sizes are the original's halves, not tuned.** A crude player (faces the nearest, shoots or swings, steps back; 36 rounds) against wave 0's zombies, which walk straight:
+**Balance** (`bash tools/survival-balance.sh`, 20 s): a simple player with an average reaction plays from 19:50 to dawn at eight places. Lived, and the mean lowest health, with the
+joined zombies and weapons. The sizes stay the original's halves.
 
-| Night | 1 | 2 | 3 | 4 | 5 and on |
-|---|---|---|---|---|---|
-| Bat and pistol | lived (lowest health 60) | died | died | lived | died |
-| Bat only | lived (40) | lived (5) | died | lived | died |
-
-It is too crude to rank the nights (4 is a long night and it lived). Night 1 idle: outdoors dies; inside a house it lived in 5 of 8. With the original's full (beacon) sizes night 1 was still lived through. To be measured again with the new zombies and fight.
+| Way | Night 1 | Night 2 | Night 3 | Night 5 |
+|---|---|---|---|---|
+| Standing still, outside or in a house | 0/8 | 0/8 | 0/8 | 0/8 |
+| Bat, outside | 7/8, 72 | 6/8, 42 | 6/8, 46 | 4/8, 18 |
+| Bat, in a house | 8/8, 92 | 8/8, 81 | 7/8, 67 | 3/8, 22 |
+| Pistol (30 rounds) and bat, outside | 8/8, 95 | 8/8, 87 | 7/8, 71 | 5/8, 49 |
 
 **Cost:** the survival step while a pulse of 40 waited, in town, the camera facing its side: mean 0.005 ms, worst 0.04 ms.
 

@@ -2,6 +2,7 @@
 // the parts are wired to each other, not that the game is balanced. One file per part; a slice adds its checks to its own.
 // The exit code is not 0 if anything fails. No clock: the same text on every run.
 
+mod balance;
 mod fight;
 mod foes;
 mod harness;
@@ -12,6 +13,7 @@ mod sight;
 
 fn main() {
     foes::modes();
+    if balance::asked() { return; } // `balance PLACE`: how hard the nights are
     // `survivalcheck golden-needs`: only the needs and bag printer, for tools/golden/survival-needs.mjs
     if std::env::args().any(|a| a == "golden-needs") {
         needs::golden();

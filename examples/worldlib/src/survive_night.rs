@@ -73,7 +73,11 @@ fn minutes(seconds: f64) -> String {
 impl Survival {
     pub fn night_step(&mut self, s: &Step, world: &mut World, _ch: &mut Character, _boom: &mut Boom, _turn: Turn) {
         self.night_clock();
-        self.night_pack(s.dt, &s.aim, world);
+        let flying = match s.flight {
+            Some(f) => f.aboard,
+            None => false,
+        };
+        self.night_pack(s.dt, &s.aim, world, flying);
     }
 
     // Warning, nightfall and dawn, from where the clock stood at the last step to where it stands now.
@@ -161,8 +165,9 @@ impl Survival {
         }
     }
 
-    // The pulses that fall due, and their arrival. In a car or the plane they wait.
-    fn night_pack(&mut self, dt: f64, aim: &Aim, world: &World) {
+    // The pulses that fall due, and their arrival. In the plane they wait; round a car they come, and are there when the player
+    // steps out.
+    fn night_pack(&mut self, dt: f64, aim: &Aim, world: &World, flying: bool) {
         if !self.night.out {
             return;
         }
@@ -179,7 +184,7 @@ impl Survival {
                 self.night.pause = 0.0;
             }
         }
-        if self.night.waiting == 0 || !self.player.on_foot {
+        if self.night.waiting == 0 || flying {
             return;
         }
         self.night.since += dt;
