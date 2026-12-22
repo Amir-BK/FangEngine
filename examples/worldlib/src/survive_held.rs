@@ -199,7 +199,7 @@ fn reach(f: &Frame, grip: Vec3, hand: Vec3, out: f32) -> Option<Reach> {
 fn two_hands(f: &Frame, grip: Vec3, forward: Vec3, up: Vec3, fore: f32, lift: f32, twist: f32) -> Stance {
     let side = forward.cross(up).normalized();
     let left = grip + forward * fore + up * lift;
-    let arms = Overlay { on: true, twist: twist, weight: 1.0, right: reach(f, grip, forward, 0.7), left: reach(f, left, (forward * 0.6 + side * 0.8).normalized(), -0.6) };
+    let arms = Overlay { on: true, twist: twist, weight: 1.0, right: reach(f, grip, forward, 0.7), left: reach(f, left, (forward * 0.35 + side * 0.9 + up * 0.25).normalized(), -0.6) };
     Stance { arms: arms, follow: false, forward: forward, up: up }
 }
 
@@ -224,19 +224,20 @@ fn gun_stance(h: Holding, flat: &Frame) -> Stance {
         let kick = (1.0 - h.shot / 0.12).max(0.0);
         if long {
             let forward = (f + u * (0.09 * kick)).normalized();
-            let grip = r * 0.19 - u * 0.05 + f * (0.21 - 0.05 * kick);
-            return two_hands(flat, grip, forward, across(u, forward), fore, 0.5 / h.upm, -0.5);
+            let grip = r * 0.26 - u * 0.01 + f * (0.22 - 0.05 * kick);
+            return two_hands(flat, grip, forward, across(u, forward), fore, -0.9 / h.upm, -0.55);
         }
         let forward = (f + u * (0.25 * kick)).normalized();
-        let grip = r * 0.13 + u * 0.05 + f * (0.42 - 0.06 * kick);
+        let grip = r * 0.20 + u * 0.06 + f * (0.42 - 0.06 * kick);
         let cup = grip - u * 0.03 - r * 0.035;
         let arms = Overlay { on: true, twist: -0.15, weight: 1.0, right: reach(flat, grip, forward, 0.6), left: reach(flat, cup, (forward + r * 0.55).normalized(), -0.6) };
         return Stance { arms: arms, follow: false, forward: forward, up: across(u, forward) };
     }
     if long {
-        // carried low across the body
-        let forward = flat.at(-0.5, -0.36, 0.78).normalized();
-        return two_hands(flat, flat.at(0.17, -0.27, 0.17), forward, across(y, forward), fore, 0.5 / h.upm, -0.2);
+        // carried in the right hand at the side, muzzle forward, out and down (across the body it would be hidden from behind)
+        let forward = flat.at(0.34, -0.36, 0.87).normalized();
+        let arms = Overlay { on: true, twist: 0.0, weight: 1.0, right: reach(flat, flat.at(0.29, -0.44, 0.06), forward, 0.8), left: None };
+        return Stance { arms: arms, follow: false, forward: forward, up: across(y, forward) };
     }
     Stance { arms: Overlay::none(), follow: true, forward: flat.front, up: y }
 }
@@ -265,8 +266,8 @@ fn melee_stance(h: Holding, f: &Frame) -> Stance {
     }
     let (grips, dirs, twist): ([Vec3; 4], [Vec3; 4], [f32; 4]) = if h.weapon == weapon::BAT {
         // from over the right shoulder across to the left
-        ([f.at(0.22, -0.02, 0.15), f.at(0.06, -0.12, 0.42), f.at(-0.13, -0.14, 0.3), f.at(-0.12, -0.24, 0.24)],
-         [f.at(0.75, 0.55, -0.35), f.at(0.0, 0.05, 1.0), f.at(-0.95, 0.12, 0.15), f.at(-0.8, -0.2, 0.4)],
+        ([f.at(0.22, -0.02, 0.15), f.at(0.2, -0.08, 0.42), f.at(-0.13, -0.14, 0.3), f.at(-0.12, -0.24, 0.24)],
+         [f.at(0.75, 0.55, -0.35), f.at(0.55, 0.15, 0.8), f.at(-0.95, 0.12, 0.15), f.at(-0.8, -0.2, 0.4)],
          [-0.6, 0.0, 0.6, 0.3])
     } else if h.weapon == weapon::HATCHET {
         // a chop from above
@@ -275,7 +276,7 @@ fn melee_stance(h: Holding, f: &Frame) -> Stance {
          [-0.35, 0.0, 0.3, 0.15])
     } else {
         // a thrust
-        ([f.at(0.22, -0.2, 0.12), f.at(0.09, -0.07, 0.54), f.at(0.17, -0.16, 0.28), f.at(0.2, -0.24, 0.2)],
+        ([f.at(0.22, -0.2, 0.12), f.at(0.24, -0.04, 0.52), f.at(0.17, -0.16, 0.28), f.at(0.2, -0.24, 0.2)],
          [f.at(0.0, 0.0, 1.0), f.at(-0.12, 0.0, 1.0), f.at(0.0, -0.1, 1.0), f.at(0.0, -0.3, 1.0)],
          [-0.25, 0.3, 0.1, 0.0])
     };
@@ -313,9 +314,10 @@ pub fn carried(w: u8, hand: Vec3, front: Vec3) -> (Vec3, Vec3) {
     if w == weapon::PISTOL {
         return (hand, across(front, hand));
     }
-    // a haft stands out of the fist, forward, and tips a little the way the hand points
-    let f = (across(front, hand) + hand * 0.3).normalized();
-    (f, across(-hand, f))
+    // a haft or a blade hangs from the fist, tipped forward and out: seen beside the leg, not hidden behind the body
+    let out = front.cross(Vec3::new(0.0, 1.0, 0.0)).normalized();
+    let f = (hand * 0.75 + front * 0.45 + out * 0.5).normalized();
+    (f, across(front, f))
 }
 
 // Where the muzzle is in a gun's own space (x, y); (0, 0) for anything else.

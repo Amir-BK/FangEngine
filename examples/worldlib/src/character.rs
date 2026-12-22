@@ -393,6 +393,10 @@ const NEAR_BACK: f32 = 80.0;
 const NEAR_RIGHT: f32 = 6.0;
 const NEAR_UP: f32 = 8.0;
 const NEAR_PIVOT: f32 = 30.0;
+// Survival's aim (Boom::shoulder): as close, but over the right shoulder, so that the figure is out of the cross-hair's way and the gun is seen
+const AIM_RIGHT: f32 = 27.0;
+const AIM_UP: f32 = 12.0;
+const AIM_PIVOT: f32 = 46.0;
 const BOOM_MIN_T: f32 = 0.15;
 const CLEARANCE: f64 = 10.0; // game units kept between the camera and the ground
 // Indoors in an open house (world.houses): a shorter boom, more to the right and lower, over the shoulder, blended in as the figure
@@ -418,6 +422,7 @@ pub const TILT_MAX: f32 = TILT_ANGLE_MAX - TILT_DEFAULT_ANGLE;
 pub struct Boom {
     pub yaw: f32,
     pub zoom: f32, // 0 = normal view, 1 = inspect
+    pub shoulder: bool, // the inspect view is survival's aim
     pub t: f32,    // how far out the boom is (1 = full length, less when the ground is in the way)
     pub tilt: f32, // the mouse's tilt of the boom, radians, + raises the camera (0 until the mouse moves)
     // walk-in houses only (they stay 0, 1 and false without them)
@@ -437,7 +442,7 @@ pub struct View {
 
 impl Boom {
     pub fn new(yaw: f32) -> Boom {
-        Boom { yaw: yaw, zoom: 0.0, t: 1.0, tilt: 0.0, inside: 0.0, side: 1.0, close: false, door: 1.0 }
+        Boom { yaw: yaw, zoom: 0.0, shoulder: false, t: 1.0, tilt: 0.0, inside: 0.0, side: 1.0, close: false, door: 1.0 }
     }
 
     // The mouse: turns the camera around the figure by `dyaw` (left positive) and tilts the boom by `dtilt` (up positive), within the limits.
@@ -454,9 +459,10 @@ impl Boom {
         self.zoom += (goal - self.zoom) * (7.0 * dt).min(1.0);
         let z = self.zoom;
         let mut back = BOOM_BACK + (NEAR_BACK - BOOM_BACK) * z;
-        let mut right = BOOM_RIGHT + (NEAR_RIGHT - BOOM_RIGHT) * z;
-        let mut up = BOOM_UP + (NEAR_UP - BOOM_UP) * z;
-        let mut pivot_up = BOOM_PIVOT + (NEAR_PIVOT - BOOM_PIVOT) * z;
+        let (near_right, near_up, near_pivot) = if self.shoulder { (AIM_RIGHT, AIM_UP, AIM_PIVOT) } else { (NEAR_RIGHT, NEAR_UP, NEAR_PIVOT) };
+        let mut right = BOOM_RIGHT + (near_right - BOOM_RIGHT) * z;
+        let mut up = BOOM_UP + (near_up - BOOM_UP) * z;
+        let mut pivot_up = BOOM_PIVOT + (near_pivot - BOOM_PIVOT) * z;
         if world.houses {
             let goal = if world.indoors(ch.x, ch.y, ch.z + 30.0) { 1.0 } else { 0.0 };
             if snap {

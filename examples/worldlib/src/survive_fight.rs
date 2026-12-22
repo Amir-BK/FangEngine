@@ -194,6 +194,7 @@ impl Survival {
     }
 
     pub fn fight_step(&mut self, s: &Step, world: &mut World, ch: &mut Character, boom: &mut Boom) {
+        boom.shoulder = true;
         let dt = s.dt;
         let before = self.fight.cooldown;
         // a cooldown that runs out within a step is owed to the next one, so that a held button keeps the weapon's own rate
@@ -471,7 +472,7 @@ impl Survival {
         if let Some(h) = self.fight.held {
             survive_held::build_weapon(out, h.weapon, place(h.at), h.forward, h.up);
             if weapon::def(h.weapon).gun && self.fight.shot < FLASH_LIFE {
-                let size = if h.weapon == weapon::PISTOL { 1.4 } else { 2.2 };
+                let size = if h.weapon == weapon::PISTOL { 2.0 } else { 3.2 };
                 survive_held::build_flash(out, place(h.muzzle()), h.forward, size);
             }
         }
@@ -479,7 +480,7 @@ impl Survival {
             let m = self.fight.marks[i];
             let age = m.age as f32;
             if m.flesh {
-                survive_held::build_lump(out, place([m.x, m.y, m.z]), 2.2 - 4.0 * age, Color::rgb(126, 34, 30));
+                survive_held::build_lump(out, place([m.x, m.y, m.z]), 1.3 - 3.0 * age, Color::rgb(126, 34, 30));
             } else {
                 survive_held::build_lump(out, place([m.x, m.y, m.z + 12.0 * m.age]), 1.2 + 8.0 * age, Color::rgb(188, 180, 166));
             }
