@@ -29,15 +29,20 @@ pub struct VkWin32SurfaceCreateInfoKHR {
 
 // ---- window styles, messages and other constants ------------------------------------------------------------------------
 pub const WS_OVERLAPPEDWINDOW: u32 = 0x00CF0000;
+pub const WS_POPUP: u32 = 0x80000000;
+pub const WS_VISIBLE: u32 = 0x10000000;
 pub const CW_USEDEFAULT: i32 = i32::MIN;
 pub const SW_SHOWNORMAL: i32 = 1;
 pub const PM_REMOVE: u32 = 1;
+pub const GWL_STYLE: i32 = -16;
 pub const GWLP_USERDATA: i32 = -21;
 pub const IDC_ARROW: usize = 32512;
 pub const SWP_NOSIZE: u32 = 0x0001;
 pub const SWP_NOMOVE: u32 = 0x0002;
 pub const SWP_NOZORDER: u32 = 0x0004;
 pub const SWP_NOACTIVATE: u32 = 0x0010;
+pub const SWP_FRAMECHANGED: u32 = 0x0020;
+pub const MONITOR_DEFAULTTONEAREST: u32 = 2;
 pub const HTCLIENT: u32 = 1;
 pub const SIZE_MINIMIZED: usize = 1;
 pub const WA_INACTIVE: usize = 0;
@@ -132,6 +137,15 @@ pub struct RECT {
 
 #[repr(C)]
 #[derive(Clone, Copy)]
+pub struct MONITORINFO {
+    pub cbSize: u32,
+    pub rcMonitor: RECT,
+    pub rcWork: RECT,
+    pub dwFlags: u32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
 pub struct MSG {
     pub hwnd: HWND,
     pub message: u32,
@@ -201,6 +215,9 @@ unsafe extern "system" {
     pub fn SetWindowPos(hwnd: HWND, after: HWND, x: i32, y: i32, cx: i32, cy: i32, flags: u32) -> i32;
     pub fn AdjustWindowRectEx(rect: *mut RECT, style: u32, menu: i32, ex_style: u32) -> i32;
     pub fn GetClientRect(hwnd: HWND, rect: *mut RECT) -> i32;
+    pub fn GetWindowRect(hwnd: HWND, rect: *mut RECT) -> i32;
+    pub fn MonitorFromWindow(hwnd: HWND, flags: u32) -> usize;
+    pub fn GetMonitorInfoW(monitor: usize, info: *mut MONITORINFO) -> i32;
     pub fn ClientToScreen(hwnd: HWND, point: *mut POINT) -> i32;
     pub fn ClipCursor(rect: *const RECT) -> i32;
     pub fn SetCursorPos(x: i32, y: i32) -> i32;

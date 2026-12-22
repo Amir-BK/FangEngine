@@ -3,7 +3,7 @@
 # original JavaScript (ZombieGame public/floorplan.js and the modules it uses, read by absolute path through tools/golden/houses.mjs;
 # set ZOMBIEGAME_PUBLIC to move it). Two checks, both must pass:
 #   1. golden: 600 plans (3 cases x seeds 0..199) printed by housecheck golden and by houses.mjs must be identical text.
-#   2. properties: housecheck checks the converted plans of 3600 seeds (1200 per case) for reach, cover, openings, front door,
+#   2. properties: housecheck checks the converted plans of 4800 seeds (1200 per case) for reach, cover, openings, front door,
 #      stairs, windows and determinism; prints ALL PASS when every property holds.
 #   bash tools/check-houses.sh          build (rustc, -D warnings), then both checks
 #   bash tools/check-houses.sh --help   this text

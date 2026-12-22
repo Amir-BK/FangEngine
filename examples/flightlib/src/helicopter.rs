@@ -7,6 +7,63 @@ use fang::skin::SkinMesh;
 use crate::an2::{fus_ring, M, Part};
 
 pub const SKID: f32 = 1.42;
+pub const MASS: f32 = 1600.0;
+pub const ROTOR_RADIUS: f32 = 5.42;
+pub const ROTOR_DIAM: f32 = 10.84;
+pub const NOMINAL_RPM: f32 = 327.0;
+pub const MIN_FLY_RPM: f32 = 315.0;
+pub const VNE_KMH: f32 = 235.0;
+pub const HOVER_COLLECTIVE: f32 = 0.50;
+
+#[derive(Clone, Copy)]
+pub struct HeliState {
+    pub collective: f32,      // 0..1 current blade pitch
+    pub collective_cmd: f32,  // 0..1 commanded collective
+    pub collective_trim: f32, // -0.25..0.25 wheel trim offset
+    pub torque: f32,          // 0..1.25 engine torque load fraction (1.0 = max continuous)
+    pub vrs: f32,             // 0..1 Vortex Ring State intensity
+    pub etl: f32,             // 0..1 Effective Translational Lift factor
+    pub ige: f32,             // 0..1 In-Ground-Effect cushion factor
+    pub auto_hover: bool,     // ARMA 2 Auto-Hover toggle
+    pub skid_contact: bool,
+    pub slip: f32,            // -1..1 lateral slip / inclinometer ball
+    pub rotor_phase: f32,     // accumulated phase for deterministic VRS buffet
+}
+
+impl HeliState {
+    pub fn new() -> HeliState {
+        HeliState {
+            collective: 0.0,
+            collective_cmd: 0.0,
+            collective_trim: 0.0,
+            torque: 0.0,
+            vrs: 0.0,
+            etl: 0.0,
+            ige: 1.0,
+            auto_hover: false,
+            skid_contact: true,
+            slip: 0.0,
+            rotor_phase: 0.0,
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+pub struct HeliControls {
+    pub pitch: f32,        // -1 nose down / forward .. +1 nose up / flare
+    pub roll: f32,         // -1 bank left .. +1 bank right
+    pub yaw: f32,          // -1 pedal left .. +1 pedal right
+    pub collective: f32,   // -1 lower .. 0 neutral .. +1 raise
+    pub trim_notches: i32, // mouse wheel notches
+    pub auto_hover: bool,
+}
+
+impl HeliControls {
+    pub fn new() -> HeliControls {
+        HeliControls { pitch: 0.0, roll: 0.0, yaw: 0.0, collective: 0.0, trim_notches: 0, auto_hover: false }
+    }
+}
+
 const MAIN: Vec3 = Vec3 { x: 0.0, y: 1.97, z: 0.0 };
 const TAIL: Vec3 = Vec3 { x: 0.28, y: 0.98, z: 6.46 };
 const RED: Color = Color { r: 199, g: 54, b: 32 };

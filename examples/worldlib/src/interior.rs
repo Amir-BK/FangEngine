@@ -313,7 +313,8 @@ fn storey(b: &mut Batch, fr: &Frame, h: &HouseWalk, pal: &Pal, paint: &Paint, g:
     }
 }
 
-// The treads, each a solid step from the floor: its top, its riser, its two sides and, under the last, the back.
+// The treads, each a solid step from the floor: its top, its riser, its two sides and, under the last, the back. A hung flight has an
+// underside too, in steps.
 fn stair(b: &mut Batch, fr: &Frame, h: &HouseWalk, pal: &Pal, n: usize) {
     let s = h.stairs[n];
     let tread_col = pal.hex(0xb07c4c);
@@ -326,6 +327,17 @@ fn stair(b: &mut Batch, fr: &Frame, h: &HouseWalk, pal: &Pal, n: usize) {
         let k = s.tread(t);
         let under = s.b.z0 + (s.b.z1 - s.b.z0) * (t as f64) / (TREADS as f64);
         face(b, fr, FACE_H, k.z1, k.a0, k.a1, k.f0, k.f1, 1.0, tread_col);
+        if s.hung {
+            face(b, fr, FACE_H, k.z0, k.a0, k.a1, k.f0, k.f1, -1.0, side_col);
+            if t + 1 < TREADS {
+                let next = s.tread(t + 1).z0;
+                if along_a {
+                    face(b, fr, FACE_A, if dir > 0.0 { k.a1 } else { k.a0 }, k.f0, k.f1, k.z0, next, dir, side_col);
+                } else {
+                    face(b, fr, FACE_F, if dir > 0.0 { k.f1 } else { k.f0 }, k.a0, k.a1, k.z0, next, dir, side_col);
+                }
+            }
+        }
         // the sides stand a hair in from the walls
         if along_a {
             let low = if dir > 0.0 { k.a0 } else { k.a1 };

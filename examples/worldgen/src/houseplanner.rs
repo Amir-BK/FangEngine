@@ -16,7 +16,7 @@ use crate::organic_rng::make_rng;
 
 pub const MAX_TRIES: u32 = 16;
 
-// planHouseSteps(mw, mh, rng, { archetype }) for a bungalow (floors 1) or a family house (floors 2). mh is 2 (the depth).
+// planHouseSteps(mw, mh, rng, { archetype }) for a bungalow (floors 1) or a family house (floors 2, and ours of 3). mh is 2 (the depth).
 pub fn plan_house(mw: i32, mh: i32, floors: i32, rng: &mut HouseRng) -> Plan {
     let max_attempt = if floors > 1 { 80 } else { 24 };
     for attempt in 0..=max_attempt {
@@ -353,14 +353,15 @@ fn convert_floor(plan: &Plan, pieces: &Vec<Piece>, stair: Option<&crate::housest
     Floor { rooms, walls, openings, stairs }
 }
 
-// The whole house: the ground floor (with the stair) and each upper floor.
+// The whole house, floor by floor. The one stair of the plan goes up from every floor but the last, each flight above the one below.
 pub fn convert(plan: &Plan, stair: Option<&crate::housestairs::Stair>) -> HousePlan {
     let ground_pieces = plan_template(plan).pieces;
     let mut floors: Vec<Floor> = Vec::new();
     floors.push(convert_floor(plan, &ground_pieces, stair));
-    for u in plan.upper.iter() {
+    for k in 0..plan.upper.len() {
+        let u = &plan.upper[k];
         let up_pieces = plan_template(u).pieces;
-        floors.push(convert_floor(u, &up_pieces, None));
+        floors.push(convert_floor(u, &up_pieces, if k + 1 < plan.upper.len() { stair } else { None }));
     }
     HousePlan { cw: plan.cw, ch: plan.ch, floors }
 }

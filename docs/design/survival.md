@@ -277,6 +277,7 @@ in the manner of a Soviet or Czech small town. Without it nothing changes. `tool
 - **In the country** (`worldgen/src/outposts.rs`): at most one site in a tile of 240 m, on levelled ground clear of towns, roads, lots, lakes,
   airfields and mountains. Lookouts stand in woods, water towers near a settlement. The nuclear station has one candidate tile in every
   32 x 32, so there are 0 to 2 within 6 km of a start; bases, prisons and laboratories number about 1 to 9 of each there.
+  On an island every site keeps inland of the beach, and there is exactly one nuclear station (`outposts.rs`: `island_plant`).
 - **Models**: `worldlib/src/civic.rs` has the buildings (one plan gives the rooms, the doors and the windows, near and far) and
   `worldlib/src/outposts.rs` what stands in the yards: walls, watchtowers, cooling towers, tents, the shooting range.
 - **Supplies** (`survive_loot.rs`): each kind has its own, about one thing in two rooms out of three: ammunition and the odd pistol at the
@@ -333,7 +334,7 @@ checks in `survivalcheck/src/foes.rs`; `tools/golden/survival-foes.mjs` compares
 - **Noises** are answered by the first `foes_step` that sees them, then cleared, so one made later in a step (a shot, a search) is heard in the next.
 - **Eyes** look every 0.2 s, spread over the steps, range and cone before the ray.
 - One that makes no headway for 8 s gives up for 5 s (the night's pack never, and nobody while it sees the player).
-- **Ways through houses** are not a general route finder: the outer door that makes the shortest way, round the corners to it, inside by a small graph per storey (the inner doorways and the free ends of walls and stair rails, made once) and by the stair.
+- **Ways through houses** are not a general route finder: the outer door that makes the shortest way, round the corners to it, inside by a small graph per storey (the inner doorways, the free ends of walls and stair rails and the ends of the stairs, made once), by the stairs from storey to storey, and round the piece of furniture that is next in the way.
   Furniture is not in it. A hunter came from behind the house to the player inside in 11 of 13 houses in 30 s (the other two ended in his room, about 100 off, against furniture) and up the stair in 2 of 2.
 - **Nobody is a statue.** One that stops finishes its stride (`Zombie::legs`) and then stands about in `POSE_IDLE`, 40 shared poses of a sway made on top of the idle clip, whose own breath is too small to see. Those over 2000 units off
   notice nothing, as in the original, but stroll like the near ones (`foe_far`, with dice of its own, so that nobody else's change); those in houses stay put, their rooms may not be loaded.

@@ -2,8 +2,8 @@
 # Builds examples/walkcheck three ways (rustc -D warnings, the Rattle compiler dev build, the Rattle compiler -O3), runs the three and requires:
 # every line PASS ("ALL PASS" last, exit status 0), and the printed text identical between the builds (same sha256). walkcheck drives the real game
 # (worldlib's Game with the walk-in houses of FANG_HOUSES=1) with synthetic input: houses of the grid and organic towns, in at the front door,
-# into every room, up the stair and out again, with the walls, the heights and the camera checked from the plan each frame, a horde round the
-# figure, the houses that stay closed and the parked cars. The texts are build/walk/check-{rustc,dev,o3}.txt. About a minute.
+# into every room, up the stairs and out again, with the walls, the heights and the camera checked from the plan each frame, a horde round the
+# figure, that no house stays closed, and the parked cars. The texts are build/walk/check-{rustc,dev,o3}.txt. About a minute.
 #   bash tools/check-walk.sh            build and check
 #   bash tools/check-walk.sh --rustc    the rustc build only (an agent does not run the Rattle compiler)
 #   bash tools/check-walk.sh --no-build check the binaries already in build/
@@ -45,7 +45,11 @@ status=0
 for v in $BUILDS; do
   case $v in rustc) bin=build/walkcheck-rustc ;; dev) bin=build/walkcheck ;; o3) bin=build/walkcheck-o3 ;; esac
   [ -x "$bin" ] || { echo "missing $bin" >&2; exit 1; }
-  if "$bin" > "$O/check-$v.txt"; then :; else status=1; fi
+  "$bin" > "$O/check-$v.txt" &   # side by side: they do not depend on each other
+  pids="${pids:-} $!"
+done
+for p in $pids; do wait "$p" || status=1; done
+for v in $BUILDS; do
   echo "== $v: $(grep -c '^PASS' "$O/check-$v.txt") PASS, $(grep -c '^FAIL' "$O/check-$v.txt") FAIL"
 done
 cat "$O/check-rustc.txt"
