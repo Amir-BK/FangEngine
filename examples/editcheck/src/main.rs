@@ -2,11 +2,13 @@
 //   editcheck check FILE                          what each edit of a file does: warnings for what takes nothing or lands badly
 //   editcheck things SEED grid|organic X Y R      what can be removed there, nearest first
 //   editcheck                                     the self-check: PASS and FAIL lines, "ALL PASS" last
+//   editcheck times                               what a console command costs with the listings kept and without
 // `relief` as a last word turns the mountain layer on (it takes trees off the heights). tools/edits.sh builds and runs this.
 
 mod cars;
 mod console;
 mod dressing;
+mod kept;
 mod parser;
 mod partial;
 mod report;
@@ -15,7 +17,7 @@ mod things;
 mod trees;
 
 fn usage() {
-    eprintln!("usage: editcheck [check FILE | things SEED grid|organic X Y R] [relief]");
+    eprintln!("usage: editcheck [check FILE | things SEED grid|organic X Y R | times] [relief]");
     std::process::exit(2);
 }
 
@@ -50,6 +52,10 @@ fn main() {
     if args.len() == 6 && args[0] == "things" {
         std::process::exit(report::things(&args[1..], relief));
     }
+    if args.len() == 1 && args[0] == "times" {
+        kept::times();
+        return;
+    }
     if args.len() != 0 {
         usage();
     }
@@ -60,6 +66,7 @@ fn main() {
     cars::run(&mut t);
     partial::run(&mut t);
     console::run(&mut t);
+    kept::run(&mut t);
     if t.failed == 0 {
         println!("ALL PASS ({} checks)", t.passed);
     } else {
