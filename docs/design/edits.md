@@ -87,3 +87,25 @@ Nothing stops a thing from being placed on a road or in a wall; the check says i
 ## Not now
 
 The console commands (`place`, `remove`, `undo`, `save`), the pointer, houses and furniture, fences to place, ground and roads.
+
+## As built
+
+What differs from the design above, or was not said there:
+
+- **The mistakes worldgen cannot see** (a seed the game does not have, a paint past the last) are added by `worldlib/src/editfile.rs`, which also holds `FANG_EDITS` for the hosts.
+  `World::set_relief` puts the edits back too (it replaces the cache).
+- **Bushes** are judged with what was removed still in the way and without what was placed, so a removal grows no bush and a placing takes none. A bush can
+  therefore stand inside a placed thing. The ground a removed path, drive, paving or bed covered stays as bare as it was.
+  The grass and leaf litter of the ground cover follow what stands there: they grow where a tree was and keep off a placed thing.
+- **A placed tree** is remembered on its obstacle (`Obstacle::grown`, `size`), because the ground cover makes a tree's leaf sprays again from the trunk.
+- **A placed thing faces `turn`:** a lamp's arm, a mailbox's flag, a shed's door, a bench's front, a car's nose. A bench is the street's kind, a sign a roadside one.
+- **A car the player took** that the file had placed is forgotten when the edits are replaced; a generated one stays taken.
+- **`editcheck`** exits 1 for warnings and 2 for a wrong file. `things` leaves out bushes (no line can name one) and wires (they go with their pole).
+  `check` calls "on a road" whatever the road surface covers, runways included.
+
+Cost: without a file each generated thing tests an empty list. With one, a chunk's context goes once through the whole file and each of its things through
+the removals near it; this was not timed. `tools/check-edits.sh` takes about 20 s with the builds, the self-check alone about 6 s (rustc).
+
+Not done, or not checked: the self-check finds no mailbox near the start town, so removing one is covered only by the shared mapping; the limit of three parked
+cars was not shown with a full chunk; the stand-ins' release when `edits_stamp` changes is not exercised (nothing replaces the edits while the game runs yet);
+survival was not run with a file.

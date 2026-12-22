@@ -1,0 +1,35 @@
+# The start town of dead-signal with a few things changed by hand (docs/design/edits.md).
+# Try it: FANG_EDITS=examples/editcheck/start.txt   Check it: bash tools/edits.sh check examples/editcheck/start.txt
+world dead-signal grid
+
+# taken away
+remove lamp 1475 -163
+remove bin 717 -284
+remove shed 1496 -2322
+remove washing 1922 -843
+remove fence 1440 -1200 within 120
+remove tree 2560 -2534
+remove car 2257 -2775
+
+# a small grove and a rock
+place tree pine 620 -620 size 1.3
+place tree leafy 380 -640
+place tree autumn 690 -760 size 1.2
+place tree cypress 560 -780
+place tree cactus 860 -760
+place rock 340 -760 size 1.4
+
+# two parked cars
+place car sedan 420 -420 turn 90 paint 2
+place car pickup 560 -420 turn 90 paint 5
+
+# somewhere to sit
+place bench 340 -360 turn 90
+place table 200 -480
+place lamp 650 -320 turn 270
+place bin 280 -420
+place sign 260 -340 turn 180
+place hydrant 200 -340
+place mailbox 620 -360 turn 270
+place shrub 300 -500
+place shed 980 -860 turn 270
