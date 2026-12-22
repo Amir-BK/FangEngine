@@ -100,6 +100,7 @@ struct Broad {
     wide: f32,     // where the crown is widest: 0 its foot, 1 the top
     boxy: f32,     // 0 an egg's outline, 1 a fuller one
     lumps: f32,    // how far the outline goes in and out
+    skirt: f32,    // the outline's width at the crown's foot, at the least, as a share of the widest
     kids: usize,   // on a limb, besides the one that carries it on
     blades: usize,
     size: f32,     // a blade's length
@@ -108,14 +109,14 @@ struct Broad {
 
 fn broad(variant: usize) -> Broad {
     match variant {
-        // a wide oak: a short trunk, limbs that go far out, a broad dome
-        0 => Broad { lead: 0.60, fork: 0.33, limbs: 10, low: 1.45, high: 0.65, wide: 0.34, boxy: 0.8, lumps: 0.12, kids: 5, blades: 7800, size: 0.032, clump: 0.022 },
+        // a wide oak: a short trunk, limbs that go far out, a broad low dome
+        0 => Broad { lead: 0.56, fork: 0.33, limbs: 11, low: 1.50, high: 0.70, wide: 0.28, boxy: 0.75, lumps: 0.12, skirt: 0.75, kids: 5, blades: 8000, size: 0.034, clump: 0.023 },
         // a round, dense one
-        1 => Broad { lead: 0.66, fork: 0.34, limbs: 11, low: 1.35, high: 0.55, wide: 0.46, boxy: 0.5, lumps: 0.08, kids: 5, blades: 7900, size: 0.031, clump: 0.022 },
-        // a taller ash: a long leader and limbs that rise steeply
-        2 => Broad { lead: 0.80, fork: 0.36, limbs: 11, low: 0.95, high: 0.45, wide: 0.55, boxy: 0.35, lumps: 0.16, kids: 4, blades: 7000, size: 0.033, clump: 0.022 },
+        1 => Broad { lead: 0.66, fork: 0.34, limbs: 12, low: 1.35, high: 0.55, wide: 0.46, boxy: 0.55, lumps: 0.06, skirt: 0.50, kids: 5, blades: 8000, size: 0.035, clump: 0.024 },
+        // a taller ash: a long leader, limbs that rise steeply, an egg that narrows downwards
+        2 => Broad { lead: 0.82, fork: 0.36, limbs: 12, low: 0.90, high: 0.40, wide: 0.60, boxy: 0.20, lumps: 0.16, skirt: 0.22, kids: 4, blades: 7400, size: 0.034, clump: 0.022 },
         // several leafy masses with sky between them
-        _ => Broad { lead: 0.62, fork: 0.34, limbs: 7, low: 1.35, high: 0.50, wide: 0.46, boxy: 0.6, lumps: 0.26, kids: 6, blades: 7200, size: 0.033, clump: 0.020 },
+        _ => Broad { lead: 0.66, fork: 0.34, limbs: 6, low: 1.30, high: 0.55, wide: 0.48, boxy: 0.6, lumps: 0.30, skirt: 0.50, kids: 6, blades: 7600, size: 0.035, clump: 0.019 },
     }
 }
 
@@ -130,18 +131,20 @@ struct Pine {
     twigs: usize,
     blades: usize,
     size: f32,
+    lowest: f32, // the height of the lowest branch
+    whorls: usize, // the branches stand in so many rings, with sky between them; 0: spread evenly
 }
 
 fn pine(variant: usize) -> Pine {
     match variant {
-        // a dense spruce
-        0 => Pine { branches: 104, full: 0.90, low: 1.92, high: 0.95, vary: 0.14, lift: 0.009, twigs: 3, blades: 8800, size: 0.038 },
-        // a fir: fuller higher up, level branches
-        1 => Pine { branches: 96, full: 0.70, low: 1.66, high: 0.90, vary: 0.18, lift: 0.006, twigs: 3, blades: 8500, size: 0.039 },
-        // a slender one whose branches rise
-        2 => Pine { branches: 82, full: 0.80, low: 1.55, high: 0.75, vary: 0.30, lift: 0.012, twigs: 3, blades: 7900, size: 0.041 },
-        // an open, irregular pine
-        _ => Pine { branches: 62, full: 0.55, low: 1.72, high: 0.80, vary: 0.48, lift: 0.014, twigs: 4, blades: 7600, size: 0.043 },
+        // a dense spruce: a sharp cone to near the ground, its branches hanging
+        0 => Pine { branches: 108, full: 0.95, low: 1.98, high: 0.90, vary: 0.10, lift: 0.009, twigs: 3, blades: 9000, size: 0.038, lowest: 0.17, whorls: 0 },
+        // a fir: fuller higher up, level branches in even tiers
+        1 => Pine { branches: 98, full: 0.62, low: 1.60, high: 0.95, vary: 0.10, lift: 0.004, twigs: 3, blades: 8500, size: 0.039, lowest: 0.19, whorls: 13 },
+        // a taller-crowned one whose branches rise, bare lower down
+        2 => Pine { branches: 84, full: 0.45, low: 1.35, high: 0.60, vary: 0.26, lift: 0.014, twigs: 3, blades: 8000, size: 0.041, lowest: 0.27, whorls: 0 },
+        // an open, irregular pine: a few uneven tiers of long branches
+        _ => Pine { branches: 48, full: 0.55, low: 1.75, high: 0.85, vary: 0.50, lift: 0.016, twigs: 4, blades: 7200, size: 0.043, lowest: 0.22, whorls: 8 },
     }
 }
 
@@ -244,6 +247,7 @@ struct Outline {
     wide: f32,
     boxy: f32,
     lumps: f32,
+    skirt: f32,
     turn: f32,
 }
 
@@ -260,7 +264,7 @@ impl Outline {
         let t2 = t * t;
         let mut f = (1.0 - t2 * (1.0 - self.boxy + self.boxy * t2)).max(0.0).sqrt();
         if h < self.wide {
-            f = f.max(0.45);
+            f = f.max(self.skirt);
         }
         let a = atan2(p.z, p.x);
         let lump = 0.5 * (sin(3.0 * a + self.turn + 7.0 * h) + sin(5.0 * a - 2.0 * self.turn - 11.0 * h));
@@ -317,6 +321,7 @@ fn broad_skeleton(rng: &mut Rng, v: &Broad) -> Skeleton {
         wide: v.wide,
         boxy: v.boxy,
         lumps: v.lumps,
+        skirt: v.skirt,
         turn: rng.unit() * TWO_PI,
     };
     let mut sk = Skeleton { branches: Vec::new(), places: Vec::new(), masses: Vec::new() };
@@ -417,9 +422,13 @@ fn pine_skeleton(rng: &mut Rng, v: &Pine) -> Skeleton {
     let mut sides: Vec<Vec<Sec>> = Vec::new();
     let mut owner: Vec<usize> = Vec::new();
     let mut turn = rng.unit() * TWO_PI;
-    let lowest = base + 0.05;
+    let lowest = v.lowest.max(base + 0.02);
     for i in 0..v.branches {
-        let k = (((i as f32) + rng.unit()) / (v.branches as f32)).max(0.0).min(1.0);
+        let mut k = (((i as f32) + rng.unit()) / (v.branches as f32)).max(0.0).min(1.0);
+        if v.whorls > 0 {
+            let w = v.whorls as f32;
+            k = ((k * w).floor() + 0.5 + 0.22 * rng.sym()) / w;
+        }
         let y = lowest + (0.955 - lowest) * k;
         let at = along(&trunk, (y - foot) / (lead - foot));
         turn += 2.39996 + 0.5 * rng.sym();
@@ -470,8 +479,8 @@ fn pine_skeleton(rng: &mut Rng, v: &Pine) -> Skeleton {
     // the spire: short sprays round the top of the trunk
     let mass = sk.masses.len();
     sk.masses.push(Vec3::new(0.0, 0.90, 0.0));
-    for i in 0..26 {
-        let at = along(&trunk, 0.91 + 0.09 * ((i as f32) + rng.unit()) / 26.0);
+    for i in 0..34 {
+        let at = along(&trunk, 0.92 + 0.08 * ((i as f32) + rng.unit()) / 34.0);
         sk.places.push(Place { p: at.p, d: up, mass: mass });
     }
     sk.branches.push(Branch { level: 0, secs: trunk });
@@ -566,6 +575,7 @@ fn pine_blades(rng: &mut Rng, sk: &Skeleton, v: &Pine) -> Vec<Blade> {
     let up = Vec3::new(0.0, 1.0, 0.0);
     for i in 0..v.blades {
         let at = sk.places[i * n / v.blades];
+        // close about the spire, so that it ends in a point
         let root = at.p + rng.vec() * 0.006;
         // round the twig by the golden angle, leaning forward and hanging a little
         let u = square_to(at.d);
@@ -825,9 +835,9 @@ fn bark_mesh(sk: &Skeleton, sides: [usize; 4], parts: [usize; 4]) -> Vec<Vert> {
             let first = br.secs[0];
             let up = Vec3::new(0.0, 1.0, 0.0);
             let x = Vec3::new(1.0, 0.0, 0.0);
-            rings.push(Sec { p: Vec3::new(first.p.x, -0.03, first.p.z), d: up, u: x, r: first.r * 1.75 });
+            rings.push(Sec { p: Vec3::new(first.p.x, -0.03, first.p.z), d: up, u: x, r: first.r * 1.6 });
             if parts[0] > 6 {
-                rings.push(Sec { p: Vec3::new(first.p.x, 0.004, first.p.z), d: up, u: x, r: first.r * 1.38 });
+                rings.push(Sec { p: Vec3::new(first.p.x, 0.0, first.p.z), d: up, u: x, r: first.r * 1.32 });
             }
         }
         thinned(&br.secs, parts[level], &mut rings);
