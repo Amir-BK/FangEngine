@@ -671,15 +671,23 @@ fn time(seed: &str) {
         v
     };
     let mut v = Vec::new();
-    for r in around(22) {
+    for r in around(25) {
         let t = Instant::now();
-        let n = net.node(r.0, r.1);
-        if !n.lost && !n.sea {
-            net.tree(n.i, n.j, r.0, r.1, None);
-        }
+        net.node(r.0, r.1);
         v.push(ms(t));
     }
-    summary("step: a node and its path search", v);
+    summary("step: a node", v);
+    // a flow's conflict rule asks for paths up to 3 regions from its node, so the searches reach that much further than the flows
+    let mut v = Vec::new();
+    for r in around(24) {
+        let n = net.node(r.0, r.1);
+        if !n.lost && !n.sea {
+            let t = Instant::now();
+            net.tree(n.i, n.j, r.0, r.1, None);
+            v.push(ms(t));
+        }
+    }
+    summary("step: a node's path search", v);
     let mut v = Vec::new();
     for r in around(21) {
         let t = Instant::now();

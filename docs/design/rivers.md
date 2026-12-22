@@ -1,9 +1,10 @@
 # Rivers in the world (for the lead to decide)
 
 The network is ported (`examples/worldgen/src/rivers*.rs`, `bash tools/check-rivers.sh`): the game's second pass, identical to the last
-bit to `public/rivers.js` with grid towns (`ZG_ORGANIC_TOWNS=0`; the game ships organic towns on, so its own world differs where towns
-do). Nothing in our world reads it. Map: `bash tools/check-rivers.sh --map`. Scale: 33 units a metre, so a brook is 1.5 m wide, a stream
-3 m, a river 8.4 m, a wide river 15.6 m; a network region (8,000) is 240 m.
+bit to `public/rivers.js` with grid towns (`ZG_ORGANIC_TOWNS=0`). The game ships organic towns on, and that changes the network:
+7,313 of the 22,186 compared answers then differ (`tools/golden/rivers.mjs --organic`). Nothing in our world reads it. Map:
+`bash tools/check-rivers.sh --map`. Scale: 33 units a metre, so a brook is 1.5 m wide, a stream 3 m, a river 8.4 m, a wide river
+15.6 m; a network region (8,000) is 240 m.
 
 ## The finding that decides the design
 
@@ -37,7 +38,9 @@ heights from the ground, so they follow. The hill layer stays and fades to 0 nea
 ## What keeps off, and what the water does
 
 - **Roads**: causeways first, as the game's rule: no water and no digging within 330 of a road's centreline (measured with
-  `Ctx::road_reach`, so organic streets count too). The ground there comes down to just above the water, sides steep. Bridges later.
+  `Ctx::road_reach`, so it goes by the roads we build, never by the hit's `road` or `along`). The ground there comes down to just above the water, sides steep. Bridges later.
+  The network also drops the streets that the game's civic sites take up (`civic.rs`); our `roads.rs` has no civic sites, so those
+  streets exist here and a river may cross one at any angle, which the causeway rule has to carry.
 - **Lots** on a river go (bank 100, brook 30: `river-water.js riverOnLot`). **Towns** stay; the network already routes by them.
 - **Airfields** the network does not know: a candidate whose rectangle meets water is refused (so some airfields move when rivers are on).
 - **Mountains** (`FANG_RELIEF`): the network ignores them. First version: rivers and relief exclude each other; later massifs keep off
@@ -57,17 +60,20 @@ changes: `check-frames.sh` must give the same hashes, byte for byte.
 
 | What | Time |
 |---|---|
-| First query of a new network | 52 to 60 ms median, 100 worst |
+| First query of a new network | 52 to 57 ms median, 85 worst |
 | A fresh region next to warm ones | median 0.05 ms, 95 % 15 to 20 ms, worst 25 ms |
 | Cached `river_at` | 0.17 us |
-| Once a seed: spawn lake, stream, brook | 1, 6, 21 to 28 ms (the brook is one indivisible call) |
-| Largest single step when warmed bottom up | 9 to 15 ms (a path search at the shore); flow 4 ms; all others under 0.5 ms; 95 % under 0.4 ms |
+| Once a seed: spawn lake, stream, brook | 1, 6, 21 to 28 ms |
+| Warmed bottom up: a path search | 95 % under 0.25 ms, worst 9 to 11 ms (3 of 2,305 over 2 ms) |
+| Warmed bottom up: a node; a flow; every other step | worst 3 to 3.6 ms; 0.7 ms; under 0.3 ms |
 
 **Spreading (2 ms a frame).** Once-a-seed work goes in world loading. Then a warmer, stepped by count like `FarBaker`, goes ahead of the
-camera bottom up: path searches, flows, chains by depth, reaches, profiles, levels by depth, lakes, pieces (the order `--time` uses; to
-build pieces for a square of regions it needs reaches 3 further out and flows 11 to 12 further). A chunk is built only when its regions
-are warm. A new row of regions is 8 s of driving at 30 m/s, so there is time. **Memory** is never freed: 30 MB with 2 km square warm,
-74 MB after 2,200 searches. It needs eviction (simplest: rebuild the whole network past a count, then re-warm) before long drives.
+camera bottom up: nodes, path searches, flows, chains by depth, reaches, profiles, levels by depth, lakes, pieces. For pieces over a
+square of regions it needs reaches 3 further out, flows 11 to 12 further and searches 3 beyond the flows. Two steps still pass 2 ms and
+need cutting (not done): a path search (make it resumable, keeping its open list between calls; same result) and a node at the shore or
+beside a town (coast tiles and the town one per step); `KeyMap` should be pre-sized, a doubling costs up to 2.5 ms. A chunk is built
+only when its regions are warm; a new row of regions is 8 s of driving at 30 m/s. **Memory** is never freed: 30 MB with 2 km square
+warm, 75 MB after 2,200 searches. It needs eviction (simplest: rebuild the network past a count and re-warm) before long drives.
 
 ## Slices
 

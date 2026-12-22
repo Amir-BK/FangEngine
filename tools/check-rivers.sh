@@ -2,12 +2,12 @@
 # Checks the river network port (examples/worldgen/src/rivers*.rs) against the original JavaScript, bit for bit (tools/golden/rivers.mjs),
 # through the rustc build of examples/rivercheck. The original is read from D:/Repositories/ZombieGame/public (ZOMBIEGAME_PUBLIC moves it).
 # Usage (Git Bash):
-#   bash tools/check-rivers.sh             build, then compare 4 seeds (about 3 min)
+#   bash tools/check-rivers.sh             build, then compare 4 seeds (about 20 s)
 #   bash tools/check-rivers.sh --quick     build, then compare a small area of the 4 seeds
 #   bash tools/check-rivers.sh --time      build, then print what the network costs
 #   bash tools/check-rivers.sh --fit       build, then print how our ground stands against the network's water levels
 #   bash tools/check-rivers.sh --map       build, then draw build/shots/rivers-map.png (seed: RIVERS_SEED, default dead-signal)
-[ "$1" = "--help" ] && { sed -n '2,10p' "$0"; exit 0; }
+[ "$1" = "--help" ] && { sed -n '2,9p' "$0"; exit 0; }
 set -euo pipefail
 cd "$(dirname "$0")/.."
 W=$(pwd -W 2>/dev/null || pwd)

@@ -40,8 +40,10 @@ impl KeyMap {
     pub fn set(&mut self, key: u64, val: u32) {
         if 2 * (self.used + 1) > self.keys.len() {
             let n = 2 * self.keys.len();
-            let old_keys = std::mem::replace(&mut self.keys, vec![EMPTY; n]);
-            let old_vals = std::mem::replace(&mut self.vals, vec![0u32; n]);
+            let old_keys = self.keys.clone();
+            let old_vals = self.vals.clone();
+            self.keys = vec![EMPTY; n];
+            self.vals = vec![0u32; n];
             for i in 0..old_keys.len() {
                 if old_keys[i] != EMPTY {
                     let at = self.slot(old_keys[i]);

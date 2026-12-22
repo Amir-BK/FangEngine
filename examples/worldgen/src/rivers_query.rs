@@ -169,8 +169,18 @@ fn reversed(pts: &Vec<f64>) -> Vec<f64> {
     out
 }
 
+fn same_cell(a: Option<(i32, i32)>, b: Option<(i32, i32)>) -> bool {
+    match a {
+        Some(p) => match b {
+            Some(q) => p.0 == q.0 && p.1 == q.1,
+            None => false,
+        },
+        None => b.is_none(),
+    }
+}
+
 fn same_way(a: &Raw, b: &Piece) -> bool {
-    a.prev == b.prev && a.next == b.next
+    same_cell(a.prev, b.prev) && same_cell(a.next, b.next)
 }
 
 impl Rivers {

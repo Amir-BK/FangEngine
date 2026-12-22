@@ -1,13 +1,14 @@
 // rivers.mjs - checks the Rust port of the river network (examples/worldgen/src/rivers*.rs, civic.rs, coast.rs, opensimplex.rs) against
 // the ORIGINAL JavaScript of the game (public/rivers.js and what it imports), every number compared by its bits.
 //
-//   node tools/golden/rivers.mjs [--root D:/Repositories/ZombieGame/public] [--seeds a,b,c] [--quick] [--dump dir] -- <rivercheck dump command...>
+//   node tools/golden/rivers.mjs [--root D:/Repositories/ZombieGame/public] [--seeds a,b,c] [--quick] [--organic] [--dump dir] -- <rivercheck dump command...>
 //
 // The original modules are imported as they are, in the configuration that is ported: grid towns (ZG_ORGANIC_TOWNS=0; the game itself ships
 // organic towns on, and roads.rs ports the grid ones) and WATER_GAME. This script writes a list of commands (nodes, flows, reaches, levels,
 // lakes, the finished pieces of each region, point queries near the rivers), works out what the original answers and feeds the same list to
 // rivercheck; it runs the port twice, the second time with the commands of each seed in reverse order, so that nothing may depend on what was
-// asked before. It names the first differing line, and prints what the cases exercised.
+// asked before. It names the first differing line, and prints what the cases exercised. --organic runs the original with organic towns on
+// instead, to count how far the game as shipped is from the port (differences are then expected).
 import { spawnSync } from 'node:child_process';
 import { writeFileSync, mkdirSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
@@ -16,16 +17,18 @@ import path from 'node:path';
 process.env.ZG_ORGANIC_TOWNS = '0';
 
 const argv = process.argv.slice(2);
-let root = 'D:/Repositories/ZombieGame/public', dump = null, cmd = null, seeds = ['dead-signal', 'ashfall', 'mirelands', 'cinder-fork'], quick = false;
+let root = 'D:/Repositories/ZombieGame/public', dump = null, cmd = null, seeds = ['dead-signal', 'ashfall', 'mirelands', 'cinder-fork'], quick = false, organic = false;
 for (let i = 0; i < argv.length; i++) {
   if (argv[i] === '--root') root = argv[++i];
   else if (argv[i] === '--dump') dump = argv[++i];
   else if (argv[i] === '--seeds') seeds = argv[++i].split(',');
   else if (argv[i] === '--quick') quick = true;
+  else if (argv[i] === '--organic') organic = true;
   else if (argv[i] === '--') { cmd = argv.slice(i + 1); break; }
   else { console.error('unknown argument', argv[i]); process.exit(2); }
 }
-if (!(cmd && cmd.length)) { console.error('usage: rivers.mjs [--root dir] [--seeds a,b] [--quick] [--dump dir] -- command...'); process.exit(2); }
+if (organic) process.env.ZG_ORGANIC_TOWNS = '1';
+if (!(cmd && cmd.length)) { console.error('usage: rivers.mjs [--root dir] [--seeds a,b] [--quick] [--organic] [--dump dir] -- command...'); process.exit(2); }
 
 const imp = (f) => import(pathToFileURL(path.join(root, f)).href);
 const [rv, macro, town, civic, biomes] = await Promise.all([imp('rivers.js'), imp('macro-biome.js'), imp('town-roads.js'), imp('civic.js'), imp('biomes.js')]);
