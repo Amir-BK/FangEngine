@@ -12,7 +12,7 @@
 // Every number is printed as an integer or a fixed-point text built by hand (no float formatting), so the text is the same from every build;
 // tools/check-air.sh compares them. Exit status 1 if anything fails.
 
-use fang::host::{Input, KEY_CTRL, KEY_UP, KEY_E, KEY_F, KEY_FIRE, KEY_G, KEY_Q, KEY_RESTART, KEY_THRUST};
+use fang::host::{Input, KEY_B, KEY_CTRL, KEY_UP, KEY_E, KEY_F, KEY_FIRE, KEY_G, KEY_Q, KEY_RESTART, KEY_THRUST};
 use fang::math::{Vec3, PI};
 use flightlib::model::{Controls, Crash, Plane};
 use worldgen::airfield::{HALF_LEN, HALF_WID};
@@ -151,25 +151,41 @@ fn check_helicopter(r: &mut Report) {
     g.update(&input(0));
     g.update(&input(KEY_F));
     r.check("heli", found && g.in_helicopter(), "F boards the helicopter", "");
-    for _i in 0..240 {
+    for _i in 0..360 {
         g.update(&input(KEY_THRUST));
     }
     let alt = fl(&g).plane.readouts().altitude_agl;
+    let rpm_up = fl(&g).plane.rpm;
+    // pressing F mid-air must not exit
     g.update(&input(KEY_F));
-    for _i in 0..120 {
-        g.update(&input(0));
-    }
-    let p = fl(&g).plane;
-    r.check("heli", alt > 10.0 && g.in_helicopter() && p.vel.length() < 0.05 && p.rpm > 315.0, "vertical lift, hover and no mid-air exit", "");
-    for _i in 0..36 {
+    r.check("heli", alt > 10.0 && g.in_helicopter() && rpm_up > 315.0, "vertical lift and no mid-air exit", &format!("agl {} m, rpm {}", fx(alt, 1), fx(rpm_up, 0)));
+    // manual ARMA 2 flight: cyclic forward + right pedal
+    for _i in 0..48 {
         g.update(&input(KEY_E | KEY_UP));
     }
     let q = fl(&g).plane;
-    r.check("heli", q.vel.length() > 0.8 && q.omega.y < -0.5, "cyclic moves and pedals turn", "");
-    for _i in 0..420 {
-        g.update(&input(KEY_CTRL));
+    r.check("heli", q.vel.length() > 1.5 && q.omega.y < -0.35, "manual cyclic moves and pedals turn", &format!("vel {} m/s, wy {}", fx(q.vel.length(), 2), fx(q.omega.y, 2)));
+    // releasing keys in manual mode retains forward momentum (no arcade brake)
+    for _i in 0..90 {
+        g.update(&input(0));
     }
-    r.check("heli", fl(&g).can_leave(), "lands on skids without a runway roll", "");
+    let coast = fl(&g).plane.vel.length();
+    r.check("heli", coast > 1.5, "manual release keeps forward momentum", &format!("vel {} m/s", fx(coast, 2)));
+    // toggle auto-hover ON with B and let it stabilize into a hover
+    g.update(&input(KEY_B));
+    for _i in 0..360 {
+        g.update(&input(0));
+    }
+    let hvel = (fl(&g).plane.vel.x * fl(&g).plane.vel.x + fl(&g).plane.vel.z * fl(&g).plane.vel.z).sqrt();
+    r.check("heli", hvel < 0.35 && g.in_helicopter(), "auto-hover (B) arrests flight into hover", &format!("hvel {} m/s", fx(hvel, 2)));
+    for _i in 0..900 {
+        g.update(&input(KEY_CTRL));
+        if fl(&g).can_leave() {
+            break;
+        }
+    }
+    let lrd = fl(&g).plane.readouts();
+    r.check("heli", fl(&g).can_leave(), "lands on skids without a runway roll", &format!("agl {} m, gs {} km/h, on_ground {}, crashed {} ({})", fx(lrd.altitude_agl, 1), fx(lrd.ground_speed_kmh, 1), lrd.on_ground, fl(&g).plane.crashed(), fl(&g).plane.crash_reason().name()));
     g.update(&input(KEY_F));
     r.check("heli", !g.aboard() && g.plane_in_reach(), "leaves beside the cabin", "");
     let switched = g.select_aircraft(false);
