@@ -395,6 +395,7 @@ fn house(c: &mut Check) -> Option<Case> {
     let case = walked?;
     let spec = case.spec;
 
+    println!("      it stands at {} {}, turned {} degrees", g.ch.x.floor() as i64, g.ch.y.floor() as i64, (g.ch.yaw * 57.29578) as i32);
     press_e(&mut g);
     let started = seen(&g, EventKind::SearchStarted) == 1;
     let mut noises = 0;
