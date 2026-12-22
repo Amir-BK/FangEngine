@@ -850,6 +850,31 @@ fn strip(sc: &mut Scene, own: usize, kind: u8, a: f64, f0: f64, f1: f64, wid: f6
     lay(sc, kind, q.0, q.1, r.0, r.1, wid, tint, 0, street);
 }
 
+// The paving before a public building, from `a0` to `a1`. A strip belongs to the one chunk its middle line is in and is cut off at that
+// chunk's edge, so one as wide as this is laid in parts that meet at the edge; on a slanting lot, which the edge crosses at an angle,
+// in narrow ones.
+fn forecourt(sc: &mut Scene, own: usize, a0: f64, a1: f64) {
+    let p = sc.plots[own];
+    // the coordinate that runs along `a`: its value at a = 0 and which way it goes
+    let along_x = p.fx.abs() < 1.0e-6;
+    let along_y = p.fy.abs() < 1.0e-6;
+    let mut a = a0;
+    while a < a1 - 0.5 {
+        let mut end = a1;
+        if along_x || along_y {
+            let base = if along_x { p.x } else { p.y };
+            let way = if along_x { -p.fy } else { p.fx };
+            let here = (base + (a + 0.01) * way) / CHUNK;
+            let next = if way > 0.0 { here.floor() + 1.0 } else { here.ceil() - 1.0 };
+            end = end.min((next * CHUNK - base) / way);
+        } else {
+            end = end.min(a + 32.0);
+        }
+        strip(sc, own, PROP_DRIVE, (a + end) * 0.5, p.front_b, p.edge, end - a);
+        a = end;
+    }
+}
+
 // Flat ground work of house `own` along `a`, `wid` deep, at `f`.
 fn patch(sc: &mut Scene, own: usize, kind: u8, a: f64, f: f64, len: f64, wid: f64) {
     let p = sc.plots[own];
@@ -875,7 +900,7 @@ fn plot_props(ctx: &Ctx, sc: &mut Scene, k: usize) {
     if p.civic != 0 {
         // Paved forecourt. No garden fence, shrub or residential driveway across the bays.
         let width = if p.civic == worldgen::civic::FIRE { p.w - 20.0 } else { 144.0 };
-        strip(sc, k, PROP_DRIVE, p.shift, p.front_b, p.edge, width);
+        forecourt(sc, k, p.shift - width * 0.5, p.shift + width * 0.5);
         return;
     }
     let front = front_style(&p);

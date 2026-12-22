@@ -1,5 +1,5 @@
 // The same plan supplies real openings up close and window positions farther away.
-use fang::batch::{Batch, MAT_CONCRETE, MAT_PAINT, MAT_PLAIN};
+use fang::batch::{Batch, MAT_CONCRETE, MAT_PLAIN, MAT_WOOD};
 use fang::color::Color;
 use fang::math::Vec3;
 use worldgen::civic::{FIRE, POLICE, POWER, SCHOOL};
@@ -167,7 +167,7 @@ pub fn closed(b: &mut Batch, fr: &Frame, pal: &Pal, s: &HouseSpec, near: bool, a
             }
             if o.kind != OPEN_WINDOW {
                 let f = if o.kind == OPEN_FRONT { s.front_b } else { s.front_b - s.d };
-                b.mat = MAT_PAINT;
+                b.mat = if ajar && o.kind == OPEN_FRONT { MAT_PLAIN } else { MAT_WOOD };
                 let col = if ajar && o.kind == OPEN_FRONT { pal.hex(0x252524) } else { pal.door };
                 // the leaf the open house hangs there (interior.rs)
                 let (u, hw) = (s.shift, FRONT_HALF - 1.0);
@@ -302,7 +302,7 @@ pub fn exterior(b: &mut Batch, fr: &Frame, pal: &Pal, s: &HouseSpec, near: bool)
         }
         return;
     }
-    b.mat = MAT_PAINT;
+    b.mat = MAT_PLAIN;
     fr.cuboid(b, a-66.0, a+66.0, f-1.0, f+54.0, z+95.0, z+104.0, accent);
     if s.storeys > 1 {
         fr.cuboid(b, a-55.0, a+55.0, f-1.0, f+6.0, z+102.0, roof+14.0, accent);
