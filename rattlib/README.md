@@ -232,6 +232,60 @@ app.name("ball").sphere(vec3(0.0, 1.0, 0.0), 1.0, Color::RED);                  
 app.name("title").text(8, 8, 2, Color::WHITE, "ROLL");
 ```
 
+**Pictures.** A picture is a grid of pixels, each solid or clear. Make pictures **before the loop** and keep the `ImageId`
+(`use rattlib::ImageId;` to name it in a struct):
+
+| Call | What it does |
+|---|---|
+| `app.image_text(&rows, &colors) -> ImageId` | **the usual way: a picture written as text.** `rows` are `&str`, all of one length, one character a pixel; `colors` is a list of `(char, Color)`; `.` and space are always clear |
+| `app.image(width, height, &pixels) -> ImageId` | from `width * height` values of `Option<Color>`, row by row from the top; `None` is clear |
+| `app.load_image(path) -> ImageId` | a PNG file with 8 bits a channel (grey, grey with alpha, RGB, RGBA or palette), not interlaced. A pixel whose alpha is below half is clear, any other solid. The path is from the folder the program is run from. A file that is missing, broken or of another kind ends the program with a line that says why, status 2 |
+| `app.image_size(image) -> (i32, i32)` | its width and height in pixels |
+
+A picture is at most 2048 pixels a side; a program has at most 1024 pictures and 16 million pixels in all.
+
+```rust
+let hero = app.image_text(
+    &[
+        ".kkk.",
+        "kwkwk",
+        "kkkkk",
+        ".r.r.",
+    ],
+    &[('k', Color::BLACK), ('w', Color::WHITE), ('r', Color::RED)],
+);
+// in the loop: 4 screen pixels a picture pixel, so 20 x 16 on the screen; mirrored while it walks left
+app.flip(facing_left, false).name("hero").sprite(hero, x, y, 4);
+```
+
+A **sprite** is a 2D call like `rect`: pixels from the top left, on top of the 3D, later calls on top of earlier ones.
+
+| Call | What it does |
+|---|---|
+| `app.sprite(image, x, y, scale)` | the picture with its top left corner at (x, y), each of its pixels `scale` x `scale` screen pixels (1 to 64), with sharp edges. Clear pixels show what is behind |
+
+For the **next** `sprite`, in any order, chained like `name`:
+
+| Call | What it does |
+|---|---|
+| `app.part(x, y, w, h)` | only this rectangle of the picture, in picture pixels: one frame or tile of a sheet. The sprite is then `w * scale` x `h * scale` |
+| `app.flip(left_right, upside_down)` | mirrors it (two `bool`) |
+| `app.rotate(angle)` | turns it counterclockwise about its middle, after any flip; radians. Quarter turns are exact, other angles have jagged edges |
+| `app.tint(color)` | multiplies its colors: `WHITE` keeps them, `GRAY` darkens, `RED` keeps only the red |
+
+In `look` a sprite has `kind=sprite`; `screen` and `size` are the box of its solid pixels, and only those count for `visible` and
+`hidden`. A tile map is a loop over your own rows with one `sprite` a tile; `name_i` the tiles you care about.
+
+**Pictures on 3D shapes:**
+
+| Call | What it does |
+|---|---|
+| `app.texture(image)` | the **next** `cube`, `plane` or `draw_mesh` wears the picture. The shape's color multiplies it (`Color::WHITE` shows it as it is) and it is lit as shapes are; clear pixels are holes one sees through |
+| `app.mesh_uv(&corners, &uvs) -> MeshId` | **before the loop**: as `mesh`, with a `vec2` for each corner that says where in the picture it lies: (0, 0) the top left, (1, 1) the bottom right. Beyond that the picture repeats (up to 1000 times) |
+
+Every face of a cube shows the whole picture, upright seen from outside; on the top face, and on a plane, the picture's top is
+towards -z. `examples/skyhop` is a platform game with a tile map and animated sprites, all written as text.
+
 ## The script
 
 One step a line; `#` starts a comment. The whole file is checked before the first frame.
@@ -286,6 +340,13 @@ first frame it was drawn in; a thing that was visible once never gets them. The 
 | `nothing drawn` | no pixel at all in a frame | check the camera and the coordinates |
 | `missing character` | a character the font lacks | use one it has |
 | `bad argument` | a negative size, `turn` on a 2D shape, a `name` with no draw call or with an empty text, drawing before the first `next` | the line says which call and value |
+| `only clear pixels` | a named sprite (or textured shape) of which only clear pixels were ever on the screen: the wrong `part`, or rows of dots | draw a part that has solid pixels |
+
+With pictures, `bad argument` also means: rows of different lengths or a character without a color in `image_text`, the wrong
+number of pixels for `image`, a `part` outside the picture, a scale outside 1 to 64, an `ImageId` that no call returned,
+`part`, `flip`, `rotate` or `tint` before anything but a `sprite`, and `texture` before anything but a `cube`, `plane` or a
+`draw_mesh` of a mesh made with `mesh_uv`. `only clear pixels` comes at the end of the run, like the first four, and `why=` in
+`look` is then `only_clear`. A picture that could not be made is drawn as one magenta pixel.
 
 ## Other ways to run
 
@@ -295,9 +356,13 @@ first frame it was drawn in; a thing that was visible once never gets them. The 
   `build/mygame-rustc --run ...` draws offscreen with Vulkan and `build/mygame-rustc --window` opens a window (Linux; it needs
   libvulkan and a display). The text is the same as without Vulkan; only `pixels=` differs. In a window Escape quits, and mouse
   motion arrives while the right button is held.
+- With pictures, Vulkan's 2D is the software renderer's pixel for pixel. In 3D, shapes wearing pictures show the same picture
+  pixels, and with the window's smoothing their edges are softer.
 - The whole library check: `bash tools/check-rattlib.sh` (`--help` lists its options).
 
 ## Not there
 
-Textures, sprites, images, sound, files, networking, a mouse position, text input, 2D rotation, lights or shadows of your own,
-transparency, more than one camera or font. A program that needs one of these needs something else than rattlib.
+Sound, files (but for `load_image`), networking, a mouse position, text input, lights or shadows of your own, partial
+transparency (a pixel is solid or clear), smooth or fractional scaling of pictures, turning or part of a picture on 3D shapes,
+pictures on spheres, cylinders and cones, more than one camera or font. A program that needs one of these needs something else
+than rattlib.

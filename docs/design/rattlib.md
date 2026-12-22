@@ -74,7 +74,7 @@ done frames=120 checks=2 failed=0 pixels=9f31c0de
 - Input: `down`, `pressed` (this frame), `released`, mouse motion, buttons and wheel, for the keys of FANG v2 as an enum.
 - Collisions as pure functions: point, circle, rectangle (2D); sphere, box, ray (3D).
 - Seeded random numbers (`app.random(lo, hi)`), time (`dt`, `time`, `frame`), colours, sin and cos that are the same on every build.
-- Not there, and said so in the documentation: textures, sound, files, networking.
+- Not there, and said so in the documentation: textures (added since: "Pictures" below), sound, files, networking.
 
 ## Warnings (each once per name, then a count)
 
