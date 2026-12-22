@@ -42,7 +42,7 @@ fn clip(t0: &mut f64, t1: &mut f64, g0: f64, g1: f64) -> bool {
 
 // Where the line from p along d (the whole way: p + d) first is inside a building, a car, a trunk or a rock; 2.0 if it never is.
 // `roof_only`: of an open house only what is above its walls counts (the walls are asked of the house itself).
-fn sight_enter(o: &Obstacle, p: [f64; 3], d: [f64; 3], roof_only: bool) -> f64 {
+pub(crate) fn sight_enter(o: &Obstacle, p: [f64; 3], d: [f64; 3], roof_only: bool) -> f64 {
     let mut t0 = 0.0f64;
     let mut t1 = 1.0f64;
     let dx = p[0] - o.x;

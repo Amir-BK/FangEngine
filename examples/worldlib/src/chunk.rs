@@ -44,6 +44,8 @@ pub struct Chunk {
     pub open: Vec<HouseWalk>,
     pub inner: bool,
     pub ajar: u32, // how many of its closed houses show an open front door (doors.rs)
+    pub made: u32,   // which build of its world this is (World::build_at): a chunk built again in its place has another
+    pub stale: bool, // an edit has touched it since: to be built again, and drawn as it is until then
     // what the ground cover needs after `land` has gone to the GPU; only filled for a detailed chunk of the richer look (groundcover.rs)
     pub gcol: Vec<Color>,   // the ground's colour at every node
     pub forest: bool,       // a forest chunk
@@ -56,7 +58,7 @@ pub const LIFT_N: usize = 50;
 
 impl Chunk {
     pub fn empty() -> Chunk {
-        Chunk { live: false, cx: 0, cy: 0, land: Batch::new(), hn: [0.0f32; 121], lift: Vec::new(), obs: Vec::new(), detail: true, tris: 0, lots: Vec::new(), open: Vec::new(), inner: false, ajar: 0, gcol: Vec::new(), forest: false, air: Vec::new(), keep: Vec::new(), lamps: Vec::new() }
+        Chunk { live: false, cx: 0, cy: 0, land: Batch::new(), hn: [0.0f32; 121], lift: Vec::new(), obs: Vec::new(), detail: true, tris: 0, lots: Vec::new(), open: Vec::new(), inner: false, ajar: 0, made: 0, stale: false, gcol: Vec::new(), forest: false, air: Vec::new(), keep: Vec::new(), lamps: Vec::new() }
     }
 }
 

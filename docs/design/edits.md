@@ -86,7 +86,7 @@ Nothing stops a thing from being placed on a road or in a wall; the check says i
 
 ## Not now
 
-The console commands (`place`, `remove`, `undo`, `save`), the pointer, houses and furniture, fences to place, ground and roads.
+The pointer, houses and furniture, fences to place, ground and roads.
 
 ## As built
 
@@ -113,3 +113,73 @@ round the player.
 
 Not done, or not checked: the self-check finds no mailbox near the start town, so removing one is covered only by the shared mapping; the limit of three parked cars was not shown with a
 full chunk; the stand-ins' release when `edits_stamp` changes is not exercised (nothing replaces the edits while the game runs yet); the Windows exe was built but not run with a file.
+
+# Editing while playing: the console
+
+The console (`` ` `` or F1) edits the same text the file holds. By hand in the window, or without one: `FANG_CMD="place tree pine 1200 3400; save my.txt"`.
+
+| Command | What it does |
+|---|---|
+| `place THING [X Y] [options]` | a line of the file, `place` as above. Without X Y: where you look. Without `turn`: a thing or car faces you |
+| `remove` | the thing you look at |
+| `remove KIND [X Y] [within R]` | without X Y: the thing of that kind you look at, or with `within R` all of them round the point you look at. `all` needs `within R` |
+| `what` | what you look at: its kind, place, distance, and whether the seed or the file put it there |
+| `undo` | takes back the last change, one after the other, back to how the program started |
+| `save [FILE]` | writes the text: to FILE, else to the file it came from (FANG_EDITS or the last save) |
+| `edits` | how many edits there are, how many changes are not saved, which file |
+| `help edit` | these |
+
+- **One truth, the text.** `Editor` (worldlib/src/editor.rs, on `Game`) keeps the file's lines, comments included, and the parser is the only reader of them: a command makes, adds or deletes lines,
+  and the whole is parsed again. What the console did and what is written to the file therefore cannot differ. `undo` is the list of lines as it was before. `Editor` has the eye and the direction handed to it, so that the checks can drive it without a renderer, and what it finds does not
+  depend on which chunks are loaded.
+- **Every answer is said**, as the line written and what it did: `remove tree 1214 3391: takes 1 (2 changes not saved)`. A command that would change nothing adds no line and says why, with the nearest thing of that kind.
+- **`remove` takes what one sees.** A thing of the seed gets a `remove` line; a thing the file placed loses its `place` line. If the default radius would take a second thing of the kind with the
+  one looked at, the line says `within 1`.
+- **Looking.** The ray through the middle of the view, to 8000 units. A thing is an upright cylinder, a tree with its crown's; the first one hit counts, but nothing behind the ground or a house.
+  If none is hit, the thing nearest to where the ray meets the ground, within 60. Looking at the sky: it says so. While the console is open a small cross marks the middle of the view.
+- **What is not shown is not touched.** Without `FANG_CARS=1` there are no cars to remove, and `place car` is refused with the switch to set; the same for the dressing without the look. A car the player took or left is not an edit's.
+- **Another world.** When the text is for another world than the one shown, editing is refused with both names. With no text yet the first edit writes the `world` line of the world shown.
+- **`save`** refuses to write over a file it neither read nor wrote: `save FILE over` does it. A file that cannot be written is said, and the changes stay unsaved.
+
+## Only what was touched is made again
+
+`World::set_edits` drops every chunk: right at the start, a blink of the whole view in play. `World::change_edits(edits)` replaces the edits and finds the rectangles in which old and new differ: a placing's own place, a removal's
+circle, and for `pole` and `all` 480 more, for the wires.
+
+- `World::edits_stamp` counts the changes and a log keeps the rectangles of each. `World::touched(since, rect) -> bool` is the one question the keepers of anything built ask: chunks, the cars' groups, the stand-ins' tiles.
+  `set_edits` logs the whole plane. (The log grows by 32 bytes a change and is never cut.)
+- A touched chunk stays live and is marked stale; `next_job` builds stale ones again in place, by distance, before chunks that are missing farther out, with the detail and the rooms they have (a house does not close because of an edit beside it).
+  The old one is drawn until then. A chunk has a number of its build (`Chunk::made`),
+  which the hosts' copies (main.rs `Resident`, plants.rs) compare, since place, variant and epoch are now the same.
+- A touched tile of the trees' stand-ins is built again in place as for a change of band. The distant houses and roads take no part: no edit changes them.
+- A car the file placed is numbered by a hash of its place (at least MAX_PER_CHUNK, no two alike in a chunk), not by its rank, so that other edits do not turn it into another. One the player took is forgotten when its line goes, so placing it again shows it.
+
+Proof that this is enough: after any list of changes and the streaming that follows, every chunk, group and tile is the same as in a world that had the resulting text from the start; and what is not touched is not built again.
+In the renderer: a run that types the commands once the view is full, and saves, ends in the same picture, byte for byte, as a run started with the saved file. `FANG_CMD_AT=N` runs `FANG_CMD` at frame N for that.
+
+## As built: the console
+
+`worldlib/src/editor.rs` (the commands), `things.rs` (the listing of a chunk's things, now the game's and the checker's), `world.rs` (`change_edits`, `touched`). `console.rs` only forwards the line
+with `Game::view`, the eye and direction of `cam_pos` and `cam_orient`, which every mode's camera ends up in.
+
+What differs from the design above:
+
+- `World::stream` also builds the stale chunks among those it must have (beside the camera), at once and whatever its budget: a figure or a car stands on them, and some callers never ask `next_job`.
+- A touched group of cars keeps standing and is worked out again in place (two a frame); one too far off for that starts over when the camera comes to it.
+- `remove all` needs `within R` with X Y too. `remove KIND X Y within R` takes out the `place` lines of what was placed there, and adds its `remove` line only if the seed has something there.
+- A `place` without X Y looking at a house lands in front of it, on your side and clear of the wall; straight down on a roof, or indoors, it says that there is no room.
+- A bush has no name: `what` and a bare `remove` pass it over.
+- The HUD's font got `( ) [ ] ' _ = ; #` (fang/src/font.rs): they were blanks in answers and in a typed line.
+- After a `tp` in a script the view is the new place's at once. Before the first frame the view is the camera as it was put (`FANG_VK_START`); walking, the boom is not out yet, so a script that looks should use `FANG_CMD_AT` (N: after the Nth frame's update).
+- `save` with no edits yet writes the `world` line alone.
+
+Checked by `examples/editcheck` (the console's commands without a renderer, and partial rebuilds against worlds that had the text from the start) and `bash tools/check-edit-play.sh` (the same picture from typing and from
+`FANG_EDITS`). That check draws the stand-ins only out to 6 km and fills them first: out to 24 km they are still streaming in a short run, and then the picture depends on what else was built; with 2100 frames to
+settle the two are the same there too.
+
+Cost of one edit, measured in the start town (the world's part on one CPU core, without the hosts' uploads): a command that has to look or to list what is there (`what`, `remove`, `place` without X Y) 30 to 50 ms, all in
+the frame it is typed in; `place` with X Y and `undo` under 1 ms; then about 1.2 ms for each touched chunk built again (9 chunks 11 ms, 36 chunks 48 ms).
+
+Typed into a hidden window key by key (`FANG_VK_TYPE`, free flight and survival), with the last frames looked at: the text, the cross and what was placed. No frame of those 16-second runs took longer than 29 ms.
+
+Not done: the looks from a driven car and from the plane are not tested apart from the camera's.

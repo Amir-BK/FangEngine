@@ -44,6 +44,7 @@ use worldgen::roads::{hub, town_at};
 
 use crate::cardrive::KMH_PER_SPEED;
 use crate::cars::{Cars, EXIT_SPEED};
+use crate::editor::Editor;
 use crate::character::{Boom, Character, BODY_RADIUS, GAIT_NAMES};
 use crate::chunk::WATER_Y;
 use crate::flight::{self, Flight, PlaneView, GU};
@@ -139,6 +140,7 @@ pub struct Game {
     pub flight: Option<Flight>, // the aeroplane (flight.rs); present when the world has airfields
     pub cars: Option<Cars>,     // the cars (cars.rs); present with FANG_CARS=1 (enable_cars)
     pub traffic: Option<Traffic>, // the other aeroplanes (traffic.rs); None unless set_traffic asked for some
+    pub editor: Editor,           // the edit file as the console changes it (editor.rs)
     pub alt_cap: f64, // the free-fly camera goes no higher than this, game units
     pub host_streams: bool, // the host builds the chunks beyond the 3 x 3 itself (a timed loop, world.build_next); update() builds none
     obs_scratch: Vec<Obstacle>,
@@ -198,6 +200,7 @@ impl Game {
             flight: flight,
             cars: None,
             traffic: None,
+            editor: Editor::new(),
             alt_cap: 14000.0,
             host_streams: false,
             obs_scratch: Vec::new(),
@@ -241,6 +244,22 @@ impl Game {
         let ccx = (self.cam.x / 1000.0).floor() as i32;
         let ccy = (self.cam.y / 1000.0).floor() as i32;
         self.world.stream(ccx, ccy, 3, 0);
+    }
+
+    // The eye and the direction the picture is drawn with, in game units (x east, y south, height): update()'s, whoever's camera it was
+    // (free flight, the boom, a car's, the plane's, over the shoulder); before the first frame, and after a teleport until
+    // the next one, the camera as it was put.
+    pub fn view(&self) -> ([f64; 3], [f64; 3]) {
+        let (eye, q) = if self.seconds == 0.0 || self.snap {
+            let qy = Quat::from_axis_angle(Vec3::new(0.0, 1.0, 0.0), self.cam.yaw);
+            let qx = Quat::from_axis_angle(Vec3::new(1.0, 0.0, 0.0), self.cam.pitch);
+            ([self.cam.x, self.cam.y, self.cam.alt], qy.mul(qx).normalized())
+        } else {
+            let p = self.cam_pos;
+            ([self.ox + (p.x as f64) * 100.0, self.oy + (p.z as f64) * 100.0, (p.y as f64) * 100.0], self.cam_orient)
+        };
+        let f = q.rotate(Vec3::new(0.0, 0.0, -1.0));
+        (eye, [f.x as f64, f.z as f64, f.y as f64])
     }
 
     // Puts cars in the world (FANG_CARS=1 in the binaries).

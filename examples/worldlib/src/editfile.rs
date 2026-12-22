@@ -86,8 +86,12 @@ pub fn from_env(game: &mut Game, host: &str) {
     if path.len() == 0 {
         return;
     }
-    let e = match load(&path) {
-        Ok(e) => e,
+    let read = match std::fs::read_to_string(&path) {
+        Ok(text) => parse(&text).map(|e| (e, text)),
+        Err(e) => Err(vec![format!("cannot read the file: {}", e)]),
+    };
+    let (e, text) = match read {
+        Ok(v) => v,
         Err(errors) => {
             for m in errors.iter() {
                 eprintln!("{}: {}: {}", host, path, m);
@@ -101,4 +105,5 @@ pub fn from_env(game: &mut Game, host: &str) {
         eprintln!("{}: {}: the file is for {} {}, the game starts in {} {}: no edits apply until that world is shown", host, path, e.world, towns(e.organic), here, towns(game.world.organic));
     }
     game.set_edits(e);
+    game.editor.open(&path, &text); // the console changes this text
 }
