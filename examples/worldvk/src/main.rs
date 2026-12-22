@@ -641,7 +641,8 @@ impl Scene {
         let others = game.traffic_views(if self.far_on { TRAFFIC_RANGE } else { (game.reach as f64) * 100.0 + 800.0 });
         if let Some(t) = &game.traffic {
             for o in others.iter() {
-                for p in t.parts(o).iter() {
+                let parts = t.parts(o);
+                for p in parts.iter() {
                     self.skin_verts.clear();
                     push_skinned(p.mesh, &p.bones, &o.view.model, &mut self.skin_mats, &mut self.skin_posed, &mut self.skin_verts);
                     gpu.draw_dynamic(&self.skin_verts);
