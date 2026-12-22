@@ -41,6 +41,7 @@ const FRAME_PUSH_BYTES: u32 = 128;
 const SKY_PUSH_BYTES: u32 = 96;
 const DYNAMIC_BYTES: usize = 8 << 20;
 const POOL_BLOCK_BYTES: u64 = 16 << 20; // a block of the mesh memory pool (a request larger than this gets a block of its own)
+const POOL_RESERVE_BLOCKS: usize = 10; // a window run gets this many blocks at the start: one made during a flight costs that frame 3 to 7 ms
 const POOL_ALIGN: u64 = 64; // every mesh starts at a multiple of this inside its block
 const STAGING_BYTES: usize = 16 << 20; // the persistent staging buffer that uploads to device-local blocks go through
 const MAX_FRAME_DIM: i32 = 8192; // the largest frame side (the largest a window-sized frame is drawn at)
@@ -81,6 +82,15 @@ pub struct Stats {
     pub readback_us: u64,
     pub acquire_us: u64, // windowed: getting the next swapchain image (this is where the display's refresh rate shows)
     pub present_us: u64, // windowed: vkQueuePresentKHR
+}
+
+// What the uploads of meshes and instance batches have done since the start (the difference of two readings is what a frame did).
+#[derive(Clone, Copy)]
+pub struct Work {
+    pub bytes: u64,    // bytes uploaded to the mesh pool
+    pub blocks: u64,   // blocks the pool got from the driver, and the time that took, microseconds
+    pub block_us: u64,
+    pub flush_us: u64, // staged uploads: sending the copies and waiting for them, microseconds
 }
 
 // One corner of an overlay rectangle: a position in normalized device coordinates and a colour. (Pixel positions are turned into
@@ -302,6 +312,7 @@ pub struct Gpu {
     planes: [[f32; 4]; 6],
     dynamic_overflow: bool,
     pub stats: Stats,
+    pub work: Work,
 }
 
 fn vk(what: &str, r: i32) -> Result<(), String> {
@@ -515,6 +526,7 @@ impl Gpu {
             frame_pc: [0.0f32; 32],
             planes: [[0.0f32; 4]; 6],
             dynamic_overflow: false,
+            work: Work { bytes: 0, blocks: 0, block_us: 0, flush_us: 0 },
             stats: Stats { triangles: 0, draws: 0, culled: 0, submit_us: 0, wait_us: 0, readback_us: 0, acquire_us: 0, present_us: 0 },
         }
     }
@@ -547,6 +559,11 @@ impl Gpu {
             if self.staging { ", staged uploads" } else { "" },
             if self.windowed { format!(", window {}x{}, present mode {}", self.sc_extent.width, self.sc_extent.height, self.present_mode_name()) } else { String::new() }
         );
+        if self.windowed {
+            while self.blocks.len() < POOL_RESERVE_BLOCKS {
+                self.new_block(POOL_BLOCK_BYTES)?;
+            }
+        }
         Ok(())
     }
 
@@ -2548,6 +2565,7 @@ impl Gpu {
 
     // Room for `bytes` bytes in the pool, written from `src`: (block, offset, bytes taken).
     fn upload_bytes(&mut self, src: *const u8, bytes: usize) -> Result<(usize, u64, u64), String> {
+        self.work.bytes += bytes as u64;
         let (block, offset, taken) = self.pool_alloc(bytes as u64)?;
         let p = self.blocks[block].ptr;
         if !p.is_null() {
@@ -2587,8 +2605,20 @@ impl Gpu {
                 return Ok((b, off, need));
             }
         }
-        // no room: a new block
-        let size = need.max(POOL_BLOCK_BYTES);
+        // no room: a new block, and the range is its beginning
+        let b = self.new_block(need.max(POOL_BLOCK_BYTES))?;
+        if self.blocks[b].size > need {
+            self.blocks[b].free[0] = (need, self.blocks[b].size - need);
+        } else {
+            self.blocks[b].free.clear();
+        }
+        self.pool_used += need;
+        Ok((b, 0, need))
+    }
+
+    // Makes a block of `size` bytes, all of it free; returns its index.
+    fn new_block(&mut self, size: u64) -> Result<usize, String> {
+        let t = Instant::now();
         let usage = BUFFER_USAGE_VERTEX_BUFFER_BIT | BUFFER_USAGE_TRANSFER_DST_BIT;
         let visible = MEMORY_PROPERTY_HOST_VISIBLE_BIT | MEMORY_PROPERTY_HOST_COHERENT_BIT;
         let mut made = None;
@@ -2597,7 +2627,10 @@ impl Gpu {
             if flags & visible == visible {
                 made = Some((buf, mem, true));
             } else {
+                // no device-local memory the host can write (dzn has none): from here on every block is filled through the staging
+                // buffer, without first allocating one that is thrown away (a few milliseconds each time)
                 self.destroy_buffer(buf, mem);
+                self.staging = true;
             }
         }
         let (buf, mem, direct) = match made {
@@ -2617,13 +2650,10 @@ impl Gpu {
                 }
             };
         }
-        let mut free: Vec<(u64, u64)> = Vec::new();
-        if size > need {
-            free.push((need, size - need));
-        }
-        self.blocks.push(Block { buffer: buf, memory: mem, size: size, ptr: ptr, free: free });
-        self.pool_used += need;
-        Ok((self.blocks.len() - 1, 0, need))
+        self.blocks.push(Block { buffer: buf, memory: mem, size: size, ptr: ptr, free: vec![(0, size)] });
+        self.work.blocks += 1;
+        self.work.block_us += t.elapsed().as_micros() as u64;
+        Ok(self.blocks.len() - 1)
     }
 
     // Gives a range back to its block's free list, merged with the ranges that touch it.
@@ -2709,6 +2739,7 @@ impl Gpu {
         if self.copies.is_empty() {
             return Ok(());
         }
+        let t = Instant::now();
         let begin = VkCommandBufferBeginInfo { s_type: STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO, p_next: null(), flags: COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT, p_inheritance_info: null() };
         // SAFETY: the transfer command buffer is idle (every use waits for its fence)
         let r = unsafe { vkBeginCommandBuffer(self.xfer_cmd, &begin) };
@@ -2746,7 +2777,9 @@ impl Gpu {
         vk("vkQueueSubmit", r)?;
         self.copies.clear();
         self.staging_used = 0;
-        self.wait_fence(self.xfer_fence)
+        let waited = self.wait_fence(self.xfer_fence);
+        self.work.flush_us += t.elapsed().as_micros() as u64;
+        waited
     }
 
     fn wait_fence(&mut self, fence: u64) -> Result<(), String> {
