@@ -150,8 +150,9 @@ text. `hear.sh play motor pickup drive`, `... 3000@1` for steady revs and load, 
 - **A is the old motor.** Rendered beside the original `motor.ck` in WebChucK at eight steady states (car and pickup; 750, 3000 and 5000 rpm; open and
   closed throttle) every band agrees within 2.2 dB, most within 1.5, and the band that holds the firing rate within 0.4 (0.7 for the car's idle). Pops were not compared.
   The tyre squeal is left out: tyres get a patch of their own in step 3. The aeroplane has no original.
-- **B's V8 burbles because of its layout:** at 1500 rpm, with everything random off, what lies between the firing harmonics is 11.5 dB under them;
-  with eight cylinders in line it is 39.5 dB under.
+- **B's V8 burbles because of its layout.** At 1500 rpm and half throttle, what lies between the firing harmonics is 12.0 dB under them; with
+  eight cylinders in line it is 41.6 dB under (`rough`, `runners`, `gas` and `valves` at 0). With the pickup's own values it is 8.0 against 13.6:
+  there the roughness makes part of the limp too.
 - **The same samples** from rustc, Rattle and Rattle `-O3` (`hear.sh --rattle`), and `prove.sh hear` proves memory safety. `hear check`
   feeds it 20 wrong lines and looks for the right message.
 - **Cost:** 0.2% of a core for A, 0.7% for B (rustc build, 3000 rpm, 20 s rendered).
@@ -159,5 +160,7 @@ text. `hear.sh play motor pickup drive`, `... 3000@1` for steady revs and load, 
 
 Found on the way, for step 3: the car reaches its top speed 1.4 s after the pedal goes down, so its four gears go by in about a third of a second each.
 The sound follows, but it can only be hurried. A softer sound needs a slower car or fewer gears.
+
+The survival design's "Sound of the world" still plans the old `synth.rs`; it should use patches instead.
 
 Not done: `keep` is read and shown, but nothing yet stops a change to such a value (step 2, with approve). `dash.rs` on `surv-dash` still has its own gears.
