@@ -8,9 +8,15 @@ pub mod clouds;
 pub mod compute;
 pub mod gpu;
 pub mod mesh;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod spv;
+#[cfg(target_arch = "wasm32")]
+#[path = "spv_web.rs"]
 pub mod spv;
 pub mod sys;
 pub mod typing;
+#[cfg(target_arch = "wasm32")]
+mod vkweb;
 #[cfg(not(windows))]
 pub mod window;
 #[cfg(not(windows))]
