@@ -138,7 +138,8 @@ follow). Headless at `-O3`: about 300 frames/s at the default 6 chunks with the 
 page shows the displayed rate, which the bridge caps at 60, and the time the game itself takes per
 frame.
 
-Controls, character mode: up/down or W/S run, left/right turn the camera, A/D or Q/E strafe, Shift walks, Space
+Controls, character mode: up or W runs, down or S steps back, A/D or Q/E step
+aside (the figure keeps facing ahead), left/right turn the camera, Shift walks, Space
 sprints, X close-up, C switches to free-fly, - and + change the view distance, Enter next seed.
 Free-fly: arrows move and turn, A/D go sideways, Shift rises, X descends, Space goes fast.
 

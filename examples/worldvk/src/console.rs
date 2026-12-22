@@ -176,14 +176,14 @@ impl Console {
         let scale = ((gpu.height() as f32) / 480.0 + 0.5).max(1.0) as i32;
         let step = 11 * scale;
         let rows = (self.said.len() + 1) as i32;
-        gpu.hud_panel(0, 0, w, rows * step + 10 * scale, Color::rgb(14, 18, 26), 0.8);
+        gpu.hud_panel(0, 0, w, rows * step + 10 * scale, Color::rgb(16, 16, 16), 0.8);
         for i in 0..self.said.len() {
-            gpu.hud_text(8 * scale, 6 * scale + (i as i32) * step, scale, Color::rgb(206, 216, 230), &self.said[i]);
+            gpu.hud_text(8 * scale, 6 * scale + (i as i32) * step, scale, Color::rgb(200, 200, 200), &self.said[i]);
         }
         let y = 6 * scale + (rows - 1) * step;
-        gpu.hud_text(8 * scale, y, scale, Color::rgb(255, 214, 120), &format!("> {}", self.line));
+        gpu.hud_text(8 * scale, y, scale, Color::rgb(255, 255, 255), &format!("> {}", self.line));
         let x = 8 * scale + ((self.line.len() as i32) + 2) * 6 * scale;
-        gpu.hud_rect(x, y, scale.max(2), 7 * scale, Color::rgb(255, 214, 120));
+        gpu.hud_rect(x, y, scale.max(2), 7 * scale, Color::rgb(255, 255, 255));
     }
 }
 

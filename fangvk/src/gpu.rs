@@ -31,7 +31,6 @@ use crate::mesh::{HordeInstance, TreeInstance, Vertex, INSTANCE_BYTES, TREE_INST
 use crate::spv;
 use crate::sys::*;
 
-mod glyphs; // the letters of the look's overlay, from strokes of our own
 mod look; // the richer look: shadows, materials, clouds (FANG_VK_LOOK=1)
 pub use look::{DAY_FLOATS, DAY_HEAD, DAY_LAMPS}; // the block of the time of day (Gpu::look_day)
 mod post; // what the look does to the finished scene (ambient occlusion, glow, grade) and its overlay
@@ -3180,10 +3179,6 @@ impl Gpu {
     // Adds text in fang's 5x7 font to the overlay, as the rectangles of its lit pixels: a row of a glyph is one rectangle per run
     // of lit pixels. A pixel of the font is `scale` pixels of the frame; a character advances 6 of them.
     pub fn hud_text(&mut self, x: i32, y: i32, scale: i32, c: Color, text: &str) {
-        if self.post.on {
-            self.post_text(x, y, scale, c, text); // smooth letters in the same cells
-            return;
-        }
         let bytes = text.as_bytes();
         let mut cx = x;
         for i in 0..bytes.len() {

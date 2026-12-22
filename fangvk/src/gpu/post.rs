@@ -11,10 +11,8 @@
 // Edges are smoothed by the scene's multisampling (4x unless FANG_VK_MSAA says otherwise), before any of this.
 // FANG_VK_AO=0, FANG_VK_BLOOM=0 and FANG_VK_GRADE=0 switch a part off.
 //
-// In the overlay the letters come from strokes of our own (glyphs.rs). hud_text keeps the places of the 5 x 7 font's cells, so that
-// every text laid out for it still fits; hud_label sets proportional text.
+// The overlay is flat rectangles: its letters are fang's 5 x 7 font, as without the look. hud_label gives them a rim.
 
-use super::glyphs;
 use super::*;
 
 const MODS: usize = 9;
@@ -42,7 +40,7 @@ const GLOW_A: usize = 4; // a quarter size
 const GLOW_B: usize = 5;
 
 // one descriptor set for what each draw reads
-const SETS: usize = 9;
+const SETS: usize = 8;
 const S_DEPTH: usize = 0;
 const S_AO: usize = 1;
 const S_BLUR_X: usize = 2;
@@ -51,20 +49,17 @@ const S_BRIGHT: usize = 4;
 const S_BLOOM_X: usize = 5;
 const S_BLOOM_Y: usize = 6;
 const S_COMPOSE: usize = 7;
-const S_TEXT: usize = 8;
 
 const BINDINGS: usize = 4;
 const POST_PUSH_BYTES: u32 = 48; // cam, size, v (see the shaders)
-const TEXT_VERTEX_BYTES: usize = 32;
-const TEXT_MAX_VERTICES: usize = 60000;
+const TEXT_VERTEX_BYTES: usize = 12;
+const TEXT_MAX_VERTICES: usize = 120000;
 
 #[repr(C)]
 #[derive(Clone, Copy)]
 struct TextVertex {
     pos: [f32; 2],
-    uv: [f32; 2], // below 0: a flat rectangle
     color: [u8; 4],
-    shape: [f32; 3], // the stroke's radius (units), pixels to a unit, 1 for the soft rim under a letter
 }
 
 pub struct Post {
@@ -93,8 +88,6 @@ pub struct Post {
     sets: [u64; SETS],
     modules: [u64; MODS],
     pipes: [u64; PIPES],
-    atlas: TextureId,
-    widths: Vec<f32>, // of the glyphs, units
     verts: Vec<TextVertex>,
     cam: [f32; 4], // of the frame being recorded: near, far, the tangents of half the field of view
 }
@@ -127,8 +120,6 @@ impl Post {
             sets: [0u64; SETS],
             modules: [0u64; MODS],
             pipes: [0u64; PIPES],
-            atlas: 0,
-            widths: Vec::new(),
             verts: Vec::new(),
             cam: [0.0; 4],
         }
@@ -177,12 +168,6 @@ impl Gpu {
         self.post.ao = self.post.depth_usage != 0 && !switched_off("FANG_VK_AO");
         self.post.bloom = !switched_off("FANG_VK_BLOOM");
         self.post.grade = !switched_off("FANG_VK_GRADE");
-
-        let font = glyphs::build();
-        let atlas = self.texture_create(glyphs::WIDTH as i32, glyphs::HEIGHT as i32, FORMAT_R8G8B8A8_UNORM)?;
-        self.texture_upload(atlas, &font.pixels)?;
-        self.post.atlas = atlas;
-        self.post.widths = font.widths;
 
         self.post.nearest = self.post_sampler(FILTER_NEAREST)?;
         self.post.linear = self.post_sampler(FILTER_LINEAR)?;
@@ -429,11 +414,9 @@ impl Gpu {
             p_vertex_attribute_descriptions: null(),
         };
         let binding = VkVertexInputBindingDescription { binding: 0, stride: TEXT_VERTEX_BYTES as u32, input_rate: VERTEX_INPUT_RATE_VERTEX };
-        let attrs: [VkVertexInputAttributeDescription; 4] = [
+        let attrs: [VkVertexInputAttributeDescription; 2] = [
             VkVertexInputAttributeDescription { location: 0, binding: 0, format: FORMAT_R32G32_SFLOAT, offset: 0 },
-            VkVertexInputAttributeDescription { location: 1, binding: 0, format: FORMAT_R32G32_SFLOAT, offset: 8 },
-            VkVertexInputAttributeDescription { location: 2, binding: 0, format: FORMAT_R8G8B8A8_UNORM, offset: 16 },
-            VkVertexInputAttributeDescription { location: 3, binding: 0, format: FORMAT_R32G32B32_SFLOAT, offset: 20 },
+            VkVertexInputAttributeDescription { location: 1, binding: 0, format: FORMAT_R8G8B8A8_UNORM, offset: 8 },
         ];
         let text_in = VkPipelineVertexInputStateCreateInfo {
             s_type: STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO,
@@ -441,7 +424,7 @@ impl Gpu {
             flags: 0,
             vertex_binding_description_count: 1,
             p_vertex_binding_descriptions: &binding,
-            vertex_attribute_description_count: 4,
+            vertex_attribute_description_count: 2,
             p_vertex_attribute_descriptions: attrs.as_ptr(),
         };
         let assembly = VkPipelineInputAssemblyStateCreateInfo { s_type: STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO, p_next: null(), flags: 0, topology: PRIMITIVE_TOPOLOGY_TRIANGLE_LIST, primitive_restart_enable: FALSE };
@@ -600,8 +583,6 @@ impl Gpu {
         self.post_bind(S_COMPOSE, 1, near, v[AO_A], read);
         self.post_bind(S_COMPOSE, 2, near, v[DIST], read);
         self.post_bind(S_COMPOSE, 3, linear, v[GLOW_A], read);
-        let atlas = self.textures[self.post.atlas].view;
-        self.post_bind(S_TEXT, 0, linear, atlas, read);
         Ok(())
     }
 
@@ -823,12 +804,10 @@ impl Gpu {
         unsafe { std::ptr::copy_nonoverlapping(self.post.verts.as_ptr() as *const u8, self.dyn_ptr.add(self.dyn_cursor), bytes) };
         let offs: [u64; 1] = [self.dyn_cursor as u64];
         let bufs: [u64; 1] = [self.dyn_buf];
-        let sets: [u64; 1] = [self.post.sets[S_TEXT]];
         // SAFETY: recording inside the final pass, after the compose draw (viewport and scissor still hold the whole frame); the overlay
         // pipeline belongs to the pass; the vertices were just written
         unsafe {
             vkCmdBindPipeline(self.cmd, PIPELINE_BIND_POINT_GRAPHICS, self.post.pipes[P_TEXT]);
-            vkCmdBindDescriptorSets(self.cmd, PIPELINE_BIND_POINT_GRAPHICS, self.post.layout, 0, 1, sets.as_ptr(), 0, std::ptr::null());
             vkCmdBindVertexBuffers(self.cmd, 0, 1, bufs.as_ptr(), offs.as_ptr());
             vkCmdDraw(self.cmd, self.post.verts.len() as u32, 1, 0, 0);
         }
@@ -836,18 +815,18 @@ impl Gpu {
         self.post.verts.clear();
     }
 
-    // Two triangles over the pixels x0..x1, y0..y1 with the texture coordinates uv (left, top, right, bottom).
-    fn post_quad(&mut self, x0: f32, y0: f32, x1: f32, y1: f32, uv: [f32; 4], color: [u8; 4], shape: [f32; 3]) {
+    // Two triangles over the pixels x0..x1, y0..y1.
+    fn post_quad(&mut self, x0: f32, y0: f32, x1: f32, y1: f32, color: [u8; 4]) {
         if self.post.verts.len() + 6 > TEXT_MAX_VERTICES {
             return;
         }
         let sx = 2.0 / (self.width as f32);
         let sy = 2.0 / (self.height as f32);
         let (l, t, r, b) = (x0 * sx - 1.0, y0 * sy - 1.0, x1 * sx - 1.0, y1 * sy - 1.0);
-        let a = TextVertex { pos: [l, t], uv: [uv[0], uv[1]], color: color, shape: shape };
-        let c = TextVertex { pos: [r, t], uv: [uv[2], uv[1]], color: color, shape: shape };
-        let d = TextVertex { pos: [r, b], uv: [uv[2], uv[3]], color: color, shape: shape };
-        let e = TextVertex { pos: [l, b], uv: [uv[0], uv[3]], color: color, shape: shape };
+        let a = TextVertex { pos: [l, t], color: color };
+        let c = TextVertex { pos: [r, t], color: color };
+        let d = TextVertex { pos: [r, b], color: color };
+        let e = TextVertex { pos: [l, b], color: color };
         self.post.verts.push(a);
         self.post.verts.push(c);
         self.post.verts.push(d);
@@ -859,93 +838,66 @@ impl Gpu {
     // hud_rect with the look on.
     pub(super) fn post_rect(&mut self, x: i32, y: i32, w: i32, h: i32, c: Color) {
         if w > 0 && h > 0 {
-            self.post_quad(x as f32, y as f32, (x + w) as f32, (y + h) as f32, [-1.0; 4], [c.r, c.g, c.b, 255], [0.0; 3]);
+            self.post_quad(x as f32, y as f32, (x + w) as f32, (y + h) as f32, [c.r, c.g, c.b, 255]);
         }
     }
 
     pub(super) fn post_panel(&mut self, x: i32, y: i32, w: i32, h: i32, c: Color, alpha: f32) {
         if w > 0 && h > 0 {
             let a = (alpha.max(0.0).min(1.0) * 255.0 + 0.5) as u8;
-            self.post_quad(x as f32, y as f32, (x + w) as f32, (y + h) as f32, [-1.0; 4], [c.r, c.g, c.b, a], [0.0; 3]);
+            self.post_quad(x as f32, y as f32, (x + w) as f32, (y + h) as f32, [c.r, c.g, c.b, a]);
         }
-    }
-
-    // Glyph `g` with stroke x 0 at pixel `left` and the baseline at `base`; a unit is `ux` pixels across and `uy` up.
-    fn post_glyph(&mut self, g: usize, left: f32, base: f32, ux: f32, uy: f32, color: [u8; 4], radius: f32, rim: bool) {
-        let uv = glyphs::cell(g);
-        let shape = [radius, uy, if rim { 1.0 } else { 0.0 }];
-        self.post_quad(left + glyphs::LEFT * ux, base - glyphs::TOP * uy, left + glyphs::RIGHT * ux, base - glyphs::BOTTOM * uy, uv, color, shape);
-    }
-
-    // hud_text with the look on: each character in the middle of the 5 x 7 cell the pixel font would have filled, `scale` pixels to a
-    // cell pixel, small letters as capitals as that font has them.
-    pub(super) fn post_text(&mut self, x: i32, y: i32, scale: i32, c: Color, text: &str) {
-        let radius = 0.95f32;
-        let unit = 7.0 * (scale as f32) / (12.0 + 2.0 * radius);
-        let bytes = text.as_bytes();
-        for i in 0..bytes.len() {
-            let mut b = bytes[i];
-            if b >= b'a' && b <= b'z' {
-                b -= 32;
-            }
-            let g = glyphs::index(b);
-            let w = self.post.widths[g];
-            let ux = if w > 8.0 { unit * 8.0 / w } else { unit }; // M and W are pressed into their cell
-            let middle = (x as f32) + ((i as f32) * 6.0 + 2.5) * (scale as f32);
-            self.post_glyph(g, middle - 0.5 * w * ux, (y as f32) + (12.0 + radius) * unit, ux, unit, [c.r, c.g, c.b, 255], radius, false);
-        }
-    }
-
-    // How far the pen moves for a character of proportional text, units. Digits all take the same room, so a number does not jitter.
-    fn post_advance(&self, b: u8, radius: f32) -> f32 {
-        let w = if b >= b'0' && b <= b'9' { 8.0 } else { self.post.widths[glyphs::index(b)] };
-        w + 2.0 * radius + 1.5
     }
 
     // The width of hud_label's text, pixels.
-    pub fn hud_label_width(&self, cap: f32, weight: f32, text: &str) -> f32 {
-        if !self.post.on {
-            return 0.0;
-        }
-        let unit = cap / (12.0 + 2.0 * weight);
-        let bytes = text.as_bytes();
-        let mut w = 0.0f32;
-        for i in 0..bytes.len() {
-            w += self.post_advance(bytes[i], weight) * unit;
-        }
-        if bytes.len() > 0 {
-            w -= 1.5 * unit;
-        }
-        w
+    pub fn hud_label_width(&self, scale: i32, text: &str) -> i32 {
+        font::text_width(text, scale)
     }
 
-    // Proportional text over the finished picture, with a soft dark rim so that it reads on any ground (only with the look on: see
-    // look_on; without it nothing is drawn). `x` is its left edge and `base` the baseline, pixels; `cap` is the height of a capital,
-    // pixels; `weight` the stroke's radius in units of a 12-unit capital (1 is regular, 1.4 bold); `alpha` 0 to 1.
-    pub fn hud_label(&mut self, x: f32, base: f32, cap: f32, weight: f32, c: Color, alpha: f32, text: &str) {
-        if !self.post.on || alpha <= 0.0 {
+    // Text in fang's 5 x 7 font over the finished picture, with a dark rim one font pixel wide so that it reads on any ground (only with
+    // the look on: see look_on; without it nothing is drawn). `x` and `y` are its top left corner and `scale` the size of a font pixel,
+    // all in whole pixels, so that the letters stay sharp; `alpha` 0 to 1.
+    pub fn hud_label(&mut self, x: i32, y: i32, scale: i32, c: Color, alpha: f32, text: &str) {
+        if !self.post.on || alpha <= 0.0 || text.is_empty() {
             return;
         }
-        let unit = cap / (12.0 + 2.0 * weight);
-        let a = (alpha.min(1.0) * 255.0 + 0.5) as u8;
+        // The whole line as a grid of font pixels with one to spare all round, so that nothing see-through is drawn twice.
         let bytes = text.as_bytes();
-        let ground = base - weight * unit; // the strokes' baseline
-        for pass in 0..2 {
-            let mut pen = x;
-            for i in 0..bytes.len() {
-                let b = bytes[i];
-                let g = glyphs::index(b);
-                let step = self.post_advance(b, weight);
-                let w = self.post.widths[g];
-                if b != b' ' {
-                    let left = pen + 0.5 * (step - 1.5 - w) * unit; // centred in its room (a narrow digit)
-                    if pass == 0 {
-                        self.post_glyph(g, left, ground, unit, unit, [12, 16, 24, a], weight, true);
-                    } else {
-                        self.post_glyph(g, left, ground, unit, unit, [c.r, c.g, c.b, a], weight, false);
+        let w = bytes.len() * 6 + 1;
+        let mut ink: Vec<bool> = vec![false; w * 9];
+        for i in 0..bytes.len() {
+            let rows = font::glyph_rows(bytes[i]);
+            for row in 0..7 {
+                for col in 0..5 {
+                    ink[(row + 1) * w + i * 6 + col + 1] = (rows[row] >> (4 - col)) & 1 != 0;
+                }
+            }
+        }
+        for row in 0..9 {
+            let mut start = 0usize;
+            let mut kind = 0; // 1 a letter's pixel, 2 the rim beside one
+            for col in 0..(w + 1) {
+                let mut k = 0;
+                if col < w && ink[row * w + col] {
+                    k = 1;
+                } else if col < w {
+                    for r in (row.max(1) - 1)..(row + 2).min(9) {
+                        for q in (col.max(1) - 1)..(col + 2).min(w) {
+                            if ink[r * w + q] {
+                                k = 2;
+                            }
+                        }
                     }
                 }
-                pen += step * unit;
+                if k != kind {
+                    let color = if kind == 1 { c } else { Color::rgb(16, 16, 16) };
+                    let cover = if kind == 1 { alpha } else { 0.6 * alpha };
+                    if kind != 0 {
+                        self.post_panel(x + ((start as i32) - 1) * scale, y + ((row as i32) - 1) * scale, ((col - start) as i32) * scale, scale, color, cover);
+                    }
+                    start = col;
+                    kind = k;
+                }
             }
         }
     }

@@ -10,7 +10,7 @@
 //                        N (counted from 1 through the storeys; 0: outside the front door)
 
 use fang::batch::Batch;
-use fang::host::{Input, KEY_A, KEY_D, KEY_LEFT, KEY_O, KEY_RIGHT, KEY_THRUST, KEY_UP};
+use fang::host::{Input, KEY_A, KEY_D, KEY_DOWN, KEY_LEFT, KEY_O, KEY_RIGHT, KEY_THRUST, KEY_UP};
 use fang::math::atan2;
 use worldgen::houseplan::{HousePlan, OPEN_FRONT, OPEN_WINDOW};
 use worldlib::character::{wrap_angle, Boom};
@@ -1446,6 +1446,10 @@ fn check_moves() -> bool {
             println!("FAIL moves: strafing {} {}: {} aside, {} along, turned {}", if left { "A" } else { "D" }, if flying { "flying" } else { "on foot" }, gone, b.1 - a.1, b.2 - a.2);
             ok = false;
         }
+        if !flying && (wrap_angle(g.ch.yaw - g.boom.yaw).abs() > 0.05 || (g.ch.aside - if left { 1.5708 } else { -1.5708 }).abs() > 0.05) {
+            println!("FAIL moves: strafing, the figure faces {} from the view and goes {} from its heading", wrap_angle(g.ch.yaw - g.boom.yaw), g.ch.aside);
+            ok = false;
+        }
         for _i in 0..30 {
             g.update(&input(if left { KEY_LEFT } else { KEY_RIGHT }));
         }
@@ -1453,6 +1457,23 @@ fn check_moves() -> bool {
             println!("FAIL moves: the arrows do not turn the view");
             ok = false;
         }
+    }
+    // back: south, still facing north; then ahead again, where nothing of it may be left
+    g.teleport(0.0, 0.0, 0.0);
+    g.update(&input(0));
+    let a = g.at();
+    for _i in 0..60 {
+        g.update(&input(KEY_DOWN));
+    }
+    let b = g.at();
+    let faced = wrap_angle(g.ch.yaw - g.boom.yaw).abs();
+    for _i in 0..60 {
+        g.update(&input(KEY_UP));
+    }
+    let c = g.at();
+    if b.1 - a.1 < 60.0 || faced > 0.05 || b.1 - c.1 < 60.0 || g.ch.aside != 0.0 {
+        println!("FAIL moves: back {}, faced {} from the view, ahead {}, aside {}", b.1 - a.1, faced, b.1 - c.1, g.ch.aside);
+        ok = false;
     }
     let towns = g.towns_near();
     for n in 0..towns.len().min(6) {
@@ -1497,7 +1518,7 @@ fn check_moves() -> bool {
         ok = false;
     }
     if ok {
-        println!("PASS moves: A and D strafe, the arrows turn, teleports to 6 towns, the spawn and the airfield");
+        println!("PASS moves: A and D strafe and S steps back facing ahead, the arrows turn, teleports to 6 towns, the spawn and the airfield");
     }
     ok
 }

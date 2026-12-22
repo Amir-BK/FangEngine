@@ -814,7 +814,7 @@ impl Game {
             if mouse_dx != 0 || mouse_dy != 0 {
                 self.boom.look(-(mouse_dx as f32) * self.mouse_sens, (mouse_dy as f32) * self.mouse_sens);
             }
-            // controls: the move direction is relative to the camera; the figure turns towards it
+            // controls: the move direction is relative to the camera; going sideways or back the figure keeps facing where it looks
             let mut fwd = 0.0f32;
             if input.up() {
                 fwd += 1.0;
@@ -850,6 +850,7 @@ impl Game {
                 dy /= len;
                 dir = Some((dx, dy));
             }
+            let face = if strafe != 0.0 || fwd < 0.0 { Some(self.boom.yaw) } else { None };
             // the ground under the figure has to exist before it moves on
             let hx = (self.ch.x / 1000.0).floor() as i32;
             let hy = (self.ch.y / 1000.0).floor() as i32;
@@ -862,7 +863,7 @@ impl Game {
                 self.ch.speed = 0.0;
                 dir = None;
             }
-            self.ch.step(dt, dir, input.thrust(), input.fire());
+            self.ch.step(dt, dir, face, input.thrust(), input.fire());
             if self.world.collide && !held {
                 self.ch.collide(ox, oy, &self.world, &mut self.obs_scratch);
                 if let Some(f) = &self.flight {
@@ -886,7 +887,7 @@ impl Game {
             ground = self.ch.z;
         } else {
             // the figure stands still while the camera flies
-            self.ch.step(dt, None, false, false);
+            self.ch.step(dt, None, None, false, false);
             self.ch.animate(dt);
             if mouse_dx != 0 {
                 self.cam.yaw -= (mouse_dx as f32) * self.mouse_sens;
