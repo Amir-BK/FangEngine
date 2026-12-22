@@ -35,6 +35,7 @@ const RAIN_FALLS: f32 = 3.0; // units a second (9 m/s)
 const SNOW_FALLS: f32 = 0.42;
 const SHUTTER: f32 = 0.11; // seconds of its way that a streak shows
 const LONGEST: f32 = 1.3; // units
+const ASIDE: f32 = 0.8; // more than half the longest streak reaches back into the picture
 const OVER_CLOUDS: [f32; 2] = [215.0, 300.0]; // the air is empty above this height, units
 const CLOUD_TOPS: [f32; 2] = [270.0, 400.0]; // and here one comes out of the clouds of bad weather into the sun
 const EAVES: f64 = 30.0; // how far a roof keeps the rain off beyond its walls, game units
@@ -359,6 +360,7 @@ impl Weather {
             at[i] = part((gone[i] - self.eye[i]) / size[i] + 0.5 + 0.37 * b as f64);
         }
         let cam = game.cam_pos;
+        let ahead = game.cam_orient.rotate(Vec3::new(0.0, 0.0, -1.0));
         // what the eye sees of the way it falls while the picture is taken
         let mut way = (falls - self.moves) * if snow { 0.018 } else { SHUTTER };
         let long = way.length();
@@ -372,6 +374,10 @@ impl Weather {
             let fy = p[1] + at[1];
             let fz = p[2] + at[2];
             let mut rel = Vec3::new((fx - fx.floor() - 0.5) * size[0] as f32, (fy - fy.floor() - 0.5) * size[1] as f32, (fz - fz.floor() - 0.5) * size[2] as f32);
+            // behind the camera, or too far aside for a screen of any shape: more than half of them
+            if rel.dot(ahead) + ASIDE < 0.5 * rel.length() {
+                continue;
+            }
             if snow {
                 // a flake does not fall straight; whole turns of the clock's period, so that nothing jumps
                 let t = clock as f32 * (1.0 + (p[3] * 3.0).floor()) + p[3] * 40.0;
