@@ -58,21 +58,20 @@ Trial merges of the 22 open branches against master and against steps 1 to 4:
 Nine of them also conflict with master as it is, in one to eight files, and still do. Uncommitted work in the worktrees is not counted. `map` was
 merged as a rehearsal, by the three lines above: `check-engine.sh` named `namecheck` and three old paths, and passed once they were changed.
 
-## Done when
+## Checked
 
-- `bash tools/check-all.sh` passes, with the proofs, and prints the same hashes as master before the move.
-- Every program in `world/` that compiles with rustc before the move compiles after it. Three are built by no script today (`farhousecheck`,
-  `furnishview`, `tourscript`), so this takes a loop over the folder.
-- These give the same result as before the move. They build or run moved crates, or read `examples/`, and are not in `check-all.sh`: `check-rattlib.sh`,
-  `check-golden.sh`, `check-houses.sh`, `check-organic.sh`, `check-relief.sh`, `check-lakes.sh`, `check-cars.sh`, `check-walk.sh`, `check-survhud.sh`,
-  `check-edit-play.sh`, `check-pop.sh --quick`, `hear.sh`, `build-vk-win.sh`.
-- `git log --follow world/worldlib/src/lib.rs` reaches back past the move.
+Every check was run on master `3ab6ab1` before the move and on the branch after it, each in its own copy, and the outputs were compared:
 
-Tried already, in a scratch clone with the move and the path edits: `build-vk-rustc.sh` and `build-rustc.sh` build, and `check-frames.sh` passes
-for both renderers. Without `world/`, `rollervk` (which uses the whole engine: `fang`, `fangvk`, `fangsound`, `rattlib`) builds. Not tried: the
-Rattle builds, the proofs, the Windows build and the other checks. `.gitignore` does not match anything under `world/`.
+- `check-all.sh` with the proofs: ALL PASS before and after, the same hashes and the same default pictures.
+- Also the same text and files before and after: `check-rattlib.sh --vk --rattle`, `check-golden.sh`, `check-houses.sh`, `check-organic.sh --rattle`,
+  `check-relief.sh`, `check-lakes.sh`, `check-cars.sh`, `check-walk.sh`, `check-survhud.sh`, `check-edit-play.sh`, `check-pop.sh --quick`, `hear.sh`,
+  `hear-world.sh`, `edits.sh`, and `build-vk-win.sh` for `worldvk` and `rollervk`.
+- The programs of the Rattle compiler are the same but for the name of the temporary folder and an 8-byte stamp, which also differ between two builds
+  of the same sources.
+- Every program in `world/` builds with rustc, also those that no script builds by default (`farhousecheck`, `furnishview`, `tourscript`).
+- No line of code changed in any `.rs` file, only comments, and the history of a moved file goes back past the move.
 
-If it goes wrong it is undone by reverting the commits; no data or format changes.
+Undoing it is reverting the commits; no data or format changed.
 
 ## Not part of this
 
