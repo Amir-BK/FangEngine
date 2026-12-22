@@ -299,7 +299,8 @@ plus a lean in the instance transform.
 ### Flying: an An-2, airfields and a far view
 
 Every village or larger town has a 600 by 40 m grass airstrip outside it, with an apron, a hangar, a
-windsock and a dirt track to the nearest road. Press `G` to go to the nearest one. An Antonov An-2
+31 m control tower (white and orange, to find the field by from the air), a windsock and a dirt track to
+the nearest road. Press `G` to go to the nearest one. An Antonov An-2
 biplane stands on the apron: walk up, press `F` to board, and fly.
 
 ![The An-2 over the procedural world on the Vulkan backend](docs/an2-flight.png)
@@ -419,7 +420,7 @@ biplane stands on the apron: walk up, press `F` to board, and fly.
   is its far variant, built so that the swap is hard to see: the same trees and rocks in the same
   places, each shape with the silhouette and the mean lit colour of the full one (a pine is the
   stand-in's two cones, a broadleaf tree or cypress a ten-sided double pyramid on a three-sided
-  trunk, a rock a four-sided pyramid), and the airfields complete, door, markings and windsock
+  trunk, a rock a four-sided pyramid), and the airfields complete, door, markings, tower and windsock
   included. The tiles keep the stand-ins off roads and lot pads by the chunks' own rules
   (`scatter.rs`), in towns and beside airfields too. In the nearest band (the tiles within 1.5 km)
   water and the tree line are decided on the chunk's own mesh, worked out under the spot from the real
@@ -435,7 +436,7 @@ biplane stands on the apron: walk up, press `F` to board, and fly.
 - **Distant houses** (the same switch, `FANG_VK_TREES=1` with `FANG_VK_FAR=1`, out to 12 km, or to
   `FANG_VK_TREES_KM` up to 16 if that is set; `FANG_VK_HOUSES=0` leaves them out; `examples/worldlib/src/farhouses.rs`, the
   same tile bookkeeping in `examples/worldvk/src/trees.rs`, the house mode of
-  `fangvk/shaders/tree.vert`): beyond the chunks the towns' houses and the airfields' hangars go on
+  `fangvk/shaders/tree.vert`): beyond the chunks the towns' houses and the airfields' hangars and control towers go on
   as stand-ins, a box with a gable roof drawn by the trees' pipeline as 12-byte instances. They are
   the real ones: the same lots (the grid's lattice lots, with the organic-town and airfield filters of
   a chunk, and the organic towns' own), the same footprint (rounded to 32 units, 1 m), turn, storeys,

@@ -1,5 +1,5 @@
 // worldgen::airfield - one airfield for every town of size village or larger: a 600 m x 40 m grass runway at any heading, a small
-// apron beside one end with a hangar, a windsock, and a dirt track to the nearest road. It is a pure function of the seed and the
+// apron beside one end with a hangar, a control tower, a windsock, and a dirt track to the nearest road. It is a pure function of the seed and the
 // town (placed once, cached in AirCache), and the same in grid and organic mode (only the track differs: it ends on the nearest road
 // of the mode's own lattice).
 //
@@ -50,6 +50,12 @@ const HANGAR_HU: f64 = 550.0;
 const HANGAR_HV: f64 = 400.0;
 const HANGAR_V0: f64 = 1900.0;
 const PARK_V0: f64 = 700.0;
+// The places a control tower can stand, best first: how far from the hangar's middle towards the middle of the runway, and how far beyond
+// the runway's edge. All are on the apron's pad and behind the parked aircraft (which stand towards the runway's near end).
+const TOWER_SPOTS: [[f64; 2]; 4] = [[1500.0, 1900.0], [2200.0, 2300.0], [-1500.0, 1900.0], [-2200.0, 2300.0]];
+pub const TOWER_CLEAR: f64 = 600.0; // from the surfaces of other airfields
+const TOWER_TRACK: f64 = 400.0; // from the middle of the own tracks to the tower's
+const TOWER_HALF: f64 = 160.0;
 
 #[derive(Clone, Copy)]
 pub struct Airfield {
@@ -95,6 +101,36 @@ impl Airfield {
     // The hangar's footprint as (u, v, half u, half v); its front (the big door) faces the runway.
     pub fn hangar(&self) -> [f64; 4] {
         [self.end * (HALF_LEN - 3500.0), self.side * (HALF_WID + HANGAR_V0), HANGAR_HU, HANGAR_HV]
+    }
+
+    // The control tower's footprint as (u, v, half u, half v), or None where no place for it is left. Two airfields can be so near each
+    // other that their strips cross; the tower takes the first of its places that is TOWER_CLEAR from every other one's runway and apron,
+    // else the farthest from them. `air` is a list from AirCache::near (it may hold this airfield). The places are at most 4500 units apart
+    // and GATHER is 6500, so every chunk or tile within 1000 units of a place has all the airfields that count for it and gets one answer.
+    pub fn tower(&self, air: &Vec<Airfield>) -> Option<[f64; 4]> {
+        let mut best = TOWER_SPOTS[0];
+        let mut far = 0.0;
+        for k in 0..TOWER_SPOTS.len() {
+            let s = TOWER_SPOTS[k];
+            let c = self.world(self.end * (HALF_LEN - 3500.0 - s[0]), self.side * (HALF_WID + s[1]));
+            if self.track_distance(false, c.0, c.1).min(self.track_distance(true, c.0, c.1)) < TOWER_TRACK {
+                continue;
+            }
+            let mut d = TOWER_CLEAR;
+            for i in 0..air.len() {
+                if air[i].tx != self.tx || air[i].ty != self.ty {
+                    d = d.min(air[i].footprint_distance(c.0, c.1) - TOWER_HALF * 1.5);
+                }
+            }
+            if d > far {
+                far = d;
+                best = s;
+            }
+        }
+        if far <= 0.0 {
+            return None;
+        }
+        Some([self.end * (HALF_LEN - 3500.0 - best[0]), self.side * (HALF_WID + best[1]), TOWER_HALF, TOWER_HALF])
     }
 
     // Where the aeroplane is parked: the apron point, in front of the hangar, and the unit direction it faces (towards the runway).

@@ -6,8 +6,9 @@
 // the grid's lots come from the same lattice window, the same lot rule and the same filters (not inside an organic town, not near an
 // airfield) as a chunk's context (terrain.rs), the organic towns' from their cached plans, and each house is made by the same functions
 // (town.rs: grid_spec_of, organic_spec_of) from the same draws as the one a chunk draws, so a stand-in is exactly where the real house will
-// be, as wide, as deep, as many storeys, with the same wall and roof colours and at the same height. A tile also holds the hangar (the one
-// building airfield.rs draws, with its big door) of each airfield whose hangar's middle is in it. What differs: a house has no plinth, door
+// be, as wide, as deep, as many storeys, with the same wall and roof colours and at the same height. A tile also holds the hangar (the
+// big building airfield.rs draws, with its big door) of each airfield whose hangar's middle is in it, and likewise the control tower, as one
+// record for each of its boxes (airfield::TOWER: houses without a pitched roof, on top of each other). What differs: a house has no plinth, door
 // or window, a flat roof is a gable 6 units high, and the width and the depth are rounded to steps of 32 units.
 //
 // The floor is the real one: the lot's altitude, not the far map's ground, which keeps all the hills that the chunks flatten round lots,
@@ -28,7 +29,7 @@
 //  * r, g, b: the walls' colour.
 //  * size: the roof's colour (2 bits, an index into the palette's four), then the roof's rise in steps of RISE_STEP (6 bits).
 // Beside the records build_tile gives, for each, the chunk that draws the real building (row * 8 + column within the tile): the one of
-// the lot's middle for a grid lot, of the house's middle for an organic town's lot and a hangar, as add_buildings and add_airfields own
+// the lot's middle for a grid lot, of the house's middle for an organic town's lot, a hangar and a tower, as add_buildings and add_airfields own
 // them. worldvk leaves a stand-in out exactly while that chunk is drawn.
 //
 // A house's size is DIM_MIN + DIM_STEP * code; a hangar's BIG_MIN + BIG_STEP * code, and its walls are HANGAR_WALL + 10 high.
@@ -43,6 +44,7 @@ use worldgen::roads::{build_lattice, floor_div, lot_at, OMT, OMT_F, WN};
 use worldgen::terrain::{altitude_with, Cache};
 use worldgen::zones::{lake_for_region, Lake, REGION};
 
+use crate::airfield::{tower_paint, TOWER, TOWER_RISE, TOWER_ROOF};
 use crate::farforest::{in_town, town_reaches, towns_near, TreeInst, SPAN_GU, TILE_GU};
 use crate::farmap::{Layer, LAKE_SHARE};
 use crate::gfx::Pal;
@@ -140,6 +142,28 @@ fn hangar(af: &Airfield, layer: &Layer, pal: &Pal) -> Block {
     Block { x: x, y: y, dx: -af.side * af.dx, dy: -af.side * af.dy, along: code(2.0 * h[2], BIG_MIN, BIG_STEP), across: code(2.0 * h[3], BIG_MIN, BIG_STEP), storeys: 3, rise: HANGAR_RISE, floor: floor, ground: ground, wall: [c.r, c.g, c.b], roof: HANGAR_PAINT }
 }
 
+// The boxes of an airfield's control tower. All of them say the far ground is as far above their floor as it is above the lowest one's:
+// tree.vert's depth pull is then never less for a box than for the one under it, whose roof would show through it otherwise.
+fn tower(af: &Airfield, air: &Vec<Airfield>, layer: &Layer, pal: &Pal, out: &mut Vec<Block>) {
+    let t = match af.tower(air) {
+        Some(t) => t,
+        None => return,
+    };
+    let (x, y) = af.world(t[0], t[1]);
+    let floor = af.alt - 10.0;
+    let gap = match layer.ground_at(x, y) {
+        Some(g) => g.h - floor,
+        None => 0.0,
+    };
+    for k in 0..TOWER.len() {
+        let q = TOWER[k];
+        let c = tower_paint(pal, k);
+        let size = code(2.0 * q[2], DIM_MIN, DIM_STEP);
+        let storeys = ((q[1] - 10.0) / 90.0 + 0.5) as u32 - 1;
+        out.push(Block { x: x, y: y, dx: af.dx, dy: af.dy, along: size, across: size, storeys: storeys, rise: TOWER_RISE, floor: floor + q[0], ground: floor + q[0] + gap, wall: [c.r, c.g, c.b], roof: TOWER_ROOF });
+    }
+}
+
 // The lakes whose discs can lower the altitude in tile (tx, ty) (a tile is a region wide, so the regions round it are all that count).
 fn lakes_round(seed: &Seed, tx: i32, ty: i32) -> Vec<Lake> {
     let rx = ((tx as f64) * TILE_GU / REGION).floor() as i32;
@@ -165,7 +189,7 @@ fn lot_alt(seed: &Seed, lakes: &Vec<Lake>, x: f64, y: f64) -> f64 {
     altitude_with(seed.sh, x, y, d)
 }
 
-// The stand-in houses and hangars of tile (tx, ty), appended to `out`, and the chunk of each to `owners` (both cleared first). `cache` is the world's (the town grids, the organic
+// The stand-in houses, hangars and towers of tile (tx, ty), appended to `out`, and the chunk of each to `owners` (both cleared first). `cache` is the world's (the town grids, the organic
 // plans and the airfields are cached there; building some of them takes a few milliseconds, once).
 pub fn build_tile(seed: &Seed, cache: &mut Cache, layer: &Layer, pal: &Pal, tx: i32, ty: i32, out: &mut Vec<TreeInst>, owners: &mut Vec<u8>) {
     out.clear();
@@ -182,10 +206,15 @@ pub fn build_tile(seed: &Seed, cache: &mut Cache, layer: &Layer, pal: &Pal, tx: 
     let mut airfields: Vec<Airfield> = Vec::new();
     cache.air.near(seed, &mut cache.towns, &mut cache.lakes, ox, oy, x1, y1, &mut airfields);
     for k in 0..airfields.len() {
-        let block = hangar(&airfields[k], layer, pal);
-        if block.x >= ox && block.x < x1 && block.y >= oy && block.y < y1 {
-            out.push(record(&block, ox, oy));
-            owners.push(chunk_in_tile(block.x, block.y, ox, oy));
+        let mut blocks: Vec<Block> = Vec::new();
+        blocks.push(hangar(&airfields[k], layer, pal));
+        tower(&airfields[k], &airfields, layer, pal, &mut blocks);
+        for i in 0..blocks.len() {
+            let block = &blocks[i];
+            if block.x >= ox && block.x < x1 && block.y >= oy && block.y < y1 {
+                out.push(record(block, ox, oy));
+                owners.push(chunk_in_tile(block.x, block.y, ox, oy));
+            }
         }
     }
     let lakes = lakes_round(seed, tx, ty);
