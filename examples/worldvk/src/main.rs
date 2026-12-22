@@ -1171,6 +1171,8 @@ fn new_game(host_streams: bool) -> Game {
             game.start_organic();
         }
     }
+    // FANG_EDITS=FILE: hand-made changes on top of the seed (docs/design/edits.md), after the town layout is chosen
+    worldlib::editfile::from_env(&mut game, "worldvk");
     // FANG_SURVIVAL=1: the survival game (worldlib's survive.rs). Last: the player goes on foot where the camera is by now.
     // FANG_TIME=HH:MM and FANG_DAY=minutes set its clock.
     if env_on("FANG_SURVIVAL") {

@@ -23,7 +23,7 @@ use crate::chunk::WATER_Y;
 use crate::drivetrain::{self, Drivetrain, Rules};
 use crate::flight::Flight;
 use crate::obstacle::{Obstacle, KIND_CAR};
-use crate::parkedcars::{parked_cars, Parked};
+use crate::parkedcars::{parked_cars, Parked, MAX_PER_CHUNK};
 use crate::world::World;
 
 pub const CAR_RADIUS: i32 = 7; // cars are kept and drawn this many chunks around the camera (less when the view is smaller)
@@ -50,7 +50,7 @@ pub struct Car {
     pub z: f64,
     pub pitch: f64,
     pub roll: f64,
-    parked: i32, // its number among the chunk's parked cars, or -1
+    parked: i32, // its number among the chunk's parked cars (Parked::n), or -1
     left: u32,   // for a car the player left: its number (else 0)
 }
 
@@ -121,6 +121,7 @@ pub struct Cars {
     left: Vec<LeftCar>,
     pub driven: Option<Driven>,
     tag: u32,
+    edits_seen: u32, // World::edits_stamp of the groups
     stamps: u32,
     next_left: u32,
     // the chase camera: its offset from the point above the car (game units: x, y, height), its heading, and the mouse's look on top
@@ -193,6 +194,7 @@ impl Cars {
             left: Vec::new(),
             driven: None,
             tag: 0,
+            edits_seen: 0,
             stamps: 0,
             next_left: 0,
             off: [0.0, 0.0, 0.0],
@@ -225,6 +227,21 @@ impl Cars {
     fn retag(&mut self, world: &World) {
         if self.rich != world.is_rich() {
             self.rich = world.is_rich();
+            for i in 0..self.groups.len() {
+                self.groups[i].live = false;
+            }
+        }
+        // other edits: the cars are worked out again. A generated one keeps its number, a placed one of the old edits is not this one.
+        if world.edits_stamp != self.edits_seen {
+            self.edits_seen = world.edits_stamp;
+            let mut kept = 0;
+            for i in 0..self.taken.len() {
+                if self.taken[i].n < MAX_PER_CHUNK as i32 {
+                    self.taken[kept] = self.taken[i];
+                    kept += 1;
+                }
+            }
+            self.taken.truncate(kept);
             for i in 0..self.groups.len() {
                 self.groups[i].live = false;
             }
@@ -265,10 +282,10 @@ impl Cars {
         let cx = self.groups[i].cx;
         let cy = self.groups[i].cy;
         let mut cars: Vec<Car> = Vec::new();
-        for n in 0..self.groups[i].parked.len() {
-            if !self.is_taken(cx, cy, n as i32) {
-                let p = self.groups[i].parked[n];
-                cars.push(car_at(world, CarState::at(p.x, p.y, p.angle), p.style, p.paint, p.look, n as i32, 0));
+        for k in 0..self.groups[i].parked.len() {
+            let p = self.groups[i].parked[k];
+            if !self.is_taken(cx, cy, p.n) {
+                cars.push(car_at(world, CarState::at(p.x, p.y, p.angle), p.style, p.paint, p.look, p.n, 0));
             }
         }
         for l in self.left.iter() {

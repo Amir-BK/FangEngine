@@ -14,9 +14,11 @@ use fang::batch::{Batch, MAT_CONCRETE, MAT_DIRT, MAT_ENAMEL, MAT_FOLIAGE, MAT_GL
 use fang::color::Color;
 use fang::math::{cos, sin, Vec3};
 use worldgen::biome::{DESERT, SWAMP};
-use worldgen::hash::{hash2, roll};
+use worldgen::edits::{self, chunk_of, Place};
+use worldgen::hash::{hash2, js_round, roll};
 use worldgen::noise::smooth;
 use worldgen::organic::{rpad_distance, OPiece};
+use worldgen::organic_rng::{js_cos, js_sin};
 use worldgen::roads::{region_of, KIND_STREET, OMT, OMT_F, WN};
 use worldgen::terrain::{pad_distance, Ctx};
 use worldgen::zones::{spot_biome, zone_for_chunk, Lobes, ZONE_FOREST};
@@ -1134,8 +1136,108 @@ fn organic_props(ctx: &Ctx, sc: &mut Scene) {
     }
 }
 
-// The props of chunk (cx, cy), from a context of that chunk or of one beside it (towncheck compares the two).
+// The props of chunk (cx, cy), from a context of that chunk or of one beside it (towncheck compares the two): the seed's own, with an
+// edit file's removals and then its placings.
 pub fn list_props(ctx: &Ctx, cx: i32, cy: i32, out: &mut Vec<Prop>) {
+    list_edited(ctx, cx, cy, out, &mut Vec::new());
+}
+
+// What an edit file's removal calls a prop of this kind; edits::BUSH (only `all` takes it) for what no name fits.
+fn edit_kind(kind: u8) -> u8 {
+    match kind {
+        PROP_PICKET | PROP_RAIL | PROP_BOARD => edits::FENCE,
+        PROP_HEDGE => edits::HEDGE,
+        PROP_PATH => edits::PATH,
+        PROP_DRIVE => edits::DRIVE,
+        PROP_SLAB => edits::PAVING,
+        PROP_SOIL => edits::SOIL,
+        PROP_LAMP => edits::LAMP,
+        PROP_POLE => edits::POLE,
+        PROP_MAILBOX => edits::MAILBOX,
+        PROP_BIN => edits::BIN,
+        PROP_BENCH => edits::BENCH,
+        PROP_HYDRANT => edits::HYDRANT,
+        PROP_SIGN => edits::SIGN,
+        PROP_SHED => edits::SHED,
+        PROP_WASHING => edits::WASHING,
+        PROP_VEG => edits::VEG,
+        PROP_FLOWERS => edits::FLOWERS,
+        PROP_TABLE => edits::TABLE,
+        PROP_SHRUB => edits::SHRUB,
+        _ => edits::BUSH,
+    }
+}
+
+// Is a prop of the seed's own taken away? A wire goes with either of its poles; the ground before a door stays.
+fn removed(ctx: &Ctx, p: &Prop) -> bool {
+    if p.kind == PROP_PORCH {
+        return false;
+    }
+    if p.kind == PROP_WIRE {
+        return ctx.edits.gone(edits::POLE, p.x, p.y) || ctx.edits.gone(edits::POLE, p.x + p.ux * p.len, p.y + p.uy * p.len);
+    }
+    ctx.edits.gone(edit_kind(p.kind), p.x, p.y)
+}
+
+// A thing an edit file places, with the length and width the towns give their own; None for what is not dressing. It faces `turn`:
+// a lamp's arm, a mailbox's flag, a shed's door, a bench's front.
+fn placed_prop(p: &Place) -> Option<Prop> {
+    let a = p.turn * (3.141592653589793 / 180.0);
+    let (mut ux, mut uy) = (js_cos(a), js_sin(a));
+    let hx = js_round(p.x) as i32;
+    let hy = js_round(p.y) as i32;
+    let pick = hash2(hx, hy, 361);
+    let (kind, len, wid, tint) = match p.kind {
+        edits::LAMP => (PROP_LAMP, 10.0, 10.0, 0),
+        edits::MAILBOX => (PROP_MAILBOX, 14.0, 14.0, (pick * 3.0) as u8),
+        edits::BIN => (PROP_BIN, 22.0, 22.0, (pick * 3.0) as u8),
+        edits::BENCH => (PROP_BENCH, 20.0, 20.0, 1),
+        edits::HYDRANT => (PROP_HYDRANT, 14.0, 14.0, 0),
+        edits::SIGN => (PROP_SIGN, 8.0, 8.0, 1 + (pick * 2.0) as u8),
+        edits::SHED => (PROP_SHED, 96.0, 74.0, (pick * 3.0) as u8),
+        edits::TABLE => (PROP_TABLE, 70.0, 56.0, (pick * 3.0) as u8),
+        edits::SHRUB => (PROP_SHRUB, 30.0, 30.0, (pick * 4.0) as u8),
+        _ => return None,
+    };
+    // a shed's door is on its side +v: u is a quarter turn back from where the door looks
+    if kind == PROP_SHED {
+        let t = ux;
+        ux = uy;
+        uy = -t;
+    }
+    let seed = hx.wrapping_mul(131).wrapping_add(hy).wrapping_add(kind as i32);
+    Some(Prop { kind: kind, x: p.x, y: p.y, ux: ux, uy: uy, len: len, wid: wid, tint: tint, seed: seed })
+}
+
+// list_props, with the removed props in `gone` and the number of the first placed one in the list returned (its length when none).
+fn list_edited(ctx: &Ctx, cx: i32, cy: i32, out: &mut Vec<Prop>, gone: &mut Vec<Prop>) -> usize {
+    generated_props(ctx, cx, cy, out);
+    if ctx.edits.removals.len() > 0 {
+        let mut kept = 0;
+        for i in 0..out.len() {
+            if removed(ctx, &out[i]) {
+                gone.push(out[i]);
+            } else {
+                out[kept] = out[i];
+                kept += 1;
+            }
+        }
+        out.truncate(kept);
+    }
+    let first = out.len();
+    for i in 0..ctx.edits.places.len() {
+        let p = ctx.edits.places[i];
+        if chunk_of(p.x) == cx && chunk_of(p.y) == cy {
+            if let Some(q) = placed_prop(&p) {
+                out.push(q);
+            }
+        }
+    }
+    first
+}
+
+// The seed's own props of chunk (cx, cy).
+fn generated_props(ctx: &Ctx, cx: i32, cy: i32, out: &mut Vec<Prop>) {
     let mut sc = Scene { cx: cx, cy: cy, lat: Vec::new(), pieces: Vec::new(), plots: Vec::new(), spots: Vec::new(), out: Vec::new() };
     streets(ctx, &mut sc);
     plots(ctx, &mut sc);
@@ -1763,14 +1865,33 @@ fn draw_thing(b: &mut Batch, pal: &Pal, l: &Local, p: &Prop, g: f64) {
 // The props of the chunk drawn into its batch, and what of them stops people and cars. `detail` false (a chunk hundreds of metres
 // away, where a fence is a pixel high): only the sheds, plainly, so that nothing big turns up on the way there.
 pub fn add_props(b: &mut Batch, ctx: &Ctx, pal: &Pal, hn: &[f32; 121], obs: &mut Vec<Obstacle>, keep: &mut Vec<[f64; 6]>, cx: i32, cy: i32, detail: bool) {
-    add_props_lit(b, ctx, pal, hn, obs, keep, &mut Vec::new(), cx, cy, detail);
+    let mut moved = Moved::new();
+    add_props_lit(b, ctx, pal, hn, obs, keep, &mut Vec::new(), &mut moved, cx, cy, detail);
+    for i in 0..moved.placed.len() {
+        obs.push(moved.placed[i]);
+    }
+}
+
+// What an edit file changed in a chunk's obstacles, for the bushes: an edit changes only what it names, so they are judged with what
+// was removed still in the way (`gone`) and without what was placed (`placed`, to be added to the chunk's obstacles after them).
+// Both are empty without edits.
+pub struct Moved {
+    pub gone: Vec<Obstacle>,
+    pub placed: Vec<Obstacle>,
+}
+
+impl Moved {
+    pub fn new() -> Moved {
+        Moved { gone: Vec::new(), placed: Vec::new() }
+    }
 }
 
 // As add_props, and the lamps of the chunk listed: the street lamps and, by the front doors, the porch lamps. The far variant lists them
 // too, so that a town twinkles from the air.
-pub fn add_props_lit(b: &mut Batch, ctx: &Ctx, pal: &Pal, hn: &[f32; 121], obs: &mut Vec<Obstacle>, keep: &mut Vec<[f64; 6]>, lamps: &mut Vec<Lamp>, cx: i32, cy: i32, detail: bool) {
+pub fn add_props_lit(b: &mut Batch, ctx: &Ctx, pal: &Pal, hn: &[f32; 121], obs: &mut Vec<Obstacle>, keep: &mut Vec<[f64; 6]>, lamps: &mut Vec<Lamp>, moved: &mut Moved, cx: i32, cy: i32, detail: bool) {
     let mut props: Vec<Prop> = Vec::new();
-    list_props(ctx, cx, cy, &mut props);
+    let mut gone: Vec<Prop> = Vec::new();
+    let first_placed = list_edited(ctx, cx, cy, &mut props, &mut gone);
     let ox = (cx as f64) * CHUNK;
     let oy = (cy as f64) * CHUNK;
     for i in 0..props.len() {
@@ -1821,7 +1942,21 @@ pub fn add_props_lit(b: &mut Batch, ctx: &Ctx, pal: &Pal, hn: &[f32; 121], obs: 
         } else {
             draw_thing(b, pal, &l, &p, g);
         }
-        obstacle_of(&p, g, obs);
+        if i < first_placed {
+            obstacle_of(&p, g, obs);
+        } else {
+            obstacle_of(&p, g, &mut moved.placed);
+        }
+    }
+    // the ground a removed path, drive or bed covered stays as bare as it was, and nothing grows where a removed fence stood
+    if detail {
+        for i in 0..gone.len() {
+            let p = gone[i];
+            if p.kind == PROP_PATH || p.kind == PROP_DRIVE || p.kind == PROP_SLAB || p.kind == PROP_SOIL {
+                keep.push([p.x, p.y, p.ux, p.uy, p.len * 0.5, p.wid * 0.5]);
+            }
+            obstacle_of(&p, surf(hn, p.x - ox, p.y - oy), &mut moved.gone);
+        }
     }
     b.mat = MAT_PLAIN;
 }

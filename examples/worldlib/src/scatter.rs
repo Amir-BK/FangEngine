@@ -13,10 +13,11 @@ use fang::batch::{Batch, MAT_BARK, MAT_FOLIAGE, MAT_PLAIN, MAT_ROCK};
 use fang::color::Color;
 use fang::math::{cos, sin};
 use worldgen::biome::{DESERT, SWAMP};
-use worldgen::hash::roll;
+use worldgen::edits::{self, chunk_of, Place};
+use worldgen::hash::{js_round, roll};
 use worldgen::noise::smooth;
 use worldgen::terrain::Ctx;
-use worldgen::trees::{tree_style, AUTUMN, LEAFY_BLOBS, PINE};
+use worldgen::trees::{tree_style, tree_style_of, TreeStyle, AUTUMN, LEAFY_BLOBS, PINE};
 use worldgen::zones::{spot_biome, zone_for_chunk, Lobes, ZONE_FOREST};
 
 use crate::chunk::{surf, WATER_Y};
@@ -135,20 +136,20 @@ fn far_broadleaf(b: &mut Batch, lx: f64, ly: f64, h: f64, height: f64, radius: f
     cone(b, lx, ly, h + 0.62 * height, radius * 1.1, -0.32 * height, 5, col);
 }
 
-// The odd bush of the richer look, in a cell that holds nothing else: more of them in a forest and a swamp. Nothing collides with one.
-fn add_bush(b: &mut Batch, ctx: &Ctx, pal: &Pal, hn: &[f32; 121], obs: &[Obstacle], keep: &[[f64; 6]], gx: i32, gy: i32, ox: f64, oy: f64, forest: bool) {
+// Where the bush of cell (gx, gy) stands, if the cell has one: (x, y, ground height), game units.
+pub fn bush_spot(ctx: &Ctx, hn: &[f32; 121], obs: &[Obstacle], keep: &[[f64; 6]], gx: i32, gy: i32, ox: f64, oy: f64, forest: bool) -> Option<(f64, f64, f64)> {
     let x = ((gx as f64) + 0.15 + 0.7 * roll(gx, gy, 52)) * 200.0;
     let y = ((gy as f64) + 0.15 + 0.7 * roll(gx, gy, 53)) * 200.0;
     let bi = spot_biome(&ctx.seed, x, y);
     let p = if bi == DESERT { 0.02 } else if forest { 0.26 } else if bi == SWAMP { 0.16 } else { 0.09 };
     if roll(gx, gy, 51) >= p || !may_stand(ctx.road_near(x, y), ctx.on_pad(x, y), ctx.air_clear(x, y, AIR_CLEAR)) {
-        return;
+        return None;
     }
     let lx = x - ox;
     let ly = y - oy;
     let h = surf(hn, lx, ly);
     if h < WATER_Y + 5.0 || (ctx.seed.relief && h > 3000.0) {
-        return;
+        return None;
     }
     for i in 0..obs.len() {
         let o = &obs[i];
@@ -157,13 +158,28 @@ fn add_bush(b: &mut Batch, ctx: &Ctx, pal: &Pal, hn: &[f32; 121], obs: &[Obstacl
             let dx = x - o.x;
             let dy = y - o.y;
             if (dx * o.ux + dy * o.uy).abs() < o.hu + gap && (dy * o.ux - dx * o.uy).abs() < o.hv + gap {
-                return;
+                return None;
             }
         }
     }
     if on_kept(keep, x, y, 24.0) {
+        return None;
+    }
+    Some((x, y, h))
+}
+
+// The odd bush of the richer look, in a cell that holds nothing else: more of them in a forest and a swamp. Nothing collides with one.
+fn add_bush(b: &mut Batch, ctx: &Ctx, pal: &Pal, hn: &[f32; 121], obs: &[Obstacle], keep: &[[f64; 6]], gx: i32, gy: i32, ox: f64, oy: f64, forest: bool) {
+    let (x, y, h) = match bush_spot(ctx, hn, obs, keep, gx, gy, ox, oy, forest) {
+        Some(s) => s,
+        None => return,
+    };
+    if ctx.edits.gone(edits::BUSH, x, y) {
         return;
     }
+    let lx = x - ox;
+    let ly = y - oy;
+    let bi = spot_biome(&ctx.seed, x, y);
     let col = if bi == DESERT {
         Color::rgb(148, 136, 92)
     } else if bi == SWAMP {
@@ -196,6 +212,171 @@ pub fn add_bushes(b: &mut Batch, ctx: &Ctx, pal: &Pal, hn: &[f32; 121], obs: &[O
         add_bush(b, ctx, pal, hn, obs, keep, empty[i].0, empty[i].1, (cx as f64) * 1000.0, (cy as f64) * 1000.0, forest);
     }
     b.mat = MAT_PLAIN;
+}
+
+// The two numbers the shape of a placed thing is hashed from, as a generated one's is from its cell: its place to the nearest unit,
+// kept small.
+pub fn placed_cell(x: f64, y: f64) -> (i32, i32) {
+    (((js_round(x) as i64) % 100003) as i32, ((js_round(y) as i64) % 100003) as i32)
+}
+
+// A placed tree (not a cactus): the shape the hash of its place gives, in the kind the file asks for, `size` times as big. Returns
+// the style, whether it is a cypress, its height as drawn and the two numbers of placed_cell. `height_scale` is its chunk's (a forest
+// is taller).
+pub fn placed_tree(variant: u8, x: f64, y: f64, height_scale: f64, size: f64) -> (TreeStyle, bool, f64, i32, i32) {
+    let swamp = variant == edits::TREE_CYPRESS;
+    let kind = if swamp { edits::TREE_LEAFY as i32 } else { variant as i32 };
+    let mut ts = tree_style_of(x, y, height_scale, kind);
+    ts.height *= size;
+    ts.trunk_h *= size;
+    ts.trunk_r *= size;
+    ts.canopy_r *= size;
+    ts.layer_h *= size;
+    for i in 0..3 {
+        ts.layer_r[i] *= size;
+        ts.layer_z[i] *= size;
+    }
+    for i in 0..4 {
+        for k in 0..4 {
+            ts.blobs[i][k] *= size;
+        }
+    }
+    let th = if swamp { ts.height * 1.15 } else { ts.height };
+    let (gx, gy) = placed_cell(x, y);
+    (ts, swamp, th, gx, gy)
+}
+
+// One tree with its foot at (x, y), (lx, ly) in the chunk, on ground of height h: with its trunk for the walkers (`detail`), or the far
+// variant. `swamp`: a cypress; `th`: its height as drawn; (gx, gy): what its shape is hashed from.
+fn draw_tree(b: &mut Batch, pal: &Pal, obs: &mut Vec<Obstacle>, lx: f64, ly: f64, h: f64, x: f64, y: f64, ts: &TreeStyle, swamp: bool, th: f64, gx: i32, gy: i32, detail: bool) {
+    if !detail {
+        let col = far_colour(pal, ts.kind, swamp, ts.tint);
+        if ts.kind == PINE && !swamp {
+            far_pine(b, lx, ly, h, th, (ts.canopy_r / ts.height).min(0.6) * th, col);
+        } else {
+            let trunk_col = if swamp { pal.cypress_trunk } else { pal.trunk };
+            far_broadleaf(b, lx, ly, h, th, 0.4 * th, col, ts.trunk_r, trunk_col);
+        }
+        return;
+    }
+    let trunk_col = if swamp { pal.cypress_trunk } else { pal.trunk };
+    // the richer look draws the same tree with more shape (foliage.rs); its envelope and obstacle are the plain tree's
+    if !pal.rich {
+        b.mat = MAT_BARK;
+        prism(b, lx, ly, h - 4.0, ts.trunk_r, ts.trunk_h * 1.15 + 4.0, 4, false, trunk_col);
+        b.mat = MAT_FOLIAGE;
+    }
+    let mut tree = Obstacle::circle(KIND_TRUNK, x, y, ts.trunk_r, h - 4.0, h + ts.trunk_h * 1.15);
+    if ts.kind == PINE && !swamp {
+        if pal.rich {
+            foliage::pine(b, pal, lx, ly, h, ts, gx, gy);
+        } else {
+            for i in 0..3 {
+                let c = tinted(pal.canopy[i], ts.tint);
+                cone(b, lx, ly, h + ts.layer_z[i], ts.layer_r[i], ts.layer_h * 1.1, 6, c);
+            }
+        }
+        tree.crown_r = ts.layer_r[0];
+        tree.crown_z0 = h + ts.layer_z[0];
+        tree.crown_top = h + ts.layer_z[2] + ts.layer_h * 1.1;
+    } else {
+        let mut reach: f64 = 0.0;
+        let mut lo: f64 = 1.0e9;
+        let mut hi: f64 = -1.0e9;
+        let mut blobs = [[0.0f64; 5]; 4];
+        for i in 0..4 {
+            let bl = if ts.kind == PINE { scaled_blob(i, th / 116.0) } else { ts.blobs[i] };
+            let tone = if bl[4] > 0.5 { 1 } else { 0 };
+            let base_col = if swamp {
+                pal.cypress[tone]
+            } else if ts.kind == AUTUMN {
+                pal.autumn[tone]
+            } else {
+                pal.leaf[tone]
+            };
+            let k = th / ts.height;
+            blobs[i] = bl;
+            if !pal.rich {
+                blob(b, lx + bl[0], ly + bl[1], h + bl[2] * k, bl[3] * k, bl[3] * k * 0.85, bl[3] * k, 5, (gx * 31 + gy * 17 + (i as i32)) as u32, tinted(base_col, ts.tint));
+            }
+            reach = reach.max((bl[0] * bl[0] + bl[1] * bl[1]).sqrt() + bl[3] * k);
+            lo = lo.min(bl[2] * k - bl[3] * k * 0.7);
+            hi = hi.max(bl[2] * k + bl[3] * k * 0.85);
+        }
+        if pal.rich {
+            foliage::broadleaf(b, pal, lx, ly, h, ts, &blobs, swamp, th, gx, gy);
+        }
+        tree.crown_r = reach;
+        tree.crown_z0 = h + lo;
+        tree.crown_top = h + hi;
+    }
+    obs.push(tree);
+}
+
+// A saguaro `ch` high and `s` times as thick as a generated one.
+fn draw_cactus(b: &mut Batch, pal: &Pal, obs: &mut Vec<Obstacle>, lx: f64, ly: f64, h: f64, x: f64, y: f64, ch: f64, s: f64, detail: bool) {
+    prism(b, lx, ly, h - 3.0, 9.0 * s, ch, 5, true, pal.saguaro);
+    if detail {
+        prism(b, lx + 16.0 * s, ly + 4.0 * s, h + ch * 0.35, 5.5 * s, ch * 0.4, 4, true, pal.saguaro);
+        obs.push(Obstacle::circle(KIND_TRUNK, x, y, 9.0 * s, h - 3.0, h + ch));
+    }
+}
+
+// A rock of radius r.
+fn draw_rock(b: &mut Batch, pal: &Pal, hn: &[f32; 121], obs: &mut Vec<Obstacle>, lx: f64, ly: f64, h: f64, x: f64, y: f64, r: f64, gx: i32, gy: i32, detail: bool) {
+    let sq = 0.65 + 0.3 * roll(gx, gy, 25);
+    let shade = 0.85 + 0.25 * roll(gx, gy, 26);
+    b.mat = MAT_ROCK;
+    if !detail {
+        cone(b, lx, ly, h, r * 1.15, r * (0.1 + sq), 4, tinted(pal.rock, shade));
+        return;
+    }
+    let rz = r * (0.8 + 0.3 * roll(gx, gy, 27));
+    let seed = (gx * 13 + gy * 7) as u32;
+    if pal.rich {
+        boulder(b, lx, ly, h + r * 0.1, r, r * sq, rz, seed, tinted(pal.rock, shade * 0.86));
+        // a piece or two that broke off it: too small to stop anybody
+        for k in 0..2u32 {
+            let s = r * (0.17 + 0.09 * jit(seed ^ 41, k));
+            let a = (jit(seed ^ 43, k) * 3.14159) as f32;
+            let (px, py) = (lx + (cos(a) as f64) * (r + s), ly + (sin(a) as f64) * (rz + s));
+            let ph = surf(hn, px, py);
+            boulder(b, px, py, ph + s * 0.1, s, s * 0.7, s * 0.8, seed.wrapping_add(7 + k), tinted(pal.rock, shade * 0.80));
+        }
+    } else {
+        blob(b, lx, ly, h + r * 0.1, r, r * sq, rz, 6, seed, tinted(pal.rock, shade));
+    }
+    obs.push(Obstacle::circle(KIND_ROCK, x, y, r * 0.9, h, h + r * 0.1 + r * sq));
+}
+
+// The trees and rocks an edit file places in this chunk, drawn as the generated ones are. No rule keeps them off anything.
+fn add_placed(b: &mut Batch, ctx: &Ctx, pal: &Pal, hn: &[f32; 121], obs: &mut Vec<Obstacle>, cx: i32, cy: i32, detail: bool, height_scale: f64) {
+    let mat = b.mat;
+    for k in 0..ctx.edits.places.len() {
+        let p: Place = ctx.edits.places[k];
+        if (p.kind != edits::TREE && p.kind != edits::ROCK) || chunk_of(p.x) != cx || chunk_of(p.y) != cy {
+            continue;
+        }
+        let lx = p.x - (cx as f64) * 1000.0;
+        let ly = p.y - (cy as f64) * 1000.0;
+        let h = surf(hn, lx, ly);
+        let (gx, gy) = placed_cell(p.x, p.y);
+        b.mat = MAT_PLAIN;
+        if p.kind == edits::ROCK {
+            draw_rock(b, pal, hn, obs, lx, ly, h, p.x, p.y, (18.0 + 40.0 * roll(gx, gy, 24)) * p.size, gx, gy, detail);
+        } else if p.variant == edits::TREE_CACTUS {
+            draw_cactus(b, pal, obs, lx, ly, h, p.x, p.y, cactus_height(gx, gy) * p.size, p.size, detail);
+        } else {
+            let (ts, swamp, th, gx, gy) = placed_tree(p.variant, p.x, p.y, height_scale, p.size);
+            draw_tree(b, pal, obs, lx, ly, h, p.x, p.y, &ts, swamp, th, gx, gy, detail);
+            if detail {
+                let n = obs.len();
+                obs[n - 1].grown = 1 + p.variant;
+                obs[n - 1].size = p.size;
+            }
+        }
+    }
+    b.mat = mat;
 }
 
 pub fn add_scatter(b: &mut Batch, ctx: &Ctx, pal: &Pal, hn: &[f32; 121], obs: &mut Vec<Obstacle>, cx: i32, cy: i32, detail: bool, empty: &mut Vec<(i32, i32)>) {
@@ -243,115 +424,24 @@ pub fn add_scatter(b: &mut Batch, ctx: &Ctx, pal: &Pal, hn: &[f32; 121], obs: &m
                     continue;
                 }
             }
-            b.mat = MAT_PLAIN;
-            let seed_h = roll(gx, gy, 24);
-            if !detail {
-                if is_tree {
-                    let ts = tree_style(x, y, hs);
-                    let swamp = bi == SWAMP;
-                    let th = if swamp { ts.height * 1.15 } else { ts.height };
-                    let col = far_colour(pal, ts.kind, swamp, ts.tint);
-                    if ts.kind == PINE && !swamp {
-                        far_pine(b, lx, ly, h, th, (ts.canopy_r / ts.height).min(0.6) * th, col);
-                    } else {
-                        let trunk_col = if swamp { pal.cypress_trunk } else { pal.trunk };
-                        far_broadleaf(b, lx, ly, h, th, 0.4 * th, col, ts.trunk_r, trunk_col);
-                    }
-                } else if is_cactus {
-                    let ch = cactus_height(gx, gy);
-                    prism(b, lx, ly, h - 3.0, 9.0, ch, 5, true, pal.saguaro);
-                } else {
-                    let r = 18.0 + 40.0 * seed_h;
-                    let sq = 0.65 + 0.3 * roll(gx, gy, 25);
-                    let shade = 0.85 + 0.25 * roll(gx, gy, 26);
-                    b.mat = MAT_ROCK;
-                    cone(b, lx, ly, h, r * 1.15, r * (0.1 + sq), 4, tinted(pal.rock, shade));
-                }
+            // an edit file's removals: last, so that a cell emptied by one holds nothing else either (no bush)
+            if ctx.edits.gone(if is_rock { edits::ROCK } else { edits::TREE }, x, y) {
                 continue;
             }
+            b.mat = MAT_PLAIN;
             if is_tree {
                 let ts = tree_style(x, y, hs);
                 let swamp = bi == SWAMP;
-                let trunk_col = if swamp { pal.cypress_trunk } else { pal.trunk };
                 let th = if swamp { ts.height * 1.15 } else { ts.height };
-                // the richer look draws the same tree with more shape (foliage.rs); its envelope and obstacle are the plain tree's
-                if !pal.rich {
-                    b.mat = MAT_BARK;
-                    prism(b, lx, ly, h - 4.0, ts.trunk_r, ts.trunk_h * 1.15 + 4.0, 4, false, trunk_col);
-                    b.mat = MAT_FOLIAGE;
-                }
-                let mut tree = Obstacle::circle(KIND_TRUNK, x, y, ts.trunk_r, h - 4.0, h + ts.trunk_h * 1.15);
-                if ts.kind == PINE && !swamp {
-                    if pal.rich {
-                        foliage::pine(b, pal, lx, ly, h, &ts, gx, gy);
-                    } else {
-                        for i in 0..3 {
-                            let c = tinted(pal.canopy[i], ts.tint);
-                            cone(b, lx, ly, h + ts.layer_z[i], ts.layer_r[i], ts.layer_h * 1.1, 6, c);
-                        }
-                    }
-                    tree.crown_r = ts.layer_r[0];
-                    tree.crown_z0 = h + ts.layer_z[0];
-                    tree.crown_top = h + ts.layer_z[2] + ts.layer_h * 1.1;
-                } else {
-                    let mut reach: f64 = 0.0;
-                    let mut lo: f64 = 1.0e9;
-                    let mut hi: f64 = -1.0e9;
-                    let mut blobs = [[0.0f64; 5]; 4];
-                    for i in 0..4 {
-                        let bl = if ts.kind == PINE { scaled_blob(i, th / 116.0) } else { ts.blobs[i] };
-                        let tone = if bl[4] > 0.5 { 1 } else { 0 };
-                        let base_col = if swamp {
-                            pal.cypress[tone]
-                        } else if ts.kind == AUTUMN {
-                            pal.autumn[tone]
-                        } else {
-                            pal.leaf[tone]
-                        };
-                        let k = th / ts.height;
-                        blobs[i] = bl;
-                        if !pal.rich {
-                            blob(b, lx + bl[0], ly + bl[1], h + bl[2] * k, bl[3] * k, bl[3] * k * 0.85, bl[3] * k, 5, (gx * 31 + gy * 17 + (i as i32)) as u32, tinted(base_col, ts.tint));
-                        }
-                        reach = reach.max((bl[0] * bl[0] + bl[1] * bl[1]).sqrt() + bl[3] * k);
-                        lo = lo.min(bl[2] * k - bl[3] * k * 0.7);
-                        hi = hi.max(bl[2] * k + bl[3] * k * 0.85);
-                    }
-                    if pal.rich {
-                        foliage::broadleaf(b, pal, lx, ly, h, &ts, &blobs, swamp, th, gx, gy);
-                    }
-                    tree.crown_r = reach;
-                    tree.crown_z0 = h + lo;
-                    tree.crown_top = h + hi;
-                }
-                obs.push(tree);
+                draw_tree(b, pal, obs, lx, ly, h, x, y, &ts, swamp, th, gx, gy, detail);
             } else if is_cactus {
-                let ch = cactus_height(gx, gy);
-                prism(b, lx, ly, h - 3.0, 9.0, ch, 5, true, pal.saguaro);
-                prism(b, lx + 16.0, ly + 4.0, h + ch * 0.35, 5.5, ch * 0.4, 4, true, pal.saguaro);
-                obs.push(Obstacle::circle(KIND_TRUNK, x, y, 9.0, h - 3.0, h + ch));
+                draw_cactus(b, pal, obs, lx, ly, h, x, y, cactus_height(gx, gy), 1.0, detail);
             } else {
-                let r = 18.0 + 40.0 * seed_h;
-                let sq = 0.65 + 0.3 * roll(gx, gy, 25);
-                b.mat = MAT_ROCK;
-                let shade = 0.85 + 0.25 * roll(gx, gy, 26);
-                let rz = r * (0.8 + 0.3 * roll(gx, gy, 27));
-                let seed = (gx * 13 + gy * 7) as u32;
-                if pal.rich {
-                    boulder(b, lx, ly, h + r * 0.1, r, r * sq, rz, seed, tinted(pal.rock, shade * 0.86));
-                    // a piece or two that broke off it: too small to stop anybody
-                    for k in 0..2u32 {
-                        let s = r * (0.17 + 0.09 * jit(seed ^ 41, k));
-                        let a = (jit(seed ^ 43, k) * 3.14159) as f32;
-                        let (px, py) = (lx + (cos(a) as f64) * (r + s), ly + (sin(a) as f64) * (rz + s));
-                        let ph = surf(hn, px, py);
-                        boulder(b, px, py, ph + s * 0.1, s, s * 0.7, s * 0.8, seed.wrapping_add(7 + k), tinted(pal.rock, shade * 0.80));
-                    }
-                } else {
-                    blob(b, lx, ly, h + r * 0.1, r, r * sq, rz, 6, seed, tinted(pal.rock, shade));
-                }
-                obs.push(Obstacle::circle(KIND_ROCK, x, y, r * 0.9, h, h + r * 0.1 + r * sq));
+                draw_rock(b, pal, hn, obs, lx, ly, h, x, y, 18.0 + 40.0 * roll(gx, gy, 24), gx, gy, detail);
             }
         }
+    }
+    if ctx.edits.places.len() > 0 {
+        add_placed(b, ctx, pal, hn, obs, cx, cy, detail, hs);
     }
 }

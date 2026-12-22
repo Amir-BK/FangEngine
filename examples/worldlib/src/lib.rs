@@ -12,6 +12,7 @@ pub mod chunk;
 pub mod clock;
 pub mod collide;
 pub mod drivetrain;
+pub mod editfile;
 pub mod farforest;
 pub mod farhouses;
 pub mod farmap;
