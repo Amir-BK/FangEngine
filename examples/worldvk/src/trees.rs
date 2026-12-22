@@ -11,16 +11,17 @@
 // the same in every map that holds it), so baking a new map does not touch it; a new seed (or the relief switch) drops them all.
 //
 // A tile reads airfields (and organic towns' plans) that cost milliseconds each the first time, several to a tile. Building does not do that
-// work: a wanted tile whose things are not cached yet waits (worldlib's tile_ready), and at most one of them is made a frame, among the
-// three kinds and only in a frame in which the chunk streaming placed no airfield ahead of need; other wanted tiles are built meanwhile. So
-// a stand-in can appear a few frames later, never different. While the host fills the view nothing waits.
+// work: a wanted tile whose things are not cached yet waits (`ready`, with worldlib's tile_ready), and at most one step of an airfield's
+// placement (worldgen::airfield) or one town plan is made a frame, among the three kinds and only in a frame in which the chunk streaming
+// took no such step ahead of need; other wanted tiles are built meanwhile. So a stand-in can appear some frames later, never different.
+// While the host fills the view nothing waits.
 //
 // No double trees and no hole: every chunk of the view has its own trees (detailed, or the far variant's, which are the stand-in's shape
 // where the real tree will be: scatter.rs), so tree.vert leaves out a stand-in whose chunk is in the square of chunks that are built right
 // now (the view's square once streaming has caught up; smaller while it has not, so ground whose chunk is still missing keeps its
 // stand-ins), by the number `ring` that draw_trees passes; whole tiles that are covered are not built at all.
 //
-// The same code keeps the distant houses (kind 1: worldlib's farhouses decides where they stand; the shape is a box with a gable roof, drawn by
+// The same code keeps the distant houses and the airfields' hangars (kind 1: worldlib's farhouses decides where they stand; the shape is a box with a gable roof, drawn by
 // the same pipeline in tree.vert's house mode). They have no thinning bands (a house is drawn at its size at any distance), and every chunk of
 // the view square has its real houses, detailed or not, so the ring is the built square less its outer chunk: a stand-in is left
 // out when its middle is within `rad - 1` chunks, and a real house is never more than a chunk from its lot's middle, so there is no gap; the
@@ -71,7 +72,7 @@ pub struct TreeField {
     organic: bool,
     pub radius: f64, // game units
     roads_radius: f64, // game units: kind 2 builds the ordinary roads of the tiles within this, the airfields only beyond
-    pub clear_air: bool, // kind 0: leave the spots near an airfield's surfaces free (FANG_VK_ROADS on)
+    pub clear_air: bool, // kind 0: leave the spots near an airfield's surfaces free, as the chunks do (on; a tile waits for its airfields)
     reach: i32,      // tiles from the camera's tile that the array has to hold each way
     w: i32,          // the array's width in tiles
     tiles: Vec<Tile>,
@@ -101,7 +102,7 @@ pub struct TreeField {
     window_us: u64,
     window_frames: u64,
     window_worst: u64,
-    made: u64,          // airfields and town plans made so that this kind's tiles could be built (not in the building times)
+    made: u64,          // airfield steps and town plans made so that this kind's tiles could be built (not in the building times)
     worst_made_us: u64, // the longest of them
 }
 
@@ -181,7 +182,7 @@ impl TreeField {
             organic: false,
             radius: radius,
             roads_radius: rkm * 1000.0 / 0.03,
-            clear_air: false,
+            clear_air: true,
             reach: reach,
             w: w,
             tiles: vec![blank; (w * w) as usize],
@@ -227,7 +228,7 @@ impl TreeField {
     }
 
     // Between frames, before begin_frame: drops what is out of range, builds the nearest wanted tiles (a count a frame). `layer` is the far
-    // map in use; `fill` is true while the host is filling the view; `may_make` is the frame's one airfield or town plan (see the header).
+    // map in use; `fill` is true while the host is filling the view; `may_make` is the frame's one airfield step or town plan (see the header).
     pub fn update(&mut self, gpu: &mut Gpu, game: &mut Game, layer: &Layer, fill: bool, may_make: &mut bool) {
         let t0 = Instant::now();
         self.frames += 1;
@@ -357,16 +358,30 @@ impl TreeField {
         }
     }
 
-    // Are the airfields and town plans that `build` will read for this tile cached? (If not, maybe makes one: farforest::tile_ready.)
+    // Are the airfields and town plans that `build` will read for this tile cached? (If not, maybe works on one: a step of a missing
+    // airfield here, a town plan in farforest::tile_ready, which would place a whole airfield in the frame if it found one missing.)
     fn ready(&self, game: &mut Game, tx: i32, ty: i32, band: i32, may_make: &mut bool) -> bool {
         let seed = game.world.seed;
         let (air, margin) = if self.kind == 0 {
-            (self.clear_air, -1.0)
+            // band 0 reads the organic towns' plans within 1800 units (farforest.rs: TileGround)
+            (self.clear_air, if band == 0 { 1800.0 } else { -1.0 })
         } else if self.kind == 1 {
             (true, farhouses::PLAN_MARGIN)
         } else {
             (true, if band == 0 { farroads::PLAN_MARGIN } else { -1.0 })
         };
+        if air {
+            let x0 = (tx as f64) * TILE_GU;
+            let y0 = (ty as f64) * TILE_GU;
+            let c = &mut game.world.cache;
+            if let Some(t) = c.air.missing(&seed, x0, y0, x0 + TILE_GU, y0 + TILE_GU) {
+                if *may_make {
+                    c.air.step(&seed, &mut c.towns, &mut c.lakes, &t);
+                    *may_make = false;
+                }
+                return false;
+            }
+        }
         tile_ready(&seed, &mut game.world.cache, tx, ty, air, margin, may_make)
     }
 
@@ -393,7 +408,7 @@ impl TreeField {
                 hi = hi.max(t.y);
             }
             // a sphere round the tile's trees in the tile's own frame (renderer units): the square 80 across, the heights, a tree
-            // (a house's frame starts MARGIN_GU out from the tile's corner, and a house is at most 12 units tall and 5 across; a road
+            // (a house's frame starts MARGIN_GU out from the tile's corner, and a house or hangar is at most 12 units tall and 7 from its middle; a road
             // strip is at most 10 units from its middle, which is in the tile, and lifted a little more)
             let half = (TILE_GU * 0.005) as f32;
             let shift = if self.kind == 1 { (farhouses::MARGIN_GU * 0.01) as f32 } else { 0.0 };
@@ -460,7 +475,7 @@ impl TreeField {
     pub fn report(&self) {
         let n = self.frames.max(1);
         eprintln!(
-            "worldvk: distant {}: {} tiles built ({} stand-ins), {} tiles and {} stand-ins live at the end; building {} us a frame on average, the worst frame {} us ({} us after the first second, {} frames over 8 ms); airfields and town plans made first: {} (the longest {} us, not in the building times); drawn per frame (before the ring cull in the vertex shader): {} on average, {} at most (SPAN {} units)",
+            "worldvk: distant {}: {} tiles built ({} stand-ins), {} tiles and {} stand-ins live at the end; building {} us a frame on average, the worst frame {} us ({} us after the first second, {} frames over 8 ms); airfield steps and town plans made first: {} (the longest {} us, not in the building times); drawn per frame (before the ring cull in the vertex shader): {} on average, {} at most (SPAN {} units)",
             self.name(),
             self.built_tiles,
             self.built_trees,
@@ -527,21 +542,12 @@ fn cone(out: &mut Vec<Vertex>, y0: f32, r: f32, y1: f32, col: Color) {
     }
 }
 
-// The one shape every distant house is drawn as, in the units tree.vert's house mode expects: x and z from -1 to 1 (half the width, half the
-// depth), y 0 at the floor, 1 at the eaves and 2 at the ridge (along x). Walls the palette's four near-whites' mean (alpha 255); the roof
-// (alpha 0: the record's tint colours it): two slopes. Fourteen triangles, each wound so that its own normal faces outwards.
+// The one shape every distant house and hangar is drawn as, in the units tree.vert's house mode expects: x and z from -1 to 1 (half the
+// width, half the depth), y 0 at the floor, 1 at the eaves and 2 at the ridge (along x). The walls and gables (alpha 255: the record's tint
+// colours them), and the two slopes four times, once in each roof colour of the palette (alpha = its index: the house mode keeps the
+// record's). Twenty-six triangles, ten of them drawn twice over for nothing, each wound so that its own normal faces outwards.
 fn house_shape(game: &Game) -> Vec<Vertex> {
-    let w = &game.world.pal.walls;
-    let mut r: u32 = 0;
-    let mut g: u32 = 0;
-    let mut b: u32 = 0;
-    for i in 0..4 {
-        r += w[i].r as u32;
-        g += w[i].g as u32;
-        b += w[i].b as u32;
-    }
-    let wall = [(r / 4) as u8, (g / 4) as u8, (b / 4) as u8, 255];
-    let roof = [255u8, 255, 255, 0];
+    let wall = [255u8, 255, 255, 255];
     let mut v: Vec<Vertex> = Vec::new();
     // front and back walls (z = 1, -1), then the sides (x = 1, -1) with their gables
     let p = |x: f32, y: f32, z: f32| Vec3::new(x, y, z);
@@ -556,10 +562,14 @@ fn house_shape(game: &Game) -> Vec<Vertex> {
         face(&mut v, [p(x, 1.0, -1.0), p(x, 1.0, 1.0), p(x, 2.0, 0.0)], p(x, 0.0, 0.0), wall);
     }
     // the two slopes: normals (0, 1, +-1) in the unit shape
-    for s in [1.0f32, -1.0f32].iter() {
-        let z = *s;
-        face(&mut v, [p(-1.0, 1.0, z), p(1.0, 1.0, z), p(1.0, 2.0, 0.0)], p(0.0, 1.0, z), roof);
-        face(&mut v, [p(-1.0, 1.0, z), p(1.0, 2.0, 0.0), p(-1.0, 2.0, 0.0)], p(0.0, 1.0, z), roof);
+    for k in 0..4 {
+        let c = game.world.pal.roofs[k];
+        let roof = [c.r, c.g, c.b, k as u8];
+        for s in [1.0f32, -1.0f32].iter() {
+            let z = *s;
+            face(&mut v, [p(-1.0, 1.0, z), p(1.0, 1.0, z), p(1.0, 2.0, 0.0)], p(0.0, 1.0, z), roof);
+            face(&mut v, [p(-1.0, 1.0, z), p(1.0, 2.0, 0.0), p(-1.0, 2.0, 0.0)], p(0.0, 1.0, z), roof);
+        }
     }
     v
 }

@@ -28,6 +28,8 @@
 // beyond the chunks (FANG_VK_HOUSES=0 leaves them out), and the distant roads: flat strips of road, runway and apron on the far ground (FANG_VK_ROADS=0
 // leaves them out, and with them the forest's clearance round the airfields; FANG_VK_ROADS_KM=k is the radius of the ordinary roads, default 6, the runways
 // and aprons go as far as the trees). With FANG_VK_FAR=1 the starting view is 24 chunks unless FANG_VK_VIEW says otherwise.
+// Measuring (offscreen, tools/check-pop.sh): FANG_VK_FILL=1 (the first frame builds the whole view and its stand-ins), FANG_VK_RANGE=n (in frame n the
+// fog runs from the eye to RANGE_END and is black, the sky too; from frame n + 1 it is white: white minus black is each pixel's distance).
 
 use std::time::Instant;
 
@@ -56,6 +58,7 @@ mod trees;
 const DEFAULT_WIDTH: i32 = 1280;
 const DEFAULT_HEIGHT: i32 = 720;
 const FAR_VIEW: i32 = 24; // the starting view with FANG_VK_FAR=1 (and no FANG_VK_VIEW)
+const RANGE_END: f32 = 800.0; // FANG_VK_RANGE: the distance (renderer units) at which the fog is complete
 const DEFAULT_VIEW: i32 = 8; // chunks each way; the software world starts at 6, and a frame this size is still fast enough
 const DEFAULT_MAX_VIEW: i32 = 48; // the farthest -/+ goes (FANG_VK_MAXVIEW, at most 64)
 const DEFAULT_DETAIL: i32 = 16; // chunks within this distance get everything, farther ones the far variant (FANG_VK_DETAIL)
@@ -171,6 +174,7 @@ struct FarView {
     baker: FarBaker,
     color: usize,
     height: usize,
+    lakes: usize, // the lake table (farmap::Layer::lakes)
     kind: u32,
     bytes: Vec<u8>,
     depth: bool,  // FANG_VK_TREES: the pass writes the depth of the ground it finds (far.frag)
@@ -226,6 +230,10 @@ impl FarView {
             Ok(t) => t,
             Err(e) => fail("texture_create", e),
         };
+        let lakes = match gpu.texture_create(4 * farmap::LAKE_REGIONS as i32, farmap::LAKE_REGIONS as i32, FORMAT_R8G8B8A8_UNORM) {
+            Ok(t) => t,
+            Err(e) => fail("texture_create", e),
+        };
         let pal = &game.world.pal;
         let wc = pal.c(pal.water_deep);
         let sc = pal.c(mix3(pal.water_shallow, pal.water_deep, 0.25));
@@ -234,6 +242,7 @@ impl FarView {
             baker: FarBaker::new(),
             color: color,
             height: height,
+            lakes: lakes,
             kind: kind,
             bytes: Vec::new(),
             depth: env_on("FANG_VK_TREES"),
@@ -257,7 +266,7 @@ impl FarView {
         let t = Instant::now();
         fv.bake_whole(gpu, game);
         fv.first_ms = (micros(t) as f64) / 1000.0;
-        if let Err(e) = gpu.far_set(fv.color, fv.height) {
+        if let Err(e) = gpu.far_set(fv.color, fv.height, fv.lakes) {
             fail("far_set", e);
         }
         eprintln!(
@@ -280,7 +289,7 @@ impl FarView {
         (game.ox + (game.cam_pos.x as f64) * 100.0, game.oy + (game.cam_pos.z as f64) * 100.0)
     }
 
-    // The maps in use go to the GPU (both, in the one gap between frames).
+    // The maps in use go to the GPU (all three, in the one gap between frames).
     fn upload(&mut self, gpu: &mut Gpu) {
         let t = Instant::now();
         farmap::pack_height(&self.baker.front, self.kind, &mut self.bytes);
@@ -288,6 +297,9 @@ impl FarView {
             fail("texture_upload", e);
         }
         if let Err(e) = gpu.texture_upload(self.color, &self.baker.front.color) {
+            fail("texture_upload", e);
+        }
+        if let Err(e) = gpu.texture_upload(self.lakes, &self.baker.front.lakes) {
             fail("texture_upload", e);
         }
         self.highest = (self.baker.front.highest() * 0.01) as f32 + 0.05;
@@ -376,13 +388,16 @@ impl FarView {
         push4(&mut b, (ux - rad * 10.0) as f32, (uz - rad * 10.0) as f32, (ux + (rad + 1.0) * 10.0) as f32, (uz + (rad + 1.0) * 10.0) as f32);
         push4(&mut b, 20.0, if self.depth { 1.0 } else { 0.0 }, camera.near, camera.far);
         push4(&mut b, self.shallow[0], self.shallow[1], self.shallow[2], 0.0);
+        // where the maps' corner lies in the first region of the lake table
+        let region = worldgen::zones::REGION;
+        push4(&mut b, ((l.ox - (l.ox / region).floor() * region) * 0.01) as f32, ((l.oy - (l.oy / region).floor() * region) * 0.01) as f32, 0.0, 0.0);
         gpu.draw_far(&b);
     }
 
     fn report(&self) {
         let n = self.steps.max(1);
         eprintln!(
-            "worldvk: far terrain: {} background bakes ({} frames each, {} us a frame on average, the worst {} us; the swap, two uploads, the worst {} us), {} whole bakes (the last {} us)",
+            "worldvk: far terrain: {} background bakes ({} frames each, {} us a frame on average, the worst {} us; the swap, three uploads, the worst {} us), {} whole bakes (the last {} us)",
             self.bakes,
             (farmap::N + FAR_ROWS - 1) / FAR_ROWS,
             self.step_us / n,
@@ -434,6 +449,7 @@ struct Scene {
     air_placed: bool,     // the host placed an airfield ahead of need this frame: the stand-ins make nothing (trees.rs)
     light: Vec3,          // towards the sun
     cars: cardraw::CarDraw, // FANG_CARS=1: the cars on the GPU
+    range: u8,            // FANG_VK_RANGE: this frame shows distance, 1 in black, 2 in white (0: the usual picture)
 }
 
 impl Scene {
@@ -468,6 +484,7 @@ impl Scene {
             tree_far: if env_on("FANG_VK_FAR") && env_on("FANG_VK_TREES") { trees::far_plane() } else { 0.0 },
             light: sun_direction(env_on("FANG_VK_FAR")),
             cars: cardraw::CarDraw::new(),
+            range: 0,
         }
     }
 
@@ -544,7 +561,7 @@ impl Scene {
             }
         }
         if self.trees_on {
-            // the stand-in trees beyond the chunks: tiles are kept between frames (before begin_frame: they upload); one airfield or town
+            // the stand-in trees beyond the chunks: tiles are kept between frames (before begin_frame: they upload); one airfield step or town
             // plan a frame is made for them (trees.rs)
             let mut may_make = !self.air_placed;
             if self.trees.is_none() {
@@ -574,9 +591,17 @@ impl Scene {
             Some(fv) => fv.radius,
             None => 0.0,
         };
-        let env = environment(game.reach, far_radius, self.light);
         gpu.look_origin(game.ox * 0.01, game.oy * 0.01);
         gpu.look_time(game.seconds); // the waves of the richer look's water
+        let mut env = environment(game.reach, far_radius, self.light);
+        if self.range > 0 {
+            let c = if self.range == 1 { Color::rgb(0, 0, 0) } else { Color::rgb(255, 255, 255) };
+            env.fog_color = c;
+            env.sky_top = c;
+            env.sun_glow = 0.0;
+            env.fog_start = 0.0;
+            env.fog_end = RANGE_END;
+        }
         if let Err(e) = gpu.begin_frame(&self.camera, &env) {
             fail("begin_frame", e);
         }
@@ -912,6 +937,12 @@ fn run_offscreen(width: i32, height: i32) {
     if let Ok(v) = std::env::var("FANG_VK_TIMING") {
         timing.on = v == "1";
     }
+    let fill = env_on("FANG_VK_FILL");
+    let range_at = match env_number("FANG_VK_RANGE") {
+        Some(n) => n,
+        None => 0,
+    };
+    let mut frame: i64 = 0;
 
     loop {
         let input = match host.poll() {
@@ -925,6 +956,14 @@ fn run_offscreen(width: i32, height: i32) {
         let t = Instant::now();
         game.update_horde(&input);
         timing.sim += micros(t);
+        frame += 1;
+        if fill {
+            game.world.stream(game.ccx, game.ccy, game.world.radius, 0);
+            scene.tree_fill = true;
+        }
+        if range_at > 0 && frame >= range_at {
+            scene.range = if frame == range_at { 1 } else { 2 };
+        }
 
         let t = Instant::now();
         scene.upload(&mut gpu, &mut game);
@@ -1182,7 +1221,7 @@ struct WindowStats {
     lag_frames: u64, // frames with anything unbuilt inside the view
     view_tris: u64,  // triangles of the loaded chunks inside the view (before culling), summed over frames
     view_chunks: u64,
-    build_max_us: u64,    // the longest single chunk build, and the longest airfield placement
+    build_max_us: u64,    // the longest single chunk build, and the longest airfield step
     air_max_us: u64,
     filled_frames: u64,   // frames after the view was first full (the lag statistics count these only)
     plain_sum: u64, // chunks in the far variant inside the detail radius (waiting for their upgrade), summed over frames, and the most at once
@@ -1336,7 +1375,7 @@ fn run_window(width: i32, height: i32, explicit_size: bool) {
         if let Err(e) = window.poll() {
             fail("window", e);
         }
-        // Windows keeps `poll` inside its own loop while the window is dragged or resized: that time is not a frame's, so the
+        // `poll` returns during a drag or resize too (window_win.rs); if the window system still holds it, that time is not a frame's, so the
         // clock starts again (no long step, and nothing in the frame times)
         if micros(t) > STALL_US {
             last = Instant::now();
@@ -1440,7 +1479,7 @@ fn run_window(width: i32, height: i32, explicit_size: bool) {
         screen.update(&input, &game);
         let game_us = micros(t);
         // the chunks beyond the 3 x 3: for about stream_ms a frame, the nearest missing one (or the nearest of the wrong variant) first, and at least
-        // one; the airfields the view can touch are placed here too, one a frame (a few milliseconds each)
+        // one; the airfields the view can touch are placed here too, one step of a placement a frame (worldgen::airfield)
         let t = Instant::now();
         let mut built_now: u64 = 0;
         let mut air_us: u64 = 0;
@@ -1607,7 +1646,7 @@ fn run_window(width: i32, height: i32, explicit_size: bool) {
     let n = stats.frames.max(1);
     let mean = stats.sum_ms / (n as f64);
     eprintln!(
-        "worldvk: summary: {} | present {} | {} frames ({} measured) | frame time mean {:.2} ms ({:.1} fps) worst {:.2} ms | per frame us: poll {} game {} upload {} record {} hud {} fence-wait {} acquire {} submit {} present {} | horde us: sim {} prepare {} pose {} fill {} (prepare, pose and fill are part of record) | far view: stream {} us, {} chunks built ({:.1}/s), longest chunk build {} us, longest airfield placement {} us, unbuilt frontier lag (after the view was first full) mean {:.2} max {:.2} chunks ({} of {} frames behind), chunks inside the detail radius still in the far variant mean {} max {}, in view {} chunks {} triangles, pool {} blocks {} MB reserved {} MB used (view {}, max {}, detail {}) | {} triangles drawn | swapchain rebuilt {} times, now {}x{} | frame {}x{} (made again {} times, {}) | input: keys seen {:#x} buttons seen {} mouse travel dx {} dy {} wheel {}",
+        "worldvk: summary: {} | present {} | {} frames ({} measured) | frame time mean {:.2} ms ({:.1} fps) worst {:.2} ms | per frame us: poll {} game {} upload {} record {} hud {} fence-wait {} acquire {} submit {} present {} | horde us: sim {} prepare {} pose {} fill {} (prepare, pose and fill are part of record) | far view: stream {} us, {} chunks built ({:.1}/s), longest chunk build {} us, longest airfield step {} us, unbuilt frontier lag (after the view was first full) mean {:.2} max {:.2} chunks ({} of {} frames behind), chunks inside the detail radius still in the far variant mean {} max {}, in view {} chunks {} triangles, pool {} blocks {} MB reserved {} MB used (view {}, max {}, detail {}) | {} triangles drawn | swapchain rebuilt {} times, now {}x{} | frame {}x{} (made again {} times, {}) | input: keys seen {:#x} buttons seen {} mouse travel dx {} dy {} wheel {}",
         gpu.device_name(),
         gpu.present_mode_name(),
         frame,
