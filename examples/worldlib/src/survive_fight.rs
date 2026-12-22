@@ -14,7 +14,7 @@ use survival::needs::SWING_COST;
 use survival::senses::{NOISE_MELEE, NOISE_SHOT};
 use survival::weapon;
 
-use crate::character::{wrap_angle, Boom, Character};
+use crate::character::{LEVEL_TILT, wrap_angle, Boom, Character};
 use crate::onslaught::Tracer;
 use crate::survive::{Aim, EventKind, Step, Survival, CHEST};
 use crate::survive_held::{self, Holding, Overlay, HAND_R, PALM};
@@ -194,7 +194,11 @@ impl Survival {
     }
 
     pub fn fight_step(&mut self, s: &Step, world: &mut World, ch: &mut Character, boom: &mut Boom) {
-        boom.shoulder = true;
+        if !boom.shoulder {
+            // a new boom: the life begins, or the player got out of a car or was moved
+            boom.shoulder = true;
+            boom.tilt = LEVEL_TILT;
+        }
         let dt = s.dt;
         let before = self.fight.cooldown;
         // a cooldown that runs out within a step is owed to the next one, so that a held button keeps the weapon's own rate

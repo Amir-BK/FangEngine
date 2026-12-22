@@ -395,8 +395,9 @@ const NEAR_UP: f32 = 8.0;
 const NEAR_PIVOT: f32 = 30.0;
 // Survival's aim (Boom::shoulder): as close, but over the right shoulder, so that the figure is out of the cross-hair's way and the gun is seen
 const AIM_RIGHT: f32 = 27.0;
-const AIM_UP: f32 = 12.0;
+const AIM_UP: f32 = 15.0; // the same angle over the length as BOOM_UP, so that the cross-hair keeps its place when the aim begins
 const AIM_PIVOT: f32 = 46.0;
+pub const LEVEL_TILT: f32 = -0.13; // the tilt survival starts with: nearly level, the cross-hair on a zombie down the street
 const BOOM_MIN_T: f32 = 0.15;
 const CLEARANCE: f64 = 10.0; // game units kept between the camera and the ground
 // Indoors in an open house (world.houses): a shorter boom, more to the right and lower, over the shoulder, blended in as the figure
