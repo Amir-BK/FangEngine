@@ -98,6 +98,7 @@ What differs from the design above, or was not said there:
   therefore stand inside a placed thing. The ground a removed path, drive, paving or bed covered stays as bare as it was.
   The grass and leaf litter of the ground cover follow what stands there: they grow where a tree was and keep off a placed thing.
 - **A placed tree** is remembered on its obstacle (`Obstacle::grown`, `size`), because the ground cover makes a tree's leaf sprays again from the trunk.
+- **To see them:** placed dressing needs the richer look (`FANG_VK_LOOK=1`) and cars need `FANG_CARS=1`.
 - **A placed thing faces `turn`:** a lamp's arm, a mailbox's flag, a shed's door, a bench's front, a car's nose. A bench is the street's kind, a sign a roadside one.
 - **A car the player took** that the file had placed is forgotten when the edits are replaced; a generated one stays taken.
 - **`editcheck`** exits 1 for warnings and 2 for a wrong file. `things` leaves out bushes (no line can name one) and wires (they go with their pole).

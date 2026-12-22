@@ -32,6 +32,18 @@ fn standing(w: &mut World, cars: &mut Cars, cx: i32, cy: i32) -> usize {
     n
 }
 
+// Does a car stand at (x, y) in the chunk?
+fn stands_at(w: &World, cx: i32, cy: i32, x: f64, y: f64) -> bool {
+    if let Some(i) = w.get(cx, cy) {
+        for o in w.slots[i].obs.iter() {
+            if o.kind == KIND_CAR && (o.x - x).abs() < 1.0 && (o.y - y).abs() < 1.0 {
+                return true;
+            }
+        }
+    }
+    false
+}
+
 pub fn run(t: &mut Tally) {
     let look = Look::new();
     let mut w = things::world_for(0, false, false);
@@ -97,8 +109,9 @@ pub fn run(t: &mut Tally) {
     t.check(start == all && boarded && after == all - 1, &format!("in the game: {} cars stand in the chunk, the player takes one", start));
     same::edit(&mut w, &format!("remove car {} {}\nplace car sedan {} {}\n", other.x.round(), other.y.round(), ox + 500.0, oy + 500.0));
     let edited = standing(&mut w, &mut cars, cx, cy);
-    t.check(edited == all - 1, "with another removed and one placed the taken one does not come back");
+    let placed = stands_at(&w, cx, cy, ox + 500.0, oy + 500.0);
+    t.check(edited == all - 1 && placed && !stands_at(&w, cx, cy, taken.x, taken.y) && !stands_at(&w, cx, cy, other.x, other.y), "with another removed and one placed: the placed one stands, the taken and the removed ones do not");
     w.set_edits(edits::Edits::none());
     let without = standing(&mut w, &mut cars, cx, cy);
-    t.check(without == all - 1, "and without the edits it is still taken");
+    t.check(without == all - 1 && !stands_at(&w, cx, cy, taken.x, taken.y) && stands_at(&w, cx, cy, other.x, other.y), "without the edits the removed one is back and the taken one is still taken");
 }

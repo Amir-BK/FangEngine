@@ -106,6 +106,10 @@ fn wires(t: &mut Tally, w: &mut World) {
                 let mut asked = Vec::new();
                 townprops::list_props(&ctx, cx, cy, &mut asked);
                 t.check(same_props(&asked, &here), "a neighbour's context lists the edited chunk the same");
+                // and from the chunk on the other side, the farthest from the removal
+                let ctx = Ctx::new(&seed, &mut w.cache, 2 * cx - ex, 2 * cy - ey);
+                townprops::list_props(&ctx, cx, cy, &mut asked);
+                t.check(same_props(&asked, &here), "so does the context of the neighbour on the far side of the removal");
                 return;
             }
         }

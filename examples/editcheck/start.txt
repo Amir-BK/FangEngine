@@ -1,5 +1,6 @@
 # The start town of dead-signal with a few things changed by hand (docs/design/edits.md).
-# Try it: FANG_EDITS=examples/editcheck/start.txt   Check it: bash tools/edits.sh check examples/editcheck/start.txt
+# Try it: FANG_VK_LOOK=1 FANG_CARS=1 FANG_EDITS=examples/editcheck/start.txt (without the first two no dressing and no cars show)
+# Check it: bash tools/edits.sh check examples/editcheck/start.txt
 world dead-signal grid
 
 # taken away

@@ -113,8 +113,9 @@ fn seg_dist(x: f64, y: f64, ax: f64, ay: f64, bx: f64, by: f64) -> f64 {
     (dx * dx + dy * dy).sqrt()
 }
 
-// A context keeps the edits this far round its chunk: the neighbour it may be asked about, and a wire's far end.
-const EDIT_REACH: f64 = 1200.0;
+// A context keeps the edits this far round its chunk: the neighbour it may be asked about (1000), and the far end of a wire that
+// starts in that neighbour (480 more).
+const EDIT_REACH: f64 = 1500.0;
 
 // What the generators keep between chunks: the town grids and the lake shapes.
 pub struct Cache {
