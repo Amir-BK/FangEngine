@@ -15,8 +15,11 @@
 //  * an organic street, the airfield's track: the centre line is cut where it crosses a chunk line (and into pieces of at most 1,000
 //    units), so a strip is as wide as the street and square at its ends; against the chunks' slanted cut the seam is out by at most the
 //    street's half width;
-//  * the runway and the apron are wide, so they are cut into cells of about 250 units in their own frame, each owned by its middle's chunk
-//    (the seam is out by half a cell at most).
+//  * the runway and the apron are wide, so they are cut into cells of about 250 units in their own frame, which stay until every chunk
+//    they reach into is drawn (worldvk's trees.rs), so that no ground shows between them and the chunks' own tarmac. The chunks level an
+//    airfield, the far map does not: where its ground is higher, it meets the chunks' tarmac in a green step, and a look along the ground
+//    sees the step's face. So a cell on such ground is there twice, on the ground and at the height of the chunks' tarmac: the far pass
+//    writes no depth inside the chunk view, so the second one shows in the step's face, and beyond it is hidden under the ground.
 // Every strip is a little larger than its exact size (a unit, rounded up to 4), so neighbours overlap and nothing between them shows (all
 // the strips of a kind have one colour and one normal's direction, so an overlap shows nothing; where tree.vert widens a thin strip and
 // draws it see-through, an overlap can be a little stronger).
@@ -222,8 +225,9 @@ fn strip_line(layer: &Layer, out: &mut Vec<TreeInst>, ox: f64, oy: f64, ax: f64,
     }
 }
 
-// A rectangle in the frame of an axis (ux, uy): centre (cx, cy), half length hl along it, half width hw across, cut into cells of about CELL.
-fn cells(layer: &Layer, out: &mut Vec<TreeInst>, ox: f64, oy: f64, cx: f64, cy: f64, ux: f64, uy: f64, hl: f64, hw: f64, col: [u8; 3], extra: f64) {
+// A rectangle in the frame of an axis (ux, uy): centre (cx, cy), half length hl along it, half width hw across, cut into cells of about CELL. `alt`:
+// the height the chunks level it to.
+fn cells(layer: &Layer, out: &mut Vec<TreeInst>, ox: f64, oy: f64, cx: f64, cy: f64, ux: f64, uy: f64, hl: f64, hw: f64, alt: f64, col: [u8; 3], extra: f64) {
     let r = (hl * hl + hw * hw).sqrt();
     if cx + r < ox || cx - r >= ox + TILE_GU || cy + r < oy || cy - r >= oy + TILE_GU {
         return;
@@ -236,9 +240,25 @@ fn cells(layer: &Layer, out: &mut Vec<TreeInst>, ox: f64, oy: f64, cx: f64, cy: 
         for i in 0..nu {
             let u = -hl + cl * (2.0 * (i as f64) + 1.0);
             let v = -hw + cw * (2.0 * (j as f64) + 1.0);
+            let n = out.len();
             emit(layer, out, ox, oy, cx + ux * u - uy * v, cy + uy * u + ux * v, ux, uy, cl, cw, col, extra, true);
+            // and again at the height the chunks have it, right after, where the far ground is above that (`is_level`)
+            if out.len() > n {
+                let mut t = out[n];
+                let level = (alt + extra * 0.5).max(0.0).min(65535.0) as u16;
+                if t.y > level {
+                    t.y = level;
+                    t.size = 0;
+                    out.push(t);
+                }
+            }
         }
     }
+}
+
+// Is record k the copy of the cell before it at the height the chunks have it (`cells`)?
+pub fn is_level(recs: &[TreeInst], k: usize) -> bool {
+    k > 0 && recs[k].w & 128 != 0 && recs[k].x == recs[k - 1].x && recs[k].z == recs[k - 1].z && recs[k].w == recs[k - 1].w
 }
 
 fn rgb(c: Color) -> [u8; 3] {
@@ -280,10 +300,10 @@ pub fn build_tile(seed: &Seed, cache: &mut Cache, layer: &Layer, pal: &Pal, tx: 
     cache.air.near(seed, &mut cache.towns, &mut cache.lakes, ox, oy, x1, y1, &mut airfields);
     for k in 0..airfields.len() {
         let af = airfields[k];
-        cells(layer, out, ox, oy, af.cx, af.cy, af.dx, af.dy, HALF_LEN, HALF_WID, rgb(pal.runway), 0.0);
+        cells(layer, out, ox, oy, af.cx, af.cy, af.dx, af.dy, HALF_LEN, HALF_WID, af.alt, rgb(pal.runway), 0.0);
         let ap = af.apron();
         let ac = af.world(ap[0], ap[1]);
-        cells(layer, out, ox, oy, ac.0, ac.1, af.dx, af.dy, ap[2], ap[3], rgb(pal.apron), LIFT_APRON);
+        cells(layer, out, ox, oy, ac.0, ac.1, af.dx, af.dy, ap[2], ap[3], af.alt, rgb(pal.apron), LIFT_APRON);
         let m = if organic { 1 } else { 0 };
         if af.has_track[m] {
             let t = af.track[m];
