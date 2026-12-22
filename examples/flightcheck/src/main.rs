@@ -588,14 +588,14 @@ fn check_x(r: &mut Report) {
     let (e, t, _u) = p.camera(CameraKind::Chase);
     let (e2, _t2, _u2) = p.camera(CameraKind::Cockpit);
     let (e3, _t3, _u3) = p.camera(CameraKind::FlyBy);
-    let ok = (e - t).length() > 5.0 && (e2 - p.pos).length() < 6.0 && (e3 - p.pos).length() > 5.0;
+    let ok = (e - t).length() > 5.0 && (e2 - p.drawn_pos()).length() < 6.0 && (e3 - p.drawn_pos()).length() > 5.0;
     let rd = p.readouts();
     let hd_ok = (rd.heading_deg - 1.0 * 180.0 / PI).abs() < 0.5;
     r.check(
         "x",
         ok && hd_ok && rd.on_ground == false && atan2(1.0, 1.0) > 0.78 && GRAVITY > 9.8,
         "cameras and instruments of a parked plane",
-        &format!("heading {} deg, eye of the cockpit view {} m from the centre of gravity", fx(rd.heading_deg, 1), fx((e2 - p.pos).length(), 2)),
+        &format!("heading {} deg, eye of the cockpit view {} m from the centre of gravity", fx(rd.heading_deg, 1), fx((e2 - p.drawn_pos()).length(), 2)),
     );
 }
 

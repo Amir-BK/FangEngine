@@ -35,7 +35,7 @@ pub struct Chunk {
     pub hn: [f32; 121], // mesh height of every node, game units
     pub lift: Vec<u8>,  // how far the road surface stands above the terrain in each 20-unit cell (LIFT_N x LIFT_N), 0 off the roads
     pub obs: Vec<Obstacle>, // what stops a walker or an aeroplane here: houses that reach into the chunk, trees, rocks, the hangar
-    pub detail: bool, // built with everything (false: the far variant: trees as two cones, plain houses, asphalt only)
+    pub detail: bool, // built with everything (false: the far variant: simple trees and rocks, asphalt only)
     pub tris: u32, // triangles of `land` when it was built (it may be dropped after an upload)
     // Walk-in houses (all empty and false with the switch off): the houses this chunk draws that may be opened, those it was built with
     // rooms, and whether it was built as the variant with rooms. Mesh and walls change together because both are here.
@@ -187,8 +187,9 @@ fn smooth_ground(b: &mut Batch, ctx: &Ctx, look: &Look, pal: &Pal, hn: &[f32; 12
     }
 }
 
-// `detail` false builds the far variant: the same terrain and water, trees as the distant forest's two-cone shape, no rocks, no kerbs, dashes, doors or windows (houses are
-// plain boxes with roofs, roads asphalt only, airfields without their markings).
+// `detail` false builds the far variant: the same terrain, water and airfields, trees in a few faces of the same silhouette and mean
+// colour, rocks as four-sided pyramids, roads asphalt only (no kerbs or dashes). Houses are plain
+// boxes with roofs (the richer look: with their windows).
 pub fn build(seed: &Seed, cache: &mut Cache, look: &Look, pal: &Pal, cx: i32, cy: i32, detail: bool) -> Chunk {
     build_with(seed, cache, look, pal, cx, cy, detail, false, false, &Vec::new())
 }
@@ -299,7 +300,7 @@ pub fn build_with(seed: &Seed, cache: &mut Cache, look: &Look, pal: &Pal, cx: i3
     town::add_roads(&mut b, &ctx, pal, &ch.hn, &mut lift, cx, cy, detail);
     town::add_organic_roads(&mut b, &ctx, pal, &ch.hn, &mut lift, cx, cy, detail);
     let mut obs: Vec<Obstacle> = Vec::new();
-    airfield::add_airfields(&mut b, &ctx, pal, &ch.hn, &mut lift, &mut obs, cx, cy, detail);
+    airfield::add_airfields(&mut b, &ctx, pal, &ch.hn, &mut lift, &mut obs, cx, cy);
     ch.lift = lift;
     if houses && detail {
         town::openable_lots(&ctx, cx, cy, &mut ch.lots);
