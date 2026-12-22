@@ -74,7 +74,7 @@ done frames=120 checks=2 failed=0 pixels=9f31c0de
 - Input: `down`, `pressed` (this frame), `released`, mouse motion, buttons and wheel, for the keys of FANG v2 as an enum.
 - Collisions as pure functions: point, circle, rectangle (2D); sphere, box, ray (3D).
 - Seeded random numbers (`app.random(lo, hi)`), time (`dt`, `time`, `frame`), colours, sin and cos that are the same on every build.
-- Not there, and said so in the documentation: textures, sound, files, networking.
+- Not there, and said so in the documentation: textures, sound, files, networking. (Sound came after the first version: below.)
 
 ## Warnings (each once per name, then a count)
 
@@ -95,3 +95,31 @@ program. Whatever a reader would have to guess is a fault in the page.
 - Two example programs (one 2D, one 3D), each with a script that passes, and the same text and pixels from the rustc and the Rattle build.
 - Every warning has a program in the check that triggers it, and a run of the examples triggers none.
 - An agent given only the README writes a new small game whose checks pass. (The lead runs this one.)
+
+## Sound
+
+The author cannot hear, so every sound is also text. Calls, in the style of the drawing calls:
+
+| Call | Meaning |
+|---|---|
+| `app.play(sound)` | start it once. `sound` is a ready one (`Sound::JUMP COIN HIT SHOOT EXPLOSION CLICK WIN LOSE BOUNCE POWERUP`) or a made one |
+| `app.play_loop(sound)` | repeat until stopped; calling it again while it loops only sets volume and pitch, so it may be called every frame |
+| `app.stop(sound)`, `app.stop_all()` | end what plays; silent if nothing does |
+| `app.volume(v)`, `app.pitch(p)` | said before `play` or `play_loop`, as `turn` is before a shape |
+| `app.sound(name, Tone) -> Sound` | a made one: wave, start and end frequency, length, attack, fade, volume |
+| `app.music(name, wave, beat, "C4 E4 . G4:2") -> Sound` | a line of notes as one sound |
+| `app.load_sound("x.wav") -> Sound` | a 16-bit PCM WAV; a bad file is a clear error and exit 2 |
+
+The mix is mono, 44100 Hz, 735 samples a script frame; whole-number sums, so a script gives the same bytes in every rustc and Rattle
+build. Text: one `sound frame= name= length= peak= loudness= hz=` line for each start and `stop` for each end, all measured from the
+samples (peak and the loudest 50 ms in percent of full scale, frequency from the zero crossings); `playing` lines in `look`;
+`expect sound.coin 3` counts starts and `expect playing.engine true` asks what sounds now; `--run S --wav F` writes the whole mix, and
+the last line gains `sounds=` and a hash. Warnings: `too loud` (the sum is cut off), `silent`, `started every frame` (5 frames in a
+row). A sound starts at most once a frame, at most 32 play at a time.
+
+The device is `fangsound`, a crate of its own behind three `Backend` methods that do nothing by default: winmm on Windows, fed from the
+frame loop with about 50 ms queued, no thread and no lock. `FANG_SOUND=0` opens none, `FANG_SOUND_VOLUME=0` sends zeros, and a hidden
+window always sends zeros. A program that makes no sound prints what it printed before.
+
+Left out: Linux output (the WSL distro has no libasound to try a `dlopen` against, and untried device code is worse than none), stereo and
+position, a master volume, filters and effects, recording, streaming long files (a WAV is held in memory, 5 minutes at most).
