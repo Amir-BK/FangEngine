@@ -264,7 +264,7 @@ fn melee_stance(h: Holding, f: &Frame) -> Stance {
         let arms = Overlay { on: true, twist: -0.3 * side, weight: weight, right: right, left: left };
         return Stance { arms: arms, follow: true, forward: f.front, up: y };
     }
-    let (grips, dirs, twist): ([Vec3; 4], [Vec3; 4], [f32; 4]) = if h.weapon == weapon::BAT {
+    let (grips, dirs, twist) = if h.weapon == weapon::BAT {
         // from over the right shoulder across to the left
         ([f.at(0.22, -0.02, 0.15), f.at(0.2, -0.08, 0.42), f.at(-0.13, -0.14, 0.3), f.at(-0.12, -0.24, 0.24)],
          [f.at(0.75, 0.55, -0.35), f.at(0.55, 0.15, 0.8), f.at(-0.95, 0.12, 0.15), f.at(-0.8, -0.2, 0.4)],
@@ -451,10 +451,12 @@ pub fn build_weapon(b: &mut Batch, w: u8, o: Vec3, forward: Vec3, up: Vec3) {
     }
 }
 
-// Everything added since triangle `from` is lit from above, whatever way it faces (a flame has no shaded side).
-fn flame(b: &mut Batch, from: usize) {
+// Everything added since triangle `from` gets one normal, whatever way it faces (a flame has no shaded side). It points back along
+// the shot and up: the software renderer culls by the normal, and the shooter's camera is behind the muzzle, often below it.
+fn flame(b: &mut Batch, from: usize, forward: Vec3) {
+    let n = (Vec3::new(0.0, 0.5, 0.0) - forward).normalized();
     for t in from..b.normals.len() {
-        b.normals[t] = Vec3::new(0.0, 1.0, 0.0);
+        b.normals[t] = n;
     }
 }
 
@@ -476,7 +478,7 @@ pub fn build_flash(b: &mut Batch, o: Vec3, forward: Vec3, size: f32) {
         quad(b, p, c);
         quad(b, [p[0], p[3], p[2], p[1]], c);
     }
-    flame(b, from);
+    flame(b, from, x);
     b.mat = MAT_PLAIN;
 }
 

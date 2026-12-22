@@ -12,7 +12,7 @@ use survival::senses::{self, Mind, NOISE_MELEE, NOISE_SHOT};
 use survival::weapon;
 use worldlib::game::Game;
 use worldlib::housewalk::{to_world, HouseWalk};
-use worldlib::obstacle::Obstacle;
+use worldlib::obstacle::{Obstacle, KIND_CAR, KIND_TRUNK};
 use worldlib::survive::{EventKind, CHEST};
 use worldlib::survive_fight::Fight;
 
@@ -523,6 +523,68 @@ fn check_start(c: &mut Check) {
     report(&g);
 }
 
+// A car or a tree's trunk put between the two, in the chunk's own list, stops a bullet and a blow; taken away again, both land.
+fn check_cover(c: &mut Check, g: &mut Game, yaw: f32) {
+    let cases: [(u8, u8, f64, &str); 4] = [
+        (weapon::PISTOL, KIND_CAR, 220.0, "a car stops a bullet"),
+        (weapon::PISTOL, KIND_TRUNK, 220.0, "a trunk stops a bullet"),
+        (weapon::BAT, KIND_CAR, 70.0, "a car stops a blow"),
+        (weapon::BAT, KIND_TRUNK, 70.0, "a trunk stops a blow"),
+    ];
+    for k in 0..cases.len() {
+        let (w, kind, far, what) = cases[k];
+        let gun = weapon::def(w).gun;
+        let hold = if gun { BUTTON_RIGHT } else { 0 };
+        let mut unharmed = false;
+        let mut lands = false;
+        for covered in 0..2 {
+            arm(g, w);
+            put(g, foe::WALKER, yaw, far);
+            g.boom.yaw = yaw;
+            if gun {
+                aim_at(g, 34.0, hold);
+            } else {
+                wait(g, 30, 0, 0);
+            }
+            let x = g.ch.x - (sin(yaw) as f64) * far * 0.5;
+            let y = g.ch.y - (cos(yaw) as f64) * far * 0.5;
+            let z = g.ch.z;
+            let chunk = g.world.get((x / 1000.0).floor() as i32, (y / 1000.0).floor() as i32);
+            let at = match chunk {
+                Some(i) => i,
+                None => return c.line(false, "the chunk between is there"),
+            };
+            let had = g.world.slots[at].obs.len();
+            if covered == 0 {
+                // thick: the shot leaves from the camera's line, beside the figure
+                let mut o = Obstacle::circle(kind, x, y, 30.0, z - 5.0, z + 90.0);
+                if kind == KIND_CAR {
+                    // across the line
+                    o.ux = cos(yaw) as f64;
+                    o.uy = -(sin(yaw) as f64);
+                    o.hu = 40.0;
+                    o.hv = 8.0;
+                }
+                g.world.slots[at].obs.push(o);
+            }
+            let before = zombie_hp(g);
+            hold_still(g);
+            frame(g, &input(0, hold | BUTTON_LEFT));
+            if covered == 0 {
+                unharmed = seen(g, EventKind::Hit) == 0 && zombie_hp(g) == before;
+                g.world.slots[at].obs.truncate(had);
+            } else {
+                lands = seen(g, EventKind::Hit) > 0;
+            }
+            wait(g, 60, 0, 0);
+        }
+        if !(unharmed && lands) {
+            println!("      unharmed behind it {} hit without it {}", unharmed, lands);
+        }
+        c.line(unharmed && lands, what);
+    }
+}
+
 pub fn run(c: &mut Check) {
     check_start(c);
     let mut g = new_game();
@@ -530,6 +592,7 @@ pub fn run(c: &mut Check) {
     let yaw = clear_way(&mut g, 560.0);
     check_kills(c, &mut g, yaw);
     check_loading(c, &mut g);
+    check_cover(c, &mut g, yaw);
     check_noise(c, &mut g, yaw);
     check_spread(c, &mut g);
     check_hand(c, &mut g, yaw);
