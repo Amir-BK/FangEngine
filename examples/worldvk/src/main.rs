@@ -1515,6 +1515,7 @@ struct WindowStats {
 
 // a `poll` longer than this was a stall of the window system, not of a frame
 const STALL_US: u64 = 50_000;
+const STEP_MEAN: usize = 12; // frames in the time step's mean
 
 fn run_window(width: i32, height: i32, explicit_size: bool) {
     let vsync = match std::env::var("FANG_VK_VSYNC") {
@@ -1635,6 +1636,11 @@ fn run_window(width: i32, height: i32, explicit_size: bool) {
     };
     let mut log = frames::FrameLog::new(slow_ms, WARMUP_FRAMES, hist_after);
     let mut last_ms: f64 = 16.0;
+    // The time step is the mean of the last STEP_MEAN frame times, not the last one: with vertical sync the pictures are shown evenly spaced,
+    // while the measured times wander by a few ms, and a step that follows them makes the whole view shake at speed. A frame far from the
+    // mean (a hitch, another refresh rate) starts the mean again, so the game does not fall behind the clock.
+    let mut step_ms: [f64; STEP_MEAN] = [16.0; STEP_MEAN];
+    let mut step_at: usize = 0;
     // the clocks of the script and of FANG_VK_SECONDS start here, after the window, the device and the first chunks exist
     let run_start = Instant::now();
     let mut script_t0 = Instant::now();
@@ -1733,7 +1739,23 @@ fn run_window(width: i32, height: i32, explicit_size: bool) {
         }
         let poll_us = micros(t);
 
-        let dt = (last_ms.max(1.0).min(100.0) / 1000.0) as f32;
+        let now_ms = last_ms.max(1.0).min(100.0);
+        let mut mean_ms = 0.0;
+        for i in 0..STEP_MEAN {
+            mean_ms += step_ms[i];
+        }
+        mean_ms /= STEP_MEAN as f64;
+        if now_ms > mean_ms * 1.5 || now_ms < mean_ms * 0.5 {
+            for i in 0..STEP_MEAN {
+                step_ms[i] = now_ms;
+            }
+            mean_ms = now_ms;
+        } else {
+            mean_ms += (now_ms - step_ms[step_at]) / (STEP_MEAN as f64);
+            step_ms[step_at] = now_ms;
+            step_at = (step_at + 1) % STEP_MEAN;
+        }
+        let dt = (mean_ms / 1000.0) as f32;
         let (wdx, wdy, wwheel) = window.take_mouse();
         let input = Input {
             keys: mask & !KEY_ESCAPE,
