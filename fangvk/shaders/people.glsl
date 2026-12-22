@@ -20,7 +20,7 @@ void lk_person(int mat, vec3 n, vec3 view, inout vec3 col, inout float wrap, ino
     } else {
         wrap = 0.15;
         col *= 1.0 + 0.8 * edge * edge;
-        spec = 0.26;
-        gloss = 22.0;
+        spec = 0.09; // more turns a flat lock of hair into a pale patch
+        gloss = 14.0;
     }
 }

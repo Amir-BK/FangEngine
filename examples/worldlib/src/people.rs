@@ -153,6 +153,15 @@ fn ring_point(j: usize, n: usize, hw: f32, hd: f32) -> (f32, f32) {
     (hw * spow(cos(a)), hd * spow(sin(a)))
 }
 
+fn to_byte(v: f32) -> u8 {
+    (v.max(0.0).min(1.0) * 255.0) as u8
+}
+
+// A point on the trunk: cm to the side of its middle, above a joint, and in front of the middle of the legs.
+fn on_trunk(x: f32, joint: Vec3, dy: f32, z: f32, k: f32, leg_z: f32) -> Vec3 {
+    Vec3::new(x * k, joint.y + dy * k, leg_z + z * k)
+}
+
 fn hash3(x: i32, y: i32, z: i32, seed: u32) -> f32 {
     let mut h = (x as u32).wrapping_mul(73856093) ^ (y as u32).wrapping_mul(19349663) ^ (z as u32).wrapping_mul(83492791) ^ seed;
     h = (h ^ (h >> 16)).wrapping_mul(0x7feb352d);
@@ -302,8 +311,7 @@ impl<'a> Maker<'a> {
         if region == R_SKIN && p.y > 0.82 {
             dirt *= 0.4;
         }
-        let byte = |v: f32| (v.max(0.0).min(1.0) * 255.0) as u8;
-        ([region, byte(blood), byte(dirt), part], material(region))
+        ([region, to_byte(blood), to_byte(dirt), part], material(region))
     }
 
     fn vertex(&mut self, rows: &[Row], r: usize, c: usize, region: u8, part: u8, normal: Vec3) -> u32 {
@@ -559,7 +567,6 @@ impl<'a> Maker<'a> {
         let b_lt = self.bone("LeftUpLeg");
         let b_rt = self.bone("RightUpLeg");
         let leg_z = (self.joint("LeftUpLeg").z + self.joint("RightUpLeg").z) * 0.5;
-        let at = |x: f32, joint: Vec3, dy: f32, z: f32, k: f32| Vec3::new(x * k, joint.y + dy * k, leg_z + z * k);
         // the back pockets, lying on the seat (half sizes there: 15.6 wide, the back 11.2 to 12.4 behind the legs)
         for si in 0..2 {
             let s = if si == 0 { 1.0f32 } else { -1.0 };
@@ -569,18 +576,18 @@ impl<'a> Maker<'a> {
                 let mut p: Vec<Vec3> = Vec::new();
                 for i in 0..2 {
                     let (x, dy, deep) = corners[if r == 0 { i } else { 3 - i }];
-                    p.push(at(x * s, hips, dy, back_z(x / 15.9, deep) - 0.75, k));
+                    p.push(on_trunk(x * s, hips, dy, back_z(x / 15.9, deep) - 0.75, k, leg_z));
                 }
-                let axis = at(6.0 * s, hips, -4.0, 0.0, k);
+                let axis = on_trunk(6.0 * s, hips, -4.0, 0.0, k, leg_z);
                 list.push(Row { p: p, axis: axis, bone: b_hips, left: b_lt, right: b_rt, weight: 0.2 * (r as f32), crease: false });
             }
             self.grid(&list, false, &[R_STITCH], 0, [false, false]);
         }
         // the buckle at the front, a loop of the belt at the back and the buttons of the shirt
-        self.panel(at(0.0, hips, 4.5, 10.0, k), 5.6, 4.2, 1.0, b_hips, R_METAL, 0);
-        self.panel(at(0.0, hips, 4.5, -11.3, k), 2.2, 4.6, -1.0, b_hips, R_STITCH, 0);
-        self.panel(at(0.0, spine, 8.0, 9.3, k), 1.2, 1.2, 1.0, b_spine, R_IRIS, 0);
-        self.panel(at(0.0, spine1, 7.0, 9.7, k), 1.2, 1.2, 1.0, b_spine1, R_IRIS, 0);
+        self.panel(on_trunk(0.0, hips, 4.5, 10.0, k, leg_z), 5.6, 4.2, 1.0, b_hips, R_METAL, 0);
+        self.panel(on_trunk(0.0, hips, 4.5, -11.3, k, leg_z), 2.2, 4.6, -1.0, b_hips, R_STITCH, 0);
+        self.panel(on_trunk(0.0, spine, 8.0, 9.3, k, leg_z), 1.2, 1.2, 1.0, b_spine, R_IRIS, 0);
+        self.panel(on_trunk(0.0, spine1, 7.0, 9.7, k, leg_z), 1.2, 1.2, 1.0, b_spine1, R_IRIS, 0);
     }
 
     // A collar that stands round the back and sides of the neck and folds out, open at the throat.
@@ -611,8 +618,8 @@ impl<'a> Maker<'a> {
         // the points of the fold at the throat
         for si in 0..2 {
             let s = if si == 0 { 1.0f32 } else { -1.0 };
-            let at = |x: f32, dy: f32, z: f32| Vec3::new(x * self.k * s, neck.y + dy * self.k, leg_z + z * self.k);
-            let p = [at(1.6, 4.0, 4.6), at(7.0, 2.4, 6.2), at(5.6, -3.4, 8.9), at(1.8, 0.0, 7.4)];
+            let k = self.k;
+            let p = [on_trunk(1.6 * s, neck, 4.0, 4.6, k, leg_z), on_trunk(7.0 * s, neck, 2.4, 6.2, k, leg_z), on_trunk(5.6 * s, neck, -3.4, 8.9, k, leg_z), on_trunk(1.8 * s, neck, 0.0, 7.4, k, leg_z)];
             self.plate(p, Vec3::new(0.2 * s, 0.4, 1.0), b, R_SHIRT, PART_COLLAR);
         }
     }
@@ -737,8 +744,9 @@ impl<'a> Maker<'a> {
     // A hair cut: a shell over the skull from the crown down to the cut's hairline, in flat locks of uneven thickness.
     fn hair(&mut self, cut: u8, part: u8, grow: f32) {
         let b = self.bone("Head");
-        let n = if self.detail == 2 { 16 } else if self.detail == 1 { 8 } else { 6 };
-        let steps = if self.detail == 2 { 6 } else if self.detail == 1 { 3 } else { 2 };
+        // as many sides as the skull has at this detail (the player's aside): flats that do not line up with it show scalp
+        let n = if self.detail == 2 { 16 } else if self.detail == 1 { 10 } else { 7 };
+        let steps = if self.detail == 2 { 6 } else if self.detail == 1 { 4 } else { 3 };
         let step = 2.0 * PI / (n as f32);
         let crown = 26.4 + grow * 0.6; // clear of the skull's top, 25.4
         let mut list: Vec<Row> = Vec::new();
@@ -761,14 +769,26 @@ impl<'a> Maker<'a> {
                 let lock = if j % 2 == 0 { 1.0f32 } else { -1.0 };
                 let wild = if self.crowd { 1.8 } else { 0.9 };
                 let low = hairline(cut, from_front) - lock * if cut == PART_CREST { 0.0 } else { wild };
-                // two rings close to the crown, so that no flat face cuts into the round of the skull, the rest down to the hairline
+                // Two rings close to the crown, so that no flat face cuts into the round of the skull. The crowd's coarse shells
+                // also need one where the skull is widest: a straight face from the crown to the nape would run inside it.
                 let second = if low > 20.0 { (25.0 + low) * 0.5 } else { 21.0 };
-                let h = if steps == 2 {
-                    if i == 1 { 23.0 } else { low }
-                } else if i == 1 {
-                    25.0
+                let h = if self.detail == 2 {
+                    if i == 1 {
+                        25.0
+                    } else {
+                        second + (low - second) * ((i - 2) as f32) / ((steps - 2) as f32)
+                    }
                 } else {
-                    second + (low - second) * ((i - 2) as f32) / ((steps - 2) as f32)
+                    let upper = if self.detail == 0 { 23.0 } else { 21.0 };
+                    if i == steps {
+                        low
+                    } else if i == steps - 1 {
+                        if low < 11.0 { 13.0 } else { (upper + low) * 0.5 }
+                    } else if i == 1 && self.detail == 1 {
+                        25.0
+                    } else {
+                        upper
+                    }
                 };
                 let (hw, hd, back) = skull_at(h.min(24.6));
                 let tuft = if cut == PART_CREST || self.detail == 0 { 0.0 } else { (hash3(i as i32, j as i32, 7, 9) - 0.35) * 1.5 };
@@ -848,7 +868,7 @@ impl<'a> Maker<'a> {
 
     fn cap(&mut self) {
         let b = self.bone("Head");
-        let n = if self.detail == 1 { 12 } else { 5 };
+        let n = if self.detail == 1 { 10 } else { 7 };
         let mut list: Vec<Row> = Vec::new();
         let heights: [f32; 4] = [29.0, 26.2, 21.0, 16.5];
         for i in 0..4 {
@@ -863,8 +883,8 @@ impl<'a> Maker<'a> {
         self.grid(&list, true, &[R_CAP], PART_CAP, [true, false]);
         // the peak, seen from above and below
         let (_hw, hd, _back) = skull_at(17.0);
-        let at = |x: f32, dy: f32, z: f32| self.skull(17.4) + self.cm(x, dy, z);
-        let p = [at(-8.6, 0.0, hd * 0.75), at(-6.4, -0.7, hd + 8.0), at(6.4, -0.7, hd + 8.0), at(8.6, 0.0, hd * 0.75)];
+        let brim = self.skull(17.4);
+        let p = [brim + self.cm(-8.6, 0.0, hd * 0.75), brim + self.cm(-6.4, -0.7, hd + 8.0), brim + self.cm(6.4, -0.7, hd + 8.0), brim + self.cm(8.6, 0.0, hd * 0.75)];
         self.plate(p, Vec3::new(0.0, 1.0, 0.1), b, R_CAP, PART_CAP);
         self.plate(p, Vec3::new(0.0, -1.0, 0.0), b, R_CAP, PART_CAP);
     }
@@ -877,8 +897,11 @@ impl<'a> Maker<'a> {
         let leg_z = (self.joint("LeftUpLeg").z + self.joint("RightUpLeg").z) * 0.5;
         let x = Vec3::new(1.0, 0.0, 0.0);
         let z = Vec3::new(0.0, 0.0, 1.0);
-        let at = |dy: f32, dz: f32| Vec3::new(neck.x, neck.y + dy * self.k, leg_z + dz * self.k);
-        let rows = [self.ring(at(4.0, -9.5), x, z, n, 7.0, 3.0, b), self.ring(at(-3.0, -14.0), x, z, n, 12.0, 5.6, b), self.ring(at(-12.0, -14.6), x, z, n, 8.0, 3.4, b)];
+        let k = self.k;
+        let top = Vec3::new(neck.x, neck.y + 4.0 * k, leg_z - 9.5 * k);
+        let back = Vec3::new(neck.x, neck.y - 3.0 * k, leg_z - 14.0 * k);
+        let tip = Vec3::new(neck.x, neck.y - 12.0 * k, leg_z - 14.6 * k);
+        let rows = [self.ring(top, x, z, n, 7.0, 3.0, b), self.ring(back, x, z, n, 12.0, 5.6, b), self.ring(tip, x, z, n, 8.0, 3.4, b)];
         self.grid(&rows, true, &[R_TOP, R_SEAM], PART_HOOD, [true, true]);
     }
 
@@ -946,17 +969,16 @@ impl<'a> Maker<'a> {
         let across = (fwd - along * fwd.dot(along)).normalized();
         let thick = along.cross(across);
         let down = if thick.y > 0.0 { -thick } else { thick };
-        let h = |n: f32| wr + along * (n * k);
         let n = if self.detail == 2 { 8 } else { 5 };
         if self.detail == 0 {
-            self.tube(h(0.0), h(15.0), 4, 3.6, 8.0, 2.6, 5.6, bone, R_HAND, 0, [false, true]);
+            self.tube(wr + along * (0.0 * k), wr + along * (15.0 * k), 4, 3.6, 8.0, 2.6, 5.6, bone, R_HAND, 0, [false, true]);
             return;
         }
         // the palm
         let rows = [
-            self.ring(h(0.0), thick, across, n, 1.9, 3.3, bone),
-            self.ring(h(4.0), thick, across, n, 1.9, 4.6, bone),
-            self.ring(h(8.6), thick, across, n, 1.5, 4.5, bone),
+            self.ring(wr + along * (0.0 * k), thick, across, n, 1.9, 3.3, bone),
+            self.ring(wr + along * (4.0 * k), thick, across, n, 1.9, 4.6, bone),
+            self.ring(wr + along * (8.6 * k), thick, across, n, 1.5, 4.5, bone),
         ];
         self.grid(&rows, true, &[R_HAND], 0, [false, true]);
         if self.detail == 2 {
@@ -964,7 +986,7 @@ impl<'a> Maker<'a> {
             let lengths: [f32; 4] = [7.0, 8.2, 7.8, 6.0];
             for i in 0..4 {
                 let z = 3.3 - 2.2 * (i as f32);
-                let a = h(8.4) + across * (z * k);
+                let a = wr + along * (8.4 * k) + across * (z * k);
                 let m = a + along * (lengths[i] * 0.55 * k) + down * (0.7 * k);
                 let e = m + along * (lengths[i] * 0.4 * k) + down * (1.7 * k);
                 let rows = [self.ring(a, thick, across, 5, 1.05, 1.1, bone), self.ring(m, thick, across, 5, 0.98, 1.02, bone), self.ring(e, thick, across, 5, 0.7, 0.75, bone)];
@@ -972,16 +994,16 @@ impl<'a> Maker<'a> {
             }
         } else {
             // the fingers as one claw
-            let a = h(8.4);
+            let a = wr + along * (8.4 * k);
             let m = a + along * (4.4 * k) + down * (1.2 * k);
             let e = m + along * (2.6 * k) + down * (2.6 * k);
             self.tube(a, m, 4, 2.6, 8.4, 2.3, 7.8, bone, R_HAND, 0, [false, false]);
             self.tube(m, e, 4, 2.3, 7.8, 1.5, 6.4, bone, R_HAND, 0, [false, true]);
         }
         // the thumb, forward of the palm
-        let a = h(2.6) + across * (3.6 * k);
-        let m = h(6.0) + across * (6.0 * k) + down * (1.0 * k);
-        let e = h(9.4) + across * (6.4 * k) + down * (1.9 * k);
+        let a = wr + along * (2.6 * k) + across * (3.6 * k);
+        let m = wr + along * (6.0 * k) + across * (6.0 * k) + down * (1.0 * k);
+        let e = wr + along * (9.4 * k) + across * (6.4 * k) + down * (1.9 * k);
         self.tube(a, m, if self.detail == 2 { 6 } else { 4 }, 2.9, 3.0, 2.4, 2.5, bone, R_HAND, 0, [false, false]);
         self.tube(m, e, if self.detail == 2 { 6 } else { 4 }, 2.4, 2.5, 1.6, 1.7, bone, R_HAND, 0, [false, true]);
     }
