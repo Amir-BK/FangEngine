@@ -25,6 +25,7 @@ use fang::font;
 use fang::frame::Framebuffer;
 use fang::math::Vec3;
 
+use crate::clouds::{self, CloudPass};
 use crate::compute::{Compute, Device};
 use crate::mesh::{HordeInstance, TreeInstance, Vertex, INSTANCE_BYTES, TREE_INSTANCE_BYTES, VERTEX_BYTES};
 use crate::spv;
@@ -275,6 +276,7 @@ pub struct Gpu {
     horde_inst_cap: usize,   // how many instances fit
     horde_inst_used: usize,  // instances written this frame
     horde_verts: Vec<u32>,   // vertices in each pose region
+    cloud: CloudPass,        // the cloud layer (clouds.rs), off unless FANG_VK_CLOUDS=1
     bound_pipe: u32,         // which of the scenery pipelines is bound (BOUND_WORLD, BOUND_HORDE, BOUND_BLEND)
     hud_verts: Vec<HudVertex>,
     // windowed mode (all zero offscreen)
@@ -526,6 +528,7 @@ impl Gpu {
             copies: Vec::new(),
             in_frame: false,
             frame_pc: [0.0f32; 32],
+            cloud: CloudPass::off(),
             planes: [[0.0f32; 4]; 6],
             dynamic_overflow: false,
             work: Work { bytes: 0, blocks: 0, block_us: 0, flush_us: 0 },
@@ -548,6 +551,7 @@ impl Gpu {
         self.create_pipelines()?;
         self.create_dynamic_buffer()?;
         self.create_far()?;
+        self.create_clouds()?;
         self.compute.attach(Device { device: self.device, phys: self.phys, family: self.family, memory: self.mem, render_pass: self.render_pass, layout: self.layout, samples: self.samples, push_limit: self.push_limit });
         if self.windowed {
             self.create_sync()?;
@@ -1170,6 +1174,7 @@ impl Gpu {
             }
         }
         self.samples = s;
+        self.cloud.on = clouds::wanted(self.depth_format);
         self.staging = match std::env::var("FANG_VK_STAGING") {
             Ok(v) => v == "1",
             Err(_) => false,
@@ -1193,10 +1198,18 @@ impl Gpu {
             self.msaa_view = mv;
         }
         let aspect = if self.depth_format == FORMAT_D32_SFLOAT { IMAGE_ASPECT_DEPTH_BIT } else { IMAGE_ASPECT_DEPTH_BIT | IMAGE_ASPECT_STENCIL_BIT };
-        let (di, dm, dv) = self.create_image(self.depth_format, s, IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT, aspect)?;
+        let read_back = if self.cloud.on { IMAGE_USAGE_INPUT_ATTACHMENT_BIT } else { 0 };
+        let (di, dm, dv) = self.create_image(self.depth_format, s, IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | read_back, aspect)?;
         self.depth_image = di;
         self.depth_mem = dm;
         self.depth_view = dv;
+        if self.cloud.on {
+            let (w, h) = self.cloud.low_size(self.width, self.height);
+            let (li, lm, lv) = self.create_image_sized(FORMAT_R8G8B8A8_UNORM, SAMPLE_COUNT_1_BIT, IMAGE_USAGE_COLOR_ATTACHMENT_BIT | IMAGE_USAGE_SAMPLED_BIT, IMAGE_ASPECT_COLOR_BIT, w, h)?;
+            self.cloud.low_image = li;
+            self.cloud.low_mem = lm;
+            self.cloud.low_view = lv;
+        }
 
         let bytes = (self.width as u64) * (self.height as u64) * 4;
         let (rb, rm, _f) = self.create_buffer(bytes, BUFFER_USAGE_TRANSFER_DST_BIT, MEMORY_PROPERTY_HOST_VISIBLE_BIT | MEMORY_PROPERTY_HOST_COHERENT_BIT, 0)?;
@@ -1207,6 +1220,21 @@ impl Gpu {
     }
 
     // Releases what create_frame_images and create_framebuffer made (the device is idle).
+    // The half-size target of the cloud march and its framebuffer (all 0 without clouds). The GPU is idle.
+    fn destroy_cloud_target(&mut self) {
+        let d = self.device;
+        self.cloud.drop_framebuffer(d);
+        // SAFETY: the handles are 0 (a no-op) or were made from this device, which is idle
+        unsafe {
+            vkDestroyImageView(d, self.cloud.low_view, null());
+            vkDestroyImage(d, self.cloud.low_image, null());
+        }
+        let m = self.cloud.low_mem;
+        self.cloud.low_view = 0;
+        self.cloud.low_image = 0;
+        self.cloud.low_mem = 0;
+        self.free_memory(m);
+    }
     fn destroy_frame_targets(&mut self) {
         let d = self.device;
         // SAFETY (each call below): the handle is either 0 (a no-op) or was created from this device, which is idle
@@ -1219,6 +1247,7 @@ impl Gpu {
             vkDestroyImageView(d, self.color_view, null());
             vkDestroyImage(d, self.color_image, null());
         }
+        self.destroy_cloud_target();
         self.framebuffer = 0;
         self.depth_view = 0;
         self.depth_image = 0;
@@ -1242,6 +1271,11 @@ impl Gpu {
 
     fn create_render_pass(&mut self) -> Result<(), String> {
         let s = self.samples;
+        if self.cloud.on {
+            self.cloud.create_low_pass(self.device)?;
+            self.render_pass = self.cloud.render_pass(self.device, self.depth_format, s)?;
+            return Ok(());
+        }
         let msaa = s > 1;
         let color = VkAttachmentDescription {
             flags: 0,
@@ -1359,6 +1393,9 @@ impl Gpu {
         let r = unsafe { vkCreateFramebuffer(self.device, &finfo, null(), &mut fb) };
         vk("vkCreateFramebuffer", r)?;
         self.framebuffer = fb;
+        if self.cloud.on {
+            self.cloud.frame_targets(self.device, self.depth_view)?;
+        }
         Ok(())
     }
 
@@ -1694,7 +1731,7 @@ impl Gpu {
                 p_dynamic_state: &dstate as *const VkPipelineDynamicStateCreateInfo as *const u8,
                 layout: layout,
                 render_pass: self.render_pass,
-                subpass: 0,
+                subpass: self.cloud.overlay_subpass(),
                 base_pipeline_handle: 0,
                 base_pipeline_index: -1,
             },
@@ -1738,7 +1775,7 @@ impl Gpu {
                 p_dynamic_state: &dstate_blend as *const VkPipelineDynamicStateCreateInfo as *const u8,
                 layout: layout,
                 render_pass: self.render_pass,
-                subpass: 0,
+                subpass: self.cloud.overlay_subpass(),
                 base_pipeline_handle: 0,
                 base_pipeline_index: -1,
             },
@@ -1808,6 +1845,47 @@ impl Gpu {
         self.dyn_mem = m;
         self.dyn_ptr = self.map(m)?;
         Ok(())
+    }
+
+    // ---- clouds (clouds.rs) ----------------------------------------------------------------------------------------
+
+    // With FANG_VK_CLOUDS=1: the two noise textures, the parameter buffer and the pass itself.
+    fn create_clouds(&mut self) -> Result<(), String> {
+        if !self.cloud.on {
+            return Ok(());
+        }
+        let n = (clouds::WEATHER_N + 2) as i32;
+        let weather = self.texture_create(n, n, FORMAT_R8G8B8A8_UNORM)?;
+        self.texture_upload(weather, &clouds::weather_map())?;
+        let a = clouds::ATLAS_SIZE as i32;
+        let atlas = self.texture_create(a, a, FORMAT_R8G8B8A8_UNORM)?;
+        self.texture_upload(atlas, &clouds::noise_atlas())?;
+        let (b, m, _f) = self.create_buffer(clouds::PARAM_BYTES as u64, BUFFER_USAGE_UNIFORM_BUFFER_BIT, MEMORY_PROPERTY_HOST_VISIBLE_BIT | MEMORY_PROPERTY_HOST_COHERENT_BIT, 0)?;
+        self.cloud.ubo = b;
+        self.cloud.ubo_mem = m;
+        self.cloud.ubo_ptr = self.map(m)?;
+        let (wv, av) = (self.textures[weather].view, self.textures[atlas].view);
+        self.cloud.create(self.device, self.render_pass, self.samples, self.modules[2], self.sampler, wv, av)?;
+        self.cloud.frame_targets(self.device, self.depth_view)?;
+        Ok(())
+    }
+
+    // Is the cloud layer on (FANG_VK_CLOUDS=1)? Then the host gives its anchor each frame and lets the far pass write depth.
+    pub fn clouds_on(&self) -> bool {
+        self.cloud.on
+    }
+
+    // Where the renderer's origin lies in the world (renderer units) and the game's time in seconds (CloudPass::anchor).
+    pub fn cloud_anchor(&mut self, x: f64, z: f64, time: f64) {
+        self.cloud.anchor(x, z, time);
+    }
+
+    // Draws the clouds, once a frame, when the opaque scene is complete: before the see-through draw or the overlay.
+    fn cloud_pass(&mut self) {
+        if self.cloud.on && !self.cloud.done && self.in_frame {
+            self.cloud.record(self.cmd);
+            self.bound_pipe = BOUND_FAR; // not a scenery pipeline: the next one binds its own
+        }
     }
 
     // ---- textures and the far pass ---------------------------------------------------------------------------------
@@ -2925,6 +3003,9 @@ impl Gpu {
         sky[21] = l.y;
         sky[22] = l.z;
         sky[23] = env.sun_glow;
+        let eye = camera.position;
+        self.cloud.look([fwd.x, fwd.y, fwd.z], [right.x, right.y, right.z], [up.x, up.y, up.z], [tan_x, tan_y], [eye.x, eye.y, eye.z], near, far,
+            [l.x, l.y, l.z], clouds::SUN_COLOUR, env.ambient, [sky[4], sky[5], sky[6]], env.fog_start, env.fog_end, [sky[0], sky[1], sky[2]], self.samples);
 
         for k in 0..self.textures.len() {
             self.textures[k].rows_sent = false; // the frame before is done
@@ -2940,6 +3021,9 @@ impl Gpu {
         self.record_rows();
         // the queued compute dispatches go before the render pass (nothing queued: nothing recorded)
         self.compute.record(self.cmd);
+        if self.cloud.on {
+            self.cloud.record_low(self.cmd); // a render pass of its own
+        }
         let clears: [VkClearValue; 3] = [
             VkClearValue { v: [self.frame_pc[28], self.frame_pc[29], self.frame_pc[30], 1.0] },
             VkClearValue { v: [0.0, 0.0, 0.0, 0.0] },
@@ -3043,6 +3127,7 @@ impl Gpu {
 
     // Draws the overlay inside the render pass (so it is part of the picture that is read back or presented) and empties it.
     fn record_overlay(&mut self) {
+        self.cloud_pass();
         if self.hud_verts.is_empty() || !self.in_frame {
             self.hud_verts.clear();
             return;
@@ -3153,6 +3238,7 @@ impl Gpu {
         }
         // SAFETY: dyn_ptr maps DYNAMIC_BYTES bytes and the range [cursor, cursor + bytes) is inside them
         unsafe { std::ptr::copy_nonoverlapping(verts.as_ptr() as *const u8, self.dyn_ptr.add(self.dyn_cursor), bytes) };
+        self.cloud_pass();
         self.use_pipeline(BOUND_BLEND);
         self.push_frame(Vec3::ZERO);
         let c = (alpha as f32) / 255.0;
@@ -3957,6 +4043,10 @@ impl Drop for Gpu {
             self.destroy_buffer(b, m);
             let (b, m) = (self.far_buf, self.far_mem);
             self.destroy_buffer(b, m);
+            let (b, m) = (self.cloud.ubo, self.cloud.ubo_mem);
+            self.destroy_buffer(b, m);
+            self.destroy_cloud_target();
+            self.cloud.destroy(self.device);
             for i in 0..self.textures.len() {
                 if self.textures[i].live {
                     self.destroy_texture_image(i);

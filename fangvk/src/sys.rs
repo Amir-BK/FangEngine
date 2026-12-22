@@ -152,6 +152,7 @@ pub const IMAGE_TILING_OPTIMAL: u32 = 0;
 pub const IMAGE_LAYOUT_UNDEFINED: u32 = 0;
 pub const IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL: u32 = 2;
 pub const IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL: u32 = 3;
+pub const IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL: u32 = 4;
 pub const IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL: u32 = 5;
 pub const IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL: u32 = 6;
 pub const IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL: u32 = 7;
@@ -162,6 +163,7 @@ pub const IMAGE_USAGE_TRANSFER_DST_BIT: u32 = 2;
 pub const IMAGE_USAGE_SAMPLED_BIT: u32 = 4;
 pub const IMAGE_USAGE_COLOR_ATTACHMENT_BIT: u32 = 16;
 pub const IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT: u32 = 32;
+pub const IMAGE_USAGE_INPUT_ATTACHMENT_BIT: u32 = 128;
 
 pub const IMAGE_ASPECT_COLOR_BIT: u32 = 1;
 pub const IMAGE_ASPECT_DEPTH_BIT: u32 = 2;
@@ -205,7 +207,10 @@ pub const PIPELINE_STAGE_HOST_BIT: u32 = 16384;
 pub const PIPELINE_STAGE_VERTEX_INPUT_BIT: u32 = 4;
 pub const PIPELINE_STAGE_COMPUTE_SHADER_BIT: u32 = 2048;
 
+pub const ACCESS_INPUT_ATTACHMENT_READ_BIT: u32 = 16;
 pub const ACCESS_SHADER_READ_BIT: u32 = 32;
+pub const ACCESS_COLOR_ATTACHMENT_READ_BIT: u32 = 128;
+pub const ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT: u32 = 512;
 pub const ACCESS_COLOR_ATTACHMENT_WRITE_BIT: u32 = 256;
 pub const ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT: u32 = 1024;
 pub const ACCESS_TRANSFER_READ_BIT: u32 = 2048;
@@ -234,6 +239,7 @@ pub const COMPARE_OP_GREATER: u32 = 4;
 pub const STENCIL_OP_KEEP: u32 = 0;
 pub const BLEND_FACTOR_ZERO: u32 = 0;
 pub const BLEND_FACTOR_ONE: u32 = 1;
+pub const BLEND_FACTOR_ONE_MINUS_SRC_ALPHA: u32 = 7;
 pub const BLEND_FACTOR_CONSTANT_ALPHA: u32 = 12;
 pub const BLEND_FACTOR_ONE_MINUS_CONSTANT_ALPHA: u32 = 13;
 pub const BLEND_OP_ADD: u32 = 0;
@@ -250,6 +256,7 @@ pub const BORDER_COLOR_FLOAT_TRANSPARENT_BLACK: u32 = 0;
 pub const COMPARE_OP_NEVER: u32 = 0;
 pub const DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER: u32 = 1;
 pub const DESCRIPTOR_TYPE_UNIFORM_BUFFER: u32 = 6;
+pub const DESCRIPTOR_TYPE_INPUT_ATTACHMENT: u32 = 10;
 pub const DESCRIPTOR_TYPE_STORAGE_BUFFER: u32 = 7;
 
 // Byte offsets of the compute limits inside VkPhysicalDeviceLimits (whose struct here names only its first ten fields); the layout
@@ -1287,6 +1294,7 @@ unsafe extern "C" {
     pub fn vkQueueSubmit(queue: VkQueue, count: u32, submits: *const VkSubmitInfo, fence: u64) -> i32;
 
     pub fn vkCmdBeginRenderPass(cmd: VkCommandBuffer, info: *const VkRenderPassBeginInfo, contents: u32);
+    pub fn vkCmdNextSubpass(cmd: VkCommandBuffer, contents: u32);
     pub fn vkCmdEndRenderPass(cmd: VkCommandBuffer);
     pub fn vkCmdBindPipeline(cmd: VkCommandBuffer, bind_point: u32, pipeline: u64);
     pub fn vkCmdSetViewport(cmd: VkCommandBuffer, first: u32, count: u32, viewports: *const VkViewport);

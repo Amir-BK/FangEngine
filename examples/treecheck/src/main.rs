@@ -1,21 +1,22 @@
 // treecheck - do the distant forest's stand-ins (worldlib::farforest) stand where the chunks' trees (worldlib::scatter) do? Headless, with
 // rustc only: `bash tools/wsl.sh EXAMPLES=treecheck tools/build-rustc.sh`, then run build/treecheck-rustc in WSL (about a minute).
 //
-// Around a few places (open country, a country road, a grid town, the airfield, a mountain side), with grid and with organic towns,
-// relief on as in the flights, every chunk of 2 x 2 tiles is built as the game builds it and its trees are compared, spot by spot (one to a 200-unit cell),
+// Around a few places (a desert, a lake shore, open country, a country road, a grid town, the airfield, a mountain side, the flat at the start), with grid and with organic towns,
+// relief on as in the flights, every chunk of 2 x 2 tiles is built as the game builds it and its trees and saguaros are compared, spot by spot (one to a 200-unit cell),
 // with what build_tile says for band 0: `missing` = a tree of the chunk with no stand-in, `extra` = a stand-in where the chunk has no
-// tree. Each mismatch is put down to the rule that decided it. In the farther bands only `extra` counts (they thin the forest out), so
-// their stand-ins must be trees of the chunks too. What is left there and in band 0 is water and the tree line, which the chunks decide
-// by their own ground, and airfields, which worldvk does not ask the tiles to keep clear (`clear_air` false here as there). `print` is a hash of the chunks' own geometry and obstacles (both variants), to show that a
-// change here or in farforest.rs leaves the chunks as they were.
+// tree. Each mismatch is put down to the rule that decided it (`missing`: to the rule that the chunk's ground there comes close to).
+// In the farther bands only `extra` counts (they thin the forest out), so their stand-ins must be trees of the chunks too; the bracket
+// says by which rule they are not. Band 0 works out the chunks' own ground and should agree everywhere; the farther bands take water and
+// the tree line from the far map. Airfields are kept clear as worldvk asks (`clear_air`). `print` is a hash of the chunks' own geometry
+// and obstacles (both variants), to show that a change here or in farforest.rs leaves the chunks as they were.
 
-use worldgen::biome::{DESERT, SWAMP};
+use worldgen::biome::{field_weights, DESERT, SWAMP};
 use worldgen::colour::Look;
-use worldgen::hash::roll;
+use worldgen::hash::{roll, Seed};
 use worldgen::relief;
 use worldgen::roads::{connector, floor_div, hub, region_of, town_at, OMT};
 use worldgen::terrain::Ctx;
-use worldgen::zones::{spot_biome, zone_for_chunk, Lobes, ZONE_FOREST};
+use worldgen::zones::{lake_for_region, spot_biome, zone_for_chunk, Lobes, REGION, ZONE_FOREST};
 use worldlib::chunk::{self, surf, WATER_Y};
 use worldlib::farforest::{build_tile, TreeInst, BANDS, SPAN_GU, TILE_GU};
 use worldlib::farmap::FarBaker;
@@ -71,7 +72,6 @@ fn main() {
     let seed = world.seed;
     let look = Look::new();
     let mut baker = FarBaker::new();
-    baker.bake_now(&world.pal, &seed, 1610000.0, -230000.0);
 
     // the grid town nearest the country place
     let country = (1627130.0f64, -262805.0f64);
@@ -117,17 +117,50 @@ fn main() {
             break;
         }
     }
+    // the east shore of the first lake at or east of the country place's region
+    let mut lake = country;
+    let lrx = (country.0 / REGION).floor() as i32;
+    let lry = (country.1 / REGION).floor() as i32;
+    for k in 0..40 {
+        if let Some(l) = lake_for_region(&seed, lrx + k, lry) {
+            lake = (l.x + 0.7 * l.r, l.y);
+            break;
+        }
+    }
+    // the nearest desert: the first point, ring by ring round the country place, with nothing but desert across a tile and a half
+    let mut desert = country;
+    'rings: for ring in 1..400 {
+        for k in 0..32 {
+            let a = (k as f64) * 0.19634954084936207;
+            let x = country.0 + (ring as f64) * 8000.0 * a.cos();
+            let y = country.1 + (ring as f64) * 8000.0 * a.sin();
+            let mut all = true;
+            for c in 0..5 {
+                let px = x + if c == 1 { 12000.0 } else if c == 2 { -12000.0 } else { 0.0 };
+                let py = y + if c == 3 { 12000.0 } else if c == 4 { -12000.0 } else { 0.0 };
+                all = all && field_weights(seed.sh, px, py).desert >= 1.0;
+            }
+            if all {
+                desert = (x.round(), y.round());
+                break 'rings;
+            }
+        }
+    }
     let places = [
+        ("desert", desert.0, desert.1),
+        ("lake", lake.0, lake.1),
         ("country", country.0, country.1),
         ("road", road.0, road.1),
         ("town", town.0, town.1),
         ("airfield", 1595953.0, -212432.0),
         ("mountain", mountain.0, mountain.1),
+        ("spawn", 3000.0, 2000.0), // the flat ground round the start: low without a lake
     ];
 
     for organic in [false, true] {
         world.set_organic(organic);
         for place in places.iter() {
+            baker.bake_now(&world.pal, &seed, place.1, place.2);
             let tx0 = ((place.1 - TILE_GU * 0.5) / TILE_GU).floor() as i32;
             let ty0 = ((place.2 - TILE_GU * 0.5) / TILE_GU).floor() as i32;
             let mut print: u64 = 0;
@@ -135,6 +168,7 @@ fn main() {
             let mut stand = 0u32;
             let mut missing = [0u32; 8];
             let mut extra = [0u32; 8];
+            let mut far_why = [0u32; 8];
             let mut far_extra = [0u32; BANDS];
             let mut far_n = [0u32; BANDS];
             for ty in ty0..(ty0 + 2) {
@@ -142,7 +176,7 @@ fn main() {
                     let mut lists: Vec<Vec<(i32, i32)>> = Vec::new();
                     for band in 0..BANDS {
                         let mut out = Vec::new();
-                        build_tile(&seed, &mut world.cache, &baker.front, &world.pal, tx, ty, band as i32, organic, false, &mut out); // as worldvk
+                        build_tile(&seed, &mut world.cache, &baker.front, &world.pal, tx, ty, band as i32, organic, true, &mut out); // as worldvk
                         lists.push(cells_of(&out, tx, ty));
                     }
                     let mut all: Vec<(i32, i32)> = Vec::new();
@@ -153,7 +187,7 @@ fn main() {
                             print = mix(mix(print, print_of(&c)), print_of(&f));
                             let mut trees: Vec<(i32, i32)> = Vec::new();
                             for o in c.obs.iter() {
-                                if o.kind == KIND_TRUNK && spot_biome(&seed, o.x, o.y) != DESERT {
+                                if o.kind == KIND_TRUNK { // trees and saguaros
                                     trees.push(((o.x / 200.0).floor() as i32, (o.y / 200.0).floor() as i32));
                                 }
                             }
@@ -174,40 +208,25 @@ fn main() {
                                     if has == far {
                                         continue;
                                     }
-                                    let x = ((gx as f64) + 0.15 + 0.7 * roll(gx, gy, 22)) * 200.0;
-                                    let y = ((gy as f64) + 0.15 + 0.7 * roll(gx, gy, 23)) * 200.0;
-                                    let swamp = spot_biome(&seed, x, y) == SWAMP;
-                                    let chance = if forest { if swamp { 0.4 } else { 0.5 } } else if swamp { 0.28 } else { 0.2 };
-                                    let rolled = roll(gx, gy, 21) < chance;
+                                    let (x, y) = spot(gx, gy);
+                                    let rolled = rolls(&seed, forest, gx, gy);
                                     let wet = surf(&c.hn, x - (cx as f64) * 1000.0, y - (cy as f64) * 1000.0) < WATER_Y + 5.0;
                                     if far {
-                                        let why = if ctx.road_near(x, y) < 250.0 {
-                                            0
-                                        } else if ctx.on_pad(x, y) {
-                                            1
-                                        } else if !ctx.air_clear(x, y, 500.0) {
-                                            2
-                                        } else if wet {
-                                            3
-                                        } else if !rolled {
-                                            4
-                                        } else {
-                                            5
-                                        };
-                                        extra[why] += 1;
+                                        extra[why_extra(&ctx, x, y, wet, rolled)] += 1;
                                     } else {
-                                        let g = baker.front.ground_at(x, y);
-                                        let map_wet = match g {
-                                            Some(g) => g.low < WATER_Y + 5.0,
-                                            None => true,
-                                        };
+                                        // a chunk tree with no stand-in: by what the chunk's own ground says is close to taking it away
+                                        let lx = x - (cx as f64) * 1000.0;
+                                        let ly = y - (cy as f64) * 1000.0;
+                                        let sx = (surf(&c.hn, lx + 40.0, ly) - surf(&c.hn, lx - 40.0, ly)) / 80.0;
+                                        let sy = (surf(&c.hn, lx, ly + 40.0) - surf(&c.hn, lx, ly - 40.0)) / 80.0;
+                                        let h = surf(&c.hn, lx, ly);
                                         let mut towns = Vec::new();
                                         worldlib::farforest::towns_near(&seed, x, y, x, y, &mut towns);
-                                        let why = if worldlib::farforest::in_town(&towns, organic, x, y, 0.0) {
+                                        let why = if organic && worldlib::farforest::in_town(&towns, organic, x, y, 0.0) {
                                             6
-                                        } else if map_wet {
+                                        } else if h < WATER_Y + 10.0 {
                                             3
-                                        } else if seed.relief && map_treeline_cut(g.map(|g| (g.h, g.slope)), gx, gy) {
+                                        } else if seed.relief && (h > 2500.0 || sx * sx + sy * sy > 0.01) {
                                             5
                                         } else {
                                             4
@@ -224,6 +243,16 @@ fn main() {
                         for cell in lists[band].iter() {
                             if all.binary_search(cell).is_err() {
                                 far_extra[band] += 1;
+                                let (gx, gy) = *cell;
+                                let cx = floor_div(gx, 5);
+                                let cy = floor_div(gy, 5);
+                                let c = chunk::build(&seed, &mut world.cache, &look, &world.pal, cx, cy, true);
+                                let ctx = Ctx::new(&seed, &mut world.cache, cx, cy);
+                                let mut lobes = Lobes::new();
+                                let forest = zone_for_chunk(&seed, &ctx.lakes, &mut lobes, cx, cy) == ZONE_FOREST;
+                                let (x, y) = spot(gx, gy);
+                                let wet = surf(&c.hn, x - (cx as f64) * 1000.0, y - (cy as f64) * 1000.0) < WATER_Y + 5.0;
+                                far_why[why_extra(&ctx, x, y, wet, rolls(&seed, forest, gx, gy))] += 1;
                             }
                         }
                     }
@@ -249,18 +278,38 @@ fn main() {
             for band in 1..BANDS {
                 line.push_str(&format!(" band {} {}/{}", band, far_extra[band], far_n[band]));
             }
-            println!("{}", line);
+            println!("{} [{}]", line, counts(&far_why).trim());
         }
     }
 }
 
-// Does the far map's tree line (farforest.rs) take this spot away?
-fn map_treeline_cut(g: Option<(f64, f64)>, gx: i32, gy: i32) -> bool {
-    match g {
-        Some((h, slope)) => {
-            let keep = (1.0 - worldgen::noise::smooth(((h - 3000.0) / 3300.0).max(0.0).min(1.0))) * (1.0 - worldgen::noise::smooth(((slope - 0.15) / 0.25).max(0.0).min(1.0)));
-            roll(gx, gy, 28) >= keep
-        }
-        None => false,
+// The one spot of a 200-unit cell (scatter.rs).
+fn spot(gx: i32, gy: i32) -> (f64, f64) {
+    (((gx as f64) + 0.15 + 0.7 * roll(gx, gy, 22)) * 200.0, ((gy as f64) + 0.15 + 0.7 * roll(gx, gy, 23)) * 200.0)
+}
+
+// Does the cell's roll put a tree on the spot, before anything takes it away?
+fn rolls(seed: &Seed, forest: bool, gx: i32, gy: i32) -> bool {
+    let (x, y) = spot(gx, gy);
+    let bi = spot_biome(seed, x, y);
+    let swamp = bi == SWAMP;
+    let chance = if bi == DESERT { 0.07 } else if forest { if swamp { 0.4 } else { 0.5 } } else if swamp { 0.28 } else { 0.2 };
+    roll(gx, gy, 21) < chance
+}
+
+// The rule by which the chunk has no tree where a stand-in is.
+fn why_extra(ctx: &Ctx, x: f64, y: f64, wet: bool, rolled: bool) -> usize {
+    if ctx.road_near(x, y) < 250.0 {
+        0
+    } else if ctx.on_pad(x, y) {
+        1
+    } else if !ctx.air_clear(x, y, 500.0) {
+        2
+    } else if wet {
+        3
+    } else if !rolled {
+        4
+    } else {
+        5
     }
 }

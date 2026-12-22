@@ -5,45 +5,53 @@
 // The world is cut into tiles of 8 x 8 chunks (240 m, 8,000 game units). A tile holds the same candidate spots the chunks' scatter has
 // (scatter.rs: one spot to each 200-unit cell, the same hashes, so a stand-in is exactly where the real tree would be and the forest has
 // no seam where the real trees end), decided by the same roll against the chunks' own probability (0.5 in a chunk of a forest zone and
-// 0.2 elsewhere, by the same forest field at the chunk's middle; a desert has none and a swamp 0.4 and 0.28), times the keep factor of the
+// 0.2 elsewhere, by the same forest field at the chunk's middle; a swamp has 0.4 and 0.28, and a desert no trees but saguaros, 0.07), times the keep factor of the
 // tile's distance band: the farther the tile, the thinner the forest and the bigger each stand-in, so that the crowns still cover about
 // what they would and the number of trees stays in budget. The tree line follows scatter.rs too (none above about 190 m, none on
-// ground steeper than 40%, thinned in between, mountain layer only). Height, slope, forest share and nearness to a lake come from the
-// far map that is displayed (Layer::ground_at), so the trees stand on the surface the far pass marches; a texel is the same in every map
-// that holds it, so a tile does not change when the map is baked again (only when the seed does).
+// ground steeper than 40%, thinned in between, mountain layer only). A stand-in's height comes from the far map that is displayed
+// (Layer::ground_at), so the trees stand on the surface the far pass marches, and beyond band 0 so do the slope and the nearness to a
+// lake; a texel is the same in every map that holds it, so a tile does not change when the map is baked again (only when the seed does).
 //
 // Roads and lot pads are kept clear as the chunks keep them (scatter.rs: may_stand), in towns too: the tile gathers what a chunk's context
 // (terrain.rs: Ctx) knows of them, the road centre lines (the lattice window; an organic town's streets and gate stubs) and the pads (the
 // grid lots' rectangles, derived here as Ctx::new derives them; an organic town's from its cached plan), and asks the same questions of
-// them. An organic town's plan costs many milliseconds to make, so only band 0 asks for it (the chunks that near make the same plans);
-// in the farther bands no stand-in stands inside an organic town's circle, which needs no plan. Airfields are a function of the seed,
-// cached in the world's cache, and placing one costs about 12 ms (more than a frame's share of tile building), so they are looked at
-// only when the caller asks (`clear_air`): then no lot beside them and no stand-in within scatter.rs's AIR_CLEAR of a runway, an apron
-// or the airfield's track, as the chunks keep. Without it (worldvk never sets it) stand-ins stand there. Inside the chunk view no
-// stand-in is drawn (every chunk has its own trees, the far variant's as this file's shape: scatter.rs).
+// them. An organic town's plan costs many milliseconds to make, so only the bands up to PLAN_BAND ask for it (the distant houses make
+// the same plans); in the farther bands no stand-in stands inside an organic town's circle, which needs no plan. Airfields are a function
+// of the seed, cached in the world's cache, and placing one costs about 12 ms (more than a frame's share of tile building), so they are
+// looked at only when the caller asks (`clear_air`, which worldvk does): then no lot beside them and no stand-in within scatter.rs's
+// AIR_CLEAR of a runway, an apron or the airfield's track, as the chunks keep. Inside the chunk view no stand-in is drawn (every chunk
+// has its own trees, the far variant's as this file's shape: scatter.rs).
 //
-// Water and the tree line are the two rules that are only close: the chunks decide them by their own ground (and the lakes' shapes, which
-// cost milliseconds to build), and here the far map stands in for both (the lowest corner of the map cell; its height and slope).
+// Water and the tree line depend on the ground itself: the chunks take away what stands on ground below WATER_Y + 5 (which is also the
+// flat ground some metres round a lake) and thin by the height and steepness of their mesh. Band 0, the trees next to the chunks' own,
+// works out that mesh under a spot where it can matter: the nodes as Ctx::relief_node has them (with the lakes' real shapes, from the
+// world's cache), without the pads' terraces. It matters near a lake, on ground that is low, and where the mountain layer is high or
+// steep. The farther bands take both from the far map (the lowest corner of the map cell; its height and slope), which is close, not
+// exact.
 
 use worldgen::airfield::Airfield;
-use worldgen::biome::{field_weights, DESERT, SWAMP, TEMPERATE};
+use worldgen::biome::{biome_weights, field_weights, DESERT, SWAMP, TEMPERATE};
 use worldgen::hash::{roll, Seed};
+use worldgen::noise::{exp, smooth, soft_min};
 use worldgen::organic::{lot_pad, rpad_distance, town_gates, OGate};
+use worldgen::relief;
 use worldgen::roads::{build_lattice, dir_x, dir_y, floor_div, lot_at, organic_radius, region_of, town_at, Lattice, Lot, Town, FOOTPRINT_EXTRA, OMT, OMT_F};
-use worldgen::terrain::{pad_distance, Cache, BANK, NODE, TOUCH_BANK};
+use worldgen::terrain::{altitude_with, hills_raw, pad_distance, rect_distance, spawn_mask, Cache, BANK, FLAT_ROAD, FLAT_WATER, GUARD, HILL_CAP, NODE, REACH, TOUCH_BANK};
 use worldgen::trees::{tree_style, PINE};
-use worldgen::zones::{forest_chunk, spot_biome, Lobes};
+use worldgen::water::{depth, Field};
+use worldgen::zones::{chunk_biome, forest_chunk, lake_for_region, spot_biome, zone_factor, Lobes, REGION, ZONE_FOREST, ZONE_LAKE, ZONE_PLAIN};
 
-use crate::chunk::WATER_Y;
+use crate::chunk::{surf, WATER_Y};
 use crate::farmap::Layer;
 use crate::gfx::Pal;
-use crate::scatter::{far_colour, may_stand, spot_of, tree_chance, tree_line, AIR_CLEAR, STAND_IN_LIFT};
+use crate::scatter::{cactus_chance, cactus_height, far_colour, may_stand, spot_of, steep_at, too_wet, tree_chance, tree_line, AIR_CLEAR, STAND_IN_LIFT};
 
 pub const TILE_CHUNKS: i32 = 8;
 pub const TILE_GU: f64 = 8000.0; // a tile's side, game units
 const CELLS: i32 = 40; // cells of 200 units across a tile
 pub const SPAN_GU: f64 = 12800.0; // what the 16 bits of a stand-in's x and z cover (128 renderer units)
 pub const BANDS: usize = 6;
+pub const PLAN_BAND: i32 = 2; // the farthest band (4 km) that reads organic towns' plans: well within what the plan cache holds
 
 // The thinning bands: the distance from the camera to the middle of the tile, in kilometres, up to which a band goes (the last one has no end).
 const BAND_KM: [f64; 5] = [1.5, 2.5, 4.0, 6.0, 9.0];
@@ -53,6 +61,17 @@ const BAND_SCALE: [f64; 6] = [1.0, 1.18, 1.4, 1.65, 1.95, 2.3];
 const GU_PER_KM: f64 = 33333.333333333336;
 const ROAD_BIN: f64 = 700.0; // a road line is in a chunk's bin if it comes this close to the chunk (see road_near)
 const ROAD_FAR: f64 = 392.0; // from here on Ctx::road_near is above ROAD_CLEAR: it is at least the distance less a node cell's diagonal
+const WET_BIN: f64 = 600.0; // a lake's cover is in a chunk's bin if it comes this close to the chunk: from farther out it leaves the ground dry
+const LOW_H: f64 = 25.0; // the far map's height below which band 0 looks at the mesh for water even with no lake near
+const HIGH_H: f64 = 2000.0; // the far map's height and slope above which band 0 looks at the mesh for the tree line (which begins
+const STEEP: f64 = 0.07; // at 3000 and 0.15)
+const NOT_YET: f32 = -1.0e9; // a mesh node not worked out
+const RING: i32 = TILE_CHUNKS + 2; // chunk middles across a tile and the ring round it
+// A saguaro's stand-in is the trees' two cones drawn thin: this radius gives them the outline, seen from the side, of the chunks' five-sided
+// prism of radius 9.
+const CACTUS_R: f64 = 17.5;
+// The farthest band with saguaros (to 6 km): a 3 m plant grown 1.65 times is half a pixel tall at 720p there, and farther it cannot be seen.
+const CACTUS_BAND: i32 = 3;
 
 // One stand-in as the GPU record wants it (fangvk's TreeInstance has the same twelve bytes): the position in the tile's corner frame as
 // 16 bits across SPAN_GU, the height of the ground in game units, the turn and the shape of the crown (turn * 256 + shape), the colour
@@ -137,6 +156,41 @@ pub fn tile_ready(seed: &Seed, cache: &mut Cache, tx: i32, ty: i32, air: bool, p
     true
 }
 
+// The regions whose lake can matter to the ground of tile (tx, ty): the cover of its water may come within WET_BIN of the tile.
+fn lake_regions(seed: &Seed, tx: i32, ty: i32) -> Vec<(i32, i32)> {
+    let ox = (tx as f64) * TILE_GU;
+    let oy = (ty as f64) * TILE_GU;
+    let x1 = ox + TILE_GU;
+    let y1 = oy + TILE_GU;
+    let mut out: Vec<(i32, i32)> = Vec::new();
+    for ry in (((oy - WET_BIN) / REGION).floor() as i32)..(((y1 + WET_BIN) / REGION).floor() as i32 + 1) {
+        for rx in (((ox - WET_BIN) / REGION).floor() as i32)..(((x1 + WET_BIN) / REGION).floor() as i32 + 1) {
+            if let Some(l) = lake_for_region(seed, rx, ry) {
+                if rect_distance(l.x, l.y, ox, oy, x1, y1) < l.r + WET_BIN {
+                    out.push((rx, ry));
+                }
+            }
+        }
+    }
+    out
+}
+
+// tile_ready for the lake shapes that a tile of band 0 reads (a few milliseconds each, once; the chunks near the camera make the same).
+pub fn lakes_ready(seed: &Seed, cache: &mut Cache, tx: i32, ty: i32, may_make: &mut bool) -> bool {
+    let regions = lake_regions(seed, tx, ty);
+    for k in 0..regions.len() {
+        let (rx, ry) = regions[k];
+        if !cache.lakes.is_cached(seed, rx, ry) {
+            if *may_make {
+                cache.lakes.slot(seed, rx, ry);
+                *may_make = false;
+            }
+            return false;
+        }
+    }
+    true
+}
+
 // The stand-ins of tile (tx, ty) for a band, appended to `out` (which is cleared first).
 pub fn build_tile(seed: &Seed, cache: &mut Cache, layer: &Layer, pal: &Pal, tx: i32, ty: i32, band: i32, organic: bool, clear_air: bool, out: &mut Vec<TreeInst>) {
     out.clear();
@@ -171,16 +225,23 @@ pub fn build_tile(seed: &Seed, cache: &mut Cache, layer: &Layer, pal: &Pal, tx: 
     } else if all_s {
         tile_biome = SWAMP;
     }
-    if tile_biome == DESERT {
+    let cacti = band <= CACTUS_BAND;
+    if tile_biome == DESERT && !cacti {
         return;
     }
+    // no spot of the tile has a probability above this
+    let most = if tile_biome == DESERT { cactus_chance(DESERT) } else { 0.5 };
 
     // the airfields near the tile (only with `clear_air`), and the roads and pads
     let mut air: Vec<Airfield> = Vec::new();
     if clear_air {
         cache.air.near(seed, &mut cache.towns, &mut cache.lakes, ox, oy, ox + TILE_GU, oy + TILE_GU, &mut air);
     }
-    let ground = TileGround::new(seed, cache, &air, organic, band == 0, ox, oy);
+    let mut ground = TileGround::new(seed, cache, &air, organic, band <= PLAN_BAND, ox, oy);
+    let near = band == 0; // water and the tree line by the chunk's own mesh
+    if near {
+        ground.add_lakes(seed, cache, tx, ty);
+    }
 
     // the chunks' own rule, chunk by chunk (scatter.rs): forest or not by the forest field at the chunk's middle, never over a lake
     let mut lobes = Lobes::new();
@@ -189,12 +250,19 @@ pub fn build_tile(seed: &Seed, cache: &mut Cache, layer: &Layer, pal: &Pal, tx: 
         for ci in 0..TILE_CHUNKS {
             let mx = ox + ((ci as f64) + 0.5) * 1000.0;
             let my = oy + ((cj as f64) + 0.5) * 1000.0;
-            let lake = match layer.ground_at(mx, my) {
-                Some(g) => g.low < WATER_Y,
-                None => false,
+            let lake = if near {
+                ground.lake_depth(mx, my) > 0.0
+            } else {
+                match layer.ground_at(mx, my) {
+                    Some(g) => g.low < WATER_Y,
+                    None => false,
+                }
             };
             forest[(cj * TILE_CHUNKS + ci) as usize] = !lake && forest_chunk(seed, &mut lobes, mx, my);
         }
+    }
+    if near {
+        ground.add_regional(seed, &mut lobes, &forest);
     }
 
     for jj in 0..CELLS {
@@ -202,8 +270,8 @@ pub fn build_tile(seed: &Seed, cache: &mut Cache, layer: &Layer, pal: &Pal, tx: 
             let gx = tx * CELLS + ii;
             let gy = ty * CELLS + jj;
             let rt = roll(gx, gy, 21);
-            if rt >= 0.5 * keep_b {
-                continue; // no spot has a probability above 0.5
+            if rt >= most * keep_b {
+                continue;
             }
             let (x, y) = spot_of(gx, gy);
             if in_town(&ground.closed, true, x, y, 0.0) {
@@ -217,12 +285,13 @@ pub fn build_tile(seed: &Seed, cache: &mut Cache, layer: &Layer, pal: &Pal, tx: 
             if bi < 0 {
                 bi = spot_biome(seed, x, y);
             }
-            if bi == DESERT {
+            if bi == DESERT && !cacti {
                 continue;
             }
             let chunk = ((jj / 5) * TILE_CHUNKS + ii / 5) as usize;
             let in_forest = forest[chunk];
-            if rt >= tree_chance(in_forest, bi) * keep_b {
+            // a tree, or in the desert a saguaro (one of the two is 0)
+            if rt >= (tree_chance(in_forest, bi) + cactus_chance(bi)) * keep_b {
                 continue;
             }
             // off the roads and the pads, and (with `clear_air`, as the chunks keep) away from a runway, an apron and the airfield's track
@@ -230,14 +299,33 @@ pub fn build_tile(seed: &Seed, cache: &mut Cache, layer: &Layer, pal: &Pal, tx: 
             if !may_stand(ground.road_near(chunk, x, y), ground.on_pad(chunk, x, y), air_clear) {
                 continue;
             }
-            // water: the lowest corner of the map cell (a lake texel is 1.5 units under zero) and the shore margin scatter.rs keeps
-            if g.low < WATER_Y + 5.0 {
-                continue;
-            }
-            // the mountain layer's tree line, as scatter.rs
-            if seed.relief {
-                if roll(gx, gy, 28) >= tree_line(g.h, g.slope) {
+            // water and the mountain layer's tree line, as scatter.rs: by the chunk's mesh in band 0, by the far map beyond
+            if near {
+                let high = seed.relief && (g.h > HIGH_H || g.slope > STEEP);
+                if high || g.h < LOW_H || !ground.water[chunk].is_empty() {
+                    let cox = ox + ((ii / 5) as f64) * 1000.0;
+                    let coy = oy + ((jj / 5) as f64) * 1000.0;
+                    let lx = x - cox;
+                    let ly = y - coy;
+                    let h = ground.mesh_height(seed, chunk, cox, coy, lx, ly);
+                    if too_wet(h) {
+                        continue;
+                    }
+                    if seed.relief {
+                        let steep = ground.mesh_steep(seed, chunk, cox, coy, lx, ly);
+                        if roll(gx, gy, 28) >= tree_line(h, steep) {
+                            continue;
+                        }
+                    }
+                }
+            } else {
+                if too_wet(g.low) {
                     continue;
+                }
+                if seed.relief {
+                    if roll(gx, gy, 28) >= tree_line(g.h, g.slope) {
+                        continue;
+                    }
                 }
             }
             let hs = if in_forest { 1.45 } else { 1.0 };
@@ -247,9 +335,15 @@ pub fn build_tile(seed: &Seed, cache: &mut Cache, layer: &Layer, pal: &Pal, tx: 
             if swamp {
                 height = height * 1.15;
             }
-            let ratio = if ts.kind == PINE && !swamp { ts.canopy_r / ts.height } else { 0.4 };
+            let mut ratio = if ts.kind == PINE && !swamp { ts.canopy_r / ts.height } else { 0.4 };
             let lift = if ts.kind == PINE && !swamp { 1.0 } else { STAND_IN_LIFT };
-            let col = far_colour(pal, ts.kind, swamp, ts.tint * lift);
+            let mut col = far_colour(pal, ts.kind, swamp, ts.tint * lift);
+            if bi == DESERT {
+                let ch = cactus_height(gx, gy);
+                height = ch * scale;
+                ratio = CACTUS_R / ch;
+                col = pal.saguaro;
+            }
             let lx = (x - ox) / SPAN_GU * 65535.0 + 0.5;
             let lz = (y - oy) / SPAN_GU * 65535.0 + 0.5;
             let turn = (roll(gx, gy, 29) * 256.0) as u32;
@@ -357,6 +451,12 @@ struct TileGround {
     pads: Vec<Vec<[f64; 9]>>,  // the grid's lot pads: rectangles along the axes (terrain.rs)
     rpads: Vec<Vec<[f64; 9]>>, // an organic town's: rotated rectangles (organic.rs)
     closed: Vec<Town>,         // organic towns whose plan was not asked for: nothing stands inside their circle
+    // band 0 only (add_lakes): the lakes near the tile, the rectangles of their water's cover, and the mesh nodes worked out so far
+    lakes: Vec<Field>,
+    water: Vec<Vec<[f64; 4]>>,
+    hn: Vec<[f32; 121]>, // empty until a node is asked for
+    regional: Vec<f64>,  // the hills' regional factor at the middles of the tile's chunks and one ring round them (RING across)
+    dune: Vec<f64>,      // and 1 where those chunks have dunes (zones::dune_at_chunk)
 }
 
 // The chunks of the tile that the box (x0, y0)-(x1, y1) touches: first and last column and row, empty when it misses the tile.
@@ -371,11 +471,12 @@ fn chunks_of(ox: f64, oy: f64, x0: f64, y0: f64, x1: f64, y1: f64) -> [i32; 4] {
 impl TileGround {
     // `plans`: take the streets and lots of organic towns from their plans (else only their gate stubs, and the town goes in `closed`).
     fn new(seed: &Seed, cache: &mut Cache, air: &Vec<Airfield>, organic: bool, plans: bool, ox: f64, oy: f64) -> TileGround {
-        let mut g = TileGround { ox: ox, oy: oy, roads: Vec::new(), pads: Vec::new(), rpads: Vec::new(), closed: Vec::new() };
+        let mut g = TileGround { ox: ox, oy: oy, roads: Vec::new(), pads: Vec::new(), rpads: Vec::new(), closed: Vec::new(), lakes: Vec::new(), water: Vec::new(), hn: Vec::new(), regional: Vec::new(), dune: Vec::new() };
         for _k in 0..(TILE_CHUNKS * TILE_CHUNKS) {
             g.roads.push(Vec::new());
             g.pads.push(Vec::new());
             g.rpads.push(Vec::new());
+            g.water.push(Vec::new());
         }
         let x1 = ox + TILE_GU;
         let y1 = oy + TILE_GU;
@@ -435,6 +536,152 @@ impl TileGround {
             }
         }
         g
+    }
+
+    // The lakes near the tile (lake_regions), as terrain.rs has them for its chunks (zones::lakes_near).
+    fn add_lakes(&mut self, seed: &Seed, cache: &mut Cache, tx: i32, ty: i32) {
+        let regions = lake_regions(seed, tx, ty);
+        for n in 0..regions.len() {
+            let (rx, ry) = regions[n];
+            let si = cache.lakes.slot(seed, rx, ry);
+            let shape = &cache.lakes.s[si];
+            self.lakes.push(shape.field);
+            for k in 0..shape.rects.len() {
+                let r = shape.rects[k];
+                let c = chunks_of(self.ox, self.oy, r[0] - WET_BIN, r[1] - WET_BIN, r[2] + WET_BIN, r[3] + WET_BIN);
+                for j in c[1]..(c[3] + 1) {
+                    for i in c[0]..(c[2] + 1) {
+                        self.water[(j * TILE_CHUNKS + i) as usize].push(r);
+                    }
+                }
+            }
+        }
+    }
+
+    // zones::regional_at_chunk and dune_at_chunk for the tile's chunks (whose forest or not `forest` says) and the ring round them, which the mesh blends.
+    fn add_regional(&mut self, seed: &Seed, lobes: &mut Lobes, forest: &[bool; 64]) {
+        for j in 0..RING {
+            for i in 0..RING {
+                let ci = i - 1;
+                let cj = j - 1;
+                let mx = self.ox + ((ci as f64) + 0.5) * 1000.0;
+                let my = self.oy + ((cj as f64) + 0.5) * 1000.0;
+                let zone = if self.lake_depth(mx, my) > 0.0 {
+                    ZONE_LAKE
+                } else if ci >= 0 && ci < TILE_CHUNKS && cj >= 0 && cj < TILE_CHUNKS {
+                    if forest[(cj * TILE_CHUNKS + ci) as usize] { ZONE_FOREST } else { ZONE_PLAIN }
+                } else if forest_chunk(seed, lobes, mx, my) {
+                    ZONE_FOREST
+                } else {
+                    ZONE_PLAIN
+                };
+                let w = biome_weights(seed, mx, my);
+                self.regional.push((w.temperate + 0.6 * w.desert + 0.1 * w.swamp) * zone_factor(zone));
+                self.dune.push(if zone == ZONE_FOREST && chunk_biome(seed, floor_div(mx as i32, 1000), floor_div(my as i32, 1000)) == DESERT { 1.0 } else { 0.0 });
+            }
+        }
+    }
+
+    // Ctx::bilinear for a point of the tile: `v` (regional or dune) between the chunk middles.
+    fn between_chunks(&self, v: &Vec<f64>, x: f64, y: f64) -> f64 {
+        let gx = (x - self.ox) / 1000.0 + 0.5; // in ring cells: cell 0 is the middle of the chunk before the tile
+        let gy = (y - self.oy) / 1000.0 + 0.5;
+        let i = gx.floor().max(0.0).min((RING - 2) as f64);
+        let j = gy.floor().max(0.0).min((RING - 2) as f64);
+        let fx = gx - i;
+        let fy = gy - j;
+        let k = (j as usize) * (RING as usize) + (i as usize);
+        (v[k] * (1.0 - fx) + v[k + 1] * fx) * (1.0 - fy) + (v[k + RING as usize] * (1.0 - fx) + v[k + RING as usize + 1] * fx) * fy
+    }
+
+    // Ctx::depth: positive in a lake.
+    fn lake_depth(&self, x: f64, y: f64) -> f64 {
+        let mut best = -1.0e9;
+        for k in 0..self.lakes.len() {
+            let d = depth(&self.lakes[k], x, y);
+            if d > best {
+                best = d;
+            }
+        }
+        best
+    }
+
+    // The height of the chunk's mesh at a node of chunk `chunk` (world position): Ctx::relief_node with its roads, pads and lakes as far
+    // as they are gathered here, plus Ctx::bed. Left out are the pads' terraces, the airfields'
+    // pads, and the roads and pads outside the chunk's bins, which relief_node reads out to REACH to hold the hills down. That is a unit
+    // or two of height on the flat round the start, where it can put a tree on the other side of too_wet.
+    fn node_height(&self, seed: &Seed, chunk: usize, x: f64, y: f64) -> f64 {
+        let sh = seed.sh;
+        let mut wd = 1.0e12;
+        let water = &self.water[chunk];
+        for k in 0..water.len() {
+            let r = water[k];
+            wd = rect_distance(x, y, r[0], r[1], r[2], r[3]).min(wd);
+        }
+        let reach = reach_of(&self.roads[chunk], x, y);
+        let road_d = if reach >= 1.0e4 { 1.0e12 } else { (reach - 120.0).max(0.0) - FLAT_ROAD };
+        let mut d = REACH.min(road_d);
+        let pads = &self.pads[chunk];
+        for k in 0..pads.len() {
+            let r = pads[k];
+            d = d.min(rect_distance(x, y, r[0], r[1], r[2], r[3]) - BANK);
+        }
+        let rpads = &self.rpads[chunk];
+        for k in 0..rpads.len() {
+            d = d.min(rpad_distance(&rpads[k], x, y, 1.0) - BANK);
+        }
+        d = d.min(wd - FLAT_WATER);
+        d = (d - GUARD).max(0.0);
+        let mut h = altitude_with(sh, x, y, wd);
+        if seed.relief {
+            h += relief::height_at(sh, x, y);
+        }
+        if d > 0.0 {
+            let factor = self.between_chunks(&self.regional, x, y);
+            let dune = self.between_chunks(&self.dune, x, y);
+            let hills = soft_min(hills_raw(sh, x, y, dune, factor), HILL_CAP * d) * spawn_mask(x, y);
+            let q = (road_d - GUARD - 160.0) / 100.0;
+            let ditch = 8.0 * exp(-(q * q)) * (d / 100.0).min(1.0) * factor;
+            h = (h + hills - ditch).max(0.0);
+        }
+        let dp = if water.is_empty() { -1.0 } else { self.lake_depth(x, y) };
+        if dp > 0.0 {
+            h -= 5.0 * smooth((dp / 60.0).min(1.0)) + 30.0 * smooth((dp / 700.0).min(1.0));
+        }
+        h
+    }
+
+    // Works out the nodes that chunk::surf reads at (lx, ly) of chunk `chunk`, whose corner is (cox, coy).
+    fn need_nodes(&mut self, seed: &Seed, chunk: usize, cox: f64, coy: f64, lx: f64, ly: f64) {
+        if self.hn.is_empty() {
+            for _k in 0..(TILE_CHUNKS * TILE_CHUNKS) {
+                self.hn.push([NOT_YET; 121]);
+            }
+        }
+        let i = (lx / NODE).floor().max(0.0).min(9.0) as usize;
+        let j = (ly / NODE).floor().max(0.0).min(9.0) as usize;
+        for b in j..(j + 2) {
+            for a in i..(i + 2) {
+                if self.hn[chunk][b * 11 + a] == NOT_YET {
+                    let v = self.node_height(seed, chunk, cox + (a as f64) * NODE, coy + (b as f64) * NODE);
+                    self.hn[chunk][b * 11 + a] = v as f32;
+                }
+            }
+        }
+    }
+
+    fn mesh_height(&mut self, seed: &Seed, chunk: usize, cox: f64, coy: f64, lx: f64, ly: f64) -> f64 {
+        self.need_nodes(seed, chunk, cox, coy, lx, ly);
+        surf(&self.hn[chunk], lx, ly)
+    }
+
+    // scatter::steep_at on the mesh (the four points it reads, 40 units each way).
+    fn mesh_steep(&mut self, seed: &Seed, chunk: usize, cox: f64, coy: f64, lx: f64, ly: f64) -> f64 {
+        self.need_nodes(seed, chunk, cox, coy, lx + 40.0, ly);
+        self.need_nodes(seed, chunk, cox, coy, lx - 40.0, ly);
+        self.need_nodes(seed, chunk, cox, coy, lx, ly + 40.0);
+        self.need_nodes(seed, chunk, cox, coy, lx, ly - 40.0);
+        steep_at(&self.hn[chunk], lx, ly)
     }
 
     fn add_road(&mut self, s: [f64; 4]) {

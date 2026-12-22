@@ -1,6 +1,7 @@
 // scatter - trees (pine, leafy, autumn; swamp cypress; desert saguaro) and rocks, placed on a 200-unit tile grid with integer
 // hashes: every tile may hold one thing. Kept off roads, lot pads and water. The rules for where a tree stands (spot_of, tree_chance,
-// may_stand, tree_line) are functions here that the distant forest's stand-ins use too (farforest.rs), so that the two cannot drift apart.
+// may_stand, too_wet, steep_at, tree_line, and a saguaro's cactus_chance and cactus_height) are functions here that the distant
+// forest's stand-ins use too (farforest.rs), so that the two cannot drift apart.
 //
 // A chunk of the far variant (`detail` false) gets the same trees and rocks in the same places, in fewer faces and without collision, so
 // nothing appears or vanishes where the detailed chunks end; only the shape changes there, and by little: each shape has the silhouette and
@@ -53,6 +54,19 @@ pub fn tree_chance(forest: bool, bi: i32) -> f64 {
     0.2
 }
 
+// The share of the spots that hold a saguaro (the desert's, which has no trees): a cell's roll 21 is below this.
+pub fn cactus_chance(bi: i32) -> f64 {
+    if bi == DESERT {
+        return 0.07;
+    }
+    0.0
+}
+
+// A saguaro's height, game units.
+pub fn cactus_height(gx: i32, gy: i32) -> f64 {
+    70.0 + 70.0 * roll(gx, gy, 24)
+}
+
 // May anything stand at a spot, as far as roads, lots and airfields go? `road` is the distance to the nearest road centre line, `on_pad`
 // whether the spot is on a lot's pad or its bank, `air_clear` whether it is AIR_CLEAR away from every airfield's surfaces.
 pub fn may_stand(road: f64, on_pad: bool, air_clear: bool) -> bool {
@@ -63,6 +77,18 @@ pub fn may_stand(road: f64, on_pad: bool, air_clear: bool) -> bool {
 // run); a tree stays when its cell's roll 28 is below this. Above about 100 m fewer, none above 190 m; none on ground over 40%.
 pub fn tree_line(h: f64, steep: f64) -> f64 {
     (1.0 - smooth(((h - 3000.0) / 3300.0).max(0.0).min(1.0))) * (1.0 - smooth(((steep - 0.15) / 0.25).max(0.0).min(1.0)))
+}
+
+// Is ground at height `h` (the mesh's: chunk::surf) too near the water for anything to stand on? The flat ground round a lake is as low.
+pub fn too_wet(h: f64) -> bool {
+    h < WATER_Y + 5.0
+}
+
+// The steepness of the mesh round a point of a chunk (local game units), for the tree line: rise over run across 80 units each way.
+pub fn steep_at(hn: &[f32; 121], lx: f64, ly: f64) -> f64 {
+    let sx = (surf(hn, lx + 40.0, ly) - surf(hn, lx - 40.0, ly)) / 80.0;
+    let sy = (surf(hn, lx, ly + 40.0) - surf(hn, lx, ly - 40.0)) / 80.0;
+    (sx * sx + sy * sy).sqrt()
 }
 
 // The colour `s` of the way from one palette entry to another, tinted.
@@ -119,9 +145,8 @@ pub fn add_scatter(b: &mut Batch, ctx: &Ctx, pal: &Pal, hn: &[f32; 121], obs: &m
             let bi = spot_biome(&ctx.seed, x, y);
             let tree_p = tree_chance(forest, bi);
             let mut rock_p = 0.05;
-            let mut cactus_p = 0.0;
+            let cactus_p = cactus_chance(bi);
             if bi == DESERT {
-                cactus_p = 0.07;
                 rock_p = 0.09;
             } else if bi == SWAMP {
                 rock_p = 0.02;
@@ -138,15 +163,12 @@ pub fn add_scatter(b: &mut Batch, ctx: &Ctx, pal: &Pal, hn: &[f32; 121], obs: &m
             let lx = x - ox;
             let ly = y - oy;
             let h = surf(hn, lx, ly);
-            if h < WATER_Y + 5.0 {
+            if too_wet(h) {
                 continue;
             }
             // the mountain layer's tree line
             if ctx.seed.relief && !is_rock {
-                let sx = (surf(hn, lx + 40.0, ly) - surf(hn, lx - 40.0, ly)) / 80.0;
-                let sy = (surf(hn, lx, ly + 40.0) - surf(hn, lx, ly - 40.0)) / 80.0;
-                let steep = (sx * sx + sy * sy).sqrt();
-                if roll(gx, gy, 28) >= tree_line(h, steep) {
+                if roll(gx, gy, 28) >= tree_line(h, steep_at(hn, lx, ly)) {
                     continue;
                 }
             }
@@ -164,7 +186,7 @@ pub fn add_scatter(b: &mut Batch, ctx: &Ctx, pal: &Pal, hn: &[f32; 121], obs: &m
                         far_broadleaf(b, lx, ly, h, th, 0.4 * th, col, ts.trunk_r, trunk_col);
                     }
                 } else if is_cactus {
-                    let ch = 70.0 + 70.0 * seed_h;
+                    let ch = cactus_height(gx, gy);
                     prism(b, lx, ly, h - 3.0, 9.0, ch, 5, true, pal.saguaro);
                 } else {
                     let r = 18.0 + 40.0 * seed_h;
@@ -215,7 +237,7 @@ pub fn add_scatter(b: &mut Batch, ctx: &Ctx, pal: &Pal, hn: &[f32; 121], obs: &m
                 }
                 obs.push(tree);
             } else if is_cactus {
-                let ch = 70.0 + 70.0 * seed_h;
+                let ch = cactus_height(gx, gy);
                 prism(b, lx, ly, h - 3.0, 9.0, ch, 5, true, pal.saguaro);
                 prism(b, lx + 16.0, ly + 4.0, h + ch * 0.35, 5.5, ch * 0.4, 4, true, pal.saguaro);
                 obs.push(Obstacle::circle(KIND_TRUNK, x, y, 9.0, h - 3.0, h + ch));

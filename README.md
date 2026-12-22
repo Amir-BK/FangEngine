@@ -332,9 +332,10 @@ biplane stands on the apron: walk up, press `F` to board, and fly.
   `fangvk/shaders/tree.vert`): beyond the chunks with real trees the forest goes on as stand-ins, two
   stacked cones of 10 triangles, drawn as instances (12 bytes each) standing on the far terrain's
   height. They sit on the very cells the real scatter uses (the same hash, the same forest odds, no
-  trees in lakes, above the tree line or on steep ground), so the density is the same at the seam,
-  and they thin out with distance (a keep share of 1, 0.7, 0.5, 0.35, 0.25 and 0.18, the last five
-  from 1.5, 2.5, 4, 6 and 9 km, the kept ones grown 1.18 to 2.3 times to hold the cover). Tiles of
+  trees in lakes, above the tree line or on steep ground; the desert's saguaros too, as thin cones
+  as tall as the chunks' and in their green, out to 6 km: farther they are under a pixel), so the
+  density is the same at the seam, and they thin out with distance (a keep share of 1, 0.7, 0.5,
+  0.35, 0.25 and 0.18, the last five from 1.5, 2.5, 4, 6 and 9 km, the kept ones grown 1.18 to 2.3 times to hold the cover). Tiles of
   8 x 8 chunks are built two a frame (a fixed count, not a clock, so a run is the same on every
   build), kept, and dropped when out of range; the wanted set is looked at again when the camera has
   moved 15 m or crossed a chunk line. The tiles of a block of 4 x 4 share one instance buffer and one
@@ -348,11 +349,12 @@ biplane stands on the apron: walk up, press `F` to board, and fly.
   stand-in's two cones, a broadleaf tree or cypress a ten-sided double pyramid on a three-sided
   trunk, a rock a four-sided pyramid), and the airfields complete, door, markings and windsock
   included. The tiles keep the stand-ins off roads and lot pads by the chunks' own rules
-  (`scatter.rs`), in towns too. What still differs: airfields (stand-ins stand on distant runways:
-  placing an airfield costs about 12 ms, so the tiles do not ask for one), lake shores and the
-  mountains' tree line (the far map stands in for the chunks' own ground), and organic towns farther
-  than 1.5 km have no stand-in trees inside their circle (their plans are too dear to make out there).
-  `examples/treecheck` counts the differences. Measured on the RTX 5080 through dzn at 1280x720 (4x MSAA, view 24, `tools/flight-timing.sh` with
+  (`scatter.rs`), in towns and beside airfields too. In the nearest band (the tiles within 1.5 km)
+  water and the tree line are decided on the chunk's own mesh, worked out under the spot from the real
+  lake shapes. What still differs, only farther out: lake shores and the mountains' tree line (the far
+  map stands in for the chunks' ground, about 1 stand-in in 100 near water and 3 in 100 on a mountain
+  side are not the chunks' trees), and organic towns farther than 4 km have no stand-in trees inside
+  their circle. `examples/treecheck` counts the differences. Measured on the RTX 5080 through dzn at 1280x720 (4x MSAA, view 24, `tools/flight-timing.sh` with
   the horizon full, two runs each, back to back): mean frame 3.50 and 3.75 ms with a tree radius of
   12 km before the blocks and the light shape, 3.45 and 3.91 ms with 24 km after (1.58 million
   stand-ins live instead of 390,000, about 400 draw calls for the trees). A full 24 km is 31,800

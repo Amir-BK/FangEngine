@@ -24,6 +24,7 @@
 // (hold the script back and fill the view first), FANG_VK_SCRIPT_MS=1 (script times in milliseconds), FANG_VK_SLOW_MS=n (report frames slower than n ms,
 // when the run is over), FANG_VK_HIST_AFTER=n (the end's counts of slow frames and the five worst begin n seconds into the script, default 5; frames.rs).
 // FANG_VK_FAR=1 (with FANG_RELIEF=1 for something to see): the distant terrain, a ray-marched height map out to about 16 km behind the chunks, with sun shadows and haze (off by default; for the GPU path, see fangvk/README.md). FANG_VK_SUN=azimuth,elevation (degrees) moves the sun.
+// FANG_VK_CLOUDS=1 (off by default; fangvk's clouds.rs, "Clouds" in fangvk/README.md): cumulus to fly through, FANG_VK_CLOUD_COVER=0..1, FANG_VK_CLOUD_HALF=0|1 (else by frame size).
 // FANG_TRAFFIC=n (off by default): n other aeroplanes in the sky (worldlib's traffic.rs), drawn out to 6.5 km with FANG_VK_FAR=1, else as far as the view; FANG_TRAFFIC_TRACE=n prints
 // each one's state every n frames.
 // FANG_VK_TREES=1 (with FANG_VK_FAR=1; off by default, and then every frame is as before): stand-in trees beyond the chunks, FANG_VK_TREES_KM=k (radius, default 24,
@@ -292,7 +293,7 @@ impl FarView {
             peak_budget: 0,
             kind: kind,
             bytes: Vec::new(),
-            depth: env_on("FANG_VK_TREES"),
+            depth: env_on("FANG_VK_TREES") || gpu.clouds_on(), // the clouds stop at the far ground
             tree_radius: if env_on("FANG_VK_TREES") { (trees::radius_km() * 100000.0 / 3.0 * 0.01) as f32 } else { 0.0 },
             highest: 0.0,
             radius: (farmap::extent() * FAR_RADIUS_FRACTION * 0.01) as f32,
@@ -594,6 +595,7 @@ struct Scene {
     air_placed: bool,     // the host placed an airfield ahead of need this frame: the stand-ins make nothing (trees.rs)
     light: Vec3,          // towards the sun
     range: u8,            // FANG_VK_RANGE: this frame shows distance, 1 in black, 2 in white (0: the usual picture)
+    cloud_time: f64,      // seconds of game time (the sum of the frames' dt): the wind of the clouds (FANG_VK_CLOUDS)
     again: bool,          // the frame is being drawn once more: nothing is streamed, built or baked
     split: frames::Split, // where this frame's `record` went (frames.rs)
     birds_n: usize,       // FANG_VK_BIRDS=n: flocks of birds, simulated on the GPU (birds.rs); 0: none
@@ -633,6 +635,7 @@ impl Scene {
             tree_far: if env_on("FANG_VK_FAR") && env_on("FANG_VK_TREES") { trees::far_plane() } else { 0.0 },
             light: sun_direction(env_on("FANG_VK_FAR")),
             range: 0,
+            cloud_time: 0.0,
             again: false,
             split: frames::NO_SPLIT,
             birds_n: env_number("FANG_VK_BIRDS").unwrap_or(0).max(0) as usize,
@@ -710,6 +713,11 @@ impl Scene {
         if self.far_on && game.traffic.is_some() {
             self.camera.far = self.camera.far.max((TRAFFIC_RANGE * 0.01) as f32 + 30.0);
         }
+        if gpu.clouds_on() && self.far_on {
+            // the clouds read the depth of the far ground to the end of the far pass
+            self.camera.far = self.camera.far.max((farmap::extent() * FAR_RADIUS_FRACTION * 0.01 * 1.05) as f32);
+        }
+        gpu.cloud_anchor(game.ox * 0.01, game.oy * 0.01, self.cloud_time);
         self.camera.position = game.cam_pos;
         self.camera.orientation = game.cam_orient;
         self.t_prepare = 0;
@@ -1194,6 +1202,7 @@ fn run_offscreen(width: i32, height: i32) {
         };
         let t = Instant::now();
         game.update(&input);
+        scene.cloud_time += input.dt as f64;
         timing.update += micros(t);
         let t = Instant::now();
         game.update_horde(&input);
@@ -1772,6 +1781,7 @@ fn run_window(width: i32, height: i32, explicit_size: bool) {
         sum_wheel += input.wheel as i64;
         let t = Instant::now();
         game.update(&input);
+        scene.cloud_time += input.dt as f64;
         let game_us = micros(t);
         trace_traffic(&game, frame + 1, trace_every);
         // the chunks beyond the 3 x 3: for about stream_ms a frame, the nearest missing one (or the nearest of the wrong variant) first, and at least
