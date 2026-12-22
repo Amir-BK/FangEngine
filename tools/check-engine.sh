@@ -21,7 +21,8 @@ for d in examples/*/; do n=$(basename "$d"); ! uses_world "$n" || bad="$bad $n";
 
 # 2. old paths. The copies that the Rattle builds and the proofs work from do have every crate under examples/ (tools/crates.sh)
 names=$(ls -d world/*/ | sed 's#world/##; s#/##' | paste -sd'|')
-bad=$(grep -rnP "(?<!\\\$W/)(?<!//)examples/($names)\\b" $ENGINE examples world tools docs sounds bridge .claude/launch.json ./*.md --exclude-dir=node_modules --exclude-dir=build |
+old="(?<!\\\$W/)(?<!//)examples/($names)\\b|[\"']examples[\"'], *[\"']($names)[\"']"   # the second: a path joined from its parts
+bad=$(grep -rnP "$old" $ENGINE examples world tools docs sounds bridge .claude/launch.json ./*.md --exclude-dir=node_modules --exclude-dir=build |
   grep -vE '^tools/build-vk\.sh:[0-9]+:root_|^tools/crates\.sh:|^docs/design/world-folder\.md:')
 [ -z "$bad" ] && pass "no file names a crate of the world under examples/" || { fail "old paths (world/NAME now):"; echo "$bad" | cut -c1-160 | head -20; }
 
