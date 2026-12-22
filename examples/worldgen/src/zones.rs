@@ -7,8 +7,8 @@ use crate::hash::{mix, Seed};
 use crate::noise::lattice_noise;
 use crate::relief::{range_near, LAKE_MARGIN};
 use crate::rng::MixRng;
-use crate::roads::{organic_radius, town_at, OMT_F, TOWN_REGION};
-use crate::water::{cover_rects, depth, make_field, Field};
+use crate::roads::{lattice_of, lot_at, organic_radius, TownCache, OMT_F, TOWN_REGION, WN};
+use crate::water::{cover_rects, depth, make_field, Field, FIT, SHORE_INSET};
 
 pub const CHUNK: i32 = 1000;
 pub const CHUNK_F: f64 = 1000.0;
@@ -68,37 +68,119 @@ pub struct Lake {
     pub r: f64,
 }
 
-// rolledLake(seed, rx, ry): the lake of a region, shrunk (1, .8, .65) until it clears the spawn area and the towns, or none.
+// The dry ground kept between a lake's water and the 960-unit cell of a road or of a building lot.
+pub const DRY_BANK: f64 = 240.0;
+const SLIDE: f64 = 500.0; // the grid of the other places tried for a lake
+
+// The lake of a region, or none. First as the game rolls it (rolledLake: shrunk 1, .8, .65 until it clears the spawn area and the towns),
+// but clear of the roads and the lots too. Where no size fits there it slides: to the nearest place that does, its disc inside its region
+// (so nobody has to look for lakes farther off than before), the largest size first.
 pub fn lake_for_region(seed: &Seed, rx: i32, ry: i32) -> Option<Lake> {
     let c = candidate(seed, rx, ry);
     if c.kind != CAND_LAKE {
         return None;
     }
+    place_lake(seed, &mut TownCache::new(), &c, rx, ry)
+}
+
+// The same for a caller that places many: the cache keeps the roads that neighbouring regions share.
+pub fn lake_with(seed: &Seed, towns: &mut TownCache, rx: i32, ry: i32) -> Option<Lake> {
+    let c = candidate(seed, rx, ry);
+    if c.kind != CAND_LAKE {
+        return None;
+    }
+    place_lake(seed, towns, &c, rx, ry)
+}
+
+fn place_lake(seed: &Seed, towns: &mut TownCache, c: &Candidate, rx: i32, ry: i32) -> Option<Lake> {
     // the mountain layer: no lake at the foot of a massif (its height is 0 only outside the footprints)
     if range_near(seed, c.x, c.y, c.r + 710.0 + LAKE_MARGIN) {
         return None;
     }
+    let taken = taken_cells(seed, towns, rx, ry);
     let shrinks = [1.0, 0.8, 0.65];
     for s in 0..3 {
         let r = c.r * shrinks[s];
         if r < 1500.0 {
             break;
         }
-        if (c.x * c.x + c.y * c.y).sqrt() > r + SPAWN_KEEP && off_towns(seed, c.x, c.y, r) {
+        if off_cells(&taken, c.x, c.y, r) && off_spawn(c.x, c.y, r) && off_towns(seed, towns, c.x, c.y, r) {
             return Some(Lake { x: c.x, y: c.y, r: r });
+        }
+    }
+    let mx = (rx as f64) * REGION + REGION / 2.0;
+    let my = (ry as f64) * REGION + REGION / 2.0;
+    for s in 0..3 {
+        let r = c.r * shrinks[s];
+        if r < 1500.0 {
+            break;
+        }
+        let room = REGION / 2.0 - r;
+        let n = (room / SLIDE).floor() as i32;
+        let mut best = 1.0e18;
+        let mut found = Lake { x: 0.0, y: 0.0, r: r };
+        for j in -n..(n + 1) {
+            for i in -n..(n + 1) {
+                let x = mx + (i as f64) * SLIDE;
+                let y = my + (j as f64) * SLIDE;
+                let d = (x - c.x) * (x - c.x) + (y - c.y) * (y - c.y);
+                if d < best && off_cells(&taken, x, y, r) && off_spawn(x, y, r) && off_towns(seed, towns, x, y, r) && !range_near(seed, x, y, r + 710.0 + LAKE_MARGIN) {
+                    best = d;
+                    found.x = x;
+                    found.y = y;
+                }
+            }
+        }
+        if best < 1.0e17 {
+            return Some(found);
         }
     }
     None
 }
 
+fn off_spawn(x: f64, y: f64, r: f64) -> bool {
+    (x * x + y * y).sqrt() > r + SPAWN_KEEP
+}
+
+// The centres of the lattice cells round a region that hold a road or a building lot. The lattice is that of grid towns: it has every
+// cell an organic town's world has too (the town itself is off_towns' to keep clear), so a world has the same lakes with either.
+fn taken_cells(seed: &Seed, towns: &mut TownCache, rx: i32, ry: i32) -> Vec<[f64; 2]> {
+    // the window's middle cell over the region's middle: 6 cells to each side of it reach 1700 beyond the region
+    let x0 = (((rx as f64) + 0.5) * REGION / OMT_F + 0.5).floor() as i32 - WN / 2;
+    let y0 = (((ry as f64) + 0.5) * REGION / OMT_F + 0.5).floor() as i32 - WN / 2;
+    let lat = lattice_of(seed, towns, false, x0, y0);
+    let mut out: Vec<[f64; 2]> = Vec::new();
+    for j in 1..(WN - 1) {
+        for i in 1..(WN - 1) {
+            if lat.at(x0 + i, y0 + j) != 0 || lot_at(seed, &lat, x0 + i, y0 + j).ok {
+                out.push([((x0 + i) as f64) * OMT_F, ((y0 + j) as f64) * OMT_F]);
+            }
+        }
+    }
+    out
+}
+
+// Does the water of a lake (make_field keeps it within this distance of the centre) stay DRY_BANK off every taken cell?
+fn off_cells(taken: &Vec<[f64; 2]>, x: f64, y: f64, r: f64) -> bool {
+    let keep = (r - SHORE_INSET) * FIT + DRY_BANK;
+    for k in 0..taken.len() {
+        let dx = ((x - taken[k][0]).abs() - OMT_F / 2.0).max(0.0);
+        let dy = ((y - taken[k][1]).abs() - OMT_F / 2.0).max(0.0);
+        if dx * dx + dy * dy < keep * keep {
+            return false;
+        }
+    }
+    true
+}
+
 // A lake keeps off the towns: false when its disc reaches into one's radius.
-fn off_towns(seed: &Seed, x: f64, y: f64, r: f64) -> bool {
+fn off_towns(seed: &Seed, towns: &mut TownCache, x: f64, y: f64, r: f64) -> bool {
     let span = (TOWN_REGION as f64) * OMT_F;
     let tx = (x / span + 0.5).floor() as i32;
     let ty = (y / span + 0.5).floor() as i32;
     for j in (ty - 1)..(ty + 2) {
         for i in (tx - 1)..(tx + 2) {
-            let t = town_at(seed, i, j);
+            let t = towns.town(seed, i, j);
             if t.ok {
                 let dx = x - (t.cx as f64) * OMT_F;
                 let dy = y - (t.cy as f64) * OMT_F;
