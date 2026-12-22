@@ -71,7 +71,7 @@ The project is also a test of how agents build software together.
 - **Every run can be a script.** Offscreen, a game never reads a clock: a list of key presses always gives
   the same frames, with either compiler, so an agent can replay any moment and compare.
 - **Checks instead of looking.** Popping at the edge of the view, frame times in flight, take-offs
-  and landings on six seeds, parked cars, walks through 16 houses: each has a shell script that answers
+  and landings on six seeds, parked cars, walks through 24 houses: each has a shell script that answers
   in text, with a verdict or with numbers to compare. `tools/check-all.sh` runs the standard set (builds,
   proofs, flight, default pictures) in about four minutes.
 - **Agents in parallel.** Each agent works in its own checkout with its own build folder, nothing
@@ -157,7 +157,9 @@ nearest rock. Gameplay constants live in `examples/asteroids/src/game/tune.rs`.
 
 Controls: arrows or WASD steer, Shift thrusts, Space fires, X brakes, Enter restarts.
 
-## Example: procedural world (`examples/world/`, `examples/worldgen/`)
+## The world (`world/`)
+
+The game made with Fang has its own folder; [world/README.md](world/README.md) says what each crate in it is.
 
 An endless, seeded world streamed in chunks around the camera: terrain, biomes (temperate, desert,
 swamp), lakes, a road network with towns, houses, three kinds of tree, and rocks. Fly or walk through
@@ -208,8 +210,8 @@ the speed, so planted feet do not slide at steady speeds. The engine side is gen
 
 Skeleton and animations: Universal Animation Library (Standard) by Quaternius
 (https://quaternius.com), CC0 1.0. Only the 22 bones and four clips are in the repository, as a
-generated table (`examples/world/src/rigdata.rs`, made by `tools/rig/export-rig.mjs`); see
-`examples/world/RIG-LICENSE.txt`.
+generated table (`world/worldlib/src/rigdata.rs`, made by `tools/rig/export-rig.mjs`); see
+`world/world/RIG-LICENSE.txt`.
 
 View distance is adjustable while running, from 2 to 14 chunks each way (the fog and far plane
 follow). Headless at `-O3`: about 300 frames/s at the default 6 chunks with the character, and roughly
@@ -224,7 +226,7 @@ Free-fly: arrows move and turn, A/D go sideways, Shift rises, X descends, Space 
 
 Houses, trees and rocks stop the character (`FANG_COLLIDE=0` turns that off).
 
-## Vulkan backend (`fangvk/`, `examples/worldvk/`)
+## Vulkan backend (`fangvk/`, `world/worldvk/`)
 
 The same world, character and controls drawn through Vulkan 1.0 instead of the software
 rasterizer: 1280x720, 4x multisampling, lighting and fog per fragment, and a sky pass.
@@ -340,7 +342,7 @@ biplane stands on the apron: walk up, press `F` to board, and fly.
 
 ![The An-2 over the procedural world on the Vulkan backend](docs/an2-flight.png)
 
-- **The plane** (`examples/flightlib/`) is built in code: 1,704 triangles, with moving rudder,
+- **The plane** (`world/flightlib/`) is built in code: 1,704 triangles, with moving rudder,
   elevators, ailerons, flaps and propeller. The flight model is a rigid body with wings, tail,
   propeller and sprung wheels, tuned by feel to the published figures: it is plausible, not
   calibrated. `tools/check-flight.sh` runs 20 checks (six of them the keyboard player: taxi, turns, take-off roll; take-off, cruise, stall behaviour, a turn, a
@@ -389,7 +391,7 @@ biplane stands on the apron: walk up, press `F` to board, and fly.
   the mountains come into view only at the edge of the view distance; the Vulkan build can draw
   them much farther out (next item). A chunk in a range takes about 270 us to build against
   135 us without the layer; elsewhere the layer costs 3 us.
-- **Distant terrain** (`FANG_VK_FAR=1` in `worldvk`, off by default; `examples/worldlib/src/farmap.rs`,
+- **Distant terrain** (`FANG_VK_FAR=1` in `worldvk`, off by default; `world/worldlib/src/farmap.rs`,
   `fangvk/shaders/far.frag`): beyond the chunks, the ground is not meshed at all. The CPU bakes a
   2048 x 2048 height map and colour map of the world round the camera (60 m texels, 123 km wide, from
   the same height and colour functions the chunks use, about 3 s for the first map; the height
@@ -415,28 +417,28 @@ biplane stands on the apron: walk up, press `F` to board, and fly.
   in the shader from its place in the world, so there are still no texture files. The ground is
   shaded smoothly, and houses get eaves, chimneys, framed windows on all four sides and a porch. Near the camera
   grass, flowers, ferns, reeds and dry tufts stand on the ground and sway in the wind, the trees have roots, ragged
-  crowns and drooping pine tiers, and bushes grow among them (`examples/worldlib/src/groundcover.rs`, `foliage.rs`). With it off every
+  crowns and drooping pine tiers, and bushes grow among them (`world/worldlib/src/groundcover.rs`, `foliage.rs`). With it off every
   frame is exactly what it was, and the software renderer does not have it. Pictures: [a street](docs/look-street.png),
   [night](docs/look-night.png), [the crowd](docs/look-people.png), [from the air](docs/look-air.png), [clouds at sunset](docs/look-clouds.png). To try all of it on Windows:
   `tools\fly.cmd FANG_VK_LOOK=1 FANG_CARS=1 FANG_HOUSES=1`.
 - **Sound** (worldvk with `FANG_VK_SOUND=1`; the two launch scripts set it; heard on Windows): the car's engine and tyres, the aeroplanes, the
   wind and footsteps, and in survival shots, blows, doors, hands and the zombies' voices, synthesised from the text files in `sounds/`, each heard from where it is ([docs/design/audio.md](docs/design/audio.md)).
-- **The console** (worldvk's window, with or without the look; `examples/worldvk/src/console.rs`): F1 or the key left of 1 opens a line for
+- **The console** (worldvk's window, with or without the look; `world/worldvk/src/console.rs`): F1 or the key left of 1 opens a line for
   commands: `tp town` (`tp town 2`: the second nearest), `tp airfield` (beside the plane, which comes along), `tp car` (beside the nearest parked car), `tp spawn`, `tp X Y`, `tp back`,
   `towns`, `where`, `time 21:30`, `help`. Escape closes it. `FANG_CMD="tp town; time 21:00"` runs commands at the start, also offscreen.
-  Streets have raised kerbs, pavements, worn asphalt, manholes, stop lines and crossings (`examples/worldlib/src/street.rs`); rocks are cut
-  stone; the player is a dressed person and every zombie an individual (`examples/worldlib/src/people.rs`).
+  Streets have raised kerbs, pavements, worn asphalt, manholes, stop lines and crossings (`world/worldlib/src/street.rs`); rocks are cut
+  stone; the player is a dressed person and every zombie an individual (`world/worldlib/src/people.rs`).
   After the scene it darkens corners (ambient occlusion), lets the sun glow and tones the greens down (`FANG_VK_AO=0`,
   `FANG_VK_BLOOM=0` and `FANG_VK_GRADE=0` switch each off). The screen shows a short key hint and, in the car and the plane,
   instrument dials (speed, revs and gear; airspeed, horizon, height, climb, heading, throttle, flaps; `FANG_VK_DASH=0` gives the
   plain numbers); **Tab** brings back the full debug text.
-- **Time of day** (in the richer look; `FANG_TIME=HH:MM`, `FANG_DAY=MINUTES`, the `.` key; `examples/worldvk/src/daylight.rs`,
+- **Time of day** (in the richer look; `FANG_TIME=HH:MM`, `FANG_DAY=MINUTES`, the `.` key; `world/worldvk/src/daylight.rs`,
   `fangvk/shaders/night.glsl`): `FANG_TIME` sets the hour, `.` steps it on by one (with Shift back; tap it, Shift also climbs while
   flying) and `FANG_DAY=20` lets a whole day pass in 20 minutes of play: dawn, noon, dusk and a blue moonlit night with stars in which
   one still sees where one walks. At night street lamps light the road below them, windows and porch lamps are warm, the rooms with
   somebody at home are lit in an open house too, and the car one drives has headlamps. With none of the three every picture is as before.
 - **Distant trees** (`FANG_VK_TREES=1` with `FANG_VK_FAR=1`, off by default; `FANG_VK_TREES_KM`, default
-  24, at most 32; `examples/worldlib/src/farforest.rs`, `examples/worldvk/src/trees.rs`,
+  24, at most 32; `world/worldlib/src/farforest.rs`, `world/worldvk/src/trees.rs`,
   `fangvk/shaders/tree.vert`): beyond the chunks with real trees the forest goes on as stand-ins, two
   stacked cones of 10 triangles, drawn as instances (12 bytes each) standing on the far terrain's
   height. They sit on the very cells the real scatter uses (the same hash, the same forest odds, no
@@ -462,15 +464,15 @@ biplane stands on the apron: walk up, press `F` to board, and fly.
   lake shapes. What still differs, only farther out: lake shores and the mountains' tree line (the far
   map stands in for the chunks' ground, about 1 stand-in in 100 near water and 3 in 100 on a mountain
   side are not the chunks' trees), and organic towns farther than 4 km have no stand-in trees inside
-  their circle. `examples/treecheck` counts the differences. Measured on the RTX 5080 through dzn at 1280x720 (4x MSAA, view 24, `tools/flight-timing.sh` with
+  their circle. `world/treecheck` counts the differences. Measured on the RTX 5080 through dzn at 1280x720 (4x MSAA, view 24, `tools/flight-timing.sh` with
   the horizon full, two runs each, back to back): mean frame 3.50 and 3.75 ms with a tree radius of
   12 km before the blocks and the light shape, 3.45 and 3.91 ms with 24 km after (1.58 million
   stand-ins live instead of 390,000, about 400 draw calls for the trees). A full 24 km is 31,800
   tiles: at two a frame and 60 frames a second the horizon takes 4.4 minutes to fill, nearest first
   (12 km: 1.1 minutes); in cruise about 94 tiles a second are wanted of the 120 there are.
 - **Distant houses** (the same switch, `FANG_VK_TREES=1` with `FANG_VK_FAR=1`, out to 12 km, or to
-  `FANG_VK_TREES_KM` up to 16 if that is set; `FANG_VK_HOUSES=0` leaves them out; `examples/worldlib/src/farhouses.rs`, the
-  same tile bookkeeping in `examples/worldvk/src/trees.rs`, the house mode of
+  `FANG_VK_TREES_KM` up to 16 if that is set; `FANG_VK_HOUSES=0` leaves them out; `world/worldlib/src/farhouses.rs`, the
+  same tile bookkeeping in `world/worldvk/src/trees.rs`, the house mode of
   `fangvk/shaders/tree.vert`): beyond the chunks the towns' houses and the airfields' hangars and control towers go on
   as stand-ins, a box with a gable roof drawn by the trees' pipeline as 12-byte instances. They are
   the real ones: the same lots (the grid's lattice lots, with the organic-town and airfield filters of
@@ -480,15 +482,15 @@ biplane stands on the apron: walk up, press `F` to board, and fly.
   flatten round lots, roads and airfields and lies 3 to 6 m above a town, so the house mode takes each
   house's depth (only its depth) from a copy shrunk towards the eye by up to 15%, which keeps that
   ground from covering it; the price is that a stand-in tree or ridge standing that little way in
-  front of a house is drawn behind it. `examples/farhousecheck` compares stand-ins with the chunks'
+  front of a house is drawn behind it. `world/farhousecheck` compares stand-ins with the chunks'
   houses, and `tools/check-pop.sh` measures the swap. With the far pass on, `worldvk` starts at view
   24 (720 m) instead of 8 unless `FANG_VK_VIEW` is given. A stand-in is left out exactly while the
   chunk that draws its real house is drawn (the tile is uploaded again without it), so the two are
   never drawn together and there is no gap; the depth pull stops at the edge of the chunk view, so
   that a house beyond it cannot show over a real one before it.
-- **Distant roads** (the same switch; `FANG_VK_ROADS=0` leaves them out, `FANG_VK_ROADS_KM=k` is the radius of the streets and country roads, default 6, at most the houses' radius; `examples/worldlib/src/farroads.rs`, the same tile bookkeeping in `examples/worldvk/src/trees.rs`, the road mode of `fangvk/shaders/tree.vert` with `fangvk/shaders/road.frag`): beyond the chunks the roads, runways and aprons go on as flat strips lying on the far ground, one more kind of instance like the trees' (12-byte records, one quad each, in a copy of their pipeline that blends). Runways, aprons and airfield tracks are drawn out to the trees' full radius (12 km by default), a runway's centre dashes and threshold bars, the lattice's country roads, the towns' streets (grid lattice and organic towns alike, with their gate stubs and junction discs) out to `FANG_VK_ROADS_KM`. They are the real surfaces: the same lattice lines, plans and airfield layout as the chunks use, cut at the chunk lines so that a strip is dropped while its middle's chunk is drawn (no double road, no gap where the chunks end; the cells of a runway or an apron lie askew across those lines, so one stays until every chunk it reaches into is drawn and overlaps the chunks' own tarmac there; and as the chunks level an airfield and the far map does not, the cells next to the chunks are drawn a second time at the level height, which hides the green step between the two), asphalt the mean of the chunks' two asphalt colours, runway, apron and track in the palette's own. Each strip is a quad with its own slope, taken from the far map (60 m texels, so a road follows the far ground, not the chunk's exact height). The strips are not lifted off the far ground. The far pass writes one depth for a pixel, that of its centre, while a strip is depth-tested at each of the four samples, so a strip lying on the ground would lose half of them in a dither; instead the road vertex stage gives a strip the depth of a point about a pixel of ground nearer the eye. A strip that would be under 1.2 pixels wide on screen (most are, a few kilometres off, and much more so where a road runs across the view) is widened to 1.2 pixels and blended over the ground by the share of it that is real, but never below 30% for a street or track and 60% for a piece of a runway or apron, so that far roads stay faint solid lines rather than dotted or invisible ones (among the strips the apron is 6 units above the runway, the asphalt 3 above the track). The distant forest keeps clear of an airfield's runway, apron and track by the chunks' own rule (500 units), so stand-in trees no longer grow on them; roads and pads are still not avoided. About 41,000 strips are live at the defaults and 14,000 drawn on average; building them cost 0.08 ms a frame on average (a few frames over 8 ms while an airfield's layout is first computed).
+- **Distant roads** (the same switch; `FANG_VK_ROADS=0` leaves them out, `FANG_VK_ROADS_KM=k` is the radius of the streets and country roads, default 6, at most the houses' radius; `world/worldlib/src/farroads.rs`, the same tile bookkeeping in `world/worldvk/src/trees.rs`, the road mode of `fangvk/shaders/tree.vert` with `fangvk/shaders/road.frag`): beyond the chunks the roads, runways and aprons go on as flat strips lying on the far ground, one more kind of instance like the trees' (12-byte records, one quad each, in a copy of their pipeline that blends). Runways, aprons and airfield tracks are drawn out to the trees' full radius (12 km by default), a runway's centre dashes and threshold bars, the lattice's country roads, the towns' streets (grid lattice and organic towns alike, with their gate stubs and junction discs) out to `FANG_VK_ROADS_KM`. They are the real surfaces: the same lattice lines, plans and airfield layout as the chunks use, cut at the chunk lines so that a strip is dropped while its middle's chunk is drawn (no double road, no gap where the chunks end; the cells of a runway or an apron lie askew across those lines, so one stays until every chunk it reaches into is drawn and overlaps the chunks' own tarmac there; and as the chunks level an airfield and the far map does not, the cells next to the chunks are drawn a second time at the level height, which hides the green step between the two), asphalt the mean of the chunks' two asphalt colours, runway, apron and track in the palette's own. Each strip is a quad with its own slope, taken from the far map (60 m texels, so a road follows the far ground, not the chunk's exact height). The strips are not lifted off the far ground. The far pass writes one depth for a pixel, that of its centre, while a strip is depth-tested at each of the four samples, so a strip lying on the ground would lose half of them in a dither; instead the road vertex stage gives a strip the depth of a point about a pixel of ground nearer the eye. A strip that would be under 1.2 pixels wide on screen (most are, a few kilometres off, and much more so where a road runs across the view) is widened to 1.2 pixels and blended over the ground by the share of it that is real, but never below 30% for a street or track and 60% for a piece of a runway or apron, so that far roads stay faint solid lines rather than dotted or invisible ones (among the strips the apron is 6 units above the runway, the asphalt 3 above the track). The distant forest keeps clear of an airfield's runway, apron and track by the chunks' own rule (500 units), so stand-in trees no longer grow on them; roads and pads are still not avoided. About 41,000 strips are live at the defaults and 14,000 drawn on average; building them cost 0.08 ms a frame on average (a few frames over 8 ms while an airfield's layout is first computed).
 
-- **Birds** (`FANG_VK_BIRDS=n` in `worldvk`, off by default, at most 16,384; `examples/worldvk/src/birds.rs`, `fangvk/shaders/birds.*`, `fangvk/src/compute.rs`): flocks of boids simulated in a compute shader and drawn from its buffer as flapping V shapes, one flock over a town or lake in each 600 m cell, the eight nearest to the camera. They keep off the ground and away from the aircraft. The simulation steps by the frame's dt and reads no clock.
+- **Birds** (`FANG_VK_BIRDS=n` in `worldvk`, off by default, at most 16,384; `world/worldvk/src/birds.rs`, `fangvk/shaders/birds.*`, `fangvk/src/compute.rs`): flocks of boids simulated in a compute shader and drawn from its buffer as flapping V shapes, one flock over a town or lake in each 600 m cell, the eight nearest to the camera. They keep off the ground and away from the aircraft. The simulation steps by the frame's dt and reads no clock.
 
 ![A range seen from 300 m up with the distant terrain on, in the low sun: crest, spurs, snow, and the shadow of one ridge on the next](docs/far-terrain.png)
 
@@ -562,17 +564,16 @@ the free camera, where RT and LT go up and down. `FANG_PAD=0` turns pads off. Th
 
 ### Walk-in houses
 
-With `FANG_HOUSES=1` (both renderers; off by default, and then every frame is as before) the houses of
-one and two storeys within about 90 m of the camera have rooms. One can walk in at the front door,
-through the rooms and up the stair; windows are open holes one sees through, doors stand open (in the
+With `FANG_HOUSES=1` (both renderers; off by default, and then every frame is as before) the houses
+within about 90 m of the camera have rooms, all of them, up to three storeys. One can walk in at the
+front door, through the rooms and up the stairs; windows are open holes one sees through, doors stand open (in the
 survival game they are shut at first: `E` opens and shuts them, and zombies beat them down), the
 camera comes in close and stays inside the walls, and zombies collide with the walls as the figure
 does. The rooms are furnished (`worldgen/src/furnish.rs` places the pieces, `worldlib/src/furniture.rs`
 draws them), always with a free way from door to door. Cars, the aeroplane and the free-fly camera
-treat a house as solid, as before. Not there: three storeys or narrow houses (they stay closed), zombies that
-find their way through a house, and walls that stop a shot or a blow.
+treat a house as solid, as before.
 The plans come from ZombieGame's house planner (`worldgen/src/houseplanner.rs`), one for every
-lot and always the same one. `tools/check-walk.sh` walks through 16 houses and checks walls,
+lot and always the same one. `tools/check-walk.sh` walks through 24 houses and checks walls,
 floors and the camera in every frame.
 
 ## Example: 2D lights (`examples/radiance/`, about 700 lines)

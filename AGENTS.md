@@ -81,7 +81,12 @@ device, an algorithm), look for a good open source Rust library and adapt the pa
   text go into `THIRD-PARTY-NOTICES.md` (Apache-2.0 code also needs its `NOTICE` text, if it has one).
 - Take the part that carries knowledge (tables, limits, workarounds) and leave the wrapping. Do not replace what already works.
 
+## Where a crate goes
+
+A program or library that uses a crate of the world goes in `world/`, anything else that shows the engine in `examples/`. Scripts find both by name
+(`tools/crates.sh`). `tools/check-engine.sh` (Linux) fails when one is in the wrong place or a file still names an old path.
+
 ## Files several slices touch
 
-`examples/worldvk/src/main.rs`, `README.md` and `fangvk/README.md` are edited by most slices. Keep your change there small and
+`world/worldvk/src/main.rs`, `README.md` and `fangvk/README.md` are edited by most slices. Keep your change there small and
 local (one block, one paragraph), so that merges stay mechanical.
