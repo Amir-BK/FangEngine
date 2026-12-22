@@ -1,0 +1,15 @@
+preset player
+label Boots of the player
+
+preset walker
+label A walker: heavy, one foot half dragged
+heel 1.2
+heel_hz 62
+drag 0.8
+sole 0.7
+
+preset feral
+label A feral: small, bare and quick
+heel 0.6
+heel_hz 100
+sole 1.2

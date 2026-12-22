@@ -4,11 +4,12 @@
 //   in   NAME DEFAULT [UNIT] LOW..HIGH [smooth N ms] [TEXT]     what the game drives
 //   knob NAME DEFAULT [UNIT] LOW..HIGH [TEXT]                   what a person turns
 //   pick NAME DEFAULT ONE|TWO|THREE [TEXT]                      a knob with words for values: 0, 1, 2
+//   once SECONDS                                                it is played once and over after so long (a shot, a step), not held
 //   NAME = BLOCK key=VALUE key=VALUE ...                        a step made by a block (blocks() below); no blanks inside a VALUE
 //   NAME = VALUE                                                or by arithmetic: + - * / ( ) min max clamp pow
 //   out  = ...                                                  the last step is what is heard
 //
-// A value is either sound (a new number every sample) or a control (inputs, knobs, numbers, drift, and arithmetic on them: worked out
+// A value is either sound (a new number every sample) or a control (inputs, knobs, numbers, drift, clock, chance, and arithmetic on them: worked out
 // once in BLOCK samples and drawn as a straight line between). A line uses only names from lines above it, so there are no circles.
 
 #[derive(Clone, Copy, PartialEq)]
@@ -37,6 +38,16 @@ pub enum Kind {
     Limiter,
     Grains,
     Engine,
+    Envelope,
+    Clock,
+    Chance,
+}
+
+impl Kind {
+    // Does it give a control, not sound?
+    pub fn slow(self) -> bool {
+        self == Kind::Drift || self == Kind::Clock || self == Kind::Chance
+    }
 }
 
 pub const MAX_CONTROLS: usize = 10;
@@ -66,6 +77,9 @@ pub fn blocks() -> Vec<Block> {
         Block { name: "drive", kind: Kind::Drive, listens: true, seeded: false, controls: vec![("amount", None)], about: "bends loud sound over (tanh), quiet sound stays as it is" },
         Block { name: "limiter", kind: Kind::Limiter, listens: true, seeded: false, controls: vec![("at", Some(0.5))], about: "turns down what is louder than `at`" },
         Block { name: "grains", kind: Kind::Grains, listens: false, seeded: true, controls: vec![("rate", None), ("hz", None), ("spread", Some(0.0)), ("length", None), ("thump", Some(0.0))], about: "short bursts of dull noise at random, `rate` a second; thump adds a falling thud" },
+        Block { name: "envelope", kind: Kind::Envelope, listens: false, seeded: false, controls: vec![("at", Some(0.0)), ("attack", Some(0.0)), ("hold", Some(0.0)), ("decay", None)], about: "one rise and fall, 0 to 1 and back, `at` seconds after the voice began: up in attack, there for hold, and all but gone (a thousandth) after decay seconds more" },
+        Block { name: "clock", kind: Kind::Clock, listens: false, seeded: false, controls: Vec::new(), about: "a control: the seconds since the voice began" },
+        Block { name: "chance", kind: Kind::Chance, listens: false, seeded: true, controls: vec![("low", None), ("high", None)], about: "a control: a number between low and high, drawn once for each voice, so that no two sound the same" },
         Block {
             name: "engine",
             kind: Kind::Engine,
@@ -135,6 +149,7 @@ pub struct Patch {
     pub controls: usize,
     pub sounds: usize,
     pub seeds: Vec<u32>, // one for each block
+    pub once: f32,       // seconds after which it is over; 0: it is held as long as it is wanted
     pub out: usize,
     pub warnings: Vec<String>,
 }
@@ -250,7 +265,7 @@ impl Reader {
 
 impl Patch {
     fn new() -> Patch {
-        Patch { name: String::new(), about: String::new(), inputs: Vec::new(), knobs: Vec::new(), steps: Vec::new(), ops: Vec::new(), controls: 0, sounds: 0, seeds: Vec::new(), out: 0, warnings: Vec::new() }
+        Patch { name: String::new(), about: String::new(), inputs: Vec::new(), knobs: Vec::new(), steps: Vec::new(), ops: Vec::new(), controls: 0, sounds: 0, seeds: Vec::new(), once: 0.0, out: 0, warnings: Vec::new() }
     }
 
     fn control(&mut self) -> usize {
@@ -441,7 +456,7 @@ impl Patch {
             }
             match self.value(text)? {
                 Value::Control(c) => controls[which] = c,
-                Value::Sound(_) => return Err(format!("{}={}: this is sound, and {} takes a control (inputs, knobs, numbers, drift)", key, text, key)),
+                Value::Sound(_) => return Err(format!("{}={}: this is sound, and {} takes a control (inputs, knobs, numbers, drift, clock, chance)", key, text, key)),
             }
             given[which] = true;
         }
@@ -462,10 +477,10 @@ impl Patch {
         }
         let state = self.seeds.len();
         self.seeds.push(seed);
-        let drift = b.kind == Kind::Drift;
-        let to = if drift { self.control() } else { self.sound() };
+        let slow = b.kind.slow();
+        let to = if slow { self.control() } else { self.sound() };
         self.ops.push(Op::Block { to: to, kind: b.kind, state: state, listen: listen.unwrap_or(0), controls: controls, count: b.controls.len() });
-        Ok(if drift { Value::Control(to) } else { Value::Sound(to) })
+        Ok(if slow { Value::Control(to) } else { Value::Sound(to) })
     }
 
     fn free(&self, name: &str) -> Result<(), String> {
@@ -581,8 +596,14 @@ impl Patch {
                 }
                 self.about.push_str(&join(&words[1..]));
             }
+            "once" => {
+                self.once = match number(words[words.len() - 1]) {
+                    Some(s) if words.len() == 2 && s > 0.0 && s <= 30.0 => s,
+                    _ => return Err("expected: once SECONDS, more than 0 and at most 30".to_string()),
+                }
+            }
             "in" | "knob" | "pick" => self.port(&words, line)?,
-            _ => return Err(format!("\"{}\" was not understood; a line begins with patch, about, in, knob or pick, or is NAME = ...", text.trim())),
+            _ => return Err(format!("\"{}\" was not understood; a line begins with patch, about, once, in, knob or pick, or is NAME = ...", text.trim())),
         }
         Ok(())
     }

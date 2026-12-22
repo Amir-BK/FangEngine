@@ -1,6 +1,7 @@
 // mix - several voices as one stereo sound. The game says every frame what is to be heard now (a list of Heard) and the mixer does the
 // rest: a key that is new starts a voice and fades it in, one that is gone fades out, and everything in between moves smoothly. The
-// same lists at the same samples give the same sound. `place` turns where something is into how it is heard.
+// same lists at the same samples give the same sound. A patch that is played once (`once` in the patch) begins at full loudness and is over
+// by itself, counted in samples; its key stays in the list as long as it rings, and one that leaves early fades. `place` turns where something is into how it is heard.
 
 use fang::math::{exp2, Vec3, TWO_PI};
 
@@ -9,7 +10,7 @@ use crate::voice::Voice;
 use crate::{BLOCK, RATE};
 
 pub const MAX_INPUTS: usize = 6;
-pub const MAX_VOICES: usize = 16; // more than this at once are not started
+pub const MAX_VOICES: usize = 48; // more than this at once are not started (Mixer::dropped counts them)
 const LOG2_E: f32 = 1.44269504;
 const FADE_IN: f32 = 0.12; // seconds
 const FADE_OUT: f32 = 0.25;
@@ -74,6 +75,8 @@ struct Bus {
     now: Spot,
     fade: f32,
     leaving: bool,
+    played: usize, // samples, of a patch that is played once
+    over: bool,    // and it is through: silent until its key is gone
     low: [f32; 2],
 }
 
@@ -85,6 +88,7 @@ pub struct Mixer {
     loud: f32, // what the ceiling measures
     piece: Vec<f32>, // the last BLOCK, left and right in turn
     left: usize, // pairs of it that nobody has had yet
+    pub dropped: usize, // how often there was no voice for something new
 }
 
 fn part(seconds: f32) -> f32 {
@@ -115,7 +119,7 @@ fn sides(side: f32) -> (f32, f32) {
 
 impl Mixer {
     pub fn new() -> Mixer {
-        Mixer { patches: Vec::new(), presets: Vec::new(), buses: Vec::new(), volume: 1.0, loud: 0.0, piece: vec![0.0f32; 2 * BLOCK], left: 0 }
+        Mixer { patches: Vec::new(), presets: Vec::new(), buses: Vec::new(), volume: 1.0, loud: 0.0, piece: vec![0.0f32; 2 * BLOCK], left: 0, dropped: 0 }
     }
 
     // A patch that may be heard, with its presets; returns its number.
@@ -148,12 +152,13 @@ impl Mixer {
             let p = &self.patches[h.patch];
             if at == self.buses.len() {
                 if at >= MAX_VOICES {
+                    self.dropped += 1;
                     continue;
                 }
                 let all = &self.presets[h.patch];
                 let preset = if h.preset < all.len() { Some(&all[h.preset]) } else { None };
                 let spot = sane(h.spot);
-                self.buses.push(Bus { key: h.key, patch: h.patch, preset: h.preset, voice: Voice::varied(p, preset, h.key), want: spot, now: spot, fade: 0.0, leaving: false, low: [0.0; 2] });
+                self.buses.push(Bus { key: h.key, patch: h.patch, preset: h.preset, voice: Voice::varied(p, preset, h.key), want: spot, now: spot, fade: if p.once > 0.0 { 1.0 } else { 0.0 }, leaving: false, played: 0, over: false, low: [0.0; 2] });
             }
             let b = &mut self.buses[at];
             b.leaving = false;
@@ -172,12 +177,24 @@ impl Mixer {
         let step = (BLOCK as f32) / (RATE as f32);
         let mut mono = [0.0f32; BLOCK];
         for b in self.buses.iter_mut() {
+            if b.over {
+                continue;
+            }
             let (l0, r0) = sides(b.now.side);
             let g0 = b.now.gain * b.fade;
             b.now.gain += (b.want.gain - b.now.gain) * ease;
             b.now.side += (b.want.side - b.now.side) * ease;
             b.now.hz += (b.want.hz - b.now.hz) * ease;
-            b.fade = if b.leaving { toward(b.fade, 0.0, step / FADE_OUT) } else { toward(b.fade, 1.0, step / FADE_IN) };
+            let once = (self.patches[b.patch].once * (RATE as f32)) as usize; // its length in samples, 0 of one that is held
+            b.played = (b.played + BLOCK).min(1 << 30);
+            b.over = once > 0 && b.played >= once;
+            b.fade = if b.over {
+                0.0
+            } else if b.leaving {
+                toward(b.fade, 0.0, step / FADE_OUT)
+            } else {
+                toward(b.fade, 1.0, step / FADE_IN)
+            };
             let (l1, r1) = sides(b.now.side);
             let g1 = b.now.gain * b.fade;
             b.voice.render(&self.patches[b.patch], &mut mono);
@@ -199,7 +216,7 @@ impl Mixer {
         }
         let mut i = 0;
         while i < self.buses.len() {
-            if self.buses[i].leaving && self.buses[i].fade <= 0.0 {
+            if self.buses[i].leaving && (self.buses[i].over || self.buses[i].fade <= 0.0) {
                 self.buses.remove(i);
             } else {
                 i += 1;

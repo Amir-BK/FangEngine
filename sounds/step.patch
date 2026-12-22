@@ -1,0 +1,74 @@
+patch step
+about One footstep: the heel, the ball of the foot a moment later, and what the ground says to it. With road, wood, sand, mud and water
+about at 0 it is grass.
+once  0.6
+
+in    force      0.5       0..1     Sneaking 0.15, walking 0.4, running 0.75, sprinting 1
+in    road       0         0..1     Asphalt or concrete
+in    wood       0         0..1     The floor of a house
+in    sand       0         0..1
+in    mud        0         0..1
+in    water      0         0..1     Wading
+
+knob  heel       1         0..3     The thud of the heel
+knob  heel_hz    74   Hz   30..200      and how deep: heavy people are deeper
+knob  sole       1         0..3     The sole on the ground
+knob  loose      1         0..3     What lies loose: blades, grains, gravel
+knob  boards     1         0..3     How much a wooden floor answers
+knob  drag       0         0..1     A foot that is dragged, not lifted
+knob  level      1         0..4     Loudness
+
+t       = clock
+vary    = chance  low=0.88 high=1.14 seed=5
+more    = chance  low=0.7 high=1.15 seed=6
+white   = noise   seed=1
+other   = noise   seed=2
+grass   = clamp(1-road-wood-sand-mud-water, 0, 1)
+hard    = clamp(road+wood, 0, 1)
+soft    = 1 - hard
+toe_at  = (0.13 - 0.085*force)*vary
+
+# heel and ball
+heel1   = envelope attack=0.001+0.005*soft decay=0.06+0.05*soft
+heel2   = envelope at=toe_at attack=0.003+0.006*soft decay=0.05+0.05*soft
+thud    = sine     hz=vary*heel_hz*(1+1.1*pow(0.001,t/0.06))
+body    = heel * thud * (heel1 + 0.4*heel2)
+
+# the sole: a short tick on something hard, a dull press on something soft
+tick1   = envelope attack=0.0008 decay=0.028+0.06*soft
+tick2   = envelope at=toe_at attack=0.002+0.006*soft decay=0.045+0.08*soft
+press   = bandpass in=white*(0.8*tick1+tick2) hz=vary*(1500*road+650*wood+2300*grass+1500*sand+520*mud+700*water) q=0.8
+grit    = highpass in=other*tick2 hz=3200
+soles   = sole*((0.9*hard+0.5*soft)*press + 0.16*road*grit)
+
+# a wooden floor rings under it
+knock   = white*(tick1+0.5*tick2)
+board1  = bandpass in=knock hz=165*vary q=7
+board2  = bandpass in=knock hz=292*vary q=9
+board3  = bandpass in=knock hz=515*vary q=9
+floor   = boards*wood*(9*board1+7*board2+3.5*board3)
+
+# loose ground: many small bursts while the weight comes on
+many    = grains   rate=(260*grass+340*sand+120*mud+45*road)*pow(0.001,t/0.32) hz=vary*(4200*grass+2300*sand+800*mud+3500*road) spread=0.6 length=0.007 seed=7
+rustle  = bandpass in=other hz=vary*(4300*grass+2600*sand+900*mud+1500*water+3000*hard) q=0.7
+swish   = envelope attack=0.03 decay=0.26
+loosely = loose*(0.42*(grass+sand+mud+0.3*road)*many + (0.2*grass+0.17*sand+0.12*mud)*swish*rustle)
+
+# mud lets go again, water splashes and closes
+sucks   = envelope at=toe_at+0.1 attack=0.05 decay=0.09
+suck    = bandpass in=other*sucks hz=420+1500*t q=4
+splash1 = envelope attack=0.015 decay=0.42
+splash  = bandpass in=other*splash1 hz=vary*(700+2600*pow(0.001,t/0.5)) q=0.6
+drops   = grains   rate=110*water*pow(0.01,t/0.5) hz=2600 spread=0.7 length=0.01 thump=0.5 seed=8
+wets    = 0.9*mud*suck + water*(0.4*splash+0.3*drops)
+
+# a foot that is dragged
+pull    = envelope attack=0.09 hold=0.08 decay=0.3
+scrape  = bandpass in=other*pull hz=vary*(1500*hard+2100*grass+1700*sand+600*mud+800*water) q=0.8
+drags   = 0.5*drag*scrape
+
+strength = more*(0.12+0.88*force*force)
+ends    = envelope hold=0.42 decay=0.18
+whole   = level*ends*strength*(0.3*body+2.4*soles+floor+1.5*loosely+wets+0.8*drags)
+top     = lowpass  in=whole hz=5000+7000*force
+out     = highpass in=top hz=30
