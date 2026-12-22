@@ -900,7 +900,7 @@ fn new_game(host_streams: bool) -> Game {
     // FANG_AIRFIELD=0: no airfields (key G does nothing); FANG_COLLIDE=0: buildings, trunks and rocks do not stop anyone; FANG_RELIEF=1: the mountain layer (off by default)
     let mut game = Game::with_options(max_view, !env_off("FANG_AIRFIELD"), !env_off("FANG_COLLIDE"), env_on("FANG_RELIEF"));
     game.host_streams = host_streams;
-    // FANG_VK_DETAIL=n: chunks farther than n from the camera are built as the far variant (trees as two cones, plain houses, asphalt only)
+    // FANG_VK_DETAIL=n: chunks farther than n from the camera are built as the far variant (simple trees and rocks, asphalt only)
     let mut detail = DEFAULT_DETAIL;
     if let Some(n) = env_number("FANG_VK_DETAIL") {
         detail = n as i32;

@@ -2,9 +2,11 @@
 // hashes: every tile may hold one thing. Kept off roads, lot pads and water. The rules for where a tree stands (spot_of, tree_chance,
 // may_stand, tree_line) are functions here that the distant forest's stand-ins use too (farforest.rs), so that the two cannot drift apart.
 //
-// A chunk of the far variant (`detail` false) gets the same trees in the same places, each as the ten triangles of the distant forest's
-// stand-in (two flat cones, farforest.rs and worldvk's trees.rs: the same height, crown width and colour), no rocks and no collision. So
-// nothing appears or vanishes where the detailed chunks end: a tree only changes its shape there.
+// A chunk of the far variant (`detail` false) gets the same trees and rocks in the same places, in fewer faces and without collision, so
+// nothing appears or vanishes where the detailed chunks end; only the shape changes there, and by little: each shape has the silhouette and
+// (under the world's shading) the mean colour of the detailed one. A pine is two flat cones (ten triangles, the shape of the distant
+// forest's stand-in too: worldvk's trees.rs), a broadleaf tree or a swamp cypress a ten-sided double pyramid on a three-sided trunk
+// (sixteen), a rock a four-sided pyramid.
 
 use fang::batch::Batch;
 use fang::color::Color;
@@ -63,17 +65,43 @@ pub fn tree_line(h: f64, steep: f64) -> f64 {
     (1.0 - smooth(((h - 3000.0) / 3300.0).max(0.0).min(1.0))) * (1.0 - smooth(((steep - 0.15) / 0.25).max(0.0).min(1.0)))
 }
 
-// The colour between two palette entries, tinted.
-fn mean_tinted(c0: Color, c1: Color, t: f64) -> Color {
-    let m = |a: u8, c: u8| ((((a as f64) + (c as f64)) * 0.5 * t).max(0.0).min(255.0)) as u8;
+// The colour `s` of the way from one palette entry to another, tinted.
+fn mix_tinted(c0: Color, c1: Color, s: f64, t: f64) -> Color {
+    let m = |a: u8, c: u8| ((((a as f64) + ((c as f64) - (a as f64)) * s) * t).max(0.0).min(255.0)) as u8;
     Color::rgb(m(c0.r, c1.r), m(c0.g, c1.g), m(c0.b, c1.b))
 }
 
-// A tree of the far variant: the stand-in's two cones of five sides (tree.vert's shape: the lower one from the foot to 0.62 of the height,
-// the upper one 0.64 as wide from 0.40 to the top, the lower one a little darker).
-fn far_tree(b: &mut Batch, lx: f64, ly: f64, h: f64, height: f64, radius: f64, col: Color) {
-    cone(b, lx, ly, h - 0.03 * height, radius, 0.65 * height, 5, col.scaled(214.0 / 255.0));
-    cone(b, lx, ly, h + 0.40 * height, radius * 0.64, 0.60 * height, 5, col);
+// How much brighter the distant stand-in of a broadleaf tree or a cypress has to be than the far variant's crown to look the same: its
+// two cones catch less of the light than the double pyramid (1.056 by projecting both shapes, under the far pass's low sun, which is the
+// one stand-ins are drawn with).
+pub const STAND_IN_LIFT: f64 = 1.06;
+
+// The crown's colour of a far-variant tree (farforest.rs takes it for the stand-ins too): the one that on the simple shape, lit, averages
+// what the detailed tree's faces average. The pine's was fitted: the detailed one's three cones go from canopy[0] up to canopy[2].
+pub fn far_colour(pal: &Pal, kind: i32, swamp: bool, tint: f64) -> Color {
+    if swamp {
+        mix_tinted(pal.cypress[0], pal.cypress[1], 0.5, tint)
+    } else if kind == PINE {
+        mix_tinted(pal.canopy[1], pal.canopy[2], 0.25, 1.045 * tint)
+    } else if kind == AUTUMN {
+        mix_tinted(pal.autumn[0], pal.autumn[1], 0.5, tint)
+    } else {
+        mix_tinted(pal.leaf[0], pal.leaf[1], 0.5, tint)
+    }
+}
+
+// A pine of the far variant: the stand-in's two cones of five sides (tree.vert's shape, trees.rs: the lower one from 0.12 to 0.72 of the
+// height and 0.9 of the crown radius wide, the upper one 0.6 as wide from 0.45 to 0.97, the lower one a little darker).
+fn far_pine(b: &mut Batch, lx: f64, ly: f64, h: f64, height: f64, radius: f64, col: Color) {
+    cone(b, lx, ly, h + 0.12 * height, radius * 0.9, 0.60 * height, 5, col.scaled(214.0 / 255.0));
+    cone(b, lx, ly, h + 0.45 * height, radius * 0.6, 0.52 * height, 5, col);
+}
+
+// A broadleaf tree of the far variant: a double pyramid of five sides (from 0.30 of the height to the top, widest at 0.62) on a trunk.
+fn far_broadleaf(b: &mut Batch, lx: f64, ly: f64, h: f64, height: f64, radius: f64, col: Color, trunk_r: f64, trunk_col: Color) {
+    prism(b, lx, ly, h - 4.0, trunk_r, 0.38 * height + 4.0, 3, false, trunk_col);
+    cone(b, lx, ly, h + 0.62 * height, radius * 1.1, 0.38 * height, 5, col);
+    cone(b, lx, ly, h + 0.62 * height, radius * 1.1, -0.32 * height, 5, col);
 }
 
 pub fn add_scatter(b: &mut Batch, ctx: &Ctx, pal: &Pal, hn: &[f32; 121], obs: &mut Vec<Obstacle>, cx: i32, cy: i32, detail: bool) {
@@ -104,9 +132,6 @@ pub fn add_scatter(b: &mut Batch, ctx: &Ctx, pal: &Pal, hn: &[f32; 121], obs: &m
             if !is_tree && !is_cactus && !is_rock {
                 continue;
             }
-            if !detail && is_rock {
-                continue;
-            }
             if !may_stand(ctx.road_near(x, y), ctx.on_pad(x, y), ctx.air_clear(x, y, AIR_CLEAR)) {
                 continue;
             }
@@ -131,20 +156,21 @@ pub fn add_scatter(b: &mut Batch, ctx: &Ctx, pal: &Pal, hn: &[f32; 121], obs: &m
                     let ts = tree_style(x, y, hs);
                     let swamp = bi == SWAMP;
                     let th = if swamp { ts.height * 1.15 } else { ts.height };
-                    let ratio = if ts.kind == PINE && !swamp { (ts.canopy_r / ts.height).min(0.6) } else { 0.4 };
-                    let col = if swamp {
-                        mean_tinted(pal.cypress[0], pal.cypress[1], ts.tint)
-                    } else if ts.kind == PINE {
-                        tinted(pal.canopy[1], ts.tint)
-                    } else if ts.kind == AUTUMN {
-                        mean_tinted(pal.autumn[0], pal.autumn[1], ts.tint)
+                    let col = far_colour(pal, ts.kind, swamp, ts.tint);
+                    if ts.kind == PINE && !swamp {
+                        far_pine(b, lx, ly, h, th, (ts.canopy_r / ts.height).min(0.6) * th, col);
                     } else {
-                        mean_tinted(pal.leaf[0], pal.leaf[1], ts.tint)
-                    };
-                    far_tree(b, lx, ly, h, th, ratio * th, col);
-                } else {
+                        let trunk_col = if swamp { pal.cypress_trunk } else { pal.trunk };
+                        far_broadleaf(b, lx, ly, h, th, 0.4 * th, col, ts.trunk_r, trunk_col);
+                    }
+                } else if is_cactus {
                     let ch = 70.0 + 70.0 * seed_h;
                     prism(b, lx, ly, h - 3.0, 9.0, ch, 5, true, pal.saguaro);
+                } else {
+                    let r = 18.0 + 40.0 * seed_h;
+                    let sq = 0.65 + 0.3 * roll(gx, gy, 25);
+                    let shade = 0.85 + 0.25 * roll(gx, gy, 26);
+                    cone(b, lx, ly, h, r * 1.15, r * (0.1 + sq), 4, tinted(pal.rock, shade));
                 }
                 continue;
             }
