@@ -11,12 +11,12 @@ mkdir -p build/survhud
 export MSYS_NO_PATHCONV=1
 failed=0
 
-# run NAME DEMO SCRIPT
+# run NAME DEMO SCRIPT [SIZE]
 run() {
   echo "$3" > build/survhud/$1.json
   node bridge/snapshot.mjs --script build/survhud/$1.json --out build/survhud/$1.png -- wsl -d rattle -u root -- env \
     VK_ICD_FILENAMES=/opt/mesa-dzn/share/vulkan/icd.d/dzn_icd.x86_64.json LD_LIBRARY_PATH=/usr/lib/wsl/lib \
-    FANG_SURVIVAL=1 FANG_VK_LOOK=1 FANG_VK_SIZE=1280x720 FANG_SURVHUD_LOG=1 FANG_SURVHUD_DEMO=$2 "$W/build/worldvk-rustc" > build/survhud/$1.log 2>&1
+    FANG_SURVIVAL=1 FANG_VK_LOOK=1 FANG_VK_SIZE=${4:-1280x720} FANG_SURVHUD_LOG=1 FANG_SURVHUD_DEMO=$2 "$W/build/worldvk-rustc" > build/survhud/$1.log 2>&1
   grep "survhud:" build/survhud/$1.log > build/survhud/$1.txt
 }
 # expect NAME PATTERN WHAT: some line of the log matches
@@ -24,7 +24,7 @@ expect() {
   if grep -qE -- "$2" build/survhud/$1.txt; then echo "PASS  $1: $3"; else echo "FAIL  $1: $3 (no line matches: $2)"; failed=1; fi
 }
 
-I=8589934592; E=1024; X=128; M=549755813888; T=16384; RIGHT=2; DOWN=8
+I=8589934592; E=1024; X=128; M=549755813888; T=16384; LEFT=1; RIGHT=2; UP=4; DOWN=8
 # the start: the bag holds 0 pistol, 1 bat, 2 beans x3, 3 water x2, 4 bandage x3, 5 ammo x45; the player is hungry, thirsty and hurt
 open="[10,0],[1,$I],[3,0]"
 # double click on the beans (pocket 2), drag the water (pocket 3) down to pocket 8, X drops it, I closes
@@ -51,8 +51,19 @@ expect found "open 1 \| found ammo9x15 bandagex3 " "the next click takes what mo
 expect found "event picked up: Bandage" "T takes all"
 expect found "bag 0:beansx2 1:waterx1 2:bandagex3 3:ammo9x15 .*\| found \|" "everything is in the bag"
 expect found "open 0 \| ground 0" "I closes the container and the bag"
-# the same with keys: E takes the marked thing; left goes back to the bag; "Take all" by a click
+# the same with keys: E takes the marked thing, right and E another
 run foundkeys found "[[10,0],[1,$E],[3,0],[1,$RIGHT],[2,0],[1,$E],[3,0],[1,$I],[5,0]]"
 expect foundkeys "event picked up: Canned beans" "E takes the marked thing"
 expect foundkeys "event picked up: Ammo|event picked up: 9mm rounds" "right, E takes the second of the rest"
+# the "take all" line by a click (it is 116 pixels under the first thing)
+run takeall found "[[10,0],[1,0,0,116],[2,0],[2,0,0,0,1],[5,0],[1,$I],[5,0]]"
+expect takeall "found \| ground 0" "a click on take all empties the container"
+# from the container an arrow goes over into the bag (pocket 4, the bandage), E uses it, right goes back and E takes
+run across low,carry,found "[[10,0],[1,$LEFT],[2,0],[1,$E],[3,0],[1,$RIGHT],[2,0],[1,$E],[5,0]]"
+expect across "event used: Bandage" "left into the bag, E uses the bandage"
+expect across "event picked up: Canned beans" "right into the container again, E takes"
+# a narrow frame has the container under the bag: up into the bag (pocket 5), E takes it in hand, down again, E takes
+run stacked carry,found "[[10,0],[1,$UP],[2,0],[1,$E],[3,0],[1,$DOWN],[2,0],[1,$E],[5,0]]" 500x900
+expect stacked "hand 5 mark 5 open 1" "up into the bag, E"
+expect stacked "event picked up: Canned beans" "down into the container, E takes"
 exit $failed

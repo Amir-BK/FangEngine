@@ -174,7 +174,8 @@ impl SurvHud {
                 None => continue,
             };
             let held = pocket == s.hand;
-            gpu.hud_panel(x, y, cell, cell, BLACK, if held { 0.55 } else { 0.3 } * a);
+            let dark: f32 = if held { 0.55 } else { 0.3 };
+            gpu.hud_panel(x, y, cell, cell, BLACK, dark * a);
             if held {
                 gpu.hud_panel(x, y + cell + (2.0 * l.u) as i32, cell, ((3.0 * l.u) as i32).max(2), WHITE, a.max(0.7));
             }
