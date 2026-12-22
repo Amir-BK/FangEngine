@@ -1,5 +1,5 @@
 // A hidden browser for the web build's checks: starts Chrome (or Edge) headless with its GPU, talks to it over the DevTools protocol, and
-// serves a folder to it on a port of its own. No packages, no window. Used by tools/web-shot.mjs and tools/check-web.mjs.
+// serves a folder to it on a port of its own. No packages, no window. Used by tools/check-web.mjs and tools/web-play.mjs.
 import { spawn } from 'node:child_process';
 import { createServer } from 'node:http';
 import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
@@ -17,8 +17,8 @@ const TYPES = { '.html': 'text/html', '.mjs': 'text/javascript', '.js': 'text/ja
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-// Serves `folder` on localhost; resolves to { url, close }.
-export async function serve(folder) {
+// Serves `folder` on localhost, at a free port or the one given; resolves to { url, close }.
+export async function serve(folder, port = 0) {
   const server = createServer((req, res) => {
     const path = normalize(join(folder, decodeURIComponent(new URL(req.url, 'http://x').pathname)));
     if (!path.startsWith(normalize(folder)) || !existsSync(path) || path.endsWith(sep)) {
@@ -27,7 +27,7 @@ export async function serve(folder) {
     }
     res.writeHead(200, { 'content-type': TYPES[extname(path)] || 'application/octet-stream', 'cache-control': 'no-store' }).end(readFileSync(path));
   });
-  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  await new Promise((done, fail) => server.once('error', fail).listen(port, '127.0.0.1', done));
   return { url: `http://127.0.0.1:${server.address().port}`, close: () => server.close() };
 }
 
@@ -77,6 +77,9 @@ export async function openBrowser(width, height, { keep = null } = {}) {
     });
   await send('Runtime.enable');
   await send('Page.enable');
+  // a page in front that thinks it has the focus: without both, it gets no pointer lock
+  await send('Page.bringToFront');
+  await send('Emulation.setFocusEmulationEnabled', { enabled: true });
   await send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false });
   const evaluate = async (expression) => {
     const r = await send('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true });
