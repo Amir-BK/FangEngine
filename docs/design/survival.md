@@ -233,11 +233,12 @@ checks in `survivalcheck/src/foes.rs`; `tools/golden/survival-foes.mjs` compares
 
 - **A life starts with nobody within 600 units** (wave 0 put ten walkers in front). Checks that want somebody at hand call `crate::foes::hunters(&mut g)`; in the game's own terms that is `Survival::foes_hunters(world, x, y, yaw, count)`.
 - **Residents** are a pure function of the seed, the chunk and the place the life began: numbers by habitat and biome as `population.js`, planned when a chunk comes within 3 of the player, put into the world only where he cannot see it
-  (never within 300; within 1900 not in front of the camera with a free line), put away 4 chunks off as they are. At most 90 by day and 60 at night are in the world, so that the pack finds room under `AWAKE_CAP`. The killed stay dead.
-  Half of those in a built chunk live in a house and stand in it once its rooms exist.
+  (never within 300; within 1900 not in front of the camera with a free line), put away 4 chunks off as they are. At most 90 by day and 60 at night are in the world, so that the pack finds room under `AWAKE_CAP`; a quarter of that is held
+  for residents of houses, whose rooms come later than the streets. The killed stay dead. Past 1900 units a resident may appear in open view. What is left of a pack after dawn is kept like the residents.
 - **Numbers are never used twice in a life** (spawned ones count up, residents carry their chunk and place in the high half).
 - **Noises** are answered by the first `foes_step` that sees them, then cleared, so one made later in a step (a shot, a search) is heard in the next.
 - **Eyes** look every 0.2 s, spread over the steps, range and cone before the ray.
+- One that makes no headway for 8 s gives up for 5 s (the night's pack never, and nobody while it sees the player).
 - **Ways through houses** are not a general route finder: the outer door that makes the shortest way, round the corners to it, inside by a small graph per storey (the inner doorways and the free ends of walls and stair rails, made once) and by the stair.
   Furniture is not in it. A hunter came from behind the house to the player inside in 11 of 13 houses in 30 s (the other two ended in his room, about 100 off, against furniture) and up the stair in 2 of 2.
 - **Car:** hurt, pushed or thrown as `sim/vehicles.js`; the car keeps 0.9 of its speed per zombie hit (`foe::CAR_SLOWING`; the original does not slow it, only dents it, which Fang has not). `Step` only reads the cars, so the step leaves
@@ -246,7 +247,7 @@ checks in `survivalcheck/src/foes.rs`; `tools/golden/survival-foes.mjs` compares
 For other slices: `foes.bodies(&mut Vec<Body>)` (id, kind, place, seconds left; at most 60 lie, 120 s), `foes.waiting(&mut Vec<Zombie>)`, `senses::{think, Brain}`, `foe::{habitat, resident_count, car_damage, car_push, car_throw}`.
 
 Cost of the whole `Survival::step` (`survivalcheck stress`, twice, others building on the machine): 150 awake, 120 of them hunting a player indoors, mean 0.09 to 0.11 ms, 99th percentile 0.27 to 0.32 ms, worst 0.83 ms; travelling across country
-(chunks planned, residents coming and going) worst 0.05 ms.
+(chunks planned, residents coming and going) worst 0.06 ms; a shot that 120 idle ones must each cast a line for, worst 0.12 ms in that step.
 
 Not there: soldiers (no army bases) and police garrisons (no stations; police are only the 1.5 % roll), brutes (off, as in the original), planked windows, lake chunks as their own habitat (water just takes no resident), zombies breaking anything.
 Shared files touched: `worldlib/src/game.rs` (the car's drag after the step), `survivalcheck/src/main.rs` (`foes::modes()`), `survivalcheck/src/fight.rs` (two calls of `foes::hunters`). The Rattle compiler and the proofs were not run.

@@ -1155,7 +1155,9 @@ impl Survival {
             let mut n = 0;
             while n < self.foes.records[at].waiting.len() && living < cap {
                 let mut z = self.foes.records[at].waiting[n];
-                if self.foes_bring(s, world, &mut z, fresh) {
+                // a quarter is held for those who live in houses: the rooms come later than the streets, which would fill all
+                let room = if z.inside == OUTDOORS { living < cap - cap / 4 } else { true };
+                if room && self.foes_bring(s, world, &mut z, fresh) {
                     self.foes.records[at].waiting.remove(n);
                     self.foes.list.push(z);
                     living += 1;
@@ -1651,7 +1653,8 @@ impl Survival {
                     z.idle = 0.0;
                 } else {
                     z.idle += dt;
-                    if z.idle > GIVE_UP && !z.pack {
+                    // (never while it sees the player: those in a crowd stand a long while)
+                    if z.idle > GIVE_UP && !z.pack && !z.sees {
                         if z.mind != Mind::Wander {
                             z.rest = REST;
                             z.timer = REST;

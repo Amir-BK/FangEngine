@@ -16,7 +16,7 @@ use worldlib::game::Game;
 use worldlib::housewalk::{to_world, HouseWalk};
 use worldlib::obstacle::KIND_BOX;
 use worldlib::survive::EventKind;
-use worldlib::survive_foes::{Body, Move, Zombie};
+use worldlib::survive_foes::{Body, Move, Zombie, INDOORS, INDOORS_WAITING};
 
 use crate::harness::{frame, input, new_game, report, seen, survival, survival_mut, Check};
 
@@ -480,6 +480,34 @@ fn check_doors(c: &mut Check) {
     c.line(tried >= 8 && got_in * 4 >= tried * 3, "a hunter comes round the house and in by a door");
 }
 
+// Residents who live in a house stand in it once it has its rooms.
+fn check_indoors(c: &mut Check) {
+    let mut g = new_game();
+    idle(&mut g, 1200);
+    let mut inside = 0;
+    let mut in_a_house = 0;
+    let mut waiting = 0;
+    let s = survival(&g);
+    for i in 0..s.foes.list.len() {
+        let z = s.foes.list[i];
+        if z.resident && z.inside == INDOORS {
+            inside += 1;
+            if g.world.indoors(z.x, z.y, z.z + 30.0) {
+                in_a_house += 1;
+            }
+        }
+    }
+    let mut all: Vec<Zombie> = Vec::new();
+    s.foes.waiting(&mut all);
+    for i in 0..all.len() {
+        if all[i].inside == INDOORS_WAITING && flat(all[i].x, all[i].y, g.ch.x, g.ch.y) < 1000.0 {
+            waiting += 1;
+        }
+    }
+    println!("      indoor residents: {} placed in rooms, {} of them indoors, {} near ones still waiting", inside, in_a_house, waiting);
+    c.line(inside >= 3 && in_a_house == inside, "residents of houses are in their rooms");
+}
+
 // Many hunters in a town: nobody ends up inside a closed house.
 fn check_walls(c: &mut Check) {
     let mut g = quiet();
@@ -675,6 +703,26 @@ fn check_population(c: &mut Check) {
         }
     }
     c.line(first.len() > 3 && same_way, "the same seed puts the same residents there, whichever way the player came");
+    // again in the built-up country by the start, come to from two sides
+    let mut near: Vec<Who> = Vec::new();
+    let mut alike = false;
+    for round in 0..2 {
+        let mut g = new_game();
+        idle(&mut g, 240);
+        let from = if round == 0 { (8000.0, 2000.0) } else { (-3000.0, -8000.0) };
+        g.teleport(sx + from.0, sy + from.1, 0.0);
+        look_round(&mut g, 300);
+        g.teleport(sx + 1500.0, sy + 900.0, 0.0);
+        look_round(&mut g, 700);
+        let there = residents(&g, sx + 1500.0, sy + 900.0);
+        if round == 0 {
+            near = there;
+        } else {
+            alike = same(&near, &there);
+            println!("      residents by the start: {} on one walk, {} on the other", near.len(), there.len());
+        }
+    }
+    c.line(near.len() > 10 && alike, "and the same in the town by the start");
     c.line(shown == 0, "none appears in front of the camera or at the player's side");
     // the dead stay dead
     let mut killed: Vec<u32> = Vec::new();
@@ -872,6 +920,7 @@ pub fn run(c: &mut Check) {
     check_lunge(c);
     check_doors(c);
     check_stairs(c);
+    check_indoors(c);
     check_walls(c);
     check_population(c);
     check_car(c);
@@ -1117,7 +1166,51 @@ fn travelled(steps: u32) -> (f64, f64, f64) {
     (total / steps as f64, times[times.len() * 99 / 100], worst)
 }
 
+// The dearest hearing: 120 idle zombies so far from a shot that each needs a line to it to know whether a wall muffles it.
+fn listening(rounds: u32) -> (f64, f64) {
+    let mut g = quiet();
+    idle(&mut g, 600);
+    survival_mut(&mut g).foes.list.clear();
+    let mut rng = Rng::new(31);
+    let (px, py) = (g.ch.x, g.ch.y);
+    let mut n = 0;
+    while n < 120 {
+        let a = rng.next_f32() * 6.283185;
+        let d = senses::NOISE_SHOT * (0.66 + 0.33 * rng.next_f32() as f64);
+        let x = px + (cos(a) as f64) * d;
+        let y = py + (sin(a) as f64) * d;
+        if inside_closed(&g, x, y, 20.0) {
+            continue;
+        }
+        spawn(&mut g, x, y, a, Mind::Idle, false);
+        n += 1;
+    }
+    let mut total = 0.0;
+    let mut worst = 0.0;
+    for _r in 0..rounds {
+        for i in 0..survival(&g).foes.list.len() {
+            survival_mut(&mut g).foes.list[i].mind = Mind::Idle;
+            survival_mut(&mut g).foes.list[i].timer = 100.0;
+        }
+        let i = input(0, 0);
+        g.update(&i);
+        let floor = g.ch.z;
+        survival_mut(&mut g).foes.noise(px, py, floor, senses::NOISE_SHOT);
+        let start = Instant::now();
+        g.update_horde(&i);
+        let ms = start.elapsed().as_secs_f64() * 1000.0;
+        total += ms;
+        if ms > worst {
+            worst = ms;
+        }
+        survival_mut(&mut g).needs = Needs::new();
+    }
+    (total / rounds as f64, worst)
+}
+
 fn stress() {
+    let (mean, worst) = listening(300);
+    println!("a shot, 120 listen: mean {:.3} ms in that step, worst {:.3} ms", mean, worst);
     let (mean, p99, worst) = travelled(3600);
     println!("travelling:        mean {:.3} ms, 99th percentile {:.3} ms, worst {:.3} ms", mean, p99, worst);
     let (mean, p99, worst, _n) = timed(0, 1800);
