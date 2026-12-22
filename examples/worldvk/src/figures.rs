@@ -7,7 +7,7 @@ use fang::math::Mat4;
 use fangvk::gpu::Gpu;
 use fangvk::mesh::{push_skinned, push_soft, HordeInstance, Vertex};
 use worldlib::character::Character;
-use worldlib::onslaught::{Onslaught, BUCKETS, POSES};
+use worldlib::onslaught::{Onslaught, BUCKETS};
 
 pub struct Figures {
     posed: Vec<Vertex>,
@@ -15,7 +15,7 @@ pub struct Figures {
     mats: Vec<Mat4>,
     bones: Vec<Mat4>,
     batch: Vec<HordeInstance>,
-    kept: Vec<bool>, // the pose regions that are written: a bucket's pose never changes, so once is enough
+    kept: Vec<u32>, // the stamp of what each pose region holds, 0 for nothing: a shared pose never changes, a ragdoll does while it moves
 }
 
 impl Figures {
@@ -43,19 +43,20 @@ impl Figures {
                 }
             }
             gpu.horde_reserve(BUCKETS, most, on.horde_cap + 256)?;
-            self.kept = vec![false; BUCKETS];
+            self.kept = vec![0; BUCKETS];
         }
         let t = Instant::now();
         for b in 0..BUCKETS {
             let (a, e) = on.bucket_range(b);
-            if a == e || self.kept[b] {
+            let stamp = on.bucket_stamp(b);
+            if a == e || self.kept[b] == stamp {
                 continue;
             }
-            on.pose_bones(b % POSES, &mut self.bones);
+            on.bucket_bones(b, &mut self.bones);
             self.verts.clear();
-            if let Some(m) = on.dressed(b / POSES) {
+            if let Some(m) = on.dressed(on.bucket_lod(b)) {
                 push_soft(m, &self.bones, &Mat4::IDENTITY, &mut self.mats, &mut self.posed, &mut self.verts);
-                self.kept[b] = gpu.horde_set_pose(b, &self.verts);
+                self.kept[b] = if gpu.horde_set_pose(b, &self.verts) { stamp } else { 0 };
             }
         }
         let pose = t.elapsed().as_micros() as u64;

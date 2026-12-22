@@ -486,10 +486,18 @@ stand along the streets of the towns, grid and organic. Walk up to one, press `F
 
 ### Survival
 
+Run `tools\airlift.cmd` for a flight and rifle demo in survival. It starts you beside a helicopter with 40 shared rifle rounds.
+Use **1** for the Mosin-Nagant (bolt action), **2** for the M1 Garand (semi-automatic) or **3** for the Winchester (lever action).
+Press **R** to load, hold the right mouse button to aim and click the left button once per shot. The rifles also turn up in houses.
+In the F1 console, `heli` or `plane` places that aircraft on the nearest apron and takes you there. **F** boards or exits on the ground.
+Allow two seconds for the rotors to spin up. **Shift** climbs, **Ctrl** descends, **WASD** moves, **Q/E** turn and **V** changes view.
+Release the controls to hover before landing. After a crash, **F** resets the aircraft.
+
 With `FANG_SURVIVAL=1` (off by default, and then every frame is as before) the town becomes a single-player survival game:
 search houses for food, water and weapons by day, and live through the pack that comes for you every night. The rules are ported
 from ZombieGame and compared with its JavaScript. `tools\survive.cmd` starts it on Windows; `tools/check-survival.sh` plays a whole
-life by script with three compilers' builds and compares the text. Design, keys and what is missing: [docs/design/survival.md](docs/design/survival.md).
+life by script with three compilers' builds and compares the text. Whoever is shot, clubbed or run over falls as a ragdoll
+(`worldlib/src/ragdoll.rs`). Design, keys and what is missing: [docs/design/survival.md](docs/design/survival.md).
 
 ### Walk-in houses
 

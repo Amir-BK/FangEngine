@@ -12,6 +12,8 @@
 //   2. pose: only for the buckets that have instances, the skeleton is posed (pose_bones) and the body mesh is skinned once
 //      (the software renderer: SkinMesh::pose_into; the Vulkan one: fangvk::mesh::push_skinned into a vertex buffer region).
 //   3. draw: each instance draws its bucket's posed mesh with its own matrix and tint.
+// A bucket is asked for its bones and its level of detail (bucket_bones, bucket_lod). After the shared ones come DOLLS buckets that hold
+// one body each: the ragdolls of the survival game (ragdoll.rs), whose bones are nobody else's.
 // The clips the rig has are idle, walk, jog and sprint: there is no attack and no death clip. Walkers and brutes walk, runners
 // jog; a zombie in reach of the character plays four phases of the idle clip while its instance matrix leans it in and out
 // (a lunge); a dying one is a phase of the sprint clip (limbs flung out) and tips over backwards through its matrix.
@@ -28,6 +30,7 @@ use crate::character::{wrap_angle, PLAYER_HEIGHT};
 use crate::chunk::WATER_Y;
 use crate::obstacle::Obstacle;
 use crate::people;
+use crate::ragdoll::Doll;
 use crate::rigdata;
 use crate::world::World;
 
@@ -91,9 +94,13 @@ pub const POSE_WALK: usize = 0;
 pub const POSE_JOG: usize = 12;
 pub const POSE_ATTACK: usize = 24;
 pub const POSE_DEATH: usize = 28;
-pub const POSES: usize = 31;
+pub const POSE_IDLE: usize = 31; // standing about, one breath and sway of it (the survival game's)
+pub const IDLE_POSES: usize = 40;
+pub const POSES: usize = 71;
 pub const LODS: usize = 2;
-pub const BUCKETS: usize = POSES * LODS; // bucket = lod * POSES + pose
+pub const DOLLS: usize = 72; // bodies with bones of their own at once: all that may lie, and a few that will get up again
+pub const SHARED: usize = POSES * LODS; // bucket = lod * POSES + pose; from here on SHARED + a doll's slot
+pub const BUCKETS: usize = SHARED + DOLLS;
 
 pub const STATE_RUNNING: u8 = 0;
 pub const STATE_OVERRUN: u8 = 1;
@@ -159,8 +166,9 @@ pub struct Figure {
     pub lean: f32,   // radians, + forwards; -HALF_PI lies on its back
     pub kind: u8,    // WALKER, RUNNER or BRUTE: the build and the size
     pub variant: u8, // 0..4: the tint
-    pub pose: u8,    // one of the POSES (walk_pose, attack_pose, death_pose)
+    pub pose: u8,    // one of the POSES (walk_pose, attack_pose, death_pose, idle_pose)
     pub id: u32,     // whose it is: the dressed look keeps to it
+    pub doll: u8,    // 0, or 1 + the slot of the ragdoll it is: then (x, y, z) is that one's place, and yaw, lean and pose say nothing
 }
 
 // The pose of a walking (or, `jog`, running) figure `phase` (0..1) through its cycle.
@@ -170,6 +178,10 @@ pub fn walk_pose(jog: bool, phase: f32) -> u8 {
     } else {
         (POSE_WALK + ((phase * (WALK_POSES as f32)) as usize) % WALK_POSES) as u8
     }
+}
+
+pub fn idle_pose(phase: f32) -> u8 {
+    (POSE_IDLE + ((phase * (IDLE_POSES as f32)) as usize) % IDLE_POSES) as u8
 }
 
 // The pose and the lean of an attack `phase` (0..1) through its swing.
@@ -240,6 +252,9 @@ pub struct Onslaught {
     scratch: Pose,
     arm_axes: [Vec3; 2],
     bones: Vec<Mat4>,
+    doll_bones: Vec<Vec<Mat4>>, // of the ragdolls, by slot,
+    doll_lod: Vec<usize>,       // the level of detail each is drawn at,
+    doll_stamp: Vec<u32>,       // and a number that changes whenever either does
     pub upm: f32,    // game units per model metre
     pub height: f32, // the figure's height, model metres
     nat_walk: f32,   // the walk and jog clips' own ground speeds, game units per second at scale 1
@@ -313,6 +328,17 @@ fn ground_at(world: &World, x: f64, y: f64) -> Option<(f64, f64)> {
 const ARM_L: usize = 7; // LeftArm; its parent, the shoulder, is bone 6
 const ARM_R: usize = 11; // RightArm; the shoulder is bone 10
 
+const SPINE: usize = 1; // the lowest of the three spine bones
+const HEAD: usize = 5;
+
+// Bends a bone of the trunk, whose own axes are the model's or nearly: forwards, round and to the side (radians).
+fn bend(scratch: &mut Pose, bone: usize, nod: f32, twist: f32, tilt: f32) {
+    let x = Quat::from_axis_angle(Vec3::new(1.0, 0.0, 0.0), nod);
+    let y = Quat::from_axis_angle(Vec3::new(0.0, 1.0, 0.0), twist);
+    let z = Quat::from_axis_angle(Vec3::new(0.0, 0.0, 1.0), tilt);
+    scratch.rot[bone] = scratch.rot[bone].mul(y.mul(z.mul(x)));
+}
+
 // Swings both upper arms forward by the given angles (radians; 0 leaves the clip as it is): a rotation about the model's X axis
 // through the shoulder joint, which is turned into the bone's local frame by `axes` (the X axis as the shoulders' rest pose sees it).
 fn raise_arms(scratch: &mut Pose, axes: &[Vec3; 2], left: f32, right: f32) {
@@ -334,10 +360,50 @@ fn sample_bones(skel: &Skeleton, clips: &[Clip], scratch: &mut Pose, axes: &[Vec
         clips[rigdata::CLIP_IDLE].sample(phase, scratch);
         let swing = 0.3 * sin(phase * TWO_PI);
         raise_arms(scratch, axes, 1.35 + swing, 1.35 - swing);
+    } else if pose >= POSE_IDLE {
+        // the clip only breathes, which from a few steps off is a statue: the trunk turns and bends to and fro, the head lolls after it,
+        // and the arms, half up, sink and come in turn
+        let phase = ((pose - POSE_IDLE) as f32) / (IDLE_POSES as f32);
+        clips[rigdata::CLIP_IDLE].sample(phase, scratch);
+        let a = phase * TWO_PI;
+        bend(scratch, SPINE, 0.10 + 0.05 * sin(a + 0.6), 0.10 * sin(a), 0.07 * sin(a + 0.9));
+        bend(scratch, SPINE + 1, 0.06, 0.12 * sin(a - 0.4), 0.06 * sin(a + 0.5));
+        bend(scratch, HEAD, 0.10 + 0.14 * sin(2.0 * a + 0.5), -0.16 * sin(a - 0.9), 0.10 + 0.20 * sin(a - 1.2));
+        raise_arms(scratch, axes, 0.75 + 0.28 * sin(a + 0.4), 0.60 - 0.24 * sin(a - 0.5));
     } else {
         clips[rigdata::CLIP_SPRINT].sample(0.15 + 0.25 * ((pose - POSE_DEATH) as f32), scratch);
     }
     skel.world(scratch, out);
+}
+
+// The body of figure `f` at `pos`, `scale` units to the model's metre: turned, leant and of its own build (`build`: how wide, how tall).
+// The model faces +Z; a heading `yaw` looks along (-sin yaw, -cos yaw): the model turned by yaw + pi.
+fn body_matrix(pos: Vec3, yaw: f32, lean: f32, scale: f32, build: (f32, f32)) -> Mat4 {
+    let qy = Quat::from_axis_angle(Vec3::new(0.0, 1.0, 0.0), yaw + PI);
+    let q = if lean != 0.0 { qy.mul(Quat::from_axis_angle(Vec3::new(1.0, 0.0, 0.0), lean)) } else { qy };
+    let mut model = Mat4::trs(pos, q, scale);
+    if build.0 != 1.0 || build.1 != 1.0 {
+        for k in 0..3 {
+            model.m[k] *= build.0;
+            model.m[4 + k] *= build.1;
+            model.m[8 + k] *= build.0;
+        }
+    }
+    model
+}
+
+fn same_bones(a: &[Mat4], b: &[Mat4]) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    for i in 0..a.len() {
+        for k in 0..16 {
+            if a[i].m[k] != b[i].m[k] {
+                return false;
+            }
+        }
+    }
+    true
 }
 
 impl Onslaught {
@@ -371,6 +437,10 @@ impl Onslaught {
         let mut bucket_start: Vec<u32> = Vec::new();
         for _b in 0..(BUCKETS + 1) {
             bucket_start.push(0);
+        }
+        let mut doll_bones: Vec<Vec<Mat4>> = Vec::new();
+        for _d in 0..DOLLS {
+            doll_bones.push(Vec::new());
         }
         let scratch = skel.rest_pose();
         let x_axis = Vec3::new(1.0, 0.0, 0.0);
@@ -412,6 +482,9 @@ impl Onslaught {
             scratch: scratch,
             arm_axes: arm_axes,
             bones: Vec::new(),
+            doll_bones: doll_bones,
+            doll_lod: vec![0; DOLLS],
+            doll_stamp: vec![0; DOLLS],
             upm: upm,
             height: height,
             nat_walk: rigdata::CLIP_SPEED[rigdata::CLIP_WALK] * upm,
@@ -483,6 +556,51 @@ impl Onslaught {
     // The bones of pose number `pose` (0..POSES), in `out`.
     pub fn pose_bones(&mut self, pose: usize, out: &mut Vec<Mat4>) {
         sample_bones(&self.skel, &self.clips, &mut self.scratch, &self.arm_axes, pose, out);
+    }
+
+    // The bones of what bucket `b` holds: a shared pose, or one ragdoll.
+    pub fn bucket_bones(&mut self, b: usize, out: &mut Vec<Mat4>) {
+        if b < SHARED {
+            self.pose_bones(b % POSES, out);
+            return;
+        }
+        out.clear();
+        let own = &self.doll_bones[b - SHARED];
+        for i in 0..own.len() {
+            out.push(own[i]);
+        }
+    }
+
+    // The level of detail of a bucket.
+    pub fn bucket_lod(&self, b: usize) -> usize {
+        if b < SHARED {
+            b / POSES
+        } else {
+            self.doll_lod[b - SHARED]
+        }
+    }
+
+    // A number that is another one whenever what the bucket holds has changed (never 0): a renderer that keeps the skinned mesh of a
+    // bucket keeps it until then.
+    pub fn bucket_stamp(&self, b: usize) -> u32 {
+        if b < SHARED {
+            1
+        } else {
+            self.doll_stamp[b - SHARED]
+        }
+    }
+
+    // The bones of a figure as it is drawn (its turn, lean, size and build in them), in game units about its feet: what a ragdoll
+    // starts from, and what it gets up to.
+    pub fn figure_bones(&self, f: &Figure, out: &mut Vec<Mat4>) {
+        let mut pose = self.skel.rest_pose();
+        sample_bones(&self.skel, &self.clips, &mut pose, &self.arm_axes, f.pose as usize, out);
+        let kind = f.kind as usize;
+        let (_bytes, wide, tall) = people::zombie_look(f.id, kind == BRUTE, kind == RUNNER);
+        let body = body_matrix(Vec3::ZERO, f.yaw, f.lean, self.upm * KIND_SCALE[kind], (wide, tall));
+        for b in 0..out.len() {
+            out[b] = body.mul(&out[b]);
+        }
     }
 
     // The first and one past the last instance of a bucket in `instances`.
@@ -1047,18 +1165,18 @@ impl Onslaught {
             } else if z.stagger > 0.0 {
                 lean = -0.4 * z.stagger / STAGGER;
             }
-            self.figures.push(Figure { x: z.x, y: z.y, z: z.z, yaw: z.yaw, lean: lean, kind: z.kind, variant: z.variant, pose: pose, id: z.id });
+            self.figures.push(Figure { x: z.x, y: z.y, z: z.z, yaw: z.yaw, lean: lean, kind: z.kind, variant: z.variant, pose: pose, id: z.id, doll: 0 });
         }
         for g in 0..self.ghosts.len() {
             let h = self.ghosts[g];
-            self.figures.push(Figure { x: h.x, y: h.y, z: h.z, yaw: h.yaw, lean: death_lean(h.t / h.life), kind: h.kind, variant: h.variant, pose: h.pose, id: h.id });
+            self.figures.push(Figure { x: h.x, y: h.y, z: h.z, yaw: h.yaw, lean: death_lean(h.t / h.life), kind: h.kind, variant: h.variant, pose: h.pose, id: h.id, doll: 0 });
         }
         self.lay_out(ox, oy, cull, fog_end);
     }
 
-    // The draw list of another game's figures, in place of prepare(): the same poses, buckets and instances. `tracers` are the
-    // shots to draw this frame. Call only while the onslaught is off (stop() empties the list again).
-    pub fn prepare_figures(&mut self, figures: &[Figure], tracers: &[Tracer], ox: f64, oy: f64, cull: &CullView, fog_end: f32) {
+    // The draw list of another game's figures, in place of prepare(): the same poses, buckets and instances. `dolls` are the ragdolls
+    // among them, `tracers` the shots to draw this frame. Call only while the onslaught is off (stop() empties the list again).
+    pub fn prepare_figures(&mut self, figures: &[Figure], dolls: &[Doll], tracers: &[Tracer], ox: f64, oy: f64, cull: &CullView, fog_end: f32) {
         self.figures.clear();
         for i in 0..figures.len() {
             self.figures.push(figures[i]);
@@ -1066,6 +1184,16 @@ impl Onslaught {
         self.tracers.clear();
         for i in 0..tracers.len() {
             self.tracers.push(tracers[i]);
+        }
+        for i in 0..dolls.len() {
+            let slot = dolls[i].slot;
+            if slot < DOLLS && !same_bones(&self.doll_bones[slot], &dolls[i].bones) {
+                self.doll_bones[slot].clear();
+                for b in 0..dolls[i].bones.len() {
+                    self.doll_bones[slot].push(dolls[i].bones[b]);
+                }
+                self.doll_stamp[slot] = self.doll_stamp[slot].wrapping_add(1).max(1);
+            }
         }
         self.lay_out(ox, oy, cull, fog_end);
     }
@@ -1078,7 +1206,7 @@ impl Onslaught {
         self.poses_used = 0;
         for i in 0..self.figures.len() {
             let f = self.figures[i];
-            self.place(ox, oy, cull, fog_end, f.x, f.y, f.z, f.yaw, f.lean, f.kind as usize, f.variant as usize, f.pose as usize, f.id);
+            self.place(ox, oy, cull, fog_end, &f);
         }
         // sort by bucket (a counting sort, so equal buckets keep their order)
         for b in 0..(BUCKETS + 1) {
@@ -1111,8 +1239,9 @@ impl Onslaught {
     }
 
     // Adds one figure to the stage if it is in view.
-    fn place(&mut self, ox: f64, oy: f64, cull: &CullView, fog_end: f32, x: f64, y: f64, z: f64, yaw: f32, lean: f32, kind: usize, variant: usize, pose: usize, id: u32) {
-        let pos = Vec3::new(((x - ox) * 0.01) as f32, (z * 0.01) as f32, ((y - oy) * 0.01) as f32);
+    fn place(&mut self, ox: f64, oy: f64, cull: &CullView, fog_end: f32, f: &Figure) {
+        let kind = f.kind as usize;
+        let pos = Vec3::new(((f.x - ox) * 0.01) as f32, (f.z * 0.01) as f32, ((f.y - oy) * 0.01) as f32);
         let scale = 0.01 * self.upm * KIND_SCALE[kind];
         if !cull.sphere_visible(pos, self.height * scale * 1.1, fog_end) {
             self.culled += 1;
@@ -1121,25 +1250,30 @@ impl Onslaught {
         self.drawn += 1;
         let d = pos - cull.camera_position();
         let lod = if d.dot(d) < self.lod_dist * self.lod_dist { 0 } else { 1 };
-        // the model faces +Z; a heading `yaw` looks along (-sin yaw, -cos yaw): the model turned by yaw + pi
-        let qy = Quat::from_axis_angle(Vec3::new(0.0, 1.0, 0.0), yaw + PI);
-        let q = if lean != 0.0 { qy.mul(Quat::from_axis_angle(Vec3::new(1.0, 0.0, 0.0), lean)) } else { qy };
-        let mut model = Mat4::trs(pos, q, scale);
         let mut look = [0u8; 4];
+        let mut build = (1.0, 1.0);
         if !self.dressed.is_empty() {
             // the richer look: who this was, and a build of their own (drawing only: nothing collides with it)
-            let (bytes, wide, tall) = people::zombie_look(id, kind == BRUTE, kind == RUNNER);
+            let (bytes, wide, tall) = people::zombie_look(f.id, kind == BRUTE, kind == RUNNER);
             look = bytes;
-            for k in 0..3 {
-                model.m[k] *= wide;
-                model.m[4 + k] *= tall;
-                model.m[8 + k] *= wide;
+            build = (wide, tall);
+        }
+        let mut model = body_matrix(pos, f.yaw, f.lean, scale, build);
+        let mut bucket = lod * POSES + f.pose as usize;
+        if f.doll > 0 && (f.doll as usize) <= DOLLS {
+            // a ragdoll's bones have its turn, size and build in them, in game units
+            let slot = f.doll as usize - 1;
+            bucket = SHARED + slot;
+            model = Mat4::trs(pos, Quat::IDENTITY, 0.01);
+            if self.doll_lod[slot] != lod {
+                self.doll_lod[slot] = lod;
+                self.doll_stamp[slot] = self.doll_stamp[slot].wrapping_add(1).max(1);
             }
         }
         let kt = KIND_TINT[kind];
-        let vt = VARIANT_TINT[variant & 3];
+        let vt = VARIANT_TINT[f.variant as usize & 3];
         let tint = Color::rgb(((kt[0] as u32 * vt[0] as u32) / 255) as u8, ((kt[1] as u32 * vt[1] as u32) / 255) as u8, ((kt[2] as u32 * vt[2] as u32) / 255) as u8);
-        self.stage.push(Instance { model: model, tint: tint, bucket: (lod * POSES + pose) as u16, look: look });
+        self.stage.push(Instance { model: model, tint: tint, bucket: bucket as u16, look: look });
     }
 
     // ---- drawing with the software renderer ----------------------------------------------------------------------------
@@ -1156,15 +1290,20 @@ impl Onslaught {
             if a == e {
                 continue;
             }
-            let lod = b / POSES;
-            let pose = b % POSES;
+            let lod = self.bucket_lod(b);
+            if b < SHARED {
+                sample_bones(&self.skel, &self.clips, &mut self.scratch, &self.arm_axes, b % POSES, &mut self.bones);
+            } else {
+                self.bones.clear();
+                for i in 0..self.doll_bones[b - SHARED].len() {
+                    self.bones.push(self.doll_bones[b - SHARED][i]);
+                }
+            }
             if self.naive {
                 for i in a..e {
-                    sample_bones(&self.skel, &self.clips, &mut self.scratch, &self.arm_axes, pose, &mut self.bones);
                     r.draw_skinned(&self.meshes[lod], &self.bones, &self.instances[i].model);
                 }
             } else {
-                sample_bones(&self.skel, &self.clips, &mut self.scratch, &self.arm_axes, pose, &mut self.bones);
                 self.meshes[lod].pose_into(&self.bones, &mut self.posed[b]);
                 for i in a..e {
                     r.draw_posed(&self.meshes[lod], &self.posed[b], &self.instances[i].model, self.instances[i].tint);
