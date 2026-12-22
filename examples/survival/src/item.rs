@@ -134,8 +134,48 @@ pub fn find(word: &str) -> Option<ItemId> {
     }
 }
 
+// The contexts of foods.js `where`: general (kitchens, houses, anywhere), shop (packaged food) and zombie (what a body carries).
+pub const CTX_GENERAL: u8 = 0;
+pub const CTX_SHOP: u8 = 1;
+pub const CTX_ZOMBIE: u8 = 2;
+
+// The foods of the first playable, in the order of foods.js (a food with weight 0 in every context is left out: raw meat, cooked
+// dishes, vegetables, MRE). The weights are foods.js `where` for each context.
+const FOOD_ORDER: [ItemId; 10] = [BEANS, SOUP, RATION_BAR, CHIPS, CHOCOLATE, CRACKERS, APPLE, PEANUT_BUTTER, SODA, CEREAL];
+const GENERAL_WEIGHTS: [u32; 10] = [5, 4, 3, 4, 3, 3, 3, 3, 3, 3];
+const SHOP_WEIGHTS: [u32; 10] = [5, 4, 3, 5, 4, 3, 0, 3, 4, 3];
+const ZOMBIE_WEIGHTS: [u32; 10] = [0, 0, 5, 0, 4, 0, 0, 0, 0, 0];
+
+// Which food a piece of food loot is for `context` (CTX_*), by the weights of foods.js resolveFood: `roll` in [0, 1) picks a row
+// by its share of the total weight (the rows in order; a roll past them all gives the last row).
+pub fn food_in(context: u8, roll: f64) -> ItemId {
+    let w = if context == CTX_SHOP {
+        SHOP_WEIGHTS
+    } else if context == CTX_ZOMBIE {
+        ZOMBIE_WEIGHTS
+    } else {
+        GENERAL_WEIGHTS
+    };
+    let mut total = 0u32;
+    for i in 0..10 {
+        total += w[i];
+    }
+    let mut left = roll * (total as f64);
+    let mut last = BEANS;
+    for i in 0..10 {
+        if w[i] == 0 {
+            continue;
+        }
+        left -= w[i] as f64;
+        last = FOOD_ORDER[i];
+        if left < 0.0 {
+            return FOOD_ORDER[i];
+        }
+    }
+    last
+}
+
 // Which food a piece of "food" loot is (foods.js resolveFood; `shop`: its shop weights, else the general ones). `roll` in [0, 1).
-// The stub answers beans; the loot slice and the needs slice agree on the weighted table here.
-pub fn random_food(_shop: bool, _roll: f64) -> ItemId {
-    BEANS
+pub fn random_food(shop: bool, roll: f64) -> ItemId {
+    food_in(if shop { CTX_SHOP } else { CTX_GENERAL }, roll)
 }

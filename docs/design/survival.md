@@ -151,3 +151,91 @@ Not in wave 0: senses (the walkers just know where the player is), searching cup
 - To join: `// JOIN(night)` in `survhud_draw.rs` (the objective line), `// JOIN(fight)` there (the cross-hair's spread).
 - Checks: `bash tools/check-survhud.sh` drives the windows with scripted mouse and keys and reads the program's log (`FANG_SURVHUD_LOG=1`). `FANG_SURVHUD_DEMO=found,search,low,die,carry` makes states that nothing on this branch reaches by itself (a searched container, a search under way).
 - Not done or doubtful: the Linux X window moves the pointer only while the right button is held (it has no capture); a real search and container are untested until the loot slice is joined.
+
+## As built: needs and bag
+
+`needs.rs`, `item.rs`, `bag.rs` (crate `survival`) and `examples/survivalcheck/src/needs.rs`; the comparison is `tools/golden/survival-needs.mjs`, run as `node tools/golden/survival-needs.mjs -- <survivalcheck command>` (the printer is `survivalcheck golden-needs`; `main` runs only the printer then). It imports ZombieGame's modules (`--root`, default `D:/Repositories/ZombieGame`, read only) and calls the originals: `tickSurvival`, `tickStatuses`, `tickRegen`, `spendStamina`, `regenStamina`, `consumeItem`, `addToInventory`, `moveItem`, `dropItem`, `spendAmmo`, `resolveFood`, `applyStatus`. What the script writes itself is only the composition of one step (the order of `sim/players.js` and the stamina part of `predictStep`), a stand-in for `damagePlayer` (`hp = max(0, hp - amount)`, `lastHurtAt = now`), the hotbar's `press` and the swing's cost test.
+
+**Result** (`node tools/golden/survival-needs.mjs -- ...`, PASS): the constants (19), all 27 items of the first playable (the pistol has no original row), the food weights of the three contexts (1000 rolls each), and 2000 seeded sequences of 100 operations each (ticks with changing exertion and dt from 16 ms to 15 s, blows, bleeds, eating and drinking, adding, moving, dropping, spending ammunition, hotbar keys, swings). 6,209,235 numbers, all bit-identical. The sequences reach every event: starve 697, bleed 8270, regen 200, winded 2866, refused 11962, merge 105, swap 1862, ate 1048, drank 110, healed 346, death 1894, ammunition 634, drop 1508, add 9094, a hotbar key that did not help 189. The script fails if one of them is zero.
+
+**Exact** (same numbers and order as the original): food and water running down (`/12`, `/9`, clamped to 0..100); starving: the time counts from the moment the first of the two ran out in the step, whole seconds, 3 a second; bleeding: stacks, a point of damage per 2 s of tick per stack, the newest stack clots after 40 s, a cure clears the tick; health regeneration: fed to 50, rested (stamina 100) and quiet for 10 s since the last damage, not bleeding, one point per 4 s of tick, capped at 100; stamina: a sprint costs 18 a second (times 1.5 below 20 water), a swing costs 12 times the weapon's factor, regeneration of 20 a second after a 1 s wait counted on the player's clock, winded until 12 (cleared only by regeneration, as in the original); eating and drinking refused when they would not help (the item is kept), a bandage or medkit heals 15 or 60 and clears the bleeding; ammunition spent from the later pockets; merging stacks up to the stack size, swapping when the target is full or another item; ten pockets; random food by context (general, shop, zombie) by the same rolls.
+
+Items: names, stack sizes, pick-up amounts, foods (food and water effects), bandage, medkit, the weapons' ammunition and the materials are the original's rows. **No new items.** The house and zombie-body loot of the first playable is covered by what is here: food, water, bandage, medkit, 9 mm, shotgun shells, .308, bat, knife, hatchet, shotgun, rifle, wood, nails, cloth, scrap, dirty clothes. Left out because nothing in the first playable uses them: 7.62 and 5.56 rounds and the AK-47 and service rifle (not in `weapon.rs`), the healing serum (over 8 s), raw meat, the cooking pot, the tools (hammer, saw, wrench), car parts, fuel, the backpacks and garments.
+
+**Differences on purpose**
+- No heat: the thirst factor is always 1. No nausea (raw meat and cooking are not in).
+- No body and no wounds (health.advanced), no endurance (AH-1), no skills, traits or rest: every multiplier is 1.
+- No serum (`healOver`).
+- The pistol is a bag item (`item::PISTOL`). In the original it is always owned and has no row, so the script skips it.
+- A dead player's needs are not ticked (`tick` returns 0). Eating is refused by `consume`; moving, dropping and pressing a key for a dead player are not done by the script on either side, and the glue must refuse them too (the bag itself does not check death).
+- The bag is always ten pockets: no backpacks, and stacks carry no durability or key, so `moveItem`'s extra rule does not arise.
+- The hotbar is the first nine pockets, key n is pocket n-1 (the layout slices and `hand` depend on it). Food, drink and healing in a key's pocket are used at once; anything else, an empty pocket included, is taken in hand (fists when empty). The original's hotbar differs: a layout per player with markers `@food`, `@water`, `@heal` (any food, the best healing item), pressing an empty slot does nothing, and pressing the weapon in hand again puts it away. Not built: that is a design choice for the lead (a layout would change what `hotbar` names).
+- A swing's stamina cost is `can_swing(factor)` then `spend(SWING_COST * factor)`, as `startMelee` charges it. Its cooldown, its combo and whether the blow lands are the fight slice's.
+
+**Added to the signatures** (nothing renamed or removed): `Needs` gained the fields `clock`, `regen_at`, `hurt_at` (the player's clock and the two times the rules compare); `regen_wait` and `quiet` are kept and refreshed each step, and `tick` now counts with the clock, so the countdowns that were there are no longer the rule. `Needs::tick` answers starving plus bleeding; `Exertion.sprinting` is the wish, and `tick` checks `can_sprint` itself. New constants `THIRST_BELOW`, `THIRST_MULT`, `REGEN_MIN`. New in `item`: `CTX_GENERAL`, `CTX_SHOP`, `CTX_ZOMBIE` and `food_in(context, roll)`; `random_food(shop, roll)` answers through it. `main.rs` of `survivalcheck` gained the `golden-needs` argument (three lines).
+
+**Checks.** `survivalcheck` (through `Game`, and the rules on their own): food and water run down, a key eats, sprinting, starving costs about 3 a second, a bleed stops after 40 s and costs about 20 health, a bandage is refused at full health and used when there is bleeding, the bag stacks, merges, swaps and spends, the hotbar is nine keys, food by context. `ALL PASS`. `build-rustc.sh` for `world` and `survivalcheck`, `build-vk-rustc.sh` and `check-frames.sh` pass. Not done: `check-all.sh`, the Rattle compiler and the proofs (the lead runs those).
+
+**Not in this slice:** the search and the containers (loot), the ground items and their pick-up, the hotbar's layout and markers, the serum, the nausea of raw meat, the heat, the wounds and the endurance, skills and the rest, garments, keys and backpacks.
+
+## As built: night
+
+`night.rs` (rules), `survive_night.rs` (glue), `clock.rs`; checks in `survivalcheck/src/night.rs`.
+
+- **The clock's hour decides, not `clock::Turn`.** `night_step` walks from the hour of the last step to the hour now and takes every boundary in order (warning 18:24, night 20:00, dawn 05:30), so long steps miss nothing; a
+  start inside the night or the console's `time` is seen as the state at the new hour. `Clock::passed` (hours gone by in `advance`) tells the two apart. A night ended by setting the clock gives `Dawn` but is not counted as lived.
+- **Dusk warning** 18:24: the original's 4 of 60 minutes, a fifteenth of the day. `sight_scale` now falls smoothly over dusk to 55% and comes back over the last 1.6 hours of the night, as daynight.js does; it was a step.
+- **Pack size** is the original's for one player and no beacon (each pulse of 25/35/40% halved upwards), unchanged by tuning:
+
+| Night | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 |
+|---|---|---|---|---|---|---|---|---|
+| Zombies | 6 | 8 | 10 | 11 | 14 | 16 | 18 | 20 |
+| Pulses | 2+2+2 | 2+3+3 | 3+3+4 | 3+4+4 | 4+5+5 | 4+6+6 | 5+6+7 | 5+7+8 |
+
+- **A late start** (`FANG_TIME=21:30`): the whole pack, its pulses at 0, 35 and 70% of the time left.
+- **Arrival:** 1400 to 1800 units, within 35 degrees of the night's direction (a hash of seed and night; a second, opposite one every fourth night). Never within 60 degrees of where the camera looks unless a wall hides head and legs
+  (hills are not counted as hiding), never in water, a house, a trunk, another zombie or an unloaded chunk. 8 places a step at most, again after 0.5 s; after 20 s without success any direction; then until dawn, when what has not arrived never does.
+  In a car or the plane it waits. With 120 zombies awake it waits too: the pack evicts nobody.
+- **`Pack`** is sent once a pulse, when all of it has arrived, with its number (a pulse cut off by dawn sends none).
+- **Dawn:** pack zombies get `pack = false` and `Mind::Idle` (the only two fields of a `Zombie` this slice writes).
+- **`Survival::objective()`**: at most 40 characters, countdowns in real minutes and seconds. Nothing draws it yet (screen slice).
+
+**Balance: the sizes are the original's halves, not tuned.** A crude player (faces the nearest, shoots or swings, steps back; 36 rounds) against wave 0's zombies, which walk straight:
+
+| Night | 1 | 2 | 3 | 4 | 5 and on |
+|---|---|---|---|---|---|
+| Bat and pistol | lived (lowest health 60) | died | died | lived | died |
+| Bat only | lived (40) | lived (5) | died | lived | died |
+
+It is too crude to rank the nights (4 is a long night and it lived). Night 1 idle: outdoors dies; inside a house it lived in 5 of 8. With the original's full (beacon) sizes night 1 was still lived through. To be measured again with the new zombies and fight.
+
+**Cost:** the survival step while a pulse of 40 waited, in town, the camera facing its side: mean 0.005 ms, worst 0.04 ms.
+
+## As built: loot
+
+Searching, the container window's state, things on the ground and the loot tables: `survival/src/loot.rs`, `worldlib/src/survive_loot.rs`, `survivalcheck` (its loot
+file) and `tools/golden/survival-loot.mjs` (`survivalcheck golden-loot` printed to a file, then `--file`; tables, lists, search numbers, 2000 room rolls and 1000 body rolls
+are equal to the JavaScript). One line in `survivalcheck/src/main.rs` answers `golden-loot`.
+
+**How much.** The chances are per room, as in the original, whose houses have about 4 rooms; the world's have 6.9 on average, so a house here holds about 1.7 times as much.
+
+**Containers.** Every piece the original lists loot for: nightstand, wardrobe, dresser, desk, bookshelf, TV stand, table, counter, fridge, kitchen sink, basin, bathtub,
+toilet; and the shoe cabinet (ours). A room is rolled once as the original rolls it (zone `indoors.residential` and the room's row), from a seed of world, house, storey
+and room; each thing goes into a piece that lists it, else into any piece of the room, else onto the floor. So the order of visits changes nothing. E starts a search
+(2.5 s, a body 1.5 s; twice as long and half as loud when sneaking; one noise of radius 220 a second), then the window's state (`loot.container`) opens. E with a window
+takes all, or closes an empty one. What has been searched, and what is left in it, outlives the house.
+
+**Differences from the original, on purpose.** Furniture is searched for 2.5 s (the original opens it at once and only bodies take time); a blow ends a search (hunger and
+bleeding do not); one rolled thing in six lies on the floor of its room (the original: only in rooms without a container); a searched and empty piece offers nothing any more;
+a bedroom has 8% for a pistol (the original's player always has one, so no table holds it); a life begins with a tin, a bottle and a bat a few steps ahead.
+Not ported: the original's sure shotgun in the building nearest the start.
+
+**No item yet, so nothing is given:** pot, potatoSeed, carrotSeed, tomatoSeed, ak, ammo762, ammo556, schoolBag, hikingPack, cap, beanie, jacket, workGloves,
+workTrousers, workBoots, riotVisor, riotGloves, riotLegGuards. The rows stay in the tables, so the other chances are the original's. Which food a "food" is comes from
+`item::random_food`. Not ported: the yards' wood (`vicinity.residential`), and every zone but the residential one (all walk-in houses are homes).
+
+**Bodies.** `Survival::bodies` (private) answers `loot.bodies`, which nothing fills: joining the foes' bodies means answering from `Foes::bodies` there (`BodyRef { id,
+kind, x, y, z }`, `id` never reused in a life).
+
+**For other slices.** `use_prompt` also says `Take all` or `Close` while a window is open; `close_container` also ends a search. A search makes noise through `foes.noise`
+from `loot_step`, which runs after `foes_step`: that must hear the list before clearing it (in wave 0 it clears at its start, so nothing would hear a rummage).
