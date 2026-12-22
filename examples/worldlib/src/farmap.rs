@@ -973,6 +973,7 @@ impl FarBaker {
                 let cd = worldgen::island::coast_dist(&seed, x, y);
                 if cd < worldgen::island::BEACH {
                     let bt = 1.0 - smooth(((cd - worldgen::island::BEACH * 0.3) / (worldgen::island::BEACH * 0.7)).max(0.0).min(1.0));
+                    let bt = bt * (1.0 - worldgen::island::cliff_share(&seed, x, y));
                     c = mix3(c, mix3(self.look.beach[0], self.look.beach[2], 0.5), bt);
                 }
             }

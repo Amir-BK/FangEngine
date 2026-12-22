@@ -290,7 +290,7 @@ impl Console {
             }
             let r = (from.0 * from.0 + from.1 * from.1).sqrt();
             let (ux, uy) = if r > 100.0 { (from.0 / r, from.1 / r) } else { (1.0, 0.0) };
-            let sr = worldgen::island::shore_radius(game.world.seed.sh, game.world.island, ux, uy);
+            let sr = worldgen::island::shore_on_ray(&game.world.seed, ux, uy);
             let px = ux * (sr - 500.0);
             let py = uy * (sr - 500.0);
             done = game.teleport(px, py, atan2(-ux as f32, -uy as f32));

@@ -40,7 +40,7 @@ pub fn run(c: &mut Check) {
         let ang = (k as f64) * PI * 0.25;
         let ux = cos64(ang);
         let uy = sin64(ang);
-        let sr = island::shore_radius(seed.sh, seed.island, ux, uy);
+        let sr = island::shore_on_ray(&seed, ux, uy);
         let sx = ux * (sr + 8000.0);
         let sy = uy * (sr + 8000.0);
         let cd = island::coast_dist(&seed, sx, sy);
@@ -111,7 +111,7 @@ pub fn run(c: &mut Check) {
         let ang = (k as f64) * PI * 0.125;
         let ux = cos64(ang);
         let uy = sin64(ang);
-        let sr = island::shore_radius(rseed.sh, rseed.island, ux, uy);
+        let sr = island::shore_on_ray(&rseed, ux, uy);
         let mut d = 35_000.0;
         while d < sr - 20_000.0 {
             let h = relief::height(&rseed, ux * d, uy * d);
@@ -120,26 +120,35 @@ pub fn run(c: &mut Check) {
             }
             d += 8000.0;
         }
-        for off in [-8000.0, 0.0, 5000.0] {
-            let px = ux * (sr - off);
-            let py = uy * (sr - off);
+        for off in [150.0, 2000.0, 8000.0] {
+            let px = ux * (sr + off);
+            let py = uy * (sr + off);
             if relief::height(&rseed, px, py) != 0.0 {
                 coast_zero = false;
             }
         }
     }
-    c.line(max_h > 500.0 && coast_zero, "island relief has interior mountains and zero height at coast and sea");
+    c.line(max_h > 500.0 && coast_zero, "island relief has interior mountains and zero height at sea");
 
     // 7. Shallow surf is walkable; deep sea pushes back
-    let esr = island::shore_radius(seed.sh, seed.island, 1.0, 0.0);
+    let esr = island::shore_on_ray(&seed, 1.0, 0.0);
     let mut scratch: Vec<Obstacle> = Vec::new();
-    let mut wx = esr + 200.0;
+    // out along the ray to where the water is that deep: the shore need not lie square to it
+    let mut shallow = esr;
+    while island::sea_depth(&seed, shallow, 0.0) < 250.0 {
+        shallow += 20.0;
+    }
+    let mut deep = shallow;
+    while island::sea_depth(&seed, deep, 0.0) < 1200.0 {
+        deep += 20.0;
+    }
+    let mut wx = shallow;
     let mut wy = 0.0;
     let surf_hit = g.world.collide_circle(&mut wx, &mut wy, 12.0, WATER_Y - 5.0, &mut scratch);
-    let mut dx = esr + 1200.0;
+    let mut dx = deep;
     let mut dy = 0.0;
     let deep_hit = g.world.collide_circle(&mut dx, &mut dy, 12.0, WATER_Y - 5.0, &mut scratch);
-    c.line(!surf_hit && deep_hit && dx < esr + island::DEEP_STOP, "shallow surf allows wading and deep sea blocks walkers");
+    c.line(!surf_hit && deep_hit && island::sea_depth(&seed, dx, dy) < island::DEEP_STOP + 20.0, "shallow surf allows wading and deep sea blocks walkers");
 
     // 8. Far map agrees: ocean is WATER_Y, inland is >= 0.0
     let mut baker = FarBaker::new();
@@ -176,14 +185,14 @@ pub fn run(c: &mut Check) {
         let l = (e.x * e.x + e.y * e.y).sqrt();
         let ux = -e.x / l;
         let uy = -e.y / l;
-        if island::coast_dist(&seed, e.x + ux * (e.r + 3000.0), e.y + uy * (e.r + 3000.0)) > -island::SURF {
+        if island::coast_dist(&seed, e.x + ux * (e.r + 14000.0), e.y + uy * (e.r + 14000.0)) > -island::SURF {
             apart = false;
         }
-        let mut px = e.x + ux * (e.r + 2000.0);
-        let mut py = e.y + uy * (e.r + 2000.0);
+        let mut px = e.x + ux * (e.r + 9000.0);
+        let mut py = e.y + uy * (e.r + 9000.0);
         let hit = g.world.collide_circle(&mut px, &mut py, 12.0, WATER_Y - 5.0, &mut scratch);
         let left = ((px - e.x) * (px - e.x) + (py - e.y) * (py - e.y)).sqrt();
-        if !hit || left > e.r + island::DEEP_STOP || island::sea_depth(&seed, px, py) > island::DEEP_STOP + 60.0 {
+        if !hit || left > e.r + 9000.0 || island::sea_depth(&seed, px, py) > island::DEEP_STOP + 60.0 {
             back = false;
         }
     }

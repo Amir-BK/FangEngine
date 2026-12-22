@@ -255,6 +255,10 @@ fn field_island(seed: &Seed, x: f64, y: f64) -> [f64; 2] {
 }
 
 fn height_island(seed: &Seed, x: f64, y: f64) -> f64 {
+    massif_island(seed, x, y) + island::cliff_height(seed, x, y)
+}
+
+fn massif_island(seed: &Seed, x: f64, y: f64) -> f64 {
     let s = island_envelope(seed, x, y);
     if s <= 0.0 {
         return 0.0;
@@ -293,6 +297,10 @@ pub fn range_dist(seed: &Seed, x: f64, y: f64) -> f64 {
     if seed.island == 0 {
         return range_dist_at(seed.sh, x, y);
     }
+    massif_dist_island(seed, x, y).min(island::cliff_dist(seed, x, y))
+}
+
+fn massif_dist_island(seed: &Seed, x: f64, y: f64) -> f64 {
     let (clear, _) = island_spawn_clear(seed);
     let r = (x * x + y * y).sqrt();
     if r < clear {

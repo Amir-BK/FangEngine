@@ -560,7 +560,7 @@ impl FarView {
         // island mode coastline (v[16], v[17]): land radius in renderer units (0: off), wobble, beach width, phases
         let island_lr = if l.island > 0 { (worldgen::island::land_radius(l.island) * 0.01) as f32 } else { 0.0 };
         let ph = worldgen::island::phases(l.sh);
-        push4(&mut b, island_lr, worldgen::island::WOBBLE as f32, (worldgen::island::BEACH * 0.01) as f32, 0.0);
+        push4(&mut b, island_lr, worldgen::island::WOBBLE as f32, (worldgen::island::BEACH * 0.01) as f32, if l.island > 0 { worldgen::island::main_scale(l.island) as f32 } else { 0.0 });
         push4(&mut b, ph[0] as f32, ph[1] as f32, ph[2] as f32, ph[3] as f32);
         // the small islands (v[18]..v[29]): the middle, the reach (0: none), then the phases of the shore
         for i in 0..worldgen::island::ISLETS {
