@@ -15,7 +15,7 @@ use survival::needs::Needs;
 use survival::night;
 use survival::senses::{self, Brain, Mind};
 use worldlib::game::Game;
-use worldlib::housewalk::{to_world, HouseWalk};
+use worldlib::housewalk::{to_local, to_world, HouseWalk};
 use worldlib::obstacle::KIND_BOX;
 use worldlib::survive::EventKind;
 use worldlib::survive_foes::{Body, Move, Zombie, INDOORS, INDOORS_WAITING};
@@ -233,7 +233,7 @@ fn check_noise_wall(c: &mut Check) {
         }
         for k in 0..g.world.slots[i].obs.len() {
             let o = g.world.slots[i].obs[k];
-            if done || o.kind != KIND_BOX || !o.house || g.world.opened(&o) || flat(o.x, o.y, g.ch.x, g.ch.y) < 700.0 {
+            if done || o.kind != KIND_BOX || !o.house || flat(o.x, o.y, g.ch.x, g.ch.y) < 700.0 {
                 continue;
             }
             // by one corner: a point beside each of the two faces, and one more on the first face's side
@@ -353,7 +353,7 @@ fn check_lunge(c: &mut Check) {
         }
         for k in 0..g.world.slots[i].obs.len() {
             let o = g.world.slots[i].obs[k];
-            if done || o.kind != KIND_BOX || !o.house || g.world.opened(&o) || flat(o.x, o.y, g.ch.x, g.ch.y) > 1500.0 {
+            if done || o.kind != KIND_BOX || !o.house || flat(o.x, o.y, g.ch.x, g.ch.y) > 1500.0 {
                 continue;
             }
             done = true;
@@ -475,6 +475,8 @@ fn check_doors(c: &mut Check, shut: bool) {
             } else {
                 let z = get(&g, id);
                 println!("      not in: lot {:.0} {:.0}, player {:.0} {:.0}, zombie {:.0} {:.0} {:.0}", houses[n].0, houses[n].1, x, y, z.x, z.y, z.z);
+                report_place(&g, z.x, z.y, z.z);
+                report_place(&g, x, y, floor);
             }
             g.ch.x = home.0;
             g.ch.y = home.1;
@@ -514,7 +516,7 @@ fn check_indoors(c: &mut Check) {
     c.line(inside >= 3 && in_a_house == inside, "residents of houses are in their rooms");
 }
 
-// Many hunters in a town: nobody ends up inside a closed house.
+// Many hunters in a town: nobody ends up inside a closed house or in a wall of an open one.
 fn check_walls(c: &mut Check) {
     let mut g = quiet();
     let mut rng = Rng::new(5);
@@ -525,7 +527,7 @@ fn check_walls(c: &mut Check) {
         let d = 300.0 + 900.0 * (rng.next_f32() as f64);
         let x = px + (cos(a) as f64) * d;
         let y = py + (sin(a) as f64) * d;
-        if inside_closed(&g, x, y, 25.0) || !g.world.has((x / 1000.0).floor() as i32, (y / 1000.0).floor() as i32) {
+        if near_house(&g, x, y, 25.0) || !g.world.has((x / 1000.0).floor() as i32, (y / 1000.0).floor() as i32) {
             continue;
         }
         spawn(&mut g, x, y, 0.0, Mind::Hunt, true);
@@ -538,7 +540,7 @@ fn check_walls(c: &mut Check) {
         if f % 60 == 0 {
             for i in 0..survival(&g).foes.list.len() {
                 let z = survival(&g).foes.list[i];
-                if inside_closed(&g, z.x, z.y, -4.0) {
+                if inside_closed(&g, z.x, z.y, -4.0) || in_a_wall(&g, z.x, z.y, z.z) {
                     inside += 1;
                 }
             }
@@ -552,11 +554,46 @@ fn check_walls(c: &mut Check) {
         }
     }
     println!("      of 60 hunters {} got within 200 in 20 s", arrived);
-    c.line(inside == 0, "none walks through a closed house");
+    c.line(inside == 0, "none walks through a wall");
     c.line(arrived >= 30, "most find their way past houses, trees and each other");
 }
 
+// Is the point in a wall of an open house, and in none of its doorways?
+fn in_a_wall(g: &Game, x: f64, y: f64, z: f64) -> bool {
+    for i in 0..g.world.slots.len() {
+        let chunk = &g.world.slots[i];
+        for k in 0..chunk.open.len() {
+            let h = &chunk.open[k];
+            if !chunk.live || !h.indoors(x, y, z + 20.0) {
+                continue;
+            }
+            let mut floor = 0;
+            while floor + 1 < h.storeys && z > h.floor_z(floor + 1) - 20.0 {
+                floor += 1;
+            }
+            let (a, f) = to_local(&h.spec, x, y);
+            let mut way = false;
+            for n in 0..h.cuts.len() {
+                way = way || (h.cuts[n].door && h.cuts[n].floor == floor && h.cuts[n].covers(a, f));
+            }
+            if !way && h.wall_at(floor, a, f) {
+                return true;
+            }
+        }
+    }
+    false
+}
+
 fn inside_closed(g: &Game, x: f64, y: f64, m: f64) -> bool {
+    in_house(g, x, y, m, true)
+}
+
+fn near_house(g: &Game, x: f64, y: f64, m: f64) -> bool {
+    in_house(g, x, y, m, false)
+}
+
+// Is the point in the footprint of a house (`closed`: of one that is not open), `m` wider than it is?
+fn in_house(g: &Game, x: f64, y: f64, m: f64, closed: bool) -> bool {
     for i in 0..g.world.slots.len() {
         let chunk = &g.world.slots[i];
         if !chunk.live {
@@ -564,7 +601,7 @@ fn inside_closed(g: &Game, x: f64, y: f64, m: f64) -> bool {
         }
         for k in 0..chunk.obs.len() {
             let o = chunk.obs[k];
-            if o.kind == KIND_BOX && o.house && !g.world.opened(&o) {
+            if o.kind == KIND_BOX && o.house && !(closed && g.world.opened(&o)) {
                 let dx = x - o.x;
                 let dy = y - o.y;
                 if (dx * o.ux + dy * o.uy).abs() < o.hu + m && (-dx * o.uy + dy * o.ux).abs() < o.hv + m {
@@ -1045,8 +1082,8 @@ fn check_far(c: &mut Check) {
     c.line(ids.len() > 6 && alive == ids.len() && walked * 2 > ids.len() && noticed == 0, "the zombies far away stand about and stroll, and notice nothing");
 }
 
-// A spot on each of the two lower floors of a house, away from the stair and well apart.
-fn two_floors(h: &HouseWalk) -> Option<((f64, f64, f64), (f64, f64, f64))> {
+// A spot on the ground floor and one on storey `high` of a house, away from the stair and well apart.
+fn two_floors(h: &HouseWalk, high: usize) -> Option<((f64, f64, f64), (f64, f64, f64))> {
     let mut rng = Rng::new(5);
     let mut up: Option<(f64, f64, f64)> = None;
     for _n in 0..400 {
@@ -1059,7 +1096,7 @@ fn two_floors(h: &HouseWalk) -> Option<((f64, f64, f64), (f64, f64, f64))> {
                 near_stair = true;
             }
         }
-        let k = if up.is_none() { 1 } else { 0 };
+        let k = if up.is_none() { high } else { 0 };
         let (mut x, mut y) = to_world(&h.spec, a, f);
         let z = h.floor_z(k);
         if near_stair || h.push(&mut x, &mut y, 16.0, z) || !h.indoors(x, y, z + 30.0) {
@@ -1077,8 +1114,25 @@ fn two_floors(h: &HouseWalk) -> Option<((f64, f64, f64), (f64, f64, f64))> {
     None
 }
 
-// A hunter downstairs finds the stair to somebody upstairs.
-fn check_stairs(c: &mut Check) {
+// Where in its house a point is, for the text of a failure.
+fn report_place(g: &Game, x: f64, y: f64, z: f64) {
+    for i in 0..g.world.slots.len() {
+        for k in 0..g.world.slots[i].open.len() {
+            let h = &g.world.slots[i].open[k];
+            if g.world.slots[i].live && h.indoors(x, y, z + 20.0) {
+                let (a, f) = to_local(&h.spec, x, y);
+                println!("        at {:.0} {:.0} height {:.0} in the {:.0} by {:.0} house of lot {:.0} {:.0}", a - h.a0, f - h.f0, z - h.floor_z(0), h.spec.w, h.spec.d, h.spec.lcx, h.spec.lcy);
+                for n in 0..h.stairs.len() {
+                    let b = h.stairs[n].b;
+                    println!("        stair {} up {}: {:.0}..{:.0}, {:.0}..{:.0}", n, h.stairs[n].up, b.a0 - h.a0, b.a1 - h.a0, b.f0 - h.f0, b.f1 - h.f0);
+                }
+            }
+        }
+    }
+}
+
+// A hunter on the ground floor finds the stairs to somebody on storey `high`, or (`down`) one up there those to somebody on the ground.
+fn check_stairs(c: &mut Check, high: usize, down: bool) {
     let mut g = quiet();
     idle(&mut g, 900);
     let mut floors: Vec<((f64, f64, f64), (f64, f64, f64))> = Vec::new();
@@ -1089,8 +1143,8 @@ fn check_stairs(c: &mut Check) {
         }
         for k in 0..chunk.open.len() {
             let h = &chunk.open[k];
-            if h.storeys > 1 && floors.len() < 4 && flat(h.cx, h.cy, g.ch.x, g.ch.y) < 2200.0 {
-                if let Some(pair) = two_floors(h) {
+            if h.storeys > high && floors.len() < 4 && flat(h.cx, h.cy, g.ch.x, g.ch.y) < 2200.0 {
+                if let Some(pair) = two_floors(h, high) {
                     floors.push(pair);
                 }
             }
@@ -1098,14 +1152,15 @@ fn check_stairs(c: &mut Check) {
     }
     let mut got = 0;
     for n in 0..floors.len() {
-        let (down, up) = floors[n];
+        let (from, to) = if down { (floors[n].1, floors[n].0) } else { floors[n] };
         survival_mut(&mut g).foes.list.clear();
-        g.ch.x = up.0;
-        g.ch.y = up.1;
-        g.ch.z = up.2;
-        let id = spawn(&mut g, down.0, down.1, 0.0, Mind::Hunt, true);
-        survival_mut(&mut g).foes.list[0].z = down.2;
-        for _t in 0..1800 {
+        g.ch.x = to.0;
+        g.ch.y = to.1;
+        g.ch.z = to.2;
+        let id = spawn(&mut g, from.0, from.1, 0.0, Mind::Hunt, true);
+        survival_mut(&mut g).foes.list[0].z = from.2;
+        let before = got;
+        for _t in 0..1800 * high {
             frame(&mut g, &input(0, 0));
             survival_mut(&mut g).needs = Needs::new();
             survival_mut(&mut g).dead = false;
@@ -1115,9 +1170,15 @@ fn check_stairs(c: &mut Check) {
                 break;
             }
         }
+        if got == before {
+            let z = get(&g, id);
+            println!("      not there: player {:.0} {:.0} {:.0}, zombie {:.0} {:.0} {:.0}", g.ch.x, g.ch.y, g.ch.z, z.x, z.y, z.z);
+            report_place(&g, z.x, z.y, z.z);
+            report_place(&g, g.ch.x, g.ch.y, g.ch.z);
+        }
     }
-    println!("      hunted up the stairs: {} of {}", got, floors.len());
-    c.line(floors.len() > 0 && got == floors.len(), "a hunter climbs the stair to somebody upstairs");
+    println!("      hunted {} the stairs, {} storeys: {} of {}", if down { "down" } else { "up" }, high, got, floors.len());
+    c.line(floors.len() > 0 && got == floors.len(), if down { "a hunter comes down the stairs to somebody on the ground floor" } else if high > 1 { "a hunter climbs both stairs to somebody on the top floor" } else { "a hunter climbs the stair to somebody upstairs" });
 }
 
 pub fn run(c: &mut Check) {
@@ -1129,7 +1190,10 @@ pub fn run(c: &mut Check) {
     check_lunge(c);
     check_doors(c, false);
     check_doors(c, true);
-    check_stairs(c);
+    check_stairs(c, 1, false);
+    check_stairs(c, 1, true);
+    check_stairs(c, 2, false);
+    check_stairs(c, 2, true);
     check_indoors(c);
     check_walls(c);
     check_population(c);

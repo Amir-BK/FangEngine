@@ -1,10 +1,11 @@
 // walkcheck - walks the figure through houses with synthetic input and checks what happens (docs/design/houses.md, part 2). No
-// pictures. Houses of both sizes and several headings are taken from the grid and the organic towns round the spawn; the walker finds
-// its way from each house's plan (rooms, doors, the stair), in the front door, into every room, up the stair and out again. What it
+// pictures. Houses of one, two and three storeys and several headings are taken from the grid and the organic towns round the spawn; the walker finds
+// its way from each house's plan (rooms, doors, the stairs), in the front door, into every room, up every stair and out again. What it
 // checks against is worked out here from the plan and the lot, not from the game's collision lists.
 //   walkcheck            PASS / FAIL lines, "ALL PASS" last, exit status 1 on a failure; the same text every run
 //   walkcheck moves      only the strafing keys and the console's teleports
 //   walkcheck list       the houses taken
+//   walkcheck map K      the storeys of house K (of list) as text: walls, furniture, stairs, and where a walker does not get
 //   walkcheck views K    camera positions for tools/shot.sh looking at house K (of list) and into its rooms
 //   walkcheck route K N  a script of input for bridge/snapshot.mjs that walks from the spawn to house K (of list) and stops in its room
 //                        N (counted from 1 through the storeys; 0: outside the front door)
@@ -264,7 +265,26 @@ impl Geo {
         false
     }
 
-    // The stair's rectangle and the way it climbs, or None for one storey.
+    // The storey of something at height z, that is taken to be on a floor from `under` below it.
+    fn level(&self, z: f64, under: f64) -> usize {
+        let mut k = 0;
+        while k + 1 < self.spec.storeys as usize && z > self.floor_z(k + 1) - under {
+            k += 1;
+        }
+        k
+    }
+
+    // Is z between `under` below and `over` above the floor of a storey that has another below it?
+    fn in_slab(&self, z: f64, under: f64, over: f64) -> bool {
+        for k in 1..self.spec.storeys as usize {
+            if z > self.floor_z(k) - under && z < self.floor_z(k) + over {
+                return true;
+            }
+        }
+        false
+    }
+
+    // The stair's rectangle and the way it climbs, or None for one storey. The flights stand one above the other.
     fn stair(&self) -> Option<(Rect, u8)> {
         if self.spec.storeys < 2 || self.plan.floors[0].stairs.len() == 0 {
             return None;
@@ -334,7 +354,7 @@ fn check_frame(g: &Game, geo: &Geo, t: &mut Tally, last_z: f64) {
     let z = g.ch.z;
     let inside = a > geo.a0 && a < geo.a1 && f > geo.f0 && f < geo.f1;
     let storeys = geo.spec.storeys as usize;
-    let k = if storeys > 1 && z > geo.floor_z(1) - 30.0 { 1 } else { 0 };
+    let k = geo.level(z, 30.0);
     let near = a > geo.a0 - 40.0 && a < geo.a1 + 40.0 && f > geo.f0 - 40.0 && f < geo.f1 + 40.0;
     if near && geo.in_wall(k, a, f, RADIUS - 3.0) {
         t.in_wall += 1;
@@ -346,7 +366,7 @@ fn check_frame(g: &Game, geo: &Geo, t: &mut Tally, last_z: f64) {
     };
     let ok = if inside {
         if on_stair {
-            z > geo.floor_z(0) - 1.0 && z < geo.floor_z(1) + 1.0
+            z > geo.floor_z(0) - 1.0 && z < geo.floor_z(storeys - 1) + 1.0
         } else {
             (z - geo.floor_z(k)).abs() < 0.6
         }
@@ -369,7 +389,7 @@ fn check_frame(g: &Game, geo: &Geo, t: &mut Tally, last_z: f64) {
     let calt = g.cam.alt;
     let top = geo.spec.base + (storeys as f64) * STOREY;
     let cam_inside = ca > geo.a0 && ca < geo.a1 && cf > geo.f0 && cf < geo.f1 && calt < top;
-    let ck = if storeys > 1 && calt > geo.floor_z(1) - 3.0 { 1 } else { 0 };
+    let ck = geo.level(calt, 3.0);
     // a camera in a wall: within 3 of one (a doorway is clear up to its head)
     let low_door = calt - geo.floor_z(ck) < 68.0 && geo.in_door(ck, ca, cf, -3.0);
     let mut bad = calt < top && !low_door && {
@@ -387,7 +407,7 @@ fn check_frame(g: &Game, geo: &Geo, t: &mut Tally, last_z: f64) {
             Some((r, _up)) => r.has(ca, cf, 8.0),
             None => false,
         };
-        if cam_inside && storeys > 1 && !in_well && calt > geo.floor_z(1) - 8.0 && calt < geo.floor_z(1) + 2.0 {
+        if cam_inside && !in_well && geo.in_slab(calt, 8.0, 2.0) {
             bad = true;
         }
         if cam_inside && calt > top - 2.0 {
@@ -453,7 +473,7 @@ fn check_frame(g: &Game, geo: &Geo, t: &mut Tally, last_z: f64) {
             let pa = ca + (ha - ca) * q;
             let pf = cf + (hf - cf) * q;
             let pz = calt + (hz - calt) * q;
-            let pk = if storeys > 1 && pz > geo.floor_z(1) - 3.0 { 1 } else { 0 };
+            let pk = geo.level(pz, 3.0);
             let door = pz - geo.floor_z(pk) < 70.0 && geo.in_door(pk, pa, pf, 0.0);
             let mut hit = false;
             if !door && pz < top {
@@ -467,7 +487,7 @@ fn check_frame(g: &Game, geo: &Geo, t: &mut Tally, last_z: f64) {
                 Some((r, _up)) => r.has(pa, pf, 6.0),
                 None => false,
             };
-            if storeys > 1 && !in_well && pz > geo.floor_z(1) - 5.0 && pz < geo.floor_z(1) - 1.0 && pa > geo.a0 && pa < geo.a1 && pf > geo.f0 && pf < geo.f1 {
+            if !in_well && geo.in_slab(pz, 5.0, -1.0) && pa > geo.a0 && pa < geo.a1 && pf > geo.f0 && pf < geo.f1 {
                 hit = true;
             }
             if hit {
@@ -748,19 +768,22 @@ fn rich_for(p: &Pick) -> bool {
     p.spec.storeys == 1 || (p.spec.lcy.floor() as i64) % 2 == 0
 }
 
-// Houses of the chunks round the spawn: for each kind of town, houses of one and two storeys, each heading once, and every way the
-// stairs of their plans climb.
-fn pick_houses(out: &mut Vec<Pick>, closed: &mut Vec<Pick>) {
+// Houses of the chunks round the spawn: for each kind of town, houses of one, two and three storeys, each heading once, every way the
+// stairs of their plans climb, and one as shallow as they come (organic towns: 320 deep). Answers how many houses the chunks have
+// that may not be opened.
+fn pick_houses(out: &mut Vec<Pick>) -> usize {
+    let mut shut = 0;
     for town in 0..2 {
         let organic = town == 1;
         let mut g = new_game(organic, true);
         let mut seen: Vec<(i32, u8, u8)> = Vec::new();
-        let mut narrow = 0;
+        let mut shallow = !organic;
+        let mut enough = false;
         for ring in 0..9 {
             for cy in -ring..ring + 1 {
                 for cx in -ring..ring + 1 {
                     let (icx, icy): (i32, i32) = (cx, cy);
-                    if icx.abs().max(icy.abs()) != ring || seen.len() >= 12 {
+                    if icx.abs().max(icy.abs()) != ring || enough {
                         continue;
                     }
                     g.world.stream(icx, icy, 0, 0);
@@ -783,26 +806,31 @@ fn pick_houses(out: &mut Vec<Pick>, closed: &mut Vec<Pick>) {
                                 new_up = false;
                             }
                         }
-                        if new_q || new_up {
+                        let new_d = !shallow && s.d < 336.0;
+                        if seen.len() >= 18 && !new_d {
+                            continue;
+                        }
+                        if new_q || new_up || new_d {
+                            shallow = shallow || new_d;
                             seen.push((s.storeys, q, up));
                             out.push(Pick { organic: organic, spec: s });
                         }
                     }
-                    // and one house that stays closed
                     let obs = &g.world.slots[slot].obs;
+                    let mut houses = 0;
                     for n in 0..obs.len() {
-                        let o = obs[n];
-                        if narrow < 1 && o.house && o.own_cx == icx && o.own_cy == icy && o.top - o.z0 > 250.0 {
-                            narrow += 1;
-                            // the box's middle and axes, as much of a lot as check_closed reads
-                            let spec = HouseSpec { lcx: o.x, lcy: o.y, fx: o.ux, fy: o.uy, w: o.hu * 2.0, d: o.hv * 2.0, front_b: 0.0, shift: 0.0, storeys: 3, wi: 0, ri: 0, pitched: false, ridge_lat: false, base: o.z0 + 10.0 };
-                            closed.push(Pick { organic: organic, spec: spec });
+                        if obs[n].house && obs[n].own_cx == icx && obs[n].own_cy == icy {
+                            houses += 1;
                         }
                     }
+                    shut += houses - g.world.slots[slot].lots.len();
+                    // every heading of every height, or as near as nine rings come
+                    enough = shallow && seen.len() >= 12 + if organic { 1 } else { 0 };
                 }
             }
         }
     }
+    shut
 }
 
 // The open house of the lot, once its chunk has been built with rooms.
@@ -912,10 +940,10 @@ fn tour(g: &mut Game, geo: &Geo, t: &mut Tally, script: &mut Vec<(u64, i32)>, st
         return res;
     }
     for k in 0..geo.spec.storeys as usize {
-        if k == 1 {
+        if k > 0 {
             // up the stair
             let (foot, head) = geo.stair_ends();
-            let path = find_way(g, geo, 0, foot, &none, &mut scratch);
+            let path = find_way(g, geo, k - 1, foot, &none, &mut scratch);
             if path.len() == 0 || !walk(g, geo, &path, t, script) {
                 res.ok = false;
                 res.why = String::from("the foot of the stair is not reached");
@@ -925,9 +953,9 @@ fn tour(g: &mut Game, geo: &Geo, t: &mut Tally, script: &mut Vec<(u64, i32)>, st
             let mut up: Vec<(f64, f64)> = Vec::new();
             up.push(foot);
             up.push(head);
-            if !walk(g, geo, &up, t, script) || (g.ch.z - geo.floor_z(1)).abs() > 0.6 {
+            if !walk(g, geo, &up, t, script) || (g.ch.z - geo.floor_z(k)).abs() > 0.6 {
                 res.ok = false;
-                res.why = String::from("the stair was not climbed");
+                res.why = format!("the stair to floor {} was not climbed", k);
                 return res;
             }
             let after = housewalk::to_local(&geo.spec, g.ch.x, g.ch.y);
@@ -936,7 +964,7 @@ fn tour(g: &mut Game, geo: &Geo, t: &mut Tally, script: &mut Vec<(u64, i32)>, st
                 None => 0,
             };
             let moved = if way == 0 { before.1 - after.1 } else if way == 1 { after.0 - before.0 } else if way == 2 { after.1 - before.1 } else { before.0 - after.0 };
-            res.climbed = moved > 40.0;
+            res.climbed = res.climbed && moved > 40.0;
         }
         for r in 0..geo.plan.floors[k].rooms.len() {
             res.rooms += 1;
@@ -990,17 +1018,19 @@ fn tour(g: &mut Game, geo: &Geo, t: &mut Tally, script: &mut Vec<(u64, i32)>, st
             }
         }
     }
-    if geo.spec.storeys > 1 {
+    let mut k = geo.spec.storeys as usize - 1;
+    while k > 0 {
         let (foot, head) = geo.stair_ends();
-        let path = find_way(g, geo, 1, head, &none, &mut scratch);
+        let path = find_way(g, geo, k, head, &none, &mut scratch);
         let mut down: Vec<(f64, f64)> = Vec::new();
         down.push(head);
         down.push(foot);
-        if path.len() == 0 || !walk(g, geo, &path, t, script) || !walk(g, geo, &down, t, script) || (g.ch.z - geo.floor_z(0)).abs() > 0.6 {
+        if path.len() == 0 || !walk(g, geo, &path, t, script) || !walk(g, geo, &down, t, script) || (g.ch.z - geo.floor_z(k - 1)).abs() > 0.6 {
             res.ok = false;
-            res.why = String::from("no way back down");
+            res.why = format!("no way down from floor {}", k);
             return res;
         }
+        k -= 1;
     }
     let path = find_way(g, geo, 0, street, &none, &mut scratch);
     if path.len() == 0 || !walk(g, geo, &path, t, script) {
@@ -1110,42 +1140,6 @@ fn check_door(rep: &mut Report, p: &Pick) {
     rep.line(turns <= 3, &format!("walking in at the door the camera changes its mind {} times (3 at most)", turns));
 }
 
-fn check_closed(rep: &mut Report, p: &Pick) {
-    let mut g = game_for(p);
-    let (x, y) = (p.spec.lcx, p.spec.lcy);
-    let (fx, fy) = (p.spec.fx, p.spec.fy);
-    // the obstacle's middle and its axis across the front: walk at it from the four sides
-    println!("-- a closed house of three storeys at {},{}", x.round() as i64, y.round() as i64);
-    let mut entered = 0;
-    let mut t = Tally::new();
-    for side in 0..4 {
-        let (ux, uy) = if side == 0 { (fx, fy) } else if side == 1 { (-fx, -fy) } else if side == 2 { (-fy, fx) } else { (fy, -fx) };
-        let reach = (p.spec.w + p.spec.d) * 0.5;
-        let sx = x + ux * reach;
-        let sy = y + uy * reach;
-        g.world.stream((sx / 1000.0).floor() as i32, (sy / 1000.0).floor() as i32, 1, 0);
-        let yaw = atan2(ux as f32, uy as f32);
-        g.ch.place(sx, sy, yaw);
-        g.ch.z = g.world.footing(sx, sy);
-        g.ch.ground(&g.world);
-        g.boom = Boom::new(yaw);
-        g.cam.x = sx;
-        g.cam.y = sy;
-        for _i in 0..240 {
-            frame(&mut g, &input(KEY_UP), &mut t);
-        }
-        // inside the box?
-        let dx = g.ch.x - x;
-        let dy = g.ch.y - y;
-        let u = dx * fx + dy * fy;
-        let v = -dx * fy + dy * fx;
-        if u.abs() < p.spec.w * 0.5 && v.abs() < p.spec.d * 0.5 {
-            entered += 1;
-        }
-    }
-    rep.line(entered == 0, &format!("closed house stays closed (got in from {} sides of 4)", entered));
-}
-
 // A horde round a figure standing in a house: none in a wall, none off the floors.
 fn check_zombies(rep: &mut Report, p: &Pick) {
     let mut g = game_for(p);
@@ -1183,7 +1177,7 @@ fn check_zombies(rep: &mut Report, p: &Pick) {
             }
             seen += 1;
             let z = at[n].2;
-            let k = if geo.spec.storeys > 1 && z > geo.floor_z(1) - 30.0 { 1 } else { 0 };
+            let k = geo.level(z, 30.0);
             if geo.in_wall(k, a, f, 3.0) {
                 in_wall += 1;
             }
@@ -1243,22 +1237,29 @@ fn run_checks() -> bool {
     }
     rep.line(quiet, "with the switch off no house is planned or opened");
     let mut picks: Vec<Pick> = Vec::new();
-    let mut closed: Vec<Pick> = Vec::new();
-    pick_houses(&mut picks, &mut closed);
+    let shut = pick_houses(&mut picks);
     let mut one = 0;
     let mut two = 0;
+    let mut three = 0;
+    let mut shallow = 0;
     let mut organic = 0;
     for n in 0..picks.len() {
         if picks[n].spec.storeys == 1 {
             one += 1;
-        } else {
+        } else if picks[n].spec.storeys == 2 {
             two += 1;
+        } else {
+            three += 1;
+        }
+        if picks[n].spec.d < 336.0 {
+            shallow += 1;
         }
         if picks[n].organic {
             organic += 1;
         }
     }
-    rep.line(one >= 4 && two >= 4 && organic >= 4, &format!("{} houses of one storey and {} of two taken, {} of them organic", one, two, organic));
+    rep.line(one >= 4 && two >= 4 && three >= 4 && organic >= 4 && shallow >= 1, &format!("{} houses of one storey, {} of two and {} of three taken, {} of them organic, {} shallower than 336", one, two, three, organic, shallow));
+    rep.line(shut == 0, &format!("every house of the towns can be opened ({} cannot)", shut));
     for n in 0..picks.len() {
         check_house(&mut rep, &picks[n]);
     }
@@ -1268,11 +1269,7 @@ fn run_checks() -> bool {
             check_door(&mut rep, &picks[n]);
         }
     }
-    for n in 0..closed.len() {
-        check_closed(&mut rep, &closed[n]);
-    }
-    rep.line(closed.len() > 0, "a house that stays closed was found");
-    for storeys in 1..3 {
+    for storeys in 1..4 {
         for n in 0..picks.len() {
             if picks[n].spec.storeys == storeys {
                 check_zombies(&mut rep, &picks[n]);
@@ -1325,6 +1322,10 @@ fn print_views(p: &Pick) {
         let (foot, head) = geo.stair_ends();
         view(&geo, "stair-below", foot, head, geo.floor_z(0) + 55.0, 14);
         view(&geo, "stair-above", head, foot, geo.floor_z(1) + 66.0, -34);
+        if geo.spec.storeys > 2 {
+            view(&geo, "stair2-below", foot, head, geo.floor_z(1) + 55.0, 14);
+            view(&geo, "stair2-above", head, foot, geo.floor_z(2) + 66.0, -34);
+        }
     }
 }
 
@@ -1523,12 +1524,93 @@ fn check_moves() -> bool {
     ok
 }
 
+// The storeys of a house from above, the front at the bottom, one letter for 12 by 12 units: # a wall or something else in a walker's way,
+// / a stair, a digit the room, . where a walker who came in at the front door (or off the stair) does not get.
+fn print_map(p: &Pick) {
+    let mut g = game_for(p);
+    let geo = geo_of(&g, &p.spec);
+    let door = front_door(&geo);
+    let street = door_point(&geo, &door, 150.0);
+    put(&mut g, &geo, street.0, street.1);
+    let mut t = Tally::new();
+    let mut waited = 0;
+    while is_open(&g, &p.spec).is_none() && waited < 300 {
+        frame(&mut g, &input(0), &mut t);
+        waited += 1;
+    }
+    let mut scratch = Vec::new();
+    let step = 6.0;
+    let nx = ((geo.a1 - geo.a0) / step) as usize;
+    let ny = ((geo.f1 - geo.f0) / step) as usize;
+    let spot = |i: usize, j: usize| (geo.a0 + (i as f64 + 0.5) * step, geo.f0 + (j as f64 + 0.5) * step);
+    for k in 0..geo.spec.storeys as usize {
+        let mut open: Vec<bool> = Vec::new();
+        for j in 0..ny {
+            for i in 0..nx {
+                let c = spot(i, j);
+                let (x, y) = housewalk::to_world(&geo.spec, c.0, c.1);
+                let on_stair = match geo.stair() {
+                    Some((r, _up)) => r.has(c.0, c.1, RADIUS),
+                    None => false,
+                };
+                open.push(!on_stair && free(&g, x, y, geo.floor_z(k), RADIUS, &mut scratch));
+            }
+        }
+        let start = if k == 0 { door_point(&geo, &door, -(OUTER_T + 20.0)) } else { geo.stair_ends().1 };
+        let si = ((start.0 - geo.a0) / step) as usize;
+        let sj = ((start.1 - geo.f0) / step) as usize;
+        let mut seen: Vec<bool> = vec![false; nx * ny];
+        let mut queue: Vec<usize> = vec![sj * nx + si];
+        seen[sj * nx + si] = true;
+        let mut head = 0;
+        while head < queue.len() {
+            let at = queue[head];
+            head += 1;
+            for next in [at + 1, at.wrapping_sub(1), at + nx, at.wrapping_sub(nx)] {
+                if next < nx * ny && open[next] && !seen[next] {
+                    seen[next] = true;
+                    queue.push(next);
+                }
+            }
+        }
+        println!("floor {}", k);
+        for n in 0..geo.plan.floors[k].openings.len() {
+            let o = geo.plan.floors[k].openings[n];
+            if o.kind != OPEN_WINDOW {
+                let (at, lo, hi) = if o.along_i { (geo.f(o.at) - geo.f0, geo.a(o.from) - geo.a0, geo.a(o.to) - geo.a0) } else { (geo.a(o.at) - geo.a0, geo.f(o.from) - geo.f0, geo.f(o.to) - geo.f0) };
+                println!("  door of rooms {} and {}: in the wall at {} {}, {} to {}", o.a, o.b, if o.along_i { "row" } else { "column" }, (at / 12.0).round() as i32, (lo / 12.0).round() as i32, (hi / 12.0).round() as i32);
+            }
+        }
+        for j in (0..ny).step_by(2) {
+            let mut line = String::new();
+            for i in (0..nx).step_by(2) {
+                let c = spot(i, j);
+                let stair = match geo.stair() {
+                    Some((r, _up)) => r.has(c.0, c.1, 0.0),
+                    None => false,
+                };
+                let ci = (c.0 - geo.a0) / geo.spec.w * geo.plan.cw as f64;
+                let cj = (c.1 - geo.f0) / geo.spec.d * geo.plan.ch as f64;
+                let at = j * nx + i;
+                line.push(if stair { '/' } else if !open[at] { '#' } else if !seen[at] { '.' } else { ((geo.plan.floors[k].room_at(ci, cj, geo.plan.cw, geo.plan.ch) + 48) as u8) as char });
+            }
+            println!("{}", line);
+        }
+    }
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().collect();
+    if args.len() > 2 && args[1] == "map" {
+        let mut picks: Vec<Pick> = Vec::new();
+        pick_houses(&mut picks);
+        let n: usize = args[2].parse().unwrap_or(0);
+        print_map(&picks[n.min(picks.len() - 1)]);
+        return;
+    }
     if args.len() > 2 && args[1] == "route" {
         let mut picks: Vec<Pick> = Vec::new();
-        let mut closed: Vec<Pick> = Vec::new();
-        pick_houses(&mut picks, &mut closed);
+        pick_houses(&mut picks);
         let n: usize = args[2].parse().unwrap_or(0);
         let room: u32 = if args.len() > 3 { args[3].parse().unwrap_or(0) } else { 0 };
         print_route(&picks[n.min(picks.len() - 1)], room);
@@ -1536,16 +1618,14 @@ fn main() {
     }
     if args.len() > 2 && args[1] == "views" {
         let mut picks: Vec<Pick> = Vec::new();
-        let mut closed: Vec<Pick> = Vec::new();
-        pick_houses(&mut picks, &mut closed);
+        pick_houses(&mut picks);
         let n: usize = args[2].parse().unwrap_or(0);
         print_views(&picks[n.min(picks.len() - 1)]);
         return;
     }
     if args.len() > 1 && args[1] == "list" {
         let mut picks: Vec<Pick> = Vec::new();
-        let mut closed: Vec<Pick> = Vec::new();
-        pick_houses(&mut picks, &mut closed);
+        pick_houses(&mut picks);
         for n in 0..picks.len() {
             let g = new_game(picks[n].organic, true);
             let geo = geo_of(&g, &picks[n].spec);

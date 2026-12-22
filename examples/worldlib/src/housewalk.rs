@@ -22,11 +22,12 @@ pub const STEP_UP: f64 = 24.0; // the most a walker steps up
 pub const HEAD: f64 = 40.0; // what starts lower than this above a walker's feet is in its way
 pub const SLAB: f64 = 6.0; // between a ceiling and the floor above
 pub const RAIL_H: f64 = 30.0;
+pub const HUNG_T: f64 = 14.0; // how thick a flight is that stands over another
 pub const PLATFORM: f64 = 30.0; // the depth of the top step outside a door
 pub const TREAD_RUN: f64 = 16.0; // the depth of each step below it
 pub const TREADS: usize = 9; // of a stair
 const FOLLOW_IN: f64 = 40.0; // the camera follows the figure through an outer door until the figure is this far in
-const CELL_MIN: f64 = 14.0; // a house whose cells would be narrower stays closed
+const CELL_MIN: f64 = 13.0; // a house whose cells would be narrower stays closed (the shallowest a town has are 320 deep: 13.3)
 const EDGE: f64 = 1.0; // a doorstep reaches this far into the wall, so that it joins the floor inside
 
 // A box in the house's frame.
@@ -90,6 +91,7 @@ pub struct Flight {
     pub floor: usize,
     pub b: Block, // z0 the floor it leaves, z1 the floor it reaches
     pub up: u8,
+    pub hung: bool, // it stands over the flight below, in the hole that one comes up through: open underneath
 }
 
 impl Flight {
@@ -123,21 +125,31 @@ impl Flight {
         self.b.z0 + (self.b.z1 - self.b.z0) * t
     }
 
-    // Tread k (0 at the foot) as a box from the floor up.
+    // The height the flight is solid from at (a, f): the floor, or its underside where it hangs.
+    fn underside(&self, a: f64, f: f64) -> f64 {
+        if self.hung {
+            (self.height(a, f) - HUNG_T).max(self.b.z0)
+        } else {
+            self.b.z0
+        }
+    }
+
+    // Tread k (0 at the foot) as a box from the floor up, or as thick as a hung flight is.
     pub fn tread(&self, k: usize) -> Block {
         let n = TREADS as f64;
         let s0 = self.run() * (k as f64) / n;
         let s1 = self.run() * ((k + 1) as f64) / n;
         let top = self.b.z0 + (self.b.z1 - self.b.z0) * ((k + 1) as f64) / n;
         let b = self.b;
+        let z0 = if self.hung { (top - HUNG_T).max(b.z0) } else { b.z0 };
         if self.up == 0 {
-            Block::new(b.a0, b.a1, b.f1 - s1, b.f1 - s0, b.z0, top)
+            Block::new(b.a0, b.a1, b.f1 - s1, b.f1 - s0, z0, top)
         } else if self.up == 1 {
-            Block::new(b.a0 + s0, b.a0 + s1, b.f0, b.f1, b.z0, top)
+            Block::new(b.a0 + s0, b.a0 + s1, b.f0, b.f1, z0, top)
         } else if self.up == 2 {
-            Block::new(b.a0, b.a1, b.f0 + s0, b.f0 + s1, b.z0, top)
+            Block::new(b.a0, b.a1, b.f0 + s0, b.f0 + s1, z0, top)
         } else {
-            Block::new(b.a1 - s1, b.a1 - s0, b.f0, b.f1, b.z0, top)
+            Block::new(b.a1 - s1, b.a1 - s0, b.f0, b.f1, z0, top)
         }
     }
 }
@@ -239,9 +251,9 @@ pub fn modules_for(s: &HouseSpec) -> i32 {
     }
 }
 
-// May the house be walked into at all? Three storeys stay closed, and so does a house too small for its plan's cells.
+// May the house be walked into at all? Every house of the towns may; one too small for its plan's cells would stay closed.
 pub fn may_open(s: &HouseSpec) -> bool {
-    s.storeys >= 1 && s.storeys <= 2 && s.w / ((12 * modules_for(s)) as f64) >= CELL_MIN && s.d / 24.0 >= CELL_MIN
+    s.storeys >= 1 && s.storeys <= 3 && s.w / ((12 * modules_for(s)) as f64) >= CELL_MIN && s.d / 24.0 >= CELL_MIN
 }
 
 // The seed of a house's plan: the lot's.
@@ -672,10 +684,14 @@ impl HouseWalk {
                 let mut f0 = self.cell_f(plan, s.rect[1]);
                 let mut a1 = self.cell_a(plan, s.rect[2]);
                 let mut f1 = self.cell_f(plan, s.rect[3]);
-                let ia0 = self.inset(k, false, a0, f0, f1, 1.0);
-                let ia1 = self.inset(k, false, a1, f0, f1, -1.0);
-                let if0 = self.inset(k, true, f0, a0, a1, 1.0);
-                let if1 = self.inset(k, true, f1, a0, a1, -1.0);
+                // the flights of a house are one above the other: all come in by as much, so that each fills the hole of the one below
+                let (mut ia0, mut ia1, mut if0, mut if1) = (0.0f64, 0.0f64, 0.0f64, 0.0f64);
+                for m in 0..self.storeys - 1 {
+                    ia0 = ia0.max(self.inset(m, false, a0, f0, f1, 1.0));
+                    ia1 = ia1.max(self.inset(m, false, a1, f0, f1, -1.0));
+                    if0 = if0.max(self.inset(m, true, f0, a0, a1, 1.0));
+                    if1 = if1.max(self.inset(m, true, f1, a0, a1, -1.0));
+                }
                 a0 += ia0;
                 a1 -= ia1;
                 f0 += if0;
@@ -684,7 +700,7 @@ impl HouseWalk {
                     continue;
                 }
                 let b = Block::new(a0, a1, f0, f1, self.floor_z(k), self.floor_z(k + 1));
-                self.stairs.push(Flight { floor: k, b: b, up: s.up });
+                self.stairs.push(Flight { floor: k, b: b, up: s.up, hung: k > 0 });
             }
         }
     }
@@ -795,8 +811,52 @@ impl HouseWalk {
         !self.wall_at(c.floor, a, f)
     }
 
+    // Is there a way past the end of a leaf that stands `dir` out into the room: neither the stair nor a wall within PAST of it?
+    fn way_past(&self, c: &Cut, b: &Block, dir: f64) -> bool {
+        const PAST: f64 = 40.0;
+        let (a0, a1, f0, f1) = if c.along_i {
+            if dir > 0.0 { (b.a0, b.a1, b.f1, b.f1 + PAST) } else { (b.a0, b.a1, b.f0 - PAST, b.f0) }
+        } else if dir > 0.0 {
+            (b.a1, b.a1 + PAST, b.f0, b.f1)
+        } else {
+            (b.a0 - PAST, b.a0, b.f0, b.f1)
+        };
+        for n in 0..self.stairs.len() {
+            let s = self.stairs[n];
+            // past its foot is past it too: a body beside the leaf is as wide as the way
+            let (ga, gf) = if c.along_i { (PAST, 0.0) } else { (0.0, PAST) };
+            if s.floor == c.floor && a0 - ga < s.b.a1 && s.b.a0 < a1 + ga && f0 - gf < s.b.f1 && s.b.f0 < f1 + gf {
+                return false;
+            }
+        }
+        for n in 0..self.walls.len() {
+            let w = self.walls[n];
+            if w.floor == c.floor && a0 < w.b.a1 && w.b.a0 < a1 && f0 < w.b.f1 && w.b.f0 < f1 {
+                return false;
+            }
+        }
+        true
+    }
+
+    // Does a leaf standing there keep a walker out of another doorway?
+    fn before_door(&self, cut: usize, b: &Block) -> bool {
+        const FRONT: f64 = 28.0; // a walker's width before the wall
+        for n in 0..self.cuts.len() {
+            let o = self.cuts[n];
+            if n == cut || !o.door || o.floor != self.cuts[cut].floor {
+                continue;
+            }
+            let z = if o.along_i { Block::new(o.lo, o.hi, o.t0 - FRONT, o.t1 + FRONT, o.z0, o.z1) } else { Block::new(o.t0 - FRONT, o.t1 + FRONT, o.lo, o.hi, o.z0, o.z1) };
+            if b.a0 < z.a1 && z.a0 < b.a1 && b.f0 < z.f1 && z.f0 < b.f1 {
+                return true;
+            }
+        }
+        false
+    }
+
     // Every door's leaf stands open where it is least in the way: flat against the wall it hangs in, or along a wall beside the jamb.
-    // An outer door's leaf always shows: where neither fits it stands straight into the room, and walkers go round it. Where doors work
+    // An outer door's leaf stands straight into the room where neither fits, and walkers go round it, but never before another doorway or so
+    // that nobody gets past its end: a shallow house whose wide front door has no other place shows none. Where doors work
     // that is where a leaf goes when it is opened, and one between rooms may stand into a room too (nobody has to go round that one).
     fn add_leaves(&mut self, doors: &Doors) {
         for n in 0..self.cuts.len() {
@@ -850,6 +910,9 @@ impl HouseWalk {
                         }
                     }
                     if let Some(b) = block {
+                        if outer && (self.before_door(n, &b) || (free && !self.way_past(&c, &b, dir))) {
+                            continue;
+                        }
                         if doors.worked {
                             self.hang(doors, n, side, dir, way == 0, b, free && outer);
                             done = true;
@@ -932,7 +995,8 @@ impl HouseWalk {
         }
     }
 
-    // A rail round each stair hole, on every side but the one the stair arrives at and those where a wall stands.
+    // A rail round each stair hole, on every side but the one the stair arrives at, the one the next flight up starts from and those where
+    // a wall stands.
     fn add_rails(&mut self) {
         for n in 0..self.stairs.len() {
             let s = self.stairs[n];
@@ -942,7 +1006,7 @@ impl HouseWalk {
             let z1 = z0 + RAIL_H;
             // edge 0: f = h.f0, 1: a = h.a1, 2: f = h.f1, 3: a = h.a0; the stair's head is at edge `up`
             for e in 0..4 {
-                if e == s.up as usize {
+                if e == s.up as usize || (e == ((s.up + 2) % 4) as usize && k + 1 < self.storeys) {
                     continue;
                 }
                 let (am, fm) = if e == 0 {
@@ -1033,8 +1097,9 @@ impl HouseWalk {
         }
         for i in 0..self.stairs.len() {
             let s = self.stairs[i];
-            // solid where it is too high to step onto, from the side and from behind
-            if z + HEAD > s.b.z0 && s.height(a.max(s.b.a0).min(s.b.a1), f.max(s.b.f0).min(s.b.f1)) > z + STEP_UP && push_rect(&mut a, &mut f, r, &s.b) {
+            // solid where it is too high to step onto, from the side and from behind; one walks under a hung one, up the flight below it
+            let (na, nf) = (a.max(s.b.a0).min(s.b.a1), f.max(s.b.f0).min(s.b.f1));
+            if z + HEAD > s.underside(na, nf) && s.height(na, nf) > z + STEP_UP && push_rect(&mut a, &mut f, r, &s.b) {
                 moved = true;
             }
         }
