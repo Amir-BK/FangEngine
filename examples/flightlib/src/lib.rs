@@ -2,6 +2,7 @@
 // conversions to the world (units). Depends on fang only; see README.md.
 pub mod an2;
 pub mod geom;
+pub mod helicopter;
 pub mod model;
 pub mod pilot;
 pub mod player;

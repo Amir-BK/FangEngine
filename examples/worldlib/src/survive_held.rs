@@ -205,7 +205,7 @@ fn two_hands(f: &Frame, grip: Vec3, forward: Vec3, up: Vec3, fore: f32, lift: f3
 
 fn gun_stance(h: Holding, flat: &Frame) -> Stance {
     let y = Vec3::new(0.0, 1.0, 0.0);
-    let long = h.weapon == weapon::SHOTGUN || h.weapon == weapon::RIFLE;
+    let long = h.weapon == weapon::SHOTGUN || h.weapon == weapon::RIFLE || weapon::classic(h.weapon);
     let fore = (if h.weapon == weapon::SHOTGUN { 11.0 } else { 8.0 }) / h.upm;
     if h.reload >= 0.0 {
         let forward = flat.at(-0.45, 0.4, 0.75).normalized();
@@ -213,7 +213,12 @@ fn gun_stance(h: Holding, flat: &Frame) -> Stance {
         let grip = flat.at(0.12, -0.2, 0.26);
         // the other hand goes back and forth with the rounds
         let work = 0.05 * sin(h.reload * TWO_PI * 3.0);
-        let left = grip + forward * (if long { 0.16 } else { 0.03 }) - up * (0.08 + work);
+        let left = if weapon::classic(h.weapon) {
+            let load = loading(h.weapon, h.reload);
+            grip + (forward * load.x + up * load.y + forward.cross(up) * load.z) * (1.0 / h.upm)
+        } else {
+            grip + forward * (if long { 0.16 } else { 0.03 }) - up * (0.08 + work)
+        };
         let arms = Overlay { on: true, twist: -0.15, weight: 1.0, right: reach(flat, grip, forward, 0.7), left: reach(flat, left, (forward + flat.right * 0.7).normalized(), -0.6) };
         return Stance { arms: arms, follow: false, forward: forward, up: up };
     }
@@ -225,7 +230,10 @@ fn gun_stance(h: Holding, flat: &Frame) -> Stance {
         if long {
             let forward = (f + u * (0.09 * kick)).normalized();
             let grip = r * 0.26 - u * 0.01 + f * (0.22 - 0.05 * kick);
-            return two_hands(flat, grip, forward, across(u, forward), fore, -0.9 / h.upm, -0.55);
+            let mut pose = two_hands(flat, grip, forward, across(u, forward), fore, -0.9 / h.upm, -0.55);
+            let move_by = hand_motion(h, forward, pose.up);
+            pose.arms.right = reach(flat, grip + move_by, forward, 0.7);
+            return pose;
         }
         let forward = (f + u * (0.25 * kick)).normalized();
         let grip = r * 0.20 + u * 0.06 + f * (0.42 - 0.06 * kick);
@@ -326,6 +334,9 @@ pub fn muzzle(w: u8) -> (f32, f32) {
         weapon::PISTOL => (4.8, 1.6),
         weapon::SHOTGUN => (24.0, 1.7),
         weapon::RIFLE => (25.0, 1.2),
+        weapon::MOSIN => (30.5, 1.3),
+        weapon::GARAND => (25.5, 1.3),
+        weapon::WINCHESTER => (23.0, 1.3),
         _ => (0.0, 0.0),
     }
 }
@@ -388,6 +399,10 @@ fn rod(b: &mut Batch, s: Space, x0: f32, x1: f32, y: f32, z: f32, r0: f32, r1: f
 
 // The weapon `w` with the middle of the fist at `o` (renderer units), its x along `forward` and its y along `up`.
 pub fn build_weapon(b: &mut Batch, w: u8, o: Vec3, forward: Vec3, up: Vec3) {
+    draw_action(b, w, o, forward, up, 10.0, -1.0, false);
+}
+
+pub fn draw_action(b: &mut Batch, w: u8, o: Vec3, forward: Vec3, up: Vec3, shot: f32, reload: f32, empty: bool) {
     let x = forward.normalized();
     let y = across(up, x);
     let s = Space { o: o, x: x, y: y, z: x.cross(y) };
@@ -399,6 +414,10 @@ pub fn build_weapon(b: &mut Batch, w: u8, o: Vec3, forward: Vec3, up: Vec3) {
     let ash = Color::rgb(186, 142, 92);
     let tape = Color::rgb(58, 46, 40);
     b.mat = MAT_PLAIN;
+    if weapon::classic(w) {
+        classic(b, s, w, shot, reload, empty);
+        return;
+    }
     match w {
         weapon::PISTOL => {
             slab(b, s, -1.2, 4.8, 1.0, 2.2, 0.55, steel);
@@ -500,4 +519,150 @@ pub fn build_lump(b: &mut Batch, o: Vec3, size: f32, c: Color) {
     b.add_tri_pts(my, pz, mx, c);
     b.add_tri_pts(my, mx, mz, c);
     b.add_tri_pts(my, mz, px, c);
+}
+
+// Timelines in fractions of the current shot or reload. Use the same curves for the hands and metalwork.
+fn ramp(t: f32, a: f32, b: f32) -> f32 {
+    let v = ((t - a) / (b - a)).max(0.0).min(1.0);
+    v * v * (3.0 - 2.0 * v)
+}
+
+fn cycle(w: u8, shot: f32, reload: f32, empty: bool) -> (f32, f32) {
+    let t = shot / weapon::def(w).cooldown as f32;
+    if w == weapon::GARAND {
+        // Locks back after the last round.
+        let back = if reload >= 0.0 {
+            (if empty { 1.0 } else { ramp(reload, 0.0, 0.2) }) - ramp(reload, 0.72, 0.88)
+        } else if empty {
+            ramp(t, 0.0, 0.23)
+        } else {
+            ramp(t, 0.0, 0.23) - ramp(t, 0.29, 0.63)
+        };
+        return (0.0, back);
+    }
+    if w == weapon::WINCHESTER {
+        let lever = if reload >= 0.0 { 0.0 } else { ramp(t, 0.14, 0.5) - ramp(t, 0.56, 0.94) };
+        return (lever, lever);
+    }
+    if reload >= 0.0 {
+        return (ramp(reload, 0.0, 0.1) - ramp(reload, 0.88, 1.0), ramp(reload, 0.1, 0.23) - ramp(reload, 0.74, 0.88));
+    }
+    (ramp(t, 0.14, 0.3) - ramp(t, 0.77, 0.91), ramp(t, 0.3, 0.5) - ramp(t, 0.56, 0.77))
+}
+
+pub fn hand_motion(h: Holding, f: Vec3, u: Vec3) -> Vec3 {
+    if !h.raised || h.reload >= 0.0 || (h.weapon != weapon::MOSIN && h.weapon != weapon::WINCHESTER) {
+        return Vec3::ZERO;
+    }
+    let (open, back) = cycle(h.weapon, h.shot, -1.0, false);
+    let v = if h.weapon == weapon::MOSIN {
+        let t = h.shot / weapon::def(h.weapon).cooldown as f32;
+        let take = ramp(t, 0.04, 0.14) - ramp(t, 0.91, 1.0);
+        (f * (1.7 - 3.6 * back) + u * (1.3 + 2.1 * sin(open * 1.28)) + f.cross(u) * (2.1 * cos(open * 1.28))) * take
+    } else {
+        f * (2.8 * (1.0 - cos(open * 1.05))) - u * (2.8 * sin(open * 1.05))
+    };
+    v * (1.0 / h.upm)
+}
+
+fn loading(w: u8, t: f32) -> Vec3 {
+    if w == weapon::WINCHESTER {
+        let feed = 0.5 + 0.5 * cos(t * TWO_PI * 7.0);
+        return Vec3::new(3.6 - feed, -0.3 - 3.2 * feed, 1.0);
+    }
+    let height = ramp(t, 0.18, 0.34) - ramp(t, 0.4, 0.66);
+    Vec3::new(4.9, 1.7 + 4.3 * height, -3.4 * (1.0 - ramp(t, 0.12, 0.36) + ramp(t, 0.67, 0.9)))
+}
+
+fn classic(b: &mut Batch, s: Space, w: u8, shot: f32, reload: f32, empty: bool) {
+    let mosin = w == weapon::MOSIN;
+    let lever = w == weapon::WINCHESTER;
+    let wood = if mosin { Color::rgb(154, 77, 41) } else if lever { Color::rgb(178, 102, 46) } else { Color::rgb(111, 63, 38) };
+    let iron = Color::rgb(49, 55, 64);
+    let blue = Color::rgb(77, 87, 99);
+    let silver = Color::rgb(162, 168, 171);
+    let brass = Color::rgb(206, 153, 68);
+    let end = muzzle(w).0;
+    let fore = if mosin { 24.0 } else if lever { 14.0 } else { 21.0 };
+    let (open, back) = cycle(w, shot, reload, empty);
+    // Sloped comb, wrist, steel heel, fore-end and barrel bands.
+    block(b, s, -10.7, -4.0, -3.2, 0.35, -1.3, 0.85, 0.72, 0.0, wood);
+    block(b, s, -11.05, -10.7, -3.2, 0.35, -3.2, 0.35, 0.76, 0.0, iron);
+    block(b, s, -4.0, 1.0, -1.3, 0.85, -0.45, 0.78, 0.61, 0.0, wood);
+    block(b, s, 6.4, fore, -0.55, 1.2, 0.12, 1.25, 0.68, 0.0, wood);
+    rod(b, s, 6.4, end, 1.3, 0.0, 0.45, 0.29, iron);
+    if !lever {
+        block(b, s, 8.4, fore, 1.15, 1.91, 1.15, 1.69, 0.56, 0.0, wood);
+        slab(b, s, fore - 6.6, fore - 6.0, -0.23, 1.85, 0.73, blue);
+    }
+    slab(b, s, fore - 0.75, fore, -0.03, 1.75, 0.72, iron);
+    slab(b, s, end - 1.35, end - 0.94, 1.54, 2.33, 0.15, blue);
+    slab(b, s, 1.0, 6.4, -0.62, 0.99, 0.72, if lever { brass } else { wood });
+    slab(b, s, 0.3, 6.7, 0.9, 1.35, 0.62, iron);
+    slab(b, s, 1.54, 1.78, -1.32, -0.54, 0.12, iron);
+    // Wrist pins, sling slots and the front sight base break up the long silhouette.
+    let pin = Space { o: s.at(2.4, 0.22, 0.0), x: s.z, y: s.y, z: s.x * -1.0 };
+    rod(b, pin, -0.76, 0.76, 0.0, 0.0, 0.145, 0.145, blue);
+    rod(b, pin, -0.76, 0.76, 0.11, -3.22, 0.13, 0.13, iron);
+    if mosin {
+        slab(b, s, -9.6, -8.3, -1.37, -0.98, 0.746, brass);
+        slab(b, s, -9.49, -8.41, -1.29, -1.06, 0.76, iron);
+    }
+    slab(b, s, end - 1.62, end - 0.72, 1.32, 1.8, 0.34, iron);
+    // The bolt slides in its channel. The lever and the straight bolt handle have separate pivots.
+    let slide = if mosin { 3.6 } else { 2.65 };
+    let x = 1.7 - slide * back;
+    rod(b, s, x - 0.8, x + 4.8, 1.4, 0.0, 0.52, 0.52, if mosin { silver } else { blue });
+    if lever {
+        rod(b, s, 6.4, end - 0.6, 0.57, 0.0, 0.36, 0.33, blue);
+        slab(b, s, end - 3.0, end - 2.5, 0.18, 1.68, 0.42, iron);
+        let a = open * 1.05;
+        let loop_s = Space { o: s.at(2.9, -0.55, 0.0), x: s.x * cos(a) + s.y * sin(a), y: s.y * cos(a) - s.x * sin(a), z: s.z };
+        slab(b, loop_s, -4.8, 0.0, -1.55, -1.26, 0.21, iron);
+        slab(b, loop_s, -4.8, -4.45, -1.27, -0.12, 0.21, iron);
+        slab(b, loop_s, -4.8, -0.1, -0.36, -0.1, 0.21, iron);
+        slab(b, loop_s, -0.3, 0.0, -1.27, 0.1, 0.21, iron);
+        block(b, s, 0.3, 0.8, 1.1, 2.35, 1.1, 2.35, 0.22, 0.6, iron);
+    } else {
+        slab(b, s, 0.5, 2.9, -1.73, -1.46, 0.24, iron);
+        slab(b, s, 0.5, 0.78, -1.46, -0.45, 0.24, iron);
+        slab(b, s, 2.65, 2.96, -1.52, -0.5, 0.24, iron);
+        block(b, s, 2.7, 6.1, if mosin { -2.05 } else { -1.12 }, -0.55, -0.89, -0.55, 0.53, 0.0, iron);
+        if mosin {
+            let a = 1.28 * open;
+            let bolt = Space { o: s.at(x, 1.4, 0.0), x: s.z * cos(a) + s.y * sin(a), y: s.y * cos(a) - s.z * sin(a), z: s.x * -1.0 };
+            rod(b, bolt, 0.3, 2.1, 0.0, 0.0, 0.22, 0.17, silver);
+            rod(b, bolt, 1.84, 2.52, 0.0, 0.0, 0.46, 0.38, blue);
+            slab(b, s, 6.8, 8.3, 1.59, 2.12, 0.36, blue);
+            slab(b, s, fore - 0.16, fore + 0.29, -0.02, 1.46, 0.36, blue);
+            rod(b, s, fore - 0.2, end - 1.2, 0.17, 0.0, 0.12, 0.12, blue);
+        } else {
+            let op = Space { o: s.at(x + 3.4, 1.2, 0.91), x: s.x, y: s.y, z: s.z };
+            slab(b, op, -0.45, 6.0, -0.48, -0.11, 0.18, blue);
+            slab(b, op, -0.65, 0.25, -0.25, 0.58, 0.56, iron);
+            slab(b, s, end - 1.6, end - 0.8, 0.16, 1.38, 0.4, iron);
+            rod(b, s, fore, end - 0.65, 0.55, 0.0, 0.38, 0.35, blue);
+            slab(b, s, -0.1, 0.95, 0.8, 2.32, 0.77, iron);
+        }
+    }
+    if (lever && reload >= 0.0) || (reload > 0.18 && reload < 0.73) {
+        let p = loading(w, reload);
+        let clip = Space { o: s.at(p.x, p.y, p.z), x: s.x, y: s.y, z: s.z };
+        if !lever {
+            slab(b, clip, -1.05, -0.75, -0.75, 1.11, 0.58, blue);
+            for i in 1..4 {
+                rod(b, clip, -0.74, 0.95, (i as f32) * 0.47 - 0.75, 0.0, 0.22, 0.13, brass);
+            }
+        }
+        rod(b, clip, -0.74, 0.95, -0.75, 0.0, 0.22, 0.13, brass);
+    }
+    let age = shot - (if mosin { 0.55 } else if lever { 0.31 } else { 0.05 });
+    if age >= 0.0 && age < 0.5 && reload < 0.0 {
+        let a = 14.0 * age;
+        let eject = Space { o: s.at(4.1 - 7.0 * age, 2.0 + age * (39.0 - 140.0 * age), 0.8 + 28.0 * age), x: s.x * cos(a) + s.y * sin(a), y: s.y * cos(a) - s.x * sin(a), z: s.z };
+        rod(b, eject, -0.65, 0.65, 0.0, 0.0, 0.2, 0.18, brass);
+        if w == weapon::GARAND && empty {
+            slab(b, eject, -1.5, 0.1, 1.5, 2.8, 0.46, blue);
+        }
+    }
 }

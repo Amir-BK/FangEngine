@@ -111,6 +111,9 @@ impl Screen {
                     if rd.stall_warning && (f.frame / 8) % 2 == 0 {
                         banner(gpu, 0.5 * h + 70.0 * u, 34.0 * u, RED, "STALL");
                     }
+                    if game.in_helicopter() && rd.on_ground {
+                        banner(gpu, 0.5 * h + 120.0 * u, 18.0 * u, WHITE, if rd.rpm < 315.0 { "Rotor starting" } else { "Hold Shift to lift off" });
+                    }
                     if f.player.parking {
                         banner(gpu, 0.5 * h + 120.0 * u, 18.0 * u, WHITE, "Parking brake: throttle up or tap Space");
                     }
@@ -142,7 +145,9 @@ impl Screen {
         if shown <= 0.0 {
             return;
         }
-        if self.mode == PLANE {
+        if game.in_helicopter() {
+            keys(gpu, u, shown, &["WASD", "move", "Q E", "turn", "Shift", "climb", "Ctrl", "descend", "V", "view", "F", "leave"]);
+        } else if self.mode == PLANE {
             keys(gpu, u, shown, &["W S", "pitch", "A D", "roll", "Q E", "rudder", "Shift Ctrl", "throttle", "Space", "brakes", "F", "leave", ".", "time", "Tab", "info"]);
         } else if self.mode == CAR {
             keys(gpu, u, shown, &["W S", "drive and brake", "A D", "steer", "Space", "handbrake", "F", "get out", ".", "time", "Tab", "info"]);

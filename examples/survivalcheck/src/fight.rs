@@ -42,6 +42,9 @@ fn arm(g: &mut Game, w: u8) {
         weapon::PISTOL => give(g, "pistol", "1"),
         weapon::SHOTGUN => give(g, "shotgun", "1"),
         weapon::RIFLE => give(g, "rifle", "1"),
+        weapon::MOSIN => give(g, "mosin", "1"),
+        weapon::GARAND => give(g, "garand", "1"),
+        weapon::WINCHESTER => give(g, "winchester", "1"),
         _ => {}
     }
     if weapon::def(w).gun {
@@ -167,7 +170,7 @@ fn shots_to_kill(g: &mut Game, w: u8, high: f64) -> u32 {
 
 // Shots and blows to kill: the weapon, the zombie's kind, how far, how high it is aimed.
 fn check_kills(c: &mut Check, g: &mut Game, yaw: f32) {
-    let cases: [(u8, FoeKind, f64, f64, u32, &str); 12] = [
+    let cases: [(u8, FoeKind, f64, f64, u32, &str); 15] = [
         (weapon::FISTS, foe::WALKER, 55.0, 36.0, 3, "fists: 3 blows kill a walker"),
         (weapon::BAT, foe::WALKER, 70.0, 36.0, 2, "bat: 2 blows"),
         (weapon::KNIFE, foe::WALKER, 50.0, 36.0, 3, "knife: 3 blows"),
@@ -176,6 +179,9 @@ fn check_kills(c: &mut Check, g: &mut Game, yaw: f32) {
         (weapon::PISTOL, foe::WALKER, 220.0, 56.0, 1, "pistol: 1 shot to the head"),
         (weapon::SHOTGUN, foe::WALKER, 110.0, 34.0, 1, "shotgun: 1 shot near by"),
         (weapon::SHOTGUN, foe::WALKER, 390.0, 34.0, 2, "shotgun: 2 shots at the end of its range, where one pellet gets there"),
+        (weapon::MOSIN, foe::WALKER, 500.0, 34.0, 1, "Mosin-Nagant: 1 shot"),
+        (weapon::GARAND, foe::WALKER, 500.0, 34.0, 1, "Garand: 1 shot"),
+        (weapon::WINCHESTER, foe::WALKER, 500.0, 34.0, 1, "Winchester: 1 shot"),
         (weapon::RIFLE, foe::WALKER, 500.0, 34.0, 1, "rifle: 1 shot"),
         (weapon::PISTOL, foe::POLICE, 220.0, 34.0, 7, "pistol against a police vest: 7 to the body"),
         (weapon::PISTOL, foe::POLICE, 220.0, 56.0, 2, "and 2 to the head, which the vest does not cover"),
@@ -213,6 +219,19 @@ fn check_kills(c: &mut Check, g: &mut Game, yaw: f32) {
 }
 
 fn check_loading(c: &mut Check, g: &mut Game) {
+    for w in [weapon::MOSIN, weapon::GARAND, weapon::WINCHESTER] {
+        arm(g, w);
+        let d = weapon::def(w);
+        give(g, "ammo308", "3");
+        frame(g, &input(0, 0)); // release the previous case's trigger before clicking
+        frame(g, &input(0, BUTTON_LEFT));
+        let fired = seen(g, EventKind::Shot) == 1;
+        wait(g, 90, 0, BUTTON_LEFT);
+        c.line(fired && survival(g).rounds() == (d.magazine - 1, 3), &format!("{} fires once per click", d.name));
+        frame(g, &input(KEY_R, 0));
+        wait(g, 200, 0, 0);
+        c.line(survival(g).rounds() == (d.magazine, 2), &format!("{} reloads from rifle rounds", d.name));
+    }
     arm(g, weapon::PISTOL);
     survival_mut(g).fight.loaded[weapon::PISTOL as usize] = 0;
     give(g, "9mm_rounds", "5");
@@ -349,7 +368,7 @@ fn check_spread(c: &mut Check, g: &mut Game) {
 
 // The weapon sits by the figure's hand, points where an aimed shot goes, and is drawn.
 fn check_hand(c: &mut Check, g: &mut Game, yaw: f32) {
-    let all: [u8; 6] = [weapon::BAT, weapon::KNIFE, weapon::HATCHET, weapon::PISTOL, weapon::SHOTGUN, weapon::RIFLE];
+    let all: [u8; 9] = [weapon::BAT, weapon::KNIFE, weapon::HATCHET, weapon::PISTOL, weapon::SHOTGUN, weapon::RIFLE, weapon::MOSIN, weapon::GARAND, weapon::WINCHESTER];
     let mut there = true;
     let mut drawn = true;
     let mut pointing = true;
@@ -626,7 +645,7 @@ fn between(r: &mut Rng, lo: f64, hi: f64) -> f64 {
 
 fn golden() {
     println!("G const {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {}", m(SWING_COST), m(weapon::BULLET_SPEED), m(weapon::HEADSHOT_MULT), m(weapon::FIGURE_HEIGHT), m(weapon::HEAD_BAND), m(weapon::EYE_HEIGHT), m(weapon::AIM_FROM_REACH), m(weapon::AIM_FROM_TOP), m(weapon::BLOOM_BASE), m(weapon::BLOOM_STEP), m(weapon::BLOOM_MAX), m(weapon::BLOOM_RECOVER), m(weapon::BLOOM_GRACE), m(weapon::POINT_BLANK_REACH), m(weapon::PLAYER_RADIUS), m(weapon::KNOCK), m(weapon::KNOCK_BRUTE));
-    for i in 0..weapon::COUNT {
+    for i in 0..weapon::MOSIN as usize { // only the original weapons have JavaScript counterparts
         let w = i as u8;
         let d = weapon::def(w);
         if d.gun {
