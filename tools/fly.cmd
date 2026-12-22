@@ -18,7 +18,8 @@ set FANG_VK_START=1595953,-212432,280,272,3
 set FANG_VK_AT_PLANE=1
 :args
 if "%~1"=="" goto run
-set "%~1"
+rem PowerShell drops the quotes, and cmd then splits NAME=value at the = sign: take the next word as the value
+for /f "tokens=1* delims==" %%a in ("%~1") do if "%%b"=="" (set "%~1=%~2" & shift) else set "%~1"
 shift
 goto args
 :run
