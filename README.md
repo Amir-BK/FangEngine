@@ -458,7 +458,7 @@ the lamp, Enter the next room.
 A library in raylib's spirit for programs written by agents, which cannot see the screen: every run can be played from a script of key
 presses, repeats exactly, and says in text what is on the screen by name and what looks wrong. It draws in software or, with one changed
 line, on Vulkan (`rattlib-vk/`). Two small games use it (`examples/bricks/`, `examples/roller/`). To write one, read
-[rattlib/README.md](rattlib/README.md); `bash tools/check-rattlib.sh` checks the library.
+[rattlib/README.md](rattlib/README.md); `bash tools/check-rattlib.sh` checks the library. A game on Vulkan is also a Windows program with sound: `bash tools/wsl.sh TARGET=rollervk tools/build-vk-win.sh` writes `build/rollervk.exe`.
 
 ## Proved gameplay rules (`examples/rules/`)
 
