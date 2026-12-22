@@ -31,8 +31,8 @@ pub const AUTO_OFF: u8 = 0;
 pub const AUTO_TAKEOFF: u8 = 1;
 pub const AUTO_CIRCUIT: u8 = 2;
 
-const ORIGIN_STEP: f64 = 1024.0; // metres: the model's origin is a whole multiple of this in X and in Z
-const ORIGIN_REACH: f32 = 2048.0; // the origin moves to the plane once the plane is farther than this from it, in X or in Z
+const ORIGIN_STEP: f64 = 256.0; // metres: the model's origin is a whole multiple of this in X and in Z
+const ORIGIN_REACH: f32 = 256.0; // the origin moves to the plane once the plane is farther than this from it, in X or in Z (at 2 km the cockpit view still moved by 0.2 px)
 const CIRCUIT_AGL: f32 = 80.0; // the circuit's height above the ground, metres
 const CIRCUIT_W: f32 = 800.0; // how far left of the runway the downwind leg is
 const CIRCUIT_R: f32 = 350.0; // the turns' radius the legs are planned with
@@ -254,6 +254,11 @@ impl Flight {
     // The plane's CG in game units (x, y, height).
     pub fn pos_game(&self) -> (f64, f64, f64) {
         self.game_of(self.plane.pos)
+    }
+
+    // Where the plane is drawn (Plane::drawn_pos), in game units; `pos_game` is where it is.
+    fn drawn_game(&self) -> (f64, f64, f64) {
+        self.game_of(self.plane.drawn_pos())
     }
 
     // The eye as the plane gives it (`eye`), in game units.
@@ -541,7 +546,7 @@ impl Flight {
     // The camera, kept off the ground, the water and the buildings: sets the world camera (game units) and the orientation. Call after the
     // chunks around the camera exist. `cam` is the game's (x, y, altitude).
     pub fn finish_camera(&mut self, world: &World, cam: &mut (f64, f64, f64)) {
-        let (px, py, pz) = self.pos_game();
+        let (px, py, pz) = self.drawn_game();
         let (mut ex, mut ey, mut ez) = self.eye_game();
         if self.cam_kind != CameraKind::Cockpit && world.collide {
             // pull the eye in along the line from the plane where a building is in the way (not closer than 10 m)
@@ -591,7 +596,7 @@ impl Flight {
         if !self.placed {
             return None;
         }
-        let (px, py, pz) = self.pos_game();
+        let (px, py, pz) = self.drawn_game();
         if !self.aboard && !world.has((px / 1000.0).floor() as i32, (py / 1000.0).floor() as i32) {
             return None;
         }
