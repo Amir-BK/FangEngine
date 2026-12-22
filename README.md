@@ -389,7 +389,7 @@ biplane stands on the apron: walk up, press `F` to board, and fly.
   [night](docs/look-night.png), [the crowd](docs/look-people.png), [from the air](docs/look-air.png), [clouds at sunset](docs/look-clouds.png). To try all of it on Windows:
   `tools\fly.cmd FANG_VK_LOOK=1 FANG_CARS=1 FANG_HOUSES=1`.
 - **Forests** (`FANG_VK_FOREST=1` with the richer look, off by default): the trees have real branches, thousands of leaves and their natural
-  size, 12 to 20 m, and stand close; ferns cover the floor. After the method of EZ-Tree ([THIRD-PARTY.md](THIRD-PARTY.md),
+  size, 12 to 20 m, and stand close; ferns cover the floor ([picture](docs/look-forest.png)). After the method of EZ-Tree ([THIRD-PARTY.md](THIRD-PARTY.md),
   [docs/design/forest.md](docs/design/forest.md)). To try it: `tools\fly.cmd "FANG_VK_LOOK=1" "FANG_VK_FOREST=1"`, then `tp 1862500 28500` in the console.
 - **Sound** (worldvk with `FANG_VK_SOUND=1`; the two launch scripts set it; heard on Windows): the car's engine and tyres, the aeroplanes, the
   wind and footsteps, and in survival shots, blows, doors, hands and the zombies' voices, synthesised from the text files in `sounds/`, each heard from where it is ([docs/design/audio.md](docs/design/audio.md)).

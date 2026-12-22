@@ -76,6 +76,10 @@ pub fn tree(species: usize, variant: usize) -> TreeMesh;
   the shaded side and the underside of a crown are deep green, not black.
 - `FANG_VK_FOREST_LEAVES=k` keeps k times as many blades at every distance. `FANG_VK_TIMING=1` prints what the lists cost and hold.
 
+**Cost** (the native Windows program, RTX 5080, 1920x1080, 4x MSAA, 24 chunks, hidden, three 4 s runs each, other programs using the GPU at the
+same time): in a forest 6.3 ms a frame without it and 10.5 with it, above one 7.2 and 10.6, on a wooded hillside 6.5 and 10.2. The lists
+take 0.2 to 0.6 ms of the CPU; the rest is the GPU's, most of it leaves in the picture near the camera and little of it shadows.
+
 ## The world
 
 - **Switch**: `Pal::forest`, beside `Pal::rich`: `scatter.rs` and `farforest.rs` both have the palette. `tree_style` stays as it is;
