@@ -12,7 +12,7 @@ const LINES: usize = 9; // of what was said, over the line being typed
 const MAX_LINE: usize = 60;
 const HELP: [&str; 8] = [
     "tp town        the nearest town (tp town 2: the second nearest ...)",
-    "tp airfield    beside the plane of the nearest airfield",
+    "tp airfield    nearest field    heli / plane    change aircraft",
     "tp spawn       where the world starts",
     "tp X Y         a place, in the units that where shows",
     "tp back        where you were before the last tp",
@@ -112,6 +112,14 @@ impl Console {
                 if game.survival.is_some() {
                     self.say("give ITEM [N]   heal   night   fly   (survival)");
                 }
+            }
+            "heli" | "plane" => {
+                let from = game.at();
+                if game.select_aircraft(words[0] == "heli") {
+                    self.back = Some(from);
+                    return true;
+                }
+                self.say("no airfield nearby");
             }
             "tp" => return self.travel(arg, arg2, game),
             "towns" => {

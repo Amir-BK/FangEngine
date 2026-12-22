@@ -12,7 +12,7 @@
 // Every number is printed as an integer or a fixed-point text built by hand (no float formatting), so the text is the same from every build;
 // tools/check-air.sh compares them. Exit status 1 if anything fails.
 
-use fang::host::{Input, KEY_E, KEY_F, KEY_FIRE, KEY_G, KEY_Q, KEY_RESTART, KEY_THRUST};
+use fang::host::{Input, KEY_CTRL, KEY_UP, KEY_E, KEY_F, KEY_FIRE, KEY_G, KEY_Q, KEY_RESTART, KEY_THRUST};
 use fang::math::{Vec3, PI};
 use flightlib::model::{Controls, Crash, Plane};
 use worldgen::airfield::{HALF_LEN, HALF_WID};
@@ -145,6 +145,37 @@ fn world_pos(f: &Flight) -> Vec3 {
 }
 
 // ---------------------------------------------------------------- the plane parked
+fn check_helicopter(r: &mut Report) {
+    let mut g = new_game(0);
+    let found = g.select_aircraft(true);
+    g.update(&input(0));
+    g.update(&input(KEY_F));
+    r.check("heli", found && g.in_helicopter(), "F boards the helicopter", "");
+    for _i in 0..240 {
+        g.update(&input(KEY_THRUST));
+    }
+    let alt = fl(&g).plane.readouts().altitude_agl;
+    g.update(&input(KEY_F));
+    for _i in 0..120 {
+        g.update(&input(0));
+    }
+    let p = fl(&g).plane;
+    r.check("heli", alt > 10.0 && g.in_helicopter() && p.vel.length() < 0.05 && p.rpm > 315.0, "vertical lift, hover and no mid-air exit", "");
+    for _i in 0..36 {
+        g.update(&input(KEY_E | KEY_UP));
+    }
+    let q = fl(&g).plane;
+    r.check("heli", q.vel.length() > 0.8 && q.omega.y < -0.5, "cyclic moves and pedals turn", "");
+    for _i in 0..420 {
+        g.update(&input(KEY_CTRL));
+    }
+    r.check("heli", fl(&g).can_leave(), "lands on skids without a runway roll", "");
+    g.update(&input(KEY_F));
+    r.check("heli", !g.aboard() && g.plane_in_reach(), "leaves beside the cabin", "");
+    let switched = g.select_aircraft(false);
+    r.check("heli", switched && fl(&g).helicopter.is_none() && g.plane_in_reach(), "switches back to the An-2", "");
+}
+
 fn check_parked(r: &mut Report, k: usize) {
     let mut g = new_game(k);
     g.update(&input(KEY_G));
@@ -914,6 +945,7 @@ fn main() {
             std::process::exit(1);
         }
     }
+    check_helicopter(&mut r);
     if relief_on() {
         check_seams(&mut r);
     }
