@@ -22,7 +22,7 @@ use crate::character::Character;
 use crate::chunk::WATER_Y;
 use crate::doors::DoorAt;
 use crate::farforest::{in_town, towns_near};
-use crate::housewalk::{self, to_local, to_world, Cut, Flight, HouseWalk, WallRun};
+use crate::housewalk::{self, to_local, to_world, Block, Cut, Flight, HouseWalk, WallRun, HEAD};
 use crate::obstacle::{Obstacle, KIND_BOX};
 use crate::onslaught::{self, Figure};
 use crate::ragdoll::{Bumper, Doll, Kick};
@@ -616,7 +616,10 @@ fn walkable(h: &HouseWalk, p: (f64, f64), q: (f64, f64), z: f64, floor: usize, r
     // round a stair, not into its side
     for i in 0..h.stairs.len() {
         let s = h.stairs[i];
-        if s.floor == floor && !s.b.has(p.0, p.1) && !s.b.has(q.0, q.1) && meets([s.b.a0 - 4.0, s.b.f0 - 4.0], [s.b.a1 + 4.0, s.b.f1 + 4.0], p, q) {
+        // (who has just stepped off it is within the 4 round it, and must get away)
+        let wide = Block::new(s.b.a0 - 4.0, s.b.a1 + 4.0, s.b.f0 - 4.0, s.b.f1 + 4.0, s.b.z0, s.b.z1);
+        let b = if wide.has(p.0, p.1) || wide.has(q.0, q.1) { s.b } else { wide };
+        if s.floor == floor && !s.b.has(p.0, p.1) && !s.b.has(q.0, q.1) && meets([b.a0, b.f0], [b.a1, b.f1], p, q) {
             return false;
         }
     }
@@ -665,16 +668,25 @@ fn graph_of(graphs: &mut Vec<Graph>, h: &HouseWalk, floor: usize) -> usize {
             pts.push(across(&c, c.t1 + BODY + 6.0));
         }
     }
-    let m = BODY + 5.0;
-    let mut runs: Vec<WallRun> = Vec::new(); // what stands in the way on this storey: walls and rails
-    for n in 0..h.walls.len() {
-        if h.walls[n].floor == floor {
-            runs.push(h.walls[n]);
+    // where one steps onto and off the stairs of this storey, far enough out to turn round the end of the rail
+    for n in 0..h.stairs.len() {
+        let (foot, head) = flight_ends(&h.stairs[n], 22.0);
+        if h.stairs[n].floor == floor {
+            pts.push(foot);
+        } else if h.stairs[n].floor + 1 == floor {
+            pts.push(head);
         }
     }
+    let m = BODY + 5.0;
+    let mut runs: Vec<WallRun> = Vec::new(); // what stands in the way on this storey: rails (first: without their corners there is no way round a stair hole) and walls
     for n in 0..h.rails.len() {
         if h.rails[n].floor == floor {
             runs.push(h.rails[n]);
+        }
+    }
+    for n in 0..h.walls.len() {
+        if h.walls[n].floor == floor {
+            runs.push(h.walls[n]);
         }
     }
     for n in 0..runs.len() {
@@ -687,6 +699,13 @@ fn graph_of(graphs: &mut Vec<Graph>, h: &HouseWalk, floor: usize) -> usize {
             for o in 0..runs.len() {
                 let v = runs[o];
                 if a > v.b.a0 - BODY && a < v.b.a1 + BODY && f > v.b.f0 - BODY && f < v.b.f1 + BODY {
+                    free = false;
+                }
+            }
+            // nor is there floor on a flight or in the hole it comes up through
+            for o in 0..h.stairs.len() {
+                let s = h.stairs[o];
+                if (s.floor == floor || s.floor + 1 == floor) && s.b.has(a, f) {
                     free = false;
                 }
             }
@@ -715,18 +734,18 @@ fn graph_of(graphs: &mut Vec<Graph>, h: &HouseWalk, floor: usize) -> usize {
     graphs.len() - 1
 }
 
-// The points at the foot and at the head of a flight.
-fn flight_ends(s: &Flight) -> ((f64, f64), (f64, f64)) {
+// The points `out` before the foot and beyond the head of a flight.
+fn flight_ends(s: &Flight, out: f64) -> ((f64, f64), (f64, f64)) {
     let ma = (s.b.a0 + s.b.a1) * 0.5;
     let mf = (s.b.f0 + s.b.f1) * 0.5;
     if s.up == 0 {
-        ((ma, s.b.f1 + 14.0), (ma, s.b.f0 - 14.0))
+        ((ma, s.b.f1 + out), (ma, s.b.f0 - out))
     } else if s.up == 1 {
-        ((s.b.a0 - 14.0, mf), (s.b.a1 + 14.0, mf))
+        ((s.b.a0 - out, mf), (s.b.a1 + out, mf))
     } else if s.up == 2 {
-        ((ma, s.b.f0 - 14.0), (ma, s.b.f1 + 14.0))
+        ((ma, s.b.f0 - out), (ma, s.b.f1 + out))
     } else {
-        ((s.b.a1 + 14.0, mf), (s.b.a0 - 14.0, mf))
+        ((s.b.a1 + out, mf), (s.b.a0 - out, mf))
     }
 }
 
@@ -740,18 +759,18 @@ fn inside_the_house(graphs: &mut Vec<Graph>, h: &HouseWalk, p: (f64, f64), pz: f
     for i in 0..h.stairs.len() {
         let s = h.stairs[i];
         if s.b.has(p.0, p.1) && pz > h.floor_z(s.floor) + 3.0 && pz < h.floor_z(s.floor + 1) - 3.0 {
-            let (foot, head) = flight_ends(&s);
+            let (foot, head) = flight_ends(&s, 14.0);
             return if to > s.floor { head } else { foot };
         }
     }
     if from != to {
-        let low = from.min(to);
+        let low = if from < to { from } else { from - 1 }; // a storey at a time
         for i in 0..h.stairs.len() {
             let s = h.stairs[i];
             if s.floor != low {
                 continue;
             }
-            let (foot, head) = flight_ends(&s);
+            let (foot, head) = flight_ends(&s, 14.0);
             let (start, end) = if from < to { (foot, head) } else { (head, foot) };
             if s.b.has(p.0, p.1) || flat(p.0, p.1, start.0, start.1) < 16.0 {
                 return end;
@@ -822,6 +841,56 @@ fn inside_the_house(graphs: &mut Vec<Graph>, h: &HouseWalk, p: (f64, f64), pz: f
     g.pts[pick]
 }
 
+// The piece of furniture a body of radius r walking from p to q (feet at z) meets first, and how far along that is.
+fn piece_ahead(h: &HouseWalk, p: (f64, f64), q: (f64, f64), z: f64, r: f64) -> Option<usize> {
+    let mut first = 1.0;
+    let mut found = None;
+    for i in 0..h.pieces.len() {
+        let b = h.pieces[i];
+        if z + HEAD <= b.z0 || z >= b.z1 - 1.0 {
+            continue;
+        }
+        let wide = Block::new(b.a0 - r, b.a1 + r, b.f0 - r, b.f1 + r, b.z0, b.z1);
+        if wide.has(p.0, p.1) || wide.has(q.0, q.1) || !meets([wide.a0, wide.f0], [wide.a1, wide.f1], p, q) {
+            continue; // (who touches it already gets off it by himself; what stands by the goal is not in the way to it)
+        }
+        let len = flat(p.0, p.1, q.0, q.1).max(1.0);
+        let near = flat(p.0, p.1, p.0.max(wide.a0).min(wide.a1), p.1.max(wide.f0).min(wide.f1)) / len;
+        if near < first {
+            first = near;
+            found = Some(i);
+        }
+    }
+    found
+}
+
+// The way from p to q, which no wall crosses, led round the piece of furniture on it: by the corner of the piece that makes the shortest
+// way, of those one gets to. q itself where there is none, or no such corner (then it steps aside as anybody who is stuck does).
+fn round_furniture(h: &HouseWalk, p: (f64, f64), q: (f64, f64), z: f64, r: f64) -> (f64, f64) {
+    const OFF: f64 = 5.0; // so far from its corner, beyond the body
+    let i = match piece_ahead(h, p, q, z, r - 1.0) {
+        Some(i) => i,
+        None => return q,
+    };
+    let b = h.pieces[i];
+    let floor = storey_of(h, z);
+    let m = r + OFF;
+    let corners = [(b.a0 - m, b.f0 - m), (b.a1 + m, b.f0 - m), (b.a0 - m, b.f1 + m), (b.a1 + m, b.f1 + m)];
+    let mut best = FOREVER;
+    let mut go = q;
+    for k in 0..4 {
+        let c = corners[k];
+        let d = flat(p.0, p.1, c.0, c.1);
+        let way = d + flat(c.0, c.1, q.0, q.1);
+        if d < 9.0 || way >= best || piece_ahead(h, p, c, z, r - 1.0).is_some() || !walkable(h, p, c, z + 30.0, floor, r - 1.0) {
+            continue;
+        }
+        best = way;
+        go = c;
+    }
+    go
+}
+
 // The next point for a walker at `from` that wants to get to `to`, when a walk-in house is in the way: into it or out of it by the
 // outer door that makes the shortest way, round its corners to get there, and through the doorways inside. `goal` is the house of
 // `to`. Straight to `to` when no house is involved; the third value says whether one was.
@@ -846,7 +915,8 @@ fn route(graphs: &mut Vec<Graph>, world: &World, from: [f64; 3], to: [f64; 3], r
         None => false,
     };
     let next = if same {
-        inside_the_house(graphs, h, p, from[2], q, to[2])
+        let way = inside_the_house(graphs, h, p, from[2], q, to[2]);
+        round_furniture(h, p, way, from[2], r)
     } else {
         // through an outer door
         let mut best = FOREVER;
