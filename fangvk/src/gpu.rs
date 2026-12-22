@@ -25,6 +25,7 @@ use fang::font;
 use fang::frame::Framebuffer;
 use fang::math::Vec3;
 
+use crate::compute::{Compute, Device};
 use crate::mesh::{HordeInstance, TreeInstance, Vertex, INSTANCE_BYTES, TREE_INSTANCE_BYTES, VERTEX_BYTES};
 use crate::spv;
 use crate::sys::*;
@@ -41,6 +42,7 @@ const FRAME_PUSH_BYTES: u32 = 128;
 const SKY_PUSH_BYTES: u32 = 96;
 const DYNAMIC_BYTES: usize = 8 << 20;
 const POOL_BLOCK_BYTES: u64 = 16 << 20; // a block of the mesh memory pool (a request larger than this gets a block of its own)
+const POOL_RESERVE_BLOCKS: usize = 10; // a window run gets this many blocks at the start: one made during a flight costs that frame 3 to 7 ms
 const POOL_ALIGN: u64 = 64; // every mesh starts at a multiple of this inside its block
 const STAGING_BYTES: usize = 16 << 20; // the persistent staging buffer that uploads to device-local blocks go through
 const MAX_FRAME_DIM: i32 = 8192; // the largest frame side (the largest a window-sized frame is drawn at)
@@ -81,6 +83,15 @@ pub struct Stats {
     pub readback_us: u64,
     pub acquire_us: u64, // windowed: getting the next swapchain image (this is where the display's refresh rate shows)
     pub present_us: u64, // windowed: vkQueuePresentKHR
+}
+
+// What the uploads of meshes and instance batches have done since the start (the difference of two readings is what a frame did).
+#[derive(Clone, Copy)]
+pub struct Work {
+    pub bytes: u64,    // bytes uploaded to the mesh pool
+    pub blocks: u64,   // blocks the pool got from the driver, and the time that took, microseconds
+    pub block_us: u64,
+    pub flush_us: u64, // staged uploads: sending the copies and waiting for them, microseconds
 }
 
 // One corner of an overlay rectangle: a position in normalized device coordinates and a colour. (Pixel positions are turned into
@@ -302,6 +313,8 @@ pub struct Gpu {
     planes: [[f32; 4]; 6],
     dynamic_overflow: bool,
     pub stats: Stats,
+    pub work: Work,
+    pub compute: Compute, // compute passes, storage buffers and the draws that read them (compute.rs)
 }
 
 fn vk(what: &str, r: i32) -> Result<(), String> {
@@ -515,7 +528,9 @@ impl Gpu {
             frame_pc: [0.0f32; 32],
             planes: [[0.0f32; 4]; 6],
             dynamic_overflow: false,
+            work: Work { bytes: 0, blocks: 0, block_us: 0, flush_us: 0 },
             stats: Stats { triangles: 0, draws: 0, culled: 0, submit_us: 0, wait_us: 0, readback_us: 0, acquire_us: 0, present_us: 0 },
+            compute: Compute::new(),
         }
     }
 
@@ -533,6 +548,7 @@ impl Gpu {
         self.create_pipelines()?;
         self.create_dynamic_buffer()?;
         self.create_far()?;
+        self.compute.attach(Device { device: self.device, phys: self.phys, family: self.family, memory: self.mem, render_pass: self.render_pass, layout: self.layout, samples: self.samples, push_limit: self.push_limit });
         if self.windowed {
             self.create_sync()?;
             self.create_swapchain()?;
@@ -547,6 +563,11 @@ impl Gpu {
             if self.staging { ", staged uploads" } else { "" },
             if self.windowed { format!(", window {}x{}, present mode {}", self.sc_extent.width, self.sc_extent.height, self.present_mode_name()) } else { String::new() }
         );
+        if self.windowed {
+            while self.blocks.len() < POOL_RESERVE_BLOCKS {
+                self.new_block(POOL_BLOCK_BYTES)?;
+            }
+        }
         Ok(())
     }
 
@@ -2548,6 +2569,7 @@ impl Gpu {
 
     // Room for `bytes` bytes in the pool, written from `src`: (block, offset, bytes taken).
     fn upload_bytes(&mut self, src: *const u8, bytes: usize) -> Result<(usize, u64, u64), String> {
+        self.work.bytes += bytes as u64;
         let (block, offset, taken) = self.pool_alloc(bytes as u64)?;
         let p = self.blocks[block].ptr;
         if !p.is_null() {
@@ -2587,8 +2609,20 @@ impl Gpu {
                 return Ok((b, off, need));
             }
         }
-        // no room: a new block
-        let size = need.max(POOL_BLOCK_BYTES);
+        // no room: a new block, and the range is its beginning
+        let b = self.new_block(need.max(POOL_BLOCK_BYTES))?;
+        if self.blocks[b].size > need {
+            self.blocks[b].free[0] = (need, self.blocks[b].size - need);
+        } else {
+            self.blocks[b].free.clear();
+        }
+        self.pool_used += need;
+        Ok((b, 0, need))
+    }
+
+    // Makes a block of `size` bytes, all of it free; returns its index.
+    fn new_block(&mut self, size: u64) -> Result<usize, String> {
+        let t = Instant::now();
         let usage = BUFFER_USAGE_VERTEX_BUFFER_BIT | BUFFER_USAGE_TRANSFER_DST_BIT;
         let visible = MEMORY_PROPERTY_HOST_VISIBLE_BIT | MEMORY_PROPERTY_HOST_COHERENT_BIT;
         let mut made = None;
@@ -2597,7 +2631,10 @@ impl Gpu {
             if flags & visible == visible {
                 made = Some((buf, mem, true));
             } else {
+                // no device-local memory the host can write (dzn has none): from here on every block is filled through the staging
+                // buffer, without first allocating one that is thrown away (a few milliseconds each time)
                 self.destroy_buffer(buf, mem);
+                self.staging = true;
             }
         }
         let (buf, mem, direct) = match made {
@@ -2617,13 +2654,10 @@ impl Gpu {
                 }
             };
         }
-        let mut free: Vec<(u64, u64)> = Vec::new();
-        if size > need {
-            free.push((need, size - need));
-        }
-        self.blocks.push(Block { buffer: buf, memory: mem, size: size, ptr: ptr, free: free });
-        self.pool_used += need;
-        Ok((self.blocks.len() - 1, 0, need))
+        self.blocks.push(Block { buffer: buf, memory: mem, size: size, ptr: ptr, free: vec![(0, size)] });
+        self.work.blocks += 1;
+        self.work.block_us += t.elapsed().as_micros() as u64;
+        Ok(self.blocks.len() - 1)
     }
 
     // Gives a range back to its block's free list, merged with the ranges that touch it.
@@ -2709,6 +2743,7 @@ impl Gpu {
         if self.copies.is_empty() {
             return Ok(());
         }
+        let t = Instant::now();
         let begin = VkCommandBufferBeginInfo { s_type: STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO, p_next: null(), flags: COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT, p_inheritance_info: null() };
         // SAFETY: the transfer command buffer is idle (every use waits for its fence)
         let r = unsafe { vkBeginCommandBuffer(self.xfer_cmd, &begin) };
@@ -2746,7 +2781,9 @@ impl Gpu {
         vk("vkQueueSubmit", r)?;
         self.copies.clear();
         self.staging_used = 0;
-        self.wait_fence(self.xfer_fence)
+        let waited = self.wait_fence(self.xfer_fence);
+        self.work.flush_us += t.elapsed().as_micros() as u64;
+        waited
     }
 
     fn wait_fence(&mut self, fence: u64) -> Result<(), String> {
@@ -2901,6 +2938,8 @@ impl Gpu {
         vk("vkBeginCommandBuffer", r)?;
         self.in_frame = true;
         self.record_rows();
+        // the queued compute dispatches go before the render pass (nothing queued: nothing recorded)
+        self.compute.record(self.cmd);
         let clears: [VkClearValue; 3] = [
             VkClearValue { v: [self.frame_pc[28], self.frame_pc[29], self.frame_pc[30], 1.0] },
             VkClearValue { v: [0.0, 0.0, 0.0, 0.0] },
@@ -3283,6 +3322,11 @@ impl Gpu {
     // tree.vert reads to leave out the trees that the chunks' own trees stand for (see worldvk). False if nothing was drawn (outside
     // the view, no shape, an empty batch).
     pub fn draw_trees(&mut self, slot: usize, id: MeshId, offset: Vec3, ring: f32) -> bool {
+        self.draw_trees_part(slot, id, offset, ring, 0, u32::MAX)
+    }
+
+    // draw_trees with `count` vertices of the shape from `first` on: a slot's buffer can hold several shapes (cut to what it holds).
+    pub fn draw_trees_part(&mut self, slot: usize, id: MeshId, offset: Vec3, ring: f32, first: u32, count: u32) -> bool {
         if slot > 2 || !self.in_frame || self.tree_mesh[slot] == usize::MAX || id >= self.meshes.len() || !self.meshes[id].live || self.meshes[id].vertices == 0 {
             return false;
         }
@@ -3295,8 +3339,9 @@ impl Gpu {
             self.stats.culled += 1;
             return false;
         }
-        let count = self.meshes[id].vertices;
-        let verts = self.meshes[shape].vertices;
+        let instances = self.meshes[id].vertices;
+        let first = first.min(self.meshes[shape].vertices);
+        let verts = count.min(self.meshes[shape].vertices - first);
         let pipe = if slot == 2 { BOUND_ROADS } else { BOUND_TREES };
         self.use_pipeline(pipe);
         // the scenery's push constants with the tree pass's matrix, the tile's offset and the ring number
@@ -3315,13 +3360,60 @@ impl Gpu {
         unsafe { vkCmdPushConstants(self.cmd, self.layout, SHADER_STAGE_VERTEX_BIT | SHADER_STAGE_FRAGMENT_BIT, 0, FRAME_PUSH_BYTES, pc.as_ptr() as *const u8) };
         let offs: [u64; 2] = [self.meshes[shape].offset, self.meshes[id].offset];
         let bufs: [u64; 2] = [self.meshes[shape].buffer, self.meshes[id].buffer];
-        // SAFETY: recording with the tree pipeline bound; binding 0 holds `verts` vertices (the shape) and binding 1 `count` instance records
+        // SAFETY: recording with the tree pipeline bound; binding 0 holds at least `first + verts` vertices (the shape) and binding 1
+        // `instances` instance records
         unsafe {
             vkCmdBindVertexBuffers(self.cmd, 0, 2, bufs.as_ptr(), offs.as_ptr());
-            vkCmdDraw(self.cmd, verts, count, 0, 0);
+            vkCmdDraw(self.cmd, verts, instances, first, 0);
         }
         self.stats.draws += 1;
-        self.stats.triangles += (verts / 3) * count;
+        self.stats.triangles += (verts / 3) * instances;
+        true
+    }
+
+    // ---- instances from a storage buffer (compute.rs) ---------------------------------------------------------------
+
+    // Draws `vertices` vertices for each of `count` instances, starting at instance `first`, with a drawer (Compute::drawer_create)
+    // whose per-instance binding is the storage buffer `buffer`. The push constants are the scenery's with the tree pass's matrix
+    // (the depth row already reversed), `offset` (renderer units) where a mesh's offset would be. Nothing is drawn (false) if the
+    // sphere of `radius` round `offset` is outside the view. Call inside a frame, with the opaque scenery.
+    pub fn draw_instances(&mut self, drawer: usize, buffer: usize, first: u32, count: u32, vertices: u32, offset: Vec3, radius: f32) -> bool {
+        if !self.in_frame || count == 0 || vertices == 0 {
+            return false;
+        }
+        let pipe = self.compute.drawer_pipeline(drawer);
+        let (buf, bytes) = match self.compute.buffer(buffer) {
+            Some(b) => b,
+            None => return false,
+        };
+        if pipe == 0 || bytes == 0 {
+            return false;
+        }
+        if !self.visible(offset, radius) {
+            self.stats.culled += 1;
+            return false;
+        }
+        let mut pc = self.frame_pc;
+        for i in 0..16 {
+            pc[i] = self.tree_vp[i];
+        }
+        pc[16] = offset.x;
+        pc[17] = offset.y;
+        pc[18] = offset.z;
+        let bufs: [u64; 1] = [buf];
+        let offs: [u64; 1] = [0];
+        // SAFETY: recording inside the render pass; the drawer's pipeline was made for it with the scenery's layout; the caller's
+        // instances lie in the buffer, which the barrier before the render pass made readable as vertex input
+        unsafe {
+            vkCmdBindPipeline(self.cmd, PIPELINE_BIND_POINT_GRAPHICS, pipe);
+            vkCmdPushConstants(self.cmd, self.layout, SHADER_STAGE_VERTEX_BIT | SHADER_STAGE_FRAGMENT_BIT, 0, FRAME_PUSH_BYTES, pc.as_ptr() as *const u8);
+            vkCmdBindVertexBuffers(self.cmd, 0, 1, bufs.as_ptr(), offs.as_ptr());
+            vkCmdDraw(self.cmd, vertices, count, 0, first);
+        }
+        // some other pipeline is bound now: the next scenery draw binds its own again
+        self.bound_pipe = BOUND_FAR;
+        self.stats.draws += 1;
+        self.stats.triangles += (vertices / 3) * count;
         true
     }
 
@@ -3852,6 +3944,7 @@ impl Drop for Gpu {
             // SAFETY: valid device; nothing can still be using what is destroyed below once the queue is idle
             unsafe { vkDeviceWaitIdle(self.device) };
             self.free_pending();
+            self.compute.destroy();
             let blocks: Vec<Block> = std::mem::take(&mut self.blocks);
             for b in blocks.iter() {
                 self.destroy_buffer(b.buffer, b.memory);

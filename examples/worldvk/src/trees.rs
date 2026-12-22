@@ -3,12 +3,19 @@
 // the tile and the far map); this file keeps the tiles: which are built, which are on the GPU, which are drawn.
 //
 // The tiles are 8 x 8 chunks. They live in a fixed square array that wraps (a tile has the slot its coordinates give modulo the width), so
-// there is no hash table and the order of everything is a function of the camera's path. Each frame the tiles whose middle is within the radius
-// (FANG_VK_TREES_KM, default 12, at most 16) of the camera and that are not wholly under real trees are wanted, each for the thinning band its
-// distance gives; the wanted ones that are missing or were built for another band are built nearest first, a fixed number a frame
-// (FANG_VK_TREES_RATE, default 2; a count and not a clock, so that a run is the same on every build; while the host fills the view before a
-// measured run it is 60). A tile that is no longer wanted is released. A tile does not depend on which far map it was read from (a texel is
-// the same in every map that holds it), so baking a new map does not touch it; a new seed (or the relief switch) drops them all.
+// there is no hash table and the order of everything is a function of the camera's path. The tiles whose middle is within the radius
+// (FANG_VK_TREES_KM, default 24, at most 32, for the forest; the houses and roads go to 12, or to what FANG_VK_TREES_KM says up to 16) of the
+// camera and that are not wholly under real trees are wanted, each for the thinning band its distance gives; the wanted ones that are missing or
+// were built for another band are built nearest first, a fixed number a frame (FANG_VK_TREES_RATE, default 2; a count and not a clock, so that a
+// run is the same on every build; while the host fills the view before a measured run it is 60). A tile that is no longer wanted is released.
+// What is wanted is looked at again only when the camera has moved SCAN_STEP or crossed a tile or chunk line, or the built square changed (a
+// scan of every slot costs a good part of a millisecond at 24 km). A tile does not depend on which far map it was read from (a texel is the same
+// in every map that holds it), so baking a new map does not touch it; a new seed (or the relief switch) drops them all.
+//
+// The forest's records are not drawn tile by tile: a draw call a tile cost more than the trees. The tiles of a GROUP x GROUP block share one
+// buffer and one draw, their positions re-written into the block's own frame (tree.vert reads the trees' x and z across 320 units). A block
+// is written again when one of its tiles changes, at most once a frame. A block whose nearest point is farther than FAR_MESH_KM is drawn with
+// a lighter shape (three triangles for ten). Houses and roads keep a buffer and a draw per tile.
 //
 // A tile reads airfields (and organic towns' plans) that cost milliseconds each the first time, several to a tile. Building does not do that
 // work: a wanted tile whose things are not cached yet waits (`ready`, with worldlib's tile_ready), and at most one step of an airfield's
@@ -32,8 +39,8 @@
 //
 // And the distant roads (kind 2: worldlib's farroads decides where the flat strips of road, runway and apron lie; the shape is a flat quad,
 // drawn in tree.vert's road mode). Every chunk of the view square draws its own roads, and a strip is cut so that it lies in one chunk (the
-// one its middle is in): it is left out by that chunk, as the houses are. The kind has two radii: the tiles of the whole forest's radius are
-// built, but those beyond FANG_VK_ROADS_KM (default 6, at most the forest's) get only the airfields' surfaces (their "band" is 1, 0 within).
+// one its middle is in): it is left out by that chunk, as the houses are. The kind has two radii: the tiles of the houses' radius are
+// built, but those beyond FANG_VK_ROADS_KM (default 6, at most the houses') get only the airfields' surfaces (their "band" is 1, 0 within).
 // FANG_VK_ROADS=0 leaves the kind out (main.rs), and with it the airfield clearance the forest keeps.
 
 use std::time::Instant;
@@ -50,15 +57,21 @@ use worldlib::game::Game;
 
 use crate::{env_number, fail, micros, FarView};
 
-const DEFAULT_KM: f64 = 12.0;
+const DEFAULT_KM: f64 = 24.0; // the forest
+const LAND_KM: f64 = 12.0; // the houses and roads (and see land_km)
+const LAND_MAX_KM: f64 = 16.0;
 const DEFAULT_ROADS_KM: f64 = 6.0; // the radius of the ordinary roads (the airfields' surfaces go as far as the forest)
-const MAX_KM: f64 = 16.0;
+const MAX_KM: f64 = 32.0;
 const DEFAULT_RATE: usize = 2; // tiles built in a frame
 const FILL_RATE: usize = 60; // while the host fills the view
 const MAX_WAIT: usize = 32; // the most tiles a kind passes over in a frame because their inputs are not cached
 const SIDES: usize = 5; // the cones' sides
 const NO_DISC: i32 = 32767; // the ring has no disc (tree.vert: a disc that holds every chunk of the square)
 const RING_SHIFT: f32 = 32768.0; // tree.vert's ring number: square half-width * RING_SHIFT + the disc's squared radius
+const SCAN_STEP: f64 = 500.0; // game units the camera moves before the wanted tiles are looked at again (15 m)
+const GROUP: i32 = 4; // the forest's tiles that share a buffer and a draw call: GROUP x GROUP (tree.vert's trees span GROUP * 80 units)
+const GROUP_GU: f64 = (GROUP as f64) * TILE_GU;
+const FAR_MESH_KM: f64 = 3.0; // a block whose nearest point is beyond this is drawn with the light shape
 
 #[derive(Clone, Copy)]
 struct Tile {
@@ -66,10 +79,22 @@ struct Tile {
     ty: i32,
     band: i32,
     live: bool,
-    mesh: Option<MeshId>,
+    mesh: Option<MeshId>, // houses and roads only (the forest's are in its block)
     count: u32, // stand-ins built
-    shown: u32, // of those, in the mesh
+    shown: u32, // houses and roads: of those, in the mesh
     drawn: u64, // houses and roads: the tile's chunks that were drawn when the mesh was uploaded (drawn_chunks)
+    lo: u16, // the lowest and highest ground of the stand-ins (game units)
+    hi: u16,
+}
+
+// A block of GROUP x GROUP forest tiles drawn together.
+#[derive(Clone, Copy)]
+struct Group {
+    gx: i32,
+    gy: i32,
+    mesh: Option<MeshId>,
+    count: u32,
+    dirty: bool, // a tile of it changed: written again at the end of the frame's update
 }
 
 pub struct TreeField {
@@ -81,6 +106,17 @@ pub struct TreeField {
     reach: i32,      // tiles from the camera's tile that the array has to hold each way
     w: i32,          // the array's width in tiles
     tiles: Vec<Tile>,
+    recs: Vec<Vec<TreeInstance>>, // the forest's: a tile's records in its block's frame, by slot
+    gw: i32,                      // the width of the array of blocks
+    groups: Vec<Group>,
+    dirty: Vec<usize>,            // the blocks to write again
+    near_verts: u32,              // the forest's shapes in one buffer: the near one, then the far one
+    far_verts: u32,
+    scanned: bool,                // the wanted tiles have been looked for since the last reset
+    scan_x: f64,                  // where, and the tile, chunk and ring it was for
+    scan_y: f64,
+    scan_at: (i32, i32, i32, i32, i32, i32),
+    held: Vec<(f64, usize, i32, i32, i32)>, // wanted tiles that wait for their airfields or plans in this frame
     sh: u32,
     relief: bool,
     seeded: bool,
@@ -112,13 +148,23 @@ pub struct TreeField {
     window_worst: u64,
     made: u64,          // airfield steps and town plans made so that this kind's tiles could be built (not in the building times)
     worst_made_us: u64, // the longest of them
+    sum_draws: u64,     // draw calls
 }
 
 fn wrap(a: i32, w: i32) -> i32 {
     ((a % w) + w) % w
 }
 
-// The radius of the forest in kilometres: FANG_VK_TREES_KM (default 12, 0.5 to 16).
+// The block a tile's coordinate is in.
+fn block_of(a: i32) -> i32 {
+    if a >= 0 {
+        a / GROUP
+    } else {
+        -((-a + GROUP - 1) / GROUP)
+    }
+}
+
+// The radius of the forest in kilometres: FANG_VK_TREES_KM (default 24, 0.5 to 32).
 pub fn radius_km() -> f64 {
     let mut km = DEFAULT_KM;
     if let Ok(v) = std::env::var("FANG_VK_TREES_KM") {
@@ -130,9 +176,21 @@ pub fn radius_km() -> f64 {
     km
 }
 
-// The radius of the ordinary roads in kilometres: FANG_VK_ROADS_KM (default 6, 0.5 to the forest's radius).
+// The radius of the houses and of the airfields' surfaces in kilometres: 12, or FANG_VK_TREES_KM if that is set, at most 16 (they cost a
+// draw call a tile, so a farther forest does not take them along).
+fn land_km() -> f64 {
+    let mut km = LAND_KM;
+    if let Ok(v) = std::env::var("FANG_VK_TREES_KM") {
+        if let Ok(n) = v.trim().parse::<f64>() {
+            km = n.max(0.5).min(LAND_MAX_KM);
+        }
+    }
+    km
+}
+
+// The radius of the ordinary roads in kilometres: FANG_VK_ROADS_KM (default 6, 0.5 to the radius of the houses).
 pub fn roads_km() -> f64 {
-    let top = radius_km();
+    let top = land_km();
     let mut km = DEFAULT_ROADS_KM.min(top);
     if let Ok(v) = std::env::var("FANG_VK_ROADS_KM") {
         match v.trim().parse::<f64>() {
@@ -150,7 +208,7 @@ pub fn far_plane() -> f32 {
 
 impl TreeField {
     pub fn new(gpu: &mut Gpu, game: &Game, kind: usize) -> TreeField {
-        let km = radius_km();
+        let km = if kind == 0 { radius_km() } else { land_km() };
         let mut rate = DEFAULT_RATE;
         if let Some(n) = env_number("FANG_VK_TREES_RATE") {
             rate = (n.max(1) as usize).min(4000);
@@ -159,8 +217,17 @@ impl TreeField {
             Ok(v) => v == "1",
             Err(_) => false,
         };
+        let mut near_verts = 0u32;
+        let mut far_verts = 0u32;
         let shape = if kind == 0 {
-            tree_shape(game)
+            let mut v = tree_shape(game);
+            near_verts = v.len() as u32;
+            let far = far_tree_shape();
+            far_verts = far.len() as u32;
+            for k in 0..far.len() {
+                v.push(far[k]);
+            }
+            v
         } else if kind == 1 {
             house_shape(game)
         } else {
@@ -173,7 +240,18 @@ impl TreeField {
         let rkm = roads_km();
         let reach = (radius / TILE_GU).ceil() as i32 + 1;
         let w = 2 * reach + 3;
-        let blank = Tile { tx: 0, ty: 0, band: -1, live: false, mesh: None, count: 0, shown: 0, drawn: 0 };
+        let blank = Tile { tx: 0, ty: 0, band: -1, live: false, mesh: None, count: 0, shown: 0, drawn: 0, lo: 0, hi: 0 };
+        let gw = w / GROUP + 3;
+        let mut recs: Vec<Vec<TreeInstance>> = Vec::new();
+        let mut groups: Vec<Group> = Vec::new();
+        if kind == 0 {
+            for _ in 0..(w * w) {
+                recs.push(Vec::new());
+            }
+            for _ in 0..(gw * gw) {
+                groups.push(Group { gx: 0, gy: 0, mesh: None, count: 0, dirty: false });
+            }
+        }
         let name = if kind == 0 {
             "trees"
         } else if kind == 1 {
@@ -181,7 +259,11 @@ impl TreeField {
         } else {
             "roads"
         };
-        eprintln!("worldvk: distant {}: stand-ins out to {} km in tiles of {} chunks ({} triangles each, {} bytes an instance), {} built a frame", name, km, TILE_CHUNKS, shape.len() / 3, fangvk::mesh::TREE_INSTANCE_BYTES, rate);
+        let tris = if kind == 0 { near_verts as usize / 3 } else { shape.len() / 3 };
+        eprintln!("worldvk: distant {}: stand-ins out to {} km in tiles of {} chunks ({} triangles each, {} bytes an instance), {} built a frame", name, km, TILE_CHUNKS, tris, fangvk::mesh::TREE_INSTANCE_BYTES, rate);
+        if kind == 0 {
+            eprintln!("worldvk: distant trees: a draw a block of {} x {} tiles, {} triangles a tree beyond {} km", GROUP, GROUP, far_verts / 3, FAR_MESH_KM);
+        }
         if kind == 2 {
             eprintln!("worldvk: distant roads: streets and country roads out to {} km, runways, aprons and tracks to {} km", rkm, km);
         }
@@ -194,6 +276,17 @@ impl TreeField {
             reach: reach,
             w: w,
             tiles: vec![blank; (w * w) as usize],
+            recs: recs,
+            gw: gw,
+            groups: groups,
+            dirty: Vec::new(),
+            near_verts: near_verts,
+            far_verts: far_verts,
+            scanned: false,
+            scan_x: 0.0,
+            scan_y: 0.0,
+            scan_at: (0, 0, 0, 0, 0, 0),
+            held: Vec::new(),
             sh: 0,
             relief: false,
             seeded: false,
@@ -224,6 +317,7 @@ impl TreeField {
             window_worst: 0,
             made: 0,
             worst_made_us: 0,
+            sum_draws: 0,
         }
     }
 
@@ -234,8 +328,69 @@ impl TreeField {
         if self.tiles[slot].live {
             self.live_trees -= self.tiles[slot].count as u64;
             self.live_tiles -= 1;
+            if self.kind == 0 && self.tiles[slot].count > 0 {
+                self.recs[slot] = Vec::new();
+                let t = self.tiles[slot];
+                self.mark(t.tx, t.ty);
+            }
         }
-        self.tiles[slot] = Tile { tx: 0, ty: 0, band: -1, live: false, mesh: None, count: 0, shown: 0, drawn: 0 };
+        self.tiles[slot] = Tile { tx: 0, ty: 0, band: -1, live: false, mesh: None, count: 0, shown: 0, drawn: 0, lo: 0, hi: 0 };
+    }
+
+    // The block of tile (tx, ty) is to be written again.
+    fn mark(&mut self, tx: i32, ty: i32) {
+        let gx = block_of(tx);
+        let gy = block_of(ty);
+        let g = (wrap(gy, self.gw) * self.gw + wrap(gx, self.gw)) as usize;
+        self.groups[g].gx = gx;
+        self.groups[g].gy = gy;
+        if !self.groups[g].dirty {
+            self.groups[g].dirty = true;
+            self.dirty.push(g);
+        }
+    }
+
+    // Writes the changed blocks' buffers anew, each from its live tiles in row order.
+    fn flush(&mut self, gpu: &mut Gpu) {
+        for k in 0..self.dirty.len() {
+            let g = self.dirty[k];
+            let gr = self.groups[g];
+            if let Some(m) = gr.mesh {
+                gpu.release_mesh(m);
+            }
+            self.inst.clear();
+            let mut lo: u16 = 65535;
+            let mut hi: u16 = 0;
+            for ty in (gr.gy * GROUP)..(gr.gy * GROUP + GROUP) {
+                for tx in (gr.gx * GROUP)..(gr.gx * GROUP + GROUP) {
+                    let s = (wrap(ty, self.w) * self.w + wrap(tx, self.w)) as usize;
+                    let t = self.tiles[s];
+                    if !t.live || t.tx != tx || t.ty != ty || t.count == 0 {
+                        continue;
+                    }
+                    lo = lo.min(t.lo);
+                    hi = hi.max(t.hi);
+                    let r = &self.recs[s];
+                    for i in 0..r.len() {
+                        self.inst.push(r[i]);
+                    }
+                }
+            }
+            let mut mesh: Option<MeshId> = None;
+            if !self.inst.is_empty() {
+                // a sphere round the block's trees in the block's own frame (renderer units)
+                let half = (GROUP_GU * 0.005) as f32;
+                let rise = ((hi - lo) as f32) * 0.005;
+                let center = Vec3::new(half, ((lo as f32) + (hi as f32)) * 0.005, half);
+                let radius = (half * half * 2.0 + rise * rise).sqrt() + 8.5;
+                match gpu.upload_trees(&self.inst, center, radius) {
+                    Ok(m) => mesh = Some(m),
+                    Err(e) => fail("upload_trees", e),
+                }
+            }
+            self.groups[g] = Group { gx: gr.gx, gy: gr.gy, mesh: mesh, count: self.inst.len() as u32, dirty: false };
+        }
+        self.dirty.clear();
     }
 
     // Between frames, before begin_frame: drops what is out of range, builds the nearest wanted tiles (a count a frame). `layer` is the far
@@ -252,50 +407,29 @@ impl TreeField {
             self.relief = seed.relief;
             self.organic = game.world.organic;
             self.seeded = true;
+            self.scanned = false;
         }
         let (px, py) = FarView::camera_xy(game);
         let ctx = (px / TILE_GU).floor() as i32;
         let cty = (py / TILE_GU).floor() as i32;
         let (rad, d2) = self.ring_of(game);
-        let w = self.w;
-
-        // out of the array's window: gone
-        for s in 0..self.tiles.len() {
-            if self.tiles[s].live && ((self.tiles[s].tx - ctx).abs() > self.reach || (self.tiles[s].ty - cty).abs() > self.reach) {
-                self.release(gpu, s);
-            }
-        }
-        // the wanted tiles that are missing or built for another band
-        self.cands.clear();
-        let half_diag = 0.7072 * TILE_GU;
-        for dy in -self.reach..(self.reach + 1) {
-            for dx in -self.reach..(self.reach + 1) {
-                let tx = ctx + dx;
-                let ty = cty + dy;
-                let s = (wrap(ty, w) * w + wrap(tx, w)) as usize;
-                let mx = ((tx as f64) + 0.5) * TILE_GU - px;
-                let my = ((ty as f64) + 0.5) * TILE_GU - py;
-                let dist = (mx * mx + my * my).sqrt();
-                let t = self.tiles[s];
-                let wanted = dist - half_diag < self.radius && (self.kind != 0 || !tile_is_covered(tx, ty, game.ccx, game.ccy, rad, d2));
-                if !wanted {
-                    if t.live && t.tx == tx && t.ty == ty {
-                        self.release(gpu, s);
-                    }
-                    continue;
-                }
-                let band = if self.kind == 0 {
-                    band_for(dist)
-                } else if self.kind == 2 && dist >= self.roads_radius {
-                    1 // beyond the ordinary roads' radius: the airfields' surfaces only
-                } else {
-                    0
-                };
-                if t.live && t.tx == tx && t.ty == ty && t.band == band {
-                    continue;
-                }
-                self.cands.push((dist, s, tx, ty, band));
-            }
+        let at = (ctx, cty, game.ccx, game.ccy, rad, d2);
+        let (at_ctx, at_cty, at_ccx, at_ccy, at_rad, at_d2) = self.scan_at;
+        if !self.scanned
+            || at_ctx != ctx
+            || at_cty != cty
+            || at_ccx != game.ccx
+            || at_ccy != game.ccy
+            || at_rad != rad
+            || at_d2 != d2
+            || (px - self.scan_x).abs() > SCAN_STEP
+            || (py - self.scan_y).abs() > SCAN_STEP
+        {
+            self.scan(gpu, game, px, py, ctx, cty, rad, d2);
+            self.scanned = true;
+            self.scan_x = px;
+            self.scan_y = py;
+            self.scan_at = at;
         }
         let n = if fill { FILL_RATE.max(self.rate) } else { self.rate };
         let mut built = 0usize;
@@ -326,12 +460,18 @@ impl TreeField {
                 }
                 if !ready {
                     waited += 1;
+                    self.held.push(c);
                     continue;
                 }
             }
             self.build(gpu, game, layer, c.1, c.2, c.3, c.4);
             built += 1;
         }
+        for k in 0..self.held.len() {
+            self.cands.push(self.held[k]);
+        }
+        self.held.clear();
+        self.flush(gpu);
         // houses and roads: the tiles of which a chunk has come into the draw list, or left it, since their upload (main.rs has uploaded
         // the chunks of this frame's list before this is called, and the list does not change until the next frame)
         if self.kind != 0 {
@@ -383,6 +523,49 @@ impl TreeField {
         }
     }
 
+    // Releases what is out of range or wanted no longer, and lists the wanted tiles that are missing or built for another band (`cands`).
+    fn scan(&mut self, gpu: &mut Gpu, game: &Game, px: f64, py: f64, ctx: i32, cty: i32, rad: i32, d2: i32) {
+        let w = self.w;
+        // out of the array's window: gone
+        for s in 0..self.tiles.len() {
+            if self.tiles[s].live && ((self.tiles[s].tx - ctx).abs() > self.reach || (self.tiles[s].ty - cty).abs() > self.reach) {
+                self.release(gpu, s);
+            }
+        }
+        // the wanted tiles that are missing or built for another band
+        self.cands.clear();
+        let half_diag = 0.7072 * TILE_GU;
+        for dy in -self.reach..(self.reach + 1) {
+            for dx in -self.reach..(self.reach + 1) {
+                let tx = ctx + dx;
+                let ty = cty + dy;
+                let s = (wrap(ty, w) * w + wrap(tx, w)) as usize;
+                let mx = ((tx as f64) + 0.5) * TILE_GU - px;
+                let my = ((ty as f64) + 0.5) * TILE_GU - py;
+                let dist = (mx * mx + my * my).sqrt();
+                let t = self.tiles[s];
+                let wanted = dist - half_diag < self.radius && (self.kind != 0 || !tile_is_covered(tx, ty, game.ccx, game.ccy, rad, d2));
+                if !wanted {
+                    if t.live && t.tx == tx && t.ty == ty {
+                        self.release(gpu, s);
+                    }
+                    continue;
+                }
+                let band = if self.kind == 0 {
+                    band_for(dist)
+                } else if self.kind == 2 && dist >= self.roads_radius {
+                    1 // beyond the ordinary roads' radius: the airfields' surfaces only
+                } else {
+                    0
+                };
+                if t.live && t.tx == tx && t.ty == ty && t.band == band {
+                    continue;
+                }
+                self.cands.push((dist, s, tx, ty, band));
+            }
+        }
+    }
+
     // Are the airfields and town plans that `build` will read for this tile cached? (If not, maybe works on one: a step of a missing
     // airfield here, a town plan in farforest::tile_ready, which would place a whole airfield in the frame if it found one missing.)
     fn ready(&self, game: &mut Game, tx: i32, ty: i32, band: i32, may_make: &mut bool) -> bool {
@@ -422,10 +605,18 @@ impl TreeField {
         self.release(gpu, slot);
         self.built_tiles += 1;
         self.built_trees += self.scratch.len() as u64;
-        self.tiles[slot] = Tile { tx: tx, ty: ty, band: band, live: true, mesh: None, count: self.scratch.len() as u32, shown: 0, drawn: 0 };
+        self.release(gpu, slot);
+        self.built_tiles += 1;
+        self.built_trees += self.scratch.len() as u64;
+        let mut lo: u16 = 65535;
+        let mut hi: u16 = 0;
+        for t in self.scratch.iter() {
+            lo = lo.min(t.y);
+            hi = hi.max(t.y);
+        }
+        self.tiles[slot] = Tile { tx: tx, ty: ty, band: band, live: true, mesh: None, count: self.scratch.len() as u32, shown: 0, drawn: 0, lo: lo, hi: hi };
         self.live_trees += self.scratch.len() as u64;
         self.live_tiles += 1;
-        let mut drawn = 0u64;
         if self.kind != 0 {
             if self.kind == 2 {
                 // a strip's chunk is its middle's (farroads cuts it so), which the record has
@@ -438,33 +629,44 @@ impl TreeField {
             }
             self.kept[slot] = self.scratch.clone();
             self.owners[slot] = self.scratch_owners.clone();
-            drawn = drawn_chunks(game, tx, ty);
+            let drawn = drawn_chunks(game, tx, ty);
+            self.place(gpu, slot, drawn);
+        } else if !self.scratch.is_empty() {
+            // into the block's frame: x and z across GROUP_GU from the block's corner (about half a game unit a step)
+            let ax = ((tx - block_of(tx) * GROUP) as f64) * TILE_GU;
+            let ay = ((ty - block_of(ty) * GROUP) as f64) * TILE_GU;
+            let step = SPAN_GU / 65535.0;
+            let mut r: Vec<TreeInstance> = Vec::new();
+            for t in self.scratch.iter() {
+                let x = (ax + (t.x as f64) * step) / GROUP_GU * 65535.0 + 0.5;
+                let z = (ay + (t.z as f64) * step) / GROUP_GU * 65535.0 + 0.5;
+                r.push(TreeInstance { pos: [x.min(65535.0) as u16, z.min(65535.0) as u16, t.y, t.w], tint: [t.r, t.g, t.b, t.size] });
+            }
+            self.recs[slot] = r;
+            self.mark(tx, ty);
         }
-        self.place(gpu, slot, drawn);
     }
 
-    // Uploads a slot's stand-ins: the trees' all of `scratch`, of houses and roads the kept ones whose chunk is not in `drawn`.
+    // Houses and roads: uploads a slot's kept stand-ins whose chunk is not in `drawn`.
     fn place(&mut self, gpu: &mut Gpu, slot: usize, drawn: u64) {
         if let Some(m) = self.tiles[slot].mesh {
             gpu.release_mesh(m);
         }
-        let by_chunk = self.kind != 0;
-        let n = if by_chunk { self.kept[slot].len() } else { self.scratch.len() };
         self.inst.clear();
         let mut lo: u16 = 65535;
         let mut hi: u16 = 0;
-        for k in 0..n {
-            if by_chunk && (drawn >> self.owners[slot][k]) & 1 != 0 {
+        for k in 0..self.kept[slot].len() {
+            if (drawn >> self.owners[slot][k]) & 1 != 0 {
                 continue;
             }
-            let t = if by_chunk { self.kept[slot][k] } else { self.scratch[k] };
+            let t = self.kept[slot][k];
             self.inst.push(TreeInstance { pos: [t.x, t.z, t.y, t.w], tint: [t.r, t.g, t.b, t.size] });
             lo = lo.min(t.y);
             hi = hi.max(t.y);
         }
         let mut mesh: Option<MeshId> = None;
         if !self.inst.is_empty() {
-            // a sphere round the tile's trees in the tile's own frame (renderer units): the square 80 across, the heights, a tree
+            // a sphere round the tile's stand-ins in the tile's own frame (renderer units): the square 80 across, the heights, a house
             // (a house's frame starts MARGIN_GU out from the tile's corner, and a house or hangar is at most 12 units tall and 7 from its middle; a road
             // strip is at most 10 units from its middle, which is in the tile, and lifted a little more)
             let half = (TILE_GU * 0.005) as f32;
@@ -483,12 +685,30 @@ impl TreeField {
         self.tiles[slot].drawn = drawn;
     }
 
-    // After the chunks are drawn: the tiles in view, one instanced draw each.
+    // After the chunks are drawn: the forest's blocks in view, or the tiles of the other kinds, one instanced draw each.
     pub fn draw(&mut self, gpu: &mut Gpu, game: &Game) {
         let (rad, d2) = self.ring_of(game);
         let ring = (rad as f32) * RING_SHIFT + (d2 as f32);
         let mut drawn: u64 = 0;
-        for s in 0..self.tiles.len() {
+        let side = (GROUP_GU * 0.01) as f32;
+        let far = (FAR_MESH_KM * 1000.0 / 3.0) as f32; // renderer units (3 m each)
+        for g in 0..self.groups.len() {
+            let gr = self.groups[g];
+            if let Some(m) = gr.mesh {
+                let off = Vec3::new((((gr.gx as f64) * GROUP_GU - game.ox) * 0.01) as f32, 0.0, (((gr.gy as f64) * GROUP_GU - game.oy) * 0.01) as f32);
+                let dx = (off.x - game.cam_pos.x).max(game.cam_pos.x - off.x - side).max(0.0);
+                let dz = (off.z - game.cam_pos.z).max(game.cam_pos.z - off.z - side).max(0.0);
+                let light = dx * dx + dz * dz > far * far;
+                let first = if light { self.near_verts } else { 0 };
+                let verts = if light { self.far_verts } else { self.near_verts };
+                if gpu.draw_trees_part(self.kind, m, off, ring, first, verts) {
+                    drawn += gr.count as u64;
+                    self.sum_draws += 1;
+                }
+            }
+        }
+        let single = if self.kind == 0 { 0 } else { self.tiles.len() }; // the forest has no buffer a tile
+        for s in 0..single {
             let t = self.tiles[s];
             if !t.live {
                 continue;
@@ -498,6 +718,7 @@ impl TreeField {
                 let off = Vec3::new((((t.tx as f64) * TILE_GU - back - game.ox) * 0.01) as f32, 0.0, (((t.ty as f64) * TILE_GU - back - game.oy) * 0.01) as f32);
                 if gpu.draw_trees(self.kind, m, off, ring) {
                     drawn += t.shown as u64;
+                    self.sum_draws += 1;
                 }
             }
         }
@@ -534,7 +755,7 @@ impl TreeField {
     pub fn report(&self) {
         let n = self.frames.max(1);
         eprintln!(
-            "worldvk: distant {}: {} tiles built ({} stand-ins), {} tiles and {} stand-ins live at the end; building {} us a frame on average, the worst frame {} us ({} us after the first second, {} frames over 8 ms); airfield steps and town plans made first: {} (the longest {} us, not in the building times); drawn per frame (before the ring cull in the vertex shader): {} on average, {} at most (SPAN {} units)",
+            "worldvk: distant {}: {} tiles built ({} stand-ins), {} tiles and {} stand-ins live at the end; building {} us a frame on average, the worst frame {} us ({} us after the first second, {} frames over 8 ms); airfield steps and town plans made first: {} (the longest {} us, not in the building times); drawn per frame (before the ring cull in the vertex shader): {} on average, {} at most (SPAN {} units); {} draw calls a frame",
             self.name(),
             self.built_tiles,
             self.built_trees,
@@ -548,7 +769,8 @@ impl TreeField {
             self.worst_made_us,
             self.sum_drawn / n,
             self.max_drawn,
-            SPAN_GU * 0.01
+            if self.kind == 0 { GROUP_GU * 0.01 } else { SPAN_GU * 0.01 },
+            self.sum_draws / n
         );
     }
 }
@@ -598,6 +820,25 @@ fn tree_shape(_game: &Game) -> Vec<Vertex> {
     let mut v: Vec<Vertex> = Vec::new();
     cone(&mut v, -0.03, 1.0, 0.62, Color::rgb(214, 214, 214));
     cone(&mut v, 0.40, 0.64, 1.0, Color::rgb(255, 255, 255));
+    v
+}
+
+// The shape of the trees of the far blocks: one cone of three sides, three triangles, as wide and tall on the whole as the two (the area of
+// its outline seen from the side is theirs). Its normals are not the faces' own: they lean as far up as the two cones' do on average, so
+// that a far tree is lit as a near one, and its grey is the mean of theirs.
+fn far_tree_shape() -> Vec<Vertex> {
+    let mut v: Vec<Vertex> = Vec::new();
+    let col = [230u8, 230, 230, 255];
+    let apex = Vec3::new(0.0, 1.0, 0.0);
+    let r = 1.05f32;
+    for i in 0..3 {
+        let a0 = 2.0 * PI * (i as f32) / 3.0;
+        let a1 = 2.0 * PI * ((i + 1) as f32) / 3.0;
+        let mid = (a0 + a1) * 0.5;
+        let b0 = Vec3::new(r * cos(a0), -0.03, r * sin(a0));
+        let b1 = Vec3::new(r * cos(a1), -0.03, r * sin(a1));
+        face(&mut v, [apex, b0, b1], Vec3::new(cos(mid), 1.1, sin(mid)), col);
+    }
     v
 }
 
