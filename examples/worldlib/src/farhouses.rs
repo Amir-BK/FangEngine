@@ -26,6 +26,10 @@
 //    the upper three bits of the along code and of the across code (the sizes along and across the ridge).
 //  * r, g, b: the walls' colour.
 //  * size: the roof's colour (2 bits, an index into the palette's four), then the roof's rise in steps of RISE_STEP (6 bits).
+// Beside the records build_tile gives, for each, the chunk that draws the real building (row * 8 + column within the tile): the one of
+// the lot's middle for a grid lot, of the house's middle for an organic town's lot and a hangar, as add_buildings and add_airfields own
+// them. worldvk leaves a stand-in out exactly while that chunk is drawn.
+//
 // A house's size is DIM_MIN + DIM_STEP * code; a hangar's BIG_MIN + BIG_STEP * code, and its walls are HANGAR_WALL + 10 high.
 
 use worldgen::airfield::Airfield;
@@ -72,6 +76,13 @@ struct Block {
 
 fn code(v: f64, min: f64, step: f64) -> u32 {
     (((v - min) / step + 0.5).floor().max(0.0).min(15.0)) as u32
+}
+
+// The chunk of the tile at corner (ox, oy) that (x, y), a point inside the tile, is in: row * 8 + column.
+fn chunk_in_tile(x: f64, y: f64, ox: f64, oy: f64) -> u8 {
+    let i = (((x - ox) / 1000.0).floor() as i32).max(0).min(7);
+    let j = (((y - oy) / 1000.0).floor() as i32).max(0).min(7);
+    (j * 8 + i) as u8
 }
 
 // `ox`, `oy` the tile's corner.
@@ -146,10 +157,11 @@ fn lot_alt(seed: &Seed, lakes: &Vec<Lake>, x: f64, y: f64) -> f64 {
     altitude_with(seed.sh, x, y, d)
 }
 
-// The stand-in houses and hangars of tile (tx, ty), appended to `out` (cleared first). `cache` is the world's (the town grids, the organic
+// The stand-in houses and hangars of tile (tx, ty), appended to `out`, and the chunk of each to `owners` (both cleared first). `cache` is the world's (the town grids, the organic
 // plans and the airfields are cached there; building some of them takes a few milliseconds, once).
-pub fn build_tile(seed: &Seed, cache: &mut Cache, layer: &Layer, pal: &Pal, tx: i32, ty: i32, out: &mut Vec<TreeInst>) {
+pub fn build_tile(seed: &Seed, cache: &mut Cache, layer: &Layer, pal: &Pal, tx: i32, ty: i32, out: &mut Vec<TreeInst>, owners: &mut Vec<u8>) {
     out.clear();
+    owners.clear();
     let ox = (tx as f64) * TILE_GU;
     let oy = (ty as f64) * TILE_GU;
     let x1 = ox + TILE_GU;
@@ -165,6 +177,7 @@ pub fn build_tile(seed: &Seed, cache: &mut Cache, layer: &Layer, pal: &Pal, tx: 
         let block = hangar(&airfields[k], layer, pal);
         if block.x >= ox && block.x < x1 && block.y >= oy && block.y < y1 {
             out.push(record(&block, ox, oy));
+            owners.push(chunk_in_tile(block.x, block.y, ox, oy));
         }
     }
     let lakes = lakes_round(seed, tx, ty);
@@ -203,6 +216,7 @@ pub fn build_tile(seed: &Seed, cache: &mut Cache, layer: &Layer, pal: &Pal, tx: 
                 None => continue,
             };
             out.push(record(&house(&spec, g.h, pal), ox, oy));
+            owners.push(chunk_in_tile(lcx, lcy, ox, oy));
         }
     }
 
@@ -227,6 +241,7 @@ pub fn build_tile(seed: &Seed, cache: &mut Cache, layer: &Layer, pal: &Pal, tx: 
                     None => lot.alt,
                 };
                 out.push(record(&house(&spec, ground, pal), ox, oy));
+                owners.push(chunk_in_tile(lot.px, lot.py, ox, oy));
             }
         }
     }

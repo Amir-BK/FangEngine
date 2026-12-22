@@ -19,17 +19,19 @@
 // No double trees and no hole: every chunk of the view has its own trees (detailed, or the far variant's, which are the stand-in's shape
 // where the real tree will be: scatter.rs), so tree.vert leaves out a stand-in whose chunk is in the square of chunks that are built right
 // now (the view's square once streaming has caught up; smaller while it has not, so ground whose chunk is still missing keeps its
-// stand-ins), by the number `ring` that draw_trees passes; whole tiles that are covered are not built at all.
+// stand-ins), by the number `ring` that draw_trees passes; whole tiles that are covered are not built at all. (Houses and roads go chunk
+// by chunk instead: below.)
 //
 // The same code keeps the distant houses and the airfields' hangars (kind 1: worldlib's farhouses decides where they stand; the shape is a box with a gable roof, drawn by
 // the same pipeline in tree.vert's house mode). They have no thinning bands (a house is drawn at its size at any distance), and every chunk of
-// the view square has its real houses, detailed or not, so the ring is the built square less its outer chunk: a stand-in is left
-// out when its middle is within `rad - 1` chunks, and a real house is never more than a chunk from its lot's middle, so there is no gap; the
-// outer ring of chunks can show a stand-in and the real house together.
+// the view square has its real houses, detailed or not. A stand-in is left out exactly while the chunk that draws its real house is drawn
+// (farhouses names that chunk; a house can reach into the next one, so a ring cannot say it): the tile keeps its records and uploads again,
+// without those, whenever the set of its chunks in the draw list changes. So there is never both and never neither, and no such tile is
+// dropped for being covered. The number `ring` then only tells tree.vert the view's square, inside which it pulls no house's depth.
 //
 // And the distant roads (kind 2: worldlib's farroads decides where the flat strips of road, runway and apron lie; the shape is a flat quad,
-// drawn in tree.vert's road mode). Every chunk of the view square draws its own roads, so the ring is the built square, as the trees' (a strip
-// is cut so that it lies in one chunk and is left out by that chunk). The kind has two radii: the tiles of the whole forest's radius are
+// drawn in tree.vert's road mode). Every chunk of the view square draws its own roads, and a strip is cut so that it lies in one chunk (the
+// one its middle is in): it is left out by that chunk, as the houses are. The kind has two radii: the tiles of the whole forest's radius are
 // built, but those beyond FANG_VK_ROADS_KM (default 6, at most the forest's) get only the airfields' surfaces (their "band" is 1, 0 within).
 // FANG_VK_ROADS=0 leaves the kind out (main.rs), and with it the airfield clearance the forest keeps.
 
@@ -64,7 +66,9 @@ struct Tile {
     band: i32,
     live: bool,
     mesh: Option<MeshId>,
-    count: u32,
+    count: u32, // stand-ins built
+    shown: u32, // of those, in the mesh
+    drawn: u64, // houses and roads: the tile's chunks that were drawn when the mesh was uploaded (drawn_chunks)
 }
 
 pub struct TreeField {
@@ -82,6 +86,9 @@ pub struct TreeField {
     rate: usize,
     timing: bool,
     scratch: Vec<TreeInst>,
+    kept: Vec<Vec<TreeInst>>, // houses and roads: each slot's records, and the chunk (of the tile) that draws each one's real thing
+    owners: Vec<Vec<u8>>,
+    scratch_owners: Vec<u8>,
     inst: Vec<TreeInstance>,
     cands: Vec<(f64, usize, i32, i32, i32)>,
     // counters (reported at exit; and every 120 frames with FANG_VK_TIMING=1)
@@ -165,7 +172,7 @@ impl TreeField {
         let rkm = roads_km();
         let reach = (radius / TILE_GU).ceil() as i32 + 1;
         let w = 2 * reach + 3;
-        let blank = Tile { tx: 0, ty: 0, band: -1, live: false, mesh: None, count: 0 };
+        let blank = Tile { tx: 0, ty: 0, band: -1, live: false, mesh: None, count: 0, shown: 0, drawn: 0 };
         let name = if kind == 0 {
             "trees"
         } else if kind == 1 {
@@ -192,6 +199,9 @@ impl TreeField {
             rate: rate,
             timing: timing,
             scratch: Vec::new(),
+            kept: vec![Vec::new(); (w * w) as usize],
+            owners: vec![Vec::new(); (w * w) as usize],
+            scratch_owners: Vec::new(),
             inst: Vec::new(),
             cands: Vec::new(),
             frames: 0,
@@ -224,7 +234,7 @@ impl TreeField {
             self.live_trees -= self.tiles[slot].count as u64;
             self.live_tiles -= 1;
         }
-        self.tiles[slot] = Tile { tx: 0, ty: 0, band: -1, live: false, mesh: None, count: 0 };
+        self.tiles[slot] = Tile { tx: 0, ty: 0, band: -1, live: false, mesh: None, count: 0, shown: 0, drawn: 0 };
     }
 
     // Between frames, before begin_frame: drops what is out of range, builds the nearest wanted tiles (a count a frame). `layer` is the far
@@ -266,7 +276,7 @@ impl TreeField {
                 let my = ((ty as f64) + 0.5) * TILE_GU - py;
                 let dist = (mx * mx + my * my).sqrt();
                 let t = self.tiles[s];
-                let wanted = dist - half_diag < self.radius && !tile_is_covered(tx, ty, game.ccx, game.ccy, rad, d2);
+                let wanted = dist - half_diag < self.radius && (self.kind != 0 || !tile_is_covered(tx, ty, game.ccx, game.ccy, rad, d2));
                 if !wanted {
                     if t.live && t.tx == tx && t.ty == ty {
                         self.release(gpu, s);
@@ -320,6 +330,20 @@ impl TreeField {
             }
             self.build(gpu, game, layer, c.1, c.2, c.3, c.4);
             built += 1;
+        }
+        // houses and roads: the tiles of which a chunk has come into the draw list, or left it, since their upload (main.rs has uploaded
+        // the chunks of this frame's list before this is called, and the list does not change until the next frame)
+        if self.kind != 0 {
+            for s in 0..self.tiles.len() {
+                let t = self.tiles[s];
+                if !t.live {
+                    continue;
+                }
+                let drawn = drawn_chunks(game, t.tx, t.ty);
+                if drawn != t.drawn {
+                    self.place(gpu, s, drawn);
+                }
+            }
         }
         let us = micros(t0).saturating_sub(made_us);
         self.build_us = us;
@@ -390,23 +414,55 @@ impl TreeField {
         if self.kind == 0 {
             build_tile(&seed, &mut game.world.cache, layer, &game.world.pal, tx, ty, band, game.world.organic, self.clear_air, &mut self.scratch);
         } else if self.kind == 1 {
-            farhouses::build_tile(&seed, &mut game.world.cache, layer, &game.world.pal, tx, ty, &mut self.scratch);
+            farhouses::build_tile(&seed, &mut game.world.cache, layer, &game.world.pal, tx, ty, &mut self.scratch, &mut self.scratch_owners);
         } else {
             farroads::build_tile(&seed, &mut game.world.cache, layer, &game.world.pal, tx, ty, band == 0, &mut self.scratch);
         }
         self.release(gpu, slot);
         self.built_tiles += 1;
         self.built_trees += self.scratch.len() as u64;
-        let mut mesh: Option<MeshId> = None;
-        if !self.scratch.is_empty() {
-            self.inst.clear();
-            let mut lo: u16 = 65535;
-            let mut hi: u16 = 0;
-            for t in self.scratch.iter() {
-                self.inst.push(TreeInstance { pos: [t.x, t.z, t.y, t.w], tint: [t.r, t.g, t.b, t.size] });
-                lo = lo.min(t.y);
-                hi = hi.max(t.y);
+        self.tiles[slot] = Tile { tx: tx, ty: ty, band: band, live: true, mesh: None, count: self.scratch.len() as u32, shown: 0, drawn: 0 };
+        self.live_trees += self.scratch.len() as u64;
+        self.live_tiles += 1;
+        let mut drawn = 0u64;
+        if self.kind != 0 {
+            if self.kind == 2 {
+                // a strip's chunk is its middle's (farroads cuts it so), which the record has
+                self.scratch_owners.clear();
+                for t in self.scratch.iter() {
+                    let i = ((t.x & 4095) as f64 * farroads::POS_STEP / 1000.0) as u8;
+                    let j = ((t.z & 4095) as f64 * farroads::POS_STEP / 1000.0) as u8;
+                    self.scratch_owners.push(j.min(7) * 8 + i.min(7));
+                }
             }
+            self.kept[slot] = self.scratch.clone();
+            self.owners[slot] = self.scratch_owners.clone();
+            drawn = drawn_chunks(game, tx, ty);
+        }
+        self.place(gpu, slot, drawn);
+    }
+
+    // Uploads a slot's stand-ins: the trees' all of `scratch`, of houses and roads the kept ones whose chunk is not in `drawn`.
+    fn place(&mut self, gpu: &mut Gpu, slot: usize, drawn: u64) {
+        if let Some(m) = self.tiles[slot].mesh {
+            gpu.release_mesh(m);
+        }
+        let by_chunk = self.kind != 0;
+        let n = if by_chunk { self.kept[slot].len() } else { self.scratch.len() };
+        self.inst.clear();
+        let mut lo: u16 = 65535;
+        let mut hi: u16 = 0;
+        for k in 0..n {
+            if by_chunk && (drawn >> self.owners[slot][k]) & 1 != 0 {
+                continue;
+            }
+            let t = if by_chunk { self.kept[slot][k] } else { self.scratch[k] };
+            self.inst.push(TreeInstance { pos: [t.x, t.z, t.y, t.w], tint: [t.r, t.g, t.b, t.size] });
+            lo = lo.min(t.y);
+            hi = hi.max(t.y);
+        }
+        let mut mesh: Option<MeshId> = None;
+        if !self.inst.is_empty() {
             // a sphere round the tile's trees in the tile's own frame (renderer units): the square 80 across, the heights, a tree
             // (a house's frame starts MARGIN_GU out from the tile's corner, and a house or hangar is at most 12 units tall and 7 from its middle; a road
             // strip is at most 10 units from its middle, which is in the tile, and lifted a little more)
@@ -421,9 +477,9 @@ impl TreeField {
                 Err(e) => fail("upload_trees", e),
             }
         }
-        self.tiles[slot] = Tile { tx: tx, ty: ty, band: band, live: true, mesh: mesh, count: self.scratch.len() as u32 };
-        self.live_trees += self.scratch.len() as u64;
-        self.live_tiles += 1;
+        self.tiles[slot].mesh = mesh;
+        self.tiles[slot].shown = self.inst.len() as u32;
+        self.tiles[slot].drawn = drawn;
     }
 
     // After the chunks are drawn: the tiles in view, one instanced draw each.
@@ -440,7 +496,7 @@ impl TreeField {
                 let back = if self.kind == 1 { farhouses::MARGIN_GU } else { 0.0 };
                 let off = Vec3::new((((t.tx as f64) * TILE_GU - back - game.ox) * 0.01) as f32, 0.0, (((t.ty as f64) * TILE_GU - back - game.oy) * 0.01) as f32);
                 if gpu.draw_trees(self.kind, m, off, ring) {
-                    drawn += t.count as u64;
+                    drawn += t.shown as u64;
                 }
             }
         }
@@ -462,13 +518,12 @@ impl TreeField {
     }
 
     // The ring of the kind: the half-width in chunks of the square whose stand-ins are left out, and the squared radius of the disc
-    // (none: see the header).
+    // (none: see the header). Houses and roads leave nothing out in the shader: theirs is the view's square, the one the far pass is given.
     fn ring_of(&self, game: &Game) -> (i32, i32) {
-        let built = built_square(game);
-        if self.kind == 1 {
-            ((built - 1).max(0), NO_DISC)
+        if self.kind == 0 {
+            (built_square(game).max(0), NO_DISC)
         } else {
-            (built.max(0), NO_DISC)
+            (game.world.radius, 0)
         }
     }
 
@@ -492,6 +547,28 @@ impl TreeField {
             SPAN_GU * 0.01
         );
     }
+}
+
+// Which of tile (tx, ty)'s 8 x 8 chunks are in this frame's draw list (bit row * 8 + column): the loaded ones of the view's square, as
+// main.rs draws them.
+fn drawn_chunks(game: &Game, tx: i32, ty: i32) -> u64 {
+    let rad = game.world.radius;
+    let x0 = tx * TILE_CHUNKS;
+    let y0 = ty * TILE_CHUNKS;
+    let mut bits = 0u64;
+    if x0 > game.ccx + rad || x0 + TILE_CHUNKS <= game.ccx - rad || y0 > game.ccy + rad || y0 + TILE_CHUNKS <= game.ccy - rad {
+        return bits;
+    }
+    for j in 0..TILE_CHUNKS {
+        for i in 0..TILE_CHUNKS {
+            let cx = x0 + i;
+            let cy = y0 + j;
+            if (cx - game.ccx).abs() <= rad && (cy - game.ccy).abs() <= rad && game.world.has(cx, cy) {
+                bits |= 1u64 << (j * TILE_CHUNKS + i);
+            }
+        }
+    }
+    bits
 }
 
 // The half-width (in chunks) of the largest square round the camera's chunk in which every chunk is built: the view's radius when nothing

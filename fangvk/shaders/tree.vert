@@ -9,12 +9,13 @@
 // Gpu::begin_frame), because the usual (w - z) / 2 loses its precision at kilometres, and the far pass has to agree with this to a few
 // centimetres to hide trees behind a ridge. fog_color.w carries the ring: the chunks' own trees stand in the chunks within
 // R = floor(ring / 32768) chunks of the camera's (a square) that are also within sqrt(ring - R * 32768) of it (a disc); a stand-in
-// there would be a second tree beside the real one, so it is left out (moved out of the clip volume).
+// there would be a second tree beside the real one, so it is left out (moved out of the clip volume). Houses and roads are not left out
+// here (worldvk uploads only those whose chunk is not drawn): their R is the chunk view's square (the houses' depth pull uses it).
 //
 // Three modes, by floor(fog_color.w / 2^22) (Gpu::draw_trees adds the shape's slot times 2^22 to the ring): 0 the trees above, 1 the
 // distant houses (a unit house, scaled by the record's width, depth, storeys and rise), 2 the distant roads: flat strips of road, runway
 // and apron lying on the far ground (a quad; its length, width, slope and direction are in the record, see the road branch below and
-// worldlib's farroads.rs). The ring of a road strip is the trees' (the built square of chunks), the strip's position being its middle's.
+// worldlib's farroads.rs).
 layout(location = 0) in vec3 in_pos;
 layout(location = 1) in vec3 in_normal;
 layout(location = 2) in vec4 in_color;
@@ -40,6 +41,8 @@ const float ROAD_FAINTEST_AREA = 0.6; // a cell of a runway or an apron: the cel
 const float ROAD_PULL_PX = 0.7;       // pixels of the ground's depth gradient a strip is nearer than where it is drawn
 const float ROAD_PULL_MAX = 0.9;      // of the distance, a stop for an eye in the strip's plane (the share below stays under 1 anyway)
 
+const float EDGE_KEEP = 0.02; // houses: the share of the distance beyond the chunk view's square that the pulled depth keeps
+
 void main() {
     float ring = pc.fog_color.w;
     float mode = floor(ring / 4194304.0);
@@ -62,7 +65,7 @@ void main() {
     float d2 = ring - rr * 32768.0;
     float cx = floor(wx / 10.0);
     float cz = floor(wz / 10.0);
-    if (abs(cx) <= rr && abs(cz) <= rr && cx * cx + cz * cz <= d2) {
+    if (mode < 0.5 && abs(cx) <= rr && abs(cz) <= rr && cx * cx + cz * cz <= d2) {
         gl_Position = vec4(0.0, 0.0, -1.0, 1.0);
         v_normal = vec3(0.0, 1.0, 0.0);
         v_color = vec3(0.0);
@@ -187,7 +190,15 @@ void main() {
         float need = gap + 0.1;
         float over = eye.y - ground;
         float k = max(1.0 - need / max(over, 0.001), 0.85); // an eye below the floor pulls the most, so there is no jump
-        vec4 nc = pc.vp * vec4(eye + (hworld - eye) * k, 1.0);
+        // Inside the chunk view's square (the chunks -rr to rr from the camera's) the far pass writes no depth, and what the chunks draw there
+        // must stay in front of a house beyond it: a vertex is pulled no nearer than where the ray to it leaves the square (not at all
+        // inside), and keeps a little of its distance past that, so that the stand-ins there keep their order.
+        vec2 to = hworld.xz - eye.xz;
+        vec2 side = vec2(to.x > 0.0 ? (rr + 1.0) * 10.0 : -rr * 10.0, to.y > 0.0 ? (rr + 1.0) * 10.0 : -rr * 10.0);
+        vec2 at = abs(side - eye.xz) / max(abs(to), vec2(1.0e-4));
+        float leave = min(at.x, at.y); // the share of the way to the vertex that is inside the square
+        float m = max(k, min(leave + (1.0 - leave) * EDGE_KEEP, 1.0));
+        vec4 nc = pc.vp * vec4(eye + (hworld - eye) * m, 1.0);
         gl_Position = vec4(hc.x, -hc.y, nc.z * hc.w / nc.w, hc.w);
         vec3 hn = vec3(in_normal.x / hw, in_normal.y / (roof ? max(rise, 1.0e-4) : wall), in_normal.z / hd);
         v_normal = vec3(hn.x * cs + hn.z * sn, hn.y, -hn.x * sn + hn.z * cs);
