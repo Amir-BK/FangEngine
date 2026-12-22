@@ -5,7 +5,7 @@
 // The world is cut into tiles of 8 x 8 chunks (240 m, 8,000 game units). A tile holds the same candidate spots the chunks' scatter has
 // (scatter.rs: one spot to each 200-unit cell, the same hashes, so a stand-in is exactly where the real tree would be and the forest has
 // no seam where the real trees end), decided by the same roll against the chunks' own probability (0.5 in a chunk of a forest zone and
-// 0.2 elsewhere, by the same forest field at the chunk's middle; a swamp has 0.4 and 0.28, and a desert no trees but saguaros, 0.07), times the keep factor of the
+// 0.2 elsewhere, by the same forest field at the chunk's middle; a swamp has 0.4 and 0.28, and a desert no trees but saguaros, in groves: scatter.rs cactus_chance), times the keep factor of the
 // tile's distance band: the farther the tile, the thinner the forest and the bigger each stand-in, so that the crowns still cover about
 // what they would and the number of trees stays in budget. The tree line follows scatter.rs too (none above about 190 m, none on
 // ground steeper than 40%, thinned in between, mountain layer only). A stand-in's height comes from the far map that is displayed
@@ -46,7 +46,7 @@ use worldgen::zones::{chunk_biome, forest_chunk, lake_with, lakes_near, spot_bio
 use crate::chunk::{surf, WATER_Y};
 use crate::farmap::Layer;
 use crate::gfx::Pal;
-use crate::scatter::{cactus_chance, cactus_height, far_colour, may_stand, placed_cell, placed_tree, spot_of, steep_at, too_wet, tree_chance, tree_line, AIR_CLEAR, ROAD_CLEAR, STAND_IN_LIFT};
+use crate::scatter::{cactus_chance, cactus_height, CACTUS_MOST, far_colour, may_stand, placed_cell, placed_tree, spot_of, steep_at, too_wet, tree_chance, tree_line, AIR_CLEAR, ROAD_CLEAR, STAND_IN_LIFT};
 
 pub const TILE_CHUNKS: i32 = 8;
 pub const TILE_GU: f64 = 8000.0; // a tile's side, game units
@@ -288,7 +288,7 @@ fn generated(seed: &Seed, cache: &mut Cache, layer: &Layer, pal: &Pal, tx: i32, 
     for k in 0..5 {
         let px = ox + if k == 1 || k == 3 { TILE_GU } else if k == 4 { TILE_GU * 0.5 } else { 0.0 };
         let py = oy + if k == 2 || k == 3 { TILE_GU } else if k == 4 { TILE_GU * 0.5 } else { 0.0 };
-        let w = field_weights(seed.sh, px, py);
+        let w = field_weights(seed, px, py);
         if w.temperate < 1.0 {
             all_t = false;
         }
@@ -312,7 +312,7 @@ fn generated(seed: &Seed, cache: &mut Cache, layer: &Layer, pal: &Pal, tx: i32, 
         return;
     }
     // no spot of the tile has a probability above this
-    let most = if tile_biome == DESERT { cactus_chance(DESERT) } else { 0.5 };
+    let most = if tile_biome == DESERT { CACTUS_MOST } else { 0.5 };
 
     // the airfields near the tile (only with `clear_air`), and the roads and pads
     let mut air: Vec<Airfield> = Vec::new();
@@ -377,7 +377,7 @@ fn generated(seed: &Seed, cache: &mut Cache, layer: &Layer, pal: &Pal, tx: i32, 
             let chunk = ((jj / 5) * TILE_CHUNKS + ii / 5) as usize;
             let in_forest = forest[chunk];
             // a tree, or in the desert a saguaro (one of the two is 0)
-            if rt >= (tree_chance(in_forest, bi) + cactus_chance(bi)) * keep_b {
+            if rt >= (tree_chance(in_forest, bi) + cactus_chance(bi, x, y)) * keep_b {
                 continue;
             }
             // off the roads and the pads, and (with `clear_air`, as the chunks keep) away from a runway, an apron and the airfield's track

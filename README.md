@@ -409,7 +409,7 @@ biplane stands on the apron: walk up, press `F` to board, and fly.
   `fangvk/shaders/tree.vert`): beyond the chunks with real trees the forest goes on as stand-ins, two
   stacked cones of 10 triangles, drawn as instances (12 bytes each) standing on the far terrain's
   height. They sit on the very cells the real scatter uses (the same hash, the same forest odds, no
-  trees in lakes, above the tree line or on steep ground; the desert's saguaros too, as thin cones
+  trees in lakes, above the tree line or on steep ground; the desert's saguaros too, in the same loose groves, as thin cones
   as tall as the chunks' and in their green, out to 6 km: farther they are under a pixel), so the
   density is the same at the seam, and they thin out with distance (a keep share of 1, 0.7, 0.5,
   0.35, 0.25 and 0.18, the last five from 1.5, 2.5, 4, 6 and 9 km, the kept ones grown 1.18 to 2.3 times to hold the cover). Tiles of
@@ -501,7 +501,7 @@ With `FANG_SURVIVAL=1` (off by default, and then every frame is as before) the t
 search houses for food, water and weapons by day, and live through the pack that comes for you every night. The rules are ported
 from ZombieGame and compared with its JavaScript. `tools\survive.cmd` starts it on Windows; `tools/check-survival.sh` plays a whole
 life by script with three compilers' builds and compares the text. Whoever is shot, clubbed or run over falls as a ragdoll
-(`worldlib/src/ragdoll.rs`). Island mode (`worldgen/src/island.rs`, 6 km radius by default) surrounds the map with sandy beaches, shallow surf and endless ocean; pass `FANG_ISLAND_KM=k` to resize it or `FANG_ISLAND=0` for the endless continent (`FANG_ISLAND=1` turns it on outside survival). Design, keys and what is missing: [docs/design/survival.md](docs/design/survival.md).
+(`worldlib/src/ragdoll.rs`). Island mode (`worldgen/src/island.rs`, 6 km radius by default) surrounds the map with sandy beaches, shallow surf and endless ocean, and has no desert (what would be desert is temperate country); pass `FANG_ISLAND_KM=k` to resize it or `FANG_ISLAND=0` for the endless continent (`FANG_ISLAND=1` turns it on outside survival). Design, keys and what is missing: [docs/design/survival.md](docs/design/survival.md).
 
 ### Walk-in houses
 

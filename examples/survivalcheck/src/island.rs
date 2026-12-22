@@ -2,14 +2,16 @@
 // multiple towns (including west of LAND_MIN_X) and an airfield inside the coast, mountains tapering to zero at
 // the shore, shallow surf walkable vs deep sea blocking, and farmap ocean height/water agreement.
 
+use worldgen::biome::{biome_weights, field_weights, DESERT};
+use worldgen::hash::Seed;
 use worldgen::island;
 use worldgen::relief;
 use worldgen::roads::{town_at, LAND_MIN_X, OMT_F};
 use worldgen::water::{cos64, sin64};
-use worldgen::zones::{lake_for_region, REGION};
+use worldgen::zones::{lake_for_region, spot_biome, REGION};
 use worldlib::chunk::WATER_Y;
 use worldlib::farmap::FarBaker;
-use worldlib::game::Game;
+use worldlib::game::{Game, SEEDS};
 use worldlib::obstacle::Obstacle;
 
 use crate::harness::{new_game, Check};
@@ -151,4 +153,28 @@ pub fn run(c: &mut Check) {
         _ => false,
     };
     c.line(far_ok, "far map reports WATER_Y at sea and non-negative height inland");
+
+    // 9. No desert on any seed's island, though the endless world has some in the same place; the swamps are the same in both
+    let mut none = true;
+    let mut swamps = true;
+    let mut was = 0u32;
+    for name in SEEDS {
+        let endless = Seed::new(name);
+        let mut isle = endless;
+        isle.island = island::DEFAULT_RADIUS;
+        for j in -25..26 {
+            for i in -25..26 {
+                let x = (i as f64) * 8000.0;
+                let y = (j as f64) * 8000.0;
+                let w = field_weights(&isle, x, y);
+                let e = field_weights(&endless, x, y);
+                none = none && w.desert == 0.0 && biome_weights(&isle, x, y).desert == 0.0 && spot_biome(&isle, x, y) != DESERT;
+                swamps = swamps && w.swamp == e.swamp && w.temperate == 1.0 - w.swamp;
+                if e.desert > 0.5 && island::on_land(&isle, x, y, 0.0) {
+                    was += 1;
+                }
+            }
+        }
+    }
+    c.line(none && swamps && was > 500, "no seed's island has desert, and its swamps are the endless world's");
 }

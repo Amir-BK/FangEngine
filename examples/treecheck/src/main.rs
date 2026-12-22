@@ -138,7 +138,7 @@ fn main() {
             for c in 0..5 {
                 let px = x + if c == 1 { 12000.0 } else if c == 2 { -12000.0 } else { 0.0 };
                 let py = y + if c == 3 { 12000.0 } else if c == 4 { -12000.0 } else { 0.0 };
-                all = all && field_weights(seed.sh, px, py).desert >= 1.0;
+                all = all && field_weights(&seed, px, py).desert >= 1.0;
             }
             if all {
                 desert = (x.round(), y.round());
@@ -293,7 +293,7 @@ fn rolls(seed: &Seed, forest: bool, gx: i32, gy: i32) -> bool {
     let (x, y) = spot(gx, gy);
     let bi = spot_biome(seed, x, y);
     let swamp = bi == SWAMP;
-    let chance = if bi == DESERT { 0.07 } else if forest { if swamp { 0.4 } else { 0.5 } } else if swamp { 0.28 } else { 0.2 };
+    let chance = if bi == DESERT { worldlib::scatter::cactus_chance(bi, x, y) } else if forest { if swamp { 0.4 } else { 0.5 } } else if swamp { 0.28 } else { 0.2 };
     roll(gx, gy, 21) < chance
 }
 

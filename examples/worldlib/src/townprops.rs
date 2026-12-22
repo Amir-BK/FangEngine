@@ -564,7 +564,7 @@ fn spot_on(ctx: &Ctx, lobes: &mut Lobes, gx: i32, gy: i32) -> Option<Spot> {
     let mut cactus_p = 0.0;
     if bi == DESERT {
         tree_p = 0.0;
-        cactus_p = 0.07;
+        cactus_p = crate::scatter::cactus_chance(bi, x, y);
         rock_p = 0.09;
     } else if bi == SWAMP {
         tree_p = if forest { 0.4 } else { 0.28 };
