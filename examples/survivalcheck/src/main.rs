@@ -11,6 +11,7 @@ mod life;
 mod loot;
 mod needs;
 mod night;
+mod pads;
 mod sight;
 mod wildlife;
 
@@ -38,6 +39,7 @@ fn main() {
     if part("wildlife") { wildlife::run(&mut c); }
     if part("night") { night::run(&mut c); }
     if part("life") { life::run(&mut c); }
+    if part("pads") { pads::run(&mut c); }
     if c.failures == 0 {
         println!("ALL PASS");
     } else {

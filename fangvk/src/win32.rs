@@ -179,6 +179,8 @@ pub const RAWINPUT_LASTY_OFFSET: usize = 40;
 #[link(name = "kernel32")]
 unsafe extern "system" {
     pub fn GetModuleHandleW(name: *const u16) -> HINSTANCE;
+    pub fn LoadLibraryW(name: *const u16) -> HINSTANCE;
+    pub fn GetProcAddress(module: HINSTANCE, name: *const u8) -> usize;
     // fibers (a fiber is a usize here, as the handles are)
     pub fn IsThreadAFiber() -> i32;
     pub fn ConvertThreadToFiberEx(param: *mut u8, flags: u32) -> usize;
@@ -197,6 +199,7 @@ unsafe extern "system" {
     pub fn PeekMessageW(msg: *mut MSG, hwnd: HWND, min: u32, max: u32, remove: u32) -> i32;
     pub fn DispatchMessageW(msg: *const MSG) -> LRESULT;
     pub fn ShowWindow(hwnd: HWND, cmd: i32) -> i32;
+    pub fn GetForegroundWindow() -> HWND;
     pub fn SetWindowTextW(hwnd: HWND, title: *const u16) -> i32;
     pub fn SetWindowPos(hwnd: HWND, after: HWND, x: i32, y: i32, cx: i32, cy: i32, flags: u32) -> i32;
     pub fn AdjustWindowRectEx(rect: *mut RECT, style: u32, menu: i32, ex_style: u32) -> i32;

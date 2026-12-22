@@ -51,6 +51,7 @@ use fang::color::Color;
 use fang::frame::Framebuffer;
 use fang::host::{Host, Input, BUTTON_LEFT, KEY_ESCAPE};
 use fang::math::{Mat4, Vec3};
+use fang::pad::Pad;
 use fang::render::CullView;
 use fangvk::gpu::{Environment, Gpu, MeshId, WindowTarget};
 use fang::math::{cos, sin, PI};
@@ -1747,6 +1748,7 @@ fn run_window(width: i32, height: i32, explicit_size: bool) {
     game.mouse_sens = WINDOW_MOUSE_SENS;
     let mut scene = Scene::new(&game);
     let mut capture_fb = Framebuffer::new(1, 1); // made at the frame's size when it is wanted
+    let mut hands = worldlib::padkeys::Hands::new();
     let mut seen_keys: u64 = 0; // what the input of the run came to (reported in the summary: it is how a script's keys and mouse are checked)
     let mut seen_buttons: u8 = 0;
     let mut sum_dx: i64 = 0;
@@ -1842,7 +1844,13 @@ fn run_window(width: i32, height: i32, explicit_size: bool) {
                 last_seg = idx;
             }
         }
-        let mut win_keys = window.keys();
+        // a script plays alone: no pad then
+        let pad = match window.pad() {
+            Some(p) if script.is_empty() => p,
+            _ => Pad::idle(),
+        };
+        let pad = hands.step(&pad, &game, (last_ms.max(1.0).min(100.0) / 1000.0) as f32);
+        let mut win_keys = window.keys() | pad.keys;
         let mut win_buttons = window.buttons();
         let was_open = console.open;
         let mut typed = window.take_typed();
@@ -1901,6 +1909,10 @@ fn run_window(width: i32, height: i32, explicit_size: bool) {
                 }
             }
         }
+        // after the capture above: a trigger does not capture the mouse
+        if !console.open && !was_open {
+            win_buttons |= pad.buttons;
+        }
         let mut mask = win_keys | held | seg.keys;
         if window_esc {
             mask &= !KEY_ESCAPE;
@@ -1945,6 +1957,9 @@ fn run_window(width: i32, height: i32, explicit_size: bool) {
         }
         let dt = (mean_ms / 1000.0) as f32;
         let (mut wdx, mut wdy, mut wwheel) = window.take_mouse();
+        wdx += pad.dx;
+        wdy += pad.dy;
+        wwheel += pad.wheel;
         if console.open {
             wdx = 0;
             wdy = 0;

@@ -1,0 +1,183 @@
+// worldlib::padkeys - what each control of a gamepad does in the world: one table (fang::pad::Bind) for each thing the player can be
+// doing. The controls press the keys of the keyboard, so every rule stays where it is. README.md, "Gamepad", has them as a list.
+// The tables are functions and not constants: `rattle theorem` takes no constant whose type is another crate's.
+
+use fang::host::*;
+use fang::pad::*;
+
+use crate::game::{Game, MOUSE_SENS};
+
+const LOOK: f32 = 3.2; // radians a second with the look stick all the way over
+const LOOK_AIMING: f32 = 1.4;
+const STICK_REACH: f32 = 0.8; // of the plane's stick, with the pad's all the way over
+
+// In survival, on foot.
+fn walk() -> [Bind; 18] {
+    [
+        key(PAD_STICK_UP, KEY_UP),
+        key(PAD_STICK_DOWN, KEY_DOWN),
+        key(PAD_STICK_LEFT, KEY_LEFT | KEY_A),
+        key(PAD_STICK_RIGHT, KEY_RIGHT | KEY_D),
+        latch(PAD_L3, KEY_THRUST),
+        mouse(PAD_RT, BUTTON_LEFT),
+        mouse(PAD_LT, BUTTON_RIGHT),
+        key(PAD_SOUTH, KEY_E),
+        key(PAD_WEST, KEY_R),
+        key(PAD_EAST, KEY_C),
+        key(PAD_NORTH, KEY_F),
+        wheel(PAD_LB, -1),
+        wheel(PAD_RB, 1),
+        key(PAD_UP, KEY_1),
+        key(PAD_RIGHT, KEY_2),
+        key(PAD_DOWN, KEY_3),
+        key(PAD_LEFT, KEY_4),
+        key(PAD_BACK, KEY_I),
+    ]
+}
+// The same, dead: Start begins again. (Alive, Start does nothing.)
+fn dead() -> [Bind; 1] {
+    [key(PAD_START, KEY_RESTART)]
+}
+// In survival with the bag or a container open.
+fn bag() -> [Bind; 14] {
+    [
+        key(PAD_STICK_UP, KEY_UP),
+        key(PAD_STICK_DOWN, KEY_DOWN),
+        key(PAD_STICK_LEFT, KEY_LEFT),
+        key(PAD_STICK_RIGHT, KEY_RIGHT),
+        key(PAD_UP, KEY_UP),
+        key(PAD_DOWN, KEY_DOWN),
+        key(PAD_LEFT, KEY_LEFT),
+        key(PAD_RIGHT, KEY_RIGHT),
+        key(PAD_SOUTH, KEY_RESTART), // take it, or use it
+        key(PAD_WEST, KEY_E),        // take all
+        key(PAD_NORTH, KEY_M),       // pick up, put down
+        key(PAD_RB, KEY_BRAKE),      // drop
+        key(PAD_EAST, KEY_I),        // close
+        key(PAD_BACK, KEY_I),
+    ]
+}
+fn car() -> [Bind; 6] {
+    [
+        key(PAD_RT, KEY_UP),
+        key(PAD_LT, KEY_DOWN),
+        key(PAD_STICK_LEFT, KEY_LEFT),
+        key(PAD_STICK_RIGHT, KEY_RIGHT),
+        key(PAD_SOUTH, KEY_FIRE), // the handbrake
+        key(PAD_NORTH, KEY_F),
+    ]
+}
+// The plane: its stick follows the left one (Hands::fly).
+fn plane() -> [Bind; 9] {
+    [
+        key(PAD_RT, KEY_THRUST), // power
+        key(PAD_LT, KEY_CTRL),
+        key(PAD_LB, KEY_Q), // the rudder
+        key(PAD_RB, KEY_E),
+        key(PAD_SOUTH, KEY_FIRE), // the wheel brakes
+        key(PAD_WEST, KEY_R),     // the flaps
+        key(PAD_EAST, KEY_B),     // the assist
+        key(PAD_NORTH, KEY_F),
+        key(PAD_R3, KEY_V), // the view
+    ]
+}
+fn helicopter() -> [Bind; 9] {
+    [
+        key(PAD_STICK_UP, KEY_UP),
+        key(PAD_STICK_DOWN, KEY_DOWN),
+        key(PAD_STICK_LEFT, KEY_LEFT),
+        key(PAD_STICK_RIGHT, KEY_RIGHT),
+        key(PAD_RT, KEY_THRUST), // up
+        key(PAD_LT, KEY_CTRL),
+        key(PAD_LB, KEY_Q),
+        key(PAD_RB, KEY_E),
+        key(PAD_NORTH, KEY_F),
+    ]
+}
+// The world without survival, on foot and as the free camera.
+fn roam() -> [Bind; 8] {
+    [
+        key(PAD_STICK_UP, KEY_UP),
+        key(PAD_STICK_DOWN, KEY_DOWN),
+        key(PAD_STICK_LEFT, KEY_LEFT | KEY_A),
+        key(PAD_STICK_RIGHT, KEY_RIGHT | KEY_D),
+        key(PAD_SOUTH, KEY_FIRE), // run; the camera: fast
+        latch(PAD_L3, KEY_FIRE),
+        key(PAD_NORTH, KEY_F),
+        key(PAD_BACK, KEY_C), // figure or free camera
+    ]
+}
+fn fly() -> [Bind; 8] {
+    [
+        key(PAD_STICK_UP, KEY_UP),
+        key(PAD_STICK_DOWN, KEY_DOWN),
+        key(PAD_STICK_LEFT, KEY_LEFT | KEY_A),
+        key(PAD_STICK_RIGHT, KEY_RIGHT | KEY_D),
+        key(PAD_SOUTH, KEY_FIRE),
+        key(PAD_RT, KEY_THRUST), // up
+        key(PAD_LT, KEY_BRAKE),  // down
+        key(PAD_BACK, KEY_C),
+    ]
+}
+
+// What the pad holds from one frame to the next.
+pub struct Hands {
+    keys: PadKeys,
+    flying: bool, // the plane's stick is where the pad put it
+}
+
+impl Hands {
+    pub fn new() -> Hands {
+        Hands { keys: PadKeys::new(), flying: false }
+    }
+
+    // The frame's keys, buttons, wheel and mouse motion of the pad, for what the player is doing now.
+    pub fn step(&mut self, pad: &Pad, game: &Game, dt: f32) -> Added {
+        // the look is mouse motion, and a pixel of that turns by mouse_sens
+        let look = LOOK / game.mouse_sens.max(1e-5);
+        if let Some(s) = &game.survival {
+            if s.dead {
+                return self.keys.step(pad, 1, &dead(), look, dt);
+            }
+            if s.ui_open() {
+                return self.keys.step(pad, 2, &bag(), 0.0, dt);
+            }
+        }
+        if game.aboard() {
+            if game.in_helicopter() {
+                return self.keys.step(pad, 3, &helicopter(), 0.0, dt);
+            }
+            let mut a = self.keys.step(pad, 4, &plane(), 0.0, dt);
+            self.fly(pad, game, &mut a);
+            return a;
+        }
+        self.flying = false;
+        if game.driving() {
+            return self.keys.step(pad, 5, &car(), look, dt);
+        }
+        if let Some(s) = &game.survival {
+            return self.keys.step(pad, 6, &walk(), if s.player.aiming { look * LOOK_AIMING / LOOK } else { look }, dt);
+        }
+        if game.char_mode {
+            return self.keys.step(pad, 7, &roam(), look, dt);
+        }
+        self.keys.step(pad, 8, &fly(), look, dt)
+    }
+
+    // The mouse pushes the plane's stick (VirtualStick::feed), so the motion that brings it to where the pad's stick is makes the pad an
+    // analog one. A pad that is let alone leaves the stick to the mouse, after one last motion back to the middle.
+    fn fly(&mut self, pad: &Pad, game: &Game, a: &mut Added) {
+        let held = pad.lx != 0.0 || pad.ly != 0.0;
+        if !held && !self.flying {
+            return;
+        }
+        self.flying = held;
+        if let Some(f) = &game.flight {
+            let pixels = 90.0 * MOUSE_SENS / game.mouse_sens.max(1e-5); // the motion for the whole way
+            // gentle near the middle; pulling the pad's stick back pulls the plane's
+            let far = (pad.lx * pad.lx + pad.ly * pad.ly).sqrt().min(1.0) * STICK_REACH;
+            a.dx = ((pad.lx * far - f.stick.x) * pixels).round() as i32;
+            a.dy = ((-pad.ly * far - f.stick.y) * pixels).round() as i32;
+        }
+    }
+}
