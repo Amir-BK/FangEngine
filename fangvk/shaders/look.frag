@@ -262,7 +262,7 @@ void main() {
         mirror = 0.24 + 0.66 * pow(1.0 - max(dot(-view, n), 0.0), 3.0);
         spec = 1.4;
         gloss = 260.0;
-        gl_SampleMask[0] = 0x7;
+        gl_SampleMask[0] = 0x77; // three in four at 4 and at 8 samples
     } else if (mat == FOLIAGE) {
         vec2 q = vec2(w.x + 0.7 * w.y, w.z - 0.6 * w.y);
         float a = lk_noise(q, 4.0);

@@ -252,7 +252,7 @@ fn paints(body: u8, paint: u8, worn: bool) -> Paint {
         trim: Color::rgb(36, 38, 43),
         dark: Color::rgb(22, 22, 25),
         chrome: if worn { Color::rgb(150, 146, 138) } else { Color::rgb(214, 218, 226) },
-        seat: if warm { Color::rgb(168, 132, 96) } else { Color::rgb(108, 112, 122) },
+        seat: if warm { Color::rgb(206, 166, 122) } else { Color::rgb(168, 174, 188) },
         inside: Color::rgb(58, 56, 56),
     }
 }
@@ -286,8 +286,9 @@ fn section(s: &Shape, x: f32) -> Section {
     let a = x.abs();
     let mid = if a <= 66.0 { 44.0 } else if a <= 82.0 { 44.0 - (a - 66.0) * 0.125 } else { 42.0 - (a - 82.0) * 0.6 };
     let zb = arch_height(x);
-    // over a wheel that stands higher than the bonnet the wing rises with it
-    let zt = belt(s, x).max(zb + 2.6);
+    // over a wheel that stands higher than the bonnet the wing rises with it, in one smooth curve over the arch
+    let dx = x.abs() - (WHEEL_X as f32);
+    let zt = belt(s, x).max(AXLE + ARCH_R + 2.6 - 0.012 * dx * dx);
     let zs = zt - 3.0;
     let zm = (zb + 2.0).max(23.0).min(zs - 0.5);
     Section { x: x, low: mid - 2.0, mid: mid, top: mid - 3.5, zb: zb.min(zm - 0.3), zm: zm, zs: zs, zt: zt, deck: belt(s, x) }
@@ -496,7 +497,16 @@ fn end_window(b: &mut Build, c: &Paint, x0: f32, z: f32, x1: f32, dir: f32, pill
     b.quad(on_side(&q, 0.0, 0.08), on_side(&q, e, 0.08), on_side(&q, e, 0.9), on_side(&q, 0.0, 0.9), o, c.body);
     b.quad(on_side(&q, 1.0 - e, 0.08), on_side(&q, 1.0, 0.08), on_side(&q, 1.0, 0.9), on_side(&q, 1.0 - e, 0.9), o, c.body);
     b.m.mat = MAT_CARGLASS;
-    b.quad(on_side(&q, e, 0.08), on_side(&q, 1.0 - e, 0.08), on_side(&q, 1.0 - e, 0.9), on_side(&q, e, 0.9), o, Color::rgb(70, 92, 112));
+    let pane = Color::rgb(70, 92, 112);
+    let glare = Color::rgb(214, 232, 250);
+    // cuts from the belt (first) to the header (second): pane, a broad stripe, pane, a thin one, pane
+    let cuts: [(f32, f32); 6] = [(e, e), (0.24, 0.44), (0.34, 0.54), (0.39, 0.59), (0.42, 0.62), (1.0 - e, 1.0 - e)];
+    for i in 0..5 {
+        let a = cuts[i];
+        let d = cuts[i + 1];
+        let col = if i == 1 || i == 3 { glare } else { pane };
+        b.quad(on_side(&q, a.0, 0.08), on_side(&q, d.0, 0.08), on_side(&q, d.1, 0.9), on_side(&q, a.1, 0.9), o, col);
+    }
     // the header, up to the crown of the roof
     b.m.mat = c.mat;
     b.quad(on_side(&q, 0.0, 0.9), on_side(&q, 1.0, 0.9), on_side(&q, 1.0, 1.0), on_side(&q, 0.0, 1.0), o, c.body);
@@ -588,7 +598,7 @@ fn inside(b: &mut Build, s: &Shape, c: &Paint, far: bool) {
         b.cube(sx - 2.0, sx + 13.0, y - 9.0, y + 9.0, FLOOR, FLOOR + 9.0, c.seat);
         seat_back(b, sx + 1.0, sx - 6.0, y, 9.0, 46.0, c.seat);
         if !far {
-            b.cube(sx - 9.0, sx - 5.0, y - 5.0, y + 5.0, 46.5, 51.5, c.seat);
+            b.cube(sx - 9.0, sx - 5.0, y - 5.5, y + 5.5, 46.5, 52.5, c.seat);
         }
     }
     // the back bench, or in a van the second row
@@ -596,6 +606,11 @@ fn inside(b: &mut Build, s: &Shape, c: &Paint, far: bool) {
         let bx = if s.cab[0] > -70.0 { s.cab[0] + 17.0 } else { -48.0 };
         b.cube(bx - 2.0, bx + 12.0, -32.0, 32.0, FLOOR, FLOOR + 9.0, c.seat);
         seat_back(b, bx + 1.0, bx - 6.0, 0.0, 32.0, 43.0, c.seat);
+        if !far {
+            for side in [-1.0f32, 1.0] {
+                b.cube(bx - 9.0, bx - 5.5, side * 17.0 - 4.5, side * 17.0 + 4.5, 43.0, 47.5, c.seat);
+            }
+        }
     }
     if far {
         return;
@@ -765,20 +780,8 @@ fn bonnet_lines(b: &mut Build, s: &Shape, c: &Paint) {
 
 // Letters of our own for the number plates: 3 wide, 5 high, a row to every three bits from the top.
 fn glyph(k: u32) -> u32 {
-    match k % 12 {
-        0 => 0b111_101_101_101_111,
-        1 => 0b010_110_010_010_111,
-        2 => 0b110_001_010_100_111,
-        3 => 0b110_001_010_001_110,
-        4 => 0b101_101_111_001_001,
-        5 => 0b111_100_110_001_110,
-        6 => 0b111_100_111_101_111,
-        7 => 0b111_001_010_010_010,
-        8 => 0b111_100_110_100_100,
-        9 => 0b111_101_111_100_100,
-        10 => 0b101_111_111_101_101,
-        _ => 0b111_010_010_010_010,
-    }
+    let g: [u32; 12] = [0x7b6f, 0x2c97, 0x62a7, 0x628e, 0x5bc9, 0x798e, 0x79ef, 0x7292, 0x79a4, 0x7be4, 0x5fed, 0x7492];
+    g[(k % 12) as usize]
 }
 
 // A number plate on an end of the car at x: six made-up characters from `seed`, the first three apart from the last.
@@ -919,7 +922,7 @@ fn rust(b: &mut Build, s: &Shape, c: &Paint, seed: u32) {
             h = h.wrapping_mul(1664525).wrapping_add(1013904223);
             let r = (h >> 16) % 1000;
             let x = -30.0 + (r as f32) * 0.06 + if k == 3 { 42.0 } else { 0.0 } - if k == 2 { 45.0 } else { 0.0 };
-            let z = if k >= 2 { 33.0 - ARCH_R * 0.02 } else { SILL + 2.0 + ((h >> 8) % 4) as f32 };
+            let z = if k >= 2 { 22.0 } else { SILL + 2.0 + ((h >> 8) % 4) as f32 };
             let len = 5.0 + ((h >> 4) % 9) as f32;
             let x = x.max(-84.0).min(70.0);
             on_flank(b, s, side, x, x + len, z, z + 3.5, 1.4, rust);

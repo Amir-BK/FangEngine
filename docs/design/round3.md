@@ -75,13 +75,18 @@ wheels where they were. With the look off nothing of it is used; `carmodel.rs` i
   look like a hatchback or estate and a pickup like a van. Where cars stand, their paint and the number of draws are as before. A
   police car is never parked (the rules only make sedans and pickups); only `put_driven` with style 2 shows one.
 - **Glass** is one layer that covers three of the four samples (`gl_SampleMask` in look.frag), so the inside shows through faintly in
-  any draw order with no blending; at one sample a pixel the windows are opaque.
+  any draw order with no blending; at one or two samples a pixel the windows are opaque. A broad and a thin stripe of glare are
+  painted across the windscreen and the rear window.
 - **Materials** 23 paint, 24 glass, 25 tail lamp; lamp glass carries `MAT_LIT` for the night slice. The drawing knows tail lamps by
   `MAT_TAILLAMP + MAT_LIT` and brightens them while the car brakes (`Driven::braking`); a night that wants the same must keep that.
   Head lamps and the police light bar are `MAT_CARPAINT + MAT_LIT`.
 - **Far mesh:** a chunk farther than 60 m from the camera draws its cars without cuts, handles, grille bars, wipers, letters and half
   the wheel. Stills from 5 to 200 m differ by at most a few dozen pixels from the same view with near meshes only.
-- **Triangles:** about 2,450 to 2,700 a near car and 1,500 to 1,650 a far one (the boxes: 520 to 650).
-- **Cost:** COSTLINE
+- **Triangles:** about 2,450 to 2,750 a near car and 1,500 to 1,700 a far one (the boxes: 520 to 650).
+- **Cost:** about 0.15 ms a frame on the average of six back-to-back pairs with cars on (single pairs -0.3 to +0.55 ms, on a
+  shared machine; runs of the same program differ by up to 0.9 ms): two views of a town at 1280x720 (+0.12, +0.31; -0.01, +0.55) and
+  one at 2560x1440 (-0.28, +0.17). With no cars drawn the two programs were +0.37 and +0.14 ms apart at 1440p, so part of this may be
+  the shader: it now writes `gl_SampleMask`, which can cost the early depth test. Offscreen at 1440p the wait for the GPU with and
+  without that write was 2.83 and 2.76 ms (medians of three runs).
 - **Not done:** no damage from crashes, no driver in the seat, no head lamp light on the road (the night slice's), and no suspension.
   `docs/look-drive.png` still shows the old cars.
