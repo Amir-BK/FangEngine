@@ -35,11 +35,26 @@ NEAR="FANG_VK_VIEW=3" # what lies round it is not looked at: a run is up in half
 # one life with the map: M opens it; the wheel zooms it out, a click does not fire; the left button drags it; M closes it and a click
 # fires; opened anew it is back on the player; I puts the bag in its place, where M moves the beans (pocket 2) one row down; I closes that
 run keys carry "[[5,0],$m,[1,0,0,0,0,-1],[2,0],[5,0,0,0,1],[5,0],[1,0,100,40,1],[5,0],$m,[2,0],[2,0,0,0,1],[5,0],$m,[2,0],$i,[2,0],[1,2],[2,0],[1,2],[2,0],$m,[1,$DOWN],[2,0],$m,$i,[5,0]]" $NEAR
+# what `keys` says of the wheel can fail: with the map closed the wheel does change the weapon
+run wheel carry "[[5,0],[1,0,0,0,0,-1],[5,0]]" $NEAR
+# without the richer look there is no map to draw: M must not take the mouse away
+run plain carry "[[5,0],$m,[2,0,0,0,1],[5,0],[1,0,0,0,0,-1],[5,0],[1,0,0,0,0,1],[5,0]]" $NEAR FANG_VK_LOOK=0
+# far from where the map was open last, it is there again a few frames after M
+run far carry "[[5,0],$m,[60,0],$m,[12,0],$m,[4,0]]" $NEAR FANG_CMD="tp town 3" FANG_CMD_AT=75
 # the dead have no map, nor has one without a map; without a GPS it stays round the start, with one it follows
 run dead die "[[5,0],$m,[10,0]]" $NEAR
 run nomap nomap "[[5,0],$m,[10,0]]" $NEAR
 run nogps nogps "[[5,0],$m,[90,4],[5,0]]" $NEAR
 run walk carry "[[5,0],$m,[90,4],[5,0]]" $NEAR
+# the same keys through the Windows window's own loop (never shown), if there is a build of it: M, Escape closes the map and not the game,
+# M again, and two M with a click between them, which does not fire
+WIN=build/worldvk.exe
+if [ -f $WIN ]; then
+  { FANG_VK_HEADLESS=1 FANG_VK_SECONDS=20 FANG_VK_FRAMES=300 FANG_SURVIVAL=1 FANG_VK_LOOK=1 FANG_VK_VIEW=3 FANG_VK_SIZE=1280x720 FANG_SURVHUD_LOG=1 FANG_SURVHUD_DEMO=carry \
+      FANG_VK_SCRIPT="[[5,0],$m,[20,0],[2,32768],[20,0],$m,[2,0,0,0,1],[5,0],[1,0,30,0,1],[5,0],$m,[2,0,0,0,1],[5,0],[1,0,0,0,0,-1],[5,0],[1,0,0,0,0,1],[5,0],$m,[20,0]]" \
+      timeout 60 ./$WIN --window > build/map/window.log 2>&1; echo "survhud: exit $?" >> build/map/window.log
+    tr -d '\r' < build/map/window.log | grep "survhud:" > build/map/window.txt; } &
+fi
 # the five zooms, each with everything on it but the runways (the nearest: those too), and the organic towns
 S="FANG_RELIEF=1 $NEAR"
 run zoom0 carry "[[5,0],$m,$more,[60,0]]" $S
@@ -56,10 +71,15 @@ expect keys "map open true zoom 2 .* dragged true" "the left button drags it"
 expect keys "map open false zoom 2 .* dragged false" "M closes it"
 expect keys "map open true zoom 2 at 0 0 dragged false" "opened anew it is on the player"
 never keys "hand [1-9]" "the wheel changed no weapon"
+expect wheel "hand [1-9]" "with the map closed it does"
 expect keys "rounds 11.45" "a click with the map closed fires"
 never keys "rounds 10.45" "... and one with the map open did not"
 expect keys "bag .* 7:beansx3" "M in the bag moves the beans"
 last keys "map open false" "... and does not open the map"
+never plain "map open true" "no map without the richer look"
+expect plain "rounds 11.45" "... and after M a click still fires"
+expect plain "hand [1-9]" "... and the wheel changes the weapon"
+last far "map open true zoom 1 at (-?[1-9][0-9]+ -?[0-9]+|-?[0-9]+ -?[1-9][0-9]+) " "opened again elsewhere"
 never dead "map open true" "none for the dead"
 never nomap "map open true" "none without a map"
 expect nogps "map open true" "without a GPS it opens"
@@ -67,5 +87,16 @@ never nogps "map open true .*at (-?[0-9]+ -?[1-9]|-?[1-9])" "... and does not fo
 expect walk "map open true zoom 1 at [0-9-]+ -[1-9]" "with one it follows a walk to the north"
 for z in 0 1 2 3 4; do last zoom$z "map open true zoom $z .* on show true" "zoom $z is all there"; never zoom$z "full true" "... and leaves room for the rest of the screen"; done
 last zoom0 "finished true" "... with its runways"
+if [ -f $WIN ]; then
+  # open, closed by Escape, open, closed by M, open: each a line of its own, once the numbers that change in between are left out
+  seen=$(grep "survhud: map" build/map/window.txt | sed 's/.*map open \([a-z]*\) .*/\1/' | uniq | tr '\n' ' ')
+  if [ "$seen" = "false true false true false true " ]; then echo "PASS  window: M opens, Escape closes the map and not the game, M opens and closes"; else echo "FAIL  window: open went $seen"; failed=1; fi
+  expect window "rounds 11.45" "a click with the map closed fires"
+  never window "rounds 10.45" "... and one with the map open did not"
+  expect window "dragged true" "the left button drags the map"
+  expect window "exit 0" "the program ends well"
+else
+  echo "SKIP  window: no $WIN (bash tools/wsl.sh tools/build-vk-win.sh)"
+fi
 last organic "on show true" "so is a map of organic towns"
 exit $failed

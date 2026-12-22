@@ -150,12 +150,14 @@ impl Baker {
         Baker { sheet: None, next: None, stage: DONE, at: 0, towns: TownCache::of(16, 16), lakes: LakeCache::new(), lobes: Lobes::new() }
     }
 
-    // The sheet to draw: the finished one, or the first one while it is being made.
-    pub fn shown(&self) -> Option<&Sheet> {
-        match &self.sheet {
-            Some(s) => Some(s),
-            None => self.next.as_ref(),
+    // The sheet to draw for a view round (x, y): the finished one while that is on it, else the one being made.
+    pub fn shown(&self, x: f64, y: f64) -> Option<&Sheet> {
+        if let Some(s) = &self.sheet {
+            if self.next.is_none() || s.covers(x, y, 0.0) {
+                return Some(s);
+            }
         }
+        self.next.as_ref()
     }
 
     // Is all of it there but the runways, and those too?

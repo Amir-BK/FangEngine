@@ -1316,6 +1316,7 @@ fn run_offscreen(width: i32, height: i32) {
         let seen = screen.map.for_game(&input);
         game.update(&seen);
         screen.set_size(gpu.width(), gpu.height());
+        screen.map.can_draw = gpu.look_on();
         screen.update(&input, &mut game);
         scene.day.update(&input, gpu.look_on());
         screen.dash.lamps = scene.day.lamps_on();
@@ -1794,7 +1795,7 @@ fn run_window(width: i32, height: i32, explicit_size: bool) {
     let mut prev_left = false; // the left button was down at the last frame
     let mut swallow_left = false; // the click that captured is still down: the game does not see it
     let mut swallow_esc = false; // the Escape that released the capture is still down
-    let mut window_esc = false; // the Escape that closed survival's bag or container is still down
+    let mut window_esc = false; // the Escape that closed the map, or survival's bag or container, is still down
     let mut console = console::Console::new();
     console.start(&mut game, &mut scene.day, gpu.look_on());
     let mut muted: u64 = 0; // keys that were down while the console was open: the game sees them again after they are let go
@@ -1850,10 +1851,6 @@ fn run_window(width: i32, height: i32, explicit_size: bool) {
         console.feed(&typed, &mut game, &mut scene.day, gpu.look_on());
         if console.open && win_keys & KEY_ESCAPE != 0 {
             console.open = false;
-        } else if screen.map.open && win_keys & KEY_ESCAPE != 0 {
-            screen.map.open = false;
-            muted |= KEY_ESCAPE;
-            win_keys &= !KEY_ESCAPE;
         }
         if console.open || was_open {
             muted = u64::MAX;
@@ -1861,10 +1858,13 @@ fn run_window(width: i32, height: i32, explicit_size: bool) {
         }
         muted &= win_keys;
         win_keys &= !muted;
-        // survival: with the bag or a container open, Escape closes it: it neither lets the mouse go nor leaves
+        // with the map open, or survival's bag or a container, Escape closes it: it neither lets the mouse go nor leaves
         let escape = (win_keys | held | seg.keys) & KEY_ESCAPE != 0;
         if escape && !window_esc {
-            if let Some(s) = game.survival.as_mut() {
+            if screen.map.open {
+                screen.map.toggle();
+                window_esc = true;
+            } else if let Some(s) = game.survival.as_mut() {
                 if s.ui_open() {
                     s.act(worldlib::survive::Action::Close);
                     window_esc = true;
@@ -1972,6 +1972,7 @@ fn run_window(width: i32, height: i32, explicit_size: bool) {
             screen.map.toggle();
         }
         screen.set_size(gpu.width(), gpu.height());
+        screen.map.can_draw = gpu.look_on();
         screen.update(&input, &mut game);
         scene.day.update(&input, gpu.look_on());
         screen.dash.lamps = scene.day.lamps_on();

@@ -20,7 +20,7 @@ use worldlib::worldmap::{Baker, Sheet, Strip, GRID, METRE, ROAD_RUNWAY, ROAD_STR
 
 const FIRST_ZOOM: usize = 1;
 const HAMLETS_TO: usize = 2; // the widest zoom with the hamlets' names ...
-const VILLAGES_TO: usize = 3; // ... and with the villages'
+const VILLAGES_TO: usize = 3; // ... and with the villages', and with the hamlets' marks
 const KEEP: usize = 25000; // vertices of the overlay the names leave to what is drawn after them (one name is some 800)
 
 const BACK: Color = Color { r: 16, g: 20, b: 18 };
@@ -38,6 +38,7 @@ const GREY: Color = Color { r: 205, g: 210, b: 205 };
 
 pub struct MapView {
     pub open: bool,
+    pub can_draw: bool, // the richer look is on: without it there is no map
     zoom: usize,
     x: f64, // the middle of the view
     y: f64,
@@ -58,7 +59,7 @@ impl MapView {
             Ok(v) => v == "1",
             Err(_) => false,
         };
-        MapView { open: open, zoom: FIRST_ZOOM, x: 0.0, y: 0.0, placed: false, dragged: false, gps: true, baker: Baker::new(), wide: 560.0, full: false, prev_keys: 0, log: std::env::var("FANG_SURVHUD_LOG").is_ok(), logged: String::new() }
+        MapView { open: open, can_draw: true, zoom: FIRST_ZOOM, x: 0.0, y: 0.0, placed: false, dragged: false, gps: true, baker: Baker::new(), wide: 560.0, full: false, prev_keys: 0, log: std::env::var("FANG_SURVHUD_LOG").is_ok(), logged: String::new() }
     }
 
     pub fn toggle(&mut self) {
@@ -86,10 +87,10 @@ impl MapView {
     pub fn update(&mut self, input: &Input, game: &mut Game) {
         let pressed = input.keys & !self.prev_keys;
         self.prev_keys = input.keys;
-        let mut may = true;
+        let mut may = self.can_draw;
         self.gps = true;
         if let Some(s) = &game.survival {
-            may = s.map && !s.dead && !s.ui_open();
+            may = may && s.map && !s.dead && !s.ui_open();
             self.gps = s.gps;
         }
         if may && pressed & KEY_M != 0 {
@@ -147,17 +148,19 @@ impl MapView {
         let u = ((fh as f32) / 720.0).max(0.7);
         let pad = (10.0 * u) as i32;
         let head = (24.0 * u) as i32;
-        let side = (fh * 80 / 100).min(fw * 68 / 100);
+        // in a car or a plane it is smaller and at the top, clear of the instruments
+        let aboard = game.aboard() || game.driving();
+        let side = (fh * (if aboard { 60 } else { 80 }) / 100).min(fw * 68 / 100);
         let text = ((1.35 * u) + 0.5).max(1.0) as i32;
         let wide = side + 2 * pad;
         let high = side + 2 * head + 2 * pad;
         let ox = (fw - wide) / 2;
-        let oy = ((fh - high) / 2).max(0);
+        let oy = if aboard { pad } else { ((fh - high) / 2).max(0) };
         self.wide = side as f64;
         gpu.hud_panel(ox - 2, oy - 2, wide + 4, high + 4, BORDER, 0.85);
         gpu.hud_panel(ox, oy, wide, high, BACK, 0.96);
         let v = View { x0: ox + pad, y0: oy + pad + head, side: side, u: u, text: text, x: self.x, y: self.y, per: (side as f64) / (2.0 * ZOOMS[self.zoom] * METRE) };
-        let sheet = match self.baker.shown() {
+        let sheet = match self.baker.shown(self.x, self.y) {
             Some(s) => s,
             None => return,
         };
@@ -207,22 +210,33 @@ impl MapView {
 
     // The towns' marks and names, the largest first: a name that would lie over another is left out.
     fn names(&self, gpu: &mut Gpu, v: &View, sheet: &Sheet) {
-        let mut taken: Vec<[i32; 4]> = Vec::new();
+        // the corners with the scale and the north
+        let (left, foot, right) = (v.x0, v.y0 + v.side, v.x0 + v.side);
+        let corner = (28.0 * v.u) as i32;
+        let mut taken: Vec<[i32; 4]> = vec![[left, foot - corner, left + v.side / 4 + corner, foot], [right - corner, v.y0, right, v.y0 + corner]];
+        let mut seen: Vec<[i32; 4]> = Vec::new(); // the place, where it is and its mark's half width
         for i in 0..sheet.places.len() {
             let p = &sheet.places[i];
             let x = v.sx(p.x) as i32;
             let y = v.sy(p.y) as i32;
-            if x < v.x0 + 4 || x >= v.x0 + v.side - 4 || y < v.y0 + 4 || y >= v.y0 + v.side - 4 {
+            if x < v.x0 + 4 || x >= v.x0 + v.side - 4 || y < v.y0 + 4 || y >= v.y0 + v.side - 4 || (p.class == HAMLET && self.zoom > VILLAGES_TO) {
                 continue;
             }
-            let colour = if p.class >= TOWN { TOWN_NAME } else { WHITE };
             let mut r = 0;
             if self.zoom >= 2 {
                 // near by the streets are the mark
-                r = ((if p.class >= TOWN { 4.5 } else if p.class > HAMLET { 3.2 } else { 2.2 }) * v.u) as i32;
+                r = ((if p.class >= TOWN { 4.5 } else if p.class == VILLAGE { 3.2 } else { 2.2 }) * v.u) as i32;
                 gpu.hud_panel(x - r - 1, y - r - 1, 2 * r + 2, 2 * r + 2, BACK, 1.0);
-                gpu.hud_panel(x - r, y - r, 2 * r, 2 * r, colour, 1.0);
+                gpu.hud_panel(x - r, y - r, 2 * r, 2 * r, if p.class >= TOWN { TOWN_NAME } else { WHITE }, 1.0);
             }
+            seen.push([i as i32, x, y, r]);
+        }
+        // over all the marks
+        for n in 0..seen.len() {
+            let q = seen[n];
+            let (i, x, y, r) = (q[0], q[1], q[2], q[3]);
+            let p = &sheet.places[i as usize];
+            let colour = if p.class >= TOWN { TOWN_NAME } else { WHITE };
             let unnamed = (p.class == HAMLET && self.zoom > HAMLETS_TO) || (p.class == VILLAGE && self.zoom > VILLAGES_TO);
             if unnamed || gpu.hud_room() < KEEP {
                 continue;
