@@ -319,7 +319,7 @@ cannot start with them. A key held in two steps one after the other stays held: 
 | `done frames= checks= expects= failed= warnings= pixels=` | the end; `pixels` is a hash of all frames |
 
 Exit status: 0 all checks and expects held (warnings do not change it, but `check-rattlib.sh` fails on them), 1 something failed,
-2 the script or the arguments are wrong.
+2 the script or the arguments are wrong, or a picture file cannot be loaded.
 
 ## Warnings
 

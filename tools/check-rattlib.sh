@@ -116,8 +116,8 @@ if [ $VK = 1 ]; then
   echo "== rollervk: $(tail -1 "$O/vk-rustc.txt")"
 
   # Pictures. picturesvk says after each frame how many of its pixels differ from the software renderer's. With one sample a pixel
-  # the 2D page (1) has none, and the 3D page (2) only the few hundred of its sphere, which wears no picture (it is shaded smoothly
-  # on Vulkan); pictures on shapes read the same picture pixel in both. With 4 samples (the default) edges in 3D are smoothed.
+  # the 2D page (1) has none, and the 3D page (2) under two hundred, all on its sphere, which wears no picture (fang's shader rounds
+  # its light differently); pictures on shapes read the same picture pixel in both. With 4 samples (the default) 3D edges are smoothed.
   [ -x build/picturesvk-rustc ] || { echo "missing build/picturesvk-rustc" >&2; exit 1; }
   build/pictures-rustc --run examples/pictures/play.txt > "$O/pictures-sw.txt" || fail "pictures: exit status not 0"
   for samples in 1 4; do
