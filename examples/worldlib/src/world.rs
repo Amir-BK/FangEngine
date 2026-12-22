@@ -110,6 +110,10 @@ impl World {
         self.drop_all();
     }
 
+    pub fn is_rich(&self) -> bool {
+        self.pal.rich
+    }
+
     // The richer geometry on or off (Pal::rich); every chunk is dropped, those built with the first view included.
     pub fn set_rich(&mut self, on: bool) {
         self.pal.rich = on;

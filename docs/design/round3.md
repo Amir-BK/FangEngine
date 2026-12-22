@@ -62,3 +62,26 @@ be stopped, simple music from a line of notes. **An agent cannot hear**, so soun
 byte for byte as before. In a window it plays for real: Windows (winmm through `extern "system"`), and Linux ALSA only if it can be opened at run time without making libasound a link requirement; no device is no error. `tools/build-vk-win.sh` also builds a rattlib game as an exe (`TARGET=rollervk`, default as before), so the owner can play one on Windows. Never play sound out loud in a check: write files. Design in docs/design/rattlib.md first (half a page), then build; rattlibcheck grows with it; bricks gets sounds.
 
 Slices 5 and 6 both touch `app.rs`, `lib.rs`, `README.md`, `script.rs` and rattlibcheck: add blocks of your own at the end of the section they belong to, and do not reorder what is there.
+
+### 2. Cars
+
+`worldlib/src/carbody.rs` is the car of the look: a lofted body with wheel arches and wells, sloped windows in a cabin narrower than the
+body, bumpers, lamps, grille, number plates in letters of our own, door and bonnet lines, handles, mirrors, wipers, spoked wheels, and
+seats, dashboard and steering wheel inside. Footprint 180 x 90, roof 57 (a police light bar stands above it, as on the plain car),
+wheels where they were. With the look off nothing of it is used; `carmodel.rs` is untouched.
+
+- **Six shapes** (sedan, hatchback, estate, pickup, van, police) and **old cars** (about one in seven: dull paint, rust, a dented door,
+  a broken head lamp or a bare wheel). Both come from draws `parkedcars.rs` already made (`carbody::variant`): a sedan of the rules may
+  look like a hatchback or estate and a pickup like a van. Where cars stand, their paint and the number of draws are as before. A
+  police car is never parked (the rules only make sedans and pickups); only `put_driven` with style 2 shows one.
+- **Glass** is one layer that covers three of the four samples (`gl_SampleMask` in look.frag), so the inside shows through faintly in
+  any draw order with no blending; at one sample a pixel the windows are opaque.
+- **Materials** 23 paint, 24 glass, 25 tail lamp; lamp glass carries `MAT_LIT` for the night slice. The drawing knows tail lamps by
+  `MAT_TAILLAMP + MAT_LIT` and brightens them while the car brakes (`Driven::braking`); a night that wants the same must keep that.
+  Head lamps and the police light bar are `MAT_CARPAINT + MAT_LIT`.
+- **Far mesh:** a chunk farther than 60 m from the camera draws its cars without cuts, handles, grille bars, wipers, letters and half
+  the wheel. Stills from 5 to 200 m differ by at most a few dozen pixels from the same view with near meshes only.
+- **Triangles:** about 2,450 to 2,700 a near car and 1,500 to 1,650 a far one (the boxes: 520 to 650).
+- **Cost:** COSTLINE
+- **Not done:** no damage from crashes, no driver in the seat, no head lamp light on the road (the night slice's), and no suspension.
+  `docs/look-drive.png` still shows the old cars.

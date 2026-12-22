@@ -31,6 +31,9 @@ pub const MAT_PAINT: u8 = 16; // markings on a road: drawn plain, and they throw
 pub const MAT_GRASS: u8 = 18; // blades of ground cover: shaded as the ground under them
 // 20 to 31 are free (docs/design/round3.md says who may take which)
 pub const MAT_LIT: u8 = 32; // added to a material: it can give light of its own (a lamp's glass, a window with somebody at home)
+pub const MAT_CARPAINT: u8 = 23; // a car of the richer look: paint under a clear coat (and its lamp glass, with MAT_LIT)
+pub const MAT_CARGLASS: u8 = 24; // its windows: the look lets what is behind them show through
+pub const MAT_TAILLAMP: u8 = 25; // its tail lamps (with MAT_LIT): the drawing knows them by this and brightens them while it brakes
 pub const MAT_LEAF: u8 = 19; // small leaves: ferns, reeds and the sprays on the near trees' crowns
 
 pub struct Batch {
