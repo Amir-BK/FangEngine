@@ -25,6 +25,7 @@
 // when the run is over), FANG_VK_HIST_AFTER=n (the end's counts of slow frames and the five worst begin n seconds into the script, default 5; frames.rs).
 // FANG_VK_FAR=1 (with FANG_RELIEF=1 for something to see): the distant terrain, a ray-marched height map out to about 16 km behind the chunks, with sun shadows and haze (off by default; for the GPU path, see fangvk/README.md). FANG_VK_SUN=azimuth,elevation (degrees) moves the sun.
 // FANG_VK_CLOUDS=1 (off by default; fangvk's clouds.rs, "Clouds" in fangvk/README.md): cumulus to fly through, FANG_VK_CLOUD_COVER=0..1, FANG_VK_CLOUD_HALF=0|1 (else by frame size).
+// FANG_VK_SOUND=1 (off by default): the world is heard; see sound.rs for its other switches.
 // FANG_CMD="tp town; time 21:00": console commands to start with (console.rs; ` or F1 opens the console in the window).
 // FANG_TRAFFIC=n (off by default): n other aeroplanes in the sky (worldlib's traffic.rs), drawn out to 6.5 km with FANG_VK_FAR=1, else as far as the view; FANG_TRAFFIC_TRACE=n prints
 // each one's state every n frames.
@@ -67,6 +68,7 @@ mod dash; // the instruments of the car and the plane, in the richer look
 mod figures; // the dressed player and crowd of the richer look
 mod plants;
 mod screen; // the clean overlay of the richer look
+mod sound; // what is heard (FANG_VK_SOUND=1)
 mod held; // survival: what is drawn in the hand and on the ground
 mod survhud; // survival: its words on the screen
 mod survhud_draw;
@@ -1294,6 +1296,7 @@ fn run_offscreen(width: i32, height: i32) {
     let mut frame: i64 = 0;
     let trace_every = env_number("FANG_TRAFFIC_TRACE").unwrap_or(0).max(0) as u64;
     let mut timing_lines: Vec<String> = Vec::new();
+    let mut sound = sound::Sound::new(None);
 
     loop {
         let input = match host.poll() {
@@ -1314,6 +1317,7 @@ fn run_offscreen(width: i32, height: i32) {
         timing.sim += micros(t);
         frame += 1;
         trace_traffic(&game, frame as u64, trace_every);
+        sound.frame(&game, input.dt);
         let filling = fill || frame <= prefill;
         if filling {
             game.world.stream(game.ccx, game.ccy, game.world.radius, 0);
@@ -1386,6 +1390,7 @@ fn run_offscreen(width: i32, height: i32) {
         timing.frames += 1;
         timing.report(&mut timing_lines);
     }
+    sound.close();
     for line in timing_lines.iter() {
         eprintln!("{}", line);
     }
@@ -1730,6 +1735,7 @@ fn run_window(width: i32, height: i32, explicit_size: bool) {
     let mut sum_wheel: i64 = 0;
     let mut items: Vec<HudText> = Vec::new();
     let mut screen = screen::Screen::new();
+    let mut sound = sound::Sound::new(Some(headless));
     let mut stats = WindowStats { frames: 0, stream_us: 0, built: 0, lag_sum: 0.0, lag_max: 0.0, lag_frames: 0, view_tris: 0, view_chunks: 0, build_max_us: 0, air_max_us: 0, filled_frames: 0, plain_sum: 0, plain_max: 0, sum_ms: 0.0, worst_ms: 0.0, poll: 0, game: 0, upload: 0, record: 0, hud: 0, wait: 0, submit: 0, acquire: 0, present: 0, triangles: 0, sim: 0, prepare: 0, pose: 0, fill: 0 };
 
     // the frame-rate line of the HUD, refreshed every quarter of a second
@@ -1947,6 +1953,7 @@ fn run_window(width: i32, height: i32, explicit_size: bool) {
         scene.cloud_time += input.dt as f64;
         let game_us = micros(t);
         trace_traffic(&game, frame + 1, trace_every);
+        sound.frame(&game, input.dt);
         // the chunks beyond the 3 x 3: for about stream_ms a frame, the nearest missing one (or the nearest of the wrong variant) first, and at least
         // one; the airfields the view can touch are placed here too, one step of a placement a frame (worldgen::airfield)
         let t = Instant::now();
@@ -2143,6 +2150,7 @@ fn run_window(width: i32, height: i32, explicit_size: bool) {
     }
     // the cursor is free during the report and the GPU teardown
     window.set_capture(false);
+    sound.close();
     log.print_slow();
 
     let pool = gpu.pool_stats();

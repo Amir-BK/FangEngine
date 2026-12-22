@@ -1,0 +1,37 @@
+patch wind
+about The air: a breeze that comes in gusts, leaves in it near the ground, and the rush past the ears of somebody who moves fast.
+
+in    breeze     0.3       0..1    smooth 400 ms   The wind itself: more of it higher up
+in    leaves     0.3       0..1    smooth 400 ms   Trees and bushes for it to move
+in    rush       0    m/s  0..120  smooth 90 ms    How fast the air goes past
+in    shelter    0         0..1    smooth 120 ms   1 inside a house or a cabin
+
+knob  gusts      0.6       0..1         How much the breeze comes and goes
+knob  low_hz     260  Hz   80..1000     Its body
+knob  whistle    0.15      0..1         A note in it when it blows hard
+knob  rustle     0.35      0..2         The leaves
+knob  roar       1         0..3         The rush of speed
+knob  loud_at    55   m/s  10..120      The speed at which that is at its full
+knob  level      1         0..4         Loudness
+
+air    = noise     seed=1
+other  = noise     seed=2
+slow   = drift     seconds=2.6 seed=3
+quick  = drift     seconds=0.5 seed=4
+blow   = breeze * clamp(1 + gusts*(1.1*slow + 0.4*quick), 0.12, 2.4)
+
+body   = lowpass   in=air hz=low_hz*(0.6+0.9*blow) q=0.7
+softer = lowpass   in=body hz=low_hz*(0.9+1.2*blow) q=0.7
+tone   = bandpass  in=air hz=420+260*blow q=9
+leaf   = bandpass  in=other hz=2300+700*quick q=0.7
+leaf2  = lowpass   in=leaf hz=4200
+breezy = blow*2.4*softer + whistle*blow*blow*2*tone + rustle*leaves*blow*blow*0.5*leaf2
+
+fast   = clamp(rush/loud_at, 0, 1.6)
+torn   = lowpass   in=other hz=160+1500*fast q=0.6
+torn2  = lowpass   in=torn hz=300+2200*fast q=0.6
+rushing = roar * pow(fast,1.6) * (1 + 0.15*quick) * 0.8
+
+mixed  = breezy + rushing*torn2
+walls  = lowpass   in=mixed hz=9000*pow(0.05,shelter) q=0.6
+out    = limiter   in=walls*level*(1-0.55*shelter) at=0.4

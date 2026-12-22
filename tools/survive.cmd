@@ -5,6 +5,7 @@ rem Click in the window to capture the mouse, Esc lets it go (Esc again ends the
 rem WASD and mouse; left button hits or fires, right button aims, R reloads, E takes and searches, I is the bag, 1 to 9 what you
 rem hold, eat or drink, C sneaks, Shift runs, F gets in and out of a car. Night falls at 20:00. F1 opens a line for commands (help lists them).
 rem Extra NAME=value pairs go to worldvk; quote each one, for instance   tools\survive.cmd "FANG_VK_SIZE=1920x1080" "FANG_TIME=19"
+rem With sound: "FANG_SOUND_VOLUME=0.4" makes it quieter, "FANG_VK_SOUND=0" turns it off. A value must not have a comma in it.
 setlocal
 cd /d "%~dp0.."
 if not exist build\worldvk.exe (
@@ -12,6 +13,7 @@ if not exist build\worldvk.exe (
   exit /b 1
 )
 set FANG_VK_WINDOW=1
+set FANG_VK_SOUND=1
 set FANG_SURVIVAL=1
 set FANG_VK_LOOK=1
 set FANG_VK_CLOUDS=1

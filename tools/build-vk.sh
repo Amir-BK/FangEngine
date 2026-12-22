@@ -34,10 +34,11 @@ root_flightlib=examples/flightlib/src/lib.rs; deps_flightlib="fang"
 root_survival=examples/survival/src/lib.rs; deps_survival="fang"
 root_worldlib=examples/worldlib/src/lib.rs; deps_worldlib="fang worldgen flightlib survival"
 root_fangvk=fangvk/src/lib.rs;             deps_fangvk="fang"
-root_worldvk=examples/worldvk/src/main.rs; deps_worldvk="fang worldgen flightlib survival worldlib fangvk"
+root_worldvk=examples/worldvk/src/main.rs; deps_worldvk="fang worldgen flightlib survival worldlib fangvk fangsound fangsynth"
 root_vkcheck=build/vkcheck-src/main.rs;        deps_vkcheck="fang fangvk"
 root_rattlib=rattlib/src/lib.rs;           deps_rattlib="fang"
 root_fangsound=fangsound/src/lib.rs;       deps_fangsound=""
+root_fangsynth=fangsynth/src/lib.rs;       deps_fangsynth="fang"
 root_rattlib_vk=rattlib-vk/src/lib.rs;     deps_rattlib_vk="fang fangvk fangsound rattlib"
 root_rollerlib=examples/rollerlib/src/lib.rs; deps_rollerlib="fang rattlib"
 root_rollervk=examples/rollervk/src/main.rs; deps_rollervk="fang fangvk fangsound rattlib rattlib_vk rollerlib"
@@ -45,7 +46,7 @@ root_pictureslib=examples/pictureslib/src/lib.rs; deps_pictureslib="fang rattlib
 root_picturesvk=examples/picturesvk/src/main.rs; deps_picturesvk="fang fangvk fangsound rattlib rattlib_vk pictureslib"
 ALL="fang worldgen flightlib survival worldlib fangvk"
 case $TARGET in
-  worldvk) CRATES="$ALL worldvk" ;;
+  worldvk) CRATES="$ALL fangsound fangsynth worldvk" ;;
   vkcheck) CRATES="fang fangvk vkcheck" ;;
   rollervk) CRATES="fang fangvk fangsound rattlib rattlib_vk rollerlib rollervk" ;;
   picturesvk) CRATES="fang fangvk fangsound rattlib rattlib_vk pictureslib picturesvk" ;;
@@ -56,7 +57,7 @@ esac
 W=$(mktemp -d)
 NEW=""   # the standard library being compiled, until it is renamed into the cache
 trap 'rm -rf "$W" ${NEW:+"$NEW"}' EXIT
-cp -r "$P/fang" "$P/fangvk" "$P/fangsound" "$P/rattlib" "$P/rattlib-vk" "$P/examples" "$W/"
+cp -r "$P/fang" "$P/fangvk" "$P/fangsound" "$P/fangsynth" "$P/rattlib" "$P/rattlib-vk" "$P/examples" "$W/"
 mkdir -p "$P/build"
 [ "$TARGET" != vkcheck ] || { mkdir -p "$W/build/vkcheck-src"; cp "$P/build/vkcheck-src/main.rs" "$W/build/vkcheck-src/"; }
 

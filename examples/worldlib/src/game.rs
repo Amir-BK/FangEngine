@@ -498,6 +498,25 @@ impl Game {
         true
     }
 
+    // Beside the nearest parked car, here or in the nearest town, so that F gets in. False: there is none (or no cars at all).
+    pub fn teleport_car(&mut self) -> bool {
+        if self.cars.is_none() {
+            return false;
+        }
+        let p = self.at();
+        let mut door = Cars::nearest_door(&mut self.world, p.0, p.1, 6);
+        if door.is_none() {
+            let towns = self.towns_near();
+            if !towns.is_empty() {
+                door = Cars::nearest_door(&mut self.world, towns[0].1, towns[0].2, 8);
+            }
+        }
+        match door {
+            Some(d) => self.teleport(d.0, d.1, d.2),
+            None => false,
+        }
+    }
+
     // Is there dry ground at a place, with nothing on it within a step? (The chunks around it have to exist.)
     pub fn can_stand(&mut self, x: f64, y: f64) -> bool {
         let z = self.world.footing(x, y);

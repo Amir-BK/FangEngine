@@ -76,7 +76,7 @@ Then the lead joins them, balances one night, and writes the scripted run.
   `flightlib` already know. Only with the look on. The numbers of today stay when `FANG_VK_DASH=0`.
 - **Rivers, on paper** (`worldgen/src/rivers.rs`): ZombieGame's river network (`public/rivers.js`) is a pure function of the seed, but its water sits in a height field (`terrain-field.js`) that we never ported, so it cannot simply be switched on. First the network alone, exact against the JavaScript, with nothing in the world changed;
   then a design for carving valleys into our own ground (chunks, far map, roads with bridges or causeways, lots, tree rules, zombies and cars at the water). Built only after that design is read.
-- **Sound of the world** (after wave 1): steps, shots, groans, engine, wind and birds from our own synthesiser (`rattlib/src/synth.rs`) on `fangsound`, driven by the events. Nothing from ZombieGame's `sfx/` or `music/`.
+- **Sound of the world** (after wave 1): steps, shots, groans, engine, wind and birds from our own patches (`fangsynth`, [audio.md](audio.md), whose step 3 brought engine, tyres and wind), driven by the events. Nothing from ZombieGame's `sfx/` or `music/`.
 
 ## Rules for every slice
 

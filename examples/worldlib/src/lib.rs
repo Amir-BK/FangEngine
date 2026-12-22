@@ -11,6 +11,7 @@ pub mod character;
 pub mod chunk;
 pub mod clock;
 pub mod collide;
+pub mod drivetrain;
 pub mod editfile;
 pub mod farforest;
 pub mod farhouses;
@@ -32,6 +33,7 @@ pub mod people; // the dressed figures of the richer look
 pub mod rigdata;
 pub mod scatter;
 pub mod shapes;
+pub mod sounding;
 pub mod street;
 pub mod survive;
 pub mod survive_fight;

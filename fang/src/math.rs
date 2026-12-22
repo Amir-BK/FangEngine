@@ -95,6 +95,43 @@ pub fn clamp(v: f32, lo: f32, hi: f32) -> f32 {
     v.max(lo).min(hi)
 }
 
+// 2 to the power x, relative error ~2e-7; x is held inside -126 to 127. Our own, like sin, so that every compiler gives the same bits.
+pub fn exp2(x: f32) -> f32 {
+    let x = clamp(x, -126.0, 127.0);
+    let whole = x.floor();
+    let y = (x - whole - 0.5) * 0.69314718;
+    let p = 1.0 + y * (1.0 + y * (0.5 + y * (1.0 / 6.0 + y * (1.0 / 24.0 + y * (1.0 / 120.0 + y * (1.0 / 720.0))))));
+    f32::from_bits(((whole as i32 + 127) as u32) << 23) * 1.41421356 * p
+}
+
+// The base-2 logarithm; -127 for 0, a negative number or a denormal one.
+pub fn log2(x: f32) -> f32 {
+    if !(x >= 1.17549435e-38) {
+        return -127.0;
+    }
+    let bits = x.to_bits();
+    let mut e = (((bits >> 23) & 255) as i32 - 127) as f32;
+    let mut m = f32::from_bits((bits & 0x007f_ffff) | 0x3f80_0000);
+    if m > 1.41421356 {
+        m *= 0.5;
+        e += 1.0;
+    }
+    let t = (m - 1.0) / (m + 1.0);
+    let t2 = t * t;
+    e + 2.88539008 * t * (1.0 + t2 * (1.0 / 3.0 + t2 * (1.0 / 5.0 + t2 * (1.0 / 7.0 + t2 * (1.0 / 9.0)))))
+}
+
+pub fn tanh(x: f32) -> f32 {
+    if x > 9.0 {
+        return 1.0;
+    }
+    if x < -9.0 {
+        return -1.0;
+    }
+    let e = exp2(x * 2.88539008);
+    (e - 1.0) / (e + 1.0)
+}
+
 // ---------------------------------------------------------------- Vec3
 
 #[derive(Clone, Copy)]

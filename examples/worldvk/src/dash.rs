@@ -3,8 +3,7 @@
 // artificial horizon, altimeter, climb, heading, revs, the throttle lever, the flaps, stall warning and brakes. They stand in the bottom
 // corners, clear of the middle of the view, and their size follows the frame's height. FANG_VK_DASH=0: the plain numbers of screen.rs.
 //
-// Drawing only: nothing here is read by the game. The car has no engine or gearbox in its rules, so revs and gear are made up here from
-// the speed and the pedals.
+// Drawing only: nothing here is read by the game. Revs and gear are those of the engine that is heard (worldlib's drivetrain.rs).
 
 use fang::color::Color;
 use fang::host::Input;
@@ -28,8 +27,6 @@ const EARTH: Color = Color { r: 128, g: 90, b: 52 };
 const FACE_COVER: f32 = 0.66;
 
 const KMH_TOP: f32 = 70.0; // the car's dial (it reaches MAX_SPEED * KMH_PER_SPEED, about 65)
-const GEAR_TOPS: [f32; 4] = [14.0, 28.0, 45.0, 70.0]; // km/h at which each made-up gear is changed up
-const GEAR_SLACK: f32 = 3.0; // and how far below it the change down comes
 const IDLE_RPM: f32 = 800.0;
 const AIR_TOP: f32 = 320.0; // the airspeed dial, km/h
 const LEVEL_TOP: f32 = 240.0; // about the model's greatest speed in level flight (flightcheck's check d): the green arc ends here
@@ -57,9 +54,9 @@ impl Dash {
 
     // Once a frame, after the game's update.
     pub fn update(&mut self, input: &Input, game: &Game) {
-        let speed = match &game.cars {
+        let (speed, train) = match &game.cars {
             Some(c) => match &c.driven {
-                Some(d) => d.state.speed as f32,
+                Some(d) => (d.state.speed as f32, d.train),
                 None => {
                     self.park();
                     return;
@@ -70,30 +67,14 @@ impl Dash {
         self.handbrake = input.fire();
         // the pedal that drives: forwards it is up, backwards it is down (the other one brakes)
         let driving = !self.handbrake && ((input.up() && speed >= 0.0) || (input.down() && speed <= 0.0));
-        let throttle = if driving { 1.0 } else { 0.0 };
-        let kmh = speed.abs() * (KMH_PER_SPEED as f32);
-        let target;
         if speed < -1.0 || (driving && input.down()) {
             self.gear = -1;
-            target = 900.0 + 3000.0 * kmh / 15.0 + 600.0 * throttle;
-        } else if kmh < 0.5 && !driving {
+        } else if speed.abs() < 5.0 && !driving {
             self.gear = 0;
-            target = IDLE_RPM;
         } else {
-            let mut g = self.gear.max(1) as usize;
-            while g < 4 && kmh > GEAR_TOPS[g - 1] {
-                g += 1;
-            }
-            while g > 1 && kmh < GEAR_TOPS[g - 2] - GEAR_SLACK {
-                g -= 1;
-            }
-            self.gear = g as i32;
-            let low = if g > 1 { GEAR_TOPS[g - 2] } else { 0.0 };
-            let along = ((kmh - low) / (GEAR_TOPS[g - 1] - low)).max(0.0).min(1.0);
-            let base = if g == 1 { IDLE_RPM } else { 1800.0 };
-            target = base + (4600.0 - base) * along + 900.0 * throttle;
+            self.gear = train.gear as i32 + 1;
         }
-        self.rpm += (target - self.rpm) * (8.0 * input.dt).min(1.0);
+        self.rpm = train.rpm;
     }
 
     fn park(&mut self) {

@@ -1,6 +1,6 @@
 #!/bin/bash
 # Native Windows build with real rustc, cross-compiled from Linux (the WSL distro). Writes build/worldvk.exe (the default): a
-# console program with its own Win32 window (fangvk/src/window_win.rs) that needs only Windows' own DLLs (kernel32, user32, the C
+# console program with its own Win32 window (fangvk/src/window_win.rs) that needs only Windows' own DLLs (kernel32, user32, winmm for sound, the C
 # runtime, and vulkan-1.dll, the loader the GPU driver installs). The Rattle compiler has no Windows target, so this is the rustc
 # path (as tools/build-vk-rustc.sh) with --target x86_64-pc-windows-gnu; the sources are the same, and lib.rs picks the Windows window
 # with #[cfg(windows)]. Needs, inside the distro: rustup target add x86_64-pc-windows-gnu, and apt-get install mingw-w64 (the linker
@@ -53,8 +53,10 @@ rustc $F -A dead_code -D warnings --crate-type rlib --crate-name flightlib --ext
 rustc $F -A dead_code -D warnings --crate-type rlib --crate-name survival --extern fang=$O/libfang.rlib -o $O/libsurvival.rlib examples/survival/src/lib.rs
 rustc $F -A dead_code -D warnings --crate-type rlib --crate-name worldlib --extern fang=$O/libfang.rlib --extern worldgen=$O/libworldgen.rlib --extern flightlib=$O/libflightlib.rlib --extern survival=$O/libsurvival.rlib -o $O/libworldlib.rlib examples/worldlib/src/lib.rs
 rustc $F -A dead_code -D warnings --crate-type rlib --crate-name fangvk --extern fang=$O/libfang.rlib -o $O/libfangvk.rlib fangvk/src/lib.rs
+rustc $F -A dead_code -D warnings --crate-type rlib --crate-name fangsound -o $O/libfangsound.rlib fangsound/src/lib.rs
+rustc $F -A dead_code -D warnings --crate-type rlib --crate-name fangsynth --extern fang=$O/libfang.rlib -o $O/libfangsynth.rlib fangsynth/src/lib.rs
 # the program is linked to the loader by hand, as on Linux: nothing in the sources names the library
-rustc $F -D warnings --extern fang=$O/libfang.rlib --extern worldgen=$O/libworldgen.rlib --extern worldlib=$O/libworldlib.rlib --extern flightlib=$O/libflightlib.rlib --extern survival=$O/libsurvival.rlib --extern fangvk=$O/libfangvk.rlib -C link-arg=-L$O -C link-arg=-lvulkan-1 -o $O/worldvk.exe.new examples/worldvk/src/main.rs
+rustc $F -D warnings --extern fang=$O/libfang.rlib --extern worldgen=$O/libworldgen.rlib --extern worldlib=$O/libworldlib.rlib --extern flightlib=$O/libflightlib.rlib --extern survival=$O/libsurvival.rlib --extern fangvk=$O/libfangvk.rlib --extern fangsound=$O/libfangsound.rlib --extern fangsynth=$O/libfangsynth.rlib -C link-arg=-L$O -C link-arg=-lvulkan-1 -o $O/worldvk.exe.new examples/worldvk/src/main.rs
 mv -f $O/worldvk.exe.new build/worldvk.exe  # the old file may be running
 ls -l build/worldvk.exe
 echo "needs: $(x86_64-w64-mingw32-objdump -p build/worldvk.exe | grep 'DLL Name' | awk '{print $3}' | tr '\n' ' ')"

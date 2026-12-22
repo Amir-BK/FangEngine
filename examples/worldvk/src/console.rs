@@ -8,11 +8,12 @@ use worldlib::game::Game;
 
 use crate::daylight::Daylight;
 
-const LINES: usize = 9; // of what was said, over the line being typed
+const LINES: usize = 10; // of what was said, over the line being typed
 const MAX_LINE: usize = 60;
-const HELP: [&str; 8] = [
+const HELP: [&str; 9] = [
     "tp town        the nearest town (tp town 2: the second nearest ...)",
     "tp airfield    beside the plane of the nearest airfield",
+    "tp car         beside the nearest parked car (F gets in)",
     "tp spawn       where the world starts",
     "tp X Y         a place, in the units that where shows",
     "tp back        where you were before the last tp",
@@ -176,6 +177,12 @@ impl Console {
             }
         } else if arg == "airfield" || arg == "plane" {
             done = game.teleport_airfield();
+        } else if arg == "car" {
+            if game.cars.is_none() {
+                self.say("there are no cars (FANG_CARS=1)");
+                return false;
+            }
+            done = game.teleport_car();
         } else if arg == "spawn" {
             let p = game.start_place();
             done = game.teleport(p.0, p.1, 0.0);
@@ -188,7 +195,7 @@ impl Console {
                 done = game.teleport(x, y, 0.0);
             }
         } else {
-            self.say("tp town | airfield | spawn | back | X Y");
+            self.say("tp town | airfield | car | spawn | back | X Y");
             return false;
         }
         if done {
