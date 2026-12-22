@@ -26,4 +26,5 @@ pub mod roads;
 pub mod terrain;
 pub mod trees;
 pub mod water;
+pub mod weather;
 pub mod zones;

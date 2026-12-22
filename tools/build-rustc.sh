@@ -6,7 +6,7 @@
 set -e
 cd "$(dirname "$0")/.."
 mkdir -p build
-EXAMPLES=${EXAMPLES:-"asteroids demo world worldcheck worldbench radiance flightcheck flightview aircheck reliefcheck carcheck housecheck walkcheck furnishcheck survivalcheck editcheck"}
+EXAMPLES=${EXAMPLES:-"asteroids demo world worldcheck worldbench radiance flightcheck flightview aircheck reliefcheck carcheck housecheck walkcheck furnishcheck survivalcheck editcheck weathercheck"}
 # -D warnings: the code must build with no warnings (dead code is allowed in the libraries, whose API is wider than any one example)
 rustc --edition 2021 -O -A dead_code -D warnings --crate-type rlib --crate-name fang -o build/libfang.rlib fang/src/lib.rs
 rustc --edition 2021 -O -A dead_code -D warnings --crate-type rlib --crate-name worldgen -o build/libworldgen.rlib examples/worldgen/src/lib.rs
