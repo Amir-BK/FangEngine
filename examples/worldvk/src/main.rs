@@ -68,6 +68,8 @@ mod plants;
 mod screen; // the clean overlay of the richer look
 mod held; // survival: what is drawn in the hand and on the ground
 mod survhud; // survival: its words on the screen
+mod survhud_draw;
+mod survhud_icons;
 mod frames;
 mod birds;
 mod trees;
@@ -1297,6 +1299,7 @@ fn run_offscreen(width: i32, height: i32) {
         };
         let t = Instant::now();
         game.update(&input);
+        screen.set_size(gpu.width(), gpu.height());
         screen.update(&input, &mut game);
         scene.day.update(&input, gpu.look_on());
         scene.cloud_time += input.dt as f64;
@@ -1338,7 +1341,9 @@ fn run_offscreen(width: i32, height: i32) {
         // the richer look draws the words on the GPU, over its finished picture (screen.rs)
         if gpu.look_on() && !hud_hidden() {
             screen.draw(&mut gpu, &game, scale);
-            scene.day.draw_label(&mut gpu);
+            if game.survival.is_none() {
+                scene.day.draw_label(&mut gpu); // survival has its own clock
+            }
         }
 
         if let Err(e) = gpu.end_frame(&mut fb) {
@@ -1764,6 +1769,7 @@ fn run_window(width: i32, height: i32, explicit_size: bool) {
     let mut prev_left = false; // the left button was down at the last frame
     let mut swallow_left = false; // the click that captured is still down: the game does not see it
     let mut swallow_esc = false; // the Escape that released the capture is still down
+    let mut window_esc = false; // the Escape that closed survival's bag or container is still down
     let mut console = console::Console::new();
     console.start(&mut game, &mut scene.day, gpu.look_on());
     let mut muted: u64 = 0; // keys that were down while the console was open: the game sees them again after they are let go
@@ -1826,6 +1832,20 @@ fn run_window(width: i32, height: i32, explicit_size: bool) {
         }
         muted &= win_keys;
         win_keys &= !muted;
+        // survival: with the bag or a container open, Escape closes it: it neither lets the mouse go nor leaves
+        let escape = (win_keys | held | seg.keys) & KEY_ESCAPE != 0;
+        if escape && !window_esc {
+            if let Some(s) = game.survival.as_mut() {
+                if s.ui_open() {
+                    s.act(worldlib::survive::Action::Close);
+                    window_esc = true;
+                }
+            }
+        }
+        window_esc = window_esc && escape;
+        if window_esc {
+            win_keys &= !KEY_ESCAPE;
+        }
         if window.can_capture() && !headless {
             if window.captured() {
                 if win_keys & KEY_ESCAPE != 0 {
@@ -1852,7 +1872,10 @@ fn run_window(width: i32, height: i32, explicit_size: bool) {
                 }
             }
         }
-        let mask = win_keys | held | seg.keys;
+        let mut mask = win_keys | held | seg.keys;
+        if window_esc {
+            mask &= !KEY_ESCAPE;
+        }
         let quit = window.closed() || mask & KEY_ESCAPE != 0;
         // the frame follows the window (a no-op for a fixed size): done here so that everything below sees this frame's size
         if let Err(e) = gpu.sync_window() {
@@ -1913,6 +1936,7 @@ fn run_window(width: i32, height: i32, explicit_size: bool) {
         sum_wheel += input.wheel as i64;
         let t = Instant::now();
         game.update(&input);
+        screen.set_size(gpu.width(), gpu.height());
         screen.update(&input, &mut game);
         scene.day.update(&input, gpu.look_on());
         scene.cloud_time += input.dt as f64;
@@ -1990,7 +2014,7 @@ fn run_window(width: i32, height: i32, explicit_size: bool) {
         for it in items.iter() {
             gpu.hud_text(it.x, it.y, it.scale, it.color, &it.text);
         }
-        if gpu.look_on() && !hud_hidden() {
+        if gpu.look_on() && !hud_hidden() && game.survival.is_none() {
             scene.day.draw_label(&mut gpu);
         }
         console.draw(&mut gpu);

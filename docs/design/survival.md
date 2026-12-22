@@ -137,3 +137,17 @@ The bodies are the simplest that work. Public fields are part of the contract; a
 The step of 120 awake zombies has not been timed against its 1 ms.
 Not in wave 0: senses (the walkers just know where the player is), searching cupboards and bodies, pellets and spread, the pack's pulses, windows for the bag, a weapon in the hand, footstep noise, the population per chunk, a falling player.
 `build.sh`, `build-vk.sh` and `prove.sh` have the crate added but were not run (the lead runs the Rattle compiler and the proofs).
+
+## As built: screen
+
+`worldvk/src/survhud.rs` (state, `Layout`, mouse and keys), `survhud_draw.rs` (the pictures), `survhud_icons.rs` (12 x 12 things made in code). Only the richer look draws it; without it the report line stays. No change in fangvk.
+
+- On the screen: health, food, water and stamina low left (faint while full, red when low), bleeding and sneaking over them; the weapon and its rounds and reload low right; the hotbar of nine low in the middle, dim when nothing changes; day and hour on top;
+  the cross-hair, a mark on a hit, the red edge towards a blow, a dark edge near death; what E would do and the search bar; "It is getting dark", "Night", "Dawn"; the keys for the first ten seconds of a life; the death screen. In the car and plane only health (top left) and the clock.
+  F's prompt (screen.rs) moved over the hotbar in survival.
+- Windows: mouse pointer (relative motion), click marks, double click or E uses (a weapon: takes it in hand), drag moves, X drops, a click or E takes a found thing, T or the "take all" line takes all, M picks a stack up and puts it down by keys, I and Escape close.
+- Hooks in shared files: `survive.rs`: the figure stands while a window is open (arrows and WASD are one set of bits for up and down, so they cannot both walk and choose), and E does not reach the world then. `main.rs`: `screen.set_size` before `screen.update`, Escape closes the window before the
+  capture and quit logic, no daylight clock label in survival. `screen.rs`: `set_size`, the F prompt, survival's keys line left to survhud, `keys` is public.
+- To join: `// JOIN(night)` in `survhud_draw.rs` (the objective line), `// JOIN(fight)` there (the cross-hair's spread).
+- Checks: `bash tools/check-survhud.sh` drives the windows with scripted mouse and keys and reads the program's log (`FANG_SURVHUD_LOG=1`). `FANG_SURVHUD_DEMO=found,search,low,die,carry` makes states that nothing on this branch reaches by itself (a searched container, a search under way).
+- Not done or doubtful: the Linux X window moves the pointer only while the right button is held (it has no capture); a real search and container are untested until the loot slice is joined.

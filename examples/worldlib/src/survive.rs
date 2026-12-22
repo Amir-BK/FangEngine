@@ -283,7 +283,7 @@ impl Survival {
             attack_now: free && clicked & BUTTON_LEFT != 0,
             aim: self.player.aiming,
             reload: pressed & KEY_R != 0,
-            interact: pressed & KEY_E != 0,
+            interact: free && pressed & KEY_E != 0, // with a window open E is the window's (survhud.rs)
             interact_held: input.keys & KEY_E != 0,
             wheel: if free { input.wheel } else { 0 },
         };
@@ -418,11 +418,11 @@ impl Survival {
         if self.dead {
             return Gait { walk: false, sprint: false, strafe_keys: false, look: true, inspect: false, face_camera: false, halt: true };
         }
-        let free = !self.ui_open();
+        let free = !self.ui_open(); // with a window open the figure stands: the arrows are the window's
         let aim = free && input.buttons & BUTTON_RIGHT != 0;
         let attack = free && input.buttons & BUTTON_LEFT != 0;
         let sprint = !self.sneaking && input.keys & KEY_THRUST != 0 && self.needs.can_sprint();
-        Gait { walk: self.sneaking, sprint: sprint, strafe_keys: false, look: free, inspect: aim, face_camera: aim || attack, halt: false }
+        Gait { walk: self.sneaking, sprint: sprint, strafe_keys: false, look: free, inspect: aim, face_camera: aim || attack, halt: !free }
     }
 
     fn aim(&mut self, world: &World, cam: &Cam, ch: &Character) -> Aim {
