@@ -1,22 +1,34 @@
 // needs - health, food, water, stamina and bleeding of the player. Ported from ZombieGame's survival.js (tickSurvival, tickRegen,
-// consumeItem), public/stamina.js and public/status-effects.js. Owner: the needs-and-bag slice.
+// consumeItem), public/stamina.js and public/status-effects.js (bleeding) and sim/players.js (the order of one step). Owner: the
+// needs-and-bag slice. The arithmetic is the original's, operation by operation, so that tools/golden/survival-needs.mjs can compare
+// the two bit for bit. Times are seconds on the player's own clock (`clock`, the original's moveClock), advanced by each step.
+//
+// One step, in the order of sim/players.js: food and water run down, starving hurts (a damage that kills ends the step), bleeding
+// hurts (the same), health regenerates when fed, rested and left alone, then stamina is spent (sprinting) or comes back.
+// Differences on purpose are in docs/design/survival.md ("As built: needs and bag").
 
 use crate::item::{ItemDef, Kind};
 
 pub const MAX: f64 = 100.0; // of health, food, water and stamina
-pub const FOOD_SECONDS: f64 = 12.0; // one point of food, of water
+pub const FOOD_SECONDS: f64 = 12.0; // food runs down one point in this many seconds, water in WATER_SECONDS
 pub const WATER_SECONDS: f64 = 9.0;
-pub const STARVE_DAMAGE: f64 = 3.0; // a second, with food or water at nothing
+pub const STARVE_DAMAGE: f64 = 3.0; // a whole second of starving costs this much health (survival.js deprivation)
 pub const SPRINT_DRAIN: f64 = 18.0; // stamina a second
-pub const STAMINA_REGEN: f64 = 20.0;
+pub const STAMINA_REGEN: f64 = 20.0; // stamina a second, once it may come back
 pub const REGEN_DELAY: f64 = 1.0; // seconds after spending before it comes back
 pub const WINDED_UNTIL: f64 = 12.0; // once empty, no sprinting below this
 pub const SWING_COST: f64 = 12.0; // times the weapon's own factor
+pub const THIRST_BELOW: f64 = 20.0; // with less water than this, spending costs THIRST_MULT more
+pub const THIRST_MULT: f64 = 1.5;
 pub const HEAL_EVERY: f64 = 4.0; // one point of health comes back, when fed, rested and left alone ...
-pub const HEAL_QUIET: f64 = 10.0; // ... for this long
+pub const HEAL_QUIET: f64 = 10.0; // ... for this long since the last damage
+pub const REGEN_MIN: f64 = 50.0; // ... with food and with water at least this
 pub const BLEED_INTERVAL: f64 = 2.0; // seconds a point of damage, per stack
 pub const BLEED_CLOT: f64 = 40.0; // seconds until a stack stops by itself
 pub const BLEED_STACKS: u8 = 3;
+
+// hurt_at before any damage (the original's lastHurtAt undefined): quiet for ever
+const NEVER: f64 = -1.0e300;
 
 #[derive(Clone, Copy)]
 pub struct Needs {
@@ -26,19 +38,23 @@ pub struct Needs {
     pub stamina: f64,
     pub winded: bool,
     pub bleeding: u8, // stacks, 0..BLEED_STACKS
-    // timers
-    pub regen_wait: f64,  // before stamina comes back
-    pub quiet: f64,       // since the last damage
-    pub heal_tick: f64,
-    pub starve_tick: f64,
-    pub bleed_tick: f64,
-    pub bleed_left: f64,
+    // timers. regen_wait and quiet are shown for the reader; the rules compare the clock fields below.
+    pub regen_wait: f64,  // seconds until stamina may come back (regen_at - clock, refreshed each step)
+    pub quiet: f64,       // seconds since the last damage (clock - hurt_at, refreshed each step)
+    pub heal_tick: f64,   // health regeneration carried between steps (regenTick)
+    pub starve_tick: f64, // deprivation carried between steps: seconds of starving not yet paid as damage
+    pub bleed_tick: f64,  // bleeding carried between steps (the status's tick)
+    pub bleed_left: f64,  // seconds until the newest stack clots
+    // the clock. Added to by the rules: the player's own time, the original's moveClock.
+    pub clock: f64,
+    pub regen_at: f64, // the clock at which stamina may come back (staminaRegenAt)
+    pub hurt_at: f64,  // the clock at the last damage (lastHurtAt)
 }
 
 // What the player did during a step.
 #[derive(Clone, Copy)]
 pub struct Exertion {
-    pub sprinting: bool, // running flat out this step (costs stamina)
+    pub sprinting: bool, // wants to run flat out this step (costs stamina if it can)
     pub moving: bool,
 }
 
@@ -53,78 +69,129 @@ pub enum Consumed {
 
 impl Needs {
     pub fn new() -> Needs {
-        Needs { health: MAX, food: MAX, water: MAX, stamina: MAX, winded: false, bleeding: 0, regen_wait: 0.0, quiet: HEAL_QUIET, heal_tick: 0.0, starve_tick: 0.0, bleed_tick: 0.0, bleed_left: 0.0 }
+        Needs {
+            health: MAX,
+            food: MAX,
+            water: MAX,
+            stamina: MAX,
+            winded: false,
+            bleeding: 0,
+            regen_wait: 0.0,
+            quiet: HEAL_QUIET,
+            heal_tick: 0.0,
+            starve_tick: 0.0,
+            bleed_tick: 0.0,
+            bleed_left: 0.0,
+            clock: 0.0,
+            regen_at: 0.0,
+            hurt_at: NEVER,
+        }
     }
 
-    // One step of `dt` seconds: food and water run down, starving and bleeding hurt, stamina is spent or comes back, a fed and
-    // rested player heals. Answers the damage done in this step (already taken off the health), 0 if none.
+    // One step of `dt` seconds (tickSurvival, tickStatuses, tickRegen, then spendStamina or regenStamina). Answers the damage
+    // done in this step (starving and bleeding, already taken off the health). A step in which the player dies stops there.
+    // A dead player is not ticked at all.
     pub fn tick(&mut self, dt: f64, e: Exertion) -> f64 {
-        if self.dead() {
+        if self.dead() || !(dt > 0.0) {
             return 0.0;
         }
-        self.food = (self.food - dt / FOOD_SECONDS).max(0.0);
-        self.water = (self.water - dt / WATER_SECONDS).max(0.0);
+        // food and water run down. The starving time counts from the moment the first of them ran out inside this step.
+        let until_empty = (self.food * FOOD_SECONDS).min(self.water * WATER_SECONDS);
+        self.food = (self.food - dt / FOOD_SECONDS).min(MAX).max(0.0);
+        self.water = (self.water - dt / WATER_SECONDS).min(MAX).max(0.0);
         let mut damage = 0.0;
         if self.food <= 0.0 || self.water <= 0.0 {
-            self.starve_tick += dt;
-            while self.starve_tick >= 1.0 {
-                self.starve_tick -= 1.0;
-                damage += STARVE_DAMAGE;
-            }
+            let lost = dt - dt.min(until_empty);
+            self.starve_tick += lost.max(0.0);
+            let full = self.starve_tick.floor();
+            damage = full * STARVE_DAMAGE;
+            self.starve_tick -= full;
         } else {
             self.starve_tick = 0.0;
         }
+        if damage > 0.0 {
+            self.hurt(damage);
+            if self.dead() {
+                return damage;
+            }
+        }
+        // bleeding: each stack adds to the tick, a point of damage every BLEED_INTERVAL of it; the newest stack clots at its time.
+        let mut bleed = 0.0;
         if self.bleeding > 0 {
             self.bleed_tick += dt * (self.bleeding as f64);
-            while self.bleed_tick >= BLEED_INTERVAL {
-                self.bleed_tick -= BLEED_INTERVAL;
-                damage += 1.0;
-            }
+            let hits = (self.bleed_tick / BLEED_INTERVAL).floor();
+            self.bleed_tick -= hits * BLEED_INTERVAL;
+            bleed = hits;
             self.bleed_left -= dt;
             if self.bleed_left <= 0.0 {
                 self.bleeding -= 1;
-                self.bleed_left = BLEED_CLOT;
+                if self.bleeding == 0 {
+                    self.bleed_tick = 0.0;
+                } else {
+                    self.bleed_left = BLEED_CLOT;
+                }
             }
         }
-        if e.sprinting && e.moving {
+        if bleed > 0.0 {
+            self.hurt(bleed);
+            damage += bleed;
+            if self.dead() {
+                return damage;
+            }
+        }
+        // regeneration: the conditions are read before this step's stamina changes (tickRegen runs before the step moves the player)
+        let ready = self.health < MAX
+            && self.food >= REGEN_MIN
+            && self.water >= REGEN_MIN
+            && self.stamina >= MAX
+            && self.bleeding == 0
+            && (self.clock - self.hurt_at) >= HEAL_QUIET;
+        if ready {
+            self.heal_tick += dt;
+            let ticks = (self.heal_tick / HEAL_EVERY).floor();
+            let gain = ticks.min(MAX - self.health);
+            self.heal_tick -= ticks * HEAL_EVERY;
+            self.health += gain;
+        } else {
+            self.heal_tick = 0.0;
+        }
+        // stamina: a sprint costs, anything else lets it come back
+        if e.sprinting && e.moving && self.can_sprint() {
             self.spend(SPRINT_DRAIN * dt);
         } else {
-            self.regen_wait = (self.regen_wait - dt).max(0.0);
-            if self.regen_wait <= 0.0 {
-                self.stamina = (self.stamina + STAMINA_REGEN * dt).min(MAX);
-            }
+            self.recover(dt);
+        }
+        self.clock += dt;
+        self.regen_wait = (self.regen_at - self.clock).max(0.0);
+        self.quiet = self.clock - self.hurt_at;
+        damage
+    }
+
+    // regenStamina: once the wait is over, stamina comes back; winded clears at WINDED_UNTIL whatever the wait.
+    fn recover(&mut self, dt: f64) {
+        if !(dt > 0.0) {
+            return;
+        }
+        if self.clock >= self.regen_at {
+            self.stamina = (self.stamina + STAMINA_REGEN * dt).min(MAX);
         }
         if self.winded && self.stamina >= WINDED_UNTIL {
             self.winded = false;
         }
-        if damage > 0.0 {
-            self.health = (self.health - damage).max(0.0);
-            self.quiet = 0.0;
-        }
-        self.quiet += dt;
-        if self.health < MAX && self.food >= 50.0 && self.water >= 50.0 && self.stamina >= MAX && self.bleeding == 0 && self.quiet >= HEAL_QUIET {
-            self.heal_tick += dt;
-            if self.heal_tick >= HEAL_EVERY {
-                self.heal_tick -= HEAL_EVERY;
-                self.health = (self.health + 1.0).min(MAX);
-            }
-        } else {
-            self.heal_tick = 0.0;
-        }
-        damage
     }
 
     pub fn dead(&self) -> bool {
         self.health <= 0.0
     }
 
-    // A blow: `damage` off the health, and the quiet time starts again.
+    // A blow or a fall: `damage` off the health, and the quiet time starts again.
     pub fn hurt(&mut self, damage: f64) {
         self.health = (self.health - damage).max(0.0);
+        self.hurt_at = self.clock;
         self.quiet = 0.0;
     }
 
-    // One more stack of bleeding.
+    // One more stack of bleeding (up to BLEED_STACKS); the newest one clots after BLEED_CLOT.
     pub fn bleed(&mut self) {
         if self.bleeding < BLEED_STACKS {
             self.bleeding += 1;
@@ -141,17 +208,24 @@ impl Needs {
         self.stamina >= SWING_COST * factor
     }
 
-    // Takes stamina; running out leaves the player winded.
+    // Takes stamina (spendStamina): with little water it costs more; running out leaves the player winded; the wait for
+    // recovery starts now.
     pub fn spend(&mut self, amount: f64) {
-        let cost = if self.water < 20.0 { amount * 1.5 } else { amount };
-        self.stamina = (self.stamina - cost).max(0.0);
+        if !(amount > 0.0) {
+            return;
+        }
+        let cost = if self.water < THIRST_BELOW { amount * THIRST_MULT } else { amount };
+        let spent = self.stamina.min(cost);
+        self.stamina -= spent;
+        self.regen_at = self.clock + REGEN_DELAY;
         self.regen_wait = REGEN_DELAY;
         if self.stamina <= 0.0 {
+            self.stamina = 0.0;
             self.winded = true;
         }
     }
 
-    // Eats, drinks or dresses with one of an item. Nothing happens (and the caller keeps the item) if it would not help.
+    // Eats, drinks or dresses with one of an item (consumeItem). Nothing happens, and the caller keeps the item, if it would not help.
     pub fn consume(&mut self, what: ItemDef) -> Consumed {
         if self.dead() {
             return Consumed::Nothing;
@@ -167,6 +241,8 @@ impl Needs {
                 self.health = (self.health + what.heal).min(MAX);
                 if what.stops_bleeding {
                     self.bleeding = 0;
+                    self.bleed_tick = 0.0;
+                    self.bleed_left = 0.0;
                 }
                 return Consumed::Healed;
             }
