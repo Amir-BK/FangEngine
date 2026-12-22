@@ -67,6 +67,7 @@ mod console; // the line for commands (` or F1): teleporting, the time of day, e
 mod daylight; // the time of day (FANG_TIME, FANG_DAY, the period key)
 mod dash; // the instruments of the car and the plane, in the richer look
 mod figures; // the dressed player and crowd of the richer look
+mod map; // the English tactical world map (M key)
 mod plants;
 mod screen; // the clean overlay of the richer look
 mod sound; // what is heard (FANG_VK_SOUND=1)
@@ -1321,6 +1322,10 @@ fn run_offscreen(width: i32, height: i32) {
         timing.sim += micros(t);
         frame += 1;
         console.frame(frame as u64, &mut game, &mut scene.day, gpu.look_on());
+        if console.map_toggle {
+            console.map_toggle = false;
+            screen.map.toggle();
+        }
         trace_traffic(&game, frame as u64, trace_every);
         sound.frame(&game, input.dt);
         let filling = fill || frame <= prefill;
@@ -1840,6 +1845,10 @@ fn run_window(width: i32, height: i32, explicit_size: bool) {
         console.feed(&typed, &mut game, &mut scene.day, gpu.look_on());
         if console.open && win_keys & KEY_ESCAPE != 0 {
             console.open = false;
+        } else if screen.map.open && win_keys & KEY_ESCAPE != 0 {
+            screen.map.open = false;
+            muted |= KEY_ESCAPE;
+            win_keys &= !KEY_ESCAPE;
         }
         if console.open || was_open {
             muted = u64::MAX;
@@ -1952,8 +1961,14 @@ fn run_window(width: i32, height: i32, explicit_size: bool) {
         let t = Instant::now();
         game.update(&input);
         console.frame(frame + 1, &mut game, &mut scene.day, gpu.look_on());
+        if console.map_toggle {
+            console.map_toggle = false;
+            screen.map.toggle();
+        }
         screen.set_size(gpu.width(), gpu.height());
-        screen.update(&input, &mut game);
+        if !console.open {
+            screen.update(&input, &mut game);
+        }
         scene.day.update(&input, gpu.look_on());
         screen.dash.lamps = scene.day.lamps_on();
         scene.cloud_time += input.dt as f64;

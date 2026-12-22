@@ -21,6 +21,13 @@ run from a script and checked from text, without anybody looking at a screen.
 - **An endless world from a seed:** terrain, three biomes, lakes, towns on a road network, mountain
   ranges, airfields. Much of the generator is ported from a JavaScript game, and the ported parts are
   checked value by value against it; the mountains and airfields are new.
+- **Seeded Slavic town names, Cyrillic signs and an English map:** each town gets a deterministic
+  Cyrillic name from a feature-aware Russian/Czech morpheme composer (mountains, lakes, forests,
+  swamps, deserts, airfields, power/industrial sites and paired neighbor towns) blended with a tiny
+  trained fixed-point neural network (`examples/worldgen/src/townname.rs`,
+  `tools/train-townname-nn.py`). Under `FANG_VK_LOOK=1`, towns get 3D vector-stroke Cyrillic
+  entrance/exit signs (`examples/worldlib/src/townsign.rs`, red diagonal slash on the back) and an
+  English transliterated world map overlay (`M`, `FANG_MAP=1`, or console `map`, `towns`, `tp town <name>`).
 - **A long view:** real geometry to 720 m, then ray-marched terrain to 42 km with stand-in forests to
   24 km, houses to 12 km, roads and runways ([Flying](#flying-an-an-2-airfields-and-a-far-view)).
 - **A look without texture files:** sun shadows, surface patterns computed in shaders, swaying grass,

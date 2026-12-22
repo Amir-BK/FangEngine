@@ -12,6 +12,7 @@ use worldlib::onslaught;
 use crate::survhud::SurvHud;
 use crate::survhud_draw;
 use crate::dash::Dash;
+use crate::map::MapView;
 
 const HINT_SECONDS: f32 = 8.0; // the keys are shown this long ...
 const HINT_FADE: f32 = 2.0; // ... and then fade over this long
@@ -32,6 +33,7 @@ const PAIR_GAP: i32 = 12;
 pub struct Screen {
     pub debug: bool, // Tab: the debug text instead of the clean overlay
     pub dash: Dash,  // the instruments of the car and the plane (dash.rs)
+    pub map: MapView, // the English tactical world map (map.rs, M key)
     prev_tab: bool,
     mode: i32,
     since: f32, // seconds of game time in this mode
@@ -41,7 +43,7 @@ pub struct Screen {
 
 impl Screen {
     pub fn new() -> Screen {
-        Screen { debug: false, dash: Dash::new(), prev_tab: false, mode: -1, since: 0.0, items: Vec::new(), survival: SurvHud::new() }
+        Screen { debug: false, dash: Dash::new(), map: MapView::new(), prev_tab: false, mode: -1, since: 0.0, items: Vec::new(), survival: SurvHud::new() }
     }
 
     // The frame survival's windows are clicked in; before update.
@@ -52,6 +54,11 @@ impl Screen {
     // Once a frame, after the game's update.
     pub fn update(&mut self, input: &Input, game: &mut Game) {
         self.survival.update(input, game);
+        let bag_open = match &game.survival {
+            Some(s) => s.ui_open(),
+            None => false,
+        };
+        self.map.update(input, bag_open);
         if input.tab() && !self.prev_tab {
             self.debug = !self.debug;
         }
@@ -76,6 +83,10 @@ impl Screen {
 
     // The whole overlay of one frame, between the last draw and the end of the frame: the debug text or the clean one.
     pub fn draw(&mut self, gpu: &mut Gpu, game: &Game, scale: i32) {
+        if self.map.open {
+            self.map.draw(gpu, game);
+            return;
+        }
         if !self.debug {
             self.clean(gpu, game);
             return;
@@ -90,7 +101,11 @@ impl Screen {
         }
     }
 
-    pub fn clean(&self, gpu: &mut Gpu, game: &Game) {
+    pub fn clean(&mut self, gpu: &mut Gpu, game: &Game) {
+        if self.map.open {
+            self.map.draw(gpu, game);
+            return;
+        }
         let h = gpu.height() as f32;
         // the size of everything follows the frame's height (1 at 720 lines), but no smaller than can still be read
         let u = (h / 720.0).max(0.7);
@@ -154,11 +169,11 @@ impl Screen {
         } else if self.mode == WALK && game.survival.is_some() {
             // survival shows its own keys, after each new life (survhud_draw.rs)
         } else if self.mode == FLY {
-            keys(gpu, u, shown, &["WASD", "move", "Shift", "up", "X", "down", "Space", "fast", "C", "walk", "F1", "console", ".", "time", "Tab", "info"]);
+            keys(gpu, u, shown, &["WASD", "move", "Shift", "up", "X", "down", "Space", "fast", "C", "walk", "M", "map", "F1", "console", ".", "time", "Tab", "info"]);
         } else if game.world.airfield {
-            keys(gpu, u, shown, &["WASD", "move", "Shift", "walk", "Space", "sprint", "C", "fly", "G", "airfield", "F1", "console", ".", "time", "Tab", "info"]);
+            keys(gpu, u, shown, &["WASD", "move", "Shift", "walk", "Space", "sprint", "C", "fly", "G", "airfield", "M", "map", "F1", "console", ".", "time", "Tab", "info"]);
         } else {
-            keys(gpu, u, shown, &["WASD", "move", "Shift", "walk", "Space", "sprint", "C", "fly", "F1", "console", ".", "time", "Tab", "info"]);
+            keys(gpu, u, shown, &["WASD", "move", "Shift", "walk", "Space", "sprint", "C", "fly", "M", "map", "F1", "console", ".", "time", "Tab", "info"]);
         }
     }
 }

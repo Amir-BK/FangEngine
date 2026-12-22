@@ -24,6 +24,7 @@ use crate::scatter;
 use crate::shapes::{pt, tri_out};
 use crate::town::{self, HouseSpec};
 use crate::townprops;
+use crate::townsign;
 
 pub const WATER_Y: f64 = -1.5; // game units
 pub const CELLS: usize = 10;
@@ -323,6 +324,7 @@ pub fn build_with(seed: &Seed, cache: &mut Cache, look: &Look, pal: &Pal, cx: i3
         let mut moved = townprops::Moved::new();
         townprops::add_props_lit(&mut b, &ctx, pal, &ch.hn, &mut obs, &mut ch.keep, &mut ch.lamps, &mut moved, cx, cy, detail); // fences, lamps, gardens
         if detail {
+            townsign::add_signs(&mut b, &ctx, pal, &ch.hn, &mut obs, &mut ch.keep, cx, cy);
             let n = obs.len();
             for i in 0..moved.gone.len() {
                 obs.push(moved.gone[i]);
