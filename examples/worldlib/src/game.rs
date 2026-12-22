@@ -270,7 +270,10 @@ impl Game {
     // FANG_SURVIVAL=1: the survival game, with houses one can walk into and cars. The player is put on foot where the camera is.
     // Call it last, after the other switches.
     pub fn enable_survival(&mut self) {
-        if !self.world.houses {
+        if !self.world.houses || !self.world.doors.worked {
+            // doors work here (doors.rs)
+            self.world.doors.worked = true;
+            self.world.doors.full = survival::door::HP;
             self.enable_houses();
         }
         if self.cars.is_none() {
@@ -285,6 +288,7 @@ impl Game {
 
     // Survival from the beginning, where the figure stands.
     fn new_life(&mut self) {
+        self.world.reset_doors();
         let mut s = Survival::new(&self.world);
         if let Some(old) = &self.survival {
             s.clock = old.clock_at_start;

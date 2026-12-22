@@ -9,6 +9,7 @@ use worldgen::houseplan::{HousePlan, OPEN_FRONT, OPEN_WINDOW};
 use worldgen::terrain::{Ctx, STOREY};
 
 use worldgen::houseplanner::house_plan;
+use crate::doors::{Door, Doors, FRONT_HALF};
 use crate::furniture::piece_box;
 use crate::town::{self, HouseSpec};
 
@@ -212,7 +213,8 @@ pub struct HouseWalk {
     pub floors: Vec<Block>, // what is stood on indoors: z1 the floor, z0 the ceiling below it
     pub cover: Vec<Block>,  // only the camera minds these: the top ceiling, the roof over the front door, the treads
     pub steps: Vec<DoorStep>,
-    pub leaves: Vec<WallRun>, // the door leaves, standing open
+    pub leaves: Vec<WallRun>, // the door leaves, standing open for good (none where doors work)
+    pub doors: Vec<Door>,     // the doors that work (doors.rs; none without Doors::worked)
     pub pieces: Vec<Block>,   // the furniture that stops a walker
     pub tris: u32,           // triangles drawn for the inside and the openings
 }
@@ -456,8 +458,9 @@ impl HouseWalk {
         self.inside_footprint(a, f) && z > self.spec.base && z < self.top()
     }
 
-    // `floor_y`: the foot of the outer walls. `rich` picks the window's height (the closed house's in the same look).
-    pub fn new(ctx: &Ctx, spec: &HouseSpec, plan: &HousePlan, floor_y: f64, rich: bool) -> HouseWalk {
+    // `floor_y`: the foot of the outer walls. `rich` picks the window's height (the closed house's in the same look). `doors`: whether
+    // they work, and how they were left.
+    pub fn new(ctx: &Ctx, spec: &HouseSpec, plan: &HousePlan, floor_y: f64, rich: bool, doors: &Doors) -> HouseWalk {
         let a0 = spec.shift - spec.w * 0.5;
         let a1 = spec.shift + spec.w * 0.5;
         let f0 = spec.front_b - spec.d;
@@ -485,14 +488,15 @@ impl HouseWalk {
             cover: Vec::new(),
             steps: Vec::new(),
             leaves: Vec::new(),
+            doors: Vec::new(),
             pieces: Vec::new(),
             tris: 0,
         };
         h.add_walls(plan);
-        h.add_cuts(plan);
+        h.add_cuts(plan, doors.worked);
         h.add_stairs(plan);
         h.add_solid();
-        h.add_leaves();
+        h.add_leaves(doors);
         h.add_floors();
         h.add_rails();
         h.add_steps(ctx);
@@ -578,7 +582,8 @@ impl HouseWalk {
     }
 
     // The plan's openings as holes: doors at least DOOR_MIN wide, widened about their middle but kept between the crossing walls.
-    fn add_cuts(&mut self, plan: &HousePlan) {
+    // A front door that works (`worked`) is one leaf wide.
+    fn add_cuts(&mut self, plan: &HousePlan, worked: bool) {
         for k in 0..self.storeys {
             let list = &plan.floors[k].openings;
             for n in 0..list.len() {
@@ -606,6 +611,10 @@ impl HouseWalk {
                 if door && hi - lo < DOOR_MIN {
                     lo = mid - DOOR_MIN * 0.5;
                     hi = mid + DOOR_MIN * 0.5;
+                }
+                if worked && door && o.kind == OPEN_FRONT {
+                    lo = mid - FRONT_HALF;
+                    hi = mid + FRONT_HALF;
                 }
                 let (left, right) = self.clear_span(k, o.along_i, t0, t1, mid);
                 if lo < left {
@@ -787,8 +796,9 @@ impl HouseWalk {
     }
 
     // Every door's leaf stands open where it is least in the way: flat against the wall it hangs in, or along a wall beside the jamb.
-    // An outer door's leaf always shows: where neither fits it stands straight into the room, and walkers go round it.
-    fn add_leaves(&mut self) {
+    // An outer door's leaf always shows: where neither fits it stands straight into the room, and walkers go round it. Where doors work
+    // that is where a leaf goes when it is opened, and one between rooms may stand into a room too (nobody has to go round that one).
+    fn add_leaves(&mut self, doors: &Doors) {
         for n in 0..self.cuts.len() {
             let c = self.cuts[n];
             if !c.door {
@@ -810,7 +820,7 @@ impl HouseWalk {
             for pass in 0..3 {
                 // inner doors: flat, then beside; outer: beside, then free, then flat
                 let way = if outer { if pass == 0 { 1 } else if pass == 1 { 2 } else { 0 } } else { pass };
-                if done || (!outer && way == 2) {
+                if done || (!outer && way == 2 && !doors.worked) {
                     continue;
                 }
                 for k in 0..4 {
@@ -840,6 +850,11 @@ impl HouseWalk {
                         }
                     }
                     if let Some(b) = block {
+                        if doors.worked {
+                            self.hang(doors, n, side, dir, way == 0, b, free && outer);
+                            done = true;
+                            continue;
+                        }
                         self.leaves.push(WallRun { floor: c.floor, along_i: if way == 0 { c.along_i } else { !c.along_i }, b: b });
                         if free {
                             self.solid.push(b);
@@ -848,7 +863,24 @@ impl HouseWalk {
                     }
                 }
             }
+            if doors.worked && !done {
+                // nowhere to go: straight into the room, through whatever is there
+                let v = if dirs[0] > 0.0 { c.t1 } else { c.t0 };
+                let b = HouseWalk::leaf_block(&c, c.lo, c.lo + 3.0, v, v + dirs[0] * len, z0, z1);
+                self.hang(doors, n, -1.0, dirs[0], false, b, false);
+            }
         }
+    }
+
+    // Hangs a door that works in hole `cut`, as it was left.
+    fn hang(&mut self, doors: &Doors, cut: usize, side: f64, dir: f64, flat: bool, rest: Block, in_way: bool) {
+        let mut d = Door { cut: cut, side: side, dir: dir, flat: flat, rest: rest, in_way: in_way, open: false, hp: doors.full, swing: 0.0, jolt: 0.0, lit: [false, false] };
+        if let Some(i) = doors.find(&self.spec, self.doors.len()) {
+            d.open = doors.list[i].open;
+            d.hp = doors.list[i].hp;
+            d.swing = if d.open { 1.0 } else { 0.0 };
+        }
+        self.doors.push(d);
     }
 
     // The floors: the ground floor whole, the one above less the stair holes.
@@ -986,6 +1018,13 @@ impl HouseWalk {
                 moved = true;
             }
         }
+        for i in 0..self.doors.len() {
+            if let Some(b) = self.door_block(i) {
+                if z + HEAD > b.z0 && z + STEP_UP < b.z1 && push_rect(&mut a, &mut f, r, &b) {
+                    moved = true;
+                }
+            }
+        }
         for i in 0..self.rails.len() {
             let b = self.rails[i].b;
             if z + HEAD > b.z0 && z + STEP_UP < b.z1 && push_rect(&mut a, &mut f, r, &b) {
@@ -1098,13 +1137,19 @@ impl HouseWalk {
         let n0 = self.solid.len();
         let n1 = n0 + self.floors.len();
         let n2 = n1 + self.cover.len();
-        for i in 0..n2 {
+        let n3 = n2 + self.doors.len();
+        for i in 0..n3 {
             let b = if i < n0 {
                 self.solid[i]
             } else if i < n1 {
                 self.floors[i - n0]
-            } else {
+            } else if i < n2 {
                 self.cover[i - n1]
+            } else {
+                match self.door_block(i - n2) {
+                    Some(b) => b,
+                    None => continue,
+                }
             };
             let mut t = enter_box(from, to, &b, grow);
             if t <= 0.0 {
@@ -1121,8 +1166,32 @@ impl HouseWalk {
 
     // Where a line of sight from p to q (world game units: x, y, height) is stopped by the house, as a fraction of the way; 1.0 if
     // nothing of it is in the way. Walls stop it except through their doorways and window holes; floors and the top ceiling stop it
-    // too. Furniture, rails, stairs and door leaves do not.
+    // too, and so do shut doors. Furniture, rails, stairs and open door leaves do not.
     pub fn sight(&self, p: [f64; 3], q: [f64; 3]) -> f64 {
+        let mut best = self.sight_walls(p, q);
+        if self.doors.is_empty() || (best >= 1.0 && !self.crosses(p, q)) {
+            return best;
+        }
+        let (pa, pf) = to_local(&self.spec, p[0], p[1]);
+        let (qa, qf) = to_local(&self.spec, q[0], q[1]);
+        for n in 0..self.doors.len() {
+            if let Some(b) = self.shut_block(n) {
+                best = best.min(enter_box([pa, pf, p[2]], [qa, qf, q[2]], &b, 0.0));
+            }
+        }
+        best
+    }
+
+    // May the line from p to q touch this house at all?
+    fn crosses(&self, p: [f64; 3], q: [f64; 3]) -> bool {
+        let dx = p[0] - self.cx;
+        let dy = p[1] - self.cy;
+        let len = (q[0] - p[0]).abs() + (q[1] - p[1]).abs();
+        dx * dx + dy * dy <= (self.reach + len) * (self.reach + len)
+    }
+
+    // The same as if every door stood open: what a way through the house is found by.
+    pub fn sight_walls(&self, p: [f64; 3], q: [f64; 3]) -> f64 {
         let dx = p[0] - self.cx;
         let dy = p[1] - self.cy;
         let len = (q[0] - p[0]).abs() + (q[1] - p[1]).abs();

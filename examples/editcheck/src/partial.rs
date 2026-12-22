@@ -3,6 +3,7 @@
 // again.
 
 use worldgen::edits;
+use worldlib::doors::DoorAt;
 use worldlib::cars::{Car, Cars};
 use worldlib::farforest::{build_tile, TreeInst, TILE_GU};
 use worldlib::farmap::FarBaker;
@@ -317,6 +318,40 @@ fn open_houses(t: &mut Tally) {
     t.check(ok, &format!("a chunk with {} open houses, built again for an edit from four chunks off, keeps its rooms", open));
 }
 
+// Doors that work (survival): an open and a broken one stay so when their chunk is built again for an edit beside the house.
+fn doors_kept(t: &mut Tally) {
+    let mut w = ring(4, 4);
+    w.doors.worked = true;
+    w.doors.full = 6.0;
+    w.set_houses(true);
+    for _i in 0..2000 {
+        w.prefetch_house(CCX, CCY);
+        w.build_next(CCX, CCY);
+    }
+    let mut found = None;
+    for i in 0..w.slots.len() {
+        if found.is_none() && w.slots[i].live && w.slots[i].open.len() > 0 && w.slots[i].open[0].doors.len() > 2 {
+            found = Some(i);
+        }
+    }
+    let i = match found {
+        Some(v) => v,
+        None => {
+            t.check(false, "a house with three doors near the start town");
+            return;
+        }
+    };
+    w.set_door(DoorAt { slot: i, house: 0, n: 0 }, true);
+    let broke = w.hit_door(DoorAt { slot: i, house: 0, n: 1 }, 10.0);
+    let made = w.slots[i].made;
+    let lines = vec![format!("place bin {} {}", (w.slots[i].cx as f64) * 1000.0 + 500.0, (w.slots[i].cy as f64) * 1000.0 + 500.0)];
+    w.change_edits(parsed(&lines));
+    stream_all(&mut w, CCX, CCY);
+    let d = &w.slots[i].open[0].doors;
+    let ok = broke && w.slots[i].made != made && d[0].open && d[0].hp > 0.0 && d[1].hp <= 0.0 && !d[2].open && d[2].hp == 6.0;
+    t.check(ok, "an open door and a broken one stay so when their chunk is built again for an edit");
+}
+
 // ---- cars --------------------------------------------------------------------------------------------------------------
 
 fn settle(w: &mut World, cars: &mut Cars) {
@@ -531,6 +566,7 @@ pub fn run(t: &mut Tally) {
     chunks_after_changes(t, &list);
     wires(t);
     open_houses(t);
+    doors_kept(t);
     cars_after_changes(t);
     stand_ins_after_changes(t, &list);
     // the same set again reaches nothing

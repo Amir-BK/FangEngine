@@ -13,6 +13,7 @@ use worldgen::roads::{floor_div, town_at, Town, OMT_F, TOWN_REGION};
 use worldgen::terrain::Cache;
 
 use crate::chunk::{build_with, surf, Chunk, LIFT_N};
+use crate::doors::Doors;
 use crate::gfx::Pal;
 use crate::housewalk::{self, PlanSlot};
 use crate::obstacle::Obstacle;
@@ -112,6 +113,7 @@ pub struct World {
     pub epoch: u32, // goes up whenever every chunk is dropped: a copy of a chunk made under another number is of an older world
     pub houses: bool, // walk-in houses (FANG_HOUSES=1; off by default, and then nothing changes)
     pub plans: Vec<PlanSlot>, // the plans of the houses near the camera
+    pub doors: Doors, // whether doors work (survival), and those that are not as they were made
     pub eye_cx: i32, // the chunk the camera was in when the streaming last ran
     pub eye_cy: i32,
     pub plans_made: u32, // counters for walkcheck
@@ -135,7 +137,7 @@ impl World {
         for _i in 0..(w * w) {
             slots.push(Chunk::empty());
         }
-        let mut world = World { seed: Seed::new(names), seed_idx: 0, live: 0, cache: Cache::new(), look: Look::new(), pal: Pal::new(), slots: slots, radius: R_DEFAULT, rmax: rm, w: w, detail: DETAIL_ALL, organic: false, collide: true, airfield: true, relief: false, built_detail: 0, built_far: 0, epoch: 0, houses: false, plans: Vec::new(), eye_cx: 0, eye_cy: 0, plans_made: 0, interiors_built: 0, house_tris_built: 0, edits: Edits::none(), edits_stamp: 0, log: Vec::new(), made: 0 };
+        let mut world = World { seed: Seed::new(names), seed_idx: 0, live: 0, cache: Cache::new(), look: Look::new(), pal: Pal::new(), slots: slots, radius: R_DEFAULT, rmax: rm, w: w, detail: DETAIL_ALL, organic: false, collide: true, airfield: true, relief: false, built_detail: 0, built_far: 0, epoch: 0, houses: false, plans: Vec::new(), doors: Doors::none(), eye_cx: 0, eye_cy: 0, plans_made: 0, interiors_built: 0, house_tris_built: 0, edits: Edits::none(), edits_stamp: 0, log: Vec::new(), made: 0 };
         world.cache.air.on = true;
         world
     }
@@ -226,6 +228,7 @@ impl World {
         self.seed_idx = idx;
         self.cache = self.fresh_cache();
         self.install_edits();
+        self.doors.list.clear();
         self.drop_all();
     }
 
@@ -235,6 +238,7 @@ impl World {
         self.organic = on;
         self.cache.towns.organic = on;
         self.install_edits();
+        self.doors.list.clear();
         self.drop_all();
     }
 
@@ -366,7 +370,7 @@ impl World {
                 inner = self.slots[i].inner;
             }
         }
-        let mut ch = build_with(&self.seed, &mut self.cache, &self.look, &self.pal, cx, cy, detail, self.houses, inner, &self.plans);
+        let mut ch = build_with(&self.seed, &mut self.cache, &self.look, &self.pal, cx, cy, detail, self.houses, inner, &self.plans, &self.doors);
         self.made = self.made.wrapping_add(1);
         ch.made = self.made;
         if ch.open.len() > 0 {
