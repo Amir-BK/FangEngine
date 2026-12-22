@@ -53,6 +53,10 @@ struct Run {
     boarded: usize, // the frame F took the car
     touched: u32,      // frames with the figure against something
     touch_first: usize,
+    hidden: Vec<(usize, usize)>, // on foot, the runs of frames in which the figure is not drawn
+    slide: (f32, usize),         // the largest gap between the figure's speed and its feet's, and the frame
+    slid: u32,                   // frames with a gap of more than 20 units a second
+    margin: (f64, usize),        // the least a wheel was inside the asphalt once off the kerb, and the frame
     roads: Vec<[i32; 4]>,
     scratch: Vec<Obstacle>,
 }
@@ -94,8 +98,12 @@ impl Run {
                         let lx = if k < 2 { WHEEL_X } else { -WHEEL_X };
                         let ly = if k % 2 == 0 { -WHEEL_Y } else { WHEEL_Y };
                         let p = world_point(&d.state, lx, ly);
-                        if !self.on_asphalt(p.0, p.1) {
+                        let inside = self.inside(p.0, p.1);
+                        if inside < 0.0 {
                             off = true;
+                        }
+                        if self.boarded > 0 && n > self.boarded + KERB_FRAMES && inside < self.margin.0 {
+                            self.margin = (inside, n);
                         }
                     }
                     if off {
@@ -119,6 +127,19 @@ impl Run {
             if j > self.jump.0 {
                 self.jump = (j, n);
             }
+            if !self.g.character_visible() {
+                match self.hidden.last_mut() {
+                    Some(h) if h.1 + 1 == n => h.1 = n,
+                    _ => self.hidden.push((n, n)),
+                }
+            }
+            let gap = (self.g.ch.speed - self.g.ch.foot_speed()).abs();
+            if gap > self.slide.0 {
+                self.slide = (gap, n);
+            }
+            if gap > 20.0 {
+                self.slid += 1;
+            }
             let mut x = self.g.ch.x;
             let mut y = self.g.ch.y;
             if self.g.world.collide_circle(&mut x, &mut y, BODY_RADIUS + 0.5, self.g.ch.z, &mut self.scratch) {
@@ -134,18 +155,20 @@ impl Run {
         }
     }
 
-    // The asphalt of the lattice's roads: a strip along each segment, reaching as far past its ends as it is wide.
-    fn on_asphalt(&self, x: f64, y: f64) -> bool {
+    // How far a point is inside the asphalt of the lattice's roads (a strip along each segment, reaching as far past its ends as it
+    // is wide); below 0: off it.
+    fn inside(&self, x: f64, y: f64) -> f64 {
+        let mut best = -1.0e9f64;
         for s in self.roads.iter() {
             let ax = (s[0] as f64) * 960.0;
             let ay = (s[1] as f64) * 960.0;
             let bx = (s[2] as f64) * 960.0;
             let by = (s[3] as f64) * 960.0;
-            if x >= ax.min(bx) - ASPHALT && x <= ax.max(bx) + ASPHALT && y >= ay.min(by) - ASPHALT && y <= ay.max(by) + ASPHALT {
-                return true;
-            }
+            let across = (x - (ax.min(bx) - ASPHALT)).min(ax.max(bx) + ASPHALT - x);
+            let along = (y - (ay.min(by) - ASPHALT)).min(ay.max(by) + ASPHALT - y);
+            best = best.max(across.min(along));
         }
-        false
+        best
     }
 
     // The mouse for this frame that turns the camera towards the heading `want`: eased in and out, never faster than `most`.
@@ -391,7 +414,7 @@ fn main() {
     for k in 0..ctx.lat.nseg {
         roads.push(ctx.lat.seg[k]);
     }
-    let mut r = Run { g: g, script: Vec::new(), trace: trace, steps: 0, rate: 0.0, turned: 0.0, jump: (0.0, 0), off_road: 0, off_first: 0, off_last: 0, boarded: 0, touched: 0, touch_first: 0, roads: roads, scratch: Vec::new() };
+    let mut r = Run { g: g, script: Vec::new(), trace: trace, steps: 0, rate: 0.0, turned: 0.0, jump: (0.0, 0), off_road: 0, off_first: 0, off_last: 0, boarded: 0, touched: 0, touch_first: 0, hidden: Vec::new(), slide: (0.0, 0), slid: 0, margin: (1.0e9, 0), roads: roads, scratch: Vec::new() };
     for _i in 0..WARMUP {
         r.step(0, 0.001, 0);
     }
@@ -478,6 +501,13 @@ fn main() {
     eprintln!("tourscript: {} frames ({} at most) for width {}", r.script.len(), MOST, width);
     eprintln!("tourscript: on foot: fastest turn {} deg/s, largest camera step {} at frame {}, {} frames against something (first {})", (r.turned * 57.29578).round() as i64, r.jump.0.round() as i64, r.jump.1, r.touched, r.touch_first);
     eprintln!("tourscript: in the car: {} frames with a wheel off the asphalt (frames {} to {})", r.off_road, r.off_first, r.off_last);
+    eprintln!("tourscript: in the car: from frame {} the wheels are at least {:.1} units inside the asphalt (frame {})", r.boarded + KERB_FRAMES + 1, r.margin.0, r.margin.1);
+    eprintln!("tourscript: on foot: feet and ground differ by {:.0} units a second at most (frame {}), by more than 20 in {} frames", r.slide.0, r.slide.1, r.slid);
+    let mut hidden = String::new();
+    for h in r.hidden.iter() {
+        hidden.push_str(&format!(" {}-{}", h.0, h.1));
+    }
+    eprintln!("tourscript: on foot: the figure is not drawn in frames:{}", hidden);
     // the parked car stands half on the kerb, so the wheels may be off the asphalt while it pulls out, and only then
     let ok = r.script.len() <= MOST && r.off_last <= r.boarded + KERB_FRAMES && r.touched == 0 && r.turned <= 2.094;
     if !ok {
