@@ -5,6 +5,8 @@
 #   RATTLE_REPO  a checkout of github.com/anthropics/rattle (default /root/rattle)
 #   RATTLE       the compiler (default: the bootstrap's build/rattle, else its stage-2 compiler)
 #   FANG_CACHE   where the compiled standard library is kept between runs (default /root/.cache/fang)
+# The cache is shared by all checkouts: one directory per compiler and mode (std-MODE-KEY), made under a temporary name and renamed
+# when complete, and never changed or removed afterwards. Only the run that fills it holds a lock (/tmp/fang-std-*.lock).
 # Foreign code (libvulkan) cannot be linked by `rattle build`, so this follows the official steps by hand: every crate is
 # compiled to an object, `rattle imports` writes an ELF object that names the foreign functions, the system C compiler links
 # that with -lvulkan into an "image", and `rattle link` joins the Rattle program to the image. The standard library is
@@ -22,7 +24,7 @@ for a in "$@"; do
   case $a in -O3) OPT=-O3; SUFFIX=-o3 ;; *) echo "usage: build-vk.sh [-O3]" >&2; exit 2 ;; esac
 done
 MODE=dev; [ -n "$OPT" ] && MODE=o3
-STD=${FANG_CACHE:-/root/.cache/fang}/std-$MODE
+CACHE=${FANG_CACHE:-/root/.cache/fang}
 START=$(date +%s)
 
 # The crates, in an order where each comes after those it depends on.
@@ -42,7 +44,8 @@ esac
 
 # Compile from a copy on the Linux filesystem, which is much faster than a Windows mount under WSL.
 W=$(mktemp -d)
-trap 'rm -rf "$W"' EXIT
+NEW=""   # the standard library being compiled, until it is renamed into the cache
+trap 'rm -rf "$W" ${NEW:+"$NEW"}' EXIT
 cp -r "$P/fang" "$P/fangvk" "$P/examples" "$W/"
 mkdir -p "$P/build"
 [ "$TARGET" != vkcheck ] || { mkdir -p "$W/build/vkcheck-src"; cp "$P/build/vkcheck-src/main.rs" "$W/build/vkcheck-src/"; }
@@ -51,16 +54,26 @@ cd "$REPO/rattle"
 source bootstrap/steps.sh
 set +u
 
-# The standard library, once per compiler and mode.
+# The standard library, once per compiler and mode. A directory in the cache is complete and is never touched again (a new
+# compiler gets a new name), so reading it needs no lock.
 stamp="$(stat -c '%Y %s' "$RATTLE") $MODE $(git -C "$REPO" rev-parse HEAD 2> /dev/null || true)"
-if [ "$(cat "$STD/stamp" 2> /dev/null || true)" != "$stamp" ]; then
-  echo "compiling the standard library ($MODE), cached in $STD"
-  rm -rf "$STD" && mkdir -p "$STD"
-  compile "$RATTLE" "$STD" library/std bodies > /dev/null
-  for crate in $(crates library/std); do
-    optimize_crate "$RATTLE" "$STD" "$crate" $OPT
-  done
-  echo "$stamp" > "$STD/stamp"
+STD=$CACHE/std-$MODE-$(printf %s "$stamp" | sha1sum | cut -c1-12)
+if [ ! -f "$STD/stamp" ]; then
+  exec 8> "/tmp/fang-std-$(printf %s "$STD" | sha1sum | cut -c1-12).lock"
+  flock -n 8 || { echo "waiting for another run that is compiling the standard library ($MODE)"; flock -w 1800 8 || { echo "error: the standard library lock is still held after 30 min" >&2; exit 1; }; }
+  if [ ! -f "$STD/stamp" ]; then
+    echo "compiling the standard library ($MODE), cached in $STD"
+    mkdir -p "$CACHE"
+    NEW=$(mktemp -d "$STD.tmp.XXXXXX")
+    compile "$RATTLE" "$NEW" library/std bodies > /dev/null
+    for crate in $(crates library/std); do
+      optimize_crate "$RATTLE" "$NEW" "$crate" $OPT
+    done
+    echo "$stamp" > "$NEW/stamp"
+    mv -T "$NEW" "$STD"
+    NEW=""
+  fi
+  exec 8>&-
 fi
 STD_NAMES=$(for crate in $(crates library/std); do name "$crate"; done)
 

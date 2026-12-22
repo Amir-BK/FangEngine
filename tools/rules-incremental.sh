@@ -1,10 +1,10 @@
 #!/bin/bash
-# Spike: times `rattle build --unproved --incremental` (and --watch) on the rules demo, in a scratch copy under /root/rulesinc. Run inside WSL: bash tools/rules-incremental.sh [--incremental|--watch|plain]
+# Spike: times `rattle build --unproved --incremental` (and --watch) on the rules demo, in a scratch copy under /root/rulesinc-KEY (one per checkout). Run inside WSL: bash tools/rules-incremental.sh [--incremental|--watch|plain]
 set -u
 P=$(cd "$(dirname "$0")/.." && pwd)
 L=/root/rattle/rattle/library
 RATTLE=/root/rattle/rattle/build/rattle
-W=/root/rulesinc
+W=/root/rulesinc-$(printf %s "$P" | sha1sum | cut -c1-12)
 MODE=${1:---incremental}
 rm -rf $W && mkdir -p $W && cp -r $P/examples/rules $W/rules
 cd $W
