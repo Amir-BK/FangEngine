@@ -124,11 +124,11 @@ impl Screen {
                                 banner(gpu, 0.5 * h + 70.0 * u, 28.0 * u, Color { r: 255, g: 176, b: 40 }, "LOW ROTOR RPM");
                             }
                         }
-                        if rd.on_ground {
+                        if rd.on_ground && !self.map.open {
                             banner(gpu, 0.5 * h + 120.0 * u, 18.0 * u, WHITE, if rd.rpm < 315.0 { "Rotor starting" } else { "Hold Shift to lift off  (B auto-hover)" });
                         }
                     }
-                    if f.player.parking {
+                    if f.player.parking && !self.map.open {
                         banner(gpu, 0.5 * h + 120.0 * u, 18.0 * u, WHITE, "Parking brake: throttle up or tap Space");
                     }
                 }

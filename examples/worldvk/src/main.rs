@@ -1417,8 +1417,8 @@ fn run_offscreen(width: i32, height: i32) {
         };
         let t = Instant::now();
         game.pointer.console = console.open || screen.map.open;
-        let mut seen = screen.map.for_game(&input);
-        seen = worldlib::pointer::keys(&mut game, &seen); // edit mode takes its clicks and keys
+        let input = worldlib::pointer::keys(&mut game, &input); // edit mode takes its clicks and keys
+        let seen = screen.map.for_game(&input);
         game.update(&seen);
         screen.set_size(gpu.width(), gpu.height());
         screen.map.can_draw = gpu.look_on();
@@ -2428,11 +2428,13 @@ fn run_session(
         sum_dy += input.dy as i64;
         sum_wheel += input.wheel as i64;
         let t = Instant::now();
-        let mut seen = screen.map.for_game(&input);
+        let mut input = input;
+        let mut seen = input;
         if !pause_menu.open {
             game.pointer.console = console.open || screen.map.open;
             game.pointer.hold_right = !window.can_capture();
-            seen = worldlib::pointer::keys(&mut game, &seen); // edit mode takes its clicks and keys
+            input = worldlib::pointer::keys(&mut game, &input); // edit mode takes its clicks and keys
+            seen = screen.map.for_game(&input);
             game.update(&seen);
             console.frame(frame + 1, &mut game, &mut scene.day, gpu.look_on());
             if console.map_toggle {
