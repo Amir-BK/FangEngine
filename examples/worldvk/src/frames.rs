@@ -2,11 +2,13 @@
 // run would be measured itself (a line to a file on a Windows drive, from WSL, costs milliseconds: each piece of it is a write of its own).
 //
 // Kept: the frames slower than FANG_VK_SLOW_MS (their lines, as before), and of all frames from FANG_VK_HIST_AFTER seconds (default 5) after
-// the script started, how many took over 4, 8, 16, 33 and 100 ms and the five worst, with where their time went.
+// the script started, how many took over 4, 8, 16, 33 and 100 ms, in how many streaming
+// or the game took over 3 ms, and the five worst, with where their time went.
 
 const SLOW_KEPT: usize = 100_000; // the most slow frames listed; later ones are only counted
 const WORST: usize = 5;
 const EDGES_MS: [f64; 5] = [4.0, 8.0, 16.0, 33.0, 100.0];
+const LONG_US: u64 = 3000; // a part of a frame (streaming, the game) longer than this is counted
 
 // Where the time inside `record` went, microseconds.
 #[derive(Clone, Copy)]
@@ -62,13 +64,15 @@ pub struct FrameLog {
     slow_omitted: u64,
     counted: u64,
     over: [u64; 5],
+    long_stream: u64,
+    long_game: u64,
     worst: [Frame; WORST], // the worst first
 }
 
 impl FrameLog {
     pub fn new(slow_ms: f64, warmup: u64, after_s: f64) -> FrameLog {
         let slow: Vec<Frame> = if slow_ms > 0.0 { Vec::with_capacity(4096) } else { Vec::new() };
-        FrameLog { slow_ms: slow_ms, warmup: warmup, after_s: after_s, slow: slow, slow_omitted: 0, counted: 0, over: [0; 5], worst: [NO_FRAME; WORST] }
+        FrameLog { slow_ms: slow_ms, warmup: warmup, after_s: after_s, slow: slow, slow_omitted: 0, counted: 0, over: [0; 5], long_stream: 0, long_game: 0, worst: [NO_FRAME; WORST] }
     }
 
     pub fn add(&mut self, f: &Frame) {
@@ -83,6 +87,12 @@ impl FrameLog {
             return;
         }
         self.counted += 1;
+        if f.stream > LONG_US {
+            self.long_stream += 1;
+        }
+        if f.game > LONG_US {
+            self.long_game += 1;
+        }
         for k in 0..EDGES_MS.len() {
             if f.ms > EDGES_MS[k] {
                 self.over[k] += 1;
@@ -123,6 +133,7 @@ impl FrameLog {
     // The histogram and the worst frames.
     pub fn print_histogram(&self) {
         let mut s = format!("worldvk: frames over 4/8/16/33/100 ms from {} s of the script: {}/{}/{}/{}/{} of {}", self.after_s, self.over[0], self.over[1], self.over[2], self.over[3], self.over[4], self.counted);
+        s.push_str(&format!("; stream over 3 ms in {}, game over 3 ms in {}", self.long_stream, self.long_game));
         for k in 0..WORST {
             let f = self.worst[k];
             if f.ms <= 0.0 {
