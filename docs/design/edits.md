@@ -86,7 +86,7 @@ Nothing stops a thing from being placed on a road or in a wall; the check says i
 
 ## Not now
 
-The pointer, houses and furniture, fences to place, ground and roads.
+Houses and furniture, fences to place, ground and roads.
 
 ## As built
 
@@ -183,3 +183,43 @@ the frame it is typed in; `place` with X Y and `undo` under 1 ms; then about 1.2
 Typed into a hidden window key by key (`FANG_VK_TYPE`, free flight and survival), with the last frames looked at: the text, the cross and what was placed. No frame of those 16-second runs took longer than 29 ms.
 
 Not done: the looks from a driven car and from the plane are not tested apart from the camera's.
+
+# Edit mode: aim and click
+
+F2, or `edit` in the console, turns it on and off, in any mode of the game. One aims with the middle of the view, as the console does: the mouse is what looks around, and there is no second cursor to learn. Every click
+is a console command under the hood: the same lines, the same answers, the same `undo` and `save`.
+
+| | With an empty hand | With a thing in the hand |
+|---|---|---|
+| shown | a frame round the thing aimed at, its name, distance and origin | the thing itself, see-through, where it would stand |
+| left button | picks up a thing that the file placed, to move it | puts it there; the hand keeps one more (a moved thing: the hand is empty again) |
+| right button | removes the thing | empties the hand (a moved thing stays where it was) |
+| wheel | - | turns it by 15 degrees; with Ctrl the size of a tree or rock by a tenth |
+| R | - | the next colour of a car |
+| Q, E | the last or the first thing of the list in the hand | the one before or after it; past the ends the hand is empty |
+| Z | takes back the last change | the same |
+
+- **Two states, no guessing.** Whether a click places or takes is seen before it is made: with something in the hand things are not aimed at, without they are.
+- **A click does what the last picture showed**, though the view has moved a little since.
+- **The ghost is the thing.** It is drawn by the code that draws a placed one, from the line that the click would add, on the ground that is there. So what lands is what was seen. Without a place for it (the sky, too far, a
+  house without room before it) there is no ghost and the label says why.
+- **Turn**: a thing faces you, to the nearest 15 degrees, plus what the wheel has added; so it stays in line with a street while one walks. The size and the added turn stay with the hand until another thing is taken.
+- **Moving** is one change: the `place` line is replaced when it is put down, not when it is picked up, so that one `undo` brings it back and leaving the mode loses nothing.
+- **A seed's thing is not moved**: its exact look has no line to be written in. The label says that the right button removes it.
+- **Reach**: 3000 units (90 m), against 8000 for a typed command. One wants to see what one clicks at.
+- **The keys of the mode are not the game's** while it is on: no shots, no weapon change, no doors. Everything else goes on (walking, flying, driving, zombies). The mouse buttons and keys that are down when the mode changes count only
+  after they were let go.
+- At the bottom a line of keys, the thing in the hand, the changes not saved; the last answer for four seconds. Leaving the program does not ask: `save` is typed.
+
+## How it is made
+
+- `worldlib/src/pointer.rs`, without a renderer: `Pointer` on `Game`. `keys(game, &Input) -> Input` before the game's update takes the mode's clicks and keys out of the input and does what they say; `aim(game)` after it finds what `Game::view`
+  looks at. What the host draws is read from it: the frame's cylinder, the ghost's batch and place, the texts.
+- **The listing is kept.** A look of the console builds the listings of all chunks on its way, 30 to 50 ms. `Editor` keeps them now (`Chunks`), asks `World::touched` for each, and drops the farthest beyond 48. `aim` builds at most one
+  missing listing a frame and shows what it had until the way is complete. The console's commands use the same ones and are quicker for it. The answers do not depend on what is kept.
+- The ghost is built again only when its line or the ground under it changes.
+- worldvk draws the ghost with `draw_dynamic_blend` and the frame as eight corners on the HUD, round the projected cylinder, so that it is seen through leaves and at night.
+- Off, the mode costs nothing and changes no picture.
+
+Checks: `editcheck` drives `Pointer` with scripted `Input`s, every cell of the table and every bullet, and compares the ghost's triangles with those that the chunk (or the cars' group) gets when it is put down.
+`tools/check-edit-play.sh` gets a run that clicks: what was clicked together and saved gives the same picture as the saved file loaded.
