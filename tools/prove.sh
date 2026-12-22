@@ -8,8 +8,8 @@ set -uo pipefail
 P=$(cd "$(dirname "$0")/.." && pwd)
 REPO=${RATTLE_REPO:-/root/rattle}
 R=${PROOF_DIR:-/root/fangproof}
-LIBS="worldgen worldlib flightlib"
-BINS="asteroids demo world worldcheck worldbench radiance flightcheck flightview aircheck"
+LIBS="worldgen worldlib flightlib rollerlib"
+BINS="asteroids demo world worldcheck worldbench radiance flightcheck flightview aircheck walkcheck carcheck housecheck furnishcheck towncheck plantcheck treecheck rattlibcheck bricks roller"
 [ $# -gt 0 ] && BINS="$*"
 
 rm -rf "$R" && mkdir -p "$R/fang" "$R/examples" && cd "$R" || exit 1
@@ -30,8 +30,18 @@ rattle_library(
     visibility = ["//visibility:public"],
 )
 B
+# rattlib is beside fang, not under examples
+mkdir -p rattlib && cp -r "$P/rattlib/src" rattlib/src
+cat > rattlib/BUILD.bazel <<'B'
+load("@rattle//bazel:rules.bzl", "rattle_library")
+rattle_library(
+    name = "rattlib",
+    deps = ["@rattle//library/std", "//fang"],
+    visibility = ["//visibility:public"],
+)
+B
 for lib in $LIBS; do
-  D=""; case $lib in worldlib) D=', "//examples/worldgen", "//examples/flightlib"';; esac
+  D=""; case $lib in rollerlib) D=', "//rattlib"';; worldlib) D=', "//examples/worldgen", "//examples/flightlib"';; esac
   mkdir -p "examples/$lib" && cp -r "$P/examples/$lib/src" "examples/$lib/src"
   cat > "examples/$lib/BUILD.bazel" <<B
 load("@rattle//bazel:rules.bzl", "rattle_library")
@@ -42,10 +52,10 @@ rattle_library(
 )
 B
 done
-TARGETS="//fang"
+TARGETS="//fang //rattlib"
 for ex in $LIBS; do TARGETS="$TARGETS //examples/$ex"; done
 for ex in $BINS; do
-  D=""; case $ex in flight*) D=", \"//examples/flightlib\"";; world) D=", \"//examples/worldgen\", \"//examples/worldlib\", \"//examples/flightlib\"";; aircheck) D=", \"//examples/worldgen\", \"//examples/worldlib\", \"//examples/flightlib\"";; world*) D=", \"//examples/worldgen\"";; esac
+  D=""; case $ex in rattlibcheck|bricks) D=", \"//rattlib\"";; roller) D=", \"//rattlib\", \"//examples/rollerlib\"";; walkcheck|carcheck|housecheck|furnishcheck|towncheck|plantcheck|treecheck) D=", \"//examples/worldgen\", \"//examples/worldlib\", \"//examples/flightlib\"";; flight*) D=", \"//examples/flightlib\"";; world) D=", \"//examples/worldgen\", \"//examples/worldlib\", \"//examples/flightlib\"";; aircheck) D=", \"//examples/worldgen\", \"//examples/worldlib\", \"//examples/flightlib\"";; world*) D=", \"//examples/worldgen\"";; esac
   mkdir -p "examples/$ex" && cp -r "$P/examples/$ex/src" "examples/$ex/src"
   cat > "examples/$ex/BUILD.bazel" <<B
 load("@rattle//bazel:rules.bzl", "rattle_binary")
@@ -57,13 +67,15 @@ B
   TARGETS="$TARGETS //examples/$ex"
 done
 START=$(date +%s)
-bazel build $TARGETS 2>&1 | grep -v -E '^\s+bazel-bin|^\[' | tail -60
+bazel build -k $TARGETS 2>&1 | grep -v -E '^\s+bazel-bin|^\[' | tail -60
 STATUS=${PIPESTATUS[0]}
 END=$(date +%s)
 echo "bazel build exit status: $STATUS; wall time: $((END - START)) s"
 mkdir -p "$P/build"
 for ex in $BINS; do
   f=bazel-bin/examples/$ex/$ex
+  # after a failure a file may be left from an earlier run: ask again for this one alone
+  if [ $STATUS != 0 ] && ! bazel build "//examples/$ex" > /dev/null 2>&1; then echo "NOT PROVED: $ex"; continue; fi
   if [ -f "$f" ]; then cp -f "$f" "$P/build/$ex-proved" && echo "proved: build/$ex-proved"; else echo "NOT PROVED: $ex"; fi
 done
 exit $STATUS

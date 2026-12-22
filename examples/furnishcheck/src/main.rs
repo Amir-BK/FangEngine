@@ -285,7 +285,7 @@ fn reach(geo: &Geo, plan: &HousePlan, w: f64, d: f64, room: i32, boxes: &Vec<R>)
 }
 
 struct Tally {
-    fails: [u32; PROPS.len()],
+    fails: Vec<u32>,
     first: Vec<String>,
 }
 
@@ -367,7 +367,7 @@ fn main() {
     let args: Vec<String> = std::env::args().collect();
     let seeds: u32 = if args.len() > 1 { args[1].parse().expect("a number of seeds") } else { SEEDS };
     let pal = Pal::new();
-    let mut t = Tally { fails: [0; PROPS.len()], first: vec![String::new(); PROPS.len()] };
+    let mut t = Tally { fails: vec![0; PROPS.len()], first: vec![String::new(); PROPS.len()] };
     let wanted: [(&str, u8, u8); 5] = [("bed", ROOM_BEDROOM, BED), ("sofa", ROOM_LIVING, SOFA), ("counter", ROOM_KITCHEN, COUNTER), ("fridge", ROOM_KITCHEN, FRIDGE), ("toilet", ROOM_BATHROOM, TOILET)];
     let plans_of = |mw: i32, st: i32| (0..seeds).map(|s| house_plan(s, mw, st)).collect::<Vec<HousePlan>>();
     for &(name, mw, storeys, sizes) in KINDS.iter() {
