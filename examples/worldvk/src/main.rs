@@ -50,6 +50,7 @@ use worldlib::onslaught::{BUCKETS, POSES};
 use worldlib::world;
 
 mod cardraw;
+mod screen; // the clean overlay of the richer look
 mod trees;
 
 const DEFAULT_WIDTH: i32 = 1280;
@@ -904,6 +905,7 @@ fn run_offscreen(width: i32, height: i32) {
     // the bridge page gives mouse motion in pixels of this frame: keep the angle per physical movement as for a 640-pixel frame
     game.mouse_sens = MOUSE_SENS * 640.0 / (width as f32);
     let mut scene = Scene::new(&game);
+    let mut screen = screen::Screen::new();
     let scale = (width / 640).max(1);
     let mut timing = Timing { on: false, frames: 0, update: 0, upload: 0, record: 0, submit: 0, wait: 0, readback: 0, hud: 0, present: 0, triangles: 0, sim: 0, prepare: 0, pose: 0, fill: 0 };
     if let Ok(v) = std::env::var("FANG_VK_TIMING") {
@@ -917,6 +919,7 @@ fn run_offscreen(width: i32, height: i32) {
         };
         let t = Instant::now();
         game.update(&input);
+        screen.update(&input, &game);
         timing.update += micros(t);
         let t = Instant::now();
         game.update_horde(&input);
@@ -933,6 +936,11 @@ fn run_offscreen(width: i32, height: i32) {
         timing.pose += scene.t_pose;
         timing.fill += scene.t_fill;
 
+        // the richer look draws the words on the GPU, over its finished picture (screen.rs)
+        if gpu.look_on() && !hud_hidden() {
+            screen.draw(&mut gpu, &game, scale);
+        }
+
         if let Err(e) = gpu.end_frame(&mut fb) {
             fail("end_frame", e);
         }
@@ -942,7 +950,7 @@ fn run_offscreen(width: i32, height: i32) {
         timing.triangles += gpu.stats.triangles as u64;
 
         let t = Instant::now();
-        if !hud_hidden() {
+        if !gpu.look_on() && !hud_hidden() {
             game.draw_hud(&mut fb, scale, gpu.stats.triangles as i32);
         }
         timing.hud += micros(t);
@@ -1289,6 +1297,7 @@ fn run_window(width: i32, height: i32, explicit_size: bool) {
     let mut sum_dy: i64 = 0;
     let mut sum_wheel: i64 = 0;
     let mut items: Vec<HudText> = Vec::new();
+    let mut screen = screen::Screen::new();
     let mut stats = WindowStats { frames: 0, stream_us: 0, built: 0, lag_sum: 0.0, lag_max: 0.0, lag_frames: 0, view_tris: 0, view_chunks: 0, build_max_us: 0, air_max_us: 0, filled_frames: 0, plain_sum: 0, plain_max: 0, sum_ms: 0.0, worst_ms: 0.0, poll: 0, game: 0, upload: 0, record: 0, hud: 0, wait: 0, submit: 0, acquire: 0, present: 0, triangles: 0, sim: 0, prepare: 0, pose: 0, fill: 0 };
 
     // the frame-rate line of the HUD, refreshed every quarter of a second
@@ -1427,6 +1436,7 @@ fn run_window(width: i32, height: i32, explicit_size: bool) {
         sum_wheel += input.wheel as i64;
         let t = Instant::now();
         game.update(&input);
+        screen.update(&input, &game);
         let game_us = micros(t);
         // the chunks beyond the 3 x 3: for about stream_ms a frame, the nearest missing one (or the nearest of the wrong variant) first, and at least
         // one; the airfields the view can touch are placed here too, one a frame (a few milliseconds each)
@@ -1488,6 +1498,9 @@ fn run_window(width: i32, height: i32, explicit_size: bool) {
         push_label(&mut items, x + 6 * scale, 76 * scale, scale, &short);
         if hud_hidden() {
             items.clear();
+        } else if gpu.look_on() && !screen.debug {
+            items.clear(); // the richer look: the clean overlay, unless Tab asked for all of this (screen.rs)
+            screen.clean(&mut gpu, &game);
         }
         for it in items.iter() {
             gpu.hud_text(it.x, it.y, it.scale, it.color, &it.text);

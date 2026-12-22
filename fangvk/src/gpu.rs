@@ -28,7 +28,9 @@ use crate::mesh::{HordeInstance, TreeInstance, Vertex, INSTANCE_BYTES, TREE_INST
 use crate::spv;
 use crate::sys::*;
 
+mod glyphs; // the letters of the look's overlay, from strokes of our own
 mod look; // the richer look: shadows, materials, clouds (FANG_VK_LOOK=1)
+mod post; // what the look does to the finished scene (ambient occlusion, glow, grade) and its overlay
 
 static VALIDATION_ERRORS: AtomicU32 = AtomicU32::new(0);
 static VALIDATION_WARNINGS: AtomicU32 = AtomicU32::new(0);
@@ -290,6 +292,7 @@ pub struct Gpu {
     planes: [[f32; 4]; 6],
     dynamic_overflow: bool,
     look: look::Look,
+    post: post::Post,
     pub stats: Stats,
 }
 
@@ -502,6 +505,7 @@ impl Gpu {
             planes: [[0.0f32; 4]; 6],
             dynamic_overflow: false,
             look: look::Look::off(),
+            post: post::Post::off(),
             stats: Stats { triangles: 0, draws: 0, culled: 0, submit_us: 0, wait_us: 0, readback_us: 0, acquire_us: 0, present_us: 0 },
         }
     }
@@ -523,6 +527,7 @@ impl Gpu {
         if let Ok(v) = std::env::var("FANG_VK_LOOK") {
             if v == "1" {
                 self.create_look()?;
+                self.create_post()?;
             }
         }
         if self.windowed {
@@ -1146,6 +1151,7 @@ impl Gpu {
             Err(_) => false,
         };
 
+        self.post_prepare();
         self.create_frame_images()
     }
 
@@ -1164,7 +1170,7 @@ impl Gpu {
             self.msaa_view = mv;
         }
         let aspect = if self.depth_format == FORMAT_D32_SFLOAT { IMAGE_ASPECT_DEPTH_BIT } else { IMAGE_ASPECT_DEPTH_BIT | IMAGE_ASPECT_STENCIL_BIT };
-        let (di, dm, dv) = self.create_image(self.depth_format, s, IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT, aspect)?;
+        let (di, dm, dv) = self.create_image(self.depth_format, s, IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | self.post.depth_usage(), aspect)?;
         self.depth_image = di;
         self.depth_mem = dm;
         self.depth_view = dv;
@@ -1179,6 +1185,7 @@ impl Gpu {
 
     // Releases what create_frame_images and create_framebuffer made (the device is idle).
     fn destroy_frame_targets(&mut self) {
+        self.destroy_post_targets();
         let d = self.device;
         // SAFETY (each call below): the handle is either 0 (a no-op) or was created from this device, which is idle
         unsafe {
@@ -1330,6 +1337,9 @@ impl Gpu {
         let r = unsafe { vkCreateFramebuffer(self.device, &finfo, null(), &mut fb) };
         vk("vkCreateFramebuffer", r)?;
         self.framebuffer = fb;
+        if self.post.on {
+            self.create_post_targets()?; // (a resize: at start the post passes are made later)
+        }
         Ok(())
     }
 
@@ -2722,11 +2732,13 @@ impl Gpu {
             VkClearValue { v: [0.0, 0.0, 0.0, 0.0] },
             VkClearValue { v: [0.0, 0.0, 0.0, 0.0] },
         ];
+        // with the look on the scene goes into a pass of its own, which the post passes read (post.rs)
+        let (scene_pass, scene_target) = self.post_begin(camera.near, camera.far, tan_x, tan_y);
         let rp = VkRenderPassBeginInfo {
             s_type: STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO,
             p_next: null(),
-            render_pass: self.render_pass,
-            framebuffer: self.framebuffer,
+            render_pass: scene_pass,
+            framebuffer: scene_target,
             render_area: VkRect2D { offset: VkOffset2D { x: 0, y: 0 }, extent: VkExtent2D { width: self.width as u32, height: self.height as u32 } },
             clear_value_count: 2,
             p_clear_values: clears.as_ptr(),
@@ -2771,6 +2783,10 @@ impl Gpu {
     // Adds a solid rectangle to the overlay, drawn over the finished picture at the end of the frame. Pixel coordinates are those
     // of the frame (the top left is 0, 0), whatever the size of the window. Drawn in the order they are added.
     pub fn hud_rect(&mut self, x: i32, y: i32, w: i32, h: i32, c: Color) {
+        if self.post.on {
+            self.post_rect(x, y, w, h, c);
+            return;
+        }
         if w <= 0 || h <= 0 || self.hud_verts.len() + 6 > HUD_MAX_VERTICES {
             return;
         }
@@ -2796,6 +2812,10 @@ impl Gpu {
     // Adds text in fang's 5x7 font to the overlay, as the rectangles of its lit pixels: a row of a glyph is one rectangle per run
     // of lit pixels. A pixel of the font is `scale` pixels of the frame; a character advances 6 of them.
     pub fn hud_text(&mut self, x: i32, y: i32, scale: i32, c: Color, text: &str) {
+        if self.post.on {
+            self.post_text(x, y, scale, c, text); // smooth letters in the same cells
+            return;
+        }
         let bytes = text.as_bytes();
         let mut cx = x;
         for i in 0..bytes.len() {
@@ -3156,9 +3176,7 @@ impl Gpu {
             return Err(format!("the framebuffer is {}x{}, the renderer {}x{}", fb.width, fb.height, self.width, self.height));
         }
         let t0 = Instant::now();
-        self.record_overlay();
-        // SAFETY: recording, inside the render pass
-        unsafe { vkCmdEndRenderPass(self.cmd) };
+        self.finish_picture();
         let region = VkBufferImageCopy {
             buffer_offset: 0,
             buffer_row_length: 0,
@@ -3246,9 +3264,7 @@ impl Gpu {
             }
         }
         let t0 = Instant::now();
-        self.record_overlay();
-        // SAFETY: recording, inside the render pass
-        unsafe { vkCmdEndRenderPass(self.cmd) };
+        self.finish_picture();
         if capturing {
             self.record_readback();
         }
@@ -3679,6 +3695,7 @@ impl Drop for Gpu {
             // SAFETY: valid device; nothing can still be using what is destroyed below once the queue is idle
             unsafe { vkDeviceWaitIdle(self.device) };
             self.free_pending();
+            self.destroy_post();
             self.destroy_look();
             let blocks: Vec<Block> = std::mem::take(&mut self.blocks);
             for b in blocks.iter() {

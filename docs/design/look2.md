@@ -73,18 +73,21 @@ PIECE_PARTS in furniture-models.js are ours to port): bed, wardrobe, nightstand,
 
 ### 5. Furniture
 
-Not joined to the world. `worldgen::furnish::furnish(plan, width, depth, seed)` gives the pieces (units in the house frame: x along the plan's i,
+Joined to the walk-in houses (docs/design/houses.md). `worldgen::furnish::furnish(plan, width, depth, seed)` gives the pieces (units in the house frame: x along the plan's i,
 y along j, turn 0 faces +y, then +x, -y, -x), `worldlib::furniture::add_piece(batch, piece, &Place, &Pal)` their meshes, `piece_box(piece)`
 their boxes (heights from the ground floor); only pieces with `blocks` stop a walker (rugs, pictures, mirrors and the lamp on a nightstand
 do not). `examples/furnishcheck` checks the rules over 1000 seeds of each house kind at three sizes; `examples/furnishview` draws a floor
 from above or all kinds in rows. Neither is in the default list of `tools/build-rustc.sh`.
 
-- **Geometry** (walls, widened doors, stair) repeats `housewalk.rs` of branch `houses` as it was on 2026-12-22; `floor_geo` is where to
-  keep the two the same, or to replace one by the other.
-- **Joining** (lead): the house frame's origin in the world is `to_world(a0, f0)`, `ux, uy = (-fy, fx)`, `vx, vy = (fx, fy)`, `z` the ground
-  floor. Door leaves standing open are not known to `furnish`: a leaf flat on a wall passes behind the furniture (4 units are left), a leaf
-  standing free and longer than 45 may cross a piece.
-- **The plan's walls** end on whole cells while the walls they meet stand at half cells, which leaves stubs and slits of up to half a cell.
-  A piece is therefore kept inside its room by its corners as well as by the walls.
 - A room of the planner may be in two parts, each with its own door; the walking test holds for each part. In some houses the walls and
   stair alone do not connect all doors of a room for a body of 14 (furnishcheck prints how many rooms); furniture cuts nothing more.
+
+### 3. The screen
+
+- **Chain** (`fangvk/src/gpu/post.rs`): the scene goes into an image of its own with a sampleable depth, then distance (R32F), occlusion at half size, two blur passes, a glow at quarter size and one composing pass into the old colour image, with the text on top. Readback, resizing and the window blit see the same image as before. With the look off nothing of this is made.
+- **Alpha of the scene** means glow: scenery writes 1, the sun's disc (`sky.frag`, `far.frag`) and the glints (`look.frag`) write less, and it also weakens the occlusion there. A shader that writes another alpha by accident will glow.
+- **Edges**: there was already 4x MSAA; it stays and nothing was added.
+- **Occlusion** takes the share of sky light from how bright the pixel is (a finished picture does not say), reaches 1.2 m and fades out between 84 and 192 m.
+- **Text**: our own strokes (`gpu/glyphs.rs`). The clean screen shows speed and height (plane), km/h (car), the F prompt on foot, the onslaught score and a key hint for 8 s after a change of mode. **Tab** (not H: Tab is already a key on every host) brings back the full debug text. `FANG_VK_HUD=0` still hides everything.
+- **Cost** (RTX 5080 through dzn, 1280x720): about 0.1 to 0.3 ms a frame for the whole chain. Flights, base against this: 5.11 and 5.37 ms, 5.06 and 5.06 ms. Still frames (submit and GPU wait): 2.69 and 2.78 ms, 2.34 and 2.58 ms. The single parts are each under 0.2 ms and cannot be told from noise on a shared machine.
+- **Gaps**: the world has no lit windows, so only the sun and glints glow (the sun was checked; no picture showed a glint strong enough to glow). The occlusion leaves a faint dark patch on a wall beside the end of a porch roof. In free flight the clean screen shows only the hint. The clean plane screen has no throttle or flaps.

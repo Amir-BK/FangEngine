@@ -15,7 +15,9 @@ OUT=$P/fangvk/src/spv.rs
 # name[:DEFINE[:NAME]]: a shader, optionally compiled with a #define under a name of its own (the variants of the richer look)
 for e in world.vert world.frag sky.vert sky.frag hud.vert hud.frag horde.vert far.frag tree.vert \
   look.frag shadow.vert shadow.vert:HORDE:SHADOW_HORDE_VERT world.vert:LOOK:LOOK_WORLD_VERT horde.vert:LOOK:LOOK_HORDE_VERT \
-  tree.vert:LOOK:LOOK_TREE_VERT sky.frag:LOOK:LOOK_SKY_FRAG far.frag:LOOK:LOOK_FAR_FRAG; do
+  tree.vert:LOOK:LOOK_TREE_VERT sky.frag:LOOK:LOOK_SKY_FRAG far.frag:LOOK:LOOK_FAR_FRAG \
+  post_depth.frag post_depth.frag:MS:POST_DEPTH_MS_FRAG post_ao.frag post_blur.frag post_bright.frag post_bloom.frag post_compose.frag \
+  text.vert text.frag; do
   IFS=: read -r f def name <<< "$e"
   glslangValidator -V --target-env vulkan1.0 -I"$P/fangvk/shaders" ${def:+-D$def=1} -o "$T/$f.spv" "$P/fangvk/shaders/$f" > "$T/log" || { cat "$T/log" >&2; exit 1; }
   name=${name:-$(echo "$f" | tr 'a-z.' 'A-Z_')}

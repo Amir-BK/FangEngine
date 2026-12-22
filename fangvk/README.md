@@ -193,6 +193,10 @@ A full-screen "far terrain" pass that ray-marches a height map and a colour map 
 - **Smooth ground.** A batch may carry a colour and a normal for its first vertices (`Batch::smooth_colors`, `smooth_normals`); `push_batch` uses them. The software renderer ignores them and the material.
 - **One light.** `look.glsl` (sun, sky light, clouds, haze, tone curve, the ground's wide patches) is included by the scenery's, the sky's and the far pass's shaders. The noise repeats every 4096 units (12 km), a power of two, so nothing jumps when the coordinates wrap.
 - **Shaders.** `tools/shaders.sh` compiles the same sources with `-DLOOK` for the twins (`LOOK_*` in `spv.rs`).
+- **After the scene** (`fangvk/src/gpu/post.rs`, `post_*.frag`). The scene goes into an image of its own with a depth that can be sampled, resolved from the same 4x MSAA as before (no second antialiasing). Then: the distance of each pixel (of the farthest sample, so the rim against the sky stays clean), ambient occlusion at half size with a depth-aware blur, fading out between 84 and 192 m, a glow at quarter size, and one pass that puts it together with the colour grade. The text goes on last.
+- **Alpha of the scene image.** A scenery shader writes alpha 1. Less than 1 means "this glows" (1 - alpha is the strength; the sun and glints), and it also weakens the occlusion there. A new shader that writes something else will glow by accident.
+- **Switches.** `FANG_VK_AO=0`, `FANG_VK_BLOOM=0`, `FANG_VK_GRADE=0`. `FANG_VK_HUD=0` still hides all text.
+- **Text.** `gpu/glyphs.rs` holds the letters as strokes and makes a distance image at start; `text.vert`/`text.frag` draw them. `hud_text` and `hud_rect` use it when the look is on; `hud_label` draws proportional text.
 
 ## Distant trees
 
