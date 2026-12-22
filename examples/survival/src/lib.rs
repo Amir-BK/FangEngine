@@ -1,0 +1,13 @@
+// survival - the rules of the survival game (docs/design/survival.md): items, the bag, needs, weapons, zombie kinds, senses, loot
+// tables and the night, as pure functions and small structs of plain values. No world, no drawing, no clock, no hidden random
+// numbers: whatever a rule needs is passed in. The glue that asks the world and owns the state is worldlib's survive*.rs.
+// Lengths are the game units of ZombieGame and of the world (the figure is 60 tall), times are seconds.
+
+pub mod bag;
+pub mod foe;
+pub mod item;
+pub mod loot;
+pub mod needs;
+pub mod night;
+pub mod senses;
+pub mod weapon;

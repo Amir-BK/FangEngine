@@ -149,6 +149,49 @@ pub struct Tracer {
 
 // One figure to draw: its place in the renderer's coordinates (rotation, one uniform scale, translation), the colour it
 // multiplies the mesh's by and the bucket of the posed mesh it is an instance of.
+// One figure to draw, whoever keeps it: the onslaught's zombies and the survival game's go the same way (prepare_figures).
+#[derive(Clone, Copy)]
+pub struct Figure {
+    pub x: f64,      // world game units
+    pub y: f64,
+    pub z: f64,      // the feet
+    pub yaw: f32,    // looks along (-sin yaw, -cos yaw)
+    pub lean: f32,   // radians, + forwards; -HALF_PI lies on its back
+    pub kind: u8,    // WALKER, RUNNER or BRUTE: the build and the size
+    pub variant: u8, // 0..4: the tint
+    pub pose: u8,    // one of the POSES (walk_pose, attack_pose, death_pose)
+    pub id: u32,     // whose it is: the dressed look keeps to it
+}
+
+// The pose of a walking (or, `jog`, running) figure `phase` (0..1) through its cycle.
+pub fn walk_pose(jog: bool, phase: f32) -> u8 {
+    if jog {
+        (POSE_JOG + ((phase * (JOG_POSES as f32)) as usize) % JOG_POSES) as u8
+    } else {
+        (POSE_WALK + ((phase * (WALK_POSES as f32)) as usize) % WALK_POSES) as u8
+    }
+}
+
+// The pose and the lean of an attack `phase` (0..1) through its swing.
+pub fn attack_pose(phase: f32) -> u8 {
+    (POSE_ATTACK + ((phase * (ATTACK_POSES as f32)) as usize) % ATTACK_POSES) as u8
+}
+
+pub fn attack_lean(phase: f32) -> f32 {
+    0.12 + 0.24 * sin(phase * TWO_PI)
+}
+
+// The pose of one that is falling (`n` any number: there are DEATH_POSES of them) and its lean `u` (0..1) through the fall.
+pub fn death_pose(n: u32) -> u8 {
+    (POSE_DEATH + (n as usize) % DEATH_POSES) as u8
+}
+
+pub fn death_lean(u: f32) -> f32 {
+    let u = clampf(u, 0.0, 1.0);
+    let ease = 1.0 - (1.0 - u) * (1.0 - u);
+    -HALF_PI * ease
+}
+
 #[derive(Clone, Copy)]
 pub struct Instance {
     pub model: Mat4,
@@ -205,6 +248,7 @@ pub struct Onslaught {
     pub instances: Vec<Instance>,
     pub bucket_start: Vec<u32>,
     stage: Vec<Instance>,
+    figures: Vec<Figure>, // what this frame's list is laid out from
     pub drawn: i32,
     pub culled: i32,
     pub poses_used: i32,
@@ -375,12 +419,21 @@ impl Onslaught {
             instances: Vec::new(),
             bucket_start: bucket_start,
             stage: Vec::new(),
+            figures: Vec::new(),
             drawn: 0,
             culled: 0,
             poses_used: 0,
             slid: 0,
             obs_scratch: Vec::new(),
         }
+    }
+
+    // Walk (or, `jog`, run) cycles a second for a figure of size `scale` that moves at `speed` game units a second, so that its feet
+    // do not slide: what another game adds to its figures' phase.
+    pub fn cycle_rate(&self, jog: bool, speed: f32, scale: f32) -> f32 {
+        let clip = if jog { rigdata::CLIP_JOG } else { rigdata::CLIP_WALK };
+        let natural = if jog { self.nat_jog } else { self.nat_walk };
+        clampf(speed / (natural * scale), 0.3, 2.6) / self.clips[clip].duration()
     }
 
     // The dressed crowd on or off (the richer look). It changes what is drawn, never what happens.
@@ -978,36 +1031,54 @@ impl Onslaught {
     // Builds this frame's instances: every figure inside the view and the fog (`fog_end` is the distance past which
     // everything is fog colour; (ox, oy) is the renderer's origin in game units), sorted by bucket.
     pub fn prepare(&mut self, ox: f64, oy: f64, cull: &CullView, fog_end: f32) {
-        self.stage.clear();
-        self.drawn = 0;
-        self.culled = 0;
-        self.poses_used = 0;
+        self.figures.clear();
         if !self.on {
-            self.instances.clear();
-            for b in 0..(BUCKETS + 1) {
-                self.bucket_start[b] = 0;
-            }
+            self.lay_out(ox, oy, cull, fog_end);
             return;
         }
         let n = self.zs.len();
         for i in 0..n {
             let z = self.zs[i];
-            let kind = z.kind as usize;
-            let mut pose = if kind == RUNNER { POSE_JOG + ((z.phase * (JOG_POSES as f32)) as usize) % JOG_POSES } else { POSE_WALK + ((z.phase * (WALK_POSES as f32)) as usize) % WALK_POSES };
+            let mut pose = walk_pose(z.kind as usize == RUNNER, z.phase);
             let mut lean = 0.0f32;
             if z.engaged {
-                pose = POSE_ATTACK + ((z.attack_phase * (ATTACK_POSES as f32)) as usize) % ATTACK_POSES;
-                lean = 0.12 + 0.24 * sin(z.attack_phase * TWO_PI);
+                pose = attack_pose(z.attack_phase);
+                lean = attack_lean(z.attack_phase);
             } else if z.stagger > 0.0 {
                 lean = -0.4 * z.stagger / STAGGER;
             }
-            self.place(ox, oy, cull, fog_end, z.x, z.y, z.z, z.yaw, lean, kind, z.variant as usize, pose, z.id);
+            self.figures.push(Figure { x: z.x, y: z.y, z: z.z, yaw: z.yaw, lean: lean, kind: z.kind, variant: z.variant, pose: pose, id: z.id });
         }
         for g in 0..self.ghosts.len() {
             let h = self.ghosts[g];
-            let u = clampf(h.t / h.life, 0.0, 1.0);
-            let ease = 1.0 - (1.0 - u) * (1.0 - u);
-            self.place(ox, oy, cull, fog_end, h.x, h.y, h.z, h.yaw, -HALF_PI * ease, h.kind as usize, h.variant as usize, h.pose as usize, h.id);
+            self.figures.push(Figure { x: h.x, y: h.y, z: h.z, yaw: h.yaw, lean: death_lean(h.t / h.life), kind: h.kind, variant: h.variant, pose: h.pose, id: h.id });
+        }
+        self.lay_out(ox, oy, cull, fog_end);
+    }
+
+    // The draw list of another game's figures, in place of prepare(): the same poses, buckets and instances. `tracers` are the
+    // shots to draw this frame. Call only while the onslaught is off (stop() empties the list again).
+    pub fn prepare_figures(&mut self, figures: &[Figure], tracers: &[Tracer], ox: f64, oy: f64, cull: &CullView, fog_end: f32) {
+        self.figures.clear();
+        for i in 0..figures.len() {
+            self.figures.push(figures[i]);
+        }
+        self.tracers.clear();
+        for i in 0..tracers.len() {
+            self.tracers.push(tracers[i]);
+        }
+        self.lay_out(ox, oy, cull, fog_end);
+    }
+
+    // The instances of `figures` that are in view, sorted by bucket.
+    fn lay_out(&mut self, ox: f64, oy: f64, cull: &CullView, fog_end: f32) {
+        self.stage.clear();
+        self.drawn = 0;
+        self.culled = 0;
+        self.poses_used = 0;
+        for i in 0..self.figures.len() {
+            let f = self.figures[i];
+            self.place(ox, oy, cull, fog_end, f.x, f.y, f.z, f.yaw, f.lean, f.kind as usize, f.variant as usize, f.pose as usize, f.id);
         }
         // sort by bucket (a counting sort, so equal buckets keep their order)
         for b in 0..(BUCKETS + 1) {
@@ -1077,7 +1148,7 @@ impl Onslaught {
     // drawn once per instance. With `naive` set every figure is skinned on its own instead (the way a single character is
     // drawn), which is what sharing poses saves.
     pub fn draw(&mut self, r: &mut Renderer, ox: f64, oy: f64) {
-        if !self.on {
+        if !self.on && self.instances.is_empty() && self.tracers.is_empty() {
             return;
         }
         for b in 0..BUCKETS {

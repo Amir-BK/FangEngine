@@ -245,7 +245,8 @@ impl Daylight {
         let time = std::env::var("FANG_TIME").ok();
         let day = std::env::var("FANG_DAY").ok();
         if !look {
-            if time.is_some() || day.is_some() {
+            // survival has a clock of its own that reads them too
+            if (time.is_some() || day.is_some()) && !crate::env_on("FANG_SURVIVAL") {
                 eprintln!("worldvk: FANG_TIME and FANG_DAY need the richer look (FANG_VK_LOOK=1)");
             }
             return d;
@@ -282,6 +283,12 @@ impl Daylight {
             }
             None => false,
         }
+    }
+
+    // The hour is kept elsewhere (survival's clock): the light takes it, every frame.
+    pub fn follow(&mut self, hour: f32) {
+        self.hours = hour;
+        self.on = true;
     }
 
     // Once a frame: the key and the passing of the day.

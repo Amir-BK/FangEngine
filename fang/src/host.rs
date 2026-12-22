@@ -17,7 +17,8 @@
 // example), 15 Escape (the window path only: the bridge page never sends it, and `Input` does not carry it).
 // Bits 16..29 (new in v2): F board / leave a vehicle, G landing gear / spare, R, V camera view, B brakes, 1 2 3 4, Tab, PageUp,
 // PageDown, comma, period. Bit 30 (new, without renumbering anything): Ctrl (either one; throttle down aboard an aircraft). Bits 31 and 32: A and D, set
-// together with left and right, for a game where they do something else than the arrows (strafing). Bits 33..63 are unassigned.
+// together with left and right, for a game where they do something else than the arrows (strafing). Bits 33..39: I, 5 6 7 8 9, M
+// (the survival game of the world example). Bits 40..63 are unassigned.
 
 use std::io::{Read, Write};
 
@@ -60,6 +61,13 @@ pub const KEY_PERIOD: u64 = 1 << 29;
 pub const KEY_CTRL: u64 = 1 << 30;
 pub const KEY_A: u64 = 1 << 31; // with KEY_LEFT: it was A, not the arrow
 pub const KEY_D: u64 = 1 << 32; // with KEY_RIGHT
+pub const KEY_I: u64 = 1 << 33;
+pub const KEY_5: u64 = 1 << 34;
+pub const KEY_6: u64 = 1 << 35;
+pub const KEY_7: u64 = 1 << 36;
+pub const KEY_8: u64 = 1 << 37;
+pub const KEY_9: u64 = 1 << 38;
+pub const KEY_M: u64 = 1 << 39;
 
 // The mouse button bits.
 pub const BUTTON_LEFT: u8 = 1;

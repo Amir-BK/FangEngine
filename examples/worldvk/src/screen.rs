@@ -9,6 +9,8 @@ use fangvk::gpu::Gpu;
 use worldlib::game::{speed_kmh, Game, HudText};
 use worldlib::onslaught;
 
+use crate::survhud::SurvHud;
+
 const HINT_SECONDS: f32 = 8.0; // the keys are shown this long ...
 const HINT_FADE: f32 = 2.0; // ... and then fade over this long
 
@@ -18,9 +20,9 @@ const CAR: i32 = 2;
 const PLANE: i32 = 3;
 
 // Plain on purpose: white and light grey, and red for what has gone wrong.
-const WHITE: Color = Color { r: 255, g: 255, b: 255 };
+pub const WHITE: Color = Color { r: 255, g: 255, b: 255 };
 const GREY: Color = Color { r: 200, g: 200, b: 200 };
-const RED: Color = Color { r: 255, g: 80, b: 70 };
+pub const RED: Color = Color { r: 255, g: 80, b: 70 };
 
 const KEY_GAP: i32 = 5; // font pixels between a key and what it does, and to the next key
 const PAIR_GAP: i32 = 12;
@@ -31,15 +33,17 @@ pub struct Screen {
     mode: i32,
     since: f32, // seconds of game time in this mode
     items: Vec<HudText>,
+    survival: SurvHud,
 }
 
 impl Screen {
     pub fn new() -> Screen {
-        Screen { debug: false, prev_tab: false, mode: -1, since: 0.0, items: Vec::new() }
+        Screen { debug: false, prev_tab: false, mode: -1, since: 0.0, items: Vec::new(), survival: SurvHud::new() }
     }
 
     // Once a frame, after the game's update.
-    pub fn update(&mut self, input: &Input, game: &Game) {
+    pub fn update(&mut self, input: &Input, game: &mut Game) {
+        self.survival.update(input, game);
         if input.tab() && !self.prev_tab {
             self.debug = !self.debug;
         }
@@ -113,6 +117,7 @@ impl Screen {
         if game.onslaught.on {
             score(gpu, game, u);
         }
+        self.survival.draw(gpu, game, u);
         let shown = 1.0 - ((self.since - HINT_SECONDS) / HINT_FADE).max(0.0);
         if shown <= 0.0 {
             return;
@@ -121,6 +126,8 @@ impl Screen {
             keys(gpu, u, shown, &["W S", "pitch", "A D", "roll", "Q E", "rudder", "Shift Ctrl", "throttle", "Space", "brakes", "F", "leave", ".", "time", "Tab", "info"]);
         } else if self.mode == CAR {
             keys(gpu, u, shown, &["W S", "drive and brake", "A D", "steer", "Space", "handbrake", "F", "get out", ".", "time", "Tab", "info"]);
+        } else if self.mode == WALK && game.survival.is_some() {
+            keys(gpu, u, shown, &["WASD", "move", "Shift", "sprint", "Left", "attack", "C", "sneak", "E", "use", "I", "bag", "F1", "console", "Tab", "info"]);
         } else if self.mode == FLY {
             keys(gpu, u, shown, &["WASD", "move", "Shift", "up", "X", "down", "Space", "fast", "C", "walk", "F1", "console", ".", "time", "Tab", "info"]);
         } else if game.world.airfield {
@@ -140,7 +147,7 @@ fn nearest(v: f32) -> i32 {
 }
 
 // A font pixel's size for text whose capitals are about `cap` pixels high.
-fn size(cap: f32) -> i32 {
+pub fn size(cap: f32) -> i32 {
     ((cap / 7.0 + 0.5) as i32).max(1)
 }
 
@@ -154,14 +161,14 @@ fn measure(gpu: &mut Gpu, x: i32, base: i32, u: f32, number: &str, unit: &str) -
 }
 
 // Large text in the middle of the frame, its foot at `base`.
-fn banner(gpu: &mut Gpu, base: f32, cap: f32, color: Color, text: &str) {
+pub fn banner(gpu: &mut Gpu, base: f32, cap: f32, color: Color, text: &str) {
     let scale = size(cap);
     let x = (gpu.width() - gpu.hud_label_width(scale, text)) / 2;
     gpu.hud_label(x, base as i32 - 7 * scale, scale, color, 1.0, text);
 }
 
 // A key and what it does, in the middle.
-fn prompt(gpu: &mut Gpu, base: i32, u: f32, key: &str, what: &str) {
+pub fn prompt(gpu: &mut Gpu, base: i32, u: f32, key: &str, what: &str) {
     let scale = size(21.0 * u);
     let kw = gpu.hud_label_width(scale, key) + 6 * scale;
     let x = (gpu.width() - kw - gpu.hud_label_width(scale, what)) / 2;

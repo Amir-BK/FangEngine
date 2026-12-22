@@ -88,3 +88,46 @@ The rules of [round3.md](round3.md) hold (dialect, only our own work, no visible
 - Checks: `build-vk-rustc.sh`, `check-frames.sh`, `survivalcheck`, and walkcheck, carcheck when you touch what they cover. With the switch off nothing changes; say how you know.
 - Cost: with 120 zombies awake the survival step stays under 1 ms, and no single frame over 3 ms because of it.
 - Leave "As built" here under a heading of your own, everything committed on your branch.
+
+## As built: wave 0
+
+The frame is in: `FANG_SURVIVAL=1` in `world` and `worldvk` puts the player on foot where the camera is (the start, or `FANG_VK_START`), with ten walkers in front who come one after another and bite;
+fists kill them; health, death, Enter for a new life. `examples/survivalcheck` checks the wiring (`EXAMPLES=survivalcheck bash tools/wsl.sh tools/build-rustc.sh`), one file per slice: a slice adds its checks to its own.
+It checks that the parts are connected, not the balance: ten walkers beat a player who only stands and swings (stamina gives out after eight blows).
+
+### How it is put together
+
+- `Game::survival: Option<Survival>`; `Game::enable_survival()`. `Game::update_horde` runs `Survival::step` and returns: the onslaught never runs. `Game::update` asks `Survival::gait(input) -> Gait` (walk, sprint, strafing, mouse look,
+  close camera, facing, halt) and leaves seed change, C, G and T alone; the console has `time`, `fly`, `give WORD [N]`, `heal`, `night` (words: `item::WORDS`).
+- `Survival::step(input, world, cars, flight, crowd, ch, boom, cam)`: the design's arguments, plus `crowd: &Onslaught` (`cycle_rate`, so that feet do not slide) and `cam` (the aim ray). In order: the windows' `Action`s and this file's own keys
+  (C, I, X, 1 to 9), the clock, the needs, `foes_step`, then on foot and alive `fight_step`, `loot_step`, and `night_step`; then death. `events` is cleared first.
+- What a slice's step gets: `Step { dt, keys: Keys, aim: Aim, world: &mut World, crowd, cars, flight, ch, boom }`. `self.player: Player` has position, yaw, moving, sprinting, sneaking, aiming, on_foot, indoors.
+- Each glue file is one `impl Survival` block and the state struct of its field (`foes`, `fight`, `loot`, `night`), so a slice may call another's methods through `self` and add fields to its own struct freely.
+- Drawing: `Survival::figures` into `Onslaught::prepare_figures(figures, tracers, ox, oy, cull, fog_end)`, used by both binaries; `Survival::props(ox, oy, batch)` (triangles for things with no mesh of their own) is drawn by
+  `world` and by `worldvk/src/held.rs`. `Screen` owns `survhud::SurvHud` (`update(input, &mut Game)`, `draw(gpu, game, u)`). The software world shows `Survival::report` and `use_prompt` through `Game::hud_items`.
+- `World::sight_blocked(a, b, scratch) -> Option<f64>`: the share of the way from a to b (0 to 1) at which the line is stopped. Fences, hedges, the windsock pole, furniture, door leaves and the ground do not stop it
+  (`Survival::aim` walks the ground itself; a slice that needs the ground to hide something must too). `Clock` is `worldlib/src/clock.rs`; night is `survival::night`.
+
+### Signatures the slices fill in
+
+The bodies are the simplest that work. Public fields are part of the contract; add, do not rename.
+
+| File | Has |
+|---|---|
+| `needs.rs` | `Needs { health, food, water, stamina, winded, bleeding, .. }`: `new`, `tick(dt, Exertion) -> f64` (damage), `dead`, `hurt(f64)`, `bleed`, `can_sprint`, `can_swing(factor)`, `spend(f64)`, `consume(ItemDef) -> Consumed` |
+| `item.rs` | the ids (`BEANS` .. `DIRTY_CLOTHES`, `COUNT`), `ItemDef { name, kind, stack, pickup, food, water, heal, stops_bleeding, weapon }`, `def(id)`, `WORDS`, `find(word)`, `random_food(shop, roll)` (stub: beans) |
+| `bag.rs` | `Stack { item, count }`, `Bag { slots }`: `new`, `slot(i)`, `add -> u16`, `count -> u32`, `spend -> u32`, `take(i)`, `move_slot`, `use_slot(i, needs)`, `hotbar(n)`, `press(n, hand, needs)`, `clear` |
+| `foe.rs` | kinds `WALKER FERAL POLICE SOLDIER BRUTE`, `FoeDef`, `Attack`, `def`, `live_kind`, `roll_kind`, `per_chunk(habitat)`, `AWAKE_CAP`, `BITE_GAP`, `INTERRUPT_DELAY` |
+| `senses.rs` | `Mind`, the radii and times, `sight_range(sneaking, light)`, `in_view`, `hears`, `footstep_radius` |
+| `survive_foes.rs` | `Zombie`, `Move`, `Noise`, `Foes { list, noises, stored }`: `new(seed)`, `spawn(kind, x, y, z, yaw, mind, pack) -> id`, `awake`, `alive`, `noise(x, y, z, radius)`, `ray_hit(from, dir, reach)`; `Survival`: `foes_start(world, x, y, yaw)`, `foes_step`, `hurt_zombie(world, i, damage, bullet, from_x, from_y, stagger, push) -> bool`, `foes_figures` |
+| `weapon.rs` | `FISTS .. RIFLE`, `WeaponDef`, `def`, `of_item`, `reload_amount`, `blow_reaches`, `BULLET_SPEED` |
+| `survive_fight.rs` | `Fight { cooldown, reload_left, loaded, swung, shot, tracers, rng }`; `Survival`: `rounds() -> (loaded, reserve)`, `cycle_weapon(dir)`, `fight_step` |
+| `held.rs` | `Held::new`, `draw(gpu, game)` (draws the props; the weapon in the hand is to come) |
+| `loot.rs` | times and reaches, the container pieces of `furnish.rs`, `searchable`, `container_name`, `contents(seed, piece, room, out)`, `body_contents(seed, kind, out)` |
+| `survive_loot.rs` | `Ground`, `Search`, `Container`, `Loot { ground, search, container }`; `Survival`: `loot_step`, `use_prompt`, `search_progress`, `drop_stack(stack, x, y, z)`, `take_from_container(i)`, `take_all`, `close_container`, `loot_props` |
+| `night.rs` | the hours, `is_night`, `sight_scale(hour)`, `pack_size(night)`, `pulse_size(night, p)`, `PULSE_AT`, `pack_kind(night, roll)`, the distances and arc |
+| `survive_night.rs` | `Night { nights, lived, rng, .. }`; `Survival::night_step(step, turn: clock::Turn)` |
+| `survhud.rs` | `SurvHud::new`, `update(input, &mut Game)`, `draw(gpu, game, u)`; asks with `Survival::act(Action)`: `Select Use Hold Move Drop Take TakeAll Close` |
+
+Not in wave 0: senses (the walkers just know where the player is), searching cupboards and bodies, pellets and spread, the pack's pulses, windows for the bag, a weapon in the hand, footstep noise, the population per chunk, a falling player.
+`build.sh`, `build-vk.sh` and `prove.sh` have the crate added but were not run (the lead runs the Rattle compiler and the proofs).

@@ -73,9 +73,16 @@ const BITS = {
   PageDown: 2 ** 27,
   Comma: 2 ** 28,
   Period: 2 ** 29,
+  KeyI: 2 ** 33,                        // the survival game of the world: the bag, the hotbar's 5 to 9, the map
+  Digit5: 2 ** 34,
+  Digit6: 2 ** 35,
+  Digit7: 2 ** 36,
+  Digit8: 2 ** 37,
+  Digit9: 2 ** 38,
+  KeyM: 2 ** 39,
   ControlLeft: 2 ** 30, ControlRight: 2 ** 30,   // throttle down aboard an aircraft (bit 30; Ctrl plus another key is the browser's, see CTRL_KEYS)
 };
-const LEGEND = 'Arrows/WASD move   Shift thrust   Space fire   Enter restart   X brake   (world: C camera, A/D or Q/E strafe, - + view distance, O onslaught, T organic towns; mouse: look, wheel = fly speed; aircraft: W/S pitch, A/D roll, Q/E rudder, Shift/Ctrl/PgUp/PgDn/wheel throttle, Space brakes, R flaps, V view, B assist, F board / leave)   other keys: F G R V B 1-4 Tab PgUp PgDn , .';
+const LEGEND = 'Arrows/WASD move   Shift thrust   Space fire   Enter restart   X brake   (world: C camera, A/D or Q/E strafe, - + view distance, O onslaught, T organic towns; mouse: look, wheel = fly speed; aircraft: W/S pitch, A/D roll, Q/E rudder, Shift/Ctrl/PgUp/PgDn/wheel throttle, Space brakes, R flaps, V view, B assist, F board / leave)   other keys: F G R V B I M 1-9 Tab PgUp PgDn , .';
 
 const held = new Set();          // physical key codes currently down
 let ws = null;

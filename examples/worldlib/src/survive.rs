@@ -1,0 +1,578 @@
+// survive - the survival game in the world (docs/design/survival.md), FANG_SURVIVAL=1: its state (Survival) and the step that moves
+// it on. The rules are in the crate `survival` (no world there); this file and survive_foes, survive_fight, survive_loot and
+// survive_night ask the world questions and call them. Each of those four is one `impl Survival` block with its own part of the
+// state. Nothing here runs with the switch off. A run is decided by the seed and the input: no clock, no hashed order.
+//
+// One step (Game::update_horde, after the figure has moved): the screen's queued actions, the keys, the clock, the needs, then
+// foes, fight, loot, night, and death. `events` holds what happened in that step, for the screen, sound and checks.
+
+use fang::batch::Batch;
+use fang::host::{Input, BUTTON_LEFT, BUTTON_RIGHT, KEY_1, KEY_2, KEY_3, KEY_4, KEY_5, KEY_6, KEY_7, KEY_8, KEY_9, KEY_BRAKE, KEY_C, KEY_E, KEY_I, KEY_R, KEY_THRUST};
+use fang::math::{cos, sin};
+use survival::bag::{Bag, Stack};
+use survival::item;
+use survival::needs::{Consumed, Exertion, Needs};
+use survival::weapon;
+
+use crate::cars::Cars;
+use crate::character::{Boom, Character};
+use crate::clock::Clock;
+use crate::flight::Flight;
+use crate::game::Cam;
+use crate::obstacle::Obstacle;
+use crate::onslaught::{Figure, Onslaught, Tracer};
+use crate::survive_fight::Fight;
+use crate::survive_foes::Foes;
+use crate::survive_loot::Loot;
+use crate::survive_night::Night;
+use crate::world::World;
+
+pub const CHEST: f64 = 42.0; // game units above the feet: where blows and shots come from and go to
+pub const AIM_RANGE: f64 = 2800.0; // as far as the ray through the middle of the frame is followed
+const MAX_DT: f64 = 0.1;
+const HOTBAR_KEYS: [u64; 9] = [KEY_1, KEY_2, KEY_3, KEY_4, KEY_5, KEY_6, KEY_7, KEY_8, KEY_9];
+
+// What happened. `x, y, z` is where, `amount` what it says below.
+#[derive(Clone, Copy, PartialEq)]
+pub enum EventKind {
+    Shot,         // amount: the weapon
+    Swing,        // the weapon
+    Dry,          // the trigger on an empty gun: the weapon
+    Reload,       // a reload began: the weapon
+    Reloaded,     // rounds that went in
+    Hit,          // a zombie was hit: the damage
+    Hurt,         // the player was hurt, x y z is who did it: the damage
+    Noticed,      // a zombie noticed the player: its kind
+    Attack,       // a zombie began a wind-up: its kind
+    ZombieDied,   // its kind
+    Door,         // a door opened or closed: 1 open, 0 closed
+    SearchStarted,
+    SearchDone,   // how many things were found
+    PickedUp,     // the item
+    Used,         // the item eaten, drunk or used
+    Dropped,      // the item
+    NightWarning, // dusk: the night's number
+    NightFalls,   // the night's number
+    Pack,         // part of the night's pack arrived: how many
+    Dawn,         // nights lived through
+    PlayerDied,   // zombies killed
+}
+
+#[derive(Clone, Copy)]
+pub struct Event {
+    pub kind: EventKind,
+    pub x: f64,
+    pub y: f64,
+    pub z: f64,
+    pub amount: f64,
+}
+
+// What the bag and container windows ask for (Survival::act): applied at the start of the next step.
+#[derive(Clone, Copy)]
+pub enum Action {
+    Select(usize),      // a pocket, in the bag window (X drops it)
+    Use(usize),         // eat, drink or dress with what is in a pocket
+    Hold(usize),        // take a pocket's thing in hand
+    Move(usize, usize), // a stack from one pocket to another
+    Drop(usize),
+    Take(usize),        // one thing of the open container
+    TakeAll,
+    Close,              // the windows
+}
+
+// The player as the rules see it this step.
+#[derive(Clone, Copy)]
+pub struct Player {
+    pub x: f64,
+    pub y: f64,
+    pub z: f64, // the feet
+    pub yaw: f32,
+    pub moving: bool,
+    pub sprinting: bool,
+    pub sneaking: bool,
+    pub aiming: bool,
+    pub on_foot: bool, // false in a car or the plane: nothing bites, and no blows, shots or searching
+    pub indoors: bool,
+}
+
+// The keys of this step by what they mean (the windows, when open, take the mouse).
+#[derive(Clone, Copy)]
+pub struct Keys {
+    pub attack: bool,     // the left button held
+    pub attack_now: bool, // pressed this step
+    pub aim: bool,        // the right button held
+    pub reload: bool,     // R pressed this step
+    pub interact: bool,   // E pressed this step
+    pub interact_held: bool,
+    pub wheel: i32,       // notches, + away from the user
+}
+
+// The ray through the middle of the frame, for blows and shots.
+#[derive(Clone, Copy)]
+pub struct Aim {
+    pub chest: [f64; 3],  // the figure's chest: where they come from
+    pub dir: [f64; 3],    // unit, from the chest to `target`
+    pub eye: [f64; 3],    // the camera
+    pub look: [f64; 3],   // unit, the camera's forward
+    pub target: [f64; 3], // what the camera's ray first meets (world only, not zombies), else AIM_RANGE along it
+}
+
+// What a slice's step is given.
+pub struct Step<'a> {
+    pub dt: f64,
+    pub keys: Keys,
+    pub aim: Aim,
+    pub world: &'a mut World,
+    pub crowd: &'a Onslaught, // the drawer: cycle_rate, for the figures' phases
+    pub cars: Option<&'a Cars>,
+    pub flight: Option<&'a Flight>,
+    pub ch: &'a mut Character,
+    pub boom: &'a mut Boom,
+}
+
+// How Game::update moves the figure and the camera this frame.
+#[derive(Clone, Copy)]
+pub struct Gait {
+    pub walk: bool,        // Character::step's walk and sprint
+    pub sprint: bool,
+    pub strafe_keys: bool, // Q and E strafe (in survival E is "use"; A and D always strafe)
+    pub look: bool,        // the mouse turns the camera
+    pub inspect: bool,     // the close camera
+    pub face_camera: bool, // the figure faces where the camera looks
+    pub halt: bool,        // it does not move
+}
+
+impl Gait {
+    // The world without survival.
+    pub fn plain(input: &Input) -> Gait {
+        Gait { walk: input.thrust(), sprint: input.fire(), strafe_keys: true, look: true, inspect: input.brake(), face_camera: false, halt: false }
+    }
+}
+
+pub struct Survival {
+    pub needs: Needs,
+    pub bag: Bag,
+    pub hand: usize,     // the pocket in hand
+    pub selected: usize, // the pocket marked in the bag window
+    pub bag_open: bool,
+    pub sneaking: bool,
+    pub dead: bool,
+    pub seconds: f64, // lived
+    pub kills: u32,
+    pub clock: Clock,
+    pub clock_at_start: Clock, // what a new life starts with
+    pub player: Player,
+    pub events: Vec<Event>, // of the last step
+    pub foes: Foes,
+    pub fight: Fight,
+    pub loot: Loot,
+    pub night: Night,
+    pub seed: u32, // from the world's seed: what loot and the rest are drawn from
+    pub scratch: Vec<Obstacle>,
+    actions: Vec<Action>,
+    prev_keys: u64,
+    prev_buttons: u8,
+}
+
+fn distance(a: [f64; 3], b: [f64; 3]) -> f64 {
+    let dx = b[0] - a[0];
+    let dy = b[1] - a[1];
+    let dz = b[2] - a[2];
+    (dx * dx + dy * dy + dz * dz).sqrt()
+}
+
+impl Survival {
+    // A new life in this world. Call start() next.
+    pub fn new(world: &World) -> Survival {
+        let mut key = world.seed.key();
+        key.word("survival");
+        let seed = key.hash();
+        Survival {
+            needs: Needs::new(),
+            bag: Bag::new(),
+            hand: 0,
+            selected: 0,
+            bag_open: false,
+            sneaking: false,
+            dead: false,
+            seconds: 0.0,
+            kills: 0,
+            clock: Clock::new(),
+            clock_at_start: Clock::new(),
+            player: Player { x: 0.0, y: 0.0, z: 0.0, yaw: 0.0, moving: false, sprinting: false, sneaking: false, aiming: false, on_foot: true, indoors: false },
+            events: Vec::new(),
+            foes: Foes::new(seed ^ 0x2f0e5),
+            fight: Fight::new(seed ^ 0xf1647),
+            loot: Loot::new(),
+            night: Night::new(seed ^ 0x2167),
+            seed: seed,
+            scratch: Vec::new(),
+            actions: Vec::new(),
+            prev_keys: 0,
+            prev_buttons: 0,
+        }
+    }
+
+    // The player stands at (x, y, z) looking along `yaw`, in a world that is streamed round it.
+    pub fn start(&mut self, world: &World, x: f64, y: f64, z: f64, yaw: f32) {
+        self.player.x = x;
+        self.player.y = y;
+        self.player.z = z;
+        self.player.yaw = yaw;
+        self.foes_start(world, x, y, yaw);
+    }
+
+    // FANG_TIME and FANG_DAY, as the binaries read them.
+    pub fn set_clock(&mut self, time: Option<String>, day: Option<String>) {
+        if let Some(v) = time {
+            if !self.clock.set(&v) {
+                eprintln!("survival: ignoring FANG_TIME={} (want HH:MM)", v);
+            }
+        }
+        if let Some(v) = day {
+            match v.trim().parse::<f64>() {
+                Ok(minutes) if minutes > 0.0 => self.clock.set_day_minutes(minutes),
+                _ => eprintln!("survival: ignoring FANG_DAY={} (want minutes, above zero)", v),
+            }
+        }
+        self.clock_at_start = self.clock;
+    }
+
+    // One step. `cars` and `flight` say whether the player is in one (nothing bites there) and are obstacles of their own.
+    pub fn step(&mut self, input: &Input, world: &mut World, cars: Option<&Cars>, flight: Option<&Flight>, crowd: &Onslaught, ch: &mut Character, boom: &mut Boom, cam: &Cam) {
+        let dt = (input.dt as f64).max(0.0).min(MAX_DT);
+        self.events.clear();
+        let pressed = input.keys & !self.prev_keys;
+        let clicked = input.buttons & !self.prev_buttons;
+        self.prev_keys = input.keys;
+        self.prev_buttons = input.buttons;
+        let aboard = match flight {
+            Some(f) => f.aboard,
+            None => false,
+        };
+        let driving = match cars {
+            Some(c) => c.driving(),
+            None => false,
+        };
+        let on_foot = !aboard && !driving;
+        self.player.x = ch.x;
+        self.player.y = ch.y;
+        self.player.z = ch.z;
+        self.player.yaw = ch.yaw;
+        self.player.on_foot = on_foot;
+        self.player.indoors = world.indoors(ch.x, ch.y, ch.z + 30.0);
+        self.player.moving = on_foot && ch.speed > 1.0;
+        if !self.dead {
+            self.apply_actions();
+            if on_foot {
+                self.own_keys(pressed);
+            }
+        }
+        let held = self.gait(input);
+        self.player.sneaking = self.sneaking;
+        self.player.sprinting = self.player.moving && held.sprint;
+        self.player.aiming = on_foot && !self.ui_open() && input.buttons & BUTTON_RIGHT != 0;
+        let turn = self.clock.advance(dt);
+        if !self.dead {
+            let e = Exertion { sprinting: self.player.sprinting, moving: self.player.moving };
+            let damage = self.needs.tick(dt, e);
+            if damage > 0.0 {
+                self.event(EventKind::Hurt, ch.x, ch.y, ch.z, damage);
+            }
+        }
+        let free = !self.ui_open();
+        let keys = Keys {
+            attack: free && input.buttons & BUTTON_LEFT != 0,
+            attack_now: free && clicked & BUTTON_LEFT != 0,
+            aim: self.player.aiming,
+            reload: pressed & KEY_R != 0,
+            interact: pressed & KEY_E != 0,
+            interact_held: input.keys & KEY_E != 0,
+            wheel: if free { input.wheel } else { 0 },
+        };
+        let aim = self.aim(world, cam, ch);
+        let mut s = Step { dt: dt, keys: keys, aim: aim, world: world, crowd: crowd, cars: cars, flight: flight, ch: ch, boom: boom };
+        self.foes_step(&mut s);
+        if !self.dead {
+            if on_foot {
+                self.fight_step(&mut s);
+                self.loot_step(&mut s);
+            }
+            self.night_step(&mut s, turn);
+            self.seconds += dt;
+            if self.needs.dead() {
+                self.dead = true;
+                self.bag_open = false;
+                self.close_container();
+                let (x, y, z) = (self.player.x, self.player.y, self.player.z);
+                let kills = self.kills as f64;
+                self.event(EventKind::PlayerDied, x, y, z, kills);
+            }
+        }
+    }
+
+    // The keys this file answers: C sneak, I bag, X drop, 1 to 9 the hotbar.
+    fn own_keys(&mut self, pressed: u64) {
+        if pressed & KEY_C != 0 {
+            self.sneaking = !self.sneaking;
+        }
+        if pressed & KEY_I != 0 {
+            if self.loot.container.is_some() {
+                self.close_container();
+                self.bag_open = false;
+            } else {
+                self.bag_open = !self.bag_open;
+            }
+        }
+        if pressed & KEY_BRAKE != 0 && self.bag_open {
+            self.drop_slot(self.selected);
+        }
+        for n in 0..HOTBAR_KEYS.len() {
+            if pressed & HOTBAR_KEYS[n] != 0 {
+                let held = match self.bag.hotbar(n) {
+                    Some(i) => self.bag.slot(i),
+                    None => None,
+                };
+                if self.bag.press(n, &mut self.hand, &mut self.needs) != Consumed::Nothing {
+                    if let Some(s) = held {
+                        self.used(s.item);
+                    }
+                }
+            }
+        }
+    }
+
+    fn used(&mut self, what: item::ItemId) {
+        let (x, y, z) = (self.player.x, self.player.y, self.player.z);
+        self.event(EventKind::Used, x, y, z, what as f64);
+    }
+
+    fn drop_slot(&mut self, i: usize) {
+        if let Some(stack) = self.bag.take(i) {
+            let (x, y, z) = (self.player.x, self.player.y, self.player.z);
+            self.drop_stack(stack, x, y, z);
+        }
+    }
+
+    // Asked by the windows; done at the start of the next step.
+    pub fn act(&mut self, a: Action) {
+        self.actions.push(a);
+    }
+
+    fn apply_actions(&mut self) {
+        for n in 0..self.actions.len() {
+            let a = self.actions[n];
+            match a {
+                Action::Select(i) => self.selected = i,
+                Action::Use(i) => {
+                    if let Some(s) = self.bag.slot(i) {
+                        if self.bag.use_slot(i, &mut self.needs) != Consumed::Nothing {
+                            self.used(s.item);
+                        }
+                    }
+                }
+                Action::Hold(i) => self.hand = i,
+                Action::Move(from, to) => {
+                    self.bag.move_slot(from, to);
+                }
+                Action::Drop(i) => self.drop_slot(i),
+                Action::Take(i) => self.take_from_container(i),
+                Action::TakeAll => self.take_all(),
+                Action::Close => {
+                    self.bag_open = false;
+                    self.close_container();
+                }
+            }
+        }
+        self.actions.clear();
+    }
+
+    // Is the bag or a container open (the mouse belongs to it)?
+    pub fn ui_open(&self) -> bool {
+        self.bag_open || self.loot.container.is_some()
+    }
+
+    pub fn event(&mut self, kind: EventKind, x: f64, y: f64, z: f64, amount: f64) {
+        self.events.push(Event { kind: kind, x: x, y: y, z: z, amount: amount });
+    }
+
+    // A blow from (from_x, from_y, from_z); `bleed`: it leaves a bleeding stack.
+    pub fn hurt_player(&mut self, damage: f64, from_x: f64, from_y: f64, from_z: f64, bleed: bool) {
+        if self.dead {
+            return;
+        }
+        self.needs.hurt(damage);
+        if bleed {
+            self.needs.bleed();
+        }
+        self.event(EventKind::Hurt, from_x, from_y, from_z, damage);
+    }
+
+    // The weapon in hand (weapon::*).
+    pub fn weapon(&self) -> u8 {
+        let held: Option<Stack> = self.bag.slot(self.hand);
+        match held {
+            Some(s) => weapon::of_item(Some(s.item)),
+            None => weapon::FISTS,
+        }
+    }
+
+    pub fn gait(&self, input: &Input) -> Gait {
+        if self.dead {
+            return Gait { walk: false, sprint: false, strafe_keys: false, look: true, inspect: false, face_camera: false, halt: true };
+        }
+        let free = !self.ui_open();
+        let aim = free && input.buttons & BUTTON_RIGHT != 0;
+        let attack = free && input.buttons & BUTTON_LEFT != 0;
+        let sprint = !self.sneaking && input.keys & KEY_THRUST != 0 && self.needs.can_sprint();
+        Gait { walk: self.sneaking, sprint: sprint, strafe_keys: false, look: free, inspect: aim, face_camera: aim || attack, halt: false }
+    }
+
+    fn aim(&mut self, world: &World, cam: &Cam, ch: &Character) -> Aim {
+        let cp = cos(cam.pitch) as f64;
+        let look = [-(sin(cam.yaw) as f64) * cp, -(cos(cam.yaw) as f64) * cp, sin(cam.pitch) as f64];
+        let eye = [cam.x, cam.y, cam.alt];
+        let chest = [ch.x, ch.y, ch.z + CHEST];
+        // the ray counts from abreast of the figure: what is between the camera and the figure is not aimed at
+        let along = ((chest[0] - eye[0]) * look[0] + (chest[1] - eye[1]) * look[1] + (chest[2] - eye[2]) * look[2]).max(0.0);
+        let from = [eye[0] + look[0] * along, eye[1] + look[1] * along, eye[2] + look[2] * along];
+        let far = [from[0] + look[0] * AIM_RANGE, from[1] + look[1] * AIM_RANGE, from[2] + look[2] * AIM_RANGE];
+        let mut t = match world.sight_blocked(from, far, &mut self.scratch) {
+            Some(t) => t,
+            None => 1.0,
+        };
+        // the ground
+        let steps = 64;
+        for i in 1..steps {
+            let s = t * (i as f64) / (steps as f64);
+            let x = from[0] + (far[0] - from[0]) * s;
+            let y = from[1] + (far[1] - from[1]) * s;
+            let z = from[2] + (far[2] - from[2]) * s;
+            if world.has((x / 1000.0).floor() as i32, (y / 1000.0).floor() as i32) && z < world.footing(x, y) {
+                t = s;
+                break;
+            }
+        }
+        let target = [from[0] + (far[0] - from[0]) * t, from[1] + (far[1] - from[1]) * t, from[2] + (far[2] - from[2]) * t];
+        let len = distance(chest, target);
+        let dir = if len > 1.0 { [(target[0] - chest[0]) / len, (target[1] - chest[1]) / len, (target[2] - chest[2]) / len] } else { look };
+        Aim { chest: chest, dir: dir, eye: eye, look: look, target: target }
+    }
+
+    // ---- for the drawing ----------------------------------------------------------------------------------------------
+
+    // The zombies, for Onslaught::prepare_figures.
+    pub fn figures(&self, out: &mut Vec<Figure>) {
+        out.clear();
+        self.foes_figures(out);
+    }
+
+    pub fn tracers(&self) -> &[Tracer] {
+        &self.fight.tracers
+    }
+
+    // What survival draws that is neither a figure nor the weapon in hand (things on the ground ...), as triangles in renderer
+    // units about the origin (ox, oy). Both renderers draw it.
+    pub fn props(&self, ox: f64, oy: f64, out: &mut Batch) {
+        self.loot_props(ox, oy, out);
+    }
+
+    // ---- words ----------------------------------------------------------------------------------------------------------
+
+    // The console's words for survival (give, heal, night); None if `word` is none of them.
+    pub fn command(&mut self, word: &str, arg: &str) -> Option<String> {
+        if word == "give" {
+            let mut parts = arg.split_whitespace();
+            let what = match parts.next() {
+                Some(w) => item::find(w),
+                None => None,
+            };
+            let what = match what {
+                Some(w) => w,
+                None => return Some("give ITEM [COUNT] (beans, water, pistol, ammo9 ...)".to_string()),
+            };
+            let count = match parts.next() {
+                Some(n) => match n.parse::<u16>() {
+                    Ok(n) => n,
+                    Err(_) => return Some("give ITEM [COUNT]".to_string()),
+                },
+                None => item::def(what).pickup,
+            };
+            let got = self.bag.add(what, count);
+            let mut said = "given ".to_string();
+            said.push_str(&got.to_string());
+            said.push(' ');
+            said.push_str(item::def(what).name);
+            return Some(said);
+        }
+        if word == "heal" {
+            self.needs = Needs::new();
+            return Some("healed".to_string());
+        }
+        if word == "night" {
+            // just before dark, so that night falls in the next step as it would
+            self.clock.hour = survival::night::NIGHT_FROM - 0.0001;
+            return Some("night falls".to_string());
+        }
+        None
+    }
+
+    // report(), broken between its fields into lines of at most `chars` characters, for a screen narrower than the whole.
+    pub fn report_lines(&self, chars: usize) -> Vec<String> {
+        let mut lines: Vec<String> = Vec::new();
+        let mut line = String::new();
+        for field in self.report().split("  ") {
+            if !line.is_empty() && line.len() + 2 + field.len() > chars {
+                lines.push(line);
+                line = String::new();
+            }
+            if !line.is_empty() {
+                line.push_str("  ");
+            }
+            line.push_str(field);
+        }
+        lines.push(line);
+        lines
+    }
+
+    // The state as one line, for checks and the screen.
+    pub fn report(&self) -> String {
+        let mut t = "day ".to_string();
+        t.push_str(&self.clock.day.to_string());
+        t.push(' ');
+        t.push_str(&self.clock.label());
+        let (loaded, reserve) = self.rounds();
+        let parts = [
+            ("  hp ", self.needs.health.ceil() as i64),
+            ("  food ", self.needs.food.ceil() as i64),
+            ("  water ", self.needs.water.ceil() as i64),
+            ("  stamina ", self.needs.stamina.ceil() as i64),
+        ];
+        for n in 0..parts.len() {
+            let (name, v) = parts[n];
+            t.push_str(name);
+            t.push_str(&v.to_string());
+        }
+        t.push_str("  weapon ");
+        t.push_str(weapon::def(self.weapon()).name);
+        t.push_str("  rounds ");
+        t.push_str(&loaded.to_string());
+        t.push('+');
+        t.push_str(&reserve.to_string());
+        t.push_str("  zombies ");
+        t.push_str(&self.foes.awake().to_string());
+        t.push('/');
+        t.push_str(&self.foes.alive().to_string());
+        t.push_str("  kills ");
+        t.push_str(&self.kills.to_string());
+        t.push_str("  at ");
+        t.push_str(&(self.player.x.floor() as i64).to_string());
+        t.push(' ');
+        t.push_str(&(self.player.y.floor() as i64).to_string());
+        t.push_str(if !self.player.on_foot { " aboard" } else if self.player.indoors { " indoors" } else { " outside" });
+        if self.dead {
+            t.push_str("  DEAD");
+        }
+        t
+    }
+}

@@ -57,7 +57,7 @@ use fangvk::sys::{FORMAT_R16_UNORM, FORMAT_R32_SFLOAT, FORMAT_R8G8B8A8_UNORM};
 use fangvk::mesh::{push_batch, push_ribbon, push_skinned, HordeInstance, Vertex};
 use fangvk::window::Window;
 use worldlib::game::{push_label, push_value, Game, HudText, FOG, MOUSE_SENS, SKY_TOP};
-use worldlib::onslaught::{BUCKETS, POSES};
+use worldlib::onslaught::{Figure, BUCKETS, POSES};
 use worldlib::world;
 
 mod cardraw;
@@ -66,6 +66,8 @@ mod daylight; // the time of day (FANG_TIME, FANG_DAY, the period key)
 mod figures; // the dressed player and crowd of the richer look
 mod plants;
 mod screen; // the clean overlay of the richer look
+mod held; // survival: what is drawn in the hand and on the ground
+mod survhud; // survival: its words on the screen
 mod frames;
 mod birds;
 mod trees;
@@ -584,6 +586,8 @@ struct Scene {
     camera: Camera,
     // the crowd (onslaught mode)
     horde_ready: bool,
+    figs: Vec<Figure>, // survival: its zombies, listed for the crowd's drawing
+    held: held::Held,
     bones: Vec<Mat4>,
     batch: Vec<HordeInstance>,
     ribbon: Vec<Vertex>,
@@ -628,6 +632,8 @@ impl Scene {
             skin_posed: Vec::new(),
             camera: camera,
             horde_ready: false,
+            figs: Vec::new(),
+            held: held::Held::new(),
             bones: Vec::new(),
             batch: Vec::new(),
             ribbon: Vec::new(),
@@ -755,6 +761,12 @@ impl Scene {
             let cull = CullView::new(&self.camera, (gpu.width() as f32) / (gpu.height() as f32));
             game.onslaught.prepare(game.ox, game.oy, &cull, game.reach - 2.0);
             self.t_prepare = micros(t);
+        }
+        if let Some(s) = &game.survival {
+            // its zombies go down the onslaught's drawing path
+            let cull = CullView::new(&self.camera, (gpu.width() as f32) / (gpu.height() as f32));
+            s.figures(&mut self.figs);
+            game.onslaught.prepare_figures(&self.figs, s.tracers(), game.ox, game.oy, &cull, game.reach - 2.0);
         }
         if self.far_on && !self.again {
             let t = Instant::now();
@@ -904,9 +916,10 @@ impl Scene {
                 }
             }
         }
-        if game.onslaught.on {
+        if game.onslaught.on || game.survival.is_some() {
             self.draw_horde(gpu, game);
         }
+        self.held.draw(gpu, game);
         // the see-through propeller disc goes over everything opaque (zombies and tracers included)
         if let Some(v) = game.plane_view() {
             if let Some(f) = &game.flight {
@@ -1002,6 +1015,16 @@ impl Scene {
             }
             gpu.draw_dynamic(&self.ribbon);
         }
+    }
+}
+
+// In survival the light is the game's own hour (worldlib's clock.rs).
+fn follow_clock(day: &mut daylight::Daylight, game: &Game, look: bool) {
+    if !look {
+        return;
+    }
+    if let Some(s) = &game.survival {
+        day.follow(s.clock.hour as f32);
     }
 }
 
@@ -1143,6 +1166,14 @@ fn new_game(host_streams: bool) -> Game {
             game.start_organic();
         }
     }
+    // FANG_SURVIVAL=1: the survival game (worldlib's survive.rs). Last: the player goes on foot where the camera is by now.
+    // FANG_TIME=HH:MM and FANG_DAY=minutes set its clock.
+    if env_on("FANG_SURVIVAL") {
+        game.enable_survival();
+        if let Some(s) = game.survival.as_mut() {
+            s.set_clock(std::env::var("FANG_TIME").ok(), std::env::var("FANG_DAY").ok());
+        }
+    }
     game
 }
 
@@ -1266,12 +1297,13 @@ fn run_offscreen(width: i32, height: i32) {
         };
         let t = Instant::now();
         game.update(&input);
-        screen.update(&input, &game);
+        screen.update(&input, &mut game);
         scene.day.update(&input, gpu.look_on());
         scene.cloud_time += input.dt as f64;
         timing.update += micros(t);
         let t = Instant::now();
         game.update_horde(&input);
+        follow_clock(&mut scene.day, &game, gpu.look_on());
         timing.sim += micros(t);
         frame += 1;
         trace_traffic(&game, frame as u64, trace_every);
@@ -1881,7 +1913,7 @@ fn run_window(width: i32, height: i32, explicit_size: bool) {
         sum_wheel += input.wheel as i64;
         let t = Instant::now();
         game.update(&input);
-        screen.update(&input, &game);
+        screen.update(&input, &mut game);
         scene.day.update(&input, gpu.look_on());
         scene.cloud_time += input.dt as f64;
         let game_us = micros(t);
@@ -1914,6 +1946,7 @@ fn run_window(width: i32, height: i32, explicit_size: bool) {
         let lag = ((game.world.radius + 1) as f64 - front).max(0.0);
         let t = Instant::now();
         game.update_horde(&input);
+        follow_clock(&mut scene.day, &game, gpu.look_on());
         let sim_us = micros(t);
         let tiles_before = scene.tiles_built();
         let swaps_before = scene.swaps();

@@ -48,6 +48,7 @@ use crate::chunk::WATER_Y;
 use crate::flight::{self, Flight, PlaneView, GU};
 use crate::obstacle::Obstacle;
 use crate::onslaught::{self, Onslaught};
+use crate::survive::{Gait, Survival};
 use crate::traffic::{PlayerAt, Traffic, TrafficView};
 use crate::world::{self, World};
 
@@ -133,6 +134,7 @@ pub struct Game {
     pub boom: Boom,
     pub char_mode: bool,
     pub onslaught: Onslaught,
+    pub survival: Option<Survival>, // the survival game (survive.rs); present with FANG_SURVIVAL=1 (enable_survival)
     pub flight: Option<Flight>, // the aeroplane (flight.rs); present when the world has airfields
     pub cars: Option<Cars>,     // the cars (cars.rs); present with FANG_CARS=1 (enable_cars)
     pub traffic: Option<Traffic>, // the other aeroplanes (traffic.rs); None unless set_traffic asked for some
@@ -191,6 +193,7 @@ impl Game {
             boom: boom,
             char_mode: true,
             onslaught: Onslaught::new(),
+            survival: None,
             flight: flight,
             cars: None,
             traffic: None,
@@ -233,6 +236,54 @@ impl Game {
     // Puts cars in the world (FANG_CARS=1 in the binaries).
     pub fn enable_cars(&mut self) {
         self.cars = Some(Cars::new());
+    }
+
+    // FANG_SURVIVAL=1: the survival game, with houses one can walk into and cars. The player is put on foot where the camera is.
+    // Call it last, after the other switches.
+    pub fn enable_survival(&mut self) {
+        if !self.world.houses {
+            self.enable_houses();
+        }
+        if self.cars.is_none() {
+            self.enable_cars();
+        }
+        if !self.char_mode {
+            let (x, y, yaw) = (self.cam.x, self.cam.y, self.cam.yaw);
+            self.teleport(x, y, yaw);
+        }
+        self.new_life();
+    }
+
+    // Survival from the beginning, where the figure stands.
+    fn new_life(&mut self) {
+        let mut s = Survival::new(&self.world);
+        if let Some(old) = &self.survival {
+            s.clock = old.clock_at_start;
+            s.clock_at_start = old.clock_at_start;
+        }
+        s.start(&self.world, self.ch.x, self.ch.y, self.ch.z, self.ch.yaw);
+        self.survival = Some(s);
+    }
+
+    // The console's `fly` in survival: free-fly and back (C is sneak there).
+    pub fn toggle_fly(&mut self) {
+        if self.aboard() || self.driving() {
+            return;
+        }
+        self.char_mode = !self.char_mode;
+        self.snap = true;
+        self.fly_pitch = 0.0;
+        if !self.char_mode {
+            self.cam.alt = self.cam.alt.max(0.0);
+        }
+    }
+
+    // Enter after death: a new life at the seed's start.
+    fn restart_survival(&mut self) {
+        let (x, y) = self.start_place();
+        self.abandon_car();
+        self.teleport(x, y, 0.0);
+        self.new_life();
     }
 
     // Is the player in a car?
@@ -708,7 +759,15 @@ impl Game {
         let dt = input.dt;
         let dtd = dt as f64;
         self.seconds += dtd;
-        if input.restart() && !self.prev_restart {
+        let survival = self.survival.is_some();
+        let mut again = false; // Enter after death, in survival
+        if let Some(s) = &self.survival {
+            again = s.dead && input.restart() && !self.prev_restart;
+        }
+        if again {
+            self.restart_survival();
+        }
+        if input.restart() && !self.prev_restart && !survival {
             let next = (self.world.seed_idx + 1) % SEEDS.len();
             self.abandon_car();
             begin_seed(&mut self.world, &mut self.cam, &mut self.ch, &mut self.boom, next);
@@ -730,7 +789,7 @@ impl Game {
         }
         self.auto_start();
         // T: organic towns on / off, in place (the figure and the camera stay where they are; the ground around them is made at once)
-        if input.organic() && !self.prev_organic {
+        if input.organic() && !self.prev_organic && !survival {
             let on = !self.world.organic;
             self.abandon_car();
             self.world.set_organic(on);
@@ -738,7 +797,7 @@ impl Game {
             self.world.stream((self.cam.x / 1000.0).floor() as i32, (self.cam.y / 1000.0).floor() as i32, 1, 0);
         }
         self.prev_organic = input.organic();
-        if input.gear() && !self.prev_gear {
+        if input.gear() && !self.prev_gear && !survival {
             self.press_gear();
         }
         self.prev_gear = input.gear();
@@ -748,7 +807,7 @@ impl Game {
         self.prev_board = input.board();
         let flying = self.aboard();
         let driving = self.driving();
-        if input.camera() && !self.prev_camera && !flying && !driving {
+        if input.camera() && !self.prev_camera && !flying && !driving && !survival {
             self.char_mode = !self.char_mode;
             self.snap = true;
             self.fly_pitch = 0.0;
@@ -810,8 +869,13 @@ impl Game {
             speed_now = speed.abs() as f32;
             ground = self.ch.z;
         } else if self.char_mode {
+            // what the keys do on foot: survival changes some of them
+            let gait = match &self.survival {
+                Some(s) => s.gait(input),
+                None => Gait::plain(input),
+            };
             // the mouse turns and tilts the camera first, so that this frame's run direction follows it (dx right = turn right)
-            if mouse_dx != 0 || mouse_dy != 0 {
+            if (mouse_dx != 0 || mouse_dy != 0) && gait.look {
                 self.boom.look(-(mouse_dx as f32) * self.mouse_sens, (mouse_dy as f32) * self.mouse_sens);
             }
             // controls: the move direction is relative to the camera; going sideways or back the figure keeps facing where it looks
@@ -823,10 +887,10 @@ impl Game {
                 fwd -= 1.0;
             }
             let mut strafe = 0.0f32;
-            if input.strafe_right() || input.key_d() {
+            if (input.strafe_right() && gait.strafe_keys) || input.key_d() {
                 strafe += 1.0;
             }
-            if input.strafe_left() || input.key_a() {
+            if (input.strafe_left() && gait.strafe_keys) || input.key_a() {
                 strafe -= 1.0;
             }
             let mut turn = 0.0f32;
@@ -850,7 +914,7 @@ impl Game {
                 dy /= len;
                 dir = Some((dx, dy));
             }
-            let face = if strafe != 0.0 || fwd < 0.0 { Some(self.boom.yaw) } else { None };
+            let mut face = if strafe != 0.0 || fwd < 0.0 || gait.face_camera { Some(self.boom.yaw) } else { None };
             // the ground under the figure has to exist before it moves on
             let hx = (self.ch.x / 1000.0).floor() as i32;
             let hy = (self.ch.y / 1000.0).floor() as i32;
@@ -863,7 +927,11 @@ impl Game {
                 self.ch.speed = 0.0;
                 dir = None;
             }
-            self.ch.step(dt, dir, face, input.thrust(), input.fire());
+            if gait.halt {
+                dir = None;
+                face = None;
+            }
+            self.ch.step(dt, dir, face, gait.walk, gait.sprint);
             if self.world.collide && !held {
                 self.ch.collide(ox, oy, &self.world, &mut self.obs_scratch);
                 if let Some(f) = &self.flight {
@@ -878,7 +946,7 @@ impl Game {
             }
             self.ch.animate(dt);
             speed_now = self.ch.speed;
-            let v = self.boom.update(&self.world, &self.ch, turn, input.brake(), dt, self.snap, &mut self.obs_scratch);
+            let v = self.boom.update(&self.world, &self.ch, turn, gait.inspect, dt, self.snap, &mut self.obs_scratch);
             self.cam.x = v.x;
             self.cam.y = v.y;
             self.cam.alt = v.alt;
@@ -1050,6 +1118,11 @@ impl Game {
     // The onslaught mode's simulation for this frame (O starts and ends a run): call after update(). A separate call so that
     // a host can time it on its own.
     pub fn update_horde(&mut self, input: &Input) {
+        // in survival its step goes here instead: there is no onslaught
+        if let Some(s) = self.survival.as_mut() {
+            s.step(input, &mut self.world, self.cars.as_ref(), self.flight.as_ref(), &self.onslaught, &mut self.ch, &mut self.boom, &self.cam);
+            return;
+        }
         // aboard and high above the ground, the zombies cannot get at the player
         self.onslaught.safe = match &self.flight {
             Some(f) => f.aboard && f.plane.readouts().altitude_agl > 3.0,
@@ -1117,6 +1190,26 @@ impl Game {
         if self.char_mode && !aboard && !driving {
             x4 = push_label(out, x4 + 6 * s, 64 * s, s, "SLIDE");
             push_value(out, x4, 64 * s, s, clamp_i32((ch.speed - ch.foot_speed()).abs() as f64));
+        }
+        if let Some(sv) = &self.survival {
+            // the state over the keys
+            let lines = sv.report_lines(((width - 16 * s) / (6 * s)).max(1) as usize);
+            for i in 0..lines.len() {
+                push_label(out, 8 * s, height - 36 * s - 10 * s * ((lines.len() - 1 - i) as i32), s, &lines[i]);
+            }
+            if !aboard && !driving {
+                push_label(out, 8 * s, height - 12 * s, s, "WASD MOVE  SHIFT SPRINT  LEFT ATTACK  C SNEAK  E USE  1-9 HOTBAR  I BAG");
+                if sv.dead {
+                    push_label(out, 8 * s, height - 24 * s, s, "YOU DIED  ENTER TO START AGAIN");
+                } else if let Some(p) = sv.use_prompt() {
+                    push_label(out, 8 * s, height - 24 * s, s, &format!("E {}", p));
+                } else if self.car_in_reach().is_some() {
+                    push_label(out, 8 * s, height - 24 * s, s, "F DRIVE");
+                } else if self.plane_in_reach() {
+                    push_label(out, 8 * s, height - 24 * s, s, "F BOARD");
+                }
+                return;
+            }
         }
         if aboard {
             push_label(out, 8 * s, height - 12 * s, s, "W/S PITCH  A/D ROLL  Q/E RUDDER  SHIFT/CTRL THROTTLE  SPACE BRAKES  R FLAPS  V VIEW  B ASSIST  F EXIT");
