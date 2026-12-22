@@ -162,6 +162,14 @@ impl Pilot {
         c
     }
 
+    // The plane's positions have moved by (dx, dz) (Plane::shift): the points the pilot holds move with them.
+    pub fn shift(&mut self, dx: f32, dz: f32) {
+        self.line_x += dx;
+        self.line_z += dz;
+        self.touch_x += dx;
+        self.touch_z += dz;
+    }
+
     // The distance rolled since touchdown, metres.
     pub fn rollout_distance(&self, p: &Plane) -> f32 {
         let dx = p.pos.x - self.touch_x;

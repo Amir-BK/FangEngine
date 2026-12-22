@@ -367,6 +367,15 @@ impl Plane {
         }
     }
 
+    // Moves the plane and its cameras over the ground plan by (dx, dz) metres: for a host that keeps its own origin near the plane, so
+    // that the f32 positions stay small (at 48 km one f32 step is 3.9 mm, which shows as a shaking picture). Nothing else changes.
+    pub fn shift(&mut self, dx: f32, dz: f32) {
+        let d = Vec3::new(dx, 0.0, dz);
+        self.pos = self.pos + d;
+        self.cam_pos = self.cam_pos + d;
+        self.fly_pos = self.fly_pos + d;
+    }
+
     // Puts the chase camera at its place behind the plane and the fly-by camera ahead of it at once (after the plane was put
     // somewhere, so that the first frame does not show the camera sliding from where it was).
     pub fn snap_cameras(&mut self) {

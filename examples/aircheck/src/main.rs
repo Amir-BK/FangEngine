@@ -139,6 +139,11 @@ fn dist2(a: Vec3, b: Vec3) -> f32 {
     (d.x * d.x + d.z * d.z).sqrt()
 }
 
+// The plane's position in metres of the world (`plane.pos` is relative to the flight's own origin, which may move between two frames).
+fn world_pos(f: &Flight) -> Vec3 {
+    Vec3::new((f.origin.0 + f.plane.pos.x as f64) as f32, f.plane.pos.y, (f.origin.1 + f.plane.pos.z as f64) as f32)
+}
+
 // ---------------------------------------------------------------- the plane parked
 fn check_parked(r: &mut Report, k: usize) {
     let mut g = new_game(k);
@@ -153,19 +158,19 @@ fn check_parked(r: &mut Report, k: usize) {
     if !placed {
         return;
     }
-    let p0 = fl(&g).plane.pos;
+    let p0 = world_pos(fl(&g));
     for _i in 0..3600 {
         g.update(&input(0));
     }
     let f = fl(&g);
-    let moved = dist2(f.plane.pos, p0);
+    let moved = dist2(world_pos(f), p0);
     r.check(&format!("p{}a", k), moved < 0.01 && !f.plane.crashed() && !f.aboard, "parked 60 s in the game loop", &format!("moved {} m", fx(moved, 3)));
     // the same with the flight model stepping: wheels on the world's ground, brakes on
     let af = home(f);
     let mut plane = f.plane;
     let mut near = Some(af);
     let _ = &mut near;
-    let ground = WorldGround::new(&g.world, near);
+    let ground = WorldGround::new(&g.world, near, f.origin);
     let mut c = Controls::new();
     c.brakes = 1.0;
     let start = plane.pos;
@@ -221,7 +226,8 @@ fn check_takeoff(r: &mut Report, k: usize) {
         }
         let a = home(f);
         let rd = f.plane.readouts();
-        let (u, v) = a.local((f.plane.pos.x as f64) * GU, (f.plane.pos.z as f64) * GU);
+        let (gx, gy, _gz) = f.pos_game();
+        let (u, v) = a.local(gx, gy);
         let err = ((v / GU) as f32).abs();
         if f.plane.crashed() {
             crash_name = f.plane.crash_reason().name();
@@ -232,7 +238,7 @@ fn check_takeoff(r: &mut Report, k: usize) {
             taxi_t = t;
         }
         if f.auto.phase == 1 && roll_start.is_none() {
-            roll_start = Some(f.plane.pos);
+            roll_start = Some(world_pos(f));
             roll_t = t;
         }
         if f.auto.phase == 1 && lift.is_none() {
@@ -240,7 +246,7 @@ fn check_takeoff(r: &mut Report, k: usize) {
                 max_err = err;
             }
             if !rd.on_ground && rd.altitude_agl > 0.3 {
-                lift = Some((f.plane.pos, rd.ias_kmh, t));
+                lift = Some((world_pos(f), rd.ias_kmh, t));
                 lift_time = t;
                 lift_u = (u / GU) as f32;
             }
@@ -340,12 +346,14 @@ fn circuit_run(r: &mut Report, mut g: Game, id: &str) {
         }
         if landing_phase && airborne && rd.on_ground && touch.is_none() {
             let a = home(f);
-            let (u, v) = a.local((f.plane.pos.x as f64) * GU, (f.plane.pos.z as f64) * GU);
+            let (gx, gy, _gz) = f.pos_game();
+            let (u, v) = a.local(gx, gy);
             touch = Some((t, (u / GU) as f32, (v / GU) as f32, rd.ias_kmh));
         }
         if touch.is_some() && rd.ias_kmh < 1.0 {
             let a = home(f);
-            let (u, _v) = a.local((f.plane.pos.x as f64) * GU, (f.plane.pos.z as f64) * GU);
+            let (gx, gy, _gz) = f.pos_game();
+            let (u, _v) = a.local(gx, gy);
             stop = Some((t, (u / GU) as f32));
             break;
         }
@@ -393,8 +401,7 @@ fn check_crash(r: &mut Report) {
         let tx = -(d.0 as f32);
         let tz = -(d.1 as f32);
         let heading = fang::math::atan2(tx, -tz);
-        let px = (hc.0 / GU) as f32 - tx * 60.0;
-        let pz = (hc.1 / GU) as f32 - tz * 60.0;
+        let (px, pz) = f.rebase_at(hc.0 - (tx as f64) * 60.0 * GU, hc.1 - (tz as f64) * 60.0 * GU);
         f.plane = flightlib::model::Plane::airborne(Vec3::new(px, ground + 5.0, pz), heading, 40.0);
         f.board();
         f.placed = true;
@@ -427,7 +434,9 @@ fn check_crash(r: &mut Report) {
     g.update(&input(KEY_F));
     g.update(&input(0));
     let f = fl(&g);
-    r.check("c0b", f.placed && !f.plane.crashed() && !f.aboard, "F after a crash puts a fresh plane on the apron", &format!("{} m from the parking spot", fx(dist2(f.plane.pos, Vec3::new((af.park_pos().0 / GU) as f32, f.plane.pos.y, (af.park_pos().1 / GU) as f32)), 2)));
+    let (gx, gy, _gz) = f.pos_game();
+    let off = (((gx - af.park_pos().0) / GU) as f32, ((gy - af.park_pos().1) / GU) as f32);
+    r.check("c0b", f.placed && !f.plane.crashed() && !f.aboard, "F after a crash puts a fresh plane on the apron", &format!("{} m from the parking spot", fx((off.0 * off.0 + off.1 * off.1).sqrt(), 2)));
 }
 
 // ---------------------------------------------------------------- the mountain layer: the borders between chunks
@@ -554,13 +563,14 @@ fn aboard_on_runway(k: usize, along: f32) -> Game {
     let tx = (-af.end * af.dx) as f32;
     let tz = (-af.end * af.dy) as f32;
     let heading = fang::math::atan2(tx, -tz);
-    let cx = (af.cx / GU) as f32 + tx * along;
-    let cz = (af.cy / GU) as f32 + tz * along;
+    let gx = af.cx + (tx as f64) * (along as f64) * GU;
+    let gy = af.cy + (tz as f64) * (along as f64) * GU;
     // the ground there has to exist before the plane is put on it
-    g.world.stream(((cx as f64) * GU / 1000.0).floor() as i32, ((cz as f64) * GU / 1000.0).floor() as i32, 1, 0);
-    let ground = (g.world.footing((cx as f64) * GU, (cz as f64) * GU) / GU) as f32;
+    g.world.stream((gx / 1000.0).floor() as i32, (gy / 1000.0).floor() as i32, 1, 0);
+    let ground = (g.world.footing(gx, gy) / GU) as f32;
     {
         let f = fl_mut(&mut g);
+        let (cx, cz) = f.rebase_at(gx, gy);
         f.plane = Plane::parked(cx, cz, heading, ground);
         f.board();
         f.placed = true;
@@ -595,14 +605,15 @@ impl Trk {
     fn new(g: &Game) -> Trk {
         let f = fl(g);
         let rd = f.plane.readouts();
-        Trk { turned: 0.0, last: rd.heading_deg, x_min: f.plane.pos.x, x_max: f.plane.pos.x, z_min: f.plane.pos.z, z_max: f.plane.pos.z, max_bank: 0.0, crashed: false, t: 0.0 }
+        let p = world_pos(f);
+        Trk { turned: 0.0, last: rd.heading_deg, x_min: p.x, x_max: p.x, z_min: p.z, z_max: p.z, max_bank: 0.0, crashed: false, t: 0.0 }
     }
     fn reset_box(&mut self, g: &Game) {
-        let f = fl(g);
-        self.x_min = f.plane.pos.x;
-        self.x_max = f.plane.pos.x;
-        self.z_min = f.plane.pos.z;
-        self.z_max = f.plane.pos.z;
+        let p = world_pos(fl(g));
+        self.x_min = p.x;
+        self.x_max = p.x;
+        self.z_min = p.z;
+        self.z_max = p.z;
         self.turned = 0.0;
     }
     fn feed(&mut self, g: &Game) {
@@ -617,10 +628,11 @@ impl Trk {
         }
         self.turned += d;
         self.last = rd.heading_deg;
-        self.x_min = self.x_min.min(f.plane.pos.x);
-        self.x_max = self.x_max.max(f.plane.pos.x);
-        self.z_min = self.z_min.min(f.plane.pos.z);
-        self.z_max = self.z_max.max(f.plane.pos.z);
+        let p = world_pos(f);
+        self.x_min = self.x_min.min(p.x);
+        self.x_max = self.x_max.max(p.x);
+        self.z_min = self.z_min.min(p.z);
+        self.z_max = self.z_max.max(p.z);
         self.max_bank = self.max_bank.max(rd.bank_deg.abs());
         if f.plane.crashed() {
             self.crashed = true;
@@ -653,13 +665,13 @@ fn check_keys_taxi(r: &mut Report, k: usize) {
         return;
     }
     let mut tr = Trk::new(&g);
-    let p0 = fl(&g).plane.pos;
+    let p0 = world_pos(fl(&g));
     hold_keys(&mut g, &mut tr, 0, 3.0);
-    let idle = dist2(fl(&g).plane.pos, p0);
+    let idle = dist2(world_pos(fl(&g)), p0);
     // Shift for 0.7 s (a quarter of the lever), then nothing
     hold_keys(&mut g, &mut tr, KEY_THRUST, 0.7);
     hold_keys(&mut g, &mut tr, 0, 6.0);
-    let rolled = dist2(fl(&g).plane.pos, p0);
+    let rolled = dist2(world_pos(fl(&g)), p0);
     let mut lo = 1.0e9f32;
     let mut hi = 0.0f32;
     let mut sum = 0.0f32;
@@ -780,14 +792,15 @@ fn check_keys_roll(r: &mut Report, k: usize) {
     let mut lift: Option<(f32, f32)> = None;
     let mut roll100 = 0.0f32;
     let h0 = fl(&g).plane.readouts().heading_deg;
-    let p0 = fl(&g).plane.pos;
+    let p0 = world_pos(fl(&g));
     let mut guard = 0;
     while guard < 60 * 40 && !tr.crashed && lift.is_none() {
         hold_keys(&mut g, &mut tr, KEY_THRUST, DT);
         guard += 1;
         let f = fl(&g);
         let rd = f.plane.readouts();
-        let (_u, v) = af.local((f.plane.pos.x as f64) * GU, (f.plane.pos.z as f64) * GU);
+        let (gx, gy, _gz) = f.pos_game();
+        let (_u, v) = af.local(gx, gy);
         if rd.ground_speed_kmh < 100.0 {
             max_v = max_v.max(((v / GU) as f32).abs());
             let mut dh = rd.heading_deg - h0;
@@ -798,10 +811,10 @@ fn check_keys_roll(r: &mut Report, k: usize) {
                 dh += 360.0;
             }
             max_hd = max_hd.max(dh.abs());
-            roll100 = dist2(f.plane.pos, p0);
+            roll100 = dist2(world_pos(f), p0);
         }
         if !rd.on_ground && rd.altitude_agl > 0.3 {
-            lift = Some((tr.t, dist2(f.plane.pos, p0)));
+            lift = Some((tr.t, dist2(world_pos(f), p0)));
         }
     }
     let half_wid = (HALF_WID / GU) as f32;
@@ -864,7 +877,8 @@ fn session(x: f64, y: f64, keys: &str) {
                 next += 0.5;
                 let f = fl(&g);
                 let rd = f.plane.readouts();
-                let (u, v) = af.local((f.plane.pos.x as f64) * GU, (f.plane.pos.z as f64) * GU);
+                let (gx, gy, _gz) = f.pos_game();
+                let (u, v) = af.local(gx, gy);
                 let mut dh = rd.heading_deg - ht;
                 if dh > 180.0 {
                     dh -= 360.0;
