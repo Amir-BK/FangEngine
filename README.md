@@ -148,7 +148,8 @@ three.js game by the same author, used here with permission.
   placement, building lots, lake placement and shape, tree kinds, and ground colouring. About
   31,000 samples agree exactly or to within 1e-12.
   (Since then a lake also keeps off the roads between towns, the grid streets and the building lots, which the original lets it
-  cover: one that would lie on any slides to dry ground in its own region, or is left out: `tools/check-lakes.sh`. Roads are wider than the original's too:
+  cover: one that would lie on any slides to dry ground in its own region, or is left out: `tools/check-lakes.sh`;
+  `tools/check-golden.sh` compares the lakes as the original rolls them. Roads are wider than the original's too:
   a lane is 3.9 m where it was 2.9 m, for a car of 2.7 m, and the houses of the grid towns stand 1 m farther back.)
 - **Simplified or original to this example:** tree and rock scatter rules, house shapes, lake beds,
   water shading, and roads draped on the terrain instead of cut into it.

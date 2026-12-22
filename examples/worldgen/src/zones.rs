@@ -97,7 +97,7 @@ fn place_lake(seed: &Seed, towns: &mut TownCache, c: &Candidate, rx: i32, ry: i3
     if range_near(seed, c.x, c.y, c.r + 710.0 + LAKE_MARGIN) {
         return None;
     }
-    let taken = taken_cells(seed, towns, rx, ry);
+    let taken = if seed.rolled { Vec::new() } else { taken_cells(seed, towns, rx, ry) };
     let shrinks = [1.0, 0.8, 0.65];
     for s in 0..3 {
         let r = c.r * shrinks[s];
@@ -107,6 +107,9 @@ fn place_lake(seed: &Seed, towns: &mut TownCache, c: &Candidate, rx: i32, ry: i3
         if off_cells(&taken, c.x, c.y, r) && off_spawn(c.x, c.y, r) && off_towns(seed, towns, c.x, c.y, r) {
             return Some(Lake { x: c.x, y: c.y, r: r });
         }
+    }
+    if seed.rolled {
+        return None;
     }
     let mx = (rx as f64) * REGION + REGION / 2.0;
     let my = (ry as f64) * REGION + REGION / 2.0;
