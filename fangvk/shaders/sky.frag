@@ -17,6 +17,9 @@ layout(location = 0) in vec2 v_ndc;
 layout(location = 0) out vec4 out_color;
 
 #ifdef LOOK
+#ifdef LK_TIME
+#define LK_DAY_SET 0 // the look's own set (night.glsl)
+#endif
 #include "look.glsl"
 #endif
 

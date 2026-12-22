@@ -1,7 +1,7 @@
 // town - the road lattice of a chunk (asphalt, kerbs, centre dashes, junction squares draped on the ground) and the simple box
 // buildings on the lots beside the roads (walls, plinth, gable or flat roof, door and windows, colours by hash from the palette).
 
-use fang::batch::{Batch, MAT_ASPHALT, MAT_BRICK, MAT_CONCRETE, MAT_GLASS, MAT_INDOOR, MAT_PAINT, MAT_PLAIN, MAT_PLASTER, MAT_SHINGLE, MAT_SIDING, MAT_TILE, MAT_WOOD};
+use fang::batch::{Batch, MAT_ASPHALT, MAT_BRICK, MAT_CONCRETE, MAT_GLASS, MAT_INDOOR, MAT_LIT, MAT_PAINT, MAT_PLAIN, MAT_PLASTER, MAT_SHINGLE, MAT_SIDING, MAT_TILE, MAT_WOOD};
 use fang::color::Color;
 use fang::math::Vec3;
 use worldgen::hash::{hash2, Seed};
@@ -15,6 +15,7 @@ use crate::furniture::{add_piece, Place};
 use crate::gfx::Pal;
 use crate::housewalk::{self, HouseWalk, PlanSlot};
 use crate::interior;
+use crate::nightlights;
 use crate::obstacle::{Obstacle, KIND_BOX, RIDGE_NONE, RIDGE_U, RIDGE_V};
 use crate::shapes::{pt, quad_pts, tri_pts};
 
@@ -416,6 +417,18 @@ fn rich_window(b: &mut Batch, fr: &Frame, pal: &Pal, s: &HouseSpec, side: usize,
     let trim = pal.marker;
     let out = 5.0; // the frame's depth out of the wall
     let t = 5.0; // its width
+    // somebody at home behind this pane? (it means nothing by day)
+    let (wa, wf) = if side == 0 {
+        (u, s.front_b)
+    } else if side == 1 {
+        (u, s.front_b - s.d)
+    } else if side == 2 {
+        (s.shift + s.w * 0.5, u)
+    } else {
+        (s.shift - s.w * 0.5, u)
+    };
+    let storey = ((h0 - s.base) / STOREY).floor().max(0.0) as usize;
+    let glass = if nightlights::at_home(s, storey, wa, wf) { MAT_GLASS | MAT_LIT } else { MAT_GLASS };
     // from the wall's own frame (along, outwards) to the house's
     let place = |b: &mut Batch, u0: f64, u1: f64, o0: f64, o1: f64, y0: f64, y1: f64, col: Color| {
         if side == 0 {
@@ -445,11 +458,11 @@ fn rich_window(b: &mut Batch, fr: &Frame, pal: &Pal, s: &HouseSpec, side: usize,
         };
         b.mat = MAT_PLAIN;
         flat(b, hw + t, h0 - t, h0 + hh + t, 1.0, trim);
-        b.mat = MAT_GLASS;
+        b.mat = glass;
         flat(b, hw, h0, h0 + hh, 3.0, pal.glass);
         return;
     }
-    b.mat = MAT_GLASS;
+    b.mat = glass;
     place(b, u - hw, u + hw, -1.0, 1.5, h0, h0 + hh, pal.glass);
     b.mat = MAT_PLAIN;
     place(b, u - hw - t, u - hw, -1.0, out, h0 - t, h0 + hh + t, trim);
@@ -652,6 +665,9 @@ fn add_open_house(b: &mut Batch, ctx: &Ctx, pal: &Pal, ox: f64, oy: f64, s: &Hou
     }
     for n in first..b.mats.len() {
         b.mats[n] |= MAT_INDOOR;
+    }
+    if pal.rich {
+        nightlights::mark_rooms(b, before, &walk, &slot.plan, ox, oy); // the rooms with somebody at home
     }
     walk.tris = (b.colors.len() - before) as u32;
     if pal.rich {

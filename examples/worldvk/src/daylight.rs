@@ -1,0 +1,455 @@
+// daylight - the time of day of the richer look (FANG_VK_LOOK=1). FANG_TIME=HH:MM sets it, FANG_DAY=MINUTES lets a whole day pass in that
+// many minutes of game time, and the period key steps it by an hour (with Shift: back). Without any of the three nothing here does
+// anything and the look has the light it always had. The time belongs to this program, not to the game: no rule of the world reads it.
+//
+// The light is one function of the time (`Daylight::block`): the sun and the moon on their paths, and the colours of the hour from one
+// table, KEYS, read between its rows. At 05:36 and 19:30 the light that casts shadows passes from moon to sun and back; its colour is
+// zero there, so that nothing jumps. It goes to the shaders as one uniform block (fangvk's night.glsl), with the lamps near the camera.
+
+use fang::batch::{Batch, MAT_ENAMEL, MAT_LAMP, MAT_LIT, MAT_PLAIN};
+use fang::color::Color;
+use fang::host::Input;
+use fang::math::{cos, sin, Vec3, PI};
+use fangvk::gpu::{Environment, Gpu, DAY_FLOATS, DAY_HEAD, DAY_LAMPS};
+use fangvk::mesh::{push_batch, Vertex};
+use worldlib::cardrive::HALF_LENGTH;
+use worldlib::game::Game;
+use worldlib::nightlights::LAMP_PORCH;
+use worldlib::shapes::quad_pts;
+
+const RISE: f32 = 5.75; // the sun comes up and goes down, hours
+const SET: f32 = 19.25;
+const SUN_HIGH: f32 = 42.0; // its height at noon, degrees
+const MOON_FROM: f32 = 5.6; // from this hour to MOON_TO the sun is the light that casts shadows, else the moon
+const MOON_TO: f32 = 19.5;
+const LOW_LIGHT: f32 = 9.0; // shadows are not made by a light lower than this, degrees: they would be streaks
+const DIR_STEPS: f32 = 30.0; // the shadows' direction moves in steps of an hour / this: their edges hold still in between
+
+const STREET_LAMPS: usize = 32; // the nearest of each kind that light the world (the rest only glow); DAY_LAMPS in all
+const PORCH_LAMPS: usize = DAY_LAMPS - STREET_LAMPS;
+const STREET_REACH: f32 = 75.0; // and no farther than this from the point the camera looks at, renderer units (3 m)
+const PORCH_REACH: f32 = 36.0;
+const GLOW_FROM: f32 = 18.0; // a lamp farther than this gets a point of light over its head, which grows until GLOW_FULL
+const GLOW_FULL: f32 = 55.0;
+const STREET_LIGHT: f32 = 8.5; // how far a lamp's light goes (night_scene.glsl), renderer units
+const PORCH_LIGHT: f32 = 2.8;
+const CONE: f32 = 1.7; // the tangent of the half angle round the view direction that holds the whole picture
+const FIXTURE: f32 = 40.0; // porch lanterns are drawn this near
+const LABEL_SECONDS: f32 = 3.0; // the time is shown this long after a step
+
+// One row an hour of the clock that has something to say. Colours are linear light.
+//   hour | light of the sun or moon (3), how strong its shadows are | sky overhead (3) | sky at the horizon (3) | sky round the sun (3)
+//   | light from the sky (3) | from the sides (3) | from below (3) | exposure | how much it is night | stars | lamps | windows lit
+const WIDTH: usize = 28;
+const ROWS: usize = 17;
+const NOON: [f32; 3] = [2.90, 2.70, 2.38];
+const KEYS: [f32; WIDTH * ROWS] = [
+    // night: a high moon, a deep blue sky
+    0.0, 0.22, 0.31, 0.62, 0.8, 0.004, 0.008, 0.030, 0.015, 0.031, 0.075, 0.0, 0.0, 0.0, 0.095, 0.150, 0.32, 0.064, 0.096, 0.215, 0.034, 0.042, 0.075, 0.86, 1.0, 1.0, 1.0, 1.0,
+    4.5, 0.22, 0.31, 0.62, 0.8, 0.004, 0.008, 0.030, 0.015, 0.031, 0.075, 0.0, 0.0, 0.0, 0.095, 0.150, 0.32, 0.064, 0.096, 0.215, 0.034, 0.042, 0.075, 0.86, 1.0, 1.0, 1.0, 1.0,
+    5.2, 0.12, 0.16, 0.32, 0.4, 0.013, 0.024, 0.080, 0.080, 0.080, 0.16, 0.30, 0.12, 0.11, 0.14, 0.19, 0.38, 0.10, 0.12, 0.25, 0.05, 0.052, 0.08, 0.80, 0.85, 0.6, 1.0, 0.8,
+    // dawn
+    MOON_FROM, 0.0, 0.0, 0.0, 0.0, 0.050, 0.085, 0.24, 0.40, 0.26, 0.28, 1.3, 0.50, 0.28, 0.27, 0.31, 0.56, 0.29, 0.24, 0.32, 0.11, 0.095, 0.10, 0.68, 0.55, 0.15, 0.9, 0.7,
+    6.1, 1.60, 0.78, 0.38, 0.65, 0.090, 0.16, 0.42, 0.80, 0.50, 0.42, 3.0, 1.25, 0.50, 0.36, 0.42, 0.68, 0.44, 0.34, 0.35, 0.17, 0.13, 0.11, 0.58, 0.18, 0.0, 0.45, 0.45,
+    7.0, 2.60, 1.85, 1.12, 1.0, 0.105, 0.23, 0.60, 0.80, 0.68, 0.64, 2.8, 1.8, 0.95, 0.44, 0.54, 0.77, 0.42, 0.40, 0.42, 0.22, 0.18, 0.14, 0.50, 0.0, 0.0, 0.0, 0.1,
+    8.5, 3.10, 2.75, 2.30, 1.0, 0.105, 0.26, 0.69, 0.62, 0.72, 0.87, 3.1, 2.7, 2.2, 0.41, 0.56, 0.82, 0.34, 0.36, 0.39, 0.19, 0.166, 0.12, 0.41, 0.0, 0.0, 0.0, 0.0,
+    // day: near the light the look has without a time
+    12.5, NOON[0], NOON[1], NOON[2], 1.0, 0.105, 0.265, 0.70, 0.56, 0.71, 0.90, NOON[0], NOON[1], NOON[2], 0.41, 0.558, 0.82, 0.33, 0.352, 0.385, 0.187, 0.165, 0.121, 0.37, 0.0, 0.0, 0.0, 0.0,
+    16.0, 3.25, 2.92, 2.48, 1.0, 0.105, 0.26, 0.69, 0.58, 0.70, 0.88, 3.25, 2.9, 2.4, 0.41, 0.55, 0.82, 0.34, 0.35, 0.38, 0.19, 0.164, 0.12, 0.41, 0.0, 0.0, 0.0, 0.0,
+    17.75, 3.00, 2.20, 1.36, 1.0, 0.105, 0.24, 0.62, 0.72, 0.67, 0.68, 2.9, 1.8, 0.85, 0.40, 0.52, 0.82, 0.41, 0.38, 0.40, 0.21, 0.17, 0.13, 0.47, 0.0, 0.0, 0.0, 0.0,
+    // evening
+    18.6, 2.50, 1.34, 0.56, 0.9, 0.085, 0.17, 0.48, 0.88, 0.52, 0.32, 3.2, 1.35, 0.40, 0.36, 0.42, 0.70, 0.46, 0.33, 0.30, 0.19, 0.13, 0.10, 0.54, 0.08, 0.0, 0.2, 0.45,
+    19.1, 1.00, 0.42, 0.16, 0.45, 0.058, 0.100, 0.32, 0.78, 0.36, 0.23, 2.4, 0.75, 0.22, 0.30, 0.33, 0.60, 0.40, 0.26, 0.30, 0.15, 0.11, 0.10, 0.62, 0.3, 0.05, 0.7, 0.75,
+    MOON_TO, 0.0, 0.0, 0.0, 0.0, 0.040, 0.070, 0.24, 0.42, 0.21, 0.24, 1.5, 0.45, 0.19, 0.27, 0.31, 0.60, 0.28, 0.23, 0.35, 0.11, 0.09, 0.105, 0.72, 0.55, 0.2, 1.0, 1.0,
+    20.2, 0.08, 0.11, 0.22, 0.25, 0.013, 0.027, 0.10, 0.09, 0.085, 0.18, 0.34, 0.11, 0.10, 0.15, 0.22, 0.46, 0.11, 0.135, 0.28, 0.053, 0.056, 0.09, 0.80, 0.85, 0.7, 1.0, 1.0,
+    21.0, 0.18, 0.25, 0.50, 0.65, 0.006, 0.013, 0.045, 0.024, 0.042, 0.10, 0.06, 0.02, 0.02, 0.11, 0.17, 0.37, 0.075, 0.11, 0.24, 0.040, 0.048, 0.08, 0.85, 0.95, 0.95, 1.0, 1.0,
+    22.0, 0.22, 0.31, 0.62, 0.8, 0.004, 0.008, 0.030, 0.015, 0.031, 0.075, 0.0, 0.0, 0.0, 0.095, 0.150, 0.32, 0.064, 0.096, 0.215, 0.034, 0.042, 0.075, 0.86, 1.0, 1.0, 1.0, 1.0,
+    24.0, 0.22, 0.31, 0.62, 0.8, 0.004, 0.008, 0.030, 0.015, 0.031, 0.075, 0.0, 0.0, 0.0, 0.095, 0.150, 0.32, 0.064, 0.096, 0.215, 0.034, 0.042, 0.075, 0.86, 1.0, 1.0, 1.0, 1.0,
+];
+
+// The colours of the hour: KEYS read between its rows.
+fn row(hours: f32) -> [f32; WIDTH] {
+    let mut i = 0;
+    while i + 2 < ROWS && KEYS[(i + 1) * WIDTH] <= hours {
+        i += 1;
+    }
+    let a = KEYS[i * WIDTH];
+    let b = KEYS[(i + 1) * WIDTH];
+    let t = ((hours - a) / (b - a)).max(0.0).min(1.0);
+    let mut out = [0.0f32; WIDTH];
+    for k in 0..WIDTH {
+        out[k] = KEYS[i * WIDTH + k] * (1.0 - t) + KEYS[(i + 1) * WIDTH + k] * t;
+    }
+    out
+}
+
+// A compass azimuth (0 north, 90 east) and a height above the horizon, degrees, as a direction of the renderer (z is south).
+fn direction(azimuth: f32, elevation: f32) -> Vec3 {
+    let a = azimuth * PI / 180.0;
+    let e = elevation * PI / 180.0;
+    Vec3::new(cos(e) * sin(a), sin(e), -cos(e) * cos(a))
+}
+
+// The sun: up in the east, south at noon, down in the west. Returns azimuth and height, degrees.
+fn sun_at(hours: f32) -> (f32, f32) {
+    let day = SET - RISE;
+    if hours >= RISE && hours <= SET {
+        let p = (hours - RISE) / day;
+        (75.0 + 210.0 * p, SUN_HIGH * sin(PI * p))
+    } else {
+        let q = ((hours - SET + 24.0) % 24.0) / (24.0 - day);
+        (285.0 + 150.0 * q, -30.0 * sin(PI * q))
+    }
+}
+
+// The moon: up from six in the evening to half past six in the morning, highest after midnight.
+fn moon_at(hours: f32) -> (f32, f32) {
+    let q = ((hours - 18.0 + 24.0) % 24.0) / 12.5;
+    if q <= 1.0 {
+        (100.0 + 160.0 * q, 44.0 * sin(PI * q))
+    } else {
+        let p = (q - 1.0) / (24.0 / 12.5 - 1.0);
+        (260.0 + 200.0 * p, -30.0 * sin(PI * p))
+    }
+}
+
+// Where the light that casts the shadows comes from, at an hour taken in steps.
+fn light_direction(hours: f32) -> Vec3 {
+    let h = ((hours * DIR_STEPS).floor() + 0.5) / DIR_STEPS;
+    let (az, el) = if h >= MOON_FROM && h < MOON_TO { sun_at(h) } else { moon_at(h) };
+    direction(az, el.max(LOW_LIGHT))
+}
+
+fn smooth(a: f32, b: f32, x: f32) -> f32 {
+    let t = ((x - a) / (b - a)).max(0.0).min(1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
+// A linear colour as the eye gets it at this exposure (look.glsl's lk_finish), for what the renderer wants as sRGB.
+fn finished(r: f32, g: f32, b: f32, exposure: f32) -> Color {
+    let one = |c: f32| -> u8 {
+        let c = c * exposure;
+        let c = ((c * (2.51 * c + 0.03)) / (c * (2.43 * c + 0.59) + 0.14)).max(0.0).min(1.0);
+        // the sRGB curve from square roots: within half a step of a byte where it matters
+        let a = c.sqrt();
+        let b = a.sqrt();
+        let v = 0.662 * a + 0.684 * b - 0.3236 * b.sqrt() - 0.0225 * c;
+        (v.max(0.0).min(1.0) * 255.0 + 0.5) as u8
+    };
+    Color::rgb(one(r), one(g), one(b))
+}
+
+// The nearest lamps of one kind, kept sorted: (distance squared from the focus, place, kind).
+struct Nearest {
+    cap: usize,
+    list: Vec<(f32, Vec3)>,
+}
+
+impl Nearest {
+    fn add(&mut self, d2: f32, at: Vec3) {
+        if self.list.len() > self.cap && d2 >= self.list[self.cap].0 {
+            return;
+        }
+        let mut i = self.list.len();
+        while i > 0 && self.list[i - 1].0 > d2 {
+            i -= 1;
+        }
+        self.list.insert(i, (d2, at));
+        if self.list.len() > self.cap + 1 {
+            self.list.pop();
+        }
+    }
+
+    // The lamps and their strengths into the block from lamp `from` on; returns the next free one. A lamp's strength falls to nothing
+    // towards the distance of the first one left out (or `reach`), so that none comes or goes with a jump.
+    fn write(&self, block: &mut [f32], from: usize, reach: f32, sign: f32, on: f32) -> usize {
+        let mut cut = reach;
+        if self.list.len() > self.cap {
+            cut = cut.min(self.list[self.cap].0.sqrt());
+        }
+        let mut n = from;
+        for i in 0..self.list.len().min(self.cap) {
+            let (d2, at) = self.list[i];
+            let w = ((cut - d2.sqrt()) / (0.3 * cut).max(0.1)).max(0.0).min(1.0);
+            if w <= 0.0 {
+                continue;
+            }
+            let o = (DAY_HEAD + n) * 4;
+            block[o] = at.x;
+            block[o + 1] = at.y;
+            block[o + 2] = at.z;
+            block[o + 3] = sign * w * on;
+            n += 1;
+        }
+        n
+    }
+}
+
+pub struct Daylight {
+    pub on: bool, // a time is set
+    hours: f32,
+    rate: f32, // hours a second of game time (FANG_DAY)
+    prev_key: bool,
+    label: f32, // seconds the time is still shown
+    block: Vec<f32>,
+    street: Nearest,
+    porch: Nearest,
+    extra: Batch, // the points of light of far lamps and the porch lanterns, made anew each frame
+    verts: Vec<Vertex>,
+}
+
+// FANG_TIME=HH:MM (also HH) as hours.
+fn parse_time(v: &str) -> Option<f32> {
+    let mut hm = [0u32; 2];
+    let mut n = 0;
+    for part in v.trim().split(':') {
+        if n >= 2 {
+            return None;
+        }
+        match part.parse::<u32>() {
+            Ok(x) => hm[n] = x,
+            Err(_) => return None,
+        }
+        n += 1;
+    }
+    if hm[0] > 23 || hm[1] > 59 {
+        return None;
+    }
+    Some(hm[0] as f32 + hm[1] as f32 / 60.0)
+}
+
+// two digits
+fn two(n: u32) -> String {
+    let mut t = String::new();
+    if n < 10 {
+        t.push('0');
+    }
+    t.push_str(&n.to_string());
+    t
+}
+
+impl Daylight {
+    pub fn new(look: bool) -> Daylight {
+        let mut d = Daylight {
+            on: false,
+            hours: 12.0,
+            rate: 0.0,
+            prev_key: false,
+            label: 0.0,
+            block: vec![0.0; DAY_FLOATS],
+            street: Nearest { cap: STREET_LAMPS, list: Vec::new() },
+            porch: Nearest { cap: PORCH_LAMPS, list: Vec::new() },
+            extra: Batch::new(),
+            verts: Vec::new(),
+        };
+        let time = std::env::var("FANG_TIME").ok();
+        let day = std::env::var("FANG_DAY").ok();
+        if !look {
+            if time.is_some() || day.is_some() {
+                eprintln!("worldvk: FANG_TIME and FANG_DAY need the richer look (FANG_VK_LOOK=1)");
+            }
+            return d;
+        }
+        if let Some(v) = time {
+            match parse_time(&v) {
+                Some(h) => {
+                    d.hours = h;
+                    d.on = true;
+                }
+                None => eprintln!("worldvk: ignoring FANG_TIME={} (want HH:MM)", v),
+            }
+        }
+        if let Some(v) = day {
+            match v.trim().parse::<f32>() {
+                Ok(minutes) if minutes > 0.0 => {
+                    d.rate = 24.0 / (60.0 * minutes);
+                    d.on = true;
+                }
+                _ => eprintln!("worldvk: ignoring FANG_DAY={} (want minutes, above zero)", v),
+            }
+        }
+        d
+    }
+
+    // Once a frame: the key and the passing of the day.
+    pub fn update(&mut self, input: &Input, look: bool) {
+        if !look {
+            return;
+        }
+        if input.period() && !self.prev_key {
+            self.on = true;
+            let step = if input.thrust() { 23.0 } else { 1.0 };
+            self.hours = (self.hours + step) % 24.0;
+            self.label = LABEL_SECONDS + input.dt;
+        }
+        self.prev_key = input.period();
+        if self.on {
+            self.hours = (self.hours + self.rate * input.dt) % 24.0;
+        }
+        self.label = (self.label - input.dt).max(0.0);
+    }
+
+    // The time on the screen for a few seconds after a step (with the look's own letters).
+    pub fn draw_label(&self, gpu: &mut Gpu) {
+        if self.label <= 0.0 {
+            return;
+        }
+        let minutes = (self.hours * 60.0 + 0.5) as u32 % 1440;
+        let mut text = two(minutes / 60);
+        text.push(':');
+        text.push_str(&two(minutes % 60));
+        let u = (gpu.height() as f32 / 720.0).max(0.7);
+        let x = 0.5 * (gpu.width() as f32 - gpu.hud_label_width(22.0 * u, 1.4, &text));
+        gpu.hud_label(x, 46.0 * u, 22.0 * u, 1.4, Color::rgb(255, 255, 255), self.label.min(1.0), &text);
+    }
+
+    // Before begin_frame: the light of the hour and the lamps to the renderer, and the sun or moon to the environment.
+    pub fn apply(&mut self, gpu: &mut Gpu, game: &Game, camera_at: Vec3, forward: Vec3, env: &mut Environment) -> Result<(), String> {
+        if !self.on {
+            return gpu.look_day(None);
+        }
+        let h = self.hours;
+        let k = row(h);
+        let (saz, sel) = sun_at(h);
+        let (maz, mel) = moon_at(h);
+        let sun = direction(saz, sel);
+        let moon = direction(maz, mel);
+        let (exposure, night, stars, lamps, windows) = (k[23], k[24], k[25], k[26], k[27]);
+        for i in 0..self.block.len() {
+            self.block[i] = 0.0;
+        }
+        let head: [f32; 36] = [
+            sun.x, sun.y, sun.z, night,
+            moon.x, moon.y, moon.z, stars,
+            k[1], k[2], k[3], k[4],
+            k[5], k[6], k[7], exposure,
+            k[8], k[9], k[10], lamps,
+            k[11], k[12], k[13], windows,
+            k[14], k[15], k[16], smooth(-2.0, 1.0, sel),
+            k[17], k[18], k[19], smooth(2.0, 9.0, mel) * night,
+            k[20], k[21], k[22], 0.0,
+        ];
+        for i in 0..head.len() {
+            self.block[i] = head[i];
+        }
+        if let Some(c) = &game.cars {
+            if let Some(d) = c.driven {
+                let a = d.state.angle as f32;
+                let p = d.pitch as f32;
+                let at = Vec3::new(((d.state.x - game.ox) * 0.01) as f32, (d.z * 0.01) as f32, ((d.state.y - game.oy) * 0.01) as f32);
+                let car = [at.x, at.y, at.z, lamps, cos(a) * cos(p), sin(p), sin(a) * cos(p), (HALF_LENGTH * 0.01) as f32];
+                for i in 0..8 {
+                    self.block[36 + i] = car[i];
+                }
+            }
+        }
+        self.extra = Batch::new();
+        let count = self.lamps(game, camera_at, forward, lamps);
+        self.block[35] = count as f32;
+
+        env.light_dir = light_direction(h);
+        env.fog_color = finished(k[8], k[9], k[10], exposure);
+        env.sky_top = finished(k[5], k[6], k[7], exposure);
+        env.sun_glow *= 1.0 - night;
+        gpu.look_day(Some(&self.block))
+    }
+
+    // The lamps of the loaded chunks: the nearest into the block, the far ones as points of light in `extra`, porch lanterns near by.
+    // By day (on = 0) only the lanterns, which are there whenever a time is set, so that none appears at dusk.
+    fn lamps(&mut self, game: &Game, eye: Vec3, forward: Vec3, on: f32) -> usize {
+        self.street.list.clear();
+        self.porch.list.clear();
+        // the nearest to a point a little ahead, on the ground plan: from the air too the lamps one looks at light their street
+        let fx = eye.x + forward.x * 14.0;
+        let fz = eye.z + forward.z * 14.0;
+        let rad = game.world.radius;
+        for dy in -rad..(rad + 1) {
+            for dx in -rad..(rad + 1) {
+                let i = match game.world.get(game.ccx + dx, game.ccy + dy) {
+                    Some(i) => i,
+                    None => continue,
+                };
+                let chunk = &game.world.slots[i];
+                for n in 0..chunk.lamps.len() {
+                    let l = chunk.lamps[n];
+                    let at = Vec3::new(((l[0] - game.ox) * 0.01) as f32, (l[2] * 0.01) as f32, ((l[1] - game.oy) * 0.01) as f32);
+                    let porch = l[3] == LAMP_PORCH;
+                    let d2 = (at.x - fx) * (at.x - fx) + (at.z - fz) * (at.z - fz);
+                    let to = at - eye;
+                    let z = to.dot(forward);
+                    // only a lamp whose light can reach into the view: a cone wide enough for any window, round by the lamp's reach
+                    let reach = if porch { PORCH_LIGHT } else { STREET_LIGHT };
+                    let wide = z.max(0.0) * CONE + reach * 2.0;
+                    if on <= 0.0 || z < -reach || to.length_sq() - z * z > wide * wide {
+                        // nothing to light with
+                    } else if porch {
+                        if d2 < PORCH_REACH * PORCH_REACH {
+                            self.porch.add(d2, at);
+                        }
+                    } else if d2 < STREET_REACH * STREET_REACH {
+                        self.street.add(d2, at);
+                    }
+                    if z <= 0.0 {
+                        continue;
+                    }
+                    let far = to.length_sq().sqrt();
+                    if porch && far < FIXTURE {
+                        lantern(&mut self.extra, at);
+                    }
+                    let grown = smooth(GLOW_FROM, GLOW_FULL, far) * on;
+                    if grown > 0.0 {
+                        // about a pixel and a half across at any distance, so that a town far off still twinkles
+                        let half = far * if porch { 0.0011 } else { 0.0021 } * grown;
+                        point(&mut self.extra, at - to * (0.25 / far), to * (1.0 / far), half);
+                    }
+                }
+            }
+        }
+        if on <= 0.0 {
+            return 0;
+        }
+        let next = self.street.write(&mut self.block, 0, STREET_REACH, 1.0, on);
+        self.porch.write(&mut self.block, next, PORCH_REACH, -1.0, on)
+    }
+
+    // After the scenery: the points of light and the lanterns.
+    pub fn draw(&mut self, gpu: &mut Gpu) {
+        if !self.on || self.extra.triangle_count() == 0 {
+            return;
+        }
+        self.verts.clear();
+        push_batch(&self.extra, &mut self.verts);
+        gpu.draw_dynamic(&self.verts);
+    }
+}
+
+// A small diamond facing the eye (`look` is from the eye to it).
+fn point(b: &mut Batch, at: Vec3, look: Vec3, half: f32) {
+    let side = look.cross(Vec3::new(0.0, 1.0, 0.0));
+    let side = if side.length_sq() > 1.0e-6 { side.normalized() } else { Vec3::new(1.0, 0.0, 0.0) };
+    let up = side.cross(look);
+    b.mat = MAT_LAMP | MAT_LIT;
+    let col = Color::rgb(255, 233, 176);
+    quad_pts(b, at - side * half, at - up * half, at + side * half, at + up * half, at + look, col);
+}
+
+// A porch lantern: a pane of glass with a dark cap, about 12 cm across.
+fn lantern(b: &mut Batch, at: Vec3) {
+    cuboid(b, at, 0.022, -0.04, 0.035, MAT_LAMP | MAT_LIT, Color::rgb(255, 233, 176));
+    cuboid(b, at, 0.032, 0.035, 0.055, MAT_ENAMEL, Color::rgb(52, 55, 60));
+    b.mat = MAT_PLAIN;
+}
+
+fn cuboid(b: &mut Batch, at: Vec3, half: f32, low: f32, high: f32, mat: u8, col: Color) {
+    b.mat = mat;
+    let p = |x: f32, y: f32, z: f32| at + Vec3::new(x * half, y, z * half);
+    let inside = at + Vec3::new(0.0, (low + high) * 0.5, 0.0);
+    let corners = [(-1.0f32, -1.0f32), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)];
+    for i in 0..4 {
+        let a = corners[i];
+        let c = corners[(i + 1) % 4];
+        quad_pts(b, p(a.0, low, a.1), p(c.0, low, c.1), p(c.0, high, c.1), p(a.0, high, a.1), inside, col);
+    }
+    quad_pts(b, p(-1.0, high, -1.0), p(1.0, high, -1.0), p(1.0, high, 1.0), p(-1.0, high, 1.0), inside, col);
+    quad_pts(b, p(-1.0, low, -1.0), p(1.0, low, -1.0), p(1.0, low, 1.0), p(-1.0, low, 1.0), inside, col);
+}

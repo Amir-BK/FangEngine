@@ -52,6 +52,7 @@ use worldlib::onslaught::{BUCKETS, POSES};
 use worldlib::world;
 
 mod cardraw;
+mod daylight; // the time of day (FANG_TIME, FANG_DAY, the period key)
 mod plants;
 mod screen; // the clean overlay of the richer look
 mod trees;
@@ -452,6 +453,7 @@ struct Scene {
     cars: cardraw::CarDraw, // FANG_CARS=1: the cars on the GPU
     range: u8,            // FANG_VK_RANGE: this frame shows distance, 1 in black, 2 in white (0: the usual picture)
     plants: Option<plants::PlantField>, // ground cover and leaf sprays (the richer look), made at the first frame
+    day: daylight::Daylight,            // the time of day (the richer look)
 }
 
 impl Scene {
@@ -488,6 +490,7 @@ impl Scene {
             cars: cardraw::CarDraw::new(),
             range: 0,
             plants: None,
+            day: daylight::Daylight::new(env_on("FANG_VK_LOOK")),
         }
     }
 
@@ -617,6 +620,8 @@ impl Scene {
             env.sun_glow = 0.0;
             env.fog_start = 0.0;
             env.fog_end = RANGE_END;
+        } else if let Err(e) = self.day.apply(gpu, game, self.camera.position, self.camera.forward(), &mut env) {
+            fail("cannot make the light of the hour", e);
         }
         if let Err(e) = gpu.begin_frame(&self.camera, &env) {
             fail("begin_frame", e);
@@ -646,6 +651,7 @@ impl Scene {
             rf.draw(gpu, game);
         }
         self.cars.draw(gpu, game, &mut self.skin_mats, &mut self.skin_posed);
+        self.day.draw(gpu); // far lamps as points of light, porch lanterns
         if game.character_visible() {
             let model = game.ch.pose(game.ox, game.oy);
             self.skin_verts.clear();
@@ -971,6 +977,7 @@ fn run_offscreen(width: i32, height: i32) {
         let t = Instant::now();
         game.update(&input);
         screen.update(&input, &game);
+        scene.day.update(&input, gpu.look_on());
         timing.update += micros(t);
         let t = Instant::now();
         game.update_horde(&input);
@@ -998,6 +1005,7 @@ fn run_offscreen(width: i32, height: i32) {
         // the richer look draws the words on the GPU, over its finished picture (screen.rs)
         if gpu.look_on() && !hud_hidden() {
             screen.draw(&mut gpu, &game, scale);
+            scene.day.draw_label(&mut gpu);
         }
 
         if let Err(e) = gpu.end_frame(&mut fb) {
@@ -1496,6 +1504,7 @@ fn run_window(width: i32, height: i32, explicit_size: bool) {
         let t = Instant::now();
         game.update(&input);
         screen.update(&input, &game);
+        scene.day.update(&input, gpu.look_on());
         let game_us = micros(t);
         // the chunks beyond the 3 x 3: for about stream_ms a frame, the nearest missing one (or the nearest of the wrong variant) first, and at least
         // one; the airfields the view can touch are placed here too, one step of a placement a frame (worldgen::airfield)
@@ -1563,6 +1572,9 @@ fn run_window(width: i32, height: i32, explicit_size: bool) {
         }
         for it in items.iter() {
             gpu.hud_text(it.x, it.y, it.scale, it.color, &it.text);
+        }
+        if gpu.look_on() && !hud_hidden() {
+            scene.day.draw_label(&mut gpu);
         }
         let hud_us = micros(t);
 

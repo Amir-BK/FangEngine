@@ -30,6 +30,7 @@ use crate::sys::*;
 
 mod glyphs; // the letters of the look's overlay, from strokes of our own
 mod look; // the richer look: shadows, materials, clouds (FANG_VK_LOOK=1)
+pub use look::{DAY_FLOATS, DAY_HEAD, DAY_LAMPS}; // the block of the time of day (Gpu::look_day)
 mod post; // what the look does to the finished scene (ambient occlusion, glow, grade) and its overlay
 mod sprite; // pictures, texel by texel (rattlib's sprites and textured shapes)
 pub use sprite::PictureVertex;
@@ -2338,6 +2339,12 @@ impl Gpu {
         unsafe {
             vkCmdBindPipeline(self.cmd, PIPELINE_BIND_POINT_GRAPHICS, pipe);
             vkCmdBindDescriptorSets(self.cmd, PIPELINE_BIND_POINT_GRAPHICS, self.far_layout, 0, 1, sets.as_ptr(), 0, std::ptr::null());
+        }
+        if self.look.on {
+            self.look_bind_far_day();
+        }
+        // SAFETY: as above
+        unsafe {
             vkCmdDraw(self.cmd, 3, 1, 0, 0);
         }
         self.far_drawn = true;
@@ -2774,6 +2781,9 @@ impl Gpu {
         unsafe {
             vkCmdSetViewport(self.cmd, 0, 1, &viewport);
             vkCmdSetScissor(self.cmd, 0, 1, &scissor);
+        }
+        if self.look.on && self.look_day_on() {
+            self.look_bind_set(); // the sky of the time of day reads its block
         }
         // SAFETY: recording; the pipeline belongs to this render pass; the constants are SKY_PUSH_BYTES long
         unsafe {

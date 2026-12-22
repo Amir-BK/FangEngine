@@ -1,0 +1,58 @@
+// night.glsl - the light of the time of day, for the shaders compiled with LK_TIME (the look with FANG_TIME set): it takes the place of
+// look.glsl's fixed sun and sky, under the same names, so that the scenery, the sky and the distant ground stay one picture. Nothing is
+// decided here about when: every colour and direction comes from one function of the time on the CPU (worldvk's daylight.rs), in a
+// uniform block of its own. look.glsl includes it.
+
+// The look's shaders (look.frag, sky.frag) have the block in their own set; far.frag has another set 0, so the block is in set 1 there.
+#ifndef LK_DAY_SET
+#define LK_DAY_SET 1
+#endif
+
+const int LK_LAMPS = 48;
+
+layout(set = LK_DAY_SET, binding = 2) uniform LkDay {
+    vec4 sun;       // xyz: towards the sun (below the horizon at night), w: how much it is night (0 to 1)
+    vec4 moon;      // xyz: towards the moon, w: how much the stars show
+    vec4 key;       // rgb: the light that casts the shadows now (sun or moon), w: how strong the shadows are
+    vec4 zenith;    // rgb: the sky overhead, w: exposure
+    vec4 horizon;   // rgb: the sky at the horizon, w: street and porch lamps on
+    vec4 glow;      // rgb: the sky round the sun, w: windows lit
+    vec4 amb_up;    // rgb: light from the sky, w: the sun's disc
+    vec4 amb_side;  // rgb, w: the moon
+    vec4 amb_below; // rgb, w: number of lamps below
+    vec4 car;       // xyz: the middle of the car being driven (renderer units), w: its headlamps on
+    vec4 car_dir;   // xyz: the way it faces, w: half its length
+    vec4 lamp[LK_LAMPS]; // xyz: place (renderer units), w: strength, below zero for a porch lamp
+} day;
+
+vec3 lk_sun(vec3 l) {
+    return day.key.rgb;
+}
+
+vec3 lk_ambient(vec3 n) {
+    return n.y > 0.0 ? mix(day.amb_side.rgb, day.amb_up.rgb, n.y) : mix(day.amb_side.rgb, day.amb_below.rgb, -n.y);
+}
+
+// A room with nobody in it: by day what comes in at the windows, by night only a little of the blue outside, enough to walk by.
+vec3 lk_room(vec3 n) {
+    float side = 0.74 + 0.16 * abs(n.x) + 0.05 * n.z;
+    float k = n.y > 0.0 ? mix(side, 0.92, n.y) : mix(side, 1.02, -n.y);
+    return mix(vec3(1.00, 0.94, 0.85), vec3(0.165, 0.165, 0.22), day.sun.w) * k;
+}
+
+vec3 lk_sky(vec3 ray, vec3 l) {
+    float y = max(ray.y, 0.0);
+    vec3 col = mix(day.horizon.rgb, day.zenith.rgb, 1.0 - exp(-3.2 * y));
+    float hz = exp(-5.0 * y);
+    float d = max(dot(ray, day.sun.xyz), 0.0);
+    col += day.glow.rgb * (0.10 * pow(d, 6.0) * hz + 0.07 * pow(d, 32.0));
+    // at dawn and dusk the colour lies along that whole side of the horizon
+    float low = 1.0 - smoothstep(0.04, 0.36, abs(day.sun.y));
+    if (low > 0.0) {
+        float side = max(dot(normalize(ray.xz + vec2(1.0e-5, 0.0)), normalize(day.sun.xz + vec2(1.0e-5, 0.0))), 0.0);
+        col += day.glow.rgb * (low * 0.16 * side * side * side * exp(-11.0 * y));
+    }
+    float m = max(dot(ray, day.moon.xyz), 0.0);
+    col += vec3(0.10, 0.14, 0.24) * (day.amb_side.w * (0.12 * pow(m, 24.0) + 0.35 * pow(m, 600.0)));
+    return col;
+}

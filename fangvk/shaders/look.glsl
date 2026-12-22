@@ -35,6 +35,7 @@ vec3 lk_linear(vec3 c) {
     return c * (c * (c * 0.305306011 + 0.682171111) + 0.012522878);
 }
 
+#ifndef LK_TIME
 // The sun's light by its height: white high up, golden near the horizon.
 vec3 lk_sun(vec3 l) {
     float h = smoothstep(0.02, 0.75, l.y);
@@ -70,14 +71,18 @@ vec3 lk_sky(vec3 ray, vec3 l) {
     col += warm * (0.10 * pow(d, 6.0) * hz + 0.07 * pow(d, 32.0));
     return col;
 }
+#else
+#include "night.glsl"
+#endif
+
+const float LK_CLOUD_H = 500.0; // units: 1,500 m
 
 float lk_cloud_field(vec2 p) {
     float n = 0.50 * lk_noise(p, 1.0 / 512.0) + 0.27 * lk_noise(p + 37.0, 1.0 / 256.0) + 0.14 * lk_noise(p + 91.0, 1.0 / 128.0) + 0.09 * lk_noise(p + 13.0, 1.0 / 32.0);
     return n;
 }
 
-const float LK_CLOUD_H = 500.0; // units: 1,500 m
-
+#ifndef LK_TIME
 // The sky with the sun's disc and a layer of fair-weather clouds. `at` is the eye's place in the world.
 vec3 lk_sky_full(vec3 ray, vec3 l, vec3 at) {
     vec3 col = lk_sky(ray, l);
@@ -97,6 +102,9 @@ vec3 lk_sky_full(vec3 ray, vec3 l, vec3 at) {
     }
     return col;
 }
+#else
+#include "night_sky.glsl"
+#endif
 
 // How much of the sun the clouds let through to a point of the ground.
 float lk_cloud_shade(vec3 at, vec3 l) {
@@ -134,7 +142,14 @@ vec3 lk_ground(vec3 c, vec2 p, float pixel) {
 
 // Exposure, a filmic curve and back to sRGB.
 vec3 lk_finish(vec3 c) {
+#ifndef LK_TIME
     c *= 0.47;
+#else
+    // by night the eye sees little colour in what is dim, and what it sees is blue; lamp-lit things keep theirs
+    float lum = dot(c, vec3(0.30, 0.59, 0.11));
+    c = mix(c, lum * vec3(0.72, 0.98, 1.50), 0.62 * day.sun.w * (1.0 - smoothstep(0.05, 0.45, lum)));
+    c *= day.zenith.w;
+#endif
     c = clamp((c * (2.51 * c + 0.03)) / (c * (2.43 * c + 0.59) + 0.14), 0.0, 1.0);
     return max(1.055 * pow(c, vec3(1.0 / 2.4)) - 0.055, vec3(0.0));
 }
@@ -204,7 +219,11 @@ vec3 lk_water_sky(vec3 r, vec3 l, vec3 at) {
     vec3 col = lk_sky(r, l);
     vec2 p = at.xz + r.xz * ((LK_CLOUD_H - at.y) / max(r.y, 0.02));
     float a = smoothstep(0.52, 0.70, lk_cloud_field(p)) * smoothstep(0.015, 0.16, r.y) * 0.92;
+#ifndef LK_TIME
     return mix(col, vec3(1.0, 0.97, 0.92) * 1.05, a);
+#else
+    return mix(col, lk_cloud_colour(0.85), a);
+#endif
 }
 
 // The light of a water surface at `at` seen along `view`: the colour from below, the sky's reflection by the angle, and the sun's

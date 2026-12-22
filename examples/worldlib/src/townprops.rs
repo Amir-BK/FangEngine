@@ -10,7 +10,7 @@
 // prop is worked out from its owner (a house, a piece of street) and what stands within a few hundred units of it, never from what
 // else is loaded or in what order, so neighbouring chunks agree. Draws are hashes of the place.
 
-use fang::batch::{Batch, MAT_CONCRETE, MAT_DIRT, MAT_ENAMEL, MAT_FOLIAGE, MAT_GLASS, MAT_PLAIN, MAT_SHINGLE, MAT_SIDING, MAT_WOOD};
+use fang::batch::{Batch, MAT_CONCRETE, MAT_DIRT, MAT_ENAMEL, MAT_FOLIAGE, MAT_GLASS, MAT_LAMP, MAT_LIT, MAT_PLAIN, MAT_SHINGLE, MAT_SIDING, MAT_WOOD};
 use fang::color::Color;
 use fang::math::{cos, sin, Vec3};
 use worldgen::biome::{DESERT, SWAMP};
@@ -23,6 +23,7 @@ use worldgen::zones::{spot_biome, zone_for_chunk, Lobes, ZONE_FOREST};
 
 use crate::chunk::surf;
 use crate::gfx::Pal;
+use crate::nightlights::{self, Lamp, LAMP_PORCH, LAMP_STREET};
 use crate::obstacle::{Obstacle, KIND_FENCE, KIND_POLE};
 use crate::shapes::{blob, jit, prism, pt, quad_pts, tri_pts};
 use crate::town::{self, road_poly, HouseSpec};
@@ -1624,7 +1625,7 @@ fn draw_thing(b: &mut Batch, pal: &Pal, l: &Local, p: &Prop, g: f64) {
         prism(b, l.x, l.y, g - 4.0, 6.0, 16.0, 5, true, metal);
         l.cuboid(b, 0.0, 30.0, -2.0, 2.0, g + 156.0, g + 160.0, metal);
         l.cuboid(b, 22.0, 40.0, -7.0, 7.0, g + 153.0, g + 159.0, metal);
-        b.mat = MAT_PLAIN;
+        b.mat = MAT_LAMP | MAT_LIT; // by day as before
         l.cuboid(b, 24.0, 38.0, -5.0, 5.0, g + 150.0, g + 153.0, pal.hex(0xffe9b0));
     } else if p.kind == PROP_POLE {
         let wood = pal.hex(0x6b5138);
@@ -1698,6 +1699,12 @@ fn draw_thing(b: &mut Batch, pal: &Pal, l: &Local, p: &Prop, g: f64) {
 // The props of the chunk drawn into its batch, and what of them stops people and cars. `detail` false (a chunk hundreds of metres
 // away, where a fence is a pixel high): only the sheds, plainly, so that nothing big turns up on the way there.
 pub fn add_props(b: &mut Batch, ctx: &Ctx, pal: &Pal, hn: &[f32; 121], obs: &mut Vec<Obstacle>, keep: &mut Vec<[f64; 6]>, cx: i32, cy: i32, detail: bool) {
+    add_props_lit(b, ctx, pal, hn, obs, keep, &mut Vec::new(), cx, cy, detail);
+}
+
+// As add_props, and the lamps of the chunk listed: the street lamps and, by the front doors, the porch lamps. The far variant lists them
+// too, so that a town twinkles from the air.
+pub fn add_props_lit(b: &mut Batch, ctx: &Ctx, pal: &Pal, hn: &[f32; 121], obs: &mut Vec<Obstacle>, keep: &mut Vec<[f64; 6]>, lamps: &mut Vec<Lamp>, cx: i32, cy: i32, detail: bool) {
     let mut props: Vec<Prop> = Vec::new();
     list_props(ctx, cx, cy, &mut props);
     let ox = (cx as f64) * CHUNK;
@@ -1706,6 +1713,17 @@ pub fn add_props(b: &mut Batch, ctx: &Ctx, pal: &Pal, hn: &[f32; 121], obs: &mut
         let p = props[i];
         let l = Local { x: p.x - ox, y: p.y - oy, ux: p.ux, uy: p.uy };
         let g = surf(hn, l.x, l.y);
+        if p.kind == PROP_LAMP {
+            lamps.push([p.x + p.ux * 31.0, p.y + p.uy * 31.0, g + 148.0, LAMP_STREET]);
+        } else if p.kind == PROP_PORCH && p.len > 24.0 {
+            // the porch runs from the door outwards: its lamp is on the wall beside the frame
+            let back = 0.5 * p.len - 6.0;
+            let x = p.x - p.ux * back - p.uy * 29.0;
+            let y = p.y - p.uy * back + p.ux * 29.0;
+            if nightlights::porch_on(x, y) {
+                lamps.push([x, y, g + 78.0, LAMP_PORCH]);
+            }
+        }
         if !detail {
             if p.kind == PROP_SHED {
                 draw_shed(b, pal, &l, &p, g, false);
