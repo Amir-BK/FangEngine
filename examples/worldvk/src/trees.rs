@@ -21,7 +21,7 @@
 // now (the view's square once streaming has caught up; smaller while it has not, so ground whose chunk is still missing keeps its
 // stand-ins), by the number `ring` that draw_trees passes; whole tiles that are covered are not built at all.
 //
-// The same code keeps the distant houses (kind 1: worldlib's farhouses decides where they stand; the shape is a box with a gable roof, drawn by
+// The same code keeps the distant houses and the airfields' hangars (kind 1: worldlib's farhouses decides where they stand; the shape is a box with a gable roof, drawn by
 // the same pipeline in tree.vert's house mode). They have no thinning bands (a house is drawn at its size at any distance), and every chunk of
 // the view square has its real houses, detailed or not, so the ring is the built square less its outer chunk: a stand-in is left
 // out when its middle is within `rad - 1` chunks, and a real house is never more than a chunk from its lot's middle, so there is no gap; the
@@ -408,7 +408,7 @@ impl TreeField {
                 hi = hi.max(t.y);
             }
             // a sphere round the tile's trees in the tile's own frame (renderer units): the square 80 across, the heights, a tree
-            // (a house's frame starts MARGIN_GU out from the tile's corner, and a house is at most 12 units tall and 5 across; a road
+            // (a house's frame starts MARGIN_GU out from the tile's corner, and a house or hangar is at most 12 units tall and 7 from its middle; a road
             // strip is at most 10 units from its middle, which is in the tile, and lifted a little more)
             let half = (TILE_GU * 0.005) as f32;
             let shift = if self.kind == 1 { (farhouses::MARGIN_GU * 0.01) as f32 } else { 0.0 };
@@ -542,21 +542,12 @@ fn cone(out: &mut Vec<Vertex>, y0: f32, r: f32, y1: f32, col: Color) {
     }
 }
 
-// The one shape every distant house is drawn as, in the units tree.vert's house mode expects: x and z from -1 to 1 (half the width, half the
-// depth), y 0 at the floor, 1 at the eaves and 2 at the ridge (along x). Walls the palette's four near-whites' mean (alpha 255); the roof
-// (alpha 0: the record's tint colours it): two slopes. Fourteen triangles, each wound so that its own normal faces outwards.
+// The one shape every distant house and hangar is drawn as, in the units tree.vert's house mode expects: x and z from -1 to 1 (half the
+// width, half the depth), y 0 at the floor, 1 at the eaves and 2 at the ridge (along x). The walls and gables (alpha 255: the record's tint
+// colours them), and the two slopes four times, once in each roof colour of the palette (alpha = its index: the house mode keeps the
+// record's). Twenty-six triangles, ten of them drawn twice over for nothing, each wound so that its own normal faces outwards.
 fn house_shape(game: &Game) -> Vec<Vertex> {
-    let w = &game.world.pal.walls;
-    let mut r: u32 = 0;
-    let mut g: u32 = 0;
-    let mut b: u32 = 0;
-    for i in 0..4 {
-        r += w[i].r as u32;
-        g += w[i].g as u32;
-        b += w[i].b as u32;
-    }
-    let wall = [(r / 4) as u8, (g / 4) as u8, (b / 4) as u8, 255];
-    let roof = [255u8, 255, 255, 0];
+    let wall = [255u8, 255, 255, 255];
     let mut v: Vec<Vertex> = Vec::new();
     // front and back walls (z = 1, -1), then the sides (x = 1, -1) with their gables
     let p = |x: f32, y: f32, z: f32| Vec3::new(x, y, z);
@@ -571,10 +562,14 @@ fn house_shape(game: &Game) -> Vec<Vertex> {
         face(&mut v, [p(x, 1.0, -1.0), p(x, 1.0, 1.0), p(x, 2.0, 0.0)], p(x, 0.0, 0.0), wall);
     }
     // the two slopes: normals (0, 1, +-1) in the unit shape
-    for s in [1.0f32, -1.0f32].iter() {
-        let z = *s;
-        face(&mut v, [p(-1.0, 1.0, z), p(1.0, 1.0, z), p(1.0, 2.0, 0.0)], p(0.0, 1.0, z), roof);
-        face(&mut v, [p(-1.0, 1.0, z), p(1.0, 2.0, 0.0), p(-1.0, 2.0, 0.0)], p(0.0, 1.0, z), roof);
+    for k in 0..4 {
+        let c = game.world.pal.roofs[k];
+        let roof = [c.r, c.g, c.b, k as u8];
+        for s in [1.0f32, -1.0f32].iter() {
+            let z = *s;
+            face(&mut v, [p(-1.0, 1.0, z), p(1.0, 1.0, z), p(1.0, 2.0, 0.0)], p(0.0, 1.0, z), roof);
+            face(&mut v, [p(-1.0, 1.0, z), p(1.0, 2.0, 0.0), p(-1.0, 2.0, 0.0)], p(0.0, 1.0, z), roof);
+        }
     }
     v
 }

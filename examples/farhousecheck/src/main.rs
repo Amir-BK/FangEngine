@@ -1,0 +1,268 @@
+// farhousecheck - do the distant stand-in houses and hangars (worldlib::farhouses) stand where, and look as, the chunks' own (worldlib::town,
+// worldlib::airfield) do? Headless, with rustc only: `bash tools/wsl.sh EXAMPLES=farhousecheck tools/build-rustc.sh`, then run
+// build/farhousecheck-rustc in WSL (a few seconds).
+//
+// Around a few places (two grid towns, one of them by lakes, a hamlet in open country, the airfield), with grid and with organic towns,
+// relief on as in the flights: the real boxes are the collision volumes of the far variant of 7 x 7 chunks, the colours are those of the
+// house specs the chunks draw from, and the stand-ins are unpacked here as tree.vert's house mode unpacks them. Printed for each place are
+// the counts (without a stand-in, stand-ins with no real house) and the largest differences.
+
+use worldgen::colour::Look;
+use worldgen::roads::{floor_div, region_of, town_at, OMT};
+use worldgen::terrain::Ctx;
+use worldlib::chunk;
+use worldlib::farforest::{TreeInst, TILE_GU};
+use worldlib::farhouses::{build_tile, BIG_MIN, BIG_STEP, DIM_MIN, DIM_STEP, GAP_STEP, MARGIN_GU, POS_STEP, RISE_STEP};
+use worldlib::farmap::FarBaker;
+use worldlib::obstacle::{KIND_BOX, RIDGE_V};
+use worldlib::town::{grid_spec_of, house_centre, organic_spec_of};
+use worldlib::world::World;
+
+const SIDE: i32 = 7; // chunks a side of the square looked at
+const HANGAR_HALF: f64 = 550.0; // a box this long is the hangar (no lot is wider than 800)
+
+// A box with a gable roof: the middle, the ridge's direction, the sizes along and across it, the heights and the colours.
+#[derive(Clone, Copy)]
+struct Block {
+    x: f64,
+    y: f64,
+    dx: f64,
+    dy: f64,
+    along: f64,
+    across: f64,
+    floor: f64,
+    top: f64,
+    rise: f64,
+    wall: [u8; 3],
+    roof: [u8; 3],
+    gap: f64, // stand-ins only
+    hangar: bool,
+}
+
+// A record as tree.vert's house mode reads it.
+fn unpack(t: &TreeInst, ox: f64, oy: f64, roofs: &[[u8; 3]; 4]) -> Block {
+    let (px, pz) = (t.x as u32, t.z as u32);
+    let sb = (t.w & 255) as u32;
+    let big = (sb >> 6) == 3;
+    let dim = |c: u32| if big { BIG_MIN + BIG_STEP * c as f64 } else { DIM_MIN + DIM_STEP * c as f64 };
+    let turn = ((t.w >> 8) as f64) * 6.283185307179586 / 256.0;
+    let floor = t.y as f64;
+    Block {
+        x: ox - MARGIN_GU + (px >> 4) as f64 * POS_STEP,
+        y: oy - MARGIN_GU + (pz >> 4) as f64 * POS_STEP,
+        dx: turn.cos(),
+        dy: -turn.sin(),
+        along: dim(((sb >> 3) & 7) * 2 + ((pz >> 2) & 1)),
+        across: dim((sb & 7) * 2 + ((pz >> 3) & 1)),
+        floor: floor,
+        top: floor + if big { 210.0 } else { ((sb >> 6) as f64 + 1.0) * 90.0 + 10.0 },
+        rise: (t.size & 63) as f64 * RISE_STEP,
+        wall: [t.r, t.g, t.b],
+        roof: roofs[(t.size >> 6) as usize],
+        gap: ((px & 15) | ((pz & 3) << 4)) as f64 * GAP_STEP,
+        hangar: big,
+    }
+}
+
+#[derive(Default)]
+struct Worst {
+    houses: u32,
+    hangars: u32,
+    missing: u32,
+    extra: u32,
+    pos: f64,
+    size: f64,
+    turn: f64,
+    floor: f64,
+    top: f64,
+    rise: f64,
+    wall: u32,
+    roof: u32,
+    covered: u32, // eaves under the far map's ground (the depth pull is what shows them)
+    gap: f64,
+    gap_sum: f64,
+    short: f64, // by how much the record's gap falls short of the ground's, at most (the shader adds 10 units and more)
+}
+
+fn colour_diff(a: [u8; 3], b: [u8; 3]) -> u32 {
+    let mut d = 0;
+    for k in 0..3 {
+        d = d.max((a[k] as i32 - b[k] as i32).unsigned_abs());
+    }
+    d
+}
+
+fn main() {
+    let name = worldlib::game::SEEDS[0];
+    let mut world = World::new(name);
+    world.set_relief(true);
+    let seed = world.seed;
+    let look = Look::new();
+    let mut baker = FarBaker::new();
+    baker.bake_now(&world.pal, &seed, 1627000.0, -250000.0);
+    let rgb = |c: fang::color::Color| [c.r, c.g, c.b];
+    let roofs = [rgb(world.pal.roofs[0]), rgb(world.pal.roofs[1]), rgb(world.pal.roofs[2]), rgb(world.pal.roofs[3])];
+
+    // the towns in front of check-pop's town-low and lakes-low views, and the hamlet nearest the country place
+    let start = (1627130.0f64, -262805.0f64);
+    let rx = region_of(floor_div(start.0 as i32, OMT));
+    let ry = region_of(floor_div(start.1 as i32, OMT));
+    let ahead = [(1610800.0f64, -271100.0f64), (1655400.0, -281200.0), start];
+    let mut found = [(start, 1.0e18); 3];
+    for dy in -4..5 {
+        for dx in -4..5 {
+            let t = town_at(&seed, rx + dx, ry + dy);
+            if !t.ok {
+                continue;
+            }
+            let p = ((t.cx * OMT) as f64, (t.cy * OMT) as f64);
+            for k in 0..3 {
+                let d = (p.0 - ahead[k].0) * (p.0 - ahead[k].0) + (p.1 - ahead[k].1) * (p.1 - ahead[k].1);
+                if (t.class == 0) == (k == 2) && d < found[k].1 {
+                    found[k] = (p, d);
+                }
+            }
+        }
+    }
+    // the hangar of the airfield that check-pop's airfield views look at
+    let mut air = Vec::new();
+    world.cache.air.near(&seed, &mut world.cache.towns, &mut world.cache.lakes, 1591000.0, -217000.0, 1601000.0, -207000.0, &mut air);
+    let hangar = air
+        .iter()
+        .map(|af| {
+            let h = af.hangar();
+            af.world(h[0], h[1])
+        })
+        .min_by_key(|p| ((p.0 - 1595953.0).powi(2) + (p.1 + 212432.0).powi(2)) as u64)
+        .expect("no airfield at 1595953,-212432");
+    let places = [("town", found[0].0), ("lake town", found[1].0), ("hamlet", found[2].0), ("airfield", hangar)];
+
+    for organic in [false, true] {
+        world.set_organic(organic);
+        for place in places.iter() {
+            let at = place.1;
+            baker.bake_now(&world.pal, &seed, at.0, at.1);
+            let c0 = ((at.0 / 1000.0).floor() as i32 - SIDE / 2, (at.1 / 1000.0).floor() as i32 - SIDE / 2);
+            let (x0, y0) = (c0.0 as f64 * 1000.0, c0.1 as f64 * 1000.0);
+            let (x1, y1) = (x0 + SIDE as f64 * 1000.0, y0 + SIDE as f64 * 1000.0);
+            let within = |x: f64, y: f64| x >= x0 && x < x1 && y >= y0 && y < y1;
+
+            // the real boxes whose middle is in the square, each from the chunk its middle is in
+            let mut real: Vec<Block> = Vec::new();
+            for cy in c0.1..(c0.1 + SIDE) {
+                for cx in c0.0..(c0.0 + SIDE) {
+                    let ch = chunk::build(&seed, &mut world.cache, &look, &world.pal, cx, cy, false);
+                    let ctx = Ctx::new(&seed, &mut world.cache, cx, cy);
+                    let mut specs = Vec::new();
+                    for k in 0..ctx.nlots {
+                        specs.push(grid_spec_of(&seed, &ctx.lots[k], ctx.lot_h[k]));
+                    }
+                    for l in ctx.olots.iter() {
+                        specs.push(organic_spec_of(&seed, l));
+                    }
+                    for o in ch.obs.iter() {
+                        if o.kind != KIND_BOX || (o.x / 1000.0).floor() as i32 != cx || (o.y / 1000.0).floor() as i32 != cy {
+                            continue;
+                        }
+                        let hangar = o.hu == HANGAR_HALF;
+                        let mut wall = rgb(world.pal.walls[1]);
+                        let mut roof = roofs[1];
+                        if !hangar {
+                            for s in specs.iter() {
+                                let (sx, sy) = house_centre(s);
+                                if (sx - o.x).abs() < 1.0 && (sy - o.y).abs() < 1.0 {
+                                    wall = rgb(world.pal.walls[s.wi]);
+                                    roof = roofs[s.ri];
+                                }
+                            }
+                        }
+                        let v = o.ridge == RIDGE_V;
+                        let (dx, dy, along, across) = if v { (-o.uy, o.ux, 2.0 * o.hv, 2.0 * o.hu) } else { (o.ux, o.uy, 2.0 * o.hu, 2.0 * o.hv) };
+                        real.push(Block { x: o.x, y: o.y, dx: dx, dy: dy, along: along, across: across, floor: o.z0, top: o.top, rise: o.rise, wall: wall, roof: roof, gap: 0.0, hangar: hangar });
+                    }
+                }
+            }
+            // the stand-ins of every tile that can hold one of them
+            let mut stand: Vec<Block> = Vec::new();
+            for ty in ((y0 - MARGIN_GU) / TILE_GU).floor() as i32..=((y1 + MARGIN_GU) / TILE_GU).floor() as i32 {
+                for tx in ((x0 - MARGIN_GU) / TILE_GU).floor() as i32..=((x1 + MARGIN_GU) / TILE_GU).floor() as i32 {
+                    let mut out = Vec::new();
+                    build_tile(&seed, &mut world.cache, &baker.front, &world.pal, tx, ty, &mut out);
+                    for t in out.iter() {
+                        stand.push(unpack(t, tx as f64 * TILE_GU, ty as f64 * TILE_GU, &roofs));
+                    }
+                }
+            }
+            let mut used = vec![false; stand.len()];
+            let mut w = Worst::default();
+            for r in real.iter() {
+                let mut best = stand.len();
+                let mut bd = 100.0;
+                for k in 0..stand.len() {
+                    let d = ((stand[k].x - r.x) * (stand[k].x - r.x) + (stand[k].y - r.y) * (stand[k].y - r.y)).sqrt();
+                    if !used[k] && stand[k].hangar == r.hangar && d < bd {
+                        bd = d;
+                        best = k;
+                    }
+                }
+                if best == stand.len() {
+                    w.missing += 1;
+                    continue;
+                }
+                used[best] = true;
+                let u = stand[best];
+                if r.hangar {
+                    w.hangars += 1;
+                } else {
+                    w.houses += 1;
+                }
+                w.pos = w.pos.max(bd);
+                w.size = w.size.max((u.along - r.along).abs()).max((u.across - r.across).abs());
+                // the angle between the two ridge lines (a box turned half a turn is the same box)
+                w.turn = w.turn.max((u.dx * r.dx + u.dy * r.dy).abs().min(1.0).acos().to_degrees());
+                w.floor = w.floor.max((u.floor - r.floor).abs());
+                w.top = w.top.max((u.top - r.top).abs());
+                w.rise = w.rise.max((u.rise - r.rise).abs());
+                w.wall = w.wall.max(colour_diff(u.wall, r.wall));
+                w.roof = w.roof.max(colour_diff(u.roof, r.roof));
+                if let Some(g) = baker.front.ground_at(r.x, r.y) {
+                    let over = g.h - r.floor;
+                    w.gap = w.gap.max(over);
+                    w.gap_sum += over;
+                    if g.h > r.top {
+                        w.covered += 1;
+                    }
+                    w.short = w.short.max(over - u.gap);
+                }
+            }
+            for k in 0..stand.len() {
+                if !used[k] && within(stand[k].x, stand[k].y) {
+                    w.extra += 1;
+                }
+            }
+            println!(
+                "{} {} ({:.0}, {:.0}): {} houses, {} hangars, {} without a stand-in, {} stand-ins too many; worst: position {:.0} units, width/depth {:.0}, turn {:.1} deg, floor {:.0}, eaves {:.0}, rise {:.0}, wall {}/255, roof {}/255; far ground over the floor: mean {:.0}, worst {:.0} units (the record short of it by {:.1} at most), over the eaves at {}",
+                if organic { "organic" } else { "grid" },
+                place.0,
+                at.0,
+                at.1,
+                w.houses,
+                w.hangars,
+                w.missing,
+                w.extra,
+                w.pos,
+                w.size,
+                w.turn,
+                w.floor,
+                w.top,
+                w.rise,
+                w.wall,
+                w.roof,
+                w.gap_sum / (w.houses + w.hangars).max(1) as f64,
+                w.gap,
+                w.short,
+                w.covered
+            );
+        }
+    }
+}

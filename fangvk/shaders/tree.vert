@@ -96,21 +96,52 @@ void main() {
         return;
     }
     if (mode > 0.5) {
+        // house mode (worldlib's farhouses.rs has the record): x and z hold the middle in their upper 12 bits (steps of 3.125 game units =
+        // 0.03125) and below it the gap (6 bits, steps of 8 game units = 0.08: how far the far map's ground is above the floor) and the
+        // low bits of the two size codes; the shape byte the storeys (3: a hangar) and the codes' upper bits; the tint the walls' colour,
+        // its fourth byte the roof's palette index (2 bits) and rise (6 bits, steps of 6 game units = 0.06). The shape has the walls
+        // (colour alpha 1) and four roofs, one in each palette colour (alpha = index / 255); the three others are left out.
+        uint px = uint(in_at.x * 65535.0 + 0.5);
+        uint pz = uint(in_at.y * 65535.0 + 0.5);
+        uint paint = uint(in_tint.a * 255.0 + 0.5);
+        uint kind = uint(in_color.a * 255.0 + 0.5);
+        bool roof = kind < 4u;
+        if (roof && kind != (paint >> 6)) {
+            gl_Position = vec4(0.0, 0.0, -1.0, 1.0);
+            v_normal = vec3(0.0, 1.0, 0.0);
+            v_color = vec3(0.0);
+            v_rel = vec3(0.0);
+            return;
+        }
         uint sb = packed_turn & 255u;
-        float hw = (300.0 + 75.0 * float((sb >> 3) & 7u)) * 0.005;
-        float hd = (300.0 + 75.0 * float(sb & 7u)) * 0.005;
-        float wall = (float(sb >> 6) + 1.0) * 0.9 + 0.1;
-        float rise = in_tint.a * 255.0 * 0.03;
-        bool roof = in_color.a < 0.5;
+        bool big = (sb >> 6) == 3u; // a hangar: its own size steps, and walls 210 game units high
+        float along = float(((sb >> 3) & 7u) * 2u + ((pz >> 2) & 1u));
+        float across = float((sb & 7u) * 2u + ((pz >> 3) & 1u));
+        float hw = (big ? 500.0 + 100.0 * along : 320.0 + 32.0 * along) * 0.005;
+        float hd = (big ? 500.0 + 100.0 * across : 320.0 + 32.0 * across) * 0.005;
+        float wall = big ? 2.1 : (float(sb >> 6) + 1.0) * 0.9 + 0.1;
+        float rise = float(paint & 63u) * 0.06;
         float py = in_pos.y <= 1.0 ? in_pos.y * wall : wall + (in_pos.y - 1.0) * rise;
         vec3 q = vec3(in_pos.x * hw, py, in_pos.z * hd);
-        vec3 hworld = vec3(wx + q.x * cs + q.z * sn, ground + q.y, wz - q.x * sn + q.z * cs);
+        float hx = pc.offset_fog_start.x + float(px >> 4) * 0.03125; // wx and wz above have the bits below the position in them
+        float hz = pc.offset_fog_start.z + float(pz >> 4) * 0.03125;
+        vec3 hworld = vec3(hx + q.x * cs + q.z * sn, ground + q.y, hz - q.x * sn + q.z * cs);
         vec4 hc = pc.vp * vec4(hworld, 1.0);
-        gl_Position = vec4(hc.x, -hc.y, hc.z, hc.w);
+        // The house stands at its real height, below the far map's ground where that keeps hills the chunks flatten, and the far pass
+        // writes that ground's depth. So the depth (only the depth) is taken from a house shrunk towards the eye, which covers the same
+        // pixels: by enough that its floor is above the far ground and the road strips lying on it. One factor for the whole house, so
+        // its faces stay as they are to each other. At most 15%: a house must not show through a ridge.
+        vec3 eye = pc.cam_fog_end.xyz;
+        float gap = float((px & 15u) | ((pz & 3u) << 4)) * 0.08;
+        float need = gap + 0.1 + ROAD_LIFT + ROAD_LIFT_PER_UNIT * length(vec3(hx, ground, hz) - eye);
+        float over = eye.y - ground;
+        float k = max(1.0 - need / max(over, 0.001), 0.85); // an eye below the floor pulls the most, so there is no jump
+        vec4 nc = pc.vp * vec4(eye + (hworld - eye) * k, 1.0);
+        gl_Position = vec4(hc.x, -hc.y, nc.z * hc.w / nc.w, hc.w);
         vec3 hn = vec3(in_normal.x / hw, in_normal.y / (roof ? max(rise, 1.0e-4) : wall), in_normal.z / hd);
         v_normal = vec3(hn.x * cs + hn.z * sn, hn.y, -hn.x * sn + hn.z * cs);
-        v_color = roof ? in_tint.rgb : in_color.rgb;
-        v_rel = hworld - pc.cam_fog_end.xyz;
+        v_color = roof ? in_color.rgb : in_tint.rgb;
+        v_rel = hworld - eye;
         return;
     }
     float shape = float(packed_turn & 255u) / 255.0;
