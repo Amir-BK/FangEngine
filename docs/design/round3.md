@@ -31,6 +31,16 @@ Owns: `body.rs`, new `people.rs` and shaders for figures, the drawing side of `o
 cuffs, boots, a cap), cloth, skin and hair with their own shading in the look. Zombies: a table of looks (clothes, pallor, dirt and blood), several silhouettes, so that a crowd has no twins next to each other; darkest parts still readable
 against the road. The crowd stays instanced: 800 zombies may cost at most 1 ms more. The skeleton, the clips and the speed of everything stay. Never use vendor/, assets/, hat or face models that did not come from the game's own code, nor anything of Mixamo.
 
+**As built.** Only the Vulkan look (`FANG_VK_LOOK=1`) draws the new figures; the software renderer, plain Vulkan and the naive horde path draw the old ones, byte for byte as before. There is nothing new to press or switch.
+
+- **Body:** `worldlib/src/people.rs` makes our own meshes on the same skeleton and scale: rings of shared vertices with smooth normals, hard edges where clothes end, and each vertex blended between two bones, so elbows and knees bend without a gap (`SoftMesh` in `fang/src/skin.rs`, `push_soft` in `fangvk/src/mesh.rs`).
+- **Player:** teal jacket with a darker yoke and a mustard stripe, cream shirt with a collar, belt with buckle and loop, jeans with back pockets and turn-ups, boots with soles, fingers, a face, two-tone hair in flat locks.
+- **Zombies:** one mesh for all per level of detail; four bytes per instance pick clothes, pallor, hair, boots, shirt, cap, collar, hood, skirt, shorts, short sleeves, torn patches and how much blood, and `people.vert` drops the parts that a zombie does not wear. The bytes come from a hash of the zombie's number, so the game draws the same random numbers and a run plays the same. Width and height vary a little in the drawn matrix only.
+- **Light:** skin, cloth and boots are materials 20 to 22 (`fangvk/shaders/people.glsl`). Alpha stays 1.
+- **Shadows:** the same vertex shader, so a shadow has the same parts as its owner.
+- **Cost:** 800 zombies, 1280x720, look on, base and new back to back while other builds ran, two runs each of a raised view and the figure's own. New minus base, raised view twice then figure's view twice: record + submit + GPU wait -0.4, -0.9, +1.0, +0.3 ms; the GPU wait alone +0.7, +0.7, +1.1, +1.0 ms. The CPU side gains because a pose is now skinned once and kept (base spends 0.5 to 0.9 ms on it every frame), so a GPU-bound frame pays the second row: about 1 ms, at the limit, worth measuring again on a quiet machine. Triangles per zombie: near 1840 (before 1240), far 628 (before 324).
+- **Not done:** faces do not move; skirts and jacket hems are rigid with their bones; a zombie's face is only a few shapes and hardly reads past 10 m; at arm's length the crowd's heads and hair show their facets; the far level of detail has no fingers, shirt collar, hood or ears; the naive horde path keeps the old clay mesh.
+
 ## 2. Cars (branch `look-cars2`)
 
 Owns: `carmodel.rs`, new `carbody.rs`, `worldvk/src/cardraw.rs`. The plain model stays as it is (tools/golden/cars.mjs compares it). In the look a car gets a body with shape: bonnet, windscreen and rear window that slope, wheel arches, bumpers, lamps with glass, grille, door lines, handles,

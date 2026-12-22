@@ -29,6 +29,7 @@ layout(location = 0) out vec4 out_color;
 #define LK_DAY_SET 0 // the look's own set (night.glsl)
 #endif
 #include "look.glsl"
+#include "people.glsl"
 
 const int SIDING = 1;
 const int BRICK = 2;
@@ -383,6 +384,8 @@ void main() {
         }
     } else if (mat == DIRT) {
         col *= 0.74 + 0.22 * lk_noise(w.xz, 0.25) + 0.16 * lk_noise(w.xz, 2.0) + 0.26 * seen(0.03, pixel) * (lk_noise(w.xz, 32.0) - 0.5);
+    } else if (mat >= SKIN && mat <= SHEEN) {
+        lk_person(mat, n, view, col, wrap, spec, gloss);
     }
 
     if (mat == WATER) {

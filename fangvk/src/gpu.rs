@@ -67,6 +67,7 @@ const BOUND_ROADS: u32 = 5; // the same for the distant road strips (slot 2), wh
 const BLEND_SRC_ALPHA: u32 = 6; // VkBlendFactor
 const BLEND_ONE_MINUS_SRC_ALPHA: u32 = 7;
 const BOUND_PLANTS: u32 = 6; // the look's plant pipeline (look.rs draw_plants); it has no twin without the look
+const BOUND_PEOPLE: u32 = 7; // the look's dressed crowd (look.rs people_draw); no twin without the look either
 
 // What the scene looks like: the light, the fog and the sky. Colours are 8-bit, as everywhere in Fang.
 #[derive(Clone, Copy)]
@@ -3315,6 +3316,11 @@ impl Gpu {
     // instance part of the buffer. Instances outside the view should be left out by the caller (the vertex work is per instance).
     // False if nothing was drawn (no such pose, nothing to draw, or the instance space of the frame is used up).
     pub fn horde_draw(&mut self, slot: usize, inst: &[HordeInstance]) -> bool {
+        self.horde_draw_as(slot, inst, BOUND_HORDE)
+    }
+
+    // horde_draw with the pipeline that reads the instances: the plain crowd's, or the look's dressed one.
+    fn horde_draw_as(&mut self, slot: usize, inst: &[HordeInstance], which: u32) -> bool {
         if !self.in_frame || self.horde_buf == 0 || slot >= self.horde_poses || inst.is_empty() {
             return false;
         }
@@ -3329,9 +3335,9 @@ impl Gpu {
         let at = self.horde_inst_base + self.horde_inst_used * INSTANCE_BYTES;
         // SAFETY: the instances [used, used + len) are inside the mapped instance part of the buffer
         unsafe { std::ptr::copy_nonoverlapping(inst.as_ptr() as *const u8, self.horde_ptr.add(at), inst.len() * INSTANCE_BYTES) };
-        self.look_cast_crowd(self.horde_buf, (slot * self.horde_pose_bytes) as u64, verts, at as u64, inst.len() as u32);
+        self.look_cast_crowd(self.horde_buf, (slot * self.horde_pose_bytes) as u64, verts, at as u64, inst.len() as u32, which == BOUND_PEOPLE);
         self.push_frame(Vec3::ZERO);
-        self.use_pipeline(BOUND_HORDE);
+        self.use_pipeline(which);
         let offs: [u64; 2] = [(slot * self.horde_pose_bytes) as u64, at as u64];
         let bufs: [u64; 2] = [self.horde_buf, self.horde_buf];
         // SAFETY: recording with the horde pipeline bound; binding 0 holds `verts` vertices at the pose region, binding 1 one instance

@@ -26,6 +26,7 @@ pub mod nightlights;
 pub mod obstacle;
 pub mod onslaught;
 pub mod parkedcars;
+pub mod people; // the dressed figures of the richer look
 pub mod rigdata;
 pub mod scatter;
 pub mod shapes;
