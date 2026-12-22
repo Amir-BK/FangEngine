@@ -4,7 +4,7 @@ import { spawn } from 'node:child_process';
 import { createServer } from 'node:http';
 import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { extname, join, normalize, sep } from 'node:path';
+import { extname, join, normalize, resolve, sep } from 'node:path';
 
 const BROWSERS = [
   process.env.FANG_BROWSER,
@@ -31,11 +31,13 @@ export async function serve(folder) {
   return { url: `http://127.0.0.1:${server.address().port}`, close: () => server.close() };
 }
 
-// Opens a page of width x height; resolves to { send, evaluate, log, goto, close }. `log` collects the console, exceptions included.
-export async function openBrowser(width, height) {
+// Opens a page of width x height; `keep`: a folder for the browser's profile, which stays (and with it the compiled shaders), instead of a
+// fresh one. Resolves to { send, evaluate, log, goto, close }. `log` collects the console, exceptions included.
+export async function openBrowser(width, height, { keep = null } = {}) {
   const exe = BROWSERS.find((b) => b && existsSync(b));
   if (!exe) throw new Error('no Chrome or Edge found (set FANG_BROWSER)');
-  const profile = mkdtempSync(join(tmpdir(), 'fang-web-'));
+  const profile = keep ? resolve(keep) : mkdtempSync(join(tmpdir(), 'fang-web-'));
+  rmSync(join(profile, 'DevToolsActivePort'), { force: true });
   const child = spawn(exe, ['--headless=new', '--remote-debugging-port=0', `--user-data-dir=${profile}`, '--no-first-run', '--no-default-browser-check', '--mute-audio', '--autoplay-policy=no-user-gesture-required', '--disable-background-timer-throttling', '--disable-renderer-backgrounding', '--force-device-scale-factor=1', `--window-size=${width},${height}`, 'about:blank'], { stdio: 'ignore' });
   const portFile = join(profile, 'DevToolsActivePort');
   for (let i = 0; i < 100 && !existsSync(portFile); i++) await sleep(100);
@@ -86,7 +88,7 @@ export async function openBrowser(width, height) {
     await send('Browser.close').catch(() => {});
     await Promise.race([over, sleep(5000)]);
     if (child.exitCode === null) child.kill();
-    for (let i = 0; i < 20; i++) {
+    for (let i = 0; i < 20 && !keep; i++) {
       try {
         rmSync(profile, { recursive: true, force: true });
         break;

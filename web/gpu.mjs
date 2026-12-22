@@ -23,7 +23,9 @@ const PUSH_BYTES = 128;
 const PUSH_STRIDE = 256; // the least step of a uniform block's offset that every device takes
 const GAP = 4096; // pieces of a mapped buffer nearer than this are copied as one
 
-export async function createGpu(canvas) {
+// `wait`: make every pipeline at once and in turn, for a program that draws many frames without returning to the browser. Without it they
+// are made side by side: draw nothing until `ready` resolves.
+export async function createGpu(canvas, { wait = false } = {}) {
   if (!navigator.gpu) throw new Error('This browser has no WebGPU.');
   const adapter = await navigator.gpu.requestAdapter({ powerPreference: 'high-performance' });
   if (!adapter) throw new Error('This browser has WebGPU, but no graphics device for it.');
@@ -32,11 +34,14 @@ export async function createGpu(canvas) {
     requiredFeatures: wanted,
     requiredLimits: { maxTextureDimension2D: adapter.limits.maxTextureDimension2D, maxBufferSize: adapter.limits.maxBufferSize },
   });
-  return new WebGpu(canvas, adapter, device);
+  return new WebGpu(canvas, adapter, device, wait);
 }
 
 class WebGpu {
-  constructor(canvas, adapter, device) {
+  constructor(canvas, adapter, device, wait) {
+    this.wait = wait;
+    this.making = new Set(); // pipelines on their way, as promises
+    this.madeCount = 0;
     this.canvas = canvas;
     this.device = device;
     this.queue = device.queue;
@@ -153,7 +158,7 @@ class WebGpu {
       case MAKE.COMPUTE: {
         const shader = this.objects.get(w[0]);
         const groups = this.groupsOf([[shader, GPUShaderStage.COMPUTE]]);
-        this.objects.set(id, { compute: true, groups, buffers: [], gpu: device.createComputePipeline({ layout: this.pipelineLayout(groups), compute: { module: shader.module, entryPoint: 'main' } }) });
+        this.objects.set(id, this.start({ groups, buffers: [] }, 'Compute', { label: shader.name, layout: this.pipelineLayout(groups), compute: { module: shader.module, entryPoint: 'main' } }));
         break;
       }
       case MAKE.SET:
@@ -277,7 +282,31 @@ class WebGpu {
       d.depthStencil = { format: pass.attachments[subpass.depth].format, depthWriteEnabled: test !== 0 && write !== 0, depthCompare: test ? COMPARE[compare] : 'always' };
       if (biased) Object.assign(d.depthStencil, bias);
     }
-    return { gpu: this.device.createRenderPipeline(d), groups, buffers: buffers.map((b) => ({ stride: b.arrayStride, instance: b.stepMode === 'instance' })) };
+    return this.start({ groups, buffers: buffers.map((b) => ({ stride: b.arrayStride, instance: b.stepMode === 'instance' })) }, 'Render', d);
+  }
+
+  // Fills in `gpu` of a pipeline, now or when the browser has compiled it.
+  start(pipeline, kind, d) {
+    if (this.wait) {
+      pipeline.gpu = this.device[`create${kind}Pipeline`](d);
+      return pipeline;
+    }
+    const p = this.device[`create${kind}PipelineAsync`](d)
+      .then((gpu) => (pipeline.gpu = gpu), (e) => this.fail(`${d.label}: ${e.message}`))
+      .finally(() => {
+        this.making.delete(p);
+        this.madeCount++;
+      });
+    this.making.add(p);
+    return pipeline;
+  }
+
+  // Resolves when every pipeline asked for so far can draw. `progress(done, all)` is called as they come.
+  async ready(progress = () => {}) {
+    while (this.making.size > 0) {
+      progress(this.madeCount, this.madeCount + this.making.size);
+      await Promise.race(this.making);
+    }
   }
 
   // The bind group of a set as a pipeline wants it.
@@ -457,6 +486,7 @@ class WebGpu {
         case OP.DRAW: {
           const [vertices, instances, firstVertex, firstInstance] = [w[i], w[i + 1], w[i + 2], w[i + 3]];
           i += 4;
+          if (!pipeline.gpu) break; // still being compiled (see `ready`)
           bind(pass);
           if (told.viewport !== viewport) {
             pass.setViewport(viewport[0], viewport[1], viewport[2], viewport[3], viewport[4], viewport[5]);
@@ -487,6 +517,10 @@ class WebGpu {
           break;
         }
         case OP.DISPATCH: {
+          if (!pipeline.gpu) {
+            i += 3;
+            break;
+          }
           const c = encoder.beginComputePass();
           told = {};
           bind(c);
