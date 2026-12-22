@@ -44,8 +44,8 @@ document.getElementById('reconnect').addEventListener('click', connect);
 
 const PROTOCOL = 2;               // FANG protocol version, checked against the server's hello (bridge/README.md has the key table)
 const BITS = {
-  ArrowLeft: 1, KeyA: 1,
-  ArrowRight: 2, KeyD: 2,
+  ArrowLeft: 1, KeyA: [1, 2 ** 31],   // A and D have bits of their own too (the world: they strafe on foot, the arrows turn)
+  ArrowRight: 2, KeyD: [2, 2 ** 32],
   ArrowUp: 4, KeyW: 4,
   ArrowDown: 8, KeyS: 8,
   ShiftLeft: 16, ShiftRight: 16,
@@ -75,7 +75,7 @@ const BITS = {
   Period: 2 ** 29,
   ControlLeft: 2 ** 30, ControlRight: 2 ** 30,   // throttle down aboard an aircraft (bit 30; Ctrl plus another key is the browser's, see CTRL_KEYS)
 };
-const LEGEND = 'Arrows/WASD move   Shift thrust   Space fire   Enter restart   X brake   (world: C camera, Q/E strafe, - + view distance, O onslaught, T organic towns; mouse: look, wheel = fly speed; aircraft: W/S pitch, A/D roll, Q/E rudder, Shift/Ctrl/PgUp/PgDn/wheel throttle, Space brakes, R flaps, V view, B assist, F board / leave)   other keys: F G R V B 1-4 Tab PgUp PgDn , .';
+const LEGEND = 'Arrows/WASD move   Shift thrust   Space fire   Enter restart   X brake   (world: C camera, A/D or Q/E strafe, - + view distance, O onslaught, T organic towns; mouse: look, wheel = fly speed; aircraft: W/S pitch, A/D roll, Q/E rudder, Shift/Ctrl/PgUp/PgDn/wheel throttle, Space brakes, R flaps, V view, B assist, F board / leave)   other keys: F G R V B 1-4 Tab PgUp PgDn , .';
 
 const held = new Set();          // physical key codes currently down
 let ws = null;
@@ -87,7 +87,7 @@ let stepMs = 0, stepMax = 0;      // time the game takes per frame, measured by 
 // The key mask as a number (up to 2**53; no bitwise operators, which would cut it to 32 bits): the sum of the distinct bits held.
 function computeMask() {
   const bits = new Set();
-  for (const code of held) bits.add(BITS[code]);
+  for (const code of held) for (const b of [BITS[code]].flat()) bits.add(b);
   let m = 0;
   for (const b of bits) m += b;
   return m;

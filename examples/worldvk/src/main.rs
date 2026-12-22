@@ -25,6 +25,7 @@
 // when the run is over), FANG_VK_HIST_AFTER=n (the end's counts of slow frames and the five worst begin n seconds into the script, default 5; frames.rs).
 // FANG_VK_FAR=1 (with FANG_RELIEF=1 for something to see): the distant terrain, a ray-marched height map out to about 16 km behind the chunks, with sun shadows and haze (off by default; for the GPU path, see fangvk/README.md). FANG_VK_SUN=azimuth,elevation (degrees) moves the sun.
 // FANG_VK_CLOUDS=1 (off by default; fangvk's clouds.rs, "Clouds" in fangvk/README.md): cumulus to fly through, FANG_VK_CLOUD_COVER=0..1, FANG_VK_CLOUD_HALF=0|1 (else by frame size).
+// FANG_CMD="tp town; time 21:00": console commands to start with (console.rs; ` or F1 opens the console in the window).
 // FANG_TRAFFIC=n (off by default): n other aeroplanes in the sky (worldlib's traffic.rs), drawn out to 6.5 km with FANG_VK_FAR=1, else as far as the view; FANG_TRAFFIC_TRACE=n prints
 // each one's state every n frames.
 // FANG_VK_TREES=1 (with FANG_VK_FAR=1; off by default, and then every frame is as before): stand-in trees beyond the chunks, FANG_VK_TREES_KM=k (radius, default 24,
@@ -60,6 +61,7 @@ use worldlib::onslaught::{BUCKETS, POSES};
 use worldlib::world;
 
 mod cardraw;
+mod console; // the line for commands (` or F1): teleporting, the time of day
 mod daylight; // the time of day (FANG_TIME, FANG_DAY, the period key)
 mod figures; // the dressed player and crowd of the richer look
 mod plants;
@@ -1228,6 +1230,7 @@ fn run_offscreen(width: i32, height: i32) {
     game.mouse_sens = MOUSE_SENS * 640.0 / (width as f32);
     let mut scene = Scene::new(&game);
     let mut screen = screen::Screen::new();
+    console::Console::new().start(&mut game, &mut scene.day, gpu.look_on());
     let scale = (width / 640).max(1);
     let mut timing = Timing { on: false, frames: 0, update: 0, upload: 0, record: 0, submit: 0, wait: 0, readback: 0, hud: 0, present: 0, triangles: 0, sim: 0, prepare: 0, pose: 0, fill: 0 };
     if let Ok(v) = std::env::var("FANG_VK_TIMING") {
@@ -1729,6 +1732,11 @@ fn run_window(width: i32, height: i32, explicit_size: bool) {
     let mut prev_left = false; // the left button was down at the last frame
     let mut swallow_left = false; // the click that captured is still down: the game does not see it
     let mut swallow_esc = false; // the Escape that released the capture is still down
+    let mut console = console::Console::new();
+    console.start(&mut game, &mut scene.day, gpu.look_on());
+    let mut muted: u64 = 0; // keys that were down while the console was open: the game sees them again after they are let go
+    // FANG_VK_TYPE=text (a run without a person at it): typed one character a frame from the first scripted frame on, | for Enter
+    let mut to_type: Vec<char> = std::env::var("FANG_VK_TYPE").unwrap_or_default().chars().rev().collect();
     loop {
         let t = Instant::now();
         if let Err(e) = window.poll() {
@@ -1769,6 +1777,23 @@ fn run_window(width: i32, height: i32, explicit_size: bool) {
         }
         let mut win_keys = window.keys();
         let mut win_buttons = window.buttons();
+        let was_open = console.open;
+        let mut typed = window.take_typed();
+        if script_started {
+            if let Some(c) = to_type.pop() {
+                typed.push(if c == '|' { '\n' } else { c });
+            }
+        }
+        console.feed(&typed, &mut game, &mut scene.day, gpu.look_on());
+        if console.open && win_keys & KEY_ESCAPE != 0 {
+            console.open = false;
+        }
+        if console.open || was_open {
+            muted = u64::MAX;
+            win_buttons = 0;
+        }
+        muted &= win_keys;
+        win_keys &= !muted;
         if window.can_capture() && !headless {
             if window.captured() {
                 if win_keys & KEY_ESCAPE != 0 {
@@ -1835,7 +1860,12 @@ fn run_window(width: i32, height: i32, explicit_size: bool) {
             step_at = (step_at + 1) % STEP_MEAN;
         }
         let dt = (mean_ms / 1000.0) as f32;
-        let (wdx, wdy, wwheel) = window.take_mouse();
+        let (mut wdx, mut wdy, mut wwheel) = window.take_mouse();
+        if console.open {
+            wdx = 0;
+            wdy = 0;
+            wwheel = 0;
+        }
         let input = Input {
             keys: mask & !KEY_ESCAPE,
             dt: dt,
@@ -1930,6 +1960,7 @@ fn run_window(width: i32, height: i32, explicit_size: bool) {
         if gpu.look_on() && !hud_hidden() {
             scene.day.draw_label(&mut gpu);
         }
+        console.draw(&mut gpu);
         let hud_us = micros(t);
 
         if capturing && (capture_fb.width != gpu.width() || capture_fb.height != gpu.height()) {

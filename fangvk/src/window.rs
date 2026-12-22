@@ -15,6 +15,7 @@
 // Auto-repeat: the X server sends a release and a press with the same time stamp for every repeat, so a release is held back
 // until the next poll and dropped if the matching press follows.
 
+use crate::typing;
 use crate::xcb::*;
 use fang::host::*;
 
@@ -25,8 +26,10 @@ fn key_bit(code: u8) -> u64 {
     match code {
         9 => KEY_ESCAPE,
         // left / right / up / down: arrows and A D W S
-        113 | 38 => KEY_LEFT,
-        114 | 40 => KEY_RIGHT,
+        113 => KEY_LEFT,
+        114 => KEY_RIGHT,
+        38 => KEY_LEFT | KEY_A,
+        40 => KEY_RIGHT | KEY_D,
         111 | 25 => KEY_UP,
         116 | 39 => KEY_DOWN,
         // thrust: either shift
@@ -77,6 +80,7 @@ pub struct Window {
     width: i32,
     height: i32,
     down: [bool; 256],
+    typed: String, // what the keys typed since take_typed
     pending: Option<(u8, u32)>, // a release (keycode, time) that may be half of an auto-repeat
     pending_age: u32,
     closed: bool,
@@ -139,7 +143,7 @@ impl Window {
             return Err("cannot connect to the X server named by DISPLAY".to_string());
         }
         // from here on a Window owns the connection, and dropping it (on an error return too) closes it
-        let mut w = Window { conn: conn, id: 0, protocols: 0, delete: 0, width: width, height: height, down: [false; 256], pending: None, pending_age: 0, closed: false, resized: false, buttons: 0, look: false, last_x: 0, last_y: 0, mouse_dx: 0, mouse_dy: 0, mouse_wheel: 0 };
+        let mut w = Window { conn: conn, id: 0, protocols: 0, delete: 0, width: width, height: height, down: [false; 256], typed: String::new(), pending: None, pending_age: 0, closed: false, resized: false, buttons: 0, look: false, last_x: 0, last_y: 0, mouse_dx: 0, mouse_dy: 0, mouse_wheel: 0 };
         // SAFETY: the connection is valid; the setup it returns lives as long as it does
         let setup = unsafe { xcb_get_setup(conn) };
         // SAFETY: `setup` is that setup
@@ -277,6 +281,11 @@ impl Window {
         m
     }
 
+    // What was typed since the last call (typing.rs), key repeats too.
+    pub fn take_typed(&mut self) -> String {
+        std::mem::take(&mut self.typed)
+    }
+
     // The mouse buttons held (1 left, 2 right, 4 middle).
     pub fn buttons(&self) -> u8 {
         self.buttons
@@ -348,6 +357,18 @@ impl Window {
                         self.apply_release();
                     }
                     self.down[code as usize] = true;
+                    let shift = self.down[50] || self.down[62];
+                    let c = match code {
+                        111 => Some(typing::UP),
+                        116 => Some(typing::DOWN),
+                        104 => Some(typing::ENTER),
+                        _ => typing::typed((code as usize).saturating_sub(8), shift),
+                    };
+                    if let Some(c) = c {
+                        if self.typed.len() < typing::MAX_TYPED && !self.down[37] && !self.down[105] {
+                            self.typed.push(c);
+                        }
+                    }
                     if key_bit(code) == KEY_ESCAPE {
                         self.closed = true;
                     }

@@ -3,13 +3,14 @@
 // its way from each house's plan (rooms, doors, the stair), in the front door, into every room, up the stair and out again. What it
 // checks against is worked out here from the plan and the lot, not from the game's collision lists.
 //   walkcheck            PASS / FAIL lines, "ALL PASS" last, exit status 1 on a failure; the same text every run
+//   walkcheck moves      only the strafing keys and the console's teleports
 //   walkcheck list       the houses taken
 //   walkcheck views K    camera positions for tools/shot.sh looking at house K (of list) and into its rooms
 //   walkcheck route K N  a script of input for bridge/snapshot.mjs that walks from the spawn to house K (of list) and stops in its room
 //                        N (counted from 1 through the storeys; 0: outside the front door)
 
 use fang::batch::Batch;
-use fang::host::{Input, KEY_LEFT, KEY_O, KEY_RIGHT, KEY_THRUST, KEY_UP};
+use fang::host::{Input, KEY_A, KEY_D, KEY_LEFT, KEY_O, KEY_RIGHT, KEY_THRUST, KEY_UP};
 use fang::math::atan2;
 use worldgen::houseplan::{HousePlan, OPEN_FRONT, OPEN_WINDOW};
 use worldlib::character::{wrap_angle, Boom};
@@ -1419,6 +1420,88 @@ fn print_route(p: &Pick, room: u32) {
     println!("{}", out);
 }
 
+// A and D go sideways with the view held, on foot and flying, and the arrows still turn it; the console's teleports put the figure on its
+// feet where it can stand, also out of a car and out of a plane in the air.
+fn check_moves() -> bool {
+    let mut ok = true;
+    let mut g = Game::with_options(6, true, true, true);
+    g.enable_cars();
+    for k in 0..4 {
+        let flying = k >= 2;
+        let left = k % 2 == 0;
+        if !g.teleport(0.0, 0.0, 0.0) {
+            println!("FAIL moves: no place at the spawn");
+            return false;
+        }
+        g.char_mode = !flying;
+        g.update(&input(0));
+        let a = g.at();
+        for _i in 0..60 {
+            g.update(&input(if left { KEY_LEFT | KEY_A } else { KEY_RIGHT | KEY_D }));
+        }
+        let b = g.at();
+        // the view is to the north: left is west
+        let gone = if left { a.0 - b.0 } else { b.0 - a.0 };
+        if gone < 60.0 || (b.1 - a.1).abs() > 0.5 * gone || (b.2 - a.2).abs() > 0.001 {
+            println!("FAIL moves: strafing {} {}: {} aside, {} along, turned {}", if left { "A" } else { "D" }, if flying { "flying" } else { "on foot" }, gone, b.1 - a.1, b.2 - a.2);
+            ok = false;
+        }
+        for _i in 0..30 {
+            g.update(&input(if left { KEY_LEFT } else { KEY_RIGHT }));
+        }
+        if (g.at().2 - b.2).abs() < 0.2 {
+            println!("FAIL moves: the arrows do not turn the view");
+            ok = false;
+        }
+    }
+    let towns = g.towns_near();
+    for n in 0..towns.len().min(6) {
+        let t = towns[n];
+        let went = g.teleport(t.1, t.2, 0.0);
+        let p = g.at();
+        let off = ((p.0 - t.1) * (p.0 - t.1) + (p.1 - t.2) * (p.1 - t.2)).sqrt();
+        for _i in 0..5 {
+            g.update(&input(0));
+        }
+        let q = g.at();
+        if !went || off > 1500.0 || (q.0 - p.0).abs() + (q.1 - p.1).abs() > 0.5 {
+            println!("FAIL moves: town {} at {} {}: went {}, {} off, pushed {} {}", n + 1, t.1, t.2, went, off, q.0 - p.0, q.1 - p.1);
+            ok = false;
+        }
+    }
+    if towns.len() < 6 || !g.teleport_airfield() {
+        println!("FAIL moves: {} towns, or no airfield", towns.len());
+        return false;
+    }
+    g.update(&input(0));
+    if !g.plane_in_reach() {
+        println!("FAIL moves: no plane at the airfield nearest town 6");
+        ok = false;
+    }
+    // from the plane in the air: out of it, and a plane stands on the apron again
+    g.set_autopilot("takeoff");
+    for _i in 0..4000 {
+        g.update(&input(0));
+    }
+    let up = g.aboard();
+    let went = g.teleport(0.0, 0.0, 0.0);
+    g.update(&input(0));
+    if !up || !went || g.aboard() || !g.char_mode || g.at().0.abs() > 1500.0 {
+        println!("FAIL moves: out of the plane: aboard {}, went {}, aboard after {}", up, went, g.aboard());
+        ok = false;
+    }
+    let back = g.teleport_airfield();
+    g.update(&input(0));
+    if !back || !g.plane_in_reach() {
+        println!("FAIL moves: no plane on the apron afterwards");
+        ok = false;
+    }
+    if ok {
+        println!("PASS moves: A and D strafe, the arrows turn, teleports to 6 towns, the spawn and the airfield");
+    }
+    ok
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     if args.len() > 2 && args[1] == "route" {
@@ -1456,7 +1539,13 @@ fn main() {
         }
         return;
     }
-    if !run_checks() {
+    if args.len() > 1 && args[1] == "moves" {
+        if !check_moves() {
+            std::process::exit(1);
+        }
+        return;
+    }
+    if !check_moves() | !run_checks() {
         std::process::exit(1);
     }
 }

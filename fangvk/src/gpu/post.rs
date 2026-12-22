@@ -859,6 +859,13 @@ impl Gpu {
         }
     }
 
+    pub(super) fn post_panel(&mut self, x: i32, y: i32, w: i32, h: i32, c: Color, alpha: f32) {
+        if w > 0 && h > 0 {
+            let a = (alpha.max(0.0).min(1.0) * 255.0 + 0.5) as u8;
+            self.post_quad(x as f32, y as f32, (x + w) as f32, (y + h) as f32, [-1.0; 4], [c.r, c.g, c.b, a], [0.0; 3]);
+        }
+    }
+
     // Glyph `g` with stroke x 0 at pixel `left` and the baseline at `base`; a unit is `ux` pixels across and `uy` up.
     fn post_glyph(&mut self, g: usize, left: f32, base: f32, ux: f32, uy: f32, color: [u8; 4], radius: f32, rim: bool) {
         let uv = glyphs::cell(g);

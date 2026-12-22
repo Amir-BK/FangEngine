@@ -3157,6 +3157,15 @@ impl Gpu {
         self.hud_verts.push(e);
     }
 
+    // A rectangle that lets the picture through (alpha 0 to 1) with the look on; without it a solid one.
+    pub fn hud_panel(&mut self, x: i32, y: i32, w: i32, h: i32, c: Color, alpha: f32) {
+        if self.post.on {
+            self.post_panel(x, y, w, h, c, alpha);
+        } else {
+            self.hud_rect(x, y, w, h, c);
+        }
+    }
+
     // Adds text in fang's 5x7 font to the overlay, as the rectangles of its lit pixels: a row of a glyph is one rectangle per run
     // of lit pixels. A pixel of the font is `scale` pixels of the frame; a character advances 6 of them.
     pub fn hud_text(&mut self, x: i32, y: i32, scale: i32, c: Color, text: &str) {

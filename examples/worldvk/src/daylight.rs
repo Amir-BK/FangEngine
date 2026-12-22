@@ -271,6 +271,19 @@ impl Daylight {
         d
     }
 
+    // The console's `time HH:MM`. False if that is not a time.
+    pub fn set(&mut self, text: &str) -> bool {
+        match parse_time(text) {
+            Some(h) => {
+                self.hours = h;
+                self.on = true;
+                self.label = LABEL_SECONDS;
+                true
+            }
+            None => false,
+        }
+    }
+
     // Once a frame: the key and the passing of the day.
     pub fn update(&mut self, input: &Input, look: bool) {
         if !look {

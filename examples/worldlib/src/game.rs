@@ -4,7 +4,7 @@
 //   character mode                                          free-fly mode
 //   up / down     run forward / back (camera relative)      up / down  forward / back
 //   left / right  turn the camera around the figure         left / right  turn
-//   Q / E         strafe left / right                       shift (thrust)  rise
+//   A / D, Q / E  strafe left / right                       A / D  sideways, shift (thrust)  rise
 //   shift         walk (slow)                               X (brake)  descend
 //   space (fire)  sprint                                    space (fire)  go fast
 //   X (brake)     hold: close-up camera
@@ -309,6 +309,149 @@ impl Game {
             None => return,
         };
         self.arrive_at(af, false);
+    }
+
+    // Where the player is (the figure, the car or the plane they are in, or the free-fly camera) and the heading of the view.
+    pub fn at(&self) -> (f64, f64, f32) {
+        if self.char_mode || self.aboard() || self.driving() {
+            (self.ch.x, self.ch.y, self.cam.yaw)
+        } else {
+            (self.cam.x, self.cam.y, self.cam.yaw)
+        }
+    }
+
+    // Where this seed starts.
+    pub fn start_place(&self) -> (f64, f64) {
+        start_point(self.world.seed_idx, SEEDS[self.world.seed_idx], self.world.relief)
+    }
+
+    // The towns around the player, nearest first: the distance and the middle of each, game units.
+    pub fn towns_near(&self) -> Vec<(f64, f64, f64)> {
+        let p = self.at();
+        let region = 40.0 * 960.0; // roads.rs: a region of the lattice has one town at most
+        let rx = (p.0 / region + 0.5).floor() as i32;
+        let ry = (p.1 / region + 0.5).floor() as i32;
+        let mut out: Vec<(f64, f64, f64)> = Vec::new();
+        for ty in (ry - 3)..(ry + 4) {
+            for tx in (rx - 3)..(rx + 4) {
+                let t = town_at(&self.world.seed, tx, ty);
+                if !t.ok {
+                    continue;
+                }
+                let x = (t.cx as f64) * 960.0;
+                let y = (t.cy as f64) * 960.0;
+                let d = ((x - p.0) * (x - p.0) + (y - p.1) * (y - p.1)).sqrt();
+                let mut k = out.len();
+                while k > 0 && out[k - 1].0 > d {
+                    k -= 1;
+                }
+                out.insert(k, (d, x, y));
+            }
+        }
+        out
+    }
+
+    // The player is out of whatever they are in: the car stays where it is, and so does a plane that stands; one in the air goes back to
+    // its parking spot.
+    fn get_out(&mut self) {
+        self.abandon_car();
+        if !self.aboard() {
+            return;
+        }
+        let mut home: Option<Airfield> = None;
+        if let Some(f) = self.flight.as_mut() {
+            if f.can_leave() {
+                f.leave();
+                return;
+            }
+            home = f.home;
+        }
+        if let Some(af) = home {
+            self.arrive_at(af, true);
+        } else if let Some(f) = self.flight.as_mut() {
+            f.begin(self.ch.x, self.ch.y);
+        }
+    }
+
+    // Puts the figure at a place of the world, or the nearest to it where it can stand (within 45 m), on foot. False, and nothing has
+    // happened, if there is none.
+    pub fn teleport(&mut self, x: f64, y: f64, yaw: f32) -> bool {
+        self.world.stream((x / 1000.0).floor() as i32, (y / 1000.0).floor() as i32, 2, 0);
+        let mut spot: Option<(f64, f64)> = None;
+        for ring in 0..31 {
+            let n = if ring == 0 { 1 } else { 8 + 2 * ring };
+            for k in 0..n {
+                let a = 6.283185307179586 * (k as f64) / (n as f64);
+                let px = x + 50.0 * (ring as f64) * (cos(a as f32) as f64);
+                let py = y + 50.0 * (ring as f64) * (sin(a as f32) as f64);
+                if self.can_stand(px, py) {
+                    spot = Some((px, py));
+                    break;
+                }
+            }
+            if spot.is_some() {
+                break;
+            }
+        }
+        let (px, py) = match spot {
+            Some(p) => p,
+            None => {
+                // the ground where the player still is comes back
+                self.world.stream(self.ccx, self.ccy, 1, 0);
+                return false;
+            }
+        };
+        self.get_out();
+        self.world.stream((px / 1000.0).floor() as i32, (py / 1000.0).floor() as i32, 2, 0);
+        self.char_mode = true;
+        self.ch.place(px, py, yaw);
+        self.ch.ground(&self.world);
+        self.boom = Boom::new(yaw);
+        self.cam.x = px;
+        self.cam.y = py;
+        self.cam.yaw = yaw;
+        self.cam.pitch = -0.25;
+        self.cam.alt = self.ch.z + 100.0;
+        self.snap = true;
+        self.fly_pitch = 0.0;
+        true
+    }
+
+    // To the nearest airfield, beside the plane (key G goes there on foot only, and the plane may be at another one). False if there is none.
+    pub fn teleport_airfield(&mut self) -> bool {
+        let p = self.at();
+        let af = match self.world.airfield_near(p.0, p.1) {
+            Some(a) => a,
+            None => return false,
+        };
+        self.get_out();
+        self.char_mode = true;
+        // the world has one plane: it comes along to another airfield, and a wreck is replaced
+        let mut fresh = true;
+        if let Some(f) = &self.flight {
+            if let Some(h) = f.home {
+                fresh = !f.placed || f.crashed() || h.cx != af.cx || h.cy != af.cy;
+            }
+        }
+        self.arrive_at(af, fresh);
+        true
+    }
+
+    // Is there dry ground at a place, with nothing on it within a step? (The chunks around it have to exist.)
+    fn can_stand(&mut self, x: f64, y: f64) -> bool {
+        let z = self.world.footing(x, y);
+        if z < WATER_Y {
+            return false;
+        }
+        let mut px = x;
+        let mut py = y;
+        if self.world.collide_circle(&mut px, &mut py, BODY_RADIUS + 20.0, z, &mut self.obs_scratch) {
+            return false;
+        }
+        match &self.flight {
+            Some(f) => !f.push_walker(&mut px, &mut py, BODY_RADIUS + 20.0),
+            None => true,
+        }
     }
 
     // Starts on foot beside the plane of the nearest airfield (worldvk's FANG_VK_AT_PLANE): what G does, as the figure, so that F boards.
@@ -680,17 +823,17 @@ impl Game {
                 fwd -= 1.0;
             }
             let mut strafe = 0.0f32;
-            if input.strafe_right() {
+            if input.strafe_right() || input.key_d() {
                 strafe += 1.0;
             }
-            if input.strafe_left() {
+            if input.strafe_left() || input.key_a() {
                 strafe -= 1.0;
             }
             let mut turn = 0.0f32;
-            if input.left() {
+            if input.left() && !input.key_a() {
                 turn += 1.0;
             }
-            if input.right() {
+            if input.right() && !input.key_d() {
                 turn -= 1.0;
             }
             // the camera's forward and right in the world's (x, y) plane
@@ -765,10 +908,10 @@ impl Game {
                     self.fly_mul = (self.fly_mul / FLY_NOTCH).max(FLY_MUL_MIN);
                 }
             }
-            if input.left() {
+            if input.left() && !input.key_a() {
                 self.cam.yaw += 1.5 * dt;
             }
-            if input.right() {
+            if input.right() && !input.key_d() {
                 self.cam.yaw -= 1.5 * dt;
             }
             let fast = input.fire();
@@ -785,6 +928,17 @@ impl Game {
             self.cam.x += fx * move_s * dtd;
             self.cam.y += fy * move_s * dtd;
             speed_now = move_s as f32;
+            let mut side = 0.0;
+            if input.key_d() {
+                side += speed * 0.6;
+            }
+            if input.key_a() {
+                side -= speed * 0.6;
+            }
+            if side != 0.0 {
+                self.cam.x += -fy * side * dtd;
+                self.cam.y += fx * side * dtd;
+            }
             let climb = if fast { 1500.0 } else { 450.0 };
             if input.thrust() {
                 self.cam.alt += climb * dtd;
