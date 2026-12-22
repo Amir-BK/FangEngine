@@ -182,7 +182,7 @@ fn small_gauge(gpu: &mut Gpu, cx: f32, base: f32, u: f32, name: &str, share: f32
     rect(gpu, cx - r - 3.0 * u, cy - r - 3.0 * u, 2.0 * r + 6.0 * u, r + 19.0 * u, FACE, FACE_COVER);
     ticks(gpu, cx, cy, r, u, 4, 2, -90.0, 90.0, GREY);
     needle(gpu, cx, cy, r * 0.85, 0.7 * u, -90.0 + 180.0 * share.max(0.0).min(1.0));
-    text(gpu, cx, base - 4.0 * u, 7.0 * u, if trouble { RED } else { GREY }, name);
+    text(gpu, cx, base - 6.0 * u, 7.0 * u, if trouble { RED } else { GREY }, name);
 }
 
 fn plane(gpu: &mut Gpu, f: &Flight, u: f32) {
@@ -243,7 +243,7 @@ fn airspeed(gpu: &mut Gpu, cx: f32, cy: f32, r: f32, u: f32, ias: f32, flaps: f3
     }
     text(gpu, cx, cy + r * 0.71, 7.0 * u, GREY, "KM/H");
     needle(gpu, cx, cy, r * 0.9, u, at(ias));
-    readout(gpu, cx, cy + r * 0.42, 14.0 * u, &format!("{}", (ias + 0.5) as i32));
+    readout(gpu, cx - r * 0.1, cy + r * 0.42, 14.0 * u, &format!("{}", (ias + 0.5) as i32));
 }
 
 // The artificial horizon. `up` is the world's up in the plane's own axes (x right, y up, nose to -z): on the instrument the sky lies
