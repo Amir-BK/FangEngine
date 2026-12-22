@@ -31,13 +31,13 @@ use worldgen::hash::{roll, Seed};
 use worldgen::organic::{lot_pad, rpad_distance, town_gates, OGate};
 use worldgen::roads::{build_lattice, dir_x, dir_y, floor_div, lot_at, organic_radius, region_of, town_at, Lattice, Lot, Town, FOOTPRINT_EXTRA, OMT, OMT_F};
 use worldgen::terrain::{pad_distance, Cache, BANK, NODE, TOUCH_BANK};
-use worldgen::trees::{tree_style, AUTUMN, PINE};
+use worldgen::trees::{tree_style, PINE};
 use worldgen::zones::{forest_chunk, spot_biome, Lobes};
 
 use crate::chunk::WATER_Y;
 use crate::farmap::Layer;
 use crate::gfx::Pal;
-use crate::scatter::{may_stand, spot_of, tree_chance, tree_line, AIR_CLEAR};
+use crate::scatter::{far_colour, may_stand, spot_of, tree_chance, tree_line, AIR_CLEAR, STAND_IN_LIFT};
 
 pub const TILE_CHUNKS: i32 = 8;
 pub const TILE_GU: f64 = 8000.0; // a tile's side, game units
@@ -248,15 +248,8 @@ pub fn build_tile(seed: &Seed, cache: &mut Cache, layer: &Layer, pal: &Pal, tx: 
                 height = height * 1.15;
             }
             let ratio = if ts.kind == PINE && !swamp { ts.canopy_r / ts.height } else { 0.4 };
-            let base = if swamp {
-                mean_colour(pal.cypress[0].r, pal.cypress[0].g, pal.cypress[0].b, pal.cypress[1].r, pal.cypress[1].g, pal.cypress[1].b)
-            } else if ts.kind == PINE {
-                [pal.canopy[1].r as f64, pal.canopy[1].g as f64, pal.canopy[1].b as f64]
-            } else if ts.kind == AUTUMN {
-                mean_colour(pal.autumn[0].r, pal.autumn[0].g, pal.autumn[0].b, pal.autumn[1].r, pal.autumn[1].g, pal.autumn[1].b)
-            } else {
-                mean_colour(pal.leaf[0].r, pal.leaf[0].g, pal.leaf[0].b, pal.leaf[1].r, pal.leaf[1].g, pal.leaf[1].b)
-            };
+            let lift = if ts.kind == PINE && !swamp { 1.0 } else { STAND_IN_LIFT };
+            let col = far_colour(pal, ts.kind, swamp, ts.tint * lift);
             let lx = (x - ox) / SPAN_GU * 65535.0 + 0.5;
             let lz = (y - oy) / SPAN_GU * 65535.0 + 0.5;
             let turn = (roll(gx, gy, 29) * 256.0) as u32;
@@ -266,9 +259,9 @@ pub fn build_tile(seed: &Seed, cache: &mut Cache, layer: &Layer, pal: &Pal, tx: 
                 z: lz.max(0.0).min(65535.0) as u16,
                 y: (g.h + 0.5).max(0.0).min(65535.0) as u16,
                 w: (turn.min(255) * 256 + shape.min(255)) as u16,
-                r: (base[0] * ts.tint).max(0.0).min(255.0) as u8,
-                g: (base[1] * ts.tint).max(0.0).min(255.0) as u8,
-                b: (base[2] * ts.tint).max(0.0).min(255.0) as u8,
+                r: col.r,
+                g: col.g,
+                b: col.b,
                 size: (height / 3.0 + 0.5).max(1.0).min(255.0) as u8,
             });
         }
@@ -546,10 +539,6 @@ impl TileGround {
         }
         false
     }
-}
-
-fn mean_colour(r0: u8, g0: u8, b0: u8, r1: u8, g1: u8, b1: u8) -> [f64; 3] {
-    [((r0 as f64) + (r1 as f64)) * 0.5, ((g0 as f64) + (g1 as f64)) * 0.5, ((b0 as f64) + (b1 as f64)) * 0.5]
 }
 
 // Does a tile hold nothing that would not be left out as a real tree's twin: is every chunk of it (the extreme ones, which is enough for

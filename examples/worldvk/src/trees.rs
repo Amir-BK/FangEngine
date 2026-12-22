@@ -729,12 +729,12 @@ fn built_square(game: &Game) -> i32 {
 }
 
 // The one shape every stand-in is drawn as, in the units tree.vert expects: crown radius 1 across and height 1 up, the foot at 0. Two
-// flat cones (a pine's layers) of five sides, shaded grey so that the instance's colour tints it, the lower one a little darker:
-// ten triangles with their own face normals. Winding is made to face outwards by the faces' own normals.
+// flat cones (a pine's layers, as scatter.rs's far_pine) of five sides, shaded grey so that the instance's colour tints it, the lower one
+// a little darker: ten triangles with their own face normals. Winding is made to face outwards by the faces' own normals.
 fn tree_shape(_game: &Game) -> Vec<Vertex> {
     let mut v: Vec<Vertex> = Vec::new();
-    cone(&mut v, -0.03, 1.0, 0.62, Color::rgb(214, 214, 214));
-    cone(&mut v, 0.40, 0.64, 1.0, Color::rgb(255, 255, 255));
+    cone(&mut v, 0.12, 0.9, 0.72, Color::rgb(214, 214, 214));
+    cone(&mut v, 0.45, 0.6, 0.97, Color::rgb(255, 255, 255));
     v
 }
 
