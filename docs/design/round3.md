@@ -37,6 +37,34 @@ Owns: `carmodel.rs`, new `carbody.rs`, `worldvk/src/cardraw.rs`. The plain model
 mirrors, number plates, tyres with rims, seats and a steering wheel behind glass one can see through a little; paint with a soft reflection of the sky. Sedan, pickup and police, and two or three more shapes of our own (hatchback, van, estate) **only if** the choice can be made from the same draw of the random numbers, so that
 places, sizes and obstacles stay. Old or worn cars now and then (dull paint, rust, a dent, after `car-damage.js`). Front wheels steer, wheels turn, brake lamps light when braking. A cheap version for far away with no visible change-over. Same footprint and roof height as now.
 
+### As built
+
+`worldlib/src/carbody.rs` is the car of the look: a lofted body with wheel arches and wells, sloped windows in a cabin narrower than the
+body, bumpers, lamps, grille, number plates in letters of our own, door and bonnet lines, handles, mirrors, wipers, spoked wheels, and
+seats, dashboard and steering wheel inside. Footprint 180 x 90, roof 57 (a police light bar stands above it, as on the plain car),
+wheels where they were. With the look off nothing of it is used; `carmodel.rs` is untouched.
+
+- **Six shapes** (sedan, hatchback, estate, pickup, van, police) and **old cars** (about one in seven: dull paint, rust, a dented door,
+  a broken head lamp or a bare wheel). Both come from draws `parkedcars.rs` already made (`carbody::variant`): a sedan of the rules may
+  look like a hatchback or estate and a pickup like a van. Where cars stand, their paint and the number of draws are as before. A
+  police car is never parked (the rules only make sedans and pickups); only `put_driven` with style 2 shows one.
+- **Glass** is one layer that covers three of the four samples (`gl_SampleMask` in look.frag), so the inside shows through faintly in
+  any draw order with no blending; at one or two samples a pixel the windows are opaque. A broad and a thin stripe of glare are
+  painted across the windscreen and the rear window.
+- **Materials** 23 paint, 24 glass, 25 tail lamp; lamp glass carries `MAT_LIT` for the night slice. The drawing knows tail lamps by
+  `MAT_TAILLAMP + MAT_LIT` and brightens them while the car brakes (`Driven::braking`); a night that wants the same must keep that.
+  Head lamps and the police light bar are `MAT_CARPAINT + MAT_LIT`.
+- **Far mesh:** a chunk farther than 60 m from the camera draws its cars without cuts, handles, grille bars, wipers, letters and half
+  the wheel. Stills from 5 to 200 m differ by at most a few dozen pixels from the same view with near meshes only.
+- **Triangles:** about 2,450 to 2,750 a near car and 1,500 to 1,700 a far one (the boxes: 520 to 650).
+- **Cost:** about 0.25 ms a frame on the average of four back-to-back pairs over two views of a town with cars at 1280x720 (+0.12,
+  +0.31 and -0.01, +0.55 ms; a shared machine, where runs of the same program differ by up to 0.9 ms). A street view at 2560x1440
+  with no car in sight gave -0.28 and +0.17 ms, and +0.37 and +0.14 ms with cars switched off. These were measured before the last
+  small changes (the glare stripes, headrests, the wing over the arch). The shader now writes `gl_SampleMask`, which can cost the early
+  depth test: offscreen at 1440p the wait for the GPU with and without that write was 2.83 and 2.76 ms (medians of three runs).
+- **Not done:** no damage from crashes, no driver in the seat, no head lamp light on the road (the night slice's), and no suspension.
+  `docs/look-drive.png` still shows the old cars.
+
 ## 3. Streets and ground (branch `look-streets`)
 
 Owns: the road and kerb parts of `town.rs` in the look, the ASPHALT, CONCRETE and GROUND parts of `look.frag`. Asphalt without the hard-edged squares: soft repairs, cracks, tar lines, worn wheel tracks, stains, drains and manholes; kerbs with a face, joints and a dark but not black foot; pavement slabs; crossings and stop
@@ -62,31 +90,3 @@ be stopped, simple music from a line of notes. **An agent cannot hear**, so soun
 byte for byte as before. In a window it plays for real: Windows (winmm through `extern "system"`), and Linux ALSA only if it can be opened at run time without making libasound a link requirement; no device is no error. `tools/build-vk-win.sh` also builds a rattlib game as an exe (`TARGET=rollervk`, default as before), so the owner can play one on Windows. Never play sound out loud in a check: write files. Design in docs/design/rattlib.md first (half a page), then build; rattlibcheck grows with it; bricks gets sounds.
 
 Slices 5 and 6 both touch `app.rs`, `lib.rs`, `README.md`, `script.rs` and rattlibcheck: add blocks of your own at the end of the section they belong to, and do not reorder what is there.
-
-### 2. Cars
-
-`worldlib/src/carbody.rs` is the car of the look: a lofted body with wheel arches and wells, sloped windows in a cabin narrower than the
-body, bumpers, lamps, grille, number plates in letters of our own, door and bonnet lines, handles, mirrors, wipers, spoked wheels, and
-seats, dashboard and steering wheel inside. Footprint 180 x 90, roof 57 (a police light bar stands above it, as on the plain car),
-wheels where they were. With the look off nothing of it is used; `carmodel.rs` is untouched.
-
-- **Six shapes** (sedan, hatchback, estate, pickup, van, police) and **old cars** (about one in seven: dull paint, rust, a dented door,
-  a broken head lamp or a bare wheel). Both come from draws `parkedcars.rs` already made (`carbody::variant`): a sedan of the rules may
-  look like a hatchback or estate and a pickup like a van. Where cars stand, their paint and the number of draws are as before. A
-  police car is never parked (the rules only make sedans and pickups); only `put_driven` with style 2 shows one.
-- **Glass** is one layer that covers three of the four samples (`gl_SampleMask` in look.frag), so the inside shows through faintly in
-  any draw order with no blending; at one or two samples a pixel the windows are opaque. A broad and a thin stripe of glare are
-  painted across the windscreen and the rear window.
-- **Materials** 23 paint, 24 glass, 25 tail lamp; lamp glass carries `MAT_LIT` for the night slice. The drawing knows tail lamps by
-  `MAT_TAILLAMP + MAT_LIT` and brightens them while the car brakes (`Driven::braking`); a night that wants the same must keep that.
-  Head lamps and the police light bar are `MAT_CARPAINT + MAT_LIT`.
-- **Far mesh:** a chunk farther than 60 m from the camera draws its cars without cuts, handles, grille bars, wipers, letters and half
-  the wheel. Stills from 5 to 200 m differ by at most a few dozen pixels from the same view with near meshes only.
-- **Triangles:** about 2,450 to 2,750 a near car and 1,500 to 1,700 a far one (the boxes: 520 to 650).
-- **Cost:** about 0.15 ms a frame on the average of six back-to-back pairs with cars on (single pairs -0.3 to +0.55 ms, on a
-  shared machine; runs of the same program differ by up to 0.9 ms): two views of a town at 1280x720 (+0.12, +0.31; -0.01, +0.55) and
-  one at 2560x1440 (-0.28, +0.17). With no cars drawn the two programs were +0.37 and +0.14 ms apart at 1440p, so part of this may be
-  the shader: it now writes `gl_SampleMask`, which can cost the early depth test. Offscreen at 1440p the wait for the GPU with and
-  without that write was 2.83 and 2.76 ms (medians of three runs).
-- **Not done:** no damage from crashes, no driver in the seat, no head lamp light on the road (the night slice's), and no suspension.
-  `docs/look-drive.png` still shows the old cars.
