@@ -14,12 +14,12 @@ use fang::color::Color;
 use fang::math::{cos, sin};
 use worldgen::biome::{DESERT, SWAMP};
 use worldgen::edits::{self, chunk_of, Place};
-use worldgen::hash::{js_round, roll};
+use worldgen::hash::{js_round, roll, Seed};
 use worldgen::noise::smooth;
 use worldgen::roads::ROAD_HALF;
 use worldgen::terrain::Ctx;
 use worldgen::trees::{tree_style, tree_style_of, TreeStyle, AUTUMN, LEAFY_BLOBS, PINE};
-use worldgen::zones::{spot_biome, zone_for_chunk, Lobes, ZONE_FOREST};
+use worldgen::zones::{spot_biome, zone_for_chunk, Lakes, Lobes, ZONE_FOREST};
 
 use crate::chunk::{surf, WATER_Y};
 use crate::foliage;
@@ -350,32 +350,44 @@ fn draw_rock(b: &mut Batch, pal: &Pal, hn: &[f32; 121], obs: &mut Vec<Obstacle>,
     obs.push(Obstacle::circle(KIND_ROCK, x, y, r * 0.9, h, h + r * 0.1 + r * sq));
 }
 
-// The trees and rocks an edit file places in this chunk, drawn as the generated ones are. No rule keeps them off anything.
-fn add_placed(b: &mut Batch, ctx: &Ctx, pal: &Pal, hn: &[f32; 121], obs: &mut Vec<Obstacle>, cx: i32, cy: i32, detail: bool, height_scale: f64) {
+// How much taller than usual the trees of a chunk are: a forest's are.
+pub fn height_scale(seed: &Seed, lakes: &Lakes, cx: i32, cy: i32) -> f64 {
+    let mut lobes = Lobes::new();
+    if zone_for_chunk(seed, lakes, &mut lobes, cx, cy) == ZONE_FOREST { 1.45 } else { 1.0 }
+}
+
+// A tree or a rock as a line of an edit file places it, in the chunk (cx, cy) it stands in, drawn as the generated ones are (the
+// pointer's ghost is drawn by this too). `hs`: height_scale.
+pub fn draw_placed(b: &mut Batch, pal: &Pal, hn: &[f32; 121], obs: &mut Vec<Obstacle>, p: &Place, cx: i32, cy: i32, detail: bool, hs: f64) {
+    let lx = p.x - (cx as f64) * 1000.0;
+    let ly = p.y - (cy as f64) * 1000.0;
+    let h = surf(hn, lx, ly);
+    let (gx, gy) = placed_cell(p.x, p.y);
+    b.mat = MAT_PLAIN;
+    if p.kind == edits::ROCK {
+        draw_rock(b, pal, hn, obs, lx, ly, h, p.x, p.y, (18.0 + 40.0 * roll(gx, gy, 24)) * p.size, gx, gy, detail);
+    } else if p.variant == edits::TREE_CACTUS {
+        draw_cactus(b, pal, obs, lx, ly, h, p.x, p.y, cactus_height(gx, gy) * p.size, p.size, detail);
+    } else {
+        let (ts, swamp, th, gx, gy) = placed_tree(p.variant, p.x, p.y, hs, p.size);
+        draw_tree(b, pal, obs, lx, ly, h, p.x, p.y, &ts, swamp, th, gx, gy, detail);
+        if detail {
+            let n = obs.len();
+            obs[n - 1].grown = 1 + p.variant;
+            obs[n - 1].size = p.size;
+        }
+    }
+}
+
+// The trees and rocks an edit file places in this chunk. No rule keeps them off anything.
+fn add_placed(b: &mut Batch, ctx: &Ctx, pal: &Pal, hn: &[f32; 121], obs: &mut Vec<Obstacle>, cx: i32, cy: i32, detail: bool, hs: f64) {
     let mat = b.mat;
     for k in 0..ctx.edits.places.len() {
         let p: Place = ctx.edits.places[k];
         if (p.kind != edits::TREE && p.kind != edits::ROCK) || chunk_of(p.x) != cx || chunk_of(p.y) != cy {
             continue;
         }
-        let lx = p.x - (cx as f64) * 1000.0;
-        let ly = p.y - (cy as f64) * 1000.0;
-        let h = surf(hn, lx, ly);
-        let (gx, gy) = placed_cell(p.x, p.y);
-        b.mat = MAT_PLAIN;
-        if p.kind == edits::ROCK {
-            draw_rock(b, pal, hn, obs, lx, ly, h, p.x, p.y, (18.0 + 40.0 * roll(gx, gy, 24)) * p.size, gx, gy, detail);
-        } else if p.variant == edits::TREE_CACTUS {
-            draw_cactus(b, pal, obs, lx, ly, h, p.x, p.y, cactus_height(gx, gy) * p.size, p.size, detail);
-        } else {
-            let (ts, swamp, th, gx, gy) = placed_tree(p.variant, p.x, p.y, height_scale, p.size);
-            draw_tree(b, pal, obs, lx, ly, h, p.x, p.y, &ts, swamp, th, gx, gy, detail);
-            if detail {
-                let n = obs.len();
-                obs[n - 1].grown = 1 + p.variant;
-                obs[n - 1].size = p.size;
-            }
-        }
+        draw_placed(b, pal, hn, obs, &p, cx, cy, detail, hs);
     }
     b.mat = mat;
 }
@@ -383,9 +395,8 @@ fn add_placed(b: &mut Batch, ctx: &Ctx, pal: &Pal, hn: &[f32; 121], obs: &mut Ve
 pub fn add_scatter(b: &mut Batch, ctx: &Ctx, pal: &Pal, hn: &[f32; 121], obs: &mut Vec<Obstacle>, cx: i32, cy: i32, detail: bool, empty: &mut Vec<(i32, i32)>) {
     let ox = (cx as f64) * 1000.0;
     let oy = (cy as f64) * 1000.0;
-    let mut lobes = Lobes::new();
-    let forest = zone_for_chunk(&ctx.seed, &ctx.lakes, &mut lobes, cx, cy) == ZONE_FOREST;
-    let hs = if forest { 1.45 } else { 1.0 };
+    let hs = height_scale(&ctx.seed, &ctx.lakes, cx, cy);
+    let forest = hs > 1.0;
     for jj in 0..5 {
         for ii in 0..5 {
             let gx = cx * 5 + ii;
