@@ -104,9 +104,12 @@ What differs from the design above, or was not said there:
 - **`editcheck`** exits 1 for warnings and 2 for a wrong file. `things` leaves out bushes (no line can name one) and wires (they go with their pole).
   `check` calls "on a road" whatever the road surface covers, runways included.
 
-Cost: without a file each generated thing tests an empty list. With one, a chunk's context goes once through the whole file and each of its things through
-the removals near it; this was not timed. `tools/check-edits.sh` takes about 20 s with the builds, the self-check alone about 6 s (rustc).
+Cost: without a file each generated thing tests an empty list. Building a detailed chunk of the start town's country (rustc, richer look, 800 builds, twice): mean 473 and 491 us
+without edits, 519 and 522 us with 4000 edits spread over 400 chunks, 483 and 504 us with 4000 removals on one chunk of them. `tools/check-edits.sh` takes about 20 s with the builds, the
+self-check alone about 6 s (rustc).
 
-Not done, or not checked: the self-check finds no mailbox near the start town, so removing one is covered only by the shared mapping; the limit of three parked
-cars was not shown with a full chunk; the stand-ins' release when `edits_stamp` changes is not exercised (nothing replaces the edits while the game runs yet);
-survival was not run with a file.
+Tried by hand, not in the self-check: a file for an organic world takes effect there (12 trunks of a chunk removed, one placed); survival starts with `start.txt`, and its things stand
+round the player.
+
+Not done, or not checked: the self-check finds no mailbox near the start town, so removing one is covered only by the shared mapping; the limit of three parked cars was not shown with a
+full chunk; the stand-ins' release when `edits_stamp` changes is not exercised (nothing replaces the edits while the game runs yet); the Windows exe was built but not run with a file.

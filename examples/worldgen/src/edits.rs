@@ -39,8 +39,7 @@ pub const TREE_CACTUS: u8 = 4;
 pub const TREES: [&str; 5] = ["pine", "leafy", "autumn", "cypress", "cactus"];
 pub const CARS: [&str; 2] = ["sedan", "pickup"];
 
-const PLACEABLE: [&str; 11] = ["tree", "rock", "car", "lamp", "mailbox", "bin", "bench", "hydrant", "sign", "shed", "table"];
-const SHRUB_WORD: &str = "shrub";
+const PLACEABLE: [&str; 12] = ["tree", "rock", "car", "lamp", "mailbox", "bin", "bench", "hydrant", "sign", "shed", "table", "shrub"];
 
 pub const DEFAULT_WITHIN: f64 = 12.0;
 pub const MAX_WITHIN: f64 = 2000.0;
@@ -200,9 +199,7 @@ fn removal(w: &[&str], line: u32) -> Result<Removal, String> {
 fn placing(w: &[&str], line: u32) -> Result<Place, String> {
     let kind = match w.get(1) {
         Some(k) => {
-            if *k == SHRUB_WORD {
-                Some(SHRUB)
-            } else if find(&PLACEABLE, k).is_some() {
+            if find(&PLACEABLE, k).is_some() {
                 find(&KINDS, k).map(|i| i as u8)
             } else {
                 None
@@ -212,14 +209,7 @@ fn placing(w: &[&str], line: u32) -> Result<Place, String> {
     };
     let kind = match kind {
         Some(k) => k,
-        None => {
-            let mut all: Vec<&str> = Vec::new();
-            for i in 0..PLACEABLE.len() {
-                all.push(PLACEABLE[i]);
-            }
-            all.push(SHRUB_WORD);
-            return Err(format!("expected a thing after 'place' ({}), {}", words_of(&all), found(w, 1)));
-        }
+        None => return Err(format!("expected a thing after 'place' ({}), {}", words_of(&PLACEABLE), found(w, 1))),
     };
     let mut p = Place { kind: kind, variant: 0, x: 0.0, y: 0.0, size: 1.0, turn: 0.0, paint: 0, line: line };
     let mut at = 2;

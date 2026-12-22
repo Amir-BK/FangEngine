@@ -566,12 +566,11 @@ pub fn crowns(seed: &Seed, pal: &Pal, ch: &Chunk, out: &mut Vec<Plant>) {
         if o.kind != KIND_TRUNK || o.crown_r <= 0.0 {
             continue;
         }
-        let gx = (o.x / 200.0).floor() as i32;
-        let gy = (o.y / 200.0).floor() as i32;
+        let mut gx = (o.x / 200.0).floor() as i32;
+        let mut gy = (o.y / 200.0).floor() as i32;
         let mut ts = tree_style(o.x, o.y, hs);
         let mut swamp = spot_biome(seed, o.x, o.y) == SWAMP;
         let mut th = if swamp { ts.height * 1.15 } else { ts.height };
-        let (mut gx, mut gy) = (gx, gy);
         // a tree an edit file placed has the kind, size and numbers the file gives it (scatter.rs)
         if o.grown > 0 {
             let p = scatter::placed_tree(o.grown - 1, o.x, o.y, hs, o.size);
