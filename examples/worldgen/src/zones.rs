@@ -93,6 +93,15 @@ pub fn lake_with(seed: &Seed, towns: &mut TownCache, rx: i32, ry: i32) -> Option
 }
 
 fn place_lake(seed: &Seed, towns: &mut TownCache, c: &Candidate, rx: i32, ry: i32) -> Option<Lake> {
+    if seed.island > 0 {
+        let rm = (rx as f64) * REGION + REGION * 0.5;
+        let ry_m = (ry as f64) * REGION + REGION * 0.5;
+        if !crate::island::on_land(seed, c.x, c.y, c.r * 0.65 + crate::island::BEACH + 2500.0)
+            && !crate::island::on_land(seed, rm, ry_m, crate::island::BEACH)
+        {
+            return None;
+        }
+    }
     // the mountain layer: no lake at the foot of a massif (its height is 0 only outside the footprints)
     if range_near(seed, c.x, c.y, c.r + 710.0 + LAKE_MARGIN) {
         return None;
@@ -104,7 +113,8 @@ fn place_lake(seed: &Seed, towns: &mut TownCache, c: &Candidate, rx: i32, ry: i3
         if r < 1500.0 {
             break;
         }
-        if off_cells(&taken, c.x, c.y, r) && off_spawn(c.x, c.y, r) && off_towns(seed, towns, c.x, c.y, r) {
+        let dry = seed.island == 0 || crate::island::on_land(seed, c.x, c.y, r + crate::island::BEACH + 2500.0);
+        if dry && off_cells(&taken, c.x, c.y, r) && off_spawn(c.x, c.y, r) && off_towns(seed, towns, c.x, c.y, r) {
             return Some(Lake { x: c.x, y: c.y, r: r });
         }
     }
@@ -127,7 +137,8 @@ fn place_lake(seed: &Seed, towns: &mut TownCache, c: &Candidate, rx: i32, ry: i3
                 let x = mx + (i as f64) * SLIDE;
                 let y = my + (j as f64) * SLIDE;
                 let d = (x - c.x) * (x - c.x) + (y - c.y) * (y - c.y);
-                if d < best && off_cells(&taken, x, y, r) && off_spawn(x, y, r) && off_towns(seed, towns, x, y, r) && !range_near(seed, x, y, r + 710.0 + LAKE_MARGIN) {
+                let dry = seed.island == 0 || crate::island::on_land(seed, x, y, r + crate::island::BEACH + 2500.0);
+                if dry && d < best && off_cells(&taken, x, y, r) && off_spawn(x, y, r) && off_towns(seed, towns, x, y, r) && !range_near(seed, x, y, r + 710.0 + LAKE_MARGIN) {
                     best = d;
                     found.x = x;
                     found.y = y;
@@ -200,6 +211,7 @@ fn off_towns(seed: &Seed, towns: &mut TownCache, x: f64, y: f64, r: f64) -> bool
 pub struct LakeShape {
     pub live: bool,
     pub sh: u32,
+    pub island: u32,
     pub rx: i32,
     pub ry: i32,
     pub has: bool,
@@ -227,7 +239,7 @@ fn lake_slot(rx: i32, ry: i32) -> usize {
 }
 
 fn empty_shape() -> LakeShape {
-    LakeShape { live: false, sh: 0, rx: 0, ry: 0, has: false, lake: Lake { x: 0.0, y: 0.0, r: 0.0 }, field: Field::empty(), rects: Vec::new() }
+    LakeShape { live: false, sh: 0, island: 0, rx: 0, ry: 0, has: false, lake: Lake { x: 0.0, y: 0.0, r: 0.0 }, field: Field::empty(), rects: Vec::new() }
 }
 
 impl LakeCache {
@@ -241,7 +253,7 @@ impl LakeCache {
 
     pub fn is_cached(&self, seed: &Seed, rx: i32, ry: i32) -> bool {
         let e = &self.s[lake_slot(rx, ry)];
-        e.live && e.sh == seed.sh && e.rx == rx && e.ry == ry
+        e.live && e.sh == seed.sh && e.island == seed.island && e.rx == rx && e.ry == ry
     }
 
     // Index of the shape of region (rx, ry), built when it is not cached (`has` is false for a region without a lake).
@@ -253,6 +265,7 @@ impl LakeCache {
         let mut shape = empty_shape();
         shape.live = true;
         shape.sh = seed.sh;
+        shape.island = seed.island;
         shape.rx = rx;
         shape.ry = ry;
         if let Some(l) = lake_for_region(seed, rx, ry) {

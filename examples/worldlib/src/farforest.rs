@@ -363,6 +363,9 @@ fn generated(seed: &Seed, cache: &mut Cache, layer: &Layer, pal: &Pal, tx: i32, 
                     continue;
                 }
             }
+            if seed.island > 0 && worldgen::island::coast_dist(seed, x, y) < worldgen::island::BEACH * 0.75 {
+                continue;
+            }
             if in_town(&ground.closed, true, x, y, 0.0) {
                 continue;
             }
@@ -391,7 +394,7 @@ fn generated(seed: &Seed, cache: &mut Cache, layer: &Layer, pal: &Pal, tx: i32, 
             // water and the mountain layer's tree line, as scatter.rs: by the chunk's mesh in band 0, by the far map beyond
             if near {
                 let high = seed.relief && (g.h > HIGH_H || g.slope > STEEP);
-                if high || g.h < LOW_H || !ground.water[chunk].is_empty() {
+                if high || g.h < LOW_H || (seed.island > 0 && g.low < WATER_Y + 20.0) || !ground.water[chunk].is_empty() {
                     let cox = ox + ((ii / 5) as f64) * 1000.0;
                     let coy = oy + ((jj / 5) as f64) * 1000.0;
                     let lx = x - cox;
@@ -697,6 +700,10 @@ impl TileGround {
             let r = water[k];
             wd = rect_distance(x, y, r[0], r[1], r[2], r[3]).min(wd);
         }
+        if seed.island > 0 {
+            let cd = worldgen::island::coast_dist(seed, x, y);
+            wd = if cd <= 0.0 { 0.0 } else { wd.min(cd) };
+        }
         let reach = reach_of(&self.roads[chunk], x, y);
         let road_d = if reach >= 1.0e4 { 1.0e12 } else { (reach - 120.0).max(0.0) - FLAT_ROAD };
         let mut d = REACH.min(road_d);
@@ -713,7 +720,7 @@ impl TileGround {
         d = (d - GUARD).max(0.0);
         let mut h = altitude_with(sh, x, y, wd);
         if seed.relief {
-            h += relief::height_at(sh, x, y);
+            h += relief::height(seed, x, y);
         }
         if d > 0.0 {
             let factor = self.between_chunks(&self.regional, x, y);
@@ -723,7 +730,10 @@ impl TileGround {
             let ditch = 8.0 * exp(-(q * q)) * (d / 100.0).min(1.0) * factor;
             h = (h + hills - ditch).max(0.0);
         }
-        let dp = if water.is_empty() { -1.0 } else { self.lake_depth(x, y) };
+        let mut dp = if water.is_empty() { -1.0 } else { self.lake_depth(x, y) };
+        if seed.island > 0 {
+            dp = dp.max(worldgen::island::sea_depth(seed, x, y));
+        }
         if dp > 0.0 {
             h -= 5.0 * smooth((dp / 60.0).min(1.0)) + 30.0 * smooth((dp / 700.0).min(1.0));
         }

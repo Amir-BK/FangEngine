@@ -18,7 +18,7 @@ const HELP: [&str; 10] = [
     "tp town        the nearest town (tp town 2: the second nearest ...)",
     "tp airfield    nearest field    heli / plane    change aircraft",
     "tp car         beside the nearest parked car (F gets in)",
-    "tp spawn       where the world starts (tp back: where you were before the last tp)",
+    "tp spawn       where the world starts (tp coast: beach; tp back: last tp)",
     "tp X Y         a place, in the units that where shows",
     "towns          the towns around, nearest first",
     "where          where you are",
@@ -283,6 +283,17 @@ impl Console {
         } else if arg == "spawn" {
             let p = game.start_place();
             done = game.teleport(p.0, p.1, 0.0);
+        } else if arg == "coast" {
+            if game.world.island == 0 {
+                self.say("island mode is off");
+                return false;
+            }
+            let r = (from.0 * from.0 + from.1 * from.1).sqrt();
+            let (ux, uy) = if r > 100.0 { (from.0 / r, from.1 / r) } else { (1.0, 0.0) };
+            let sr = worldgen::island::shore_radius(game.world.seed.sh, game.world.island, ux, uy);
+            let px = ux * (sr - 500.0);
+            let py = uy * (sr - 500.0);
+            done = game.teleport(px, py, atan2(-ux as f32, -uy as f32));
         } else if arg == "back" {
             if let Some(p) = self.back {
                 done = game.teleport(p.0, p.1, p.2);
@@ -292,7 +303,7 @@ impl Console {
                 done = game.teleport(x, y, 0.0);
             }
         } else {
-            self.say("tp town | airfield | car | spawn | back | X Y");
+            self.say("tp town | airfield | car | spawn | coast | back | X Y");
             return false;
         }
         if done {

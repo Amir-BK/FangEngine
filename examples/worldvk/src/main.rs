@@ -534,7 +534,7 @@ impl FarView {
         let cx = (ux + (camera.position.x as f64)) as f32;
         let cz = (uz + (camera.position.z as f64)) as f32;
         let rad = game.world.radius as f64;
-        let mut b: Vec<u8> = Vec::with_capacity(256);
+        let mut b: Vec<u8> = Vec::with_capacity(288);
         push4(&mut b, fwd.x, fwd.y, fwd.z, tan_x);
         push4(&mut b, right.x, right.y, right.z, tan_y);
         push4(&mut b, up.x, up.y, up.z, if self.kind == farmap::KIND_RGBA8 { 1.0 } else { 0.0 });
@@ -557,6 +557,11 @@ impl FarView {
         // for the chunks' ground patches near the join: the mean the colour map holds, and the seed's offsets of the noise
         let m = self.baker.means.grass;
         push4(&mut b, m[0], m[1], m[2], ((l.sh % 997) + 1000 * (l.sh % 991)) as f32);
+        // island mode coastline (v[16], v[17]): land radius in renderer units (0: off), wobble, beach width, phases
+        let island_lr = if l.island > 0 { (worldgen::island::land_radius(l.island) * 0.01) as f32 } else { 0.0 };
+        let ph = worldgen::island::phases(l.sh);
+        push4(&mut b, island_lr, worldgen::island::WOBBLE as f32, (worldgen::island::BEACH * 0.01) as f32, 0.0);
+        push4(&mut b, ph[0] as f32, ph[1] as f32, ph[2] as f32, ph[3] as f32);
         gpu.draw_far(&b);
     }
 
@@ -1088,6 +1093,19 @@ fn hud_hidden() -> bool {
     }
 }
 
+fn env_float(name: &str) -> Option<f64> {
+    match std::env::var(name) {
+        Ok(v) => match v.trim().parse::<f64>() {
+            Ok(n) => Some(n),
+            Err(_) => {
+                eprintln!("worldvk: ignoring {}={} (want a number)", name, v);
+                None
+            }
+        },
+        Err(_) => None,
+    }
+}
+
 fn env_on(name: &str) -> bool {
     match std::env::var(name) {
         Ok(v) => v.trim() == "1",
@@ -1132,6 +1150,15 @@ fn new_game(host_streams: bool, settings: Option<&settings::Settings>) -> Game {
     let relief = if from_launcher { true } else { env_on("FANG_RELIEF") };
     // FANG_AIRFIELD=0: no airfields (key G does nothing); FANG_COLLIDE=0: buildings, trunks and rocks do not stop anyone; FANG_RELIEF=1: the mountain layer (off by default)
     let mut game = Game::with_options(max_view, !env_off("FANG_AIRFIELD"), !env_off("FANG_COLLIDE"), relief);
+    // Island mode: on by default in survival; FANG_ISLAND=0 turns it off, FANG_ISLAND=1 or FANG_ISLAND_KM=k turns it on anywhere.
+    let survival = if from_launcher { mode == settings::GameMode::Survival || mode == settings::GameMode::Airlift } else { env_on("FANG_SURVIVAL") };
+    if env_off("FANG_ISLAND") {
+        game.set_island(0);
+    } else if let Some(km) = env_float("FANG_ISLAND_KM") {
+        game.set_island(worldgen::island::radius_from_km(km));
+    } else if env_on("FANG_ISLAND") || survival {
+        game.set_island(worldgen::island::DEFAULT_RADIUS);
+    }
     game.host_streams = host_streams;
     // FANG_VK_DETAIL=n: chunks farther than n from the camera are built as the far variant (simple trees and rocks, asphalt only)
     let mut detail = DEFAULT_DETAIL;
