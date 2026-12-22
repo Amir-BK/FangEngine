@@ -7,6 +7,7 @@
 mod cars;
 mod dressing;
 mod parser;
+mod partial;
 mod report;
 mod same;
 mod things;
@@ -56,6 +57,7 @@ fn main() {
     trees::run(&mut t);
     dressing::run(&mut t);
     cars::run(&mut t);
+    partial::run(&mut t);
     if t.failed == 0 {
         println!("ALL PASS ({} checks)", t.passed);
     } else {

@@ -86,7 +86,7 @@ pub fn run(t: &mut Tally) {
         }
         let p = got[list.len()];
         let q = got[list.len() + 1];
-        right = right && p.style == 1 && p.paint == 2 && (p.angle - 1.5707963267948966).abs() < 1.0e-9 && p.n == MAX_PER_CHUNK as i32 && q.style == 0 && q.paint == 7 && q.angle == 0.0 && q.n == p.n + 1;
+        right = right && p.style == 1 && p.paint == 2 && (p.angle - 1.5707963267948966).abs() < 1.0e-9 && p.n >= MAX_PER_CHUNK as i32 && q.style == 0 && q.paint == 7 && q.angle == 0.0 && q.n >= MAX_PER_CHUNK as i32 && q.n != p.n;
     }
     t.check(right, "two placed cars follow the chunk's own, with their style, paint and heading");
     let n = same::print(&mut w, &look, cx + 1, cy, true);

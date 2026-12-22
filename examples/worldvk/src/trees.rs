@@ -10,7 +10,8 @@
 // run is the same on every build; while the host fills the view before a measured run it is 60). A tile that is no longer wanted is released.
 // What is wanted is looked at again only when the camera has moved SCAN_STEP or crossed a tile or chunk line, or the built square changed (a
 // scan of every slot costs a good part of a millisecond at 24 km). A tile does not depend on which far map it was read from (a texel is the same
-// in every map that holds it), so baking a new map does not touch it; a new seed (or the relief switch) drops them all.
+// in every map that holds it), so baking a new map does not touch it; a new seed (or the relief switch) drops them all. An edit of the
+// world (World::touched) has the forest's tiles it reaches built again in place; no edit changes a house or a road.
 //
 // The forest's records are not drawn tile by tile: a draw call a tile cost more than the trees. The tiles of a GROUP x GROUP block share one
 // buffer and one draw, their positions re-written into the block's own frame (tree.vert reads the trees' x and z across 320 units). A block
@@ -103,7 +104,7 @@ struct Group {
 pub struct TreeField {
     kind: usize, // 0 trees, 1 houses, 2 road strips
     organic: bool,
-    edits: u32, // World::edits_stamp of the tiles
+    edits: u32, // World::edits_stamp the tiles have seen
     pub radius: f64, // game units
     roads_radius: f64, // game units: kind 2 builds the ordinary roads of the tiles within this, the airfields only beyond
     pub clear_air: bool, // kind 0: leave the spots near an airfield's surfaces free, as the chunks do (on; a tile waits for its airfields)
@@ -404,7 +405,7 @@ impl TreeField {
         let t0 = Instant::now();
         self.frames += 1;
         let seed = game.world.seed;
-        if !self.seeded || seed.sh != self.sh || seed.relief != self.relief || game.world.organic != self.organic || game.world.edits_stamp != self.edits {
+        if !self.seeded || seed.sh != self.sh || seed.relief != self.relief || game.world.organic != self.organic {
             for s in 0..self.tiles.len() {
                 self.release(gpu, s);
             }
@@ -414,6 +415,17 @@ impl TreeField {
             self.edits = game.world.edits_stamp;
             self.seeded = true;
             self.scanned = false;
+        } else if self.kind == 0 && game.world.edits_stamp != self.edits {
+            // a touched tile counts as one built for no band: the next scan lists it, and it is drawn as it is until it is built
+            for s in 0..self.tiles.len() {
+                let x = (self.tiles[s].tx as f64) * TILE_GU;
+                let y = (self.tiles[s].ty as f64) * TILE_GU;
+                if self.tiles[s].live && game.world.touched(self.edits, [x, y, x + TILE_GU, y + TILE_GU]) {
+                    self.tiles[s].band = -1;
+                    self.scanned = false;
+                }
+            }
+            self.edits = game.world.edits_stamp;
         }
         let (px, py) = FarView::camera_xy(game);
         let ctx = (px / TILE_GU).floor() as i32;

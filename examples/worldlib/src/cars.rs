@@ -20,9 +20,10 @@ use crate::cardrive::{self, car_obstacle, ground_pose, hits_circle, hits_obstacl
 use crate::carmodel::{bone_rest, car_mesh, BONES, PAINTS, ROOF_TOP, STYLES, WHEEL_R, WHEEL_X, WHEEL_Y};
 use crate::character::BODY_RADIUS;
 use crate::chunk::WATER_Y;
+use crate::editfile;
 use crate::flight::Flight;
 use crate::obstacle::{Obstacle, KIND_CAR};
-use crate::parkedcars::{parked_cars, Parked, MAX_PER_CHUNK};
+use crate::parkedcars::{parked_cars, placed_numbers, Parked, MAX_PER_CHUNK};
 use crate::world::World;
 
 pub const CAR_RADIUS: i32 = 7; // cars are kept and drawn this many chunks around the camera (less when the view is smaller)
@@ -63,6 +64,7 @@ struct Group {
     far: Batch,  // the richer look: the same cars with less to them, for a chunk far from the camera
     stamp: u32,  // changes whenever the batch does
     dirty: bool, // the chunk's obstacles do not have this list of cars yet
+    stale: bool, // an edit has touched the chunk: its cars are to be worked out again, and stand as they are until then
 }
 
 #[derive(Clone, Copy)]
@@ -161,6 +163,15 @@ fn car_at(world: &World, state: CarState, style: u8, paint: u8, look: u8, parked
     Car { state: state, style: style, paint: paint, look: look, z: p.0, pitch: p.1, roll: p.2, parked: parked, left: left }
 }
 
+// Do the edits still place the car `t` stands for, in the world it was taken in?
+fn still_placed(world: &World, t: &Taken) -> bool {
+    let e = &world.edits;
+    match editfile::seed_index(&e.world) {
+        Some(s) => (s as u32) * 2 + (e.organic as u32) == t.tag && placed_numbers(e, t.cx, t.cy).contains(&t.n),
+        None => false,
+    }
+}
+
 // Where the mesh of a look in a paint is kept among the shapes.
 fn shape_index(look: u8, paint: u8, far: bool) -> usize {
     ((look as usize) * PAINTS + (paint as usize)) * 2 + (far as usize)
@@ -176,7 +187,7 @@ impl Cars {
         }
         let mut groups: Vec<Group> = Vec::new();
         for _i in 0..(RING * RING) {
-            groups.push(Group { live: false, cx: 0, cy: 0, parked: Vec::new(), cars: Vec::new(), batch: Batch::new(), far: Batch::new(), stamp: 0, dirty: false });
+            groups.push(Group { live: false, cx: 0, cy: 0, parked: Vec::new(), cars: Vec::new(), batch: Batch::new(), far: Batch::new(), stamp: 0, dirty: false, stale: false });
         }
         Cars {
             meshes: meshes,
@@ -224,20 +235,25 @@ impl Cars {
                 self.groups[i].live = false;
             }
         }
-        // other edits: the cars are worked out again. A generated one keeps its number, a placed one of the old edits is not this one.
+        // other edits: the cars of the touched chunks are worked out again. A generated one keeps its number, and so does a placed one
+        // while its line is there; one the player took whose line is gone is forgotten, so that placing it again shows it.
         if world.edits_stamp != self.edits_seen {
-            self.edits_seen = world.edits_stamp;
             let mut kept = 0;
             for i in 0..self.taken.len() {
-                if self.taken[i].n < MAX_PER_CHUNK as i32 {
+                if self.taken[i].n < MAX_PER_CHUNK as i32 || still_placed(world, &self.taken[i]) {
                     self.taken[kept] = self.taken[i];
                     kept += 1;
                 }
             }
             self.taken.truncate(kept);
             for i in 0..self.groups.len() {
-                self.groups[i].live = false;
+                let x = (self.groups[i].cx as f64) * 1000.0;
+                let y = (self.groups[i].cy as f64) * 1000.0;
+                if self.groups[i].live && world.touched(self.edits_seen, [x, y, x + 1000.0, y + 1000.0]) {
+                    self.groups[i].stale = true;
+                }
             }
+            self.edits_seen = world.edits_stamp;
         }
         let tag = (world.seed_idx as u32) * 2 + (world.organic as u32);
         if tag != self.tag {
@@ -367,6 +383,7 @@ impl Cars {
         {
             let g = &mut self.groups[i];
             g.live = true;
+            g.stale = false;
             g.cx = cx;
             g.cy = cy;
             parked_cars(&ctx, &mut g.parked);
@@ -374,7 +391,7 @@ impl Cars {
         self.rebuild(i, world);
     }
 
-    // Once a frame, after the world has streamed: the nearest chunks without their cars get them, a few at a time.
+    // Once a frame, after the world has streamed: the nearest chunks without their cars, or with stale ones, get them, a few at a time.
     pub fn stream(&mut self, world: &mut World, ccx: i32, ccy: i32) {
         self.retag(world);
         let rad = CAR_RADIUS.min(world.radius - 1);
@@ -385,7 +402,11 @@ impl Cars {
                     if filled >= FILL_PER_FRAME || (dx.abs() != ring && dy.abs() != ring) {
                         continue;
                     }
-                    if self.group_at(ccx + dx, ccy + dy).is_none() && Cars::ready(world, ccx + dx, ccy + dy) {
+                    let want = match self.group_at(ccx + dx, ccy + dy) {
+                        Some(i) => self.groups[i].stale,
+                        None => true,
+                    };
+                    if want && Cars::ready(world, ccx + dx, ccy + dy) {
                         self.fill(world, ccx + dx, ccy + dy);
                         filled += 1;
                     }
@@ -393,6 +414,11 @@ impl Cars {
             }
         }
         for i in 0..self.groups.len() {
+            // a stale group out here would not be worked out again: it starts over when the camera comes to it
+            if self.groups[i].stale && ((self.groups[i].cx - ccx).abs() > rad || (self.groups[i].cy - ccy).abs() > rad) {
+                self.groups[i].live = false;
+                self.groups[i].stale = false;
+            }
             self.sync(i, world);
         }
     }
