@@ -7,7 +7,7 @@
 //     the HUD is drawn by the GPU as rectangles, keys come from the window, and the time between frames is the real one.
 // Environment, both: FANG_VK_SIZE=WxH (offscreen: the frame size, default 1280x720; in a window: an explicit size that is rendered
 // at and scaled to the window by the blit, where without it the frame is the size of the window), FANG_VK_VIEW=n (starting view distance in chunks, default 8), and fangvk's
-// own (FANG_VK_VALIDATE, FANG_VK_MSAA, FANG_VK_DEVICE). Offscreen: FANG_VK_TIMING=1 (print where the time goes, every 120 frames, to
+// own (FANG_VK_VALIDATE, FANG_VK_MSAA, FANG_VK_DEVICE, FANG_VK_HLSL=1: the sky from HLSL). Offscreen: FANG_VK_TIMING=1 (print where the time goes, every 120 frames, to
 // stderr). Window: FANG_VK_VSYNC=0|1 (default 1), FANG_VK_FRAMES=n (leave after n frames), FANG_VK_KEYS=mask (keys held all the time:
 // the bridge's key mask, decimal or 0x..), FANG_VK_SCRIPT=[[frames,mask],...] or [[frames,mask,dx,dy,buttons,wheel],...] (the
 // snapshot tool's script format: keys and mouse for a number of frames, in turn; then none; the mask bit 0x8000 is Escape), FANG_VK_RESIZE=frame:WxH[,frame:WxH...] (ask the window

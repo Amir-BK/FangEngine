@@ -19,9 +19,28 @@ untouched and stays the reference.
 - `src/window.rs`: `Window`: an xcb window (title, close button, resize request), the keyboard as the FANG key mask (protocol v2, see bridge/README.md) and the mouse (buttons, wheel, look motion).
 - `src/mesh.rs`: the 20-byte `Vertex` (position, normal as snorm8, colour as unorm8) and conversions from `fang::mesh::Batch` and skinned meshes;
   the 52-byte `HordeInstance` (three rows of the model matrix and a tint) for the instanced pipeline; `push_ribbon` (a camera-facing quad for a tracer line).
-- `src/spv.rs`: GENERATED SPIR-V words. Do not edit; edit `shaders/*.{vert,frag}` and run `bash tools/shaders.sh` (needs `glslangValidator`).
+- `src/spv.rs`: GENERATED SPIR-V words. Do not edit; edit the GLSL or HLSL in `shaders/` (see "Shader languages") and run `bash tools/shaders.sh` (needs `glslangValidator`).
 - `src/spv.rs`'s sources are `shaders/{world,sky,hud}.{vert,frag}` and `shaders/horde.vert` (the instanced vertex stage; it pairs with the world fragment shader), `shaders/far.frag`, `shaders/tree.vert` (the distant-tree instance stage, also paired with the world fragment shader) and `shaders/road.frag` (the distant road strips' fragment stage).
 - `fang` itself has no `extern` blocks; only this crate links to `libvulkan.so.1` and `libxcb.so.1`. `unsafe` is confined to this crate, each block with a one-line reason.
+
+## Shader languages
+
+GLSL and HLSL, both compiled ahead of time to SPIR-V for Vulkan 1.0 by `glslangValidator` (`tools/shaders.sh`; tested with glslang
+15.1.0) into `src/spv.rs`; a normal build needs neither compiler. HLSL goes through glslang's own HLSL front end, not DXC (Ubuntu
+24.04 has no DXC package).
+
+- **GLSL**: `shaders/NAME.vert` or `NAME.frag`; add the file name to the list in `tools/shaders.sh`.
+- **HLSL**: `shaders/NAME.vert.hlsl` or `NAME.frag.hlsl`, picked up without a list. The entry point must be `main` (`gpu.rs` asks
+  for it in every stage). The array is `NAME_VERT` or `NAME_FRAG`, as for GLSL, so `NAME.frag` next to `NAME.frag.hlsl` is an error.
+- **Interface**: write `[[vk::location(n)]]` on everything that crosses a stage or comes from a vertex buffer, and
+  `[[vk::push_constant]] ConstantBuffer<T> pc;` for push constants (`[[vk::push_constant]]` on a plain global of a struct type is
+  silently ignored: it becomes a uniform buffer at set 0, binding 0). Resources take `[[vk::binding(b, s)]]`. Nothing flips y for you.
+- **Not supported**: whatever needs more than Vulkan 1.0 SPIR-V (wave operations, 16-bit types, ray tracing, mesh shaders, shader
+  model 6 generally); DXC-only language features; compute shaders from HLSL (the script compiles only `.vert.hlsl` and `.frag.hlsl`).
+- **Example**: `shaders/sky_hlsl.{vert,frag}.hlsl` is a port of `sky.{vert,frag}`. `FANG_VK_HLSL=1` draws the sky with it (the far
+  pass, which shares the sky's vertex shader, gets the HLSL one too). GLSL stays the default. Its stills matched the GLSL ones byte for byte
+  (RTX 5080 through dzn), although this front end turns division by a constant into multiplication by the reciprocal, which
+  could show as a one-step difference elsewhere.
 
 ## Binding self-check
 
@@ -44,7 +63,7 @@ like any other example (`worldvk` entry in `.claude/launch.json`), or in a windo
 enough), `libvulkan.so.1` and `libxcb.so.1` (the latter only has to be loadable; offscreen never connects to X).
 
 Environment variables read by `fangvk`: `FANG_VK_VALIDATE=1` (turn on `VK_LAYER_KHRONOS_validation` and print its messages to stderr; a
-count is printed at exit; needs `vulkan-validationlayers`), `FANG_VK_MSAA=n` (1, 2, 4, 8; falls back to what the device supports),
+count is printed at exit; needs `vulkan-validationlayers`), `FANG_VK_MSAA=n` (1, 2, 4, 8; falls back to what the device supports), `FANG_VK_HLSL=1` (the sky from HLSL, see "Shader languages"),
 `FANG_VK_DEVICE=n` (physical device index), `FANG_VK_STAGING=1` (force staged uploads even when memory is host visible).
 `worldvk` also reads `FANG_VK_SIZE=WxH` (offscreen: the frame size, default 1280x720; in a window: an explicit fixed render size, see "Render size"), `FANG_VK_VIEW=n` (starting view distance in chunks, default 8; 24 with `FANG_VK_FAR=1`), `FANG_VK_MAXVIEW=n` (the farthest `-` and `+` go, default 48, at most 64: it sizes the chunk store), `FANG_VK_DETAIL=n` (chunks farther than n from the camera are built as the far variant, default 16; see "Far view and the mesh pool"), `FANG_AIRFIELD=0` (no airfields; key `G`, which puts the figure and the camera on the apron of the nearest one, does nothing), `FANG_COLLIDE=0` (buildings, trees and rocks do not stop the figure and the zombies), `FANG_RELIEF=1` (mountain ranges in the ground, off by default; with it off every frame is as before; without `FANG_VK_FAR=1` the mountains appear at the edge of the view distance) and `FANG_AUTOPILOT=takeoff|circuit` and `FANG_FLIGHT_CAM=chase|cockpit|flyby` (the An-2 biplane that stands on each airfield's apron, flown from the keyboard after `F`, see `bridge/README.md`, "Flying": the autopilot boards it, taxis onto the runway and takes off, `circuit` then flies a left-hand circuit and lands on the same strip; the camera is the one the flight starts with, `V` cycles them),
 `FANG_VK_TIMING=1` (per-frame cost breakdown on stderr every 120 frames). The onslaught mode (key `O`; see "Instancing") reads
