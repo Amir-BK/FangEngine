@@ -25,7 +25,7 @@ use crate::chunk::surf;
 use crate::gfx::Pal;
 use crate::obstacle::{Obstacle, KIND_FENCE, KIND_POLE};
 use crate::shapes::{blob, jit, prism, pt, quad_pts, tri_pts};
-use crate::town::{self, road_poly, HouseSpec};
+use crate::town::{self, road_poly, road_slope, HouseSpec};
 
 // Lines: (x, y) their middle, `len` along (ux, uy), `wid` across.
 pub const PROP_PICKET: u8 = 0;
@@ -88,6 +88,8 @@ pub const DRIVE_HW: f64 = 50.0; // half a drive (a car is 90 wide)
 const CELL_HALF: f64 = 480.0; // half a lattice lot
 const ORG_LAMP_SPACE: f64 = 640.0; // from one lamp to the next along an organic street
 const BUSH_SIDES: usize = 7;
+const SLAB: f64 = 42.0; // the length of a slab of a path
+const RAMP: f64 = 22.0; // a path or drive climbs onto the pavement over this far
 
 const S_NONE: u8 = 0;
 const S_PICKET: u8 = 1;
@@ -117,6 +119,7 @@ struct Plot {
     own_right: bool,
     drive: f64,    // a of the drive's middle
     has_drive: bool,
+    kerbed: bool, // a street's pavement lies at `edge`: paths and drives ramp up onto it
     grid: bool,
     town: bool,
     cx: i32,       // the lattice lot's cell
@@ -224,6 +227,7 @@ impl Plot {
             own_right: true,
             drive: 0.0,
             has_drive: false,
+            kerbed: false,
             grid: false,
             town: true,
             cx: 0,
@@ -326,6 +330,7 @@ fn grid_plot(ctx: &Ctx, k: usize) -> Plot {
     let s = town::grid_spec_of(&ctx.seed, &lot, 0.0);
     let mut p = Plot::of_spec(&s);
     p.grid = true;
+    p.kerbed = true;
     p.town = lot.town;
     p.cx = lot.x;
     p.cy = lot.y;
@@ -397,6 +402,7 @@ fn organic_plot(ctx: &Ctx, k: usize) -> Plot {
     let edge = reach_street(ctx, &p, p.door);
     if edge > 0.0 {
         p.edge = edge;
+        p.kerbed = true;
         // the front boundary stands a little inside the garden, clear of the steps
         if edge - p.front_b >= 88.0 {
             p.yard = edge - 30.0;
@@ -798,7 +804,10 @@ fn strip(sc: &mut Scene, own: usize, kind: u8, a: f64, f0: f64, f1: f64, wid: f6
     }
     let q = p.at(a, f0);
     let r = p.at(a, f1);
-    lay(sc, kind, q.0, q.1, r.0, r.1, wid, 0, 0, false);
+    // the end of a path or drive at a street is marked (bit 7), and which kind of street (bit 6: a lattice road, its kerb higher)
+    let street = (kind == PROP_PATH || kind == PROP_DRIVE) && p.kerbed;
+    let tint = if street && p.grid { 64 } else { 0 };
+    lay(sc, kind, q.0, q.1, r.0, r.1, wid, tint, 0, street);
 }
 
 // Flat ground work of house `own` along `a`, `wid` deep, at `f`.
@@ -1465,7 +1474,62 @@ fn draw_strip(b: &mut Batch, pal: &Pal, hn: &[f32; 121], l: &Local, p: &Prop) {
     b.mat = mat;
     let mut none: Vec<u8> = Vec::new();
     road_poly(b, hn, &mut none, &poly, lift, pal.hex(hex), false);
+    if p.kind == PROP_PATH {
+        path_joints(b, pal, hn, l, p, lift);
+    }
+    if (p.tint & 128) != 0 {
+        apron(b, pal, hn, l, p, lift, hex);
+    }
     b.mat = MAT_PLAIN;
+}
+
+// The joints between the slabs of a path: thin, a little darker than the slabs.
+fn path_joints(b: &mut Batch, pal: &Pal, hn: &[f32; 121], l: &Local, p: &Prop, lift: f64) {
+    let half = p.len * 0.5;
+    let w = p.wid * 0.5;
+    let col = pal.hex(0x968e80);
+    let mut none: Vec<u8> = Vec::new();
+    let mut a = -half + SLAB;
+    while a < half - 12.0 {
+        let mut poly: Vec<(f64, f64)> = Vec::new();
+        for k in 0..4 {
+            let e = if k == 0 || k == 3 { -0.6 } else { 0.6 };
+            let c = if k < 2 { -w } else { w };
+            poly.push((l.x + l.ux * (a + e) - l.uy * c, l.y + l.uy * (a + e) + l.ux * c));
+        }
+        road_poly(b, hn, &mut none, &poly, lift + 0.08, col, false);
+        a += SLAB;
+    }
+}
+
+// Where a path or a drive meets the street (at its end along u): it ramps up over the gravel onto the pavement, and a drive goes on
+// across the pavement to the road, wider there.
+fn apron(b: &mut Batch, pal: &Pal, hn: &[f32; 121], l: &Local, p: &Prop, lift: f64, hex: u32) {
+    let top = 0.25 + if (p.tint & 64) != 0 { 7.0 } else { 3.0 };
+    let drive = p.kind == PROP_DRIVE;
+    let end = p.len * 0.5;
+    let w = p.wid * 0.5;
+    let flare = if drive { 10.0 } else { 0.0 };
+    let col = pal.hex(hex);
+    let mut none: Vec<u8> = Vec::new();
+    for part in 0..2 {
+        if part == 1 && !drive {
+            break;
+        }
+        let a0 = if part == 0 { end - RAMP } else { end };
+        let a1 = if part == 0 { end } else { end + 24.0 };
+        let w0 = if part == 0 { w } else { w + flare };
+        let w1 = w + flare + if part == 0 { 0.0 } else { 4.0 };
+        let corners = [(a0, -w0), (a1, -w1), (a1, w1), (a0, w0)];
+        let mut poly: Vec<(f64, f64)> = Vec::new();
+        for k in 0..4 {
+            let (a, c) = corners[k];
+            poly.push((l.x + l.ux * a - l.uy * c, l.y + l.uy * a + l.ux * c));
+        }
+        let from = if part == 0 { lift } else { top };
+        let slope = if part == 0 { (top - lift) / RAMP } else { 0.0 };
+        road_slope(b, hn, &mut none, &poly, from, l.ux * slope, l.uy * slope, l.x + l.ux * a0, l.y + l.uy * a0, col, false);
+    }
 }
 
 fn draw_shed(b: &mut Batch, pal: &Pal, l: &Local, p: &Prop, g: f64, near: bool) {

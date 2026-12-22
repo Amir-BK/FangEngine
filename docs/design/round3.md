@@ -62,3 +62,20 @@ be stopped, simple music from a line of notes. **An agent cannot hear**, so soun
 byte for byte as before. In a window it plays for real: Windows (winmm through `extern "system"`), and Linux ALSA only if it can be opened at run time without making libasound a link requirement; no device is no error. `tools/build-vk-win.sh` also builds a rattlib game as an exe (`TARGET=rollervk`, default as before), so the owner can play one on Windows. Never play sound out loud in a check: write files. Design in docs/design/rattlib.md first (half a page), then build; rattlibcheck grows with it; bricks gets sounds.
 
 Slices 5 and 6 both touch `app.rs`, `lib.rs`, `README.md`, `script.rs` and rattlibcheck: add blocks of your own at the end of the section they belong to, and do not reorder what is there.
+
+### 3. Streets and ground
+
+worldlib/src/street.rs (new: geometry and data), fangvk/shaders/street.glsl (new: the surfaces), hooks in town.rs, townprops.rs, look.frag and shadow.vert. Only with the look on; materials 26 to 28. examples/streetcheck checks that the road heights are the same with the look on and off
+and that every street corner carries its data (`bash tools/wsl.sh EXAMPLES=streetcheck tools/build-rustc.sh`, then build/streetcheck-rustc in WSL).
+
+- **The dark line at the kerb's foot** was a gap: the kerb was a flat strip 2 units above the asphalt with no face, so the ground showed under it, in its own shadow (with `FANG_VK_AO=0` the line stays). It has a face now, lit partly as the ground is.
+- **Direction and distance across.** A street's corners carry data where other triangles carry a colour and a normal: the distance from the centre line, the road's direction, how far from a junction (where wheel tracks and cracks fade out), and half the asphalt's width. It goes through
+  `Batch`'s smooth lists, which cover the first vertices of a batch: the ground, the water, then the roads. So the roads must stay right after the water in chunk.rs; streetcheck fails if they do not.
+- Asphalt: chips of three sizes, soft repairs with sealed edges, cracks along and across, sealed tar lines, wheel tracks, drips, grit in the gutter, drains and manholes, all in the shader and filtered by the size of a pixel on the ground.
+- Kerbstones and pavement slabs with joints, round all corners of a junction; a sloped gravel verge down to the ground (the tufts already keep 20 units off paving, so none grow on it); paths cut into slabs; paths and drives ramp up onto the pavement, a drive goes on to the road.
+- Stop lines and crossings only at lattice junctions of three or four streets (`street::arm_marks`), so the roads between towns have none.
+- Ground near the eye: short blades, worn soil, crumbs and pebbles over the colour of `meadow()` (which is unchanged, so the tufts match), gone by about 14 m.
+- Organic streets: bends are mitred, the same surfaces follow them.
+- Cost: COSTLINE
+- Not done: organic junctions have no rounded corners, crossings or stop lines. The stand-ins past the drawn chunks still show plain road (check-pop's numbers are the same as before).
+- An older fault seen on the way, not fixed (main.rs): with `FANG_ORGANIC=1` the start position `FANG_VK_START` is lost, because the organic restart runs after it.

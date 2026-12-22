@@ -45,6 +45,10 @@ const int DIRT = 15;
 const int ENAMEL = 17;
 const int GRASS = 18;
 const int LEAF = 19;
+const int PAINT = 16;
+const int STREET = 26; // the road, its kerbs and the gravel beside them: their corners carry data (worldlib street.rs)
+const int KERB = 27;
+const int VERGE = 28;
 const int INDOOR = 64; // added to a material inside a house
 const int LIT = 32; // added to a material that can give light of its own
 
@@ -93,6 +97,8 @@ vec3 meadow(vec3 col, vec2 p, float pixel, float c) {
 float line_seen(float width, float pixel) {
     return clamp(1.5 * width / pixel - 0.5, 0.0, 1.0);
 }
+
+#include "street.glsl"
 
 // A lake. The vertex colour is not a colour here but chunk.rs's water_data: the depth over the bed, the distance from the shore and the
 // shallow to deep share. The water thins to the wet sand of the bed at its edge, along a line that noise makes of the mesh's straight
@@ -146,6 +152,15 @@ void main() {
     mat = indoor ? mat - INDOOR : mat;
     bool shines = mat >= LIT; // nothing glows yet: the light of the night is docs/design/round3.md part 4
     mat = shines ? mat - LIT : mat;
+    // the streets' own normal is that of the triangle, as theirs carries data
+    bool road = mat >= STREET && mat <= VERGE;
+    Foot foot = sk_foot(dx, dy);
+    vec3 face = vec3(0.0, 1.0, 0.0);
+    if (road) {
+        face = normalize(cross(dy, dx));
+        face = dot(face, view) > 0.0 ? -face : face;
+        n = face;
+    }
     float spec = 0.0;   // strength of the sun's reflection
     float gloss = 20.0;
     float mirror = 0.0; // share of the sky's reflection
@@ -208,7 +223,11 @@ void main() {
         float f = fract(up / 0.13);
         col *= 1.0 - s * 0.35 * smoothstep(0.12, 0.0, f);
         col *= 0.88 + 0.24 * lk_noise(vec2(along, up), 1.0);
-    } else if (mat == GROUND) {
+    } else if (mat == GROUND || mat == VERGE) {
+        if (mat == VERGE) {
+            // (nearly as flat ground: the two slopes that meet at a corner would otherwise light as a pit)
+            n = normalize(mix(face, vec3(0.0, 1.0, 0.0), 0.8 + 0.2 * v_normal.x));
+        }
         // patches, tufts and blades; steep or stony ground keeps its own colour and only gets grain
         float green = clamp((col.g - max(col.r, col.b)) * 14.0, 0.0, 1.0);
         float sand = (1.0 - green) * smoothstep(0.30, 0.45, col.r) * clamp((col.r - col.b) * 5.0 - 0.3, 0.0, 1.0);
@@ -218,14 +237,46 @@ void main() {
         float s4 = seen(0.06, pixel);
         float s5 = seen(0.016, pixel);
         col = meadow(col, w.xz, pixel, c);
-        col *= 1.0 + 0.60 * s4 * (d - 0.5) + 0.60 * s5 * (e - 0.5);
+        // close by, the soft noise gives way to blades, soil and stones with edges (street.glsl)
+        float near = clamp(1.9 - foot.major / 2.6, 0.0, 1.0);
+        col *= 1.0 + 0.60 * s4 * (d - 0.5) * (1.0 - 0.6 * near) + 0.60 * s5 * (e - 0.5) * (1.0 - near);
         // small stones and fallen bits near the eye
-        col *= 1.0 - seen(0.03, pixel) * (0.30 * smoothstep(0.82, 0.96, lk_noise(w.xz + 7.0, 32.0)) - 0.01);
+        col *= 1.0 - seen(0.03, pixel) * (0.30 * smoothstep(0.82, 0.96, lk_noise(w.xz + 7.0, 32.0)) - 0.01) * (1.0 - near);
+        col = sk_turf(col, w.xz, green, sand, foot);
         // the wind's ripples on sand
         col *= 1.0 + 0.065 * sand * seen(0.5, pixel) * sin(dot(w.xz, vec2(9.0, 6.0)) + 7.0 * lk_noise(w.xz, 1.0));
         // tufts stand up: roughen the normal near the eye
-        float g = 0.70 * s4;
+        float g = 0.70 * s4 * (1.0 - 0.7 * near);
         n = normalize(n + vec3((d - 0.5) * g, 0.0, (c - 0.5) * g));
+        if (mat == VERGE) {
+            col = sk_verge(col, w.xz, v_normal.x, foot);
+        }
+    } else if (mat == STREET) {
+        float angle = floor(v_color.g * 255.0 + 0.5) * (3.14159265 / 256.0);
+        spec = 0.10;
+        gloss = 12.0;
+        col = sk_asphalt(w.xz, (v_color.r * 255.0 - 127.5) * 1.25, vec2(cos(angle), sin(angle)), v_normal.x * 127.0, v_color.b, foot, spec, gloss);
+        spec = min(spec, 0.30); // (the road never glows)
+    } else if (mat == KERB) {
+        int kind = int(v_color.b * 255.0 + 0.5);
+        float first = (v_color.r * 255.0 - 127.5) * 1.25; // (stored times 0.8)
+        float angle = floor(v_color.g * 255.0 + 0.5) * (3.14159265 / 256.0);
+        vec2 dir = vec2(cos(angle), sin(angle));
+        if (kind == SK_RISER || kind == SK_ROAD_RISER) {
+            // the face under an edge: darkest at its foot, and never black
+            float up_face = v_color.r;
+            vec3 base = kind == SK_RISER ? SK_STONE : SK_ASPHALT * 0.9;
+            // these edges are a few units high and rounded: lit partly as the ground is, so that they never draw a black line
+            n = normalize(mix(face, vec3(0.0, 1.0, 0.0), kind == SK_ROAD_RISER ? 0.9 : 0.5));
+            col = base * mix(0.55, kind == SK_RISER ? 0.90 : 1.0, up_face) * (0.88 + 0.24 * lk_noise(w.xz, 4.0));
+        } else if (kind == SK_CORNER_MIN || kind == SK_CORNER_MAX) {
+            float two = v_normal.y * 127.0;
+            col = sk_pavement(w.xz, kind == SK_CORNER_MIN ? min(first, two) : max(first, two), dir, 0.0, foot);
+        } else {
+            col = sk_pavement(w.xz, abs(first) - v_normal.x * 127.0, dir, kind == SK_PLAIN ? 0.0 : 1.0, foot);
+        }
+    } else if (mat == PAINT) {
+        col = sk_paint(col, w.xz, foot);
     } else if (mat == ASPHALT) {
         float a = lk_noise(w.xz, 0.25);
         float b = lk_noise(w.xz, 2.0);
@@ -294,6 +345,11 @@ void main() {
     } else if (mat == CONCRETE) {
         vec2 q = abs(n.y) > 0.6 ? w.xz : vec2(along, up);
         col *= 0.82 + 0.22 * lk_noise(q, 1.0) + 0.16 * seen(0.03, pixel) * (lk_noise(q, 32.0) - 0.5);
+        if (abs(n.y) > 0.9) { // paths, drives and paving: grit
+            float tone;
+            float s = sk_stones(w.xz, 32.0, 171, 0.5, foot, tone);
+            col *= 1.0 + s * (tone > 0.5 ? 0.28 : -0.30);
+        }
     } else if (mat == DIRT) {
         col *= 0.74 + 0.22 * lk_noise(w.xz, 0.25) + 0.16 * lk_noise(w.xz, 2.0) + 0.26 * seen(0.03, pixel) * (lk_noise(w.xz, 32.0) - 0.5);
     }
@@ -309,7 +365,7 @@ void main() {
         col = mix(col, lk_water_bed(w.xz, pixel), smoothstep(0.001, 0.012, -pos.y));
     }
 
-    vec3 gn = normalize(v_normal);
+    vec3 gn = road ? face : normalize(v_normal);
     float nl = dot(n, l);
     float diff = clamp((nl + wrap) / (1.0 + wrap), 0.0, 1.0);
     float sun = 0.0;
