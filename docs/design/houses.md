@@ -1,7 +1,7 @@
 # Walk-in houses
 
-`FANG_HOUSES=1` (both renderers, off by default, and then every frame, obstacle and text is as before): houses of one and two storeys can
-be walked into, with rooms, doors, windows and stairs. Houses of three storeys stay closed.
+`FANG_HOUSES=1` (both renderers, off by default, and then every frame, obstacle and text is as before): every house of the towns, of one,
+two or three storeys, can be walked into, with rooms, doors, windows and stairs.
 
 Two pieces that meet at `world/worldgen/src/houseplan.rs` (the format, already there):
 
@@ -13,20 +13,25 @@ order, so a golden comparison with the JavaScript is exact: whole plans, every s
 into `HousePlan`. No furniture yet.
 
 Built (`world/worldgen/src/house*.rs`, `houseplanner.rs` has `house_plan`; `tools/check-houses.sh` checks it): the golden text of 600 plans
-(bungalow 2 x 2, bungalow 3 x 2, family 3 x 2, seeds 0..199) is byte-identical to the JavaScript's, and 3600 converted plans pass the
+(bungalow 2 x 2, bungalow 3 x 2, family 3 x 2, seeds 0..199) is byte-identical to the JavaScript's, and 4800 converted plans pass the
 eight properties of `housecheck`. Differences from the JavaScript: door swings and double doors are not ported (the plan text has no
 flags for them); the reachability test for stairs is brute force over the walls, not the game's grid search (the stairs match on the golden seeds, nothing more is claimed); the WFC has no propagation
 because no pair of residential tiles is forbidden, so only the collapse is ported; `house_plan` retries seeds s .. s + 15 (16 tries) when a
 plan falls back to one room or a family house has no stair that fits, and no seed of 0..1199 needed a retry. Timing (rustc, WSL, seeds 0..999):
-one storey mean 0.02 to 0.04 ms, worst 2 ms; two storeys mean 3.7 ms, worst 17 ms.
+one storey mean 0.02 to 0.04 ms, worst 2 ms; two storeys mean 0.9 ms, worst 3.9 ms; three mean 1.0 ms, worst 5.2 ms (`housecheck time`).
+
+**Three storeys** are ours, not the original's: the upper floors are planned as the second one is, and one stair place is chosen that works on all of
+them (`housestairs.rs`, `fits_above`). So the flights stand one right above the other, and each comes up through the hole that the next one stands in.
+All of 1200 seeds have such a place, none after a retry.
 
 ## 2. The house in the world (worldlib)
 
 - **The footprint does not change.** A plan is a grid of cells (24 or 36 across, 24 deep) stretched over the `HouseSpec`'s w and d. Walls have
   a fixed thickness (outer 12 units, inner 6). `HouseSpec`, the parked cars' test, the far stand-ins and the pads stay as they are.
 - **Doors** are at least 40 units wide after stretching (the figure is 24 across, most zombies 26 to 38); widen the opening about its middle, keeping inside
-  its wall. A house whose cells would be narrower than 14 units stays closed.
-- **Which plan:** one storey: a bungalow, 3 x 2 modules when w is 620 or more, else 2 x 2. Two storeys: a family house, 3 x 2. The seed is the lot's.
+  its wall. A house whose cells would be narrower than 13 units would stay closed; no lot
+  is that small (the shallowest house is 320 deep).
+- **Which plan:** one storey: a bungalow, 3 x 2 modules when w is 620 or more, else 2 x 2. Two or three storeys: a family house, 3 x 2. The seed is the lot's.
 - **Near only.** Only chunks close to the camera (about 3) have interiors. The recommended way is a third variant of a chunk beside the detailed and
   the far one, built by the ordinary streaming within its budget, so that mesh and obstacles always come together. Never more than one house plan a frame: a two-storey
   plan can take tens of milliseconds in JavaScript.
@@ -36,7 +41,7 @@ one storey mean 0.02 to 0.04 ms, worst 2 ms; two storeys mean 3.7 ms, worst 17 m
   stop the aeroplane and the camera.
 - **Camera.** The boom shortens at walls and ceilings and the figure fades out when the camera is about to enter it. No view through a wall, ever.
 - **Looks.** Plaster walls and ceilings, wooden floors, door frames with the leaf open, window openings with a frame and no glass, a stair with treads and a rail. Every surface has its `mat`.
-- **Not now:** furniture, opening and closing doors (survival has them: "Doors that work"), three storeys, zombies that find their way through a house.
+- **Not now:** furniture, opening and closing doors (survival has them: "Doors that work").
 
 ## As built (part 2: walking)
 
@@ -65,6 +70,11 @@ the garden (`townprops.rs`: path, gate, mailbox) use the same place, so nothing 
   have had to pass the walls of a whole neighbourhood.
 - A door is widened between the crossing walls on either side of it, so a widened door may move off its middle.
 - A stair comes in from any wall it runs along, by that wall's half thickness.
+- A flight that stands over another (`Flight::hung`) is 14 thick with an open underside, so that one walks up under it: 90 from flight to flight less
+  the 14 leaves 76 for a head at 40. All flights of a house come in from the walls by as much as the one that has to most. A landing has no rail
+  where the next flight starts. In a fire lookout the flights take turns from side to side: none is hung.
+- Without doors that work, an outer door's open leaf never stands before another doorway or so that nobody gets past its end (the double front door
+  across a shallow hall): it takes another place, and if there is none it is left out.
 - The camera: indoors the boom is 96 back, 16 right, 14 up from a pivot 44 above the feet (58 above the floor), eased in as the figure goes in.
   The right offset gives way where a wall or door post is in its way. It shortens 8 short of any wall, floor or ceiling, and the figure is not
   drawn (no fade) when the camera is within 28 of the pivot.
@@ -86,6 +96,7 @@ the zombies.
   two houses' triangles for every house round the start, grid and organic, plain and richer look. The knob may change its side: the hinge is the plan's.
 
 **Limits.** A house that comes within reach changes its windows and front door from the closed house's even spacing to the plan's (walls and roof
-stay); in the plain look the glass panes go too. A plan's upper storey with no stair cannot be reached. Zombies do not find their way through a house,
-and their blows and the figure's shots do not stop at walls. The richer look has no light of its own indoors: rooms are dim and ceilings darkest.
+stay); in the plain look the glass panes go too. A plan's upper storey with no stair cannot be reached. A house of three storeys has up to 35000 triangles inside (two: 23000),
+half of them furniture; the frame that makes a chunk with one takes 4.7 ms in the middle, with one of two storeys 3.4 (`walkcheck time`). Zombies find
+their way over all storeys (`survival.md`, "Ways through houses"), but not always through a room full of furniture. The richer look has no light of its own indoors: rooms are dim and ceilings darkest.
 

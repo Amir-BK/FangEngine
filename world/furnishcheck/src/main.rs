@@ -2,8 +2,8 @@
 // property over 1000 seeds of each house kind at three sizes, then ALL PASS (or the count of failures, exit status 1).
 // The walls, doors, windows and walking test here are worked out from the plan again, not taken from the placer, and the walking
 // grid is twice as fine as the placer's.
-//   furnishcheck [SEEDS]
-// From Git Bash: bash tools/wsl.sh EXAMPLES=furnishcheck tools/build-rustc.sh, then wsl -d rattle -u root -- /mnt/.../build/furnishcheck-rustc
+//   furnishcheck [SEEDS [KIND SIZE]]   (KIND 0..3 and SIZE 0..2: only that one)
+// All of it, the twelve parts side by side: tools/check-furnish.sh
 
 use std::time::Instant;
 
@@ -21,10 +21,11 @@ const BODY: f64 = 14.0;
 
 // name, modules, storeys, and three sizes (the narrowest that opens, a middle one, the widest): the widths town.rs draws and the
 // planner's size for them (housewalk.rs, modules_for and may_open).
-const KINDS: [(&str, i32, i32, [(f64, f64); 3]); 3] = [
-    ("bungalow 2x2", 2, 1, [(520.0, 336.0), (570.0, 478.0), (619.0, 620.0)]),
-    ("bungalow 3x2", 3, 1, [(620.0, 336.0), (710.0, 478.0), (800.0, 620.0)]),
-    ("family 3x2", 3, 2, [(520.0, 336.0), (660.0, 478.0), (800.0, 620.0)]),
+const KINDS: [(&str, i32, i32, [(f64, f64); 3]); 4] = [
+    ("bungalow 2x2", 2, 1, [(520.0, 320.0), (570.0, 478.0), (619.0, 620.0)]),
+    ("bungalow 3x2", 3, 1, [(620.0, 320.0), (710.0, 478.0), (800.0, 620.0)]),
+    ("family 3x2", 3, 2, [(520.0, 320.0), (660.0, 478.0), (800.0, 620.0)]),
+    ("three storeys", 3, 3, [(520.0, 320.0), (660.0, 478.0), (800.0, 620.0)]),
 ];
 
 const PROPS: [&str; 10] = [
@@ -370,9 +371,16 @@ fn main() {
     let mut t = Tally { fails: vec![0; PROPS.len()], first: vec![String::new(); PROPS.len()] };
     let wanted: [(&str, u8, u8); 5] = [("bed", ROOM_BEDROOM, BED), ("sofa", ROOM_LIVING, SOFA), ("counter", ROOM_KITCHEN, COUNTER), ("fridge", ROOM_KITCHEN, FRIDGE), ("toilet", ROOM_BATHROOM, TOILET)];
     let plans_of = |mw: i32, st: i32| (0..seeds).map(|s| house_plan(s, mw, st)).collect::<Vec<HousePlan>>();
-    for &(name, mw, storeys, sizes) in KINDS.iter() {
+    let only: Option<(usize, usize)> = if args.len() > 3 { Some((args[2].parse().expect("a kind"), args[3].parse().expect("a size"))) } else { None };
+    for (kind_at, &(name, mw, storeys, sizes)) in KINDS.iter().enumerate() {
+        if only.map_or(false, |o| o.0 != kind_at) {
+            continue;
+        }
         let plans = plans_of(mw, storeys);
         for (size, &(w, d)) in sizes.iter().enumerate() {
+            if only.map_or(false, |o| o.1 != size) {
+                continue;
+            }
             let mut have = [0u32; 5];
             let mut rooms = [0u32; 5];
             let (mut tris, mut worst_tris, mut count, mut worst_count) = (0u64, 0usize, 0u64, 0usize);

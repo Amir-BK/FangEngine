@@ -71,7 +71,7 @@ The project is also a test of how agents build software together.
 - **Every run can be a script.** Offscreen, a game never reads a clock: a list of key presses always gives
   the same frames, with either compiler, so an agent can replay any moment and compare.
 - **Checks instead of looking.** Popping at the edge of the view, frame times in flight, take-offs
-  and landings on six seeds, parked cars, walks through 16 houses: each has a shell script that answers
+  and landings on six seeds, parked cars, walks through 24 houses: each has a shell script that answers
   in text, with a verdict or with numbers to compare. `tools/check-all.sh` runs the standard set (builds,
   proofs, flight, default pictures) in about four minutes.
 - **Agents in parallel.** Each agent works in its own checkout with its own build folder, nothing
@@ -542,17 +542,16 @@ with sandy beaches, shallow surf and endless ocean; `FANG_ISLAND_KM=k` resizes i
 
 ### Walk-in houses
 
-With `FANG_HOUSES=1` (both renderers; off by default, and then every frame is as before) the houses of
-one and two storeys within about 90 m of the camera have rooms. One can walk in at the front door,
-through the rooms and up the stair; windows are open holes one sees through, doors stand open (in the
+With `FANG_HOUSES=1` (both renderers; off by default, and then every frame is as before) the houses
+within about 90 m of the camera have rooms, all of them, up to three storeys. One can walk in at the
+front door, through the rooms and up the stairs; windows are open holes one sees through, doors stand open (in the
 survival game they are shut at first: `E` opens and shuts them, and zombies beat them down), the
 camera comes in close and stays inside the walls, and zombies collide with the walls as the figure
 does. The rooms are furnished (`worldgen/src/furnish.rs` places the pieces, `worldlib/src/furniture.rs`
 draws them), always with a free way from door to door. Cars, the aeroplane and the free-fly camera
-treat a house as solid, as before. Not there: three storeys or narrow houses (they stay closed), zombies that
-find their way through a house, and walls that stop a shot or a blow.
+treat a house as solid, as before.
 The plans come from ZombieGame's house planner (`worldgen/src/houseplanner.rs`), one for every
-lot and always the same one. `tools/check-walk.sh` walks through 16 houses and checks walls,
+lot and always the same one. `tools/check-walk.sh` walks through 24 houses and checks walls,
 floors and the camera in every frame.
 
 ## Example: 2D lights (`examples/radiance/`, about 700 lines)

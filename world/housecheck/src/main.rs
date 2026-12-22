@@ -125,7 +125,29 @@ fn main() {
         print!("{}", golden());
         return;
     }
+    if args.len() > 1 && args[1] == "time" {
+        timing();
+        return;
+    }
     std::process::exit(properties());
+}
+
+// How long house_plan takes: the mean and the worst of seeds 0..1199, for each kind of house.
+fn timing() {
+    for &(mw, storeys) in [(2, 1), (3, 1), (3, 2), (3, 3)].iter() {
+        let mut sum = 0.0f64;
+        let mut worst = 0.0f64;
+        for seed in 0..1200u32 {
+            let t = std::time::Instant::now();
+            let hp = house_plan(seed, mw, storeys);
+            let ms = t.elapsed().as_secs_f64() * 1000.0;
+            sum += ms;
+            if ms > worst && hp.floors.len() > 0 {
+                worst = ms;
+            }
+        }
+        println!("{} modules, {} storeys: mean {:.2} ms, worst {:.2} ms", mw, storeys, sum / 1200.0, worst);
+    }
 }
 
 // ---- the properties of the converted plan (housecheck without arguments) ----
@@ -140,7 +162,7 @@ const PROPS: [&str; 8] = [
     "front: exactly one front door, on the front row (ch)",
     "stair: its rectangle is inside one room and clear of doors",
     "windows: only in outer walls",
-    "stairs: a two-storey house has one stair up from floor 0, a one-storey house none",
+    "stairs: one up from every floor but the last, each flight right above the one below",
     "seed: the same seed gives the same plan",
 ];
 
@@ -329,16 +351,16 @@ fn check_house(hp: &HousePlan, storeys: i32) -> Vec<(usize, String)> {
                     stair_bad.get_or_insert(format!("floor {} stair rect {:?} meets a door", level, s.rect));
                 }
             }
-            if level == 0 && storeys >= 2 {
-                // the rooms of the upper floor, from the room at the stair's top
+            if level + 1 < storeys as usize {
+                // the rooms of the floor above, from the room at the stair's top
                 let (ti, tj) = stair_top(s.rect, s.up);
-                if let Some(upper) = hp.floors.get(1) {
+                if let Some(upper) = hp.floors.get(level + 1) {
                     let ug = cell_rooms(upper, cw, ch);
                     let start = ug[(tj * cw + ti) as usize];
                     let seen = reached(upper, start, upper.rooms.len());
                     for (r, ok) in seen.iter().enumerate() {
                         if !ok {
-                            reach_bad.get_or_insert(format!("upper room {} not reached from the stair top", r));
+                            reach_bad.get_or_insert(format!("floor {} room {} not reached from the stair top", level + 1, r));
                         }
                     }
                 }
@@ -364,11 +386,15 @@ fn check_house(hp: &HousePlan, storeys: i32) -> Vec<(usize, String)> {
         errs.push((5, d));
     }
     // 7 stairs
-    let stairs_ok = if storeys >= 2 {
-        hp.floors.len() == 2 && hp.floors[0].stairs.len() == 1 && hp.floors[1].stairs.len() == 0
-    } else {
-        hp.floors.len() == 1 && hp.floors[0].stairs.len() == 0
-    };
+    let mut stairs_ok = hp.floors.len() == storeys as usize;
+    for (level, f) in hp.floors.iter().enumerate() {
+        let want = if level + 1 < storeys as usize { 1 } else { 0 };
+        stairs_ok = stairs_ok && f.stairs.len() == want;
+        if stairs_ok && want == 1 {
+            let (s, low) = (f.stairs[0], hp.floors[0].stairs[0]);
+            stairs_ok = s.up == low.up && s.rect == low.rect;
+        }
+    }
     if !stairs_ok {
         errs.push((6, format!("{} floors, stairs {:?}", hp.floors.len(), hp.floors.iter().map(|f| f.stairs.len()).collect::<Vec<usize>>())));
     }
@@ -417,7 +443,7 @@ fn tries_for(seed: u32, mw: i32, storeys: i32) -> u32 {
 }
 
 fn properties() -> i32 {
-    let cases: [(i32, i32); 3] = [(2, 1), (3, 1), (3, 2)];
+    let cases: [(i32, i32); 4] = [(2, 1), (3, 1), (3, 2), (3, 3)];
     let mut fails = [0u32; 8];
     let mut first: Vec<String> = vec![String::new(); 8];
     let mut plans = 0u32;
