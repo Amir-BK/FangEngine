@@ -57,7 +57,9 @@ print
 look
 ```
 
-Build and check, from Git Bash in the repository's top folder (without `EXAMPLES=` the library's own examples are built instead):
+Build and check, from Git Bash in the repository's top folder. `EXAMPLES=` stands after `wsl.sh`; anywhere else, or left out, it is
+not seen and the library's own examples are built instead. No Cargo.toml and no list of programs: the folder is enough.
+Nothing makes the folder that a `shot` in your script writes to: make it first (`mkdir -p build/shots`).
 
 ```
 bash tools/wsl.sh EXAMPLES=mygame tools/build-rattlib.sh      # writes build/mygame-rustc
@@ -114,7 +116,8 @@ On Linux: `bash tools/build-rattlib.sh` with `EXAMPLES=mygame`, then `build/myga
 Make the app and loop. Call `next` once a frame; never `break` out of the loop. Draw inside the loop. A frame takes up to 20000
 draw calls and a text up to 1000 characters.
 
-Everything on this page is imported from `rattlib` (`use rattlib::{vec3, App, Color, Key};`). The rest is ordinary Rust with its standard
+Everything on this page is imported from `rattlib` (`use rattlib::{vec3, App, Color, Key};`; the types to name in a struct or a function
+are `Vec2`, `Vec3`, `Rect`, `MeshId`, `ImageId`, `Sound`). All of them are `Copy`: use one picture, mesh or sound as often as you like. The rest is ordinary Rust with its standard
 library: `Vec`, structs, enums, closures and `format!` are all fine.
 
 In your own helper functions take `app: &mut App` (or `&App` if they only draw and read input: the camera, `state_`, `check` and
@@ -153,7 +156,7 @@ The font has `A-Z 0-9` and space `. , : ; - + = ! ? / % < > ( ) [ ] _ ' " # *`. 
 | `app.grid(center, cells, spacing, color)` | lines on a level square of `cells` x `cells`, each `spacing` wide |
 | `app.line3d(from, to, color)` | a one pixel line |
 | `app.mesh(&corners) -> MeshId` | **before the loop**: your own shape, a list of `vec3`, three to a triangle |
-| `app.draw_mesh(mesh, position, scale, color)` | draws it, both sides |
+| `app.draw_mesh(mesh, position, scale, color)` | draws it, both sides; `scale` is one `f32`, 1.0 as made |
 
 Camera, points and offsets `vec3`, the rest `f32` (the last call of a frame counts, and it stays until set again):
 
@@ -163,7 +166,8 @@ Camera, points and offsets `vec3`, the rest `f32` (the last call of a frame coun
 | `app.camera_orbit(target, yaw, pitch, distance)` | looks at `target`; yaw 0 is from +z looking to -z, positive pitch looks down. With the `yaw` of `turn` it stays behind a thing that faces -z |
 | `app.camera_follow(target, offset, speed)` | trails towards `target + offset` (try speed 5) and looks at `target`; call every frame |
 
-Names, for the **next** draw call (`app.name("ball").sphere(...)` or two statements):
+Names, for the **next** draw call (`app.name("ball").sphere(...)` or two statements; `name`, `turn`
+and `texture` go in any order):
 
 | Call | What it does |
 |---|---|
@@ -262,7 +266,7 @@ A **sprite** is a 2D call like `rect`: pixels from the top left, on top of the 3
 
 | Call | What it does |
 |---|---|
-| `app.sprite(image, x, y, scale)` | the picture with its top left corner at (x, y), each of its pixels `scale` x `scale` screen pixels (1 to 64), with sharp edges. Clear pixels show what is behind |
+| `app.sprite(image, x, y, scale)` | the picture with its top left corner at (x, y), all three `i32`, each of its pixels `scale` x `scale` screen pixels (1 to 64), with sharp edges. Clear pixels show what is behind |
 
 For the **next** `sprite`, in any order, chained like `name`:
 
@@ -321,7 +325,7 @@ its own, none of the ready names.
 | Call | What it makes |
 |---|---|
 | `app.sound(name, tone) -> Sound` | a tone from plain numbers, below |
-| `app.music(name, wave, beat, notes) -> Sound` | a line of notes as one sound, `beat` seconds (0.02 to 4) a note |
+| `app.music(name, wave, beat, notes) -> Sound` | a line of notes as one sound, `beat` seconds (0.02 to 4) a note. As it is it stays behind the ready sounds; `volume(0.6)` or so makes it a quiet background |
 | `app.load_sound(path) -> Sound` | a 16-bit PCM WAV file, mono or stereo (mixed to mono), up to 5 minutes. The name is the file's without folders and `.wav`; the path is from the folder the program runs in |
 
 `Tone::new(wave, freq, length)` is a tone of `freq` Hz for `length` seconds; then change what differs:
@@ -360,10 +364,11 @@ Sound by text. Nothing is heard in a script run; this is how to know that it is 
 - Each start prints `sound frame=12 name=jump length=0.17 peak=22% loudness=22% hz=285..643`. Every figure is measured from the
   samples that will be played. `length` in seconds; `peak` the highest point and `loudness` the average of the loudest 50 ms, in
   percent of full scale (about 15 to 35 is normal, under 3 is hardly heard); `hz` the pitch near the start `..` near the end (one
-  number if it does not change, `noise` if there is none); then `volume=`, `pitch=` when you gave them and `loop=true`.
+  number if it does not change, `noise` if there is none); then `volume=` and `pitch=` where they are not 1, and `loop=true`.
 - `stop frame=N name=engine` when `stop` ended something.
 - `expect sound.coin 3` is how many times `coin` has started since the run began (`expect sound.jump >= 1`);
-  `expect playing.engine true` is whether it sounds in the last frame. A name that no sound has fails and lists the names.
+  `expect playing.engine true` is whether it sounds in the last frame. A ready sound, or one
+  you made, that never started counts 0 (`expect sound.lose 0`); a name that no sound has fails and lists the names.
 - `look` adds a line for each sound that is playing: `playing frame=90 name=theme at=0.29 length=1.80 loop=true`.
 - `--wav FILE` after `--run SCRIPT` writes the whole run's sound, and prints `wav file= seconds= peak=`. `check-rattlib.sh` does
   this: `build/rattlib/mygame.wav`.
