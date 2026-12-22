@@ -270,7 +270,8 @@ impl Game {
     // FANG_SURVIVAL=1: the survival game, with houses one can walk into and cars. The player is put on foot where the camera is.
     // Call it last, after the other switches.
     pub fn enable_survival(&mut self) {
-        if !self.world.houses || !self.world.doors.worked {
+        if !self.world.houses || !self.world.doors.worked || !self.world.seed.civic {
+            self.world.seed.civic = true;
             // doors work here (doors.rs)
             self.world.doors.worked = true;
             self.world.doors.full = survival::door::HP;

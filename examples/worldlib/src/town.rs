@@ -270,6 +270,7 @@ pub fn add_roads(b: &mut Batch, ctx: &Ctx, pal: &Pal, hn: &[f32; 121], lifts: &m
 // sideways. `base` is the floor height of the pad it stands on.
 #[derive(Clone, Copy)]
 pub struct HouseSpec {
+    pub civic: u8,
     pub lcx: f64,
     pub lcy: f64,
     pub fx: f64,
@@ -291,6 +292,9 @@ impl HouseSpec {
     // width from one end of a small house and a twelfth beside the middle of a wide one; which side is the lot's own draw, and the plan is
     // mirrored to it (housewalk::make_plan). So the closed house, its path and its gate know the door without a plan.
     pub fn door(&self) -> f64 {
+        if self.civic != 0 {
+            return self.shift;
+        }
         let part = if crate::housewalk::modules_for(self) == 2 { 0.25 } else { 1.0 / 12.0 };
         let side = if hash2(self.lcx.floor() as i32, self.lcy.floor() as i32, 347) < 0.5 { -1.0 } else { 1.0 };
         self.shift + side * part * self.w
@@ -322,13 +326,7 @@ fn grid_spec(ctx: &Ctx, k: usize) -> HouseSpec {
 
 // The house of a grid lot standing on a pad of height `base` (what the distant houses use, with the height of the far map).
 pub fn grid_spec_of(seed: &Seed, lot: &Lot, base: f64) -> HouseSpec {
-    let mut key = seed.key();
-    key.word("bld");
-    key.int(lot.x as i64);
-    key.int(lot.y as i64);
-    let mut r = MixRng::from_key(&key);
-    let w = 520.0 + r.next() * 280.0;
-    let d = 400.0 + r.next() * 220.0;
+    let (mut r, w, d) = worldgen::civic::footprint(seed, lot.x, lot.y);
     let front_b = 690.0 - SETBACK - r.next() * 40.0;
     let shift = (r.next() - 0.5) * 80.0;
     let mut storeys = 1 + (r.next() * (if lot.town { 3.0 } else { 2.0 })) as i32;
@@ -347,7 +345,7 @@ pub fn grid_spec_of(seed: &Seed, lot: &Lot, base: f64) -> HouseSpec {
     let ridge_lat = r.next() < 0.7;
     let fx = dir_x(lot.front) as f64;
     let fy = dir_y(lot.front) as f64;
-    HouseSpec { lcx: (lot.x * OMT) as f64, lcy: (lot.y * OMT) as f64, fx: fx, fy: fy, w: w, d: d, front_b: front_b, shift: shift, storeys: storeys, wi: wi, ri: ri, pitched: pitched, ridge_lat: ridge_lat, base: base }
+    crate::civic::spec(HouseSpec { civic: if seed.civic { lot.civic } else { 0 }, lcx: (lot.x * OMT) as f64, lcy: (lot.y * OMT) as f64, fx: fx, fy: fy, w: w, d: d, front_b: front_b, shift: shift, storeys: storeys, wi: wi, ri: ri, pitched: pitched, ridge_lat: ridge_lat, base: base })
 }
 
 // The house of organic lot k of the context: it faces its street, at the angle of the street there.
@@ -377,7 +375,7 @@ pub fn organic_spec_of(seed: &Seed, lot: &OLot) -> HouseSpec {
     }
     let pitched = r.next() < 0.7;
     let ridge_lat = r.next() < 0.7;
-    HouseSpec { lcx: lot.x, lcy: lot.y, fx: lot.fx, fy: lot.fy, w: lot.w, d: lot.d, front_b: lot.front_b, shift: lot.shift, storeys: storeys, wi: wi, ri: ri, pitched: pitched, ridge_lat: ridge_lat, base: lot.alt }
+    crate::civic::spec(HouseSpec { civic: if seed.civic { lot.civic } else { 0 }, lcx: lot.x, lcy: lot.y, fx: lot.fx, fy: lot.fy, w: lot.w, d: lot.d, front_b: lot.front_b, shift: lot.shift, storeys: storeys, wi: wi, ri: ri, pitched: pitched, ridge_lat: ridge_lat, base: lot.alt })
 }
 
 // The four corners of the house (back-left, back-right, front-right, front-left) in game coordinates, as (x, y).
@@ -434,6 +432,7 @@ fn house_obstacle(s: &HouseSpec) -> Obstacle {
     o.z0 = s.base - 10.0;
     o.top = top;
     o.house = true;
+    o.civic = s.civic;
     o.lot_x = s.lcx;
     o.lot_y = s.lcy;
     if s.pitched {
@@ -448,6 +447,9 @@ fn house_obstacle(s: &HouseSpec) -> Obstacle {
 
 // What the walls of a house are made of, from its own look numbers (a brick house has the warm wall colours' tint in the pattern).
 pub fn wall_material(s: &HouseSpec) -> u8 {
+    if s.civic != 0 {
+        return if s.civic == worldgen::civic::POWER { MAT_BRICK } else if s.civic == worldgen::outposts::WATCH { MAT_SIDING } else { MAT_PLASTER };
+    }
     let k = (s.wi * 5 + s.ri * 3 + (s.storeys as usize)) % 7;
     if k < 3 {
         MAT_SIDING
@@ -486,7 +488,7 @@ impl Frame {
 // A window on one wall: `side` 0 front, 1 back, 2 and 3 the ends; `u` its middle along the wall, from `h0` up, half width `hw`, height
 // `hh`. A pane a little behind a frame that stands out of the wall, with a bar across the middle and a sill. Not `near` (a far chunk, where
 // the frame is thinner than a pixel): two flat panes, the frame's and the glass's.
-fn rich_window(b: &mut Batch, fr: &Frame, pal: &Pal, s: &HouseSpec, side: usize, u: f64, h0: f64, hw: f64, hh: f64, near: bool) {
+pub(crate) fn rich_window(b: &mut Batch, fr: &Frame, pal: &Pal, s: &HouseSpec, side: usize, u: f64, h0: f64, hw: f64, hh: f64, near: bool) {
     let trim = pal.marker;
     let out = 5.0; // the frame's depth out of the wall
     let t = 5.0; // its width
@@ -549,7 +551,7 @@ fn rich_window(b: &mut Batch, fr: &Frame, pal: &Pal, s: &HouseSpec, side: usize,
 // their height and the ridge are the plain house's, so the collision and the distant stand-ins still fit.
 fn rich_roof(b: &mut Batch, pal: &Pal, ox: f64, oy: f64, s: &HouseSpec, wall_mat: u8) {
     let fr = Frame { x: s.lcx - ox, y: s.lcy - oy, fx: s.fx, fy: s.fy };
-    let wall = pal.walls[s.wi];
+    let wall = crate::civic::wall_colour(pal, s);
     let roof = pal.roofs[s.ri];
     let trim = pal.marker;
     let roof_mat = if (s.ri + s.wi) % 3 == 0 { MAT_TILE } else { MAT_SHINGLE };
@@ -699,7 +701,7 @@ fn wall_foot(ctx: &Ctx, cxs: &[f64; 4], cys: &[f64; 4]) -> f64 {
 }
 
 fn plain_roof(b: &mut Batch, pal: &Pal, ox: f64, oy: f64, s: &HouseSpec, cxs: &[f64; 4], cys: &[f64; 4], top: f64, inside: Vec3) {
-    let wall = pal.walls[s.wi];
+    let wall = crate::civic::wall_colour(pal, s);
     let roof = pal.roofs[s.ri];
     let rh = roof_rise(s);
     if s.pitched {
@@ -756,7 +758,9 @@ fn add_open_house(b: &mut Batch, ctx: &Ctx, pal: &Pal, ox: f64, oy: f64, s: &Hou
         nightlights::mark_rooms(b, before, &walk, &slot.plan, ox, oy); // the rooms with somebody at home
     }
     walk.tris = (b.colors.len() - before) as u32;
-    if pal.rich {
+    if s.civic != 0 {
+        crate::civic::exterior(b, &fr, pal, s, true);
+    } else if pal.rich {
         rich_roof(b, pal, ox, oy, s, wall_mat);
     } else {
         let mid = house_centre(s);
@@ -854,7 +858,7 @@ fn draw_house(b: &mut Batch, ctx: &Ctx, pal: &Pal, ox: f64, oy: f64, spec: &Hous
 
 // Draws a house. `detail` false: the plain box (one quad a wall, no plinth, door or windows) with its roof.
 fn add_house(b: &mut Batch, ctx: &Ctx, pal: &Pal, ox: f64, oy: f64, s: &HouseSpec, detail: bool, near: bool, front: Front) {
-    let wall = pal.walls[s.wi];
+    let wall = crate::civic::wall_colour(pal, s);
     let fx = s.fx;
     let fy = s.fy;
     let lx = -fy;
@@ -898,6 +902,13 @@ fn add_house(b: &mut Batch, ctx: &Ctx, pal: &Pal, ox: f64, oy: f64, s: &HouseSpe
             let t0 = pt(cxs[i] - ox, top, cys[i] - oy);
             quad_pts(b, p0, p1, t1, t0, inside, wall);
         }
+    }
+    if s.civic != 0 {
+        let fr = Frame { x: lcx - ox, y: lcy - oy, fx: fx, fy: fy };
+        crate::civic::closed(b, &fr, pal, s, near, front.open);
+        crate::civic::exterior(b, &fr, pal, s, near);
+        b.mat = MAT_PLAIN;
+        return;
     }
     if pal.rich && detail {
         rich_house(b, pal, ox, oy, s, wall_mat, near, front);
@@ -965,6 +976,7 @@ pub fn add_buildings(b: &mut Batch, ctx: &Ctx, pal: &Pal, obs: &mut Vec<Obstacle
         if inside {
             draw_house(b, ctx, pal, x_lo, y_lo, &spec, detail, inner, plans, doors, open);
         }
+        crate::civic::rooftop_collision(&spec, obs);
         let mut o = house_obstacle(&spec);
         o.own_cx = (lcx / 1000.0).floor() as i32;
         o.own_cy = (lcy / 1000.0).floor() as i32;
@@ -981,6 +993,7 @@ pub fn add_buildings(b: &mut Batch, ctx: &Ctx, pal: &Pal, obs: &mut Vec<Obstacle
         if inside {
             draw_house(b, ctx, pal, x_lo, y_lo, &spec, detail, inner, plans, doors, open);
         }
+        crate::civic::rooftop_collision(&spec, obs);
         let mut o = house_obstacle(&spec);
         o.own_cx = (lot.px / 1000.0).floor() as i32;
         o.own_cy = (lot.py / 1000.0).floor() as i32;

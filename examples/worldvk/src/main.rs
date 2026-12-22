@@ -1146,7 +1146,11 @@ fn new_game(host_streams: bool) -> Game {
         }
     }
     // FANG_HOUSES=1: the houses near the camera have rooms one can walk into (worldlib's housewalk.rs)
-    if env_on("FANG_HOUSES") {
+    // Preview the survival settlements from the free camera.
+    if env_on("FANG_CIVIC") {
+        game.world.seed.civic = true;
+    }
+    if env_on("FANG_HOUSES") || game.world.seed.civic {
         game.enable_houses();
     }
     // FANG_CARS=1: cars parked in the towns, to be driven (worldlib's cars.rs)
