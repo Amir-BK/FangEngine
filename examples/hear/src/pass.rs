@@ -54,14 +54,14 @@ pub fn pass(dir: &str) {
 }
 
 // Steps between two samples that nothing before them leads up to: where the change of a change is far above what it is around it.
-// 18 times was measured on recordings of the world: the hardest exhaust pulse reaches 16, and of breaks cut into them (5 ms left out)
-// four in five are above it.
+// 22 times was measured: the hardest pulse of an engine alone (the aeroplane's at full throttle) reaches 18, and of breaks cut into
+// recordings of the world (5 ms left out) four in five are above it.
 fn clicks(s: &[f32]) -> Vec<usize> {
     let mut out: Vec<usize> = Vec::new();
     let mut usual = 0.0f32;
     for i in 3..s.len() {
         let bend = ((s[i] - s[i - 1]) - (s[i - 1] - s[i - 2]) - ((s[i - 1] - s[i - 2]) - (s[i - 2] - s[i - 3]))).abs();
-        if i > 2000 && bend > 0.02 && bend > 18.0 * usual {
+        if i > 2000 && bend > 0.02 && bend > 22.0 * usual {
             if out.is_empty() || i - out[out.len() - 1] > RATE / 100 {
                 out.push(i);
             }

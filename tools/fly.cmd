@@ -5,6 +5,7 @@ rem builds (in the WSL distro). Click in the window to capture the mouse, Esc le
 rem F1 opens a line for commands: tp town, tp airfield, towns, time 21:30, help.
 rem Extra NAME=value pairs go to worldvk (fangvk/README.md lists them); quote each one, for instance
 rem   tools\fly.cmd "FANG_VK_SIZE=1920x1080" "FANG_VK_TREES_KM=12"
+rem With sound: "FANG_SOUND_VOLUME=0.4" makes it quieter, "FANG_VK_SOUND=0" turns it off. A value must not have a comma in it.
 setlocal
 cd /d "%~dp0.."
 if not exist build\worldvk.exe (

@@ -182,8 +182,8 @@ Not done: `keep` is read and shown, but nothing yet stops a change to such a val
 - **The dials** of the car read the engine that is heard. The car drives exactly as before: nothing reads the drivetrain but dials and sound.
 - **Checked:** `tools/hear-world.sh` records a drive, a flight in the cockpit and a take-off seen from the ground with other aeroplanes, and fails on a hole or a click.
   How sharp its eye for clicks is was measured by cutting 5 ms out of recordings at 40 places: about four in five are found. On native Windows in a
-  hidden window (so the device got silence, at the same pace): two runs with a drive in them, two flights with `fly.cmd` and everything on, and two drives with
-  `survive.cmd`, 14 to 22 s each: `ran_dry=0` in all six, never less than 52 ms ahead, while single frames took up to 44 ms.
+  hidden window (so the device got silence, at the same pace): two runs with a drive in them, two flights with `fly.cmd` and everything on, and two runs of
+  `survive.cmd` (one with a drive in it), 10 to 22 s each: `ran_dry=0` in all six, never less than 52 ms ahead, while single frames took up to 44 ms.
 - **Cost:** at most about 4.3% of a core (five engines, two sets of tyres, two winds), added up from `hear.sh speed`.
 
 At its top speed the car sits at the red line, 5200 rpm, as in the listening test of step 1. If that tires the ear, the last number of `TOPS` in `drivetrain.rs` makes the fourth gear longer.
