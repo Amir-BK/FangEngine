@@ -163,3 +163,36 @@ Items: names, stack sizes, pick-up amounts, foods (food and water effects), band
 **Checks.** `survivalcheck` (through `Game`, and the rules on their own): food and water run down, a key eats, sprinting, starving costs about 3 a second, a bleed stops after 40 s and costs about 20 health, a bandage is refused at full health and used when there is bleeding, the bag stacks, merges, swaps and spends, the hotbar is nine keys, food by context. `ALL PASS`. `build-rustc.sh` for `world` and `survivalcheck`, `build-vk-rustc.sh` and `check-frames.sh` pass. Not done: `check-all.sh`, the Rattle compiler and the proofs (the lead runs those).
 
 **Not in this slice:** the search and the containers (loot), the ground items and their pick-up, the hotbar's layout and markers, the serum, the nausea of raw meat, the heat, the wounds and the endurance, skills and the rest, garments, keys and backpacks.
+
+## As built: night
+
+`night.rs` (rules), `survive_night.rs` (glue), `clock.rs`; checks in `survivalcheck/src/night.rs`.
+
+- **The clock's hour decides, not `clock::Turn`.** `night_step` walks from the hour of the last step to the hour now and takes every boundary in order (warning 18:24, night 20:00, dawn 05:30), so long steps miss nothing; a
+  start inside the night or the console's `time` is seen as the state at the new hour. `Clock::passed` (hours gone by in `advance`) tells the two apart. A night ended by setting the clock gives `Dawn` but is not counted as lived.
+- **Dusk warning** 18:24: the original's 4 of 60 minutes, a fifteenth of the day. `sight_scale` now falls smoothly over dusk to 55% and comes back over the last 1.6 hours of the night, as daynight.js does; it was a step.
+- **Pack size** is the original's for one player and no beacon (each pulse of 25/35/40% halved upwards), unchanged by tuning:
+
+| Night | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 |
+|---|---|---|---|---|---|---|---|---|
+| Zombies | 6 | 8 | 10 | 11 | 14 | 16 | 18 | 20 |
+| Pulses | 2+2+2 | 2+3+3 | 3+3+4 | 3+4+4 | 4+5+5 | 4+6+6 | 5+6+7 | 5+7+8 |
+
+- **A late start** (`FANG_TIME=21:30`): the whole pack, its pulses at 0, 35 and 70% of the time left.
+- **Arrival:** 1400 to 1800 units, within 35 degrees of the night's direction (a hash of seed and night; a second, opposite one every fourth night). Never within 60 degrees of where the camera looks unless a wall hides head and legs
+  (hills are not counted as hiding), never in water, a house, a trunk, another zombie or an unloaded chunk. 8 places a step at most, again after 0.5 s; after 20 s without success any direction; then until dawn, when what has not arrived never does.
+  In a car or the plane it waits. With 120 zombies awake it waits too: the pack evicts nobody.
+- **`Pack`** is sent once a pulse, when all of it has arrived, with its number (a pulse cut off by dawn sends none).
+- **Dawn:** pack zombies get `pack = false` and `Mind::Idle` (the only two fields of a `Zombie` this slice writes).
+- **`Survival::objective()`**: at most 40 characters, countdowns in real minutes and seconds. Nothing draws it yet (screen slice).
+
+**Balance: the sizes are the original's halves, not tuned.** A crude player (faces the nearest, shoots or swings, steps back; 36 rounds) against wave 0's zombies, which walk straight:
+
+| Night | 1 | 2 | 3 | 4 | 5 and on |
+|---|---|---|---|---|---|
+| Bat and pistol | lived (lowest health 60) | died | died | lived | died |
+| Bat only | lived (40) | lived (5) | died | lived | died |
+
+It is too crude to rank the nights (4 is a long night and it lived). Night 1 idle: outdoors dies; inside a house it lived in 5 of 8. With the original's full (beacon) sizes night 1 was still lived through. To be measured again with the new zombies and fight.
+
+**Cost:** the survival step while a pulse of 40 waited, in town, the camera facing its side: mean 0.005 ms, worst 0.04 ms.
