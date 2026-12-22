@@ -1,0 +1,18 @@
+@echo off
+rem Opens the FangEngine launcher and settings menu on Windows (resolution, fullscreen, VSync, volume, graphics, game mode).
+rem Runs build\worldvk.exe, which tools/build-vk-win.sh builds (in the WSL distro).
+rem Extra NAME=value pairs go to worldvk; quote each one, for instance   tools\play.cmd "FANG_SETTINGS=my-settings.txt"
+setlocal
+cd /d "%~dp0.."
+if not exist build\worldvk.exe (
+  echo build\worldvk.exe not found: build it in the WSL distro with  bash tools/wsl.sh tools/build-vk-win.sh
+  exit /b 1
+)
+:args
+if "%~1"=="" goto run
+rem PowerShell drops the quotes, and cmd then splits NAME=value at the = sign: take the next word as the value
+for /f "tokens=1* delims==" %%a in ("%~1") do if "%%b"=="" (set "%~1=%~2" & shift) else set "%~1"
+shift
+goto args
+:run
+build\worldvk.exe --launcher

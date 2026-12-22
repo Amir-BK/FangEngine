@@ -6,6 +6,7 @@ pub const ENTER: char = '\n';
 pub const BACKSPACE: char = '\u{8}';
 pub const UP: char = '\u{11}'; // the arrow keys
 pub const DOWN: char = '\u{12}';
+pub const MENU: char = '\u{13}'; // F2
 
 pub const MAX_TYPED: usize = 64; // what a window keeps between two calls of take_typed
 
@@ -32,6 +33,8 @@ pub fn typed(scan: usize, shift: bool) -> Option<char> {
         return Some(ENTER);
     } else if scan == 0x29 || scan == 0x3B {
         return Some(CONSOLE);
+    } else if scan == 0x3C {
+        return Some(MENU);
     } else {
         return None;
     };
