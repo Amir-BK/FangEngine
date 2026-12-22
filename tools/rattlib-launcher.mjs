@@ -2,7 +2,7 @@
 // Unified FangEngine launcher: FangWorld & Survival variants + live cross-worktree scanner for rattlib examples.
 // Zero dependencies (Node built-ins only). Run via tools\rattlib.cmd (Windows) or bash tools/rattlib.sh (Linux/WSL).
 
-import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
 import { createInterface } from 'node:readline';
@@ -24,6 +24,8 @@ function normKey(p) {
   return resolve(p).replace(/\\/g, '/').toLowerCase();
 }
 
+// The entries with `master: true` run the master checkout's program, so that they show what was merged last; the others run this
+// checkout's. An entry with `needs` is listed only when the checkout it runs from has that file.
 const WORLD_VARIANTS = [
   {
     name: 'survival',
@@ -146,6 +148,7 @@ const WORLD_VARIANTS = [
     name: 'world-flight',
     kind: 'world',
     mode: 'vulkan',
+    master: true,
     summary: 'FangWorld Flight (An-2 & Air Traffic) — starts at airfield with FANG_TRAFFIC=4',
     env: {
       FANG_VK_WINDOW: '1',
@@ -156,6 +159,25 @@ const WORLD_VARIANTS = [
       FANG_VK_START: '1595953,-212432,280,272,3',
       FANG_VK_AT_PLANE: '1',
       FANG_TRAFFIC: '4',
+    },
+  },
+  {
+    name: 'world-helicopter',
+    kind: 'world',
+    mode: 'vulkan',
+    master: true,
+    needs: 'examples/flightlib/src/helicopter.rs',
+    summary: 'FangWorld Helicopter — starts beside the utility helicopter (F boards, Shift climbs, Ctrl descends)',
+    env: {
+      FANG_VK_WINDOW: '1',
+      FANG_RELIEF: '1',
+      FANG_VK_FAR: '1',
+      FANG_VK_TREES: '1',
+      FANG_VK_CLOUDS: '1',
+      FANG_VK_START: '1595953,-212432,280,272,3',
+      FANG_VK_AT_PLANE: '1',
+      FANG_TRAFFIC: '4',
+      FANG_CMD: 'heli',
     },
   },
   {
@@ -292,13 +314,30 @@ function scanRattlibExamples({ includeAll, localOnly }) {
   return [...byName.values()].sort((a, b) => a.name.localeCompare(b.name));
 }
 
+// What build/worldvk.exe is made of (tools/build-vk-win.sh).
+const WORLD_SOURCES = ['fang', 'fangvk', 'fangsound', 'fangsynth', 'examples/worldgen', 'examples/flightlib', 'examples/survival', 'examples/worldlib', 'examples/worldvk'];
+
+function newestSource(root) {
+  let newest = 0;
+  for (const dir of WORLD_SOURCES) {
+    const src = join(root, dir, 'src');
+    if (!existsSync(src)) continue;
+    for (const f of readdirSync(src, { recursive: true })) {
+      if (f.endsWith('.rs')) newest = Math.max(newest, statSync(join(src, f)).mtimeMs);
+    }
+  }
+  return newest;
+}
+
 function worldBinInfo(entry) {
-  const buildDir = join(ROOT, 'build');
+  const buildDir = join(entry.root, 'build');
   const vkPath = join(buildDir, IS_WIN ? 'worldvk.exe' : 'worldvk-rustc');
   const swPath = join(buildDir, 'world-rustc');
+  const vkExists = existsSync(vkPath);
   return {
     vkPath,
-    vkReady: existsSync(vkPath),
+    vkExists,
+    vkReady: vkExists && statSync(vkPath).mtimeMs >= newestSource(entry.root), // older than its sources: build it again
     swPath,
     swReady: existsSync(swPath),
   };
@@ -333,7 +372,10 @@ function rattlibModeLabel(entry) {
 }
 
 function buildCatalog(opts) {
-  const worlds = WORLD_VARIANTS.map((w) => ({ ...w }));
+  const master = opts.localOnly ? null : listWorktrees(false).find((w) => w.branch === 'master');
+  const worlds = WORLD_VARIANTS.map((w) => ({ ...w, root: w.master && master ? master.path : ROOT })).filter(
+    (w) => !w.needs || existsSync(join(w.root, w.needs))
+  );
   const rattlibs = scanRattlibExamples(opts);
   return { worlds, rattlibs, all: [...worlds, ...rattlibs] };
 }
@@ -355,7 +397,7 @@ function printCatalog(catalog, localOnly) {
     const src = e.source ? ` ${e.source}` : '';
     console.log(`  [${idx}] ${e.name.padEnd(nameW, ' ')} ${rattlibModeLabel(e).padEnd(modeW, ' ')} ${e.summary}${src}`);
   });
-  console.log('\n  (* = binary already built; @branch = discovered in another agent worktree)');
+  console.log('\n  (* = binary built and, for FangWorld on Vulkan, up to date; @branch = discovered in another agent worktree)');
 }
 
 function printHelp() {
@@ -388,7 +430,7 @@ function formatEnvPrefix(envObj) {
 
 function buildWorldCommands(entry) {
   const info = worldBinInfo(entry);
-  const wslRoot = IS_WIN ? toWslPath(ROOT) : ROOT;
+  const wslRoot = IS_WIN ? toWslPath(entry.root) : entry.root;
   const steps = [];
   if (entry.mode === 'vulkan') {
     if (!info.vkReady) {
@@ -397,14 +439,14 @@ function buildWorldCommands(entry) {
           label: `wsl -d ${DISTRO} -u root -- env RUSTUP_TOOLCHAIN=${TOOLCHAIN} bash -l ${wslRoot}/tools/build-vk-win.sh`,
           cmd: 'wsl',
           args: ['-d', DISTRO, '-u', 'root', '--', 'env', `RUSTUP_TOOLCHAIN=${TOOLCHAIN}`, 'bash', '-l', `${wslRoot}/tools/build-vk-win.sh`],
-          cwd: ROOT,
+          cwd: entry.root,
         });
       } else {
         steps.push({
-          label: `bash tools/build-vk-rustc.sh`,
+          label: `bash ${entry.root}/tools/build-vk-rustc.sh`,
           cmd: 'bash',
-          args: [join(ROOT, 'tools', 'build-vk-rustc.sh')],
-          cwd: ROOT,
+          args: [join(entry.root, 'tools', 'build-vk-rustc.sh')],
+          cwd: entry.root,
         });
       }
     }
@@ -413,18 +455,18 @@ function buildWorldCommands(entry) {
       ? {
           cmd: info.vkPath,
           args: [],
-          cwd: ROOT,
+          cwd: entry.root,
           env: { ...process.env, ...entry.env },
-          label: `${envPrefix} build\\worldvk.exe`.trim(),
+          label: `${envPrefix} ${info.vkPath}`.trim(),
         }
       : {
           cmd: info.vkPath,
           args: ['--window'],
-          cwd: ROOT,
+          cwd: entry.root,
           env: { ...process.env, ...entry.env },
-          label: `${envPrefix} ./build/worldvk-rustc --window`.trim(),
+          label: `${envPrefix} ${info.vkPath} --window`.trim(),
         };
-    return { steps, launch };
+    return { steps, launch, fallback: info.vkExists };
   }
 
   // software world via browser bridge
@@ -434,14 +476,14 @@ function buildWorldCommands(entry) {
         label: `wsl -d ${DISTRO} -u root -- env RUSTUP_TOOLCHAIN=${TOOLCHAIN} EXAMPLES=world bash -l ${wslRoot}/tools/build-rustc.sh`,
         cmd: 'wsl',
         args: ['-d', DISTRO, '-u', 'root', '--', 'env', `RUSTUP_TOOLCHAIN=${TOOLCHAIN}`, 'EXAMPLES=world', 'bash', '-l', `${wslRoot}/tools/build-rustc.sh`],
-        cwd: ROOT,
+        cwd: entry.root,
       });
     } else {
       steps.push({
         label: `EXAMPLES=world bash tools/build-rustc.sh`,
         cmd: 'bash',
-        args: [join(ROOT, 'tools', 'build-rustc.sh')],
-        cwd: ROOT,
+        args: [join(entry.root, 'tools', 'build-rustc.sh')],
+        cwd: entry.root,
         env: { ...process.env, EXAMPLES: 'world' },
       });
     }
@@ -452,14 +494,14 @@ function buildWorldCommands(entry) {
     ? {
         cmd: process.execPath,
         args: [server, '--', 'wsl', '-d', DISTRO, '-u', 'root', '--', 'env', ...envArgs, `${wslRoot}/build/world-rustc`],
-        cwd: ROOT,
+        cwd: entry.root,
         env: { ...process.env, ...entry.env },
         label: `node bridge/server.mjs -- wsl -d ${DISTRO} -u root -- env ${envArgs.join(' ')} ${wslRoot}/build/world-rustc`,
       }
     : {
         cmd: process.execPath,
         args: [server, '--', info.swPath],
-        cwd: ROOT,
+        cwd: entry.root,
         env: { ...process.env, ...entry.env },
         label: `${envArgs.join(' ')} node bridge/server.mjs -- ./build/world-rustc`.trim(),
       };
@@ -571,11 +613,11 @@ function runCommandAsync(cmd, args, opts) {
 }
 
 async function executePlan(entry, mode, dryRun) {
-  const { steps, launch } =
+  const { steps, launch, fallback } =
     entry.kind === 'world' ? buildWorldCommands(entry) : buildRattlibCommands(entry, mode);
   if (dryRun) {
     console.log(`Target:  ${entry.name} (${entry.kind}, mode: ${entry.kind === 'world' ? entry.mode : mode})`);
-    if (entry.kind === 'rattlib') console.log(`Source:  ${entry.root}${entry.source ? ` (${entry.source})` : ''}`);
+    console.log(`Source:  ${entry.root}${entry.source ? ` (${entry.source})` : ''}`);
     if (steps.length === 0) console.log('Build:   (already built)');
     for (const s of steps) console.log(`Build:   ${s.label}`);
     console.log(`Launch:  ${launch.label}`);
@@ -589,7 +631,10 @@ async function executePlan(entry, mode, dryRun) {
       console.error(`failed to run ${s.cmd}: ${r.error.message}`);
       return 1;
     }
-    if (r.status !== 0) return r.status || 1;
+    if (r.status !== 0) {
+      if (!fallback) return r.status || 1;
+      console.log('\nWARNING: the build failed; starting the previous build, which is older than the sources.\n');
+    }
   }
 
   const effectiveMode = entry.kind === 'world' ? entry.mode : mode;
