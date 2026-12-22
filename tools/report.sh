@@ -6,7 +6,7 @@
 #   bash tools/report.sh show ID                            the report, its state and log, the picture and the tape
 #   bash tools/report.sh play ID [--frame N] [--picture OUT.png] [--full]   plays the tape to the report's frame
 #   bash tools/report.sh check ID                           plays to the frame; logs reproduced or not-reproduced (machine)
-#   bash tools/report.sh crash S12                          plays a session's tape to its end
+#   bash tools/report.sh crash S12                          plays a session's tape to its end; 3: it died in the same frame again
 #   bash tools/report.sh note ID TEXT...                    a line of text, no state
 #   bash tools/report.sh fixed ID --commit SHA [NOTE...]    only from the state approved
 #   bash tools/report.sh approve|decline|seen ID [NOTE]     the owner's decisions (FANG_OWNER=1)
@@ -78,6 +78,7 @@ cmd_list() {
   [ -d "$F" ] || { say "no reports: no folder $F"; return 0; }
   for n in $(for d in "$F"/R[0-9]*/; do b=${d%/}; b=${b##*/}; [ -f "$d/report.txt" ] && echo "${b#R}"; done | sort -n); do
     N=$((10#$n)); D=$F/R$N
+    sound || { say "R$N  unreadable (no proper session or frame)"; c=$((c + 1)); continue; }   # one bad report hides no other
     fields; state
     if [ -z "$all" ] && [ "$STATE" = declined -o "$STATE" = seen ]; then continue; fi
     printf 'R%s  %s  %s frame %s  "%s"\n' "$N" "$STATE" "$SESSION" "$FRAME" "$(field text)" | out
@@ -133,6 +134,7 @@ cmd_play() {
   [ -n "$full" ] && args+=(--full)
   run "${args[@]}"; exit $RC
 }
+sound() { [[ $(field session) =~ ^S[0-9]+$ ]] && [[ $(field frame) =~ ^[0-9]+$ ]]; }
 
 cmd_check() {
   local line d
@@ -141,6 +143,7 @@ cmd_check() {
   case $RC in
     0) line="reproduced machine same frames=$FRAME" ;;
     1) d=$(grep -m 1 -o 'diverged.*' <<< "$RUN_OUT"); line="not-reproduced machine ${d:-diverged}" ;;
+    4) line="not-reproduced machine the replay died before frame $FRAME" ;;
     *) exit $RC ;;
   esac
   state

@@ -29,6 +29,7 @@ const HELP: [&str; 9] = [
 
 pub struct Console {
     pub open: bool,
+    doomed: bool,
     line: String,
     said: Vec<String>,
     history: Vec<String>,
@@ -41,7 +42,7 @@ pub struct Console {
 
 impl Console {
     pub fn new() -> Console {
-        Console { open: false, line: String::new(), said: Vec::new(), history: Vec::new(), at: 0, back: None, later: None, echo: false, scripted: false }
+        Console { open: false, doomed: false, line: String::new(), said: Vec::new(), history: Vec::new(), at: 0, back: None, later: None, echo: false, scripted: false }
     }
 
     // FANG_CMD: commands to begin with, separated by semicolons.
@@ -214,6 +215,14 @@ impl Console {
                     self.say(&format!("{}  {} m to the {}   ({} {})", i + 1, (t.0 * 0.03) as i64, compass(t.1 - game.at().0, t.2 - game.at().1), t.1 as i64, t.2 as i64));
                 }
             }
+            // on purpose, for the checks of what a crash leaves behind; `crash later`: when the frame is drawn
+            "crash" => {
+                if arg == "later" {
+                    self.doomed = true;
+                } else {
+                    panic!("crash: typed in the console");
+                }
+            }
             "where" => {
                 let p = game.at();
                 self.say(&format!("{} {}", p.0 as i64, p.1 as i64));
@@ -312,6 +321,9 @@ impl Console {
     }
 
     pub fn draw(&self, gpu: &mut Gpu) {
+        if self.doomed {
+            panic!("crash later: typed in the console");
+        }
         if !self.open {
             return;
         }

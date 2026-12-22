@@ -8,13 +8,15 @@
 //   set FANG_NAME=value          every switch of SWITCHES that was set
 //   edits N                      the edit file (FANG_EDITS): N lines follow, each after "| "
 // then a line for every frame, `f` and those of these that are not as usual (nothing pressed, nothing built, the step, size and r of the frame before):
-//   t=HEX    the time step, the bits of the f32         k=HEX  keys          b=N  buttons     m=DX,DY  mouse    w=N  wheel
-//   c=N      chunks built beyond the 3 x 3              s=WxH  size          y=HEX  typed (UTF-8)
+//   t=HEX    the time step, the bits of the f32         k=HEX  keys          b=N  buttons     m=DX,DY  mouse    w=N  wheel     s=WxH  size
 //   x=1      Escape closed the console                  e=1    Escape closed survival's window              l=1  the view is being filled
 //   r=1/0    from here on the window cannot / can capture the mouse (edit mode turns the view otherwise)
+//   c=N      always there, and the last: chunks built beyond the 3 x 3. All before the N is in the file before the frame is worked out, so a
+//            session that crashed ends in `c=` without a number: the frame that did it (a killed one does too: the frame it was in)
 // and between them
+//   y HEX                        typed (UTF-8), for the frame of the next line; in the file before the console reads it
 //   h N PART...                  after N frames: the fingerprint of the game (worldlib's fingerprint.rs), hexadecimal, 0 for a part that is not there
-//   end N                        the session ended, after N frames; a tape without it was cut off (a crash) and plays up to its last whole line
+//   end N                        the session ended, after N frames; a tape without it was cut off (a crash) and plays up to its last whole line or unfinished frame
 
 use std::io::Write;
 use std::time::Instant;
@@ -124,27 +126,25 @@ fn text_of(hex: &str) -> Option<String> {
 
 pub struct Recorder {
     file: std::fs::File,
-    waiting: String, // not written yet: a write a frame would show in the frame times
+    broken: bool,    // a write failed: nothing more is written
+    waiting: String, // not written yet: what came out of the last frame goes with what enters the next, one write a frame
     dt: u32,         // of the frame before
     size: (i32, i32),
     hold_right: bool,
     frames: u64,
     every: u64,
+    begun_us: u64,
     cost_us: u64, // what recording took, all frames and the longest
     worst_us: u64,
 }
 
 impl Recorder {
-    // FANG_TAPE=FILE, None without it.
-    pub fn from_env() -> Option<Recorder> {
-        let path = match std::env::var("FANG_TAPE") {
-            Ok(p) => p,
-            Err(_) => return None,
-        };
+    // To the file `path`, None for no name or a file that cannot be written.
+    pub fn new(path: &str) -> Option<Recorder> {
         if path.len() == 0 {
             return None;
         }
-        let file = match std::fs::File::create(&path) {
+        let file = match std::fs::File::create(path) {
             Ok(f) => f,
             Err(e) => {
                 eprintln!("worldvk: tape: cannot write {}: {}", path, e);
@@ -152,9 +152,7 @@ impl Recorder {
             }
         };
         let mut head = String::from("tape 1\n");
-        let program = std::env::args().next().unwrap_or(String::new());
-        let build = std::fs::read_to_string(format!("{}.build", program.trim_end_matches(".exe"))).unwrap_or(String::from("unknown"));
-        head.push_str(&format!("build {}\n", build.lines().next().unwrap_or("unknown")));
+        head.push_str(&format!("build {}\n", build()));
         for i in 0..SWITCHES.len() {
             if let Ok(v) = std::env::var(SWITCHES[i]) {
                 if !v.contains('\n') {
@@ -173,11 +171,19 @@ impl Recorder {
         }
         head.push_str("go\n");
         eprintln!("worldvk: tape: recording to {}", path);
-        Some(Recorder { file: file, waiting: head, dt: 0, size: (0, 0), hold_right: false, frames: 0, every: every(), cost_us: 0, worst_us: 0 })
+        Some(Recorder { file: file, broken: false, waiting: head, dt: 0, size: (0, 0), hold_right: false, frames: 0, every: every(), begun_us: 0, cost_us: 0, worst_us: 0 })
     }
 
-    // At the end of a frame: what entered it, and what the game has become.
-    pub fn frame(&mut self, s: &Step, game: &Game) {
+    // What was typed for the frame that comes, before the console has it: a command can be what crashes.
+    pub fn typed(&mut self, text: &str) {
+        if text.len() > 0 {
+            self.waiting.push_str(&format!("y {}\n", hex_of(text)));
+            self.write();
+        }
+    }
+
+    // What enters a frame, before it is worked out.
+    pub fn begin(&mut self, s: &Step) {
         let t = Instant::now();
         let mut line = String::from("f");
         let dt = s.input.dt.to_bits();
@@ -197,9 +203,6 @@ impl Recorder {
         if s.input.wheel != 0 {
             line.push_str(&format!(" w={}", s.input.wheel));
         }
-        if s.built != 0 {
-            line.push_str(&format!(" c={}", s.built));
-        }
         if (s.width, s.height) != self.size {
             line.push_str(&format!(" s={}x{}", s.width, s.height));
             self.size = (s.width, s.height);
@@ -207,9 +210,6 @@ impl Recorder {
         if s.hold_right != self.hold_right {
             line.push_str(if s.hold_right { " r=1" } else { " r=0" });
             self.hold_right = s.hold_right;
-        }
-        if s.typed.len() > 0 {
-            line.push_str(&format!(" y={}", hex_of(&s.typed)));
         }
         if s.shut_console {
             line.push_str(" x=1");
@@ -220,14 +220,21 @@ impl Recorder {
         if s.fill {
             line.push_str(" l=1");
         }
-        line.push('\n');
+        line.push_str(" c=");
         self.waiting.push_str(&line);
+        self.write();
+        self.begun_us = t.elapsed().as_micros() as u64;
+    }
+
+    // At the end of the frame: the chunks built in it, and at times what the game has become.
+    pub fn end(&mut self, built: u64, game: &Game) {
+        let t = Instant::now();
+        self.waiting.push_str(&format!("{}\n", built));
         self.frames += 1;
         if self.frames % self.every == 0 {
             self.stamp(game);
-            self.write();
         }
-        let us = t.elapsed().as_micros() as u64;
+        let us = self.begun_us + t.elapsed().as_micros() as u64;
         self.cost_us += us;
         self.worst_us = self.worst_us.max(us);
     }
@@ -241,9 +248,13 @@ impl Recorder {
         self.waiting.push('\n');
     }
 
-    fn write(&mut self) {
-        if let Err(e) = self.file.write_all(self.waiting.as_bytes()) {
-            eprintln!("worldvk: tape: {}", e);
+    // All of it so far, into the file.
+    pub fn write(&mut self) {
+        if !self.broken {
+            if let Err(e) = self.file.write_all(self.waiting.as_bytes()) {
+                eprintln!("worldvk: tape: {}: nothing more is recorded", e);
+                self.broken = true;
+            }
         }
         self.waiting.clear();
     }
@@ -256,6 +267,13 @@ impl Recorder {
         self.write();
         eprintln!("worldvk: tape: {} frames recorded, in {} us altogether, at most {} us in a frame", self.frames, self.cost_us, self.worst_us);
     }
+}
+
+// What the build scripts wrote beside the program: the commit.
+pub fn build() -> String {
+    let program = std::env::args().next().unwrap_or(String::new());
+    let text = std::fs::read_to_string(format!("{}.build", program.trim_end_matches(".exe"))).unwrap_or(String::from("unknown"));
+    text.lines().next().unwrap_or("unknown").to_string()
 }
 
 fn every() -> u64 {
@@ -276,6 +294,7 @@ pub struct Player {
     parted: Option<u64>, // the frame of the first fingerprint that differs
     short: u64,          // frames in which there were fewer chunks to build than the tape has
     whole: bool,         // the tape has its end
+    unfinished: bool,    // the last frame has no number of chunks: the session never got to the end of it
     pub fast: bool,
 }
 
@@ -305,8 +324,6 @@ fn read_step(line: &str, last: &Step) -> Option<Step> {
             let (w, h) = v.split_once('x')?;
             s.width = w.parse::<i32>().ok()?;
             s.height = h.parse::<i32>().ok()?;
-        } else if name == "y" {
-            s.typed = text_of(v)?;
         } else if name == "x" {
             s.shut_console = v == "1";
         } else if name == "e" {
@@ -346,10 +363,11 @@ impl Player {
             Ok(t) => t,
             Err(e) => refuse(&format!("cannot read {}: {}", path, e)),
         };
-        let mut p = Player { steps: Vec::new(), marks: Vec::new(), at: 0, frames: 0, same: 0, parted: None, short: 0, whole: false, fast: std::env::var("FANG_TAPE_FAST").map_or(false, |v| v == "1") };
+        let mut p = Player { steps: Vec::new(), marks: Vec::new(), at: 0, frames: 0, same: 0, parted: None, short: 0, whole: false, unfinished: false, fast: std::env::var("FANG_TAPE_FAST").map_or(false, |v| v == "1") };
         let mut set: Vec<(String, String)> = Vec::new();
         let mut going = false;
         let mut last = Step::new();
+        let mut typed: Option<String> = None; // of the frame whose line comes
         let complete = text.ends_with('\n');
         let lines: Vec<&str> = text.lines().collect();
         for i in 0..lines.len() {
@@ -367,14 +385,26 @@ impl Player {
                 }
                 continue;
             }
-            // the last line of a tape that was cut off may be half a line
+            // the last line of a tape that was cut off may be half a line, or a frame that was being worked out
             if i + 1 == lines.len() && !complete {
-                break;
+                if !(line.starts_with("f") && line.ends_with(" c=")) {
+                    break;
+                }
+                p.unfinished = true;
             }
-            if line.starts_with("f") {
-                match read_step(line, &last) {
-                    Some(s) => {
+            if let Some(v) = line.strip_prefix("y ") {
+                match text_of(v) {
+                    Some(t) => typed = Some(t),
+                    None => refuse(&format!("line {}: not a text: {}", i + 1, line)),
+                }
+            } else if line.starts_with("f") {
+                match read_step(line.strip_suffix("c=").unwrap_or(line), &last) {
+                    Some(mut s) => {
                         last = s.clone();
+                        s.typed = typed.take().unwrap_or(String::new());
+                        if p.unfinished {
+                            s.built = u64::MAX; // not known: all that are missing
+                        }
                         p.steps.push(s);
                     }
                     None => refuse(&format!("line {}: not a frame: {}", i + 1, line)),
@@ -388,6 +418,17 @@ impl Player {
                 p.whole = true;
             } else {
                 refuse(&format!("line {}: not understood: {}", i + 1, line));
+            }
+        }
+        if !p.whole {
+            if let Some(t) = typed {
+                // it ended between what was typed and the rest of that frame
+                let mut s = last.clone();
+                s.input.keys = 0;
+                s.typed = t;
+                s.built = u64::MAX;
+                p.steps.push(s);
+                p.unfinished = true;
             }
         }
         if p.steps.len() == 0 {
@@ -411,6 +452,9 @@ impl Player {
 
     // What entered frame `frame`, None after the last.
     pub fn step(&self, frame: u64) -> Option<Step> {
+        if self.unfinished && self.last(frame) {
+            eprintln!("worldvk: tape: at frame={}, which the session did not finish", frame + 1);
+        }
         self.steps.get(frame as usize).cloned()
     }
 
@@ -430,7 +474,8 @@ impl Player {
 
     // At the end of a frame, `built` the chunks that could be built: the game against the tape.
     pub fn frame(&mut self, built: u64, game: &Game) {
-        if built != self.steps[self.frames as usize].built {
+        let there = self.steps[self.frames as usize].built;
+        if built != there && there != u64::MAX {
             self.short += 1;
         }
         self.frames += 1;
@@ -465,6 +510,9 @@ impl Player {
         }
         // with no fingerprint compared nothing was shown
         let ok = self.parted.is_none() && self.short == 0 && self.same > 0;
+        if self.unfinished && self.frames == self.steps.len() as u64 {
+            eprintln!("worldvk: tape: alive after the frame the session did not finish");
+        }
         eprintln!(
             "worldvk: tape: {} frames={} of={} fingerprints={} same={} chunk_mismatch={} tape={}",
             if ok { "same" } else { "different" },

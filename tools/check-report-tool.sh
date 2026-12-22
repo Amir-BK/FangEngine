@@ -76,6 +76,9 @@ rep new S1 1 "third report" > /dev/null
 out=$(STUB_RC=2 rep check R3 2>&1); rc=$?
 [ "$rc" = 2 ] && [ ! -f "$F/R3/log.txt" ]; ok "check: cannot play, exit 2, nothing appended" $?
 
+out=$(STUB_RC=4 rep check R3 2>&1); rc=$?
+[ "$rc" = 4 ] && grep -qx 'not-reproduced machine the replay died before frame 1' "$F/R3/log.txt"; ok "check: a replay that died on the way, not-reproduced" $?
+
 # the owner's decisions: refused without FANG_OWNER
 for w in approve decline seen; do
   out=$(rep $w R1 2>&1); rc=$?
@@ -133,7 +136,7 @@ out=$(rep play R7 2>&1); rc=$?
 out=$(rep check R7 2>&1); rc=$?
 [ "$rc" = 2 ] && [ ! -f "$F/R7/log.txt" ]; ok "check: the same refused, nothing appended" $?
 out=$(rep list 2>&1); rc=$?
-[ "$rc" = 2 ]; ok "list: a report with a bad session value, exit 2" $?
+[ "$rc" = 0 ] && contains "$out" "R7  unreadable" && contains "$out" "R6  new"; ok "list: a report with a bad session value is called unreadable, the others are listed" $?
 
 # the report itself never changes; the commands and their usage
 [ "$(cksum < "$F/R1/report.txt")" = "$cksum1" ]; ok "report.txt of R1 unchanged by all of it" $?

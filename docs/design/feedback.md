@@ -131,3 +131,19 @@ a line without one. No line: `new`.
 - **Not shown:** a session played by a person (all of these were scripts in a hidden window), hours of play, the onslaught mode, searched containers, and a tape recorded on Linux.
 - **Size:** about 25 bytes a frame, 5 MB an hour at 60 frames a second.
 - **Speed:** starting takes several seconds, whatever the tape's length; how fast an hour goes by has not been measured.
+
+## As built: step 2
+
+`examples/worldvk/src/report.rs` (the form and the folder), `examples/worldlib/src/pointed.rs` (what is under the pointer), `tools/report.sh`; checked by
+`tools/check-report.sh` (sessions in hidden windows) and `tools/check-report-tool.sh` (the tool on made-up data).
+
+- **Through a report the session is the same again**: on foot at night with two reports in it, in edit mode with things placed before and after one, and at the airfield.
+  The replay's picture at the report's frame, every frame drawn, was the report's byte for byte.
+- **A crash happens again** in the same frame: one in a console command (the tape ends in its `y` line) and one while a frame is drawn (it ends in `c=`).
+  `tape.sh play` then ends with status 3; with 4 if it died elsewhere. The console's `crash` and `crash later` are there for this check. A session
+  that was killed (its console window closed) looks like a crash too, hence `crashed?` in the list; playing it ends `alive`.
+- **Cost:** a write a frame now, 10 to 45 us a frame on average, at most 0.3 ms, in three sessions.
+- **Limits.** The line takes small letters, as the console does, up to 200 characters. What is pointed at names zombies, animals, the things of edit mode, houses and
+  the ground; not cars being driven, other aeroplanes, containers or doors. The sounds that are playing go on while the game waits. Without a captured
+  mouse (Linux) the pointer moves only while a button is held. A crash in the very moment Escape closes the bag is on the tape without that Escape.
+- **Not shown:** the pointer moved by a real mouse (F8, Escape and Enter were sent to a hidden window as real keys, the mouse was not), and a crash inside the graphics driver.

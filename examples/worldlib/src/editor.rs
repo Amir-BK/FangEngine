@@ -665,6 +665,11 @@ impl Editor {
 
     fn what(&mut self, game: &mut Game, chunks: &mut Chunks, eye: [f64; 3], dir: [f64; 3]) -> Result<String, String> {
         let seen = look_now(game, chunks, None, eye, dir);
+        self.tell(game, &seen, eye)
+    }
+
+    // What a look met, in words.
+    fn tell(&self, game: &Game, seen: &Seen, eye: [f64; 3]) -> Result<String, String> {
         let far = |x: f64, y: f64| metres_from(eye, x, y);
         if let Some(t) = seen.thing {
             let by = self.placing(game, &t).map(|p| p.0);
@@ -818,6 +823,25 @@ impl Editor {
         };
         vec![said]
     }
+}
+
+// What there is along `dir` (of length 1), in words, and how far it is (level; infinite: the sky). For a report: it has listings of its own,
+// since those the editor keeps decide when edit mode's aim is ready, and a report must leave the game as it was.
+pub fn glance(game: &mut Game, eye: [f64; 3], dir: [f64; 3]) -> (String, f64) {
+    let mut chunks = Chunks::new();
+    let seen = look_now(game, &mut chunks, None, eye, dir);
+    let far = match (&seen.thing, &seen.point) {
+        (Some(t), _) => Some((t.x, t.y)),
+        (None, Some(p)) => Some((p[0], p[1])),
+        (None, None) => None,
+    };
+    let editor = std::mem::replace(&mut game.editor, Editor::new());
+    let said = match editor.tell(game, &seen, eye) {
+        Ok(s) => s.strip_prefix("nothing there: ").unwrap_or(&s).to_string(),
+        Err(_) => String::from("the sky"),
+    };
+    game.editor = editor;
+    (said, far.map_or(f64::INFINITY, |p| ((p.0 - eye[0]) * (p.0 - eye[0]) + (p.1 - eye[1]) * (p.1 - eye[1])).sqrt()))
 }
 
 // One line of the console. None: not one of the editor's words. `eye` in game units (x east, y south, height), `dir` the way the view

@@ -30,7 +30,7 @@ rm -f $D/saved.txt.recorded; [ -f $D/saved.txt ] && mv $D/saved.txt $D/saved.txt
 has() { grep -qE -- "$2" $D/$1.tape; verdict $? "$1: the session has $3"; }
 has foot '^f.* e=1' "a bag closed with Escape"
 has foot '^f.* s=1000x700' "a new window size"
-has foot '^f.* c=[0-9]' "chunks built"
+has foot '^f.* c=[1-9]' "chunks built"
 has car '^\| place rock' "an edit file"
 [ -f $D/saved.txt.recorded ]; verdict $? "car: the session saved its edits"
 # a part's fingerprint (field N of an h line) that changed at least so many times: the thing did happen
@@ -41,7 +41,7 @@ moved car 11 6 "a car is driven"
 # copies with one thing changed at frame 400 (or everywhere): not the same run any more
 awk '/^f/ { if (++n == 400) { sub(/ k=[0-9a-f]+/, ""); $0 = $0 " k=8" } } { print }' $D/foot.tape > $D/key.tape
 awk '/^f/ { for (i = 2; i <= NF; i++) if ($i ~ /^t=/) t = substr($i, 3); if (++n == 400) { sub(/ t=[0-9a-f]+/, ""); d = substr(t, length(t)); $0 = $0 " t=" substr(t, 1, length(t) - 1) (d == "0" ? "1" : "0") } } { print }' $D/foot.tape > $D/step.tape
-sed -E '/^f/s/ c=[0-9]+//' $D/foot.tape > $D/chunks.tape
+sed -E '/^f/s/ c=[0-9]+/ c=0/' $D/foot.tape > $D/chunks.tape
 head -c $(($(wc -c < $D/car.tape) * 2 / 3)) $D/car.tape > $D/cut.tape   # and one as a crash leaves it
 sed 's/^go$/set FANG_VK_CAPTURE=build\/tape-check\/stolen.ppm\ngo/' $D/car.tape > $D/stranger.tape
 

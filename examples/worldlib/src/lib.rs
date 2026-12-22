@@ -33,6 +33,7 @@ pub mod obstacle;
 pub mod onslaught;
 pub mod parkedcars;
 pub mod people; // the dressed figures of the richer look
+pub mod pointed;
 pub mod pointer;
 pub mod ragdoll;
 pub mod rigdata;
