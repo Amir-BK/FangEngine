@@ -1,0 +1,46 @@
+# first picture: the ship, three rows of aliens, score and lives
+wait 1
+look
+expect aliens 18
+expect score 0
+expect lives 3
+expect won false
+expect over false
+expect playing.tune true
+
+# the ship fires from where it stands, then sweeps; the middle of the action
+space 60
+left+space 60
+expect sound.shoot >= 1
+expect sound.hit >= 1
+expect playing.tune true
+expect over false
+look
+shot build/shots/invaders.png
+print
+
+right+space 120
+left+space 120
+right+space 120
+left+space 120
+right+space 120
+left+space 120
+right+space 120
+left+space 120
+right+space 120
+left+space 120
+right+space 120
+left+space 120
+wait 60
+
+# the end: every alien gone (one alien bomb hit the ship on the way), the win sound once, the tune stopped
+expect aliens 0
+expect score 180
+expect lives 2
+expect won true
+expect over true
+expect sound.win 1
+expect sound.lose 0
+expect playing.tune false
+look
+print
