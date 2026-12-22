@@ -14,7 +14,7 @@ use crate::daylight::Daylight;
 const LINES: usize = 10; // of what was said, over the line being typed
 const MAX_LINE: usize = 100;
 const WIDE: usize = 100; // of an answer: longer ones go on in the next line
-const HELP: [&str; 9] = [
+const HELP: [&str; 10] = [
     "tp town        the nearest town (tp town 2: the second nearest ...)",
     "tp airfield    nearest field    heli / plane    change aircraft",
     "tp car         beside the nearest parked car (F gets in)",
@@ -23,11 +23,13 @@ const HELP: [&str; 9] = [
     "towns          the towns around, nearest first",
     "where          where you are",
     "time 21:30     the time of day (with the richer look)",
+    "settings       open the settings menu (or press Esc / F2)",
     "help edit      changing the world: place, remove, undo, save",
 ];
 
 pub struct Console {
     pub open: bool,
+    pub want_menu: bool,
     line: String,
     said: Vec<String>,
     history: Vec<String>,
@@ -39,7 +41,18 @@ pub struct Console {
 
 impl Console {
     pub fn new() -> Console {
-        Console { open: false, line: String::new(), said: Vec::new(), history: Vec::new(), at: 0, back: None, later: None, echo: false }
+        Console { open: false, want_menu: false, line: String::new(), said: Vec::new(), history: Vec::new(), at: 0, back: None, later: None, echo: false }
+    }
+
+    pub fn take_menu(&mut self) -> bool {
+        let m = self.want_menu;
+        self.want_menu = false;
+        m
+    }
+
+    // Runs preset semicolon-separated commands (e.g. from the launcher) before the first frame.
+    pub fn run_preset(&mut self, commands: &str, game: &mut Game, day: &mut Daylight, look: bool) {
+        self.script(commands, game, day, look);
     }
 
     // FANG_CMD: commands to begin with, separated by semicolons.
@@ -199,6 +212,10 @@ impl Console {
                 } else if !day.set(arg) {
                     self.say("time HH:MM");
                 }
+            }
+            "settings" | "menu" => {
+                self.want_menu = true;
+                return true;
             }
             _ => self.say(&format!("no command {} (type help)", words[0])),
         }

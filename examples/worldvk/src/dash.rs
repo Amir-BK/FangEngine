@@ -40,6 +40,7 @@ pub struct Gauges {
 }
 
 pub struct Dash {
+    pub enabled: bool,
     pub gauges: Gauges,
     pub lamps: f32, // how far the head lamps are on (daylight.rs)
     handbrake: bool,
@@ -49,7 +50,11 @@ pub struct Dash {
 
 impl Dash {
     pub fn new() -> Dash {
-        Dash { gauges: Gauges { fuel: None, damage: None }, lamps: 0.0, handbrake: false, gear: 0, rpm: IDLE_RPM }
+        let enabled = match std::env::var("FANG_VK_DASH") {
+            Ok(v) => v.trim() != "0",
+            Err(_) => true,
+        };
+        Dash { enabled: enabled, gauges: Gauges { fuel: None, damage: None }, lamps: 0.0, handbrake: false, gear: 0, rpm: IDLE_RPM }
     }
 
     // Once a frame, after the game's update.
@@ -85,10 +90,8 @@ impl Dash {
 
     // Draws the instruments of what is being driven or flown. False when there are none to draw: the numbers are wanted then.
     pub fn draw(&self, gpu: &mut Gpu, game: &Game) -> bool {
-        if let Ok(v) = std::env::var("FANG_VK_DASH") {
-            if v.trim() == "0" {
-                return false;
-            }
+        if !self.enabled {
+            return false;
         }
         // one unit is a pixel of a 1280 x 720 frame; a narrow frame makes them smaller still, so that both corners fit
         let u = (gpu.height() as f32 / 720.0).min(gpu.width() as f32 / 1100.0).max(0.6);

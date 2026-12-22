@@ -203,9 +203,26 @@ struct MeshSlot {
     radius: f32,
 }
 
+#[derive(Clone, Copy)]
+pub struct GpuOptions {
+    pub look: Option<bool>,
+    pub clouds: Option<bool>,
+    pub msaa: Option<u32>,
+    pub ao: Option<bool>,
+    pub bloom: Option<bool>,
+    pub grade: Option<bool>,
+}
+
+impl GpuOptions {
+    pub fn from_env() -> GpuOptions {
+        GpuOptions { look: None, clouds: None, msaa: None, ao: None, bloom: None, grade: None }
+    }
+}
+
 pub struct Gpu {
     width: i32,
     height: i32,
+    opts: GpuOptions,
     validating: bool,
     instance: VkInstance,
     messenger: u64,
@@ -406,6 +423,10 @@ impl Gpu {
     // larger than 8192 pixels either way is drawn at 8192 and scaled. `vsync` false asks for an immediate or mailbox present mode,
     // which falls back to FIFO where there is none.
     pub fn new_windowed(width: i32, height: i32, target: &WindowTarget, vsync: bool, follow: bool) -> Result<Gpu, String> {
+        Gpu::new_windowed_with(width, height, target, vsync, follow, GpuOptions::from_env())
+    }
+
+    pub fn new_windowed_with(width: i32, height: i32, target: &WindowTarget, vsync: bool, follow: bool, opts: GpuOptions) -> Result<Gpu, String> {
         if width < 1 || height < 1 || width > 8192 || height > 8192 {
             return Err(format!("unsupported frame size {}x{}", width, height));
         }
@@ -414,6 +435,7 @@ impl Gpu {
         g.vsync = vsync;
         g.follow_window = follow;
         g.target = *target;
+        g.opts = opts;
         // on an error `g` is dropped here and releases what had been made
         g.init()?;
         Ok(g)
@@ -423,6 +445,7 @@ impl Gpu {
         Gpu {
             width: width,
             height: height,
+            opts: GpuOptions::from_env(),
             validating: false,
             instance: 0,
             messenger: 0,
@@ -565,11 +588,16 @@ impl Gpu {
         self.create_pipelines()?;
         self.create_dynamic_buffer()?;
         self.create_far()?;
-        if let Ok(v) = std::env::var("FANG_VK_LOOK") {
-            if v == "1" {
-                self.create_look()?;
-                self.create_post()?;
-            }
+        let look = match self.opts.look {
+            Some(v) => v,
+            None => match std::env::var("FANG_VK_LOOK") {
+                Ok(v) => v == "1",
+                Err(_) => false,
+            },
+        };
+        if look {
+            self.create_look()?;
+            self.create_post()?;
         }
         self.create_clouds()?;
         self.compute.attach(Device { device: self.device, phys: self.phys, family: self.family, memory: self.mem, render_pass: self.render_pass, layout: self.layout, samples: self.samples, push_limit: self.push_limit });
@@ -613,6 +641,53 @@ impl Gpu {
 
     pub fn is_windowed(&self) -> bool {
         self.windowed
+    }
+
+    pub fn vsync(&self) -> bool {
+        self.vsync
+    }
+
+    pub fn set_vsync(&mut self, vsync: bool) {
+        if self.vsync != vsync {
+            self.vsync = vsync;
+            self.rebuild = true;
+        }
+    }
+
+    pub fn follow_window(&self) -> bool {
+        self.follow_window
+    }
+
+    pub fn set_follow_window(&mut self, follow: bool) {
+        self.follow_window = follow;
+    }
+
+    pub fn set_frame_size(&mut self, width: i32, height: i32) -> Result<(), String> {
+        let w = width.max(64).min(MAX_FRAME_DIM);
+        let h = height.max(64).min(MAX_FRAME_DIM);
+        if self.width != w || self.height != h {
+            self.resize_frame(w, h)?;
+        }
+        Ok(())
+    }
+
+    // Maps a window client pixel position into frame pixel coordinates, matching record_blit's aspect-fit rectangle.
+    pub fn window_to_frame(&self, wx: i32, wy: i32) -> (i32, i32) {
+        let sw = self.sc_extent.width as i64;
+        let sh = self.sc_extent.height as i64;
+        if sw <= 0 || sh <= 0 {
+            return (wx, wy);
+        }
+        let fw = self.width as i64;
+        let fh = self.height as i64;
+        let (mut dw, mut dh) = if sw * fh <= sh * fw { (sw, (fh * sw + fw / 2) / fw) } else { ((fw * sh + fh / 2) / fh, sh) };
+        dw = dw.max(1).min(sw);
+        dh = dh.max(1).min(sh);
+        let dx = (sw - dw) / 2;
+        let dy = (sh - dh) / 2;
+        let fx = (((wx as i64) - dx) * fw / dw).max(0).min(fw - 1);
+        let fy = (((wy as i64) - dy) * fh / dh).max(0).min(fh - 1);
+        (fx as i32, fy as i32)
     }
 
     // The swapchain's present mode: "FIFO", "IMMEDIATE" or "MAILBOX" (with " (fallback)" when FIFO is not what was asked for).
@@ -1182,9 +1257,12 @@ impl Gpu {
         unsafe { vkGetPhysicalDeviceFormatProperties(self.phys, FORMAT_D32_SFLOAT, &mut fp) };
         self.depth_format = if fp.optimal_tiling_features & FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT != 0 { FORMAT_D32_SFLOAT } else { FORMAT_D32_SFLOAT_S8_UINT };
         // samples: as many as asked for (4 by default) and the device allows
-        let want: u32 = match std::env::var("FANG_VK_MSAA") {
-            Ok(v) => v.parse::<u32>().unwrap_or(4),
-            Err(_) => 4,
+        let want: u32 = match self.opts.msaa {
+            Some(m) => m,
+            None => match std::env::var("FANG_VK_MSAA") {
+                Ok(v) => v.parse::<u32>().unwrap_or(4),
+                Err(_) => 4,
+            },
         };
         let ok = self.supported_samples(self.depth_format);
         let mut s = 1u32;
@@ -1194,7 +1272,7 @@ impl Gpu {
             }
         }
         self.samples = s;
-        self.cloud.on = clouds::wanted(self.depth_format);
+        self.cloud.on = clouds::wanted_with(self.depth_format, self.opts.clouds);
         self.staging = match std::env::var("FANG_VK_STAGING") {
             Ok(v) => v == "1",
             Err(_) => false,
