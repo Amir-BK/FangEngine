@@ -59,6 +59,13 @@ impl Out {
     }
 }
 
+// A seed whose lakes lie where the original puts them.
+fn original(name: &str) -> Seed {
+    let mut s = Seed::new(name);
+    s.rolled = true;
+    s
+}
+
 fn main() {
     let mut o = Out { v: Vec::new() };
     let mut r = Stream::new();
@@ -66,7 +73,7 @@ fn main() {
 
     // 0 fnv: "<seed>|<a>|<b>" strings
     for _k in 0..N {
-        let seed = Seed::new(SEEDS[r.small(6) as usize]);
+        let seed = original(SEEDS[r.small(6) as usize]);
         let a = (r.next() as i32) as i64;
         let b = r.small(100000) as i64 - 50000;
         let mut key = seed.key();
@@ -91,7 +98,7 @@ fn main() {
     // 3..6 value noises
     let waves = [95000.0, 40000.0, 12000.0, 3000.0, 800.0, 300.0];
     for k in 0..N {
-        let seed = Seed::new(SEEDS[k % 6]);
+        let seed = original(SEEDS[k % 6]);
         let x = r.coord(150000.0);
         let y = r.coord(150000.0);
         let salt = r.small(300) as u32;
@@ -99,7 +106,7 @@ fn main() {
         o.put(vnoise_t(seed.sh, salt, x, y, wave));
     }
     for k in 0..N {
-        let seed = Seed::new(SEEDS[k % 6]);
+        let seed = original(SEEDS[k % 6]);
         let x = r.coord(150000.0);
         let y = r.coord(150000.0);
         let salt = r.small(300) as u32;
@@ -107,7 +114,7 @@ fn main() {
         o.put(vnoise_b(seed.sh, salt, x, y, wave));
     }
     for k in 0..N {
-        let seed = Seed::new(SEEDS[k % 6]);
+        let seed = original(SEEDS[k % 6]);
         let x = r.coord(900.0);
         let y = r.coord(900.0);
         let salt = seed.sh ^ (r.next() & 0xffff);
@@ -125,7 +132,7 @@ fn main() {
         for _k in 0..8 {
             o.put(g.next());
         }
-        let mut key = Seed::new(SEEDS[i]).key();
+        let mut key = original(SEEDS[i]).key();
         key.int(3);
         key.int(-4);
         key.word("outdoors");
@@ -136,7 +143,7 @@ fn main() {
     }
     // 8 colours
     for k in 0..300 {
-        let seed = Seed::new(SEEDS[k % 6]);
+        let seed = original(SEEDS[k % 6]);
         let x = r.coord(60000.0);
         let y = r.coord(60000.0);
         o.put3(hex_rgb(GRASS[k % 3]));
@@ -169,7 +176,7 @@ fn main() {
     }
     // 10 biome weights
     for k in 0..300 {
-        let seed = Seed::new(SEEDS[k % 6]);
+        let seed = original(SEEDS[k % 6]);
         let x = r.coord(150000.0);
         let y = r.coord(150000.0);
         let w = biome_weights(&seed, x, y);
@@ -180,7 +187,7 @@ fn main() {
     // 11 towns, hubs, connectors, streets
     let mut cache = Cache::new();
     for si in 0..2 {
-        let seed = Seed::new(SEEDS[si]);
+        let seed = original(SEEDS[si]);
         for ty in -3..4 {
             for tx in -3..4 {
                 let t = town_at(&seed, tx, ty);
@@ -238,7 +245,7 @@ fn main() {
     }
     // 12 lattice windows: street / country cells and lots of the interior 13 x 13 around a few places
     for si in 0..2 {
-        let seed = Seed::new(SEEDS[si]);
+        let seed = original(SEEDS[si]);
         for k in 0..6 {
             let ox = r.small(80) - 40;
             let oy = r.small(80) - 40;
@@ -273,7 +280,7 @@ fn main() {
     }
     // 13 lakes of regions and zones of chunks
     for si in 0..3 {
-        let seed = Seed::new(SEEDS[si]);
+        let seed = original(SEEDS[si]);
         for ry in -4..5 {
             for rx in -4..5 {
                 match lake_for_region(&seed, rx, ry) {
@@ -303,7 +310,7 @@ fn main() {
     }
     // 14 height layers: raw altitude and hill layers (pure noise) at points
     for k in 0..N {
-        let seed = Seed::new(SEEDS[k % 6]);
+        let seed = original(SEEDS[k % 6]);
         let x = r.coord(120000.0);
         let y = r.coord(120000.0);
         o.put(altitude_raw(seed.sh, x, y));
@@ -313,7 +320,7 @@ fn main() {
     }
     // 15 the ground height of the whole field (lattice, lots, lakes) at points
     for k in 0..90 {
-        let seed = Seed::new(SEEDS[k % 3]);
+        let seed = original(SEEDS[k % 3]);
         let x = r.coord(60000.0);
         let y = r.coord(60000.0);
         o.put(x);
@@ -330,7 +337,7 @@ fn main() {
 
     // 17 lake cover rectangles of the regions around the origin (spawn regions excluded: the game forces their lakes)
     for si in 0..3 {
-        let seed = Seed::new(SEEDS[si]);
+        let seed = original(SEEDS[si]);
         for ry in -3..4 {
             for rx in -3..4 {
                 if (rx == 0 || rx == -1) && (ry == 0 || ry == -1) {
@@ -357,7 +364,7 @@ fn main() {
     }
     // 18 depth and state of those lakes at fixed points
     for si in 0..3 {
-        let seed = Seed::new(SEEDS[si]);
+        let seed = original(SEEDS[si]);
         for ry in -3..4 {
             for rx in -3..4 {
                 if (rx == 0 || rx == -1) && (ry == 0 || ry == -1) {

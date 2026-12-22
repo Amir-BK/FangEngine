@@ -169,3 +169,79 @@ pub fn blob(b: &mut Batch, x: f64, y: f64, h: f64, rx: f64, ry: f64, rz: f64, si
         tri_out(b, ring0 + (k as u32), ring0 + (k1 as u32), bot, inside, col);
     }
 }
+
+// A small local frame for moving figures and loose objects. Lengths in game units, points in renderer space.
+#[derive(Clone, Copy)]
+pub struct Local {
+    pub origin: Vec3,
+    pub front: Vec3,
+    pub up: Vec3,
+    pub side: Vec3,
+}
+
+impl Local {
+    pub fn new(x: f64, y: f64, z: f64, yaw: f32) -> Local {
+        Local { origin: pt(x, z, y), front: Vec3::new(cos(yaw), 0.0, sin(yaw)), up: Vec3::new(0.0, 1.0, 0.0), side: Vec3::new(-sin(yaw), 0.0, cos(yaw)) }
+    }
+
+    pub fn at(&self, x: f32, h: f32, z: f32) -> Vec3 {
+        self.origin + (self.front * x + self.up * h + self.side * z) * 0.01
+    }
+
+    pub fn tilt(&self, origin: Vec3, pitch: f32) -> Local {
+        Local { origin: origin, front: self.front * cos(pitch) + self.up * sin(pitch), up: self.up * cos(pitch) - self.front * sin(pitch), side: self.side }
+    }
+
+    // Six-sided oval with tapered ends and a broad middle.
+    pub fn oval(&self, b: &mut Batch, p: Vec3, length: f32, height: f32, width: f32, col: Color) {
+        let axis = self.front * (0.01 * length);
+        let start = b.add_vertex(p - axis);
+        let end = b.add_vertex(p + axis);
+        for i in 0..6 {
+            let a = angle(i, 6);
+            let q = p + (self.up * (height * cos(a)) + self.side * (width * sin(a))) * 0.01;
+            b.add_vertex(q - axis * 0.51);
+            b.add_vertex(q + axis * 0.51);
+        }
+        for i in 0..6u32 {
+            let l = end + 1 + 2 * i;
+            let r = end + 1 + 2 * ((i + 1) % 6);
+            tri_out(b, start, l, r, p, col);
+            quad_out(b, l, l + 1, r + 1, r, p, col);
+            tri_out(b, end, l + 1, r + 1, p, col);
+        }
+    }
+}
+
+// Tapered, capped link between two joints. Radii are in game units.
+// A flat disc of radius r round c, in the plane of the unit vectors u and v, seen from the side away from `behind`.
+pub fn disc(b: &mut Batch, c: Vec3, u: Vec3, v: Vec3, behind: Vec3, r: f32, col: Color) {
+    let at = |k: usize| c + (u * cos(angle(k % 16, 16)) + v * sin(angle(k % 16, 16))) * (r * 0.01);
+    for k in 0..16 {
+        tri_pts(b, c, at(k), at(k + 1), behind, col);
+    }
+}
+
+pub fn link(b: &mut Batch, p: Vec3, q: Vec3, r: f32, tip: f32, col: Color) {
+    let d = (q - p).normalized();
+    let axis = if d.y.abs() < 0.9 { Vec3::new(0.0, 1.0, 0.0) } else { Vec3::new(1.0, 0.0, 0.0) };
+    let u = d.cross(axis).normalized();
+    let v = d.cross(u);
+    let base = b.positions.len() as u32;
+    for i in 0..5 {
+        let a = angle(i, 5);
+        let w = (u * cos(a) + v * sin(a)) * 0.01;
+        b.add_vertex(p + w * r);
+        b.add_vertex(q + w * tip);
+    }
+    let mid = (p + q) * 0.5;
+    for i in 0..5u32 {
+        let l = base + 2 * i;
+        let h = base + 2 * ((i + 1) % 5);
+        quad_out(b, l, h, h + 1, l + 1, mid, col);
+        if i > 0 && i < 4 {
+            tri_out(b, base, l, h, mid, col);
+            tri_out(b, base + 1, l + 1, h + 1, mid, col);
+        }
+    }
+}

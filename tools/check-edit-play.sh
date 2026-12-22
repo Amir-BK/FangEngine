@@ -20,7 +20,7 @@ FRAMES=450 # and what was touched is made again well before this
 
 # Near (removals and placings in the start town, sheds and a bench beside its houses), where the eye looks, and far off (chunks of the far
 # variant, and stand-ins kilometres away); one undo, one save.
-CMD="remove lamp 1475 -163; remove bin 717 -284; remove shed 1496 -2322; place car sedan 420 -420 turn 90 paint 2; place shed 980 -860 turn 270"
+CMD="remove lamp 1475 -198; remove bin 717 -319; remove shed 1496 -2322; place car sedan 420 -420 turn 90 paint 2; place shed 980 -860 turn 270"
 CMD="$CMD; place bench 340 -360; place tree pine 600 -600 size 1.5; place rock 500 -500 size 2; undo; place table; remove tree within 900"
 CMD="$CMD; remove all 8000 -8000 within 2000; place tree leafy 6000 -6000 size 2; remove all 30000 -30000 within 2000; save $W/$D/saved.txt"
 

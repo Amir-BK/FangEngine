@@ -463,7 +463,7 @@ fn steps(b: &mut Batch, fr: &Frame, h: &HouseWalk, pal: &Pal) {
 
 // Everything of an open house but its roof. `fr` is the house's frame relative to the chunk.
 pub(crate) fn draw(b: &mut Batch, pal: &Pal, fr: &Frame, h: &HouseWalk, plan: &HousePlan, wall_mat: u8) {
-    let paint = Paint { wall: pal.walls[h.spec.wi], wall_mat: wall_mat, plinth: pal.plinth, trim: pal.marker, ceiling: pal.hex(0xf4f0e6), wood: pal.hex(0x957a60), tile: pal.hex(0xbba98c) };
+    let paint = Paint { wall: crate::civic::wall_colour(pal, &h.spec), wall_mat: wall_mat, plinth: pal.plinth, trim: pal.marker, ceiling: pal.hex(0xf4f0e6), wood: pal.hex(0x957a60), tile: pal.hex(0xbba98c) };
     // every edge of every wall, hole, room and stair cuts the grid, the same one for every storey, so that the storeys' faces meet
     let mut g = Grid { xs: Vec::new(), ys: Vec::new(), nx: 0, ny: 0 };
     add_line(&mut g.xs, h.a0, h.a0, h.a1);

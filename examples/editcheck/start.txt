@@ -4,20 +4,20 @@
 world dead-signal grid
 
 # taken away
-remove lamp 1475 -163
-remove bin 717 -284
+remove lamp 1475 -198
+remove bin 717 -319
 remove shed 1496 -2322
-remove washing 1922 -843
+remove washing 1894 -843
 remove fence 1440 -1200 within 120
 remove tree 2560 -2534
-remove car 2257 -2775
+remove car 2268 -2740
 
 # a small grove and a rock
 place tree pine 620 -620 size 1.3
 place tree leafy 380 -640
-place tree autumn 690 -760 size 1.2
+place tree autumn 690 -800 size 1.2
 place tree cypress 560 -780
-place tree cactus 860 -760
+place tree cactus 860 -800
 place rock 340 -760 size 1.4
 
 # two parked cars

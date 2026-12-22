@@ -1,0 +1,67 @@
+patch gun
+about One shot: the crack of the muzzle, the blast, a thump in the chest, and then what the land throws back, or the room if it is
+about fired in one. Guns that are worked by hand are heard being worked after it.
+once  1.9
+
+in    indoors    0         0..1     In a room: a short bright ring in place of the roll over the land
+
+knob  crack      1         0..3     The first millisecond: how sharp it is
+knob  blast      1         0..3     The burst of gas
+knob  blast_len  0.12 s    0.02..0.6    and how long it lasts
+knob  bright     1         0.2..2   Bright and thin, or dull and heavy
+knob  thump      1         0..3     The punch under it
+knob  thump_hz   62   Hz   30..200      and how deep
+knob  thump_len  0.18 s    0.03..0.8
+knob  dirt       3         1..12    How hard it overloads the ear
+knob  tail       0.3       0..2     The roll over the land
+knob  tail_len   1.3  s    0.2..1.8
+knob  room       0.5       0..2     The ring of a room
+knob  slide      0.1       0..1     The gun's own metal, just after the shot
+knob  work       0         0..1     Bolt, lever or pump worked by hand
+knob  work_at    0.5  s    0..1.4       and when it begins
+knob  work_long  0.3  s    0.1..0.6     and from opening to closing
+knob  work_hz    2100 Hz   500..6000    Pitch of that metal: heavy is lower
+knob  level      1         0..4     Loudness
+
+t       = clock
+vary    = chance  low=0.94 high=1.06 seed=3
+far_off = chance  low=0.8 high=1.25 seed=4
+white   = noise   seed=1
+other   = noise   seed=2
+
+edge    = envelope hold=0.0005 decay=0.011
+snap    = highpass in=white*edge hz=2200
+burst   = envelope hold=0.003 decay=blast_len
+gas     = lowpass  in=white hz=bright*vary*(450+8000*pow(0.001,t/blast_len)) q=0.7
+punch   = envelope attack=0.0012 hold=0.006 decay=thump_len
+low     = sine     hz=vary*thump_hz*(1+2.2*pow(0.001,t/0.07))
+near    = drive    in=dirt*(1.1*crack*snap+2.2*blast*burst*gas+0.42*thump*punch*low) amount=1
+
+# over the land: dull, late, and back from three places
+dull    = lowpass  in=other hz=bright*(300+1500*pow(0.05,t/tail_len)) q=0.5
+back1   = envelope at=0.02 attack=0.03 decay=tail_len
+back2   = envelope at=0.13*far_off attack=0.015 decay=0.7*tail_len
+back3   = envelope at=0.31*far_off attack=0.03 decay=0.6*tail_len
+rolls   = tail * (1-indoors) * dull * (back1 + 0.7*back2 + 0.45*back3)
+
+# in a room: bright, at once, and soon over
+ring    = envelope at=0.006 attack=0.003 decay=0.42
+walls   = bandpass in=other hz=850*vary q=0.35
+rings   = room * indoors * ring * walls
+
+# metal
+knock1  = envelope at=0.045 decay=0.03
+knock2  = envelope at=work_at decay=0.035
+knock3  = envelope at=work_at+0.35*work_long decay=0.05
+knock4  = envelope at=work_at+work_long decay=0.05
+rub     = envelope at=work_at+0.1*work_long attack=0.2*work_long hold=0.3*work_long decay=0.2*work_long
+hits    = other*(slide*knock1+work*(0.6*knock2+0.8*knock3+knock4))
+steel1  = bandpass in=hits hz=work_hz*vary q=9
+steel2  = bandpass in=hits hz=2.37*work_hz*vary q=12
+steel3  = bandpass in=hits hz=0.43*work_hz q=4
+slip    = bandpass in=other*rub hz=1.6*work_hz q=1.5
+metal   = 0.55*(steel1 + 0.6*steel2 + 0.7*steel3) + 0.06*work*slip
+
+ends    = envelope hold=1.55 decay=0.6
+whole   = level*ends*(0.54*near + rolls + rings + metal)
+out     = highpass in=whole hz=28

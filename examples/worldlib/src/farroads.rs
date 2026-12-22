@@ -45,7 +45,7 @@ use fang::color::Color;
 use worldgen::airfield::{Airfield, HALF_LEN, HALF_WID};
 use worldgen::hash::Seed;
 use worldgen::organic_rng::js_atan2;
-use worldgen::roads::{build_lattice, floor_div, OMT, OMT_F};
+use worldgen::roads::{build_lattice, floor_div, OMT, OMT_F, ROAD_HW};
 use worldgen::terrain::Cache;
 
 use crate::farforest::{town_reaches, towns_near, TreeInst, TILE_GU};
@@ -55,7 +55,6 @@ use crate::gfx::Pal;
 pub const POS_STEP: f64 = 2.0; // units a step of x and z
 pub const DIM_STEP: f64 = 4.0; // units a step of the half width and the half length
 pub const RISE_STEP: f64 = 3.0; // units a step of the rise
-pub const ROAD_HW: f64 = 95.0; // half the lattice roads' asphalt (town.rs: CURB_IN)
 pub const TRACK_HW: f64 = 60.0; // half the airfield track (airfield.rs)
 const CHUNK: f64 = 1000.0;
 const MAX_LEN: f64 = 1000.0; // the longest strip along a centre line

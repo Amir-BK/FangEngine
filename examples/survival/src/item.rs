@@ -41,7 +41,17 @@ pub const DIRTY_CLOTHES: ItemId = 27;
 pub const MOSIN: ItemId = 28;
 pub const GARAND: ItemId = 29;
 pub const WINCHESTER: ItemId = 30;
-pub const COUNT: usize = 31;
+pub const BREAD: ItemId = 31;
+pub const CHEESE: ItemId = 32;
+pub const PEAR: ItemId = 33;
+pub const JAM: ItemId = 34;
+pub const BERRIES: ItemId = 35;
+pub const MUSHROOMS: ItemId = 36;
+pub const TWINE: ItemId = 37;
+pub const TAPE: ItemId = 38;
+pub const BATTERIES: ItemId = 39;
+pub const SOAP: ItemId = 40;
+pub const COUNT: usize = 41;
 
 #[derive(Clone, Copy, PartialEq)]
 pub enum Kind {
@@ -99,6 +109,16 @@ pub fn def(id: ItemId) -> ItemDef {
         AMMO_9 => row("9mm rounds", Kind::Ammo, 60, 15, 0.0, 0.0, 0.0, false, weapon::FISTS),
         SHELLS => row("Shotgun shells", Kind::Ammo, 24, 8, 0.0, 0.0, 0.0, false, weapon::FISTS),
         AMMO_308 => row(".308 rounds", Kind::Ammo, 20, 5, 0.0, 0.0, 0.0, false, weapon::FISTS),
+        BREAD => row("Bread loaf", Kind::Food, 6, 1, 24.0, -4.0, 0.0, false, weapon::FISTS),
+        CHEESE => row("Cheese wedge", Kind::Food, 6, 1, 26.0, -3.0, 0.0, false, weapon::FISTS),
+        PEAR => row("Pear", Kind::Food, 6, 1, 12.0, 9.0, 0.0, false, weapon::FISTS),
+        JAM => row("Strawberry jam", Kind::Food, 6, 1, 22.0, 3.0, 0.0, false, weapon::FISTS),
+        BERRIES => row("Wild berries", Kind::Food, 6, 1, 9.0, 6.0, 0.0, false, weapon::FISTS),
+        MUSHROOMS => row("Field mushrooms", Kind::Food, 6, 1, 12.0, 2.0, 0.0, false, weapon::FISTS),
+        TWINE => row("Twine", Kind::Material, 10, 1, 0.0, 0.0, 0.0, false, weapon::FISTS),
+        TAPE => row("Duct tape", Kind::Material, 10, 1, 0.0, 0.0, 0.0, false, weapon::FISTS),
+        BATTERIES => row("Batteries", Kind::Material, 10, 2, 0.0, 0.0, 0.0, false, weapon::FISTS),
+        SOAP => row("Soap", Kind::Material, 10, 1, 0.0, 0.0, 0.0, false, weapon::FISTS),
         WOOD => row("Wood", Kind::Material, 10, 1, 0.0, 0.0, 0.0, false, weapon::FISTS),
         NAILS => row("Nails", Kind::Material, 50, 10, 0.0, 0.0, 0.0, false, weapon::FISTS),
         CLOTH => row("Cloth", Kind::Material, 10, 2, 0.0, 0.0, 0.0, false, weapon::FISTS),
@@ -117,7 +137,7 @@ fn lower(text: &str) -> String {
 }
 
 // The short word for each item, in the order of the ids.
-pub const WORDS: [&str; COUNT] = ["beans", "soup", "ration_bar", "chips", "chocolate", "crackers", "apple", "peanut_butter", "soda", "cereal", "mre", "water", "bandage", "medkit", "bat", "knife", "hatchet", "pistol", "shotgun", "rifle", "ammo9", "shells", "ammo308", "wood", "nails", "cloth", "scrap", "dirty_clothes", "mosin", "garand", "winchester"];
+pub const WORDS: [&str; COUNT] = ["beans", "soup", "ration_bar", "chips", "chocolate", "crackers", "apple", "peanut_butter", "soda", "cereal", "mre", "water", "bandage", "medkit", "bat", "knife", "hatchet", "pistol", "shotgun", "rifle", "ammo9", "shells", "ammo308", "wood", "nails", "cloth", "scrap", "dirty_clothes", "mosin", "garand", "winchester", "bread", "cheese", "pear", "jam", "berries", "mushrooms", "twine", "tape", "batteries", "soap"];
 
 // The item of a short word, of a name or of a number: case does not matter and `_` stands for a space ("water", "canned_beans",
 // "9mm_rounds", "17").

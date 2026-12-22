@@ -11,7 +11,12 @@ pub const OMT: i32 = 960;
 pub const OMT_F: f64 = 960.0;
 pub const TOWN_REGION: i32 = 40;
 pub const MARGIN: i32 = 3;
-pub const ROAD_W: f64 = 240.0;
+// A road: two lanes and a pavement on each side. A car is 90 wide (2.7 m), so a lane of 130 (3.9 m) leaves it 40 to spare. (The
+// original's road is 240 over all, its lanes 95.) What stands beside a road is placed from these, and organic streets scale with them.
+pub const ROAD_HW: f64 = 130.0; // half the asphalt: one lane
+pub const KERB_W: f64 = 25.0; // the pavement
+pub const ROAD_HALF: f64 = ROAD_HW + KERB_W;
+pub const SETBACK: f64 = ROAD_HALF - 120.0; // how much farther back than the original's a grid house stands
 pub const LOT: f64 = 960.0;
 pub const LAND_MIN_X: f64 = -108000.0;
 pub const FOOTPRINT_EXTRA: f64 = 2.5;
@@ -314,37 +319,98 @@ pub fn build_town(seed: &Seed, t: &Town) -> TownGrid {
     b.g
 }
 
-// A few town grids kept so that neighbouring windows do not rebuild them.
+// What the roads of one town region come from: its town, and the connectors from its hub to the next hubs east and south, before the
+// mountains have their say (`ok`: 0 not asked yet, 1 the connector stands, 2 a massif is in its way).
+#[derive(Clone, Copy)]
+struct Region {
+    live: bool,
+    sh: u32,
+    relief: bool,
+    town: Town,
+    runs: [Runs; 2],
+    ok: [u8; 2],
+}
+
+// The regions and town grids seen lately, so that neighbouring windows do not work them out again: region (tx, ty) lives in the slot
+// (tx mod nx, ty mod ny).
 pub struct TownCache {
-    pub slots: [TownGrid; 12],
-    pub next: usize,
+    grids: Vec<TownGrid>,
+    regions: Vec<Region>,
+    nx: i32,
+    ny: i32,
     pub organic: bool, // organic towns instead of lattice ones (organic.rs): the lattice leaves their streets and the connector cells inside their radius out
 }
 
 impl TownCache {
+    // Enough for a camera: a window asks for 3 x 3 regions at most.
     pub fn new() -> TownCache {
-        TownCache { slots: [TownGrid::empty(); 12], next: 0, organic: false }
+        TownCache::of(4, 4)
     }
-    // Index of the grid for region (tx, ty), building it if it is not cached (a region without a town gets an empty grid).
-    pub fn slot(&mut self, seed: &Seed, tx: i32, ty: i32) -> usize {
-        for i in 0..12 {
-            if self.slots[i].live && self.slots[i].sh == seed.sh && self.slots[i].tx == tx && self.slots[i].ty == ty {
-                return i;
-            }
+    pub fn of(nx: i32, ny: i32) -> TownCache {
+        let n = (nx * ny) as usize;
+        let none = Region { live: false, sh: 0, relief: false, town: Town::none(0, 0), runs: [Runs { n: 0, r: [[0i32; 4]; 3] }; 2], ok: [0u8; 2] };
+        TownCache { grids: vec![TownGrid::empty(); n], regions: vec![none; n], nx: nx, ny: ny, organic: false }
+    }
+    fn index(&self, tx: i32, ty: i32) -> usize {
+        let a = ((tx % self.nx) + self.nx) % self.nx;
+        let b = ((ty % self.ny) + self.ny) % self.ny;
+        (b * self.nx + a) as usize
+    }
+    // The slot of region (tx, ty), with its town and its connectors made.
+    fn region(&mut self, seed: &Seed, tx: i32, ty: i32) -> usize {
+        let i = self.index(tx, ty);
+        let r = &self.regions[i];
+        if r.live && r.sh == seed.sh && r.relief == seed.relief && r.town.tx == tx && r.town.ty == ty {
+            return i;
         }
-        let t = town_at(seed, tx, ty);
-        let mut g = TownGrid::empty();
+        let town = town_at(seed, tx, ty);
+        let a = hub(seed, tx, ty);
+        let e = hub(seed, tx + 1, ty);
+        let s = hub(seed, tx, ty + 1);
+        let runs = [connector_raw(seed, a.0, a.1, e.0, e.1, true), connector_raw(seed, a.0, a.1, s.0, s.1, false)];
+        self.regions[i] = Region { live: true, sh: seed.sh, relief: seed.relief, town: town, runs: runs, ok: [0u8; 2] };
+        self.grids[i].live = false;
+        i
+    }
+    // town_at, from the cache.
+    pub fn town(&mut self, seed: &Seed, tx: i32, ty: i32) -> Town {
+        let i = self.region(seed, tx, ty);
+        self.regions[i].town
+    }
+    // The connector of region (tx, ty) eastward (0) or southward (1) if it comes to the window from (x0, y0), else no runs.
+    // (Whether a mountain is in its way takes far longer to say than whether it comes there at all.)
+    fn runs_to(&mut self, seed: &Seed, tx: i32, ty: i32, way: usize, x0: i32, y0: i32) -> Runs {
+        let none = Runs { n: 0, r: [[0i32; 4]; 3] };
+        let i = self.region(seed, tx, ty);
+        let raw = self.regions[i].runs[way];
+        if self.regions[i].ok[way] == 2 || !runs_reach(&raw, x0, y0) {
+            return none;
+        }
+        if self.regions[i].ok[way] == 0 {
+            self.regions[i].ok[way] = if off_ranges(seed, raw).n == raw.n { 1 } else { 2 };
+        }
+        if self.regions[i].ok[way] == 1 {
+            return raw;
+        }
+        none
+    }
+    // The slot of the street grid of region (tx, ty), built if it is not there (a region without a town gets an empty grid).
+    fn slot(&mut self, seed: &Seed, tx: i32, ty: i32) -> usize {
+        let i = self.region(seed, tx, ty);
+        if self.grids[i].live {
+            return i;
+        }
+        let t = self.regions[i].town;
         if t.ok {
-            g = build_town(seed, &t);
+            self.grids[i] = build_town(seed, &t);
         } else {
+            let mut g = TownGrid::empty();
             g.tx = tx;
             g.ty = ty;
             g.sh = seed.sh;
             g.live = true;
+            self.grids[i] = g;
         }
-        let i = self.next;
-        self.next = (self.next + 1) % 12;
-        self.slots[i] = g;
         i
     }
 }
@@ -419,7 +485,11 @@ pub fn connector_raw(seed: &Seed, ax: i32, ay: i32, bx: i32, by: i32, horizontal
 // The runs of connector A -> B. With the mountain layer on, a connector that comes within ROAD_MARGIN of a massif's foot is dropped
 // (relief.rs: the road grid is dense enough that a road would otherwise have to climb every range; the hubs stay).
 pub fn connector(seed: &Seed, ax: i32, ay: i32, bx: i32, by: i32, horizontal: bool) -> Runs {
-    let out = connector_raw(seed, ax, ay, bx, by, horizontal);
+    off_ranges(seed, connector_raw(seed, ax, ay, bx, by, horizontal))
+}
+
+// The runs, or none of them when one is too close to a massif.
+fn off_ranges(seed: &Seed, out: Runs) -> Runs {
     if seed.relief {
         for q in 0..out.n {
             let rr = out.r[q];
@@ -429,6 +499,17 @@ pub fn connector(seed: &Seed, ax: i32, ay: i32, bx: i32, by: i32, horizontal: bo
         }
     }
     out
+}
+
+// Does any of the runs come into the window from (x0, y0), or within a cell of it?
+fn runs_reach(runs: &Runs, x0: i32, y0: i32) -> bool {
+    for q in 0..runs.n {
+        let r = runs.r[q];
+        if r[0].max(r[2]) >= x0 - 1 && r[0].min(r[2]) <= x0 + WN && r[1].max(r[3]) >= y0 - 1 && r[1].min(r[3]) <= y0 + WN {
+            return true;
+        }
+    }
+    false
 }
 
 // ---------------------------------------------------------------- the lattice window
@@ -517,6 +598,12 @@ fn sign(v: i32) -> i32 {
 
 // Builds the window whose lower-left cell is (x0, y0).
 pub fn build_lattice(seed: &Seed, cache: &mut TownCache, x0: i32, y0: i32) -> Lattice {
+    let organic = cache.organic;
+    lattice_of(seed, cache, organic, x0, y0)
+}
+
+// build_lattice with grid towns or with organic ones, whatever the cache's world has.
+pub fn lattice_of(seed: &Seed, cache: &mut TownCache, organic: bool, x0: i32, y0: i32) -> Lattice {
     let mut lat = Lattice::empty();
     lat.x0 = x0;
     lat.y0 = y0;
@@ -525,19 +612,18 @@ pub fn build_lattice(seed: &Seed, cache: &mut TownCache, x0: i32, y0: i32) -> La
     let rx1 = region_of(x0 + WN - 1);
     let ry0 = region_of(y0);
     let ry1 = region_of(y0 + WN - 1);
-    let organic = cache.organic;
     for ry in ry0..(ry1 + 1) {
         for rx in rx0..(rx1 + 1) {
-            let s = cache.slot(seed, rx, ry);
             // an organic town has no lattice streets
-            if organic && town_at(seed, rx, ry).ok {
+            if organic || !cache.town(seed, rx, ry).ok {
                 continue;
             }
+            let s = cache.slot(seed, rx, ry);
             for gy in 0..WN {
                 for gx in 0..WN {
                     let x = x0 + gx;
                     let y = y0 + gy;
-                    if region_of(x) == rx && region_of(y) == ry && cache.slots[s].has(x, y) {
+                    if region_of(x) == rx && region_of(y) == ry && cache.grids[s].has(x, y) {
                         lat.kind[(gy * WN + gx) as usize] = KIND_STREET;
                     }
                 }
@@ -547,17 +633,14 @@ pub fn build_lattice(seed: &Seed, cache: &mut TownCache, x0: i32, y0: i32) -> La
     let mut towns = [Town::none(0, 0); 4];
     for ry in ry0..(ry1 + 1) {
         for rx in rx0..(rx1 + 1) {
-            towns[((ry - ry0) * 2 + (rx - rx0)) as usize] = town_at(seed, rx, ry);
+            towns[((ry - ry0) * 2 + (rx - rx0)) as usize] = cache.town(seed, rx, ry);
         }
     }
     // connectors of every region pair that can reach the window (hubs lie inside their regions)
     for ty in (ry0 - 1)..(ry1 + 1) {
         for tx in (rx0 - 1)..(rx1 + 1) {
-            let a = hub(seed, tx, ty);
-            let e = hub(seed, tx + 1, ty);
-            let s = hub(seed, tx, ty + 1);
             for pass in 0..2 {
-                let runs = if pass == 0 { connector(seed, a.0, a.1, e.0, e.1, true) } else { connector(seed, a.0, a.1, s.0, s.1, false) };
+                let runs = cache.runs_to(seed, tx, ty, pass, x0, y0);
                 for ri in 0..runs.n {
                     let rr = runs.r[ri];
                     let sx = sign(rr[2] - rr[0]);
@@ -677,6 +760,7 @@ pub const DESERT_LOT_CHANCE: f64 = 0.025;
 // A building lot: lattice cell (x, y), front direction (0 N, 1 E, 2 S, 3 W), town lot or rural.
 #[derive(Clone, Copy)]
 pub struct Lot {
+    pub civic: u8,
     pub ok: bool,
     pub x: i32,
     pub y: i32,
@@ -686,7 +770,7 @@ pub struct Lot {
 
 // The lot of lattice cell (lx, ly) (buildingLots): a non-road cell beside a road, kept with a seeded roll.
 pub fn lot_at(seed: &Seed, lat: &Lattice, lx: i32, ly: i32) -> Lot {
-    let none = Lot { ok: false, x: lx, y: ly, front: 0, town: false };
+    let none = Lot { civic: 0, ok: false, x: lx, y: ly, front: 0, town: false };
     if lat.at(lx, ly) != 0 {
         return none;
     }
@@ -720,5 +804,5 @@ pub fn lot_at(seed: &Seed, lat: &Lattice, lx: i32, ly: i32) -> Lot {
         return none;
     }
     let pick = (r.next() * (nf as f64)).floor() as usize;
-    Lot { ok: true, x: lx, y: ly, front: fronts[pick], town: town }
+    Lot { civic: 0, ok: true, x: lx, y: ly, front: fronts[pick], town: town }
 }

@@ -299,6 +299,29 @@ impl State {
         }
     }
 
+    // One rise and fall. `at` counts the samples since the voice began.
+    fn envelope(&mut self, to: &mut [f32], now: &[f32; MAX_CONTROLS]) {
+        let from = now[0].max(0.0) * RATE_F;
+        let up = now[1].max(0.0) * RATE_F;
+        let top = from + up + now[2].max(0.0) * RATE_F;
+        let keep = exp(-6.9078 / (now[3].max(0.0005) * RATE_F));
+        for i in 0..BLOCK {
+            let t = (self.at + i) as f32;
+            if t < from {
+                self.a = 0.0;
+            } else if t < from + up {
+                self.a = (t - from) / up;
+            } else if t <= top {
+                self.a = 1.0;
+            } else {
+                self.a *= keep;
+            }
+            to[i] = self.a;
+        }
+        self.a = quiet(self.a);
+        self.at = (self.at + BLOCK).min(1 << 23);
+    }
+
     fn run(&mut self, kind: Kind, listen: &[f32], to: &mut [f32], was: &[f32; MAX_CONTROLS], now: &[f32; MAX_CONTROLS], soft: &[f32], hard: &[f32]) {
         match kind {
             Kind::Sine => {
@@ -330,7 +353,8 @@ impl State {
                     to[i] = self.rng.range(-1.0, 1.0);
                 }
             }
-            Kind::Drift => {} // a control: see Voice::piece
+            Kind::Drift | Kind::Clock | Kind::Chance => {} // controls: see Voice::piece
+            Kind::Envelope => self.envelope(to, now),
             Kind::Lowpass | Kind::Highpass | Kind::Bandpass => self.filter(kind, listen, to, now[0], now[1]),
             Kind::Tube => self.tube(listen, to, was, now),
             Kind::Drive => {
@@ -472,6 +496,19 @@ impl Voice {
                     // the slower it is the smaller it gets: brought back to a third on the average
                     self.now[to] = s.a * 0.5774 * ((1.0 + keep) / (1.0 - keep)).sqrt();
                 }
+                Op::Block { to, kind: Kind::Clock, state, .. } => {
+                    let s = &mut self.states[state];
+                    s.at = (s.at + BLOCK).min(1 << 23);
+                    self.now[to] = (s.at as f32) / RATE_F;
+                }
+                Op::Block { to, kind: Kind::Chance, state, controls, .. } => {
+                    let s = &mut self.states[state];
+                    if s.fresh {
+                        s.fresh = false;
+                        s.a = s.rng.next_f32();
+                    }
+                    self.now[to] = self.now[controls[0]] + (self.now[controls[1]] - self.now[controls[0]]) * s.a;
+                }
                 _ => {}
             }
         }
@@ -515,7 +552,7 @@ impl Voice {
                     }
                 }
                 Op::Block { to, kind, state, listen, controls, count } => {
-                    if kind == Kind::Drift {
+                    if kind.slow() {
                         continue;
                     }
                     let mut was = [0.0f32; MAX_CONTROLS];

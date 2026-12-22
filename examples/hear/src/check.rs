@@ -1,13 +1,14 @@
 // What must hold whatever the patches say: a mistake in a patch or preset is told with its line, the voice stays in bounds and repeats
-// itself, and the functions the synthesiser stands on are close to the true ones.
+// itself, a sound that is played once begins at once and ends in time, and the functions the synthesiser stands on are close to the true ones.
 
 use fang::math::{exp2, log2, tanh};
-use fangsynth::{parse_patch, parse_presets, Voice};
+use fangsynth::mix::{Heard, Mixer, HERE, MAX_INPUTS};
+use fangsynth::{parse_patch, parse_presets, Voice, RATE};
 
 const HEAD: &str = "patch p\nin rpm 800 rpm 300..8000\nknob a 1 0..2\npick way one one|two\n";
 
 // A patch with this as its fifth line, and what has to be in the answer.
-const WRONG: [(&str, &str); 16] = [
+const WRONG: [(&str, &str); 20] = [
     ("x = rpn * 2", "t:5: \"rpn\" is not on a line above; there is: rpm a way"),
     ("x = (a + 2", "expected \")\""),
     ("x = a 2", "a sign is missing"),
@@ -23,6 +24,10 @@ const WRONG: [(&str, &str); 16] = [
     ("knob b 1 2..0", "the lower first"),
     ("pick b three one|two", "\"three\" is not one of: one two"),
     ("wobble 3", "was not understood"),
+    ("once", "expected: once SECONDS"),
+    ("once 0", "expected: once SECONDS"),
+    ("e = envelope attack=1", "envelope needs decay="),
+    ("e = envelope decay=1\nx = sine hz=100*e", "this is sound, and hz takes a control"),
     ("out = a * 2", "\"out\" is a control, not a sound"),
 ];
 
@@ -44,6 +49,45 @@ fn told(bad: &mut u32, what: &str, answer: Option<String>, want: &str) {
             println!("FAIL {}: was taken", what);
             *bad += 1;
         }
+    }
+}
+
+// A tenth of a second played once through the mixer, asked for a whole second long and then no more: loud from the first
+// millisecond, silent after its time and not begun again; and one whose key is dropped early fades within a third of a second.
+fn once(bad: &mut u32) {
+    let text = "patch o\nonce 0.1\nn = noise\nt = clock\nk = chance low=0.5 high=0.5\ne = envelope decay=10\nout = n*e*k + 0*t\n";
+    let mut m = Mixer::new();
+    match parse_patch("o", text) {
+        Ok(p) => m.add(p, Vec::new()),
+        Err(e) => {
+            println!("FAIL the patch that is played once was refused: {}", e);
+            *bad += 1;
+            return;
+        }
+    };
+    let one = Heard { key: 7, patch: 0, preset: 0, spot: HERE, inputs: [0.0; MAX_INPUTS] };
+    let mut s = vec![0i16; 2 * RATE];
+    for f in 0..10 {
+        m.hear(&[one]);
+        m.render(&mut s[f * RATE / 5..(f + 1) * RATE / 5]);
+    }
+    let loudest = |from: usize, to: usize| -> i32 {
+        let mut p = 0i32;
+        for i in 2 * from..2 * to {
+            p = p.max((s[i] as i32).abs());
+        }
+        p
+    };
+    let (first, late) = (loudest(0, RATE / 1000), loudest(RATE / 10 + 64, RATE));
+    let held = m.voices();
+    m.hear(&[Heard { key: 8, ..one }]);
+    let mut t = vec![0i16; 400];
+    m.render(&mut t);
+    m.hear(&[]);
+    m.render(&mut s[0..RATE / 2]);
+    if first < 8000 || late > 0 || held != 1 || m.voices() != 0 {
+        println!("FAIL played once: {} in the first millisecond, {} after its end, {} voices held, {} left", first, late, held, m.voices());
+        *bad += 1;
     }
 }
 
@@ -94,6 +138,7 @@ pub fn run() -> bool {
             bad += 1;
         }
     }
+    once(&mut bad);
     let mut worst = 0.0f64;
     for i in 0..4000 {
         let x = (i as f32) * 0.01 - 20.0;
@@ -107,6 +152,6 @@ pub fn run() -> bool {
         println!("FAIL exp2, log2 or tanh is off by {}", worst);
         bad += 1;
     }
-    println!("check: {} wrong lines, a wild voice, exp2 log2 tanh: {}", WRONG.len() + PRESETS.len(), if bad == 0 { "PASS" } else { "FAIL" });
+    println!("check: {} wrong lines, a wild voice, one played once, exp2 log2 tanh: {}", WRONG.len() + PRESETS.len(), if bad == 0 { "PASS" } else { "FAIL" });
     bad == 0
 }

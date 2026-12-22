@@ -21,9 +21,9 @@ use fangvk::spv;
 use fangvk::sys::{VkVertexInputAttributeDescription, FORMAT_R32G32B32A32_SFLOAT};
 use worldgen::hash::Seed;
 use worldgen::relief;
-use worldgen::roads::{floor_div, region_of, town_at, OMT, OMT_F};
+use worldgen::roads::{floor_div, region_of, town_at, TownCache, OMT, OMT_F};
 use worldgen::terrain::{altitude_with, hills_raw, spawn_mask, ALTITUDE_REACH, HILL_CAP, REACH};
-use worldgen::zones::{lake_for_region, REGION};
+use worldgen::zones::{lake_with, REGION};
 use worldlib::game::Game;
 
 use crate::fail;
@@ -136,9 +136,10 @@ fn site_in(seed: &Seed, cell: (i32, i32)) -> Option<(f64, f64)> {
         }
     }
     let mut lakes: Vec<(f64, f64)> = Vec::new();
+    let mut towns = TownCache::new();
     for ry in ((y0 / REGION).floor() as i32)..((y1 / REGION).ceil() as i32) {
         for rx in ((x0 / REGION).floor() as i32)..((x1 / REGION).ceil() as i32) {
-            if let Some(l) = lake_for_region(seed, rx, ry) {
+            if let Some(l) = lake_with(seed, &mut towns, rx, ry) {
                 if in_cell(cell, l.x, l.y) {
                     lakes.push((l.x, l.y));
                 }

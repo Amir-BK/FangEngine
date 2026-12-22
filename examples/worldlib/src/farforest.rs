@@ -37,16 +37,16 @@ use worldgen::hash::{roll, Seed};
 use worldgen::noise::{exp, smooth, soft_min};
 use worldgen::organic::{lot_pad, rpad_distance, town_gates, OGate};
 use worldgen::relief;
-use worldgen::roads::{build_lattice, dir_x, dir_y, floor_div, lot_at, organic_radius, region_of, town_at, Lattice, Lot, Town, FOOTPRINT_EXTRA, OMT, OMT_F};
+use worldgen::roads::{build_lattice, dir_x, dir_y, floor_div, lot_at, organic_radius, region_of, town_at, Lattice, Lot, Town, TownCache, FOOTPRINT_EXTRA, OMT, OMT_F};
 use worldgen::terrain::{altitude_with, hills_raw, pad_distance, rect_distance, spawn_mask, Cache, BANK, FLAT_ROAD, FLAT_WATER, GUARD, HILL_CAP, NODE, REACH, TOUCH_BANK};
 use worldgen::trees::{tree_style, PINE};
 use worldgen::water::{depth, Field};
-use worldgen::zones::{chunk_biome, forest_chunk, lake_for_region, lakes_near, spot_biome, zone_factor, zone_for_chunk, Lobes, REGION, ZONE_FOREST, ZONE_LAKE, ZONE_PLAIN};
+use worldgen::zones::{chunk_biome, forest_chunk, lake_with, lakes_near, spot_biome, zone_factor, zone_for_chunk, Lobes, REGION, ZONE_FOREST, ZONE_LAKE, ZONE_PLAIN};
 
 use crate::chunk::{surf, WATER_Y};
 use crate::farmap::Layer;
 use crate::gfx::Pal;
-use crate::scatter::{cactus_chance, cactus_height, far_colour, may_stand, placed_cell, placed_tree, spot_of, steep_at, too_wet, tree_chance, tree_line, AIR_CLEAR, STAND_IN_LIFT};
+use crate::scatter::{cactus_chance, cactus_height, far_colour, may_stand, placed_cell, placed_tree, spot_of, steep_at, too_wet, tree_chance, tree_line, AIR_CLEAR, ROAD_CLEAR, STAND_IN_LIFT};
 
 pub const TILE_CHUNKS: i32 = 8;
 pub const TILE_GU: f64 = 8000.0; // a tile's side, game units
@@ -62,7 +62,7 @@ const BAND_KEEP: [f64; 6] = [1.0, 0.7, 0.5, 0.35, 0.25, 0.18];
 const BAND_SCALE: [f64; 6] = [1.0, 1.18, 1.4, 1.65, 1.95, 2.3];
 const GU_PER_KM: f64 = 33333.333333333336;
 const ROAD_BIN: f64 = 700.0; // a road line is in a chunk's bin if it comes this close to the chunk (see road_near)
-const ROAD_FAR: f64 = 392.0; // from here on Ctx::road_near is above ROAD_CLEAR: it is at least the distance less a node cell's diagonal
+const ROAD_FAR: f64 = ROAD_CLEAR + 142.0; // from here on Ctx::road_near is above ROAD_CLEAR: it is at least the distance less a node cell's diagonal
 const WET_BIN: f64 = 600.0; // a lake's cover is in a chunk's bin if it comes this close to the chunk: from farther out it leaves the ground dry
 const LOW_H: f64 = 25.0; // the far map's height below which band 0 looks at the mesh for water even with no lake near
 const HIGH_H: f64 = 2000.0; // the far map's height and slope above which band 0 looks at the mesh for the tree line (which begins
@@ -165,9 +165,10 @@ fn lake_regions(seed: &Seed, tx: i32, ty: i32) -> Vec<(i32, i32)> {
     let x1 = ox + TILE_GU;
     let y1 = oy + TILE_GU;
     let mut out: Vec<(i32, i32)> = Vec::new();
+    let mut towns = TownCache::new();
     for ry in (((oy - WET_BIN) / REGION).floor() as i32)..(((y1 + WET_BIN) / REGION).floor() as i32 + 1) {
         for rx in (((ox - WET_BIN) / REGION).floor() as i32)..(((x1 + WET_BIN) / REGION).floor() as i32 + 1) {
-            if let Some(l) = lake_for_region(seed, rx, ry) {
+            if let Some(l) = lake_with(seed, &mut towns, rx, ry) {
                 if rect_distance(l.x, l.y, ox, oy, x1, y1) < l.r + WET_BIN {
                     out.push((rx, ry));
                 }
@@ -346,6 +347,7 @@ fn generated(seed: &Seed, cache: &mut Cache, layer: &Layer, pal: &Pal, tx: i32, 
         ground.add_regional(seed, &mut lobes, &forest);
     }
 
+    let site = worldgen::outposts::site(seed, cache, tx, ty);
     let gone = cache.edits.near(ox, oy, ox + TILE_GU, oy + TILE_GU);
     for jj in 0..CELLS {
         for ii in 0..CELLS {
@@ -356,6 +358,11 @@ fn generated(seed: &Seed, cache: &mut Cache, layer: &Layer, pal: &Pal, tx: i32, 
                 continue;
             }
             let (x, y) = spot_of(gx, gy);
+            if let Some(s) = site {
+                if (x - s.x).abs().max((y - s.y).abs()) < s.half + 80.0 {
+                    continue;
+                }
+            }
             if in_town(&ground.closed, true, x, y, 0.0) {
                 continue;
             }
@@ -774,7 +781,7 @@ impl TileGround {
     // airfield; its pad is 960 across, reaches 240 further toward its road, and toward a neighbouring lot stops short with a narrow bank.
     // `bx`, `by`: the lattice cell of the first of the 13 x 13 lots looked at (the tile's cells and one more round).
     fn add_grid_pads(&mut self, seed: &Seed, lat: &Lattice, air: &Vec<Airfield>, towns: &Vec<Town>, organic: bool, bx: i32, by: i32) {
-        let none = Lot { ok: false, x: 0, y: 0, front: 0, town: false };
+        let none = Lot { civic: 0, ok: false, x: 0, y: 0, front: 0, town: false };
         let mut lots = [none; 169];
         for j in 0..13 {
             for i in 0..13 {

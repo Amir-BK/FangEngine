@@ -19,7 +19,7 @@ use worldgen::hash::{hash2, js_round, roll};
 use worldgen::noise::smooth;
 use worldgen::organic::{rpad_distance, OPiece};
 use worldgen::organic_rng::{js_cos, js_sin};
-use worldgen::roads::{region_of, KIND_STREET, OMT, OMT_F, WN};
+use worldgen::roads::{region_of, KERB_W, KIND_STREET, OMT, OMT_F, ROAD_HALF, WN};
 use worldgen::terrain::{pad_distance, Ctx};
 use worldgen::zones::{spot_biome, zone_for_chunk, Lobes, ZONE_FOREST};
 
@@ -75,15 +75,19 @@ const CHUNK: f64 = 1000.0;
 const PLOT_REACH: f64 = 1500.0; // a house this far from a chunk can put something in it, or keep something of it away
 const LINE_REACH: f64 = 1400.0; // the streets this far from a chunk are looked at
 
-// The verge. A car parked at a lattice street reaches 150 from its centre line; one in an organic street stays inside the asphalt.
-pub const LAT_CLEAR: f64 = 152.0; // nothing solid nearer the centre line of a lattice road
+// The verge. A car parked at a lattice street stands half on the pavement; one in an organic street stays inside the asphalt.
+pub const LAT_CLEAR: f64 = ROAD_HALF + 32.0; // nothing solid nearer the centre line of a lattice road
 pub const ORG_CLEAR: f64 = 27.0; // nor nearer than this beyond the asphalt of an organic street (its kerb band is 25)
-const SHOULDER: f64 = 25.0;
-const LAT_EDGE: f64 = 120.0; // half a lattice road with its kerbs
-const LAT_FENCE: f64 = 190.0; // the front fence of a lattice lot, from the road's centre line
-const LAT_LAMP: f64 = 163.0;
-const LAT_POLE: f64 = 166.0;
+const SHOULDER: f64 = KERB_W;
+const LAT_EDGE: f64 = ROAD_HALF; // half a lattice road with its kerbs
+const LAT_FENCE: f64 = ROAD_HALF + 70.0; // the front fence of a lattice lot, from the road's centre line
+const LAT_LAMP: f64 = ROAD_HALF + 43.0;
+const LAT_POLE: f64 = ROAD_HALF + 46.0;
+const LAT_POST: f64 = ROAD_HALF + 40.0; // a hydrant, a sign
+const LAT_CORNER: f64 = ROAD_HALF + 42.0; // a name sign, from the centre lines of both roads
+const LAT_BENCH: f64 = ROAD_HALF + 50.0;
 const HOUSE_GAP: f64 = 30.0; // free beside a house: the body of a walker is 24 wide
+const STRIP_MIN: f64 = 90.0; // a fence that leaves a neighbour less than this behind or beside the house is not put up
 
 pub const GATE_HW: f64 = 30.0; // half the gap of a gate
 pub const DOOR_HW: f64 = 36.0; // half the width kept free before a door
@@ -103,6 +107,7 @@ const S_BOARD: u8 = 4;
 // A house with its garden, in the house's own frame: `a` across the front, `f` towards the street.
 #[derive(Clone, Copy)]
 struct Plot {
+    civic: u8,
     x: f64,
     y: f64,
     fx: f64,
@@ -120,6 +125,7 @@ struct Plot {
     right: f64,
     own_left: bool, // this house puts up the side boundary (else its neighbour does)
     own_right: bool,
+    own_back: bool,
     drive: f64,    // a of the drive's middle
     has_drive: bool,
     kerbed: bool, // a street's pavement lies at `edge`: paths and drives ramp up onto it
@@ -211,6 +217,7 @@ impl Plot {
 
     fn of_spec(s: &HouseSpec) -> Plot {
         Plot {
+            civic: s.civic,
             x: s.lcx,
             y: s.lcy,
             fx: s.fx,
@@ -228,6 +235,7 @@ impl Plot {
             right: 0.0,
             own_left: true,
             own_right: true,
+            own_back: true,
             drive: 0.0,
             has_drive: false,
             kerbed: false,
@@ -422,11 +430,15 @@ fn organic_plot(ctx: &Ctx, k: usize) -> Plot {
     p
 }
 
-// The side boundaries of an organic garden: halfway to the neighbour, where that leaves room to pass on both sides.
+// The side and back boundaries of an organic garden: halfway to the neighbour, where that leaves room to pass on both sides.
 fn organic_sides(ctx: &Ctx, sc: &mut Scene, k: usize) {
     let p = sc.plots[k];
     let mut gap = [400.0f64; 2]; // to the neighbour's wall, left and right
     let mut rank = [-1i32; 2];
+    let mut need = [2.0 * HOUSE_GAP + 10.0; 2]; // room for a fence between the two walls: more where it is the neighbour's back wall
+    let wall = p.front_b - p.d;
+    let mut behind = wall - p.back; // free behind the back wall: the whole garden, or as far as the wall of a house there
+    let mut back_rank = -1i32;
     for j in 0..ctx.olots.len() {
         let lot = ctx.olots[j];
         let apart = (lot.x - p.x).abs() + (lot.y - p.y).abs();
@@ -446,7 +458,17 @@ fn organic_sides(ctx: &Ctx, sc: &mut Scene, k: usize) {
             f0 = l.1.min(f0);
             f1 = l.1.max(f1);
         }
-        if f1 < p.back || f0 > p.edge {
+        if f1 < wall - 2.0 * (wall - p.back) || f0 > p.edge {
+            continue;
+        }
+        if f1 <= wall && a1 > p.shift - p.w * 0.5 && a0 < p.shift + p.w * 0.5 {
+            if back_rank < 0 || wall - f1 < behind {
+                behind = wall - f1;
+                back_rank = lot.idx;
+            }
+            continue;
+        }
+        if f1 < p.back {
             continue;
         }
         let mid = (a0 + a1) * 0.5 - p.shift;
@@ -455,6 +477,8 @@ fn organic_sides(ctx: &Ctx, sc: &mut Scene, k: usize) {
         if g < gap[side] {
             gap[side] = g;
             rank[side] = lot.idx;
+            let mine = p.at(p.shift, p.front_b - p.d * 0.5);
+            need[side] = if o.local(mine.0, mine.1).1 < o.front_b - o.d { 2.0 * STRIP_MIN } else { 2.0 * HOUSE_GAP + 10.0 };
         }
     }
     let mut at = [0.0f64; 2];
@@ -463,7 +487,7 @@ fn organic_sides(ctx: &Ctx, sc: &mut Scene, k: usize) {
         let near = rank[side] >= 0 && gap[side] < 180.0;
         let m = if near { gap[side] * 0.5 } else { 90.0 };
         // too narrow for a fence between two walls: leave the passage open
-        own[side] = !near || (gap[side] >= 2.0 * HOUSE_GAP + 10.0 && p.rank < rank[side]);
+        own[side] = !near || (gap[side] >= need[side] && p.rank < rank[side]);
         at[side] = m.max(HOUSE_GAP);
     }
     let drive_side = if gap[1] >= gap[0] { 1 } else { 0 };
@@ -475,6 +499,10 @@ fn organic_sides(ctx: &Ctx, sc: &mut Scene, k: usize) {
     q.right = p.shift + p.w * 0.5 + at[1];
     q.own_left = own[0];
     q.own_right = own[1];
+    if back_rank >= 0 {
+        q.back = wall - (behind * 0.5).max(HOUSE_GAP);
+        q.own_back = behind >= 2.0 * STRIP_MIN && p.rank < back_rank;
+    }
     let drive = p.shift + sg * (p.w * 0.5 + DRIVE_HW + 14.0);
     if has && !overgrown(ctx, &p, drive) {
         let edge = reach_street(ctx, &p, drive);
@@ -485,6 +513,15 @@ fn organic_sides(ctx: &Ctx, sc: &mut Scene, k: usize) {
             q.right = q.right.max(q.drive + DRIVE_HW + 10.0);
         } else {
             q.left = q.left.min(q.drive - DRIVE_HW - 10.0);
+        }
+        // the fence beyond the drive stands farther out than halfway
+        let out = if drive_side == 1 { q.right - p.shift } else { p.shift - q.left } - p.w * 0.5;
+        if rank[drive_side] >= 0 && room - out < STRIP_MIN {
+            if drive_side == 1 {
+                q.own_right = false;
+            } else {
+                q.own_left = false;
+            }
         }
     }
 }
@@ -502,7 +539,7 @@ fn plots(ctx: &Ctx, sc: &mut Scene) {
     let first = sc.plots.len();
     for k in 0..ctx.olots.len() {
         let lot = ctx.olots[k];
-        if near_box(sc.cx, sc.cy, lot.px, lot.py, lot.px, lot.py, PLOT_REACH) {
+        if lot.civic < worldgen::outposts::NUCLEAR && near_box(sc.cx, sc.cy, lot.px, lot.py, lot.px, lot.py, PLOT_REACH) {
             let p = organic_plot(ctx, k);
             sc.plots.push(p);
         }
@@ -541,7 +578,7 @@ fn spot_on(ctx: &Ctx, lobes: &mut Lobes, gx: i32, gy: i32) -> Option<Spot> {
     if !is_tree && !is_cactus && !is_rock {
         return None;
     }
-    if ctx.on_pad(x, y) || ctx.road_reach(x, y) < 190.0 || !ctx.air_clear(x, y, crate::scatter::AIR_CLEAR) {
+    if ctx.on_pad(x, y) || ctx.road_reach(x, y) < LAT_FENCE || !ctx.air_clear(x, y, crate::scatter::AIR_CLEAR) {
         return None;
     }
     if is_rock {
@@ -813,6 +850,31 @@ fn strip(sc: &mut Scene, own: usize, kind: u8, a: f64, f0: f64, f1: f64, wid: f6
     lay(sc, kind, q.0, q.1, r.0, r.1, wid, tint, 0, street);
 }
 
+// The paving before a public building, from `a0` to `a1`. A strip belongs to the one chunk its middle line is in and is cut off at that
+// chunk's edge, so one as wide as this is laid in parts that meet at the edge; on a slanting lot, which the edge crosses at an angle,
+// in narrow ones.
+fn forecourt(sc: &mut Scene, own: usize, a0: f64, a1: f64) {
+    let p = sc.plots[own];
+    // the coordinate that runs along `a`: its value at a = 0 and which way it goes
+    let along_x = p.fx.abs() < 1.0e-6;
+    let along_y = p.fy.abs() < 1.0e-6;
+    let mut a = a0;
+    while a < a1 - 0.5 {
+        let mut end = a1;
+        if along_x || along_y {
+            let base = if along_x { p.x } else { p.y };
+            let way = if along_x { -p.fy } else { p.fx };
+            let here = (base + (a + 0.01) * way) / CHUNK;
+            let next = if way > 0.0 { here.floor() + 1.0 } else { here.ceil() - 1.0 };
+            end = end.min((next * CHUNK - base) / way);
+        } else {
+            end = end.min(a + 32.0);
+        }
+        strip(sc, own, PROP_DRIVE, (a + end) * 0.5, p.front_b, p.edge, end - a);
+        a = end;
+    }
+}
+
 // Flat ground work of house `own` along `a`, `wid` deep, at `f`.
 fn patch(sc: &mut Scene, own: usize, kind: u8, a: f64, f: f64, len: f64, wid: f64) {
     let p = sc.plots[own];
@@ -835,6 +897,12 @@ fn plot_props(ctx: &Ctx, sc: &mut Scene, k: usize) {
     let p = sc.plots[k];
     let hx = p.hx;
     let hy = p.hy;
+    if p.civic != 0 {
+        // Paved forecourt. No garden fence, shrub or residential driveway across the bays.
+        let width = if p.civic == worldgen::civic::FIRE { p.w - 20.0 } else { 144.0 };
+        forecourt(sc, k, p.shift - width * 0.5, p.shift + width * 0.5);
+        return;
+    }
     let front = front_style(&p);
     let side = side_style(&p);
     let paint = (draw(p.street, 3, 309) * 3.0) as u8;
@@ -883,7 +951,9 @@ fn plot_props(ctx: &Ctx, sc: &mut Scene, k: usize) {
         if p.yard > 0.0 {
             front_line(ctx, sc, k, front, p.left, p.right, paint);
         }
-        boundary(ctx, sc, k, side, p.left, p.back, p.right, p.back, wood);
+        if p.own_back {
+            boundary(ctx, sc, k, side, p.left, p.back, p.right, p.back, wood);
+        }
         if p.own_left {
             boundary(ctx, sc, k, side, p.left, p.back, p.left, to, wood);
         }
@@ -1045,15 +1115,15 @@ fn lattice_props(ctx: &Ctx, sc: &mut Scene) {
         let side = if draw(hx, hy, 333) < 0.5 { 1.0 } else { -1.0 };
         if draw(hx, hy, 334) < 0.22 {
             let t = 340.0;
-            verge(ctx, sc, PROP_HYDRANT, ax + dx * t + nx * side * 160.0, ay + dy * t + ny * side * 160.0, dx, dy, 14.0, 0, 0);
+            verge(ctx, sc, PROP_HYDRANT, ax + dx * t + nx * side * LAT_POST, ay + dy * t + ny * side * LAT_POST, dx, dy, 14.0, 0, 0);
         }
         if draw(hx, hy, 335) < 0.16 {
             let t = 640.0;
-            verge(ctx, sc, PROP_BENCH, ax + dx * t + nx * side * 170.0, ay + dy * t + ny * side * 170.0, -nx * side, -ny * side, 20.0, 1, 0);
+            verge(ctx, sc, PROP_BENCH, ax + dx * t + nx * side * LAT_BENCH, ay + dy * t + ny * side * LAT_BENCH, -nx * side, -ny * side, 20.0, 1, 0);
         }
         if draw(hx, hy, 336) < 0.16 {
             let t = 800.0;
-            verge(ctx, sc, PROP_SIGN, ax + dx * t - nx * side * 160.0, ay + dy * t - ny * side * 160.0, dx, dy, 8.0, 1 + (draw(hx, hy, 337) * 2.0) as u8, 0);
+            verge(ctx, sc, PROP_SIGN, ax + dx * t - nx * side * LAT_POST, ay + dy * t - ny * side * LAT_POST, dx, dy, 8.0, 1 + (draw(hx, hy, 337) * 2.0) as u8, 0);
         }
     }
     // a name sign on one corner of most junctions
@@ -1076,7 +1146,7 @@ fn lattice_props(ctx: &Ctx, sc: &mut Scene) {
             }
             let sx = if draw(x, y, 339) < 0.5 { 1.0 } else { -1.0 };
             let sy = if draw(x, y, 340) < 0.5 { 1.0 } else { -1.0 };
-            verge(ctx, sc, PROP_SIGN, px + sx * 162.0, py + sy * 162.0, 1.0, 0.0, 8.0, 0, x.wrapping_add(y));
+            verge(ctx, sc, PROP_SIGN, px + sx * LAT_CORNER, py + sy * LAT_CORNER, 1.0, 0.0, 8.0, 0, x.wrapping_add(y));
         }
     }
 }

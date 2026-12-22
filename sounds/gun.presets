@@ -1,0 +1,109 @@
+preset pistol
+label 9 mm pistol: short and snappy
+crack 1.2
+blast 0.9
+blast_len 0.085
+bright 1.1
+thump 0.75
+thump_hz 82
+thump_len 0.11
+dirt 2.6
+tail 0.2
+tail_len 0.9
+room 0.45
+slide 0.35
+work_hz 2700
+level 1
+
+preset shotgun
+label Pump shotgun: wide and heavy, then the pump
+crack 0.7
+blast 1.5
+blast_len 0.2
+bright 0.75
+thump 1.4
+thump_hz 52
+thump_len 0.26
+dirt 4
+tail 0.38
+tail_len 1.4
+room 0.6
+slide 0
+work 0.5
+work_at 0.34
+work_long 0.22
+work_hz 1500
+level 0.95
+
+preset rifle
+label .308 rifle: a hard crack and a long roll
+crack 1.6
+blast 1.1
+blast_len 0.13
+thump 1.1
+thump_hz 60
+thump_len 0.2
+dirt 4
+tail 0.45
+tail_len 1.7
+room 0.6
+work 0.3
+work_at 0.5
+work_long 0.4
+level 0.95
+
+preset mosin
+label Mosin-Nagant: the same round, longer barrel, heavy bolt
+crack 1.4
+blast 1.3
+blast_len 0.16
+bright 0.9
+thump 1.3
+thump_hz 54
+thump_len 0.24
+dirt 4.5
+tail 0.5
+tail_len 1.8
+room 0.65
+slide 0
+work 0.45
+work_at 0.45
+work_long 0.5
+work_hz 1750
+level 0.95
+
+preset garand
+label M1 Garand: works itself, hard and quick
+crack 1.5
+blast 1.1
+blast_len 0.12
+thump 1.05
+thump_hz 64
+thump_len 0.18
+dirt 4
+tail 0.42
+tail_len 1.5
+room 0.6
+slide 0.7
+work_hz 2300
+level 0.95
+
+preset winchester
+label Winchester: rounder and softer, then the lever
+crack 1.0
+blast 1.2
+blast_len 0.14
+bright 0.8
+thump 1.2
+thump_hz 58
+thump_len 0.22
+dirt 3.4
+tail 0.4
+tail_len 1.4
+room 0.55
+slide 0
+work 0.45
+work_at 0.2
+work_long 0.4
+work_hz 2500
+level 0.9

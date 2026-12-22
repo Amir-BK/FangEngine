@@ -3,7 +3,7 @@
 // parking lots or roller doors), on the streets of the lattice towns and on those of the organic towns. Every draw is a seeded hash
 // of the piece of street, so the answer does not depend on which chunk asks, on the order the chunks come in, or on any clock.
 //
-// The rules: a car stands 85 to 105 units from the centre line of a lattice street (of an organic one, hw - 48 to hw - 54, inside
+// The rules: a car stands half on the pavement of a lattice street, 10 to either side of the asphalt's edge (of an organic one, hw - 48 to hw - 54, inside
 // its asphalt), along the street, either way round; no two cars closer than CAR_GAP; none near a junction or the end of a street,
 // across another street, on a house, at an airfield, in water or at the spawn point; at most MAX_PER_CHUNK in a chunk.
 
@@ -12,7 +12,7 @@ use worldgen::hash::{hash2, js_round, Key};
 use worldgen::organic::OPiece;
 use worldgen::organic_rng::{js_cos, js_sin};
 use worldgen::rng::MixRng;
-use worldgen::roads::{KIND_STREET, OMT_F};
+use worldgen::roads::{KIND_STREET, OMT_F, ROAD_HW};
 use worldgen::terrain::Ctx;
 
 use crate::carbody;
@@ -30,7 +30,7 @@ pub const CAR_GAP: f64 = 220.0;
 pub const SPAWN_CLEAR: f64 = 450.0 + 90.0;
 
 const SLOT: f64 = 480.0;
-const MIN_HW: f64 = 90.0; // a narrower organic street (a close, a dirt track) has no room for a parked car and a passing one
+const MIN_HW: f64 = ROAD_HW - 5.0; // a narrower organic street (a close, a dirt track) has no room for a parked car and a passing one
 const HOUSE_MARGIN: f64 = 20.0;
 const AIRFIELD_CLEAR: f64 = 300.0;
 const WATER_CLEAR: f64 = 40.0;
@@ -95,9 +95,9 @@ fn lattice_candidates(ctx: &Ctx, x0: f64, y0: f64, out: &mut Vec<Parked>) {
             if !keep {
                 continue;
             }
-            // 240 to 370 along the segment, or 590 to 720: a car length clear of the junction squares, CAR_GAP apart from each other
-            let t = (if slot == 0 { 240.0 } else { 590.0 }) + 130.0 * along;
-            let o = 85.0 + 20.0 * off;
+            // 270 to 375 along the segment, or 600 to 705: a car length clear of the junction squares, CAR_GAP apart from each other
+            let t = (if slot == 0 { 270.0 } else { 600.0 }) + 105.0 * along;
+            let o = ROAD_HW - 10.0 + 20.0 * off;
             let angle = (if horizontal { 0.0 } else { 1.5707963267948966 }) + flip;
             out.push(Parked { x: ax + dx * t - dy * side * o, y: ay + dy * t + dx * side * o, angle: angle, style: style, paint: paint, look: look, rank: rank, n: 0, across: false });
         }

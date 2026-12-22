@@ -6,6 +6,7 @@
 //                                                                      chunks, road grades, pad heights) with the layer on and off
 //   reliefcheck ceiling SEED                                          how high a mountain could go if it had to stay a gentle slope away from
 //                                                                      every lake and road (the reason the layer keeps settlements out)
+//   reliefcheck wet SEED [HALF_KM [CX_KM CY_KM]]                      fails if a road or a house pad stands in a lake (grid and organic towns)
 // Every number is printed as an integer or a fixed-point text built by hand.
 
 use std::time::Instant;
@@ -901,7 +902,8 @@ fn settle(name: &str, half_km: f64, centre_km: [f64; 2]) {
                 // the nearest lifted ground to the disc: from the centre, less the radius
                 let d = (near_height(sh, l.x, l.y, 3.0 * margin + 20000.0) - edge).max(0.0);
                 match l1 {
-                    Some(_) => {
+                    Some(k) => {
+                        let d = (near_height(sh, k.x, k.y, 3.0 * margin + 20000.0) - k.r - 710.0).max(0.0); // (it may have slid elsewhere)
                         lakes_on += 1;
                         l_keep.add(d / relief::LAKE_MARGIN);
                         if d < safe {
@@ -1003,6 +1005,133 @@ fn settle(name: &str, half_km: f64, centre_km: [f64; 2]) {
         println!("RESULT {}: no kept settlement within the safety distance of lifted ground", name);
     } else {
         println!("RESULT {}: {} kept items too close to lifted ground", name, bad);
+        std::process::exit(1);
+    }
+}
+
+// ---------------------------------------------------------------- roads and houses in the water
+
+// The deepest water (Ctx::depth, positive in a lake) at points every 60 units along a line, those inside the chunk at (ox, oy) only.
+fn wettest(c: &Ctx, ox: f64, oy: f64, x0: f64, y0: f64, x1: f64, y1: f64) -> f64 {
+    let len = ((x1 - x0) * (x1 - x0) + (y1 - y0) * (y1 - y0)).sqrt();
+    let n = ((len / 60.0).ceil() as i32).max(1);
+    let mut top = -1.0e9f64;
+    for s in 0..(n + 1) {
+        let f = (s as f64) / (n as f64);
+        let x = x0 + (x1 - x0) * f;
+        let y = y0 + (y1 - y0) * f;
+        if x >= ox && x < ox + CHUNK_F && y >= oy && y < oy + CHUNK_F {
+            top = top.max(c.depth(x, y));
+        }
+    }
+    top
+}
+
+// reliefcheck wet SEED HALF_KM [CX_KM CY_KM]: every lake of a square, and what the chunks round it would draw in its water: roads (the lattice's,
+// an organic town's streets and its gate stubs) and house pads, with grid towns and with organic ones, the mountain layer on. Prints the
+// lakes that hold some and fails if any does.
+fn wet(name: &str, half_km: f64, centre: [f64; 2]) {
+    let seed = seed_of(name, true);
+    let km = 1000.0 * GU;
+    let r0x = ((centre[0] - half_km) * km / REGION).floor() as i32;
+    let r1x = ((centre[0] + half_km) * km / REGION).floor() as i32;
+    let r0y = ((centre[1] - half_km) * km / REGION).floor() as i32;
+    let r1y = ((centre[1] + half_km) * km / REGION).floor() as i32;
+    let mut bad = 0;
+    let t0 = Instant::now();
+    let mut n = 0;
+    for ry in r0y..(r1y + 1) {
+        for rx in r0x..(r1x + 1) {
+            if lake_for_region(&seed, rx, ry).is_some() {
+                n += 1;
+            }
+        }
+    }
+    println!("{} regions, {} lakes: {} us a region to place", (r1x - r0x + 1) * (r1y - r0y + 1), n, fx((t0.elapsed().as_micros() as f64) / (((r1x - r0x + 1) * (r1y - r0y + 1)) as f64), 1));
+    for pass in 0..2 {
+        let mut cache = Cache::new();
+        cache.towns.organic = pass == 1;
+        let mut lakes = 0;
+        let mut wet_roads = 0;
+        let mut wet_pads = 0;
+        let mut wet_any = 0;
+        for ry in r0y..(r1y + 1) {
+            for rx in r0x..(r1x + 1) {
+                let l = match lake_for_region(&seed, rx, ry) {
+                    Some(l) => l,
+                    None => continue,
+                };
+                lakes += 1;
+                let mut roads = 0;
+                let mut pads = 0;
+                let mut at = [0.0f64; 2];
+                for cy in ((l.y - l.r) / CHUNK_F).floor() as i32..((l.y + l.r) / CHUNK_F).floor() as i32 + 1 {
+                    for cx in ((l.x - l.r) / CHUNK_F).floor() as i32..((l.x + l.r) / CHUNK_F).floor() as i32 + 1 {
+                        let c = Ctx::new(&seed, &mut cache, cx, cy);
+                        let ox = (cx as f64) * CHUNK_F;
+                        let oy = (cy as f64) * CHUNK_F;
+                        let mut lines: Vec<[f64; 4]> = Vec::new();
+                        for k in 0..c.lat.nseg {
+                            let s = c.lat.seg[k];
+                            lines.push([(s[0] as f64) * OMT_F, (s[1] as f64) * OMT_F, (s[2] as f64) * OMT_F, (s[3] as f64) * OMT_F]);
+                        }
+                        for k in 0..c.opieces.len() {
+                            let p = c.opieces[k];
+                            lines.push([p.x1, p.y1, p.x2, p.y2]);
+                        }
+                        for k in 0..c.ostubs.len() {
+                            let g = c.ostubs[k];
+                            lines.push([g.gx, g.gy, (g.kx as f64) * OMT_F, (g.ky as f64) * OMT_F]);
+                        }
+                        for k in 0..lines.len() {
+                            let s = lines[k];
+                            if wettest(&c, ox, oy, s[0], s[1], s[2], s[3]) > 0.0 {
+                                roads += 1;
+                                at = [(s[0] + s[2]) * 0.5, (s[1] + s[3]) * 0.5];
+                            }
+                        }
+                        // a pad is in the water when a line across it is
+                        for k in 0..c.npads {
+                            let p = c.pads[k];
+                            if wettest(&c, ox, oy, p[0], p[1], p[2], p[3]).max(wettest(&c, ox, oy, p[0], p[3], p[2], p[1])) > 0.0 {
+                                pads += 1;
+                            }
+                        }
+                        for k in 0..c.rpads.len() {
+                            let p = c.rpads[k];
+                            let ux = p[2] * p[4];
+                            let uy = p[3] * p[4];
+                            let vx = -p[3] * p[5];
+                            let vy = p[2] * p[5];
+                            let a = wettest(&c, ox, oy, p[0] - ux - vx, p[1] - uy - vy, p[0] + ux + vx, p[1] + uy + vy);
+                            let b = wettest(&c, ox, oy, p[0] + ux - vx, p[1] + uy - vy, p[0] - ux + vx, p[1] - uy + vy);
+                            if a.max(b) > 0.0 {
+                                pads += 1;
+                            }
+                        }
+                    }
+                }
+                if roads + pads > 0 {
+                    wet_any += 1;
+                    if roads > 0 {
+                        wet_roads += 1;
+                    }
+                    if pads > 0 {
+                        wet_pads += 1;
+                    }
+                    if wet_any <= 12 {
+                        println!("  lake at ({}, {}) radius {}: {} road pieces (one near {}, {}) and {} house pads in the water", fx(l.x, 0), fx(l.y, 0), fx(l.r, 0), roads, fx(at[0], 0), fx(at[1], 0), pads);
+                    }
+                }
+            }
+        }
+        println!("{} towns: {} lakes, {} with a road or a house in the water ({} with roads, {} with house pads)", if pass == 1 { "organic" } else { "grid" }, lakes, wet_any, wet_roads, wet_pads);
+        bad += wet_any;
+    }
+    if bad == 0 {
+        println!("RESULT {}: no road or house stands in a lake", name);
+    } else {
+        println!("RESULT {}: {} lakes hold roads or houses", name, bad);
         std::process::exit(1);
     }
 }
@@ -1547,6 +1676,11 @@ fn main() {
         let cx = if args.len() > 5 { args[4].parse::<f64>().unwrap_or(12.0) } else { 12.0 };
         let cy = if args.len() > 5 { args[5].parse::<f64>().unwrap_or(9.0) } else { 9.0 };
         settle(&name, half, [cx, cy]);
+    } else if args[1] == "wet" {
+        let half = if args.len() > 3 { args[3].parse::<f64>().unwrap_or(15.0) } else { 15.0 };
+        let cx = if args.len() > 5 { args[4].parse::<f64>().unwrap_or(12.0) } else { 12.0 };
+        let cy = if args.len() > 5 { args[5].parse::<f64>().unwrap_or(9.0) } else { 9.0 };
+        wet(&name, half, [cx, cy]);
     } else if args[1] == "shape" {
         shape(&name);
     } else if args[1] == "layer" {
