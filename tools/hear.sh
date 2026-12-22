@@ -33,7 +33,8 @@ build_rattle() { # SUFFIX [compiler flags]
     alloc=$L/alloc/src/lib.rt,core,global std=$L/std/src/lib.rt,core,access,alloc,global,heap,os \
     fang="$W/fang/src/lib.rs",core,std fangsynth="$W/fangsynth/src/lib.rs",core,std,fang rattlib="$W/rattlib/src/lib.rs",core,std,fang \
     worldgen="$W/examples/worldgen/src/lib.rs",core,std flightlib="$W/examples/flightlib/src/lib.rs",core,std,fang \
-    worldlib="$W/examples/worldlib/src/lib.rs",core,std,fang,worldgen,flightlib \
+    survival="$W/examples/survival/src/lib.rs",core,std,fang \
+    worldlib="$W/examples/worldlib/src/lib.rs",core,std,fang,worldgen,flightlib,survival \
     hear="$W/examples/hear/src/main.rs",core,std,fang,fangsynth,rattlib,worldlib
   cp "$W/out" "build/hear-$sfx"
 }
@@ -53,9 +54,10 @@ if [ $BUILD = 1 ]; then
   lib rattlib rattlib/src/lib.rs $X & b=$!
   lib worldgen examples/worldgen/src/lib.rs & c=$!
   lib flightlib examples/flightlib/src/lib.rs $X & d=$!
-  wait $a; wait $b; wait $c; wait $d
+  lib survival examples/survival/src/lib.rs $X & e=$!
+  wait $a; wait $b; wait $c; wait $d; wait $e
   X="$X --extern worldgen=build/libworldgen.rlib"
-  lib worldlib examples/worldlib/src/lib.rs $X --extern flightlib=build/libflightlib.rlib
+  lib worldlib examples/worldlib/src/lib.rs $X --extern flightlib=build/libflightlib.rlib --extern survival=build/libsurvival.rlib
   rustc $F $X --extern fangsynth=build/libfangsynth.rlib --extern rattlib=build/librattlib.rlib --extern worldlib=build/libworldlib.rlib -o build/hear-rustc examples/hear/src/main.rs
 fi
 
