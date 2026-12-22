@@ -111,14 +111,14 @@ The author cannot hear, so every sound is also text. Calls, in the style of the 
 | `app.load_sound("x.wav") -> Sound` | a 16-bit PCM WAV; a bad file is a clear error and exit 2 |
 
 The mix is mono, 44100 Hz, 735 samples a script frame; whole-number sums, so a script gives the same bytes in every rustc and Rattle
-build. Text: one `sound frame= name= length= peak= loudness= hz=` line for each start and `stop` for each end, all measured from the
+build. Text: one `sound frame= name= length= peak= loudness= hz=` line for each start (and `stop` when a call ends something), all measured from the
 samples (peak and the loudest 50 ms in percent of full scale, frequency from the zero crossings); `playing` lines in `look`;
 `expect sound.coin 3` counts starts and `expect playing.engine true` asks what sounds now; `--run S --wav F` writes the whole mix, and
 the last line gains `sounds=` and a hash. Warnings: `too loud` (the sum is cut off), `silent`, `started every frame` (5 frames in a
 row). A sound starts at most once a frame, at most 32 play at a time.
 
 The device is `fangsound`, a crate of its own behind three `Backend` methods that do nothing by default: winmm on Windows, fed from the
-frame loop with 60 ms queued, no thread and no lock. `FANG_SOUND=0` opens none, `FANG_SOUND_VOLUME=0` sends zeros, and a hidden
+frame loop to stay 60 ms ahead of the play position, no thread and no lock. `FANG_SOUND=0` opens none, `FANG_SOUND_VOLUME=0` sends zeros, and a hidden
 window always sends zeros. A program that makes no sound prints what it printed before.
 
 Left out: Linux output (the WSL distro has no libasound to try a `dlopen` against, and untried device code is worse than none), stereo and

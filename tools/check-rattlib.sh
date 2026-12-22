@@ -80,11 +80,12 @@ if [ $BUILD = 1 ]; then
 fi
 
 for ex in $EXAMPLES; do
+  rm -f "$O/$ex.wav" "$O/$ex-rustc.wav"   # a run that stops early writes none, and an old one must not stand in
   run build/$ex-rustc $ex "$O/$ex-rustc.txt" || fail "$ex: exit status not 0"
-  [ "$ex" = rattlibcheck ] || cp "$O/$ex.wav" "$O/$ex-rustc.wav"
+  [ ! -f "$O/$ex.wav" ] || cp "$O/$ex.wav" "$O/$ex-rustc.wav"
   run build/$ex-rustc $ex "$O/$ex-again.txt" || true
   cmp -s "$O/$ex-rustc.txt" "$O/$ex-again.txt" || fail "$ex: two runs differ (compare $O/$ex-rustc.txt and $O/$ex-again.txt)"
-  [ "$ex" = rattlibcheck ] || cmp -s "$O/$ex-rustc.wav" "$O/$ex.wav" || fail "$ex: two runs give different sound (compare $O/$ex-rustc.wav and $O/$ex.wav)"
+  [ ! -f "$O/$ex-rustc.wav" ] || cmp -s "$O/$ex-rustc.wav" "$O/$ex.wav" || fail "$ex: two runs give different sound (compare $O/$ex-rustc.wav and $O/$ex.wav)"
   if [ "$ex" = rattlibcheck ]; then
     [ "$(tail -1 "$O/$ex-rustc.txt")" = "ALL PASS" ] || fail "$ex: not ALL PASS"
     echo "== $ex: $(grep -c '^PASS' "$O/$ex-rustc.txt") PASS"
@@ -104,8 +105,9 @@ run_vk() { # BINARY OUTFILE (what fangvk says about the device goes to stderr)
   "$1" --run examples/roller/play.txt --wav "$O/vk.wav" > "$2" 2> "$2.log"
 }
 if [ $VK = 1 ]; then
+  rm -f "$O/vk.wav" "$O/vk-sw.wav"
   build/roller-rustc --run examples/roller/play.txt --wav "$O/vk.wav" > "$O/vk-sw.txt" || fail "roller: exit status not 0"
-  cp "$O/vk.wav" "$O/vk-sw.wav"
+  [ ! -f "$O/vk.wav" ] || cp "$O/vk.wav" "$O/vk-sw.wav"
   run_vk build/rollervk-rustc "$O/vk-rustc.txt" || fail "rollervk: exit status not 0 (see $O/vk-rustc.txt.log)"
   run_vk build/rollervk-rustc "$O/vk-again.txt" || true
   cmp -s "$O/vk-rustc.txt" "$O/vk-again.txt" || fail "rollervk: two runs differ"

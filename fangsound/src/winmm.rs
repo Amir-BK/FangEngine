@@ -1,11 +1,12 @@
 // The default output through winmm's waveOut: hand-written declarations (mmeapi.h) and a ring of short buffers. The frame loop
-// asks how much is wanted to have QUEUE buffers waiting, mixes that and hands it over; a buffer the driver has played is marked
-// done in its header, which is read on the next frame. A frame that is late by less than what is queued is not heard; a later one
-// leaves a gap, and the sound goes on.
+// asks how much is wanted to have TARGET samples ahead of the device's play position, mixes that and hands it over; a buffer
+// the driver has played is marked done in its header, which is read on the next frame. A frame that is late by less than what is
+// ahead is not heard; a later one leaves a gap, and the sound goes on.
 
 const BUFFER: usize = 441; // samples: 10 ms
-const BUFFERS: usize = 8;
-const QUEUE: usize = 6; // buffers kept waiting: a new sound is heard about 60 ms later
+const BUFFERS: usize = 16;
+const TARGET: usize = 6 * BUFFER; // kept ahead of the play position: a new sound is that much late, 60 ms
+const MOST_QUEUED: usize = 9; // whatever the position says, no more than this many buffers wait
 
 const WAVE_MAPPER: u32 = u32::MAX; // the default device
 const WAVE_FORMAT_PCM: u16 = 1;
@@ -86,7 +87,7 @@ impl Out {
         if unsafe { waveOutOpen(&mut device, WAVE_MAPPER, &format, 0, 0, CALLBACK_NULL) } != 0 {
             return None;
         }
-        let mut o = Out { device: device, headers: Vec::new(), data: vec![0i16; BUFFER * BUFFERS], busy: [false; BUFFERS], waiting: Vec::new(), failed: false, written: 0, dry: 0, ahead: 0, least: (BUFFER * QUEUE) as u64, frames: 0 };
+        let mut o = Out { device: device, headers: Vec::new(), data: vec![0i16; BUFFER * BUFFERS], busy: [false; BUFFERS], waiting: Vec::new(), failed: false, written: 0, dry: 0, ahead: 0, least: TARGET as u64, frames: 0 };
         let base = o.data.as_mut_ptr();
         for i in 0..BUFFERS {
             // SAFETY: piece i lies inside `data`
@@ -129,19 +130,24 @@ impl Out {
         if n == 0 && self.written > 0 {
             self.dry += 1;
         }
+        // What is not yet played. The driver marks buffers done late, so the play position is the closer figure; where it
+        // says more than the buffers that wait hold (or says nothing), the buffers are believed.
+        let mut unplayed = n * BUFFER;
         let mut time = Time { kind: TIME_SAMPLES, value: 0, rest: 0 };
         // SAFETY: a valid device and out pointer of the size given
         if unsafe { waveOutGetPosition(self.device, &mut time, std::mem::size_of::<Time>() as u32) } == 0 && time.kind == TIME_SAMPLES {
             // the position is 32 bits and wraps after a day
             let ahead = (self.written as u32).wrapping_sub(time.value) as u64;
             if ahead <= (BUFFER * BUFFERS) as u64 {
+                unplayed = unplayed.min(ahead as usize);
                 self.ahead = self.ahead.max(ahead);
                 if self.frames > 30 {
                     self.least = self.least.min(ahead);
                 }
             }
         }
-        let want = if n < QUEUE { (QUEUE - n) * BUFFER } else { 0 };
+        let short = TARGET.saturating_sub(unplayed);
+        let want = ((short + BUFFER - 1) / BUFFER).min(MOST_QUEUED.saturating_sub(n)) * BUFFER;
         Some(want.saturating_sub(self.waiting.len()))
     }
 

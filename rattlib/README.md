@@ -378,7 +378,8 @@ first frame it was drawn in; a thing that was visible once never gets them. The 
 ## Other ways to run
 
 - `build/mygame-rustc --help`: the keys your program asks about in its first frame, its state values and names.
-- No argument: speaks FANG v2 on stdin and stdout, for the bridge page (`bridge/README.md`). Text then goes to stderr.
+- No argument: speaks FANG v2 on stdin and stdout, for the bridge page (`bridge/README.md`). Text then goes to stderr. (A Windows
+  program of a `rattlib_vk` game opens its window instead.)
 - **Vulkan and a window**: change `App::new(` to `rattlib_vk::app(` (no other line changes), build the same way, then
   `build/mygame-rustc --run ...` draws offscreen with Vulkan and `build/mygame-rustc --window` opens a window (Linux; it needs
   libvulkan and a display). The text is the same as without Vulkan; only `pixels=` differs. In a window Escape quits, and mouse

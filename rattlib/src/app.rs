@@ -519,7 +519,15 @@ impl App {
     fn help(&mut self) {
         let mut text = String::new();
         text.push_str(&format!("usage: {} [--run SCRIPT | --window | --help]\n", self.title));
-        text.push_str("  (no argument)  speaks FANG v2 on stdin and stdout, for the bridge page\n");
+        let windowed = match self.backend.as_ref() {
+            Some(b) => b.window_by_default(),
+            None => false,
+        };
+        if windowed {
+            text.push_str("  (no argument)  opens the window\n");
+        } else {
+            text.push_str("  (no argument)  speaks FANG v2 on stdin and stdout, for the bridge page\n");
+        }
         text.push_str("  --run SCRIPT   plays the script with no window and prints text; status 0 when every expect and check held\n");
         text.push_str("  --window       opens a window (only in a program built on rattlib-vk)\n");
         text.push_str("  --help         this text\n");
