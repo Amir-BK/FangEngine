@@ -1,0 +1,53 @@
+# Wins the game: all six coins, the slime flattened on the way, no life lost. One step a line; a frame is 1/60 s.
+wait 1
+expect coins 0
+expect lives 3
+expect slime true
+expect won false
+look
+# over the spikes, taking the coin that hangs above them
+right 36
+right+space 54
+expect coins 1
+expect lives 3
+# down on the slime
+right 2
+right+space 18
+wait 58
+expect slime false
+# the coin it guarded
+right 28
+right+space 60
+expect coins 2
+# back over the spikes
+left 94
+left+space 54
+expect x < 180
+# up the planks: the low one, the middle one, the top one
+right 2
+left+space 20
+wait 11
+expect y 224
+expect coins 3
+right 4
+right+space 46
+expect y 160
+expect coins 4
+left 4
+left+space 46
+expect y 96
+expect coins 5
+look
+# down again, across and up to the flag, which the last coin opens
+right 42
+right+space 60
+right 4
+right+space 32
+expect coins 6
+expect won false
+right 16
+wait 30
+expect won true
+expect lives 3
+print
+look
