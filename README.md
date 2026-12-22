@@ -2,15 +2,56 @@ Hey Claude, make a game engine using Anthropic's new Rattle programming language
 
 # FangEngine
 
-Fang is a minimal software 3D engine, a small three.js-style toolkit, written for
-[Rattle](https://github.com/anthropics/rattle), Anthropic's Rust-like, dependently-typed language.
-It comes with three examples (a 3D asteroids game, an explorable procedural world and a demo
-scene) and a bridge that lets you play them in a browser.
+Fang is a small game engine written for [Rattle](https://github.com/anthropics/rattle), Anthropic's
+Rust-like, dependently-typed language: a software 3D rasterizer, a Vulkan backend, and an endless
+procedural world to walk, drive and fly through. It was built by AI agents, so everything in it can be
+run from a script and checked from text, without anybody looking at a screen.
+
+![A street in a generated town, on the Vulkan backend](docs/top-street.jpg)
+![The An-2 on its circuit, under volumetric clouds](docs/top-flight.jpg)
+![The same flight at dusk](docs/top-dusk.jpg)
+
+## What it does now
+
+- **One source, two compilers.** The code is Rattle's Rust dialect. The Rattle compiler and `rustc`
+  build it unchanged and give byte-identical frames on scripted runs.
+- **Proved.** Everything except the Vulkan backend is proved memory-safe by Rattle with no annotations.
+  One crate goes further and proves gameplay rules with contracts ([below](#proved-gameplay-rules-examplesrules)).
+- **An endless world from a seed:** terrain, three biomes, lakes, towns on a road network, mountain
+  ranges, airfields. The generator is ported from a JavaScript game and checked value by value against it.
+- **A long view:** real geometry to 720 m, then ray-marched terrain to 42 km with stand-in forests to
+  24 km, houses to 12 km, roads and runways ([Flying](#flying-an-an-2-airfields-and-a-far-view)).
+- **A look without texture files:** sun shadows, surface patterns computed in shaders, swaying grass,
+  kerbs and crossings, volumetric clouds, and a day that runs into a night with street lamps and lit windows.
+- **Things to do:** fly an Antonov An-2 with a flight model that stalls, drive the cars parked in the
+  towns, walk into furnished houses, or stand against 3,000 animated zombies drawn as instances.
+- **On the GPU:** Vulkan through Rattle's C interface with hand-written bindings, GLSL or HLSL shaders,
+  and compute shaders (flocks of up to 16,384 birds). A native Windows build opens its own window.
+- **Other examples:** 3D asteroids playable in a browser, and 2D lighting with radiance cascades.
+
+Most of the newer features are behind switches and off by default; each section below names its
+switch. To try the lot on Windows: `tools\fly.cmd FANG_VK_LOOK=1 FANG_VK_CLOUDS=1 FANG_CARS=1 FANG_HOUSES=1`.
+
+## Built by agents, checked without eyes
+
+The project is also a test of how agents build software together.
+
+- **Every run is a script.** A game never reads a clock: a list of key presses always gives the same
+  frames, on every compiler, so an agent can replay any moment and compare.
+- **Checks instead of looking.** Popping at the edge of the view, frame times in flight, take-offs
+  and landings on six seeds, parked cars, walks through 16 houses: each is a shell script that prints
+  PASS or FAIL. `tools/check-all.sh` runs the whole matrix in about four minutes.
+- **Agents in parallel.** Each agent works in its own checkout with its own build folder, nothing
+  opens a visible window, and shared resources queue behind locks ([AGENTS.md](AGENTS.md)).
+- **rattlib** ([rattlib/README.md](rattlib/README.md)) is the same idea as a library, in raylib's
+  spirit, for a program that cannot see the screen: you draw by name, play from a script, and read
+  text that says what is on the screen and what looks wrong.
+
+Earlier pictures, from the software renderer:
 
 ![Title screen](docs/title.png)
 ![Gameplay](docs/gameplay.png)
 ![Procedural world](docs/world-town.png)
-![The same world in the richer look of the Vulkan backend](docs/look-street.png)
 
 ## Status: no mistakes (so far)
 
