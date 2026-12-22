@@ -144,7 +144,7 @@ fn session(t: &mut Tally, dir: &str) {
     });
     g.editor.open(&file, START);
     let said = tell(&mut g, "edits");
-    t.check(has(&said, "1 edits (1 remove, 0 place lines), 0 changes not saved") && has(&said, "start.txt"), "console: edits: how many, how many changes are not saved, which file");
+    t.check(has(&said, "1 edit (1 remove, 0 place lines), 0 changes not saved") && has(&said, "start.txt"), "console: edits: how many, how many changes are not saved, which file");
 
     // what
     let (eye, to) = down_on(&tree);
@@ -302,7 +302,24 @@ fn refusals(t: &mut Tally, dir: &str) {
     let undo = tell(&mut g, "undo");
     let count = tell(&mut g, "edits");
     let both = "the edits are for dead-signal grid, this is dead-signal organic";
-    t.check(has(&place, both) && has(&remove, both) && has(&undo, both) && has(&count, "1 edits") && g.editor.text() == text, "console: another world than the text's: editing is refused with both names");
+    t.check(has(&place, both) && has(&remove, both) && has(&undo, both) && has(&count, "1 edit") && g.editor.text() == text, "console: another world than the text's: editing is refused with both names");
+}
+
+// The view after a teleport is the new one at once, though no frame has been drawn: a script goes on from there.
+fn after_teleport(t: &mut Tally) {
+    let mut g = game(false, true);
+    g.update(&Input::idle(1.0 / 60.0));
+    let old = g.view().0;
+    let (x, y) = open_ground(&mut g);
+    let went = g.teleport(x, y, 0.0);
+    let (eye, dir) = g.view();
+    let here = (eye[0] - x).abs() < 200.0 && (eye[1] - y).abs() < 200.0 && ((old[0] - x).abs() > 300.0 || (old[1] - y).abs() > 300.0);
+    let said = editor::command(&mut g, "place rock", eye, dir).unwrap_or(Vec::new());
+    let near = match g.world.edits.places.last() {
+        Some(p) => (p.x - x).abs() < 1500.0 && (p.y - y).abs() < 1500.0,
+        None => false,
+    };
+    t.check(went && here && said.len() == 1 && near, "console: after a teleport what is placed lands where the new view looks");
 }
 
 // What is behind a house is not taken, a look at the ground takes what is near, and a car the player took is not there.
@@ -332,6 +349,14 @@ fn looking(t: &mut Tally) {
     let said = say(&mut g, "what", [o.x - d, o.y, o.z0 + 90.0], [o.x + d, o.y, rock + 8.0]);
     let over = say(&mut g, "what", [o.x + d, o.y, rock + 500.0], [o.x + d, o.y, rock]);
     t.check(has(&said, "nothing there: a house at ") && has(&over, "rock at "), "console: a rock behind a house is not found; from above it is");
+    // a place at a wall is in front of it, on the side looked from; from straight above there is no such side
+    let wall = say(&mut g, "place car sedan", [o.x - d - 300.0, o.y, o.z0 + 90.0], [o.x, o.y, o.z0 + 60.0]);
+    let p = g.world.edits.places[g.world.edits.places.len() - 1];
+    let (px, py) = (p.x - o.x, p.y - o.y);
+    let clear = (px * o.ux + py * o.uy).abs() >= o.hu + 70.0 || (py * o.ux - px * o.uy).abs() >= o.hv + 70.0;
+    t.check(has(&wall, ": adds 1") && p.kind == edits::CAR && clear && px < 0.0 && px > -d - 300.0, "console: a car placed at a wall stands in front of it, clear of the house");
+    let roof = say(&mut g, "place bin", [o.x, o.y, o.z0 + 900.0], [o.x, o.y, o.z0]);
+    t.check(has(&roof, "looking at a house"), "console: straight down on a roof there is no place");
 
     let (x, y) = open_ground(&mut g);
     let _ = tell(&mut g, &format!("place rock {} {}", x, y));
@@ -418,6 +443,7 @@ pub fn run(t: &mut Tally) {
     words(t, &mut g);
     session(t, &dir);
     refusals(t, &dir);
+    after_teleport(t);
     looking(t);
     close_pair(t);
     view(t);

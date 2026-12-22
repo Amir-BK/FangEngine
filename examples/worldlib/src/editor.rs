@@ -16,7 +16,6 @@ const NEAR: f64 = 60.0; // a look at the ground takes the thing this near
 const SEARCH: f64 = 2000.0; // how far the nearest of a kind is named when a removal takes nothing
 const METRES: f64 = 0.03; // of a game unit
 
-// (The HUD's font has no brackets: what may be left out is said in words.)
 const HELP: [&str; 8] = [
     "place THING X Y turn D size S paint N    all after THING may be left out, no X Y: where you look",
     "  THING: tree pine/leafy/autumn/cypress/cactus, rock, car sedan/pickup, lamp, mailbox, bin,",
@@ -328,6 +327,46 @@ fn look(game: &mut Game, chunks: &mut Chunks, kind: Option<u8>, eye: [f64; 3], d
     Seen { thing: thing, point: point, house: house < ground }
 }
 
+// How far from a wall a thing of a kind is put.
+fn clearance(kind: u8) -> f64 {
+    match kind {
+        edits::CAR => 75.0,
+        edits::SHED => 60.0,
+        edits::TREE | edits::ROCK => 40.0,
+        _ => 30.0,
+    }
+}
+
+// Is a place inside a house of the listed chunks, or nearer to its walls than `gap`?
+fn at_house(chunks: &Chunks, x: f64, y: f64, gap: f64) -> bool {
+    for i in 0..chunks.list.len() {
+        for o in chunks.list[i].houses.iter() {
+            let dx = x - o.x;
+            let dy = y - o.y;
+            if (dx * o.ux + dy * o.uy).abs() < o.hu + gap && (dy * o.ux - dx * o.uy).abs() < o.hv + gap {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+// A place in front of the house that was looked at at `p`, on the eye's side; None if there is none (straight down, or from indoors).
+fn before_house(chunks: &Chunks, p: [f64; 3], eye: [f64; 3], gap: f64) -> Option<(f64, f64)> {
+    let dx = eye[0] - p[0];
+    let dy = eye[1] - p[1];
+    let d = (dx * dx + dy * dy).sqrt();
+    let mut s = 0.0;
+    while s < d {
+        let (x, y) = ((p[0] + dx / d * s).round(), (p[1] + dy / d * s).round());
+        if !at_house(chunks, x, y, gap) {
+            return Some((x, y));
+        }
+        s += 5.0;
+    }
+    None
+}
+
 fn sky() -> String {
     String::from("you are looking at the sky")
 }
@@ -439,6 +478,15 @@ impl Editor {
             };
             x = at[0].round();
             y = at[1].round();
+            if seen.house {
+                match before_house(&chunks, at, eye, clearance(p.kind)) {
+                    Some(v) => {
+                        x = v.0;
+                        y = v.1;
+                    }
+                    None => return Err(String::from("you are looking at a house: no room for it there")),
+                }
+            }
         }
         let mut out = String::new();
         for i in 0..words.len() {
@@ -616,7 +664,8 @@ impl Editor {
     fn count(&self) -> Result<String, String> {
         let e = parsed(&self.lines)?;
         let file = if self.file.len() == 0 { String::from("no file yet") } else { format!("file {}", self.file) };
-        Ok(format!("{} edits ({} remove, {} place lines), {}, {}", e.removals.len() + e.places.len(), e.removals.len(), e.places.len(), self.not_saved(), file))
+        let n = e.removals.len() + e.places.len();
+        Ok(format!("{} edit{} ({} remove, {} place lines), {}, {}", n, if n == 1 { "" } else { "s" }, e.removals.len(), e.places.len(), self.not_saved(), file))
     }
 
     fn run(&mut self, game: &mut Game, w: &[&str], eye: [f64; 3], dir: [f64; 3]) -> Vec<String> {

@@ -247,9 +247,10 @@ impl Game {
     }
 
     // The eye and the direction the picture is drawn with, in game units (x east, y south, height): update()'s, whoever's camera it was
-    // (free flight, the boom, a car's, the plane's, over the shoulder); before the first frame the camera as it was put.
+    // (free flight, the boom, a car's, the plane's, over the shoulder); before the first frame, and after a teleport until
+    // the next one, the camera as it was put.
     pub fn view(&self) -> ([f64; 3], [f64; 3]) {
-        let (eye, q) = if self.seconds == 0.0 {
+        let (eye, q) = if self.seconds == 0.0 || self.snap {
             let qy = Quat::from_axis_angle(Vec3::new(0.0, 1.0, 0.0), self.cam.yaw);
             let qx = Quat::from_axis_angle(Vec3::new(1.0, 0.0, 0.0), self.cam.pitch);
             ([self.cam.x, self.cam.y, self.cam.alt], qy.mul(qx).normalized())
