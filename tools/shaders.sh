@@ -1,7 +1,7 @@
 #!/bin/bash
-# Compiles the shaders in fangvk/shaders to SPIR-V with glslangValidator (Vulkan 1.0 target) and writes the words as Rust arrays
-# to fangvk/src/spv.rs, which is committed so that a normal build does not need glslang. GLSL is NAME.STAGE; HLSL is
-# NAME.STAGE.hlsl (glslang's HLSL front end, entry point main). Both give NAME_STAGE, so having both is an error. Run on Linux (WSL):
+# Compiles fangvk/shaders/*.{vert,frag} to SPIR-V with glslangValidator (Vulkan 1.0 target) and writes the words as Rust arrays
+# to fangvk/src/spv.rs, which is committed so that a normal build does not need glslang. Run on Linux (WSL):
+# HLSL sources are NAME.STAGE.hlsl (glslang's HLSL front end, entry point main). Both give NAME_STAGE, so having both is an error.
 #   bash tools/shaders.sh        (needs: apt-get install glslang-tools)
 set -euo pipefail
 P=$(cd "$(dirname "$0")/.." && pwd)
@@ -10,6 +10,7 @@ trap 'rm -rf "$T"' EXIT
 OUT=$P/fangvk/src/spv.rs
 # HLSL sources (*.STAGE.hlsl): checked before spv.rs is touched
 shopt -s nullglob
+LC_ALL=C
 HLSL=("$P"/fangvk/shaders/*.{vert,frag}.hlsl)
 shopt -u nullglob
 for h in "${HLSL[@]}"; do

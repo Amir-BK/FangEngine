@@ -12,7 +12,8 @@
 // order and stored as they are made, so dropping a Gpu (also one whose creation failed half way) destroys exactly what exists.
 // Tuning from the environment: FANG_VK_VALIDATE=1 enables the Khronos validation layer (messages go to stderr and are
 // counted), FANG_VK_MSAA=1|2|4|8 asks for a sample count, FANG_VK_DEVICE=n picks a physical device, FANG_VK_STAGING=1
-// forces static meshes through a staging buffer even where they could be written directly. The window (xcb, or Win32) is made by
+// forces static meshes through a staging buffer even where they could be written directly, FANG_VK_HLSL=1 takes the sky from its
+// HLSL port. The window (xcb, or Win32) is made by
 // fangvk::window; this module only gets its connection and id.
 
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -1341,9 +1342,17 @@ impl Gpu {
         self.modules[0] = self.shader_module(&spv::WORLD_VERT)?;
         self.modules[1] = self.shader_module(&spv::WORLD_FRAG)?;
         // FANG_VK_HLSL=1: the sky from its HLSL port (the far pass shares the vertex module)
-        let hlsl = matches!(std::env::var("FANG_VK_HLSL").as_deref(), Ok("1"));
-        self.modules[2] = self.shader_module(if hlsl { &spv::SKY_HLSL_VERT[..] } else { &spv::SKY_VERT[..] })?;
-        self.modules[3] = self.shader_module(if hlsl { &spv::SKY_HLSL_FRAG[..] } else { &spv::SKY_FRAG[..] })?;
+        let hlsl = match std::env::var("FANG_VK_HLSL") {
+            Ok(v) => v == "1",
+            Err(_) => false,
+        };
+        if hlsl {
+            self.modules[2] = self.shader_module(&spv::SKY_HLSL_VERT)?;
+            self.modules[3] = self.shader_module(&spv::SKY_HLSL_FRAG)?;
+        } else {
+            self.modules[2] = self.shader_module(&spv::SKY_VERT)?;
+            self.modules[3] = self.shader_module(&spv::SKY_FRAG)?;
+        }
         self.modules[4] = self.shader_module(&spv::HUD_VERT)?;
         self.modules[5] = self.shader_module(&spv::HUD_FRAG)?;
         self.modules[6] = self.shader_module(&spv::HORDE_VERT)?;
