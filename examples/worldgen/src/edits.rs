@@ -280,6 +280,7 @@ pub fn read(text: &str) -> (Edits, Vec<(u32, String)>) {
     let mut line = 0u32;
     let mut has_world = false;
     let mut tried_world = false;
+    let mut said_first = false;
     let mut full = false;
     for raw in text.lines() {
         line += 1;
@@ -308,9 +309,9 @@ pub fn read(text: &str) -> (Edits, Vec<(u32, String)>) {
             e.organic = organic;
             continue;
         }
-        if !tried_world {
+        if !tried_world && !said_first {
             errors.push((line, format!("expected 'world SEED grid|organic' first, found '{}'", code.trim())));
-            tried_world = true; // said once
+            said_first = true;
         }
         if w[0] != "remove" && w[0] != "place" {
             errors.push((line, format!("expected 'remove' or 'place', {}", found(&w, 0))));
@@ -335,7 +336,7 @@ pub fn read(text: &str) -> (Edits, Vec<(u32, String)>) {
             }
         }
     }
-    if !has_world && !tried_world {
+    if !has_world && !tried_world && !said_first {
         errors.push((line.max(1), String::from("expected a 'world SEED grid|organic' line, found none")));
     }
     (e, errors)

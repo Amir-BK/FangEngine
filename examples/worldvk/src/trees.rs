@@ -103,6 +103,7 @@ struct Group {
 pub struct TreeField {
     kind: usize, // 0 trees, 1 houses, 2 road strips
     organic: bool,
+    edits: u32, // World::edits_stamp of the tiles
     pub radius: f64, // game units
     roads_radius: f64, // game units: kind 2 builds the ordinary roads of the tiles within this, the airfields only beyond
     pub clear_air: bool, // kind 0: leave the spots near an airfield's surfaces free, as the chunks do (on; a tile waits for its airfields)
@@ -273,6 +274,7 @@ impl TreeField {
         TreeField {
             kind: kind,
             organic: false,
+            edits: 0,
             radius: radius,
             roads_radius: rkm * 1000.0 / 0.03,
             clear_air: true,
@@ -402,13 +404,14 @@ impl TreeField {
         let t0 = Instant::now();
         self.frames += 1;
         let seed = game.world.seed;
-        if !self.seeded || seed.sh != self.sh || seed.relief != self.relief || game.world.organic != self.organic {
+        if !self.seeded || seed.sh != self.sh || seed.relief != self.relief || game.world.organic != self.organic || game.world.edits_stamp != self.edits {
             for s in 0..self.tiles.len() {
                 self.release(gpu, s);
             }
             self.sh = seed.sh;
             self.relief = seed.relief;
             self.organic = game.world.organic;
+            self.edits = game.world.edits_stamp;
             self.seeded = true;
             self.scanned = false;
         }

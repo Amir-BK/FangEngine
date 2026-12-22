@@ -30,7 +30,9 @@
 // exact.
 
 use worldgen::airfield::Airfield;
+use fang::color::Color;
 use worldgen::biome::{biome_weights, field_weights, DESERT, SWAMP, TEMPERATE};
+use worldgen::edits;
 use worldgen::hash::{roll, Seed};
 use worldgen::noise::{exp, smooth, soft_min};
 use worldgen::organic::{lot_pad, rpad_distance, town_gates, OGate};
@@ -39,12 +41,12 @@ use worldgen::roads::{build_lattice, dir_x, dir_y, floor_div, lot_at, organic_ra
 use worldgen::terrain::{altitude_with, hills_raw, pad_distance, rect_distance, spawn_mask, Cache, BANK, FLAT_ROAD, FLAT_WATER, GUARD, HILL_CAP, NODE, REACH, TOUCH_BANK};
 use worldgen::trees::{tree_style, PINE};
 use worldgen::water::{depth, Field};
-use worldgen::zones::{chunk_biome, forest_chunk, lake_for_region, spot_biome, zone_factor, Lobes, REGION, ZONE_FOREST, ZONE_LAKE, ZONE_PLAIN};
+use worldgen::zones::{chunk_biome, forest_chunk, lake_for_region, lakes_near, spot_biome, zone_factor, zone_for_chunk, Lobes, REGION, ZONE_FOREST, ZONE_LAKE, ZONE_PLAIN};
 
 use crate::chunk::{surf, WATER_Y};
 use crate::farmap::Layer;
 use crate::gfx::Pal;
-use crate::scatter::{cactus_chance, cactus_height, far_colour, may_stand, spot_of, steep_at, too_wet, tree_chance, tree_line, AIR_CLEAR, STAND_IN_LIFT};
+use crate::scatter::{cactus_chance, cactus_height, far_colour, may_stand, placed_cell, placed_tree, spot_of, steep_at, too_wet, tree_chance, tree_line, AIR_CLEAR, STAND_IN_LIFT};
 
 pub const TILE_CHUNKS: i32 = 8;
 pub const TILE_GU: f64 = 8000.0; // a tile's side, game units
@@ -194,6 +196,85 @@ pub fn lakes_ready(seed: &Seed, cache: &mut Cache, tx: i32, ty: i32, may_make: &
 // The stand-ins of tile (tx, ty) for a band, appended to `out` (which is cleared first).
 pub fn build_tile(seed: &Seed, cache: &mut Cache, layer: &Layer, pal: &Pal, tx: i32, ty: i32, band: i32, organic: bool, clear_air: bool, out: &mut Vec<TreeInst>) {
     out.clear();
+    generated(seed, cache, layer, pal, tx, ty, band, organic, clear_air, out);
+    if cache.edits.places.len() > 0 {
+        placed(seed, cache, layer, pal, tx, ty, band, out);
+    }
+}
+
+// The stand-in of a tree with its foot at (x, y), on the far map's ground of height `ground`: `height` as drawn, the crown's radius as a
+// share of it, the colour, and the roll that turns it.
+fn stand_in(x: f64, y: f64, ox: f64, oy: f64, ground: f64, height: f64, ratio: f64, col: Color, turn_roll: f64) -> TreeInst {
+    let lx = (x - ox) / SPAN_GU * 65535.0 + 0.5;
+    let lz = (y - oy) / SPAN_GU * 65535.0 + 0.5;
+    let turn = (turn_roll * 256.0) as u32;
+    let shape = ((ratio / 0.6).min(1.0) * 255.0 + 0.5) as u32;
+    TreeInst {
+        x: lx.max(0.0).min(65535.0) as u16,
+        z: lz.max(0.0).min(65535.0) as u16,
+        y: (ground + 0.5).max(0.0).min(65535.0) as u16,
+        w: (turn.min(255) * 256 + shape.min(255)) as u16,
+        r: col.r,
+        g: col.g,
+        b: col.b,
+        size: (height / 3.0 + 0.5).max(1.0).min(255.0) as u8,
+    }
+}
+
+// The trees an edit file places in the tile (by their own place alone), thinned and enlarged by the band as the others are, by a hash of
+// their place; band 0 holds all.
+fn placed(seed: &Seed, cache: &mut Cache, layer: &Layer, pal: &Pal, tx: i32, ty: i32, band: i32, out: &mut Vec<TreeInst>) {
+    let keep_b = band_keep(band);
+    let scale = band_scale(band);
+    let ox = (tx as f64) * TILE_GU;
+    let oy = (ty as f64) * TILE_GU;
+    let mut lobes = Lobes::new();
+    for k in 0..cache.edits.places.len() {
+        let p = cache.edits.places[k];
+        if p.kind != edits::TREE || p.x < ox || p.x >= ox + TILE_GU || p.y < oy || p.y >= oy + TILE_GU {
+            continue;
+        }
+        let cactus = p.variant == edits::TREE_CACTUS;
+        let (gx, gy) = placed_cell(p.x, p.y);
+        if (cactus && band > CACTUS_BAND) || roll(gx, gy, 63) >= keep_b {
+            continue;
+        }
+        let g = match layer.ground_at(p.x, p.y) {
+            Some(g) => g,
+            None => continue,
+        };
+        if cactus {
+            let ch = cactus_height(gx, gy) * p.size;
+            out.push(stand_in(p.x, p.y, ox, oy, g.h, ch * scale, CACTUS_R * p.size / ch, pal.saguaro, roll(gx, gy, 29)));
+            continue;
+        }
+        // a forest's trees are taller: the chunk's own rule in band 0, by the far map's water beyond
+        let cx = edits::chunk_of(p.x);
+        let cy = edits::chunk_of(p.y);
+        let mx = ((cx as f64) + 0.5) * 1000.0;
+        let my = ((cy as f64) + 0.5) * 1000.0;
+        let forest = if band == 0 {
+            let mut water: Vec<[f64; 4]> = Vec::new();
+            let lakes = lakes_near(seed, &mut cache.lakes, cx, cy, &mut water);
+            zone_for_chunk(seed, &lakes, &mut lobes, cx, cy) == ZONE_FOREST
+        } else {
+            let lake = match layer.ground_at(mx, my) {
+                Some(g) => g.low < WATER_Y,
+                None => false,
+            };
+            !lake && forest_chunk(seed, &mut lobes, mx, my)
+        };
+        let (ts, swamp, th, _, _) = placed_tree(p.variant, p.x, p.y, if forest { 1.45 } else { 1.0 }, p.size);
+        let pine = ts.kind == PINE && !swamp;
+        let ratio = if pine { ts.canopy_r / ts.height } else { 0.4 };
+        let lift = if pine { 1.0 } else { STAND_IN_LIFT };
+        let col = far_colour(pal, ts.kind, swamp, ts.tint * lift);
+        out.push(stand_in(p.x, p.y, ox, oy, g.h, th * scale, ratio, col, roll(gx, gy, 29)));
+    }
+}
+
+// The stand-ins of the seed's own trees, less those an edit file removes.
+fn generated(seed: &Seed, cache: &mut Cache, layer: &Layer, pal: &Pal, tx: i32, ty: i32, band: i32, organic: bool, clear_air: bool, out: &mut Vec<TreeInst>) {
     let keep_b = band_keep(band);
     let scale = band_scale(band);
     let ox = (tx as f64) * TILE_GU;
@@ -265,6 +346,7 @@ pub fn build_tile(seed: &Seed, cache: &mut Cache, layer: &Layer, pal: &Pal, tx: 
         ground.add_regional(seed, &mut lobes, &forest);
     }
 
+    let gone = cache.edits.near(ox, oy, ox + TILE_GU, oy + TILE_GU);
     for jj in 0..CELLS {
         for ii in 0..CELLS {
             let gx = tx * CELLS + ii;
@@ -344,20 +426,10 @@ pub fn build_tile(seed: &Seed, cache: &mut Cache, layer: &Layer, pal: &Pal, tx: 
                 ratio = CACTUS_R / ch;
                 col = pal.saguaro;
             }
-            let lx = (x - ox) / SPAN_GU * 65535.0 + 0.5;
-            let lz = (y - oy) / SPAN_GU * 65535.0 + 0.5;
-            let turn = (roll(gx, gy, 29) * 256.0) as u32;
-            let shape = ((ratio / 0.6).min(1.0) * 255.0 + 0.5) as u32;
-            out.push(TreeInst {
-                x: lx.max(0.0).min(65535.0) as u16,
-                z: lz.max(0.0).min(65535.0) as u16,
-                y: (g.h + 0.5).max(0.0).min(65535.0) as u16,
-                w: (turn.min(255) * 256 + shape.min(255)) as u16,
-                r: col.r,
-                g: col.g,
-                b: col.b,
-                size: (height / 3.0 + 0.5).max(1.0).min(255.0) as u8,
-            });
+            if gone.gone(edits::TREE, x, y) {
+                continue;
+            }
+            out.push(stand_in(x, y, ox, oy, g.h, height, ratio, col, roll(gx, gy, 29)));
         }
     }
 }

@@ -39,6 +39,7 @@ use fang::math::{cos, sin, Quat, Vec3};
 use flightlib::model::CameraKind;
 use worldgen::airfield::Airfield;
 use worldgen::biome::{biome_at, biome_name, DESERT, SWAMP};
+use worldgen::edits::Edits;
 use worldgen::roads::{hub, town_at};
 
 use crate::cardrive::KMH_PER_SPEED;
@@ -228,6 +229,15 @@ impl Game {
     // nothing else moves.
     pub fn enable_houses(&mut self) {
         self.world.set_houses(true);
+        let ccx = (self.cam.x / 1000.0).floor() as i32;
+        let ccy = (self.cam.y / 1000.0).floor() as i32;
+        self.world.stream(ccx, ccy, 3, 0);
+    }
+
+    // An edit file's changes (FANG_EDITS=FILE in the binaries, editfile.rs). Every chunk is dropped; the ones round the camera are made
+    // again at once, and nothing else moves.
+    pub fn set_edits(&mut self, edits: Edits) {
+        self.world.set_edits(edits);
         let ccx = (self.cam.x / 1000.0).floor() as i32;
         let ccy = (self.cam.y / 1000.0).floor() as i32;
         self.world.stream(ccx, ccy, 3, 0);

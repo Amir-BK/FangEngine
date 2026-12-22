@@ -310,9 +310,18 @@ pub fn build_with(seed: &Seed, cache: &mut Cache, look: &Look, pal: &Pal, cx: i3
     let mut empty: Vec<(i32, i32)> = Vec::new();
     scatter::add_scatter(&mut b, &ctx, pal, &ch.hn, &mut obs, cx, cy, detail, &mut empty);
     if pal.rich {
-        townprops::add_props_lit(&mut b, &ctx, pal, &ch.hn, &mut obs, &mut ch.keep, &mut ch.lamps, cx, cy, detail); // fences, lamps, gardens
+        let mut moved = townprops::Moved::new();
+        townprops::add_props_lit(&mut b, &ctx, pal, &ch.hn, &mut obs, &mut ch.keep, &mut ch.lamps, &mut moved, cx, cy, detail); // fences, lamps, gardens
         if detail {
+            let n = obs.len();
+            for i in 0..moved.gone.len() {
+                obs.push(moved.gone[i]);
+            }
             scatter::add_bushes(&mut b, &ctx, pal, &ch.hn, &obs, &ch.keep, &empty, cx, cy, ch.forest);
+            obs.truncate(n);
+        }
+        for i in 0..moved.placed.len() {
+            obs.push(moved.placed[i]);
         }
     }
     b.finish();
