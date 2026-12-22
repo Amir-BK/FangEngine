@@ -7,6 +7,9 @@ use survival::bag::Stack;
 use survival::item;
 use survival::loot::REACH;
 
+use crate::character::Boom;
+use crate::character::Character;
+use crate::world::World;
 use crate::shapes::prism;
 use crate::survive::{EventKind, Step, Survival};
 
@@ -58,7 +61,7 @@ impl Survival {
         best
     }
 
-    pub fn loot_step(&mut self, s: &mut Step) {
+    pub fn loot_step(&mut self, s: &Step, _world: &mut World, _ch: &mut Character, _boom: &mut Boom) {
         if !s.keys.interact {
             return;
         }

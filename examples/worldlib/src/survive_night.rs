@@ -7,6 +7,9 @@ use survival::foe;
 use survival::night;
 use survival::senses::Mind;
 
+use crate::character::Boom;
+use crate::character::Character;
+use crate::world::World;
 use crate::clock::Turn;
 use crate::survive::{EventKind, Step, Survival};
 
@@ -24,7 +27,7 @@ impl Night {
 }
 
 impl Survival {
-    pub fn night_step(&mut self, s: &mut Step, turn: Turn) {
+    pub fn night_step(&mut self, _s: &Step, world: &mut World, _ch: &mut Character, _boom: &mut Boom, turn: Turn) {
         let (px, py, pz) = (self.player.x, self.player.y, self.player.z);
         if !self.night.warned && self.clock.hour >= night::WARNING_AT && self.clock.hour < night::NIGHT_FROM {
             self.night.warned = true;
@@ -43,8 +46,8 @@ impl Survival {
                 let x = px + (cos(angle) as f64) * far;
                 let y = py + (sin(angle) as f64) * far;
                 // only onto ground that is loaded
-                if self.foes.awake() < foe::AWAKE_CAP && s.world.has((x / 1000.0).floor() as i32, (y / 1000.0).floor() as i32) {
-                    let z = s.world.footing(x, y);
+                if self.foes.awake() < foe::AWAKE_CAP && world.has((x / 1000.0).floor() as i32, (y / 1000.0).floor() as i32) {
+                    let z = world.footing(x, y);
                     self.foes.spawn(kind, x, y, z, 0.0, Mind::Hunt, true);
                     came += 1;
                 }

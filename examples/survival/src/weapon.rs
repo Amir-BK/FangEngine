@@ -71,7 +71,8 @@ pub fn of_item(held: Option<ItemId>) -> u8 {
 
 // How much a reload puts into the magazine, with `loaded` in it and `reserve` rounds in the bag.
 pub fn reload_amount(w: u8, loaded: u16, reserve: u32) -> u16 {
-    let room = def(w).magazine.saturating_sub(loaded) as u32;
+    let magazine = def(w).magazine;
+    let room = if loaded < magazine { (magazine - loaded) as u32 } else { 0 };
     room.min(reserve) as u16
 }
 

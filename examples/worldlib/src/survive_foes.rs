@@ -7,6 +7,8 @@ use fang::rng::Rng;
 use survival::foe::{self, FoeKind};
 use survival::senses::Mind;
 
+use crate::character::Boom;
+use crate::character::Character;
 use crate::character::BODY_RADIUS;
 use crate::onslaught::{self, Figure};
 use crate::survive::{EventKind, Step, Survival};
@@ -175,7 +177,7 @@ impl Survival {
         }
     }
 
-    pub fn foes_step(&mut self, s: &mut Step) {
+    pub fn foes_step(&mut self, s: &Step, world: &mut World, _ch: &mut Character, _boom: &mut Boom) {
         let dt = s.dt;
         self.foes.noises.clear();
         self.foes.bite_wait = (self.foes.bite_wait - dt).max(0.0);
@@ -273,10 +275,10 @@ impl Survival {
                 z.phase -= z.phase.floor();
             }
             if x != z.x || y != z.y {
-                s.world.collide_circle(&mut x, &mut y, def.radius, z.z, &mut self.scratch);
+                world.collide_circle(&mut x, &mut y, def.radius, z.z, &mut self.scratch);
                 z.x = x;
                 z.y = y;
-                z.z = s.world.stand(x, y, z.z);
+                z.z = world.stand(x, y, z.z);
             }
             self.foes.list[i] = z;
             i += 1;

@@ -246,7 +246,11 @@ impl Daylight {
         let day = std::env::var("FANG_DAY").ok();
         if !look {
             // survival has a clock of its own that reads them too
-            if (time.is_some() || day.is_some()) && !crate::env_on("FANG_SURVIVAL") {
+            let survival = match std::env::var("FANG_SURVIVAL") {
+                Ok(v) => v.trim() == "1",
+                Err(_) => false,
+            };
+            if (time.is_some() || day.is_some()) && !survival {
                 eprintln!("worldvk: FANG_TIME and FANG_DAY need the richer look (FANG_VK_LOOK=1)");
             }
             return d;

@@ -7,6 +7,9 @@ use survival::needs::SWING_COST;
 use survival::senses::{NOISE_MELEE, NOISE_SHOT};
 use survival::weapon;
 
+use crate::character::Boom;
+use crate::character::Character;
+use crate::world::World;
 use crate::onslaught::Tracer;
 use crate::survive::{EventKind, Step, Survival, CHEST};
 
@@ -73,7 +76,7 @@ impl Survival {
         self.fight.reload_left = 0.0;
     }
 
-    pub fn fight_step(&mut self, s: &mut Step) {
+    pub fn fight_step(&mut self, s: &Step, world: &mut World, _ch: &mut Character, boom: &mut Boom) {
         let dt = s.dt;
         self.fight.cooldown = (self.fight.cooldown - dt).max(0.0);
         self.fight.swung += dt;
@@ -125,13 +128,13 @@ impl Survival {
             let from = s.aim.chest;
             let dir = s.aim.dir;
             let far = [from[0] + dir[0] * def.reach, from[1] + dir[1] * def.reach, from[2] + dir[2] * def.reach];
-            let mut reach = match s.world.sight_blocked(from, far, &mut self.scratch) {
+            let mut reach = match world.sight_blocked(from, far, &mut self.scratch) {
                 Some(t) => def.reach * t,
                 None => def.reach,
             };
             if let Some((i, t)) = self.foes.ray_hit(from, dir, reach) {
                 reach = t;
-                self.hurt_zombie(s.world, i, def.damage, true, px, py, def.stagger, def.push);
+                self.hurt_zombie(world, i, def.damage, true, px, py, def.stagger, def.push);
             }
             self.fight.tracers.push(Tracer { ax: from[0], ay: from[1], az: from[2] as f32, bx: from[0] + dir[0] * reach, by: from[1] + dir[1] * reach, bz: (from[2] + dir[2] * reach) as f32, ttl: TRACER_LIFE });
             return;
@@ -145,7 +148,7 @@ impl Survival {
         self.event(EventKind::Swing, px, py, pz, w as f64);
         self.foes.noise(px, py, pz, NOISE_MELEE);
         // the blow goes where the figure faces the camera's way: the nearest zombie in the arc, with no wall between
-        let yaw = s.boom.yaw;
+        let yaw = boom.yaw;
         let fx = -(sin(yaw) as f64);
         let fy = -(cos(yaw) as f64);
         let mut best: Option<usize> = None;
@@ -158,13 +161,13 @@ impl Survival {
             let dx = z.x - px;
             let dy = z.y - py;
             let d = dx * dx + dy * dy;
-            if d < near && weapon::blow_reaches(w, dx, dy, fx, fy) && s.world.sight_blocked([px, py, pz + CHEST], [z.x, z.y, z.z + CHEST], &mut self.scratch).is_none() {
+            if d < near && weapon::blow_reaches(w, dx, dy, fx, fy) && world.sight_blocked([px, py, pz + CHEST], [z.x, z.y, z.z + CHEST], &mut self.scratch).is_none() {
                 near = d;
                 best = Some(i);
             }
         }
         if let Some(i) = best {
-            self.hurt_zombie(s.world, i, def.damage, false, px, py, def.stagger, def.push);
+            self.hurt_zombie(world, i, def.damage, false, px, py, def.stagger, def.push);
         }
     }
 }

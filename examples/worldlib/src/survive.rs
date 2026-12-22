@@ -117,17 +117,14 @@ pub struct Aim {
     pub target: [f64; 3], // what the camera's ray first meets (world only, not zombies), else AIM_RANGE along it
 }
 
-// What a slice's step is given.
+// What a slice's step is given to read. What it may change comes beside it, as arguments: the world, the figure and the camera's boom.
 pub struct Step<'a> {
     pub dt: f64,
     pub keys: Keys,
     pub aim: Aim,
-    pub world: &'a mut World,
     pub crowd: &'a Onslaught, // the drawer: cycle_rate, for the figures' phases
     pub cars: Option<&'a Cars>,
     pub flight: Option<&'a Flight>,
-    pub ch: &'a mut Character,
-    pub boom: &'a mut Boom,
 }
 
 // How Game::update moves the figure and the camera this frame.
@@ -291,14 +288,14 @@ impl Survival {
             wheel: if free { input.wheel } else { 0 },
         };
         let aim = self.aim(world, cam, ch);
-        let mut s = Step { dt: dt, keys: keys, aim: aim, world: world, crowd: crowd, cars: cars, flight: flight, ch: ch, boom: boom };
-        self.foes_step(&mut s);
+        let s = Step { dt: dt, keys: keys, aim: aim, crowd: crowd, cars: cars, flight: flight };
+        self.foes_step(&s, world, ch, boom);
         if !self.dead {
             if on_foot {
-                self.fight_step(&mut s);
-                self.loot_step(&mut s);
+                self.fight_step(&s, world, ch, boom);
+                self.loot_step(&s, world, ch, boom);
             }
-            self.night_step(&mut s, turn);
+            self.night_step(&s, world, ch, boom, turn);
             self.seconds += dt;
             if self.needs.dead() {
                 self.dead = true;
@@ -517,62 +514,48 @@ impl Survival {
         None
     }
 
-    // report(), broken between its fields into lines of at most `chars` characters, for a screen narrower than the whole.
+    // The parts of the state, in the order report() shows them.
+    fn report_fields(&self) -> Vec<String> {
+        let (loaded, reserve) = self.rounds();
+        let place = if !self.player.on_foot { "aboard" } else if self.player.indoors { "indoors" } else { "outside" };
+        let mut f: Vec<String> = Vec::new();
+        f.push(format!("day {} {}", self.clock.day, self.clock.label()));
+        f.push(format!("hp {}", self.needs.health.ceil() as i64));
+        f.push(format!("food {}", self.needs.food.ceil() as i64));
+        f.push(format!("water {}", self.needs.water.ceil() as i64));
+        f.push(format!("stamina {}", self.needs.stamina.ceil() as i64));
+        f.push(format!("weapon {}", weapon::def(self.weapon()).name));
+        f.push(format!("rounds {}+{}", loaded, reserve));
+        f.push(format!("zombies {}/{}", self.foes.awake(), self.foes.alive()));
+        f.push(format!("kills {}", self.kills));
+        f.push(format!("at {} {} {}", self.player.x.floor() as i64, self.player.y.floor() as i64, place));
+        if self.dead {
+            f.push("DEAD".to_string());
+        }
+        f
+    }
+
+    // The state as one line, for checks and the screen.
+    pub fn report(&self) -> String {
+        self.report_lines(usize::MAX)[0].clone()
+    }
+
+    // report() broken between its parts into lines of at most `chars` characters, for a screen narrower than the whole.
     pub fn report_lines(&self, chars: usize) -> Vec<String> {
+        let fields = self.report_fields();
         let mut lines: Vec<String> = Vec::new();
         let mut line = String::new();
-        for field in self.report().split("  ") {
-            if !line.is_empty() && line.len() + 2 + field.len() > chars {
+        for i in 0..fields.len() {
+            if !line.is_empty() && line.len() + 2 + fields[i].len() > chars {
                 lines.push(line);
                 line = String::new();
             }
             if !line.is_empty() {
                 line.push_str("  ");
             }
-            line.push_str(field);
+            line.push_str(&fields[i]);
         }
         lines.push(line);
         lines
-    }
-
-    // The state as one line, for checks and the screen.
-    pub fn report(&self) -> String {
-        let mut t = "day ".to_string();
-        t.push_str(&self.clock.day.to_string());
-        t.push(' ');
-        t.push_str(&self.clock.label());
-        let (loaded, reserve) = self.rounds();
-        let parts = [
-            ("  hp ", self.needs.health.ceil() as i64),
-            ("  food ", self.needs.food.ceil() as i64),
-            ("  water ", self.needs.water.ceil() as i64),
-            ("  stamina ", self.needs.stamina.ceil() as i64),
-        ];
-        for n in 0..parts.len() {
-            let (name, v) = parts[n];
-            t.push_str(name);
-            t.push_str(&v.to_string());
-        }
-        t.push_str("  weapon ");
-        t.push_str(weapon::def(self.weapon()).name);
-        t.push_str("  rounds ");
-        t.push_str(&loaded.to_string());
-        t.push('+');
-        t.push_str(&reserve.to_string());
-        t.push_str("  zombies ");
-        t.push_str(&self.foes.awake().to_string());
-        t.push('/');
-        t.push_str(&self.foes.alive().to_string());
-        t.push_str("  kills ");
-        t.push_str(&self.kills.to_string());
-        t.push_str("  at ");
-        t.push_str(&(self.player.x.floor() as i64).to_string());
-        t.push(' ');
-        t.push_str(&(self.player.y.floor() as i64).to_string());
-        t.push_str(if !self.player.on_foot { " aboard" } else if self.player.indoors { " indoors" } else { " outside" });
-        if self.dead {
-            t.push_str("  DEAD");
-        }
-        t
     }
 }
