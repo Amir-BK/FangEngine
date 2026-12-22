@@ -25,6 +25,7 @@ use fang::font;
 use fang::frame::Framebuffer;
 use fang::math::Vec3;
 
+use crate::compute::{Compute, Device};
 use crate::mesh::{HordeInstance, TreeInstance, Vertex, INSTANCE_BYTES, TREE_INSTANCE_BYTES, VERTEX_BYTES};
 use crate::spv;
 use crate::sys::*;
@@ -313,6 +314,7 @@ pub struct Gpu {
     dynamic_overflow: bool,
     pub stats: Stats,
     pub work: Work,
+    pub compute: Compute, // compute passes, storage buffers and the draws that read them (compute.rs)
 }
 
 fn vk(what: &str, r: i32) -> Result<(), String> {
@@ -528,6 +530,7 @@ impl Gpu {
             dynamic_overflow: false,
             work: Work { bytes: 0, blocks: 0, block_us: 0, flush_us: 0 },
             stats: Stats { triangles: 0, draws: 0, culled: 0, submit_us: 0, wait_us: 0, readback_us: 0, acquire_us: 0, present_us: 0 },
+            compute: Compute::new(),
         }
     }
 
@@ -545,6 +548,7 @@ impl Gpu {
         self.create_pipelines()?;
         self.create_dynamic_buffer()?;
         self.create_far()?;
+        self.compute.attach(Device { device: self.device, phys: self.phys, family: self.family, memory: self.mem, render_pass: self.render_pass, layout: self.layout, samples: self.samples, push_limit: self.push_limit });
         if self.windowed {
             self.create_sync()?;
             self.create_swapchain()?;
@@ -2934,6 +2938,8 @@ impl Gpu {
         vk("vkBeginCommandBuffer", r)?;
         self.in_frame = true;
         self.record_rows();
+        // the queued compute dispatches go before the render pass (nothing queued: nothing recorded)
+        self.compute.record(self.cmd);
         let clears: [VkClearValue; 3] = [
             VkClearValue { v: [self.frame_pc[28], self.frame_pc[29], self.frame_pc[30], 1.0] },
             VkClearValue { v: [0.0, 0.0, 0.0, 0.0] },
@@ -3355,6 +3361,52 @@ impl Gpu {
         }
         self.stats.draws += 1;
         self.stats.triangles += (verts / 3) * count;
+        true
+    }
+
+    // ---- instances from a storage buffer (compute.rs) ---------------------------------------------------------------
+
+    // Draws `vertices` vertices for each of `count` instances, starting at instance `first`, with a drawer (Compute::drawer_create)
+    // whose per-instance binding is the storage buffer `buffer`. The push constants are the scenery's with the tree pass's matrix
+    // (the depth row already reversed), `offset` (renderer units) where a mesh's offset would be. Nothing is drawn (false) if the
+    // sphere of `radius` round `offset` is outside the view. Call inside a frame, with the opaque scenery.
+    pub fn draw_instances(&mut self, drawer: usize, buffer: usize, first: u32, count: u32, vertices: u32, offset: Vec3, radius: f32) -> bool {
+        if !self.in_frame || count == 0 || vertices == 0 {
+            return false;
+        }
+        let pipe = self.compute.drawer_pipeline(drawer);
+        let (buf, bytes) = match self.compute.buffer(buffer) {
+            Some(b) => b,
+            None => return false,
+        };
+        if pipe == 0 || bytes == 0 {
+            return false;
+        }
+        if !self.visible(offset, radius) {
+            self.stats.culled += 1;
+            return false;
+        }
+        let mut pc = self.frame_pc;
+        for i in 0..16 {
+            pc[i] = self.tree_vp[i];
+        }
+        pc[16] = offset.x;
+        pc[17] = offset.y;
+        pc[18] = offset.z;
+        let bufs: [u64; 1] = [buf];
+        let offs: [u64; 1] = [0];
+        // SAFETY: recording inside the render pass; the drawer's pipeline was made for it with the scenery's layout; the caller's
+        // instances lie in the buffer, which the barrier before the render pass made readable as vertex input
+        unsafe {
+            vkCmdBindPipeline(self.cmd, PIPELINE_BIND_POINT_GRAPHICS, pipe);
+            vkCmdPushConstants(self.cmd, self.layout, SHADER_STAGE_VERTEX_BIT | SHADER_STAGE_FRAGMENT_BIT, 0, FRAME_PUSH_BYTES, pc.as_ptr() as *const u8);
+            vkCmdBindVertexBuffers(self.cmd, 0, 1, bufs.as_ptr(), offs.as_ptr());
+            vkCmdDraw(self.cmd, vertices, count, 0, first);
+        }
+        // some other pipeline is bound now: the next scenery draw binds its own again
+        self.bound_pipe = BOUND_FAR;
+        self.stats.draws += 1;
+        self.stats.triangles += (vertices / 3) * count;
         true
     }
 
@@ -3885,6 +3937,7 @@ impl Drop for Gpu {
             // SAFETY: valid device; nothing can still be using what is destroyed below once the queue is idle
             unsafe { vkDeviceWaitIdle(self.device) };
             self.free_pending();
+            self.compute.destroy();
             let blocks: Vec<Block> = std::mem::take(&mut self.blocks);
             for b in blocks.iter() {
                 self.destroy_buffer(b.buffer, b.memory);

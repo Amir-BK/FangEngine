@@ -59,6 +59,7 @@ use worldlib::onslaught::{BUCKETS, POSES};
 use worldlib::world;
 
 mod frames;
+mod birds;
 mod trees;
 
 const DEFAULT_WIDTH: i32 = 1280;
@@ -589,6 +590,9 @@ struct Scene {
     range: u8,            // FANG_VK_RANGE: this frame shows distance, 1 in black, 2 in white (0: the usual picture)
     again: bool,          // the frame is being drawn once more: nothing is streamed, built or baked
     split: frames::Split, // where this frame's `record` went (frames.rs)
+    birds_n: usize,       // FANG_VK_BIRDS=n: flocks of birds, simulated on the GPU (birds.rs); 0: none
+    birds: Option<birds::Birds>, // made at the first frame
+    dt: f32,              // the frame's time step, seconds (the birds' step)
 }
 
 impl Scene {
@@ -625,6 +629,9 @@ impl Scene {
             range: 0,
             again: false,
             split: frames::NO_SPLIT,
+            birds_n: env_number("FANG_VK_BIRDS").unwrap_or(0).max(0) as usize,
+            birds: None,
+            dt: 0.0,
         }
     }
 
@@ -758,6 +765,15 @@ impl Scene {
             }
             self.split.roads = micros(t);
         }
+        // one step of the birds: queued here, recorded by begin_frame before the render pass
+        if self.birds_n > 0 {
+            if self.birds.is_none() {
+                self.birds = Some(birds::Birds::new(gpu, self.birds_n));
+            }
+            if let Some(b) = self.birds.as_mut() {
+                b.update(gpu, game, self.dt);
+            }
+        }
         let far_radius = match self.far.as_ref() {
             Some(fv) => fv.radius,
             None => 0.0,
@@ -802,6 +818,9 @@ impl Scene {
         }
         self.split.standins = micros(t);
         let t = Instant::now();
+        if let Some(b) = self.birds.as_ref() {
+            b.draw(gpu, game);
+        }
         if game.character_visible() {
             let model = game.ch.pose(game.ox, game.oy);
             self.skin_verts.clear();
@@ -1189,6 +1208,7 @@ fn run_offscreen(width: i32, height: i32) {
         timing.upload += micros(t);
 
         let t = Instant::now();
+        scene.dt = input.dt;
         scene.record(&mut gpu, &mut game);
         timing.record += micros(t);
         timing.prepare += scene.t_prepare;
@@ -1252,6 +1272,9 @@ fn run_offscreen(width: i32, height: i32) {
     }
     if let Some(rf) = scene.roads.as_ref() {
         rf.report();
+    }
+    if let Some(b) = scene.birds.as_ref() {
+        b.report();
     }
     // the GPU resources go when `gpu` is dropped, with a count of the validation messages if validation was on
 }
@@ -1762,6 +1785,7 @@ fn run_window(width: i32, height: i32, explicit_size: bool) {
 
         let t = Instant::now();
         scene.tree_fill = !script_started;
+        scene.dt = input.dt;
         scene.record(&mut gpu, &mut game);
         let record_us = sub0(micros(t), gpu.stats.wait_us);
 
@@ -1983,5 +2007,8 @@ fn run_window(width: i32, height: i32, explicit_size: bool) {
         rf.report();
     }
     log.print_histogram();
+    if let Some(b) = scene.birds.as_ref() {
+        b.report();
+    }
     // the GPU resources go when `gpu` is dropped (then the window closes)
 }
