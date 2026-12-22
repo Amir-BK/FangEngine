@@ -311,9 +311,11 @@ biplane stands on the apron: walk up, press `F` to board, and fly.
   `fangvk/shaders/far.frag`): beyond the chunks, the ground is not meshed at all. The CPU bakes a
   2048 x 2048 height map and colour map of the world round the camera (60 m texels, 123 km wide, from
   the same height and colour functions the chunks use, about 3 s for the first map; the height
-  has one game unit, 3 cm, to a step and reaches 1,960 m), and a full-screen fragment shader marches
-  a ray through that height field for every pixel, with sun shadows cast by the mountains, a little
-  fine noise on the ground, the same fog as the chunks and a fade into the sky at 42 km. Unless
+  has one game unit, 3 cm, to a step and reaches 1,960 m; the hills are held down round roads and
+  lots as the chunks hold them, airfields excepted), and a full-screen fragment shader marches
+  a ray through that height field for every pixel, with sun shadows cast by the mountains (faded in
+  outside the chunk view, where nothing casts them), the chunks' own ground patches near the join, a
+  little fine noise, the same fog as the chunks and a fade into the sky at 42 km. Unless
   `FANG_VK_SUN` says otherwise, the pass turns the sun down to 27 degrees above the horizon in the
   west-south-west, so that the ranges have a lit and a shaded side and cast shadows (with the pass
   off the light is the usual one). When the camera has moved an eighth of the map's width from its

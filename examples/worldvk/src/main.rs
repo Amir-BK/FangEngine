@@ -216,6 +216,7 @@ struct FarView {
     kind: u32,
     bytes: Vec<u8>,
     depth: bool,  // FANG_VK_TREES: the pass writes the depth of the ground it finds (far.frag)
+    tree_radius: f32, // of the stand-in trees, renderer units (0: none): the forest tint of the ground starts there
     highest: f32, // renderer units
     radius: f32,  // renderer units
     forest: [f32; 3],
@@ -292,6 +293,7 @@ impl FarView {
             kind: kind,
             bytes: Vec::new(),
             depth: env_on("FANG_VK_TREES"),
+            tree_radius: if env_on("FANG_VK_TREES") { (trees::radius_km() * 100000.0 / 3.0 * 0.01) as f32 } else { 0.0 },
             highest: 0.0,
             radius: (farmap::extent() * FAR_RADIUS_FRACTION * 0.01) as f32,
             forest: [(fc.r as f32) / 255.0 * 0.85, (fc.g as f32) / 255.0 * 0.85, (fc.b as f32) / 255.0 * 0.85],
@@ -525,10 +527,14 @@ impl FarView {
         // the square the chunks fill (chunk (ccx + dx) spans x from ox + dx * 1000), in the maps' frame
         push4(&mut b, (ux - rad * 10.0) as f32, (uz - rad * 10.0) as f32, (ux + (rad + 1.0) * 10.0) as f32, (uz + (rad + 1.0) * 10.0) as f32);
         push4(&mut b, 20.0, if self.depth { 1.0 } else { 0.0 }, camera.near, camera.far);
-        push4(&mut b, self.shallow[0], self.shallow[1], self.shallow[2], 0.0);
-        // where the maps' corner lies in the first region of the lake table
+        // the pale rim of the water, and the radius of the stand-in trees
+        push4(&mut b, self.shallow[0], self.shallow[1], self.shallow[2], self.tree_radius);
+        // where the maps' corner lies in the first region of the lake table, and in the world
         let region = worldgen::zones::REGION;
-        push4(&mut b, ((l.ox - (l.ox / region).floor() * region) * 0.01) as f32, ((l.oy - (l.oy / region).floor() * region) * 0.01) as f32, 0.0, 0.0);
+        push4(&mut b, ((l.ox - (l.ox / region).floor() * region) * 0.01) as f32, ((l.oy - (l.oy / region).floor() * region) * 0.01) as f32, (l.ox * 0.01) as f32, (l.oy * 0.01) as f32);
+        // for the chunks' ground patches near the join: the mean the colour map holds, and the seed's offsets of the noise
+        let m = self.baker.means.grass;
+        push4(&mut b, m[0], m[1], m[2], ((l.sh % 997) + 1000 * (l.sh % 991)) as f32);
         gpu.draw_far(&b);
     }
 
