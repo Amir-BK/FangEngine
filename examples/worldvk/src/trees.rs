@@ -124,6 +124,7 @@ pub struct TreeField {
     held: Vec<(f64, usize, i32, i32, i32)>, // wanted tiles that wait for their airfields or plans in this frame
     sh: u32,
     relief: bool,
+    island: u32,
     seeded: bool,
     rate: usize,
     timing: bool,
@@ -295,6 +296,7 @@ impl TreeField {
             held: Vec::new(),
             sh: 0,
             relief: false,
+            island: 0,
             seeded: false,
             rate: rate,
             timing: timing,
@@ -405,12 +407,13 @@ impl TreeField {
         let t0 = Instant::now();
         self.frames += 1;
         let seed = game.world.seed;
-        if !self.seeded || seed.sh != self.sh || seed.relief != self.relief || game.world.organic != self.organic {
+        if !self.seeded || seed.sh != self.sh || seed.relief != self.relief || seed.island != self.island || game.world.organic != self.organic {
             for s in 0..self.tiles.len() {
                 self.release(gpu, s);
             }
             self.sh = seed.sh;
             self.relief = seed.relief;
+            self.island = seed.island;
             self.organic = game.world.organic;
             self.edits = game.world.edits_stamp;
             self.seeded = true;

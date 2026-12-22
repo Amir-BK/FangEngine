@@ -26,9 +26,12 @@ pub const XCB_EVENT_MASK_KEY_PRESS: u32 = 1;
 pub const XCB_EVENT_MASK_KEY_RELEASE: u32 = 2;
 pub const XCB_EVENT_MASK_BUTTON_PRESS: u32 = 4;
 pub const XCB_EVENT_MASK_BUTTON_RELEASE: u32 = 8;
+pub const XCB_EVENT_MASK_POINTER_MOTION: u32 = 64;
 pub const XCB_EVENT_MASK_BUTTON_MOTION: u32 = 8192;
 pub const XCB_EVENT_MASK_EXPOSURE: u32 = 32768;
 pub const XCB_EVENT_MASK_STRUCTURE_NOTIFY: u32 = 131072;
+pub const XCB_EVENT_MASK_SUBSTRUCTURE_NOTIFY: u32 = 524288;
+pub const XCB_EVENT_MASK_SUBSTRUCTURE_REDIRECT: u32 = 1048576;
 pub const XCB_EVENT_MASK_FOCUS_CHANGE: u32 = 2097152;
 
 // event codes (the low seven bits of a generic event's response_type)
@@ -246,4 +249,5 @@ unsafe extern "C" {
     pub fn xcb_intern_atom_reply(c: xcb_connection_t, cookie: xcb_intern_atom_cookie_t, e: *mut *mut xcb_generic_error_t) -> *mut xcb_intern_atom_reply_t;
 
     pub fn xcb_poll_for_event(c: xcb_connection_t) -> *mut xcb_generic_event_t;
+    pub fn xcb_send_event(c: xcb_connection_t, propagate: u8, destination: xcb_window_t, event_mask: u32, event: *const u8) -> xcb_void_cookie_t;
 }

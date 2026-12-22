@@ -13,6 +13,7 @@ use fang::host::Input;
 use fang::math::{atan2, clamp, cos, sin, Mat4, Vec3, PI, TWO_PI};
 use fang::render::Renderer;
 use fang::skin::SkinMesh;
+use worldgen::edits::Place;
 use worldgen::terrain::Ctx;
 
 use crate::carbody;
@@ -24,7 +25,7 @@ use crate::drivetrain::{self, Drivetrain, Rules};
 use crate::editfile;
 use crate::flight::Flight;
 use crate::obstacle::{Obstacle, KIND_CAR};
-use crate::parkedcars::{parked_cars, placed_numbers, Parked, MAX_PER_CHUNK};
+use crate::parkedcars::{parked_cars, placed_car, placed_numbers, Parked, MAX_PER_CHUNK};
 use crate::world::World;
 
 pub const CAR_RADIUS: i32 = 7; // cars are kept and drawn this many chunks around the camera (less when the view is smaller)
@@ -282,6 +283,27 @@ impl Cars {
                 self.shapes[i] = carbody::car_mesh(look, paint, far);
             }
         }
+    }
+
+    // The car a line of an edit file would place, on the ground as it is loaded, into a batch in the coordinates of its chunk: the
+    // triangles the chunk's group gets when the line is added. False while the chunks round it are not there.
+    pub fn ghost(&mut self, world: &World, p: &Place, b: &mut Batch) -> bool {
+        let cx = (p.x / 1000.0).floor() as i32;
+        let cy = (p.y / 1000.0).floor() as i32;
+        if !Cars::ready(world, cx, cy) {
+            return false;
+        }
+        let q = placed_car(p, -1);
+        let c = car_at(world, CarState::at(q.x, q.y, q.angle), q.style, q.paint, q.look, q.n, 0);
+        let ox = (cx as f64) * 1000.0;
+        let oy = (cy as f64) * 1000.0;
+        if world.is_rich() {
+            self.ensure(c.look, c.paint);
+            bake(b, &self.shapes[shape_index(c.look, c.paint, false)], &c, ox, oy);
+        } else {
+            bake(b, &self.meshes[(c.style as usize) * PAINTS + (c.paint as usize)], &c, ox, oy);
+        }
+        true
     }
 
     // Has the player taken the parked car `n` of chunk (cx, cy) in the world as it is?

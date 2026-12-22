@@ -1,10 +1,12 @@
 #!/bin/bash
-# Checks editing while playing in the renderer: typed commands must end in the same picture as the saved file loaded at the start.
-# Usage (Git Bash, after tools/build-vk-rustc.sh): bash tools/check-edit-play.sh     about half a minute, needs the GPU, no window
+# Checks editing while playing in the renderer: typed commands, and clicks in edit mode, must end in the same picture as the saved file loaded.
+# Usage (Git Bash, after tools/build-vk-rustc.sh): bash tools/check-edit-play.sh     about a minute, needs the GPU, no window
 #   A run fills the view, types commands and saves (FANG_CMD at frame FANG_CMD_AT) and goes on; a second one starts with that file
-#   (FANG_EDITS); the last pictures are compared byte for byte. With the richer look, cars, walk-in houses and the far pass with its
-#   stand-ins (out to 6 km, so that they are all built before the commands). Pictures, logs and the saved file in build/editplay/.
-[ "$1" = "--help" ] && { sed -n '2,6p' "$0"; exit 0; }
+#   (FANG_EDITS); the last pictures are compared byte for byte. Beside them another pair: in edit mode (FANG_CMD=edit) a script of mouse
+#   and keys places, turns, moves and removes things and takes one back, leaves the mode and saves; its second run has the same mouse
+#   motion and no click or key. With the richer look, cars, walk-in houses and the far pass with its stand-ins (out to 6 km, so that
+#   they are all built before the commands). Pictures, logs and the saved files in build/editplay/.
+[ "$1" = "--help" ] && { sed -n '2,8p' "$0"; exit 0; }
 cd "$(dirname "$0")/.."
 W=$(pwd -W 2>/dev/null || pwd)
 case "$W" in [A-Za-z]:*) d=$(echo "${W:0:1}" | tr 'A-Z' 'a-z'); W="/mnt/$d${W:2}" ;; esac
@@ -22,39 +24,64 @@ CMD="remove lamp 1475 -198; remove bin 717 -319; remove shed 1496 -2322; place c
 CMD="$CMD; place bench 340 -360; place tree pine 600 -600 size 1.5; place rock 500 -500 size 2; undo; place table; remove tree within 900"
 CMD="$CMD; remove all 8000 -8000 within 2000; place tree leafy 6000 -6000 size 2; remove all 30000 -30000 within 2000; save $W/$D/saved.txt"
 
-# run NAME [NAME=value ...]     -e: no shell between, so that the commands arrive as they are
+# The clicks: [frames, keys, dx, dy, buttons, wheel]. From 200 on: a pine; a car, turned and in the next colour; the right button empties
+# the hand and then removes the seed's lamp; a lamp, picked up and moved; a pine taken back with Z; F2 leaves; the view goes back.
+CLICKS="[[200,0],[1,0,273,145],[8,0],[1,1024],[2,0],[1,0,0,0,1],[4,0],[1,0,97,-84],[8,0],[1,1024],[2,0],[1,1024],[2,0],[1,1024],[2,0],[1,1024],[2,0],[1,1024],[2,0],[1,1024],[2,0],[1,0,0,0,0,1],[2,0],[1,262144],[2,0],[1,0,0,0,1],[4,0],[1,0,0,0,2],[4,0],[1,0,-365,42],[8,0],[1,0,0,0,2],[4,0],[1,0,137,129],[8,0],[1,512],[2,0],[1,512],[2,0],[1,512],[2,0],[1,512],[2,0],[1,512],[2,0],[1,512],[2,0],[1,512],[2,0],[1,512],[2,0],[1,512],[2,0],[1,0,0,0,1],[4,0],[1,0,0,0,2],[4,0],[1,0,0,0,1],[4,0],[1,0,172,-36],[8,0],[1,0,0,0,1],[4,0],[1,0,-123,-68],[8,0],[1,1024],[2,0],[1,0,0,0,1],[4,0],[1,2199023255552],[2,0],[1,0,0,0,2],[4,0],[1,1099511627776],[2,0],[1,0,-191,-128],[8,0],[74,0]]"
+SAVED=380  # the frame after which the clicked edits are saved
+
+# run NAME SCRIPT CAMERA [NAME=value ...]     -e: no shell between, so that the commands arrive as they are
 run() {
-  local n=$1; shift
-  node bridge/snapshot.mjs --script $D/script.json --every $AT --out $D/$n.png -- wsl -d rattle -u root -e env \
+  local n=$1 script=$2 camera=$3; shift 3
+  node bridge/snapshot.mjs --script $D/$script.json --every $AT --out $D/$n.png -- wsl -d rattle -u root -e env \
     VK_ICD_FILENAMES=/opt/mesa-dzn/share/vulkan/icd.d/dzn_icd.x86_64.json LD_LIBRARY_PATH=/usr/lib/wsl/lib \
-    FANG_RELIEF=1 FANG_VK_FAR=1 FANG_VK_TREES=1 FANG_VK_TREES_KM=6 FANG_VK_PREFILL=$FILL FANG_VK_LOOK=1 FANG_CARS=1 FANG_HOUSES=1 FANG_VK_SIZE=1280x720 FANG_VK_START=0,0,1500,45,-15 \
+    FANG_RELIEF=1 FANG_VK_FAR=1 FANG_VK_TREES=1 FANG_VK_TREES_KM=6 FANG_VK_PREFILL=$FILL FANG_VK_LOOK=1 FANG_CARS=1 FANG_HOUSES=1 FANG_VK_SIZE=1280x720 FANG_VK_START=$camera \
     "$@" "$W/build/worldvk-rustc" > $D/$n.log 2>&1
 }
 echo "[[$FRAMES,0]]" > $D/script.json
-run typed "FANG_CMD=$CMD" FANG_CMD_AT=$AT &
-typed=$!
-# the second run starts when the first has written the file
-while [ ! -f $D/saved.txt ] && kill -0 $typed 2>/dev/null; do sleep 1; done
+echo "$CLICKS" > $D/clicks.json
+# the same motion, no click or key
+node -e 'const fs = require("fs"); const s = JSON.parse(fs.readFileSync(process.argv[1])); console.log(JSON.stringify(s.map(g => [g[0], 0, g[2] || 0, g[3] || 0])))' $D/clicks.json > $D/looks.json
+
+# pair FIRST SCRIPT SECOND SCRIPT CAMERA FILE [NAME=value ...]     the second run starts when the first has written FILE
+pair() {
+  local a=$1 as=$2 b=$3 bs=$4 camera=$5 file=$6; shift 6
+  run $a $as $camera "$@" &
+  local first=$!
+  while [ ! -f $file ] && kill -0 $first 2>/dev/null; do sleep 1; done
+  local bad=0
+  if [ -f $file ]; then run $b $bs $camera FANG_EDITS=$W/$file || bad=1; fi
+  wait $first || bad=1
+  return $bad
+}
 rc=0
-if [ -f $D/saved.txt ]; then
-  run loaded FANG_EDITS=$W/$D/saved.txt || rc=1
-fi
-wait $typed || rc=1
+pair typed script loaded script 0,0,1500,45,-15 $D/saved.txt "FANG_CMD=$CMD" FANG_CMD_AT=$AT &
+typing=$!
+pair clicked clicks reloaded looks 700,600,700,45,-22 $D/clicked.txt "FANG_CMD=edit; at $SAVED; save $W/$D/clicked.txt" || rc=1
+wait $typing || rc=1
 
 fail() { echo "FAIL  $1"; rc=1; }
 pass() { echo "PASS  $1"; }
 # the snapshot tool puts "[game] " before every chunk of the program's stderr, also inside a line: taken out before looking
-sed 's/\[game\] //g' $D/typed.log 2>/dev/null | grep "worldvk: console:" > $D/console.txt
-said=$(grep -cE "adds 1|takes [0-9]|undone:|saved [0-9]+ edits" $D/console.txt)
-if [ "$said" = 15 ] && [ "$(wc -l < $D/console.txt)" = 15 ]; then pass "every command did what it says"; else fail "the console's answers (15 expected, see $D/console.txt):"; cat $D/console.txt; fi
-if [ -f $D/saved.txt ] && [ -f $D/typed.png ] && [ -f $D/loaded.png ]; then
-  edits=$(grep -cE "^(place|remove) " $D/saved.txt)
-  if [ "$edits" = 12 ]; then pass "the saved file has the 12 edits"; else fail "the saved file has $edits edits, not 12"; fi
-  a=$(sha1sum < $D/typed.png); b=$(sha1sum < $D/loaded.png); before=$(sha1sum < $D/typed-$(printf %04d $AT).png)
-  if [ "$a" != "$before" ]; then pass "the commands changed the picture"; else fail "the picture is the one from before the commands"; fi
-  if [ "$a" = "$b" ]; then pass "typed while playing and loaded at the start: the same picture ${a%% *}"; else fail "the pictures differ: typed ${a%% *}, loaded ${b%% *}"; fi
-else
-  fail "a run did not finish (see $D/*.log)"
-  tail -5 $D/typed.log
-fi
+said() { sed 's/\[game\] //g' $D/$1.log 2>/dev/null | grep -E "worldvk: $2:"; }
+# same FIRST SECOND FILE COUNT WHAT: the file has COUNT edits, the edits changed the picture, and both runs end in the same one
+same() {
+  if [ -f $3 ] && [ -f $D/$1.png ] && [ -f $D/$2.png ]; then
+    local edits=$(grep -cE "^(place|remove) " $3)
+    if [ "$edits" = $4 ]; then pass "$5: the saved file has the $4 edits"; else fail "$5: the saved file has $edits edits, not $4"; fi
+    local a=$(sha1sum < $D/$1.png) b=$(sha1sum < $D/$2.png) before=$(sha1sum < $D/$1-$(printf %04d $AT).png)
+    if [ "$a" != "$before" ]; then pass "$5: the picture changed"; else fail "$5: the picture is the one from before"; fi
+    if [ "$a" = "$b" ]; then pass "$5 while playing and loaded at the start: the same picture ${a%% *}"; else fail "$5: the pictures differ: ${a%% *} and loaded ${b%% *}"; fi
+  else
+    fail "$5: a run did not finish (see $D/*.log)"
+    tail -5 $D/$1.log
+  fi
+}
+said typed console > $D/console.txt
+n=$(grep -cE "adds 1|takes [0-9]|undone:|saved [0-9]+ edits" $D/console.txt)
+if [ "$n" = 15 ] && [ "$(wc -l < $D/console.txt)" = 15 ]; then pass "every command did what it says"; else fail "the console's answers (15 expected, see $D/console.txt):"; cat $D/console.txt; fi
+said clicked edit > $D/edit.txt
+n=$(grep -cE "adds 1|takes [0-9]|line taken out|moved from|undone:" $D/edit.txt)
+if [ "$n" = 7 ] && [ "$(wc -l < $D/edit.txt)" = 7 ]; then pass "every click did what it says"; else fail "the answers to the clicks (7 expected, see $D/edit.txt):"; cat $D/edit.txt; fi
+same typed loaded $D/saved.txt 12 "typed"
+same clicked reloaded $D/clicked.txt 4 "clicked"
 exit $rc
