@@ -240,7 +240,7 @@ pub fn run(c: &mut Check) {
     }
     c.line(pack > 0 && still == 0 && dawn == 1 && survival(&g).night.lived == 1, "at dawn what is left of the pack is ordinary again");
 
-    // in a car the pack waits
+    // the pack comes for a driver too, and is there when the player steps out
     let mut g = game("19:59", "30");
     let (x, y) = (g.ch.x, g.ch.y);
     if let Some(cars) = g.cars.as_mut() {
@@ -248,12 +248,12 @@ pub fn run(c: &mut Check) {
     }
     let mut w = Seen::new();
     watch(&mut g, 100, &mut w);
-    let waited = !survival(&g).player.on_foot && w.arrived == 0 && survival(&g).night.waiting > 0;
+    let came = !survival(&g).player.on_foot && w.arrived == night::pulse_size(1, 0);
     if let Some(cars) = g.cars.as_mut() {
         cars.abandon(&mut g.world);
     }
     watch(&mut g, 100, &mut w);
-    c.line(waited && w.arrived == night::pulse_size(1, 0), "in a car the pack waits, on foot it comes");
+    c.line(came && w.arrived == night::pulse_size(1, 0), "the pack comes round a car as well, once");
 
     // days of other lengths, and nights far along
     for whole in [5u32, 60] {
