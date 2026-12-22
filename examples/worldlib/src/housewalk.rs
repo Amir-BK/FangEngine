@@ -241,7 +241,7 @@ pub fn modules_for(s: &HouseSpec) -> i32 {
 
 // May the house be walked into at all? Three storeys stay closed, and so does a house too small for its plan's cells.
 pub fn may_open(s: &HouseSpec) -> bool {
-    s.storeys >= 1 && s.storeys <= 2 && s.w / ((12 * modules_for(s)) as f64) >= CELL_MIN && s.d / 24.0 >= CELL_MIN
+    s.civic != 0 || s.storeys >= 1 && s.storeys <= 2 && s.w / ((12 * modules_for(s)) as f64) >= CELL_MIN && s.d / 24.0 >= CELL_MIN
 }
 
 // The seed of a house's plan: the lot's.
@@ -255,6 +255,9 @@ pub fn house_seed(seed: &Seed, s: &HouseSpec) -> u32 {
 
 // The one place the planner is asked for a plan.
 pub fn make_plan(seed: &Seed, s: &HouseSpec) -> HousePlan {
+    if s.civic != 0 {
+        return crate::civic::plan(s);
+    }
     let plan = house_plan(house_seed(seed, s), modules_for(s), s.storeys);
     let mut door = 0.0;
     for n in 0..plan.floors[0].openings.len() {
@@ -302,7 +305,11 @@ impl PlanSlot {
             return;
         }
         if self.room < self.plan.floors[self.floor].rooms.len() {
-            furnish_room(&self.plan, s.w, s.d, house_seed(seed, s), self.floor, self.room, &mut self.pieces);
+            if s.civic != 0 {
+                crate::civic::furnish(s, house_seed(seed, s), self.floor, self.room, &mut self.pieces);
+            } else {
+                furnish_room(&self.plan, s.w, s.d, house_seed(seed, s), self.floor, self.room, &mut self.pieces);
+            }
             self.room += 1;
         }
         if self.room >= self.plan.floors[self.floor].rooms.len() {

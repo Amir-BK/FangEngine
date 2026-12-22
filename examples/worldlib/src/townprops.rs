@@ -107,6 +107,7 @@ const S_BOARD: u8 = 4;
 // A house with its garden, in the house's own frame: `a` across the front, `f` towards the street.
 #[derive(Clone, Copy)]
 struct Plot {
+    civic: u8,
     x: f64,
     y: f64,
     fx: f64,
@@ -216,6 +217,7 @@ impl Plot {
 
     fn of_spec(s: &HouseSpec) -> Plot {
         Plot {
+            civic: s.civic,
             x: s.lcx,
             y: s.lcy,
             fx: s.fx,
@@ -537,7 +539,7 @@ fn plots(ctx: &Ctx, sc: &mut Scene) {
     let first = sc.plots.len();
     for k in 0..ctx.olots.len() {
         let lot = ctx.olots[k];
-        if near_box(sc.cx, sc.cy, lot.px, lot.py, lot.px, lot.py, PLOT_REACH) {
+        if lot.civic < worldgen::outposts::NUCLEAR && near_box(sc.cx, sc.cy, lot.px, lot.py, lot.px, lot.py, PLOT_REACH) {
             let p = organic_plot(ctx, k);
             sc.plots.push(p);
         }
@@ -870,6 +872,12 @@ fn plot_props(ctx: &Ctx, sc: &mut Scene, k: usize) {
     let p = sc.plots[k];
     let hx = p.hx;
     let hy = p.hy;
+    if p.civic != 0 {
+        // Paved forecourt. No garden fence, shrub or residential driveway across the bays.
+        let width = if p.civic == worldgen::civic::FIRE { p.w - 20.0 } else { 144.0 };
+        strip(sc, k, PROP_DRIVE, p.shift, p.front_b, p.edge, width);
+        return;
+    }
     let front = front_style(&p);
     let side = side_style(&p);
     let paint = (draw(p.street, 3, 309) * 3.0) as u8;

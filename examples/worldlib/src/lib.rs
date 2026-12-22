@@ -49,6 +49,8 @@ pub mod survive_held;
 pub mod survive_loot;
 pub mod survive_night;
 pub mod things;
+mod civic;
+mod outposts;
 pub mod town;
 pub mod townprops;
 pub mod traffic;

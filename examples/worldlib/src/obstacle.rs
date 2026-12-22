@@ -35,7 +35,9 @@ pub struct Obstacle {
     pub crown_top: f64,
     // A house's box says which house it is: the lot's origin and the chunk that draws it, so that a walker can tell whether that house is
     // open (world.rs, `opened`). Not a house: `house` is false.
+    pub rooftop: bool,
     pub house: bool,
+    pub civic: u8,
     pub lot_x: f64,
     pub lot_y: f64,
     pub own_cx: i32,
@@ -48,7 +50,7 @@ pub struct Obstacle {
 
 impl Obstacle {
     pub fn new(kind: u8) -> Obstacle {
-        Obstacle { kind: kind, ridge: RIDGE_NONE, x: 0.0, y: 0.0, ux: 1.0, uy: 0.0, hu: 0.0, hv: 0.0, z0: 0.0, top: 0.0, rise: 0.0, crown_r: 0.0, crown_z0: 0.0, crown_top: 0.0, house: false, lot_x: 0.0, lot_y: 0.0, own_cx: 0, own_cy: 0, grown: 0, size: 1.0 }
+        Obstacle { kind: kind, ridge: RIDGE_NONE, x: 0.0, y: 0.0, ux: 1.0, uy: 0.0, hu: 0.0, hv: 0.0, z0: 0.0, top: 0.0, rise: 0.0, crown_r: 0.0, crown_z0: 0.0, crown_top: 0.0, rooftop: false, house: false, civic: 0, lot_x: 0.0, lot_y: 0.0, own_cx: 0, own_cy: 0, grown: 0, size: 1.0 }
     }
 
     pub fn circle(kind: u8, x: f64, y: f64, r: f64, z0: f64, top: f64) -> Obstacle {
@@ -142,7 +144,7 @@ impl Obstacle {
 
     // Is a walker at height z (the feet) blocked by the obstacle: always, unless it is above everything (a roof top).
     pub fn blocks_at(&self, z: f64) -> bool {
-        z < self.top + self.rise + 1.0
+        (!self.rooftop || z >= self.z0) && z < self.top + self.rise + 1.0
     }
 
     // Does a sphere (x, y, z, r) touch the obstacle's volume? Returns the outward direction (not normalised: the vector from the

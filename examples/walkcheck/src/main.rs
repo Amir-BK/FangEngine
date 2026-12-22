@@ -795,7 +795,7 @@ fn pick_houses(out: &mut Vec<Pick>, closed: &mut Vec<Pick>) {
                         if narrow < 1 && o.house && o.own_cx == icx && o.own_cy == icy && o.top - o.z0 > 250.0 {
                             narrow += 1;
                             // the box's middle and axes, as much of a lot as check_closed reads
-                            let spec = HouseSpec { lcx: o.x, lcy: o.y, fx: o.ux, fy: o.uy, w: o.hu * 2.0, d: o.hv * 2.0, front_b: 0.0, shift: 0.0, storeys: 3, wi: 0, ri: 0, pitched: false, ridge_lat: false, base: o.z0 + 10.0 };
+                            let spec = HouseSpec { civic: 0, lcx: o.x, lcy: o.y, fx: o.ux, fy: o.uy, w: o.hu * 2.0, d: o.hv * 2.0, front_b: 0.0, shift: 0.0, storeys: 3, wi: 0, ri: 0, pitched: false, ridge_lat: false, base: o.z0 + 10.0 };
                             closed.push(Pick { organic: organic, spec: spec });
                         }
                     }
