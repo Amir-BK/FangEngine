@@ -1,5 +1,5 @@
 #!/bin/bash
-# Builds examples/carcheck three ways (rustc -D warnings, the Rattle compiler dev build, the Rattle compiler -O3), runs the three and requires:
+# Builds world/carcheck three ways (rustc -D warnings, the Rattle compiler dev build, the Rattle compiler -O3), runs the three and requires:
 # every line PASS ("ALL PASS" last, exit status 0), and the printed text identical between the builds (same sha256). carcheck drives the real game
 # (worldlib's Game with the cars of FANG_CARS=1) with synthetic input: the parked cars round the spawn, the walk to one, getting in, the street,
 # the stop against a house, a parked car and a lake, getting out, and the car still there afterwards. The texts are build/cars/check-{rustc,dev,o3}.txt.

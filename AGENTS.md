@@ -70,7 +70,12 @@ The locks are in the individual scripts, so they hold when you run one by itself
 The code must stay in the dialect both compilers take: no crates, no macros beyond those already used, and no feature that the
 files around yours do not already use.
 
+## Where a crate goes
+
+A program or library that uses a crate of the world goes in `world/`, anything else that shows the engine in `examples/`. Scripts find both by name
+(`tools/crates.sh`). `tools/check-engine.sh` (Linux) fails when one is in the wrong place or a file still names an old path.
+
 ## Files several slices touch
 
-`examples/worldvk/src/main.rs`, `README.md` and `fangvk/README.md` are edited by most slices. Keep your change there small and
+`world/worldvk/src/main.rs`, `README.md` and `fangvk/README.md` are edited by most slices. Keep your change there small and
 local (one block, one paragraph), so that merges stay mechanical.

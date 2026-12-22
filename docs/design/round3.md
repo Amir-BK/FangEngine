@@ -140,7 +140,7 @@ Slices 5 and 6 both touch `app.rs`, `lib.rs`, `README.md`, `script.rs` and rattl
 
 ### 3. Streets and ground
 
-worldlib/src/street.rs (new: geometry and data), fangvk/shaders/street.glsl (new: the surfaces), hooks in town.rs, townprops.rs, look.frag and shadow.vert. Only with the look on; materials 26 to 28. examples/streetcheck checks that the road heights are the same with the look on and off
+worldlib/src/street.rs (new: geometry and data), fangvk/shaders/street.glsl (new: the surfaces), hooks in town.rs, townprops.rs, look.frag and shadow.vert. Only with the look on; materials 26 to 28. world/streetcheck checks that the road heights are the same with the look on and off
 and that every street corner carries its data (`bash tools/wsl.sh EXAMPLES=streetcheck tools/build-rustc.sh`, then build/streetcheck-rustc in WSL).
 
 - **The dark line at the kerb's foot** was a gap: the kerb was a flat strip 2 units above the asphalt with no face, so the ground showed under it, in its own shadow (with `FANG_VK_AO=0` the line stays). It has a face now, lit partly as the ground is.
