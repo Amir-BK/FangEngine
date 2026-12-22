@@ -21,6 +21,7 @@ use crate::flight::Flight;
 use crate::game::Cam;
 use crate::obstacle::Obstacle;
 use crate::onslaught::{Figure, Onslaught, Tracer};
+use crate::ragdoll::Doll;
 use crate::survive_doors::DoorUse;
 use crate::survive_fight::Fight;
 use crate::survive_foes::Foes;
@@ -332,6 +333,8 @@ impl Survival {
                 self.event(EventKind::PlayerDied, x, y, z, kills);
             }
         }
+        // last, so that whoever was hit in this step is already falling in this frame's picture
+        self.foes_dolls(&s, world);
     }
 
     // The keys this file answers: C sneak, I bag, X drop, 1 to 9 the hotbar.
@@ -488,6 +491,11 @@ impl Survival {
     pub fn figures(&self, out: &mut Vec<Figure>) {
         out.clear();
         self.foes_figures(out);
+    }
+
+    // The ragdolls among them.
+    pub fn dolls(&self) -> &[Doll] {
+        &self.foes.dolls
     }
 
     pub fn tracers(&self) -> &[Tracer] {

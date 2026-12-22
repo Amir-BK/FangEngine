@@ -58,7 +58,7 @@ use fangvk::sys::{FORMAT_R16_UNORM, FORMAT_R32_SFLOAT, FORMAT_R8G8B8A8_UNORM};
 use fangvk::mesh::{push_batch, push_ribbon, push_skinned, HordeInstance, Vertex};
 use fangvk::window::Window;
 use worldlib::game::{push_label, push_value, Game, HudText, FOG, MOUSE_SENS, SKY_TOP};
-use worldlib::onslaught::{Figure, BUCKETS, POSES};
+use worldlib::onslaught::{Figure, BUCKETS};
 use worldlib::world;
 
 mod cardraw;
@@ -772,7 +772,7 @@ impl Scene {
             // its zombies go down the onslaught's drawing path
             let cull = CullView::new(&self.camera, (gpu.width() as f32) / (gpu.height() as f32));
             s.figures(&mut self.figs);
-            game.onslaught.prepare_figures(&self.figs, s.tracers(), game.ox, game.oy, &cull, game.reach - 2.0);
+            game.onslaught.prepare_figures(&self.figs, s.dolls(), s.tracers(), game.ox, game.oy, &cull, game.reach - 2.0);
         }
         if self.far_on && !self.again {
             let t = Instant::now();
@@ -961,9 +961,9 @@ impl Scene {
                 let (a, e) = on.bucket_range(b);
                 for i in a..e {
                     let model = on.instances[i].model;
-                    on.pose_bones(b % POSES, &mut self.bones);
+                    on.bucket_bones(b, &mut self.bones);
                     self.skin_verts.clear();
-                    push_skinned(on.mesh(b / POSES), &self.bones, &model, &mut self.skin_mats, &mut self.skin_posed, &mut self.skin_verts);
+                    push_skinned(on.mesh(on.bucket_lod(b)), &self.bones, &model, &mut self.skin_mats, &mut self.skin_posed, &mut self.skin_verts);
                     gpu.draw_dynamic(&self.skin_verts);
                 }
             }
@@ -990,9 +990,9 @@ impl Scene {
                 if a == e {
                     continue;
                 }
-                on.pose_bones(b % POSES, &mut self.bones);
+                on.bucket_bones(b, &mut self.bones);
                 self.skin_verts.clear();
-                push_skinned(on.mesh(b / POSES), &self.bones, &Mat4::IDENTITY, &mut self.skin_mats, &mut self.skin_posed, &mut self.skin_verts);
+                push_skinned(on.mesh(on.bucket_lod(b)), &self.bones, &Mat4::IDENTITY, &mut self.skin_mats, &mut self.skin_posed, &mut self.skin_verts);
                 gpu.horde_set_pose(b, &self.skin_verts);
             }
             self.t_pose = micros(t);

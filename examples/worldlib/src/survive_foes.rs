@@ -7,7 +7,7 @@
 // farther than POP_OUT chunks away go back into the record of the chunk they stand in, as they are. A dead one is not in any record,
 // so it stays dead.
 
-use fang::math::{atan2, cos, sin, PI};
+use fang::math::{atan2, cos, sin, Mat4, PI, TWO_PI};
 use fang::rng::Rng;
 use survival::door::{self, Bash};
 use survival::foe::{self, FoeKind};
@@ -25,6 +25,8 @@ use crate::farforest::{in_town, towns_near};
 use crate::housewalk::{self, to_local, to_world, Cut, Flight, HouseWalk, WallRun};
 use crate::obstacle::{Obstacle, KIND_BOX};
 use crate::onslaught::{self, Figure};
+use crate::ragdoll::{Bumper, Doll, Kick};
+use crate::rigdata::{CLIP_JOG, CLIP_SYNC, CLIP_WALK};
 use crate::survive::{EventKind, Step, Survival, CHEST};
 use crate::town::HouseSpec;
 use crate::world::World;
@@ -35,7 +37,11 @@ const RISE_LIMIT: f64 = 40.0; // nobody bites another storey
 const SEE_RISE: f64 = 260.0; // nor sees something this much higher or lower (an aeroplane)
 const EYE: f64 = 50.0; // a zombie's eyes above its feet, times its size
 const LOOK_EVERY: f64 = 0.2; // seconds between two looks (and ears) of one zombie
-const SIM_FAR: f64 = 2000.0; // farther than this from the player they stand still (sim/zombies.js)
+const SIM_FAR: f64 = 2000.0; // farther than this from the player they notice nothing (sim/zombies.js) and only stand and stroll
+const HALT: f32 = 0.9; // cycles a second at which one that stops brings its feet together
+const IDLE_RATE: f64 = 0.24; // idle cycles a second
+const SWAY: f32 = 0.05; // radians one that stands about sways forwards and back
+const DOWN_MOST: f32 = 4.0; // seconds one that a car knocked down waits at most for its body to lie still before it gets up
 const CHUNK: f64 = 1000.0;
 const POP_IN: i32 = 3; // residents come with chunks this near (a square), so at least 2000 units off in ordinary walking,
 const POP_OUT: i32 = 4; // and are put away beyond this
@@ -100,6 +106,7 @@ pub struct Zombie {
     pub recover: f64,
     pub stagger: f64, // seconds it still reels
     pub phase: f32,   // of the walk, 0..1
+    pub standing: bool, // has stopped, its feet together: drawn standing about, not in the middle of a stride
     pub pack: bool,   // one of the night's pack: it knows where the player is
     pub down: f64,    // seconds since it died; below 0: alive
     pub hunt: f64,    // seconds it still knows where the player is after losing sight
@@ -135,6 +142,36 @@ impl Zombie {
     pub fn alive(&self) -> bool {
         self.down < 0.0
     }
+
+    // Its legs in a step of dt seconds: `rate` walk cycles a second, 0 when it does not walk. One that stops finishes the stride it is
+    // in, up to where one foot passes the other.
+    fn legs(&mut self, dt: f32, rate: f32) {
+        if rate > 0.0 {
+            self.standing = false;
+            self.phase += dt * rate;
+            self.phase -= self.phase.floor();
+        } else if !self.standing {
+            let clip = if foe::def(self.kind).figure == foe::FIGURE_RUNNER { CLIP_JOG } else { CLIP_WALK };
+            let mut left = CLIP_SYNC[clip] - self.phase; // of the cycle, to the next of its two passings
+            while left < 0.0 {
+                left += 0.5;
+            }
+            let step = dt * HALT;
+            if step >= left {
+                self.phase += left;
+                self.standing = true;
+            } else {
+                self.phase += step;
+            }
+            self.phase -= self.phase.floor();
+        }
+    }
+}
+
+// Somebody just hit so that they fall: the figure they were in the frame before, and what sends them off.
+struct Fling {
+    figure: Figure,
+    kick: Kick,
 }
 
 fn blank(id: u32, kind: FoeKind, x: f64, y: f64, z: f64, yaw: f32, speed: f64, mind: Mind, pack: bool) -> Zombie {
@@ -146,7 +183,7 @@ fn blank(id: u32, kind: FoeKind, x: f64, y: f64, z: f64, yaw: f32, speed: f64, m
         0.0
     };
     let side = if id & 1 == 0 { 1.0 } else { -1.0 };
-    Zombie { id: id, kind: kind, x: x, y: y, z: z, yaw: yaw, hp: foe::def(kind).hp, speed: speed, mind: mind, goal_x: x, goal_y: y, timer: senses::IDLE_MIN, act: Move::Free, act_t: 0.0, bitten: false, recover: 0.0, stagger: 0.0, phase: 0.0, pack: pack, down: -1.0, hunt: hunt, face_x: -(sin(yaw) as f64), face_y: -(cos(yaw) as f64), sees: false, look_t: ((id % 12) as f64) / 60.0, ready: 0.0, dir_x: 0.0, dir_y: 0.0, moved: 0.0, stuck: 0.0, side: side, anchor_x: x, anchor_y: y, idle: 0.0, rest: 0.0, knock: 0.0, car_wait: 0.0, resident: false, home_x: x, home_y: y, inside: OUTDOORS, lot_x: 0.0, lot_y: 0.0, way_x: x, way_y: y, way_t: 0.0, bash: Bash::none() }
+    Zombie { id: id, kind: kind, x: x, y: y, z: z, yaw: yaw, hp: foe::def(kind).hp, speed: speed, mind: mind, goal_x: x, goal_y: y, timer: senses::IDLE_MIN, act: Move::Free, act_t: 0.0, bitten: false, recover: 0.0, stagger: 0.0, phase: 0.0, standing: true, pack: pack, down: -1.0, hunt: hunt, face_x: -(sin(yaw) as f64), face_y: -(cos(yaw) as f64), sees: false, look_t: ((id % 12) as f64) / 60.0, ready: 0.0, dir_x: 0.0, dir_y: 0.0, moved: 0.0, stuck: 0.0, side: side, anchor_x: x, anchor_y: y, idle: 0.0, rest: 0.0, knock: 0.0, car_wait: 0.0, resident: false, home_x: x, home_y: y, inside: OUTDOORS, lot_x: 0.0, lot_y: 0.0, way_x: x, way_y: y, way_t: 0.0, bash: Bash::none() }
 }
 
 #[derive(Clone, Copy)]
@@ -192,6 +229,9 @@ pub struct Foes {
     pub noises: Vec<Noise>, // made since the last foes_step, which answers and clears them
     pub knocks: Vec<(DoorAt, f64)>, // the blows of this step on doors, and their damage (survive_doors.rs lands and clears them)
     pub stored: usize,      // alive but not in the world (population kept per chunk)
+    pub dolls: Vec<Doll>,   // the bodies of the dead and of those a car has knocked down (ragdoll.rs), by who they are
+    flings: Vec<Fling>,     // hit in this step: foes_dolls makes their bodies
+    far_rng: Rng,           // the dice of those too far away to notice anything: theirs, so that they change nobody's
     pub car_drag: f64,      // what the driven car keeps of its speed after this step's hits (Game::update_horde applies it)
     next_id: u32,
     rng: Rng,
@@ -242,7 +282,7 @@ impl Foes {
             cell_pos.push(0);
         }
         cell_start.push(0);
-        Foes { list: Vec::new(), noises: Vec::new(), knocks: Vec::new(), stored: 0, car_drag: 1.0, next_id: 1, rng: Rng::new(seed | 1), bite_wait: 0.0, records: Vec::new(), start_x: 0.0, start_y: 0.0, age: 0.0, step_t: 0.0, cursor: 0, around: around, cell_of: Vec::new(), cell_start: cell_start, cell_pos: cell_pos, cell_items: Vec::new(), graphs: Vec::new() }
+        Foes { list: Vec::new(), noises: Vec::new(), knocks: Vec::new(), stored: 0, dolls: Vec::new(), flings: Vec::new(), far_rng: Rng::new((seed ^ 0x5bd1e995) | 1), car_drag: 1.0, next_id: 1, rng: Rng::new(seed | 1), bite_wait: 0.0, records: Vec::new(), start_x: 0.0, start_y: 0.0, age: 0.0, step_t: 0.0, cursor: 0, around: around, cell_of: Vec::new(), cell_start: cell_start, cell_pos: cell_pos, cell_items: Vec::new(), graphs: Vec::new() }
     }
 
     // Puts a zombie into the world (a switched-off kind becomes a walker). Answers its id.
@@ -398,6 +438,12 @@ fn flat(ax: f64, ay: f64, bx: f64, by: f64) -> f64 {
 // The radius a zombie takes to walls and trees: less than its body, as in the crowd of the onslaught, so that it fits a door.
 pub fn wall_radius(kind: FoeKind) -> f64 {
     (foe::def(kind).radius * 0.6).min(12.0)
+}
+
+// Walk cycles a second at which the feet of one that goes at `pace` do not slide.
+fn foe_cycles(s: &Step, kind: FoeKind, pace: f64) -> f32 {
+    let def = foe::def(kind);
+    s.crowd.cycle_rate(def.figure == foe::FIGURE_RUNNER, pace as f32, def.scale as f32)
 }
 
 // ---- houses ---------------------------------------------------------------------------------------------------------------
@@ -1037,7 +1083,7 @@ impl Survival {
         }
         self.foes_bury(dt);
         self.foes_population(s, world);
-        self.foes_run_over(s, world);
+        self.foes_run_over(s);
         let prey = Prey { x: p.x, y: p.y, z: p.z, alive: !self.dead, in_reach: p.in_reach, girth: if p.on_foot { 0.0 } else { VEHICLE_GIRTH }, sneaking: p.sneaking, light: survival::night::sight_scale(self.clock.hour), house: house_at(world, p.x, p.y, p.z) };
         self.foes_grid();
         for i in 0..self.foes.list.len() {
@@ -1252,8 +1298,8 @@ impl Survival {
     }
 
     // The driven car against whoever is in its way (sim/vehicles.js runOverZombies). The step only reads the car, so what it loses
-    // is left in foes.car_drag.
-    fn foes_run_over(&mut self, s: &Step, world: &World) {
+    // is left in foes.car_drag. Where they go is their bodies' business (foes_dolls), dead or not.
+    fn foes_run_over(&mut self, s: &Step) {
         self.foes.car_drag = 1.0;
         let cars = match s.cars {
             Some(c) => c,
@@ -1290,31 +1336,15 @@ impl Survival {
             z.hp -= damage;
             self.event(EventKind::Hit, z.x, z.y, z.z, damage);
             let killed = z.hp <= 1.0e-6;
-            let mut dir = (fx * way, fy * way);
-            let far = if killed {
-                // flies off the bumper, away from the car's middle line
-                let turn = if side > 0.0 { 0.6f32 } else { -0.6f32 };
-                let c = cos(turn) as f64;
-                let sn = sin(turn) as f64;
-                dir = (dir.0 * c - dir.1 * sn, dir.0 * sn + dir.1 * c);
-                foe::car_throw(speed)
-            } else {
-                foe::car_push(speed)
-            };
-            // in steps, so that nobody is thrown through a wall
-            let mut gone = 0.0;
-            while gone < far {
-                let step = (far - gone).min(10.0);
-                let mut x = z.x + dir.0 * step;
-                let mut y = z.y + dir.1 * step;
-                if world.collide_circle(&mut x, &mut y, wall_radius(z.kind), z.z, &mut self.scratch) {
-                    break;
-                }
-                z.x = x;
-                z.y = y;
-                gone += step;
-            }
-            z.z = world.stand(z.x, z.y, z.z);
+            // off the bumper, a little away from the car's middle line: the legs are taken from under it and the head comes after
+            let turn = (side / (HALF_WIDTH + r)) as f32 * 0.5;
+            let c = cos(turn) as f64;
+            let sn = sin(turn) as f64;
+            let v = speed.abs() as f32;
+            let spin = side.max(-40.0).min(40.0) as f32 * 0.06 * way as f32;
+            let kick = Kick { dx: way * (fx * c - fy * sn), dy: way * (fx * sn + fy * c), low: v * 1.05, high: v * 0.55, up: 25.0 + v * 0.22, spin: spin };
+            let figure = self.foes.figure(&self.foes.list[i]);
+            self.foes.flings.push(Fling { figure: figure, kick: kick });
             z.act = Move::Free;
             if killed {
                 z.down = 0.0;
@@ -1450,6 +1480,40 @@ impl Survival {
         None
     }
 
+    // The step of one too far off to notice anything: it stands about and strolls as the near ones do (senses::think), so that a town
+    // seen from outside is alive. Those in houses stay where they are: their rooms may not be there.
+    fn foe_far(&mut self, s: &Step, world: &World, z: &mut Zombie) {
+        let dt = s.dt;
+        if z.mind != Mind::Idle && z.mind != Mind::Wander {
+            z.mind = Mind::Idle;
+            z.timer = senses::idle_time(self.foes.far_rng.next_f32() as f64);
+        }
+        let mut gone = 0.0;
+        if z.inside == OUTDOORS && world.has(chunk_of(z.x), chunk_of(z.y)) {
+            let mut brain = Brain { mind: z.mind, goal_x: z.goal_x, goal_y: z.goal_y, timer: z.timer, hunt: 0.0, face_x: z.face_x, face_y: z.face_y };
+            let roll1 = self.foes.far_rng.next_f32() as f64;
+            let roll2 = self.foes.far_rng.next_f32() as f64;
+            let (mx, my) = senses::think(&mut brain, z.x, z.y, None, None, None, z.speed, dt, roll1, roll2);
+            z.mind = brain.mind;
+            z.timer = brain.timer;
+            z.face_x = brain.face_x;
+            z.face_y = brain.face_y;
+            if mx != 0.0 || my != 0.0 {
+                let mut x = z.x + mx;
+                let mut y = z.y + my;
+                world.collide_circle(&mut x, &mut y, wall_radius(z.kind), z.z, &mut self.scratch);
+                if world.has(chunk_of(x), chunk_of(y)) && world.footing(x, y) >= WATER_Y - 2.0 {
+                    gone = flat(z.x, z.y, x, y) / dt.max(1.0e-6);
+                    z.x = x;
+                    z.y = y;
+                    z.z = world.stand(x, y, z.z);
+                }
+                z.yaw = turned(z.yaw, atan2(-(z.face_x as f32), -(z.face_y as f32)), TURN * dt as f32);
+            }
+        }
+        z.legs(dt as f32, if gone > 5.0 { foe_cycles(s, z.kind, gone.min(z.speed)) } else { 0.0 });
+    }
+
     // One living zombie's step: senses, mind, attack, walking.
     fn foe_step(&mut self, s: &Step, world: &World, i: usize, prey: &Prey) {
         let dt = s.dt;
@@ -1463,9 +1527,9 @@ impl Survival {
         z.rest -= dt;
         z.way_t -= dt;
         if d > SIM_FAR && !z.pack && z.mind != Mind::Hunt {
-            z.mind = Mind::Idle;
             z.act = Move::Free;
             z.sees = false;
+            self.foe_far(s, world, &mut z);
             self.foes.list[i] = z;
             return;
         }
@@ -1701,15 +1765,16 @@ impl Survival {
             }
         }
         // ---- feet and face
+        let mut cycles = 0.0;
         if z.x != ox || z.y != oy {
             let target = world.stand(z.x, z.y, z.z).max(WATER_Y - 25.0);
             z.z += (target - z.z) * (30.0 * dt).min(1.0);
             let pace = flat(ox, oy, z.x, z.y) / dt.max(1.0e-6);
             if pace > 5.0 {
-                z.phase += (dt as f32) * s.crowd.cycle_rate(def.figure == foe::FIGURE_RUNNER, pace.min(z.speed) as f32, def.scale as f32);
-                z.phase -= z.phase.floor();
+                cycles = foe_cycles(s, z.kind, pace.min(z.speed));
             }
         }
+        z.legs(dt as f32, cycles);
         let mut fx = z.face_x;
         let mut fy = z.face_y;
         if z.act != Move::Free {
@@ -1734,6 +1799,7 @@ impl Survival {
             return false;
         }
         let mut z = self.foes.list[i];
+        let figure = self.foes.figure(&z);
         let def = foe::def(z.kind);
         let done = if bullet { damage * def.bullet_factor } else { damage };
         z.hp -= done;
@@ -1759,43 +1825,227 @@ impl Survival {
             z.down = 0.0;
             self.kills += 1;
             self.event(EventKind::ZombieDied, z.x, z.y, z.z, z.kind as f64);
+            // it goes down the way the blow went, the head first
+            let v = 50.0 + 6.0 * push.max(0.0) as f32;
+            let (ux, uy) = if d > 0.001 { (dx / d, dy / d) } else { (-z.face_x, -z.face_y) };
+            let spin = if z.id & 1 == 0 { 1.2 } else { -1.2 };
+            self.foes.flings.push(Fling { figure: figure, kick: Kick { dx: ux, dy: uy, low: v * 0.2, high: v, up: 0.0, spin: spin } });
         }
         self.foes.list[i] = z;
         killed
     }
 
+    // The bodies of those who fell: made for who was hit in this step, moved, and followed by the zombie they belong to, dead (it is
+    // searched where it lies) or alive (it gets up there).
+    pub fn foes_dolls(&mut self, s: &Step, world: &World) {
+        let mut k = 0;
+        while k < self.foes.dolls.len() {
+            let id = self.foes.dolls[k].id;
+            let mut needed = false;
+            for i in 0..self.foes.list.len() {
+                let z = &self.foes.list[i];
+                if z.id == id && (!z.alive() || z.knock > 0.0) {
+                    needed = true;
+                }
+            }
+            if needed {
+                k += 1;
+            } else {
+                self.foes.dolls.remove(k);
+            }
+        }
+        let mut bones: Vec<Mat4> = Vec::new();
+        for n in 0..self.foes.flings.len() {
+            let f = self.foes.flings[n].figure;
+            let kick = self.foes.flings[n].kick;
+            let mut have = self.foes.dolls.len();
+            for k in 0..self.foes.dolls.len() {
+                if self.foes.dolls[k].id == f.id {
+                    have = k;
+                }
+            }
+            let size = self.foes.size_of(f.id);
+            if have < self.foes.dolls.len() {
+                // hit again: from how it lies, or from how far up it was
+                let old = &self.foes.dolls[have];
+                if old.rising {
+                    let again = Doll::new(f.id, old.slot, old.x, old.y, old.z, &old.bones, size);
+                    self.foes.dolls[have] = again;
+                }
+                self.foes.dolls[have].kick(&kick);
+                continue;
+            }
+            let slot = match self.foes.free_slot() {
+                Some(slot) => slot,
+                None => continue,
+            };
+            s.crowd.figure_bones(&f, &mut bones);
+            let mut doll = Doll::new(f.id, slot, f.x, f.y, f.z, &bones, size);
+            doll.kick(&kick);
+            self.foes.dolls.push(doll);
+        }
+        self.foes.flings.clear();
+        if self.foes.dolls.is_empty() {
+            return;
+        }
+        let mut car: Option<Bumper> = None;
+        if let Some(cars) = s.cars {
+            if let Some(d) = &cars.driven {
+                let nose = world_point(&d.state, 1.0, 0.0);
+                car = Some(Bumper { x: d.state.x, y: d.state.y, z: d.z, fx: nose.0 - d.state.x, fy: nose.1 - d.state.y, speed: d.state.speed });
+            }
+        }
+        for k in 0..self.foes.dolls.len() {
+            // those made just now are drawn as they were hit, and move from the next step on
+            if self.foes.dolls[k].age > 0.0 {
+                self.foes.dolls[k].step(s.dt as f32, world, car, &mut self.scratch);
+            } else {
+                self.foes.dolls[k].age = 1.0e-6;
+            }
+            let id = self.foes.dolls[k].id;
+            for i in 0..self.foes.list.len() {
+                if self.foes.list[i].id == id {
+                    self.foe_lies(s, world, i, k);
+                    break;
+                }
+            }
+        }
+    }
+
+    // Zombie `i` is where its body `k` is; when its time on the ground is over it gets up.
+    fn foe_lies(&mut self, s: &Step, world: &World, i: usize, k: usize) {
+        let mut z = self.foes.list[i];
+        if !self.foes.dolls[k].rising {
+            let d = &self.foes.dolls[k];
+            if d.awake {
+                z.x = d.x;
+                z.y = d.y;
+                z.z = world.stand(d.x, d.y, d.z).max(WATER_Y - 25.0);
+            }
+            if z.alive() && z.knock <= foe::GET_UP_SECONDS {
+                if d.awake && d.age < DOWN_MOST {
+                    z.knock = foe::GET_UP_SECONDS + s.dt; // still rolling
+                } else {
+                    let (fx, fy) = d.facing();
+                    if fx * fx + fy * fy > 1.0e-6 {
+                        z.yaw = atan2(-(fx as f32), -(fy as f32));
+                    }
+                    world.collide_circle(&mut z.x, &mut z.y, wall_radius(z.kind), z.z, &mut self.scratch);
+                    z.z = world.stand(z.x, z.y, z.z).max(WATER_Y - 25.0);
+                    z.standing = true;
+                    z.stagger = 0.0;
+                    self.foes.dolls[k].begin_rise(z.x, z.y, z.z);
+                }
+            }
+        }
+        if self.foes.dolls[k].rising {
+            let mut up = z;
+            up.knock = 0.0;
+            let mut goal: Vec<Mat4> = Vec::new();
+            s.crowd.figure_bones(&self.foes.figure(&up), &mut goal);
+            self.foes.dolls[k].rise((1.0 - z.knock / foe::GET_UP_SECONDS) as f32, &goal);
+        }
+        self.foes.list[i] = z;
+    }
+
     pub fn foes_figures(&self, out: &mut Vec<Figure>) {
         for i in 0..self.foes.list.len() {
-            let z = self.foes.list[i];
-            let def = foe::def(z.kind);
-            let kind = def.figure;
-            let jog = kind == foe::FIGURE_RUNNER;
-            let mut pose = onslaught::walk_pose(jog, z.phase);
-            let mut lean = 0.0f32;
-            if !z.alive() {
-                pose = onslaught::death_pose(z.id);
-                lean = onslaught::death_lean((z.down / FALL) as f32);
-            } else if z.knock > 0.0 {
-                // knocked down by a car: falls, lies, and comes up again
-                pose = onslaught::death_pose(z.id);
-                let fallen = foe::DOWN_SECONDS + foe::GET_UP_SECONDS - z.knock;
-                let u = if z.knock > foe::GET_UP_SECONDS { fallen / FALL } else { z.knock / foe::GET_UP_SECONDS };
-                lean = onslaught::death_lean(u as f32);
-            } else if z.stagger > 0.0 {
-                lean = -0.4 * (z.stagger / 0.35).min(1.0) as f32;
-            } else if z.act == Move::Windup || z.act == Move::Lunge {
-                let whole = def.attack.windup + def.attack.lunge_time;
-                let t = if z.act == Move::Windup { z.act_t } else { def.attack.windup + z.act_t };
-                let phase = ((t / whole) as f32).min(0.999);
-                pose = onslaught::attack_pose(phase);
-                lean = onslaught::attack_lean(phase);
-            } else if z.bash.beating() && z.bash.next - self.foes.age < BLOW {
-                // the arms come down on the door as the blow lands
-                let phase = (1.0 - (z.bash.next - self.foes.age) / BLOW).max(0.0).min(0.999) as f32;
-                pose = onslaught::attack_pose(phase);
-                lean = onslaught::attack_lean(phase);
+            let mut f = self.foes.figure(&self.foes.list[i]);
+            for k in 0..self.foes.dolls.len() {
+                let d = &self.foes.dolls[k];
+                if d.id == f.id {
+                    f.doll = (d.slot + 1) as u8;
+                    f.x = d.x;
+                    f.y = d.y;
+                    f.z = d.z;
+                }
             }
-            out.push(Figure { x: z.x, y: z.y, z: z.z, yaw: z.yaw, lean: lean, kind: kind, variant: (z.id % 4) as u8, pose: pose, id: z.id });
+            out.push(f);
+        }
+    }
+}
+
+impl Foes {
+    // How a zombie is drawn when it has no ragdoll.
+    pub fn figure(&self, z: &Zombie) -> Figure {
+        let def = foe::def(z.kind);
+        let kind = def.figure;
+        let jog = kind == foe::FIGURE_RUNNER;
+        let mut pose = onslaught::walk_pose(jog, z.phase);
+        let mut lean = 0.0f32;
+        if !z.alive() {
+            pose = onslaught::death_pose(z.id);
+            lean = onslaught::death_lean((z.down / FALL) as f32);
+        } else if z.knock > 0.0 {
+            // knocked down by a car: falls, lies, and comes up again
+            pose = onslaught::death_pose(z.id);
+            let fallen = foe::DOWN_SECONDS + foe::GET_UP_SECONDS - z.knock;
+            let u = if z.knock > foe::GET_UP_SECONDS { fallen / FALL } else { z.knock / foe::GET_UP_SECONDS };
+            lean = onslaught::death_lean(u as f32);
+        } else if z.stagger > 0.0 {
+            lean = -0.4 * (z.stagger / 0.35).min(1.0) as f32;
+        } else if z.act == Move::Windup || z.act == Move::Lunge {
+            let whole = def.attack.windup + def.attack.lunge_time;
+            let t = if z.act == Move::Windup { z.act_t } else { def.attack.windup + z.act_t };
+            let phase = ((t / whole) as f32).min(0.999);
+            pose = onslaught::attack_pose(phase);
+            lean = onslaught::attack_lean(phase);
+        } else if z.bash.beating() && z.bash.next - self.age < BLOW {
+            // the arms come down on the door as the blow lands
+            let phase = (1.0 - (z.bash.next - self.age) / BLOW).max(0.0).min(0.999) as f32;
+            pose = onslaught::attack_pose(phase);
+            lean = onslaught::attack_lean(phase);
+        } else if z.standing {
+            // each at its own point of the breath and of the sway
+            let own = (z.id % 64) as f64;
+            let breath = self.age * IDLE_RATE + own * 0.377;
+            let sway = self.age * 0.21 + own * 0.619;
+            pose = onslaught::idle_pose((breath - breath.floor()) as f32);
+            lean = SWAY * sin((sway - sway.floor()) as f32 * TWO_PI);
+        }
+        Figure { x: z.x, y: z.y, z: z.z, yaw: z.yaw, lean: lean, kind: kind, variant: (z.id % 4) as u8, pose: pose, id: z.id, doll: 0 }
+    }
+
+    fn size_of(&self, id: u32) -> f32 {
+        for i in 0..self.list.len() {
+            if self.list[i].id == id {
+                return foe::def(self.list[i].kind).scale as f32;
+            }
+        }
+        1.0
+    }
+
+    // A place for one more ragdoll: a free one, else that of the dead who has lain longest (who then lies as the dead did before
+    // there were any).
+    fn free_slot(&mut self) -> Option<usize> {
+        for slot in 0..onslaught::DOLLS {
+            let mut used = false;
+            for k in 0..self.dolls.len() {
+                if self.dolls[k].slot == slot {
+                    used = true;
+                }
+            }
+            if !used {
+                return Some(slot);
+            }
+        }
+        let mut oldest = 0.0;
+        let mut which: Option<usize> = None;
+        for i in 0..self.list.len() {
+            for k in 0..self.dolls.len() {
+                if self.dolls[k].id == self.list[i].id && self.list[i].down > oldest {
+                    oldest = self.list[i].down;
+                    which = Some(k);
+                }
+            }
+        }
+        match which {
+            Some(k) => {
+                let slot = self.dolls[k].slot;
+                self.dolls.remove(k);
+                Some(slot)
+            }
+            None => None,
         }
     }
 }

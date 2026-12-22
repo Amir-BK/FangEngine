@@ -155,6 +155,15 @@ pub fn room_things(house: u32, pieces: &Vec<Piece>, floor: usize, room: usize, k
     }
     loot::room_loot(room_seed(house, floor, room), kind, &kinds, out);
     for i in 0..out.len() {
+        // Vary the rifle in this room without changing rarity or consuming another loot roll.
+        if out[i].stack.item == item::RIFLE {
+            out[i].stack.item = match mix(room_seed(house, floor, room), i as u32) % 4 {
+                1 => item::MOSIN,
+                2 => item::GARAND,
+                3 => item::WINCHESTER,
+                _ => item::RIFLE,
+            };
+        }
         if out[i].at != loot::NOWHERE {
             out[i].at = own[out[i].at];
         }
@@ -163,7 +172,7 @@ pub fn room_things(house: u32, pieces: &Vec<Piece>, floor: usize, room: usize, k
 
 // The word for an item in a prompt.
 fn word(id: item::ItemId) -> &'static str {
-    const SHORT: [&str; item::COUNT] = ["beans", "soup", "ration bar", "chips", "chocolate", "crackers", "apple", "peanut butter", "soda", "cereal", "MRE", "water", "bandages", "medkit", "bat", "knife", "hatchet", "pistol", "shotgun", "rifle", "rounds", "shells", "rifle rounds", "wood", "nails", "cloth", "scrap", "clothes"];
+    const SHORT: [&str; item::COUNT] = ["beans", "soup", "ration bar", "chips", "chocolate", "crackers", "apple", "peanut butter", "soda", "cereal", "MRE", "water", "bandages", "medkit", "bat", "knife", "hatchet", "pistol", "shotgun", "rifle", "rounds", "shells", "rifle rounds", "wood", "nails", "cloth", "scrap", "clothes", "Mosin-Nagant", "M1 Garand", "Winchester"];
     if (id as usize) < SHORT.len() {
         SHORT[id as usize]
     } else {
@@ -249,6 +258,10 @@ fn shape(out: &mut Batch, x: f64, y: f64, z: f64, turn: f32, id: item::ItemId) {
     } else if id == item::PISTOL {
         slab(out, x, y, z, turn, 1.0, 13.0, 3.2, 2.6, dark);
         slab(out, x - (sin(turn) as f64) * -3.6, y + (cos(turn) as f64) * -3.6, z, turn, -3.5, 4.0, 6.0, 2.4, Color::rgb(70, 56, 46));
+    } else if survival::weapon::classic(item::def(id).weapon) {
+        let axis = Vec3::new(cos(turn), 0.0, sin(turn));
+        let up = Vec3::new(sin(turn), 0.0, -cos(turn));
+        crate::survive_held::build_weapon(out, item::def(id).weapon, pt(x, z + 1.0, y) - axis * 0.08, axis, up);
     } else if id == item::SHOTGUN || id == item::RIFLE {
         slab(out, x, y, z, turn, 6.0, 26.0, 2.0, 2.0, dark);
         slab(out, x, y, z, turn, -12.0, 12.0, 4.0, 2.6, wood);

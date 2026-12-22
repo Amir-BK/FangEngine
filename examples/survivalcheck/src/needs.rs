@@ -111,7 +111,7 @@ pub fn golden() {
     println!("G c BLEED_STACKS {}", needs::BLEED_STACKS);
     println!("G c POCKETS {}", POCKETS);
     println!("G c HOTBAR {}", HOTBAR);
-    for id in 0..item::COUNT {
+    for id in 0..item::MOSIN as usize { // only the original items have JavaScript counterparts
         if id == item::PISTOL as usize {
             continue; // the original has no pistol item (it is always owned): no row to compare
         }

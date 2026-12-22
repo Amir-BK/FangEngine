@@ -13,7 +13,14 @@ pub const HATCHET: u8 = 3;
 pub const PISTOL: u8 = 4;
 pub const SHOTGUN: u8 = 5;
 pub const RIFLE: u8 = 6;
-pub const COUNT: usize = 7;
+pub const MOSIN: u8 = 7;
+pub const GARAND: u8 = 8;
+pub const WINCHESTER: u8 = 9;
+pub const COUNT: usize = 10;
+
+pub fn classic(w: u8) -> bool {
+    w == MOSIN || w == GARAND || w == WINCHESTER
+}
 
 pub const BULLET_SPEED: f64 = 1100.0; // a gun's range is BULLET_SPEED * its life
 pub const BULLET_TICK: f64 = 1.0 / 30.0; // a bullet is followed in the original's server ticks
@@ -96,6 +103,9 @@ pub fn def(w: u8) -> WeaponDef {
         HATCHET => melee("hatchet", 0.9, 80.0, PI / 3.0, 0.6, 1.0, 0.3, 14.0),
         PISTOL => gun("pistol", 1.05, 0.85, 0.23, 12, 1.5, 1, 0.0, 0.0, 1.0, item::AMMO_9),
         SHOTGUN => gun("shotgun", 1.05, 0.38, 0.8, 6, 3.0, 5, 0.30, 0.0, 1.6, item::SHELLS),
+        MOSIN => gun("Mosin-Nagant", 4.6, 2.5, 1.35, 5, 2.8, 1, 0.0, 0.11, 2.5, item::AMMO_308),
+        GARAND => gun("M1 Garand", 2.4, 1.9, 0.35, 8, 2.2, 1, 0.0, 0.08, 2.3, item::AMMO_308),
+        WINCHESTER => gun("Winchester", 3.0, 1.55, 0.85, 7, 3.2, 1, 0.0, 0.055, 2.0, item::AMMO_308),
         _ => gun("rifle", 4.2, 2.4, 1.25, 5, 2.5, 1, 0.0, 0.10, 2.5, item::AMMO_308),
     }
 }

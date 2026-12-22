@@ -241,6 +241,7 @@ pub struct Plane {
     prev_pos: Vec3, // `pos` and `att` before the last substep, for what is drawn
     prev_att: Quat,
     ground_below: f32,
+    rotor_angles: Option<Vec3>, // pitch, heading, bank in assisted helicopter flight
     cam_pos: Vec3,
     cam_dir: Vec3,
     fly_pos: Vec3,
@@ -347,6 +348,7 @@ impl Plane {
             prev_pos: pos,
             prev_att: attitude(heading, 0.0, 0.0),
             ground_below: pos.y,
+            rotor_angles: None,
             cam_pos: pos,
             cam_dir: Vec3::new(0.0, 0.0, -1.0),
             fly_pos: pos,
@@ -430,6 +432,73 @@ impl Plane {
         }
         if n >= 600 {
             self.acc = 0.0;
+        }
+        self.update_cameras();
+    }
+
+    pub fn helicopter(x: f32, z: f32, heading: f32, ground: f32) -> Plane {
+        let mut p = Plane::blank(Vec3::new(x, ground + crate::helicopter::SKID, z), heading);
+        p.rotor_angles = Some(Vec3::new(0.0, heading, 0.0));
+        p.ground_below = ground;
+        p.wheel_load[0] = MASS * GRAVITY;
+        p.rpm = 0.0;
+        p.snap_cameras();
+        p
+    }
+
+    // Assisted cyclic and collective. Tilt gives horizontal acceleration, releasing the controls
+    // damps translation into a hover. The governor holds rotor speed independently of collective.
+    pub fn step_helicopter<G: Ground>(&mut self, dt: f32, cyclic: Vec3, yaw: f32, ground: &G) {
+        self.acc += dt.max(0.0).min(5.0);
+        while self.acc >= STEP {
+            self.acc -= STEP;
+            self.hold_drawn();
+            if self.crashed() {
+                continue;
+            }
+            self.time += STEP;
+            self.rpm = approach(self.rpm, 327.0, 160.0 * STEP);
+            self.prop_angle += self.rpm * (2.0 * PI / 60.0) * STEP;
+            if self.prop_angle > 2.0 * PI {
+                self.prop_angle -= 2.0 * PI;
+            }
+            let ready = self.rpm >= 315.0;
+            let airborne = self.wheel_load[0] == 0.0;
+            let angles = self.rotor_angles.unwrap_or(Vec3::ZERO);
+            let mut tilt = Vec3::ZERO;
+            let mut turn = 0.0;
+            if ready && airborne {
+                tilt = cyclic * 0.38;
+                turn = yaw * 1.15;
+            }
+            self.omega.y = approach(self.omega.y, -turn, 3.4 * STEP);
+            let roll = angles.z + (tilt.x - angles.z) * (4.5 * STEP);
+            let nose = angles.x + (tilt.z - angles.x) * (4.5 * STEP);
+            let heading = crate::pilot::wrap_pi(angles.y - self.omega.y * STEP);
+            self.rotor_angles = Some(Vec3::new(nose, heading, roll));
+            self.att = attitude(heading, nose, roll);
+            let up = self.att.rotate(Vec3::new(0.0, 1.0, 0.0));
+            let target = if ready { cyclic.y * (if cyclic.y > 0.0 { 7.0 } else { 3.9 }) } else { 0.0 };
+            let lift = (GRAVITY + clamp((target - self.vel.y) * 3.5, -6.0, 6.0)) / up.y;
+            self.g_load = lift / GRAVITY;
+            let friction = if cyclic.x == 0.0 && cyclic.z == 0.0 { 1.55 } else { 0.13 };
+            let drag = Vec3::new(self.vel.x * friction, GRAVITY, self.vel.z * friction);
+            self.vel = self.vel + (up * lift - drag) * STEP;
+            self.pos = self.pos + self.vel * STEP;
+            self.ground_below = ground.height(self.pos.x, self.pos.z);
+            let floor = self.ground_below + crate::helicopter::SKID;
+            if self.pos.y <= floor {
+                self.pos.y = floor;
+                if ground.surface(self.pos.x, self.pos.z) == Surface::Water {
+                    self.crash_into(Crash::Water);
+                } else if self.vel.x * self.vel.x + self.vel.z * self.vel.z > 25.0 || self.vel.y < -5.0 {
+                    self.crash_into(Crash::HardLanding);
+                }
+                self.vel = Vec3::ZERO;
+                self.wheel_load[0] = MASS * GRAVITY;
+            } else {
+                self.wheel_load[0] = 0.0;
+            }
         }
         self.update_cameras();
     }
@@ -730,7 +799,7 @@ impl Plane {
         let ias = (2.0 * q / RHO0).sqrt() * 3.6;
         let (bank, pitch, hd) = self.bank_pitch_heading();
         let gs = (self.vel.x * self.vel.x + self.vel.z * self.vel.z).sqrt();
-        let lowest = self.lowest_point();
+        let lowest = if self.rotor_angles.is_some() { crate::helicopter::SKID } else { self.lowest_point() };
         let agl = self.pos.y - self.ground_below - lowest;
         let lim = X_STALL + X_STALL_FLAP * self.flaps + ALPHA0 + ALPHA0_FLAP * self.flaps - 0.08;
         let wheels = self.wheel_load[0] + self.wheel_load[1] + self.wheel_load[2];
@@ -838,7 +907,8 @@ impl Plane {
         match kind {
             CameraKind::Chase => (self.cam_pos, pos + att.rotate(Vec3::new(0.0, 0.0, -1.0)) * 4.0 + Vec3::new(0.0, 1.0, 0.0), up),
             CameraKind::Cockpit => {
-                let eye = pos + att.rotate(PILOT_EYE);
+                let seat = if self.rotor_angles.is_some() { Vec3::new(0.4, 0.48, -1.12) } else { PILOT_EYE };
+                let eye = pos + att.rotate(seat);
                 let look = eye + att.rotate(Vec3::new(0.0, 0.0, -10.0));
                 (eye, look, att.rotate(up))
             }
