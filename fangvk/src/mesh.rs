@@ -7,7 +7,7 @@
 use fang::batch::Batch;
 use fang::color::Color;
 use fang::math::{Mat4, Vec3};
-use fang::skin::SkinMesh;
+use fang::skin::{SkinMesh, SoftMesh};
 
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -109,6 +109,41 @@ pub fn push_skinned(mesh: &SkinMesh, bones: &[Mat4], model: &Mat4, scratch: &mut
             let mut v = Vertex::new(p, n, c);
             v.normal[3] = m;
             out.push(v);
+        }
+    }
+}
+
+// As push_skinned for a figure with smooth normals and soft joints (fang::skin::SoftMesh): each vertex is posed once, `posed` is
+// working space kept by the caller, and the triangles are written out vertex by vertex as the buffers want them.
+pub fn push_soft(mesh: &SoftMesh, bones: &[Mat4], model: &Mat4, scratch: &mut Vec<Mat4>, posed: &mut Vec<Vertex>, out: &mut Vec<Vertex>) {
+    let nb = bones.len();
+    scratch.clear();
+    for b in 0..nb {
+        scratch.push(model.mul(&bones[b]));
+    }
+    posed.clear();
+    for i in 0..mesh.verts.len() {
+        let v = &mesh.verts[i];
+        let a = v.bone[0] as usize;
+        let b = v.bone[1] as usize;
+        let mut p = Vec3::ZERO;
+        let mut n = Vec3::ZERO;
+        if a < nb && b < nb {
+            p = scratch[a].transform_point(v.at[0]);
+            n = scratch[a].transform_dir(v.normal[0]);
+            if v.weight > 0.0 {
+                p = p + (scratch[b].transform_point(v.at[1]) - p) * v.weight;
+                n = n + (scratch[b].transform_dir(v.normal[1]) - n) * v.weight;
+            }
+        }
+        let n = n.normalized();
+        posed.push(Vertex { pos: [p.x, p.y, p.z], normal: [snorm(n.x), snorm(n.y), snorm(n.z), v.mat as i8], color: v.color });
+    }
+    out.reserve(mesh.indices.len());
+    for k in 0..mesh.indices.len() {
+        let i = mesh.indices[k] as usize;
+        if i < posed.len() {
+            out.push(posed[i]);
         }
     }
 }

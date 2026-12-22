@@ -115,3 +115,45 @@ impl SkinMesh {
         out.radius = m.sqrt();
     }
 }
+
+// ---- figures with smooth shading and soft joints ----------------------------------------------------------------------------------
+//
+// A SoftMesh is a skinned mesh whose triangles share vertices: a vertex has a normal of its own (so a round part shades round, and an
+// edge is hard only where the mesh has two vertices), and it may follow two bones at once, `weight` of the way from the first to the
+// second (so an elbow or a knee bends without folding). It is for renderers that build their own vertex buffers from the posed
+// vertices (fangvk::mesh::push_soft); the software renderer draws SkinMesh.
+
+#[derive(Clone, Copy)]
+pub struct SoftVert {
+    pub at: [Vec3; 2],     // the position in the space of each of the two bones
+    pub normal: [Vec3; 2], // the unit normal in the space of each
+    pub bone: [u32; 2],
+    pub weight: f32,       // the second bone's share, 0 to 1
+    pub color: [u8; 4],    // what the four bytes mean is the renderer's affair
+    pub mat: u8,           // what it is made of (fang::batch MAT_ constants)
+}
+
+pub struct SoftMesh {
+    pub verts: Vec<SoftVert>,
+    pub indices: Vec<u32>, // three for each triangle
+}
+
+impl SoftMesh {
+    pub fn new() -> SoftMesh {
+        SoftMesh { verts: Vec::new(), indices: Vec::new() }
+    }
+
+    // A vertex at `bind` with the normal `normal` (both in the skeleton's rest pose) on bones `a` and `b`.
+    pub fn add_vertex(&mut self, skel: &Skeleton, a: usize, b: usize, weight: f32, bind: Vec3, normal: Vec3, color: [u8; 4], mat: u8) -> u32 {
+        let ia = skel.inverse_bind(a);
+        let ib = skel.inverse_bind(b);
+        let at = [ia.transform_point(bind), ib.transform_point(bind)];
+        let n = [ia.transform_dir(normal).normalized(), ib.transform_dir(normal).normalized()];
+        self.verts.push(SoftVert { at: at, normal: n, bone: [a as u32, b as u32], weight: weight, color: color, mat: mat });
+        (self.verts.len() - 1) as u32
+    }
+
+    pub fn triangle_count(&self) -> usize {
+        self.indices.len() / 3
+    }
+}

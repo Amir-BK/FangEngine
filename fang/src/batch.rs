@@ -110,3 +110,8 @@ impl Batch {
         self.radius = m.sqrt();
     }
 }
+
+// What a figure is made of (worldlib's people.rs; only the richer look reads them).
+pub const MAT_SKIN: u8 = 20;
+pub const MAT_CLOTH: u8 = 21;
+pub const MAT_SHEEN: u8 = 22; // hair and leather: a soft highlight

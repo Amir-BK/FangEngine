@@ -21,12 +21,13 @@ use fang::color::Color;
 use fang::math::{atan2, cos, sin, Mat4, Quat, Vec3, HALF_PI, PI, TWO_PI};
 use fang::render::{CullView, Renderer};
 use fang::rng::Rng;
-use fang::skin::{PosedMesh, SkinMesh};
+use fang::skin::{PosedMesh, SkinMesh, SoftMesh};
 
 use crate::body;
 use crate::character::{wrap_angle, PLAYER_HEIGHT};
 use crate::chunk::WATER_Y;
 use crate::obstacle::Obstacle;
+use crate::people;
 use crate::rigdata;
 use crate::world::World;
 
@@ -131,6 +132,7 @@ struct Ghost {
     pose: u8,
     t: f32,
     life: f32,
+    id: u32, // whose it was: a dying zombie keeps its looks
 }
 
 // A shot's line, from the character's chest to the last zombie it hit, for the renderer to draw for a moment (game units).
@@ -152,6 +154,7 @@ pub struct Instance {
     pub model: Mat4,
     pub tint: Color,
     pub bucket: u16,
+    pub look: [u8; 4], // the richer look: who this was (people.rs zombie_look); the colours and parts people.vert picks
 }
 
 pub struct Onslaught {
@@ -189,6 +192,7 @@ pub struct Onslaught {
     skel: Skeleton,
     clips: Vec<Clip>,
     meshes: Vec<SkinMesh>,
+    dressed: Vec<SoftMesh>, // the richer look: the dressed crowd at both levels of detail (people.rs); empty: the clay ones
     posed: Vec<PosedMesh>, // software drawing: one per bucket, skinned when the bucket is used
     scratch: Pose,
     arm_axes: [Vec3; 2],
@@ -359,6 +363,7 @@ impl Onslaught {
             skel: skel,
             clips: clips,
             meshes: meshes,
+            dressed: Vec::new(),
             posed: posed,
             scratch: scratch,
             arm_axes: arm_axes,
@@ -378,8 +383,29 @@ impl Onslaught {
         }
     }
 
+    // The dressed crowd on or off (the richer look). It changes what is drawn, never what happens.
+    pub fn set_rich(&mut self, on: bool) {
+        self.dressed.clear();
+        if on {
+            self.dressed.push(people::crowd(&self.skel, false, self.height));
+            self.dressed.push(people::crowd(&self.skel, true, self.height));
+        }
+    }
+
+    // The dressed body at a level of detail; None with the richer look off.
+    pub fn dressed(&self, lod: usize) -> Option<&SoftMesh> {
+        if lod < self.dressed.len() {
+            Some(&self.dressed[lod])
+        } else {
+            None
+        }
+    }
+
     // Triangles of the detailed body and of the low-detail one.
     pub fn triangle_counts(&self) -> (usize, usize) {
+        if self.dressed.len() == LODS {
+            return (self.dressed[0].triangle_count(), self.dressed[1].triangle_count());
+        }
         (self.meshes[0].triangle_count(), self.meshes[1].triangle_count())
     }
 
@@ -905,7 +931,7 @@ impl Onslaught {
         let z = self.zs[i];
         if self.ghosts.len() < GHOST_CAP {
             let life = self.rng.range(0.4, 0.8);
-            self.ghosts.push(Ghost { x: z.x, y: z.y, z: z.z, yaw: z.yaw, kind: z.kind, variant: z.variant, pose: (POSE_DEATH + ((z.id as usize) % DEATH_POSES)) as u8, t: 0.0, life: life });
+            self.ghosts.push(Ghost { x: z.x, y: z.y, z: z.z, yaw: z.yaw, kind: z.kind, variant: z.variant, pose: (POSE_DEATH + ((z.id as usize) % DEATH_POSES)) as u8, t: 0.0, life: life, id: z.id });
         }
         self.remove(i);
         self.kills += 1;
@@ -975,13 +1001,13 @@ impl Onslaught {
             } else if z.stagger > 0.0 {
                 lean = -0.4 * z.stagger / STAGGER;
             }
-            self.place(ox, oy, cull, fog_end, z.x, z.y, z.z, z.yaw, lean, kind, z.variant as usize, pose);
+            self.place(ox, oy, cull, fog_end, z.x, z.y, z.z, z.yaw, lean, kind, z.variant as usize, pose, z.id);
         }
         for g in 0..self.ghosts.len() {
             let h = self.ghosts[g];
             let u = clampf(h.t / h.life, 0.0, 1.0);
             let ease = 1.0 - (1.0 - u) * (1.0 - u);
-            self.place(ox, oy, cull, fog_end, h.x, h.y, h.z, h.yaw, -HALF_PI * ease, h.kind as usize, h.variant as usize, h.pose as usize);
+            self.place(ox, oy, cull, fog_end, h.x, h.y, h.z, h.yaw, -HALF_PI * ease, h.kind as usize, h.variant as usize, h.pose as usize, h.id);
         }
         // sort by bucket (a counting sort, so equal buckets keep their order)
         for b in 0..(BUCKETS + 1) {
@@ -999,7 +1025,7 @@ impl Onslaught {
         }
         self.instances.clear();
         for _i in 0..m {
-            self.instances.push(Instance { model: Mat4::IDENTITY, tint: Color::WHITE, bucket: 0 });
+            self.instances.push(Instance { model: Mat4::IDENTITY, tint: Color::WHITE, bucket: 0, look: [0, 0, 0, 0] });
         }
         // fill each bucket from its start, using the cell_pos scratch (BUCKETS is far smaller than the grid)
         for b in 0..BUCKETS {
@@ -1014,7 +1040,7 @@ impl Onslaught {
     }
 
     // Adds one figure to the stage if it is in view.
-    fn place(&mut self, ox: f64, oy: f64, cull: &CullView, fog_end: f32, x: f64, y: f64, z: f64, yaw: f32, lean: f32, kind: usize, variant: usize, pose: usize) {
+    fn place(&mut self, ox: f64, oy: f64, cull: &CullView, fog_end: f32, x: f64, y: f64, z: f64, yaw: f32, lean: f32, kind: usize, variant: usize, pose: usize, id: u32) {
         let pos = Vec3::new(((x - ox) * 0.01) as f32, (z * 0.01) as f32, ((y - oy) * 0.01) as f32);
         let scale = 0.01 * self.upm * KIND_SCALE[kind];
         if !cull.sphere_visible(pos, self.height * scale * 1.1, fog_end) {
@@ -1027,11 +1053,22 @@ impl Onslaught {
         // the model faces +Z; a heading `yaw` looks along (-sin yaw, -cos yaw): the model turned by yaw + pi
         let qy = Quat::from_axis_angle(Vec3::new(0.0, 1.0, 0.0), yaw + PI);
         let q = if lean != 0.0 { qy.mul(Quat::from_axis_angle(Vec3::new(1.0, 0.0, 0.0), lean)) } else { qy };
-        let model = Mat4::trs(pos, q, scale);
+        let mut model = Mat4::trs(pos, q, scale);
+        let mut look = [0u8; 4];
+        if !self.dressed.is_empty() {
+            // the richer look: who this was, and a build of their own (drawing only: nothing collides with it)
+            let (bytes, wide, tall) = people::zombie_look(id, kind == BRUTE, kind == RUNNER);
+            look = bytes;
+            for k in 0..3 {
+                model.m[k] *= wide;
+                model.m[4 + k] *= tall;
+                model.m[8 + k] *= wide;
+            }
+        }
         let kt = KIND_TINT[kind];
         let vt = VARIANT_TINT[variant & 3];
         let tint = Color::rgb(((kt[0] as u32 * vt[0] as u32) / 255) as u8, ((kt[1] as u32 * vt[1] as u32) / 255) as u8, ((kt[2] as u32 * vt[2] as u32) / 255) as u8);
-        self.stage.push(Instance { model: model, tint: tint, bucket: (lod * POSES + pose) as u16 });
+        self.stage.push(Instance { model: model, tint: tint, bucket: (lod * POSES + pose) as u16, look: look });
     }
 
     // ---- drawing with the software renderer ----------------------------------------------------------------------------

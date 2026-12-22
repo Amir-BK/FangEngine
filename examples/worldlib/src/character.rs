@@ -10,11 +10,12 @@
 use fang::anim::{Animator, Clip, Skeleton};
 use fang::math::{atan2, cos, sin, Mat4, Quat, Vec3, PI, TWO_PI};
 use fang::render::Renderer;
-use fang::skin::SkinMesh;
+use fang::skin::{SkinMesh, SoftMesh};
 
 use crate::body;
 use crate::chunk::WATER_Y;
 use crate::obstacle::Obstacle;
+use crate::people;
 use crate::rigdata;
 use crate::world::World;
 
@@ -60,6 +61,7 @@ pub struct Character {
     skel: Skeleton,
     clips: Vec<Clip>,
     mesh: SkinMesh,
+    dressed: Option<SoftMesh>, // the survivor of the richer look (people.rs); None: the clay figure
     anim: Animator,
     mats: Vec<Mat4>,
     units_per_metre: f32, // game units per model metre
@@ -84,7 +86,16 @@ impl Character {
             natural[c] = rigdata::CLIP_SPEED[c] * upm;
         }
         let anim = Animator::new(&skel, rigdata::CLIP_IDLE);
-        Character { x: 0.0, y: 0.0, z: 0.0, road: 0.0, yaw: 0.0, speed: 0.0, wading: false, gait: rigdata::CLIP_IDLE, skel: skel, clips: clips, mesh: mesh, anim: anim, mats: Vec::new(), units_per_metre: upm, natural: natural }
+        Character { x: 0.0, y: 0.0, z: 0.0, road: 0.0, yaw: 0.0, speed: 0.0, wading: false, gait: rigdata::CLIP_IDLE, skel: skel, clips: clips, mesh: mesh, dressed: None, anim: anim, mats: Vec::new(), units_per_metre: upm, natural: natural }
+    }
+
+    // The dressed figure on or off (the richer look). It stands, moves and is sized exactly as the clay one.
+    pub fn set_rich(&mut self, on: bool) {
+        self.dressed = if on { Some(people::survivor(&self.skel, PLAYER_HEIGHT / self.units_per_metre)) } else { None };
+    }
+
+    pub fn dressed(&self) -> Option<&SoftMesh> {
+        self.dressed.as_ref()
     }
 
     // Puts the figure at a spot, standing still, facing the way a camera with this yaw looks.

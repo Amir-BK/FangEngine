@@ -17,8 +17,8 @@ const MAP_SIDE: i32 = 4096; // the whole image; a tile is half of it each way
 const TILE: i32 = MAP_SIDE / 2;
 const REACH_UP: f32 = 160.0; // how far towards the sun beyond the square something can still throw a shadow into it
 const BLOCK_BYTES: usize = CASCADES * 64 + 32;
-const LOOK_MODULES: usize = 9;
-const LOOK_PIPES: usize = 9;
+const LOOK_MODULES: usize = 11;
+const LOOK_PIPES: usize = 11;
 
 const P_SKY: usize = 0;
 const P_WORLD: usize = 1;
@@ -29,6 +29,8 @@ const P_FAR: usize = 5;
 const P_SHADOW: usize = 6;
 const P_SHADOW_HORDE: usize = 7;
 const P_PLANTS: usize = 8; // ground cover and the sprays of leaves (draw_plants): they receive shadows and throw none
+const P_PEOPLE: usize = 9; // the dressed crowd (people_draw) ...
+const P_SHADOW_PEOPLE: usize = 10; // ... and its shadows
 
 // Something a frame drew that throws a shadow: `verts` vertices at `offset` of `buffer`, moved by `at`; with `count` above 0 a crowd of
 // that many instances whose records start at `inst` of the same buffer (a crowd has no bounding sphere: radius below 0).
@@ -42,6 +44,7 @@ struct Caster {
     at: Vec3,
     center: Vec3,
     radius: f32,
+    people: bool, // a dressed crowd (people.vert): some of its parts are not there
 }
 
 pub struct Look {
@@ -335,6 +338,8 @@ impl Gpu {
         self.look.modules[6] = self.shader_module(&spv::SHADOW_VERT)?;
         self.look.modules[7] = self.shader_module(&spv::SHADOW_HORDE_VERT)?;
         self.look.modules[8] = self.shader_module(&spv::PLANT_VERT)?;
+        self.look.modules[9] = self.shader_module(&spv::PEOPLE_VERT)?;
+        self.look.modules[10] = self.shader_module(&spv::PEOPLE_SHADOW_VERT)?;
         let m = self.look.modules;
         let (v, f) = (SHADER_STAGE_VERTEX_BIT, SHADER_STAGE_FRAGMENT_BIT);
         let s_sky: [VkPipelineShaderStageCreateInfo; 2] = [stage(v, self.modules[2]), stage(f, m[4])];
@@ -345,6 +350,9 @@ impl Gpu {
         let s_plants: [VkPipelineShaderStageCreateInfo; 2] = [stage(v, m[8]), stage(f, m[0])];
         let s_shadow: [VkPipelineShaderStageCreateInfo; 1] = [stage(v, m[6])];
         let s_shadow_horde: [VkPipelineShaderStageCreateInfo; 1] = [stage(v, m[7])];
+
+        let s_people: [VkPipelineShaderStageCreateInfo; 2] = [stage(v, m[9]), stage(f, m[0])];
+        let s_shadow_people: [VkPipelineShaderStageCreateInfo; 1] = [stage(v, m[10])];
 
         // the vertex layouts of the scenery, the crowd and the stand-ins (as gpu.rs has them)
         let per_vertex = VkVertexInputBindingDescription { binding: 0, stride: VERTEX_BYTES as u32, input_rate: VERTEX_INPUT_RATE_VERTEX };
@@ -360,6 +368,9 @@ impl Gpu {
         let a_trees: [VkVertexInputAttributeDescription; 5] = [a_pos, a_normal, a_color, attr(3, 1, FORMAT_R16G16B16A16_UNORM, 0), attr(4, 1, FORMAT_R8G8B8A8_UNORM, 8)];
         let a_shadow: [VkVertexInputAttributeDescription; 2] = [a_pos, a_normal];
         let a_shadow_horde: [VkVertexInputAttributeDescription; 4] = [a_pos, rows[0], rows[1], rows[2]];
+        // the dressed crowd reads its colour bytes in the shadow pass too: they say which part a vertex belongs to
+        let a_shadow_people: [VkVertexInputAttributeDescription; 6] = [a_pos, a_color, rows[0], rows[1], rows[2], attr(6, 1, FORMAT_R8G8B8A8_UNORM, 48)];
+        let in_shadow_people = vertex_input(&b_horde, &a_shadow_people);
         let in_none = vertex_input(&[], &[]);
         let in_world = vertex_input(&b_world, &a_world);
         let in_horde = vertex_input(&b_horde, &a_horde);
@@ -496,7 +507,9 @@ impl Gpu {
         infos[P_FAR].p_rasterization_state = &raster_screen;
         infos[P_FAR].p_depth_stencil_state = &depth_far;
         infos[P_FAR].layout = self.far_layout;
-        for k in [P_SHADOW, P_SHADOW_HORDE] {
+        infos[P_PEOPLE].p_stages = s_people.as_ptr();
+        infos[P_PEOPLE].p_vertex_input_state = &in_horde;
+        for k in [P_SHADOW, P_SHADOW_HORDE, P_SHADOW_PEOPLE] {
             infos[k].stage_count = 1;
             infos[k].p_rasterization_state = &raster_shadow;
             infos[k].p_multisample_state = &samples_shadow;
@@ -508,6 +521,8 @@ impl Gpu {
         infos[P_SHADOW].p_vertex_input_state = &in_shadow;
         infos[P_SHADOW_HORDE].p_stages = s_shadow_horde.as_ptr();
         infos[P_SHADOW_HORDE].p_vertex_input_state = &in_shadow_horde;
+        infos[P_SHADOW_PEOPLE].p_stages = s_shadow_people.as_ptr();
+        infos[P_SHADOW_PEOPLE].p_vertex_input_state = &in_shadow_people;
         let mut pipes: [u64; LOOK_PIPES] = [0u64; LOOK_PIPES];
         // SAFETY: the infos and all they point to (locals above) live until the call returns; `pipes` has room for all of them
         let r = unsafe { vkCreateGraphicsPipelines(self.device, 0, LOOK_PIPES as u32, infos.as_ptr(), null(), pipes.as_mut_ptr()) };
@@ -526,6 +541,8 @@ impl Gpu {
             P_TREES
         } else if which == BOUND_PLANTS {
             P_PLANTS
+        } else if which == BOUND_PEOPLE {
+            P_PEOPLE
         } else {
             P_WORLD
         };
@@ -550,6 +567,15 @@ impl Gpu {
     // The eye's place in the world (repeating), as the sky and the far pass want it.
     pub(super) fn look_eye(&self) -> [f32; 3] {
         [self.look.origin[0] + self.frame_pc[20], self.frame_pc[21], self.look.origin[1] + self.frame_pc[22]]
+    }
+
+    // As horde_draw for a dressed crowd: the pose region holds a figure whose colour bytes are regions of paint and parts, and each
+    // instance's tint is its four look bytes (shaders/people.vert). Only with the look on; false if nothing was drawn.
+    pub fn people_draw(&mut self, slot: usize, inst: &[HordeInstance]) -> bool {
+        if !self.look.on {
+            return false;
+        }
+        self.horde_draw_as(slot, inst, BOUND_PEOPLE)
     }
 
     // Draws one kind of plant: the mesh `shape` (upload_mesh) once for every instance of `batch` (upload_trees, whose records
@@ -649,13 +675,13 @@ impl Gpu {
     // Notes of what the frame draws (see Caster).
     pub(super) fn look_cast(&mut self, buffer: u64, offset: u64, verts: u32, at: Vec3, center: Vec3, radius: f32) {
         if self.look.on {
-            self.look.casters.push(Caster { buffer: buffer, offset: offset, verts: verts, inst: 0, count: 0, at: at, center: center, radius: radius });
+            self.look.casters.push(Caster { buffer: buffer, offset: offset, verts: verts, inst: 0, count: 0, at: at, center: center, radius: radius, people: false });
         }
     }
 
-    pub(super) fn look_cast_crowd(&mut self, buffer: u64, offset: u64, verts: u32, inst: u64, count: u32) {
+    pub(super) fn look_cast_crowd(&mut self, buffer: u64, offset: u64, verts: u32, inst: u64, count: u32, people: bool) {
         if self.look.on {
-            self.look.casters.push(Caster { buffer: buffer, offset: offset, verts: verts, inst: inst, count: count, at: Vec3::ZERO, center: Vec3::ZERO, radius: -1.0 });
+            self.look.casters.push(Caster { buffer: buffer, offset: offset, verts: verts, inst: inst, count: count, at: Vec3::ZERO, center: Vec3::ZERO, radius: -1.0, people: people });
         }
     }
 
@@ -701,7 +727,7 @@ impl Gpu {
                         continue;
                     }
                 }
-                let want = if c.count > 0 { P_SHADOW_HORDE } else { P_SHADOW };
+                let want = if c.people { P_SHADOW_PEOPLE } else if c.count > 0 { P_SHADOW_HORDE } else { P_SHADOW };
                 pc[16] = c.at.x;
                 pc[17] = c.at.y;
                 pc[18] = c.at.z;

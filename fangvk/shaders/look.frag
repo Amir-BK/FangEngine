@@ -26,6 +26,7 @@ layout(location = 3) flat in float v_mat;
 layout(location = 0) out vec4 out_color;
 
 #include "look.glsl"
+#include "people.glsl"
 
 const int SIDING = 1;
 const int BRICK = 2;
@@ -296,6 +297,8 @@ void main() {
         col *= 0.82 + 0.22 * lk_noise(q, 1.0) + 0.16 * seen(0.03, pixel) * (lk_noise(q, 32.0) - 0.5);
     } else if (mat == DIRT) {
         col *= 0.74 + 0.22 * lk_noise(w.xz, 0.25) + 0.16 * lk_noise(w.xz, 2.0) + 0.26 * seen(0.03, pixel) * (lk_noise(w.xz, 32.0) - 0.5);
+    } else if (mat >= SKIN && mat <= SHEEN) {
+        lk_person(mat, n, view, col, wrap, spec, gloss);
     }
 
     if (mat == WATER) {

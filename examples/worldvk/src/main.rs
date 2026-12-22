@@ -52,6 +52,7 @@ use worldlib::onslaught::{BUCKETS, POSES};
 use worldlib::world;
 
 mod cardraw;
+mod figures; // the dressed player and crowd of the richer look
 mod plants;
 mod screen; // the clean overlay of the richer look
 mod trees;
@@ -450,6 +451,7 @@ struct Scene {
     air_placed: bool,     // the host placed an airfield ahead of need this frame: the stand-ins make nothing (trees.rs)
     light: Vec3,          // towards the sun
     cars: cardraw::CarDraw, // FANG_CARS=1: the cars on the GPU
+    figures: figures::Figures,
     range: u8,            // FANG_VK_RANGE: this frame shows distance, 1 in black, 2 in white (0: the usual picture)
     plants: Option<plants::PlantField>, // ground cover and leaf sprays (the richer look), made at the first frame
 }
@@ -486,6 +488,7 @@ impl Scene {
             tree_far: if env_on("FANG_VK_FAR") && env_on("FANG_VK_TREES") { trees::far_plane() } else { 0.0 },
             light: sun_direction(env_on("FANG_VK_FAR")),
             cars: cardraw::CarDraw::new(),
+            figures: figures::Figures::new(),
             range: 0,
             plants: None,
         }
@@ -648,9 +651,7 @@ impl Scene {
         self.cars.draw(gpu, game, &mut self.skin_mats, &mut self.skin_posed);
         if game.character_visible() {
             let model = game.ch.pose(game.ox, game.oy);
-            self.skin_verts.clear();
-            push_skinned(game.ch.mesh(), game.ch.bones(), &model, &mut self.skin_mats, &mut self.skin_posed, &mut self.skin_verts);
-            gpu.draw_dynamic(&self.skin_verts);
+            self.figures.player(gpu, &game.ch, &model, &mut self.skin_posed);
         }
         if let Some(v) = game.plane_view() {
             if let Some(f) = &game.flight {
@@ -697,6 +698,14 @@ impl Scene {
                 }
             }
             self.t_pose = micros(t);
+        } else if on.dressed(0).is_some() {
+            match self.figures.crowd(gpu, on) {
+                Ok((pose, fill)) => {
+                    self.t_pose = pose;
+                    self.t_fill = fill;
+                }
+                Err(e) => fail("cannot reserve the instancing buffer", e),
+            }
         } else {
             if !self.horde_ready {
                 let most = on.mesh(0).triangle_count().max(on.mesh(1).triangle_count()) * 3;
@@ -800,6 +809,8 @@ fn new_game(host_streams: bool) -> Game {
     game.world.set_detail(detail);
     if env_on("FANG_VK_LOOK") {
         game.world.set_rich(true); // the richer look: smooth ground and houses with eaves, framed windows and chimneys
+        game.ch.set_rich(true); // ... and dressed figures
+        game.onslaught.set_rich(true);
     }
     game.onslaught.horde_cap = HORDE_CAP;
     game.onslaught.lod_dist = 5.0;
