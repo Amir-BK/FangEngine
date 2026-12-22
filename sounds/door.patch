@@ -1,0 +1,75 @@
+patch door
+about A wooden house door: the latch, the hinge that sticks and slips, the leaf that meets its frame, and what zombies do to it.
+once  1.5
+
+in    indoors    1         0..1     In the house: the rooms answer
+
+knob  latch      0.5       0..2     The latch
+knob  latch_at   0    s    0..1
+knob  creak      0.4       0..2     The hinge
+knob  creak_hz   48   Hz   20..300  How fast it sticks and slips
+knob  creak_len  0.3  s    0.05..1
+knob  shut       0         0..2     The leaf against the frame
+knob  shut_at    0.27 s    0..1
+knob  wood_hz    125  Hz   40..400  How deep the leaf is: thick doors are deeper
+knob  rattle     0         0..2     Loose in its frame, after a blow
+knob  splinter   0         0..2     Wood that breaks
+knob  fall       0         0..2     The leaf that falls to the floor
+knob  level      1         0..4     Loudness
+
+t       = clock
+vary    = chance  low=0.92 high=1.09 seed=5
+white   = noise   seed=1
+other   = noise   seed=2
+
+# latch: two small pieces of brass
+click1  = envelope at=latch_at decay=0.018
+click2  = envelope at=latch_at+0.055*vary decay=0.024
+clicks  = white*(0.6*click1+click2)
+brass1  = bandpass in=clicks hz=1900*vary q=8
+brass2  = bandpass in=clicks hz=3350*vary q=12
+latches = latch*(brass1+0.6*brass2)
+
+# hinge
+moves   = envelope at=0.03 attack=0.3*creak_len hold=0.45*creak_len decay=0.5*creak_len
+uneven  = drift    seconds=0.05 seed=3
+slow    = drift    seconds=0.02 seed=4
+grab    = pulse    hz=creak_hz*vary*max(0.3,1+1.6*t+0.6*uneven+0.3*slow) width=0.06
+hinge1  = bandpass in=grab hz=vary*(720+500*t) q=9
+hinge2  = bandpass in=grab hz=vary*(1530+900*t) q=12
+hinge3  = bandpass in=grab hz=vary*2650 q=12
+creaks  = creak*moves*(hinge1+0.8*hinge2+0.4*hinge3)
+air     = lowpass  in=other*moves hz=380 q=0.6
+
+# the leaf
+blow    = envelope at=shut_at attack=0.001 decay=0.022
+sinks   = envelope at=shut_at attack=0.002 decay=0.2
+struck  = white*blow
+leaf1   = bandpass in=struck hz=wood_hz*vary q=6
+leaf2   = bandpass in=struck hz=2.3*wood_hz*vary q=7
+leaf3   = bandpass in=struck hz=4.1*wood_hz*vary q=7
+leaf4   = bandpass in=struck hz=8.7*wood_hz*vary q=4
+deep    = sine     hz=0.62*wood_hz*vary
+leaf    = shut*(4.5*leaf1+4*leaf2+2.6*leaf3+1.6*leaf4+0.3*sinks*deep)
+
+# after a blow it shakes in the frame
+shakes  = pow(0.001,max(0,t-shut_at-0.03)/0.4)*clamp((t-shut_at-0.02)*200,0,1)
+shake   = grains   rate=60*shakes hz=1900 spread=0.5 length=0.012 thump=0.5 seed=6
+# and in the end it gives way
+breaks  = pow(0.001,max(0,t-shut_at)/0.7)*clamp((t-shut_at)*300,0,1)
+crack   = grains   rate=230*breaks hz=3300 spread=0.8 length=0.014 seed=7
+snap1   = envelope at=shut_at+0.03 decay=0.05
+snap2   = envelope at=shut_at+0.11*vary decay=0.09
+snaps   = bandpass in=other*(snap1+0.8*snap2) hz=1250 q=1.2
+down    = envelope at=shut_at+0.52 attack=0.002 decay=0.3
+floor   = bandpass in=other*down hz=0.8*wood_hz q=1.6
+flat    = envelope at=shut_at+0.52 attack=0.001 decay=0.04
+slap    = bandpass in=white*flat hz=700 q=0.8
+
+wooden  = leaf + 0.5*rattle*shake + splinter*(0.3*crack+1.1*snaps) + fall*(2*floor+0.7*slap)
+answer  = envelope at=shut_at+0.01 attack=0.004 decay=0.3
+hall    = bandpass in=other*answer hz=420 q=0.5
+ends    = envelope hold=1.1 decay=0.6
+whole   = 0.75*level*ends*(0.8*latches+0.55*creaks+0.1*creak*air+wooden+0.16*(shut+splinter)*indoors*hall)
+bent    = drive    in=whole amount=1.1
+out     = highpass in=bent hz=30

@@ -104,10 +104,15 @@ fn input(keys: u64) -> Input {
 }
 
 // `aircheck relief` runs everything with the mountain layer on (worldgen::relief); no argument: the world as it was.
+// `aircheck relief forest`: among the tall branching trees of FANG_VK_FOREST=1 (worldlib's grove.rs) as well.
 fn relief_on() -> bool {
+    said("relief")
+}
+
+fn said(word: &str) -> bool {
     let args: Vec<String> = std::env::args().collect();
     for i in 1..args.len() {
-        if args[i] == "relief" {
+        if args[i] == word {
             return true;
         }
     }
@@ -118,6 +123,10 @@ fn relief_on() -> bool {
 fn new_game(k: usize) -> Game {
     let mut g = Game::with_options(4, true, true, relief_on());
     g.world.radius = 2;
+    if said("forest") {
+        g.world.set_rich(true);
+        g.world.set_forest(true);
+    }
     for _i in 0..k {
         g.update(&input(KEY_RESTART));
         g.update(&input(0));
@@ -364,6 +373,9 @@ fn circuit_run(r: &mut Report, mut g: Game, id: &str) {
         if f.plane.crashed() {
             crash_name = f.plane.crash_reason().name();
             crashed_at = t;
+            let (gx, gy, _gz) = f.pos_game();
+            let (u, v) = home(f).local(gx, gy);
+            println!("     {} crashes at {} m along the strip from its centre, {} m across, {} m up", id, fx((u / GU) as f32, 0), fx((v / GU) as f32, 0), fx(rd.altitude_agl, 0));
             break;
         }
         if !rd.on_ground && rd.altitude_agl > 5.0 {

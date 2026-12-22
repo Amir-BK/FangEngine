@@ -432,7 +432,7 @@ fn generated(seed: &Seed, cache: &mut Cache, layer: &Layer, pal: &Pal, tx: i32, 
                 }
             }
             let hs = if in_forest { 1.45 } else { 1.0 };
-            let ts = grove::style(pal, x, y, hs);
+            let ts = grove::lowered(pal, grove::style(pal, x, y, hs), &air, x, y);
             let swamp = bi == SWAMP;
             let mut height = ts.height * scale;
             if swamp {

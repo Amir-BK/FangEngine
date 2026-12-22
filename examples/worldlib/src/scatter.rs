@@ -442,7 +442,7 @@ pub fn add_scatter(b: &mut Batch, ctx: &Ctx, pal: &Pal, hn: &[f32; 121], obs: &m
             }
             b.mat = MAT_PLAIN;
             if is_tree {
-                let ts = grove::style(pal, x, y, hs);
+                let ts = grove::lowered(pal, grove::style(pal, x, y, hs), &ctx.air, x, y);
                 let swamp = bi == SWAMP;
                 let th = if swamp { ts.height * 1.15 } else { ts.height };
                 draw_tree(b, pal, obs, wood, lx, ly, h, x, y, &ts, swamp, th, gx, gy, detail);

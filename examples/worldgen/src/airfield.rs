@@ -28,6 +28,7 @@ use crate::zones::{lake_with, Lake, LakeCache, REGION};
 
 pub const HALF_LEN: f64 = 10000.0; // 600 m runway
 pub const HALF_WID: f64 = 665.0; // 40 m wide
+const CLIMB_LEN: f64 = 5500.0; // how far beyond its ends the slope of `headroom` goes, 165 m
 pub const BANK: f64 = 667.0; // the blend into the surroundings, 20 m
 pub const PAD_MARGIN: f64 = 150.0; // the pad is this much larger than what is drawn on it
 pub const GATHER: f64 = 6500.0; // a chunk gathers an airfield whose pad or track is at most this far from the chunk square
@@ -195,6 +196,17 @@ impl Airfield {
         }
         let t = self.track[m];
         seg_dist(x, y, t[0], t[1], t[2], t[3])
+    }
+
+    // How high something may stand at a point so as to be under the climb-out and the approach (game units; 1e9 off them): a slope from either
+    // end of the runway, its floor widening. It ends inside GATHER, where an aeroplane is above any tree.
+    pub fn headroom(&self, x: f64, y: f64) -> f64 {
+        let (u, v) = self.local(x, y);
+        let d = u.abs() - HALF_LEN;
+        if d < 0.0 || d > CLIMB_LEN || v.abs() > HALF_WID + 500.0 + 0.12 * d {
+            return 1.0e9;
+        }
+        60.0 + 0.065 * d
     }
 
     // Is a point on the runway, the apron or the track, or within `clear` of them?

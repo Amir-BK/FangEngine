@@ -84,6 +84,8 @@ pub fn tree(species: usize, variant: usize) -> TreeMesh;
   and broadleaf and pine stand in patches. No tree is above 765 units (23 m), the most a stand-in's record can say.
 - **Beyond the chunks** a stand-in grows mostly in width where its band asks for a bigger one. One shape holds a pine and a round crown, and
   the lowest bit of a record's turn says which of the two `tree.vert` draws.
+- **Airfields**: no tree within 39 m of a runway, an apron or a track, and beyond the runway's ends trees stay under a slope
+  (`Airfield::headroom`), so an An-2 clears them on its climb-out: `aircheck relief forest` flies the circuits.
 - **The floor**: under a tall wood stand ferns in drifts with thin grass between them (`groundcover::cover`).
 - **Known limits.** Crowns stop aircraft, not walkers. `townprops.rs` still reckons with the plain trees when it looks for a free spot, so beside
   a town a tree may touch a fence. Falling into a crown is falling through it: there is nothing to climb.

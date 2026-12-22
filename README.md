@@ -391,8 +391,8 @@ biplane stands on the apron: walk up, press `F` to board, and fly.
 - **Forests** (`FANG_VK_FOREST=1` with the richer look, off by default): the trees have real branches, thousands of leaves and their natural
   size, 12 to 20 m, and stand close; ferns cover the floor. After the method of EZ-Tree ([THIRD-PARTY.md](THIRD-PARTY.md),
   [docs/design/forest.md](docs/design/forest.md)). To try it: `tools\fly.cmd "FANG_VK_LOOK=1" "FANG_VK_FOREST=1"`, then `tp 1862500 28500` in the console.
-- **Sound** (worldvk with `FANG_VK_SOUND=1`; the two launch scripts set it; heard on Windows): the car's engine and tyres, the aeroplanes and the
-  wind, synthesised from the text files in `sounds/`, each heard from where it is ([docs/design/audio.md](docs/design/audio.md)).
+- **Sound** (worldvk with `FANG_VK_SOUND=1`; the two launch scripts set it; heard on Windows): the car's engine and tyres, the aeroplanes, the
+  wind and footsteps, and in survival shots, blows, doors, hands and the zombies' voices, synthesised from the text files in `sounds/`, each heard from where it is ([docs/design/audio.md](docs/design/audio.md)).
 - **The console** (worldvk's window, with or without the look; `examples/worldvk/src/console.rs`): F1 or the key left of 1 opens a line for
   commands: `tp town` (`tp town 2`: the second nearest), `tp airfield` (beside the plane, which comes along), `tp car` (beside the nearest parked car), `tp spawn`, `tp X Y`, `tp back`,
   `towns`, `where`, `time 21:30`, `help`. Escape closes it. `FANG_CMD="tp town; time 21:00"` runs commands at the start, also offscreen.

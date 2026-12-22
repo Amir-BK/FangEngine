@@ -309,6 +309,15 @@ impl Character {
         self.anim.advance(&self.clips, dt, rate, prev_rate);
     }
 
+    // How far the feet are through their cycle, 0..1 (survive_sounds.rs: when they land); None while it stands.
+    pub fn stride(&self) -> Option<f32> {
+        if self.gait == rigdata::CLIP_IDLE {
+            None
+        } else {
+            Some(self.anim.phase())
+        }
+    }
+
     // The ground speed the current clip's planted feet move at, game units per second (what the figure's speed should equal
     // for the feet not to slide) and the figure's speed.
     pub fn foot_speed(&self) -> f32 {

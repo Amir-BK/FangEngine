@@ -3,6 +3,7 @@
 // same chance, kind and height from here. Without Pal::forest `chance`, `style` and `air_room` are the plain trees' rules.
 
 use fang::color::Color;
+use worldgen::airfield::Airfield;
 use worldgen::biome::{DESERT, SWAMP};
 use worldgen::hash::{mixed, roll, unit};
 use worldgen::noise::vnoise2;
@@ -109,6 +110,24 @@ pub fn raised(pal: &Pal, ts: TreeStyle, x: f64, y: f64, height_scale: f64) -> Tr
     t.trunk_h *= k;
     t.trunk_r *= k;
     t.canopy_r *= k;
+    t
+}
+
+// The same tree where the aeroplanes climb out over it and come in: kept low there.
+pub fn lowered(pal: &Pal, ts: TreeStyle, air: &Vec<Airfield>, x: f64, y: f64) -> TreeStyle {
+    let mut t = ts;
+    if !pal.forest {
+        return t;
+    }
+    for a in air.iter() {
+        let k = a.headroom(x, y) / t.height;
+        if k < 1.0 {
+            t.height *= k;
+            t.trunk_h *= k;
+            t.trunk_r *= k;
+            t.canopy_r *= k;
+        }
+    }
     t
 }
 

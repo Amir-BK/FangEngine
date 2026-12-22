@@ -226,10 +226,10 @@ A full-screen "far terrain" pass that ray-marches a height map and a colour map 
 
 ## Sound
 
-`FANG_VK_SOUND=1` (off by default): engines, tyres and wind, in stereo, placed where they are ([docs/design/audio.md](../docs/design/audio.md)). It is
+`FANG_VK_SOUND=1` (off by default): engines, tyres, wind and footsteps, and in survival whatever makes a noise, in stereo, placed where they are ([docs/design/audio.md](../docs/design/audio.md)). It is
 in `examples/worldvk/src/sound.rs`, and needs the folder `sounds/` where the program starts, or `FANG_VK_SOUNDS=folder`. In a window it is heard on
 Windows only; `FANG_SOUND_VOLUME=0..1` sets the loudness and `FANG_SOUND_LOG=1` says at the end whether the device ever ran dry. Offscreen,
-`FANG_VK_SOUND_WAV=file` records the run (`tools/hear-world.sh`). `FANG_VK_SOUND_LOG=1` prints what is heard, once a second.
+`FANG_VK_SOUND_WAV=file` records the run (`tools/hear-world.sh`). `FANG_VK_SOUND_LOG=1` prints what is heard, once a second, and every event and sound that is played once.
 
 ## Distant trees
 
