@@ -2,6 +2,7 @@
 rem Opens the flight demo in a window on Windows, with everything on (the mountain layer, the far terrain, the distant trees and houses),
 rem on the real GPU, starting on foot beside the An-2 on its apron (F boards it). Runs build\worldvk.exe, which tools/build-vk-win.sh
 rem builds (in the WSL distro). Click in the window to capture the mouse, Esc lets it go (Esc again ends the program).
+rem F1 opens a line for commands: tp town, tp airfield, towns, time 21:30, help.
 rem Extra NAME=value pairs go to worldvk (fangvk/README.md lists them); quote each one, for instance
 rem   tools\fly.cmd "FANG_VK_SIZE=1920x1080" "FANG_VK_TREES_KM=12"
 setlocal

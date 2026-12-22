@@ -16,8 +16,8 @@
 // 11 view distance down (- or [), 12 view distance up (+ or ]), 13 O (onslaught mode, world example), 14 T (organic towns, world
 // example), 15 Escape (the window path only: the bridge page never sends it, and `Input` does not carry it).
 // Bits 16..29 (new in v2): F board / leave a vehicle, G landing gear / spare, R, V camera view, B brakes, 1 2 3 4, Tab, PageUp,
-// PageDown, comma, period. Bit 30 (new, without renumbering anything): Ctrl (either one; throttle down aboard an aircraft). Bits 31..63 are
-// unassigned.
+// PageDown, comma, period. Bit 30 (new, without renumbering anything): Ctrl (either one; throttle down aboard an aircraft). Bits 31 and 32: A and D, set
+// together with left and right, for a game where they do something else than the arrows (strafing). Bits 33..63 are unassigned.
 
 use std::io::{Read, Write};
 
@@ -58,6 +58,8 @@ pub const KEY_PAGE_DOWN: u64 = 1 << 27;
 pub const KEY_COMMA: u64 = 1 << 28;
 pub const KEY_PERIOD: u64 = 1 << 29;
 pub const KEY_CTRL: u64 = 1 << 30;
+pub const KEY_A: u64 = 1 << 31; // with KEY_LEFT: it was A, not the arrow
+pub const KEY_D: u64 = 1 << 32; // with KEY_RIGHT
 
 // The mouse button bits.
 pub const BUTTON_LEFT: u8 = 1;
@@ -172,6 +174,13 @@ impl Input {
     }
     pub fn comma(&self) -> bool {
         self.keys & KEY_COMMA != 0
+    }
+    // A and D themselves (left() and right() are true as well).
+    pub fn key_a(&self) -> bool {
+        self.keys & KEY_A != 0
+    }
+    pub fn key_d(&self) -> bool {
+        self.keys & KEY_D != 0
     }
     // Ctrl (either one).
     pub fn ctrl(&self) -> bool {
