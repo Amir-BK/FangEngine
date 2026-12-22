@@ -347,11 +347,12 @@ biplane stands on the apron: walk up, press `F` to board, and fly.
   placing an airfield costs about 12 ms, so the tiles do not ask for one), lake shores and the
   mountains' tree line (the far map stands in for the chunks' own ground), and organic towns farther
   than 1.5 km have no stand-in trees inside their circle (their plans are too dear to make out there).
-  `examples/treecheck` counts the differences. Measured on the RTX 5080 through dzn at 1280x720 (-O3, 4x MSAA, view 12, 45 s of
-  forward flight over forest country, no vsync): mean frame 0.91 ms without and 1.19 ms with the
-  stand-ins, a rise of 0.28 ms (1.76 ms at 8 km); 29,000 stand-ins drawn per frame on average and
-  51,000 at the most after the frustum cull; tile building 20 us a frame on average and 0.6 ms at
-  the worst after the first second (6.6 ms while the view first fills).
+  `examples/treecheck` counts the differences. Measured on the RTX 5080 through dzn at 1280x720 (4x MSAA, view 24, `tools/flight-timing.sh` with
+  the horizon full, two runs each): mean frame 3.8 and 3.9 ms with a tree radius of 12 km before the
+  blocks and the light shape, 3.5 and 2.9 ms with 24 km after (1.1 million stand-ins live instead of
+  390,000, about 400 draw calls for the trees). A full 24 km is 31,800 tiles: at two a frame and 60
+  frames a second the horizon takes 4.4 minutes to fill, nearest first (12 km: 1.1 minutes), and
+  at cruising speed the builder is close to its limit there, so the far edge can trail a little.
 - **Distant houses** (the same switch, `FANG_VK_TREES=1` with `FANG_VK_FAR=1`, out to 12 km, or to
   `FANG_VK_TREES_KM` up to 16 if that is set; `FANG_VK_HOUSES=0` leaves them out; `examples/worldlib/src/farhouses.rs`, the
   same tile bookkeeping in `examples/worldvk/src/trees.rs`, the house mode of
