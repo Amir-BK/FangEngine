@@ -1,7 +1,7 @@
 #version 450
 // Distant trees, instanced: the scenery's vertex format from binding 0 (one small shape: a tree of height 1 above its foot and crown
 // radius 1, in a few flat faces) and, from binding 1 with one record per tree, where it stands in its tile (x and z unorm16 across
-// 128 renderer units from the tile's corner, y unorm16 in game units, so 0.01 renderer units a step), how it is turned and shaped (the
+// 128 renderer units from the tile's corner - the trees', mode 0 below, across 320 from the corner of their block of tiles -, y unorm16 in game units, so 0.01 renderer units a step), how it is turned and shaped (the
 // fourth unorm16 holds turn * 256 + shape), and its colour and size (unorm8: red, green, blue, and the height in steps of 3 game
 // units). Shaded by world.frag, so lighting and fog are those of every other mesh.
 //
@@ -42,6 +42,10 @@ void main() {
     ring -= mode * 4194304.0;
     float lx = in_at.x * 128.0;
     float lz = in_at.y * 128.0;
+    if (mode < 0.5) { // the trees come in blocks of 4 x 4 tiles (worldvk's trees.rs: GROUP)
+        lx = in_at.x * 320.0;
+        lz = in_at.y * 320.0;
+    }
     uint road_w = 0u;
     if (mode > 1.5) {
         // road mode: x and z hold the middle in 12 bits each (steps of 2 game units = 0.02), and the four bits above each hold half of the

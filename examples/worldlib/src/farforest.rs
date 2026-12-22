@@ -43,13 +43,13 @@ pub const TILE_CHUNKS: i32 = 8;
 pub const TILE_GU: f64 = 8000.0; // a tile's side, game units
 const CELLS: i32 = 40; // cells of 200 units across a tile
 pub const SPAN_GU: f64 = 12800.0; // what the 16 bits of a stand-in's x and z cover (128 renderer units)
-pub const BANDS: usize = 6;
+pub const BANDS: usize = 7;
 
 // The thinning bands: the distance from the camera to the middle of the tile, in kilometres, up to which a band goes (the last one has no end).
-const BAND_KM: [f64; 5] = [1.5, 2.5, 4.0, 6.0, 9.0];
+const BAND_KM: [f64; 6] = [1.5, 2.5, 4.0, 6.0, 9.0, 14.0];
 // of the spots the chunks would put a tree on, the share that get a stand-in, and how much bigger the stand-in is
-const BAND_KEEP: [f64; 6] = [1.0, 0.7, 0.5, 0.35, 0.25, 0.18];
-const BAND_SCALE: [f64; 6] = [1.0, 1.18, 1.4, 1.65, 1.95, 2.3];
+const BAND_KEEP: [f64; 7] = [1.0, 0.7, 0.5, 0.35, 0.25, 0.18, 0.1];
+const BAND_SCALE: [f64; 7] = [1.0, 1.18, 1.4, 1.65, 1.95, 2.3, 3.0];
 const GU_PER_KM: f64 = 33333.333333333336;
 const ROAD_BIN: f64 = 700.0; // a road line is in a chunk's bin if it comes this close to the chunk (see road_near)
 const ROAD_FAR: f64 = 392.0; // from here on Ctx::road_near is above ROAD_CLEAR: it is at least the distance less a node cell's diagonal
@@ -73,7 +73,7 @@ pub struct TreeInst {
 pub fn band_for(dist: f64) -> i32 {
     let km = dist / GU_PER_KM;
     let mut b = 0usize;
-    while b < 5 && km >= BAND_KM[b] {
+    while b < BAND_KM.len() && km >= BAND_KM[b] {
         b += 1;
     }
     b as i32

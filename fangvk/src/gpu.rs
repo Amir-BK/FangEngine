@@ -3089,6 +3089,11 @@ impl Gpu {
     // tree.vert reads to leave out the trees that the chunks' own trees stand for (see worldvk). False if nothing was drawn (outside
     // the view, no shape, an empty batch).
     pub fn draw_trees(&mut self, slot: usize, id: MeshId, offset: Vec3, ring: f32) -> bool {
+        self.draw_trees_part(slot, id, offset, ring, 0, u32::MAX)
+    }
+
+    // draw_trees with `count` vertices of the shape from `first` on: a slot's buffer can hold several shapes (cut to what it holds).
+    pub fn draw_trees_part(&mut self, slot: usize, id: MeshId, offset: Vec3, ring: f32, first: u32, count: u32) -> bool {
         if slot > 2 || !self.in_frame || self.tree_mesh[slot] == usize::MAX || id >= self.meshes.len() || !self.meshes[id].live || self.meshes[id].vertices == 0 {
             return false;
         }
@@ -3101,8 +3106,9 @@ impl Gpu {
             self.stats.culled += 1;
             return false;
         }
-        let count = self.meshes[id].vertices;
-        let verts = self.meshes[shape].vertices;
+        let instances = self.meshes[id].vertices;
+        let first = first.min(self.meshes[shape].vertices);
+        let verts = count.min(self.meshes[shape].vertices - first);
         self.use_pipeline(BOUND_TREES);
         // the scenery's push constants with the tree pass's matrix, the tile's offset and the ring number
         let mut pc = self.frame_pc;
@@ -3117,13 +3123,14 @@ impl Gpu {
         unsafe { vkCmdPushConstants(self.cmd, self.layout, SHADER_STAGE_VERTEX_BIT | SHADER_STAGE_FRAGMENT_BIT, 0, FRAME_PUSH_BYTES, pc.as_ptr() as *const u8) };
         let offs: [u64; 2] = [self.meshes[shape].offset, self.meshes[id].offset];
         let bufs: [u64; 2] = [self.meshes[shape].buffer, self.meshes[id].buffer];
-        // SAFETY: recording with the tree pipeline bound; binding 0 holds `verts` vertices (the shape) and binding 1 `count` instance records
+        // SAFETY: recording with the tree pipeline bound; binding 0 holds at least `first + verts` vertices (the shape) and binding 1
+        // `instances` instance records
         unsafe {
             vkCmdBindVertexBuffers(self.cmd, 0, 2, bufs.as_ptr(), offs.as_ptr());
-            vkCmdDraw(self.cmd, verts, count, 0, 0);
+            vkCmdDraw(self.cmd, verts, instances, first, 0);
         }
         self.stats.draws += 1;
-        self.stats.triangles += (verts / 3) * count;
+        self.stats.triangles += (verts / 3) * instances;
         true
     }
 

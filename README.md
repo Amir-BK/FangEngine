@@ -326,16 +326,18 @@ biplane stands on the apron: walk up, press `F` to board, and fly.
   camera, view 48) on the RTX 5080 through dzn. It lives in the Vulkan
   back end only; with it off every frame is exactly what it was.
 - **Distant trees** (`FANG_VK_TREES=1` with `FANG_VK_FAR=1`, off by default; `FANG_VK_TREES_KM`, default
-  8, at most 12; `examples/worldlib/src/farforest.rs`, `examples/worldvk/src/trees.rs`,
+  24, at most 32; `examples/worldlib/src/farforest.rs`, `examples/worldvk/src/trees.rs`,
   `fangvk/shaders/tree.vert`): beyond the chunks with real trees the forest goes on as stand-ins, two
   stacked cones of 10 triangles, drawn as instances (12 bytes each) standing on the far terrain's
   height. They sit on the very cells the real scatter uses (the same hash, the same forest odds, no
   trees in lakes, above the tree line or on steep ground), so the density is the same at the seam,
-  and they thin out with distance (a keep share of 1, 0.6, 0.4, 0.27, 0.18 and 0.12 in bands at 1, 1.6,
-  2.4, 3.4 and 5 km, the kept ones grown 1.0 to 2.9 times to hold the cover) so that the count stays
-  in the low hundreds of thousands: about 122,000 stand-ins live at 4 km over forest country, 218,000
-  at 8 km. Tiles of 8 x 8 chunks are built two a frame (a fixed count, not a clock, so a run is the
-  same on every build), kept, and dropped when out of range. The far pass writes the depth of the
+  and they thin out with distance (a keep share of 1, 0.7, 0.5, 0.35, 0.25, 0.18 and 0.1 in bands
+  from 1.5, 2.5, 4, 6, 9 and 14 km, the kept ones grown 1.18 to 3 times to hold the cover). Tiles of
+  8 x 8 chunks are built two a frame (a fixed count, not a clock, so a run is the same on every
+  build), kept, and dropped when out of range; the wanted set is looked at again when the camera has
+  moved 15 m or crossed a chunk line. The tiles of a block of 4 x 4 share one instance buffer and one
+  draw call (a draw a tile cost the host more than the trees cost the GPU), and a block more than
+  3 km away is drawn as one three-sided cone of 3 triangles. The far pass writes the depth of the
   ground it finds (only outside the chunk square), so ridges hide the stand-ins behind them and the
   real scenery covers them; a stand-in whose chunk is built is left out by the vertex shader.
   Every chunk of the view carries its own trees: beyond the detail radius each one is the
@@ -350,8 +352,8 @@ biplane stands on the apron: walk up, press `F` to board, and fly.
   stand-ins, a rise of 0.28 ms (1.76 ms at 8 km); 29,000 stand-ins drawn per frame on average and
   51,000 at the most after the frustum cull; tile building 20 us a frame on average and 0.6 ms at
   the worst after the first second (6.6 ms while the view first fills).
-- **Distant houses** (the same switch, `FANG_VK_TREES=1` with `FANG_VK_FAR=1`, out to the same
-  `FANG_VK_TREES_KM`; `FANG_VK_HOUSES=0` leaves them out; `examples/worldlib/src/farhouses.rs`, the
+- **Distant houses** (the same switch, `FANG_VK_TREES=1` with `FANG_VK_FAR=1`, out to 12 km, or to
+  `FANG_VK_TREES_KM` up to 16 if that is set; `FANG_VK_HOUSES=0` leaves them out; `examples/worldlib/src/farhouses.rs`, the
   same tile bookkeeping in `examples/worldvk/src/trees.rs`, the house mode of
   `fangvk/shaders/tree.vert`): beyond the chunks the towns' houses and the airfields' hangars go on
   as stand-ins, a box with a gable roof drawn by the trees' pipeline as 12-byte instances. They are
@@ -367,7 +369,7 @@ biplane stands on the apron: walk up, press `F` to board, and fly.
   24 (720 m) instead of 8 unless `FANG_VK_VIEW` is given. A stand-in is left out when its middle is
   within `rad - 1` chunks of the camera's, so there is no gap at the edge of the chunk view; in the
   outer ring of chunks the stand-in is drawn over the real house.
-- **Distant roads** (the same switch; `FANG_VK_ROADS=0` leaves them out, `FANG_VK_ROADS_KM=k` is the radius of the streets and country roads, default 6, at most the trees' radius; `examples/worldlib/src/farroads.rs`, the same tile bookkeeping in `examples/worldvk/src/trees.rs`, the road mode of `fangvk/shaders/tree.vert`): beyond the chunks the roads, runways and aprons go on as flat strips lying on the far ground, one more kind of instance of the trees' pipeline (12-byte records, one quad each). Runways, aprons and airfield tracks are drawn out to the trees' full radius (12 km by default), the lattice's country roads, the towns' streets (grid lattice and organic towns alike, with their gate stubs and junction discs) out to `FANG_VK_ROADS_KM`. They are the real surfaces: the same lattice lines, plans and airfield layout as the chunks use, cut at the chunk lines so that a strip is dropped when its middle's chunk is built (no double road, no gap where the chunks end), asphalt the mean of the chunks' two asphalt colours, runway, apron and track in the palette's own. Each strip is a quad with its own slope, taken from the far map (60 m texels, so a road follows the far ground, not the chunk's exact height). The strip is lifted off the far ground by 6 game units (18 cm) plus 10 per kilometre (30 cm) of distance from the eye, 1.4 m at 4 km and 3.8 m at 12 km, because the far pass's depth is only as exact as its ray march and a strip lying on the ground would flicker in a dither (found by trial: less than that shows the ground through a runway at 1 to 3 km; the apron is 6 units above the runway, the asphalt 3 above the grass). The distant forest keeps clear of an airfield's runway, apron and track by the chunks' own rule (500 units), so stand-in trees no longer grow on them; roads and pads are still not avoided. About 41,000 strips are live at the defaults and 14,000 drawn on average; building them cost 0.08 ms a frame on average (a few frames over 8 ms while an airfield's layout is first computed).
+- **Distant roads** (the same switch; `FANG_VK_ROADS=0` leaves them out, `FANG_VK_ROADS_KM=k` is the radius of the streets and country roads, default 6, at most the houses' radius; `examples/worldlib/src/farroads.rs`, the same tile bookkeeping in `examples/worldvk/src/trees.rs`, the road mode of `fangvk/shaders/tree.vert`): beyond the chunks the roads, runways and aprons go on as flat strips lying on the far ground, one more kind of instance of the trees' pipeline (12-byte records, one quad each). Runways, aprons and airfield tracks are drawn out to the houses' radius (12 km by default), the lattice's country roads, the towns' streets (grid lattice and organic towns alike, with their gate stubs and junction discs) out to `FANG_VK_ROADS_KM`. They are the real surfaces: the same lattice lines, plans and airfield layout as the chunks use, cut at the chunk lines so that a strip is dropped when its middle's chunk is built (no double road, no gap where the chunks end), asphalt the mean of the chunks' two asphalt colours, runway, apron and track in the palette's own. Each strip is a quad with its own slope, taken from the far map (60 m texels, so a road follows the far ground, not the chunk's exact height). The strip is lifted off the far ground by 6 game units (18 cm) plus 10 per kilometre (30 cm) of distance from the eye, 1.4 m at 4 km and 3.8 m at 12 km, because the far pass's depth is only as exact as its ray march and a strip lying on the ground would flicker in a dither (found by trial: less than that shows the ground through a runway at 1 to 3 km; the apron is 6 units above the runway, the asphalt 3 above the grass). The distant forest keeps clear of an airfield's runway, apron and track by the chunks' own rule (500 units), so stand-in trees no longer grow on them; roads and pads are still not avoided. About 41,000 strips are live at the defaults and 14,000 drawn on average; building them cost 0.08 ms a frame on average (a few frames over 8 ms while an airfield's layout is first computed).
 
 ![A range seen from 300 m up with the distant terrain on, in the low sun: crest, spurs, snow, and the shadow of one ridge on the next](docs/far-terrain.png)
 
@@ -483,7 +485,7 @@ node bridge/snapshot.mjs --frames 120 --keys 0x10 --out shot.png -- <game comman
 - The proofs cover memory safety only; there are no hand-written contracts.
 - Asteroids: clearing a wave has never been observed in testing, collisions are sphere-only, and
   there is no sound.
-- World: no level of detail beyond fog and the chunk ring (the Vulkan build has the distant-terrain pass for the ground and, with `FANG_VK_TREES=1`, stand-in trees and houses out to 12 km and roads, runways and aprons as flat strips out to 6 and 12 km, and lakes with their lobes, though the ripple of their shores only comes with the chunks), relief is gentle, an occasional house
+- World: no level of detail beyond fog and the chunk ring (the Vulkan build has the distant-terrain pass for the ground and, with `FANG_VK_TREES=1`, stand-in trees out to 24 km, houses out to 12 km and roads, runways and aprons as flat strips out to 6 and 12 km, and lakes with their lobes, though the ripple of their shores only comes with the chunks), relief is gentle, an occasional house
   stands on a lake shore, the character walks through houses and trees, and roads draped on the terrain show faint
   streaks where they fight with the ground for depth.
 - It is a CPU rasterizer streaming raw frames to a canvas. It will not compete with a GPU renderer;
