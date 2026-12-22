@@ -11,7 +11,9 @@
 //   v[6]  fog rgb, fog start                           v[7]  sky top rgb, fog end               v[8]  sun glow, shadow floor, highest
 //   ground, forest ramp start                          v[9]  forest ramp end, forest rgb        v[10] water rgb, height bias
 //   v[11] the chunk view's square (min x, min z, max x, max z)                                  v[12] bias feather, depth switch, near, far
-//   v[13] the pale rim of the water rgb (v[10] is the deep)                                     v[14] the maps' corner within the lake table's first region
+//   v[13] the pale rim of the water rgb (v[10] is the deep), the stand-in trees' radius (0: none)
+//   v[14] the maps' corner within the lake table's first region (xy) and in the world (zw)
+//   v[15] the mean grass colour the colour map holds (sRGB), the seed's offsets of the ground noise (grass + 1000 * cover)
 // Depth: with the depth switch off (v[12].y = 0) the pass writes 0, the cleared value, so nothing changes (the scenery covers it, as it
 // always did). With it on (distant trees) the pass writes the depth of the ground it found, by the formula the scenery's projection gives
 // (reversed: 1 at the near plane, 0 at the far one, n (f - d) / ((f - n) d) for a point d in front of the eye), but only where that ground
@@ -159,6 +161,61 @@ float ground_detail(vec2 p) {
     return 3.0 * value_noise(p / 18.0) + 1.4 * value_noise(p / 7.0) + 0.6 * value_noise(p / 2.7);
 }
 
+// The chunks' ground changes colour from triangle to triangle (worldgen::colour: grass_colour and cover_colour, taken at the centroid of
+// each half of a 1-unit cell). The colour map holds the mean of that; near the join the same changes are laid round it, from the same
+// noise at the same points, so that the ground does not turn flat at the edge of the chunk view. All of it sRGB, as the vertices are.
+float world_hash(ivec2 i, int salt) { // worldgen::hash::hash2
+    uint h = (uint(i.x) * 0x27d4eb2du) ^ (uint(i.y) * 0x165667b1u) ^ (uint(salt) * 0x9e3779b1u);
+    h ^= h >> 15;
+    h *= 0x85ebca6bu;
+    h ^= h >> 13;
+    h *= 0xc2b2ae35u;
+    h ^= h >> 16;
+    return float(h) / 4294967296.0;
+}
+
+float world_noise(vec2 p, int salt) { // worldgen::noise::vnoise2
+    vec2 i = floor(p);
+    vec2 f = p - i;
+    f = f * f * (3.0 - 2.0 * f);
+    ivec2 c = ivec2(i);
+    float a = mix(world_hash(c, salt), world_hash(c + ivec2(1, 0), salt), f.x);
+    float b = mix(world_hash(c + ivec2(0, 1), salt), world_hash(c + ivec2(1, 1), salt), f.x);
+    return mix(a, b, f.y);
+}
+
+vec3 linear_of(vec3 c) {
+    return pow((c + 0.055) / 1.055, vec3(2.4));
+}
+
+vec3 srgb_of(vec3 c) {
+    return 1.055 * pow(c, vec3(1.0 / 2.4)) - 0.055;
+}
+
+vec3 palette(int hex) { // a colour of worldgen::colour's palette, linear
+    return linear_of(vec3((hex >> 16) & 255, (hex >> 8) & 255, hex & 255) / 255.0);
+}
+
+float cover_share(float n, float at, float most) {
+    return clamp((n - at) / (1.0 - at) * 2.2, 0.0, 1.0) * most;
+}
+
+// The temperate ground of a chunk triangle whose centroid is at w (world, game units); og, oc: the seed's offsets of the noise.
+vec3 patch_colour(vec2 w, float og, float oc) {
+    float n = world_noise(w / 300.0 + vec2(9.0 + og, 4.0 + og * 0.37), 1) * 0.65 + world_noise(w / 95.0 + vec2(og, -og), 2) * 0.35;
+    float k = clamp((n - 0.25) / 0.5, 0.0, 1.0) * 2.0;
+    vec3 c = k < 1.0 ? mix(palette(0x729f5c), palette(0x84ab6b), k) : mix(palette(0x84ab6b), palette(0x9db980), k - 1.0);
+    vec2 o = vec2(oc * 0.71, -oc * 0.43);
+    c = mix(c, palette(0x5f8f4c), cover_share(world_noise(w / 260.0 + o + vec2(4.0, -4.0), 34), 0.55, 0.45));
+    c = mix(c, palette(0xd0c067), cover_share(world_noise(w / 420.0 + o + vec2(1.0, -1.0), 31), 0.6, 0.5));
+    float litter = cover_share(world_noise(w / 150.0 + o + vec2(2.0, -2.0), 32), 0.7, 0.5);
+    if (litter > 0.0) {
+        c = mix(c, mix(palette(0xb98d55), palette(0x9a7040), world_noise(w / 60.0 + vec2(5.0, -3.0), 34)), litter);
+    }
+    c = mix(c, palette(0xa89470), cover_share(world_noise(w / 200.0 + o + vec2(3.0, -3.0), 33), 0.68, 0.6));
+    return srgb_of(c);
+}
+
 vec3 sky_colour(vec3 ray, vec3 top, vec3 horizon, vec3 light, float glow) {
     float t = clamp(ray.y / 0.55, 0.0, 1.0);
     t = t * (2.0 - t);
@@ -298,11 +355,46 @@ void main() {
     vec3 n = normalize(vec3(-hx, 2.0 * e, -hz));
     vec4 tex = textureLod(u_color, p.xz / g_extent, 0.0);
     vec3 col = tex.rgb;
-    // forest: tinted in with distance (the chunks beyond the detail radius have no trees, so near the join the ground is bare)
-    float ramp = smoothstep(v8.w, v9.x, t);
-    // the trees thin out on high and steep ground (scatter.rs: none above 190 m or steeper than 40%), and so does the tint
     float steep = clamp(length(n.xz) / max(n.y, 0.05), 0.0, 1.0);
-    float keep = (1.0 - smoothstep(30.0, 63.0, ground(p.xz))) * (1.0 - smoothstep(0.15, 0.4, steep));
+    float height = ground(p.xz);
+    float away = smoothstep(JOIN_NEAR, JOIN_FAR, beyond_chunks(p.xz)); // 0 at the edge of the chunk view, 1 well beyond it
+    // variation the colour map does not hold, on grass only (the colour says so): the chunks' own patches while a triangle of theirs is
+    // about a pixel or more, and a slow patchwork of lush and dry on a 6 km scale farther out. The relief tones of the colour map press
+    // the patches together as they do in the chunks.
+    float grass = smoothstep(-0.02, 0.04, tex.g - tex.r) * smoothstep(0.04, 0.12, tex.g - tex.b);
+    float grain = 1.0 - smoothstep(0.7, 1.8, t * pixel);
+    float exposure = clamp(height * 100.0 / 8.0, 0.0, 1.0);
+    float press = (1.0 - 0.24 * exposure) * (1.0 - min(steep * 2.1, 0.42) * exposure);
+    vec4 v15 = far.v[15];
+    float o_cover = floor(v15.w / 1000.0);
+    float o_grass = v15.w - 1000.0 * o_cover;
+    vec2 cell = floor(p.xz);
+    vec2 corner = far.v[14].zw; // the maps' corner in the world, whole units
+    vec3 change = vec3(0.0);
+    if (grass > 0.0 && grain > 0.0) {
+        vec2 f = p.xz - cell;
+        float third = f.x + f.y <= 1.0 ? 1.0 / 3.0 : 2.0 / 3.0;
+        change += grain * (patch_colour((cell + corner + third) * 100.0, o_grass, o_cover) - v15.rgb);
+    }
+    if (grass > 0.0 && away > 0.0) {
+        vec2 w = (p.xz + corner) * 100.0;
+        float m = world_noise(w / 6000.0 + vec2(3.0 + o_grass, -5.0 - o_grass * 0.37), 51);
+        vec3 mean = linear_of(v15.rgb);
+        vec3 tint = m > 0.5 ? mix(mean, palette(0x5f8f4c), (m - 0.5) * 0.7) : mix(mean, palette(0xd0c067), (0.5 - m) * 0.5);
+        change += away * (srgb_of(tint) - v15.rgb);
+    }
+    col = max(col + grass * press * change, vec3(0.0));
+    // and on sand (redder than green) slow stains of ochre on a 7 km scale, again only away from the join
+    float sand = smoothstep(0.02, 0.08, tex.r - tex.g) * away;
+    if (sand > 0.0) {
+        float m = world_noise((p.xz + corner) * 100.0 / 7000.0 + vec2(3.0, -7.0), 5);
+        col = mix(col, srgb_of(palette(0xc68f56)), sand * press * max(m - 0.55, 0.0) * 0.8);
+    }
+    // forest: tinted in beyond the stand-in trees (their radius, v[13].w; 0 without them: then beyond the chunk view, as the chunks
+    // past the detail radius have no trees, so near the join the ground is bare)
+    float ramp = far.v[13].w > 0.0 ? smoothstep(0.85 * far.v[13].w, 1.05 * far.v[13].w, t) : smoothstep(v8.w, v9.x, t);
+    // the trees thin out on high and steep ground (scatter.rs: none above 190 m or steeper than 40%), and so does the tint
+    float keep = (1.0 - smoothstep(30.0, 63.0, height)) * (1.0 - smoothstep(0.15, 0.4, steep));
     col = mix(col, v9.yzw, tex.a * ramp * 0.55 * keep);
     // water: flat, deep with a pale rim, as the chunks colour it
     vec2 lake = water(p.xz, t * pixel);
@@ -317,10 +409,9 @@ void main() {
     float gdx = ground_detail(q + vec2(0.7, 0.0)) - ground_detail(q - vec2(0.7, 0.0));
     float gdz = ground_detail(q + vec2(0.0, 0.7)) - ground_detail(q - vec2(0.0, 0.7));
     n = normalize(n + vec3(-gdx, 0.0, -gdz) * (rough / 1.4));
-    col *= 1.0 + (value_noise(q / 9.0) - 0.5) * 0.2 * dfade * (1.0 - wet);
+    col *= 1.0 + (value_noise(q / 9.0) - 0.5) * 0.2 * dfade * (1.0 - wet) * (1.0 - grass * grain);
 
     float ambient = v5.w;
-    float away = smoothstep(JOIN_NEAR, JOIN_FAR, beyond_chunks(p.xz));
     float wrap = WRAP * away * (1.0 - wet); // not on water: the chunks' water is as flat and lit straight
     float diff = clamp((dot(n, light) + wrap) / (1.0 + wrap), 0.0, 1.0);
     float lit = min(ambient + (1.0 - ambient) * diff, 1.0);

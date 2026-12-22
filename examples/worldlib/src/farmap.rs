@@ -5,10 +5,10 @@
 // colours are pure functions of the seed and the point (no `Ctx`, which costs a few milliseconds a chunk):
 //   height: the long-wave altitude and the hill layer of the legacy field (the hills' regional factor guessed from the biome and the
 //           forest share), plus the mountain layer when it is on; flat in the lakes, and the hills low beside them as the chunks have them;
-//   colour: the middle grass tone with a slow patchwork of lush and dry, the three biome grounds blended by weight, then
-//           relief_colour and mountain_colour by height and slope exactly as chunk.rs does, as 8-bit sRGB (what the vertices
-//           hold); the alpha byte is the share of forest, which the shader tints in with distance (from the edge of the chunk view,
-//           where the ground between the trees is the bare ground colour).
+//   colour: the mean of the chunks' ground patches (`Means`, all of them smaller than a texel), the three biome grounds blended by
+//           weight, then relief_colour and mountain_colour by height and slope exactly as chunk.rs does, as 8-bit sRGB (what the
+//           vertices hold); the alpha byte is the share of forest, which the shader tints in beyond the stand-in trees. The variation
+//           round the mean is the shader's (far.frag: the chunks' own patches near the join, a slow patchwork farther out).
 // A bake takes a few rows a call (`FarBaker::step`), so the host spreads it over frames by count: no clock in here. No drawing.
 //
 // Water. A lake is one to three texels across and has two to four lobes, smaller than a texel, so no map at this spacing can hold its shape.
@@ -19,7 +19,7 @@
 // a map has tens of thousands. The warp cannot be added back: its wavelengths are multiples of the fitted radius.
 
 use worldgen::biome::{field_weights, Weights};
-use worldgen::colour::{mix3, mountain_colour, relief_colour, Look, Rgb};
+use worldgen::colour::{cover_colour, grass_colour, mix3, mountain_colour, pow24, relief_colour, Look, Rgb};
 use worldgen::hash::Seed;
 use worldgen::noise::{clamp01, smooth, soft_min, vnoise2};
 use worldgen::relief;
@@ -245,27 +245,62 @@ pub fn point_height(seed: &Seed, x: f64, y: f64, w: &Weights, forest: f64, water
     h.max(0.0)
 }
 
-// The ground colour of a point before the relief tones (linear): the middle grass tone, patches of lush and dry on a 6 km scale (the
-// small patches of the chunks average out), the biome grounds blended by weight.
-pub fn base_colour(seed: &Seed, look: &Look, x: f64, y: f64, w: &Weights) -> Rgb {
-    let o = (seed.sh % 997) as f64;
-    let n = vnoise2(x / 6000.0 + 3.0 + o, y / 6000.0 - 5.0 - o * 0.37, 51);
-    let mut c = mix3(look.tones[1], look.cover_soil, 0.12); // the chunks' patches of litter and bare soil, on average
-    if n > 0.5 {
-        c = mix3(c, look.cover_lush, (n - 0.5) * 0.7);
-    } else {
-        c = mix3(c, look.cover_dry, (0.5 - n) * 0.5);
+// The mean colour of each biome ground over the patches of the chunks (all of them smaller than a texel), as the screen averages them: the
+// mean of the 8-bit sRGB vertex colours, turned back to linear so that the relief tones apply as they do in chunk.rs. `grass` is the
+// temperate mean as sRGB 0..1 (far.frag lays the patches' variation round it near the join).
+#[derive(Clone, Copy)]
+pub struct Means {
+    pub temperate: Rgb,
+    pub sand: Rgb,
+    pub swamp: Rgb,
+    pub grass: [f32; 3],
+    pub made: bool,
+}
+
+const MEAN_SIDE: usize = 64; // MEAN_SIDE x MEAN_SIDE points, MEAN_STEP units apart, of a world of its own (not the map's: every map the same)
+const MEAN_STEP: f64 = 997.0;
+
+pub fn ground_means(pal: &Pal, look: &Look) -> Means {
+    let seed = Seed::new("far");
+    let mut sum = [[0.0f64; 3]; 3];
+    for j in 0..MEAN_SIDE {
+        for i in 0..MEAN_SIDE {
+            let x = (i as f64) * MEAN_STEP;
+            let y = (j as f64) * MEAN_STEP;
+            let patch = vnoise2(x / 500.0 + 3.0, y / 500.0 - 7.0, 5);
+            let c = [
+                pal.c(cover_colour(&seed, x, y, grass_colour(&seed, x, y, &look.tones), look)),
+                pal.c(mix3(grass_colour(&seed, x, y, &look.sand), look.ochre, (patch - 0.55).max(0.0) * 1.6)),
+                pal.c(grass_colour(&seed, x, y, &look.swamp)),
+            ];
+            for k in 0..3 {
+                sum[k][0] += c[k].r as f64;
+                sum[k][1] += c[k].g as f64;
+                sum[k][2] += c[k].b as f64;
+            }
+        }
     }
+    let mut enc = [[0.0f64; 3]; 3]; // sRGB 0..1
+    let mut lin = [[0.0f64; 3]; 3];
+    for k in 0..3 {
+        for n in 0..3 {
+            enc[k][n] = sum[k][n] / ((MEAN_SIDE * MEAN_SIDE) as f64) / 255.0;
+            lin[k][n] = pow24((enc[k][n] + 0.055) / 1.055); // (every ground colour is above the curve's linear foot)
+        }
+    }
+    Means { temperate: lin[0], sand: lin[1], swamp: lin[2], grass: [enc[0][0] as f32, enc[0][1] as f32, enc[0][2] as f32], made: true }
+}
+
+// The ground colour of a point before the relief tones (linear): the biome grounds' means blended by weight, as land_colour blends them.
+fn base_colour(m: &Means, w: &Weights) -> Rgb {
     let wd = w.desert;
     let ws = w.swamp;
-    if wd > 0.0 || ws > 0.0 {
-        let patch = vnoise2(x / 7000.0 + 3.0, y / 7000.0 - 7.0, 5);
-        let sand = mix3(look.sand[1], look.ochre, (patch - 0.55).max(0.0) * 0.8);
-        let olive = look.swamp[1];
-        let wt = 1.0 - wd - ws;
-        c = [c[0] * wt + sand[0] * wd + olive[0] * ws, c[1] * wt + sand[1] * wd + olive[1] * ws, c[2] * wt + sand[2] * wd + olive[2] * ws];
+    let c = m.temperate;
+    if wd <= 0.0 && ws <= 0.0 {
+        return c;
     }
-    c
+    let wt = 1.0 - wd - ws;
+    [c[0] * wt + m.sand[0] * wd + m.swamp[0] * ws, c[1] * wt + m.sand[1] * wd + m.swamp[1] * ws, c[2] * wt + m.sand[2] * wd + m.swamp[2] * ws]
 }
 
 // A lake as the far map draws it: the lobes of the chunks' water-field, without its warp, as its record in the lake table says.
@@ -370,6 +405,7 @@ pub struct FarBaker {
     pub c_rows: usize, // rows of `back` with their colours
     seed: Seed,
     look: Look,
+    pub means: Means, // made at the first step
     lobes: Lobes,
     lake_ry: i32,
     lake_rx0: i32,
@@ -387,6 +423,7 @@ impl FarBaker {
             c_rows: 0,
             seed: Seed::new("far"),
             look: Look::new(),
+            means: Means { temperate: [0.0; 3], sand: [0.0; 3], swamp: [0.0; 3], grass: [0.0; 3], made: false },
             lobes: Lobes::new(),
             lake_ry: 0,
             lake_rx0: 0,
@@ -419,6 +456,9 @@ impl FarBaker {
     pub fn step(&mut self, pal: &Pal, rows: usize) -> bool {
         if !self.active {
             return false;
+        }
+        if !self.means.made {
+            self.means = ground_means(pal, &self.look);
         }
         let hend = (self.h_rows + rows).min(N);
         while self.h_rows < hend {
@@ -593,7 +633,7 @@ impl FarBaker {
                 }
             }
             let w = field_weights(seed.sh, x, y);
-            let c0 = base_colour(&seed, &self.look, x, y, &w);
+            let c0 = base_colour(&self.means, &w);
             let mut c = relief_colour(c0, h, slope, &self.look, HEIGHT_SCALE);
             if mount >= 0.0 {
                 c = mountain_colour(c, h, mount, vnoise2(x / 800.0, y / 800.0, 41), 0.5, &self.look);
