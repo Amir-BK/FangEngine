@@ -19,9 +19,27 @@ untouched and stays the reference.
 - `src/window.rs`: `Window`: an xcb window (title, close button, resize request), the keyboard as the FANG key mask (protocol v2, see bridge/README.md) and the mouse (buttons, wheel, look motion).
 - `src/mesh.rs`: the 20-byte `Vertex` (position, normal as snorm8, colour as unorm8) and conversions from `fang::mesh::Batch` and skinned meshes;
   the 52-byte `HordeInstance` (three rows of the model matrix and a tint) for the instanced pipeline; `push_ribbon` (a camera-facing quad for a tracer line).
-- `src/spv.rs`: GENERATED SPIR-V words. Do not edit; edit `shaders/*.{vert,frag}` and run `bash tools/shaders.sh` (needs `glslangValidator`).
+- `src/spv.rs`: GENERATED SPIR-V words. Do not edit; edit the GLSL or HLSL in `shaders/` (see "Shader languages") and run `bash tools/shaders.sh` (needs `glslangValidator`).
 - `src/spv.rs`'s sources are `shaders/{world,sky,hud}.{vert,frag}` and `shaders/horde.vert` (the instanced vertex stage; it pairs with the world fragment shader), `shaders/far.frag` and `shaders/tree.vert` (the distant-tree instance stage, also paired with the world fragment shader).
 - `fang` itself has no `extern` blocks; only this crate links to `libvulkan.so.1` and `libxcb.so.1`. `unsafe` is confined to this crate, each block with a one-line reason.
+
+## Shader languages
+
+GLSL and HLSL, both compiled ahead of time to SPIR-V for Vulkan 1.0 by `glslangValidator` (`tools/shaders.sh`; tested with glslang
+15.1.0) into `src/spv.rs`; a normal build needs neither compiler. HLSL goes through glslang's own HLSL front end, not DXC (Ubuntu
+24.04 has no DXC package).
+
+- **GLSL**: `shaders/NAME.vert` or `NAME.frag`; add the file name to the list in `tools/shaders.sh`.
+- **HLSL**: `shaders/NAME.vert.hlsl` or `NAME.frag.hlsl`, picked up without a list. The entry point must be `main` (`gpu.rs` asks
+  for it in every stage). The array is `NAME_VERT` or `NAME_FRAG`, as for GLSL, so `NAME.frag` next to `NAME.frag.hlsl` is an error.
+- **Interface**: write `[[vk::location(n)]]` on everything that crosses a stage or comes from a vertex buffer, and
+  `[[vk::push_constant]] ConstantBuffer<T> pc;` for push constants (`[[vk::push_constant]]` on a plain global of a struct type is
+  silently ignored: it becomes a uniform buffer at set 0, binding 0). Resources take `[[vk::binding(b, s)]]`. Nothing flips y for you.
+- **Not supported**: whatever needs more than Vulkan 1.0 SPIR-V (wave operations, 16-bit types, ray tracing, mesh shaders, shader
+  model 6 generally); DXC-only language features; compute shaders from HLSL (the script compiles only `.vert.hlsl` and `.frag.hlsl`).
+- **Example**: `shaders/sky_hlsl.{vert,frag}.hlsl` is a port of `sky.{vert,frag}`. `FANG_VK_HLSL=1` draws the sky with it (the far
+  pass, which shares the sky's vertex shader, gets the HLSL one too). GLSL stays the default. Its stills matched the GLSL ones byte for byte
+  constant into a multiplication by its reciprocal, so a pixel may differ from the GLSL picture by one step.
 
 ## Binding self-check
 

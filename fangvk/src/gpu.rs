@@ -1340,8 +1340,10 @@ impl Gpu {
     fn create_pipelines(&mut self) -> Result<(), String> {
         self.modules[0] = self.shader_module(&spv::WORLD_VERT)?;
         self.modules[1] = self.shader_module(&spv::WORLD_FRAG)?;
-        self.modules[2] = self.shader_module(&spv::SKY_VERT)?;
-        self.modules[3] = self.shader_module(&spv::SKY_FRAG)?;
+        // FANG_VK_HLSL=1: the sky from its HLSL port (the far pass shares the vertex module)
+        let hlsl = matches!(std::env::var("FANG_VK_HLSL").as_deref(), Ok("1"));
+        self.modules[2] = self.shader_module(if hlsl { &spv::SKY_HLSL_VERT[..] } else { &spv::SKY_VERT[..] })?;
+        self.modules[3] = self.shader_module(if hlsl { &spv::SKY_HLSL_FRAG[..] } else { &spv::SKY_FRAG[..] })?;
         self.modules[4] = self.shader_module(&spv::HUD_VERT)?;
         self.modules[5] = self.shader_module(&spv::HUD_FRAG)?;
         self.modules[6] = self.shader_module(&spv::HORDE_VERT)?;
