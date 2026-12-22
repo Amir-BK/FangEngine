@@ -311,9 +311,11 @@ biplane stands on the apron: walk up, press `F` to board, and fly.
   `fangvk/shaders/far.frag`): beyond the chunks, the ground is not meshed at all. The CPU bakes a
   2048 x 2048 height map and colour map of the world round the camera (60 m texels, 123 km wide, from
   the same height and colour functions the chunks use, about 3 s for the first map; the height
-  has one game unit, 3 cm, to a step and reaches 1,960 m), and a full-screen fragment shader marches
-  a ray through that height field for every pixel, with sun shadows cast by the mountains, a little
-  fine noise on the ground, the same fog as the chunks and a fade into the sky at 42 km. Unless
+  has one game unit, 3 cm, to a step and reaches 1,960 m; the hills are held down round roads and
+  lots as the chunks hold them, airfields excepted), and a full-screen fragment shader marches
+  a ray through that height field for every pixel, with sun shadows cast by the mountains (faded in
+  outside the chunk view, where nothing casts them), the chunks' own ground patches near the join, a
+  little fine noise, the same fog as the chunks and a fade into the sky at 42 km. Unless
   `FANG_VK_SUN` says otherwise, the pass turns the sun down to 27 degrees above the horizon in the
   west-south-west, so that the ranges have a lit and a shaded side and cast shadows (with the pass
   off the light is the usual one). When the camera has moved an eighth of the map's width from its
@@ -359,9 +361,9 @@ biplane stands on the apron: walk up, press `F` to board, and fly.
   a chunk, and the organic towns' own), the same footprint (rounded to 32 units, 1 m), turn, storeys,
   wall and roof colours and floor height (no plinth, door or windows; a flat roof is a gable 6 units
   high). The floor is the chunk's, not the far map's: the far ground keeps the hills that the chunks
-  flatten round lots, roads and airfields and lies 3 to 6 m above a town, so the house mode takes each
-  house's depth (only its depth) from a copy shrunk towards the eye by up to 15%, which keeps that
-  ground from covering it; the price is that a stand-in tree or ridge standing that little way in
+  flatten round airfields (3 to 4 m) and stands up to about 1 m above a town's floors, so the house
+  mode takes each house's depth (only its depth) from a copy shrunk towards the eye by up to 15%, which
+  keeps that ground from covering it; the price is that a stand-in tree or ridge standing that little way in
   front of a house is drawn behind it. `examples/farhousecheck` compares stand-ins with the chunks'
   houses, and `tools/check-pop.sh` measures the swap. With the far pass on, `worldvk` starts at view
   24 (720 m) instead of 8 unless `FANG_VK_VIEW` is given. A stand-in is left out when its middle is

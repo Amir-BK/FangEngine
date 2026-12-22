@@ -4,7 +4,7 @@
 // point of the world has the same height and colour in every map that covers it, and re-centring the map moves nothing). Heights and
 // colours are pure functions of the seed and the point (no `Ctx`, which costs a few milliseconds a chunk):
 //   height: the long-wave altitude and the hill layer of the legacy field (the hills' regional factor guessed from the biome and the
-//           forest share), plus the mountain layer when it is on; flat in the lakes, and the hills low beside them as the chunks have them;
+//           forest share), plus the mountain layer when it is on; flat in the lakes, and the hills low beside them, roads and lots as the chunks have them (airfields excepted);
 //   colour: the mean of the chunks' ground patches (`Means`, all of them smaller than a texel), the three biome grounds blended by
 //           weight, then relief_colour and mountain_colour by height and slope exactly as chunk.rs does, as 8-bit sRGB (what the
 //           vertices hold); the alpha byte is the share of forest, which the shader tints in beyond the stand-in trees. The variation
@@ -24,7 +24,8 @@ use worldgen::hash::Seed;
 use worldgen::noise::{clamp01, smooth, soft_min, vnoise2};
 use worldgen::relief;
 use worldgen::rng::MixRng;
-use worldgen::terrain::{altitude_with, hills_raw, spawn_mask, FLAT_WATER, GUARD, HEIGHT_SCALE, HILL_CAP, REACH};
+use worldgen::roads::{build_town, connector, hub, lot_at, region_of, town_at, Lattice, FOOTPRINT_EXTRA, GW, KIND_STREET, MARGIN, OMT_F, TOWN_REGION, WN};
+use worldgen::terrain::{altitude_with, hills_raw, rect_distance, spawn_mask, BANK, FLAT_ROAD, FLAT_WATER, GUARD, HEIGHT_SCALE, HILL_CAP, REACH};
 use worldgen::water::{cos64, sin64, SHORE_INSET};
 use worldgen::zones::{forest_score, lake_for_region, Lake, Lobes, REGION};
 
@@ -50,6 +51,11 @@ const SHORE_KEEP: f64 = 330.0; // how far out from the water `ground_at` still c
 //   6      the number of lobes (0: the region has no lake)
 //   7..16  the other three lobes: centre x and y from the lake's centre as (b / 127.5 - 1) main radii, radius as b / 255 main radii
 pub const LAKE_REGIONS: usize = 513; // N * TEXEL / REGION + 1 (far.frag has it too)
+// The flat ground round roads and lots (FarBaker: the functions from towns_reach on)
+const ROOM_FULL: u16 = 2859; // REACH - GUARD, rounded up: no road or lot near
+const ROAD_KEEP: f64 = 120.0 + FLAT_ROAD + GUARD; // the hills have no room this close to a road's centre line
+const PAD_KEEP: f64 = BANK + GUARD; // nor this close to a lot
+const TOWNS_PER_ROW: usize = 8; // town regions stamped for every row of the map that a call of step asks for
 pub const LAKE_BYTES: usize = 16;
 
 pub const KIND_R16: u32 = 0; // pack_height: R16_UNORM
@@ -411,6 +417,13 @@ pub struct FarBaker {
     lake_rx0: i32,
     lake_nreg: usize,
     lakes: Vec<FarLake>, // the lake of each region round the current row of regions, 3 rows
+    room: Vec<u16>, // N x N: how far the hills at a texel are from the nearest road or lot, game units (ROOM_FULL: free)
+    beside: Lattice, // a window with one street cell, west of its middle: what lot_at is asked about a cell beside a street
+    town_rx0: i32, // the town regions that reach the map: the first, how many a row and in all, and how many are stamped
+    town_ry0: i32,
+    town_cols: usize,
+    town_count: usize,
+    town_next: usize,
 }
 
 impl FarBaker {
@@ -429,6 +442,17 @@ impl FarBaker {
             lake_rx0: 0,
             lake_nreg: 0,
             lakes: Vec::new(),
+            room: vec![ROOM_FULL; N * N],
+            beside: {
+                let mut l = Lattice::empty();
+                l.kind[WN as usize] = KIND_STREET;
+                l
+            },
+            town_rx0: 0,
+            town_ry0: 0,
+            town_cols: 1,
+            town_count: 0,
+            town_next: 0,
         }
     }
 
@@ -446,10 +470,23 @@ impl FarBaker {
         self.back.relief = seed.relief;
         self.back.valid = false;
         self.active = true;
+        // a bake thrown away half way leaves stamps in the rows it did not reach (the rows made have been cleared one by one)
+        if self.town_next > 0 && self.h_rows < N {
+            for k in 0..self.room.len() {
+                self.room[k] = ROOM_FULL;
+            }
+        }
         self.h_rows = 0;
         self.c_rows = 0;
         self.lake_ry = 0x7fffffff;
         self.lobes = Lobes::new();
+        // the town regions that reach the map: those under it and one more on every side
+        let region = |c: f64| region_of((c / OMT_F).floor() as i32);
+        self.town_rx0 = region(self.back.ox) - 1;
+        self.town_ry0 = region(self.back.oy) - 1;
+        self.town_cols = (region(self.back.ox + extent()) + 2 - self.town_rx0).max(1) as usize;
+        self.town_count = self.town_cols * ((region(self.back.oy + extent()) + 2 - self.town_ry0).max(1) as usize);
+        self.town_next = 0;
     }
 
     // Makes up to `rows` more rows; true when the map is complete (call `swap` then).
@@ -460,8 +497,10 @@ impl FarBaker {
         if !self.means.made {
             self.means = ground_means(pal, &self.look);
         }
+        // the town regions first, ahead of the rows: a row waits until those round it are in (the first calls of a bake make no row)
+        self.stamp_towns(rows.min(N) * TOWNS_PER_ROW);
         let hend = (self.h_rows + rows).min(N);
-        while self.h_rows < hend {
+        while self.h_rows < hend && self.towns_reach(self.h_rows) {
             let j = self.h_rows;
             self.height_row(j);
             self.h_rows += 1;
@@ -502,6 +541,137 @@ impl FarBaker {
         let cx = self.front.ox + extent() * 0.5;
         let cy = self.front.oy + extent() * 0.5;
         (x - cx).abs() <= reach && (y - cy).abs() <= reach
+    }
+
+    // ---- The flat ground of the settlements. The chunks hold the hills down round roads and lots (terrain.rs, relief_node: the hills'
+    // room is the distance to the nearest road less its margin, or to the nearest lot pad less its bank), which puts a town's floor
+    // metres below the free hills. So does the map: before a row of heights is made, the town regions round it have stamped the room
+    // they leave into `room`. The roads are the grid's (every town's streets and the country connectors); the lots are the chunks' own rolls (lot_at) for
+    // every cell beside a street and beside a connector inside a town (countryside lots, one cell in twenty beside a road, are left
+    // out). Not flattened: airfields (placing one takes about 12 ms) and the free-angle streets of organic towns (the baker does not
+    // know of that switch: the ground is flattened along the grid streets the town would have had).
+
+    // Has every town region that reaches row j of the map been stamped? (Its own row of regions and one on each side.)
+    fn towns_reach(&self, j: usize) -> bool {
+        let y = self.back.oy + ((j as f64) + 0.5) * TEXEL;
+        let rows = (region_of((y / OMT_F).floor() as i32) + 1 - self.town_ry0 + 1).max(0) as usize;
+        self.town_next >= (rows * self.town_cols).min(self.town_count)
+    }
+
+    // Stamps up to `count` more town regions, row by row from the lowest y.
+    fn stamp_towns(&mut self, count: usize) {
+        let end = (self.town_next + count).min(self.town_count);
+        while self.town_next < end {
+            let tx = self.town_rx0 + ((self.town_next % self.town_cols) as i32);
+            let ty = self.town_ry0 + ((self.town_next / self.town_cols) as i32);
+            self.stamp_town(tx, ty);
+            self.stamp_connectors(tx, ty);
+            self.town_next += 1;
+        }
+    }
+
+    // The streets of the town of region (tx, ty), and the lots beside them.
+    fn stamp_town(&mut self, tx: i32, ty: i32) {
+        let t = town_at(&self.seed, tx, ty);
+        if !t.ok {
+            return;
+        }
+        let g = build_town(&self.seed, &t);
+        let lo_x = tx * TOWN_REGION - TOWN_REGION / 2 + MARGIN;
+        let lo_y = ty * TOWN_REGION - TOWN_REGION / 2 + MARGIN;
+        for y in (lo_y - 1)..(lo_y + GW + 1) {
+            for x in (lo_x - 1)..(lo_x + GW + 1) {
+                if g.has(x, y) {
+                    let cx = (x as f64) * OMT_F;
+                    let cy = (y as f64) * OMT_F;
+                    if g.has(x + 1, y) {
+                        self.stamp(cx, cy, cx + OMT_F, cy, ROAD_KEEP);
+                    }
+                    if g.has(x, y + 1) {
+                        self.stamp(cx, cy, cx, cy + OMT_F, ROAD_KEEP);
+                    }
+                } else if g.has(x - 1, y) || g.has(x + 1, y) || g.has(x, y - 1) || g.has(x, y + 1) {
+                    self.stamp_lot(x, y);
+                }
+            }
+        }
+    }
+
+    // The lot of the cell (x, y), which is beside a street, if the chunks' rule puts a house there (lot_at's roll).
+    fn stamp_lot(&mut self, x: i32, y: i32) {
+        self.beside.x0 = x - 1;
+        self.beside.y0 = y - 1;
+        if lot_at(&self.seed, &self.beside, x, y).ok {
+            let cx = (x as f64) * OMT_F;
+            let cy = (y as f64) * OMT_F;
+            let half = 0.5 * OMT_F;
+            self.stamp(cx - half, cy - half, cx + half, cy + half, PAD_KEEP);
+        }
+    }
+
+    // The connectors from region (tx, ty)'s hub to the next one east and south, with the lots beside them inside the two towns.
+    fn stamp_connectors(&mut self, tx: i32, ty: i32) {
+        let a = hub(&self.seed, tx, ty);
+        for pass in 0..2 {
+            let (nx, ny) = if pass == 0 { (tx + 1, ty) } else { (tx, ty + 1) };
+            let e = hub(&self.seed, nx, ny);
+            let runs = connector(&self.seed, a.0, a.1, e.0, e.1, pass == 0);
+            if runs.n == 0 {
+                continue;
+            }
+            let towns = [town_at(&self.seed, tx, ty), town_at(&self.seed, nx, ny)];
+            for q in 0..runs.n.min(3) {
+                let r = runs.r[q];
+                let x0 = r[0].min(r[2]);
+                let y0 = r[1].min(r[3]);
+                let x1 = r[0].max(r[2]);
+                let y1 = r[1].max(r[3]);
+                self.stamp((x0 as f64) * OMT_F, (y0 as f64) * OMT_F, (x1 as f64) * OMT_F, (y1 as f64) * OMT_F, ROAD_KEEP);
+                for k in 0..2 {
+                    let t = towns[k];
+                    if !t.ok {
+                        continue;
+                    }
+                    // inside the town's footprint the run is a street: the lots on both sides of it
+                    let f = t.size + (FOOTPRINT_EXTRA as i32);
+                    let flat = y0 == y1;
+                    for y in y0.max(t.cy - f)..(y1.min(t.cy + f) + 1) {
+                        for x in x0.max(t.cx - f)..(x1.min(t.cx + f) + 1) {
+                            let (sx, sy) = if flat { (0, 1) } else { (1, 0) };
+                            self.stamp_lot(x - sx, y - sy);
+                            self.stamp_lot(x + sx, y + sy);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // Lowers the room of the texels (of the rows not yet made) near the rectangle [x0, y0, x1, y1] (a road: a flat one) to their
+    // distance from it less `keep`.
+    fn stamp(&mut self, x0: f64, y0: f64, x1: f64, y1: f64, keep: f64) {
+        let reach = keep + (ROOM_FULL as f64);
+        let ox = self.back.ox;
+        let oy = self.back.oy;
+        let last = (N - 1) as f64;
+        let ia = ((x0 - reach - ox) / TEXEL - 0.5).ceil().max(0.0);
+        let ib = ((x1 + reach - ox) / TEXEL - 0.5).floor().min(last);
+        let ja = ((y0 - reach - oy) / TEXEL - 0.5).ceil().max(self.h_rows as f64);
+        let jb = ((y1 + reach - oy) / TEXEL - 0.5).floor().min(last);
+        if ia > ib || ja > jb {
+            return;
+        }
+        for j in (ja as usize)..((jb as usize) + 1) {
+            let y = oy + ((j as f64) + 0.5) * TEXEL;
+            for i in (ia as usize)..((ib as usize) + 1) {
+                let x = ox + ((i as f64) + 0.5) * TEXEL;
+                let d = (rect_distance(x, y, x0, y0, x1, y1) - keep).max(0.0);
+                let k = j * N + i;
+                if k < self.room.len() && d < (self.room[k] as f64) {
+                    self.room[k] = d as u16;
+                }
+            }
+        }
     }
 
     // The lake discs of the three rows of regions round the one that holds world y (the altitude falls off to 0 within 8 km of water, a
@@ -606,6 +776,9 @@ impl FarBaker {
             // flat in the water, and the hills held down beside it by the chunks' own rule (terrain.rs, relief_node)
             let water_d = if lk[1] <= 0.0 { 0.0 } else { lk[0] };
             let hill_d = (lk[1] - LAKE_COVER - FLAT_WATER - GUARD).max(0.0).min(REACH - GUARD);
+            // and beside roads and lots (the stamps of the town regions; the row's room is free again for the next bake)
+            let hill_d = hill_d.min(self.room[jj * N + i] as f64);
+            self.room[jj * N + i] = ROOM_FULL;
             let h = point_height(&seed, x, y, &w, fo, water_d, hill_d);
             let s = ((h + HZERO) / HSPAN * 65535.0 + 0.5).max(0.0).min(65535.0);
             self.back.height[jj * N + i] = s as u16;
