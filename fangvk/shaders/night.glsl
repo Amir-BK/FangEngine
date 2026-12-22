@@ -3,14 +3,11 @@
 // decided here about when: every colour and direction comes from one function of the time on the CPU (worldvk's daylight.rs), in a
 // uniform block of its own. look.glsl includes it.
 
-// The look's shaders (look.frag, sky.frag) have the block in their own set; far.frag has another set 0, so the block is in set 1 there.
-#ifndef LK_DAY_SET
-#define LK_DAY_SET 1
-#endif
+// The block is in the look's set (look.glsl).
 
 const int LK_LAMPS = 48;
 
-layout(set = LK_DAY_SET, binding = 2) uniform LkDay {
+layout(set = LK_SET, binding = 2) uniform LkDay {
     vec4 sun;       // xyz: towards the sun (below the horizon at night), w: how much it is night (0 to 1)
     vec4 moon;      // xyz: towards the moon, w: how much the stars show
     vec4 key;       // rgb: the light that casts the shadows now (sun or moon), w: how strong the shadows are

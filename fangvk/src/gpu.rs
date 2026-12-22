@@ -1296,7 +1296,7 @@ impl Gpu {
         let s = self.samples;
         if self.cloud.on {
             self.cloud.create_low_pass(self.device)?;
-            self.render_pass = self.cloud.render_pass(self.device, self.depth_format, s)?;
+            self.render_pass = self.cloud.render_pass(self.device, self.depth_format, s, false)?;
             return Ok(());
         }
         let msaa = s > 1;
@@ -1893,6 +1893,16 @@ impl Gpu {
         let (wv, av) = (self.textures[weather].view, self.textures[atlas].view);
         self.cloud.create(self.device, self.render_pass, self.samples, self.modules[2], self.sampler, wv, av)?;
         self.cloud.frame_targets(self.device, self.depth_view)?;
+        if self.look.on {
+            let n = clouds::SHADE_SIDE;
+            let (i, m, v) = self.create_image_sized(FORMAT_R8G8B8A8_UNORM, SAMPLE_COUNT_1_BIT, IMAGE_USAGE_COLOR_ATTACHMENT_BIT | IMAGE_USAGE_SAMPLED_BIT, IMAGE_ASPECT_COLOR_BIT, n, n)?;
+            self.cloud.shade_image = i;
+            self.cloud.shade_mem = m;
+            self.cloud.shade_view = v;
+            let (layout, set) = self.look_set();
+            self.cloud.create_look(self.device, self.render_pass, self.samples, self.modules[2], layout, set)?;
+            self.look_shade(v);
+        }
         Ok(())
     }
 
@@ -2625,7 +2635,7 @@ impl Gpu {
             vkCmdBindDescriptorSets(self.cmd, PIPELINE_BIND_POINT_GRAPHICS, self.far_layout, 0, 1, sets.as_ptr(), 0, std::ptr::null());
         }
         if self.look.on {
-            self.look_bind_far_day();
+            self.look_bind_far();
         }
         // SAFETY: as above
         unsafe {
@@ -3051,6 +3061,7 @@ impl Gpu {
             sky[19] = eye[1];
             self.look_begin(camera, l);
         }
+        self.cloud.mode = if !self.look.on { 0 } else if self.look_day_on() { clouds::TIMED } else { clouds::LOOK };
         let eye = camera.position;
         self.cloud.look([fwd.x, fwd.y, fwd.z], [right.x, right.y, right.z], [up.x, up.y, up.z], [tan_x, tan_y], [eye.x, eye.y, eye.z], near, far,
             [l.x, l.y, l.z], clouds::SUN_COLOUR, env.ambient, [sky[4], sky[5], sky[6]], env.fog_start, env.fog_end, [sky[0], sky[1], sky[2]], self.samples);
@@ -3097,8 +3108,8 @@ impl Gpu {
             vkCmdSetViewport(self.cmd, 0, 1, &viewport);
             vkCmdSetScissor(self.cmd, 0, 1, &scissor);
         }
-        if self.look.on && self.look_day_on() {
-            self.look_bind_set(); // the sky of the time of day reads its block
+        if self.look.on {
+            self.look_bind_set(); // its sky reads its blocks
         }
         // SAFETY: recording; the pipeline belongs to this render pass; the constants are SKY_PUSH_BYTES long
         unsafe {
@@ -4129,6 +4140,13 @@ impl Drop for Gpu {
             self.destroy_buffer(b, m);
             self.destroy_cloud_target();
             self.cloud.destroy(self.device);
+            let (i, m, v) = (self.cloud.shade_image, self.cloud.shade_mem, self.cloud.shade_view);
+            // SAFETY: the handles are 0 (a no-op) or were made from this device, which is idle
+            unsafe {
+                vkDestroyImageView(self.device, v, null());
+                vkDestroyImage(self.device, i, null());
+            }
+            self.free_memory(m);
             for i in 0..self.textures.len() {
                 if self.textures[i].live {
                     self.destroy_texture_image(i);

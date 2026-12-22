@@ -19,7 +19,7 @@ const RADII: [f32; CASCADES] = [9.0, 34.0, 120.0, 330.0]; // half the side of ea
 const MAP_SIDE: i32 = 4096; // the whole image; a tile is half of it each way
 const TILE: i32 = MAP_SIDE / 2;
 const REACH_UP: f32 = 160.0; // how far towards the sun beyond the square something can still throw a shadow into it
-const BLOCK_BYTES: usize = CASCADES * 64 + 32;
+const BLOCK_BYTES: usize = CASCADES * 64 + 48;
 const LOOK_MODULES: usize = 12;
 const LOOK_PIPES: usize = 12;
 // the block of the time of day (shaders/night.glsl): 11 vectors and the lamps
@@ -84,7 +84,7 @@ pub struct Look {
     day_ptr: *mut u8,
     day_modules: [u64; 4],
     day_pipes: [u64; LOOK_PIPES],
-    day_far_layout: u64, // the far set as set 0 and the look's as set 1
+    far_layout: u64, // the far set as set 0 and the look's as set 1
     // of the frame being recorded: the directions across the shadow maps, and the middle of each square
     right: Vec3,
     up: Vec3,
@@ -123,7 +123,7 @@ impl Look {
             day_ptr: std::ptr::null_mut(),
             day_modules: [0u64; 4],
             day_pipes: [0u64; LOOK_PIPES],
-            day_far_layout: 0,
+            far_layout: 0,
             right: Vec3::ZERO,
             up: Vec3::ZERO,
             sun: Vec3::ZERO,
@@ -207,27 +207,15 @@ impl Gpu {
         self.look.day_modules[1] = self.shader_module(&spv::TIME_SKY_FRAG)?;
         self.look.day_modules[2] = self.shader_module(&spv::TIME_FAR_FRAG)?;
         self.look.day_modules[3] = self.shader_module(&spv::TIME_ROAD_FRAG)?;
-        let range = VkPushConstantRange { stage_flags: SHADER_STAGE_VERTEX_BIT | SHADER_STAGE_FRAGMENT_BIT, offset: 0, size: FRAME_PUSH_BYTES };
-        let sets: [u64; 2] = [self.set_layout, self.look.set_layout];
-        let linfo = VkPipelineLayoutCreateInfo {
-            s_type: STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO,
-            p_next: null(),
-            flags: 0,
-            set_layout_count: 2,
-            p_set_layouts: sets.as_ptr(),
-            push_constant_range_count: 1,
-            p_push_constant_ranges: &range,
-        };
-        let mut layout: u64 = 0;
-        // SAFETY: valid device; `linfo`, `sets` and `range` outlive the call
-        let r = unsafe { vkCreatePipelineLayout(self.device, &linfo, null(), &mut layout) };
-        vk("vkCreatePipelineLayout", r)?;
-        self.look.day_far_layout = layout;
         let m = self.look.day_modules;
         let mut pipes = [0u64; LOOK_PIPES];
-        let made = self.make_look_pipelines(m[0], m[3], m[1], m[2], layout, &mut pipes);
+        let made = self.make_look_pipelines(m[0], m[3], m[1], m[2], self.look.far_layout, &mut pipes);
         self.look.day_pipes = pipes;
-        made
+        made?;
+        if self.cloud.on {
+            self.cloud.create_look_pipes(self.device, self.render_pass, self.samples, self.modules[2], clouds::TIMED)?;
+        }
+        Ok(())
     }
 
     // Everything of the look that lives as long as the renderer.
@@ -351,12 +339,13 @@ impl Gpu {
     // The descriptor set (0: the shadow maps, 1: the uniform block) and the pipeline layout: the scenery's push constants, so that they
     // stay valid from one to the other, and the set.
     fn create_look_set(&mut self) -> Result<(), String> {
-        let bindings: [VkDescriptorSetLayoutBinding; 3] = [
+        let bindings: [VkDescriptorSetLayoutBinding; 4] = [
+            VkDescriptorSetLayoutBinding { binding: 3, descriptor_type: DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, descriptor_count: 1, stage_flags: SHADER_STAGE_FRAGMENT_BIT, p_immutable_samplers: null() },
             VkDescriptorSetLayoutBinding { binding: 0, descriptor_type: DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, descriptor_count: 1, stage_flags: SHADER_STAGE_FRAGMENT_BIT, p_immutable_samplers: null() },
             VkDescriptorSetLayoutBinding { binding: 1, descriptor_type: DESCRIPTOR_TYPE_UNIFORM_BUFFER, descriptor_count: 1, stage_flags: SHADER_STAGE_FRAGMENT_BIT, p_immutable_samplers: null() },
             VkDescriptorSetLayoutBinding { binding: 2, descriptor_type: DESCRIPTOR_TYPE_UNIFORM_BUFFER, descriptor_count: 1, stage_flags: SHADER_STAGE_FRAGMENT_BIT, p_immutable_samplers: null() },
         ];
-        let sl_info = VkDescriptorSetLayoutCreateInfo { s_type: STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO, p_next: null(), flags: 0, binding_count: 3, p_bindings: bindings.as_ptr() };
+        let sl_info = VkDescriptorSetLayoutCreateInfo { s_type: STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO, p_next: null(), flags: 0, binding_count: 4, p_bindings: bindings.as_ptr() };
         let mut set_layout: u64 = 0;
         // SAFETY: valid device; `bindings` outlives the call
         let r = unsafe { vkCreateDescriptorSetLayout(self.device, &sl_info, null(), &mut set_layout) };
@@ -379,7 +368,7 @@ impl Gpu {
         vk("vkCreatePipelineLayout", r)?;
         self.look.layout = layout;
         let sizes: [VkDescriptorPoolSize; 2] = [
-            VkDescriptorPoolSize { type_: DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, descriptor_count: 1 },
+            VkDescriptorPoolSize { type_: DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, descriptor_count: 2 },
             VkDescriptorPoolSize { type_: DESCRIPTOR_TYPE_UNIFORM_BUFFER, descriptor_count: 2 },
         ];
         let pinfo = VkDescriptorPoolCreateInfo { s_type: STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO, p_next: null(), flags: 0, max_sets: 1, pool_size_count: 2, p_pool_sizes: sizes.as_ptr() };
@@ -420,7 +409,23 @@ impl Gpu {
         let write = VkWriteDescriptorSet { s_type: STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, p_next: null(), dst_set: set, dst_binding: 2, dst_array_element: 0, descriptor_count: 1, descriptor_type: DESCRIPTOR_TYPE_UNIFORM_BUFFER, p_image_info: null(), p_buffer_info: &dinfo, p_texel_buffer_view: null() };
         // SAFETY: as above
         unsafe { vkUpdateDescriptorSets(self.device, 1, &write, 0, null()) };
+        // no volumetric clouds, no shade: a texel of nothing, unless create_clouds puts its map there
+        let none = self.texture_create(1, 1, FORMAT_R8G8B8A8_UNORM)?;
+        self.look_shade(self.textures[none].view);
         Ok(())
+    }
+
+    // The map of the volumetric clouds' shade that the look's shaders read. The set is not in use.
+    pub(super) fn look_shade(&mut self, view: u64) {
+        let iinfo = VkDescriptorImageInfo { sampler: self.sampler, image_view: view, image_layout: IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL };
+        let write = VkWriteDescriptorSet { s_type: STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, p_next: null(), dst_set: self.look.set, dst_binding: 3, dst_array_element: 0, descriptor_count: 1, descriptor_type: DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, p_image_info: &iinfo, p_buffer_info: null(), p_texel_buffer_view: null() };
+        // SAFETY: valid device; no frame that reads the set has been recorded yet; the write and the info outlive the call
+        unsafe { vkUpdateDescriptorSets(self.device, 1, &write, 0, null()) };
+    }
+
+    // The look's set and its layout, for the clouds' pipelines.
+    pub(super) fn look_set(&self) -> (u64, u64) {
+        (self.look.set_layout, self.look.set)
     }
 
     fn create_look_pipelines(&mut self) -> Result<(), String> {
@@ -438,7 +443,23 @@ impl Gpu {
         self.look.modules[11] = self.shader_module(&spv::PEOPLE_SHADOW_VERT)?;
         let m = self.look.modules;
         let mut pipes = [0u64; LOOK_PIPES];
-        let far_layout = self.far_layout;
+        let range = VkPushConstantRange { stage_flags: SHADER_STAGE_VERTEX_BIT | SHADER_STAGE_FRAGMENT_BIT, offset: 0, size: FRAME_PUSH_BYTES };
+        let sets: [u64; 2] = [self.set_layout, self.look.set_layout];
+        let linfo = VkPipelineLayoutCreateInfo {
+            s_type: STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO,
+            p_next: null(),
+            flags: 0,
+            set_layout_count: 2,
+            p_set_layouts: sets.as_ptr(),
+            push_constant_range_count: 1,
+            p_push_constant_ranges: &range,
+        };
+        let mut layout: u64 = 0;
+        // SAFETY: valid device; `linfo`, `sets` and `range` outlive the call
+        let r = unsafe { vkCreatePipelineLayout(self.device, &linfo, null(), &mut layout) };
+        vk("vkCreatePipelineLayout", r)?;
+        self.look.far_layout = layout;
+        let far_layout = layout;
         let made = self.make_look_pipelines(m[0], m[9], m[4], m[5], far_layout, &mut pipes);
         // a failed call may still have made some of them, so keep whatever handles there are
         self.look.pipes = pipes;
@@ -610,6 +631,7 @@ impl Gpu {
         infos[P_HORDE].p_stages = s_horde.as_ptr();
         infos[P_HORDE].p_vertex_input_state = &in_horde;
         infos[P_BLEND].p_depth_stencil_state = &depth_seen;
+        infos[P_BLEND].subpass = self.cloud.overlay_subpass();
         infos[P_BLEND].p_color_blend_state = &blend_on;
         infos[P_BLEND].p_dynamic_state = &dyn3 as *const VkPipelineDynamicStateCreateInfo as *const u8;
         infos[P_TREES].p_stages = s_trees.as_ptr();
@@ -687,14 +709,11 @@ impl Gpu {
         self.look.day_on
     }
 
-    // The block of the time of day for the far pass, whose own set is set 0 and was just bound.
-    pub(super) fn look_bind_far_day(&mut self) {
-        if !self.look.day_on {
-            return;
-        }
+    // The look's set for the far pass, whose own set is set 0 and was just bound.
+    pub(super) fn look_bind_far(&mut self) {
         let sets: [u64; 1] = [self.look.set];
         // SAFETY: recording; the layout has the far set's layout as set 0, so that one stays bound, and the look's as set 1
-        unsafe { vkCmdBindDescriptorSets(self.cmd, PIPELINE_BIND_POINT_GRAPHICS, self.look.day_far_layout, 1, 1, sets.as_ptr(), 0, std::ptr::null()) };
+        unsafe { vkCmdBindDescriptorSets(self.cmd, PIPELINE_BIND_POINT_GRAPHICS, self.look.far_layout, 1, 1, sets.as_ptr(), 0, std::ptr::null()) };
     }
 
     // The look's descriptor set, for the pipeline that was just bound (the far pass binds another in its place).
@@ -808,6 +827,12 @@ impl Gpu {
         block[CASCADES * 16 + 4] = self.look.origin[0];
         block[CASCADES * 16 + 5] = self.look.origin[1];
         block[CASCADES * 16 + 6] = self.look.time;
+        if self.cloud.on {
+            let v = self.cloud.for_look(self.look.origin);
+            for i in 0..4 {
+                block[CASCADES * 16 + 8 + i] = v[i];
+            }
+        }
         // SAFETY: the block is mapped, BLOCK_BYTES long, and the previous frame that read it is done (begin_frame waited for it)
         unsafe { std::ptr::copy_nonoverlapping(block.as_ptr() as *const u8, self.look.block_ptr, BLOCK_BYTES) };
         if self.look.day_on {
@@ -914,7 +939,7 @@ impl Gpu {
             for i in 0..4 {
                 vkDestroyShaderModule(d, self.look.day_modules[i], null());
             }
-            vkDestroyPipelineLayout(d, self.look.day_far_layout, null());
+            vkDestroyPipelineLayout(d, self.look.far_layout, null());
             for i in 0..LOOK_MODULES {
                 vkDestroyShaderModule(d, self.look.modules[i], null());
             }

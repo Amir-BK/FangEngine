@@ -6,6 +6,21 @@
 // Places: renderer units (3 m each) in a frame that repeats every 4096 units. The noise repeats with it, so nothing jumps when the
 // renderer's origin moves.
 
+// The look's set: set 0 of its own shaders (look.frag, sky.frag), set 1 where a pass has another set 0 (far.frag, cloud.frag).
+#ifndef LK_SET
+#define LK_SET 1
+#endif
+layout(set = LK_SET, binding = 1) uniform Look {
+    mat4 cascade[4]; // from the renderer's space to the shadow map of each distance: x and y 0 to 1, z the depth
+    vec4 texel;      // the size of one texel of each, renderer units
+    vec4 origin;     // where the renderer's origin is in the world (x, z; repeats every 4096 units); z: the time, seconds
+    vec4 vol;        // the volumetric clouds (clouds.rs): xy from places of this frame to theirs, z their base, w 1 with them on (else 0)
+} lk;
+// What those clouds do to the light, seen on the plane of their base; one period of their field (clouds.rs, cloud.frag with SHADOW):
+// r how much of the sun they take, g how much of the sky they hide from straight below.
+layout(set = LK_SET, binding = 3) uniform sampler2D u_vol;
+const float LK_VOL_PERIOD = 7680.0;
+
 float lk_hash(ivec2 i) {
     uvec2 p = uvec2(i) * uvec2(0x27d4eb2du, 0x165667b1u);
     uint h = p.x ^ (p.y * 0x9e3779b1u);
@@ -89,7 +104,7 @@ vec3 lk_sky_full(vec3 ray, vec3 l, vec3 at) {
     float d = dot(ray, l);
     col += lk_sun(l) * (6.0 * smoothstep(0.99985, 0.99995, d) + 0.25 * pow(max(d, 0.0), 400.0));
     float rise = LK_CLOUD_H - at.y;
-    if (ray.y > 0.015 && rise > 1.0) {
+    if (lk.vol.w <= 0.0 && ray.y > 0.015 && rise > 1.0) {
         vec2 p = at.xz + ray.xz * (rise / ray.y);
         float n = lk_cloud_field(p);
         float a = smoothstep(0.52, 0.70, n);
@@ -108,19 +123,28 @@ vec3 lk_sky_full(vec3 ray, vec3 l, vec3 at) {
 
 // How much of the sun the clouds let through to a point of the ground.
 float lk_cloud_shade(vec3 at, vec3 l) {
+    if (lk.vol.w > 0.0) {
+        // along the light to the clouds' base; a mountain among them stands above most of their shade; a low light passes under them
+        vec2 q = at.xz + lk.vol.xy + l.xz * ((lk.vol.z - at.y) / max(l.y, 0.08));
+        float taken = textureLod(u_vol, fract(q / LK_VOL_PERIOD), 0.0).r;
+        return 1.0 - 0.78 * taken * smoothstep(0.02, 0.14, l.y) * (1.0 - smoothstep(lk.vol.z, lk.vol.z + 200.0, at.y));
+    }
     vec2 p = at.xz + l.xz * ((LK_CLOUD_H - at.y) / max(l.y, 0.15));
     return 1.0 - 0.55 * smoothstep(0.54, 0.72, lk_cloud_field(p));
 }
 
 // The haze between the eye and a point `rel` away: a blue veil that grows slowly with distance, and the edge of the view
 // (start to end, as the plain look has it), both in the colour of the sky at the horizon that way.
+float lk_haze_share(float dist, float start, float end) {
+    float edge = clamp((dist - start) / max(end - start, 1.0e-4), 0.0, 1.0);
+    float veil = 0.55 * (1.0 - exp(-dist / 5200.0));
+    return max(edge * edge * (3.0 - 2.0 * edge), veil);
+}
+
 vec3 lk_haze(vec3 col, vec3 rel, vec3 l, float start, float end) {
     float dist = length(rel);
     vec3 dir = rel / max(dist, 1.0e-4);
-    float edge = clamp((dist - start) / max(end - start, 1.0e-4), 0.0, 1.0);
-    float veil = 0.55 * (1.0 - exp(-dist / 5200.0));
-    float f = max(edge * edge * (3.0 - 2.0 * edge), veil);
-    return mix(col, lk_sky(normalize(vec3(dir.x, 0.0, dir.z)), l), f);
+    return mix(col, lk_sky(normalize(vec3(dir.x, 0.0, dir.z)), l), lk_haze_share(dist, start, end));
 }
 
 // The world's own greens are the plain look's, bright and a little blue; in real light grass and leaves are darker and yellower.
@@ -217,8 +241,14 @@ vec3 lk_water_normal(vec2 p, float t, float pixel, out float lost) {
 // The sky as the water mirrors it: the sky of lk_sky with the clouds, which are what shows the water to be a mirror.
 vec3 lk_water_sky(vec3 r, vec3 l, vec3 at) {
     vec3 col = lk_sky(r, l);
-    vec2 p = at.xz + r.xz * ((LK_CLOUD_H - at.y) / max(r.y, 0.02));
-    float a = smoothstep(0.52, 0.70, lk_cloud_field(p)) * smoothstep(0.015, 0.16, r.y) * 0.92;
+    float a;
+    if (lk.vol.w > 0.0) {
+        vec2 q = at.xz + lk.vol.xy + r.xz * ((lk.vol.z - at.y) / max(r.y, 0.02));
+        a = textureLod(u_vol, fract(q / LK_VOL_PERIOD), 0.0).g * smoothstep(0.015, 0.16, r.y) * 0.92;
+    } else {
+        vec2 p = at.xz + r.xz * ((LK_CLOUD_H - at.y) / max(r.y, 0.02));
+        a = smoothstep(0.52, 0.70, lk_cloud_field(p)) * smoothstep(0.015, 0.16, r.y) * 0.92;
+    }
 #ifndef LK_TIME
     return mix(col, vec3(1.0, 0.97, 0.92) * 1.05, a);
 #else

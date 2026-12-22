@@ -234,6 +234,9 @@ impl Gpu {
     // The scene's pass: the attachments, subpass and dependencies of the usual one (so that the scenery's pipelines fit it), but what it
     // draws is kept to be read: the resolved colour goes to `scene` and the depth is stored.
     fn post_scene_pass(&mut self) -> Result<u64, String> {
+        if self.cloud.on {
+            return self.cloud.render_pass(self.device, self.depth_format, self.samples, true);
+        }
         let msaa = self.samples > 1;
         let color = VkAttachmentDescription {
             flags: 0,
@@ -746,6 +749,7 @@ impl Gpu {
             unsafe { vkCmdEndRenderPass(self.cmd) };
             return;
         }
+        self.cloud_pass(); // if nothing see-through was drawn
         // SAFETY: recording, inside the scene's pass
         unsafe { vkCmdEndRenderPass(self.cmd) };
         self.post_barriers();
@@ -790,7 +794,7 @@ impl Gpu {
         let aspect = if self.depth_format == FORMAT_D32_SFLOAT { IMAGE_ASPECT_DEPTH_BIT } else { IMAGE_ASPECT_DEPTH_BIT | IMAGE_ASPECT_STENCIL_BIT };
         let mut depth = color;
         depth.src_access_mask = ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
-        depth.old_layout = IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
+        depth.old_layout = if self.cloud.on { IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL } else { IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL };
         depth.new_layout = IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL;
         depth.image = self.depth_image;
         depth.subresource_range.aspect_mask = aspect;

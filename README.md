@@ -329,7 +329,7 @@ biplane stands on the apron: walk up, press `F` to board, and fly.
   camera, view 48) on the RTX 5080 through dzn. It lives in the Vulkan
   back end only; with it off every frame is exactly what it was.
 - **The richer look** (`FANG_VK_LOOK=1`, off by default; `fangvk/shaders/look.frag`, `fangvk/src/gpu/look.rs`):
-  the sun casts shadows, the sky lights the shaded sides and has clouds that shade the ground, and
+  the sun casts shadows, the sky lights the shaded sides and has clouds that shade the ground (`FANG_VK_CLOUDS=1`: volumetric ones to fly through), and
   every surface has a pattern (boards, bricks, shingles, corrugated tiles, asphalt, grass, bark) worked out
   in the shader from its place in the world, so there are still no texture files. The ground is
   shaded smoothly, and houses get eaves, chimneys, framed windows on all four sides and a porch. Near the camera
