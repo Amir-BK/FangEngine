@@ -43,6 +43,8 @@ const int ROCK = 13;
 const int CONCRETE = 14;
 const int DIRT = 15;
 const int ENAMEL = 17;
+const int GRASS = 18;
+const int LEAF = 19;
 const int INDOOR = 64; // added to a material inside a house
 
 // How much of the sun reaches the point: the finest shadow map it is inside, nine taps of the hardware's 2 x 2 filter.
@@ -69,14 +71,26 @@ float sun_shadow(vec3 pos, vec3 n, float nl) {
     return 1.0;
 }
 
-// A thin line (a joint, a lip) `width` units wide: how much of it to draw, fading to its average before it is a pixel wide.
-float line_seen(float width, float pixel) {
-    return clamp(1.5 * width / pixel - 0.5, 0.0, 1.0);
-}
-
 // 1 while a pattern of `size` units is several pixels wide, 0 when it is smaller than about two.
 float seen(float size, float pixel) {
     return clamp(1.6 - 3.2 * pixel / size, 0.0, 1.0);
+}
+
+// What the ground and the blades of grass on it have alike, so that a tuft grows out of the colour under it: wide patches, and
+// darker and dried ones. `c` is the noise of the patches a step across.
+vec3 meadow(vec3 col, vec2 p, float pixel, float c) {
+    float green = clamp((col.g - max(col.r, col.b)) * 14.0, 0.0, 1.0);
+    col = lk_ground(col, p, pixel);
+    float s3 = seen(0.25, pixel);
+    col *= 1.0 + 0.45 * s3 * (c - 0.5);
+    col = mix(col, col * vec3(0.72, 0.88, 0.70), green * 0.5 * smoothstep(0.55, 0.9, c) * s3);
+    float straw = smoothstep(0.62, 0.86, lk_noise(p + 29.0, 1.0)) * seen(1.0, pixel);
+    return mix(col, col * vec3(1.24, 1.08, 0.72), green * 0.5 * straw);
+}
+
+// A thin line (a joint, a lip) `width` units wide: how much of it to draw, fading to its average before it is a pixel wide.
+float line_seen(float width, float pixel) {
+    return clamp(1.5 * width / pixel - 0.5, 0.0, 1.0);
 }
 
 // A lake. The vertex colour is not a colour here but chunk.rs's water_data: the depth over the bed, the distance from the shore and the
@@ -134,6 +148,7 @@ void main() {
     float mirror = 0.0; // share of the sky's reflection
     float glint = 0.0;  // how bright the sun's reflection is: a bright one glows
     float wrap = 0.0;   // light that goes round (leaves)
+    float through = 0.0; // light that comes through from behind (leaves and blades against the sun)
     // along the wall (horizontal) and up it, or across a roof and down its slope
     vec2 flat_n = length(n.xz) > 0.02 ? normalize(n.xz) : vec2(1.0, 0.0);
     float along = dot(w.xz, vec2(-flat_n.y, flat_n.x));
@@ -193,15 +208,18 @@ void main() {
     } else if (mat == GROUND) {
         // patches, tufts and blades; steep or stony ground keeps its own colour and only gets grain
         float green = clamp((col.g - max(col.r, col.b)) * 14.0, 0.0, 1.0);
+        float sand = (1.0 - green) * smoothstep(0.30, 0.45, col.r) * clamp((col.r - col.b) * 5.0 - 0.3, 0.0, 1.0);
         float c = lk_noise(w.xz + 11.0, 4.0);
         float d = lk_noise(w.xz * mat2(0.8, 0.6, -0.6, 0.8) , 16.0);
         float e = lk_noise(w.xz, 64.0);
-        float s3 = seen(0.25, pixel);
         float s4 = seen(0.06, pixel);
         float s5 = seen(0.016, pixel);
-        col = lk_ground(col, w.xz, pixel);
-        col *= 1.0 + 0.45 * s3 * (c - 0.5) + 0.60 * s4 * (d - 0.5) + 0.60 * s5 * (e - 0.5);
-        col = mix(col, col * vec3(0.72, 0.88, 0.70), green * 0.5 * smoothstep(0.55, 0.9, c) * s3);
+        col = meadow(col, w.xz, pixel, c);
+        col *= 1.0 + 0.60 * s4 * (d - 0.5) + 0.60 * s5 * (e - 0.5);
+        // small stones and fallen bits near the eye
+        col *= 1.0 - seen(0.03, pixel) * (0.30 * smoothstep(0.82, 0.96, lk_noise(w.xz + 7.0, 32.0)) - 0.01);
+        // the wind's ripples on sand
+        col *= 1.0 + 0.065 * sand * seen(0.5, pixel) * sin(dot(w.xz, vec2(9.0, 6.0)) + 7.0 * lk_noise(w.xz, 1.0));
         // tufts stand up: roughen the normal near the eye
         float g = 0.70 * s4;
         n = normalize(n + vec3((d - 0.5) * g, 0.0, (c - 0.5) * g));
@@ -226,12 +244,25 @@ void main() {
         vec2 q = vec2(w.x + 0.7 * w.y, w.z - 0.6 * w.y);
         float a = lk_noise(q, 4.0);
         float b = lk_noise(q + 3.0, 16.0);
+        float c = lk_noise(q + 9.0, 8.0);
         float s = seen(0.06, pixel);
         col = lk_green(col);
         col *= 0.72 + 0.42 * a + 0.90 * s * (b - 0.5);
+        // bunches of leaves: dark between them, light on their tips
+        col *= 1.0 + seen(0.125, pixel) * (0.34 * smoothstep(0.50, 0.85, c) - 0.48 * smoothstep(0.50, 0.20, c));
         col = mix(col, col * vec3(1.25, 1.1, 0.7), 0.35 * b);
-        n = normalize(n + 0.7 * seen(0.2, pixel) * vec3(a - 0.5, 0.0, b - 0.5));
+        n = normalize(n + 0.7 * seen(0.2, pixel) * vec3(a - 0.5, 0.0, b - 0.5) + 0.8 * seen(0.125, pixel) * vec3(c - 0.5, b - 0.5, a - c));
         wrap = 0.35;
+        through = 0.08;
+    } else if (mat == GRASS) {
+        col = meadow(col, w.xz, min(pixel, length(v_rel) * 0.0015), lk_noise(w.xz + 11.0, 4.0));
+        wrap = 0.35;
+        through = 0.08;
+    } else if (mat == LEAF) {
+        col = lk_green(col);
+        col *= 0.90 + 0.22 * lk_noise(vec2(w.x + 0.7 * w.y, w.z - 0.6 * w.y), 16.0);
+        wrap = 0.45;
+        through = 0.18;
     } else if (mat == WOOD) {
         float k = floor(along / 0.09);
         float f = fract(along / 0.09);
@@ -288,6 +319,10 @@ void main() {
         vec3 r = reflect(view, n);
         r.y = abs(r.y);
         lit = mix(lit, lk_sky(r, l), mirror);
+    }
+    if (through > 0.0) {
+        float back = max(dot(view, l), 0.0);
+        lit += light * col * vec3(1.1, 1.15, 0.45) * (through * back * back * back * lk_cloud_shade(w, l));
     }
     if (spec > 0.0 && sun > 0.0) {
         vec3 h = normalize(l - view);

@@ -51,7 +51,8 @@ pub const PROP_VEG: u8 = 16;
 pub const PROP_FLOWERS: u8 = 17;
 pub const PROP_TABLE: u8 = 20; // a garden table with its chairs
 pub const PROP_SHRUB: u8 = 21;
-pub const PROP_KINDS: usize = 22;
+pub const PROP_PORCH: u8 = 22; // the ground under the steps of a front door, which town.rs draws: nothing grows there
+pub const PROP_KINDS: usize = 23;
 
 #[derive(Clone, Copy)]
 pub struct Prop {
@@ -828,6 +829,7 @@ fn plot_props(ctx: &Ctx, sc: &mut Scene, k: usize) {
     let wood = (draw(hx, hy, 310) * 3.0) as u8;
 
     // the way to the door and the drive
+    strip(sc, k, PROP_PORCH, p.door, p.front_b, p.front_b + 48.0, 88.0);
     if p.edge > p.front_b + 40.0 {
         strip(sc, k, PROP_PATH, p.door, p.front_b + 40.0, p.edge, 46.0);
     }
@@ -1695,7 +1697,7 @@ fn draw_thing(b: &mut Batch, pal: &Pal, l: &Local, p: &Prop, g: f64) {
 
 // The props of the chunk drawn into its batch, and what of them stops people and cars. `detail` false (a chunk hundreds of metres
 // away, where a fence is a pixel high): only the sheds, plainly, so that nothing big turns up on the way there.
-pub fn add_props(b: &mut Batch, ctx: &Ctx, pal: &Pal, hn: &[f32; 121], obs: &mut Vec<Obstacle>, cx: i32, cy: i32, detail: bool) {
+pub fn add_props(b: &mut Batch, ctx: &Ctx, pal: &Pal, hn: &[f32; 121], obs: &mut Vec<Obstacle>, keep: &mut Vec<[f64; 6]>, cx: i32, cy: i32, detail: bool) {
     let mut props: Vec<Prop> = Vec::new();
     list_props(ctx, cx, cy, &mut props);
     let ox = (cx as f64) * CHUNK;
@@ -1708,6 +1710,12 @@ pub fn add_props(b: &mut Batch, ctx: &Ctx, pal: &Pal, hn: &[f32; 121], obs: &mut
             if p.kind == PROP_SHED {
                 draw_shed(b, pal, &l, &p, g, false);
             }
+            continue;
+        }
+        if p.kind == PROP_PATH || p.kind == PROP_DRIVE || p.kind == PROP_SLAB || p.kind == PROP_SOIL || p.kind == PROP_PORCH {
+            keep.push([p.x, p.y, p.ux, p.uy, p.len * 0.5, p.wid * 0.5]);
+        }
+        if p.kind == PROP_PORCH {
             continue;
         }
         if p.kind <= PROP_BOARD {

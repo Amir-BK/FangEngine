@@ -377,9 +377,18 @@ impl Game {
         }
     }
 
-    // The figure is drawn unless it is in the plane or a car, or the camera is in it (indoors).
+    // The figure is drawn unless it is in the plane or a car, or the camera is in it (indoors, or flying freely where it was left).
     pub fn character_visible(&self) -> bool {
-        !self.aboard() && !self.driving() && !(self.char_mode && self.boom.close)
+        if self.aboard() || self.driving() {
+            return false;
+        }
+        if self.char_mode {
+            return !self.boom.close;
+        }
+        let dx = self.cam.x - self.ch.x;
+        let dy = self.cam.y - self.ch.y;
+        let up = self.cam.alt - self.world.surface(self.ch.x, self.ch.y);
+        dx * dx + dy * dy > 30.0 * 30.0 || up < -10.0 || up > 110.0
     }
 
     // Is a plane within reach of the figure's F?

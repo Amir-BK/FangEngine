@@ -17,8 +17,8 @@ const MAP_SIDE: i32 = 4096; // the whole image; a tile is half of it each way
 const TILE: i32 = MAP_SIDE / 2;
 const REACH_UP: f32 = 160.0; // how far towards the sun beyond the square something can still throw a shadow into it
 const BLOCK_BYTES: usize = CASCADES * 64 + 32;
-const LOOK_MODULES: usize = 8;
-const LOOK_PIPES: usize = 8;
+const LOOK_MODULES: usize = 9;
+const LOOK_PIPES: usize = 9;
 
 const P_SKY: usize = 0;
 const P_WORLD: usize = 1;
@@ -28,6 +28,7 @@ const P_TREES: usize = 4;
 const P_FAR: usize = 5;
 const P_SHADOW: usize = 6;
 const P_SHADOW_HORDE: usize = 7;
+const P_PLANTS: usize = 8; // ground cover and the sprays of leaves (draw_plants): they receive shadows and throw none
 
 // Something a frame drew that throws a shadow: `verts` vertices at `offset` of `buffer`, moved by `at`; with `count` above 0 a crowd of
 // that many instances whose records start at `inst` of the same buffer (a crowd has no bounding sphere: radius below 0).
@@ -333,6 +334,7 @@ impl Gpu {
         self.look.modules[5] = self.shader_module(&spv::LOOK_FAR_FRAG)?;
         self.look.modules[6] = self.shader_module(&spv::SHADOW_VERT)?;
         self.look.modules[7] = self.shader_module(&spv::SHADOW_HORDE_VERT)?;
+        self.look.modules[8] = self.shader_module(&spv::PLANT_VERT)?;
         let m = self.look.modules;
         let (v, f) = (SHADER_STAGE_VERTEX_BIT, SHADER_STAGE_FRAGMENT_BIT);
         let s_sky: [VkPipelineShaderStageCreateInfo; 2] = [stage(v, self.modules[2]), stage(f, m[4])];
@@ -340,6 +342,7 @@ impl Gpu {
         let s_horde: [VkPipelineShaderStageCreateInfo; 2] = [stage(v, m[2]), stage(f, m[0])];
         let s_trees: [VkPipelineShaderStageCreateInfo; 2] = [stage(v, m[3]), stage(f, m[0])];
         let s_far: [VkPipelineShaderStageCreateInfo; 2] = [stage(v, self.modules[2]), stage(f, m[5])];
+        let s_plants: [VkPipelineShaderStageCreateInfo; 2] = [stage(v, m[8]), stage(f, m[0])];
         let s_shadow: [VkPipelineShaderStageCreateInfo; 1] = [stage(v, m[6])];
         let s_shadow_horde: [VkPipelineShaderStageCreateInfo; 1] = [stage(v, m[7])];
 
@@ -484,6 +487,10 @@ impl Gpu {
         infos[P_BLEND].p_dynamic_state = &dyn3 as *const VkPipelineDynamicStateCreateInfo as *const u8;
         infos[P_TREES].p_stages = s_trees.as_ptr();
         infos[P_TREES].p_vertex_input_state = &in_trees;
+        // the plants' instance records are the stand-in trees' (mesh.rs TreeInstance); blades and leaves are seen from both sides
+        infos[P_PLANTS].p_stages = s_plants.as_ptr();
+        infos[P_PLANTS].p_vertex_input_state = &in_trees;
+        infos[P_PLANTS].p_rasterization_state = &raster_screen;
         infos[P_FAR].p_stages = s_far.as_ptr();
         infos[P_FAR].p_vertex_input_state = &in_none;
         infos[P_FAR].p_rasterization_state = &raster_screen;
@@ -517,6 +524,8 @@ impl Gpu {
             P_BLEND
         } else if which == BOUND_TREES {
             P_TREES
+        } else if which == BOUND_PLANTS {
+            P_PLANTS
         } else {
             P_WORLD
         };
@@ -541,6 +550,47 @@ impl Gpu {
     // The eye's place in the world (repeating), as the sky and the far pass want it.
     pub(super) fn look_eye(&self) -> [f32; 3] {
         [self.look.origin[0] + self.frame_pc[20], self.frame_pc[21], self.look.origin[1] + self.frame_pc[22]]
+    }
+
+    // Draws one kind of plant: the mesh `shape` (upload_mesh) once for every instance of `batch` (upload_trees, whose records
+    // shaders/plant.vert reads its own way), placed by `offset`. `time` (seconds) moves the wind; the plants have shrunk to nothing
+    // `end` renderer units from the eye. Only with the look on; false if nothing was drawn.
+    pub fn draw_plants(&mut self, shape: MeshId, batch: MeshId, offset: Vec3, time: f32, end: f32) -> bool {
+        if !self.look.on || !self.in_frame || shape >= self.meshes.len() || batch >= self.meshes.len() || !self.meshes[shape].live || !self.meshes[batch].live {
+            return false;
+        }
+        let count = self.meshes[batch].vertices;
+        let verts = self.meshes[shape].vertices;
+        if count == 0 || verts == 0 {
+            return false;
+        }
+        let center = self.meshes[batch].center + offset;
+        if !self.visible(center, self.meshes[batch].radius) {
+            self.stats.culled += 1;
+            return false;
+        }
+        self.use_pipeline(BOUND_PLANTS);
+        // the scenery's push constants, with the fog colour (which look.frag does not read) carrying what plant.vert needs
+        let mut pc = self.frame_pc;
+        pc[16] = offset.x;
+        pc[17] = offset.y;
+        pc[18] = offset.z;
+        pc[28] = time;
+        pc[29] = self.look.origin[0];
+        pc[30] = self.look.origin[1];
+        pc[31] = end;
+        // SAFETY: recording; pc is FRAME_PUSH_BYTES long
+        unsafe { vkCmdPushConstants(self.cmd, self.layout, SHADER_STAGE_VERTEX_BIT | SHADER_STAGE_FRAGMENT_BIT, 0, FRAME_PUSH_BYTES, pc.as_ptr() as *const u8) };
+        let offs: [u64; 2] = [self.meshes[shape].offset, self.meshes[batch].offset];
+        let bufs: [u64; 2] = [self.meshes[shape].buffer, self.meshes[batch].buffer];
+        // SAFETY: recording with the plant pipeline bound; binding 0 holds `verts` vertices (the shape), binding 1 `count` records
+        unsafe {
+            vkCmdBindVertexBuffers(self.cmd, 0, 2, bufs.as_ptr(), offs.as_ptr());
+            vkCmdDraw(self.cmd, verts, count, 0, 0);
+        }
+        self.stats.draws += 1;
+        self.stats.triangles += (verts / 3) * count;
+        true
     }
 
     // At the start of a frame: where the four shadow maps lie. Each square's middle moves in whole texels, so that the edges of the

@@ -102,5 +102,21 @@ from above or all kinds in rows. Neither is in the default list of `tools/build-
 - look.glsl has what far.frag shares, so the far lakes are the same water with every ripple too small to see. This also mends the white rim of
   the far lakes: the look wrote the eye into the block's `v[13]`, which far.frag still read as the rim colour.
 - The time is `Game::seconds`, sent with `Gpu::look_time`. Every pattern repeats with the 4096-unit frame of the noise.
-- Not done: no reflection of the shore's trees and houses; the far lakes are still the discs farmap draws, so a lake that straddles the edge of
-  the chunk view changes its outline there.
+- Not done: no reflection of the shore's trees and houses.
+
+### 1. Plants
+
+- **Ground cover is a layer of its own**, not part of the chunk mesh: `worldlib/src/groundcover.rs` places plants from what a chunk keeps after its mesh is uploaded (heights, road lift cells, ground colours, obstacles),
+  `worldvk/src/plants.rs` makes the chunks near the camera two a frame, before they are close enough to see, and `fangvk/shaders/plant.vert` draws each kind instanced. A plant shrinks into its foot between about half of its
+  range and the end of it (60 m on the ground, 84 m for leaves in the crowns), each at its own distance, so nothing pops. Above 4000 units nothing is made or drawn. Plants receive shadows and throw none.
+- **Grass grows out of its ground:** a tuft has the ground's own colour at that spot, the same light and the same noise as the ground under it, darker at the foot and lighter at the tip.
+- **Trees** (`worldlib/src/foliage.rs`): the same spot, height, crown width, colour and obstacle as before. A broadleaf crown has the same four lumps plus three small ones, a pine five drooping tiers, both have roots.
+  The sprays of leaves round them are near detail only, part of the ground cover's layer, so the far chunks and the stand-ins beyond them are untouched.
+- **Read "pads" as airfield pads and aprons.** A lot pad covers a town house's whole plot, garden included, so lawns and flower beds grow there; the strip before a house's front is left free.
+- **With the town dressing** (lead): `townprops::add_props` lists the ground it covers (paths, drives, beds, paving, the steps of a porch) in `Chunk::keep`; plants and bushes keep off that and off
+  its fences and posts. A house keeps its outline as an obstacle when it is opened, so nothing changes round it then.
+- **Not done:** the stand-ins beyond the built chunks draw a broadleaf tree as two cones, as before.
+- **Check:** `bash tools/wsl.sh EXAMPLES=plantcheck tools/build-rustc.sh`, then `build/plantcheck-rustc` in WSL.
+- **Cost,** 1280x720 with the far view and distant trees, the look on, two runs each, before and after, in ms a frame: a flight round the airfield 5.87 and 5.66, then 7.79 and 5.78 (the 7.79 did not come back);
+  flying low through a wood 6.03 and 5.57, then 5.62 and 5.59; standing in it 5.46 and 5.83, then 5.68 and 6.24. So 0.0 to 0.4 ms. With the look off the runs differ by noise only. Placing a chunk's
+  plants takes 0.15 ms on average and 0.32 ms at the worst (at most two chunks a frame); chunk builds are as before. About 0.3 to 0.5 million more triangles near woods.

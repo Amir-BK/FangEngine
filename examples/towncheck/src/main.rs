@@ -582,7 +582,7 @@ fn count() {
                 let mut b = fang::batch::Batch::new();
                 let mut obs: Vec<Obstacle> = Vec::new();
                 let start = std::time::Instant::now();
-                add_props(&mut b, &ctx, &rich.pal, &rich.slots[j].hn, &mut obs, cx, cy, true);
+                add_props(&mut b, &ctx, &rich.pal, &rich.slots[j].hn, &mut obs, &mut Vec::new(), cx, cy, true);
                 let took = start.elapsed().as_micros() as u64;
                 micros += took;
                 slowest = slowest.max(took);

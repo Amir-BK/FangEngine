@@ -52,6 +52,7 @@ use worldlib::onslaught::{BUCKETS, POSES};
 use worldlib::world;
 
 mod cardraw;
+mod plants;
 mod screen; // the clean overlay of the richer look
 mod trees;
 
@@ -450,6 +451,7 @@ struct Scene {
     light: Vec3,          // towards the sun
     cars: cardraw::CarDraw, // FANG_CARS=1: the cars on the GPU
     range: u8,            // FANG_VK_RANGE: this frame shows distance, 1 in black, 2 in white (0: the usual picture)
+    plants: Option<plants::PlantField>, // ground cover and leaf sprays (the richer look), made at the first frame
 }
 
 impl Scene {
@@ -485,6 +487,7 @@ impl Scene {
             light: sun_direction(env_on("FANG_VK_FAR")),
             cars: cardraw::CarDraw::new(),
             range: 0,
+            plants: None,
         }
     }
 
@@ -591,6 +594,19 @@ impl Scene {
             Some(fv) => fv.radius,
             None => 0.0,
         };
+        if gpu.look_on() {
+            if self.plants.is_none() {
+                self.plants = Some(match plants::PlantField::new(gpu, game) {
+                    Ok(p) => p,
+                    Err(e) => fail("cannot make the plants", e),
+                });
+            }
+            if let Some(pf) = self.plants.as_mut() {
+                if let Err(e) = pf.update(gpu, game) {
+                    fail("cannot upload the plants", e);
+                }
+            }
+        }
         gpu.look_origin(game.ox * 0.01, game.oy * 0.01);
         gpu.look_time(game.seconds); // the waves of the richer look's water
         let mut env = environment(game.reach, far_radius, self.light);
@@ -616,6 +632,9 @@ impl Scene {
                     }
                 }
             }
+        }
+        if let Some(pf) = self.plants.as_ref() {
+            pf.draw(gpu, game);
         }
         if let Some(tf) = self.trees.as_mut() {
             tf.draw(gpu, game);

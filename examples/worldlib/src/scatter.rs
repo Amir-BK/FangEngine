@@ -16,8 +16,9 @@ use worldgen::trees::{tree_style, AUTUMN, LEAFY_BLOBS, PINE};
 use worldgen::zones::{spot_biome, zone_for_chunk, Lobes, ZONE_FOREST};
 
 use crate::chunk::{surf, WATER_Y};
+use crate::foliage;
 use crate::gfx::Pal;
-use crate::obstacle::{Obstacle, KIND_ROCK, KIND_TRUNK};
+use crate::obstacle::{Obstacle, KIND_BOX, KIND_FENCE, KIND_POLE, KIND_ROCK, KIND_TRUNK};
 use crate::shapes::{blob, cone, prism};
 
 fn scaled_blob(i: usize, k: f64) -> [f64; 5] {
@@ -76,7 +77,70 @@ fn far_tree(b: &mut Batch, lx: f64, ly: f64, h: f64, height: f64, radius: f64, c
     cone(b, lx, ly, h + 0.40 * height, radius * 0.64, 0.60 * height, 5, col);
 }
 
-pub fn add_scatter(b: &mut Batch, ctx: &Ctx, pal: &Pal, hn: &[f32; 121], obs: &mut Vec<Obstacle>, cx: i32, cy: i32, detail: bool) {
+// The odd bush of the richer look, in a cell that holds nothing else: more of them in a forest and a swamp. Nothing collides with one.
+fn add_bush(b: &mut Batch, ctx: &Ctx, pal: &Pal, hn: &[f32; 121], obs: &[Obstacle], keep: &[[f64; 6]], gx: i32, gy: i32, ox: f64, oy: f64, forest: bool) {
+    let x = ((gx as f64) + 0.15 + 0.7 * roll(gx, gy, 52)) * 200.0;
+    let y = ((gy as f64) + 0.15 + 0.7 * roll(gx, gy, 53)) * 200.0;
+    let bi = spot_biome(&ctx.seed, x, y);
+    let p = if bi == DESERT { 0.02 } else if forest { 0.26 } else if bi == SWAMP { 0.16 } else { 0.09 };
+    if roll(gx, gy, 51) >= p || !may_stand(ctx.road_near(x, y), ctx.on_pad(x, y), ctx.air_clear(x, y, AIR_CLEAR)) {
+        return;
+    }
+    let lx = x - ox;
+    let ly = y - oy;
+    let h = surf(hn, lx, ly);
+    if h < WATER_Y + 5.0 || (ctx.seed.relief && h > 3000.0) {
+        return;
+    }
+    for i in 0..obs.len() {
+        let o = &obs[i];
+        if o.kind == KIND_BOX || o.kind == KIND_FENCE || o.kind == KIND_POLE {
+            let gap = if o.kind == KIND_BOX { 45.0 } else { 24.0 };
+            let dx = x - o.x;
+            let dy = y - o.y;
+            if (dx * o.ux + dy * o.uy).abs() < o.hu + gap && (dy * o.ux - dx * o.uy).abs() < o.hv + gap {
+                return;
+            }
+        }
+    }
+    if on_kept(keep, x, y, 24.0) {
+        return;
+    }
+    let col = if bi == DESERT {
+        Color::rgb(148, 136, 92)
+    } else if bi == SWAMP {
+        pal.cypress[0]
+    } else if roll(gx, gy, 54) < 0.5 {
+        pal.leaf[0]
+    } else {
+        pal.canopy[1]
+    };
+    let size = 0.75 + 0.55 * roll(gx, gy, 55);
+    foliage::bush(b, lx, ly, h - 1.0, size, 6.0 * roll(gx, gy, 56), tinted(col, 0.85 + 0.25 * roll(gx, gy, 57)), (gx.wrapping_mul(7).wrapping_add(gy.wrapping_mul(11))) as u32);
+}
+
+// Is (x, y) within `gap` of the ground the towns' dressing covers (Chunk::keep)?
+pub fn on_kept(keep: &[[f64; 6]], x: f64, y: f64, gap: f64) -> bool {
+    for i in 0..keep.len() {
+        let k = keep[i];
+        let dx = x - k[0];
+        let dy = y - k[1];
+        if (dx * k[2] + dy * k[3]).abs() < k[4] + gap && (dy * k[2] - dx * k[3]).abs() < k[5] + gap {
+            return true;
+        }
+    }
+    false
+}
+
+// The bushes of the richer look, after the towns' dressing so that they keep off it: `empty` lists the cells add_scatter left empty.
+pub fn add_bushes(b: &mut Batch, ctx: &Ctx, pal: &Pal, hn: &[f32; 121], obs: &[Obstacle], keep: &[[f64; 6]], empty: &[(i32, i32)], cx: i32, cy: i32, forest: bool) {
+    for i in 0..empty.len() {
+        add_bush(b, ctx, pal, hn, obs, keep, empty[i].0, empty[i].1, (cx as f64) * 1000.0, (cy as f64) * 1000.0, forest);
+    }
+    b.mat = MAT_PLAIN;
+}
+
+pub fn add_scatter(b: &mut Batch, ctx: &Ctx, pal: &Pal, hn: &[f32; 121], obs: &mut Vec<Obstacle>, cx: i32, cy: i32, detail: bool, empty: &mut Vec<(i32, i32)>) {
     let ox = (cx as f64) * 1000.0;
     let oy = (cy as f64) * 1000.0;
     let mut lobes = Lobes::new();
@@ -102,6 +166,9 @@ pub fn add_scatter(b: &mut Batch, ctx: &Ctx, pal: &Pal, hn: &[f32; 121], obs: &m
             let is_cactus = !is_tree && rt < tree_p + cactus_p;
             let is_rock = !is_tree && !is_cactus && rt > 1.0 - rock_p;
             if !is_tree && !is_cactus && !is_rock {
+                if detail && pal.rich {
+                    empty.push((gx, gy));
+                }
                 continue;
             }
             if !detail && is_rock {
@@ -155,14 +222,21 @@ pub fn add_scatter(b: &mut Batch, ctx: &Ctx, pal: &Pal, hn: &[f32; 121], obs: &m
                 let swamp = bi == SWAMP;
                 let trunk_col = if swamp { pal.cypress_trunk } else { pal.trunk };
                 let th = if swamp { ts.height * 1.15 } else { ts.height };
-                b.mat = MAT_BARK;
-                prism(b, lx, ly, h - 4.0, ts.trunk_r, ts.trunk_h * 1.15 + 4.0, 4, false, trunk_col);
-                b.mat = MAT_FOLIAGE;
+                // the richer look draws the same tree with more shape (foliage.rs); its envelope and obstacle are the plain tree's
+                if !pal.rich {
+                    b.mat = MAT_BARK;
+                    prism(b, lx, ly, h - 4.0, ts.trunk_r, ts.trunk_h * 1.15 + 4.0, 4, false, trunk_col);
+                    b.mat = MAT_FOLIAGE;
+                }
                 let mut tree = Obstacle::circle(KIND_TRUNK, x, y, ts.trunk_r, h - 4.0, h + ts.trunk_h * 1.15);
                 if ts.kind == PINE && !swamp {
-                    for i in 0..3 {
-                        let c = tinted(pal.canopy[i], ts.tint);
-                        cone(b, lx, ly, h + ts.layer_z[i], ts.layer_r[i], ts.layer_h * 1.1, 6, c);
+                    if pal.rich {
+                        foliage::pine(b, pal, lx, ly, h, &ts, gx, gy);
+                    } else {
+                        for i in 0..3 {
+                            let c = tinted(pal.canopy[i], ts.tint);
+                            cone(b, lx, ly, h + ts.layer_z[i], ts.layer_r[i], ts.layer_h * 1.1, 6, c);
+                        }
                     }
                     tree.crown_r = ts.layer_r[0];
                     tree.crown_z0 = h + ts.layer_z[0];
@@ -171,6 +245,7 @@ pub fn add_scatter(b: &mut Batch, ctx: &Ctx, pal: &Pal, hn: &[f32; 121], obs: &m
                     let mut reach: f64 = 0.0;
                     let mut lo: f64 = 1.0e9;
                     let mut hi: f64 = -1.0e9;
+                    let mut blobs = [[0.0f64; 5]; 4];
                     for i in 0..4 {
                         let bl = if ts.kind == PINE { scaled_blob(i, th / 116.0) } else { ts.blobs[i] };
                         let tone = if bl[4] > 0.5 { 1 } else { 0 };
@@ -182,10 +257,16 @@ pub fn add_scatter(b: &mut Batch, ctx: &Ctx, pal: &Pal, hn: &[f32; 121], obs: &m
                             pal.leaf[tone]
                         };
                         let k = th / ts.height;
-                        blob(b, lx + bl[0], ly + bl[1], h + bl[2] * k, bl[3] * k, bl[3] * k * 0.85, bl[3] * k, 5, (gx * 31 + gy * 17 + (i as i32)) as u32, tinted(base_col, ts.tint));
+                        blobs[i] = bl;
+                        if !pal.rich {
+                            blob(b, lx + bl[0], ly + bl[1], h + bl[2] * k, bl[3] * k, bl[3] * k * 0.85, bl[3] * k, 5, (gx * 31 + gy * 17 + (i as i32)) as u32, tinted(base_col, ts.tint));
+                        }
                         reach = reach.max((bl[0] * bl[0] + bl[1] * bl[1]).sqrt() + bl[3] * k);
                         lo = lo.min(bl[2] * k - bl[3] * k * 0.7);
                         hi = hi.max(bl[2] * k + bl[3] * k * 0.85);
+                    }
+                    if pal.rich {
+                        foliage::broadleaf(b, pal, lx, ly, h, &ts, &blobs, swamp, th, gx, gy);
                     }
                     tree.crown_r = reach;
                     tree.crown_z0 = h + lo;

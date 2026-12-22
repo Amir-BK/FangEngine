@@ -4,12 +4,14 @@
 use fang::batch::{Batch, MAT_GROUND, MAT_PLAIN, MAT_WATER};
 use fang::color::Color;
 use fang::math::Vec3;
+use worldgen::airfield::Airfield;
 use worldgen::biome::{biome_weights, Weights};
 use worldgen::colour::{land_colour, mix3, mountain_colour, relief_colour, wet_shore, Look, LAKE_SAND, WET_BAND};
 use worldgen::hash::Seed;
 use worldgen::relief;
 use worldgen::noise::{smooth, vnoise2};
 use worldgen::terrain::{Cache, Ctx, HEIGHT_SCALE};
+use worldgen::zones::{zone_for_chunk, Lobes, ZONE_FOREST};
 
 use crate::airfield;
 use crate::gfx::Pal;
@@ -39,13 +41,18 @@ pub struct Chunk {
     pub lots: Vec<HouseSpec>,
     pub open: Vec<HouseWalk>,
     pub inner: bool,
+    // what the ground cover needs after `land` has gone to the GPU; only filled for a detailed chunk of the richer look (groundcover.rs)
+    pub gcol: Vec<Color>,   // the ground's colour at every node
+    pub forest: bool,       // a forest chunk
+    pub air: Vec<Airfield>, // the airfields near enough to keep clear of
+    pub keep: Vec<[f64; 6]>, // ground the towns' dressing covers (townprops.rs): x, y, direction, half its length and half its width
 }
 
 pub const LIFT_N: usize = 50;
 
 impl Chunk {
     pub fn empty() -> Chunk {
-        Chunk { live: false, cx: 0, cy: 0, land: Batch::new(), hn: [0.0f32; 121], lift: Vec::new(), obs: Vec::new(), detail: true, tris: 0, lots: Vec::new(), open: Vec::new(), inner: false }
+        Chunk { live: false, cx: 0, cy: 0, land: Batch::new(), hn: [0.0f32; 121], lift: Vec::new(), obs: Vec::new(), detail: true, tris: 0, lots: Vec::new(), open: Vec::new(), inner: false, gcol: Vec::new(), forest: false, air: Vec::new(), keep: Vec::new() }
     }
 }
 
@@ -211,6 +218,16 @@ pub fn build_with(seed: &Seed, cache: &mut Cache, look: &Look, pal: &Pal, cx: i3
     }
     if pal.rich {
         smooth_ground(&mut b, &ctx, look, pal, &ch.hn, ox, oy);
+        if detail {
+            for i in 0..b.smooth_colors.len() {
+                ch.gcol.push(b.smooth_colors[i]);
+            }
+            for k in 0..ctx.air.len() {
+                ch.air.push(ctx.air[k]);
+            }
+            let mut lobes = Lobes::new();
+            ch.forest = zone_for_chunk(seed, &ctx.lakes, &mut lobes, cx, cy) == ZONE_FOREST;
+        }
     }
     let up = Vec3::new(0.0, -1.0, 0.0);
     // water_data of the nodes under water quads, each worked out once
@@ -287,9 +304,13 @@ pub fn build_with(seed: &Seed, cache: &mut Cache, look: &Look, pal: &Pal, cx: i3
         ch.inner = inner && town::all_planned(&ch.lots, plans);
     }
     town::add_buildings(&mut b, &ctx, pal, &mut obs, cx, cy, detail, ch.inner, plans, &mut ch.open);
-    scatter::add_scatter(&mut b, &ctx, pal, &ch.hn, &mut obs, cx, cy, detail);
+    let mut empty: Vec<(i32, i32)> = Vec::new();
+    scatter::add_scatter(&mut b, &ctx, pal, &ch.hn, &mut obs, cx, cy, detail, &mut empty);
     if pal.rich {
-        townprops::add_props(&mut b, &ctx, pal, &ch.hn, &mut obs, cx, cy, detail); // fences, lamps, gardens
+        townprops::add_props(&mut b, &ctx, pal, &ch.hn, &mut obs, &mut ch.keep, cx, cy, detail); // fences, lamps, gardens
+        if detail {
+            scatter::add_bushes(&mut b, &ctx, pal, &ch.hn, &obs, &ch.keep, &empty, cx, cy, ch.forest);
+        }
     }
     b.finish();
     ch.tris = b.triangle_count() as u32;

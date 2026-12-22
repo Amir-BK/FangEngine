@@ -1,0 +1,623 @@
+// groundcover - the small plants near the camera in the richer look: grass tufts, flowers, ferns, reeds, dry tufts and pebbles on the
+// ground, and sprays of leaves on the crowns of the near trees. A plant is one small shape (template) placed many times, each with its
+// own place, turn, height and colour; the Vulkan example draws them instanced, shrinks them away with distance and sways them
+// (plant.vert). Where they stand is a function of the place alone, read from a chunk built with everything: its heights, road cells,
+// obstacles, ground colours and airfields. Nothing collides with them, and nothing here touches the world.
+
+use fang::batch::{Batch, MAT_GRASS, MAT_LEAF, MAT_PLAIN};
+use fang::color::Color;
+use fang::math::{cos, sin, Vec3};
+use worldgen::biome::{biome_weights, SWAMP};
+use worldgen::hash::{roll, Seed};
+use worldgen::noise::vnoise2;
+use worldgen::trees::{tree_style, PINE};
+use worldgen::zones::spot_biome;
+
+use crate::chunk::{surf, Chunk, LIFT_N, NODES, WATER_Y};
+use crate::foliage;
+use crate::gfx::Pal;
+use crate::obstacle::{KIND_BOX, KIND_FENCE, KIND_POLE, KIND_ROCK, KIND_TRUNK};
+use crate::scatter::on_kept;
+
+pub const GRASS: usize = 0; // a tuft of short blades
+pub const MEADOW: usize = 1; // taller blades and a few seed stalks
+pub const FLOWER_WHITE: usize = 2;
+pub const FLOWER_YELLOW: usize = 3;
+pub const FLOWER_VIOLET: usize = 4;
+pub const FERN: usize = 5;
+pub const DRY: usize = 6; // the thin splayed tuft of dry ground
+pub const REED: usize = 7;
+pub const PEBBLE: usize = 8;
+pub const SPRAY: usize = 9; // leaves on a broadleaf crown
+pub const NEEDLES: usize = 10; // drooping points on a pine's tiers
+pub const KINDS: usize = 11;
+pub const FIRST_CROWN: usize = SPRAY; // kinds from here on are on the trees
+
+pub const STEP: f64 = 26.0; // one spot for a plant in every square of this side, game units
+
+// One plant: x and y local to the chunk, h the height of its foot (game units), its turn about the vertical (256ths of a circle, from +x
+// towards -y), a number that says how early it shrinks away, its size in game units, and its colour.
+#[derive(Clone, Copy)]
+pub struct Plant {
+    pub kind: u8,
+    pub turn: u8,
+    pub rank: u8,
+    pub size: u8,
+    pub x: f64,
+    pub y: f64,
+    pub h: f64,
+    pub col: Color,
+}
+
+// ---- the shapes --------------------------------------------------------------------------------------------------------
+
+// Shapes are in units of the plant's size: x and z across, y up. A vertex colour is a factor on the plant's colour (200 is 1.0 in
+// plant.vert), except for MAT_PLAIN triangles, whose colour is their own.
+fn vert(b: &mut Batch, x: f64, y: f64, z: f64, n: Vec3, col: Color) -> u32 {
+    let i = b.add_vertex(Vec3::new(x as f32, y as f32, z as f32));
+    b.smooth_normals.push(n.normalized());
+    b.smooth_colors.push(col);
+    i
+}
+
+fn factor(f: f64) -> Color {
+    let v = (f * 200.0).max(0.0).min(255.0) as u8;
+    Color::rgb(v, v, v)
+}
+
+fn around(k: f64) -> (f64, f64) {
+    let a = (k * 6.283185307179586) as f32;
+    (cos(a) as f64, sin(a) as f64)
+}
+
+// A blade: a strip from its root that bends outwards and ends in a point.
+fn blade(b: &mut Batch, root: (f64, f64), out: (f64, f64), height: f64, width: f64, bend: f64) {
+    let side = (-out.1 * width * 0.5, out.0 * width * 0.5);
+    let n = Vec3::new((out.0 * 0.2) as f32, 1.0, (out.1 * 0.2) as f32);
+    let mid = (root.0 + out.0 * bend * 0.35, root.1 + out.1 * bend * 0.35);
+    let a = vert(b, root.0 - side.0, 0.0, root.1 - side.1, n, factor(0.74));
+    let c = vert(b, root.0 + side.0, 0.0, root.1 + side.1, n, factor(0.74));
+    let d = vert(b, mid.0 + side.0 * 0.7, height * 0.6, mid.1 + side.1 * 0.7, n, factor(0.93));
+    let e = vert(b, mid.0 - side.0 * 0.7, height * 0.6, mid.1 - side.1 * 0.7, n, factor(0.93));
+    let tip = vert(b, root.0 + out.0 * bend, height, root.1 + out.1 * bend, n, factor(1.13));
+    b.add_quad(a, c, d, e, Color::WHITE);
+    b.add_tri(e, d, tip, Color::WHITE);
+}
+
+fn tuft(b: &mut Batch, blades: i32, spread: f64, width: f64, bend: f64, low: f64) {
+    b.mat = MAT_GRASS;
+    for i in 0..blades {
+        let t = (i as f64) / (blades as f64);
+        let out = around(t + 0.07 * roll(i, blades, 81));
+        let far = spread * (0.25 + 0.75 * roll(i, blades, 82));
+        let height = low + (1.0 - low) * roll(i, blades, 83);
+        blade(b, (out.0 * far, out.1 * far), out, height, width, bend * (0.5 + roll(i, blades, 84)));
+    }
+}
+
+// A thin triangle from the ground to (x, y, z): a stalk.
+fn stalk(b: &mut Batch, root: (f64, f64), x: f64, y: f64, z: f64, width: f64, low: Color, high: Color) {
+    let n = Vec3::new(0.0, 1.0, 0.0);
+    let a = vert(b, root.0 - width, 0.0, root.1, n, low);
+    let c = vert(b, root.0 + width, 0.0, root.1, n, low);
+    let tip = vert(b, x, y, z, n, high);
+    b.add_tri(a, c, tip, Color::WHITE);
+}
+
+// A flower's head: four petals round a yellow heart, tilted a little towards +x.
+fn head(b: &mut Batch, x: f64, y: f64, z: f64, r: f64, col: Color) {
+    let n = Vec3::new(0.2, 1.0, 0.0);
+    b.mat = MAT_PLAIN;
+    let heart = vert(b, x, y + r * 0.2, z, n, Color::rgb(232, 190, 60));
+    let mut ring = [0u32; 8];
+    for k in 0..8 {
+        let (c, s) = around((k as f64) / 8.0);
+        let far = if k % 2 == 0 { r } else { r * 0.45 };
+        ring[k] = vert(b, x + c * far, y - c * far * 0.2, z + s * far, n, col);
+    }
+    for k in 0..8 {
+        b.add_tri(heart, ring[k], ring[(k + 1) % 8], Color::WHITE);
+    }
+}
+
+fn flower(b: &mut Batch, petals: Color) {
+    for i in 0..3 {
+        let out = around((i as f64) / 3.0 + 0.11);
+        let lean = 0.10 + 0.25 * roll(i, 5, 85);
+        let height = 0.62 + 0.38 * roll(i, 5, 86);
+        let x = out.0 * (0.1 + lean);
+        let z = out.1 * (0.1 + lean);
+        b.mat = MAT_GRASS;
+        stalk(b, (out.0 * 0.1, out.1 * 0.1), x, height, z, 0.035, factor(0.8), factor(0.95));
+        head(b, x, height, z, 0.21, petals);
+    }
+    b.mat = MAT_GRASS;
+    for i in 0..4 {
+        let out = around((i as f64) / 4.0 + 0.3);
+        blade(b, (out.0 * 0.08, out.1 * 0.08), out, 0.42, 0.14, 0.22);
+    }
+}
+
+// Six fronds that arch out and down, each a few broad leaflets along a midrib.
+fn fern(b: &mut Batch) {
+    b.mat = MAT_LEAF;
+    for i in 0..6 {
+        let out = around((i as f64) / 6.0 + 0.05 * roll(i, 6, 87));
+        let side = (-out.1, out.0);
+        let reach = 0.95 + 0.45 * roll(i, 6, 88);
+        let top = 0.65 + 0.35 * roll(i, 6, 89);
+        let n = Vec3::new((out.0 * 0.45) as f32, 1.0, (out.1 * 0.45) as f32);
+        // the midrib: distance out, height, half width of the leaflets there
+        let path: [[f64; 3]; 4] = [[0.05, 0.05, 0.03], [0.38, top, 0.27], [0.72, top * 0.92, 0.20], [1.0, top * 0.45, 0.02]];
+        let mut spine = [0u32; 4];
+        let mut left = [0u32; 4];
+        let mut right = [0u32; 4];
+        for k in 0..4 {
+            let d = path[k][0] * reach;
+            let w = path[k][2];
+            let f = 0.78 + 0.16 * (k as f64);
+            spine[k] = vert(b, out.0 * d, path[k][1], out.1 * d, n, factor(f * 0.85));
+            left[k] = vert(b, out.0 * (d + 0.08) + side.0 * w, path[k][1] - 0.06, out.1 * (d + 0.08) + side.1 * w, n, factor(f * 1.08));
+            right[k] = vert(b, out.0 * (d + 0.08) - side.0 * w, path[k][1] - 0.06, out.1 * (d + 0.08) - side.1 * w, n, factor(f * 1.08));
+        }
+        for k in 0..3 {
+            b.add_tri(spine[k], left[k], spine[k + 1], Color::WHITE);
+            b.add_tri(spine[k], spine[k + 1], right[k], Color::WHITE);
+        }
+    }
+}
+
+fn reed(b: &mut Batch) {
+    b.mat = MAT_LEAF;
+    for i in 0..7 {
+        let out = around((i as f64) / 7.0);
+        let far = 0.06 + 0.14 * roll(i, 7, 90);
+        let height = 0.7 + 0.3 * roll(i, 7, 91);
+        let bend = 0.05 + 0.18 * roll(i, 7, 92);
+        blade(b, (out.0 * far, out.1 * far), out, height, 0.05, bend);
+        if i % 3 == 0 {
+            // a cattail: a brown club under the tip
+            b.mat = MAT_PLAIN;
+            let brown = Color::rgb(112, 76, 46);
+            let x = out.0 * (far + bend * 0.7);
+            let z = out.1 * (far + bend * 0.7);
+            let n = Vec3::new(out.0 as f32, 0.6, out.1 as f32);
+            let lo = vert(b, x, height * 0.74, z, n, brown);
+            let hi = vert(b, x, height * 1.02, z, n, brown);
+            let mut ring = [0u32; 4];
+            for k in 0..4 {
+                let (c, s) = around((k as f64) / 4.0);
+                ring[k] = vert(b, x + c * 0.035, height * 0.88, z + s * 0.035, n, brown);
+            }
+            for k in 0..4 {
+                b.add_tri(ring[k], ring[(k + 1) % 4], hi, Color::WHITE);
+                b.add_tri(ring[(k + 1) % 4], ring[k], lo, Color::WHITE);
+            }
+            b.mat = MAT_LEAF;
+        }
+    }
+}
+
+fn pebble(b: &mut Batch) {
+    b.mat = MAT_PLAIN;
+    let up = Vec3::new(0.0, 1.0, 0.0);
+    let top = vert(b, 0.08, 0.55, -0.05, up, Color::rgb(168, 160, 146));
+    let mut ring = [0u32; 5];
+    for k in 0..5 {
+        let (c, s) = around((k as f64) / 5.0);
+        let r = 0.7 + 0.5 * roll(k as i32, 8, 93);
+        ring[k] = vert(b, c * r, 0.0, s * r, Vec3::new(c as f32, 0.7, s as f32), Color::rgb(140, 132, 120));
+    }
+    for k in 0..5 {
+        b.add_tri(ring[k], ring[(k + 1) % 5], top, Color::WHITE);
+    }
+}
+
+// A few pointed leaves fanned out from the middle towards +x (outwards from the crown, once turned).
+fn spray(b: &mut Batch) {
+    b.mat = MAT_LEAF;
+    for i in 0..7 {
+        let a = -1.9 + 3.8 * ((i as f64) + 0.5 * roll(i, 9, 94)) / 7.0;
+        let (c, s) = (cos(a as f32) as f64, sin(a as f32) as f64);
+        let y = 1.1 * (roll(i, 9, 95) - 0.45);
+        let far = 0.75 + 0.55 * roll(i, 9, 96);
+        let n = Vec3::new(c as f32, 0.8, s as f32);
+        let f = 0.86 + 0.34 * roll(i, 9, 97);
+        let root = vert(b, c * 0.1, y * 0.4, s * 0.1, n, factor(0.85 * f));
+        let tip = vert(b, c * far * 1.25, y - 0.12, s * far * 1.25, n, factor(1.12 * f));
+        let l = vert(b, c * far * 0.6 - s * 0.34, y + 0.06, s * far * 0.6 + c * 0.34, n, factor(f));
+        let r = vert(b, c * far * 0.6 + s * 0.34, y - 0.02, s * far * 0.6 - c * 0.34, n, factor(f));
+        b.add_tri(root, l, tip, Color::WHITE);
+        b.add_tri(root, tip, r, Color::WHITE);
+    }
+}
+
+// Points of needles hanging over the edge of a pine's tier, towards +x.
+fn needles(b: &mut Batch) {
+    b.mat = MAT_LEAF;
+    for i in 0..5 {
+        let a = -1.3 + 2.6 * (i as f64) / 4.0;
+        let (c, s) = (cos(a as f32) as f64, sin(a as f32) as f64);
+        let far = 0.8 + 0.5 * roll(i, 10, 98);
+        let n = Vec3::new(c as f32, 0.9, s as f32);
+        let l = vert(b, -s * 0.3, 0.14, c * 0.3, n, factor(0.92));
+        let r = vert(b, s * 0.3, 0.14, -c * 0.3, n, factor(0.92));
+        let tip = vert(b, c * far, -0.28 - 0.2 * roll(i, 10, 99), s * far, n, factor(1.14));
+        b.add_tri(l, r, tip, Color::WHITE);
+    }
+}
+
+// The shape of one kind of plant.
+pub fn template(kind: usize) -> Batch {
+    let mut b = Batch::new();
+    if kind == GRASS {
+        tuft(&mut b, 10, 0.95, 0.24, 0.45, 0.55);
+    } else if kind == MEADOW {
+        tuft(&mut b, 7, 0.45, 0.11, 0.38, 0.45);
+        b.mat = MAT_GRASS;
+        for i in 0..3 {
+            let out = around((i as f64) / 3.0 + 0.2);
+            let x = out.0 * 0.32;
+            let z = out.1 * 0.32;
+            let y = 0.95 + 0.2 * roll(i, 11, 100);
+            stalk(&mut b, (out.0 * 0.06, out.1 * 0.06), x, y, z, 0.022, factor(0.9), factor(1.15));
+            let n = Vec3::new(0.0, 1.0, 0.0);
+            let c = factor(1.27);
+            let a = vert(&mut b, x, y - 0.14, z, n, c);
+            let l = vert(&mut b, x - 0.035, y - 0.04, z, n, c);
+            let t = vert(&mut b, x, y + 0.08, z, n, c);
+            let r = vert(&mut b, x + 0.035, y - 0.04, z, n, c);
+            b.add_tri(a, r, t, Color::WHITE);
+            b.add_tri(a, t, l, Color::WHITE);
+        }
+    } else if kind == FLOWER_WHITE {
+        flower(&mut b, Color::rgb(238, 236, 228));
+    } else if kind == FLOWER_YELLOW {
+        flower(&mut b, Color::rgb(240, 200, 48));
+    } else if kind == FLOWER_VIOLET {
+        flower(&mut b, Color::rgb(160, 112, 204));
+    } else if kind == FERN {
+        fern(&mut b);
+    } else if kind == DRY {
+        tuft(&mut b, 9, 0.35, 0.06, 0.75, 0.45);
+    } else if kind == REED {
+        reed(&mut b);
+    } else if kind == PEBBLE {
+        pebble(&mut b);
+    } else if kind == SPRAY {
+        spray(&mut b);
+    } else {
+        needles(&mut b);
+    }
+    b.finish();
+    b
+}
+
+// ---- where they stand --------------------------------------------------------------------------------------------------
+
+fn between(p: u8, q: u8, t: f64) -> u8 {
+    ((p as f64) * (1.0 - t) + (q as f64) * t).max(0.0).min(255.0) as u8
+}
+
+fn blend(a: Color, b: Color, t: f64) -> Color {
+    Color::rgb(between(a.r, b.r, t), between(a.g, b.g, t), between(a.b, b.b, t))
+}
+
+fn weighed(p: u8, q: u8, r: u8, wa: f64, wb: f64, wc: f64) -> u8 {
+    ((p as f64) * wa + (q as f64) * wb + (r as f64) * wc).max(0.0).min(255.0) as u8
+}
+
+// The colour of the ground at (lx, ly), across the two triangles of its cell as the GPU blends it.
+fn ground_at(g: &[Color], lx: f64, ly: f64) -> Color {
+    let fx = (lx / 100.0).max(0.0).min(9.999);
+    let fy = (ly / 100.0).max(0.0).min(9.999);
+    let i = fx as usize;
+    let j = fy as usize;
+    let u = fx - (i as f64);
+    let v = fy - (j as f64);
+    let k = j * NODES + i;
+    let (a, b, c, wa, wb, wc) = if u + v <= 1.0 { (g[k], g[k + 1], g[k + NODES], 1.0 - u - v, u, v) } else { (g[k + NODES + 1], g[k + NODES], g[k + 1], u + v - 1.0, 1.0 - u, 1.0 - v) };
+    Color::rgb(weighed(a.r, b.r, c.r, wa, wb, wc), weighed(a.g, b.g, c.g, wa, wb, wc), weighed(a.b, b.b, c.b, wa, wb, wc))
+}
+
+// Is there a road, a kerb or a runway's paving within 20 units of (lx, ly)?
+fn paved(lift: &[u8], lx: f64, ly: f64) -> bool {
+    if lift.len() != LIFT_N * LIFT_N {
+        return false;
+    }
+    let cell = 1000.0 / (LIFT_N as f64);
+    let last = (LIFT_N as i32) - 1;
+    let x0 = (((lx - 20.0) / cell).floor() as i32).max(0).min(last);
+    let x1 = (((lx + 20.0) / cell).floor() as i32).max(0).min(last);
+    let y0 = (((ly - 20.0) / cell).floor() as i32).max(0).min(last);
+    let y1 = (((ly + 20.0) / cell).floor() as i32).max(0).min(last);
+    for y in y0..(y1 + 1) {
+        for x in x0..(x1 + 1) {
+            if lift[(y as usize) * LIFT_N + (x as usize)] > 0 {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+// The plants on the ground of a chunk built with everything (empty for any other). `organic` is the world's town layout (airfields'
+// tracks differ with it).
+pub fn cover(seed: &Seed, ch: &Chunk, organic: bool, out: &mut Vec<Plant>) {
+    out.clear();
+    if !ch.detail || ch.gcol.len() != NODES * NODES {
+        return;
+    }
+    let ox = (ch.cx as f64) * 1000.0;
+    let oy = (ch.cy as f64) * 1000.0;
+    // the biome weights at the corners (they change over kilometres); the patches inside the band are rolled per spot
+    let w00 = biome_weights(seed, ox, oy);
+    let w10 = biome_weights(seed, ox + 1000.0, oy);
+    let w01 = biome_weights(seed, ox, oy + 1000.0);
+    let w11 = biome_weights(seed, ox + 1000.0, oy + 1000.0);
+    let i0 = (ox / STEP).ceil() as i32;
+    let i1 = ((ox + 1000.0) / STEP).ceil() as i32;
+    let j0 = (oy / STEP).ceil() as i32;
+    let j1 = ((oy + 1000.0) / STEP).ceil() as i32;
+    for gy in j0..j1 {
+        for gx in i0..i1 {
+            let x = ((gx as f64) + 0.05 + 0.9 * roll(gx, gy, 61)) * STEP;
+            let y = ((gy as f64) + 0.05 + 0.9 * roll(gx, gy, 62)) * STEP;
+            let lx = x - ox;
+            let ly = y - oy;
+            if paved(&ch.lift, lx, ly) {
+                continue;
+            }
+            // what stands here or near
+            let mut taken = false;
+            let mut house = 1.0e9f64; // to the nearest house's wall
+            let mut under = false; // under a tree's crown
+            let mut edge = false; // near one
+            for k in 0..ch.obs.len() {
+                let o = &ch.obs[k];
+                let dx = x - o.x;
+                let dy = y - o.y;
+                if o.kind == KIND_BOX {
+                    let across = dx * o.ux + dy * o.uy;
+                    let back = dy * o.ux - dx * o.uy;
+                    let u = (across.abs() - o.hu).max(0.0);
+                    let v = (back.abs() - o.hv).max(0.0);
+                    let d = (u * u + v * v).sqrt();
+                    house = house.min(d);
+                    taken = taken || d < 9.0; // nothing against the walls
+                } else if o.kind == KIND_FENCE || o.kind == KIND_POLE {
+                    taken = taken || ((dx * o.ux + dy * o.uy).abs() < o.hu + 3.0 && (dy * o.ux - dx * o.uy).abs() < o.hv + 3.0);
+                } else if o.kind == KIND_TRUNK || o.kind == KIND_ROCK {
+                    let reach = o.crown_r + 150.0;
+                    if dx.abs() > reach.max(80.0) || dy.abs() > reach.max(80.0) {
+                        continue;
+                    }
+                    let d = (dx * dx + dy * dy).sqrt();
+                    taken = taken || d < o.hu + 6.0;
+                    if o.crown_r > 0.0 {
+                        under = under || d < o.crown_r * 0.95;
+                        edge = edge || d < reach;
+                    }
+                }
+            }
+            if taken || on_kept(&ch.keep, x, y, 5.0) {
+                continue;
+            }
+            let mut clear = true;
+            for k in 0..ch.air.len() {
+                if !ch.air[k].clear_of(organic, x, y, 40.0) {
+                    clear = false;
+                }
+            }
+            if !clear {
+                continue;
+            }
+            let fu = lx / 1000.0;
+            let fv = ly / 1000.0;
+            let desert = (w00.desert * (1.0 - fu) + w10.desert * fu) * (1.0 - fv) + (w01.desert * (1.0 - fu) + w11.desert * fu) * fv;
+            let swampw = (w00.swamp * (1.0 - fu) + w10.swamp * fu) * (1.0 - fv) + (w01.swamp * (1.0 - fu) + w11.swamp * fu) * fv;
+            let biome_roll = if desert + swampw > 0.0 { vnoise2(x / 600.0, y / 600.0, 70) + 0.25 * (roll(gx, gy, 71) - 0.5) } else { 2.0 };
+            let dry = biome_roll < desert;
+            let swamp = !dry && biome_roll < desert + swampw;
+            let h = surf(&ch.hn, lx, ly);
+            if h > 65000.0 || h < WATER_Y - 6.0 {
+                continue;
+            }
+            let ground = ground_at(&ch.gcol, lx, ly);
+            let wet = h < 0.0; // only the bed and banks of a lake lie below zero: low dry land and town lots are at zero or above
+            let green = (ground.g as i32) - (ground.r as i32).max(ground.b as i32);
+            let lush = (((green + 6) as f64) / 30.0).max(0.0).min(1.0);
+            let snow = ground.r > 186 && ground.g > 186 && ground.b > 186;
+            if snow {
+                continue;
+            }
+            let r = roll(gx, gy, 63);
+            let s = roll(gx, gy, 64);
+            let clump = vnoise2(x / 130.0, y / 130.0, 72);
+            let tall = vnoise2(x / 240.0, y / 240.0, 73);
+            let patch = vnoise2(x / 290.0, y / 290.0, 74);
+            let kind: usize;
+            let size: f64;
+            let mut col = ground;
+            let mut lawn = false; // mown grass stands closer: two tufts to a spot
+            if wet || (swamp && h < WATER_Y + 14.0 && house > 380.0) {
+                // the water's edge: reeds, mostly in the swamp
+                let p = if swamp { 0.34 } else { 0.07 };
+                if r >= p || clump < 0.45 {
+                    continue;
+                }
+                kind = REED;
+                size = 22.0 + 12.0 * s;
+                col = blend(ground, Color::rgb(112, 140, 66), 0.7);
+            } else if dry {
+                if r < 0.015 + 0.20 * ((clump - 0.5) * 3.0).max(0.0).min(1.0) {
+                    kind = DRY;
+                    size = 7.0 + 8.0 * s;
+                    col = blend(ground, Color::rgb(160, 134, 78), 0.55);
+                } else if r > 0.975 {
+                    kind = PEBBLE;
+                    size = 2.0 + 4.0 * s * s;
+                    col = Color::WHITE;
+                } else {
+                    continue;
+                }
+            } else if house < 380.0 {
+                // gardens and streets: a short lawn, flower beds along some walls
+                if house < 40.0 && vnoise2(x / 110.0, y / 110.0, 75) > 0.46 && r < 0.8 {
+                    let c = vnoise2(x / 260.0, y / 260.0, 76);
+                    kind = if c < 0.42 { FLOWER_YELLOW } else if c < 0.58 { FLOWER_WHITE } else { FLOWER_VIOLET };
+                    size = 8.0 + 4.0 * s;
+                } else if r < 0.95 * lush {
+                    kind = GRASS;
+                    size = 4.5 + 3.0 * s + 2.0 * clump;
+                    lawn = true;
+                } else if r > 0.992 {
+                    kind = FLOWER_WHITE;
+                    size = 5.0 + 2.0 * s;
+                } else {
+                    continue;
+                }
+            } else if under {
+                if r < 0.07 {
+                    kind = FERN;
+                    size = 9.0 + 7.0 * s;
+                    col = blend(ground, Color::rgb(76, 122, 54), 0.7);
+                } else if r < 0.07 + 0.45 * lush * clump {
+                    kind = GRASS;
+                    size = 6.0 + 5.0 * s;
+                } else {
+                    continue;
+                }
+            } else if edge {
+                // the edge of a wood: the thickest growth
+                if r < 0.05 {
+                    kind = FERN;
+                    size = 10.0 + 7.0 * s;
+                    col = blend(ground, Color::rgb(84, 128, 56), 0.65);
+                } else if r < 0.05 + 0.92 * lush {
+                    kind = if roll(gx, gy, 65) < 0.35 { MEADOW } else { GRASS };
+                    size = 8.0 + 4.0 * s + 3.0 * tall;
+                } else {
+                    continue;
+                }
+            } else if patch > 0.62 && r < 0.16 * lush {
+                let c = vnoise2(x / 700.0, y / 700.0, 77);
+                kind = if c < 0.45 { FLOWER_YELLOW } else if c < 0.56 { FLOWER_WHITE } else { FLOWER_VIOLET };
+                size = 9.0 + 5.0 * s;
+            } else if swamp && r < 0.04 {
+                kind = FERN;
+                size = 10.0 + 6.0 * s;
+                col = blend(ground, Color::rgb(78, 110, 52), 0.7);
+            } else if r < (0.22 + 0.95 * ((clump - 0.22) * 2.2).max(0.0).min(1.0)) * lush {
+                if tall > 0.58 {
+                    kind = MEADOW;
+                    size = 10.0 + 5.0 * s;
+                } else {
+                    kind = GRASS;
+                    size = 7.0 + 4.0 * s + 3.0 * clump;
+                }
+                if swamp {
+                    col = blend(ground, Color::rgb(92, 112, 52), 0.35);
+                }
+            } else if r > 0.996 {
+                kind = PEBBLE;
+                size = 2.0 + 4.0 * s * s;
+                col = Color::WHITE;
+            } else {
+                continue;
+            }
+            // patches of dry and of fresh grass, faint, so that the field is not one colour
+            if kind == GRASS || kind == MEADOW {
+                if patch < 0.34 {
+                    col = blend(col, Color::rgb(176, 160, 96), 0.55 * (0.34 - patch) * 3.0);
+                }
+            }
+            let turn = (roll(gx, gy, 66) * 255.0) as u8;
+            let rank = (roll(gx, gy, 67) * 255.0) as u8;
+            out.push(Plant { kind: kind as u8, turn: turn, rank: rank, size: size as u8, x: lx, y: ly, h: h.max(0.0), col: col });
+            if lawn && house > 22.0 {
+                // the second tuft half a step along, if that is no road either
+                let (bx, by) = (lx + 0.5 * STEP, ly + STEP * (roll(gx, gy, 68) - 0.5));
+                if !paved(&ch.lift, bx, by) && !on_kept(&ch.keep, ox + bx, oy + by, 5.0) {
+                    out.push(Plant { kind: kind as u8, turn: turn.wrapping_add(97), rank: rank.wrapping_add(128), size: size as u8, x: bx, y: by, h: surf(&ch.hn, bx, by).max(0.0), col: ground_at(&ch.gcol, bx, by) });
+                }
+            }
+        }
+    }
+}
+
+fn turn_of(a: f64) -> u8 {
+    let k = -a / 6.283185307179586;
+    (((k - k.floor()) * 256.0) as u32 % 256) as u8
+}
+
+// The sprays of leaves on the trees of a chunk: on the clumps of the broadleaf crowns and round the skirts of the pines, as foliage.rs
+// draws them.
+pub fn crowns(seed: &Seed, pal: &Pal, ch: &Chunk, out: &mut Vec<Plant>) {
+    if !ch.detail || ch.gcol.len() != NODES * NODES {
+        return;
+    }
+    let ox = (ch.cx as f64) * 1000.0;
+    let oy = (ch.cy as f64) * 1000.0;
+    let hs = if ch.forest { 1.45 } else { 1.0 };
+    for n in 0..ch.obs.len() {
+        let o = &ch.obs[n];
+        if o.kind != KIND_TRUNK || o.crown_r <= 0.0 {
+            continue;
+        }
+        let gx = (o.x / 200.0).floor() as i32;
+        let gy = (o.y / 200.0).floor() as i32;
+        let ts = tree_style(o.x, o.y, hs);
+        let swamp = spot_biome(seed, o.x, o.y) == SWAMP;
+        let th = if swamp { ts.height * 1.15 } else { ts.height };
+        let foot = o.z0 + 4.0;
+        let lx = o.x - ox;
+        let ly = o.y - oy;
+        let base = gx.wrapping_mul(53).wrapping_add(gy.wrapping_mul(97));
+        if foliage::is_pine(&ts, swamp) {
+            let (nx, ny) = foliage::lean(gx, gy, ts.height);
+            for i in 0..foliage::TIERS {
+                let t = foliage::tier(pal, &ts, i, gx, gy);
+                let per = if i < 2 { 9 } else if i < 4 { 7 } else { 4 };
+                for k in 0..per {
+                    let q = base.wrapping_add((i * 16 + k) as i32);
+                    let a = 6.283185307179586 * ((k as f64) + 0.7 * roll(q, gy, 101)) / (per as f64);
+                    let in_from = 0.62 + 0.36 * roll(q, gy, 102);
+                    let z = t.z + (1.0 - in_from) * (t.top - t.z) * 0.85;
+                    let x = lx + nx * t.z / ts.height + t.r * in_from * (cos(a as f32) as f64);
+                    let y = ly + ny * t.z / ts.height + t.r * in_from * (sin(a as f32) as f64);
+                    let size = (t.r * 0.24).max(5.0).min(18.0);
+                    out.push(Plant { kind: NEEDLES as u8, turn: turn_of(a), rank: (roll(q, gx, 103) * 255.0) as u8, size: size as u8, x: x, y: y, h: (foot + z).max(0.0), col: t.col.scaled((0.91 + 0.18 * roll(q, gx, 104)) as f32) });
+                }
+            }
+        } else {
+            let mut blobs = ts.blobs;
+            if ts.kind == PINE {
+                // a swamp pine is a cypress: the leafy blobs (scatter.rs does the same)
+                for i in 0..4 {
+                    let k = th / 116.0;
+                    let b = worldgen::trees::LEAFY_BLOBS[i];
+                    blobs[i] = [b[0] * k, b[1] * k, b[2] * k, b[3] * k, b[4]];
+                }
+            }
+            let mut list = [foliage::Clump { x: 0.0, y: 0.0, z: 0.0, r: 0.0, col: Color::BLACK }; foliage::CLUMPS];
+            foliage::crown(pal, &ts, &blobs, swamp, th, gx, gy, &mut list);
+            for i in 0..foliage::CLUMPS {
+                let c = list[i];
+                let per = if i == 0 { 16 } else if i < 4 { 10 } else { 4 };
+                for k in 0..per {
+                    let q = base.wrapping_add((i * 32 + k) as i32);
+                    // spread over the clump's surface, more on its upper half than under it
+                    let a = 6.283185307179586 * ((k as f64) * 0.618 + 0.3 * roll(q, gy, 105));
+                    let up = -0.45 + 1.4 * ((k as f64) + roll(q, gy, 106)) / (per as f64);
+                    let flat = (1.0 - (up * up).min(0.92)).sqrt();
+                    let x = lx + c.x + c.r * 0.96 * flat * (cos(a as f32) as f64);
+                    let y = ly + c.y + c.r * 0.96 * flat * (sin(a as f32) as f64);
+                    let z = c.z + c.r * 0.82 * up;
+                    let size = (c.r * 0.24).max(5.0).min(14.0);
+                    out.push(Plant { kind: SPRAY as u8, turn: turn_of(a), rank: (roll(q, gx, 107) * 255.0) as u8, size: size as u8, x: x, y: y, h: (foot + z).max(0.0), col: c.col.scaled((0.91 + 0.14 * up + 0.12 * roll(q, gx, 108)) as f32) });
+                }
+            }
+        }
+    }
+}
