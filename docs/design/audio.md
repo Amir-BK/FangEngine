@@ -1,7 +1,8 @@
 # Sound: patches that agents write and people tune
 
 Status: steps 1 and 3 are built ("As built" at the end); the owner listened to both on 2026-12-22 and says they sound good.
-Step 4 is built from the synthesiser alone and waits for the owner's ears, above all on the groans. Step 2 is a proposal.
+Step 4 is built from the synthesiser alone; the owner says that is fine for now (2026-12-22), groans too, and it keeps the game small. So no
+recordings and no `sample` block for the time being. Step 2 is a proposal.
 
 Fang can already play blips: `rattlib/src/synth.rs` renders tones and `fangsound` sends mono samples to Windows. It cannot make a sound that
 follows the game (an engine, wind, tyres), has no filters and no position, and the world (`worldvk`) is silent. This adds that.
@@ -132,7 +133,7 @@ None of them holds up step 1.
 
 1. **Bench or files?** The proposal is the bench. Without it (edit the preset, hear it at once in the game) step 2 mostly disappears, but only
    people comfortable with text files can tune.
-2. **Recordings?** The proposal allows them. Without them, groans and guns are synthesised and will sound it. This repository is public and holds
+2. **Recordings?** Answered for now: none (see the status above). The proposal allowed them. Without them, groans and guns are synthesised and will sound it. This repository is public and holds
    only our own work, so a recording of ours can be committed and one from elsewhere cannot. The Lumina SFX library on this machine allows
    use in games but not passing its sounds on as a library: a local script could fetch them into an ignored folder, as with other outside data.
 3. **One synthesiser for the survival game?** `survival.md` (branch `survival`, not merged) plans "Sound of the world" on
