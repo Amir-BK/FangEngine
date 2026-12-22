@@ -11,6 +11,7 @@ mod dressing;
 mod kept;
 mod parser;
 mod partial;
+mod pointer;
 mod report;
 mod same;
 mod things;
@@ -67,6 +68,7 @@ fn main() {
     partial::run(&mut t);
     console::run(&mut t);
     kept::run(&mut t);
+    pointer::run(&mut t);
     if t.failed == 0 {
         println!("ALL PASS ({} checks)", t.passed);
     } else {

@@ -71,6 +71,8 @@ fn key_bit(code: u8) -> u64 {
         17 => KEY_8,
         18 => KEY_9,
         58 => KEY_M,
+        68 => KEY_F2,
+        52 => KEY_Z,
         23 => KEY_TAB,
         112 => KEY_PAGE_UP,
         117 => KEY_PAGE_DOWN,

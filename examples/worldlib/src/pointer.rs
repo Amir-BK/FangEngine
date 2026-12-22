@@ -1,0 +1,519 @@
+// pointer - edit mode (docs/design/edits.md, "Edit mode: aim and click"): F2, then one aims with the middle of the view and clicks. Every
+// click is a console command under the hood: the same lines, the same answers, the same undo and save (editor.rs). No renderer is
+// needed: `keys` takes the mode's clicks and keys out of the input before the game's update and does them, `aim` after it finds what
+// the view looks at, and the host draws what they left: a frame round a thing, the ghost of the one in the hand, and the words.
+
+use fang::batch::Batch;
+use fang::host::{Input, BUTTON_LEFT, BUTTON_RIGHT, KEY_E, KEY_F2, KEY_Q, KEY_R, KEY_Z};
+use worldgen::edits::{self, chunk_of, Place};
+use worldgen::terrain::Ctx;
+
+use crate::carmodel::PAINTS;
+use crate::editor::{self, Editor};
+use crate::game::Game;
+use crate::scatter;
+use crate::things::Thing;
+use crate::townprops;
+
+// The keys and buttons that are the mode's and not the game's while it is on (the wheel too).
+const MODE_KEYS: u64 = KEY_F2 | KEY_Z | KEY_R | KEY_Q | KEY_E;
+const MODE_BUTTONS: u8 = BUTTON_LEFT | BUTTON_RIGHT;
+const REACH: f64 = 3000.0; // one wants to see what one clicks at
+const TURN: i32 = 15; // degrees: a notch of the wheel, and the steps in which a thing faces you
+const SAID_SECONDS: f32 = 4.0;
+const STILL: i32 = 4; // pixels a held right button may move and still be a click (Pointer::hold_right)
+
+// The things of the list in the hand, as `place` calls them.
+pub const LIST: [&str; 17] = ["tree pine", "tree leafy", "tree autumn", "tree cypress", "tree cactus", "rock", "car sedan", "car pickup", "lamp", "mailbox", "bin", "bench", "hydrant", "sign", "shed", "table", "shrub"];
+
+#[derive(Clone, Copy)]
+struct Hand {
+    item: usize, // in LIST
+    kind: u8,
+    size: f64,
+    turn: i32, // what the wheel has added, degrees
+    paint: u8,
+    moved: Option<Thing>, // the placed thing being moved: its line is replaced when it is put down
+}
+
+pub struct Pointer {
+    pub on: bool,
+    pub console: bool,    // set by the host: its console is open
+    pub hold_right: bool, // set by the host: its window looks round with the right button held, so a right click counts when let go
+    was_on: bool,
+    prev_keys: u64,
+    prev_buttons: u8,
+    muted_keys: u64, // down when the mode changed: they count after they were let go
+    muted_buttons: u8,
+    right_down: bool,
+    right_moved: i32,
+    hand: Option<Hand>,
+    // what the last `aim` found: what a click acts on
+    seen: bool,
+    thing: Option<Thing>,
+    point: Option<[f64; 3]>,
+    line: String,  // with a thing in the hand: the line a click would add, or empty
+    why: String,   // why there is none
+    label: String, // what is aimed at
+    stamp: u32,    // World::edits_stamp and World::epoch as the mode last saw them
+    epoch: u32,
+    ghost: Batch,        // the thing in the hand where it would stand, in the coordinates of its chunk
+    ghost_of: String,    // the line it was built from, with the chunk's build and the world it stands on
+    ghost_on: (u32, u32),
+    ghost_chunk: (i32, i32),
+    taller: (i32, i32, u32, f64), // a chunk, the world, and how tall its trees are (scatter::height_scale)
+    said: String,
+    said_left: f32,
+    news: Vec<String>, // answers the host has not taken yet (for its log)
+}
+
+// What a `place` line of the list's thing `i` would be.
+fn item(game: &Game, i: usize) -> Option<Place> {
+    let e = editor::probe(game, &format!("place {} 0 0", LIST[i])).ok()?;
+    Some(e.places[0])
+}
+
+fn item_of(game: &Game, p: &Place) -> usize {
+    for i in 0..LIST.len() {
+        if let Some(q) = item(game, i) {
+            if q.kind == p.kind && q.variant == p.variant {
+                return i;
+            }
+        }
+    }
+    0
+}
+
+fn grows(kind: u8) -> bool {
+    kind == edits::TREE || kind == edits::ROCK
+}
+
+// Before the game's update: the input it and everything after it in the frame are to get.
+pub fn keys(game: &mut Game, input: &Input) -> Input {
+    let mut p = std::mem::replace(&mut game.pointer, Pointer::new());
+    let mut editor = std::mem::replace(&mut game.editor, Editor::new());
+    let out = p.take(game, &mut editor, input);
+    game.editor = editor;
+    game.pointer = p;
+    out
+}
+
+// After the game's update: what the view (Game::view) looks at.
+pub fn aim(game: &mut Game) {
+    let mut p = std::mem::replace(&mut game.pointer, Pointer::new());
+    let mut editor = std::mem::replace(&mut game.editor, Editor::new());
+    p.look(game, &mut editor);
+    game.editor = editor;
+    game.pointer = p;
+}
+
+impl Pointer {
+    pub fn new() -> Pointer {
+        Pointer { on: false, console: false, hold_right: false, was_on: false, prev_keys: 0, prev_buttons: 0, muted_keys: 0, muted_buttons: 0, right_down: false, right_moved: 0, hand: None, seen: false, thing: None, point: None, line: String::new(), why: String::new(), label: String::new(), stamp: 0, epoch: 0, ghost: Batch::new(), ghost_of: String::new(), ghost_on: (0, 0), ghost_chunk: (0, 0), taller: (0, 0, u32::MAX, 1.0), said: String::new(), said_left: 0.0, news: Vec::new() }
+    }
+
+    // Is the mode at work and to be seen? Not while the console or a window of survival is open, nor on its screen of death.
+    pub fn shows(&self, game: &Game) -> bool {
+        let covered = match &game.survival {
+            Some(s) => s.ui_open() || s.dead,
+            None => false,
+        };
+        self.on && !self.console && !covered
+    }
+
+    // Edits changed by another way than a click (Z, a typed command, another world): the aim starts over, a thing being moved is let go.
+    fn notice(&mut self, game: &Game) {
+        if self.stamp == game.world.edits_stamp && self.epoch == game.world.epoch {
+            return;
+        }
+        self.stamp = game.world.edits_stamp;
+        self.epoch = game.world.epoch;
+        self.seen = false;
+        if let Some(h) = self.hand {
+            if h.moved.is_some() {
+                self.hand = None;
+            }
+        }
+    }
+
+    fn say(&mut self, said: Result<String, String>) {
+        let text = match said {
+            Ok(s) => s,
+            Err(s) => s,
+        };
+        self.said = text.clone();
+        self.said_left = SAID_SECONDS;
+        self.news.push(text);
+    }
+
+    fn take(&mut self, game: &mut Game, editor: &mut Editor, input: &Input) -> Input {
+        let pressed = input.keys & !self.prev_keys;
+        let clicked = input.buttons & !self.prev_buttons;
+        self.prev_keys = input.keys;
+        self.prev_buttons = input.buttons;
+        self.said_left = (self.said_left - input.dt).max(0.0);
+        if pressed & KEY_F2 != 0 && !self.console {
+            self.on = !self.on;
+        }
+        if self.on != self.was_on {
+            self.was_on = self.on;
+            self.muted_keys = input.keys & MODE_KEYS;
+            self.muted_buttons = input.buttons & MODE_BUTTONS;
+            self.hand = None;
+            self.seen = false;
+            self.right_down = false;
+            self.said_left = 0.0;
+        }
+        self.muted_keys &= input.keys;
+        self.muted_buttons &= input.buttons;
+        self.notice(game);
+        let mut out = *input;
+        out.keys &= !self.muted_keys;
+        out.buttons &= !self.muted_buttons;
+        if !self.shows(game) {
+            self.right_down = false;
+            return out;
+        }
+        let pressed = pressed & !self.muted_keys;
+        let clicked = clicked & !self.muted_buttons;
+        let mut right = clicked & BUTTON_RIGHT != 0;
+        if self.hold_right {
+            if right {
+                self.right_down = true;
+                self.right_moved = 0;
+            }
+            right = false;
+            if self.right_down {
+                self.right_moved = self.right_moved.saturating_add(input.dx.abs() + input.dy.abs());
+                if input.buttons & BUTTON_RIGHT == 0 {
+                    self.right_down = false;
+                    right = self.right_moved <= STILL;
+                }
+            }
+        }
+        // the clicks first: they are for what the last picture showed
+        if clicked & BUTTON_LEFT != 0 && self.seen {
+            self.left(game, editor);
+        }
+        if right {
+            self.right(game, editor);
+        }
+        if pressed & KEY_Z != 0 {
+            let said = editor.click_undo(game);
+            self.say(said);
+            self.seen = false;
+        }
+        self.notice(game);
+        if pressed & KEY_Q != 0 {
+            self.along(game, -1);
+        }
+        if pressed & KEY_E != 0 {
+            self.along(game, 1);
+        }
+        if let Some(mut h) = self.hand {
+            if pressed & KEY_R != 0 && h.kind == edits::CAR {
+                h.paint = (((h.paint as usize) + 1) % PAINTS) as u8;
+                self.seen = false;
+            }
+            if input.wheel != 0 {
+                if input.ctrl() {
+                    if grows(h.kind) {
+                        // by tenths, within what a line takes
+                        h.size = (((h.size + 0.1 * (input.wheel as f64)) * 100.0).round() / 100.0).max(0.5).min(2.0);
+                        self.seen = false;
+                    }
+                } else if !grows(h.kind) {
+                    h.turn = ((h.turn + TURN * input.wheel) % 360 + 360) % 360;
+                    self.seen = false;
+                }
+            }
+            self.hand = Some(h);
+        }
+        out.keys &= !MODE_KEYS;
+        out.buttons &= !MODE_BUTTONS;
+        out.wheel = 0;
+        out
+    }
+
+    // The left button: puts the thing in the hand, or picks a placed one up.
+    fn left(&mut self, game: &mut Game, editor: &mut Editor) {
+        self.seen = false;
+        if let Err(e) = editor.may_edit(game) {
+            self.say(Err(e));
+            return;
+        }
+        let h = match self.hand {
+            Some(h) => h,
+            None => {
+                if let Some(t) = self.thing {
+                    if let Some((_, p)) = editor.placing(game, &t) {
+                        self.hand = Some(Hand { item: item_of(game, &p), kind: p.kind, size: p.size, turn: 0, paint: p.paint as u8, moved: Some(t) });
+                    }
+                }
+                return;
+            }
+        };
+        if self.line.len() == 0 {
+            let why = self.why.clone();
+            self.say(Err(why));
+            return;
+        }
+        let line = self.line.clone();
+        let said = match h.moved {
+            Some(from) => {
+                self.hand = None;
+                editor.click_move(game, from, &line)
+            }
+            None => editor.click_place(game, &line),
+        };
+        self.say(said);
+        // our own change: not one to let go of the hand for
+        self.stamp = game.world.edits_stamp;
+    }
+
+    // The right button: empties the hand (a moved thing stays where it was), or removes the thing aimed at.
+    fn right(&mut self, game: &mut Game, editor: &mut Editor) {
+        if self.hand.is_some() {
+            self.hand = None;
+            self.seen = false;
+        } else if self.seen {
+            self.seen = false;
+            let said = editor.click_remove(game, self.thing, self.point);
+            self.say(said);
+        }
+    }
+
+    // Q and E: along the list of what can be placed here; past either end the hand is empty.
+    fn along(&mut self, game: &Game, step: i32) {
+        let mut list: Vec<usize> = Vec::new();
+        for i in 0..LIST.len() {
+            if let Some(p) = item(game, i) {
+                if editor::refused(game, p.kind).is_ok() {
+                    list.push(i);
+                }
+            }
+        }
+        let mut at: i32 = if step > 0 { -1 } else { list.len() as i32 };
+        if let Some(h) = self.hand {
+            for i in 0..list.len() {
+                if list[i] == h.item {
+                    at = i as i32;
+                }
+            }
+        }
+        at += step;
+        self.hand = None;
+        if at >= 0 && at < list.len() as i32 {
+            let i = list[at as usize];
+            if let Some(p) = item(game, i) {
+                self.hand = Some(Hand { item: i, kind: p.kind, size: 1.0, turn: 0, paint: 0, moved: None });
+            }
+        }
+        self.seen = false;
+    }
+
+    fn look(&mut self, game: &mut Game, editor: &mut Editor) {
+        self.seen = false;
+        self.thing = None;
+        self.point = None;
+        self.line.clear();
+        self.why.clear();
+        self.label.clear();
+        if !self.shows(game) {
+            return;
+        }
+        self.notice(game);
+        let (eye, d) = game.view();
+        let n = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt().max(1.0e-9);
+        let dir = [d[0] / n, d[1] / n, d[2] / n];
+        let (seen, put) = match editor.point(game, eye, dir, REACH, self.hand.map(|h| h.kind)) {
+            Some(v) => v,
+            None => return, // a listing on the way is still to be built
+        };
+        self.seen = true;
+        self.point = seen.point;
+        let h = match self.hand {
+            Some(h) => h,
+            None => {
+                self.thing = seen.thing;
+                if let Some(t) = seen.thing {
+                    self.label = self.describe(game, editor, &t, eye);
+                }
+                return;
+            }
+        };
+        if let Err(e) = editor.may_edit(game) {
+            self.why = e;
+            return;
+        }
+        match put {
+            Ok((x, y)) => {
+                self.line = line_of(&h, eye, x, y);
+                self.build_ghost(game);
+            }
+            Err(e) => {
+                // nothing within reach: down there it is too far, else it is the sky
+                self.why = if seen.point.is_none() && dir[2] < 0.0 { String::from("too far to reach: come nearer") } else { e };
+            }
+        }
+    }
+
+    // The words for the thing aimed at: its name, distance and origin, and what the buttons do with it.
+    fn describe(&self, game: &Game, editor: &Editor, t: &Thing, eye: [f64; 3]) -> String {
+        let m = editor::metres_from(eye, t.x, t.y);
+        match editor.placing(game, t) {
+            Some((_, p)) => format!("{}, {} m, placed: left button moves it, right removes it", LIST[item_of(game, &p)], m),
+            None => format!("{}, {} m, of the seed: right button removes it", edits::KINDS[t.kind as usize], m),
+        }
+    }
+
+    // The ghost of `line`, built again only when the line or the ground under it has changed.
+    fn build_ghost(&mut self, game: &mut Game) {
+        let p = match editor::probe(game, &self.line) {
+            Ok(e) => e.places[0],
+            Err(_) => return,
+        };
+        let (cx, cy) = (chunk_of(p.x), chunk_of(p.y));
+        let i = match game.world.get(cx, cy) {
+            Some(i) => i,
+            None => return,
+        };
+        let on = (game.world.slots[i].made, game.world.epoch);
+        if on == self.ghost_on && self.line == self.ghost_of {
+            return;
+        }
+        let mut b = Batch::new();
+        if grows(p.kind) {
+            if self.taller.0 != cx || self.taller.1 != cy || self.taller.2 != game.world.epoch {
+                let seed = game.world.seed;
+                let ctx = Ctx::new(&seed, &mut game.world.cache, cx, cy);
+                self.taller = (cx, cy, game.world.epoch, scatter::height_scale(&ctx.seed, &ctx.lakes, cx, cy));
+            }
+            let c = &game.world.slots[i];
+            scatter::draw_placed(&mut b, &game.world.pal, &c.hn, &mut Vec::new(), &p, cx, cy, true, self.taller.3);
+        } else if p.kind == edits::CAR {
+            let there = match game.cars.as_mut() {
+                Some(c) => c.ghost(&game.world, &p, &mut b),
+                None => false,
+            };
+            if !there {
+                return;
+            }
+        } else {
+            townprops::draw_placed(&mut b, &game.world.pal, &game.world.slots[i].hn, &p, cx, cy);
+        }
+        b.finish();
+        self.ghost = b;
+        self.ghost_of = self.line.clone();
+        self.ghost_on = on;
+        self.ghost_chunk = (cx, cy);
+    }
+
+    // ---- what the host draws ----
+
+    // The thing to put a frame round.
+    pub fn frame(&self) -> Option<Thing> {
+        if self.seen && self.hand.is_none() {
+            self.thing
+        } else {
+            None
+        }
+    }
+
+    // The ghost and its chunk: the batch is in that chunk's own coordinates, as the chunk's is.
+    pub fn ghost(&self) -> Option<(&Batch, i32, i32)> {
+        if self.seen && self.hand.is_some() && self.line.len() > 0 && self.line == self.ghost_of {
+            Some((&self.ghost, self.ghost_chunk.0, self.ghost_chunk.1))
+        } else {
+            None
+        }
+    }
+
+    // What is said of the aim: the thing aimed at, or why there is no place for the one in the hand.
+    pub fn label(&self) -> &str {
+        if self.hand.is_some() {
+            &self.why
+        } else {
+            &self.label
+        }
+    }
+
+    // Has the last `aim` got its answer? (False while a listing on the way is still to be built.)
+    pub fn aimed(&self) -> bool {
+        self.seen
+    }
+
+    // What a click would add, or nothing (the checks).
+    pub fn would(&self) -> &str {
+        if self.seen {
+            &self.line
+        } else {
+            ""
+        }
+    }
+
+    // What is in the hand, or nothing.
+    pub fn held(&self) -> String {
+        let h = match self.hand {
+            Some(h) => h,
+            None => return String::new(),
+        };
+        let mut s = format!("{}: {}", if h.moved.is_some() { "moving" } else { "in hand" }, LIST[h.item]);
+        if grows(h.kind) && h.size != 1.0 {
+            s.push_str(&format!(", size {}", h.size));
+        }
+        if h.kind == edits::CAR {
+            s.push_str(&format!(", colour {}", h.paint + 1));
+        }
+        if h.turn != 0 {
+            s.push_str(&format!(", turned {}", h.turn));
+        }
+        s
+    }
+
+    // The line of keys: key, what, key, what ...
+    pub fn hints(&self) -> &'static [&'static str] {
+        match self.hand {
+            None => &["Left", "move", "Right", "remove", "Q E", "take a thing", "Z", "undo", "F2", "leave"],
+            Some(h) => {
+                if grows(h.kind) {
+                    &["Left", "put", "Right", "empty hand", "Ctrl Wheel", "size", "Q E", "other", "Z", "undo", "F2", "leave"]
+                } else if h.kind == edits::CAR {
+                    &["Left", "put", "Right", "empty hand", "Wheel", "turn", "R", "colour", "Q E", "other", "Z", "undo", "F2", "leave"]
+                } else {
+                    &["Left", "put", "Right", "empty hand", "Wheel", "turn", "Q E", "other", "Z", "undo", "F2", "leave"]
+                }
+            }
+        }
+    }
+
+    // The last answer, for a while after it.
+    pub fn answer(&self) -> Option<&str> {
+        if self.said_left > 0.0 {
+            Some(&self.said)
+        } else {
+            None
+        }
+    }
+
+    pub fn take_news(&mut self) -> Vec<String> {
+        std::mem::replace(&mut self.news, Vec::new())
+    }
+}
+
+// The line that puts the thing in the hand at (x, y): it faces you, to the nearest TURN degrees, plus what the wheel has added.
+fn line_of(h: &Hand, eye: [f64; 3], x: f64, y: f64) -> String {
+    let mut s = format!("place {} {} {}", LIST[h.item], x, y);
+    if grows(h.kind) {
+        if h.size != 1.0 {
+            s.push_str(&format!(" size {}", h.size));
+        }
+    } else {
+        let you = ((editor::facing(eye, x, y) / (TURN as f64)).round() as i32) * TURN;
+        s.push_str(&format!(" turn {}", (you + h.turn) % 360));
+    }
+    if h.kind == edits::CAR && h.paint > 0 {
+        s.push_str(&format!(" paint {}", h.paint));
+    }
+    s
+}
