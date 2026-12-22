@@ -15,6 +15,7 @@ use worldgen::zones::spot_biome;
 
 use crate::chunk::{surf, Chunk, LIFT_N, NODES, WATER_Y};
 use crate::foliage;
+use crate::scatter;
 use crate::gfx::Pal;
 use crate::obstacle::{KIND_BOX, KIND_FENCE, KIND_POLE, KIND_ROCK, KIND_TRUNK};
 use crate::scatter::on_kept;
@@ -567,9 +568,19 @@ pub fn crowns(seed: &Seed, pal: &Pal, ch: &Chunk, out: &mut Vec<Plant>) {
         }
         let gx = (o.x / 200.0).floor() as i32;
         let gy = (o.y / 200.0).floor() as i32;
-        let ts = tree_style(o.x, o.y, hs);
-        let swamp = spot_biome(seed, o.x, o.y) == SWAMP;
-        let th = if swamp { ts.height * 1.15 } else { ts.height };
+        let mut ts = tree_style(o.x, o.y, hs);
+        let mut swamp = spot_biome(seed, o.x, o.y) == SWAMP;
+        let mut th = if swamp { ts.height * 1.15 } else { ts.height };
+        let (mut gx, mut gy) = (gx, gy);
+        // a tree an edit file placed has the kind, size and numbers the file gives it (scatter.rs)
+        if o.grown > 0 {
+            let p = scatter::placed_tree(o.grown - 1, o.x, o.y, hs, o.size);
+            ts = p.0;
+            swamp = p.1;
+            th = p.2;
+            gx = p.3;
+            gy = p.4;
+        }
         let foot = o.z0 + 4.0;
         let lx = o.x - ox;
         let ly = o.y - oy;
