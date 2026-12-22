@@ -18,6 +18,7 @@ use crate::chunk::WATER_Y;
 use crate::obstacle::Obstacle;
 use crate::people;
 use crate::rigdata;
+use crate::survive_held::{self, Overlay};
 use crate::world::World;
 
 pub const PLAYER_HEIGHT: f32 = 60.0; // game units
@@ -75,6 +76,7 @@ pub struct Character {
     clips: Vec<Clip>,
     mesh: SkinMesh,
     dressed: Option<SoftMesh>, // the survivor of the richer look (people.rs); None: the clay figure
+    pub arms: Overlay, // survival's blows and aiming, on top of the clip (survive_held.rs); off without survival
     anim: Animator,
     mats: Vec<Mat4>,
     units_per_metre: f32, // game units per model metre
@@ -99,7 +101,7 @@ impl Character {
             natural[c] = rigdata::CLIP_SPEED[c] * upm;
         }
         let anim = Animator::new(&skel, rigdata::CLIP_IDLE);
-        Character { x: 0.0, y: 0.0, z: 0.0, road: 0.0, yaw: 0.0, speed: 0.0, aside: 0.0, legs: 0.0, back: false, wading: false, gait: rigdata::CLIP_IDLE, skel: skel, clips: clips, mesh: mesh, dressed: None, anim: anim, mats: Vec::new(), units_per_metre: upm, natural: natural }
+        Character { x: 0.0, y: 0.0, z: 0.0, road: 0.0, yaw: 0.0, speed: 0.0, aside: 0.0, legs: 0.0, back: false, wading: false, gait: rigdata::CLIP_IDLE, skel: skel, clips: clips, mesh: mesh, dressed: None, arms: Overlay::none(), anim: anim, mats: Vec::new(), units_per_metre: upm, natural: natural }
     }
 
     // The dressed figure on or off (the richer look). It stands, moves and is sized exactly as the clay one.
@@ -344,7 +346,11 @@ impl Character {
     // in bones() and the mesh in mesh(), for a renderer that skins the figure itself. (ox, oy) is the origin the renderer's
     // coordinates are relative to, in game units (the camera chunk).
     pub fn pose(&mut self, ox: f64, oy: f64) -> Mat4 {
-        if self.legs == 0.0 {
+        if self.arms.on {
+            let mut p = self.sidestep(); // the clip's pose unchanged when the legs are straight
+            survive_held::pose_arms(&self.skel, &mut p, &self.arms);
+            self.skel.world(&p, &mut self.mats);
+        } else if self.legs == 0.0 {
             self.skel.world(&self.anim.pose, &mut self.mats);
         } else {
             let p = self.sidestep();
@@ -355,6 +361,11 @@ impl Character {
         // the model faces +Z; a heading `yaw` looks along (-sin yaw, -cos yaw), which is the model turned by yaw + pi
         let q = Quat::from_axis_angle(Vec3::new(0.0, 1.0, 0.0), self.yaw + PI);
         Mat4::trs(pos, q, scale)
+    }
+
+    // Game units to a model metre.
+    pub fn units_per_metre(&self) -> f32 {
+        self.units_per_metre
     }
 
     pub fn mesh(&self) -> &SkinMesh {

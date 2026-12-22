@@ -1,5 +1,6 @@
-// held - what survival draws with triangles of its own: the weapon in the figure's hand and the muzzle flash (to come), and
-// Survival::props (things on the ground). Owner: the fight slice. Called after the zombies; nothing happens without survival.
+// held - what survival draws with triangles of its own, Survival::props: things on the ground, the weapon in the figure's hand,
+// the muzzle flash and the marks (worldlib's survive_held.rs builds those; the software renderer draws the same batch). Owner:
+// the fight slice. Called after the zombies; nothing happens without survival.
 
 use fang::batch::Batch;
 use fangvk::gpu::Gpu;
