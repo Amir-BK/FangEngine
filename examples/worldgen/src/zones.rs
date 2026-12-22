@@ -121,47 +121,55 @@ pub struct LakeShape {
     pub lake: Lake,
     pub field: Field,
     pub rects: Vec<[f64; 4]>,
-    pub stamp: u32, // last use, for eviction
 }
 
-const LAKE_SLOTS: usize = 64;
+// Slots per side of the lake cache: a region lives in the slot (rx mod LAKE_SIDE, ry mod LAKE_SIDE), as World keeps its chunks, so
+// any square of that many regions a side (7.7 km) is held at once. That must cover what a view asks for: World::prefetch_lakes
+// keeps up to 23 regions a side (the largest view, 64 chunks). A cache smaller than the view's window builds the same shapes again
+// and again, each a few milliseconds.
+const LAKE_SIDE: i32 = 32;
 
 // The shapes of the lakes seen lately (a shape costs a few milliseconds to build and never changes).
 pub struct LakeCache {
     pub s: Vec<LakeShape>,
-    pub tick: u32,
+}
+
+// The slot of region (rx, ry).
+fn lake_slot(rx: i32, ry: i32) -> usize {
+    let a = ((rx % LAKE_SIDE) + LAKE_SIDE) % LAKE_SIDE;
+    let b = ((ry % LAKE_SIDE) + LAKE_SIDE) % LAKE_SIDE;
+    (b * LAKE_SIDE + a) as usize
+}
+
+fn empty_shape() -> LakeShape {
+    LakeShape { live: false, sh: 0, rx: 0, ry: 0, has: false, lake: Lake { x: 0.0, y: 0.0, r: 0.0 }, field: Field::empty(), rects: Vec::new() }
 }
 
 impl LakeCache {
     pub fn new() -> LakeCache {
         let mut s: Vec<LakeShape> = Vec::new();
-        for _i in 0..LAKE_SLOTS {
-            s.push(LakeShape { live: false, sh: 0, rx: 0, ry: 0, has: false, lake: Lake { x: 0.0, y: 0.0, r: 0.0 }, field: Field::empty(), rects: Vec::new(), stamp: 0 });
+        for _i in 0..(LAKE_SIDE * LAKE_SIDE) {
+            s.push(empty_shape());
         }
-        LakeCache { s: s, tick: 0 }
+        LakeCache { s: s }
     }
 
     pub fn is_cached(&self, seed: &Seed, rx: i32, ry: i32) -> bool {
-        for i in 0..LAKE_SLOTS {
-            let e = &self.s[i];
-            if e.live && e.sh == seed.sh && e.rx == rx && e.ry == ry {
-                return true;
-            }
-        }
-        false
+        let e = &self.s[lake_slot(rx, ry)];
+        e.live && e.sh == seed.sh && e.rx == rx && e.ry == ry
     }
 
     // Index of the shape of region (rx, ry), built when it is not cached (`has` is false for a region without a lake).
     pub fn slot(&mut self, seed: &Seed, rx: i32, ry: i32) -> usize {
-        for i in 0..LAKE_SLOTS {
-            let e = &self.s[i];
-            if e.live && e.sh == seed.sh && e.rx == rx && e.ry == ry {
-                self.tick = self.tick.wrapping_add(1);
-                self.s[i].stamp = self.tick;
-                return i;
-            }
+        let i = lake_slot(rx, ry);
+        if self.is_cached(seed, rx, ry) {
+            return i;
         }
-        let mut shape = LakeShape { live: true, sh: seed.sh, rx: rx, ry: ry, has: false, lake: Lake { x: 0.0, y: 0.0, r: 0.0 }, field: Field::empty(), rects: Vec::new(), stamp: 0 };
+        let mut shape = empty_shape();
+        shape.live = true;
+        shape.sh = seed.sh;
+        shape.rx = rx;
+        shape.ry = ry;
         if let Some(l) = lake_for_region(seed, rx, ry) {
             let bayou = biome_weights(seed, l.x, l.y).swamp > 0.5;
             let mut rng = MixRng::region(seed, rx, ry, 0x1a4e);
@@ -172,21 +180,8 @@ impl LakeCache {
             shape.lake = l;
             shape.has = true;
         }
-        // the least recently used slot goes
-        let mut victim = 0usize;
-        for i in 0..LAKE_SLOTS {
-            if !self.s[i].live {
-                victim = i;
-                break;
-            }
-            if self.s[i].stamp < self.s[victim].stamp {
-                victim = i;
-            }
-        }
-        self.tick = self.tick.wrapping_add(1);
-        shape.stamp = self.tick;
-        self.s[victim] = shape;
-        victim
+        self.s[i] = shape;
+        i
     }
 }
 

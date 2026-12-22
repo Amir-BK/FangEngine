@@ -531,9 +531,10 @@ impl Game {
                 self.ch.y = py;
                 self.ch.z = pz;
                 self.ch.speed = 0.0;
-                self.cam.x = (f.eye.x as f64) * GU;
-                self.cam.y = (f.eye.z as f64) * GU;
-                self.cam.alt = (f.eye.y as f64) * GU;
+                let (ex, ey, ez) = f.eye_game();
+                self.cam.x = ex;
+                self.cam.y = ey;
+                self.cam.alt = ez;
                 speed_now = (((f.plane.vel.x * f.plane.vel.x + f.plane.vel.z * f.plane.vel.z) as f64).sqrt() * GU) as f32;
             } else {
                 speed_now = 0.0;

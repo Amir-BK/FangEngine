@@ -515,7 +515,8 @@ fn main() {
             let pit = orbit_pitch * PI / 180.0;
             let d = Vec3::new(sin(yaw) * cos(pit), sin(pit), -cos(yaw) * cos(pit)) * orbit_dist;
             // yaw 0 looks at the nose from the front: the plane points to -Z (north), so the viewer stands at -Z
-            (plane.pos + Vec3::new(d.x, d.y, d.z), plane.pos + Vec3::new(0.0, 0.3, 0.0), Vec3::new(0.0, 1.0, 0.0))
+            let at = plane.drawn_pos();
+            (at + Vec3::new(d.x, d.y, d.z), at + Vec3::new(0.0, 0.3, 0.0), Vec3::new(0.0, 1.0, 0.0))
         } else {
             plane.camera(cam_kind)
         };
