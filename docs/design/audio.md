@@ -1,7 +1,7 @@
 # Sound: patches that agents write and people tune
 
 Status: steps 1 and 3 are built ("As built" at the end); the owner listened to both on 2026-12-22 and says they sound good.
-Steps 2 and 4 are a proposal.
+Step 4 is built from the synthesiser alone and waits for the owner's ears, above all on the groans. Step 2 is a proposal.
 
 Fang can already play blips: `rattlib/src/synth.rs` renders tones and `fangsound` sends mono samples to Windows. It cannot make a sound that
 follows the game (an engine, wind, tyres), has no filters and no position, and the world (`worldvk`) is silent. This adds that.
@@ -147,7 +147,7 @@ text. `hear.sh play motor pickup drive`, `... 3000@1` for steady revs and load, 
 - **`fangsynth/`** (`patch.rs` the reader, `voice.rs` the blocks), `sounds/motor.patch` (B), `sounds/motor_old.patch` (A), a `.presets` file each,
   `examples/hear`, `worldlib/src/drivetrain.rs`. Nothing in the world or in rattlib uses them yet.
 - **Blocks there are:** sine, saw, pulse, noise, drift, lowpass, highpass, bandpass, tube, drive, limiter, grains, engine. Not yet, because no sound
-  needed them: sample, echo, envelope.
+  needed them: sample, echo, envelope (step 4 brought envelope, clock and chance).
 - **A is the old motor.** Rendered beside the original `motor.ck` in WebChucK at eight steady states (car and pickup; 750, 3000 and 5000 rpm; open and
   closed throttle) every band agrees within 2.2 dB, most within 1.5, and the band that holds the firing rate within 0.4 (0.7 for the car's idle). Pops were not compared.
   The tyre squeal is left out: tyres get a patch of their own in step 3. The aeroplane has no original.
@@ -172,7 +172,7 @@ Not done: `keep` is read and shown, but nothing yet stops a change to such a val
 
 - **What is heard** is a list made once a frame by `worldlib/src/sounding.rs`, which only reads the game: the driven car's engine and tyres, the
   player's aeroplane and its wheels, the three nearest others within 2.5 km, and the air (a breeze that grows with height, leaves near the
-  ground, the rush of speed, less of it all in a house or a cockpit). Parked cars and zombies are silent.
+  ground, the rush of speed, less of it all in a house or a cockpit). Parked cars are silent.
 - **The mixer** (`fangsynth/src/mix.rs`) starts, moves, fades and ends the voices from that list: loudness as 1/distance, left and right, high
   notes lost with distance, Doppler from the simulated speeds (a camera that jumps does not make one), one limiter for both sides.
 - **A thread of its own** has the mixer and the device from the start, instead of the frame loop first: it was as short, and a late frame cannot leave a
@@ -187,3 +187,20 @@ Not done: `keep` is read and shown, but nothing yet stops a change to such a val
 - **Cost:** at most about 4.3% of a core (five engines, two sets of tyres, two winds), added up from `hear.sh speed`.
 
 At its top speed the car sits at the red line, 5200 rpm, as in the listening test of step 1. If that tires the ear, the last number of `TOPS` in `drivetrain.rs` makes the fourth gear longer.
+
+## As built: step 4
+
+`tools\survive.cmd` has it. Everything is synthesised, with no recordings, so that the groans and guns can be judged before anybody looks for some.
+
+- **A sound that is played once** is a patch with a line `once SECONDS`. Three blocks serve it: `envelope` (attack, hold, decay), `clock` (seconds since the start)
+  and `chance` (a number drawn once for every time it is played, so that no two steps are the same). The game gives it a key and an age; the mixer starts it once, ends it by
+  itself and never cuts it short unless the game takes it back. 48 voices at most, and it counts what found none.
+- **The patches:** `gun` (six weapons, outside and in a room), `step` (player, walker, feral; road, grass, wood, sand, mud, water), `door`, `blow`, `handling`, `voice` (walker,
+  feral, player). `hear play gun shotgun takes DIR` renders four takes and fails on an end that is cut off, on silence and on full scale.
+- **When they sound** is in `worldlib/src/survive_sounds.rs`, which only reads the game: `Survival::events`, the phase of the player's and the four nearest zombies' legs
+  (a step falls where the foot lands), and a timer per zombie within 60 m for its moans. A voice follows its zombie and stops when that dies. At most four moan and four call out at once.
+- **Walls:** what is on the other side of a house wall is dull and at about half the loudness; through an open door or a window it is not.
+- **Silent on purpose:** a search that is done, the warnings of the night, its fall, the pack and dawn (the screen tells them; the pack is heard by its zombies), and damage by hunger, thirst and bleeding.
+- **Checked** by three more runs of `tools/hear-world.sh`, `walk`, `siege` and `hands`: every kind of event that has a sound happens in them and is heard, and no sound was without a voice. The
+  two crowd limits are why a siege has fewer snarls than attacks. Clicks are counted there but are no fault: a shot begins as hard as a break does.
+  A car hitting a zombie (`hit_car`) and wading are in no run.
