@@ -23,6 +23,8 @@
 // nearest) and collision: FANG_AIRFIELD=0 and FANG_COLLIDE=0 turn them off; FANG_RELIEF=1 adds the mountain layer (worldgen's relief.rs; off by default, and then every frame is as before). The An-2 (worldlib's flight.rs) stands on the apron of the airfield the figure arrives at (F boards it near the plane): FANG_AUTOPILOT=takeoff|circuit flies it by script (take-off, or take-off, a left-hand circuit and a landing on the same strip), FANG_FLIGHT_CAM=chase|cockpit|flyby picks the camera it starts with (key V cycles), and the plane is skinned on the CPU into the dynamic vertex buffer like the figure. Window measurement: FANG_VK_SECONDS=n (leave after n seconds), FANG_VK_STILL_SECONDS=n
 // (hold the script back and fill the view first), FANG_VK_SCRIPT_MS=1 (script times in milliseconds), FANG_VK_SLOW_MS=n (report frames slower than n ms).
 // FANG_VK_FAR=1 (with FANG_RELIEF=1 for something to see): the distant terrain, a ray-marched height map out to about 16 km behind the chunks, with sun shadows and haze (off by default; for the GPU path, see fangvk/README.md). FANG_VK_SUN=azimuth,elevation (degrees) moves the sun.
+// FANG_TRAFFIC=n (off by default): n other aeroplanes in the sky (worldlib's traffic.rs), drawn out to 6.5 km with FANG_VK_FAR=1, else as far as the view; FANG_TRAFFIC_TRACE=n prints
+// each one's state every n frames.
 // FANG_VK_TREES=1 (with FANG_VK_FAR=1; off by default, and then every frame is as before): stand-in trees beyond the chunks, FANG_VK_TREES_KM=k (radius, default 12,
 // at most 16) and FANG_VK_TREES_RATE=n (tiles built a frame, default 2); see trees.rs. The same switch brings the stand-in houses of the towns
 // beyond the chunks (FANG_VK_HOUSES=0 leaves them out), and the distant roads: flat strips of road, runway and apron on the far ground (FANG_VK_ROADS=0
@@ -61,6 +63,7 @@ const DEFAULT_WIDTH: i32 = 1280;
 const DEFAULT_HEIGHT: i32 = 720;
 const FAR_VIEW: i32 = 24; // the starting view with FANG_VK_FAR=1 (and no FANG_VK_VIEW)
 const RANGE_END: f32 = 800.0; // FANG_VK_RANGE: the distance (renderer units) at which the fog is complete
+const TRAFFIC_RANGE: f64 = 6500.0 / 0.03; // FANG_TRAFFIC with the far pass: other aeroplanes are drawn this far, game units
 const DEFAULT_VIEW: i32 = 8; // chunks each way; the software world starts at 6, and a frame this size is still fast enough
 const DEFAULT_MAX_VIEW: i32 = 48; // the farthest -/+ goes (FANG_VK_MAXVIEW, at most 64)
 const DEFAULT_DETAIL: i32 = 16; // chunks within this distance get everything, farther ones the far variant (FANG_VK_DETAIL)
@@ -665,6 +668,9 @@ impl Scene {
             // one far plane for the chunks, the trees and the far ground: the trees reach kilometres, and two planes would order them wrongly
             self.camera.far = self.camera.far.max(self.tree_far);
         }
+        if self.far_on && game.traffic.is_some() {
+            self.camera.far = self.camera.far.max((TRAFFIC_RANGE * 0.01) as f32 + 30.0);
+        }
         self.camera.position = game.cam_pos;
         self.camera.orientation = game.cam_orient;
         self.t_prepare = 0;
@@ -770,6 +776,18 @@ impl Scene {
                 }
             }
         }
+        // the other aeroplanes (FANG_TRAFFIC)
+        let others = game.traffic_views(if self.far_on { TRAFFIC_RANGE } else { (game.reach as f64) * 100.0 + 800.0 });
+        if let Some(t) = &game.traffic {
+            for o in others.iter() {
+                let parts = t.parts(o);
+                for p in parts.iter() {
+                    self.skin_verts.clear();
+                    push_skinned(p.mesh, &p.bones, &o.view.model, &mut self.skin_mats, &mut self.skin_posed, &mut self.skin_verts);
+                    gpu.draw_dynamic(&self.skin_verts);
+                }
+            }
+        }
         if game.onslaught.on {
             self.draw_horde(gpu, game);
         }
@@ -780,6 +798,15 @@ impl Scene {
                     self.skin_verts.clear();
                     push_skinned(p.mesh, &p.bones, &v.model, &mut self.skin_mats, &mut self.skin_posed, &mut self.skin_verts);
                     gpu.draw_dynamic_blend(&self.skin_verts, f.disc_alpha());
+                }
+            }
+        }
+        if let Some(t) = &game.traffic {
+            for o in others.iter() {
+                if let Some(p) = t.disc_part(o) {
+                    self.skin_verts.clear();
+                    push_skinned(p.mesh, &p.bones, &o.view.model, &mut self.skin_mats, &mut self.skin_posed, &mut self.skin_verts);
+                    gpu.draw_dynamic_blend(&self.skin_verts, t.disc_alpha());
                 }
             }
         }
@@ -890,6 +917,18 @@ fn env_off(name: &str) -> bool {
     }
 }
 
+// FANG_TRAFFIC_TRACE=n: every n frames, where every other aeroplane is and what it is doing, to stderr
+fn trace_traffic(game: &Game, frame: u64, every: u64) {
+    if every == 0 || frame % every != 0 {
+        return;
+    }
+    if let Some(t) = &game.traffic {
+        for i in 0..t.count() {
+            eprintln!("worldvk: traffic f={} {}", frame, t.trace(i));
+        }
+    }
+}
+
 // `host_streams`: the window loop builds the chunks beyond the 3 x 3 itself, within a time budget (the offscreen path builds a few
 // per frame: no clock, so a run is a function of its input).
 fn new_game(host_streams: bool) -> Game {
@@ -951,6 +990,10 @@ fn new_game(host_streams: bool) -> Game {
     }
     if let Ok(v) = std::env::var("FANG_FLIGHT_CAM") {
         game.set_flight_camera(v.trim());
+    }
+    // FANG_TRAFFIC=n: n other aeroplanes in the sky
+    if let Some(n) = env_number("FANG_TRAFFIC") {
+        game.set_traffic(n.max(0) as usize);
     }
     // FANG_VK_AT_PLANE=1: start as the figure beside the plane of the nearest airfield (what key G does)
     if env_on("FANG_VK_AT_PLANE") {
@@ -1072,6 +1115,7 @@ fn run_offscreen(width: i32, height: i32) {
     };
     let pose = env_on("FANG_VK_POSE");
     let mut frame: i64 = 0;
+    let trace_every = env_number("FANG_TRAFFIC_TRACE").unwrap_or(0).max(0) as u64;
 
     loop {
         let input = match host.poll() {
@@ -1085,6 +1129,7 @@ fn run_offscreen(width: i32, height: i32) {
         game.update_horde(&input);
         timing.sim += micros(t);
         frame += 1;
+        trace_traffic(&game, frame as u64, trace_every);
         let filling = fill || frame <= prefill;
         if filling {
             game.world.stream(game.ccx, game.ccy, game.world.radius, 0);
@@ -1506,6 +1551,7 @@ fn run_window(width: i32, height: i32, explicit_size: bool) {
         None => WARMUP_FRAMES,
     };
     let mut frame: u64 = 0;
+    let trace_every = env_number("FANG_TRAFFIC_TRACE").unwrap_or(0).max(0) as u64;
     let mut last_ms: f64 = 16.0;
     // the clocks of the script and of FANG_VK_SECONDS start here, after the window, the device and the first chunks exist
     let run_start = Instant::now();
@@ -1623,6 +1669,7 @@ fn run_window(width: i32, height: i32, explicit_size: bool) {
         let t = Instant::now();
         game.update(&input);
         let game_us = micros(t);
+        trace_traffic(&game, frame + 1, trace_every);
         // the chunks beyond the 3 x 3: for about stream_ms a frame, the nearest missing one (or the nearest of the wrong variant) first, and at least
         // one; the airfields the view can touch are placed here too, one step of a placement a frame (worldgen::airfield)
         let t = Instant::now();
