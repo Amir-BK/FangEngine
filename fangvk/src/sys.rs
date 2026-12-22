@@ -79,6 +79,7 @@ pub const STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO: u32 = 25;
 pub const STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO: u32 = 26;
 pub const STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO: u32 = 27;
 pub const STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO: u32 = 28;
+pub const STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO: u32 = 29;
 pub const STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO: u32 = 30;
 pub const STRUCTURE_TYPE_SAMPLER_CREATE_INFO: u32 = 31;
 pub const STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO: u32 = 32;
@@ -93,6 +94,7 @@ pub const STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO: u32 = 42;
 pub const STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO: u32 = 43;
 pub const STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER: u32 = 44;
 pub const STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER: u32 = 45;
+pub const STRUCTURE_TYPE_MEMORY_BARRIER: u32 = 46;
 pub const STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR: u32 = 1000001000;
 pub const STRUCTURE_TYPE_PRESENT_INFO_KHR: u32 = 1000001001;
 pub const STRUCTURE_TYPE_XCB_SURFACE_CREATE_INFO_KHR: u32 = 1000005000;
@@ -115,6 +117,7 @@ pub const PHYSICAL_DEVICE_TYPE_VIRTUAL_GPU: u32 = 3;
 pub const PHYSICAL_DEVICE_TYPE_CPU: u32 = 4;
 
 pub const QUEUE_GRAPHICS_BIT: u32 = 1;
+pub const QUEUE_COMPUTE_BIT: u32 = 2;
 
 pub const MEMORY_PROPERTY_DEVICE_LOCAL_BIT: u32 = 1;
 pub const MEMORY_PROPERTY_HOST_VISIBLE_BIT: u32 = 2;
@@ -178,6 +181,7 @@ pub const COMPONENT_SWIZZLE_IDENTITY: u32 = 0;
 pub const BUFFER_USAGE_TRANSFER_SRC_BIT: u32 = 1;
 pub const BUFFER_USAGE_TRANSFER_DST_BIT: u32 = 2;
 pub const BUFFER_USAGE_UNIFORM_BUFFER_BIT: u32 = 16;
+pub const BUFFER_USAGE_STORAGE_BUFFER_BIT: u32 = 32;
 pub const BUFFER_USAGE_VERTEX_BUFFER_BIT: u32 = 128;
 
 // ---- render pass ---------------------------------------------------------------------------------------------------
@@ -200,6 +204,8 @@ pub const PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT: u32 = 512;
 pub const PIPELINE_STAGE_TRANSFER_BIT: u32 = 4096;
 pub const PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT: u32 = 8192;
 pub const PIPELINE_STAGE_HOST_BIT: u32 = 16384;
+pub const PIPELINE_STAGE_VERTEX_INPUT_BIT: u32 = 4;
+pub const PIPELINE_STAGE_COMPUTE_SHADER_BIT: u32 = 2048;
 
 pub const ACCESS_INPUT_ATTACHMENT_READ_BIT: u32 = 16;
 pub const ACCESS_SHADER_READ_BIT: u32 = 32;
@@ -210,12 +216,16 @@ pub const ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT: u32 = 1024;
 pub const ACCESS_TRANSFER_READ_BIT: u32 = 2048;
 pub const ACCESS_TRANSFER_WRITE_BIT: u32 = 4096;
 pub const ACCESS_HOST_READ_BIT: u32 = 8192;
+pub const ACCESS_VERTEX_ATTRIBUTE_READ_BIT: u32 = 4;
+pub const ACCESS_SHADER_WRITE_BIT: u32 = 64;
 
 pub const DEPENDENCY_BY_REGION_BIT: u32 = 1;
 
 // ---- pipeline ------------------------------------------------------------------------------------------------------
 pub const SHADER_STAGE_VERTEX_BIT: u32 = 1;
 pub const SHADER_STAGE_FRAGMENT_BIT: u32 = 16;
+pub const SHADER_STAGE_COMPUTE_BIT: u32 = 32;
+pub const PIPELINE_BIND_POINT_COMPUTE: u32 = 1;
 pub const VERTEX_INPUT_RATE_VERTEX: u32 = 0;
 pub const VERTEX_INPUT_RATE_INSTANCE: u32 = 1;
 pub const PRIMITIVE_TOPOLOGY_TRIANGLE_LIST: u32 = 3;
@@ -247,6 +257,13 @@ pub const COMPARE_OP_NEVER: u32 = 0;
 pub const DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER: u32 = 1;
 pub const DESCRIPTOR_TYPE_UNIFORM_BUFFER: u32 = 6;
 pub const DESCRIPTOR_TYPE_INPUT_ATTACHMENT: u32 = 10;
+pub const DESCRIPTOR_TYPE_STORAGE_BUFFER: u32 = 7;
+
+// Byte offsets of the compute limits inside VkPhysicalDeviceLimits (whose struct here names only its first ten fields); the layout
+// check compares them with the header's offsetof.
+pub const LIMITS_COMPUTE_WORK_GROUP_COUNT_AT: usize = 220; // no-c
+pub const LIMITS_COMPUTE_WORK_GROUP_INVOCATIONS_AT: usize = 232; // no-c
+pub const LIMITS_COMPUTE_WORK_GROUP_SIZE_AT: usize = 236; // no-c
 
 // ---- window system integration (VK_KHR_surface, VK_KHR_xcb_surface, VK_KHR_swapchain) -----------------------------------
 pub const COLOR_SPACE_SRGB_NONLINEAR_KHR: u32 = 0;
@@ -1180,6 +1197,27 @@ pub struct VkDebugUtilsMessengerCreateInfoEXT {
     pub p_user_data: *mut u8,
 }
 
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct VkComputePipelineCreateInfo {
+    pub s_type: u32,
+    pub p_next: *const u8,
+    pub flags: u32,
+    pub stage: VkPipelineShaderStageCreateInfo,
+    pub layout: u64,
+    pub base_pipeline_handle: u64,
+    pub base_pipeline_index: i32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct VkMemoryBarrier {
+    pub s_type: u32,
+    pub p_next: *const u8,
+    pub src_access_mask: u32,
+    pub dst_access_mask: u32,
+}
+
 // ---- functions -----------------------------------------------------------------------------------------------------
 // Every one of these is called through the loader (libvulkan.so.1); the allocator argument is always null.
 unsafe extern "C" {
@@ -1226,6 +1264,8 @@ unsafe extern "C" {
     pub fn vkDestroyPipelineLayout(device: VkDevice, layout: u64, alloc: *const u8);
     pub fn vkCreateGraphicsPipelines(device: VkDevice, cache: u64, count: u32, infos: *const VkGraphicsPipelineCreateInfo, alloc: *const u8, out: *mut u64) -> i32;
     pub fn vkDestroyPipeline(device: VkDevice, pipeline: u64, alloc: *const u8);
+    pub fn vkCreateComputePipelines(device: VkDevice, cache: u64, count: u32, infos: *const VkComputePipelineCreateInfo, alloc: *const u8, out: *mut u64) -> i32;
+    pub fn vkCmdDispatch(cmd: VkCommandBuffer, x: u32, y: u32, z: u32);
 
     pub fn vkCreateSampler(device: VkDevice, info: *const VkSamplerCreateInfo, alloc: *const u8, out: *mut u64) -> i32;
     pub fn vkDestroySampler(device: VkDevice, sampler: u64, alloc: *const u8);

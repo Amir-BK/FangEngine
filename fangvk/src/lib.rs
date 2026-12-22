@@ -5,6 +5,7 @@
 // The window system is chosen at compile time with #[cfg(windows)]: window.rs and xcb.rs are the Linux build, window_win.rs (as the
 // module `window`) and win32.rs the Windows one (see "Native Windows build" in README.md; tools/build-vk-win.sh).
 pub mod clouds;
+pub mod compute;
 pub mod gpu;
 pub mod mesh;
 pub mod spv;

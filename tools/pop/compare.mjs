@@ -1,11 +1,13 @@
-// compare.mjs - the image half of tools/check-pop.sh: which pixels are in the ring, how much they differ, what kind of thing differs,
+// compare.mjs - the image half of tools/check-pop.sh (the still modes; motion.mjs borrows its helpers): which pixels are in the ring, how much they differ, what kind of thing differs,
 // and the pictures. Pure functions of RGBA frames (Buffers of width * height * 4 bytes); no files are read, only PNGs encoded.
 import { deflateSync, crc32 } from 'node:zlib';
 
 export const RANGE_END = 800; // renderer units, as in examples/worldvk/src/main.rs: the distance at which the FANG_VK_RANGE fog is complete
 export const UNIT_M = 3;      // metres in a renderer unit (100 game units of 3 cm)
-export const RING = [25, 42]; // chunks (Chebyshev distance from the camera's chunk): stand-ins at view 24, real chunks at view 44
-export const NEAR = 22;       // chunks: inside this both pictures draw the same chunks, so any difference there is a fault of the tool
+// Which chunks are compared (from..to, in chunks from the camera's chunk) and within which both pictures draw the same thing (near), so
+// that any difference there is a fault of the tool. The view is a square (Chebyshev distance); the detail radius is a disc (Euclidean).
+export const STANDIN_RING = { from: 25, to: 42, near: 22, disc: false }; // stand-ins at view 24, real chunks at view 44
+export const DETAIL_RING = { from: 18, to: 24, near: 14, disc: true };   // the far variant at detail 16 (+ 2 hysteresis), full detail at 24
 export const THRESHOLD = 24;  // a pixel differs when a channel differs by more than this (of 255) from every pixel next to its twin
 
 export const CLASSES = ['water', 'road', 'house', 'tree', 'terrain'];
@@ -26,9 +28,9 @@ export function distances(black, white) {
   return t;
 }
 
-// The chunk of every pixel's surface, as the Chebyshev distance from the camera's chunk: the view ray (as far.frag builds it; 60 degrees
+// The chunk of every pixel's surface, as the distance from the camera's chunk (Chebyshev, or Euclidean with `disc`): the view ray (as far.frag builds it; 60 degrees
 // of vertical field of view, fang's camera) times the distance. view = { x, y (game units), heading, pitch (degrees) }.
-export function chunkRings(t, width, height, view) {
+export function chunkRings(t, width, height, view, disc = false) {
   const h = view.heading * Math.PI / 180, p = view.pitch * Math.PI / 180;
   const fwd = [Math.sin(h) * Math.cos(p), Math.sin(p), -Math.cos(h) * Math.cos(p)];
   const right = [Math.cos(h), 0, Math.sin(h)];
@@ -36,7 +38,7 @@ export function chunkRings(t, width, height, view) {
   const tanY = Math.tan(Math.PI / 6), tanX = tanY * width / height;
   const ex = (view.x - Math.floor(view.x / 1000) * 1000) * 0.01;
   const ez = (view.y - Math.floor(view.y / 1000) * 1000) * 0.01;
-  const out = new Int16Array(width * height);
+  const out = new Float32Array(width * height);
   for (let j = 0; j < height; j++) {
     const ny = ((j + 0.5) / height * 2 - 1) * tanY;
     for (let i = 0; i < width; i++) {
@@ -45,7 +47,8 @@ export function chunkRings(t, width, height, view) {
       const ry = fwd[1] - ny * up[1];
       const rz = fwd[2] + nx * right[2] - ny * up[2];
       const k = t[j * width + i] / Math.sqrt(rx * rx + ry * ry + rz * rz);
-      out[j * width + i] = Math.max(Math.abs(Math.floor((ex + rx * k) / 10)), Math.abs(Math.floor((ez + rz * k) / 10)));
+      const cx = Math.floor((ex + rx * k) / 10), cz = Math.floor((ez + rz * k) / 10);
+      out[j * width + i] = disc ? Math.sqrt(cx * cx + cz * cz) : Math.max(Math.abs(cx), Math.abs(cz));
     }
   }
   return out;
@@ -108,15 +111,15 @@ function nearest(a, b, x, y, width, height) {
   return best;
 }
 
-// standin and truth are { img, black, white }.
-export function compare(standin, truth, width, height, view) {
+// standin and truth are { img, black, white }; ring is STANDIN_RING or DETAIL_RING.
+export function compare(standin, truth, width, height, view, rings = STANDIN_RING) {
   const n = width * height;
   const ta = distances(standin.black, standin.white), tb = distances(truth.black, truth.white);
   if (!tb.some((v) => v > 1)) throw new Error('every distance is zero: build/worldvk-rustc has no FANG_VK_RANGE (rebuild: bash tools/wsl.sh tools/build-vk-rustc.sh)');
-  const ca = chunkRings(ta, width, height, view), cb = chunkRings(tb, width, height, view);
+  const ca = chunkRings(ta, width, height, view, rings.disc), cb = chunkRings(tb, width, height, view, rings.disc);
   const clsA = classes(standin.img, n), clsB = classes(truth.img, n);
   const sky = RANGE_END * 0.995;
-  const inRing = (c) => c >= RING[0] && c <= RING[1];
+  const inRing = (c) => c >= rings.from && c <= rings.to;
   const mask = new Uint8Array(n), diff = new Uint8Array(n), cause = new Uint8Array(n);
   const hist = new Array(256).fill(0);
   const byClass = [0, 0, 0, 0, 0];
@@ -127,12 +130,12 @@ export function compare(standin, truth, width, height, view) {
     for (let x = 0; x < width; x++) {
       const i = y * width + x, j = i * 4;
       const a = standin.img, b = truth.img;
-      if (ta[i] < sky && tb[i] < sky && ca[i] <= NEAR && cb[i] <= NEAR) {
+      if (ta[i] < sky && tb[i] < sky && ca[i] <= rings.near && cb[i] <= rings.near) {
         near++;
         if (a[j] !== b[j] || a[j + 1] !== b[j + 1] || a[j + 2] !== b[j + 2]) nearDiff++;
       }
       // the truth's surface is in the ring, or only the stand-in's is (something drawn there that reality does not have)
-      const hit = (tb[i] < sky && inRing(cb[i])) || (ta[i] < sky && inRing(ca[i]) && (tb[i] >= sky || cb[i] > RING[1]));
+      const hit = (tb[i] < sky && inRing(cb[i])) || (ta[i] < sky && inRing(ca[i]) && (tb[i] >= sky || cb[i] > rings.to));
       if (!hit) continue;
       mask[i] = 1;
       ring++;

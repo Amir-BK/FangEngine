@@ -6,8 +6,10 @@
 // when the world has airfields, calls `step_aboard` every frame while the player is aboard, and asks `view` / `parts` for the drawing.
 //
 // Units: the flight model works in metres (X east, Y up, Z south), the world in game units (1 m = 100/3 units; the world's x is X, its
-// y is Z, its height is Y). The plane can be tens of kilometres from the origin: positions stay f32 metres in the model, and everything
-// that goes to the renderer is made in f64 relative to the chunk the camera is in (`ox`, `oy`).
+// y is Z, its height is Y). The plane can be tens of kilometres from the world's origin, where an f32 metre position moves in steps of
+// millimetres and the picture shakes: so the model works relative to an origin of its own (`Flight::origin`, f64 metres, whole multiples
+// of ORIGIN_STEP) that follows the plane. Every conversion between the model's metres and game units adds it in f64, and everything that
+// goes to the renderer is made in f64 relative to the chunk the camera is in (`ox`, `oy`).
 
 use fang::host::{Input, KEY_B, KEY_R, KEY_V};
 use fang::math::{atan2, clamp, cos, sin, Mat4, Quat, Vec3, PI};
@@ -29,6 +31,8 @@ pub const AUTO_OFF: u8 = 0;
 pub const AUTO_TAKEOFF: u8 = 1;
 pub const AUTO_CIRCUIT: u8 = 2;
 
+const ORIGIN_STEP: f64 = 256.0; // metres: the model's origin is a whole multiple of this in X and in Z
+const ORIGIN_REACH: f32 = 256.0; // the origin moves to the plane once the plane is farther than this from it, in X or in Z (at 2 km the cockpit view still moved by 0.2 px)
 const CIRCUIT_AGL: f32 = 80.0; // the circuit's height above the ground, metres
 const CIRCUIT_W: f32 = 800.0; // how far left of the runway the downwind leg is
 const CIRCUIT_R: f32 = 350.0; // the turns' radius the legs are planned with
@@ -64,11 +68,17 @@ pub fn tenths(v: f32) -> String {
 pub struct WorldGround<'a> {
     pub world: &'a World,
     pub near: Option<Airfield>,
+    pub origin: (f64, f64), // where the flight model's (x, z) = (0, 0) is, metres (Flight::origin)
 }
 
 impl<'a> WorldGround<'a> {
-    pub fn new(world: &'a World, near: Option<Airfield>) -> WorldGround<'a> {
-        WorldGround { world: world, near: near }
+    pub fn new(world: &'a World, near: Option<Airfield>, origin: (f64, f64)) -> WorldGround<'a> {
+        WorldGround { world: world, near: near, origin: origin }
+    }
+
+    // a point of the flight model's ground plan in game units
+    fn game(&self, x: f32, z: f32) -> (f64, f64) {
+        ((self.origin.0 + x as f64) * GU, (self.origin.1 + z as f64) * GU)
     }
 }
 
@@ -84,12 +94,12 @@ pub fn on_strip(af: &Airfield, gx: f64, gy: f64) -> bool {
 
 impl<'a> Ground for WorldGround<'a> {
     fn height(&self, x: f32, z: f32) -> f32 {
-        let f = self.world.footing((x as f64) * GU, (z as f64) * GU);
+        let (gx, gy) = self.game(x, z);
+        let f = self.world.footing(gx, gy);
         (f.max(WATER_Y) / GU) as f32
     }
     fn surface(&self, x: f32, z: f32) -> Surface {
-        let gx = (x as f64) * GU;
-        let gy = (z as f64) * GU;
+        let (gx, gy) = self.game(x, z);
         if self.world.footing(gx, gy) < WATER_Y {
             return Surface::Water;
         }
@@ -118,8 +128,8 @@ pub struct Auto {
     pub phase: u8,     // 0 taxi, 1 take-off and climb, 2.. circuit legs
     pub pilot: Pilot,
     pub ht: f32,    // the take-off heading, radians (0 north)
-    pub cx: f32,    // the runway's centre, metres
-    pub cz: f32,
+    pub cx: f64,    // the runway's centre, metres of the world (not relative to Flight::origin)
+    pub cz: f64,
     pub tx: f32, // the unit vector of the take-off direction (X east, Z south)
     pub tz: f32,
     pub t: f32, // seconds in this phase
@@ -133,7 +143,8 @@ impl Auto {
 
 pub struct Flight {
     pub an2: An2,
-    pub plane: Plane,
+    pub plane: Plane,         // its positions are metres from `origin`
+    pub origin: (f64, f64),   // the flight model's (x, z) = (0, 0) in metres of the world; moved by `rebase_at` only
     pub placed: bool,  // the plane exists (it has been put on the apron)
     pub settled: bool, // it stands parked and is not simulated
     pub aboard: bool,
@@ -144,7 +155,7 @@ pub struct Flight {
     pub home: Option<Airfield>,
     pub frame: u32,
     pub auto: Auto,
-    pub eye: Vec3, // the camera as the plane gives it (metres), before it is kept above the ground
+    pub eye: Vec3, // the camera as the plane gives it (metres from `origin`), before it is kept above the ground
     pub tgt: Vec3,
     pub up: Vec3,
     pub look: Quat, // the camera's orientation in the renderer's axes (with roll)
@@ -165,6 +176,7 @@ impl Flight {
         Flight {
             an2: An2::new(),
             plane: plane,
+            origin: (0.0, 0.0),
             placed: false,
             settled: true,
             aboard: false,
@@ -212,9 +224,46 @@ impl Flight {
         self.placed && self.plane.crashed()
     }
 
+    // Moves the flight model's origin to the multiple of ORIGIN_STEP nearest the game point (gx, gy), with everything that is held in
+    // metres from it (the plane, its cameras, the scripted pilot's points), and returns that point in the model's metres: whoever puts
+    // a plane somewhere gives Plane the returned numbers. The shift is a whole number of metres, so it takes nothing from the positions.
+    pub fn rebase_at(&mut self, gx: f64, gy: f64) -> (f32, f32) {
+        let ox = (gx / GU / ORIGIN_STEP + 0.5).floor() * ORIGIN_STEP;
+        let oz = (gy / GU / ORIGIN_STEP + 0.5).floor() * ORIGIN_STEP;
+        let dx = (self.origin.0 - ox) as f32;
+        let dz = (self.origin.1 - oz) as f32;
+        self.plane.shift(dx, dz);
+        self.auto.pilot.shift(dx, dz);
+        self.origin = (ox, oz);
+        ((gx / GU - ox) as f32, (gy / GU - oz) as f32)
+    }
+
+    // Keeps the plane near the model's origin.
+    fn follow_origin(&mut self) {
+        if self.plane.pos.x.abs() > ORIGIN_REACH || self.plane.pos.z.abs() > ORIGIN_REACH {
+            let (px, py, _pz) = self.pos_game();
+            self.rebase_at(px, py);
+        }
+    }
+
+    // A point given in the flight model's metres, in game units (x, y, height).
+    fn game_of(&self, p: Vec3) -> (f64, f64, f64) {
+        ((self.origin.0 + p.x as f64) * GU, (self.origin.1 + p.z as f64) * GU, (p.y as f64) * GU)
+    }
+
     // The plane's CG in game units (x, y, height).
     pub fn pos_game(&self) -> (f64, f64, f64) {
-        ((self.plane.pos.x as f64) * GU, (self.plane.pos.z as f64) * GU, (self.plane.pos.y as f64) * GU)
+        self.game_of(self.plane.pos)
+    }
+
+    // Where the plane is drawn (Plane::drawn_pos), in game units; `pos_game` is where it is.
+    fn drawn_game(&self) -> (f64, f64, f64) {
+        self.game_of(self.plane.drawn_pos())
+    }
+
+    // The eye as the plane gives it (`eye`), in game units.
+    pub fn eye_game(&self) -> (f64, f64, f64) {
+        self.game_of(self.eye)
     }
 
     // A point of the plane's frame (model metres: x to starboard, z backwards) on the ground plan, as world game units, for the plane's heading.
@@ -226,7 +275,7 @@ impl Flight {
         let rz = sin(hd);
         let ox = rx * mx + fx * (-mz);
         let oz = rz * mx + fz * (-mz);
-        (((self.plane.pos.x + ox) as f64) * GU, ((self.plane.pos.z + oz) as f64) * GU)
+        ((self.origin.0 + (self.plane.pos.x + ox) as f64) * GU, (self.origin.1 + (self.plane.pos.z + oz) as f64) * GU)
     }
 
     // The airfield nearest to the spawn is the plane's home: looked up once per seed (it can place airfields: a few milliseconds each).
@@ -265,7 +314,8 @@ impl Flight {
         let d = af.park_dir();
         let heading = atan2(d.0 as f32, -(d.1 as f32));
         let ground = (world.footing(p.0, p.1) / GU) as f32;
-        let mut plane = Plane::parked((p.0 / GU) as f32, (p.1 / GU) as f32, heading, ground);
+        let (px, pz) = self.rebase_at(p.0, p.1);
+        let mut plane = Plane::parked(px, pz, heading, ground);
         // settle it on its springs on level ground at that height, so that the rest pose does not depend on when the chunk came
         let flat = FlatGround::new(ground, Surface::Runway);
         let mut c = Controls::new();
@@ -400,6 +450,8 @@ impl Flight {
         let rising = input.keys & !self.prev_keys;
         self.prev_keys = input.keys;
         self.frame = self.frame.wrapping_add(1);
+        // before anything reads a position this frame
+        self.follow_origin();
         if rising & KEY_V != 0 {
             self.cam_kind = match self.cam_kind {
                 CameraKind::Chase => CameraKind::Cockpit,
@@ -414,7 +466,7 @@ impl Flight {
         self.refresh_near(world);
         let before = self.plane;
         {
-            let g = WorldGround::new(&*world, self.near);
+            let g = WorldGround::new(&*world, self.near, self.origin);
             self.plane.step(dt, &drive, &g);
         }
         self.sweep(&*world, &before);
@@ -477,8 +529,10 @@ impl Flight {
             let m = CRASH_POINTS[SWEEP_POINTS[k]];
             let a = before.pos + before.att.rotate(m);
             let b = self.plane.pos + self.plane.att.rotate(m);
-            let p0 = [(a.x as f64) * GU, (a.z as f64) * GU, (a.y as f64) * GU];
-            let p1 = [(b.x as f64) * GU, (b.z as f64) * GU, (b.y as f64) * GU];
+            let (ax, ay, ah) = self.game_of(a);
+            let (bx, by, bh) = self.game_of(b);
+            let p0 = [ax, ay, ah];
+            let p1 = [bx, by, bh];
             if let Some(h) = world.obstacle_sweep(p0, p1, SWEEP_RADIUS) {
                 // the plane stops where the point touched
                 let t = (h.t as f32).max(0.0).min(1.0);
@@ -492,10 +546,8 @@ impl Flight {
     // The camera, kept off the ground, the water and the buildings: sets the world camera (game units) and the orientation. Call after the
     // chunks around the camera exist. `cam` is the game's (x, y, altitude).
     pub fn finish_camera(&mut self, world: &World, cam: &mut (f64, f64, f64)) {
-        let (px, py, pz) = self.pos_game();
-        let mut ex = (self.eye.x as f64) * GU;
-        let mut ey = (self.eye.z as f64) * GU;
-        let mut ez = (self.eye.y as f64) * GU;
+        let (px, py, pz) = self.drawn_game();
+        let (mut ex, mut ey, mut ez) = self.eye_game();
         if self.cam_kind != CameraKind::Cockpit && world.collide {
             // pull the eye in along the line from the plane where a building is in the way (not closer than 10 m)
             let steps = 12;
@@ -529,7 +581,8 @@ impl Flight {
         cam.1 = ey;
         cam.2 = ez;
         // the orientation: from the eye to the target (metres, differences taken in f64)
-        let d = Vec3::new((((self.tgt.x as f64) * GU - ex) / GU) as f32, (((self.tgt.y as f64) * GU - ez) / GU) as f32, (((self.tgt.z as f64) * GU - ey) / GU) as f32);
+        let (tx, ty, tz) = self.game_of(self.tgt);
+        let d = Vec3::new(((tx - ex) / GU) as f32, ((tz - ez) / GU) as f32, ((ty - ey) / GU) as f32);
         self.look = units::look_quat(Vec3::ZERO, d, self.up);
         let h = (d.x * d.x + d.z * d.z).sqrt();
         self.cam_pitch = atan2(d.y, h.max(1.0e-4));
@@ -543,7 +596,7 @@ impl Flight {
         if !self.placed {
             return None;
         }
-        let (px, py, pz) = self.pos_game();
+        let (px, py, pz) = self.drawn_game();
         if !self.aboard && !world.has((px / 1000.0).floor() as i32, (py / 1000.0).floor() as i32) {
             return None;
         }
@@ -606,16 +659,22 @@ impl Flight {
         self.auto.tx = tx as f32;
         self.auto.tz = ty as f32;
         self.auto.ht = atan2(self.auto.tx, -self.auto.tz);
-        self.auto.cx = (af.cx / GU) as f32;
-        self.auto.cz = (af.cy / GU) as f32;
+        self.auto.cx = af.cx / GU;
+        self.auto.cz = af.cy / GU;
         self.auto.phase = 0;
         self.auto.t = 0.0;
     }
 
-    // The signed distance of a point (metres) from the take-off line, + to the right of the take-off direction, and along it.
+    // The runway's centre in the flight model's metres.
+    fn centre(&self) -> (f32, f32) {
+        ((self.auto.cx - self.origin.0) as f32, (self.auto.cz - self.origin.1) as f32)
+    }
+
+    // The signed distance of a point (metres from `origin`) from the take-off line, + to the right of the take-off direction, and along it.
     fn line_pos(&self, x: f32, z: f32) -> (f32, f32) {
-        let ex = x - self.auto.cx;
-        let ez = z - self.auto.cz;
+        let (cx, cz) = self.centre();
+        let ex = x - cx;
+        let ez = z - cz;
         let right = ex * (-self.auto.tz) + ez * self.auto.tx;
         let along = ex * self.auto.tx + ez * self.auto.tz;
         (right, along)
@@ -705,8 +764,9 @@ impl Flight {
                     self.auto.phase = 7;
                     self.auto.pilot = Pilot::landing(&self.plane);
                     self.auto.pilot.heading = self.auto.ht;
-                    self.auto.pilot.line_x = self.auto.cx;
-                    self.auto.pilot.line_z = self.auto.cz;
+                    let (cx, cz) = self.centre();
+                    self.auto.pilot.line_x = cx;
+                    self.auto.pilot.line_z = cz;
                 }
             }
             if self.auto.phase <= 6 {

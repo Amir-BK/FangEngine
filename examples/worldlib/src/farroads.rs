@@ -18,20 +18,24 @@
 //  * the runway and the apron are wide, so they are cut into cells of about 250 units in their own frame, each owned by its middle's chunk
 //    (the seam is out by half a cell at most).
 // Every strip is a little larger than its exact size (a unit, rounded up to 4), so neighbours overlap and nothing between them shows (all
-// the strips of a kind have one colour and one normal's direction, so an overlap shows nothing).
+// the strips of a kind have one colour and one normal's direction, so an overlap shows nothing; where tree.vert widens a thin strip and
+// draws it see-through, an overlap can be a little stronger).
+//
+// A runway's markings (centre dashes and threshold bars) are strips too, within the radius of the ordinary roads only.
 //
 // The record (farforest::TreeInst, the same twelve bytes as a tree's; tree.vert's road mode reads it): x and z the middle in the tile's
 // frame in steps of 2 units (12 bits each; the four bits above are the low and the high half of the half width in steps of 4 units, 8 bits:
 // 4 to 1,020), y the height of the middle in game units (rounded up), `turn * 256 + length` with the turn the direction of the strip's long
-// axis in 256 steps and the half length in steps of 4 units (1 to 255), the colour, and `size` the rise from the strip's start to its end
+// axis in 256 steps and the half length in steps of 4 units (1 to 127, plus 128 for a cell of a runway or an apron, which tree.vert fades
+// less when it widens it), the colour, and `size` the rise from the strip's start to its end
 // along that axis in steps of 3 units, as a signed byte.
 //
 // The heights are the far map's (Layer::ground_at, the surface the far pass marches), because that is what is on the screen: at each end of a
 // strip the highest of the ground under the end's middle and its two corners, so a cross slope cannot bury an edge; the strip's middle is then
 // where a straight line through the two ends puts it. The chunks' roads follow the real terrain, which the map (60 m texels) only
-// approximates, so the join at the chunks' edge can step by the difference between the two grounds, as the ground does. The strip floats
-// above the ground it was measured on by a distance tree.vert adds (it grows with the distance, see there); the roads' layers (asphalt over
-// the airfield's track, the apron over the runway) are kept apart by a few units added here (LIFT_*), since no two layers may share a plane.
+// approximates, so the join at the chunks' edge can step by the difference between the two grounds, as the ground does. The strip lies on
+// the ground it was measured on (tree.vert sees to the depth test); the roads' layers (asphalt over the airfield's track, the apron over
+// the runway) are kept apart by a few units added here (LIFT_*), since no two layers may share a plane.
 // A strip whose middle is on water (the map's height below zero) is left out.
 
 use fang::color::Color;
@@ -56,6 +60,7 @@ const CELL: f64 = 250.0; // the size of the cells the runway and the apron are c
 const OVERLAP: f64 = 1.0; // what every strip is larger than its exact size, each way, before rounding up
 const LIFT_ASPHALT: f64 = 3.0; // game units over the track and the runway (the chunks have 5 over 3)
 const LIFT_APRON: f64 = 6.0; // over the runway, which it overlaps (the chunks have 4 over 3)
+const LIFT_MARK: f64 = 4.0; // over the runway
 pub const PLAN_MARGIN: f64 = 1500.0; // an organic town's plan is read by the tiles its circle, widened by this, reaches
 const NODE_SHARE: f64 = 0.9; // a junction's disc (radius hw * 1.0196) is drawn as a square this much of the radius to a side
 const TAU: f64 = 6.283185307179586;
@@ -63,7 +68,7 @@ const TAU: f64 = 6.283185307179586;
 // One strip: its middle (cx, cy), the unit vector (ux, uy) of its long axis, half length, half width, colour, and the extra height of its
 // layer. Left out when its middle is outside the tile, within 1.5 units of a chunk line (a sliver; the shader would put it in the
 // neighbour's chunk), off the map or on water.
-fn emit(layer: &Layer, out: &mut Vec<TreeInst>, ox: f64, oy: f64, cx: f64, cy: f64, ux: f64, uy: f64, hl: f64, hw: f64, col: [u8; 3], extra: f64) {
+fn emit(layer: &Layer, out: &mut Vec<TreeInst>, ox: f64, oy: f64, cx: f64, cy: f64, ux: f64, uy: f64, hl: f64, hw: f64, col: [u8; 3], extra: f64, area: bool) {
     if cx < ox || cx >= ox + TILE_GU || cy < oy || cy >= oy + TILE_GU {
         return;
     }
@@ -72,7 +77,7 @@ fn emit(layer: &Layer, out: &mut Vec<TreeInst>, ox: f64, oy: f64, cx: f64, cy: f
     if fx < 1.5 || fx > CHUNK - 1.5 || fy < 1.5 || fy > CHUNK - 1.5 || hl < 1.5 || hw < 1.5 {
         return;
     }
-    let hlq = ((hl + OVERLAP) / DIM_STEP).ceil().max(1.0).min(255.0);
+    let hlq = ((hl + OVERLAP) / DIM_STEP).ceil().max(1.0).min(127.0); // the byte's top bit says `area`
     let hwq = ((hw + OVERLAP) / DIM_STEP).ceil().max(1.0).min(255.0);
     let hlr = hlq * DIM_STEP;
     let hwr = hwq * DIM_STEP;
@@ -112,11 +117,12 @@ fn emit(layer: &Layer, out: &mut Vec<TreeInst>, ox: f64, oy: f64, cx: f64, cy: f
     let xq = ((cx - ox) / POS_STEP + 0.5).floor().max(0.0).min(4095.0) as u32;
     let zq = ((cy - oy) / POS_STEP + 0.5).floor().max(0.0).min(4095.0) as u32;
     let wc = hwq as u32;
+    let flag: u32 = if area { 128 } else { 0 };
     out.push(TreeInst {
         x: (xq + (wc % 16) * 4096) as u16,
         z: (zq + (wc / 16) * 4096) as u16,
         y: yq as u16,
-        w: ((turn as u32) * 256 + (hlq as u32)) as u16,
+        w: ((turn as u32) * 256 + (hlq as u32) + flag) as u16,
         r: col[0],
         g: col[1],
         b: col[2],
@@ -124,8 +130,9 @@ fn emit(layer: &Layer, out: &mut Vec<TreeInst>, ox: f64, oy: f64, cx: f64, cy: f
     });
 }
 
-// A rectangle along the axes (x0, y0)-(x1, y1), cut by the tile and the chunk lines: one strip for each chunk it is in.
-fn rect_axis(layer: &Layer, out: &mut Vec<TreeInst>, ox: f64, oy: f64, x0: f64, x1: f64, y0: f64, y1: f64, col: [u8; 3], extra: f64) {
+// A rectangle along the axes (x0, y0)-(x1, y1), cut by the tile and the chunk lines: one strip for each chunk it is in. The strips'
+// long axis is the road's (`along_x`), also where a cut leaves a piece shorter than the road is wide: tree.vert widens across it.
+fn rect_axis(layer: &Layer, out: &mut Vec<TreeInst>, ox: f64, oy: f64, x0: f64, x1: f64, y0: f64, y1: f64, along_x: bool, col: [u8; 3], extra: f64) {
     let a0 = x0.max(ox);
     let a1 = x1.min(ox + TILE_GU);
     let b0 = y0.max(oy);
@@ -150,10 +157,10 @@ fn rect_axis(layer: &Layer, out: &mut Vec<TreeInst>, ox: f64, oy: f64, x0: f64, 
             }
             let w = s1 - s0;
             let h = t1 - t0;
-            if w >= h {
-                emit(layer, out, ox, oy, (s0 + s1) * 0.5, (t0 + t1) * 0.5, 1.0, 0.0, w * 0.5, h * 0.5, col, extra);
+            if along_x {
+                emit(layer, out, ox, oy, (s0 + s1) * 0.5, (t0 + t1) * 0.5, 1.0, 0.0, w * 0.5, h * 0.5, col, extra, false);
             } else {
-                emit(layer, out, ox, oy, (s0 + s1) * 0.5, (t0 + t1) * 0.5, 0.0, 1.0, h * 0.5, w * 0.5, col, extra);
+                emit(layer, out, ox, oy, (s0 + s1) * 0.5, (t0 + t1) * 0.5, 0.0, 1.0, h * 0.5, w * 0.5, col, extra, false);
             }
         }
     }
@@ -210,7 +217,7 @@ fn strip_line(layer: &Layer, out: &mut Vec<TreeInst>, ox: f64, oy: f64, ax: f64,
             let a = t0 + seg * (j as f64) / (n as f64);
             let b = t0 + seg * ((j + 1) as f64) / (n as f64);
             let m = (a + b) * 0.5;
-            emit(layer, out, ox, oy, ax + ux * m, ay + uy * m, ux, uy, (b - a) * 0.5, hw, col, extra);
+            emit(layer, out, ox, oy, ax + ux * m, ay + uy * m, ux, uy, (b - a) * 0.5, hw, col, extra, false);
         }
     }
 }
@@ -229,7 +236,7 @@ fn cells(layer: &Layer, out: &mut Vec<TreeInst>, ox: f64, oy: f64, cx: f64, cy: 
         for i in 0..nu {
             let u = -hl + cl * (2.0 * (i as f64) + 1.0);
             let v = -hw + cw * (2.0 * (j as f64) + 1.0);
-            emit(layer, out, ox, oy, cx + ux * u - uy * v, cy + uy * u + ux * v, ux, uy, cl, cw, col, extra);
+            emit(layer, out, ox, oy, cx + ux * u - uy * v, cy + uy * u + ux * v, ux, uy, cl, cw, col, extra, true);
         }
     }
 }
@@ -238,8 +245,28 @@ fn rgb(c: Color) -> [u8; 3] {
     [c.r, c.g, c.b]
 }
 
+// A runway's centre dashes and threshold bars, where airfield.rs has them (not the edge markers: a metre each, too small out here).
+fn markings(layer: &Layer, out: &mut Vec<TreeInst>, ox: f64, oy: f64, af: &Airfield, col: [u8; 3]) {
+    let mut u = -HALF_LEN + 1000.0;
+    while u + 800.0 < HALF_LEN - 1000.0 {
+        let a = af.world(u, 0.0);
+        let b = af.world(u + 800.0, 0.0);
+        strip_line(layer, out, ox, oy, a.0, a.1, b.0, b.1, 30.0, col, LIFT_MARK);
+        u += 2000.0;
+    }
+    for end in 0..2 {
+        let (u0, u1) = if end == 0 { (-HALF_LEN + 200.0, -HALF_LEN + 700.0) } else { (HALF_LEN - 700.0, HALF_LEN - 200.0) };
+        for q in 0..6 {
+            let v = ((q as f64) - 2.5) * 200.0;
+            let a = af.world(u0, v);
+            let b = af.world(u1, v);
+            strip_line(layer, out, ox, oy, a.0, a.1, b.0, b.1, 40.0, col, LIFT_MARK);
+        }
+    }
+}
+
 // The strips of tile (tx, ty), appended to `out` (cleared first). `roads` false leaves the streets and country roads out and keeps the
-// airfields' surfaces (the far tiles, where only what a pilot looks for is drawn). `cache` is the world's, as for the houses.
+// airfields' surfaces, without their markings (the far tiles, where only what a pilot looks for is drawn). `cache` is the world's, as for the houses.
 pub fn build_tile(seed: &Seed, cache: &mut Cache, layer: &Layer, pal: &Pal, tx: i32, ty: i32, roads: bool, out: &mut Vec<TreeInst>) {
     out.clear();
     let ox = (tx as f64) * TILE_GU;
@@ -261,6 +288,10 @@ pub fn build_tile(seed: &Seed, cache: &mut Cache, layer: &Layer, pal: &Pal, tx: 
         if af.has_track[m] {
             let t = af.track[m];
             strip_line(layer, out, ox, oy, t[0], t[1], t[2], t[3], TRACK_HW, rgb(pal.track), 0.0);
+        }
+        // the markings only as far as the roads: further out the shader's widening would whiten the runway
+        if roads {
+            markings(layer, out, ox, oy, &af, rgb(pal.marker));
         }
     }
     if !roads {
@@ -290,7 +321,8 @@ pub fn build_tile(seed: &Seed, cache: &mut Cache, layer: &Layer, pal: &Pal, tx: 
         if sx.max(ex) + ROAD_HW < ox || sx.min(ex) - ROAD_HW >= x1 || sy.max(ey) + ROAD_HW < oy || sy.min(ey) - ROAD_HW >= y1 {
             continue;
         }
-        rect_axis(layer, out, ox, oy, sx.min(ex) - ROAD_HW, sx.max(ex) + ROAD_HW, sy.min(ey) - ROAD_HW, sy.max(ey) + ROAD_HW, asphalt, LIFT_ASPHALT);
+        let along_x = s[0] != s[2];
+        rect_axis(layer, out, ox, oy, sx.min(ex) - ROAD_HW, sx.max(ex) + ROAD_HW, sy.min(ey) - ROAD_HW, sy.max(ey) + ROAD_HW, along_x, asphalt, LIFT_ASPHALT);
     }
 
     // an organic town's streets, junction discs and gate stubs (there is no lattice inside the town's circle)
@@ -314,7 +346,7 @@ pub fn build_tile(seed: &Seed, cache: &mut Cache, layer: &Layer, pal: &Pal, tx: 
                     continue;
                 }
                 let h = n.hw * 1.0196 * NODE_SHARE;
-                rect_axis(layer, out, ox, oy, n.x - h, n.x + h, n.y - h, n.y + h, asphalt, LIFT_ASPHALT);
+                rect_axis(layer, out, ox, oy, n.x - h, n.x + h, n.y - h, n.y + h, true, asphalt, LIFT_ASPHALT);
             }
             for m in 0..plan.gates.len() {
                 let g = plan.gates[m];
