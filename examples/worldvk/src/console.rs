@@ -2,6 +2,7 @@
 // open the game sees no keys and no mouse, but goes on. FANG_CMD="tp town; time 21:00" runs commands before the first frame, in any mode.
 
 use fang::color::Color;
+use fang::math::{atan2, cos, sin};
 use fangvk::gpu::Gpu;
 use fangvk::typing;
 use worldlib::game::Game;
@@ -111,7 +112,7 @@ impl Console {
                     self.say(HELP[i]);
                 }
                 if game.survival.is_some() {
-                    self.say("give ITEM [N]   heal   night   fly   (survival)");
+                    self.say("give ITEM [N]   heal   night   zombies [N]   fly   (survival)");
                 }
             }
             "heli" | "plane" => {
@@ -161,6 +162,19 @@ impl Console {
                 if !s.clock.set(rest) {
                     self.say("time HH:MM");
                 }
+                return true;
+            }
+            if word == "zombies" {
+                // walkers in front of the figure, or of the car it drives, and they come
+                let count = if rest.is_empty() { 6 } else { rest.parse::<usize>().unwrap_or(0).min(40) };
+                let mut yaw = s.player.yaw;
+                if let Some(cars) = &game.cars {
+                    if let Some(d) = &cars.driven {
+                        yaw = atan2(-cos(d.state.angle as f32), -sin(d.state.angle as f32));
+                    }
+                }
+                s.foes_hunters(&game.world, s.player.x, s.player.y, yaw, count);
+                self.say(&format!("{} zombies", count));
                 return true;
             }
             if let Some(said) = s.command(word, rest) {

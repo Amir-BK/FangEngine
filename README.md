@@ -495,7 +495,8 @@ Release the controls to hover before landing. After a crash, **F** resets the ai
 With `FANG_SURVIVAL=1` (off by default, and then every frame is as before) the town becomes a single-player survival game:
 search houses for food, water and weapons by day, and live through the pack that comes for you every night. The rules are ported
 from ZombieGame and compared with its JavaScript. `tools\survive.cmd` starts it on Windows; `tools/check-survival.sh` plays a whole
-life by script with three compilers' builds and compares the text. Design, keys and what is missing: [docs/design/survival.md](docs/design/survival.md).
+life by script with three compilers' builds and compares the text. Whoever is shot, clubbed or run over falls as a ragdoll
+(`worldlib/src/ragdoll.rs`). Design, keys and what is missing: [docs/design/survival.md](docs/design/survival.md).
 
 ### Walk-in houses
 
