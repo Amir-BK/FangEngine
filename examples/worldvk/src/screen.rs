@@ -111,8 +111,17 @@ impl Screen {
                     if rd.stall_warning && (f.frame / 8) % 2 == 0 {
                         banner(gpu, 0.5 * h + 70.0 * u, 34.0 * u, RED, "STALL");
                     }
-                    if game.in_helicopter() && rd.on_ground {
-                        banner(gpu, 0.5 * h + 120.0 * u, 18.0 * u, WHITE, if rd.rpm < 315.0 { "Rotor starting" } else { "Hold Shift to lift off" });
+                    if game.in_helicopter() {
+                        if let Some(hs) = f.plane.heli {
+                            if hs.vrs > 0.35 && (f.frame / 8) % 2 == 0 {
+                                banner(gpu, 0.5 * h + 70.0 * u, 28.0 * u, RED, "VORTEX RING - PITCH FORWARD");
+                            } else if !rd.on_ground && rd.rpm < 295.0 && (f.frame / 8) % 2 == 0 {
+                                banner(gpu, 0.5 * h + 70.0 * u, 28.0 * u, Color { r: 255, g: 176, b: 40 }, "LOW ROTOR RPM");
+                            }
+                        }
+                        if rd.on_ground {
+                            banner(gpu, 0.5 * h + 120.0 * u, 18.0 * u, WHITE, if rd.rpm < 315.0 { "Rotor starting" } else { "Hold Shift to lift off  (B auto-hover)" });
+                        }
                     }
                     if f.player.parking {
                         banner(gpu, 0.5 * h + 120.0 * u, 18.0 * u, WHITE, "Parking brake: throttle up or tap Space");
@@ -146,9 +155,9 @@ impl Screen {
             return;
         }
         if game.in_helicopter() {
-            keys(gpu, u, shown, &["WASD", "move", "Q E", "turn", "Shift", "climb", "Ctrl", "descend", "V", "view", "F", "leave"]);
+            keys(gpu, u, shown, &["W S A D", "cyclic", "Q E", "pedals", "Shift Ctrl", "collective", "B", "auto-hover", "V", "view", "F", "leave"]);
         } else if self.mode == PLANE {
-            keys(gpu, u, shown, &["W S", "pitch", "A D", "roll", "Q E", "rudder", "Shift Ctrl", "throttle", "Space", "brakes", "F", "leave", ".", "time", "Tab", "info"]);
+            keys(gpu, u, shown, &["W S", "pitch", "A D", "roll", "Q E", "rudder", "Shift Ctrl", "throttle", "Space", "brakes", "B", "assist", "R", "flaps", "V", "view", "F", "leave"]);
         } else if self.mode == CAR {
             keys(gpu, u, shown, &["W S", "drive and brake", "A D", "steer", "Space", "handbrake", "F", "get out", ".", "time", "Tab", "info"]);
         } else if self.mode == WALK && game.survival.is_some() {

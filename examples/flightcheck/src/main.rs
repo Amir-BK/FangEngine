@@ -9,6 +9,7 @@ use flightlib::pilot::{wings_level, wrap_pi, Phase, Pilot, SpeedHold};
 use flightlib::player::{Keys, Player};
 use flightlib::an2::An2;
 use flightlib::geom::{BOUNDS_MAX, BOUNDS_MIN};
+use flightlib::helicopter::{HeliControls, MIN_FLY_RPM, NOMINAL_RPM};
 use flightlib::model::{CameraKind, Controls, Crash, FlatGround, Plane, Surface, GRAVITY};
 
 struct Report {
@@ -941,6 +942,306 @@ fn check_p6(r: &mut Report) {
     );
 }
 
+// ---------------------------------------------------------------- h: helicopter (ARMA 2 dynamics)
+fn hstep(r: &mut Report, p: &mut Plane, dt: f32, c: &HeliControls, g: &FlatGround) {
+    p.step_helicopter(dt, c, g);
+    if !finite(p) {
+        r.nan_steps += 1;
+    }
+}
+
+// Helper: spool up a helicopter on flat ground until ready, optionally climbing to ~alt m AGL.
+fn heli_ready(r: &mut Report, g: &FlatGround, hover_alt: f32) -> Plane {
+    let mut p = Plane::helicopter(0.0, 0.0, 0.0, 0.0);
+    let dt = 1.0 / 60.0;
+    let mut c = HeliControls::new();
+    for _ in 0..180 {
+        hstep(r, &mut p, dt, &c, g);
+    }
+    if hover_alt > 0.0 {
+        c.auto_hover = true;
+        c.collective = 1.0;
+        for _ in 0..2400 {
+            if p.readouts().altitude_agl >= hover_alt {
+                break;
+            }
+            hstep(r, &mut p, dt, &c, g);
+        }
+        c.collective = 0.0;
+        for _ in 0..180 {
+            hstep(r, &mut p, dt, &c, g);
+        }
+        c.auto_hover = false;
+        hstep(r, &mut p, dt, &c, g);
+    }
+    p
+}
+
+// h1: ground idle & spool-up
+fn check_h1(r: &mut Report) {
+    let g = gnd();
+    let mut p = Plane::helicopter(0.0, 0.0, 0.0, 0.0);
+    let c = HeliControls::new();
+    let dt = 1.0 / 60.0;
+    for _ in 0..600 {
+        hstep(r, &mut p, dt, &c, &g);
+    }
+    let rd = p.readouts();
+    let drift = hdist(&p, 0.0, 0.0);
+    r.check(
+        "h1",
+        rd.on_ground && drift < 0.05 && rd.rpm > MIN_FLY_RPM && !p.crashed(),
+        "helicopter ground idle and spool-up, 10 s",
+        &format!("drift {} m, rpm {}, on_ground {}, crashed {}", fx(drift, 3), fx(rd.rpm, 1), rd.on_ground, p.crashed()),
+    );
+}
+
+// h2: vertical lift and ground effect decay
+fn check_h2(r: &mut Report) {
+    let g = gnd();
+    let mut p = heli_ready(r, &g, 0.0);
+    let ige_low = match p.heli { Some(h) => h.ige, None => 0.0 };
+    let mut c = HeliControls::new();
+    c.collective = 1.0;
+    let dt = 1.0 / 60.0;
+    for _ in 0..360 {
+        hstep(r, &mut p, dt, &c, &g);
+    }
+    let rd = p.readouts();
+    let ige_high = match p.heli { Some(h) => h.ige, None => 1.0 };
+    r.check(
+        "h2",
+        ige_low > 0.7 && rd.altitude_agl > 15.0 && ige_high < 0.05 && !p.crashed(),
+        "helicopter vertical lift and ground effect (IGE) decay",
+        &format!("IGE ground {} -> high {}, agl {} m, vs {} m/s, crashed {}", fx(ige_low, 2), fx(ige_high, 2), fx(rd.altitude_agl, 1), fx(rd.vertical_speed, 1), p.crashed()),
+    );
+}
+
+// h3: manual cyclic forward flight, momentum persistence & ETL
+fn check_h3(r: &mut Report) {
+    let g = gnd();
+    let mut p = heli_ready(r, &g, 40.0);
+    let dt = 1.0 / 60.0;
+    let mut c = HeliControls::new();
+    c.pitch = -0.78;
+    c.collective = 0.15;
+    for _ in 0..300 {
+        hstep(r, &mut p, dt, &c, &g);
+    }
+    let gs_accel = p.readouts().ground_speed_kmh;
+    let etl_peak = match p.heli { Some(h) => h.etl, None => 0.0 };
+    // release all controls: real inertia keeps moving (no arcade hover brake)
+    c = HeliControls::new();
+    for _ in 0..180 {
+        hstep(r, &mut p, dt, &c, &g);
+    }
+    let gs_coast = p.readouts().ground_speed_kmh;
+    r.check(
+        "h3",
+        gs_accel > 60.0 && etl_peak > 0.8 && gs_coast > 25.0 && !p.crashed(),
+        "helicopter manual forward flight, ETL, and momentum persistence",
+        &format!("after 4 s pitch: {} km/h (ETL {}), after 3 s release: {} km/h, crashed {}", fx(gs_accel, 1), fx(etl_peak, 2), fx(gs_coast, 1), p.crashed()),
+    );
+}
+
+// h4: banked turn coordination and vertical lift loss without extra collective
+fn check_h4(r: &mut Report) {
+    let g = gnd();
+    let mut p = heli_ready(r, &g, 100.0);
+    let dt = 1.0 / 60.0;
+    let mut c = HeliControls::new();
+    c.pitch = -0.70;
+    c.collective = 0.10;
+    for _ in 0..300 {
+        hstep(r, &mut p, dt, &c, &g);
+    }
+    // level pitch briefly, note heading and altitude, then bank steeply right with zero extra collective
+    c = HeliControls::new();
+    for _ in 0..60 {
+        hstep(r, &mut p, dt, &c, &g);
+    }
+    let (_, _, hd0) = p.bank_pitch_heading();
+    let alt0 = p.pos.y;
+    let mut turned = 0.0f32;
+    let mut last_hd = hd0;
+    c.roll = 0.90;
+    for _ in 0..240 {
+        hstep(r, &mut p, dt, &c, &g);
+        let (_, _, hd) = p.bank_pitch_heading();
+        turned += wrap_pi(hd - last_hd);
+        last_hd = hd;
+    }
+    let drop = alt0 - p.pos.y;
+    let turn_deg = deg(turned);
+    r.check(
+        "h4",
+        turn_deg > 12.0 && drop > 0.3 && !p.crashed(),
+        "helicopter banked turn coordination and vertical lift loss",
+        &format!("turned {} deg right, descended {} m without added collective, {} km/h", fx(turn_deg, 1), fx(drop, 2), fx(p.readouts().ground_speed_kmh, 0)),
+    );
+}
+
+// h5: collective-to-yaw torque coupling, pedal yaw authority, and RPM governor droop
+fn check_h5(r: &mut Report) {
+    let g = gnd();
+    let dt = 1.0 / 60.0;
+    // torque coupling and RPM droop at full collective
+    let mut p = heli_ready(r, &g, 35.0);
+    let (_, _, hd0) = p.bank_pitch_heading();
+    let mut c = HeliControls::new();
+    c.collective = 1.0;
+    let mut min_rpm = 999.0f32;
+    let mut yaw_sum = 0.0f32;
+    let mut last_hd = hd0;
+    for _ in 0..240 {
+        hstep(r, &mut p, dt, &c, &g);
+        if p.rpm < min_rpm {
+            min_rpm = p.rpm;
+        }
+        let (_, _, hd) = p.bank_pitch_heading();
+        yaw_sum += wrap_pi(hd - last_hd);
+        last_hd = hd;
+    }
+    let torque_yaw_deg = deg(yaw_sum);
+    // pedal yaw left and right
+    let mut pl = heli_ready(r, &g, 35.0);
+    let mut pr = pl;
+    let (_, _, hdl0) = pl.bank_pitch_heading();
+    let mut cl = HeliControls::new();
+    cl.yaw = -1.0;
+    let mut cr = HeliControls::new();
+    cr.yaw = 1.0;
+    let mut yl = 0.0f32;
+    let mut yr = 0.0f32;
+    let mut ll = hdl0;
+    let mut lr = hdl0;
+    for _ in 0..90 {
+        hstep(r, &mut pl, dt, &cl, &g);
+        hstep(r, &mut pr, dt, &cr, &g);
+        let (_, _, hl) = pl.bank_pitch_heading();
+        let (_, _, hr) = pr.bank_pitch_heading();
+        yl += wrap_pi(hl - ll);
+        yr += wrap_pi(hr - lr);
+        ll = hl;
+        lr = hr;
+    }
+    let left_deg = deg(yl);
+    let right_deg = deg(yr);
+    r.check(
+        "h5",
+        torque_yaw_deg > 2.0 && min_rpm < NOMINAL_RPM - 0.5 && min_rpm > 295.0 && left_deg < -30.0 && right_deg > 30.0,
+        "helicopter collective torque yaw, governor droop, and pedal authority",
+        &format!("torque yaw {} deg right, min rpm {} (nom {}), pedal L {} / R {} deg", fx(torque_yaw_deg, 1), fx(min_rpm, 1), fx(NOMINAL_RPM, 0), fx(left_deg, 1), fx(right_deg, 1)),
+    );
+}
+
+// h6: vortex ring state onset and forward-cyclic recovery
+fn check_h6(r: &mut Report) {
+    let g = gnd();
+    let mut p = heli_ready(r, &g, 190.0);
+    let dt = 1.0 / 60.0;
+    // drop vertically at low airspeed to build steep sink
+    let mut c = HeliControls::new();
+    c.collective = -1.0;
+    for _ in 0..150 {
+        hstep(r, &mut p, dt, &c, &g);
+    }
+    // pull collective while still sinking vertically -> settles into VRS
+    c.collective = 0.7;
+    let mut max_vrs = 0.0f32;
+    let mut worst_vy = 0.0f32;
+    for _ in 0..180 {
+        hstep(r, &mut p, dt, &c, &g);
+        if let Some(h) = p.heli {
+            if h.vrs > max_vrs {
+                max_vrs = h.vrs;
+            }
+        }
+        if p.vel.y < worst_vy {
+            worst_vy = p.vel.y;
+        }
+    }
+    // recover by pitching forward to fly out of downwash, then level off and climb away
+    c.pitch = -0.80;
+    c.collective = 0.90;
+    for _ in 0..180 {
+        hstep(r, &mut p, dt, &c, &g);
+    }
+    c.pitch = 0.0;
+    c.collective = 0.90;
+    for _ in 0..150 {
+        hstep(r, &mut p, dt, &c, &g);
+    }
+    let rec_vrs = match p.heli { Some(h) => h.vrs, None => 1.0 };
+    let rec_gs = p.readouts().ground_speed_kmh;
+    let rec_vy = p.vel.y;
+    r.check(
+        "h6",
+        max_vrs > 0.3 && rec_gs > 35.0 && rec_vrs < 0.05 && rec_vy > 0.0 && !p.crashed(),
+        "helicopter vortex ring state (VRS) onset and forward-cyclic recovery",
+        &format!("peak VRS {}, worst sink {} m/s; recovered to {} km/h, VRS {}, vs {} m/s, agl {} m, crashed {}", fx(max_vrs, 2), fx(worst_vy, 1), fx(rec_gs, 1), fx(rec_vrs, 2), fx(rec_vy, 1), fx(p.readouts().altitude_agl, 1), p.crashed()),
+    );
+}
+
+// h7: auto-hover stabilization, gentle skid landing, hard landing and water crash
+fn check_h7(r: &mut Report) {
+    let g = gnd();
+    let mut p = heli_ready(r, &g, 40.0);
+    let dt = 1.0 / 60.0;
+    // accelerate forward to ~25 m/s
+    let mut c = HeliControls::new();
+    c.pitch = -0.78;
+    c.collective = 0.15;
+    for _ in 0..300 {
+        hstep(r, &mut p, dt, &c, &g);
+    }
+    let gs0 = p.readouts().ground_speed_kmh;
+    // enable auto-hover and wait for arrest
+    c = HeliControls::new();
+    c.auto_hover = true;
+    for _ in 0..600 {
+        hstep(r, &mut p, dt, &c, &g);
+    }
+    let v_hover = (p.vel.x * p.vel.x + p.vel.z * p.vel.z).sqrt();
+    // gentle landing in auto-hover
+    c.collective = -1.0;
+    for _ in 0..1200 {
+        hstep(r, &mut p, dt, &c, &g);
+        if p.readouts().on_ground {
+            break;
+        }
+    }
+    let landed_ok = p.readouts().on_ground && !p.crashed();
+    // hard vertical drop
+    let mut q = heli_ready(r, &g, 40.0);
+    let mut cq = HeliControls::new();
+    cq.collective = -1.0;
+    for _ in 0..600 {
+        hstep(r, &mut q, dt, &cq, &g);
+        if q.crashed() {
+            break;
+        }
+    }
+    // water touchdown
+    let w = FlatGround::new(0.0, Surface::Water);
+    let mut s = heli_ready(r, &g, 8.0);
+    let mut cs = HeliControls::new();
+    cs.auto_hover = true;
+    cs.collective = -1.0;
+    for _ in 0..600 {
+        hstep(r, &mut s, dt, &cs, &w);
+        if s.crashed() {
+            break;
+        }
+    }
+    r.check(
+        "h7",
+        gs0 > 60.0 && v_hover < 0.25 && landed_ok && q.crash_reason() == Crash::HardLanding && s.crash_reason() == Crash::Water,
+        "helicopter auto-hover arrest, skid landing, hard landing and water crash",
+        &format!("from {} km/h -> hover {} m/s, landed ok {}, drop {}, water {}", fx(gs0, 0), fx(v_hover, 2), landed_ok, q.crash_reason().name(), s.crash_reason().name()),
+    );
+}
+
 fn main() {
     let mut r = Report { fails: 0, nan_steps: 0 };
     check_m(&mut r);
@@ -961,6 +1262,13 @@ fn main() {
     check_p4(&mut r);
     check_p5(&mut r);
     check_p6(&mut r);
+    check_h1(&mut r);
+    check_h2(&mut r);
+    check_h3(&mut r);
+    check_h4(&mut r);
+    check_h5(&mut r);
+    check_h6(&mut r);
+    check_h7(&mut r);
     if r.fails == 0 {
         println!("ALL PASS");
     } else {

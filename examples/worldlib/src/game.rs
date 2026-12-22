@@ -1287,7 +1287,7 @@ impl Game {
             }
         }
         if self.in_helicopter() {
-            push_label(out, 8 * s, height - 12 * s, s, "WASD MOVE  Q/E TURN  SHIFT/CTRL CLIMB/DESCEND  V VIEW  F EXIT");
+            push_label(out, 8 * s, height - 12 * s, s, "W/S A/D CYCLIC  Q/E PEDALS  SHIFT/CTRL COLLECTIVE  B AUTO-HOVER  V VIEW  F EXIT");
         } else if aboard {
             push_label(out, 8 * s, height - 12 * s, s, "W/S PITCH  A/D ROLL  Q/E RUDDER  SHIFT/CTRL THROTTLE  SPACE BRAKES  R FLAPS  V VIEW  B ASSIST  F EXIT");
         } else if driving {
@@ -1399,9 +1399,42 @@ fn flight_hud(f: &Flight, width: i32, height: i32, s: i32, out: &mut Vec<HudText
     x = push_label(out, x, y1, s, "G");
     push_value_text(out, x, y1, s, &flight::tenths(rd.g_load));
     if f.helicopter.is_some() && !f.plane.crashed() {
-        let x = push_label(out, 8 * s, y2, s, "ROTOR RPM");
-        let x = push_value(out, x, y2, s, round_i32(rd.rpm));
-        push_label(out, x, y2, s, if rd.rpm < 315.0 { "STARTING" } else if rd.on_ground { "SHIFT TO LIFT" } else { "RELEASE TO HOVER" });
+        let mut x2 = push_label(out, 8 * s, y2, s, "COL");
+        if let Some(h) = f.plane.heli {
+            x2 = push_value(out, x2, y2, s, round_i32(h.collective * 100.0));
+            x2 = push_label(out, x2, y2, s, "TRQ");
+            x2 = push_value(out, x2, y2, s, round_i32(h.torque * 100.0));
+            x2 = push_label(out, x2, y2, s, "RPM");
+            x2 = push_value(out, x2, y2, s, round_i32(rd.rpm));
+            if h.auto_hover {
+                x2 = push_label(out, x2, y2, s, "AUTO-HOVER");
+            }
+            if h.ige > 0.35 && !rd.on_ground {
+                x2 = push_label(out, x2, y2, s, "IGE");
+            }
+            if h.etl > 0.6 {
+                x2 = push_label(out, x2, y2, s, "ETL");
+            }
+            if h.vrs > 0.25 {
+                out.push(HudText { x: x2 + s, y: y2 + s, scale: s, color: shadow(), text: "VRS".to_string() });
+                out.push(HudText { x: x2, y: y2, scale: s, color: Color::rgb(255, 70, 60), text: "VRS".to_string() });
+                x2 += font::text_width("VRS", s) + 6 * s;
+            }
+            if rd.rpm < flightlib::helicopter::MIN_FLY_RPM {
+                x2 = push_label(out, x2, y2, s, "STARTING");
+            } else if rd.on_ground {
+                x2 = push_label(out, x2, y2, s, "SHIFT TO LIFT");
+            }
+        } else {
+            x2 = push_label(out, x2, y2, s, "RPM");
+            x2 = push_value(out, x2, y2, s, round_i32(rd.rpm));
+        }
+        let cam = match f.cam_kind {
+            CameraKind::Chase => "CHASE",
+            CameraKind::Cockpit => "COCKPIT",
+            CameraKind::FlyBy => "FLY-BY",
+        };
+        push_label(out, x2, y2, s, cam);
         return;
     }
     let mut x2 = push_label(out, 8 * s, y2, s, "THR");

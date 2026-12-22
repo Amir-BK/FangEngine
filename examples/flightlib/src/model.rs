@@ -16,7 +16,7 @@
 // lifts during the take-off roll and at the stall), engine torque, ground effect, three wheels as spring dampers with rolling,
 // braking and side friction (deadbeat, so a parked plane really stands still), a steerable tail wheel, and crash detection.
 
-use fang::math::{atan2, clamp, Mat4, Quat, Vec3, PI};
+use fang::math::{atan2, clamp, cos, sin, Mat4, Quat, Vec3, PI};
 
 use crate::an2::{self, Pose, Surfaces};
 use crate::geom::*;
@@ -241,7 +241,7 @@ pub struct Plane {
     prev_pos: Vec3, // `pos` and `att` before the last substep, for what is drawn
     prev_att: Quat,
     ground_below: f32,
-    rotor_angles: Option<Vec3>, // pitch, heading, bank in assisted helicopter flight
+    pub heli: Option<crate::helicopter::HeliState>,
     cam_pos: Vec3,
     cam_dir: Vec3,
     fly_pos: Vec3,
@@ -348,7 +348,7 @@ impl Plane {
             prev_pos: pos,
             prev_att: attitude(heading, 0.0, 0.0),
             ground_below: pos.y,
-            rotor_angles: None,
+            heli: None,
             cam_pos: pos,
             cam_dir: Vec3::new(0.0, 0.0, -1.0),
             fly_pos: pos,
@@ -438,67 +438,283 @@ impl Plane {
 
     pub fn helicopter(x: f32, z: f32, heading: f32, ground: f32) -> Plane {
         let mut p = Plane::blank(Vec3::new(x, ground + crate::helicopter::SKID, z), heading);
-        p.rotor_angles = Some(Vec3::new(0.0, heading, 0.0));
+        p.heli = Some(crate::helicopter::HeliState::new());
         p.ground_below = ground;
-        p.wheel_load[0] = MASS * GRAVITY;
+        p.wheel_load[0] = crate::helicopter::MASS * GRAVITY;
         p.rpm = 0.0;
+        p.power = 0.0;
+        p.throttle = 0.0;
         p.snap_cameras();
         p
     }
 
-    // Assisted cyclic and collective. Tilt gives horizontal acceleration, releasing the controls
-    // damps translation into a hover. The governor holds rotor speed independently of collective.
-    pub fn step_helicopter<G: Ground>(&mut self, dt: f32, cyclic: Vec3, yaw: f32, ground: &G) {
+    // ARMA 2-style rotorcraft flight model: collective pitch with governor torque droop,
+    // cyclic pitch/roll attitude with inertia and gentle damping, ground effect (IGE),
+    // effective translational lift (ETL), tail-rotor anti-torque coupling & weathervaning,
+    // vortex ring state (VRS / settling with power) with forward-cyclic recovery,
+    // and toggleable Auto-Hover assist. Fixed 120 Hz substeps.
+    pub fn step_helicopter<G: Ground>(&mut self, dt: f32, c: &crate::helicopter::HeliControls, ground: &G) {
+        if let Some(mut h) = self.heli {
+            if !self.crashed() {
+                if !h.skid_contact && !c.auto_hover && c.trim_notches != 0 {
+                    h.collective_trim = clamp(h.collective_trim + 0.03 * clamp(c.trim_notches as f32, -20.0, 20.0), -0.25, 0.25);
+                }
+                h.auto_hover = c.auto_hover;
+                self.heli = Some(h);
+            }
+        } else {
+            return;
+        }
         self.acc += dt.max(0.0).min(5.0);
-        while self.acc >= STEP {
+        let mut n = 0;
+        while self.acc >= STEP && n < 600 {
             self.acc -= STEP;
+            n += 1;
             self.hold_drawn();
             if self.crashed() {
+                self.time += STEP;
                 continue;
             }
+            let mut h = match self.heli {
+                Some(x) => x,
+                None => return,
+            };
             self.time += STEP;
-            self.rpm = approach(self.rpm, 327.0, 160.0 * STEP);
-            self.prop_angle += self.rpm * (2.0 * PI / 60.0) * STEP;
+
+            // ---- geometry and airspeed
+            let rho = self.rho();
+            let sigma = rho / RHO0;
+            let vrel = self.vel - self.wind;
+            let vb = self.att.conjugate().rotate(vrel);
+            let u_fwd = (-vb.z).max(0.0);
+            let v_horiz = (vrel.x * vrel.x + vrel.z * vrel.z).sqrt();
+            let (bank, pitch, _hd) = self.bank_pitch_heading();
+            let up = self.att.rotate(Vec3::new(0.0, 1.0, 0.0));
+            let agl = (self.pos.y - self.ground_below - crate::helicopter::SKID).max(0.0);
+            let airborne = !h.skid_contact && self.wheel_load[0] < 1.0;
+
+            // ---- Ground Effect (IGE) and Effective Translational Lift (ETL)
+            let ige_lin = clamp(1.0 - agl / crate::helicopter::ROTOR_DIAM, 0.0, 1.0);
+            h.ige = ige_lin * ige_lin;
+            let etl_u = clamp((v_horiz - 4.0) / 11.0, 0.0, 1.0);
+            h.etl = etl_u * etl_u * (3.0 - 2.0 * etl_u);
+
+            // ---- Vortex Ring State (settling with power)
+            let vrs_target = if airborne && agl > 4.0 && v_horiz < 9.0 && self.vel.y < -4.2 && h.collective > 0.38 {
+                let sink_f = clamp((-self.vel.y - 4.2) / 4.0, 0.0, 1.0);
+                let slow_f = clamp((9.0 - v_horiz) / 5.5, 0.0, 1.0);
+                let col_f = clamp((h.collective - 0.38) / 0.35, 0.0, 1.0);
+                sink_f * slow_f * (0.45 + 0.55 * col_f)
+            } else {
+                0.0
+            };
+            let vrs_rate = if vrs_target > h.vrs { 1.15 } else { 2.4 };
+            h.vrs = approach(h.vrs, vrs_target, vrs_rate * STEP);
+
+            // ---- collective control (manual with wheel trim, or auto-hover)
+            let ready = self.rpm >= crate::helicopter::MIN_FLY_RPM;
+            let col_in = clamp(c.collective, -1.0, 1.0);
+            let hover_col = crate::helicopter::HOVER_COLLECTIVE;
+            if !ready {
+                h.collective_cmd = 0.0;
+            } else if h.auto_hover {
+                h.collective_trim = 0.0;
+                if !airborne && col_in <= 0.0 {
+                    h.collective_cmd = approach(h.collective_cmd, 0.0, 1.2 * STEP);
+                } else {
+                    let target_vy = if col_in > 0.0 { col_in * 6.5 } else { col_in * 3.8 };
+                    let env = (1.0 + 0.15 * h.ige) * (1.0 + 0.16 * h.etl) * up.y.max(0.5);
+                    let base_c = clamp(hover_col / env, 0.22, 0.72);
+                    h.collective_cmd = clamp(base_c + clamp((target_vy - self.vel.y) * 0.14, -0.45, 0.48), 0.0, 1.0);
+                }
+            } else if !airborne {
+                h.collective_trim = 0.0;
+                if col_in > 0.0 {
+                    h.collective_cmd = approach(h.collective_cmd, 1.0, 0.90 * STEP);
+                } else {
+                    h.collective_cmd = approach(h.collective_cmd, 0.0, 0.85 * STEP);
+                }
+            } else {
+                let neutral = clamp(hover_col + h.collective_trim, 0.22, 0.80);
+                if col_in > 0.0 {
+                    h.collective_cmd = approach(h.collective_cmd, 1.0, 0.85 * col_in * STEP);
+                } else if col_in < 0.0 {
+                    h.collective_cmd = approach(h.collective_cmd, 0.0, 0.85 * (-col_in) * STEP);
+                } else {
+                    h.collective_cmd = approach(h.collective_cmd, neutral, 0.65 * STEP);
+                }
+            }
+            h.collective = approach(h.collective, h.collective_cmd, 3.2 * STEP);
+
+            // ---- rotor RPM, governor, torque load & droop
+            let nom_rpm = crate::helicopter::NOMINAL_RPM;
+            h.torque = clamp(0.14 + 0.98 * h.collective * h.collective * (1.0 - 0.14 * h.etl) * (0.4 + 0.6 * sigma), 0.0, 1.25);
+            if self.rpm < 290.0 {
+                self.rpm = approach(self.rpm, nom_rpm, 160.0 * STEP);
+            } else {
+                let droop = if h.torque > 0.96 { 45.0 * (h.torque - 0.96) } else { 0.0 };
+                let autorot = if h.collective < 0.25 && self.vel.y < -3.0 { clamp((-self.vel.y - 3.0) * 1.5, 0.0, 8.0) } else { 0.0 };
+                let rpm_target = clamp(nom_rpm - droop + autorot, 250.0, 342.0);
+                let rpm_rate = if rpm_target < self.rpm { 22.0 } else { 42.0 };
+                self.rpm = approach(self.rpm, rpm_target, rpm_rate * STEP);
+            }
+            let d_angle = self.rpm * (2.0 * PI / 60.0) * STEP;
+            self.prop_angle += d_angle;
             if self.prop_angle > 2.0 * PI {
                 self.prop_angle -= 2.0 * PI;
             }
-            let ready = self.rpm >= 315.0;
-            let airborne = self.wheel_load[0] == 0.0;
-            let angles = self.rotor_angles.unwrap_or(Vec3::ZERO);
-            let mut tilt = Vec3::ZERO;
-            let mut turn = 0.0;
-            if ready && airborne {
-                tilt = cyclic * 0.38;
-                turn = yaw * 1.15;
+            h.rotor_phase += d_angle;
+            if h.rotor_phase > 2.0 * PI * 64.0 {
+                h.rotor_phase -= 2.0 * PI * 64.0;
             }
-            self.omega.y = approach(self.omega.y, -turn, 3.4 * STEP);
-            let roll = angles.z + (tilt.x - angles.z) * (4.5 * STEP);
-            let nose = angles.x + (tilt.z - angles.x) * (4.5 * STEP);
-            let heading = crate::pilot::wrap_pi(angles.y - self.omega.y * STEP);
-            self.rotor_angles = Some(Vec3::new(nose, heading, roll));
-            self.att = attitude(heading, nose, roll);
-            let up = self.att.rotate(Vec3::new(0.0, 1.0, 0.0));
-            let target = if ready { cyclic.y * (if cyclic.y > 0.0 { 7.0 } else { 3.9 }) } else { 0.0 };
-            let lift = (GRAVITY + clamp((target - self.vel.y) * 3.5, -6.0, 6.0)) / up.y;
-            self.g_load = lift / GRAVITY;
-            let friction = if cyclic.x == 0.0 && cyclic.z == 0.0 { 1.55 } else { 0.13 };
-            let drag = Vec3::new(self.vel.x * friction, GRAVITY, self.vel.z * friction);
-            self.vel = self.vel + (up * lift - drag) * STEP;
+
+            // ---- cyclic and pedal attitude dynamics
+            let cyc_p = clamp(c.pitch, -1.0, 1.0);
+            let cyc_r = clamp(c.roll, -1.0, 1.0);
+            let ped = clamp(c.yaw, -1.0, 1.0);
+            self.elev = approach(self.elev, cyc_p, 6.0 * STEP);
+            self.ail = approach(self.ail, cyc_r, 6.0 * STEP);
+            self.rud = approach(self.rud, ped, 6.0 * STEP);
+            let nr = self.rpm / nom_rpm;
+            let auth = if ready { clamp(nr * nr, 0.4, 1.15) } else { 0.0 };
+            let q_pitch = self.omega.x;
+            let p_roll = -self.omega.z;
+            let r_yaw = -self.omega.y;
+            let pitch_acc;
+            let roll_acc;
+            let yaw_acc;
+            if !airborne {
+                pitch_acc = -10.0 * pitch - 6.0 * q_pitch;
+                roll_acc = -10.0 * bank - 6.0 * p_roll;
+                yaw_acc = -5.0 * r_yaw + (if ready { 0.35 * self.rud } else { 0.0 });
+            } else if h.auto_hover {
+                let fwd_w = self.att.rotate(Vec3::new(0.0, 0.0, -1.0));
+                let mut fh = Vec3::new(fwd_w.x, 0.0, fwd_w.z);
+                if fh.length_sq() < 1.0e-6 {
+                    fh = Vec3::new(0.0, 0.0, -1.0);
+                } else {
+                    fh = fh.normalized();
+                }
+                let rt = Vec3::new(-fh.z, 0.0, fh.x);
+                let v_fwd_h = self.vel.dot(fh);
+                let v_rt_h = self.vel.dot(rt);
+                let want_fwd = -self.elev * 9.0;
+                let want_rt = self.ail * 9.0;
+                let want_pitch = clamp(0.11 * (v_fwd_h - want_fwd), -0.32, 0.32);
+                let want_bank = clamp(0.11 * (want_rt - v_rt_h), -0.32, 0.32);
+                pitch_acc = 5.5 * (want_pitch - pitch) - 3.6 * q_pitch;
+                roll_acc = 6.0 * (want_bank - bank) - 3.8 * p_roll;
+                yaw_acc = 3.2 * (self.rud * 1.15 - r_yaw);
+            } else {
+                let p_lim = if pitch > 0.65 {
+                    -(pitch - 0.65) * 4.5
+                } else if pitch < -0.65 {
+                    -(pitch + 0.65) * 4.5
+                } else {
+                    0.0
+                };
+                let b_lim = if bank > 1.05 {
+                    -(bank - 1.05) * 4.5
+                } else if bank < -1.05 {
+                    -(bank + 1.05) * 4.5
+                } else {
+                    0.0
+                };
+                let blowback = 0.008 * u_fwd + 0.015 * (u_fwd - 48.0).max(0.0);
+                let buff_p = h.vrs * 0.45 * cos(h.rotor_phase * 0.41);
+                let buff_r = h.vrs * 0.55 * sin(h.rotor_phase * 0.53);
+                pitch_acc = self.elev * 1.75 * auth - 2.7 * q_pitch - 2.6 * pitch + blowback + p_lim + buff_p;
+                roll_acc = self.ail * 2.25 * auth - 2.9 * p_roll - 2.4 * bank + b_lim + buff_r;
+                let ped_auth = (2.65 - 1.35 * clamp(u_fwd / 45.0, 0.0, 1.0)) * auth;
+                let torque_yaw = 0.34 * (h.collective - hover_col) * auth;
+                let weathervane = 0.042 * vb.x * clamp(u_fwd / 12.0, 0.0, 2.2);
+                let turn_coord = 0.65 * sin(bank) * clamp(u_fwd / 16.0, 0.0, 1.0);
+                yaw_acc = self.rud * ped_auth + torque_yaw + weathervane + turn_coord - 2.4 * r_yaw;
+            }
+            self.omega = Vec3::new(
+                clamp(self.omega.x + pitch_acc * STEP, -4.0, 4.0),
+                clamp(self.omega.y - yaw_acc * STEP, -4.0, 4.0),
+                clamp(self.omega.z - roll_acc * STEP, -4.0, 4.0),
+            );
+            let dq = self.att.mul(Quat::new(self.omega.x, self.omega.y, self.omega.z, 0.0));
+            self.att = Quat::new(
+                self.att.x + 0.5 * STEP * dq.x,
+                self.att.y + 0.5 * STEP * dq.y,
+                self.att.z + 0.5 * STEP * dq.z,
+                self.att.w + 0.5 * STEP * dq.w,
+            )
+            .normalized();
+            h.slip = approach(h.slip, clamp(vb.x / 10.0 - 0.35 * r_yaw, -1.0, 1.0), 6.0 * STEP);
+
+            // ---- translational forces
+            let h_mass = crate::helicopter::MASS;
+            let t_base = if h.collective <= hover_col {
+                0.12 + 0.88 * (h.collective / hover_col)
+            } else {
+                1.0 + 0.62 * ((h.collective - hover_col) / (1.0 - hover_col))
+            };
+            let ige_mult = 1.0 + 0.15 * h.ige;
+            let etl_mult = 1.0 + 0.12 * h.etl;
+            let vrs_mult = 1.0 - 0.38 * h.vrs;
+            let inflow = clamp(1.0 - 0.022 * vb.y * (1.0 - 0.85 * h.vrs), 0.72, 1.25);
+            let thrust = h_mass * GRAVITY * t_base * (nr * nr) * (0.35 + 0.65 * sigma) * ige_mult * etl_mult * vrs_mult * inflow;
+            self.g_load = thrust / (h_mass * GRAVITY);
+            let q_x = 0.5 * rho * vb.x * vb.x.abs() * 4.2 + 0.12 * h_mass * vb.x;
+            let q_y = 0.5 * rho * vb.y * vb.y.abs() * 5.0 + 0.22 * h_mass * vb.y * (1.0 - 0.85 * h.vrs);
+            let q_z = 0.5 * rho * vb.z * vb.z.abs() * 2.65 + 0.04 * h_mass * vb.z;
+            let f_drag_w = self.att.rotate(Vec3::new(-q_x, -q_y, -q_z));
+            let f_w = up * thrust + f_drag_w + Vec3::new(0.0, -h_mass * GRAVITY, 0.0);
+            self.vel = self.vel + f_w * (STEP / h_mass);
             self.pos = self.pos + self.vel * STEP;
+
+            // ---- skid ground contact and crash detection
             self.ground_below = ground.height(self.pos.x, self.pos.z);
             let floor = self.ground_below + crate::helicopter::SKID;
             if self.pos.y <= floor {
-                self.pos.y = floor;
+                let hs = (self.vel.x * self.vel.x + self.vel.z * self.vel.z).sqrt();
                 if ground.surface(self.pos.x, self.pos.z) == Surface::Water {
                     self.crash_into(Crash::Water);
-                } else if self.vel.x * self.vel.x + self.vel.z * self.vel.z > 25.0 || self.vel.y < -5.0 {
+                } else if up.y < 0.82 {
+                    self.crash_into(Crash::WingTip);
+                } else if self.vel.y < -5.2 {
+                    self.crash_into(Crash::HardLanding);
+                } else if hs > 14.0 && (self.vel.y < -2.2 || up.y < 0.92) {
                     self.crash_into(Crash::HardLanding);
                 }
-                self.vel = Vec3::ZERO;
-                self.wheel_load[0] = MASS * GRAVITY;
+                self.pos.y = floor;
+                if !self.crashed() {
+                    if self.vel.y < 0.0 {
+                        self.vel.y = 0.0;
+                    }
+                    let net_down = (h_mass * GRAVITY - thrust * up.y).max(0.0);
+                    if net_down > 1.0 {
+                        h.skid_contact = true;
+                        self.wheel_load[0] = net_down;
+                        let dv = 0.55 * (net_down / h_mass) * STEP;
+                        if hs <= dv {
+                            self.vel.x = 0.0;
+                            self.vel.z = 0.0;
+                        } else {
+                            let s = (hs - dv) / hs;
+                            self.vel.x = self.vel.x * s;
+                            self.vel.z = self.vel.z * s;
+                        }
+                    } else {
+                        h.skid_contact = false;
+                        self.wheel_load[0] = 0.0;
+                    }
+                }
             } else {
+                h.skid_contact = false;
                 self.wheel_load[0] = 0.0;
             }
+            self.power = clamp(h.torque, 0.0, 1.0);
+            self.throttle = h.collective;
+            self.stall_frac = h.vrs;
+            self.heli = Some(h);
+        }
+        if n >= 600 {
+            self.acc = 0.0;
         }
         self.update_cameras();
     }
@@ -799,7 +1015,7 @@ impl Plane {
         let ias = (2.0 * q / RHO0).sqrt() * 3.6;
         let (bank, pitch, hd) = self.bank_pitch_heading();
         let gs = (self.vel.x * self.vel.x + self.vel.z * self.vel.z).sqrt();
-        let lowest = if self.rotor_angles.is_some() { crate::helicopter::SKID } else { self.lowest_point() };
+        let lowest = if self.heli.is_some() { crate::helicopter::SKID } else { self.lowest_point() };
         let agl = self.pos.y - self.ground_below - lowest;
         let lim = X_STALL + X_STALL_FLAP * self.flaps + ALPHA0 + ALPHA0_FLAP * self.flaps - 0.08;
         let wheels = self.wheel_load[0] + self.wheel_load[1] + self.wheel_load[2];
@@ -814,9 +1030,9 @@ impl Plane {
             bank_deg: bank * 180.0 / PI,
             rpm: self.rpm,
             flaps: self.flaps,
-            throttle: self.throttle,
+            throttle: match self.heli { Some(h) => h.collective, None => self.throttle },
             g_load: self.g_load,
-            stall_warning: self.alpha > lim && wheels < 1.0 && ias > 20.0,
+            stall_warning: self.heli.is_none() && self.alpha > lim && wheels < 1.0 && ias > 20.0,
             on_ground: wheels > 1.0,
             aoa_deg: self.alpha * 180.0 / PI,
         }
@@ -907,7 +1123,7 @@ impl Plane {
         match kind {
             CameraKind::Chase => (self.cam_pos, pos + att.rotate(Vec3::new(0.0, 0.0, -1.0)) * 4.0 + Vec3::new(0.0, 1.0, 0.0), up),
             CameraKind::Cockpit => {
-                let seat = if self.rotor_angles.is_some() { Vec3::new(0.4, 0.48, -1.12) } else { PILOT_EYE };
+                let seat = if self.heli.is_some() { Vec3::new(0.4, 0.48, -1.12) } else { PILOT_EYE };
                 let eye = pos + att.rotate(seat);
                 let look = eye + att.rotate(Vec3::new(0.0, 0.0, -10.0));
                 (eye, look, att.rotate(up))
