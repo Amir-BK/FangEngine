@@ -33,7 +33,7 @@ const PAIR_GAP: i32 = 12;
 pub struct Screen {
     pub debug: bool, // Tab: the debug text instead of the clean overlay
     pub dash: Dash,  // the instruments of the car and the plane (dash.rs)
-    pub map: MapView, // the English tactical world map (map.rs, M key)
+    pub map: MapView, // the map on M (map.rs)
     prev_tab: bool,
     mode: i32,
     since: f32, // seconds of game time in this mode
@@ -54,11 +54,7 @@ impl Screen {
     // Once a frame, after the game's update.
     pub fn update(&mut self, input: &Input, game: &mut Game) {
         self.survival.update(input, game);
-        let bag_open = match &game.survival {
-            Some(s) => s.ui_open(),
-            None => false,
-        };
-        self.map.update(input, bag_open);
+        self.map.update(input, game);
         if input.tab() && !self.prev_tab {
             self.debug = !self.debug;
         }
@@ -83,11 +79,7 @@ impl Screen {
 
     // The whole overlay of one frame, between the last draw and the end of the frame: the debug text or the clean one.
     pub fn draw(&mut self, gpu: &mut Gpu, game: &Game, scale: i32) {
-        if self.map.open {
-            self.map.draw(gpu, game);
-            return;
-        }
-        if !self.debug {
+        if !self.debug || self.map.open {
             self.clean(gpu, game);
             return;
         }
@@ -102,10 +94,8 @@ impl Screen {
     }
 
     pub fn clean(&mut self, gpu: &mut Gpu, game: &Game) {
-        if self.map.open {
-            self.map.draw(gpu, game);
-            return;
-        }
+        // the map lies under the instruments, the warnings and the state of the player
+        self.map.draw(gpu, game);
         let h = gpu.height() as f32;
         // the size of everything follows the frame's height (1 at 720 lines), but no smaller than can still be read
         let u = (h / 720.0).max(0.7);
@@ -141,9 +131,9 @@ impl Screen {
             let (foot, open) = match &game.survival {
                 Some(s) => {
                     let above = if s.use_prompt().is_some() || s.search_progress().is_some() { 30.0 } else { 0.0 };
-                    ((h - (survhud_draw::PROMPT + above) * u) as i32, s.ui_open() || s.dead)
+                    ((h - (survhud_draw::PROMPT + above) * u) as i32, s.ui_open() || s.dead || self.map.open)
                 }
-                None => (foot, false),
+                None => (foot, self.map.open),
             };
             if open {
             } else if game.car_in_reach().is_some() {
@@ -155,9 +145,9 @@ impl Screen {
         if game.onslaught.on {
             score(gpu, game, u);
         }
-        self.survival.draw(gpu, game, u);
+        self.survival.draw(gpu, game, self.map.open);
         let shown = 1.0 - ((self.since - HINT_SECONDS) / HINT_FADE).max(0.0);
-        if shown <= 0.0 {
+        if shown <= 0.0 || self.map.open {
             return;
         }
         if game.in_helicopter() {

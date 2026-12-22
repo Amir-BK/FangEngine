@@ -67,7 +67,7 @@ mod console; // the line for commands (` or F1): teleporting, the time of day, e
 mod daylight; // the time of day (FANG_TIME, FANG_DAY, the period key)
 mod dash; // the instruments of the car and the plane, in the richer look
 mod figures; // the dressed player and crowd of the richer look
-mod map; // the English tactical world map (M key)
+mod map; // the map on M
 mod plants;
 mod screen; // the clean overlay of the richer look
 mod sound; // what is heard (FANG_VK_SOUND=1)
@@ -1313,7 +1313,8 @@ fn run_offscreen(width: i32, height: i32) {
             None => break,
         };
         let t = Instant::now();
-        game.update(&input);
+        let seen = screen.map.for_game(&input);
+        game.update(&seen);
         screen.set_size(gpu.width(), gpu.height());
         screen.update(&input, &mut game);
         scene.day.update(&input, gpu.look_on());
@@ -1321,7 +1322,7 @@ fn run_offscreen(width: i32, height: i32) {
         scene.cloud_time += input.dt as f64;
         timing.update += micros(t);
         let t = Instant::now();
-        game.update_horde(&input);
+        game.update_horde(&seen);
         follow_clock(&mut scene.day, &game, gpu.look_on());
         timing.sim += micros(t);
         frame += 1;
@@ -1963,16 +1964,15 @@ fn run_window(width: i32, height: i32, explicit_size: bool) {
         sum_dy += input.dy as i64;
         sum_wheel += input.wheel as i64;
         let t = Instant::now();
-        game.update(&input);
+        let seen = screen.map.for_game(&input);
+        game.update(&seen);
         console.frame(frame + 1, &mut game, &mut scene.day, gpu.look_on());
         if console.map_toggle {
             console.map_toggle = false;
             screen.map.toggle();
         }
         screen.set_size(gpu.width(), gpu.height());
-        if !console.open {
-            screen.update(&input, &mut game);
-        }
+        screen.update(&input, &mut game);
         scene.day.update(&input, gpu.look_on());
         screen.dash.lamps = scene.day.lamps_on();
         scene.cloud_time += input.dt as f64;
@@ -2006,7 +2006,7 @@ fn run_window(width: i32, height: i32, explicit_size: bool) {
         let (front, plain) = game.world.frontier(game.ccx, game.ccy);
         let lag = ((game.world.radius + 1) as f64 - front).max(0.0);
         let t = Instant::now();
-        game.update_horde(&input);
+        game.update_horde(&seen);
         follow_clock(&mut scene.day, &game, gpu.look_on());
         let sim_us = micros(t);
         let tiles_before = scene.tiles_built();
@@ -2044,7 +2044,7 @@ fn run_window(width: i32, height: i32, explicit_size: bool) {
         push_label(&mut items, x + 6 * scale, 76 * scale, scale, &short);
         if hud_hidden() {
             items.clear();
-        } else if gpu.look_on() && !screen.debug {
+        } else if gpu.look_on() && (!screen.debug || screen.map.open) {
             items.clear(); // the richer look: the clean overlay, unless Tab asked for all of this (screen.rs)
             screen.clean(&mut gpu, &game);
         }

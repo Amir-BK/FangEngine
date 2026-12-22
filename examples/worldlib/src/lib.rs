@@ -58,3 +58,4 @@ pub mod townprops;
 pub mod townsign;
 pub mod traffic;
 pub mod world;
+pub mod worldmap;

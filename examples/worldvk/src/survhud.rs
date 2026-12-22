@@ -11,8 +11,8 @@
 // a window is open, so the arrows and WASD only move the mark.
 //
 // Test switches (environment), for scripted runs without a person: FANG_SURVHUD_LOG=1 writes what happened, and the bag, to
-// stderr. FANG_SURVHUD_DEMO=found,search,low,die,carry makes a state that nothing in a script can reach yet, once, on the first
-// frame: a searched container, a search under way, a hurt and bleeding player, a dead one, a few things in the bag.
+// stderr. FANG_SURVHUD_DEMO=found,search,low,die,carry,nomap,nogps makes a state that nothing in a script can reach yet, once,
+// on the first frame: a searched container, a search under way, a hurt and bleeding player, a dead one, a few things in the bag, no map, no GPS.
 
 use fang::host::{Input, BUTTON_LEFT, KEY_BRAKE, KEY_DOWN, KEY_E, KEY_LEFT, KEY_M, KEY_RESTART, KEY_RIGHT, KEY_UP};
 use survival::bag::{Stack, POCKETS};
@@ -524,6 +524,10 @@ fn demo(s: &mut Survival, what: &str) {
             s.needs.bleed();
         } else if part == "die" {
             s.needs.health = 0.0;
+        } else if part == "nomap" {
+            s.map = false;
+        } else if part == "nogps" {
+            s.gps = false;
         } else if part == "carry" {
             s.bag.add(item::PISTOL, 1);
             s.bag.add(item::BAT, 1);

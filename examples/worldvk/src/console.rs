@@ -23,7 +23,7 @@ const HELP: [&str; 10] = [
     "tp spawn       where the world starts (tp back: where you were before the last tp)",
     "tp X Y         a place, in the units that where shows",
     "towns          the towns around, nearest first",
-    "map            toggle the English world map (or press M)",
+    "map            the map, open or closed (as M does)",
     "where          where you are",
     "time 21:30     the time of day (with the richer look)",
     "help edit      changing the world: place, remove, undo, save",
