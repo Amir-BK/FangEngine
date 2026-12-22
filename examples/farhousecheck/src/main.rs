@@ -7,11 +7,17 @@
 // house specs the chunks draw from, and the stand-ins are unpacked here as tree.vert's house mode unpacks them. Printed for each place are
 // the counts (without a stand-in, stand-ins with no real house), the largest differences and the stand-ins whose chunk (the one build_tile
 // names, which worldvk hides them with) does not draw their house: none may. A hangar's stand-in door is also compared with the one of the
-// chunk's (detailed) mesh: its four corners must be there.
+// chunk's (detailed) mesh: its four corners must be there. An airfield's control tower is one box to walk into and one stand-in for each
+// box it is drawn as (airfield::TOWER); each is compared as a house is.
+//
+// The last line is a survey of a few hundred airfields: how near the tower's walls come to the dirt tracks (their edge), the parked
+// aircraft (wings of 9 m), the windsock's pole and the hangar.
 
+use worldgen::airfield::{HALF_LEN, HALF_WID};
 use worldgen::colour::Look;
 use worldgen::roads::{floor_div, region_of, town_at, OMT};
 use worldgen::terrain::Ctx;
+use worldlib::airfield::{tower_paint, TOWER, TOWER_RISE, TOWER_ROOF};
 use worldlib::chunk;
 use worldlib::farforest::{TreeInst, TILE_GU};
 use worldlib::farhouses::{build_tile, BIG_MIN, BIG_STEP, DIM_MIN, DIM_STEP, GAP_STEP, MARGIN_GU, POS_STEP, RISE_STEP};
@@ -39,6 +45,7 @@ struct Block {
     roof: [u8; 3],
     gap: f64, // stand-ins only
     hangar: bool,
+    level: i32, // a real box of a tower: which one, from the ground up (else -1)
 }
 
 // A record as tree.vert's house mode reads it.
@@ -63,6 +70,7 @@ fn unpack(t: &TreeInst, ox: f64, oy: f64, roofs: &[[u8; 3]; 4]) -> Block {
         roof: roofs[(t.size >> 6) as usize],
         gap: ((px & 15) | ((pz & 3) << 4)) as f64 * GAP_STEP,
         hangar: big,
+        level: -1,
     }
 }
 
@@ -97,6 +105,7 @@ fn door_drawn(verts: &[fang::math::Vec3], chunk: (i32, i32), b: &Block) -> bool 
 struct Worst {
     houses: u32,
     hangars: u32,
+    towers: u32, // boxes of towers
     missing: u32,
     extra: u32,
     pos: f64,
@@ -119,6 +128,100 @@ fn colour_diff(a: [u8; 3], b: [u8; 3]) -> u32 {
         d = d.max((a[k] as i32 - b[k] as i32).unsigned_abs());
     }
     d
+}
+
+// The distance from a point of the runway frame to the tower's walls (0 inside).
+fn from_tower(t: &[f64; 4], u: f64, v: f64) -> f64 {
+    let du = ((u - t[0]).abs() - t[2]).max(0.0);
+    let dv = ((v - t[1]).abs() - t[3]).max(0.0);
+    (du * du + dv * dv).sqrt()
+}
+
+fn survey(world: &mut World) {
+    let seed = world.seed;
+    let mut air = Vec::new();
+    world.cache.air.near(&seed, &mut world.cache.towns, &mut world.cache.lakes, 1100000.0, -800000.0, 2100000.0, 200000.0, &mut air);
+    let mut worst = [1.0e9f64; 5]; // grid track, organic track, parked aircraft, pole, hangar
+    let mut close = 0u32;
+    let mut on = [0u32; 2]; // towers and hangars that touch another airfield's runway or apron (two strips may cross)
+    let mut strip = [0u32; 2]; // of those, on the runway itself or within 10 m of it
+    let mut none = 0u32;
+    let mut moved = 0u32; // not at the first of its places
+    for af in air.iter() {
+        let tw = match af.tower(&air) {
+            Some(t) => t,
+            None => {
+                none += 1;
+                continue;
+            }
+        };
+        moved += (tw != af.tower(&Vec::new()).expect("no place on its own")) as u32;
+        for other in air.iter() {
+            if other.tx == af.tx && other.ty == af.ty {
+                continue;
+            }
+            let boxes = [tw, af.hangar()];
+            for k in 0..2 {
+                let b = boxes[k];
+                let mut d = 1.0e9f64;
+                let mut e = 1.0e9f64;
+                for i in 0..9 {
+                    let p = af.world(b[0] + b[2] * ((i % 3) as f64 - 1.0), b[1] + b[3] * ((i / 3) as f64 - 1.0));
+                    d = d.min(other.footprint_distance(p.0, p.1));
+                    let (u, v) = other.local(p.0, p.1);
+                    e = e.min((u.abs() - HALF_LEN).max(v.abs() - HALF_WID));
+                }
+                on[k] += (d <= 0.0) as u32;
+                strip[k] += (e < 333.0) as u32;
+                if k == 0 && e < 333.0 {
+                    println!("  tower of town ({}, {}) at {:.0} from the runway of ({}, {})", af.tx, af.ty, e, other.tx, other.ty);
+                }
+            }
+        }
+        let mut near = 1.0e9f64;
+        for m in 0..2 {
+            if af.has_track[m] {
+                let t = af.track[m];
+                for i in 0..2001 {
+                    let f = i as f64 / 2000.0;
+                    let (u, v) = af.local(t[0] + (t[2] - t[0]) * f, t[1] + (t[3] - t[1]) * f);
+                    let d = from_tower(&tw, u, v) - 60.0;
+                    worst[m] = worst[m].min(d);
+                    near = near.min(d);
+                }
+            }
+        }
+        if near < 100.0 {
+            close += 1;
+        }
+        // the player's aeroplane, and the traffic's place 60 m nearer the runway's end (traffic.rs: SPOT_A, SPOT_W)
+        let p = af.park_pos();
+        let (pu, pv) = af.local(p.0, p.1);
+        let end = if pu > 0.0 { 1.0 } else { -1.0 };
+        let side = if pv > 0.0 { 1.0 } else { -1.0 };
+        worst[2] = worst[2].min(from_tower(&tw, pu, pv) - 300.0).min(from_tower(&tw, end * 255.0 * HALF_LEN / 300.0, side * (HALF_WID + 700.0)) - 300.0);
+        let q = af.pole_pos();
+        let (qu, qv) = af.local(q.0, q.1);
+        worst[3] = worst[3].min(from_tower(&tw, qu, qv));
+        let h = af.hangar();
+        worst[4] = worst[4].min(((h[0] - tw[0]).abs() - h[2] - tw[2]).max((h[1] - tw[1]).abs() - h[3] - tw[3]));
+    }
+    println!(
+        "towers of {} airfields: the nearest in units: grid track {:.0}, organic track {:.0}, parked aircraft {:.0}, pole {:.0}, hangar {:.0}; {} with a track nearer than 100; on another airfield's surface {} towers and {} hangars, on or beside its runway {} and {}; {} towers moved for a neighbour, {} airfields without",
+        air.len(),
+        worst[0],
+        worst[1],
+        worst[2],
+        worst[3],
+        worst[4],
+        close,
+        on[0],
+        on[1],
+        strip[0],
+        strip[1],
+        moved,
+        none
+    );
 }
 
 fn main() {
@@ -177,6 +280,7 @@ fn main() {
             let within = |x: f64, y: f64| x >= x0 && x < x1 && y >= y0 && y < y1;
 
             // the real boxes whose middle is in the square, each from the chunk its middle is in
+            let mut w = Worst::default();
             let mut real: Vec<Block> = Vec::new();
             let mut meshes = Vec::new(); // each chunk's vertices (renderer units, from its corner)
             for cy in c0.1..(c0.1 + SIDE) {
@@ -196,6 +300,14 @@ fn main() {
                             continue;
                         }
                         let hangar = o.hu == HANGAR_HALF;
+                        if !hangar && !o.house {
+                            for k in 0..TOWER.len() {
+                                let q = TOWER[k];
+                                real.push(Block { x: o.x, y: o.y, dx: o.ux, dy: o.uy, along: 2.0 * q[2], across: 2.0 * q[2], floor: o.z0 + q[0], top: o.z0 + q[0] + q[1], rise: TOWER_RISE, wall: rgb(tower_paint(&world.pal, k)), roof: roofs[TOWER_ROOF], gap: 0.0, hangar: false, level: k as i32 });
+                                w.towers += 1;
+                            }
+                            continue;
+                        }
                         let mut wall = rgb(world.pal.walls[1]);
                         let mut roof = roofs[1];
                         if !hangar {
@@ -209,7 +321,7 @@ fn main() {
                         }
                         let v = o.ridge == RIDGE_V;
                         let (dx, dy, along, across) = if v { (-o.uy, o.ux, 2.0 * o.hv, 2.0 * o.hu) } else { (o.ux, o.uy, 2.0 * o.hu, 2.0 * o.hv) };
-                        real.push(Block { x: o.x, y: o.y, dx: dx, dy: dy, along: along, across: across, floor: o.z0, top: o.top, rise: o.rise, wall: wall, roof: roof, gap: 0.0, hangar: hangar });
+                        real.push(Block { x: o.x, y: o.y, dx: dx, dy: dy, along: along, across: across, floor: o.z0, top: o.top, rise: o.rise, wall: wall, roof: roof, gap: 0.0, hangar: hangar, level: -1 });
                     }
                 }
             }
@@ -243,13 +355,12 @@ fn main() {
                 }
             }
             let mut used = vec![false; stand.len()];
-            let mut w = Worst::default();
             for r in real.iter() {
                 let mut best = stand.len();
                 let mut bd = 100.0;
                 for k in 0..stand.len() {
                     let d = ((stand[k].x - r.x) * (stand[k].x - r.x) + (stand[k].y - r.y) * (stand[k].y - r.y)).sqrt();
-                    if !used[k] && stand[k].hangar == r.hangar && d < bd {
+                    if !used[k] && stand[k].hangar == r.hangar && (stand[k].floor - r.floor).abs() < 80.0 && d < bd {
                         bd = d;
                         best = k;
                     }
@@ -262,7 +373,7 @@ fn main() {
                 let u = stand[best];
                 if r.hangar {
                     w.hangars += 1;
-                } else {
+                } else if r.level < 0 {
                     w.houses += 1;
                 }
                 w.pos = w.pos.max(bd);
@@ -274,10 +385,15 @@ fn main() {
                 w.rise = w.rise.max((u.rise - r.rise).abs());
                 w.wall = w.wall.max(colour_diff(u.wall, r.wall));
                 w.roof = w.roof.max(colour_diff(u.roof, r.roof));
+                if r.level > 0 {
+                    continue; // its gap is the lowest box's (farhouses.rs)
+                }
                 if let Some(g) = baker.front.ground_at(r.x, r.y) {
                     let over = g.h - r.floor;
                     w.gap = w.gap.max(over);
-                    w.gap_sum += over;
+                    if r.level < 0 {
+                        w.gap_sum += over;
+                    }
                     if g.h > r.top {
                         w.covered += 1;
                     }
@@ -290,13 +406,14 @@ fn main() {
                 }
             }
             println!(
-                "{} {} ({:.0}, {:.0}): {} houses, {} hangars, {} without a stand-in, {} stand-ins too many, {} of {} not drawn by their chunk, {} hangar doors in place; worst: position {:.0} units, width/depth {:.0}, turn {:.1} deg, floor {:.0}, eaves {:.0}, rise {:.0}, wall {}/255, roof {}/255; far ground over the floor: mean {:.0}, worst {:.0} units (the record short of it by {:.1} at most), over the eaves at {}",
+                "{} {} ({:.0}, {:.0}): {} houses, {} hangars, {} boxes of towers, {} without a stand-in, {} stand-ins too many, {} of {} not drawn by their chunk, {} hangar doors in place; worst: position {:.0} units, width/depth {:.0}, turn {:.1} deg, floor {:.0}, eaves {:.0}, rise {:.0}, wall {}/255, roof {}/255; far ground over the floor: mean {:.0}, worst {:.0} units (the record short of it by {:.1} at most), over the eaves at {}",
                 if organic { "organic" } else { "grid" },
                 place.0,
                 at.0,
                 at.1,
                 w.houses,
                 w.hangars,
+                w.towers,
                 w.missing,
                 w.extra,
                 elsewhere,
@@ -317,4 +434,5 @@ fn main() {
             );
         }
     }
+    survey(&mut world);
 }
