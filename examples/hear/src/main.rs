@@ -7,6 +7,7 @@
 //   hear speed PATCH PRESET                             how much of a processor core one voice takes (reads a clock; the rest does not)
 //   hear pass DIR                                       an aeroplane flies past a standing car, through the mixer, in stereo (DIR/pass.wav)
 //   hear look FILE.wav                                  a stereo recording (hear pass, or the world's FANG_VK_SOUND_WAV): loudness, sides, holes and clicks
+//                                                       (hear look FILE.wav struck: clicks are no fault, as there are shots and steps in it)
 //   hear blocks                                         what a patch can be made of
 //   hear check                                          the synthesiser's own tests
 // Run from the root of the repository (it reads sounds/PATCH.patch and sounds/PATCH.presets); tools/hear.sh builds and runs it.
@@ -328,8 +329,8 @@ fn main() {
         "compare" if args.len() == 3 => compare(&args[1], &args[2]),
         "speed" if args.len() == 3 => speed(&args[1], &args[2]),
         "pass" if args.len() == 2 => pass::pass(&args[1]),
-        "look" if args.len() == 2 => {
-            if !pass::look(&args[1]) {
+        "look" if args.len() == 2 || args.len() == 3 && args[2] == "struck" => {
+            if !pass::look(&args[1], args.len() == 3) {
                 std::process::exit(1);
             }
         }
@@ -356,6 +357,6 @@ fn main() {
                 println!("{}{}: {}", b.name, s, b.about);
             }
         }
-        _ => stop("show PATCH | play PATCH PRESET SCENARIO DIR [alone=STEP] [KNOB=VALUE ...] | compare A.wav B.wav | speed PATCH PRESET | pass DIR | look FILE.wav | blocks | check"),
+        _ => stop("show PATCH | play PATCH PRESET SCENARIO DIR [alone=STEP] [KNOB=VALUE ...] | compare A.wav B.wav | speed PATCH PRESET | pass DIR | look FILE.wav [struck] | blocks | check"),
     }
 }

@@ -1,5 +1,5 @@
 // sounding - what makes a sound in the world this frame: the engine and tyres of the driven car, the player's aeroplane, the nearest of
-// the others, and the air. Data only: it reads the game and changes nothing, knows no synthesiser, and names patches (sounds/*.patch),
+// the others, the air, and what rings once (survive_sounds.rs: steps, shots, doors, voices). Data only: it reads the game and changes nothing, knows no synthesiser, and names patches (sounds/*.patch),
 // presets and inputs by their words. Whoever plays it (worldvk's sound.rs) looks them up.
 //
 // Places are metres from the camera, in the renderer's axes (x east, y up, z south); `motion` is how fast the thing moves away from
@@ -13,12 +13,18 @@ use crate::carmodel::PICKUP;
 use crate::chunk::WATER_Y;
 use crate::flight::GU;
 use crate::game::Game;
+use crate::obstacle::Obstacle;
+use crate::survive_sounds::Once;
 use crate::world::World;
 
 pub const NEAREST: usize = 3; // of the other aeroplanes, so many are heard,
 const FAR: f64 = 2500.0; // and none beyond this many metres
 const CAR_NEAR: f32 = 16.0; // within so many metres (the chase camera is 14 away) a car is as loud as its patch
 const PLANE_NEAR: f32 = 22.0;
+const OPEN: f32 = 18000.0; // Hz: nothing in between,
+const CABIN: f32 = 2200.0; // the walls of a cabin,
+const HOUSE: f32 = 850.0; // or those of a house,
+const HOUSE_KEEPS: f32 = 0.55; // which also take this share of the loudness
 
 // The keys: which sound it is from frame to frame.
 const CAR: u32 = 1;
@@ -37,13 +43,14 @@ pub struct Emitter {
     pub motion: Vec3,
     pub near: f32, // metres
     pub gain: f32,
-    pub closed: bool,      // heard through the walls of a cabin
+    pub passes: f32,       // Hz: the highest pitch that gets through what is between it and the ear
     pub side: Option<f32>, // Some: it has no place, only a side (-1 left, 1 right)
+    pub once: Option<f32>, // Some: it is played once, and began so many seconds ago
     pub inputs: Vec<(&'static str, f32)>,
 }
 
 // What wheels stand on: (asphalt, sand, mud), each 0 or 1; all 0 is grass.
-fn ground(world: &World, x: f64, y: f64) -> (f32, f32, f32) {
+pub fn ground(world: &World, x: f64, y: f64) -> (f32, f32, f32) {
     let foot = world.footing(x, y);
     if foot < WATER_Y {
         return (0.0, 0.0, 1.0);
@@ -60,16 +67,17 @@ fn unit(v: f32) -> f32 {
 }
 
 fn tyres(key: u32, preset: &'static str, at: Vec3, motion: Vec3, near: f32, speed: f32, skid: f32, g: (f32, f32, f32)) -> Emitter {
-    Emitter { key: key, patch: "tyres", preset: preset, at: at, motion: motion, near: near, gain: 1.0, closed: false, side: None, inputs: vec![("speed", speed), ("skid", skid), ("road", g.0), ("sand", g.1), ("mud", g.2)] }
+    Emitter { key: key, patch: "tyres", preset: preset, at: at, motion: motion, near: near, gain: 1.0, passes: OPEN, side: None, once: None, inputs: vec![("speed", speed), ("skid", skid), ("road", g.0), ("sand", g.1), ("mud", g.2)] }
 }
 
-pub fn sounds(game: &Game, out: &mut Vec<Emitter>) {
+// Once a frame, dt seconds after the last: `once` is what rings from frame to frame.
+pub fn sounds(game: &Game, once: &mut Once, dt: f32, out: &mut Vec<Emitter>) {
     out.clear();
     let cam = (game.cam.x, game.cam.y, game.cam.alt);
     let from_camera = |x: f64, y: f64, h: f64| -> Vec3 { Vec3::new(((x - cam.0) / GU) as f32, ((h - cam.2) / GU) as f32, ((y - cam.1) / GU) as f32) };
     let mut ear = Vec3::ZERO; // how fast the camera moves with what it follows, m/s
     let mut rush = 0.0; // how fast the air goes past it
-    let mut closed = false;
+    let mut passes = OPEN;
 
     if let Some(cars) = &game.cars {
         if let Some(d) = &cars.driven {
@@ -81,7 +89,7 @@ pub fn sounds(game: &Game, out: &mut Vec<Emitter>) {
             let at = from_camera(s.x, s.y, d.z + 15.0);
             let preset = if d.style == PICKUP { "pickup" } else { "car" };
             let t = &d.train;
-            out.push(Emitter { key: CAR, patch: "motor", preset: preset, at: at, motion: Vec3::ZERO, near: CAR_NEAR, gain: 0.8, closed: false, side: None, inputs: vec![("rpm", t.rpm), ("load", t.load), ("pop", t.pop)] });
+            out.push(Emitter { key: CAR, patch: "motor", preset: preset, at: at, motion: Vec3::ZERO, near: CAR_NEAR, gain: 0.8, passes: OPEN, side: None, once: None, inputs: vec![("rpm", t.rpm), ("load", t.load), ("pop", t.pop)] });
             out.push(tyres(CAR_TYRES, preset, at, Vec3::ZERO, CAR_NEAR, speed.abs(), t.skid, ground(&game.world, s.x, s.y)));
         }
     }
@@ -94,18 +102,20 @@ pub fn sounds(game: &Game, out: &mut Vec<Emitter>) {
                 ear = p.vel;
                 rush = (p.vel - p.wind).length();
             }
-            closed = f.cam_kind == CameraKind::Cockpit;
+            if f.cam_kind == CameraKind::Cockpit {
+                passes = CABIN;
+            }
         }
         if f.placed && !f.settled && !p.crashed() {
             let q = f.pos_game();
             let at = from_camera(q.0, q.1, q.2);
             let motion = p.vel - ear;
-            let gain = if closed { 0.7 } else { 0.9 };
-            out.push(Emitter { key: PLANE, patch: "motor", preset: "aeroplane", at: at, motion: motion, near: PLANE_NEAR, gain: gain, closed: closed, side: None, inputs: vec![("rpm", p.rpm), ("load", p.power), ("pop", 0.0)] });
+            let gain = if passes < OPEN { 0.7 } else { 0.9 };
+            out.push(Emitter { key: PLANE, patch: "motor", preset: "aeroplane", at: at, motion: motion, near: PLANE_NEAR, gain: gain, passes: passes, side: None, once: None, inputs: vec![("rpm", p.rpm), ("load", p.power), ("pop", 0.0)] });
             if p.wheel_load[0] + p.wheel_load[1] + p.wheel_load[2] > 500.0 {
                 let along = (p.vel.x * p.vel.x + p.vel.z * p.vel.z).sqrt();
                 let mut e = tyres(PLANE_TYRES, "aeroplane", at, motion, PLANE_NEAR, along, 0.0, ground(&game.world, q.0, q.1));
-                e.closed = closed;
+                e.passes = passes;
                 out.push(e);
             }
         }
@@ -135,7 +145,7 @@ pub fn sounds(game: &Game, out: &mut Vec<Emitter>) {
             let s = t.sounding(n.1);
             let gain = 0.9 * unit((1.0 - n.0 / FAR) as f32 * 4.0); // no edge at the end of the range
             let at = from_camera(s.x * GU, s.y * GU, s.z * GU);
-            out.push(Emitter { key: OTHERS + n.1 as u32, patch: "motor", preset: "aeroplane", at: at, motion: s.vel - ear, near: PLANE_NEAR, gain: gain, closed: closed, side: None, inputs: vec![("rpm", s.rpm), ("load", unit((s.rpm - 700.0) / 1500.0)), ("pop", 0.0)] });
+            out.push(Emitter { key: OTHERS + n.1 as u32, patch: "motor", preset: "aeroplane", at: at, motion: s.vel - ear, near: PLANE_NEAR, gain: gain, passes: passes, side: None, once: None, inputs: vec![("rpm", s.rpm), ("load", unit((s.rpm - 700.0) / 1500.0)), ("pop", 0.0)] });
         }
     }
 
@@ -145,9 +155,27 @@ pub fn sounds(game: &Game, out: &mut Vec<Emitter>) {
     let breeze = 0.22 + 0.45 * unit(over / 300.0);
     let leaves = (if dry { 0.1 } else { 0.7 }) * unit(1.0 - over / 45.0);
     let indoors = game.char_mode && !game.aboard() && !game.driving() && game.world.indoors(game.ch.x, game.ch.y, game.ch.z);
-    let shelter = if indoors { 1.0 } else if closed { 0.75 } else { 0.0 };
+    let shelter = if indoors { 1.0 } else if passes < OPEN { 0.75 } else { 0.0 };
     for i in 0..2 {
         let side = if i == 0 { -0.75 } else { 0.75 };
-        out.push(Emitter { key: AIR + i, patch: "wind", preset: "open", at: Vec3::ZERO, motion: Vec3::ZERO, near: 1.0, gain: 0.7, closed: false, side: Some(side), inputs: vec![("breeze", breeze), ("leaves", leaves), ("rush", rush), ("shelter", shelter)] });
+        out.push(Emitter { key: AIR + i, patch: "wind", preset: "open", at: Vec3::ZERO, motion: Vec3::ZERO, near: 1.0, gain: 0.7, passes: OPEN, side: Some(side), once: None, inputs: vec![("breeze", breeze), ("leaves", leaves), ("rush", rush), ("shelter", shelter)] });
     }
+
+    // what rings; from the other side of a house wall it is dull and faint, but not through an open door or a window
+    once.step(game, dt);
+    let mut scratch: Vec<Obstacle> = Vec::new();
+    std::mem::swap(&mut scratch, &mut once.scratch);
+    let head = [game.ch.x, game.ch.y, game.ch.z + 50.0];
+    for r in &once.rings {
+        if r.age < 0.0 {
+            continue;
+        }
+        let through = match r.inside {
+            Some(inside) => inside != indoors && game.world.sight_blocked(head, [r.x, r.y, r.z.max(game.ch.z + 5.0)], &mut scratch).is_some(),
+            None => false,
+        };
+        let gain = if through { r.gain * HOUSE_KEEPS } else { r.gain };
+        out.push(Emitter { key: r.key, patch: r.patch, preset: r.preset, at: from_camera(r.x, r.y, r.z), motion: Vec3::ZERO, near: r.near, gain: gain, passes: if through { HOUSE } else { passes }, side: None, once: Some(r.age), inputs: r.inputs.clone() });
+    }
+    once.scratch = scratch;
 }

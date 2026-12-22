@@ -37,7 +37,7 @@ breath 0.6
 open 1
 strain 4.5
 rasp 0.5
-level 0.9
+level 0.65
 
 preset walker_death
 label A walker goes down
@@ -96,7 +96,7 @@ breath 0.7
 open 1
 throat 1.35
 strain 5.5
-level 0.85
+level 0.6
 
 preset feral_death
 label A feral goes down

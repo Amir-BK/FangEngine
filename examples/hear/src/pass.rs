@@ -71,7 +71,8 @@ fn clicks(s: &[f32]) -> Vec<usize> {
     out
 }
 
-pub fn look(file: &str) -> bool {
+// `struck`: there are shots and steps in it, which begin as hard as a break does: the clicks are told, but are no fault.
+pub fn look(file: &str, struck: bool) -> bool {
     let bytes = match std::fs::read(file) {
         Ok(b) => b,
         Err(_) => stop(&format!("cannot read {}", file)),
@@ -134,7 +135,7 @@ pub fn look(file: &str) -> bool {
         println!("FAIL {}: it breaks off for {} ms", file, hole * 1000 / RATE);
         good = false;
     }
-    if !c.is_empty() {
+    if !c.is_empty() && !struck {
         println!("FAIL {}: {} clicks", file, c.len());
         good = false;
     }

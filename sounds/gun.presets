@@ -13,7 +13,7 @@ tail_len 0.9
 room 0.45
 slide 0.35
 work_hz 2700
-level 0.8
+level 1
 
 preset shotgun
 label Pump shotgun: wide and heavy, then the pump

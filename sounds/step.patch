@@ -35,11 +35,11 @@ thud    = sine     hz=vary*heel_hz*(1+1.1*pow(0.001,t/0.06))
 body    = heel * thud * (heel1 + 0.4*heel2)
 
 # the sole: a short tick on something hard, a dull press on something soft
-tick1   = envelope attack=0.0008 decay=0.028+0.06*soft
+tick1   = envelope attack=0.0022 decay=0.028+0.06*soft
 tick2   = envelope at=toe_at attack=0.002+0.006*soft decay=0.045+0.08*soft
 press   = bandpass in=white*(0.8*tick1+tick2) hz=vary*(1500*road+650*wood+2300*grass+1500*sand+520*mud+700*water) q=0.8
 grit    = highpass in=other*tick2 hz=3200
-soles   = sole*((0.9*hard+0.5*soft)*press + 0.16*road*grit)
+soles   = sole*((0.55*road+0.9*wood+0.5*soft)*press + 0.16*road*grit)
 
 # a wooden floor rings under it
 knock   = white*(tick1+0.5*tick2)
@@ -67,7 +67,7 @@ pull    = envelope attack=0.09 hold=0.08 decay=0.3
 scrape  = bandpass in=other*pull hz=vary*(1500*hard+2100*grass+1700*sand+600*mud+800*water) q=0.8
 drags   = 0.5*drag*scrape
 
-strength = more*(0.12+0.88*force*force)
+strength = more*(0.1+0.75*force)
 ends    = envelope hold=0.42 decay=0.18
 whole   = level*ends*strength*(0.3*body+2.4*soles+floor+1.5*loosely+wets+0.8*drags)
 top     = lowpass  in=whole hz=5000+7000*force

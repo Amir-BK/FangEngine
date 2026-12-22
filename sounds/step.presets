@@ -1,5 +1,6 @@
 preset player
 label Boots of the player
+level 0.65
 
 preset walker
 label A walker: heavy, one foot half dragged
@@ -7,9 +8,11 @@ heel 1.2
 heel_hz 62
 drag 0.8
 sole 0.7
+level 0.7
 
 preset feral
 label A feral: small, bare and quick
 heel 0.6
 heel_hz 100
 sole 1.2
+level 0.6
