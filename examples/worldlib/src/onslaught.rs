@@ -505,7 +505,7 @@ impl Onslaught {
         self.poses_used = 0;
     }
 
-    fn start(&mut self, world: &World, cx: f64, cy: f64) {
+    pub fn start(&mut self, world: &World, cx: f64, cy: f64) {
         self.stop();
         self.on = true;
         self.state = STATE_RUNNING;

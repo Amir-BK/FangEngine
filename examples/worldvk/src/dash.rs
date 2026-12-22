@@ -11,7 +11,7 @@ use fang::host::Input;
 use fang::math::{atan2, cos, sin, Vec3, PI};
 use fangvk::gpu::Gpu;
 use flightlib::model::stall_ias_kmh;
-use worldlib::cardrive::{KMH_PER_SPEED, MAX_SPEED};
+use worldlib::cardrive::{vehicle_spec, KMH_PER_SPEED};
 use worldlib::flight::{Flight, AUTO_OFF};
 use worldlib::game::Game;
 
@@ -57,9 +57,9 @@ impl Dash {
 
     // Once a frame, after the game's update.
     pub fn update(&mut self, input: &Input, game: &Game) {
-        let speed = match &game.cars {
+        let (speed, style) = match &game.cars {
             Some(c) => match &c.driven {
-                Some(d) => d.state.speed as f32,
+                Some(d) => (d.state.speed as f32, d.style),
                 None => {
                     self.park();
                     return;
@@ -67,6 +67,10 @@ impl Dash {
             },
             None => return,
         };
+        let spec = vehicle_spec(style);
+        let top = (((spec.max_speed * KMH_PER_SPEED) as f32) / 10.0).ceil() * 10.0;
+        let dial_top = KMH_TOP.max(top);
+        let scale = dial_top / KMH_TOP;
         self.handbrake = input.fire();
         // the pedal that drives: forwards it is up, backwards it is down (the other one brakes)
         let driving = !self.handbrake && ((input.up() && speed >= 0.0) || (input.down() && speed <= 0.0));
@@ -81,15 +85,16 @@ impl Dash {
             target = IDLE_RPM;
         } else {
             let mut g = self.gear.max(1) as usize;
-            while g < 4 && kmh > GEAR_TOPS[g - 1] {
+            while g < 4 && kmh > GEAR_TOPS[g - 1] * scale {
                 g += 1;
             }
-            while g > 1 && kmh < GEAR_TOPS[g - 2] - GEAR_SLACK {
+            while g > 1 && kmh < (GEAR_TOPS[g - 2] * scale) - GEAR_SLACK {
                 g -= 1;
             }
             self.gear = g as i32;
-            let low = if g > 1 { GEAR_TOPS[g - 2] } else { 0.0 };
-            let along = ((kmh - low) / (GEAR_TOPS[g - 1] - low)).max(0.0).min(1.0);
+            let low = if g > 1 { GEAR_TOPS[g - 2] * scale } else { 0.0 };
+            let high = GEAR_TOPS[g - 1] * scale;
+            let along = ((kmh - low) / (high - low)).max(0.0).min(1.0);
             let base = if g == 1 { IDLE_RPM } else { 1800.0 };
             target = base + (4600.0 - base) * along + 900.0 * throttle;
         }
@@ -120,7 +125,7 @@ impl Dash {
         if game.driving() {
             if let Some(c) = &game.cars {
                 if let Some(d) = &c.driven {
-                    self.car(gpu, d.state.speed as f32, u);
+                    self.car(gpu, d.state.speed as f32, d.style, c.driven_label(), u);
                     return true;
                 }
             }
@@ -128,16 +133,18 @@ impl Dash {
         false
     }
 
-    fn car(&self, gpu: &mut Gpu, speed: f32, u: f32) {
+    fn car(&self, gpu: &mut Gpu, speed: f32, style: u8, label: &str, u: f32) {
         let foot = gpu.height() as f32 - 46.0 * u;
         // the speedometer
         let r = 86.0 * u;
         let (cx, cy) = (24.0 * u + r, foot - r);
         let kmh = speed.abs() * (KMH_PER_SPEED as f32);
-        let top = KMH_TOP.max((MAX_SPEED * KMH_PER_SPEED) as f32);
+        let spec_top = (((vehicle_spec(style).max_speed * KMH_PER_SPEED) as f32) / 10.0).ceil() * 10.0;
+        let top = KMH_TOP.max(spec_top);
+        let major = (top / 10.0) as i32;
         face(gpu, cx, cy, r);
-        ticks(gpu, cx, cy, r, u, 14, 2, -135.0, 135.0, WHITE);
-        for i in 0..8 {
+        ticks(gpu, cx, cy, r, u, major * 2, 2, -135.0, 135.0, WHITE);
+        for i in 0..(major + 1) {
             let v = (i * 10) as f32;
             let p = polar(cx, cy, r * 0.63, -135.0 + 270.0 * v / top);
             text(gpu, p.0, p.1, 11.0 * u, GREY, &format!("{}", i * 10));
@@ -171,7 +178,9 @@ impl Dash {
         }
         if let Some(v) = self.gauges.fuel {
             small_gauge(gpu, x + 0.5 * w, y, u, "FUEL", v, v < 0.15);
+            y -= 52.0 * u;
         }
+        text(gpu, x + 0.5 * w, y - 6.0 * u, 8.0 * u, GREY, label);
     }
 }
 

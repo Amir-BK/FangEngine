@@ -32,7 +32,7 @@ run from a script and checked from text, without anybody looking at a screen.
 - **Other examples:** 3D asteroids playable in a browser, and 2D lighting with radiance cascades.
 
 Most of the newer features are behind switches and off by default; each section below names its
-switch. To play the survival game on Windows: `tools\survive.cmd` ([Survival](#survival)). To try the rest: `tools\fly.cmd FANG_VK_LOOK=1 FANG_VK_CLOUDS=1 FANG_CARS=1 FANG_HOUSES=1`.
+switch. To play on Windows: `tools\fangworld.cmd` (interactive menu for sandbox, organic drive, flight, survival, onslaught, browser bridge, and Starlane), or run `tools\world.cmd`, `tools\drive.cmd`, `tools\fly.cmd`, `tools\survive.cmd`, `tools\onslaught.cmd`, or `tools\starlane.cmd` directly.
 
 ## Built by agents, checked without eyes
 
@@ -468,7 +468,10 @@ stand along the streets of the towns, grid and organic. Walk up to one, press `F
   models and a scripted 20 s drive (6,000 numbers) with the original JavaScript: all identical to the
   last bit.
 - **In the world** (`parkedcars.rs`, `cars.rs`): where cars are parked depends on the seed and the
-  chunk only (about 25 in the 390 m square round the start of the default seed). A car follows the
+  chunk only (about 25 in the 390 m square round the start of the default seed). In addition to the
+  sedan, pickup and police car, Fang adds a sports coupe, 4x4 SUV, box truck and ambulance (all seven
+  spawn at the kerbs with distinct meshes and handling, and police cars now spawn at kerbs too; the
+  console command `car <type> [0-7]` spawns any vehicle directly). A car follows the
   ground, and stops dead at a house, a tree, a rock, the hangar, the aeroplane, another car or water.
   Standing cars stop walkers and zombies, and a car you leave stays there as long as the program runs.
   `tools/check-cars.sh` checks the parked cars of six seeds, and in the real game the walk to a car,
@@ -536,8 +539,8 @@ the lamp, Enter the next room.
 
 A library in raylib's spirit for programs written by agents, which cannot see the screen: every run can be played from a script of key
 presses, repeats exactly, and says in text what is on the screen by name and what looks wrong. It draws in software or, with one changed
-line, on Vulkan (`rattlib-vk/`). Two small games use it (`examples/bricks/`, `examples/roller/`). To write one, read
-[rattlib/README.md](rattlib/README.md); `bash tools/check-rattlib.sh` checks the library. A game on Vulkan is also a Windows program with sound: `bash tools/wsl.sh TARGET=rollervk tools/build-vk-win.sh` writes `build/rollervk.exe`.
+line, on Vulkan (`rattlib-vk/`). Three small games use it (`examples/bricks/`, `examples/roller/`, `examples/starlane/` — a 3D neon space trench shooter and ring runner with textures, sprites, sound and music). To write one, read
+[rattlib/README.md](rattlib/README.md); `bash tools/check-rattlib.sh` checks the library. A game on Vulkan is also a Windows program with sound: `bash tools/wsl.sh TARGET=rollervk tools/build-vk-win.sh` writes `build/rollervk.exe` (and `TARGET=starlanevk` writes `build/starlanevk.exe`).
 
 ## Proved gameplay rules (`examples/rules/`)
 

@@ -238,6 +238,55 @@ impl Game {
         self.cars = Some(Cars::new());
     }
 
+    // Starts the onslaught horde mode immediately (for console/launchers).
+    pub fn start_onslaught(&mut self) {
+        if !self.onslaught.on {
+            self.onslaught.start(&self.world, self.ch.x, self.ch.y);
+        }
+    }
+
+    // Spawns a vehicle of the given style/look/paint at or near the player and puts the player behind the wheel.
+    pub fn spawn_vehicle(&mut self, style: u8, look: u8, paint: u8) -> bool {
+        if self.cars.is_none() {
+            self.enable_cars();
+        }
+        let (x, y, yaw) = self.at();
+        let angle = fang::math::atan2(-(cos(yaw)), -(sin(yaw))) as f64;
+        self.get_out();
+        self.world.stream((x / 1000.0).floor() as i32, (y / 1000.0).floor() as i32, 2, 0);
+        let mut scratch: Vec<crate::obstacle::Obstacle> = Vec::new();
+        let mut found: Option<(f64, f64)> = None;
+        for ring in 0..16 {
+            let n = if ring == 0 { 1 } else { 8 + 2 * ring };
+            for k in 0..n {
+                let a = 6.283185307179586 * (k as f64) / (n as f64);
+                let px = x + 60.0 * (ring as f64) * (cos(a as f32) as f64);
+                let py = y + 60.0 * (ring as f64) * (sin(a as f32) as f64);
+                let s = crate::cardrive::CarState::at(px, py, angle);
+                if !crate::cardrive::blocked(&s, &self.world, self.flight.as_ref(), &mut scratch) {
+                    found = Some((px, py));
+                    break;
+                }
+            }
+            if found.is_some() {
+                break;
+            }
+        }
+        let (px, py) = match found {
+            Some(p) => p,
+            None => return false,
+        };
+        let world = &self.world;
+        if let Some(c) = self.cars.as_mut() {
+            c.put_driven_look(world, px, py, angle, style, look, paint);
+        }
+        self.char_mode = true;
+        self.ch.place(px, py, yaw);
+        self.ch.ground(&self.world);
+        self.snap = true;
+        true
+    }
+
     // FANG_SURVIVAL=1: the survival game, with houses one can walk into and cars. The player is put on foot where the camera is.
     // Call it last, after the other switches.
     pub fn enable_survival(&mut self) {

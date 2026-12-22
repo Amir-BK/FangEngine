@@ -14,7 +14,7 @@ use fang::color::Color;
 use fang::math::{cos, sin, Vec3, TWO_PI};
 use fang::skin::SkinMesh;
 
-use crate::carmodel::{bone_rest, paint_colour, PAINTS, PICKUP, WHEEL_R, WHEEL_X};
+use crate::carmodel::{bone_rest, paint_colour, AMBULANCE, PAINTS, PICKUP, POLICE, SPORTS, SUV, TRUCK, WHEEL_R, WHEEL_X};
 
 pub const BODY_SEDAN: u8 = 0; // the first three are carmodel's styles
 pub const BODY_PICKUP: u8 = 1;
@@ -22,8 +22,40 @@ pub const BODY_POLICE: u8 = 2;
 pub const BODY_HATCH: u8 = 3;
 pub const BODY_ESTATE: u8 = 4;
 pub const BODY_VAN: u8 = 5;
-pub const WORN: u8 = 8; // added to a shape: an old car
-pub const LOOKS: usize = 16; // shapes and wear: variant() is below this
+pub const BODY_SPORTS: u8 = 6;
+pub const BODY_SUV: u8 = 7;
+pub const BODY_TRUCK: u8 = 8;
+pub const BODY_AMBULANCE: u8 = 9;
+pub const WORN: u8 = 16; // added to a shape: an old car
+pub const LOOKS: usize = 32; // shapes and wear: variant() is below this
+
+pub fn look_for_style(style: u8) -> u8 {
+    match style {
+        PICKUP => BODY_PICKUP,
+        POLICE => BODY_POLICE,
+        SPORTS => BODY_SPORTS,
+        SUV => BODY_SUV,
+        TRUCK => BODY_TRUCK,
+        AMBULANCE => BODY_AMBULANCE,
+        _ => BODY_SEDAN,
+    }
+}
+
+pub fn body_name(look: u8) -> &'static str {
+    match look % WORN {
+        BODY_SEDAN => "SEDAN",
+        BODY_PICKUP => "PICKUP",
+        BODY_POLICE => "POLICE",
+        BODY_HATCH => "HATCH",
+        BODY_ESTATE => "ESTATE",
+        BODY_VAN => "VAN",
+        BODY_SPORTS => "SPORTS",
+        BODY_SUV => "SUV",
+        BODY_TRUCK => "TRUCK",
+        BODY_AMBULANCE => "AMBULANCE",
+        _ => "CAR",
+    }
+}
 
 const WORN_SHARE: f64 = 0.14;
 const SILL: f32 = 11.0; // the underside of the body between the wheels
@@ -45,11 +77,17 @@ pub fn brake_red() -> Color {
 // (`share` of them sedans) and the one that chose its paint.
 pub fn variant(style: u8, style_draw: f64, share: f64, paint_draw: f64) -> u8 {
     let body = if style == PICKUP {
-        if (style_draw - share) / (1.0 - share) < 0.66 { BODY_PICKUP } else { BODY_VAN }
-    } else {
-        let v = style_draw / share;
+        let denom = (1.0 - share).max(0.0001);
+        if (style_draw - share) / denom < 0.66 { BODY_PICKUP } else { BODY_VAN }
+    } else if style == 0 {
+        let v = style_draw / share.max(0.0001);
         if v < 0.5 { BODY_SEDAN } else if v < 0.76 { BODY_HATCH } else { BODY_ESTATE }
+    } else {
+        look_for_style(style)
     };
+    if body == BODY_POLICE || body == BODY_AMBULANCE {
+        return body;
+    }
     let p = paint_draw * (PAINTS as f64);
     if p - p.floor() < WORN_SHARE { body + WORN } else { body }
 }
@@ -62,6 +100,8 @@ struct Shape {
     panes: Vec<(f32, f32, u8)>, // the side of the cabin from the back: from u to u (0 to 1), and what it is (P_*)
     doors: Vec<f32>,      // the x of the cuts between doors
     bed: bool,
+    box_rear: bool,
+    roof_z: f32,
 }
 
 const P_PAINT: u8 = 0;
@@ -76,6 +116,8 @@ fn shape(body: u8) -> Shape {
             panes: vec![(0.0, 0.09, P_PAINT), (0.09, 0.93, P_GLASS), (0.93, 1.0, P_PAINT)],
             doors: vec![33.0, -12.0],
             bed: true,
+            box_rear: false,
+            roof_z: ROOF_Z,
         };
     }
     if body == BODY_VAN {
@@ -85,6 +127,52 @@ fn shape(body: u8) -> Shape {
             panes: vec![(0.0, 0.06, P_PAINT), (0.06, 0.34, P_PAINT), (0.34, 0.36, P_BLACK), (0.36, 0.62, P_GLASS), (0.62, 0.66, P_BLACK), (0.66, 0.95, P_GLASS), (0.95, 1.0, P_PAINT)],
             doors: vec![38.0, 6.0, -36.0],
             bed: false,
+            box_rear: false,
+            roof_z: ROOF_Z,
+        };
+    }
+    if body == BODY_SPORTS {
+        return Shape {
+            top: vec![(-88.0, 30.0), (-82.0, 33.0), (-58.0, 33.0), (-24.0, 32.0), (28.0, 30.5), (62.0, 27.5), (84.0, 23.0), (88.0, 19.5)],
+            cab: [-54.0, -28.0, 8.0, 32.0],
+            panes: vec![(0.0, 0.14, P_PAINT), (0.14, 0.44, P_GLASS), (0.44, 0.50, P_BLACK), (0.50, 0.94, P_GLASS), (0.94, 1.0, P_PAINT)],
+            doors: vec![26.0, -18.0],
+            bed: false,
+            box_rear: false,
+            roof_z: 50.0,
+        };
+    }
+    if body == BODY_SUV {
+        return Shape {
+            top: vec![(-88.0, 35.0), (-84.0, 37.0), (-20.0, 37.0), (42.0, 36.5), (68.0, 34.0), (84.0, 31.0), (88.0, 27.0)],
+            cab: [-82.0, -76.0, 14.0, 38.0],
+            panes: vec![(0.0, 0.06, P_PAINT), (0.06, 0.28, P_GLASS), (0.28, 0.33, P_BLACK), (0.33, 0.58, P_GLASS), (0.58, 0.63, P_BLACK), (0.63, 0.94, P_GLASS), (0.94, 1.0, P_PAINT)],
+            doors: vec![32.0, -4.0, -38.0],
+            bed: false,
+            box_rear: false,
+            roof_z: 61.0,
+        };
+    }
+    if body == BODY_TRUCK {
+        return Shape {
+            top: vec![(-88.0, 26.0), (14.0, 26.0), (16.0, 36.0), (74.0, 36.0), (84.0, 32.0), (88.0, 26.0)],
+            cab: [16.0, 22.0, 56.0, 76.0],
+            panes: vec![(0.0, 0.08, P_PAINT), (0.08, 0.92, P_GLASS), (0.92, 1.0, P_PAINT)],
+            doors: vec![68.0, 22.0],
+            bed: false,
+            box_rear: true,
+            roof_z: 59.0,
+        };
+    }
+    if body == BODY_AMBULANCE {
+        return Shape {
+            top: vec![(-88.0, 26.0), (12.0, 26.0), (14.0, 36.0), (72.0, 36.0), (84.0, 32.0), (88.0, 26.0)],
+            cab: [14.0, 20.0, 54.0, 74.0],
+            panes: vec![(0.0, 0.08, P_PAINT), (0.08, 0.92, P_GLASS), (0.92, 1.0, P_PAINT)],
+            doors: vec![66.0, 20.0],
+            bed: false,
+            box_rear: true,
+            roof_z: 59.0,
         };
     }
     let top = vec![(-88.0, 31.0), (-85.0, 34.5), (-56.0, 35.5), (-30.0, 35.0), (34.0, 34.0), (62.0, 31.5), (83.0, 28.0), (88.0, 24.0)];
@@ -95,6 +183,8 @@ fn shape(body: u8) -> Shape {
             panes: vec![(0.0, 0.13, P_PAINT), (0.13, 0.47, P_GLASS), (0.47, 0.53, P_BLACK), (0.53, 0.95, P_GLASS), (0.95, 1.0, P_PAINT)],
             doors: vec![31.0, -8.0, -37.0],
             bed: false,
+            box_rear: false,
+            roof_z: ROOF_Z,
         };
     }
     if body == BODY_ESTATE {
@@ -104,6 +194,8 @@ fn shape(body: u8) -> Shape {
             panes: vec![(0.0, 0.06, P_PAINT), (0.06, 0.27, P_GLASS), (0.27, 0.31, P_BLACK), (0.31, 0.57, P_GLASS), (0.57, 0.62, P_BLACK), (0.62, 0.95, P_GLASS), (0.95, 1.0, P_PAINT)],
             doors: vec![31.0, -8.0, -37.0],
             bed: false,
+            box_rear: false,
+            roof_z: ROOF_Z,
         };
     }
     Shape {
@@ -112,6 +204,8 @@ fn shape(body: u8) -> Shape {
         panes: vec![(0.0, 0.17, P_PAINT), (0.17, 0.46, P_GLASS), (0.46, 0.53, P_BLACK), (0.53, 0.94, P_GLASS), (0.94, 1.0, P_PAINT)],
         doors: vec![31.0, -8.0, -37.0],
         bed: false,
+        box_rear: false,
+        roof_z: ROOF_Z,
     }
 }
 
@@ -239,7 +333,8 @@ fn rich_paint(paint: u8) -> Color {
 
 fn paints(body: u8, paint: u8, worn: bool) -> Paint {
     let police = body == BODY_POLICE;
-    let mut c = if police { Color::rgb(236, 238, 242) } else { rich_paint(paint) };
+    let amb = body == BODY_AMBULANCE;
+    let mut c = if police { Color::rgb(236, 238, 242) } else if amb { Color::rgb(240, 242, 246) } else { rich_paint(paint) };
     let mut mat = MAT_CARPAINT;
     if worn {
         c = mix(c, Color::rgb(146, 134, 118), 0.46);
@@ -397,7 +492,7 @@ fn lower_body(b: &mut Build, s: &Shape, c: &Paint, far: bool, dent: f32) {
         flank(b, &a, &q, -1.0, c.body, dent);
         let xm = (xs[i - 1] + xs[i]) * 0.5;
         let cabin = xm > s.cab[0] && xm < s.cab[3];
-        let bed = s.bed && xm < s.cab[0] && xm > -84.0;
+        let bed = (s.bed || s.box_rear) && xm < s.cab[0] && xm > -84.0;
         if cabin || bed {
             // only the ledge beside the windows, or the rail of the bed
             let inner = if bed { 36.0 } else { CAB_W };
@@ -415,7 +510,7 @@ fn lower_body(b: &mut Build, s: &Shape, c: &Paint, far: bool, dent: f32) {
 // The wheel wells (dark, so that nothing shows through an arch), the moulding round each arch and the underside with the sills.
 fn arches(b: &mut Build, body: u8, c: &Paint, far: bool) {
     let steps: usize = if far { 4 } else { 8 };
-    let black = body == BODY_PICKUP || body == BODY_VAN || body == BODY_POLICE;
+    let black = body == BODY_PICKUP || body == BODY_VAN || body == BODY_POLICE || body == BODY_SUV || body == BODY_TRUCK || body == BODY_AMBULANCE;
     for end in [-1.0f32, 1.0] {
         let cx = end * (WHEEL_X as f32);
         for side in [-1.0f32, 1.0] {
@@ -465,7 +560,7 @@ fn arches(b: &mut Build, body: u8, c: &Paint, far: bool) {
 fn cab_side(s: &Shape, side: f32) -> [P; 4] {
     let rear = s.cab[0];
     let front = s.cab[3];
-    [p(rear, side * CAB_W, belt(s, rear)), p(front, side * CAB_W, belt(s, front)), p(s.cab[1], side * ROOF_W, ROOF_Z - 2.0), p(s.cab[2], side * ROOF_W, ROOF_Z - 2.0)]
+    [p(rear, side * CAB_W, belt(s, rear)), p(front, side * CAB_W, belt(s, front)), p(s.cab[1], side * ROOF_W, s.roof_z - 2.0), p(s.cab[2], side * ROOF_W, s.roof_z - 2.0)]
 }
 
 // The point of a cabin side at a cut between its panes: u of the way along the belt, t of the way up to the roof. The two ends follow
@@ -482,9 +577,9 @@ fn on_side(q: &[P; 4], u: f32, t: f32) -> P {
 }
 
 // A windscreen or rear window between the belt's edge (`z`, at x0) and the roof's (at x1): glass in a frame of paint.
-fn end_window(b: &mut Build, c: &Paint, x0: f32, z: f32, x1: f32, dir: f32, pillar: f32) {
+fn end_window(b: &mut Build, c: &Paint, x0: f32, z: f32, x1: f32, roof_z: f32, dir: f32, pillar: f32) {
     let o = p(dir, 0.0, 0.7);
-    let zr = ROOF_Z - 2.0;
+    let zr = roof_z - 2.0;
     let left0 = p(x0, -CAB_W, z);
     let right0 = p(x0, CAB_W, z);
     let left1 = p(x1, -ROOF_W, zr);
@@ -510,23 +605,23 @@ fn end_window(b: &mut Build, c: &Paint, x0: f32, z: f32, x1: f32, dir: f32, pill
     // the header, up to the crown of the roof
     b.m.mat = c.mat;
     b.quad(on_side(&q, 0.0, 0.9), on_side(&q, 1.0, 0.9), on_side(&q, 1.0, 1.0), on_side(&q, 0.0, 1.0), o, c.body);
-    b.tri(left1, p(x1, -ROOF_W + 10.0, ROOF_Z - 0.5), p(x1, 0.0, ROOF_Z), o, c.body);
-    b.tri(left1, p(x1, 0.0, ROOF_Z), right1, o, c.body);
-    b.tri(right1, p(x1, 0.0, ROOF_Z), p(x1, ROOF_W - 10.0, ROOF_Z - 0.5), o, c.body);
+    b.tri(left1, p(x1, -ROOF_W + 10.0, roof_z - 0.5), p(x1, 0.0, roof_z), o, c.body);
+    b.tri(left1, p(x1, 0.0, roof_z), right1, o, c.body);
+    b.tri(right1, p(x1, 0.0, roof_z), p(x1, ROOF_W - 10.0, roof_z - 0.5), o, c.body);
 }
 
-fn roof_row(x: f32) -> [P; 5] {
-    [p(x, -ROOF_W, ROOF_Z - 2.0), p(x, -ROOF_W + 10.0, ROOF_Z - 0.5), p(x, 0.0, ROOF_Z), p(x, ROOF_W - 10.0, ROOF_Z - 0.5), p(x, ROOF_W, ROOF_Z - 2.0)]
+fn roof_row(x: f32, roof_z: f32) -> [P; 5] {
+    [p(x, -ROOF_W, roof_z - 2.0), p(x, -ROOF_W + 10.0, roof_z - 0.5), p(x, 0.0, roof_z), p(x, ROOF_W - 10.0, roof_z - 0.5), p(x, ROOF_W, roof_z - 2.0)]
 }
 
 fn cabin(b: &mut Build, s: &Shape, body: u8, c: &Paint, far: bool) {
     // the two ends
-    end_window(b, c, s.cab[3], belt(s, s.cab[3]), s.cab[2], 1.0, 0.055);
-    end_window(b, c, s.cab[0], belt(s, s.cab[0]), s.cab[1], -1.0, 0.11);
+    end_window(b, c, s.cab[3], belt(s, s.cab[3]), s.cab[2], s.roof_z, 1.0, 0.055);
+    end_window(b, c, s.cab[0], belt(s, s.cab[0]), s.cab[1], s.roof_z, -1.0, 0.11);
     if !far {
         // two wipers parked at the foot of the windscreen, just proud of the glass
         let z = belt(s, s.cab[3]);
-        let slope = (ROOF_Z - 2.0 - z) / (s.cab[3] - s.cab[2]);
+        let slope = (s.roof_z - 2.0 - z) / (s.cab[3] - s.cab[2]);
         b.m.mat = MAT_PLAIN;
         for y in [-24.0f32, 4.0] {
             let x0 = s.cab[3] - 2.4;
@@ -559,8 +654,8 @@ fn cabin(b: &mut Build, s: &Shape, body: u8, c: &Paint, far: bool) {
         }
     }
     // the roof, crowned
-    let l = roof_row(s.cab[1]);
-    let r = roof_row(s.cab[2]);
+    let l = roof_row(s.cab[1], s.roof_z);
+    let r = roof_row(s.cab[2], s.roof_z);
     b.m.mat = c.mat;
     for i in 0..4 {
         b.quad(l[i], r[i], r[i + 1], l[i + 1], p(0.0, 0.0, 1.0), c.body);
@@ -568,14 +663,14 @@ fn cabin(b: &mut Build, s: &Shape, body: u8, c: &Paint, far: bool) {
     if body == BODY_ESTATE && !far {
         b.m.mat = MAT_PLAIN;
         for side in [-1.0f32, 1.0] {
-            b.cube(-70.0, 4.0, side * 27.0 - 1.2, side * 27.0 + 1.2, ROOF_Z - 1.4, ROOF_Z, c.trim);
+            b.cube(-70.0, 4.0, side * 27.0 - 1.2, side * 27.0 + 1.2, s.roof_z - 1.4, s.roof_z, c.trim);
         }
     }
 }
 
 // What can be seen through the windows: floor, door linings, dashboard, seats and the steering wheel.
 fn inside(b: &mut Build, s: &Shape, c: &Paint, far: bool) {
-    let rear = if s.bed { s.cab[0] + 1.0 } else { s.cab[0] + 3.0 };
+    let rear = if s.bed || s.box_rear { s.cab[0] + 1.0 } else { s.cab[0] + 3.0 };
     let front = s.cab[3] - 2.0;
     let up = p(0.0, 0.0, 1.0);
     b.m.mat = MAT_PLAIN;
@@ -587,22 +682,23 @@ fn inside(b: &mut Build, s: &Shape, c: &Paint, far: bool) {
     // the ends: the firewall, the back of the boot, and the roof's lining
     b.quad(p(front, -38.0, FLOOR), p(front, 38.0, FLOOR), p(front, 38.0, belt(s, front) - 0.5), p(front, -38.0, belt(s, front) - 0.5), p(-1.0, 0.0, 0.0), c.inside);
     b.quad(p(rear, -38.0, FLOOR), p(rear, 38.0, FLOOR), p(rear, 38.0, belt(s, rear) - 1.0), p(rear, -38.0, belt(s, rear) - 1.0), p(1.0, 0.0, 0.0), c.inside);
-    b.quad(p(s.cab[1] + 1.0, -30.0, ROOF_Z - 3.0), p(s.cab[2] - 1.0, -30.0, ROOF_Z - 3.0), p(s.cab[2] - 1.0, 30.0, ROOF_Z - 3.0), p(s.cab[1] + 1.0, 30.0, ROOF_Z - 3.0), p(0.0, 0.0, -1.0), c.inside);
+    b.quad(p(s.cab[1] + 1.0, -30.0, s.roof_z - 3.0), p(s.cab[2] - 1.0, -30.0, s.roof_z - 3.0), p(s.cab[2] - 1.0, 30.0, s.roof_z - 3.0), p(s.cab[1] + 1.0, 30.0, s.roof_z - 3.0), p(0.0, 0.0, -1.0), c.inside);
     // the dashboard
     let zd = belt(s, front) - 1.0;
     b.cube(front - 9.0, front, -37.0, 37.0, zd - 7.0, zd, c.trim);
     // front seats
-    let sx = if s.bed { -6.0 } else if front > 45.0 { 22.0 } else { 0.0 };
+    let sx = if s.bed { -6.0 } else if s.box_rear { s.cab[0] + 18.0 } else if front > 45.0 { 22.0 } else { 0.0 };
     for side in [-1.0f32, 1.0] {
         let y = side * 18.0;
         b.cube(sx - 2.0, sx + 13.0, y - 9.0, y + 9.0, FLOOR, FLOOR + 9.0, c.seat);
-        seat_back(b, sx + 1.0, sx - 6.0, y, 9.0, 46.0, c.seat);
+        let back_top = (s.roof_z - 10.0).min(46.0);
+        seat_back(b, sx + 1.0, sx - 6.0, y, 9.0, back_top, c.seat);
         if !far {
-            b.cube(sx - 9.0, sx - 5.0, y - 5.5, y + 5.5, 46.5, 52.5, c.seat);
+            b.cube(sx - 9.0, sx - 5.0, y - 5.5, y + 5.5, back_top + 0.5, (s.roof_z - 4.0).min(52.5), c.seat);
         }
     }
     // the back bench, or in a van the second row
-    if !s.bed {
+    if !s.bed && !s.box_rear {
         let bx = if s.cab[0] > -70.0 { s.cab[0] + 17.0 } else { -48.0 };
         b.cube(bx - 2.0, bx + 12.0, -32.0, 32.0, FLOOR, FLOOR + 9.0, c.seat);
         seat_back(b, bx + 1.0, bx - 6.0, 0.0, 32.0, 43.0, c.seat);
@@ -835,9 +931,9 @@ fn bumper(b: &mut Build, dir: f32, z0: f32, z1: f32, mat: u8, col: Color, top: b
 fn ends(b: &mut Build, s: &Shape, body: u8, c: &Paint, seed: u32, far: bool, cracked: f32) {
     let nose = belt(s, 88.0);
     let tail = belt(s, -88.0);
-    let tough = body == BODY_PICKUP || body == BODY_VAN;
+    let tough = body == BODY_PICKUP || body == BODY_VAN || body == BODY_SUV || body == BODY_TRUCK || body == BODY_AMBULANCE;
     // bumpers: a bar with its corners cut: black below, and above that black on the working cars and painted on the others
-    let black = tough || body == BODY_POLICE;
+    let black = tough || body == BODY_POLICE || body == BODY_SPORTS;
     for dir in [-1.0f32, 1.0] {
         bumper(b, dir, 9.5, 13.5, MAT_PLAIN, c.trim, false);
         if black {
@@ -870,24 +966,26 @@ fn ends(b: &mut Build, s: &Shape, body: u8, c: &Paint, seed: u32, far: bool, cra
         let a1 = side * 37.4;
         b.plate(88.5, a0.min(a1), a0.max(a1), 18.4, gz, 1.0, Color::rgb(238, 150, 40));
     }
-    // the tail lamps, round the corner onto the flank
+    // the tail lamps, round the corner onto the flank (box-rear vehicles draw their own higher on the rear box)
     let red = Color::rgb(150, 18, 22);
     let tz0 = tail - 9.0;
     let tz1 = tail - 1.5;
-    for side in [-1.0f32, 1.0] {
-        let y0 = side * 24.0;
-        let y1 = side * 39.0;
-        b.m.mat = MAT_PLAIN;
-        b.plate(-88.3, y0.min(y1) - 1.2, y0.max(y1) + 0.8, tz0 - 1.2, tz1 + 1.2, -1.0, c.trim);
-        on_flank(b, s, side, -88.0, -81.5, tz0 - 1.0, tz1 + 1.0, 0.8, c.trim);
-        b.m.mat = MAT_TAILLAMP + MAT_LIT;
-        b.plate(-88.6, y0.min(y1), y0.max(y1), tz0, tz1, -1.0, red);
-        on_flank_over(b, s, side, -88.0, -83.0, tz0, tz1, 0.8, red);
-        if !far {
-            b.m.mat = MAT_ENAMEL;
-            let r0 = side * 24.5;
-            let r1 = side * 28.0;
-            b.plate(-88.9, r0.min(r1), r0.max(r1), tz0 + 0.8, tz1 - 3.0, -1.0, Color::rgb(226, 228, 230));
+    if body != BODY_TRUCK && body != BODY_AMBULANCE {
+        for side in [-1.0f32, 1.0] {
+            let y0 = side * 24.0;
+            let y1 = side * 39.0;
+            b.m.mat = MAT_PLAIN;
+            b.plate(-88.3, y0.min(y1) - 1.2, y0.max(y1) + 0.8, tz0 - 1.2, tz1 + 1.2, -1.0, c.trim);
+            on_flank(b, s, side, -88.0, -81.5, tz0 - 1.0, tz1 + 1.0, 0.8, c.trim);
+            b.m.mat = MAT_TAILLAMP + MAT_LIT;
+            b.plate(-88.6, y0.min(y1), y0.max(y1), tz0, tz1, -1.0, red);
+            on_flank_over(b, s, side, -88.0, -83.0, tz0, tz1, 0.8, red);
+            if !far {
+                b.m.mat = MAT_ENAMEL;
+                let r0 = side * 24.5;
+                let r1 = side * 28.0;
+                b.plate(-88.9, r0.min(r1), r0.max(r1), tz0 + 0.8, tz1 - 3.0, -1.0, Color::rgb(226, 228, 230));
+            }
         }
     }
     if !far {
@@ -909,6 +1007,195 @@ fn lightbar(b: &mut Build) {
     b.cube(-18.0, -7.0, 2.0, 23.0, ROOF_Z + 1.5, ROOF_Z + 6.0, Color::rgb(46, 96, 214));
     b.m.mat = MAT_ENAMEL;
     b.cube(-17.0, -8.0, -2.0, 2.0, ROOF_Z + 1.5, ROOF_Z + 5.0, Color::rgb(214, 218, 226));
+}
+
+fn ambulance_lightbar(b: &mut Build, roof_z: f32) {
+    b.m.mat = MAT_PLAIN;
+    b.cube(31.0, 44.0, -24.0, 24.0, roof_z - 0.5, roof_z + 1.5, Color::rgb(36, 38, 43));
+    b.m.mat = MAT_CARPAINT + MAT_LIT;
+    b.cube(32.0, 43.0, -23.0, -4.0, roof_z + 1.5, roof_z + 6.0, Color::rgb(224, 48, 42));
+    b.cube(32.0, 43.0, 4.0, 23.0, roof_z + 1.5, roof_z + 6.0, Color::rgb(224, 48, 42));
+    b.m.mat = MAT_ENAMEL;
+    b.cube(32.0, 43.0, -4.0, 4.0, roof_z + 1.5, roof_z + 6.0, Color::rgb(245, 246, 248));
+}
+
+// Sports coupe: twin racing stripes, low splitter, rear wing spoiler on twin struts, dual exhausts.
+fn sports_trim(b: &mut Build, s: &Shape, c: &Paint, far: bool) {
+    let stripe = Color::rgb(238, 240, 244);
+    b.m.mat = MAT_ENAMEL;
+    for side in [-1.0f32, 1.0] {
+        let y0 = side * 7.5 - 3.0;
+        let y1 = side * 7.5 + 3.0;
+        // Hood stripes
+        let steps = if far { 2 } else { 4 };
+        for k in 0..steps {
+            let x0 = s.cab[3] + 1.0 + (85.0 - s.cab[3]) * (k as f32) / (steps as f32);
+            let x1 = s.cab[3] + 1.0 + (85.0 - s.cab[3]) * ((k + 1) as f32) / (steps as f32);
+            let z0 = belt(s, x0) + 1.95;
+            let z1 = belt(s, x1) + 1.95;
+            b.quad(p(x0, y0, z0), p(x1, y0, z1), p(x1, y1, z1), p(x0, y1, z0), p(0.0, 0.0, 1.0), stripe);
+        }
+        // Roof stripes
+        b.quad(p(s.cab[1] + 0.5, y0, s.roof_z + 0.35), p(s.cab[2] - 0.5, y0, s.roof_z + 0.35), p(s.cab[2] - 0.5, y1, s.roof_z + 0.35), p(s.cab[1] + 0.5, y1, s.roof_z + 0.35), p(0.0, 0.0, 1.0), stripe);
+        // Boot stripes
+        let b0 = belt(s, -83.0) + 1.95;
+        let b1 = belt(s, s.cab[0]) + 1.95;
+        b.quad(p(-83.0, y0, b0), p(s.cab[0], y0, b1), p(s.cab[0], y1, b1), p(-83.0, y1, b0), p(0.0, 0.0, 1.0), stripe);
+    }
+    // Rear wing spoiler
+    b.m.mat = MAT_PLAIN;
+    for side in [-1.0f32, 1.0] {
+        b.cube(-81.0, -73.0, side * 24.0 - 1.8, side * 24.0 + 1.8, 32.0, 44.0, c.trim);
+    }
+    b.cube(-86.0, -70.0, -40.0, 40.0, 43.0, 45.6, c.trim);
+    if !far {
+        // Side endplates and low front splitter lip
+        for side in [-1.0f32, 1.0] {
+            let y = side * 40.0;
+            b.cube(-86.5, -69.5, y.min(y - side * 1.4), y.max(y - side * 1.4), 41.5, 47.0, c.body);
+        }
+        b.cube(83.0, 90.0, -42.0, 42.0, 8.2, 10.0, c.dark);
+        // Twin chrome exhaust tip on opposite side
+        b.m.mat = MAT_ENAMEL;
+        b.cube(-89.8, -83.0, 21.0, 27.0, 8.0, 10.5, c.chrome);
+    }
+}
+
+// SUV: front bullbar, roof luggage rack, rear-mounted spare tire.
+fn suv_gear(b: &mut Build, s: &Shape, c: &Paint, far: bool) {
+    b.m.mat = MAT_PLAIN;
+    // Roof rack rails & crossbars
+    for side in [-1.0f32, 1.0] {
+        b.cube(-68.0, 8.0, side * 26.5 - 1.4, side * 26.5 + 1.4, s.roof_z - 0.5, s.roof_z + 3.0, c.trim);
+    }
+    let cross_xs = if far { vec![-62.0f32, 2.0] } else { vec![-64.0f32, -40.0, -16.0, 6.0] };
+    for x in cross_xs {
+        b.cube(x - 1.4, x + 1.4, -26.5, 26.5, s.roof_z + 1.2, s.roof_z + 3.0, c.trim);
+    }
+    // Front tubular bullbar
+    b.cube(88.5, 91.5, -24.0, 24.0, 27.0, 29.5, c.trim);
+    b.cube(88.5, 91.5, -24.0, 24.0, 19.0, 21.5, c.trim);
+    for side in [-1.0f32, 1.0] {
+        b.cube(88.0, 91.5, side * 14.0 - 1.8, side * 14.0 + 1.8, 16.0, 30.0, c.trim);
+    }
+    // Rear-mounted spare tire
+    let sx = -91.5;
+    let cy = 0.0;
+    let cz = 35.0;
+    let rad = 14.0;
+    let n: usize = if far { 8 } else { 12 };
+    for k in 0..n {
+        let a0 = (k as f32) * TWO_PI / (n as f32);
+        let a1 = ((k + 1) as f32) * TWO_PI / (n as f32);
+        let (y0, z0) = (cy + rad * cos(a0), cz + rad * sin(a0));
+        let (y1, z1) = (cy + rad * cos(a1), cz + rad * sin(a1));
+        b.m.mat = MAT_PLAIN;
+        b.quad(p(-88.0, y0, z0), p(-88.0, y1, z1), p(sx, y1, z1), p(sx, y0, z0), p(0.0, cos(a0), sin(a0)), c.dark);
+        b.tri(p(sx, cy, cz), p(sx, y0, z0), p(sx, y1, z1), p(-1.0, 0.0, 0.0), c.trim);
+    }
+    b.m.mat = MAT_ENAMEL;
+    b.plate(sx - 0.3, -6.5, 6.5, cz - 6.5, cz + 6.5, -1.0, c.chrome);
+}
+
+// Box truck: tall white cargo box with side ribs, roll-up shutter door, top markers and rear lamps.
+fn cargo_box(b: &mut Build, c: &Paint, far: bool) {
+    let shell = Color::rgb(232, 234, 238);
+    let trim = Color::rgb(176, 180, 188);
+    let x0 = -87.0;
+    let x1 = 12.0;
+    let y0 = -43.5;
+    let y1 = 43.5;
+    let z0 = 24.0;
+    let z1 = 74.0;
+    b.m.mat = MAT_ENAMEL;
+    b.cube(x0, x1, y0, y1, z0, z1, shell);
+    b.m.mat = MAT_PLAIN;
+    // Heavy rear bumper / step
+    b.cube(-89.0, -85.0, -43.5, 43.5, 20.5, 24.0, c.trim);
+    // Side vertical stiffener ribs
+    if !far {
+        for side in [-1.0f32, 1.0] {
+            let sy = side * 43.5;
+            for k in 0..5 {
+                let rx = -76.0 + (k as f32) * 19.5;
+                b.cube(rx - 0.9, rx + 0.9, sy.min(sy + side * 0.9), sy.max(sy + side * 0.9), z0 + 1.0, z1 - 1.0, trim);
+            }
+            b.cube(x0, x1, sy.min(sy + side * 1.1), sy.max(sy + side * 1.1), z0, z0 + 2.0, c.trim);
+        }
+        // Rear shutter slats
+        let mut sz = z0 + 6.0;
+        while sz < z1 - 4.0 {
+            b.plate(x0 - 0.3, -38.0, 38.0, sz, sz + 0.8, -1.0, trim);
+            sz += 6.0;
+        }
+    }
+    // Rear tail lamps
+    b.m.mat = MAT_TAILLAMP + MAT_LIT;
+    for side in [-1.0f32, 1.0] {
+        let ly = side * 34.0;
+        b.plate(x0 - 0.5, ly - 5.5, ly + 5.5, z0 - 2.0, z0 + 3.0, -1.0, Color::rgb(160, 20, 24));
+        // Upper red markers
+        b.plate(x0 - 0.5, ly - 3.5, ly + 3.5, z1 - 4.5, z1 - 1.5, -1.0, Color::rgb(200, 30, 30));
+    }
+    // Front upper amber markers
+    b.m.mat = MAT_CARPAINT + MAT_LIT;
+    for side in [-1.0f32, 1.0] {
+        let ly = side * 34.0;
+        b.plate(x1 + 0.4, ly - 3.5, ly + 3.5, z1 - 4.5, z1 - 1.5, 1.0, Color::rgb(240, 175, 45));
+    }
+}
+
+// Ambulance: white medical box with red rescue stripes, red crosses, rear door windows, beacons and rear tail lamps.
+fn ambulance_box(b: &mut Build, c: &Paint, far: bool) {
+    let shell = Color::rgb(240, 242, 246);
+    let stripe = Color::rgb(206, 38, 36);
+    let x0 = -87.0;
+    let x1 = 10.0;
+    let y0 = -43.5;
+    let y1 = 43.5;
+    let z0 = 24.0;
+    let z1 = 72.0;
+    b.m.mat = MAT_ENAMEL;
+    b.cube(x0, x1, y0, y1, z0, z1, shell);
+    // Side rescue stripes and crosses
+    for side in [-1.0f32, 1.0] {
+        let sy = side * 43.5;
+        let sa = sy.min(sy + side * 0.6);
+        let sb = sy.max(sy + side * 0.6);
+        b.cube(x0 + 0.2, x1 - 0.2, sa, sb, 33.0, 39.0, stripe);
+        // Red cross
+        let cx = -38.0;
+        let cz = 54.0;
+        b.cube(cx - 10.0, cx + 10.0, sa, sb, cz - 3.2, cz + 3.2, stripe);
+        b.cube(cx - 3.2, cx + 3.2, sa, sb, cz - 10.0, cz + 10.0, stripe);
+        // Small upper side window near cab
+        if !far {
+            b.m.mat = MAT_CARGLASS;
+            b.cube(-74.0, -58.0, sa, sb, 48.0, 62.0, Color::rgb(68, 88, 108));
+            b.m.mat = MAT_ENAMEL;
+        }
+    }
+    // Rear stripe and cross
+    b.plate(x0 - 0.4, -43.0, 43.0, 33.0, 39.0, -1.0, stripe);
+    b.plate(x0 - 0.4, -10.0, 10.0, 51.0, 57.0, -1.0, stripe);
+    b.plate(x0 - 0.4, -3.2, 3.2, 44.0, 64.0, -1.0, stripe);
+    // Rear double door split & tinted windows
+    b.m.mat = MAT_PLAIN;
+    b.cube(-89.0, -85.0, -43.5, 43.5, 20.5, 24.0, c.trim);
+    if !far {
+        b.plate(x0 - 0.5, -0.5, 0.5, z0 + 1.0, z1 - 1.0, -1.0, c.dark);
+    }
+    // Rear tail lamps & top emergency beacons
+    b.m.mat = MAT_TAILLAMP + MAT_LIT;
+    for side in [-1.0f32, 1.0] {
+        let ly = side * 34.0;
+        b.plate(x0 - 0.5, ly - 5.5, ly + 5.5, z0 - 2.0, z0 + 3.0, -1.0, Color::rgb(165, 20, 24));
+    }
+    b.m.mat = MAT_CARPAINT + MAT_LIT;
+    for side in [-1.0f32, 1.0] {
+        let ly = side * 32.0;
+        b.plate(x0 - 0.5, ly - 6.0, ly + 6.0, z1 - 6.0, z1 - 1.5, -1.0, Color::rgb(230, 44, 40));
+    }
 }
 
 // Rust where water sits: low on the doors, over an arch and along the roof's edge.
@@ -1019,12 +1306,21 @@ pub fn car_mesh(look: u8, paint: u8, far: bool) -> SkinMesh {
         bed(&mut b, &s, &c, far);
     }
     sides(&mut b, &s, body, &c, far);
-    if !far {
+    if !far && s.cab[3] < 65.0 {
         bonnet_lines(&mut b, &s, &c);
     }
     ends(&mut b, &s, body, &c, seed, far, cracked);
     if body == BODY_POLICE {
         lightbar(&mut b);
+    } else if body == BODY_SPORTS {
+        sports_trim(&mut b, &s, &c, far);
+    } else if body == BODY_SUV {
+        suv_gear(&mut b, &s, &c, far);
+    } else if body == BODY_TRUCK {
+        cargo_box(&mut b, &c, far);
+    } else if body == BODY_AMBULANCE {
+        ambulance_box(&mut b, &c, far);
+        ambulance_lightbar(&mut b, s.roof_z);
     }
     if worn && !far {
         rust(&mut b, &s, &c, seed);

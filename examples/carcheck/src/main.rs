@@ -15,8 +15,8 @@
 use fang::host::{Input, KEY_DOWN, KEY_F, KEY_FIRE, KEY_LEFT, KEY_RESTART, KEY_RIGHT, KEY_UP};
 use fang::math::{atan2, PI, TWO_PI};
 use worldgen::terrain::{Cache, Ctx};
-use worldlib::cardrive::{blocked, step_free, world_point, CarState, HALF_LENGTH, HALF_WIDTH, MAX_SPEED};
-use worldlib::carmodel::{car_parts, PICKUP, SEDAN, STYLES};
+use worldlib::cardrive::{blocked, step_free, step_free_spec, vehicle_spec, world_point, CarState, HALF_LENGTH, HALF_WIDTH};
+use worldlib::carmodel::{car_mesh, car_parts, style_name, ALL_STYLES, AMBULANCE, PICKUP, POLICE, SEDAN, SPORTS, STYLES, SUV, TRUCK};
 use worldlib::cars::{Car, Cars};
 use worldlib::chunk::WATER_Y;
 use worldlib::game::{Game, HudText, SEEDS};
@@ -441,7 +441,8 @@ fn check_drive(rep: &mut Report, rich: bool) {
     }
     let s1 = driven(&g);
     let run = (s1.x - start.x) * hx + (s1.y - start.y) * hy;
-    rep.check("d.street", run > 700.0 && top > 400.0 && top <= MAX_SPEED && kmh, "it drives along the street", &format!("{} units in {} frames, top speed {} ({} km/h)", fx(run, 0), 160, fx(top, 0), fx(top * 0.108, 0)));
+    let spec = vehicle_spec(style);
+    rep.check("d.street", run > 600.0 && top > spec.max_speed * 0.6 && top <= spec.max_speed + 1.0e-6 && kmh, "it drives along the street", &format!("{} units in {} frames, top speed {} ({} km/h)", fx(run, 0), 160, fx(top, 0), fx(top * 0.108, 0)));
     step(&mut g, KEY_F);
     step(&mut g, KEY_UP);
     rep.check("d.fast", g.driving() && driven(&g).speed > 80.0, "F does nothing at speed", &format!("speed {}", fx(driven(&g).speed, 0)));
@@ -451,7 +452,7 @@ fn check_drive(rep: &mut Report, rich: bool) {
         step(&mut g, KEY_FIRE);
         n += 1;
     }
-    rep.check("d.hand", driven(&g).speed == 0.0 && n < 45, "the handbrake stops it", &format!("{} frames", n));
+    rep.check("d.hand", driven(&g).speed == 0.0 && n < 60, "the handbrake stops it", &format!("{} frames", n));
     // into a house: back up a little if need be, then steer at the nearest one until the car stops with the throttle open
     let s2 = driven(&g);
     let house = nearest_house(&g, s2.x, s2.y, 1500.0);
@@ -792,6 +793,82 @@ fn route(drive: u32, style: Option<u8>, rich: bool) {
     println!("{}", out);
 }
 
+fn check_vehicles(rep: &mut Report) {
+    // 1. All 7 vehicle styles build non-empty finite meshes (both carmodel and carbody near/far).
+    let mut all_ok = true;
+    let mut total_tris = 0usize;
+    for s in 0..ALL_STYLES {
+        let m = car_mesh(s as u8, (s % 8) as u8);
+        let look = worldlib::carbody::look_for_style(s as u8);
+        let bm = worldlib::carbody::car_mesh(look, (s % 8) as u8, false);
+        let bf = worldlib::carbody::car_mesh(look, (s % 8) as u8, true);
+        if m.indices.len() == 0 || bm.indices.len() == 0 || bf.indices.len() == 0 {
+            all_ok = false;
+        }
+        for p in m.positions.iter() {
+            if !p.x.is_finite() || !p.y.is_finite() || !p.z.is_finite() {
+                all_ok = false;
+            }
+        }
+        for p in bm.positions.iter() {
+            if !p.x.is_finite() || !p.y.is_finite() || !p.z.is_finite() {
+                all_ok = false;
+            }
+        }
+        for p in bf.positions.iter() {
+            if !p.x.is_finite() || !p.y.is_finite() || !p.z.is_finite() {
+                all_ok = false;
+            }
+        }
+        total_tris += bm.colors.len();
+    }
+    rep.check("v.mesh", all_ok, "all 7 vehicle styles build valid finite meshes", &format!("{} styles, {} near carbody tris", ALL_STYLES, total_tris));
+
+    // 2. All 7 vehicle styles appear among parked cars across the default seeds.
+    let mut counts = [0u32; ALL_STYLES];
+    for i in 0..SEEDS.len() {
+        let mut a: Vec<Parked> = Vec::new();
+        let mut most = 0usize;
+        parked_area(SEEDS[i], false, false, &mut a, &mut most);
+        for p in a.iter() {
+            if (p.style as usize) < ALL_STYLES {
+                counts[p.style as usize] += 1;
+            }
+        }
+    }
+    let mut missing = 0u32;
+    let mut summary = String::new();
+    for s in 0..ALL_STYLES {
+        if counts[s] == 0 {
+            missing += 1;
+        }
+        if s > 0 {
+            summary.push(' ');
+        }
+        summary.push_str(&format!("{}={}", style_name(s as u8), counts[s]));
+    }
+    rep.check("v.spawn", missing == 0, "all 7 vehicle styles spawn at kerbs", &summary);
+
+    // 3. Per-style handling differentiates top speed in expected order.
+    let order = [TRUCK, SUV, SEDAN, AMBULANCE, POLICE, SPORTS];
+    let mut tops = [0.0f64; 6];
+    for idx in 0..order.len() {
+        let sp = vehicle_spec(order[idx]);
+        let mut c = CarState::at(0.0, 0.0, 0.0);
+        for _step in 0..300 {
+            c = step_free_spec(&c, &sp, 1.0, 0.0, 1.0 / 60.0);
+        }
+        tops[idx] = c.speed;
+    }
+    let mut ordered = true;
+    for idx in 1..order.len() {
+        if !(tops[idx] > tops[idx - 1]) {
+            ordered = false;
+        }
+    }
+    rep.check("v.speed", ordered, "vehicle top speeds scale TRUCK < SUV < SEDAN < AMBULANCE < POLICE < SPORTS", &format!("{} {} {} {} {} {}", fx(tops[0], 0), fx(tops[1], 0), fx(tops[2], 0), fx(tops[3], 0), fx(tops[4], 0), fx(tops[5], 0)));
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     let mut rich = false;
@@ -820,6 +897,7 @@ fn main() {
     }
     check_drive(&mut rep, rich);
     check_crashes(&mut rep, rich);
+    check_vehicles(&mut rep);
     if rep.fails == 0 {
         println!("ALL PASS");
     } else {

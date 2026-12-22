@@ -1,6 +1,6 @@
 #!/bin/bash
 # Builds rattlib and its programs with rustc: build/<name>-rustc for each, on Linux (from Git Bash: bash tools/wsl.sh tools/build-rattlib.sh).
-#   EXAMPLES  which to build (default: bricks roller rattlibcheck pictures skyhop); any examples/NAME with a src/main.rs that uses rattlib.
+#   EXAMPLES  which to build (default: bricks roller rattlibcheck pictures skyhop starlane); any examples/NAME with a src/main.rs that uses rattlib.
 #             rollervk (or any NAME whose main.rs says rattlib_vk) is linked with fangvk, fangsound and libvulkan.
 #   JOBS      how many to compile at the same time (default 4)
 # An example can use a library of its own in examples/NAMElib/src/lib.rs (as roller and rollervk use examples/rollerlib).
@@ -8,7 +8,7 @@
 set -e
 cd "$(dirname "$0")/.."
 mkdir -p build
-EXAMPLES=${EXAMPLES:-"bricks roller rattlibcheck pictures skyhop"}
+EXAMPLES=${EXAMPLES:-"bricks roller rattlibcheck pictures skyhop starlane"}
 F="--edition 2021 -O -D warnings -L dependency=build"
 for ex in $EXAMPLES; do
   [ -f "examples/$ex/src/main.rs" ] || { echo "error: no examples/$ex/src/main.rs" >&2; exit 1; }

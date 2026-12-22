@@ -4,13 +4,15 @@
 use fang::color::Color;
 use fangvk::gpu::Gpu;
 use fangvk::typing;
+use worldlib::carbody::{BODY_AMBULANCE, BODY_ESTATE, BODY_HATCH, BODY_PICKUP, BODY_POLICE, BODY_SEDAN, BODY_SPORTS, BODY_SUV, BODY_TRUCK, BODY_VAN};
+use worldlib::carmodel::{AMBULANCE, PAINTS, PICKUP, POLICE, SEDAN, SPORTS, SUV, TRUCK};
 use worldlib::game::Game;
 
 use crate::daylight::Daylight;
 
 const LINES: usize = 9; // of what was said, over the line being typed
 const MAX_LINE: usize = 60;
-const HELP: [&str; 8] = [
+const HELP: [&str; 10] = [
     "tp town        the nearest town (tp town 2: the second nearest ...)",
     "tp airfield    beside the plane of the nearest airfield",
     "tp spawn       where the world starts",
@@ -19,6 +21,8 @@ const HELP: [&str; 8] = [
     "towns          the towns around, nearest first",
     "where          where you are",
     "time 21:30     the time of day (with the richer look)",
+    "car TYPE [0-7] spawn sedan|pickup|police|sports|suv|truck|ambulance|van|hatch|estate",
+    "onslaught      start the zombie horde mode",
 ];
 
 pub struct Console {
@@ -132,6 +136,12 @@ impl Console {
                     self.say("time HH:MM");
                 }
             }
+            "car" => return self.spawn_car(arg, arg2, game),
+            "onslaught" => {
+                game.start_onslaught();
+                self.say("onslaught started");
+                return true;
+            }
             _ => self.say(&format!("no command {} (type help)", words[0])),
         }
         false
@@ -160,6 +170,34 @@ impl Console {
             }
         }
         false
+    }
+
+    fn spawn_car(&mut self, arg: &str, arg2: &str, game: &mut Game) -> bool {
+        let name = arg.to_ascii_lowercase();
+        let (style, look, label) = match name.as_str() {
+            "sedan" => (SEDAN, BODY_SEDAN, "sedan"),
+            "hatch" | "hatchback" => (SEDAN, BODY_HATCH, "hatchback"),
+            "estate" | "wagon" => (SEDAN, BODY_ESTATE, "estate"),
+            "pickup" => (PICKUP, BODY_PICKUP, "pickup"),
+            "van" => (PICKUP, BODY_VAN, "van"),
+            "police" => (POLICE, BODY_POLICE, "police"),
+            "sports" | "coupe" => (SPORTS, BODY_SPORTS, "sports"),
+            "suv" | "4x4" => (SUV, BODY_SUV, "suv"),
+            "truck" | "boxtruck" => (TRUCK, BODY_TRUCK, "truck"),
+            "ambulance" | "medic" => (AMBULANCE, BODY_AMBULANCE, "ambulance"),
+            _ => {
+                self.say("car sedan|pickup|police|sports|suv|truck|ambulance|van|hatch|estate [0-7]");
+                return false;
+            }
+        };
+        let paint = if arg2.is_empty() { 0 } else { arg2.parse::<usize>().unwrap_or(0) % PAINTS } as u8;
+        if game.spawn_vehicle(style, look, paint) {
+            self.say(&format!("spawned {} (paint {})", label, paint));
+            true
+        } else {
+            self.say("no clear space for a vehicle here");
+            false
+        }
     }
 
     fn travel(&mut self, arg: &str, arg2: &str, game: &mut Game) -> bool {

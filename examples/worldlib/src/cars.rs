@@ -17,7 +17,7 @@ use worldgen::terrain::Ctx;
 
 use crate::carbody;
 use crate::cardrive::{self, car_obstacle, ground_pose, hits_circle, hits_obstacle, world_point, CarState, HALF_LENGTH, HALF_WIDTH};
-use crate::carmodel::{bone_rest, car_mesh, BONES, PAINTS, ROOF_TOP, STYLES, WHEEL_R, WHEEL_X, WHEEL_Y};
+use crate::carmodel::{bone_rest, car_mesh, roof_top, style_name, ALL_STYLES, BONES, PAINTS, WHEEL_R, WHEEL_X, WHEEL_Y};
 use crate::character::BODY_RADIUS;
 use crate::chunk::WATER_Y;
 use crate::flight::Flight;
@@ -168,7 +168,7 @@ fn shape_index(look: u8, paint: u8, far: bool) -> usize {
 impl Cars {
     pub fn new() -> Cars {
         let mut meshes: Vec<SkinMesh> = Vec::new();
-        for s in 0..STYLES {
+        for s in 0..ALL_STYLES {
             for p in 0..PAINTS {
                 meshes.push(car_mesh(s as u8, p as u8));
             }
@@ -318,7 +318,7 @@ impl Cars {
         }
         obs.truncate(keep);
         for c in g.cars.iter() {
-            obs.push(car_obstacle(&c.state, c.z, ROOF_TOP));
+            obs.push(car_obstacle(&c.state, c.z, roof_top(c.style)));
         }
         g.dirty = false;
     }
@@ -529,11 +529,15 @@ impl Cars {
 
     // ---------------------------------------------------------------- driving
 
-    // Puts the player into a car at a place (the checks of carcheck; nothing in the game calls it).
+    // Puts the player into a car at a place (the checks of carcheck and the console's `car` command).
     pub fn put_driven(&mut self, world: &World, x: f64, y: f64, angle: f64, style: u8, paint: u8) {
+        let look = carbody::look_for_style(style);
+        self.put_driven_look(world, x, y, angle, style, look, paint);
+    }
+
+    pub fn put_driven_look(&mut self, world: &World, x: f64, y: f64, angle: f64, style: u8, look: u8, paint: u8) {
         let state = CarState::at(x, y, angle);
         self.retag(world);
-        let look = style; // carbody's first three shapes are carmodel's styles
         if self.rich {
             self.ensure(look, paint);
         }
@@ -544,6 +548,19 @@ impl Cars {
         self.look_yaw = 0.0;
         self.look_pitch = 0.0;
         self.idle = LOOK_HOLD;
+    }
+
+    pub fn driven_label(&self) -> &'static str {
+        match &self.driven {
+            Some(d) => {
+                if self.rich {
+                    carbody::body_name(d.look)
+                } else {
+                    style_name(d.style)
+                }
+            }
+            None => "CAR",
+        }
     }
 
     // One frame behind the wheel: up and down are the throttle and the brake (then reverse), left and right steer, fire is the
@@ -570,7 +587,7 @@ impl Cars {
         }
         world.stream((d.state.x / 1000.0).floor() as i32, (d.state.y / 1000.0).floor() as i32, 1, 0);
         let before = d.state;
-        d.state = cardrive::drive(&before, throttle, steer, input.fire(), dt, world, plane, &mut self.scratch);
+        d.state = cardrive::drive_style(&before, d.style, throttle, steer, input.fire(), dt, world, plane, &mut self.scratch);
         d.state.angle = wrap64(d.state.angle);
         d.braking = cardrive::braking(&before, throttle, input.fire());
         // the wheels turn with the distance covered along the car's heading
