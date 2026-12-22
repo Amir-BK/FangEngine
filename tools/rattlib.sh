@@ -1,4 +1,4 @@
 #!/bin/bash
-# Scans examples/*/src/main.rs for rattlib games and launches or checks them from one menu on Linux/WSL.
-# Usage: bash tools/rattlib.sh [--list|--all|--browser|--check NAME|--dry-run NAME] [name]
+# Launches the unified FangEngine menu: FangWorld & Survival variants plus live cross-worktree rattlib scanner.
+# Usage: bash tools/rattlib.sh [--list|--all|--local-only|--browser|--check NAME|--dry-run NAME] [name]
 exec node "$(dirname "$0")/rattlib-launcher.mjs" "$@"
