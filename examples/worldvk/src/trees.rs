@@ -27,7 +27,8 @@
 // the view square has its real houses, detailed or not. A stand-in is left out exactly while the chunk that draws its real house is drawn
 // (farhouses names that chunk; a house can reach into the next one, so a ring cannot say it): the tile keeps its records and uploads again,
 // without those, whenever the set of its chunks in the draw list changes. So there is never both and never neither, and no such tile is
-// dropped for being covered. The number `ring` then only tells tree.vert the view's square, inside which it pulls no house's depth.
+// dropped for being covered. The number `ring` then only tells tree.vert how far the depth pull of a house may reach: its square is the
+// view's, and in the disc's place is the built square (for the stand-ins of chunks of the view that are still missing).
 //
 // And the distant roads (kind 2: worldlib's farroads decides where the flat strips of road, runway and apron lie; the shape is a flat quad,
 // drawn in tree.vert's road mode). Every chunk of the view square draws its own roads, and a strip is cut so that it lies in one chunk (the
@@ -518,10 +519,13 @@ impl TreeField {
     }
 
     // The ring of the kind: the half-width in chunks of the square whose stand-ins are left out, and the squared radius of the disc
-    // (none: see the header). Houses and roads leave nothing out in the shader: theirs is the view's square, the one the far pass is given.
+    // (none: see the header). Houses and roads leave nothing out in the shader: theirs is the view's square, the one the far pass is given,
+    // and for the houses in the disc's place the built square's half-width (see the header).
     fn ring_of(&self, game: &Game) -> (i32, i32) {
         if self.kind == 0 {
             (built_square(game).max(0), NO_DISC)
+        } else if self.kind == 1 {
+            (game.world.radius, built_square(game).max(0))
         } else {
             (game.world.radius, 0)
         }

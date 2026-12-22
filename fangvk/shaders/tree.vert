@@ -10,7 +10,8 @@
 // centimetres to hide trees behind a ridge. fog_color.w carries the ring: the chunks' own trees stand in the chunks within
 // R = floor(ring / 32768) chunks of the camera's (a square) that are also within sqrt(ring - R * 32768) of it (a disc); a stand-in
 // there would be a second tree beside the real one, so it is left out (moved out of the clip volume). Houses and roads are not left out
-// here (worldvk uploads only those whose chunk is not drawn): their R is the chunk view's square (the houses' depth pull uses it).
+// here (worldvk uploads only those whose chunk is not drawn): their R is the chunk view's square, and for the houses the number below R
+// is the half-width of the built square (both for the depth pull).
 //
 // Three modes, by floor(fog_color.w / 2^22) (Gpu::draw_trees adds the shape's slot times 2^22 to the ring): 0 the trees above, 1 the
 // distant houses (a unit house, scaled by the record's width, depth, storeys and rise), 2 the distant roads: flat strips of road, runway
@@ -193,8 +194,11 @@ void main() {
         // Inside the chunk view's square (the chunks -rr to rr from the camera's) the far pass writes no depth, and what the chunks draw there
         // must stay in front of a house beyond it: a vertex is pulled no nearer than where the ray to it leaves the square (not at all
         // inside), and keeps a little of its distance past that, so that the stand-ins there keep their order.
+        // A house whose middle is in that square stands in for a chunk that is still missing: the stand-in trees round it are on the far
+        // ground, so it is still pulled, but no nearer than the edge of the built square (half-width d2), where all the chunks are drawn.
+        float reach = abs(floor(hx / 10.0)) <= rr && abs(floor(hz / 10.0)) <= rr ? d2 : rr;
         vec2 to = hworld.xz - eye.xz;
-        vec2 side = vec2(to.x > 0.0 ? (rr + 1.0) * 10.0 : -rr * 10.0, to.y > 0.0 ? (rr + 1.0) * 10.0 : -rr * 10.0);
+        vec2 side = vec2(to.x > 0.0 ? (reach + 1.0) * 10.0 : -reach * 10.0, to.y > 0.0 ? (reach + 1.0) * 10.0 : -reach * 10.0);
         vec2 at = abs(side - eye.xz) / max(abs(to), vec2(1.0e-4));
         float leave = min(at.x, at.y); // the share of the way to the vertex that is inside the square
         float m = max(k, min(leave + (1.0 - leave) * EDGE_KEEP, 1.0));
