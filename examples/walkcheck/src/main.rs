@@ -4,10 +4,13 @@
 // checks against is worked out here from the plan and the lot, not from the game's collision lists.
 //   walkcheck            PASS / FAIL lines, "ALL PASS" last, exit status 1 on a failure; the same text every run
 //   walkcheck moves      only the strafing keys and the console's teleports
+//   walkcheck sites      only the control tower, the hangar and the sheds (sites.rs); `sites list` where they stand
 //   walkcheck list       the houses taken
 //   walkcheck views K    camera positions for tools/shot.sh looking at house K (of list) and into its rooms
 //   walkcheck route K N  a script of input for bridge/snapshot.mjs that walks from the spawn to house K (of list) and stops in its room
 //                        N (counted from 1 through the storeys; 0: outside the front door)
+
+mod sites;
 
 use fang::batch::Batch;
 use fang::host::{Input, KEY_A, KEY_D, KEY_DOWN, KEY_LEFT, KEY_O, KEY_RIGHT, KEY_THRUST, KEY_UP};
@@ -1283,6 +1286,7 @@ fn run_checks() -> bool {
     let (cars_off, all_off) = car_boxes(false);
     let (cars_on, all_on) = car_boxes(true);
     rep.line(cars_off == cars_on && all_off == all_on && cars_off > 0, &format!("parked cars are found with houses on as off ({} and {})", cars_on, cars_off));
+    sites::run(&mut rep);
     if rep.fails == 0 {
         println!("ALL PASS");
     } else {
@@ -1557,6 +1561,18 @@ fn main() {
                 None => 9,
             };
             println!("{} {} front {},{} base {} heading {},{}", n, label(&picks[n], up), x.round() as i64, y.round() as i64, geo.spec.base.round() as i64, (geo.spec.fx * 1000.0).round() as i64, (geo.spec.fy * 1000.0).round() as i64);
+        }
+        return;
+    }
+    if args.len() > 1 && args[1] == "sites" {
+        if args.len() > 2 {
+            sites::list();
+            return;
+        }
+        let mut rep = Report { fails: 0 };
+        sites::run(&mut rep);
+        if rep.fails > 0 {
+            std::process::exit(1);
         }
         return;
     }

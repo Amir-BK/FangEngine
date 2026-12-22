@@ -465,7 +465,7 @@ fn own_houses(world: &World, cx: i32, cy: i32, out: &mut Vec<HouseSpec>) {
         let obs = &world.slots[i].obs;
         for k in 0..obs.len() {
             let o = &obs[k];
-            if o.kind == KIND_BOX && o.house && o.own_cx == cx && o.own_cy == cy {
+            if o.kind == KIND_BOX && o.house && o.civic < crate::sites::CONTROL && o.own_cx == cx && o.own_cy == cy {
                 out.push(spec_of(o));
             }
         }
@@ -745,7 +745,7 @@ fn inside_the_house(graphs: &mut Vec<Graph>, h: &HouseWalk, p: (f64, f64), pz: f
         }
     }
     if from != to {
-        let low = from.min(to);
+        let low = if from < to { from } else { from - 1 }; // a storey at a time
         for i in 0..h.stairs.len() {
             let s = h.stairs[i];
             if s.floor != low {
