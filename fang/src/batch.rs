@@ -29,8 +29,12 @@ pub const MAT_ENAMEL: u8 = 17; // glossy paint: the body of a car
 pub const MAT_INDOOR: u8 = 64; // added to a material: inside a house, where the light of the room falls on it instead of the sky's
 pub const MAT_PAINT: u8 = 16; // markings on a road: drawn plain, and they throw no shadow
 pub const MAT_GRASS: u8 = 18; // blades of ground cover: shaded as the ground under them
-// 20 to 31 are free (docs/design/round3.md says who may take which)
+// 20 to 22, 30 and 31 are free
 pub const MAT_LAMP: u8 = 29; // the glass of a street lamp or porch lamp (with MAT_LIT); by day it looks like MAT_PLAIN
+// Streets of the richer look (worldlib street.rs, fangvk street.glsl). Their corners carry data, not a colour and a normal.
+pub const MAT_STREET: u8 = 26; // the road surface
+pub const MAT_KERB: u8 = 27; // kerbstones, pavement and the face under them
+pub const MAT_VERGE: u8 = 28; // the worn gravel where the ground meets the pavement
 pub const MAT_LIT: u8 = 32; // added to a material: it can give light of its own (a lamp's glass, a window with somebody at home)
 pub const MAT_CARPAINT: u8 = 23; // a car of the richer look: paint under a clear coat (and its lamp glass, with MAT_LIT)
 pub const MAT_CARGLASS: u8 = 24; // its windows: the look lets what is behind them show through

@@ -29,6 +29,7 @@ pub mod parkedcars;
 pub mod rigdata;
 pub mod scatter;
 pub mod shapes;
+pub mod street;
 pub mod town;
 pub mod townprops;
 pub mod world;

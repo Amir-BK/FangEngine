@@ -9,7 +9,7 @@ P=$(cd "$(dirname "$0")/.." && pwd)
 REPO=${RATTLE_REPO:-/root/rattle}
 R=${PROOF_DIR:-/root/fangproof}
 LIBS="worldgen worldlib flightlib rollerlib pictureslib"
-BINS="asteroids demo world worldcheck worldbench radiance flightcheck flightview aircheck walkcheck carcheck housecheck furnishcheck towncheck plantcheck treecheck rattlibcheck bricks roller pictures skyhop"
+BINS="asteroids demo world worldcheck worldbench radiance flightcheck flightview aircheck walkcheck carcheck housecheck furnishcheck towncheck plantcheck streetcheck treecheck rattlibcheck bricks roller pictures skyhop"
 [ $# -gt 0 ] && BINS="$*"
 
 rm -rf "$R" && mkdir -p "$R/fang" "$R/examples" && cd "$R" || exit 1
@@ -55,7 +55,7 @@ done
 TARGETS="//fang //rattlib"
 for ex in $LIBS; do TARGETS="$TARGETS //examples/$ex"; done
 for ex in $BINS; do
-  D=""; case $ex in rattlibcheck|bricks|skyhop) D=", \"//rattlib\"";; roller) D=", \"//rattlib\", \"//examples/rollerlib\"";; pictures) D=", \"//rattlib\", \"//examples/pictureslib\"";; walkcheck|carcheck|housecheck|furnishcheck|towncheck|plantcheck|treecheck) D=", \"//examples/worldgen\", \"//examples/worldlib\", \"//examples/flightlib\"";; flight*) D=", \"//examples/flightlib\"";; world) D=", \"//examples/worldgen\", \"//examples/worldlib\", \"//examples/flightlib\"";; aircheck) D=", \"//examples/worldgen\", \"//examples/worldlib\", \"//examples/flightlib\"";; world*) D=", \"//examples/worldgen\"";; esac
+  D=""; case $ex in rattlibcheck|bricks|skyhop) D=", \"//rattlib\"";; roller) D=", \"//rattlib\", \"//examples/rollerlib\"";; pictures) D=", \"//rattlib\", \"//examples/pictureslib\"";; walkcheck|carcheck|housecheck|furnishcheck|towncheck|plantcheck|streetcheck|treecheck) D=", \"//examples/worldgen\", \"//examples/worldlib\", \"//examples/flightlib\"";; flight*) D=", \"//examples/flightlib\"";; world) D=", \"//examples/worldgen\", \"//examples/worldlib\", \"//examples/flightlib\"";; aircheck) D=", \"//examples/worldgen\", \"//examples/worldlib\", \"//examples/flightlib\"";; world*) D=", \"//examples/worldgen\"";; esac
   mkdir -p "examples/$ex" && cp -r "$P/examples/$ex/src" "examples/$ex/src"
   cat > "examples/$ex/BUILD.bazel" <<B
 load("@rattle//bazel:rules.bzl", "rattle_binary")

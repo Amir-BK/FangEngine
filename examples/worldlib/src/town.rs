@@ -1,7 +1,7 @@
 // town - the road lattice of a chunk (asphalt, kerbs, centre dashes, junction squares draped on the ground) and the simple box
 // buildings on the lots beside the roads (walls, plinth, gable or flat roof, door and windows, colours by hash from the palette).
 
-use fang::batch::{Batch, MAT_ASPHALT, MAT_BRICK, MAT_CONCRETE, MAT_GLASS, MAT_INDOOR, MAT_LIT, MAT_PAINT, MAT_PLAIN, MAT_PLASTER, MAT_SHINGLE, MAT_SIDING, MAT_TILE, MAT_WOOD};
+use fang::batch::{Batch, MAT_ASPHALT, MAT_BRICK, MAT_CONCRETE, MAT_GLASS, MAT_INDOOR, MAT_KERB, MAT_LIT, MAT_PAINT, MAT_PLAIN, MAT_PLASTER, MAT_SHINGLE, MAT_SIDING, MAT_STREET, MAT_TILE, MAT_WOOD};
 use fang::color::Color;
 use fang::math::Vec3;
 use worldgen::hash::{hash2, Seed};
@@ -18,22 +18,33 @@ use crate::interior;
 use crate::nightlights;
 use crate::obstacle::{Obstacle, KIND_BOX, RIDGE_NONE, RIDGE_U, RIDGE_V};
 use crate::shapes::{pt, quad_pts, tri_pts};
+use crate::street;
 
-const HALF: f64 = 120.0; // half of the road width (ROAD_W 240)
-const CURB_IN: f64 = 95.0;
-const LIFT_ASPHALT: f64 = 5.0;
-const LIFT_KERB: f64 = 7.0;
-const LIFT_DASH: f64 = 8.0;
+pub(crate) const HALF: f64 = 120.0; // half of the road width (ROAD_W 240)
+pub(crate) const CURB_IN: f64 = 95.0;
+pub(crate) const LIFT_ASPHALT: f64 = 5.0;
+pub(crate) const LIFT_KERB: f64 = 7.0;
+pub(crate) const LIFT_DASH: f64 = 8.0;
 const STEP: f64 = 96.0; // 10 steps per 960-unit segment
 const HOUSE_REACH: f64 = 1500.0; // a house is within this of its lot's centre (which chunk it belongs to)
 
-// A node of the lattice that is not just the straight middle of a road gets a junction square and its kerbs stop short.
-fn open_node(ctx: &Ctx, x: i32, y: i32) -> bool {
+// Which ways a road leaves a node: north, east, south, west.
+pub(crate) fn sides(ctx: &Ctx, x: i32, y: i32) -> [bool; 4] {
     // (a road that ends where an organic town begins goes on, as far as the node is concerned, into the cell the lattice dropped)
     let n = ctx.lat.at(x, y - 1) != 0 || ctx.lat.virt_at(x, y, 0);
     let e = ctx.lat.at(x + 1, y) != 0 || ctx.lat.virt_at(x, y, 1);
     let s = ctx.lat.at(x, y + 1) != 0 || ctx.lat.virt_at(x, y, 2);
     let w = ctx.lat.at(x - 1, y) != 0 || ctx.lat.virt_at(x, y, 3);
+    [n, e, s, w]
+}
+
+// A node of the lattice that is not just the straight middle of a road gets a junction square and its kerbs stop short.
+fn open_node(ctx: &Ctx, x: i32, y: i32) -> bool {
+    let way = sides(ctx, x, y);
+    let n = way[0];
+    let e = way[1];
+    let s = way[2];
+    let w = way[3];
     let deg = (n as i32) + (e as i32) + (s as i32) + (w as i32);
     if deg == 2 && ((n && s) || (e && w)) {
         return false;
@@ -64,7 +75,7 @@ fn clip_diag(p: &[(f64, f64)], sign: f64) -> Vec<(f64, f64)> {
 // A patch of road surface in the frame of a road: origin (ax, ay), direction (dx, dy), t along it, o across (to the left). Roads run
 // along the axes, so the patch is a rectangle; the part of it inside the chunk is cut along the edges and diagonals of the terrain
 // mesh and every piece laid exactly `lift` above the mesh. So the road can neither dip under the ground nor float off it.
-fn road_quad(b: &mut Batch, hn: &[f32; 121], lifts: &mut Vec<u8>, ox: f64, oy: f64, ax: f64, ay: f64, dx: f64, dy: f64, t0: f64, t1: f64, o0: f64, o1: f64, lift: f64, col: Color) {
+pub(crate) fn road_quad(b: &mut Batch, hn: &[f32; 121], lifts: &mut Vec<u8>, ox: f64, oy: f64, ax: f64, ay: f64, dx: f64, dy: f64, t0: f64, t1: f64, o0: f64, o1: f64, lift: f64, col: Color) {
     let nx = -dy;
     let ny = dx;
     let xa = ax + dx * t0 + nx * o0 - ox;
@@ -166,28 +177,61 @@ pub fn add_roads(b: &mut Batch, ctx: &Ctx, pal: &Pal, hn: &[f32; 121], lifts: &m
         let open_b = open_node(ctx, s[2], s[3]);
         let kt0 = if open_a { HALF } else { 0.0 };
         let kt1 = if open_b { o - HALF } else { o };
+        // the richer look (street.rs): what is painted at its two ends, and where the wear of the wheels fades out
+        let dir = if horizontal { 1 } else { 2 };
+        let none = (false, false);
+        let marks_a = if pal.rich { street::arm_marks(ctx, s[0], s[1], dir) } else { none };
+        let marks_b = if pal.rich { street::arm_marks(ctx, s[2], s[3], (dir + 2) & 3) } else { none };
+        let mut run = street::Run::new(ax, ay, dx, dy, CURB_IN);
+        if open_a {
+            run.f0 = HALF;
+        }
+        if open_b {
+            run.f1 = o - HALF;
+        }
         for st in 0..10 {
             let t0 = (st as f64) * STEP;
             let t1 = t0 + STEP;
-            let patch = hash2(s[0] * 11 + (st as i32), s[1] * 7 + s[3] * 3, 91) > 0.82;
+            // (the richer look has soft repairs of its own in the shader: these squares of another grey are the plain look's)
+            let patch = !pal.rich && hash2(s[0] * 11 + (st as i32), s[1] * 7 + s[3] * 3, 91) > 0.82;
             let asphalt = if patch { pal.asphalt_patch } else { pal.asphalt };
             // the asphalt stops at a junction square, like the kerbs: two road surfaces in the same plane would flicker
             let k0 = t0.max(kt0);
             let k1 = t1.min(kt1);
             if k1 > k0 {
-                b.mat = MAT_ASPHALT;
+                let at = street::start(b);
+                b.mat = if pal.rich { MAT_STREET } else { MAT_ASPHALT };
                 road_quad(b, hn, lifts, x_lo, y_lo, ax, ay, dx, dy, k0, k1, -CURB_IN, CURB_IN, LIFT_ASPHALT, asphalt);
+                if pal.rich {
+                    street::data_road(b, at, x_lo, y_lo, &run, &Vec::new());
+                }
                 if detail {
-                    b.mat = MAT_CONCRETE;
+                    let at = street::start(b);
+                    b.mat = if pal.rich { MAT_KERB } else { MAT_CONCRETE };
                     road_quad(b, hn, lifts, x_lo, y_lo, ax, ay, dx, dy, k0, k1, CURB_IN, HALF, LIFT_KERB, pal.kerb);
-                    b.mat = MAT_CONCRETE;
                     road_quad(b, hn, lifts, x_lo, y_lo, ax, ay, dx, dy, k0, k1, -HALF, -CURB_IN, LIFT_KERB, pal.kerb);
+                    if pal.rich {
+                        street::data_kerb(b, at, x_lo, y_lo, &run, street::KERB_BAND);
+                        street::lattice_edges(b, pal, hn, x_lo, y_lo, ax, ay, dx, dy, k0, k1);
+                    }
                 }
             }
             if detail && st % 2 == 0 && t0 >= kt0 && t1 <= kt1 {
-                b.mat = MAT_PAINT;
-                road_quad(b, hn, lifts, x_lo, y_lo, ax, ay, dx, dy, t0 + 16.0, t1 - 16.0, -5.0, 5.0, LIFT_DASH, pal.dash);
+                let d0 = (t0 + 16.0).max(street::mark_reach(marks_a));
+                let d1 = (t1 - 16.0).min(o - street::mark_reach(marks_b));
+                if d1 - d0 >= 20.0 {
+                    let at = street::start(b);
+                    b.mat = MAT_PAINT;
+                    road_quad(b, hn, lifts, x_lo, y_lo, ax, ay, dx, dy, d0, d1, -5.0, 5.0, LIFT_DASH, pal.dash);
+                    if pal.rich {
+                        street::keep(b, at);
+                    }
+                }
             }
+        }
+        if detail && pal.rich {
+            street::draw_marks(b, pal, hn, lifts, x_lo, y_lo, ax, ay, dx, dy, marks_a);
+            street::draw_marks(b, pal, hn, lifts, x_lo, y_lo, bx, by, -dx, -dy, marks_b);
         }
     }
     // junction squares
@@ -200,12 +244,20 @@ pub fn add_roads(b: &mut Batch, ctx: &Ctx, pal: &Pal, hn: &[f32; 121], lifts: &m
             let ny = ctx.lat.y0 + gy;
             let px = (nx as f64) * o;
             let py = (ny as f64) * o;
-            if px + HALF < x_lo || px - HALF >= x_hi || py + HALF < y_lo || py - HALF >= y_hi {
+            let reach = if pal.rich { HALF + street::VERGE_W } else { HALF };
+            if px + reach < x_lo || px - reach >= x_hi || py + reach < y_lo || py - reach >= y_hi {
                 continue;
             }
             if open_node(ctx, nx, ny) {
-                b.mat = MAT_ASPHALT;
+                let at = street::start(b);
+                b.mat = if pal.rich { MAT_STREET } else { MAT_ASPHALT };
                 road_quad(b, hn, lifts, x_lo, y_lo, px, py, 1.0, 0.0, -HALF, HALF, -HALF, HALF, LIFT_ASPHALT, pal.asphalt);
+                if pal.rich {
+                    street::data_flat(b, at);
+                    if detail {
+                        street::junction_kerbs(b, pal, hn, x_lo, y_lo, px, py, sides(ctx, nx, ny));
+                    }
+                }
             }
         }
     }
@@ -871,10 +923,10 @@ pub fn add_buildings(b: &mut Batch, ctx: &Ctx, pal: &Pal, obs: &mut Vec<Obstacle
 
 // ---------------------------------------------------------------- organic towns
 
-const LIFT_O_SHOULDER: f64 = 3.0;
-const LIFT_O_ASPHALT: f64 = 5.0;
+pub(crate) const LIFT_O_SHOULDER: f64 = 3.0;
+pub(crate) const LIFT_O_ASPHALT: f64 = 5.0;
 const LIFT_O_DASH: f64 = 7.0;
-const SHOULDER: f64 = 25.0; // the kerb band beyond the asphalt (worldgen::organic::SHOULDER)
+pub(crate) const SHOULDER: f64 = 25.0; // the kerb band beyond the asphalt (worldgen::organic::SHOULDER)
 // a 16-gon around a point is circumscribed (its sides touch the circle), so that it covers the corner of a street's end
 const DISC_K: f64 = 1.0196;
 const DISC_COS: [f64; 16] = [1.0, 0.9238795325112867, 0.7071067811865476, 0.3826834323650898, 0.0, -0.3826834323650898, -0.7071067811865476, -0.9238795325112867, -1.0, -0.9238795325112867, -0.7071067811865476, -0.3826834323650898, 0.0, 0.3826834323650898, 0.7071067811865476, 0.9238795325112867];
@@ -924,10 +976,53 @@ fn inside_convex(p: &[(f64, f64)], x: f64, y: f64) -> bool {
 // mesh and to each side of the cell's diagonal, and every piece laid exactly `lift` above the mesh (as road_quad does for the
 // rectangles of the lattice). `mark`: remember the lift for whoever stands there (the 20-unit cells whose centre is inside).
 pub fn road_poly(b: &mut Batch, hn: &[f32; 121], lifts: &mut Vec<u8>, poly: &[(f64, f64)], lift: f64, col: Color, mark: bool) {
+    road_slope(b, hn, lifts, poly, lift, 0.0, 0.0, 0.0, 0.0, col, mark);
+}
+
+// The part of a chunk-local polygon inside the chunk.
+pub(crate) fn clip_chunk(poly: &[(f64, f64)]) -> Vec<(f64, f64)> {
     let mut p = clip_plane(poly, 1.0, 0.0, 0.0);
     p = clip_plane(&p, -1.0, 0.0, 1000.0);
     p = clip_plane(&p, 0.0, 1.0, 0.0);
-    p = clip_plane(&p, 0.0, -1.0, 1000.0);
+    clip_plane(&p, 0.0, -1.0, 1000.0)
+}
+
+// Remembers the lift of a convex patch (already cut to the chunk) in the 20-unit cells whose centre is inside it.
+pub(crate) fn mark_poly(lifts: &mut Vec<u8>, p: &[(f64, f64)], lift: f64) {
+    if p.len() < 3 || lifts.len() != LIFT_N * LIFT_N {
+        return;
+    }
+    let mut x0: f64 = 1.0e9;
+    let mut x1: f64 = -1.0e9;
+    let mut y0: f64 = 1.0e9;
+    let mut y1: f64 = -1.0e9;
+    for k in 0..p.len() {
+        x0 = x0.min(p[k].0);
+        x1 = x1.max(p[k].0);
+        y0 = y0.min(p[k].1);
+        y1 = y1.max(p[k].1);
+    }
+    if x1 - x0 < 0.01 || y1 - y0 < 0.01 {
+        return;
+    }
+    let cell = 1000.0 / (LIFT_N as f64);
+    let cx0 = ((x0 / cell).floor() as i32).max(0);
+    let cx1 = ((x1 / cell).ceil() as i32).min(LIFT_N as i32);
+    let cy0 = ((y0 / cell).floor() as i32).max(0);
+    let cy1 = ((y1 / cell).ceil() as i32).min(LIFT_N as i32);
+    for yy in cy0..cy1 {
+        for xx in cx0..cx1 {
+            let i = (yy as usize) * LIFT_N + (xx as usize);
+            if (lifts[i] as f64) < lift && inside_convex(p, ((xx as f64) + 0.5) * cell, ((yy as f64) + 0.5) * cell) {
+                lifts[i] = lift as u8;
+            }
+        }
+    }
+}
+
+// As road_poly, with a lift that changes evenly across the patch: `lift` at (x0, y0), plus (gx, gy) a unit away.
+pub(crate) fn road_slope(b: &mut Batch, hn: &[f32; 121], lifts: &mut Vec<u8>, poly: &[(f64, f64)], lift: f64, gx: f64, gy: f64, at_x: f64, at_y: f64, col: Color, mark: bool) {
+    let p = clip_chunk(poly);
     if p.len() < 3 {
         return;
     }
@@ -944,20 +1039,8 @@ pub fn road_poly(b: &mut Batch, hn: &[f32; 121], lifts: &mut Vec<u8>, poly: &[(f
     if x1 - x0 < 0.01 || y1 - y0 < 0.01 {
         return;
     }
-    if mark && lifts.len() == LIFT_N * LIFT_N {
-        let cell = 1000.0 / (LIFT_N as f64);
-        let cx0 = ((x0 / cell).floor() as i32).max(0);
-        let cx1 = ((x1 / cell).ceil() as i32).min(LIFT_N as i32);
-        let cy0 = ((y0 / cell).floor() as i32).max(0);
-        let cy1 = ((y1 / cell).ceil() as i32).min(LIFT_N as i32);
-        for yy in cy0..cy1 {
-            for xx in cx0..cx1 {
-                let i = (yy as usize) * LIFT_N + (xx as usize);
-                if (lifts[i] as f64) < lift && inside_convex(&p, ((xx as f64) + 0.5) * cell, ((yy as f64) + 0.5) * cell) {
-                    lifts[i] = lift as u8;
-                }
-            }
-        }
+    if mark {
+        mark_poly(lifts, &p, lift);
     }
     let i0 = ((x0 / 100.0).floor() as i32).max(0).min(9);
     let i1 = (((x1 / 100.0).ceil() as i32) - 1).max(0).min(9);
@@ -1003,7 +1086,8 @@ pub fn road_poly(b: &mut Batch, hn: &[f32; 121], lifts: &mut Vec<u8>, poly: &[(f
                 for m in 0..poly2.len() {
                     let (u, v) = poly2[m];
                     let h = if side == 0 { h00 + u * (h10 - h00) + v * (h01 - h00) } else { h11 + (1.0 - u) * (h01 - h11) + (1.0 - v) * (h10 - h11) };
-                    pts.push(pt(cx + u * 100.0, h + lift, cy + v * 100.0));
+                    let up = gx * (cx + u * 100.0 - at_x) + gy * (cy + v * 100.0 - at_y);
+                    pts.push(pt(cx + u * 100.0, h + lift + up, cy + v * 100.0));
                 }
                 let below = pts[0] + Vec3::new(0.0, -2.0, 0.0);
                 for m in 1..pts.len() - 1 {
@@ -1036,18 +1120,23 @@ pub fn add_organic_roads(b: &mut Batch, ctx: &Ctx, pal: &Pal, hn: &[f32; 121], l
     let y_lo = (cy as f64) * 1000.0;
     let x_hi = x_lo + 1000.0;
     let y_hi = y_lo + 1000.0;
+    let junctions = if pal.rich { street::organic_junctions(ctx, x_lo, y_lo) } else { Vec::new() };
     for k in 0..ctx.opieces.len() {
         let p = ctx.opieces[k];
-        let m = p.hw + SHOULDER + 5.0;
+        let m = p.hw + SHOULDER + 5.0 + if pal.rich { street::VERGE_W_ORG } else { 0.0 };
         if p.x1.min(p.x2) - m >= x_hi || p.x1.max(p.x2) + m < x_lo || p.y1.min(p.y2) - m >= y_hi || p.y1.max(p.y2) + m < y_lo {
             continue;
         }
-        if detail {
-            b.mat = MAT_CONCRETE;
-            road_poly(b, hn, lifts, &strip(p.x1, p.y1, p.x2, p.y2, p.hw + SHOULDER, x_lo, y_lo), LIFT_O_SHOULDER, pal.kerb, true);
+        if pal.rich {
+            street::organic_piece(b, ctx, pal, hn, lifts, x_lo, y_lo, k, &junctions, detail);
+        } else {
+            if detail {
+                b.mat = MAT_CONCRETE;
+                road_poly(b, hn, lifts, &strip(p.x1, p.y1, p.x2, p.y2, p.hw + SHOULDER, x_lo, y_lo), LIFT_O_SHOULDER, pal.kerb, true);
+            }
+            b.mat = MAT_ASPHALT;
+            road_poly(b, hn, lifts, &strip(p.x1, p.y1, p.x2, p.y2, p.hw, x_lo, y_lo), LIFT_O_ASPHALT, pal.asphalt, true);
         }
-        b.mat = MAT_ASPHALT;
-        road_poly(b, hn, lifts, &strip(p.x1, p.y1, p.x2, p.y2, p.hw, x_lo, y_lo), LIFT_O_ASPHALT, pal.asphalt, true);
         if detail && p.d1 > p.d0 {
             let dx = p.x2 - p.x1;
             let dy = p.y2 - p.y1;
@@ -1062,14 +1151,18 @@ pub fn add_organic_roads(b: &mut Batch, ctx: &Ctx, pal: &Pal, hn: &[f32; 121], l
             for q in 0..n {
                 let t0 = start + (q as f64) * 192.0;
                 let t1 = t0 + 64.0;
+                let at = street::start(b);
                 b.mat = MAT_PAINT;
                 road_poly(b, hn, lifts, &strip(p.x1 + ux * t0, p.y1 + uy * t0, p.x1 + ux * t1, p.y1 + uy * t1, 5.0, x_lo, y_lo), LIFT_O_DASH, pal.dash, false);
+                if pal.rich {
+                    street::keep(b, at);
+                }
             }
         }
     }
     for k in 0..ctx.onodes.len() {
         let n = ctx.onodes[k];
-        let m = n.hw + SHOULDER + 5.0;
+        let m = n.hw + SHOULDER + 5.0 + if pal.rich { street::VERGE_W_ORG } else { 0.0 };
         if n.x + m < x_lo || n.x - m >= x_hi || n.y + m < y_lo || n.y - m >= y_hi {
             continue;
         }
@@ -1117,6 +1210,10 @@ pub fn add_organic_roads(b: &mut Batch, ctx: &Ctx, pal: &Pal, hn: &[f32; 121], l
                     poly.push((n.x + r * DISC_COS[q] - x_lo, n.y + r * DISC_SIN[q] - y_lo));
                 }
             }
+            if pal.rich {
+                street::organic_node(b, ctx, pal, hn, lifts, x_lo, y_lo, k, &poly, layer);
+                continue;
+            }
             b.mat = if col.r == pal.kerb.r { MAT_CONCRETE } else { MAT_ASPHALT };
             road_poly(b, hn, lifts, &poly, lift, col, true);
         }
@@ -1137,20 +1234,37 @@ pub fn add_organic_roads(b: &mut Batch, ctx: &Ctx, pal: &Pal, hn: &[f32; 121], l
         let dx = (g.gx - ex) / len;
         let dy = (g.gy - ey) / len;
         let steps = ((len / STEP).ceil() as i32).max(1);
+        let mut run = street::Run::new(ex, ey, dx, dy, CURB_IN);
+        if open_node(ctx, g.kx, g.ky) {
+            run.f0 = HALF;
+        }
+        run.f1 = len;
         for st in 0..steps {
             let t0 = (st as f64) * STEP;
             let t1 = (t0 + STEP).min(len);
-            b.mat = MAT_ASPHALT;
+            let at = street::start(b);
+            b.mat = if pal.rich { MAT_STREET } else { MAT_ASPHALT };
             road_quad(b, hn, lifts, x_lo, y_lo, ex, ey, dx, dy, t0, t1, -CURB_IN, CURB_IN, LIFT_ASPHALT, pal.asphalt);
+            if pal.rich {
+                street::data_road(b, at, x_lo, y_lo, &run, &Vec::new());
+            }
             if detail {
-                b.mat = MAT_CONCRETE;
+                let at = street::start(b);
+                b.mat = if pal.rich { MAT_KERB } else { MAT_CONCRETE };
                 road_quad(b, hn, lifts, x_lo, y_lo, ex, ey, dx, dy, t0, t1, CURB_IN, HALF, LIFT_KERB, pal.kerb);
-                b.mat = MAT_CONCRETE;
                 road_quad(b, hn, lifts, x_lo, y_lo, ex, ey, dx, dy, t0, t1, -HALF, -CURB_IN, LIFT_KERB, pal.kerb);
+                if pal.rich {
+                    street::data_kerb(b, at, x_lo, y_lo, &run, street::KERB_BAND);
+                    street::lattice_edges(b, pal, hn, x_lo, y_lo, ex, ey, dx, dy, t0, t1);
+                }
             }
             if detail && st % 2 == 0 && t1 - t0 >= STEP - 0.5 {
+                let at = street::start(b);
                 b.mat = MAT_PAINT;
                 road_quad(b, hn, lifts, x_lo, y_lo, ex, ey, dx, dy, t0 + 16.0, t1 - 16.0, -5.0, 5.0, LIFT_DASH, pal.dash);
+                if pal.rich {
+                    street::keep(b, at);
+                }
             }
         }
     }
