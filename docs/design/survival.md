@@ -138,6 +138,21 @@ The step of 120 awake zombies has not been timed against its 1 ms.
 Not in wave 0: senses (the walkers just know where the player is), searching cupboards and bodies, pellets and spread, the pack's pulses, windows for the bag, a weapon in the hand, footstep noise, the population per chunk, a falling player.
 `build.sh`, `build-vk.sh` and `prove.sh` have the crate added but were not run (the lead runs the Rattle compiler and the proofs).
 
+## As built: screen
+
+`worldvk/src/survhud.rs` (state, `Layout`, mouse and keys), `survhud_draw.rs` (the pictures), `survhud_icons.rs` (12 x 12 things made in code). Only the richer look draws it; without it the report line stays. No change in fangvk.
+
+- On the screen: health, food, water and stamina low left (faint while full, red when low), bleeding and sneaking over them; the weapon and its rounds and reload low right; the hotbar of nine low in the middle, dim when nothing changes; day and hour on top;
+  the cross-hair, a mark on a hit, the red edge towards a blow, a dark edge near death; what E would do and the search bar; "It is getting dark", "Night", "Dawn"; the keys for the first ten seconds of a life; the death screen. In the car and plane only health (top left) and the clock.
+  F's prompt (screen.rs) moved over the hotbar in survival.
+- Windows: mouse pointer (relative motion), click marks, double click uses (a weapon: takes it in hand), drag moves, X drops, I and Escape close. Enter acts on the mark (takes the marked found thing, or uses the marked pocket); M picks a stack up and puts it down by keys; a click takes a found thing, the "take all" line takes all.
+  E with only the bag open is like Enter; with a container open it is loot's alone (take all, or close an empty one).
+- Hooks in shared files: `survive.rs`: the figure stands while a window is open (arrows and WASD are one set of bits for up and down, so they cannot both walk and choose), and with only the bag open E does not reach the world. `main.rs`: `screen.set_size` before `screen.update`, Escape closes the window before the
+  capture and quit logic, no daylight clock label in survival. `screen.rs`: `set_size`, the F prompt, survival's keys line left to survhud, `keys` is public.
+- To join: `// JOIN(fight)` in `survhud_draw.rs` (the cross-hair's spread). The night's objective line is joined.
+- Checks: `bash tools/check-survhud.sh` drives the windows with scripted mouse and keys and reads the program's log (`FANG_SURVHUD_LOG=1`). `FANG_SURVHUD_DEMO=found,search,low,die,carry` makes states a script cannot reach quickly (a searched container, a search under way).
+- Not done or doubtful: the Linux X window moves the pointer only while the right button is held (it has no capture); no scripted run walks to a real cupboard and searches it (the window checks use the made container).
+
 ## As built: needs and bag
 
 `needs.rs`, `item.rs`, `bag.rs` (crate `survival`) and `examples/survivalcheck/src/needs.rs`; the comparison is `tools/golden/survival-needs.mjs`, run as `node tools/golden/survival-needs.mjs -- <survivalcheck command>` (the printer is `survivalcheck golden-needs`; `main` runs only the printer then). It imports ZombieGame's modules (`--root`, default `D:/Repositories/ZombieGame`, read only) and calls the originals: `tickSurvival`, `tickStatuses`, `tickRegen`, `spendStamina`, `regenStamina`, `consumeItem`, `addToInventory`, `moveItem`, `dropItem`, `spendAmmo`, `resolveFood`, `applyStatus`. What the script writes itself is only the composition of one step (the order of `sim/players.js` and the stamina part of `predictStep`), a stand-in for `damagePlayer` (`hp = max(0, hp - amount)`, `lastHurtAt = now`), the hotbar's `press` and the swing's cost test.

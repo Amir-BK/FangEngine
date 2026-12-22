@@ -10,6 +10,7 @@ use worldlib::game::{speed_kmh, Game, HudText};
 use worldlib::onslaught;
 
 use crate::survhud::SurvHud;
+use crate::survhud_draw;
 
 const HINT_SECONDS: f32 = 8.0; // the keys are shown this long ...
 const HINT_FADE: f32 = 2.0; // ... and then fade over this long
@@ -39,6 +40,11 @@ pub struct Screen {
 impl Screen {
     pub fn new() -> Screen {
         Screen { debug: false, prev_tab: false, mode: -1, since: 0.0, items: Vec::new(), survival: SurvHud::new() }
+    }
+
+    // The frame survival's windows are clicked in; before update.
+    pub fn set_size(&mut self, width: i32, height: i32) {
+        self.survival.set_size(width, height);
     }
 
     // Once a frame, after the game's update.
@@ -107,8 +113,16 @@ impl Screen {
         } else if self.mode == CAR {
             measure(gpu, left, foot, u, &format!("{}", nearest(speed_kmh(game.speed_now))), "km/h");
         } else if self.mode == WALK {
-            // what F would do here
-            if game.car_in_reach().is_some() {
+            // what F would do here (in survival: over the hotbar and over what E would do, and not with a window open)
+            let (foot, open) = match &game.survival {
+                Some(s) => {
+                    let above = if s.use_prompt().is_some() || s.search_progress().is_some() { 30.0 } else { 0.0 };
+                    ((h - (survhud_draw::PROMPT + above) * u) as i32, s.ui_open() || s.dead)
+                }
+                None => (foot, false),
+            };
+            if open {
+            } else if game.car_in_reach().is_some() {
                 prompt(gpu, foot, u, "F", "drive");
             } else if game.plane_in_reach() {
                 prompt(gpu, foot, u, "F", "board");
@@ -127,7 +141,7 @@ impl Screen {
         } else if self.mode == CAR {
             keys(gpu, u, shown, &["W S", "drive and brake", "A D", "steer", "Space", "handbrake", "F", "get out", ".", "time", "Tab", "info"]);
         } else if self.mode == WALK && game.survival.is_some() {
-            keys(gpu, u, shown, &["WASD", "move", "Shift", "sprint", "Left", "attack", "C", "sneak", "E", "use", "I", "bag", "F1", "console", "Tab", "info"]);
+            // survival shows its own keys, after each new life (survhud_draw.rs)
         } else if self.mode == FLY {
             keys(gpu, u, shown, &["WASD", "move", "Shift", "up", "X", "down", "Space", "fast", "C", "walk", "F1", "console", ".", "time", "Tab", "info"]);
         } else if game.world.airfield {
@@ -177,7 +191,7 @@ pub fn prompt(gpu: &mut Gpu, base: i32, u: f32, key: &str, what: &str) {
 }
 
 // The line of keys at the bottom: `pairs` is key, what, key, what, ... It is made smaller if the frame is too narrow for it.
-fn keys(gpu: &mut Gpu, u: f32, alpha: f32, pairs: &[&str]) {
+pub fn keys(gpu: &mut Gpu, u: f32, alpha: f32, pairs: &[&str]) {
     let mut units = 0; // the line's width in font pixels
     for i in 0..pairs.len() {
         units += gpu.hud_label_width(1, pairs[i]) + if i % 2 == 0 { KEY_GAP } else { PAIR_GAP };
