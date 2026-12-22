@@ -100,3 +100,81 @@ pub fn per_chunk(habitat: u8) -> f64 {
 }
 
 pub const AWAKE_CAP: usize = 120; // at most this many awake at once
+
+pub const PLAYER_RADIUS: f64 = 17.0; // sim/rules.js: a bite reaches this plus the zombie's radius, centre to centre
+pub const PLAYER_OVERLAP: f64 = 4.0; // and a zombie never stands deeper than this inside that
+pub const BODIES_CAP: usize = 60; // sim/bodies.js: at most this many lie dead,
+pub const BODY_STAYS: f64 = 120.0; // each this long, seconds
+
+// ---- population (population.js) -----------------------------------------------------------------------------------------------
+
+pub const START_CLEAR: f64 = 600.0; // nobody this near the place a life begins
+pub const INDOOR_SHARE: f64 = 0.5; // of a built chunk's residents, those that go indoors
+pub const OCCUPIED_CHANCE: f64 = 0.7; // of a house having anyone at all
+pub const PER_HOUSE: usize = 2; // residents in one house at most (the original: two a room)
+
+// The habitat of a chunk from whether it lies in a town and the front doors in the 3x3 chunks round it (chunkHabitat). Lakes have
+// nobody (the caller's water test does that).
+pub fn habitat(in_town: bool, doors: u32) -> u8 {
+    if !in_town {
+        if doors > 0 {
+            ISOLATED
+        } else {
+            WILD
+        }
+    } else if doors >= 3 {
+        DENSE
+    } else if doors > 0 {
+        FRINGE
+    } else {
+        ISOLATED
+    }
+}
+
+// macro-biome.js zombieScale: biome as worldgen::biome has it (0 temperate, 1 desert, 2 swamp).
+pub fn zombie_scale(biome: i32, habitat: u8) -> f64 {
+    if biome != 1 {
+        1.0
+    } else if habitat == WILD {
+        0.5
+    } else {
+        0.7
+    }
+}
+
+// chunkZombieTarget at normal density, nobody killed yet: `roll` in [0, 1) rounds a part of one up.
+pub fn resident_count(habitat: u8, biome: i32, roll: f64) -> u32 {
+    let wanted = per_chunk(habitat) * zombie_scale(biome, habitat);
+    if wanted > 0.0 && wanted < 1.0 {
+        return if roll < wanted { 1 } else { 0 };
+    }
+    wanted.round().max(0.0) as u32
+}
+
+// ---- hit by a car (public/vehicles.js, sim/knockdown.js) ------------------------------------------------------------------------
+
+pub const CAR_MIN_HIT: f64 = 100.0; // game units a second: slower, and a car only nudges
+pub const CAR_DAMAGE_PER_SPEED: f64 = 1.0 / 150.0;
+pub const CAR_HIT_COOLDOWN: f64 = 0.5;
+pub const DOWN_SECONDS: f64 = 1.6; // a zombie knocked down lies this long
+pub const GET_UP_SECONDS: f64 = 1.0; // and takes this long to stand
+
+// zombieImpactDamage: 2 at 300 (kills a walker), 4 at 600.
+pub fn car_damage(speed: f64) -> f64 {
+    let s = speed.abs();
+    if s < CAR_MIN_HIT {
+        0.0
+    } else {
+        s * CAR_DAMAGE_PER_SPEED
+    }
+}
+
+// How far one that lives through it is shoved along the car's heading.
+pub fn car_push(speed: f64) -> f64 {
+    50.0 + speed.abs() * 0.2
+}
+
+// How far a killed one flies (carThrow).
+pub fn car_throw(speed: f64) -> f64 {
+    20.0 + 0.6 * (speed.abs() - 250.0).max(0.0)
+}

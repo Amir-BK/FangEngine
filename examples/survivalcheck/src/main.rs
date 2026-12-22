@@ -11,6 +11,7 @@ mod night;
 mod sight;
 
 fn main() {
+    foes::modes();
     let mut c = harness::Check::new();
     sight::run(&mut c);
     foes::run(&mut c);

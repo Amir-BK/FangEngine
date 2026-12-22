@@ -9,6 +9,7 @@ use crate::harness::{aim_at_nearest, frame, input, new_game, report, seen, survi
 pub fn run(c: &mut Check) {
     // fists, turning to whoever is nearest
     let mut g = new_game();
+    crate::foes::hunters(&mut g);
     let mut swings = 0;
     let mut hits = 0;
     let mut deaths = 0;
@@ -30,6 +31,7 @@ pub fn run(c: &mut Check) {
 
     // a pistol: given, loaded, fired
     let mut g = new_game();
+    crate::foes::hunters(&mut g);
     if let Some(s) = g.survival.as_mut() {
         s.command("give", "pistol");
         s.command("give", "9mm_rounds 30");
