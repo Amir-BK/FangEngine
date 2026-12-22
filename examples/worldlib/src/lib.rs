@@ -19,6 +19,7 @@ pub mod farforest;
 pub mod farhouses;
 pub mod farmap;
 pub mod farroads;
+pub mod fingerprint;
 pub mod flight;
 pub mod foliage;
 pub mod furniture;

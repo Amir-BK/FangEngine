@@ -70,6 +70,7 @@ mod figures; // the dressed player and crowd of the richer look
 mod plants;
 mod screen; // the clean overlay of the richer look
 mod sound; // what is heard (FANG_VK_SOUND=1)
+mod tape; // a session written down and played again (FANG_TAPE, FANG_TAPE_PLAY)
 mod held; // survival: what is drawn in the hand and on the ground
 mod survhud; // survival: its words on the screen
 mod survhud_draw;
@@ -1203,7 +1204,10 @@ fn main() {
         }
     }
     if windowed {
-        run_window(width, height, explicit_size);
+        // false: a tape was played (FANG_TAPE_PLAY) and the run was not the tape's
+        if !run_window(width, height, explicit_size) {
+            std::process::exit(1);
+        }
     } else {
         run_offscreen(width, height);
     }
@@ -1649,7 +1653,7 @@ struct WindowStats {
 const STALL_US: u64 = 50_000;
 const STEP_MEAN: usize = 12; // frames in the time step's mean
 
-fn run_window(width: i32, height: i32, explicit_size: bool) {
+fn run_window(width: i32, height: i32, explicit_size: bool) -> bool {
     let vsync = match std::env::var("FANG_VK_VSYNC") {
         Ok(v) => v != "0",
         Err(_) => true,
@@ -1728,7 +1732,9 @@ fn run_window(width: i32, height: i32, explicit_size: bool) {
         Ok(g) => g,
         Err(e) => fail("cannot start Vulkan with a window", e),
     };
+    let mut play = tape::Player::from_env();
     let mut game = new_game(true);
+    game.editor.sealed = play.is_some();
     // mouse motion in a window is in window pixels (one is about a pixel of the screen): 0.0025 rad each
     game.mouse_sens = WINDOW_MOUSE_SENS;
     let mut scene = Scene::new(&game);
@@ -1775,6 +1781,7 @@ fn run_window(width: i32, height: i32, explicit_size: bool) {
     // mean (a hitch, another refresh rate) starts the mean again, so the game does not fall behind the clock.
     let mut step_ms: [f64; STEP_MEAN] = [16.0; STEP_MEAN];
     let mut step_at: usize = 0;
+    let mut record = if play.is_some() { None } else { tape::Recorder::from_env() };
     // the clocks of the script and of FANG_VK_SECONDS start here, after the window, the device and the first chunks exist
     let run_start = Instant::now();
     let mut script_t0 = Instant::now();
@@ -1837,8 +1844,22 @@ fn run_window(width: i32, height: i32, explicit_size: bool) {
                 typed.push(if c == '|' { '\n' } else { c });
             }
         }
+        // everything that enters the game this frame, for the tape; a tape that is played puts its own in the place of the window's
+        let mut step = tape::Step::new();
+        if let Some(p) = &play {
+            match p.step(frame) {
+                Some(s) => step = s,
+                None => break,
+            }
+            typed = step.typed.clone();
+        } else {
+            step.typed = typed.clone();
+        }
         console.feed(&typed, &mut game, &mut scene.day, gpu.look_on());
-        if console.open && win_keys & KEY_ESCAPE != 0 {
+        if play.is_none() {
+            step.shut_console = console.open && win_keys & KEY_ESCAPE != 0;
+        }
+        if step.shut_console {
             console.open = false;
         }
         if console.open || was_open {
@@ -1849,11 +1870,12 @@ fn run_window(width: i32, height: i32, explicit_size: bool) {
         win_keys &= !muted;
         // survival: with the bag or a container open, Escape closes it: it neither lets the mouse go nor leaves
         let escape = (win_keys | held | seg.keys) & KEY_ESCAPE != 0;
-        if escape && !window_esc {
+        if (escape && !window_esc && play.is_none()) || step.shut_window {
             if let Some(s) = game.survival.as_mut() {
                 if s.ui_open() {
                     s.act(worldlib::survive::Action::Close);
                     window_esc = true;
+                    step.shut_window = true;
                 }
             }
         }
@@ -1900,7 +1922,8 @@ fn run_window(width: i32, height: i32, explicit_size: bool) {
             Some(sec) => run_start.elapsed().as_secs_f64() >= still_seconds + sec,
             None => false,
         };
-        let final_frame = quit || out_of_time || match max_frames {
+        let taped_out = play.as_ref().map_or(false, |p| p.last(frame));
+        let final_frame = quit || out_of_time || taped_out || match max_frames {
             Some(n) => frame + 1 >= n,
             None => false,
         };
@@ -1936,7 +1959,7 @@ fn run_window(width: i32, height: i32, explicit_size: bool) {
             wdy = 0;
             wwheel = 0;
         }
-        let input = Input {
+        let mut input = Input {
             keys: mask & !KEY_ESCAPE,
             dt: dt,
             buttons: win_buttons | seg.buttons,
@@ -1944,6 +1967,14 @@ fn run_window(width: i32, height: i32, explicit_size: bool) {
             dy: (wdy + seg.dy).max(-32768).min(32767),
             wheel: (wwheel + seg.wheel).max(-128).min(127),
         };
+        if play.is_some() {
+            input = step.input;
+        } else {
+            step.input = input;
+            step.width = gpu.width();
+            step.height = gpu.height();
+            step.fill = !script_started;
+        }
         seen_keys |= input.keys;
         seen_buttons |= input.buttons;
         sum_dx += input.dx as i64;
@@ -1952,7 +1983,7 @@ fn run_window(width: i32, height: i32, explicit_size: bool) {
         let t = Instant::now();
         game.update(&input);
         console.frame(frame + 1, &mut game, &mut scene.day, gpu.look_on());
-        screen.set_size(gpu.width(), gpu.height());
+        screen.set_size(step.width, step.height);
         screen.update(&input, &mut game);
         scene.day.update(&input, gpu.look_on());
         screen.dash.lamps = scene.day.lamps_on();
@@ -1973,13 +2004,16 @@ fn run_window(width: i32, height: i32, explicit_size: bool) {
             air_us = micros(ta);
         }
         loop {
+            if play.is_some() && built_now >= step.built {
+                break;
+            }
             let tb = Instant::now();
             if !game.world.build_next(game.ccx, game.ccy) {
                 break;
             }
             build_us = build_us.max(micros(tb));
             built_now += 1;
-            if (t.elapsed().as_micros() as f64) >= (if script_started { stream_ms } else { 20.0 }) * 1000.0 {
+            if play.is_none() && (t.elapsed().as_micros() as f64) >= (if script_started { stream_ms } else { 20.0 }) * 1000.0 {
                 break;
             }
         }
@@ -1990,6 +2024,13 @@ fn run_window(width: i32, height: i32, explicit_size: bool) {
         game.update_horde(&input);
         follow_clock(&mut scene.day, &game, gpu.look_on());
         let sim_us = micros(t);
+        if let Some(p) = play.as_mut() {
+            if p.unseen(frame, max_frames) {
+                p.frame(built_now, &game);
+                frame += 1;
+                continue;
+            }
+        }
         let tiles_before = scene.tiles_built();
         let swaps_before = scene.swaps();
         let work_before = gpu.work;
@@ -1999,7 +2040,7 @@ fn run_window(width: i32, height: i32, explicit_size: bool) {
         let upload_us = micros(t);
 
         let t = Instant::now();
-        scene.tree_fill = !script_started;
+        scene.tree_fill = step.fill || play.as_ref().map_or(false, |p| p.fast);
         scene.dt = input.dt;
         scene.record(&mut gpu, &mut game);
         let record_us = sub0(micros(t), gpu.stats.wait_us);
@@ -2149,11 +2190,25 @@ fn run_window(width: i32, height: i32, explicit_size: bool) {
                 }
             }
         }
+        step.built = built_now;
+        if let Some(r) = record.as_mut() {
+            r.frame(&step, &game);
+        }
+        if let Some(p) = play.as_mut() {
+            p.frame(built_now, &game);
+        }
         frame += 1;
         if final_frame {
             break;
         }
     }
+    if let Some(r) = record.as_mut() {
+        r.close(&game);
+    }
+    let same = match &play {
+        Some(p) => p.close(&game),
+        None => true,
+    };
     // the cursor is free during the report and the GPU teardown
     window.set_capture(false);
     sound.close();
@@ -2234,4 +2289,5 @@ fn run_window(width: i32, height: i32, explicit_size: bool) {
         b.report();
     }
     // the GPU resources go when `gpu` is dropped (then the window closes)
+    same
 }

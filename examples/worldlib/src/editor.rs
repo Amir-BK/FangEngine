@@ -41,6 +41,7 @@ pub struct Editor {
     past: Vec<Step>,
     saved: Vec<u32>, // the numbers of the changes the file has
     ids: u32,
+    pub sealed: bool, // `save` writes no file (a tape is being played: it may be someone else's)
 }
 
 // What a look meets: a thing, and where the ray ends on the ground or a house.
@@ -373,7 +374,7 @@ fn sky() -> String {
 
 impl Editor {
     pub fn new() -> Editor {
-        Editor { lines: Vec::new(), file: String::new(), known: Vec::new(), past: Vec::new(), saved: Vec::new(), ids: 0 }
+        Editor { lines: Vec::new(), file: String::new(), known: Vec::new(), past: Vec::new(), saved: Vec::new(), ids: 0, sealed: false }
     }
 
     // The file the game started with (editfile::from_env): its path and its text, which parses.
@@ -635,6 +636,9 @@ impl Editor {
         let over = w.len() == 3 && w[2] == "over";
         if w.len() > 2 && !over {
             return Err(String::from("save [FILE [over]]"));
+        }
+        if self.sealed {
+            return Err(String::from("a tape is being played: nothing is written"));
         }
         let path = if w.len() > 1 { String::from(w[1]) } else { self.file.clone() };
         if path.len() == 0 {

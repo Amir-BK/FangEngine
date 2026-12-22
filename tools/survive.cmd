@@ -6,6 +6,7 @@ rem WASD and mouse; left button hits or fires, right button aims, R reloads, E t
 rem hold, eat or drink, C sneaks, Shift runs, F gets in and out of a car. Night falls at 20:00. F1 opens a line for commands (help lists them).
 rem Extra NAME=value pairs go to worldvk; quote each one, for instance   tools\survive.cmd "FANG_VK_SIZE=1920x1080" "FANG_TIME=19"
 rem With sound: "FANG_SOUND_VOLUME=0.4" makes it quieter, "FANG_VK_SOUND=0" turns it off. A value must not have a comma in it.
+rem "FANG_TAPE=build\my.tape" writes the session down, so that it can be played again exactly: bash tools/tape.sh (docs/design/feedback.md)
 setlocal
 cd /d "%~dp0.."
 if not exist build\worldvk.exe (

@@ -22,6 +22,7 @@ use crate::character::BODY_RADIUS;
 use crate::chunk::WATER_Y;
 use crate::drivetrain::{self, Drivetrain, Rules};
 use crate::editfile;
+use crate::fingerprint::Mix;
 use crate::flight::Flight;
 use crate::obstacle::{Obstacle, KIND_CAR};
 use crate::parkedcars::{parked_cars, placed_numbers, Parked, MAX_PER_CHUNK};
@@ -185,6 +186,30 @@ fn shape_index(look: u8, paint: u8, far: bool) -> usize {
 }
 
 impl Cars {
+    // For Game::fingerprint.
+    pub(crate) fn mix(&self, m: &mut Mix) {
+        if let Some(d) = &self.driven {
+            let v = [d.state.x, d.state.y, d.state.angle, d.state.speed, d.state.steer, d.z];
+            for i in 0..v.len() {
+                m.long(v[i]);
+            }
+        }
+        for g in self.groups.iter() {
+            if g.live {
+                m.int(g.cx as i64);
+                m.int(g.cy as i64);
+                for c in g.cars.iter() {
+                    m.long(c.state.x);
+                    m.long(c.state.y);
+                    m.long(c.state.angle);
+                }
+            }
+        }
+        m.int(self.taken.len() as i64);
+        m.int(self.left.len() as i64);
+        m.real(self.follow_yaw);
+    }
+
     pub fn new() -> Cars {
         let mut meshes: Vec<SkinMesh> = Vec::new();
         for s in 0..STYLES {
