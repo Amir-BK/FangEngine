@@ -22,6 +22,7 @@ Several agents work on this repository at the same time. These rules keep them o
 | Popping where chunks replace stand-ins | `bash tools/check-pop.sh` (`--quick`: three views), after the build | 80 s (25 s) |
 | Frame times in flight | `bash tools/wsl.sh tools/flight-timing.sh NAME` | 1 min, queued |
 | Windows exe | `bash tools/wsl.sh tools/build-vk-win.sh` | 1 min |
+| Before you commit: the whole matrix | `bash tools/check-all.sh` (`--quick`: without the proofs) | 4 min (3.5 min) |
 
 - Never open a visible window: every tool above runs hidden or offscreen.
 - The GPU and the CPU are shared. Timed flights queue behind a lock, but other agents' builds still make times noisy: run each
@@ -29,12 +30,24 @@ Several agents work on this repository at the same time. These rules keep them o
 - After changing a shader run `bash tools/wsl.sh tools/shaders.sh`; it regenerates `fangvk/src/spv.rs`. Never edit or hand-merge
   that file.
 
-## What only the lead runs
+## The whole check matrix
 
-The Rattle compiler builds (`tools/build-vk.sh`, `tools/build.sh`), the proofs (`tools/prove.sh`) and the three-way checks
-(`tools/check-air.sh`, `tools/check-flight.sh`) use one compiler checkout and one cache for the whole machine. The lead runs them
-once per merge. The code must stay in the dialect both compilers take: no crates, no macros beyond those already used, and no
-feature that the files around yours do not already use.
+Anyone may run `bash tools/check-all.sh` (Git Bash, in your worktree), also while others run it. It prints PASS or FAIL per step
+and the hashes, and keeps the whole output in `build/check-all.log`. It takes about 4 min (`--quick` 3.5 min), most of it `check-air.sh`. Run one per
+checkout: a second one there would share its `build/` folder. `check-relief.sh` and `check-organic.sh` are not part of it; anyone may
+run them too.
+
+The locks are in the individual scripts, so they hold when you run one by itself. What queues behind what:
+
+- `tools/prove.sh` behind other `prove.sh` runs, `tools/prove-rules.sh` behind other `prove-rules.sh` runs: each has one Bazel
+  workspace for all checkouts (`/root/fangproof-shared`, `/root/rulesproof-shared`). The first run in a new workspace is cold
+  and takes several minutes.
+- `tools/build-vk.sh` waits only while another run compiles the standard library for the same compiler (`/root/.cache/fang`).
+- Everything else uses its own scratch folder or the checkout's `build/`, and does not wait.
+
+`tools/bootstrap-rattle.sh` changes the compiler itself and takes no lock: only the lead runs it, with nothing else running.
+The code must stay in the dialect both compilers take: no crates, no macros beyond those already used, and no feature that the
+files around yours do not already use.
 
 ## Files several slices touch
 
