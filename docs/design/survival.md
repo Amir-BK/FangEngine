@@ -23,7 +23,7 @@ zombies, kill them, live through one night's pack, then die and start again. And
   `worldvk`. So the rules can be compared with the original (`tools/golden/survival.mjs`) and are covered by the automatic proof.
 - **Exact or fresh.** Tables and pure rules (weapons, foods, needs, kinds, senses, skills, recipes) are exact ports, compared value by value with the JavaScript by the golden script; a difference on purpose is written down
   here. Population, loot placement and the horde's arrival are written fresh to the same numbers, because the originals are entangled with the server.
-- **One crowd.** There is one way to draw a zombie: `Onslaught`'s poses, buckets and instances. Survival has its own `Zombie` (state, senses, floor) and hands the drawer a list of `onslaught::Figure { x, y, z, yaw, lean, kind, variant, pose, id }`
+- **One crowd.** There is one way to draw a zombie: `Onslaught`'s poses, buckets and instances. Survival has its own `Zombie` (state, senses, floor) and hands the drawer a list of `onslaught::Figure { x, y, z, yaw, lean, kind, variant, pose, id, doll }`
   through a new `Onslaught::prepare_figures`. No second mesh, rig or instance path.
 - **One clock.** `worldlib/src/clock.rs`: the hour of the day as game state, advanced by `dt`; `FANG_TIME` sets it and `FANG_DAY` is the minutes a day takes (survival's default: start 08:00, 30 minutes a day). Night is 20:00 to 05:30. With survival on, worldvk's
   `daylight.rs` follows this clock; without it nothing changes. Rules never read `daylight.rs`.
@@ -301,7 +301,12 @@ checks in `survivalcheck/src/foes.rs`; `tools/golden/survival-foes.mjs` compares
 - One that makes no headway for 8 s gives up for 5 s (the night's pack never, and nobody while it sees the player).
 - **Ways through houses** are not a general route finder: the outer door that makes the shortest way, round the corners to it, inside by a small graph per storey (the inner doorways and the free ends of walls and stair rails, made once) and by the stair.
   Furniture is not in it. A hunter came from behind the house to the player inside in 11 of 13 houses in 30 s (the other two ended in his room, about 100 off, against furniture) and up the stair in 2 of 2.
-- **Car:** hurt, pushed or thrown as `sim/vehicles.js`; the car keeps 0.9 of its speed per zombie hit (`foe::CAR_SLOWING`; the original does not slow it, only dents it, which Fang has not). `Step` only reads the cars, so the step leaves
+- **Nobody is a statue.** One that stops finishes its stride (`Zombie::legs`) and then stands about in `POSE_IDLE`, 40 shared poses of a sway made on top of the idle clip, whose own breath is too small to see. Those over 2000 units off
+  notice nothing, as in the original, but stroll like the near ones (`foe_far`, with dice of its own, so that nobody else's change); those in houses stay put, their rooms may not be loaded.
+- **Ragdolls** (`ragdoll.rs`): whoever a car hits or anything kills becomes a `Doll`, 15 points on sticks stepped 180 times a second against the ground, walls, trunks, parked cars and the driven car (two boxes: bonnet and cabin), at rest after two
+  to five seconds. It starts from the bones the figure had in the frame before (`Onslaught::figure_bones`), so nothing jumps, and the zombie's place follows it: the dead are searched where they lie. One that lives through a knock gets up from
+  how it lies in `GET_UP_SECONDS`, once it has stopped rolling. Up to 72 at once, each with a bucket of its own in the drawer (`DOLLS`), skinned again only while it moves; past that the one dead longest falls back to the shared death pose.
+- **Car:** hurt as `sim/vehicles.js`; how far they go is the ragdoll's business (`car_push` and `car_throw` are kept for the comparison only: used as they were, they moved the body the whole way in one frame). About 10 m at 48 km/h, 15 m at 65. The car keeps 0.9 of its speed per zombie hit (`foe::CAR_SLOWING`; the original does not slow it, only dents it, which Fang has not). `Step` only reads the cars, so the step leaves
   `foes.car_drag` and `Game::update_horde` applies it.
 
 For other slices: `foes.bodies(&mut Vec<Body>)` (id, kind, place, seconds left; at most 60 lie, 120 s), `foes.waiting(&mut Vec<Zombie>)`, `senses::{think, Brain}`, `foe::{habitat, resident_count, car_damage, car_push, car_throw}`.

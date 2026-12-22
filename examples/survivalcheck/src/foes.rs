@@ -1,7 +1,8 @@
 // The foes slice's checks: who lives where, what they see and hear, their attack and how to dodge it, walls and doors, the car, the
-// dead. Two arguments run something else instead (modes):
+// dead. Three arguments run something else instead (modes):
 //   golden   prints the senses and tables on seeded random cases, for tools/golden/survival-foes.mjs to compare with the JavaScript
-//   stress   times Survival::step with 120 zombies awake round a player in a town
+//   falls    only the bodies a car or a shot leaves, and the zombies far away
+//   stress   times Survival::step with many bodies falling, and with 120 zombies awake round a player in a town
 
 use std::time::Instant;
 
@@ -836,6 +837,209 @@ fn check_car(c: &mut Check) {
     c.line(!hit && z.alive() && z.hp > 2.0, "a crawling one does not");
 }
 
+// What a ride of the driven car over a zombie looks like, frame by frame: the zombie after it, the farthest it moved in one frame, the
+// worst its body was out of joint and in the ground while it moved, how long until it lay still (0: it never did), how far it got, the
+// farthest one of its bones moved in a frame, and whether it stood at the end.
+struct Ride {
+    z: Zombie,
+    leap: f64,
+    joint: f32,
+    deep: f32,
+    rest: f64,
+    far: f64,
+    jerk: f32,
+    stood: bool,
+}
+
+fn ride(speed: f64, aside: f64, seconds: f64) -> Ride {
+    let mut g = quiet();
+    let (ux, uy) = lane(&mut g, 600.0);
+    let (px, py) = (g.ch.x, g.ch.y);
+    let (sx, sy) = (px + ux * 330.0 - uy * aside, py + uy * 330.0 + ux * aside);
+    let id = spawn(&mut g, sx, sy, yaw_to(-ux, -uy), Mind::Idle, false);
+    survival_mut(&mut g).foes.list[0].timer = 100.0;
+    let angle = atan2(uy as f32, ux as f32) as f64;
+    if let Some(cars) = g.cars.as_mut() {
+        cars.put_driven(&g.world, px + ux * 100.0, py + uy * 100.0, angle, 0, 0);
+    }
+    let mut out = Ride { z: get(&g, id), leap: 0.0, joint: 0.0, deep: 0.0, rest: 0.0, far: 0.0, jerk: 0.0, stood: false };
+    let mut was: Vec<[f64; 3]> = Vec::new();
+    let mut hit = -1.0;
+    let mut t = 0.0;
+    while t < seconds {
+        if let Some(cars) = g.cars.as_mut() {
+            if let Some(d) = cars.driven.as_mut() {
+                // it drives on for a moment after the hit, then brakes
+                if hit < 0.0 {
+                    d.state.speed = speed;
+                } else if t > hit + 0.15 {
+                    d.state.speed *= 0.95;
+                }
+            }
+        }
+        frame(&mut g, &input(0, 0));
+        t += 1.0 / 60.0;
+        if hit < 0.0 && seen(&g, EventKind::Hit) > 0 {
+            hit = t;
+        }
+        let z = get(&g, id);
+        out.leap = out.leap.max(flat(z.x, z.y, out.z.x, out.z.y));
+        out.z = z;
+        out.far = flat(z.x, z.y, sx, sy);
+        // where its bones are drawn
+        let mut now: Vec<[f64; 3]> = Vec::new();
+        let s = survival(&g);
+        for k in 0..s.foes.dolls.len() {
+            let d = &s.foes.dolls[k];
+            if d.id != id {
+                continue;
+            }
+            for b in 0..d.bones.len() {
+                let m = &d.bones[b].m;
+                now.push([d.x + m[12] as f64, d.z + m[13] as f64, d.y + m[14] as f64]);
+            }
+            if d.awake {
+                let (joint, deep) = d.faults(&g.world);
+                out.joint = out.joint.max(joint);
+                out.deep = out.deep.max(deep);
+            } else if out.rest == 0.0 {
+                out.rest = t - hit;
+            }
+        }
+        if now.is_empty() && hit < 0.0 {
+            let mut bones = Vec::new();
+            g.onslaught.figure_bones(&s.foes.figure(&z), &mut bones);
+            for b in 0..bones.len() {
+                let m = &bones[b].m;
+                now.push([z.x + m[12] as f64, z.z + m[13] as f64, z.y + m[14] as f64]);
+            }
+        }
+        for b in 0..now.len().min(was.len()) {
+            let d = [now[b][0] - was[b][0], now[b][1] - was[b][1], now[b][2] - was[b][2]];
+            out.jerk = out.jerk.max((d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt() as f32);
+        }
+        was = now;
+        out.stood = z.alive() && z.knock <= 0.0 && s.foes.dolls.is_empty();
+    }
+    println!("      at {} ({} aside): went {:.0}, at most {:.1} in a frame, a bone {:.1}, out of joint {:.3}, in the ground {:.1}, still after {:.1} s", speed, aside, out.far, out.leap, out.jerk, out.joint, out.deep, out.rest);
+    out
+}
+
+// Bodies fly, fall and lie: no leaps, nothing torn, nothing in the ground.
+fn check_ragdoll(c: &mut Check) {
+    let speeds = [320.0, 450.0, 600.0];
+    let mut smooth = true;
+    let mut whole = true;
+    let mut lies = true;
+    let mut flies = true;
+    let mut last = 0.0;
+    for k in 0..speeds.len() {
+        for side in 0..3 {
+            let r = ride(speeds[k], [0.0, 30.0, -50.0][side], 12.0);
+            smooth = smooth && r.leap < 12.0 && r.jerk < 17.0; // 1000 units a second
+            whole = whole && r.joint < 0.2 && r.deep < 1.0;
+            lies = lies && !r.z.alive() && r.rest > 0.2 && r.rest < 9.5;
+            if side == 0 {
+                flies = flies && r.far > 40.0 && r.far > last;
+                last = r.far;
+            }
+        }
+    }
+    c.line(smooth, "a body that a car hits moves from where it stood, without a leap");
+    c.line(whole, "its bones hold together and stay out of the ground");
+    c.line(flies, "the faster the car the farther it goes");
+    c.line(lies, "and it comes to rest");
+    let r = ride(200.0, 10.0, 9.0);
+    c.line(r.z.alive() && r.stood && r.leap < 8.0 && r.jerk < 17.0, "one that lives through it gets up again where it lay");
+    // a shot one goes down where it is
+    let mut g = quiet();
+    let (ux, uy) = lane(&mut g, 300.0);
+    let (px, py) = (g.ch.x, g.ch.y);
+    let id = spawn(&mut g, px + ux * 200.0, py + uy * 200.0, yaw_to(-ux, -uy), Mind::Idle, false);
+    survival_mut(&mut g).foes.list[0].timer = 100.0;
+    idle(&mut g, 2);
+    let before = get(&g, id);
+    if let Some(s) = g.survival.as_mut() {
+        s.hurt_zombie(&g.world, 0, 100.0, true, px, py, 0.0, 9.0);
+    }
+    idle(&mut g, 420);
+    let z = get(&g, id);
+    let mut bodies: Vec<Body> = Vec::new();
+    survival(&g).foes.bodies(&mut bodies);
+    let far = flat(z.x, z.y, before.x, before.y);
+    let mut low = false;
+    let mut there = false;
+    if survival(&g).foes.dolls.len() == 1 && bodies.len() == 1 {
+        let d = &survival(&g).foes.dolls[0];
+        low = d.z - z.z < 14.0 && !d.awake;
+        there = flat(bodies[0].x, bodies[0].y, d.x, d.y) < 0.01;
+    }
+    println!("      shot: {:.0} from where it stood", far);
+    c.line(far < 90.0 && low, "a shot one falls down there and lies on the ground");
+    c.line(there, "and is searched where its body lies");
+}
+
+// Those far off are not statues: they stand about and stroll.
+fn check_far(c: &mut Check) {
+    let mut g = quiet();
+    idle(&mut g, 600);
+    let (px, py) = (g.ch.x, g.ch.y);
+    let mut ids: Vec<u32> = Vec::new();
+    let mut from: Vec<(f64, f64)> = Vec::new();
+    for k in 0..96 {
+        let a = 6.283185 * (k as f32) / 32.0;
+        let off = 2200.0 + 300.0 * ((k / 32) as f64);
+        let x = px + off * cos(a) as f64;
+        let y = py + off * sin(a) as f64;
+        if ids.len() < 12 && g.world.has((x / 1000.0).floor() as i32, (y / 1000.0).floor() as i32) && g.world.footing(x, y) > worldlib::chunk::WATER_Y + 5.0 {
+            ids.push(spawn(&mut g, x, y, a, Mind::Idle, false));
+        }
+    }
+    idle(&mut g, 5);
+    for k in 0..ids.len() {
+        let z = get(&g, ids[k]);
+        from.push((z.x, z.y));
+    }
+    let mut alive = 0; // figures of which no second passed without another picture
+    let mut same: Vec<u32> = Vec::new();
+    let mut most: Vec<u32> = Vec::new();
+    let mut looks: Vec<(u8, f32)> = Vec::new();
+    for _k in 0..ids.len() {
+        same.push(0);
+        most.push(0);
+        looks.push((255, 0.0));
+    }
+    for _f in 0..900 {
+        idle(&mut g, 1);
+        for k in 0..ids.len() {
+            let f = survival(&g).foes.figure(&get(&g, ids[k]));
+            if f.pose == looks[k].0 && f.lean == looks[k].1 {
+                same[k] += 1;
+                most[k] = most[k].max(same[k]);
+            } else {
+                same[k] = 0;
+            }
+            looks[k] = (f.pose, f.lean);
+        }
+    }
+    let mut walked = 0;
+    let mut noticed = 0;
+    for k in 0..ids.len() {
+        let z = get(&g, ids[k]);
+        if most[k] < 60 {
+            alive += 1;
+        }
+        if flat(z.x, z.y, from[k].0, from[k].1) > 10.0 {
+            walked += 1;
+        }
+        if z.mind != Mind::Idle && z.mind != Mind::Wander {
+            noticed += 1;
+        }
+    }
+    println!("      66 to 84 m off: {} of {} never stand like statues, {} walked in 15 s", alive, ids.len(), walked);
+    c.line(ids.len() > 6 && alive == ids.len() && walked * 2 > ids.len() && noticed == 0, "the zombies far away stand about and stroll, and notice nothing");
+}
+
 // A spot on each of the two lower floors of a house, away from the stair and well apart.
 fn two_floors(h: &HouseWalk) -> Option<((f64, f64, f64), (f64, f64, f64))> {
     let mut rng = Rng::new(5);
@@ -924,6 +1128,8 @@ pub fn run(c: &mut Check) {
     check_walls(c);
     check_population(c);
     check_car(c);
+    check_ragdoll(c);
+    check_far(c);
 }
 
 // ---- golden ---------------------------------------------------------------------------------------------------------------
@@ -1208,7 +1414,50 @@ fn listening(rounds: u32) -> (f64, f64) {
     (total / rounds as f64, worst)
 }
 
+// `count` zombies round the player all killed in one step: the dearest frames of the two seconds in which their bodies fall.
+fn pile(count: u32) -> (f64, f64, usize) {
+    let mut g = quiet();
+    idle(&mut g, 900);
+    survival_mut(&mut g).foes.list.clear();
+    for n in 0..count {
+        let a = 6.283185 * (n as f32) / (count as f32);
+        let d = 120.0 + 60.0 * ((n % 4) as f64);
+        let (x, y) = (g.ch.x + d * cos(a) as f64, g.ch.y + d * sin(a) as f64);
+        spawn(&mut g, x, y, a, Mind::Idle, false);
+    }
+    let (px, py) = (g.ch.x, g.ch.y);
+    if let Some(s) = g.survival.as_mut() {
+        for n in 0..s.foes.list.len() {
+            s.hurt_zombie(&g.world, n, 1000.0, false, px, py, 0.0, 30.0);
+        }
+    }
+    let mut total = 0.0;
+    let mut worst = 0.0f64;
+    let mut most = 0;
+    for _f in 0..120 {
+        let i = input(0, 0);
+        g.update(&i);
+        let start = Instant::now();
+        g.update_horde(&i);
+        let ms = start.elapsed().as_secs_f64() * 1000.0;
+        total += ms;
+        worst = worst.max(ms);
+        let mut moving = 0;
+        for k in 0..survival(&g).foes.dolls.len() {
+            if survival(&g).foes.dolls[k].awake {
+                moving += 1;
+            }
+        }
+        most = moving.max(most);
+    }
+    (total / 120.0, worst, most)
+}
+
 fn stress() {
+    for n in [10, 40] {
+        let (mean, worst, most) = pile(n);
+        println!("{} bodies falling: mean {:.3} ms, worst {:.3} ms", most, mean, worst);
+    }
     let (mean, worst) = listening(300);
     println!("a shot, 120 listen: mean {:.3} ms in that step, worst {:.3} ms", mean, worst);
     let (mean, p99, worst) = travelled(3600);
@@ -1226,6 +1475,12 @@ pub fn modes() {
         if args[1] == "golden" {
             golden();
             std::process::exit(0);
+        }
+        if args[1] == "falls" {
+            let mut c = Check::new();
+            check_ragdoll(&mut c);
+            check_far(&mut c);
+            std::process::exit(if c.failures == 0 { 0 } else { 1 });
         }
         if args[1] == "stress" {
             stress();
