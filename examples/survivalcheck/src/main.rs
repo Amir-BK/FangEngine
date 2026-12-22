@@ -6,6 +6,7 @@ mod balance;
 mod fight;
 mod foes;
 mod harness;
+mod life;
 mod loot;
 mod needs;
 mod night;
@@ -27,6 +28,7 @@ fn main() {
     needs::run(&mut c);
     loot::run(&mut c);
     night::run(&mut c);
+    life::run(&mut c);
     if c.failures == 0 {
         println!("ALL PASS");
     } else {

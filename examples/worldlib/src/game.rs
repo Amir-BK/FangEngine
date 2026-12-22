@@ -489,7 +489,7 @@ impl Game {
     }
 
     // Is there dry ground at a place, with nothing on it within a step? (The chunks around it have to exist.)
-    fn can_stand(&mut self, x: f64, y: f64) -> bool {
+    pub fn can_stand(&mut self, x: f64, y: f64) -> bool {
         let z = self.world.footing(x, y);
         if z < WATER_Y {
             return false;
@@ -801,7 +801,11 @@ impl Game {
             self.press_gear();
         }
         self.prev_gear = input.gear();
-        if input.board() && !self.prev_board {
+        let dead = match &self.survival {
+            Some(s) => s.dead,
+            None => false,
+        };
+        if input.board() && !self.prev_board && !dead {
             self.press_board();
         }
         self.prev_board = input.board();
@@ -828,6 +832,12 @@ impl Game {
         self.prev_less = input.less();
         self.reach = (self.world.radius * 10) as f32;
 
+        // the dead neither drive nor fly on
+        let mut hands = *input;
+        if dead {
+            hands.keys = 0;
+            hands.buttons = 0;
+        }
         let mut ground = 0.0;
         let speed_now: f32;
         let mouse_dx = input.mouse_dx();
@@ -835,7 +845,7 @@ impl Game {
         if flying {
             // the plane flies, the figure goes with it, and the camera is the plane's
             if let Some(f) = self.flight.as_mut() {
-                f.step_aboard(&mut self.world, input, self.mouse_sens / MOUSE_SENS);
+                f.step_aboard(&mut self.world, &hands, self.mouse_sens / MOUSE_SENS);
                 let (px, py, pz) = f.pos_game();
                 self.ch.x = px;
                 self.ch.y = py;
@@ -852,7 +862,7 @@ impl Game {
         } else if driving {
             // the car drives, the figure goes with it, and the camera is the car's (finished after the streaming)
             if let Some(c) = self.cars.as_mut() {
-                c.step(&mut self.world, self.flight.as_ref(), input, self.mouse_sens);
+                c.step(&mut self.world, self.flight.as_ref(), &hands, self.mouse_sens);
             }
             let mut speed = 0.0;
             if let Some(c) = &self.cars {

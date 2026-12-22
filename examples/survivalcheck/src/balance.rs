@@ -16,13 +16,19 @@ use worldlib::survive::{Action, EventKind};
 use crate::harness::{frame, input, new_game, seen, survival, survival_mut, DT};
 
 const PLACES: [(f64, f64); 8] = [(0.0, 0.0), (1500.0, 600.0), (-1700.0, 1300.0), (900.0, -2300.0), (2600.0, 2100.0), (-2500.0, -900.0), (3400.0, -700.0), (-600.0, 3300.0)];
-const WAYS: [&str; 5] = ["idle outside", "idle indoors", "bat outside", "bat indoors", "pistol outside"];
+const WAYS: [&str; 6] = ["idle outside", "idle indoors", "bat outside", "bat indoors", "pistol outside", "in a parked car"];
 const TURN: f32 = 5.0;
 
-struct Player {
+pub struct Player {
     think: f32,
     target: Option<u32>,
     resting: bool,
+}
+
+impl Player {
+    pub fn new() -> Player {
+        Player { think: 0.0, target: None, resting: false }
+    }
 }
 
 // Puts the player on the ground floor of the nearest walk-in house, away from its walls.
@@ -69,7 +75,7 @@ fn pocket(g: &Game, what: item::ItemId) -> Option<usize> {
 }
 
 // The keys and buttons of the next frame; turns the camera itself.
-fn play(g: &mut Game, p: &mut Player, inside: bool) -> (u64, u8) {
+pub fn play(g: &mut Game, p: &mut Player, inside: bool) -> (u64, u8) {
     let (px, py, pz) = (g.ch.x, g.ch.y, g.ch.z);
     p.think -= DT;
     if p.think <= 0.0 {
@@ -180,19 +186,28 @@ fn night(place: usize, way: usize, n: u32) {
         if way >= 2 {
             s.command("give", "bat");
         }
+        if way == 5 {
+            s.bag.clear();
+        }
         if way == 4 {
             s.command("give", "pistol");
             s.command("give", "ammo9 30");
         }
     }
-    let mut p = Player { think: 0.0, target: None, resting: false };
+    if way == 5 {
+        let (x, y) = (g.ch.x, g.ch.y);
+        if let Some(cars) = g.cars.as_mut() {
+            cars.put_driven(&g.world, x, y, 0.0, 0, 0);
+        }
+    }
+    let mut p = Player::new();
     let mut low = 100.0f64;
     let mut blows = 0;
     let mut frames = 0;
     let mut shots = 0;
     let mut hits = 0;
     while !survival(&g).dead && survival(&g).night.lived == 0 && frames < 60000 {
-        let (keys, buttons) = if way < 2 { (0, 0) } else { play(&mut g, &mut p, inside) };
+        let (keys, buttons) = if way < 2 || way == 5 { (0, 0) } else { play(&mut g, &mut p, inside) };
         frame(&mut g, &input(keys, buttons));
         // food and water are another matter
         survival_mut(&mut g).needs.food = 80.0;

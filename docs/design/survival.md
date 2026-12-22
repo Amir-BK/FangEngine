@@ -196,22 +196,30 @@ Items: names, stack sizes, pick-up amounts, foods (food and water effects), band
 - **A late start** (`FANG_TIME=21:30`): the whole pack, its pulses at 0, 35 and 70% of the time left.
 - **Arrival:** 1400 to 1800 units, within 35 degrees of the night's direction (a hash of seed and night; a second, opposite one every fourth night). Never within 60 degrees of where the camera looks unless a wall hides head and legs
   (hills are not counted as hiding), never in water, a house, a trunk, another zombie or an unloaded chunk. 8 places a step at most, again after 0.5 s; after 20 s without success any direction; then until dawn, when what has not arrived never does.
-  In the plane it waits; round a car it comes. With 120 zombies awake it waits too: the pack evicts nobody.
+  While the plane flies it waits; round a car or a parked plane it comes. With 120 zombies awake it waits too: the pack evicts nobody.
 - **`Pack`** is sent once a pulse, when all of it has arrived, with its number (a pulse cut off by dawn sends none).
 - **Dawn:** pack zombies get `pack = false` and `Mind::Idle` (the only two fields of a `Zombie` this slice writes).
 - **`Survival::objective()`**: at most 40 characters, countdowns in real minutes and seconds. Nothing draws it yet (screen slice).
 
-**Balance** (`bash tools/survival-balance.sh`, 20 s): a simple player with an average reaction plays from 19:50 to dawn at eight places. Lived, and the mean lowest health, with the
+**Balance** (`bash tools/survival-balance.sh`, 30 s): a simple player with an average reaction plays from 19:50 to dawn at eight places. Lived, and the mean lowest health, with the
 joined zombies and weapons. The sizes stay the original's halves.
 
 | Way | Night 1 | Night 2 | Night 3 | Night 5 |
 |---|---|---|---|---|
-| Standing still, outside or in a house | 0/8 | 0/8 | 0/8 | 0/8 |
-| Bat, outside | 7/8, 72 | 6/8, 42 | 6/8, 46 | 4/8, 18 |
+| Standing still, outside, in a house or in a parked car | 0/8 | 0/8 | 0/8 | 0/8 |
+| Bat, outside | 7/8, 60 | 7/8, 53 | 7/8, 45 | 7/8, 46 |
 | Bat, in a house | 8/8, 92 | 8/8, 81 | 7/8, 67 | 3/8, 22 |
-| Pistol (30 rounds) and bat, outside | 8/8, 95 | 8/8, 87 | 7/8, 71 | 5/8, 49 |
+| Pistol (30 rounds) and bat, outside | 8/8, 97 | 8/8, 85 | 7/8, 79 | 6/8, 49 |
 
 **Cost:** the survival step while a pulse of 40 waited, in town, the camera facing its side: mean 0.005 ms, worst 0.04 ms.
+
+## As built: joined
+
+- **In a car or plane** (`Player::in_reach`): while it stands or crawls (a car under 100 units a second, 11 km/h; a plane that could be left, or is wrecked) zombies get at the player through it, from 18 units farther off. Moving, nothing bites. The dead neither drive, fly nor get in.
+- **The scripted life** (`survivalcheck/src/life.rs`, part of `tools/check-survival.sh`, which `check-all.sh` runs): with keys and buttons it picks up the things at the start, searches cupboards until it has supplies, is hungry and thirsty by 17:00, eats and drinks,
+  fires a shot that draws a walker, lives through night 1, stands still through night 2, dies, starts again. The same text from rustc, Rattle and Rattle `-O3`. Three things are not played: it is put in front of each cupboard (the walk into a house is loot's check), the pistol comes from `give`, and night 2 is brought on by `night`.
+- **To play on Windows:** `tools\survive.cmd`.
+- **Not there yet:** the sound of the survival world, doors that close, fuel and damage of cars, the map on M (M moves a stack between bag and container), saving.
 
 ## As built: loot
 

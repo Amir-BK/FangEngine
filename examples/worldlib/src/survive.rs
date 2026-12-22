@@ -91,8 +91,9 @@ pub struct Player {
     pub sprinting: bool,
     pub sneaking: bool,
     pub aiming: bool,
-    pub on_foot: bool, // false in a car or the plane: nothing bites, and no blows, shots or searching
+    pub on_foot: bool, // false in a car or the plane: no blows, shots or searching
     pub indoors: bool,
+    pub in_reach: bool, // can be bitten: on foot, or in a car or a plane that stands or only crawls
 }
 
 // The keys of this step by what they mean (the windows, when open, take the mouse).
@@ -196,7 +197,7 @@ impl Survival {
             kills: 0,
             clock: Clock::new(),
             clock_at_start: Clock::new(),
-            player: Player { x: 0.0, y: 0.0, z: 0.0, yaw: 0.0, moving: false, sprinting: false, sneaking: false, aiming: false, on_foot: true, indoors: false },
+            player: Player { x: 0.0, y: 0.0, z: 0.0, yaw: 0.0, moving: false, sprinting: false, sneaking: false, aiming: false, on_foot: true, indoors: false, in_reach: true },
             events: Vec::new(),
             foes: Foes::new(seed ^ 0x2f0e5),
             fight: Fight::new(seed ^ 0xf1647),
@@ -235,7 +236,7 @@ impl Survival {
         self.clock_at_start = self.clock;
     }
 
-    // One step. `cars` and `flight` say whether the player is in one (nothing bites there) and are obstacles of their own.
+    // One step. `cars` and `flight` say whether the player is in one (zombies get at it only while that stands or crawls) and are obstacles of their own.
     pub fn step(&mut self, input: &Input, world: &mut World, cars: Option<&Cars>, flight: Option<&Flight>, crowd: &Onslaught, ch: &mut Character, boom: &mut Boom, cam: &Cam) {
         let dt = (input.dt as f64).max(0.0).min(MAX_DT);
         self.events.clear();
@@ -257,6 +258,19 @@ impl Survival {
         self.player.z = ch.z;
         self.player.yaw = ch.yaw;
         self.player.on_foot = on_foot;
+        let mut slow = true;
+        if let Some(c) = cars {
+            if let Some(d) = c.driven {
+                slow = d.state.speed.abs() < survival::foe::CAR_MIN_HIT;
+            }
+        }
+        if aboard {
+            slow = match flight {
+                Some(f) => f.can_leave() || f.plane.crashed(),
+                None => true,
+            };
+        }
+        self.player.in_reach = on_foot || slow;
         self.player.indoors = world.indoors(ch.x, ch.y, ch.z + 30.0);
         self.player.moving = on_foot && ch.speed > 1.0;
         if !self.dead {

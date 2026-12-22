@@ -2,7 +2,7 @@
 # Runs the whole check matrix for THIS checkout and prints one PASS or FAIL line per step, with the hashes the steps print.
 # Usage (Git Bash, it needs node): bash tools/check-all.sh [--quick]        --quick skips the proofs
 # Steps: the Rattle compiler builds (dev; -O3, where any warning fails), the Vulkan struct layouts, the proofs, the three-way checks
-# (flight, air), the rustc builds and the default pictures. Every step runs even after a failure; the exit status is 0 only if all pass.
+# (flight, air, survival), the rustc builds and the default pictures. Every step runs even after a failure; the exit status is 0 only if all pass.
 # The whole output is in build/check-all.log. Checkouts may run this at the same time: what they share (the standard library cache,
 # the proof workspace) is locked in the scripts that use it. Run only one per checkout: they share its build/ folder.
 # Only check-frames compares with hashes stored in the repository; the other hashes are for comparing runs.
@@ -46,6 +46,7 @@ step check-vk-layout ok lin tools/check-vk-layout.sh
 if [ $QUICK = 0 ]; then step prove proved lin tools/prove.sh; else echo "SKIP prove (--quick)"; fi
 step check-flight ok lin tools/check-flight.sh
 step check-air ok lin tools/check-air.sh
+step check-survival ok lin tools/check-survival.sh
 built=1
 step build-vk-rustc ok lin tools/build-vk-rustc.sh || built=0
 step build-world-rustc ok lin EXAMPLES=world tools/build-rustc.sh || built=0

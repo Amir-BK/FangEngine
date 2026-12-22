@@ -32,7 +32,7 @@ run from a script and checked from text, without anybody looking at a screen.
 - **Other examples:** 3D asteroids playable in a browser, and 2D lighting with radiance cascades.
 
 Most of the newer features are behind switches and off by default; each section below names its
-switch. To try the lot on Windows: `tools\fly.cmd FANG_VK_LOOK=1 FANG_VK_CLOUDS=1 FANG_CARS=1 FANG_HOUSES=1`.
+switch. To play the survival game on Windows: `tools\survive.cmd` ([Survival](#survival)). To try the rest: `tools\fly.cmd FANG_VK_LOOK=1 FANG_VK_CLOUDS=1 FANG_CARS=1 FANG_HOUSES=1`.
 
 ## Built by agents, checked without eyes
 
@@ -480,6 +480,13 @@ stand along the streets of the towns, grid and organic. Walk up to one, press `F
 - **Not there:** damage, fuel, the other vehicles of the original, and police cars at the kerb (the
   original parks them only at its police lots). Zombies can still reach a driver, and the driven car
   does them no harm. Cars are kept and drawn within 7 chunks (210 m) of the camera.
+
+### Survival
+
+With `FANG_SURVIVAL=1` (off by default, and then every frame is as before) the town becomes a single-player survival game:
+search houses for food, water and weapons by day, and live through the pack that comes for you every night. The rules are ported
+from ZombieGame and compared with its JavaScript. `tools\survive.cmd` starts it on Windows; `tools/check-survival.sh` plays a whole
+life by script with three compilers' builds and compares the text. Design, keys and what is missing: [docs/design/survival.md](docs/design/survival.md).
 
 ### Walk-in houses
 

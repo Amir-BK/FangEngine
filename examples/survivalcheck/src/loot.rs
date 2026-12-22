@@ -293,6 +293,30 @@ fn stocked(g: &Game, spec: &HouseSpec, plan_at: usize) -> Vec<(usize, usize)> {
     out
 }
 
+// Puts the player before a cupboard with something in it, in an open house near by (life.rs).
+pub fn stand_before_stock(g: &mut Game) -> bool {
+    let mut specs: Vec<HouseSpec> = Vec::new();
+    for i in 0..g.world.slots.len() {
+        for k in 0..g.world.slots[i].open.len() {
+            specs.push(g.world.slots[i].open[k].spec);
+        }
+    }
+    for h in 0..specs.len() {
+        let at = match open_house(g, &specs[h]) {
+            Some(p) => p,
+            None => continue,
+        };
+        let full = stocked(g, &specs[h], at);
+        for n in 0..full.len() {
+            let piece = g.world.plans[at].pieces[full[n].0];
+            if face(g, &specs[h], &piece) {
+                return true;
+            }
+        }
+    }
+    false
+}
+
 // Faces a piece from in front of it; true if E would search it.
 fn face(g: &mut Game, spec: &HouseSpec, p: &Piece) -> bool {
     let (a, f, yaw) = before(spec, p);

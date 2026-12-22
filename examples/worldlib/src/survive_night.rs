@@ -74,7 +74,7 @@ impl Survival {
     pub fn night_step(&mut self, s: &Step, world: &mut World, _ch: &mut Character, _boom: &mut Boom, _turn: Turn) {
         self.night_clock();
         let flying = match s.flight {
-            Some(f) => f.aboard,
+            Some(f) => f.aboard && !self.player.in_reach,
             None => false,
         };
         self.night_pack(s.dt, &s.aim, world, flying);
@@ -165,8 +165,7 @@ impl Survival {
         }
     }
 
-    // The pulses that fall due, and their arrival. In the plane they wait; round a car they come, and are there when the player
-    // steps out.
+    // The pulses that fall due, and their arrival. While the plane flies they wait; round a car or a parked plane they come.
     fn night_pack(&mut self, dt: f64, aim: &Aim, world: &World, flying: bool) {
         if !self.night.out {
             return;

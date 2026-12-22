@@ -59,6 +59,7 @@ const CELL: f64 = 64.0; // the neighbour grid: cells wider than two zombies,
 const GRID: usize = 80; // this many each way, centred on the player
 const NO_CELL: u32 = 0xFFFFFFFF;
 const WAY_KEEP: f64 = 0.15; // seconds a way point near a house is kept
+const VEHICLE_GIRTH: f64 = 18.0; // half a car's width less the player's own radius: they beat on the door
 const BODY: f64 = 11.0; // how wide a walker is taken to be on a way through a house
 const GRAPHS: usize = 48; // house graphs kept
 const NODES: usize = 40; // points in one, at most
@@ -210,7 +211,8 @@ struct Prey {
     y: f64,
     z: f64,
     alive: bool,
-    on_foot: bool,
+    in_reach: bool, // on foot, or in a car or plane that stands
+    girth: f64,     // of the car or plane it sits in: so much farther off a zombie stands and still gets at it
     sneaking: bool,
     light: f64,
     house: Option<(usize, usize)>, // the open house the player is in (chunk slot, number)
@@ -1030,7 +1032,7 @@ impl Survival {
         self.foes_bury(dt);
         self.foes_population(s, world);
         self.foes_run_over(s, world);
-        let prey = Prey { x: p.x, y: p.y, z: p.z, alive: !self.dead, on_foot: p.on_foot, sneaking: p.sneaking, light: survival::night::sight_scale(self.clock.hour), house: house_at(world, p.x, p.y, p.z) };
+        let prey = Prey { x: p.x, y: p.y, z: p.z, alive: !self.dead, in_reach: p.in_reach, girth: if p.on_foot { 0.0 } else { VEHICLE_GIRTH }, sneaking: p.sneaking, light: survival::night::sight_scale(self.clock.hour), house: house_at(world, p.x, p.y, p.z) };
         self.foes_grid();
         for i in 0..self.foes.list.len() {
             if self.foes.list[i].alive() {
@@ -1477,7 +1479,7 @@ impl Survival {
             return;
         }
         let level = (prey.z - z.z).abs() < RISE_LIMIT;
-        let bites = prey.alive && prey.on_foot;
+        let bites = prey.alive && prey.in_reach;
         // ---- senses: eyes in turns, ears whenever there is something to hear
         z.look_t -= dt;
         let mut heard: Option<(f64, f64)> = None;
@@ -1503,7 +1505,7 @@ impl Survival {
         }
         let was = z.mind;
         let seen = if z.sees && prey.alive { Some((prey.x, prey.y)) } else { None };
-        let quarry = if prey.alive && (prey.on_foot || z.pack) && z.rest <= 0.0 { Some((prey.x, prey.y)) } else { None };
+        let quarry = if prey.alive && (prey.in_reach || z.pack) && z.rest <= 0.0 { Some((prey.x, prey.y)) } else { None };
         let mut brain = Brain { mind: z.mind, goal_x: z.goal_x, goal_y: z.goal_y, timer: z.timer, hunt: z.hunt, face_x: z.face_x, face_y: z.face_y };
         let roll1 = self.foes.rng.next_f32() as f64;
         let roll2 = self.foes.rng.next_f32() as f64;
@@ -1519,7 +1521,7 @@ impl Survival {
             self.event(EventKind::Noticed, z.x, z.y, z.z, z.kind as f64);
         }
         // ---- attack
-        let reach = foe::PLAYER_RADIUS + def.radius;
+        let reach = foe::PLAYER_RADIUS + def.radius + prey.girth;
         let mut lunge = 0.0;
         if z.act == Move::Free {
             if z.ready <= 0.0 && bites && level && (d < reach || (d <= def.attack.start_range && z.sees)) && self.foes_clear(world, &z, prey) {
@@ -1594,7 +1596,7 @@ impl Survival {
         let mut x = z.x + mx + ax;
         let mut y = z.y + my + ay;
         // never deep inside the player
-        if prey.on_foot && level {
+        if prey.in_reach && level {
             let least = reach - foe::PLAYER_OVERLAP;
             let e = flat(prey.x, prey.y, x, y);
             if e < least {
