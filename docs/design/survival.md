@@ -314,7 +314,7 @@ For other slices: `foes.bodies(&mut Vec<Body>)` (id, kind, place, seconds left; 
 
 Cost of the whole `Survival::step` (`survivalcheck stress`, twice, others building on the machine): 150 awake, 120 of them hunting a player indoors, mean 0.09 to 0.11 ms, 99th percentile 0.27 to 0.32 ms, worst 0.84 ms; travelling across country
 (chunks planned, residents coming and going) worst 0.09 ms; a shot that 120 idle ones must each cast a line for, worst 0.51 ms in that step.
-With ragdolls (three runs, 60 steps a second): 10 bodies falling at once, mean 0.15 to 0.16 ms, worst step 0.29 ms; 40 at once, mean 0.45 to 0.51 ms, worst 1.16 ms. A body at rest costs nothing.
+With ragdolls (three runs, 60 steps a second): 10 bodies falling at once, mean 0.15 to 0.16 ms, worst step 0.29 ms; 40 at once, mean 0.45 to 0.51 ms, worst 1.16 ms. A body at rest is not stepped.
 
 Not there: soldiers (no army bases) and police garrisons (no stations; police are only the 1.5 % roll), brutes (off, as in the original), planked windows, lake chunks as their own habitat (water just takes no resident), zombies breaking anything.
 Shared files touched: `worldlib/src/game.rs` (the car's drag after the step), `survivalcheck/src/main.rs` (`foes::modes()`), `survivalcheck/src/fight.rs` (two calls of `foes::hunters`). The Rattle compiler and the proofs were not run.
