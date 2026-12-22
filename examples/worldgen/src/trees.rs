@@ -43,8 +43,12 @@ pub struct TreeStyle {
 
 // treeStyle(x, y, heightScale) for a plain tree.
 pub fn tree_style(x: f64, y: f64, height_scale: f64) -> TreeStyle {
+    tree_style_of(x, y, height_scale, tree_kind(x, y, height_scale))
+}
+
+// The same proportions for a tree whose kind is given (one an edit file places), not drawn from the hash of its place.
+pub fn tree_style_of(x: f64, y: f64, height_scale: f64, kind: i32) -> TreeStyle {
     let height = TREE_BASE_HEIGHT * height_scale * (0.75 + 0.5 * unit(x, y, 1));
-    let kind = tree_kind(x, y, height_scale);
     let trunk_h = height * (if kind == PINE { 0.28 } else { 0.42 });
     let k = height / 116.0;
     let mut blobs = [[0.0f64; 5]; 4];

@@ -5,6 +5,7 @@
 // DETAIL_HYST chunks so that a chunk on the edge does not flap.
 
 use worldgen::airfield::Airfield;
+use worldgen::edits::Edits;
 use worldgen::hash::Seed;
 use worldgen::colour::Look;
 use worldgen::roads::{floor_div, town_at, Town, OMT_F, TOWN_REGION};
@@ -52,6 +53,8 @@ pub struct World {
     pub plans_made: u32, // counters for walkcheck
     pub interiors_built: u32,
     pub house_tris_built: u32, // triangles of house interiors made by chunk builds
+    pub edits: Edits,      // the edit file's (worldgen::edits); `cache.edits` has them only in the world they are for
+    pub edits_stamp: u32,  // goes up whenever `edits` is replaced: what is kept of the old world starts over
 }
 
 impl World {
@@ -66,7 +69,7 @@ impl World {
         for _i in 0..(w * w) {
             slots.push(Chunk::empty());
         }
-        let mut world = World { seed: Seed::new(names), seed_idx: 0, live: 0, cache: Cache::new(), look: Look::new(), pal: Pal::new(), slots: slots, radius: R_DEFAULT, rmax: rm, w: w, detail: DETAIL_ALL, organic: false, collide: true, airfield: true, relief: false, built_detail: 0, built_far: 0, epoch: 0, houses: false, plans: Vec::new(), eye_cx: 0, eye_cy: 0, plans_made: 0, interiors_built: 0, house_tris_built: 0 };
+        let mut world = World { seed: Seed::new(names), seed_idx: 0, live: 0, cache: Cache::new(), look: Look::new(), pal: Pal::new(), slots: slots, radius: R_DEFAULT, rmax: rm, w: w, detail: DETAIL_ALL, organic: false, collide: true, airfield: true, relief: false, built_detail: 0, built_far: 0, epoch: 0, houses: false, plans: Vec::new(), eye_cx: 0, eye_cy: 0, plans_made: 0, interiors_built: 0, house_tris_built: 0, edits: Edits::none(), edits_stamp: 0 };
         world.cache.air.on = true;
         world
     }
@@ -93,12 +96,30 @@ impl World {
         self.plans.clear();
     }
 
+    // Puts the edits that hold in the current world, or none, into the cache the generators read. To be called wherever the seed, the
+    // town layout or the cache changes.
+    fn install_edits(&mut self) {
+        let e = &self.edits;
+        let s = &self.seed;
+        let same = e.organic == self.organic && e.world.len() == s.len && e.world.as_bytes() == &s.name[..s.len];
+        self.cache.edits = if same { e.clone() } else { Edits::none() };
+    }
+
+    // The edits of a file (or Edits::none()); every chunk is dropped.
+    pub fn set_edits(&mut self, edits: Edits) {
+        self.edits = edits;
+        self.edits_stamp = self.edits_stamp.wrapping_add(1);
+        self.install_edits();
+        self.drop_all();
+    }
+
     // Starts over with another seed: every chunk is dropped.
     pub fn set_seed(&mut self, name: &str, idx: usize) {
         self.seed = Seed::new(name);
         self.seed.relief = self.relief;
         self.seed_idx = idx;
         self.cache = self.fresh_cache();
+        self.install_edits();
         self.drop_all();
     }
 
@@ -107,6 +128,7 @@ impl World {
     pub fn set_organic(&mut self, on: bool) {
         self.organic = on;
         self.cache.towns.organic = on;
+        self.install_edits();
         self.drop_all();
     }
 
@@ -139,6 +161,7 @@ impl World {
         self.relief = on;
         self.seed.relief = on;
         self.cache = self.fresh_cache();
+        self.install_edits();
         self.drop_all();
     }
 

@@ -7,7 +7,8 @@
 // its asphalt), along the street, either way round; no two cars closer than CAR_GAP; none near a junction or the end of a street,
 // across another street, on a house, at an airfield, in water or at the spawn point; at most MAX_PER_CHUNK in a chunk.
 
-use worldgen::hash::Key;
+use worldgen::edits::{self, chunk_of};
+use worldgen::hash::{hash2, js_round, Key};
 use worldgen::organic::OPiece;
 use worldgen::organic_rng::{js_cos, js_sin};
 use worldgen::rng::MixRng;
@@ -42,6 +43,8 @@ pub struct Parked {
     pub style: u8,
     pub paint: u8,
     pub look: u8,   // its shape and wear in the richer look (carbody::variant), from the same draws
+    pub n: i32,     // which car of its chunk it is, however an edit file changes the list: its number among the generated ones, or
+                    // from MAX_PER_CHUNK up one that the file places
     rank: f64,      // of two cars too close, the one with the higher rank stays
     across: bool,   // on an organic street: the other streets have to be checked
 }
@@ -96,7 +99,7 @@ fn lattice_candidates(ctx: &Ctx, x0: f64, y0: f64, out: &mut Vec<Parked>) {
             let t = (if slot == 0 { 240.0 } else { 590.0 }) + 130.0 * along;
             let o = 85.0 + 20.0 * off;
             let angle = (if horizontal { 0.0 } else { 1.5707963267948966 }) + flip;
-            out.push(Parked { x: ax + dx * t - dy * side * o, y: ay + dy * t + dx * side * o, angle: angle, style: style, paint: paint, look: look, rank: rank, across: false });
+            out.push(Parked { x: ax + dx * t - dy * side * o, y: ay + dy * t + dx * side * o, angle: angle, style: style, paint: paint, look: look, rank: rank, n: 0, across: false });
         }
     }
 }
@@ -159,7 +162,7 @@ fn organic_candidates(ctx: &Ctx, x0: f64, y0: f64, out: &mut Vec<Parked>) {
             let t = ((slot as f64) + along) * sl;
             let o = p.hw - 48.0 - 6.0 * off;
             let angle = if flip { heading + 3.141592653589793 } else { heading };
-            out.push(Parked { x: p.x1 + ux * t - uy * side * o, y: p.y1 + uy * t + ux * side * o, angle: angle, style: style, paint: paint, look: look, rank: rank, across: true });
+            out.push(Parked { x: p.x1 + ux * t - uy * side * o, y: p.y1 + uy * t + ux * side * o, angle: angle, style: style, paint: paint, look: look, rank: rank, n: 0, across: true });
         }
     }
 }
@@ -290,7 +293,42 @@ pub fn parked_cars(ctx: &Ctx, out: &mut Vec<Parked>) {
             }
         }
         if !beaten && pose_is_free(ctx, &c) {
+            let mut c = c;
+            c.n = out.len() as i32;
             out.push(c);
         }
+    }
+    if !ctx.edits.is_empty() {
+        edit_cars(ctx, out);
+    }
+}
+
+// An edit file's removals, on the finished list so that the limit of a chunk does not let another in; then the cars it places, which
+// no rule keeps off anything and which the limit does not count.
+fn edit_cars(ctx: &Ctx, out: &mut Vec<Parked>) {
+    let mut kept = 0;
+    for i in 0..out.len() {
+        if !ctx.edits.gone(edits::CAR, out[i].x, out[i].y) {
+            out[kept] = out[i];
+            kept += 1;
+        }
+    }
+    out.truncate(kept);
+    let mut n = MAX_PER_CHUNK as i32;
+    for i in 0..ctx.edits.places.len() {
+        let p = ctx.edits.places[i];
+        if p.kind != edits::CAR || chunk_of(p.x) != ctx.cx || chunk_of(p.y) != ctx.cy {
+            continue;
+        }
+        let hx = js_round(p.x) as i32;
+        let hy = js_round(p.y) as i32;
+        let style = p.variant;
+        // the draws a generated car's shape and wear come from: its kind, and its paint with where in the paint's share it fell
+        let share = 1.0 - PICKUP_SHARE;
+        let kind = if style == PICKUP { share + PICKUP_SHARE * hash2(hx, hy, 362) } else { share * hash2(hx, hy, 362) };
+        let tone = ((p.paint as f64) + hash2(hx, hy, 363)) / (PAINTS as f64);
+        let look = carbody::variant(style, kind, share, tone);
+        out.push(Parked { x: p.x, y: p.y, angle: p.turn * (3.141592653589793 / 180.0), style: style, paint: p.paint as u8, look: look, rank: 0.0, n: n, across: false });
+        n += 1;
     }
 }

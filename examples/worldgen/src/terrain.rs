@@ -7,6 +7,7 @@
 // overlapping lot pads.
 
 use crate::airfield::{AirCache, Airfield};
+use crate::edits::Edits;
 use crate::hash::Seed;
 use crate::noise::{exp, smooth, soft_min, vnoise_t};
 use crate::relief::height_at;
@@ -112,17 +113,22 @@ fn seg_dist(x: f64, y: f64, ax: f64, ay: f64, bx: f64, by: f64) -> f64 {
     (dx * dx + dy * dy).sqrt()
 }
 
+// A context keeps the edits this far round its chunk: the neighbour it may be asked about (1000), and the far end of a wire that
+// starts in that neighbour (480 more).
+const EDIT_REACH: f64 = 1500.0;
+
 // What the generators keep between chunks: the town grids and the lake shapes.
 pub struct Cache {
     pub towns: TownCache,
     pub lakes: LakeCache,
     pub org: OrganicCache,
     pub air: AirCache, // the airfields (airfield.rs); off until `air.on` is set
+    pub edits: Edits,  // the edits that hold in the current world (edits.rs); empty when there are none
 }
 
 impl Cache {
     pub fn new() -> Cache {
-        Cache { towns: TownCache::new(), lakes: LakeCache::new(), org: OrganicCache::new(), air: AirCache::new() }
+        Cache { towns: TownCache::new(), lakes: LakeCache::new(), org: OrganicCache::new(), air: AirCache::new(), edits: Edits::none() }
     }
 }
 
@@ -153,6 +159,7 @@ pub struct Ctx {
     pub air: Vec<Airfield>,
     pub apads: Vec<[f64; 9]>,
     pub organic: bool, // the towns are organic (the track of an airfield differs)
+    pub edits: Edits,  // those that can matter to this chunk and its neighbours
 }
 
 pub fn clampi(v: i32, lo: i32, hi: i32) -> i32 {
@@ -216,6 +223,7 @@ impl Ctx {
             air: Vec::new(),
             apads: Vec::new(),
             organic: cache.towns.organic,
+            edits: cache.edits.near((cx as f64) * CHUNK_F - EDIT_REACH, (cy as f64) * CHUNK_F - EDIT_REACH, (cx as f64) * CHUNK_F + CHUNK_F + EDIT_REACH, (cy as f64) * CHUNK_F + CHUNK_F + EDIT_REACH),
         };
         if cache.towns.organic {
             c.add_organic(seed, cache, cx, cy);

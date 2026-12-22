@@ -40,11 +40,15 @@ pub struct Obstacle {
     pub lot_y: f64,
     pub own_cx: i32,
     pub own_cy: i32,
+    // A tree an edit file placed: 1 + its variant (worldgen::edits::TREE_*) and its size, for who makes its shape again
+    // (groundcover.rs). `grown` is 0 for everything else.
+    pub grown: u8,
+    pub size: f64,
 }
 
 impl Obstacle {
     pub fn new(kind: u8) -> Obstacle {
-        Obstacle { kind: kind, ridge: RIDGE_NONE, x: 0.0, y: 0.0, ux: 1.0, uy: 0.0, hu: 0.0, hv: 0.0, z0: 0.0, top: 0.0, rise: 0.0, crown_r: 0.0, crown_z0: 0.0, crown_top: 0.0, house: false, lot_x: 0.0, lot_y: 0.0, own_cx: 0, own_cy: 0 }
+        Obstacle { kind: kind, ridge: RIDGE_NONE, x: 0.0, y: 0.0, ux: 1.0, uy: 0.0, hu: 0.0, hv: 0.0, z0: 0.0, top: 0.0, rise: 0.0, crown_r: 0.0, crown_z0: 0.0, crown_top: 0.0, house: false, lot_x: 0.0, lot_y: 0.0, own_cx: 0, own_cy: 0, grown: 0, size: 1.0 }
     }
 
     pub fn circle(kind: u8, x: f64, y: f64, r: f64, z0: f64, top: f64) -> Obstacle {
