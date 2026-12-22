@@ -5,8 +5,9 @@ use fang::camera::Camera;
 use fang::font;
 use fang::math::{atan2, cos, sin, Mat4, Quat, Vec3 as FVec3, PI};
 
+use crate::image::sprite_map;
 use crate::list::{Assets, Cmd, Kind};
-use crate::types::{vec3, Color, Vec3};
+use crate::types::{vec2, vec3, Color, Vec2, Vec3};
 
 pub const AMBIENT: f32 = 0.25;
 // Towards the light: from above, a little from the right and from the camera's side.
@@ -165,6 +166,107 @@ pub fn segments(cmd: &Cmd, out: &mut Vec<Segment>) {
             out.push(Segment { a: place(&m, vec3(t, 0.0, -half)), b: place(&m, vec3(t, 0.0, half)) });
             out.push(Segment { a: place(&m, vec3(-half, 0.0, t)), b: place(&m, vec3(half, 0.0, t)) });
         }
+    }
+}
+
+// ---------------------------------------------------------------- 3D with a picture
+
+// A triangle that wears a picture: uv are places in the picture, in picture pixels, one for each corner; color is the tint.
+#[derive(Clone, Copy)]
+pub struct TexTri {
+    pub a: Vec3,
+    pub b: Vec3,
+    pub c: Vec3,
+    pub n: Vec3,
+    pub uv: [Vec2; 3],
+    pub color: Color,
+}
+
+// How bright a face with the unit normal `n` is, 0 to 1.
+pub fn shade(n: Vec3) -> f32 {
+    (AMBIENT + (1.0 - AMBIENT) * n.dot(LIGHT.normalized()).max(0.0)).min(1.0)
+}
+
+// As face, for a triangle with picture positions.
+fn face_uv(v: [Vec3; 3], uv: [Vec2; 3], eye: Vec3, two_sided: bool, color: Color, out: &mut Vec<TexTri>) {
+    let (a, b, c) = (v[0], v[1], v[2]);
+    let n = (b - a).cross(c - a).normalized();
+    if n.dot(n) < 0.5 {
+        return;
+    }
+    if n.dot(eye - a) > 0.0 {
+        out.push(TexTri { a: a, b: b, c: c, n: n, uv: uv, color: color });
+    } else if two_sided && n.dot(eye - a) < 0.0 {
+        out.push(TexTri { a: a, b: c, c: b, n: -n, uv: [uv[0], uv[2], uv[1]], color: color });
+    }
+}
+
+// Where corner i of a box (see box_corners) reads the picture on face f (+x, -x, +y, -y, +z, -z), 0 to 1: upright on the four sides,
+// its top towards -z on the top and towards +z underneath.
+fn box_uv(f: usize, i: usize) -> Vec2 {
+    let x = (i & 1) as f32;
+    let y = ((i >> 1) & 1) as f32;
+    let z = ((i >> 2) & 1) as f32;
+    if f == 0 {
+        vec2(1.0 - z, 1.0 - y)
+    } else if f == 1 {
+        vec2(z, 1.0 - y)
+    } else if f == 2 {
+        vec2(x, z)
+    } else if f == 3 {
+        vec2(x, 1.0 - z)
+    } else if f == 4 {
+        vec2(x, 1.0 - y)
+    } else {
+        vec2(1.0 - x, 1.0 - y)
+    }
+}
+
+fn in_pixels(p: Vec2, w: f32, h: f32) -> Vec2 {
+    vec2(p.x * w, p.y * h)
+}
+
+// The triangles of a cube, plane or mesh that wears a picture: the same triangles as `triangles` gives, each with its places.
+pub fn textured_triangles(cmd: &Cmd, assets: &Assets, eye: Vec3, out: &mut Vec<TexTri>) {
+    if cmd.image < 0 || cmd.image as usize >= assets.images.len() {
+        return;
+    }
+    let w = assets.images[cmd.image as usize].width as f32;
+    let h = assets.images[cmd.image as usize].height as f32;
+    let col = cmd.color;
+    match cmd.kind {
+        Kind::Cube => {
+            let v = box_corners(cmd, cmd.size * 0.5);
+            let q: [[usize; 4]; 6] = [[1, 3, 7, 5], [0, 4, 6, 2], [2, 6, 7, 3], [0, 1, 5, 4], [4, 5, 7, 6], [0, 2, 3, 1]];
+            for i in 0..6 {
+                let uv = [in_pixels(box_uv(i, q[i][0]), w, h), in_pixels(box_uv(i, q[i][1]), w, h), in_pixels(box_uv(i, q[i][2]), w, h), in_pixels(box_uv(i, q[i][3]), w, h)];
+                face_uv([v[q[i][0]], v[q[i][1]], v[q[i][2]]], [uv[0], uv[1], uv[2]], eye, false, col, out);
+                face_uv([v[q[i][0]], v[q[i][2]], v[q[i][3]]], [uv[0], uv[2], uv[3]], eye, false, col, out);
+            }
+        }
+        Kind::Plane => {
+            let v = box_corners(cmd, vec3(cmd.size.x * 0.5, 0.0, cmd.size.z * 0.5));
+            let (a, b, c, d) = (vec2(0.0, 0.0), vec2(0.0, h), vec2(w, h), vec2(w, 0.0));
+            face_uv([v[2], v[6], v[7]], [a, b, c], eye, true, col, out);
+            face_uv([v[2], v[7], v[3]], [a, c, d], eye, true, col, out);
+        }
+        Kind::Mesh => {
+            let id = cmd.n as usize;
+            if id >= assets.meshes.len() || id >= assets.uvs.len() || assets.uvs[id].len() != assets.meshes[id].len() {
+                return;
+            }
+            let pts = &assets.meshes[id];
+            let uvs = &assets.uvs[id];
+            let m = placement(cmd.pos, cmd.turn);
+            let s = cmd.size.x;
+            let mut i = 0;
+            while i + 2 < pts.len() {
+                let v = [place(&m, pts[i] * s), place(&m, pts[i + 1] * s), place(&m, pts[i + 2] * s)];
+                face_uv(v, [in_pixels(uvs[i], w, h), in_pixels(uvs[i + 1], w, h), in_pixels(uvs[i + 2], w, h)], eye, true, col, out);
+                i += 3;
+            }
+        }
+        _ => {}
     }
 }
 
@@ -350,6 +452,10 @@ pub fn bounds_2d(cmd: &Cmd) -> (i32, i32, i32, i32) {
         Kind::Line => (p[0].min(p[2]), p[1].min(p[3]), p[0].max(p[2]) + 1, p[1].max(p[3]) + 1),
         Kind::Triangle => (p[0].min(p[2]).min(p[4]), p[1].min(p[3]).min(p[5]), p[0].max(p[2]).max(p[4]), p[1].max(p[3]).max(p[5])),
         Kind::Text => (p[0], p[1], p[0] + text_width(&cmd.text, p[2]), p[1] + 7 * p[2]),
+        Kind::Sprite => {
+            let m = sprite_map(cmd);
+            (m.x0, m.y0, m.x1, m.y1)
+        }
         _ => (0, 0, 0, 0),
     }
 }

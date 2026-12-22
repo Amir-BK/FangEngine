@@ -95,3 +95,32 @@ program. Whatever a reader would have to guess is a fault in the page.
 - Two example programs (one 2D, one 3D), each with a script that passes, and the same text and pixels from the rustc and the Rattle build.
 - Every warning has a program in the check that triggers it, and a run of the examples triggers none.
 - An agent given only the README writes a new small game whose checks pass. (The lead runs this one.)
+
+## Pictures
+
+A picture is made once (before the loop) and drawn by id, like a mesh.
+
+| Call | Meaning |
+|---|---|
+| `app.image_text(&["..r..", ...], &[('r', Color::RED)]) -> ImageId` | one character a pixel; `.` and space are clear. The main way: an agent can write and read it |
+| `app.image(w, h, &[Option<Color>]) -> ImageId` | the same from code, row by row; `None` is clear |
+| `app.load_image("hero.png") -> ImageId` | our own PNG reader; a missing or unreadable file ends the run with status 2 and says why |
+| `app.image_size(id) -> (i32, i32)` | the only way to learn the size of a loaded file without seeing it |
+| `app.sprite(id, x, y, scale)` | like `text`: top left corner in pixels, whole-number scale 1 to 64, in call order with the other 2D |
+| `app.part(x, y, w, h)`, `flip(left_right, upside_down)`, `rotate(angle)`, `tint(color)` | said before `sprite`, as `name` and `turn` are: a piece of a sheet, mirrored, turned about its middle (counterclockwise), colours multiplied |
+| `app.texture(id)` | said before `cube`, `plane` or `draw_mesh`: the shape wears the picture, its colour argument multiplies it (`WHITE` keeps it) |
+| `app.mesh_uv(&corners, &uvs) -> MeshId` | a mesh with a picture position per corner, (0, 0) top left to (1, 1) bottom right; beyond that the picture repeats |
+
+**Meaning.** Pixels are sampled nearest, so pixel art stays sharp. A pixel with alpha below half is left out: it hides nothing and is not
+counted by `visible=`. On a cube each face wears the whole picture, upright on the four sides; on the top the picture's top is towards
+-z, on the bottom towards +z. On a plane the picture's top is towards -z. A modifier before a call it does not apply to, or before no
+call, is a warning that says which call takes it.
+
+**Two renderers.** Both sample at pixel centres with the same arithmetic. In Vulkan a 2D sprite is its pixel-aligned box and the fragment
+shader discards what is outside it, so multisampling cannot soften it: 2D is the same pixel for pixel. A 3D picture differs from the
+software one as every 3D shape does, on the smoothed edges of triangles.
+
+**Left out.** Blending (partly clear pixels): the two renderers would differ and `visible=` would no longer be a count. Scales that are
+not whole numbers: texel edges would fall on pixel centres. Smaller bit depths, 16 bits and interlace in PNG. `part`, `flip` and
+`rotate` on 3D (use `mesh_uv`); pictures on spheres, cylinders and cones; mipmaps (a small picture far away shimmers); a tile map call
+(a loop with `part` is short).

@@ -2,6 +2,7 @@
 
 use crate::app::App;
 use crate::geom;
+use crate::image::Extras;
 use crate::list::{Cmd, Kind};
 use crate::report::*;
 use crate::types::{Color, Vec3};
@@ -81,7 +82,7 @@ impl App {
     }
 
     // Takes the name and the turn that wait for this call, and adds it to the list.
-    fn add(&self, mut cmd: Cmd) {
+    pub(crate) fn add(&self, mut cmd: Cmd) {
         let mut rec = self.rec.borrow_mut();
         cmd.name = std::mem::take(&mut rec.name);
         if self.frame == 0 {
@@ -89,16 +90,20 @@ impl App {
             let detail = format!("{} was called before the first app.next() and is not drawn; draw inside `while app.next()`", cmd.kind.word());
             self.warn(WARN_ARGUMENT, &cmd.name, &detail);
             rec.turn = None;
+            rec.extras = Extras::none();
             return;
         }
         if let Some(turn) = rec.turn.take() {
             if cmd.kind.is_3d() {
                 cmd.turn = turn;
             } else {
-                let detail = format!("turn() before {}: only 3D shapes turn", cmd.kind.word());
+                let more = if cmd.kind == Kind::Sprite { " (app.rotate(angle) turns a sprite)" } else { "" };
+                let detail = format!("turn() before {}: only 3D shapes turn{}", cmd.kind.word(), more);
                 self.warn(WARN_ARGUMENT, &cmd.name, &detail);
             }
         }
+        let extras = std::mem::replace(&mut rec.extras, Extras::none());
+        self.dress(extras, &mut cmd);
         if !finite3(cmd.turn) || !finite3(cmd.pos) || !finite3(cmd.size) {
             let detail = format!(
                 "{} got position ({}, {}, {}), size ({}, {}, {}) and turn ({}, {}, {}); it is not drawn; look for a division by zero",
@@ -132,10 +137,11 @@ impl App {
     }
 
     // A call that is not drawn: the name and the turn that waited for it are used up.
-    fn refuse(&self, detail: &str) {
+    pub(crate) fn refuse(&self, detail: &str) {
         let mut rec = self.rec.borrow_mut();
         let name = std::mem::take(&mut rec.name);
         rec.turn = None;
+        rec.extras = Extras::none();
         self.warn(WARN_ARGUMENT, &name, detail);
     }
 
@@ -147,7 +153,7 @@ impl App {
         self.add(cmd);
     }
 
-    fn waiting(&self) -> String {
+    pub(crate) fn waiting(&self) -> String {
         self.rec.borrow().name.clone()
     }
 
@@ -362,6 +368,7 @@ impl App {
         let mut v: Vec<Vec3> = Vec::new();
         v.extend_from_slice(corners);
         self.assets.meshes.push(v);
+        self.assets.uvs.push(Vec::new());
         MeshId(self.assets.meshes.len() - 1)
     }
 

@@ -43,6 +43,8 @@ fn why_unseen(s: &Shape) -> &'static str {
         "camera_inside"
     } else if s.off {
         "off_screen"
+    } else if s.clear {
+        "only_clear"
     } else if s.wx1 - s.wx0 > 2 && s.wy1 - s.wy0 > 2 {
         // a box of some size and yet no pixel: it passes beside the screen
         "off_screen"
@@ -123,6 +125,9 @@ pub fn analyse(frame: u32, list: &DrawList, shapes: &[Shape], screen: &mut Scree
                 } else if one.why == "camera_inside" {
                     let detail = format!("the camera is inside it; {}", place_words(cmd, &s, list));
                     report.not_visible(frame, WARN_HIDDEN, &cmd.name, &detail);
+                } else if one.why == "only_clear" {
+                    let detail = format!("every pixel of it on the screen is clear ('.', None or alpha below 128); check the picture and part(); {}", place_words(cmd, &s, list));
+                    report.not_visible(frame, WARN_CLEAR_PICTURE, &cmd.name, &detail);
                 } else {
                     let detail = format!("it covers no whole pixel; make it bigger or bring it nearer ({})", place_words(cmd, &s, list));
                     report.not_visible(frame, WARN_TINY, &cmd.name, &detail);

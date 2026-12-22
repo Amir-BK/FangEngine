@@ -6,9 +6,10 @@ use fang::frame::Framebuffer;
 use fang::math::tan;
 
 use crate::geom;
-use crate::geom::{Segment, Span, Tri};
+use crate::geom::{Segment, Span, TexTri, Tri};
+use crate::image::{sprite_map, tinted, wrapped, Image};
 use crate::list::{Assets, Cmd, DrawList, Kind};
-use crate::types::{Color, Vec3};
+use crate::types::{Color, Vec2, Vec3};
 
 // What one call came to on the screen.
 #[derive(Clone, Copy)]
@@ -24,6 +25,7 @@ pub struct Shape {
     pub behind: bool,   // 3D: all of it is behind the camera
     pub off: bool,      // all of it is outside the screen (or beyond the far limit)
     pub inside: bool,   // 3D: nothing of a solid faces the camera: the camera is inside it
+    pub clear: bool,    // a picture: it has pixels on the screen and every one of them is clear
     // the box it would have on a boundless screen, in pixels; used to say where an invisible thing is
     pub wx0: i32,
     pub wy0: i32,
@@ -33,7 +35,7 @@ pub struct Shape {
 
 impl Shape {
     fn new() -> Shape {
-        Shape { pixels: 0, shown: 0, x0: 0, y0: 0, x1: 0, y1: 0, depth: 0.0, cut: false, behind: false, off: false, inside: false, wx0: 0, wy0: 0, wx1: 0, wy1: 0 }
+        Shape { pixels: 0, shown: 0, x0: 0, y0: 0, x1: 0, y1: 0, depth: 0.0, cut: false, behind: false, off: false, inside: false, clear: false, wx0: 0, wy0: 0, wx1: 0, wy1: 0 }
     }
 }
 
@@ -60,7 +62,9 @@ pub struct Screen {
     tris: Vec<Tri>,
     segs: Vec<Segment>,
     spans: Vec<Span>,
+    textured: Vec<TexTri>,
     // of the call being drawn
+    holes: bool, // a clear pixel of a picture was met
     tag: u32,
     probe: bool,
     found: Vec<u32>, // probing: the owners met
@@ -83,6 +87,8 @@ impl Screen {
             tris: Vec::new(),
             segs: Vec::new(),
             spans: Vec::new(),
+            textured: Vec::new(),
+            holes: false,
             tag: 0,
             probe: false,
             found: Vec::new(),
@@ -220,6 +226,117 @@ impl Screen {
         }
     }
 
+    // ---- pictures: their own path, so that a program without them does none of this ----
+
+    // A triangle in front of the near plane with a picture: 1 / distance and the picture position over distance are planes over
+    // the screen. `lo` and `hi` are the corners' range in the picture, `light` what each channel is multiplied by.
+    fn fill_textured(&mut self, p: [Point; 3], uv: [Vec2; 3], lo: Vec2, hi: Vec2, image: &Image, light: [f32; 3]) {
+        let (a, b, c) = (p[0], p[1], p[2]);
+        let x1 = (b.x - a.x) as f64;
+        let y1 = (b.y - a.y) as f64;
+        let x2 = (c.x - a.x) as f64;
+        let y2 = (c.y - a.y) as f64;
+        let det = x1 * y2 - x2 * y1;
+        if det.abs() < 1.0e-9 {
+            return;
+        }
+        let mut at_a = [0.0f64; 3];
+        let mut dzx = [0.0f64; 3];
+        let mut dzy = [0.0f64; 3];
+        for k in 0..3 {
+            let mut v = [0.0f64; 3];
+            for i in 0..3 {
+                let over = if k == 0 { 1.0 } else if k == 1 { uv[i].x } else { uv[i].y };
+                v[i] = (p[i].inv as f64) * (over as f64);
+            }
+            let z1 = v[1] - v[0];
+            let z2 = v[2] - v[0];
+            at_a[k] = v[0];
+            dzx[k] = (z1 * y2 - z2 * y1) / det;
+            dzy[k] = (x1 * z2 - x2 * z1) / det;
+        }
+        let mut spans = std::mem::take(&mut self.spans);
+        spans.clear();
+        geom::triangle_spans([a.x, b.x, c.x], [a.y, b.y, c.y], self.fb.width, self.fb.height, &mut spans);
+        let far = 1.0 / geom::FAR;
+        for s in 0..spans.len() {
+            let sp = spans[s];
+            let dy = (sp.y as f64) + 0.5 - (a.y as f64);
+            for x in sp.x0..sp.x1 {
+                let dx = (x as f64) + 0.5 - (a.x as f64);
+                let inv = at_a[0] + dzx[0] * dx + dzy[0] * dy;
+                if (inv as f32) < far {
+                    continue;
+                }
+                let u = ((at_a[1] + dzx[1] * dx + dzy[1] * dy) / inv) as f32;
+                let v = ((at_a[2] + dzx[2] * dx + dzy[2] * dy) / inv) as f32;
+                match image.texel(wrapped(u, lo.x, hi.x, image.width), wrapped(v, lo.y, hi.y, image.height)) {
+                    Some(t) => {
+                        let color = Color::rgb((t.r as f32 * light[0] + 0.5) as u8, (t.g as f32 * light[1] + 0.5) as u8, (t.b as f32 * light[2] + 0.5) as u8);
+                        self.pixel(x, sp.y, inv as f32, color);
+                    }
+                    None => self.holes = true,
+                }
+            }
+        }
+        self.spans = spans;
+    }
+
+    // As triangle, for one with a picture.
+    fn textured_triangle(&mut self, v: &View, t: &TexTri, image: &Image) {
+        let lit = geom::shade(t.n);
+        let light = [t.color.r as f32 / 255.0 * lit, t.color.g as f32 / 255.0 * lit, t.color.b as f32 / 255.0 * lit];
+        let lo = Vec2::new(t.uv[0].x.min(t.uv[1].x).min(t.uv[2].x), t.uv[0].y.min(t.uv[1].y).min(t.uv[2].y));
+        let hi = Vec2::new(t.uv[0].x.max(t.uv[1].x).max(t.uv[2].x), t.uv[0].y.max(t.uv[1].y).max(t.uv[2].y));
+        let q = [Screen::to_view(v, t.a), Screen::to_view(v, t.b), Screen::to_view(v, t.c)];
+        let mut poly = [Vec3::ZERO; 4];
+        let mut places = [Vec2::new(0.0, 0.0); 4];
+        let mut n = 0;
+        for i in 0..3 {
+            let a = q[i];
+            let b = q[(i + 1) % 3];
+            let ina = a.z >= geom::NEAR;
+            let inb = b.z >= geom::NEAR;
+            if ina && n < 4 {
+                poly[n] = a;
+                places[n] = t.uv[i];
+                n += 1;
+            }
+            if ina != inb && n < 4 {
+                let k = (geom::NEAR - a.z) / (b.z - a.z);
+                poly[n] = a + (b - a) * k;
+                places[n] = t.uv[i] + (t.uv[(i + 1) % 3] - t.uv[i]) * k;
+                n += 1;
+            }
+        }
+        if n < 3 {
+            return;
+        }
+        let mut s = [Point { x: 0.0, y: 0.0, inv: 0.0 }; 4];
+        for i in 0..n {
+            s[i] = self.project(v, poly[i]);
+            let (x, y) = (s[i].x, s[i].y);
+            self.extend(x, y);
+        }
+        for i in 1..n - 1 {
+            self.fill_textured([s[0], s[i], s[i + 1]], [places[0], places[i], places[i + 1]], lo, hi, image, light);
+        }
+    }
+
+    fn sprite(&mut self, cmd: &Cmd, image: &Image) {
+        let m = sprite_map(cmd);
+        for y in m.y0.max(0)..m.y1.min(self.fb.height) {
+            for x in m.x0.max(0)..m.x1.min(self.fb.width) {
+                if let Some((u, v)) = m.at(x, y) {
+                    match image.texel(u, v) {
+                        Some(t) => self.pixel(x, y, -1.0, tinted(t, cmd.color)),
+                        None => self.holes = true,
+                    }
+                }
+            }
+        }
+    }
+
     fn segment(&mut self, v: &View, seg: &Segment, color: Color) {
         let mut a = Screen::to_view(v, seg.a);
         let mut b = Screen::to_view(v, seg.b);
@@ -283,6 +400,7 @@ impl Screen {
         self.by0 = self.fb.height;
         self.bx1 = 0;
         self.by1 = 0;
+        self.holes = false;
         let mut out = Shape::new();
         let w = self.fb.width;
         let h = self.fb.height;
@@ -292,10 +410,27 @@ impl Screen {
             let mut segs = std::mem::take(&mut self.segs);
             tris.clear();
             segs.clear();
-            geom::triangles(cmd, assets, view.eye, &mut tris);
+            let mut textured = std::mem::take(&mut self.textured);
+            textured.clear();
+            if cmd.image >= 0 {
+                geom::textured_triangles(cmd, assets, view.eye, &mut textured);
+            } else {
+                geom::triangles(cmd, assets, view.eye, &mut tris);
+            }
             geom::segments(cmd, &mut segs);
             let mut any_front = false;
             let mut any_behind = false;
+            for t in 0..textured.len() {
+                let q = [Screen::to_view(view, textured[t].a), Screen::to_view(view, textured[t].b), Screen::to_view(view, textured[t].c)];
+                for k in 0..3 {
+                    if q[k].z >= geom::NEAR {
+                        any_front = true;
+                    } else {
+                        any_behind = true;
+                    }
+                }
+                self.textured_triangle(view, &textured[t], &assets.images[cmd.image as usize]);
+            }
             for t in 0..tris.len() {
                 let q = [Screen::to_view(view, tris[t].a), Screen::to_view(view, tris[t].b), Screen::to_view(view, tris[t].c)];
                 for k in 0..3 {
@@ -323,7 +458,8 @@ impl Screen {
                 Kind::Cylinder | Kind::Cone => cmd.size.x > 0.0 && cmd.size.y > 0.0,
                 _ => false,
             };
-            out.inside = solid && tris.is_empty();
+            out.inside = solid && tris.is_empty() && textured.is_empty();
+            self.textured = textured;
             out.behind = !out.inside && !any_front;
             out.cut = any_behind;
             if any_front && self.ext[0] <= self.ext[2] {
@@ -350,6 +486,9 @@ impl Screen {
                 }
             }
             self.spans = spans;
+            if cmd.kind == Kind::Sprite {
+                self.sprite(cmd, &assets.images[cmd.image as usize]);
+            }
             let (x0, y0, x1, y1) = geom::bounds_2d(cmd);
             out.wx0 = x0;
             out.wy0 = y0;
@@ -359,6 +498,7 @@ impl Screen {
             out.off = x1 > x0 && y1 > y0 && (x1 <= 0 || y1 <= 0 || x0 >= w || y0 >= h);
         }
         out.pixels = self.count;
+        out.clear = self.count == 0 && self.holes;
         if self.count > 0 {
             out.x0 = self.bx0;
             out.y0 = self.by0;

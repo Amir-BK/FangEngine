@@ -77,6 +77,7 @@ pub const WARN_TYPE: &str = "state changed type";
 pub const WARN_NOTHING: &str = "nothing drawn";
 pub const WARN_GLYPH: &str = "missing character";
 pub const WARN_ARGUMENT: &str = "bad argument";
+pub const WARN_CLEAR_PICTURE: &str = "only clear pixels";
 
 struct Warning {
     kind: &'static str,
