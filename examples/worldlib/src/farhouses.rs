@@ -39,6 +39,7 @@ use fang::color::Color;
 use worldgen::airfield::Airfield;
 use worldgen::hash::Seed;
 use worldgen::organic::OLot;
+use worldgen::outposts::{Site, NUCLEAR};
 use worldgen::organic_rng::js_atan2;
 use worldgen::roads::{build_lattice, floor_div, lot_at, TownCache, OMT, OMT_F, WN};
 use worldgen::terrain::{altitude_with, Cache};
@@ -48,6 +49,7 @@ use crate::airfield::{tower_paint, TOWER, TOWER_RISE, TOWER_ROOF};
 use crate::farforest::{in_town, town_reaches, towns_near, TreeInst, SPAN_GU, TILE_GU};
 use crate::farmap::{Layer, LAKE_SHARE};
 use crate::gfx::Pal;
+use crate::outposts::{FAR_PLANT, PLANT_CONCRETE};
 use crate::town::{far_rise, grid_spec_of, house_centre, organic_spec_of, wall_material, HouseSpec};
 
 pub const MARGIN_GU: f64 = 1000.0; // how far outside its tile's corner the record's frame starts
@@ -120,7 +122,7 @@ fn house(s: &HouseSpec, ground: f64, pal: &Pal) -> Block {
     // the ridge runs along the lot's lateral axis (-fy, fx) for a lateral ridge or a flat roof, else along the front (fx, fy)
     let along_lateral = s.ridge_lat || !s.pitched;
     let (dx, dy, along, across) = if along_lateral { (-s.fy, s.fx, s.w, s.d) } else { (s.fx, s.fy, s.d, s.w) };
-    let mut c = pal.walls[s.wi];
+    let mut c = crate::civic::wall_colour(pal, s);
     if pal.rich && wall_material(s) == MAT_BRICK {
         c = Color::rgb(c.scaled(0.963).r, c.scaled(0.828).g, c.scaled(0.768).b); // look.frag's bricks seen from afar (far_brick)
     }
@@ -161,6 +163,21 @@ fn tower(af: &Airfield, air: &Vec<Airfield>, layer: &Layer, pal: &Pal, out: &mut
         let size = code(2.0 * q[2], DIM_MIN, DIM_STEP);
         let storeys = ((q[1] - 10.0) / 90.0 + 0.5) as u32 - 1;
         out.push(Block { x: x, y: y, dx: af.dx, dy: af.dy, along: size, across: size, storeys: storeys, rise: TOWER_RISE, floor: floor + q[0], ground: floor + q[0] + gap, wall: [c.r, c.g, c.b], roof: TOWER_ROOF });
+    }
+}
+
+// The cooling towers, the reactor and the turbine hall of a nuclear station. One gap for all of them, as for an airfield's tower.
+fn plant(s: &Site, layer: &Layer, pal: &Pal, out: &mut Vec<Block>) {
+    let floor = s.z - 10.0;
+    let gap = match layer.ground_at(s.x, s.y) {
+        Some(g) => g.h - floor,
+        None => 0.0,
+    };
+    let c = pal.hex(PLANT_CONCRETE);
+    for k in 0..FAR_PLANT.len() {
+        let q = FAR_PLANT[k];
+        let storeys = ((q[5] - 10.0) / 90.0 + 0.5) as u32 - 1;
+        out.push(Block { x: s.x + q[0], y: s.y + q[1], dx: 1.0, dy: 0.0, along: code(2.0 * q[3], DIM_MIN, DIM_STEP), across: code(2.0 * q[4], DIM_MIN, DIM_STEP), storeys: storeys, rise: 6.0, floor: floor + q[2], ground: floor + q[2] + gap, wall: [c.r, c.g, c.b], roof: if q[6] > 0.0 { 0 } else { 3 } });
     }
 }
 
@@ -225,7 +242,7 @@ pub fn build_tile(seed: &Seed, cache: &mut Cache, layer: &Layer, pal: &Pal, tx: 
     let n = (TILE_GU / OMT_F).ceil() as i32 + 1;
     for j in 0..n.min(WN - 2) {
         for i in 0..n.min(WN - 2) {
-            let lot = lot_at(seed, &lat, ix0 + i, iy0 + j);
+            let mut lot = lot_at(seed, &lat, ix0 + i, iy0 + j);
             if !lot.ok {
                 continue;
             }
@@ -247,6 +264,7 @@ pub fn build_tile(seed: &Seed, cache: &mut Cache, layer: &Layer, pal: &Pal, tx: 
             if !clear {
                 continue;
             }
+            lot.civic = worldgen::civic::grid(seed, &mut cache.towns, &mut cache.districts, &lot);
             let spec = grid_spec_of(seed, &lot, lot_alt(seed, &lakes, lcx, lcy));
             let (cx, cy) = house_centre(&spec);
             let g = match layer.ground_at(cx, cy) {
@@ -258,6 +276,37 @@ pub fn build_tile(seed: &Seed, cache: &mut Cache, layer: &Layer, pal: &Pal, tx: 
         }
     }
 
+    if let Some(site) = worldgen::outposts::site(seed, cache, tx, ty) {
+        let mut lots = Vec::new();
+        site.buildings(&mut lots);
+        for i in 0..lots.len() {
+            let l = lots[i];
+            let s = organic_spec_of(seed, &l);
+            let g = match layer.ground_at(l.px, l.py) {
+                Some(g) => g.h,
+                None => l.alt,
+            };
+            let mut block = house(&s, g, pal);
+            out.push(record(&block, ox, oy));
+            owners.push(chunk_in_tile(l.px, l.py, ox, oy));
+            if s.storeys > 3 {
+                // a lookout's upper storeys, in a second box
+                block.floor += 280.0;
+                block.ground += 280.0;
+                block.storeys = 1;
+                out.push(record(&block, ox, oy));
+                owners.push(chunk_in_tile(l.px, l.py, ox, oy));
+            }
+        }
+        if site.kind == NUCLEAR {
+            let mut blocks = Vec::new();
+            plant(&site, layer, pal, &mut blocks);
+            for i in 0..blocks.len() {
+                out.push(record(&blocks[i], ox, oy));
+                owners.push(chunk_in_tile(blocks[i].x, blocks[i].y, ox, oy));
+            }
+        }
+    }
     // the organic towns' lots whose house's middle is in the tile (as add_buildings owns them)
     if organic {
         for k in 0..towns.len() {

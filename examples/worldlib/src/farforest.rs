@@ -367,6 +367,7 @@ fn generated(seed: &Seed, cache: &mut Cache, layer: &Layer, pal: &Pal, tx: i32, 
         ground.add_regional(seed, &mut lobes, &forest);
     }
 
+    let site = worldgen::outposts::site(seed, cache, tx, ty);
     let gone = cache.edits.near(ox, oy, ox + TILE_GU, oy + TILE_GU);
     for jj in 0..CELLS {
         for ii in 0..CELLS {
@@ -377,6 +378,11 @@ fn generated(seed: &Seed, cache: &mut Cache, layer: &Layer, pal: &Pal, tx: i32, 
                 continue;
             }
             let (x, y) = spot_of(gx, gy);
+            if let Some(s) = site {
+                if (x - s.x).abs().max((y - s.y).abs()) < s.half + 80.0 {
+                    continue;
+                }
+            }
             if in_town(&ground.closed, true, x, y, 0.0) {
                 continue;
             }
@@ -799,7 +805,7 @@ impl TileGround {
     // airfield; its pad is 960 across, reaches 240 further toward its road, and toward a neighbouring lot stops short with a narrow bank.
     // `bx`, `by`: the lattice cell of the first of the 13 x 13 lots looked at (the tile's cells and one more round).
     fn add_grid_pads(&mut self, seed: &Seed, lat: &Lattice, air: &Vec<Airfield>, towns: &Vec<Town>, organic: bool, bx: i32, by: i32) {
-        let none = Lot { ok: false, x: 0, y: 0, front: 0, town: false };
+        let none = Lot { civic: 0, ok: false, x: 0, y: 0, front: 0, town: false };
         let mut lots = [none; 169];
         for j in 0..13 {
             for i in 0..13 {

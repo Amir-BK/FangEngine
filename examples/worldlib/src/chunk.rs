@@ -308,6 +308,9 @@ pub fn build_with(seed: &Seed, cache: &mut Cache, look: &Look, pal: &Pal, cx: i3
     town::add_organic_roads(&mut b, &ctx, pal, &ch.hn, &mut lift, cx, cy, detail);
     let mut obs: Vec<Obstacle> = Vec::new();
     airfield::add_airfields(&mut b, &ctx, pal, &ch.hn, &mut lift, &mut obs, cx, cy);
+    if let Some(site) = ctx.site {
+        crate::outposts::add(&mut b, &mut obs, &mut lift, site, pal, cx, cy);
+    }
     ch.lift = lift;
     if houses && detail {
         town::openable_lots(&ctx, cx, cy, &mut ch.lots);

@@ -504,7 +504,9 @@ With `FANG_SURVIVAL=1` (off by default, and then every frame is as before) the t
 search houses for food, water and weapons by day, and live through the pack that comes for you every night. The rules are ported
 from ZombieGame and compared with its JavaScript. `tools\survive.cmd` starts it on Windows; `tools/check-survival.sh` plays a whole
 life by script with three compilers' builds and compares the text. Whoever is shot, clubbed or run over falls as a ragdoll
-(`worldlib/src/ragdoll.rs`). Design, keys and what is missing: [docs/design/survival.md](docs/design/survival.md).
+(`worldlib/src/ragdoll.rs`). Towns have a police station, a school, a fire station and a power station, and the country has bases,
+prisons, laboratories, fire lookouts, water towers and a rare nuclear station; `FANG_CIVIC=1` shows them without the game, and
+`tools/check-civic.sh` finds and builds each kind. Design, keys and what is missing: [docs/design/survival.md](docs/design/survival.md).
 
 ### Walk-in houses
 

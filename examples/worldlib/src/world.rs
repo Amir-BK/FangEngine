@@ -223,7 +223,9 @@ impl World {
 
     // Starts over with another seed: every chunk is dropped.
     pub fn set_seed(&mut self, name: &str, idx: usize) {
+        let civic = self.seed.civic;
         self.seed = Seed::new(name);
+        self.seed.civic = civic;
         self.seed.relief = self.relief;
         self.seed_idx = idx;
         self.cache = self.fresh_cache();
