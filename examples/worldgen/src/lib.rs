@@ -26,6 +26,8 @@ pub mod relief;
 pub mod rng;
 pub mod roads;
 pub mod terrain;
+pub mod townname;
+pub mod townname_weights;
 pub mod trees;
 pub mod water;
 pub mod zones;
