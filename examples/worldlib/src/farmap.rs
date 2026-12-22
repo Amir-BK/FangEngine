@@ -401,6 +401,18 @@ fn shore_distance(l: &FarLake, x: f64, y: f64) -> f64 {
     s
 }
 
+// The town region that holds world coordinate c (either axis).
+fn region_at(c: f64) -> i32 {
+    region_of((c / OMT_F).floor() as i32)
+}
+
+// A lattice window with one street cell, west of its middle: what lot_at is asked about a cell that is beside a street.
+fn street_window() -> Lattice {
+    let mut l = Lattice::empty();
+    l.kind[WN as usize] = KIND_STREET;
+    l
+}
+
 // The baker: a map being made in `back` while `front` is the one in use. Rows are made `step` at a time (heights one row ahead of the
 // colours, which need the neighbouring rows for the slope).
 pub struct FarBaker {
@@ -443,11 +455,7 @@ impl FarBaker {
             lake_nreg: 0,
             lakes: Vec::new(),
             room: vec![ROOM_FULL; N * N],
-            beside: {
-                let mut l = Lattice::empty();
-                l.kind[WN as usize] = KIND_STREET;
-                l
-            },
+            beside: street_window(),
             town_rx0: 0,
             town_ry0: 0,
             town_cols: 1,
@@ -481,11 +489,10 @@ impl FarBaker {
         self.lake_ry = 0x7fffffff;
         self.lobes = Lobes::new();
         // the town regions that reach the map: those under it and one more on every side
-        let region = |c: f64| region_of((c / OMT_F).floor() as i32);
-        self.town_rx0 = region(self.back.ox) - 1;
-        self.town_ry0 = region(self.back.oy) - 1;
-        self.town_cols = (region(self.back.ox + extent()) + 2 - self.town_rx0).max(1) as usize;
-        self.town_count = self.town_cols * ((region(self.back.oy + extent()) + 2 - self.town_ry0).max(1) as usize);
+        self.town_rx0 = region_at(self.back.ox) - 1;
+        self.town_ry0 = region_at(self.back.oy) - 1;
+        self.town_cols = (region_at(self.back.ox + extent()) + 2 - self.town_rx0).max(1) as usize;
+        self.town_count = self.town_cols * ((region_at(self.back.oy + extent()) + 2 - self.town_ry0).max(1) as usize);
         self.town_next = 0;
     }
 

@@ -192,9 +192,16 @@ vec3 srgb_of(vec3 c) {
     return 1.055 * pow(c, vec3(1.0 / 2.4)) - 0.055;
 }
 
-vec3 palette(int hex) { // a colour of worldgen::colour's palette, linear
-    return linear_of(vec3((hex >> 16) & 255, (hex >> 8) & 255, hex & 255) / 255.0);
-}
+// The colours of worldgen::colour's palette that the ground uses, linear (GRASS, LUSH, DEAD_GRASS, LEAF_LITTER, BARE_SOIL, OCHRE)
+const vec3 GRASS_0 = vec3(0.168269, 0.346704, 0.107023);
+const vec3 GRASS_1 = vec3(0.230740, 0.407240, 0.147027);
+const vec3 GRASS_2 = vec3(0.337164, 0.485150, 0.215861);
+const vec3 LUSH = vec3(0.114435, 0.274677, 0.072272);
+const vec3 DEAD_GRASS = vec3(0.630757, 0.527115, 0.135633);
+const vec3 LITTER_0 = vec3(0.485150, 0.266356, 0.090842);
+const vec3 LITTER_1 = vec3(0.323143, 0.162029, 0.051269);
+const vec3 BARE_SOIL = vec3(0.391572, 0.296138, 0.162029);
+const vec3 OCHRE = vec3(0.564712, 0.274677, 0.093059);
 
 float cover_share(float n, float at, float most) {
     return clamp((n - at) / (1.0 - at) * 2.2, 0.0, 1.0) * most;
@@ -204,15 +211,15 @@ float cover_share(float n, float at, float most) {
 vec3 patch_colour(vec2 w, float og, float oc) {
     float n = world_noise(w / 300.0 + vec2(9.0 + og, 4.0 + og * 0.37), 1) * 0.65 + world_noise(w / 95.0 + vec2(og, -og), 2) * 0.35;
     float k = clamp((n - 0.25) / 0.5, 0.0, 1.0) * 2.0;
-    vec3 c = k < 1.0 ? mix(palette(0x729f5c), palette(0x84ab6b), k) : mix(palette(0x84ab6b), palette(0x9db980), k - 1.0);
+    vec3 c = k < 1.0 ? mix(GRASS_0, GRASS_1, k) : mix(GRASS_1, GRASS_2, k - 1.0);
     vec2 o = vec2(oc * 0.71, -oc * 0.43);
-    c = mix(c, palette(0x5f8f4c), cover_share(world_noise(w / 260.0 + o + vec2(4.0, -4.0), 34), 0.55, 0.45));
-    c = mix(c, palette(0xd0c067), cover_share(world_noise(w / 420.0 + o + vec2(1.0, -1.0), 31), 0.6, 0.5));
+    c = mix(c, LUSH, cover_share(world_noise(w / 260.0 + o + vec2(4.0, -4.0), 34), 0.55, 0.45));
+    c = mix(c, DEAD_GRASS, cover_share(world_noise(w / 420.0 + o + vec2(1.0, -1.0), 31), 0.6, 0.5));
     float litter = cover_share(world_noise(w / 150.0 + o + vec2(2.0, -2.0), 32), 0.7, 0.5);
     if (litter > 0.0) {
-        c = mix(c, mix(palette(0xb98d55), palette(0x9a7040), world_noise(w / 60.0 + vec2(5.0, -3.0), 34)), litter);
+        c = mix(c, mix(LITTER_0, LITTER_1, world_noise(w / 60.0 + vec2(5.0, -3.0), 34)), litter);
     }
-    c = mix(c, palette(0xa89470), cover_share(world_noise(w / 200.0 + o + vec2(3.0, -3.0), 33), 0.68, 0.6));
+    c = mix(c, BARE_SOIL, cover_share(world_noise(w / 200.0 + o + vec2(3.0, -3.0), 33), 0.68, 0.6));
     return srgb_of(c);
 }
 
@@ -371,7 +378,9 @@ void main() {
     vec2 cell = floor(p.xz);
     vec2 corner = far.v[14].zw; // the maps' corner in the world, whole units
     vec3 change = vec3(0.0);
-    if (grass > 0.0 && grain > 0.0) {
+    // (not where the chunks cover the ground: this pass shades those pixels too, before they are drawn over)
+    bool covered = p.x > g_square.x + 1.0 && p.x < g_square.z - 1.0 && p.z > g_square.y + 1.0 && p.z < g_square.w - 1.0;
+    if (grass > 0.0 && grain > 0.0 && !covered) {
         vec2 f = p.xz - cell;
         float third = f.x + f.y <= 1.0 ? 1.0 / 3.0 : 2.0 / 3.0;
         change += grain * (patch_colour((cell + corner + third) * 100.0, o_grass, o_cover) - v15.rgb);
@@ -380,7 +389,7 @@ void main() {
         vec2 w = (p.xz + corner) * 100.0;
         float m = world_noise(w / 6000.0 + vec2(3.0 + o_grass, -5.0 - o_grass * 0.37), 51);
         vec3 mean = linear_of(v15.rgb);
-        vec3 tint = m > 0.5 ? mix(mean, palette(0x5f8f4c), (m - 0.5) * 0.7) : mix(mean, palette(0xd0c067), (0.5 - m) * 0.5);
+        vec3 tint = m > 0.5 ? mix(mean, LUSH, (m - 0.5) * 0.7) : mix(mean, DEAD_GRASS, (0.5 - m) * 0.5);
         change += away * (srgb_of(tint) - v15.rgb);
     }
     col = max(col + grass * press * change, vec3(0.0));
@@ -388,7 +397,7 @@ void main() {
     float sand = smoothstep(0.02, 0.08, tex.r - tex.g) * away;
     if (sand > 0.0) {
         float m = world_noise((p.xz + corner) * 100.0 / 7000.0 + vec2(3.0, -7.0), 5);
-        col = mix(col, srgb_of(palette(0xc68f56)), sand * press * max(m - 0.55, 0.0) * 0.8);
+        col = mix(col, srgb_of(OCHRE), sand * press * max(m - 0.55, 0.0) * 0.8);
     }
     // forest: tinted in beyond the stand-in trees (their radius, v[13].w; 0 without them: then beyond the chunk view, as the chunks
     // past the detail radius have no trees, so near the join the ground is bare)

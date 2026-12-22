@@ -361,9 +361,9 @@ biplane stands on the apron: walk up, press `F` to board, and fly.
   a chunk, and the organic towns' own), the same footprint (rounded to 32 units, 1 m), turn, storeys,
   wall and roof colours and floor height (no plinth, door or windows; a flat roof is a gable 6 units
   high). The floor is the chunk's, not the far map's: the far ground keeps the hills that the chunks
-  flatten round airfields (3 to 4 m) and stands up to about 1 m above a town's floors, so the house
-  mode takes each house's depth (only its depth) from a copy shrunk towards the eye by up to 15%, which
-  keeps that ground from covering it; the price is that a stand-in tree or ridge standing that little way in
+  flatten round lots, roads and airfields and lies 3 to 6 m above a town, so the house mode takes each
+  house's depth (only its depth) from a copy shrunk towards the eye by up to 15%, which keeps that
+  ground from covering it; the price is that a stand-in tree or ridge standing that little way in
   front of a house is drawn behind it. `examples/farhousecheck` compares stand-ins with the chunks'
   houses, and `tools/check-pop.sh` measures the swap. With the far pass on, `worldvk` starts at view
   24 (720 m) instead of 8 unless `FANG_VK_VIEW` is given. A stand-in is left out when its middle is
