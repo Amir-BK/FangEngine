@@ -5,6 +5,7 @@
 //   walkcheck            PASS / FAIL lines, "ALL PASS" last, exit status 1 on a failure; the same text every run
 //   walkcheck moves      only the strafing keys and the console's teleports
 //   walkcheck list       the houses taken
+//   walkcheck time       how long the frames take in which rooms are made
 //   walkcheck map K      the storeys of house K (of list) as text: walls, furniture, stairs, and where a walker does not get
 //   walkcheck views K    camera positions for tools/shot.sh looking at house K (of list) and into its rooms
 //   walkcheck route K N  a script of input for bridge/snapshot.mjs that walks from the spawn to house K (of list) and stops in its room
@@ -1084,8 +1085,9 @@ fn check_house(rep: &mut Report, p: &Pick) {
     if tris.is_none() {
         return;
     }
-    // the planner's largest houses have about 13500 and 12000 more of furniture; a chunk with rooms takes 0.7 ms to build on average, 1.5 ms at worst (rustc)
-    rep.line(tris.unwrap_or(0) < 30000, "triangles of the house's inside are bounded (under 30000)");
+// the largest houses of three storeys have about 35000, half of them furniture; the frame that makes a chunk with one takes 4.7 ms in the
+    // middle and one of two storeys 3.4 (walkcheck time, rustc, the whole update)
+    rep.line(tris.unwrap_or(0) < 40000, "triangles of the house's inside are bounded (under 40000)");
     wait(&mut g, 10, &mut t, &mut script);
     let res = tour(&mut g, &geo, &mut t, &mut script, 0);
     rep.line(res.ok, &format!("in at the front door, round and out again{}{}", if res.ok { "" } else { ": " }, res.why));
@@ -1098,7 +1100,7 @@ fn check_house(rep: &mut Report, p: &Pick) {
     rep.line(t.cam_wall == 0, &format!("camera never in or beyond a wall ({} frames)", t.cam_wall));
     rep.line(t.cam_line == 0, &format!("camera always has a clear line to the head ({} frames without)", t.cam_line));
     rep.line(t.plans_max <= 1, &format!("at most {} house plan a frame", t.plans_max));
-    rep.line(t.tris_max <= 40000, &format!("at most {} chunks with rooms built in a frame, {} triangles of rooms (40000 at most)", t.builds_max, t.tris_max));
+    rep.line(t.tris_max <= 60000, &format!("at most {} chunks with rooms built in a frame, {} triangles of rooms (60000 at most)", t.builds_max, t.tris_max));
     let indoor = t.indoor.max(1);
     rep.line(t.shown_near == 0, &format!("the figure is not drawn when the camera is in it ({} frames)", t.shown_near));
     println!("     camera indoors: figure hidden {} percent of {} frames, mean reach {}, largest step {}, {} turns in {} doorway frames", t.hidden * 100 / indoor, t.indoor, t.reach_sum / (indoor as u64), t.jump_max, t.door_turns, t.door_frames);
@@ -1524,6 +1526,45 @@ fn check_moves() -> bool {
     ok
 }
 
+// The frames in which a chunk with rooms is made, by the storeys of its tallest house: how many, how long they take (the whole update).
+fn print_times(picks: &Vec<Pick>) {
+    let mut ms: Vec<Vec<f64>> = vec![Vec::new(), Vec::new(), Vec::new(), Vec::new()];
+    let mut tris = [0u32; 4];
+    for p in picks.iter() {
+        let mut g = game_for(p);
+        g.world.set_rich(true);
+        let geo = geo_of(&g, &p.spec);
+        put(&mut g, &geo, 0.0, geo.f1 + 150.0);
+        let mut had: Vec<bool> = g.world.slots.iter().map(|s| s.live && s.open.len() > 0).collect();
+        for _n in 0..300 {
+            let (built, before) = (g.world.interiors_built, g.world.house_tris_built);
+            let start = std::time::Instant::now();
+            g.update(&input(0));
+            let took = start.elapsed().as_secs_f64() * 1000.0;
+            let mut tall = 0;
+            for i in 0..g.world.slots.len() {
+                let s = &g.world.slots[i];
+                let has = s.live && s.open.len() > 0;
+                if has && !had[i] {
+                    tall = s.open.iter().map(|h| h.storeys).max().unwrap_or(0).max(tall);
+                }
+                had[i] = has;
+            }
+            if g.world.interiors_built > built {
+                ms[tall].push(took);
+                tris[tall] = tris[tall].max(g.world.house_tris_built - before);
+            }
+        }
+    }
+    for k in 0..4 {
+        ms[k].sort_by(|a, b| a.partial_cmp(b).unwrap());
+        let n = ms[k].len();
+        if n > 0 {
+            println!("tallest {}: {} frames, middle {:.2} ms, 95 percent under {:.2}, worst {:.2}, {} triangles at most", k, n, ms[k][n / 2], ms[k][n * 95 / 100], ms[k][n - 1], tris[k]);
+        }
+    }
+}
+
 // The storeys of a house from above, the front at the bottom, one letter for 12 by 12 units: # a wall or something else in a walker's way,
 // / a stair, a digit the room, . where a walker who came in at the front door (or off the stair) does not get.
 fn print_map(p: &Pick) {
@@ -1601,6 +1642,12 @@ fn print_map(p: &Pick) {
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
+    if args.len() > 1 && args[1] == "time" {
+        let mut picks: Vec<Pick> = Vec::new();
+        pick_houses(&mut picks);
+        print_times(&picks);
+        return;
+    }
     if args.len() > 2 && args[1] == "map" {
         let mut picks: Vec<Pick> = Vec::new();
         pick_houses(&mut picks);
