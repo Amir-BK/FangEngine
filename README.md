@@ -341,11 +341,12 @@ biplane stands on the apron: walk up, press `F` to board, and fly.
   Every chunk of the view carries its own trees: beyond the detail radius each one is the
   stand-in's two cones, standing where the full tree will be, so nothing appears or vanishes
   where the detail ends. The tiles keep the stand-ins off roads and lot pads by the chunks' own rules
-  (`scatter.rs`), in towns too. What still differs: airfields (stand-ins stand on distant runways:
-  placing an airfield costs about 12 ms, so the tiles do not ask for one), lake shores and the
-  mountains' tree line (the far map stands in for the chunks' own ground), and organic towns farther
-  than 1.5 km have no stand-in trees inside their circle (their plans are too dear to make out there).
-  `examples/treecheck` counts the differences. Measured on the RTX 5080 through dzn at 1280x720 (-O3, 4x MSAA, view 12, 45 s of
+  (`scatter.rs`), in towns and beside airfields too. In the nearest band (the tiles within 1.5 km)
+  water and the tree line are decided on the chunk's own mesh, worked out under the spot from the real
+  lake shapes. What still differs, only farther out: lake shores and the mountains' tree line (the far
+  map stands in for the chunks' ground, about 1 stand-in in 100 near water and 3 in 100 on a mountain
+  side are not the chunks' trees), and organic towns farther than 4 km have no stand-in trees inside
+  their circle. `examples/treecheck` counts the differences. Measured on the RTX 5080 through dzn at 1280x720 (-O3, 4x MSAA, view 12, 45 s of
   forward flight over forest country, no vsync): mean frame 0.91 ms without and 1.19 ms with the
   stand-ins, a rise of 0.28 ms (1.76 ms at 8 km); 29,000 stand-ins drawn per frame on average and
   51,000 at the most after the frustum cull; tile building 20 us a frame on average and 0.6 ms at

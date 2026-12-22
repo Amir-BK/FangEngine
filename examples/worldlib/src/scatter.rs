@@ -1,6 +1,7 @@
 // scatter - trees (pine, leafy, autumn; swamp cypress; desert saguaro) and rocks, placed on a 200-unit tile grid with integer
 // hashes: every tile may hold one thing. Kept off roads, lot pads and water. The rules for where a tree stands (spot_of, tree_chance,
-// may_stand, tree_line) are functions here that the distant forest's stand-ins use too (farforest.rs), so that the two cannot drift apart.
+// may_stand, too_wet, steep_at, tree_line) are functions here that the distant forest's stand-ins use too (farforest.rs), so that the two
+// cannot drift apart.
 //
 // A chunk of the far variant (`detail` false) gets the same trees in the same places, each as the ten triangles of the distant forest's
 // stand-in (two flat cones, farforest.rs and worldvk's trees.rs: the same height, crown width and colour), no rocks and no collision. So
@@ -63,6 +64,18 @@ pub fn tree_line(h: f64, steep: f64) -> f64 {
     (1.0 - smooth(((h - 3000.0) / 3300.0).max(0.0).min(1.0))) * (1.0 - smooth(((steep - 0.15) / 0.25).max(0.0).min(1.0)))
 }
 
+// Is ground at height `h` (the mesh's: chunk::surf) too near the water for anything to stand on? The flat ground round a lake is as low.
+pub fn too_wet(h: f64) -> bool {
+    h < WATER_Y + 5.0
+}
+
+// The steepness of the mesh round a point of a chunk (local game units), for the tree line: rise over run across 80 units each way.
+pub fn steep_at(hn: &[f32; 121], lx: f64, ly: f64) -> f64 {
+    let sx = (surf(hn, lx + 40.0, ly) - surf(hn, lx - 40.0, ly)) / 80.0;
+    let sy = (surf(hn, lx, ly + 40.0) - surf(hn, lx, ly - 40.0)) / 80.0;
+    (sx * sx + sy * sy).sqrt()
+}
+
 // The colour between two palette entries, tinted.
 fn mean_tinted(c0: Color, c1: Color, t: f64) -> Color {
     let m = |a: u8, c: u8| ((((a as f64) + (c as f64)) * 0.5 * t).max(0.0).min(255.0)) as u8;
@@ -113,15 +126,12 @@ pub fn add_scatter(b: &mut Batch, ctx: &Ctx, pal: &Pal, hn: &[f32; 121], obs: &m
             let lx = x - ox;
             let ly = y - oy;
             let h = surf(hn, lx, ly);
-            if h < WATER_Y + 5.0 {
+            if too_wet(h) {
                 continue;
             }
             // the mountain layer's tree line
             if ctx.seed.relief && !is_rock {
-                let sx = (surf(hn, lx + 40.0, ly) - surf(hn, lx - 40.0, ly)) / 80.0;
-                let sy = (surf(hn, lx, ly + 40.0) - surf(hn, lx, ly - 40.0)) / 80.0;
-                let steep = (sx * sx + sy * sy).sqrt();
-                if roll(gx, gy, 28) >= tree_line(h, steep) {
+                if roll(gx, gy, 28) >= tree_line(h, steep_at(hn, lx, ly)) {
                     continue;
                 }
             }

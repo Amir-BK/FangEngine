@@ -10,9 +10,9 @@
 // measured run it is 60). A tile that is no longer wanted is released. A tile does not depend on which far map it was read from (a texel is
 // the same in every map that holds it), so baking a new map does not touch it; a new seed (or the relief switch) drops them all.
 //
-// A tile reads airfields (and organic towns' plans) that cost milliseconds each the first time, several to a tile. Building does not do that
+// A tile reads airfields, organic towns' plans and (a tree tile of band 0) lake shapes that cost milliseconds each the first time, several to a tile. Building does not do that
 // work: a wanted tile whose things are not cached yet waits (`ready`, with worldlib's tile_ready), and at most one step of an airfield's
-// placement (worldgen::airfield) or one town plan is made a frame, among the three kinds and only in a frame in which the chunk streaming
+// placement (worldgen::airfield), one lake shape or one town plan is made a frame, among the three kinds and only in a frame in which the chunk streaming
 // took no such step ahead of need; other wanted tiles are built meanwhile. So a stand-in can appear some frames later, never different.
 // While the host fills the view nothing waits.
 //
@@ -39,7 +39,7 @@ use fang::color::Color;
 use fang::math::{cos, sin, Vec3, PI};
 use fangvk::gpu::{Gpu, MeshId};
 use fangvk::mesh::{TreeInstance, Vertex};
-use worldlib::farforest::{band_for, build_tile, tile_is_covered, tile_ready, TreeInst, SPAN_GU, TILE_CHUNKS, TILE_GU};
+use worldlib::farforest::{band_for, build_tile, lakes_ready, tile_is_covered, tile_ready, TreeInst, PLAN_BAND, SPAN_GU, TILE_CHUNKS, TILE_GU};
 use worldlib::farhouses;
 use worldlib::farroads;
 use worldlib::farmap::Layer;
@@ -358,13 +358,14 @@ impl TreeField {
         }
     }
 
-    // Are the airfields and town plans that `build` will read for this tile cached? (If not, maybe works on one: a step of a missing
-    // airfield here, a town plan in farforest::tile_ready, which would place a whole airfield in the frame if it found one missing.)
+    // Are the airfields, lake shapes and town plans that `build` will read for this tile cached? (If not, maybe works on one: a step of a
+    // missing airfield here, a lake shape in farforest::lakes_ready, a town plan in farforest::tile_ready, which would place a whole
+    // airfield in the frame if it found one missing.)
     fn ready(&self, game: &mut Game, tx: i32, ty: i32, band: i32, may_make: &mut bool) -> bool {
         let seed = game.world.seed;
         let (air, margin) = if self.kind == 0 {
-            // band 0 reads the organic towns' plans within 1800 units (farforest.rs: TileGround)
-            (self.clear_air, if band == 0 { 1800.0 } else { -1.0 })
+            // the near bands read the organic towns' plans within 1800 units (farforest.rs: TileGround)
+            (self.clear_air, if band <= PLAN_BAND { 1800.0 } else { -1.0 })
         } else if self.kind == 1 {
             (true, farhouses::PLAN_MARGIN)
         } else {
@@ -381,6 +382,9 @@ impl TreeField {
                 }
                 return false;
             }
+        }
+        if self.kind == 0 && band == 0 && !lakes_ready(&seed, &mut game.world.cache, tx, ty, may_make) {
+            return false;
         }
         tile_ready(&seed, &mut game.world.cache, tx, ty, air, margin, may_make)
     }
