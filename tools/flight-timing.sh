@@ -11,7 +11,7 @@
 # agents still share the machine, so every time here is wall-clock and noisy: compare runs made back to back, twice each, and treat a
 # difference under about 15% as noise. Counts (tiles, stand-ins, frames over 8 ms) are steadier than times. The log's last line has
 # the load average before and after the flight.
-[ "$1" = "--help" ] && { sed -n '2,14p' "$0"; exit 0; }
+[ "$1" = "--help" ] && { sed -n '2,13p' "$0"; exit 0; }
 cd "$(dirname "$0")/.."
 n=${1:-run}; shift
 exec 9> /tmp/fang-timing.lock
