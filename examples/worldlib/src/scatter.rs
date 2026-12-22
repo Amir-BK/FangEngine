@@ -1,6 +1,6 @@
 // scatter - trees (pine, leafy, autumn; swamp cypress; desert saguaro) and rocks, placed on a 200-unit tile grid with integer
 // hashes: every tile may hold one thing. Kept off roads, lot pads and water. The rules for where a tree stands (spot_of, tree_chance,
-// may_stand, too_wet, steep_at, tree_line) are functions here that the distant forest's stand-ins use too (farforest.rs), so that the two
+// may_stand, too_wet, steep_at, tree_line, and a saguaro's cactus_chance and cactus_height) are functions here that the distant forest's stand-ins use too (farforest.rs), so that the two
 // cannot drift apart.
 //
 // A chunk of the far variant (`detail` false) gets the same trees in the same places, each as the ten triangles of the distant forest's
@@ -50,6 +50,19 @@ pub fn tree_chance(forest: bool, bi: i32) -> f64 {
         return 0.5;
     }
     0.2
+}
+
+// The share of the spots that hold a saguaro (the desert's, which has no trees): a cell's roll 21 is below this.
+pub fn cactus_chance(bi: i32) -> f64 {
+    if bi == DESERT {
+        return 0.07;
+    }
+    0.0
+}
+
+// A saguaro's height, game units.
+pub fn cactus_height(gx: i32, gy: i32) -> f64 {
+    70.0 + 70.0 * roll(gx, gy, 24)
 }
 
 // May anything stand at a spot, as far as roads, lots and airfields go? `road` is the distance to the nearest road centre line, `on_pad`
@@ -104,9 +117,8 @@ pub fn add_scatter(b: &mut Batch, ctx: &Ctx, pal: &Pal, hn: &[f32; 121], obs: &m
             let bi = spot_biome(&ctx.seed, x, y);
             let tree_p = tree_chance(forest, bi);
             let mut rock_p = 0.05;
-            let mut cactus_p = 0.0;
+            let cactus_p = cactus_chance(bi);
             if bi == DESERT {
-                cactus_p = 0.07;
                 rock_p = 0.09;
             } else if bi == SWAMP {
                 rock_p = 0.02;
@@ -153,7 +165,7 @@ pub fn add_scatter(b: &mut Batch, ctx: &Ctx, pal: &Pal, hn: &[f32; 121], obs: &m
                     };
                     far_tree(b, lx, ly, h, th, ratio * th, col);
                 } else {
-                    let ch = 70.0 + 70.0 * seed_h;
+                    let ch = cactus_height(gx, gy);
                     prism(b, lx, ly, h - 3.0, 9.0, ch, 5, true, pal.saguaro);
                 }
                 continue;
@@ -199,7 +211,7 @@ pub fn add_scatter(b: &mut Batch, ctx: &Ctx, pal: &Pal, hn: &[f32; 121], obs: &m
                 }
                 obs.push(tree);
             } else if is_cactus {
-                let ch = 70.0 + 70.0 * seed_h;
+                let ch = cactus_height(gx, gy);
                 prism(b, lx, ly, h - 3.0, 9.0, ch, 5, true, pal.saguaro);
                 prism(b, lx + 16.0, ly + 4.0, h + ch * 0.35, 5.5, ch * 0.4, 4, true, pal.saguaro);
                 obs.push(Obstacle::circle(KIND_TRUNK, x, y, 9.0, h - 3.0, h + ch));

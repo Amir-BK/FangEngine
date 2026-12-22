@@ -5,7 +5,7 @@
 // The world is cut into tiles of 8 x 8 chunks (240 m, 8,000 game units). A tile holds the same candidate spots the chunks' scatter has
 // (scatter.rs: one spot to each 200-unit cell, the same hashes, so a stand-in is exactly where the real tree would be and the forest has
 // no seam where the real trees end), decided by the same roll against the chunks' own probability (0.5 in a chunk of a forest zone and
-// 0.2 elsewhere, by the same forest field at the chunk's middle; a desert has none and a swamp 0.4 and 0.28), times the keep factor of the
+// 0.2 elsewhere, by the same forest field at the chunk's middle; a swamp has 0.4 and 0.28, and a desert no trees but saguaros, 0.07), times the keep factor of the
 // tile's distance band: the farther the tile, the thinner the forest and the bigger each stand-in, so that the crowns still cover about
 // what they would and the number of trees stays in budget. The tree line follows scatter.rs too (none above about 190 m, none on
 // ground steeper than 40%, thinned in between, mountain layer only). A stand-in's height comes from the far map that is displayed
@@ -39,12 +39,12 @@ use worldgen::roads::{build_lattice, dir_x, dir_y, floor_div, lot_at, organic_ra
 use worldgen::terrain::{altitude_with, hills_raw, pad_distance, rect_distance, spawn_mask, Cache, BANK, FLAT_ROAD, FLAT_WATER, GUARD, HILL_CAP, NODE, REACH, TOUCH_BANK};
 use worldgen::trees::{tree_style, AUTUMN, PINE};
 use worldgen::water::{depth, Field};
-use worldgen::zones::{forest_chunk, lake_for_region, spot_biome, zone_factor, Lobes, REGION, ZONE_FOREST, ZONE_LAKE, ZONE_PLAIN};
+use worldgen::zones::{chunk_biome, forest_chunk, lake_for_region, spot_biome, zone_factor, Lobes, REGION, ZONE_FOREST, ZONE_LAKE, ZONE_PLAIN};
 
 use crate::chunk::{surf, WATER_Y};
 use crate::farmap::Layer;
 use crate::gfx::Pal;
-use crate::scatter::{may_stand, spot_of, steep_at, too_wet, tree_chance, tree_line, AIR_CLEAR};
+use crate::scatter::{cactus_chance, cactus_height, may_stand, spot_of, steep_at, too_wet, tree_chance, tree_line, AIR_CLEAR};
 
 pub const TILE_CHUNKS: i32 = 8;
 pub const TILE_GU: f64 = 8000.0; // a tile's side, game units
@@ -67,6 +67,9 @@ const HIGH_H: f64 = 2000.0; // the far map's height and slope above which band 0
 const STEEP: f64 = 0.07; // at 3000 and 0.15)
 const NOT_YET: f32 = -1.0e9; // a mesh node not worked out
 const RING: i32 = TILE_CHUNKS + 2; // chunk middles across a tile and the ring round it
+// A saguaro's stand-in is the trees' two cones drawn thin: this radius gives them the outline, seen from the side, of the chunks' five-sided
+// prism of radius 9.
+const CACTUS_R: f64 = 17.5;
 
 // One stand-in as the GPU record wants it (fangvk's TreeInstance has the same twelve bytes): the position in the tile's corner frame as
 // 16 bits across SPAN_GU, the height of the ground in game units, the turn and the shape of the crown (turn * 256 + shape), the colour
@@ -220,9 +223,8 @@ pub fn build_tile(seed: &Seed, cache: &mut Cache, layer: &Layer, pal: &Pal, tx: 
     } else if all_s {
         tile_biome = SWAMP;
     }
-    if tile_biome == DESERT {
-        return;
-    }
+    // no spot of the tile has a probability above this
+    let most = if tile_biome == DESERT { cactus_chance(DESERT) } else { 0.5 };
 
     // the airfields near the tile (only with `clear_air`), and the roads and pads
     let mut air: Vec<Airfield> = Vec::new();
@@ -262,8 +264,8 @@ pub fn build_tile(seed: &Seed, cache: &mut Cache, layer: &Layer, pal: &Pal, tx: 
             let gx = tx * CELLS + ii;
             let gy = ty * CELLS + jj;
             let rt = roll(gx, gy, 21);
-            if rt >= 0.5 * keep_b {
-                continue; // no spot has a probability above 0.5
+            if rt >= most * keep_b {
+                continue;
             }
             let (x, y) = spot_of(gx, gy);
             if in_town(&ground.closed, true, x, y, 0.0) {
@@ -277,12 +279,10 @@ pub fn build_tile(seed: &Seed, cache: &mut Cache, layer: &Layer, pal: &Pal, tx: 
             if bi < 0 {
                 bi = spot_biome(seed, x, y);
             }
-            if bi == DESERT {
-                continue;
-            }
             let chunk = ((jj / 5) * TILE_CHUNKS + ii / 5) as usize;
             let in_forest = forest[chunk];
-            if rt >= tree_chance(in_forest, bi) * keep_b {
+            // a tree, or in the desert a saguaro (one of the two is 0)
+            if rt >= (tree_chance(in_forest, bi) + cactus_chance(bi)) * keep_b {
                 continue;
             }
             // off the roads and the pads, and (with `clear_air`, as the chunks keep) away from a runway, an apron and the airfield's track
@@ -326,8 +326,15 @@ pub fn build_tile(seed: &Seed, cache: &mut Cache, layer: &Layer, pal: &Pal, tx: 
             if swamp {
                 height = height * 1.15;
             }
-            let ratio = if ts.kind == PINE && !swamp { ts.canopy_r / ts.height } else { 0.4 };
-            let base = if swamp {
+            let mut ratio = if ts.kind == PINE && !swamp { ts.canopy_r / ts.height } else { 0.4 };
+            let mut tint = ts.tint;
+            let base = if bi == DESERT {
+                let ch = cactus_height(gx, gy);
+                height = ch * scale;
+                ratio = CACTUS_R / ch;
+                tint = 1.0;
+                [pal.saguaro.r as f64, pal.saguaro.g as f64, pal.saguaro.b as f64]
+            } else if swamp {
                 mean_colour(pal.cypress[0].r, pal.cypress[0].g, pal.cypress[0].b, pal.cypress[1].r, pal.cypress[1].g, pal.cypress[1].b)
             } else if ts.kind == PINE {
                 [pal.canopy[1].r as f64, pal.canopy[1].g as f64, pal.canopy[1].b as f64]
@@ -345,9 +352,9 @@ pub fn build_tile(seed: &Seed, cache: &mut Cache, layer: &Layer, pal: &Pal, tx: 
                 z: lz.max(0.0).min(65535.0) as u16,
                 y: (g.h + 0.5).max(0.0).min(65535.0) as u16,
                 w: (turn.min(255) * 256 + shape.min(255)) as u16,
-                r: (base[0] * ts.tint).max(0.0).min(255.0) as u8,
-                g: (base[1] * ts.tint).max(0.0).min(255.0) as u8,
-                b: (base[2] * ts.tint).max(0.0).min(255.0) as u8,
+                r: (base[0] * tint).max(0.0).min(255.0) as u8,
+                g: (base[1] * tint).max(0.0).min(255.0) as u8,
+                b: (base[2] * tint).max(0.0).min(255.0) as u8,
                 size: (height / 3.0 + 0.5).max(1.0).min(255.0) as u8,
             });
         }
@@ -448,6 +455,7 @@ struct TileGround {
     water: Vec<Vec<[f64; 4]>>,
     hn: Vec<[f32; 121]>, // empty until a node is asked for
     regional: Vec<f64>,  // the hills' regional factor at the middles of the tile's chunks and one ring round them (RING across)
+    dune: Vec<f64>,      // and 1 where those chunks have dunes (zones::dune_at_chunk)
 }
 
 // The chunks of the tile that the box (x0, y0)-(x1, y1) touches: first and last column and row, empty when it misses the tile.
@@ -462,7 +470,7 @@ fn chunks_of(ox: f64, oy: f64, x0: f64, y0: f64, x1: f64, y1: f64) -> [i32; 4] {
 impl TileGround {
     // `plans`: take the streets and lots of organic towns from their plans (else only their gate stubs, and the town goes in `closed`).
     fn new(seed: &Seed, cache: &mut Cache, air: &Vec<Airfield>, organic: bool, plans: bool, ox: f64, oy: f64) -> TileGround {
-        let mut g = TileGround { ox: ox, oy: oy, roads: Vec::new(), pads: Vec::new(), rpads: Vec::new(), closed: Vec::new(), lakes: Vec::new(), water: Vec::new(), hn: Vec::new(), regional: Vec::new() };
+        let mut g = TileGround { ox: ox, oy: oy, roads: Vec::new(), pads: Vec::new(), rpads: Vec::new(), closed: Vec::new(), lakes: Vec::new(), water: Vec::new(), hn: Vec::new(), regional: Vec::new(), dune: Vec::new() };
         for _k in 0..(TILE_CHUNKS * TILE_CHUNKS) {
             g.roads.push(Vec::new());
             g.pads.push(Vec::new());
@@ -549,7 +557,7 @@ impl TileGround {
         }
     }
 
-    // zones::regional_at_chunk for the tile's chunks (whose forest or not `forest` says) and the ring round them, which the mesh blends.
+    // zones::regional_at_chunk and dune_at_chunk for the tile's chunks (whose forest or not `forest` says) and the ring round them, which the mesh blends.
     fn add_regional(&mut self, seed: &Seed, lobes: &mut Lobes, forest: &[bool; 64]) {
         for j in 0..RING {
             for i in 0..RING {
@@ -568,12 +576,13 @@ impl TileGround {
                 };
                 let w = biome_weights(seed, mx, my);
                 self.regional.push((w.temperate + 0.6 * w.desert + 0.1 * w.swamp) * zone_factor(zone));
+                self.dune.push(if zone == ZONE_FOREST && chunk_biome(seed, floor_div(mx as i32, 1000), floor_div(my as i32, 1000)) == DESERT { 1.0 } else { 0.0 });
             }
         }
     }
 
-    // Ctx::regional_at for a point of the tile: bilinear between the chunk middles.
-    fn regional_at(&self, x: f64, y: f64) -> f64 {
+    // Ctx::bilinear for a point of the tile: `v` (regional or dune) between the chunk middles.
+    fn between_chunks(&self, v: &Vec<f64>, x: f64, y: f64) -> f64 {
         let gx = (x - self.ox) / 1000.0 + 0.5; // in ring cells: cell 0 is the middle of the chunk before the tile
         let gy = (y - self.oy) / 1000.0 + 0.5;
         let i = gx.floor().max(0.0).min((RING - 2) as f64);
@@ -581,7 +590,6 @@ impl TileGround {
         let fx = gx - i;
         let fy = gy - j;
         let k = (j as usize) * (RING as usize) + (i as usize);
-        let v = &self.regional;
         (v[k] * (1.0 - fx) + v[k + 1] * fx) * (1.0 - fy) + (v[k + RING as usize] * (1.0 - fx) + v[k + RING as usize + 1] * fx) * fy
     }
 
@@ -598,7 +606,7 @@ impl TileGround {
     }
 
     // The height of the chunk's mesh at a node of chunk `chunk` (world position): Ctx::relief_node with its roads, pads and lakes as far
-    // as they are gathered here, plus Ctx::bed. Left out are the pads' terraces, the dunes (no tree grows in a desert), the airfields'
+    // as they are gathered here, plus Ctx::bed. Left out are the pads' terraces, the airfields'
     // pads, and the roads and pads outside the chunk's bins, which relief_node reads out to REACH to hold the hills down. That is a unit
     // or two of height on the flat round the start, where it can put a tree on the other side of too_wet.
     fn node_height(&self, seed: &Seed, chunk: usize, x: f64, y: f64) -> f64 {
@@ -628,8 +636,9 @@ impl TileGround {
             h += relief::height_at(sh, x, y);
         }
         if d > 0.0 {
-            let factor = self.regional_at(x, y);
-            let hills = soft_min(hills_raw(sh, x, y, 0.0, factor), HILL_CAP * d) * spawn_mask(x, y);
+            let factor = self.between_chunks(&self.regional, x, y);
+            let dune = self.between_chunks(&self.dune, x, y);
+            let hills = soft_min(hills_raw(sh, x, y, dune, factor), HILL_CAP * d) * spawn_mask(x, y);
             let q = (road_d - GUARD - 160.0) / 100.0;
             let ditch = 8.0 * exp(-(q * q)) * (d / 100.0).min(1.0) * factor;
             h = (h + hills - ditch).max(0.0);

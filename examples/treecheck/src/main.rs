@@ -1,8 +1,8 @@
 // treecheck - do the distant forest's stand-ins (worldlib::farforest) stand where the chunks' trees (worldlib::scatter) do? Headless, with
 // rustc only: `bash tools/wsl.sh EXAMPLES=treecheck tools/build-rustc.sh`, then run build/treecheck-rustc in WSL (about a minute).
 //
-// Around a few places (a lake shore, open country, a country road, a grid town, the airfield, a mountain side, the flat at the start), with grid and with organic towns,
-// relief on as in the flights, every chunk of 2 x 2 tiles is built as the game builds it and its trees are compared, spot by spot (one to a 200-unit cell),
+// Around a few places (a desert, a lake shore, open country, a country road, a grid town, the airfield, a mountain side, the flat at the start), with grid and with organic towns,
+// relief on as in the flights, every chunk of 2 x 2 tiles is built as the game builds it and its trees and saguaros are compared, spot by spot (one to a 200-unit cell),
 // with what build_tile says for band 0: `missing` = a tree of the chunk with no stand-in, `extra` = a stand-in where the chunk has no
 // tree. Each mismatch is put down to the rule that decided it (`missing`: to the rule that the chunk's ground there comes close to).
 // In the farther bands only `extra` counts (they thin the forest out), so their stand-ins must be trees of the chunks too; the bracket
@@ -10,7 +10,7 @@
 // the tree line from the far map. Airfields are kept clear as worldvk asks (`clear_air`). `print` is a hash of the chunks' own geometry
 // and obstacles (both variants), to show that a change here or in farforest.rs leaves the chunks as they were.
 
-use worldgen::biome::{DESERT, SWAMP};
+use worldgen::biome::{field_weights, DESERT, SWAMP};
 use worldgen::colour::Look;
 use worldgen::hash::{roll, Seed};
 use worldgen::relief;
@@ -72,7 +72,6 @@ fn main() {
     let seed = world.seed;
     let look = Look::new();
     let mut baker = FarBaker::new();
-    baker.bake_now(&world.pal, &seed, 1610000.0, -230000.0);
 
     // the grid town nearest the country place
     let country = (1627130.0f64, -262805.0f64);
@@ -128,7 +127,27 @@ fn main() {
             break;
         }
     }
+    // the nearest desert: the first point, ring by ring round the country place, with nothing but desert across a tile and a half
+    let mut desert = country;
+    'rings: for ring in 1..400 {
+        for k in 0..32 {
+            let a = (k as f64) * 0.19634954084936207;
+            let x = country.0 + (ring as f64) * 8000.0 * a.cos();
+            let y = country.1 + (ring as f64) * 8000.0 * a.sin();
+            let mut all = true;
+            for c in 0..5 {
+                let px = x + if c == 1 { 12000.0 } else if c == 2 { -12000.0 } else { 0.0 };
+                let py = y + if c == 3 { 12000.0 } else if c == 4 { -12000.0 } else { 0.0 };
+                all = all && field_weights(seed.sh, px, py).desert >= 1.0;
+            }
+            if all {
+                desert = (x.round(), y.round());
+                break 'rings;
+            }
+        }
+    }
     let places = [
+        ("desert", desert.0, desert.1),
         ("lake", lake.0, lake.1),
         ("country", country.0, country.1),
         ("road", road.0, road.1),
@@ -141,6 +160,7 @@ fn main() {
     for organic in [false, true] {
         world.set_organic(organic);
         for place in places.iter() {
+            baker.bake_now(&world.pal, &seed, place.1, place.2);
             let tx0 = ((place.1 - TILE_GU * 0.5) / TILE_GU).floor() as i32;
             let ty0 = ((place.2 - TILE_GU * 0.5) / TILE_GU).floor() as i32;
             let mut print: u64 = 0;
@@ -167,7 +187,7 @@ fn main() {
                             print = mix(mix(print, print_of(&c)), print_of(&f));
                             let mut trees: Vec<(i32, i32)> = Vec::new();
                             for o in c.obs.iter() {
-                                if o.kind == KIND_TRUNK && spot_biome(&seed, o.x, o.y) != DESERT {
+                                if o.kind == KIND_TRUNK { // trees and saguaros
                                     trees.push(((o.x / 200.0).floor() as i32, (o.y / 200.0).floor() as i32));
                                 }
                             }
@@ -271,8 +291,9 @@ fn spot(gx: i32, gy: i32) -> (f64, f64) {
 // Does the cell's roll put a tree on the spot, before anything takes it away?
 fn rolls(seed: &Seed, forest: bool, gx: i32, gy: i32) -> bool {
     let (x, y) = spot(gx, gy);
-    let swamp = spot_biome(seed, x, y) == SWAMP;
-    let chance = if forest { if swamp { 0.4 } else { 0.5 } } else if swamp { 0.28 } else { 0.2 };
+    let bi = spot_biome(seed, x, y);
+    let swamp = bi == SWAMP;
+    let chance = if bi == DESERT { 0.07 } else if forest { if swamp { 0.4 } else { 0.5 } } else if swamp { 0.28 } else { 0.2 };
     roll(gx, gy, 21) < chance
 }
 
