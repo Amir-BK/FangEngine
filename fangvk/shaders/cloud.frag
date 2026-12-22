@@ -1,0 +1,349 @@
+#version 450
+// The cloud layer (FANG_VK_CLOUDS=1, clouds.rs): fair-weather cumulus ray-marched between a flat base and a highest top, drawn over the
+// finished scene, and their shadows on the ground. Everything is in renderer units (100 game units, 3 m), y the world's height.
+// Four parts: the field (cloud_density, the only thing that samples the noise textures), the scene's depth (scene_depth, the only thing
+// that reads it), the march (march, ground_shade) and the compositing (composite). Colours are display-encoded, as in the other scene
+// shaders. The output is premultiplied: rgb the light the clouds add, a the share of what is behind that they take away.
+// The march stops at the scene's depth, read at every sample: where a pixel holds both near and far surfaces (a silhouette) the sum is
+// taken at both and mixed by their share.
+// Parameters (clouds.rs CloudPass::look), v[n].xyzw:
+//   v[0] camera forward xyz, tan(fov_x / 2)     v[1] right xyz, tan(fov_y / 2)     v[2] up xyz, near     v[3] eye xyz, far
+//   v[4] the renderer's origin in the world x z (wrapped), cover, depth samples    v[5] light xyz (unit, to the sun), -
+//   v[6] fog rgb, the clouds' haze start        v[7] -, -, -, haze end             v[8] base, top, ground shadow strength, time (s)
+//   v[9] the scenery's fog start and end, -, - v[10] the sun's colour              v[11] ambient colour at the base   v[12] at the top
+
+// ---- the scene's depth (reversed: 1 near, 0 far and where nothing was drawn) ----------------------------------------------------
+// Switch points: SINGLE_SAMPLE (shaders.sh) for a 1-sample depth, DEPTH_SAMPLED for a multisampled depth read as a texture instead
+// of as the subpass's input attachment (the descriptor at binding 0 then has to be a sampled image, clouds.rs).
+#if defined(DEPTH_SAMPLED)
+layout(set = 0, binding = 0) uniform sampler2DMS u_depth;
+float scene_depth(int i) { return texelFetch(u_depth, ivec2(gl_FragCoord.xy), i).r; }
+#elif defined(SINGLE_SAMPLE)
+layout(input_attachment_index = 0, set = 0, binding = 0) uniform subpassInput u_depth;
+float scene_depth(int i) { return subpassLoad(u_depth).r; }
+#else
+layout(input_attachment_index = 0, set = 0, binding = 0) uniform subpassInputMS u_depth;
+float scene_depth(int i) { return subpassLoad(u_depth, i).r; }
+#endif
+
+layout(set = 0, binding = 1) uniform Cloud { vec4 v[13]; } c;
+layout(set = 0, binding = 2) uniform sampler2D u_weather; // clouds.rs weather_map: cover, height, the widest cover nearby
+layout(set = 0, binding = 3) uniform sampler2D u_noise;   // clouds.rs noise_atlas: 64^3 as 8 x 8 bordered slices
+
+layout(location = 0) in vec2 v_ndc;
+layout(location = 0) out vec4 out_color;
+
+// ---- the field --------------------------------------------------------------------------------------------------------------
+const float PERIOD = 7680.0;        // the weather map (clouds.rs PERIOD)
+const float SHAPE_PERIOD = 480.0;   // the billows: cells of 120, 60 and 30 units
+const float LUMP_PERIOD = 160.0;    // the middle lumps: cells of 40, 20 and 10 units
+const float DETAIL_PERIOD = 96.0;   // the fine erosion: cells of 12 and 6 units
+const float LUMP_FAR = 3600.0;      // the lumps fade out by here
+const float DETAIL_FAR = 1100.0;    // the fine erosion fades out by here
+const float WARP = 110.0;           // units: the billows push the outlines about by up to half of this
+const vec2 WIND = vec2(1.6, -0.4);  // units a second, about 5 m/s; clouds.rs wraps the time at a whole number of periods of it
+const float CLEAR_REACH = 120.0;    // units round a point that g_clear guarantees are empty (the blue channel's 12 texels less the warp)
+
+float g_dist = 0.0; // in: the sample's distance from the eye, for the level of detail (0: everything)
+bool g_clear;       // out: there is no cloud within CLEAR_REACH units (horizontally) of the point just asked about
+
+vec3 weather(vec2 p) {
+    return textureLod(u_weather, (fract(p / PERIOD) * 512.0 + 1.0) / 514.0, 0.0).rgb;
+}
+
+vec2 noise3(vec3 q) {
+    q = fract(q) * 64.0;
+    float z = q.z - 0.5;
+    float z0 = floor(z);
+    float f = z - z0;
+    int k0 = int(z0 + 64.0) & 63;
+    int k1 = (k0 + 1) & 63;
+    vec2 xy = q.xy + 1.0;
+    vec2 a = textureLod(u_noise, (vec2(float(k0 & 7), float(k0 >> 3)) * 66.0 + xy) / 528.0, 0.0).rg;
+    vec2 b = textureLod(u_noise, (vec2(float(k1 & 7), float(k1 >> 3)) * 66.0 + xy) / 528.0, 0.0).rg;
+    return mix(a, b, f);
+}
+
+// The density of the cloud, 0 to 1, at a point of the world (x east, y up, z south; x and z may be off by whole multiples of PERIOD)
+// at a time in seconds. Cover, base and top come from the parameter block; g_dist and g_clear are its level of detail and its hint.
+float cloud_density(vec3 world_pos, float time) {
+    g_clear = false;
+    float base = c.v[8].x;
+    float h = (world_pos.y - base) / (c.v[8].y - base);
+    vec2 w = world_pos.xz - WIND * time;
+    float threshold = 1.0 - c.v[4].z;
+    if (weather(w).b <= threshold) {
+        g_clear = true;
+        return 0.0;
+    }
+    if (h <= 0.0 || h >= 1.0) {
+        return 0.0;
+    }
+    vec3 q = vec3(w.x, world_pos.y, w.y);
+    vec2 broad = noise3(q / SHAPE_PERIOD);
+    // the map is read a little to one side, by the billows: the outlines wrinkle and the sides are not upright walls
+    vec3 m = weather(w + (broad.yx - 0.5) * WARP);
+    float s = (m.r - threshold) / max(1.0 - threshold, 0.02);
+    if (s <= 0.0) {
+        return 0.0;
+    }
+    float tall = clamp(0.26 + 0.6 * s + 1.0 * (m.g - 0.45), 0.2, 1.0);
+    float hp = h / tall;
+    if (hp >= 1.0) {
+        return 0.0;
+    }
+    // a flat base, a dome above it: the footprint shrinks going up
+    float body = smoothstep(0.0, 0.42, s - 0.3 * hp * hp) * (1.0 - smoothstep(0.55, 1.0, hp)) * smoothstep(0.0, 0.04, h);
+    if (body <= 0.0) {
+        return 0.0;
+    }
+    // the billows bite harder higher up: the base stays flat and whole, the tops and sides are cauliflower
+    float bite = mix(0.55, 1.0, smoothstep(0.02, 0.2, h));
+    float d = body - (1.0 - smoothstep(0.2, 0.85, broad.x)) * 0.95 * bite;
+    if (d <= -0.25) {
+        return 0.0;
+    }
+    // the lumps both eat and add (round 0 on average), so that the edges bulge
+    float lump = 1.0 - smoothstep(0.5 * LUMP_FAR, LUMP_FAR, g_dist);
+    if (lump > 0.0) {
+        d += lump * (noise3(q / LUMP_PERIOD).x - 0.52) * 0.95 * bite;
+    }
+    if (d <= 0.0) {
+        return 0.0;
+    }
+    float detail = 1.0 - smoothstep(0.5 * DETAIL_FAR, DETAIL_FAR, g_dist);
+    if (detail > 0.0) {
+        float fine = noise3(q / DETAIL_PERIOD).y;
+        d -= detail * (1.0 - fine) * 0.32 * (1.0 - smoothstep(0.1, 0.55, d));
+    }
+    // softer far away, where an edge is thinner than a step
+    return clamp(d * mix(2.6, 1.3, smoothstep(900.0, 4500.0, g_dist)), 0.0, 1.0);
+}
+
+// ---- the march --------------------------------------------------------------------------------------------------------------
+const float EXTINCTION = 0.11;      // per unit at density 1
+const float T_MAX = 9000.0;         // 27 km: the clouds fade out before it
+const float STEP_BASE = 6.0;
+const float STEP_GROW = 0.022;
+const float REFINE = 0.34;          // inside and at the edge of a cloud the steps are this much shorter
+const int BISECT = 4;
+const int MAX_STEPS = 190;
+const int LIGHT_STEPS = 5;
+
+float haze(float t, float a, float b) {
+    return clamp((t - a) / max(b - a, 1.0), 0.0, 1.0);
+}
+
+float henyey(float mu, float g) {
+    return (1.0 - g * g) / pow(1.0 + g * g - 2.0 * g * mu, 1.5);
+}
+
+// The optical depth from p (a world position) towards the sun, in a few growing steps.
+float light_depth(vec3 p, vec3 light, float time) {
+    float sum = 0.0;
+    float s = 0.0;
+    float len = 7.0;
+    float dist = g_dist;
+    for (int i = 0; i < LIGHT_STEPS; i++) {
+        vec3 q = p + light * (s + 0.5 * len);
+        if (q.y >= c.v[8].y) {
+            break;
+        }
+        g_dist = max(dist, i < 2 ? DETAIL_FAR : LUMP_FAR); // the shadows need less detail than the outlines
+        sum += cloud_density(q, time) * len;
+        s += len;
+        len *= 1.8;
+    }
+    g_dist = dist;
+    return sum * EXTINCTION;
+}
+
+// The clouds along the ray from the eye up to t_far: rgb their light, a what they let through; and in near_sum the same up to t_near
+// (the same thing unless the pixel is a silhouette). eye is in world coordinates.
+vec4 march(vec3 eye, vec3 ray, float t_near, float t_far, float jitter, out vec4 near_sum) {
+    float base = c.v[8].x;
+    float top = c.v[8].y;
+    float time = c.v[8].w;
+    vec3 light = c.v[5].xyz;
+    float t_in = 0.0;
+    float t_out = T_MAX;
+    if (abs(ray.y) > 1.0e-5) {
+        float a = (base - eye.y) / ray.y;
+        float b = (top - eye.y) / ray.y;
+        t_in = max(min(a, b), 0.0);
+        t_out = min(max(a, b), T_MAX);
+    } else if (eye.y <= base || eye.y >= top) {
+        t_out = 0.0;
+    }
+    float t_end = min(t_out, t_far);
+
+    vec3 col = vec3(0.0);
+    float through = 1.0;
+    near_sum = vec4(0.0, 0.0, 0.0, 1.0);
+    bool passed = false;
+    if (t_in < t_end) {
+        float horiz = max(length(ray.xz), 0.02);
+        float mu = dot(ray, light);
+        float phase = 0.55 * henyey(mu, 0.55) + 0.45 * henyey(mu, -0.2);
+        phase = 0.72 + 0.28 * min(phase, 5.0);
+        // Coarse steps through empty air (their places jittered); the first sample in cloud is followed back to the cloud's surface by
+        // halving, and the short steps inside start there: the edge is where it is and not where a long step happened to fall, and
+        // neighbouring pixels sum the same places, so that there is no grain without a history to average over.
+        float t = t_in;
+        bool fine = false;
+        int empty = 0;
+        for (int i = 0; i < MAX_STEPS; i++) {
+            if (t >= t_end) {
+                break;
+            }
+            float dt = STEP_BASE + STEP_GROW * t;
+            float seg = min(fine ? dt * REFINE : dt, t_end - t);
+            float at = t + seg * (fine ? 0.5 : jitter);
+            vec3 p = eye + ray * at;
+            g_dist = at;
+            float d = cloud_density(p, time) * (1.0 - smoothstep(0.7 * T_MAX, T_MAX, at));
+            if (g_clear) {
+                // nothing for some way round: step over it
+                seg = max(dt, CLEAR_REACH / horiz);
+                fine = false;
+            } else if (d > 0.0) {
+                if (!fine) {
+                    fine = true;
+                    empty = 0;
+                    // the surface lies between the last coarse sample (one step back) and this one
+                    float out_of = max(t - dt * (1.0 - jitter), t_in);
+                    float in_it = at;
+                    for (int k = 0; k < BISECT; k++) {
+                        float mid = 0.5 * (out_of + in_it);
+                        g_dist = mid;
+                        if (cloud_density(eye + ray * mid, time) > 0.0) {
+                            in_it = mid;
+                        } else {
+                            out_of = mid;
+                        }
+                    }
+                    t = out_of;
+                    continue;
+                }
+                empty = 0;
+                float tau = light_depth(p, light, time);
+                // direct light, with a slower second term for the light scattered many times inside the cloud
+                float e = max(max(exp(-tau), 0.55 * exp(-0.18 * tau)), 0.12);
+                float h = clamp((p.y - base) / (top - base), 0.0, 1.0);
+                vec3 ambient = mix(c.v[11].rgb, c.v[12].rgb, smoothstep(0.0, 0.55, h));
+                // thin stuff glows, thick is grey: what gives the flat base its form
+                ambient *= 1.1 - 0.2 * d;
+                vec3 lit = ambient + c.v[10].rgb * (e * phase * 0.46);
+                lit = mix(lit, c.v[6].rgb, 0.92 * haze(at, c.v[6].w, c.v[7].w));
+                float keep = exp(-d * EXTINCTION * seg);
+                if (!passed && t + seg >= t_near) {
+                    float part = exp(-d * EXTINCTION * max(t_near - t, 0.0));
+                    near_sum = vec4(col + lit * (through * (1.0 - part)), through * part);
+                    passed = true;
+                }
+                col += lit * (through * (1.0 - keep));
+                through *= keep;
+                if (through < 0.015) {
+                    break;
+                }
+            } else if (fine) {
+                empty++;
+                if (empty > 4) {
+                    fine = false;
+                }
+            }
+            if (!passed && t + seg >= t_near) {
+                near_sum = vec4(col, through);
+                passed = true;
+            }
+            t += seg;
+        }
+    }
+    // the last little bit of transparency goes (the march stopped there)
+    through = max(through - 0.015, 0.0) / 0.985;
+    if (passed) {
+        near_sum.a = max(near_sum.a - 0.015, 0.0) / 0.985;
+    } else {
+        near_sum = vec4(col, through);
+    }
+    return vec4(col, through);
+}
+
+// How much of the light on the ground at p (world coordinates) the clouds between it and the sun take away.
+float ground_shade(vec3 p) {
+    vec3 light = c.v[5].xyz;
+    float base = c.v[8].x;
+    if (light.y <= 0.08 || p.y >= base) {
+        return 0.0;
+    }
+    float span = 0.45 * (c.v[8].y - base);
+    float sum = 0.0;
+    for (int j = 0; j < 3; j++) {
+        float y = base + span * (float(j) + 0.5) / 3.0;
+        g_dist = LUMP_FAR; // the broad shapes only
+        sum += cloud_density(p + light * ((y - p.y) / light.y), c.v[8].w);
+    }
+    return c.v[8].z * (1.0 - exp(-sum * (span / 3.0) * EXTINCTION * 0.6));
+}
+
+// ---- the compositing --------------------------------------------------------------------------------------------------------
+// The pixel's output from the marched sums (rgb light, a transmittance) of its near and far surfaces and the ground's shade, which
+// lies behind the clouds. To be blended colour = out.rgb + behind * (1 - out.a).
+vec4 composite(vec4 far_sum, vec4 near_sum, float near_share, float shade) {
+    vec4 sum = mix(far_sum, near_sum, near_share);
+    return vec4(min(sum.rgb, vec3(1.0)), 1.0 - sum.a * (1.0 - shade));
+}
+
+void main() {
+    vec3 fwd = c.v[0].xyz;
+    vec3 ray = normalize(fwd + (v_ndc.x * c.v[0].w) * c.v[1].xyz - (v_ndc.y * c.v[1].w) * c.v[2].xyz);
+    vec3 eye = c.v[3].xyz;
+    float near = c.v[2].w;
+    float far = c.v[3].w;
+
+    // the surfaces in this pixel, as distances along the ray. No depth is the sky, except below the horizon, where it can only be
+    // ground that wrote none (the ring round the chunk view): the plain.
+    int samples = int(c.v[4].w);
+    float along = dot(ray, fwd);
+    float ts[8];
+    float t_near = 1.0e9;
+    float t_far = 0.0;
+    for (int i = 0; i < samples; i++) {
+        float d = scene_depth(i);
+        float t = 1.0e9;
+        if (d > 0.0) {
+            t = near * far / ((near + d * (far - near)) * along);
+        } else if (ray.y < -0.02) {
+            t = max(eye.y, 1.0) / -ray.y;
+        }
+        ts[i] = t;
+        t_near = min(t_near, t);
+        t_far = max(t_far, t);
+    }
+    float near_share = 0.0;
+    float solid = 0.0; // the share of the pixel that is geometry
+    float split = 0.5 * (t_near + t_far);
+    bool edge = t_far > t_near * 1.03 + 1.0;
+    for (int i = 0; i < samples; i++) {
+        if (edge && ts[i] < split) {
+            near_share += 1.0;
+        }
+        if (ts[i] < 1.0e8) {
+            solid += 1.0;
+        }
+    }
+    near_share /= float(samples);
+    solid /= float(samples);
+
+    // interleaved gradient noise: the same offset in a pixel every frame (there is no history to average over)
+    float jitter = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
+    vec3 origin = vec3(c.v[4].x, 0.0, c.v[4].y);
+    vec4 near_sum;
+    vec4 far_sum = march(eye + origin, ray, edge ? t_near : 1.0e9, t_far, jitter, near_sum);
+
+    float shade = 0.0;
+    if (solid > 0.0 && t_near < T_MAX) {
+        shade = ground_shade(eye + origin + ray * t_near) * solid * (1.0 - haze(t_near, c.v[9].x, c.v[9].y));
+    }
+    out_color = composite(far_sum, near_sum, near_share, shade);
+}

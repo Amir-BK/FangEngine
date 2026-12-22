@@ -23,6 +23,7 @@
 // nearest) and collision: FANG_AIRFIELD=0 and FANG_COLLIDE=0 turn them off; FANG_RELIEF=1 adds the mountain layer (worldgen's relief.rs; off by default, and then every frame is as before). The An-2 (worldlib's flight.rs) stands on the apron of the airfield the figure arrives at (F boards it near the plane): FANG_AUTOPILOT=takeoff|circuit flies it by script (take-off, or take-off, a left-hand circuit and a landing on the same strip), FANG_FLIGHT_CAM=chase|cockpit|flyby picks the camera it starts with (key V cycles), and the plane is skinned on the CPU into the dynamic vertex buffer like the figure. Window measurement: FANG_VK_SECONDS=n (leave after n seconds), FANG_VK_STILL_SECONDS=n
 // (hold the script back and fill the view first), FANG_VK_SCRIPT_MS=1 (script times in milliseconds), FANG_VK_SLOW_MS=n (report frames slower than n ms).
 // FANG_VK_FAR=1 (with FANG_RELIEF=1 for something to see): the distant terrain, a ray-marched height map out to about 16 km behind the chunks, with sun shadows and haze (off by default; for the GPU path, see fangvk/README.md). FANG_VK_SUN=azimuth,elevation (degrees) moves the sun.
+// FANG_VK_CLOUDS=1 (off by default; fangvk's clouds.rs, "Clouds" in fangvk/README.md): cumulus to fly through, FANG_VK_CLOUD_COVER=0..1.
 // FANG_VK_TREES=1 (with FANG_VK_FAR=1; off by default, and then every frame is as before): stand-in trees beyond the chunks, FANG_VK_TREES_KM=k (radius, default 12,
 // at most 16) and FANG_VK_TREES_RATE=n (tiles built a frame, default 2); see trees.rs. The same switch brings the stand-in houses of the towns
 // beyond the chunks (FANG_VK_HOUSES=0 leaves them out), and the distant roads: flat strips of road, runway and apron on the far ground (FANG_VK_ROADS=0
@@ -241,7 +242,7 @@ impl FarView {
             lakes: lakes,
             kind: kind,
             bytes: Vec::new(),
-            depth: env_on("FANG_VK_TREES"),
+            depth: env_on("FANG_VK_TREES") || gpu.clouds_on(), // the clouds stop at the far ground
             highest: 0.0,
             radius: (farmap::extent() * FAR_RADIUS_FRACTION * 0.01) as f32,
             forest: [(fc.r as f32) / 255.0 * 0.85, (fc.g as f32) / 255.0 * 0.85, (fc.b as f32) / 255.0 * 0.85],
@@ -445,6 +446,7 @@ struct Scene {
     air_placed: bool,     // the host placed an airfield ahead of need this frame: the stand-ins make nothing (trees.rs)
     light: Vec3,          // towards the sun
     range: u8,            // FANG_VK_RANGE: this frame shows distance, 1 in black, 2 in white (0: the usual picture)
+    cloud_time: f64,      // seconds of game time (the sum of the frames' dt): the wind of the clouds (FANG_VK_CLOUDS)
 }
 
 impl Scene {
@@ -479,6 +481,7 @@ impl Scene {
             tree_far: if env_on("FANG_VK_FAR") && env_on("FANG_VK_TREES") { trees::far_plane() } else { 0.0 },
             light: sun_direction(env_on("FANG_VK_FAR")),
             range: 0,
+            cloud_time: 0.0,
         }
     }
 
@@ -526,6 +529,11 @@ impl Scene {
             // one far plane for the chunks, the trees and the far ground: the trees reach kilometres, and two planes would order them wrongly
             self.camera.far = self.camera.far.max(self.tree_far);
         }
+        if gpu.clouds_on() && self.far_on {
+            // the clouds read the depth of the far ground to the end of the far pass
+            self.camera.far = self.camera.far.max((farmap::extent() * FAR_RADIUS_FRACTION * 0.01 * 1.05) as f32);
+        }
+        gpu.cloud_anchor(game.ox * 0.01, game.oy * 0.01, self.cloud_time);
         self.camera.position = game.cam_pos;
         self.camera.orientation = game.cam_orient;
         self.t_prepare = 0;
@@ -927,6 +935,7 @@ fn run_offscreen(width: i32, height: i32) {
         };
         let t = Instant::now();
         game.update(&input);
+        scene.cloud_time += input.dt as f64;
         timing.update += micros(t);
         let t = Instant::now();
         game.update_horde(&input);
@@ -1445,6 +1454,7 @@ fn run_window(width: i32, height: i32, explicit_size: bool) {
         sum_wheel += input.wheel as i64;
         let t = Instant::now();
         game.update(&input);
+        scene.cloud_time += input.dt as f64;
         let game_us = micros(t);
         // the chunks beyond the 3 x 3: for about stream_ms a frame, the nearest missing one (or the nearest of the wrong variant) first, and at least
         // one; the airfields the view can touch are placed here too, one step of a placement a frame (worldgen::airfield)
