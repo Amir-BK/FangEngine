@@ -7,7 +7,7 @@ use fang::math::Vec3;
 use worldgen::hash::{hash2, Seed};
 use worldgen::organic::OLot;
 use worldgen::rng::MixRng;
-use worldgen::roads::{dir_x, dir_y, Lot, OMT, WN};
+use worldgen::roads::{dir_x, dir_y, Lot, KERB_W, OMT, ROAD_HALF, ROAD_HW, SETBACK, WN};
 use worldgen::terrain::{Ctx, STOREY};
 
 use crate::chunk::LIFT_N;
@@ -20,11 +20,12 @@ use crate::obstacle::{Obstacle, KIND_BOX, RIDGE_NONE, RIDGE_U, RIDGE_V};
 use crate::shapes::{pt, quad_pts, tri_pts};
 use crate::street;
 
-pub(crate) const HALF: f64 = 120.0; // half of the road width (ROAD_W 240)
-pub(crate) const CURB_IN: f64 = 95.0;
+pub(crate) const HALF: f64 = ROAD_HALF; // half of the road with its pavements
+pub(crate) const CURB_IN: f64 = ROAD_HW;
 pub(crate) const LIFT_ASPHALT: f64 = 5.0;
 pub(crate) const LIFT_KERB: f64 = 7.0;
 pub(crate) const LIFT_DASH: f64 = 8.0;
+const REACH: f64 = HALF + street::VERGE_W + 2.0; // nothing of a lattice road is farther than this from its centre line
 const STEP: f64 = 96.0; // 10 steps per 960-unit segment
 const HOUSE_REACH: f64 = 1500.0; // a house is within this of its lot's centre (which chunk it belongs to)
 
@@ -167,7 +168,7 @@ pub fn add_roads(b: &mut Batch, ctx: &Ctx, pal: &Pal, hn: &[f32; 121], lifts: &m
         let ay = (s[1] as f64) * o;
         let bx = (s[2] as f64) * o;
         let by = (s[3] as f64) * o;
-        if ax.max(bx) + 130.0 < x_lo || ax.min(bx) - 130.0 >= x_hi || ay.max(by) + 130.0 < y_lo || ay.min(by) - 130.0 >= y_hi {
+        if ax.max(bx) + REACH < x_lo || ax.min(bx) - REACH >= x_hi || ay.max(by) + REACH < y_lo || ay.min(by) - REACH >= y_hi {
             continue;
         }
         let horizontal = s[1] == s[3];
@@ -308,7 +309,7 @@ pub fn grid_spec_of(seed: &Seed, lot: &Lot, base: f64) -> HouseSpec {
     let mut r = MixRng::from_key(&key);
     let w = 520.0 + r.next() * 280.0;
     let d = 400.0 + r.next() * 220.0;
-    let front_b = 690.0 - r.next() * 40.0;
+    let front_b = 690.0 - SETBACK - r.next() * 40.0;
     let shift = (r.next() - 0.5) * 80.0;
     let mut storeys = 1 + (r.next() * (if lot.town { 3.0 } else { 2.0 })) as i32;
     if storeys > 3 {
@@ -926,7 +927,7 @@ pub fn add_buildings(b: &mut Batch, ctx: &Ctx, pal: &Pal, obs: &mut Vec<Obstacle
 pub(crate) const LIFT_O_SHOULDER: f64 = 3.0;
 pub(crate) const LIFT_O_ASPHALT: f64 = 5.0;
 const LIFT_O_DASH: f64 = 7.0;
-pub(crate) const SHOULDER: f64 = 25.0; // the kerb band beyond the asphalt (worldgen::organic::SHOULDER)
+pub(crate) const SHOULDER: f64 = KERB_W; // the kerb band beyond the asphalt (worldgen::organic::SHOULDER)
 // a 16-gon around a point is circumscribed (its sides touch the circle), so that it covers the corner of a street's end
 const DISC_K: f64 = 1.0196;
 const DISC_COS: [f64; 16] = [1.0, 0.9238795325112867, 0.7071067811865476, 0.3826834323650898, 0.0, -0.3826834323650898, -0.7071067811865476, -0.9238795325112867, -1.0, -0.9238795325112867, -0.7071067811865476, -0.3826834323650898, 0.0, 0.3826834323650898, 0.7071067811865476, 0.9238795325112867];
@@ -1228,7 +1229,7 @@ pub fn add_organic_roads(b: &mut Batch, ctx: &Ctx, pal: &Pal, hn: &[f32; 121], l
         if len < 1.0 {
             continue;
         }
-        if ex.max(g.gx) + 130.0 < x_lo || ex.min(g.gx) - 130.0 >= x_hi || ey.max(g.gy) + 130.0 < y_lo || ey.min(g.gy) - 130.0 >= y_hi {
+        if ex.max(g.gx) + REACH < x_lo || ex.min(g.gx) - REACH >= x_hi || ey.max(g.gy) + REACH < y_lo || ey.min(g.gy) - REACH >= y_hi {
             continue;
         }
         let dx = (g.gx - ex) / len;

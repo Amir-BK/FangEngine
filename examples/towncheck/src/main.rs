@@ -309,7 +309,7 @@ fn check_area(rep: &mut Report, a: &Area) {
             let mut bad = false;
             for k in 0..ctx.lat.nseg {
                 let g = ctx.lat.seg[k];
-                if seg_dist(x0, y0, x1, y1, (g[0] * 960) as f64, (g[1] * 960) as f64, (g[2] * 960) as f64, (g[3] * 960) as f64) < 150.0 + thick {
+                if seg_dist(x0, y0, x1, y1, (g[0] * 960) as f64, (g[1] * 960) as f64, (g[2] * 960) as f64, (g[3] * 960) as f64) < LAT_CLEAR - 2.0 + thick {
                     bad = true;
                 }
             }
@@ -334,7 +334,7 @@ fn check_area(rep: &mut Report, a: &Area) {
             }
             let jx = (p.x / 960.0 + 0.5).floor() as i32;
             let jy = (p.y / 960.0 + 0.5).floor() as i32;
-            if ctx.lat.at(jx, jy) != 0 && (p.x - (jx as f64) * 960.0).abs() < 150.0 && (p.y - (jy as f64) * 960.0).abs() < 150.0 {
+            if ctx.lat.at(jx, jy) != 0 && (p.x - (jx as f64) * 960.0).abs() < LAT_CLEAR - 2.0 && (p.y - (jy as f64) * 960.0).abs() < LAT_CLEAR - 2.0 {
                 in_junction += 1;
             }
         }

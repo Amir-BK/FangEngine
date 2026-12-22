@@ -10,17 +10,17 @@
 // A town without connectors gets the layout's own spokes.
 //
 // World coordinates throughout (game units). Street widths: the layout's `w` (340 for a side street) is scaled to the
-// asphalt of a grid street (190 wide); the kerb band (shoulder) is 25 wider on each side.
+// asphalt of a grid street (2 x ROAD_HW wide); the kerb band (shoulder) is 25 wider on each side.
 
 use crate::hash::Seed;
 use crate::organic_rng::Mulberry;
 use crate::organic_streets::{layout_town_streets, Gate, Layout, Pt, COUNTRY};
-use crate::roads::{connector, dir_x, dir_y, hub, organic_radius, Town, OMT, OMT_F};
+use crate::roads::{connector, dir_x, dir_y, hub, organic_radius, Town, KERB_W, OMT, OMT_F, ROAD_HW};
 use crate::terrain::altitude_with;
 use crate::zones::{lakes_depth, lakes_near, LakeCache, Lakes, CHUNK_F};
 
-pub const SHOULDER: f64 = 25.0; // the kerb band beyond the asphalt, each side
-pub const GATE_HW: f64 = 95.0; // half the asphalt of the connector roads
+pub const SHOULDER: f64 = KERB_W; // the kerb band beyond the asphalt, each side
+pub const GATE_HW: f64 = ROAD_HW; // half the asphalt of the connector roads
 pub const MAX_LOTS: usize = 1400;
 // The plans kept. The distant houses and streets read every organic town within their radius (about 130 of them in a flight at 12 km);
 // a plan is about 10 KB (25 KB at the most seen).
@@ -28,7 +28,7 @@ pub const TOWN_SLOTS: usize = 256;
 
 // Half the asphalt width of a street whose layout width is `w`.
 pub fn half_width(w: f64) -> f64 {
-    w * (95.0 / 340.0)
+    w * (ROAD_HW / 340.0)
 }
 
 // A straight piece of street, centre line (x1, y1)-(x2, y2), asphalt half width hw. The centre dashes run from d0 to d1

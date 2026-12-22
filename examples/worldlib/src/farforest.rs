@@ -46,7 +46,7 @@ use worldgen::zones::{chunk_biome, forest_chunk, lake_for_region, lakes_near, sp
 use crate::chunk::{surf, WATER_Y};
 use crate::farmap::Layer;
 use crate::gfx::Pal;
-use crate::scatter::{cactus_chance, cactus_height, far_colour, may_stand, placed_cell, placed_tree, spot_of, steep_at, too_wet, tree_chance, tree_line, AIR_CLEAR, STAND_IN_LIFT};
+use crate::scatter::{cactus_chance, cactus_height, far_colour, may_stand, placed_cell, placed_tree, spot_of, steep_at, too_wet, tree_chance, tree_line, AIR_CLEAR, ROAD_CLEAR, STAND_IN_LIFT};
 
 pub const TILE_CHUNKS: i32 = 8;
 pub const TILE_GU: f64 = 8000.0; // a tile's side, game units
@@ -62,7 +62,7 @@ const BAND_KEEP: [f64; 6] = [1.0, 0.7, 0.5, 0.35, 0.25, 0.18];
 const BAND_SCALE: [f64; 6] = [1.0, 1.18, 1.4, 1.65, 1.95, 2.3];
 const GU_PER_KM: f64 = 33333.333333333336;
 const ROAD_BIN: f64 = 700.0; // a road line is in a chunk's bin if it comes this close to the chunk (see road_near)
-const ROAD_FAR: f64 = 392.0; // from here on Ctx::road_near is above ROAD_CLEAR: it is at least the distance less a node cell's diagonal
+const ROAD_FAR: f64 = ROAD_CLEAR + 142.0; // from here on Ctx::road_near is above ROAD_CLEAR: it is at least the distance less a node cell's diagonal
 const WET_BIN: f64 = 600.0; // a lake's cover is in a chunk's bin if it comes this close to the chunk: from farther out it leaves the ground dry
 const LOW_H: f64 = 25.0; // the far map's height below which band 0 looks at the mesh for water even with no lake near
 const HIGH_H: f64 = 2000.0; // the far map's height and slope above which band 0 looks at the mesh for the tree line (which begins

@@ -11,7 +11,12 @@ pub const OMT: i32 = 960;
 pub const OMT_F: f64 = 960.0;
 pub const TOWN_REGION: i32 = 40;
 pub const MARGIN: i32 = 3;
-pub const ROAD_W: f64 = 240.0;
+// A road: two lanes and a pavement on each side. A car is 90 wide (2.7 m), so a lane of 130 (3.9 m) leaves it 40 to spare. (The
+// original's road is 240 over all, its lanes 95.) What stands beside a road is placed from these, and organic streets scale with them.
+pub const ROAD_HW: f64 = 130.0; // half the asphalt: one lane
+pub const KERB_W: f64 = 25.0; // the pavement
+pub const ROAD_HALF: f64 = ROAD_HW + KERB_W;
+pub const SETBACK: f64 = ROAD_HALF - 120.0; // how much farther back than the original's a grid house stands
 pub const LOT: f64 = 960.0;
 pub const LAND_MIN_X: f64 = -108000.0;
 pub const FOOTPRINT_EXTRA: f64 = 2.5;
