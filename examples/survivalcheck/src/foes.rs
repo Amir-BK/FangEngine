@@ -1415,7 +1415,7 @@ fn listening(rounds: u32) -> (f64, f64) {
 }
 
 // `count` zombies round the player all killed in one step: the dearest frames of the two seconds in which their bodies fall.
-fn pile(count: u32) -> (f64, f64, usize) {
+fn pile(count: u32) -> (f64, f64, f64, usize) {
     let mut g = quiet();
     idle(&mut g, 900);
     survival_mut(&mut g).foes.list.clear();
@@ -1432,16 +1432,21 @@ fn pile(count: u32) -> (f64, f64, usize) {
         }
     }
     let mut total = 0.0;
-    let mut worst = 0.0f64;
+    let mut first = 0.0; // the step that makes them
+    let mut worst = 0.0f64; // of the others
     let mut most = 0;
-    for _f in 0..120 {
+    for f in 0..120 {
         let i = input(0, 0);
         g.update(&i);
         let start = Instant::now();
         g.update_horde(&i);
         let ms = start.elapsed().as_secs_f64() * 1000.0;
         total += ms;
-        worst = worst.max(ms);
+        if f == 0 {
+            first = ms;
+        } else {
+            worst = worst.max(ms);
+        }
         let mut moving = 0;
         for k in 0..survival(&g).foes.dolls.len() {
             if survival(&g).foes.dolls[k].awake {
@@ -1450,13 +1455,13 @@ fn pile(count: u32) -> (f64, f64, usize) {
         }
         most = moving.max(most);
     }
-    (total / 120.0, worst, most)
+    (total / 120.0, first, worst, most)
 }
 
 fn stress() {
     for n in [10, 40] {
-        let (mean, worst, most) = pile(n);
-        println!("{} bodies falling: mean {:.3} ms, worst {:.3} ms", most, mean, worst);
+        let (mean, first, worst, most) = pile(n);
+        println!("{} bodies falling: mean {:.3} ms, the first step {:.3} ms, worst after it {:.3} ms", most, mean, first, worst);
     }
     let (mean, worst) = listening(300);
     println!("a shot, 120 listen: mean {:.3} ms in that step, worst {:.3} ms", mean, worst);

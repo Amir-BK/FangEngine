@@ -2,7 +2,7 @@
 // open the game sees no keys and no mouse, but goes on. FANG_CMD="tp town; time 21:00" runs commands before the first frame, in any mode.
 
 use fang::color::Color;
-use fang::math::atan2;
+use fang::math::{atan2, cos, sin};
 use fangvk::gpu::Gpu;
 use fangvk::typing;
 use worldlib::game::Game;
@@ -162,7 +162,7 @@ impl Console {
                 let mut yaw = s.player.yaw;
                 if let Some(cars) = &game.cars {
                     if let Some(d) = &cars.driven {
-                        yaw = atan2(-(d.state.angle.cos() as f32), -(d.state.angle.sin() as f32));
+                        yaw = atan2(-cos(d.state.angle as f32), -sin(d.state.angle as f32));
                     }
                 }
                 s.foes_hunters(&game.world, s.player.x, s.player.y, yaw, count);

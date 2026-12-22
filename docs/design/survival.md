@@ -306,6 +306,7 @@ checks in `survivalcheck/src/foes.rs`; `tools/golden/survival-foes.mjs` compares
 - **Ragdolls** (`ragdoll.rs`): whoever a car hits or anything kills becomes a `Doll`, 15 points on sticks stepped 180 times a second against the ground, walls, trunks, parked cars and the driven car (two boxes: bonnet and cabin), at rest after two
   to five seconds. It starts from the bones the figure had in the frame before (`Onslaught::figure_bones`), so nothing jumps, and the zombie's place follows it: the dead are searched where they lie. One that lives through a knock gets up from
   how it lies in `GET_UP_SECONDS`, once it has stopped rolling. Up to 72 at once, each with a bucket of its own in the drawer (`DOLLS`), skinned again only while it moves; past that the one dead longest falls back to the shared death pose.
+  The bones always have the zombie's own build (`zombie_look`), also in the plain styles that draw everybody alike: the fall must not depend on how it is drawn. There a body changes size by a few percent when it is hit.
 - **Car:** hurt as `sim/vehicles.js`; how far they go is the ragdoll's business (`car_push` and `car_throw` are kept for the comparison only: used as they were, they moved the body the whole way in one frame). About 10 m at 48 km/h, 15 m at 65. The car keeps 0.9 of its speed per zombie hit (`foe::CAR_SLOWING`; the original does not slow it, only dents it, which Fang has not). `Step` only reads the cars, so the step leaves
   `foes.car_drag` and `Game::update_horde` applies it.
 
@@ -313,6 +314,7 @@ For other slices: `foes.bodies(&mut Vec<Body>)` (id, kind, place, seconds left; 
 
 Cost of the whole `Survival::step` (`survivalcheck stress`, twice, others building on the machine): 150 awake, 120 of them hunting a player indoors, mean 0.09 to 0.11 ms, 99th percentile 0.27 to 0.32 ms, worst 0.84 ms; travelling across country
 (chunks planned, residents coming and going) worst 0.09 ms; a shot that 120 idle ones must each cast a line for, worst 0.51 ms in that step.
+With ragdolls (three runs, 60 steps a second): 10 bodies falling at once, mean 0.15 to 0.16 ms, worst step 0.29 ms; 40 at once, mean 0.45 to 0.51 ms, worst 1.16 ms. A body at rest costs nothing.
 
 Not there: soldiers (no army bases) and police garrisons (no stations; police are only the 1.5 % roll), brutes (off, as in the original), planked windows, lake chunks as their own habitat (water just takes no resident), zombies breaking anything.
 Shared files touched: `worldlib/src/game.rs` (the car's drag after the step), `survivalcheck/src/main.rs` (`foes::modes()`), `survivalcheck/src/fight.rs` (two calls of `foes::hunters`). The Rattle compiler and the proofs were not run.
