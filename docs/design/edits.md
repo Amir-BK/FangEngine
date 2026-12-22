@@ -200,25 +200,30 @@ is a console command under the hood: the same lines, the same answers, the same 
 | Z | takes back the last change | the same |
 
 - **Two states, no guessing.** Whether a click places or takes is seen before it is made: with something in the hand things are not aimed at, without they are.
-- **A click does what the last picture showed**, though the view has moved a little since.
-- **The ghost is the thing.** It is drawn by the code that draws a placed one, from the line that the click would add, on the ground that is there. So what lands is what was seen. Without a place for it (the sky, too far, a
+- **A click does what the last picture showed**, though the view has moved a little since. Only the thing or the place is remembered, never a line number: the line is looked up when the click comes. When the edits change by another way
+  (Z, a typed command) the aim starts over and a thing being moved is let go.
+- **The list in the hand**: tree pine, leafy, autumn, cypress, cactus, rock, car sedan, pickup, lamp, mailbox, bin, bench, hydrant, sign, shed, table, shrub; what the console would refuse here (cars without FANG_CARS=1, dressing without the look) is left out.
+- **The ghost is the thing.** It is drawn by the code that draws a placed one, from the line that the click would add, on the ground that is there. So what lands is what was seen (a tree in the richer look gets its fine sprays of leaves only when it stands). Without a place for it (the sky, too far, a
   house without room before it) there is no ghost and the label says why.
 - **Turn**: a thing faces you, to the nearest 15 degrees, plus what the wheel has added; so it stays in line with a street while one walks. The size and the added turn stay with the hand until another thing is taken.
-- **Moving** is one change: the `place` line is replaced when it is put down, not when it is picked up, so that one `undo` brings it back and leaving the mode loses nothing.
+- **Moving** is one change: the `place` line is replaced, where it stands in the text, when it is put down, not when it is picked up, so that one `undo` brings it back and leaving the mode loses nothing.
 - **A seed's thing is not moved**: its exact look has no line to be written in. The label says that the right button removes it.
 - **Reach**: 3000 units (90 m), against 8000 for a typed command. One wants to see what one clicks at.
 - **The keys of the mode are not the game's** while it is on: no shots, no weapon change, no doors. Everything else goes on (walking, flying, driving, zombies). The mouse buttons and keys that are down when the mode changes count only
-  after they were let go.
+  after they were let go. While the console or the survival game's bag is open the mode does nothing and hides its frame and ghost.
+- **A window that cannot capture the mouse** (Linux) looks round with the right button held: there the right button counts when it is let go without having moved more than 4 pixels.
 - At the bottom a line of keys, the thing in the hand, the changes not saved; the last answer for four seconds. Leaving the program does not ask: `save` is typed.
 
 ## How it is made
 
-- `worldlib/src/pointer.rs`, without a renderer: `Pointer` on `Game`. `keys(game, &Input) -> Input` before the game's update takes the mode's clicks and keys out of the input and does what they say; `aim(game)` after it finds what `Game::view`
+- `worldlib/src/pointer.rs`, without a renderer: `Pointer` on `Game`. `keys(game, &Input) -> Input` before the game's update takes the mode's clicks and keys out of the input and does what they say (everything after it in
+  the frame gets that input, the bag and the instruments too); `aim(game)` after it finds what `Game::view`
   looks at. What the host draws is read from it: the frame's cylinder, the ghost's batch and place, the texts.
-- **The listing is kept.** A look of the console builds the listings of all chunks on its way, 30 to 50 ms. `Editor` keeps them now (`Chunks`), asks `World::touched` for each, and drops the farthest beyond 48. `aim` builds at most one
-  missing listing a frame and shows what it had until the way is complete. The console's commands use the same ones and are quicker for it. The answers do not depend on what is kept.
+- **The listing is kept.** A look of the console builds the listings of all chunks on its way, 30 to 50 ms. `Editor` keeps them now (`Chunks`), asks `World::touched` for each, starts over with another `World::epoch` or look, and drops the farthest beyond 48, never during a look. `aim` builds at most one
+  missing listing a frame and has no target until the way is complete (a click does nothing then). The console's commands use the same ones and are quicker for it. The answers do not depend on what is kept.
 - The ghost is built again only when its line or the ground under it changes.
 - worldvk draws the ghost with `draw_dynamic_blend` and the frame as eight corners on the HUD, round the projected cylinder, so that it is seen through leaves and at night.
+- F2 and Z are new bits of the key mask (`fang::host`, both windows of fangvk).
 - Off, the mode costs nothing and changes no picture.
 
 Checks: `editcheck` drives `Pointer` with scripted `Input`s, every cell of the table and every bullet, and compares the ghost's triangles with those that the chunk (or the cars' group) gets when it is put down.
