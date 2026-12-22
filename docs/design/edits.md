@@ -283,8 +283,9 @@ remove house 1480 -640
 place house medium 1200 3400 turn 90 storeys 2 walls 1 roof 3 shape front door right
 ```
 
-**remove house X Y [within R]** takes the generated house whose footprint's middle is that near (town.rs `house_centre`; default 12, as for the others). Lattice, organic, civic and country houses alike. With it go its steps, its porch lamp and its rooms.
-Its garden, path, drive and level ground stay, as rule 1 says: they are things with names of their own. `remove all` does **not** take houses: a file that clears trees must go on meaning what it meant.
+**remove house X Y [within R]** takes the generated house whose footprint's middle is that near (town.rs `house_centre`; default 12, as for the others). Lattice, organic and country houses and the civic buildings of towns alike, each with all that `town.rs` and `civic.rs` build on it: steps, porch lamp, rooms, signs, what is on its roof. The buildings of the outposts
+(`civic` from `outposts::NUCLEAR` on: prisons, bases, lookouts) are parts of a larger thing and stay; the check and the console say so.
+Its garden, path, drive and level ground stay, as rule 1 says: they are things with names of their own. `remove all` does **not** take houses (`Edits::gone` tests `ALL` for every kind but this one): a file that clears trees must go on meaning what it meant.
 
 **place house small|medium|large X Y**, the footprint's middle at (X, Y), its front door towards `turn`:
 
@@ -296,16 +297,17 @@ Its garden, path, drive and level ground stay, as rule 1 says: they are things w
 | `shape long\|front\|flat`: a gable along the street, one facing it, a flat roof | long |
 | `door left\|right`, seen from the street | left |
 
-Sizes (width by depth): small 480 by 416, medium 608 by 480, large 768 by 544: what the generator makes, and exact in the distant record's steps of 32. Every size must have a plan that fits with 1 and 2 storeys; one with 3 stays closed, as generated ones do.
+Sizes (width by depth): small 512 by 416, medium 608 by 480, large 768 by 544: what the generator makes, and exact in the distant record's steps of 32. Every size must have a plan that fits with 1 and 2 storeys; one with 3 stays closed, as generated ones do.
 No option is drawn by a hash: while one aims, the place changes all the time and the look must not. Only what is inside (plan, furniture, loot) comes from the place.
 
 ## Three rules more
 
 1. **A house brings its own ground.** The ground under a placed house and 60 round it is level, at the height that the seed's ground has at its middle, and runs out into the land over the next 160. That is a pad as the generated lots have, but it
-   enters `Ctx::ground` only, not `relief_node`: the hills beyond the bank stay as they are. The height is found once, by the context of the middle's own chunk without any placed house, and kept in `Cache`, so that every chunk that asks gets the same number.
+   enters `Ctx::ground` only, not `relief_node`: the hills beyond the bank stay as they are. And it gives way: with `s` the summed weight of the generated pads (at most 1), `w` that of the placed ones and `free` the ground without pads, the ground is what it
+   was plus `(1 - s) * w * road * (level - free)`, where `road` is 0 within `ROAD_HALF + 40` of a road's middle line (`road_near`) and rises to 1 over the next 100. So no street tilts and no neighbour's floor or plot moves, and a house put where one was removed stands on that one's level. The height is found once, by the context of the middle's own chunk without any placed house, and kept in `Cache`, so that every chunk that asks gets the same number.
 2. **A house takes what stands in it.** Every generated tree, rock, bush, car and piece of dressing whose own place is in the footprint or within 40 of it is gone, as if a removal named it. This is in `Edits::gone`, so the far variant, the listing and the distant
    trees agree without knowing about houses. Not taken: other houses, and what the file places. The answer of the command counts them: `adds 1, and 3 things that stood there go`. They are back when the line goes.
-3. **A house is named by its place** (`lcx`, `lcy`), as now, for its plan, doors, loot and residents. Two at one place are a warning of the check. When a line changes at the same place (more storeys, turned), what is kept under the name is dropped: plan, door records.
+3. **A house is named by its place** (`lcx`, `lcy`), as now, for its plan, doors, loot and residents. Two at one place are a warning of the check. When a line changes at the same place (more storeys, turned), what is kept under the name is dropped: plan, door records. So the marks that `change_edits` compares must hold every option.
 
 A house on another house, on a road, in water, or on ground that differs by more than 60 under it is a warning of `check`, not an error. Placed by command or click it is refused only if the player would stand inside (`you are standing there: step back`).
 
@@ -317,15 +319,19 @@ A house on another house, on a road, in water, or on ground that differs by more
 - `HouseSpec::door` asks a side set by the file before its hash, and `Obstacle` carries it, since `survive_foes.rs` makes a spec from the obstacle.
 - `farhouses.rs`: the same test on every lot, and the placed houses of the tile. The far map's ground under one is not changed; the record's gap already lifts a house out of it. `worldvk/src/trees.rs` rebuilds touched tiles of the houses' kind too.
 - `World::change_edits`: a house's rectangle reaches 1500 round it (neighbours keep its obstacle that far). Chunks are rebuilt one after another as now; the one that is seen stays until its successor is ready.
+- **Rooms.** A chunk with rooms (`Chunk::inner`) is built with them only when all its houses have plans, so a new house without one would shut the others, with people inside. The plan and the furniture of a house placed in such a chunk are therefore made at once, before the chunk
+  is built again; what that costs is measured. `DoorAt` counts the open houses of a chunk, so whoever keeps one over a frame must not after the chunk was built again.
 - **Survival**, with a house removed or placed while playing: residents whose house is gone are where they are, out of doors; nothing waits for a house that is not there; what lay on its floors lies on the ground; the player on an upper floor falls. Nothing panics.
 
 ## In edit mode
 
 - Aiming at a wall aims at the house: a frame round its box, `house, 22 m, of the seed: right button removes it`. A thing before the wall comes first. A placed house is picked up and moved like any placed thing, with its whole look.
-- `house small`, `house medium`, `house large` are in the list of Q and E, after shrub. Wheel: turn; Ctrl+wheel: storeys; R: next wall colour; Ctrl+R: next roof colour. The rest is typed.
-- The ghost is the closed house, see-through, standing on the level it would get. Aimed at another house, it stands before that one with its whole size free.
+- `house small`, `house medium`, `house large` are in the list of Q and E, after shrub. Wheel: turn; Ctrl+wheel: storeys; R: next wall colour; G: next roof colour (one more key of the mode's). The rest is typed.
+- The ghost is the closed house, see-through, standing on the level it would get: the same function as the placed one's, with one kept context for the chunk aimed at (as `taller` is kept), never one made for each place. Aimed at another house, it stands before that one with its whole size free.
 - `what`, `remove house`, `place house` in the console as for the others; `things` of `tools/edits.sh` lists houses.
 
-Checks: `editcheck` gets a topic `houses`: the parser's errors; removed in the chunk, its far variant, the neighbours' obstacles and the distant tile, for a lattice, an organic and a civic house; placed likewise, with the ground level under it and the same height from every chunk that sees it, and unchanged beyond the bank; what
-stood there gone in all of them; a plan for every size at 40 places, and the door on its side open and closed; a rebuild after each command equal to a fresh build; the ghost against what lands (but for the foot of the walls). `survivalcheck`: a lived-in house removed under everybody. `check-edit-play.sh`: a house placed, moved and one removed, near and
+Checks: `editcheck` gets a topic `houses`: the parser's errors; removed in the chunk, its far variant, the neighbours' obstacles and the distant tile, for a lattice, an organic and a civic house; placed likewise, with the ground level under it and the same height from every chunk that sees it, and unchanged beyond the bank, on the street before it and on the neighbour's plot; `remove all` over a house leaves it;
+what stood there gone in all of them; a plan for every size at 40 places, and the door on its side open and closed; a rebuild after each command equal to a fresh build, also when only an option changed; the other houses of an inner chunk open throughout; the ghost against what lands (but for the foot of the walls). `survivalcheck`: a lived-in house removed under everybody. `check-edit-play.sh`: a house placed, moved and one removed, near and
 at some kilometres. Without houses in the file every picture and text is as before.
+
+Built in four slices, each with its checks: **A** `remove house` in the file; **B** `place house` in the file; **C** both while playing (marks, plans, doors, survival); **D** console, edit mode, the play check. Furniture comes after these, with a design of its own.
