@@ -15,8 +15,9 @@ the same thing. Instead there are three things:
 2. **A preset**, a list of knob values for a patch: car, pickup, aeroplane. People mostly turn these.
 3. **A bench**, a local page with a slider for every knob. It is generated from the patch, so nobody builds a panel per sound.
 
-Why this is not ChucK again: a patch is data, not a program. It has no loops, no time, no threads and no machine to load. Its cost is known
-before it plays, a mistake is an error with a line number, and it always gives the same samples.
+Why this is not ChucK again, as far as the notes of ZombieGame show what hurt there (a second language with its own machine, programs that failed
+without an error when they grew too long, recompiling during play): a patch is data, not a program. It has no loops, no time, no threads and
+no machine to load. Its cost is known before it plays, a mistake is an error with a line number, and it always gives the same samples.
 
 ## A patch
 
@@ -46,8 +47,9 @@ out   = 0.6*pipe + 0.4*box + breath*load*air
 - **`in`** is what the game drives. **`knob`** is what a person tunes. Both have a unit, a range and a default; a value out of range is a warning.
 - **One line, one named step.** A line uses only lines above it, so there are no cycles; blocks that need feedback (a pipe, an echo) have
   it inside. Any named step can be listened to alone.
-- **About sixteen blocks, fixed:** sine, saw, pulse, noise, sample, engine, lowpass, highpass, bandpass, tube, echo, envelope, grains
-  (random short bursts: gravel, rain, pops), drive, smooth, mix. A new block is Rust code and a decision, not something a patch can do.
+- **A small fixed set of blocks:** sine, saw, pulse (its width can move), noise, drift (a slow random walk), sample, engine, lowpass, highpass,
+  bandpass, tube, echo, envelope, grains (random short bursts: gravel, rain, exhaust pops), drive, limiter. Adding and multiplying are plain
+  arithmetic. A new block is Rust code and a decision, not something a patch can do.
 - **`sample`** plays a WAV. Synthesis is good at engines, wind, tyres and rain, and poor at groans, voices and guns.
 
 ## Agent first, with a person in charge
@@ -78,9 +80,13 @@ It starts from ZombieGame's `motor-sim.js` (gears, launch revs, pops when the th
 and engine braking. **The dashboard being built now on `surv-dash` makes up its own gears in `dash.rs`; both must read this one**, or the needle and the
 sound disagree. The aeroplane already has `rpm`, `power` and airspeed.
 
-**Voice:** the old ChucK motor was one pulse wave through fixed filters, which is why it sounded like a synthesiser. The `engine` block follows
-the crank and fires each cylinder at its own angle, a little different every time; the `tube` is a real delay with a reflection. The character then comes
-from numbers a designer knows: cylinders, firing order, exhaust length, silencer.
+**Voice:** two patches, heard side by side.
+
+- **A, the known one:** ZombieGame's `motor.ck` as a patch: a pulse and a saw at the firing rate through fixed resonances. The owner liked it and
+  put it in that game, so it is the mark to beat. It also shows whether the blocks are enough, before anything new depends on them.
+- **B, the candidate:** the `engine` block follows the crank and fires each cylinder at its own angle, a little different every time, into a
+  `tube`, a real delay with a reflection. The character then comes from numbers a designer knows: cylinders, firing order, exhaust length,
+  silencer. It should win on uneven engines, which A can only imitate with a wobble; if it does not, A stays.
 
 | Preset | What it proves |
 |---|---|
@@ -101,7 +107,8 @@ from numbers a designer knows: cylinders, firing order, exhaust length, silencer
 
 **Gaps.** Sound is fed from the frame loop 60 ms ahead, so a longer frame is a hole, and a hole in an engine is far more audible than in a blip. The
 worst frame measured on native Windows was 22 ms; the 150 to 270 ms stalls in `fangvk/README.md` are the WSL driver, which has no sound anyway.
-So: stay on the frame loop, and count gaps in a timed flight. Any gap, and mixing moves to a thread of its own.
+So: begin on the frame loop, and count gaps (`FANG_SOUND_LOG=1` already prints `ran_dry` and `least_ahead_ms`) in a flight and in a drive through
+a town with the look on and night falling, where one hitch is already known. Any gap, and mixing moves to a thread of its own.
 
 **Budget** (targets, not measurements): one engine at most 1% of a core, everything at most 5%. The ChucK motor took 1.9% of a core on this machine.
 
@@ -109,20 +116,24 @@ So: stay on the frame loop, and count gaps in a timed flight. Any gap, and mixin
 
 | Step | What | Done when |
 |---|---|---|
-| 1 | `fangsynth`, `hear.sh`, the motor with three presets | the owner has listened to the WAVs and says it is worth going on |
+| 1 | `fangsynth`, `hear.sh`, motors A and B with three presets | the owner has listened to A against B and says it is worth going on |
 | 2 | the bench: sliders, A/B, keep, approve | the owner retunes the pickup without touching a file |
 | 3 | in the world: drivetrain, stereo and position, car, aeroplane, tyres by surface, wind | a drive and a flight with no gap, and unchanged pictures |
 | 4 | survival: steps, shots, groans, doors, from `Survival::events` | the scripted night prints a sound for every event |
 
 Step 1 comes first and alone because everything else is worthless if the motor does not sound good.
 
-Step 4 replaces "Sound of the world" in `survival.md`, which plans the same sounds on `rattlib/src/synth.rs`. That one makes fixed tones and
-cannot follow an engine or wind; two synthesisers in one game would be a mistake.
-
-**Not in this:** music of any kind; anything from ZombieGame's `sfx/` or its timbre patches (not ours); sound output on Linux; reverb per room.
+**Not in this:** music of any kind; anything from ZombieGame's `sfx/` or its ChucK timbre library (not ours; `motor.ck` is); sound output on Linux; reverb per room.
 
 ## Open questions
 
+None of them holds up step 1.
+
 1. **Bench or files?** The proposal is the bench. Without it (edit the preset, hear it at once in the game) step 2 mostly disappears, but only
    people comfortable with text files can tune.
-2. **Recordings?** The proposal allows them, and only our own. Without them, groans and guns are synthesised and will sound it.
+2. **Recordings?** The proposal allows them. Without them, groans and guns are synthesised and will sound it. This repository is public and holds
+   only our own work, so a recording of ours can be committed and one from elsewhere cannot. The Lumina SFX library on this machine allows
+   use in games but not passing its sounds on as a library: a local script could fetch them into an ignored folder, as with other outside data.
+3. **One synthesiser for the survival game?** `survival.md` (branch `survival`, not merged) plans "Sound of the world" on
+   `rattlib/src/synth.rs`, which makes fixed tones and cannot follow an engine or wind. The proposal is that step 4 takes its place.
+4. **What hurt about ChucK?** The reading above comes from notes, not from the owner. If it was something else, the patch format should answer that.
