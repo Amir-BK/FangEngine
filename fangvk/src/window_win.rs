@@ -85,6 +85,8 @@ fn key_bit(vk: usize) -> u64 {
         0x38 => KEY_8,
         0x39 => KEY_9,
         0x4D => KEY_M,
+        0x71 => KEY_F2,
+        0x5A => KEY_Z,
         VK_TAB => KEY_TAB,
         VK_PRIOR => KEY_PAGE_UP,
         VK_NEXT => KEY_PAGE_DOWN,
@@ -128,7 +130,8 @@ fn us_key(scan: usize) -> usize {
         0x20 => 0x44,
         0x21 => 0x46,
         0x22 => 0x47,
-        // X C V B comma period
+        // Z X C V B comma period
+        0x2C => 0x5A,
         0x2D => 0x58,
         0x2E => 0x43,
         0x2F => 0x56,
@@ -366,7 +369,7 @@ fn type_key(s: &mut State, lparam: LPARAM) {
         typing::typed(scan, s.down[VK_LSHIFT] || s.down[VK_RSHIFT])
     };
     if let Some(c) = c {
-        if !(repeat && (c == typing::CONSOLE || c == typing::MENU)) {
+        if !(repeat && c == typing::CONSOLE) {
             s.typed.push(c);
         }
     }

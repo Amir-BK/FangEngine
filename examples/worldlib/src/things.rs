@@ -79,6 +79,7 @@ pub struct Info {
     pub lift: Vec<u8>,
     pub hn: [f32; 121],
     pub houses: Vec<Obstacle>,
+    pub stamp: u32, // World::edits_stamp when it was built, or when it was last seen to be untouched
 }
 
 pub fn info(w: &mut World, cx: i32, cy: i32) -> Info {
@@ -133,28 +134,93 @@ pub fn info(w: &mut World, cx: i32, cy: i32) -> Info {
         t.n = c.n;
         things.push(t);
     }
-    Info { cx: cx, cy: cy, things: things, lift: ch.lift, hn: ch.hn, houses: houses }
+    Info { cx: cx, cy: cy, things: things, lift: ch.lift, hn: ch.hn, houses: houses, stamp: w.edits_stamp }
 }
 
-// The chunks asked for so far, each built once.
+const KEPT: usize = 48; // listings that stay from one look to the next
+
+// The chunks asked for so far, each built once and kept until an edit touches it. `keep` is for whoever holds on to them between looks
+// (editor.rs).
 pub struct Chunks {
     pub list: Vec<Info>,
+    pub allow: u32, // the listings `try_get` may still build
+    epoch: u32,     // the World::epoch and the look they were built under
+    rich: bool,
 }
 
 impl Chunks {
     pub fn new() -> Chunks {
-        Chunks { list: Vec::new() }
+        Chunks { list: Vec::new(), allow: 0, epoch: 0, rich: false }
+    }
+
+    // Before a look from (x, y): listings of another world or look go, then the farthest beyond KEPT. Never during a look, which holds
+    // indices into the list.
+    pub fn keep(&mut self, w: &World, x: f64, y: f64) {
+        if self.epoch != w.epoch || self.rich != w.is_rich() {
+            self.list.clear();
+            self.epoch = w.epoch;
+            self.rich = w.is_rich();
+        }
+        while self.list.len() > KEPT {
+            let mut far = 0;
+            let mut most = -1.0;
+            for i in 0..self.list.len() {
+                let dx = ((self.list[i].cx as f64) + 0.5) * 1000.0 - x;
+                let dy = ((self.list[i].cy as f64) + 0.5) * 1000.0 - y;
+                if dx * dx + dy * dy > most {
+                    most = dx * dx + dy * dy;
+                    far = i;
+                }
+            }
+            self.list.swap_remove(far);
+        }
+    }
+
+    fn find(&self, cx: i32, cy: i32) -> Option<usize> {
+        for i in 0..self.list.len() {
+            if self.list[i].cx == cx && self.list[i].cy == cy {
+                return Some(i);
+            }
+        }
+        None
+    }
+
+    // The listing of a chunk if it is kept and no edit has touched the chunk since; nothing is built.
+    pub fn have(&mut self, w: &World, cx: i32, cy: i32) -> Option<usize> {
+        let i = self.find(cx, cy)?;
+        let x = (cx as f64) * 1000.0;
+        let y = (cy as f64) * 1000.0;
+        if w.touched(self.list[i].stamp, [x, y, x + 1000.0, y + 1000.0]) {
+            return None;
+        }
+        self.list[i].stamp = w.edits_stamp;
+        Some(i)
     }
 
     pub fn get(&mut self, w: &mut World, cx: i32, cy: i32) -> usize {
-        for i in 0..self.list.len() {
-            if self.list[i].cx == cx && self.list[i].cy == cy {
-                return i;
-            }
+        if let Some(i) = self.have(w, cx, cy) {
+            return i;
         }
-        let i = info(w, cx, cy);
-        self.list.push(i);
+        let made = info(w, cx, cy);
+        // one that an edit touched is made again in its place
+        if let Some(i) = self.find(cx, cy) {
+            self.list[i] = made;
+            return i;
+        }
+        self.list.push(made);
         self.list.len() - 1
+    }
+
+    // As `get`, but it builds only while `allow` lasts.
+    pub fn try_get(&mut self, w: &mut World, cx: i32, cy: i32) -> Option<usize> {
+        if let Some(i) = self.have(w, cx, cy) {
+            return Some(i);
+        }
+        if self.allow == 0 {
+            return None;
+        }
+        self.allow -= 1;
+        Some(self.get(w, cx, cy))
     }
 
     // The things of `kind` (ALL: every one) no farther than r from (x, y), with their distance.
