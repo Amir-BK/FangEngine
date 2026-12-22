@@ -27,7 +27,8 @@
 // FANG_VK_CLOUDS=1 (off by default; fangvk's clouds.rs, "Clouds" in fangvk/README.md): cumulus to fly through, FANG_VK_CLOUD_COVER=0..1, FANG_VK_CLOUD_HALF=0|1 (else by frame size).
 // FANG_VK_SOUND=1 (off by default): the world is heard; see sound.rs for its other switches.
 // FANG_CMD="tp town; time 21:00": console commands to start with (console.rs; ` or F1 opens the console in the window), before the
-// first frame or, with FANG_CMD_AT=N, after the Nth frame's update.
+// first frame or, with FANG_CMD_AT=N, after the Nth frame's update; `at N` among them holds back what follows it in the same way.
+// F2 (or `edit` in the console): edit mode, aim and click to place, move and remove things (worldlib's pointer.rs; drawn by pointerdraw.rs).
 // FANG_TRAFFIC=n (off by default): n other aeroplanes in the sky (worldlib's traffic.rs), drawn out to 6.5 km with FANG_VK_FAR=1, else as far as the view; FANG_TRAFFIC_TRACE=n prints
 // each one's state every n frames.
 // FANG_VK_TREES=1 (with FANG_VK_FAR=1; off by default, and then every frame is as before): stand-in trees beyond the chunks, FANG_VK_TREES_KM=k (radius, default 24,
@@ -52,7 +53,6 @@ use fang::host::{Host, Input, BUTTON_LEFT, KEY_ESCAPE, KEY_O};
 use fang::math::{Mat4, Vec3};
 use fang::render::CullView;
 use fangvk::gpu::{Environment, Gpu, GpuOptions, MeshId, WindowTarget};
-use fangvk::typing;
 use fang::math::{cos, sin, PI};
 use worldgen::colour::mix3;
 use worldlib::farmap::{self, FarBaker};
@@ -69,6 +69,7 @@ mod daylight; // the time of day (FANG_TIME, FANG_DAY, the period key)
 mod dash; // the instruments of the car and the plane, in the richer look
 mod figures; // the dressed player and crowd of the richer look
 mod plants;
+mod pointerdraw; // edit mode: the thing in the hand, the frame round the one aimed at, the words
 mod screen; // the clean overlay of the richer look
 mod sound; // what is heard (FANG_VK_SOUND=1)
 mod held; // survival: what is drawn in the hand and on the ground
@@ -987,6 +988,7 @@ impl Scene {
                 }
             }
         }
+        pointerdraw::ghost(gpu, game, &mut self.skin_verts); // see-through: after everything opaque
         self.split.dynamic = micros(t);
     }
 
@@ -1419,6 +1421,8 @@ fn run_offscreen(width: i32, height: i32) {
             None => break,
         };
         let t = Instant::now();
+        game.pointer.console = console.open;
+        let input = worldlib::pointer::keys(&mut game, &input); // edit mode takes its clicks and keys
         game.update(&input);
         screen.set_size(gpu.width(), gpu.height());
         screen.update(&input, &mut game);
@@ -1432,6 +1436,7 @@ fn run_offscreen(width: i32, height: i32) {
         timing.sim += micros(t);
         frame += 1;
         console.frame(frame as u64, &mut game, &mut scene.day, gpu.look_on());
+        pointerdraw::aim(&mut game, &console);
         trace_traffic(&game, frame as u64, trace_every);
         sound.frame(&game, input.dt);
         let filling = fill || frame <= prefill;
@@ -1468,6 +1473,10 @@ fn run_offscreen(width: i32, height: i32) {
             if game.survival.is_none() {
                 scene.day.draw_label(&mut gpu); // survival has its own clock
             }
+        }
+        if !hud_hidden() {
+            let rich = gpu.look_on() && !screen.debug;
+            pointerdraw::hud(&mut gpu, &game, &scene.camera, rich, scale);
         }
 
         if let Err(e) = gpu.end_frame(&mut fb) {
@@ -2224,17 +2233,6 @@ fn run_session(
         let was_open = console.open;
         let mut typed = window.take_typed();
         let mut want_menu_toggle = false;
-        if menu_enabled && !console.open {
-            let mut filtered = String::new();
-            for c in typed.chars() {
-                if c == typing::MENU {
-                    want_menu_toggle = true;
-                } else {
-                    filtered.push(c);
-                }
-            }
-            typed = filtered;
-        }
         if script_started {
             if let Some(c) = to_type.pop() {
                 typed.push(if c == '|' { '\n' } else { c });
@@ -2426,7 +2424,11 @@ fn run_session(
         sum_dy += input.dy as i64;
         sum_wheel += input.wheel as i64;
         let t = Instant::now();
+        let mut input = input;
         if !pause_menu.open {
+            game.pointer.console = console.open;
+            game.pointer.hold_right = !window.can_capture();
+            input = worldlib::pointer::keys(&mut game, &input); // edit mode takes its clicks and keys
             game.update(&input);
             console.frame(frame + 1, &mut game, &mut scene.day, gpu.look_on());
             screen.set_size(gpu.width(), gpu.height());
@@ -2467,6 +2469,7 @@ fn run_session(
         let t = Instant::now();
         game.update_horde(&input);
         follow_clock(&mut scene.day, &game, gpu.look_on());
+        pointerdraw::aim(&mut game, &console);
         let sim_us = micros(t);
         let tiles_before = scene.tiles_built();
         let swaps_before = scene.swaps();
@@ -2512,6 +2515,10 @@ fn run_session(
         }
         if gpu.look_on() && !hud_hidden() && game.survival.is_none() {
             scene.day.draw_label(&mut gpu);
+        }
+        if !hud_hidden() {
+            let rich = gpu.look_on() && !screen.debug;
+            pointerdraw::hud(&mut gpu, &game, &scene.camera, rich, scale);
         }
         console.draw(&mut gpu);
         if pause_menu.open {

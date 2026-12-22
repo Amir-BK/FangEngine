@@ -71,6 +71,8 @@ fn key_bit(code: u8) -> u64 {
         17 => KEY_8,
         18 => KEY_9,
         58 => KEY_M,
+        68 => KEY_F2,
+        52 => KEY_Z,
         23 => KEY_TAB,
         112 => KEY_PAGE_UP,
         117 => KEY_PAGE_DOWN,
@@ -415,7 +417,7 @@ impl Window {
                         _ => typing::typed((code as usize).saturating_sub(8), shift),
                     };
                     if let Some(c) = c {
-                        let again = repeat && (c == typing::CONSOLE || c == typing::MENU); // held, it would open and close
+                        let again = repeat && c == typing::CONSOLE; // held, it would open and close
                         if self.typed.len() < typing::MAX_TYPED && !self.down[37] && !self.down[105] && !again {
                             self.typed.push(c);
                         }

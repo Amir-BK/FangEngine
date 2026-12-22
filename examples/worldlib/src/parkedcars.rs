@@ -7,7 +7,7 @@
 // its asphalt), along the street, either way round; no two cars closer than CAR_GAP; none near a junction or the end of a street,
 // across another street, on a house, at an airfield, in water or at the spawn point; at most MAX_PER_CHUNK in a chunk.
 
-use worldgen::edits::{self, chunk_of, Edits};
+use worldgen::edits::{self, chunk_of, Edits, Place};
 use worldgen::hash::{hash2, js_round, Key};
 use worldgen::organic::OPiece;
 use worldgen::organic_rng::{js_cos, js_sin};
@@ -321,6 +321,19 @@ pub fn placed_numbers(e: &Edits, cx: i32, cy: i32) -> Vec<i32> {
     out
 }
 
+// The car a line of an edit file places, with the number `n` (placed_numbers).
+pub fn placed_car(p: &Place, n: i32) -> Parked {
+    let hx = js_round(p.x) as i32;
+    let hy = js_round(p.y) as i32;
+    let style = p.variant;
+    // the draws a generated car's shape and wear come from: its kind, and its paint with where in the paint's share it fell
+    let share = 1.0 - PICKUP_SHARE;
+    let kind = if style == PICKUP { share + PICKUP_SHARE * hash2(hx, hy, 362) } else { share * hash2(hx, hy, 362) };
+    let tone = ((p.paint as f64) + hash2(hx, hy, 363)) / (PAINTS as f64);
+    let look = carbody::variant(style, kind, share, tone);
+    Parked { x: p.x, y: p.y, angle: p.turn * (3.141592653589793 / 180.0), style: style, paint: p.paint as u8, look: look, rank: 0.0, n: n, across: false }
+}
+
 // An edit file's removals, on the finished list so that the limit of a chunk does not let another in; then the cars it places, which
 // no rule keeps off anything and which the limit does not count.
 fn edit_cars(ctx: &Ctx, out: &mut Vec<Parked>) {
@@ -339,15 +352,7 @@ fn edit_cars(ctx: &Ctx, out: &mut Vec<Parked>) {
         if p.kind != edits::CAR || chunk_of(p.x) != ctx.cx || chunk_of(p.y) != ctx.cy {
             continue;
         }
-        let hx = js_round(p.x) as i32;
-        let hy = js_round(p.y) as i32;
-        let style = p.variant;
-        // the draws a generated car's shape and wear come from: its kind, and its paint with where in the paint's share it fell
-        let share = 1.0 - PICKUP_SHARE;
-        let kind = if style == PICKUP { share + PICKUP_SHARE * hash2(hx, hy, 362) } else { share * hash2(hx, hy, 362) };
-        let tone = ((p.paint as f64) + hash2(hx, hy, 363)) / (PAINTS as f64);
-        let look = carbody::variant(style, kind, share, tone);
-        out.push(Parked { x: p.x, y: p.y, angle: p.turn * (3.141592653589793 / 180.0), style: style, paint: p.paint as u8, look: look, rank: 0.0, n: numbers[k], across: false });
+        out.push(placed_car(&p, numbers[k]));
         k += 1;
     }
 }
