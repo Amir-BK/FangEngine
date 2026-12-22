@@ -153,11 +153,43 @@ pub fn room_things(house: u32, pieces: &Vec<Piece>, floor: usize, room: usize, k
             kinds.push(pieces[i].kind);
         }
     }
-    loot::room_loot(room_seed(house, floor, room), kind, &kinds, out);
+    let seed = room_seed(house, floor, room);
+    loot::room_loot(seed, kind, &kinds, out);
+    // Keep the room's food budget. Where it landed determines what keeps there.
+    for i in 0..out.len() {
+        let at = out[i].at;
+        let piece = if at == loot::NOWHERE { 0 } else { kinds[at] };
+        let pick = mix(seed, 511 + i as u32) % 100;
+        if item::def(out[i].stack.item).kind == item::Kind::Food && pick < 55 {
+            if piece == loot::FRIDGE {
+                out[i].stack.item = if pick < 32 { item::CHEESE } else { item::PEAR };
+            } else if piece == loot::COUNTER {
+                out[i].stack.item = if pick < 24 { item::JAM } else { item::BREAD };
+            } else if kind == worldgen::houseplan::ROOM_KITCHEN || piece == loot::TABLE {
+                out[i].stack.item = if pick < 30 { item::BREAD } else { item::PEAR };
+            }
+        }
+    }
+    // One independent chance per room. Prefer the furniture that normally holds the supply.
+    if mix(seed, 710) % 100 < 26 {
+        let start = (mix(seed, 711) as usize) % kinds.len().max(1);
+        for k in 0..kinds.len() {
+            let at = (start + k) % kinds.len();
+            let id = match kinds[at] {
+                loot::BASIN | loot::SINK | loot::BATH => item::SOAP,
+                loot::DESK | loot::SHOE_CABINET => item::TAPE,
+                loot::TV | loot::NIGHTSTAND => item::BATTERIES,
+                loot::WARDROBE | loot::DRESSER | loot::COUNTER => item::TWINE,
+                _ => continue,
+            };
+            out.push(Rolled { stack: Stack { item: id, count: item::def(id).pickup }, at: at });
+            break;
+        }
+    }
     for i in 0..out.len() {
         // Vary the rifle in this room without changing rarity or consuming another loot roll.
         if out[i].stack.item == item::RIFLE {
-            out[i].stack.item = match mix(room_seed(house, floor, room), i as u32) % 4 {
+            out[i].stack.item = match mix(seed, i as u32) % 4 {
                 1 => item::MOSIN,
                 2 => item::GARAND,
                 3 => item::WINCHESTER,
@@ -172,7 +204,7 @@ pub fn room_things(house: u32, pieces: &Vec<Piece>, floor: usize, room: usize, k
 
 // The word for an item in a prompt.
 fn word(id: item::ItemId) -> &'static str {
-    const SHORT: [&str; item::COUNT] = ["beans", "soup", "ration bar", "chips", "chocolate", "crackers", "apple", "peanut butter", "soda", "cereal", "MRE", "water", "bandages", "medkit", "bat", "knife", "hatchet", "pistol", "shotgun", "rifle", "rounds", "shells", "rifle rounds", "wood", "nails", "cloth", "scrap", "clothes", "Mosin-Nagant", "M1 Garand", "Winchester"];
+    const SHORT: [&str; item::COUNT] = ["beans", "soup", "ration bar", "chips", "chocolate", "crackers", "apple", "peanut butter", "soda", "cereal", "MRE", "water", "bandages", "medkit", "bat", "knife", "hatchet", "pistol", "shotgun", "rifle", "rounds", "shells", "rifle rounds", "wood", "nails", "cloth", "scrap", "clothes", "Mosin-Nagant", "M1 Garand", "Winchester", "bread loaf", "cheese wedge", "pear", "strawberry jam", "wild berries", "field mushrooms", "twine", "duct tape", "batteries", "soap"];
     if (id as usize) < SHORT.len() {
         SHORT[id as usize]
     } else {
@@ -233,12 +265,14 @@ fn slab(out: &mut Batch, x: f64, y: f64, z: f64, turn: f32, along: f64, len: f64
 }
 
 // Our own small shapes for a thing on the ground, a little larger than life so that they are seen.
-fn shape(out: &mut Batch, x: f64, y: f64, z: f64, turn: f32, id: item::ItemId) {
+pub fn shape(out: &mut Batch, x: f64, y: f64, z: f64, turn: f32, id: item::ItemId) {
     let dark = Color::rgb(44, 46, 50);
     let steel = Color::rgb(120, 126, 134);
     let wood = Color::rgb(146, 100, 56);
     let pale = Color::rgb(232, 230, 222);
-    if id == item::BEANS || id == item::SOUP || id == item::SODA || id == item::PEANUT_BUTTER {
+    if id >= item::BREAD && (id as usize) < item::COUNT {
+        crate::provisions::draw(out, x, y, z, turn, id);
+    } else if id == item::BEANS || id == item::SOUP || id == item::SODA || id == item::PEANUT_BUTTER {
         let label = if id == item::BEANS { Color::rgb(214, 150, 60) } else if id == item::SOUP { Color::rgb(184, 72, 52) } else if id == item::SODA { Color::rgb(206, 46, 46) } else { Color::rgb(170, 112, 54) };
         prism(out, x, y, z, 3.4, 2.0, 8, false, steel);
         prism(out, x, y, z + 2.0, 3.5, 4.5, 8, false, label);

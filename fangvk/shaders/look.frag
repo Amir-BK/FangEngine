@@ -263,11 +263,11 @@ void main() {
         float angle = floor(v_color.g * 255.0 + 0.5) * (3.14159265 / 256.0);
         spec = 0.10;
         gloss = 12.0;
-        col = sk_asphalt(w.xz, (v_color.r * 255.0 - 127.5) * 1.25, vec2(cos(angle), sin(angle)), v_normal.x * 127.0, v_color.b, foot, spec, gloss);
+        col = sk_asphalt(w.xz, (v_color.r * 255.0 - 127.5) / 0.65, vec2(cos(angle), sin(angle)), v_normal.x * 254.0, v_color.b, foot, spec, gloss);
         spec = min(spec, 0.30); // (the road never glows)
     } else if (mat == KERB) {
         int kind = int(v_color.b * 255.0 + 0.5);
-        float first = (v_color.r * 255.0 - 127.5) * 1.25; // (stored times 0.8)
+        float first = (v_color.r * 255.0 - 127.5) / 0.65; // (stored times 0.65: street.rs, ACROSS)
         float angle = floor(v_color.g * 255.0 + 0.5) * (3.14159265 / 256.0);
         vec2 dir = vec2(cos(angle), sin(angle));
         if (kind == SK_RISER || kind == SK_ROAD_RISER) {
@@ -278,10 +278,10 @@ void main() {
             n = normalize(mix(face, vec3(0.0, 1.0, 0.0), kind == SK_ROAD_RISER ? 0.9 : 0.5));
             col = base * mix(0.55, kind == SK_RISER ? 0.90 : 1.0, up_face) * (0.88 + 0.24 * lk_noise(w.xz, 4.0));
         } else if (kind == SK_CORNER_MIN || kind == SK_CORNER_MAX) {
-            float two = v_normal.y * 127.0;
+            float two = v_normal.y * 254.0;
             col = sk_pavement(w.xz, kind == SK_CORNER_MIN ? min(first, two) : max(first, two), dir, 0.0, foot);
         } else {
-            col = sk_pavement(w.xz, abs(first) - v_normal.x * 127.0, dir, kind == SK_PLAIN ? 0.0 : 1.0, foot);
+            col = sk_pavement(w.xz, abs(first) - v_normal.x * 254.0, dir, kind == SK_PLAIN ? 0.0 : 1.0, foot);
         }
     } else if (mat == PAINT) {
         col = sk_paint(col, w.xz, foot);

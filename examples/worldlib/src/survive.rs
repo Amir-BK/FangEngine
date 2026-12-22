@@ -168,6 +168,7 @@ pub struct Survival {
     pub foes: Foes,
     pub fight: Fight,
     pub loot: Loot,
+    pub wildlife: crate::wildlife::Wildlife,
     pub door: Option<DoorUse>, // the door E would work
     pub night: Night,
     pub seed: u32, // from the world's seed: what loot and the rest are drawn from
@@ -207,6 +208,7 @@ impl Survival {
             foes: Foes::new(seed ^ 0x2f0e5),
             fight: Fight::new(seed ^ 0xf1647),
             loot: Loot::new(),
+            wildlife: crate::wildlife::Wildlife::new(),
             door: None,
             night: Night::new(seed ^ 0x2167),
             seed: seed,
@@ -322,6 +324,8 @@ impl Survival {
                 self.fight_step(&s, world, ch, boom);
                 self.loot_step(&s, world, ch, boom);
             }
+            let shot = self.events.iter().any(|e| e.kind == EventKind::Shot);
+            self.wildlife.step(world, &self.player, self.seed, dt, shot, &mut self.loot);
             self.night_step(&s, world, ch, boom, turn);
             self.seconds += dt;
             if self.needs.dead() {
@@ -505,6 +509,7 @@ impl Survival {
     // What survival draws that is neither a figure nor the weapon in hand (things on the ground ...), as triangles in renderer
     // units about the origin (ox, oy). Both renderers draw it.
     pub fn props(&self, ox: f64, oy: f64, out: &mut Batch) {
+        self.wildlife.draw(ox, oy, out);
         self.loot_props(ox, oy, out);
         self.fight_props(ox, oy, out);
     }

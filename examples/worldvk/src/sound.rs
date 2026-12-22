@@ -17,15 +17,16 @@ use fangsynth::mix::{doppler, place, Heard, Mixer, Spot, MAX_INPUTS};
 use fangsynth::{parse_patch, parse_presets, wav, RATE};
 use worldlib::game::Game;
 use worldlib::sounding::{self, Emitter};
+use worldlib::survive_sounds::{name_of, Once};
 
-const PATCHES: [&str; 3] = ["motor", "tyres", "wind"];
-const CABIN_HZ: f32 = 2200.0; // what comes through the walls of a cabin
+const PATCHES: [&str; 9] = ["motor", "tyres", "wind", "gun", "step", "door", "blow", "handling", "voice"];
 const SLEEP_MS: u64 = 4;
 
 // The names of a patch, which the mixer has by number.
 struct Names {
     presets: Vec<String>,
     inputs: Vec<String>,
+    once: f32, // seconds it lasts, of one that is played once
 }
 
 enum AudioCmd {
@@ -42,6 +43,7 @@ pub struct Sound {
     player: Option<Player>,
     names: Vec<Names>,
     emitters: Vec<Emitter>,
+    once: Once, // what rings
     log: bool,
     since: f32,
     seconds: f64,
@@ -68,7 +70,7 @@ fn load(mixer: &mut Mixer, names: &mut Vec<Names>) -> Result<(), String> {
         let patch = parse_patch(&file, &read(&file)?)?;
         let file = format!("{}/{}.presets", folder, PATCHES[i]);
         let presets = parse_presets(&file, &read(&file)?, &patch)?;
-        let mut n = Names { presets: Vec::new(), inputs: Vec::new() };
+        let mut n = Names { presets: Vec::new(), inputs: Vec::new(), once: patch.once };
         for p in &presets {
             n.presets.push(p.name.clone());
         }
@@ -125,7 +127,7 @@ fn named(all: &Vec<String>, name: &str) -> Option<usize> {
 impl Sound {
     // `window`: whether there is one, and whether it is hidden.
     pub fn new(window: Option<bool>) -> Sound {
-        let mut s = Sound { player: None, names: Vec::new(), emitters: Vec::new(), log: on("FANG_VK_SOUND_LOG"), since: 0.0, seconds: 0.0 };
+        let mut s = Sound { player: None, names: Vec::new(), emitters: Vec::new(), once: Once::new(), log: on("FANG_VK_SOUND_LOG"), since: 0.0, seconds: 0.0 };
         if !on("FANG_VK_SOUND") {
             return s;
         }
@@ -146,7 +148,7 @@ impl Sound {
 
     // Window mode initializer with explicit enable & initial volume (0..1) so sound can be toggled/adjusted live.
     pub fn new_with(window: Option<bool>, enabled: bool, volume: f32) -> Sound {
-        let mut s = Sound { player: None, names: Vec::new(), emitters: Vec::new(), log: on("FANG_VK_SOUND_LOG"), since: 0.0, seconds: 0.0 };
+        let mut s = Sound { player: None, names: Vec::new(), emitters: Vec::new(), once: Once::new(), log: on("FANG_VK_SOUND_LOG"), since: 0.0, seconds: 0.0 };
         let initial = if enabled { volume.max(0.0).min(1.0) } else { 0.0 };
         if window.is_none() && !enabled {
             return s;
@@ -190,14 +192,17 @@ impl Sound {
                 None => continue,
             };
             let names = &self.names[patch];
+            if let Some(age) = e.once {
+                if age > names.once + 0.1 {
+                    continue; // it is over: a little later here, so that it is never begun again
+                }
+            }
             let mut spot = match e.side {
                 Some(side) => Spot { gain: 1.0, side: side, hz: 18000.0 },
                 None => place(e.at, right, e.near),
             };
             spot.gain *= e.gain;
-            if e.closed {
-                spot.hz = spot.hz.min(CABIN_HZ);
-            }
+            spot.hz = spot.hz.min(e.passes);
             let shift = doppler(e.at, e.motion);
             let mut inputs = [0.0f32; MAX_INPUTS];
             for (name, value) in &e.inputs {
@@ -215,10 +220,13 @@ impl Sound {
         if self.player.is_none() {
             return;
         }
-        sounding::sounds(game, &mut self.emitters);
+        sounding::sounds(game, &mut self.once, dt, &mut self.emitters);
         let list = self.heard(game.cam_orient.rotate(Vec3::new(1.0, 0.0, 0.0)));
         self.seconds += dt as f64;
         self.since += dt;
+        if self.log {
+            self.say_new(game, &list);
+        }
         if self.log && self.since >= 1.0 {
             self.since = 0.0;
             self.say(&list);
@@ -250,10 +258,38 @@ impl Sound {
         }
     }
 
+    // What happened in the survival game, what of it is not heard and why, and every sound that begins now.
+    fn say_new(&self, game: &Game, list: &Vec<Heard>) {
+        if let Some(s) = &game.survival {
+            for e in &s.events {
+                // hunger, thirst and bleeding hurt in every step
+                if e.x != s.player.x || e.y != s.player.y || name_of(e.kind) != "hurt" {
+                    eprintln!("worldvk: event at {:.2} s: {}", self.seconds, name_of(e.kind));
+                }
+            }
+        }
+        for q in &self.once.quiet {
+            eprintln!("worldvk: silent at {:.2} s: {} ({})", self.seconds, name_of(q.0), q.1);
+        }
+        for e in &self.emitters {
+            if e.once != Some(0.0) {
+                continue;
+            }
+            for h in list {
+                if h.key == e.key {
+                    eprintln!("worldvk: once at {:.2} s: {}/{} #{} gain {:.3} side {:.2} hz {:.0} {:?}", self.seconds, e.patch, e.preset, h.key, h.spot.gain, h.spot.side, h.spot.hz, e.inputs);
+                }
+            }
+        }
+    }
+
     fn say(&self, list: &Vec<Heard>) {
         let mut line = format!("worldvk: sound at {:.1} s:", self.seconds);
         for h in list {
             let n = &self.names[h.patch];
+            if n.once > 0.0 {
+                continue; // say_new has said it
+            }
             line.push_str(&format!(" | {}/{} #{} gain {:.3} side {:.2} hz {:.0}", PATCHES[h.patch], n.presets[h.preset], h.key, h.spot.gain, h.spot.side, h.spot.hz));
             for i in 0..n.inputs.len() {
                 line.push_str(&format!(" {} {:.2}", n.inputs[i], h.inputs[i]));
@@ -269,8 +305,8 @@ impl Sound {
                 drop(to);
                 let _ = thread.join();
             }
-            Some(Player::Here { kept, file: Some(file), .. }) => match std::fs::write(file.as_str(), wav::encode(&kept)) {
-                Ok(_) => eprintln!("worldvk: wrote {} ({:.1} s of sound)", file, kept.len() as f64 / 2.0 / (RATE as f64)),
+            Some(Player::Here { mixer, kept, file: Some(file), .. }) => match std::fs::write(file.as_str(), wav::encode(&kept)) {
+                Ok(_) => eprintln!("worldvk: wrote {} ({:.1} s of sound, {} sounds found no voice)", file, kept.len() as f64 / 2.0 / (RATE as f64), mixer.dropped),
                 Err(_) => eprintln!("worldvk: cannot write {}", file),
             },
             _ => {}

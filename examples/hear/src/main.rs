@@ -2,10 +2,12 @@
 //   hear show PATCH                                     its inputs, knobs and presets
 //   hear play PATCH PRESET SCENARIO DIR [alone=STEP] [KNOB=VALUE ...]
 //                                                       writes DIR/PATCH-PRESET-SCENARIO.wav and .png, prints a line for every half second
+//   hear play PATCH PRESET takes DIR [INPUT=VALUE ...]   the same for a patch that is played once: four takes, a line for each
 //   hear compare A.wav B.wav                            how B differs from A, band by band
 //   hear speed PATCH PRESET                             how much of a processor core one voice takes (reads a clock; the rest does not)
 //   hear pass DIR                                       an aeroplane flies past a standing car, through the mixer, in stereo (DIR/pass.wav)
 //   hear look FILE.wav                                  a stereo recording (hear pass, or the world's FANG_VK_SOUND_WAV): loudness, sides, holes and clicks
+//                                                       (hear look FILE.wav LOG: a click is no fault where the run's log says that a shot or a step began)
 //   hear blocks                                         what a patch can be made of
 //   hear check                                          the synthesiser's own tests
 // Run from the root of the repository (it reads sounds/PATCH.patch and sounds/PATCH.presets); tools/hear.sh builds and runs it.
@@ -15,6 +17,7 @@ mod check;
 mod measure;
 mod pass;
 mod scenario;
+mod takes;
 
 use fangsynth::patch::blocks;
 use fangsynth::{parse_patch, parse_presets, Patch, Preset, Voice, RATE};
@@ -93,6 +96,9 @@ pub fn hex(v: u32) -> String {
 fn show(name: &str) {
     let (p, presets) = load(name);
     println!("{}: {}", p.name, p.about);
+    if p.once > 0.0 {
+        println!("once  {} s", p.once);
+    }
     for i in &p.inputs {
         println!("in    {} {}..{} {} ({}) {}", i.name, i.low, i.high, i.unit, i.start, i.about);
     }
@@ -156,6 +162,12 @@ pub fn bands(s: &Slice) -> String {
 fn play(args: &[String]) -> bool {
     let (patch, presets) = load(&args[0]);
     let q = find(&presets, &args[1]);
+    if patch.once > 0.0 {
+        if args[2] != "takes" {
+            stop(&format!("{} is played once: its scenario is \"takes\"", args[0]));
+        }
+        return takes::play(&patch, &presets[q], &args[3], &args[4..]);
+    }
     let moments = match scenario::play(&args[2], &args[1]) {
         Some(m) => m,
         None => stop(&format!("there is no scenario \"{}\"; there are: {}", args[2], scenario::NAMES)),
@@ -317,8 +329,8 @@ fn main() {
         "compare" if args.len() == 3 => compare(&args[1], &args[2]),
         "speed" if args.len() == 3 => speed(&args[1], &args[2]),
         "pass" if args.len() == 2 => pass::pass(&args[1]),
-        "look" if args.len() == 2 => {
-            if !pass::look(&args[1]) {
+        "look" if args.len() == 2 || args.len() == 3 => {
+            if !pass::look(&args[1], if args.len() == 3 { Some(args[2].as_str()) } else { None }) {
                 std::process::exit(1);
             }
         }
@@ -345,6 +357,6 @@ fn main() {
                 println!("{}{}: {}", b.name, s, b.about);
             }
         }
-        _ => stop("show PATCH | play PATCH PRESET SCENARIO DIR [alone=STEP] [KNOB=VALUE ...] | compare A.wav B.wav | speed PATCH PRESET | pass DIR | look FILE.wav | blocks | check"),
+        _ => stop("show PATCH | play PATCH PRESET SCENARIO DIR [alone=STEP] [KNOB=VALUE ...] | compare A.wav B.wav | speed PATCH PRESET | pass DIR | look FILE.wav [LOG] | blocks | check"),
     }
 }

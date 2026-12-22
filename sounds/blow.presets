@@ -1,0 +1,70 @@
+preset swing_fists
+label A fist through the air
+air 0.45
+air_hz 520
+air_len 0.17
+
+preset swing_bat
+label A bat
+air 1
+air_hz 420
+air_len 0.3
+
+preset swing_blade
+label A knife or a hatchet
+air 0.6
+air_hz 1300
+air_len 0.18
+
+preset hit_blunt
+label Fists or a bat on a body
+thud 0.9
+smack 0.8
+smack_hz 900
+bone 0.25
+level 0.8
+
+preset hit_blade
+label A blade in a body
+thud 0.5
+thud_hz 105
+smack 0.7
+smack_hz 1900
+wet 0.8
+level 0.75
+
+preset hit_bullet
+label A bullet in a body
+thud 0.8
+thud_hz 120
+smack 1.1
+smack_hz 1400
+wet 0.6
+level 0.8
+
+preset hit_car
+label A body on the front of a car
+thud 1.3
+thud_hz 62
+smack 0.6
+smack_hz 700
+metal 0.9
+level 1
+
+preset bitten
+label The player is struck or bitten
+thud 1
+thud_hz 72
+smack 0.7
+smack_hz 750
+wet 0.5
+level 0.54
+
+preset falls
+label A body falls to the ground
+thud 0.8
+thud_hz 58
+smack 0.35
+smack_hz 500
+again 1
+level 0.7

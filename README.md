@@ -147,6 +147,10 @@ three.js game by the same author, used here with permission.
   variant, the height-field layers with their real constants, biome weights, town and road-lattice
   placement, building lots, lake placement and shape, tree kinds, and ground colouring. About
   31,000 samples agree exactly or to within 1e-12.
+  (Since then a lake also keeps off the roads between towns, the grid streets and the building lots, which the original lets it
+  cover: one that would lie on any slides to dry ground in its own region, or is left out: `tools/check-lakes.sh`;
+  `tools/check-golden.sh` compares the lakes as the original rolls them. Roads are wider than the original's too:
+  a lane is 3.9 m where it was 2.9 m, for a car of 2.7 m, and the houses of the grid towns stand 1 m farther back.)
 - **Simplified or original to this example:** tree and rock scatter rules, house shapes, lake beds,
   water shading, and roads draped on the terrain instead of cut into it.
 - **Not ported:** swamp pools, sea and coast, the game's newer simplex-based terrain, organic towns,
@@ -384,8 +388,8 @@ biplane stands on the apron: walk up, press `F` to board, and fly.
   frame is exactly what it was, and the software renderer does not have it. Pictures: [a street](docs/look-street.png),
   [night](docs/look-night.png), [the crowd](docs/look-people.png), [from the air](docs/look-air.png), [clouds at sunset](docs/look-clouds.png). To try all of it on Windows:
   `tools\fly.cmd FANG_VK_LOOK=1 FANG_CARS=1 FANG_HOUSES=1`.
-- **Sound** (worldvk with `FANG_VK_SOUND=1`; the two launch scripts set it; heard on Windows): the car's engine and tyres, the aeroplanes and the
-  wind, synthesised from the text files in `sounds/`, each heard from where it is ([docs/design/audio.md](docs/design/audio.md)).
+- **Sound** (worldvk with `FANG_VK_SOUND=1`; the two launch scripts set it; heard on Windows): the car's engine and tyres, the aeroplanes, the
+  wind and footsteps, and in survival shots, blows, doors, hands and the zombies' voices, synthesised from the text files in `sounds/`, each heard from where it is ([docs/design/audio.md](docs/design/audio.md)).
 - **The console** (worldvk's window, with or without the look; `examples/worldvk/src/console.rs`): F1 or the key left of 1 opens a line for
   commands: `tp town` (`tp town 2`: the second nearest), `tp airfield` (beside the plane, which comes along), `tp car` (beside the nearest parked car), `tp spawn`, `tp X Y`, `tp back`,
   `towns`, `where`, `time 21:30`, `help`. Escape closes it. `FANG_CMD="tp town; time 21:00"` runs commands at the start, also offscreen.
@@ -632,8 +636,7 @@ node bridge/snapshot.mjs --frames 120 --keys 0x10 --out shot.png -- <game comman
   (`examples/rules/`) is not used by the game yet.
 - Asteroids: clearing a wave has never been observed in testing, collisions are sphere-only, and
   there is no sound.
-- World: no level of detail beyond fog and the chunk ring (the Vulkan build has the distant-terrain pass for the ground and, with `FANG_VK_TREES=1`, stand-in trees out to 24 km, houses out to 12 km and roads, runways and aprons as flat strips out to 6 and 12 km, and lakes with their lobes, though the ripple of their shores only comes with the chunks), relief is gentle, an occasional house
-  stands on a lake shore, and roads draped on the terrain show faint
+- World: no level of detail beyond fog and the chunk ring (the Vulkan build has the distant-terrain pass for the ground and, with `FANG_VK_TREES=1`, stand-in trees out to 24 km, houses out to 12 km and roads, runways and aprons as flat strips out to 6 and 12 km, and lakes with their lobes, though the ripple of their shores only comes with the chunks), relief is gentle, and roads draped on the terrain show faint
   streaks where they fight with the ground for depth.
 - Without the Vulkan backend it is a CPU rasterizer streaming raw frames to a canvas. That will not compete with a GPU renderer;
   the interesting results are the build, generation and proof numbers.

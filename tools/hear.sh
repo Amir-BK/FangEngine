@@ -1,6 +1,6 @@
 #!/bin/bash
 # Renders the sounds of sounds/*.patch without a sound device: WAV files, a picture of each and measurements as text, in build/hear/.
-#   bash tools/hear.sh                                 every preset of the motors, tyres and wind in what suits it, and a pass-by in stereo
+#   bash tools/hear.sh                                 every preset of every patch in what suits it, and a pass-by in stereo
 #   bash tools/hear.sh play motor pickup drive         one of them; also  alone=STEP  and  KNOB=VALUE ...
 #   bash tools/hear.sh show motor | blocks | check | speed motor car | compare build/hear/A.wav build/hear/B.wav
 #   bash tools/hear.sh look FILE.wav                   a stereo recording of the world (FANG_VK_SOUND_WAV): loudness, sides, holes, clicks
@@ -75,6 +75,16 @@ play_all() {
   for s in tyres:car:road tyres:car:grass tyres:car:sand tyres:car:mud tyres:aeroplane:road wind:open:air; do
     "$bin" play ${s//:/ } "$dir" > "$dir/${s//:/-}.txt" & pids+=($!)
   done
+  # what is played once: four takes of each; one job a patch, and a step on each kind of ground
+  for m in gun door blow handling voice step; do {
+    st=0
+    for s in $(sed -n 's/^preset //p' sounds/$m.presets); do
+      if [ $m = step ]; then
+        for g in road=0 road=1 wood=1 sand=1 mud=1 water=1; do "$bin" play step $s takes "$dir" $g > "$dir/step-$s-${g/=/}.txt" || st=1; done
+      else "$bin" play $m $s takes "$dir" > "$dir/$m-$s-takes.txt" || st=1; fi
+    done
+    exit $st; } & pids+=($!)
+  done
   { "$bin" pass "$dir" && "$bin" look "$dir/pass.wav"; } > "$dir/pass.txt" & pids+=($!)   # through the mixer, in stereo
   for p in "${pids[@]}"; do wait "$p" || status=1; done
   return $status
@@ -97,5 +107,5 @@ if [ $# -gt 0 ]; then
 fi
 status=0
 play_all build/hear-rustc "$O" || status=1
-for f in "$O"/motor*-*-*.txt "$O"/tyres-*.txt "$O"/wind-*.txt "$O"/pass.txt; do echo "$(basename "$f" .txt): $(grep '^whole' "$f")"; grep -h '^FAIL\|^warn' "$f" || true; done
+for f in "$O"/motor*-*-*.txt "$O"/tyres-*.txt "$O"/wind-*.txt "$O"/{gun,door,blow,handling,voice,step}-*.txt "$O"/pass.txt; do echo "$(basename "$f" .txt): $(grep '^whole' "$f")"; grep -h '^FAIL\|^warn' "$f" || true; done
 exit $status

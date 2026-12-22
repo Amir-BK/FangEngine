@@ -1,0 +1,65 @@
+patch handling
+about What hands do: up to three clicks of metal, a row of rounds pushed in one by one, cloth, and a thing that is put down.
+once  3
+
+knob  click1     0         0..2     A click,
+knob  at1        0    s    0..2.6       when,
+knob  hz1        2600 Hz   300..8000    and its pitch
+knob  click2     0         0..2
+knob  at2        0.2  s    0..2.6
+knob  hz2        2000 Hz   300..8000
+knob  click3     0         0..2
+knob  at3        0.4  s    0..2.6
+knob  hz3        1600 Hz   300..8000
+knob  row        0         0..2     Rounds pushed in,
+knob  row_rate   2    Hz   0.5..6       so many a second,
+knob  row_from   0.3  s    0..2         from here
+knob  row_len    1.5  s    0.1..2.6     for so long
+knob  cloth      0         0..2     Rustling
+knob  cloth_len  0.3  s    0.05..2.8
+knob  put        0         0..2     Something put down
+knob  put_hz     180  Hz   40..800
+knob  level      1         0..4     Loudness
+
+vary    = chance  low=0.94 high=1.07 seed=5
+white   = noise   seed=1
+other   = noise   seed=2
+
+# a click is a hard edge and what it makes ring
+e1      = envelope at=at1 decay=0.02
+e2      = envelope at=at2 decay=0.024
+e3      = envelope at=at3 decay=0.03
+c1      = white*e1
+c2      = white*e2
+c3      = white*e3
+a1      = bandpass in=c1 hz=hz1*vary q=10
+b1      = bandpass in=c1 hz=0.41*hz1*vary q=5
+a2      = bandpass in=c2 hz=hz2*vary q=10
+b2      = bandpass in=c2 hz=0.41*hz2*vary q=5
+a3      = bandpass in=c3 hz=hz3*vary q=10
+b3      = bandpass in=c3 hz=0.41*hz3*vary q=5
+metal   = click1*(a1+b1) + click2*(a2+b2) + click3*(a3+b3)
+
+# rounds: each slides and snaps
+while   = envelope at=row_from hold=row_len decay=0.05
+beat    = pulse    hz=row_rate*vary width=0.3
+edges   = highpass in=beat hz=1500
+round1  = bandpass in=edges hz=2300*vary q=9
+round2  = bandpass in=edges hz=1040*vary q=5
+rounds  = row*while*(1.6*round1+1.4*round2)
+
+# cloth: it comes and goes as a hand moves
+moves   = drift    seconds=0.09 seed=3
+folds   = clamp(0.35+0.9*moves, 0, 1.2)
+wraps   = envelope attack=0.04 hold=max(0,cloth_len-0.1) decay=0.25
+fabric  = bandpass in=other hz=vary*(2300+900*moves) q=0.7
+rustle  = 0.35*cloth*folds*wraps*fabric
+
+lands   = envelope attack=0.001 decay=0.09
+wood    = bandpass in=white*lands hz=put_hz*vary q=2.5
+wood2   = bandpass in=white*lands hz=2.6*put_hz*vary q=4
+sets    = put*(1.5*wood+0.9*wood2)
+
+ends    = envelope hold=2.75 decay=0.2
+whole   = level*ends*(metal+rounds+rustle+sets)
+out     = highpass in=whole hz=40

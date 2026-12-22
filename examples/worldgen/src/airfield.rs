@@ -24,7 +24,7 @@ use crate::rng::MixRng;
 use crate::roads::{build_lattice, floor_div, organic_radius, town_at, Town, TownCache, LAND_MIN_X, OMT, OMT_F, TOWN_REGION, VILLAGE, WN};
 use crate::terrain::{altitude_with, rect_distance};
 use crate::water::{cos64, sin64};
-use crate::zones::{lake_for_region, Lake, LakeCache, REGION};
+use crate::zones::{lake_with, Lake, LakeCache, REGION};
 
 pub const HALF_LEN: f64 = 10000.0; // 600 m runway
 pub const HALF_WID: f64 = 665.0; // 40 m wide
@@ -568,14 +568,14 @@ fn seg_rect_distance(u1: f64, v1: f64, u2: f64, v2: f64, r: &[f64; 4]) -> f64 {
 }
 
 // Lakes (centre and radius) of the regions near a box, with the radius the shape can reach.
-fn lakes_around(seed: &Seed, x0: f64, y0: f64, x1: f64, y1: f64, out: &mut Vec<(i32, i32, Lake)>) {
+fn lakes_around(seed: &Seed, towns: &mut TownCache, x0: f64, y0: f64, x1: f64, y1: f64, out: &mut Vec<(i32, i32, Lake)>) {
     let i0 = ((x0 - 17000.0) / REGION).floor() as i32;
     let i1 = ((x1 + 17000.0) / REGION).floor() as i32;
     let j0 = ((y0 - 17000.0) / REGION).floor() as i32;
     let j1 = ((y1 + 17000.0) / REGION).floor() as i32;
     for j in j0..(j1 + 1) {
         for i in i0..(i1 + 1) {
-            if let Some(l) = lake_for_region(seed, i, j) {
+            if let Some(l) = lake_with(seed, towns, i, j) {
                 out.push((i, j, l));
             }
         }
@@ -719,7 +719,7 @@ fn search(job: &mut Job, seed: &Seed, towns: &mut TownCache, lakes: &mut LakeCac
         }
     }
     while job.next < r.tries {
-        if b.out() || try_site(job, seed, lakes, r, tcx, tcy, rt, &others, b) == MORE {
+        if b.out() || try_site(job, seed, towns, lakes, r, tcx, tcy, rt, &others, b) == MORE {
             return MORE;
         }
         job.next += 1;
@@ -796,7 +796,7 @@ fn search(job: &mut Job, seed: &Seed, towns: &mut TownCache, lakes: &mut LakeCac
             job.tried = Vec::new();
             job.n = 0;
         }
-        if !job.scan.gather(seed, towns, job.mode == 1, b) || track_line(job, seed, lakes, far, b) == MORE {
+        if !job.scan.gather(seed, towns, job.mode == 1, b) || track_line(job, seed, towns, lakes, far, b) == MORE {
             return MORE;
         }
         job.mode += 1;
@@ -806,7 +806,7 @@ fn search(job: &mut Job, seed: &Seed, towns: &mut TownCache, lakes: &mut LakeCac
 }
 
 // One try of a pass: a site from the seed, and into the candidates if it is on land, clear of towns and water, and flat enough.
-fn try_site(job: &mut Job, seed: &Seed, lakes: &mut LakeCache, r: &Rules, tcx: f64, tcy: f64, rt: f64, others: &Vec<[f64; 3]>, b: &mut Budget) -> i32 {
+fn try_site(job: &mut Job, seed: &Seed, towns: &mut TownCache, lakes: &mut LakeCache, r: &Rules, tcx: f64, tcy: f64, rt: f64, others: &Vec<[f64; 3]>, b: &mut Budget) -> i32 {
     let t = job.town;
     let i = job.next;
     let mut k = seed.key();
@@ -883,7 +883,7 @@ fn try_site(job: &mut Job, seed: &Seed, lakes: &mut LakeCache, r: &Rules, tcx: f
     }
     // lakes: none near the strip; and the water's distance (a circle's worth) for the altitude
     let mut around: Vec<(i32, i32, Lake)> = Vec::new();
-    lakes_around(seed, bx0, by0, bx1, by1, &mut around);
+    lakes_around(seed, towns, bx0, by0, bx1, by1, &mut around);
     let wet = water_conflict(seed, lakes, &around, &pts, 2450.0, &mut job.lake, b);
     if wet != NO {
         return if wet == MORE { MORE } else { NO };
@@ -917,9 +917,9 @@ fn try_site(job: &mut Job, seed: &Seed, lakes: &mut LakeCache, r: &Rules, tcx: f
 }
 
 // The track of mode `job.mode` from `far`, over the gathered road segments (MORE, or done, with or without a track).
-fn track_line(job: &mut Job, seed: &Seed, lakes: &mut LakeCache, far: (f64, f64), b: &mut Budget) -> i32 {
+fn track_line(job: &mut Job, seed: &Seed, towns: &mut TownCache, lakes: &mut LakeCache, far: (f64, f64), b: &mut Budget) -> i32 {
     let mut around: Vec<(i32, i32, Lake)> = Vec::new();
-    lakes_around(seed, far.0 - 15000.0, far.1 - 15000.0, far.0 + 15000.0, far.1 + 15000.0, &mut around);
+    lakes_around(seed, towns, far.0 - 15000.0, far.1 - 15000.0, far.0 + 15000.0, far.1 + 15000.0, &mut around);
     while job.tried.len() < job.scan.segs.len() {
         job.tried.push(false);
     }
