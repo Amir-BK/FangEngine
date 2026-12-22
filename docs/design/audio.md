@@ -1,6 +1,7 @@
 # Sound: patches that agents write and people tune
 
-Status: step 1 is built ("As built" at the end); the owner listened on 2026-12-22 and finds it fine. Steps 2 to 4 are a proposal.
+Status: step 1 is built and the owner, who listened on 2026-12-22, finds it fine. Step 3 is built and not yet listened to (both "As built" at the end).
+Steps 2 and 4 are a proposal.
 
 Fang can already play blips: `rattlib/src/synth.rs` renders tones and `fangsound` sends mono samples to Windows. It cannot make a sound that
 follows the game (an engine, wind, tyres), has no filters and no position, and the world (`worldvk`) is silent. This adds that.
@@ -140,7 +141,7 @@ None of them holds up step 1.
 
 ## As built: step 1
 
-`bash tools/hear.sh` builds and renders all 18 sounds (two motors, three vehicles, three scenarios) into `build/hear/`: WAV, spectrum picture and
+`bash tools/hear.sh` builds and renders all 18 sounds (two motors, three vehicles, three scenarios; since step 3 also tyres, wind and a pass-by) into `build/hear/`: WAV, spectrum picture and
 text. `hear.sh play motor pickup drive`, `... 3000@1` for steady revs and load, `alone=STEP`, `KNOB=VALUE`; `show`, `blocks`, `compare`, `speed`.
 
 - **`fangsynth/`** (`patch.rs` the reader, `voice.rs` the blocks), `sounds/motor.patch` (B), `sounds/motor_old.patch` (A), a `.presets` file each,
@@ -163,4 +164,26 @@ The sound follows, but it can only be hurried. A softer sound needs a slower car
 
 The survival design's "Sound of the world" still plans the old `synth.rs`; it should use patches instead.
 
-Not done: `keep` is read and shown, but nothing yet stops a change to such a value (step 2, with approve). `dash.rs` on `surv-dash` still has its own gears.
+Not done: `keep` is read and shown, but nothing yet stops a change to such a value (step 2, with approve).
+
+## As built: step 3
+
+`FANG_VK_SOUND=1` in `worldvk` (off by default; `tools\fly.cmd` and `tools\survive.cmd` set it). `tp car` in the console (F1) goes to the nearest parked car.
+
+- **What is heard** is a list made once a frame by `worldlib/src/sounding.rs`, which only reads the game: the driven car's engine and tyres, the
+  player's aeroplane and its wheels, the three nearest others within 2.5 km, and the air (a breeze that grows with height, leaves near the
+  ground, the rush of speed, less of it all in a house or a cockpit). Parked cars and zombies are silent.
+- **The mixer** (`fangsynth/src/mix.rs`) starts, moves, fades and ends the voices from that list: loudness as 1/distance, left and right, high
+  notes lost with distance, Doppler from the simulated speeds (a camera that jumps does not make one), one limiter for both sides.
+- **A thread of its own** has the mixer and the device from the start, instead of the frame loop first: it was as short, and a late frame cannot leave a
+  hole. Offscreen there is no thread: a frame mixes its own time, so a scripted run gives the same samples again.
+- **Tyres and wind** are `sounds/tyres.patch` (after ZombieGame's `wheels.ck` and `wheel-sim.js`: asphalt, grass, sand, mud, the joints of a road, squeal and scrub) and
+  `sounds/wind.patch`. Concrete is not told from asphalt. Loudness was set by the numbers: tyres under the engine, a skid over it.
+- **The dials** of the car read the engine that is heard. The car drives exactly as before: nothing reads the drivetrain but dials and sound.
+- **Checked:** `tools/hear-world.sh` records a drive, a flight in the cockpit and a take-off seen from the ground with other aeroplanes, and fails on a hole or a click.
+  How sharp its eye for clicks is was measured by cutting 5 ms out of recordings at 40 places: about four in five are found. On native Windows in a
+  hidden window (so the device got silence, at the same pace): two runs with a drive in them, two flights with `fly.cmd` and everything on, and two drives with
+  `survive.cmd`, 14 to 22 s each: `ran_dry=0` in all six, never less than 52 ms ahead, while single frames took up to 44 ms.
+- **Cost:** at most about 4.3% of a core (five engines, two sets of tyres, two winds), added up from `hear.sh speed`.
+
+At its top speed the car sits at the red line, 5200 rpm, as in the listening test of step 1. If that tires the ear, the last number of `TOPS` in `drivetrain.rs` makes the fourth gear longer.

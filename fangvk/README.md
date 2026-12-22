@@ -223,6 +223,13 @@ A full-screen "far terrain" pass that ray-marches a height map and a colour map 
 - **Text.** fang's 5x7 pixel font, as without the look, at whole-number sizes; `text.vert`/`text.frag` draw its pixels as flat rectangles over the finished picture, after the colour grade. `hud_label` adds a dark rim and can fade, and `hud_triangle` draws a triangle with its own colour and cover at each corner (the dials of worldvk's dash.rs). worldvk's words are white and light grey on purpose, and red only for a stall, a crash or being overrun.
 - **Time of day.** `Gpu::look_day(Some(&block))` before `begin_frame` switches the look to the light of that block (`DAY_FLOATS` floats: sun, moon, the hour's colours, the driven car and up to `DAY_LAMPS` = 48 lamps; `night.glsl` names them), `look_day(None)` back. These are other shader variants (`TIME_*` in `spv.rs`, `-DLK_TIME`) and pipelines, made at the first use, so a program that never calls it draws what it drew before. `env.light_dir` is then the direction of the shadows (the sun or the moon). A thing with `MAT_LIT` shines at night (`night_scene.glsl`): window glass of the palette's blue, `MAT_LAMP` (lamp glass), and any other colour on the driven car (its lamps).
 
+## Sound
+
+`FANG_VK_SOUND=1` (off by default): engines, tyres and wind, in stereo, placed where they are ([docs/design/audio.md](../docs/design/audio.md)). It is
+in `examples/worldvk/src/sound.rs`, and needs the folder `sounds/` where the program starts, or `FANG_VK_SOUNDS=folder`. In a window it is heard on
+Windows only; `FANG_SOUND_VOLUME=0..1` sets the loudness and `FANG_SOUND_LOG=1` says at the end whether the device ever ran dry. Offscreen,
+`FANG_VK_SOUND_WAV=file` records the run (`tools/hear-world.sh`). `FANG_VK_SOUND_LOG=1` prints what is heard, once a second.
+
 ## Distant trees
 
 `FANG_VK_TREES=1` in `worldvk` (needs `FANG_VK_FAR=1`, off by default; with it off every frame is what it was) continues the forest beyond the chunks with stand-in trees standing on the far terrain. `FANG_VK_TREES_KM=k` is the radius (default 24, 0.5 to 32; houses and roads stay at 12 unless it is set, and go to at most 16) and `FANG_VK_TREES_RATE=n` the tiles built in a frame (default 2; the host builds 60 a frame while it fills the view before a scripted or measured run). The placement is `worldlib/src/farforest.rs` (the stand-ins stand where the chunks put their trees: the same spots, rolls and rules about roads and lot pads; airfields kept clear; water and the tree line on the chunk's own mesh in the band within 1.5 km, from the far map and only close beyond it, and organic towns bare only beyond 4 km, as `examples/treecheck` counts), the tile bookkeeping `worldvk/src/trees.rs`; this crate has the pipeline.
