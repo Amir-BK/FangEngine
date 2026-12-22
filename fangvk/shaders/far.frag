@@ -98,11 +98,12 @@ float raw_height(ivec2 i) {
     return v * g_span - g_zero;
 }
 
-// How much of the pixel at p is water (x) and how far from the shore it is, 0 the pale rim to 1 the deep (y); `px` the pixel's size there. Round a lake the map's heights are LAKE_BASIN * (q - LAKE_SHORE),
+// How much of the pixel at p is water (x), how far from the shore it is, 0 the pale rim to 1 the deep (y), and the height over the water in
+// basins (z, for the look's sand round the lake); `px` the pixel's size there. Round a lake the map's heights are LAKE_BASIN * (q - LAKE_SHORE),
 // q = (d^2 - R^2) / texel^2 with d the distance to the lake's centre and R the radius of its water (worldlib::farmap). The bilinear value
 // of the four texels is above that quadratic by exactly u(1-u) + v(1-v) texels^2, so taking that off gives the disc back from the 60 m
 // texels. Dry land is never below zero, which leaves it at least LAKE_BASIN / 4 above the threshold: more than the soft edge reaches.
-vec2 water(vec2 p, float px) {
+vec3 water(vec2 p, float px) {
     vec2 t = p / g_texel - 0.5;
     ivec2 i = ivec2(floor(t));
     vec2 f = t - floor(t);
@@ -113,7 +114,7 @@ vec2 water(vec2 p, float px) {
     float v = mix(mix(a, b, f.x), mix(c, d, f.x), f.y) + LAKE_BASIN * (LAKE_SHORE - f.x * (1.0 - f.x) - f.y * (1.0 - f.y));
     vec2 slope = vec2(mix(b - a, d - c, f.y), mix(c - a, d - b, f.x)) - LAKE_BASIN * (1.0 - 2.0 * f);
     float soft = clamp(length(slope) / g_texel * px, 1.0e-4, 0.5 * LAKE_BASIN);
-    return vec2(clamp(0.5 - v / soft, 0.0, 1.0), smoothstep(0.05, 0.3, -v / LAKE_BASIN));
+    return vec3(clamp(0.5 - v / soft, 0.0, 1.0), smoothstep(0.05, 0.3, -v / LAKE_BASIN), v / LAKE_BASIN);
 }
 
 // A little ground detail that the 60 m texels cannot hold: value noise, used to roughen the shading normal on slopes and to vary the colour.
@@ -296,7 +297,7 @@ void main() {
     float keep = (1.0 - smoothstep(30.0, 63.0, ground(p.xz))) * (1.0 - smoothstep(0.15, 0.4, steep));
     col = mix(col, v9.yzw, tex.a * ramp * 0.55 * keep);
     // water: flat, deep with a pale rim, as the chunks colour it
-    vec2 lake = water(p.xz, t * pixel);
+    vec3 lake = water(p.xz, t * pixel);
     float wet = lake.x;
 #ifndef LOOK
 // (in the look the water is put in by its own light below, and v[13] holds the eye and the time)
@@ -327,10 +328,15 @@ void main() {
     vec3 w = at + (p - o);
     float clouds = lk_cloud_shade(w, light);
     vec3 lcol = lk_ground(lk_linear(col), w.xz, length(p - o) / 700.0) * (lk_sun(light) * (diff * sh * clouds) + lk_ambient(n));
+    // the wet sand round the water, as the chunks have it (dry flat land is never below 0.25, see water())
+    float sand = (1.0 - smoothstep(0.02, 0.16, lake.z)) * (1.0 - wet);
+    if (sand > 0.0) {
+        lcol = mix(lcol, lk_water_bed(w.xz, t * pixel / max(-ray.y, 0.05)) * (lk_sun(light) * (diff * sh * clouds) + lk_ambient(n)), sand);
+    }
     if (wet > 0.0) {
         // the chunks' water (look.glsl), with every ripple too small to see
         vec3 up = vec3(0.0, 1.0, 0.0);
-        lcol = mix(lcol, lk_water_light(lk_water_albedo(lake.y), up, ray, light, sh * clouds, w, 1.0), wet);
+        lcol = mix(lcol, lk_water_light(lk_water_albedo(0.3 + 0.7 * lake.y), up, ray, light, sh * clouds, w, 1.0), wet);
     }
     col = lk_finish(lk_haze(lcol, p - o, light, v6.w, v7.w));
     col = mix(col, sky, smoothstep(0.9 * radius, radius, length((p - o).xz)));

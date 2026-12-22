@@ -107,7 +107,7 @@ vec3 water(vec3 pos, vec3 w, vec3 view, vec3 l, float pixel) {
     vec3 col = lk_water_light(albedo, n, view, l, sun, w, lost);
     // foam: a broken line at the edge and a fainter one a little out that comes and goes
     float line = smoothstep(-0.2, 0.6, in_water) * (1.0 - smoothstep(0.9, 2.2, in_water));
-    float swell = abs(fract(t / 9.0 + lk_noise(p, 0.5)) * 2.0 - 1.0);
+    float swell = abs(fract(t / 8.0 + lk_noise(p, 0.5)) * 2.0 - 1.0);
     float outer = smoothstep(2.2, 3.2, in_water) * (1.0 - smoothstep(3.4, 4.6, in_water)) * swell;
     float froth = smoothstep(0.45, 0.62, mix(0.5, lk_noise(p + vec2(-0.125, 0.0625) * t, 4.0), clamp(1.6 - 3.2 * pixel * 4.0, 0.0, 1.0)) * 0.6 + 0.4 * fine);
     float foam = (line + 0.4 * outer) * froth * (1.0 - smoothstep(0.02, 0.2, pixel)) * (1.0 - smoothstep(20.0, 90.0, shore));

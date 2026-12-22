@@ -169,7 +169,7 @@ vec3 lk_noised(vec2 p, float freq) {
 // 4096 period), `drift` is in sixteenths (see Gpu::look_time). A layer whose cells near a few pixels fades out and is counted in `lost`.
 vec2 lk_ripple(vec2 p, mat2 turn, float freq, vec2 drift, float t, float amp, float pixel, inout float lost) {
     float size = length(turn[0]);
-    float shown = clamp(0.4 / (freq * size * pixel) - 0.4, 0.0, 1.0);
+    float shown = clamp(0.25 / (freq * size * pixel) - 0.5, 0.0, 1.0);
     lost += 0.25 * (1.0 - shown);
     if (shown <= 0.0) {
         return vec2(0.0);
@@ -212,9 +212,9 @@ vec3 lk_water_light(vec3 albedo, vec3 n, vec3 view, vec3 l, float sun, vec3 at, 
     col = mix(col, lk_water_sky(r, l, at), fresnel);
     if (sun > 0.0) {
         vec3 h = normalize(l - view);
-        float gloss = mix(700.0, 110.0, lost);
+        float gloss = mix(1500.0, 110.0, lost);
         float f = 0.02 + 0.98 * pow(1.0 - max(dot(-view, h), 0.0), 5.0);
-        col += light * (sun * f * (gloss + 8.0) * 0.045 * pow(max(dot(n, h), 0.0), gloss));
+        col += light * (sun * f * (gloss + 8.0) * mix(0.016, 0.045, lost) * pow(max(dot(n, h), 0.0), gloss));
     }
     return col;
 }
