@@ -13,7 +13,7 @@ const BROWSERS = [
   '/usr/bin/google-chrome',
   '/usr/bin/chromium',
 ];
-const TYPES = { '.html': 'text/html', '.mjs': 'text/javascript', '.js': 'text/javascript', '.wasm': 'application/wasm', '.css': 'text/css' };
+const TYPES = { '.html': 'text/html', '.mjs': 'text/javascript', '.js': 'text/javascript', '.wasm': 'application/wasm', '.css': 'text/css', '.json': 'application/json' };
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -83,6 +83,14 @@ export async function openBrowser(width, height, { keep = null } = {}) {
     if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description || r.exceptionDetails.text);
     return r.result.value;
   };
+  const goto = async (url) => {
+    await send('Page.navigate', { url });
+    for (let i = 0; i < 300; i++) {
+      if (await evaluate(`location.href === ${JSON.stringify(url)} && document.readyState === 'complete'`).catch(() => false)) return;
+      await sleep(50);
+    }
+    throw new Error(`${url} does not load`);
+  };
   const close = async () => {
     const over = new Promise((r) => child.on('exit', r));
     await send('Browser.close').catch(() => {});
@@ -97,5 +105,5 @@ export async function openBrowser(width, height, { keep = null } = {}) {
       }
     }
   };
-  return { send, evaluate, log, goto: (url) => send('Page.navigate', { url }), close };
+  return { send, evaluate, log, goto, close };
 }
