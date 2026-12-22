@@ -5,7 +5,9 @@
 // Around a few places (two grid towns, one of them by lakes, a hamlet in open country, the airfield), with grid and with organic towns,
 // relief on as in the flights: the real boxes are the collision volumes of the far variant of 7 x 7 chunks, the colours are those of the
 // house specs the chunks draw from, and the stand-ins are unpacked here as tree.vert's house mode unpacks them. Printed for each place are
-// the counts (without a stand-in, stand-ins with no real house) and the largest differences.
+// the counts (without a stand-in, stand-ins with no real house), the largest differences and the stand-ins whose chunk (the one build_tile
+// names, which worldvk hides them with) does not draw their house: none may. A hangar's stand-in door is also compared with the one of the
+// chunk's (detailed) mesh: its four corners must be there.
 
 use worldgen::colour::Look;
 use worldgen::roads::{floor_div, region_of, town_at, OMT};
@@ -62,6 +64,33 @@ fn unpack(t: &TreeInst, ox: f64, oy: f64, roofs: &[[u8; 3]; 4]) -> Block {
         gap: ((px & 15) | ((pz & 3) << 4)) as f64 * GAP_STEP,
         hangar: big,
     }
+}
+
+// Does the chunk's mesh have the box's eaves: a vertex at the eaves' height at each of the four corners?
+fn drawn_by(verts: &[fang::math::Vec3], chunk: (i32, i32), b: &Block) -> bool {
+    let near = if b.hangar { 80.0 } else { 30.0 };
+    let n = (b.dx * b.dx + b.dy * b.dy).sqrt();
+    let (ax, ay) = (b.dx / n * b.along * 0.5, b.dy / n * b.along * 0.5);
+    let (cx, cy) = (-b.dy / n * b.across * 0.5, b.dx / n * b.across * 0.5);
+    [(1.0, 1.0), (1.0, -1.0), (-1.0, 1.0), (-1.0, -1.0)].iter().all(|s| {
+        let x = b.x + s.0 * ax + s.1 * cx - chunk.0 as f64 * 1000.0;
+        let y = b.y + s.0 * ay + s.1 * cy - chunk.1 as f64 * 1000.0;
+        verts.iter().any(|v| (v.x as f64 * 100.0 - x).abs() < near && (v.z as f64 * 100.0 - y).abs() < near && (v.y as f64 * 100.0 - b.top).abs() < 30.0)
+    })
+}
+
+// Is the hangar stand-in's door (house_shape in worldvk's trees.rs: 0.7 of the length, floor + 10 to floor + 160, 2 units in front of
+// the +z wall) in the chunk's mesh?
+fn door_drawn(verts: &[fang::math::Vec3], chunk: (i32, i32), b: &Block) -> bool {
+    let n = (b.dx * b.dx + b.dy * b.dy).sqrt();
+    let (ux, uy) = (b.dx / n, b.dy / n);
+    [(1.0, 10.0), (1.0, 160.0), (-1.0, 10.0), (-1.0, 160.0)].iter().all(|s| {
+        let a = s.0 * 0.35 * b.along;
+        let c = b.across * 0.5 + 2.0;
+        let x = b.x + ux * a - uy * c - chunk.0 as f64 * 1000.0;
+        let y = b.y + uy * a + ux * c - chunk.1 as f64 * 1000.0;
+        verts.iter().any(|v| (v.x as f64 * 100.0 - x).abs() < 20.0 && (v.z as f64 * 100.0 - y).abs() < 20.0 && (v.y as f64 * 100.0 - b.floor - s.1).abs() < 3.0)
+    })
 }
 
 #[derive(Default)]
@@ -149,9 +178,11 @@ fn main() {
 
             // the real boxes whose middle is in the square, each from the chunk its middle is in
             let mut real: Vec<Block> = Vec::new();
+            let mut meshes = Vec::new(); // each chunk's vertices (renderer units, from its corner)
             for cy in c0.1..(c0.1 + SIDE) {
                 for cx in c0.0..(c0.0 + SIDE) {
                     let ch = chunk::build(&seed, &mut world.cache, &look, &world.pal, cx, cy, false);
+                    meshes.push(((cx, cy), ch.land.positions.clone()));
                     let ctx = Ctx::new(&seed, &mut world.cache, cx, cy);
                     let mut specs = Vec::new();
                     for k in 0..ctx.nlots {
@@ -184,12 +215,30 @@ fn main() {
             }
             // the stand-ins of every tile that can hold one of them
             let mut stand: Vec<Block> = Vec::new();
+            let mut elsewhere = 0u32;
+            let mut looked = 0u32;
+            let mut doors = 0u32; // hangar stand-ins whose door is where the chunk's is
             for ty in ((y0 - MARGIN_GU) / TILE_GU).floor() as i32..=((y1 + MARGIN_GU) / TILE_GU).floor() as i32 {
                 for tx in ((x0 - MARGIN_GU) / TILE_GU).floor() as i32..=((x1 + MARGIN_GU) / TILE_GU).floor() as i32 {
                     let mut out = Vec::new();
-                    build_tile(&seed, &mut world.cache, &baker.front, &world.pal, tx, ty, &mut out);
-                    for t in out.iter() {
-                        stand.push(unpack(t, tx as f64 * TILE_GU, ty as f64 * TILE_GU, &roofs));
+                    let mut owners = Vec::new();
+                    build_tile(&seed, &mut world.cache, &baker.front, &world.pal, tx, ty, &mut out, &mut owners);
+                    for (k, t) in out.iter().enumerate() {
+                        let u = unpack(t, tx as f64 * TILE_GU, ty as f64 * TILE_GU, &roofs);
+                        let owner = (tx * 8 + (owners[k] % 8) as i32, ty * 8 + (owners[k] / 8) as i32);
+                        if u.hangar && meshes.iter().any(|m| m.0 == owner) {
+                            let full = chunk::build(&seed, &mut world.cache, &look, &world.pal, owner.0, owner.1, true);
+                            if door_drawn(&full.land.positions, owner, &u) {
+                                doors += 1;
+                            }
+                        }
+                        if let Some(m) = meshes.iter().find(|m| m.0 == owner) {
+                            looked += 1;
+                            if !drawn_by(&m.1, owner, &u) {
+                                elsewhere += 1;
+                            }
+                        }
+                        stand.push(u);
                     }
                 }
             }
@@ -241,7 +290,7 @@ fn main() {
                 }
             }
             println!(
-                "{} {} ({:.0}, {:.0}): {} houses, {} hangars, {} without a stand-in, {} stand-ins too many; worst: position {:.0} units, width/depth {:.0}, turn {:.1} deg, floor {:.0}, eaves {:.0}, rise {:.0}, wall {}/255, roof {}/255; far ground over the floor: mean {:.0}, worst {:.0} units (the record short of it by {:.1} at most), over the eaves at {}",
+                "{} {} ({:.0}, {:.0}): {} houses, {} hangars, {} without a stand-in, {} stand-ins too many, {} of {} not drawn by their chunk, {} hangar doors in place; worst: position {:.0} units, width/depth {:.0}, turn {:.1} deg, floor {:.0}, eaves {:.0}, rise {:.0}, wall {}/255, roof {}/255; far ground over the floor: mean {:.0}, worst {:.0} units (the record short of it by {:.1} at most), over the eaves at {}",
                 if organic { "organic" } else { "grid" },
                 place.0,
                 at.0,
@@ -250,6 +299,9 @@ fn main() {
                 w.hangars,
                 w.missing,
                 w.extra,
+                elsewhere,
+                looked,
+                doors,
                 w.pos,
                 w.size,
                 w.turn,

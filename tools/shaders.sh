@@ -28,7 +28,8 @@ for e in world.vert world.frag sky.vert sky.frag hud.vert hud.frag horde.vert fa
   tree.vert:LOOK:LOOK_TREE_VERT sky.frag:LOOK:LOOK_SKY_FRAG far.frag:LOOK:LOOK_FAR_FRAG \
   post_depth.frag post_depth.frag:MS:POST_DEPTH_MS_FRAG post_ao.frag post_blur.frag post_bright.frag post_bloom.frag post_compose.frag \
   look.frag:ROAD:LOOK_ROAD_FRAG look.frag:ROAD,LK_TIME:TIME_ROAD_FRAG look.frag:LK_TIME:TIME_FRAG sky.frag:LOOK,LK_TIME:TIME_SKY_FRAG far.frag:LOOK,LK_TIME:TIME_FAR_FRAG \
-  text.vert text.frag picture.vert picture.frag people.vert:LOOK:PEOPLE_VERT people.vert:SHADOW:PEOPLE_SHADOW_VERT; do
+  text.vert text.frag picture.vert picture.frag people.vert:LOOK:PEOPLE_VERT people.vert:SHADOW:PEOPLE_SHADOW_VERT \
+  cloud.frag cloud.frag:SINGLE_SAMPLE:CLOUD1_FRAG cloud.frag:LOW:CLOUD_LOW_FRAG; do
   IFS=: read -r f def name <<< "$e"
   flags=()
   for d in ${def//,/ }; do flags+=("-D$d=1"); done

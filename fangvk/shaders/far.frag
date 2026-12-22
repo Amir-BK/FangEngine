@@ -398,12 +398,13 @@ void main() {
     bool covered = p.x > g_square.x + 1.0 && p.x < g_square.z - 1.0 && p.z > g_square.y + 1.0 && p.z < g_square.w - 1.0;
     if (grass > 0.0 && grain > 0.0 && !covered) {
 #ifdef LOOK
-        vec2 from = p.xz; // the look's chunks blend their colours across the triangles
+        vec2 from = p.xz + corner; // the look's chunks blend their colours across the triangles
 #else
         vec2 f = p.xz - cell;
-        vec2 from = cell + vec2(f.x + f.y <= 1.0 ? 1.0 / 3.0 : 2.0 / 3.0);
+        float third = f.x + f.y <= 1.0 ? 1.0 / 3.0 : 2.0 / 3.0;
+        vec2 from = cell + corner + third;
 #endif
-        change += grain * (patch_colour((from + corner) * 100.0, o_grass, o_cover) - v15.rgb);
+        change += grain * (patch_colour(from * 100.0, o_grass, o_cover) - v15.rgb);
     }
     if (grass > 0.0 && away > 0.0) {
         vec2 w = (p.xz + corner) * 100.0;
