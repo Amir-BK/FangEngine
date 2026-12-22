@@ -1,0 +1,14 @@
+# Both pages, a few frames each so that the turning things meet several angles.
+wait 1
+look
+expect page 1
+wait 40
+look
+shot build/shots/pictures-2d.png
+space 1
+expect page 2
+wait 1
+look
+shot build/shots/pictures-3d.png
+wait 40
+look

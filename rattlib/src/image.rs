@@ -89,9 +89,9 @@ impl Extras {
 
 // ---------------------------------------------------------------- where each pixel of a sprite reads from
 
-// A sprite on the screen: the box of pixels x0..x1, y0..y1 it may cover, the place in the picture (in picture pixels) that the centre
-// of pixel (x0, y0) reads, how that moves per screen pixel to the right (ux, vx) and down (uy, vy), and the rectangle u0, v0, u1,
-// v1 of the picture outside which nothing is drawn.
+// A sprite on the screen: the box of pixels x0..x1, y0..y1 it may cover; the place in the picture (in picture pixels) that screen
+// pixel (x, y) reads, (u + ux * x + uy * y, v + vx * x + vy * y); and the rectangle u0, v0, u1, v1 of the picture outside which
+// nothing is drawn. picture.frag does the same sum, in the same order, so that the two renderers read the same picture pixel.
 #[derive(Clone, Copy)]
 pub struct SpriteMap {
     pub x0: i32,
@@ -110,10 +110,8 @@ pub struct SpriteMap {
 impl SpriteMap {
     // The picture pixel that screen pixel (x, y) of the box shows, if any.
     pub fn at(&self, x: i32, y: i32) -> Option<(i32, i32)> {
-        let dx = (x - self.x0) as f32;
-        let dy = (y - self.y0) as f32;
-        let u = self.u + self.ux * dx + self.uy * dy;
-        let v = self.v + self.vx * dx + self.vy * dy;
+        let u = self.u + self.ux * x as f32 + self.uy * y as f32;
+        let v = self.v + self.vx * x as f32 + self.vy * y as f32;
         if u < self.rect[0] as f32 || v < self.rect[1] as f32 || u >= self.rect[2] as f32 || v >= self.rect[3] as f32 {
             return None;
         }
@@ -154,8 +152,11 @@ pub fn sprite_map(cmd: &Cmd) -> SpriteMap {
         x1 = -((-(cx + wide * 0.5)).floor() as i32);
         y1 = -((-(cy + high * 0.5)).floor() as i32);
     }
-    let dx = x0 as f32 + 0.5 - cx;
-    let dy = y0 as f32 + 0.5 - cy;
+    // worked out at the first pixel of the box that can be on the screen, so that the numbers stay small
+    let ax = x0.max(0);
+    let ay = y0.max(0);
+    let dx = ax as f32 + 0.5 - cx;
+    let dy = ay as f32 + 0.5 - cy;
     // the turn is counterclockwise on the screen; this is its undoing, then the flips
     let mut lu = (dx * c - dy * s) / scale + sw * 0.5;
     let mut lv = (dx * s + dy * c) / scale + sh * 0.5;
@@ -173,7 +174,9 @@ pub fn sprite_map(cmd: &Cmd) -> SpriteMap {
         vx = -vx;
         vy = -vy;
     }
-    SpriteMap { x0: x0, y0: y0, x1: x1, y1: y1, u: sx as f32 + lu, v: sy as f32 + lv, ux: ux, uy: uy, vx: vx, vy: vy, rect: [sx, sy, sx + cmd.src[2], sy + cmd.src[3]] }
+    let u = sx as f32 + lu - ux * ax as f32 - uy * ay as f32;
+    let v = sy as f32 + lv - vx * ax as f32 - vy * ay as f32;
+    SpriteMap { x0: x0, y0: y0, x1: x1, y1: y1, u: u, v: v, ux: ux, uy: uy, vx: vx, vy: vy, rect: [sx, sy, sx + cmd.src[2], sy + cmd.src[3]] }
 }
 
 // The picture pixel at (u, v) on a triangle whose corners span lo..hi: held inside the triangle's own range (a pixel centre on an edge

@@ -677,6 +677,23 @@ impl App {
         self.finish_run();
     }
 
+    // How many pixels of the last finished frame a second renderer drew otherwise than the software one (0 without one).
+    pub fn renderer_difference(&self) -> u32 {
+        if self.backend.is_none() {
+            return 0;
+        }
+        let (a, b) = (&self.screen.fb.color, &self.picture.color);
+        let mut n = 0;
+        let mut i = 0;
+        while i + 3 < a.len() && i + 3 < b.len() {
+            if a[i] != b[i] || a[i + 1] != b[i + 1] || a[i + 2] != b[i + 2] {
+                n += 1;
+            }
+            i += 4;
+        }
+        n
+    }
+
     // The text of a captured run so far.
     pub fn output(&self) -> String {
         self.report.borrow().output.clone()
