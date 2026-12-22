@@ -7,8 +7,8 @@
 // airfield) as a chunk's context (terrain.rs), the organic towns' from their cached plans, and each house is made by the same functions
 // (town.rs: grid_spec_of, organic_spec_of) from the same draws as the one a chunk draws, so a stand-in is exactly where the real house will
 // be, as wide, as deep, as many storeys, with the same wall and roof colours and at the same height. A tile also holds the hangar (the one
-// building airfield.rs draws in a far chunk) of each airfield whose hangar's middle is in it. What differs: there is no plinth, door or
-// window, a flat roof is a gable 6 units high, and the width and the depth are rounded to steps of 32 units.
+// building airfield.rs draws, with its big door) of each airfield whose hangar's middle is in it. What differs: a house has no plinth, door
+// or window, a flat roof is a gable 6 units high, and the width and the depth are rounded to steps of 32 units.
 //
 // The floor is the real one: the lot's altitude, not the far map's ground, which keeps all the hills that the chunks flatten round lots,
 // roads and airfields and so lies 100 to 200 units higher in a town. The organic lots have their altitude; a grid lot's is computed here
@@ -23,7 +23,8 @@
 //    the floor, steps of GAP_STEP, rounded up); z's: the gap's upper two bits, then the low bit of the along code and of the across code.
 //  * y: the floor (game units), 10 below the pad, as add_house and add_hangar have it.
 //  * w: `turn * 256 + shape`, the turn the direction of the ridge in 256 steps; shape: the storeys - 1 (2 bits; 3 is a hangar), then
-//    the upper three bits of the along code and of the across code (the sizes along and across the ridge).
+//    the upper three bits of the along code and of the across code (the sizes along and across the ridge). A hangar's turn is the one of the
+//    two along its ridge that puts its door on the shape's +z wall (tree.vert), at (-dy, dx) of the ridge's direction (dx, dy).
 //  * r, g, b: the walls' colour.
 //  * size: the roof's colour (2 bits, an index into the palette's four), then the roof's rise in steps of RISE_STEP (6 bits).
 // Beside the records build_tile gives, for each, the chunk that draws the real building (row * 8 + column within the tile): the one of
@@ -129,7 +130,9 @@ fn hangar(af: &Airfield, layer: &Layer, pal: &Pal) -> Block {
         None => floor,
     };
     let c = pal.walls[HANGAR_PAINT];
-    Block { x: x, y: y, dx: af.dx, dy: af.dy, along: code(2.0 * h[2], BIG_MIN, BIG_STEP), across: code(2.0 * h[3], BIG_MIN, BIG_STEP), storeys: 3, rise: HANGAR_RISE, floor: floor, ground: ground, wall: [c.r, c.g, c.b], roof: HANGAR_PAINT }
+    // the door is in the wall that faces the runway, at -side of the hangar (airfield.rs): the ridge is taken in the direction for which
+    // that is the shape's +z
+    Block { x: x, y: y, dx: -af.side * af.dx, dy: -af.side * af.dy, along: code(2.0 * h[2], BIG_MIN, BIG_STEP), across: code(2.0 * h[3], BIG_MIN, BIG_STEP), storeys: 3, rise: HANGAR_RISE, floor: floor, ground: ground, wall: [c.r, c.g, c.b], roof: HANGAR_PAINT }
 }
 
 // The lakes whose discs can lower the altitude in tile (tx, ty) (a tile is a region wide, so the regions round it are all that count).

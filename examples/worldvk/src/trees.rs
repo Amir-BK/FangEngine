@@ -866,8 +866,10 @@ fn cone(out: &mut Vec<Vertex>, y0: f32, r: f32, y1: f32, col: Color) {
 
 // The one shape every distant house and hangar is drawn as, in the units tree.vert's house mode expects: x and z from -1 to 1 (half the
 // width, half the depth), y 0 at the floor, 1 at the eaves and 2 at the ridge (along x). The walls and gables (alpha 255: the record's tint
-// colours them), and the two slopes four times, once in each roof colour of the palette (alpha = its index: the house mode keeps the
-// record's). Twenty-six triangles, ten of them drawn twice over for nothing, each wound so that its own normal faces outwards.
+// colours them), the two slopes four times, once in each roof colour of the palette (alpha = its index: the house mode keeps the
+// record's), and a hangar's big door on the +z wall (alpha 4: a house's is left out), where airfield.rs has it: 0.7 of the width, from
+// 10 to 160 of the wall's 210 units. Twenty-eight triangles, a house's twelve of them drawn for nothing, each wound so that its own
+// normal faces outwards.
 fn house_shape(game: &Game) -> Vec<Vertex> {
     let wall = [255u8, 255, 255, 255];
     let mut v: Vec<Vertex> = Vec::new();
@@ -893,6 +895,11 @@ fn house_shape(game: &Game) -> Vec<Vertex> {
             face(&mut v, [p(-1.0, 1.0, z), p(1.0, 2.0, 0.0), p(-1.0, 2.0, 0.0)], p(0.0, 1.0, z), roof);
         }
     }
+    let c = game.world.pal.door;
+    let door = [c.r, c.g, c.b, 4u8];
+    let (y0, y1) = (10.0f32 / 210.0, 160.0f32 / 210.0);
+    face(&mut v, [p(-0.7, y0, 1.0), p(0.7, y0, 1.0), p(0.7, y1, 1.0)], p(0.0, 0.0, 1.0), door);
+    face(&mut v, [p(-0.7, y0, 1.0), p(0.7, y1, 1.0), p(-0.7, y1, 1.0)], p(0.0, 0.0, 1.0), door);
     v
 }
 

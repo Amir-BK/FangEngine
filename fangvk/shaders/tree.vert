@@ -159,21 +159,23 @@ void main() {
         // 0.03125) and below it the gap (6 bits, steps of 8 game units = 0.08: how far the far map's ground is above the floor) and the
         // low bits of the two size codes; the shape byte the storeys (3: a hangar) and the codes' upper bits; the tint the walls' colour,
         // its fourth byte the roof's palette index (2 bits) and rise (6 bits, steps of 6 game units = 0.06). The shape has the walls
-        // (colour alpha 1) and four roofs, one in each palette colour (alpha = index / 255); the three others are left out.
+        // (colour alpha 1), four roofs, one in each palette colour (alpha = index / 255; the three others are left out), and a hangar's door
+        // on the +z wall (alpha = 4 / 255; left out of a house), 2 game units in front of the wall as airfield.rs has it.
         uint px = uint(in_at.x * 65535.0 + 0.5);
         uint pz = uint(in_at.y * 65535.0 + 0.5);
         uint paint = uint(in_tint.a * 255.0 + 0.5);
         uint kind = uint(in_color.a * 255.0 + 0.5);
         bool roof = kind < 4u;
-        if (roof && kind != (paint >> 6)) {
+        bool door = kind == 4u;
+        uint sb = packed_turn & 255u;
+        bool big = (sb >> 6) == 3u; // a hangar: its own size steps, and walls 210 game units high
+        if ((roof && kind != (paint >> 6)) || (door && !big)) {
             gl_Position = vec4(0.0, 0.0, -1.0, 1.0);
             v_normal = vec3(0.0, 1.0, 0.0);
             v_color = vec3(0.0);
             v_rel = vec3(0.0);
             return;
         }
-        uint sb = packed_turn & 255u;
-        bool big = (sb >> 6) == 3u; // a hangar: its own size steps, and walls 210 game units high
         float along = float(((sb >> 3) & 7u) * 2u + ((pz >> 2) & 1u));
         float across = float((sb & 7u) * 2u + ((pz >> 3) & 1u));
         float hw = (big ? 500.0 + 100.0 * along : 320.0 + 32.0 * along) * 0.005;
@@ -181,7 +183,7 @@ void main() {
         float wall = big ? 2.1 : (float(sb >> 6) + 1.0) * 0.9 + 0.1;
         float rise = float(paint & 63u) * 0.06;
         float py = in_pos.y <= 1.0 ? in_pos.y * wall : wall + (in_pos.y - 1.0) * rise;
-        vec3 q = vec3(in_pos.x * hw, py, in_pos.z * hd);
+        vec3 q = vec3(in_pos.x * hw, py, in_pos.z * hd + (door ? 0.02 : 0.0));
         float hx = pc.offset_fog_start.x + float(px >> 4) * 0.03125; // wx and wz above have the bits below the position in them
         float hz = pc.offset_fog_start.z + float(pz >> 4) * 0.03125;
         vec3 hworld = vec3(hx + q.x * cs + q.z * sn, ground + q.y, hz - q.x * sn + q.z * cs);
@@ -206,11 +208,12 @@ void main() {
         vec2 at = abs(side - eye.xz) / max(abs(to), vec2(1.0e-4));
         float leave = min(at.x, at.y); // the share of the way to the vertex that is inside the square
         float m = max(k, min(leave + (1.0 - leave) * EDGE_KEEP, 1.0));
-        vec4 nc = pc.vp * vec4(eye + (hworld - eye) * m, 1.0);
+        // the door a hair nearer in depth than its wall: past the square the depths are too close together for its 2 units
+        vec4 nc = pc.vp * vec4(eye + (hworld - eye) * (door ? m * 0.9999 : m), 1.0);
         gl_Position = vec4(hc.x, -hc.y, nc.z * hc.w / nc.w, hc.w);
         vec3 hn = vec3(in_normal.x / hw, in_normal.y / (roof ? max(rise, 1.0e-4) : wall), in_normal.z / hd);
         v_normal = vec3(hn.x * cs + hn.z * sn, hn.y, -hn.x * sn + hn.z * cs);
-        v_color = roof ? in_color.rgb : in_tint.rgb;
+        v_color = roof || door ? in_color.rgb : in_tint.rgb;
         v_rel = hworld - eye;
         return;
     }
