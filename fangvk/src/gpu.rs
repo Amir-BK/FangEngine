@@ -2305,9 +2305,10 @@ impl Gpu {
         let mut pipe = self.pipe_far;
         if self.look.on {
             pipe = self.look_far_pipe();
-            let eye = self.look_eye();
+            let e = self.look_eye();
+            let eye_time = [e[0], e[1], e[2], self.look.time];
             // SAFETY: v[13] of the block (far.frag) is inside its FAR_PARAM_BYTES bytes
-            unsafe { std::ptr::copy_nonoverlapping(eye.as_ptr() as *const u8, self.far_ptr.add(13 * 16), 12) };
+            unsafe { std::ptr::copy_nonoverlapping(eye_time.as_ptr() as *const u8, self.far_ptr.add(13 * 16), 16) };
         }
         let sets: [u64; 1] = [self.desc_set];
         // SAFETY: recording inside the render pass; the pipeline belongs to it and its layout to the set, which holds two textures

@@ -576,6 +576,7 @@ impl Scene {
         };
         let env = environment(game.reach, far_radius, self.light);
         gpu.look_origin(game.ox * 0.01, game.oy * 0.01);
+        gpu.look_time(game.seconds); // the waves of the richer look's water
         if let Err(e) = gpu.begin_frame(&self.camera, &env) {
             fail("begin_frame", e);
         }

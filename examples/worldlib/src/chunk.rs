@@ -137,6 +137,17 @@ fn water_colour(pal: &Pal, deepness: f64) -> Color {
     pal.c(mix3(pal.water_shallow, pal.water_deep, smooth(t)))
 }
 
+// What the richer look's water shader needs at a corner of a water quad, sent as the corner's colour (the shader takes its colour from
+// this and draws the shore itself): red the depth of the water over the mesh's own bed (-4 to 44 units; it is below zero on land, and
+// as the quad and the ground share their triangles it is exactly zero where the two cut), green the distance into the lake from its
+// shore (-200 to 800), blue the shallow to deep share of water_colour. All three blend across the triangles.
+fn water_data(ctx: &Ctx, x: f64, y: f64, h: f64) -> Color {
+    let depth = (WATER_Y - h + 4.0) / 48.0;
+    let shore = (ctx.depth(x, y) + 200.0) / 1000.0;
+    let deep = 0.5 + ctx.deepness(x, y) / 250.0;
+    Color::rgb((depth.max(0.0).min(1.0) * 255.0 + 0.5) as u8, (shore.max(0.0).min(1.0) * 255.0 + 0.5) as u8, (smooth(deep.max(0.0).min(1.0)) * 255.0 + 0.5) as u8)
+}
+
 // The ground nodes' own colours and normals, for a renderer that blends them across the triangles. Both are functions of the place, so
 // the chunks on either side of an edge agree. The heights just outside the chunk come from the same relief; a lot's pad that only the
 // neighbour knows can turn a normal at the edge by a hair.
@@ -202,6 +213,9 @@ pub fn build_with(seed: &Seed, cache: &mut Cache, look: &Look, pal: &Pal, cx: i3
         smooth_ground(&mut b, &ctx, look, pal, &ch.hn, ox, oy);
     }
     let up = Vec3::new(0.0, -1.0, 0.0);
+    // water_data of the nodes under water quads, each worked out once
+    let mut wet = [Color::BLACK; 121];
+    let mut known = [false; 121];
     for j in 0..CELLS {
         for i in 0..CELLS {
             let k = j * NODES + i;
@@ -237,10 +251,27 @@ pub fn build_with(seed: &Seed, cache: &mut Cache, look: &Look, pal: &Pal, cx: i3
                 let d = b.add_vertex(pt(x0 + 100.0, wy, y0));
                 let e = b.add_vertex(pt(x0 + 100.0, wy, y0 + 100.0));
                 b.mat = MAT_WATER;
-                let wa = water_colour(pal, ctx.deepness(ox + x0 + 33.3, oy + y0 + 33.3));
-                let wb = water_colour(pal, ctx.deepness(ox + x0 + 66.7, oy + y0 + 66.7));
+                let mut wa = Color::BLACK;
+                let mut wb = Color::BLACK;
+                if !pal.rich {
+                    wa = water_colour(pal, ctx.deepness(ox + x0 + 33.3, oy + y0 + 33.3));
+                    wb = water_colour(pal, ctx.deepness(ox + x0 + 66.7, oy + y0 + 66.7));
+                }
                 tri_out(&mut b, a, c, d, up, wa);
                 tri_out(&mut b, d, c, e, up, wb);
+                if pal.rich {
+                    // Only water adds vertices in this loop, so the lists of own colours stay in step with the positions: a, c, d, e.
+                    let corners = [k, k + NODES, k + 1, k + NODES + 1];
+                    for q in 0..4 {
+                        let n = corners[q];
+                        if !known[n] {
+                            known[n] = true;
+                            wet[n] = water_data(&ctx, ox + ((n % NODES) as f64) * 100.0, oy + ((n / NODES) as f64) * 100.0, ch.hn[n] as f64);
+                        }
+                        b.smooth_colors.push(wet[n]);
+                        b.smooth_normals.push(Vec3::new(0.0, 1.0, 0.0));
+                    }
+                }
             }
         }
     }

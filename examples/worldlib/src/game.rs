@@ -136,6 +136,7 @@ pub struct Game {
     pub alt_cap: f64, // the free-fly camera goes no higher than this, game units
     pub host_streams: bool, // the host builds the chunks beyond the 3 x 3 itself (a timed loop, world.build_next); update() builds none
     obs_scratch: Vec<Obstacle>,
+    pub seconds: f64, // the game's own time since the start, for what moves by itself (the water)
     pub mouse_sens: f32, // radians per pixel of mouse motion (the host sets it for its frame size)
     fly_pitch: f32,      // the mouse's pitch of the free-fly camera on top of the automatic one (0 until the mouse moves)
     fly_mul: f64,        // the wheel's factor on the free-fly speed (1 until the wheel moves)
@@ -192,6 +193,7 @@ impl Game {
             alt_cap: 14000.0,
             host_streams: false,
             obs_scratch: Vec::new(),
+            seconds: 0.0,
             mouse_sens: MOUSE_SENS,
             fly_pitch: 0.0,
             fly_mul: 1.0,
@@ -523,6 +525,7 @@ impl Game {
     pub fn update(&mut self, input: &Input) {
         let dt = input.dt;
         let dtd = dt as f64;
+        self.seconds += dtd;
         if input.restart() && !self.prev_restart {
             let next = (self.world.seed_idx + 1) % SEEDS.len();
             self.abandon_car();

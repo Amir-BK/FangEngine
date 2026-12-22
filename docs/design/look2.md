@@ -91,3 +91,16 @@ from above or all kinds in rows. Neither is in the default list of `tools/build-
 - **Text**: our own strokes (`gpu/glyphs.rs`). The clean screen shows speed and height (plane), km/h (car), the F prompt on foot, the onslaught score and a key hint for 8 s after a change of mode. **Tab** (not H: Tab is already a key on every host) brings back the full debug text. `FANG_VK_HUD=0` still hides everything.
 - **Cost** (RTX 5080 through dzn, 1280x720): about 0.1 to 0.3 ms a frame for the whole chain. Flights, base against this: 5.11 and 5.37 ms, 5.06 and 5.06 ms. Still frames (submit and GPU wait): 2.69 and 2.78 ms, 2.34 and 2.58 ms. The single parts are each under 0.2 ms and cannot be told from noise on a shared machine.
 - **Gaps**: the world has no lit windows, so only the sun and glints glow (the sun was checked; no picture showed a glint strong enough to glow). The occlusion leaves a faint dark patch on a wall beside the end of a porch roof. In free flight the clean screen shows only the hint. The clean plane screen has no throttle or flaps.
+
+### 2. Water
+
+- In the look a water quad's corner colour is data, not a colour (chunk.rs `water_data`): the depth over the mesh's bed, the distance from the
+  shore and the shallow to deep share. The water triangles share their diagonal with the ground's, so the depth is exactly zero where the two cut.
+- look.frag `water` draws the lake: four layers of drifting ripples, the sky and clouds mirrored, the sun's glitter, colour by depth and shore
+  distance, a clear shallow over painted sand, a ragged edge with a little foam. No blending: the bed is painted by the water itself. The ground
+  below zero (only lake beds) is drawn as the same wet sand.
+- look.glsl has what far.frag shares, so the far lakes are the same water with every ripple too small to see. This also mends the white rim of
+  the far lakes: the look wrote the eye into the block's `v[13]`, which far.frag still read as the rim colour.
+- The time is `Game::seconds`, sent with `Gpu::look_time`. Every pattern repeats with the 4096-unit frame of the noise.
+- Not done: no reflection of the shore's trees and houses; the far lakes are still the discs farmap draws, so a lake that straddles the edge of
+  the chunk view changes its outline there.
