@@ -1,12 +1,12 @@
 // airfield - the geometry of an airfield (worldgen::airfield has where it is and how the terrain is levelled for it): the runway and
 // apron as surface layers that follow the terrain mesh exactly like roads (town::road_poly), centre dashes and threshold bars, the
-// white edge markers every 50 m, the hangar and the windsock, and the dirt track to the nearest road. Layers (lift above the mesh):
+// white edge markers every 50 m, the hangar, the control tower and the windsock, and the dirt track to the nearest road. Layers (lift above the mesh):
 // runway and track 3, apron 4, markings 6; the roads of towns are at 5 and above, and no layer shares a plane with another.
 // Both variants of a chunk get all of it: every item is large, flat and high in contrast (the door, the markings, the windsock), so
 // one that only the detailed chunks had would appear at the detail radius (480 m); it costs a few hundred triangles on the few
 // chunks of an airfield.
 
-use fang::batch::{Batch, MAT_ASPHALT, MAT_DIRT, MAT_PAINT, MAT_PLAIN, MAT_SIDING, MAT_TILE, MAT_WOOD};
+use fang::batch::{Batch, MAT_ASPHALT, MAT_DIRT, MAT_GLASS, MAT_LIT, MAT_PAINT, MAT_PLAIN, MAT_PLASTER, MAT_SHINGLE, MAT_SIDING, MAT_TILE, MAT_WOOD};
 use fang::color::Color;
 use fang::math::{cos, sin, Vec3};
 use worldgen::airfield::{Airfield, HALF_LEN, HALF_WID};
@@ -27,6 +27,27 @@ const MARKER_STEP: f64 = HALF_LEN * 2.0 / 12.0; // 50 m
 const HANGAR_WALL: f64 = 200.0;
 const HANGAR_RISE: f64 = 120.0;
 const POLE_H: f64 = 330.0;
+
+// The control tower: square boxes on top of each other, each (foot above the tower's floor, height, half width) in game units. The shaft
+// is white, orange and white, the last box the glazed cab; 31 m in all, over any tree. Each is a box that a record of farhouses.rs can
+// hold exactly (heights 100, 190 or 280; widths 320 + 32 k), so the tower seen from afar has the outline of this one.
+pub const TOWER: [[f64; 3]; 4] = [[0.0, 280.0, 160.0], [280.0, 280.0, 160.0], [560.0, 280.0, 160.0], [840.0, 190.0, 208.0]];
+pub const TOWER_CAB: usize = 3;
+pub const TOWER_TOP: f64 = 1030.0;
+pub const TOWER_RISE: f64 = 6.0; // the slab of its flat roof
+pub const TOWER_ROOF: usize = 1; // the roof's place in the palette
+const TOWER_MAST: f64 = 170.0;
+
+// The colour of a box of the tower.
+pub fn tower_paint(pal: &Pal, k: usize) -> Color {
+    if k == TOWER_CAB {
+        pal.hex(0x2c4454) // dark glass (tree.vert knows it by its red, under 0.25, where every wall of a house is lighter)
+    } else if k == 1 {
+        pal.sock
+    } else {
+        pal.marker
+    }
+}
 
 // A rectangle of the runway frame as a chunk-local polygon (u0..u1 along the runway, v0..v1 across it).
 fn rect_poly(af: &Airfield, u0: f64, u1: f64, v0: f64, v1: f64, ox: f64, oy: f64) -> Vec<(f64, f64)> {
@@ -129,6 +150,73 @@ fn add_hangar(b: &mut Batch, af: &Airfield, pal: &Pal, ox: f64, oy: f64) {
     quad_pts(b, pt(a.0 - ox, floor + 10.0, a.1 - oy), pt(c.0 - ox, floor + 10.0, c.1 - oy), pt(c.0 - ox, floor + 160.0, c.1 - oy), pt(a.0 - ox, floor + 160.0, a.1 - oy), inside, pal.door);
 }
 
+// The tower's collision volume: its shaft up to the roof (the cab stands out 1.4 m round it, over a walker's head).
+fn tower_obstacle(af: &Airfield, t: &[f64; 4]) -> Obstacle {
+    let c = af.world(t[0], t[1]);
+    let mut o = Obstacle::new(KIND_BOX);
+    o.x = c.0;
+    o.y = c.1;
+    o.ux = af.dx;
+    o.uy = af.dy;
+    o.hu = t[2];
+    o.hv = t[3];
+    o.z0 = af.alt - 10.0;
+    o.top = o.z0 + TOWER_TOP;
+    o.rise = TOWER_RISE;
+    o
+}
+
+// The control tower: its boxes (TOWER), white posts and a sill round the cab's glass, a door that faces the runway, and a mast.
+fn add_tower(b: &mut Batch, af: &Airfield, t: &[f64; 4], pal: &Pal, ox: f64, oy: f64) {
+    let mid = af.world(t[0], t[1]);
+    let x = mid.0 - ox;
+    let y = mid.1 - oy;
+    let floor = af.alt - 10.0;
+    for k in 0..TOWER.len() {
+        let q = TOWER[k];
+        // the cab's glass is lit by night, as the windows of a house with somebody at home
+        b.mat = if k == TOWER_CAB { MAT_GLASS + MAT_LIT } else { MAT_PLASTER };
+        add_box(b, x, y, floor + q[0], q[2], q[2], q[1], af.dx, af.dy, tower_paint(pal, k));
+    }
+    let cab = TOWER[TOWER_CAB];
+    let foot = floor + cab[0];
+    let h = cab[2];
+    b.mat = MAT_PLASTER;
+    // the cab's floor, seen from the ground, with the sill round it
+    let under = pt(x, foot + 100.0, y);
+    let mut ring = [Vec3::ZERO; 4];
+    let s = [[-1.0, -1.0], [1.0, -1.0], [1.0, 1.0], [-1.0, 1.0]];
+    for i in 0..4 {
+        let c = af.world(t[0] + (h + 6.0) * s[i][0], t[1] + (h + 6.0) * s[i][1]);
+        ring[i] = pt(c.0 - ox, foot, c.1 - oy);
+    }
+    quad_pts(b, ring[0], ring[1], ring[2], ring[3], under, pal.marker);
+    for i in 0..4 {
+        // along the i-th side: a sill 36 high and 3 in front of the glass, and at its corner and its thirds a post
+        let e = if i % 2 == 0 { (1.0, 0.0) } else { (0.0, 1.0) };
+        let out = if i < 2 { 1.0 } else { -1.0 };
+        let c = af.world(t[0] + out * e.1 * h, t[1] + out * e.0 * h);
+        add_box(b, c.0 - ox, c.1 - oy, foot, if i % 2 == 0 { h + 3.0 } else { 3.0 }, if i % 2 == 0 { 3.0 } else { h + 3.0 }, 36.0, af.dx, af.dy, pal.marker);
+        for m in 0..3 {
+            let w = -h + (m as f64) * h * 2.0 / 3.0;
+            let p = af.world(t[0] + out * (e.1 * h + e.0 * w), t[1] + out * (e.0 * h - e.1 * w));
+            add_box(b, p.0 - ox, p.1 - oy, foot, 6.0, 6.0, cab[1], af.dx, af.dy, pal.marker);
+        }
+    }
+    // the roof's slab, and the mast on it
+    b.mat = MAT_SHINGLE;
+    add_box(b, x, y, floor + TOWER_TOP, h + 4.0, h + 4.0, TOWER_RISE, af.dx, af.dy, pal.roofs[TOWER_ROOF]);
+    b.mat = MAT_PLAIN;
+    prism(b, x, y, floor + TOWER_TOP + TOWER_RISE, 5.0, TOWER_MAST, 4, true, pal.sock);
+    // the door
+    let v = t[1] - af.side * (t[3] + 2.0);
+    let a = af.world(t[0] - 32.0, v);
+    let c = af.world(t[0] + 32.0, v);
+    let inside = pt(x, floor + 40.0, y);
+    b.mat = MAT_WOOD;
+    quad_pts(b, pt(a.0 - ox, floor + 10.0, a.1 - oy), pt(c.0 - ox, floor + 10.0, c.1 - oy), pt(c.0 - ox, floor + 78.0, c.1 - oy), pt(a.0 - ox, floor + 78.0, a.1 - oy), inside, pal.door);
+}
+
 // The windsock: a pole with three tapering bands (orange, white, orange) streaming downwind.
 fn add_sock(b: &mut Batch, af: &Airfield, pal: &Pal, x: f64, y: f64, base: f64) {
     // the pole
@@ -168,7 +256,7 @@ fn add_sock(b: &mut Batch, af: &Airfield, pal: &Pal, x: f64, y: f64, base: f64) 
     }
 }
 
-// Adds what the airfields near the chunk put in it: surfaces, markings, buildings; `obs` gets the hangar and the pole of every
+// Adds what the airfields near the chunk put in it: surfaces, markings, buildings; `obs` gets the hangar, the tower and the pole of every
 // airfield within reach (so that the chunk's collision knows what overhangs it from the next chunk).
 pub fn add_airfields(b: &mut Batch, ctx: &Ctx, pal: &Pal, hn: &[f32; 121], lifts: &mut Vec<u8>, obs: &mut Vec<Obstacle>, cx: i32, cy: i32) {
     let x_lo = (cx as f64) * 1000.0;
@@ -182,6 +270,15 @@ pub fn add_airfields(b: &mut Batch, ctx: &Ctx, pal: &Pal, hn: &[f32; 121], lifts
         let hgc = af.world(hg[0], hg[1]);
         if near_chunk(hgc.0, hgc.1, x_lo, y_lo, 1500.0) {
             obs.push(hangar_obstacle(&af));
+        }
+        if let Some(t) = af.tower(&ctx.air) {
+            let c = af.world(t[0], t[1]);
+            if near_chunk(c.0, c.1, x_lo, y_lo, 500.0) {
+                obs.push(tower_obstacle(&af, &t));
+            }
+            if in_chunk(c.0, c.1, x_lo, y_lo) {
+                add_tower(b, &af, &t, pal, x_lo, y_lo);
+            }
         }
         let pole = af.pole_pos();
         if near_chunk(pole.0, pole.1, x_lo, y_lo, 100.0) {

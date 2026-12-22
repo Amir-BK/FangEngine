@@ -3,6 +3,7 @@
 // (FANG_CMD_AT=N: after the Nth frame's update instead). The words that edit the world are worldlib's (editor.rs).
 
 use fang::color::Color;
+use fang::math::{atan2, cos, sin};
 use fangvk::gpu::Gpu;
 use fangvk::typing;
 use worldlib::editor;
@@ -10,12 +11,13 @@ use worldlib::game::Game;
 
 use crate::daylight::Daylight;
 
-const LINES: usize = 9; // of what was said, over the line being typed
+const LINES: usize = 10; // of what was said, over the line being typed
 const MAX_LINE: usize = 100;
 const WIDE: usize = 100; // of an answer: longer ones go on in the next line
-const HELP: [&str; 8] = [
+const HELP: [&str; 9] = [
     "tp town        the nearest town (tp town 2: the second nearest ...)",
-    "tp airfield    beside the plane of the nearest airfield",
+    "tp airfield    nearest field    heli / plane    change aircraft",
+    "tp car         beside the nearest parked car (F gets in)",
     "tp spawn       where the world starts (tp back: where you were before the last tp)",
     "tp X Y         a place, in the units that where shows",
     "towns          the towns around, nearest first",
@@ -168,8 +170,16 @@ impl Console {
                     self.say(HELP[i]);
                 }
                 if game.survival.is_some() {
-                    self.say("give ITEM [N]   heal   night   fly   (survival)");
+                    self.say("give ITEM [N]   heal   night   zombies [N]   fly   (survival)");
                 }
+            }
+            "heli" | "plane" => {
+                let from = game.at();
+                if game.select_aircraft(words[0] == "heli") {
+                    self.back = Some(from);
+                    return true;
+                }
+                self.say("no airfield nearby");
             }
             "tp" => return self.travel(arg, arg2, game),
             "towns" => {
@@ -212,6 +222,19 @@ impl Console {
                 }
                 return true;
             }
+            if word == "zombies" {
+                // walkers in front of the figure, or of the car it drives, and they come
+                let count = if rest.is_empty() { 6 } else { rest.parse::<usize>().unwrap_or(0).min(40) };
+                let mut yaw = s.player.yaw;
+                if let Some(cars) = &game.cars {
+                    if let Some(d) = &cars.driven {
+                        yaw = atan2(-cos(d.state.angle as f32), -sin(d.state.angle as f32));
+                    }
+                }
+                s.foes_hunters(&game.world, s.player.x, s.player.y, yaw, count);
+                self.say(&format!("{} zombies", count));
+                return true;
+            }
             if let Some(said) = s.command(word, rest) {
                 self.say(&said);
                 return true;
@@ -234,6 +257,12 @@ impl Console {
             }
         } else if arg == "airfield" || arg == "plane" {
             done = game.teleport_airfield();
+        } else if arg == "car" {
+            if game.cars.is_none() {
+                self.say("there are no cars (FANG_CARS=1)");
+                return false;
+            }
+            done = game.teleport_car();
         } else if arg == "spawn" {
             let p = game.start_place();
             done = game.teleport(p.0, p.1, 0.0);
@@ -246,7 +275,7 @@ impl Console {
                 done = game.teleport(x, y, 0.0);
             }
         } else {
-            self.say("tp town | airfield | spawn | back | X Y");
+            self.say("tp town | airfield | car | spawn | back | X Y");
             return false;
         }
         if done {

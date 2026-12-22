@@ -497,6 +497,32 @@ impl Game {
         true
     }
 
+    // The console selects what stands on the one aircraft parking spot.
+    pub fn select_aircraft(&mut self, rotor: bool) -> bool {
+        let p = self.at();
+        let af = match self.world.airfield_near(p.0, p.1) {
+            Some(a) => a,
+            None => return false,
+        };
+        self.get_out();
+        if let Some(f) = self.flight.as_mut() {
+            f.set_auto(flight::AUTO_OFF);
+            f.helicopter = if rotor { Some(flightlib::helicopter::mesh()) } else { None };
+        } else {
+            return false;
+        }
+        self.char_mode = true;
+        self.arrive_at(af, true);
+        true
+    }
+
+    pub fn in_helicopter(&self) -> bool {
+        match &self.flight {
+            Some(f) => f.aboard && f.helicopter.is_some(),
+            None => false,
+        }
+    }
+
     // To the nearest airfield, beside the plane (key G goes there on foot only, and the plane may be at another one). False if there is none.
     pub fn teleport_airfield(&mut self) -> bool {
         let p = self.at();
@@ -515,6 +541,25 @@ impl Game {
         }
         self.arrive_at(af, fresh);
         true
+    }
+
+    // Beside the nearest parked car, here or in the nearest town, so that F gets in. False: there is none (or no cars at all).
+    pub fn teleport_car(&mut self) -> bool {
+        if self.cars.is_none() {
+            return false;
+        }
+        let p = self.at();
+        let mut door = Cars::nearest_door(&mut self.world, p.0, p.1, 6);
+        if door.is_none() {
+            let towns = self.towns_near();
+            if !towns.is_empty() {
+                door = Cars::nearest_door(&mut self.world, towns[0].1, towns[0].2, 8);
+            }
+        }
+        match door {
+            Some(d) => self.teleport(d.0, d.1, d.2),
+            None => false,
+        }
     }
 
     // Is there dry ground at a place, with nothing on it within a step? (The chunks around it have to exist.)
@@ -1260,7 +1305,9 @@ impl Game {
                 return;
             }
         }
-        if aboard {
+        if self.in_helicopter() {
+            push_label(out, 8 * s, height - 12 * s, s, "WASD MOVE  Q/E TURN  SHIFT/CTRL CLIMB/DESCEND  V VIEW  F EXIT");
+        } else if aboard {
             push_label(out, 8 * s, height - 12 * s, s, "W/S PITCH  A/D ROLL  Q/E RUDDER  SHIFT/CTRL THROTTLE  SPACE BRAKES  R FLAPS  V VIEW  B ASSIST  F EXIT");
         } else if driving {
             push_label(out, 8 * s, height - 12 * s, s, "W/S DRIVE AND BRAKE  A/D STEER  SPACE HANDBRAKE  MOUSE LOOK  F GET OUT");
@@ -1370,6 +1417,12 @@ fn flight_hud(f: &Flight, width: i32, height: i32, s: i32, out: &mut Vec<HudText
     x = push_value(out, x, y1, s, round_i32(rd.heading_deg) % 360);
     x = push_label(out, x, y1, s, "G");
     push_value_text(out, x, y1, s, &flight::tenths(rd.g_load));
+    if f.helicopter.is_some() && !f.plane.crashed() {
+        let x = push_label(out, 8 * s, y2, s, "ROTOR RPM");
+        let x = push_value(out, x, y2, s, round_i32(rd.rpm));
+        push_label(out, x, y2, s, if rd.rpm < 315.0 { "STARTING" } else if rd.on_ground { "SHIFT TO LIFT" } else { "RELEASE TO HOVER" });
+        return;
+    }
     let mut x2 = push_label(out, 8 * s, y2, s, "THR");
     // the lever the player has set (the engine behind it follows, and on the ground at taxi power it is governed)
     let lever = if f.auto.mode != flight::AUTO_OFF { rd.throttle } else { f.player.lever };

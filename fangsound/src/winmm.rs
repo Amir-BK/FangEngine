@@ -66,6 +66,7 @@ fn header_size() -> u32 {
 
 pub struct Out {
     device: HWAVEOUT,
+    channels: usize, // a sample is so many numbers
     // the driver holds pointers into these two: neither is ever resized
     headers: Vec<WaveHeader>,
     data: Vec<i16>, // BUFFERS pieces of BUFFER samples
@@ -80,19 +81,19 @@ pub struct Out {
 }
 
 impl Out {
-    pub fn open() -> Option<Out> {
-        let format = WaveFormat { format_tag: WAVE_FORMAT_PCM, channels: 1, samples_a_second: 44100, bytes_a_second: 88200, block_align: 2, bits: 16, extra: 0 };
+    pub fn open(channels: usize) -> Option<Out> {
+        let format = WaveFormat { format_tag: WAVE_FORMAT_PCM, channels: channels as u16, samples_a_second: 44100, bytes_a_second: 88200 * channels as u32, block_align: 2 * channels as u16, bits: 16, extra: 0 };
         let mut device: HWAVEOUT = 0;
         // SAFETY: a valid out pointer and format; no callback
         if unsafe { waveOutOpen(&mut device, WAVE_MAPPER, &format, 0, 0, CALLBACK_NULL) } != 0 {
             return None;
         }
-        let mut o = Out { device: device, headers: Vec::new(), data: vec![0i16; BUFFER * BUFFERS], busy: [false; BUFFERS], waiting: Vec::new(), failed: false, written: 0, dry: 0, ahead: 0, least: TARGET as u64, frames: 0 };
+        let mut o = Out { device: device, channels: channels, headers: Vec::new(), data: vec![0i16; BUFFER * BUFFERS * channels], busy: [false; BUFFERS], waiting: Vec::new(), failed: false, written: 0, dry: 0, ahead: 0, least: TARGET as u64, frames: 0 };
         let base = o.data.as_mut_ptr();
         for i in 0..BUFFERS {
             // SAFETY: piece i lies inside `data`
-            let data = unsafe { base.add(i * BUFFER) };
-            o.headers.push(WaveHeader { data: data, length: (BUFFER * 2) as u32, recorded: 0, user: 0, flags: 0, loops: 0, next: 0, reserved: 0 });
+            let data = unsafe { base.add(i * BUFFER * channels) };
+            o.headers.push(WaveHeader { data: data, length: (BUFFER * channels * 2) as u32, recorded: 0, user: 0, flags: 0, loops: 0, next: 0, reserved: 0 });
         }
         for i in 0..BUFFERS {
             // SAFETY: a valid device; the header and its samples stay where they are until it is unprepared in drop
@@ -148,7 +149,7 @@ impl Out {
         }
         let short = TARGET.saturating_sub(unplayed);
         let want = ((short + BUFFER - 1) / BUFFER).min(MOST_QUEUED.saturating_sub(n)) * BUFFER;
-        Some(want.saturating_sub(self.waiting.len()))
+        Some(want.saturating_sub(self.waiting.len() / self.channels))
     }
 
     pub fn write(&mut self, samples: &[i16]) {
@@ -157,7 +158,8 @@ impl Out {
         }
         self.waiting.extend_from_slice(samples);
         let mut used = 0;
-        while used + BUFFER <= self.waiting.len() {
+        let numbers = BUFFER * self.channels;
+        while used + numbers <= self.waiting.len() {
             let mut free = BUFFERS;
             for i in 0..BUFFERS {
                 if !self.busy[i] {
@@ -169,8 +171,8 @@ impl Out {
                 used = self.waiting.len(); // more than was asked for: let it go
                 break;
             }
-            // SAFETY: the buffer is not queued, so the driver does not read it; it holds BUFFER samples
-            unsafe { std::ptr::copy_nonoverlapping(self.waiting.as_ptr().add(used), self.headers[free].data, BUFFER) };
+            // SAFETY: the buffer is not queued, so the driver does not read it; it holds `numbers` of them
+            unsafe { std::ptr::copy_nonoverlapping(self.waiting.as_ptr().add(used), self.headers[free].data, numbers) };
             // SAFETY: a valid device and a prepared header that is not queued
             if unsafe { waveOutWrite(self.device, &mut self.headers[free], header_size()) } != 0 {
                 self.failed = true;
@@ -178,7 +180,7 @@ impl Out {
             }
             self.busy[free] = true;
             self.written += BUFFER as u64;
-            used += BUFFER;
+            used += numbers;
         }
         self.waiting.drain(..used.min(self.waiting.len()));
     }

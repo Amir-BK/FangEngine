@@ -1,0 +1,57 @@
+patch tyres
+about Tyres on the ground, after ZombieGame's wheels.ck: a low band of rolling noise, a rumble under it, crunches on loose ground, the
+about joints of a road under the front and then the rear wheels, and the squeal or the scrub of a tyre that slips.
+
+in    speed      0    m/s  0..80   smooth 50 ms   Along the ground; 0 when no wheel touches it
+in    skid       0         0..1    smooth 25 ms   How much the tyres slip
+in    road       1         0..1    smooth 60 ms   On asphalt; with road, sand and mud at 0 it is grass
+in    sand       0         0..1    smooth 60 ms
+in    mud        0         0..1    smooth 60 ms
+
+knob  full      18    m/s  5..80        The speed at which they are loudest
+knob  pitch      1         0.3..2       Higher for small wheels
+knob  weight     1         0.2..3       Heavier vehicles rumble more
+knob  hiss       1         0..3         The band of rolling noise
+knob  rumble     1         0..3         The low rumble
+knob  seams      0.35      0..1         Joints of the road: a thump under each axle
+knob  seam_gap   8.4  m    2..50        From one joint to the next
+knob  axles      3.3  m    1..10        From the front wheels to the rear
+knob  squeal     0.35      0..2         A slipping tyre on the road
+knob  level      1         0..4         Loudness
+
+share  = clamp(speed/full, 0, 1)
+hz     = pitch * 600 * pow(0.7,road) * pow(3,sand) * pow(0.75,mud)
+air    = noise     seed=1
+
+# rolling: a band with a steep cut on both sides of it, or it is a rustle
+before = lowpass   in=air hz=1.6*hz q=1
+band   = bandpass  in=before hz=hz q=0.6+0.5*road-0.1*sand+0.2*mud
+roll   = lowpass   in=band hz=1.6*hz q=1
+rolling = weight * pow(share,0.8) * (0.18 + 0.02*road - 0.05*sand + 0.1*mud) * max(1, pow(1800/hz,0.5))
+
+# the rumble, of the lows only
+low    = lowpass   in=air hz=120 q=0.8
+lower  = lowpass   in=low hz=120 q=0.8
+deep   = weight * share * (0.15 + 0.45*road - 0.05*sand + 0.25*mud)
+
+# loose ground: every crunch is a click of its own
+crunch = grains    rate=min(60,(0.5*(1-road)+13.5*sand+5.5*mud)*speed/3) hz=hz spread=0.6 length=0.008 seed=2
+
+# a joint is an edge: up under the front wheels, down under the rear ones
+sway   = drift     seconds=0.6 seed=3
+joint  = pulse     hz=speed/seam_gap*(1+0.25*sway) width=min(0.5,axles/seam_gap)
+thud   = bandpass  in=joint hz=62 q=1.1
+thuds  = seams * road * weight * (0.5 + 0.5*share) * clamp((share-0.08)*20, 0, 1)
+
+# slipping: a squeal of two notes on the road, a scrub off it
+waver  = drift     seconds=0.17 seed=4
+note   = 950 + 250*skid + 70*waver
+high   = bandpass  in=air hz=note q=14
+higher = bandpass  in=air hz=1.48*note q=14
+scrub  = bandpass  in=air hz=1100+90*waver q=2
+slip   = skid * skid * squeal
+
+moving = 1.04*hiss*rolling*roll + 1.8*rumble*deep*lower + weight*(0.64-0.46*sand)*crunch + 0.48*thuds*thud
+slides = slip * (road*(2.4*high + 1.2*higher) + (1-road)*0.8*share*scrub)
+top    = lowpass   in=(moving+slides)*level hz=7000
+out    = limiter   in=top at=0.6

@@ -9,7 +9,7 @@ P=$(cd "$(dirname "$0")/.." && pwd)
 REPO=${RATTLE_REPO:-/root/rattle}
 R=${PROOF_DIR:-/root/fangproof-shared}
 LIBS="worldgen survival worldlib flightlib rollerlib pictureslib"
-BINS="asteroids demo world worldcheck worldbench radiance flightcheck flightview aircheck walkcheck carcheck housecheck furnishcheck towncheck plantcheck streetcheck treecheck survivalcheck editcheck rattlibcheck bricks roller pictures skyhop"
+BINS="asteroids demo world worldcheck worldbench radiance flightcheck flightview aircheck walkcheck carcheck housecheck furnishcheck towncheck plantcheck streetcheck treecheck survivalcheck editcheck rattlibcheck bricks roller pictures skyhop hear"
 [ $# -gt 0 ] && BINS="$*"
 
 # One proof at a time for this workspace, shared by all checkouts (a Bazel output base takes about 8 GB and a cold build, so there
@@ -44,6 +44,16 @@ rattle_library(
     visibility = ["//visibility:public"],
 )
 B
+# so is fangsynth
+mkdir -p fangsynth && cp -r "$P/fangsynth/src" fangsynth/src
+cat > fangsynth/BUILD.bazel <<'B'
+load("@rattle//bazel:rules.bzl", "rattle_library")
+rattle_library(
+    name = "fangsynth",
+    deps = ["@rattle//library/std", "//fang"],
+    visibility = ["//visibility:public"],
+)
+B
 for lib in $LIBS; do
   D=""; case $lib in rollerlib|pictureslib) D=', "//rattlib"';; worldlib) D=', "//examples/worldgen", "//examples/flightlib", "//examples/survival"';; esac
   mkdir -p "examples/$lib" && cp -r "$P/examples/$lib/src" "examples/$lib/src"
@@ -56,10 +66,10 @@ rattle_library(
 )
 B
 done
-TARGETS="//fang //rattlib"
+TARGETS="//fang //rattlib //fangsynth"
 for ex in $LIBS; do TARGETS="$TARGETS //examples/$ex"; done
 for ex in $BINS; do
-  D=""; case $ex in rattlibcheck|bricks|skyhop) D=", \"//rattlib\"";; roller) D=", \"//rattlib\", \"//examples/rollerlib\"";; pictures) D=", \"//rattlib\", \"//examples/pictureslib\"";; walkcheck|carcheck|housecheck|furnishcheck|towncheck|plantcheck|streetcheck|treecheck|survivalcheck|editcheck) D=", \"//examples/worldgen\", \"//examples/worldlib\", \"//examples/flightlib\", \"//examples/survival\"";; flight*) D=", \"//examples/flightlib\"";; world) D=", \"//examples/worldgen\", \"//examples/worldlib\", \"//examples/flightlib\", \"//examples/survival\"";; aircheck) D=", \"//examples/worldgen\", \"//examples/worldlib\", \"//examples/flightlib\", \"//examples/survival\"";; world*) D=", \"//examples/worldgen\"";; esac
+  D=""; case $ex in hear) D=", \"//rattlib\", \"//fangsynth\", \"//examples/worldgen\", \"//examples/worldlib\", \"//examples/flightlib\", \"//examples/survival\"";; rattlibcheck|bricks|skyhop) D=", \"//rattlib\"";; roller) D=", \"//rattlib\", \"//examples/rollerlib\"";; pictures) D=", \"//rattlib\", \"//examples/pictureslib\"";; walkcheck|carcheck|housecheck|furnishcheck|towncheck|plantcheck|streetcheck|treecheck|survivalcheck|editcheck) D=", \"//examples/worldgen\", \"//examples/worldlib\", \"//examples/flightlib\", \"//examples/survival\"";; flight*) D=", \"//examples/flightlib\"";; world) D=", \"//examples/worldgen\", \"//examples/worldlib\", \"//examples/flightlib\", \"//examples/survival\"";; aircheck) D=", \"//examples/worldgen\", \"//examples/worldlib\", \"//examples/flightlib\", \"//examples/survival\"";; world*) D=", \"//examples/worldgen\"";; esac
   mkdir -p "examples/$ex" && cp -r "$P/examples/$ex/src" "examples/$ex/src"
   cat > "examples/$ex/BUILD.bazel" <<B
 load("@rattle//bazel:rules.bzl", "rattle_binary")
