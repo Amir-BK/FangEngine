@@ -1,6 +1,6 @@
 # Sound: patches that agents write and people tune
 
-Status: step 1 is built and the owner, who listened on 2026-12-22, finds it fine. Step 3 is built and not yet listened to (both "As built" at the end).
+Status: steps 1 and 3 are built ("As built" at the end); the owner listened to both on 2026-12-22 and says they sound good.
 Steps 2 and 4 are a proposal.
 
 Fang can already play blips: `rattlib/src/synth.rs` renders tones and `fangsound` sends mono samples to Windows. It cannot make a sound that
