@@ -1121,6 +1121,12 @@ impl Game {
         // in survival its step goes here instead: there is no onslaught
         if let Some(s) = self.survival.as_mut() {
             s.step(input, &mut self.world, self.cars.as_ref(), self.flight.as_ref(), &self.onslaught, &mut self.ch, &mut self.boom, &self.cam);
+            // a car that has run into zombies is that much slower (the step only reads the cars)
+            if let Some(c) = self.cars.as_mut() {
+                if let Some(d) = c.driven.as_mut() {
+                    d.state.speed *= s.foes.car_drag;
+                }
+            }
             return;
         }
         // aboard and high above the ground, the zombies cannot get at the player

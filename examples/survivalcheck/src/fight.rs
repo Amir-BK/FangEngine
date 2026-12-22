@@ -503,6 +503,7 @@ fn check_walls(c: &mut Check, g: &mut Game) {
 // A life as it starts, the fists and the turning to whoever is nearest: blows connect, and the kills are counted.
 fn check_start(c: &mut Check) {
     let mut g = new_game();
+    crate::foes::hunters(&mut g);
     let mut swings = 0;
     let mut hits = 0;
     let mut deaths = 0;

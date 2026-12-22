@@ -549,6 +549,26 @@ fn stops(c: &mut Check) {
     quiet(&mut g, 0, 2);
     let left = prompt(&g);
     c.line(survival(&g).loot.container.is_none() && left != "Search body", "a searched and emptied body is done with");
+
+    // a real one: a walker in front is killed, and what it carried can be taken once
+    survival_mut(&mut g).loot.bodies.clear();
+    survival_mut(&mut g).sneaking = false;
+    let (x, y, z, yaw) = (g.ch.x, g.ch.y, g.ch.z, g.ch.yaw);
+    survival_mut(&mut g).foes.spawn(foe::WALKER, x - (sin(yaw) as f64) * 40.0, y - (cos(yaw) as f64) * 40.0, z, yaw, Mind::Idle, false);
+    if let Some(s) = g.survival.as_mut() {
+        let at = s.foes.list.len() - 1;
+        s.hurt_zombie(&g.world, at, 1000.0, false, x, y, 0.0, 0.0);
+    }
+    for _i in 0..SECOND {
+        frame(&mut g, &input(0, 0));
+    }
+    let offered = prompt(&g) == "Search body";
+    frame(&mut g, &input(KEY_E, 0));
+    for _i in 0..(3 * SECOND) {
+        frame(&mut g, &input(0, 0));
+    }
+    println!("      a killed walker: {}", window(&g));
+    c.line(offered && survival(&g).loot.container.is_some(), "a zombie that was killed can be searched");
 }
 
 // The share of `name` in a list of weights or chances.

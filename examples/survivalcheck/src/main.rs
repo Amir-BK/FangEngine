@@ -11,6 +11,7 @@ mod night;
 mod sight;
 
 fn main() {
+    foes::modes();
     // `survivalcheck golden-needs`: only the needs and bag printer, for tools/golden/survival-needs.mjs
     if std::env::args().any(|a| a == "golden-needs") {
         needs::golden();

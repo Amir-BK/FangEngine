@@ -21,6 +21,7 @@ use crate::furniture::piece_box;
 use crate::housewalk::{self, HouseWalk};
 use crate::shapes::{prism, pt, quad_pts};
 use crate::survive::{EventKind, Step, Survival};
+use crate::survive_foes::Body;
 use crate::town::HouseSpec;
 use crate::world::World;
 
@@ -99,7 +100,7 @@ pub struct Loot {
     pub ground: Vec<Ground>,
     pub search: Option<Search>,       // under way
     pub container: Option<Container>, // open in its window
-    pub bodies: Vec<BodyRef>,         // what Survival::bodies lists until the foes' own bodies are joined to it
+    pub bodies: Vec<BodyRef>,         // more of them than the foes' own, for checks
     stored: Vec<Stored>,              // every searched source, with what is left in it
     seeded: Vec<(i64, i64)>,          // the houses whose floor things are in `ground` (or gone from it)
     started: bool,                    // the things near the start are there
@@ -282,11 +283,17 @@ fn shape(out: &mut Batch, x: f64, y: f64, z: f64, turn: f32, id: item::ItemId) {
 }
 
 impl Survival {
-    // The dead that can be searched. Returns what is in loot.bodies, which nothing fills until the foes' bodies are joined here.
+    // The dead that can be searched: the zombies lying about, and what a check has put into loot.bodies.
     fn bodies(&self) -> Vec<BodyRef> {
         let mut out: Vec<BodyRef> = Vec::new();
         for i in 0..self.loot.bodies.len() {
             out.push(self.loot.bodies[i]);
+        }
+        let mut lying: Vec<Body> = Vec::new();
+        self.foes.bodies(&mut lying);
+        for i in 0..lying.len() {
+            let b = lying[i];
+            out.push(BodyRef { id: b.id, kind: b.kind, x: b.x, y: b.y, z: b.z });
         }
         out
     }
