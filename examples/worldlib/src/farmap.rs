@@ -24,10 +24,10 @@ use worldgen::hash::Seed;
 use worldgen::noise::{clamp01, smooth, soft_min, vnoise2};
 use worldgen::relief;
 use worldgen::rng::MixRng;
-use worldgen::roads::{build_town, connector, hub, lot_at, region_of, town_at, Lattice, FOOTPRINT_EXTRA, GW, KIND_STREET, MARGIN, OMT_F, TOWN_REGION, WN};
+use worldgen::roads::{build_town, connector, hub, lot_at, region_of, town_at, Lattice, FOOTPRINT_EXTRA, GW, KIND_STREET, MARGIN, OMT_F, TownCache, TOWN_REGION, WN};
 use worldgen::terrain::{altitude_with, hills_raw, rect_distance, spawn_mask, BANK, FLAT_ROAD, FLAT_WATER, GUARD, HEIGHT_SCALE, HILL_CAP, REACH};
 use worldgen::water::{cos64, sin64, SHORE_INSET};
-use worldgen::zones::{forest_score, lake_for_region, Lake, Lobes, REGION};
+use worldgen::zones::{forest_score, lake_with, Lake, Lobes, REGION};
 
 use crate::chunk::WATER_Y;
 use crate::gfx::Pal;
@@ -60,12 +60,13 @@ const PAD_KEEP: f64 = BANK + GUARD; // nor this close to a lot
 const TOWNS_PER_ROW: usize = 8; // town regions stamped for every row of the map that a call of step asks for
 
 // What `FarBaker::step_budget` counts, in units of about a quarter of a microsecond (rustc -O on a desktop CPU): a texel's height,
-// a texel's colour, what a colour texel on a mountain costs on top (relief::slope_at), filling one more row of the lake table, and
+// a texel's colour, what a colour texel on a mountain costs on top (relief::slope_at), placing the lake of a region, and
 // stamping the streets and lots of a town region.
 const COST_HEIGHT: usize = 2;
 const COST_COLOUR: usize = 1;
 const COST_MOUNTAIN: usize = 2;
-const COST_LAKES: usize = 1300;
+const COST_LAKE: usize = 7; // one region of it, on average
+const LAKE_BATCH: usize = 64; // regions placed between two looks at the budget
 const COST_TOWN: usize = 100; // the mean of a map's town regions; one with a town costs up to four times it
 const SEGMENT: usize = 256; // texels of a row made between two looks at the budget
 
@@ -447,6 +448,9 @@ pub struct FarBaker {
     lake_rx0: i32,
     lake_nreg: usize,
     lakes: Vec<FarLake>, // the lake of each region round the current row of regions, 3 rows
+    towns: TownCache, // the roads the lakes keep off: wide enough to serve every row of lakes along a row of towns
+    placed: Vec<Option<Lake>>, // lakes placed ahead of the row that needs them (place_lakes): whole rows from placed_ry on
+    placed_ry: i32,
     room: Vec<u16>, // N x N: how far the hills at a texel are from the nearest road or lot, game units (ROOM_FULL: free)
     beside: Lattice, // a window with one street cell, west of its middle: what lot_at is asked about a cell beside a street
     town_rx0: i32, // the town regions that reach the map: the first, how many a row and in all, and how many are stamped
@@ -474,6 +478,9 @@ impl FarBaker {
             lake_rx0: 0,
             lake_nreg: 0,
             lakes: Vec::new(),
+            towns: TownCache::of(128, 4),
+            placed: Vec::new(),
+            placed_ry: 0,
             room: vec![ROOM_FULL; N * N],
             beside: street_window(),
             town_rx0: 0,
@@ -509,6 +516,9 @@ impl FarBaker {
         self.h_cols = 0;
         self.c_cols = 0;
         self.lake_ry = 0x7fffffff;
+        self.placed.clear();
+        self.lake_nreg = ((extent() / REGION).ceil() as usize) + 4;
+        self.lake_rx0 = (self.back.ox / REGION).floor() as i32 - 1;
         self.lobes = Lobes::new();
         // the town regions that reach the map: those under it and one more on every side
         self.town_rx0 = region_at(self.back.ox) - 1;
@@ -582,10 +592,11 @@ impl FarBaker {
                 let i0 = self.h_cols;
                 let i1 = (i0 + SEGMENT).min(N);
                 if i0 == 0 {
-                    let y = self.back.oy + ((j as f64) + 0.5) * TEXEL;
-                    if (y / REGION).floor() as i32 != self.lake_ry {
-                        // the first row of a bake fills all three rows of the table, later ones slide it by one
-                        spent += if j == 0 { 3 * COST_LAKES } else { COST_LAKES };
+                    // the lakes of the rows of regions it brings in come first
+                    let n = self.place_lakes(self.back.oy + ((j as f64) + 0.5) * TEXEL);
+                    if n > 0 {
+                        spent += n * COST_LAKE;
+                        continue;
                     }
                 }
                 self.height_row(j, i0, i1);
@@ -604,11 +615,10 @@ impl FarBaker {
         false
     }
 
-    // What is left of the bake in cost units, without the extras for mountains and the lake table (under a tenth more on the maps
-    // measured).
+    // What is left of the bake in cost units, without the extras for mountains (under a tenth more on the maps measured).
     pub fn cost_left(&self) -> usize {
         ((N - self.h_rows) * N - self.h_cols) * COST_HEIGHT + ((N - self.c_rows) * N - self.c_cols) * COST_COLOUR
-            + (self.town_count - self.town_next) * COST_TOWN
+            + (self.town_count - self.town_next) * COST_TOWN + (N - self.h_rows) * self.lake_nreg / ((REGION / TEXEL) as usize) * COST_LAKE
     }
 
     // The finished map becomes the one in use.
@@ -766,6 +776,28 @@ impl FarBaker {
         }
     }
 
+    // Places the next lakes, LAKE_BATCH at most, of the rows of regions that ensure_lakes(y) will add to its table: all three before the
+    // first row of a bake, later the one it slides on to. Returns how many; 0 when it has them all.
+    fn place_lakes(&mut self, y: f64) -> usize {
+        let ry = (y / REGION).floor() as i32;
+        if ry == self.lake_ry {
+            return 0;
+        }
+        let first = if ry - 1 == self.lake_ry { ry + 1 } else { ry - 1 };
+        if self.placed_ry != first {
+            self.placed.clear();
+            self.placed_ry = first;
+        }
+        let from = self.placed.len();
+        let to = (from + LAKE_BATCH).min(((ry + 2 - first) as usize) * self.lake_nreg);
+        for k in from..to {
+            let rx = self.lake_rx0 + ((k % self.lake_nreg) as i32);
+            let l = lake_with(&self.seed, &mut self.towns, rx, first + ((k / self.lake_nreg) as i32));
+            self.placed.push(l);
+        }
+        to - from
+    }
+
     // The lake discs of the three rows of regions round the one that holds world y (the altitude falls off to 0 within 8 km of water, a
     // region is 8 km wide, so the neighbours are all that count): table row r is region row ry - 1 + r, column k region lake_rx0 + k.
     fn ensure_lakes(&mut self, y: f64) {
@@ -773,9 +805,8 @@ impl FarBaker {
         if ry == self.lake_ry {
             return;
         }
-        let nreg = ((extent() / REGION).ceil() as usize) + 4;
-        self.lake_rx0 = (self.back.ox / REGION).floor() as i32 - 1;
-        self.lake_nreg = nreg;
+        while self.place_lakes(y) > 0 {}
+        let nreg = self.lake_nreg;
         let mut first = 0usize;
         if ry - 1 == self.lake_ry && self.lakes.len() == 3 * nreg {
             // one region row on: the table slides
@@ -797,7 +828,8 @@ impl FarBaker {
                     let row = ry - 1 + (r as i32);
                     let mut rec = [0u8; 16];
                     let mut radius = 0.0;
-                    if let Some(l) = lake_for_region(&self.seed, rx, row) {
+                    let ahead = (row - self.placed_ry).max(0) as usize * nreg + k;
+                    if let Some(l) = self.placed[ahead] {
                         rec = lake_record(&self.seed, rx, row, &l);
                         radius = l.r;
                     }

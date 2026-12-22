@@ -5,10 +5,10 @@
 // The data. A road's shader needs to know where a point is across the road and which way the road runs, which the world position does
 // not say. The corners of street, kerb and verge triangles therefore carry data in place of a colour and a normal (Batch's smooth
 // lists, which cover the first vertices of a batch: the ground, the water and then the roads, so every road vertex gets an entry):
-//   MAT_STREET  colour: distance across from the centre line times 0.8, + 127.5, direction (0 to pi as 0 to 256), how far from a junction
+//   MAT_STREET  colour: distance across from the centre line times 0.65, + 127.5, direction (0 to pi as 0 to 256), how far from a junction
 //               (0 at one, 255 in the middle of a block: the wear of the wheels fades out on the way there)
-//               normal x: half the asphalt's width / 127
-//   MAT_KERB    colour: the same distance across, the direction, a KERB_ constant; normal x: half / 127. For KERB_RISER the first
+//               normal x: half the asphalt's width / 254
+//   MAT_KERB    colour: the same distance across, the direction, a KERB_ constant; normal x: half / 254. For KERB_RISER the first
 //               number is the height up the face (0 to 255); for a corner it and normal y are the distances from its two inner edges
 //   MAT_VERGE   colour: the ground's own colour there; normal x: 0 at the pavement to 1 where it is ground again
 // The other materials of a road keep their triangle's colour and normal (`keep`).
@@ -80,7 +80,7 @@ pub struct Run {
 }
 
 pub const NO_END: f64 = 1.0e9;
-const ACROSS: f64 = 0.8; // distances across are stored times this: the widest organic pavement is 142 units from the middle
+const ACROSS: f64 = 0.65; // distances across are stored times this: the widest organic pavement is 190 units from the middle (look.frag has it too)
 
 impl Run {
     pub fn new(ax: f64, ay: f64, ux: f64, uy: f64, half: f64) -> Run {
@@ -116,7 +116,7 @@ fn signed(v: f64) -> u8 {
 }
 
 fn part(v: f64) -> f32 {
-    (v / 127.0) as f32
+    (v / 254.0) as f32
 }
 
 // The world position (x, y) of vertex i of a chunk at (ox, oy).
@@ -354,8 +354,8 @@ pub fn draw_marks(b: &mut Batch, pal: &Pal, hn: &[f32; 121], lifts: &mut Vec<u8>
     let at = start(b);
     b.mat = MAT_PAINT;
     if zebra {
-        for k in 0..7 {
-            let o = ((k - 3) as f64) * 27.0;
+        for k in 0..9 {
+            let o = ((k - 4) as f64) * 28.0;
             road_quad(b, hn, lifts, ox, oy, px, py, ux, uy, HALF + 8.0, HALF + 66.0, o - 7.0, o + 7.0, LIFT_DASH, pal.dash);
         }
     }
