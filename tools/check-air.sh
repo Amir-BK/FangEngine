@@ -2,7 +2,7 @@
 # Builds examples/aircheck three ways (rustc -D warnings, the Rattle compiler dev build, the Rattle compiler -O3), runs the three and requires:
 # every line PASS ("ALL PASS" last, exit status 0), and the printed text identical between the builds (same sha256). aircheck drives the real game
 # (worldlib's Game, with the An-2) with synthetic input on the real airfields of the first three seeds: the plane parked for 60 s, the scripted
-# take-off (centre line, lift-off before the end of the strip, 90 s of flight), a crash into the hangar. The result texts are
+# take-off (centre line, lift-off before the end of the strip, 90 s of flight), a crash into the hangar and one into the control tower. The result texts are
 # build/air/check-{rustc,dev,o3}.txt. The same run with the mountain layer on (`aircheck relief`, which also checks that chunk borders in the ranges
 # agree bit for bit) is required to pass too, with the same text from the three builds: build/air/check-relief-{rustc,dev,o3}.txt.
 #   bash tools/check-air.sh            build and check
