@@ -160,5 +160,13 @@ Not in wave 0: senses (the walkers just know where the player is), searching cup
 - **Dawn:** pack zombies get `pack = false` and `Mind::Idle` (the only two fields of a `Zombie` this slice writes).
 - **`Survival::objective()`**: at most 40 characters, countdowns in real minutes and seconds. Nothing draws it yet (screen slice).
 
-**Balance, provisional** (measured with a crude player that faces the nearest, shoots or swings and steps back, against wave 0's zombies that walk straight): night 1 is lived through with a bat, with or without a pistol (36 rounds), lowest
-health 40 and 60; standing idle outside dies; idle indoors it lived in 5 of 8 houses; night 5 kills the crude player every time. With the original's full (beacon) sizes night 1 was still lived through and night 2 was not. To be measured again with the new zombies and fight.
+**Balance: the sizes are the original's halves, not tuned.** A crude player (faces the nearest, shoots or swings, steps back; 36 rounds) against wave 0's zombies, which walk straight:
+
+| Night | 1 | 2 | 3 | 4 | 5 and on |
+|---|---|---|---|---|---|
+| Bat and pistol | lived (lowest health 60) | died | died | lived | died |
+| Bat only | lived (40) | lived (5) | died | lived | died |
+
+It is too crude to rank the nights (4 is a long night and it lived). Night 1 idle: outdoors dies; inside a house it lived in 5 of 8. With the original's full (beacon) sizes night 1 was still lived through. To be measured again with the new zombies and fight.
+
+**Cost:** the survival step while a pulse of 40 waited, in town, the camera facing its side: mean 0.005 ms, worst 0.04 ms.

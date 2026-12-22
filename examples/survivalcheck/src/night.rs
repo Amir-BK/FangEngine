@@ -1,6 +1,7 @@
 // The night slice's checks: a whole day and night with its events, the pack's pulses and where they appear, a start inside the
 // night, the console's clock, a car, days of other lengths, and the objective line.
 
+use fang::host::KEY_RESTART;
 use fang::math::{atan2, cos, sin};
 use survival::needs::Needs;
 use survival::night;
@@ -38,6 +39,10 @@ impl Seen {
     fn new() -> Seen {
         Seen { events: String::new(), pulses: Vec::new(), arrived: 0, near: 1.0e9, far: 0.0, off: 0.0, in_view: 0, badly_placed: 0, long_lines: 0 }
     }
+}
+
+fn degrees(radians: f64) -> u32 {
+    (radians * 57.29577951308232) as u32
 }
 
 // The angle between two directions.
@@ -130,7 +135,8 @@ fn steps_for(minutes: f64, hours: f64) -> usize {
 fn sizes(w: &Seen) -> String {
     let mut t = String::new();
     for i in 0..w.pulses.len() {
-        t.push_str(&format!("{} at {:.2}; ", w.pulses[i].1, w.pulses[i].0));
+        let m = (w.pulses[i].0 * 60.0) as u32;
+        t.push_str(&format!("{} at {}h{}; ", w.pulses[i].1, m / 60, m % 60));
     }
     t
 }
@@ -162,7 +168,7 @@ pub fn run(c: &mut Check) {
     let mut w = Seen::new();
     watch(&mut g, steps_for(2.0, 24.0), &mut w);
     println!("      {}", w.events);
-    println!("      pulses {} arrivals {} at {:.0} to {:.0}, {:.2} rad off", sizes(&w), w.arrived, w.near, w.far, w.off);
+    println!("      pulses {} arrivals {} at {} to {}, {} degrees off", sizes(&w), w.arrived, w.near as u32, w.far as u32, degrees(w.off));
     c.line(w.events == "warn1 night1 pack pack pack dawn1 ", "warning, night, three pulses, dawn: once each, in order");
     c.line(pulses_are(&w, 1) && w.arrived == night::pack_size(1), "the pulses of the first night have their numbers");
     c.line(w.pulses.len() == 3 && (w.pulses[0].0 - 20.0).abs() < 0.3 && (w.pulses[1].0 - 23.33).abs() < 0.3 && (w.pulses[2].0 - 2.65).abs() < 0.3, "they come at 0, 35 and 70 percent of the night");
@@ -180,7 +186,7 @@ pub fn run(c: &mut Check) {
     }
     let mut w = Seen::new();
     watch(&mut g, 600, &mut w);
-    println!("      facing them: {} arrived, {} in view, {:.2} rad off", w.arrived, w.in_view, w.off);
+    println!("      facing them: {} arrived, {} in view, {} degrees off", w.arrived, w.in_view, degrees(w.off));
     c.line(w.in_view == 0 && w.arrived == night::pulse_size(1, 0), "watched from their side, none appears before your eyes");
 
     // a start inside the night
@@ -250,19 +256,58 @@ pub fn run(c: &mut Check) {
     c.line(waited && w.arrived == night::pulse_size(1, 0), "in a car the pack waits, on foot it comes");
 
     // days of other lengths, and nights far along
-    for minutes in [5.0f64, 60.0] {
-        let mut g = game("18:00", &minutes.to_string());
+    for whole in [5u32, 60] {
+        let minutes = whole as f64;
+        let mut g = game("18:00", &whole.to_string());
         let mut w = Seen::new();
         watch(&mut g, steps_for(minutes, 12.0), &mut w);
-        println!("      FANG_DAY={}: {}", minutes, w.events);
+        println!("      FANG_DAY={}: {}", whole, w.events);
         c.line(w.events == "warn1 night1 pack pack pack dawn1 " && w.in_view == 0 && w.long_lines == 0, "a night in a day of another length");
     }
     let mut g = game("19:00", "2");
     survival_mut(&mut g).night.nights = 3;
     let mut w = Seen::new();
     watch(&mut g, steps_for(2.0, 12.0), &mut w);
-    println!("      night 4: {} {}, {:.2} rad off", w.events, sizes(&w), w.off);
+    println!("      night 4: {} {}, {} degrees off", w.events, sizes(&w), degrees(w.off));
     c.line(pulses_are(&w, 4) && w.off < 0.65, "a long night: its numbers, from its two directions");
+
+    // a new life with a clock that had already run (FANG_TIME taken late): no hours are gone over again
+    let mut g = game("08:00", "2");
+    let mut w = Seen::new();
+    watch(&mut g, steps_for(2.0, 39.0), &mut w);
+    survival_mut(&mut g).set_clock(Some("21:00".to_string()), None);
+    survival_mut(&mut g).needs.health = 0.0;
+    let mut i = input(0, 0);
+    g.update(&i);
+    g.update_horde(&i);
+    i.keys = KEY_RESTART;
+    g.update(&i);
+    g.update_horde(&i);
+    survival_mut(&mut g).foes.list.clear();
+    let mut w = Seen::new();
+    watch(&mut g, 10, &mut w);
+    c.line(survival(&g).night.nights == 1 && survival(&g).night.lived == 0 && !w.events.contains("dawn") && !survival(&g).dead, "a new life goes over no hours of the old one");
+
+    // the objective with things in the bag
+    let mut g = game("12:00", "30");
+    c.line(survival(&g).objective() == "Find food and a weapon", "nothing in the bag");
+    survival_mut(&mut g).command("give", "bat");
+    c.line(survival(&g).objective() == "Find food", "armed, no food");
+    survival_mut(&mut g).needs.water = 30.0;
+    c.line(survival(&g).objective() == "Find something to drink", "thirsty, nothing to drink");
+    survival_mut(&mut g).needs.water = 100.0;
+    survival_mut(&mut g).command("give", "beans");
+    survival_mut(&mut g).needs.food = 30.0;
+    c.line(survival(&g).objective() == "Hungry: eat something", "hungry, with beans");
+    survival_mut(&mut g).needs.food = 100.0;
+    c.line(survival(&g).objective() == "Dark in 10:00, stock up", "fed and armed: the countdown");
+    survival_mut(&mut g).clock.set("18:30");
+    let line = survival(&g).objective();
+    println!("      {}", line);
+    c.line(line == "Dark in 1:53, get indoors or be ready" && line.len() <= 40, "armed at dusk");
+    survival_mut(&mut g).command("give", "bandage");
+    survival_mut(&mut g).needs.bleed();
+    c.line(survival(&g).objective() == "Bleeding: use a bandage", "bleeding, with a bandage");
 
     // steps longer than hours: nothing is missed
     let mut g = game("08:00", "0.02");

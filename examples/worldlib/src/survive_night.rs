@@ -79,13 +79,20 @@ impl Survival {
     // Warning, nightfall and dawn, from where the clock stood at the last step to where it stands now.
     fn night_clock(&mut self) {
         let now = self.clock.hour;
+        // a life's first step: the night as it stands, whatever hours the clock it was given has gone by
+        if self.night.last_hour < 0.0 {
+            self.night_at(now, false);
+            self.night.last_hour = now;
+            self.night.last_passed = self.clock.passed;
+            return;
+        }
         let mut gone = self.clock.passed - self.night.last_passed;
         let mut hour = now - gone;
         while hour < 0.0 {
             hour += 24.0;
         }
         // where the last step left it, unless the console has moved it since
-        if self.night.last_hour >= 0.0 && (hour - self.night.last_hour).abs() < 1.0e-6 {
+        if (hour - self.night.last_hour).abs() < 1.0e-6 {
             hour = self.night.last_hour;
         } else {
             self.night_at(hour, false);
