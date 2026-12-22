@@ -240,6 +240,8 @@ run the `worldvk` binary through the bridge like the others. See `fangvk/README.
 On Windows without WSLg: `bash tools/build-vk-win.sh` in the WSL distro cross-compiles `build/worldvk.exe` (rustc, its own Win32 window,
 the GPU's `vulkan-1.dll`), and `tools\fly.cmd` opens the flight demo in a window; click in it to capture the mouse, Esc releases it.
 See "Native Windows build" in `fangvk/README.md`.
+In a browser with WebGPU: `bash tools/wsl.sh tools/build-web.sh`, then `tools\web.cmd`, plays survival with the full look in the page
+(rustc for WebAssembly, the same renderer over WebGPU, not proved). See "In a browser" in `fangvk/README.md`.
 
 Prior art: [RattleSnake](https://github.com/SamG-Coder/RattleSnake) runs Vulkan and DirectX 12
 natively on Windows by way of a forked compiler that lowers Rattle to C, and

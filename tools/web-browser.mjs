@@ -13,6 +13,8 @@ const BROWSERS = [
   '/usr/bin/google-chrome',
   '/usr/bin/chromium',
 ];
+// nothing of the person's in it: a new Edge profile signs in by itself and fetches their extensions, which open pages of their own
+const CLEAN = ['--disable-extensions', '--disable-component-extensions-with-background-pages', '--disable-sync', '--disable-features=msImplicitSignin'];
 const TYPES = { '.html': 'text/html', '.mjs': 'text/javascript', '.js': 'text/javascript', '.wasm': 'application/wasm', '.css': 'text/css', '.json': 'application/json' };
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -38,7 +40,7 @@ export async function openBrowser(width, height, { keep = null } = {}) {
   if (!exe) throw new Error('no Chrome or Edge found (set FANG_BROWSER)');
   const profile = keep ? resolve(keep) : mkdtempSync(join(tmpdir(), 'fang-web-'));
   rmSync(join(profile, 'DevToolsActivePort'), { force: true });
-  const child = spawn(exe, ['--headless=new', '--remote-debugging-port=0', `--user-data-dir=${profile}`, '--no-first-run', '--no-default-browser-check', '--mute-audio', '--autoplay-policy=no-user-gesture-required', '--disable-background-timer-throttling', '--disable-renderer-backgrounding', '--force-device-scale-factor=1', `--window-size=${width},${height}`, 'about:blank'], { stdio: 'ignore' });
+  const child = spawn(exe, ['--headless=new', '--remote-debugging-port=0', `--user-data-dir=${profile}`, '--no-first-run', '--no-default-browser-check', ...CLEAN, '--mute-audio', '--autoplay-policy=no-user-gesture-required', '--disable-background-timer-throttling', '--disable-renderer-backgrounding', '--force-device-scale-factor=1', `--window-size=${width},${height}`, 'about:blank'], { stdio: 'ignore' });
   const portFile = join(profile, 'DevToolsActivePort');
   for (let i = 0; i < 100 && !existsSync(portFile); i++) await sleep(100);
   await sleep(100);

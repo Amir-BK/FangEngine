@@ -82,6 +82,8 @@ const instance = new WebAssembly.Instance(module, {
     },
     sound_queued: () => sound.queued(),
   },
+  // the probe draws nothing, but the graphics' imports (web/gpu.mjs) are linked in
+  gpu: Object.fromEntries(WebAssembly.Module.imports(module).filter((i) => i.module === 'gpu').map((i) => [i.name, () => 0])),
 });
 memory = instance.exports.memory;
 wasi.attach(memory);
@@ -101,7 +103,7 @@ const CODES = {
   LEFT: 'ArrowLeft', RIGHT: 'ArrowRight', UP: 'ArrowUp', DOWN: 'ArrowDown', THRUST: 'ShiftLeft', FIRE: 'Space', RESTART: 'Enter', BRAKE: 'KeyX',
   C: 'KeyC', Q: 'KeyQ', E: 'KeyE', LESS: 'Minus', MORE: 'Equal', O: 'KeyO', T: 'KeyT', ESCAPE: 'Escape', F: 'KeyF', G: 'KeyG', R: 'KeyR', V: 'KeyV', B: 'KeyB',
   1: 'Digit1', 2: 'Digit2', 3: 'Digit3', 4: 'Digit4', TAB: 'Tab', PAGE_UP: 'PageUp', PAGE_DOWN: 'PageDown', COMMA: 'Comma', PERIOD: 'Period', CTRL: 'ControlLeft',
-  I: 'KeyI', 5: 'Digit5', 6: 'Digit6', 7: 'Digit7', 8: 'Digit8', 9: 'Digit9', M: 'KeyM',
+  I: 'KeyI', 5: 'Digit5', 6: 'Digit6', 7: 'Digit7', 8: 'Digit8', 9: 'Digit9', M: 'KeyM', F2: 'F2', Z: 'KeyZ',
 };
 for (const [name, code] of Object.entries(CODES)) check(`key ${name} (${code})`, String(KEYS[code]), String(host.get(name)));
 check('A is left and A', String(KEYS.KeyA), String(host.get('LEFT') | host.get('A')));
