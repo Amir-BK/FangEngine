@@ -37,7 +37,7 @@ vec3 lk_ambient(vec3 n) {
 vec3 lk_room(vec3 n) {
     float side = 0.74 + 0.16 * abs(n.x) + 0.05 * n.z;
     float k = n.y > 0.0 ? mix(side, 0.92, n.y) : mix(side, 1.02, -n.y);
-    return mix(vec3(1.00, 0.94, 0.85), vec3(0.12, 0.12, 0.165), day.sun.w) * k;
+    return mix(vec3(1.00, 0.94, 0.85), vec3(0.165, 0.165, 0.22), day.sun.w) * k;
 }
 
 vec3 lk_sky(vec3 ray, vec3 l) {
