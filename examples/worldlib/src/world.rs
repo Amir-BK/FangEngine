@@ -96,7 +96,7 @@ pub struct World {
     pub seed_idx: usize,
     pub live: u32,
     pub cache: Cache,
-    look: Look,
+    pub(crate) look: Look,
     pub pal: Pal,
     pub slots: Vec<Chunk>,
     pub radius: i32, // view distance: chunks streamed and drawn on each side of the camera chunk

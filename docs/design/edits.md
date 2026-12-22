@@ -156,3 +156,27 @@ circle, and for `pole` and `all` 480 more, for the wires.
 
 Proof that this is enough: after any list of changes and the streaming that follows, every chunk, group and tile is the same as in a world that had the resulting text from the start; and what is not touched is not built again.
 In the renderer: a run that types the commands once the view is full, and saves, ends in the same picture, byte for byte, as a run started with the saved file. `FANG_CMD_AT=N` runs `FANG_CMD` at frame N for that.
+
+## As built: the console
+
+`worldlib/src/editor.rs` (the commands), `things.rs` (the listing of a chunk's things, now the game's and the checker's), `world.rs` (`change_edits`, `touched`). `console.rs` only forwards the line
+with `Game::view`, the eye and direction of `cam_pos` and `cam_orient`, which every mode's camera ends up in.
+
+What differs from the design above:
+
+- `World::stream` also builds the stale chunks among those it must have (beside the camera), at once and whatever its budget: a figure or a car stands on them, and some callers never ask `next_job`.
+- A touched group of cars keeps standing and is worked out again in place (two a frame); one too far off for that starts over when the camera comes to it.
+- `remove all` needs `within R` with X Y too. `remove KIND X Y within R` takes out the `place` lines of what was placed there, and adds its `remove` line only if the seed has something there.
+- A `place` without X Y looking at a house lands at the foot of the wall that was looked at.
+- A bush has no name: `what` and a bare `remove` pass it over.
+- The HUD's font has no brackets, parentheses or quotes. `help edit` is worded without them; those in an answer are blanks in the window (stderr has them).
+- Before the first frame the view is the camera as it was put (`FANG_VK_START`); walking, the boom is not out yet, so a script that looks should use `FANG_CMD_AT` (N: after the Nth frame's update).
+- `save` with no edits yet writes the `world` line alone.
+
+Checked by `examples/editcheck` (the console's commands without a renderer, and partial rebuilds against worlds that had the text from the start) and `bash tools/check-edit-play.sh` (the same picture from typing and from
+`FANG_EDITS`). That check draws the stand-ins only out to 6 km and fills them first: out to 24 km they are still streaming in a short run, and then the picture depends on what else was built.
+
+Cost of one edit, measured in the start town (the world's part on one CPU core, without the hosts' uploads): a command that has to look or to list what is there (`what`, `remove`, `place` without X Y) 30 to 50 ms, all in
+the frame it is typed in; `place` with X Y and `undo` under 1 ms; then about 1.2 ms for each touched chunk built again (9 chunks 11 ms, 36 chunks 48 ms).
+
+Not done: the console was not tried by hand in a window (the cross and the text on screen were not looked at); the looks from a car, the plane and survival are not tested apart from the camera's; no frame times were measured.

@@ -52,7 +52,7 @@ fn removals(t: &mut Tally, w: &mut World, look: &Look, chunks: &mut Chunks) {
     let mut absent = String::new();
     for kind in edits::LAMP..edits::ALL {
         w.set_edits(edits::Edits::none());
-        let thing = match lone(chunks, w, look, kind) {
+        let thing = match lone(chunks, w, kind) {
             Some(v) => v,
             None => {
                 absent.push_str(&format!(" {}", edits::KINDS[kind as usize]));
@@ -126,7 +126,7 @@ pub fn run(t: &mut Tally) {
 
     // everything of a town's gardens round one place: no bush, fence or anything else comes where it stood
     w.set_edits(edits::Edits::none());
-    let shed = lone(&mut chunks, &mut w, &look, edits::SHED);
+    let shed = lone(&mut chunks, &mut w, edits::SHED);
     let at = match shed {
         Some(v) => v,
         None => {

@@ -2,7 +2,6 @@
 // and stand-in tile is what it would be in a world that had the resulting text from the start, and what was not touched is not built
 // again.
 
-use worldgen::colour::Look;
 use worldgen::edits;
 use worldlib::cars::{Car, Cars};
 use worldlib::farforest::{build_tile, TreeInst, TILE_GU};
@@ -136,9 +135,9 @@ fn wires(t: &mut Tally) {
 }
 
 // The changes the chunks and the stand-ins are put through, each on top of the one before, and then taken back.
-fn steps(w: &mut World, look: &Look) -> Option<Vec<Step>> {
+fn steps(w: &mut World) -> Option<Vec<Step>> {
     let mut chunks = Chunks::new();
-    let tree = lone(&mut chunks, w, look, edits::TREE)?;
+    let tree = lone(&mut chunks, w, edits::TREE)?;
     let (ox, oy) = ((CCX as f64) * 1000.0, (CCY as f64) * 1000.0);
     let mut out: Vec<Step> = Vec::new();
     out.push(add(line_of("tree", &tree), tree.x.round(), tree.y.round(), 12.0));
@@ -521,9 +520,8 @@ fn stand_ins_after_changes(t: &mut Tally, list: &[Step]) {
 }
 
 pub fn run(t: &mut Tally) {
-    let look = Look::new();
     let mut w = things::world_for(0, false, false);
-    let list = match steps(&mut w, &look) {
+    let list = match steps(&mut w) {
         Some(l) => l,
         None => {
             t.check(false, "a lone tree near the start town");

@@ -25,7 +25,8 @@
 // when the run is over), FANG_VK_HIST_AFTER=n (the end's counts of slow frames and the five worst begin n seconds into the script, default 5; frames.rs).
 // FANG_VK_FAR=1 (with FANG_RELIEF=1 for something to see): the distant terrain, a ray-marched height map out to about 16 km behind the chunks, with sun shadows and haze (off by default; for the GPU path, see fangvk/README.md). FANG_VK_SUN=azimuth,elevation (degrees) moves the sun.
 // FANG_VK_CLOUDS=1 (off by default; fangvk's clouds.rs, "Clouds" in fangvk/README.md): cumulus to fly through, FANG_VK_CLOUD_COVER=0..1, FANG_VK_CLOUD_HALF=0|1 (else by frame size).
-// FANG_CMD="tp town; time 21:00": console commands to start with (console.rs; ` or F1 opens the console in the window).
+// FANG_CMD="tp town; time 21:00": console commands to start with (console.rs; ` or F1 opens the console in the window), before the
+// first frame or, with FANG_CMD_AT=N, after the Nth frame's update.
 // FANG_TRAFFIC=n (off by default): n other aeroplanes in the sky (worldlib's traffic.rs), drawn out to 6.5 km with FANG_VK_FAR=1, else as far as the view; FANG_TRAFFIC_TRACE=n prints
 // each one's state every n frames.
 // FANG_VK_TREES=1 (with FANG_VK_FAR=1; off by default, and then every frame is as before): stand-in trees beyond the chunks, FANG_VK_TREES_KM=k (radius, default 24,
@@ -61,7 +62,7 @@ use worldlib::onslaught::{Figure, BUCKETS, POSES};
 use worldlib::world;
 
 mod cardraw;
-mod console; // the line for commands (` or F1): teleporting, the time of day
+mod console; // the line for commands (` or F1): teleporting, the time of day, editing the world
 mod daylight; // the time of day (FANG_TIME, FANG_DAY, the period key)
 mod dash; // the instruments of the car and the plane, in the richer look
 mod figures; // the dressed player and crowd of the richer look
@@ -1267,7 +1268,8 @@ fn run_offscreen(width: i32, height: i32) {
     game.mouse_sens = MOUSE_SENS * 640.0 / (width as f32);
     let mut scene = Scene::new(&game);
     let mut screen = screen::Screen::new();
-    console::Console::new().start(&mut game, &mut scene.day, gpu.look_on());
+    let mut console = console::Console::new();
+    console.start(&mut game, &mut scene.day, gpu.look_on());
     let scale = (width / 640).max(1);
     let mut timing = Timing { on: false, frames: 0, update: 0, upload: 0, record: 0, submit: 0, wait: 0, readback: 0, hud: 0, present: 0, triangles: 0, sim: 0, prepare: 0, pose: 0, fill: 0 };
     if let Ok(v) = std::env::var("FANG_VK_TIMING") {
@@ -1314,6 +1316,7 @@ fn run_offscreen(width: i32, height: i32) {
         follow_clock(&mut scene.day, &game, gpu.look_on());
         timing.sim += micros(t);
         frame += 1;
+        console.frame(frame as u64, &mut game, &mut scene.day, gpu.look_on());
         trace_traffic(&game, frame as u64, trace_every);
         let filling = fill || frame <= prefill;
         if filling {
@@ -1941,6 +1944,7 @@ fn run_window(width: i32, height: i32, explicit_size: bool) {
         sum_wheel += input.wheel as i64;
         let t = Instant::now();
         game.update(&input);
+        console.frame(frame + 1, &mut game, &mut scene.day, gpu.look_on());
         screen.set_size(gpu.width(), gpu.height());
         screen.update(&input, &mut game);
         scene.day.update(&input, gpu.look_on());

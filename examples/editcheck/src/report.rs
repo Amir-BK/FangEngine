@@ -1,6 +1,5 @@
 // The two commands: `check FILE` says what each edit does, `things` lists what can be removed round a place.
 
-use worldgen::colour::Look;
 use worldgen::edits::{self, chunk_of, Edits, Place};
 use worldgen::organic_rng::{js_cos, js_sin};
 use worldlib::cardrive::{HALF_LENGTH, HALF_WIDTH};
@@ -45,9 +44,8 @@ pub fn things(args: &[String], relief: bool) -> i32 {
     let organic = args[1] == "organic";
     switches(&args[0], organic, relief);
     let mut w = things::world_for(idx, organic, relief);
-    let look = Look::new();
     let mut chunks = Chunks::new();
-    let mut list = chunks.within(&mut w, &look, edits::ALL, v[0], v[1], v[2]);
+    let mut list = chunks.within(&mut w, edits::ALL, v[0], v[1], v[2]);
     things::sort_near(&mut list);
     for (d, t) in list.iter() {
         // a bush has no name of its own: only `all` takes it
@@ -99,11 +97,11 @@ fn room(p: &Place) -> f64 {
 }
 
 // What is wrong with where a placing stands.
-fn trouble(w: &mut World, look: &Look, chunks: &mut Chunks, e: &Edits, p: &Place) -> Vec<String> {
+fn trouble(w: &mut World, chunks: &mut Chunks, e: &Edits, p: &Place) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     let cx = chunk_of(p.x);
     let cy = chunk_of(p.y);
-    let i = chunks.get(w, look, cx, cy);
+    let i = chunks.get(w, cx, cy);
     let c = &chunks.list[i];
     let lx = p.x - (cx as f64) * 1000.0;
     let ly = p.y - (cy as f64) * 1000.0;
@@ -156,7 +154,6 @@ pub fn check(path: &str, relief: bool) -> i32 {
     };
     switches(&e.world, e.organic, relief);
     let mut w = things::world_for(idx, e.organic, relief);
-    let look = Look::new();
     let mut chunks = Chunks::new();
     let mut warnings = 0;
     let mut n = 0u32;
@@ -171,14 +168,14 @@ pub fn check(path: &str, relief: bool) -> i32 {
             if r.line != n {
                 continue;
             }
-            let taken = chunks.within(&mut w, &look, r.kind, r.x, r.y, r.r);
+            let taken = chunks.within(&mut w, r.kind, r.x, r.y, r.r);
             if taken.len() > 0 {
                 println!("line {}: {}: takes {}", n, code, taken.len());
                 continue;
             }
             warnings += 1;
             let what = if r.kind == edits::ALL { "thing" } else { edits::KINDS[r.kind as usize] };
-            let mut near = chunks.within(&mut w, &look, r.kind, r.x, r.y, r.r.max(LOOK_ROUND));
+            let mut near = chunks.within(&mut w, r.kind, r.x, r.y, r.r.max(LOOK_ROUND));
             things::sort_near(&mut near);
             if near.len() > 0 {
                 let (d, t) = near[0];
@@ -191,7 +188,7 @@ pub fn check(path: &str, relief: bool) -> i32 {
             if p.line != n {
                 continue;
             }
-            let bad = trouble(&mut w, &look, &mut chunks, &e, p);
+            let bad = trouble(&mut w, &mut chunks, &e, p);
             if bad.len() == 0 {
                 println!("line {}: {}: ok", n, code);
             }

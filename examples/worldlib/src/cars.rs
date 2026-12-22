@@ -277,6 +277,17 @@ impl Cars {
         }
     }
 
+    // Has the player taken the parked car `n` of chunk (cx, cy) in the world as it is?
+    pub fn took(&self, world: &World, cx: i32, cy: i32, n: i32) -> bool {
+        let tag = (world.seed_idx as u32) * 2 + (world.organic as u32);
+        for t in self.taken.iter() {
+            if t.tag == tag && t.cx == cx && t.cy == cy && t.n == n {
+                return true;
+            }
+        }
+        false
+    }
+
     fn is_taken(&self, cx: i32, cy: i32, n: i32) -> bool {
         for t in self.taken.iter() {
             if t.tag == self.tag && t.cx == cx && t.cy == cy && t.n == n {
