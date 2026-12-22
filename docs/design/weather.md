@@ -29,7 +29,7 @@ text is byte for byte as before.
 
 ## Not in this slice
 
-Sound (rain, thunder, wind with the weather): the branch `audio-design` rewrites every sound file; it comes after that is merged. Tracks in the snow, wet or white cars that shed it,
+Sound (rain, thunder, wind with the weather): the branch `audio-design` rewrites every sound file; it came in while this was made, so the sound of the weather is the next slice. Tracks in the snow, wet or white cars that shed it,
 warmth, slippery roads, wind on aeroplanes.
 
 ## As built
@@ -40,8 +40,10 @@ warmth, slippery roads, wind on aeroplanes.
 - **A bolt is drawn eight times farther off than it strikes.** The rules let it strike within 6,000 game units, which is 180 m; here one looks to the horizon.
 - **Lightning is rare**: about four strikes a minute within reach in a full storm, with quiet minutes between, as in the original.
 - **Above the clouds the sun shines**: the gloom goes between 270 and 400 units of the camera's height (810 to 1,200 m).
-- **Costs**: with the weather off nothing that can be measured. On, measured in pairs in one run (40 frames with, 40 without) on a machine that others were using:
-  rain about 2 % of a frame, a blizzard 4 to 16 %, a storm in a lit street 10 %, a storm in flight 4 %: about 1 ms at the most when a frame takes 10 ms.
+- **Costs**: with the weather off none that can be measured. On, measured in pairs in one run (40 frames with, 40 without; street, 1280 x 720) while other agents kept the
+  machine at a load of about 35, so that frames took 12 to 24 ms: a storm 0.6 to 2.4 ms, a blizzard 0.6 to 2.7 ms, rain 0.3 ms, a storm in flight 0.5 ms. Building the drops is
+  0.35 ms (storm) and 0.55 ms (blizzard) of that on the CPU; the closed clouds cost nothing. The budget of about 1 ms a frame is **not shown to be kept**: measure again on a quiet
+  machine. The number of drops (`DROPS`, `FLAKES` in `worldvk/src/weather.rs`) is what to turn down.
 - **The seam to the distant ground** (`check-pop.sh --quick`): 0.7 % of its pixels differ in snow, 6.7 % on a clear day.
 
 Not done: plants do not sway more in a wind (only the clouds, the rain and the snow feel it); puddles lie under porches too; the rain is kept off by a building's box, so a
