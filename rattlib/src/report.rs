@@ -77,6 +77,9 @@ pub const WARN_TYPE: &str = "state changed type";
 pub const WARN_NOTHING: &str = "nothing drawn";
 pub const WARN_GLYPH: &str = "missing character";
 pub const WARN_ARGUMENT: &str = "bad argument";
+pub const WARN_LOUD: &str = "too loud";
+pub const WARN_SILENT: &str = "silent";
+pub const WARN_EVERY: &str = "started every frame";
 
 struct Warning {
     kind: &'static str,
@@ -313,6 +316,36 @@ impl Report {
             Some(i) => {
                 let got = format!("{}={}", name, self.state[i].1.show());
                 match compare(&self.state[i].1, op, value) {
+                    Ok(ok) => (ok, got),
+                    Err(e) => (false, format!("{}: {}", got, e)),
+                }
+            }
+        };
+        if !ok {
+            self.expects_failed += 1;
+            let out = format!("fail frame={} line={} expect=\"{}\" got {}", frame, line, text, got);
+            self.line(&out);
+        }
+    }
+
+    // There is a state value of this name.
+    pub fn has(&self, name: &str) -> bool {
+        for i in 0..self.state.len() {
+            if self.state[i].0 == name {
+                return true;
+            }
+        }
+        false
+    }
+
+    // As expect, for a value the library keeps itself (sound.NAME, playing.NAME), or why it has none.
+    pub fn expect_value(&mut self, frame: u32, line: u32, op: Op, value: &str, text: &str, name: &str, have: Result<Value, String>) {
+        self.expects += 1;
+        let (ok, got) = match have {
+            Err(e) => (false, format!("nothing: {}", e)),
+            Ok(v) => {
+                let got = format!("{}={}", name, v.show());
+                match compare(&v, op, value) {
                     Ok(ok) => (ok, got),
                     Err(e) => (false, format!("{}: {}", got, e)),
                 }

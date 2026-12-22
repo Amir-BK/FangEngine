@@ -1,7 +1,7 @@
 // The game of roller, shared by examples/roller (software) and examples/rollervk (Vulkan): a ball on platforms above the sea,
 // coins to collect and a flag to reach. +x is right, +y up, the course runs towards -z.
 
-use rattlib::{sphere_box_touch, spheres_touch, vec3, App, Color, Key, MeshId, Vec3, PI};
+use rattlib::{sphere_box_touch, spheres_touch, vec3, App, Color, Key, MeshId, Sound, Vec3, PI};
 
 pub const RADIUS: f32 = 0.5;
 pub const COINS: usize = 6;
@@ -178,7 +178,23 @@ pub fn frame(app: &mut App, g: &mut Game, flag: MeshId) {
         jump: app.pressed(Key::Space),
         restart: app.pressed(Key::Enter),
     };
+    let (grounded, coins, falls, won) = (g.grounded, g.coins, g.falls, g.won);
     g.update(controls, app.dt());
+    // what the player hears, told by what changed
+    if controls.jump && grounded && !won {
+        app.play(Sound::JUMP);
+    } else if !grounded && g.grounded && !controls.restart {
+        app.volume(0.5).play(Sound::BOUNCE); // landing
+    }
+    if g.coins > coins {
+        app.pitch(1.0 + 0.06 * (coins as f32)).play(Sound::COIN);
+    }
+    if g.falls > falls {
+        app.play(Sound::LOSE);
+    }
+    if g.won && !won {
+        app.play(Sound::WIN);
+    }
     draw(app, g, flag);
 
     app.state_i("coins", g.coins);

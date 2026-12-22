@@ -4,6 +4,7 @@ expect lives 3
 expect bricks 24
 look
 space 1
+expect sound.jump 1
 wait 49
 right 33
 wait 66
@@ -65,5 +66,9 @@ wait 30
 expect won true
 expect bricks 0
 expect score 240
+# every brick was heard, and the win once
+expect sound.coin 24
+expect sound.win 1
+expect sound.lose 0
 print
 look

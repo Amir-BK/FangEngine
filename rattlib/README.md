@@ -232,6 +232,90 @@ app.name("ball").sphere(vec3(0.0, 1.0, 0.0), 1.0, Color::RED);                  
 app.name("title").text(8, 8, 2, Color::WHITE, "ROLL");
 ```
 
+Sound. You cannot hear it, so every start is a line of text and a script can ask about it (see "Sound by text" below).
+`use rattlib::{Sound, Tone, Wave};`
+
+| Call | What it does |
+|---|---|
+| `app.play(sound)` | starts it once, from its beginning. The same sound starts at most once in a frame |
+| `app.play_loop(sound)` | plays it again and again. Call it once or in every frame: it does not start over |
+| `app.stop(sound)`, `app.stop_all()` | ends it, looping or not; nothing happens if it is not playing |
+| `app.volume(v)` | said before `play` or `play_loop` (`app.volume(0.5).play(Sound::HIT)`): 1 is the sound as it is, 0.5 half as loud, up to 4 |
+| `app.pitch(p)` | the same: 2 is an octave higher and half as long; 0.25 to 4 |
+
+Each `play_loop` sets the volume and the pitch of the loop that runs (1 and 1 if you say neither), so say them every time: an engine
+that rises with speed is `app.pitch(1.0 + speed * 0.1).play_loop(engine)` in every frame.
+
+The ready sounds, `Sound::JUMP` and so on; the text calls them by the small name:
+
+| `Sound::` | name | Seconds | What it is |
+|---|---|---|---|
+| `JUMP` | `jump` | 0.17 | a square tone sliding up |
+| `COIN` | `coin` | 0.35 | two high notes |
+| `HIT` | `hit` | 0.14 | a thud with a crack of noise |
+| `SHOOT` | `shoot` | 0.15 | a falling zap |
+| `EXPLOSION` | `explosion` | 0.90 | a long burst of noise falling to a rumble |
+| `CLICK` | `click` | 0.03 | a tick, for menus |
+| `WIN` | `win` | 0.75 | four notes up |
+| `LOSE` | `lose` | 0.86 | three notes down |
+| `BOUNCE` | `bounce` | 0.07 | a short soft blip |
+| `POWERUP` | `powerup` | 0.44 | three rising sweeps |
+
+Your own sounds. Make them **before the loop**; they give a `Sound` for the calls above. `name` is what the text calls it: give each
+its own, none of the ready names.
+
+| Call | What it makes |
+|---|---|
+| `app.sound(name, tone) -> Sound` | a tone from plain numbers, below |
+| `app.music(name, wave, beat, notes) -> Sound` | a line of notes as one sound, `beat` seconds (0.02 to 4) a note |
+| `app.load_sound(path) -> Sound` | a 16-bit PCM WAV file, mono or stereo (mixed to mono), up to 5 minutes. The name is the file's without folders and `.wav`; the path is from the folder the program runs in |
+
+`Tone::new(wave, freq, length)` is a tone of `freq` Hz for `length` seconds; then change what differs:
+
+| Field | Meaning | From `new` |
+|---|---|---|
+| `wave` | `Wave::Sine` (soft), `Square` (bright, loud), `Saw` (buzzy), `Triangle` (flute-like), `Noise` | |
+| `freq` | Hz at the start, 20 to 20000. For `Noise`, how coarse it is: 200 rumbles, 8000 hisses | |
+| `slide_to` | Hz at the end, reached in a straight line; 0 stays at `freq` | 0 |
+| `length` | seconds, up to 10 | |
+| `attack` | seconds to rise from silence | 0.005 |
+| `fade` | seconds to fall to silence at the end | half the length |
+| `volume` | 0 to 1 | 0.3 |
+
+Notes are words with blanks between them: a letter `A` to `G`, `#` or `b` if wanted, and an octave 0 to 8 (`C4` is middle C, `F#3`,
+`Bb5`); `.` or `-` is a rest; `:2` after either makes it two beats long (up to 64); `|` is ignored. A tune is up to 120 seconds, and
+exactly as long as its beats, so two tunes of equal beats looped together stay in step (a melody and a bass line).
+
+A wrong note, or a file that is missing or not such a WAV, stops the program with a message and status 2.
+
+```rust
+// before the loop
+let mut hum = Tone::new(Wave::Saw, 90.0, 0.5); // 45 whole waves: it joins up with itself
+hum.attack = 0.0; // no rise and fall, or a loop dips at each turn
+hum.fade = 0.0;
+let engine = app.sound("engine", hum);
+let theme = app.music("theme", Wave::Triangle, 0.2, "C4 E4 G4 E4 | A4:2 . G4");
+app.play_loop(theme); // music may start before the loop
+// in the loop
+app.volume(0.6).pitch(1.0 + speed * 0.1).play_loop(engine);
+if app.pressed(Key::Space) { app.play(Sound::SHOOT); }
+```
+
+Sound by text. Nothing is heard in a script run; this is how to know that it is right:
+
+- Each start prints `sound frame=12 name=jump length=0.17 peak=22% loudness=22% hz=285..643`. Every figure is measured from the
+  samples that will be played. `length` in seconds; `peak` the highest point and `loudness` the average of the loudest 50 ms, in
+  percent of full scale (about 15 to 35 is normal, under 3 is hardly heard); `hz` the pitch near the start `..` near the end (one
+  number if it does not change, `noise` if there is none); then `volume=`, `pitch=` when you gave them and `loop=true`.
+- `stop frame=N name=engine` when `stop` ended something.
+- `expect sound.coin 3` is how many times `coin` has started since the run began (`expect sound.jump >= 1`);
+  `expect playing.engine true` is whether it sounds in the last frame. A name that no sound has fails and lists the names.
+- `look` adds a line for each sound that is playing: `playing frame=90 name=theme at=0.29 length=1.80 loop=true`.
+- `--wav FILE` after `--run SCRIPT` writes the whole run's sound, and prints `wav file= seconds= peak=`. `check-rattlib.sh` does
+  this: `build/rattlib/mygame.wav`.
+- The last line gains `sounds=` (starts) and `audio=` (a hash of the mix: the same hash is the same sound).
+- At most 32 play at once (then the oldest that does not loop goes). Sounds that play at once add up: keep the peaks' sum under 100.
+
 ## The script
 
 One step a line; `#` starts a comment. The whole file is checked before the first frame.
@@ -263,6 +347,7 @@ cannot start with them. A key held in two steps one after the other stays held: 
 | `warn frame=N name= KIND: ...` | a fault a player would see; printed once, with a count of the frames |
 | `fail frame=N check="..."` or `line=L expect="..." got ...` | a check or an expect that did not hold |
 | `done frames= checks= expects= failed= warnings= pixels=` | the end; `pixels` is a hash of all frames |
+| `sound`, `stop`, `playing`, `wav`; `sounds= audio=` in the last line | sound: "Sound by text" above. A program that makes none has none of these |
 
 Exit status: 0 all checks and expects held (warnings do not change it, but `check-rattlib.sh` fails on them), 1 something failed,
 2 the script or the arguments are wrong.
@@ -285,19 +370,30 @@ first frame it was drawn in; a thing that was visible once never gets them. The 
 | `state changed type` | `state_i` and `state_f` for one name | use one |
 | `nothing drawn` | no pixel at all in a frame | check the camera and the coordinates |
 | `missing character` | a character the font lacks | use one it has |
-| `bad argument` | a negative size, `turn` on a 2D shape, a `name` with no draw call or with an empty text, drawing before the first `next` | the line says which call and value |
+| `bad argument` | a negative size, `turn` on a 2D shape, a `name` with no draw call or with an empty text, drawing before the first `next`; `volume` or `pitch` with no `play` after it, or a sound number out of range | the line says which call and value |
+| `too loud` | the sounds playing at once add up past full scale and are cut off, which crackles | `app.volume(0.5)` on the loudest, or fewer at once |
+| `silent` | a sound that starts and cannot be heard: volume 0, length 0, an empty file; a loop whose volume stayed 0 | give it a volume, or `stop` it instead |
+| `started every frame` | one sound started in 5 frames running: `play` while a key is `down`, or a `stop` before each `play_loop` | `app.pressed`, a cooldown, or `play_loop` |
 
 ## Other ways to run
 
 - `build/mygame-rustc --help`: the keys your program asks about in its first frame, its state values and names.
-- No argument: speaks FANG v2 on stdin and stdout, for the bridge page (`bridge/README.md`). Text then goes to stderr.
+- No argument: speaks FANG v2 on stdin and stdout, for the bridge page (`bridge/README.md`). Text then goes to stderr. (A Windows
+  program of a `rattlib_vk` game opens its window instead.)
 - **Vulkan and a window**: change `App::new(` to `rattlib_vk::app(` (no other line changes), build the same way, then
   `build/mygame-rustc --run ...` draws offscreen with Vulkan and `build/mygame-rustc --window` opens a window (Linux; it needs
   libvulkan and a display). The text is the same as without Vulkan; only `pixels=` differs. In a window Escape quits, and mouse
   motion arrives while the right button is held.
 - The whole library check: `bash tools/check-rattlib.sh` (`--help` lists its options).
+- `--run SCRIPT --wav FILE` also writes the sound of the run.
+- **Sound in a window** plays on Windows; on Linux a window is silent for now (the text is the same). `FANG_SOUND=0` opens no sound
+  device, `FANG_SOUND_VOLUME=0.5` turns it down, and a hidden window (`FANG_VK_HEADLESS=1`) is always sent silence.
+- **A Windows program** of a game on `rattlib_vk` (here `rollervk`), from Git Bash:
+  `bash tools/wsl.sh TARGET=rollervk tools/build-vk-win.sh` writes `build/rollervk.exe`. A double click opens its window. It has no
+  console, so what it prints is lost unless you redirect it (or build with `CONSOLE=1`).
 
 ## Not there
 
-Textures, sprites, images, sound, files, networking, a mouse position, text input, 2D rotation, lights or shadows of your own,
-transparency, more than one camera or font. A program that needs one of these needs something else than rattlib.
+Textures, sprites, images, files, networking, a mouse position, text input, 2D rotation, lights or shadows of your own,
+transparency, more than one camera or font. Of sound: stereo and position, a master volume, filters and effects, recording, and any
+sound from a window on Linux. A program that needs one of these needs something else than rattlib.

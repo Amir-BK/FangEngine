@@ -16,6 +16,7 @@ use crate::raster::{Screen, Shape};
 use crate::report::*;
 use crate::script::{self, Action, Step};
 use crate::see::{self, Seen};
+use crate::sound::Audio;
 use crate::types::{vec3, Color, Vec3};
 
 const HASH_START: u32 = 2166136261;
@@ -30,7 +31,7 @@ enum Mode {
 }
 
 // Eight hex digits.
-fn hex(v: u32) -> String {
+pub(crate) fn hex(v: u32) -> String {
     let digits = "0123456789abcdef".as_bytes();
     let mut s = String::new();
     for i in 0..8 {
@@ -77,6 +78,7 @@ pub struct App {
     rng: Cell<u32>,
     asked_keys: Cell<u64>,
     asked_buttons: Cell<u8>,
+    pub(crate) audio: RefCell<Audio>,
 }
 
 enum Source {
@@ -117,6 +119,7 @@ impl App {
         let mut mode = Mode::Stdio;
         let mut problem = String::new();
         let mut text: Option<String> = None;
+        let mut wav: Option<String> = None;
         if width < 16 || height < 16 || width > 2048 || height > 2048 {
             problem = format!("App::new(\"{}\", {}, {}): the width and the height are each from 16 to 2048", title, width, height);
         }
@@ -124,8 +127,11 @@ impl App {
             Source::Args(args) => {
                 if args.len() > 1 {
                     let first = args[1].as_str();
-                    if first == "--run" && args.len() == 3 {
+                    if first == "--run" && (args.len() == 3 || (args.len() == 5 && args[3] == "--wav")) {
                         mode = Mode::Run;
+                        if args.len() == 5 {
+                            wav = Some(args[4].clone());
+                        }
                         match std::fs::read_to_string(args[2].as_str()) {
                             Ok(s) => text = Some(s),
                             Err(e) => problem = format!("cannot read the script {}: {}", args[2], e),
@@ -138,7 +144,11 @@ impl App {
                     } else if (first == "--help" || first == "-h") && args.len() == 2 {
                         mode = Mode::Help;
                     } else {
-                        problem = format!("unknown arguments: {} (expected --run SCRIPT, --window, --help or nothing)", args[1..].join(" "));
+                        problem = format!("unknown arguments: {} (expected --run SCRIPT [--wav FILE], --window, --help or nothing)", args[1..].join(" "));
+                    }
+                } else if let Some(b) = backend.as_ref() {
+                    if b.window_by_default() {
+                        mode = Mode::Window;
                     }
                 }
             }
@@ -200,7 +210,11 @@ impl App {
             rng: Cell::new(Rng::new(1).state),
             asked_keys: Cell::new(0),
             asked_buttons: Cell::new(0),
+            audio: RefCell::new(Audio::new()),
         };
+        let audio = app.audio.get_mut();
+        audio.keep = captured || wav.is_some();
+        audio.wav = wav;
         if !problem.is_empty() {
             if captured {
                 app.report.get_mut().line(&problem);
@@ -253,6 +267,7 @@ impl App {
                         true
                     }
                     None => {
+                        self.sound_end();
                         self.report.get_mut().settle();
                         self.mode = Mode::Done;
                         false
@@ -270,6 +285,7 @@ impl App {
                         true
                     }
                     Ok(None) => {
+                        self.sound_end();
                         self.report.get_mut().settle();
                         self.mode = Mode::Done;
                         false
@@ -344,6 +360,9 @@ impl App {
     fn finish_frame(&mut self) {
         self.open = false;
         let frame = self.frame;
+        if self.mode != Mode::Help {
+            self.sound_frame(); // --help lists the sounds that were asked for and carries none out
+        }
         let rec = self.rec.get_mut();
         let report = self.report.get_mut();
         if !rec.name.is_empty() {
@@ -402,7 +421,10 @@ impl App {
                 let s = report.state_line(frame);
                 report.line(&s);
             }
-            Action::Look => see::look(frame, &self.rec.get_mut().list, &self.seen, report),
+            Action::Look => {
+                see::look(frame, &self.rec.get_mut().list, &self.seen, report);
+                self.audio.get_mut().look(frame, report);
+            }
             Action::Shot { file } => {
                 let shown = if self.backend.is_some() { &self.picture } else { &self.screen.fb };
                 match std::fs::write(file.as_str(), png::encode(shown)) {
@@ -417,23 +439,74 @@ impl App {
                     }
                 }
             }
-            Action::Expect { name, op, value, text } => report.expect(frame, line, name, *op, value, text),
+            Action::Expect { name, op, value, text } => {
+                // sound.NAME and playing.NAME are the library's, unless the program has a state value of that name
+                match self.audio.get_mut().answer(name) {
+                    Some(have) if !report.has(name) => report.expect_value(frame, line, *op, value, text, name, have),
+                    _ => report.expect(frame, line, name, *op, value, text),
+                }
+            }
         }
+    }
+
+    // At the end of the frame: the sound calls are carried out and the frame's samples are mixed; in a window they go to the device.
+    fn sound_frame(&mut self) {
+        let audio = self.audio.get_mut();
+        let mut wanted: Option<usize> = None;
+        if self.mode == Mode::Window {
+            if let Some(b) = self.backend.as_mut() {
+                wanted = b.sound_wanted();
+            }
+        }
+        let n = match wanted {
+            Some(n) => n,
+            None if self.mode == Mode::Run => (crate::synth::RATE / 60) as usize,
+            None => audio.samples_for(self.input.dt),
+        };
+        audio.frame(self.frame, n, self.report.get_mut());
+        if wanted.is_some() {
+            if let Some(b) = self.backend.as_mut() {
+                b.sound_push(&audio.block);
+            }
+        }
+    }
+
+    fn sound_end(&mut self) {
+        self.audio.get_mut().end(self.frame, self.report.get_mut());
+    }
+
+    // A file or a line of notes the program cannot go on without: says what is wrong and ends with status 2.
+    pub(crate) fn refuse_run(&mut self, what: &str) {
+        if self.report.get_mut().sink == Sink::Captured {
+            self.report.get_mut().line(what);
+            self.mode = Mode::Done;
+            self.status = 2;
+            self.open = false;
+            return;
+        }
+        eprintln!("{}: {}", self.title, what);
+        std::process::exit(2);
     }
 
     fn finish_run(&mut self) {
         self.mode = Mode::Done;
+        self.sound_end();
+        let audio = self.audio.get_mut();
         let report = self.report.get_mut();
+        if !audio.save(self.frame, report) {
+            report.other_failures += 1;
+        }
         report.settle();
         report.repeats();
         let failed = report.failed();
         let s = format!(
-            "done frames={} checks={} expects={} failed={} warnings={} pixels={}",
+            "done frames={} checks={} expects={} failed={} warnings={}{} pixels={}",
             self.frame,
             report.checks(),
             report.expects,
             failed,
             report.warning_count(),
+            audio.summary(),
             hex(self.hash)
         );
         report.line(&s);
@@ -446,7 +519,15 @@ impl App {
     fn help(&mut self) {
         let mut text = String::new();
         text.push_str(&format!("usage: {} [--run SCRIPT | --window | --help]\n", self.title));
-        text.push_str("  (no argument)  speaks FANG v2 on stdin and stdout, for the bridge page\n");
+        let windowed = match self.backend.as_ref() {
+            Some(b) => b.window_by_default(),
+            None => false,
+        };
+        if windowed {
+            text.push_str("  (no argument)  opens the window\n");
+        } else {
+            text.push_str("  (no argument)  speaks FANG v2 on stdin and stdout, for the bridge page\n");
+        }
         text.push_str("  --run SCRIPT   plays the script with no window and prints text; status 0 when every expect and check held\n");
         text.push_str("  --window       opens a window (only in a program built on rattlib-vk)\n");
         text.push_str("  --help         this text\n");
@@ -477,6 +558,11 @@ impl App {
             }
         }
         text.push_str(&format!("names drawn in the first frame: {}\n", if names.is_empty() { "none".to_string() } else { names }));
+        let sounds = self.audio.get_mut().asked();
+        if !sounds.is_empty() {
+            text.push_str(&format!("sounds played in the first frame: {}\n", sounds));
+            text.push_str("  --run SCRIPT --wav FILE  also writes the run's sound to a WAV file\n");
+        }
         text.push_str(&format!("script steps, one a line: {}", script::STEPS));
         self.report.get_mut().line(&text);
     }

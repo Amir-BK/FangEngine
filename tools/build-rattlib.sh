@@ -1,7 +1,7 @@
 #!/bin/bash
 # Builds rattlib and its programs with rustc: build/<name>-rustc for each, on Linux (from Git Bash: bash tools/wsl.sh tools/build-rattlib.sh).
 #   EXAMPLES  which to build (default: bricks roller rattlibcheck); any examples/NAME with a src/main.rs that uses rattlib.
-#             rollervk (or any NAME whose main.rs says rattlib_vk) is linked with fangvk and libvulkan.
+#             rollervk (or any NAME whose main.rs says rattlib_vk) is linked with fangvk, fangsound and libvulkan.
 #   JOBS      how many to compile at the same time (default 4)
 # An example can use a library of its own in examples/NAMElib/src/lib.rs (as roller and rollervk use examples/rollerlib).
 [ "$1" = "--help" ] && { sed -n '2,7p' "$0"; exit 0; }
@@ -28,7 +28,8 @@ uses_vk() { grep -q 'rattlib_vk' "examples/$1/src/main.rs"; }
 for ex in $EXAMPLES; do
   if uses_vk "$ex"; then
     rustc $F -A dead_code --crate-type rlib --crate-name fangvk --extern fang=build/libfang.rlib -o build/libfangvk.rlib fangvk/src/lib.rs
-    rustc $F -A dead_code --crate-type rlib --crate-name rattlib_vk --extern fang=build/libfang.rlib --extern fangvk=build/libfangvk.rlib --extern rattlib=build/librattlib.rlib -o build/librattlib_vk.rlib rattlib-vk/src/lib.rs
+    rustc $F -A dead_code --crate-type rlib --crate-name fangsound -o build/libfangsound.rlib fangsound/src/lib.rs
+    rustc $F -A dead_code --crate-type rlib --crate-name rattlib_vk --extern fang=build/libfang.rlib --extern fangvk=build/libfangvk.rlib --extern fangsound=build/libfangsound.rlib --extern rattlib=build/librattlib.rlib -o build/librattlib_vk.rlib rattlib-vk/src/lib.rs
     break
   fi
 done

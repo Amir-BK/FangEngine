@@ -61,4 +61,23 @@ Owns: new `rattlib/src/sound.rs`, `synth.rs`, `wav.rs`; new crate `fangsound` fo
 be stopped, simple music from a line of notes. **An agent cannot hear**, so sound must be readable: each play is a line in the text (`sound frame=N name= length= loudness=`), `expect` can test that a sound was played, warnings for the faults a player would hear (too loud, clipped, the same sound started every frame, a silent one), and `--wav FILE` writes the whole run. The mix is worked out from the frame clock, so two runs give the same bytes; with no sound call the output of a program is
 byte for byte as before. In a window it plays for real: Windows (winmm through `extern "system"`), and Linux ALSA only if it can be opened at run time without making libasound a link requirement; no device is no error. `tools/build-vk-win.sh` also builds a rattlib game as an exe (`TARGET=rollervk`, default as before), so the owner can play one on Windows. Never play sound out loud in a check: write files. Design in docs/design/rattlib.md first (half a page), then build; rattlibcheck grows with it; bricks gets sounds.
 
+### As built (sound)
+
+- **What it is.** `rattlib/src/synth.rs` (our own synthesiser: five waves, slide, rise and fall; ten ready sounds; lines of notes; what is
+  measured of the samples), `wav.rs` (16-bit PCM, written and read), `sound.rs` (the calls and the mixer), and the crate `fangsound`
+  (winmm; nothing on other systems) behind three `Backend` methods with do-nothing defaults. The calls and the text are in
+  `rattlib/README.md`, the reasons in [rattlib.md](rattlib.md) under "Sound". bricks and roller have sounds and their `play.txt` asks
+  for them.
+- **Checks.** `check-rattlib.sh --vk`: 202 cases (74 new), each game's mix in `build/rattlib/NAME.wav` compared between two runs and,
+  for rollervk, with roller's; `rattlibcheck` leaves each ready sound in `build/rattlib/sound-NAME.wav`. bricks and roller as they
+  were before print byte for byte what they printed. The Windows `rollervk.exe --run` writes the same text and WAV as the Linux build.
+- **The device**, measured hidden and muted on Windows: 60 to 70 ms of samples ahead of the play position, so a new sound is at
+  least that late (what the system adds after that is not measured). One frame of up to 41 ms never ran the device dry (6 runs);
+  one of 51 ms did in 4 of 6; after a gap the sound goes on.
+- **Cost.** A program without sound mixes 735 zeros a frame. Not measured in frame time.
+- **Not done.** Linux output (`fangsound/src/none.rs`; ALSA by `dlopen` would go there). Nobody has listened to any of it. The Rattle
+  builds of the changed table in `tools/build-vk.sh` and of the new code are not run. A Windows game has no console, so a message such
+  as a missing WAV file is not seen on a double click (`CONSOLE=1` builds it with one). bricks has no Vulkan version, so only roller
+  is an exe.
+
 Slices 5 and 6 both touch `app.rs`, `lib.rs`, `README.md`, `script.rs` and rattlibcheck: add blocks of your own at the end of the section they belong to, and do not reorder what is there.

@@ -4,7 +4,7 @@
 mod game;
 
 use game::*;
-use rattlib::{App, Color, Key};
+use rattlib::{App, Color, Key, Sound, Vec2};
 
 fn draw(app: &mut App, g: &Game) {
     app.clear(Color::DARK_BLUE);
@@ -33,6 +33,25 @@ fn draw(app: &mut App, g: &Game) {
     }
 }
 
+// What happened in the last update, told by what changed.
+fn hear(app: &App, g: &Game, stuck: bool, bricks: i32, lives: i32, velocity: Vec2) {
+    if stuck && !g.stuck {
+        app.play(Sound::JUMP);
+    }
+    if g.left < bricks {
+        // higher with every brick
+        app.volume(0.8).pitch(1.0 + 0.03 * ((BRICKS as i32 - g.left) as f32)).play(Sound::COIN);
+    } else if !stuck && (velocity.x * g.velocity.x < 0.0 || velocity.y * g.velocity.y < 0.0) {
+        app.play(Sound::BOUNCE); // a wall, the ceiling or the paddle
+    }
+    if g.lives < lives {
+        app.play(if g.lost() { Sound::LOSE } else { Sound::HIT });
+    }
+    if g.won() && bricks > 0 {
+        app.play(Sound::WIN);
+    }
+}
+
 fn main() {
     let mut app = App::new("bricks", W, H);
     let mut g = Game::new();
@@ -43,7 +62,9 @@ fn main() {
             launch: app.pressed(Key::Space),
             restart: app.pressed(Key::Enter),
         };
+        let (stuck, bricks, lives, velocity) = (g.stuck, g.left, g.lives, g.velocity);
         g.update(controls, app.dt());
+        hear(&app, &g, stuck, bricks, lives, velocity);
         draw(&mut app, &g);
 
         app.state_i("score", g.score);

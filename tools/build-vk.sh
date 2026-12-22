@@ -34,21 +34,22 @@ root_fangvk=fangvk/src/lib.rs;             deps_fangvk="fang"
 root_worldvk=examples/worldvk/src/main.rs; deps_worldvk="fang worldgen flightlib worldlib fangvk"
 root_vkcheck=build/vkcheck-src/main.rs;        deps_vkcheck="fang fangvk"
 root_rattlib=rattlib/src/lib.rs;           deps_rattlib="fang"
-root_rattlib_vk=rattlib-vk/src/lib.rs;     deps_rattlib_vk="fang fangvk rattlib"
+root_fangsound=fangsound/src/lib.rs;       deps_fangsound=""
+root_rattlib_vk=rattlib-vk/src/lib.rs;     deps_rattlib_vk="fang fangvk fangsound rattlib"
 root_rollerlib=examples/rollerlib/src/lib.rs; deps_rollerlib="fang rattlib"
-root_rollervk=examples/rollervk/src/main.rs; deps_rollervk="fang fangvk rattlib rattlib_vk rollerlib"
+root_rollervk=examples/rollervk/src/main.rs; deps_rollervk="fang fangvk fangsound rattlib rattlib_vk rollerlib"
 ALL="fang worldgen flightlib worldlib fangvk"
 case $TARGET in
   worldvk) CRATES="$ALL worldvk" ;;
   vkcheck) CRATES="fang fangvk vkcheck" ;;
-  rollervk) CRATES="fang fangvk rattlib rattlib_vk rollerlib rollervk" ;;
+  rollervk) CRATES="fang fangvk fangsound rattlib rattlib_vk rollerlib rollervk" ;;
   *) echo "error: unknown TARGET $TARGET" >&2; exit 2 ;;
 esac
 
 # Compile from a copy on the Linux filesystem, which is much faster than a Windows mount under WSL.
 W=$(mktemp -d)
 trap 'rm -rf "$W"' EXIT
-cp -r "$P/fang" "$P/fangvk" "$P/rattlib" "$P/rattlib-vk" "$P/examples" "$W/"
+cp -r "$P/fang" "$P/fangvk" "$P/fangsound" "$P/rattlib" "$P/rattlib-vk" "$P/examples" "$W/"
 mkdir -p "$P/build"
 [ "$TARGET" != vkcheck ] || { mkdir -p "$W/build/vkcheck-src"; cp "$P/build/vkcheck-src/main.rs" "$W/build/vkcheck-src/"; }
 
