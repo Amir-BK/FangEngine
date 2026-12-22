@@ -7,7 +7,7 @@
 //     the HUD is drawn by the GPU as rectangles, keys come from the window, and the time between frames is the real one.
 // Environment, both: FANG_VK_SIZE=WxH (offscreen: the frame size, default 1280x720; in a window: an explicit size that is rendered
 // at and scaled to the window by the blit, where without it the frame is the size of the window), FANG_VK_VIEW=n (starting view distance in chunks, default 8), and fangvk's
-// own (FANG_VK_VALIDATE, FANG_VK_MSAA, FANG_VK_DEVICE). Offscreen: FANG_VK_TIMING=1 (print where the time goes, every 120 frames, to
+// own (FANG_VK_VALIDATE, FANG_VK_MSAA, FANG_VK_DEVICE, FANG_VK_HLSL=1: the sky from HLSL). Offscreen: FANG_VK_TIMING=1 (print where the time goes, every 120 frames, to
 // stderr). Window: FANG_VK_VSYNC=0|1 (default 1), FANG_VK_FRAMES=n (leave after n frames), FANG_VK_KEYS=mask (keys held all the time:
 // the bridge's key mask, decimal or 0x..), FANG_VK_SCRIPT=[[frames,mask],...] or [[frames,mask,dx,dy,buttons,wheel],...] (the
 // snapshot tool's script format: keys and mouse for a number of frames, in turn; then none; the mask bit 0x8000 is Escape), FANG_VK_RESIZE=frame:WxH[,frame:WxH...] (ask the window
@@ -153,9 +153,12 @@ fn sun_direction(far: bool) -> Vec3 {
 }
 
 // ---- FANG_VK_FAR=1: the distant terrain. worldlib's farmap bakes a height map and a colour map round the camera (on the CPU, a fixed
-// number of rows a frame, so a run is the same on every build); fangvk's far pass ray-marches them behind the world (far.frag), out to
+// amount of work a frame, so a run is the same on every build) into a spare set of textures, a band of rows a frame; fangvk's far
+// pass ray-marches them behind the world (far.frag), out to
 // FAR_RADIUS_FRACTION of the maps' width, with the scenery's lighting, the sun's shadows and the fog. The chunks are drawn over it.
-const FAR_ROWS: usize = 2; // rows of the maps baked in a frame, whatever the clock says
+const FAR_BUDGET: usize = 5000; // the work of a background bake in a frame (FarBaker::step_budget's units, about 1.2 ms), whatever the clock says
+const FAR_UPLOAD_ROWS: usize = 128; // rows of the finished maps sent to the GPU in a frame
+const FAR_HASTE: f64 = 0.8; // a bake is hurried to be done when the camera has this share of the way from where it began to FAR_SYNC (FarView::budget)
 const FAR_SYNC: f64 = 0.15625; // the camera may be this far (of the width, each axis) from the centre of the maps before they are all made at once
 const FAR_TRIGGER: f64 = 0.125; // beyond this a new map is baked in the background
 const FAR_RADIUS_FRACTION: f64 = 0.34375; // 0.5 - FAR_TRIGGER - 1/32: what is always inside the maps round the camera
@@ -166,11 +169,40 @@ const FAR_SUN_ELEVATION: f32 = 27.0;
 const FAR_SHADOW_FLOOR: f32 = 0.55; // what is left of the light in the shade of a mountain
 const FAR_BIAS: f32 = 0.0; // renderer units the far ground is lowered inside the chunk view (to keep it from poking above the chunks)
 
+// One map texture of the far pass.
+fn far_texture(gpu: &mut Gpu, format: u32) -> usize {
+    match gpu.texture_create(farmap::N as i32, farmap::N as i32, format) {
+        Ok(t) => t,
+        Err(e) => fail("texture_create", e),
+    }
+}
+
+// The lake table's texture of the far pass (farmap::Layer::lakes).
+fn lake_texture(gpu: &mut Gpu) -> usize {
+    match gpu.texture_create(4 * farmap::LAKE_REGIONS as i32, farmap::LAKE_REGIONS as i32, FORMAT_R8G8B8A8_UNORM) {
+        Ok(t) => t,
+        Err(e) => fail("texture_create", e),
+    }
+}
+
 struct FarView {
     baker: FarBaker,
-    color: usize,
+    color: usize,  // the textures the far pass reads
     height: usize,
     lakes: usize, // the lake table (farmap::Layer::lakes)
+    spare_color: usize, // the textures the next maps are uploaded to; the two sets change places at the swap
+    spare_height: usize,
+    spare_lakes: usize,
+    uploading: bool,  // the maps in baker.back are complete and going to the spare textures
+    up_rows: usize,   // rows of them sent so far
+    up_top: u16,      // the highest height among those
+    last_x: f64,      // the camera in the frame before, and its smoothed speed (game units a frame, the larger axis)
+    last_y: f64,
+    speed: f64,
+    bake_frame: u64,  // the frame the background bake in progress began
+    bake_frames: u64, // how long the last one took, bake and upload
+    bake_off: f64,    // how far the camera was from the centre of the maps in use when it began (game units, the larger axis)
+    peak_budget: usize,
     kind: u32,
     bytes: Vec<u8>,
     depth: bool,  // FANG_VK_TREES: the pass writes the depth of the ground it finds (far.frag)
@@ -192,6 +224,7 @@ struct FarView {
     started: Vec<u64>,     // the frames at which a background bake began and at which its map went in, in turn
     swapped: Vec<u64>,
     sync_us: u64,
+    trigger: f64, // game units from the centre of the maps beyond which a new one is baked (FANG_VK_FAR_REBAKE)
 }
 
 fn push_f32(out: &mut Vec<u8>, v: f32) {
@@ -219,18 +252,12 @@ impl FarView {
         } else {
             farmap::KIND_RGBA8
         };
-        let color = match gpu.texture_create(farmap::N as i32, farmap::N as i32, FORMAT_R8G8B8A8_UNORM) {
-            Ok(t) => t,
-            Err(e) => fail("texture_create", e),
-        };
-        let height = match gpu.texture_create(farmap::N as i32, farmap::N as i32, hf) {
-            Ok(t) => t,
-            Err(e) => fail("texture_create", e),
-        };
-        let lakes = match gpu.texture_create(4 * farmap::LAKE_REGIONS as i32, farmap::LAKE_REGIONS as i32, FORMAT_R8G8B8A8_UNORM) {
-            Ok(t) => t,
-            Err(e) => fail("texture_create", e),
-        };
+        let color = far_texture(gpu, FORMAT_R8G8B8A8_UNORM);
+        let height = far_texture(gpu, hf);
+        let lakes = lake_texture(gpu);
+        let spare_color = far_texture(gpu, FORMAT_R8G8B8A8_UNORM);
+        let spare_height = far_texture(gpu, hf);
+        let spare_lakes = lake_texture(gpu);
         let pal = &game.world.pal;
         let wc = pal.c(pal.water_deep);
         let sc = pal.c(mix3(pal.water_shallow, pal.water_deep, 0.25));
@@ -240,6 +267,19 @@ impl FarView {
             color: color,
             height: height,
             lakes: lakes,
+            spare_color: spare_color,
+            spare_height: spare_height,
+            spare_lakes: spare_lakes,
+            uploading: false,
+            up_rows: 0,
+            up_top: 0,
+            last_x: 0.0,
+            last_y: 0.0,
+            speed: 0.0,
+            bake_frame: 0,
+            bake_frames: 0,
+            bake_off: 0.0,
+            peak_budget: 0,
             kind: kind,
             bytes: Vec::new(),
             depth: env_on("FANG_VK_TREES"),
@@ -260,23 +300,35 @@ impl FarView {
             started: Vec::new(),
             swapped: Vec::new(),
             sync_us: 0,
+            trigger: match env_number("FANG_VK_FAR_REBAKE") {
+                Some(n) => n as f64,
+                None => farmap::extent() * FAR_TRIGGER,
+            },
         };
+        let (px, py) = FarView::camera_xy(game);
+        fv.last_x = px;
+        fv.last_y = py;
         let t = Instant::now();
         fv.bake_whole(gpu, game);
         fv.first_ms = (micros(t) as f64) / 1000.0;
         if let Err(e) = gpu.far_set(fv.color, fv.height, fv.lakes) {
             fail("far_set", e);
         }
+        // all rows but the last to every texture, which changes nothing (a copy waits for all of them): the staging buffers are made and
+        // their memory is touched now, and not in the first upload (a band then took 2 to 3 ms)
+        let (c, h, l, sc, sh, sl) = (fv.color, fv.height, fv.lakes, fv.spare_color, fv.spare_height, fv.spare_lakes);
+        fv.send_rows(gpu, c, h, l, 0, farmap::N - 1);
+        fv.send_rows(gpu, sc, sh, sl, 0, farmap::N - 1);
         eprintln!(
-            "worldvk: far terrain: maps {} x {} texels of {} m, {} km wide, drawn out to {} km; first map {:.0} ms ({} rows a frame, so a background bake takes {} frames); height texture format {}",
+            "worldvk: far terrain: maps {} x {} texels of {} m, {} km wide, drawn out to {} km; first map {:.0} ms; a background bake does {} units of work a frame and uploads {} rows a frame; height texture format {}",
             farmap::N,
             farmap::N,
             farmap::TEXEL * 0.03,
             farmap::extent() * 0.00003,
             (fv.radius as f64) * 0.003,
             fv.first_ms,
-            FAR_ROWS,
-            (farmap::N + FAR_ROWS - 1) / FAR_ROWS,
+            FAR_BUDGET,
+            FAR_UPLOAD_ROWS,
             if kind == farmap::KIND_R16 { "R16_UNORM" } else if kind == farmap::KIND_R32 { "R32_SFLOAT" } else { "RGBA8 (two bytes)" }
         );
         fv
@@ -287,9 +339,8 @@ impl FarView {
         (game.ox + (game.cam_pos.x as f64) * 100.0, game.oy + (game.cam_pos.z as f64) * 100.0)
     }
 
-    // The maps in use go to the GPU (all three, in the one gap between frames).
+    // The maps in use go to the GPU whole (all three, in the one gap between frames: the first map and whole bakes).
     fn upload(&mut self, gpu: &mut Gpu) {
-        let t = Instant::now();
         farmap::pack_height(&self.baker.front, self.kind, &mut self.bytes);
         if let Err(e) = gpu.texture_upload(self.height, &self.bytes) {
             fail("texture_upload", e);
@@ -301,27 +352,99 @@ impl FarView {
             fail("texture_upload", e);
         }
         self.highest = (self.baker.front.highest() * 0.01) as f32 + 0.05;
-        let us = micros(t);
-        if us > self.worst_swap_us {
-            self.worst_swap_us = us;
+    }
+
+    // The rows j0 to j1 (not included) of the maps in baker.back, and the same share of the rows of its lake table, go to the staging
+    // buffers of a set of textures; with the last row the next begin_frame copies them to the textures.
+    fn send_rows(&mut self, gpu: &mut Gpu, color: usize, height: usize, lakes: usize, j0: usize, j1: usize) {
+        farmap::pack_height_rows(&self.baker.back, self.kind, j0, j1, &mut self.bytes);
+        if let Err(e) = gpu.texture_upload_rows(height, j0 as i32, &self.bytes) {
+            fail("texture_upload_rows", e);
         }
+        let row = self.baker.back.color.len() / farmap::N;
+        if let Err(e) = gpu.texture_upload_rows(color, j0 as i32, &self.baker.back.color[(j0 * row)..(j1 * row)]) {
+            fail("texture_upload_rows", e);
+        }
+        let l0 = j0 * farmap::LAKE_REGIONS / farmap::N;
+        let l1 = j1 * farmap::LAKE_REGIONS / farmap::N;
+        let row = self.baker.back.lakes.len() / farmap::LAKE_REGIONS;
+        if let Err(e) = gpu.texture_upload_rows(lakes, l0 as i32, &self.baker.back.lakes[(l0 * row)..(l1 * row)]) {
+            fail("texture_upload_rows", e);
+        }
+    }
+
+    // The next band of rows of the finished maps (baker.back) goes to the spare textures. With the last one the maps and the textures
+    // change places, all in this frame, whose command buffer copies the textures before it draws: the picture never shows half a map.
+    fn upload_band(&mut self, gpu: &mut Gpu) {
+        let t = Instant::now();
+        let j0 = self.up_rows;
+        let j1 = (j0 + FAR_UPLOAD_ROWS).min(farmap::N);
+        let (color, height, lakes) = (self.spare_color, self.spare_height, self.spare_lakes);
+        self.send_rows(gpu, color, height, lakes, j0, j1);
+        for k in (j0 * farmap::N)..(j1 * farmap::N) {
+            if self.baker.back.height[k] > self.up_top {
+                self.up_top = self.baker.back.height[k];
+            }
+        }
+        self.up_rows = j1;
+        if j1 >= farmap::N {
+            self.baker.swap();
+            if let Err(e) = gpu.far_set(self.spare_color, self.spare_height, self.spare_lakes) {
+                fail("far_set", e);
+            }
+            std::mem::swap(&mut self.color, &mut self.spare_color);
+            std::mem::swap(&mut self.height, &mut self.spare_height);
+            std::mem::swap(&mut self.lakes, &mut self.spare_lakes);
+            self.highest = (((self.up_top as f64) * farmap::HSPAN / 65535.0 - farmap::HZERO) * 0.01) as f32 + 0.05;
+            self.uploading = false;
+            self.bakes += 1;
+            self.swapped.push(self.frames);
+            self.bake_frames = self.frames - self.bake_frame + 1;
+        }
+        self.worst_swap_us = self.worst_swap_us.max(micros(t));
     }
 
     fn bake_whole(&mut self, gpu: &mut Gpu, game: &Game) {
         let (px, py) = FarView::camera_xy(game);
         let seed = game.world.seed;
         self.baker.bake_now(&game.world.pal, &seed, px, py);
+        self.uploading = false;
         self.upload(gpu);
     }
 
+    // How far a point is from the centre of the maps in use, game units, the larger axis.
+    fn off_centre(&self, px: f64, py: f64) -> f64 {
+        let half = farmap::extent() * 0.5;
+        (px - (self.baker.front.ox + half)).abs().max((py - (self.baker.front.oy + half)).abs())
+    }
+
+    // The work of this frame's bake step: FAR_BUDGET, or more if at the camera's speed the next maps would not be in by the time the
+    // camera has covered FAR_HASTE of the way from where the bake began to where the maps in use run out (FAR_SYNC). A function of the
+    // camera's path only.
+    fn budget(&self, px: f64, py: f64) -> usize {
+        if self.speed <= 0.0 {
+            return FAR_BUDGET;
+        }
+        let deadline = self.bake_off + FAR_HASTE * (farmap::extent() * FAR_SYNC - self.bake_off);
+        let spare = (farmap::N / FAR_UPLOAD_ROWS) as f64;
+        // (past the deadline, after a sudden speeding up, it aims at half of what is left, not at the next frame)
+        let off = self.off_centre(px, py);
+        let left = (deadline - off).max((farmap::extent() * FAR_SYNC - off) * 0.5);
+        let frames = (left / self.speed - spare).max(1.0);
+        FAR_BUDGET.max(((self.baker.cost_left() as f64) * 1.25 / frames) as usize)
+    }
+
     // Between frames: keeps the maps right for the seed and the camera. A new seed or a jump (the camera outside what the maps are good for)
-    // bakes everything at once; otherwise, past an eighth of the width from the centre, a new map is made a few rows a frame and swapped in
-    // when it is complete.
+    // bakes everything at once; otherwise, past an eighth of the width from the centre, a new map is made a piece a frame, uploaded a band
+    // of rows a frame and swapped in when it is all there.
     fn update(&mut self, gpu: &mut Gpu, game: &Game) {
         self.frames += 1;
         let (px, py) = FarView::camera_xy(game);
         let seed = game.world.seed;
         let ext = farmap::extent();
+        let moved = (px - self.last_x).abs().max((py - self.last_y).abs());
+        self.last_x = px;
+        self.last_y = py;
         if !self.baker.covers(&seed, px, py, ext * FAR_SYNC) {
             let t = Instant::now();
             self.bake_whole(gpu, game);
@@ -329,17 +452,27 @@ impl FarView {
             self.started.push(self.frames);
             self.swapped.push(self.frames);
             self.sync_us = micros(t);
+            self.speed = 0.0; // a jump is not a speed
+            return;
+        }
+        self.speed += (moved - self.speed) * 0.125;
+        if self.uploading {
+            self.upload_band(gpu);
             return;
         }
         if !self.baker.active {
-            if self.baker.covers(&seed, px, py, ext * FAR_TRIGGER) {
+            if self.baker.covers(&seed, px, py, self.trigger) {
                 return;
             }
             self.baker.start(&seed, px, py);
             self.started.push(self.frames);
+            self.bake_frame = self.frames;
+            self.bake_off = self.off_centre(px, py);
         }
+        let budget = self.budget(px, py);
+        self.peak_budget = self.peak_budget.max(budget);
         let t = Instant::now();
-        let done = self.baker.step(&game.world.pal, FAR_ROWS);
+        let done = self.baker.step_budget(&game.world.pal, budget);
         let us = micros(t);
         self.steps += 1;
         self.step_us += us;
@@ -347,10 +480,9 @@ impl FarView {
             self.worst_step_us = us;
         }
         if done {
-            self.baker.swap();
-            self.upload(gpu);
-            self.bakes += 1;
-            self.swapped.push(self.frames);
+            self.uploading = true;
+            self.up_rows = 0;
+            self.up_top = 0;
         }
     }
 
@@ -399,12 +531,13 @@ impl FarView {
     fn report(&self) {
         let n = self.steps.max(1);
         eprintln!(
-            "worldvk: far terrain: {} background bakes ({} frames each, {} us a frame on average, the worst {} us; the swap, three uploads, the worst {} us), {} whole bakes (the last {} us)",
+            "worldvk: far terrain: {} background bakes ({} frames for the last, {} us a frame on average, the worst {} us; the swap, a band of rows a frame, the worst {} us; the most work asked of a frame {} units), {} whole bakes (the last {} us)",
             self.bakes,
-            (farmap::N + FAR_ROWS - 1) / FAR_ROWS,
+            self.bake_frames,
             self.step_us / n,
             self.worst_step_us,
             self.worst_swap_us,
+            self.peak_budget,
             self.sync_bakes,
             self.sync_us
         );

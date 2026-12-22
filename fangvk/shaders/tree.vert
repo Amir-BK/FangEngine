@@ -3,7 +3,7 @@
 // radius 1, in a few flat faces) and, from binding 1 with one record per tree, where it stands in its tile (x and z unorm16 across
 // 128 renderer units from the tile's corner, y unorm16 in game units, so 0.01 renderer units a step), how it is turned and shaped (the
 // fourth unorm16 holds turn * 256 + shape), and its colour and size (unorm8: red, green, blue, and the height in steps of 3 game
-// units). Shaded by world.frag, so lighting and fog are those of every other mesh.
+// units). Shaded by world.frag, so lighting and fog are those of every other mesh (road strips by road.frag: the same, with an alpha).
 //
 // The matrix in the push constants is not the scenery's: its depth row is already the reversed depth (z = n (f - w) / (f - n), see
 // Gpu::begin_frame), because the usual (w - z) / 2 loses its precision at kilometres, and the far pass has to agree with this to a few
@@ -33,8 +33,12 @@ layout(location = 0) flat out vec3 v_normal;
 layout(location = 1) flat out vec3 v_color;
 layout(location = 2) out vec3 v_rel; // position relative to the camera
 
-const float ROAD_LIFT = 0.06;           // renderer units (a hundred game units each): 6 game units
-const float ROAD_LIFT_PER_UNIT = 3.0e-4; // more for every unit of distance from the eye (0.3 m a kilometre: 1.3 m at 4 km, 3.8 m at 12 km)
+// road strips: the narrowest a strip is drawn (half a width of 1.2 pixels), how faint a widened one may get, and the depth pull
+const float ROAD_MIN_HALF_PX = 0.6;
+const float ROAD_FAINTEST = 0.3;      // a street or a track
+const float ROAD_FAINTEST_AREA = 0.6; // a cell of a runway or an apron: the cells beside it share its pixels, so one has to carry them
+const float ROAD_PULL_PX = 0.7;       // pixels of the ground's depth gradient a strip is nearer than where it is drawn
+const float ROAD_PULL_MAX = 0.9;      // of the distance, a stop for an eye in the strip's plane (the share below stays under 1 anyway)
 
 void main() {
     float ring = pc.fog_color.w;
@@ -72,27 +76,74 @@ void main() {
     float sn = sin(turn);
     if (mode > 1.5) {
         // a strip of road, runway or apron lying on the ground: the shape is a flat quad from -1 to 1 in x (along the strip) and z (across);
-        // the shape byte is the half length in steps of 4 game units (0.04), road_w the half width in the same steps, and the fourth byte of
-        // the tint the rise from the strip's start (x = -1) to its end (x = 1) as a signed byte in steps of 3 game units (0.03). The strip
-        // is lifted off the ground it was measured on by ROAD_LIFT + ROAD_LIFT_PER_UNIT * its distance from the eye: the far pass writes
-        // the depth of the ground it marched to, and that depth is only good to a fraction of the distance, so a strip at the ground's own
-        // height fights it in a dither (found by trial: 6 game units and 10 more for every kilometre leave a runway whole at 1 to 3 km and a street
-        // whole near the chunks, less shows the ground through it).
-        float hl = float(packed_turn & 255u) * 0.04;
+        // the shape byte is the half length in steps of 4 game units (0.04) with its top bit set for a cell of a runway or an apron, road_w
+        // the half width in the same steps, and the fourth byte of the tint the rise from the strip's start (x = -1) to its end (x = 1) as a
+        // signed byte in steps of 3 game units (0.03). pc.offset_fog_start.y is half the frame's height in pixels (road strips only).
+        //
+        // Width: a road 6 m wide is a fraction of a pixel a few kilometres off (much less when it runs across the view, foreshortened),
+        // and four samples a pixel make a dotted line of that. So the edges of a strip narrower on screen than 2 * ROAD_MIN_HALF_PX are
+        // moved apart to that, on the screen, across the line the strip makes there (not in the world: that would take tens of metres of
+        // ground, which hills and ridges cross), and it is drawn see-through by the ratio (road.frag blends it over the ground).
+        //
+        // Depth: the far pass writes one depth for a pixel, that of its centre, but the strip is tested at each sample with the depth of the
+        // strip's plane there; a sample above the centre is farther than the ground's one depth, and lost, unless the strip is nearer by
+        // what the ground's depth changes over that part of a pixel. So the depth (not the picture) is that of the plane's point some pixels
+        // lower on the screen: ROAD_PULL_PX, and for the edge widening moved down the screen also how far it was moved (the ground's depth
+        // there is nearer, while the vertex keeps the depth of the real edge; the edge moved up is nearer than its ground as it is). With x = those pixels' angle * distance / height of the eye
+        // above the plane, it is nearer by the share x / (1 + x) of the distance. It lets a strip show through nothing that stands less high
+        // on screen than those pixels.
+        float half_px = pc.offset_fog_start.y;
+        float hl = float(packed_turn & 127u) * 0.04;
+        bool area = (packed_turn & 128u) != 0u;
         float hwid = float(road_w) * 0.04;
         float sz = floor(in_tint.a * 255.0 + 0.5);
         if (sz > 127.5) {
             sz -= 256.0;
         }
         float rise = sz * 0.03;
-        vec3 rworld = vec3(wx + in_pos.x * hl * cs + in_pos.z * hwid * sn, ground + 0.5 * rise * in_pos.x, wz - in_pos.x * hl * sn + in_pos.z * hwid * cs);
-        rworld.y += ROAD_LIFT + ROAD_LIFT_PER_UNIT * length(rworld - pc.cam_fog_end.xyz);
-        vec4 rc = pc.vp * vec4(rworld, 1.0);
-        gl_Position = vec4(rc.x, -rc.y, rc.z, rc.w);
+        vec3 axis = vec3(cs, 0.5 * rise / max(hl, 1.0e-4), -sn); // along the strip, for a unit of its length
+        vec3 across = vec3(sn, 0.0, cs);
+        float alpha = 1.0;
+        float pull_px = ROAD_PULL_PX;
+        vec2 shift = vec2(0.0); // what widening adds to the vertex's place, in normalized device coordinates
+        vec3 mid = vec3(wx + in_pos.x * hl * cs, ground + 0.5 * rise * in_pos.x, wz - in_pos.x * hl * sn);
+        float focal_y = length(vec3(pc.vp[0].y, pc.vp[1].y, pc.vp[2].y));
+        float focal_x = length(vec3(pc.vp[0].x, pc.vp[1].x, pc.vp[2].x));
+        vec4 mc = pc.vp * vec4(mid, 1.0);
+        if (mc.w > 0.0) {
+            // the strip's half width in pixels, across the line it makes on screen: how its two directions move on screen (times w * w)
+            vec4 a = pc.vp * vec4(axis, 0.0);
+            vec4 b = pc.vp * vec4(across * hwid, 0.0);
+            vec2 px = vec2(half_px * focal_y / focal_x, half_px);
+            vec2 da = (a.xy * mc.w - mc.xy * a.w) * px;
+            vec2 db = (b.xy * mc.w - mc.xy * b.w) * px;
+            float len = length(da);
+            float wide = abs(da.x * db.y - da.y * db.x) / max(len * mc.w * mc.w, 1.0e-6);
+            if (wide < ROAD_MIN_HALF_PX && len > 0.0) {
+                vec2 side = vec2(-da.y, da.x) / len; // across the line on screen, towards the strip's +z edge
+                if (dot(db, side) < 0.0) {
+                    side = -side;
+                }
+                float missing = ROAD_MIN_HALF_PX - wide;
+                shift = side * (in_pos.z * missing) / px;
+                pull_px += missing * max(-in_pos.z * side.y, 0.0); // the edge moved down the screen only
+                alpha = max(wide / ROAD_MIN_HALF_PX, area ? ROAD_FAINTEST_AREA : ROAD_FAINTEST);
+            }
+        }
+        vec3 rworld = mid + across * (in_pos.z * hwid);
         vec3 rn = normalize(vec3(-rise / (2.0 * max(hl, 1.0e-4)), 1.0, 0.0));
-        v_normal = vec3(rn.x * cs, rn.y, -rn.x * sn);
+        rn = vec3(rn.x * cs, rn.y, -rn.x * sn);
+        vec3 rel = rworld - pc.cam_fog_end.xyz;
+        float above = max(dot(rn, -rel), 1.0e-3);
+        float x = pull_px * length(rel) / (half_px * focal_y * above);
+        float pull = min(x / (1.0 + x), ROAD_PULL_MAX);
+        vec4 rc = pc.vp * vec4(rworld, 1.0);
+        vec4 near_c = pc.vp * vec4(pc.cam_fog_end.xyz + rel * (1.0 - pull), 1.0);
+        gl_Position = vec4(rc.x + shift.x * rc.w, -(rc.y + shift.y * rc.w), near_c.z * (rc.w / near_c.w), rc.w);
+        // the alpha goes to road.frag as the normal's length (the shading normalizes it); flat, so a strip has its first vertex's
+        v_normal = rn * alpha;
         v_color = in_tint.rgb;
-        v_rel = rworld - pc.cam_fog_end.xyz;
+        v_rel = rel;
         return;
     }
     if (mode > 0.5) {
@@ -133,7 +184,7 @@ void main() {
         // its faces stay as they are to each other. At most 15%: a house must not show through a ridge.
         vec3 eye = pc.cam_fog_end.xyz;
         float gap = float((px & 15u) | ((pz & 3u) << 4)) * 0.08;
-        float need = gap + 0.1 + ROAD_LIFT + ROAD_LIFT_PER_UNIT * length(vec3(hx, ground, hz) - eye);
+        float need = gap + 0.1;
         float over = eye.y - ground;
         float k = max(1.0 - need / max(over, 0.001), 0.85); // an eye below the floor pulls the most, so there is no jump
         vec4 nc = pc.vp * vec4(eye + (hworld - eye) * k, 1.0);

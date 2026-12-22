@@ -1,0 +1,58 @@
+#!/bin/bash
+# Runs the whole check matrix for THIS checkout and prints one PASS or FAIL line per step, with the hashes the steps print.
+# Usage (Git Bash, it needs node): bash tools/check-all.sh [--quick]        --quick skips the proofs
+# Steps: the Rattle compiler builds (dev; -O3, where any warning fails), the Vulkan struct layouts, the proofs, the three-way checks
+# (flight, air), the rustc builds and the default pictures. Every step runs even after a failure; the exit status is 0 only if all pass.
+# The whole output is in build/check-all.log. Checkouts may run this at the same time: what they share (the standard library cache,
+# the proof workspace) is locked in the scripts that use it. Run only one per checkout: they share its build/ folder.
+# Only check-frames compares with hashes stored in the repository; the other hashes are for comparing runs.
+[ "$1" = "--help" ] && { sed -n '2,8p' "$0"; exit 0; }
+QUICK=0
+case "${1:-}" in
+  "") ;;
+  --quick) QUICK=1 ;;
+  *) echo "usage: check-all.sh [--quick]" >&2; exit 2 ;;
+esac
+cd "$(dirname "$0")/.."
+mkdir -p build
+LOG=build/check-all.log
+OUT=build/check-all.step
+: > "$LOG"
+status=0
+START=$(date +%s)
+
+# step NAME CHECK COMMAND...: CHECK is a function that looks at $OUT after a command that exited 0
+step() {
+  local name=$1 check=$2 t0 rc
+  shift 2
+  t0=$(date +%s)
+  "$@" < /dev/null > "$OUT" 2>&1
+  rc=$?
+  [ $rc != 0 ] || $check || rc=1
+  { echo "=== $name: $*"; cat "$OUT"; echo "=== $name: exit $rc"; } >> "$LOG"
+  if [ $rc = 0 ]; then echo "PASS $name ($(($(date +%s) - t0)) s)"; else echo "FAIL $name ($(($(date +%s) - t0)) s)"; status=1; fi
+  grep -aE 'sha256 [0-9a-f]{64}|expected [0-9a-f]{40}' "$OUT" | sed 's/^/     /'
+  return $rc
+}
+ok() { true; }
+# the notes "this code is specialized, so no theorem covers it" are expected; no line may say "warning"
+no_warnings() { ! grep -ai 'warning' "$OUT" | grep -v 'this code is specialized'; }
+proved() { grep -q '^bazel build exit status: 0;' "$OUT" && ! grep -q '^NOT PROVED' "$OUT"; }
+lin() { bash tools/wsl.sh "$@"; }
+
+step build-vk ok lin tools/build-vk.sh
+step build-vk-O3 no_warnings lin tools/build-vk.sh -O3
+step check-vk-layout ok lin tools/check-vk-layout.sh
+if [ $QUICK = 0 ]; then step prove proved lin tools/prove.sh; else echo "SKIP prove (--quick)"; fi
+step check-flight ok lin tools/check-flight.sh
+step check-air ok lin tools/check-air.sh
+built=1
+step build-vk-rustc ok lin tools/build-vk-rustc.sh || built=0
+step build-world-rustc ok lin EXAMPLES=world tools/build-rustc.sh || built=0
+# without both builds the binaries in build/ are old ones
+if [ $built = 1 ]; then step check-frames ok bash tools/check-frames.sh; else echo "FAIL check-frames (not run: a rustc build failed)"; status=1; fi
+
+rm -f "$OUT"
+if [ $status = 0 ]; then echo "ALL PASS"; else echo "FAILED (see $LOG)"; fi
+echo "total $(($(date +%s) - START)) s"
+exit $status

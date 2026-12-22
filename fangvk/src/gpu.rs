@@ -12,7 +12,8 @@
 // order and stored as they are made, so dropping a Gpu (also one whose creation failed half way) destroys exactly what exists.
 // Tuning from the environment: FANG_VK_VALIDATE=1 enables the Khronos validation layer (messages go to stderr and are
 // counted), FANG_VK_MSAA=1|2|4|8 asks for a sample count, FANG_VK_DEVICE=n picks a physical device, FANG_VK_STAGING=1
-// forces static meshes through a staging buffer even where they could be written directly. The window (xcb, or Win32) is made by
+// forces static meshes through a staging buffer even where they could be written directly, FANG_VK_HLSL=1 takes the sky from its
+// HLSL port. The window (xcb, or Win32) is made by
 // fangvk::window; this module only gets its connection and id.
 
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -45,7 +46,7 @@ const STAGING_BYTES: usize = 16 << 20; // the persistent staging buffer that upl
 const MAX_FRAME_DIM: i32 = 8192; // the largest frame side (the largest a window-sized frame is drawn at)
 const HUD_VERTEX_BYTES: usize = 12;
 const HUD_MAX_VERTICES: usize = 60000;
-const MODULES: usize = 9;
+const MODULES: usize = 10;
 const FAR_PARAM_BYTES: usize = 256; // the uniform buffer of the far pass (Gpu::draw_far)
 const BOUND_WORLD: u32 = 0; // the scenery pipelines, as bound_pipe says which one is bound
 const BOUND_HORDE: u32 = 1;
@@ -53,6 +54,9 @@ const BOUND_BLEND: u32 = 2;
 const BOUND_FAR: u32 = 3; // the far-terrain pipeline (its own layout): the next scenery draw binds its pipeline again
 const SHAPE_STEP: f32 = 4194304.0; // what draw_trees adds to the ring number for the house shape, twice for the road strip (tree.vert reads floor(ring / 2^22) as the mode)
 const BOUND_TREES: u32 = 4; // the distant-tree pipeline (instanced stand-ins, see draw_trees)
+const BOUND_ROADS: u32 = 5; // the same for the distant road strips (slot 2), which blend (road.frag)
+const BLEND_SRC_ALPHA: u32 = 6; // VkBlendFactor
+const BLEND_ONE_MINUS_SRC_ALPHA: u32 = 7;
 
 // What the scene looks like: the light, the fog and the sky. Colours are 8-bit, as everywhere in Fang.
 #[derive(Clone, Copy)]
@@ -140,6 +144,13 @@ struct TextureSlot {
     height: i32,
     format: u32,
     bytes: usize,
+    // texture_upload_rows: a staging buffer of the texture's size, made at the first use, filled a few rows a call from the top
+    rows_buf: u64,
+    rows_mem: u64,
+    rows_ptr: *mut u8,
+    rows_filled: i32, // rows of the buffer that hold the content being collected
+    rows_due: bool,   // all of them do: the next begin_frame copies the buffer to the image
+    rows_sent: bool,  // that copy is in a frame whose fence has not been waited for
 }
 
 // One big buffer with its memory that meshes are carved out of: `free` is the list of unused ranges (offset, length), sorted by offset and
@@ -220,6 +231,7 @@ pub struct Gpu {
     pipe_horde: u64,
     pipe_blend: u64,
     pipe_trees: u64,
+    pipe_roads: u64,
     tree_mesh: [usize; 3],   // the shared shapes (uploaded meshes) the stand-ins are instances of: 0 the tree, 1 the house, 2 the road strip; usize::MAX before trees_shape
     tree_vp: [f32; 16],      // the view-projection matrix of the tree pass: the scenery's with a depth row that keeps its precision at kilometres (begin_frame)
     // textures and the far pass (see texture_create, far_set, draw_far)
@@ -238,7 +250,8 @@ pub struct Gpu {
     far_color: usize,
     far_height: usize,
     far_lakes: usize,
-    far_bound: bool, // far_set has been called: the descriptor set holds the three textures
+    far_bound: bool, // far_set has been called: the descriptor set holds the three textures, or will at the next begin_frame
+    far_rebind: bool, // far_set's textures are not in the descriptor set yet
     far_drawn: bool, // draw_far has been called in this frame
     textures: Vec<TextureSlot>,
     tex_free: Vec<usize>,
@@ -434,6 +447,7 @@ impl Gpu {
             pipe_horde: 0,
             pipe_blend: 0,
             pipe_trees: 0,
+            pipe_roads: 0,
             tree_mesh: [usize::MAX; 3],
             tree_vp: [0.0f32; 16],
             height_fmt: FORMAT_R8G8B8A8_UNORM,
@@ -452,6 +466,7 @@ impl Gpu {
             far_height: 0,
             far_lakes: 0,
             far_bound: false,
+            far_rebind: false,
             far_drawn: false,
             textures: Vec::new(),
             tex_free: Vec::new(),
@@ -1340,12 +1355,23 @@ impl Gpu {
     fn create_pipelines(&mut self) -> Result<(), String> {
         self.modules[0] = self.shader_module(&spv::WORLD_VERT)?;
         self.modules[1] = self.shader_module(&spv::WORLD_FRAG)?;
-        self.modules[2] = self.shader_module(&spv::SKY_VERT)?;
-        self.modules[3] = self.shader_module(&spv::SKY_FRAG)?;
+        // FANG_VK_HLSL=1: the sky from its HLSL port (the far pass shares the vertex module)
+        let hlsl = match std::env::var("FANG_VK_HLSL") {
+            Ok(v) => v == "1",
+            Err(_) => false,
+        };
+        if hlsl {
+            self.modules[2] = self.shader_module(&spv::SKY_HLSL_VERT)?;
+            self.modules[3] = self.shader_module(&spv::SKY_HLSL_FRAG)?;
+        } else {
+            self.modules[2] = self.shader_module(&spv::SKY_VERT)?;
+            self.modules[3] = self.shader_module(&spv::SKY_FRAG)?;
+        }
         self.modules[4] = self.shader_module(&spv::HUD_VERT)?;
         self.modules[5] = self.shader_module(&spv::HUD_FRAG)?;
         self.modules[6] = self.shader_module(&spv::HORDE_VERT)?;
         self.modules[8] = self.shader_module(&spv::TREE_VERT)?;
+        self.modules[9] = self.shader_module(&spv::ROAD_FRAG)?;
 
         let range = VkPushConstantRange { stage_flags: SHADER_STAGE_VERTEX_BIT | SHADER_STAGE_FRAGMENT_BIT, offset: 0, size: FRAME_PUSH_BYTES };
         let linfo = VkPipelineLayoutCreateInfo {
@@ -1408,6 +1434,11 @@ impl Gpu {
         let tree_stages: [VkPipelineShaderStageCreateInfo; 2] = [
             VkPipelineShaderStageCreateInfo { s_type: STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, p_next: null(), flags: 0, stage: SHADER_STAGE_VERTEX_BIT, module: self.modules[8], p_name: entry, p_specialization_info: null() },
             VkPipelineShaderStageCreateInfo { s_type: STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, p_next: null(), flags: 0, stage: SHADER_STAGE_FRAGMENT_BIT, module: self.modules[1], p_name: entry, p_specialization_info: null() },
+        ];
+        // the distant road strips: the trees' vertex stage and input, their own fragment shader for the alpha
+        let road_stages: [VkPipelineShaderStageCreateInfo; 2] = [
+            VkPipelineShaderStageCreateInfo { s_type: STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, p_next: null(), flags: 0, stage: SHADER_STAGE_VERTEX_BIT, module: self.modules[8], p_name: entry, p_specialization_info: null() },
+            VkPipelineShaderStageCreateInfo { s_type: STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, p_next: null(), flags: 0, stage: SHADER_STAGE_FRAGMENT_BIT, module: self.modules[9], p_name: entry, p_specialization_info: null() },
         ];
         let tree_bindings: [VkVertexInputBindingDescription; 2] = [
             VkVertexInputBindingDescription { binding: 0, stride: VERTEX_BYTES as u32, input_rate: VERTEX_INPUT_RATE_VERTEX },
@@ -1564,7 +1595,24 @@ impl Gpu {
             p_attachments: &blend_att_on,
             blend_constants: [0.0; 4],
         };
-        let infos: [VkGraphicsPipelineCreateInfo; 6] = [
+        // road strips: blended over what is there by the shader's alpha, the target's alpha left alone
+        let mut blend_att_road = blend_att;
+        blend_att_road.blend_enable = TRUE;
+        blend_att_road.src_color_blend_factor = BLEND_SRC_ALPHA;
+        blend_att_road.dst_color_blend_factor = BLEND_ONE_MINUS_SRC_ALPHA;
+        blend_att_road.src_alpha_blend_factor = BLEND_FACTOR_ZERO;
+        blend_att_road.dst_alpha_blend_factor = BLEND_FACTOR_ONE;
+        let blend_road = VkPipelineColorBlendStateCreateInfo {
+            s_type: STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO,
+            p_next: null(),
+            flags: 0,
+            logic_op_enable: FALSE,
+            logic_op: LOGIC_OP_COPY,
+            attachment_count: 1,
+            p_attachments: &blend_att_road,
+            blend_constants: [0.0; 4],
+        };
+        let infos: [VkGraphicsPipelineCreateInfo; 7] = [
             VkGraphicsPipelineCreateInfo {
                 s_type: STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO,
                 p_next: null(),
@@ -1695,10 +1743,32 @@ impl Gpu {
                 base_pipeline_handle: 0,
                 base_pipeline_index: -1,
             },
+            // the distant road strips: the same, with blending (depth written, so crossing strips do not add up)
+            VkGraphicsPipelineCreateInfo {
+                s_type: STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO,
+                p_next: null(),
+                flags: 0,
+                stage_count: 2,
+                p_stages: road_stages.as_ptr(),
+                p_vertex_input_state: &vin_trees,
+                p_input_assembly_state: &assembly,
+                p_tessellation_state: null(),
+                p_viewport_state: &vstate,
+                p_rasterization_state: &raster_world,
+                p_multisample_state: &multisample,
+                p_depth_stencil_state: &depth_world,
+                p_color_blend_state: &blend_road,
+                p_dynamic_state: &dstate as *const VkPipelineDynamicStateCreateInfo as *const u8,
+                layout: layout,
+                render_pass: self.render_pass,
+                subpass: 0,
+                base_pipeline_handle: 0,
+                base_pipeline_index: -1,
+            },
         ];
-        let mut pipes: [u64; 6] = [0u64; 6];
-        // SAFETY: the infos and all they point to (locals above) live until the call returns; `pipes` has room for six
-        let r = unsafe { vkCreateGraphicsPipelines(self.device, 0, 6, infos.as_ptr(), null(), pipes.as_mut_ptr()) };
+        let mut pipes: [u64; 7] = [0u64; 7];
+        // SAFETY: the infos and all they point to (locals above) live until the call returns; `pipes` has room for seven
+        let r = unsafe { vkCreateGraphicsPipelines(self.device, 0, 7, infos.as_ptr(), null(), pipes.as_mut_ptr()) };
         // a failed call may still have made some of them, so keep whatever handles there are
         self.pipe_sky = pipes[0];
         self.pipe_world = pipes[1];
@@ -1706,6 +1776,7 @@ impl Gpu {
         self.pipe_horde = pipes[3];
         self.pipe_blend = pipes[4];
         self.pipe_trees = pipes[5];
+        self.pipe_roads = pipes[6];
         vk("vkCreateGraphicsPipelines", r)?;
         Ok(())
     }
@@ -1722,7 +1793,8 @@ impl Gpu {
     //
     // Textures: 2D images the shaders sample (one mip level, linear filtering, clamped at the edges: one sampler shared by all).
     // texture_create makes one (filled with zeros), texture_upload replaces its whole content, any number of times, between frames
-    // or inside one; texture_release frees it, and whatever is left is freed with the Gpu. They do not depend on the frame size, so a
+    // or inside one; texture_upload_rows replaces it from rows collected over several calls, without waiting for the GPU (for content
+    // spread over frames); texture_release frees it, and whatever is left is freed with the Gpu. They do not depend on the frame size, so a
     // window resize leaves them alone.
     //
     // The far pass: one extra pipeline (shaders/sky.vert's screen-covering triangle and shaders/far.frag) with its own pipeline layout:
@@ -2072,7 +2144,7 @@ impl Gpu {
             return Err(format!("{} cannot sample texture format {} with linear filtering", self.device_name, format));
         }
         let (image, mem, view) = self.create_image_sized(format, SAMPLE_COUNT_1_BIT, IMAGE_USAGE_SAMPLED_BIT | IMAGE_USAGE_TRANSFER_DST_BIT, IMAGE_ASPECT_COLOR_BIT, width, height)?;
-        let slot = TextureSlot { live: true, ready: false, image: image, mem: mem, view: view, width: width, height: height, format: format, bytes: (width as usize) * (height as usize) * tb };
+        let slot = TextureSlot { live: true, ready: false, image: image, mem: mem, view: view, width: width, height: height, format: format, bytes: (width as usize) * (height as usize) * tb, rows_buf: 0, rows_mem: 0, rows_ptr: std::ptr::null_mut(), rows_filled: 0, rows_due: false, rows_sent: false };
         let id = match self.tex_free.pop() {
             Some(i) => {
                 self.textures[i] = slot;
@@ -2100,9 +2172,14 @@ impl Gpu {
         self.textures[id].image = 0;
         self.textures[id].mem = 0;
         self.textures[id].view = 0;
+        let (rows_buf, rows_mem) = (self.textures[id].rows_buf, self.textures[id].rows_mem);
+        self.textures[id].rows_buf = 0;
+        self.textures[id].rows_mem = 0;
+        self.textures[id].rows_ptr = std::ptr::null_mut();
         if self.device == 0 {
             return;
         }
+        self.destroy_buffer(rows_buf, rows_mem);
         // SAFETY: made from this device; callers make sure no submitted work uses them
         unsafe {
             vkDestroyImageView(self.device, view, null());
@@ -2148,6 +2225,9 @@ impl Gpu {
         if data.len() != bytes {
             return Err(format!("texture_upload: {} bytes for a texture of {} bytes ({}x{})", data.len(), bytes, self.textures[id].width, self.textures[id].height));
         }
+        // rows still being collected are older than this
+        self.textures[id].rows_filled = 0;
+        self.textures[id].rows_due = false;
         // a frame still on the queue may be sampling the texture; queued mesh copies use the staging buffer
         self.settle()?;
         self.flush_uploads()?;
@@ -2223,8 +2303,108 @@ impl Gpu {
         self.wait_fence(self.xfer_fence)
     }
 
-    // Binds two textures to the far pass: `color` (binding 0) and `height` (binding 1). May be called again with other textures,
-    // between frames (an Err inside one). Until it has been called, draw_far draws nothing.
+    // Replaces a texture's content from rows collected over several calls, for content too large to replace in one frame. `data` is a
+    // whole number of rows (laid out as for texture_upload) starting at row `y`, which is 0 (starting over) or where the last call
+    // ended. The bytes go into a staging buffer of the texture's own; once the last row is in, the next begin_frame copies the whole
+    // image at the head of its command buffer, ahead of the render pass, so that frame and every later one see it (until then the
+    // texture keeps its content). Nothing waits for the GPU unless a new start comes while the copy of the one before is still on the
+    // queue. The copy is of the whole image because a queue may allow no other (a transfer granularity of 0, as dzn's reports).
+    // Between frames only.
+    pub fn texture_upload_rows(&mut self, id: TextureId, y: i32, data: &[u8]) -> Result<(), String> {
+        if self.in_frame {
+            return Err("texture_upload_rows called inside a frame".to_string());
+        }
+        if id >= self.textures.len() || !self.textures[id].live {
+            return Err(format!("texture_upload_rows: {} is not a texture", id));
+        }
+        let height = self.textures[id].height;
+        let bytes = self.textures[id].bytes;
+        let row = bytes / (height as usize);
+        if data.is_empty() || data.len() % row != 0 || (y != 0 && y != self.textures[id].rows_filled) || y < 0 || (y as usize) + data.len() / row > (height as usize) {
+            return Err(format!("texture_upload_rows: {} bytes at row {} of a texture of {} rows of {} bytes with {} rows collected", data.len(), y, height, row, self.textures[id].rows_filled));
+        }
+        if self.textures[id].rows_sent {
+            self.settle()?;
+            self.textures[id].rows_sent = false;
+        }
+        if self.textures[id].rows_buf == 0 {
+            let visible = MEMORY_PROPERTY_HOST_VISIBLE_BIT | MEMORY_PROPERTY_HOST_COHERENT_BIT;
+            let (b, m, _f) = self.create_buffer(bytes as u64, BUFFER_USAGE_TRANSFER_SRC_BIT, visible, 0)?;
+            let p = match self.map(m) {
+                Ok(p) => p,
+                Err(e) => {
+                    self.destroy_buffer(b, m);
+                    return Err(e);
+                }
+            };
+            self.textures[id].rows_buf = b;
+            self.textures[id].rows_mem = m;
+            self.textures[id].rows_ptr = p;
+        }
+        // SAFETY: the buffer is mapped whole and holds `bytes` bytes, the rows are inside it, and no frame on the queue reads it
+        unsafe { std::ptr::copy_nonoverlapping(data.as_ptr(), self.textures[id].rows_ptr.add((y as usize) * row), data.len()) };
+        self.textures[id].rows_filled = y + ((data.len() / row) as i32);
+        self.textures[id].rows_due = self.textures[id].rows_filled == height;
+        Ok(())
+    }
+
+    // Records the copies of the textures whose rows are all in (the frame's command buffer: recording, outside a render pass).
+    fn record_rows(&mut self) {
+        for id in 0..self.textures.len() {
+            if !self.textures[id].live || !self.textures[id].rows_due {
+                continue;
+            }
+            let image = self.textures[id].image;
+            let buffer = self.textures[id].rows_buf;
+            let range = VkImageSubresourceRange { aspect_mask: IMAGE_ASPECT_COLOR_BIT, base_mip_level: 0, level_count: 1, base_array_layer: 0, layer_count: 1 };
+            let to_dst = VkImageMemoryBarrier {
+                s_type: STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER,
+                p_next: null(),
+                src_access_mask: ACCESS_SHADER_READ_BIT,
+                dst_access_mask: ACCESS_TRANSFER_WRITE_BIT,
+                old_layout: IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                new_layout: IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                src_queue_family_index: QUEUE_FAMILY_IGNORED,
+                dst_queue_family_index: QUEUE_FAMILY_IGNORED,
+                image: image,
+                subresource_range: range,
+            };
+            let to_read = VkImageMemoryBarrier {
+                s_type: STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER,
+                p_next: null(),
+                src_access_mask: ACCESS_TRANSFER_WRITE_BIT,
+                dst_access_mask: ACCESS_SHADER_READ_BIT,
+                old_layout: IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                new_layout: IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                src_queue_family_index: QUEUE_FAMILY_IGNORED,
+                dst_queue_family_index: QUEUE_FAMILY_IGNORED,
+                image: image,
+                subresource_range: range,
+            };
+            let region = VkBufferImageCopy {
+                buffer_offset: 0,
+                buffer_row_length: 0,
+                buffer_image_height: 0,
+                image_subresource: VkImageSubresourceLayers { aspect_mask: IMAGE_ASPECT_COLOR_BIT, mip_level: 0, base_array_layer: 0, layer_count: 1 },
+                image_offset: VkOffset3D { x: 0, y: 0, z: 0 },
+                image_extent: extent3(self.textures[id].width, self.textures[id].height),
+            };
+            // SAFETY: recording outside a render pass; the image is in SHADER_READ_ONLY_OPTIMAL (every texture is between uploads); the
+            // buffer holds the whole image
+            unsafe {
+                vkCmdPipelineBarrier(self.cmd, PIPELINE_STAGE_FRAGMENT_SHADER_BIT, PIPELINE_STAGE_TRANSFER_BIT, 0, 0, std::ptr::null(), 0, std::ptr::null(), 1, &to_dst);
+                vkCmdCopyBufferToImage(self.cmd, buffer, image, IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &region);
+                vkCmdPipelineBarrier(self.cmd, PIPELINE_STAGE_TRANSFER_BIT, PIPELINE_STAGE_FRAGMENT_SHADER_BIT, 0, 0, std::ptr::null(), 0, std::ptr::null(), 1, &to_read);
+            }
+            self.textures[id].rows_due = false;
+            self.textures[id].rows_filled = 0;
+            self.textures[id].rows_sent = true;
+        }
+    }
+
+    // Binds the far pass's textures: `color` (binding 0), `height` (binding 1) and the lake table (binding 3). May be called again
+    // with other textures, between frames (an Err inside one). Until it has been called, draw_far draws nothing. It does not wait for the GPU: the next
+    // begin_frame puts the textures in the descriptor set, once the frame before it is done with the set.
     pub fn far_set(&mut self, color: TextureId, height: TextureId, lakes: TextureId) -> Result<(), String> {
         if self.in_frame {
             return Err("far_set called inside a frame".to_string());
@@ -2232,8 +2412,17 @@ impl Gpu {
         if color >= self.textures.len() || !self.textures[color].live || height >= self.textures.len() || !self.textures[height].live || lakes >= self.textures.len() || !self.textures[lakes].live {
             return Err("far_set: not a texture".to_string());
         }
-        // a frame still on the queue may be using the set
-        self.settle()?;
+        self.far_color = color;
+        self.far_height = height;
+        self.far_lakes = lakes;
+        self.far_bound = true;
+        self.far_rebind = true;
+        Ok(())
+    }
+
+    // Writes far_set's textures into the far pass's descriptor set. No submitted or recording frame may be using it (begin_frame).
+    fn write_far_set(&mut self) {
+        let (color, height, lakes) = (self.far_color, self.far_height, self.far_lakes);
         let infos: [VkDescriptorImageInfo; 3] = [
             VkDescriptorImageInfo { sampler: self.sampler, image_view: self.textures[color].view, image_layout: IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL },
             VkDescriptorImageInfo { sampler: self.sampler, image_view: self.textures[height].view, image_layout: IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL },
@@ -2279,11 +2468,7 @@ impl Gpu {
         ];
         // SAFETY: valid device; the set is not in use (no frame is recording or on the queue); `writes` and `infos` outlive the call
         unsafe { vkUpdateDescriptorSets(self.device, 3, writes.as_ptr(), 0, null()) };
-        self.far_color = color;
-        self.far_height = height;
-        self.far_lakes = lakes;
-        self.far_bound = true;
-        Ok(())
+        self.far_rebind = false;
     }
 
     // Draws the far pass: one screen-covering triangle that the far shader fills, no depth test or write (what is drawn after it,
@@ -2704,11 +2889,18 @@ impl Gpu {
         sky[22] = l.z;
         sky[23] = env.sun_glow;
 
+        for k in 0..self.textures.len() {
+            self.textures[k].rows_sent = false; // the frame before is done
+        }
+        if self.far_rebind {
+            self.write_far_set();
+        }
         let begin = VkCommandBufferBeginInfo { s_type: STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO, p_next: null(), flags: COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT, p_inheritance_info: null() };
         // SAFETY: the command buffer is idle: the last frame waited for its fence
         let r = unsafe { vkBeginCommandBuffer(self.cmd, &begin) };
         vk("vkBeginCommandBuffer", r)?;
         self.in_frame = true;
+        self.record_rows();
         let clears: [VkClearValue; 3] = [
             VkClearValue { v: [self.frame_pc[28], self.frame_pc[29], self.frame_pc[30], 1.0] },
             VkClearValue { v: [0.0, 0.0, 0.0, 0.0] },
@@ -2955,6 +3147,8 @@ impl Gpu {
                 pipe = self.pipe_blend;
             } else if which == BOUND_TREES {
                 pipe = self.pipe_trees;
+            } else if which == BOUND_ROADS {
+                pipe = self.pipe_roads;
             }
             // SAFETY: recording inside the render pass; the pipeline belongs to it
             unsafe { vkCmdBindPipeline(self.cmd, PIPELINE_BIND_POINT_GRAPHICS, pipe) };
@@ -3103,7 +3297,8 @@ impl Gpu {
         }
         let count = self.meshes[id].vertices;
         let verts = self.meshes[shape].vertices;
-        self.use_pipeline(BOUND_TREES);
+        let pipe = if slot == 2 { BOUND_ROADS } else { BOUND_TREES };
+        self.use_pipeline(pipe);
         // the scenery's push constants with the tree pass's matrix, the tile's offset and the ring number
         let mut pc = self.frame_pc;
         for i in 0..16 {
@@ -3113,6 +3308,9 @@ impl Gpu {
         pc[17] = offset.y;
         pc[18] = offset.z;
         pc[31] = ring + (slot as f32) * SHAPE_STEP; // tree.vert: the slot above the ring's 2^22
+        if slot == 2 {
+            pc[17] = (self.height as f32) * 0.5; // the road strips measure their width in pixels (their offset has no height)
+        }
         // SAFETY: recording; pc is FRAME_PUSH_BYTES long
         unsafe { vkCmdPushConstants(self.cmd, self.layout, SHADER_STAGE_VERTEX_BIT | SHADER_STAGE_FRAGMENT_BIT, 0, FRAME_PUSH_BYTES, pc.as_ptr() as *const u8) };
         let offs: [u64; 2] = [self.meshes[shape].offset, self.meshes[id].offset];
@@ -3692,6 +3890,7 @@ impl Drop for Gpu {
                 vkDestroyPipeline(d, self.pipe_horde, null());
                 vkDestroyPipeline(d, self.pipe_blend, null());
                 vkDestroyPipeline(d, self.pipe_trees, null());
+                vkDestroyPipeline(d, self.pipe_roads, null());
                 vkDestroyPipeline(d, self.pipe_far, null());
                 vkDestroyPipelineLayout(d, self.far_layout, null());
                 vkDestroyDescriptorPool(d, self.desc_pool, null());
