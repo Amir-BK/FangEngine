@@ -932,6 +932,10 @@ impl Game {
                 face = None;
             }
             self.ch.step(dt, dir, face, gait.walk, gait.sprint);
+            if gait.face_camera && dir.is_none() {
+                // standing still and aiming: the figure turns on the spot
+                self.ch.turn_to(self.boom.yaw, dt);
+            }
             if self.world.collide && !held {
                 self.ch.collide(ox, oy, &self.world, &mut self.obs_scratch);
                 if let Some(f) = &self.flight {

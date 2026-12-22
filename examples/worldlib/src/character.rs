@@ -127,6 +127,12 @@ impl Character {
         self.anim = Animator::new(&self.skel, rigdata::CLIP_IDLE);
     }
 
+    // Turns on the spot towards `yaw`, as fast as when walking.
+    pub fn turn_to(&mut self, yaw: f32, dt: f32) {
+        let max_turn = TURN_RATE * dt;
+        self.yaw = wrap_angle(self.yaw + clampf(wrap_angle(yaw - self.yaw) * (14.0 * dt).min(1.0), -max_turn, max_turn));
+    }
+
     // Moves the figure for dt seconds. `dir` is the wanted direction of travel as a unit vector (x, y) in game axes, or None
     // to stand; `walk` / `sprint` pick the pace. The figure turns towards `dir` (at most TURN_RATE) and moves along its own
     // heading, slowing while it is not facing the way it wants to go, so a turn is an arc and an about-face is a stop and a turn.

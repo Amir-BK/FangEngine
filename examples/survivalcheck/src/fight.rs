@@ -602,6 +602,11 @@ pub fn run(c: &mut Check) {
     frame(&mut g, &input(0, BUTTON_LEFT));
     c.line((100.0 - survival(&g).needs.stamina - SWING_COST * 1.3).abs() < 0.001, "a blow of the bat costs 15.6 stamina");
     check_walls(c, &mut g);
+    // standing still, the figure turns to where one aims
+    arm(&mut g, weapon::PISTOL);
+    g.boom.yaw = g.ch.yaw + 2.5;
+    wait(&mut g, 60, 0, BUTTON_RIGHT);
+    c.line((sin(g.boom.yaw - g.ch.yaw)).abs() < 0.05 && cos(g.boom.yaw - g.ch.yaw) > 0.0, "standing still, the figure turns to where it aims");
     report(&g);
     let args: Vec<String> = std::env::args().collect();
     if args.len() > 1 && args[1] == "golden-fight" {
