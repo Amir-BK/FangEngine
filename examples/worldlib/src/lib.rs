@@ -48,6 +48,7 @@ pub mod survive_foes;
 pub mod survive_held;
 pub mod survive_loot;
 pub mod survive_night;
+pub mod survive_sounds;
 pub mod things;
 mod civic;
 mod outposts;
