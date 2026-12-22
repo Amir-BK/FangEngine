@@ -10,6 +10,7 @@ pub mod cars;
 pub mod character;
 pub mod chunk;
 pub mod collide;
+pub mod drivetrain;
 pub mod farforest;
 pub mod farhouses;
 pub mod farmap;

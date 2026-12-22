@@ -1,6 +1,6 @@
 # Sound: patches that agents write and people tune
 
-Status: a proposal. Nothing here is built. The questions at the end are the owner's.
+Status: step 1 is built ("As built" at the end) and waits for the owner's ears. Steps 2 to 4 are a proposal.
 
 Fang can already play blips: `rattlib/src/synth.rs` renders tones and `fangsound` sends mono samples to Windows. It cannot make a sound that
 follows the game (an engine, wind, tyres), has no filters and no position, and the world (`worldvk`) is silent. This adds that.
@@ -137,3 +137,27 @@ None of them holds up step 1.
 3. **One synthesiser for the survival game?** `survival.md` (branch `survival`, not merged) plans "Sound of the world" on
    `rattlib/src/synth.rs`, which makes fixed tones and cannot follow an engine or wind. The proposal is that step 4 takes its place.
 4. **What hurt about ChucK?** The reading above comes from notes, not from the owner. If it was something else, the patch format should answer that.
+
+## As built: step 1
+
+`bash tools/hear.sh` builds and renders all 18 sounds (two motors, three vehicles, three scenarios) into `build/hear/`: WAV, spectrum picture and
+text. `hear.sh play motor pickup drive`, `... 3000@1` for steady revs and load, `alone=STEP`, `KNOB=VALUE`; `show`, `blocks`, `compare`, `speed`.
+
+- **`fangsynth/`** (`patch.rs` the reader, `voice.rs` the blocks), `sounds/motor.patch` (B), `sounds/motor_old.patch` (A), a `.presets` file each,
+  `examples/hear`, `worldlib/src/drivetrain.rs`. Nothing in the world or in rattlib uses them yet.
+- **Blocks there are:** sine, saw, pulse, noise, drift, lowpass, highpass, bandpass, tube, drive, limiter, grains, engine. Not yet, because no sound
+  needed them: sample, echo, envelope.
+- **A is the old motor.** Rendered beside the original `motor.ck` in WebChucK at eight steady states (car and pickup; 750, 3000 and 5000 rpm; open and
+  closed throttle) every band agrees within 2.2 dB, most within 1.5, and the band of the firing rate within 0.3. Pops were not compared.
+  The tyre squeal is left out: tyres get a patch of their own in step 3. The aeroplane has no original.
+- **B's V8 burbles because of its layout:** at 1500 rpm, with everything random off, what lies between the firing harmonics is 11.5 dB under them;
+  with eight cylinders in line it is 39.5 dB under.
+- **The same samples** from rustc, Rattle and Rattle `-O3` (`hear.sh --rattle`), and `prove.sh hear` proves memory safety. `hear check`
+  feeds it 20 wrong lines and looks for the right message.
+- **Cost:** 0.2% of a core for A, 0.7% for B (rustc build, 3000 rpm, 20 s rendered).
+- **What no number here says is whether either sounds good.**
+
+Found on the way, for step 3: the car reaches its top speed 1.4 s after the pedal goes down, so its four gears go by in about a third of a second each.
+The sound follows, but it can only be hurried. A softer sound needs a slower car or fewer gears.
+
+Not done: `keep` is read and shown, but nothing yet stops a change to such a value (step 2, with approve). `dash.rs` on `surv-dash` still has its own gears.

@@ -1,0 +1,42 @@
+patch motor_old
+about The motor of ZombieGame (public/music/motor.ck), brought over block by block: a pulse and a saw at the firing rate through
+about fixed resonances. Left out: the tyre squeal, which gets a patch of its own.
+
+in    rpm        800  rpm  300..8000  smooth 17 ms   Crank speed
+in    load       0         0..1       smooth 39 ms   How far the throttle is open
+in    pop        0         0..1                      How hard the exhaust pops now
+
+knob  litres     0.6  l    0.1..12     Size of the engine: a bigger one is lower and rounder
+knob  cylinders  4         1..12       Cylinders
+knob  rough      0.5       0..1        0 smooth, 1 lumpy, strongest at idle
+knob  pops       0.6       0..1        How willingly it pops when the throttle closes
+knob  level      0.6       0..3        Loudness
+
+size   = clamp(pow(litres/0.6, 0.3333), 0.5, 3)
+rev    = clamp((rpm - 800) / 5200, 0, 1)
+
+wander = drift  seconds=0.047 seed=1
+hz     = rpm * (1 + rough * (0.092 - 0.072*rev) * wander) / 120 * cylinders
+fire   = pulse  hz=hz width=min(0.45,(0.3-0.18*load)*size)
+half   = saw    hz=hz/2
+weight = sine   hz=hz
+turn   = sine   hz=rpm/120
+lope   = 1 - rough * 0.45 * (1 - rev) * (0.5 + 0.5*turn)
+
+throat = lowpass   in=fire*lope-half*(0.25+0.5*rough) hz=(350+700*rev+load*(900+2400*rev))/size q=1.2
+pipe   = bandpass  in=throat hz=110/size q=3
+shell  = bandpass  in=throat hz=480/size q=2
+
+air    = noise     seed=2
+puff   = air * (fire + 1) * 0.5
+hiss   = bandpass  in=puff hz=(1200+2500*rev)/size q=1
+breath = (0.05 + 0.35*load) * (0.4 + 0.6*rev) / size
+
+bangs  = grains    rate=12*pop*pops hz=1650 spread=0.45 length=0.031 thump=0.67 seed=3
+heavy  = clamp(0.6*(size - 1), 0, 0.6) * (0.5 + 0.5*load)
+
+motor  = 1.6*pipe + 0.8*shell + 0.35*throat + breath*hiss + heavy*weight + 3*bangs
+loud   = 0.4 * level * (0.35 + 0.65*load) * motor
+top    = lowpass   in=loud hz=6000 q=1
+flat   = highpass  in=top hz=20      # not in the original, whose pulse pushes the speaker to one side
+out    = limiter   in=flat at=0.5
