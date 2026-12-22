@@ -253,7 +253,7 @@ pub fn modules_for(s: &HouseSpec) -> i32 {
 
 // May the house be walked into at all? Every house of the towns may; one too small for its plan's cells would stay closed.
 pub fn may_open(s: &HouseSpec) -> bool {
-    s.storeys >= 1 && s.storeys <= 3 && s.w / ((12 * modules_for(s)) as f64) >= CELL_MIN && s.d / 24.0 >= CELL_MIN
+    s.civic != 0 || s.storeys >= 1 && s.storeys <= 3 && s.w / ((12 * modules_for(s)) as f64) >= CELL_MIN && s.d / 24.0 >= CELL_MIN
 }
 
 // The seed of a house's plan: the lot's.
@@ -267,6 +267,9 @@ pub fn house_seed(seed: &Seed, s: &HouseSpec) -> u32 {
 
 // The one place the planner is asked for a plan.
 pub fn make_plan(seed: &Seed, s: &HouseSpec) -> HousePlan {
+    if s.civic != 0 {
+        return crate::civic::plan(s);
+    }
     let plan = house_plan(house_seed(seed, s), modules_for(s), s.storeys);
     let mut door = 0.0;
     for n in 0..plan.floors[0].openings.len() {
@@ -314,7 +317,11 @@ impl PlanSlot {
             return;
         }
         if self.room < self.plan.floors[self.floor].rooms.len() {
-            furnish_room(&self.plan, s.w, s.d, house_seed(seed, s), self.floor, self.room, &mut self.pieces);
+            if s.civic != 0 {
+                crate::civic::furnish(s, house_seed(seed, s), self.floor, self.room, &mut self.pieces);
+            } else {
+                furnish_room(&self.plan, s.w, s.d, house_seed(seed, s), self.floor, self.room, &mut self.pieces);
+            }
             self.room += 1;
         }
         if self.room >= self.plan.floors[self.floor].rooms.len() {
@@ -675,6 +682,17 @@ impl HouseWalk {
         in_by
     }
 
+    // Does a flight of storey k stand over or under `b`? (In a fire lookout they take turns from side to side, elsewhere it does.)
+    fn flight_at(&self, k: usize, b: &Block) -> bool {
+        for n in 0..self.stairs.len() {
+            let s = &self.stairs[n];
+            if s.floor == k && s.b.a0 < b.a1 && b.a0 < s.b.a1 && s.b.f0 < b.f1 && b.f0 < s.b.f1 {
+                return true;
+            }
+        }
+        false
+    }
+
     fn add_stairs(&mut self, plan: &HousePlan) {
         for k in 0..self.storeys - 1 {
             let list = &plan.floors[k].stairs;
@@ -700,7 +718,8 @@ impl HouseWalk {
                     continue;
                 }
                 let b = Block::new(a0, a1, f0, f1, self.floor_z(k), self.floor_z(k + 1));
-                self.stairs.push(Flight { floor: k, b: b, up: s.up, hung: k > 0 });
+                let hung = k > 0 && self.flight_at(k - 1, &b);
+                self.stairs.push(Flight { floor: k, b: b, up: s.up, hung: hung });
             }
         }
     }
@@ -1004,9 +1023,10 @@ impl HouseWalk {
             let h = s.b;
             let z0 = self.floor_z(k);
             let z1 = z0 + RAIL_H;
+            let goes_on = self.flight_at(k, &h); // the next flight starts at this hole's foot edge
             // edge 0: f = h.f0, 1: a = h.a1, 2: f = h.f1, 3: a = h.a0; the stair's head is at edge `up`
             for e in 0..4 {
-                if e == s.up as usize || (e == ((s.up + 2) % 4) as usize && k + 1 < self.storeys) {
+                if e == s.up as usize || (e == ((s.up + 2) % 4) as usize && goes_on) {
                     continue;
                 }
                 let (am, fm) = if e == 0 {

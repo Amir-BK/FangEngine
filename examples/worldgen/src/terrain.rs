@@ -119,6 +119,8 @@ const EDIT_REACH: f64 = 1500.0;
 
 // What the generators keep between chunks: the town grids and the lake shapes.
 pub struct Cache {
+    pub sites: Vec<crate::outposts::Entry>,
+    pub districts: Vec<crate::civic::District>,
     pub towns: TownCache,
     pub lakes: LakeCache,
     pub org: OrganicCache,
@@ -128,11 +130,12 @@ pub struct Cache {
 
 impl Cache {
     pub fn new() -> Cache {
-        Cache { towns: TownCache::new(), lakes: LakeCache::new(), org: OrganicCache::new(), air: AirCache::new(), edits: Edits::none() }
+        Cache { sites: Vec::new(), districts: Vec::new(), towns: TownCache::new(), lakes: LakeCache::new(), org: OrganicCache::new(), air: AirCache::new(), edits: Edits::none() }
     }
 }
 
 pub struct Ctx {
+    pub site: Option<crate::outposts::Site>,
     pub seed: Seed,
     pub cx: i32,
     pub cy: i32,
@@ -199,6 +202,7 @@ impl Ctx {
         let iy0 = floor_div(cy * CHUNK - 4000, OMT);
         let lat = build_lattice(seed, &mut cache.towns, ix0 - 1, iy0 - 1);
         let mut c = Ctx {
+            site: None,
             seed: *seed,
             cx: cx,
             cy: cy,
@@ -207,7 +211,7 @@ impl Ctx {
             regional: regional,
             dune: dune,
             lat: lat,
-            lots: [Lot { ok: false, x: 0, y: 0, front: 0, town: false }; 169],
+            lots: [Lot { civic: 0, ok: false, x: 0, y: 0, front: 0, town: false }; 169],
             lot_h: [0.0f64; 169],
             nlots: 0,
             pads: [[0.0f64; 9]; 192],
@@ -238,11 +242,32 @@ impl Ctx {
                 c.apads.push(p[1]);
             }
         }
+        if seed.civic {
+            let tx = floor_div(cx, 8);
+            let ty = floor_div(cy, 8);
+            // Neighbouring pads can lower the hill cap across the tile edge.
+            for j in ty - 1..ty + 2 {
+                for i in tx - 1..tx + 2 {
+                    if let Some(s) = crate::outposts::site(seed, cache, i, j) {
+                        let dx = (s.x - (cx as f64 + 0.5) * CHUNK_F).abs();
+                        let dy = (s.y - (cy as f64 + 0.5) * CHUNK_F).abs();
+                        if dx.max(dy) < s.half + REACH + 1100.0 {
+                            c.apads.push([s.x, s.y, 1.0, 0.0, s.half, s.half, s.z, 460.0, 0.0]);
+                        }
+                        if i == tx && j == ty {
+                            c.site = Some(s);
+                            s.buildings(&mut c.olots);
+                        }
+                    }
+                }
+            }
+        }
         // lots of the 13 x 13 interior cells
         for j in 0..(WN - 2) {
             for i in 0..(WN - 2) {
-                let l = lot_at(seed, &c.lat, ix0 + i, iy0 + j);
+                let mut l = lot_at(seed, &c.lat, ix0 + i, iy0 + j);
                 if l.ok && c.nlots < 169 && !c.in_organic((l.x * OMT) as f64, (l.y * OMT) as f64) && c.air_clear((l.x * OMT) as f64, (l.y * OMT) as f64, 1100.0) {
+                    l.civic = crate::civic::grid(seed, &mut cache.towns, &mut cache.districts, &l);
                     c.lots[c.nlots] = l;
                     c.nlots += 1;
                 }
@@ -620,6 +645,11 @@ impl Ctx {
 
     // Is (x, y) on a lot pad of the grid or an organic one (for what must stay off the houses)?
     pub fn on_pad(&self, x: f64, y: f64) -> bool {
+        if let Some(s) = self.site {
+            if (x - s.x).abs().max((y - s.y).abs()) < s.half + 80.0 {
+                return true;
+            }
+        }
         for k in 0..self.npads {
             if pad_distance(&self.pads[k], x, y) < 1.0 {
                 return true;

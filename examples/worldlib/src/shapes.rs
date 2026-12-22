@@ -214,6 +214,14 @@ impl Local {
 }
 
 // Tapered, capped link between two joints. Radii are in game units.
+// A flat disc of radius r round c, in the plane of the unit vectors u and v, seen from the side away from `behind`.
+pub fn disc(b: &mut Batch, c: Vec3, u: Vec3, v: Vec3, behind: Vec3, r: f32, col: Color) {
+    let at = |k: usize| c + (u * cos(angle(k % 16, 16)) + v * sin(angle(k % 16, 16))) * (r * 0.01);
+    for k in 0..16 {
+        tri_pts(b, c, at(k), at(k + 1), behind, col);
+    }
+}
+
 pub fn link(b: &mut Batch, p: Vec3, q: Vec3, r: f32, tip: f32, col: Color) {
     let d = (q - p).normalized();
     let axis = if d.y.abs() < 0.9 { Vec3::new(0.0, 1.0, 0.0) } else { Vec3::new(1.0, 0.0, 0.0) };
