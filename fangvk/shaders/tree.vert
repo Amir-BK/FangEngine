@@ -135,7 +135,7 @@ void main() {
         float gap = float((px & 15u) | ((pz & 3u) << 4)) * 0.08;
         float need = gap + 0.1 + ROAD_LIFT + ROAD_LIFT_PER_UNIT * length(vec3(hx, ground, hz) - eye);
         float over = eye.y - ground;
-        float k = over > 0.0 ? max(1.0 - need / over, 0.85) : 1.0;
+        float k = max(1.0 - need / max(over, 0.001), 0.85); // an eye below the floor pulls the most, so there is no jump
         vec4 nc = pc.vp * vec4(eye + (hworld - eye) * k, 1.0);
         gl_Position = vec4(hc.x, -hc.y, nc.z * hc.w / nc.w, hc.w);
         vec3 hn = vec3(in_normal.x / hw, in_normal.y / (roof ? max(rise, 1.0e-4) : wall), in_normal.z / hd);
