@@ -3,6 +3,8 @@
 // WALKER_RADIUS, STEP; and of stairs-reach.js: reachableFrom.
 // Left out: the commercial and legacy paths, `reserved` (always empty here), the stairwell and basement cases, and the case of a
 // plan with no upper floor (the game does not plan a bungalow stair; planStairs returns None for it, see plan_stairs).
+// Ours, not the original's: a house of three storeys (the original has none). Its flights stand one above the other, so the one search
+// finds them all: a place counts only if it passes on every upper floor what the original asks of the first (`fits_above`).
 // The stair search draws from its rng once for every candidate it pushes (the tie-break key), so the order of the candidates
 // decides the draws: the loops below are the original's loops.
 // The flood fill of reachableFrom runs over a map of blocked nodes that the walls mark (the original asks each node about the walls
@@ -659,12 +661,66 @@ fn f64_max(a: f64, b: f64) -> f64 {
     }
 }
 
+// An upper floor beyond the first, as the search for a flight that goes on through the house asks it.
+struct Above<'a> {
+    plan: &'a Plan,
+    boxes: Vec<BoxF>,
+    solid: Vec<bool>,
+    clears: Vec<Rect>,
+}
+
+fn above_of(plan: &Plan) -> Above<'_> {
+    let pieces = plan_template(plan).pieces;
+    let mut clears: Vec<Rect> = Vec::new();
+    for d in plan.doors.iter() {
+        clears.push(door_clearance(d));
+    }
+    Above { plan: plan, boxes: wall_boxes(&pieces), solid: solid_cells(plan, &pieces), clears: clears }
+}
+
+// Can the flight `c` come up through this floor? No wall or door in its zone, its head not in a bathroom, and with the whole flight
+// taken out of the floor every room, and the foot of a flight standing on it, is reached from its head.
+fn fits_above(u: &Above, c: &Cand, after: (f64, f64), foot: (f64, f64), top: (f64, f64)) -> bool {
+    for k in u.clears.iter() {
+        if rects_overlap(&c.zone, k) {
+            return false;
+        }
+    }
+    let z = c.zone;
+    for j in z.j..(z.j + z.h) {
+        for i in z.i..(z.i + z.w) {
+            if room_at(u.plan, i, j) < 0 || flat_bool(&u.solid, j * u.plan.cw + i) {
+                return false;
+            }
+        }
+    }
+    let end = (c.hi.0 + if c.axis_i { c.dir } else { 0 }, c.hi.1 + if c.axis_i { 0 } else { c.dir });
+    let typ = room_type(u.plan, room_at(u.plan, end.0, end.1));
+    if typ < 0 || typ == BATHROOM as i32 {
+        return false;
+    }
+    let bw = (u.plan.cw * CELL) as f64;
+    let bh = (u.plan.ch * CELL) as f64;
+    if !point_clear(foot, &u.boxes, bw, bh) || !point_clear(top, &u.boxes, bw, bh) {
+        return false;
+    }
+    let mut walls = u.boxes.clone();
+    walls.push(BoxF {
+        x: (c.i as f64 + c.w as f64 / 2.0) * CELL as f64,
+        y: (c.j as f64 + c.h as f64 / 2.0) * CELL as f64,
+        w: (c.w * CELL) as f64,
+        h: (c.h * CELL) as f64,
+    });
+    let reach = reachable_from(&walls, bw, bh, after, WALKER_RADIUS, STEP);
+    reach.reaches(foot.0, foot.1) && reach.reaches(top.0, top.1) && rooms_reachable(u.plan, &reach)
+}
+
 fn cell_point(i: f64, j: f64) -> (f64, f64) {
     ((i + 0.5) * CELL as f64, (j + 0.5) * CELL as f64)
 }
 
 // planStairs(plan, template, rng) for a family house: the first candidate, in key order, that a walker can use from the front door
-// on the ground floor and from the stair's top on the upper floor. None for a fallback plan or a plan with no upper floor.
+// on the ground floor and from the stair's top on the upper floor (on each of them, where there are two). None for a fallback plan or a plan with no upper floor.
 pub fn plan_stairs(plan: &Plan, ground: &Vec<Piece>, rng: &mut HouseRng) -> Option<Stair> {
     if plan.fallback || plan.upper.len() == 0 {
         return None;
@@ -690,6 +746,10 @@ pub fn plan_stairs(plan: &Plan, ground: &Vec<Piece>, rng: &mut HouseRng) -> Opti
     };
     let entry_j = if front.cell_y == 0 { 1 } else { front.cell_y - 1 };
     let entry = cell_point((front.cell_x + 1) as f64, entry_j as f64);
+    let mut higher: Vec<Above> = Vec::new();
+    for k in 1..plan.upper.len() {
+        higher.push(above_of(&plan.upper[k]));
+    }
     let mut finalists = 0;
     for c in list.iter() {
         let mut clash = false;
@@ -716,6 +776,13 @@ pub fn plan_stairs(plan: &Plan, ground: &Vec<Piece>, rng: &mut HouseRng) -> Opti
         let door2 = end_point(c.lo, -c.dir * LANDING);
         let top2 = end_point(c.hi, c.dir * LANDING);
         if !point_clear(door2, &ground_boxes, bw, bh) || !point_clear(door2, &upper_boxes, bw, bh) || !point_clear(top2, &upper_boxes, bw, bh) {
+            continue;
+        }
+        let mut on_up = true;
+        for u in higher.iter() {
+            on_up = on_up && fits_above(u, c, after, door2, top2);
+        }
+        if !on_up {
             continue;
         }
         let f = finalists;
