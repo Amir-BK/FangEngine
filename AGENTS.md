@@ -22,7 +22,7 @@ Several agents work on this repository at the same time. These rules keep them o
 | Popping: stand-ins, the 480 m detail ring, in flight | `bash tools/check-pop.sh` (`--detail`; `--motion`: the circuit; `--quick`: three views), after the build | 80 s, 80 s, 4 min |
 | Frame times in flight | `bash tools/wsl.sh tools/flight-timing.sh NAME` | 1 min, queued |
 | Windows exe | `bash tools/wsl.sh tools/build-vk-win.sh` | 1 min |
-| A session in the window, exactly again (`FANG_TAPE=FILE` records it) | `bash tools/tape.sh play FILE --frame N --picture OUT.png`; `bash tools/check-tape.sh`, after the Windows build | 10 s; 1 min |
+| A session in the window, exactly again (`FANG_TAPE=FILE` records it) | `bash tools/tape.sh play FILE --frame N --picture OUT.png`; `bash tools/check-tape.sh`, after the Windows build | 10 s; 90 s |
 | The whole check matrix | `bash tools/check-all.sh` (`--quick`: without the proofs) | 4 min (3 min) |
 
 - Never open a visible window: every tool above runs hidden or offscreen.

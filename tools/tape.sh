@@ -5,7 +5,7 @@
 #   bash tools/tape.sh show FILE                        the build, the switches, how long, what was typed, whether it was cut off
 #   bash tools/tape.sh play FILE [options]              prints the state at the end and "same" or "different"; exit status 0, 1, or 2 (cannot play)
 #     --frame N         stop after frame N              --picture OUT.png  the picture of the last frame (Git Bash only: needs node)
-#     --full            draw every frame (without it only the last ones are drawn, which is faster; the picture is the same but for a few pixels far away)
+#     --full            draw every frame (without it only the last ones are drawn, which is faster; the birds and a few pixels far away may then be others)
 # Takes from the tape only the switches listed in examples/worldvk/src/tape.rs, and nothing it plays is written anywhere: a tape may be someone else's.
 [ "$1" = "--help" ] && { sed -n '2,10p' "$0"; exit 0; }
 [ $# -ge 2 ] || { sed -n '4,9p' "$0" >&2; exit 2; }
@@ -58,7 +58,8 @@ while IFS= read -r l; do
     "| "*|"|") l=${l#|}; echo "${l# }" >> "$work/edits.txt" ;;
   esac
 done < "$f"
-size=$(grep -m1 -oE '^f.* s=[0-9]+x[0-9]+' "$f" | grep -oE '[0-9]+x[0-9]+$')
+# the frame has one size in a replay: the one the window had at its end
+size=$(awk -v end="${frame:-0}" '/^f/ { for (i = 2; i <= NF; i++) if ($i ~ /^s=[0-9]+x[0-9]+$/) s = substr($i, 3); if (++n == end) exit } END { print s }' "$f")
 e+=(FANG_TAPE_FAST=$fast FANG_VK_VSYNC=0 "FANG_VK_SIZE=${size:-1280x720}")
 [ -n "$frame" ] && e+=(FANG_VK_FRAMES=$frame)
 # paths as the program wants them: a Windows program under Git Bash gets Windows' own

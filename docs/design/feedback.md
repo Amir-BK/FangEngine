@@ -69,13 +69,18 @@ at once. The parts are apart so that the first difference says where to look.
 - `FANG_TAPE=FILE` records a session of `worldvk`'s window (`tools\survive.cmd "FANG_TAPE=build\my.tape"`); without it nothing is written.
   `bash tools/tape.sh play FILE` plays it, `--frame N --picture OUT.png` stops at a frame and takes its picture, `show FILE` says what is on it.
 - Hooks in `run_window`: one `Step` a frame is filled from the window, or taken from the tape. Everything after that is the same code.
-- A replay draws only its last 240 frames unless told `--full`. In one comparison (640 frames) 13 of 921,600 pixels then differed, by at most 2 of 255; in another
-  (1,000 frames) none. The far view is made over many frames.
+- With every frame drawn (`--full`) the last picture of a replay was byte for byte the one the session itself showed (Windows, one size). Without it
+  only the last 240 frames are drawn: the birds, which move in the picture alone, may then be elsewhere, and a few far pixels a shade off.
+- **A replay's picture has one size**, the window's at the frame it ends on. The game gets the sizes as they were; a session whose window changed
+  size is not drawn exactly as it was seen.
+- **A crash loses its last frames.** The tape is written every 60 frames, so up to 59, and the one that crashed, are not on it. Those are the ones that matter:
+  step 2 has to write a frame's input down before the frame is worked out.
+- **Cost of recording:** 7 to 12 us a frame on average (two runs of 900 frames, timed in the recorder), at most 0.5 and 1.8 ms in a frame: the fingerprint and the write, once in 60.
 - The build scripts write the commit, and a hash of uncommitted changes to the sources, beside the program (`tools/build-stamp.sh`); the tape has it and `tape.sh` says when it is another.
-- **Shown** on this machine, every fingerprint the same: a night on foot of 4,300 frames (100 s of game, up to the player's death), a car, a flight with
+- **Shown** on this machine, every fingerprint the same: a night on foot of 4,300 frames (100 s of game, up to the player's death), shots, a car, a flight with
   three other aeroplanes, a bag closed with Escape, a new window size, console commands, an edit file; and a tape recorded on Windows played on Linux.
   `tools/check-tape.sh` repeats most of it, with copies that have one thing changed and must be found out.
 - **It is the chunk counts that matter.** The same keys and time steps without them: other zombies, loot and cars within the first 60 frames.
-- **Not shown:** a session played by a person (all of these were scripts in a hidden window), hours of play, the onslaught mode, and a tape recorded on Linux.
+- **Not shown:** a session played by a person (all of these were scripts in a hidden window), hours of play, the onslaught mode, searched containers, and a tape recorded on Linux.
 - **Size:** about 25 bytes a frame, 5 MB an hour at 60 frames a second.
 - **Speed:** starting takes several seconds, whatever the tape's length; how fast an hour goes by has not been measured.

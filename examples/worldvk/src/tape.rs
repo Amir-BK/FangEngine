@@ -16,6 +16,7 @@
 //   end N                        the session ended, after N frames; a tape without it was cut off (a crash) and plays up to its last whole line
 
 use std::io::Write;
+use std::time::Instant;
 
 use fang::host::Input;
 use worldlib::fingerprint::{NAMES, PARTS};
@@ -25,8 +26,8 @@ const DRAWN: u64 = 240; // frames drawn at the end of a fast replay: the distant
 const EVERY: u64 = 60; // frames between two fingerprints (FANG_TAPE_EVERY=N: another number, to find the very frame of a difference)
 
 // The switches that change the game or the picture: the only ones a tape keeps, and the only ones tools/tape.sh takes from one (it reads
-// this list). None may name a file.
-pub const SWITCHES: [&str; 48] = [
+// this list). None may name a file or a folder. Sound is not among them: it changes nothing in the game.
+pub const SWITCHES: [&str; 46] = [
     "FANG_AIRFIELD",
     "FANG_AUTOPILOT",
     "FANG_CARS",
@@ -66,8 +67,6 @@ pub const SWITCHES: [&str; 48] = [
     "FANG_VK_MSAA",
     "FANG_VK_ROADS",
     "FANG_VK_ROADS_KM",
-    "FANG_VK_SOUND",
-    "FANG_VK_SOUNDS",
     "FANG_VK_STAGING",
     "FANG_VK_START",
     "FANG_VK_SUN",
@@ -127,6 +126,8 @@ pub struct Recorder {
     size: (i32, i32),
     frames: u64,
     every: u64,
+    cost_us: u64, // what recording took, all frames and the longest
+    worst_us: u64,
 }
 
 impl Recorder {
@@ -168,11 +169,12 @@ impl Recorder {
         }
         head.push_str("go\n");
         eprintln!("worldvk: tape: recording to {}", path);
-        Some(Recorder { file: file, waiting: head, dt: 0, size: (0, 0), frames: 0, every: every() })
+        Some(Recorder { file: file, waiting: head, dt: 0, size: (0, 0), frames: 0, every: every(), cost_us: 0, worst_us: 0 })
     }
 
     // At the end of a frame: what entered it, and what the game has become.
     pub fn frame(&mut self, s: &Step, game: &Game) {
+        let t = Instant::now();
         let mut line = String::from("f");
         let dt = s.input.dt.to_bits();
         if dt != self.dt {
@@ -217,6 +219,9 @@ impl Recorder {
             self.stamp(game);
             self.write();
         }
+        let us = t.elapsed().as_micros() as u64;
+        self.cost_us += us;
+        self.worst_us = self.worst_us.max(us);
     }
 
     fn stamp(&mut self, game: &Game) {
@@ -241,7 +246,7 @@ impl Recorder {
         }
         self.waiting.push_str(&format!("end {}\n", self.frames));
         self.write();
-        eprintln!("worldvk: tape: {} frames recorded", self.frames);
+        eprintln!("worldvk: tape: {} frames recorded, in {} us altogether, at most {} us in a frame", self.frames, self.cost_us, self.worst_us);
     }
 }
 
