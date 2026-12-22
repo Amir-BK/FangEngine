@@ -1,7 +1,7 @@
 // treecheck - do the distant forest's stand-ins (worldlib::farforest) stand where the chunks' trees (worldlib::scatter) do? Headless, with
 // rustc only: `bash tools/wsl.sh EXAMPLES=treecheck tools/build-rustc.sh`, then run build/treecheck-rustc in WSL (about a minute).
 //
-// Around a few places (open country, a country road, a grid town, the airfield, a mountain side), with grid and with organic towns,
+// Around a few places (a lake shore, open country, a country road, a grid town, the airfield, a mountain side, the flat at the start), with grid and with organic towns,
 // relief on as in the flights, every chunk of 2 x 2 tiles is built as the game builds it and its trees are compared, spot by spot (one to a 200-unit cell),
 // with what build_tile says for band 0: `missing` = a tree of the chunk with no stand-in, `extra` = a stand-in where the chunk has no
 // tree. Each mismatch is put down to the rule that decided it (`missing`: to the rule that the chunk's ground there comes close to).
@@ -135,6 +135,7 @@ fn main() {
         ("town", town.0, town.1),
         ("airfield", 1595953.0, -212432.0),
         ("mountain", mountain.0, mountain.1),
+        ("spawn", 3000.0, 2000.0), // the flat ground round the start: low without a lake
     ];
 
     for organic in [false, true] {

@@ -598,7 +598,9 @@ impl TileGround {
     }
 
     // The height of the chunk's mesh at a node of chunk `chunk` (world position): Ctx::relief_node with its roads, pads and lakes as far
-    // as they are gathered here, plus Ctx::bed. Left out are the pads' terraces and the dunes (no tree grows in a desert).
+    // as they are gathered here, plus Ctx::bed. Left out are the pads' terraces, the dunes (no tree grows in a desert), the airfields'
+    // pads, and the roads and pads outside the chunk's bins, which relief_node reads out to REACH to hold the hills down. That is a unit
+    // or two of height on the flat round the start, where it can put a tree on the other side of too_wet.
     fn node_height(&self, seed: &Seed, chunk: usize, x: f64, y: f64) -> f64 {
         let sh = seed.sh;
         let mut wd = 1.0e12;
