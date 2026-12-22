@@ -1,5 +1,6 @@
 #!/bin/bash
 # Checks rattlib: rattlibcheck passes, each game's examples/NAME/play.txt passes with no warning, and two runs give the same bytes.
+# No sound is played: each game's mix is written to build/rattlib/NAME.wav (rattlibcheck leaves sound-NAME.wav of the ready sounds).
 #   bash tools/check-rattlib.sh                    build with rustc and check bricks, roller and rattlibcheck
 #   EXAMPLES=mygame bash tools/check-rattlib.sh    only your own program examples/mygame (it needs a play.txt)
 #   --no-build         check the programs already in build/
@@ -7,7 +8,7 @@
 #   --vk               also play roller on Vulkan, offscreen: the same text but for the pixels
 #   --rattle           also build with the Rattle compiler (dev and -O3) and require the same text as rustc's
 # Run from Git Bash on Windows (it goes on in the WSL distro) or on Linux. The texts are kept in build/rattlib/.
-[ "$1" = "--help" ] && { sed -n '2,9p' "$0"; exit 0; }
+[ "$1" = "--help" ] && { sed -n '2,10p' "$0"; exit 0; }
 set -euo pipefail
 cd "$(dirname "$0")/.."
 EXAMPLES=${EXAMPLES:-"bricks roller rattlibcheck"}
@@ -65,7 +66,8 @@ run() {
   if [ "$ex" = rattlibcheck ]; then
     "$bin" > "$out" || return 1
   else
-    "$bin" --run "examples/$ex/play.txt" > "$out" || return 1
+    # the run's sound goes to $O/NAME.wav: the same bytes from every build
+    "$bin" --run "examples/$ex/play.txt" --wav "$O/$ex.wav" > "$out" || return 1
   fi
 }
 
@@ -79,8 +81,10 @@ fi
 
 for ex in $EXAMPLES; do
   run build/$ex-rustc $ex "$O/$ex-rustc.txt" || fail "$ex: exit status not 0"
+  [ "$ex" = rattlibcheck ] || cp "$O/$ex.wav" "$O/$ex-rustc.wav"
   run build/$ex-rustc $ex "$O/$ex-again.txt" || true
   cmp -s "$O/$ex-rustc.txt" "$O/$ex-again.txt" || fail "$ex: two runs differ (compare $O/$ex-rustc.txt and $O/$ex-again.txt)"
+  [ "$ex" = rattlibcheck ] || cmp -s "$O/$ex-rustc.wav" "$O/$ex.wav" || fail "$ex: two runs give different sound (compare $O/$ex-rustc.wav and $O/$ex.wav)"
   if [ "$ex" = rattlibcheck ]; then
     [ "$(tail -1 "$O/$ex-rustc.txt")" = "ALL PASS" ] || fail "$ex: not ALL PASS"
     echo "== $ex: $(grep -c '^PASS' "$O/$ex-rustc.txt") PASS"
@@ -97,14 +101,16 @@ done
 no_pixels() { sed 's/ pixels=[0-9a-f]*$//' "$1"; }
 run_vk() { # BINARY OUTFILE (what fangvk says about the device goes to stderr)
   [ -x "$1" ] || { echo "missing $1" >&2; exit 1; }
-  "$1" --run examples/roller/play.txt > "$2" 2> "$2.log"
+  "$1" --run examples/roller/play.txt --wav "$O/vk.wav" > "$2" 2> "$2.log"
 }
 if [ $VK = 1 ]; then
-  build/roller-rustc --run examples/roller/play.txt > "$O/vk-sw.txt" || fail "roller: exit status not 0"
+  build/roller-rustc --run examples/roller/play.txt --wav "$O/vk.wav" > "$O/vk-sw.txt" || fail "roller: exit status not 0"
+  cp "$O/vk.wav" "$O/vk-sw.wav"
   run_vk build/rollervk-rustc "$O/vk-rustc.txt" || fail "rollervk: exit status not 0 (see $O/vk-rustc.txt.log)"
   run_vk build/rollervk-rustc "$O/vk-again.txt" || true
   cmp -s "$O/vk-rustc.txt" "$O/vk-again.txt" || fail "rollervk: two runs differ"
   [ "$(no_pixels "$O/vk-sw.txt")" = "$(no_pixels "$O/vk-rustc.txt")" ] || fail "rollervk: its text is not roller's"
+  cmp -s "$O/vk-sw.wav" "$O/vk.wav" || fail "rollervk: its sound is not roller's"
   echo "== rollervk: $(tail -1 "$O/vk-rustc.txt")"
 fi
 

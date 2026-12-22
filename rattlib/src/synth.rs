@@ -123,15 +123,15 @@ pub fn ready(which: usize) -> Vec<i16> {
             part(&mut m, &mut r, 0.07, Wave::Square, 1319.0, 0.0, 0.28, 0.24, 0.2);
         }
         2 => {
-            part(&mut m, &mut r, 0.0, Wave::Noise, 4000.0, 700.0, 0.12, 0.1, 0.3);
-            part(&mut m, &mut r, 0.0, Wave::Triangle, 220.0, 60.0, 0.14, 0.08, 0.35);
+            part(&mut m, &mut r, 0.0, Wave::Noise, 4000.0, 700.0, 0.12, 0.1, 0.22);
+            part(&mut m, &mut r, 0.0, Wave::Triangle, 220.0, 60.0, 0.14, 0.08, 0.26);
         }
         3 => part(&mut m, &mut r, 0.0, Wave::Saw, 1300.0, 220.0, 0.15, 0.09, 0.25),
         4 => {
-            part(&mut m, &mut r, 0.0, Wave::Noise, 6000.0, 300.0, 0.9, 0.8, 0.4);
-            part(&mut m, &mut r, 0.0, Wave::Sine, 110.0, 35.0, 0.6, 0.45, 0.3);
+            part(&mut m, &mut r, 0.0, Wave::Noise, 6000.0, 300.0, 0.9, 0.8, 0.3);
+            part(&mut m, &mut r, 0.0, Wave::Sine, 110.0, 35.0, 0.6, 0.45, 0.22);
         }
-        5 => part(&mut m, &mut r, 0.0, Wave::Triangle, 1600.0, 0.0, 0.03, 0.02, 0.35),
+        5 => part(&mut m, &mut r, 0.0, Wave::Triangle, 1600.0, 0.0, 0.03, 0.02, 0.3),
         6 => {
             part(&mut m, &mut r, 0.0, Wave::Square, 523.0, 0.0, 0.11, 0.02, 0.2);
             part(&mut m, &mut r, 0.11, Wave::Square, 659.0, 0.0, 0.11, 0.02, 0.2);
@@ -139,11 +139,11 @@ pub fn ready(which: usize) -> Vec<i16> {
             part(&mut m, &mut r, 0.33, Wave::Square, 1047.0, 0.0, 0.42, 0.3, 0.2);
         }
         7 => {
-            part(&mut m, &mut r, 0.0, Wave::Triangle, 392.0, 0.0, 0.18, 0.03, 0.4);
-            part(&mut m, &mut r, 0.18, Wave::Triangle, 311.0, 0.0, 0.18, 0.03, 0.4);
-            part(&mut m, &mut r, 0.36, Wave::Triangle, 262.0, 190.0, 0.5, 0.3, 0.4);
+            part(&mut m, &mut r, 0.0, Wave::Triangle, 392.0, 0.0, 0.18, 0.03, 0.32);
+            part(&mut m, &mut r, 0.18, Wave::Triangle, 311.0, 0.0, 0.18, 0.03, 0.32);
+            part(&mut m, &mut r, 0.36, Wave::Triangle, 262.0, 190.0, 0.5, 0.3, 0.32);
         }
-        8 => part(&mut m, &mut r, 0.0, Wave::Triangle, 330.0, 520.0, 0.07, 0.04, 0.4),
+        8 => part(&mut m, &mut r, 0.0, Wave::Triangle, 330.0, 520.0, 0.07, 0.04, 0.32),
         _ => {
             part(&mut m, &mut r, 0.0, Wave::Square, 330.0, 660.0, 0.12, 0.02, 0.18);
             part(&mut m, &mut r, 0.12, Wave::Square, 440.0, 880.0, 0.12, 0.02, 0.18);

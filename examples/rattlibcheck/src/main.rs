@@ -670,9 +670,342 @@ fn main() {
     pictures(&mut t);
     cameras(&mut t);
     rest(&mut t);
+    sounds(&mut t);
     if t.failed > 0 {
         println!("{} FAILED", t.failed);
         std::process::exit(1);
     }
     println!("ALL PASS");
+}
+
+// ---- sound ----
+
+// Plays `script`, drawing a small square each frame and making the sound calls of `say`.
+fn heard<F: Fn(&mut App)>(script: &str, say: F) -> App {
+    play(script, |a: &mut App| {
+        a.clear(Color::BLACK);
+        a.rect(0, 0, 5, 5, Color::WHITE);
+        say(a);
+    })
+}
+
+fn count_lines(app: &App, start: &str) -> usize {
+    app.output().lines().filter(|l| l.starts_with(start)).count()
+}
+
+fn sound_warnings(t: &mut Tally) {
+    let quiet = heard("wait 2", |a: &mut App| {
+        if a.frame() == 1 {
+            a.play(Sound::COIN);
+        }
+    });
+    let loud = heard("wait 2", |a: &mut App| {
+        if a.frame() == 1 {
+            a.volume(4.0).play(Sound::EXPLOSION);
+        }
+    });
+    pair(t, "too loud", "warn frame=1 name=explosion too loud: the sounds add up to ", &loud, &quiet);
+    let mute = heard("wait 2", |a: &mut App| {
+        if a.frame() == 1 {
+            a.volume(0.0).play(Sound::COIN);
+        }
+    });
+    pair(t, "silent: volume 0", "warn frame=1 name=coin silent: \"coin\" makes no sound: its peak is 0% of full scale at volume 0.00", &mute, &quiet);
+    let empty = heard("wait 2", |a: &mut App| {
+        let s = a.sound("empty", Tone::new(Wave::Sine, 440.0, 0.0));
+        if a.frame() == 1 {
+            a.play(s);
+        }
+    });
+    pair(t, "silent: no length", "warn frame=1 name=empty silent:", &empty, &quiet);
+    let never = heard("wait 3", |a: &mut App| a.volume(0.0).play_loop(Sound::WIN));
+    let later = heard("wait 3", |a: &mut App| a.volume(((a.frame() - 1) as f32) * 0.4).play_loop(Sound::WIN));
+    pair(t, "silent: a loop that stays at volume 0", "warn frame=3 name=win silent: the loop \"win\" was never heard", &never, &later);
+    let every = heard("wait 6", |a: &mut App| a.play(Sound::CLICK));
+    let spaced = heard("wait 40", |a: &mut App| {
+        // four frames running is not yet a buzz
+        if a.frame() % 6 < 4 {
+            a.play(Sound::CLICK);
+        }
+    });
+    pair(t, "started every frame", "warn frame=5 name=click started every frame: \"click\" was started in 5 frames running", &every, &spaced);
+    t.text("warning: started every frame is counted", has_line(&every, "warn name=click started every frame: in 2 frames, first 5, last 6"), &every.output());
+    let restarted = heard("wait 6", |a: &mut App| {
+        a.stop(Sound::WIN);
+        a.play_loop(Sound::WIN);
+    });
+    t.text("warning: a loop stopped and started every frame", has_line(&restarted, "warn frame=5 name=win started every frame:"), &restarted.output());
+    let dangling = heard("wait 1", |a: &mut App| {
+        a.volume(0.5);
+    });
+    pair(t, "bad argument: volume with no play", "warn frame=1 name=- bad argument: volume() was not followed by play() or play_loop()", &dangling, &quiet);
+    let range = heard("wait 1", |a: &mut App| a.volume(9.0).pitch(1.0).play(Sound::COIN));
+    pair(t, "bad argument: volume out of range", "warn frame=1 name=- bad argument: volume(9): from 0 to 4", &range, &quiet);
+    let high = heard("wait 1", |a: &mut App| a.pitch(0.0).play(Sound::COIN));
+    pair(t, "bad argument: pitch out of range", "warn frame=1 name=- bad argument: pitch(0): from 0.25 to 4", &high, &quiet);
+    let stops = heard("wait 1", |a: &mut App| {
+        a.volume(0.5).stop(Sound::COIN);
+    });
+    pair(t, "bad argument: volume before stop", "warn frame=1 name=- bad argument: volume() and pitch() go before play()", &stops, &quiet);
+    let foreign = heard("wait 1", |a: &mut App| a.play(Sound(999)));
+    pair(t, "bad argument: a Sound of nowhere", "warn frame=1 name=- bad argument: that Sound is not of this app", &foreign, &quiet);
+    let wild = heard("wait 1", |a: &mut App| {
+        let mut tone = Tone::new(Wave::Square, 5.0, 0.1);
+        tone.volume = 2.0;
+        let s = a.sound("wild", tone);
+        a.play(s);
+    });
+    pair(t, "bad argument: a tone out of range", "warn frame=1 name=wild bad argument: sound \"wild\": freq and slide_to are 20 to 20000 Hz", &wild, &quiet);
+    let taken = heard("wait 1", |a: &mut App| {
+        let s = a.sound("jump", Tone::new(Wave::Sine, 440.0, 0.1));
+        a.play(s);
+    });
+    pair(t, "name used twice: the name of a ready sound", "warn frame=1 name=jump name used twice: \"jump\" is the name of a ready sound", &taken, &quiet);
+}
+
+fn sound_calls(t: &mut Tally) {
+    // every ready sound, by the line it prints: the numbers are measured from the samples, and the same in every build
+    let lines = [
+        "sound frame=1 name=jump length=0.17 peak=22% loudness=22% hz=285..643",
+        "sound frame=2 name=coin length=0.35 peak=20% loudness=20% hz=988..1316",
+        "sound frame=3 name=hit ",
+        "sound frame=4 name=shoot length=0.15 peak=25% loudness=14% hz=1275..325",
+        "sound frame=5 name=explosion length=0.90 ",
+        "sound frame=6 name=click length=0.03 ",
+        "sound frame=7 name=win length=0.75 peak=20% loudness=20% hz=523..1087",
+        "sound frame=8 name=lose length=0.86 ",
+        "sound frame=9 name=bounce length=0.07 ",
+        "sound frame=10 name=powerup length=0.44 peak=18% loudness=18% hz=368..1307",
+    ];
+    let ready = [Sound::JUMP, Sound::COIN, Sound::HIT, Sound::SHOOT, Sound::EXPLOSION, Sound::CLICK, Sound::WIN, Sound::LOSE, Sound::BOUNCE, Sound::POWERUP];
+    for i in 0..ready.len() {
+        let mut names = String::from("sound.");
+        names.push_str(rattlib::synth::READY[i]);
+        let script = format!("wait {}\nexpect {} 1\nwait 60", i + 1, names);
+        let app = heard(&script, |a: &mut App| {
+            if a.frame() == i as i32 + 1 {
+                a.play(ready[i]);
+            }
+        });
+        t.text(&format!("sound: {}", rattlib::synth::READY[i]), app.status() == 0 && !warned(&app) && has_line(&app, lines[i]), &app.output());
+    }
+
+    let changed = heard("wait 1", |a: &mut App| a.volume(0.5).pitch(2.0).play(Sound::CLICK));
+    t.text("sound: volume and pitch change the length, the peak and the hz", has_line(&changed, "sound frame=1 name=click length=0.01 peak=15% loudness=6% hz=3200 volume=0.50 pitch=2.00"), &changed.output());
+    let twice = heard("wait 1\nexpect sound.coin 1", |a: &mut App| {
+        a.play(Sound::COIN);
+        a.play(Sound::COIN);
+    });
+    t.text("sound: the same one starts once in a frame", twice.status() == 0 && count_lines(&twice, "sound ") == 1, &twice.output());
+
+    let looped = heard("wait 3\nexpect playing.win true\nlook\nwait 60\nexpect playing.win true\nexpect sound.win 1\nenter 1\nexpect playing.win false\nlook", |a: &mut App| {
+        if a.down(Key::Enter) {
+            a.stop(Sound::WIN);
+        } else {
+            a.play_loop(Sound::WIN);
+        }
+    });
+    t.text("loop: one line however often it is asked for", looped.status() == 0 && count_lines(&looped, "sound ") == 1 && has_line(&looped, "sound frame=1 name=win length=0.75 peak=20% loudness=20% hz=523..1087 loop=true"), &looped.output());
+    t.text("loop: look tells what plays and where it is", has_line(&looped, "playing frame=3 name=win at=0.05 length=0.75 loop=true"), &looped.output());
+    t.text("loop: stop ends it, with a line", has_line(&looped, "stop frame=64 name=win") && count_lines(&looped, "playing ") == 1, &looped.output());
+    let turned = heard("wait 2\nlook", |a: &mut App| a.pitch(a.frame() as f32).volume(0.5).play_loop(Sound::WIN));
+    t.text("loop: volume and pitch follow while it plays", has_line(&turned, "playing frame=2 name=win at=0.03 length=0.38 volume=0.50 pitch=2.00 loop=true") && count_lines(&turned, "sound ") == 1, &turned.output());
+    let over = heard("wait 30\nexpect playing.click false\nlook", |a: &mut App| {
+        if a.frame() == 1 {
+            a.play(Sound::CLICK);
+            a.stop(Sound::COIN);
+        }
+    });
+    t.text("sound: one that is over is gone, and stopping what is silent says nothing", over.status() == 0 && !has_line(&over, "playing ") && !has_line(&over, "stop "), &over.output());
+    let all = heard("wait 2", |a: &mut App| {
+        if a.frame() == 1 {
+            a.play(Sound::WIN);
+            a.play_loop(Sound::LOSE);
+        } else {
+            a.stop_all();
+        }
+    });
+    t.text("sound: stop_all", has_line(&all, "stop frame=2 name=win") && has_line(&all, "stop frame=2 name=lose"), &all.output());
+    let mut before = App::captured("check", W, H, "wait 1\nexpect playing.win true");
+    before.play_loop(Sound::WIN);
+    while before.next() {
+        before.clear(Color::BLACK);
+        before.rect(0, 0, 5, 5, Color::WHITE);
+    }
+    t.text("sound: music may start before the loop", before.status() == 0 && has_line(&before, "sound frame=1 name=win "), &before.output());
+
+    let wrong = heard("wait 1\nexpect sound.coin 2\nexpect sound.coin >= 1\nexpect sound.boom 0\nexpect playing.coin false", |a: &mut App| a.play(Sound::COIN));
+    t.text("expect: a count that does not hold", has_line(&wrong, "fail frame=1 line=2 expect=\"sound.coin 2\" got sound.coin=1"), &wrong.output());
+    t.text("expect: an unknown sound lists the known ones", has_line(&wrong, "fail frame=1 line=4 expect=\"sound.boom 0\" got nothing: there is no sound boom; the sounds are: jump coin hit shoot explosion click win lose bounce powerup"), &wrong.output());
+    t.text("expect: playing is a bool", has_line(&wrong, "fail frame=1 line=5 expect=\"playing.coin false\" got playing.coin=true") && has_line(&wrong, "done frames=1 checks=0 expects=4 failed=3 "), &wrong.output());
+    let own = heard("wait 1\nexpect sound.coin 7", |a: &mut App| a.state_i("sound.coin", 7));
+    t.text("expect: a state value of that name comes first", own.status() == 0, &own.output());
+}
+
+fn sound_mix(t: &mut Tally) {
+    let none = heard("wait 3\nlook", |_a: &mut App| {});
+    t.text("mix: a run without sound says nothing of it", !has_line(&none, "sound") && !has_line(&none, "playing") && !none.output().contains("audio="), &none.output());
+    t.check("mix: 735 samples a frame, all silent without sound", none.mixed().len() == 3 * 735 && none.mixed().iter().all(|&s| s == 0));
+    let run = || {
+        heard("wait 60", |a: &mut App| {
+            if a.frame() % 20 == 1 {
+                a.pitch(a.random(0.8, 1.2)).play(Sound::HIT);
+                a.play(Sound::EXPLOSION);
+            }
+        })
+    };
+    let one = run();
+    let two = run();
+    t.check("mix: two runs give the same samples", one.mixed() == two.mixed() && one.output() == two.output());
+    t.text("mix: the last line counts the starts and hashes the samples", one.output().contains(" warnings=0 sounds=6 audio="), &one.output());
+    let single = heard("wait 3", |a: &mut App| {
+        if a.frame() == 2 {
+            a.play(Sound::COIN);
+        }
+    });
+    let coin = rattlib::synth::ready(1);
+    let mix = single.mixed();
+    t.check("mix: a sound starts at its frame's first sample and is played as it is", mix.len() == 2205 && mix[..735].iter().all(|&s| s == 0) && mix[735..] == coin[..1470]);
+    let both = heard("wait 1", |a: &mut App| {
+        a.play(Sound::COIN);
+        a.volume(0.5).play(Sound::BOUNCE);
+    });
+    let bounce = rattlib::synth::ready(8);
+    let mix = both.mixed();
+    let mut sum = mix.len() == 735;
+    for i in 0..mix.len() {
+        sum = sum && mix[i] as i32 == coin[i] as i32 + (bounce[i] as i64 * 128 / 256) as i32;
+    }
+    t.check("mix: two sounds are added", sum);
+    let cut = heard("wait 1", |a: &mut App| a.volume(4.0).play(Sound::EXPLOSION));
+    let mix = cut.mixed();
+    t.check("mix: what is too loud is cut at full scale", mix.iter().any(|&s| s == 32767 || s == -32767));
+    // the same seed gives the program the same numbers with and without sound
+    let a = heard("wait 1", |a: &mut App| {
+        a.play(Sound::EXPLOSION);
+        a.state_i("n", a.random_i(0, 1000000));
+    });
+    let b = heard("wait 1", |a: &mut App| a.state_i("n", a.random_i(0, 1000000)));
+    let mut same = App::captured("check", W, H, "wait 1");
+    let _ = same.next();
+    let want = same.random_i(0, 1000000);
+    let text = format!("wait 1\nexpect n {}", want);
+    let c = heard(&text, |a: &mut App| {
+        a.play(Sound::EXPLOSION);
+        a.state_i("n", a.random_i(0, 1000000));
+    });
+    t.text("mix: sound does not touch the program's random numbers", c.status() == 0 && a.status() == 0 && b.status() == 0, &c.output());
+}
+
+fn sound_made(t: &mut Tally) {
+    let tones = heard("wait 1", |a: &mut App| {
+        let mut tone = Tone::new(Wave::Sine, 440.0, 0.5);
+        let plain = a.sound("plain", tone);
+        a.play(plain);
+        tone.slide_to = 880.0;
+        let up = a.sound("up", tone);
+        a.play(up);
+        let hiss = a.sound("hiss", Tone::new(Wave::Noise, 2000.0, 0.5));
+        a.play(hiss);
+    });
+    t.text("tone: the line of a steady one", has_line(&tones, "sound frame=1 name=plain length=0.50 peak=30% loudness=21% hz=440"), &tones.output());
+    t.text("tone: a slide is heard rising", has_line(&tones, "sound frame=1 name=up length=0.50 peak=30% loudness=21% hz=450..881"), &tones.output());
+    t.text("tone: noise has no pitch", has_line(&tones, "sound frame=1 name=hiss length=0.50 peak=30% ") && tones.output().contains("hz=noise"), &tones.output());
+    let again = heard("wait 3\nexpect sound.blip 3", |a: &mut App| {
+        let s = a.sound("blip", Tone::new(Wave::Square, 880.0, 0.01));
+        a.play(s);
+    });
+    t.text("tone: made again in every frame it is still one sound", again.status() == 0 && !warned(&again), &again.output());
+    let tune = heard("wait 1\nexpect playing.tune true", |a: &mut App| {
+        let s = a.music("tune", Wave::Square, 0.25, "A4 . C#5:2 | Bb3 -");
+        a.play_loop(s);
+    });
+    t.text("music: as long as its beats, from its first note to its last", tune.status() == 0 && has_line(&tune, "sound frame=1 name=tune length=1.50 peak=20% loudness=20% hz=440..233 loop=true"), &tune.output());
+    let bad = heard("wait 1", |a: &mut App| {
+        a.music("tune", Wave::Square, 0.25, "C4 H4");
+    });
+    t.text("music: a word that is not a note ends the run with status 2", bad.status() == 2 && has_line(&bad, "music \"tune\": \"H4\" is not a note: expected a letter A to G") && !has_line(&bad, "done"), &bad.output());
+    let beat = heard("wait 1", |a: &mut App| {
+        a.music("tune", Wave::Square, 0.0, "C4");
+    });
+    t.text("music: a beat of 0", beat.status() == 2 && has_line(&beat, "music \"tune\": the beat is 0 seconds"), &beat.output());
+}
+
+// A WAV file of the given bytes, loaded; the run's text.
+fn loaded(name: &str, bytes: &[u8]) -> App {
+    let path = format!("build/rattlib/check-{}.wav", name);
+    let written = std::fs::write(path.as_str(), bytes).is_ok();
+    heard("wait 1", |a: &mut App| {
+        if written {
+            let s = a.load_sound(&path);
+            a.play(s);
+        }
+    })
+}
+
+// A WAV of `channels` x 16 bits at `rate`, holding `samples`.
+fn wav_of(channels: u8, rate: u32, bits: u8, samples: &[i16]) -> Vec<u8> {
+    let mut w = rattlib::wav::encode(samples);
+    w[22] = channels;
+    for i in 0..4 {
+        w[24 + i] = (rate >> (8 * i)) as u8;
+    }
+    w[34] = bits;
+    w
+}
+
+// Needs the folder build/rattlib of where it is run from (tools/check-rattlib.sh makes it); the ready sounds are left there.
+fn sound_files(t: &mut Tally) {
+    let mut saved = true;
+    let mut same = true;
+    for i in 0..rattlib::synth::READY.len() {
+        let samples = rattlib::synth::ready(i);
+        let path = format!("build/rattlib/sound-{}.wav", rattlib::synth::READY[i]);
+        saved = saved && std::fs::write(path.as_str(), rattlib::wav::encode(&samples)).is_ok();
+        same = same && rattlib::wav::decode(&rattlib::wav::encode(&samples)) == Ok(samples);
+    }
+    t.check("wav: each ready sound is written to build/rattlib/sound-NAME.wav", saved);
+    t.check("wav: what is written is read back", same);
+    let tone = rattlib::synth::render(&Tone::new(Wave::Sine, 500.0, 0.1));
+    let beep = loaded("beep", &rattlib::wav::encode(&tone));
+    t.text("wav: a loaded file plays under its own name", beep.status() == 0 && has_line(&beep, "sound frame=1 name=check-beep length=0.10 peak=30% loudness=20% hz=500") && beep.mixed()[..] == tone[..735], &beep.output());
+    // two channels are mixed to one, 22050 a second are drawn out to 44100
+    let stereo = [1000i16, 3000, -2000, -4000];
+    t.check("wav: stereo at half the rate", rattlib::wav::decode(&wav_of(2, 22050, 16, &stereo)) == Ok(vec![2000i16, -500, -3000, -3000]));
+    let fails = |app: &App, what: &str| app.status() == 2 && app.output().contains(what) && !has_line(app, "done");
+    let not = loaded("not", b"hello, this is not a sound");
+    t.text("wav: a file that is not one", fails(&not, "load_sound(\"build/rattlib/check-not.wav\"): it is not a WAV file"), &not.output());
+    let eight = loaded("eight", &wav_of(1, 44100, 8, &stereo));
+    t.text("wav: 8-bit samples", fails(&eight, "it holds 8-bit samples of kind 1; only 16-bit PCM is read"), &eight.output());
+    let mut short = rattlib::wav::encode(&stereo);
+    short.truncate(48);
+    let cut = loaded("cut", &short);
+    t.text("wav: a file cut short", fails(&cut, "it is cut short"), &cut.output());
+    let mut huge = rattlib::wav::encode(&stereo);
+    huge[16] = 255;
+    huge[17] = 255;
+    huge[18] = 255;
+    huge[19] = 255;
+    let lies = loaded("huge", &huge);
+    t.text("wav: a size that is a lie", fails(&lies, "it is cut short"), &lies.output());
+    let missing = heard("wait 1", |a: &mut App| {
+        a.load_sound("build/rattlib/no-such-file.wav");
+    });
+    t.text("wav: a missing file", fails(&missing, "load_sound(\"build/rattlib/no-such-file.wav\"): "), &missing.output());
+
+    let mut help = App::captured_help("demo", W, H);
+    while help.next() {
+        help.clear(Color::BLACK);
+        help.rect(0, 0, 5, 5, Color::WHITE);
+        help.play(Sound::JUMP);
+    }
+    t.text("help: the sounds and --wav", has_line(&help, "sounds played in the first frame: jump") && help.output().contains("--wav FILE") && !has_line(&help, "sound "), &help.output());
+}
+
+fn sounds(t: &mut Tally) {
+    sound_calls(t);
+    sound_warnings(t);
+    sound_mix(t);
+    sound_made(t);
+    sound_files(t);
 }

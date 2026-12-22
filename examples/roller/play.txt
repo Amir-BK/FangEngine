@@ -27,5 +27,10 @@ expect coins 6
 expect falls 0
 expect x > 5.5
 expect z < -21
+# two jumps, six coins and the flag were heard
+expect sound.jump 2
+expect sound.coin 6
+expect sound.win 1
+expect sound.lose 0
 print
 look
