@@ -130,7 +130,7 @@ const float STEP_BASE = 6.0;
 const float STEP_GROW = 0.022;
 const float REFINE = 0.5;           // inside and at the edge of a cloud the steps are this much shorter
 const int MAX_STEPS = 190;
-const int BISECT = 4;
+const int BISECT = 3;
 const int LIGHT_STEPS = 4;
 const float OPAQUE = 0.03;          // the march stops when this little still comes through
 
@@ -200,7 +200,7 @@ vec4 march(vec3 eye, vec3 ray, float t_near, float t_far, float jitter, out vec4
         // Coarse steps through empty air (their places jittered). The first sample near a cloud (in its smooth shape, which is much
         // thicker than a step) goes back one step and looks on in short ones at fixed places; the first of those inside the cloud is
         // followed back to the surface by halving, and the short steps inside start there. So the edge is where it is and not where a
-        // long step happened to fall, and there is neither grain (without a history to average over) nor bands on the surfaces.
+        // long step happened to fall, and there is no grain (there is no history to average over).
         float t = t_in;
         float done = t_in; // what the short steps have summed up to
         float air = t_in;  // the last place found outside
@@ -249,7 +249,9 @@ vec4 march(vec3 eye, vec3 ray, float t_near, float t_far, float jitter, out vec4
                     }
                     inside = true;
                     lit_age = 0;
-                    t = out_of; // what lies before it, back to the last step, held nothing
+                    // never back before the last step's end: it costs about a millisecond more a frame (measured from above), and
+                    // without it the faint lines that this leaves on undersides seen at a grazing angle go
+                    t = max(out_of, done);
                     continue;
                 }
                 done = t + seg;
