@@ -1,4 +1,6 @@
-// Locate and build each kind on the first survival seed, with working doors.
+// civiccheck - the public buildings of the survival world (worldgen::civic, worldgen::outposts; worldlib::civic, worldlib::outposts).
+// On the first seed it finds every kind, in the grid and in the organic towns and out in the country, plans and furnishes it, builds its
+// chunk, and asks for a front door, a flight to every storey and supplies; then how rare the country sites are on four seeds.
 use worldgen::hash::Seed;
 use worldgen::colour::Look;
 use worldgen::terrain::{Ctx, Cache};
@@ -70,8 +72,10 @@ fn check(seed: &Seed, cache: &mut Cache, s: &HouseSpec, x: i32, y: i32) -> bool 
     false
 }
 
-// How many sites of each kind there are within 3 km and within 6 km of the start.
-fn density() {
+// How many sites of each kind there are within 3 km and within 6 km of the start. The big ones have to stay rare, and the towers and
+// bases have to be there to be found.
+fn density() -> bool {
+    let mut ok = true;
     for n in 0..SEEDS.len().min(4) {
         let mut seed = Seed::new(SEEDS[n]);
         seed.civic = true;
@@ -94,20 +98,20 @@ fn density() {
             }
         }
         println!("{} sites nuclear, lab, prison, base, watch, water: within 3 km {:?}, 6 km {:?}", SEEDS[n], &near[5..], &all[5..]);
+        if all[5] > 3 || all[8] < 2 || all[8] > 20 || all[9] < 5 || all[10] < 3 {
+            ok = false;
+        }
     }
+    ok
 }
 
 fn main() {
-    if std::env::args().any(|a| a == "density") {
-        density();
-        return;
-    }
     let mut seed = Seed::new(SEEDS[0]);
     seed.civic = true;
     seed.relief = true;
     let mut cache = Cache::new();
     cache.air.on = true;
-    let mut ok = true;
+    let mut ok = density();
     for organic in [false, true] {
         cache.towns.organic = organic;
         let mut counts = [0; 5];

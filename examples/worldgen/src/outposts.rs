@@ -34,7 +34,7 @@ impl Site {
 
     pub fn buildings(&self, out: &mut Vec<OLot>) {
         match self.kind {
-            NUCLEAR => self.block(out, -520.0, 620.0, 760.0, 400.0, -1.0),
+            NUCLEAR => self.block(out, -520.0, 620.0, 760.0, 400.0, 1.0),
             LAB => self.block(out, 0.0, -240.0, 780.0, 540.0, 1.0),
             PRISON => {
                 self.block(out, -465.0, -390.0, 700.0, 460.0, 1.0);
