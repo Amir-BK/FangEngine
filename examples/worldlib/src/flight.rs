@@ -521,8 +521,20 @@ impl Flight {
         self.eye = eye;
         if self.helicopter.is_some() && self.cam_kind == CameraKind::Chase {
             let ahead = self.plane.drawn_pos() - eye;
-            let offset = Vec3::new(-ahead.z, 0.0, ahead.x).normalized() * 2.8;
-            self.eye = self.plane.drawn_pos().lerp(eye, 0.64) + Vec3::new(0.0, 1.25, 0.0) + offset;
+            let h2 = ahead.x * ahead.x + ahead.z * ahead.z;
+            let side = if h2 > 0.25 {
+                Vec3::new(-ahead.z, 0.0, ahead.x) * (1.0 / h2.sqrt())
+            } else {
+                let r = self.plane.model_matrix();
+                let mut s = Vec3::new(r.m[0], 0.0, r.m[2]);
+                if s.length_sq() > 1.0e-4 {
+                    s = s.normalized();
+                } else {
+                    s = Vec3::new(1.0, 0.0, 0.0);
+                }
+                s
+            };
+            self.eye = self.plane.drawn_pos().lerp(eye, 0.64) + Vec3::new(0.0, 1.25, 0.0) + side * 2.8;
         }
         self.tgt = tgt;
         self.up = up;
@@ -724,7 +736,7 @@ impl Flight {
             if !v.prop {
                 return Vec::new(); // unobstructed pilot view
             }
-            return vec![helicopter::part(mesh, self.plane.prop_angle)];
+            return vec![helicopter::part(mesh, self.plane.drawn_prop_angle())];
         }
         self.an2.parts(&v.pose, v.rpm, v.low, v.prop)
     }

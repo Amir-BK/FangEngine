@@ -1242,6 +1242,56 @@ fn check_h7(r: &mut Report) {
     );
 }
 
+// h8: camera, rotor angle, and origin-shift smoothness under jittery 144 Hz frame times
+fn check_h8(r: &mut Report) {
+    let g = gnd();
+    let mut p = heli_ready(r, &g, 50.0);
+    let mut c = HeliControls::new();
+    c.pitch = -0.60;
+    c.collective = 0.15;
+    for _ in 0..120 {
+        hstep(r, &mut p, 1.0 / 60.0, &c, &g);
+    }
+    let dts: [f32; 6] = [0.005, 0.011, 0.006, 0.013, 0.007, 0.009];
+    let mut prev_d = (p.drawn_pos() - p.drawn_cam_pos()).length();
+    let mut prev_a = p.drawn_prop_angle();
+    let mut max_dd = 0.0f32;
+    let mut min_da = 100.0f32;
+    let mut shift_err = 0.0f32;
+    for i in 0..180 {
+        let dt = dts[i % 6];
+        hstep(r, &mut p, dt, &c, &g);
+        let d = (p.drawn_pos() - p.drawn_cam_pos()).length();
+        let dd = (d - prev_d).abs();
+        if dd > max_dd {
+            max_dd = dd;
+        }
+        prev_d = d;
+        let a = p.drawn_prop_angle();
+        let mut da = a - prev_a;
+        while da < -PI {
+            da += 2.0 * PI;
+        }
+        if da < min_da {
+            min_da = da;
+        }
+        prev_a = a;
+        if i == 90 {
+            let d0 = (p.drawn_pos() - p.drawn_cam_pos()).length();
+            p.shift(-256.0, -256.0);
+            let d1 = (p.drawn_pos() - p.drawn_cam_pos()).length();
+            shift_err = (d1 - d0).abs();
+            prev_d = d1;
+        }
+    }
+    r.check(
+        "h8",
+        max_dd < 0.18 && min_da > 0.05 && shift_err < 0.001,
+        "helicopter camera, rotor, and origin-shift smoothness at jittery 144 Hz",
+        &format!("max cam dist jump {} m, min rotor advance {} rad/frame, shift err {} m", fx(max_dd, 3), fx(min_da, 3), fx(shift_err, 5)),
+    );
+}
+
 fn main() {
     let mut r = Report { fails: 0, nan_steps: 0 };
     check_m(&mut r);
@@ -1269,6 +1319,7 @@ fn main() {
     check_h5(&mut r);
     check_h6(&mut r);
     check_h7(&mut r);
+    check_h8(&mut r);
     if r.fails == 0 {
         println!("ALL PASS");
     } else {

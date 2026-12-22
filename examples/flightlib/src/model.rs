@@ -240,6 +240,8 @@ pub struct Plane {
     acc: f32,
     prev_pos: Vec3, // `pos` and `att` before the last substep, for what is drawn
     prev_att: Quat,
+    prev_cam_pos: Vec3,
+    prev_prop_angle: f32,
     ground_below: f32,
     pub heli: Option<crate::helicopter::HeliState>,
     cam_pos: Vec3,
@@ -296,6 +298,7 @@ impl Plane {
         p.hold_drawn();
         p.update_cameras();
         p.cam_pos = p.chase_target();
+        p.prev_cam_pos = p.cam_pos;
         p.fly_pos = p.pos + Vec3::new(22.0, 4.0, 22.0);
         p
     }
@@ -316,6 +319,7 @@ impl Plane {
         p.elev = trim;
         p.ap_int = trim;
         p.cam_pos = p.chase_target();
+        p.prev_cam_pos = p.cam_pos;
         p.fly_pos = p.pos + Vec3::new(22.0, 4.0, 22.0);
         p
     }
@@ -347,6 +351,8 @@ impl Plane {
             acc: 0.0,
             prev_pos: pos,
             prev_att: attitude(heading, 0.0, 0.0),
+            prev_cam_pos: pos,
+            prev_prop_angle: 0.0,
             ground_below: pos.y,
             heli: None,
             cam_pos: pos,
@@ -365,11 +371,24 @@ impl Plane {
     fn hold_drawn(&mut self) {
         self.prev_pos = self.pos;
         self.prev_att = self.att;
+        self.prev_cam_pos = self.cam_pos;
+        self.prev_prop_angle = self.prop_angle;
     }
 
     // Where the plane is drawn: between the positions before and after the last substep, at the time the collector holds.
     pub fn drawn_pos(&self) -> Vec3 {
         self.prev_pos.lerp(self.pos, clamp(self.acc / STEP, 0.0, 1.0))
+    }
+
+    // And where the chase camera is drawn.
+    pub fn drawn_cam_pos(&self) -> Vec3 {
+        self.prev_cam_pos.lerp(self.cam_pos, clamp(self.acc / STEP, 0.0, 1.0))
+    }
+
+    // And the propeller / main-rotor blade angle between the last two substeps.
+    pub fn drawn_prop_angle(&self) -> f32 {
+        let t = clamp(self.acc / STEP, 0.0, 1.0);
+        self.prev_prop_angle + (self.prop_angle - self.prev_prop_angle) * t
     }
 
     // And how it is turned there.
@@ -380,8 +399,16 @@ impl Plane {
         if a.x == b.x && a.y == b.y && a.z == b.z && a.w == b.w {
             return b;
         }
+        let dot = a.x * b.x + a.y * b.y + a.z * b.z + a.w * b.w;
+        let s = if dot < 0.0 { -1.0 } else { 1.0 };
         let t = clamp(self.acc / STEP, 0.0, 1.0);
-        Quat::new(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t, a.z + (b.z - a.z) * t, a.w + (b.w - a.w) * t).normalized()
+        Quat::new(
+            a.x + (b.x * s - a.x) * t,
+            a.y + (b.y * s - a.y) * t,
+            a.z + (b.z * s - a.z) * t,
+            a.w + (b.w * s - a.w) * t,
+        )
+        .normalized()
     }
 
     pub fn crashed(&self) -> bool {
@@ -409,15 +436,16 @@ impl Plane {
         self.pos = self.pos + d;
         self.prev_pos = self.prev_pos + d;
         self.cam_pos = self.cam_pos + d;
+        self.prev_cam_pos = self.prev_cam_pos + d;
         self.fly_pos = self.fly_pos + d;
     }
 
     // Puts the chase camera at its place behind the plane and the fly-by camera ahead of it at once (after the plane was put
     // somewhere, so that the first frame does not show the camera sliding from where it was).
     pub fn snap_cameras(&mut self) {
-        self.hold_drawn();
-        self.cam_pos = self.chase_target();
+        self.cam_pos = self.chase_target_at(self.pos, self.att);
         self.fly_pos = self.pos + Vec3::new(22.0, 4.0, 22.0);
+        self.hold_drawn();
         self.update_cameras();
     }
 
@@ -562,6 +590,7 @@ impl Plane {
             self.prop_angle += d_angle;
             if self.prop_angle > 2.0 * PI {
                 self.prop_angle -= 2.0 * PI;
+                self.prev_prop_angle -= 2.0 * PI;
             }
             h.rotor_phase += d_angle;
             if h.rotor_phase > 2.0 * PI * 64.0 {
@@ -712,6 +741,7 @@ impl Plane {
             self.throttle = h.collective;
             self.stall_frac = h.vrs;
             self.heli = Some(h);
+            self.step_chase_cam();
         }
         if n >= 600 {
             self.acc = 0.0;
@@ -997,8 +1027,10 @@ impl Plane {
         self.prop_angle = self.prop_angle + self.rpm * (2.0 * PI / 60.0) * h * 0.5;
         if self.prop_angle > 2.0 * PI * 64.0 {
             self.prop_angle = self.prop_angle - 2.0 * PI * 64.0;
+            self.prev_prop_angle = self.prev_prop_angle - 2.0 * PI * 64.0;
         }
         self.time += h;
+        self.step_chase_cam();
         if crash != Crash::None {
             self.crash = crash;
             self.vel = Vec3::ZERO;
@@ -1065,7 +1097,7 @@ impl Plane {
 
     // The bone matrices of the An-2 mesh for the current surfaces and propeller angle.
     pub fn pose(&self) -> Pose {
-        an2::pose(&self.surfaces(), self.prop_angle)
+        an2::pose(&self.surfaces(), self.drawn_prop_angle())
     }
 
     // model -> world, in metres (rotation and translation, no scale), as the plane is drawn
@@ -1078,20 +1110,27 @@ impl Plane {
         m
     }
 
-    fn chase_target(&self) -> Vec3 {
-        let f = self.drawn_att().rotate(Vec3::new(0.0, 0.0, -1.0));
+    fn chase_target_at(&self, pos: Vec3, att: Quat) -> Vec3 {
+        let f = att.rotate(Vec3::new(0.0, 0.0, -1.0));
         let mut fh = Vec3::new(f.x, 0.0, f.z);
         if fh.length_sq() < 1.0e-4 {
             fh = Vec3::new(0.0, 0.0, -1.0);
         }
         fh = fh.normalized();
-        self.drawn_pos() - fh * 24.0 + Vec3::new(0.0, 6.5, 0.0)
+        pos - fh * 24.0 + Vec3::new(0.0, 6.5, 0.0)
+    }
+
+    fn chase_target(&self) -> Vec3 {
+        self.chase_target_at(self.drawn_pos(), self.drawn_att())
+    }
+
+    // Runs once per fixed 120 Hz substep so the chase camera tracks smoothly at any frame rate.
+    fn step_chase_cam(&mut self) {
+        let want = self.chase_target_at(self.pos, self.att);
+        self.cam_pos = self.cam_pos.lerp(want, 0.062);
     }
 
     fn update_cameras(&mut self) {
-        // the chase camera follows the plane's heading with a lag
-        let want = self.chase_target();
-        self.cam_pos = self.cam_pos.lerp(want, 0.12);
         // the fly-by camera stays put until the plane is far away or has passed, then jumps ahead of it
         let pos = self.drawn_pos();
         let d = pos - self.fly_pos;
@@ -1112,7 +1151,7 @@ impl Plane {
             }
             self.fly_pos = p;
         }
-        self.cam_dir = (pos - self.cam_pos).normalized();
+        self.cam_dir = (pos - self.drawn_cam_pos()).normalized();
     }
 
     // The camera as (eye, target, up), in metres in the world axes.
@@ -1121,7 +1160,21 @@ impl Plane {
         let pos = self.drawn_pos();
         let att = self.drawn_att();
         match kind {
-            CameraKind::Chase => (self.cam_pos, pos + att.rotate(Vec3::new(0.0, 0.0, -1.0)) * 4.0 + Vec3::new(0.0, 1.0, 0.0), up),
+            CameraKind::Chase => {
+                let eye = self.drawn_cam_pos();
+                if self.heli.is_some() {
+                    let f = att.rotate(Vec3::new(0.0, 0.0, -1.0));
+                    let mut fh = Vec3::new(f.x, 0.0, f.z);
+                    if fh.length_sq() < 1.0e-4 {
+                        fh = Vec3::new(0.0, 0.0, -1.0);
+                    } else {
+                        fh = fh.normalized();
+                    }
+                    (eye, pos + fh * 2.0 + Vec3::new(0.0, 0.8, 0.0), up)
+                } else {
+                    (eye, pos + att.rotate(Vec3::new(0.0, 0.0, -1.0)) * 4.0 + Vec3::new(0.0, 1.0, 0.0), up)
+                }
+            }
             CameraKind::Cockpit => {
                 let seat = if self.heli.is_some() { Vec3::new(0.4, 0.48, -1.12) } else { PILOT_EYE };
                 let eye = pos + att.rotate(seat);
