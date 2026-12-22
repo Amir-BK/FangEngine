@@ -144,8 +144,8 @@ void main() {
     int mat = int(v_mat + 0.5);
     bool indoor = mat >= INDOOR;
     mat = indoor ? mat - INDOOR : mat;
-    bool lit = mat >= LIT; // nothing glows yet: the light of the night is docs/design/round3.md part 4
-    mat = lit ? mat - LIT : mat;
+    bool shines = mat >= LIT; // nothing glows yet: the light of the night is docs/design/round3.md part 4
+    mat = shines ? mat - LIT : mat;
     float spec = 0.0;   // strength of the sun's reflection
     float gloss = 20.0;
     float mirror = 0.0; // share of the sky's reflection
