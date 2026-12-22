@@ -217,8 +217,9 @@ impl World {
         let mut best = 1 << 20;
         let mut bx = 0;
         let mut by = 0;
-        // the regions that the view reaches (a region is 8 chunks wide), at least 3 each way
-        let rr = ((self.radius + 8) / 8 + 1).max(3);
+        // the regions that the view reaches (a region is 8 chunks wide), at least 3 each way, and one more ring ahead of them: the
+        // chunks at the view's edge need the outermost of those the moment the camera enters a new region
+        let rr = ((self.radius + 8) / 8 + 2).max(4);
         for dy in -rr..(rr + 1) {
             for dx in -rr..(rr + 1) {
                 let d = dx * dx + dy * dy;

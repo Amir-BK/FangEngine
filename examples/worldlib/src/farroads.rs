@@ -21,6 +21,8 @@
 // the strips of a kind have one colour and one normal's direction, so an overlap shows nothing; where tree.vert widens a thin strip and
 // draws it see-through, an overlap can be a little stronger).
 //
+// A runway's markings (centre dashes and threshold bars) are strips too, within the radius of the ordinary roads only.
+//
 // The record (farforest::TreeInst, the same twelve bytes as a tree's; tree.vert's road mode reads it): x and z the middle in the tile's
 // frame in steps of 2 units (12 bits each; the four bits above are the low and the high half of the half width in steps of 4 units, 8 bits:
 // 4 to 1,020), y the height of the middle in game units (rounded up), `turn * 256 + length` with the turn the direction of the strip's long
@@ -58,6 +60,7 @@ const CELL: f64 = 250.0; // the size of the cells the runway and the apron are c
 const OVERLAP: f64 = 1.0; // what every strip is larger than its exact size, each way, before rounding up
 const LIFT_ASPHALT: f64 = 3.0; // game units over the track and the runway (the chunks have 5 over 3)
 const LIFT_APRON: f64 = 6.0; // over the runway, which it overlaps (the chunks have 4 over 3)
+const LIFT_MARK: f64 = 4.0; // over the runway
 pub const PLAN_MARGIN: f64 = 1500.0; // an organic town's plan is read by the tiles its circle, widened by this, reaches
 const NODE_SHARE: f64 = 0.9; // a junction's disc (radius hw * 1.0196) is drawn as a square this much of the radius to a side
 const TAU: f64 = 6.283185307179586;
@@ -242,8 +245,28 @@ fn rgb(c: Color) -> [u8; 3] {
     [c.r, c.g, c.b]
 }
 
+// A runway's centre dashes and threshold bars, where airfield.rs has them (not the edge markers: a metre each, too small out here).
+fn markings(layer: &Layer, out: &mut Vec<TreeInst>, ox: f64, oy: f64, af: &Airfield, col: [u8; 3]) {
+    let mut u = -HALF_LEN + 1000.0;
+    while u + 800.0 < HALF_LEN - 1000.0 {
+        let a = af.world(u, 0.0);
+        let b = af.world(u + 800.0, 0.0);
+        strip_line(layer, out, ox, oy, a.0, a.1, b.0, b.1, 30.0, col, LIFT_MARK);
+        u += 2000.0;
+    }
+    for end in 0..2 {
+        let (u0, u1) = if end == 0 { (-HALF_LEN + 200.0, -HALF_LEN + 700.0) } else { (HALF_LEN - 700.0, HALF_LEN - 200.0) };
+        for q in 0..6 {
+            let v = ((q as f64) - 2.5) * 200.0;
+            let a = af.world(u0, v);
+            let b = af.world(u1, v);
+            strip_line(layer, out, ox, oy, a.0, a.1, b.0, b.1, 40.0, col, LIFT_MARK);
+        }
+    }
+}
+
 // The strips of tile (tx, ty), appended to `out` (cleared first). `roads` false leaves the streets and country roads out and keeps the
-// airfields' surfaces (the far tiles, where only what a pilot looks for is drawn). `cache` is the world's, as for the houses.
+// airfields' surfaces, without their markings (the far tiles, where only what a pilot looks for is drawn). `cache` is the world's, as for the houses.
 pub fn build_tile(seed: &Seed, cache: &mut Cache, layer: &Layer, pal: &Pal, tx: i32, ty: i32, roads: bool, out: &mut Vec<TreeInst>) {
     out.clear();
     let ox = (tx as f64) * TILE_GU;
@@ -265,6 +288,10 @@ pub fn build_tile(seed: &Seed, cache: &mut Cache, layer: &Layer, pal: &Pal, tx: 
         if af.has_track[m] {
             let t = af.track[m];
             strip_line(layer, out, ox, oy, t[0], t[1], t[2], t[3], TRACK_HW, rgb(pal.track), 0.0);
+        }
+        // the markings only as far as the roads: further out the shader's widening would whiten the runway
+        if roads {
+            markings(layer, out, ox, oy, &af, rgb(pal.marker));
         }
     }
     if !roads {

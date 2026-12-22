@@ -2,6 +2,9 @@
 // apron as surface layers that follow the terrain mesh exactly like roads (town::road_poly), centre dashes and threshold bars, the
 // white edge markers every 50 m, the hangar and the windsock, and the dirt track to the nearest road. Layers (lift above the mesh):
 // runway and track 3, apron 4, markings 6; the roads of towns are at 5 and above, and no layer shares a plane with another.
+// Both variants of a chunk get all of it: every item is large, flat and high in contrast (the door, the markings, the windsock), so
+// one that only the detailed chunks had would appear at the detail radius (480 m); it costs a few hundred triangles on the few
+// chunks of an airfield.
 
 use fang::batch::Batch;
 use fang::color::Color;
@@ -81,7 +84,7 @@ fn hangar_obstacle(af: &Airfield) -> Obstacle {
     o
 }
 
-fn add_hangar(b: &mut Batch, af: &Airfield, pal: &Pal, ox: f64, oy: f64, detail: bool) {
+fn add_hangar(b: &mut Batch, af: &Airfield, pal: &Pal, ox: f64, oy: f64) {
     let h = af.hangar();
     let floor = af.alt - 10.0;
     let top = af.alt + HANGAR_WALL;
@@ -115,13 +118,11 @@ fn add_hangar(b: &mut Batch, af: &Airfield, pal: &Pal, ox: f64, oy: f64, detail:
     quad_pts(b, pxs[2], pxs[3], mids[3], mids[1], inside, roof);
     tri_pts(b, pxs[3], pxs[0], mids[3], inside, wall);
     tri_pts(b, pxs[1], pxs[2], mids[1], inside, wall);
-    if detail {
-        // the big door on the front wall (edge 2, a hair in front of it), 20 m wide, 4.5 m high
-        let door_hw = h[2] * 0.7;
-        let a = af.world(h[0] - door_hw, h[1] - s * (h[3] + 2.0));
-        let c = af.world(h[0] + door_hw, h[1] - s * (h[3] + 2.0));
-        quad_pts(b, pt(a.0 - ox, floor + 10.0, a.1 - oy), pt(c.0 - ox, floor + 10.0, c.1 - oy), pt(c.0 - ox, floor + 160.0, c.1 - oy), pt(a.0 - ox, floor + 160.0, a.1 - oy), inside, pal.door);
-    }
+    // the big door on the front wall (edge 2, a hair in front of it), 20 m wide, 4.5 m high
+    let door_hw = h[2] * 0.7;
+    let a = af.world(h[0] - door_hw, h[1] - s * (h[3] + 2.0));
+    let c = af.world(h[0] + door_hw, h[1] - s * (h[3] + 2.0));
+    quad_pts(b, pt(a.0 - ox, floor + 10.0, a.1 - oy), pt(c.0 - ox, floor + 10.0, c.1 - oy), pt(c.0 - ox, floor + 160.0, c.1 - oy), pt(a.0 - ox, floor + 160.0, a.1 - oy), inside, pal.door);
 }
 
 // The windsock: a pole with three tapering bands (orange, white, orange) streaming downwind.
@@ -164,7 +165,7 @@ fn add_sock(b: &mut Batch, af: &Airfield, pal: &Pal, x: f64, y: f64, base: f64) 
 
 // Adds what the airfields near the chunk put in it: surfaces, markings, buildings; `obs` gets the hangar and the pole of every
 // airfield within reach (so that the chunk's collision knows what overhangs it from the next chunk).
-pub fn add_airfields(b: &mut Batch, ctx: &Ctx, pal: &Pal, hn: &[f32; 121], lifts: &mut Vec<u8>, obs: &mut Vec<Obstacle>, cx: i32, cy: i32, detail: bool) {
+pub fn add_airfields(b: &mut Batch, ctx: &Ctx, pal: &Pal, hn: &[f32; 121], lifts: &mut Vec<u8>, obs: &mut Vec<Obstacle>, cx: i32, cy: i32) {
     let x_lo = (cx as f64) * 1000.0;
     let y_lo = (cy as f64) * 1000.0;
     let mx = x_lo + 500.0;
@@ -187,32 +188,30 @@ pub fn add_airfields(b: &mut Batch, ctx: &Ctx, pal: &Pal, hn: &[f32; 121], lifts
             road_poly(b, hn, lifts, &rw, LIFT_RUNWAY, pal.runway, true);
             let aw = rect_poly(&af, ap[0] - ap[2], ap[0] + ap[2], ap[1] - ap[3], ap[1] + ap[3], x_lo, y_lo);
             road_poly(b, hn, lifts, &aw, LIFT_APRON, pal.apron, true);
-            if detail {
-                // centre dashes: 24 m long, every 60 m
-                let mut u = -HALF_LEN + 1000.0;
-                while u + 800.0 < HALF_LEN - 1000.0 {
-                    road_poly(b, hn, lifts, &rect_poly(&af, u, u + 800.0, -30.0, 30.0, x_lo, y_lo), LIFT_MARK, pal.marker, false);
-                    u += 2000.0;
+            // centre dashes: 24 m long, every 60 m
+            let mut u = -HALF_LEN + 1000.0;
+            while u + 800.0 < HALF_LEN - 1000.0 {
+                road_poly(b, hn, lifts, &rect_poly(&af, u, u + 800.0, -30.0, 30.0, x_lo, y_lo), LIFT_MARK, pal.marker, false);
+                u += 2000.0;
+            }
+            // threshold bars: six across each end
+            for end in 0..2 {
+                for q in 0..6 {
+                    let v = ((q as f64) - 2.5) * 200.0;
+                    let (u0, u1) = if end == 0 { (-HALF_LEN + 200.0, -HALF_LEN + 700.0) } else { (HALF_LEN - 700.0, HALF_LEN - 200.0) };
+                    road_poly(b, hn, lifts, &rect_poly(&af, u0, u1, v - 40.0, v + 40.0, x_lo, y_lo), LIFT_MARK, pal.marker, false);
                 }
-                // threshold bars: six across each end
-                for end in 0..2 {
-                    for q in 0..6 {
-                        let v = ((q as f64) - 2.5) * 200.0;
-                        let (u0, u1) = if end == 0 { (-HALF_LEN + 200.0, -HALF_LEN + 700.0) } else { (HALF_LEN - 700.0, HALF_LEN - 200.0) };
-                        road_poly(b, hn, lifts, &rect_poly(&af, u0, u1, v - 40.0, v + 40.0, x_lo, y_lo), LIFT_MARK, pal.marker, false);
-                    }
-                }
-                // white edge markers every 50 m
-                for q in 0..13 {
-                    for side in 0..2 {
-                        let v = if side == 0 { HALF_WID + 90.0 } else { -HALF_WID - 90.0 };
-                        let p = af.world(-HALF_LEN + (q as f64) * MARKER_STEP, v);
-                        if in_chunk(p.0, p.1, x_lo, y_lo) {
-                            let lx = p.0 - x_lo;
-                            let ly = p.1 - y_lo;
-                            let g = surf(hn, lx, ly);
-                            add_box(b, lx, ly, g, 18.0, 18.0, 36.0, af.dx, af.dy, pal.marker);
-                        }
+            }
+            // white edge markers every 50 m
+            for q in 0..13 {
+                for side in 0..2 {
+                    let v = if side == 0 { HALF_WID + 90.0 } else { -HALF_WID - 90.0 };
+                    let p = af.world(-HALF_LEN + (q as f64) * MARKER_STEP, v);
+                    if in_chunk(p.0, p.1, x_lo, y_lo) {
+                        let lx = p.0 - x_lo;
+                        let ly = p.1 - y_lo;
+                        let g = surf(hn, lx, ly);
+                        add_box(b, lx, ly, g, 18.0, 18.0, 36.0, af.dx, af.dy, pal.marker);
                     }
                 }
             }
@@ -228,9 +227,9 @@ pub fn add_airfields(b: &mut Batch, ctx: &Ctx, pal: &Pal, hn: &[f32; 121], lifts
         }
         // the hangar and the windsock
         if in_chunk(hgc.0, hgc.1, x_lo, y_lo) {
-            add_hangar(b, &af, pal, x_lo, y_lo, detail);
+            add_hangar(b, &af, pal, x_lo, y_lo);
         }
-        if detail && in_chunk(pole.0, pole.1, x_lo, y_lo) {
+        if in_chunk(pole.0, pole.1, x_lo, y_lo) {
             add_sock(b, &af, pal, pole.0 - x_lo, pole.1 - y_lo, af.alt);
         }
     }

@@ -30,7 +30,7 @@ pub struct Chunk {
     pub hn: [f32; 121], // mesh height of every node, game units
     pub lift: Vec<u8>,  // how far the road surface stands above the terrain in each 20-unit cell (LIFT_N x LIFT_N), 0 off the roads
     pub obs: Vec<Obstacle>, // what stops a walker or an aeroplane here: houses that reach into the chunk, trees, rocks, the hangar
-    pub detail: bool, // built with everything (false: the far variant: trees as two cones, plain houses, asphalt only)
+    pub detail: bool, // built with everything (false: the far variant: simple trees and rocks, asphalt only)
     pub tris: u32, // triangles of `land` when it was built (it may be dropped after an upload)
 }
 
@@ -130,8 +130,8 @@ fn water_colour(pal: &Pal, deepness: f64) -> Color {
     pal.c(mix3(pal.water_shallow, pal.water_deep, smooth(t)))
 }
 
-// `detail` false builds the far variant: the same terrain and water, trees as the distant forest's two-cone shape, no rocks, no kerbs, dashes, doors or windows (houses are
-// plain boxes with roofs, roads asphalt only, airfields without their markings).
+// `detail` false builds the far variant: the same terrain, water and airfields, trees in a few faces of the same silhouette and mean
+// colour, rocks as four-sided pyramids, roads asphalt only (no kerbs or dashes). Houses are the same in both.
 pub fn build(seed: &Seed, cache: &mut Cache, look: &Look, pal: &Pal, cx: i32, cy: i32, detail: bool) -> Chunk {
     let ctx = Ctx::new(seed, cache, cx, cy);
     let ox = (cx as f64) * 1000.0;
@@ -200,7 +200,7 @@ pub fn build(seed: &Seed, cache: &mut Cache, look: &Look, pal: &Pal, cx: i32, cy
     town::add_roads(&mut b, &ctx, pal, &ch.hn, &mut lift, cx, cy, detail);
     town::add_organic_roads(&mut b, &ctx, pal, &ch.hn, &mut lift, cx, cy, detail);
     let mut obs: Vec<Obstacle> = Vec::new();
-    airfield::add_airfields(&mut b, &ctx, pal, &ch.hn, &mut lift, &mut obs, cx, cy, detail);
+    airfield::add_airfields(&mut b, &ctx, pal, &ch.hn, &mut lift, &mut obs, cx, cy);
     ch.lift = lift;
     town::add_buildings(&mut b, &ctx, pal, &mut obs, cx, cy);
     scatter::add_scatter(&mut b, &ctx, pal, &ch.hn, &mut obs, cx, cy, detail);
