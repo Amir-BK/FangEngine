@@ -29,6 +29,8 @@ pub const MAT_ENAMEL: u8 = 17; // glossy paint: the body of a car
 pub const MAT_INDOOR: u8 = 64; // added to a material: inside a house, where the light of the room falls on it instead of the sky's
 pub const MAT_PAINT: u8 = 16; // markings on a road: drawn plain, and they throw no shadow
 pub const MAT_GRASS: u8 = 18; // blades of ground cover: shaded as the ground under them
+// 20 to 31 are free (docs/design/round3.md says who may take which)
+pub const MAT_LIT: u8 = 32; // added to a material: it can give light of its own (a lamp's glass, a window with somebody at home)
 pub const MAT_LEAF: u8 = 19; // small leaves: ferns, reeds and the sprays on the near trees' crowns
 
 pub struct Batch {
