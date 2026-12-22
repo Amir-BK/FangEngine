@@ -16,6 +16,7 @@ fn main() {
         needs::golden();
         return;
     }
+    if loot::golden_asked() { return; } // `golden-loot`: the loot tables for tools/golden
     let mut c = harness::Check::new();
     sight::run(&mut c);
     foes::run(&mut c);
