@@ -1,0 +1,154 @@
+// island - checks island mode in survival: default on, toggling off/on, dry spawn, sea in all 8 directions,
+// multiple towns (including west of LAND_MIN_X) and an airfield inside the coast, mountains tapering to zero at
+// the shore, shallow surf walkable vs deep sea blocking, and farmap ocean height/water agreement.
+
+use worldgen::island;
+use worldgen::relief;
+use worldgen::roads::{town_at, LAND_MIN_X, OMT_F};
+use worldgen::water::{cos64, sin64};
+use worldgen::zones::{lake_for_region, REGION};
+use worldlib::chunk::WATER_Y;
+use worldlib::farmap::FarBaker;
+use worldlib::game::Game;
+use worldlib::obstacle::Obstacle;
+
+use crate::harness::{new_game, Check};
+
+const PI: f64 = 3.141592653589793;
+
+pub fn run(c: &mut Check) {
+    // 1. Default on in survival
+    let mut g = new_game();
+    c.line(g.world.island == island::DEFAULT_RADIUS && g.world.seed.island == island::DEFAULT_RADIUS, "survival enables island mode by default");
+
+    // 2. Toggle off and back on
+    g.set_island(0);
+    let off_ok = g.world.island == 0 && g.world.seed.island == 0;
+    g.set_island(island::DEFAULT_RADIUS);
+    let on_ok = g.world.island == island::DEFAULT_RADIUS && g.world.seed.island == island::DEFAULT_RADIUS;
+    c.line(off_ok && on_ok, "set_island toggles off and back on cleanly");
+
+    // 3. Spawn is dry land well inland
+    let spawn_cd = island::coast_dist(&g.world.seed, 0.0, 0.0);
+    let spawn_y = g.world.footing(0.0, 0.0);
+    c.line(spawn_cd > 100_000.0 && spawn_y >= 0.0, "spawn is dry land well inside the island coast");
+
+    // 4. Eight compass directions out at sea: underwater, empty chunks, no towns, no lakes
+    let mut sea_ok = true;
+    let seed = g.world.seed;
+    for k in 0..8 {
+        let ang = (k as f64) * PI * 0.25;
+        let ux = cos64(ang);
+        let uy = sin64(ang);
+        let sr = island::shore_radius(seed.sh, seed.island, ux, uy);
+        let sx = ux * (sr + 8000.0);
+        let sy = uy * (sr + 8000.0);
+        let cd = island::coast_dist(&seed, sx, sy);
+        if cd >= 0.0 {
+            sea_ok = false;
+        }
+        let cx = (sx / 1000.0).floor() as i32;
+        let cy = (sy / 1000.0).floor() as i32;
+        g.world.stream(cx, cy, 0, 0);
+        if g.world.surface(sx, sy) >= WATER_Y {
+            sea_ok = false;
+        }
+        if let Some(slot) = g.world.get(cx, cy) {
+            if !g.world.slots[slot].obs.is_empty() || !g.world.slots[slot].lots.is_empty() {
+                sea_ok = false;
+            }
+        } else {
+            sea_ok = false;
+        }
+        let rx = (sx / REGION).floor() as i32;
+        let ry = (sy / REGION).floor() as i32;
+        if lake_for_region(&seed, rx, ry).is_some() {
+            sea_ok = false;
+        }
+    }
+    let mut sea_towns = 0u32;
+    let mut island_towns = 0u32;
+    let mut west_town = false;
+    let mut q_mask = 0u32;
+    for ty in -7..8 {
+        for tx in -7..8 {
+            let t = town_at(&seed, tx, ty);
+            if !t.ok {
+                continue;
+            }
+            let x = (t.cx as f64) * OMT_F;
+            let y = (t.cy as f64) * OMT_F;
+            if island::coast_dist(&seed, x, y) < island::BEACH {
+                sea_towns += 1;
+            } else {
+                island_towns += 1;
+                if x < LAND_MIN_X {
+                    west_town = true;
+                }
+                let qx = if x >= 0.0 { 1 } else { 0 };
+                let qy = if y >= 0.0 { 2 } else { 0 };
+                q_mask |= 1 << (qx + qy);
+            }
+        }
+    }
+    c.line(sea_ok && sea_towns == 0, "all 8 sea directions are empty ocean with no towns or lakes");
+    c.line(island_towns >= 6 && q_mask == 15 && west_town, "multiple towns across all quadrants including west of LAND_MIN_X");
+
+    // 5. At least one airfield on the island
+    let af_ok = match g.world.airfield_near(0.0, 0.0) {
+        Some(af) => af.ok && island::coast_dist(&seed, af.cx, af.cy) > island::BEACH,
+        None => false,
+    };
+    c.line(af_ok, "airfield places cleanly on the island");
+
+    // 6. Relief mountains inside the island, strictly zero at coast and sea
+    let mut rg = Game::with_options(6, true, true, true);
+    rg.enable_survival();
+    let rseed = rg.world.seed;
+    let mut max_h = 0.0f64;
+    let mut coast_zero = true;
+    for k in 0..16 {
+        let ang = (k as f64) * PI * 0.125;
+        let ux = cos64(ang);
+        let uy = sin64(ang);
+        let sr = island::shore_radius(rseed.sh, rseed.island, ux, uy);
+        let mut d = 35_000.0;
+        while d < sr - 20_000.0 {
+            let h = relief::height(&rseed, ux * d, uy * d);
+            if h > max_h {
+                max_h = h;
+            }
+            d += 8000.0;
+        }
+        for off in [-8000.0, 0.0, 5000.0] {
+            let px = ux * (sr - off);
+            let py = uy * (sr - off);
+            if relief::height(&rseed, px, py) != 0.0 {
+                coast_zero = false;
+            }
+        }
+    }
+    c.line(max_h > 500.0 && coast_zero, "island relief has interior mountains and zero height at coast and sea");
+
+    // 7. Shallow surf is walkable; deep sea pushes back
+    let esr = island::shore_radius(seed.sh, seed.island, 1.0, 0.0);
+    let mut scratch: Vec<Obstacle> = Vec::new();
+    let mut wx = esr + 200.0;
+    let mut wy = 0.0;
+    let surf_hit = g.world.collide_circle(&mut wx, &mut wy, 12.0, WATER_Y - 5.0, &mut scratch);
+    let mut dx = esr + 1200.0;
+    let mut dy = 0.0;
+    let deep_hit = g.world.collide_circle(&mut dx, &mut dy, 12.0, WATER_Y - 5.0, &mut scratch);
+    c.line(!surf_hit && deep_hit && dx < esr + island::DEEP_STOP, "shallow surf allows wading and deep sea blocks walkers");
+
+    // 8. Far map agrees: ocean is WATER_Y, inland is >= 0.0
+    let mut baker = FarBaker::new();
+    baker.bake_now(&g.world.pal, &seed, 0.0, 0.0);
+    let sea_g = baker.front.ground_at(esr + 12_000.0, 0.0);
+    let land_g = baker.front.ground_at(0.0, 0.0);
+    let far_ok = match (sea_g, land_g) {
+        (Some(sg), Some(lg)) => (sg.h - WATER_Y).abs() < 0.01 && lg.h >= 0.0,
+        _ => false,
+    };
+    c.line(far_ok, "far map reports WATER_Y at sea and non-negative height inland");
+}

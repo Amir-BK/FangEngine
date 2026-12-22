@@ -26,7 +26,7 @@ row([...letters('QWERTYUIOP'), 'BracketLeft', 'BracketRight'], 'qwertyuiop[]');
 row([...letters('ASDFGHJKL'), 'Semicolon', 'Quote'], "asdfghjkl;'");
 row([...letters('ZXCVBNM'), 'Comma', 'Period', 'Slash'], 'zxcvbnm,./');
 
-export const RECORD_BYTES = 168;
+export const RECORD_BYTES = 184;
 // With Ctrl held (throttle down) only these go on to the game, as in bridge/index.html: every other Ctrl+key (reload, close, ...)
 // stays the browser's.
 const CTRL_KEYS = new Set(['ControlLeft', 'ControlRight', 'ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Space', 'ShiftLeft', 'ShiftRight']);
@@ -36,9 +36,14 @@ const WHEEL_NOTCH = 100; // pixels of deltaY to a notch
 
 export function createInput() {
   const held = new Set(); // event.code of the keys that are down
+  const tapped = new Set(); // those that went down since the last write: a tap within one slow frame still counts
+  let clicked = 0; // the same for the buttons
   let buttons = 0, dx = 0, dy = 0, wheel = 0, wheelPart = 0;
   let typed = [];
   let locked = false, pending = false; // pointer lock: had, or asked for
+  let letting = false; // the program itself lets the lock go
+  let escaped = false; // an Escape that only the browser saw
+  let cursor = [0, 0]; // on the canvas, in its pixels
   let canvas = null;
 
   const input = {
@@ -50,6 +55,7 @@ export function createInput() {
 
     keyDown(code, { shift = false, repeat = false } = {}) {
       held.add(code);
+      if (!repeat) tapped.add(code);
       let c = TYPED[code];
       if (c === undefined || typed.length >= MOST_TYPED || held.has('ControlLeft') || held.has('ControlRight')) return;
       if (shift && code === 'Semicolon') c = 0x3a;
@@ -66,6 +72,7 @@ export function createInput() {
     button(button, down) {
       const mask = [1, 4, 2][button] ?? 0;
       buttons = down ? buttons | mask : buttons & ~mask;
+      if (down) clicked |= mask;
     },
     // motion is look while the lock is had, or the right button is down
     move(x, y) {
@@ -87,18 +94,23 @@ export function createInput() {
     },
     releaseAll() {
       held.clear();
-      buttons = 0;
+      tapped.clear();
+      buttons = clicked = 0;
     },
 
     // Fills the Record at `ptr`; what has accumulated (motion, wheel, typed) starts again.
     write(buffer, ptr, width, height) {
       const view = new DataView(buffer, ptr >>> 0, RECORD_BYTES);
       let keys = 0n;
-      for (const code of held) keys |= KEYS[code] ?? 0n;
+      for (const code of [...held, ...tapped]) keys |= KEYS[code] ?? 0n;
+      tapped.clear();
+      if (escaped) keys |= KEYS.Escape;
+      escaped = false;
       const characters = typed.splice(0, PER_RECORD);
       const x = Math.trunc(dx), y = Math.trunc(dy);
       view.setBigUint64(0, keys, true);
-      view.setUint32(8, buttons, true);
+      view.setUint32(8, buttons | clicked, true);
+      clicked = 0;
       view.setInt32(12, x, true);
       view.setInt32(16, y, true);
       view.setInt32(20, wheel, true);
@@ -107,6 +119,10 @@ export function createInput() {
       view.setUint32(32, input.captured ? 1 : 0, true);
       view.setUint32(36, characters.length, true);
       for (let i = 0; i < PER_RECORD; i++) view.setUint32(40 + 4 * i, characters[i] ?? 0, true);
+      view.setInt32(168, cursor[0], true);
+      view.setInt32(172, cursor[1], true);
+      view.setUint32(176, globalThis.document?.fullscreenElement ? 1 : 0, true);
+      view.setUint32(180, 0, true);
       dx -= x;
       dy -= y;
       wheel = 0;
@@ -117,8 +133,27 @@ export function createInput() {
       if (on) lock();
       else {
         pending = false;
+        letting = locked;
         if (locked) document.exitPointerLock();
       }
+    },
+    // the same for full screen (import "fang" "fullscreen"); refused without a gesture, as at the start of a visit
+    fullscreen(on) {
+      if (on) document.documentElement.requestFullscreen().catch(() => {});
+      else if (document.fullscreenElement) document.exitFullscreen();
+    },
+    // the lock came or went; when neither the program nor another window took it, the user pressed Escape, and only the browser saw that
+    lockChanged(now, focused) {
+      if (locked && !now && !letting && focused) escaped = true;
+      locked = now;
+      pending = false;
+      letting = false;
+      input.onLock(locked);
+    },
+    // clientX and clientY of a mouse event on a canvas that fills the page
+    point(x, y) {
+      const scale = canvas ? canvas.width / Math.max(1, canvas.clientWidth) : 1;
+      cursor = [Math.round(x * scale), Math.round(y * scale)];
     },
 
     // Listens to the page. `gesture` is called on every click and key press (the sound may start then).
@@ -136,12 +171,14 @@ export function createInput() {
       canvas.addEventListener('mousedown', (e) => {
         e.preventDefault();
         gesture();
+        input.point(e.clientX, e.clientY);
         input.button(e.button, true);
-        // the lock needs the gesture, so it is asked for here; the program sees the click with `captured` still its own and swallows it
-        if (e.button === 0) lock();
       });
       addEventListener('mouseup', (e) => input.button(e.button, false));
-      addEventListener('mousemove', (e) => input.move(e.movementX, e.movementY));
+      addEventListener('mousemove', (e) => {
+        if (!locked) input.point(e.clientX, e.clientY);
+        input.move(e.movementX, e.movementY);
+      });
       canvas.addEventListener('wheel', (e) => {
         e.preventDefault();
         input.wheel(e.deltaY * (e.deltaMode === 1 ? WHEEL_NOTCH / 3 : e.deltaMode === 2 ? WHEEL_NOTCH : 1));
@@ -149,9 +186,7 @@ export function createInput() {
       canvas.addEventListener('contextmenu', (e) => e.preventDefault());
       addEventListener('blur', () => input.releaseAll());
       document.addEventListener('pointerlockchange', () => {
-        locked = document.pointerLockElement === canvas;
-        pending = false;
-        input.onLock(locked);
+        input.lockChanged(document.pointerLockElement === canvas, document.hasFocus());
       });
       document.addEventListener('pointerlockerror', () => (pending = false));
     },

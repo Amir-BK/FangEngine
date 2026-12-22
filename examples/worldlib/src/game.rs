@@ -76,12 +76,13 @@ pub struct Cam {
 }
 
 // Where a seed starts: seed 0 at the spawn, the others at the first town in a desert or swamp (else any town) near the origin.
-fn start_point(idx: usize, name: &str, relief: bool) -> (f64, f64) {
+fn start_point(idx: usize, name: &str, relief: bool, island: u32) -> (f64, f64) {
     if idx == 0 {
         return (0.0, 0.0);
     }
     let mut seed = worldgen::hash::Seed::new(name);
     seed.relief = relief;
+    seed.island = island;
     let mut any_x = 0.0;
     let mut any_y = 0.0;
     let mut have_any = false;
@@ -116,7 +117,7 @@ fn start_point(idx: usize, name: &str, relief: bool) -> (f64, f64) {
 fn begin_seed(world: &mut World, cam: &mut Cam, ch: &mut Character, boom: &mut Boom, idx: usize) {
     let name = SEEDS[idx];
     world.set_seed(name, idx);
-    let p = start_point(idx, name, world.relief);
+    let p = start_point(idx, name, world.relief, world.island);
     cam.x = p.0;
     cam.y = p.1;
     cam.yaw = 0.0;
@@ -142,6 +143,7 @@ pub struct Game {
     pub cars: Option<Cars>,     // the cars (cars.rs); present with FANG_CARS=1 (enable_cars)
     pub traffic: Option<Traffic>, // the other aeroplanes (traffic.rs); None unless set_traffic asked for some
     pub editor: Editor,           // the edit file as the console changes it (editor.rs)
+    island_choice: Option<u32>,   // explicit host choice for island radius (None lets enable_survival default it on)
     pub pointer: Pointer,         // edit mode: aim and click (pointer.rs); off until F2
     pub alt_cap: f64, // the free-fly camera goes no higher than this, game units
     pub host_streams: bool, // the host builds the chunks beyond the 3 x 3 itself (a timed loop, world.build_next); update() builds none
@@ -203,6 +205,7 @@ impl Game {
             cars: None,
             traffic: None,
             editor: Editor::new(),
+            island_choice: None,
             pointer: Pointer::new(),
             alt_cap: 14000.0,
             host_streams: false,
@@ -270,15 +273,42 @@ impl Game {
         self.cars = Some(Cars::new());
     }
 
-    // FANG_SURVIVAL=1: the survival game, with houses one can walk into and cars. The player is put on foot where the camera is.
+    // Island mode: 0 turns it off; non-zero clamps to [MIN_RADIUS, MAX_RADIUS] game units.
+    pub fn set_island(&mut self, radius: u32) {
+        let r = if radius == 0 { 0 } else { radius.max(worldgen::island::MIN_RADIUS).min(worldgen::island::MAX_RADIUS) };
+        self.island_choice = Some(r);
+        if self.world.island != r {
+            self.world.set_island(r);
+            let ccx = (self.cam.x / 1000.0).floor() as i32;
+            let ccy = (self.cam.y / 1000.0).floor() as i32;
+            self.world.stream(ccx, ccy, 3, 0);
+            if self.char_mode {
+                self.ch.ground(&self.world);
+            }
+        }
+    }
+
+    // FANG_SURVIVAL=1: the survival game, with houses one can walk into, cars, and island mode on by default. The player is put on foot where the camera is.
     // Call it last, after the other switches.
     pub fn enable_survival(&mut self) {
+        let mut island_changed = false;
+        if self.island_choice.is_none() && self.world.island == 0 {
+            self.world.set_island(worldgen::island::DEFAULT_RADIUS);
+            island_changed = true;
+        }
         if !self.world.houses || !self.world.doors.worked || !self.world.seed.civic {
             self.world.seed.civic = true;
             // doors work here (doors.rs)
             self.world.doors.worked = true;
             self.world.doors.full = survival::door::HP;
             self.enable_houses();
+        } else if island_changed {
+            let ccx = (self.cam.x / 1000.0).floor() as i32;
+            let ccy = (self.cam.y / 1000.0).floor() as i32;
+            self.world.stream(ccx, ccy, 3, 0);
+            if self.char_mode {
+                self.ch.ground(&self.world);
+            }
         }
         if self.cars.is_none() {
             self.enable_cars();
@@ -410,7 +440,7 @@ impl Game {
 
     // Where this seed starts.
     pub fn start_place(&self) -> (f64, f64) {
-        start_point(self.world.seed_idx, SEEDS[self.world.seed_idx], self.world.relief)
+        start_point(self.world.seed_idx, SEEDS[self.world.seed_idx], self.world.relief, self.world.island)
     }
 
     // The towns around the player, nearest first: the distance and the middle of each, game units.
@@ -1314,7 +1344,7 @@ impl Game {
             }
         }
         if self.in_helicopter() {
-            push_label(out, 8 * s, height - 12 * s, s, "WASD MOVE  Q/E TURN  SHIFT/CTRL CLIMB/DESCEND  V VIEW  F EXIT");
+            push_label(out, 8 * s, height - 12 * s, s, "W/S A/D CYCLIC  Q/E PEDALS  SHIFT/CTRL COLLECTIVE  B AUTO-HOVER  V VIEW  F EXIT");
         } else if aboard {
             push_label(out, 8 * s, height - 12 * s, s, "W/S PITCH  A/D ROLL  Q/E RUDDER  SHIFT/CTRL THROTTLE  SPACE BRAKES  R FLAPS  V VIEW  B ASSIST  F EXIT");
         } else if driving {
@@ -1426,9 +1456,42 @@ fn flight_hud(f: &Flight, width: i32, height: i32, s: i32, out: &mut Vec<HudText
     x = push_label(out, x, y1, s, "G");
     push_value_text(out, x, y1, s, &flight::tenths(rd.g_load));
     if f.helicopter.is_some() && !f.plane.crashed() {
-        let x = push_label(out, 8 * s, y2, s, "ROTOR RPM");
-        let x = push_value(out, x, y2, s, round_i32(rd.rpm));
-        push_label(out, x, y2, s, if rd.rpm < 315.0 { "STARTING" } else if rd.on_ground { "SHIFT TO LIFT" } else { "RELEASE TO HOVER" });
+        let mut x2 = push_label(out, 8 * s, y2, s, "COL");
+        if let Some(h) = f.plane.heli {
+            x2 = push_value(out, x2, y2, s, round_i32(h.collective * 100.0));
+            x2 = push_label(out, x2, y2, s, "TRQ");
+            x2 = push_value(out, x2, y2, s, round_i32(h.torque * 100.0));
+            x2 = push_label(out, x2, y2, s, "RPM");
+            x2 = push_value(out, x2, y2, s, round_i32(rd.rpm));
+            if h.auto_hover {
+                x2 = push_label(out, x2, y2, s, "AUTO-HOVER");
+            }
+            if h.ige > 0.35 && !rd.on_ground {
+                x2 = push_label(out, x2, y2, s, "IGE");
+            }
+            if h.etl > 0.6 {
+                x2 = push_label(out, x2, y2, s, "ETL");
+            }
+            if h.vrs > 0.25 {
+                out.push(HudText { x: x2 + s, y: y2 + s, scale: s, color: shadow(), text: "VRS".to_string() });
+                out.push(HudText { x: x2, y: y2, scale: s, color: Color::rgb(255, 70, 60), text: "VRS".to_string() });
+                x2 += font::text_width("VRS", s) + 6 * s;
+            }
+            if rd.rpm < flightlib::helicopter::MIN_FLY_RPM {
+                x2 = push_label(out, x2, y2, s, "STARTING");
+            } else if rd.on_ground {
+                x2 = push_label(out, x2, y2, s, "SHIFT TO LIFT");
+            }
+        } else {
+            x2 = push_label(out, x2, y2, s, "RPM");
+            x2 = push_value(out, x2, y2, s, round_i32(rd.rpm));
+        }
+        let cam = match f.cam_kind {
+            CameraKind::Chase => "CHASE",
+            CameraKind::Cockpit => "COCKPIT",
+            CameraKind::FlyBy => "FLY-BY",
+        };
+        push_label(out, x2, y2, s, cam);
         return;
     }
     let mut x2 = push_label(out, 8 * s, y2, s, "THR");

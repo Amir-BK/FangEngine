@@ -35,6 +35,7 @@
 // around every settlement by direct sampling (24 rays of 100 units' step) and fails if one is where the height is above 0 or closer than 600
 // units.
 
+use crate::island;
 use crate::noise::{clamp01, smooth, vnoise_t, vnoise_t_d};
 use crate::hash::Seed;
 
@@ -61,6 +62,17 @@ pub const TOWN_MARGIN: f64 = 1200.0; // no town this close to a range, besides t
 pub const ROAD_MARGIN: f64 = 3000.0; // no connector road this close
 pub const LAKE_MARGIN: f64 = 1700.0; // no lake (its radius plus this) this close
 pub const AIR_MARGIN: f64 = 30000.0; // no airfield centre this close (0.9 km: the circuit is flown 80 m above the ground, 800 m beside the runway, and the foot of a range rises slowly)
+pub const ISLAND_LONG: f64 = 160000.0; // island mountain layer: scaled to fit inside a survival island
+pub const ISLAND_WARP_WL: f64 = 75000.0;
+pub const ISLAND_WARP_AMP: f64 = 18000.0;
+pub const ISLAND_RC_MAX: f64 = 42000.0;
+pub const ISLAND_SLOW: f64 = 200000.0;
+pub const ISLAND_W_LO: f64 = 0.25;
+pub const ISLAND_HMAX: f64 = 22000.0; // ~660 m peaks on the island
+pub const ISLAND_AMP_WL: f64 = 110000.0;
+pub const ISLAND_COAST_CLEAR: f64 = 12000.0; // ~360 m inland: mountain height is strictly 0 at coast and beaches
+pub const ISLAND_COAST_RAMP: f64 = 42000.0;
+pub const ISLAND_AIR_MARGIN: f64 = 14000.0;
 const DH: f64 = 300.0; // the step of the numerical gradient of the excess
 const GMIN: f64 = 0.5; // the estimate of the distance does not trust a gradient of the excess smaller than this
 
@@ -189,12 +201,122 @@ pub fn range_dist_at(sh: u32, x: f64, y: f64) -> f64 {
 }
 
 pub fn height(seed: &Seed, x: f64, y: f64) -> f64 {
-    height_at(seed.sh, x, y)
+    if seed.island == 0 {
+        return height_at(seed.sh, x, y);
+    }
+    height_island(seed, x, y)
+}
+
+// Island mountain envelope: 0 inside the spawn clearing and near/beyond the coast, rising smoothly to 1 inland.
+fn island_spawn_clear(seed: &Seed) -> (f64, f64) {
+    let r_lim = island::land_radius(seed.island);
+    let clear = (r_lim * 0.14).min(28000.0);
+    let ramp = (r_lim * 0.18).min(38000.0);
+    (clear, ramp)
+}
+
+fn island_envelope(seed: &Seed, x: f64, y: f64) -> f64 {
+    let (clear, ramp) = island_spawn_clear(seed);
+    let sp = smooth(clamp01(((x * x + y * y).sqrt() - clear) / ramp));
+    if sp <= 0.0 {
+        return 0.0;
+    }
+    let cd = island::coast_dist(seed, x, y);
+    let co = smooth(clamp01((cd - ISLAND_COAST_CLEAR) / ISLAND_COAST_RAMP));
+    sp * co
+}
+
+fn layout_island(sh: u32, x: f64, y: f64) -> [f64; 3] {
+    let na = vnoise_t_d(sh, 0x7e30, x, y, ISLAND_WARP_WL);
+    let nb = vnoise_t_d(sh, 0x7e31, x + 21000.0, y - 9000.0, ISLAND_WARP_WL);
+    let a2 = 2.0 * ISLAND_WARP_AMP;
+    let u = x + ISLAND_WARP_AMP * (2.0 * na[0] - 1.0);
+    let v = y + ISLAND_WARP_AMP * (2.0 * nb[0] - 1.0);
+    let ng = vnoise_t_d(sh, 0x7e1f, u, v, ISLAND_LONG);
+    let gu = 2.0 * ng[1];
+    let gv = 2.0 * ng[2];
+    let gx = gu * (1.0 + a2 * na[1]) + gv * (a2 * nb[1]);
+    let gy = gu * (a2 * na[2]) + gv * (1.0 + a2 * nb[2]);
+    let g = 2.0 * ng[0] - 1.0;
+    [g.abs() / (gx * gx + gy * gy + G0 * G0).sqrt(), u, v]
+}
+
+fn field_island(seed: &Seed, x: f64, y: f64) -> [f64; 2] {
+    let s = island_envelope(seed, x, y);
+    if s <= 0.0 {
+        return [1.0e9, 0.0];
+    }
+    let l = layout_island(seed.sh, x, y);
+    let t = (vnoise_t(seed.sh, 0x7e20, l[1], l[2], ISLAND_SLOW) - ISLAND_W_LO) / W_SPAN;
+    if t < 0.0 {
+        return [l[0], ISLAND_RC_MAX * s * t];
+    }
+    [l[0], ISLAND_RC_MAX * s * smooth(clamp01(t))]
+}
+
+fn height_island(seed: &Seed, x: f64, y: f64) -> f64 {
+    let s = island_envelope(seed, x, y);
+    if s <= 0.0 {
+        return 0.0;
+    }
+    let l = layout_island(seed.sh, x, y);
+    if l[0] >= ISLAND_RC_MAX * s {
+        return 0.0;
+    }
+    let rc = ISLAND_RC_MAX * s * smooth(clamp01((vnoise_t(seed.sh, 0x7e20, l[1], l[2], ISLAND_SLOW) - ISLAND_W_LO) / W_SPAN));
+    if l[0] >= rc {
+        return 0.0;
+    }
+    let q = 1.0 - l[0] / rc;
+    let sq = q.sqrt();
+    let amp = AMP_LO + (1.0 - AMP_LO) * vnoise_t(seed.sh, 0x7e21, l[1], l[2], ISLAND_AMP_WL);
+    let r = ridges(seed.sh, l[1], l[2]);
+    let rr = (rc / ISLAND_RC_MAX).sqrt();
+    ISLAND_HMAX * amp * rr * rr.sqrt() * q * sq * sq.sqrt() * (DMIN + (1.0 - DMIN) * r)
+}
+
+// Seed-aware slope of the mountain layer (delegates to slope_at when island mode is off).
+pub fn slope(seed: &Seed, x: f64, y: f64) -> f64 {
+    if seed.island == 0 {
+        return slope_at(seed.sh, x, y);
+    }
+    if height_island(seed, x, y) <= 0.0 {
+        return -1.0;
+    }
+    let gx = (height_island(seed, x + 100.0, y) - height_island(seed, x - 100.0, y)) / 200.0;
+    let gy = (height_island(seed, x, y + 100.0) - height_island(seed, x, y - 100.0)) / 200.0;
+    (gx * gx + gy * gy).sqrt()
+}
+
+// Seed-aware distance to the nearest mountain footprint (delegates to range_dist_at when island mode is off).
+pub fn range_dist(seed: &Seed, x: f64, y: f64) -> f64 {
+    if seed.island == 0 {
+        return range_dist_at(seed.sh, x, y);
+    }
+    let (clear, _) = island_spawn_clear(seed);
+    let r = (x * x + y * y).sqrt();
+    if r < clear {
+        return clear - r;
+    }
+    let cd = island::coast_dist(seed, x, y);
+    if cd <= ISLAND_COAST_CLEAR {
+        return (ISLAND_COAST_CLEAR - cd) + 1000.0;
+    }
+    let f0 = field_island(seed, x, y);
+    let e = f0[0] - f0[1];
+    if e <= 0.0 {
+        return 0.0;
+    }
+    let fx = field_island(seed, x + DH, y);
+    let fy = field_island(seed, x, y + DH);
+    let dx = (fx[0] - fx[1] - e) / DH;
+    let dy = (fy[0] - fy[1] - e) / DH;
+    e / (dx * dx + dy * dy).sqrt().max(GMIN)
 }
 
 // True when a point is closer than `margin` to a footprint (always false with the switch off).
 pub fn range_near(seed: &Seed, x: f64, y: f64, margin: f64) -> bool {
-    seed.relief && range_dist_at(seed.sh, x, y) < margin
+    seed.relief && range_dist(seed, x, y) < margin
 }
 
 // True when a straight run (world units) comes closer than `margin` to a footprint (sampled every 1500 units).
@@ -206,7 +328,7 @@ pub fn run_near(seed: &Seed, x0: f64, y0: f64, x1: f64, y1: f64, margin: f64) ->
     let steps = ((len / 1500.0).ceil() as i32).max(1);
     for s in 0..(steps + 1) {
         let f = (s as f64) / (steps as f64);
-        if range_dist_at(seed.sh, x0 + (x1 - x0) * f, y0 + (y1 - y0) * f) < margin {
+        if range_dist(seed, x0 + (x1 - x0) * f, y0 + (y1 - y0) * f) < margin {
             return true;
         }
     }

@@ -34,12 +34,18 @@ struct Names {
     once: f32, // seconds it lasts, of one that is played once
 }
 
+#[cfg(not(target_arch = "wasm32"))]
+enum AudioCmd {
+    Heard(Vec<Heard>),
+    Volume(f32),
+}
+
 enum Player {
     #[cfg(not(target_arch = "wasm32"))]
-    Thread { to: Sender<Vec<Heard>>, thread: JoinHandle<()> },
+    Thread { to: Sender<AudioCmd>, thread: JoinHandle<()> },
     #[cfg(target_arch = "wasm32")]
     Page { mixer: Mixer, device: fangsound::Device },
-    Here { mixer: Mixer, owed: f64, kept: Vec<i16>, file: Option<String> },
+    Here { mixer: Mixer, owed: f64, kept: Vec<i16>, file: Option<String>, volume: f32 },
 }
 
 pub struct Sound {
@@ -91,8 +97,8 @@ fn load(mixer: &mut Mixer, names: &mut Vec<Names>) -> Result<(), String> {
 
 // The thread: as many samples as the device wants, until the other end of the channel is gone.
 #[cfg(not(target_arch = "wasm32"))]
-fn play(mut mixer: Mixer, lists: Receiver<Vec<Heard>>, hidden: bool) {
-    let mut device = match fangsound::Device::open_stereo(hidden) {
+fn play(mut mixer: Mixer, lists: Receiver<AudioCmd>, hidden: bool, initial_vol: Option<f32>) {
+    let mut device = match fangsound::Device::open_stereo_with_volume(hidden, initial_vol) {
         Some(d) => d,
         None => return,
     };
@@ -100,7 +106,8 @@ fn play(mut mixer: Mixer, lists: Receiver<Vec<Heard>>, hidden: bool) {
     loop {
         loop {
             match lists.try_recv() {
-                Ok(l) => mixer.hear(&l),
+                Ok(AudioCmd::Heard(l)) => mixer.hear(&l),
+                Ok(AudioCmd::Volume(v)) => device.set_volume(v),
                 Err(TryRecvError::Empty) => break,
                 Err(TryRecvError::Disconnected) => return,
             }
@@ -120,14 +127,14 @@ fn play(mut mixer: Mixer, lists: Receiver<Vec<Heard>>, hidden: bool) {
 
 // The player of a window.
 #[cfg(not(target_arch = "wasm32"))]
-fn window_player(mixer: Mixer, hidden: bool) -> Option<Player> {
+fn window_player(mixer: Mixer, hidden: bool, volume: Option<f32>) -> Option<Player> {
     let (to, lists) = channel();
-    Some(Player::Thread { to: to, thread: std::thread::spawn(move || play(mixer, lists, hidden)) })
+    Some(Player::Thread { to: to, thread: std::thread::spawn(move || play(mixer, lists, hidden, volume)) })
 }
 
 #[cfg(target_arch = "wasm32")]
-fn window_player(mixer: Mixer, hidden: bool) -> Option<Player> {
-    match fangsound::Device::open_stereo(hidden) {
+fn window_player(mixer: Mixer, hidden: bool, volume: Option<f32>) -> Option<Player> {
+    match fangsound::Device::open_stereo_with_volume(hidden, volume) {
         Some(device) => Some(Player::Page { mixer: mixer, device: device }),
         None => None,
     }
@@ -155,10 +162,53 @@ impl Sound {
             return s;
         }
         s.player = match window {
-            Some(hidden) => window_player(mixer, hidden),
-            None => Some(Player::Here { mixer: mixer, owed: 0.0, kept: Vec::new(), file: std::env::var("FANG_VK_SOUND_WAV").ok() }),
+            Some(hidden) => window_player(mixer, hidden, None),
+            None => Some(Player::Here { mixer: mixer, owed: 0.0, kept: Vec::new(), file: std::env::var("FANG_VK_SOUND_WAV").ok(), volume: 1.0 }),
         };
         s
+    }
+
+    // Window mode initializer with explicit enable & initial volume (0..1) so sound can be toggled/adjusted live.
+    pub fn new_with(window: Option<bool>, enabled: bool, volume: f32) -> Sound {
+        let mut s = Sound { player: None, names: Vec::new(), emitters: Vec::new(), once: Once::new(), log: on("FANG_VK_SOUND_LOG"), since: 0.0, seconds: 0.0 };
+        let initial = if enabled { volume.max(0.0).min(1.0) } else { 0.0 };
+        if window.is_none() && !enabled {
+            return s;
+        }
+        let mut mixer = Mixer::new();
+        if let Err(e) = load(&mut mixer, &mut s.names) {
+            if enabled {
+                eprintln!("worldvk: no sound: {}", e);
+            }
+            return s;
+        }
+        s.player = match window {
+            Some(hidden) => window_player(mixer, hidden, Some(initial)),
+            None => Some(Player::Here { mixer: mixer, owed: 0.0, kept: Vec::new(), file: std::env::var("FANG_VK_SOUND_WAV").ok(), volume: initial }),
+        };
+        s
+    }
+
+    // Live volume/mute update.
+    pub fn set_volume(&mut self, enabled: bool, volume: f32) {
+        let v = if enabled { volume.max(0.0).min(1.0) } else { 0.0 };
+        let gone = match self.player.as_mut() {
+            #[cfg(not(target_arch = "wasm32"))]
+            Some(Player::Thread { to, .. }) => to.send(AudioCmd::Volume(v)).is_err(),
+            #[cfg(target_arch = "wasm32")]
+            Some(Player::Page { device, .. }) => {
+                device.set_volume(v);
+                false
+            }
+            Some(Player::Here { volume: cur, .. }) => {
+                *cur = v;
+                false
+            }
+            None => false,
+        };
+        if gone {
+            self.player = None;
+        }
     }
 
     fn heard(&self, right: Vec3) -> Vec<Heard> {
@@ -211,7 +261,7 @@ impl Sound {
         let mut gone = false;
         match self.player.as_mut() {
             #[cfg(not(target_arch = "wasm32"))]
-            Some(Player::Thread { to, .. }) => gone = to.send(list).is_err(), // no device, or it was unplugged
+            Some(Player::Thread { to, .. }) => gone = to.send(AudioCmd::Heard(list)).is_err(), // no device, or it was unplugged
             #[cfg(target_arch = "wasm32")]
             Some(Player::Page { mixer, device }) => {
                 mixer.hear(&list);
@@ -224,13 +274,19 @@ impl Sound {
                     None => gone = true,
                 }
             }
-            Some(Player::Here { mixer, owed, kept, file }) => {
+            Some(Player::Here { mixer, owed, kept, file, volume }) => {
                 mixer.hear(&list);
                 *owed += (dt as f64) * (RATE as f64);
                 let n = *owed as usize;
                 *owed -= n as f64;
                 let mut samples = vec![0i16; 2 * n];
                 mixer.render(&mut samples);
+                if *volume < 0.999 {
+                    let g = (*volume * 256.0 + 0.5) as i32;
+                    for i in 0..samples.len() {
+                        samples[i] = ((samples[i] as i32) * g / 256) as i16;
+                    }
+                }
                 if file.is_some() {
                     kept.extend_from_slice(&samples);
                 }

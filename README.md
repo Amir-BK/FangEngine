@@ -7,16 +7,46 @@ Rust-like, dependently-typed language: a software 3D rasterizer, a Vulkan backen
 procedural world to walk, drive and fly through. It was built by AI agents, so everything in it can be
 run from a script and checked from text, without anybody looking at a screen.
 
+**Nearly all of it is Rust source that the Rattle compiler also accepts, and the Windows program is built by
+`rustc`, not by Rattle:** see [Is it Rattle or Rust?](#is-it-rattle-or-rust)
+
 ![A street in a generated town, on the Vulkan backend](docs/top-street.jpg)
 ![The An-2 on its circuit, under volumetric clouds](docs/top-flight.jpg)
 ![The same flight at dusk](docs/top-dusk.jpg)
 
+## Is it Rattle or Rust?
+
+Both. Rattle has two dialects, and this repository is almost entirely in the one that is also Rust:
+
+- **The Rust dialect (`.rs` files): about 280 files, all of the engine and the games.** This is ordinary Rust, kept to
+  what both compilers take. Rattle can prove such a file memory-safe, but the file cannot hold a contract.
+- **Plain Rattle (`.rt` files, with proofs in `.antt` files): one small crate, [`examples/rules/`](#proved-gameplay-rules-examplesrules).**
+  This is the language with contracts and proofs of behaviour, and `rustc` cannot build it. The games do not use this crate yet.
+
+What you run depends on the compiler that built it:
+
+| Program | Built by | Proof |
+|---|---|---|
+| Linux, `tools/prove.sh` | Rattle | Memory safety: the engine, the libraries and the programs that script lists |
+| Linux, `tools/build.sh` and `tools/build-vk.sh` | Rattle | None checked in these builds |
+| Linux, `tools/build-rustc.sh` and `tools/build-vk-rustc.sh` | `rustc` | None |
+| **Windows**, `tools/build-vk-win.sh` (what `tools\play.cmd` and `tools\survive.cmd` start) | **`rustc`** | **None** |
+
+- **Why Windows is `rustc`.** The official Rattle compiler only targets x86-64 Linux. A proof is about the program that Rattle
+  builds, so it does not carry over to the Windows program, though most of the source is the same.
+- **Never proved:** the Vulkan backend (`fangvk/`), the sound output (`fangsound/`), `rattlib-vk/`, the programs that open a
+  window with them (`worldvk`, `rollervk`, `picturesvk`), and a few development tools (`civiccheck`, `reliefcheck`, `farhousecheck`,
+  `furnishview`, `tourscript`). The Rattle compiler does build all of these for Linux.
+- **Not accepted by Rattle as they are:** the three Windows-only files (`fangvk/src/window_win.rs`, `fangvk/src/win32.rs` and
+  `fangsound/src/winmm.rs`, about 1,600 lines). They use `extern "system"`, `#[link]` and `read_volatile`, which the compiler
+  refuses at the commit we use. On Linux `#[cfg(windows)]` leaves them out, so Rattle never sees them.
+
 ## What it does now
 
-- **One source, two compilers.** The code is Rattle's Rust dialect. The Rattle compiler and `rustc`
-  build it unchanged and give byte-identical frames on scripted runs.
-- **Proved.** Everything except the Vulkan backend and the Windows sound output is proved memory-safe by
-  Rattle with no annotations.
+- **One source, two compilers.** Apart from those three Windows files and `examples/rules/`, the Rattle compiler and `rustc`
+  build the same code unchanged and give byte-identical frames on scripted runs.
+- **Proved, on Linux.** Rattle proves the engine, the world and the game rules memory-safe with no annotations; the Vulkan
+  and sound code and the Windows program are not proved.
   One crate goes further and proves gameplay rules with contracts ([below](#proved-gameplay-rules-examplesrules)).
 - **An endless world from a seed:** terrain, three biomes, lakes, towns on a road network, mountain
   ranges, airfields. Much of the generator is ported from a JavaScript game, and the ported parts are
@@ -32,7 +62,7 @@ run from a script and checked from text, without anybody looking at a screen.
 - **Other examples:** 3D asteroids playable in a browser, and 2D lighting with radiance cascades.
 
 Most of the newer features are behind switches and off by default; each section below names its
-switch. To play the survival game on Windows: `tools\survive.cmd` ([Survival](#survival)). To try the rest: `tools\fly.cmd FANG_VK_LOOK=1 FANG_VK_CLOUDS=1 FANG_CARS=1 FANG_HOUSES=1`. `FANG_EDITS=FILE` (both renderers) applies hand-made changes on top of the seed, trees taken away, things placed, and the console (`` ` `` or F1, `help edit`) changes them while playing, as does aiming and clicking after F2 ([World edits](docs/design/edits.md)); `bash tools/edits.sh check FILE` says what a file does.
+switch. To open the **launcher & settings menu** (mode, resolution, fullscreen, VSync, volume, sensitivity, graphics): `tools\play.cmd` on Windows or `bash tools/play.sh` on Linux (`Esc` opens the in-game settings menu). To jump straight into survival on Windows: `tools\survive.cmd` ([Survival](#survival)). To try the rest: `tools\fly.cmd FANG_VK_LOOK=1 FANG_VK_CLOUDS=1 FANG_CARS=1 FANG_HOUSES=1`. `FANG_EDITS=FILE` (both renderers) applies hand-made changes on top of the seed, trees taken away, things placed, and the console (`` ` `` or F1, `help edit`) changes them while playing, as does aiming and clicking after F2 ([World edits](docs/design/edits.md)); `bash tools/edits.sh check FILE` says what a file does.
 
 ## Built by agents, checked without eyes
 
@@ -58,8 +88,9 @@ Earlier pictures, from the software renderer:
 
 ## Status: no mistakes (so far)
 
-**Everything here compiles with the Rattle compiler and runs, and everything except the Vulkan
-backend and the Windows sound output is proved memory-safe by it.**
+**Everything here except the three Windows-only files compiles with the Rattle compiler, for Linux, and the engine, the
+libraries and most of the examples are proved memory-safe by it.** [Is it Rattle or Rust?](#is-it-rattle-or-rust) lists what
+is not.
 
 - **Compiles unchanged.** The code was first developed against ordinary `rustc`, as plain `.rs`
   files in Rattle's Rust dialect. The first Rattle build needed no source changes. Built with the
@@ -69,7 +100,7 @@ backend and the Windows sound output is proved memory-safe by it.**
   runs (and at every 250th frame of a 9,000-frame asteroids run).
 - **Proved.** `tools/prove.sh` runs Rattle's normal verified build through Bazel. With no contracts
   or annotations from us, Rattle generates and checks a proof for the engine, the world generator
-  and every example, and emits verified executables. That takes about two minutes cold (mostly
+  and every example that script lists (not the Vulkan programs), and emits verified executables. That takes about two minutes cold (mostly
   Rattle's own standard library) and under 30 seconds warm.
 - **What the proof covers.** It is the Rust dialect's automatic safety proof: no undefined
   behaviour, so no out-of-bounds writes or use-after-free. It does not rule out panics (a bad index
@@ -230,7 +261,7 @@ rasterizer: 1280x720, 4x multisampling, lighting and fog per fragment, and a sky
   The real keyboard and the window's close button were exercised only with synthetic X events.
 - **Not proved.** A verified build refuses the 92 foreign functions (75 Vulkan, 17 xcb) until each is given a contract
   in Rattle's proof language, and fangvk's own pointer code would then need proofs too. The
-  unverified build works. The rest of the repository is still proved.
+  unverified build works. The engine and the world it draws are still proved on their own; `worldvk` as a whole is not.
 - **Shaders are GLSL**, compiled to SPIR-V by `tools/shaders.sh` and committed as a generated table.
 
 Build with `bash tools/build-vk.sh -O3` (needs `libvulkan.so.1`, `libxcb.so.1` and a C compiler).
@@ -240,7 +271,7 @@ run the `worldvk` binary through the bridge like the others. See `fangvk/README.
 On Windows without WSLg: `bash tools/build-vk-win.sh` in the WSL distro cross-compiles `build/worldvk.exe` (rustc, its own Win32 window,
 the GPU's `vulkan-1.dll`), and `tools\fly.cmd` opens the flight demo in a window; click in it to capture the mouse, Esc releases it.
 See "Native Windows build" in `fangvk/README.md`.
-In a browser with WebGPU: `bash tools/wsl.sh tools/build-web.sh`, then `tools\web.cmd`, plays survival with the full look in the page
+In a browser with WebGPU: `bash tools/wsl.sh tools/build-web.sh`, then `tools\web.cmd`, opens the launcher and plays every mode in the page
 (rustc for WebAssembly, the same renderer over WebGPU, not proved). See "In a browser" in `fangvk/README.md`.
 
 Prior art: [RattleSnake](https://github.com/SamG-Coder/RattleSnake) runs Vulkan and DirectX 12
@@ -505,7 +536,9 @@ from ZombieGame and compared with its JavaScript. `tools\survive.cmd` starts it 
 life by script with three compilers' builds and compares the text. Whoever is shot, clubbed or run over falls as a ragdoll
 (`worldlib/src/ragdoll.rs`). Towns have a police station, a school, a fire station and a power station, and the country has bases,
 prisons, laboratories, fire lookouts, water towers and a rare nuclear station; `FANG_CIVIC=1` shows them without the game, and
-`tools/check-civic.sh` finds and builds each kind. Design, keys and what is missing: [docs/design/survival.md](docs/design/survival.md).
+`tools/check-civic.sh` finds and builds each kind. Island mode (`worldgen/src/island.rs`, 6 km radius by default) surrounds the map
+with sandy beaches, shallow surf and endless ocean; `FANG_ISLAND_KM=k` resizes it, `FANG_ISLAND=0` brings back the endless continent and
+`FANG_ISLAND=1` turns it on outside survival. Design, keys and what is missing: [docs/design/survival.md](docs/design/survival.md).
 
 ### Walk-in houses
 
@@ -648,7 +681,7 @@ node bridge/snapshot.mjs --frames 120 --keys 0x10 --out shot.png -- <game comman
 ## Is Rattle useful for games?
 
 Not today, and not because of the language. It compiled ordinary Rust unchanged, matched `rustc`
-for speed and proved everything memory-safe with no annotations. What rules it out is where its
+for speed and proved everything but the GPU and sound code memory-safe with no annotations. What rules it out is where its
 programs can run:
 
 - **x86-64 Linux only.** No browsers, Windows, macOS, consoles or phones.
@@ -657,7 +690,7 @@ programs can run:
   above). But that code is outside the proofs, the window needed hand-written X11 bindings, and on WSL
   the GPU is only reachable through an experimental driver.
 - **No ecosystem.** No package manager and no windowing, audio, input or physics libraries.
-- **Everything here also compiles with plain Rust**, which has all of this without the caveats, and safe Rust
+- **Everything here but `examples/rules/` also compiles with plain Rust**, which has all of this without the caveats, and safe Rust
   already gives nearly the same memory-safety guarantee.
 - **Its real selling point is barely tested here.** Proving behaviour (chunk borders always meet, a
   generator is a pure function of its seed) needs hand-written contracts, which this project has only

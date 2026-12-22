@@ -23,6 +23,7 @@ const UNIT: i32 = 256; // the gain of volume 1
 pub struct Device {
     out: out::Out,
     gain: i32,
+    hidden: bool,
     log: bool,
     channels: usize,
     sent: u64,
@@ -57,33 +58,57 @@ fn gain_of(hidden: bool, volume: Option<String>) -> i32 {
 impl Device {
     // The default device, or None: FANG_SOUND=0, or there is none. `hidden`: the window is not shown.
     pub fn open(hidden: bool) -> Option<Device> {
-        Device::start(hidden, 1)
+        Device::start(hidden, 1, None)
     }
 
     // The same with two channels: a sample is then a pair, left and right in turn, wherever samples are counted.
     pub fn open_stereo(hidden: bool) -> Option<Device> {
-        Device::start(hidden, 2)
+        Device::start(hidden, 2, None)
     }
 
-    fn start(hidden: bool, channels: usize) -> Option<Device> {
+    // The same with two channels and an optional initial volume (0..1); None reads FANG_SOUND_VOLUME.
+    pub fn open_stereo_with_volume(hidden: bool, volume: Option<f32>) -> Option<Device> {
+        Device::start(hidden, 2, volume)
+    }
+
+    fn start(hidden: bool, channels: usize, volume: Option<f32>) -> Option<Device> {
         if let Some(v) = variable("FANG_SOUND") {
             if v == "0" {
                 return None;
             }
         }
-        let gain = gain_of(hidden, variable("FANG_SOUND_VOLUME"));
+        let gain = match volume {
+            Some(v) => {
+                if hidden {
+                    0
+                } else {
+                    (v.max(0.0).min(1.0) * (UNIT as f32) + 0.5) as i32
+                }
+            }
+            None => gain_of(hidden, variable("FANG_SOUND_VOLUME")),
+        };
         let log = match variable("FANG_SOUND_LOG") {
             Some(v) => v == "1",
             None => false,
         };
         match out::Out::open(channels) {
-            Some(out) => Some(Device { out: out, gain: gain, log: log, channels: channels, sent: 0, peak: 0, scaled: Vec::new() }),
+            Some(out) => Some(Device { out: out, gain: gain, hidden: hidden, log: log, channels: channels, sent: 0, peak: 0, scaled: Vec::new() }),
             None => {
                 if log {
                     eprintln!("fangsound: no sound device");
                 }
                 None
             }
+        }
+    }
+
+    // Updates the output volume (0..1) live. A hidden window always outputs silence.
+    pub fn set_volume(&mut self, volume: f32) {
+        if self.hidden {
+            self.gain = 0;
+        } else {
+            let v = volume.max(0.0).min(1.0);
+            self.gain = (v * (UNIT as f32) + 0.5) as i32;
         }
     }
 

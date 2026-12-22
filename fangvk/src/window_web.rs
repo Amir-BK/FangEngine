@@ -5,7 +5,7 @@
 // and the page then calls the exported fang_frame once a frame until it says the run is over.
 //
 // Input: `poll` calls the one import "fang" "input"(record), and the page (web/input.mjs) fills the whole record with the state at that
-// moment. The record is 168 bytes, little-endian, aligned to 8:
+// moment. The record is 184 bytes, little-endian, aligned to 8:
 //     offset  0  u64       keys: the FANG key mask (fang::host's KEY_*) of the keys that are down, Escape included
 //             8  u32       buttons held (1 left, 2 right, 4 middle)
 //            12  i32       dx: look motion since the last call, + right
@@ -16,11 +16,16 @@
 //            32  u32       captured: 1 while the pointer is locked, or the lock is asked for and not yet given
 //            36  u32       count of the characters typed since the last call, 32 at most (the rest come with the next call)
 //            40  u32 x 32  those characters, UTF-32, with the codes of typing.rs for Enter, Backspace, the arrows and the console
+//           168  i32       cursor: x from the left of the canvas, device pixels
+//           172  i32       y from its top
+//           176  u32       fullscreen: 1 while the page fills the screen
+//           180  u32       0
 //
-// Capture is pointer lock. A browser gives it only to a user's gesture, so the page asks for it on the click itself, and set_capture
-// passes the program's own wish on ("fang" "capture"(on)). `captured` is true from set_capture(true), as in the Windows window, so
+// Capture is pointer lock: set_capture passes the program's wish on ("fang" "capture"(on)). A browser grants it only shortly after a click
+// or a key of the user's, which is when the program asks. `captured` is true from set_capture(true), as in the Windows window, so
 // that the click that captured is not passed to the game; it ends when the page reports the lock gone. The browser takes the lock
-// back on Escape without giving the program a key, so losing the capture does not end the run.
+// back on Escape without giving anybody the key, so the page then reports an Escape pressed (web/input.mjs). Full screen
+// ("fang" "fullscreen"(on)) is granted in the same way.
 //
 // A page is never closed from inside: `closed` is always false.
 
@@ -39,6 +44,10 @@ pub struct Record {
     pub captured: u32,
     pub typed_count: u32,
     pub typed: [u32; 32],
+    pub cursor_x: i32,
+    pub cursor_y: i32,
+    pub fullscreen: u32,
+    pub zero: u32,
 }
 
 #[link(wasm_import_module = "fang")]
@@ -47,6 +56,8 @@ unsafe extern "C" {
     fn fang_input(record: *mut Record);
     #[link_name = "capture"]
     fn fang_capture(on: u32);
+    #[link_name = "fullscreen"]
+    fn fang_fullscreen(on: u32);
 }
 
 thread_local! {
@@ -85,6 +96,8 @@ pub struct Window {
     mouse_dy: i32,
     mouse_wheel: i32,
     captured: bool,
+    cursor: (i32, i32),
+    fullscreen: bool,
 }
 
 impl Window {
@@ -93,7 +106,7 @@ impl Window {
         if width < 1 || height < 1 || width > 32767 || height > 32767 {
             return Err(format!("unsupported window size {}x{}", width, height));
         }
-        let mut w = Window { width: width, height: height, resized: false, keys: 0, buttons: 0, typed: String::new(), mouse_dx: 0, mouse_dy: 0, mouse_wheel: 0, captured: false };
+        let mut w = Window { width: width, height: height, resized: false, keys: 0, buttons: 0, typed: String::new(), mouse_dx: 0, mouse_dy: 0, mouse_wheel: 0, captured: false, cursor: (0, 0), fullscreen: false };
         w.poll()?;
         Ok(w)
     }
@@ -161,13 +174,29 @@ impl Window {
         r
     }
 
+    // The latest pointer position on the canvas, in its pixels.
+    pub fn cursor(&self) -> (i32, i32) {
+        self.cursor
+    }
+
+    pub fn fullscreen(&self) -> bool {
+        self.fullscreen
+    }
+
+    // Asks; whether it was granted shows in `fullscreen` some frames later.
+    pub fn set_fullscreen(&mut self, on: bool) -> Result<(), String> {
+        // SAFETY: an import of the page that takes a number
+        unsafe { fang_fullscreen(on as u32) };
+        Ok(())
+    }
+
     // The size is the page's: nothing to ask for.
     pub fn resize(&mut self, _width: i32, _height: i32) -> Result<(), String> {
         Ok(())
     }
 
     pub fn poll(&mut self) -> Result<(), String> {
-        let mut r = Record { keys: 0, buttons: 0, dx: 0, dy: 0, wheel: 0, width: 0, height: 0, captured: 0, typed_count: 0, typed: [0; 32] };
+        let mut r = Record { keys: 0, buttons: 0, dx: 0, dy: 0, wheel: 0, width: 0, height: 0, captured: 0, typed_count: 0, typed: [0; 32], cursor_x: 0, cursor_y: 0, fullscreen: 0, zero: 0 };
         // SAFETY: the page writes one Record at this address, during the call
         unsafe { fang_input(&mut r) };
         self.keys = r.keys;
@@ -175,6 +204,8 @@ impl Window {
         self.mouse_dx += r.dx;
         self.mouse_dy += r.dy;
         self.mouse_wheel += r.wheel;
+        self.cursor = (r.cursor_x, r.cursor_y);
+        self.fullscreen = r.fullscreen != 0;
         if r.width > 0 && r.height > 0 && (r.width != self.width || r.height != self.height) {
             self.width = r.width;
             self.height = r.height;

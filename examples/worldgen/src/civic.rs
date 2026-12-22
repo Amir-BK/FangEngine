@@ -88,6 +88,7 @@ pub fn organic(t: &Town, lots: &mut Vec<OLot>) {
 pub struct District {
     sh: u32,
     relief: bool,
+    island: u32,
     tx: i32,
     ty: i32,
     sites: Vec<Site>,
@@ -131,7 +132,7 @@ fn district(seed: &Seed, towns: &mut TownCache, tx: i32, ty: i32) -> District {
         assign(&t, &mut sites);
         sites.retain(|s| s.kind != 0);
     }
-    District { sh: seed.sh, relief: seed.relief, tx: tx, ty: ty, sites: sites }
+    District { sh: seed.sh, relief: seed.relief, island: seed.island, tx: tx, ty: ty, sites: sites }
 }
 
 pub fn grid(seed: &Seed, towns: &mut TownCache, cache: &mut Vec<District>, lot: &Lot) -> u8 {
@@ -143,7 +144,7 @@ pub fn grid(seed: &Seed, towns: &mut TownCache, cache: &mut Vec<District>, lot: 
     let mut k = 0;
     while k < cache.len() {
         let d = &cache[k];
-        if d.tx == tx && d.ty == ty && d.sh == seed.sh && d.relief == seed.relief {
+        if d.tx == tx && d.ty == ty && d.sh == seed.sh && d.relief == seed.relief && d.island == seed.island {
             break;
         }
         k += 1;

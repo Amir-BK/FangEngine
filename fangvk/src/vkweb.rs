@@ -96,13 +96,14 @@ struct State {
     memory: Vec<Memory>,
     buffers: Vec<Buffer>,
     images: Vec<Image>,
+    sets: Vec<(u64, u64)>, // a descriptor pool and a set from it
     commands: Vec<Vec<u32>>, // a command buffer is its place here plus one
     pushes: Vec<u32>,
     words: Vec<u32>, // of the submit being put together
 }
 
 thread_local! {
-    static STATE: RefCell<State> = const { RefCell::new(State { last: 0, memory: Vec::new(), buffers: Vec::new(), images: Vec::new(), commands: Vec::new(), pushes: Vec::new(), words: Vec::new() }) };
+    static STATE: RefCell<State> = const { RefCell::new(State { last: 0, memory: Vec::new(), buffers: Vec::new(), images: Vec::new(), sets: Vec::new(), commands: Vec::new(), pushes: Vec::new(), words: Vec::new() }) };
 }
 
 fn with<T>(f: impl FnOnce(&mut State) -> T) -> T {
@@ -552,15 +553,23 @@ unsafe extern "C" fn vkCreateDescriptorPool(_device: VkDevice, _info: *const VkD
     SUCCESS
 }
 
-// (its sets stay: a renderer is made once in the life of a page)
+// Its sets go with it.
 #[unsafe(no_mangle)]
-extern "C" fn vkDestroyDescriptorPool(_device: VkDevice, _pool: u64, _alloc: *const u8) {}
+extern "C" fn vkDestroyDescriptorPool(_device: VkDevice, pool: u64, _alloc: *const u8) {
+    let sets: Vec<(u64, u64)> = with(|s| s.sets.iter().copied().filter(|x| x.0 == pool).collect());
+    with(|s| s.sets.retain(|x| x.0 != pool));
+    for x in sets {
+        gone(MAKE_SET, x.1);
+    }
+}
 
 #[unsafe(no_mangle)]
 unsafe extern "C" fn vkAllocateDescriptorSets(_device: VkDevice, info: *const VkDescriptorSetAllocateInfo, out: *mut u64) -> i32 {
     unsafe {
         for n in 0..(*info).descriptor_set_count as usize {
-            *out.add(n) = made(MAKE_SET, &[]);
+            let set = made(MAKE_SET, &[]);
+            with(|s| s.sets.push(((*info).descriptor_pool, set)));
+            *out.add(n) = set;
         }
     }
     SUCCESS

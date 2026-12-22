@@ -1,11 +1,11 @@
 // The part of wasi_snapshot_preview1 that worldvk.wasm needs, by hand: clocks, random numbers, arguments and environment, stdout and
-// stderr a line at a time, and a read-only file system in memory. Anything else the program asks for answers ENOSYS.
+// stderr a line at a time, and a file system in memory, whose changes `save` is told of. Anything else the program asks for answers ENOSYS.
 // No DOM here: tools/check-web-host.mjs runs it under node.
 
-const OK = 0, EBADF = 8, EINVAL = 28, ENOENT = 44, ENOSYS = 52, EROFS = 69;
+const OK = 0, EBADF = 8, EINVAL = 28, EISDIR = 31, ENOENT = 44, ENOSYS = 52, EROFS = 69;
 const DIRECTORY = 3, REGULAR = 4;
 const ROOT = 3; // the one preopened directory, "/"
-const O_CREAT = 1, O_TRUNC = 8;
+const O_CREAT = 1, O_TRUNC = 8, APPEND = 1;
 const FD_WRITE_RIGHT = 64n;
 const ALL_RIGHTS = 0x3fffffffn; // every right of preview1: the C library asks a directory for them before it opens in it
 
@@ -17,9 +17,10 @@ export class Exit extends Error {
 }
 
 // env, args: what the program sees. files: Map of path (no leading slash) to Uint8Array. out, err: called with one line.
-export function createWasi({ env = {}, args = ['worldvk'], files = new Map(), out = console.log, err = console.error } = {}) {
+// save: called with (path, bytes) when a file that was written is closed; without it the files are read only.
+export function createWasi({ env = {}, args = ['worldvk'], files = new Map(), out = console.log, err = console.error, save = null } = {}) {
   let memory = null;
-  const open = new Map(); // fd -> { data, at }
+  const open = new Map(); // fd -> { data, at }, and of one that is written { path }
   let nextFd = ROOT + 1;
   const encoder = new TextEncoder();
   const view = () => new DataView(memory.buffer); // made anew each time: the buffer changes when the memory grows
@@ -105,6 +106,20 @@ export function createWasi({ env = {}, args = ['worldvk'], files = new Map(), ou
       return OK;
     },
     fd_write(fd, iovs, count, writtenPtr) {
+      const f = open.get(fd);
+      if (f?.path !== undefined) {
+        let n = 0;
+        for (const chunk of vectors(iovs, count)) {
+          const grown = new Uint8Array(Math.max(f.data.length, f.at + chunk.length));
+          grown.set(f.data);
+          grown.set(chunk, f.at);
+          f.data = grown;
+          f.at += chunk.length;
+          n += chunk.length;
+        }
+        view().setUint32(writtenPtr, n, true);
+        return OK;
+      }
       const s = streams[fd];
       if (!s) return EBADF;
       let n = 0;
@@ -135,12 +150,16 @@ export function createWasi({ env = {}, args = ['worldvk'], files = new Map(), ou
       view().setUint8(ptr, '/'.charCodeAt(0));
       return OK;
     },
-    path_open(dir, _dirflags, pathPtr, pathLength, oflags, rights, _inheriting, _fdflags, fdPtr) {
+    path_open(dir, _dirflags, pathPtr, pathLength, oflags, rights, _inheriting, fdflags, fdPtr) {
       if (dir !== ROOT) return EBADF;
-      if (oflags & (O_CREAT | O_TRUNC) || BigInt.asUintN(64, rights) & FD_WRITE_RIGHT) return EROFS;
-      const found = lookup(normal(string(pathPtr, pathLength)));
-      if (!found) return ENOENT;
-      open.set(nextFd, { data: found.data, type: found.type, at: 0 });
+      const path = normal(string(pathPtr, pathLength));
+      const writes = oflags & (O_CREAT | O_TRUNC) || BigInt.asUintN(64, rights) & FD_WRITE_RIGHT;
+      if (writes && !save) return EROFS;
+      const found = lookup(path);
+      if (!found && !(oflags & O_CREAT)) return ENOENT;
+      if (writes && found?.type === DIRECTORY) return EISDIR;
+      const data = !found || oflags & O_TRUNC ? new Uint8Array(0) : found.data;
+      open.set(nextFd, { data, type: found ? found.type : REGULAR, at: fdflags & APPEND ? data.length : 0, ...(writes ? { path } : {}) });
       view().setUint32(fdPtr, nextFd++, true);
       return OK;
     },
@@ -179,6 +198,11 @@ export function createWasi({ env = {}, args = ['worldvk'], files = new Map(), ou
       return OK;
     },
     fd_close(fd) {
+      const f = open.get(fd);
+      if (f?.path !== undefined) {
+        files.set(f.path, f.data);
+        save(f.path, f.data);
+      }
       return open.delete(fd) ? OK : EBADF;
     },
     proc_exit(code) {

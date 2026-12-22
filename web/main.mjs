@@ -4,30 +4,48 @@ import { createWasi, Exit } from './wasi.mjs';
 import { createInput } from './input.mjs';
 import { createSound } from './sound.mjs';
 
-// as tools/survive.cmd
-const DEFAULTS = {
-  FANG_VK_WINDOW: '1', FANG_VK_SOUND: '1', FANG_SURVIVAL: '1', FANG_VK_LOOK: '1', FANG_VK_CLOUDS: '1',
+// as tools/play.cmd: the launcher, where a game is chosen. ?FANG_VK_LAUNCHER=0 goes straight into survival, as tools/survive.cmd
+const ALWAYS = { FANG_VK_WINDOW: '1', FANG_VK_SOUND: '1' };
+const LAUNCHER = { FANG_VK_LAUNCHER: '1' };
+const SURVIVAL = {
+  FANG_SURVIVAL: '1', FANG_VK_LOOK: '1', FANG_VK_CLOUDS: '1',
   FANG_CARS: '1', FANG_HOUSES: '1', FANG_RELIEF: '1', FANG_VK_FAR: '1', FANG_VK_TREES: '1',
 };
+const KEPT = 'fang/'; // in the browser's storage: the files that the program writes (its settings, edits), by name
 const LAST_LINES = 12;
 
 const canvas = document.getElementById('screen');
 const loading = document.getElementById('loading');
-const hint = document.getElementById('hint');
 const message = document.getElementById('message');
 const lines = []; // the last of stderr
 
 function environment() {
-  const env = { ...DEFAULTS };
-  for (const [name, value] of new URLSearchParams(location.search)) {
-    if (name.startsWith('FANG_')) env[name] = value;
+  const asked = Object.fromEntries([...new URLSearchParams(location.search)].filter(([name]) => name.startsWith('FANG_')));
+  return { ...ALWAYS, ...(asked.FANG_VK_LAUNCHER === '0' ? SURVIVAL : LAUNCHER), ...asked };
+}
+
+// The storage may be full, or shut off: then a file lasts as long as the page.
+function keep(path, bytes) {
+  try {
+    localStorage.setItem(KEPT + path, btoa(Array.from(bytes, (c) => String.fromCharCode(c)).join('')));
+  } catch (e) {
+    console.warn(`cannot keep ${path}: ${e.message}`);
   }
-  return env;
+}
+function kept() {
+  const list = [];
+  try {
+    for (const key of Object.keys(localStorage)) {
+      if (key.startsWith(KEPT)) list.push([key.slice(KEPT.length), Uint8Array.from(atob(localStorage.getItem(key)), (c) => c.charCodeAt(0))]);
+    }
+  } catch (e) {
+    console.warn(`nothing kept: ${e.message}`);
+  }
+  return list;
 }
 
 function show(title, detail = '') {
   loading.hidden = true;
-  hint.hidden = true;
   document.getElementById('title').textContent = title;
   document.getElementById('detail').textContent = detail;
   message.hidden = false;
@@ -70,6 +88,7 @@ async function start() {
   });
   const names = await (await get('files.json')).json();
   const files = new Map(await Promise.all(names.map(async (n) => [n, new Uint8Array(await (await get(n)).arrayBuffer())])));
+  for (const [path, bytes] of kept()) files.set(path, bytes);
   const module = await WebAssembly.compileStreaming(get('worldvk.wasm'));
   fit();
   const gpu = await createGpu(canvas);
@@ -79,6 +98,7 @@ async function start() {
   const wasi = createWasi({
     env: environment(),
     files,
+    save: keep,
     out: (line) => console.log(line),
     err: (line) => {
       console.warn(line);
@@ -92,6 +112,7 @@ async function start() {
     fang: {
       input: (ptr) => input.write(memory.buffer, ptr, canvas.width, canvas.height),
       capture: (on) => input.capture(on !== 0),
+      fullscreen: (on) => input.fullscreen(on !== 0),
       sound: (ptr, frames, channels) => sound.push(new Int16Array(memory.buffer, ptr >>> 0, frames * channels).slice(), frames, channels),
       sound_queued: () => sound.queued(),
     },
@@ -102,45 +123,36 @@ async function start() {
   gpu.attach(instance);
   window.fang = { gpu, input, sound }; // for the checks and the console
   input.attach(canvas, () => sound.start());
-  input.onLock = (locked) => (hint.hidden = locked);
 
   say('building the world');
   await painted();
   instance.exports._start(); // sets the game up, keeps its frame and returns
   // Ctrl is a key of the game (throttle), and Ctrl+W closes the tab
   addEventListener('beforeunload', (e) => input.captured && e.preventDefault());
-  // The browser compiles the shaders side by side, which takes seconds the first time (it keeps them for the next). The first frame is a
-  // long one (the far view's maps) and asks for more shaders, so the loading line stays until those are there too.
-  const compiled = () => gpu.ready((done, all) => say(`compiling shaders: ${done} of ${all}`));
-  await compiled();
-  say('building the far view');
-  await painted();
-  const more = instance.exports.fang_frame() !== 0;
-  await compiled();
-  loading.hidden = true;
-  hint.hidden = input.captured;
-
+  // One step of the program a picture. A step that opens a screen asks for shaders, which the browser compiles side by side: seconds the
+  // first time (it keeps them for the next). Until they are there the last picture stays, with a line that says so.
+  let over = null;
   const frame = () => {
-    if (gpu.making.size > 0) { // new shaders are on their way: the last picture stays
-      requestAnimationFrame(frame);
+    requestAnimationFrame(frame);
+    if (gpu.making.size > 0) {
+      say(`compiling shaders: ${gpu.madeCount} of ${gpu.madeCount + gpu.making.size}\nClick in the picture to play, Esc opens the menu`);
+      loading.hidden = false;
       return;
     }
+    if (over) return;
     try {
       fit();
-      if (instance.exports.fang_frame() === 0) {
-        wasi.flush();
-        stopped(null);
-        return;
-      }
+      if (instance.exports.fang_frame() === 0) over = new Exit(0);
     } catch (e) {
-      wasi.flush();
-      stopped(e);
-      return;
+      over = e;
     }
-    requestAnimationFrame(frame);
+    loading.hidden = gpu.making.size === 0;
+    if (over) {
+      wasi.flush();
+      stopped(over);
+    }
   };
-  if (more) requestAnimationFrame(frame);
-  else stopped(null);
+  requestAnimationFrame(frame);
 }
 
 start().catch(stopped);

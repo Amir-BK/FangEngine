@@ -24,7 +24,7 @@ const page = await openBrowser(width, height, { keep: process.env.FRESH ? null :
 let bad = false;
 try {
   const t0 = Date.now();
-  await page.goto(`${server.url}/index.html?${settings.map((s) => s.split('=').map(encodeURIComponent).join('=')).join('&')}`);
+  await page.goto(`${server.url}/index.html?${['FANG_VK_LAUNCHER=0', ...settings].map((s) => s.split('=').map(encodeURIComponent).join('=')).join('&')}`);
   const stages = [];
   for (let last = '', up = false; !up; await sleep(100)) {
     const [text, hidden, message] = await page.evaluate("[document.getElementById('loading').textContent, document.getElementById('loading').hidden, document.getElementById('message').hidden ? '' : document.getElementById('message').innerText]");

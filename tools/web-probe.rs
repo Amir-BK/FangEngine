@@ -23,6 +23,8 @@ fn main() {
         Err(e) => println!("file error {}", e),
     }
     println!("missing {}", std::fs::read_to_string("sounds/none").is_err());
+    let wrote = std::fs::write("kept.txt", "first").is_ok() && std::fs::write("kept.txt", "2nd").is_ok();
+    println!("wrote {} {}", wrote, std::fs::read_to_string("kept.txt").unwrap_or_default());
     eprintln!("probe: a line on stderr");
     let started = std::time::Instant::now();
     let mut window = match Window::open("probe", 640, 400) {
@@ -46,7 +48,7 @@ fn main() {
         }
         let (dx, dy, wheel) = window.take_mouse();
         let typed: Vec<u32> = window.take_typed().chars().map(|c| c as u32).collect();
-        println!("frame {} keys {} buttons {} mouse {} {} {} size {}x{} resized {} captured {} typed {:?} clock {}", frame, keys, window.buttons(), dx, dy, wheel, window.size().0, window.size().1, window.take_resized(), window.captured(), typed, started.elapsed().as_secs_f64() >= 0.0);
+        println!("frame {} keys {} buttons {} mouse {} {} {} size {}x{} resized {} captured {} cursor {} {} typed {:?} clock {}", frame, keys, window.buttons(), dx, dy, wheel, window.size().0, window.size().1, window.take_resized(), window.captured(), window.cursor().0, window.cursor().1, typed, started.elapsed().as_secs_f64() >= 0.0);
         if let Some(d) = sound.as_mut() {
             if let Some(n) = d.wanted() {
                 d.push(&vec![1000i16; 2 * n]);

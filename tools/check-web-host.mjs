@@ -43,6 +43,8 @@ const window_ = fakeTarget(), document_ = fakeTarget(), canvas = fakeTarget();
 let lockAsked = 0;
 canvas.requestPointerLock = () => void lockAsked++;
 document_.pointerLockElement = null;
+let focused = true;
+document_.hasFocus = () => focused;
 document_.exitPointerLock = () => {
   document_.pointerLockElement = null;
   document_.fire('pointerlockchange');
@@ -61,8 +63,8 @@ let clock = 0;
 const sound = createSound({ now: () => clock });
 
 const files = new Map(readdirSync(join(root, 'sounds')).map((n) => ['sounds/' + n, new Uint8Array(readFileSync(join(root, 'sounds', n)))]));
-const out = [], err = [];
-const wasi = createWasi({ env: { FANG_PROBE: 'a value = with é' }, files, out: (l) => out.push(l), err: (l) => err.push(l) });
+const out = [], err = [], saved = [];
+const wasi = createWasi({ env: { FANG_PROBE: 'a value = with é' }, files, save: (path, bytes) => saved.push([path, new TextDecoder().decode(bytes)]), out: (l) => out.push(l), err: (l) => err.push(l) });
 const module = new WebAssembly.Module(readFileSync(probe));
 let memory = null;
 let size = [800, 600];
@@ -94,6 +96,7 @@ const line = (start) => out.find((l) => l.startsWith(start))?.slice(start.length
 check('environment', line('env '), 'a value = with é');
 check('a file read whole', line('file '), String(new TextDecoder().decode(files.get('sounds/wind.patch')).length === 0 ? -1 : files.get('sounds/wind.patch').length));
 check('a file that is not there', line('missing '), 'true');
+check('a file written twice, and read', [line('wrote '), saved], ['true 2nd', [['kept.txt', 'first'], ['kept.txt', '2nd']]]);
 check('a line of stderr', err, ['probe: a line on stderr']);
 check('the window takes the canvas size', line('opened '), '800x600 resized true');
 
@@ -117,8 +120,8 @@ function frame() {
   const more = instance.exports.fang_frame();
   const text = out.slice(seen).find((l) => l.startsWith('frame '));
   if (!text) return { more };
-  const m = text.match(/^frame \d+ keys (\d+) buttons (\d+) mouse (-?\d+) (-?\d+) (-?\d+) size (\d+)x(\d+) resized (\w+) captured (\w+) typed \[(.*)\] clock true$/);
-  return { more, keys: BigInt(m[1]), buttons: +m[2], mouse: [+m[3], +m[4], +m[5]], size: [+m[6], +m[7]], resized: m[8] === 'true', captured: m[9] === 'true', typed: m[10] ? m[10].split(', ').map(Number) : [] };
+  const m = text.match(/^frame \d+ keys (\d+) buttons (\d+) mouse (-?\d+) (-?\d+) (-?\d+) size (\d+)x(\d+) resized (\w+) captured (\w+) cursor (-?\d+) (-?\d+) typed \[(.*)\] clock true$/);
+  return { more, keys: BigInt(m[1]), buttons: +m[2], mouse: [+m[3], +m[4], +m[5]], size: [+m[6], +m[7]], resized: m[8] === 'true', captured: m[9] === 'true', cursor: [+m[10], +m[11]], typed: m[12] ? m[12].split(', ').map(Number) : [] };
 }
 
 let f = frame();
@@ -177,18 +180,38 @@ locked(true);
 window_.fire('mousemove', { movementX: 3, movementY: -4 });
 f = frame();
 check('locked: motion is look without a button', [f.captured, f.mouse], [true, [3, -4, 0]]);
-locked(false); // Escape in a browser: no key
+focused = false;
+locked(false); // another window came in front
+focused = true;
 f = frame();
 check('the lock is lost without a key, and the run goes on', [f.more, f.captured, String(f.keys)], [1, false, '0']);
-canvas.fire('mousedown', { button: 0 });
-check('a left click asks for the lock at once', [lockAsked, input.captured], [2, true]);
+canvas.width = 1600;
+canvas.clientWidth = 800;
+canvas.fire('mousedown', { button: 0, clientX: 100, clientY: 50 });
 f = frame();
-check("the click is seen with captured still the program's to set", [f.buttons, f.captured], [1, false]);
-locked(true);
-check('locked by the click alone: captured is still not set', frame().captured, false);
+check('a click by itself does not lock; the cursor is in canvas pixels', [lockAsked, f.captured, f.buttons, f.cursor], [1, false, 1, [200, 100]]);
 window_.fire('mouseup', { button: 0 });
-locked(false);
+// Escape while locked: the browser takes the lock and gives no key, so the page reports one, once
+const keysOf = (i) => {
+  const record = new ArrayBuffer(RECORD_BYTES);
+  i.write(record, 0, 1, 1);
+  return new DataView(record).getBigUint64(0, true);
+};
+const other = createInput();
+other.lockChanged(true, true);
+other.lockChanged(false, true);
+check('Escape that only the browser saw', [String(keysOf(other)), String(keysOf(other))], [String(KEYS.Escape), '0']);
 check('gestures reach the sound', gestures > 10, true);
+
+// a key and a click that are over before the next frame
+window_.fire('keydown', { code: 'KeyW' });
+window_.fire('keyup', { code: 'KeyW' });
+canvas.fire('mousedown', { button: 0, clientX: 0, clientY: 0 });
+window_.fire('mouseup', { button: 0 });
+f = frame();
+check('a tap within a frame', [f.keys === KEYS.KeyW, f.buttons], [true, 1]);
+f = frame();
+check('and it is over in the next', [String(f.keys), f.buttons], ['0', 0]);
 
 // more than a Record holds
 for (let i = 0; i < 40; i++) window_.fire('keydown', { code: 'KeyQ' });
@@ -212,7 +235,7 @@ check('what 50 ms played', pushed.map((p) => p[0]), [2205]);
 window_.fire('keydown', { code: 'Escape' });
 check('Escape ends the run', frame().more, 0);
 check('and it stays ended', instance.exports.fang_frame(), 0);
-check('the record size', RECORD_BYTES, 8 + 8 * 4 + 32 * 4);
+check('the record size', RECORD_BYTES, 8 + 8 * 4 + 32 * 4 + 4 * 4);
 
 wasi.flush();
 console.log(failures ? `check-web-host: FAIL (${failures} of ${checks})` : `check-web-host: PASS (${checks} checks)`);
