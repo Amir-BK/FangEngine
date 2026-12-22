@@ -230,8 +230,17 @@ fn tall_stand_in(x: f64, y: f64, ox: f64, oy: f64, ground: f64, th: f64, scale: 
     let height = (th * scale.sqrt()).min(grove::TALLEST);
     let radius = eztree::CROWN_R[grove::species_of(ts, swamp)] * grove::spread_of(ts, swamp) * th * scale;
     let mut t = stand_in(x, y, ox, oy, ground, height, (radius / height).min(0.6), col, turn_roll);
-    // the lowest bit of the turn: a pine (0) or a round crown (1), see tree.vert
-    t.w = (t.w & 0xfeff) | if grove::species_of(ts, swamp) == eztree::PINE { 0 } else { 256 };
+    // the lowest two bits of the turn: a pine (0) or a round crown (1), see tree.vert
+    t.w = (t.w & 0xfcff) | if grove::species_of(ts, swamp) == eztree::PINE { 0 } else { 256 };
+    t
+}
+
+// The stand-in of a saguaro. Among branching trees the second bit of the turn says that it is none of them.
+fn cactus_stand_in(pal: &Pal, x: f64, y: f64, ox: f64, oy: f64, ground: f64, height: f64, ratio: f64, turn_roll: f64) -> TreeInst {
+    let mut t = stand_in(x, y, ox, oy, ground, height, ratio, pal.saguaro, turn_roll);
+    if pal.forest {
+        t.w = (t.w & 0xfcff) | 512;
+    }
     t
 }
 
@@ -259,7 +268,7 @@ fn placed(seed: &Seed, cache: &mut Cache, layer: &Layer, pal: &Pal, tx: i32, ty:
         };
         if cactus {
             let ch = cactus_height(gx, gy) * p.size;
-            out.push(stand_in(p.x, p.y, ox, oy, g.h, ch * scale, CACTUS_R * p.size / ch, pal.saguaro, roll(gx, gy, 29)));
+            out.push(cactus_stand_in(pal, p.x, p.y, ox, oy, g.h, ch * scale, CACTUS_R * p.size / ch, roll(gx, gy, 29)));
             continue;
         }
         // a forest's trees are taller: the chunk's own rule in band 0, by the far map's water beyond
@@ -446,17 +455,20 @@ fn generated(seed: &Seed, cache: &mut Cache, layer: &Layer, pal: &Pal, tx: i32, 
             }
             let mut ratio = if ts.kind == PINE && !swamp { ts.canopy_r / ts.height } else { 0.4 };
             let lift = if ts.kind == PINE && !swamp { 1.0 } else { STAND_IN_LIFT };
-            let mut col = far_colour(pal, ts.kind, swamp, ts.tint * lift);
+            let col = far_colour(pal, ts.kind, swamp, ts.tint * lift);
             if bi == DESERT {
                 let ch = cactus_height(gx, gy);
                 height = ch * scale;
                 ratio = CACTUS_R / ch;
-                col = pal.saguaro;
             }
             if gone.gone(edits::TREE, x, y) {
                 continue;
             }
-            if pal.forest && bi != DESERT {
+            if bi == DESERT {
+                out.push(cactus_stand_in(pal, x, y, ox, oy, g.h, height, ratio, roll(gx, gy, 29)));
+                continue;
+            }
+            if pal.forest {
                 out.push(tall_stand_in(x, y, ox, oy, g.h, height / scale, scale, &ts, swamp, col, roll(gx, gy, 29)));
                 continue;
             }
