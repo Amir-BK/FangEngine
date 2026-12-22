@@ -130,7 +130,8 @@ The console (`` ` `` or F1) edits the same text the file holds. By hand in the w
 | `help edit` | these |
 
 - **One truth, the text.** `Editor` (worldlib/src/editor.rs, on `Game`) keeps the file's lines, comments included, and the parser is the only reader of them: a command makes, adds or deletes lines,
-  and the whole is parsed again. What the console did and what is written to the file therefore cannot differ. `undo` is the list of lines as it was before.
+  and the whole is parsed again. What the console did and what is written to the file therefore cannot differ. `undo` is the list of lines as it was before. `Editor` has the eye and the direction handed to it, so that the checks can drive it without a renderer, and what it finds does not
+  depend on which chunks are loaded.
 - **Every answer is said**, as the line written and what it did: `remove tree 1214 3391: takes 1 (2 changes not saved)`. A command that would change nothing adds no line and says why, with the nearest thing of that kind.
 - **`remove` takes what one sees.** A thing of the seed gets a `remove` line; a thing the file placed loses its `place` line. If the default radius would take a second thing of the kind with the
   one looked at, the line says `within 1`.
@@ -147,9 +148,11 @@ circle, and for `pole` and `all` 480 more, for the wires.
 
 - `World::edits_stamp` counts the changes and a log keeps the rectangles of each. `World::touched(since, rect) -> bool` is the one question the keepers of anything built ask: chunks, the cars' groups, the stand-ins' tiles.
   `set_edits` logs the whole plane. (The log grows by 32 bytes a change and is never cut.)
-- A touched chunk stays live and is marked stale; `next_job` builds stale ones again in place, by distance, before chunks that are missing farther out. The old one is drawn until then. A chunk has a number of its build (`Chunk::made`),
+- A touched chunk stays live and is marked stale; `next_job` builds stale ones again in place, by distance, before chunks that are missing farther out, with the detail and the rooms they have (a house does not close because of an edit beside it).
+  The old one is drawn until then. A chunk has a number of its build (`Chunk::made`),
   which the hosts' copies (main.rs `Resident`, plants.rs) compare, since place, variant and epoch are now the same.
-- A tile of stand-ins is built again in place as for a change of band.
-- A car the file placed is numbered by a hash of its place, not by its rank, so that other edits do not turn it into another. One the player took is forgotten when its line goes, so placing it again shows it.
+- A touched tile of the trees' stand-ins is built again in place as for a change of band. The distant houses and roads take no part: no edit changes them.
+- A car the file placed is numbered by a hash of its place (at least MAX_PER_CHUNK, no two alike in a chunk), not by its rank, so that other edits do not turn it into another. One the player took is forgotten when its line goes, so placing it again shows it.
 
 Proof that this is enough: after any list of changes and the streaming that follows, every chunk, group and tile is the same as in a world that had the resulting text from the start; and what is not touched is not built again.
+In the renderer: a run that types the commands once the view is full, and saves, ends in the same picture, byte for byte, as a run started with the saved file. `FANG_CMD_AT=N` runs `FANG_CMD` at frame N for that.
