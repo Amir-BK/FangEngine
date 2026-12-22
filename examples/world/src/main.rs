@@ -63,6 +63,10 @@ fn main() {
     if let Ok(v) = std::env::var("FANG_FLIGHT_CAM") {
         game.set_flight_camera(v.trim());
     }
+    // FANG_TRAFFIC=n: n other aeroplanes in the sky (worldlib's traffic.rs; drawn as far as this renderer's view)
+    if let Some(n) = env_count("FANG_TRAFFIC") {
+        game.set_traffic(n);
+    }
     // FANG_ORGANIC=1: start with organic towns (key T switches them on and off while running)
     if let Ok(v) = std::env::var("FANG_ORGANIC") {
         if v.trim() == "1" {
@@ -134,11 +138,23 @@ fn main() {
                 f.draw(&mut r, &v);
             }
         }
+        // the other aeroplanes (FANG_TRAFFIC)
+        let others = game.traffic_views((reach as f64) * 100.0 + 800.0);
+        if let Some(t) = &game.traffic {
+            for o in others.iter() {
+                t.draw(&mut r, o);
+            }
+        }
         game.onslaught.draw(&mut r, game.ox, game.oy);
         // the see-through propeller disc goes over everything opaque, under the HUD
         if let Some(v) = game.plane_view() {
             if let Some(f) = &game.flight {
                 f.draw_disc(&mut r, &v);
+            }
+        }
+        if let Some(t) = &game.traffic {
+            for o in others.iter() {
+                t.draw_disc(&mut r, o);
             }
         }
         game.draw_hud(&mut r.fb, 1, r.tris_drawn as i32);

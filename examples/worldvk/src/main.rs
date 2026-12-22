@@ -7,7 +7,7 @@
 //     the HUD is drawn by the GPU as rectangles, keys come from the window, and the time between frames is the real one.
 // Environment, both: FANG_VK_SIZE=WxH (offscreen: the frame size, default 1280x720; in a window: an explicit size that is rendered
 // at and scaled to the window by the blit, where without it the frame is the size of the window), FANG_VK_VIEW=n (starting view distance in chunks, default 8), and fangvk's
-// own (FANG_VK_VALIDATE, FANG_VK_MSAA, FANG_VK_DEVICE). Offscreen: FANG_VK_TIMING=1 (print where the time goes, every 120 frames, to
+// own (FANG_VK_VALIDATE, FANG_VK_MSAA, FANG_VK_DEVICE, FANG_VK_HLSL=1: the sky from HLSL). Offscreen: FANG_VK_TIMING=1 (print where the time goes, every 120 frames, to
 // stderr). Window: FANG_VK_VSYNC=0|1 (default 1), FANG_VK_FRAMES=n (leave after n frames), FANG_VK_KEYS=mask (keys held all the time:
 // the bridge's key mask, decimal or 0x..), FANG_VK_SCRIPT=[[frames,mask],...] or [[frames,mask,dx,dy,buttons,wheel],...] (the
 // snapshot tool's script format: keys and mouse for a number of frames, in turn; then none; the mask bit 0x8000 is Escape), FANG_VK_RESIZE=frame:WxH[,frame:WxH...] (ask the window
@@ -21,15 +21,22 @@
 // Far view: FANG_VK_MAXVIEW=n (the farthest - and + go, default 48, at most 64; it sizes the chunk store), FANG_VK_DETAIL=n (chunks farther than n from
 // the camera are the far variant, default 16), FANG_VK_STREAM_MS=n (window: chunk-building budget per frame, default 2). Airfields (key G goes to the
 // nearest) and collision: FANG_AIRFIELD=0 and FANG_COLLIDE=0 turn them off; FANG_RELIEF=1 adds the mountain layer (worldgen's relief.rs; off by default, and then every frame is as before). The An-2 (worldlib's flight.rs) stands on the apron of the airfield the figure arrives at (F boards it near the plane): FANG_AUTOPILOT=takeoff|circuit flies it by script (take-off, or take-off, a left-hand circuit and a landing on the same strip), FANG_FLIGHT_CAM=chase|cockpit|flyby picks the camera it starts with (key V cycles), and the plane is skinned on the CPU into the dynamic vertex buffer like the figure. Window measurement: FANG_VK_SECONDS=n (leave after n seconds), FANG_VK_STILL_SECONDS=n
-// (hold the script back and fill the view first), FANG_VK_SCRIPT_MS=1 (script times in milliseconds), FANG_VK_SLOW_MS=n (report frames slower than n ms).
+// (hold the script back and fill the view first), FANG_VK_SCRIPT_MS=1 (script times in milliseconds), FANG_VK_SLOW_MS=n (report frames slower than n ms,
+// when the run is over), FANG_VK_HIST_AFTER=n (the end's counts of slow frames and the five worst begin n seconds into the script, default 5; frames.rs).
 // FANG_VK_FAR=1 (with FANG_RELIEF=1 for something to see): the distant terrain, a ray-marched height map out to about 16 km behind the chunks, with sun shadows and haze (off by default; for the GPU path, see fangvk/README.md). FANG_VK_SUN=azimuth,elevation (degrees) moves the sun.
-// FANG_VK_TREES=1 (with FANG_VK_FAR=1; off by default, and then every frame is as before): stand-in trees beyond the chunks, FANG_VK_TREES_KM=k (radius, default 12,
-// at most 16) and FANG_VK_TREES_RATE=n (tiles built a frame, default 2); see trees.rs. The same switch brings the stand-in houses of the towns
+// FANG_TRAFFIC=n (off by default): n other aeroplanes in the sky (worldlib's traffic.rs), drawn out to 6.5 km with FANG_VK_FAR=1, else as far as the view; FANG_TRAFFIC_TRACE=n prints
+// each one's state every n frames.
+// FANG_VK_TREES=1 (with FANG_VK_FAR=1; off by default, and then every frame is as before): stand-in trees beyond the chunks, FANG_VK_TREES_KM=k (radius, default 24,
+// at most 32; the houses and roads stay at 12 unless it is set, and go to at most 16) and FANG_VK_TREES_RATE=n (tiles built a frame, default 2); see trees.rs. The same switch brings the stand-in houses of the towns
 // beyond the chunks (FANG_VK_HOUSES=0 leaves them out), and the distant roads: flat strips of road, runway and apron on the far ground (FANG_VK_ROADS=0
 // leaves them out, and with them the forest's clearance round the airfields; FANG_VK_ROADS_KM=k is the radius of the ordinary roads, default 6, the runways
-// and aprons go as far as the trees). With FANG_VK_FAR=1 the starting view is 24 chunks unless FANG_VK_VIEW says otherwise.
-// Measuring (offscreen, tools/check-pop.sh): FANG_VK_FILL=1 (the first frame builds the whole view and its stand-ins), FANG_VK_RANGE=n (in frame n the
-// fog runs from the eye to RANGE_END and is black, the sky too; from frame n + 1 it is white: white minus black is each pixel's distance).
+// and aprons go as far as the houses). With FANG_VK_FAR=1 the starting view is 24 chunks unless FANG_VK_VIEW says otherwise.
+// Measuring (offscreen, tools/check-pop.sh): FANG_VK_FILL=1 (the first frame builds the whole view and its stand-ins), FANG_VK_PREFILL=n (only the
+// first n frames do; then the streaming budget again), FANG_VK_RANGE=n (in frame n the fog runs from the eye to RANGE_END and is black, the sky too;
+// from frame n + 1 it is white: white minus black is each pixel's distance) or FANG_VK_RANGE=alpha (every frame is the usual picture with that
+// distance, 0 to 255 for the eye to RANGE_END, in its alpha bytes: the frame is drawn once more, in black fog, and 1 minus that over the picture
+// is the share of the way, which holds where the picture itself has no fog),
+// FANG_VK_POSE=1 (a line a frame on stderr: the frame number, the eye in renderer units from the world's origin, and its forward, right and up).
 
 use std::time::Instant;
 
@@ -51,12 +58,15 @@ use worldlib::game::{push_label, push_value, Game, HudText, FOG, MOUSE_SENS, SKY
 use worldlib::onslaught::{BUCKETS, POSES};
 use worldlib::world;
 
+mod frames;
+mod birds;
 mod trees;
 
 const DEFAULT_WIDTH: i32 = 1280;
 const DEFAULT_HEIGHT: i32 = 720;
 const FAR_VIEW: i32 = 24; // the starting view with FANG_VK_FAR=1 (and no FANG_VK_VIEW)
 const RANGE_END: f32 = 800.0; // FANG_VK_RANGE: the distance (renderer units) at which the fog is complete
+const TRAFFIC_RANGE: f64 = 6500.0 / 0.03; // FANG_TRAFFIC with the far pass: other aeroplanes are drawn this far, game units
 const DEFAULT_VIEW: i32 = 8; // chunks each way; the software world starts at 6, and a frame this size is still fast enough
 const DEFAULT_MAX_VIEW: i32 = 48; // the farthest -/+ goes (FANG_VK_MAXVIEW, at most 64)
 const DEFAULT_DETAIL: i32 = 16; // chunks within this distance get everything, farther ones the far variant (FANG_VK_DETAIL)
@@ -153,9 +163,12 @@ fn sun_direction(far: bool) -> Vec3 {
 }
 
 // ---- FANG_VK_FAR=1: the distant terrain. worldlib's farmap bakes a height map and a colour map round the camera (on the CPU, a fixed
-// number of rows a frame, so a run is the same on every build); fangvk's far pass ray-marches them behind the world (far.frag), out to
+// amount of work a frame, so a run is the same on every build) into a spare set of textures, a band of rows a frame; fangvk's far
+// pass ray-marches them behind the world (far.frag), out to
 // FAR_RADIUS_FRACTION of the maps' width, with the scenery's lighting, the sun's shadows and the fog. The chunks are drawn over it.
-const FAR_ROWS: usize = 2; // rows of the maps baked in a frame, whatever the clock says
+const FAR_BUDGET: usize = 5000; // the work of a background bake in a frame (FarBaker::step_budget's units, about 1.2 ms), whatever the clock says
+const FAR_UPLOAD_ROWS: usize = 128; // rows of the finished maps sent to the GPU in a frame
+const FAR_HASTE: f64 = 0.8; // a bake is hurried to be done when the camera has this share of the way from where it began to FAR_SYNC (FarView::budget)
 const FAR_SYNC: f64 = 0.15625; // the camera may be this far (of the width, each axis) from the centre of the maps before they are all made at once
 const FAR_TRIGGER: f64 = 0.125; // beyond this a new map is baked in the background
 const FAR_RADIUS_FRACTION: f64 = 0.34375; // 0.5 - FAR_TRIGGER - 1/32: what is always inside the maps round the camera
@@ -166,14 +179,44 @@ const FAR_SUN_ELEVATION: f32 = 27.0;
 const FAR_SHADOW_FLOOR: f32 = 0.55; // what is left of the light in the shade of a mountain
 const FAR_BIAS: f32 = 0.0; // renderer units the far ground is lowered inside the chunk view (to keep it from poking above the chunks)
 
+// One map texture of the far pass.
+fn far_texture(gpu: &mut Gpu, format: u32) -> usize {
+    match gpu.texture_create(farmap::N as i32, farmap::N as i32, format) {
+        Ok(t) => t,
+        Err(e) => fail("texture_create", e),
+    }
+}
+
+// The lake table's texture of the far pass (farmap::Layer::lakes).
+fn lake_texture(gpu: &mut Gpu) -> usize {
+    match gpu.texture_create(4 * farmap::LAKE_REGIONS as i32, farmap::LAKE_REGIONS as i32, FORMAT_R8G8B8A8_UNORM) {
+        Ok(t) => t,
+        Err(e) => fail("texture_create", e),
+    }
+}
+
 struct FarView {
     baker: FarBaker,
-    color: usize,
+    color: usize,  // the textures the far pass reads
     height: usize,
     lakes: usize, // the lake table (farmap::Layer::lakes)
+    spare_color: usize, // the textures the next maps are uploaded to; the two sets change places at the swap
+    spare_height: usize,
+    spare_lakes: usize,
+    uploading: bool,  // the maps in baker.back are complete and going to the spare textures
+    up_rows: usize,   // rows of them sent so far
+    up_top: u16,      // the highest height among those
+    last_x: f64,      // the camera in the frame before, and its smoothed speed (game units a frame, the larger axis)
+    last_y: f64,
+    speed: f64,
+    bake_frame: u64,  // the frame the background bake in progress began
+    bake_frames: u64, // how long the last one took, bake and upload
+    bake_off: f64,    // how far the camera was from the centre of the maps in use when it began (game units, the larger axis)
+    peak_budget: usize,
     kind: u32,
     bytes: Vec<u8>,
     depth: bool,  // FANG_VK_TREES: the pass writes the depth of the ground it finds (far.frag)
+    tree_radius: f32, // of the stand-in trees, renderer units (0: none): the forest tint of the ground starts there
     highest: f32, // renderer units
     radius: f32,  // renderer units
     forest: [f32; 3],
@@ -191,6 +234,7 @@ struct FarView {
     started: Vec<u64>,     // the frames at which a background bake began and at which its map went in, in turn
     swapped: Vec<u64>,
     sync_us: u64,
+    trigger: f64, // game units from the centre of the maps beyond which a new one is baked (FANG_VK_FAR_REBAKE)
 }
 
 fn push_f32(out: &mut Vec<u8>, v: f32) {
@@ -218,18 +262,12 @@ impl FarView {
         } else {
             farmap::KIND_RGBA8
         };
-        let color = match gpu.texture_create(farmap::N as i32, farmap::N as i32, FORMAT_R8G8B8A8_UNORM) {
-            Ok(t) => t,
-            Err(e) => fail("texture_create", e),
-        };
-        let height = match gpu.texture_create(farmap::N as i32, farmap::N as i32, hf) {
-            Ok(t) => t,
-            Err(e) => fail("texture_create", e),
-        };
-        let lakes = match gpu.texture_create(4 * farmap::LAKE_REGIONS as i32, farmap::LAKE_REGIONS as i32, FORMAT_R8G8B8A8_UNORM) {
-            Ok(t) => t,
-            Err(e) => fail("texture_create", e),
-        };
+        let color = far_texture(gpu, FORMAT_R8G8B8A8_UNORM);
+        let height = far_texture(gpu, hf);
+        let lakes = lake_texture(gpu);
+        let spare_color = far_texture(gpu, FORMAT_R8G8B8A8_UNORM);
+        let spare_height = far_texture(gpu, hf);
+        let spare_lakes = lake_texture(gpu);
         let pal = &game.world.pal;
         let wc = pal.c(pal.water_deep);
         let sc = pal.c(mix3(pal.water_shallow, pal.water_deep, 0.25));
@@ -239,9 +277,23 @@ impl FarView {
             color: color,
             height: height,
             lakes: lakes,
+            spare_color: spare_color,
+            spare_height: spare_height,
+            spare_lakes: spare_lakes,
+            uploading: false,
+            up_rows: 0,
+            up_top: 0,
+            last_x: 0.0,
+            last_y: 0.0,
+            speed: 0.0,
+            bake_frame: 0,
+            bake_frames: 0,
+            bake_off: 0.0,
+            peak_budget: 0,
             kind: kind,
             bytes: Vec::new(),
             depth: env_on("FANG_VK_TREES"),
+            tree_radius: if env_on("FANG_VK_TREES") { (trees::radius_km() * 100000.0 / 3.0 * 0.01) as f32 } else { 0.0 },
             highest: 0.0,
             radius: (farmap::extent() * FAR_RADIUS_FRACTION * 0.01) as f32,
             forest: [(fc.r as f32) / 255.0 * 0.85, (fc.g as f32) / 255.0 * 0.85, (fc.b as f32) / 255.0 * 0.85],
@@ -258,23 +310,35 @@ impl FarView {
             started: Vec::new(),
             swapped: Vec::new(),
             sync_us: 0,
+            trigger: match env_number("FANG_VK_FAR_REBAKE") {
+                Some(n) => n as f64,
+                None => farmap::extent() * FAR_TRIGGER,
+            },
         };
+        let (px, py) = FarView::camera_xy(game);
+        fv.last_x = px;
+        fv.last_y = py;
         let t = Instant::now();
         fv.bake_whole(gpu, game);
         fv.first_ms = (micros(t) as f64) / 1000.0;
         if let Err(e) = gpu.far_set(fv.color, fv.height, fv.lakes) {
             fail("far_set", e);
         }
+        // all rows but the last to every texture, which changes nothing (a copy waits for all of them): the staging buffers are made and
+        // their memory is touched now, and not in the first upload (a band then took 2 to 3 ms)
+        let (c, h, l, sc, sh, sl) = (fv.color, fv.height, fv.lakes, fv.spare_color, fv.spare_height, fv.spare_lakes);
+        fv.send_rows(gpu, c, h, l, 0, farmap::N - 1);
+        fv.send_rows(gpu, sc, sh, sl, 0, farmap::N - 1);
         eprintln!(
-            "worldvk: far terrain: maps {} x {} texels of {} m, {} km wide, drawn out to {} km; first map {:.0} ms ({} rows a frame, so a background bake takes {} frames); height texture format {}",
+            "worldvk: far terrain: maps {} x {} texels of {} m, {} km wide, drawn out to {} km; first map {:.0} ms; a background bake does {} units of work a frame and uploads {} rows a frame; height texture format {}",
             farmap::N,
             farmap::N,
             farmap::TEXEL * 0.03,
             farmap::extent() * 0.00003,
             (fv.radius as f64) * 0.003,
             fv.first_ms,
-            FAR_ROWS,
-            (farmap::N + FAR_ROWS - 1) / FAR_ROWS,
+            FAR_BUDGET,
+            FAR_UPLOAD_ROWS,
             if kind == farmap::KIND_R16 { "R16_UNORM" } else if kind == farmap::KIND_R32 { "R32_SFLOAT" } else { "RGBA8 (two bytes)" }
         );
         fv
@@ -285,9 +349,8 @@ impl FarView {
         (game.ox + (game.cam_pos.x as f64) * 100.0, game.oy + (game.cam_pos.z as f64) * 100.0)
     }
 
-    // The maps in use go to the GPU (all three, in the one gap between frames).
+    // The maps in use go to the GPU whole (all three, in the one gap between frames: the first map and whole bakes).
     fn upload(&mut self, gpu: &mut Gpu) {
-        let t = Instant::now();
         farmap::pack_height(&self.baker.front, self.kind, &mut self.bytes);
         if let Err(e) = gpu.texture_upload(self.height, &self.bytes) {
             fail("texture_upload", e);
@@ -299,27 +362,99 @@ impl FarView {
             fail("texture_upload", e);
         }
         self.highest = (self.baker.front.highest() * 0.01) as f32 + 0.05;
-        let us = micros(t);
-        if us > self.worst_swap_us {
-            self.worst_swap_us = us;
+    }
+
+    // The rows j0 to j1 (not included) of the maps in baker.back, and the same share of the rows of its lake table, go to the staging
+    // buffers of a set of textures; with the last row the next begin_frame copies them to the textures.
+    fn send_rows(&mut self, gpu: &mut Gpu, color: usize, height: usize, lakes: usize, j0: usize, j1: usize) {
+        farmap::pack_height_rows(&self.baker.back, self.kind, j0, j1, &mut self.bytes);
+        if let Err(e) = gpu.texture_upload_rows(height, j0 as i32, &self.bytes) {
+            fail("texture_upload_rows", e);
         }
+        let row = self.baker.back.color.len() / farmap::N;
+        if let Err(e) = gpu.texture_upload_rows(color, j0 as i32, &self.baker.back.color[(j0 * row)..(j1 * row)]) {
+            fail("texture_upload_rows", e);
+        }
+        let l0 = j0 * farmap::LAKE_REGIONS / farmap::N;
+        let l1 = j1 * farmap::LAKE_REGIONS / farmap::N;
+        let row = self.baker.back.lakes.len() / farmap::LAKE_REGIONS;
+        if let Err(e) = gpu.texture_upload_rows(lakes, l0 as i32, &self.baker.back.lakes[(l0 * row)..(l1 * row)]) {
+            fail("texture_upload_rows", e);
+        }
+    }
+
+    // The next band of rows of the finished maps (baker.back) goes to the spare textures. With the last one the maps and the textures
+    // change places, all in this frame, whose command buffer copies the textures before it draws: the picture never shows half a map.
+    fn upload_band(&mut self, gpu: &mut Gpu) {
+        let t = Instant::now();
+        let j0 = self.up_rows;
+        let j1 = (j0 + FAR_UPLOAD_ROWS).min(farmap::N);
+        let (color, height, lakes) = (self.spare_color, self.spare_height, self.spare_lakes);
+        self.send_rows(gpu, color, height, lakes, j0, j1);
+        for k in (j0 * farmap::N)..(j1 * farmap::N) {
+            if self.baker.back.height[k] > self.up_top {
+                self.up_top = self.baker.back.height[k];
+            }
+        }
+        self.up_rows = j1;
+        if j1 >= farmap::N {
+            self.baker.swap();
+            if let Err(e) = gpu.far_set(self.spare_color, self.spare_height, self.spare_lakes) {
+                fail("far_set", e);
+            }
+            std::mem::swap(&mut self.color, &mut self.spare_color);
+            std::mem::swap(&mut self.height, &mut self.spare_height);
+            std::mem::swap(&mut self.lakes, &mut self.spare_lakes);
+            self.highest = (((self.up_top as f64) * farmap::HSPAN / 65535.0 - farmap::HZERO) * 0.01) as f32 + 0.05;
+            self.uploading = false;
+            self.bakes += 1;
+            self.swapped.push(self.frames);
+            self.bake_frames = self.frames - self.bake_frame + 1;
+        }
+        self.worst_swap_us = self.worst_swap_us.max(micros(t));
     }
 
     fn bake_whole(&mut self, gpu: &mut Gpu, game: &Game) {
         let (px, py) = FarView::camera_xy(game);
         let seed = game.world.seed;
         self.baker.bake_now(&game.world.pal, &seed, px, py);
+        self.uploading = false;
         self.upload(gpu);
     }
 
+    // How far a point is from the centre of the maps in use, game units, the larger axis.
+    fn off_centre(&self, px: f64, py: f64) -> f64 {
+        let half = farmap::extent() * 0.5;
+        (px - (self.baker.front.ox + half)).abs().max((py - (self.baker.front.oy + half)).abs())
+    }
+
+    // The work of this frame's bake step: FAR_BUDGET, or more if at the camera's speed the next maps would not be in by the time the
+    // camera has covered FAR_HASTE of the way from where the bake began to where the maps in use run out (FAR_SYNC). A function of the
+    // camera's path only.
+    fn budget(&self, px: f64, py: f64) -> usize {
+        if self.speed <= 0.0 {
+            return FAR_BUDGET;
+        }
+        let deadline = self.bake_off + FAR_HASTE * (farmap::extent() * FAR_SYNC - self.bake_off);
+        let spare = (farmap::N / FAR_UPLOAD_ROWS) as f64;
+        // (past the deadline, after a sudden speeding up, it aims at half of what is left, not at the next frame)
+        let off = self.off_centre(px, py);
+        let left = (deadline - off).max((farmap::extent() * FAR_SYNC - off) * 0.5);
+        let frames = (left / self.speed - spare).max(1.0);
+        FAR_BUDGET.max(((self.baker.cost_left() as f64) * 1.25 / frames) as usize)
+    }
+
     // Between frames: keeps the maps right for the seed and the camera. A new seed or a jump (the camera outside what the maps are good for)
-    // bakes everything at once; otherwise, past an eighth of the width from the centre, a new map is made a few rows a frame and swapped in
-    // when it is complete.
+    // bakes everything at once; otherwise, past an eighth of the width from the centre, a new map is made a piece a frame, uploaded a band
+    // of rows a frame and swapped in when it is all there.
     fn update(&mut self, gpu: &mut Gpu, game: &Game) {
         self.frames += 1;
         let (px, py) = FarView::camera_xy(game);
         let seed = game.world.seed;
         let ext = farmap::extent();
+        let moved = (px - self.last_x).abs().max((py - self.last_y).abs());
+        self.last_x = px;
+        self.last_y = py;
         if !self.baker.covers(&seed, px, py, ext * FAR_SYNC) {
             let t = Instant::now();
             self.bake_whole(gpu, game);
@@ -327,17 +462,27 @@ impl FarView {
             self.started.push(self.frames);
             self.swapped.push(self.frames);
             self.sync_us = micros(t);
+            self.speed = 0.0; // a jump is not a speed
+            return;
+        }
+        self.speed += (moved - self.speed) * 0.125;
+        if self.uploading {
+            self.upload_band(gpu);
             return;
         }
         if !self.baker.active {
-            if self.baker.covers(&seed, px, py, ext * FAR_TRIGGER) {
+            if self.baker.covers(&seed, px, py, self.trigger) {
                 return;
             }
             self.baker.start(&seed, px, py);
             self.started.push(self.frames);
+            self.bake_frame = self.frames;
+            self.bake_off = self.off_centre(px, py);
         }
+        let budget = self.budget(px, py);
+        self.peak_budget = self.peak_budget.max(budget);
         let t = Instant::now();
-        let done = self.baker.step(&game.world.pal, FAR_ROWS);
+        let done = self.baker.step_budget(&game.world.pal, budget);
         let us = micros(t);
         self.steps += 1;
         self.step_us += us;
@@ -345,10 +490,9 @@ impl FarView {
             self.worst_step_us = us;
         }
         if done {
-            self.baker.swap();
-            self.upload(gpu);
-            self.bakes += 1;
-            self.swapped.push(self.frames);
+            self.uploading = true;
+            self.up_rows = 0;
+            self.up_top = 0;
         }
     }
 
@@ -383,22 +527,27 @@ impl FarView {
         // the square the chunks fill (chunk (ccx + dx) spans x from ox + dx * 1000), in the maps' frame
         push4(&mut b, (ux - rad * 10.0) as f32, (uz - rad * 10.0) as f32, (ux + (rad + 1.0) * 10.0) as f32, (uz + (rad + 1.0) * 10.0) as f32);
         push4(&mut b, 20.0, if self.depth { 1.0 } else { 0.0 }, camera.near, camera.far);
-        push4(&mut b, self.shallow[0], self.shallow[1], self.shallow[2], 0.0);
-        // where the maps' corner lies in the first region of the lake table
+        // the pale rim of the water, and the radius of the stand-in trees
+        push4(&mut b, self.shallow[0], self.shallow[1], self.shallow[2], self.tree_radius);
+        // where the maps' corner lies in the first region of the lake table, and in the world
         let region = worldgen::zones::REGION;
-        push4(&mut b, ((l.ox - (l.ox / region).floor() * region) * 0.01) as f32, ((l.oy - (l.oy / region).floor() * region) * 0.01) as f32, 0.0, 0.0);
+        push4(&mut b, ((l.ox - (l.ox / region).floor() * region) * 0.01) as f32, ((l.oy - (l.oy / region).floor() * region) * 0.01) as f32, (l.ox * 0.01) as f32, (l.oy * 0.01) as f32);
+        // for the chunks' ground patches near the join: the mean the colour map holds, and the seed's offsets of the noise
+        let m = self.baker.means.grass;
+        push4(&mut b, m[0], m[1], m[2], ((l.sh % 997) + 1000 * (l.sh % 991)) as f32);
         gpu.draw_far(&b);
     }
 
     fn report(&self) {
         let n = self.steps.max(1);
         eprintln!(
-            "worldvk: far terrain: {} background bakes ({} frames each, {} us a frame on average, the worst {} us; the swap, three uploads, the worst {} us), {} whole bakes (the last {} us)",
+            "worldvk: far terrain: {} background bakes ({} frames for the last, {} us a frame on average, the worst {} us; the swap, a band of rows a frame, the worst {} us; the most work asked of a frame {} units), {} whole bakes (the last {} us)",
             self.bakes,
-            (farmap::N + FAR_ROWS - 1) / FAR_ROWS,
+            self.bake_frames,
             self.step_us / n,
             self.worst_step_us,
             self.worst_swap_us,
+            self.peak_budget,
             self.sync_bakes,
             self.sync_us
         );
@@ -445,6 +594,11 @@ struct Scene {
     air_placed: bool,     // the host placed an airfield ahead of need this frame: the stand-ins make nothing (trees.rs)
     light: Vec3,          // towards the sun
     range: u8,            // FANG_VK_RANGE: this frame shows distance, 1 in black, 2 in white (0: the usual picture)
+    again: bool,          // the frame is being drawn once more: nothing is streamed, built or baked
+    split: frames::Split, // where this frame's `record` went (frames.rs)
+    birds_n: usize,       // FANG_VK_BIRDS=n: flocks of birds, simulated on the GPU (birds.rs); 0: none
+    birds: Option<birds::Birds>, // made at the first frame
+    dt: f32,              // the frame's time step, seconds (the birds' step)
 }
 
 impl Scene {
@@ -479,6 +633,33 @@ impl Scene {
             tree_far: if env_on("FANG_VK_FAR") && env_on("FANG_VK_TREES") { trees::far_plane() } else { 0.0 },
             light: sun_direction(env_on("FANG_VK_FAR")),
             range: 0,
+            again: false,
+            split: frames::NO_SPLIT,
+            birds_n: env_number("FANG_VK_BIRDS").unwrap_or(0).max(0) as usize,
+            birds: None,
+            dt: 0.0,
+        }
+    }
+
+    // Stand-in tiles built and far maps swapped in so far (frames.rs says which frame did).
+    fn tiles_built(&self) -> u64 {
+        let mut n = 0;
+        if let Some(t) = self.trees.as_ref() {
+            n += t.built_tiles;
+        }
+        if let Some(h) = self.houses.as_ref() {
+            n += h.built_tiles;
+        }
+        if let Some(r) = self.roads.as_ref() {
+            n += r.built_tiles;
+        }
+        n
+    }
+
+    fn swaps(&self) -> u64 {
+        match self.far.as_ref() {
+            Some(fv) => fv.swapped.len() as u64,
+            None => 0,
         }
     }
 
@@ -526,11 +707,15 @@ impl Scene {
             // one far plane for the chunks, the trees and the far ground: the trees reach kilometres, and two planes would order them wrongly
             self.camera.far = self.camera.far.max(self.tree_far);
         }
+        if self.far_on && game.traffic.is_some() {
+            self.camera.far = self.camera.far.max((TRAFFIC_RANGE * 0.01) as f32 + 30.0);
+        }
         self.camera.position = game.cam_pos;
         self.camera.orientation = game.cam_orient;
         self.t_prepare = 0;
         self.t_pose = 0;
         self.t_fill = 0;
+        self.split = frames::NO_SPLIT;
         if game.onslaught.on && !self.announced {
             self.announced = true;
             let (hi, lo) = game.onslaught.triangle_counts();
@@ -543,24 +728,29 @@ impl Scene {
             game.onslaught.prepare(game.ox, game.oy, &cull, game.reach - 2.0);
             self.t_prepare = micros(t);
         }
-        if self.far_on {
+        if self.far_on && !self.again {
+            let t = Instant::now();
             if self.far.is_none() {
                 self.far = Some(FarView::new(gpu, game));
             }
             if let Some(fv) = self.far.as_mut() {
                 fv.update(gpu, game);
             }
+            self.split.far = micros(t);
         }
-        if self.trees_on {
+        if self.trees_on && !self.again {
             // the stand-in trees beyond the chunks: tiles are kept between frames (before begin_frame: they upload); one airfield step or town
             // plan a frame is made for them (trees.rs)
             let mut may_make = !self.air_placed;
+            let t = Instant::now();
             if self.trees.is_none() {
                 self.trees = Some(trees::TreeField::new(gpu, game, 0));
             }
             if let (Some(tf), Some(fv)) = (self.trees.as_mut(), self.far.as_ref()) {
                 tf.update(gpu, game, &fv.baker.front, self.tree_fill, &mut may_make);
             }
+            self.split.trees = micros(t);
+            let t = Instant::now();
             if !env_off("FANG_VK_HOUSES") {
                 if self.houses.is_none() {
                     self.houses = Some(trees::TreeField::new(gpu, game, 1));
@@ -569,6 +759,8 @@ impl Scene {
                     hf.update(gpu, game, &fv.baker.front, self.tree_fill, &mut may_make);
                 }
             }
+            self.split.houses = micros(t);
+            let t = Instant::now();
             if !env_off("FANG_VK_ROADS") {
                 if self.roads.is_none() {
                     self.roads = Some(trees::TreeField::new(gpu, game, 2));
@@ -576,6 +768,16 @@ impl Scene {
                 if let (Some(rf), Some(fv)) = (self.roads.as_mut(), self.far.as_ref()) {
                     rf.update(gpu, game, &fv.baker.front, self.tree_fill, &mut may_make);
                 }
+            }
+            self.split.roads = micros(t);
+        }
+        // one step of the birds: queued here, recorded by begin_frame before the render pass
+        if self.birds_n > 0 {
+            if self.birds.is_none() {
+                self.birds = Some(birds::Birds::new(gpu, self.birds_n));
+            }
+            if let Some(b) = self.birds.as_mut() {
+                b.update(gpu, game, self.dt);
             }
         }
         let far_radius = match self.far.as_ref() {
@@ -591,9 +793,12 @@ impl Scene {
             env.fog_start = 0.0;
             env.fog_end = RANGE_END;
         }
+        let t = Instant::now();
         if let Err(e) = gpu.begin_frame(&self.camera, &env) {
             fail("begin_frame", e);
         }
+        self.split.begin = sub0(micros(t), gpu.stats.wait_us);
+        let t = Instant::now();
         if let Some(fv) = self.far.as_ref() {
             fv.draw(gpu, &self.camera, game, &env);
         }
@@ -606,6 +811,8 @@ impl Scene {
                 }
             }
         }
+        self.split.chunks = micros(t);
+        let t = Instant::now();
         if let Some(tf) = self.trees.as_mut() {
             tf.draw(gpu, game);
         }
@@ -614,6 +821,11 @@ impl Scene {
         }
         if let Some(rf) = self.roads.as_mut() {
             rf.draw(gpu, game);
+        }
+        self.split.standins = micros(t);
+        let t = Instant::now();
+        if let Some(b) = self.birds.as_ref() {
+            b.draw(gpu, game);
         }
         if game.character_visible() {
             let model = game.ch.pose(game.ox, game.oy);
@@ -631,6 +843,18 @@ impl Scene {
                 }
             }
         }
+        // the other aeroplanes (FANG_TRAFFIC)
+        let others = game.traffic_views(if self.far_on { TRAFFIC_RANGE } else { (game.reach as f64) * 100.0 + 800.0 });
+        if let Some(t) = &game.traffic {
+            for o in others.iter() {
+                let parts = t.parts(o);
+                for p in parts.iter() {
+                    self.skin_verts.clear();
+                    push_skinned(p.mesh, &p.bones, &o.view.model, &mut self.skin_mats, &mut self.skin_posed, &mut self.skin_verts);
+                    gpu.draw_dynamic(&self.skin_verts);
+                }
+            }
+        }
         if game.onslaught.on {
             self.draw_horde(gpu, game);
         }
@@ -644,6 +868,16 @@ impl Scene {
                 }
             }
         }
+        if let Some(t) = &game.traffic {
+            for o in others.iter() {
+                if let Some(p) = t.disc_part(o) {
+                    self.skin_verts.clear();
+                    push_skinned(p.mesh, &p.bones, &o.view.model, &mut self.skin_mats, &mut self.skin_posed, &mut self.skin_verts);
+                    gpu.draw_dynamic_blend(&self.skin_verts, t.disc_alpha());
+                }
+            }
+        }
+        self.split.dynamic = micros(t);
     }
 
     // The onslaught zombies and the shots' tracers. Shared poses: each bucket in use is skinned once into its region of the
@@ -751,6 +985,18 @@ fn env_off(name: &str) -> bool {
     }
 }
 
+// FANG_TRAFFIC_TRACE=n: every n frames, where every other aeroplane is and what it is doing, to stderr
+fn trace_traffic(game: &Game, frame: u64, every: u64) {
+    if every == 0 || frame % every != 0 {
+        return;
+    }
+    if let Some(t) = &game.traffic {
+        for i in 0..t.count() {
+            eprintln!("worldvk: traffic f={} {}", frame, t.trace(i));
+        }
+    }
+}
+
 // `host_streams`: the window loop builds the chunks beyond the 3 x 3 itself, within a time budget (the offscreen path builds a few
 // per frame: no clock, so a run is a function of its input).
 fn new_game(host_streams: bool) -> Game {
@@ -813,6 +1059,10 @@ fn new_game(host_streams: bool) -> Game {
     if let Ok(v) = std::env::var("FANG_FLIGHT_CAM") {
         game.set_flight_camera(v.trim());
     }
+    // FANG_TRAFFIC=n: n other aeroplanes in the sky
+    if let Some(n) = env_number("FANG_TRAFFIC") {
+        game.set_traffic(n.max(0) as usize);
+    }
     // FANG_VK_AT_PLANE=1: start as the figure beside the plane of the nearest airfield (what key G does)
     if env_on("FANG_VK_AT_PLANE") {
         game.start_at_plane();
@@ -870,12 +1120,13 @@ struct Timing {
 }
 
 impl Timing {
-    fn report(&mut self) {
+    // Every 120 frames one line, into `out`: it is written when the run is over, so that writing is not measured.
+    fn report(&mut self, out: &mut Vec<String>) {
         if !self.on || self.frames < 120 {
             return;
         }
         let n = self.frames as u64;
-        eprintln!(
+        out.push(format!(
             "worldvk: per frame (us, mean of {}): game {} upload {} record {} submit {} gpu-wait {} readback {} hud {} pipe {}; {} triangles; horde sim {} prepare {} pose {} fill {} (the last three are part of record)",
             n,
             self.update / n,
@@ -891,7 +1142,7 @@ impl Timing {
             self.prepare / n,
             self.pose / n,
             self.fill / n
-        );
+        ));
         *self = Timing { on: true, frames: 0, update: 0, upload: 0, record: 0, submit: 0, wait: 0, readback: 0, hud: 0, present: 0, triangles: 0, sim: 0, prepare: 0, pose: 0, fill: 0 };
     }
 }
@@ -914,11 +1165,27 @@ fn run_offscreen(width: i32, height: i32) {
         timing.on = v == "1";
     }
     let fill = env_on("FANG_VK_FILL");
-    let range_at = match env_number("FANG_VK_RANGE") {
+    let range_alpha = match std::env::var("FANG_VK_RANGE") {
+        Ok(v) => v.trim() == "alpha",
+        Err(_) => false,
+    };
+    let mut dark = Framebuffer::new(width, height);
+    let range_at = if range_alpha {
+        0
+    } else {
+        match env_number("FANG_VK_RANGE") {
+            Some(n) => n,
+            None => 0,
+        }
+    };
+    let prefill = match env_number("FANG_VK_PREFILL") {
         Some(n) => n,
         None => 0,
     };
+    let pose = env_on("FANG_VK_POSE");
     let mut frame: i64 = 0;
+    let trace_every = env_number("FANG_TRAFFIC_TRACE").unwrap_or(0).max(0) as u64;
+    let mut timing_lines: Vec<String> = Vec::new();
 
     loop {
         let input = match host.poll() {
@@ -932,10 +1199,12 @@ fn run_offscreen(width: i32, height: i32) {
         game.update_horde(&input);
         timing.sim += micros(t);
         frame += 1;
-        if fill {
+        trace_traffic(&game, frame as u64, trace_every);
+        let filling = fill || frame <= prefill;
+        if filling {
             game.world.stream(game.ccx, game.ccy, game.world.radius, 0);
-            scene.tree_fill = true;
         }
+        scene.tree_fill = filling;
         if range_at > 0 && frame >= range_at {
             scene.range = if frame == range_at { 1 } else { 2 };
         }
@@ -945,11 +1214,19 @@ fn run_offscreen(width: i32, height: i32) {
         timing.upload += micros(t);
 
         let t = Instant::now();
+        scene.dt = input.dt;
         scene.record(&mut gpu, &mut game);
         timing.record += micros(t);
         timing.prepare += scene.t_prepare;
         timing.pose += scene.t_pose;
         timing.fill += scene.t_fill;
+        if pose {
+            let p = scene.camera.position;
+            let f = scene.camera.forward();
+            let r = scene.camera.right();
+            let u = scene.camera.up();
+            eprintln!("worldvk: pose {} {} {} {} {} {} {} {} {} {} {} {} {}", frame, game.ox * 0.01 + (p.x as f64), p.y, game.oy * 0.01 + (p.z as f64), f.x, f.y, f.z, r.x, r.y, r.z, u.x, u.y, u.z);
+        }
 
         if let Err(e) = gpu.end_frame(&mut fb) {
             fail("end_frame", e);
@@ -964,12 +1241,31 @@ fn run_offscreen(width: i32, height: i32) {
             game.draw_hud(&mut fb, scale, gpu.stats.triangles as i32);
         }
         timing.hud += micros(t);
+        if range_alpha {
+            scene.again = true;
+            scene.range = 1;
+            scene.record(&mut gpu, &mut game);
+            if let Err(e) = gpu.end_frame(&mut dark) {
+                fail("end_frame", e);
+            }
+            scene.range = 0;
+            scene.again = false;
+            for i in 0..((width * height) as usize) {
+                let j = i * 4;
+                let lit = (fb.color[j] as i32) + (fb.color[j + 1] as i32) + (fb.color[j + 2] as i32);
+                let left = (dark.color[j] as i32) + (dark.color[j + 1] as i32) + (dark.color[j + 2] as i32);
+                fb.color[j + 3] = (255 - (left * 255) / lit.max(1)).max(0).min(255) as u8;
+            }
+        }
 
         let t = Instant::now();
         host.present(&fb);
         timing.present += micros(t);
         timing.frames += 1;
-        timing.report();
+        timing.report(&mut timing_lines);
+    }
+    for line in timing_lines.iter() {
+        eprintln!("{}", line);
     }
     if let Some(fv) = scene.far.as_ref() {
         fv.report();
@@ -982,6 +1278,9 @@ fn run_offscreen(width: i32, height: i32) {
     }
     if let Some(rf) = scene.roads.as_ref() {
         rf.report();
+    }
+    if let Some(b) = scene.birds.as_ref() {
+        b.report();
     }
     // the GPU resources go when `gpu` is dropped, with a count of the validation messages if validation was on
 }
@@ -1216,6 +1515,7 @@ struct WindowStats {
 
 // a `poll` longer than this was a stall of the window system, not of a frame
 const STALL_US: u64 = 50_000;
+const STEP_MEAN: usize = 12; // frames in the time step's mean
 
 fn run_window(width: i32, height: i32, explicit_size: bool) {
     let vsync = match std::env::var("FANG_VK_VSYNC") {
@@ -1329,7 +1629,18 @@ fn run_window(width: i32, height: i32, explicit_size: bool) {
         None => WARMUP_FRAMES,
     };
     let mut frame: u64 = 0;
+    let trace_every = env_number("FANG_TRAFFIC_TRACE").unwrap_or(0).max(0) as u64;
+    let hist_after = match env_number("FANG_VK_HIST_AFTER") {
+        Some(n) => n.max(0) as f64,
+        None => 5.0,
+    };
+    let mut log = frames::FrameLog::new(slow_ms, WARMUP_FRAMES, hist_after);
     let mut last_ms: f64 = 16.0;
+    // The time step is the mean of the last STEP_MEAN frame times, not the last one: with vertical sync the pictures are shown evenly spaced,
+    // while the measured times wander by a few ms, and a step that follows them makes the whole view shake at speed. A frame far from the
+    // mean (a hitch, another refresh rate) starts the mean again, so the game does not fall behind the clock.
+    let mut step_ms: [f64; STEP_MEAN] = [16.0; STEP_MEAN];
+    let mut step_at: usize = 0;
     // the clocks of the script and of FANG_VK_SECONDS start here, after the window, the device and the first chunks exist
     let run_start = Instant::now();
     let mut script_t0 = Instant::now();
@@ -1428,7 +1739,23 @@ fn run_window(width: i32, height: i32, explicit_size: bool) {
         }
         let poll_us = micros(t);
 
-        let dt = (last_ms.max(1.0).min(100.0) / 1000.0) as f32;
+        let now_ms = last_ms.max(1.0).min(100.0);
+        let mut mean_ms = 0.0;
+        for i in 0..STEP_MEAN {
+            mean_ms += step_ms[i];
+        }
+        mean_ms /= STEP_MEAN as f64;
+        if now_ms > mean_ms * 1.5 || now_ms < mean_ms * 0.5 {
+            for i in 0..STEP_MEAN {
+                step_ms[i] = now_ms;
+            }
+            mean_ms = now_ms;
+        } else {
+            mean_ms += (now_ms - step_ms[step_at]) / (STEP_MEAN as f64);
+            step_ms[step_at] = now_ms;
+            step_at = (step_at + 1) % STEP_MEAN;
+        }
+        let dt = (mean_ms / 1000.0) as f32;
         let (wdx, wdy, wwheel) = window.take_mouse();
         let input = Input {
             keys: mask & !KEY_ESCAPE,
@@ -1446,6 +1773,7 @@ fn run_window(width: i32, height: i32, explicit_size: bool) {
         let t = Instant::now();
         game.update(&input);
         let game_us = micros(t);
+        trace_traffic(&game, frame + 1, trace_every);
         // the chunks beyond the 3 x 3: for about stream_ms a frame, the nearest missing one (or the nearest of the wrong variant) first, and at least
         // one; the airfields the view can touch are placed here too, one step of a placement a frame (worldgen::airfield)
         let t = Instant::now();
@@ -1475,6 +1803,9 @@ fn run_window(width: i32, height: i32, explicit_size: bool) {
         let t = Instant::now();
         game.update_horde(&input);
         let sim_us = micros(t);
+        let tiles_before = scene.tiles_built();
+        let swaps_before = scene.swaps();
+        let work_before = gpu.work;
 
         let t = Instant::now();
         scene.upload(&mut gpu, &mut game);
@@ -1482,6 +1813,7 @@ fn run_window(width: i32, height: i32, explicit_size: bool) {
 
         let t = Instant::now();
         scene.tree_fill = !script_started;
+        scene.dt = input.dt;
         scene.record(&mut gpu, &mut game);
         let record_us = sub0(micros(t), gpu.stats.wait_us);
 
@@ -1528,9 +1860,33 @@ fn run_window(width: i32, height: i32, explicit_size: bool) {
         let ms = (now.duration_since(last).as_micros() as f64) / 1000.0;
         last = now;
         last_ms = ms;
-        if slow_ms > 0.0 && ms >= slow_ms && frame >= WARMUP_FRAMES {
-            eprintln!("worldvk: slow frame {}: {:.1} ms (game {} stream {} [airfield {} longest build {}] upload {} record {} wait {} acquire {} submit {} present {} hud {} us, {} chunks built)", frame, ms, game_us, stream_us, air_us, build_us, upload_us, record_us, gpu.stats.wait_us, gpu.stats.acquire_us, gpu.stats.submit_us, gpu.stats.present_us, hud_us, built_now);
-        }
+        let work = gpu.work;
+        log.add(&frames::Frame {
+            frame: frame,
+            at_s: if script_started { script_t0.elapsed().as_secs_f64() } else { -1.0 },
+            ms: ms,
+            poll: poll_us,
+            game: game_us,
+            sim: sim_us,
+            stream: stream_us,
+            air: air_us,
+            longest_build: build_us,
+            upload: upload_us,
+            record: record_us,
+            wait: gpu.stats.wait_us,
+            acquire: gpu.stats.acquire_us,
+            submit: gpu.stats.submit_us,
+            present: gpu.stats.present_us,
+            hud: hud_us,
+            built: built_now,
+            split: scene.split,
+            tiles: scene.tiles_built() - tiles_before,
+            blocks: work.blocks - work_before.blocks,
+            block_us: work.block_us - work_before.block_us,
+            flush_us: work.flush_us - work_before.flush_us,
+            bytes: work.bytes - work_before.bytes,
+            swaps: scene.swaps() - swaps_before,
+        });
         hud_count += 1;
         hud_sum_ms += ms;
         if ms > hud_peak_ms {
@@ -1606,6 +1962,7 @@ fn run_window(width: i32, height: i32, explicit_size: bool) {
     }
     // the cursor is free during the report and the GPU teardown
     window.set_capture(false);
+    log.print_slow();
 
     let pool = gpu.pool_stats();
     let n = stats.frames.max(1);
@@ -1676,6 +2033,10 @@ fn run_window(width: i32, height: i32, explicit_size: bool) {
     }
     if let Some(rf) = scene.roads.as_ref() {
         rf.report();
+    }
+    log.print_histogram();
+    if let Some(b) = scene.birds.as_ref() {
+        b.report();
     }
     // the GPU resources go when `gpu` is dropped (then the window closes)
 }

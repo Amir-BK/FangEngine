@@ -24,6 +24,7 @@ cd "$P"
 O=build/flight
 mkdir -p "$O"
 if [ $BUILD = 1 ]; then
+  rm -f build/flightcheck-rustc build/flightcheck build/flightcheck-o3   # a failed build must show as "missing", not check the old binary
   BINS=flightcheck bash tools/build-flight.sh all 2>&1 | grep -v '^note' || true
 fi
 status=0

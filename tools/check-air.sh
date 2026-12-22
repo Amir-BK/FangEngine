@@ -28,6 +28,7 @@ export RUSTUP_TOOLCHAIN=${RUSTUP_TOOLCHAIN:-nightly-2026-08-15}
 O=build/air
 mkdir -p "$O"
 if [ $BUILD = 1 ]; then
+  rm -f build/aircheck-rustc build/aircheck build/aircheck-o3   # a failed build must show as "missing", not check the old binary
   EXAMPLES=aircheck bash tools/build-rustc.sh 2>&1 | grep -E '^(error|warning)' -A7 || true
   EXAMPLES=aircheck bash tools/build.sh 2>&1 | grep -i -E '^(error|warning)' -A7 || true
   EXAMPLES=aircheck OUT_SUFFIX=-o3 bash tools/build.sh -O3 2>&1 | grep -i -E '^(error|warning)' -A7 || true

@@ -21,6 +21,7 @@ export RUSTUP_TOOLCHAIN=${RUSTUP_TOOLCHAIN:-nightly-2026-08-15}
 HALF=${1:-15}
 O=build/relief
 mkdir -p "$O"
+rm -f build/reliefcheck-rustc   # a failed build must fail below, not check the old binary
 EXAMPLES=reliefcheck bash tools/build-rustc.sh 2>&1 | grep -E '^(error|warning)' -A9 | head -40 || true
 fail=0
 for seed in dead-signal ashfall mirelands; do
