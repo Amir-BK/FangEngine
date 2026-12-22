@@ -14,6 +14,7 @@ use worldgen::rng::MixRng;
 use worldgen::roads::{KIND_STREET, OMT_F};
 use worldgen::terrain::Ctx;
 
+use crate::carbody;
 use crate::cardrive::{hits_box, CarState};
 use crate::carmodel::{PAINTS, PICKUP, SEDAN};
 use crate::town;
@@ -40,20 +41,24 @@ pub struct Parked {
     pub angle: f64,
     pub style: u8,
     pub paint: u8,
+    pub look: u8,   // its shape and wear in the richer look (carbody::variant), from the same draws
     rank: f64,      // of two cars too close, the one with the higher rank stays
     across: bool,   // on an organic street: the other streets have to be checked
 }
 
 // The draws of one slot, always all of them: the car it would hold, and whether it holds one.
-fn draw(r: &mut MixRng) -> (bool, f64, f64, f64, u8, u8, f64) {
+fn draw(r: &mut MixRng) -> (bool, f64, f64, f64, u8, u8, u8, f64) {
     let keep = r.next();
     let along = r.next();
     let side = if r.next() < 0.5 { 1.0 } else { -1.0 };
     let off = r.next();
-    let style = if r.next() < 1.0 - PICKUP_SHARE { SEDAN } else { PICKUP };
-    let paint = ((r.next() * (PAINTS as f64)) as usize).min(PAINTS - 1) as u8;
+    let kind = r.next();
+    let style = if kind < 1.0 - PICKUP_SHARE { SEDAN } else { PICKUP };
+    let tone = r.next();
+    let paint = ((tone * (PAINTS as f64)) as usize).min(PAINTS - 1) as u8;
+    let look = carbody::variant(style, kind, 1.0 - PICKUP_SHARE, tone);
     let rank = r.next();
-    (keep < KERB_SHARE, along, side, off, style, paint, rank)
+    (keep < KERB_SHARE, along, side, off, style, paint, look, rank)
 }
 
 // The candidates of the lattice's town streets near the chunk: two slots a segment, well clear of the nodes at both ends.
@@ -83,7 +88,7 @@ fn lattice_candidates(ctx: &Ctx, x0: f64, y0: f64, out: &mut Vec<Parked>) {
         let mut r = MixRng::from_key(&key);
         let flip = if r.next() < 0.5 { 3.141592653589793 } else { 0.0 };
         for slot in 0..2 {
-            let (keep, along, side, off, style, paint, rank) = draw(&mut r);
+            let (keep, along, side, off, style, paint, look, rank) = draw(&mut r);
             if !keep {
                 continue;
             }
@@ -91,7 +96,7 @@ fn lattice_candidates(ctx: &Ctx, x0: f64, y0: f64, out: &mut Vec<Parked>) {
             let t = (if slot == 0 { 240.0 } else { 590.0 }) + 130.0 * along;
             let o = 85.0 + 20.0 * off;
             let angle = (if horizontal { 0.0 } else { 1.5707963267948966 }) + flip;
-            out.push(Parked { x: ax + dx * t - dy * side * o, y: ay + dy * t + dx * side * o, angle: angle, style: style, paint: paint, rank: rank, across: false });
+            out.push(Parked { x: ax + dx * t - dy * side * o, y: ay + dy * t + dx * side * o, angle: angle, style: style, paint: paint, look: look, rank: rank, across: false });
         }
     }
 }
@@ -147,14 +152,14 @@ fn organic_candidates(ctx: &Ctx, x0: f64, y0: f64, out: &mut Vec<Parked>) {
         for slot in 0..slots {
             // the chance of a car is per 480 units: a short slot has one that much less often
             let gate = r.next() * SLOT;
-            let (keep, along, side, off, style, paint, rank) = draw(&mut r);
+            let (keep, along, side, off, style, paint, look, rank) = draw(&mut r);
             if !keep || gate >= sl {
                 continue;
             }
             let t = ((slot as f64) + along) * sl;
             let o = p.hw - 48.0 - 6.0 * off;
             let angle = if flip { heading + 3.141592653589793 } else { heading };
-            out.push(Parked { x: p.x1 + ux * t - uy * side * o, y: p.y1 + uy * t + ux * side * o, angle: angle, style: style, paint: paint, rank: rank, across: true });
+            out.push(Parked { x: p.x1 + ux * t - uy * side * o, y: p.y1 + uy * t + ux * side * o, angle: angle, style: style, paint: paint, look: look, rank: rank, across: true });
         }
     }
 }

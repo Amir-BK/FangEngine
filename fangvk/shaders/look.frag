@@ -45,6 +45,9 @@ const int DIRT = 15;
 const int ENAMEL = 17;
 const int GRASS = 18;
 const int LEAF = 19;
+const int CARPAINT = 23;
+const int CARGLASS = 24;
+const int TAILLAMP = 25;
 const int INDOOR = 64; // added to a material inside a house
 const int LIT = 32; // added to a material that can give light of its own
 
@@ -131,7 +134,11 @@ vec3 water(vec3 pos, vec3 w, vec3 view, vec3 l, float pixel) {
     return mix(dry, col, there);
 }
 
+// The road and the gardens as a car's side mirrors them, where the ray goes down.
+const vec3 BELOW = vec3(0.10, 0.10, 0.09);
+
 void main() {
+    gl_SampleMask[0] = -1;
     vec3 n = normalize(v_normal);
     vec3 l = pc.light_ambient.xyz;
     vec3 pos = v_rel + pc.cam_fog_end.xyz;
@@ -243,6 +250,19 @@ void main() {
         mirror = 0.05 + 0.45 * pow(1.0 - max(dot(-view, n), 0.0), 4.0);
         spec = 0.9;
         gloss = 70.0;
+    } else if (mat == CARPAINT || mat == TAILLAMP) {
+        // paint under a clear coat: a soft picture of the sky and the ground in it (below), and a sharp point of the sun
+        mirror = 0.07 + 0.55 * pow(1.0 - max(dot(-view, n), 0.0), 4.0);
+        spec = 1.1;
+        gloss = 120.0;
+    } else if (mat == CARGLASS) {
+        // three of the four samples are the pane, dark and mirroring; through the fourth the inside of the car shows (at one sample a
+        // pixel the pane is all there is)
+        col *= 0.22;
+        mirror = 0.24 + 0.66 * pow(1.0 - max(dot(-view, n), 0.0), 3.0);
+        spec = 1.4;
+        gloss = 260.0;
+        gl_SampleMask[0] = 0x77; // three in four at 4 and at 8 samples
     } else if (mat == FOLIAGE) {
         vec2 q = vec2(w.x + 0.7 * w.y, w.z - 0.6 * w.y);
         float a = lk_noise(q, 4.0);
@@ -320,8 +340,14 @@ void main() {
     vec3 lit = col * (light * (diff * sun) + (indoor ? lk_room(n) : lk_ambient(n)));
     if (mirror > 0.0) {
         vec3 r = reflect(view, n);
+        float down = r.y;
         r.y = abs(r.y);
-        lit = mix(lit, lk_sky(r, l), mirror);
+        vec3 seen_in_it = lk_sky(r, l);
+        if (mat >= CARPAINT && mat <= TAILLAMP) {
+            // a car is rounded: the ground shows low on its sides and the change to the sky is soft
+            seen_in_it = mix(BELOW, seen_in_it, smoothstep(-0.28, 0.06, down));
+        }
+        lit = mix(lit, seen_in_it, mirror);
     }
     if (through > 0.0) {
         float back = max(dot(view, l), 0.0);
@@ -332,5 +358,5 @@ void main() {
         glint = spec * sun * pow(max(dot(n, h), 0.0), gloss);
         lit += light * glint;
     }
-    out_color = vec4(lk_finish(lk_haze(lit, v_rel, l, pc.offset_fog_start.w, pc.cam_fog_end.w)), 1.0 - smoothstep(0.35, 1.2, glint)); // alpha below 1 glows (post_bright.frag)
+    out_color = vec4(lk_finish(lk_haze(lit, v_rel, l, pc.offset_fog_start.w, pc.cam_fog_end.w)), mat >= CARPAINT && mat <= TAILLAMP ? 1.0 : 1.0 - smoothstep(0.35, 1.2, glint)); // alpha below 1 glows (post_bright.frag)
 }

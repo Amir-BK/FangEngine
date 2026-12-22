@@ -114,6 +114,11 @@ pub fn step_free(car: &CarState, throttle: f64, steer: f64, dt: f64) -> CarState
     CarState { x: car.x + c * speed * dt, y: car.y + s * speed * dt, angle: angle, speed: speed, steer: wheel }
 }
 
+// Are the brake lamps lit: the handbrake pulled, or the pedal against the way the car is going (step_free's two braking branches)?
+pub fn braking(car: &CarState, throttle: f64, handbrake: bool) -> bool {
+    handbrake || (throttle < 0.0 && car.speed > 0.0) || (throttle > 0.0 && car.speed < 0.0)
+}
+
 // ---------------------------------------------------------------- what a car runs into
 
 // The car's footprint against a rectangle: centre (x, y), unit axis (ux, uy), half extents hu along it and hv across. The separating

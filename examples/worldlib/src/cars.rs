@@ -15,6 +15,7 @@ use fang::render::Renderer;
 use fang::skin::SkinMesh;
 use worldgen::terrain::Ctx;
 
+use crate::carbody;
 use crate::cardrive::{self, car_obstacle, ground_pose, hits_circle, hits_obstacle, world_point, CarState, HALF_LENGTH, HALF_WIDTH};
 use crate::carmodel::{bone_rest, car_mesh, BONES, PAINTS, ROOF_TOP, STYLES, WHEEL_R, WHEEL_X, WHEEL_Y};
 use crate::character::BODY_RADIUS;
@@ -44,6 +45,7 @@ pub struct Car {
     pub state: CarState,
     pub style: u8,
     pub paint: u8,
+    pub look: u8, // shape and wear in the richer look (carbody.rs)
     pub z: f64,
     pub pitch: f64,
     pub roll: f64,
@@ -58,6 +60,7 @@ struct Group {
     parked: Vec<Parked>,
     cars: Vec<Car>,
     batch: Batch,
+    far: Batch,  // the richer look: the same cars with less to them, for a chunk far from the camera
     stamp: u32,  // changes whenever the batch does
     dirty: bool, // the chunk's obstacles do not have this list of cars yet
 }
@@ -77,6 +80,7 @@ struct LeftCar {
     state: CarState,
     style: u8,
     paint: u8,
+    look: u8,
 }
 
 // The car the player is in.
@@ -85,10 +89,12 @@ pub struct Driven {
     pub state: CarState,
     pub style: u8,
     pub paint: u8,
+    pub look: u8,
     pub z: f64,
     pub pitch: f64,
     pub roll: f64,
-    pub spin: f64, // how far the wheels have turned, radians
+    pub spin: f64,    // how far the wheels have turned, radians
+    pub braking: bool, // the brake lamps are lit
 }
 
 // The driven car as a renderer draws it: the mesh (Cars::mesh), its bones and the model matrix.
@@ -96,10 +102,13 @@ pub struct CarView {
     pub mesh: usize,
     pub bones: Vec<Mat4>,
     pub model: Mat4,
+    pub braking: bool,
 }
 
 pub struct Cars {
     meshes: Vec<SkinMesh>, // every style in every paint
+    rich: bool,            // the world has the richer look: carbody's cars are drawn in place of carmodel's
+    shapes: Vec<SkinMesh>, // every look in every paint, near and far, each made when a car of it first turns up
     groups: Vec<Group>,
     taken: Vec<Taken>,
     left: Vec<LeftCar>,
@@ -146,9 +155,14 @@ fn bake(b: &mut Batch, m: &SkinMesh, c: &Car, ox: f64, oy: f64) {
     }
 }
 
-fn car_at(world: &World, state: CarState, style: u8, paint: u8, parked: i32, left: u32) -> Car {
+fn car_at(world: &World, state: CarState, style: u8, paint: u8, look: u8, parked: i32, left: u32) -> Car {
     let p = ground_pose(world, &state, WHEEL_X, WHEEL_Y);
-    Car { state: state, style: style, paint: paint, z: p.0, pitch: p.1, roll: p.2, parked: parked, left: left }
+    Car { state: state, style: style, paint: paint, look: look, z: p.0, pitch: p.1, roll: p.2, parked: parked, left: left }
+}
+
+// Where the mesh of a look in a paint is kept among the shapes.
+fn shape_index(look: u8, paint: u8, far: bool) -> usize {
+    ((look as usize) * PAINTS + (paint as usize)) * 2 + (far as usize)
 }
 
 impl Cars {
@@ -161,10 +175,12 @@ impl Cars {
         }
         let mut groups: Vec<Group> = Vec::new();
         for _i in 0..(RING * RING) {
-            groups.push(Group { live: false, cx: 0, cy: 0, parked: Vec::new(), cars: Vec::new(), batch: Batch::new(), stamp: 0, dirty: false });
+            groups.push(Group { live: false, cx: 0, cy: 0, parked: Vec::new(), cars: Vec::new(), batch: Batch::new(), far: Batch::new(), stamp: 0, dirty: false });
         }
         Cars {
             meshes: meshes,
+            rich: false,
+            shapes: Vec::new(),
             groups: groups,
             taken: Vec::new(),
             left: Vec::new(),
@@ -200,11 +216,30 @@ impl Cars {
 
     // Another seed or town layout is another world: its chunks and their cars start over.
     fn retag(&mut self, world: &World) {
+        if self.rich != world.is_rich() {
+            self.rich = world.is_rich();
+            for i in 0..self.groups.len() {
+                self.groups[i].live = false;
+            }
+        }
         let tag = (world.seed_idx as u32) * 2 + (world.organic as u32);
         if tag != self.tag {
             self.tag = tag;
             for i in 0..self.groups.len() {
                 self.groups[i].live = false;
+            }
+        }
+    }
+
+    // The mesh of a car of the richer look is made if it is not there yet (its far one too).
+    fn ensure(&mut self, look: u8, paint: u8) {
+        while self.shapes.len() < carbody::LOOKS * PAINTS * 2 {
+            self.shapes.push(SkinMesh::new());
+        }
+        for far in [false, true] {
+            let i = shape_index(look, paint, far);
+            if self.shapes[i].indices.len() == 0 {
+                self.shapes[i] = carbody::car_mesh(look, paint, far);
             }
         }
     }
@@ -226,26 +261,35 @@ impl Cars {
         for n in 0..self.groups[i].parked.len() {
             if !self.is_taken(cx, cy, n as i32) {
                 let p = self.groups[i].parked[n];
-                cars.push(car_at(world, CarState::at(p.x, p.y, p.angle), p.style, p.paint, n as i32, 0));
+                cars.push(car_at(world, CarState::at(p.x, p.y, p.angle), p.style, p.paint, p.look, n as i32, 0));
             }
         }
         for l in self.left.iter() {
             if l.tag == self.tag && (l.state.x / 1000.0).floor() as i32 == cx && (l.state.y / 1000.0).floor() as i32 == cy {
-                cars.push(car_at(world, l.state, l.style, l.paint, -1, l.id));
+                cars.push(car_at(world, l.state, l.style, l.paint, l.look, -1, l.id));
             }
         }
         let ox = (cx as f64) * 1000.0;
         let oy = (cy as f64) * 1000.0;
         let mut b = Batch::new();
+        let mut far = Batch::new();
         for k in 0..cars.len() {
             let c = cars[k];
-            bake(&mut b, &self.meshes[(c.style as usize) * PAINTS + (c.paint as usize)], &c, ox, oy);
+            if self.rich {
+                self.ensure(c.look, c.paint);
+                bake(&mut b, &self.shapes[shape_index(c.look, c.paint, false)], &c, ox, oy);
+                bake(&mut far, &self.shapes[shape_index(c.look, c.paint, true)], &c, ox, oy);
+            } else {
+                bake(&mut b, &self.meshes[(c.style as usize) * PAINTS + (c.paint as usize)], &c, ox, oy);
+            }
         }
         b.finish();
+        far.finish();
         self.stamps = self.stamps.wrapping_add(1);
         let g = &mut self.groups[i];
         g.cars = cars;
         g.batch = b;
+        g.far = far;
         g.stamp = self.stamps;
         g.dirty = true;
     }
@@ -380,6 +424,9 @@ impl Cars {
             return;
         }
         let c = self.groups[i].cars[k];
+        if self.rich {
+            self.ensure(c.look, c.paint);
+        }
         if c.parked >= 0 {
             self.taken.push(Taken { tag: self.tag, cx: self.groups[i].cx, cy: self.groups[i].cy, n: c.parked });
         } else {
@@ -390,7 +437,7 @@ impl Cars {
                 }
             }
         }
-        self.driven = Some(Driven { state: CarState::at(c.state.x, c.state.y, c.state.angle), style: c.style, paint: c.paint, z: c.z, pitch: c.pitch, roll: c.roll, spin: 0.0 });
+        self.driven = Some(Driven { state: CarState::at(c.state.x, c.state.y, c.state.angle), style: c.style, paint: c.paint, look: c.look, z: c.z, pitch: c.pitch, roll: c.roll, spin: 0.0, braking: false });
         self.rebuild(i, world);
         self.sync(i, world);
         self.off = [camera.0 - c.state.x, camera.1 - c.state.y, camera.2 - (c.z + CAM_UP)];
@@ -455,7 +502,7 @@ impl Cars {
         };
         self.next_left = self.next_left.wrapping_add(1);
         let state = CarState::at(d.state.x, d.state.y, d.state.angle);
-        self.left.push(LeftCar { tag: self.tag, id: self.next_left, state: state, style: d.style, paint: d.paint });
+        self.left.push(LeftCar { tag: self.tag, id: self.next_left, state: state, style: d.style, paint: d.paint, look: d.look });
         self.driven = None;
         if let Some(i) = self.group_at((state.x / 1000.0).floor() as i32, (state.y / 1000.0).floor() as i32) {
             self.rebuild(i, world);
@@ -485,8 +532,13 @@ impl Cars {
     // Puts the player into a car at a place (the checks of carcheck; nothing in the game calls it).
     pub fn put_driven(&mut self, world: &World, x: f64, y: f64, angle: f64, style: u8, paint: u8) {
         let state = CarState::at(x, y, angle);
-        let c = car_at(world, state, style, paint, -1, 0);
-        self.driven = Some(Driven { state: state, style: style, paint: paint, z: c.z, pitch: c.pitch, roll: c.roll, spin: 0.0 });
+        self.retag(world);
+        let look = style; // carbody's first three shapes are carmodel's styles
+        if self.rich {
+            self.ensure(look, paint);
+        }
+        let c = car_at(world, state, style, paint, look, -1, 0);
+        self.driven = Some(Driven { state: state, style: style, paint: paint, look: look, z: c.z, pitch: c.pitch, roll: c.roll, spin: 0.0, braking: false });
         self.off = [0.0, 0.0, 0.0];
         self.follow_yaw = atan2(-(cos(angle as f32)), -(sin(angle as f32)));
         self.look_yaw = 0.0;
@@ -520,6 +572,7 @@ impl Cars {
         let before = d.state;
         d.state = cardrive::drive(&before, throttle, steer, input.fire(), dt, world, plane, &mut self.scratch);
         d.state.angle = wrap64(d.state.angle);
+        d.braking = cardrive::braking(&before, throttle, input.fire());
         // the wheels turn with the distance covered along the car's heading
         let h = world_point(&d.state, 1.0, 0.0);
         let along = (d.state.x - before.x) * (h.0 - d.state.x) + (d.state.y - before.y) * (h.1 - d.state.y);
@@ -597,7 +650,11 @@ impl Cars {
 
     // ---------------------------------------------------------------- drawing and reading
 
+    // The mesh a CarView names: one of carmodel's, or in the richer look one of carbody's.
     pub fn mesh(&self, i: usize) -> &SkinMesh {
+        if self.rich {
+            return &self.shapes[i];
+        }
         &self.meshes[i]
     }
 
@@ -615,7 +672,8 @@ impl Cars {
             let turn = if b <= 2 { Mat4::rotation_y(steer) } else { Mat4::IDENTITY };
             bones.push(Mat4::translation(bone_rest(b)).mul(&turn).mul(&spin));
         }
-        Some(CarView { mesh: (d.style as usize) * PAINTS + (d.paint as usize), bones: bones, model: model_matrix(&d.state, d.z, d.pitch, d.roll, ox, oy) })
+        let mesh = if self.rich { shape_index(d.look, d.paint, false) } else { (d.style as usize) * PAINTS + (d.paint as usize) };
+        Some(CarView { mesh: mesh, bones: bones, model: model_matrix(&d.state, d.z, d.pitch, d.roll, ox, oy), braking: d.braking })
     }
 
     pub fn group_count(&self) -> usize {
@@ -631,6 +689,14 @@ impl Cars {
             return None;
         }
         Some((g.cx, g.cy, g.stamp, &g.batch))
+    }
+
+    // The far mesh of group i's cars (the richer look only): what `group` gives with less to it.
+    pub fn group_far(&self, i: usize) -> Option<&Batch> {
+        if !self.rich || self.groups[i].far.positions.len() == 0 {
+            return None;
+        }
+        Some(&self.groups[i].far)
     }
 
     // Draws every car in view with the software renderer; (ox, oy) is the renderer's origin, the corner of chunk (ccx, ccy).
