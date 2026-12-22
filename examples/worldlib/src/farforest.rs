@@ -70,7 +70,7 @@ const RING: i32 = TILE_CHUNKS + 2; // chunk middles across a tile and the ring r
 // A saguaro's stand-in is the trees' two cones drawn thin: this radius gives them the outline, seen from the side, of the chunks' five-sided
 // prism of radius 9.
 const CACTUS_R: f64 = 17.5;
-// The farthest band with saguaros (to 6 km): a 3 m plant grown 1.65 times is half a pixel wide at 720p there, and farther it cannot be seen.
+// The farthest band with saguaros (to 6 km): a 3 m plant grown 1.65 times is half a pixel tall at 720p there, and farther it cannot be seen.
 const CACTUS_BAND: i32 = 3;
 
 // One stand-in as the GPU record wants it (fangvk's TreeInstance has the same twelve bytes): the position in the tile's corner frame as
