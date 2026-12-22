@@ -45,6 +45,7 @@ use worldgen::roads::{hub, town_at};
 use crate::cardrive::KMH_PER_SPEED;
 use crate::cars::{Cars, EXIT_SPEED};
 use crate::editor::Editor;
+use crate::pointer::Pointer;
 use crate::character::{Boom, Character, BODY_RADIUS, GAIT_NAMES};
 use crate::chunk::WATER_Y;
 use crate::flight::{self, Flight, PlaneView, GU};
@@ -143,6 +144,7 @@ pub struct Game {
     pub traffic: Option<Traffic>, // the other aeroplanes (traffic.rs); None unless set_traffic asked for some
     pub skies: Option<Skies>,     // the weather (skies.rs); None unless a host asks for it (FANG_WEATHER)
     pub editor: Editor,           // the edit file as the console changes it (editor.rs)
+    pub pointer: Pointer,         // edit mode: aim and click (pointer.rs); off until F2
     pub alt_cap: f64, // the free-fly camera goes no higher than this, game units
     pub host_streams: bool, // the host builds the chunks beyond the 3 x 3 itself (a timed loop, world.build_next); update() builds none
     obs_scratch: Vec<Obstacle>,
@@ -204,6 +206,7 @@ impl Game {
             traffic: None,
             skies: None,
             editor: Editor::new(),
+            pointer: Pointer::new(),
             alt_cap: 14000.0,
             host_streams: false,
             obs_scratch: Vec::new(),
@@ -273,7 +276,8 @@ impl Game {
     // FANG_SURVIVAL=1: the survival game, with houses one can walk into and cars. The player is put on foot where the camera is.
     // Call it last, after the other switches.
     pub fn enable_survival(&mut self) {
-        if !self.world.houses || !self.world.doors.worked {
+        if !self.world.houses || !self.world.doors.worked || !self.world.seed.civic {
+            self.world.seed.civic = true;
             // doors work here (doors.rs)
             self.world.doors.worked = true;
             self.world.doors.full = survival::door::HP;

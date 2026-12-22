@@ -168,6 +168,7 @@ pub struct Weather {
     roofs: Vec<Obstacle>,
     near: Vec<Obstacle>,
     pub cloud_pace: f64, // how much faster than on a fair day the clouds go
+    pub brought: bool,   // the time of day is on for the weather's sake alone
     pub closed: f32,     // how far they close the sky
 }
 
@@ -272,6 +273,7 @@ impl Weather {
             roofs: Vec::new(),
             near: Vec::new(),
             cloud_pace: 1.0,
+            brought: false,
             closed: 0.0,
         }
     }

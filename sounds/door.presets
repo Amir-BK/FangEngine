@@ -1,0 +1,33 @@
+preset open
+label Opened by hand
+
+preset close
+label Shut by hand
+latch 0.6
+latch_at 0.29
+creak 0.22
+creak_hz 62
+creak_len 0.22
+shut 0.7
+
+preset struck
+label A zombie beats on it
+latch 0
+creak 0
+shut 1.3
+shut_at 0
+wood_hz 98
+rattle 0.9
+level 1.1
+
+preset broken
+label Broken down: it splits and the leaf falls
+latch 0
+creak 0
+shut 1.3
+shut_at 0
+wood_hz 88
+splinter 1
+rattle 0.5
+fall 0.8
+level 1.2

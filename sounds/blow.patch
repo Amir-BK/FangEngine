@@ -1,0 +1,54 @@
+patch blow
+about Blows and what they meet: the air a weapon cuts, a body that is hit, one that falls.
+once  0.9
+
+knob  air        0         0..3     The rush of a swing
+knob  air_hz     700  Hz   100..5000    Long and heavy is lower
+knob  air_len    0.22 s    0.05..0.6
+knob  thud       0         0..3     A body takes it
+knob  thud_hz    85   Hz   30..300
+knob  smack      0         0..3     The skin and the cloth
+knob  smack_hz   1100 Hz   200..6000
+knob  wet        0         0..2     What is under it
+knob  bone       0         0..2     A crack in it
+knob  metal      0         0..2     Sheet metal: the bumper of a car
+knob  again      0         0..1     A second thud, of the rest of a body that falls
+knob  again_at   0.16 s    0.05..0.5
+knob  level      1         0..4     Loudness
+
+t       = clock
+vary    = chance  low=0.88 high=1.13 seed=5
+white   = noise   seed=1
+other   = noise   seed=2
+
+# the swing: a band that rises and falls as the weapon comes past
+part    = clamp(t/(air_len*vary), 0, 1)
+hump    = 16*part*part*(1-part)*(1-part)
+rush    = bandpass in=white hz=air_hz*vary*(0.5+1.1*hump) q=1.6
+cuts    = bandpass in=white hz=2.6*air_hz*vary*(0.5+1.1*hump) q=2
+swing   = air*pow(hump,1.4)*(1.3*rush+0.5*cuts)
+
+# the hit
+hit     = envelope attack=0.0015 decay=0.13
+hit2    = envelope at=again_at*vary attack=0.004 decay=0.17
+low     = sine     hz=thud_hz*vary*(1+0.9*pow(0.001,t/0.08))
+thuds   = thud*low*(hit+0.75*again*hit2)
+slap    = envelope attack=0.0006 decay=0.045
+slap2   = envelope at=again_at*vary attack=0.003 decay=0.09
+smacks  = bandpass in=other*(slap+0.5*again*slap2) hz=smack_hz*vary q=0.8
+squash  = envelope at=0.012 attack=0.02 decay=0.16
+squelch = grains   rate=300*wet*pow(0.001,t/0.2) hz=900 spread=0.7 length=0.012 thump=0.4 seed=6
+mush    = bandpass in=other*squash hz=640*vary q=1.4
+break1  = envelope at=0.006 decay=0.012
+break2  = envelope at=0.021*vary decay=0.016
+breaks  = bandpass in=white*(break1+break2) hz=2100*vary q=2.5
+bang    = envelope decay=0.3
+sheet1  = bandpass in=other*bang hz=205*vary q=9
+sheet2  = bandpass in=other*bang hz=487*vary q=10
+sheet3  = bandpass in=other*slap hz=1330 q=3
+body    = 0.5*thuds + 2.6*smack*smacks + wet*(0.4*squelch+0.8*mush) + 2.4*bone*breaks + metal*(1.5*sheet1+1.1*sheet2+0.8*sheet3)
+bent    = drive    in=body amount=1.4
+
+ends    = envelope hold=0.6 decay=0.4
+whole   = level*ends*(0.22*swing+0.8*bent)
+out     = highpass in=whole hz=30

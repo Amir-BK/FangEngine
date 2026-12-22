@@ -76,7 +76,7 @@ Then the lead joins them, balances one night, and writes the scripted run.
   `flightlib` already know. Only with the look on. The numbers of today stay when `FANG_VK_DASH=0`.
 - **Rivers, on paper** (`worldgen/src/rivers.rs`): ZombieGame's river network (`public/rivers.js`) is a pure function of the seed, but its water sits in a height field (`terrain-field.js`) that we never ported, so it cannot simply be switched on. First the network alone, exact against the JavaScript, with nothing in the world changed;
   then a design for carving valleys into our own ground (chunks, far map, roads with bridges or causeways, lots, tree rules, zombies and cars at the water). Built only after that design is read.
-- **Sound of the world** (after wave 1): steps, shots, groans, engine, wind and birds from our own patches (`fangsynth`, [audio.md](audio.md), whose step 3 brought engine, tyres and wind), driven by the events. Nothing from ZombieGame's `sfx/` or `music/`.
+- **Sound of the world** (after wave 1): steps, shots, groans, engine, wind and birds from our own patches (`fangsynth`, [audio.md](audio.md), whose step 3 brought engine, tyres and wind and step 4 the rest, but for birds), driven by the events. Nothing from ZombieGame's `sfx/` or `music/`.
 
 ## Rules for every slice
 
@@ -219,7 +219,7 @@ joined zombies and weapons. The sizes stay the original's halves.
 - **The scripted life** (`survivalcheck/src/life.rs`, part of `tools/check-survival.sh`, which `check-all.sh` runs): with keys and buttons it picks up the things at the start, searches cupboards until it has supplies, is hungry and thirsty by 17:00, eats and drinks,
   fires a shot that draws a walker, lives through night 1, stands still through night 2, dies, starts again. The same text from rustc, Rattle and Rattle `-O3`. Three things are not played: it is put in front of each cupboard (the walk into a house is loot's check), the pistol comes from `give`, and night 2 is brought on by `night`.
 - **To play on Windows:** `tools\survive.cmd`.
-- **Not there yet:** the sound of the survival world (doors too), fuel and damage of cars, the map on M (M moves a stack between bag and container), saving.
+- **Not there yet:** fuel and damage of cars, the map on M (M moves a stack between bag and container), saving.
 
 ## As built: loot
 
@@ -265,6 +265,24 @@ For each food roll in suitable furniture or a kitchen, a 55% chance replaces the
 pears in fridges, jam or bread in counters and bread or pears on tables. Each room also has a 26% chance to add a supply if it
 has matching furniture. Look for soap near plumbing, batteries in TV stands or nightstands, tape in desks or shoe cabinets and
 twine in wardrobes, dressers or counters. These four supplies stack in the bag and have no crafting recipes yet.
+
+### Public buildings and compounds
+
+`Seed::civic`, which the survival game turns on (`FANG_CIVIC=1` turns it on without the game), puts ten more kinds of place in the world,
+in the manner of a Soviet or Czech small town. Without it nothing changes. `tools/check-civic.sh` finds one of each on the first seed.
+
+- **In towns** (`worldgen/src/civic.rs`), on ordinary lots, at most one of each per settlement and none in a hamlet: a police station
+  near the centre, a school on a large lot half way out, a fire station on a through road, and a power station at the edge of towns only.
+  Small villages have no police station and no power station.
+- **In the country** (`worldgen/src/outposts.rs`): at most one site in a tile of 240 m, on levelled ground clear of towns, roads, lots, lakes,
+  airfields and mountains. Lookouts stand in woods, water towers near a settlement. The nuclear station has one candidate tile in every
+  32 x 32, so there are 0 to 2 within 6 km of a start; bases, prisons and laboratories number about 1 to 9 of each there.
+- **Models**: `worldlib/src/civic.rs` has the buildings (one plan gives the rooms, the doors and the windows, near and far) and
+  `worldlib/src/outposts.rs` what stands in the yards: walls, watchtowers, cooling towers, tents, the shooting range.
+- **Supplies** (`survive_loot.rs`): each kind has its own, about one thing in two rooms out of three: ammunition and the odd pistol at the
+  police, medicine at the laboratory, field rations and rifle rounds at a base.
+- **From afar** the buildings and the nuclear station have stand-ins (`farhouses.rs`). **Missing**: stand-ins for water towers, the compounds'
+  walls and the laboratory's tanks, which appear with their chunk; a road to a country site; more zombies there than elsewhere.
 
 ## As built: fight
 
@@ -347,4 +365,4 @@ Shared files touched: `worldlib/src/game.rs` (the car's drag after the step), `s
 - Events: `Door` (1 open, 0 shut), `DoorHit`, `DoorBroken`.
 - The numbers and the timing of the blows are compared with the original by `tools/golden/survival-foes.mjs`. Different on purpose: front doors are single, 42 wide
   (the plan has double ones), and the player cannot break a door.
-- **Not there:** the sound of doors, mending and boarding up, the player breaking a door, zombies that open one.
+- **Not there:** mending and boarding up, the player breaking a door, zombies that open one.

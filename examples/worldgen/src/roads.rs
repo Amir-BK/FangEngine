@@ -760,6 +760,7 @@ pub const DESERT_LOT_CHANCE: f64 = 0.025;
 // A building lot: lattice cell (x, y), front direction (0 N, 1 E, 2 S, 3 W), town lot or rural.
 #[derive(Clone, Copy)]
 pub struct Lot {
+    pub civic: u8,
     pub ok: bool,
     pub x: i32,
     pub y: i32,
@@ -769,7 +770,7 @@ pub struct Lot {
 
 // The lot of lattice cell (lx, ly) (buildingLots): a non-road cell beside a road, kept with a seeded roll.
 pub fn lot_at(seed: &Seed, lat: &Lattice, lx: i32, ly: i32) -> Lot {
-    let none = Lot { ok: false, x: lx, y: ly, front: 0, town: false };
+    let none = Lot { civic: 0, ok: false, x: lx, y: ly, front: 0, town: false };
     if lat.at(lx, ly) != 0 {
         return none;
     }
@@ -803,5 +804,5 @@ pub fn lot_at(seed: &Seed, lat: &Lattice, lx: i32, ly: i32) -> Lot {
         return none;
     }
     let pick = (r.next() * (nf as f64)).floor() as usize;
-    Lot { ok: true, x: lx, y: ly, front: fronts[pick], town: town }
+    Lot { civic: 0, ok: true, x: lx, y: ly, front: fronts[pick], town: town }
 }

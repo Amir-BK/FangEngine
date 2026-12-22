@@ -1105,7 +1105,8 @@ fn check_stairs(c: &mut Check) {
         g.ch.z = up.2;
         let id = spawn(&mut g, down.0, down.1, 0.0, Mind::Hunt, true);
         survival_mut(&mut g).foes.list[0].z = down.2;
-        for _t in 0..1800 {
+        // time to break down two shut doors on the way (a police station has one at each end of its stair)
+        for _t in 0..3000 {
             frame(&mut g, &input(0, 0));
             survival_mut(&mut g).needs = Needs::new();
             survival_mut(&mut g).dead = false;

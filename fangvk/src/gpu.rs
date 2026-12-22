@@ -3280,6 +3280,12 @@ impl Gpu {
         true
     }
 
+    // The bytes of the dynamic vertex buffer not yet used in this frame. A draw that does not fit makes the frame end in an error, so
+    // what can be left out asks first.
+    pub fn dynamic_free(&self) -> usize {
+        DYNAMIC_BYTES - self.dyn_cursor.min(DYNAMIC_BYTES)
+    }
+
     // Draws vertices that exist for this frame only (they are copied into the dynamic buffer), already in the renderer's
     // space. Returns false if they did not fit.
     pub fn draw_dynamic(&mut self, verts: &[Vertex]) -> bool {

@@ -6,6 +6,7 @@
 // wherever only + - * / and floor are involved.
 pub mod airfield;
 pub mod biome;
+pub mod civic;
 pub mod colour;
 pub mod edits;
 pub mod furnish;
@@ -18,6 +19,7 @@ pub mod housewalls;
 pub mod housewfc;
 pub mod noise;
 pub mod organic;
+pub mod outposts;
 pub mod organic_rng;
 pub mod organic_streets;
 pub mod relief;

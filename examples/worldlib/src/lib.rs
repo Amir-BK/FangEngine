@@ -32,6 +32,7 @@ pub mod obstacle;
 pub mod onslaught;
 pub mod parkedcars;
 pub mod people; // the dressed figures of the richer look
+pub mod pointer;
 pub mod ragdoll;
 pub mod rigdata;
 pub mod scatter;
@@ -49,7 +50,10 @@ pub mod survive_foes;
 pub mod survive_held;
 pub mod survive_loot;
 pub mod survive_night;
+pub mod survive_sounds;
 pub mod things;
+mod civic;
+mod outposts;
 pub mod town;
 pub mod townprops;
 pub mod traffic;
