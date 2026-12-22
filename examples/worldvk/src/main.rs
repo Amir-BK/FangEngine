@@ -63,6 +63,7 @@ use worldlib::world;
 mod cardraw;
 mod console; // the line for commands (` or F1): teleporting, the time of day
 mod daylight; // the time of day (FANG_TIME, FANG_DAY, the period key)
+mod dash; // the instruments of the car and the plane, in the richer look
 mod figures; // the dressed player and crowd of the richer look
 mod plants;
 mod screen; // the clean overlay of the richer look
@@ -1268,6 +1269,7 @@ fn run_offscreen(width: i32, height: i32) {
         game.update(&input);
         screen.update(&input, &game);
         scene.day.update(&input, gpu.look_on());
+        screen.dash.lamps = scene.day.lamps_on();
         scene.cloud_time += input.dt as f64;
         timing.update += micros(t);
         let t = Instant::now();
@@ -1883,6 +1885,7 @@ fn run_window(width: i32, height: i32, explicit_size: bool) {
         game.update(&input);
         screen.update(&input, &game);
         scene.day.update(&input, gpu.look_on());
+        screen.dash.lamps = scene.day.lamps_on();
         scene.cloud_time += input.dt as f64;
         let game_us = micros(t);
         trace_traffic(&game, frame + 1, trace_every);

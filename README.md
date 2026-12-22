@@ -389,8 +389,9 @@ biplane stands on the apron: walk up, press `F` to board, and fly.
   Streets have raised kerbs, pavements, worn asphalt, manholes, stop lines and crossings (`examples/worldlib/src/street.rs`); rocks are cut
   stone; the player is a dressed person and every zombie an individual (`examples/worldlib/src/people.rs`).
   After the scene it darkens corners (ambient occlusion), lets the sun glow and tones the greens down (`FANG_VK_AO=0`,
-  `FANG_VK_BLOOM=0` and `FANG_VK_GRADE=0` switch each off). The screen shows only speed, height and a short key hint;
-  **Tab** brings back the full debug text.
+  `FANG_VK_BLOOM=0` and `FANG_VK_GRADE=0` switch each off). The screen shows a short key hint and, in the car and the plane,
+  instrument dials (speed, revs and gear; airspeed, horizon, height, climb, heading, throttle, flaps; `FANG_VK_DASH=0` gives the
+  plain numbers); **Tab** brings back the full debug text.
 - **Time of day** (in the richer look; `FANG_TIME=HH:MM`, `FANG_DAY=MINUTES`, the `.` key; `examples/worldvk/src/daylight.rs`,
   `fangvk/shaders/night.glsl`): `FANG_TIME` sets the hour, `.` steps it on by one (with Shift back; tap it, Shift also climbs while
   flying) and `FANG_DAY=20` lets a whole day pass in 20 minutes of play: dawn, noon, dusk and a blue moonlit night with stars in which
