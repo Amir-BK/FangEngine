@@ -99,6 +99,58 @@ pub fn prism(b: &mut Batch, x: f64, y: f64, base: f64, r: f64, h: f64, sides: us
     }
 }
 
+// A boulder for the richer look, in the same place and height as `blob` of these measures: a lump cut flat on several sides, as stone
+// breaks, and a little of it under the ground. Nine columns and four rings of corners, each on the innermost of the cuts.
+pub fn boulder(b: &mut Batch, x: f64, y: f64, h: f64, rx: f64, ry: f64, rz: f64, seed: u32, col: Color) {
+    const COLS: usize = 9;
+    const RINGS: usize = 4;
+    const CUTS: usize = 9;
+    // the cuts: a direction (unit, z up) and how far from the middle
+    let mut cuts = [[0.0f64; 4]; CUTS];
+    for i in 0..CUTS {
+        let k = i as u32;
+        let a = ((i as f32) + 0.4 * (jit(seed, k) as f32)) * (6.2831855 / 7.0) + (seed % 63) as f32 * 0.1;
+        // seven round the side, leaning in towards the top; two over the top
+        let up = if i < 7 { 0.22 + 0.30 * jit(seed ^ 5, k) } else { 0.93 + 0.05 * jit(seed ^ 5, k) };
+        let out = (1.0 - up * up).max(0.0).sqrt();
+        let far = if i < 7 { 0.80 + 0.13 * jit(seed ^ 9, k) } else { 0.82 + 0.10 * jit(seed ^ 9, k) };
+        cuts[i] = [(cos(a) as f64) * out, (sin(a) as f64) * out, up, far];
+    }
+    let place = |cu: f64, su: f64, up: f64, wide: f64, k: u32| -> Vec3 {
+        let (dx, dy) = (cu * wide, su * wide);
+        let mut far = 1.0 + 0.05 * jit(seed ^ 21, k);
+        for c in cuts.iter() {
+            let d = dx * c[0] + dy * c[1] + up * c[2];
+            if d > 0.05 {
+                far = far.min(c[3] / d);
+            }
+        }
+        pt(x + rx * far * dx, h + ry * far * up, y + rz * far * dy)
+    };
+    let heights: [(f64, f64); RINGS] = [(-0.42, 0.907), (0.10, 0.995), (0.52, 0.854), (0.84, 0.543)]; // sine and cosine of the ring's height
+    let ring0 = b.positions.len() as u32;
+    for r in 0..RINGS {
+        for k in 0..COLS {
+            let a = angle(k, COLS) + 0.35 * (r as f32);
+            let v = place(cos(a) as f64, sin(a) as f64, heights[r].0, heights[r].1, (r * COLS + k) as u32);
+            b.add_vertex(v);
+        }
+    }
+    let top = b.add_vertex(place(1.0, 0.0, 1.0, 0.0, 99));
+    let inside = pt(x, h, y);
+    let n = COLS as u32;
+    for k in 0..n {
+        let k1 = (k + 1) % n;
+        for r in 0..(RINGS as u32) - 1 {
+            let lo = ring0 + r * n;
+            tri_out(b, lo + k, lo + k1, lo + n + k, inside, col);
+            tri_out(b, lo + k1, lo + n + k1, lo + n + k, inside, col);
+        }
+        let last = ring0 + ((RINGS as u32) - 1) * n;
+        tri_out(b, last + k, last + k1, top, inside, col);
+    }
+}
+
 // A rounded lump (two poles and a ring of `sides` points, radii jittered) centred at height `h`.
 pub fn blob(b: &mut Batch, x: f64, y: f64, h: f64, rx: f64, ry: f64, rz: f64, sides: usize, seed: u32, col: Color) {
     let top = b.add_vertex(pt(x, h + ry, y));

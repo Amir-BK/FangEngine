@@ -357,6 +357,10 @@ void main() {
         float a = lk_noise(q, 4.0);
         float b = lk_noise(q, 16.0);
         col *= 0.66 + 0.40 * a + 0.26 * seen(0.06, pixel) * b;
+        // lichen and moss where rain lies, and grime towards the foot of a side
+        float moss = smoothstep(0.52, 0.72, 0.55 * lk_noise(q + 3.0, 2.0) + 0.45 * b) * smoothstep(0.25, 0.75, n.y);
+        col = mix(col, vec3(0.115, 0.135, 0.050), 0.65 * moss);
+        col *= 0.80 + 0.20 * smoothstep(-0.2, 0.5, n.y);
         n = normalize(n + 0.5 * vec3(a - 0.5, 0.0, b - 0.5));
     } else if (mat == CONCRETE && indoor) {
         // floor tiles of 33 cm in two shades, with their joints

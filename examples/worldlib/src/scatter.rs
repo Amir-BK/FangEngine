@@ -8,6 +8,7 @@
 
 use fang::batch::{Batch, MAT_BARK, MAT_FOLIAGE, MAT_PLAIN, MAT_ROCK};
 use fang::color::Color;
+use fang::math::{cos, sin};
 use worldgen::biome::{DESERT, SWAMP};
 use worldgen::hash::roll;
 use worldgen::noise::smooth;
@@ -19,7 +20,7 @@ use crate::chunk::{surf, WATER_Y};
 use crate::foliage;
 use crate::gfx::Pal;
 use crate::obstacle::{Obstacle, KIND_BOX, KIND_FENCE, KIND_POLE, KIND_ROCK, KIND_TRUNK};
-use crate::shapes::{blob, cone, prism};
+use crate::shapes::{blob, boulder, cone, jit, prism};
 
 fn scaled_blob(i: usize, k: f64) -> [f64; 5] {
     [LEAFY_BLOBS[i][0] * k, LEAFY_BLOBS[i][1] * k, LEAFY_BLOBS[i][2] * k, LEAFY_BLOBS[i][3] * k, LEAFY_BLOBS[i][4]]
@@ -283,7 +284,21 @@ pub fn add_scatter(b: &mut Batch, ctx: &Ctx, pal: &Pal, hn: &[f32; 121], obs: &m
                 let sq = 0.65 + 0.3 * roll(gx, gy, 25);
                 b.mat = MAT_ROCK;
                 let shade = 0.85 + 0.25 * roll(gx, gy, 26);
-                blob(b, lx, ly, h + r * 0.1, r, r * sq, r * (0.8 + 0.3 * roll(gx, gy, 27)), 6, (gx * 13 + gy * 7) as u32, tinted(pal.rock, shade));
+                let rz = r * (0.8 + 0.3 * roll(gx, gy, 27));
+                let seed = (gx * 13 + gy * 7) as u32;
+                if pal.rich {
+                    boulder(b, lx, ly, h + r * 0.1, r, r * sq, rz, seed, tinted(pal.rock, shade * 0.86));
+                    // a piece or two that broke off it: too small to stop anybody
+                    for k in 0..2u32 {
+                        let s = r * (0.17 + 0.09 * jit(seed ^ 41, k));
+                        let a = (jit(seed ^ 43, k) * 3.14159) as f32;
+                        let (px, py) = (lx + (cos(a) as f64) * (r + s), ly + (sin(a) as f64) * (rz + s));
+                        let ph = surf(hn, px, py);
+                        boulder(b, px, py, ph + s * 0.1, s, s * 0.7, s * 0.8, seed.wrapping_add(7 + k), tinted(pal.rock, shade * 0.80));
+                    }
+                } else {
+                    blob(b, lx, ly, h + r * 0.1, r, r * sq, rz, 6, seed, tinted(pal.rock, shade));
+                }
                 obs.push(Obstacle::circle(KIND_ROCK, x, y, r * 0.9, h, h + r * 0.1 + r * sq));
             }
         }
