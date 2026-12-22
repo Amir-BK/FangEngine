@@ -58,6 +58,15 @@ fn vk(what: &str, r: i32) -> Result<(), String> {
     }
 }
 
+fn shader_module(device: VkDevice, words: &[u32]) -> Result<u64, String> {
+    let info = VkShaderModuleCreateInfo { s_type: STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO, p_next: std::ptr::null(), flags: 0, code_size: words.len() * 4, p_code: words.as_ptr() };
+    let mut module: u64 = 0;
+    // SAFETY: `words` is a whole SPIR-V module and outlives the call
+    let r = unsafe { vkCreateShaderModule(device, &info, std::ptr::null(), &mut module) };
+    vk("vkCreateShaderModule", r)?;
+    Ok(module)
+}
+
 // Is the switch set? `depth_format` must be the plain 32-bit one, whose view the shader can read.
 pub fn wanted(depth_format: u32) -> bool {
     let on = match std::env::var("FANG_VK_CLOUDS") {
@@ -219,13 +228,11 @@ impl CloudPass {
             Ok(v) => v.trim().parse::<f32>().unwrap_or(COVER).max(0.0).min(1.0),
             Err(_) => COVER,
         };
-        let words: &[u32] = if samples > 1 { &spv::CLOUD_FRAG } else { &spv::CLOUD1_FRAG };
-        let minfo = VkShaderModuleCreateInfo { s_type: STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO, p_next: std::ptr::null(), flags: 0, code_size: words.len() * 4, p_code: words.as_ptr() };
-        let mut module: u64 = 0;
-        // SAFETY: `words` is a whole SPIR-V module and outlives the call
-        let r = unsafe { vkCreateShaderModule(device, &minfo, std::ptr::null(), &mut module) };
-        vk("vkCreateShaderModule", r)?;
-        self.module = module;
+        if samples > 1 {
+            self.module = shader_module(device, &spv::CLOUD_FRAG)?;
+        } else {
+            self.module = shader_module(device, &spv::CLOUD1_FRAG)?;
+        }
 
         let bindings: [VkDescriptorSetLayoutBinding; 4] = [
             VkDescriptorSetLayoutBinding { binding: 0, descriptor_type: DESCRIPTOR_TYPE_INPUT_ATTACHMENT, descriptor_count: 1, stage_flags: SHADER_STAGE_FRAGMENT_BIT, p_immutable_samplers: std::ptr::null() },
