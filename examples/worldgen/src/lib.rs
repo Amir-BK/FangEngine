@@ -6,6 +6,8 @@
 // wherever only + - * / and floor are involved.
 pub mod airfield;
 pub mod biome;
+pub mod civic;
+pub mod coast;
 pub mod colour;
 pub mod furnish;
 pub mod hash;
@@ -15,11 +17,17 @@ pub mod houserooms;
 pub mod housestairs;
 pub mod housewalls;
 pub mod housewfc;
+pub mod keymap;
 pub mod noise;
+pub mod opensimplex;
 pub mod organic;
 pub mod organic_rng;
 pub mod organic_streets;
 pub mod relief;
+pub mod rivers;
+pub mod rivers_ground;
+pub mod rivers_levels;
+pub mod rivers_query;
 pub mod rng;
 pub mod roads;
 pub mod terrain;
