@@ -7,6 +7,7 @@
 [ "$1" = "--help" ] && { sed -n '2,6p' "$0"; exit 0; }
 set -e
 cd "$(dirname "$0")/.."
+. tools/crates.sh
 bash tools/shaders-web.sh --check
 export RUSTUP_TOOLCHAIN=${RUSTUP_TOOLCHAIN:-nightly-2026-08-15}
 T=$(mktemp -d)
@@ -28,19 +29,19 @@ finish() {
   [ $failed = 0 ] || exit 1
 }
 start lib fang fang/src/lib.rs
-start lib worldgen examples/worldgen/src/lib.rs
+start lib worldgen $(crate_dir worldgen)/src/lib.rs
 start lib fangsound fangsound/src/lib.rs
 finish
-start lib flightlib examples/flightlib/src/lib.rs $(ext fang)
-start lib survival examples/survival/src/lib.rs $(ext fang)
+start lib flightlib $(crate_dir flightlib)/src/lib.rs $(ext fang)
+start lib survival $(crate_dir survival)/src/lib.rs $(ext fang)
 start lib fangsynth fangsynth/src/lib.rs $(ext fang)
 start lib fangvk fangvk/src/lib.rs $(ext fang)
 finish
-lib worldlib examples/worldlib/src/lib.rs $(ext fang worldgen flightlib survival)
+lib worldlib $(crate_dir worldlib)/src/lib.rs $(ext fang worldgen flightlib survival)
 
 # the program's stack is as a native main thread's
 LINK="-C link-arg=--export=fang_frame -C link-arg=-zstack-size=8388608"
-start rustc $F $(ext fang worldgen worldlib flightlib survival fangvk fangsound fangsynth) $LINK -o $T/worldvk.wasm examples/worldvk/src/main.rs
+start rustc $F $(ext fang worldgen worldlib flightlib survival fangvk fangsound fangsynth) $LINK -o $T/worldvk.wasm $(crate_dir worldvk)/src/main.rs
 start rustc $F $(ext fang fangvk fangsound) $LINK -o $T/probe.wasm --crate-name web_probe tools/web-probe.rs
 finish
 
