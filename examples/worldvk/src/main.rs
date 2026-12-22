@@ -28,8 +28,12 @@
 // beyond the chunks (FANG_VK_HOUSES=0 leaves them out), and the distant roads: flat strips of road, runway and apron on the far ground (FANG_VK_ROADS=0
 // leaves them out, and with them the forest's clearance round the airfields; FANG_VK_ROADS_KM=k is the radius of the ordinary roads, default 6, the runways
 // and aprons go as far as the trees). With FANG_VK_FAR=1 the starting view is 24 chunks unless FANG_VK_VIEW says otherwise.
-// Measuring (offscreen, tools/check-pop.sh): FANG_VK_FILL=1 (the first frame builds the whole view and its stand-ins), FANG_VK_RANGE=n (in frame n the
-// fog runs from the eye to RANGE_END and is black, the sky too; from frame n + 1 it is white: white minus black is each pixel's distance).
+// Measuring (offscreen, tools/check-pop.sh): FANG_VK_FILL=1 (the first frame builds the whole view and its stand-ins), FANG_VK_PREFILL=n (only the
+// first n frames do; then the streaming budget again), FANG_VK_RANGE=n (in frame n the fog runs from the eye to RANGE_END and is black, the sky too;
+// from frame n + 1 it is white: white minus black is each pixel's distance) or FANG_VK_RANGE=alpha (every frame is the usual picture with that
+// distance, 0 to 255 for the eye to RANGE_END, in its alpha bytes: the frame is drawn once more, in black fog, and 1 minus that over the picture
+// is the share of the way, which holds where the picture itself has no fog),
+// FANG_VK_POSE=1 (a line a frame on stderr: the frame number, the eye in renderer units from the world's origin, and its forward, right and up).
 
 use std::time::Instant;
 
@@ -578,6 +582,7 @@ struct Scene {
     air_placed: bool,     // the host placed an airfield ahead of need this frame: the stand-ins make nothing (trees.rs)
     light: Vec3,          // towards the sun
     range: u8,            // FANG_VK_RANGE: this frame shows distance, 1 in black, 2 in white (0: the usual picture)
+    again: bool,          // the frame is being drawn once more: nothing is streamed, built or baked
 }
 
 impl Scene {
@@ -612,6 +617,7 @@ impl Scene {
             tree_far: if env_on("FANG_VK_FAR") && env_on("FANG_VK_TREES") { trees::far_plane() } else { 0.0 },
             light: sun_direction(env_on("FANG_VK_FAR")),
             range: 0,
+            again: false,
         }
     }
 
@@ -676,7 +682,7 @@ impl Scene {
             game.onslaught.prepare(game.ox, game.oy, &cull, game.reach - 2.0);
             self.t_prepare = micros(t);
         }
-        if self.far_on {
+        if self.far_on && !self.again {
             if self.far.is_none() {
                 self.far = Some(FarView::new(gpu, game));
             }
@@ -684,7 +690,7 @@ impl Scene {
                 fv.update(gpu, game);
             }
         }
-        if self.trees_on {
+        if self.trees_on && !self.again {
             // the stand-in trees beyond the chunks: tiles are kept between frames (before begin_frame: they upload); one airfield step or town
             // plan a frame is made for them (trees.rs)
             let mut may_make = !self.air_placed;
@@ -1047,10 +1053,24 @@ fn run_offscreen(width: i32, height: i32) {
         timing.on = v == "1";
     }
     let fill = env_on("FANG_VK_FILL");
-    let range_at = match env_number("FANG_VK_RANGE") {
+    let range_alpha = match std::env::var("FANG_VK_RANGE") {
+        Ok(v) => v.trim() == "alpha",
+        Err(_) => false,
+    };
+    let mut dark = Framebuffer::new(width, height);
+    let range_at = if range_alpha {
+        0
+    } else {
+        match env_number("FANG_VK_RANGE") {
+            Some(n) => n,
+            None => 0,
+        }
+    };
+    let prefill = match env_number("FANG_VK_PREFILL") {
         Some(n) => n,
         None => 0,
     };
+    let pose = env_on("FANG_VK_POSE");
     let mut frame: i64 = 0;
 
     loop {
@@ -1065,10 +1085,11 @@ fn run_offscreen(width: i32, height: i32) {
         game.update_horde(&input);
         timing.sim += micros(t);
         frame += 1;
-        if fill {
+        let filling = fill || frame <= prefill;
+        if filling {
             game.world.stream(game.ccx, game.ccy, game.world.radius, 0);
-            scene.tree_fill = true;
         }
+        scene.tree_fill = filling;
         if range_at > 0 && frame >= range_at {
             scene.range = if frame == range_at { 1 } else { 2 };
         }
@@ -1083,6 +1104,13 @@ fn run_offscreen(width: i32, height: i32) {
         timing.prepare += scene.t_prepare;
         timing.pose += scene.t_pose;
         timing.fill += scene.t_fill;
+        if pose {
+            let p = scene.camera.position;
+            let f = scene.camera.forward();
+            let r = scene.camera.right();
+            let u = scene.camera.up();
+            eprintln!("worldvk: pose {} {} {} {} {} {} {} {} {} {} {} {} {}", frame, game.ox * 0.01 + (p.x as f64), p.y, game.oy * 0.01 + (p.z as f64), f.x, f.y, f.z, r.x, r.y, r.z, u.x, u.y, u.z);
+        }
 
         if let Err(e) = gpu.end_frame(&mut fb) {
             fail("end_frame", e);
@@ -1097,6 +1125,22 @@ fn run_offscreen(width: i32, height: i32) {
             game.draw_hud(&mut fb, scale, gpu.stats.triangles as i32);
         }
         timing.hud += micros(t);
+        if range_alpha {
+            scene.again = true;
+            scene.range = 1;
+            scene.record(&mut gpu, &mut game);
+            if let Err(e) = gpu.end_frame(&mut dark) {
+                fail("end_frame", e);
+            }
+            scene.range = 0;
+            scene.again = false;
+            for i in 0..((width * height) as usize) {
+                let j = i * 4;
+                let lit = (fb.color[j] as i32) + (fb.color[j + 1] as i32) + (fb.color[j + 2] as i32);
+                let left = (dark.color[j] as i32) + (dark.color[j + 1] as i32) + (dark.color[j + 2] as i32);
+                fb.color[j + 3] = (255 - (left * 255) / lit.max(1)).max(0).min(255) as u8;
+            }
+        }
 
         let t = Instant::now();
         host.present(&fb);

@@ -19,7 +19,7 @@ Several agents work on this repository at the same time. These rules keep them o
 | Build | `bash tools/wsl.sh tools/build-vk-rustc.sh` (warnings are errors) | about 30 s |
 | Default pictures unchanged | `bash tools/wsl.sh EXAMPLES=world tools/build-rustc.sh` once, then `bash tools/check-frames.sh` | 20 s |
 | A still picture | `bash tools/shot.sh NAME X Y ALT HEADING PITCH` | 20 s |
-| Popping where chunks replace stand-ins | `bash tools/check-pop.sh` (`--quick`: three views), after the build | 80 s (25 s) |
+| Popping: stand-ins, the 480 m detail ring, in flight | `bash tools/check-pop.sh` (`--detail`; `--motion`: the circuit; `--quick`: three views), after the build | 80 s, 80 s, 4 min |
 | Frame times in flight | `bash tools/wsl.sh tools/flight-timing.sh NAME` | 1 min, queued |
 | Windows exe | `bash tools/wsl.sh tools/build-vk-win.sh` | 1 min |
 | The whole check matrix | `bash tools/check-all.sh` (`--quick`: without the proofs) | 4 min (3 min) |
