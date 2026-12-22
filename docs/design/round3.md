@@ -1,0 +1,58 @@
+# Round three: people, cars, streets, night, and pictures and sound for rattlib
+
+Round two (look2.md) gave the world gardens, plants, water, soft shadows and a clean screen. On pictures at eye height the weakest things are now the person (a few flat facets, no
+face, no clothes to speak of), the cars (boxes), the road (hard-edged squares of two greys, a black gap along the kerb, blurred ground close up), and that it is always the same bright day. rattlib
+has no pictures and no sound. Six slices, one branch and one worktree each, built side by side from the same commit of `world2`.
+
+## Rules for all six
+
+The rules of look2.md ("Rules for all five") hold: off is byte for byte as before, nothing the game's rules depend on moves, about 1 ms a frame at most, no pops, the dialect, only our own work, no visible window, no Rattle
+compiler, no proofs, no push, no merge. Also:
+
+- **Stay in your files.** Each slice names what it owns. In a file somebody else owns or everybody touches (`worldvk/src/main.rs`, `gpu.rs`, `look.frag`, `look.glsl`, `chunk.rs`, the READMEs) make one small local change. New code goes into new files.
+- **Shaders:** `bash tools/wsl.sh tools/shaders.sh` after a change; never edit `spv.rs`.
+- **Checks that must still pass** for a slice in the world: `check-frames.sh`, and the rustc builds of walkcheck, towncheck, carcheck (plain and with the argument `look`) and plantcheck:
+  `bash tools/wsl.sh EXAMPLES="world walkcheck towncheck carcheck plantcheck" tools/build-rustc.sh`, then the binaries `build/NAME-rustc` in WSL. For a slice of rattlib: `bash tools/check-rattlib.sh --vk`.
+- **Pictures:** `bash tools/shot.sh NAME X Y ALT HEADING PITCH FANG_VK_LOOK=1 FANG_CARS=1 FANG_HOUSES=1 FANG_VK_HUD=0`. The start street is `40 -180 66 0 -2`, a garden `-1700 -1650 149 330 -14`, a meadow `-4500 12500 82 0 -8`, a house front `560 200 90 25 -8`.
+  To press keys, copy shot.sh to a file of your own under `build/` and give it another script (segments `[frames, keys]`, or `[frames, keys, dx, dy, buttons, wheel]`; the key bits are in `fang/src/host.rs`: C is 256, O is 8192, up is 4). Look at your own pictures, at eye height, and compare with the same place before.
+- **Commands** over about two minutes go to the background; run independent slow things at the same time; never two builds at once in one worktree. Put helper scripts under your own worktree's `build/`, not in a shared folder.
+- **Leave behind:** "As built" under your slice here (what it is, what it costs, what is not done), checks where there is logic, one sentence in the README if the user has something new to press or switch, everything committed.
+
+## 1. People (branch `look-people`)
+
+Owns: `body.rs`, new `people.rs` and shaders for figures, the drawing side of `onslaught.rs` (looks, not movement), the figure calls in worldvk. Port from ZombieGame's own `body-shapes.js`, `body-mesh.js`, `appearance.js`, `zombie-look.js`,
+`cloth-look.js`: smoother bodies (smooth normals where the body is round, clear edges at the clothes), a face that reads from three metres (eyes, brows, nose, mouth), hands, several hair cuts, clothes as shapes over the body (jacket, shirt with collar, jeans with
+cuffs, boots, a cap), cloth, skin and hair with their own shading in the look. Zombies: a table of looks (clothes, pallor, dirt and blood), several silhouettes, so that a crowd has no twins next to each other; darkest parts still readable
+against the road. The crowd stays instanced: 800 zombies may cost at most 1 ms more. The skeleton, the clips and the speed of everything stay. Never use vendor/, assets/, hat or face models that did not come from the game's own code, nor anything of Mixamo.
+
+## 2. Cars (branch `look-cars2`)
+
+Owns: `carmodel.rs`, new `carbody.rs`, `worldvk/src/cardraw.rs`. The plain model stays as it is (tools/golden/cars.mjs compares it). In the look a car gets a body with shape: bonnet, windscreen and rear window that slope, wheel arches, bumpers, lamps with glass, grille, door lines, handles,
+mirrors, number plates, tyres with rims, seats and a steering wheel behind glass one can see through a little; paint with a soft reflection of the sky. Sedan, pickup and police, and two or three more shapes of our own (hatchback, van, estate) **only if** the choice can be made from the same draw of the random numbers, so that
+places, sizes and obstacles stay. Old or worn cars now and then (dull paint, rust, a dent, after `car-damage.js`). Front wheels steer, wheels turn, brake lamps light when braking. A cheap version for far away with no visible change-over. Same footprint and roof height as now.
+
+## 3. Streets and ground (branch `look-streets`)
+
+Owns: the road and kerb parts of `town.rs` in the look, the ASPHALT, CONCRETE and GROUND parts of `look.frag`. Asphalt without the hard-edged squares: soft repairs, cracks, tar lines, worn wheel tracks, stains, drains and manholes; kerbs with a face, joints and a dark but not black foot; pavement slabs; crossings and stop
+lines at junctions where they make sense; a clean join at corners and between a drive or path and the road; gravel or worn verges where grass meets kerb. The ground close to the eye sharp instead of blurred: soil, small stones, short grass as detail that fades in below about 15 m and does not shimmer. Heights of roads, `lift` and where cars
+and people can go stay the same. Highways and organic towns too, not only the lattice.
+
+## 4. Night (branch `look-night`)
+
+Owns: the light in `look.glsl` (sun, sky, ambient), `sky.frag`, new `worldvk/src/daylight.rs`. The time of day as one number: `FANG_TIME=HH:MM` sets it (unset: exactly the light of now), a free key steps it (find one; Shift with it goes back) and `FANG_DAY=MINUTES` lets a day pass in that many minutes of game time. Dawn, noon, dusk, a dark blue moonlit night with stars, all still readable.
+At night: street lamps glow with a pool of light on the road (many lamps, so a cheap way: light from the lamps near the camera in a small uniform array, the far ones as glow only), about two windows in five lit warm from inside by a hash of the house and room (`lit-windows.js`), porch lamps, the headlamps and tail lamps of the car being driven, a dim light in open houses so one can
+walk there. The far terrain, far trees and houses follow the same light with no seam. Shadows follow the sun, then the moon, without crawling when the time moves. At noon with FANG_TIME unset everything is as before in the look too.
+
+## 5. rattlib: pictures (branch `api-pictures`)
+
+Owns: new `rattlib/src/image.rs`, `inflate.rs`; textures in `raster.rs`, `rattlib-vk`, new `fangvk/src/gpu/sprite.rs` and shaders. The reader is an agent with only `rattlib/README.md`: few calls, plain names, hard to misuse. Wanted: `app.image(width, height, &pixels) -> ImageId`, `app.image_text(&["..#..", ...], &[('#', Color::RED), ...])`
+(a sprite an agent can write by hand, `.` and space are clear), `app.load_image("path.png")` (our own PNG reader: 8-bit grey, RGB, palette, RGBA; a missing or bad file is a clear error and exit 2), `app.sprite(image, x, y, scale)`, a part of a picture for sheets and tiles, flips, a quarter-turn or free rotation, and a picture on a cube, plane or mesh as something said before the call the way `turn` and `name` are.
+Transparent pixels are left out (alpha below half); real blending only if it is the same in both renderers. `see`, `look`, the warnings and `visible=` work for sprites like for the rest. Software and Vulkan show the same thing, pixel art stays sharp. Design it in docs/design/rattlib.md first (half a page), then build. rattlibcheck grows with it, and one small game (`examples/`, with play.txt) uses pictures.
+
+## 6. rattlib: sound (branch `api-sound`)
+
+Owns: new `rattlib/src/sound.rs`, `synth.rs`, `wav.rs`; new crate `fangsound` for the device; `tools/build-vk-win.sh` for games. Sounds are made, not loaded, first: `app.sound(Tone::...)`-like, a few named ready ones an agent reaches for (`jump`, `coin`, `hit`, `shoot`, `explosion`, `click`, `win`, `lose`) and a small set of numbers to make others; then WAV files (16-bit PCM). `app.play(sound)`, volume, pitch, a loop that can
+be stopped, simple music from a line of notes. **An agent cannot hear**, so sound must be readable: each play is a line in the text (`sound frame=N name= length= loudness=`), `expect` can test that a sound was played, warnings for the faults a player would hear (too loud, clipped, the same sound started every frame, a silent one), and `--wav FILE` writes the whole run. The mix is worked out from the frame clock, so two runs give the same bytes; with no sound call the output of a program is
+byte for byte as before. In a window it plays for real: Windows (winmm through `extern "system"`), and Linux ALSA only if it can be opened at run time without making libasound a link requirement; no device is no error. `tools/build-vk-win.sh` also builds a rattlib game as an exe (`TARGET=rollervk`, default as before), so the owner can play one on Windows. Never play sound out loud in a check: write files. Design in docs/design/rattlib.md first (half a page), then build; rattlibcheck grows with it; bricks gets sounds.
+
+Slices 5 and 6 both touch `app.rs`, `lib.rs`, `README.md`, `script.rs` and rattlibcheck: add blocks of your own at the end of the section they belong to, and do not reorder what is there.
