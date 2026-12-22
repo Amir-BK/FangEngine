@@ -225,3 +225,22 @@ kind, x, y, z }`, `id` never reused in a life).
 
 **For other slices.** `use_prompt` also says `Take all` or `Close` while a window is open; `close_container` also ends a search. A search makes noise through `foes.noise`
 from `loot_step`, which runs after `foes_step`: that must hear the list before clearing it (in wave 0 it clears at its start, so nothing would hear a rummage).
+
+## As built: fight
+
+Fists, bat, knife, hatchet, pistol, shotgun and rifle: the weapons whose items exist. `survival/src/weapon.rs` has the rules (the original's numbers; `tools/golden/survival-fight.mjs` compares the table, the pellet fan, the recoil
+bloom, the head band and 1500 whole bullets with the JavaScript), `worldlib/src/survive_fight.rs` the step, `worldlib/src/survive_held.rs` the arm poses and the weapons' shapes, built in code.
+
+- A shot is decided on the frame of the click: one ray along the aim from level with the player, stopped by walls, cars, trunks and the ground, and the original's bullet stepping (30 ticks a second) picks the zombie
+  and says head or body. No travel time, no falloff. A bullet hurts and pushes (9, a brute 3) but does not stagger; a head shot is 2.5 times and passes a vest. Melee hits the nearest in the arc that no wall covers.
+- A held button repeats at the weapon's rate. An empty magazine with rounds in the bag is loaded by the trigger; with none it clicks (`Dry`, again after 0.4 s). Changing the weapon, dying or boarding stops a reload.
+- Spread: the shotgun's fan is the original's (flat, 0.30), the rifle's 0.10 from the hip is the original's. Ours: 0.02 from the hip for the pistol and shotgun, 0.04 more walking, 0.10 more sprinting, all halved aimed;
+  aimed, standing and rested a shot goes exactly where the cross-hair is. The recoil bloom (the original's numbers, there on automatics only) is on all three guns, and its clock starts when the gun is ready again.
+  `Fight::spread_now()` is the cone's half angle in radians, for the screen's cross-hair.
+- Unlike the original: a new gun's magazine is empty (wave 0), there is no fist combination (it needs skill levels) and no weapon without an item (spear, club, nail bat, the automatics, the bows).
+- Seen: right hand and left are turned to the weapon by two-bone IK on top of the clip (`Character::arms`, a `survive_held::Overlay`; off, the figure is posed as before). Aiming in survival looks over the right shoulder
+  (`Boom::shoulder`), so that the figure is not in the cross-hair and the gun is seen. Tracer, muzzle flash (`MAT_LAMP + MAT_LIT`: it glows at night and lights nothing), dust on a wall, a dark fleck on a hit zombie.
+- From the default camera a thrust, a punch and the middle of a swing are partly behind the figure's back.
+
+Checks: `bash tools/wsl.sh EXAMPLES=survivalcheck tools/build-rustc.sh`, run `build/survivalcheck-rustc` in the WSL distro; with `golden-fight` as its argument it also prints what the golden script reads
+(`node tools/golden/survival-fight.mjs --compare FILE`). Not run: the Rattle compiler.

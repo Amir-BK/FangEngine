@@ -35,6 +35,7 @@ pub mod street;
 pub mod survive;
 pub mod survive_fight;
 pub mod survive_foes;
+pub mod survive_held;
 pub mod survive_loot;
 pub mod survive_night;
 pub mod town;

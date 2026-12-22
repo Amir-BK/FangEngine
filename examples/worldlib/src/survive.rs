@@ -278,6 +278,9 @@ impl Survival {
             }
         }
         let free = !self.ui_open();
+        if self.dead || !on_foot {
+            self.fight_rest(ch);
+        }
         let keys = Keys {
             attack: free && input.buttons & BUTTON_LEFT != 0,
             attack_now: free && clicked & BUTTON_LEFT != 0,
@@ -422,7 +425,7 @@ impl Survival {
         let aim = free && input.buttons & BUTTON_RIGHT != 0;
         let attack = free && input.buttons & BUTTON_LEFT != 0;
         let sprint = !self.sneaking && input.keys & KEY_THRUST != 0 && self.needs.can_sprint();
-        Gait { walk: self.sneaking, sprint: sprint, strafe_keys: false, look: free, inspect: aim, face_camera: aim || attack, halt: false }
+        Gait { walk: self.sneaking, sprint: sprint, strafe_keys: false, look: free, inspect: aim, face_camera: aim || attack || (self.fight.ready > 0.0 && !sprint), halt: false }
     }
 
     fn aim(&mut self, world: &World, cam: &Cam, ch: &Character) -> Aim {
@@ -472,6 +475,7 @@ impl Survival {
     // units about the origin (ox, oy). Both renderers draw it.
     pub fn props(&self, ox: f64, oy: f64, out: &mut Batch) {
         self.loot_props(ox, oy, out);
+        self.fight_props(ox, oy, out);
     }
 
     // ---- words ----------------------------------------------------------------------------------------------------------
