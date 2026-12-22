@@ -1,6 +1,7 @@
 // console - a line to type commands into while playing: ` (the key left of 1) or F1 opens and closes it, Escape closes it. While it is
 // open the game sees no keys and no mouse, but goes on. FANG_CMD="tp town; time 21:00" runs commands before the first frame, in any mode
-// (FANG_CMD_AT=N: after the Nth frame's update instead). The words that edit the world are worldlib's (editor.rs).
+// (FANG_CMD_AT=N: after the Nth frame's update instead; `at N` among them: what follows, after the Nth). The words that edit the world
+// are worldlib's (editor.rs); `edit` turns edit mode on and off (pointer.rs).
 
 use fang::color::Color;
 use fang::math::{atan2, cos, sin};
@@ -16,22 +17,24 @@ use crate::daylight::Daylight;
 const LINES: usize = 10; // of what was said, over the line being typed
 const MAX_LINE: usize = 100;
 const WIDE: usize = 100; // of an answer: longer ones go on in the next line
-const HELP: [&str; 10] = [
+const HELP: [&str; 11] = [
     "tp town        the nearest town (tp town 2: the second nearest ...)",
     "tp airfield    nearest field    heli / plane    change aircraft",
     "tp car         beside the nearest parked car (F gets in)",
-    "tp spawn       where the world starts (tp back: where you were before the last tp)",
+    "tp spawn       where the world starts (tp coast: beach; tp back: last tp)",
     "tp X Y         a place, in the units that where shows",
     "towns          the towns around, nearest first",
     "map            the map, open or closed (as M does)",
     "where          where you are",
     "time 21:30     the time of day (with the richer look)",
-    "help edit      changing the world: place, remove, undo, save",
+    "settings       open the settings menu (or press Esc)",
+    "help edit      changing the world; edit (F2): aim and click",
 ];
 
 pub struct Console {
     pub open: bool,
     pub map_toggle: bool,
+    pub want_menu: bool,
     line: String,
     said: Vec<String>,
     history: Vec<String>,
@@ -39,16 +42,29 @@ pub struct Console {
     back: Option<(f64, f64, f32)>,
     later: Option<(u64, String)>, // FANG_CMD waiting for its frame
     echo: bool,                   // what is said goes to stderr too (FANG_CMD)
+    scripted: bool,               // there is a FANG_CMD: the answers to clicks go to stderr as well
 }
 
 impl Console {
     pub fn new() -> Console {
-        Console { open: false, map_toggle: false, line: String::new(), said: Vec::new(), history: Vec::new(), at: 0, back: None, later: None, echo: false }
+        Console { open: false, want_menu: false, map_toggle: false, line: String::new(), said: Vec::new(), history: Vec::new(), at: 0, back: None, later: None, echo: false, scripted: false }
+    }
+
+    pub fn take_menu(&mut self) -> bool {
+        let m = self.want_menu;
+        self.want_menu = false;
+        m
+    }
+
+    // Runs preset semicolon-separated commands (e.g. from the launcher) before the first frame.
+    pub fn run_preset(&mut self, commands: &str, game: &mut Game, day: &mut Daylight, look: bool) {
+        self.script(commands, game, day, look);
     }
 
     // FANG_CMD: commands to begin with, separated by semicolons.
     pub fn start(&mut self, game: &mut Game, day: &mut Daylight, look: bool) {
         if let Ok(v) = std::env::var("FANG_CMD") {
+            self.scripted = true;
             let at = match std::env::var("FANG_CMD_AT") {
                 Ok(n) => n.trim().parse::<u64>().unwrap_or(0),
                 Err(_) => 0,
@@ -76,10 +92,27 @@ impl Console {
 
     fn script(&mut self, commands: &str, game: &mut Game, day: &mut Daylight, look: bool) {
         self.echo = true;
-        for part in commands.split(';') {
-            self.run(part, game, day, look);
+        let parts: Vec<&str> = commands.split(';').collect();
+        for i in 0..parts.len() {
+            let w: Vec<&str> = parts[i].split_whitespace().collect();
+            if w.len() == 2 && w[0] == "at" {
+                if let Ok(n) = w[1].parse::<u64>() {
+                    self.later = Some((n, parts[(i + 1)..].join(";")));
+                    break;
+                }
+            }
+            self.run(parts[i], game, day, look);
         }
         self.echo = false;
+    }
+
+    // The answers of clicks in edit mode.
+    pub fn clicked(&self, answers: Vec<String>) {
+        if self.scripted {
+            for a in answers.iter() {
+                eprintln!("worldvk: edit: {}", a);
+            }
+        }
     }
 
     // What was typed since the last frame.
@@ -104,7 +137,7 @@ impl Console {
                 self.history.push(line.clone());
                 self.at = self.history.len();
                 if self.run(&line, game, day, look) {
-                    self.open = false; // it moved the player: let them see where
+                    self.open = false; // let them see where they are now, or what they aim at
                 }
             } else if c == typing::BACKSPACE {
                 self.line.pop();
@@ -150,7 +183,7 @@ impl Console {
         }
     }
 
-    // One command. True if it moved the player.
+    // One command. True if the console is to close after it: it moved the player, or turned edit mode on.
     fn run(&mut self, line: &str, game: &mut Game, day: &mut Daylight, look: bool) -> bool {
         let words: Vec<&str> = line.split_whitespace().collect();
         if words.is_empty() {
@@ -169,6 +202,11 @@ impl Console {
             return false;
         }
         match words[0] {
+            "edit" => {
+                game.pointer.on = !game.pointer.on;
+                self.say(if game.pointer.on { "edit mode on: aim and click (F2 leaves it)" } else { "edit mode off" });
+                return game.pointer.on; // the console closes: the mode is at work only without it
+            }
             "help" => {
                 for i in 0..HELP.len() {
                     self.say(HELP[i]);
@@ -212,6 +250,10 @@ impl Console {
                 } else if !day.set(arg) {
                     self.say("time HH:MM");
                 }
+            }
+            "settings" | "menu" => {
+                self.want_menu = true;
+                return true;
             }
             _ => self.say(&format!("no command {} (type help)", words[0])),
         }
@@ -305,6 +347,17 @@ impl Console {
         } else if arg == "spawn" {
             let p = game.start_place();
             done = game.teleport(p.0, p.1, 0.0);
+        } else if arg == "coast" {
+            if game.world.island == 0 {
+                self.say("island mode is off");
+                return false;
+            }
+            let r = (from.0 * from.0 + from.1 * from.1).sqrt();
+            let (ux, uy) = if r > 100.0 { (from.0 / r, from.1 / r) } else { (1.0, 0.0) };
+            let sr = worldgen::island::shore_radius(game.world.seed.sh, game.world.island, ux, uy);
+            let px = ux * (sr - 500.0);
+            let py = uy * (sr - 500.0);
+            done = game.teleport(px, py, atan2(-ux as f32, -uy as f32));
         } else if arg == "back" {
             if let Some(p) = self.back {
                 done = game.teleport(p.0, p.1, p.2);
@@ -314,7 +367,7 @@ impl Console {
                 done = game.teleport(x, y, 0.0);
             }
         } else {
-            self.say("tp town | airfield | car | spawn | back | X Y");
+            self.say("tp town | airfield | car | spawn | coast | back | X Y");
             return false;
         }
         if done {

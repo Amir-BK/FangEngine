@@ -277,6 +277,7 @@ in the manner of a Soviet or Czech small town. Without it nothing changes. `tool
 - **In the country** (`worldgen/src/outposts.rs`): at most one site in a tile of 240 m, on levelled ground clear of towns, roads, lots, lakes,
   airfields and mountains. Lookouts stand in woods, water towers near a settlement. The nuclear station has one candidate tile in every
   32 x 32, so there are 0 to 2 within 6 km of a start; bases, prisons and laboratories number about 1 to 9 of each there.
+  On an island every site keeps inland of the beach, and there is exactly one nuclear station (`outposts.rs`: `island_plant`).
 - **Models**: `worldlib/src/civic.rs` has the buildings (one plan gives the rooms, the doors and the windows, near and far) and
   `worldlib/src/outposts.rs` what stands in the yards: walls, watchtowers, cooling towers, tents, the shooting range.
 - **Supplies** (`survive_loot.rs`): each kind has its own, about one thing in two rooms out of three: ammunition and the odd pistol at the
@@ -377,4 +378,6 @@ M opens and closes it (`worldvk/src/map.rs`: keys and drawing; `worldlib/src/wor
 - **Two items to be.** `Survival::map` (without it M does nothing) and `Survival::gps` (the arrow, the nearest town in the title, the map following the player; without it the map stays where it was dragged to, at first round the start). Both are true for everybody now; making them items means setting them from the bag. `FANG_SURVHUD_DEMO=nomap` and `nogps` show the game without.
 - **Cost.** A sheet half as large again as the view is made in counted steps over 30 to 130 frames; the runways are added after that at the pace the world places them. Measured in two runs of 640 frames over all five zooms (rustc build, 1280x720): on average 0.3 to 2 ms a frame while a sheet is made, 95 of 100 frames under 6.3 ms, single frames up to 13 ms and one of 28 ms; nothing once it is done. Drawing it is 0.2 to 0.7 ms a frame on average, with single frames up to 14 ms.
 - **Checks:** `bash tools/check-map.sh` (keys, mouse, bag, death, no map, no GPS, every zoom).
-- **Not there:** marks of one's own, and the sea of the island branch: its coast has to be added to `Baker::ground` when the two meet.
+- **The island.** The sea and the beach are in the ground's colours, the shore is a line of 360 pieces from `island::shore_radius`; lots on the beach are left out as the world does it.
+- **Edit mode** (F2) rests while the map is open, as it does with the console: the mouse is the map's.
+- **Not there:** marks of one's own.

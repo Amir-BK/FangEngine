@@ -146,9 +146,12 @@ impl Gpu {
     // Before the frame's images are made: with the look on, can the depth be read by a shader at this many samples?
     pub(super) fn post_prepare(&mut self) {
         self.post.depth_usage = 0;
-        let look = match std::env::var("FANG_VK_LOOK") {
-            Ok(v) => v == "1",
-            Err(_) => false,
+        let look = match self.opts.look {
+            Some(v) => v,
+            None => match std::env::var("FANG_VK_LOOK") {
+                Ok(v) => v == "1",
+                Err(_) => false,
+            },
         };
         if !look {
             return;
@@ -165,9 +168,9 @@ impl Gpu {
 
     // Everything of the post passes that lives as long as the renderer, then what has the frame's size.
     pub(super) fn create_post(&mut self) -> Result<(), String> {
-        self.post.ao = self.post.depth_usage != 0 && !switched_off("FANG_VK_AO");
-        self.post.bloom = !switched_off("FANG_VK_BLOOM");
-        self.post.grade = !switched_off("FANG_VK_GRADE");
+        self.post.ao = self.post.depth_usage != 0 && match self.opts.ao { Some(v) => v, None => !switched_off("FANG_VK_AO") };
+        self.post.bloom = match self.opts.bloom { Some(v) => v, None => !switched_off("FANG_VK_BLOOM") };
+        self.post.grade = match self.opts.grade { Some(v) => v, None => !switched_off("FANG_VK_GRADE") };
 
         self.post.nearest = self.post_sampler(FILTER_NEAREST)?;
         self.post.linear = self.post_sampler(FILTER_LINEAR)?;
@@ -757,7 +760,17 @@ impl Gpu {
         unsafe { vkCmdEndRenderPass(self.cmd) };
     }
 
-    // The scene's colour and depth, from being drawn into to being read.
+    pub fn post_options(&self) -> (bool, bool, bool) {
+        (self.post.ao, self.post.bloom, self.post.grade)
+    }
+
+    pub fn set_post_options(&mut self, ao: bool, bloom: bool, grade: bool) {
+        self.post.ao = self.post.depth_usage != 0 && ao;
+        self.post.bloom = bloom;
+        self.post.grade = grade;
+    }
+
+    // What the scene's colour and depth, from being drawn into to being read.
     fn post_barriers(&mut self) {
         let range = VkImageSubresourceRange { aspect_mask: IMAGE_ASPECT_COLOR_BIT, base_mip_level: 0, level_count: 1, base_array_layer: 0, layer_count: 1 };
         let color = VkImageMemoryBarrier {

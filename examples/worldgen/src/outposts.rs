@@ -1,6 +1,7 @@
 // A tile can hold one clearing. The entire site, including its bank and every
 // building, stays within the tile. Both levels of detail ask the same question.
 use crate::hash::Seed;
+use crate::island::{coast_dist, on_land, BEACH};
 use crate::organic::OLot;
 use crate::relief::range_near;
 use crate::rng::MixRng;
@@ -14,6 +15,8 @@ pub const PRISON: u8 = 7;
 pub const BASE: u8 = 8;
 pub const WATCH: u8 = 9;
 pub const WATER: u8 = 10;
+
+const NUCLEAR_HALF: f64 = 1450.0;
 
 #[derive(Clone, Copy)]
 pub struct Site {
@@ -57,6 +60,7 @@ pub struct Entry {
     ty: i32,
     sh: u32,
     relief: bool,
+    island: u32,
     organic: bool,
     air: bool,
     value: Option<Site>,
@@ -68,7 +72,7 @@ pub fn site(seed: &Seed, cache: &mut Cache, tx: i32, ty: i32) -> Option<Site> {
     }
     for i in 0..cache.sites.len() {
         let e = cache.sites[i];
-        if e.tx == tx && e.ty == ty && e.sh == seed.sh && e.relief == seed.relief && e.organic == cache.towns.organic && e.air == cache.air.on {
+        if e.tx == tx && e.ty == ty && e.sh == seed.sh && e.relief == seed.relief && e.island == seed.island && e.organic == cache.towns.organic && e.air == cache.air.on {
             return e.value;
         }
     }
@@ -76,14 +80,38 @@ pub fn site(seed: &Seed, cache: &mut Cache, tx: i32, ty: i32) -> Option<Site> {
     if cache.sites.len() >= 256 {
         cache.sites.remove(0);
     }
-    cache.sites.push(Entry { tx: tx, ty: ty, sh: seed.sh, relief: seed.relief, organic: cache.towns.organic, air: cache.air.on, value: value });
+    cache.sites.push(Entry { tx: tx, ty: ty, sh: seed.sh, relief: seed.relief, island: seed.island, organic: cache.towns.organic, air: cache.air.on, value: value });
     value
 }
 
-fn choose(seed: &Seed, cache: &mut Cache, tx: i32, ty: i32) -> Option<Site> {
-    if !seed.civic {
-        return None;
+// An island has one nuclear station: the first of its tiles, drawn by the seed, that has room for one. The squares below are as large
+// as the island, and most of them would leave it without.
+fn island_plant(seed: &Seed, cache: &mut Cache) -> (i32, i32) {
+    for i in 0..cache.plants.len() {
+        let e = cache.plants[i];
+        if e.sh == seed.sh && e.relief == seed.relief && e.island == seed.island && e.organic == cache.towns.organic && e.air == cache.air.on {
+            return (e.tx, e.ty);
+        }
     }
+    let mut rng = MixRng::region(seed, 0, 0, 0x8515);
+    let reach = seed.island as f64 / REGION;
+    let mut tile = (i32::MAX, i32::MAX);
+    for _k in 0..200 {
+        let tx = ((rng.next() * 2.0 - 1.0) * reach).floor() as i32;
+        let ty = ((rng.next() * 2.0 - 1.0) * reach).floor() as i32;
+        if place(seed, cache, tx, ty, NUCLEAR, NUCLEAR_HALF).is_some() {
+            tile = (tx, ty);
+            break;
+        }
+    }
+    if cache.plants.len() >= 8 {
+        cache.plants.remove(0);
+    }
+    cache.plants.push(Entry { tx: tile.0, ty: tile.1, sh: seed.sh, relief: seed.relief, island: seed.island, organic: cache.towns.organic, air: cache.air.on, value: None });
+    tile
+}
+
+fn choose(seed: &Seed, cache: &mut Cache, tx: i32, ty: i32) -> Option<Site> {
     let mut rng = MixRng::region(seed, tx, ty, 0x8513);
     let p = rng.next();
     // A tile is 240 m wide and about half the candidates find room. Within 6 km of a start that leaves about one nuclear station, a few
@@ -92,10 +120,15 @@ fn choose(seed: &Seed, cache: &mut Cache, tx: i32, ty: i32) -> Option<Site> {
     let qx = floor_div(tx, 32);
     let qy = floor_div(ty, 32);
     let mut far = MixRng::region(seed, qx, qy, 0x8514);
-    let nx = qx * 32 + (far.next() * 32.0) as i32;
-    let ny = qy * 32 + (far.next() * 32.0) as i32;
+    let mut nx = qx * 32 + (far.next() * 32.0) as i32;
+    let mut ny = qy * 32 + (far.next() * 32.0) as i32;
+    if seed.island > 0 {
+        let t = island_plant(seed, cache);
+        nx = t.0;
+        ny = t.1;
+    }
     let (kind, half) = if tx == nx && ty == ny {
-        (NUCLEAR, 1450.0)
+        (NUCLEAR, NUCLEAR_HALF)
     } else if p < 0.0046 {
         (LAB, 800.0)
     } else if p < 0.0086 {
@@ -109,9 +142,18 @@ fn choose(seed: &Seed, cache: &mut Cache, tx: i32, ty: i32) -> Option<Site> {
     } else {
         return None;
     };
+    place(seed, cache, tx, ty, kind, half)
+}
+
+// The clearing of a site of this kind in this tile, if there is room for it.
+fn place(seed: &Seed, cache: &mut Cache, tx: i32, ty: i32, kind: u8, half: f64) -> Option<Site> {
+    let mut rng = MixRng::region(seed, tx, ty, 0x8513);
+    rng.next(); // choose's
     let x = (tx as f64 + 0.5) * REGION + (rng.next() - 0.5) * 1600.0;
     let y = (ty as f64 + 0.5) * REGION + (rng.next() - 0.5) * 1600.0;
-    if x - half < LAND_MIN_X || candidate(seed, tx, ty).kind == CAND_LAKE || range_near(seed, x, y, half * 1.5 + 800.0) {
+    // On an island the whole clearing and its bank stand inland of the beach; the continent has its sea in the west.
+    let dry = if seed.island > 0 { on_land(seed, x, y, half * 1.5 + BEACH + 800.0) } else { x - half >= LAND_MIN_X };
+    if !dry || candidate(seed, tx, ty).kind == CAND_LAKE || range_near(seed, x, y, half * 1.5 + 800.0) {
         return None;
     }
     if kind == WATCH && !forest_chunk(seed, &mut Lobes::new(), x, y) {
@@ -154,5 +196,5 @@ fn choose(seed: &Seed, cache: &mut Cache, tx: i32, ty: i32) -> Option<Site> {
             return None;
         }
     }
-    Some(Site { kind: kind, x: x, y: y, z: altitude_with(seed.sh, x, y, REGION), half: half })
+    Some(Site { kind: kind, x: x, y: y, z: altitude_with(seed.sh, x, y, coast_dist(seed, x, y).min(REGION)), half: half })
 }

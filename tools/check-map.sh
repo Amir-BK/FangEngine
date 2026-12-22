@@ -22,7 +22,7 @@ run() {
       VK_ICD_FILENAMES=/opt/mesa-dzn/share/vulkan/icd.d/dzn_icd.x86_64.json LD_LIBRARY_PATH=/usr/lib/wsl/lib \
       FANG_SURVIVAL=1 FANG_VK_LOOK=1 FANG_VK_SIZE=1280x720 FANG_SURVHUD_LOG=1 FANG_SURVHUD_DEMO=$demo "$@" "$W/build/worldvk-rustc" > build/map/$name.log 2>&1
     # the snapshot tool puts "[game] " before every chunk of the program's stderr, also inside a line: taken out before looking
-    sed 's/\[game\] //g' build/map/$name.log | grep "survhud:" > build/map/$name.txt; } &
+    sed 's/\[game\] //g' build/map/$name.log | grep -E "survhud:|worldvk: edit:" > build/map/$name.txt; } &
 }
 # expect NAME PATTERN WHAT: some line of the log matches; never: none does; last: the last line about the map does
 expect() { if grep -qE -- "$2" build/map/$1.txt; then echo "PASS  $1: $3"; else echo "FAIL  $1: $3 (no line matches: $2)"; failed=1; fi; }
@@ -45,23 +45,28 @@ run far carry "[[5,0],$m,[60,0],$m,[12,0],$m,[4,0]]" $NEAR FANG_CMD="tp town 3" 
 run dead die "[[5,0],$m,[10,0]]" $NEAR
 run nomap nomap "[[5,0],$m,[10,0]]" $NEAR
 run nogps nogps "[[5,0],$m,[90,4],[5,0]]" $NEAR
+# edit mode takes no clicks while the map is open: of two trees put down, one with the map open, only the other is there
+run edit carry "[[5,0],[1,0,0,250],[2,0],$m,[1,1024],[2,0],[1,0,0,0,1],[5,0],$m,[2,0],[1,1024],[4,0],[1,0,0,0,1],[5,0]]" $NEAR FANG_CMD=edit
 run walk carry "[[5,0],$m,[90,4],[5,0]]" $NEAR
-# the same keys through the Windows window's own loop (never shown), if there is a build of it: M, Escape closes the map and not the game,
+# the same keys through the Windows window's own loop (never shown), if there is a build of it: M, Escape closes the map and opens no menu,
 # M again, and two M with a click between them, which does not fire
 WIN=build/worldvk.exe
 if [ -f $WIN ]; then
-  { FANG_VK_HEADLESS=1 FANG_VK_SECONDS=20 FANG_VK_FRAMES=300 FANG_SURVIVAL=1 FANG_VK_LOOK=1 FANG_VK_VIEW=3 FANG_VK_SIZE=1280x720 FANG_SURVHUD_LOG=1 FANG_SURVHUD_DEMO=carry \
+  { FANG_VK_HEADLESS=1 FANG_VK_SECONDS=20 FANG_VK_FRAMES=300 FANG_SURVIVAL=1 FANG_VK_LOOK=1 FANG_VK_VIEW=3 FANG_VK_SIZE=1280x720 FANG_SURVHUD_LOG=1 FANG_SURVHUD_DEMO=carry FANG_VK_MENU=1 FANG_SETTINGS=build/map/settings.txt \
       FANG_VK_SCRIPT="[[5,0],$m,[20,0],[2,32768],[20,0],$m,[2,0,0,0,1],[5,0],[1,0,30,0,1],[5,0],$m,[2,0,0,0,1],[5,0],[1,0,0,0,0,-1],[5,0],[1,0,0,0,0,1],[5,0],$m,[20,0]]" \
       timeout 60 ./$WIN --window > build/map/window.log 2>&1; echo "survhud: exit $?" >> build/map/window.log
     tr -d '\r' < build/map/window.log | grep "survhud:" > build/map/window.txt; } &
 fi
-# the five zooms, each with everything on it but the runways (the nearest: those too), and the organic towns
+# the five zooms, each with everything on it but the runways (the nearest: those too), and the organic towns; the three widest on the
+# endless continent, where there is most to draw; the island whole, and its shore from near
 S="FANG_RELIEF=1 $NEAR"
 run zoom0 carry "[[5,0],$m,$more,[60,0]]" $S
 run zoom1 carry "[[5,0],$m,[150,0]]" $S
-run zoom2 carry "[[5,0],$m,$less,[120,0]]" $S
-run zoom3 low,carry "[[5,0],$m,$less,$less,[140,0]]" $S
-run zoom4 carry "[[5,0],$m,$less,$less,$less,[140,0]]" $S
+run zoom2 carry "[[5,0],$m,$less,[120,0]]" $S FANG_ISLAND=0
+run zoom3 low,carry "[[5,0],$m,$less,$less,[140,0]]" $S FANG_ISLAND=0
+run zoom4 carry "[[5,0],$m,$less,$less,$less,[140,0]]" $S FANG_ISLAND=0
+run island carry "[[5,0],$m,$less,$less,[140,0]]" $S
+run coast carry "[[5,0],$m,$more,[60,0]]" $S "FANG_CMD=tp coast"
 run organic carry "[[5,0],$m,$more,[90,0]]" $S FANG_ORGANIC=1
 wait
 
@@ -86,11 +91,13 @@ expect nogps "map open true" "without a GPS it opens"
 never nogps "map open true .*at (-?[0-9]+ -?[1-9]|-?[1-9])" "... and does not follow"
 expect walk "map open true zoom 1 at [0-9-]+ -[1-9]" "with one it follows a walk to the north"
 for z in 0 1 2 3 4; do last zoom$z "map open true zoom $z .* on show true" "zoom $z is all there"; never zoom$z "full true" "... and leaves room for the rest of the screen"; done
+for z in island coast; do last $z "on show true" "the $z is all there"; never $z "full true" "... and leaves room for the rest of the screen"; done
+if [ "$(grep -c "edit: .*adds 1" build/map/edit.txt)" = 1 ]; then echo "PASS  edit: a click with the map open puts nothing down"; else echo "FAIL  edit: not one thing put down: $(grep "edit:" build/map/edit.txt | tr "\n" ";")"; failed=1; fi
 last zoom0 "finished true" "... with its runways"
 if [ -f $WIN ]; then
   # open, closed by Escape, open, closed by M, open: each a line of its own, once the numbers that change in between are left out
   seen=$(grep "survhud: map" build/map/window.txt | sed 's/.*map open \([a-z]*\) .*/\1/' | uniq | tr '\n' ' ')
-  if [ "$seen" = "false true false true false true " ]; then echo "PASS  window: M opens, Escape closes the map and not the game, M opens and closes"; else echo "FAIL  window: open went $seen"; failed=1; fi
+  if [ "$seen" = "false true false true false true " ]; then echo "PASS  window: M opens, Escape closes the map and opens no menu, M opens and closes"; else echo "FAIL  window: open went $seen"; failed=1; fi
   expect window "rounds 11.45" "a click with the map closed fires"
   never window "rounds 10.45" "... and one with the map open did not"
   expect window "dragged true" "the left button drags the map"

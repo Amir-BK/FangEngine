@@ -27,7 +27,8 @@
 // FANG_VK_CLOUDS=1 (off by default; fangvk's clouds.rs, "Clouds" in fangvk/README.md): cumulus to fly through, FANG_VK_CLOUD_COVER=0..1, FANG_VK_CLOUD_HALF=0|1 (else by frame size).
 // FANG_VK_SOUND=1 (off by default): the world is heard; see sound.rs for its other switches.
 // FANG_CMD="tp town; time 21:00": console commands to start with (console.rs; ` or F1 opens the console in the window), before the
-// first frame or, with FANG_CMD_AT=N, after the Nth frame's update.
+// first frame or, with FANG_CMD_AT=N, after the Nth frame's update; `at N` among them holds back what follows it in the same way.
+// F2 (or `edit` in the console): edit mode, aim and click to place, move and remove things (worldlib's pointer.rs; drawn by pointerdraw.rs).
 // FANG_TRAFFIC=n (off by default): n other aeroplanes in the sky (worldlib's traffic.rs), drawn out to 6.5 km with FANG_VK_FAR=1, else as far as the view; FANG_TRAFFIC_TRACE=n prints
 // each one's state every n frames.
 // FANG_VK_TREES=1 (with FANG_VK_FAR=1; off by default, and then every frame is as before): stand-in trees beyond the chunks, FANG_VK_TREES_KM=k (radius, default 24,
@@ -48,10 +49,10 @@ use fang::camera::Camera;
 use fang::batch::Batch;
 use fang::color::Color;
 use fang::frame::Framebuffer;
-use fang::host::{Host, Input, BUTTON_LEFT, KEY_ESCAPE};
+use fang::host::{Host, Input, BUTTON_LEFT, KEY_ESCAPE, KEY_O};
 use fang::math::{Mat4, Vec3};
 use fang::render::CullView;
-use fangvk::gpu::{Environment, Gpu, MeshId, WindowTarget};
+use fangvk::gpu::{Environment, Gpu, GpuOptions, MeshId, WindowTarget};
 use fang::math::{cos, sin, PI};
 use worldgen::colour::mix3;
 use worldlib::farmap::{self, FarBaker};
@@ -69,6 +70,7 @@ mod dash; // the instruments of the car and the plane, in the richer look
 mod figures; // the dressed player and crowd of the richer look
 mod map; // the map on M
 mod plants;
+mod pointerdraw; // edit mode: the thing in the hand, the frame round the one aimed at, the words
 mod screen; // the clean overlay of the richer look
 mod sound; // what is heard (FANG_VK_SOUND=1)
 mod held; // survival: what is drawn in the hand and on the ground
@@ -78,6 +80,8 @@ mod survhud_icons;
 mod frames;
 mod birds;
 mod trees;
+mod settings;
+mod menu;
 
 const DEFAULT_WIDTH: i32 = 1280;
 const DEFAULT_HEIGHT: i32 = 720;
@@ -89,7 +93,6 @@ const DEFAULT_MAX_VIEW: i32 = 48; // the farthest -/+ goes (FANG_VK_MAXVIEW, at 
 const DEFAULT_DETAIL: i32 = 16; // chunks within this distance get everything, farther ones the far variant (FANG_VK_DETAIL)
 const STREAM_MS: f64 = 2.0; // a window run builds chunks for about this long each frame (FANG_VK_STREAM_MS), the nearest first
 const HORDE_CAP: usize = 3000; // the most zombies alive at once in the onslaught mode
-const WINDOW_MOUSE_SENS: f32 = 0.0025; // radians per window pixel of mouse motion (right button held)
 const WARMUP_FRAMES: u64 = 30; // the first frames of a window run (chunk streaming, first-use costs) are left out of its statistics
 
 fn fail(what: &str, e: String) -> ! {
@@ -274,7 +277,7 @@ fn push4(out: &mut Vec<u8>, a: f32, b: f32, c: f32, d: f32) {
 }
 
 impl FarView {
-    fn new(gpu: &mut Gpu, game: &Game) -> FarView {
+    fn new(gpu: &mut Gpu, game: &Game, trees_on: bool) -> FarView {
         let hf = gpu.height_format();
         let kind = if hf == FORMAT_R16_UNORM {
             farmap::KIND_R16
@@ -313,8 +316,8 @@ impl FarView {
             peak_budget: 0,
             kind: kind,
             bytes: Vec::new(),
-            depth: env_on("FANG_VK_TREES") || gpu.clouds_on(), // the clouds stop at the far ground
-            tree_radius: if env_on("FANG_VK_TREES") { (trees::radius_km() * 100000.0 / 3.0 * 0.01) as f32 } else { 0.0 },
+            depth: trees_on || gpu.clouds_on(), // the clouds stop at the far ground
+            tree_radius: if trees_on { (trees::radius_km() * 100000.0 / 3.0 * 0.01) as f32 } else { 0.0 },
             highest: 0.0,
             radius: (farmap::extent() * FAR_RADIUS_FRACTION * 0.01) as f32,
             forest: [(fc.r as f32) / 255.0 * 0.85, (fc.g as f32) / 255.0 * 0.85, (fc.b as f32) / 255.0 * 0.85],
@@ -533,7 +536,7 @@ impl FarView {
         let cx = (ux + (camera.position.x as f64)) as f32;
         let cz = (uz + (camera.position.z as f64)) as f32;
         let rad = game.world.radius as f64;
-        let mut b: Vec<u8> = Vec::with_capacity(256);
+        let mut b: Vec<u8> = Vec::with_capacity(288);
         push4(&mut b, fwd.x, fwd.y, fwd.z, tan_x);
         push4(&mut b, right.x, right.y, right.z, tan_y);
         push4(&mut b, up.x, up.y, up.z, if self.kind == farmap::KIND_RGBA8 { 1.0 } else { 0.0 });
@@ -556,6 +559,11 @@ impl FarView {
         // for the chunks' ground patches near the join: the mean the colour map holds, and the seed's offsets of the noise
         let m = self.baker.means.grass;
         push4(&mut b, m[0], m[1], m[2], ((l.sh % 997) + 1000 * (l.sh % 991)) as f32);
+        // island mode coastline (v[16], v[17]): land radius in renderer units (0: off), wobble, beach width, phases
+        let island_lr = if l.island > 0 { (worldgen::island::land_radius(l.island) * 0.01) as f32 } else { 0.0 };
+        let ph = worldgen::island::phases(l.sh);
+        push4(&mut b, island_lr, worldgen::island::WOBBLE as f32, (worldgen::island::BEACH * 0.01) as f32, 0.0);
+        push4(&mut b, ph[0] as f32, ph[1] as f32, ph[2] as f32, ph[3] as f32);
         gpu.draw_far(&b);
     }
 
@@ -630,9 +638,36 @@ struct Scene {
 }
 
 impl Scene {
-    fn new(game: &Game) -> Scene {
+    fn new(game: &Game, settings: Option<&settings::Settings>) -> Scene {
         let mut camera = Camera::new();
         camera.near = 0.05;
+        let (far_on, trees_on, look_on, birds_n) = match settings {
+            Some(s) if s.from_launcher => {
+                let is_flight = s.mode == settings::GameMode::Flight;
+                let is_sandbox = s.mode == settings::GameMode::Sandbox;
+                let f = s.far_terrain;
+                let t = f;
+                let l = s.look && !is_flight;
+                let b = if let Some(n) = env_number("FANG_VK_BIRDS") {
+                    n.max(0) as usize
+                } else if is_sandbox {
+                    2048
+                } else {
+                    0
+                };
+                (f, t, l, b)
+            }
+            Some(s) => {
+                let f = s.far_terrain;
+                let t = f && env_on("FANG_VK_TREES");
+                (f, t, s.look, env_number("FANG_VK_BIRDS").unwrap_or(0).max(0) as usize)
+            }
+            None => {
+                let f = env_on("FANG_VK_FAR");
+                let t = f && env_on("FANG_VK_TREES");
+                (f, t, env_on("FANG_VK_LOOK"), env_number("FANG_VK_BIRDS").unwrap_or(0).max(0) as usize)
+            }
+        };
         Scene {
             resident: vec![Resident { mesh: None, cx: 0, cy: 0, detail: true, inner: false, ajar: 0, made: 0, epoch: 0 }; game.world.slots.len()],
             verts: Vec::new(),
@@ -652,25 +687,25 @@ impl Scene {
             announced: false,
             in_view: 0,
             tris_in_view: 0,
-            far_on: env_on("FANG_VK_FAR"),
+            far_on: far_on,
             far: None,
-            trees_on: env_on("FANG_VK_FAR") && env_on("FANG_VK_TREES"),
+            trees_on: trees_on,
             trees: None,
             houses: None,
             roads: None,
             tree_fill: false,
             air_placed: false,
-            tree_far: if env_on("FANG_VK_FAR") && env_on("FANG_VK_TREES") { trees::far_plane() } else { 0.0 },
-            light: sun_direction(env_on("FANG_VK_FAR")),
+            tree_far: if trees_on { trees::far_plane() } else { 0.0 },
+            light: sun_direction(far_on),
             cars: cardraw::CarDraw::new(),
             figures: figures::Figures::new(),
             range: 0,
             plants: None,
-            day: daylight::Daylight::new(env_on("FANG_VK_LOOK")),
+            day: daylight::Daylight::new(look_on),
             cloud_time: 0.0,
             again: false,
             split: frames::NO_SPLIT,
-            birds_n: env_number("FANG_VK_BIRDS").unwrap_or(0).max(0) as usize,
+            birds_n: birds_n,
             birds: None,
             dt: 0.0,
         }
@@ -780,7 +815,7 @@ impl Scene {
         if self.far_on && !self.again {
             let t = Instant::now();
             if self.far.is_none() {
-                self.far = Some(FarView::new(gpu, game));
+                self.far = Some(FarView::new(gpu, game, self.trees_on));
             }
             if let Some(fv) = self.far.as_mut() {
                 fv.update(gpu, game);
@@ -948,6 +983,7 @@ impl Scene {
                 }
             }
         }
+        pointerdraw::ghost(gpu, game, &mut self.skin_verts); // see-through: after everything opaque
         self.split.dynamic = micros(t);
     }
 
@@ -1060,6 +1096,19 @@ fn hud_hidden() -> bool {
     }
 }
 
+fn env_float(name: &str) -> Option<f64> {
+    match std::env::var(name) {
+        Ok(v) => match v.trim().parse::<f64>() {
+            Ok(n) => Some(n),
+            Err(_) => {
+                eprintln!("worldvk: ignoring {}={} (want a number)", name, v);
+                None
+            }
+        },
+        Err(_) => None,
+    }
+}
+
 fn env_on(name: &str) -> bool {
     match std::env::var(name) {
         Ok(v) => v.trim() == "1",
@@ -1088,13 +1137,31 @@ fn trace_traffic(game: &Game, frame: u64, every: u64) {
 
 // `host_streams`: the window loop builds the chunks beyond the 3 x 3 itself, within a time budget (the offscreen path builds a few
 // per frame: no clock, so a run is a function of its input).
-fn new_game(host_streams: bool) -> Game {
+fn new_game(host_streams: bool, settings: Option<&settings::Settings>) -> Game {
+    let from_launcher = match settings {
+        Some(s) => s.from_launcher,
+        None => false,
+    };
+    let mode = match settings {
+        Some(s) => s.mode,
+        None => settings::GameMode::Sandbox,
+    };
     let mut max_view = DEFAULT_MAX_VIEW;
     if let Some(n) = env_number("FANG_VK_MAXVIEW") {
         max_view = (n as i32).max(world::R_MIN).min(world::R_LIMIT);
     }
+    let relief = if from_launcher { true } else { env_on("FANG_RELIEF") };
     // FANG_AIRFIELD=0: no airfields (key G does nothing); FANG_COLLIDE=0: buildings, trunks and rocks do not stop anyone; FANG_RELIEF=1: the mountain layer (off by default)
-    let mut game = Game::with_options(max_view, !env_off("FANG_AIRFIELD"), !env_off("FANG_COLLIDE"), env_on("FANG_RELIEF"));
+    let mut game = Game::with_options(max_view, !env_off("FANG_AIRFIELD"), !env_off("FANG_COLLIDE"), relief);
+    // Island mode: on by default in survival; FANG_ISLAND=0 turns it off, FANG_ISLAND=1 or FANG_ISLAND_KM=k turns it on anywhere.
+    let survival = if from_launcher { mode == settings::GameMode::Survival || mode == settings::GameMode::Airlift } else { env_on("FANG_SURVIVAL") };
+    if env_off("FANG_ISLAND") {
+        game.set_island(0);
+    } else if let Some(km) = env_float("FANG_ISLAND_KM") {
+        game.set_island(worldgen::island::radius_from_km(km));
+    } else if env_on("FANG_ISLAND") || survival {
+        game.set_island(worldgen::island::DEFAULT_RADIUS);
+    }
     game.host_streams = host_streams;
     // FANG_VK_DETAIL=n: chunks farther than n from the camera are built as the far variant (simple trees and rocks, asphalt only)
     let mut detail = DEFAULT_DETAIL;
@@ -1102,7 +1169,11 @@ fn new_game(host_streams: bool) -> Game {
         detail = n as i32;
     }
     game.world.set_detail(detail);
-    if env_on("FANG_VK_LOOK") {
+    let look_on = match settings {
+        Some(s) => s.look && !(from_launcher && mode == settings::GameMode::Flight),
+        None => env_on("FANG_VK_LOOK"),
+    };
+    if look_on {
         game.world.set_rich(true); // the richer look: smooth ground and houses with eaves, framed windows and chimneys
         game.ch.set_rich(true); // ... and dressed figures
         game.onslaught.set_rich(true);
@@ -1123,11 +1194,16 @@ fn new_game(host_streams: bool) -> Game {
         game.onslaught.naive = v.trim() == "1";
     }
     // with the far pass the chunks are not all there is to see: the view starts at 24 chunks (720 m), where the stand-in houses begin
-    let default_view = if env_on("FANG_VK_FAR") { FAR_VIEW } else { DEFAULT_VIEW };
-    game.world.radius = default_view.min(game.world.rmax);
-    if let Ok(v) = std::env::var("FANG_VK_VIEW") {
-        if let Ok(n) = v.parse::<i32>() {
-            game.world.radius = n.max(world::R_MIN).min(game.world.rmax);
+    let default_view = match settings {
+        Some(s) => s.view_distance,
+        None => if env_on("FANG_VK_FAR") { FAR_VIEW } else { DEFAULT_VIEW },
+    };
+    game.world.radius = default_view.max(world::R_MIN).min(game.world.rmax);
+    if settings.is_none() {
+        if let Ok(v) = std::env::var("FANG_VK_VIEW") {
+            if let Ok(n) = v.parse::<i32>() {
+                game.world.radius = n.max(world::R_MIN).min(game.world.rmax);
+            }
         }
     }
     // FANG_VK_START=x,y,alt,heading[,pitch]: the free-fly camera starts at game point (x, y), alt game units up, facing a compass heading in degrees
@@ -1145,17 +1221,20 @@ fn new_game(host_streams: bool) -> Game {
         } else {
             eprintln!("worldvk: ignoring FANG_VK_START={} (want x,y,alt,heading[,pitch])", v);
         }
+    } else if from_launcher && mode == settings::GameMode::Flight {
+        game.put_camera(1595953.0, -212432.0, 280.0, 272.0, 3.0);
     }
-    // FANG_HOUSES=1: the houses near the camera have rooms one can walk into (worldlib's housewalk.rs)
-    // Preview the survival settlements from the free camera.
+    // FANG_CIVIC=1: police, fire and power stations, schools and the compounds in the country, without the game
     if env_on("FANG_CIVIC") {
         game.world.seed.civic = true;
     }
-    if env_on("FANG_HOUSES") || game.world.seed.civic {
+    // FANG_HOUSES=1: the houses near the camera have rooms one can walk into (worldlib's housewalk.rs)
+    let want_houses = if from_launcher { mode != settings::GameMode::Flight } else { env_on("FANG_HOUSES") };
+    if want_houses || game.world.seed.civic {
         game.enable_houses();
     }
-    // FANG_CARS=1: cars parked in the towns, to be driven (worldlib's cars.rs)
-    if env_on("FANG_CARS") {
+    let want_cars = if from_launcher { mode != settings::GameMode::Flight } else { env_on("FANG_CARS") };
+    if want_cars {
         game.enable_cars();
     }
     // FANG_AUTOPILOT=takeoff|circuit: board the An-2 on the first frame and fly it by script; FANG_FLIGHT_CAM=chase|cockpit|flyby: the camera aboard
@@ -1168,25 +1247,40 @@ fn new_game(host_streams: bool) -> Game {
     // FANG_TRAFFIC=n: n other aeroplanes in the sky
     if let Some(n) = env_number("FANG_TRAFFIC") {
         game.set_traffic(n.max(0) as usize);
+    } else if from_launcher && mode == settings::GameMode::Flight {
+        game.set_traffic(4);
     }
     // FANG_VK_AT_PLANE=1: start as the figure beside the plane of the nearest airfield (what key G does)
-    if env_on("FANG_VK_AT_PLANE") {
+    if env_on("FANG_VK_AT_PLANE") || (from_launcher && mode == settings::GameMode::Flight) {
         game.start_at_plane();
     }
     // FANG_ORGANIC=1: start with organic towns (key T switches them on and off while running)
-    if let Ok(v) = std::env::var("FANG_ORGANIC") {
-        if v.trim() == "1" {
-            game.start_organic();
-        }
+    let want_organic = match settings {
+        Some(s) if s.from_launcher => s.organic,
+        _ => env_on("FANG_ORGANIC"),
+    };
+    if want_organic {
+        game.start_organic();
     }
     // FANG_EDITS=FILE: hand-made changes on top of the seed (docs/design/edits.md), after the town layout is chosen
     worldlib::editfile::from_env(&mut game, "worldvk");
     // FANG_SURVIVAL=1: the survival game (worldlib's survive.rs). Last: the player goes on foot where the camera is by now.
     // FANG_TIME=HH:MM and FANG_DAY=minutes set its clock.
-    if env_on("FANG_SURVIVAL") {
+    let want_survival = if from_launcher {
+        mode == settings::GameMode::Survival || mode == settings::GameMode::Airlift
+    } else {
+        env_on("FANG_SURVIVAL")
+    };
+    if want_survival {
         game.enable_survival();
         if let Some(s) = game.survival.as_mut() {
-            s.set_clock(std::env::var("FANG_TIME").ok(), std::env::var("FANG_DAY").ok());
+            let env_time = std::env::var("FANG_TIME").ok();
+            let preset_time = match settings {
+                Some(st) if !st.time_preset_value().is_empty() => Some(st.time_preset_value().to_string()),
+                _ => None,
+            };
+            let t = if env_time.is_some() { env_time } else { preset_time };
+            s.set_clock(t, std::env::var("FANG_DAY").ok());
         }
     }
     game
@@ -1198,16 +1292,25 @@ fn main() {
     if let Ok(v) = std::env::var("FANG_VK_WINDOW") {
         windowed = v == "1";
     }
+    let mut launcher = false;
+    if let Ok(v) = std::env::var("FANG_VK_LAUNCHER") {
+        launcher = v == "1";
+    }
     let args: Vec<String> = std::env::args().collect();
     for i in 1..args.len() {
         if args[i] == "--window" {
             windowed = true;
+        } else if args[i] == "--launcher" {
+            launcher = true;
+            windowed = true;
         } else {
-            eprintln!("worldvk: unknown argument {} (the only one is --window)", args[i]);
+            eprintln!("worldvk: unknown argument {} (expected --window or --launcher)", args[i]);
             std::process::exit(2);
         }
     }
-    if windowed {
+    if launcher {
+        run_launcher(width, height, explicit_size);
+    } else if windowed {
         run_window(width, height, explicit_size);
     } else {
         run_offscreen(width, height);
@@ -1271,10 +1374,10 @@ fn run_offscreen(width: i32, height: i32) {
     let mut host = Host::new(width, height);
     let mut fb = Framebuffer::new(width, height);
 
-    let mut game = new_game(false);
+    let mut game = new_game(false, None);
     // the bridge page gives mouse motion in pixels of this frame: keep the angle per physical movement as for a 640-pixel frame
     game.mouse_sens = MOUSE_SENS * 640.0 / (width as f32);
-    let mut scene = Scene::new(&game);
+    let mut scene = Scene::new(&game, None);
     let mut screen = screen::Screen::new();
     let mut console = console::Console::new();
     console.start(&mut game, &mut scene.day, gpu.look_on());
@@ -1313,7 +1416,9 @@ fn run_offscreen(width: i32, height: i32) {
             None => break,
         };
         let t = Instant::now();
-        let seen = screen.map.for_game(&input);
+        game.pointer.console = console.open || screen.map.open;
+        let mut seen = screen.map.for_game(&input);
+        seen = worldlib::pointer::keys(&mut game, &seen); // edit mode takes its clicks and keys
         game.update(&seen);
         screen.set_size(gpu.width(), gpu.height());
         screen.map.can_draw = gpu.look_on();
@@ -1332,6 +1437,7 @@ fn run_offscreen(width: i32, height: i32) {
             console.map_toggle = false;
             screen.map.toggle();
         }
+        pointerdraw::aim(&mut game, &console);
         trace_traffic(&game, frame as u64, trace_every);
         sound.frame(&game, input.dt);
         let filling = fill || frame <= prefill;
@@ -1368,6 +1474,10 @@ fn run_offscreen(width: i32, height: i32) {
             if game.survival.is_none() {
                 scene.day.draw_label(&mut gpu); // survival has its own clock
             }
+        }
+        if !hud_hidden() {
+            let rich = gpu.look_on() && !screen.debug;
+            pointerdraw::hud(&mut gpu, &game, &scene.camera, rich, scale);
         }
 
         if let Err(e) = gpu.end_frame(&mut fb) {
@@ -1660,11 +1770,276 @@ struct WindowStats {
 const STALL_US: u64 = 50_000;
 const STEP_MEAN: usize = 12; // frames in the time step's mean
 
-fn run_window(width: i32, height: i32, explicit_size: bool) {
-    let vsync = match std::env::var("FANG_VK_VSYNC") {
-        Ok(v) => v != "0",
-        Err(_) => true,
+#[derive(Clone, Copy, PartialEq)]
+enum SessionOutcome {
+    Quit,
+    ReturnToLauncher,
+}
+
+fn is_interactive(headless: bool) -> bool {
+    !headless
+        && std::env::var("FANG_VK_SCRIPT").is_err()
+        && std::env::var("FANG_VK_FRAMES").is_err()
+        && std::env::var("FANG_VK_SECONDS").is_err()
+        && !env_on("FANG_VK_WINTEST")
+}
+
+fn apply_live_settings(
+    s: &settings::Settings,
+    window: &mut Window,
+    gpu: &mut Gpu,
+    game: &mut Game,
+    screen: &mut screen::Screen,
+    sound: &mut sound::Sound,
+) {
+    if window.fullscreen() != s.fullscreen {
+        if let Err(e) = window.set_fullscreen(s.fullscreen) {
+            eprintln!("worldvk: fullscreen: {}", e);
+        }
+    }
+    if s.fullscreen {
+        if s.width == 0 || s.height == 0 {
+            gpu.set_follow_window(true);
+        } else {
+            gpu.set_follow_window(false);
+            if let Err(e) = gpu.set_frame_size(s.width, s.height) {
+                eprintln!("worldvk: set_frame_size: {}", e);
+            }
+        }
+    } else {
+        gpu.set_follow_window(true);
+        if s.width >= 64 && s.height >= 64 {
+            let (cw, ch) = window.size();
+            if cw != s.width || ch != s.height {
+                if let Err(e) = window.resize(s.width, s.height) {
+                    eprintln!("worldvk: resize: {}", e);
+                }
+            }
+        }
+    }
+    gpu.set_vsync(s.vsync);
+    gpu.set_post_options(s.ao, s.bloom, s.grade);
+    sound.set_volume(s.sound, s.volume_f32());
+    game.mouse_sens = s.mouse_sens();
+    game.world.radius = s.view_distance.max(world::R_MIN).min(game.world.rmax);
+    screen.dash.enabled = s.dash;
+    screen.debug = s.debug_hud;
+}
+
+fn open_window(width: i32, height: i32, headless: bool) -> Window {
+    let opened = if headless {
+        Window::open_unmapped("FangEngine worldvk", width, height)
+    } else {
+        Window::open("FangEngine worldvk", width, height)
     };
+    let window = match opened {
+        Ok(w) => w,
+        Err(e) => fail("cannot open a window", e),
+    };
+    if headless {
+        eprintln!("worldvk: headless: the window is created but never mapped, so nothing appears on the desktop");
+    }
+    window
+}
+
+// Runs the lightweight Vulkan launcher screen on `window`. Returns true to launch a game session, false to quit.
+fn run_launcher_screen(
+    window: &mut Window,
+    settings: &mut settings::Settings,
+    headless: bool,
+    save_path: Option<&str>,
+) -> bool {
+    let (ww, wh) = window.size();
+    let target = WindowTarget { connection: window.connection(), window: window.id() as usize };
+    let opts = GpuOptions { look: Some(false), clouds: Some(false), msaa: Some(1), ao: Some(false), bloom: Some(false), grade: Some(false) };
+    let mut gpu = match Gpu::new_windowed_with(ww.max(64), wh.max(64), &target, true, true, opts) {
+        Ok(g) => g,
+        Err(e) => fail("cannot start Vulkan launcher", e),
+    };
+    let max_frames = env_frames();
+    let mut script: Vec<Segment> = Vec::new();
+    if let Ok(v) = std::env::var("FANG_VK_SCRIPT") {
+        script = parse_script(&v);
+    }
+    let capture_path = std::env::var("FANG_VK_CAPTURE").ok();
+    let mut capture_fb = Framebuffer::new(1, 1);
+    let mut max_view = DEFAULT_MAX_VIEW;
+    if let Some(n) = env_number("FANG_VK_MAXVIEW") {
+        max_view = (n as i32).max(world::R_MIN).min(world::R_LIMIT);
+    }
+    let mut m = menu::Menu::new(menu::MenuKind::Launcher, max_view);
+    if env_on("FANG_MENU_LOG") {
+        eprintln!("worldvk: menu: launcher open {}", settings.summary());
+    }
+    let cam = Camera::new();
+    let env = Environment {
+        light_dir: Vec3::new(0.45, 0.85, 0.35),
+        ambient: 0.6,
+        fog_color: FOG,
+        fog_start: 100.0,
+        fog_end: 200.0,
+        sky_top: SKY_TOP,
+        sun_glow: 0.0,
+    };
+    let mut frame: u64 = 0;
+    let mut last = Instant::now();
+    let launch: bool;
+    loop {
+        if let Err(e) = window.poll() {
+            fail("window", e);
+        }
+        if window.take_resized() {
+            let (w, h) = window.size();
+            gpu.note_window_size(w, h);
+        }
+        if let Err(e) = gpu.sync_window() {
+            fail("sync_window", e);
+        }
+        if window.closed() {
+            launch = false;
+            break;
+        }
+        let dt = (last.elapsed().as_secs_f64().max(0.001).min(0.1)) as f32;
+        last = Instant::now();
+        let seg = script_at(&script, frame);
+        let keys = window.keys() | seg.keys;
+        let buttons = window.buttons() | seg.buttons;
+        let (wx, wy) = window.cursor();
+        let (fx, fy) = gpu.window_to_frame(wx, wy);
+        let act = m.update(keys, buttons, fx, fy, dt, gpu.width(), gpu.height(), settings, save_path);
+        if act == menu::MenuAction::SettingsChanged && !headless {
+            if window.fullscreen() != settings.fullscreen {
+                let _ = window.set_fullscreen(settings.fullscreen);
+            }
+            if !settings.fullscreen && settings.width >= 64 && settings.height >= 64 {
+                let (cw, ch) = window.size();
+                if cw != settings.width || ch != settings.height {
+                    let _ = window.resize(settings.width, settings.height);
+                }
+            }
+        }
+        let limit_hit = match max_frames {
+            Some(n) => frame + 1 >= n,
+            None => false,
+        };
+        let leaving = act == menu::MenuAction::Launch || act == menu::MenuAction::Quit || limit_hit;
+        let capturing = leaving && capture_path.is_some();
+        if let Err(e) = gpu.begin_frame(&cam, &env) {
+            fail("begin_frame", e);
+        }
+        if act == menu::MenuAction::Launch {
+            menu::Menu::draw_loading(&mut gpu, settings.mode.name());
+        } else {
+            m.draw(&mut gpu, settings);
+        }
+        if capturing && (capture_fb.width != gpu.width() || capture_fb.height != gpu.height()) {
+            capture_fb = Framebuffer::new(gpu.width(), gpu.height());
+        }
+        let res = if capturing { gpu.end_frame_present(Some(&mut capture_fb)) } else { gpu.end_frame_present(None) };
+        if let Err(e) = res {
+            fail("end_frame_present", e);
+        }
+        if capturing {
+            if let Some(path) = capture_path.as_ref() {
+                if let Err(e) = write_ppm(path, &capture_fb) {
+                    fail("capture", e);
+                }
+            }
+        }
+        frame += 1;
+        if act == menu::MenuAction::Launch {
+            launch = true;
+            break;
+        }
+        if act == menu::MenuAction::Quit || limit_hit {
+            launch = false;
+            break;
+        }
+        if !headless {
+            std::thread::sleep(std::time::Duration::from_millis(8));
+        }
+    }
+    drop(gpu);
+    launch
+}
+
+fn run_launcher(width: i32, height: i32, explicit_size: bool) {
+    let headless = env_on("FANG_VK_HEADLESS");
+    let interactive = is_interactive(headless);
+    let save_path = settings::settings_path(interactive);
+    let mut settings = settings::Settings::for_launcher(interactive);
+    if explicit_size {
+        settings.width = width;
+        settings.height = height;
+    }
+    let (init_w, init_h) = if explicit_size { (width, height) } else { settings.window_size() };
+    let mut window = open_window(init_w, init_h, headless);
+    let mut has_launched_once = false;
+    loop {
+        if has_launched_once {
+            // Returning to launcher keeps the window open and shows the menu again
+            window.set_capture(false);
+        }
+        let sp = save_path.as_deref();
+        if !run_launcher_screen(&mut window, &mut settings, headless, sp) {
+            break;
+        }
+        has_launched_once = true;
+        if !headless {
+            if window.fullscreen() != settings.fullscreen {
+                if let Err(e) = window.set_fullscreen(settings.fullscreen) {
+                    eprintln!("worldvk: fullscreen: {}", e);
+                }
+            }
+            if !settings.fullscreen && settings.width >= 64 && settings.height >= 64 {
+                let (cw, ch) = window.size();
+                if cw != settings.width || ch != settings.height {
+                    let _ = window.resize(settings.width, settings.height);
+                }
+            }
+            let _ = window.poll();
+        }
+        let outcome = run_session(&mut window, &mut settings, explicit_size, headless, interactive, sp);
+        if outcome != SessionOutcome::ReturnToLauncher {
+            break;
+        }
+    }
+}
+
+fn run_window(width: i32, height: i32, explicit_size: bool) {
+    let headless = env_on("FANG_VK_HEADLESS");
+    let interactive = is_interactive(headless);
+    let save_path = settings::settings_path(interactive);
+    let mut settings = settings::Settings::for_window(width, height, explicit_size, interactive);
+    let (init_w, init_h) = if explicit_size { (width, height) } else { settings.window_size() };
+    let mut window = open_window(init_w, init_h, headless);
+    if settings.fullscreen && !headless {
+        if let Err(e) = window.set_fullscreen(true) {
+            eprintln!("worldvk: fullscreen: {}", e);
+        }
+        let _ = window.poll();
+    }
+    let sp = save_path.as_deref();
+    let mut outcome = run_session(&mut window, &mut settings, explicit_size, headless, interactive, sp);
+    while outcome == SessionOutcome::ReturnToLauncher {
+        window.set_capture(false);
+        settings.from_launcher = true;
+        if !run_launcher_screen(&mut window, &mut settings, headless, sp) {
+            break;
+        }
+        outcome = run_session(&mut window, &mut settings, explicit_size, headless, interactive, sp);
+    }
+}
+
+fn run_session(
+    window: &mut Window,
+    settings: &mut settings::Settings,
+    explicit_size: bool,
+    headless: bool,
+    interactive: bool,
+    save_path: Option<&str>,
+) -> SessionOutcome {
+    let vsync = settings.vsync;
     let max_frames = env_frames();
     let max_seconds: Option<f64> = match env_number("FANG_VK_SECONDS") {
         Some(n) => Some(n.max(0) as f64),
@@ -1719,30 +2094,32 @@ fn run_window(width: i32, height: i32, explicit_size: bool) {
         Err(_) => None,
     };
 
-    // the window is declared first so that it is dropped last: the swapchain needs its connection until it is gone
-    let headless = match std::env::var("FANG_VK_HEADLESS") {
-        Ok(v) => v == "1",
-        Err(_) => false,
+    let (win_w, win_h) = window.size();
+    let (init_w, init_h) = if explicit_size || (settings.fullscreen && settings.width >= 64 && settings.height >= 64) {
+        (settings.width.max(64), settings.height.max(64))
+    } else {
+        (win_w.max(64), win_h.max(64))
     };
-    let opened = if headless { Window::open_unmapped("FangEngine worldvk", width, height) } else { Window::open("FangEngine worldvk", width, height) };
-    let mut window = match opened {
-        Ok(w) => w,
-        Err(e) => fail("cannot open a window", e),
+    let follow = if explicit_size || (settings.fullscreen && settings.width >= 64 && settings.height >= 64) {
+        false
+    } else {
+        true
     };
-    if headless {
-        eprintln!("worldvk: headless: the window is created but never mapped, so nothing appears on the desktop");
+    let mut gpu_opts = settings.gpu_options();
+    if settings.from_launcher && settings.mode == settings::GameMode::Flight {
+        gpu_opts.look = Some(false);
     }
     let target = WindowTarget { connection: window.connection(), window: window.id() as usize };
-    // the frame is the size of the window (and follows it) unless FANG_VK_SIZE asked for a size: then it is that size, scaled to the window
-    let follow = !explicit_size;
-    let mut gpu = match Gpu::new_windowed(width, height, &target, vsync, follow) {
+    let mut gpu = match Gpu::new_windowed_with(init_w, init_h, &target, vsync, follow, gpu_opts) {
         Ok(g) => g,
         Err(e) => fail("cannot start Vulkan with a window", e),
     };
-    let mut game = new_game(true);
-    // mouse motion in a window is in window pixels (one is about a pixel of the screen): 0.0025 rad each
-    game.mouse_sens = WINDOW_MOUSE_SENS;
-    let mut scene = Scene::new(&game);
+    let mut game = new_game(true, Some(settings));
+    game.mouse_sens = settings.mouse_sens();
+    let mut scene = Scene::new(&game, Some(settings));
+    if settings.from_launcher && !settings.time_preset_value().is_empty() && gpu.look_on() && game.survival.is_none() {
+        scene.day.set(settings.time_preset_value());
+    }
     let mut capture_fb = Framebuffer::new(1, 1); // made at the frame's size when it is wanted
     let mut seen_keys: u64 = 0; // what the input of the run came to (reported in the summary: it is how a script's keys and mouse are checked)
     let mut seen_buttons: u8 = 0;
@@ -1751,7 +2128,9 @@ fn run_window(width: i32, height: i32, explicit_size: bool) {
     let mut sum_wheel: i64 = 0;
     let mut items: Vec<HudText> = Vec::new();
     let mut screen = screen::Screen::new();
-    let mut sound = sound::Sound::new(Some(headless));
+    screen.dash.enabled = settings.dash;
+    screen.debug = settings.debug_hud;
+    let mut sound = sound::Sound::new_with(Some(headless), settings.sound, settings.volume_f32());
     let mut stats = WindowStats { frames: 0, stream_us: 0, built: 0, lag_sum: 0.0, lag_max: 0.0, lag_frames: 0, view_tris: 0, view_chunks: 0, build_max_us: 0, air_max_us: 0, filled_frames: 0, plain_sum: 0, plain_max: 0, sum_ms: 0.0, worst_ms: 0.0, poll: 0, game: 0, upload: 0, record: 0, hud: 0, wait: 0, submit: 0, acquire: 0, present: 0, triangles: 0, sim: 0, prepare: 0, pose: 0, fill: 0 };
 
     // the frame-rate line of the HUD, refreshed every quarter of a second
@@ -1796,8 +2175,19 @@ fn run_window(width: i32, height: i32, explicit_size: bool) {
     let mut swallow_left = false; // the click that captured is still down: the game does not see it
     let mut swallow_esc = false; // the Escape that released the capture is still down
     let mut window_esc = false; // the Escape that closed the map, or survival's bag or container, is still down
+    let menu_enabled = interactive || env_on("FANG_VK_MENU") || settings.from_launcher;
+    let mut pause_menu = menu::Menu::new(menu::MenuKind::Pause, game.world.rmax);
+    pause_menu.open = false;
+    let mut start_onslaught = settings.from_launcher && settings.mode == settings::GameMode::Onslaught;
     let mut console = console::Console::new();
     console.start(&mut game, &mut scene.day, gpu.look_on());
+    if settings.from_launcher && settings.mode == settings::GameMode::Airlift {
+        console.run_preset("heli;give mosin;give garand;give winchester;give ammo308 40", &mut game, &mut scene.day, gpu.look_on());
+    }
+    if env_on("FANG_MENU_LOG") {
+        eprintln!("worldvk: menu: session open {}", settings.summary());
+    }
+    let mut outcome = SessionOutcome::Quit;
     let mut muted: u64 = 0; // keys that were down while the console was open: the game sees them again after they are let go
     // FANG_VK_TYPE=text (a run without a person at it): typed one character a frame from the first scripted frame on, | for Enter
     let mut to_type: Vec<char> = std::env::var("FANG_VK_TYPE").unwrap_or_default().chars().rev().collect();
@@ -1843,14 +2233,19 @@ fn run_window(width: i32, height: i32, explicit_size: bool) {
         let mut win_buttons = window.buttons();
         let was_open = console.open;
         let mut typed = window.take_typed();
+        let mut want_menu_toggle = false;
         if script_started {
             if let Some(c) = to_type.pop() {
                 typed.push(if c == '|' { '\n' } else { c });
             }
         }
         console.feed(&typed, &mut game, &mut scene.day, gpu.look_on());
+        if console.take_menu() {
+            want_menu_toggle = true;
+        }
         if console.open && win_keys & KEY_ESCAPE != 0 {
             console.open = false;
+            window_esc = true;
         }
         if console.open || was_open {
             muted = u64::MAX;
@@ -1860,7 +2255,7 @@ fn run_window(width: i32, height: i32, explicit_size: bool) {
         win_keys &= !muted;
         // with the map open, or survival's bag or a container, Escape closes it: it neither lets the mouse go nor leaves
         let escape = (win_keys | held | seg.keys) & KEY_ESCAPE != 0;
-        if escape && !window_esc {
+        if escape && !window_esc && !pause_menu.open {
             if screen.map.open {
                 screen.map.toggle();
                 window_esc = true;
@@ -1875,7 +2270,38 @@ fn run_window(width: i32, height: i32, explicit_size: bool) {
         if window_esc {
             win_keys &= !KEY_ESCAPE;
         }
-        if window.can_capture() && !headless {
+        let raw_escape = (win_keys | held | seg.keys) & KEY_ESCAPE != 0;
+        if want_menu_toggle && menu_enabled && !console.open {
+            if pause_menu.open {
+                pause_menu.open = false;
+                if env_on("FANG_MENU_LOG") {
+                    eprintln!("worldvk: menu: resume (f2)");
+                }
+                muted = u64::MAX;
+                win_buttons = 0;
+            } else {
+                pause_menu.open = true;
+                window.set_capture(false);
+                settings.view_distance = game.world.radius;
+                settings.debug_hud = screen.debug;
+                pause_menu.sync_keys(win_keys | held | seg.keys, win_buttons | seg.buttons);
+                if env_on("FANG_MENU_LOG") {
+                    eprintln!("worldvk: menu: open {}", settings.summary());
+                }
+            }
+        }
+        if !pause_menu.open && menu_enabled && raw_escape && !swallow_esc && !window_esc {
+            pause_menu.open = true;
+            window.set_capture(false);
+            settings.view_distance = game.world.radius;
+            settings.debug_hud = screen.debug;
+            pause_menu.sync_keys(win_keys | held | seg.keys, win_buttons | seg.buttons);
+            swallow_esc = true;
+            if env_on("FANG_MENU_LOG") {
+                eprintln!("worldvk: menu: open (esc) {}", settings.summary());
+            }
+        }
+        if window.can_capture() && !headless && !pause_menu.open && !console.open {
             if window.captured() {
                 if win_keys & KEY_ESCAPE != 0 {
                     window.set_capture(false);
@@ -1893,22 +2319,69 @@ fn run_window(width: i32, height: i32, explicit_size: bool) {
                     swallow_left = false;
                 }
             }
-            if swallow_esc {
-                if win_keys & KEY_ESCAPE != 0 {
-                    win_keys &= !KEY_ESCAPE;
-                } else {
-                    swallow_esc = false;
-                }
+        } else if !pause_menu.open {
+            prev_left = win_buttons & BUTTON_LEFT != 0;
+        }
+        if swallow_esc {
+            if raw_escape {
+                win_keys &= !KEY_ESCAPE;
+            } else {
+                swallow_esc = false;
             }
         }
         let mut mask = win_keys | held | seg.keys;
-        if window_esc {
+        if window_esc || swallow_esc {
             mask &= !KEY_ESCAPE;
         }
-        let quit = window.closed() || mask & KEY_ESCAPE != 0;
+        let mut quit = window.closed() || (!menu_enabled && mask & KEY_ESCAPE != 0);
         // the frame follows the window (a no-op for a fixed size): done here so that everything below sees this frame's size
         if let Err(e) = gpu.sync_window() {
             fail("sync_window", e);
+        }
+        let now_ms = last_ms.max(1.0).min(100.0);
+        let mut mean_ms = 0.0;
+        for i in 0..STEP_MEAN {
+            mean_ms += step_ms[i];
+        }
+        mean_ms /= STEP_MEAN as f64;
+        if now_ms > mean_ms * 1.5 || now_ms < mean_ms * 0.5 {
+            for i in 0..STEP_MEAN {
+                step_ms[i] = now_ms;
+            }
+            mean_ms = now_ms;
+        } else {
+            mean_ms += (now_ms - step_ms[step_at]) / (STEP_MEAN as f64);
+            step_ms[step_at] = now_ms;
+            step_at = (step_at + 1) % STEP_MEAN;
+        }
+        let dt = (mean_ms / 1000.0) as f32;
+        if pause_menu.open {
+            let (wx, wy) = window.cursor();
+            let (fx, fy) = gpu.window_to_frame(wx, wy);
+            let act = pause_menu.update(mask, win_buttons | seg.buttons, fx, fy, dt, gpu.width(), gpu.height(), settings, save_path);
+            match act {
+                menu::MenuAction::Resume => {
+                    pause_menu.open = false;
+                    muted = u64::MAX;
+                    swallow_left = (win_buttons | seg.buttons) & BUTTON_LEFT != 0;
+                    swallow_esc = raw_escape;
+                }
+                menu::MenuAction::ReturnToLauncher => {
+                    outcome = SessionOutcome::ReturnToLauncher;
+                    quit = true;
+                }
+                menu::MenuAction::Quit => {
+                    outcome = SessionOutcome::Quit;
+                    quit = true;
+                }
+                menu::MenuAction::SettingsChanged => {
+                    apply_live_settings(settings, window, &mut gpu, &mut game, &mut screen, &mut sound);
+                    if let Err(e) = gpu.sync_window() {
+                        fail("sync_window", e);
+                    }
+                }
+                _ => {}
+            }
         }
         let out_of_time = match max_seconds {
             Some(sec) => run_start.elapsed().as_secs_f64() >= still_seconds + sec,
@@ -1927,36 +2400,27 @@ fn run_window(width: i32, height: i32, explicit_size: bool) {
         }
         let poll_us = micros(t);
 
-        let now_ms = last_ms.max(1.0).min(100.0);
-        let mut mean_ms = 0.0;
-        for i in 0..STEP_MEAN {
-            mean_ms += step_ms[i];
-        }
-        mean_ms /= STEP_MEAN as f64;
-        if now_ms > mean_ms * 1.5 || now_ms < mean_ms * 0.5 {
-            for i in 0..STEP_MEAN {
-                step_ms[i] = now_ms;
-            }
-            mean_ms = now_ms;
-        } else {
-            mean_ms += (now_ms - step_ms[step_at]) / (STEP_MEAN as f64);
-            step_ms[step_at] = now_ms;
-            step_at = (step_at + 1) % STEP_MEAN;
-        }
-        let dt = (mean_ms / 1000.0) as f32;
         let (mut wdx, mut wdy, mut wwheel) = window.take_mouse();
-        if console.open {
+        if console.open || pause_menu.open {
             wdx = 0;
             wdy = 0;
             wwheel = 0;
         }
+        let mut frame_keys = mask & !KEY_ESCAPE;
+        if pause_menu.open {
+            frame_keys = 0;
+        }
+        if start_onslaught && !pause_menu.open {
+            frame_keys |= KEY_O;
+            start_onslaught = false;
+        }
         let input = Input {
-            keys: mask & !KEY_ESCAPE,
-            dt: dt,
-            buttons: win_buttons | seg.buttons,
-            dx: (wdx + seg.dx).max(-32768).min(32767),
-            dy: (wdy + seg.dy).max(-32768).min(32767),
-            wheel: (wwheel + seg.wheel).max(-128).min(127),
+            keys: frame_keys,
+            dt: if pause_menu.open { 0.0 } else { dt },
+            buttons: if pause_menu.open { 0 } else { win_buttons | seg.buttons },
+            dx: if pause_menu.open { 0 } else { (wdx + seg.dx).max(-32768).min(32767) },
+            dy: if pause_menu.open { 0 } else { (wdy + seg.dy).max(-32768).min(32767) },
+            wheel: if pause_menu.open { 0 } else { (wwheel + seg.wheel).max(-128).min(127) },
         };
         seen_keys |= input.keys;
         seen_buttons |= input.buttons;
@@ -1964,22 +2428,27 @@ fn run_window(width: i32, height: i32, explicit_size: bool) {
         sum_dy += input.dy as i64;
         sum_wheel += input.wheel as i64;
         let t = Instant::now();
-        let seen = screen.map.for_game(&input);
-        game.update(&seen);
-        console.frame(frame + 1, &mut game, &mut scene.day, gpu.look_on());
-        if console.map_toggle {
-            console.map_toggle = false;
-            screen.map.toggle();
+        let mut seen = screen.map.for_game(&input);
+        if !pause_menu.open {
+            game.pointer.console = console.open || screen.map.open;
+            game.pointer.hold_right = !window.can_capture();
+            seen = worldlib::pointer::keys(&mut game, &seen); // edit mode takes its clicks and keys
+            game.update(&seen);
+            console.frame(frame + 1, &mut game, &mut scene.day, gpu.look_on());
+            if console.map_toggle {
+                console.map_toggle = false;
+                screen.map.toggle();
+            }
+            screen.set_size(gpu.width(), gpu.height());
+            screen.map.can_draw = gpu.look_on();
+            screen.update(&input, &mut game);
+            scene.day.update(&input, gpu.look_on());
+            screen.dash.lamps = scene.day.lamps_on();
+            scene.cloud_time += input.dt as f64;
         }
-        screen.set_size(gpu.width(), gpu.height());
-        screen.map.can_draw = gpu.look_on();
-        screen.update(&input, &mut game);
-        scene.day.update(&input, gpu.look_on());
-        screen.dash.lamps = scene.day.lamps_on();
-        scene.cloud_time += input.dt as f64;
         let game_us = micros(t);
         trace_traffic(&game, frame + 1, trace_every);
-        sound.frame(&game, input.dt);
+        sound.frame(&game, if pause_menu.open { dt } else { input.dt });
         // the chunks beyond the 3 x 3: for about stream_ms a frame, the nearest missing one (or the nearest of the wrong variant) first, and at least
         // one; the airfields the view can touch are placed here too, one step of a placement a frame (worldgen::airfield)
         let t = Instant::now();
@@ -2009,6 +2478,7 @@ fn run_window(width: i32, height: i32, explicit_size: bool) {
         let t = Instant::now();
         game.update_horde(&seen);
         follow_clock(&mut scene.day, &game, gpu.look_on());
+        pointerdraw::aim(&mut game, &console);
         let sim_us = micros(t);
         let tiles_before = scene.tiles_built();
         let swaps_before = scene.swaps();
@@ -2055,7 +2525,14 @@ fn run_window(width: i32, height: i32, explicit_size: bool) {
         if gpu.look_on() && !hud_hidden() && game.survival.is_none() {
             scene.day.draw_label(&mut gpu);
         }
+        if !hud_hidden() {
+            let rich = gpu.look_on() && !screen.debug;
+            pointerdraw::hud(&mut gpu, &game, &scene.camera, rich, scale);
+        }
         console.draw(&mut gpu);
+        if pause_menu.open {
+            pause_menu.draw(&mut gpu, settings);
+        }
         let hud_us = micros(t);
 
         if capturing && (capture_fb.width != gpu.width() || capture_fb.height != gpu.height()) {
@@ -2253,5 +2730,6 @@ fn run_window(width: i32, height: i32, explicit_size: bool) {
     if let Some(b) = scene.birds.as_ref() {
         b.report();
     }
+    outcome
     // the GPU resources go when `gpu` is dropped (then the window closes)
 }

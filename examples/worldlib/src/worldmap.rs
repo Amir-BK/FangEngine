@@ -13,9 +13,11 @@ use fang::color::Color;
 use worldgen::airfield::{Airfield, HALF_LEN, HALF_WID};
 use worldgen::biome::biome_weights;
 use worldgen::hash::Seed;
+use worldgen::island::{coast_dist, on_land, shore_radius, BEACH, SURF};
 use worldgen::relief;
 use worldgen::roads::{connector, hub, lattice_of, lot_at, organic_radius, region_of, town_at, Lattice, Town, TownCache, KIND_STREET, OMT_F, ROAD_HW, TOWN_REGION, VILLAGE, WN};
 use worldgen::townname::town_name;
+use worldgen::water::sin64;
 use worldgen::zones::{candidate, forest_score, lake_with, LakeCache, Lobes, CAND_LAKE, FOREST_THRESHOLD, REGION};
 
 use crate::town::{grid_spec_of, organic_spec_of, HouseSpec};
@@ -29,6 +31,7 @@ const RUNWAYS_TO: usize = 3; // and lakes
 pub const GRID: i32 = 72; // cells of the ground across a view
 const MARGIN: f64 = 1.5; // the sheet's half width, of the view's
 const SPAN: f64 = (TOWN_REGION as f64) * OMT_F; // a town region
+const COAST_PIECES: i32 = 360; // of the line round the island
 const DISC: f64 = 0.6; // a far lake is drawn as a disc of this much of its bounding circle
 
 // Work of one call of `step`.
@@ -43,6 +46,7 @@ pub const ROAD_COUNTRY: u8 = 0;
 pub const ROAD_STREET: u8 = 1;
 pub const ROAD_RUNWAY: u8 = 2;
 pub const BUILDING: u8 = 3;
+pub const COAST: u8 = 4;
 
 // A straight strip from (x0, y0) to (x1, y1), `hw` to each side.
 #[derive(Clone, Copy)]
@@ -85,6 +89,7 @@ pub struct Sheet {
     pub places: Vec<Place>, // the largest first
     sh: u32, // the world it is of
     relief: bool,
+    island: u32,
     organic: bool,
 }
 
@@ -94,7 +99,7 @@ impl Sheet {
         (x - self.cx).abs() + half <= self.half && (y - self.cy).abs() + half <= self.half
     }
     fn of_world(&self, w: &World) -> bool {
-        self.sh == w.seed.sh && self.relief == w.seed.relief && self.organic == w.organic
+        self.sh == w.seed.sh && self.relief == w.seed.relief && self.island == w.seed.island && self.organic == w.organic
     }
 }
 
@@ -243,13 +248,14 @@ impl Baker {
             places: Vec::new(),
             sh: world.seed.sh,
             relief: world.seed.relief,
+            island: world.seed.island,
             organic: world.organic,
         });
         self.stage = GROUND;
         self.at = 0;
     }
 
-    // Muted greens and browns by biome, darker woods, bare mountains lit from the north-west.
+    // Muted greens and browns by biome, darker woods, bare mountains lit from the north-west; the island's beach and the sea round it.
     fn ground(&mut self, s: &mut Sheet, seed: &Seed) -> bool {
         let soft = [0.12, 0.3, 0.6, 0.9, 1.2][s.zoom]; // how gradually woods begin: far off they would be a chequerboard
         for _k in 0..GROUND_ROWS {
@@ -259,6 +265,15 @@ impl Baker {
             let y = s.gy + (self.at as f64) * s.cell;
             for i in 0..(s.n + 1) {
                 let x = s.gx + (i as f64) * s.cell;
+                // the share of land here: the cells the shore runs through are in between, the line on it is `coast`'s
+                let shore = if seed.island > 0 { coast_dist(seed, x, y) } else { 1.0e12 };
+                let land = (shore / s.cell + 0.5).max(0.0).min(1.0);
+                let deep = (-shore / SURF).max(0.0).min(1.0);
+                let sea = [mix(84.0, 40.0, deep), mix(136.0, 78.0, deep), mix(166.0, 114.0, deep)];
+                if land <= 0.0 {
+                    s.ground.push(Color::rgb(byte(sea[0]), byte(sea[1]), byte(sea[2])));
+                    continue;
+                }
                 let w = biome_weights(seed, x, y);
                 let mut c = [
                     w.temperate * 112.0 + w.swamp * 84.0 + w.desert * 158.0,
@@ -274,18 +289,26 @@ impl Baker {
                 }
                 c = [mix(c[0], 48.0, wood), mix(c[1], 80.0, wood), mix(c[2], 46.0, wood)];
                 if seed.relief {
-                    let h = relief::height_at(seed.sh, x, y);
+                    let h = relief::height(seed, x, y);
                     if h > 10.0 {
                         let t = (h / 26000.0).min(1.0);
                         c = [mix(c[0], 172.0, t), mix(c[1], 160.0, t), mix(c[2], 144.0, t)];
-                        let rise = (relief::height_at(seed.sh, x + s.cell, y) + relief::height_at(seed.sh, x, y + s.cell) - 2.0 * h) / s.cell;
+                        let rise = (relief::height(seed, x + s.cell, y) + relief::height(seed, x, y + s.cell) - 2.0 * h) / s.cell;
                         let light = (1.0 + 0.55 * rise).max(0.55).min(1.35);
                         c = [c[0] * light, c[1] * light, c[2] * light];
                     }
                 }
+                if shore < BEACH {
+                    let sand = (1.5 - 1.5 * shore.max(0.0) / BEACH).min(1.0) * (BEACH / s.cell).min(1.0);
+                    c = [mix(c[0], 206.0, sand), mix(c[1], 190.0, sand), mix(c[2], 142.0, sand)];
+                    c = [mix(sea[0], c[0], land), mix(sea[1], c[1], land), mix(sea[2], c[2], land)];
+                }
                 s.ground.push(Color::rgb(byte(c[0]), byte(c[1]), byte(c[2])));
             }
             self.at += 1;
+        }
+        if self.at > s.n && seed.island > 0 {
+            coast(s, seed);
         }
         self.at > s.n
     }
@@ -313,7 +336,7 @@ impl Baker {
             for j in 1..(WN - 1) {
                 for i in 1..(WN - 1) {
                     let l = lot_at(seed, &lat, lat.x0 + i, lat.y0 + j);
-                    if l.ok && !(world.organic && self.in_town(seed, l.x, l.y)) {
+                    if l.ok && on_land(seed, (l.x as f64) * OMT_F, (l.y as f64) * OMT_F, BEACH + 600.0) && !(world.organic && self.in_town(seed, l.x, l.y)) {
                         s.houses.push(house(&grid_spec_of(seed, &l, 0.0), true));
                     }
                 }
@@ -469,6 +492,23 @@ impl Baker {
             }
         }
         self.stage = DONE;
+    }
+}
+
+// The island's shore as a line, what of it is on the sheet.
+fn coast(s: &mut Sheet, seed: &Seed) {
+    let turn = 6.283185307179586;
+    let mut from = (0.0, 0.0);
+    for i in 0..(COAST_PIECES + 1) {
+        let a = ((i % COAST_PIECES) as f64) / (COAST_PIECES as f64) * turn;
+        let dx = sin64(a + turn * 0.25);
+        let dy = sin64(a);
+        let r = shore_radius(seed.sh, seed.island, dx, dy);
+        let to = (dx * r, dy * r);
+        if i > 0 && (s.covers(from.0, from.1, 0.0) || s.covers(to.0, to.1, 0.0)) {
+            s.roads.push(Strip { x0: from.0, y0: from.1, x1: to.0, y1: to.1, hw: 0.0, kind: COAST });
+        }
+        from = to;
     }
 }
 
