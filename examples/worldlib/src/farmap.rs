@@ -52,6 +52,14 @@ const SHORE_KEEP: f64 = 330.0; // how far out from the water `ground_at` still c
 pub const LAKE_REGIONS: usize = 513; // N * TEXEL / REGION + 1 (far.frag has it too)
 pub const LAKE_BYTES: usize = 16;
 
+// What `FarBaker::step_budget` counts, in units of about a quarter of a microsecond (rustc -O on a desktop CPU): a texel's height,
+// a texel's colour, what a colour texel on a mountain costs on top (relief::slope_at), and filling one more row of the lake table.
+const COST_HEIGHT: usize = 2;
+const COST_COLOUR: usize = 1;
+const COST_MOUNTAIN: usize = 2;
+const COST_LAKES: usize = 1300;
+const SEGMENT: usize = 256; // texels of a row made between two looks at the budget
+
 pub const KIND_R16: u32 = 0; // pack_height: R16_UNORM
 pub const KIND_R32: u32 = 1; // R32_SFLOAT, the same 0..1 value
 pub const KIND_RGBA8: u32 = 2; // high byte in red, low byte in green, alpha 255
@@ -202,8 +210,13 @@ impl Layer {
 
 // The height texels as the bytes of a texture of the given kind (KIND_*), N x N texels, rows from the top (low y first).
 pub fn pack_height(layer: &Layer, kind: u32, out: &mut Vec<u8>) {
+    pack_height_rows(layer, kind, 0, N, out);
+}
+
+// The same for the rows j0 to j1 (not included) only.
+pub fn pack_height_rows(layer: &Layer, kind: u32, j0: usize, j1: usize, out: &mut Vec<u8>) {
     out.clear();
-    for k in 0..(N * N) {
+    for k in (j0 * N)..(j1 * N) {
         let v = layer.height[k];
         if kind == KIND_R16 {
             out.push((v & 255) as u8);
@@ -360,14 +373,16 @@ fn shore_distance(l: &FarLake, x: f64, y: f64) -> f64 {
     s
 }
 
-// The baker: a map being made in `back` while `front` is the one in use. Rows are made `step` at a time (heights one row ahead of the
-// colours, which need the neighbouring rows for the slope).
+// The baker: a map being made in `back` while `front` is the one in use. Rows are made a few at a time (`step`) or in pieces of rows
+// by a cost budget (`step_budget`): heights one row ahead of the colours, which need the neighbouring rows for the slope.
 pub struct FarBaker {
     pub front: Layer,
     pub back: Layer,
     pub active: bool,
     pub h_rows: usize, // rows of `back` with their heights
     pub c_rows: usize, // rows of `back` with their colours
+    h_cols: usize,     // texels of row h_rows made by step_budget so far, and of row c_rows
+    c_cols: usize,
     seed: Seed,
     look: Look,
     lobes: Lobes,
@@ -385,6 +400,8 @@ impl FarBaker {
             active: false,
             h_rows: 0,
             c_rows: 0,
+            h_cols: 0,
+            c_cols: 0,
             seed: Seed::new("far"),
             look: Look::new(),
             lobes: Lobes::new(),
@@ -411,6 +428,8 @@ impl FarBaker {
         self.active = true;
         self.h_rows = 0;
         self.c_rows = 0;
+        self.h_cols = 0;
+        self.c_cols = 0;
         self.lake_ry = 0x7fffffff;
         self.lobes = Lobes::new();
     }
@@ -423,14 +442,14 @@ impl FarBaker {
         let hend = (self.h_rows + rows).min(N);
         while self.h_rows < hend {
             let j = self.h_rows;
-            self.height_row(j);
+            self.height_row(j, 0, N);
             self.h_rows += 1;
         }
         // a colour row needs the heights of the row after it (unless it is the last)
         let cend = if self.h_rows >= N { N } else { self.h_rows.max(1) - 1 };
         while self.c_rows < cend {
             let j = self.c_rows;
-            self.colour_row(pal, j);
+            self.colour_row(pal, j, 0, N);
             self.c_rows += 1;
         }
         if self.c_rows >= N {
@@ -438,6 +457,61 @@ impl FarBaker {
             return true;
         }
         false
+    }
+
+    // Makes about `budget` cost units (see COST_HEIGHT) more of the map, in pieces of a row, so that a step costs about the same
+    // wherever it falls; true when the map is complete. The map is the same whatever the budgets. Not to be mixed with `step` within
+    // one bake.
+    pub fn step_budget(&mut self, pal: &Pal, budget: usize) -> bool {
+        if !self.active {
+            return false;
+        }
+        let mut spent = 0usize;
+        while spent < budget && self.c_rows < N {
+            // a colour row needs the heights of the row after it (unless it is the last)
+            let cend = if self.h_rows >= N { N } else { self.h_rows.max(1) - 1 };
+            if self.c_rows < cend {
+                let j = self.c_rows;
+                let i0 = self.c_cols;
+                let i1 = (i0 + SEGMENT).min(N);
+                let mountain = self.colour_row(pal, j, i0, i1);
+                spent += (i1 - i0) * COST_COLOUR + mountain * COST_MOUNTAIN;
+                self.c_cols = i1;
+                if i1 >= N {
+                    self.c_cols = 0;
+                    self.c_rows += 1;
+                }
+            } else {
+                let j = self.h_rows;
+                let i0 = self.h_cols;
+                let i1 = (i0 + SEGMENT).min(N);
+                if i0 == 0 {
+                    let y = self.back.oy + ((j as f64) + 0.5) * TEXEL;
+                    if (y / REGION).floor() as i32 != self.lake_ry {
+                        // the first row of a bake fills all three rows of the table, later ones slide it by one
+                        spent += if j == 0 { 3 * COST_LAKES } else { COST_LAKES };
+                    }
+                }
+                self.height_row(j, i0, i1);
+                spent += (i1 - i0) * COST_HEIGHT;
+                self.h_cols = i1;
+                if i1 >= N {
+                    self.h_cols = 0;
+                    self.h_rows += 1;
+                }
+            }
+        }
+        if self.c_rows >= N {
+            self.back.valid = true;
+            return true;
+        }
+        false
+    }
+
+    // What is left of the bake in cost units, without the extras for mountains and the lake table (under a tenth more on the maps
+    // measured).
+    pub fn cost_left(&self) -> usize {
+        ((N - self.h_rows) * N - self.h_cols) * COST_HEIGHT + ((N - self.c_rows) * N - self.c_cols) * COST_COLOUR
     }
 
     // The finished map becomes the one in use.
@@ -553,12 +627,13 @@ impl FarBaker {
         [disc, shore]
     }
 
-    fn height_row(&mut self, j: usize) {
+    // The texels i0 to i1 (not included) of row j.
+    fn height_row(&mut self, j: usize, i0: usize, i1: usize) {
         let jj = j.min(N - 1);
         let y = self.back.oy + ((jj as f64) + 0.5) * TEXEL;
         self.ensure_lakes(y);
         let seed = self.seed;
-        for i in 0..N {
+        for i in i0..i1 {
             let x = self.back.ox + ((i as f64) + 0.5) * TEXEL;
             let w = field_weights(seed.sh, x, y);
             let fo = forest_share(&seed, &mut self.lobes, x, y);
@@ -573,11 +648,13 @@ impl FarBaker {
         }
     }
 
-    fn colour_row(&mut self, pal: &Pal, j: usize) {
+    // The texels i0 to i1 (not included) of row j; how many of them are on a mountain.
+    fn colour_row(&mut self, pal: &Pal, j: usize, i0: usize, i1: usize) -> usize {
         let jj = j.min(N - 1);
         let y = self.back.oy + ((jj as f64) + 0.5) * TEXEL;
         let seed = self.seed;
-        for i in 0..N {
+        let mut mountain = 0usize;
+        for i in i0..i1 {
             let x = self.back.ox + ((i as f64) + 0.5) * TEXEL;
             let ii = i as i32;
             let jv = jj as i32;
@@ -590,6 +667,7 @@ impl FarBaker {
                 mount = relief::slope_at(seed.sh, x, y);
                 if mount >= 0.0 {
                     slope = mount;
+                    mountain += 1;
                 }
             }
             let w = field_weights(seed.sh, x, y);
@@ -604,5 +682,6 @@ impl FarBaker {
             self.back.color[k + 1] = col.g;
             self.back.color[k + 2] = col.b;
         }
+        mountain
     }
 }
