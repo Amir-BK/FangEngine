@@ -313,6 +313,11 @@ impl Daylight {
         self.label = (self.label - input.dt).max(0.0);
     }
 
+    // How far the lamps are on, 0 to 1 (a driven car's head lamps with them): 0 while no time of day is set. For the dashboard.
+    pub fn lamps_on(&self) -> f32 {
+        if self.on { row(self.hours)[26] } else { 0.0 }
+    }
+
     // The time on the screen for a few seconds after a step (only with the look).
     pub fn draw_label(&self, gpu: &mut Gpu) {
         if self.label <= 0.0 {

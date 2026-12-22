@@ -11,6 +11,7 @@ use worldlib::onslaught;
 
 use crate::survhud::SurvHud;
 use crate::survhud_draw;
+use crate::dash::Dash;
 
 const HINT_SECONDS: f32 = 8.0; // the keys are shown this long ...
 const HINT_FADE: f32 = 2.0; // ... and then fade over this long
@@ -30,6 +31,7 @@ const PAIR_GAP: i32 = 12;
 
 pub struct Screen {
     pub debug: bool, // Tab: the debug text instead of the clean overlay
+    pub dash: Dash,  // the instruments of the car and the plane (dash.rs)
     prev_tab: bool,
     mode: i32,
     since: f32, // seconds of game time in this mode
@@ -39,7 +41,7 @@ pub struct Screen {
 
 impl Screen {
     pub fn new() -> Screen {
-        Screen { debug: false, prev_tab: false, mode: -1, since: 0.0, items: Vec::new(), survival: SurvHud::new() }
+        Screen { debug: false, dash: Dash::new(), prev_tab: false, mode: -1, since: 0.0, items: Vec::new(), survival: SurvHud::new() }
     }
 
     // The frame survival's windows are clicked in; before update.
@@ -54,6 +56,7 @@ impl Screen {
             self.debug = !self.debug;
         }
         self.prev_tab = input.tab();
+        self.dash.update(input, game);
         let mode = if game.aboard() {
             PLANE
         } else if game.driving() {
@@ -93,11 +96,14 @@ impl Screen {
         let u = (h / 720.0).max(0.7);
         let left = (36.0 * u) as i32;
         let foot = (h - 58.0 * u) as i32;
+        let dashed = self.dash.draw(gpu, game); // the instruments stand in for the numbers below (FANG_VK_DASH=0: the numbers)
         if self.mode == PLANE {
             if let Some(f) = &game.flight {
                 let rd = f.plane.readouts();
-                let x = measure(gpu, left, foot, u, &format!("{}", nearest(rd.ias_kmh)), "km/h");
-                measure(gpu, x + (30.0 * u) as i32, foot, u, &format!("{}", nearest(rd.altitude_agl.max(0.0))), "m");
+                if !dashed {
+                    let x = measure(gpu, left, foot, u, &format!("{}", nearest(rd.ias_kmh)), "km/h");
+                    measure(gpu, x + (30.0 * u) as i32, foot, u, &format!("{}", nearest(rd.altitude_agl.max(0.0))), "m");
+                }
                 if f.plane.crashed() {
                     let text = format!("CRASHED: {} - F TO RESET", f.plane.crash_reason().name());
                     banner(gpu, 0.5 * h - 50.0 * u, 24.0 * u, RED, &text);
@@ -110,7 +116,7 @@ impl Screen {
                     }
                 }
             }
-        } else if self.mode == CAR {
+        } else if self.mode == CAR && !dashed {
             measure(gpu, left, foot, u, &format!("{}", nearest(speed_kmh(game.speed_now))), "km/h");
         } else if self.mode == WALK {
             // what F would do here (in survival: over the hotbar and over what E would do, and not with a window open)

@@ -259,3 +259,20 @@ bloom, the head band and 1500 whole bullets with the JavaScript), `worldlib/src/
 
 Checks: `bash tools/wsl.sh EXAMPLES=survivalcheck tools/build-rustc.sh`, run `build/survivalcheck-rustc` in the WSL distro; with `golden-fight` as its argument it also prints what the golden script reads
 (`node tools/golden/survival-fight.mjs --compare FILE`). Not run: the Rattle compiler.
+
+## As built: dashboards
+
+`examples/worldvk/src/dash.rs`, drawn by `screen.rs` in place of the speed (and height) numbers, only with the look on. Dark see-through dials in the two bottom corners, sized by the frame's height; the middle of the view stays free in the chase and cockpit
+cameras. `FANG_VK_DASH=0` brings the numbers back; the look off, or `FANG_VK_DASH=0`, gives the same pictures byte for byte as before. Tab's text and the STALL, parking brake and CRASHED words are as they were.
+
+- **Car:** speedometer to 70 km/h (the car reaches 65) with needle and number; rev gauge with a made-up gear (R, N, 1 to 4, changed up at 14, 28 and 45 km/h) and revs from speed and pedal; lamps for the handbrake and the head lamps (lit when `daylight.rs` has its lamps on,
+  so only with a time of day set). `Dash::gauges { fuel, damage }` are `Option<f32>` (0 to 1); each small gauge is drawn only when it has a value.
+- **Plane:** airspeed with its arcs, artificial horizon, height above ground (long hand 1000 m a turn, short 10 000), climb, heading card, revs, throttle lever, flaps with the chosen setting marked, STALL lamp and a BRAKE lamp (parking or wheel brakes).
+- **Airspeed arcs:** white between the 1 g stalls with full flaps (73 km/h) and with flaps up (83), green to about the top level speed (240; flightcheck's check d), yellow to 300, red above; a red mark at the stall for the flaps as they are. The stall speeds come from the model
+  (`flightlib::model::stall_ias_kmh`, new) and are with the engine idle: under power the slipstream lets the plane fly slower (flightcheck's check f holds level at 66 km/h with full flaps), so nothing is painted as impossible below them. The model has no never-exceed speed; 300 is about the real An-2's.
+- **Horizon:** taken from the world's up in the plane's own axes, not from bank and pitch angles, so it holds in every attitude. Checked against `set_attitude` for banks up to 180 and pitches up to 85 degrees, and in cockpit pictures at 45, -135 and -30 degrees of bank.
+  Past about 34 degrees of pitch the dial is all sky or all ground, with the ladder's lines (unnumbered) to read by.
+- **Drawing:** one new call, `Gpu::hud_triangle` (in `fangvk/src/gpu/post.rs`, a triangle with a colour and cover at each corner); edges fade over one pixel. No shader changed. CPU cost in the plane (the larger of the two) about 60 us a frame at 1280x720 and 95 us at 3840x2160,
+  in the car about half; the wait for the GPU did not change beyond the noise. Validation: no errors, no warnings.
+- **Hooks outside dash.rs:** `screen.rs` (the field, `update` and `draw`), `main.rs` (`mod dash`, the lamps each frame in both loops), `daylight.rs` (`lamps_on`), `flightlib/src/model.rs` (`stall_ias_kmh`), `fangvk/src/gpu/post.rs`.
+- **Not done:** fuel and damage have no values yet; the lettering is the 5x7 font, and the captions are small at 720 lines; the car has no in-car camera.
