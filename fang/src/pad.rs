@@ -154,8 +154,9 @@ pub struct PadKeys {
 }
 
 impl PadKeys {
+    // A button that is down already does nothing until it is let go.
     pub fn new() -> PadKeys {
-        PadKeys { prev: 0, muted: 0, latched: 0, table: 0, rest_x: 0.0, rest_y: 0.0 }
+        PadKeys { prev: 0, muted: !PAD_STICK, latched: 0, table: 0, rest_x: 0.0, rest_y: 0.0 }
     }
 
     // One frame of `dt` seconds. `table` tells the tables apart: when it changes, a button that is still held does not also do what

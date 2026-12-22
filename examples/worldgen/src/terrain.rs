@@ -10,7 +10,7 @@ use crate::airfield::{AirCache, Airfield};
 use crate::edits::Edits;
 use crate::hash::Seed;
 use crate::noise::{exp, smooth, soft_min, vnoise_t};
-use crate::relief::height_at;
+use crate::relief::height;
 use crate::organic::{lot_near, lot_pad, rpad_distance, OGate, ONode, OLot, OPiece, OrganicCache};
 use crate::roads::{build_lattice, floor_div, lot_at, organic_radius, region_of, town_at, Lattice, Lot, TownCache, OMT, OMT_F, WN};
 use crate::water::{deepness, depth};
@@ -120,6 +120,7 @@ const EDIT_REACH: f64 = 1500.0;
 // What the generators keep between chunks: the town grids and the lake shapes.
 pub struct Cache {
     pub sites: Vec<crate::outposts::Entry>,
+    pub plants: Vec<crate::outposts::Entry>, // where an island's nuclear station stands
     pub districts: Vec<crate::civic::District>,
     pub towns: TownCache,
     pub lakes: LakeCache,
@@ -130,7 +131,7 @@ pub struct Cache {
 
 impl Cache {
     pub fn new() -> Cache {
-        Cache { sites: Vec::new(), districts: Vec::new(), towns: TownCache::new(), lakes: LakeCache::new(), org: OrganicCache::new(), air: AirCache::new(), edits: Edits::none() }
+        Cache { sites: Vec::new(), plants: Vec::new(), districts: Vec::new(), towns: TownCache::new(), lakes: LakeCache::new(), org: OrganicCache::new(), air: AirCache::new(), edits: Edits::none() }
     }
 }
 
@@ -266,7 +267,9 @@ impl Ctx {
         for j in 0..(WN - 2) {
             for i in 0..(WN - 2) {
                 let mut l = lot_at(seed, &c.lat, ix0 + i, iy0 + j);
-                if l.ok && c.nlots < 169 && !c.in_organic((l.x * OMT) as f64, (l.y * OMT) as f64) && c.air_clear((l.x * OMT) as f64, (l.y * OMT) as f64, 1100.0) {
+                let lx = (l.x * OMT) as f64;
+                let ly = (l.y * OMT) as f64;
+                if l.ok && c.nlots < 169 && (seed.island == 0 || crate::island::on_land(seed, lx, ly, crate::island::BEACH + 600.0)) && !c.in_organic(lx, ly) && c.air_clear(lx, ly, 1100.0) {
                     l.civic = crate::civic::grid(seed, &mut cache.towns, &mut cache.districts, &l);
                     c.lots[c.nlots] = l;
                     c.nlots += 1;
@@ -346,12 +349,25 @@ impl Ctx {
                 }
             }
         }
+        if self.seed.island > 0 {
+            let cd = crate::island::coast_dist(&self.seed, x, y);
+            if cd <= 0.0 {
+                return 0.0;
+            }
+            if cd < d {
+                d = cd;
+            }
+        }
         d
     }
 
     // Depth of the deepest lake at a point (positive in the water, about minus the distance to the shore outside), -1e9 none.
     pub fn depth(&self, x: f64, y: f64) -> f64 {
-        lakes_depth(&self.lakes, x, y)
+        let mut g = lakes_depth(&self.lakes, x, y);
+        if self.seed.island > 0 {
+            g = g.max(crate::island::sea_depth(&self.seed, x, y));
+        }
+        g
     }
 
     // How deep (positive) or shallow (negative) the water is at a point inside a lake, for the water colour.
@@ -363,6 +379,12 @@ impl Ctx {
             if d > bd {
                 bd = d;
                 best = deepness(&self.lakes.f[i], x, y, d);
+            }
+        }
+        if self.seed.island > 0 {
+            let sd = crate::island::sea_depth(&self.seed, x, y);
+            if sd > bd {
+                best = crate::island::sea_deepness(sd);
             }
         }
         best
@@ -439,7 +461,7 @@ impl Ctx {
         d = (d - GUARD).max(0.0);
         let mut alt = altitude_with(sh, x, y, wd);
         if self.seed.relief {
-            alt += height_at(sh, x, y);
+            alt += height(&self.seed, x, y);
         }
         if d == 0.0 {
             return alt;

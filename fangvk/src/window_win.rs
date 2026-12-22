@@ -166,6 +166,10 @@ struct State {
     look: bool,  // the right button is down (not captured): motion is look
     last_x: i32, // where the last motion message of a look was
     last_y: i32,
+    cursor_x: i32, // latest pointer position in client coordinates
+    cursor_y: i32,
+    fullscreen: bool,
+    saved_rect: RECT,
     mouse_dx: i32, // look motion since take_mouse, in window pixels
     mouse_dy: i32,
     mouse_wheel: i32, // wheel notches since take_mouse
@@ -406,6 +410,8 @@ fn key_event(s: &mut State, wparam: WPARAM, lparam: LPARAM, down: bool) {
 }
 
 fn button_event(s: &mut State, bit: u8, down: bool, lparam: LPARAM) {
+    s.cursor_x = lo(lparam);
+    s.cursor_y = hi(lparam);
     if down {
         if s.buttons == 0 {
             // the window keeps the mouse while a button is down, so the release is seen outside the window too
@@ -571,6 +577,8 @@ fn handle(s: &mut State, msg: u32, wparam: WPARAM, lparam: LPARAM) -> Option<LRE
         WM_MOUSEMOVE => {
             let x = lo(lparam);
             let y = hi(lparam);
+            s.cursor_x = x;
+            s.cursor_y = y;
             if s.captured {
                 if !s.raw {
                     let dx = x - s.centre_x;
@@ -861,6 +869,10 @@ impl Window {
             look: false,
             last_x: 0,
             last_y: 0,
+            cursor_x: 0,
+            cursor_y: 0,
+            fullscreen: false,
+            saved_rect: RECT { left: 0, top: 0, right: 0, bottom: 0 },
             mouse_dx: 0,
             mouse_dy: 0,
             mouse_wheel: 0,
@@ -976,6 +988,81 @@ impl Window {
         self.s().buttons
     }
 
+    // The latest pointer position in client coordinates, in pixels.
+    pub fn cursor(&self) -> (i32, i32) {
+        let s = self.s();
+        (s.cursor_x, s.cursor_y)
+    }
+
+    pub fn fullscreen(&self) -> bool {
+        self.s().fullscreen
+    }
+
+    // Toggles borderless fullscreen covering the nearest monitor. No-op visually on hidden windows.
+    pub fn set_fullscreen(&mut self, on: bool) -> Result<(), String> {
+        let (cur, visible, hwnd, saved, width, height) = {
+            let s = self.s();
+            (s.fullscreen, s.visible, s.hwnd, s.saved_rect, s.width, s.height)
+        };
+        if cur == on {
+            return Ok(());
+        }
+        if !visible {
+            self.sm().fullscreen = on;
+            return Ok(());
+        }
+        if on {
+            let mut rect = RECT { left: 0, top: 0, right: 0, bottom: 0 };
+            // SAFETY: valid window and out pointer
+            unsafe { GetWindowRect(hwnd, &mut rect) };
+            // SAFETY: valid window
+            let mon = unsafe { MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST) };
+            let mut mi = MONITORINFO {
+                cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+                rcMonitor: RECT { left: 0, top: 0, right: 0, bottom: 0 },
+                rcWork: RECT { left: 0, top: 0, right: 0, bottom: 0 },
+                dwFlags: 0,
+            };
+            // SAFETY: valid monitor handle and out pointer with cbSize set
+            let ok = mon != 0 && unsafe { GetMonitorInfoW(mon, &mut mi) } != 0;
+            if !ok {
+                return Err("cannot query monitor info for fullscreen".to_string());
+            }
+            {
+                let s = self.sm();
+                s.saved_rect = rect;
+                s.fullscreen = true;
+            }
+            // SAFETY: valid window; no borrow of State is held across calls that invoke wndproc
+            unsafe {
+                SetWindowLongPtrW(hwnd, GWL_STYLE, (WS_POPUP | WS_VISIBLE) as isize);
+                SetWindowPos(
+                    hwnd,
+                    0,
+                    mi.rcMonitor.left,
+                    mi.rcMonitor.top,
+                    mi.rcMonitor.right - mi.rcMonitor.left,
+                    mi.rcMonitor.bottom - mi.rcMonitor.top,
+                    SWP_NOZORDER | SWP_FRAMECHANGED,
+                );
+            }
+        } else {
+            self.sm().fullscreen = false;
+            // SAFETY: valid window; no borrow of State is held across calls that invoke wndproc
+            unsafe {
+                SetWindowLongPtrW(hwnd, GWL_STYLE, (WS_OVERLAPPEDWINDOW | WS_VISIBLE) as isize);
+                if saved.right > saved.left && saved.bottom > saved.top {
+                    SetWindowPos(hwnd, 0, saved.left, saved.top, saved.right - saved.left, saved.bottom - saved.top, SWP_NOZORDER | SWP_FRAMECHANGED);
+                } else {
+                    let mut r = RECT { left: 0, top: 0, right: width, bottom: height };
+                    AdjustWindowRectEx(&mut r, WS_OVERLAPPEDWINDOW, 0, 0);
+                    SetWindowPos(hwnd, 0, 0, 0, r.right - r.left, r.bottom - r.top, SWP_NOMOVE | SWP_NOZORDER | SWP_FRAMECHANGED);
+                }
+            }
+        }
+        Ok(())
+    }
+
     // The look motion (right button held, or any motion while captured; in window pixels, + right and + down) and the wheel notches
     // (+ away from the user) since the last call; the counts start again from zero.
     pub fn take_mouse(&mut self) -> (i32, i32, i32) {
@@ -1023,6 +1110,14 @@ impl Window {
         let mut rect = RECT { left: 0, top: 0, right: width, bottom: height };
         // SAFETY: a valid rectangle
         unsafe { AdjustWindowRectEx(&mut rect, WS_OVERLAPPEDWINDOW, 0, 0) };
+        if self.s().fullscreen {
+            let s = self.sm();
+            let w = rect.right - rect.left;
+            let h = rect.bottom - rect.top;
+            s.saved_rect.right = s.saved_rect.left + w;
+            s.saved_rect.bottom = s.saved_rect.top + h;
+            return Ok(());
+        }
         // SAFETY: a valid window; the WM_SIZE this sends is handled before the call returns
         let ok = unsafe { SetWindowPos(self.hwnd, 0, 0, 0, rect.right - rect.left, rect.bottom - rect.top, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE) };
         if ok == 0 {

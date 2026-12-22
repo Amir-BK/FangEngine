@@ -1,7 +1,7 @@
 // The gamepad: fang::pad on its own (dead zone, presses, look), and worldlib::padkeys through Game: walking, the bag, a car and the plane,
 // with a made-up pad and no device.
 
-use fang::host::{Input, BUTTON_LEFT, BUTTON_RIGHT, KEY_1, KEY_BRAKE, KEY_C, KEY_D, KEY_E, KEY_F, KEY_FIRE, KEY_I, KEY_LEFT, KEY_RESTART, KEY_RIGHT, KEY_THRUST, KEY_UP};
+use fang::host::{Input, BUTTON_LEFT, BUTTON_RIGHT, KEY_1, KEY_BRAKE, KEY_C, KEY_D, KEY_E, KEY_ESCAPE, KEY_F, KEY_FIRE, KEY_I, KEY_LEFT, KEY_RESTART, KEY_RIGHT, KEY_THRUST, KEY_UP};
 use fang::pad::{dead_zone, Added, Pad, PadKeys, GAME, PAD_BACK, PAD_EAST, PAD_L3, PAD_NORTH, PAD_RB, PAD_SOUTH, PAD_START, PAD_UP, PAD_WEST};
 use worldlib::game::Game;
 use worldlib::padkeys::Hands;
@@ -150,8 +150,17 @@ fn on_foot(c: &mut Check) {
     survival_mut(&mut g).needs.health = 0.0;
     play(&mut g, &mut h, &Pad::idle());
     let dead = survival(&g).dead;
-    play(&mut g, &mut h, &held(PAD_START));
-    c.line(a == 0 && dead && !survival(&g).dead, "pad: Start begins again after death, and does nothing before");
+    play(&mut g, &mut h, &held(PAD_SOUTH));
+    c.line(a == KEY_ESCAPE && dead && !survival(&g).dead, "pad: Start is Escape (the menu), and A begins again after death");
+
+    // the menu: the button that opened it is dead until let go, B leaves it, and in the launcher B quits nothing
+    let a = h.step(&held(PAD_START), &g, DT).keys;
+    let b = h.menu(&held(PAD_START), false, DT).keys;
+    h.menu(&Pad::idle(), false, DT);
+    let d = h.menu(&held(PAD_SOUTH), false, DT).keys;
+    let e = h.menu(&held(PAD_EAST), false, DT).keys;
+    let f = h.menu(&held(PAD_EAST), true, DT).keys;
+    c.line(a == KEY_ESCAPE && b == 0 && d == KEY_RESTART && e == KEY_ESCAPE && f == 0, "pad: the menu's keys");
 }
 
 fn in_car(c: &mut Check) {
@@ -185,21 +194,22 @@ fn in_car(c: &mut Check) {
     c.line(fast > 20.0, "pad: the right trigger drives");
 }
 
-fn in_plane(c: &mut Check) {
+fn in_air(c: &mut Check, rotor: bool) {
     let mut g = Game::with_options(4, true, true, false);
     g.world.radius = 2;
     g.mouse_sens = 0.0025; // the window's
     let mut h = Hands::new();
-    let there = g.select_aircraft(false);
+    let there = g.select_aircraft(rotor);
     play(&mut g, &mut h, &Pad::idle());
     play(&mut g, &mut h, &held(PAD_NORTH));
-    c.line(there && g.aboard(), "pad: Y boards the plane");
+    c.line(there && g.aboard() && g.in_helicopter() == rotor, "pad: Y boards it");
     let at = |g: &Game| -> (f32, f32) {
         match &g.flight {
             Some(f) => (f.stick.x, f.stick.y),
             None => (9.0, 9.0),
         }
     };
+    let what = if rotor { "helicopter" } else { "plane" };
     let mut good = true;
     for n in 0..40 {
         // round the edge, and at half way a quarter of the reach
@@ -210,7 +220,7 @@ fn in_plane(c: &mut Check) {
         let s = at(&g);
         good = good && (s.0 - x * far * 0.8).abs() < 0.02 && (s.1 + y * far * 0.8).abs() < 0.02;
     }
-    c.line(good, "pad: the plane's stick is where the pad's is");
+    c.line(good, &format!("pad: the {}'s stick is where the pad's is", what));
     play(&mut g, &mut h, &Pad::idle());
     let s = at(&g);
     let a = play(&mut g, &mut h, &Pad::idle());
@@ -221,5 +231,6 @@ pub fn run(c: &mut Check) {
     plain(c);
     on_foot(c);
     in_car(c);
-    in_plane(c);
+    in_air(c, false);
+    in_air(c, true);
 }

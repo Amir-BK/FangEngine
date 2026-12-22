@@ -441,7 +441,16 @@ pub fn cover(seed: &Seed, ch: &Chunk, organic: bool, out: &mut Vec<Plant>) {
             let size: f64;
             let mut col = ground;
             let mut lawn = false; // mown grass stands closer: two tufts to a spot
-            if wet || (swamp && h < WATER_Y + 14.0 && house > 380.0) {
+            let on_beach = seed.island > 0 && worldgen::island::coast_dist(seed, x, y) < worldgen::island::BEACH * 0.65;
+            if on_beach {
+                if !wet && r > 0.985 && h >= WATER_Y + 2.0 {
+                    kind = PEBBLE;
+                    size = 2.0 + 4.0 * s * s;
+                    col = Color::WHITE;
+                } else {
+                    continue;
+                }
+            } else if wet || (swamp && h < WATER_Y + 14.0 && house > 380.0) {
                 // the water's edge: reeds, mostly in the swamp
                 let p = if swamp { 0.34 } else { 0.07 };
                 if r >= p || clump < 0.45 {

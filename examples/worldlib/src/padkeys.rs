@@ -12,8 +12,9 @@ const LOOK_AIMING: f32 = 1.4;
 const STICK_REACH: f32 = 0.8; // of the plane's stick, with the pad's all the way over
 
 // In survival, on foot.
-fn walk() -> [Bind; 18] {
+fn walk() -> [Bind; 19] {
     [
+        key(PAD_START, KEY_ESCAPE),
         key(PAD_STICK_UP, KEY_UP),
         key(PAD_STICK_DOWN, KEY_DOWN),
         key(PAD_STICK_LEFT, KEY_LEFT | KEY_A),
@@ -34,13 +35,14 @@ fn walk() -> [Bind; 18] {
         key(PAD_BACK, KEY_I),
     ]
 }
-// The same, dead: Start begins again. (Alive, Start does nothing.)
-fn dead() -> [Bind; 1] {
-    [key(PAD_START, KEY_RESTART)]
+// The same, dead: A begins again.
+fn dead() -> [Bind; 2] {
+    [key(PAD_SOUTH, KEY_RESTART), key(PAD_START, KEY_ESCAPE)]
 }
 // In survival with the bag or a container open.
-fn bag() -> [Bind; 14] {
+fn bag() -> [Bind; 15] {
     [
+        key(PAD_START, KEY_ESCAPE),
         key(PAD_STICK_UP, KEY_UP),
         key(PAD_STICK_DOWN, KEY_DOWN),
         key(PAD_STICK_LEFT, KEY_LEFT),
@@ -57,8 +59,9 @@ fn bag() -> [Bind; 14] {
         key(PAD_BACK, KEY_I),
     ]
 }
-fn car() -> [Bind; 6] {
+fn car() -> [Bind; 7] {
     [
+        key(PAD_START, KEY_ESCAPE),
         key(PAD_RT, KEY_UP),
         key(PAD_LT, KEY_DOWN),
         key(PAD_STICK_LEFT, KEY_LEFT),
@@ -67,10 +70,11 @@ fn car() -> [Bind; 6] {
         key(PAD_NORTH, KEY_F),
     ]
 }
-// The plane: its stick follows the left one (Hands::fly).
-fn plane() -> [Bind; 9] {
+// The plane or the helicopter: its stick follows the left one (Hands::fly).
+fn air() -> [Bind; 10] {
     [
-        key(PAD_RT, KEY_THRUST), // power
+        key(PAD_START, KEY_ESCAPE),
+        key(PAD_RT, KEY_THRUST), // power; a helicopter: up
         key(PAD_LT, KEY_CTRL),
         key(PAD_LB, KEY_Q), // the rudder
         key(PAD_RB, KEY_E),
@@ -81,22 +85,10 @@ fn plane() -> [Bind; 9] {
         key(PAD_R3, KEY_V), // the view
     ]
 }
-fn helicopter() -> [Bind; 9] {
-    [
-        key(PAD_STICK_UP, KEY_UP),
-        key(PAD_STICK_DOWN, KEY_DOWN),
-        key(PAD_STICK_LEFT, KEY_LEFT),
-        key(PAD_STICK_RIGHT, KEY_RIGHT),
-        key(PAD_RT, KEY_THRUST), // up
-        key(PAD_LT, KEY_CTRL),
-        key(PAD_LB, KEY_Q),
-        key(PAD_RB, KEY_E),
-        key(PAD_NORTH, KEY_F),
-    ]
-}
 // The world without survival, on foot and as the free camera.
-fn roam() -> [Bind; 8] {
+fn roam() -> [Bind; 9] {
     [
+        key(PAD_START, KEY_ESCAPE),
         key(PAD_STICK_UP, KEY_UP),
         key(PAD_STICK_DOWN, KEY_DOWN),
         key(PAD_STICK_LEFT, KEY_LEFT | KEY_A),
@@ -107,8 +99,9 @@ fn roam() -> [Bind; 8] {
         key(PAD_BACK, KEY_C), // figure or free camera
     ]
 }
-fn fly() -> [Bind; 8] {
+fn fly() -> [Bind; 9] {
     [
+        key(PAD_START, KEY_ESCAPE),
         key(PAD_STICK_UP, KEY_UP),
         key(PAD_STICK_DOWN, KEY_DOWN),
         key(PAD_STICK_LEFT, KEY_LEFT | KEY_A),
@@ -117,6 +110,24 @@ fn fly() -> [Bind; 8] {
         key(PAD_RT, KEY_THRUST), // up
         key(PAD_LT, KEY_BRAKE),  // down
         key(PAD_BACK, KEY_C),
+    ]
+}
+
+// The settings menu and the launcher (worldvk's menu.rs): B goes back to the game, and does nothing in the launcher, where Escape quits.
+fn menu() -> [Bind; 12] {
+    [
+        key(PAD_STICK_UP, KEY_UP),
+        key(PAD_STICK_DOWN, KEY_DOWN),
+        key(PAD_STICK_LEFT, KEY_LEFT),
+        key(PAD_STICK_RIGHT, KEY_RIGHT),
+        key(PAD_UP, KEY_UP),
+        key(PAD_DOWN, KEY_DOWN),
+        key(PAD_LEFT, KEY_LEFT),
+        key(PAD_RIGHT, KEY_RIGHT),
+        key(PAD_SOUTH, KEY_RESTART),
+        key(PAD_RB, KEY_TAB), // the next page
+        key(PAD_EAST, KEY_ESCAPE),
+        key(PAD_START, KEY_ESCAPE),
     ]
 }
 
@@ -144,10 +155,7 @@ impl Hands {
             }
         }
         if game.aboard() {
-            if game.in_helicopter() {
-                return self.keys.step(pad, 3, &helicopter(), 0.0, dt);
-            }
-            let mut a = self.keys.step(pad, 4, &plane(), 0.0, dt);
+            let mut a = self.keys.step(pad, 4, &air(), 0.0, dt);
             self.fly(pad, game, &mut a);
             return a;
         }
@@ -162,6 +170,15 @@ impl Hands {
             return self.keys.step(pad, 7, &roam(), look, dt);
         }
         self.keys.step(pad, 8, &fly(), look, dt)
+    }
+
+    // The keys of the pad while a menu is open.
+    pub fn menu(&mut self, pad: &Pad, launcher: bool, dt: f32) -> Added {
+        let mut a = self.keys.step(pad, 9, &menu(), 0.0, dt);
+        if launcher {
+            a.keys &= !KEY_ESCAPE;
+        }
+        a
     }
 
     // The mouse pushes the plane's stick (VirtualStick::feed), so the motion that brings it to where the pad's stick is makes the pad an
