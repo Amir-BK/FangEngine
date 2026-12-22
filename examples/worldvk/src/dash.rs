@@ -32,7 +32,7 @@ const GEAR_TOPS: [f32; 4] = [14.0, 28.0, 45.0, 70.0]; // km/h at which each made
 const GEAR_SLACK: f32 = 3.0; // and how far below it the change down comes
 const IDLE_RPM: f32 = 800.0;
 const AIR_TOP: f32 = 320.0; // the airspeed dial, km/h
-const LEVEL_TOP: f32 = 258.0; // the model's (and the An-2's) greatest speed in level flight: the green arc ends here
+const LEVEL_TOP: f32 = 240.0; // about the model's greatest speed in level flight (flightcheck's check d): the green arc ends here
 const NEVER_EXCEED: f32 = 300.0; // the flight model has no such limit; the An-2's is about this
 const HORIZON_SPAN: f32 = 0.6; // radians of pitch from the middle of the horizon to its rim
 
@@ -153,7 +153,7 @@ impl Dash {
         ticks(gpu, tx, ty, s, u, 14, 2, -135.0, 135.0, WHITE);
         for i in 0..8 {
             let p = polar(tx, ty, s * 0.66, -135.0 + 270.0 * (i as f32) / 7.0);
-            text(gpu, p.0, p.1, 8.0 * u, GREY, &format!("{}", i));
+            text(gpu, p.0, p.1, 11.0 * u, GREY, &format!("{}", i));
         }
         text(gpu, tx, ty + s * 0.3, 7.0 * u, GREY, "X1000");
         let gear = if self.gear < 0 { "R".to_string() } else if self.gear == 0 { "N".to_string() } else { format!("{}", self.gear) };
@@ -193,7 +193,7 @@ fn plane(gpu: &mut Gpu, f: &Flight, u: f32) {
     let r = 70.0 * u;
     let cy = foot - r;
     let step = 2.0 * r + 6.0 * u;
-    airspeed(gpu, 20.0 * u + r, cy, r, u, rd.ias_kmh);
+    airspeed(gpu, 20.0 * u + r, cy, r, u, rd.ias_kmh, rd.flaps);
     let up = f.plane.att.conjugate().rotate(Vec3::new(0.0, 1.0, 0.0));
     horizon(gpu, 20.0 * u + r + step, cy, r, u, up);
     altimeter(gpu, 20.0 * u + r + 2.0 * step, cy, r, u, rd.altitude_agl.max(0.0));
@@ -219,26 +219,29 @@ fn plane(gpu: &mut Gpu, f: &Flight, u: f32) {
     lamp(gpu, bars, foot - 124.0 * u - 2.0 * h - 8.0 * u, 80.0 * u, h, u, "STALL", rd.stall_warning, RED);
 }
 
-fn airspeed(gpu: &mut Gpu, cx: f32, cy: f32, r: f32, u: f32, ias: f32) {
+// The white arc is the range that needs flaps, between the two stalls with the engine idle (the slipstream lets the wing fly slower
+// under power), and the red mark on it is the idle stall with the flaps as they are now.
+fn airspeed(gpu: &mut Gpu, cx: f32, cy: f32, r: f32, u: f32, ias: f32, flaps: f32) {
     face(gpu, cx, cy, r);
     let at = |v: f32| -> f32 { -140.0 + 280.0 * (v / AIR_TOP).max(0.0).min(1.0) };
     let (clean, flapped) = (stall_ias_kmh(0.0), stall_ias_kmh(1.0));
     let (i, o) = (r * 0.85, r * 0.94);
-    ring(gpu, cx, cy, i, o, at(0.0), at(flapped), RED, 1.0); // too slow to fly, whatever the flaps
-    ring(gpu, cx, cy, i, o, at(flapped), at(clean), WHITE, 0.9); // flies with flaps only
+    ring(gpu, cx, cy, i, o, at(flapped), at(clean), WHITE, 0.9);
     ring(gpu, cx, cy, i, o, at(clean), at(LEVEL_TOP), GREEN, 1.0);
     ring(gpu, cx, cy, i, o, at(LEVEL_TOP), at(NEVER_EXCEED), YELLOW, 1.0);
     ring(gpu, cx, cy, i, o, at(NEVER_EXCEED), at(AIR_TOP), RED, 1.0);
-    ticks(gpu, cx, cy, r, u, 32, 5, at(0.0), at(AIR_TOP), WHITE);
+    ticks(gpu, cx, cy, r, u, 16, 5, at(0.0), at(AIR_TOP), WHITE);
     let p = polar(cx, cy, r * 0.96, at(NEVER_EXCEED));
     let q = polar(cx, cy, r * 0.74, at(NEVER_EXCEED));
     line(gpu, p, q, 2.5 * u, RED, 1.0);
-    for k in 1..7 {
-        let v = (k * 50) as f32;
-        let p = polar(cx, cy, r * 0.62, at(v));
-        text(gpu, p.0, p.1, 9.0 * u, GREY, &format!("{}", k * 50));
+    let stall = at(stall_ias_kmh(flaps));
+    line(gpu, polar(cx, cy, r * 0.96, stall), polar(cx, cy, r * 0.76, stall), 2.5 * u, RED, 1.0);
+    for k in 1..4 {
+        let v = (k * 100) as f32;
+        let p = polar(cx, cy, r * 0.58, at(v));
+        text(gpu, p.0, p.1, 11.0 * u, GREY, &format!("{}", k * 100));
     }
-    text(gpu, cx, cy - r * 0.26, 7.0 * u, GREY, "KM/H");
+    text(gpu, cx, cy + r * 0.71, 7.0 * u, GREY, "KM/H");
     needle(gpu, cx, cy, r * 0.9, u, at(ias));
     readout(gpu, cx, cy + r * 0.42, 14.0 * u, &format!("{}", (ias + 0.5) as i32));
 }
@@ -319,10 +322,10 @@ fn horizon(gpu: &mut Gpu, cx: f32, cy: f32, r: f32, u: f32, up: Vec3) {
 // Height above the ground: the long hand goes round once in 1000 m, the short one once in 10 000.
 fn altimeter(gpu: &mut Gpu, cx: f32, cy: f32, r: f32, u: f32, agl: f32) {
     face(gpu, cx, cy, r);
-    ticks(gpu, cx, cy, r, u, 50, 5, 0.0, 360.0, WHITE);
+    ticks(gpu, cx, cy, r, u, 20, 2, 0.0, 360.0, WHITE);
     for k in 0..10 {
         let p = polar(cx, cy, r * 0.7, 36.0 * (k as f32));
-        text(gpu, p.0, p.1, 9.0 * u, GREY, &format!("{}", k));
+        text(gpu, p.0, p.1, 11.0 * u, GREY, &format!("{}", k));
     }
     text(gpu, cx - r * 0.34, cy, 7.0 * u, GREY, "M AGL");
     needle(gpu, cx, cy, r * 0.52, 1.5 * u, 360.0 * (agl / 10000.0));
@@ -333,33 +336,33 @@ fn altimeter(gpu: &mut Gpu, cx: f32, cy: f32, r: f32, u: f32, agl: f32) {
 // Climb and sink, m/s: level at nine o'clock, up over the top.
 fn climb(gpu: &mut Gpu, cx: f32, cy: f32, r: f32, u: f32, v: f32) {
     face(gpu, cx, cy, r);
-    let at = |v: f32| -> f32 { -90.0 + 15.0 * v.max(-10.0).min(10.0) };
+    let at = |v: f32| -> f32 { -90.0 + 12.0 * v.max(-10.0).min(10.0) };
     ticks(gpu, cx, cy, r, u, 20, 5, at(-10.0), at(10.0), WHITE);
     let marks: [f32; 5] = [-10.0, -5.0, 0.0, 5.0, 10.0];
     for i in 0..5 {
         let p = polar(cx, cy, r * 0.68, at(marks[i]));
-        text(gpu, p.0, p.1, 8.0 * u, GREY, &format!("{}", marks[i].abs() as i32));
+        text(gpu, p.0, p.1, 11.0 * u, GREY, &format!("{}", marks[i].abs() as i32));
     }
-    text(gpu, cx + r * 0.36, cy + r * 0.04, 7.0 * u, GREY, "CLIMB");
-    text(gpu, cx + r * 0.36, cy + r * 0.22, 7.0 * u, GREY, "M/S");
+    text(gpu, cx, cy - r * 0.26, 7.0 * u, GREY, "CLIMB");
+    text(gpu, cx + r * 0.52, cy, 7.0 * u, GREY, "M/S");
     needle(gpu, cx, cy, r * 0.88, u, at(v));
     let n = (v.abs() * 10.0 + 0.5) as i32;
     let sign = if n == 0 { "" } else if v < 0.0 { "-" } else { "+" };
-    readout(gpu, cx, cy - r * 0.34, 14.0 * u, &format!("{}{}.{}", sign, n / 10, n % 10));
+    readout(gpu, cx, cy + r * 0.27, 14.0 * u, &format!("{}{}.{}", sign, n / 10, n % 10));
 }
 
 // A compass card that turns under a fixed mark.
 fn heading(gpu: &mut Gpu, cx: f32, cy: f32, r: f32, u: f32, deg: f32) {
     face(gpu, cx, cy, r);
-    for k in 0..36 {
-        let a = 10.0 * (k as f32) - deg;
-        let long = k % 3 == 0;
+    for k in 0..24 {
+        let a = 15.0 * (k as f32) - deg;
+        let long = k % 6 == 0;
         line(gpu, polar(cx, cy, r * 0.93, a), polar(cx, cy, r * if long { 0.8 } else { 0.86 }, a), u, WHITE, if long { 0.95 } else { 0.6 });
     }
-    let names: [&str; 12] = ["N", "3", "6", "E", "12", "15", "S", "21", "24", "W", "30", "33"];
-    for k in 0..12 {
-        let p = polar(cx, cy, r * 0.63, 30.0 * (k as f32) - deg);
-        text(gpu, p.0, p.1, 8.0 * u, if k % 3 == 0 { WHITE } else { GREY }, names[k]);
+    let names: [&str; 4] = ["N", "E", "S", "W"];
+    for k in 0..4 {
+        let p = polar(cx, cy, r * 0.62, 90.0 * (k as f32) - deg);
+        text(gpu, p.0, p.1, 11.0 * u, WHITE, names[k]);
     }
     polygon(gpu, &[(cx, cy - r * 0.78), (cx + 5.0 * u, cy - r - 1.0 * u), (cx - 5.0 * u, cy - r - 1.0 * u)], AMBER, 1.0);
     let n = ((deg + 0.5) as i32) % 360;
@@ -372,14 +375,14 @@ fn revs(gpu: &mut Gpu, cx: f32, cy: f32, r: f32, u: f32, rpm: f32) {
     let at = |v: f32| -> f32 { -135.0 + 270.0 * (v / 2500.0).max(0.0).min(1.0) };
     ring(gpu, cx, cy, r * 0.86, r * 0.94, at(1400.0), at(2100.0), GREEN, 1.0);
     ring(gpu, cx, cy, r * 0.86, r * 0.94, at(2200.0), at(2500.0), RED, 1.0);
-    ticks(gpu, cx, cy, r, u, 25, 5, at(0.0), at(2500.0), WHITE);
-    for k in 0..6 {
-        let p = polar(cx, cy, r * 0.66, at(500.0 * (k as f32)));
-        text(gpu, p.0, p.1, 8.0 * u, GREY, &format!("{}", 5 * k));
+    ticks(gpu, cx, cy, r, u, 10, 2, at(0.0), at(2500.0), WHITE);
+    for k in 1..5 {
+        let p = polar(cx, cy, r * 0.62, at(500.0 * (k as f32)));
+        text(gpu, p.0, p.1, 11.0 * u, GREY, &format!("{}", 5 * k));
     }
-    text(gpu, cx, cy - r * 0.28, 7.0 * u, GREY, "RPM");
+    text(gpu, cx, cy - r * 0.24, 7.0 * u, GREY, "RPM");
     needle(gpu, cx, cy, r * 0.88, u, at(rpm));
-    readout(gpu, cx, cy + r * 0.46, 8.0 * u, &format!("{}", (rpm + 0.5) as i32));
+    readout(gpu, cx, cy + r * 0.5, 14.0 * u, &format!("{}", (rpm + 0.5) as i32));
 }
 
 // An upright bar of a share 0 to 1: filled from the foot up, or (`hang`) from the top down; `mark`: a line at what has been asked for.
@@ -489,7 +492,7 @@ fn line(gpu: &mut Gpu, a: (f32, f32), b: (f32, f32), w: f32, color: Color, cover
 }
 
 fn segments(r: f32) -> usize {
-    ((r * 0.7) as usize).max(20).min(128)
+    ((r * 0.45) as usize).max(16).min(72)
 }
 
 fn disc(gpu: &mut Gpu, cx: f32, cy: f32, r: f32, color: Color, cover: f32) {
@@ -510,7 +513,9 @@ fn ring(gpu: &mut Gpu, cx: f32, cy: f32, r0: f32, r1: f32, a0: f32, a1: f32, col
         let a = a0 + (a1 - a0) * (i as f32) / (n as f32);
         let b = a0 + (a1 - a0) * ((i + 1) as f32) / (n as f32);
         let p = |r: f32, d: f32| -> (f32, f32) { polar(cx, cy, r, d) };
-        quad(gpu, p(r0 + 0.5, a), p(r0 + 0.5, b), p(r1 - 0.5, b), p(r1 - 0.5, a), full, full);
+        if r1 - r0 > 1.01 {
+            quad(gpu, p(r0 + 0.5, a), p(r0 + 0.5, b), p(r1 - 0.5, b), p(r1 - 0.5, a), full, full);
+        }
         quad(gpu, p(r1 - 0.5, a), p(r1 - 0.5, b), p(r1 + 0.5, b), p(r1 + 0.5, a), full, none);
         quad(gpu, p(r0 + 0.5, a), p(r0 + 0.5, b), p(r0 - 0.5, b), p(r0 - 0.5, a), full, none);
     }
@@ -518,8 +523,15 @@ fn ring(gpu: &mut Gpu, cx: f32, cy: f32, r0: f32, r1: f32, a0: f32, a1: f32, col
 
 // The dial itself: dark, a little see-through, with a thin light rim.
 fn face(gpu: &mut Gpu, cx: f32, cy: f32, r: f32) {
-    disc(gpu, cx, cy, r, FACE, FACE_COVER);
-    ring(gpu, cx, cy, r - 1.0, r + 0.5, 0.0, 360.0, WHITE, 0.3);
+    // a plain fan: its edge lies under the rim
+    let n = segments(r);
+    let c = ink(FACE, FACE_COVER);
+    for i in 0..n {
+        let a = polar(cx, cy, r, 360.0 * (i as f32) / (n as f32));
+        let b = polar(cx, cy, r, 360.0 * ((i + 1) as f32) / (n as f32));
+        gpu.hud_triangle([[cx, cy], [a.0, a.1], [b.0, b.1]], [c, c, c]);
+    }
+    ring(gpu, cx, cy, r - 0.5, r + 0.5, 0.0, 360.0, WHITE, 0.35);
 }
 
 // `count` steps from a0 to a1 degrees, every `every`th tick longer.
