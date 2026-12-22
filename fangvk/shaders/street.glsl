@@ -118,7 +118,7 @@ vec3 sk_asphalt(vec2 p, float across, vec2 dir, float half_width, float wear, Fo
     // the wheel tracks: two darker, smoother bands in each lane, and drips between them
     float track = 0.0;
     float a_across = abs(across);
-    if (half_width > 55.0 && wear > 0.0) {
+    if (half_width > 75.0 && wear > 0.0) {
         float lane = 0.5 * half_width;
         float off = (abs(a_across - lane) - 0.27 * half_width) / 9.0;
         track = exp(-off * off) * wear * (0.75 + 0.5 * lk_noise(vec2(along, lane), 0.5));
@@ -211,7 +211,7 @@ vec3 sk_asphalt(vec2 p, float across, vec2 dir, float half_width, float wear, Fo
     }
 
     // drains against the kerbs
-    if (half_width > 55.0 && edge < 14.0 && wear > 0.3) {
+    if (half_width > 75.0 && edge < 14.0 && wear > 0.3) {
         float x = (fract(along / 8.0 + 0.37) - 0.5) * 800.0;
         float dx = abs(x) - 11.0;
         float dy = abs(edge - 6.0) - 4.2;
@@ -226,7 +226,7 @@ vec3 sk_asphalt(vec2 p, float across, vec2 dir, float half_width, float wear, Fo
         }
     }
     // a manhole in one lane, now and then
-    if (half_width > 55.0) {
+    if (half_width > 75.0) {
         float cell = floor(along / 16.0);
         ivec2 id = ivec2(int(cell) & 255, road & 1023);
         if (sk_hash(id, 61) < 0.70) {

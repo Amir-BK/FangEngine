@@ -16,6 +16,7 @@ use worldgen::biome::{DESERT, SWAMP};
 use worldgen::edits::{self, chunk_of, Place};
 use worldgen::hash::{js_round, roll};
 use worldgen::noise::smooth;
+use worldgen::roads::ROAD_HALF;
 use worldgen::terrain::Ctx;
 use worldgen::trees::{tree_style, tree_style_of, TreeStyle, AUTUMN, LEAFY_BLOBS, PINE};
 use worldgen::zones::{spot_biome, zone_for_chunk, Lobes, ZONE_FOREST};
@@ -36,7 +37,7 @@ fn tinted(c: Color, t: f64) -> Color {
 
 pub const AIR_CLEAR: f64 = 500.0; // no tree or rock this close (15 m) to a runway, an apron or a track (the distant forest keeps it too: farforest.rs)
 
-pub const ROAD_CLEAR: f64 = 250.0; // nothing closer than this to a road's centre line (the distance as Ctx::road_near gives it)
+pub const ROAD_CLEAR: f64 = ROAD_HALF + 130.0; // nothing closer than this to a road's centre line (the distance as Ctx::road_near gives it)
 
 // The one spot of the 200-unit cell (gx, gy), game units.
 pub fn spot_of(gx: i32, gy: i32) -> (f64, f64) {

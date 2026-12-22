@@ -1,27 +1,30 @@
 // tourscript - prints the ground tour's input script (tour.json), steering worldlib's Game as worldvk runs it: car, drive, house, out.
 // usage: tourscript [WIDTH] > tour.json   (replay at frame width WIDTH, default 1920: mouse turns depend on it; --dt 60 --warm 900)
-// env: FANG_RELIEF=1 FANG_VK_FAR=1 FANG_VK_TREES=1 FANG_VK_LOOK=1 FANG_CARS=1 FANG_HOUSES=1 FANG_VK_VIEW=24 FANG_VK_START=1616175,-279522,300,268,-5
+// env: FANG_RELIEF=1 FANG_VK_FAR=1 FANG_VK_TREES=1 FANG_VK_LOOK=1 FANG_CARS=1 FANG_HOUSES=1 FANG_VK_VIEW=24 FANG_VK_START=1616175,-279557,300,268,-5
 
 use fang::host::{Input, KEY_C, KEY_F, KEY_LEFT, KEY_RIGHT, KEY_THRUST, KEY_UP};
 use fang::math::{atan2, cos, sin, Vec3};
+use worldgen::roads::ROAD_HW;
 use worldgen::terrain::{Cache, Ctx};
 use worldlib::cardrive::{step_free, world_point, CarState};
 use worldlib::carmodel::{WHEEL_X, WHEEL_Y};
 use worldlib::character::{wrap_angle, BODY_RADIUS};
 use worldlib::game::{Game, MOUSE_SENS};
 use worldlib::obstacle::Obstacle;
+use worldlib::parkedcars::{parked_cars, Parked};
 
 // FANG_VK_START of the replay: on the pavement behind the parked car, facing it. The game is set up from here as worldvk sets it up, so
 // the same input gives the same run (the argument "trace" adds worldvk's FANG_VK_POSE lines to stderr, to compare the two).
-const START: (f64, f64, f64, f64, f64) = (1616175.0, -279522.0, 300.0, 268.0, -5.0);
+const START: (f64, f64, f64, f64, f64) = (1616175.0, -279557.0, 300.0, 268.0, -5.0);
 const WARMUP: u64 = 900; // steps of 1 ms before the recording, as the recorder makes them
 const MOST: usize = 2100; // frames: 35 s at 60 a second
 const KERB_FRAMES: usize = 100; // from getting in: by then the car is off the kerb
 const PI64: f64 = 3.141592653589793;
 
 // The roads of the grid town (world units): half the asphalt's width, and the lanes of the route.
-const ASPHALT: f64 = 95.0;
-const LANE: f64 = 41.0; // the car's middle, right of the road's centre line
+const ASPHALT: f64 = ROAD_HW;
+const LANE: f64 = 60.0; // the car's middle, right of the road's centre line
+const CAR_X: f64 = 1616045.0; // about where the car stands
 const ROAD_Y: f64 = -279360.0; // the street the car is parked on, driven westwards
 const ROAD_X: f64 = 1614720.0; // the street turned into, driven southwards
 const TURN_R: f64 = 150.0;
@@ -33,7 +36,7 @@ const BRAKING: f64 = 220.0; // the deceleration planned for; coasting does 300
 const STOP_Y: f64 = -278478.0; // the car's middle at rest: the driver gets out abreast of the front door
 
 // The house (front to the east): the front wall's outside, and the front door's middle.
-const FRONT_X: f64 = 1614441.0;
+const FRONT_X: f64 = 1614406.0;
 const DOOR_Y: f64 = -278451.0;
 
 const TURN_MOST: f32 = 1.9; // radians a second: the camera turns no faster on foot
@@ -425,16 +428,20 @@ fn main() {
     r.look(r.g.boom.yaw, 8, TURN_MOST);
 
     // to the driver's door, and in
-    let door = match &r.g.cars {
-        Some(c) => match c.in_reach(1616045.0, -279452.0) {
-            Some(_) => (1616085.0, -279517.0),
-            None => {
-                eprintln!("tourscript: no car where one is expected");
-                std::process::exit(1);
-            }
-        },
-        None => std::process::exit(1),
-    };
+    let mut cache = Cache::new();
+    let near = Ctx::new(&r.g.world.seed, &mut cache, 1616, -280);
+    let mut parked: Vec<Parked> = Vec::new();
+    parked_cars(&near, &mut parked);
+    let mut door = (0.0, 0.0);
+    for c in parked.iter() {
+        if (c.x - CAR_X).abs() < 100.0 && (c.y - ROAD_Y).abs() < 200.0 {
+            door = (c.x + 40.0, c.y - 65.0);
+        }
+    }
+    if door.0 == 0.0 {
+        eprintln!("tourscript: no car where one is expected");
+        std::process::exit(1);
+    }
     r.go(&[door], true, 30.0, 8.0);
     r.frame(0, 0);
     r.look(r.g.boom.yaw, 4, TURN_MOST);
@@ -466,17 +473,17 @@ fn main() {
     r.mark("at the door");
     r.go(&[(FRONT_X + 22.0, DOOR_Y), (FRONT_X - 42.0, DOOR_Y)], true, 22.0, 8.0);
     r.mark("in the hall");
-    r.go(&[(1614350.0, -278462.0), (1614338.0, -278482.0), (1614338.0, -278530.0)], true, 18.0, 8.0);
+    r.go(&[(FRONT_X - 91.0, -278462.0), (FRONT_X - 103.0, -278482.0), (FRONT_X - 103.0, -278530.0)], true, 18.0, 8.0);
     r.mark("in the first room");
     // the sofa to the right, then round to the left as far as the kitchen door
     r.look(-0.55, 50, 1.3);
     r.look(1.55, 90, 1.3);
-    r.go(&[(1614300.0, -278608.0), (1614262.0, -278620.0), (1614216.0, -278620.0)], true, 20.0, 8.0);
+    r.go(&[(FRONT_X - 141.0, -278608.0), (FRONT_X - 179.0, -278620.0), (FRONT_X - 225.0, -278620.0)], true, 20.0, 8.0);
     r.mark("in the kitchen");
     // the counters and the fridge, then the table
     r.look(0.45, 60, 1.3);
     r.look(2.25, 75, 1.1);
-    r.go(&[(1614262.0, -278620.0), (1614336.0, -278558.0), (1614338.0, -278474.0), (FRONT_X - 40.0, DOOR_Y)], true, 20.0, 10.0);
+    r.go(&[(FRONT_X - 179.0, -278620.0), (FRONT_X - 105.0, -278558.0), (FRONT_X - 103.0, -278474.0), (FRONT_X - 40.0, DOOR_Y)], true, 20.0, 10.0);
     // out, and down the path at a jog, so that the camera comes out of the door too
     r.go(&[(FRONT_X + 165.0, DOOR_Y)], false, 30.0, 8.0);
     r.mark("out again");

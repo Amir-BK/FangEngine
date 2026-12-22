@@ -10,6 +10,7 @@ use worldgen::colour::{land_colour, mix3, mountain_colour, relief_colour, wet_sh
 use worldgen::hash::Seed;
 use worldgen::relief;
 use worldgen::noise::{smooth, vnoise2};
+use worldgen::roads::ROAD_HALF;
 use worldgen::terrain::{Cache, Ctx, HEIGHT_SCALE};
 use worldgen::zones::{zone_for_chunk, Lobes, ZONE_FOREST};
 
@@ -109,8 +110,8 @@ pub fn surf(hn: &[f32; 121], lx: f64, ly: f64) -> f64 {
 pub fn ground_colour(ctx: &Ctx, look: &Look, pal: &Pal, x: f64, y: f64, h: f64, slope: f64, w: Weights) -> Color {
     let rn = ctx.road_near(x, y);
     let mut dirt = 0.0;
-    if rn < 330.0 {
-        let mut e = rn - 120.0;
+    if rn < ROAD_HALF + 210.0 {
+        let mut e = rn - ROAD_HALF;
         if e < 0.0 {
             e = 0.0;
         }

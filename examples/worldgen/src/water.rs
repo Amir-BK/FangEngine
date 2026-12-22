@@ -7,7 +7,7 @@ use crate::hash::js_round;
 use crate::rng::MixRng;
 
 pub const SHORE_INSET: f64 = 200.0;
-const FIT: f64 = 0.92;
+pub const FIT: f64 = 0.92;
 pub const SHALLOW_MIN: f64 = 80.0;
 pub const SHALLOW_RANGE: f64 = 220.0;
 const COVE_AMP0: f64 = 20.0;
