@@ -144,6 +144,8 @@ Searching, the container window's state, things on the ground and the loot table
 file) and `tools/golden/survival-loot.mjs` (`survivalcheck golden-loot` printed to a file, then `--file`; tables, lists, search numbers, 2000 room rolls and 1000 body rolls
 are equal to the JavaScript). One line in `survivalcheck/src/main.rs` answers `golden-loot`.
 
+**How much.** The chances are per room, as in the original, whose houses have about 4 rooms; the world's have 6.9 on average, so a house here holds about 1.7 times as much.
+
 **Containers.** Every piece the original lists loot for: nightstand, wardrobe, dresser, desk, bookshelf, TV stand, table, counter, fridge, kitchen sink, basin, bathtub,
 toilet; and the shoe cabinet (ours). A room is rolled once as the original rolls it (zone `indoors.residential` and the room's row), from a seed of world, house, storey
 and room; each thing goes into a piece that lists it, else into any piece of the room, else onto the floor. So the order of visits changes nothing. E starts a search
@@ -153,6 +155,7 @@ takes all, or closes an empty one. What has been searched, and what is left in i
 **Differences from the original, on purpose.** Furniture is searched for 2.5 s (the original opens it at once and only bodies take time); a blow ends a search (hunger and
 bleeding do not); one rolled thing in six lies on the floor of its room (the original: only in rooms without a container); a searched and empty piece offers nothing any more;
 a bedroom has 8% for a pistol (the original's player always has one, so no table holds it); a life begins with a tin, a bottle and a bat a few steps ahead.
+Not ported: the original's sure shotgun in the building nearest the start.
 
 **No item yet, so nothing is given:** pot, potatoSeed, carrotSeed, tomatoSeed, ak, ammo762, ammo556, schoolBag, hikingPack, cap, beanie, jacket, workGloves,
 workTrousers, workBoots, riotVisor, riotGloves, riotLegGuards. The rows stay in the tables, so the other chances are the original's. Which food a "food" is comes from

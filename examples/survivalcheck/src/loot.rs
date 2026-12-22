@@ -318,6 +318,19 @@ struct Case {
     second: usize, // another piece with something in it
 }
 
+// How many things lie on the floors of a house.
+fn lying(g: &Game, spec: &HouseSpec) -> usize {
+    let mut n = 0;
+    let s = survival(g);
+    for i in 0..s.loot.ground.len() {
+        let (a, f) = housewalk::to_local(spec, s.loot.ground[i].x, s.loot.ground[i].y);
+        if (a - spec.shift).abs() < spec.w * 0.5 && f > spec.front_b - spec.d && f < spec.front_b {
+            n += 1;
+        }
+    }
+    n
+}
+
 // A real house: in at the front door on foot, search, take, leave until it is gone, come back.
 fn house(c: &mut Check) -> Option<Case> {
     let mut g = new_game();
@@ -409,7 +422,7 @@ fn house(c: &mut Check) -> Option<Case> {
 
     // away until the house and its plan are gone
     let home = (g.ch.x, g.ch.y);
-    let ground = survival(&g).loot.ground.len();
+    let ground = lying(&g, &spec);
     g.teleport(home.0 + 40000.0, home.1 + 40000.0, 0.0);
     quiet(&mut g, 0, 600);
     let gone = open_house(&g, &spec).is_none() && housewalk::find_plan(&g.world.plans, &spec).is_none();
@@ -421,7 +434,22 @@ fn house(c: &mut Check) -> Option<Case> {
     let at = back?;
     let piece = g.world.plans[at].pieces[case.first];
     let again = face(&mut g, &spec, &piece);
-    c.line(!again && survival(&g).left_in_piece(&spec, case.first) == Some(0) && survival(&g).loot.ground.len() >= ground, "what was taken is still taken: there is nothing to search");
+    let gone_for_good = !again && survival(&g).left_in_piece(&spec, case.first) == Some(0) && lying(&g, &spec) == ground;
+    let other = g.world.plans[at].pieces[case.second];
+    let other_waits = face(&mut g, &spec, &other);
+    c.line(gone_for_good && other_waits, "what was taken is still taken, and the piece not searched yet still is to search");
+
+    // a full bag: what does not go in stays in the piece
+    survival_mut(&mut g).bag.add(item::BAT, 10);
+    search(&mut g);
+    let found = window(&g);
+    press_e(&mut g);
+    let kept = window(&g) == found;
+    survival_mut(&mut g).close_container();
+    quiet(&mut g, 0, 2);
+    let open = prompt(&g) == format!("Open {}", loot::container_name(other.kind));
+    press_e(&mut g);
+    c.line(found.contains(" x") && kept && open && window(&g) == found, "with a full bag it stays in the piece, to be opened again");
     Some(case)
 }
 
@@ -523,13 +551,25 @@ fn stops(c: &mut Check) {
     c.line(survival(&g).loot.container.is_none() && left != "Search body", "a searched and emptied body is done with");
 }
 
+// The share of `name` in a list of weights or chances.
+fn of(list: &Vec<(&'static str, f64)>, name: &str) -> f64 {
+    let mut sum = 0.0;
+    for k in 0..list.len() {
+        if list[k].0 == name {
+            sum += list[k].1;
+        }
+    }
+    sum
+}
+
 // What the tables lead one to expect of a room, by the original's name.
 fn expected(room: u8, name: &str) -> f64 {
     let min = (loot::ZONE_MIN + loot::room_count(room)).max(0);
     let max = (loot::ZONE_MAX + loot::room_count(room)).max(min);
+    let mut own: Vec<(&'static str, f64)> = Vec::new();
+    loot::room_weights(room, &mut own);
     let mut total = 0.0;
     let mut mine = 0.0;
-    let own = loot::room_weights(room);
     for i in 0..loot::ZONE_DISTRIBUTION.len() {
         let (n, mut w) = loot::ZONE_DISTRIBUTION[i];
         for k in 0..own.len() {
@@ -543,23 +583,23 @@ fn expected(room: u8, name: &str) -> f64 {
         }
     }
     for k in 0..own.len() {
-        if !loot::ZONE_DISTRIBUTION.iter().any(|z| z.0 == own[k].0) {
+        let mut in_zone = false;
+        for i in 0..loot::ZONE_DISTRIBUTION.len() {
+            in_zone = in_zone || loot::ZONE_DISTRIBUTION[i].0 == own[k].0;
+        }
+        if !in_zone {
             total += own[k].1;
             if own[k].0 == name {
                 mine += own[k].1;
             }
         }
     }
-    let mut e = 0.5 * ((min + max) as f64) * mine / total;
-    let lists = [&loot::ZONE_COLLECTION[..], loot::room_collection(room)];
-    for l in 0..lists.len() {
-        for k in 0..lists[l].len() {
-            if lists[l][k].0 == name {
-                e += lists[l][k].1 / 100.0;
-            }
-        }
+    let mut chances: Vec<(&'static str, f64)> = Vec::new();
+    loot::room_collection(room, &mut chances);
+    for i in 0..loot::ZONE_COLLECTION.len() {
+        chances.push(loot::ZONE_COLLECTION[i]);
     }
-    e
+    0.5 * ((min + max) as f64) * mine / total + of(&chances, name) / 100.0
 }
 
 // 200 houses of the world's towns, through the same rolls as the game's.
@@ -637,9 +677,9 @@ fn census(c: &mut Check) {
                 }
             }
         }
-        println!("      {:<16}  {:>9.3}   {:>9.3}", names[i], got / n, hoped[i] / n);
+        println!("      {:<16}  {:9.3}   {:9.3}", names[i], got / n, hoped[i] / n);
     }
-    println!("      {:<16}  {:>9.3}   (ours)", "pistol", pieces_of[item::PISTOL as usize] / n);
+    println!("      {:<16}  {:9.3}   (ours)", "pistol", pieces_of[item::PISTOL as usize] / n);
     let groups = has.len() / 5;
     let mut good = 0;
     let mut pistols = 0;
@@ -673,24 +713,61 @@ pub fn run(c: &mut Check) {
     census(c);
 }
 
-// `survivalcheck golden-loot`: the tables, and rolls with the numbers they were made from, for tools/golden/survival-loot.mjs.
-pub fn golden() {
-    let pairs = |list: &[(&str, f64)]| -> String {
-        let mut out = String::from("-");
-        for i in 0..list.len() {
-            out.push_str(&format!(" {}:{}", list[i].0, list[i].1));
-        }
-        out
-    };
+// `survivalcheck golden-loot`: prints the tables, and rolls with the numbers they were made from, for
+// tools/golden/survival-loot.mjs. True if that was asked for.
+pub fn golden_asked() -> bool {
+    let args: Vec<String> = std::env::args().collect();
+    if args.len() > 1 && args[1] == "golden-loot" {
+        golden();
+        return true;
+    }
+    false
+}
+
+fn pairs(list: &Vec<(&'static str, f64)>) -> String {
+    let mut out = String::from("-");
+    for i in 0..list.len() {
+        out.push_str(&format!(" {}:{}", list[i].0, list[i].1));
+    }
+    out
+}
+
+fn golden() {
     println!("search {} {} {} {} {} {} {} {}", loot::SEARCH_SECONDS, loot::BODY_SECONDS, loot::REACH, loot::BODY_REACH, loot::NOISE_RADIUS, loot::SNEAK_TIME, loot::SNEAK_NOISE, loot::MOVE_TOLERANCE);
-    println!("zone {} {} {} | {}", loot::ZONE_MIN, loot::ZONE_MAX, pairs(&loot::ZONE_DISTRIBUTION), pairs(&loot::ZONE_COLLECTION));
+    let mut zone: Vec<(&'static str, f64)> = Vec::new();
+    let mut chances: Vec<(&'static str, f64)> = Vec::new();
+    for i in 0..loot::ZONE_DISTRIBUTION.len() {
+        zone.push(loot::ZONE_DISTRIBUTION[i]);
+    }
+    for i in 0..loot::ZONE_COLLECTION.len() {
+        chances.push(loot::ZONE_COLLECTION[i]);
+    }
+    println!("zone {} {} {} | {}", loot::ZONE_MIN, loot::ZONE_MAX, pairs(&zone), pairs(&chances));
     let rooms = ["hall", "living", "kitchen", "bedroom", "bathroom"];
     for r in 0..rooms.len() {
-        println!("room {} {} {} | {}", rooms[r], loot::room_count(r as u8), pairs(loot::room_weights(r as u8)), pairs(loot::room_collection(r as u8)));
+        loot::room_weights(r as u8, &mut zone);
+        loot::room_collection(r as u8, &mut chances);
+        println!("room {} {} {} | {}", rooms[r], loot::room_count(r as u8), pairs(&zone), pairs(&chances));
+    }
+    let kinds = ["walker", "feral", "police", "soldier", "brute"];
+    let ids = [foe::WALKER, foe::FERAL, foe::POLICE, foe::SOLDIER, foe::BRUTE];
+    for k in 0..kinds.len() {
+        loot::body_row(ids[k], &mut chances);
+        println!("zombie {} {} | {}", kinds[k], pairs(&chances), loot::body_amount(ids[k], item::DIRTY_CLOTHES));
     }
     let pieces = [(loot::NIGHTSTAND, "nightstand"), (loot::WARDROBE, "wardrobe"), (loot::DRESSER, "dresser"), (loot::DESK, "desk"), (loot::BOOKSHELF, "bookshelf"), (loot::TV, "tvStand"), (loot::TABLE, "table"), (loot::COUNTER, "counter"), (loot::FRIDGE, "fridge"), (loot::SINK, "sinkUnit"), (loot::BASIN, "sinkUnit"), (loot::BATH, "bath"), (loot::TOILET, "toilet")];
     for i in 0..pieces.len() {
-        println!("list {} {}", pieces[i].1, loot::loot_list(pieces[i].0).join(","));
+        let list = loot::loot_list(pieces[i].0);
+        let mut line = format!("list {} ", pieces[i].1);
+        for k in 0..list.len() {
+            if !list[k].is_empty() {
+                if k > 0 {
+                    line.push(',');
+                }
+                line.push_str(list[k]);
+            }
+        }
+        println!("{}", line);
     }
     let mut names: Vec<&'static str> = Vec::new();
     for case in 0..2000u32 {
@@ -704,8 +781,6 @@ pub fn golden() {
         }
         println!("roll {} |{} | {}", rooms[room as usize], rolls, names.join(","));
     }
-    let kinds = ["walker", "feral", "police", "soldier", "brute"];
-    let ids = [foe::WALKER, foe::FERAL, foe::POLICE, foe::SOLDIER, foe::BRUTE];
     for case in 0..1000u32 {
         let k = (case % 5) as usize;
         let mut rng = Rng::new(case * 11 + 5);
@@ -715,22 +790,24 @@ pub fn golden() {
         while copy.state != rng.state {
             rolls.push_str(&format!(" {}", copy.next_f32() as f64));
         }
-        let mut got: Vec<String> = Vec::new();
+        let mut got = String::new();
         for i in 0..names.len() {
-            let id = match item::find(names[i]) {
-                Some(w) => w,
-                None => match names[i] {
-                    "ammo9" => item::AMMO_9,
-                    "rationBar" => item::RATION_BAR,
-                    "dirtyClothes" => item::DIRTY_CLOTHES,
-                    _ => {
-                        got.push(format!("{}:?", names[i]));
-                        continue;
-                    }
-                },
+            // "?": a thing with no item here, so no amount
+            let amount = match names[i] {
+                "dirtyClothes" => format!("{}", loot::body_amount(ids[k], item::DIRTY_CLOTHES)),
+                "ammo9" => format!("{}", loot::body_amount(ids[k], item::AMMO_9)),
+                "shells" => format!("{}", loot::body_amount(ids[k], item::SHELLS)),
+                "bandage" => format!("{}", loot::body_amount(ids[k], item::BANDAGE)),
+                "mre" => format!("{}", loot::body_amount(ids[k], item::MRE)),
+                "rationBar" => format!("{}", loot::body_amount(ids[k], item::RATION_BAR)),
+                "chocolate" => format!("{}", loot::body_amount(ids[k], item::CHOCOLATE)),
+                _ => String::from("?"),
             };
-            got.push(format!("{}:{}", names[i], loot::body_amount(ids[k], id)));
+            if i > 0 {
+                got.push(',');
+            }
+            got.push_str(&format!("{}:{}", names[i], amount));
         }
-        println!("body {} |{} | {}", kinds[k], rolls, got.join(","));
+        println!("body {} |{} | {}", kinds[k], rolls, got);
     }
 }

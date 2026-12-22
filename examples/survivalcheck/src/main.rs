@@ -11,10 +11,7 @@ mod night;
 mod sight;
 
 fn main() {
-    if std::env::args().nth(1).as_deref() == Some("golden-loot") {
-        loot::golden();
-        return;
-    }
+    if loot::golden_asked() { return; } // `golden-loot`: the loot tables for tools/golden
     let mut c = harness::Check::new();
     sight::run(&mut c);
     foes::run(&mut c);

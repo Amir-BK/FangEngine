@@ -1,6 +1,6 @@
 // survival-loot.mjs - checks the loot tables and rolls of the Rust port (examples/survival/src/loot.rs) against the ORIGINAL
 // JavaScript of the game: public/loot-table.js (the residential zone, its room rows, the zombie rows), loot-rules.js rollZone,
-// sim/bodies.js rollBodyContents, the loot lists of public/furniture-types.js, the item amounts and SEARCH in sim/search.js.
+// sim/bodies.js rollBodyContents, the loot lists of public/furniture-types.js, the zombie amounts and SEARCH in sim/search.js.
 // `survivalcheck golden-loot` prints the port's tables and, for each case, the random numbers it drew with what they gave; the
 // original is fed the same numbers. Nothing is tolerated. Not compared: where in a room the things end up, and the pistol, the
 // floor share (both the port's own) and which food a "food" is (items' random_food).
@@ -26,7 +26,6 @@ const imp = (f) => import(pathToFileURL(path.join(root, f)).href);
 const { LOOT_TABLE } = await imp('public/loot-table.js');
 const { rollZone } = await imp('public/loot-rules.js');
 const { FURNITURE, LAB_PROPS } = await imp('public/furniture-types.js');
-const { LOOT_AMOUNTS } = await imp('public/zone-loot.js');
 // sim/bodies.js and sim/search.js bring the server's game with them; importing them starts nothing.
 const { rollBodyContents } = await imp('sim/bodies.js');
 const { SEARCH } = await imp('sim/search.js');
@@ -65,6 +64,10 @@ for (const line of text.split('\n').map((l) => l.trim()).filter(Boolean)) {
     const name = parts[0].split(' ')[0], row = LOOT_TABLE.rooms[name];
     same(parts[0], `${name} ${row.count} ${pairs(row.weights)}`, `room ${name}`);
     same(parts[1], pairs(row.collection), `room ${name} collection`);
+  } else if (word === 'zombie') {
+    const [name] = parts[0].split(' '), row = LOOT_TABLE.zombie[name];
+    same(parts[0], `${name} ${pairs(row.collection)}`, `zombie row ${name}`);
+    same(Number(parts[1]), row.amounts.dirtyClothes, `zombie ${name}: dirty clothes`);
   } else if (word === 'list') {
     const [name, list = ''] = parts[0].split(' ');
     same(list, (FURNITURE[name] ?? LAB_PROPS[name]).loot.join(','), `loot list of ${name}`);
@@ -75,10 +78,9 @@ for (const line of text.split('\n').map((l) => l.trim()).filter(Boolean)) {
     same(rng.used(), parts[1].split(' ').filter(Boolean).length, `room roll ${counts.roll}: numbers drawn`);
   } else if (word === 'body') {
     const rng = feed(parts[1].split(' ').filter(Boolean).map(Number));
-    // the original names the food it resolved; the pickup amounts are ITEM_TYPES' (LOOT_AMOUNTS is its twin)
-    const got = rollBodyContents(LOOT_TABLE, parts[0], rng).filter((c) => c.type in LOOT_AMOUNTS);
-    const port = parts[2].split(',').filter((s) => s && !s.endsWith(':?'));
-    const want = got.map((c) => `${c.type}:${c.amount}`).filter((s) => !/^(schoolBag|hikingPack|ammo762|ammo556|riotVisor|riotGloves|riotLegGuards):/.test(s));
+    // every name is compared; an amount only where the port has an item ("?" otherwise)
+    const port = parts[2].split(',').filter(Boolean);
+    const want = rollBodyContents(LOOT_TABLE, parts[0], rng).map((c, i) => `${c.type}:${port[i]?.endsWith(':?') ? '?' : c.amount}`);
     same(port.join(','), want.join(','), `body roll ${counts.body} (${parts[0]})`);
     same(rng.used(), parts[1].split(' ').filter(Boolean).length, `body roll ${counts.body}: numbers drawn`);
   } else {
@@ -87,6 +89,6 @@ for (const line of text.split('\n').map((l) => l.trim()).filter(Boolean)) {
   }
 }
 const total = Object.entries(counts).map(([k, v]) => `${v} ${k}`).join(', ');
-if (!counts.roll || !counts.body || !counts.zone || counts.room !== 5) { console.log('FAIL: lines are missing:', total); process.exit(1); }
+if (!counts.roll || !counts.body || !counts.zone || counts.room !== 5 || counts.zombie !== 5) { console.log('FAIL: lines are missing:', total); process.exit(1); }
 console.log(bad ? `FAIL: ${bad} mismatches (${total})` : `PASS: equal to the original (${total})`);
 process.exit(bad ? 1 : 0);

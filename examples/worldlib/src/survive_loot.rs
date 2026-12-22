@@ -786,9 +786,7 @@ impl Survival {
             shape(out, g.x - ox, g.y - oy, g.z + 0.3, turn, g.stack.item);
         }
     }
-}
 
-impl Survival {
     // How many stacks are left in the piece at place `n` of the list of furniture of the house at `spec`; None if not searched.
     pub fn left_in_piece(&self, spec: &HouseSpec, n: usize) -> Option<usize> {
         let (hx, hy) = house_key(spec);

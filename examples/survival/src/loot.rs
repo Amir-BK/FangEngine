@@ -69,46 +69,64 @@ pub fn room_count(room: u8) -> i32 {
 }
 
 // What it multiplies the zone's weights by (a thing the zone lacks starts at 1).
-pub fn room_weights(room: u8) -> &'static [(&'static str, f64)] {
-    match room {
-        KITCHEN => &[("food", 7.0), ("water", 4.0), ("knife", 3.0), ("pot", 1.0), ("potatoSeed", 0.5), ("carrotSeed", 0.5), ("tomatoSeed", 0.5)],
-        BATHROOM => &[("water", 2.0), ("bandage", 4.0)],
-        BEDROOM => &[("ammo9", 2.0), ("shells", 2.0), ("ammo308", 2.0), ("ammo762", 1.0), ("cloth", 2.0)],
-        _ => &[],
+pub fn room_weights(room: u8, out: &mut Vec<(&'static str, f64)>) {
+    out.clear();
+    if room == KITCHEN {
+        out.push(("food", 7.0));
+        out.push(("water", 4.0));
+        out.push(("knife", 3.0));
+        out.push(("pot", 1.0));
+        out.push(("potatoSeed", 0.5));
+        out.push(("carrotSeed", 0.5));
+        out.push(("tomatoSeed", 0.5));
+    } else if room == BATHROOM {
+        out.push(("water", 2.0));
+        out.push(("bandage", 4.0));
+    } else if room == BEDROOM {
+        out.push(("ammo9", 2.0));
+        out.push(("shells", 2.0));
+        out.push(("ammo308", 2.0));
+        out.push(("ammo762", 1.0));
+        out.push(("cloth", 2.0));
     }
 }
 
 // Its own chances in percent, after the zone's.
-pub fn room_collection(room: u8) -> &'static [(&'static str, f64)] {
-    match room {
-        BEDROOM => &[("ak", 0.3), ("schoolBag", 6.0), ("cap", 4.0), ("beanie", 4.0), ("jacket", 3.0), ("workGloves", 1.0), ("workTrousers", 2.0), ("workBoots", 2.0)],
-        LIVING => &[("schoolBag", 2.0)],
-        _ => &[],
+pub fn room_collection(room: u8, out: &mut Vec<(&'static str, f64)>) {
+    out.clear();
+    if room == BEDROOM {
+        out.push(("ak", 0.3));
+        out.push(("schoolBag", 6.0));
+        out.push(("cap", 4.0));
+        out.push(("beanie", 4.0));
+        out.push(("jacket", 3.0));
+        out.push(("workGloves", 1.0));
+        out.push(("workTrousers", 2.0));
+        out.push(("workBoots", 2.0));
+    } else if room == LIVING {
+        out.push(("schoolBag", 2.0));
     }
 }
 
-// What a piece lists as its own in the original: a thing rolled for the room goes into a piece that lists it, if there is one.
-pub fn loot_list(piece: u8) -> &'static [&'static str] {
+// What a piece lists as its own in the original ("" fills the rest): a thing rolled for the room goes into a piece that lists
+// it, if there is one.
+pub fn loot_list(piece: u8) -> [&'static str; 3] {
     match piece {
-        NIGHTSTAND => &["bandage", "ammo9"],
-        WARDROBE => &["ammo9", "shells", "cloth"],
-        DRESSER => &["cloth", "bandage"],
-        DESK => &["ammo9"],
-        BOOKSHELF => &["cloth"],
-        TV => &["scrapMetal", "nails"],
-        TABLE => &["food", "water"],
-        COUNTER => &["food", "water"],
-        FRIDGE => &["food", "water"],
-        SINK => &["bandage", "water"],
-        BASIN => &["bandage", "water"],
-        BATH => &["bandage", "medkit"],
-        TOILET => &["bandage", "medkit"],
-        _ => &[],
+        NIGHTSTAND => ["bandage", "ammo9", ""],
+        WARDROBE => ["ammo9", "shells", "cloth"],
+        DRESSER => ["cloth", "bandage", ""],
+        DESK => ["ammo9", "", ""],
+        BOOKSHELF => ["cloth", "", ""],
+        TV => ["scrapMetal", "nails", ""],
+        TABLE | COUNTER | FRIDGE => ["food", "water", ""],
+        SINK | BASIN => ["bandage", "water", ""],
+        BATH | TOILET => ["bandage", "medkit", ""],
+        _ => ["", "", ""],
     }
 }
 
 pub fn searchable(piece: u8) -> bool {
-    piece == SHOE_CABINET || !loot_list(piece).is_empty()
+    piece == SHOE_CABINET || !loot_list(piece)[0].is_empty()
 }
 
 pub fn container_name(piece: u8) -> &'static str {
@@ -145,7 +163,8 @@ pub fn roll_room(rng: &mut Rng, room: u8, out: &mut Vec<&'static str>) {
     for i in 0..ZONE_DISTRIBUTION.len() {
         weights.push(ZONE_DISTRIBUTION[i]);
     }
-    let own = room_weights(room);
+    let mut own: Vec<(&'static str, f64)> = Vec::new();
+    room_weights(room, &mut own);
     for i in 0..own.len() {
         let mut found = false;
         for k in 0..weights.len() {
@@ -178,7 +197,8 @@ pub fn roll_room(rng: &mut Rng, room: u8, out: &mut Vec<&'static str>) {
             out.push(ZONE_COLLECTION[i].0);
         }
     }
-    let more = room_collection(room);
+    let mut more: Vec<(&'static str, f64)> = Vec::new();
+    room_collection(room, &mut more);
     for i in 0..more.len() {
         if roll(rng) * 100.0 < more[i].1 {
             out.push(more[i].0);
@@ -284,13 +304,36 @@ pub fn contents(seed: u32, piece: u8, room: u8, out: &mut Vec<Stack>) {
 }
 
 // The zombie rows: what a killed one carries, each an independent chance in percent.
-pub fn body_row(kind: u8) -> &'static [(&'static str, f64)] {
-    match kind {
-        foe::FERAL => &[("dirtyClothes", 35.0), ("ammo9", 10.0), ("schoolBag", 1.0)],
-        foe::POLICE => &[("dirtyClothes", 40.0), ("ammo9", 45.0), ("shells", 20.0), ("ammo762", 10.0), ("riotVisor", 5.0), ("riotGloves", 6.0), ("riotLegGuards", 5.0)],
-        foe::SOLDIER => &[("dirtyClothes", 35.0), ("ammo556", 40.0), ("mre", 15.0), ("bandage", 20.0)],
-        foe::BRUTE => &[("dirtyClothes", 80.0), ("ammo9", 25.0), ("shells", 15.0), ("hikingPack", 1.0)],
-        _ => &[("dirtyClothes", 50.0), ("food", 5.0), ("ammo9", 15.0), ("schoolBag", 2.0), ("hikingPack", 0.3)],
+pub fn body_row(kind: u8, out: &mut Vec<(&'static str, f64)>) {
+    out.clear();
+    if kind == foe::FERAL {
+        out.push(("dirtyClothes", 35.0));
+        out.push(("ammo9", 10.0));
+        out.push(("schoolBag", 1.0));
+    } else if kind == foe::POLICE {
+        out.push(("dirtyClothes", 40.0));
+        out.push(("ammo9", 45.0));
+        out.push(("shells", 20.0));
+        out.push(("ammo762", 10.0));
+        out.push(("riotVisor", 5.0));
+        out.push(("riotGloves", 6.0));
+        out.push(("riotLegGuards", 5.0));
+    } else if kind == foe::SOLDIER {
+        out.push(("dirtyClothes", 35.0));
+        out.push(("ammo556", 40.0));
+        out.push(("mre", 15.0));
+        out.push(("bandage", 20.0));
+    } else if kind == foe::BRUTE {
+        out.push(("dirtyClothes", 80.0));
+        out.push(("ammo9", 25.0));
+        out.push(("shells", 15.0));
+        out.push(("hikingPack", 1.0));
+    } else {
+        out.push(("dirtyClothes", 50.0));
+        out.push(("food", 5.0));
+        out.push(("ammo9", 15.0));
+        out.push(("schoolBag", 2.0));
+        out.push(("hikingPack", 0.3));
     }
 }
 
@@ -298,7 +341,8 @@ pub fn body_row(kind: u8) -> &'static [(&'static str, f64)] {
 // bar or chocolate (foods.js, the zombie weights 5 and 4).
 pub fn roll_body(rng: &mut Rng, kind: u8, out: &mut Vec<&'static str>) {
     out.clear();
-    let row = body_row(kind);
+    let mut row: Vec<(&'static str, f64)> = Vec::new();
+    body_row(kind, &mut row);
     for i in 0..row.len() {
         if roll(rng) * 100.0 < row[i].1 {
             let mut name = row[i].0;
