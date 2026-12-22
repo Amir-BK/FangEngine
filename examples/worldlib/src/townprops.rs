@@ -107,6 +107,7 @@ const S_BOARD: u8 = 4;
 // A house with its garden, in the house's own frame: `a` across the front, `f` towards the street.
 #[derive(Clone, Copy)]
 struct Plot {
+    civic: u8,
     x: f64,
     y: f64,
     fx: f64,
@@ -216,6 +217,7 @@ impl Plot {
 
     fn of_spec(s: &HouseSpec) -> Plot {
         Plot {
+            civic: s.civic,
             x: s.lcx,
             y: s.lcy,
             fx: s.fx,
@@ -537,7 +539,7 @@ fn plots(ctx: &Ctx, sc: &mut Scene) {
     let first = sc.plots.len();
     for k in 0..ctx.olots.len() {
         let lot = ctx.olots[k];
-        if near_box(sc.cx, sc.cy, lot.px, lot.py, lot.px, lot.py, PLOT_REACH) {
+        if lot.civic < worldgen::outposts::NUCLEAR && near_box(sc.cx, sc.cy, lot.px, lot.py, lot.px, lot.py, PLOT_REACH) {
             let p = organic_plot(ctx, k);
             sc.plots.push(p);
         }
@@ -848,6 +850,31 @@ fn strip(sc: &mut Scene, own: usize, kind: u8, a: f64, f0: f64, f1: f64, wid: f6
     lay(sc, kind, q.0, q.1, r.0, r.1, wid, tint, 0, street);
 }
 
+// The paving before a public building, from `a0` to `a1`. A strip belongs to the one chunk its middle line is in and is cut off at that
+// chunk's edge, so one as wide as this is laid in parts that meet at the edge; on a slanting lot, which the edge crosses at an angle,
+// in narrow ones.
+fn forecourt(sc: &mut Scene, own: usize, a0: f64, a1: f64) {
+    let p = sc.plots[own];
+    // the coordinate that runs along `a`: its value at a = 0 and which way it goes
+    let along_x = p.fx.abs() < 1.0e-6;
+    let along_y = p.fy.abs() < 1.0e-6;
+    let mut a = a0;
+    while a < a1 - 0.5 {
+        let mut end = a1;
+        if along_x || along_y {
+            let base = if along_x { p.x } else { p.y };
+            let way = if along_x { -p.fy } else { p.fx };
+            let here = (base + (a + 0.01) * way) / CHUNK;
+            let next = if way > 0.0 { here.floor() + 1.0 } else { here.ceil() - 1.0 };
+            end = end.min((next * CHUNK - base) / way);
+        } else {
+            end = end.min(a + 32.0);
+        }
+        strip(sc, own, PROP_DRIVE, (a + end) * 0.5, p.front_b, p.edge, end - a);
+        a = end;
+    }
+}
+
 // Flat ground work of house `own` along `a`, `wid` deep, at `f`.
 fn patch(sc: &mut Scene, own: usize, kind: u8, a: f64, f: f64, len: f64, wid: f64) {
     let p = sc.plots[own];
@@ -870,6 +897,12 @@ fn plot_props(ctx: &Ctx, sc: &mut Scene, k: usize) {
     let p = sc.plots[k];
     let hx = p.hx;
     let hy = p.hy;
+    if p.civic != 0 {
+        // Paved forecourt. No garden fence, shrub or residential driveway across the bays.
+        let width = if p.civic == worldgen::civic::FIRE { p.w - 20.0 } else { 144.0 };
+        forecourt(sc, k, p.shift - width * 0.5, p.shift + width * 0.5);
+        return;
+    }
     let front = front_style(&p);
     let side = side_style(&p);
     let paint = (draw(p.street, 3, 309) * 3.0) as u8;
@@ -1899,6 +1932,42 @@ fn draw_thing(b: &mut Batch, pal: &Pal, l: &Local, p: &Prop, g: f64) {
     b.mat = MAT_PLAIN;
 }
 
+// One prop into a detailed chunk's batch: all but a wire (it hangs to the next pole) and the porch (town.rs draws it).
+fn draw_prop(b: &mut Batch, pal: &Pal, hn: &[f32; 121], l: &Local, p: &Prop, g: f64) {
+    if p.kind <= PROP_BOARD {
+        draw_fence(b, pal, hn, l, p);
+    } else if p.kind == PROP_PATH || p.kind == PROP_DRIVE || p.kind == PROP_SLAB || p.kind == PROP_SOIL {
+        draw_strip(b, pal, hn, l, p);
+    } else if p.kind == PROP_SHED {
+        draw_shed(b, pal, l, p, g, true);
+    } else if p.kind == PROP_WASHING {
+        draw_washing(b, pal, l, p, g, hn);
+    } else if p.kind == PROP_VEG {
+        draw_veg(b, pal, hn, l, p);
+    } else if p.kind == PROP_FLOWERS {
+        draw_flowers(b, pal, hn, l, p);
+    } else if p.kind == PROP_SHRUB {
+        draw_shrub(b, pal, l, p, g);
+    } else if p.kind == PROP_TABLE {
+        draw_table(b, pal, l, p, g);
+    } else {
+        draw_thing(b, pal, l, p, g);
+    }
+}
+
+// The dressing a line of an edit file places, as it is drawn in the chunk (cx, cy) it stands in (for the pointer's ghost). False for
+// what is not dressing.
+pub fn draw_placed(b: &mut Batch, pal: &Pal, hn: &[f32; 121], place: &Place, cx: i32, cy: i32) -> bool {
+    let p = match placed_prop(place) {
+        Some(p) => p,
+        None => return false,
+    };
+    let l = Local { x: p.x - (cx as f64) * CHUNK, y: p.y - (cy as f64) * CHUNK, ux: p.ux, uy: p.uy };
+    draw_prop(b, pal, hn, &l, &p, surf(hn, l.x, l.y));
+    b.mat = MAT_PLAIN;
+    true
+}
+
 // The props of the chunk drawn into its batch, and what of them stops people and cars. `detail` false (a chunk hundreds of metres
 // away, where a fence is a pixel high): only the sheds, plainly, so that nothing big turns up on the way there.
 pub fn add_props(b: &mut Batch, ctx: &Ctx, pal: &Pal, hn: &[f32; 121], obs: &mut Vec<Obstacle>, keep: &mut Vec<[f64; 6]>, cx: i32, cy: i32, detail: bool) {
@@ -1958,26 +2027,10 @@ pub fn add_props_lit(b: &mut Batch, ctx: &Ctx, pal: &Pal, hn: &[f32; 121], obs: 
         if p.kind == PROP_PORCH {
             continue;
         }
-        if p.kind <= PROP_BOARD {
-            draw_fence(b, pal, hn, &l, &p);
-        } else if p.kind == PROP_PATH || p.kind == PROP_DRIVE || p.kind == PROP_SLAB || p.kind == PROP_SOIL {
-            draw_strip(b, pal, hn, &l, &p);
-        } else if p.kind == PROP_WIRE {
+        if p.kind == PROP_WIRE {
             draw_wire(b, pal, ctx, hn, &l, &p);
-        } else if p.kind == PROP_SHED {
-            draw_shed(b, pal, &l, &p, g, true);
-        } else if p.kind == PROP_WASHING {
-            draw_washing(b, pal, &l, &p, g, hn);
-        } else if p.kind == PROP_VEG {
-            draw_veg(b, pal, hn, &l, &p);
-        } else if p.kind == PROP_FLOWERS {
-            draw_flowers(b, pal, hn, &l, &p);
-        } else if p.kind == PROP_SHRUB {
-            draw_shrub(b, pal, &l, &p, g);
-        } else if p.kind == PROP_TABLE {
-            draw_table(b, pal, &l, &p, g);
         } else {
-            draw_thing(b, pal, &l, &p, g);
+            draw_prop(b, pal, hn, &l, &p, g);
         }
         if i < first_placed {
             obstacle_of(&p, g, obs);

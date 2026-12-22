@@ -266,6 +266,24 @@ pears in fridges, jam or bread in counters and bread or pears on tables. Each ro
 has matching furniture. Look for soap near plumbing, batteries in TV stands or nightstands, tape in desks or shoe cabinets and
 twine in wardrobes, dressers or counters. These four supplies stack in the bag and have no crafting recipes yet.
 
+### Public buildings and compounds
+
+`Seed::civic`, which the survival game turns on (`FANG_CIVIC=1` turns it on without the game), puts ten more kinds of place in the world,
+in the manner of a Soviet or Czech small town. Without it nothing changes. `tools/check-civic.sh` finds one of each on the first seed.
+
+- **In towns** (`worldgen/src/civic.rs`), on ordinary lots, at most one of each per settlement and none in a hamlet: a police station
+  near the centre, a school on a large lot half way out, a fire station on a through road, and a power station at the edge of towns only.
+  Small villages have no police station and no power station.
+- **In the country** (`worldgen/src/outposts.rs`): at most one site in a tile of 240 m, on levelled ground clear of towns, roads, lots, lakes,
+  airfields and mountains. Lookouts stand in woods, water towers near a settlement. The nuclear station has one candidate tile in every
+  32 x 32, so there are 0 to 2 within 6 km of a start; bases, prisons and laboratories number about 1 to 9 of each there.
+- **Models**: `worldlib/src/civic.rs` has the buildings (one plan gives the rooms, the doors and the windows, near and far) and
+  `worldlib/src/outposts.rs` what stands in the yards: walls, watchtowers, cooling towers, tents, the shooting range.
+- **Supplies** (`survive_loot.rs`): each kind has its own, about one thing in two rooms out of three: ammunition and the odd pistol at the
+  police, medicine at the laboratory, field rations and rifle rounds at a base.
+- **From afar** the buildings and the nuclear station have stand-ins (`farhouses.rs`). **Missing**: stand-ins for water towers, the compounds'
+  walls and the laboratory's tanks, which appear with their chunk; a road to a country site; more zombies there than elsewhere.
+
 ## As built: fight
 
 Fists, bat, knife, hatchet, pistol, shotgun and rifle: the weapons whose items exist. `survival/src/weapon.rs` has the rules (the original's numbers; `tools/golden/survival-fight.mjs` compares the table, the pellet fan, the recoil

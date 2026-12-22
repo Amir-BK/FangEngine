@@ -80,6 +80,8 @@ pub struct OGate {
 // height, and the pad rectangle (centre, half extents) the terrain is flattened to.
 #[derive(Clone, Copy)]
 pub struct OLot {
+    pub civic: u8,
+    pub through: bool,
     pub x: f64,
     pub y: f64,
     pub fx: f64,
@@ -486,7 +488,8 @@ pub fn build_organic(seed: &Seed, lc: &mut LakeCache, t: &Town) -> OrganicTown {
     // lakes of the town's neighbourhood, for the lots
     let mut rects: Vec<[f64; 4]> = Vec::new();
     let lakes = lakes_near(seed, lc, (cxw / CHUNK_F).floor() as i32, (cyw / CHUNK_F).floor() as i32, &mut rects);
-    let lots = place_lots(seed, t, &lay, &pieces, &lakes, &rects, limit, cxw, cyw);
+    let mut lots = place_lots(seed, t, &lay, &pieces, &lakes, &rects, limit, cxw, cyw);
+    crate::civic::organic(t, &mut lots);
 
     // to world coordinates
     let mut wp: Vec<OPiece> = Vec::new();
@@ -778,7 +781,7 @@ fn place_lots(seed: &Seed, t: &Town, lay: &Layout, pieces: &Vec<OPiece>, lakes: 
                     let wd = water_dist(rects, wx, wy);
                     let alt = altitude_with(seed.sh, wx, wy, wd);
                     let idx = lots.len() as i32;
-                    lots.push(OLot { x: ox + cxw, y: oy + cyw, fx: fx, fy: fy, w: w, d: d, front_b: front_b, shift: shift, alt: alt, idx: idx, tx: t.tx, ty: t.ty, px: wx, py: wy, phw: hu + 60.0, phd: hv + 60.0 });
+                    lots.push(OLot { civic: 0, through: f.cls <= crate::organic_streets::MAIN, x: ox + cxw, y: oy + cyw, fx: fx, fy: fy, w: w, d: d, front_b: front_b, shift: shift, alt: alt, idx: idx, tx: t.tx, ty: t.ty, px: wx, py: wy, phw: hu + 60.0, phd: hv + 60.0 });
                     pl.boxes.push([rcx, rcy, lx, ly, hu + 30.0, hv + 30.0]);
                     placed = true;
                     break;

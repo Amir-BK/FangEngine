@@ -142,8 +142,8 @@ impl Screen {
         }
         self.survival.draw(gpu, game, u);
         let shown = 1.0 - ((self.since - HINT_SECONDS) / HINT_FADE).max(0.0);
-        if shown <= 0.0 {
-            return;
+        if shown <= 0.0 || game.pointer.shows(game) {
+            return; // edit mode has its own line of keys
         }
         if game.in_helicopter() {
             keys(gpu, u, shown, &["WASD", "move", "Q E", "turn", "Shift", "climb", "Ctrl", "descend", "V", "view", "F", "leave"]);

@@ -183,6 +183,34 @@ pub fn room_things(house: u32, pieces: &Vec<Piece>, floor: usize, room: usize, k
         }
     }
     let seed = room_seed(house, floor, room);
+    if kind >= crate::civic::SERVICE {
+        use worldgen::civic::{FIRE, POLICE, POWER, SCHOOL};
+        use worldgen::outposts::{BASE, LAB, NUCLEAR, PRISON, WATCH};
+        out.clear();
+        let roll = mix(seed, 713) % 100;
+        if roll >= 68 {
+            return;
+        }
+        let pick = match kind - crate::civic::SERVICE {
+            POLICE => if roll < 6 { item::PISTOL } else if roll < 40 { item::AMMO_9 } else { item::BANDAGE },
+            FIRE => if roll < 12 { item::HATCHET } else if roll < 22 { item::MEDKIT } else { item::BANDAGE },
+            SCHOOL => if roll < 20 { item::TAPE } else if roll < 42 { item::WATER } else { item::CRACKERS },
+            POWER | NUCLEAR => if roll < 25 { item::BATTERIES } else if roll < 42 { item::TAPE } else { item::SCRAP },
+            LAB => if roll < 14 { item::MEDKIT } else if roll < 44 { item::BANDAGE } else { item::SOAP },
+            PRISON => if roll < 8 { item::KNIFE } else if roll < 35 { item::CLOTH } else { item::BEANS },
+            BASE => if roll < 4 { item::MOSIN } else if roll < 31 { item::AMMO_308 } else { item::MRE },
+            WATCH => if roll < 28 { item::BATTERIES } else { item::WATER },
+            _ => return,
+        };
+        for n in 0..own.len() {
+            let i = (n + mix(seed, 714) as usize) % own.len();
+            if loot::searchable(kinds[i]) {
+                out.push(Rolled { stack: Stack { item: pick, count: item::def(pick).pickup }, at: own[i] });
+                break;
+            }
+        }
+        return;
+    }
     loot::room_loot(seed, kind, &kinds, out);
     // Keep the room's food budget. Where it landed determines what keeps there.
     for i in 0..out.len() {

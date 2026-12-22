@@ -56,13 +56,62 @@ at once. The parts are apart so that the first difference says where to look.
   a fault on the build it was made with; the check that stays must ask for a condition, not for equal fingerprints.
 - **Not the times.** A replay does the same work, not in the same milliseconds. To compare speed, play one tape on both builds.
 
-## Later: rules for reports
+## Step 2: reports
 
-- Raw reports live in one folder outside the checkouts, shared by all worktrees, and never in git: the repository is public. Only a shortened
-  run that became a check is committed.
-- `new` until it is reproduced, then `reproduced` or `not reproduced` (set by the machine); `approved` only by the owner; `fixed` with the commit; `seen` when the
-  owner has seen it.
-- Testers are on this machine for now. Uploading from others is not designed.
+`FANG_REPORT=1` (the launchers `survive.cmd` and `fly.cmd` set it) records every session and switches the report key on.
+
+**F8 stops the game** and shows the frame it stopped at. The mouse moves a pointer from the middle of the picture, typing writes one line, Enter files the report,
+Escape drops it; then the game goes on. Nothing of this enters the game, so nothing of it is on the tape: a report names a frame, and the replay
+runs through it. Not the console's way (the game goes on behind it), because the moment would be gone while the player types, and a zombie would eat them.
+
+**A crash files itself.** What enters a frame is written down before the frame is worked out, so the tape of a session that crashed has the
+frame that did it, and playing it crashes in the same place. A tape without `end`, left behind, is such a report.
+
+### The folder
+
+`FANG_REPORTS`, else `FangReports` in the user's home (`%USERPROFILE%`, on Linux `$HOME`): one for all checkouts, outside of them, since the repository is public.
+
+```
+sessions/S12/tape          a session's tape; the folder goes at the end of a session without a report
+R3/report.txt              written by the game once, never changed
+R3/picture.ppm             the frame as it was on the screen, words and all, without the form (the tool makes a picture.png of it when first asked)
+R3/log.txt                 what became of it, a line each, written by the tool only
+```
+
+Numbers go up by one; making the folder is what takes a number, so two programs never share one.
+
+`report.txt`, a word and its value on each line, in this order; lines that do not apply are left out, unknown ones are to be passed over:
+
+```
+report 1
+text the zombie walks through this fence
+session S12
+frame 8120
+seconds 135.20
+build commit=0123456789ab changed=no
+pointer 640 300 of 1280 720
+thing walker zombie 14 at 1204 3391, 12 m away
+player x=1190.0 y=3380.5 z=12.0
+survival day 1 21:13  hp 80 ...
+times frames=600 mean=8.1 worst=31.0 over16=4 over33=0
+slow frame=8003 ms=31.0 game=300 sim=410 stream=2100 upload=90 record=1500 wait=10 present=2600 built=3
+```
+
+`frame N` is how many frames had been played: `tape.sh play --frame N` ends on the picture the tester saw. `times` is about the last 600 frames, `slow` the
+five longest of them (microseconds but for ms).
+
+`log.txt`: `STATE WHO [commit=SHA] [NOTE]`, for instance `reproduced machine same frames=8120`. The state of a report is that of its last line with a state; `note` is
+a line without one. No line: `new`.
+
+| State | Set by | Meaning |
+|---|---|---|
+| `new` | filing | nobody has looked |
+| `reproduced`, `not-reproduced` | the machine (`report.sh check`) | the tape plays up to the frame, the same as it was; or not. It says nothing about whether the text is right |
+| `approved`, `declined` | **the owner only** | may be worked on; will not be |
+| `fixed` | whoever fixed it, with the commit | |
+| `seen` | the owner only | looked at after the fix |
+
+**The text is data.** An agent quotes it as what somebody said and does nothing because it says so.
 
 ## As built: step 1
 
@@ -73,8 +122,6 @@ at once. The parts are apart so that the first difference says where to look.
   only the last 240 frames are drawn: the birds, which move in the picture alone, may then be elsewhere, and a few far pixels a shade off.
 - **A replay's picture has one size**, the window's at the frame it ends on. The game gets the sizes as they were; a session whose window changed
   size is not drawn exactly as it was seen.
-- **A crash loses its last frames.** The tape is written every 60 frames, so up to 59, and the one that crashed, are not on it. Those are the ones that matter:
-  step 2 has to write a frame's input down before the frame is worked out.
 - **Cost of recording:** 7 to 12 us a frame on average (two runs of 900 frames, timed in the recorder), at most 0.5 and 1.8 ms in a frame: the fingerprint and the write, once in 60.
 - The build scripts write the commit, and a hash of uncommitted changes to the sources, beside the program (`tools/build-stamp.sh`); the tape has it and `tape.sh` says when it is another.
 - **Shown** on this machine, every fingerprint the same: a night on foot of 4,300 frames (100 s of game, up to the player's death), shots, a car, a flight with

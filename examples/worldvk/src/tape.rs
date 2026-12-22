@@ -7,10 +7,11 @@
 //   build WORDS                  what the file PROGRAM.build beside the program says (the build scripts write the commit there)
 //   set FANG_NAME=value          every switch of SWITCHES that was set
 //   edits N                      the edit file (FANG_EDITS): N lines follow, each after "| "
-// then a line for every frame, `f` and those of these that are not as usual (nothing pressed, nothing built, the step and size of the frame before):
+// then a line for every frame, `f` and those of these that are not as usual (nothing pressed, nothing built, the step, size and r of the frame before):
 //   t=HEX    the time step, the bits of the f32         k=HEX  keys          b=N  buttons     m=DX,DY  mouse    w=N  wheel
 //   c=N      chunks built beyond the 3 x 3              s=WxH  size          y=HEX  typed (UTF-8)
 //   x=1      Escape closed the console                  e=1    Escape closed survival's window              l=1  the view is being filled
+//   r=1/0    from here on the window cannot / can capture the mouse (edit mode turns the view otherwise)
 // and between them
 //   h N PART...                  after N frames: the fingerprint of the game (worldlib's fingerprint.rs), hexadecimal, 0 for a part that is not there
 //   end N                        the session ended, after N frames; a tape without it was cut off (a crash) and plays up to its last whole line
@@ -27,10 +28,11 @@ const EVERY: u64 = 60; // frames between two fingerprints (FANG_TAPE_EVERY=N: an
 
 // The switches that change the game or the picture: the only ones a tape keeps, and the only ones tools/tape.sh takes from one (it reads
 // this list). None may name a file or a folder. Sound is not among them: it changes nothing in the game.
-pub const SWITCHES: [&str; 46] = [
+pub const SWITCHES: [&str; 47] = [
     "FANG_AIRFIELD",
     "FANG_AUTOPILOT",
     "FANG_CARS",
+    "FANG_CIVIC",
     "FANG_CMD",
     "FANG_CMD_AT",
     "FANG_COLLIDE",
@@ -87,11 +89,12 @@ pub struct Step {
     pub height: i32,
     pub built: u64,
     pub fill: bool,
+    pub hold_right: bool, // edit mode: the window cannot capture the mouse (the pointer's own rule, by platform)
 }
 
 impl Step {
     pub fn new() -> Step {
-        Step { input: Input::idle(0.0), typed: String::new(), shut_console: false, shut_window: false, width: 0, height: 0, built: 0, fill: false }
+        Step { input: Input::idle(0.0), typed: String::new(), shut_console: false, shut_window: false, width: 0, height: 0, built: 0, fill: false, hold_right: false }
     }
 }
 
@@ -124,6 +127,7 @@ pub struct Recorder {
     waiting: String, // not written yet: a write a frame would show in the frame times
     dt: u32,         // of the frame before
     size: (i32, i32),
+    hold_right: bool,
     frames: u64,
     every: u64,
     cost_us: u64, // what recording took, all frames and the longest
@@ -169,7 +173,7 @@ impl Recorder {
         }
         head.push_str("go\n");
         eprintln!("worldvk: tape: recording to {}", path);
-        Some(Recorder { file: file, waiting: head, dt: 0, size: (0, 0), frames: 0, every: every(), cost_us: 0, worst_us: 0 })
+        Some(Recorder { file: file, waiting: head, dt: 0, size: (0, 0), hold_right: false, frames: 0, every: every(), cost_us: 0, worst_us: 0 })
     }
 
     // At the end of a frame: what entered it, and what the game has become.
@@ -199,6 +203,10 @@ impl Recorder {
         if (s.width, s.height) != self.size {
             line.push_str(&format!(" s={}x{}", s.width, s.height));
             self.size = (s.width, s.height);
+        }
+        if s.hold_right != self.hold_right {
+            line.push_str(if s.hold_right { " r=1" } else { " r=0" });
+            self.hold_right = s.hold_right;
         }
         if s.typed.len() > 0 {
             line.push_str(&format!(" y={}", hex_of(&s.typed)));
@@ -276,6 +284,7 @@ fn read_step(line: &str, last: &Step) -> Option<Step> {
     s.input.dt = last.input.dt;
     s.width = last.width;
     s.height = last.height;
+    s.hold_right = last.hold_right;
     for word in line.split_whitespace().skip(1) {
         let (name, v) = word.split_once('=')?;
         if name == "t" {
@@ -302,6 +311,8 @@ fn read_step(line: &str, last: &Step) -> Option<Step> {
             s.shut_console = v == "1";
         } else if name == "e" {
             s.shut_window = v == "1";
+        } else if name == "r" {
+            s.hold_right = v == "1";
         } else if name == "l" {
             s.fill = v == "1";
         } else {
