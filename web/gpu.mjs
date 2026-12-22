@@ -4,7 +4,7 @@ import { SHADERS } from './shaders.mjs';
 
 const NONE = 0xffffffff;
 const MAKE = { BUFFER: 1, IMAGE: 2, VIEW: 3, SAMPLER: 4, MODULE: 5, LAYOUT: 6, PASS: 7, FRAMEBUFFER: 8, PIPELINE: 9, COMPUTE: 10, SET: 11, WRITE_SET: 12, CANVAS_IMAGE: 13 };
-const OP = { BEGIN_PASS: 1, NEXT_SUBPASS: 2, END_PASS: 3, PIPELINE: 4, VIEWPORT: 5, SCISSOR: 6, BLEND: 7, VERTEX_BUFFERS: 8, PUSH: 9, DRAW: 10, COPY_BUFFER: 11, COPY_TO_IMAGE: 12, BLIT: 13, CLEAR: 14, DISPATCH: 15, SETS: 16 };
+const OP = { BEGIN_PASS: 1, NEXT_SUBPASS: 2, END_PASS: 3, PIPELINE: 4, VIEWPORT: 5, SCISSOR: 6, BLEND: 7, VERTEX_BUFFERS: 8, PUSH: 9, DRAW: 10, COPY_BUFFER: 11, COPY_TO_IMAGE: 12, BLIT: 13, CLEAR: 14, DISPATCH: 15, SETS: 16, READ: 17 };
 
 // Vulkan's numbers, as far as the renderer uses them
 const TEXTURE_FORMAT = { 37: 'rgba8unorm', 44: 'bgra8unorm', 70: 'r16unorm', 100: 'r32float', 126: 'depth32float' };
@@ -518,6 +518,16 @@ class WebGpu {
           i += 8;
           break;
         }
+        case OP.READ: {
+          const [width, height] = [w[i + 1], w[i + 2]];
+          const bytesPerRow = (width * 4 + 255) & ~255;
+          if (!this.read || this.read.width !== width || this.read.height !== height) {
+            this.read = { width, height, bytesPerRow, buffer: device.createBuffer({ size: bytesPerRow * height, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ }) };
+          }
+          encoder.copyTextureToBuffer({ texture: objects.get(w[i]).texture }, { buffer: this.read.buffer, bytesPerRow }, [width, height]);
+          i += 3;
+          break;
+        }
         case OP.CLEAR:
           clear = f.slice(i + 1, i + 5);
           i += 5;
@@ -534,6 +544,17 @@ class WebGpu {
     if (slot > 0) queue.writeBuffer(this.pushBuffer, 0, this.pushWords, 0, (slot * PUSH_STRIDE) / 4);
     queue.submit([encoder.finish()]);
     this.frame.submits++;
+  }
+
+  // The last picture the program read back: { width, height, rgba }.
+  async picture() {
+    const { width, height, bytesPerRow, buffer } = this.read;
+    await buffer.mapAsync(GPUMapMode.READ);
+    const rows = new Uint8Array(buffer.getMappedRange());
+    const rgba = new Uint8Array(width * height * 4);
+    for (let y = 0; y < height; y++) rgba.set(rows.subarray(y * bytesPerRow, y * bytesPerRow + width * 4), y * width * 4);
+    buffer.unmap();
+    return { width, height, rgba };
   }
 
   // Copies the marked pieces of a mapped buffer to the GPU.

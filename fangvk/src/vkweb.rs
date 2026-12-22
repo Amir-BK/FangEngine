@@ -14,7 +14,8 @@
 //   image layouts are nothing here.
 // - Push constants go into a uniform block at set 2 (tools/shaders-web.sh rewrites the shaders for that and for the bindings).
 // - The second subpass of the cloud pass becomes a second render pass that loads what the first one stored, the depth read-only.
-// - Reading a picture back (vkCmdCopyImageToBuffer) cannot be waited for: it does nothing. Pictures for checks are taken from the canvas.
+// - Reading a picture back cannot be waited for, so the program's own copy of it (a Framebuffer) stays black here. The last one asked for
+//   can be had from the page's side afterwards (`picture` in web/gpu.mjs): that is what tools/check-web.mjs compares with the native build.
 
 use crate::sys::*;
 use std::cell::RefCell;
@@ -68,6 +69,7 @@ const OP_BLIT: u32 = 13; // from, to, x0 y0 x1 y1 there, linear
 const OP_CLEAR: u32 = 14; // image, 4 floats
 const OP_DISPATCH: u32 = 15; // x, y, z
 const OP_SETS: u32 = 16; // first, count, sets
+const OP_READ: u32 = 17; // image, width, height
 
 const MEMORY_DEVICE: u32 = 0; // the two memory types: the GPU's, which cannot be mapped, and the program's
 const MEMORY_HOST: u32 = 1;
@@ -790,7 +792,11 @@ unsafe extern "C" fn vkCmdCopyBufferToImage(cmd: VkCommandBuffer, src: u64, dst:
 }
 
 #[unsafe(no_mangle)]
-extern "C" fn vkCmdCopyImageToBuffer(_cmd: VkCommandBuffer, _image: u64, _layout: u32, _buffer: u64, _count: u32, _regions: *const VkBufferImageCopy) {}
+unsafe extern "C" fn vkCmdCopyImageToBuffer(cmd: VkCommandBuffer, image: u64, _layout: u32, _buffer: u64, count: u32, regions: *const VkBufferImageCopy) {
+    for r in unsafe { list(regions, count) } {
+        record(cmd, OP_READ, &[image as u32, r.image_extent.width, r.image_extent.height]);
+    }
+}
 
 #[unsafe(no_mangle)]
 extern "C" fn vkCmdPipelineBarrier(_cmd: VkCommandBuffer, _src_stage: u32, _dst_stage: u32, _flags: u32, _memory_count: u32, _memory: *const u8, _buffer_count: u32, _buffers: *const VkBufferMemoryBarrier, _image_count: u32, _images: *const VkImageMemoryBarrier) {}
