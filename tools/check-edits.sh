@@ -7,9 +7,10 @@
 cd "$(dirname "$0")/.."
 rm -f build/editcheck build/editcheck-o3 build/editcheck-rustc   # a build that fails must not pass on the last binary
 export EXAMPLES=editcheck
+. tools/crates.sh
 (bash tools/build-rustc.sh && bash tools/build.sh && OUT_SUFFIX=-o3 bash tools/build.sh -O3) > build/edits-build.txt 2>&1 || { tail -20 build/edits-build.txt; echo "FAIL build"; exit 1; }
 run() {   # NAME BINARY
-  { $2 && $2 check examples/editcheck/start.txt; } > build/edits-$1.txt 2>&1
+  { $2 && $2 check $(crate_dir editcheck)/start.txt; } > build/edits-$1.txt 2>&1
 }
 run rustc build/editcheck-rustc & a=$!
 run rattle build/editcheck & b=$!

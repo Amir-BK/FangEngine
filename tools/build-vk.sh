@@ -57,7 +57,9 @@ esac
 W=$(mktemp -d)
 NEW=""   # the standard library being compiled, until it is renamed into the cache
 trap 'rm -rf "$W" ${NEW:+"$NEW"}' EXIT
-cp -r "$P/fang" "$P/fangvk" "$P/fangsound" "$P/fangsynth" "$P/rattlib" "$P/rattlib-vk" "$P/examples" "$W/"
+cp -r "$P/fang" "$P/fangvk" "$P/fangsound" "$P/fangsynth" "$P/rattlib" "$P/rattlib-vk" "$W/"
+. "$P/tools/crates.sh"
+copy_crates "$W/examples"   # and those of world/
 mkdir -p "$P/build"
 [ "$TARGET" != vkcheck ] || { mkdir -p "$W/build/vkcheck-src"; cp "$P/build/vkcheck-src/main.rs" "$W/build/vkcheck-src/"; }
 
