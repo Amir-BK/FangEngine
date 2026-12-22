@@ -39,7 +39,8 @@ GLSL and HLSL, both compiled ahead of time to SPIR-V for Vulkan 1.0 by `glslangV
   model 6 generally); DXC-only language features; compute shaders from HLSL (the script compiles only `.vert.hlsl` and `.frag.hlsl`).
 - **Example**: `shaders/sky_hlsl.{vert,frag}.hlsl` is a port of `sky.{vert,frag}`. `FANG_VK_HLSL=1` draws the sky with it (the far
   pass, which shares the sky's vertex shader, gets the HLSL one too). GLSL stays the default. Its stills matched the GLSL ones byte for byte
-  constant into a multiplication by its reciprocal, so a pixel may differ from the GLSL picture by one step.
+  (RTX 5080 through dzn), although this front end turns division by a constant into multiplication by the reciprocal, which
+  could show as a one-step difference elsewhere.
 
 ## Binding self-check
 
