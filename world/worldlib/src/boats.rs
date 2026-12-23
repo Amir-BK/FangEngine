@@ -44,7 +44,7 @@ pub const STROKE_SECONDS: f64 = 1.8;
 const ROW_PULL: f64 = 120.0; // the hardest push of a stroke
 const MOTOR_PUSH: f64 = 167.0; // the drag at MOTOR_SPEED
 const BACKWARDS: f64 = 0.55; // backing water, against pulling
-const SCREW_BACKWARDS: f64 = 0.55;
+const SCREW_BACKWARDS: f64 = 0.45;
 
 const TAU64: f64 = 6.283185307179586;
 
@@ -1046,7 +1046,7 @@ impl Boats {
 
     // Another world (or the switch turned) starts over.
     fn retag(&mut self, world: &World) {
-        let tag = 1 + ((world.seed.sh as u64) << 8) + ((world.organic as u64) << 1) + ((world.rivers as u64) << 2) + ((world.sea as u64) << 3) + ((world.relief as u64) << 4) + ((world.island as u64) << 40);
+        let tag = 1 + ((world.seed.sh as u64) << 8) + ((world.organic as u64) << 1) + ((world.rivers as u64) << 2) + ((world.sea as u64) << 3) + ((world.relief as u64) << 4) + ((world.roads as u64) << 5) + ((world.island as u64) << 40);
         if tag == self.tag {
             return;
         }

@@ -119,7 +119,7 @@ pub fn pad_distance(r: &[f64; 9], x: f64, y: f64) -> f64 {
 }
 
 // Distance from a point to the segment (ax, ay)-(bx, by).
-fn seg_dist(x: f64, y: f64, ax: f64, ay: f64, bx: f64, by: f64) -> f64 {
+pub fn seg_dist(x: f64, y: f64, ax: f64, ay: f64, bx: f64, by: f64) -> f64 {
     let vx = bx - ax;
     let vy = by - ay;
     let l2 = vx * vx + vy * vy;
@@ -166,17 +166,29 @@ pub struct Cache {
     // of (edits, seed, layout, airfields) empties it (world.rs).
     pub levels: Vec<[f64; 4]>,
     pub isle: Option<crate::islerivers::IsleRivers>, // the rivers of an island (islerivers.rs), once `ready_isle` has made them
+    pub roads: Option<crate::isleroads::IsleRoads>,  // and its roads (isleroads.rs)
+    pub signs: Option<crate::signs::Signs>,          // and what stands beside them (signs.rs)
 }
 
 impl Cache {
     pub fn new() -> Cache {
-        Cache { sites: Vec::new(), given: Vec::new(), districts: Vec::new(), towns: TownCache::new(), lakes: LakeCache::new(), org: OrganicCache::new(), air: AirCache::new(), edits: Edits::none(), levels: Vec::new(), isle: None }
+        Cache { sites: Vec::new(), given: Vec::new(), districts: Vec::new(), towns: TownCache::new(), lakes: LakeCache::new(), org: OrganicCache::new(), air: AirCache::new(), edits: Edits::none(), levels: Vec::new(), isle: None, roads: None, signs: None }
     }
 
     // The island's network if it is there and of this world.
     pub fn network(&self, seed: &Seed) -> Option<&crate::islerivers::IsleRivers> {
         if let Some(r) = &self.isle {
             if seed.rivers && seed.relief && r.sh == seed.sh && r.island == seed.island {
+                return Some(r);
+            }
+        }
+        None
+    }
+
+    // The island's roads if they are there and of this world.
+    pub fn laid(&self, seed: &Seed) -> Option<&crate::isleroads::IsleRoads> {
+        if let Some(r) = &self.roads {
+            if seed.laid() && r.sh == seed.sh && r.island == seed.island {
                 return Some(r);
             }
         }
@@ -191,20 +203,61 @@ impl Cache {
         }
     }
 
-    // Makes the island's rivers, if the seed has them and they are not there yet: a second or so, so hosts ask while the world loads.
+    // Makes the island's rivers and roads, if the seed has them and they are not there yet: a second or two, so hosts ask while the world loads.
     pub fn ready_isle(&mut self, seed: &Seed) {
         if !(seed.rivers && seed.island > 0 && seed.relief) {
             return;
         }
         let mut have = false;
         if let Some(r) = &self.isle {
-            have = r.sh == seed.sh && r.island == seed.island && r.organic == self.towns.organic && r.air == self.air.on;
+            have = r.sh == seed.sh && r.island == seed.island && r.organic == self.towns.organic && r.air == self.air.on && r.grown == seed.grown;
         }
         if !have {
             self.isle = Some(crate::islerivers::IsleRivers::build(seed, self.towns.organic, self.air.on));
         }
         if let Some(r) = &self.isle {
             self.air.fixed = r.fields.clone();
+        }
+        if !seed.laid() {
+            return;
+        }
+        have = false;
+        if let Some(r) = &self.roads {
+            have = r.sh == seed.sh && r.island == seed.island && r.organic == self.towns.organic && r.air == self.air.on;
+        }
+        if let Some(r) = &self.isle {
+            if !have {
+                self.roads = Some(crate::isleroads::IsleRoads::lay(seed, r));
+                self.org = OrganicCache::new();
+                self.signs = None;
+            }
+        }
+        if let Some(r) = &self.roads {
+            self.air.fixed = r.fields.clone();
+            for i in 0..self.air.fixed.len() {
+                self.air.fixed[i].fenced = self.air.fixed[i].ok; // their compounds (airbase.rs)
+            }
+            self.org.entries = r.entries.clone();
+            let mut listed = false;
+            if let Some(s) = &self.signs {
+                listed = s.sh == seed.sh && s.island == seed.island;
+            }
+            if let Some(w) = &self.isle {
+                if !listed {
+                    self.signs = Some(crate::signs::Signs::lay(seed, r, w));
+                }
+            }
+        }
+        // the plans of its towns: a large one takes over ten milliseconds, too long for a frame
+        let towns = crate::isleroads::towns_of(seed);
+        for i in 0..towns.len() {
+            self.org.slot(seed, &mut self.lakes, &towns[i]);
+        }
+        // (the ground is as the fence will find it only now)
+        for i in 0..self.air.fixed.len() {
+            if self.air.fixed[i].fenced {
+                self.air.fixed[i].fence_out = crate::airbase::fit_ends(seed, self, i);
+            }
         }
     }
 }
@@ -229,6 +282,7 @@ pub struct Ctx {
     // organic towns (organic.rs), when the option is on: what lies within reach of this chunk
     pub otowns: Vec<[f64; 3]>,  // centre and radius of every organic town within 10 km of the chunk
     pub opieces: Vec<OPiece>,   // street pieces within 3.5 km of the chunk (the height field needs that far)
+    pub signs: Vec<crate::signs::Sign>, // the road signs that stand in this chunk (signs.rs)
     pub onodes: Vec<ONode>,     // the joints of the pieces near the chunk
     pub ostubs: Vec<OGate>,     // gates of the towns near the chunk
     pub olots: Vec<OLot>,       // lots whose pad can reach the chunk
@@ -491,6 +545,7 @@ impl Ctx {
             road_nodes: [0.0f64; 121],
             otowns: Vec::new(),
             opieces: Vec::new(),
+            signs: Vec::new(),
             onodes: Vec::new(),
             ostubs: Vec::new(),
             olots: Vec::new(),
@@ -509,6 +564,12 @@ impl Ctx {
         if cache.towns.organic {
             c.add_organic(seed, cache, cx, cy);
         }
+        if let Some(net) = cache.laid(seed) {
+            c.add_laid(net);
+            if let Some(s) = &cache.signs {
+                s.in_chunk(cx, cy, &mut c.signs);
+            }
+        }
         if cache.air.on {
             let x0 = (cx as f64) * CHUNK_F;
             let y0 = (cy as f64) * CHUNK_F;
@@ -517,6 +578,13 @@ impl Ctx {
                 let p = c.air[k].pads();
                 c.apads.push(p[0]);
                 c.apads.push(p[1]);
+                if c.air[k].fenced {
+                    if let Some(l) = crate::airbase::barracks_lot(&c.air[k], &c.air) {
+                        if lot_near(&l, x0, y0, x0 + CHUNK_F, y0 + CHUNK_F, 4100.0) {
+                            c.olots.push(l); // on the apron's pad: no pad of its own
+                        }
+                    }
+                }
             }
         }
         if seed.civic {
@@ -1025,6 +1093,23 @@ impl Ctx {
                         self.rpads.push(lot_pad(&l));
                     }
                 }
+            }
+        }
+    }
+
+    // The roads of isleroads.rs that can matter to the height field, as `add_organic` takes the streets, their joints, and the lots beside them.
+    fn add_laid(&mut self, net: &crate::isleroads::IsleRoads) {
+        let x0 = (self.cx as f64) * CHUNK_F;
+        let y0 = (self.cy as f64) * CHUNK_F;
+        let x1 = x0 + CHUNK_F;
+        let y1 = y0 + CHUNK_F;
+        net.pieces_near(x0, y0, x1, y1, 3500.0, &mut self.opieces);
+        net.nodes_near(x0, y0, x1, y1, 200.0, &mut self.onodes);
+        for k in 0..net.lots.len() {
+            let l = net.lots[k];
+            if lot_near(&l, x0, y0, x1, y1, 4100.0) {
+                self.olots.push(l);
+                self.rpads.push(lot_pad(&l));
             }
         }
     }

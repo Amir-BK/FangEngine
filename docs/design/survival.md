@@ -305,8 +305,10 @@ in the manner of a Soviet or Czech small town. Without it nothing changes. `tool
   `worldlib/src/outposts.rs` what stands in the yards: walls, watchtowers, cooling towers, tents, the shooting range.
 - **Supplies** (`survive_loot.rs`): each kind has its own, about one thing in two rooms out of three: ammunition and the odd pistol at the
   police, medicine at the laboratory, field rations and rifle rounds at a base.
-- **From afar** the buildings and the nuclear station have stand-ins (`farhouses.rs`). **Missing**: stand-ins for water towers, the compounds'
-  walls and the laboratory's tanks, which appear with their chunk; a road to a country site; more zombies there than elsewhere.
+- **From afar** the buildings have stand-ins (`farhouses.rs`), and everything else of a site (the memorial, water towers, walls, tanks, cooling
+  towers) is the chunks' own geometry out to 12 km (`outposts::pieces`, `worldvk/src/landmarks.rs`), each chunk's piece drawn while that chunk is not;
+  only rods and wires under 30 cm are left out. **Missing**: far versions of a town square's monument; a road to a country site; more zombies
+  there than elsewhere.
 
 ## As built: fight
 

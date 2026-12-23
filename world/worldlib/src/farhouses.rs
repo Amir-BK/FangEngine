@@ -37,11 +37,11 @@
 
 use fang::batch::MAT_BRICK;
 use fang::color::Color;
+use worldgen::airbase;
 use worldgen::airfield::Airfield;
 use worldgen::edits;
 use worldgen::hash::Seed;
 use worldgen::organic::OLot;
-use worldgen::outposts::{Site, NUCLEAR};
 use worldgen::organic_rng::js_atan2;
 use worldgen::roads::{build_lattice, floor_div, lot_at, TownCache, OMT, OMT_F, WN};
 use worldgen::terrain::{altitude_at, house_level, Cache};
@@ -51,7 +51,6 @@ use crate::airfield::{tower_paint, TOWER, TOWER_RISE, TOWER_ROOF};
 use crate::farforest::{in_town, town_reaches, towns_near, TreeInst, SPAN_GU, TILE_GU};
 use crate::farmap::{Layer, LAKE_SHARE};
 use crate::gfx::Pal;
-use crate::outposts::{FAR_PLANT, PLANT_CONCRETE};
 use crate::town::{far_rise, grid_spec_of, house_centre, house_gone, organic_spec_of, placed_spec, wall_material, HouseSpec};
 
 pub const MARGIN_GU: f64 = 1000.0; // how far outside its tile's corner the record's frame starts
@@ -168,18 +167,21 @@ fn tower(af: &Airfield, air: &Vec<Airfield>, layer: &Layer, pal: &Pal, out: &mut
     }
 }
 
-// The cooling towers, the reactor and the turbine hall of a nuclear station. One gap for all of them, as for an airfield's tower.
-fn plant(s: &Site, layer: &Layer, pal: &Pal, out: &mut Vec<Block>) {
-    let floor = s.z - 10.0;
-    let gap = match layer.ground_at(s.x, s.y) {
-        Some(g) => g.h - floor,
-        None => 0.0,
-    };
-    let c = pal.hex(PLANT_CONCRETE);
-    for k in 0..FAR_PLANT.len() {
-        let q = FAR_PLANT[k];
-        let storeys = ((q[5] - 10.0) / 90.0 + 0.5) as u32 - 1;
-        out.push(Block { x: s.x + q[0], y: s.y + q[1], dx: 1.0, dy: 0.0, along: code(2.0 * q[3], DIM_MIN, DIM_STEP), across: code(2.0 * q[4], DIM_MIN, DIM_STEP), storeys: storeys, rise: 6.0, floor: floor + q[2], ground: floor + q[2] + gap, wall: [c.r, c.g, c.b], roof: if q[6] > 0.0 { 0 } else { 3 } });
+// The huts of an airfield's compound (airbase.rs): the gatehouse and the arched store.
+fn huts(af: &Airfield, air: &Vec<Airfield>, layer: &Layer, pal: &Pal, out: &mut Vec<Block>) {
+    let mut specs = Vec::new();
+    crate::airbase::huts(air, af, &mut specs);
+    for k in 0..specs.len() {
+        let s = specs[k];
+        let ground = match layer.ground_at(s.lcx, s.lcy) {
+            Some(g) => g.h,
+            None => s.base - 10.0,
+        };
+        let mut b = house(&s, ground, pal);
+        if s.civic == crate::sites::STORE {
+            b.rise = crate::sites::ARCH_RISE;
+        }
+        out.push(b);
     }
 }
 
@@ -215,6 +217,21 @@ fn lot_alt(seed: &Seed, lakes: &Vec<Lake>, x: f64, y: f64) -> f64 {
     altitude_at(seed, x, y, d)
 }
 
+// The stand-in of the house on an oriented lot, unless an edit has taken it away.
+fn add_lot(seed: &Seed, edits: &edits::Edits, layer: &Layer, pal: &Pal, lot: &OLot, ox: f64, oy: f64, out: &mut Vec<TreeInst>, owners: &mut Vec<u8>) {
+    let spec = organic_spec_of(seed, lot);
+    if house_gone(edits, &spec) {
+        return;
+    }
+    let (cx, cy) = house_centre(&spec);
+    let ground = match layer.ground_at(cx, cy) {
+        Some(g) => g.h,
+        None => lot.alt,
+    };
+    out.push(record(&house(&spec, ground, pal), ox, oy));
+    owners.push(chunk_in_tile(lot.px, lot.py, ox, oy));
+}
+
 // The stand-in houses, hangars and towers of tile (tx, ty), appended to `out`, and the chunk of each to `owners` (both cleared first). `cache` is the world's (the town grids, the organic
 // plans and the airfields are cached there; building some of them takes a few milliseconds, once).
 pub fn build_tile(seed: &Seed, cache: &mut Cache, layer: &Layer, pal: &Pal, tx: i32, ty: i32, out: &mut Vec<TreeInst>, owners: &mut Vec<u8>) {
@@ -235,11 +252,21 @@ pub fn build_tile(seed: &Seed, cache: &mut Cache, layer: &Layer, pal: &Pal, tx: 
         let mut blocks: Vec<Block> = Vec::new();
         blocks.push(hangar(&airfields[k], layer, pal));
         tower(&airfields[k], &airfields, layer, pal, &mut blocks);
+        if airfields[k].fenced {
+            huts(&airfields[k], &airfields, layer, pal, &mut blocks);
+        }
         for i in 0..blocks.len() {
             let block = &blocks[i];
             if block.x >= ox && block.x < x1 && block.y >= oy && block.y < y1 {
                 out.push(record(block, ox, oy));
                 owners.push(chunk_in_tile(block.x, block.y, ox, oy));
+            }
+        }
+        if airfields[k].fenced {
+            if let Some(l) = airbase::barracks_lot(&airfields[k], &airfields) {
+                if l.px >= ox && l.px < x1 && l.py >= oy && l.py < y1 {
+                    add_lot(seed, &cache.edits, layer, pal, &l, ox, oy, out, owners);
+                }
             }
         }
     }
@@ -315,14 +342,19 @@ pub fn build_tile(seed: &Seed, cache: &mut Cache, layer: &Layer, pal: &Pal, tx: 
                 owners.push(chunk_in_tile(l.px, l.py, ox, oy));
             }
         }
-        if site.kind == NUCLEAR {
-            let mut blocks = Vec::new();
-            plant(&site, layer, pal, &mut blocks);
-            for i in 0..blocks.len() {
-                out.push(record(&blocks[i], ox, oy));
-                owners.push(chunk_in_tile(blocks[i].x, blocks[i].y, ox, oy));
+    }
+    // the houses along the roads of an island that has its own (isleroads.rs)
+    let mut lone: Vec<OLot> = Vec::new();
+    if let Some(net) = cache.laid(seed) {
+        for m in 0..net.lots.len() {
+            let l = net.lots[m];
+            if l.px >= ox && l.px < x1 && l.py >= oy && l.py < y1 {
+                lone.push(l);
             }
         }
+    }
+    for m in 0..lone.len() {
+        add_lot(seed, &cache.edits, layer, pal, &lone[m], ox, oy, out, owners);
     }
     // the organic towns' lots whose house's middle is in the tile (as add_buildings owns them)
     if organic {
@@ -338,17 +370,7 @@ pub fn build_tile(seed: &Seed, cache: &mut Cache, layer: &Layer, pal: &Pal, tx: 
                 if lot.px < ox || lot.px >= x1 || lot.py < oy || lot.py >= y1 {
                     continue;
                 }
-                let spec = organic_spec_of(seed, &lot);
-                if house_gone(&cache.edits, &spec) {
-                    continue;
-                }
-                let (cx, cy) = house_centre(&spec);
-                let ground = match layer.ground_at(cx, cy) {
-                    Some(g) => g.h,
-                    None => lot.alt,
-                };
-                out.push(record(&house(&spec, ground, pal), ox, oy));
-                owners.push(chunk_in_tile(lot.px, lot.py, ox, oy));
+                add_lot(seed, &cache.edits, layer, pal, &lot, ox, oy, out, owners);
             }
         }
     }

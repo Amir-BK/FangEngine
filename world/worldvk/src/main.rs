@@ -26,13 +26,14 @@
 // when the run is over), FANG_VK_HIST_AFTER=n (the end's counts of slow frames and the five worst begin n seconds into the script, default 5; frames.rs).
 // FANG_VK_FAR=1 (with FANG_RELIEF=1 for something to see): the distant terrain, a ray-marched height map out to about 16 km behind the chunks, with sun shadows and haze (off by default; for the GPU path, see fangvk/README.md). FANG_VK_SUN=azimuth,elevation (degrees) moves the sun.
 // FANG_VK_CLOUDS=1 (off by default; fangvk's clouds.rs, "Clouds" in fangvk/README.md): cumulus to fly through, FANG_VK_CLOUD_COVER=0..1, FANG_VK_CLOUD_HALF=0|1 (else by frame size).
-// FANG_WEATHER=auto|clear|windy|rain|storm|snow|blizzard (off by default; needs the look): weather.rs; FANG_REDUCE_FLASHES=1: gentle lightning.
+// FANG_VK_GRASS=0 leaves out the thin blades between the tufts (plants.rs). FANG_WEATHER=auto|clear|windy|rain|storm|snow|blizzard (off by default; needs the look): weather.rs; FANG_REDUCE_FLASHES=1: gentle lightning.
 // FANG_VK_SOUND=1 (off by default): the world is heard; see sound.rs for its other switches.
 // FANG_CMD="tp town; time 21:00": console commands to start with (console.rs; ` or F1 opens the console in the window), before the
 // first frame or, with FANG_CMD_AT=N, after the Nth frame's update; `at N` among them holds back what follows it in the same way.
 // F2 (or `edit` in the console): edit mode, aim and click to place, move and remove things (worldlib's pointer.rs; drawn by pointerdraw.rs).
 // FANG_TRAFFIC=n (off by default): n other aeroplanes in the sky (worldlib's traffic.rs), drawn out to 6.5 km with FANG_VK_FAR=1, else as far as the view; FANG_TRAFFIC_TRACE=n prints
 // each one's state every n frames.
+// FANG_VK_LEAF_KM=k (default 1.5, at most 2.3, 0 for none): so far the branching trees beyond the chunks keep their leaves (trees.rs, groves.rs)
 // FANG_VK_TREES=1 (with FANG_VK_FAR=1; off by default, and then every frame is as before): stand-in trees beyond the chunks, FANG_VK_TREES_KM=k (radius, default 24,
 // at most 32; the houses and roads stay at 12 unless it is set, and go to at most 16) and FANG_VK_TREES_RATE=n (tiles built a frame, default 2); see trees.rs. The same switch brings the stand-in houses of the towns
 // beyond the chunks (FANG_VK_HOUSES=0 leaves them out), and the distant roads: flat strips of road, runway and apron on the far ground (FANG_VK_ROADS=0
@@ -91,6 +92,7 @@ mod survhud_icons;
 mod frames;
 mod birds;
 mod trees;
+mod landmarks; // the sites' towers, walls and the memorial, beyond the chunks
 mod settings;
 mod menu;
 
@@ -663,6 +665,7 @@ struct Scene {
     range: u8,            // FANG_VK_RANGE: this frame shows distance, 1 in black, 2 in white (0: the usual picture)
     plants: Option<plants::PlantField>, // ground cover and leaf sprays (the richer look), made at the first frame
     groves: Option<groves::Groves>,     // the branching trees (with the richer look, unless FANG_VK_FOREST=0), made at the first frame
+    landmarks: landmarks::Landmarks,
     tree_edge: trees::Edge,             // ... and how far they go before the stand-ins take over
     day: daylight::Daylight,            // the time of day (the richer look)
     weather: weather::Weather,          // what the weather looks like
@@ -741,6 +744,7 @@ impl Scene {
             range: 0,
             plants: None,
             groves: None,
+            landmarks: landmarks::Landmarks::new(),
             tree_edge: trees::Edge::new(),
             day: daylight::Daylight::new(look_on),
             weather: weather::Weather::new(),
@@ -905,6 +909,7 @@ impl Scene {
             if let (Some(tf), Some(fv)) = (self.trees.as_mut(), self.far.as_ref()) {
                 let edge = if game.world.pal.forest {
                     self.tree_edge.follow(game, self.dt as f32, self.tree_fill);
+                    tf.follow_woods(game, self.dt as f32, self.tree_fill);
                     Some(self.tree_edge)
                 } else {
                     None
@@ -919,6 +924,7 @@ impl Scene {
                 }
                 if let (Some(hf), Some(fv)) = (self.houses.as_mut(), self.far.as_ref()) {
                     hf.update(gpu, game, &fv.baker.front, None, self.tree_fill, &mut may_make);
+                    self.landmarks.update(gpu, game, hf, &fv.baker.front, self.tree_fill);
                 }
             }
             self.split.houses = micros(t);
@@ -967,10 +973,11 @@ impl Scene {
         }
         gpu.look_origin(game.ox * 0.01, game.oy * 0.01);
         gpu.look_time(game.seconds); // the waves of the richer look's water
+        gpu.look_wind(self.weather.wind(game)); // in the plants and the trees
         self.wake.clear();
         let beam = game.wake_line(&mut self.wake);
         gpu.look_wake(beam, &self.wake);
-        gpu.look_sea(if game.world.sea { Some((waves::phases(game.seconds), self.weather.wind)) } else { None });
+        gpu.look_sea(if game.world.sea { Some((waves::phases(game.seconds), self.weather.force)) } else { None });
         let mut env = environment(game.reach, far_radius, self.light);
         if self.range > 0 {
             let c = if self.range == 1 { Color::rgb(0, 0, 0) } else { Color::rgb(255, 255, 255) };
@@ -1006,7 +1013,7 @@ impl Scene {
         }
         if let Some(g) = self.groves.as_mut() {
             let edge = if self.trees.is_some() { Some(self.tree_edge) } else { None };
-            g.draw(gpu, game, rad, edge);
+            g.draw(gpu, game, rad, edge, self.trees.as_ref());
         }
         self.split.chunks = micros(t);
         let t = Instant::now();
@@ -1015,6 +1022,8 @@ impl Scene {
         }
         if let Some(hf) = self.houses.as_mut() {
             hf.draw(gpu, game);
+            let ring = hf.ring_number(game);
+            self.landmarks.draw(gpu, game, ring);
         }
         if let Some(rf) = self.roads.as_mut() {
             rf.draw(gpu, game);
@@ -1378,8 +1387,11 @@ fn new_game(host_streams: bool, settings: Option<&settings::Settings>) -> Game {
     if env_on("FANG_SEA") {
         game.set_sea(true);
     }
-    // FANG_RIVERS=1: the island's rivers, made now, while the world loads (FANG_SURVIVAL changes nothing about them)
-    if env_on("FANG_RIVERS") {
+    // FANG_ROADS=1: the island's roads, and with them its rivers, organic towns and sites; FANG_RIVERS=1: its rivers alone. Made now, while the
+    // world loads (FANG_SURVIVAL changes nothing about them)
+    if env_on("FANG_ROADS") && !env_off("FANG_RIVERS") {
+        game.set_roads(true);
+    } else if env_on("FANG_RIVERS") {
         game.set_rivers(true);
     }
     // FANG_SURVIVAL=1: the survival game (worldlib's survive.rs). Last: the player goes on foot where the camera is by now.
@@ -1995,29 +2007,30 @@ fn apply_live_settings(
             eprintln!("worldvk: fullscreen: {}", e);
         }
     }
-    if s.fullscreen {
-        if s.width == 0 || s.height == 0 {
-            gpu.set_follow_window(true);
-        } else {
-            gpu.set_follow_window(false);
-            if let Err(e) = gpu.set_frame_size(s.width, s.height) {
-                eprintln!("worldvk: set_frame_size: {}", e);
-            }
-        }
-    } else {
-        gpu.set_follow_window(true);
-        if s.width >= 64 && s.height >= 64 {
-            let (cw, ch) = window.size();
-            if cw != s.width || ch != s.height {
-                if let Err(e) = window.resize(s.width, s.height) {
-                    eprintln!("worldvk: resize: {}", e);
-                }
+    apply_frame_size(s, gpu);
+    if !s.fullscreen && s.width >= 64 && s.height >= 64 {
+        let (cw, ch) = window.size();
+        if cw != s.width || ch != s.height {
+            if let Err(e) = window.resize(s.width, s.height) {
+                eprintln!("worldvk: resize: {}", e);
             }
         }
     }
     gpu.set_vsync(s.vsync);
     sound.set_volume(s.sound, s.volume_f32());
     apply_game_settings(s, gpu, game, screen);
+}
+
+// Full screen may draw at a fixed size; a window is followed.
+fn apply_frame_size(s: &settings::Settings, gpu: &mut Gpu) {
+    if s.fullscreen && s.width != 0 && s.height != 0 {
+        gpu.set_follow_window(false);
+        if let Err(e) = gpu.set_frame_size(s.width, s.height) {
+            eprintln!("worldvk: set_frame_size: {}", e);
+        }
+    } else {
+        gpu.set_follow_window(true);
+    }
 }
 
 // Those of them that change the game or the picture: a tape that is played has them too.
@@ -2115,7 +2128,11 @@ fn open_launcher_screen(window: &mut Window, settings: &settings::Settings, head
         let (wx, wy) = window.cursor();
         let (fx, fy) = gpu.window_to_frame(wx, wy);
         let act = m.update(keys, buttons, fx, fy, dt, gpu.width(), gpu.height(), settings, save_path.as_deref());
-        if act == menu::MenuAction::SettingsChanged && !headless {
+        let toggled = window.take_fullscreen_toggle();
+        if toggled {
+            settings.fullscreen = !window.fullscreen();
+        }
+        if (toggled || act == menu::MenuAction::SettingsChanged) && !headless {
             if window.fullscreen() != settings.fullscreen {
                 let _ = window.set_fullscreen(settings.fullscreen);
             }
@@ -2478,6 +2495,14 @@ fn open_session(
         if window.take_resized() {
             let (w, h) = window.size();
             gpu.note_window_size(w, h);
+        }
+        // Alt+Enter and F11: the menu's Display Mode from anywhere. The window goes back to the place it had.
+        if window.take_fullscreen_toggle() && !headless && play.is_none() {
+            settings.fullscreen = !window.fullscreen();
+            if let Err(e) = window.set_fullscreen(settings.fullscreen) {
+                eprintln!("worldvk: fullscreen: {}", e);
+            }
+            apply_frame_size(settings, &mut gpu);
         }
         for i in 0..resizes.len() {
             if resizes[i].0 == frame {

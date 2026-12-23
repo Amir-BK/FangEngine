@@ -79,7 +79,8 @@ What you run depends on the compiler that built it:
   zombies drawn as instances.
 - **A survival game** ([Survival](#survival)): search houses by day and hold out by night, with food, water, a bag, guns,
   doors that zombies beat down, sneaking, packs that call each other, public buildings to search, town squares, a 90 m sword memorial, and a map. It plays on an
-  island with beaches, cliffs and an ocean, rolling land, lakes, rivers and bridges.
+  island with beaches, cliffs and an ocean, rolling land, lakes, rivers and bridges. One swims in the sea and the lakes, and rowing boats and motor
+  boats lie at the shore ([docs/design/water.md](docs/design/water.md)).
 - **Dress the character:** clothes, hair, a hat and a backpack, from the settings menu or the console (`outfit`, `pack`, `hat`).
 - **Sound without recordings:** motors, tyres, steps, weather, guns and voices are synthesised from short text files in `sounds/`,
   each heard from where it is ([docs/design/audio.md](docs/design/audio.md)).
@@ -307,7 +308,8 @@ Add `--headless` to run the windowed path without showing a window (for tests).
 Run `bash tools/run-worldvk.sh --window` for a window (`--gpu` selects the D3D12 driver in WSL), or
 run the `worldvk` binary through the bridge like the others. See `fangvk/README.md`.
 On Windows without WSLg: `bash tools/build-vk-win.sh` in the WSL distro cross-compiles `build/worldvk.exe` (rustc, its own Win32 window,
-the GPU's `vulkan-1.dll`), and `tools\fly.cmd` opens the flight demo in a window; click in it to capture the mouse, Esc releases it.
+the GPU's `vulkan-1.dll`), and `tools\fly.cmd` opens the flight demo in a window; click in it to capture the mouse, Esc releases it, Alt+Enter or F11 switches full screen.
+Hold Alt to look around without turning: the run, the aim and the flight stick stay, and the view comes back when you let go.
 See "Native Windows build" in `fangvk/README.md`.
 In a browser with WebGPU: `bash tools/wsl.sh tools/build-web.sh`, then `tools\web.cmd`, opens the launcher and plays every mode in the page
 (rustc for WebAssembly, the same renderer over WebGPU, not proved). See "In a browser" in `fangvk/README.md`.
@@ -320,7 +322,7 @@ a Vulkan device. No code from either is used here.
 ### Organic towns
 
 Press `T` (or start with `FANG_ORGANIC=1`) and towns are regenerated with streets grown as curves
-instead of a grid. It is off by default and changes nothing while off.
+instead of a grid. It is off by default and changes nothing while off; Survival's island always has them, joined by its own roads (`FANG_ROADS=1`).
 
 ![An organic town on the Vulkan backend](docs/organic-town.png)
 
@@ -456,7 +458,7 @@ biplane stands on the apron: walk up, press `F` to board, and fly.
   every surface has a pattern (boards, bricks, shingles, corrugated tiles, asphalt, grass, bark) worked out
   in the shader from its place in the world, so there are still no texture files. The ground is
   shaded smoothly, and houses get eaves, chimneys, framed windows on all four sides and a porch. Near the camera
-  grass, flowers, ferns, reeds and dry tufts stand on the ground and sway in the wind, the trees have roots, ragged
+  dense grass (`FANG_VK_GRASS=0`: only tufts), flowers, ferns, reeds and dry tufts stand on the ground and sway in the wind, the trees have roots, ragged
   crowns and drooping pine tiers, and bushes grow among them (`world/worldlib/src/groundcover.rs`, `foliage.rs`). With it off every
   frame is exactly what it was, and the software renderer does not have it. Pictures: [a street](docs/top-street.jpg),
   [night](docs/look-night.jpg), [the crowd](docs/look-people.png), [from the air](docs/look-air.jpg), [clouds at sunset](docs/look-clouds.png). To try all of it on Windows:
@@ -483,7 +485,7 @@ biplane stands on the apron: walk up, press `F` to board, and fly.
 - **Weather** (in the richer look; `FANG_WEATHER=auto` or `clear`, `windy`, `rain`, `storm`, `snow`, `blizzard`; the console's `weather WORD`;
   `world/worldgen/src/weather.rs`, `world/worldlib/src/skies.rs`, `world/worldvk/src/weather.rs`, `docs/design/weather.md`): the
   world's own spells, a function of its seed, or one that is held. Rain wets the ground and fills puddles, snow settles and thaws, clouds
-  close, a storm brings lightning (`FANG_REDUCE_FLASHES=1`: a soft glow); above the clouds the sun shines. Rain hides and drowns out the
+  close, a storm brings lightning (`FANG_REDUCE_FLASHES=1`: a soft glow), and grass, bushes and trees bow in its gusts; above the clouds the sun shines. Rain hides and drowns out the
   player in survival. Without the switch every picture is as before.
 - **Distant trees** (`FANG_VK_TREES=1` with `FANG_VK_FAR=1`, off by default; `FANG_VK_TREES_KM`, default
   24, at most 32; `world/worldlib/src/farforest.rs`, `world/worldvk/src/trees.rs`,
@@ -518,6 +520,8 @@ biplane stands on the apron: walk up, press `F` to board, and fly.
   stand-ins live instead of 390,000, about 400 draw calls for the trees). A full 24 km is 31,800
   tiles: at two a frame and 60 frames a second the horizon takes 4.4 minutes to fill, nearest first
   (12 km: 1.1 minutes); in cruise about 94 tiles a second are wanted of the 120 there are.
+- **Real trees and landmarks beyond the chunks** (the same switch, with the richer look): the branching trees keep their leaves and
+  their shadows to 1.5 km (`FANG_VK_LEAF_KM`), and the sites' statue, towers and walls are drawn to 12 km (`world/worldvk/src/landmarks.rs`; `docs/design/forest.md`).
 - **Distant houses** (the same switch, `FANG_VK_TREES=1` with `FANG_VK_FAR=1`, out to 12 km, or to
   `FANG_VK_TREES_KM` up to 16 if that is set; `FANG_VK_HOUSES=0` leaves them out; `world/worldlib/src/farhouses.rs`, the
   same tile bookkeeping in `world/worldvk/src/trees.rs`, the house mode of
@@ -593,7 +597,9 @@ prisons, laboratories, fire lookouts, water towers, a rare nuclear station and o
 `tools/check-civic.sh` finds and builds each kind. Island mode (`worldgen/src/island.rs`, 10 km radius by default, with up to six small islands round it) surrounds the map
 with bays, cliffs, beaches, lagoons and endless ocean, and gives it hills of up to 130 m (`worldgen/src/upland.rs`) and no desert (what would be desert is temperate country); `FANG_ISLAND_KM=k` resizes it, `FANG_ISLAND=0` brings back the endless continent and
 `FANG_ISLAND=1` turns it on outside survival. `FANG_RIVERS=1` (with `FANG_RELIEF=1`; `tools\survive.cmd`, `tools\play.cmd` and the browser set it, `FANG_RIVERS=0` after them takes it back)
-gives the island rolling land, lakes at their own height, rivers and bridges ([docs/design/rolling-land.md](docs/design/rolling-land.md)). Design, keys and what is missing: [docs/design/survival.md](docs/design/survival.md).
+gives the island rolling land, lakes at their own height, rivers and bridges ([docs/design/rolling-land.md](docs/design/rolling-land.md)). `FANG_ROADS=1` (the same scripts set it,
+`FANG_ROADS=0` takes it back) joins its towns, airfields and landmarks by one network of curved highways, country roads, gravel roads and dirt tracks ([docs/design/roads.md](docs/design/roads.md)). `FANG_SEA=1` (the same scripts
+set it, `FANG_SEA=0` takes it back) makes the sea deep and all water clear, with surf, swimming and boats ([docs/design/water.md](docs/design/water.md)). Design, keys and what is missing: [docs/design/survival.md](docs/design/survival.md).
 
 ### Gamepad
 

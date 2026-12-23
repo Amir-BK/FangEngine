@@ -104,7 +104,7 @@ vec3 water(vec3 pos, vec3 w, vec3 view, vec3 l, float pixel) {
     float near = 1.0 - smoothstep(40.0, 200.0, length(v_rel));
     float in_water = depth - near * (3.2 * ragged * ragged + 1.2 * fine);
     float there = smoothstep(-0.3, 0.9 + min(10.0 * pixel, 2.0), in_water);
-    float sun = sun_shadow(pos, vec3(0.0, 1.0, 0.0), clamp(l.y, 0.0, 1.0)) * lk_cloud_shade(w, l);
+    float sun = sun_shadow(pos, vec3(0.0, 1.0, 0.0), clamp(l.y, 0.0, 1.0), 1.0) * lk_cloud_shade(w, l);
     vec3 up = vec3(0.0, 1.0, 0.0);
     vec3 bed = lk_water_bed(p, pixel);
     vec3 dry = bed * (lk_sun(l) * (max(l.y, 0.0) * sun) + lk_ambient(up));
@@ -175,6 +175,7 @@ void main() {
     float through = 0.0; // light that comes through from behind (leaves and blades against the sun)
     float inner = 0.0; // light scattered inside a crown
     float shaded = 1.0; // of the sunlight that the shadow maps let through
+    float outside = 1.0; // the share of the sun beyond their reach
     // along the wall (horizontal) and up it, or across a roof and down its slope
     vec2 flat_n = length(n.xz) > 0.02 ? normalize(n.xz) : vec2(1.0, 0.0);
     float along = dot(w.xz, vec2(-flat_n.y, flat_n.x));
@@ -231,6 +232,18 @@ void main() {
         float f = fract(up / 0.13);
         col *= 1.0 - s * 0.35 * smoothstep(0.12, 0.0, f);
         col *= 0.88 + 0.24 * lk_noise(vec2(along, up), 1.0);
+    } else if (mat == VERGE && v_normal.y > 0.03) {
+        // the shoulder of an asphalt road outside the towns: compacted gravel that frays into the ground beneath
+        int kind = int(v_normal.y * (127.0 / 8.0) + 0.5);
+        n = normalize(mix(face, vec3(0.0, 1.0, 0.0), 0.7));
+        col = sk_shoulder(w.xz, kind, foot);
+        float t = v_normal.x;
+        float ragged = t + 0.70 * (lk_noise(w.xz + 2.0, 8.0) - 0.5) * sk_seen(10.0, foot) + 0.60 * (lk_noise(w.xz + 6.0, 2.0) - 0.5);
+        col = mix(col, col * vec3(0.80, 0.72, 0.55), smoothstep(0.35, 0.85, ragged)); // earth towards the grass
+        float cover = 1.0 - smoothstep(0.60, 0.92, ragged);
+        float tone;
+        float stray = sk_stones(w.xz + 0.91, 16.0, 191, 0.30 * (1.0 - t), foot, tone);
+        gl_SampleMask[0] = sk_mask(max(cover, stray));
     } else if (mat == GROUND || mat == VERGE) {
         if (mat == VERGE) {
             // (nearly as flat ground: the two slopes that meet at a corner would otherwise light as a pit)
@@ -263,8 +276,18 @@ void main() {
         float angle = floor(v_color.g * 255.0 + 0.5) * (3.14159265 / 256.0);
         spec = 0.10;
         gloss = 12.0;
-        col = sk_asphalt(w.xz, (v_color.r * 255.0 - 127.5) / 0.65, vec2(cos(angle), sin(angle)), v_normal.x * 254.0, v_color.b, foot, spec, gloss);
-        spec = min(spec, 0.30); // (the road never glows)
+        int kind = int(v_normal.y * (127.0 / 8.0) + 0.5);
+        if (kind <= SK_PAVED) {
+            col = sk_asphalt(w.xz, (v_color.r * 255.0 - 127.5) / 0.65, vec2(cos(angle), sin(angle)), v_normal.x * 254.0, v_color.b, kind, v_normal.z, foot, spec, gloss);
+            spec = min(spec, 0.30); // (the road never glows)
+        } else {
+            float cover;
+            col = sk_loose(w.xz, (v_color.r * 255.0 - 127.5) / 0.65, vec2(cos(angle), sin(angle)), v_normal.x * 254.0, v_color.b, v_normal.z, kind, foot, spec, gloss, cover);
+            gl_SampleMask[0] = sk_mask(cover);
+            // (lit nearly as flat ground, and as soft as it in the rain)
+            n = normalize(mix(face, vec3(0.0, 1.0, 0.0), 0.7));
+            mat = VERGE;
+        }
     } else if (mat == KERB) {
         int kind = int(v_color.b * 255.0 + 0.5);
         float first = (v_color.r * 255.0 - 127.5) / 0.65; // (stored times 0.65: street.rs, ACROSS)
@@ -352,7 +375,9 @@ void main() {
         through = 0.30;
         inner = 0.75;
         // a crown shades itself: the leaves near by do so in the shadow maps, the stand-in's smooth faces have to be told
+        // (so do leaves out of the maps' reach)
         shaded = mat == FARCROWN ? FAR_SUN : 1.0;
+        outside = mat == CROWN ? FAR_SUN : 1.0;
     } else if (mat == WOOD) {
         float k = floor(along / 0.09);
         float f = fract(along / 0.09);
@@ -423,7 +448,7 @@ void main() {
     float diff = clamp((nl + wrap) / (1.0 + wrap), 0.0, 1.0);
     float sun = 0.0;
     if (diff > 0.0) {
-        sun = shaded * sun_shadow(pos, gn, clamp(dot(gn, l), 0.0, 1.0)) * lk_cloud_shade(w, l);
+        sun = shaded * sun_shadow(pos, gn, clamp(dot(gn, l), 0.0, 1.0), outside) * lk_cloud_shade(w, l);
 #ifdef LK_TIME
         sun = nt_sun(sun, w, l, indoor);
 #endif

@@ -394,7 +394,7 @@ pub fn build_with(seed: &Seed, cache: &mut Cache, look: &Look, pal: &Pal, cx: i3
     town::add_organic_roads(&mut b, &ctx, pal, &ch.rn, &mut lift, cx, cy, detail);
     let mut obs: Vec<Obstacle> = Vec::new();
     if !ctx.fresh.none {
-        crate::bridge::add(&mut b, &ctx, pal, &ch.hn, &ch.rn, &mut obs, ox, oy, detail);
+        crate::bridge::add(&mut b, &ctx, pal, &ch.hn, &ch.rn, &mut lift, &mut obs, ox, oy, detail);
     }
     if houses && detail {
         town::openable_lots(&ctx, cx, cy, &mut ch.lots);
@@ -403,6 +403,7 @@ pub fn build_with(seed: &Seed, cache: &mut Cache, look: &Look, pal: &Pal, cx: i3
     }
     let ask = Ask { houses: houses, inner: ch.inner, plans: plans, doors: doors };
     airfield::add_airfields(&mut b, &ctx, pal, &ch.hn, &mut lift, &mut obs, cx, cy, &ask, &mut ch.open);
+    crate::airbase::add(&mut b, &ctx, pal, &ch.hn, &mut lift, &mut obs, &mut ch.lamps, cx, cy, detail, &ask, &mut ch.open);
     if let Some(site) = ctx.site {
         crate::outposts::add(&mut b, &mut obs, &mut lift, site, pal, cx, cy);
     }

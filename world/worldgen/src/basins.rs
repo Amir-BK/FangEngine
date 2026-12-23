@@ -103,10 +103,11 @@ impl Basins {
     pub fn build(seed: &Seed, organic: bool, air: bool) -> Basins {
         let mut s = *seed;
         s.civic = true;
+        s.roads = false;
         let mut cache = Cache::new();
         cache.towns.organic = organic;
         cache.air.on = air;
-        let dry = dry_ground(&s, &mut cache);
+        let dry = dry_ground(&s, &mut cache, &mut Vec::new());
         Basins::on(&s, &mut cache, &dry)
     }
 

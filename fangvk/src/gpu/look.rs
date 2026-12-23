@@ -69,6 +69,8 @@ pub struct Look {
     pub on: bool,
     pub(super) origin: [f32; 2], // where the renderer's origin is in the world, repeating every 4096 units (Gpu::look_origin)
     pub(super) time: f32, // seconds, repeating (Gpu::look_time)
+    pub(super) wind: f32, // the wind of the weather as shaders/wind.glsl reads it, 0 without (Gpu::look_wind) ...
+    blown: [f32; 2], // ... and the renderer's origin less the way it has come, repeating as `origin` does
     cmd: VkCommandBuffer,
     set_layout: u64,
     layout: u64,
@@ -109,11 +111,18 @@ pub struct Look {
 }
 
 impl Look {
+    // Where the plants' shaders take the renderer's origin to be: with the weather's wind the pattern of its gusts has moved on.
+    pub(super) fn wind_at(&self) -> [f32; 2] {
+        if self.wind > 0.0 { self.blown } else { self.origin }
+    }
+
     pub fn off() -> Look {
         Look {
             on: false,
             origin: [0.0; 2],
             time: 0.0,
+            wind: 0.0,
+            blown: [0.0; 2],
             cmd: 0,
             set_layout: 0,
             layout: 0,
@@ -194,6 +203,23 @@ impl Gpu {
     pub fn look_origin(&mut self, x: f64, z: f64) {
         let p = 4096.0f64;
         self.look.origin = [(x - (x / p).floor() * p) as f32, (z - (z / p).floor() * p) as f32];
+    }
+
+    // The wind of the weather for what grows (shaders/wind.glsl): its direction (x and z) times its strength, about 1 in a storm's gusts, and
+    // `at`, the renderer's origin in the world less the way the wind has come so far, renderer units. None: the small sway without weather.
+    // Call before begin_frame.
+    pub fn look_wind(&mut self, wind: Option<([f32; 2], [f64; 2])>) {
+        match wind {
+            Some((blow, at)) => {
+                let p = 4096.0f64;
+                self.look.blown = [(at[0] - (at[0] / p).floor() * p) as f32, (at[1] - (at[1] / p).floor() * p) as f32];
+                // two numbers of twelve bits in one float, which holds 24 exactly; wind.glsl has the same 1.5
+                let a = ((blow[0] / 1.5).max(-1.0).min(1.0) * 2047.0 + 2047.5).floor();
+                let b = ((blow[1] / 1.5).max(-1.0).min(1.0) * 2047.0 + 2047.5).floor();
+                self.look.wind = a * 4096.0 + b + 1.0;
+            }
+            None => self.look.wind = 0.0,
+        }
     }
 
     // The time for what moves in the look (the water), seconds. It repeats every 65536: the wave speeds in look.glsl are whole
@@ -945,17 +971,22 @@ impl Gpu {
     // Draws one kind of plant: the mesh `shape` (upload_mesh) once for every instance of `batch` (upload_trees, whose records
     // shaders/plant.vert reads its own way), placed by `offset`. `time` (seconds) moves the wind; the plants have shrunk to nothing
     // `end` renderer units from the eye. Only with the look on; false if nothing was drawn.
-    pub fn draw_plants(&mut self, shape: MeshId, batch: MeshId, offset: Vec3, time: f32, end: f32) -> bool {
+    // `bends` false: the wind of the weather leaves them alone (stones). Of the records `most` are
+    // drawn, from `first` on; `part` is the middle and the radius of the sphere they stand in if that is not the whole batch's.
+    pub fn draw_plants(&mut self, shape: MeshId, batch: MeshId, offset: Vec3, time: f32, end: f32, bends: bool, first: u32, most: u32, part: Option<(Vec3, f32)>) -> bool {
         if !self.look.on || !self.in_frame || shape >= self.meshes.len() || batch >= self.meshes.len() || !self.meshes[shape].live || !self.meshes[batch].live {
             return false;
         }
-        let count = self.meshes[batch].vertices;
+        let count = if first < self.meshes[batch].vertices { (self.meshes[batch].vertices - first).min(most) } else { 0 };
         let verts = self.meshes[shape].vertices;
         if count == 0 || verts == 0 {
             return false;
         }
-        let center = self.meshes[batch].center + offset;
-        if !self.visible(center, self.meshes[batch].radius) {
+        let (middle, radius) = match part {
+            Some(p) => p,
+            None => (self.meshes[batch].center, self.meshes[batch].radius),
+        };
+        if !self.visible(middle + offset, radius) {
             self.stats.culled += 1;
             return false;
         }
@@ -965,15 +996,17 @@ impl Gpu {
         pc[16] = offset.x;
         pc[17] = offset.y;
         pc[18] = offset.z;
+        let at = self.look.wind_at();
+        pc[27] = if bends { self.look.wind } else { 0.0 };
         pc[28] = time;
-        pc[29] = self.look.origin[0];
-        pc[30] = self.look.origin[1];
+        pc[29] = at[0];
+        pc[30] = at[1];
         pc[31] = end;
         // SAFETY: recording; pc is FRAME_PUSH_BYTES long
         unsafe { vkCmdPushConstants(self.cmd, self.layout, SHADER_STAGE_VERTEX_BIT | SHADER_STAGE_FRAGMENT_BIT, 0, FRAME_PUSH_BYTES, pc.as_ptr() as *const u8) };
-        let offs: [u64; 2] = [self.meshes[shape].offset, self.meshes[batch].offset];
+        let offs: [u64; 2] = [self.meshes[shape].offset, self.meshes[batch].offset + (first as u64) * (std::mem::size_of::<crate::mesh::TreeInstance>() as u64)];
         let bufs: [u64; 2] = [self.meshes[shape].buffer, self.meshes[batch].buffer];
-        // SAFETY: recording with the plant pipeline bound; binding 0 holds `verts` vertices (the shape), binding 1 `count` records
+        // SAFETY: recording with the plant pipeline bound; binding 0 holds `verts` vertices (the shape), binding 1 `count` records from `first` on
         unsafe {
             vkCmdBindVertexBuffers(self.cmd, 0, 2, bufs.as_ptr(), offs.as_ptr());
             vkCmdDraw(self.cmd, verts, count, 0, 0);
@@ -1118,6 +1151,7 @@ impl Gpu {
                     if map != i {
                         continue;
                     }
+                    pc[27] = self.look.wind;
                     for k in 0..4 {
                         pc[28 + k] = wind[k];
                     }

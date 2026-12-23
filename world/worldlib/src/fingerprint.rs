@@ -83,6 +83,9 @@ fn chunks(g: &Game) -> u64 {
     let mut m = Mix::new();
     m.int(w.seed_idx as i64);
     m.flag(w.organic);
+    if w.seed.laid() {
+        m.int(1); // (nothing without it, so that older tapes keep their marks)
+    }
     m.int(w.radius as i64);
     m.int(w.edits_stamp as i64);
     for c in w.slots.iter() {

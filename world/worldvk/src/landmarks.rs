@@ -1,0 +1,140 @@
+// worldvk::landmarks - what stands in the yards of the country's sites (worldlib's outposts.rs: the sword memorial, water towers, cooling
+// towers, a compound's walls and watchtowers), seen from beyond the chunks. It is the chunks' own geometry, made by the same function, a
+// piece for each chunk, and a piece is drawn exactly while its chunk is not: so nothing appears or changes on the way there. The buildings
+// of a site are the distant houses' (worldlib's farhouses.rs), whose tiles (trees.rs, kind 1) also say which sites are near enough;
+// an island with its own roads (worldgen's isleroads.rs) knows all of its sites from the start.
+
+use fang::math::Vec3;
+use fangvk::gpu::{Gpu, MeshId};
+use fangvk::mesh::{push_batch, TreeInstance, Vertex};
+use worldgen::outposts::Site;
+use worldlib::farmap::Layer;
+use worldlib::game::Game;
+use worldlib::outposts;
+
+use crate::fail;
+use crate::trees::{chunk_drawn, TreeField};
+
+// A piece is drawn up to so many times its radius away: there it is some 6 pixels wide.
+const FAR: f32 = 300.0;
+
+struct Piece {
+    cx: i32,
+    cy: i32,
+    mesh: MeshId,
+    mid: Vec3, // its middle from its chunk's corner, renderer units
+    radius: f32,
+}
+
+struct Landmark {
+    site: Site,
+    record: MeshId, // its floor and how far the far ground is above that (tree.vert's landmark mode)
+    pieces: Vec<Piece>,
+}
+
+pub struct Landmarks {
+    made: Vec<Landmark>,
+    verts: Vec<Vertex>,
+}
+
+fn same(a: &Site, b: &Site) -> bool {
+    a.kind == b.kind && a.x == b.x && a.y == b.y && a.z == b.z
+}
+
+// How far the far map's ground rises above the site's floor, game units.
+fn rise(s: &Site, layer: &Layer) -> f64 {
+    let mut most = 0.0f64;
+    for j in -2..3 {
+        for i in -2..3 {
+            let (x, y) = (s.x + (i as f64) * 0.5 * s.half, s.y + (j as f64) * 0.5 * s.half);
+            if let Some(g) = layer.ground_at(x, y) {
+                most = most.max(g.h - s.z);
+            }
+        }
+    }
+    most
+}
+
+impl Landmarks {
+    pub fn new() -> Landmarks {
+        Landmarks { made: Vec::new(), verts: Vec::new() }
+    }
+
+    fn make(&mut self, gpu: &mut Gpu, game: &Game, layer: &Layer, s: Site) {
+        let gap = rise(&s, layer).ceil().min(65535.0) as u16;
+        let floor = s.z.max(0.0).min(65535.0) as u16;
+        let at = [TreeInstance { pos: [gap, 0, floor, 0], tint: [0, 0, 0, 0] }];
+        let record = match gpu.upload_trees(&at, Vec3::ZERO, 0.0) {
+            Ok(m) => m,
+            Err(e) => fail("cannot upload a landmark", e),
+        };
+        let mut l = Landmark { site: s, record: record, pieces: Vec::new() };
+        for p in outposts::pieces(s, &game.world.pal).iter() {
+            self.verts.clear();
+            push_batch(&p.batch, &mut self.verts);
+            match gpu.upload_mesh(&self.verts) {
+                Ok(m) => {
+                    let (mid, radius) = gpu.mesh_sphere(m);
+                    l.pieces.push(Piece { cx: p.cx, cy: p.cy, mesh: m, mid: mid, radius: radius });
+                }
+                Err(e) => fail("cannot upload a landmark", e),
+            }
+        }
+        self.made.push(l);
+    }
+
+    // Between frames, after the houses' tiles: lets go of the sites that are out of range and makes the missing ones, one a frame (all of
+    // them while the host fills the view).
+    pub fn update(&mut self, gpu: &mut Gpu, game: &Game, houses: &TreeField, layer: &Layer, fill: bool) {
+        let mut sites: Vec<Site> = Vec::new();
+        match game.world.cache.laid(&game.world.seed) {
+            Some(net) => {
+                for i in 0..net.sites.len() {
+                    let s = net.sites[i].2;
+                    if layer.ground_at(s.x, s.y).is_some() {
+                        sites.push(s);
+                    }
+                }
+            }
+            None => sites.extend(houses.sites.iter()),
+        }
+        let mut k = 0;
+        while k < self.made.len() {
+            let s = self.made[k].site;
+            if sites.iter().any(|t| same(t, &s)) {
+                k += 1;
+                continue;
+            }
+            let l = self.made.swap_remove(k);
+            gpu.release_mesh(l.record);
+            for p in l.pieces.iter() {
+                gpu.release_mesh(p.mesh);
+            }
+        }
+        for s in sites.iter() {
+            if self.made.iter().any(|l| same(&l.site, s)) {
+                continue;
+            }
+            self.make(gpu, game, layer, *s);
+            if !fill {
+                break;
+            }
+        }
+    }
+
+    pub fn draw(&self, gpu: &mut Gpu, game: &Game, ring: f32) {
+        for l in self.made.iter() {
+            for p in l.pieces.iter() {
+                if chunk_drawn(game, p.cx, p.cy) {
+                    continue;
+                }
+                let off = Vec3::new((((p.cx as f64) * 1000.0 - game.ox) * 0.01) as f32, 0.0, (((p.cy as f64) * 1000.0 - game.oy) * 0.01) as f32);
+                let to = off + p.mid - game.cam_pos;
+                if to.x * to.x + to.z * to.z > FAR * FAR * p.radius * p.radius {
+                    continue;
+                }
+                gpu.draw_landmark(p.mesh, l.record, off, ring);
+            }
+        }
+    }
+}

@@ -264,7 +264,7 @@ void main() {
 #ifdef THROUGH
     out_color = vec4(mix(wet_shown, keep_shown * wet_shown, there), 1.0);
 #else
-    float sun = sun_shadow(pos, vec3(0.0, 1.0, 0.0), clamp(l.y, 0.0, 1.0)) * lk_cloud_shade(w, l);
+    float sun = sun_shadow(pos, vec3(0.0, 1.0, 0.0), clamp(l.y, 0.0, 1.0), 1.0) * lk_cloud_shade(w, l);
     vec3 up = vec3(0.0, 1.0, 0.0);
     vec3 falls = lk_sun(l) * (max(l.y, 0.0) * sun) + lk_ambient(up);
     vec3 r = reflect(view, n);

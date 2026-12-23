@@ -1,5 +1,5 @@
-// How much of the sun reaches the point: the finest shadow map it is inside, nine taps of the hardware's 2 x 2 filter.
-float sun_shadow(vec3 pos, vec3 n, float nl) {
+// How much of the sun reaches the point: the finest shadow map it is inside, nine taps of the hardware's 2 x 2 filter; `outside` beyond them all.
+float sun_shadow(vec3 pos, vec3 n, float nl, float outside) {
     for (int i = 0; i < 4; i++) {
         vec3 p = pos + n * (lk.texel[i] * (1.0 + 2.0 * (1.0 - nl)));
         vec3 s = (lk.cascade[i] * vec4(p, 1.0)).xyz;
@@ -17,7 +17,7 @@ float sun_shadow(vec3 pos, vec3 n, float nl) {
             }
         }
         sum /= 9.0;
-        return i == 3 ? mix(sum, 1.0, smoothstep(0.42, 0.492, m)) : sum;
+        return i == 3 ? mix(sum, outside, smoothstep(0.42, 0.492, m)) : sum;
     }
-    return 1.0;
+    return outside;
 }

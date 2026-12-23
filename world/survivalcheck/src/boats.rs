@@ -17,7 +17,7 @@ fn game() -> Game {
     let mut g = Game::with_options(6, true, true, true);
     g.set_island(island::DEFAULT_RADIUS);
     g.set_sea(true);
-    g.set_rivers(true);
+    g.set_roads(true); // as the scripts start it
     g.enable_survival();
     g
 }

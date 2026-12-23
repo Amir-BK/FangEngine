@@ -4,11 +4,13 @@
 //
 // Two things leave this file. `Air`: what the weather does to the light of the hour (daylight.rs sends it on to every shader of the look, see
 // fangvk's weather.glsl) and to the clouds. And the rain and snow in the air: streaks and flakes in two boxes round the camera, a small dense one and a
-// wide one. Each has a place of its own in the box, which repeats through the world and falls with the wind, so where it is depends on the game's
-// time alone and not on the way the camera went. None is drawn under a roof.
+// wide one. Each has a place of its own in the box, which repeats through the world and falls with the wind. None is drawn under a roof.
+// The air goes along with a camera that moves: a drop falls at 9 m/s and a flake at 1.3, so to somebody who runs all of it would come straight
+// at the eye, a tunnel instead of weather. What is left of the camera's own way grows with the logarithm of its speed (`own_way`), and the
+// streaks show the way the drops really go on the screen. Rain comes in sheets that the wind drives over the land (`sheet`).
 
 use fang::color::Color;
-use fang::math::{cos, exp2, sin, Vec3};
+use fang::math::{cos, exp2, log2, sin, Vec3};
 use fang::rng::Rng;
 use fangvk::gpu::Gpu;
 use flightlib::model::CameraKind;
@@ -26,13 +28,17 @@ const SNOWFLAKE: i8 = 95;
 // The boxes: half their width and half their height, renderer units (3 m).
 const NEAR: [f32; 2] = [3.2, 2.4];
 const WIDE: [f32; 2] = [13.0, 8.0];
-const DROPS: [usize; 2] = [700, 2400]; // at full rain, in each
+const DROPS: [usize; 2] = [900, 3200]; // at full rain, in each; the gaps between the sheets take about a quarter of them
 const STORM_MORE: f32 = 0.6; // so many more of them in a full storm
-const FLAKES: [usize; 2] = [900, 2600]; // at full snow
+const FLAKES: [usize; 2] = [1000, 3200]; // at full snow
 const BLIZZARD_MORE: f32 = 0.7;
-const MOST: usize = 4600; // in a box
+const MOST: usize = 5500; // in a box
 const RAIN_FALLS: f32 = 3.0; // units a second (9 m/s)
 const SNOW_FALLS: f32 = 0.42;
+const OWN_RAIN: f32 = 0.35; // units a second: up to about here the camera's own way counts in full (own_way)
+const OWN_SNOW: f32 = 0.09;
+const SETTLE: f32 = 0.12; // seconds in which half of a change of the camera's speed is felt: a turn of the head does not whip the rain about
+const GUSTS_GO: f64 = 4.0; // units a second that sheets of rain, and the gusts in the plants, move at full wind
 const SHUTTER: f32 = 0.11; // seconds of its way that a streak shows
 const LONGEST: f32 = 1.3; // units
 const ASIDE: f32 = 0.8; // more than half the longest streak reaches back into the picture
@@ -164,14 +170,35 @@ pub struct Weather {
     gone: [f64; 3],      // how far the rain has come since the start, renderer units: with the wind and down
     drift: [f64; 3],     // the same for snow
     eye: [f64; 3],       // the camera at the last frame, world, renderer units
-    moves: Vec3,         // units a second
+    moves: Vec3,         // its speed, units a second, eased
+    blown: [f64; 2],     // how far the wind has come since the start, renderer units, east and south
     verts: Vec<Vertex>,
     roofs: Vec<Obstacle>,
     near: Vec<Obstacle>,
     pub cloud_pace: f64, // how much faster than on a fair day the clouds go
     pub brought: bool,   // the time of day is on for the weather's sake alone
     pub closed: f32,     // how far they close the sky
-    pub wind: f32,       // how hard it blows, 0 to 1
+    pub force: f32,      // how hard the wind blows, 0 to 1 (Gpu::look_sea)
+}
+
+// What is left of the camera's own speed `v` for what falls past it: the same direction, all of it up to about `whole` units a second, and beyond
+// that its logarithm. Somebody who runs sees the rain lean against them, and a flier more so, and it still falls.
+fn own_way(v: Vec3, whole: f32) -> Vec3 {
+    let l = v.length();
+    if l < 1.0e-4 {
+        return Vec3::ZERO;
+    }
+    v * (whole * log2(1.0 + l / whole) * 0.6931472 / l)
+}
+
+const SHEETS: f64 = 640.0; // units: the sheets repeat, a whole number of waves of each of the two below
+
+// How thick the rain is at a place among the sheets, as the share of the drops that fall there.
+fn sheet(x: f32, z: f32) -> f32 {
+    let k = 6.2831853 / SHEETS as f32;
+    let a = sin(k * (21.0 * x + 13.0 * z));
+    let b = sin(k * (-17.0 * x + 32.0 * z) + 0.8 * a);
+    0.74 + 0.30 * a + 0.22 * b
 }
 
 fn part(x: f64) -> f32 {
@@ -271,13 +298,14 @@ impl Weather {
             drift: [0.0; 3],
             eye: [0.0; 3],
             moves: Vec3::ZERO,
+            blown: [0.0; 2],
             verts: Vec::new(),
             roofs: Vec::new(),
             near: Vec::new(),
             cloud_pace: 1.0,
             brought: false,
             closed: 0.0,
-            wind: 0.0,
+            force: 0.0,
         }
     }
 
@@ -288,28 +316,48 @@ impl Weather {
             None => {
                 self.cloud_pace = 1.0;
                 self.closed = 0.0;
-                self.wind = 0.0;
+                self.force = 0.0;
                 return None;
             }
         };
         let air = Air::new(s, self.gentle, game.cam_pos.y);
         let step = dt as f64;
         let (rain, snow) = falls(s, &air);
-        for i in 0..3 {
-            let r = if i == 0 { rain.x } else if i == 1 { rain.y } else { rain.z };
-            let f = if i == 0 { snow.x } else if i == 1 { snow.y } else { snow.z };
-            self.gone[i] += r as f64 * step;
-            self.drift[i] += f as f64 * step;
-        }
         let eye = [game.ox * 0.01 + game.cam_pos.x as f64, game.cam_pos.y as f64, game.oy * 0.01 + game.cam_pos.z as f64];
-        let d = Vec3::new((eye[0] - self.eye[0]) as f32, (eye[1] - self.eye[1]) as f32, (eye[2] - self.eye[2]) as f32);
+        let mut d = Vec3::new((eye[0] - self.eye[0]) as f32, (eye[1] - self.eye[1]) as f32, (eye[2] - self.eye[2]) as f32);
         // a camera that jumps does not fly
-        self.moves = if dt > 1.0e-4 && d.length() < 60.0 * dt { d * (1.0 / dt) } else { Vec3::ZERO };
+        if dt <= 1.0e-4 || d.length() >= 60.0 * dt {
+            d = Vec3::ZERO;
+        }
+        if dt > 1.0e-4 {
+            self.moves = self.moves + (d * (1.0 / dt) - self.moves) * (1.0 - exp2(-dt / SETTLE));
+        }
+        // the air goes along with the camera, but for what is left of its own way
+        let rain = rain * dt + d - own_way(self.moves, OWN_RAIN) * dt;
+        let snow = snow * dt + d - own_way(self.moves, OWN_SNOW) * dt;
+        for i in 0..3 {
+            self.gone[i] += (if i == 0 { rain.x } else if i == 1 { rain.y } else { rain.z }) as f64;
+            self.drift[i] += (if i == 0 { snow.x } else if i == 1 { snow.y } else { snow.z }) as f64;
+        }
+        let a = s.wind.dir as f32;
+        self.blown[0] += cos(a) as f64 * s.blow * GUSTS_GO * step;
+        self.blown[1] += sin(a) as f64 * s.blow * GUSTS_GO * step;
         self.eye = eye;
         self.cloud_pace = 1.0 + 3.0 * (s.wind.strength - 0.3).max(0.0);
         self.closed = air.closed;
-        self.wind = s.wind.strength as f32;
+        self.force = s.wind.strength as f32;
         Some(air)
+    }
+
+    // The wind for what grows, as Gpu::look_wind wants it.
+    pub fn wind(&self, game: &Game) -> Option<([f32; 2], [f64; 2])> {
+        let s = match &game.skies {
+            Some(s) => s,
+            None => return None,
+        };
+        let a = s.wind.dir as f32;
+        let blow = s.blow as f32;
+        Some(([cos(a) * blow, sin(a) * blow], [game.ox * 0.01 - self.blown[0], game.oy * 0.01 - self.blown[1]]))
     }
 
     // After everything opaque and the clouds: the rain, the snow and a bolt.
@@ -366,10 +414,15 @@ impl Weather {
         let cam = game.cam_pos;
         let ahead = game.cam_orient.rotate(Vec3::new(0.0, 0.0, -1.0));
         // what the eye sees of the way it falls while the picture is taken
-        let mut way = (falls - self.moves) * if snow { 0.018 } else { SHUTTER };
+        let mut way = if snow { (falls - own_way(self.moves, OWN_SNOW)) * 0.018 } else { (falls - own_way(self.moves, OWN_RAIN)) * SHUTTER };
         let long = way.length();
         if long > LONGEST {
             way = way * (LONGEST / long);
+        }
+        // the camera's place over the sheets of rain, which repeat every SHEETS
+        let mut over = [0.0f32; 2];
+        for i in 0..2 {
+            over[i] = part((self.eye[2 * i] - self.blown[i]) / SHEETS) * SHEETS as f32;
         }
         let clock = game.seconds - (game.seconds / 6283.185307179586).floor() * 6283.185307179586;
         for i in 0..n.min(self.base.len()) {
@@ -389,7 +442,11 @@ impl Weather {
             }
             let d = rel.length();
             // they thin out towards the edge of the box, so that none comes or goes at once; the wide box leaves the middle to the small one
-            let edge = 1.0 - smooth(0.75, 1.0, (rel.x.abs().max(rel.z.abs()) / half[0]).max(rel.y.abs() / half[1]));
+            let mut edge = 1.0 - smooth(0.75, 1.0, (rel.x.abs().max(rel.z.abs()) / half[0]).max(rel.y.abs() / half[1]));
+            if !snow {
+                let q = p[3] * 61.0;
+                edge *= ((sheet(over[0] + rel.x, over[1] + rel.z) - q + q.floor()) * 6.0).max(0.0).min(1.0);
+            }
             let from = if closed { CABIN } else if b == 0 { LENS } else { NEAR[0] * 0.6 };
             if edge <= 0.02 || d < from {
                 continue;

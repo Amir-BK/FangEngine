@@ -36,7 +36,7 @@ use worldgen::biome::{biome_weights, field_weights, DESERT, SWAMP, TEMPERATE};
 use worldgen::edits;
 use worldgen::hash::{roll, Seed};
 use worldgen::noise::{exp, smooth, soft_min};
-use worldgen::organic::{lot_pad, rpad_distance, town_gates, OGate};
+use worldgen::organic::{lot_near, lot_pad, rpad_distance, town_gates, OGate};
 use worldgen::relief;
 use worldgen::roads::{build_lattice, dir_x, dir_y, floor_div, lot_at, organic_radius, region_of, town_at, Lattice, Lot, Town, TownCache, FOOTPRINT_EXTRA, OMT, OMT_F};
 use worldgen::terrain::{Fresh, altitude_at, has_hills, hills_raw, pad_distance, rect_distance, spawn_mask, Cache, BANK, FLAT_ROAD, FLAT_WATER, GUARD, HILL_CAP, NODE, REACH, TOUCH_BANK};
@@ -47,7 +47,7 @@ use worldgen::zones::{chunk_biome, forest_chunk, lake_with, lakes_near, spot_bio
 use crate::chunk::{surf, WATER_Y};
 use crate::farmap::Layer;
 use crate::gfx::Pal;
-use crate::grove;
+use crate::grove::{self, GroveTree};
 use crate::scatter::{cactus_chance, cactus_height, CACTUS_MOST, far_colour, may_stand, placed_cell, placed_tree, spot_of, steep_at, too_wet, tree_line, ROAD_CLEAR, STAND_IN_LIFT};
 
 pub const TILE_CHUNKS: i32 = 8;
@@ -198,10 +198,27 @@ pub fn lakes_ready(seed: &Seed, cache: &mut Cache, tx: i32, ty: i32, may_make: &
 
 // The stand-ins of tile (tx, ty) for a band, appended to `out` (which is cleared first).
 pub fn build_tile(seed: &Seed, cache: &mut Cache, layer: &Layer, pal: &Pal, tx: i32, ty: i32, band: i32, organic: bool, clear_air: bool, out: &mut Vec<TreeInst>) {
+    let mut woods: Vec<FarTree> = Vec::new();
+    build_woods(seed, cache, layer, pal, tx, ty, band, organic, clear_air, out, &mut woods);
+}
+
+// A branching tree beyond the chunks as the chunk would list it (x and y from the tile's corner, on the far map's ground), and its rank
+// (0 to 1: how early it goes with the distance). Only the tiles of the bands up to WOODS_BAND list them.
+pub const WOODS_BAND: i32 = 1;
+
+#[derive(Clone, Copy)]
+pub struct FarTree {
+    pub tree: GroveTree,
+    pub rank: f32,
+}
+
+// build_tile, and into `woods` (cleared first) the branching trees themselves, which are drawn with their leaves some way beyond the chunks.
+pub fn build_woods(seed: &Seed, cache: &mut Cache, layer: &Layer, pal: &Pal, tx: i32, ty: i32, band: i32, organic: bool, clear_air: bool, out: &mut Vec<TreeInst>, woods: &mut Vec<FarTree>) {
     out.clear();
-    generated(seed, cache, layer, pal, tx, ty, band, organic, clear_air, out);
+    woods.clear();
+    generated(seed, cache, layer, pal, tx, ty, band, organic, clear_air, out, woods);
     if cache.edits.places.len() > 0 {
-        placed(seed, cache, layer, pal, tx, ty, band, out);
+        placed(seed, cache, layer, pal, tx, ty, band, out, woods);
     }
 }
 
@@ -249,7 +266,7 @@ fn cactus_stand_in(pal: &Pal, x: f64, y: f64, ox: f64, oy: f64, ground: f64, hei
 
 // The trees an edit file places in the tile (by their own place alone), thinned and enlarged by the band as the others are, by a hash of
 // their place; band 0 holds all.
-fn placed(seed: &Seed, cache: &mut Cache, layer: &Layer, pal: &Pal, tx: i32, ty: i32, band: i32, out: &mut Vec<TreeInst>) {
+fn placed(seed: &Seed, cache: &mut Cache, layer: &Layer, pal: &Pal, tx: i32, ty: i32, band: i32, out: &mut Vec<TreeInst>, woods: &mut Vec<FarTree>) {
     let keep_b = band_keep(band);
     let scale = band_scale(band);
     let ox = (tx as f64) * TILE_GU;
@@ -302,6 +319,9 @@ fn placed(seed: &Seed, cache: &mut Cache, layer: &Layer, pal: &Pal, tx: i32, ty:
         if pal.forest {
             let col = grove::crown_colour(pal, &ts, kind, gx, gy);
             out.push(tall_stand_in(p.x, p.y, ox, oy, g.h, th, grove::spread_of(&ts), kind, roll(gx, gy, 63), col, roll(gx, gy, 29)));
+            if band <= WOODS_BAND {
+                woods.push(FarTree { tree: grove::tree(pal, &ts, kind, th, p.x - ox, p.y - oy, g.h, gx, gy), rank: roll(gx, gy, 63) as f32 });
+            }
         } else {
             out.push(stand_in(p.x, p.y, ox, oy, g.h, th * scale, ratio, col, roll(gx, gy, 29)));
         }
@@ -309,7 +329,7 @@ fn placed(seed: &Seed, cache: &mut Cache, layer: &Layer, pal: &Pal, tx: i32, ty:
 }
 
 // The stand-ins of the seed's own trees, less those an edit file removes.
-fn generated(seed: &Seed, cache: &mut Cache, layer: &Layer, pal: &Pal, tx: i32, ty: i32, band: i32, organic: bool, clear_air: bool, out: &mut Vec<TreeInst>) {
+fn generated(seed: &Seed, cache: &mut Cache, layer: &Layer, pal: &Pal, tx: i32, ty: i32, band: i32, organic: bool, clear_air: bool, out: &mut Vec<TreeInst>, woods: &mut Vec<FarTree>) {
     let keep_b = band_keep(band);
     let scale = band_scale(band);
     let ox = (tx as f64) * TILE_GU;
@@ -489,6 +509,9 @@ fn generated(seed: &Seed, cache: &mut Cache, layer: &Layer, pal: &Pal, tx: i32, 
             if pal.forest {
                 let col = grove::crown_colour(pal, &ts, kind, gx, gy);
                 out.push(tall_stand_in(x, y, ox, oy, g.h, height / scale, grove::spread_of(&ts), kind, rt / p, col, roll(gx, gy, 29)));
+                if band <= WOODS_BAND {
+                    woods.push(FarTree { tree: grove::tree(pal, &ts, kind, height / scale, x - ox, y - oy, g.h, gx, gy), rank: (rt / p) as f32 });
+                }
                 continue;
             }
             out.push(stand_in(x, y, ox, oy, g.h, height, ratio, col, roll(gx, gy, 29)));
@@ -641,6 +664,10 @@ impl TileGround {
             if ddx * ddx + ddy * ddy >= r * r {
                 continue;
             }
+            if !plans && seed.laid() {
+                g.closed.push(t);
+                continue;
+            }
             if !plans {
                 // the stubs that join the lattice's roads to the town need no plan
                 let gates = town_gates(seed, &t, organic_radius(&t));
@@ -660,17 +687,34 @@ impl TileGround {
                 g.add_stub(&plan.gates[m]);
             }
             for m in 0..plan.lots.len() {
-                let p = lot_pad(&plan.lots[m]);
-                let h = (p[4] * p[4] + p[5] * p[5]).sqrt() + BANK;
-                let c = chunks_of(ox, oy, p[0] - h, p[1] - h, p[0] + h, p[1] + h);
-                for j in c[1]..(c[3] + 1) {
-                    for i in c[0]..(c[2] + 1) {
-                        g.rpads[(j * TILE_CHUNKS + i) as usize].push(p);
-                    }
+                g.add_pad(lot_pad(&plan.lots[m]));
+            }
+        }
+        // the roads between them, and the houses there, of an island that has its own (isleroads.rs)
+        if let Some(net) = cache.laid(seed) {
+            let mut pieces = Vec::new();
+            net.pieces_near(ox, oy, x1, y1, 1000.0, &mut pieces);
+            for m in 0..pieces.len() {
+                let p = pieces[m];
+                g.add_road([p.x1, p.y1, p.x2, p.y2]);
+            }
+            for m in 0..net.lots.len() {
+                if lot_near(&net.lots[m], ox, oy, x1, y1, 1000.0) {
+                    g.add_pad(lot_pad(&net.lots[m]));
                 }
             }
         }
         g
+    }
+
+    fn add_pad(&mut self, p: [f64; 9]) {
+        let h = (p[4] * p[4] + p[5] * p[5]).sqrt() + BANK;
+        let c = chunks_of(self.ox, self.oy, p[0] - h, p[1] - h, p[0] + h, p[1] + h);
+        for j in c[1]..(c[3] + 1) {
+            for i in c[0]..(c[2] + 1) {
+                self.rpads[(j * TILE_CHUNKS + i) as usize].push(p);
+            }
+        }
     }
 
     // The lakes near the tile (lake_regions), as terrain.rs has them for its chunks (zones::lakes_near).

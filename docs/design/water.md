@@ -1,9 +1,9 @@
 # Water to swim in, a shore with surf, and boats
 
 The owner, 2026-12-23: swimmable, "realistically stylized" water, shorelines, swimming animations and boats; `D:\LonelyIsland` (a fork of
-Swash, https://github.com/Zicore/swash, MIT) as a starting point for the shore. **Status: being built** on the branch `water`; the table at the end says how far.
+Swash, https://github.com/Zicore/swash, MIT) as a starting point for the shore. **Status: built**, and on by default in Survival and Airlift since 2026-12-23; what is not done stands with each part.
 
-**The switch** is `FANG_SEA=1`, like `FANG_RIVERS`: the scripts set it for Survival and Airlift, the program does not, and an old tape or report plays
+**The switch** is `FANG_SEA=1`, like `FANG_RIVERS`: `survive.cmd`, `survive.sh`, `play.cmd`, `play.sh` and `web/main.mjs` set it, the program does not (`FANG_SEA=0` after a script takes it back), and an old tape or report plays
 as it was recorded. Whatever changes the ground, movement or any state goes behind it (`World::sea`, `Seed::sea`).
 
 ## What we do not do
@@ -63,6 +63,10 @@ Built, in the rich look (`FANG_VK_LOOK=1`) with `World::sea` on. The plain look 
 - **The swell** of `waves.glsl` (the constants of `waves.rs`, the phases pushed in by `Gpu::look_sea`), fading from 40 to 120 renderer units.
 - **Surf** (`surf.glsl`): lines that come in every 8 s, in sets and broken along the coast; a sheet with a lace front that runs up the sand and
   drains; wet sand that dries. The water quads reach about 200 units inland as a film just over the beach sand, never near a road. Lakes only lap.
+- **Wakes:** `Game::wake_line` gives the way a boat came (26 points at most, 0.25 s apart) or a ring round a swimmer, `Gpu::look_wake` puts it in the look's block,
+  and `water.frag` (`wake_at`) lays a churned middle and two arms that spread and thin along it. One wake at a time, the player's.
+- **Dry hulls:** a breaking wave stands higher than a boat's floor. `Boats::lids` gives a flat lid just under the gunwale of every boat near, and
+  `Gpu::draw_water_lid` draws it into the depth alone before the water, so none shows inside; the boat itself is in the picture already.
 - **The surface:** ripples, gusts, glitter, rain rings; flecks of foam on the open sea when the weather's wind is over 0.45.
 
 Not built or not good yet:
@@ -96,7 +100,7 @@ pack do not). One thrown in wades back, its head out; bodies float. With the sea
 **Not done, or to know**:
 - Rivers are mostly 45 deep in the middle and so are waded (45.5 rather than 45 keeps rounding from deciding it). Where the level falls, and by
   some bridges, they reach about 47: one swims there, and stays swimming until it is under 40. A car or plane is not boarded from the water.
-- The swimmer rides the swell; until the water's shader draws the same swell (slice 1, `waves.glsl`), troughs hide the figure and crests lift it off.
+- The swimmer rides the swell; the water of the rich look draws the same swell (`waves.glsl`); the plain look's stays flat, so there the figure sinks and lifts a little.
 - The onslaught mode's zombies (`onslaught.rs`) are as they were.
 - `Sitting_Idle_Loop` and `Driving_Loop` (30 a second like the rest) are for the boats.
 
@@ -128,7 +132,7 @@ pack do not). One thrown in wades back, its head out; bodies float. With the sea
   mountain layer on, so they have no beach and no boat. A seed has about 130 to 150 boats, half of them or more on lakes.
 - **Motion**: rowing 58 units a second (41 to 78 within a stroke), motor 330, astern slower; no turning without way on; aground it
   stops, backs off, and is shoved off if pushed at. A river narrower than the boat is long counts as ground.
-- **The wake** is data only (`Boats::wake`): nothing draws it.
+- **The wake** is kept as points (`Boats::wake_line`); the water draws it (part 1).
 
 **In the game**:
 

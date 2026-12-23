@@ -13,12 +13,15 @@
 // country roads only; lakes in their true shape to 2 km, as discs beyond; neither lakes (two pixels) nor runways at the widest.
 
 use fang::color::Color;
+use worldgen::airbase;
 use worldgen::airfield::{Airfield, HALF_LEN, HALF_WID};
 use worldgen::biome::biome_weights;
 use worldgen::edits::{self, Edits};
 use worldgen::hash::Seed;
 use worldgen::island::{coast_dist, on_land, BEACH, SURF};
 use worldgen::islerivers::IsleRivers;
+use worldgen::isleroads::{surface, IsleRoads};
+use worldgen::organic::half_of;
 use worldgen::relief;
 use worldgen::roads::{connector, hub, lattice_of, lot_at, organic_radius, region_of, town_at, Lattice, Town, TownCache, KIND_STREET, LOT_SLOPE, OMT_F, ROAD_HW, TOWN_REGION, VILLAGE, WN};
 use worldgen::upland::gentle;
@@ -52,6 +55,10 @@ pub const ROAD_RUNWAY: u8 = 2;
 pub const BUILDING: u8 = 3;
 pub const COAST: u8 = 4;
 pub const STREAM: u8 = 5;
+pub const ROAD_MAJOR: u8 = 6; // a highway, a gravel road, a dirt track (organic::OPiece::road)
+pub const ROAD_GRAVEL: u8 = 7;
+pub const ROAD_TRACK: u8 = 8;
+pub const FENCE: u8 = 9; // of an airfield's compound
 
 // A straight strip from (x0, y0) to (x1, y1), `hw` to each side.
 #[derive(Clone, Copy)]
@@ -102,6 +109,7 @@ pub struct Sheet {
     island: u32,
     rivers: bool,
     organic: bool,
+    laid: bool,
     stamp: u32,    // World::edits_stamp as the houses were last marked
     marked: usize, // and how many of the seed's have been
 }
@@ -135,7 +143,7 @@ impl Sheet {
         (x - self.cx).abs() + half <= self.half && (y - self.cy).abs() + half <= self.half
     }
     fn of_world(&self, w: &World) -> bool {
-        self.sh == w.seed.sh && self.relief == w.seed.relief && self.island == w.seed.island && self.rivers == w.seed.rivers && self.organic == w.organic
+        self.sh == w.seed.sh && self.relief == w.seed.relief && self.island == w.seed.island && self.rivers == w.seed.rivers && self.organic == w.organic && self.laid == w.seed.laid()
     }
 }
 
@@ -345,6 +353,7 @@ impl Baker {
             island: world.seed.island,
             rivers: world.seed.rivers,
             organic: world.organic,
+            laid: world.seed.laid(),
         });
         self.stage = GROUND;
         self.at = 0;
@@ -414,6 +423,10 @@ impl Baker {
     // To STREETS_TO the lattice, window by window; beyond it nothing here (`names` lays the country roads). The windows are as far apart as
     // the cells inside their border are many, so that every lot and every segment is one window's.
     fn roads(&mut self, s: &mut Sheet, world: &mut World) -> bool {
+        if let Some(net) = world.cache.laid(&world.seed) {
+            lay_net(s, net, &world.seed);
+            return true;
+        }
         if s.zoom > STREETS_TO {
             return true;
         }
@@ -515,7 +528,7 @@ impl Baker {
                 }
                 s.places.insert(k, p);
             }
-            if s.zoom > STREETS_TO {
+            if s.zoom > STREETS_TO && !seed.laid() {
                 let a = hub(seed, tx, ty);
                 for way in 0..2 {
                     let b = if way == 0 { hub(seed, tx + 1, ty) } else { hub(seed, tx, ty + 1) };
@@ -593,9 +606,39 @@ impl Baker {
                 s.roads.push(Strip { x0: a.0, y0: a.1, x1: b.0, y1: b.1, hw: HALF_WID, kind: ROAD_RUNWAY });
                 let organic = world.organic;
                 s.houses.retain(|h| !h.grid || af.clear_of(organic, h.lot[0], h.lot[1], AIR_CLEAR));
+                if af.fenced {
+                    compound(s, &world.seed, &af, &world.cache.air.fixed);
+                }
             }
         }
         self.stage = DONE;
+    }
+}
+
+// An airfield's compound: its fence and its buildings.
+fn compound(s: &mut Sheet, seed: &Seed, af: &Airfield, all: &Vec<Airfield>) {
+    let mut sides = Vec::new();
+    airbase::stretches(af, &mut sides);
+    for i in 0..sides.len() {
+        let r = sides[i];
+        let p = airbase::at(af, r[0], r[1]);
+        let q = airbase::at(af, r[2], r[3]);
+        s.roads.push(Strip { x0: p.0, y0: p.1, x1: q.0, y1: q.1, hw: 0.0, kind: FENCE });
+    }
+    // (the island's airfields, so that two that run into each other show what stands)
+    let mut air = Vec::new();
+    for i in 0..all.len() {
+        if all[i].ok {
+            air.push(all[i]);
+        }
+    }
+    let mut specs = Vec::new();
+    crate::airbase::huts(&air, af, &mut specs);
+    if let Some(l) = airbase::barracks_lot(af, &air) {
+        specs.push(organic_spec_of(seed, &l));
+    }
+    for i in 0..specs.len() {
+        s.houses.push(house(&specs[i], false));
     }
 }
 
@@ -629,6 +672,42 @@ fn coast(s: &mut Sheet) {
         }
     }
     s.shore = Vec::new();
+}
+
+// The roads of an island that has its own (isleroads.rs), the lesser under the greater, in fewer pieces the wider the view, and the houses
+// along them.
+fn lay_net(s: &mut Sheet, net: &IsleRoads, seed: &Seed) {
+    let step = [1usize, 1, 2, 4, 6][s.zoom.min(4)];
+    let (x0, y0, x1, y1) = (s.cx - s.half, s.cy - s.half, s.cx + s.half, s.cy + s.half);
+    for turn in 0..4 {
+        let road = 4 - turn as u8;
+        let kind = [ROAD_STREET, ROAD_MAJOR, ROAD_COUNTRY, ROAD_GRAVEL, ROAD_TRACK][road as usize];
+        for i in 0..net.roads.len() {
+            let r = &net.roads[i];
+            if surface(r.cls) != road {
+                continue;
+            }
+            let last = r.pts.len() - 1;
+            let mut k = 0;
+            while k < last {
+                let to = (k + step).min(last);
+                let (a, b) = (r.pts[k], r.pts[to]);
+                k = to;
+                if a[0].max(b[0]) < x0 || a[0].min(b[0]) > x1 || a[1].max(b[1]) < y0 || a[1].min(b[1]) > y1 {
+                    continue;
+                }
+                s.roads.push(Strip { x0: a[0], y0: a[1], x1: b[0], y1: b[1], hw: half_of(road), kind: kind });
+            }
+        }
+    }
+    if s.zoom <= HOUSES_TO {
+        for i in 0..net.lots.len() {
+            let l = &net.lots[i];
+            if l.px > x0 && l.px < x1 && l.py > y0 && l.py < y1 {
+                s.houses.push(house(&organic_spec_of(seed, l), false));
+            }
+        }
+    }
 }
 
 // The segments that start in a window's inside as strips, those in one line joined.

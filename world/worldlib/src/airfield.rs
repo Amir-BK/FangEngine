@@ -136,6 +136,9 @@ pub fn add_lots(ctx: &Ctx, cx: i32, cy: i32, out: &mut Vec<HouseSpec>) {
                 out.push(s);
             }
         }
+        if af.fenced {
+            crate::airbase::add_lots(ctx, &af, x_lo, y_lo, out);
+        }
     }
 }
 
