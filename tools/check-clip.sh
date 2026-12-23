@@ -479,7 +479,7 @@ if command -v wsl > /dev/null && git cat-file -e d29cc5f 2> /dev/null; then
   printf 'report 1\ntext the ball is late\nprogram roller\nsession S7\nframe 90\nbuild commit=d29cc5f changed=no\n' > "$P/R3/report.txt"
   echo "fixed agent commit=$(git rev-parse --short=12 HEAD) as it is" > "$P/R3/log.txt"; was=$(git log -1 --format=%h)
   FANG_REPORTS=$P bash tools/report.sh clip R3 > "$D/r3.out" 2>&1; rc=$?
-  ok "report.sh clip R3: up to the report's frame, on its build and on the one that fixed it" $([ $rc = 0 ] && grep -q '^before d29cc5f .*: 22 pictures$\|^before d29cc5f .*: 23 pictures$' "$D/r3.out" && grep -q "^after  $was .*pictures$" "$D/r3.out" && ! grep -q 'ended before' "$D/r3.out"; echo $?)
+  ok "report.sh clip R3: up to the report's frame, on its build and on the one that fixed it" $([ $rc = 0 ] && grep -q '^before d29cc5f[0-9a-f]* .*: 2[23] pictures$' "$D/r3.out" && grep -q "^after  $was .*pictures$" "$D/r3.out" && ! grep -q 'ended before' "$D/r3.out"; echo $?)
   FANG_REPORTS=$P bash tools/report.sh show R3 > "$D/r3.show" 2>&1
   ok "report.sh show R3 lists its sheet and its clip" $(grep -q '^sheet: .*R3/sheet.png$' "$D/r3.show" && grep -q '^clip: .*R3/clip.png$' "$D/r3.show" && [ -s "$P/R3/sheet.png" ] && [ -s "$P/R3/clip.png" ]; echo $?)
   bash tools/report.sh clip "$D/roller run.txt" --after d29cc5f > "$D/twice.out" 2>&1; rc=$?

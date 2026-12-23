@@ -58,7 +58,7 @@ const BITS = {
   BracketLeft: 2048, Minus: 2048,       // view distance down / up (world)
   BracketRight: 4096, Equal: 4096,
   KeyO: 8192,                           // world: onslaught mode on / off
-  KeyT: 16384,                          // world: organic towns on / off
+  KeyT: 16384,                          // free
   KeyF: 2 ** 16,                        // protocol v2: F board / leave vehicle, G gear, R, V view, B brakes, 1..4, Tab, PgUp, PgDn, comma, period
   KeyG: 2 ** 17,
   KeyR: 2 ** 18,
@@ -83,7 +83,7 @@ const BITS = {
   F2: 2 ** 40, KeyZ: 2 ** 41,           // world: edit mode on / off, undo in it
   ControlLeft: 2 ** 30, ControlRight: 2 ** 30,   // throttle down aboard an aircraft (bit 30; Ctrl plus another key is the browser's, see CTRL_KEYS)
 };
-const LEGEND = 'Arrows/WASD move   Shift thrust   Space fire   Enter restart   X brake   (world: C camera, A/D or Q/E strafe, - + view distance, O onslaught, T organic towns; mouse: look, wheel = fly speed; aircraft: W/S pitch, A/D roll, Q/E rudder, Shift/Ctrl/PgUp/PgDn/wheel throttle, Space brakes, R flaps, V view, B assist, F board / leave)   other keys: F G R V B I M Z F2 1-9 Tab PgUp PgDn , .';
+const LEGEND = 'Arrows/WASD move   Shift thrust   Space fire   Enter restart   X brake   (world: C camera, A/D or Q/E strafe, - + view distance, O onslaught; mouse: look, wheel = fly speed; aircraft: W/S pitch, A/D roll, Q/E rudder, Shift/Ctrl/PgUp/PgDn/wheel throttle, Space brakes, R flaps, V view, B assist, F board / leave)   other keys: F G R V B I M Z F2 1-9 Tab PgUp PgDn , .';
 
 const held = new Set();          // physical key codes currently down
 let ws = null;

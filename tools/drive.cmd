@@ -1,5 +1,5 @@
 @echo off
-rem Opens FangWorld with organic towns and all vehicles enabled on Windows, on the real GPU.
+rem Opens FangWorld with all vehicles enabled on Windows, on the real GPU.
 rem Runs build\worldvk.exe, which tools/build-vk-win.sh builds (in the WSL distro).
 rem Controls: walk to any kerb-parked vehicle and press F to drive; W/S drive/brake/reverse, A/D steer, Space handbrake, Mouse look, F exit.
 rem Open the console with F1 and type:
@@ -18,7 +18,6 @@ set FANG_VK_WINDOW=1
 set FANG_REPORT=1
 set FANG_VK_SOUND=1
 set FANG_WEATHER=auto
-set FANG_ORGANIC=1
 set FANG_VK_LOOK=1
 set FANG_VK_CLOUDS=1
 set FANG_CARS=1

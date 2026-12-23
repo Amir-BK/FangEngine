@@ -13,7 +13,7 @@ echo ========================================================
 echo                   FangWorld Launcher
 echo ========================================================
 echo   [1] FangWorld Sandbox   (world, look, clouds, cars)
-echo   [2] FangWorld Drive     (organic town, all vehicles)
+echo   [2] FangWorld Drive     (a town, all vehicles)
 echo   [3] FangWorld Flight    (An-2 biplane at airfield)
 echo   [4] FangWorld Survival  (loot houses, survive nights)
 echo   [5] FangWorld Onslaught (zombie horde mode)

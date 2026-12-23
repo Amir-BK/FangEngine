@@ -14,7 +14,7 @@
 // manager for a new window size at a frame), FANG_VK_CAPTURE=path (write the last frame, HUD included, as a PPM; with
 // FANG_VK_CAPTURE_LAST=N,STEP and a tape also every STEPth of the last N, to path.FRAME.ppm), FANG_VK_HEADLESS=1 (create
 // the window but never map it: for test runs, nothing appears on the desktop; the swapchain, presents and key script work as usual).
-// Organic towns (key T, or FANG_ORGANIC=1 to start with them): free-angle streets and lots instead of the lattice (worldgen::organic).
+// The towns are organic: free-angle streets and lots (worldgen::organic).
 // Onslaught mode (key O, see worldlib's onslaught.rs): the zombies are instanced posed meshes (fangvk's horde_draw: one draw per pose);
 // FANG_HORDE=n starts every run with n zombies alive and holds the count, FANG_HORDE_LOD=n sets the distance (game units) within which
 // the detailed body is used, FANG_HORDE_NAIVE=1 skins and draws every figure on its own
@@ -1268,6 +1268,10 @@ fn new_game(host_streams: bool, settings: Option<&settings::Settings>) -> Game {
     let relief = if from_launcher { true } else { env_on("FANG_RELIEF") };
     // FANG_AIRFIELD=0: no airfields (key G does nothing); FANG_COLLIDE=0: buildings, trunks and rocks do not stop anyone; FANG_RELIEF=1: the mountain layer (off by default)
     let mut game = Game::with_options(max_view, !env_off("FANG_AIRFIELD"), !env_off("FANG_COLLIDE"), relief);
+    let old_towns = tape::old_towns(settings); // (a session of the time when towns were a choice)
+    if old_towns.is_some() {
+        game.start_grid_towns();
+    }
     // Island mode: on by default in survival; FANG_ISLAND=0 turns it off, FANG_ISLAND=1 or FANG_ISLAND_KM=k turns it on anywhere.
     let survival = if from_launcher { mode == settings::GameMode::Survival || mode == settings::GameMode::Airlift } else { env_on("FANG_SURVIVAL") };
     if env_off("FANG_ISLAND") {
@@ -1373,13 +1377,8 @@ fn new_game(host_streams: bool, settings: Option<&settings::Settings>) -> Game {
     if env_on("FANG_VK_AT_PLANE") || (from_launcher && mode == settings::GameMode::Flight) {
         game.start_at_plane();
     }
-    // FANG_ORGANIC=1: start with organic towns (key T switches them on and off while running)
-    let want_organic = match settings {
-        Some(s) if s.from_launcher => s.organic,
-        _ => env_on("FANG_ORGANIC"),
-    };
-    if want_organic {
-        game.start_organic();
+    if old_towns == Some(true) {
+        game.start_small_towns();
     }
     // FANG_EDITS=FILE: hand-made changes on top of the seed (docs/design/edits.md), after the town layout is chosen
     worldlib::editfile::from_env(&mut game, "worldvk");
