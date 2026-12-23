@@ -70,6 +70,8 @@ Owns every shared file. A small game that runs end to end, with each rule in its
 
 Then the lead joins them, balances one night, and writes the scripted run.
 
+**On purpose unlike the original** (`senses.rs`): the undisturbed stand 1.5 to 4 s and stroll 3 to 7 s (ZombieGame: 3 to 7 and 1.5 to 3), so that fewer are statues; `tools/golden/survival-foes.mjs` knows. How zombies move is in [motion-and-things.md](motion-and-things.md).
+
 ## Beside it, independent of survival
 
 - **Dashboards** (`worldvk/src/dash.rs`): instruments on the screen in the car (speed with a needle, revs, gear, handbrake, lamps; room for fuel and damage) and the plane (airspeed with its coloured arcs, artificial horizon, altimeter, climb, heading, revs and throttle, flaps, stall, parking brake), drawn from what `cars.rs` and

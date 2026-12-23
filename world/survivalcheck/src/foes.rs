@@ -7,20 +7,23 @@
 use std::time::Instant;
 
 use fang::host::{KEY_C, KEY_RESTART, KEY_THRUST, KEY_UP};
-use fang::math::{atan2, cos, sin};
+use fang::math::{atan2, cos, sin, Quat, Vec3};
 use fang::rng::Rng;
 use survival::door::{self, Bash};
 use survival::foe;
 use survival::needs::Needs;
 use survival::night;
 use survival::senses::{self, Brain, Mind};
+use worldgen::island;
+use worldlib::character::SWIM_IN;
 use worldlib::game::Game;
 use worldlib::housewalk::{to_local, to_world, HouseWalk};
 use worldlib::obstacle::KIND_BOX;
 use worldlib::survive::EventKind;
 use worldlib::survive_foes::{Body, Move, Zombie, INDOORS, INDOORS_WAITING};
+use worldlib::zombie_pose;
 
-use crate::harness::{frame, input, new_game, report, seen, set_all_doors, survival, survival_mut, Check};
+use crate::harness::{frame, input, new_game, report, seen, set_all_doors, survival, survival_mut, Check, DT};
 
 // ---- helpers --------------------------------------------------------------------------------------------------------------
 
@@ -1050,11 +1053,11 @@ fn check_far(c: &mut Check) {
     let mut alive = 0; // figures of which no second passed without another picture
     let mut same: Vec<u32> = Vec::new();
     let mut most: Vec<u32> = Vec::new();
-    let mut looks: Vec<(u8, f32)> = Vec::new();
+    let mut looks: Vec<(u16, f32)> = Vec::new();
     for _k in 0..ids.len() {
         same.push(0);
         most.push(0);
-        looks.push((255, 0.0));
+        looks.push((65535, 0.0));
     }
     for _f in 0..900 {
         idle(&mut g, 1);
@@ -1264,6 +1267,523 @@ fn check_stealth_and_pack(c: &mut Check) {
     c.line((max_lat - min_lat) > 20.0, "hunting zombies fan out laterally when moving together");
 }
 
+// ---- how they move (the richer look; drawing only) ------------------------------------------------------------------------------
+
+// The turn from a to b, radians.
+fn turn_between(a: Quat, b: Quat) -> f32 {
+    let d = a.dot(b).abs().min(1.0);
+    2.0 * atan2((1.0 - d * d).sqrt(), d)
+}
+
+// What is shown of zombie `id`: its own bones' turns.
+fn shown(g: &Game, id: u32) -> Option<Vec<Quat>> {
+    let slots = survival(g).own_poses();
+    for k in 0..slots.len() {
+        if slots[k].used && slots[k].id == id {
+            let mut out = Vec::new();
+            for b in 0..slots[k].shown.rot.len() {
+                out.push(slots[k].shown.rot[b]);
+            }
+            return Some(out);
+        }
+    }
+    None
+}
+
+// Bone `bone` of zombie `id` as drawn, in the world (game units; x, y on the ground, z up).
+fn bone_at(g: &Game, id: u32, bone: usize) -> (f64, f64, f64) {
+    let z = get(g, id);
+    let s = survival(g);
+    let f = s.foes.figure(&z);
+    let mut bones = Vec::new();
+    let slots = s.own_poses();
+    for b in 0..slots[f.own as usize - 1].bones.len() {
+        bones.push(slots[f.own as usize - 1].bones[b]);
+    }
+    g.onslaught.body_bones(&f, &mut bones);
+    let p = bones[bone].transform_point(Vec3::ZERO);
+    (z.x + p.x as f64, z.y + p.z as f64, p.y as f64)
+}
+
+fn moving_game() -> Game {
+    let mut g = quiet();
+    g.onslaught.set_rich(true);
+    g
+}
+
+// How fast the feet of one that walks at a steady pace slide while they are down: the mean, units a second.
+fn slide(c: &mut Check, kind: u8, mind: Mind, far: f64, name: &str, bound: f64) {
+    let mut g = moving_game();
+    let (ux, uy) = lane(&mut g, far + 40.0);
+    let (px, py, z) = (g.ch.x, g.ch.y, g.ch.z);
+    let pack = mind == Mind::Hunt;
+    // a stroll goes where it faces, which is away from the player
+    let (x, y, yaw) = if pack { (px + ux * far, py + uy * far, yaw_to(-ux, -uy)) } else { (px + ux * 200.0, py + uy * 200.0, yaw_to(ux, uy)) };
+    let id = survival_mut(&mut g).foes.spawn(kind, x, y, z, yaw, mind, pack);
+    survival_mut(&mut g).foes.list[0].timer = 1000.0;
+    if !pack {
+        survival_mut(&mut g).foes.list[0].rest = 1000.0;
+    }
+    idle(&mut g, 90);
+    let mut total = 0.0;
+    let mut samples = 0;
+    let mut was = [false, false];
+    let mut at = [(0.0, 0.0, 0.0), (0.0, 0.0, 0.0)];
+    let start = get(&g, id);
+    let steps = 240;
+    for _f in 0..steps {
+        frame(&mut g, &input(0, 0));
+        let zed = get(&g, id);
+        if zed.act != Move::Free || flat(px, py, zed.x, zed.y) < 130.0 {
+            break;
+        }
+        for k in 0..2 {
+            let now = zombie_pose::planted(&zed.anim, zombie_pose::variant_of(id), k);
+            let p = bone_at(&g, id, if k == 0 { 16 } else { 20 });
+            if now && was[k] {
+                total += flat(at[k].0, at[k].1, p.0, p.1) / (DT as f64);
+                samples += 1;
+            }
+            was[k] = now;
+            at[k] = p;
+        }
+    }
+    let end = get(&g, id);
+    let pace = flat(start.x, start.y, end.x, end.y) / ((steps as f64) * (DT as f64));
+    let mean = total / (samples.max(1) as f64);
+    let mut said = String::from("planted feet of one that ");
+    said.push_str(name);
+    said.push_str(" slide ");
+    said.push_str(&((mean * 10.0).round() / 10.0).to_string());
+    said.push_str(" units a second (it goes ");
+    said.push_str(&pace.round().to_string());
+    said.push_str(", bound ");
+    said.push_str(&bound.to_string());
+    said.push_str(")");
+    c.line(samples > 40 && mean < bound, &said);
+}
+
+// A stroll, the player noticed, the chase, attacks, a blow taken, the player gone again: no bone leaps, and it is never a statue.
+fn check_motion(c: &mut Check) {
+    let mut g = moving_game();
+    let (ux, uy) = lane(&mut g, 460.0);
+    let (px, py) = (g.ch.x, g.ch.y);
+    let id = spawn(&mut g, px + ux * 330.0, py + uy * 330.0, yaw_to(ux, uy), Mind::Idle, false);
+    survival_mut(&mut g).foes.list[0].timer = 1.0;
+    let mut before = match shown(&g, id) {
+        Some(p) => p,
+        None => Vec::new(),
+    };
+    let mut most_calm = 0.0f32; // the largest turn of a bone in one step, without a blow
+    let mut most_hit = 0.0f32; // and while one is felt
+    let mut attacks = 0;
+    let mut hits = 0;
+    let mut over = 0;
+    let mut was_act = Move::Free;
+    for f in 0..900 {
+        if let Some(s) = g.survival.as_mut() {
+            s.needs.health = 100.0;
+        }
+        if f == 120 {
+            // it turns to the player
+            survival_mut(&mut g).foes.list[0].yaw = yaw_to(-ux, -uy);
+            survival_mut(&mut g).foes.list[0].face_x = -ux;
+            survival_mut(&mut g).foes.list[0].face_y = -uy;
+        }
+        if f == 500 || f == 620 {
+            if let Some(s) = g.survival.as_mut() {
+                s.hurt_zombie(&g.world, 0, 0.1, false, px + uy * 40.0, py - ux * 40.0, 0.35, 8.0);
+                hits += 1;
+            }
+        }
+        if f == 700 {
+            survival_mut(&mut g).foes.list[0].rest = 1000.0;
+            survival_mut(&mut g).foes.list[0].mind = Mind::Idle;
+            survival_mut(&mut g).foes.list[0].timer = 1000.0;
+            survival_mut(&mut g).foes.list[0].hunt = 0.0;
+        }
+        frame(&mut g, &input(0, 0));
+        let z = get(&g, id);
+        if z.act == Move::Windup && was_act != Move::Windup {
+            attacks += 1;
+        }
+        was_act = z.act;
+        if let Some(now) = shown(&g, id) {
+            for b in 0..now.len().min(before.len()) {
+                let t = turn_between(before[b], now[b]);
+                if z.anim.hit_age < 0.25 {
+                    most_hit = most_hit.max(t);
+                } else {
+                    most_calm = most_calm.max(t);
+                }
+                if t > zombie_pose::rate(&z.anim, b) * DT + 0.002 {
+                    over += 1;
+                }
+            }
+            before = now;
+        }
+    }
+    let mut said = String::from("stroll, notice, chase, attack, hit and back: no bone turns faster than its limit (");
+    said.push_str(&attacks.to_string());
+    said.push_str(" attacks, ");
+    said.push_str(&hits.to_string());
+    said.push_str(" hits; most in a step ");
+    said.push_str(&((most_calm * 100.0).round() / 100.0).to_string());
+    said.push_str(" rad, ");
+    said.push_str(&((most_hit * 100.0).round() / 100.0).to_string());
+    said.push_str(" as a blow lands)");
+    // the fastest meant motion is the claws coming down within hit_delay: about 2 rad in five steps, so 0.6 rad is the most
+    c.line(attacks >= 2 && over == 0 && most_calm <= zombie_pose::RATE_ATTACK * DT + 0.002 && most_hit <= zombie_pose::RATE_HIT * DT + 0.002, &said);
+
+    // standing about: in every two seconds the head or a hand goes somewhere
+    let mut g = moving_game();
+    let (ux, uy) = lane(&mut g, 460.0);
+    let (px, py) = (g.ch.x, g.ch.y);
+    let mut ids = Vec::new();
+    for k in 0..3 {
+        let id = spawn(&mut g, px + ux * (200.0 + 70.0 * k as f64), py + uy * (200.0 + 70.0 * k as f64), yaw_to(ux, uy), Mind::Idle, false);
+        ids.push(id);
+    }
+    for i in 0..survival(&g).foes.list.len() {
+        survival_mut(&mut g).foes.list[i].timer = 1000.0;
+        survival_mut(&mut g).foes.list[i].rest = 1000.0;
+    }
+    idle(&mut g, 60);
+    let mut least = 1000.0f64; // the least any of them moved in a window of two seconds
+    for _w in 0..20 {
+        let mut from = Vec::new();
+        for n in 0..ids.len() {
+            for k in 0..3 {
+                from.push(bone_at(&g, ids[n], if k == 0 { 5 } else if k == 1 { 9 } else { 13 }));
+            }
+        }
+        let mut far = vec![0.0f64; ids.len()];
+        for _f in 0..120 {
+            frame(&mut g, &input(0, 0));
+            for n in 0..ids.len() {
+                for k in 0..3 {
+                    let p = bone_at(&g, ids[n], if k == 0 { 5 } else if k == 1 { 9 } else { 13 });
+                    let q = from[n * 3 + k];
+                    let d = flat(q.0, q.1, p.0, p.1);
+                    let up = p.2 - q.2;
+                    far[n] = far[n].max((d * d + up * up).sqrt());
+                }
+            }
+        }
+        for n in 0..ids.len() {
+            least = least.min(far[n]);
+        }
+    }
+    let mut said = String::from("standing about, head or hands move in every 2 s (at least ");
+    said.push_str(&((least * 10.0).round() / 10.0).to_string());
+    said.push_str(" units of 60)");
+    c.line(least > 2.0, &said);
+
+    slide(c, foe::WALKER, Mind::Wander, 0.0, "strolls", 3.0);
+    slide(c, foe::WALKER, Mind::Hunt, 900.0, "chases", 8.0);
+    slide(c, foe::FERAL, Mind::Hunt, 1050.0, "runs as a feral", 15.0);
+}
+
+// Through a whole attack: the claws are down when the bite lands, and the feet do not drag along the ground.
+fn check_blow(c: &mut Check, kind: u8, name: &str) {
+    let mut g = moving_game();
+    let (ux, uy) = lane(&mut g, 460.0);
+    let (px, py, z) = (g.ch.x, g.ch.y, g.ch.z);
+    let id = survival_mut(&mut g).foes.spawn(kind, px + ux * 250.0, py + uy * 250.0, z, yaw_to(-ux, -uy), Mind::Hunt, true);
+    let mut short = 0.0f32; // the widest an arm still was from where it is meant to be as a bite landed
+    let mut bites = 0;
+    let mut drag = 0.0; // units a foot travelled on the ground in one attack, the most
+    let mut now = [0.0f64, 0.0];
+    let mut at = [(0.0, 0.0, 0.0), (0.0, 0.0, 0.0)];
+    let mut was_act = Move::Free;
+    let mut floor = [1000.0f64, 1000.0];
+    for f in 0..600 {
+        survival_mut(&mut g).needs.health = 100.0;
+        frame(&mut g, &input(0, 0));
+        let zed = get(&g, id);
+        if f < 30 || shown(&g, id).is_none() {
+            was_act = zed.act;
+            continue;
+        }
+        for k in 0..2 {
+            let p = bone_at(&g, id, if k == 0 { 16 } else { 20 });
+            floor[k] = floor[k].min(p.2);
+            if zed.act != Move::Free && was_act != Move::Free && p.2 < floor[k] + 1.0 && at[k].2 < floor[k] + 1.0 {
+                now[k] += flat(at[k].0, at[k].1, p.0, p.1);
+            }
+            at[k] = p;
+        }
+        if zed.act == Move::Free && was_act != Move::Free {
+            drag = f64::max(drag, f64::max(now[0], now[1]));
+            now = [0.0, 0.0];
+        }
+        if zed.act == Move::Recover && was_act == Move::Lunge && zed.bitten {
+            bites += 1;
+            let want = g.onslaught.wanted_pose(&zed.anim, zombie_pose::variant_of(id));
+            if let Some(have) = shown(&g, id) {
+                for b in [7, 8, 11, 12] {
+                    short = short.max(turn_between(have[b], want.rot[b]));
+                }
+            }
+        }
+        was_act = zed.act;
+    }
+    let mut said = String::from("the claws of one that ");
+    said.push_str(name);
+    said.push_str(" are where they are meant to be as the bite lands (");
+    said.push_str(&bites.to_string());
+    said.push_str(" bites, ");
+    said.push_str(&((short * 100.0).round() / 100.0).to_string());
+    said.push_str(" rad short at the most)");
+    c.line(bites >= 2 && short < 0.2, &said);
+    let mut said = String::from("and its feet drag ");
+    said.push_str(&((drag * 10.0).round() / 10.0).to_string());
+    said.push_str(" units along the ground in an attack at the most (of 75 and more that it lunges)");
+    c.line(drag < 25.0, &said);
+}
+
+// The player swims out: one that is after it stops where the water gets deep, and stands there alive (no walking on the spot).
+fn check_shore(c: &mut Check) {
+    let mut g = moving_game();
+    g.set_sea(true);
+    let shore = island::shore_on_ray(&g.world.seed, 1.0, 0.0);
+    let mut out = shore - 200.0;
+    g.world.stream((out / 1000.0).floor() as i32, 0, 2, 0);
+    while g.world.water_over(out, 0.0) < SWIM_IN + 30.0 {
+        out += 10.0;
+        g.world.stream((out / 1000.0).floor() as i32, 0, 2, 0);
+    }
+    g.teleport(out, 0.0, -1.5707963);
+    survival_mut(&mut g).foes.list.clear();
+    let z = g.world.footing(shore - 250.0, 0.0);
+    let id = survival_mut(&mut g).foes.spawn(foe::WALKER, shore - 250.0, 0.0, z, yaw_to(1.0, 0.0), Mind::Hunt, false);
+    let mut deep = 0.0f64;
+    let mut least = 1000.0f64; // the least it moved in a window of two seconds, once at the shore
+    let mut walking = 0.0f32;
+    let mut from = (0.0, 0.0, 0.0);
+    let mut far = 0.0f64;
+    let mut was = (0.0, 0.0);
+    let mut still = 0;
+    let mut windows = 0;
+    for _f in 0..1800 {
+        survival_mut(&mut g).needs.health = 100.0;
+        frame(&mut g, &input(0, 0));
+        let zed = get(&g, id);
+        deep = deep.max(g.world.water_over(zed.x, zed.y));
+        let stands = flat(was.0, was.1, zed.x, zed.y) < 0.05 && shown(&g, id).is_some();
+        was = (zed.x, zed.y);
+        if !stands || zed.mind == Mind::Idle {
+            still = 0;
+            continue;
+        }
+        still += 1;
+        if still < 60 {
+            continue;
+        }
+        walking = walking.max(zed.anim.moving);
+        let head = bone_at(&g, id, 5);
+        let hand = bone_at(&g, id, 9);
+        let at = (head.0 + hand.0, head.1 + hand.1, head.2 + hand.2);
+        if (still - 60) % 120 == 0 {
+            if still > 60 {
+                least = least.min(far);
+                windows += 1;
+            }
+            from = at;
+            far = 0.0;
+        }
+        let d = flat(from.0, from.1, at.0, at.1);
+        far = far.max((d * d + (at.2 - from.2) * (at.2 - from.2)).sqrt());
+    }
+    let mut said = String::from("one after a swimmer stops in water ");
+    said.push_str(&(deep.round()).to_string());
+    said.push_str(" deep and stands there moving (at least ");
+    said.push_str(&((least * 10.0).round() / 10.0).to_string());
+    said.push_str(" units of head and hand in 2 s), not walking on the spot");
+    c.line(windows >= 2 && deep <= SWIM_IN + 1.0 && least > 3.0 && walking < 0.1, &said);
+}
+
+// Where the bones of zombie `id` are drawn, in the world (empty: it is not there).
+fn drawn_bones(g: &Game, id: u32) -> Vec<[f64; 3]> {
+    let s = survival(g);
+    let mut out = Vec::new();
+    let mut bones = Vec::new();
+    let mut at = [0.0, 0.0, 0.0];
+    for k in 0..s.foes.dolls.len() {
+        let d = &s.foes.dolls[k];
+        if d.id == id {
+            let shown = if d.drawn.is_empty() { &d.bones } else { &d.drawn };
+            for b in 0..shown.len() {
+                bones.push(shown[b]);
+            }
+            at = [d.x, d.y, d.z];
+        }
+    }
+    if bones.is_empty() {
+        let z = match find(g, id) {
+            Some(z) => z,
+            None => return out,
+        };
+        let f = s.foes.figure(&z);
+        at = [f.x, f.y, f.z];
+        if f.own > 0 {
+            let slots = s.own_poses();
+            for b in 0..slots[f.own as usize - 1].bones.len() {
+                bones.push(slots[f.own as usize - 1].bones[b]);
+            }
+            g.onslaught.body_bones(&f, &mut bones);
+        } else if g.onslaught.rich() {
+            g.onslaught.shared_bones(&f, &mut bones);
+        } else {
+            g.onslaught.figure_bones(&f, &mut bones);
+        }
+    }
+    for b in 0..bones.len() {
+        let m = &bones[b].m;
+        out.push([at[0] + m[12] as f64, at[1] + m[14] as f64, at[2] + m[13] as f64]);
+    }
+    out
+}
+
+struct Fight {
+    prints: Vec<u64>,             // Game::fingerprint every second
+    bodies: Vec<(u32, f64, f64, f64)>, // where the bodies are at the end, and whose
+    falls: u32,
+    rose: bool,
+    at_fall: f64, // the farthest a drawn bone went in the step a body was made
+    easing: f64,  // and in any step while there was one
+}
+
+// Two are killed by blows and one knocked down by the car (it gets up again), with four more about.
+fn fight(rich: bool, view: Option<[f64; 3]>) -> Fight {
+    let mut g = quiet();
+    g.onslaught.set_rich(rich);
+    let (ux, uy) = wide_lane(&mut g, 880.0, 110.0);
+    let (px, py) = (g.ch.x, g.ch.y);
+    let mut ids = Vec::new();
+    for k in 0..5 {
+        let (along, aside) = [(330.0, 0.0), (240.0, 95.0), (300.0, -95.0), (420.0, 95.0), (480.0, -95.0)][k];
+        let id = spawn(&mut g, px + ux * along - uy * aside, py + uy * along + ux * aside, yaw_to(-ux, -uy), Mind::Idle, false);
+        survival_mut(&mut g).foes.list[k].timer = 100.0;
+        ids.push(id);
+    }
+    survival_mut(&mut g).foes.own_most = 2;
+    survival_mut(&mut g).foes.pose_view = view;
+    idle(&mut g, 60);
+    let angle = atan2(uy as f32, ux as f32) as f64;
+    if let Some(cars) = g.cars.as_mut() {
+        cars.put_driven(&g.world, px + ux * 100.0, py + uy * 100.0, angle, 0, 0);
+    }
+    let mut out = Fight { prints: Vec::new(), bodies: Vec::new(), falls: 0, rose: false, at_fall: 0.0, easing: 0.0 };
+    let mut was: Vec<Vec<[f64; 3]>> = Vec::new();
+    for k in 0..ids.len() {
+        was.push(drawn_bones(&g, ids[k]));
+    }
+    let mut had = [false; 5];
+    let mut hit = -1;
+    for f in 0..900 {
+        if let Some(cars) = g.cars.as_mut() {
+            if let Some(d) = cars.driven.as_mut() {
+                if hit < 0 {
+                    d.state.speed = 200.0;
+                } else if f > hit + 9 {
+                    d.state.speed *= 0.95;
+                }
+            }
+        }
+        survival_mut(&mut g).needs.health = 100.0;
+        if f == 40 || f == 200 {
+            let id = ids[if f == 40 { 1 } else { 2 }];
+            if let Some(s) = g.survival.as_mut() {
+                for i in 0..s.foes.list.len() {
+                    if s.foes.list[i].id == id {
+                        s.hurt_zombie(&g.world, i, 100.0, false, px, py, 0.35, 9.0);
+                        break;
+                    }
+                }
+            }
+        }
+        frame(&mut g, &input(0, 0));
+        if hit < 0 && get(&g, ids[0]).knock > 0.0 {
+            hit = f;
+        }
+        for k in 0..ids.len() {
+            let mut lies = false;
+            for n in 0..survival(&g).foes.dolls.len() {
+                lies = lies || survival(&g).foes.dolls[n].id == ids[k];
+            }
+            let now = drawn_bones(&g, ids[k]);
+            for b in 0..now.len().min(was[k].len()) {
+                let (a, q) = (now[b], was[k][b]);
+                let d = ((a[0] - q[0]) * (a[0] - q[0]) + (a[1] - q[1]) * (a[1] - q[1]) + (a[2] - q[2]) * (a[2] - q[2])).sqrt();
+                if lies && !had[k] {
+                    out.at_fall = out.at_fall.max(d);
+                }
+                if lies || had[k] {
+                    out.easing = out.easing.max(d);
+                }
+            }
+            if lies && !had[k] {
+                out.falls += 1;
+            }
+            if k == 0 && had[k] && !lies {
+                out.rose = true;
+            }
+            had[k] = lies;
+            was[k] = now;
+        }
+        if f % 60 == 59 {
+            let p = g.fingerprint();
+            for k in 0..p.len() {
+                out.prints.push(p[k]);
+            }
+        }
+    }
+    let s = survival(&g);
+    for k in 0..s.foes.dolls.len() {
+        let d = &s.foes.dolls[k];
+        out.bodies.push((d.id, d.x, d.y, d.z));
+    }
+    out
+}
+
+fn same_fight(a: &Fight, b: &Fight) -> bool {
+    if a.prints.len() != b.prints.len() || a.bodies.len() != b.bodies.len() {
+        return false;
+    }
+    for k in 0..a.prints.len() {
+        if a.prints[k] != b.prints[k] {
+            return false;
+        }
+    }
+    for k in 0..a.bodies.len() {
+        let (p, q) = (a.bodies[k], b.bodies[k]);
+        if p.0 != q.0 || p.1 != q.1 || p.2 != q.2 || p.3 != q.3 {
+            return false;
+        }
+    }
+    true
+}
+
+// Bodies are searched, so where they lie is of the rules: neither the look nor the camera has a say. The look only eases what is drawn.
+fn check_look(c: &mut Check) {
+    let off = fight(false, None);
+    let ahead = fight(true, Some([1.0, 0.0, 0.0]));
+    let back = fight(true, Some([-1.0, 0.0, 0.0]));
+    let mut said = String::from("a fight with ");
+    said.push_str(&off.falls.to_string());
+    said.push_str(" falls, one of them getting up: the same fingerprint and resting places with the richer look on or off, the camera either way");
+    c.line(off.falls == 3 && off.rose && off.bodies.len() == 2 && same_fight(&off, &ahead) && same_fight(&off, &back), &said);
+    let at_fall = ahead.at_fall.max(back.at_fall);
+    let easing = ahead.easing.max(back.easing);
+    let mut said = String::from("with the look on no drawn bone leaps as a body falls (at most ");
+    said.push_str(&((at_fall * 10.0).round() / 10.0).to_string());
+    said.push_str(" units in that step) or while it falls and gets up (");
+    said.push_str(&((easing * 10.0).round() / 10.0).to_string());
+    said.push_str(" units in a step)");
+    c.line(at_fall < 3.0 && easing < 17.0, &said);
+}
+
 pub fn run(c: &mut Check) {
     check_life(c);
     check_senses(c);
@@ -1284,6 +1804,11 @@ pub fn run(c: &mut Check) {
     check_ragdoll(c);
     check_far(c);
     check_stealth_and_pack(c);
+    check_motion(c);
+    check_shore(c);
+    check_look(c);
+    check_blow(c, foe::WALKER, "walks");
+    check_blow(c, foe::FERAL, "is feral");
 }
 
 // ---- golden ---------------------------------------------------------------------------------------------------------------
