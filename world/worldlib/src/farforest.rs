@@ -126,7 +126,7 @@ pub fn town_reaches(t: &Town, tx: i32, ty: i32, margin: f64) -> bool {
 
 // Is what building tile (tx, ty) would otherwise have to make first (milliseconds each, once) in the world's caches already: the airfields
 // of its square (with `air`), and, in a world of organic towns and with `plan_margin` not negative, the plans of the towns that reach it
-// by that margin? If not, one of them is made when `may_make` is set (which this then clears) and the answer is false: the tile waits.
+// by that margin? If not, one of them is made (a plan: a step of it) when `may_make` is set (which this then clears) and the answer is false: the tile waits.
 // A caller that asks before each tile with one `may_make` a frame therefore makes at most one a frame. It does not change what a tile
 // holds, only when it can be built without the work.
 pub fn tile_ready(seed: &Seed, cache: &mut Cache, tx: i32, ty: i32, air: bool, plan_margin: f64, may_make: &mut bool) -> bool {
@@ -150,7 +150,7 @@ pub fn tile_ready(seed: &Seed, cache: &mut Cache, tx: i32, ty: i32, air: bool, p
             let t = towns[k];
             if town_reaches(&t, tx, ty, plan_margin) && !cache.org.is_cached(seed, t.tx, t.ty) {
                 if *may_make {
-                    cache.org.slot(seed, &mut cache.lakes, &t);
+                    cache.org.step(seed, &mut cache.lakes, &t);
                     *may_make = false;
                 }
                 return false;

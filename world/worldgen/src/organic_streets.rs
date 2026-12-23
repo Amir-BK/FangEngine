@@ -1939,13 +1939,137 @@ fn branches(l: &Layout, si: usize, marks: &[Mark], s: f64, side: i32) -> bool {
 // (an island's run on toward the shore); `no_courts` the far ends ("x,y" of the JS) of dead ends that are never kept
 // as courts.
 pub fn layout_town_streets(rng: &mut Mulberry, gates: &[Gate], limit: f64, urban: f64, spokes: i32, open_ends: bool, no_courts: &[Pt]) -> Layout {
+    let mut g = Growing::new(*rng, gates, limit, urban, spokes, open_ends, no_courts);
+    while !g.step() {}
+    *rng = g.l.rng;
+    g.layout()
+}
+
+// A layout that is being made, for a caller that has not the time for all of it at once: the same steps give the same streets.
+pub struct Growing {
+    l: Layout,
+    stage: i32,
+    through: usize,
+    rest: Vec<usize>, // the gates to join yet
+    joined: usize,
+    guard: i32,
+    pass: i32,
+    urban: f64,
+    no_courts: Vec<Pt>,
+}
+
+const JOIN: i32 = 0;
+const GROW: i32 = 1;
+const FINISH: i32 = 2;
+const SEGMENTS: i32 = 3;
+const DONE: i32 = 4;
+const BRANCHES: i32 = 6; // a step grows
+
+impl Growing {
+    // The gates, and the street through the town.
+    pub fn new(rng: Mulberry, gates: &[Gate], limit: f64, urban: f64, spokes: i32, open_ends: bool, no_courts: &[Pt]) -> Growing {
+        let mut l = empty_layout(rng, limit, open_ends);
+        let mut rest: Vec<usize> = Vec::new();
+        let through = begin(&mut l, gates, spokes, &mut rest);
+        let mut kept: Vec<Pt> = Vec::new();
+        for i in 0..no_courts.len() {
+            kept.push(no_courts[i]);
+        }
+        Growing { l: l, stage: if through.is_some() { JOIN } else { DONE }, through: through.unwrap_or(0), rest: rest, joined: 0, guard: 0, pass: 0, urban: urban, no_courts: kept }
+    }
+
+    // Goes on with it for what `cost` said; true when it is done.
+    pub fn step(&mut self) -> bool {
+        let l = &mut self.l;
+        if self.stage == JOIN {
+            // ---- 3. every other road joins the network, arriving square to the street it meets ----
+            if self.joined < self.rest.len() {
+                join_gate(l, self.rest[self.joined]);
+                self.joined += 1;
+            } else {
+                let n0 = l.streets.len();
+                for si in 0..n0 {
+                    push_branches(l, si, 1);
+                }
+                self.stage = GROW;
+            }
+        } else if self.stage == GROW {
+            // ---- 4. growth: side streets branch off every street a block apart, then off each other ----
+            let mut n = 0;
+            while l.queue.len() > 0 && self.guard < 600 && n < BRANCHES {
+                let mut first = 0;
+                for i in 1..l.queue.len() {
+                    if l.queue[i].pri < l.queue[first].pri {
+                        first = i;
+                    }
+                }
+                let b = l.queue.remove(first);
+                grow(l, b.street, b.s, b.side, b.gen);
+                self.guard += 1;
+                n += 1;
+            }
+            if l.queue.len() == 0 || self.guard >= 600 {
+                self.stage = FINISH;
+            }
+        } else if self.stage == FINISH {
+            // ---- 5. finishing: loose ends, corners and anything cut off, at most 12 times over ----
+            let mut changed = drop_cut_off(l, self.through);
+            if round_corners(l) {
+                changed = true;
+            }
+            if finish_ends(l, self.pass < 3, &self.no_courts) {
+                changed = true;
+            }
+            self.pass += 1;
+            if !changed || self.pass >= 12 {
+                self.stage = SEGMENTS;
+            }
+        } else if self.stage == SEGMENTS {
+            merge_straight(l);
+            // ---- 7. segments ----
+            make_segments(l, self.urban);
+            self.stage = DONE;
+        }
+        self.stage == DONE
+    }
+
+    // What the next step costs, about, in microseconds (a road's joining a few times that in some towns).
+    pub fn cost(&self) -> i32 {
+        let n = self.l.streets.len() as i32;
+        if self.stage == JOIN && self.joined < self.rest.len() {
+            1300
+        } else if self.stage == FINISH {
+            40 + n * 5
+        } else if self.stage == SEGMENTS {
+            100 + n * 15 // (with what a plan makes of them, Job::pave)
+        } else {
+            50
+        }
+    }
+
+    pub fn rng(&self) -> Mulberry {
+        self.l.rng
+    }
+
+    // The streets, once `step` has said that they are done.
+    pub fn layout(self) -> Layout {
+        let mut l = self.l;
+        l.cells = Vec::new();
+        l.pieces = Vec::new();
+        l.joints = Vec::new();
+        l.queue = Vec::new();
+        l
+    }
+}
+
+fn empty_layout(rng: Mulberry, limit: f64, open_ends: bool) -> Layout {
     let town = limit > 3500.0;
     let hamlet = limit < 2000.0;
     let mut cells: Vec<Vec<usize>> = Vec::new();
     for _ in 0..(GRID_N * GRID_N) {
         cells.push(Vec::new());
     }
-    let mut l = Layout {
+    Layout {
         segments: Vec::new(),
         approaches: Vec::new(),
         frontages: Vec::new(),
@@ -1958,7 +2082,7 @@ pub fn layout_town_streets(rng: &mut Mulberry, gates: &[Gate], limit: f64, urban
         pieces: Vec::new(),
         stamp: 0,
         queue: Vec::new(),
-        rng: *rng,
+        rng: rng,
         limit: limit,
         open_ends: open_ends,
         town: town,
@@ -1967,14 +2091,7 @@ pub fn layout_town_streets(rng: &mut Mulberry, gates: &[Gate], limit: f64, urban
         block: if town { 1320.0 } else { 1300.0 }, // spacing of side streets along a street (a lot's depth each side and the street)
         par: if town { 1050.0 } else { 1060.0 }, // nearest a street may run alongside another
         max_gen: if hamlet { 1 } else { 3 },
-    };
-    build(&mut l, gates, urban, spokes, no_courts);
-    *rng = l.rng;
-    l.cells = Vec::new();
-    l.pieces = Vec::new();
-    l.joints = Vec::new();
-    l.queue = Vec::new();
-    l
+    }
 }
 
 fn fill_gate(l: &mut Layout, a: f64) {
@@ -1998,7 +2115,8 @@ fn end_of(l: &Layout, g: usize) -> i32 {
     }
 }
 
-fn build(l: &mut Layout, gates: &[Gate], urban: f64, spokes: i32, no_courts: &[Pt]) {
+// The first stages: which street is the one through the town, None without any; `rest`: the gates it does not end at, in the order they join.
+fn begin(l: &mut Layout, gates: &[Gate], spokes: i32, rest: &mut Vec<usize>) -> Option<usize> {
     let limit = l.limit;
     let open_ends = l.open_ends;
     // ---- 1. the gates, topped up so no side of town is left without a road ----
@@ -2021,7 +2139,7 @@ fn build(l: &mut Layout, gates: &[Gate], urban: f64, spokes: i32, no_courts: &[P
     let want = if open_ends { 4 } else { 2 };
     while l.gates.len() < want {
         if l.gates.len() == 0 {
-            return; // the JS throws here
+            return None; // the JS throws here
         }
         let a = l.gates[0].a + PI + (l.rng.next() - 0.5) * 0.5;
         fill_gate(l, a);
@@ -2081,8 +2199,6 @@ fn build(l: &mut Layout, gates: &[Gate], urban: f64, spokes: i32, no_courts: &[P
     let e1 = end_of(l, pair_k);
     let through = add_street(l, through_pts, MAIN, e0, e1);
 
-    // ---- 3. every other road joins the network, arriving square to the street it meets ----
-    let mut rest: Vec<usize> = Vec::new();
     for i in 0..n_all {
         if i != pair_i && i != pair_k {
             rest.push(i);
@@ -2105,161 +2221,126 @@ fn build(l: &mut Layout, gates: &[Gate], urban: f64, spokes: i32, no_courts: &[P
             }
         }
     }
-    for ri in 0..rest.len() {
-        let gi = rest[ri];
-        let g = l.gates[gi];
-        let gp = Pt { x: g.x, y: g.y };
-        let into = js_atan2(g.dy, g.dx);
-        let mut best_score = 0.0;
-        let mut best_pts: Vec<Pt> = Vec::new();
-        let mut best_j: Option<Junction> = None;
-        let reach_rs = [0.62, 1.0, 1.2];
-        let gaps = [800.0, 450.0, 0.0];
-        for pass in 0..3 {
-            let reach_r = reach_rs[pass];
-            let gap = gaps[pass];
-            let n_streets = l.streets.len();
-            for hi in 0..n_streets {
-                let mut s = 200.0;
-                while s < l.streets[hi].path.length - 200.0 {
-                    let p = at(&l.streets[hi].path, s);
-                    if !(js_hypot(p.x, p.y) > limit * reach_r) {
-                        if let Some(j) = junction_at(l, hi, s) {
-                            let jp = Pt { x: j.x, y: j.y };
-                            let d = dist(gp, jp);
-                            if !(d < 500.0) {
-                                let side = (g.x - j.x) * -js_sin(j.heading) + (g.y - j.y) * js_cos(j.heading);
-                                if !(side.abs() < d * 0.3) {
-                                    let square_on = j.heading + (if side > 0.0 { 1.0 } else { -1.0 }) * PI / 2.0;
-                                    let mut cands: Vec<(f64, f64)> = Vec::new();
-                                    if js_sin(square_on * 2.0).abs() < 1e-3 && d >= 900.0 {
-                                        cands.push((0.0, (d * 0.45).min(limit * 0.45)));
+    Some(through)
+}
+
+fn join_gate(l: &mut Layout, gi: usize) {
+    let limit = l.limit;
+    let g = l.gates[gi];
+    let gp = Pt { x: g.x, y: g.y };
+    let into = js_atan2(g.dy, g.dx);
+    let mut best_score = 0.0;
+    let mut best_pts: Vec<Pt> = Vec::new();
+    let mut best_j: Option<Junction> = None;
+    let reach_rs = [0.62, 1.0, 1.2];
+    let gaps = [800.0, 450.0, 0.0];
+    for pass in 0..3 {
+        let reach_r = reach_rs[pass];
+        let gap = gaps[pass];
+        let n_streets = l.streets.len();
+        for hi in 0..n_streets {
+            let mut s = 200.0;
+            while s < l.streets[hi].path.length - 200.0 {
+                let p = at(&l.streets[hi].path, s);
+                if !(js_hypot(p.x, p.y) > limit * reach_r) {
+                    if let Some(j) = junction_at(l, hi, s) {
+                        let jp = Pt { x: j.x, y: j.y };
+                        let d = dist(gp, jp);
+                        if !(d < 500.0) {
+                            let side = (g.x - j.x) * -js_sin(j.heading) + (g.y - j.y) * js_cos(j.heading);
+                            if !(side.abs() < d * 0.3) {
+                                let square_on = j.heading + (if side > 0.0 { 1.0 } else { -1.0 }) * PI / 2.0;
+                                let mut cands: Vec<(f64, f64)> = Vec::new();
+                                if js_sin(square_on * 2.0).abs() < 1e-3 && d >= 900.0 {
+                                    cands.push((0.0, (d * 0.45).min(limit * 0.45)));
+                                }
+                                cands.push((0.0, 0.0));
+                                cands.push((0.3, 0.0));
+                                cands.push((-0.3, 0.0));
+                                for ci in 0..cands.len() {
+                                    let tilt = cands[ci].0;
+                                    let leg = cands[ci].1;
+                                    let arrive = square_on + tilt;
+                                    if !fits_junction(l, &j, arrive) {
+                                        continue;
                                     }
-                                    cands.push((0.0, 0.0));
-                                    cands.push((0.3, 0.0));
-                                    cands.push((-0.3, 0.0));
-                                    for ci in 0..cands.len() {
-                                        let tilt = cands[ci].0;
-                                        let leg = cands[ci].1;
-                                        let arrive = square_on + tilt;
-                                        if !fits_junction(l, &j, arrive) {
-                                            continue;
+                                    let mut pts: Vec<Pt>;
+                                    if leg > 0.0 {
+                                        let p_arm = along(jp, arrive, leg);
+                                        let bend = curve(gp, into, p_arm, arrive, 0.42);
+                                        let n_leg = ((leg / SAMPLE).ceil()).max(1.0);
+                                        pts = bend;
+                                        let cnt = n_leg as usize;
+                                        for k in 1..(cnt + 1) {
+                                            pts.push(along(p_arm, arrive + PI, leg * (k as f64) / n_leg));
                                         }
-                                        let mut pts: Vec<Pt>;
-                                        if leg > 0.0 {
-                                            let p_arm = along(jp, arrive, leg);
-                                            let bend = curve(gp, into, p_arm, arrive, 0.42);
-                                            let n_leg = ((leg / SAMPLE).ceil()).max(1.0);
-                                            pts = bend;
-                                            let cnt = n_leg as usize;
-                                            for k in 1..(cnt + 1) {
-                                                pts.push(along(p_arm, arrive + PI, leg * (k as f64) / n_leg));
-                                            }
-                                        } else {
-                                            pts = curve(gp, into, jp, arrive, 0.42);
-                                        }
-                                        let radius = tightest(&pts);
-                                        if radius < 500.0 {
-                                            continue;
-                                        }
-                                        let score = d + js_hypot(j.x, j.y) * 0.7 + (2200.0 - radius).max(0.0) * 2.5 + tilt.abs() * 500.0 + wiggle(&pts) * 900.0
-                                            - (if j.fresh { 0.0 } else { 350.0 })
-                                            - (if leg > 0.0 { 250.0 } else { 0.0 });
-                                        if best_j.is_some() && score >= best_score {
-                                            continue;
-                                        }
-                                        let ends = [gp, jp];
-                                        let hosts = [hi];
-                                        if !is_clear(l, &pts, gap, &ends, &hosts) {
-                                            continue;
-                                        }
-                                        best_score = score;
-                                        best_pts = pts;
-                                        best_j = Some(Junction { s: j.s, x: j.x, y: j.y, fresh: j.fresh, street: j.street, heading: j.heading });
+                                    } else {
+                                        pts = curve(gp, into, jp, arrive, 0.42);
                                     }
+                                    let radius = tightest(&pts);
+                                    if radius < 500.0 {
+                                        continue;
+                                    }
+                                    let score = d + js_hypot(j.x, j.y) * 0.7 + (2200.0 - radius).max(0.0) * 2.5 + tilt.abs() * 500.0 + wiggle(&pts) * 900.0
+                                        - (if j.fresh { 0.0 } else { 350.0 })
+                                        - (if leg > 0.0 { 250.0 } else { 0.0 });
+                                    if best_j.is_some() && score >= best_score {
+                                        continue;
+                                    }
+                                    let ends = [gp, jp];
+                                    let hosts = [hi];
+                                    if !is_clear(l, &pts, gap, &ends, &hosts) {
+                                        continue;
+                                    }
+                                    best_score = score;
+                                    best_pts = pts;
+                                    best_j = Some(Junction { s: j.s, x: j.x, y: j.y, fresh: j.fresh, street: j.street, heading: j.heading });
                                 }
                             }
                         }
                     }
-                    s += 160.0;
                 }
-            }
-            if best_j.is_some() {
-                break;
+                s += 160.0;
             }
         }
-        if best_j.is_none() {
-            // no clean join anywhere: run straight at the nearest street and join where the line first meets one
-            let mut hit_d = 0.0;
-            let mut hit_host = 0usize;
-            let mut hit_s = 0.0;
-            let mut have = false;
-            for hi in 0..l.streets.len() {
-                let mut s = 0.0;
-                while s <= l.streets[hi].path.length {
-                    let p = at(&l.streets[hi].path, s);
-                    let pp = Pt { x: p.x, y: p.y };
-                    if (!have || dist(gp, pp) < hit_d) && junction_at(l, hi, s).is_some() {
-                        have = true;
-                        hit_d = dist(gp, pp);
-                        hit_host = hi;
-                        hit_s = s;
-                    }
-                    s += 100.0;
-                }
-            }
-            if !have {
-                continue; // the JS throws here
-            }
-            let j = junction_at(l, hit_host, hit_s).unwrap();
-            best_pts = Vec::new();
-            best_pts.push(Pt { x: g.x, y: g.y });
-            best_pts.push(Pt { x: j.x, y: j.y });
-            best_j = Some(j);
-        }
-        let bj = best_j.unwrap();
-        let cls = if g.cls == HIGHWAY && g.real { MAIN } else { SIDE };
-        let ge = end_of(l, gi);
-        let arm = add_street(l, best_pts, cls, ge, -1);
-        join(l, &bj);
-        let len = l.streets[arm].path.length;
-        add_cut(l, arm, len, bj.x, bj.y);
-    }
-
-    // ---- 4. growth: side streets branch off every street a block apart, then off each other ----
-    let n0 = l.streets.len();
-    for si in 0..n0 {
-        push_branches(l, si, 1);
-    }
-    let mut guard = 0;
-    while l.queue.len() > 0 && guard < 600 {
-        let mut first = 0;
-        for i in 1..l.queue.len() {
-            if l.queue[i].pri < l.queue[first].pri {
-                first = i;
-            }
-        }
-        let b = l.queue.remove(first);
-        grow(l, b.street, b.s, b.side, b.gen);
-        guard += 1;
-    }
-
-    // ---- 5. finishing: loose ends, corners and anything cut off ----
-    for pass in 0..12 {
-        let mut changed = drop_cut_off(l, through);
-        if round_corners(l) {
-            changed = true;
-        }
-        if finish_ends(l, pass < 3, no_courts) {
-            changed = true;
-        }
-        if !changed {
+        if best_j.is_some() {
             break;
         }
     }
-
-    merge_straight(l);
-
-    // ---- 7. segments ----
-    make_segments(l, urban);
+    if best_j.is_none() {
+        // no clean join anywhere: run straight at the nearest street and join where the line first meets one
+        let mut hit_d = 0.0;
+        let mut hit_host = 0usize;
+        let mut hit_s = 0.0;
+        let mut have = false;
+        for hi in 0..l.streets.len() {
+            let mut s = 0.0;
+            while s <= l.streets[hi].path.length {
+                let p = at(&l.streets[hi].path, s);
+                let pp = Pt { x: p.x, y: p.y };
+                if (!have || dist(gp, pp) < hit_d) && junction_at(l, hi, s).is_some() {
+                    have = true;
+                    hit_d = dist(gp, pp);
+                    hit_host = hi;
+                    hit_s = s;
+                }
+                s += 100.0;
+            }
+        }
+        if !have {
+            return; // the JS throws here
+        }
+        let j = junction_at(l, hit_host, hit_s).unwrap();
+        best_pts = Vec::new();
+        best_pts.push(Pt { x: g.x, y: g.y });
+        best_pts.push(Pt { x: j.x, y: j.y });
+        best_j = Some(j);
+    }
+    let bj = best_j.unwrap();
+    let cls = if g.cls == HIGHWAY && g.real { MAIN } else { SIDE };
+    let ge = end_of(l, gi);
+    let arm = add_street(l, best_pts, cls, ge, -1);
+    join(l, &bj);
+    let len = l.streets[arm].path.length;
+    add_cut(l, arm, len, bj.x, bj.y);
 }

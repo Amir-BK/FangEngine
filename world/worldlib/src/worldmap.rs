@@ -471,7 +471,7 @@ impl Baker {
         dx * dx + dy * dy < r * r
     }
 
-    // The streets and houses of the organic towns, a town a call (a plan that is not there yet takes a few milliseconds).
+    // The streets and houses of the organic towns, a town a call, or a step of a plan that is not there yet.
     fn plans(&mut self, s: &mut Sheet, world: &mut World) -> bool {
         if !world.organic || s.zoom > STREETS_TO {
             return true;
@@ -480,6 +480,10 @@ impl Baker {
         let (y0, ny) = regions(s.cy + SPAN * 0.5, s.half, SPAN, 0);
         while self.at < nx * ny {
             let t = self.towns.town(&world.seed, x0 + self.at % nx, y0 + self.at / nx);
+            if t.ok && !world.cache.org.is_cached(&world.seed, t.tx, t.ty) {
+                world.cache.org.step(&world.seed, &mut world.cache.lakes, &t);
+                return false;
+            }
             self.at += 1;
             if !t.ok {
                 continue;

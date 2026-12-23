@@ -511,8 +511,8 @@ impl World {
         self.detail = chunks.max(1).min(DETAIL_ALL);
     }
 
-    // Makes the plan of the nearest organic town around the camera that has none yet (one per call: a plan takes a few
-    // milliseconds, so they are spread over frames instead of landing in the frame of the first chunk that needs one).
+    // Takes a step (OrganicCache::step) towards the plan of the nearest organic town around the camera that has none yet, so that plans are
+    // spread over frames instead of landing in the frame of the first chunk that needs one.
     pub fn prefetch_organic(&mut self, ccx: i32, ccy: i32) {
         if !self.organic {
             return;
@@ -543,7 +543,7 @@ impl World {
             }
         }
         if found {
-            self.cache.org.slot(&self.seed, &mut self.cache.lakes, &bt);
+            self.cache.org.step(&self.seed, &mut self.cache.lakes, &bt);
         }
     }
 
