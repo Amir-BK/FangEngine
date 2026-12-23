@@ -43,6 +43,7 @@ pub mod ragdoll;
 pub mod rigdata;
 pub mod scatter;
 pub mod shapes;
+pub mod skies;
 pub mod sounding;
 pub mod street;
 pub mod provisions;
