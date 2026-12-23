@@ -95,7 +95,7 @@ void main() {
     ring -= mode * 4194304.0;
     if (mode > 2.5) {
         // landmark mode: the shape is a mesh in renderer units from its chunk's corner, with its own colours and materials. The record's x
-        // says how far the far map's ground is above its floor, its y the floor (both unorm16 in game units)
+        // says how far the far map's ground is above its floor, its z the floor (both unorm16 in game units)
         vec3 at = in_pos + pc.offset_fog_start.xyz;
         vec4 c = pc.vp * vec4(at, 1.0);
         float gap = in_at.x * 655.35;

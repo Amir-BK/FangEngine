@@ -57,7 +57,7 @@ use fangvk::gpu::{Gpu, MeshId};
 use fangvk::mesh::{GroveInstance, TreeInstance, Vertex};
 use worldgen::outposts::{site, Site};
 use worldlib::eztree::VARIANTS;
-use worldlib::farforest::{band_for, build_woods, FarTree, lakes_ready, tile_is_covered, tile_is_within, tile_ready, TreeInst, PLAN_BAND, SPAN_GU, TILE_CHUNKS, TILE_GU};
+use worldlib::farforest::{band_for, build_woods, FarTree, lakes_ready, tile_is_covered, tile_is_within, tile_ready, TreeInst, PLAN_BAND, SPAN_GU, TILE_CHUNKS, TILE_GU, WOODS_BAND};
 use worldlib::farhouses;
 use worldlib::farroads;
 use worldlib::farmap::Layer;
@@ -133,6 +133,7 @@ pub struct TreeField {
     found: Vec<FarTree>,
     smooth_from: f32, // the smooth shapes of the branching trees begin here (renderer units, 0: anywhere)
     leaf_end: f32, // renderer units: how far they are drawn, 0 not at all
+    leaf_now: f32, // and how far now: no farther than the nearest tile that has not listed them yet (follow_woods)
     recs: Vec<Vec<TreeInstance>>, // the forest's: a tile's records in its block's frame, by slot
     gw: i32,                      // the width of the array of blocks
     groups: Vec<Group>,
@@ -323,6 +324,7 @@ impl TreeField {
             found: Vec::new(),
             smooth_from: 0.0,
             leaf_end: leaf_end,
+            leaf_now: 0.0,
             recs: recs,
             gw: gw,
             groups: groups,
@@ -806,10 +808,39 @@ impl TreeField {
 
     // Where the trees with leaves beyond the chunks give way to the smooth shapes: beyond the chunks' own edge `e`, or that edge itself.
     pub fn leaf_edge(&self, e: &Edge) -> Edge {
-        if self.leaf_end <= e.end {
+        if self.leaf_now <= e.end {
             return *e;
         }
-        Edge { end: self.leaf_end, wide: LEAF_WIDE * self.leaf_end, spare: e.spare, shift: e.shift }
+        Edge { end: self.leaf_now, wide: (LEAF_WIDE * self.leaf_now).min(self.leaf_now - e.end + e.wide), spare: e.spare, shift: e.shift }
+    }
+
+    // How far the leaves reach in the next frame, `dt` seconds of the game after the last (as Edge::follow): a tile that was built for a farther
+    // band and waits to be built again has only the smooth shapes, so they are drawn from there on, at once; back out it goes slowly.
+    pub fn follow_woods(&mut self, game: &Game, dt: f32, fill: bool) {
+        if self.leaf_end <= 0.0 {
+            return;
+        }
+        let side = (TILE_GU * 0.01) as f32;
+        let (px, py) = FarView::camera_xy(game);
+        let (tx, ty) = ((px / TILE_GU).floor() as i32, (py / TILE_GU).floor() as i32);
+        let (x, y) = (((px - (tx as f64) * TILE_GU) * 0.01) as f32, ((py - (ty as f64) * TILE_GU) * 0.01) as f32);
+        let gap = |k: i32, v: f32| ((k as f32) * side - v).max(v - (k as f32) * side - side).max(0.0);
+        let reach = (self.leaf_end / side).ceil() as i32;
+        let mut free = self.leaf_end;
+        for j in -reach..(reach + 1) {
+            for i in -reach..(reach + 1) {
+                let t = self.tiles[(wrap(ty + j, self.w) * self.w + wrap(tx + i, self.w)) as usize];
+                if t.live && t.tx == tx + i && t.ty == ty + j && t.band > WOODS_BAND {
+                    let (a, b) = (gap(i, x), gap(j, y));
+                    free = free.min((a * a + b * b).sqrt());
+                }
+            }
+        }
+        if fill || free <= self.leaf_now {
+            self.leaf_now = free;
+        } else {
+            self.leaf_now = free.min(self.leaf_now + dt.min(0.1) * EDGE_RISE.max(2.4 * (free - self.leaf_now)));
+        }
     }
 
     // The trees with leaves of tile (tx, ty), its corner's place in the renderer's space, and the lowest and highest foot there.

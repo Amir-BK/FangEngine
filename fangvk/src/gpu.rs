@@ -3643,7 +3643,7 @@ impl Gpu {
     }
 
     // Draws a mesh of the scenery's kind (a landmark: tree.vert's mode 3) that stands beyond the chunks, with the distant things' depth.
-    // `at` is a batch of one record (upload_trees): its x how far the far ground is above the thing's floor, its y the floor. It throws its
+    // `at` is a batch of one record (upload_trees): its first number how far the far ground is above the thing's floor, its third the floor. It throws its
     // shadow like any mesh. False if it is outside the view.
     pub fn draw_landmark(&mut self, mesh: MeshId, at: MeshId, offset: Vec3, ring: f32) -> bool {
         if !self.in_frame || mesh >= self.meshes.len() || at >= self.meshes.len() || !self.meshes[mesh].live || !self.meshes[at].live || self.meshes[mesh].vertices == 0 || self.meshes[at].vertices != 1 {
