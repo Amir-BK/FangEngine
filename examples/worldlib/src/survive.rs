@@ -22,6 +22,7 @@ use crate::game::Cam;
 use crate::obstacle::Obstacle;
 use crate::onslaught::{Figure, Onslaught, Tracer};
 use crate::ragdoll::{Doll, Kick};
+use crate::survive_crate::Drops;
 use crate::survive_director::Director;
 use crate::survive_doors::{Barring, DoorUse};
 use crate::survive_fight::Fight;
@@ -52,6 +53,8 @@ pub enum EventKind {
     Door,         // a door opened or closed: 1 open, 0 closed
     DoorHit,      // a zombie struck a door: the damage
     DoorBroken,   // and broke it down
+    CrateComes,   // supply crate number `amount` is on its way down
+    CrateLanded,  // and is down
     Torch,        // the player's torch, on or off
     Crash,        // the player's car ran into something, at `amount` units a second
     Barred,       // a hammer blow of barring a door: 1, or its bars taken off: 0
@@ -183,6 +186,7 @@ pub struct Survival {
     pub door_told: f64, // and for how many seconds the screen says so
     pub night: Night,
     pub director: Director,
+    pub drops: Drops, // supply crates
     pub seed: u32, // from the world's seed: what loot and the rest are drawn from
     pub scratch: Vec<Obstacle>,
     actions: Vec<Action>,
@@ -229,6 +233,7 @@ impl Survival {
             door_told: 0.0,
             night: Night::new(seed ^ 0x2167),
             director: Director::new(seed ^ 0xd12ec),
+            drops: Drops::new(seed ^ 0xc4a7e),
             seed: seed,
             scratch: Vec::new(),
             actions: Vec::new(),
@@ -351,6 +356,7 @@ impl Survival {
             self.wildlife.step(world, &self.player, self.seed, dt, shot, &mut self.loot);
             self.night_step(&s, world, ch, boom, turn);
             self.director_step(&s, world);
+            self.crate_step(&s, world);
             self.seconds += dt;
             if self.needs.dead() {
                 self.dead = true;
@@ -565,6 +571,7 @@ impl Survival {
         self.wildlife.draw(ox, oy, out);
         self.loot_props(ox, oy, out);
         self.fight_props(ox, oy, out);
+        self.crate_props(ox, oy, out);
     }
 
     // ---- words ----------------------------------------------------------------------------------------------------------

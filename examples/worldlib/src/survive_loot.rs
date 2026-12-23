@@ -39,6 +39,7 @@ const HOUSES_A_STEP: u32 = 2; // so many houses get their floor things in one st
 const ON_GROUND: u8 = 0;
 const IN_PIECE: u8 = 1;
 const ON_BODY: u8 = 2;
+const IN_CRATE: u8 = 3; // survive_crate.rs
 
 #[derive(Clone, Copy)]
 pub struct Ground {
@@ -260,9 +261,24 @@ fn nearest_point(t: &Target, px: f64, py: f64) -> (f64, f64, f64) {
     ((dx * dx + dy * dy).sqrt(), x, y)
 }
 
+// The word for what is searched.
+fn source_name(t: &Target) -> &'static str {
+    if t.key.what == ON_BODY {
+        "body"
+    } else if t.key.what == IN_CRATE {
+        "supply crate"
+    } else {
+        loot::container_name(t.thing)
+    }
+}
+
 fn reach_of(t: &Target) -> f64 {
     if t.key.what == ON_BODY {
         loot::BODY_REACH
+    } else if t.key.what == IN_CRATE {
+        loot::CRATE_REACH
+    } else if t.key.what == ON_GROUND {
+        loot::GROUND_REACH
     } else {
         loot::REACH
     }
@@ -278,7 +294,7 @@ pub fn score_of(d: f64, facing: f64) -> Option<f64> {
 }
 
 // A box lying at (x, y) with its bottom at z: `len` along the direction `turn`, `wide` across, `high` up.
-fn slab(out: &mut Batch, x: f64, y: f64, z: f64, turn: f32, along: f64, len: f64, wide: f64, high: f64, col: Color) {
+pub fn slab(out: &mut Batch, x: f64, y: f64, z: f64, turn: f32, along: f64, len: f64, wide: f64, high: f64, col: Color) {
     let ux = cos(turn) as f64;
     let uy = sin(turn) as f64;
     let cx = x + ux * along;
@@ -518,7 +534,7 @@ impl Survival {
         let (px, py) = (self.player.x, self.player.y);
         for i in 0..self.loot.ground.len() {
             let g = self.loot.ground[i];
-            if (g.x - px).abs() > loot::REACH || (g.y - py).abs() > loot::REACH {
+            if (g.x - px).abs() > loot::GROUND_REACH || (g.y - py).abs() > loot::GROUND_REACH {
                 continue;
             }
             let key = Key { what: ON_GROUND, hx: 0, hy: 0, n: i as u32 };
@@ -526,6 +542,16 @@ impl Survival {
             if let Some(s) = self.score(world, &t, near) {
                 near = s;
                 best = Some(t);
+            }
+        }
+        if let Some(c) = self.drops.lying {
+            let key = Key { what: IN_CRATE, hx: 0, hy: 0, n: c.n };
+            if c.high <= 0.0 && !self.emptied(key) {
+                let t = Target { key: key, thing: 0, index: 0, x: c.x, y: c.y, z: c.z, house: None, a0: 0.0, a1: 0.0, f0: 0.0, f1: 0.0 };
+                if let Some(s) = self.score(world, &t, near) {
+                    near = s;
+                    best = Some(t);
+                }
             }
         }
         let bodies = self.bodies();
@@ -583,6 +609,11 @@ impl Survival {
         (best, near)
     }
 
+    // Has supply crate `n` been opened?
+    pub fn crate_searched(&self, n: u32) -> bool {
+        self.loot.stored_at(Key { what: IN_CRATE, hx: 0, hy: 0, n: n }).is_some()
+    }
+
     // Searched and nothing left in it.
     fn emptied(&self, key: Key) -> bool {
         match self.loot.stored_at(key) {
@@ -594,6 +625,10 @@ impl Survival {
     // What a search of a target will find.
     fn roll_source(&self, world: &World, t: &Target) -> Vec<Stack> {
         let mut out: Vec<Stack> = Vec::new();
+        if t.key.what == IN_CRATE {
+            loot::crate_contents(t.key.n, &mut out);
+            return out;
+        }
         if t.key.what == ON_BODY {
             loot::body_contents(mix(mix(self.seed, 0xb0d7), t.key.n), t.thing, &mut out);
             if !out.iter().any(|st| st.item != item::DIRTY_CLOTHES) {
@@ -633,7 +668,7 @@ impl Survival {
     // The window of a searched source.
     fn open_window(&mut self, t: Target) {
         if let Some(i) = self.loot.stored_at(t.key) {
-            let title = if t.key.what == ON_BODY { "body" } else { loot::container_name(t.thing) };
+            let title = source_name(&t);
             let mut items: Vec<Stack> = Vec::new();
             for k in 0..self.loot.stored[i].items.len() {
                 items.push(self.loot.stored[i].items[k]);
@@ -698,6 +733,8 @@ impl Survival {
     fn search_time(&self, t: &Target) -> f64 {
         if t.key.what == ON_BODY {
             loot::BODY_SECONDS
+        } else if t.key.what == IN_CRATE {
+            loot::CRATE_SECONDS
         } else {
             loot::SEARCH_SECONDS
         }
@@ -808,7 +845,7 @@ impl Survival {
             words.push_str(word(t.thing));
         } else {
             words.push_str(if self.loot.stored_at(t.key).is_some() { "Open " } else { "Search " });
-            words.push_str(if t.key.what == ON_BODY { "body" } else { loot::container_name(t.thing) });
+            words.push_str(source_name(&t));
         }
         Some(words)
     }

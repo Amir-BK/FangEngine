@@ -331,6 +331,8 @@ impl SurvHud {
                 self.say("Night");
             } else if e.kind == EventKind::Dawn {
                 self.say("Dawn");
+            } else if e.kind == EventKind::CrateComes {
+                self.say("A supply crate is coming down");
             } else if e.kind == EventKind::Band {
                 self.say(from_where(game.cam.yaw, e.x - s.player.x, e.y - s.player.y));
             }

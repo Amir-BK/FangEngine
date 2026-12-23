@@ -40,11 +40,13 @@ impl SurvHud {
             let x = (24.0 * l.u) as i32;
             meter(gpu, &l, x, (24.0 * l.u) as i32, "health", s.needs.health, 30.0);
             clock(gpu, s, &l);
+            crate_line(gpu, game, s, &l);
             self.line(gpu, &l);
             return;
         }
         self.edges(gpu, game, s, &l);
         clock(gpu, s, &l);
+        crate_line(gpu, game, s, &l);
         self.line(gpu, &l);
         bars(gpu, s, &l);
         armed(gpu, s, &l);
@@ -433,6 +435,31 @@ fn edge(gpu: &mut Gpu, l: &Layout, side: i32, deep: i32, c: Color, alpha: f32) {
             gpu.hud_panel(l.w - at - step, 0, step, l.h, c, a);
         }
     }
+}
+
+// Where the supply crate is, as long as nobody has opened it.
+fn crate_line(gpu: &mut Gpu, game: &Game, s: &Survival, l: &Layout) {
+    let c = match &s.drops.lying {
+        Some(c) if !c.open && !s.dead => c,
+        _ => return,
+    };
+    let yaw = game.cam.yaw;
+    let dx = c.x - s.player.x;
+    let dy = c.y - s.player.y;
+    let ahead = -(dx * (sin(yaw) as f64) + dy * (cos(yaw) as f64));
+    let side = dx * (cos(yaw) as f64) - dy * (sin(yaw) as f64);
+    let right = side > 0.0;
+    let way = if side.abs() > ahead.abs() * 2.4 {
+        if right { "to the right" } else { "to the left" }
+    } else if ahead < 0.0 {
+        "behind you"
+    } else if side.abs() > ahead * 0.4 {
+        if right { "ahead, right" } else { "ahead, left" }
+    } else {
+        "ahead"
+    };
+    let far = ((dx * dx + dy * dy).sqrt() * 0.03).round() as i64;
+    word(gpu, l, l.w / 2, (22.0 * l.u) as i32 + 24 * l.text, &format!("supply crate {} m {}", far, way), WHITE, 0.9);
 }
 
 fn clock(gpu: &mut Gpu, s: &Survival, l: &Layout) {
