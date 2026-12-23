@@ -20,7 +20,7 @@
 use crate::airfield::Airfield;
 use crate::basins::land;
 use crate::hash::Seed;
-use crate::island::{main_dist, on_land, shore_on_ray, BEACH};
+use crate::island::{coast_dist, islet, main_dist, on_land, shore_on_ray, BEACH, ISLETS, ISLET_AIR};
 use crate::islerivers::{Heap, IsleRivers};
 use crate::noise::vnoise_t;
 use crate::rng::MixRng;
@@ -168,10 +168,51 @@ impl Shelf {
     }
 }
 
+// A piece of land with roads of its own: the main island, or a small one with villages.
+#[derive(Clone, Copy)]
+struct Isle {
+    main: bool,
+    x: f64, // its middle and how far it reaches
+    y: f64,
+    far: f64,
+}
+
+// The main island first.
+fn isles(seed: &Seed) -> Vec<Isle> {
+    // as far as the land reaches: here and there beyond the island's nominal radius
+    let mut far = seed.island as f64;
+    for i in 0..96 {
+        let a = (i as f64) * 0.06544984694978735;
+        far = far.max(shore_on_ray(seed, cos64(a), sin64(a)));
+    }
+    let mut out = vec![Isle { main: true, x: 0.0, y: 0.0, far: far }];
+    for i in 0..ISLETS {
+        let e = islet(seed.sh, seed.island, i);
+        if e.kind == ISLET_AIR {
+            out.push(Isle { main: false, x: e.x, y: e.y, far: e.r + 4.0 * CELL });
+        }
+    }
+    out
+}
+
+impl Isle {
+    // How far inside its shore a point is.
+    fn shore(&self, seed: &Seed, x: f64, y: f64) -> f64 {
+        if self.main {
+            return main_dist(seed.sh, seed.island, x, y);
+        }
+        if (x - self.x).abs().max((y - self.y).abs()) > self.far {
+            return -1.0;
+        }
+        coast_dist(seed, x, y) // (the open sea round it is far wider than `far` goes)
+    }
+}
+
 struct Net<'a> {
     seed: &'a Seed,
+    isle: Isle,
     n: i64,
-    from: f64, // the first cell's middle
+    from: [f64; 2], // the first cell's middle
     cost: Vec<f32>, // -1: not asked yet; NO and more: no road
     h: Vec<f32>,
     stamp: Vec<u8>, // 1: no road, 2: river
@@ -201,26 +242,20 @@ fn rank(cls: i32) -> i32 {
 }
 
 impl<'a> Net<'a> {
-    fn new(seed: &'a Seed) -> Net<'a> {
-        // as far as the land reaches: here and there beyond the island's nominal radius
-        let mut far = seed.island as f64;
-        for i in 0..96 {
-            let a = (i as f64) * 0.06544984694978735;
-            far = far.max(shore_on_ray(seed, cos64(a), sin64(a)));
-        }
-        let q = (far / CELL).ceil() as i64 + 2;
+    fn new(seed: &'a Seed, isle: Isle) -> Net<'a> {
+        let q = (isle.far / CELL).ceil() as i64 + 2;
         let n = 2 * q + 1;
         let k = (n * n) as usize;
-        Net { seed: seed, n: n, from: -(q as f64) * CELL, cost: vec![-1.0; k], h: vec![0.0; k], stamp: vec![0; k], links: vec![0; k], cls: vec![0; k], beside: vec![false; k], ring: vec![0; k], g: vec![0.0; k], back: vec![0; k], seen: vec![0; k], done: vec![0; k], search: 0, heap: Heap { v: Vec::new() } }
+        Net { seed: seed, isle: isle, n: n, from: [isle.x - (q as f64) * CELL, isle.y - (q as f64) * CELL], cost: vec![-1.0; k], h: vec![0.0; k], stamp: vec![0; k], links: vec![0; k], cls: vec![0; k], beside: vec![false; k], ring: vec![0; k], g: vec![0.0; k], back: vec![0; k], seen: vec![0; k], done: vec![0; k], search: 0, heap: Heap { v: Vec::new() } }
     }
 
     fn at(&self, k: usize) -> (f64, f64) {
-        (self.from + ((k as i64 % self.n) as f64) * CELL, self.from + ((k as i64 / self.n) as f64) * CELL)
+        (self.from[0] + ((k as i64 % self.n) as f64) * CELL, self.from[1] + ((k as i64 / self.n) as f64) * CELL)
     }
 
     fn cell(&self, x: f64, y: f64) -> usize {
-        let a = (((x - self.from) / CELL + 0.5).floor() as i64).max(1).min(self.n - 2);
-        let b = (((y - self.from) / CELL + 0.5).floor() as i64).max(1).min(self.n - 2);
+        let a = (((x - self.from[0]) / CELL + 0.5).floor() as i64).max(1).min(self.n - 2);
+        let b = (((y - self.from[1]) / CELL + 0.5).floor() as i64).max(1).min(self.n - 2);
         (b * self.n + a) as usize
     }
 
@@ -265,7 +300,7 @@ impl<'a> Net<'a> {
             return self.cost[k];
         }
         let (x, y) = self.at(k);
-        let c = if self.stamp[k] == 1 || main_dist(self.seed.sh, self.seed.island, x, y) < SHORE {
+        let c = if self.stamp[k] == 1 || self.isle.shore(self.seed, x, y) < SHORE {
             NO
         } else {
             self.h[k] = land(self.seed, x, y) as f32;
@@ -421,7 +456,7 @@ fn grade(net: &mut Net, p: &Vec<Place>) {
     let mut from: Vec<u32> = p[0].gates.clone();
     let mut have = vec![false; p.len()];
     have[0] = true;
-    let ranks = [(TOWN, 4u8), (TOWN - 1, 3u8)];
+    let ranks = [(TOWN, if net.isle.main { 4u8 } else { 3u8 }), (TOWN - 1, 3u8)]; // (a small island has no highway)
     for q in 0..2 {
         let (class, mark) = ranks[q];
         for _i in 0..p.len() {
@@ -555,12 +590,18 @@ fn between(net: &mut Net, p: &Vec<Place>, a: usize, b: usize, limit: f32) -> Opt
     Some((path, best))
 }
 
-// The way from a gate to the nearest road (or, `town`, to a town that is not joined to the start of the search).
-fn to_road(net: &mut Net, k: usize) -> Option<Vec<u32>> {
+// The way from a gate to the nearest road, or to the only town of a small island, which has none yet.
+fn to_road(net: &mut Net, p: &mut Vec<Place>, k: usize) -> Option<Vec<u32>> {
     net.begin();
     net.open(k, 0.0, 255, 0.0);
     while let Some(c) = net.next() {
         if net.links[c] != 0 && c != k {
+            return Some(net.path(c));
+        }
+        // the only town of a small island has no road yet: it gets its first
+        let r = net.ring[c] as usize;
+        if r > 0 && c != k && p[r - 1].gates.len() == 0 {
+            p[r - 1].gates.push(c as u32);
             return Some(net.path(c));
         }
         if !net.inside(c) {
@@ -623,6 +664,23 @@ pub fn towns_of(seed: &Seed) -> Vec<Town> {
             let w = town_at(seed, tx, ty);
             if w.ok && (tx != 0 || ty != 0) {
                 out.push(w);
+            }
+        }
+    }
+    // the small islands' lie farther out
+    let grid = (TOWN_REGION as f64) * OMT_F;
+    for i in 0..ISLETS {
+        let e = islet(seed.sh, seed.island, i);
+        if e.kind != ISLET_AIR {
+            continue;
+        }
+        let (mx, my) = ((e.x / grid).round() as i32, (e.y / grid).round() as i32);
+        for ty in my - 2..my + 3 {
+            for tx in mx - 2..mx + 3 {
+                let w = town_at(seed, tx, ty);
+                if w.ok && (tx.abs() > t || ty.abs() > t) {
+                    out.push(w);
+                }
             }
         }
     }
@@ -704,18 +762,69 @@ impl IsleRoads {
     }
 
     pub fn build(seed: &Seed, water: &IsleRivers, towns: &Vec<Town>, fields: &Vec<Airfield>, sites: &Vec<Site>) -> IsleRoads {
-        let mut net = Net::new(seed);
+        let all = isles(seed);
+        let mut out = IsleRoads::net_of(seed, all[0], water, towns, fields, sites);
+        for i in 1..all.len() {
+            let more = IsleRoads::net_of(seed, all[i], water, towns, fields, sites);
+            // the junctions of each piece of land are numbered from 0
+            let mut from: u32 = 0;
+            for k in 0..out.roads.len() {
+                let r = &out.roads[k];
+                from = from.max(if r.a == NONE { 0 } else { r.a + 1 }).max(if r.b == NONE { 0 } else { r.b + 1 });
+            }
+            for k in 0..more.roads.len() {
+                let mut r = more.roads[k].clone();
+                r.a = if r.a == NONE { NONE } else { r.a + from };
+                r.b = if r.b == NONE { NONE } else { r.b + from };
+                out.roads.push(r);
+            }
+            for k in 0..more.entries.len() {
+                out.entries.push(more.entries[k]);
+            }
+            for k in 0..more.cut_off.len() {
+                out.cut_off.push(more.cut_off[k]);
+            }
+            out.joined += more.joined;
+        }
+        let (pieces, nodes) = cut(&out.roads);
+        let mut middles: Vec<[f64; 2]> = Vec::new();
+        for i in 0..pieces.len() {
+            middles.push([(pieces[i].x1 + pieces[i].x2) * 0.5, (pieces[i].y1 + pieces[i].y2) * 0.5]);
+        }
+        out.piece_at = Shelf::new(&middles);
+        middles.clear();
+        for i in 0..nodes.len() {
+            middles.push([nodes[i].x, nodes[i].y]);
+        }
+        out.node_at = Shelf::new(&middles);
+        out.pieces = pieces;
+        out.nodes = nodes;
+        out.lots = farms(seed, water, towns, fields, sites, &out);
+        out
+    }
+
+    // The roads and the ways into town of one piece of land, and nothing else yet.
+    fn net_of(seed: &Seed, isle: Isle, water: &IsleRivers, towns: &Vec<Town>, fields: &Vec<Airfield>, sites: &Vec<Site>) -> IsleRoads {
+        let none = Vec::new();
+        let mut out = IsleRoads { sh: seed.sh, island: seed.island, organic: true, air: true, roads: Vec::new(), entries: Vec::new(), cut_off: Vec::new(), joined: 0, fields: Vec::new(), sites: Vec::new(), pieces: Vec::new(), nodes: Vec::new(), lots: Vec::new(), piece_at: Shelf::new(&none), node_at: Shelf::new(&none) };
+        let mut net = Net::new(seed, isle);
         // what no road goes through
         let mut p: Vec<Place> = Vec::new();
         for i in 0..towns.len() {
             let t = towns[i];
             let x = (t.cx as f64) * OMT_F;
             let y = (t.cy as f64) * OMT_F;
-            if main_dist(seed.sh, seed.island, x, y) > 0.0 {
+            if isle.shore(seed, x, y) > 0.0 {
                 p.push(Place { town: t, x: x, y: y, r: organic_radius(&t), gates: Vec::new() });
             }
         }
+        if p.len() == 0 {
+            return out;
+        }
         for q in 0..water.pools.len() {
+            if !isle.main {
+                break; // the small islands have no lakes and no rivers
+            }
             let l = &water.pools[q];
             for b in 0..l.h {
                 for a in 0..l.w {
@@ -727,6 +836,9 @@ impl IsleRoads {
             }
         }
         for q in 0..water.segs.len() {
+            if !isle.main {
+                break;
+            }
             let s = water.segs[q];
             let l = ((s.b[0] - s.a[0]) * (s.b[0] - s.a[0]) + (s.b[1] - s.a[1]) * (s.b[1] - s.a[1])).sqrt();
             let n = (l / 200.0).ceil().max(1.0);
@@ -872,7 +984,7 @@ impl IsleRoads {
         let mut ends: Vec<(u32, usize)> = Vec::new();
         for i in 0..goals.len() {
             let g = goals[i];
-            if main_dist(seed.sh, seed.island, g.x, g.y) <= 0.0 {
+            if isle.shore(seed, g.x, g.y) <= 0.0 {
                 continue;
             }
             // the first free cell straight out of the gate
@@ -890,24 +1002,16 @@ impl IsleRoads {
                 ends.push((k as u32, i));
                 continue;
             }
-            if let Some(path) = to_road(&mut net, k) {
+            if let Some(path) = to_road(&mut net, &mut p, k) {
                 net.lay(&path, g.cls);
                 ends.push((k as u32, i));
             }
         }
         let (roads, entries) = draw(&mut net, &p, &goals, &ends);
-        let (pieces, nodes) = cut(&roads);
-        let mut middles: Vec<[f64; 2]> = Vec::new();
-        for i in 0..pieces.len() {
-            middles.push([(pieces[i].x1 + pieces[i].x2) * 0.5, (pieces[i].y1 + pieces[i].y2) * 0.5]);
-        }
-        let piece_at = Shelf::new(&middles);
-        middles.clear();
-        for i in 0..nodes.len() {
-            middles.push([nodes[i].x, nodes[i].y]);
-        }
-        let mut out = IsleRoads { sh: seed.sh, island: seed.island, organic: true, air: true, roads: roads, entries: entries, cut_off: cut_off, joined: joined, fields: Vec::new(), sites: Vec::new(), pieces: pieces, nodes: nodes, lots: Vec::new(), piece_at: piece_at, node_at: Shelf::new(&middles) };
-        out.lots = farms(seed, water, &p, fields, sites, &out);
+        out.roads = roads;
+        out.entries = entries;
+        out.cut_off = cut_off;
+        out.joined = joined;
         out
     }
 }
@@ -1019,7 +1123,7 @@ const FARM_STEP: f64 = 960.0;
 const FARM_CHANCE: f64 = 0.055; // of a house on one side of the road, every FARM_STEP
 
 // Single houses beside the country and gravel roads, set back behind a yard.
-fn farms(seed: &Seed, water: &IsleRivers, p: &Vec<Place>, fields: &Vec<Airfield>, sites: &Vec<Site>, net: &IsleRoads) -> Vec<OLot> {
+fn farms(seed: &Seed, water: &IsleRivers, towns: &Vec<Town>, fields: &Vec<Airfield>, sites: &Vec<Site>, net: &IsleRoads) -> Vec<OLot> {
     let mut lots: Vec<OLot> = Vec::new();
     let mut boxes: Vec<[f64; 6]> = Vec::new();
     let mut near: Vec<OPiece> = Vec::new();
@@ -1064,8 +1168,9 @@ fn farms(seed: &Seed, water: &IsleRivers, p: &Vec<Place>, fields: &Vec<Airfield>
                 let (a, b) = ([1.0, 1.0, 0.0, -1.0, -1.0, -1.0, 0.0, 1.0][c], [0.0, 1.0, 1.0, 1.0, 0.0, -1.0, -1.0, -1.0][c]);
                 free = free && (land(seed, x + 480.0 * a, y + 480.0 * b) - alt).abs() < 480.0 * LOT_SLOPE && water.lake_at(x + 700.0 * a, y + 700.0 * b) == NONE;
             }
-            for k in 0..p.len() {
-                free = free && (p[k].x - x) * (p[k].x - x) + (p[k].y - y) * (p[k].y - y) > (p[k].r + 1400.0) * (p[k].r + 1400.0);
+            for k in 0..towns.len() {
+                let (dx, dy, r) = ((towns[k].cx as f64) * OMT_F - x, (towns[k].cy as f64) * OMT_F - y, organic_radius(&towns[k]) + 1400.0);
+                free = free && dx * dx + dy * dy > r * r;
             }
             for k in 0..fields.len() {
                 free = free && fields[k].footprint_distance(x, y) > 1500.0 && fields[k].headroom(x, y) > 900.0;
@@ -1620,7 +1725,7 @@ fn curve(p: &Vec<[f64; 2]>, before: Option<[f64; 2]>, after: Option<[f64; 2]>) -
     out
 }
 
-// Which airfields an island keeps: the one nearest to the start, those on the small islands, and of the others the ones farthest from any
+// Which airfields an island keeps: the one nearest to the start, one on each small island, and of the others the ones farthest from any
 // kept, as long as they are FIELD_GAP apart and there are not FIELDS of them.
 pub const FIELDS: usize = 4;
 const FIELD_GAP: f64 = 170_000.0; // 5.1 km
@@ -1661,9 +1766,20 @@ pub fn keep_fields(seed: &Seed, all: &Vec<Airfield>) -> Vec<Airfield> {
         out.push(rest[best]);
         rest.remove(best);
     }
-    for i in 0..all.len() {
-        if main_dist(seed.sh, seed.island, all[i].cx, all[i].cy) <= 0.0 {
-            out.push(all[i]);
+    // a small island keeps the one nearest to its middle
+    let lands = isles(seed);
+    for k in 1..lands.len() {
+        let mut best = 1.0e18;
+        let mut found = all.len();
+        for i in 0..all.len() {
+            let d = (all[i].cx - lands[k].x) * (all[i].cx - lands[k].x) + (all[i].cy - lands[k].y) * (all[i].cy - lands[k].y);
+            if d < best && lands[k].shore(seed, all[i].cx, all[i].cy) > 0.0 {
+                best = d;
+                found = i;
+            }
+        }
+        if found < all.len() {
+            out.push(all[found]);
         }
     }
     out

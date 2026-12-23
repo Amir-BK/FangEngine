@@ -5,7 +5,7 @@
 //   roadcheck spots SEED                       places on it worth a picture (tools/shot.sh)
 
 use worldgen::hash::Seed;
-use worldgen::island::{coast_dist, main_dist, DEFAULT_RADIUS};
+use worldgen::island::{coast_dist, islet, main_dist, DEFAULT_RADIUS, ISLETS, ISLET_AIR};
 use worldgen::isleroads::{towns_of, IsleRoads};
 use worldgen::organic_streets::{COUNTRY, HIGHWAY, RURAL};
 use worldgen::outposts;
@@ -379,7 +379,29 @@ fn cross(a: [f64; 2], b: [f64; 2], c: [f64; 2], d: [f64; 2]) -> bool {
     s(a, b, c) * s(a, b, d) < 0.0 && s(c, d, a) * s(c, d, b) < 0.0
 }
 
-// Read off the drawn roads alone: how many separate networks the main island's towns are in, how many gates of airfields and sites no road
+// The piece of land a place is on, of those that have roads: 0 the main island, more a small one with villages.
+fn isle_of(seed: &Seed, x: f64, y: f64) -> Option<usize> {
+    if main_dist(seed.sh, seed.island, x, y) > 0.0 {
+        return Some(0);
+    }
+    for i in 0..ISLETS {
+        let e = islet(seed.sh, seed.island, i);
+        if e.kind == ISLET_AIR && (e.x - x) * (e.x - x) + (e.y - y) * (e.y - y) < e.r * e.r {
+            return Some(i + 1);
+        }
+    }
+    None
+}
+
+// How many of those there are with a town on them: each has one network.
+fn isles(seed: &Seed, towns: &Vec<worldgen::roads::Town>) -> usize {
+    let mut on: Vec<usize> = towns.iter().filter_map(|w| isle_of(seed, (w.cx as f64) * OMT_F, (w.cy as f64) * OMT_F)).collect();
+    on.sort();
+    on.dedup();
+    on.len()
+}
+
+// Read off the drawn roads alone: how many separate networks the towns are in, how many gates of airfields and sites no road
 // comes to, how many corners (over 40 degrees) a road makes where it goes on as another, and how many turns (over 60) at a junction of three.
 fn joined(seed: &Seed, net: &IsleRoads, towns: &Vec<worldgen::roads::Town>) -> (usize, usize, usize, usize) {
     let key = |p: [f64; 2]| ((p[0] * 8.0).round() as i64, (p[1] * 8.0).round() as i64);
@@ -412,7 +434,7 @@ fn joined(seed: &Seed, net: &IsleRoads, towns: &Vec<worldgen::roads::Town>) -> (
     let mut roots: Vec<usize> = Vec::new();
     let mut alone = 0;
     for w in towns.iter() {
-        if main_dist(seed.sh, seed.island, (w.cx as f64) * OMT_F, (w.cy as f64) * OMT_F) <= 0.0 {
+        if isle_of(seed, (w.cx as f64) * OMT_F, (w.cy as f64) * OMT_F).is_none() {
             continue;
         }
         let gates: Vec<usize> = net.entries.iter().filter(|e| e.tx == w.tx && e.ty == w.ty).map(|e| node(&mut set, [e.x, e.y])).collect();
@@ -430,11 +452,11 @@ fn joined(seed: &Seed, net: &IsleRoads, towns: &Vec<worldgen::roads::Town>) -> (
     seen.dedup();
     let mut unmet = 0;
     let mut goals: Vec<worldgen::isleroads::Goal> = Vec::new();
-    for f in net.fields.iter().filter(|f| f.ok && main_dist(seed.sh, seed.island, f.cx, f.cy) > 0.0) {
+    for f in net.fields.iter().filter(|f| f.ok && isle_of(seed, f.cx, f.cy).is_some()) {
         goals.push(worldgen::isleroads::field_goal(f));
     }
     for (_, _, s) in net.sites.iter() {
-        if main_dist(seed.sh, seed.island, s.x, s.y) > 0.0 && s.kind != outposts::WATCH {
+        if isle_of(seed, s.x, s.y).is_some() && s.kind != outposts::WATCH {
             goals.push(worldgen::isleroads::site_goal(s));
         }
     }
@@ -599,8 +621,8 @@ fn plan(name: &str, out: &str) -> bool {
     }
     println!("  lean to a side: median {:.3}; {} of {} pieces over 10 %, {} over 18 %", median(&mut lean), lean.iter().filter(|s| **s > 0.10).count(), n, lean.iter().filter(|s| **s > 0.18).count());
     let (parts, unmet, corners, turns) = joined(&seed, &net, &towns);
-    println!("  read off the drawn roads: {} network(s), {} gates with no road, {} corners, {} turns at junctions", parts, unmet, corners, turns);
-    let good = parts == 1 && unmet == 0 && corners <= CORNERS && net.cut_off.len() == 0 && crossings == 0 && wet == 0 && loose == 0 && in_water == 0 && bent <= BENT && on_foot <= 2 * m.air.len();
+    println!("  read off the drawn roads: {} network(s) on {} island(s) with towns, {} gates with no road, {} corners, {} turns at junctions", parts, isles(&seed, &towns), unmet, corners, turns);
+    let good = parts == isles(&seed, &towns) && unmet == 0 && corners <= CORNERS && net.cut_off.len() == 0 && crossings == 0 && wet == 0 && loose == 0 && in_water == 0 && bent <= BENT && on_foot <= 2 * m.air.len();
     println!("{} {}", if good { "PASS" } else { "FAIL" }, name);
     let half = (seed.island as f64) * 1.02;
     let mut pic = land(&seed, &cache, half, 1400);

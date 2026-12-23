@@ -18,6 +18,9 @@ the streets inside the towns and left all of that between them.
 
 Towns, airfields and sites (placed by the lattice as before, `lattice_of`), water, **then** roads. So nothing moves because of a road. `isleroads.rs`:
 
+A small island with villages gets a network of its own, made the same way (`isles`), without a highway, and keeps one airfield. The hills of the old kind
+are still there on such an island, so the far map holds them down along its roads (`farmap::set_water`).
+
 1. goals: town centres, airfield gates, site gates (the south side, where the compounds have theirs);
 2. a cost field over the island (slope, water, compounds, runways and what lies under their approach) and cheapest ways between neighbours, main roads first,
    later ones cheaper along earlier ones;
