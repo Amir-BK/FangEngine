@@ -11,6 +11,7 @@ mod harness;
 mod island;
 mod life;
 mod loot;
+mod motion;
 mod needs;
 mod night;
 mod pads;
@@ -44,6 +45,7 @@ fn main() {
     if part("edits") { edits::run(&mut c); }
     if part("foes") { foes::run(&mut c); }
     if part("fight") { fight::run(&mut c); }
+    if part("motion") { motion::run(&mut c); }
     if part("needs") { needs::run(&mut c); }
     if part("loot") { loot::run(&mut c); }
     if part("wildlife") { wildlife::run(&mut c); }

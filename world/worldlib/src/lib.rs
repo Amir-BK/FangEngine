@@ -71,6 +71,7 @@ mod civic;
 pub mod sites;
 pub mod outposts;
 mod memorial;
+pub mod motion;
 pub mod town;
 pub mod townprops;
 pub mod townsign;

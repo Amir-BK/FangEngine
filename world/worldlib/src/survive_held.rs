@@ -52,7 +52,7 @@ impl Overlay {
 }
 
 // The model-space rotation and position of bone `i` in `pose`.
-fn bone_frame(skel: &Skeleton, pose: &Pose, i: usize) -> (Vec3, Quat) {
+pub(crate) fn bone_frame(skel: &Skeleton, pose: &Pose, i: usize) -> (Vec3, Quat) {
     let mut path = [0usize; 12];
     let mut n = 0;
     let mut k = i as i32;
@@ -86,13 +86,17 @@ fn between(a: Vec3, b: Vec3) -> Quat {
 }
 
 // Bone `i` turned by `r`, a rotation in the model's space.
-fn turn(skel: &Skeleton, pose: &mut Pose, i: usize, r: Quat) {
+pub(crate) fn turn(skel: &Skeleton, pose: &mut Pose, i: usize, r: Quat) {
+    if skel.parents[i] < 0 {
+        pose.rot[i] = r.mul(pose.rot[i]).normalized();
+        return;
+    }
     let parent = bone_frame(skel, pose, skel.parents[i] as usize).1;
     pose.rot[i] = parent.conjugate().mul(r).mul(parent).mul(pose.rot[i]).normalized();
 }
 
 // Bone `i` pointed along `dir` (its own +Y), `weight` of the way.
-fn point(skel: &Skeleton, pose: &mut Pose, i: usize, dir: Vec3, weight: f32) {
+pub(crate) fn point(skel: &Skeleton, pose: &mut Pose, i: usize, dir: Vec3, weight: f32) {
     let parent = bone_frame(skel, pose, skel.parents[i] as usize).1;
     let now = parent.mul(pose.rot[i]);
     let along = now.rotate(Vec3::new(0.0, 1.0, 0.0));
@@ -127,7 +131,7 @@ fn point_palm(skel: &Skeleton, pose: &mut Pose, i: usize, dir: Vec3, palm: Vec3,
 }
 
 // Two bones: the elbow is put where both reach, on the side `pole` says.
-fn arm(skel: &Skeleton, pose: &mut Pose, bones: [usize; 3], middle: Vec3, to: Reach, weight: f32) {
+pub(crate) fn arm(skel: &Skeleton, pose: &mut Pose, bones: [usize; 3], middle: Vec3, to: Reach, weight: f32) {
     if weight <= 0.001 {
         return;
     }
@@ -235,14 +239,15 @@ impl StanceBlend {
         self.cur = Stance { arms: Overlay::none(), follow: true, forward: Vec3::new(0.0, 0.0, 1.0), up: Vec3::new(0.0, 1.0, 0.0) };
     }
 
-    pub fn step(&mut self, target: Stance, dt: f32, snap: bool) -> Stance {
+    // `quick`: the least share of the way to the target taken in this step, for a blow (0: eased as usual).
+    pub fn step(&mut self, target: Stance, dt: f32, snap: bool, quick: f32) -> Stance {
         if !self.init || snap {
             self.init = true;
             self.cur = target;
             return self.cur;
         }
-        let k = (14.0 * dt).max(0.0).min(1.0);
-        let kf = (18.0 * dt).max(0.0).min(1.0);
+        let k = (14.0 * dt).max(quick).min(1.0);
+        let kf = (18.0 * dt).max(quick).min(1.0);
         if target.follow != self.cur.follow {
             self.cur.forward = target.forward;
             self.cur.up = target.up;
@@ -466,7 +471,9 @@ fn gun_stance(h: Holding, flat: &Frame) -> Stance {
         let f = h.aim;
         let r = across(flat.right, f);
         let u = r.cross(f).normalized();
-        let kick = (1.0 - h.shot / 0.12).max(0.0);
+        // the kick of the shot, by the weapon's weight, up the arms (the body's share is motion.rs's)
+        let back = (1.0 - h.shot / 0.16).max(0.0);
+        let kick = back * back * if h.weapon == weapon::PISTOL { 1.1 } else if h.weapon == weapon::GARAND || h.weapon == weapon::WINCHESTER { 1.4 } else { 1.8 };
         let (sx, sy, _syaw, _spitch) = sway(h, 0.15);
         if long {
             let forward = (f + u * (0.09 * kick)).normalized();
@@ -528,8 +535,13 @@ fn gun_stance(h: Holding, flat: &Frame) -> Stance {
 
 fn melee_stance(h: Holding, f: &Frame) -> Stance {
     let y = Vec3::new(0.0, 1.0, 0.0);
-    let t = h.swung / swing_time(h.weapon);
-    if t >= 1.0 {
+    // read a step ahead: the rules count the blow in the step of the click, so the weapon is out by the third
+    let t = (h.swung + 1.0 / 60.0) / swing_time(h.weapon);
+    if h.weapon == weapon::FISTS {
+        // the fists' blows are clips (motion.rs)
+        return Stance { arms: Overlay::none(), follow: true, forward: f.front, up: y };
+    }
+    if h.swung / swing_time(h.weapon) >= 1.0 {
         if h.weapon == weapon::FISTS {
             return Stance { arms: Overlay::none(), follow: true, forward: f.front, up: y };
         }
@@ -575,36 +587,27 @@ fn melee_stance(h: Holding, f: &Frame) -> Stance {
         };
         return Stance { arms: arms, follow: false, forward: forward, up: up };
     }
-    let weight = if t < 0.65 { 1.0 } else { 1.0 - (t - 0.65) / 0.35 };
-    let k: [f32; 4] = [0.0, 0.3, 0.65, 1.0];
-    if h.weapon == weapon::FISTS {
-        // a straight punch, right and left in turn, the other fist by the chin
-        let side = if h.swings % 2 == 1 { 1.0 } else { -1.0 };
-        let way: [Vec3; 4] = [f.at(0.2 * side, -0.08, 0.2), f.at(0.05 * side, 0.02, 0.56), f.at(0.14 * side, -0.08, 0.34), f.at(0.2 * side, -0.18, 0.22)];
-        let punch = along(&k, &way, t);
-        let guard = f.at(-0.11 * side, -0.02, 0.22);
-        let a = reach(f, punch, f.front, 0.6 * side);
-        let b = reach(f, guard, f.at(0.2 * side, 0.8, 0.5).normalized(), -0.6 * side);
-        let right = if side > 0.0 { a } else { b };
-        let left = if side > 0.0 { b } else { a };
-        let arms = Overlay { on: true, twist: -0.3 * side, lean: 0.0, weight: weight, rw: 1.0, lw: 1.0, right: right, left: left };
-        return Stance { arms: arms, follow: true, forward: f.front, up: y };
-    }
+    let t = t.min(1.0);
+    // the weight stays: the last key is the ready hold itself
+    let weight = 1.0;
+    // struck by 0.05 s, carried on through, brought back
+    let hit = 0.05 / swing_time(h.weapon);
+    let k: [f32; 4] = [0.0, hit, 0.45, 1.0];
     let (grips, dirs, twist) = if h.weapon == weapon::BAT {
         // from over the right shoulder across to the left
-        ([f.at(0.22, -0.02, 0.15), f.at(0.2, -0.08, 0.42), f.at(-0.13, -0.14, 0.3), f.at(-0.12, -0.24, 0.24)],
-         [f.at(0.75, 0.55, -0.35), f.at(0.55, 0.15, 0.8), f.at(-0.95, 0.12, 0.15), f.at(-0.8, -0.2, 0.4)],
-         [-0.6, 0.0, 0.6, 0.3])
+        ([f.at(0.24, -0.04, 0.12), f.at(0.07, -0.1, 0.5), f.at(-0.2, -0.14, 0.24), f.at(0.18, -0.1, 0.2)],
+         [f.at(0.8, 0.5, -0.3), f.at(0.05, 0.05, 1.0), f.at(-0.9, 0.2, -0.3), f.at(0.28, 0.88, 0.38)],
+         [-0.5, 0.1, 0.8, -0.14])
     } else if h.weapon == weapon::HATCHET {
         // a chop from above
-        ([f.at(0.25, 0.2, 0.08), f.at(0.17, -0.02, 0.45), f.at(0.14, -0.28, 0.38), f.at(0.16, -0.3, 0.3)],
-         [f.at(0.15, 0.75, -0.65), f.at(0.0, 0.2, 1.0), f.at(-0.1, -0.65, 0.75), f.at(-0.1, -0.7, 0.7)],
-         [-0.35, 0.0, 0.3, 0.15])
+        ([f.at(0.25, 0.16, 0.14), f.at(0.14, -0.06, 0.54), f.at(0.1, -0.42, 0.3), f.at(0.22, -0.26, 0.18)],
+         [f.at(0.15, 0.75, -0.65), f.at(0.0, -0.05, 1.0), f.at(-0.1, -0.85, 0.5), f.at(0.18, -0.05, 0.96)],
+         [-0.35, 0.1, 0.4, -0.05])
     } else {
         // a thrust
-        ([f.at(0.22, -0.2, 0.12), f.at(0.24, -0.04, 0.52), f.at(0.17, -0.16, 0.28), f.at(0.2, -0.24, 0.2)],
-         [f.at(0.0, 0.0, 1.0), f.at(-0.12, 0.0, 1.0), f.at(0.0, -0.1, 1.0), f.at(0.0, -0.3, 1.0)],
-         [-0.25, 0.3, 0.1, 0.0])
+        ([f.at(0.24, -0.2, 0.1), f.at(0.12, -0.08, 0.6), f.at(0.16, -0.12, 0.42), f.at(0.22, -0.26, 0.18)],
+         [f.at(0.0, 0.0, 1.0), f.at(-0.1, 0.0, 1.0), f.at(-0.05, -0.05, 1.0), f.at(0.18, -0.18, 0.96)],
+         [-0.3, 0.35, 0.3, -0.05])
     };
     let grip = along(&k, &grips, t);
     let forward = along(&k, &dirs, t).normalized();
@@ -616,14 +619,16 @@ fn melee_stance(h: Holding, f: &Frame) -> Stance {
             bend = twist[i] + (twist[i + 1] - twist[i]) * e;
         }
     }
-    let hand = across(f.at(0.0, -0.2, 1.0), forward);
+    // the fist leads with the weapon after it, and the palms stay as in the ready hold: a wrist that rolled over in a step would be a snap
+    let hand = (f.front + forward * 0.35 - f.up * 0.15).normalized();
+    let palm = if h.weapon == weapon::BAT { f.right } else { -f.right };
     let left = if h.weapon == weapon::BAT {
-        reach(f, grip + forward * 0.085, hand, -0.6)
+        reach_palm(f, grip + forward * 0.085, hand, -0.6, -f.right)
     } else {
         None
     };
     let lw = if left.is_some() { 1.0 } else { 0.0 };
-    let arms = Overlay { on: true, twist: bend, lean: 0.0, weight: weight, rw: 1.0, lw: lw, right: reach(f, grip, hand, 0.7), left: left };
+    let arms = Overlay { on: true, twist: bend, lean: 0.0, weight: weight, rw: 1.0, lw: lw, right: reach_palm(f, grip, hand, 0.7, palm), left: left };
     Stance { arms: arms, follow: false, forward: forward, up: across(y, forward) }
 }
 
