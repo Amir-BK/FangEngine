@@ -92,6 +92,22 @@ pub struct PieceRemoval {
     pub line: u32,
 }
 
+// A piece a file places indoors, as its line says it (what it leaves out is furnish.rs's first choice).
+#[derive(Clone, Copy)]
+pub struct PiecePlace {
+    pub kind: u8,
+    pub floor: u8,         // 1 the ground floor
+    pub x: f64,
+    pub y: f64,
+    pub turn: f64,         // degrees: 0 east, 90 south, the way its front looks
+    pub wide: f64,
+    pub deep: f64,
+    pub high: f64,
+    pub up: f64,           // its bottom above the floor
+    pub look: Option<u32>, // the piece's tint; None: that of the room's own piece of the kind
+    pub line: u32,
+}
+
 #[derive(Clone, Copy)]
 pub struct Place {
     pub kind: u8,    // TREE, ROCK, CAR, a dressing kind or HOUSE
@@ -136,15 +152,16 @@ pub struct Edits {
     pub removals: Vec<Removal>,
     pub places: Vec<Place>,
     pub pieces_gone: Vec<PieceRemoval>,
+    pub pieces_placed: Vec<PiecePlace>,
 }
 
 impl Edits {
     pub fn none() -> Edits {
-        Edits { world: String::new(), organic: false, removals: Vec::new(), places: Vec::new(), pieces_gone: Vec::new() }
+        Edits { world: String::new(), organic: false, removals: Vec::new(), places: Vec::new(), pieces_gone: Vec::new(), pieces_placed: Vec::new() }
     }
 
     pub fn is_empty(&self) -> bool {
-        self.removals.len() == 0 && self.places.len() == 0 && self.pieces_gone.len() == 0
+        self.removals.len() == 0 && self.places.len() == 0 && self.pieces_gone.len() == 0 && self.pieces_placed.len() == 0
     }
 
     // Is the generated thing of `kind` whose own place is (x, y) taken away: by a removal, or by a placed house that stands there? No
@@ -324,6 +341,64 @@ fn piece_removal(w: &[&str], line: u32) -> Result<PieceRemoval, String> {
     Ok(PieceRemoval { kind: kind, floor: floor, x: x, y: y, r: r, line: line })
 }
 
+// `place KIND X Y` for a piece's name, with its options in any order.
+fn piece_placing(w: &[&str], line: u32) -> Result<PiecePlace, String> {
+    let kind = match find(&FURNITURE, w[1]) {
+        Some(i) => i as u8,
+        None => return Err(format!("expected one piece a line after 'place', such as sofa or table-lamp, {}", found(w, 1))),
+    };
+    let x = number(w, 2, "X")?;
+    let y = number(w, 3, "Y")?;
+    let size = furnish::first_size(kind);
+    let mut p = PiecePlace { kind: kind, floor: 1, x: x, y: y, turn: 0.0, wide: size[0], deep: size[1], high: size[2], up: furnish::first_up(kind), look: None, line: line };
+    let rising: [&str; 7] = ["floor", "turn", "wide", "deep", "high", "look", "up"];
+    let standing: [&str; 6] = ["floor", "turn", "wide", "deep", "high", "look"];
+    let options: &[&str] = if furnish::may_rise(kind) { &rising } else { &standing };
+    let mut seen = [false; 7];
+    let mut at = 4;
+    while at < w.len() {
+        let which = match find(options, w[at]) {
+            Some(i) => i,
+            None => return Err(format!("expected {} or the end of the line for the {}, {}", words_of(options), w[1], found(w, at))),
+        };
+        if seen[which] {
+            return Err(format!("expected '{}' once, found it again", w[at]));
+        }
+        seen[which] = true;
+        if w[at] == "floor" {
+            p.floor = whole(w, at + 1, "a floor", 1, MAX_FLOOR)?;
+        } else if w[at] == "turn" {
+            p.turn = number(w, at + 1, "D")?;
+        } else if w[at] == "look" {
+            p.look = match w.get(at + 1).map(|s| s.parse::<u32>()) {
+                Some(Ok(n)) => Some(n),
+                _ => return Err(format!("expected a look from 0 to 4294967295, {}", found(w, at + 1))),
+            };
+        } else if w[at] == "up" {
+            p.up = number(w, at + 1, "U")?;
+            if p.up < 0.0 || p.up > furnish::CEILING {
+                return Err(format!("expected up from 0 to {}, {}", furnish::CEILING, found(w, at + 1)));
+            }
+        } else {
+            let (which, what) = if w[at] == "wide" { (0, "a width") } else if w[at] == "deep" { (1, "a depth") } else { (2, "a height") };
+            let v = number(w, at + 1, if which == 0 { "W" } else if which == 1 { "D" } else { "H" })?;
+            let (lo, hi) = furnish::size_limits(kind, which);
+            if v < lo || v > hi {
+                return Err(format!("expected {} from {} to {} for the {}, {}", what, lo, hi, w[1], found(w, at + 1)));
+            }
+            if which == 0 {
+                p.wide = v;
+            } else if which == 1 {
+                p.deep = v;
+            } else {
+                p.high = v;
+            }
+        }
+        at += 2;
+    }
+    Ok(p)
+}
+
 fn placing(w: &[&str], line: u32) -> Result<Place, String> {
     let kind = match w.get(1) {
         Some(k) => {
@@ -461,7 +536,7 @@ pub fn read(text: &str) -> (Edits, Vec<(u32, String)>) {
             errors.push((line, format!("expected 'remove' or 'place', {}", found(&w, 0))));
             continue;
         }
-        if e.removals.len() + e.places.len() + e.pieces_gone.len() >= MAX_EDITS {
+        if e.removals.len() + e.places.len() + e.pieces_gone.len() + e.pieces_placed.len() >= MAX_EDITS {
             if !full {
                 errors.push((line, format!("expected at most {} edits, found more", MAX_EDITS)));
                 full = true;
@@ -471,6 +546,11 @@ pub fn read(text: &str) -> (Edits, Vec<(u32, String)>) {
         if w[0] == "remove" && w.len() > 1 && (w[1] == "furniture" || find(&FURNITURE, w[1]).is_some()) {
             match piece_removal(&w, line) {
                 Ok(r) => e.pieces_gone.push(r),
+                Err(m) => errors.push((line, m)),
+            }
+        } else if w[0] == "place" && w.len() > 1 && (w[1] == "furniture" || find(&FURNITURE, w[1]).is_some()) {
+            match piece_placing(&w, line) {
+                Ok(p) => e.pieces_placed.push(p),
                 Err(m) => errors.push((line, m)),
             }
         } else if w[0] == "remove" {

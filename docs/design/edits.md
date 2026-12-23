@@ -419,7 +419,7 @@ without edits. Not done: no hand was at the keys or a pad.
 
 # Furniture
 
-Slice A ("Slices" below) is built: `remove` in the file, the check, the listing. The rest is design, not built yet. What stands in the rooms can be taken away, added and moved, in the file, from the console and in edit mode.
+Slices A and B ("Slices" below) are built: `remove` and `place` in the file, the check, the listing. The rest is design, not built yet. What stands in the rooms can be taken away, added and moved, in the file, from the console and in edit mode.
 
 ```
 remove sofa 1482 -655
@@ -530,3 +530,34 @@ Slice A. What differs from the design above, or was not said there:
   `door floor= x= y= wide=`. Where a second piece of the kind is within 12 the line needs `within 1`.
 - **From the console** a furniture line cannot be typed yet; it says to write it into the file. A file's furniture lines are kept, saved and counted among the removals.
 
+
+### As built: furniture, placing
+
+Slice B. What differs from the design above, or was not said there:
+
+- **Sizes.** `furnish::SIZES` is one list of (kind, wide, deep, high), the generator's choices, a kind's first choice first; the limits are the smallest and largest of each number over a kind's rows. Slice D's comma can go through the same rows. A width of a
+  picture is drawn between 22 and 34, so only its ends are in the list. `up` is from 0 to 84, the ceiling above a storey's floor.
+- **The check's test** is `furnish::trouble` (the plan, the house's size, the list after the edits, the piece), which returns codes and, for another piece, its place in the list; `PlanSlot::trouble` calls it for a house. A call takes about 0.2 ms
+  (rustc) or 0.35 ms (Rattle) on average over the pieces of the seed, under 1 ms when the slow ones are timed again. It lets pass what the generator does: things that only touch (0.2), a lamp on a stand, a rug under anything but a rug, a chair up
+  to 7.5 under a table's or a desk's top. It walks with a body of 14 where the placer tries 14.5.
+- **The lookout's desk** stands over the opening of the stairs that come up to it. On that storey the opening counts as floor, for the test and for the room of a piece.
+- **All warnings of a line are in one**, with `;` between. `in another piece` says `in the seed's sofa` or `in the sofa of line 7`. Two lines at the very same place, storey and kind share their contents; the later one says so. `through the ceiling` and what goes
+  by walls, doors and windows are only said in a house of the planner's. `in a house without rooms` was not met in any world tried: every house has some.
+- **A tower's cab** is footprint on every storey, so a line out there on a lower floor stands outside that floor's walls, and the check says `in a wall`.
+- **Contents.** A placed cupboard is rolled by the house's loot seed, its storey, kind and place (to a tenth), over a list of itself alone; what that roll would lay on the floor is not laid. Its room's kind is the roll's; in no room it is a hall's.
+  In a public building it is the building's, wherever in it the piece stands, so a lobby's cupboard is not always bare. A public building's cupboard holds one thing or, one time in three, nothing.
+- **The look without `look`** is, in a house of the planner's, the tint the room's own pieces of the kind have or would have; in a public one, that of its first piece of the kind (in the room if there is one).
+- **From the console** `place` of a piece is refused as `remove` is.
+
+A bedroom corner by hand, in the big room west of the hall of the start town's house at 996 3445 (`check` warns of nothing):
+
+```
+world dead-signal grid
+remove furniture 996 3445
+place bed 692 3396 turn 270
+place nightstand 745 3424 turn 270
+place table-lamp 745 3424 turn 270
+place picture 649 3400 turn 0
+place bookshelf 654.5 3285 turn 0
+place sofa 770 3251.5 turn 90
+```

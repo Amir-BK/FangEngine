@@ -105,6 +105,15 @@ pub(crate) fn probe(game: &Game, line: &str) -> Result<Edits, String> {
     })
 }
 
+// The thing a typed `place` line puts somewhere: not a piece of furniture, which only the file places.
+fn outdoor(game: &Game, line: &str) -> Result<Place, String> {
+    let e = probe(game, line)?;
+    if e.places.len() == 0 {
+        return Err(String::from("furniture cannot be placed from the console yet: write the line into the edit file"));
+    }
+    Ok(e.places[0])
+}
+
 // A kind that is not drawn is not touched.
 pub(crate) fn refused(game: &Game, kind: u8) -> Result<(), String> {
     if kind == edits::CAR && game.cars.is_none() {
@@ -744,7 +753,7 @@ impl Editor {
             words.push("0");
         }
         let line = words.join(" ");
-        let p = probe(game, &line)?.places[0];
+        let p = outdoor(game, &line)?;
         refused(game, p.kind)?;
         let (mut x, mut y) = (p.x, p.y);
         if !has_xy {
@@ -787,7 +796,7 @@ impl Editor {
 
     // How many of the things that are there a house of `line` would take. 0 for what is not a house.
     fn going(&self, game: &mut Game, chunks: &mut Chunks, line: &str) -> Result<usize, String> {
-        let p = probe(game, line)?.places[0];
+        let p = outdoor(game, line)?;
         if p.kind != edits::HOUSE {
             return Ok(0);
         }
@@ -991,7 +1000,7 @@ impl Editor {
         }
         self.file = path.clone();
         let e = parsed(&self.lines)?;
-        let n = e.removals.len() + e.places.len() + e.pieces_gone.len();
+        let n = e.removals.len() + e.places.len() + e.pieces_gone.len() + e.pieces_placed.len();
         Ok(format!("saved {} edit{} to {}", n, if n == 1 { "" } else { "s" }, path))
     }
 
@@ -999,8 +1008,9 @@ impl Editor {
         let e = parsed(&self.lines)?;
         let file = if self.file.len() == 0 { String::from("no file yet") } else { format!("file {}", self.file) };
         let removes = e.removals.len() + e.pieces_gone.len();
-        let n = removes + e.places.len();
-        Ok(format!("{} edit{} ({} remove, {} place lines), {}, {}", n, if n == 1 { "" } else { "s" }, removes, e.places.len(), self.not_saved(), file))
+        let places = e.places.len() + e.pieces_placed.len();
+        let n = removes + places;
+        Ok(format!("{} edit{} ({} remove, {} place lines), {}, {}", n, if n == 1 { "" } else { "s" }, removes, places, self.not_saved(), file))
     }
 
     // ---- the pointer's way in (pointer.rs) ----
@@ -1059,7 +1069,7 @@ impl Editor {
     // A placed thing put elsewhere: its line is replaced where it stands (a note after it stays), so that one `undo` brings it back.
     pub(crate) fn click_move(&mut self, game: &mut Game, from: Thing, line: &str) -> Result<String, String> {
         self.here(game)?;
-        let kind = probe(game, line)?.places[0].kind;
+        let kind = outdoor(game, line)?.kind;
         refused(game, kind)?;
         let n = match placed_by(&parsed(&self.lines)?, &from) {
             Some(n) => n as usize,

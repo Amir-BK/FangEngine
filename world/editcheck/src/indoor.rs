@@ -4,14 +4,15 @@
 // The world here has the public buildings, as survival does, so that a police station is furnished as one. Every other house is the
 // same without them.
 
-use worldgen::edits::{self, chunk_of, Edits, PieceRemoval, ALL_FURNITURE, FURNITURE};
-use worldgen::furnish::{front_of, Piece, REMOVED};
+use worldgen::edits::{self, chunk_of, Edits, PiecePlace, PieceRemoval, ALL_FURNITURE, FURNITURE};
+use worldgen::furnish::{Piece, AT_WINDOW, CEILING, IN_AIR, IN_DOORWAY, IN_PIECE, IN_WALL, NO_WALL, ON_STAIRS, PLACED, REMOVED, TOO_HIGH};
 use worldgen::houseplan::{ROOM_BATHROOM, ROOM_BEDROOM, ROOM_HALL, ROOM_KITCHEN, ROOM_LIVING};
 use worldgen::organic_rng::js_atan2;
 use worldgen::terrain::Ctx;
 use worldlib::airfield;
 use worldlib::doors::Doors;
-use worldlib::housewalk::{self, footprint_away, names_piece, piece_at, to_world, HouseWalk, PlanSlot};
+use worldlib::housewalk::{self, footprint_away, looks, names_piece, piece_at, to_world, HouseWalk, PlanSlot};
+use worldlib::survive_loot::piece_key;
 use worldlib::town::{self, house_centre, HouseSpec};
 use worldlib::world::World;
 
@@ -20,6 +21,7 @@ use crate::things;
 const LOOK_ROUND: f64 = 1000.0; // how far a line that takes nothing is helped to the nearest piece
 const REACH: f64 = 600.0; // no house's footprint is farther than this from its middle
 const SERVICE: u8 = 10; // worldlib's civic.rs: a room of a public building is of this kind plus the building's code
+const TURN_OFF: f64 = 10.0; // degrees a line's turn may be off before the check says so
 
 // A world of the tool's with the public buildings, and with the edits of a file.
 pub fn world(idx: usize, organic: bool, relief: bool, e: Option<Edits>) -> World {
@@ -84,7 +86,7 @@ pub fn tenth(v: f64) -> String {
 }
 
 // The way a vector of the world looks, in degrees: 0 east, 90 south.
-fn degrees(x: f64, y: f64) -> f64 {
+pub fn degrees(x: f64, y: f64) -> f64 {
     let mut d = (js_atan2(y, x) * (180.0 / 3.141592653589793) * 10.0).round() / 10.0;
     if d < 0.0 {
         d += 360.0;
@@ -186,6 +188,132 @@ pub fn check(w: &mut World, g: &PieceRemoval) -> (bool, String) {
     }
 }
 
+// The line of the file whose piece is at place `n` of a house's furnished and edited list: the placed ones come after the seed's, in
+// the order of their lines.
+fn line_of(slot: &PlanSlot, e: &Edits, n: usize) -> Option<u32> {
+    let mut at = 0;
+    while at < slot.pieces.len() && slot.pieces[at].state != PLACED {
+        at += 1;
+    }
+    if n < at {
+        return None;
+    }
+    for i in 0..e.pieces_placed.len() {
+        if slot.placed_piece(&e.pieces_placed[i]).is_some() {
+            if at == n {
+                return Some(e.pieces_placed[i].line);
+            }
+            at += 1;
+        }
+    }
+    None
+}
+
+// The four ways a piece of the house can look, in degrees of the world.
+fn fitting(s: &HouseSpec) -> Vec<f64> {
+    let mut out: Vec<f64> = Vec::new();
+    for q in 0..4u8 {
+        let (x, y) = looks(s, q);
+        let d = degrees(x, y);
+        let mut at = 0;
+        while at < out.len() && out[at] < d {
+            at += 1;
+        }
+        out.insert(at, d);
+    }
+    out
+}
+
+// What is wrong with the piece of line `g` in one house, in words, in the order of their weight.
+fn wrong_in(slot: &PlanSlot, e: &Edits, g: &PiecePlace, p: Piece) -> Vec<String> {
+    let s = slot.spec;
+    let mut out: Vec<String> = Vec::new();
+    let mut me = 0;
+    while me < slot.pieces.len() && line_of(slot, e, me) != Some(g.line) {
+        me += 1;
+    }
+    for t in slot.trouble(me, p).iter() {
+        out.push(match t.code {
+            IN_WALL => String::from("in a wall"),
+            ON_STAIRS => String::from("on the stairs"),
+            IN_PIECE => {
+                let name = FURNITURE[slot.pieces[t.other].kind as usize];
+                match line_of(slot, e, t.other) {
+                    Some(l) => format!("in the {} of line {}", name, l),
+                    None => format!("in the seed's {}", name),
+                }
+            }
+            IN_DOORWAY => String::from("in a doorway"),
+            AT_WINDOW => String::from("before a window that is lower than it is high"),
+            IN_AIR => String::from("hangs in the air, with nothing under it"),
+            NO_WALL => String::from("no wall behind it"),
+            TOO_HIGH => format!("through the ceiling: up and high together are at most {}", CEILING),
+            _ => String::from("a door or the stairs can no longer be reached"),
+        });
+    }
+    for i in 0..e.pieces_placed.len() {
+        let q = e.pieces_placed[i];
+        if q.line >= g.line {
+            continue;
+        }
+        if let Some(o) = slot.placed_piece(&q) {
+            if piece_key(0, &o) == piece_key(0, &p) {
+                out.push(format!("at the very place of line {}: the two share what is in them", q.line));
+                break;
+            }
+        }
+    }
+    let (x, y) = looks(&s, p.turn);
+    let off = (degrees(x, y) - g.turn).rem_euclid(360.0);
+    if off > TURN_OFF && off < 360.0 - TURN_OFF {
+        let four = fitting(&s);
+        out.push(format!("a piece stands square to its house: turn it {}, {}, {} or {}", four[0], four[1], four[2], four[3]));
+    }
+    out
+}
+
+// What one `place` line of a file gives (false), or what is wrong with it (true: all its warnings in one). `w`: world() with the
+// file's edits, which `e` is.
+pub fn check_placed(w: &mut World, e: &Edits, g: &PiecePlace) -> (bool, String) {
+    let list = houses(w, g.x, g.y, 0.0);
+    let (mut rooms, mut floors) = (false, 0);
+    let mut wrong: Vec<String> = Vec::new();
+    let mut stands = false;
+    for s in list.iter() {
+        let mut slot = match furnished(w, s) {
+            Some(v) => v,
+            None => continue,
+        };
+        rooms = true;
+        floors = floors.max(s.storeys);
+        slot.apply(e, 0);
+        let p = match slot.placed_piece(g) {
+            Some(p) => p,
+            None => continue,
+        };
+        stands = true;
+        let said = wrong_in(&slot, e, g, p);
+        for i in 0..said.len() {
+            if !wrong.contains(&said[i]) {
+                wrong.push(said[i].clone());
+            }
+        }
+    }
+    if list.len() == 0 {
+        return (true, String::from("in no house"));
+    }
+    if !rooms {
+        return (true, String::from("in a house without rooms"));
+    }
+    if !stands {
+        return (true, format!("no such floor, the house there has {}", floors));
+    }
+    if wrong.len() > 0 {
+        return (true, wrong.join("; "));
+    }
+    (false, String::from("adds 1"))
+}
+
 fn room_name(kind: u8) -> &'static str {
     const SERVICES: [&str; 13] = ["lobby", "police", "school", "fire", "power", "nuclear", "prison", "base", "lab", "watch", "service", "tower", "hangar"];
     if kind >= SERVICE {
@@ -210,8 +338,8 @@ fn room_name(kind: u8) -> &'static str {
 // A piece as `things ... rooms` lists it.
 pub fn thing_line(s: &HouseSpec, p: &Piece) -> String {
     let (x, y) = piece_at(s, p);
-    let (a, f) = front_of(p.turn);
-    let turn = degrees(-s.fy * a + s.fx * f, s.fx * a + s.fy * f);
+    let (vx, vy) = looks(s, p.turn);
+    let turn = degrees(vx, vy);
     let (wide, deep) = if p.turn % 2 == 0 { (p.hx * 2.0, p.hy * 2.0) } else { (p.hy * 2.0, p.hx * 2.0) };
     let up = if p.base != 0.0 { format!(" up={}", tenth(p.base)) } else { String::new() };
     format!("thing kind={} floor={} x={} y={} turn={} wide={} deep={} high={} look={}{}", FURNITURE[p.kind as usize], p.floor + 1, tenth(x), tenth(y), tenth(turn), tenth(wide), tenth(deep), tenth(p.height), p.tint, up)

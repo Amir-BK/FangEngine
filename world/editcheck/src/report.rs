@@ -311,7 +311,7 @@ pub fn check(path: &str, relief: bool) -> i32 {
     switches(&e.world, e.organic, relief);
     // the furniture lines' own world, made when the file has any
     let mut inside: Option<World> = None;
-    if e.pieces_gone.len() > 0 {
+    if e.pieces_gone.len() > 0 || e.pieces_placed.len() > 0 {
         indoor::said_world();
         inside = Some(indoor::world(idx, e.organic, relief, Some(e.clone())));
     }
@@ -366,6 +366,20 @@ pub fn check(path: &str, relief: bool) -> i32 {
                 }
             }
         }
+        for g in e.pieces_placed.iter() {
+            if g.line != n {
+                continue;
+            }
+            if let Some(inside) = &mut inside {
+                let (warns, said) = indoor::check_placed(inside, &e, g);
+                if warns {
+                    warnings += 1;
+                    println!("line {}: warning: {}: {}", n, code, said);
+                } else {
+                    println!("line {}: {}: {}", n, code, said);
+                }
+            }
+        }
         for p in e.places.iter() {
             if p.line != n {
                 continue;
@@ -385,7 +399,7 @@ pub fn check(path: &str, relief: bool) -> i32 {
             }
         }
     }
-    println!("{} removals, {} placings, {} warnings", e.removals.len() + e.pieces_gone.len(), e.places.len(), warnings);
+    println!("{} removals, {} placings, {} warnings", e.removals.len() + e.pieces_gone.len(), e.places.len() + e.pieces_placed.len(), warnings);
     if warnings > 0 {
         1
     } else {

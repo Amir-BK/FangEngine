@@ -8,21 +8,22 @@ use survival::loot::{self, Rolled};
 use survival::needs::Needs;
 use survival::senses::Mind;
 use worldgen::edits::{self, chunk_of, Edits};
-use worldgen::furnish::{OF_SEED, REMOVED};
+use worldgen::furnish::{front_of, Piece, NO_ROOM, OF_SEED, PLACED, REMOVED};
+use worldgen::organic_rng::js_atan2;
 use worldgen::terrain::Ctx;
 use worldlib::editfile;
 use worldlib::game::Game;
 use worldlib::housechange::over;
-use worldlib::housewalk::{self, HouseWalk};
+use worldlib::housewalk::{self, HouseWalk, PlanSlot};
 use worldlib::survive_foes::{Zombie, INDOORS, OUTDOORS};
 use worldlib::sites;
-use worldlib::survive_loot::{room_things, Ground};
+use worldlib::survive_loot::{piece_key, placed_room_kind, placed_things, room_things, Ground};
 use worldlib::town::{self, house_centre, placed_spec, HouseSpec};
 
 use crate::doors::quiet;
 use crate::foes::{find, spawn};
 use crate::harness::{frame, input, new_game, survival, survival_mut, Check};
-use crate::loot::{face, open_house, search};
+use crate::loot::{face, open_house, search, window};
 
 fn parsed(text: &str) -> Edits {
     match editfile::parse(&format!("world dead-signal grid\n{}\n", text)) {
@@ -579,10 +580,234 @@ fn furniture(c: &mut Check, public: bool) {
     c.line(ready && amount(&before[kept]) > 0 && amount(&got) == amount(&before[kept]), &format!("{}: a search of another, a {}, finds{}", what, loot::container_name(other.kind), got));
 }
 
+// What a search of the last placed piece of a house under these lines would find, as a window's words; how many stacks.
+fn placed_window(g: &Game, s: &HouseSpec, lines: &str) -> (String, usize, Piece) {
+    let mut slot = PlanSlot::new(&g.world.seed, s, 0, 0);
+    while !slot.ready() {
+        slot.furnish_next(&g.world.seed, s);
+    }
+    slot.apply(&parsed(lines), 1);
+    let p = slot.pieces[slot.pieces.len() - 1];
+    let mut rolled: Vec<Rolled> = Vec::new();
+    placed_things(survival(g).house_loot_seed(&g.world, s), &p, placed_room_kind(s, &slot.plan, &p), &mut rolled);
+    let mut items: Vec<Stack> = Vec::new();
+    for i in 0..rolled.len() {
+        if rolled[i].at == 0 {
+            loot::put_in(&mut items, rolled[i].stack);
+        }
+    }
+    let mut out = String::from(loot::container_name(p.kind));
+    for i in 0..items.len() {
+        out.push_str(&format!(", {} x{}", item::def(items[i].item).name, items[i].count));
+    }
+    (out, items.len(), p)
+}
+
+// A `place` line for a piece like `p` of the house at `s`, `by` units of the world farther east.
+fn like(s: &HouseSpec, p: &Piece, by: f64) -> String {
+    let (x, y) = housewalk::piece_at(s, p);
+    let (vx, vy) = housewalk::looks(s, p.turn);
+    let turn = js_atan2(vy, vx) * (180.0 / 3.141592653589793);
+    let (wide, deep) = if p.turn % 2 == 0 { (p.hx * 2.0, p.hy * 2.0) } else { (p.hy * 2.0, p.hx * 2.0) };
+    let tenth = |v: f64| (v * 10.0).round() / 10.0;
+    format!("place {} {} {} floor {} turn {} wide {} deep {} high {}", edits::FURNITURE[p.kind as usize], tenth(x + by), tenth(y), p.floor + 1, tenth(turn), tenth(wide), tenth(deep), tenth(p.height))
+}
+
+// A new life in the world with the lines, the house at `s` open.
+fn life_with(lines: &str, s: &HouseSpec, public: bool) -> Option<(Game, usize)> {
+    let mut g = new_game();
+    g.set_edits(parsed(lines));
+    if public {
+        let (x, y) = house_centre(s);
+        g.teleport(x, y, 0.0);
+    }
+    quiet(&mut g, 0, 600);
+    if !opens(&mut g, s) {
+        return None;
+    }
+    let at = open_house(&g, s)?;
+    Some((g, at))
+}
+
+// The piece of the open house kept under `key`, if it can be faced.
+fn face_key(g: &mut Game, s: &HouseSpec, key: u32) -> bool {
+    let at = match open_house(g, s) {
+        Some(a) => a,
+        None => return false,
+    };
+    let pieces = g.world.plans[at].pieces.clone();
+    for n in 0..pieces.len() {
+        if piece_key(n, &pieces[n]) == key {
+            return face(g, s, &pieces[n]);
+        }
+    }
+    false
+}
+
+// A cupboard placed by an edit file where one was removed (docs/design/edits.md, "Furniture"): the seed's roll what they rolled; it
+// has contents of its own, the same whatever the other lines are and in whatever order; partly taken, another edit of the house
+// neither refills nor empties it; and one with its middle in a wall can be searched.
+fn put_in_place(c: &mut Check, public: bool) {
+    let what = if public { "a public building" } else { "a house" };
+    let mut g = new_game();
+    let list = candidates(&mut g, public);
+    let mut found = None;
+    for i in 0..list.len() {
+        let s = list[i];
+        if public {
+            let (x, y) = house_centre(&s);
+            g.teleport(x, y, 0.0);
+        }
+        if !opens(&mut g, &s) {
+            continue;
+        }
+        if let Some((gone, kept)) = two_cupboards(&mut g, &s) {
+            found = Some((s, gone, kept));
+            break;
+        }
+    }
+    let (s, gone, kept) = match found {
+        Some(v) => v,
+        None => {
+            c.line(false, &format!("{}: cupboards to place one among", what));
+            return;
+        }
+    };
+    let at = match open_house(&g, &s) {
+        Some(a) => a,
+        None => return,
+    };
+    let before = cupboards(&g, &s, at);
+    let piece = g.world.plans[at].pieces[gone];
+    let other = g.world.plans[at].pieces[kept];
+    let (x, y) = housewalk::piece_at(&s, &piece);
+    let remove = format!("remove {} {} {} floor 1 within 1", edits::FURNITURE[piece.kind as usize], (x * 10.0).round() / 10.0, (y * 10.0).round() / 10.0);
+    // where it stands, or a little beside it, until it holds enough to take some of (a public one holds one thing at most)
+    let mut chosen = None;
+    for n in 0..60 {
+        let put = like(&s, &piece, (n as f64) * 0.1);
+        let (words, stacks, _p) = placed_window(&g, &s, &format!("{}\n{}", remove, put));
+        if stacks >= if public { 1 } else { 2 } {
+            chosen = Some((put, words));
+            break;
+        }
+    }
+    let (put, expected) = match chosen {
+        Some(v) => v,
+        None => {
+            c.line(false, &format!("{}: a placed {} with something in it", what, loot::container_name(piece.kind)));
+            return;
+        }
+    };
+    // (the last placed line is the one asked about; and one in a wall behind it)
+    let lines = format!("{}\n{}", remove, put);
+    let (_w, _n, mine) = placed_window(&g, &s, &lines);
+    let key = piece_key(0, &mine);
+
+    let (mut g, at) = match life_with(&lines, &s, public) {
+        Some(v) => v,
+        None => {
+            c.line(false, &format!("{} opens in the world with the placing line", what));
+            return;
+        }
+    };
+    let after = cupboards(&g, &s, at);
+    let pieces = g.world.plans[at].pieces.clone();
+    let same = pieces.len() == before.len() + 1 && after[..before.len()] == before[..] && pieces[before.len()].state == PLACED && after[before.len()].is_empty();
+    c.line(same, &format!("{}: with a placed {}, every cupboard of the seed's rolls what it rolled", what, loot::container_name(piece.kind)));
+    let ready = face_key(&mut g, &s, key);
+    search(&mut g);
+    let got = window(&g);
+    c.line(ready && got == expected, &format!("{}: it has contents of its own: {}", what, got));
+    survival_mut(&mut g).take_from_container(0);
+    let left = window(&g);
+    survival_mut(&mut g).close_container();
+    let stacks = survival(&g).left_in_piece(&s, key as usize);
+    c.line(left != got && stacks.is_some(), &format!("{}: some of it taken, left: {}", what, left));
+
+    // other lines, before it and after: another cupboard placed, one of the seed's removed, and the first in another order
+    let (ox, oy) = housewalk::piece_at(&s, &other);
+    let more = format!("{}\nremove {} {} {} floor 1\n{}", like(&s, &other, 2.0), edits::FURNITURE[other.kind as usize], (ox * 10.0).round() / 10.0, (oy * 10.0).round() / 10.0, lines);
+    g.set_edits(parsed(&more));
+    quiet(&mut g, 0, 600);
+    // (E's word for a searched one is not face's "Search": it is read from the prompt; an emptied one is not offered at all)
+    let open = opens(&mut g, &s);
+    let _ = face_key(&mut g, &s, key);
+    let offered = survival(&g).use_prompt().map_or(false, |p| p.ends_with(loot::container_name(piece.kind)));
+    search(&mut g);
+    let still = window(&g);
+    survival_mut(&mut g).close_container();
+    let kept_so = survival(&g).left_in_piece(&s, key as usize) == stacks;
+    if stacks == Some(0) {
+        c.line(open && !offered && still.is_empty() && kept_so, &format!("{}: after another edit of the house the emptied one is not filled again", what));
+    } else {
+        c.line(open && offered && still == left && kept_so, &format!("{}: after another edit of the house it holds the same: {}", what, still));
+    }
+    match life_with(&more, &s, public) {
+        Some((mut h, _at)) => {
+            let ready = face_key(&mut h, &s, key);
+            search(&mut h);
+            let fresh = window(&h);
+            c.line(ready && fresh == expected, &format!("{}: in a new life with the other lines first, the same contents: {}", what, fresh));
+        }
+        None => c.line(false, &format!("{} opens in the world with more lines", what)),
+    }
+}
+
+// A cupboard with its middle in a wall belongs to no room: it is searched like any other, and nothing is out of range.
+fn in_no_room(c: &mut Check) {
+    let mut g = new_game();
+    let list = candidates(&mut g, false);
+    for i in 0..list.len() {
+        let s = list[i];
+        let at = match (opens(&mut g, &s), open_house(&g, &s)) {
+            (true, Some(a)) => a,
+            _ => continue,
+        };
+        let pieces = g.world.plans[at].pieces.clone();
+        for n in 0..pieces.len() {
+            let p = pieces[n];
+            if p.floor != 0 || !loot::searchable(p.kind) || !face(&mut g, &s, &p) {
+                continue;
+            }
+            // pushed back until its middle is in the wall it stands against
+            let (dx, dy) = front_of(p.turn);
+            let mut back = p;
+            let mut far = 1.0;
+            while far < 30.0 && g.world.plans[at].placed_piece(&parsed(&like(&s, &back, 0.0)).pieces_placed[0]).map_or(false, |q| q.room != NO_ROOM) {
+                back.x = p.x - dx * far;
+                back.y = p.y - dy * far;
+                far += 1.0;
+            }
+            if far >= 30.0 {
+                continue;
+            }
+            let (x, y) = housewalk::piece_at(&s, &p);
+            let lines = format!("remove {} {} {} floor 1 within 1\n{}", edits::FURNITURE[p.kind as usize], (x * 10.0).round() / 10.0, (y * 10.0).round() / 10.0, like(&s, &back, 0.0));
+            let (_words, _stacks, mine) = placed_window(&g, &s, &lines);
+            let key = piece_key(0, &mine);
+            let (mut h, _at) = match life_with(&lines, &s, false) {
+                Some(v) => v,
+                None => continue,
+            };
+            if mine.room != NO_ROOM || !face_key(&mut h, &s, key) {
+                continue;
+            }
+            let frames = search(&mut h);
+            c.line(frames > 0 && survival(&h).loot.container.is_some(), &format!("a house: a placed {} in no room is searched: {}", loot::container_name(p.kind), window(&h)));
+            return;
+        }
+    }
+    c.line(false, "a house: a cupboard to push into its wall");
+}
+
 pub fn run(c: &mut Check) {
     taken_away(c);
     put_down(c);
     made_smaller(c);
     furniture(c, false);
     furniture(c, true);
+    put_in_place(c, false);
+    put_in_place(c, true);
+    in_no_room(c);
 }

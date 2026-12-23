@@ -418,15 +418,15 @@ fn close_pair(t: &mut Tally) {
 // Furniture lines are written in a file by hand: the console keeps and saves them, counts them among the removals, goes on with the
 // other commands, and refuses them when they are typed.
 fn furniture_lines(t: &mut Tally, dir: &str) {
-    let text = "world dead-signal grid\nremove sofa 1480 -640 floor 1   # indoors\nremove furniture 100 200\n";
+    let text = "world dead-signal grid\nremove sofa 1480 -640 floor 1   # indoors\nremove furniture 100 200\nplace plant 100 200\n";
     let file = format!("{}/indoors.txt", dir);
     let _ = std::fs::write(file.as_str(), text);
     let mut g = game(false, true);
     let loaded = match worldlib::editfile::parse(text) {
         Ok(e) => {
-            let n = e.pieces_gone.len();
+            let n = e.pieces_gone.len() + e.pieces_placed.len();
             g.set_edits(e);
-            n == 2
+            n == 3
         }
         Err(_) => false,
     };
@@ -434,6 +434,8 @@ fn furniture_lines(t: &mut Tally, dir: &str) {
     let count = tell(&mut g, "edits");
     let typed = tell(&mut g, "remove sofa 1480 -640");
     let all = tell(&mut g, "remove furniture 100 200");
+    let put = tell(&mut g, "place sofa 1480 -640");
+    let bare = tell(&mut g, "place table-lamp floor 2");
     let kept = g.editor.text() == text && g.editor.unsaved() == 0;
     let (x, y) = open_ground(&mut g);
     let placed = tell(&mut g, &format!("place rock {} {}", x, y));
@@ -442,9 +444,11 @@ fn furniture_lines(t: &mut Tally, dir: &str) {
     let back = std::fs::read_to_string(file.as_str()).unwrap_or(String::new());
     let held = g.world.edits.pieces_gone.len();
     let undone = tell(&mut g, "undo");
-    t.check(loaded && has(&count, "2 edits (2 remove, 0 place lines)") && kept, "console: a file with furniture lines: read, counted and kept as written");
-    t.check(has(&typed, "write the line into the edit file") && has(&all, "write the line into the edit file"), "console: a furniture line typed at the console is refused in words");
-    t.check(has(&placed, "adds 1") && has(&saved, "saved 3 edits") && back == after && held == 2 && has(&undone, "undone") && g.editor.text() == text, "console: the other commands go on beside them, and they are saved as they were");
+    t.check(loaded && has(&count, "3 edits (2 remove, 1 place lines)") && kept, "console: a file with furniture lines: read, counted and kept as written");
+    let refused = has(&typed, "write the line into the edit file") && has(&all, "write the line into the edit file")
+        && has(&put, "furniture cannot be placed from the console yet: write the line into the edit file") && has(&bare, "cannot be placed from the console");
+    t.check(refused, "console: a furniture line typed at the console is refused in words, to remove and to place");
+    t.check(has(&placed, "adds 1") && has(&saved, "saved 4 edits") && back == after && held == 2 && has(&undone, "undone") && g.editor.text() == text, "console: the other commands go on beside them, and they are saved as they were");
     let _ = std::fs::remove_file(file.as_str());
 }
 
