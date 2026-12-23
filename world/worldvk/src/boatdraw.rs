@@ -1,20 +1,16 @@
 // boatdraw - the boats of worldlib's boats.rs on the GPU, as cardraw.rs has the cars: each boat that lies at a berth is one mesh in
 // its chunk's coordinates, uploaded when it comes into view, and the boat one is in and those one has left are skinned into the
 // dynamic vertex buffer, where they ride the swell.
-//
-// FANG_BOAT=lying|row|motor (with FANG_SEA=1) is a hook for pictures until the game has boats of its own: the boats of the world are
-// laid out, and with row or motor one of that kind is also left on the water ahead of the camera as it was at the first frame.
+
 
 use fang::math::{Mat4, Vec3};
 use fangvk::gpu::{Gpu, MeshId};
 use fangvk::mesh::{push_batch, push_skinned, Vertex};
-use worldlib::boatmodel::{MOTOR, ROW};
 use worldlib::boats::{BoatView, Boats};
 use worldlib::game::Game;
 
 // As the cars': a chunk farther from the camera than this (renderer units of 3 m) shows the far mesh.
 const NEAR: f32 = 20.0;
-const AHEAD: f64 = 260.0; // game units, of the hook's boat
 
 #[derive(Clone, Copy)]
 struct Resident {
@@ -23,34 +19,22 @@ struct Resident {
     stamp: u32,
 }
 
-struct Hook {
-    boats: Boats,
-    kind: u8,
-    put: bool,
-}
-
 pub struct BoatDraw {
     resident: Vec<Resident>, // by group of Boats
     verts: Vec<Vertex>,
-    hook: Option<Hook>,
 }
 
 impl BoatDraw {
     pub fn new() -> BoatDraw {
-        let hook = match std::env::var("FANG_BOAT") {
-            Ok(v) => match v.trim() {
-                "lying" => Some(Hook { boats: Boats::new(), kind: ROW, put: true }),
-                "row" => Some(Hook { boats: Boats::new(), kind: ROW, put: false }),
-                "motor" => Some(Hook { boats: Boats::new(), kind: MOTOR, put: false }),
-                _ => None,
-            },
-            Err(_) => None,
-        };
-        BoatDraw { resident: Vec::new(), verts: Vec::new(), hook: hook }
+        BoatDraw { resident: Vec::new(), verts: Vec::new() }
     }
 
     // Before begin_frame: the meshes of the boats that came into view go up, the others that left it go.
-    pub fn upload(&mut self, gpu: &mut Gpu, boats: &Boats, game: &Game) -> Result<(), String> {
+    pub fn upload(&mut self, gpu: &mut Gpu, game: &Game) -> Result<(), String> {
+        let boats = match &game.boats {
+            Some(b) => b,
+            None => return Ok(()), // the switch is off
+        };
         while self.resident.len() < boats.group_count() {
             self.resident.push(Resident { mesh: None, far: None, stamp: 0 });
         }
@@ -95,7 +79,11 @@ impl BoatDraw {
         gpu.draw_dynamic(&self.verts);
     }
 
-    pub fn draw(&mut self, gpu: &mut Gpu, boats: &Boats, game: &Game, skin_mats: &mut Vec<Mat4>, skin_posed: &mut Vec<Vec3>) {
+    pub fn draw(&mut self, gpu: &mut Gpu, game: &Game, skin_mats: &mut Vec<Mat4>, skin_posed: &mut Vec<Vec3>) {
+        let boats = match &game.boats {
+            Some(b) => b,
+            None => return,
+        };
         for i in 0..self.resident.len().min(boats.group_count()) {
             if let Some(m) = self.resident[i].mesh {
                 if let Some(w) = boats.group(i, game.ccx, game.ccy, game.world.radius) {
@@ -119,35 +107,6 @@ impl BoatDraw {
         }
         if let Some(v) = boats.driven_view(game.ox, game.oy) {
             self.skinned(gpu, boats, &v, skin_mats, skin_posed);
-        }
-    }
-
-    // The FANG_BOAT hook: nothing without it.
-    pub fn upload_hook(&mut self, gpu: &mut Gpu, game: &mut Game) -> Result<(), String> {
-        let mut hook = match self.hook.take() {
-            Some(h) => h,
-            None => return Ok(()),
-        };
-        hook.boats.set_start(game.start_place());
-        hook.boats.stream(&mut game.world, game.ccx, game.ccy);
-        if !hook.put && game.world.sea && game.world.get(game.ccx, game.ccy).is_some() {
-            let yaw = game.cam.yaw;
-            let (fx, fy) = (-(fang::math::sin(yaw) as f64), -(fang::math::cos(yaw) as f64));
-            let (x, y) = (game.cam.x + fx * AHEAD, game.cam.y + fy * AHEAD);
-            game.world.stream((x / 1000.0).floor() as i32, (y / 1000.0).floor() as i32, 1, 0);
-            hook.boats.put_driven(&game.world, x, y, (fang::math::atan2(fy as f32, fx as f32) + 0.9) as f64, hook.kind, 1);
-            hook.boats.abandon(&mut game.world);
-            hook.put = true;
-        }
-        let done = self.upload(gpu, &hook.boats, game);
-        self.hook = Some(hook);
-        done
-    }
-
-    pub fn draw_hook(&mut self, gpu: &mut Gpu, game: &Game, skin_mats: &mut Vec<Mat4>, skin_posed: &mut Vec<Vec3>) {
-        if let Some(hook) = self.hook.take() {
-            self.draw(gpu, &hook.boats, game, skin_mats, skin_posed);
-            self.hook = Some(hook);
         }
     }
 }

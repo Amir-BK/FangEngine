@@ -53,11 +53,16 @@ const PROP_Z: f32 = -39.0;
 const WHEEL_X: f32 = 24.0;
 const WHEEL_Y: f32 = 13.0;
 const WHEEL_Z: f32 = 27.0;
+const WHEEL_R: f32 = 6.5;
+// The seats of the motor boat, forward of amidships by this: near enough the wheel to hold it.
+const HELM_X: f32 = 10.0;
+// Where on an oar the hand is, inboard of the rowlock.
+const GRIP: f32 = 19.0;
 
 // Where somebody sits: (x, y, height of the seat) and whether he looks aft, as a rower does.
 pub fn seat(kind: u8) -> ([f32; 3], bool) {
     if kind == MOTOR {
-        ([0.0, WHEEL_Y, 18.0], false)
+        ([HELM_X - 1.0, WHEEL_Y, 18.0], false)
     } else {
         ([-4.0, 0.0, 10.5], true)
     }
@@ -337,13 +342,17 @@ fn shell(b: &mut Build, kind: u8, c: &Paint, far: bool) {
 fn transom(b: &mut Build, kind: u8, c: &Paint) {
     let h = hull(kind);
     let x = h.stern;
-    let vs: [f32; 6] = [0.0, 0.25, 0.4, 0.6, 0.82, 1.0];
-    for i in 0..5 {
+    let row: [f32; 7] = [0.0, 0.34, 0.52, 0.66, 0.78, 0.89, 1.0];
+    let mot: [f32; 7] = [0.0, 0.4, 0.55, 0.7, 0.82, 0.91, 1.0];
+    let vs = if kind == ROW { row } else { mot };
+    let lap = if kind == ROW { 1.1 * (beam_at(kind, x) / h.half).min(1.0) } else { 0.0 };
+    for i in 0..6 {
         let a = skin_point(kind, x, vs[i]);
         let d = skin_point(kind, x, vs[i + 1]);
-        let col = if i < 2 { c.bottom } else if i == 4 { c.top } else { c.side };
+        let col = if i < 2 { c.bottom } else if i == 5 { c.top } else { c.side };
+        let low = if i == 0 { a.0 } else { a.0 + lap };
         b.m.mat = c.mat;
-        b.quad(p(x, -a.0, a.1), p(x, a.0, a.1), p(x, d.0, d.1), p(x, -d.0, d.1), p(-1.0, 0.0, 0.0), col);
+        b.quad(p(x, -low, a.1), p(x, low, a.1), p(x, d.0, d.1), p(x, -d.0, d.1), p(-1.0, 0.0, 0.0), col);
         let e = inner_point(kind, x, vs[i]);
         let f = inner_point(kind, x, vs[i + 1]);
         b.m.mat = MAT_PLAIN;
@@ -538,9 +547,9 @@ fn motor_fittings(b: &mut Build, c: &Paint, far: bool) {
     for side in 0..2 {
         let y = if side == 0 { -WHEEL_Y } else { WHEEL_Y };
         let leather = Color::rgb(206, 190, 160);
-        b.cube(-4.0, 3.0, y - 3.0, y + 3.0, h.floor, 14.0, Color::rgb(96, 100, 108));
-        b.cube(-8.0, 6.0, y - 8.0, y + 8.0, 14.0, 18.0, leather);
-        b.cube(-11.0, -7.0, y - 8.0, y + 8.0, 17.0, 33.0, shade(leather, 0.94));
+        b.cube(HELM_X - 4.0, HELM_X + 3.0, y - 3.0, y + 3.0, h.floor, 14.0, Color::rgb(96, 100, 108));
+        b.cube(HELM_X - 8.0, HELM_X + 6.0, y - 8.0, y + 8.0, 14.0, 18.0, leather);
+        b.cube(HELM_X - 11.0, HELM_X - 7.0, y - 8.0, y + 8.0, 17.0, 33.0, shade(leather, 0.94));
     }
     // the stern bench and the motor's board
     b.m.mat = MAT_PLAIN;
@@ -615,7 +624,7 @@ fn steering_wheel(b: &mut Build, far: bool) {
     for i in 0..n {
         let a = TWO_PI * (i as f32) / (n as f32);
         let d = TWO_PI * ((i + 1) as f32) / (n as f32);
-        b.bar(p(0.0, 6.5 * cos(a), 6.5 * sin(a)), p(0.0, 6.5 * cos(d), 6.5 * sin(d)), 0.8, col);
+        b.bar(p(0.0, WHEEL_R * cos(a), WHEEL_R * sin(a)), p(0.0, WHEEL_R * cos(d), WHEEL_R * sin(d)), 0.8, col);
     }
     if far {
         return;
@@ -701,4 +710,16 @@ pub fn bones(kind: u8, m: &Moving) -> Vec<Mat4> {
         }
     }
     out
+}
+
+// Where the hands of the one in the boat are, the left and the right, in the model's space: on the handles of the oars as `m` has them
+// (a rower looks aft, so his left hand holds the starboard oar) or on the rim of the wheel.
+pub fn grips(kind: u8, m: &Moving) -> (Vec3, Vec3) {
+    let b = bones(kind, m);
+    if kind == MOTOR {
+        let l = b[3].transform_point(fang_pos(p(-0.8, -WHEEL_R * 0.87, WHEEL_R * 0.4)));
+        let r = b[3].transform_point(fang_pos(p(-0.8, WHEEL_R * 0.87, WHEEL_R * 0.4)));
+        return (l, r);
+    }
+    (b[2].transform_point(fang_pos(p(0.0, -GRIP, 0.0))), b[1].transform_point(fang_pos(p(0.0, GRIP, 0.0))))
 }

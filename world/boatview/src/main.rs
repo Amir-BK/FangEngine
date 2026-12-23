@@ -3,6 +3,7 @@
 //   boatview KIND [PAINT]    KIND row|motor: the boat from the side, above and both quarters, in water at its still level, and far off
 //   boatview KIND PAINT DEG  one boat close up, turned DEG degrees
 //   boatview paints KIND     the four paints
+//   boatview sit KIND DEG [PHASE]  somebody in it, turned DEG degrees; PHASE of the rower's stroke in degrees (none: resting)
 // From Git Bash (build first: bash tools/wsl.sh EXAMPLES=boatview tools/build-rustc.sh):
 //   MSYS_NO_PATHCONV=1 node bridge/snapshot.mjs --frames 1 --out build/p.png -- wsl -d rattle -u root -- /mnt/.../build/boatview-rustc motor
 
@@ -12,6 +13,8 @@ use fang::host::Host;
 use fang::math::{Mat4, Quat, Vec3, PI};
 use fang::render::Renderer;
 use worldlib::boatmodel::{at_rest, boat_mesh, bones, Moving, MOTOR, ROW};
+use worldlib::boats::{rowing, seated_in};
+use worldlib::character::Character;
 use worldlib::shapes::{pt, quad_pts};
 
 const W: i32 = 1280;
@@ -19,6 +22,10 @@ const H: i32 = 900;
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
+    if args.len() > 3 && args[1] == "sit" {
+        seated(if args[2] == "motor" { MOTOR } else { ROW }, args[3].parse().expect("a heading in degrees"), if args.len() > 4 { Some(args[4].parse().expect("a phase in degrees")) } else { None });
+        return;
+    }
     let paints = args.len() > 2 && args[1] == "paints";
     let name = if paints { &args[2] } else if args.len() > 1 { &args[1] } else { "" };
     if name != "row" && name != "motor" {
@@ -87,6 +94,47 @@ fn main() {
                 eprintln!("triangles near {} far {}", mesh.triangle_count(), boat_mesh(kind, p, true).triangle_count());
             }
         }
+        host.present(&r.fb);
+    }
+}
+
+// Somebody in a boat, close up: the software renderer's picture of Character::sit.
+fn seated(kind: u8, turn: f32, phase: Option<f32>) {
+    let mut r = Renderer::new(W, H);
+    r.light_dir = Vec3::new(-0.35, 0.8, 0.5);
+    r.ambient = 0.45;
+    r.fog_color = Color::rgb(186, 200, 214);
+    r.fog_start = 900.0;
+    r.fog_end = 1000.0;
+    let pitch = 14.0f32 * PI / 180.0;
+    r.camera.fov_y = 24.0 * PI / 180.0;
+    r.camera.near = 0.2;
+    r.camera.far = 900.0;
+    r.camera.orientation = Quat::from_axis_angle(Vec3::new(1.0, 0.0, 0.0), -pitch);
+    let back = if kind == MOTOR { 5.2f32 } else { 4.2 };
+    r.camera.position = Vec3::new(0.0, 0.3 + fang::math::sin(pitch) * back, fang::math::cos(pitch) * back);
+    let engine = if phase.is_some() { 1.0 } else { 0.0 };
+    let m = if kind == MOTOR {
+        Moving { sweep: 0.0, dip: 0.0, steer: 0.4, spin: 0.0, shipped: false }
+    } else {
+        rowing(phase.unwrap_or(0.0) * PI / 180.0, engine)
+    };
+    let mut ch = Character::new();
+    ch.sit(seated_in(kind, &m, false), 0.5);
+    let view = Mat4::rotation_y(turn * PI / 180.0);
+    let mesh = boat_mesh(kind, if kind == ROW { 1 } else { 0 }, false);
+    let mut host = Host::new(W, H);
+    while host.poll().is_some() {
+        r.begin_frame(Color::rgb(186, 200, 214));
+        r.draw_skinned(&mesh, &bones(kind, &m), &view);
+        let at = view.mul(&ch.pose(0.0, 0.0));
+        r.draw_skinned(ch.mesh(), ch.bones(), &at);
+        let mut water = Batch::new();
+        water.mat = MAT_PLAIN;
+        let q = [view.transform_point(pt(-115.0, 0.0, -55.0)), view.transform_point(pt(115.0, 0.0, -55.0)), view.transform_point(pt(115.0, 0.0, 55.0)), view.transform_point(pt(-115.0, 0.0, 55.0))];
+        quad_pts(&mut water, q[0], q[1], q[2], q[3], view.transform_point(pt(0.0, -30.0, 0.0)), Color::rgb(46, 112, 150));
+        water.finish();
+        r.draw_batch(&water, Vec3::ZERO);
         host.present(&r.fb);
     }
 }

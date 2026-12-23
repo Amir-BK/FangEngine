@@ -12,11 +12,13 @@ use fang::math::{cos, sin};
 use survival::bag::{Bag, Stack};
 use survival::item;
 use survival::needs::{Consumed, Exertion, Needs};
+use survival::senses;
 use survival::weapon;
 use worldgen::edits::Edits;
 
+use crate::boats::Boats;
 use crate::cars::Cars;
-use crate::character::{Boom, Character};
+use crate::character::{Boom, Character, SWIM_IN};
 use crate::clock::Clock;
 use crate::flight::Flight;
 use crate::game::Cam;
@@ -101,6 +103,7 @@ pub struct Player {
     pub indoors: bool,
     pub in_reach: bool, // can be bitten: on foot, or in a car or a plane that stands or only crawls
     pub swimming: bool, // in deep water (World::sea): on foot, but with the hands busy
+    pub loud: f64,      // the radius a boat's engine or oars are heard in; 0 on land
 }
 
 // The keys of this step by what they mean (the windows, when open, take the mouse).
@@ -218,7 +221,7 @@ impl Survival {
             kills: 0,
             clock: Clock::new(),
             clock_at_start: Clock::new(),
-            player: Player { x: 0.0, y: 0.0, z: 0.0, yaw: 0.0, moving: false, sprinting: false, sneaking: false, aiming: false, on_foot: true, indoors: false, in_reach: true, swimming: false },
+            player: Player { x: 0.0, y: 0.0, z: 0.0, yaw: 0.0, moving: false, sprinting: false, sneaking: false, aiming: false, on_foot: true, indoors: false, in_reach: true, swimming: false, loud: 0.0 },
             events: Vec::new(),
             foes: Foes::new(seed ^ 0x2f0e5),
             fight: Fight::new(seed ^ 0xf1647),
@@ -263,8 +266,9 @@ impl Survival {
         self.clock_at_start = self.clock;
     }
 
-    // One step. `cars` and `flight` say whether the player is in one (zombies get at it only while that stands or crawls) and are obstacles of their own.
-    pub fn step(&mut self, input: &Input, world: &mut World, cars: Option<&Cars>, flight: Option<&Flight>, crowd: &Onslaught, ch: &mut Character, boom: &mut Boom, cam: &Cam) {
+    // One step. `cars`, `boats` and `flight` say whether the player is in one (zombies get at it only while that stands or crawls); the cars
+    // and the plane are obstacles of their own.
+    pub fn step(&mut self, input: &Input, world: &mut World, cars: Option<&Cars>, boats: Option<&Boats>, flight: Option<&Flight>, crowd: &Onslaught, ch: &mut Character, boom: &mut Boom, cam: &Cam) {
         let dt = (input.dt as f64).max(0.0).min(MAX_DT);
         self.events.clear();
         let pressed = input.keys & !self.prev_keys;
@@ -279,7 +283,11 @@ impl Survival {
             Some(c) => c.driving(),
             None => false,
         };
-        let on_foot = !aboard && !driving;
+        let boating = match boats {
+            Some(b) => b.driving(),
+            None => false,
+        };
+        let on_foot = !aboard && !driving && !boating;
         self.player.x = ch.x;
         self.player.y = ch.y;
         self.player.z = ch.z;
@@ -292,6 +300,14 @@ impl Survival {
         if let Some(c) = cars {
             if let Some(d) = c.driven {
                 slow = d.state.speed.abs() < survival::foe::CAR_MIN_HIT;
+            }
+        }
+        self.player.loud = 0.0;
+        if let Some(b) = boats {
+            if let Some(d) = &b.driven {
+                // a boat is got at only where one could wade to it: slow, and aground or in water no deeper than that
+                slow = d.state.speed() < survival::foe::CAR_MIN_HIT && (d.aground || world.water_over(d.state.x, d.state.y) <= SWIM_IN);
+                self.player.loud = b.noise() * senses::NOISE_MOTOR;
             }
         }
         if aboard {
@@ -313,7 +329,7 @@ impl Survival {
         self.player.sneaking = self.sneaking && !swimming;
         self.player.sprinting = self.player.moving && held.sprint;
         self.player.aiming = on_foot && !swimming && !self.ui_open() && input.buttons & BUTTON_RIGHT != 0;
-        if swimming {
+        if swimming || (boating && world.water_over(ch.x, ch.y) > 0.0) {
             self.drop_ashore(world, lay);
         }
         let turn = self.clock.advance(dt);
