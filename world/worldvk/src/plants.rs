@@ -6,7 +6,7 @@ use fang::math::Vec3;
 use fangvk::gpu::{Gpu, MeshId};
 use fangvk::mesh::{push_batch, TreeInstance, Vertex};
 use worldlib::game::Game;
-use worldlib::groundcover::{self, Plant, FIRST_CROWN, KINDS};
+use worldlib::groundcover::{self, Plant, FIRST_CROWN, KINDS, PEBBLE};
 
 // Renderer units (3 m): where the last plants of the ground have shrunk away (60 m), and the leaves of the crowns (84 m).
 const END_GROUND: f32 = 20.0;
@@ -169,7 +169,7 @@ impl PlantField {
                     continue;
                 }
                 if let Some(m) = r.batch[k] {
-                    gpu.draw_plants(self.shapes[k], m, offset, time, end);
+                    gpu.draw_plants(self.shapes[k], m, offset, time, end, k != PEBBLE, u32::MAX);
                 }
             }
         }

@@ -945,6 +945,7 @@ impl Scene {
         }
         gpu.look_origin(game.ox * 0.01, game.oy * 0.01);
         gpu.look_time(game.seconds); // the waves of the richer look's water
+        gpu.look_wind(self.weather.wind(game)); // in the plants and the trees
         let mut env = environment(game.reach, far_radius, self.light);
         if self.range > 0 {
             let c = if self.range == 1 { Color::rgb(0, 0, 0) } else { Color::rgb(255, 255, 255) };

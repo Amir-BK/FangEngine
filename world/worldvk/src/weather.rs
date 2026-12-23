@@ -345,6 +345,17 @@ impl Weather {
         Some(air)
     }
 
+    // The wind for what grows, as Gpu::look_wind wants it.
+    pub fn wind(&self, game: &Game) -> Option<([f32; 2], [f64; 2])> {
+        let s = match &game.skies {
+            Some(s) => s,
+            None => return None,
+        };
+        let a = s.wind.dir as f32;
+        let blow = s.blow as f32;
+        Some(([cos(a) * blow, sin(a) * blow], [game.ox * 0.01 - self.blown[0], game.oy * 0.01 - self.blown[1]]))
+    }
+
     // After everything opaque and the clouds: the rain, the snow and a bolt.
     pub fn draw(&mut self, gpu: &mut Gpu, game: &Game) {
         let closed = match &game.flight {
