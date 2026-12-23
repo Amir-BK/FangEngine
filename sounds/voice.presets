@@ -146,6 +146,69 @@ strain 1.8
 rasp 0.4
 level 0.65
 
+preset brute_moan
+label A brute by itself: breath out of a cellar
+pitch 47
+long 2.2
+rise 0.12
+fall 0.25
+onset 0.3
+growl 0.9
+breath 0.7
+open 0.3
+throat 0.72
+strain 2
+rasp 0.4
+level 1.1
+
+preset brute_alert
+label A brute has caught the scent: a roar one feels
+pitch 54
+long 2.1
+rise 0.5
+fall 0.3
+onset 0.12
+rough 0.7
+growl 1
+breath 0.5
+open 0.9
+throat 0.72
+strain 5
+rasp 0.4
+level 1.2
+
+preset brute_attack
+label A brute strikes
+pitch 62
+long 0.8
+rise 0.5
+fall 0.3
+onset 0.03
+rough 0.85
+growl 1
+breath 0.8
+open 1
+throat 0.72
+strain 6
+rasp 0.5
+level 1.1
+
+preset brute_death
+label A brute goes down
+pitch 52
+long 2
+rise -0.05
+fall 0.6
+onset 0.02
+rough 0.7
+growl 0.9
+breath 1
+open 0.7
+throat 0.72
+strain 3
+rasp 1
+level 1.1
+
 preset howl
 label Far off, one has caught a scent and calls the others
 pitch 118

@@ -153,6 +153,7 @@ pub struct SurvHud {
     last: (u32, f64),   // kills and seconds of this life at the last frame
     pub message: &'static str,
     pub message_left: f32,
+    pub big: f32, // seconds the screen still says that a brute is coming
     pub keys_left: f32,
     pub hotbar_awake: f32,
     pub time: f32, // of this life, for blinking
@@ -208,6 +209,8 @@ pub fn use_of(s: &Survival, i: usize) -> Option<Action> {
 }
 
 // Which side of the screen a band comes from.
+const BIG: f32 = 6.0; // seconds
+
 fn from_where(yaw: f32, dx: f64, dy: f64, horde: bool) -> &'static str {
     let ahead = -dx * (sin(yaw) as f64) - dy * (cos(yaw) as f64);
     let side = dx * (cos(yaw) as f64) - dy * (sin(yaw) as f64);
@@ -246,6 +249,7 @@ impl SurvHud {
             last: (0, 0.0),
             message: "",
             message_left: 0.0,
+            big: 0.0,
             keys_left: KEYS_SECONDS,
             hotbar_awake: HOTBAR_AWAKE,
             time: 0.0,
@@ -315,6 +319,7 @@ impl SurvHud {
             self.streak = 0;
         }
         self.message_left = (self.message_left - dt).max(0.0);
+        self.big = (self.big - dt).max(0.0);
         self.keys_left = (self.keys_left - dt).max(0.0);
         self.hotbar_awake = (self.hotbar_awake - dt).max(0.0);
         self.since_click += dt;
@@ -346,6 +351,11 @@ impl SurvHud {
                 self.say(from_where(game.cam.yaw, e.x - s.player.x, e.y - s.player.y, false));
             } else if e.kind == EventKind::Horde {
                 self.say(from_where(game.cam.yaw, e.x - s.player.x, e.y - s.player.y, true));
+                self.message_left *= 1.6;
+            } else if e.kind == EventKind::Brute {
+                self.big = BIG;
+            } else if e.kind == EventKind::BruteDown {
+                self.say("The brute is down. It dropped a gun");
                 self.message_left *= 1.6;
             } else if e.kind == EventKind::Opening {
                 self.say("They have seen you. Take the bat");

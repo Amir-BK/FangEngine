@@ -221,7 +221,7 @@ impl Survival {
         self.door_told = (self.door_told - dt).max(0.0);
         let struck = self.events.iter().any(|e| e.kind == EventKind::Hurt && (e.x != self.player.x || e.y != self.player.y));
         let here = match &self.door {
-            Some(u) if u.bare && !u.open && !struck && !self.ui_open() && self.loot.search.is_none() => Some(u.at),
+            Some(u) if u.bare && !u.open && self.player.indoors && !struck && !self.ui_open() && self.loot.search.is_none() => Some(u.at),
             _ => None,
         };
         let (px, py) = (self.player.x, self.player.y);
@@ -267,7 +267,7 @@ impl Survival {
     // Would B bar the door in front of the player?
     pub fn bar_prompt(&self) -> bool {
         match &self.door {
-            Some(u) => u.bare && !u.occupied && self.barring.is_none() && self.loot.container.is_none() && !self.dead && self.player.on_foot,
+            Some(u) => u.bare && !u.occupied && self.player.indoors && self.barring.is_none() && self.loot.container.is_none() && !self.dead && self.player.on_foot,
             None => false,
         }
     }

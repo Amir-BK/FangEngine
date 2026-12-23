@@ -44,6 +44,9 @@ const GREY_SKY: f32 = 0.62;
 const GREY_AIR: f32 = 0.86;
 const TORCH_EASE: f32 = 0.15; // of the way in a frame, as one goes in or out
 const TORCH_BY_DAY: f32 = 0.75;
+const THROUGH_UP: f32 = 0.42; // the player's chest, renderer units
+const THROUGH: f32 = 0.36; // so wide round it what is before it is seen through,
+const THROUGH_CAR: f32 = 0.95; // and to a car
 const TORCH_UP: f32 = 0.44; // the torch over the player's feet and ahead of the player, renderer units
 const TORCH_AHEAD: f32 = 0.10;
 const LABEL_SECONDS: f32 = 3.0; // the time is shown this long after a step
@@ -424,6 +427,20 @@ impl Daylight {
                 for i in 0..8 {
                     self.block[36 + i] = torch[i];
                 }
+            }
+        }
+        if let Some(s) = &game.survival {
+            // what stands between the camera and the player, or the car, is seen through
+            if s.player.on_foot && !s.dead {
+                let who = [((game.ch.x - game.ox) * 0.01) as f32, (game.ch.z * 0.01) as f32 + THROUGH_UP, ((game.ch.y - game.oy) * 0.01) as f32, THROUGH];
+                for i in 0..4 {
+                    self.block[44 + i] = who[i];
+                }
+            } else if game.driving() {
+                for i in 0..3 {
+                    self.block[44 + i] = self.block[36 + i];
+                }
+                self.block[47] = THROUGH_CAR;
             }
         }
         self.extra = Batch::new();

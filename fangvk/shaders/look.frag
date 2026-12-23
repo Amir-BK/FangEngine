@@ -160,6 +160,23 @@ void main() {
     mat = indoor ? mat - INDOOR : mat;
     bool shines = mat >= LIT; // nothing glows yet: the light of the night is docs/design/round3.md part 4
     mat = shines ? mat - LIT : mat;
+#if defined(LK_TIME) && !defined(ROAD)
+    // a post, a cupboard or a roof between the camera and the player is a sieve there; people and the ground are not
+    if (day.who.w > 0.0 && !(mat >= SKIN && mat <= SHEEN) && mat != GROUND && mat != ASPHALT && mat < STREET) {
+        vec3 q = day.who.xyz - pc.cam_fog_end.xyz;
+        float far = length(q);
+        float t = dot(v_rel, q) / max(far, 1.0e-3);
+        if (t > 0.0 && t < far - (day.who.w < 0.5 ? 0.14 : day.who.w)) {
+            float off = length(v_rel - q * (t / max(far, 1.0e-3)));
+            float gone = 0.9 * (1.0 - smoothstep(0.7, 1.0, off * far / (t * day.who.w)));
+            ivec2 d = ivec2(gl_FragCoord.xy) & 3;
+            int b = ((d.x ^ d.y) & 1) * 8 + (d.y & 1) * 4 + (((d.x ^ d.y) >> 1) & 1) * 2 + ((d.y >> 1) & 1);
+            if (gone * 16.0 > float(b) + 0.5) {
+                discard;
+            }
+        }
+    }
+#endif
     // the streets' own normal is that of the triangle, as theirs carries data
     bool road = mat >= STREET && mat <= VERGE;
     Foot foot = sk_foot(dx, dy);

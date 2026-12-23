@@ -60,6 +60,16 @@ fn stand(g: &mut Game, spec: &HouseSpec, out: f64) {
     quiet(g, 0, 2);
 }
 
+// Inside, before the door.
+fn stand_in(g: &mut Game, spec: &HouseSpec) {
+    let (x, y) = housewalk::to_world(spec, spec.door(), spec.front_b - 40.0);
+    let yaw = atan2(-spec.fx as f32, -spec.fy as f32);
+    g.ch.place(x, y, yaw);
+    g.ch.z = spec.base + housewalk::GROUND_UP;
+    g.boom = Boom::new(yaw);
+    quiet(g, 0, 2);
+}
+
 fn prompt(g: &Game) -> String {
     match survival(g).use_prompt() {
         Some(s) => s,
@@ -258,14 +268,16 @@ fn check_bars(c: &mut Check, g: &mut Game, spec: &HouseSpec) {
         None => return,
     };
     stand(g, spec, 40.0);
-    let offered = survival(g).bar_prompt();
+    let outside = survival(g).bar_prompt();
+    stand_in(g, spec);
+    let offered = !outside && survival(g).bar_prompt();
     quiet(g, KEY_B, 1);
     quiet(g, 0, 60);
     let begun = survival(g).bar_progress().is_some() && house(g, at).doors[at.n].hp == door::HP;
     quiet(g, KEY_DOWN, 30);
     c.line(offered && begun && survival(g).bar_progress().is_none() && house(g, at).doors[at.n].hp == door::HP, "walking off ends barring a door");
     g.world.set_door(at, true);
-    stand(g, spec, 40.0);
+    stand_in(g, spec);
     let open = house(g, at).doors[at.n].open && survival(g).bar_prompt();
     quiet(g, KEY_B, 1);
     quiet(g, 0, 130);

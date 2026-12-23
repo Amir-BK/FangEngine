@@ -147,6 +147,9 @@ impl SurvHud {
         if self.message_left > 0.0 {
             word(gpu, l, l.w / 2, (112.0 * l.u) as i32, self.message, WHITE, self.message_left.min(1.0));
         }
+        if self.big > 0.0 {
+            word(gpu, l, l.w / 2, (112.0 * l.u) as i32 + 11 * l.text, "something big is with them", RED, self.big.min(1.0));
+        }
     }
 
     // The red edge towards a blow, and the dark one of a player near death.

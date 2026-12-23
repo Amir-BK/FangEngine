@@ -307,7 +307,7 @@ pub fn run(c: &mut Check) {
     c.line(line == "Dark in 1:53, get indoors or be ready" && line.len() <= 40, "armed at dusk");
     survival_mut(&mut g).command("give", "bandage");
     survival_mut(&mut g).needs.bleed();
-    c.line(survival(&g).objective() == "Bleeding: use a bandage", "bleeding, with a bandage");
+    c.line(survival(&g).objective().starts_with("Bleeding: press "), "bleeding, with a bandage");
 
     // steps longer than hours: nothing is missed
     let mut g = game("08:00", "0.02");

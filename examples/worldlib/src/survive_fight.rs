@@ -508,6 +508,9 @@ impl Survival {
                 continue;
             }
             count += 1;
+            if z.kind == foe::BRUTE {
+                continue; // nobody shoves one of those
+            }
             if d < near {
                 near = d;
                 nearest = Some(i);

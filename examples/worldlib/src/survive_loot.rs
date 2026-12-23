@@ -13,6 +13,7 @@ use survival::bag::Stack;
 use survival::foe::FoeKind;
 use survival::item;
 use survival::loot::{self, Rolled};
+use survival::weapon;
 use worldgen::furnish::Piece;
 
 use crate::character::Boom;
@@ -30,6 +31,7 @@ const DOOR_FIRST: f64 = 30.0; // a door may be this much farther than what else 
 const BODY_LESS: f64 = 0.25; // what the camera looks at goes before what the figure faces
 const FACING: f64 = 0.4; // the cosine of how far to the side a thing may be and still be "in front"
 const TURN_COST: f64 = 40.0; // so much farther counts a thing that far to the side as one ahead
+const BESIDE: f64 = 56.0; // and this near one need only not have it behind one
 const AT_FEET: f64 = 30.0; // a thing on the ground this near comes before the cupboard beside it
 const SAME_FLOOR: f64 = 30.0;
 const GRACE: f64 = 0.25; // seconds after E in which the figure may still be coming to a stop
@@ -508,7 +510,7 @@ impl Survival {
         let (lq, lt) = (near(qx, qy), near(t.x, t.y));
         let mut facing = if lq < 12.0 || lt < 12.0 { 1.0 } else { self.facing(qx - px, qy - py, lq).max(self.facing(t.x - px, t.y - py, lt)) };
         let at_feet = t.key.what == ON_GROUND && d <= AT_FEET;
-        if at_feet {
+        if at_feet || (t.key.what == ON_GROUND && d <= BESIDE && facing > 0.0) {
             facing = facing.max(FACING); // one need not turn round for what one stands on
         }
         let mut s = score_of(d, facing)?;
@@ -724,11 +726,22 @@ impl Survival {
         let mut items: Vec<Stack> = Vec::new();
         for i in 0..self.loot.pending.len() {
             items.push(self.loot.pending[i]);
+            self.not_empty(self.loot.pending[i].item);
         }
         let n = items.len() as f64;
         self.loot.stored.push(Stored { key: t.key, items: items });
         self.event(EventKind::SearchDone, t.x, t.y, t.z, n);
         self.open_window(t);
+    }
+
+    // A gun that is found has some rounds in it.
+    pub fn not_empty(&mut self, what: item::ItemId) {
+        let w = item::def(what).weapon;
+        let holds = weapon::def(w).magazine;
+        if holds > 0 {
+            let some = (holds + 1) / 2;
+            self.fight.loaded[w as usize] = self.fight.loaded[w as usize].max(some);
+        }
     }
 
     fn search_time(&self, t: &Target) -> f64 {

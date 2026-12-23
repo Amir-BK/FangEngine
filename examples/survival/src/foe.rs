@@ -2,7 +2,8 @@
 // per chunk from public/population.js. Owner: the foes slice.
 // Health is in "hits": a fist does 0.7 of a walker's 2.1. Lengths are game units, times seconds.
 // Ours, not the original's (75 +- 10, ferals 145 and 8 in a hundred): they are a little faster, no two walkers alike, and more of them
-// are ferals. The player walks at 48, runs at 185 and sprints at 290.
+// are ferals. The player walks at 48, runs at 185 and sprints at 290. The brute is faster than the original's 50, and less tall than its
+// 1.58, so that it fits under our ceilings; only the director puts one into the world (survive_director.rs).
 
 pub type FoeKind = u8;
 
@@ -57,7 +58,7 @@ const FOES: [FoeDef; COUNT] = [
     FoeDef { name: "feral", hp: 1.05, bullet_factor: 1.0, radius: 13.0, scale: 0.68, damage: 12.0, speed: 172.0, speed_spread: 0.0, bleed: 0.12, figure: FIGURE_RUNNER, attack: QUICK },
     FoeDef { name: "police", hp: 3.36, bullet_factor: 0.5, radius: 19.0, scale: 1.0, damage: 20.0, speed: 92.0, speed_spread: 20.0, bleed: 0.12, figure: FIGURE_WALKER, attack: GRUNT },
     FoeDef { name: "soldier", hp: 2.9, bullet_factor: 0.5, radius: 19.0, scale: 1.0, damage: 22.0, speed: 92.0, speed_spread: 20.0, bleed: 0.12, figure: FIGURE_WALKER, attack: GRUNT },
-    FoeDef { name: "brute", hp: 6.3, bullet_factor: 1.0, radius: 30.0, scale: 1.58, damage: 30.0, speed: 50.0, speed_spread: 0.0, bleed: 0.33, figure: FIGURE_BRUTE, attack: HEAVY },
+    FoeDef { name: "brute", hp: 6.3, bullet_factor: 1.0, radius: 30.0, scale: 1.36, damage: 26.0, speed: 80.0, speed_spread: 0.0, bleed: 0.33, figure: FIGURE_BRUTE, attack: HEAVY },
 ];
 
 pub fn def(kind: FoeKind) -> FoeDef {

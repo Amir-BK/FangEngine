@@ -1,12 +1,29 @@
 // survive_notes - what people left behind: now and then a searched drawer in a house has a note in it, two lines that the screen shows
-// for a while. Some tell what happened here, some how to stay alive. No note comes twice before all have been found. Ours, not
+// for a while. Some tell what happened here, some how to stay alive. No note comes twice before all have been found. Every other one
+// is the next part of one story, which goes on from life to life; with its sixth part one finds what it speaks of. Ours, not
 // ZombieGame's.
 
+use survival::bag::Stack;
+use survival::item;
+
 use crate::survive::{EventKind, Survival};
+use crate::world::World;
 
 const SHOWN: f64 = 9.0; // seconds
-const FIRST: u32 = 1; // the first drawer has one,
-const EVERY: u32 = 2; // and then every second
+const EVERY: u32 = 3; // every third drawer has none
+const STORY: u32 = 100; // the notes from this number on are the story
+const GIVES: u32 = 6; // the part with which one finds the gun
+
+const MISHA: [(&str, &str); 8] = [
+    ("Dear teacher, Misha cannot come to school.", "His father says there is no school."),
+    ("Misha, stay in your room until I am back.", "Do not open. Not even if it is my voice. - Papa"),
+    ("Papa, you were at the door, but I did not open.", "You knocked until it was light. - Misha"),
+    ("The boy next door writes letters to his father.", "I push bread under his door. He says thank you."),
+    ("Papa, the lady does not bring bread any more.", "She knocks too, now. - Misha"),
+    ("I am going to look for you, Papa.", "Your gun is too heavy for me. It is here. - Misha"),
+    ("A boy walks among them. They do not touch him.", "He looks every one of them in the face."),
+    ("I found you, Papa. You are slow now.", "I hold your hand so you do not get lost. - Misha"),
+];
 
 const NOTES: [(&str, &str); 16] = [
     ("Marta, we could not wait. The bridge is closed.", "Bar the door and stay upstairs. - Dad"),
@@ -21,7 +38,7 @@ const NOTES: [(&str, &str); 16] = [
     ("Push them. They fall like drunks.", "Then run. Do not stay to look."),
     ("I hear Anna calling from the garden.", "Anna died on Tuesday."),
     ("They came all at once, from the river side.", "We thought it was singing."),
-    ("Dear teacher, Misha cannot come to school.", "His father says there is no school."),
+    ("One shot brings one of them.", "Two shots bring the street."),
     ("The fast ones are the young ones.", "God forgive me, I knew his name."),
     ("Barred both doors. Forgot the cellar.", ""),
     ("If the house is quiet, ask yourself why.", ""),
@@ -29,26 +46,47 @@ const NOTES: [(&str, &str); 16] = [
 
 impl Survival {
     // A search that has just ended may have turned up a note.
-    pub fn note_step(&mut self, dt: f64) {
+    pub fn note_step(&mut self, world: &World, dt: f64) {
         self.note_left = (self.note_left - dt).max(0.0);
         let done = self.events.iter().any(|e| e.kind == EventKind::SearchDone);
         if !done || !self.player.indoors || !self.searched_furniture() {
             return;
         }
+        self.find_note(world);
+    }
+
+    // The next drawer is searched.
+    pub fn find_note(&mut self, world: &World) {
         self.drawers += 1;
-        if self.drawers < FIRST || (self.drawers - FIRST) % EVERY != 0 {
+        if self.drawers % EVERY == 0 {
+            return;
+        }
+        self.note_left = SHOWN;
+        let told = self.drawers - self.drawers / EVERY; // this is so many-th note of this life
+        if told % 2 == 1 && (self.story as usize) < MISHA.len() {
+            self.story += 1;
+            self.note = STORY + self.story;
+            if self.story == GIVES {
+                let (x, y, z) = (self.player.x, self.player.y, self.player.z);
+                let z = world.stand(x, y, z);
+                self.drop_stack(Stack { item: item::SHOTGUN, count: 1 }, x + 12.0, y, z);
+                self.not_empty(item::SHOTGUN);
+                self.drop_stack(Stack { item: item::SHELLS, count: 12 }, x - 12.0, y, z);
+            }
             return;
         }
         // a walk through all of them, from another one in every life
         let n = NOTES.len() as u32;
-        let k = (self.drawers - FIRST) / EVERY;
+        let k = told / 2;
         self.note = 1 + (self.seed.wrapping_mul(2654435761) % n + k * 5) % n;
-        self.note_left = SHOWN;
     }
 
     pub fn note_text(&self) -> (&'static str, &'static str) {
         if self.note == 0 {
             return ("", "");
+        }
+        if self.note > STORY {
+            return MISHA[((self.note - STORY - 1) as usize) % MISHA.len()];
         }
         NOTES[((self.note - 1) as usize) % NOTES.len()]
     }

@@ -209,6 +209,7 @@ impl Console {
                 }
                 if game.survival.is_some() {
                     self.say("give ITEM [N]   heal   night   zombies [N]   fly   (survival)");
+                    self.say("band   brute   horde: the next one comes now   (survival)");
                 }
             }
             "heli" | "plane" => {

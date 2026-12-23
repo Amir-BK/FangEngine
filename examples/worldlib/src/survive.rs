@@ -61,6 +61,8 @@ pub enum EventKind {
     CrateComes,   // supply crate number `amount` is on its way down
     CrateLanded,  // and is down
     Opening,      // the first morning: `amount` have seen the player, from (x, y)
+    Brute,        // one comes with them, from (x, y)
+    BruteDown,    // it is dead, and has dropped the item `amount`
     Horde,        // many at once, from (x, y); `amount` of them
     HordeBroken,  // and most of them are down
     SecondWind,   // for `amount` kills one soon after the other
@@ -205,6 +207,7 @@ pub struct Survival {
     pub shove_wait: f64, // seconds until the next shove
     pub guide_from: (f64, f64), // where the player was a step ago (door_guide)
     pub beset: bool,     // one of them is within arm's reach
+    pub story: u32,      // how much of Misha's story has been found, in all lives (survive_notes.rs)
     pub note: u32,       // the note last found, from 1 (survive_notes.rs)
     pub drawers: u32,    // pieces of furniture searched
     pub note_left: f64,  // and seconds the screen still shows it
@@ -264,6 +267,7 @@ impl Survival {
             shove_wait: 0.0,
             guide_from: (0.0, 0.0),
             beset: false,
+            story: 0,
             note: 0,
             drawers: 0,
             note_left: 0.0,
@@ -407,7 +411,7 @@ impl Survival {
             self.haunt_step(&s, world);
             self.streak_step(dt);
             self.beset = on_foot && self.crowded(world);
-            self.note_step(dt);
+            self.note_step(world, dt);
             self.crate_solid(ch);
             self.seconds += dt;
             if self.needs.dead() {
@@ -680,7 +684,7 @@ impl Survival {
 
     // ---- words ----------------------------------------------------------------------------------------------------------
 
-    // The console's words for survival (give, heal, night); None if `word` is none of them.
+    // The console's words for survival (give, heal, night, band); None if `word` is none of them.
     pub fn command(&mut self, word: &str, arg: &str) -> Option<String> {
         if word == "give" {
             let mut parts = arg.split_whitespace();
@@ -714,6 +718,10 @@ impl Survival {
             // just before dark, so that night falls in the next step as it would
             self.clock.hour = survival::night::NIGHT_FROM - 0.0001;
             return Some("night falls".to_string());
+        }
+        if word == "band" || word == "brute" || word == "horde" {
+            self.director_calls(word);
+            return Some("they are coming".to_string());
         }
         None
     }

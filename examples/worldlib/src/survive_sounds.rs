@@ -17,6 +17,7 @@ use crate::survive_foes::Zombie;
 const PLANTS: f32 = 0.02; // the phase of the walk, the jog and the sprint at which the left foot lands; the right one half a cycle later
 const STEP_GAP: f32 = 0.16; // seconds: no two steps of one figure are nearer (a change of clip can pass a landing twice)
 const FEET_FAR: f64 = 500.0; // game units: a zombie's steps are heard this near,
+const FEET_FAR_BRUTE: f64 = 280.0; // a brute's from five times this,
 const FEET_MOST: usize = 4; // of so many of them, the nearest
 const VOICE_FAR: f64 = 2000.0; // and its voice this near
 const MOANS_MOST: usize = 3; // so many moan at once,
@@ -103,7 +104,10 @@ fn flat(ax: f64, ay: f64, bx: f64, by: f64) -> f64 {
 fn voice_of(kind: foe::FoeKind, what: usize) -> &'static str {
     const WALKER: [&str; 4] = ["walker_moan", "walker_alert", "walker_attack", "walker_death"];
     const FERAL: [&str; 4] = ["feral_moan", "feral_alert", "feral_attack", "feral_death"];
-    if kind == foe::FERAL {
+    const BRUTE: [&str; 4] = ["brute_moan", "brute_alert", "brute_attack", "brute_death"];
+    if kind == foe::BRUTE {
+        BRUTE[what]
+    } else if kind == foe::FERAL {
         FERAL[what]
     } else {
         WALKER[what]
@@ -134,6 +138,8 @@ pub fn name_of(kind: EventKind) -> &'static str {
         EventKind::Smash => "smash",
         EventKind::Shove => "shove",
         EventKind::Horde => "horde",
+        EventKind::Brute => "brute",
+        EventKind::BruteDown => "brute down",
         EventKind::Opening => "opening",
         EventKind::HordeBroken => "horde broken",
         EventKind::SecondWind => "second wind",
@@ -266,7 +272,7 @@ impl Once {
             self.quiet.push((if what == 1 { EventKind::Noticed } else { EventKind::Attack }, "enough of them call out"));
             return;
         }
-        let near = if what == 0 { 3.0 } else { 4.5 };
+        let near = if z.kind == foe::BRUTE { 9.0 } else if what == 0 { 3.0 } else { 4.5 };
         let i = self.ring(game, "voice", voice_of(z.kind, what), (z.x, z.y, z.z + HEAD * foe::def(z.kind).scale), near, 1.0);
         self.rings[i].who = z.id;
         self.rings[i].age = -later;
@@ -401,7 +407,10 @@ impl Once {
                 self.ring(game, "voice", "howl", (e.x + 260.0, e.y, e.z + HEAD), 22.0, 1.0);
                 self.ring(game, "voice", "walker_alert", (e.x, e.y + 260.0, e.z + HEAD), 26.0, 1.0);
             }
-            EventKind::HordeBroken | EventKind::SecondWind => self.quiet.push((e.kind, "the screen says it")),
+            EventKind::Brute => {
+                self.ring(game, "voice", "brute_alert", (e.x, e.y, e.z + HEAD), 30.0, 1.0);
+            }
+            EventKind::HordeBroken | EventKind::SecondWind | EventKind::BruteDown => self.quiet.push((e.kind, "the screen says it")),
             EventKind::Creak => {
                 let i = self.ring(game, "step", "walker", (e.x, e.y, e.z + 2.0), 11.0, 1.0);
                 self.rings[i].inside = None;
@@ -512,7 +521,10 @@ impl Once {
                     self.say(game, &z, 0, 0.0);
                 }
             }
-            if d < FEET_FAR && !z.standing && z.knock <= 0.0 {
+            // a brute's steps are heard from far, and before anyone else's
+            let far = if z.kind == foe::BRUTE { FEET_FAR_BRUTE } else { FEET_FAR };
+            let d = if z.kind == foe::BRUTE { d * 0.2 } else { d };
+            if d < far && !z.standing && z.knock <= 0.0 {
                 let mut k = 0;
                 while k < walkers.len() && walkers[k].0 <= d {
                     k += 1;
@@ -542,6 +554,10 @@ impl Once {
                 }
             }
             if lands {
+                if z.kind == foe::BRUTE {
+                    self.tread(game, "brute", (z.x, z.y, z.z), 1.0, 12.0, false);
+                    continue;
+                }
                 let feral = z.kind == foe::FERAL;
                 let hurry = ((z.speed / 150.0) as f32).max(0.3).min(1.0);
                 let force = if z.mind == Mind::Chase || z.mind == Mind::Hunt { hurry } else { 0.3 };

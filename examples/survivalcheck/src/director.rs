@@ -103,6 +103,8 @@ pub fn run(c: &mut Check) {
     horde(c);
     horde_is_due(c);
     opening(c);
+    brute(c);
+    story(c);
 
     // a cry carries to one that has not seen the player
     let mut g = new_game();
@@ -178,6 +180,89 @@ fn horde_is_due(c: &mut Check) {
     }
     println!("      with one always after the player the horde comes after {:.1} s", after);
     c.line(after > 25.0 && after < 45.0, "the night's horde waits for no calm for ever");
+}
+
+// The second band has a brute with it: it comes on, nobody shoves it over, and it leaves a gun.
+fn brute(c: &mut Check) {
+    let mut g = new_game();
+    survival_mut(&mut g).director.on = true;
+    survival_mut(&mut g).director.opened = true;
+    survival_mut(&mut g).director.bands = 1;
+    survival_mut(&mut g).drops.wait = 1.0e9;
+    let mut came = 0;
+    let mut near = 1.0e9f64;
+    let mut steps = 0.0;
+    for f in 0..((50.0 / DT) as usize) {
+        survival_mut(&mut g).foes.list.retain(|z| z.kind == survival::foe::BRUTE);
+        survival_mut(&mut g).needs.health = 90.0;
+        frame(&mut g, &input(0, 0));
+        came += seen(&g, EventKind::Brute);
+        if let Some(z) = survival(&g).foes.list.first() {
+            let d = ((z.x - g.ch.x) * (z.x - g.ch.x) + (z.y - g.ch.y) * (z.y - g.ch.y)).sqrt();
+            if d < near {
+                near = d;
+                steps = (f as f32) * DT;
+            }
+        }
+    }
+    println!("      brutes that came: {}; it got as near as {:.0}, after {:.1} s", came, near, steps);
+    c.line(came == 1 && near < 70.0, "the second band has a brute with it, which finds the player");
+    let (px, py, pz) = (g.ch.x, g.ch.y, g.ch.z);
+    let mut stood = false;
+    let mut guns = 0;
+    if let Some(s) = g.survival.as_mut() {
+        if let Some(z) = s.foes.list.first_mut() {
+            z.x = px;
+            z.y = py - 45.0;
+            z.z = pz;
+        }
+        s.needs.stamina = 100.0;
+        s.shove(&g.world, 0.0);
+        stood = !s.foes.list.is_empty() && s.foes.list[0].knock <= 0.0;
+        for _n in 0..7 {
+            s.hurt_zombie(&g.world, 0, 1.0, false, px, py, 0.0, 0.0);
+        }
+    }
+    let mut told = 0;
+    for _f in 0..5 {
+        frame(&mut g, &input(0, 0));
+        told += seen(&g, EventKind::BruteDown);
+    }
+    for q in &survival(&g).loot.ground {
+        let by = (q.x - px).abs() < 90.0 && (q.y - py).abs() < 90.0;
+        if by && (q.stack.item == survival::item::SHOTGUN || q.stack.item == survival::item::SHELLS) {
+            guns += 1;
+        }
+    }
+    println!("      shoved it {}, it fell {} times and left {} things; dead {}, zombies {}, still counted {}", if stood { "stood" } else { "fell" }, told, guns, survival(&g).dead, survival(&g).foes.list.len(), survival(&g).director.brutes.len());
+    c.line(stood && told == 1 && guns == 2, "nobody shoves a brute over, and it leaves a shotgun and shells");
+}
+
+// Misha's story is told in order, goes on in the next life, and its sixth part comes with the gun.
+fn story(c: &mut Check) {
+    let mut g = new_game();
+    let mut parts = 0;
+    let mut gun_at = 0;
+    let mut told = true;
+    for n in 0..30 {
+        if n == 5 {
+            survival_mut(&mut g).drawers = 0;
+        }
+        let before = survival(&g).story;
+        if let Some(s) = g.survival.as_mut() {
+            s.find_note(&g.world);
+        }
+        let s = survival(&g);
+        if s.story != before {
+            parts += 1;
+            told = told && s.story == before + 1 && s.note_text().0.len() > 0;
+            if gun_at == 0 && s.loot.ground.iter().any(|q| q.stack.item == survival::item::SHOTGUN) {
+                gun_at = s.story;
+            }
+        }
+    }
+    println!("      30 drawers: {} parts of the story, the gun with part {}", parts, gun_at);
+    c.line(told && parts == 8 && gun_at == 6, "the story is told in order, and its gun is there");
 }
 
 // The night has its horde: many walkers from one side, told once they are there, out of sight. Felled, they leave a crate.

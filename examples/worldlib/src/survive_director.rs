@@ -6,10 +6,15 @@
 //
 // Every so often, and once in every night, the band is a horde: a dozen walkers and more, from farther off and all from one side. They
 // are slow enough to be outrun. Who fells most of them has broken it, and gets his breath back and a supply crate.
+//
+// A brute leads every horde but the first, and comes with every third band, the second first (not to who sits indoors in a first night). It is slow, never runs, and does not lose the way for
+// a minute and a half; nobody shoves it, few blows make it reel, and a barred door holds it for ten seconds. It drops a gun.
 
 use fang::math::{cos, sin, atan2, TWO_PI};
 use fang::rng::Rng;
 use survival::foe::{self, FoeKind};
+use survival::bag::Stack;
+use survival::item;
 use survival::senses::Mind;
 use survival::weapon;
 
@@ -50,6 +55,10 @@ const HORDE_HUNT: f64 = 60.0; // seconds they know where the player is
 const BROKEN_HEALTH: f64 = 25.0; // for breaking one
 const HORDE_HUNT_INDOORS: f64 = 20.0;
 const PACK_AFTER: f64 = 2200.0;
+const BRUTE_EVERY: u32 = 3; // bands
+const BRUTE_HUNT: f64 = 90.0; // seconds
+const BRUTE_HUNT_INDOORS: f64 = 35.0;
+const BRUTE_DROPS: [(item::ItemId, item::ItemId, u16); 3] = [(item::SHOTGUN, item::SHELLS, 12), (item::SMG, item::AMMO_9, 60), (item::GARAND, item::AMMO_308, 24)];
 const HORDE_EVERY: u32 = 4; // the last of so many bands, by day
 const HORDE_NIGHT_WAIT: f64 = 0.35; // times the wait, until the one of the night
 const HORDE_DUE: f64 = 30.0; // seconds of dark after which that one waits for no calm,
@@ -70,6 +79,10 @@ pub struct Director {
     rng: Rng,
     dark: f64,               // seconds this night has lasted
     pub opened: bool,        // the first morning's walkers have had their turn
+    called: bool,            // by the console
+    brute: bool,             // one is to come with the band that is coming
+    pub brutes: Vec<u32>,    // those that have come and are up
+    pub fallen_brutes: u32,
     pub horde: bool,         // the band that is coming is one
     pub hordes: u32,         // that have come
     pub horde_night: u32,    // the last night that has had its own
@@ -81,11 +94,23 @@ pub struct Director {
 
 impl Director {
     pub fn new(seed: u32) -> Director {
-        Director { on: true, calm: 0.0, wait: FIRST_WAIT, bands: 0, coming: 0, came: 0, at: (0.0, 0.0), angle: 0.0, since: 0.0, turned: 0.0, pause: 0.0, rng: Rng::new(seed | 1), dark: 0.0, opened: false, horde: false, hordes: 0, horde_night: 0, small: 0, members: Vec::new(), size: 0, felled: 0 }
+        Director { on: true, calm: 0.0, wait: FIRST_WAIT, bands: 0, coming: 0, came: 0, at: (0.0, 0.0), angle: 0.0, since: 0.0, turned: 0.0, pause: 0.0, rng: Rng::new(seed | 1), dark: 0.0, opened: false, called: false, brute: false, brutes: Vec::new(), fallen_brutes: 0, horde: false, hordes: 0, horde_night: 0, small: 0, members: Vec::new(), size: 0, felled: 0 }
     }
 }
 
 impl Survival {
+    // The console's band, brute and horde: the next one waits for nothing.
+    pub fn director_calls(&mut self, what: &str) {
+        self.director.calm = 1.0e9;
+        self.director.called = true;
+        if what == "brute" {
+            self.director.bands = self.director.bands / BRUTE_EVERY * BRUTE_EVERY + 1;
+        }
+        if what == "horde" {
+            self.director.small = HORDE_EVERY;
+        }
+    }
+
     pub fn director_step(&mut self, s: &Step, world: &World) {
         let driving = match s.cars {
             Some(c) => c.driving(),
@@ -96,6 +121,7 @@ impl Survival {
         }
         self.director.dark = if self.clock.is_night() { self.director.dark + s.dt } else { 0.0 };
         self.horde_falls(world);
+        self.brute_falls();
         self.opening(s, world);
         if !(self.player.on_foot || driving) {
             return;
@@ -114,13 +140,15 @@ impl Survival {
         let mut hunted = 0;
         for i in 0..self.foes.list.len() {
             let z = &self.foes.list[i];
-            let after = z.mind == Mind::Chase || z.mind == Mind::Hunt;
+            // a brute is long on its way, and others come meanwhile
+            let after = (z.mind == Mind::Chase || z.mind == Mind::Hunt) && z.kind != foe::BRUTE;
             let coming = packs && z.pack && (z.x - self.player.x).abs() < PACK_AFTER && (z.y - self.player.y).abs() < PACK_AFTER;
             if after && z.alive() && (coming || (z.x - self.player.x).abs() < near && (z.y - self.player.y).abs() < near) {
                 hunted += 1;
             }
         }
-        let due = nights_own && self.director.dark >= HORDE_DUE && hunted <= HORDE_BUSY;
+        let due = self.director.called || (nights_own && self.director.dark >= HORDE_DUE && hunted <= HORDE_BUSY);
+        self.director.called = false;
         if hunted > 0 && !due {
             self.director.calm = 0.0;
             return;
@@ -138,6 +166,7 @@ impl Survival {
         } else {
             self.band_size(driving)
         };
+        self.director.brute = if self.director.horde { self.director.hordes > 0 } else { self.director.bands % BRUTE_EVERY == 1 && !(self.player.indoors && self.clock.is_night() && self.night.nights < 2) };
         if self.director.horde {
             self.director.members.clear();
         }
@@ -191,6 +220,37 @@ impl Survival {
             let (x, y) = self.director.at;
             let z = world.footing(x, y);
             self.event(EventKind::Opening, x, y, z, came as f64);
+        }
+    }
+
+    // A brute that has fallen leaves a gun and what it takes.
+    fn brute_falls(&mut self) {
+        let mut k = 0;
+        while k < self.director.brutes.len() {
+            let id = self.director.brutes[k];
+            let mut there = false;
+            let mut down: Option<(f64, f64, f64)> = None;
+            for z in self.foes.list.iter() {
+                if z.id == id {
+                    there = z.alive();
+                    if !z.alive() {
+                        down = Some((z.x, z.y, z.z));
+                    }
+                }
+            }
+            if there {
+                k += 1;
+                continue;
+            }
+            self.director.brutes.remove(k);
+            if let Some((x, y, z)) = down {
+                let d = BRUTE_DROPS[(self.director.fallen_brutes as usize) % BRUTE_DROPS.len()];
+                self.director.fallen_brutes += 1;
+                self.drop_stack(Stack { item: d.0, count: 1 }, x + 14.0, y, z);
+                self.not_empty(d.0);
+                self.drop_stack(Stack { item: d.1, count: d.2 }, x - 14.0, y + 10.0, z);
+                self.event(EventKind::BruteDown, x, y, z, d.0 as f64);
+            }
         }
     }
 
@@ -293,7 +353,8 @@ impl Survival {
             if self.foes.awake() >= foe::AWAKE_CAP || !self.arrival_ok(world, &s.aim, x, y, foe::def(foe::WALKER).radius) {
                 continue;
             }
-            let kind = self.band_kind();
+            let big = self.director.brute;
+            let kind = if big { foe::BRUTE } else { self.band_kind() };
             let z = world.footing(x, y);
             let yaw = atan2((x - self.player.x) as f32, (y - self.player.y) as f32); // facing the player
             let id = self.foes.spawn(kind, x, y, z, yaw, Mind::Hunt, false);
@@ -304,6 +365,16 @@ impl Survival {
                         q.hunt = if self.player.indoors { HORDE_HUNT_INDOORS } else { HORDE_HUNT };
                     }
                 }
+            }
+            if big {
+                self.director.brute = false;
+                self.director.brutes.push(id);
+                for q in self.foes.list.iter_mut() {
+                    if q.id == id {
+                        q.hunt = if self.player.indoors { BRUTE_HUNT_INDOORS } else { BRUTE_HUNT };
+                    }
+                }
+                self.event(EventKind::Brute, x, y, z, 1.0);
             }
             self.director.at = (x, y);
             self.director.coming -= 1;

@@ -282,17 +282,27 @@ impl Survival {
         let mut armed = false;
         let mut bandage = false;
         let mut rag = false;
+        let mut key = 0;
         for i in 0..self.bag.slots.len() {
             if let Some(stack) = self.bag.slot(i) {
                 let what = item::def(stack.item);
                 food = food || what.kind == Kind::Food;
                 drink = drink || what.kind == Kind::Drink;
                 armed = armed || what.weapon != weapon::FISTS;
+                if what.stops_bleeding && !bandage {
+                    key = i + 1;
+                }
                 bandage = bandage || what.stops_bleeding;
                 rag = rag || self.rag(i);
             }
         }
         if self.needs.bleeding > 0 && bandage {
+            if key <= 9 {
+                let mut line = "Bleeding: press ".to_string();
+                line.push_str(&key.to_string());
+                line.push_str(" for the bandage");
+                return line;
+            }
             return "Bleeding: use a bandage".to_string();
         }
         if rag {

@@ -289,7 +289,6 @@ impl Foes {
 
     // Puts a zombie into the world (a switched-off kind becomes a walker). Answers its id.
     pub fn spawn(&mut self, kind: FoeKind, x: f64, y: f64, z: f64, yaw: f32, mind: Mind, pack: bool) -> u32 {
-        let kind = foe::live_kind(kind);
         let def = foe::def(kind);
         let id = self.next_id;
         self.next_id += 1;
@@ -1908,7 +1907,7 @@ impl Survival {
         let def = foe::def(z.kind);
         let done = if bullet { damage * def.bullet_factor } else { damage };
         z.hp -= done;
-        z.stagger = z.stagger.max(stagger);
+        z.stagger = z.stagger.max(if z.kind == foe::BRUTE { stagger * BRUTE_REELS } else { stagger });
         // it knows who did that
         z.mind = Mind::Hunt;
         z.hunt = z.hunt.max(senses::HUNT_MEMORY);
@@ -2071,6 +2070,7 @@ impl Survival {
     }
 }
 
+const BRUTE_REELS: f64 = 0.3; // of the time another would
 const DOOR_BACK: f64 = 17.0; // game units
 const DOOR_EASE: f64 = 50.0; // units a second
 
