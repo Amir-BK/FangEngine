@@ -69,7 +69,7 @@ What you run depends on the compiler that built it:
   map with the real roads, houses, lakes and runways on it (`M`, `FANG_MAP=1`, or console `map`; also `towns`, `tp town <name>`).
 - **A long view:** real geometry to 720 m, then ray-marched terrain to 42 km with stand-in forests to
   24 km, houses to 12 km, roads and runways ([Flying](#flying-an-an-2-airfields-and-a-far-view)).
-- **A look without texture files:** sun shadows, surface patterns computed in shaders, forests of trees with real
+- **A look without texture files:** sun shadows, surface patterns computed in shaders, forests of six East European species with real
   branches and leaves, swaying grass, kerbs and crossings, volumetric clouds, and a day that runs into a night with
   street lamps and lit windows.
 - **Weather:** rain that wets the ground, storms with lightning, snow that settles and thaws, seen and heard; each world
