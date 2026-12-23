@@ -16,7 +16,7 @@ use crate::hash::Seed;
 use crate::organic_rng::Mulberry;
 use crate::organic_streets::{layout_town_streets, Gate, Layout, Pt, COUNTRY};
 use crate::roads::{connector, dir_x, dir_y, hub, organic_radius, Town, KERB_W, OMT, OMT_F, ROAD_HW};
-use crate::terrain::altitude_with;
+use crate::terrain::altitude_at;
 use crate::zones::{lakes_depth, lakes_near, LakeCache, Lakes, CHUNK_F};
 
 pub const SHOULDER: f64 = KERB_W; // the kerb band beyond the asphalt, each side
@@ -779,7 +779,7 @@ fn place_lots(seed: &Seed, t: &Town, lay: &Layout, pieces: &Vec<OPiece>, lakes: 
                 if pl.fits(rcx, rcy, lx, ly, fx, fy, hu, hv) {
                     let wx = rcx + cxw;
                     let wy = rcy + cyw;
-                    if seed.island > 0 && !crate::island::on_land(seed, wx, wy, crate::island::BEACH + 600.0) {
+                    if seed.island > 0 && !(crate::island::on_land(seed, wx, wy, crate::island::BEACH + 600.0) && crate::upland::gentle(seed, wx, wy, 480.0, crate::roads::LOT_SLOPE)) {
                         continue;
                     }
                     let mut wd = water_dist(rects, wx, wy);
@@ -789,7 +789,7 @@ fn place_lots(seed: &Seed, t: &Town, lay: &Layout, pieces: &Vec<OPiece>, lakes: 
                             wd = cd;
                         }
                     }
-                    let alt = altitude_with(seed.sh, wx, wy, wd);
+                    let alt = altitude_at(seed, wx, wy, wd);
                     let idx = lots.len() as i32;
                     lots.push(OLot { civic: 0, through: f.cls <= crate::organic_streets::MAIN, x: ox + cxw, y: oy + cyw, fx: fx, fy: fy, w: w, d: d, front_b: front_b, shift: shift, alt: alt, idx: idx, tx: t.tx, ty: t.ty, px: wx, py: wy, phw: hu + 60.0, phd: hv + 60.0 });
                     pl.boxes.push([rcx, rcy, lx, ly, hu + 30.0, hv + 30.0]);

@@ -22,7 +22,7 @@ use crate::hash::Seed;
 use crate::relief::{range_near, AIR_MARGIN};
 use crate::rng::MixRng;
 use crate::roads::{build_lattice, floor_div, organic_radius, town_at, Town, TownCache, LAND_MIN_X, OMT, OMT_F, TOWN_REGION, VILLAGE, WN};
-use crate::terrain::{altitude_with, rect_distance};
+use crate::terrain::{altitude_at, rect_distance};
 use crate::water::{cos64, sin64};
 use crate::zones::{lake_with, Lake, LakeCache, REGION};
 
@@ -941,6 +941,10 @@ fn try_site(job: &mut Job, seed: &Seed, towns: &mut TownCache, lakes: &mut LakeC
     if af.range > r.max_range {
         return NO;
     }
+    // no upland beside the circuit much higher than the strip
+    if crate::upland::highest_round(seed, af.cx, af.cy, 14000.0).max(crate::upland::highest_round(seed, af.cx, af.cy, 28000.0)) > af.alt + 1000.0 {
+        return NO;
+    }
     job.cands.push(Cand { af: af });
     YES
 }
@@ -1029,5 +1033,5 @@ fn alt_at(seed: &Seed, lakes: &Vec<(i32, i32, Lake)>, x: f64, y: f64) -> f64 {
             wd = cd;
         }
     }
-    altitude_with(seed.sh, x, y, wd)
+    altitude_at(seed, x, y, wd)
 }

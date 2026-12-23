@@ -25,7 +25,7 @@ use worldgen::noise::{clamp01, smooth, soft_min, vnoise2};
 use worldgen::relief;
 use worldgen::rng::MixRng;
 use worldgen::roads::{build_town, connector, hub, lot_at, region_of, town_at, Lattice, FOOTPRINT_EXTRA, GW, KIND_STREET, MARGIN, OMT_F, TownCache, TOWN_REGION, WN};
-use worldgen::terrain::{altitude_with, hills_raw, rect_distance, spawn_mask, BANK, FLAT_ROAD, FLAT_WATER, GUARD, HEIGHT_SCALE, HILL_CAP, REACH};
+use worldgen::terrain::{altitude_at, hills_raw, rect_distance, spawn_mask, BANK, FLAT_ROAD, FLAT_WATER, GUARD, height_scale, HILL_CAP, REACH};
 use worldgen::water::{cos64, sin64, SHORE_INSET};
 use worldgen::zones::{forest_score, lake_with, Lake, Lobes, REGION};
 
@@ -265,7 +265,7 @@ pub fn forest_share(seed: &Seed, lobes: &mut Lobes, x: f64, y: f64) -> f64 {
 pub fn point_height(seed: &Seed, x: f64, y: f64, w: &Weights, forest: f64, water_d: f64, hill_d: f64) -> f64 {
     let sh = seed.sh;
     let mask = spawn_mask(x, y);
-    let mut h = altitude_with(sh, x, y, water_d);
+    let mut h = altitude_at(seed, x, y, water_d);
     let factor = (w.temperate + 0.6 * w.desert + 0.1 * w.swamp) * (0.7 + 0.3 * forest);
     let raw = hills_raw(sh, x, y, 0.0, factor);
     h += soft_min(raw, HILL_CAP * hill_d) * mask;
@@ -978,7 +978,7 @@ impl FarBaker {
             }
             let w = field_weights(seed.sh, x, y);
             let c0 = base_colour(&self.means, &w);
-            let mut c = relief_colour(c0, h, slope, &self.look, HEIGHT_SCALE);
+            let mut c = relief_colour(c0, h, slope, &self.look, height_scale(&seed));
             if mount >= 0.0 {
                 c = mountain_colour(c, h, mount, vnoise2(x / 800.0, y / 800.0, 41), 0.5, &self.look);
             }

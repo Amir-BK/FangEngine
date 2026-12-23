@@ -28,5 +28,6 @@ pub mod rng;
 pub mod roads;
 pub mod terrain;
 pub mod trees;
+pub mod upland;
 pub mod water;
 pub mod zones;
