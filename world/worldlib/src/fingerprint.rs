@@ -70,6 +70,10 @@ fn player(g: &Game) -> u64 {
     m.real(g.boom.inside);
     m.real(g.boom.side);
     m.real(g.boom.door);
+    if g.world.sea {
+        // (only then, so that older tapes agree)
+        m.flag(g.ch.swimming);
+    }
     m.get()
 }
 
@@ -125,6 +129,9 @@ impl Game {
             m.flag(s.sneaking);
             m.int(s.kills as i64);
             m.int(s.clock.day as i64);
+            if self.world.sea {
+                m.long(n.drown_tick);
+            }
             out[1] = m.get();
 
             let mut m = Mix::new();

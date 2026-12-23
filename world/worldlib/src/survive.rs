@@ -100,6 +100,7 @@ pub struct Player {
     pub on_foot: bool, // false in a car or the plane: no blows, shots or searching
     pub indoors: bool,
     pub in_reach: bool, // can be bitten: on foot, or in a car or a plane that stands or only crawls
+    pub swimming: bool, // in deep water (World::sea): on foot, but with the hands busy
 }
 
 // The keys of this step by what they mean (the windows, when open, take the mouse).
@@ -217,7 +218,7 @@ impl Survival {
             kills: 0,
             clock: Clock::new(),
             clock_at_start: Clock::new(),
-            player: Player { x: 0.0, y: 0.0, z: 0.0, yaw: 0.0, moving: false, sprinting: false, sneaking: false, aiming: false, on_foot: true, indoors: false, in_reach: true },
+            player: Player { x: 0.0, y: 0.0, z: 0.0, yaw: 0.0, moving: false, sprinting: false, sneaking: false, aiming: false, on_foot: true, indoors: false, in_reach: true, swimming: false },
             events: Vec::new(),
             foes: Foes::new(seed ^ 0x2f0e5),
             fight: Fight::new(seed ^ 0xf1647),
@@ -284,6 +285,9 @@ impl Survival {
         self.player.z = ch.z;
         self.player.yaw = ch.yaw;
         self.player.on_foot = on_foot;
+        self.player.swimming = on_foot && ch.swimming;
+        let swimming = self.player.swimming;
+        let lay = self.loot.ground.len(); // what is dropped in this step comes after it
         let mut slow = true;
         if let Some(c) = cars {
             if let Some(d) = c.driven {
@@ -308,24 +312,36 @@ impl Survival {
         let held = self.gait(input);
         self.player.sneaking = self.sneaking;
         self.player.sprinting = self.player.moving && held.sprint;
-        self.player.aiming = on_foot && !self.ui_open() && input.buttons & BUTTON_RIGHT != 0;
+        self.player.aiming = on_foot && !swimming && !self.ui_open() && input.buttons & BUTTON_RIGHT != 0;
+        if swimming {
+            self.drop_ashore(world, lay);
+        }
         let turn = self.clock.advance(dt);
         if !self.dead {
-            let e = Exertion { sprinting: self.player.sprinting, moving: self.player.moving };
+            let mut water = 0.0;
+            if swimming {
+                water = self.needs.swim(dt, self.player.sprinting);
+            } else if world.sea {
+                self.needs.drown_tick = 0.0;
+            }
+            if water > 0.0 {
+                self.event(EventKind::Hurt, ch.x, ch.y, ch.z, water);
+            }
+            let e = Exertion { sprinting: self.player.sprinting && !swimming, moving: self.player.moving };
             let damage = self.needs.tick(dt, e);
             if damage > 0.0 {
                 self.event(EventKind::Hurt, ch.x, ch.y, ch.z, damage);
             }
         }
         let free = !self.ui_open();
-        if self.dead || !on_foot {
+        if self.dead || !on_foot || swimming {
             self.fight_rest(ch);
         }
         let keys = Keys {
-            attack: free && input.buttons & BUTTON_LEFT != 0,
-            attack_now: free && clicked & BUTTON_LEFT != 0,
+            attack: free && !swimming && input.buttons & BUTTON_LEFT != 0,
+            attack_now: free && !swimming && clicked & BUTTON_LEFT != 0,
             aim: self.player.aiming,
-            reload: pressed & KEY_R != 0,
+            reload: pressed & KEY_R != 0 && !swimming,
             // with only the bag open E is the window's (survhud.rs); with a container open it is loot's
             interact: pressed & KEY_E != 0 && !(self.bag_open && self.loot.container.is_none()),
             interact_held: input.keys & KEY_E != 0,
@@ -340,7 +356,9 @@ impl Survival {
         self.door = None;
         if !self.dead {
             if on_foot {
-                self.fight_step(&s, world, ch, boom);
+                if !swimming {
+                    self.fight_step(&s, world, ch, boom);
+                }
                 self.loot_step(&s, world, ch, boom);
             }
             let shot = self.events.iter().any(|e| e.kind == EventKind::Shot);
@@ -499,6 +517,37 @@ impl Survival {
         self.event(EventKind::Used, x, y, z, what as f64);
     }
 
+    // What a swimmer let go of in this step (from `from` on of the things on the ground) is put on the nearest dry ground of the chunks
+    // there are; with none within 100 m it floats where it is.
+    fn drop_ashore(&mut self, world: &World, from: usize) {
+        for k in from..self.loot.ground.len() {
+            let (x, y) = (self.loot.ground[k].x, self.loot.ground[k].y);
+            let mut best: Option<(f64, f64)> = None;
+            let mut ring = 1;
+            while ring <= 70 && best.is_none() {
+                let n = 16 + ring;
+                for a in 0..n {
+                    let turn = (a as f32) * fang::math::TWO_PI / (n as f32);
+                    let px = x + 50.0 * (ring as f64) * (cos(turn) as f64);
+                    let py = y + 50.0 * (ring as f64) * (sin(turn) as f64);
+                    if world.has((px / 1000.0).floor() as i32, (py / 1000.0).floor() as i32) && world.water_over(px, py) <= 0.0 {
+                        best = Some((px, py));
+                        break;
+                    }
+                }
+                ring += 1;
+            }
+            match best {
+                Some((px, py)) => {
+                    self.loot.ground[k].x = px;
+                    self.loot.ground[k].y = py;
+                    self.loot.ground[k].z = world.footing(px, py);
+                }
+                None => self.loot.ground[k].z = world.water(x, y),
+            }
+        }
+    }
+
     fn drop_slot(&mut self, i: usize) {
         if let Some(stack) = self.bag.take(i) {
             let (x, y, z) = (self.player.x, self.player.y, self.player.z);
@@ -578,6 +627,11 @@ impl Survival {
         let free = !self.ui_open(); // with a window open the figure stands: the arrows are the window's
         let aim = free && input.buttons & BUTTON_RIGHT != 0;
         let attack = free && input.buttons & BUTTON_LEFT != 0;
+        if self.player.swimming {
+            // the sprint key swims fast; no sneaking, aiming or facing where one looks
+            let fast = input.keys & KEY_THRUST != 0 && self.needs.can_sprint();
+            return Gait { walk: false, sprint: fast, sneak: false, strafe_keys: false, look: free, inspect: false, face_camera: false, halt: !free };
+        }
         let sprint = !self.sneaking && input.keys & KEY_THRUST != 0 && self.needs.can_sprint();
         Gait { walk: self.sneaking, sprint: sprint, sneak: self.sneaking, strafe_keys: false, look: free, inspect: aim, face_camera: aim || attack || (self.fight.ready > 0.0 && !sprint), halt: !free }
     }

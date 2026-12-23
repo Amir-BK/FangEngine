@@ -26,6 +26,9 @@ pub const REGEN_MIN: f64 = 50.0; // ... with food and with water at least this
 pub const BLEED_INTERVAL: f64 = 2.0; // seconds a point of damage, per stack
 pub const BLEED_CLOT: f64 = 40.0; // seconds until a stack stops by itself
 pub const BLEED_STACKS: u8 = 3;
+pub const SWIM_DRAIN: f64 = 9.0; // stamina a second of swimming fast: half a sprint's
+pub const DROWN_AFTER: f64 = 6.0; // seconds in the water with no stamina before it is taken in,
+pub const DROWN_DAMAGE: f64 = 3.0; // and what each second after that costs
 
 // hurt_at before any damage (the original's lastHurtAt undefined): quiet for ever
 const NEVER: f64 = -1.0e300;
@@ -49,6 +52,7 @@ pub struct Needs {
     pub clock: f64,
     pub regen_at: f64, // the clock at which stamina may come back (staminaRegenAt)
     pub hurt_at: f64,  // the clock at the last damage (lastHurtAt)
+    pub drown_tick: f64, // seconds spent swimming with no stamina, less those paid for as damage
 }
 
 // What the player did during a step.
@@ -85,6 +89,7 @@ impl Needs {
             clock: 0.0,
             regen_at: 0.0,
             hurt_at: NEVER,
+            drown_tick: 0.0,
         }
     }
 
@@ -189,6 +194,29 @@ impl Needs {
         self.health = (self.health - damage).max(0.0);
         self.hurt_at = self.clock;
         self.quiet = 0.0;
+    }
+
+    // A step in water too deep to stand in, to be taken before tick() (which is then told of no sprint): swimming fast costs stamina,
+    // none comes back, and without any one takes water after a while. Answers the damage done (already taken off the health).
+    pub fn swim(&mut self, dt: f64, fast: bool) -> f64 {
+        if self.dead() || !(dt > 0.0) {
+            return 0.0;
+        }
+        if fast && self.can_sprint() {
+            self.spend(SWIM_DRAIN * dt);
+        }
+        self.regen_at = self.regen_at.max(self.clock + REGEN_DELAY);
+        if self.stamina > 0.0 {
+            self.drown_tick = 0.0;
+            return 0.0;
+        }
+        self.drown_tick += dt;
+        if self.drown_tick < DROWN_AFTER + 1.0 {
+            return 0.0;
+        }
+        self.drown_tick -= 1.0;
+        self.hurt(DROWN_DAMAGE);
+        DROWN_DAMAGE
     }
 
     // One more stack of bleeding (up to BLEED_STACKS); the newest one clots after BLEED_CLOT.

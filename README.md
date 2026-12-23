@@ -245,7 +245,7 @@ the speed, so planted feet do not slide at steady speeds. The engine side is gen
 (skeleton, clips, cross-fading) and `fang::skin` with `Renderer::draw_skinned`.
 
 Skeleton and animations: Universal Animation Library (Standard) by Quaternius
-(https://quaternius.com), CC0 1.0. Only the 22 bones and four clips are in the repository, as a
+(https://quaternius.com), CC0 1.0. Only the 22 bones and eight clips are in the repository, as a
 generated table (`world/worldlib/src/rigdata.rs`, made by `tools/rig/export-rig.mjs`); see
 `world/world/RIG-LICENSE.txt`.
 

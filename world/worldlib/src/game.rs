@@ -46,7 +46,7 @@ use crate::cardrive::KMH_PER_SPEED;
 use crate::cars::{Cars, EXIT_SPEED};
 use crate::editor::Editor;
 use crate::pointer::Pointer;
-use crate::character::{Boom, Character, BODY_RADIUS, GAIT_NAMES};
+use crate::character::{Boom, Character, BODY_RADIUS, GAIT_NAMES, SWIM_DEPTH, SWIM_IN};
 use crate::flight::{self, Flight, PlaneView, GU};
 use crate::obstacle::Obstacle;
 use crate::onslaught::{self, Onslaught};
@@ -440,7 +440,7 @@ impl Game {
             Some(c) => c,
             None => return None,
         };
-        if !self.char_mode || self.aboard() || cars.driving() {
+        if !self.char_mode || self.aboard() || cars.driving() || self.ch.swimming {
             return None;
         }
         let car = match cars.in_reach(self.ch.x, self.ch.y) {
@@ -575,7 +575,7 @@ impl Game {
                 let a = 6.283185307179586 * (k as f64) / (n as f64);
                 let px = x + 50.0 * (ring as f64) * (cos(a as f32) as f64);
                 let py = y + 50.0 * (ring as f64) * (sin(a as f32) as f64);
-                if self.can_stand(px, py) {
+                if self.can_stand(px, py) || (ring == 0 && self.can_swim(px, py)) {
                     spot = Some((px, py));
                     break;
                 }
@@ -674,6 +674,17 @@ impl Game {
             Some(d) => self.teleport(d.0, d.1, d.2),
             None => false,
         }
+    }
+
+    // With the sea on: is there open water deep enough to swim in at a place? teleport() goes there if that is where it was asked to.
+    pub fn can_swim(&mut self, x: f64, y: f64) -> bool {
+        if !self.world.sea || self.world.water_over(x, y) <= SWIM_IN {
+            return false;
+        }
+        let z = self.world.water(x, y) - SWIM_DEPTH;
+        let mut px = x;
+        let mut py = y;
+        !self.world.collide_solid(&mut px, &mut py, BODY_RADIUS, z, &mut self.obs_scratch)
     }
 
     // Is there dry ground at a place, with nothing on it within a step? (The chunks around it have to exist.)
@@ -783,7 +794,7 @@ impl Game {
     // Is a plane within reach of the figure's F?
     pub fn plane_in_reach(&self) -> bool {
         match &self.flight {
-            Some(f) => self.char_mode && f.in_reach(self.ch.x, self.ch.y),
+            Some(f) => self.char_mode && !self.ch.swimming && f.in_reach(self.ch.x, self.ch.y),
             None => false,
         }
     }
@@ -1156,14 +1167,19 @@ impl Game {
                     f.push_walker(&mut self.ch.x, &mut self.ch.y, BODY_RADIUS);
                 }
             }
+            if !held {
+                self.ch.keep_swimming(ox, oy, &self.world, dt);
+            }
             let nx = (self.ch.x / 1000.0).floor() as i32;
             let ny = (self.ch.y / 1000.0).floor() as i32;
             self.world.stream(nx, ny, 1, 0);
             if !held {
                 self.ch.ground(&self.world);
             }
+            self.ch.limp = dead && self.ch.swimming;
             self.ch.set_sneaking(gait.sneak);
             self.ch.animate(dt);
+            self.ch.float(&self.world, self.seconds, dt);
             speed_now = self.ch.speed;
             let v = self.boom.update(&self.world, &self.ch, turn, gait.inspect, dt, self.snap, &mut self.obs_scratch);
             self.cam.x = v.x;
@@ -1177,6 +1193,7 @@ impl Game {
             self.ch.set_sneaking(false);
             self.ch.step(dt, None, None, false, false);
             self.ch.animate(dt);
+            self.ch.float(&self.world, self.seconds, dt);
             if mouse_dx != 0 {
                 self.cam.yaw -= (mouse_dx as f32) * self.mouse_sens;
             }
@@ -1449,6 +1466,8 @@ impl Game {
                     push_label(out, 8 * s, height - 24 * s, s, "YOU DIED  ENTER TO START AGAIN");
                 } else if let Some(p) = sv.use_prompt() {
                     push_label(out, 8 * s, height - 24 * s, s, &format!("E {}", p));
+                } else if ch.swimming && sv.needs.stamina <= 0.0 {
+                    push_label(out, 8 * s, height - 24 * s, s, "TOO TIRED TO SWIM FAST - GET ASHORE");
                 } else if self.car_in_reach().is_some() {
                     push_label(out, 8 * s, height - 24 * s, s, "F DRIVE");
                 } else if self.plane_in_reach() {
