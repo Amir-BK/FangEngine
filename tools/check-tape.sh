@@ -31,9 +31,10 @@ record car 640 "$CAR" "FANG_CMD=tp car" FANG_VK_SIZE=1280x720 FANG_VK_CAPTURE=$D
 record storm 300 "[[120,4],[60,0,3,2],[60,4]]" "FANG_CMD=tp town; time 14:00" FANG_WEATHER=storm FANG_REDUCE_FLASHES=1 FANG_VK_SIZE=1280x720 FANG_VK_CAPTURE=$D/storm.ppm FANG_VK_TYPE='`weather snow|`' &
 wait
 # (alone, so that the three above are as loaded as they were)
-# houses while playing: typed, then by clicks in edit mode (a large one put down, picked up, moved; what is aimed at removed; both taken back)
+# houses while playing: typed, then by clicks in edit mode (a large one put down, picked up, moved; what is aimed at removed; both taken back);
+# and typed before them, a room of a house near the player: its ground floor emptied and a sofa placed there
 HOUSES="[[200,0],[1,0,0,20],[10,0],[1,512],[2,0],[1,0,0,0,1],[8,0],[1,0,0,0,2],[6,0],[1,0,0,0,1],[6,0],[1,0,240,0],[8,0],[1,0,0,0,1],[8,0],[1,0,240,0],[8,0],[1,0,0,0,2],[8,0],[1,2199023255552],[6,0],[1,2199023255552],[6,0],[1,1099511627776],[4,0],[100,4],[60,0]]"
-record houses 470 "$HOUSES" "FANG_CMD=tp town; time 13:00; edit; at 440; save $D/houses.txt" FANG_VK_SIZE=1280x720 FANG_VK_TYPE='`place house small 700 -1200|remove house 2340 -1894|undo|`'
+record houses 470 "$HOUSES" "FANG_CMD=tp town; time 13:00; edit; at 440; save $D/houses.txt" FANG_VK_SIZE=1280x720 FANG_VK_TYPE='`place house small 700 -1200|remove house 2340 -1894|undo|remove furniture 955 -552.3 floor 1|place sofa 1139 -561 floor 1|`'
 rm -f $D/houses.txt.recorded; [ -f $D/houses.txt ] && mv $D/houses.txt $D/houses.txt.recorded
 rm -f $D/saved.txt.recorded; [ -f $D/saved.txt ] && mv $D/saved.txt $D/saved.txt.recorded
 has() { grep -qE -- "$2" $D/$1.tape; verdict $? "$1: the session has $3"; }
@@ -69,7 +70,8 @@ for what in 'edit: place house large.*adds 1' 'edit: place house large.*moved fr
   sed 's/\[game\] //g' $D/houses.record.log | grep -qE "$what"; verdict $? "houses: the session had '$what'"
 done
 # the typed house stays, the typed removal was taken back by the typed undo, and of the clicks the two Z took back two
-[ "$(grep -c '^place house' $D/houses.txt.recorded)" = 2 ] && grep -q '^place house small 700 -1200' $D/houses.txt.recorded && ! grep -q '^remove' $D/houses.txt.recorded; verdict $? "houses: the session had houses typed, and saved the two that stayed"
+[ "$(grep -c '^place house' $D/houses.txt.recorded)" = 2 ] && grep -q '^place house small 700 -1200' $D/houses.txt.recorded && ! grep -q '^remove house' $D/houses.txt.recorded; verdict $? "houses: the session had houses typed, and saved the two that stayed"
+grep -q '^remove furniture 955 -552.3 floor 1' $D/houses.txt.recorded && grep -q '^place sofa 1139 -561 floor 1' $D/houses.txt.recorded; verdict $? "houses: the session edited a room, and saved the two lines"
 [ ! -e $D/houses.txt ]; verdict $? "houses: playing it wrote no edit file"
 left=$(sed -n 's/^survival .* rounds \([0-9]*\)+\([0-9]*\) .*/\1 \2/p' $D/foot.play.log | awk '{ print $1 + $2 }')
 [ "${left:-0}" -gt 0 ] && [ "$left" -lt 30 ]; verdict $? "foot: shots were fired (${left:-?} of 30 rounds left)"
