@@ -5,9 +5,13 @@ import hashlib
 import os
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
+import threading
+import time
+import traceback
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 KEPT = os.path.join(os.environ.get("XDG_CACHE_HOME") or os.path.expanduser("~/.cache"), "fang", "programs")
@@ -15,8 +19,50 @@ SOURCES = ["fang", "fangvk", "fangsound", "fangsynth", "rattlib", "rattlib-vk", 
 YES, NO, CANNOT = "yes", "no", "cannot say"
 
 
+LONGEST = 300  # seconds that one build or one replay may take
+
+
 class Stop(Exception):
     """What to tell the user; status 2."""
+
+
+# ---- running builds and replays: never for ever, and none left behind when this is stopped ----
+
+running, lock, stopped = set(), threading.Lock(), False
+
+
+def run_it(words, seconds=LONGEST, **more):
+    """(status, what it said); the status is None when it took too long and was ended."""
+    with lock:
+        if stopped:
+            raise Stop("stopped")
+        p = subprocess.Popen(words, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace", start_new_session=True, **more)
+        running.add(p)
+    try:
+        try:
+            said = p.communicate(timeout=seconds)[0]
+            return p.returncode, said
+        except subprocess.TimeoutExpired:
+            end(p)
+            return None, p.communicate()[0]
+    finally:
+        with lock:
+            running.discard(p)
+
+
+def end(p):
+    try:
+        os.killpg(p.pid, signal.SIGKILL)
+    except OSError:
+        pass
+
+
+def on_stop(*_):
+    global stopped
+    stopped = True
+    for p in list(running):
+        end(p)
+    raise KeyboardInterrupt
 
 
 # ---- git: read only, and of any worktree, whose .git may be a file with a Windows path ----
@@ -84,11 +130,11 @@ def program_at(commit, name):
         subprocess.run(["tar", "-x", "-C", work], stdin=tree.stdout, check=True)
         if tree.wait() != 0:
             raise Stop("git archive %s failed" % commit)
-        r = subprocess.run(["bash", script], cwd=work, env=dict(os.environ, EXAMPLES=name) if name != "worldvk" else None, capture_output=True, text=True, errors="replace")
+        status, said = run_it(["bash", script], cwd=work, env=dict(os.environ, EXAMPLES=name) if name != "worldvk" else None)
         made = os.path.join(work, "build", name + "-rustc")
-        if r.returncode != 0 or not os.path.exists(made):
-            errors = [l for l in r.stderr.split("\n") if l.startswith("error")]
-            return None, "it does not build: %s" % (errors[0] if errors else "status %d" % r.returncode)
+        if status != 0 or not os.path.exists(made):
+            errors = [l for l in said.split("\n") if l.startswith("error")]
+            return None, "it does not build: %s" % (errors[0] if errors else "it takes longer than %d s" % LONGEST if status is None else "status %d" % status)
         part = tempfile.mktemp(dir=KEPT, prefix="part.")
         with open(kept + ".build", "w") as f:
             f.write("commit=%s changed=no\n" % commit[:12])
@@ -100,15 +146,25 @@ def program_at(commit, name):
 
 
 def prune():
-    """Keeps the 60 programs used last."""
+    """Keeps the 60 programs used last. Another run may be doing the same."""
+    def age(f):
+        try:
+            return time.time() - os.path.getmtime(f)
+        except OSError:
+            return 0
+
     try:
         all_of = [os.path.join(KEPT, f) for f in os.listdir(KEPT) if not f.endswith(".build")]
     except OSError:
         return
-    for old in sorted(all_of, key=os.path.getmtime, reverse=True)[60:]:
+    parts = [f for f in all_of if os.path.basename(f).startswith("part.")]
+    programs = sorted((f for f in all_of if f not in parts), key=age)
+    for old in programs[60:] + [f for f in parts if age(f) > 3600]:
         for f in (old, old + ".build"):
-            if os.path.exists(f):
+            try:
                 os.remove(f)
+            except OSError:
+                pass
 
 
 # ---- sessions ----
@@ -142,7 +198,7 @@ class Session:
             return self.text
         out = []
         for line in self.text.split("\n"):
-            word = line.strip().split(" ", 1)[0]
+            word = (line.split() or [""])[0]
             out.append("#" if word == "shot" or (word == "same" and not compare) else line)  # the line numbers stay
         return "\n".join(out)
 
@@ -154,6 +210,7 @@ class Question:
         self.kind, self.value = kind, value
         self.place = None  # died: where, once it is known
         self.exact = False
+        self.got = None  # failed: the value found, if it has to be the same one
 
     def words(self):
         if self.kind == "failed":
@@ -162,14 +219,22 @@ class Question:
             return "it dies" + (" in " + self.place if self.place else "")
         return {"says": "it says /%s/", "changed": "it is no longer the recorded run%s", "ask": "%s ends with 1"}[self.kind] % (self.value or "")
 
+    def found(self, line):
+        """`got ...` of the failed `expect`."""
+        return line.split(self.value, 1)[1]
+
     def answer(self, status, text):
         """(YES, NO or CANNOT, a line about it)"""
+        if status is None:
+            return CANNOT, "it takes longer than it may"
         lines = text.split("\n")
         ended = [l for l in lines if l.startswith("done frames=") or l.startswith("state frame=")]
         if self.kind == "failed":
             for l in lines:
                 m = re.match(r"fail frame=\d+ (?:line=\d+ )?(.*)$", l)
                 if m and (m.group(1) + " ").startswith(self.value + " "):
+                    if self.got is not None and self.found(l) != self.got:
+                        return NO, l
                     return (CANNOT if "got nothing: there is no" in l else YES), l
             return (NO, ended[-1]) if ended else (CANNOT, why(lines, status))
         if self.kind == "died":
@@ -202,24 +267,22 @@ def why(lines, status):
     return (lines[-1] if lines else "it said nothing") + " (status %d)" % status
 
 
-def play(program, path, frame=None, more=None):
+def play(program, path, frame=None, seconds=LONGEST):
     """Plays the file through tools/tape.sh: (status, text)."""
     words = ["bash", os.path.join(ROOT, "tools", "tape.sh"), "play", path]
     if frame:
         words += ["--frame", str(frame)]
-    env = dict(os.environ, BIN=program, **(more or {}))
-    r = subprocess.run(words, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=env, text=True, errors="replace")
-    return r.returncode, r.stdout
+    return run_it(words, seconds, env=dict(os.environ, BIN=program))
 
 
-def put(question, program, path, frame=None):
+def put(question, program, path, frame=None, seconds=LONGEST):
     """Puts the question to a program: (answer, line)."""
     if question.kind == "ask":
         env = dict(os.environ, PROGRAM=program, SESSION=path, FRAME=str(frame or ""))
-        r = subprocess.run(["bash", "-c", question.value], cwd=ROOT, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=env, text=True, errors="replace")
-        lines = [l for l in r.stdout.split("\n") if l]
-        return {0: NO, 1: YES}.get(r.returncode, CANNOT), (lines[-1] if lines else "") + " (status %d)" % r.returncode
-    return question.answer(*play(program, path, frame))
+        status, said = run_it(["bash", "-c", question.value], seconds, cwd=ROOT, env=env)
+        lines = [l for l in said.split("\n") if l]
+        return {0: NO, 1: YES}.get(status, CANNOT), (lines[-1] if lines else "") + (" (status %d)" % status if status is not None else " (it takes longer than it may)")
+    return question.answer(*play(program, path, frame, seconds))
 
 
 # ---- the command line that search and shorten share ----
@@ -274,6 +337,8 @@ def main(run):
     if sys.platform != "linux":
         print("runs on Linux: through tools/wsl.sh, as tools/report.sh does", file=sys.stderr)
         sys.exit(2)
+    signal.signal(signal.SIGINT, on_stop)
+    signal.signal(signal.SIGTERM, on_stop)
     try:
         sys.exit(run(sys.argv[1:]))
     except Stop as e:
@@ -281,3 +346,6 @@ def main(run):
         sys.exit(2)
     except KeyboardInterrupt:
         sys.exit(130)
+    except Exception:  # status 1 is an answer, and this is none
+        traceback.print_exc()
+        sys.exit(2)

@@ -12,6 +12,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 import session as s
 
+MOST = 400000  # frames: almost two hours
 SAY = "print\nlook"  # what a script ends with when the question is about what is said
 
 
@@ -23,8 +24,11 @@ class Script:
     def __init__(self, session, question):
         self.head, self.frames, self.tail, self.question = session.text.split("\n", 1)[0], [], "", question
         self.lines = session.text.split("\n")[1:]  # the first line is not counted
-        for line in self.lines:
-            self.frames += read_frames(line)
+        for n, line in enumerate(self.lines, 1):
+            try:
+                self.frames += read_frames(line, MOST - len(self.frames))
+            except (ValueError, IndexError):
+                raise s.Stop("line %d is not a step of a session, or the session is longer than %d frames: %s" % (n, MOST, line[:80]))
         self.whole = len(self.frames)
 
     def cut(self, line):
@@ -59,7 +63,7 @@ def to_play(session, question, frame):
     return whole.text(whole.frames[:frame])
 
 
-def read_frames(line):
+def read_frames(line, most):
     w = line.split("#")[0].split()
     if not w or w[0] in ("print", "look", "shot", "same", "expect"):
         return []
@@ -79,6 +83,8 @@ def read_frames(line):
         wheel, n, keys = int(w[1]), int(w[2]), w[3] if len(w) > 3 else ""
     else:
         keys, n = "" if w[0] == "wait" else w[0], int(w[1])
+    if n > most:
+        raise ValueError(n)
     return [(keys, dx, dy, wheel, seconds)] * n
 
 
@@ -183,7 +189,8 @@ class Shorten:
         path = os.path.join(self.work, str(self.plays))
         with open(path, "w") as f:
             f.write(text)
-        self.seen[text] = s.put(self.question, self.program, path)[0] == s.YES
+        # a try much slower than the whole session was is none
+        self.seen[text] = s.put(self.question, self.program, path, None, max(5, min(s.LONGEST, self.until - time.time() + 10)))[0] == s.YES
         os.remove(path)
         return self.seen[text]
 
@@ -277,6 +284,16 @@ def run(words):
         frames = whole.frames
         if not frames or not me.holds(text(frames)):
             raise s.Stop("it is not there once the lines are written anew; the session is left as it is")
+
+        if question.kind == "failed" and question.value.startswith("expect="):
+            # an `expect` that also fails when nothing is done says little by itself: then the value it got has to stay as well
+            idle = [text([("", 0, 0, 0, None)] * n) for n in {1, len(frames)}]
+            if me.first(idle) is not None:
+                question.got = question.found(line)
+                me.seen = {}
+                print("  it fails without doing anything, too: `%s` has to stay" % question.got.strip()[:80])
+                if not me.holds(text(frames)):
+                    raise s.Stop("it is not there once the lines are written anew; the session is left as it is")
 
         def tell(what):
             print("  %4d frames after %d replays: %s" % (len(frames), me.plays, what), flush=True)

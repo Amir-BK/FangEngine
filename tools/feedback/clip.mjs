@@ -1,6 +1,6 @@
 // clip.mjs - two runs of frames as clip.png (animated, before on the left, after on the right) and sheet.png (six moments, still).
 // Usage: node tools/feedback/clip.mjs BEFORE_DIR AFTER_DIR OUT_DIR [--fps 15] [--width 480]
-// Frames are NUMBER.png or NUMBER.ppm; the runs are lined up from their last frame. Prints one line; bad input exits 2.
+// Frames are NUMBER.png or NUMBER.ppm; the runs are paired by number, and a run that ended earlier holds its last frame under a dark bar. Prints one line; bad input exits 2.
 import { mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { crc32, deflateSync, inflateSync } from 'node:zlib';
@@ -12,6 +12,7 @@ const GAP = 4; // black between the sides and between sheet cells
 const RED = [200, 60, 60];
 const GREEN = [60, 170, 80];
 const GREY = [128, 128, 128];
+const DARK = [70, 70, 70];
 
 class Refused extends Error {}
 const refuse = (msg) => { throw new Refused(msg); };
@@ -244,11 +245,11 @@ function changedRect(a, b) {
 }
 
 // The clip frame: the bars, then before at the left and after at the right, black where one side is shorter.
-function composite(b, a) {
+function composite(b, a, bCol, aCol) {
   const c = blank(b.w + GAP + a.w, BAR + Math.max(b.h, a.h));
   for (let y = 0; y < BAR; y++) {
-    fillRow(c, y, 0, b.w, RED);
-    fillRow(c, y, b.w + GAP, a.w, GREEN);
+    fillRow(c, y, 0, b.w, bCol);
+    fillRow(c, y, b.w + GAP, a.w, aCol);
   }
   paste(c, b, 0, BAR);
   paste(c, a, b.w + GAP, BAR);
@@ -382,10 +383,10 @@ function diffCell(a, b) {
 }
 
 // One column of the sheet: before, after and difference, each with its bar.
-function sheetColumn(b, a) {
+function sheetColumn(b, a, bCol, aCol) {
   const cb = fit(b, 320);
   const ca = fit(a, 320);
-  return [bar(cb, RED), bar(ca, GREEN), bar(diffCell(cb, ca), GREY)];
+  return [bar(cb, bCol), bar(ca, aCol), bar(diffCell(cb, ca), GREY)];
 }
 
 function sheetFile(cols) {
@@ -406,9 +407,11 @@ function main() {
   const args = parseArgs(process.argv.slice(2));
   const bf = listFrames(args.before, 'BEFORE_DIR');
   const af = listFrames(args.after, 'AFTER_DIR');
-  const N = Math.max(bf.length, af.length);
-  const bShift = N - bf.length; // the shorter run holds its first frame for the missing earlier pairs
-  const aShift = N - af.length;
+  const numbers = [...new Set([...bf, ...af].map((f) => f.n))].sort((p, q) => p - q);
+  const N = numbers.length;
+  const at = (list, n) => Math.max(0, list.findLastIndex((f) => f.n <= n)); // a number one run lacks: the picture before it
+  const bEnd = bf[bf.length - 1].n;
+  const aEnd = af[af.length - 1].n;
   const moments = sheetMoments(N);
   const cells = [];
   const size = { before: null, after: null };
@@ -431,15 +434,16 @@ function main() {
   let first = 0;
   let last = null;
   for (let k = 0; k < N; k++) {
-    const b = frameOf('before', bf, Math.max(0, k - bShift));
-    const a = frameOf('after', af, Math.max(0, k - aShift));
+    const b = frameOf('before', bf, at(bf, numbers[k]));
+    const a = frameOf('after', af, at(af, numbers[k]));
+    const cols = [numbers[k] > bEnd ? DARK : RED, numbers[k] > aEnd ? DARK : GREEN];
     const sizeDiff = b.w !== a.w || b.h !== a.h;
     const count = sizeDiff ? 0 : countDiff(b.rgb, a.rgb);
     if (!first && (sizeDiff || count > 0)) first = k + 1;
     if (k === N - 1) last = { sizeDiff, count, w: b.w, h: b.h };
     const j = moments.indexOf(k);
-    if (j >= 0) cells[j] = sheetColumn(b, a);
-    const cur = composite(fit(b, args.width), fit(a, args.width));
+    if (j >= 0) cells[j] = sheetColumn(b, a, ...cols);
+    const cur = composite(fit(b, args.width), fit(a, args.width), ...cols);
     W = cur.w;
     H = cur.h;
     addFrame(out, prev, cur, k === N - 1 ? args.fps : 1, args.fps);
@@ -449,7 +453,7 @@ function main() {
   writeFileSync(join(args.out, 'clip.png'), animatedPng(W, H, out, args.fps));
   writeFileSync(join(args.out, 'sheet.png'), sheetFile(cells));
   const P = last.sizeDiff ? 'size' : `${((last.count / (last.w * last.h)) * 100).toFixed(1)}%`;
-  console.log(`clip frames=${N} before=${size.before.w}x${size.before.h} after=${size.after.w}x${size.after.h} differs=${P} first=${first}`);
+  console.log(`clip frames=${N} before=${size.before.w}x${size.before.h} after=${size.after.w}x${size.after.h} differs=${P} first=${first}${bEnd < aEnd ? ` before-ends=${bEnd}` : aEnd < bEnd ? ` after-ends=${aEnd}` : ''}`);
 }
 
 try {

@@ -106,7 +106,7 @@ const ppm = (img) => ({ ext: 'ppm', data: Buffer.concat([Buffer.from(`P6\n${img.
 
 function emit(dir, items) {
   mkdirSync(dir, { recursive: true });
-  items.forEach((item, i) => writeFileSync(join(dir, `${String(i + 1).padStart(6, '0')}.${item.ext}`), item.data));
+  items.forEach((item, i) => writeFileSync(join(dir, `${String(item.n ?? i + 1).padStart(6, '0')}.${item.ext}`), item.data));
 }
 
 const A = () => frame(16, 8, [[1, 1, 2, 2, WHITE]]);
@@ -123,6 +123,8 @@ const cases = [
     [0, 1].map((f) => png(blocks(8, 4, (bx, by) => [200 - bx * 40, 30 + by * 90, 99 + f])))],
   ['folding', 480, 15, [A(), A(), B(), B(), C()].map((i) => png(i)), [A(), A(), B(), C(), C()].map((i) => png(i))],
   ['unequal', 480, 15, [A(), B()].map((i) => png(i)), [A(), A(), B(), C()].map((i) => png(i))],
+  // numbers: one run starts later, lacks one in the middle and goes on longer
+  ['numbers', 480, 15, [A(), B(), C()].map((i, k) => ({ ...png(i), n: [4, 8, 12][k] })), [B(), A(), C(), B()].map((i, k) => ({ ...png(i), n: [8, 12, 20, 24][k] }))],
   ['identical', 480, 15, [A(), B(), C()].map((i) => png(i)), [A(), B(), C()].map((i) => png(i))],
   ['sizes', 480, 15, [A(), B()].map((i) => png(i)),
     [frame(12, 6, [[1, 1, 2, 2, WHITE]]), frame(12, 6, [[6, 3, 3, 2, RED]])].map((i) => png(i))],
@@ -183,7 +185,7 @@ import PIL
 from PIL import Image
 
 D, MANIFEST = sys.argv[1], sys.argv[2]
-RED, GREEN, GREY = (200, 60, 60), (60, 170, 80), (128, 128, 128)
+RED, GREEN, GREY, DARK = (200, 60, 60), (60, 170, 80), (128, 128, 128), (70, 70, 70)
 BAR, GAP = 8, 4
 fails = 0
 print(f'decoder: Pillow {PIL.__version__} (Python {sys.version.split()[0]})')
@@ -202,7 +204,7 @@ def listing(d):
         m = re.fullmatch(r'(\d+)\.(png|ppm)', n)
         if m:
             fr.append((int(m.group(1)), os.path.join(d, n)))
-    return [p for _, p in sorted(fr)]
+    return sorted(fr)
 
 def load(p):  # (w, h, RGB bytes); alpha dropped
     im = Image.open(p)
@@ -244,13 +246,13 @@ def paste(buf, W, img, x0, y0):
     for y in range(h):
         buf[((y0 + y) * W + x0) * 3:((y0 + y) * W + x0 + w) * 3] = px[y * w * 3:(y + 1) * w * 3]
 
-def compose(b, a):
+def compose(b, a, bc, ac):
     W = b[0] + GAP + a[0]
     H = BAR + max(b[1], a[1])
     buf = bytearray(W * H * 3)
     for y in range(BAR):
-        setrow(buf, W, y, 0, b[0], RED)
-        setrow(buf, W, y, b[0] + GAP, a[0], GREEN)
+        setrow(buf, W, y, 0, b[0], bc)
+        setrow(buf, W, y, b[0] + GAP, a[0], ac)
     paste(buf, W, b, 0, BAR)
     paste(buf, W, a, b[0] + GAP, BAR)
     return (W, H, bytes(buf))
@@ -283,14 +285,15 @@ def diffc(a, b):
             buf[(y * w + x) * 3:(y * w + x) * 3 + 3] = bytes([min(255, d * 4)] * 3)
     return (w, h, bytes(buf))
 
-def expected_sheet(bi, ai, N, bs, as_):
+def expected_sheet(pairs):
+    N = len(pairs)
     K = min(6, N)
     idx = [0] if K == 1 else [math.floor(j * (N - 1) / (K - 1) + 0.5) for j in range(K)]
     cols = []
     for k in idx:
-        cb = fit(bi[max(0, k - bs)], 320)
-        ca = fit(ai[max(0, k - as_)], 320)
-        cols.append([bar(cb, RED), bar(ca, GREEN), bar(diffc(cb, ca), GREY)])
+        b, a, bc, ac = pairs[k]
+        cb, ca = fit(b, 320), fit(a, 320)
+        cols.append([bar(cb, bc), bar(ca, ac), bar(diffc(cb, ca), GREY)])
     colW = [max(c[r][0] for r in range(3)) for c in cols]
     rowH = [max(cols[j][r][1] for j in range(K)) for r in range(3)]
     W = sum(colW) + GAP * (K - 1)
@@ -330,14 +333,15 @@ PINS_SHEET = {'sheetdiff': [((0, 0), RED), ((0, 20), GREEN), ((0, 40), GREY), ((
 def run_case(name, width, fps):
     d = os.path.join(D, name)
     bp, ap = listing(os.path.join(d, 'before')), listing(os.path.join(d, 'after'))
-    bi = [load(p) for p in bp]
-    ai = [load(p) for p in ap]
-    N = max(len(bi), len(ai))
-    bs, as_ = N - len(bi), N - len(ai)
-    def pair(k):
-        return bi[max(0, k - bs)], ai[max(0, k - as_)]
+    bi = {n: load(p) for n, p in bp}
+    ai = {n: load(p) for n, p in ap}
+    numbers = sorted(set(bi) | set(ai))
+    N = len(numbers)
+    def held(side, n):  # the picture of that number, else the one before it, else the first
+        return side[max([m for m in side if m <= n], default=min(side))]
+    pairs = [(held(bi, n), held(ai, n), DARK if n > max(bi) else RED, DARK if n > max(ai) else GREEN) for n in numbers]
     # the composites, then the animation: an unchanged one folds into the delay before it
-    canv = [compose(fit(pair(k)[0], width), fit(pair(k)[1], width)) for k in range(N)]
+    canv = [compose(fit(b, width), fit(a, width), bc, ac) for b, a, bc, ac in pairs]
     groups, prev = [], None
     for k, c in enumerate(canv):
         ticks = fps if k == N - 1 else 1
@@ -353,7 +357,7 @@ def run_case(name, width, fps):
     # the full-size pairs: the first that differs, and the share of pixels that differ in the last
     first, last = 0, None
     for k in range(N):
-        b, a = pair(k)
+        b, a = pairs[k][:2]
         sd = (b[0], b[1]) != (a[0], a[1])
         cnt = 0 if sd else sum(1 for i in range(0, len(b[2]), 3) if b[2][i:i + 3] != a[2][i:i + 3])
         if not first and (sd or cnt > 0):
@@ -363,6 +367,8 @@ def run_case(name, width, fps):
     sd, cnt, bw, bh, aw, ah = last
     P = 'size' if sd else f'{cnt / (bw * bh) * 100:.1f}%'
     line = f'clip frames={N} before={bw}x{bh} after={aw}x{ah} differs={P} first={first}'
+    if max(bi) != max(ai):
+        line += f' before-ends={max(bi)}' if max(bi) < max(ai) else f' after-ends={max(ai)}'
     got = open(os.path.join(d, 'stdout')).read()
     check(name, 'stdout line is the expected one', got == line + '\n', f'got {got.strip()!r}, expected {line!r}')
 
@@ -409,7 +415,7 @@ def run_case(name, width, fps):
     check(name, 'sheet.png is a still PNG', sch is not None and not any(t == 'acTL' for t, _ in sch))
     sh = Image.open(sheet).convert('RGB')
     got_sheet = (sh.size[0], sh.size[1], sh.tobytes())
-    exp = expected_sheet(bi, ai, N, bs, as_)
+    exp = expected_sheet(pairs)
     check(name, f'sheet.png is the expected sheet ({exp[0]}x{exp[1]})', got_sheet[:2] == exp[:2] and got_sheet[2] == exp[2],
           f'size {got_sheet[0]}x{got_sheet[1]}')
     for (x, y), col in PINS_SHEET.get(name, []):

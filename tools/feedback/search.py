@@ -1,9 +1,10 @@
 """Finds the first commit in which something is there in a replay (or, with --fixed, no longer there). Called by `tools/report.sh search`.
 
 usage: search.py FILE [--key FAILED | --says REGEX | --changed | --ask COMMAND] [--frame N] [--from COMMIT] [--to COMMIT] [--fixed]
-Prints what every commit that was tried says, then `found COMMIT ...`. Status: 0 found, 1 not found, 2 cannot run."""
+Prints what every commit that was tried says, then `unsure: ...` if it may be another one, then `found COMMIT ...`. Status: 0 found, 1 not found, 2 cannot run."""
 
 import os
+import re
 import sys
 import tempfile
 from concurrent.futures import ThreadPoolExecutor
@@ -20,19 +21,40 @@ class Search:
         self.want = s.NO if fixed else s.YES  # what the later commits say
         self.answers = {}  # by the sources, which many commits share
         self.able = {}
+        self.check = None  # (the check's words as the source has them, where): a build without them says `no` for want of the check
 
-    def can(self, commit):
-        """Does the commit have what it takes to play the session? Its files say so."""
+    def know_check(self, commit):
+        """Where the check that failed stands in the sources of a commit that surely has it. False: it is not found there."""
+        m = re.match(r'check="(.*)"$', self.question.value or "") if self.question.kind == "failed" else None
+        if not m:
+            return True
+        words = '"%s"' % m.group(1)
+        found = s.git("grep", "-l", "-F", "-e", words, commit, "--", "examples", "rattlib", "world", check=False)
+        if not found:
+            return False
+        places = {"/".join(l.split(":", 1)[1].split("/")[:2]) for l in found.split("\n")}
+        own = "examples/" + self.session.program
+        self.check = (words, [own] if own in places else sorted(places))
+        return True
+
+    def lacks(self, commit):
+        """What the commit lacks to play the session or to be asked, or None. Its files say so."""
         if commit not in self.able:
             if self.session.world:
-                need = [("world/worldvk/src/tape.rs", "examples/worldvk/src/tape.rs")]  # it has moved
+                need = [["%s/worldvk/src/tape.rs" % d for d in ("world", "examples")]]  # it has moved
             else:
-                need = [("examples/%s/src/main.rs" % self.session.program,), ("rattlib/src/script.rs",)]
+                need = [["examples/%s/src/main.rs" % self.session.program], ["rattlib/src/script.rs"]]
                 if not self.session.scripted():
-                    need.append(("rattlib/src/session.rs",))
+                    need.append(["rattlib/src/session.rs"])
             have = s.git("ls-tree", "-r", "--name-only", commit, "--", *[f for files in need for f in files]).split("\n")
-            self.able[commit] = all(any(f in have for f in files) for files in need)
+            why = next(("it has no " + files[0] for files in need if not any(f in have for f in files)), None)
+            if not why and self.check and s.git("grep", "-l", "-F", "-e", self.check[0], commit, "--", *self.check[1], check=False) is None:
+                why = "it has no check " + self.check[0]
+            self.able[commit] = why
         return self.able[commit]
+
+    def can(self, commit):
+        return self.lacks(commit) is None
 
     def oldest(self, newest):
         """The first commit that can play it on the way to `newest`, along the first parents."""
@@ -46,6 +68,8 @@ class Search:
 
     def one(self, commit):
         key = s.source_key(commit)
+        if key not in self.answers and not self.can(commit):
+            self.answers[key] = (s.CANNOT, self.lacks(commit))
         if key not in self.answers:
             program, problem = s.program_at(commit, self.session.program)
             self.answers[key] = (s.CANNOT, problem) if problem else s.put(self.question, program, self.path, self.frame)
@@ -64,7 +88,8 @@ class Search:
 
     def line(self, commits):
         """The first of `commits` (oldest first, the last one is known to have it) that has it, and those before it that cannot say."""
-        said = {len(commits) - 1: True}  # index: has it, or None for cannot say
+        said = {i: None for i, c in enumerate(commits) if not self.can(c)}  # index: has it, or None for cannot say
+        said[len(commits) - 1] = True
         while True:
             high = min(i for i in said if said[i])
             low = max([i for i in said if said[i] is False and i < high], default=-1)
@@ -77,29 +102,41 @@ class Search:
                 said[i] = None if a == s.CANNOT else a == self.want
 
     def down(self, good, bad):
-        """good: a commit without it, bad: a later one with it. The commit that brought it, and those that might have as well."""
+        """good: a commit without it, bad: a later one with it. The commit that brought it, those that might have as well, and what else to say:
+        (text, whether it leaves a doubt)."""
+        doubt = []
         while True:
-            commits = s.git("rev-list", "--first-parent", "--reverse", "%s..%s" % (good, bad)).split()
-            old = [c for c in commits if c != bad and not self.can(c)]
-            commits = [c for c in commits if c not in old]
-            found, unsure = self.line(commits)
+            found, unsure = self.line(s.git("rev-list", "--first-parent", "--reverse", "%s..%s" % (good, bad)).split())
             parents = s.git("log", "-1", "--format=%P", found).split()
-            if len(parents) < 2 or unsure:
-                return found, unsure, ""
-            # a merge: does one of the merged branches have it by itself?
+            if len(parents) < 2:
+                return found, unsure, doubt
+            if unsure:
+                return found, unsure, doubt + [("a merge: what it merged may have brought it as well", True)]
+            # a merge: did it come into being on one of the merged branches?
+            blind, had = [], []
             for p in parents[1:]:
-                if self.can(p) and self.ask([p]) == [self.want]:
+                branch = s.git("rev-list", "--first-parent", "--reverse", "%s..%s" % (parents[0], p)).split()
+                start = s.git("log", "-1", "--format=%P", branch[0]).split()[:1] if branch else []
+                said = self.ask([p] + start)
+                if said[0] == s.CANNOT:
+                    blind.append(p)
+                elif said[0] == self.want and start and said[1] == self.want:
+                    had.append(p)  # it was there before the branch began: nothing on the branch brought it
+                elif said[0] == self.want and start:
                     print("  it came with the merge %s: into that branch" % s.told(found)[:90], flush=True)
-                    # the branch's own commits: from where it left the line it was merged into
-                    good, bad = parents[0], p
+                    if said[1] == s.CANNOT:
+                        doubt.append(("%s, where that branch began, cannot say: it may be older" % s.told(start[0])[:90], True))
+                    good, bad = start[0], p
                     break
             else:
-                blind = [p for p in parents if not self.can(p)]
-                if blind:
-                    others = [p for p in parents if p not in blind]
-                    n = s.git("rev-list", "--count", "--no-merges", blind[0], *["^" + p for p in others])
-                    return found, unsure, "a merge, and the side that ends with %s cannot play this session: it may be any of its %s commits" % (s.told(blind[0])[:90], n)
-                return found, unsure, "a merge: neither side has it alone"
+                for p in blind:
+                    n = s.git("rev-list", "--count", "--no-merges", "%s..%s" % (parents[0], p))
+                    doubt.append(("a merge, and the side that ends with %s cannot say: it may be any of its %s commits" % (s.told(p)[:90], n), True))
+                for p in had:
+                    doubt.append(("a merge: the side that ends with %s had it since before it branched off, so its commits cannot be told apart: any of them may be why the merge has it" % s.told(p)[:90], True))
+                if not blind and not had:
+                    doubt.append(("a merge: neither side has it alone", False))
+                return found, unsure, doubt
 
 
 def run(words):
@@ -117,6 +154,11 @@ def run(words):
         search = Search(session, question, frame if session.world or question.kind == "changed" else None, path, fixed)
         head = s.commit_of("HEAD")
         newest = s.commit_of(got["--to"]) if "--to" in got else (head if fixed else recorded or head)
+        if not search.know_check(recorded or newest):
+            print("note: the check's words are not in the sources of %s as they are: an older build that has no such check says `no`" % s.told(recorded or newest))
+            blunt = True
+        else:
+            blunt = False
         if "--from" in got:
             oldest = s.commit_of(got["--from"])
         elif fixed:
@@ -142,24 +184,32 @@ def run(words):
             newest, oldest = branch[0], search.oldest(branch[0])
             print("  there already in the oldest merge: into the branch it came from", flush=True)
             ends = search.ask([oldest, newest] if oldest != newest else [newest])
-        s.prune()
         there, gone = ("it is gone", "it is still there") if fixed else ("it is there", "it is not there")
         if ends[-1] != search.want:
             print("not found: %s in %s" % (gone if ends[-1] != s.CANNOT else "nobody can say", s.told(newest)))
             return 1
         if ends[0] == search.want:
-            print("not found: %s already in the oldest commit asked, %s" % (there, s.told(oldest)))
+            before = s.git("rev-parse", "--verify", "--quiet", oldest + "^", check=False)
+            why = search.lacks(before) if before and "--from" not in got else None
+            print("not found: %s already in the oldest commit asked, %s%s" % (there, s.told(oldest), "; the one before cannot say: " + why if why else ""))
             return 1
         if ends[0] == s.CANNOT:
             print("not found: %s cannot say; --from another commit" % s.told(oldest))
             return 1
         found, unsure, more = search.down(oldest, newest)
-        s.prune()
-        for c in unsure:
+        for c in unsure[-10:]:
             print("might be as well (cannot say): %s" % s.told(c))
-        if more:
-            print(more)
-        print("found %s%s" % (s.told(found), "" if not unsure else " (or one of the %d before it that cannot say)" % len(unsure)))
+        for text, _ in more:
+            print(text)
+        doubts = [text for text, doubt in more if doubt]
+        if unsure:
+            doubts.append("one of the %d before it that cannot say may be it" % len(unsure))
+        if blunt:
+            doubts.append("a commit that lacks the check says `no`")
+        if doubts:
+            print("unsure: %s" % "; ".join(doubts))
+        print("found %s" % s.told(found))
+        s.prune()
         return 0
 
 

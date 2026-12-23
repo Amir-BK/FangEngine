@@ -313,6 +313,7 @@ cmd_search() {
   subject "$1"; shift; ask_with "$@"
   feedback search "$WORK/session" "${ARGS[@]}"
   case " $* " in *" --fixed "*) word=gone-with ;; esac
+  grep -q '^unsure: ' <<< "$RUN_OUT" && word=maybe-$word
   c=$(sed -n 's/^found \([0-9a-f]\{7,40\}\) .*/\1/p' <<< "$RUN_OUT" | tail -n 1)
   [ -n "$N" ] && [ $RC = 0 ] && [ -n "$c" ] && addlog "note machine $word commit=$c"
   exit $RC

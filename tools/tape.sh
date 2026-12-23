@@ -50,7 +50,8 @@ rattlib() {
     shift
   done
   # a tape writes nothing; a shot step would write a picture, so it is not played at all
-  grep -qE '^[[:blank:]]*shot' "$f" && { echo "tape.sh: the session has a shot step, which is not played" >&2; exit 2; }
+  # (whatever stands before the word: a program takes more for a blank than grep does)
+  LC_ALL=C grep -aqE '^[^A-Za-z0-9#]*shot' "$f" && { echo "tape.sh: the session has a shot step, which is not played" >&2; exit 2; }
   [[ $name =~ ^[A-Za-z0-9_-]+$ ]] || { echo "tape.sh: the first line names no program (program=NAME: letters, digits, _ and -)" >&2; exit 2; }
   if [ "${frame+set}" = set ]; then
     [[ $frame =~ ^[0-9]+$ ]] || { echo "tape.sh: --frame $frame: a number of frames" >&2; exit 2; }

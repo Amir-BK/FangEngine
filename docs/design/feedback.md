@@ -280,10 +280,16 @@ picture a replay: then both sides show the same six moments.
 with Python's own library, `clip.mjs` joins the pictures with node. Checked by `tools/check-search.sh` (a made-up history with merges, a commit that does not build and one that
 kills the game) and `tools/check-clip.sh`.
 
-- **On this repository's own history** `search --changed` was asked since when a night on foot recorded in `1832edc` is another run: 8 builds and replays among 89 commits, and it was the merge that
-  brought the new trees. `clip` on the same tape shows the same: nothing differs but the trees.
+- **On this repository's own history** `search --changed` was asked since when a night on foot recorded in `1832edc` is another run: 9 replays among 99 commits, a minute and a half. It
+  found the merge that joined the trees with the tapes, said that it is unsure, and listed the commits before it that cannot play a tape, "Forests are part of the richer look: on by
+  default" among them. `clip` on the same tape shows the same: nothing differs but the trees.
+- **When it is unsure it says so** (`unsure: ...`, and `maybe-broken-by` in the report's log): commits or a merged side that cannot say, a side that had the answer since before it
+  branched off, a check whose words are not in the sources as they are. A commit whose sources lack the check cannot say, so the one that adds a check is not blamed for what it finds.
 - **Time:** a build of the world 9 s, of a rattlib game 2 s, each once; a replay of the world 10 s, nearly all of it the start of its graphics; of a rattlib game well under a second.
-- **`shorten`** made 6 frames of 206 and 13 of 213 (two crashes typed into the console: the frames are the typing), each in the 4 minutes it takes at most by itself, and in the check 51 of 400 in a rattlib session, written as `right 50`, `right+space 1`.
+- **`shorten`** made 6 frames of 206 and 13 of 213 (two crashes typed into the console: the frames are the typing), each in the 4 minutes it takes at most by itself (and a little for the last tries), and in the check 51 of 400 in a rattlib session, written as `right 50`, `right+space 1`.
+- **`shorten` and `expect`:** one that fails without doing anything as well (`expect coins 1` with no coin taken) has to go on getting the same value; otherwise nothing would be left.
+- **Limits on time:** one build or replay is ended after 5 minutes and cannot say; a session of more than 400000 frames is refused; stopping the tool ends what it started.
+- **`clip` pairs the frames by number.** A side that ended earlier (it died) holds its last picture under a dark bar.
 - **What a report says never reaches a shell**: the words go to Linux through a file, and are only compared.
 - **Limits.** A search goes back only to the commits that can play the session: tapes and sessions are from 23 December 2026. A merge of a branch older than that is named as a
   whole. It takes for granted that a fault, once there, stays; one that came and went is found at one of its comings. A tape of the world made on another build can lead somewhere else, so

@@ -5,7 +5,6 @@ Writes FOLDER/before/NUMBER.png and FOLDER/after/NUMBER.png (.ppm for the world)
 
 import os
 import shutil
-import subprocess
 import sys
 import tempfile
 from concurrent.futures import ThreadPoolExecutor
@@ -29,11 +28,11 @@ def script(session, program, frame, last, folder):
         with open(path, "w") as f:
             f.write("\n".join(lines) + "\n")
         env = {k: v for k, v in os.environ.items() if not k.startswith("FANG_")}
-        r = subprocess.run([program, "--run", path], cwd=s.ROOT, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=env, text=True, errors="replace")
+        said = s.run_it([program, "--run", path], cwd=s.ROOT, env=env)[1]
         for name in os.listdir(work):
             if name.endswith(".png"):
                 shutil.move(os.path.join(work, name), folder)
-        return r.stdout
+        return said
 
 
 def tape(path, program, frame, last, folder, moments):
@@ -41,7 +40,7 @@ def tape(path, program, frame, last, folder, moments):
     env = dict(os.environ, BIN=program)
 
     def one(clip, n):
-        return subprocess.run(words + [clip, folder, "--frame", str(n)], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=env, text=True, errors="replace").stdout
+        return s.run_it(words + [clip, folder, "--frame", str(n)], env=env)[1]
 
     if not moments:
         return one("%d,%d" % (last, STEP), frame)
@@ -61,10 +60,12 @@ def side(session, path, name, commit, frame, last, folder, moments):
         raise s.Stop("%s, %s: %s" % (name, s.told(commit), problem))
     os.makedirs(folder)
     said = tape(path, program, frame, last, folder, moments) if session.world else script(session, program, frame, last, folder)
-    n = len(os.listdir(folder))
+    names = sorted(os.listdir(folder))
+    n = len(names)
     if n == 0:
         raise s.Stop("%s, %s: no picture: %s" % (name, s.told(commit), s.why(said.split("\n"), 0)))
-    return "%-6s %s: %d pictures" % (name, s.told(commit), n)
+    last_one = int(names[-1].split(".")[0])
+    return "%-6s %s: %d pictures%s" % (name, s.told(commit), n, "; it ended before frame %d" % frame if last_one < frame else "")
 
 
 def run(words):
