@@ -13,7 +13,7 @@ use crate::gfx::Pal;
 use crate::obstacle::{Obstacle, KIND_FENCE};
 use crate::shapes::{pt, quad_pts, tri_pts};
 use crate::street::{mitre_at, slide, VERGE_W};
-use crate::town::{clip_chunk, mark_poly, HALF, LIFT_KERB, LIFT_O_ASPHALT};
+use crate::town::{clip_chunk, lift_of, mark_poly, HALF, LIFT_KERB};
 
 const SLICE: f64 = 24.0; // along the road, 40 to a segment
 const SIDE: f64 = HALF + VERGE_W; // from the middle of the road to the side of the deck
@@ -133,7 +133,7 @@ fn add_pieces(b: &mut Batch, ctx: &Ctx, pal: &Pal, hn: &[f32; 121], rn: &[f32; 1
                         tri_pts(b, pt(c[0].0, height(c[0]), c[0].1), pt(c[1].0, height(c[1]), c[1].1), pt(c[2].0, height(c[2]), c[2].1), pt(mid.0, height(mid) - 500.0, mid.1), deck);
                     }
                 }
-                mark_poly(lifts, &under, LIFT_O_ASPHALT); // (as much as the road's own cells have)
+                mark_poly(lifts, &under, lift_of(p.road)); // (as much as the road's own cells have)
             }
             for s in 0..2 {
                 let e = if s == 0 { side } else { -side };

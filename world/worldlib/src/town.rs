@@ -1069,6 +1069,7 @@ pub fn add_buildings(b: &mut Batch, ctx: &Ctx, pal: &Pal, obs: &mut Vec<Obstacle
 
 pub(crate) const LIFT_O_SHOULDER: f64 = 3.0;
 pub(crate) const LIFT_O_ASPHALT: f64 = 5.0;
+pub(crate) const LIFT_O_LOOSE: f64 = 2.0; // of a gravel road or a dirt track
 const LIFT_O_DASH: f64 = 7.0;
 pub(crate) const SHOULDER: f64 = KERB_W; // the kerb band beyond the asphalt (worldgen::organic::SHOULDER)
 // a 16-gon around a point is circumscribed (its sides touch the circle), so that it covers the corner of a street's end
@@ -1256,6 +1257,10 @@ pub fn strip(x1: f64, y1: f64, x2: f64, y2: f64, hw: f64, ox: f64, oy: f64) -> V
     vec![(x1 + nx - ox, y1 + ny - oy), (x2 + nx - ox, y2 + ny - oy), (x2 - nx - ox, y2 - ny - oy), (x1 - nx - ox, y1 - ny - oy)]
 }
 
+pub(crate) fn lift_of(road: u8) -> f64 {
+    if road > PAVED { LIFT_O_LOOSE } else { LIFT_O_ASPHALT }
+}
+
 // One channel of worn paint: most of the paint, the rest the asphalt under it.
 fn worn(paint: u8, under: u8) -> u8 {
     (((paint as u32) * 7 + (under as u32) * 3) / 10) as u8
@@ -1285,7 +1290,7 @@ pub fn add_organic_roads(b: &mut Batch, ctx: &Ctx, pal: &Pal, hn: &[f32; 121], l
                 road_poly(b, hn, lifts, &strip(p.x1, p.y1, p.x2, p.y2, p.hw + band_of(p.road), x_lo, y_lo), LIFT_O_SHOULDER, if p.road == STREET { pal.kerb } else { pal.apron }, true);
             }
             b.mat = if p.road <= PAVED { MAT_ASPHALT } else { MAT_DIRT };
-            road_poly(b, hn, lifts, &strip(p.x1, p.y1, p.x2, p.y2, p.hw, x_lo, y_lo), LIFT_O_ASPHALT, street::surface_colour(pal, p.road), true);
+            road_poly(b, hn, lifts, &strip(p.x1, p.y1, p.x2, p.y2, p.hw, x_lo, y_lo), lift_of(p.road), street::surface_colour(pal, p.road), true);
         }
         if detail && p.d1 > p.d0 {
             let dx = p.x2 - p.x1;
@@ -1332,7 +1337,7 @@ pub fn add_organic_roads(b: &mut Batch, ctx: &Ctx, pal: &Pal, hn: &[f32; 121], l
                 continue;
             }
             let e = if layer == 0 { band_of(n.road) } else { 0.0 };
-            let lift = if layer == 0 { LIFT_O_SHOULDER } else { LIFT_O_ASPHALT };
+            let lift = if layer == 0 { LIFT_O_SHOULDER } else { lift_of(n.road) };
             let col = if n.road == STREET && layer == 0 { pal.kerb } else if layer == 0 { pal.apron } else { street::surface_colour(pal, n.road) };
             let mut poly: Vec<(f64, f64)> = Vec::new();
             if n.kind == 1 {

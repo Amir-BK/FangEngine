@@ -55,8 +55,11 @@ pub const CODE_SPILL_EARTH: u8 = 6;
 pub const CODE_DISC_GRAVEL: u8 = 7; // a junction or an end of a gravel road
 pub const CODE_DISC_TRACK: u8 = 8;
 
-const LIFT_GRAVEL: f64 = 4.4; // the loose roads lie under the asphalt they join
+const LIFT_GRAVEL: f64 = 4.4; // the loose roads lie just under the asphalt they join
 const LIFT_EARTH: f64 = 4.0;
+const LOW_GRAVEL: f64 = 1.7; // and elsewhere nearly on the ground, which shows between their stones and ruts
+const LOW_EARTH: f64 = 1.2;
+const RAMP: f64 = 80.0; // they come up to it over this far
 const MAJOR_OVER: f64 = 0.06; // a highway lies on the roads that join it
 const LOOSE_EDGE: f64 = 22.0; // a loose road starts to fall to the ground this far inside its half width
 const TAPER: f64 = 220.0; // a road comes to the street's width over this far before a town's gate
@@ -774,6 +777,29 @@ fn paved_piece(b: &mut Batch, ctx: &Ctx, pal: &Pal, hn: &[f32; 121], ox: f64, oy
     }
 }
 
+// The ends and junctions of asphalt within `reach` of (x, y): where they are and how far the asphalt goes.
+fn asphalt_near(ctx: &Ctx, x: f64, y: f64, reach: f64) -> Vec<[f64; 3]> {
+    let mut out = Vec::new();
+    for k in 0..ctx.onodes.len() {
+        let n = ctx.onodes[k];
+        if (n.gate || n.road != STREET && n.road <= PAVED) && (n.x - x).abs() < reach && (n.y - y).abs() < reach {
+            out.push([n.x, n.y, if n.kind == 2 { n.hw * 1.4 } else { 20.0 }]);
+        }
+    }
+    out
+}
+
+// How far a loose road at (x, y) lies below the lift it has where it joins asphalt.
+fn sunk(asphalt: &Vec<[f64; 3]>, x: f64, y: f64, road: u8) -> f64 {
+    let mut away: f64 = 1.0;
+    for k in 0..asphalt.len() {
+        let a = asphalt[k];
+        let d = ((x - a[0]) * (x - a[0]) + (y - a[1]) * (y - a[1])).sqrt();
+        away = away.min(((d - a[2]) / RAMP).max(0.0));
+    }
+    away * if road == GRAVEL { LIFT_GRAVEL - LOW_GRAVEL } else { LIFT_EARTH - LOW_EARTH }
+}
+
 // A gravel road or a dirt track: flat in the middle, its sides falling to the ground at the outer edge of its band. The shader leaves
 // out what is grass. Where it meets asphalt, some of it lies on that.
 fn loose_piece(b: &mut Batch, ctx: &Ctx, pal: &Pal, hn: &[f32; 121], ox: f64, oy: f64, k: usize, junctions: &Vec<(f64, f64, f64)>) {
@@ -798,6 +824,7 @@ fn loose_piece(b: &mut Batch, ctx: &Ctx, pal: &Pal, hn: &[f32; 121], ox: f64, oy
     let band = band_of(p.road);
     let run = Run::new(p.x1, p.y1, ux, uy, p.hw);
     let mut none: Vec<u8> = Vec::new();
+    let asphalt = asphalt_near(ctx, (p.x1 + p.x2) * 0.5, (p.y1 + p.y2) * 0.5, len * 0.5 + 500.0);
     // into a town's gate it widens to the street's width, so that no corner of the asphalt is left standing beside it
     let mouth = match gate_near(ctx, p.x1, p.y1, p.x2, p.y2, FLARE) {
         Some(n) => if n.hwb > p.hw + 1.0 { Some(n) } else { None },
@@ -849,6 +876,9 @@ fn loose_piece(b: &mut Batch, ctx: &Ctx, pal: &Pal, hn: &[f32; 121], ox: f64, oy
                 for i in at.0..b.positions.len() {
                     let (x, y) = at_of(b, i, ox, oy);
                     let along = (((x - p.x1) * ux + (y - p.y1) * uy - t0) / run_t).max(0.0).min(1.0);
+                    let across = ((x - p.x1) * nx + (y - p.y1) * ny).abs() - (h0 + lean * along - LOOSE_EDGE);
+                    let level = 1.0 - (across / (LOOSE_EDGE + band)).max(0.0).min(1.0);
+                    b.positions[i].y -= (sunk(&asphalt, x, y, p.road) * level * 0.01) as f32;
                     let q = b.positions[i];
                     let deck = on_deck(ctx, (q.x as f64) * 100.0, (q.z as f64) * 100.0);
                     b.smooth_normals[i] = Vec3::new(part(h0 + lean * along), code_part(p.road), deck as f32);
@@ -1080,7 +1110,7 @@ pub fn organic_piece(b: &mut Batch, ctx: &Ctx, pal: &Pal, hn: &[f32; 121], lifts
     if detail && p.road <= PAVED {
         town::mark_poly(lifts, &town::clip_chunk(&town::strip(p.x1, p.y1, p.x2, p.y2, p.hw + band, ox, oy)), LIFT_O_SHOULDER);
     }
-    town::mark_poly(lifts, &town::clip_chunk(&town::strip(p.x1, p.y1, p.x2, p.y2, p.hw, ox, oy)), LIFT_O_ASPHALT);
+    town::mark_poly(lifts, &town::clip_chunk(&town::strip(p.x1, p.y1, p.x2, p.y2, p.hw, ox, oy)), town::lift_of(p.road));
     if p.road > PAVED {
         loose_piece(b, ctx, pal, hn, ox, oy, k, junctions);
         return;
@@ -1195,8 +1225,12 @@ fn outer_node(b: &mut Batch, ctx: &Ctx, pal: &Pal, hn: &[f32; 121], ox: f64, oy:
         return;
     }
     let code = if n.road == GRAVEL { CODE_DISC_GRAVEL } else if loose { CODE_DISC_TRACK } else { n.road };
+    let asphalt = if loose { asphalt_near(ctx, n.x, n.y, 500.0) } else { Vec::new() };
     for i in at.0..b.positions.len() {
         let (x, y) = at_of(b, i, ox, oy);
+        if loose {
+            b.positions[i].y -= (sunk(&asphalt, x, y, n.road) * 0.01) as f32;
+        }
         let d = ((x - n.x) * (x - n.x) + (y - n.y) * (y - n.y)).sqrt();
         let q = b.positions[i];
         // (normal z: the whole ragged edge for asphalt, the deck for the loose ones)
@@ -1209,7 +1243,7 @@ fn outer_node(b: &mut Batch, ctx: &Ctx, pal: &Pal, hn: &[f32; 121], ox: f64, oy:
 // A disc (or a wedge) of a node, one layer of it, in the richer look: `poly` is the shape the plain look draws, chunk-local.
 pub fn organic_node(b: &mut Batch, ctx: &Ctx, pal: &Pal, hn: &[f32; 121], lifts: &mut Vec<u8>, ox: f64, oy: f64, k: usize, poly: &Vec<(f64, f64)>, layer: i32) {
     let n = ctx.onodes[k];
-    let lift = if layer == 0 { LIFT_O_SHOULDER } else { LIFT_O_ASPHALT };
+    let lift = if layer == 0 { LIFT_O_SHOULDER } else { town::lift_of(n.road) };
     town::mark_poly(lifts, &town::clip_chunk(poly), lift);
     // (nor where a road of the island comes in at a town's gate: the two arms are mitred there)
     if mitred(ctx, k) || n.gate && ctx.seed.laid() && n.ax * n.bx + n.ay * n.by >= MITRE_MIN {

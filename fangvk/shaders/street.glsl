@@ -320,6 +320,7 @@ vec3 sk_loose(vec2 p, float across, vec2 dir, float half_width, float wear, floa
     float n1 = lk_noise(p + 2.0, 1.0) - 0.5;
     float n2 = (lk_noise(p + 6.0, 4.0) - 0.5) * sk_seen(16.0, f);
     float n3 = (lk_noise(p + 11.0, 16.0) - 0.5) * sk_seen(5.0, f);
+    float n4 = (lk_noise(p + 23.0, 64.0) - 0.5) * sk_seen(1.5, f); // and a crumb
     float mott = lk_noise(p + 31.0, 0.25);
     float ragged = a + 34.0 * n1 + 20.0 * n2 + 9.0 * n3;
     float tone;
@@ -364,7 +365,7 @@ vec3 sk_loose(vec2 p, float across, vec2 dir, float half_width, float wear, floa
         col = mix(col, mix(vec3(0.135, 0.118, 0.092), vec3(0.43, 0.40, 0.32), tone), 0.9 * s);
         // earth shows towards the edges, which fray into stray stones and tufts
         col = mix(col, vec3(0.175, 0.130, 0.080), 0.55 * smoothstep(half_width - 40.0, half_width, ragged));
-        cover = sk_inside(ragged - half_width - 2.0, wide + 3.0);
+        cover = sk_inside(ragged + 9.0 * n4 - half_width - 2.0, wide + 9.0);
         // (finer noise breaks its outline, the side across the road too: smooth, it reads close up as a hole with straight sides)
         float tuft = smoothstep(0.56, 0.72, lk_noise(p + 19.0, 4.0) + 0.35 * n3 + 0.20 * n2) * smoothstep(half_width - 34.0, half_width - 4.0, ragged);
         cover *= 1.0 - 0.9 * tuft;
@@ -383,9 +384,9 @@ vec3 sk_loose(vec2 p, float across, vec2 dir, float half_width, float wear, floa
         col = mix(col, vec3(0.052, 0.040, 0.028), wet);
         spec = 0.30 * wet;
         gloss = mix(gloss, 90.0, wet);
-        float ruts = disc ? sk_inside(ragged - half_width + 12.0, wide + 8.0) : sk_inside(off - 17.0 + 14.0 * n3, wide + 4.0);
+        float ruts = disc ? sk_inside(ragged - half_width + 12.0, wide + 8.0) : sk_inside(off - 17.0 + 14.0 * n3 + 10.0 * n4, wide + 9.0);
         // trodden patches: between the ruts and beside them, and all of the middle where a track meets another
-        float patchy = 0.55 * lk_noise(p + 29.0, 1.0) + 0.45 * lk_noise(p + 3.0, 4.0);
+        float patchy = 0.55 * lk_noise(p + 29.0, 1.0) + 0.45 * lk_noise(p + 3.0, 4.0) + 0.22 * n3 + 0.12 * n4;
         float inside = 1.0 - smoothstep(half_width - 20.0, half_width + 8.0, ragged);
         float junction = disc ? 1.0 : 1.0 - smoothstep(0.0, 0.7, wear);
         float worn = smoothstep(0.64, 0.76, patchy + 0.20 * junction) * inside;
