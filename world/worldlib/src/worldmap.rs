@@ -607,7 +607,7 @@ impl Baker {
                 let organic = world.organic;
                 s.houses.retain(|h| !h.grid || af.clear_of(organic, h.lot[0], h.lot[1], AIR_CLEAR));
                 if af.fenced {
-                    compound(s, &world.seed, &af);
+                    compound(s, &world.seed, &af, &world.cache.air.fixed);
                 }
             }
         }
@@ -616,7 +616,7 @@ impl Baker {
 }
 
 // An airfield's compound: its fence and its buildings.
-fn compound(s: &mut Sheet, seed: &Seed, af: &Airfield) {
+fn compound(s: &mut Sheet, seed: &Seed, af: &Airfield, all: &Vec<Airfield>) {
     let mut sides = Vec::new();
     airbase::stretches(af, &mut sides);
     for i in 0..sides.len() {
@@ -625,7 +625,13 @@ fn compound(s: &mut Sheet, seed: &Seed, af: &Airfield) {
         let q = airbase::at(af, r[2], r[3]);
         s.roads.push(Strip { x0: p.0, y0: p.1, x1: q.0, y1: q.1, hw: 0.0, kind: FENCE });
     }
-    let air = vec![*af];
+    // (the island's airfields, so that two that run into each other show what stands)
+    let mut air = Vec::new();
+    for i in 0..all.len() {
+        if all[i].ok {
+            air.push(all[i]);
+        }
+    }
     let mut specs = Vec::new();
     crate::airbase::huts(&air, af, &mut specs);
     if let Some(l) = airbase::barracks_lot(af, &air) {

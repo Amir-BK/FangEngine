@@ -5,13 +5,17 @@
 //   surfaces nothing on the runway, the aircraft's places or the way from the plane to the strip, nothing above `headroom`,
 //   room     no building or piece of gear in another, in a road or in a parking bay; the parked cars are there,
 //   roads    no road crosses the fence, no roadside house inside it,
-//   plants   no trunk or rock on the fence or in a building.
+//   plants   no trunk or rock on the fence or in a building,
+//   far      a stand-in (farhouses.rs) for the gatehouse, the store and the barracks wherever the chunks have one, and for none they leave out.
 // `airbasecheck SEED` checks; `airbasecheck where SEED` prints places for tools/shot-road.sh.
 
 use worldgen::airbase as plan;
 use worldgen::airfield::{Airfield, HALF_LEN, HALF_WID};
 use worldgen::island::DEFAULT_RADIUS;
 use worldgen::terrain::Ctx;
+use worldlib::farforest::TILE_GU;
+use worldlib::farhouses::{build_tile, MARGIN_GU, POS_STEP};
+use worldlib::farmap::FarBaker;
 use worldlib::obstacle::{Obstacle, KIND_BOX, KIND_FENCE, KIND_POLE};
 use worldlib::parkedcars::{self, Parked};
 use worldlib::world::World;
@@ -371,10 +375,7 @@ fn check_field(r: &mut Report, w: &mut World, af: &Airfield, others: &Vec<Airfie
             let t = (k as f64) * 0.25;
             let (x, y) = (p.x0 + (p.x1 - p.x0) * t, p.y0 + (p.y1 - p.y0) * t);
             let over = top[0] + (top[1] - top[0]) * t - af.alt - af.headroom(x, y);
-            let v = af.local(x, y).1;
-            // Where the ground itself rises too high beside the strip, a fence lowered all it can be is let through.
-            let room = af.headroom(x, y) - (ground[0].max(ground[1]) - af.alt);
-            if over > 1.0 && !(v.abs() > HALF_WID + 100.0 && room < plan::FENCE_LOW + 8.0) {
+            if over > 1.0 {
                 high += 1;
             }
         }
@@ -531,6 +532,30 @@ fn check_field(r: &mut Report, w: &mut World, af: &Airfield, others: &Vec<Airfie
         }
     }
     r.check(planted == 0, id, &format!("no trunk or rock on the fence or in a building ({} of {} near by)", planted, grown));
+
+    // ---- far away
+    let mut baker = FarBaker::new();
+    let seed = w.seed;
+    let (mut there, mut shown, mut unlike) = (0, 0, 0);
+    let places = [plan::gatehouse(af), plan::store(af), plan::barracks(af)];
+    for k in 0..places.len() {
+        let p = places[k];
+        let built_here = near.iter().any(|o| o.kind == KIND_BOX && (o.x - p.x).abs() + (o.y - p.y).abs() < 40.0);
+        let (tx, ty) = ((p.x / TILE_GU).floor() as i32, (p.y / TILE_GU).floor() as i32);
+        baker.bake_now(&w.pal, &seed, p.x, p.y);
+        let (mut out, mut owners) = (Vec::new(), Vec::new());
+        build_tile(&seed, &mut w.cache, &baker.front, &w.pal, tx, ty, &mut out, &mut owners);
+        // (the middle of a record, as tree.vert's house mode reads it)
+        let stands = out.iter().any(|t| {
+            let x = (tx as f64) * TILE_GU - MARGIN_GU + ((t.x as u32) >> 4) as f64 * POS_STEP;
+            let y = (ty as f64) * TILE_GU - MARGIN_GU + ((t.z as u32) >> 4) as f64 * POS_STEP;
+            (x - p.x).abs() + (y - p.y).abs() < 40.0
+        });
+        there += built_here as u32;
+        shown += stands as u32;
+        unlike += (built_here != stands) as u32;
+    }
+    r.check(unlike == 0, id, &format!("far away the same buildings ({} near, {} stand-ins)", there, shown));
 }
 
 // The compass heading of a direction in game axes (x east, y south).
