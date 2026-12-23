@@ -127,7 +127,29 @@ impl World {
 
     // Pushes a walker (a disc of radius r at (x, y), feet at height z) out of the buildings, trunks and rocks it overlaps, so that
     // it slides along them. Three passes settle a corner. True if it moved.
+    // On an island the sea stops him too, where it gets deep (collide_solid: without that, for who can swim).
     pub fn collide_circle(&self, x: &mut f64, y: &mut f64, r: f64, z: f64, scratch: &mut Vec<Obstacle>) -> bool {
+        let mut hit = self.collide_solid(x, y, r, z, scratch);
+        if self.seed.island > 0 {
+            let over = worldgen::island::sea_depth(&self.seed, *x, *y) + r - worldgen::island::DEEP_STOP;
+            if over > 0.0 {
+                let mut left = over;
+                for _step in 0..40 {
+                    let g = worldgen::island::inland(&self.seed, *x, *y);
+                    *x += g.0 * left;
+                    *y += g.1 * left;
+                    left = worldgen::island::sea_depth(&self.seed, *x, *y) + r - worldgen::island::DEEP_STOP;
+                    if left <= 0.0 {
+                        break;
+                    }
+                }
+                hit = true;
+            }
+        }
+        hit
+    }
+
+    pub fn collide_solid(&self, x: &mut f64, y: &mut f64, r: f64, z: f64, scratch: &mut Vec<Obstacle>) -> bool {
         self.obstacles_near(*x, *y, r + 6.0, scratch);
         if self.houses {
             // an open house is its walls, not its box
@@ -158,22 +180,6 @@ impl World {
                 break;
             }
             hit = true;
-        }
-        if self.seed.island > 0 {
-            let over = worldgen::island::sea_depth(&self.seed, *x, *y) + r - worldgen::island::DEEP_STOP;
-            if over > 0.0 {
-                let mut left = over;
-                for _step in 0..40 {
-                    let g = worldgen::island::inland(&self.seed, *x, *y);
-                    *x += g.0 * left;
-                    *y += g.1 * left;
-                    left = worldgen::island::sea_depth(&self.seed, *x, *y) + r - worldgen::island::DEEP_STOP;
-                    if left <= 0.0 {
-                        break;
-                    }
-                }
-                hit = true;
-            }
         }
         hit
     }

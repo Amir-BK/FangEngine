@@ -14,6 +14,8 @@ rem Survival's island with rolling land, lakes and rivers, and its own network o
 rem do not have them)
 set FANG_RIVERS=1
 set FANG_ROADS=1
+rem Its sea and lakes are deep and clear, to swim in and to go by boat on; "FANG_SEA=0": without
+set FANG_SEA=1
 :args
 if "%~1"=="" goto run
 rem PowerShell drops the quotes, and cmd then splits NAME=value at the = sign: take the next word as the value

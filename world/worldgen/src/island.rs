@@ -426,6 +426,17 @@ pub fn sea_depth(seed: &Seed, x: f64, y: f64) -> f64 {
     -coast_dist(seed, x, y)
 }
 
+// How deep the floor of the deep sea (Seed::sea) lies `d` units from the shore: to the chest 15 m out, 4 m deep at 60 m, 12 m from 210 m on.
+pub fn sea_floor(d: f64) -> f64 {
+    5.0 * smooth((d / 60.0).max(0.0).min(1.0)) + 60.0 * smooth((d / 900.0).max(0.0).min(1.0)) + 335.0 * smooth((d / 7000.0).max(0.0).min(1.0))
+}
+
+// How far (x, y) is outside the sea that can be sailed, which holds every islet and some water behind it; 0 or less inside.
+pub fn sea_end(seed: &Seed, x: f64, y: f64) -> f64 {
+    let k = main_scale(seed.island);
+    (x * x + y * y).sqrt() - (land_radius(seed.island) + 120000.0 * k + ISLET_GAP + 104000.0 + 0.71 * TOWN_GRID + 45000.0)
+}
+
 // Shallow-to-deep value matching `water_colour`'s `0.5 + deepness / 250.0` (shallow <= 100, deep >= 600).
 pub fn sea_deepness(d: f64) -> f64 {
     (d - 350.0) * 0.5
