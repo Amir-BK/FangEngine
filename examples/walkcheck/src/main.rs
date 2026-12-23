@@ -1241,6 +1241,53 @@ fn blows_seated(g: &mut Game, off: (f64, f64)) -> Option<f32> {
     Some(100.0 - g.onslaught.hp)
 }
 
+// What the automatic weapon does in a second to walkers with their feet at `zombies`, the player's feet at `player`: the kills, and
+// where its shots ended. None: they could not be put there.
+fn shots(g: &mut Game, weapon: usize, zombies: &[(f64, f64, f64)], player: (f64, f64, f64)) -> Option<(i32, Vec<(f64, f64)>)> {
+    g.onslaught.stop();
+    g.onslaught.horde_cap = 0;
+    g.onslaught.update(DT, true, &g.world, player.0, player.1, player.2);
+    g.onslaught.weapon = weapon;
+    for i in 0..zombies.len() {
+        if !g.onslaught.put_zombie(&g.world, onslaught::WALKER, zombies[i].0, zombies[i].1, zombies[i].2) {
+            return None;
+        }
+    }
+    let mut ends = Vec::new();
+    for _i in 0..60 {
+        g.onslaught.tracers.clear();
+        g.onslaught.update(DT, false, &g.world, player.0, player.1, player.2);
+        for k in 0..g.onslaught.tracers.len() {
+            ends.push((g.onslaught.tracers[k].bx, g.onslaught.tracers[k].by));
+        }
+    }
+    Some((g.onslaught.kills, ends))
+}
+
+// The same through the game, for a player who sits in something: the kills.
+fn shots_seated(g: &mut Game, off: (f64, f64)) -> Option<i32> {
+    g.onslaught.stop();
+    g.onslaught.horde_cap = 0;
+    g.update_horde(&input(KEY_O));
+    let (x, y) = (g.ch.x + off.0, g.ch.y + off.1);
+    let z = g.world.footing(x, y);
+    if !g.onslaught.put_zombie(&g.world, onslaught::WALKER, x, y, z) {
+        return None;
+    }
+    for _i in 0..60 {
+        g.update_horde(&input(0));
+    }
+    Some(g.onslaught.kills)
+}
+
+// (kills, shots) of a run of shots(); (-1, 0) if there was none.
+fn tally_shots(s: &Option<(i32, Vec<(f64, f64)>)>) -> (i32, usize) {
+    match s {
+        Some((kills, ends)) => (*kills, ends.len()),
+        None => (-1, 0),
+    }
+}
+
 fn hurts(d: Option<f32>) -> bool {
     match d {
         Some(v) => v > 0.0,
@@ -1296,7 +1343,7 @@ fn free_spot(g: &Game, geo: &Geo) -> Option<(f64, f64)> {
     None
 }
 
-// A zombie's blow needs the same level and nothing in between.
+// A zombie's blow needs the same level and nothing in between; a shot of the automatic weapon needs nothing in between.
 fn check_blows(rep: &mut Report, p: &Pick) {
     let mut g = game_for(p);
     let geo = geo_of(&g, &p.spec);
@@ -1350,6 +1397,59 @@ fn check_blows(rep: &mut Report, p: &Pick) {
     zombie.2 = g.world.footing(zombie.0, zombie.1);
     let doorway = blows(&mut g, zombie, player);
     rep.line(hurts(doorway), &format!("through the open front door it hurts ({:?})", doorway));
+    // the shots
+    let s = tally_shots(&shots(&mut g, 0, &[inside], outside));
+    rep.line(s == (0, 0), &format!("no shot through an outer wall (kills, shots: {:?})", s));
+    let s = tally_shots(&shots(&mut g, 0, &[below], above));
+    rep.line(s == (0, 0), &format!("no shot through a floor ({:?})", s));
+    let s = tally_shots(&shots(&mut g, 0, &[near], open));
+    rep.line(s.0 == 1, &format!("a zombie in the open is shot ({:?})", s));
+    let step = door_point(&geo, &door, 100.0);
+    let mut caller = at(step.0, step.1, 0.0);
+    caller.2 = g.world.footing(caller.0, caller.1);
+    let s = tally_shots(&shots(&mut g, 0, &[caller], player));
+    rep.line(s.0 == 1, &format!("a zombie is shot through the open front door ({:?})", s));
+    // the player outside the wall, a zombie behind it, and one in the open that is farther away
+    let mut stand = at(geo.a0 - 60.0, f, 0.0);
+    stand.2 = g.world.footing(stand.0, stand.1);
+    let ways: [(f64, f64); 8] = [(1.0, 0.0), (0.0, 1.0), (-1.0, 0.0), (0.0, -1.0), (0.7, 0.7), (-0.7, 0.7), (-0.7, -0.7), (0.7, -0.7)];
+    let mut found = None;
+    let mut scratch = Vec::new();
+    for k in 0..ways.len() {
+        let (x, y) = (stand.0 + 150.0 * ways[k].0, stand.1 + 150.0 * ways[k].1);
+        let z = g.world.footing(x, y);
+        if found.is_none() && g.world.sight_blocked([stand.0, stand.1, stand.2 + 42.0], [x, y, z + 42.0], &mut scratch).is_none() {
+            found = Some((k, (x, y, z)));
+        }
+    }
+    let (way, seen) = match found {
+        Some(v) => v,
+        None => {
+            rep.line(false, "a place in the open beside the house");
+            return;
+        }
+    };
+    let r = shots(&mut g, 0, &[inside, seen], stand);
+    let mut astray = 0;
+    if let Some((_kills, ends)) = &r {
+        for k in 0..ends.len() {
+            let (dx, dy) = (ends[k].0 - seen.0, ends[k].1 - seen.1);
+            if dx * dx + dy * dy > 90.0 * 90.0 {
+                astray += 1;
+            }
+        }
+    }
+    let s = tally_shots(&r);
+    rep.line(s.0 == 1 && astray == 0, &format!("the one in sight is shot, not a nearer one behind the wall ({:?}, {} astray)", s, astray));
+    // the rifle goes through two
+    let mut front = at(geo.a0 - 25.0, f, 0.0);
+    front.2 = g.world.footing(front.0, front.1);
+    let s = tally_shots(&shots(&mut g, 2, &[front, inside], stand));
+    rep.line(s.0 == 1, &format!("the rifle does not go on through the wall ({:?})", s));
+    let mut first = (stand.0 + 90.0 * ways[way].0, stand.1 + 90.0 * ways[way].1, 0.0);
+    first.2 = g.world.footing(first.0, first.1);
+    let s = tally_shots(&shots(&mut g, 2, &[first, seen], stand));
+    rep.line(s == (2, 2), &format!("in the open two shots of it kill both ({:?})", s));
     // in a car, which is no cover to its driver
     g.enable_cars();
     for _i in 0..200 {
@@ -1374,11 +1474,13 @@ fn check_blows(rep: &mut Report, p: &Pick) {
             None => (0.0, 0.0),
         };
         let d = (dx * dx + dy * dy).sqrt().max(1.0);
-        blows_seated(&mut g, (dx / d * 45.0, dy / d * 45.0))
+        let hurt = blows_seated(&mut g, (dx / d * 45.0, dy / d * 45.0));
+        (hurt, shots_seated(&mut g, (dx / d * 100.0, dy / d * 100.0)))
     } else {
-        None
+        (None, None)
     };
-    rep.line(hurts(seated), &format!("a driver is still hurt ({:?})", seated));
+    rep.line(hurts(seated.0), &format!("a driver is still hurt ({:?})", seated.0));
+    rep.line(seated.1 == Some(1), &format!("a driver still shoots ({:?})", seated.1));
     // and in the aeroplane that stands, whose middle is well above the ground
     let mut g = new_game(false, true);
     g.go_to_airfield();
@@ -1387,7 +1489,10 @@ fn check_blows(rep: &mut Report, p: &Pick) {
     }
     g.update(&input(KEY_F));
     g.update(&input(0));
-    let pilot = if g.aboard() { blows_seated(&mut g, (45.0, 0.0)) } else { None };
+    let aboard = g.aboard();
+    let pilot = if aboard { blows_seated(&mut g, (45.0, 0.0)) } else { None };
+    let kills = if aboard { shots_seated(&mut g, (100.0, 0.0)) } else { None };
+    rep.line(kills == Some(1), &format!("a pilot on the ground still shoots ({:?})", kills));
     rep.line(hurts(pilot), &format!("a pilot on the ground is still hurt ({:?})", pilot));
 }
 
