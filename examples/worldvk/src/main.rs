@@ -1134,6 +1134,14 @@ fn trace_traffic(game: &Game, frame: u64, every: u64) {
     }
 }
 
+// In a session started from the launcher the mode decides, unless the variable says on or off.
+fn env_or(name: &str, by_mode: bool) -> bool {
+    match std::env::var(name) {
+        Ok(v) => settings::parse_bool(&v).unwrap_or(by_mode),
+        Err(_) => by_mode,
+    }
+}
+
 // `host_streams`: the window loop builds the chunks beyond the 3 x 3 itself, within a time budget (the offscreen path builds a few
 // per frame: no clock, so a run is a function of its input).
 fn new_game(host_streams: bool, settings: Option<&settings::Settings>) -> Game {
@@ -1149,7 +1157,7 @@ fn new_game(host_streams: bool, settings: Option<&settings::Settings>) -> Game {
     if let Some(n) = env_number("FANG_VK_MAXVIEW") {
         max_view = (n as i32).max(world::R_MIN).min(world::R_LIMIT);
     }
-    let relief = if from_launcher { true } else { env_on("FANG_RELIEF") };
+    let relief = if from_launcher { env_or("FANG_RELIEF", true) } else { env_on("FANG_RELIEF") };
     // FANG_AIRFIELD=0: no airfields (key G does nothing); FANG_COLLIDE=0: buildings, trunks and rocks do not stop anyone; FANG_RELIEF=1: the mountain layer (off by default)
     let mut game = Game::with_options(max_view, !env_off("FANG_AIRFIELD"), !env_off("FANG_COLLIDE"), relief);
     // Island mode: on by default in survival; FANG_ISLAND=0 turns it off, FANG_ISLAND=1 or FANG_ISLAND_KM=k turns it on anywhere.
@@ -1228,11 +1236,11 @@ fn new_game(host_streams: bool, settings: Option<&settings::Settings>) -> Game {
         game.world.seed.civic = true;
     }
     // FANG_HOUSES=1: the houses near the camera have rooms one can walk into (worldlib's housewalk.rs)
-    let want_houses = if from_launcher { mode != settings::GameMode::Flight } else { env_on("FANG_HOUSES") };
+    let want_houses = if from_launcher { env_or("FANG_HOUSES", mode != settings::GameMode::Flight) } else { env_on("FANG_HOUSES") };
     if want_houses || game.world.seed.civic {
         game.enable_houses();
     }
-    let want_cars = if from_launcher { mode != settings::GameMode::Flight } else { env_on("FANG_CARS") };
+    let want_cars = if from_launcher { env_or("FANG_CARS", mode != settings::GameMode::Flight) } else { env_on("FANG_CARS") };
     if want_cars {
         game.enable_cars();
     }
@@ -2016,6 +2024,11 @@ fn run_window(width: i32, height: i32, explicit_size: bool) {
     let mut outcome = run_session(&mut window, &mut settings, explicit_size, headless, interactive, sp);
     while outcome == SessionOutcome::ReturnToLauncher {
         window.set_capture(false);
+        // A --window session's sandbox defaults are not the launcher's: take the file's, which the menu has just saved.
+        // With saving off there is no file, and the values in memory stay.
+        if !settings.from_launcher && save_path.is_some() {
+            settings = settings::Settings::for_launcher(interactive);
+        }
         settings.from_launcher = true;
         if !run_launcher_screen(&mut window, &mut settings, headless, sp) {
             break;
@@ -2178,7 +2191,13 @@ fn run_session(
         console.run_preset("heli;give mosin;give garand;give winchester;give ammo308 40", &mut game, &mut scene.day, gpu.look_on());
     }
     if env_on("FANG_MENU_LOG") {
-        eprintln!("worldvk: menu: session open {}", settings.summary());
+        eprintln!(
+            "worldvk: menu: session open {} cars={} houses={} relief={}",
+            settings.summary(),
+            if game.cars.is_some() { 1 } else { 0 },
+            if game.world.houses { 1 } else { 0 },
+            if game.world.relief { 1 } else { 0 }
+        );
     }
     let mut outcome = SessionOutcome::Quit;
     let mut muted: u64 = 0; // keys that were down while the console was open: the game sees them again after they are let go
@@ -2272,7 +2291,7 @@ fn run_session(
             } else {
                 pause_menu.open = true;
                 window.set_capture(false);
-                settings.view_distance = game.world.radius;
+                settings.sync_view(game.world.radius, game.world.rmax);
                 settings.debug_hud = screen.debug;
                 pause_menu.sync_keys(win_keys | held | seg.keys, win_buttons | seg.buttons);
                 if env_on("FANG_MENU_LOG") {
@@ -2283,7 +2302,7 @@ fn run_session(
         if !pause_menu.open && menu_enabled && raw_escape && !swallow_esc && !window_esc {
             pause_menu.open = true;
             window.set_capture(false);
-            settings.view_distance = game.world.radius;
+            settings.sync_view(game.world.radius, game.world.rmax);
             settings.debug_hud = screen.debug;
             pause_menu.sync_keys(win_keys | held | seg.keys, win_buttons | seg.buttons);
             swallow_esc = true;
