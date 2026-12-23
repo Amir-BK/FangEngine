@@ -1,0 +1,332 @@
+// Houses that an edit file removes or places while a life goes on (World::change_edits): a lived-in house taken away under everybody,
+// the player upstairs, searching; and one put down on top of zombies and things. Then a few hundred steps of each.
+
+use fang::host::{KEY_E, KEY_UP};
+use survival::bag::Stack;
+use survival::item;
+use survival::needs::Needs;
+use survival::senses::Mind;
+use worldgen::edits::{chunk_of, Edits};
+use worldgen::terrain::Ctx;
+use worldlib::editfile;
+use worldlib::game::Game;
+use worldlib::housechange::over;
+use worldlib::housewalk::{self, HouseWalk};
+use worldlib::survive_foes::{Zombie, INDOORS, OUTDOORS};
+use worldlib::survive_loot::Ground;
+use worldlib::town::{self, house_centre, placed_spec, HouseSpec};
+
+use crate::doors::quiet;
+use crate::foes::{find, spawn};
+use crate::harness::{frame, input, new_game, survival, survival_mut, Check};
+
+fn parsed(text: &str) -> Edits {
+    match editfile::parse(&format!("world dead-signal grid\n{}\n", text)) {
+        Ok(e) => e,
+        Err(errors) => {
+            println!("FAIL  the check's own edits: {}", errors[0]);
+            std::process::exit(1);
+        }
+    }
+}
+
+// Frames in which the player cannot die and nobody is taken away.
+fn live(g: &mut Game, keys: u64, frames: u32) {
+    for _n in 0..frames {
+        survival_mut(g).needs = Needs::new();
+        survival_mut(g).dead = false;
+        frame(g, &input(keys, 0));
+    }
+}
+
+// The open home of two storeys or more in the chunk of the figure or beside it, in a town the figure is brought to.
+fn home(g: &mut Game) -> Option<HouseSpec> {
+    let towns = g.towns_near();
+    for n in 0..towns.len() {
+        g.teleport(towns[n].1, towns[n].2, 0.0);
+        quiet(g, 0, 400);
+        let (ccx, ccy) = (chunk_of(g.ch.x), chunk_of(g.ch.y));
+        for i in 0..g.world.slots.len() {
+            let c = &g.world.slots[i];
+            for k in 0..c.open.len() {
+                if c.live && (c.cx - ccx).abs() <= 1 && (c.cy - ccy).abs() <= 1 && c.open[k].spec.civic == 0 && c.open[k].storeys >= 2 {
+                    return Some(c.open[k].spec);
+                }
+            }
+        }
+    }
+    None
+}
+
+fn walk_of<'a>(g: &'a Game, s: &HouseSpec) -> Option<&'a HouseWalk> {
+    for i in 0..g.world.slots.len() {
+        for k in 0..g.world.slots[i].open.len() {
+            let h = &g.world.slots[i].open[k];
+            if g.world.slots[i].live && h.spec.lcx == s.lcx && h.spec.lcy == s.lcy {
+                return Some(h);
+            }
+        }
+    }
+    None
+}
+
+// Places on a storey with no wall near, from one corner to the other: (x, y, floor height).
+fn places(g: &Game, s: &HouseSpec, floor: usize) -> Vec<(f64, f64, f64)> {
+    let mut out = Vec::new();
+    if let Some(h) = walk_of(g, s) {
+        let mut a = h.a0 + 30.0;
+        while a < h.a1 - 30.0 {
+            let mut f = h.f0 + 30.0;
+            while f < h.f1 - 30.0 {
+                let free = !h.wall_at(floor, a, f) && !h.wall_at(floor, a - 16.0, f) && !h.wall_at(floor, a + 16.0, f) && !h.wall_at(floor, a, f - 16.0) && !h.wall_at(floor, a, f + 16.0);
+                if free {
+                    let (x, y) = housewalk::to_world(&h.spec, a, f);
+                    out.push((x, y, h.floor_z(floor)));
+                }
+                f += 37.0;
+            }
+            a += 41.0;
+        }
+    }
+    out
+}
+
+fn stands_at(g: &mut Game, p: (f64, f64, f64)) -> bool {
+    g.ch.place(p.0, p.1, 0.0);
+    g.ch.z = p.2;
+    quiet(g, 0, 2);
+    (g.ch.z - p.2).abs() < 2.0
+}
+
+fn resident(g: &mut Game, s: &HouseSpec, p: (f64, f64, f64)) -> u32 {
+    let id = spawn(g, p.0, p.1, 0.0, Mind::Idle, false);
+    let list = &mut survival_mut(g).foes.list;
+    for i in 0..list.len() {
+        if list[i].id == id {
+            let z = &mut list[i];
+            z.z = p.2;
+            z.resident = true;
+            z.inside = INDOORS;
+            z.lot_x = s.lcx;
+            z.lot_y = s.lcy;
+        }
+    }
+    id
+}
+
+fn kill(g: &mut Game, id: u32) {
+    let w = &g.world;
+    if let Some(sv) = &mut g.survival {
+        for i in 0..sv.foes.list.len() {
+            if sv.foes.list[i].id == id {
+                let (x, y) = (sv.foes.list[i].x, sv.foes.list[i].y);
+                sv.hurt_zombie(w, i, 100000.0, false, x + 30.0, y, 0.0, 0.0);
+            }
+        }
+    }
+}
+
+fn drop_at(g: &mut Game, p: (f64, f64, f64), count: u16) {
+    survival_mut(g).loot.ground.push(Ground { x: p.0, y: p.1, z: p.2, stack: Stack { item: item::SCRAP, count: count } });
+}
+
+fn things(g: &Game, count: u16) -> Option<(f64, f64, f64)> {
+    let list = &survival(g).loot.ground;
+    for i in 0..list.len() {
+        if list[i].stack.item == item::SCRAP && list[i].stack.count == count {
+            return Some((list[i].x, list[i].y, list[i].z));
+        }
+    }
+    None
+}
+
+// Whoever is inside a house is inside one that stands.
+fn homeless(g: &mut Game) -> usize {
+    let mut all: Vec<Zombie> = Vec::new();
+    survival(g).foes.waiting(&mut all);
+    for i in 0..survival(g).foes.list.len() {
+        all.push(survival(g).foes.list[i]);
+    }
+    let mut n = 0;
+    for z in all.iter() {
+        if z.inside == OUTDOORS {
+            continue;
+        }
+        let (cx, cy) = (chunk_of(z.lot_x), chunk_of(z.lot_y));
+        let seed = g.world.seed;
+        let ctx = Ctx::new(&seed, &mut g.world.cache, cx, cy);
+        let mut listed = Vec::new();
+        town::houses(&ctx, cx, cy, 0.0, &mut listed);
+        n += !listed.iter().any(|h| h.0.lcx == z.lot_x && h.0.lcy == z.lot_y) as usize;
+    }
+    n
+}
+
+fn on_ground(g: &Game, p: (f64, f64, f64)) -> bool {
+    (p.2 - g.world.footing(p.0, p.1)).abs() < 3.0
+}
+
+// The player upstairs beside a cupboard or bed that E searches.
+fn searching(g: &mut Game, s: &HouseSpec) -> bool {
+    let near = places(g, s, 1);
+    for n in 0..near.len() {
+        if !stands_at(g, near[n]) {
+            continue;
+        }
+        for turn in 0..8 {
+            g.boom.yaw = (turn as f32) * 0.785;
+            g.ch.yaw = g.boom.yaw;
+            live(g, 0, 1);
+            live(g, KEY_E, 1);
+            if survival(g).loot.search.is_some() {
+                return true;
+            }
+            live(g, 0, 1);
+        }
+    }
+    false
+}
+
+fn taken_away(c: &mut Check) {
+    let mut g = new_game();
+    let s = match home(&mut g) {
+        Some(s) => s,
+        None => {
+            c.line(false, "an open home of two storeys");
+            return;
+        }
+    };
+    let searched = searching(&mut g, &s);
+    let (low, high) = (places(&g, &s, 0), places(&g, &s, 1));
+    if low.len() < 3 || high.len() < 3 {
+        c.line(false, "room on both floors of the home");
+        return;
+    }
+    survival_mut(&mut g).foes.list.clear();
+    let down = resident(&mut g, &s, low[0]);
+    let up = resident(&mut g, &s, high[high.len() - 1]);
+    let dead = resident(&mut g, &s, high[high.len() / 2]);
+    kill(&mut g, dead);
+    drop_at(&mut g, low[low.len() / 2], 91);
+    drop_at(&mut g, high[0], 92);
+    live(&mut g, 0, 90);
+    let floor = high[0].2;
+    let upstairs = searched && (g.ch.z - floor).abs() < 2.0 && survival(&g).loot.search.is_some();
+    let (mx, my) = house_centre(&s);
+    let line = format!("remove house {} {} within 1500", mx.round(), my.round());
+    g.world.change_edits(parsed(&line));
+    live(&mut g, 0, 1);
+    let ended = survival(&g).loot.search.is_none() && survival(&g).loot.container.is_none();
+    live(&mut g, 0, 300);
+    let fell = !g.world.indoors(g.ch.x, g.ch.y, g.ch.z + 30.0) && (g.ch.z - g.world.footing(g.ch.x, g.ch.y)).abs() < 3.0;
+    c.line(upstairs && ended && fell, "the home is removed under a player who searches upstairs: the search ends and he is on the ground");
+    let out = |g: &Game, id: u32| match find(g, id) {
+        Some(z) => z.inside == OUTDOORS && z.resident && z.z < floor - 40.0,
+        None => false,
+    };
+    c.line(out(&g, down) && out(&g, up), "its residents, from both floors, are out of doors on the ground");
+    c.line(homeless(&mut g) == 0, "nobody lives or waits in a house that is not there");
+    let a = things(&g, 91);
+    let b = things(&g, 92);
+    let lie = a.map_or(false, |p| on_ground(&g, p)) && b.map_or(false, |p| on_ground(&g, p));
+    let mut body = false;
+    let dolls = &survival(&g).foes.dolls;
+    for i in 0..dolls.len() {
+        if dolls[i].id == dead {
+            body = dolls[i].z - g.world.footing(dolls[i].x, dolls[i].y) < 40.0;
+        }
+    }
+    c.line(lie && body, "what lay on its floors lies on the ground, the dead one too");
+    let from = (g.ch.x, g.ch.y);
+    let mut walked = false;
+    for turn in 0..4 {
+        g.boom.yaw = (turn as f32) * 1.571;
+        live(&mut g, KEY_UP, 60);
+        walked = walked || (g.ch.x - from.0).abs() + (g.ch.y - from.1).abs() > 60.0;
+    }
+    c.line(walked, "and the player walks off");
+    g.world.change_edits(Edits::none());
+    live(&mut g, 0, 300);
+    c.line(walk_of(&g, &s).is_some() && homeless(&mut g) == 0, "the line undone, the home stands again");
+}
+
+fn put_down(c: &mut Check) {
+    let mut g = new_game();
+    quiet(&mut g, 0, 400);
+    survival_mut(&mut g).foes.list.clear();
+    // a spot a little way off, on open ground
+    let mut at = None;
+    for k in 0..32 {
+        let a = (k as f32) * 0.196;
+        let x = (g.ch.x + 700.0 * (fang::math::cos(a) as f64)).round();
+        let y = (g.ch.y + 700.0 * (fang::math::sin(a) as f64)).round();
+        let seed = g.world.seed;
+        let ctx = Ctx::new(&seed, &mut g.world.cache, chunk_of(x), chunk_of(y));
+        if at.is_none() && ctx.road_near(x, y) > 150.0 && ctx.water_dist(x, y) > 800.0 && !g.world.indoors(x, y, g.world.footing(x, y) + 30.0) {
+            at = Some((x, y));
+        }
+    }
+    let (x, y) = match at {
+        Some(v) => v,
+        None => {
+            c.line(false, "open ground for a house near the start");
+            return;
+        }
+    };
+    let line = format!("place house large {} {} turn 40 storeys 2", x, y);
+    let spec = placed_spec(&parsed(&line).places[0], 0.0);
+    let mut ids = Vec::new();
+    let mut spots = Vec::new();
+    for j in 0..3 {
+        for i in 0..4 {
+            let p = housewalk::to_world(&spec, spec.w * ((i as f64) * 0.3 - 0.45), spec.front_b - spec.d * (0.05 + (j as f64) * 0.45));
+            spots.push((p.0, p.1, g.world.footing(p.0, p.1)));
+        }
+    }
+    for n in 0..spots.len() {
+        ids.push(spawn(&mut g, spots[n].0, spots[n].1, 0.0, Mind::Idle, false));
+    }
+    let dead = ids[5];
+    kill(&mut g, dead);
+    for n in 0..4 {
+        drop_at(&mut g, spots[n * 3], 93 + n as u16);
+    }
+    live(&mut g, 0, 60);
+    g.world.change_edits(parsed(&line));
+    live(&mut g, 0, 120);
+    let mut inside = 0;
+    for n in 0..ids.len() {
+        if let Some(z) = find(&g, ids[n]) {
+            // (a body may lie where it fell, but for the dead one, which is moved as the rest)
+            inside += over(&spec, z.x, z.y, 0.0) as usize;
+        }
+    }
+    let mut things_in = 0;
+    for n in 0..4 {
+        things_in += things(&g, 93 + n).map_or(1, |p| over(&spec, p.0, p.1, 0.0) as usize);
+    }
+    let mut body = false;
+    let dolls = &survival(&g).foes.dolls;
+    for i in 0..dolls.len() {
+        if dolls[i].id == dead {
+            body = !over(&spec, dolls[i].x, dolls[i].y, 0.0);
+        }
+    }
+    let there = walk_of(&g, &spec).is_some();
+    c.line(there && inside == 0 && things_in == 0 && body, "a house is put down on zombies, a dead one and things: it stands, with rooms, and none of them is in it");
+    live(&mut g, 0, 300);
+    let mut walls = 0;
+    for n in 0..survival(&g).foes.list.len() {
+        let z = survival(&g).foes.list[n];
+        walls += crate::foes::in_a_wall(&g, z.x, z.y, z.z) as usize;
+    }
+    c.line(walls == 0, "300 steps on, nobody is in a wall");
+    g.world.change_edits(Edits::none());
+    live(&mut g, 0, 300);
+    c.line(walk_of(&g, &spec).is_none() && homeless(&mut g) == 0, "and the line undone, it is gone again");
+}
+
+pub fn run(c: &mut Check) {
+    taken_away(c);
+    put_down(c);
+}

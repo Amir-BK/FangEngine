@@ -8,6 +8,7 @@ use worldgen::edits::{self, chunk_of, Edits, Place};
 use worldgen::hash::Seed;
 use worldgen::roads::ROAD_HALF;
 use worldgen::terrain::{house_level, pad_distance, Ctx, HOUSE_BANK, HOUSE_ROUND, STOREY};
+use worldlib::airfield;
 use worldlib::character::Boom;
 use worldlib::chunk::{surf, Chunk};
 use worldlib::doors::Doors;
@@ -18,6 +19,7 @@ use worldlib::farmap::FarBaker;
 use worldlib::game::Game;
 use worldlib::housewalk::{self, HouseWalk, PlanSlot, GROUND_UP};
 use worldlib::shapes::SCALE;
+use worldlib::sites;
 use worldlib::town::{self, house_centre, placed_spec};
 use worldlib::townprops;
 use worldlib::world::World;
@@ -840,6 +842,54 @@ fn warned(t: &mut Tally, w: &mut World) {
         }
     }
     t.check(water.contains("in water"), "in water");
+
+    // the hangar and the control tower stay, as houses do; a garden shed is dressing, and goes
+    let mut built = Vec::new();
+    for ring in 0..40 {
+        for k in 0..(8 * ring + 1) {
+            let (cx, cy) = match k * 4 / (8 * ring + 1) {
+                0 => (-ring + k % (2 * ring + 1), -ring),
+                1 => (ring, -ring + k % (2 * ring + 1)),
+                2 => (ring - k % (2 * ring + 1), ring),
+                _ => (-ring, ring - k % (2 * ring + 1)),
+            };
+            let ctx = Ctx::new(&seed, &mut w.cache, cx, cy);
+            if built.len() < 2 {
+                airfield::add_lots(&ctx, cx, cy, &mut built);
+            }
+        }
+        if built.len() >= 2 {
+            break;
+        }
+    }
+    let mut both = built.len() >= 2;
+    for h in built.iter() {
+        let (hx, hy) = house_centre(h);
+        both = both && said(w, &line_of(0, hx.round(), hy.round(), 0.0, "")).contains("on another house");
+    }
+    t.check(both && built.iter().any(|h| h.civic == sites::HANGAR) && built.iter().any(|h| h.civic == sites::CONTROL), "on the hangar, and on the control tower");
+    // a shed with no house under the one that is put on it
+    let mut alone = None;
+    for ring in 0..12 {
+        for cy in -ring..(ring + 1) {
+            for cx in -ring..(ring + 1) {
+                if alone.is_some() {
+                    continue;
+                }
+                for q in things::props_of(w, cx, cy).iter() {
+                    let ctx = Ctx::new(&seed, &mut w.cache, cx, cy);
+                    if alone.is_none() && q.kind == townprops::PROP_SHED && !crowded(&ctx, q.x.round(), q.y.round(), 100.0) {
+                        alone = Some((q.x.round(), q.y.round()));
+                    }
+                }
+            }
+        }
+    }
+    let on_shed = match alone {
+        Some((sx, sy)) => said(w, &line_of(0, sx, sy, 0.0, "")),
+        None => String::from("no shed"),
+    };
+    t.check(alone.is_some() && !on_shed.contains("house"), &format!("on a garden shed: {}", if on_shed.is_empty() { "nothing to warn of" } else { &on_shed }));
 }
 
 pub fn run(t: &mut Tally, baker: &FarBaker) {

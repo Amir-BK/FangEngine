@@ -140,6 +140,7 @@ pub struct World {
     pub edits: Edits,      // the edit file's (worldgen::edits); `cache.edits` has them only in the world they are for
     pub edits_stamp: u32,  // goes up whenever `edits` is replaced: what is kept of the old world asks `touched` since the number it has
     log: Vec<(u32, [f64; 4])>, // the rectangles each of those changes reaches, with the number it made
+    house_log: Vec<(u32, [f64; 4])>, // and those of them that a line of a house reaches
     made: u32,             // chunks built, ever: the number the last one got (Chunk::made)
 }
 
@@ -155,7 +156,7 @@ impl World {
         for _i in 0..(w * w) {
             slots.push(Chunk::empty());
         }
-        let mut world = World { seed: Seed::new(names), seed_idx: 0, live: 0, cache: Cache::new(), look: Look::new(), pal: Pal::new(), slots: slots, radius: R_DEFAULT, rmax: rm, w: w, detail: DETAIL_ALL, organic: false, collide: true, airfield: true, relief: false, island: 0, built_detail: 0, built_far: 0, epoch: 0, houses: false, plans: Vec::new(), doors: Doors::none(), eye_cx: 0, eye_cy: 0, plans_made: 0, interiors_built: 0, house_tris_built: 0, edits: Edits::none(), edits_stamp: 0, log: Vec::new(), made: 0 };
+        let mut world = World { seed: Seed::new(names), seed_idx: 0, live: 0, cache: Cache::new(), look: Look::new(), pal: Pal::new(), slots: slots, radius: R_DEFAULT, rmax: rm, w: w, detail: DETAIL_ALL, organic: false, collide: true, airfield: true, relief: false, island: 0, built_detail: 0, built_far: 0, epoch: 0, houses: false, plans: Vec::new(), doors: Doors::none(), eye_cx: 0, eye_cy: 0, plans_made: 0, interiors_built: 0, house_tris_built: 0, edits: Edits::none(), edits_stamp: 0, log: Vec::new(), house_log: Vec::new(), made: 0 };
         world.cache.air.on = true;
         world
     }
@@ -230,8 +231,22 @@ impl World {
         changed(&of_houses(&old.0), &of_houses(&new.0), &mut homes);
         changed(&of_houses(&old.1), &of_houses(&new.1), &mut homes);
         if homes.len() > 0 {
+            for i in 0..homes.len() {
+                self.house_log.push((self.edits_stamp, homes[i]));
+            }
             self.forget_houses(HouseChange::new(was, homes));
         }
+    }
+
+    // Where houses may have changed since `edits_stamp` was `since`: the rectangles, none if no line of a house changed.
+    pub fn houses_changed_since(&self, since: u32) -> Vec<[f64; 4]> {
+        let mut out = Vec::new();
+        for i in 0..self.house_log.len() {
+            if self.house_log[i].0 > since {
+                out.push(self.house_log[i].1);
+            }
+        }
+        out
     }
 
     // What is kept under the name of a house that a line changed goes: its plan and its door records. An untouched house keeps both.

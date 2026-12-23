@@ -559,7 +559,7 @@ fn check_walls(c: &mut Check) {
 }
 
 // Is the point in a wall of an open house, and in none of its doorways?
-fn in_a_wall(g: &Game, x: f64, y: f64, z: f64) -> bool {
+pub fn in_a_wall(g: &Game, x: f64, y: f64, z: f64) -> bool {
     for i in 0..g.world.slots.len() {
         let chunk = &g.world.slots[i];
         for k in 0..chunk.open.len() {

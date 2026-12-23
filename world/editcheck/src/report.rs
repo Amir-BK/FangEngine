@@ -3,6 +3,8 @@
 use worldgen::edits::{self, chunk_of, Edits, Place};
 use worldgen::organic_rng::{js_cos, js_sin};
 use worldgen::outposts::NUCLEAR;
+use worldgen::terrain::Ctx;
+use worldlib::airfield;
 use worldlib::cardrive::{HALF_LENGTH, HALF_WIDTH};
 use worldlib::chunk::{surf, LIFT_N, WATER_Y};
 use worldlib::editfile;
@@ -199,7 +201,16 @@ pub fn house_trouble(w: &mut World, chunks: &mut Chunks, e: &Edits, p: &Place) -
         house = house || cross(&here, &Rect { x: o.x, y: o.y, ux: o.ux, uy: o.uy, hu: o.hu, hv: o.hv });
         name = name || (o.lot_x == p.x && o.lot_y == p.y);
     }
-    let posts = things::outpost_houses(w, p.x, p.y, 0.0);
+    let mut posts = things::outpost_houses(w, p.x, p.y, 0.0);
+    // and an airfield's hangar and control tower, which stay too and which the listed chunk does not name
+    let seed = w.seed;
+    for cy in -2..3 {
+        for cx in -2..3 {
+            let (cx, cy) = (chunk_of(p.x) + cx, chunk_of(p.y) + cy);
+            let ctx = Ctx::new(&seed, &mut w.cache, cx, cy);
+            airfield::add_lots(&ctx, cx, cy, &mut posts);
+        }
+    }
     for i in 0..posts.len() {
         house = house || cross(&here, &seeded(&posts[i]));
     }

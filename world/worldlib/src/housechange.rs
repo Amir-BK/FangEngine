@@ -101,13 +101,13 @@ impl HouseChange {
         self.looked.len() - 1
     }
 
-    // Is the house named (x, y) another one than it was, or gone, or new?
+    // Is the house named (x, y) another one than it was, or gone, or new? (To the unit, as searches keep a name.)
     pub fn renamed(&mut self, world: &mut World, x: f64, y: f64) -> bool {
         if !self.touches([x, y, x, y]) {
             return false;
         }
         let i = self.look(world, chunk_of(x), chunk_of(y));
-        let at = |s: &HouseSpec| s.lcx == x && s.lcy == y;
+        let at = |s: &HouseSpec| s.lcx.floor() == x.floor() && s.lcy.floor() == y.floor();
         self.looked[i].gone.iter().any(|s| at(s)) || self.looked[i].come.iter().any(|s| at(s))
     }
 

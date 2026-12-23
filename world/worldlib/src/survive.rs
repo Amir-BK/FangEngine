@@ -13,12 +13,14 @@ use survival::bag::{Bag, Stack};
 use survival::item;
 use survival::needs::{Consumed, Exertion, Needs};
 use survival::weapon;
+use worldgen::edits::Edits;
 
 use crate::cars::Cars;
 use crate::character::{Boom, Character};
 use crate::clock::Clock;
 use crate::flight::Flight;
 use crate::game::Cam;
+use crate::housechange::HouseChange;
 use crate::obstacle::Obstacle;
 use crate::onslaught::{Figure, Onslaught, Tracer};
 use crate::ragdoll::Doll;
@@ -176,6 +178,11 @@ pub struct Survival {
     actions: Vec<Action>,
     prev_keys: u64,
     prev_buttons: u8,
+    // the houses as this life has taken them in: World::edits_stamp then and the edits, and the stamp whose changes have ended
+    // the searches (follow_houses)
+    houses_seen: u32,
+    houses_looked: u32,
+    edits_seen: Edits,
 }
 
 fn distance(a: [f64; 3], b: [f64; 3]) -> f64 {
@@ -216,6 +223,9 @@ impl Survival {
             actions: Vec::new(),
             prev_keys: 0,
             prev_buttons: 0,
+            houses_seen: world.edits_stamp,
+            houses_looked: world.edits_stamp,
+            edits_seen: world.cache.edits.clone(),
         }
     }
 
@@ -316,6 +326,7 @@ impl Survival {
         let aim = self.aim(world, cam, ch);
         let s = Step { dt: dt, keys: keys, aim: aim, crowd: crowd, cars: cars, flight: flight };
         world.step_doors(dt);
+        self.follow_houses(world);
         self.foes_step(&s, world, ch, boom);
         self.knock_doors(world);
         self.door = None;
@@ -339,6 +350,35 @@ impl Survival {
         }
         // last, so that whoever was hit in this step is already falling in this frame's picture
         self.foes_dolls(&s, world);
+    }
+
+    // An edit file's houses may be placed, changed and removed while this life goes on (World::change_edits). The searches of a
+    // changed house's furniture end at once; the rest waits until the chunks in view are built again, since what stands where is read
+    // from them. Then: residents of a changed house are out of doors, where they are; nobody and nothing is left in a new one's way; and
+    // what was on a floor that is gone is on the ground. Residents already drawn for a chunk stay as drawn; a chunk drawn later counts
+    // the houses that are there then. (The player falls by Game::update, which holds nobody up.)
+    fn follow_houses(&mut self, world: &mut World) {
+        if world.edits_stamp == self.houses_seen {
+            return;
+        }
+        let regions = world.houses_changed_since(self.houses_seen);
+        if regions.len() == 0 {
+            self.houses_seen = world.edits_stamp;
+            self.houses_looked = world.edits_stamp;
+            return;
+        }
+        let mut change = HouseChange::new(self.edits_seen.clone(), regions);
+        if world.edits_stamp != self.houses_looked {
+            self.houses_looked = world.edits_stamp;
+            self.end_searches(world, &mut change);
+        }
+        if world.rebuilding((self.player.x / 1000.0).floor() as i32, (self.player.y / 1000.0).floor() as i32) {
+            return;
+        }
+        self.foes.follow_houses(world, &mut change);
+        self.loot_follow_houses(world, &mut change);
+        self.houses_seen = world.edits_stamp;
+        self.edits_seen = world.cache.edits.clone();
     }
 
     // The keys this file answers: C sneak, I bag, X drop, 1 to 9 the hotbar.
