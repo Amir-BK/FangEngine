@@ -45,7 +45,7 @@ With the sound on (`FANG_VK_SOUND=1`) and weather on. Everything is synthesised 
   At most three ring at once; of four the quietest is left out, and the log says so.
 - **Thunder is kept in `Skies`** (`claps`), on the weather's own clock: a pause holds back what is still on its way, and the same strike always gives the same thunder.
   The menu and the F8 question both stop that clock: a thunder due meanwhile comes after them, one that already rings rings out, and rain and wind go on sounding.
-- **In the browser** it is the same mixer and the same patches; a whole storm costs about 1.5% of a core there. The page keeps 80 ms of sound, so below about 12 frames a second any sound has gaps, this one too.
+- **In the browser** it is the same mixer and the same patches; mixing everything in a storm takes about 1.5% of a core there, 0.6% without weather. The page keeps 80 ms of sound, so below about 12 frames a second any sound has gaps, this one too.
 - **Height**: no drop is heard landing from 120 m above the ground on, only those on the roof of the cockpit; above the clouds there is no rain and no snow.
 
 ## Not in these slices
