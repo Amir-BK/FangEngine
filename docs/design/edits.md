@@ -362,8 +362,8 @@ Slice B, `place house` in the file. What differs from the design above, or was n
   `Obstacle`. It has no garden, path, drive or porch lamp: those grow from lots. Outside, only which windows are lit still comes from the place (`nightlights::at_home`).
 - **Ground.** `Ctx::ground` is the seed's ground (`Ctx::seed_ground`, which also says a level for any place of the context's chunk) plus the term above. Levels are found by `terrain::house_level` and kept in
   `Cache::levels`, which `World` empties whenever it drops every chunk (a new file, seed, layout and the like); an edit made while playing keeps them. Where the banks of two placed houses meet, each keeps its own level under itself. Where a footprint reaches a lot's
-  plot or bank, the plot wins, and the ground there is not level. The road's distance is read up to the chunk's far border (`Ctx::road_to_edge`), not by `road_near`, which answers there with the node before
-  the last: two chunks would give a bank two heights along their border. The mesh has a node every 100 units, so right beside a wall on a slope it can be a little off (0.4 in the check), far below the floor.
+  plot or bank, the plot wins, and the ground there is not level. The road's distance (`Ctx::road_near`) holds right up to the chunk's far border:
+  else two chunks would give a bank two heights along the border they share, and the ground two colours. The mesh has a node every 100 units, so right beside a wall on a slope it can be a little off (0.4 in the check), far below the floor.
 - **What stood there.** Besides `Edits::gone`, what the chunk judges by the ground's height (water, the tree line) is judged by the seed's mesh (`Ctx::seed_hn`), so that a bank takes nothing. A house's box keeps bushes 45 off on each
   side, so one a little past the 40 goes too (up to 64 away off a corner), and the check's count leaves it out. A fence piece or a wire whose own place is outside stays, though it reaches in.
 - **The check** says `adds 1, and N things that stood there go` (`adds 1` when none did) and warns: on a road, in water, on ground that differs by more than 60 under it, on another house (the seed's, an
