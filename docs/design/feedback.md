@@ -19,7 +19,7 @@ Three rules decide what is left open below:
 | 1 | Tape: record a windowed session of `worldvk`, play it again hidden, equal fingerprints | built, see "As built: step 1" |
 | 2 | Report key in the game (pointer, one line of text, screenshot, the frame log), `tools/report.sh` (list, show, replay) | built, see "As built: step 2" |
 | 3 | The same for rattlib programs; a failed `check` or `expect` files a report by itself; agents file trouble with the engine's API and pages | built, see "As built: step 3" |
-| 4 | Search the commits for the one that broke it, shorten a tape to what matters, a clip before and after the fix | |
+| 4 | Search the commits for the one that broke it, shorten a tape to what matters, a clip before and after the fix | built, see "As built: step 4" |
 
 ## What enters the game
 
@@ -178,6 +178,50 @@ What stops an agent is often not a game but the library or its page: a call that
 `tape.sh play FILE` tells it by its first line. It refuses a file with a `shot` step (a tape writes nothing), and passes `--until` and `--shot`. Exit status as for worldvk:
 0 the same (or, where there is no `same` step, played), 1 different, 2 cannot play, 3 died in the same frame as the session, 4 died elsewhere. A failed check in it is not "different".
 
+## Step 4: which commit, what matters, before and after
+
+Three more words of `tools/report.sh`. Each takes a report (`R3`), a session (`S12`) or a file, works on Linux (from Git Bash through `tools/wsl.sh`) on a copy, and writes what
+it found into the report's log or folder.
+
+### The question
+
+All three play a session on a build and ask whether *it* is there. What *it* is:
+
+| Question | There is | Default for |
+|---|---|---|
+| `check="..."`, `expect="..."` | a `fail` line of that check or expect | a report that has `failed` |
+| died | the program dies, by a panic in the same source file (shortening: at the same line) | a session that ends in a death |
+| `--says REGEX` | a line of the replay's text matches (`survival ... hp 0`, `state frame=... x=`) | |
+| `--changed` | the replay is no longer the recorded run | |
+| `--ask COMMAND` | the command ends with 1. 0: it is not; anything else: cannot say. It gets `PROGRAM`, `SESSION` and `FRAME` | |
+
+What a tester wrote is not a question a machine can ask: whoever works on such a report puts it as one of the last three. A build that does not compile, does not know the
+session's steps or has no such state value *cannot say*; that is never taken for yes or no.
+
+### `search`: the commit that broke it
+
+`report.sh search R3 [--from COMMIT] [--to COMMIT] [--fixed]` finds the first commit in which it is there; with `--fixed` the first after the report in which it is gone.
+
+- **From** the oldest commit that can play the session (the one that brought tapes, sessions or the program), **to** the report's own. Both ends are played first, so a fault that was always there is said to be that.
+- **Along the first parents**, then into the branch of the merge that is found, and so on down. A merge whose sides both do without it is itself the answer.
+- Commits are taken out of git into scratch folders on the Linux file system and built with their own build scripts, three at a time. No checkout and no branch is touched.
+- A program is kept (`~/.cache/fang/programs`) under a hash of the sources it is made from, so commits that change only pages or tools cost nothing.
+- A program is played in this checkout: a file it loads is today's.
+
+### `shorten`: what matters
+
+`report.sh shorten R3 [--minutes N]` leaves out what is not needed for it to be there: what comes after, then frames, then keys, mouse and time steps, in halves, quarters and so on down
+to one, trying several at a time. For a rattlib session the result is a script to read and keep (`right 12`, `space`, `expect coins 5`), with `tick` only if the times matter. For a tape
+of the world also what was typed, the edits and the switches; the chunks that were built in a frame left out are built in the next, so that the world is there all the same. It is always
+played once more at the end, and lies beside the report as `short.txt` or `short.tape`.
+
+### `clip`: before and after
+
+`report.sh clip R3 [--before COMMIT] [--after COMMIT]` plays the last two seconds up to the report's frame on both builds (default: the report's, and the one that fixed it or this checkout's
+commit) and writes `sheet.png` for agents, who see one picture at a time (six moments: before, after, and what differs), and `clip.png` for people, both sides moving (an animated PNG; browsers play it).
+A build of the world older than `FANG_VK_CAPTURE_LAST` gives one
+picture a replay: then both sides show the same six moments.
+
 ## As built: step 1
 
 - `FANG_TAPE=FILE` records a session of `worldvk`'s window (`tools\survive.cmd "FANG_TAPE=build\my.tape"`); without it nothing is written.
@@ -229,3 +273,26 @@ What stops an agent is often not a game but the library or its page: a call that
 - **Size:** about 28 bytes a frame.
 - **Limits.** Sounds that are playing go on while the form is open. A replay's picture has the program's own size, not the window's. The sound is not compared.
 - **Not shown:** a person at a visible window, hours of play, the cost of recording a frame, and a window's session recorded on Linux.
+
+## As built: step 4
+
+`tools/report.sh search`, `shorten` and `clip`, on `tools/feedback/`: `session.py` (programs of any commit, the question), `search.py`, `shorten.py` and `frames.py` run on Linux
+with Python's own library, `clip.mjs` joins the pictures with node. Checked by `tools/check-search.sh` (a made-up history with merges, a commit that does not build and one that
+kills the game) and `tools/check-clip.sh`.
+
+- **On this repository's own history** `search --changed` was asked since when a night on foot recorded in `1832edc` is another run: 9 replays among 99 commits, a minute and a half. It
+  found the merge that joined the trees with the tapes, said that it is unsure, and listed the commits before it that cannot play a tape, "Forests are part of the richer look: on by
+  default" among them. `clip` between `1832edc` and that day's `HEAD` showed the same: nothing differed but the trees. Between the builds before and after the zombies learned to
+  call each other it shows them, and nothing else, in other places.
+- **When it is unsure it says so** (`unsure: ...`, and `maybe-broken-by` in the report's log): commits or a merged side that cannot say, a side that had the answer since before it
+  branched off, a check whose words are not in the sources as they are. A commit whose sources lack the check cannot say, so the one that adds a check is not blamed for what it finds.
+- **Time:** a build of the world 9 s, of a rattlib game 2 s, each once; a replay of the world 10 s, nearly all of it the start of its graphics; of a rattlib game well under a second.
+- **`shorten`** made 6 frames of 206 and 13 of 213 (two crashes typed into the console: the frames are the typing), each in the 4 minutes it takes at most by itself (and a little for the last tries), and in the check 51 of 400 in a rattlib session, written as `right 50`, `right+space 1`.
+- **`shorten` and `expect`:** one that fails without doing anything as well (`expect coins 1` with no coin taken) has to go on getting the same value; otherwise nothing would be left.
+- **Limits on time:** one build or replay is ended after 5 minutes and cannot say; a session of more than 400000 frames is refused; stopping the tool ends what it started.
+- **`clip` pairs the frames by number.** A side that ended earlier (it died) holds its last picture under a dark bar.
+- **What a report says never reaches a shell**: the words go to Linux through a file, and are only compared.
+- **Limits.** A search goes back only to the commits that can play the session: tapes and sessions are from 23 December 2026. A merge of a branch older than that is named as a
+  whole. It takes for granted that a fault, once there, stays; one that came and went is found at one of its comings. A tape of the world made on another build can lead somewhere else, so
+  a question about a place (`--says`) may be answered *no* because the player never got there: `clip` shows whether they did.
+- **Not shown:** a report by a person taken through all three; a search for a crash in the graphics driver.

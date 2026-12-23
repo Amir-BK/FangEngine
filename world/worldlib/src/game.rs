@@ -1436,7 +1436,7 @@ impl Game {
             }
         }
         if self.in_helicopter() {
-            push_label(out, 8 * s, height - 12 * s, s, "W/S A/D CYCLIC  Q/E PEDALS  SHIFT/CTRL COLLECTIVE  B AUTO-HOVER  V VIEW  F EXIT");
+            push_label(out, 8 * s, height - 12 * s, s, "W/S A/D CYCLIC  Q/E PEDALS  SHIFT/CTRL CLIMB, SINK (STAYS SET)  B AUTO-HOVER  V VIEW  F EXIT");
         } else if aboard {
             push_label(out, 8 * s, height - 12 * s, s, "W/S PITCH  A/D ROLL  Q/E RUDDER  SHIFT/CTRL THROTTLE  SPACE BRAKES  R FLAPS  V VIEW  B ASSIST  F EXIT");
         } else if driving {
