@@ -51,7 +51,7 @@ fn key_bit(code: u8) -> u64 {
         21 | 35 => KEY_MORE,
         // O: the onslaught mode
         32 => KEY_O,
-        // T: organic towns on / off
+        // T: free
         28 => KEY_T,
         // protocol v2: F, G, R, V, B; the number keys 1 to 4; Tab, PageUp, PageDown; comma, period
         41 => KEY_F,

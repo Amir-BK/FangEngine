@@ -67,7 +67,7 @@ fn key_bit(vk: usize) -> u64 {
         VK_OEM_PLUS | VK_OEM_6 => KEY_MORE,
         // O: the onslaught mode
         0x4F => KEY_O,
-        // T: organic towns on / off
+        // T: free
         0x54 => KEY_T,
         // protocol v2: F, G, R, V, B; the number keys 1 to 4; Tab, PageUp, PageDown; comma, period
         0x46 => KEY_F,
