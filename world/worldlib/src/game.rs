@@ -51,6 +51,7 @@ use crate::chunk::WATER_Y;
 use crate::flight::{self, Flight, PlaneView, GU};
 use crate::obstacle::Obstacle;
 use crate::onslaught::{self, Onslaught};
+use crate::skies::Skies;
 use crate::survive::{Gait, Survival};
 use crate::traffic::{PlayerAt, Traffic, TrafficView};
 use crate::world::{self, World};
@@ -142,6 +143,7 @@ pub struct Game {
     pub flight: Option<Flight>, // the aeroplane (flight.rs); present when the world has airfields
     pub cars: Option<Cars>,     // the cars (cars.rs); present with FANG_CARS=1 (enable_cars)
     pub traffic: Option<Traffic>, // the other aeroplanes (traffic.rs); None unless set_traffic asked for some
+    pub skies: Option<Skies>,     // the weather (skies.rs); None unless a host asks for it (FANG_WEATHER)
     pub editor: Editor,           // the edit file as the console changes it (editor.rs)
     island_choice: Option<u32>,   // explicit host choice for island radius (None lets enable_survival default it on)
     pub pointer: Pointer,         // edit mode: aim and click (pointer.rs); off until F2
@@ -204,6 +206,7 @@ impl Game {
             flight: flight,
             cars: None,
             traffic: None,
+            skies: None,
             editor: Editor::new(),
             island_choice: None,
             pointer: Pointer::new(),
@@ -1239,6 +1242,25 @@ impl Game {
         self.ground = ground;
         self.speed_now = speed_now;
         self.update_traffic(dt);
+        self.update_skies(dtd);
+    }
+
+    // The weather moves on. In survival rain hides and drowns out the player.
+    fn update_skies(&mut self, dt: f64) {
+        if let Some(k) = self.skies.as_mut() {
+            if k.of_another(&self.world.seed) {
+                let held = k.held;
+                *k = Skies::new(&self.world.seed);
+                k.held = held;
+            }
+            k.step(dt, self.cam.x, self.cam.y);
+        }
+        if let Some(s) = self.survival.as_mut() {
+            s.senses = match &self.skies {
+                Some(k) => k.senses(),
+                None => (1.0, 1.0),
+            };
+        }
     }
 
     // The onslaught mode's simulation for this frame (O starts and ends a run): call after update(). A separate call so that

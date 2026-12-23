@@ -325,7 +325,15 @@ vec4 march(vec3 eye, vec3 ray, float t_near, float t_far, float jitter, out vec4
                 // thin stuff glows, thick is grey: what gives the flat base its form
                 ambient *= 1.1 - 0.2 * d;
 #ifdef LOOK
+#ifdef LK_TIME
+                float far_off = lk_haze_share(at, c.v[6].w, c.v[7].w);
+                if (day.haze.x > 0.0) {
+                    far_off += (1.0 - far_off) * wx_haze(ray, at);
+                }
+                vec3 lit = mix(ambient + sun * (e * phase), veil, far_off);
+#else
                 vec3 lit = mix(ambient + sun * (e * phase), veil, lk_haze_share(at, c.v[6].w, c.v[7].w));
+#endif
 #else
                 vec3 lit = ambient + c.v[10].rgb * (e * phase * 0.46);
                 lit = mix(lit, c.v[6].rgb, 0.92 * haze(at, c.v[6].w, c.v[7].w));
