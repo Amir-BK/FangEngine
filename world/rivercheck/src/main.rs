@@ -7,6 +7,7 @@
 //   rivercheck fit [seed [island]]            how our ground, or the island's, stands against the water levels of the network
 //   rivercheck isle seed out.png              a map of an island's own rivers (worldgen::islerivers) with their widths
 //   rivercheck roll seed                      how flat the island's ground is and what flattens it, without and with the rolling land
+//   rivercheck over seed ...                  the ground of the game over the land the water is laid on; the airfield nearest the start
 //   rivercheck land seed out [half]           shaded maps out-before.png and out-after.png: the land, its lakes and where the rivers go
 //   rivercheck height seed x,y ...            the ground there in game units, without and with the rolling land
 //   rivercheck islecheck [seed ...]           checks those rivers on six seeds, or the named ones (tools/check-islerivers.sh)
@@ -1611,6 +1612,39 @@ fn roll(name: &str, on: bool) {
     }
 }
 
+// What the lakes and rivers do not know: how far the ground of the game (with the hill layer of `relief_node`, roads and pads) stands over the
+// land they are laid on, off the mountains. And the airfield nearest to the start, before and after.
+fn over(name: &str) {
+    let mut seed = island_seed(name);
+    for on in 0..2 {
+        seed.rivers = on == 1;
+        let mut cache = Cache::new();
+        cache.air.on = true;
+        let near = cache.air.nearest(&seed, &mut cache.towns, &mut cache.lakes, 0.0, 0.0, 40000.0);
+        match near {
+            Some(a) => println!("{} {}: airfield nearest the start at {:.0} {:.0}, {:.2} km away", name, if on == 1 { "after" } else { "before" }, a.cx, a.cy, (a.cx * a.cx + a.cy * a.cy).sqrt() * 0.00003),
+            None => println!("{} {}: no airfield near the start", name, if on == 1 { "after" } else { "before" }),
+        }
+    }
+    let mut cache = Cache::new();
+    cache.air.on = true;
+    let mut d: Vec<f64> = Vec::new();
+    let r = seed.island as f64;
+    let n = 60;
+    for j in -n..(n + 1) {
+        for i in -n..(n + 1) {
+            let x = (i as f64) * r / (n as f64) + 37.0;
+            let y = (j as f64) * r / (n as f64) + 59.0;
+            let land = worldgen::basins::land(&seed, x, y);
+            if land <= 0.0 || worldgen::relief::height(&seed, x, y) > 0.0 {
+                continue;
+            }
+            d.push(ground_height(&seed, &mut cache, x, y) - land);
+        }
+    }
+    quantiles("ground of the game over the land the water is laid on", &mut d, 0.03, "m");
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     let mode = if args.len() > 1 { args[1].as_str() } else { "" };
@@ -1640,6 +1674,10 @@ fn main() {
             }
             println!("{} {:.0} {:.0}", args[i], out[0], out[1]);
         }
+    } else if mode == "over" && args.len() > 2 {
+        for i in 2..args.len() {
+            over(args[i].as_str());
+        }
     } else if mode == "land" && args.len() > 3 {
         let mut seed = island_seed(args[2].as_str());
         let half = if args.len() > 4 { args[4].parse::<f64>().unwrap() } else { seed.island as f64 + 5000.0 };
@@ -1651,7 +1689,7 @@ fn main() {
     } else if mode == "map" && args.len() > 3 {
         map(args[2].as_str(), args[3].as_str(), if args.len() > 4 { args[4].parse::<f64>().unwrap() } else { 64000.0 });
     } else {
-        eprintln!("usage: rivercheck dump | time [seed] | fit [seed [island]] | map seed out.png [half] | isle seed out.png | roll seed ... | land seed out [half] | height seed x,y ... | islecheck [seed ...]");
+        eprintln!("usage: rivercheck dump | time [seed] | fit [seed [island]] | map seed out.png [half] | isle seed out.png | roll seed ... | land seed out [half] | height seed x,y ... | over seed ... | islecheck [seed ...]");
         std::process::exit(2);
     }
 }

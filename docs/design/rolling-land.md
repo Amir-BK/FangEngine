@@ -40,12 +40,17 @@ the game with the switch on; the lakes and rivers are only on the maps (`riverch
 - **Rivers.** The courses of `islerivers.rs` were laid for lakes at height 0 and may cut 10 m at most: on this land 19 to 38 km of them are
   left (`islecheck`: "length 50 to 200 km" fails on all six seeds, "no long straight run" on one). The flood's own ways are 149 to 180 km,
   but 17 to 28 % of that would be cut deeper than 10 m, and they zigzag along the grid.
+- **The small hills are not counted.** Lakes and rivers are laid on `altitude_at` + `relief::height`, but the ground of the game also has the
+  hill layer of `relief_node` (`hills_raw`, up to 8 m): off the mountains it stands 2.1 to 2.8 m higher in the median and 6.2 to 6.4 m at the 99th
+  percentile (`rivercheck over SEED`, six seeds). Drawn like this, lakes would lie in pits or under the ground, and cuts are deeper than counted.
+- **The airfield at the start moves**: still 0.9 to 1.1 km from the start on all six seeds, but at another place. It was meant to stay put.
 - **Airfields**: too few. A strip may cut or fill 6 m now, over a bank of 20 m, which is steep where it comes to that; wider banks would allow more.
 - **Lots**: `LOT_SLOPE` empties 4 to 15 % more places than before.
 
 ## Slices, one after the other (`terrain.rs` is a hub)
 
-1. **Rivers through the new lakes**: the courses, widths and smoothing of `islerivers.rs` on the ways of `basins.rs`, each lake at its level;
+1. **One ground, then rivers through the new lakes**: first the hill layer goes (the new rises do its work) or is counted; the start's airfield stays
+   where it is; then the courses, widths and smoothing of `islerivers.rs` on the ways of `basins.rs`, each lake at its level;
    where the cut is too deep, a lake upstream or a lower saddle. `islecheck` passes again; new checks: no water above the land beside it, no lake on
    a road, lot, airfield, site or the start.
 2. **Water at its own level**: `World::water(x, y)` for every user of `WATER_Y`; levels per node in the chunk; valleys and beds of rivers;
@@ -54,5 +59,9 @@ the game with the switch on; the lakes and rivers are only on the maps (`riverch
    compared with the height map; river strips as `farroads.rs` draws roads. `check-pop`, the browser's shaders.
 4. **Bridges.**
 5. **On in Survival**: scripts, launcher, menu, browser; the whole matrix; flight timing.
+
+From the rivers' session, still open: 1 to 12 pieces of river a seed fall steeper than 0.35 and need drawing as rapids; only the six tuned seeds were
+ever checked, none with organic towns or airfields off; `cache.isle` keeps an old network after the switch goes off, so check the switch and key first.
+The ground's formula is copied in `farmap.rs`, `farforest.rs`, `farhouses.rs`, `birds.rs` and the shore of `far.frag`: change them together.
 
 Old tapes and reports play as they were recorded as long as the switch is off, which is what they have.
