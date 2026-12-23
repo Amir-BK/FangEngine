@@ -2,8 +2,12 @@
 
 The owner, 2026-12-23: the world is slightly too flat, more gentle hills and slopes would go a long way, probably together with the
 water, and the lakes should be less arbitrary. This takes over the island's rivers (`isle-rivers.md`): ground, lakes and rivers are one design.
-**Status: built, behind `FANG_RIVERS=1`** (island with mountains, so Survival; off by default, `check-frames.sh` unchanged): ground, lakes at their own
+**Status: built, and on in Survival and Airlift** (island with mountains) since 2026-12-23: ground, lakes at their own
 height, rivers between them, bridges, the distant view and the map. The endless continent is not touched. What is left is at the end.
+
+**The switch** is `FANG_RIVERS=1`. `survive.cmd`, `survive.sh`, `play.cmd`, `play.sh` and `web/main.mjs` set it, not the program: without it every picture is
+as before (`check-frames.sh`), and an old tape or report, which does not name it, plays on the old land. `FANG_RIVERS=0` given to a script turns it off.
+An edit file does not say which land it was made on: what was placed by hand before may stand in water or on a slope now.
 
 ## Why it is flat
 
@@ -51,15 +55,15 @@ height, rivers between them, bridges, the distant view and the map. The endless 
 
 Checks: `rivercheck islecheck` (the network), `shores` (the water on the game's ground: chunks agree at their borders, no road or lot under water),
 `bridges`, `places` (where to look), `roll` (the table above), `land SEED OUT` (maps before and after). `survivalcheck rivers` plays it.
-Not looked at yet: the browser with rivers on (its shader is made, its default pictures are right), `check-pop.sh --detail` and `--motion`.
+`check-web.mjs` compares a view of them in the browser (`rivers`). Not looked at yet: `check-pop.sh --detail` and `--motion`.
 
 ## What is left
 
-1. **On in Survival**: scripts, launcher, menu, browser; flight timing. The network takes about 2 s when a world is loaded.
+1. Making the network takes about 2 s when a world is loaded, in the browser too.
 2. Water in a river is flat between its points and does not flow; the few pieces steeper than 0.35 are not drawn as rapids.
 3. Under a bridge there is no way through: the ground has one height at a point.
 
-From the rivers' session, still open: nothing was checked with organic towns (`FANG_ORGANIC=1`; the rule for dead ends looks at grid towns) or with airfields off; `cache.isle` keeps an old network after the switch goes off, so check the switch and key first.
+From the rivers' session, still open: nothing was checked with airfields off (with organic towns: `rivercheck shores SEED+organic`, all pass on six seeds); `cache.isle` keeps an old network after the switch goes off, so check the switch and key first.
 The ground's formula is copied in `farmap.rs`, `farforest.rs`, `farhouses.rs`, `birds.rs` and the shore of `far.frag`: change them together.
 
-Old tapes and reports play as they were recorded as long as the switch is off, which is what they have.
+Old tapes and reports play as they were recorded: they do not have the switch.

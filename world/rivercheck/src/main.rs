@@ -1636,10 +1636,11 @@ fn over(name: &str) {
 }
 
 // The water on the ground of the game: contexts of the chunks round every `skip`th lake and river piece, and what their nodes say.
+// With "+organic" after the seed: with organic towns.
 fn shores(name: &str, skip: usize) -> bool {
-    let seed = island_seed(name);
+    let seed = island_seed(name.trim_end_matches("+organic"));
     let mut cache = Cache::new();
-    cache.towns.organic = false;
+    cache.towns.organic = name.ends_with("+organic");
     cache.air.on = true;
     cache.ready_isle(&seed);
     let mut want: Vec<(i32, i32)> = Vec::new();
@@ -1745,8 +1746,9 @@ fn shores(name: &str, skip: usize) -> bool {
 
 // Where the lattice's roads cross the rivers, the nearest to the start first, and how squarely.
 fn bridges(name: &str) {
-    let seed = island_seed(name);
+    let seed = island_seed(name.trim_end_matches("+organic"));
     let mut cache = Cache::new();
+    cache.towns.organic = name.ends_with("+organic");
     cache.air.on = true;
     cache.ready_isle(&seed);
     let mut segs: Vec<Seg> = Vec::new();
@@ -1883,7 +1885,7 @@ fn main() {
     } else if mode == "map" && args.len() > 3 {
         map(args[2].as_str(), args[3].as_str(), if args.len() > 4 { args[4].parse::<f64>().unwrap() } else { 64000.0 });
     } else {
-        eprintln!("usage: rivercheck dump | time [seed] | fit [seed [island]] | map seed out.png [half] | isle seed out.png | roll seed ... | land seed out [half] | height seed x,y ... | over seed ... | shores seed ... | places seed | bridges seed | islecheck [seed ...]");
+        eprintln!("usage: rivercheck dump | time [seed] | fit [seed [island]] | map seed out.png [half] | isle seed out.png | roll seed ... | land seed out [half] | height seed x,y ... | over seed ... | shores seed[+organic] ... | places seed | bridges seed[+organic] | islecheck [seed ...]");
         std::process::exit(2);
     }
 }

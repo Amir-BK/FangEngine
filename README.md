@@ -79,7 +79,7 @@ What you run depends on the compiler that built it:
   zombies drawn as instances.
 - **A survival game** ([Survival](#survival)): search houses by day and hold out by night, with food, water, a bag, guns,
   doors that zombies beat down, sneaking, packs that call each other, public buildings to search, town squares, a 90 m sword memorial, and a map. It plays on an
-  island with beaches, cliffs and an ocean.
+  island with beaches, cliffs and an ocean, rolling land, lakes, rivers and bridges.
 - **Dress the character:** clothes, hair, a hat and a backpack, from the settings menu or the console (`outfit`, `pack`, `hat`).
 - **Sound without recordings:** motors, tyres, steps, weather, guns and voices are synthesised from short text files in `sounds/`,
   each heard from where it is ([docs/design/audio.md](docs/design/audio.md)).
@@ -592,7 +592,8 @@ life by script with three compilers' builds and compares the text. Whoever is sh
 prisons, laboratories, fire lookouts, water towers, a rare nuclear station and one sword memorial; towns have a square and a playground too; `FANG_CIVIC=1` shows them without the game, and
 `tools/check-civic.sh` finds and builds each kind. Island mode (`worldgen/src/island.rs`, 10 km radius by default, with up to six small islands round it) surrounds the map
 with bays, cliffs, beaches, lagoons and endless ocean, and gives it hills of up to 130 m (`worldgen/src/upland.rs`) and no desert (what would be desert is temperate country); `FANG_ISLAND_KM=k` resizes it, `FANG_ISLAND=0` brings back the endless continent and
-`FANG_ISLAND=1` turns it on outside survival. Design, keys and what is missing: [docs/design/survival.md](docs/design/survival.md).
+`FANG_ISLAND=1` turns it on outside survival. `FANG_RIVERS=1` (with `FANG_RELIEF=1`; `tools\survive.cmd`, `tools\play.cmd` and the browser set it, `FANG_RIVERS=0` after them takes it back)
+gives the island rolling land, lakes at their own height, rivers and bridges ([docs/design/rolling-land.md](docs/design/rolling-land.md)). Design, keys and what is missing: [docs/design/survival.md](docs/design/survival.md).
 
 ### Gamepad
 
