@@ -307,7 +307,8 @@ Add `--headless` to run the windowed path without showing a window (for tests).
 Run `bash tools/run-worldvk.sh --window` for a window (`--gpu` selects the D3D12 driver in WSL), or
 run the `worldvk` binary through the bridge like the others. See `fangvk/README.md`.
 On Windows without WSLg: `bash tools/build-vk-win.sh` in the WSL distro cross-compiles `build/worldvk.exe` (rustc, its own Win32 window,
-the GPU's `vulkan-1.dll`), and `tools\fly.cmd` opens the flight demo in a window; click in it to capture the mouse, Esc releases it.
+the GPU's `vulkan-1.dll`), and `tools\fly.cmd` opens the flight demo in a window; click in it to capture the mouse, Esc releases it, Alt+Enter or F11 switches full screen.
+Hold Alt to look around without turning: the run, the aim and the flight stick stay, and the view comes back when you let go.
 See "Native Windows build" in `fangvk/README.md`.
 In a browser with WebGPU: `bash tools/wsl.sh tools/build-web.sh`, then `tools\web.cmd`, opens the launcher and plays every mode in the page
 (rustc for WebAssembly, the same renderer over WebGPU, not proved). See "In a browser" in `fangvk/README.md`.

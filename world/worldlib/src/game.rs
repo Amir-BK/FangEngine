@@ -34,7 +34,7 @@
 use fang::color::Color;
 use fang::font;
 use fang::frame::Framebuffer;
-use fang::host::Input;
+use fang::host::{Input, BUTTON_LEFT, BUTTON_RIGHT};
 use fang::math::{cos, sin, Quat, Vec3};
 use flightlib::model::CameraKind;
 use worldgen::airfield::Airfield;
@@ -1088,9 +1088,25 @@ impl Game {
                 Some(s) => s.gait(input),
                 None => Gait::plain(input),
             };
+            // Freelook: not while survival aims or strikes. Its shots follow the camera (survive.rs, `aim`), so the camera is
+            // back behind the figure at once then.
+            let armed = self.survival.is_some() && input.buttons & (BUTTON_LEFT | BUTTON_RIGHT) != 0;
+            if armed {
+                self.boom.free_yaw = 0.0;
+                self.boom.free_tilt = 0.0;
+            }
+            let free = input.alt() && !armed;
             // the mouse turns and tilts the camera first, so that this frame's run direction follows it (dx right = turn right)
             if (mouse_dx != 0 || mouse_dy != 0) && gait.look {
-                self.boom.look(-(mouse_dx as f32) * self.mouse_sens, (mouse_dy as f32) * self.mouse_sens);
+                let (dyaw, dtilt) = (-(mouse_dx as f32) * self.mouse_sens, (mouse_dy as f32) * self.mouse_sens);
+                if free {
+                    self.boom.free_look(dyaw, dtilt);
+                } else {
+                    self.boom.look(dyaw, dtilt);
+                }
+            }
+            if !free {
+                self.boom.free_return(dt);
             }
             // controls: the move direction is relative to the camera; going sideways or back the figure keeps facing where it looks
             let mut fwd = 0.0f32;
