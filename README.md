@@ -79,7 +79,8 @@ What you run depends on the compiler that built it:
   zombies drawn as instances.
 - **A survival game** ([Survival](#survival)): search houses by day and hold out by night, with food, water, a bag, guns,
   doors that zombies beat down, sneaking, packs that call each other, public buildings to search, town squares, a 90 m sword memorial, and a map. It plays on an
-  island with beaches, cliffs and an ocean, rolling land, lakes, rivers and bridges.
+  island with beaches, cliffs and an ocean, rolling land, lakes, rivers and bridges. One swims in the sea and the lakes, and rowing boats and motor
+  boats lie at the shore ([docs/design/water.md](docs/design/water.md)).
 - **Dress the character:** clothes, hair, a hat and a backpack, from the settings menu or the console (`outfit`, `pack`, `hat`).
 - **Sound without recordings:** motors, tyres, steps, weather, guns and voices are synthesised from short text files in `sounds/`,
   each heard from where it is ([docs/design/audio.md](docs/design/audio.md)).
@@ -245,7 +246,7 @@ the speed, so planted feet do not slide at steady speeds. The engine side is gen
 (skeleton, clips, cross-fading) and `fang::skin` with `Renderer::draw_skinned`.
 
 Skeleton and animations: Universal Animation Library (Standard) by Quaternius
-(https://quaternius.com), CC0 1.0. Only the 22 bones and four clips are in the repository, as a
+(https://quaternius.com), CC0 1.0. Only the 22 bones and eight clips are in the repository, as a
 generated table (`world/worldlib/src/rigdata.rs`, made by `tools/rig/export-rig.mjs`); see
 `world/world/RIG-LICENSE.txt`.
 
@@ -596,7 +597,8 @@ prisons, laboratories, fire lookouts, water towers, a rare nuclear station and o
 with bays, cliffs, beaches, lagoons and endless ocean, and gives it hills of up to 130 m (`worldgen/src/upland.rs`) and no desert (what would be desert is temperate country); `FANG_ISLAND_KM=k` resizes it, `FANG_ISLAND=0` brings back the endless continent and
 `FANG_ISLAND=1` turns it on outside survival. `FANG_RIVERS=1` (with `FANG_RELIEF=1`; `tools\survive.cmd`, `tools\play.cmd` and the browser set it, `FANG_RIVERS=0` after them takes it back)
 gives the island rolling land, lakes at their own height, rivers and bridges ([docs/design/rolling-land.md](docs/design/rolling-land.md)). `FANG_ROADS=1` (the same scripts set it,
-`FANG_ROADS=0` takes it back) joins its towns, airfields and landmarks by one network of curved highways, country roads, gravel roads and dirt tracks ([docs/design/roads.md](docs/design/roads.md)). Design, keys and what is missing: [docs/design/survival.md](docs/design/survival.md).
+`FANG_ROADS=0` takes it back) joins its towns, airfields and landmarks by one network of curved highways, country roads, gravel roads and dirt tracks ([docs/design/roads.md](docs/design/roads.md)). `FANG_SEA=1` (the same scripts
+set it, `FANG_SEA=0` takes it back) makes the sea deep and all water clear, with surf, swimming and boats ([docs/design/water.md](docs/design/water.md)). Design, keys and what is missing: [docs/design/survival.md](docs/design/survival.md).
 
 ### Gamepad
 

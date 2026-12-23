@@ -1,0 +1,42 @@
+patch oar
+about One stroke of a pair of oars: the blades catch and splash, the water swirls while they are pulled through, the looms knock
+about and creak in the rowlocks, and the blades come out and drip.
+once  1.7
+
+in    force     0.6       0..1     A lazy stroke 0.3, rowing 0.6, pulling hard 1
+
+knob  splash    1         0..3     The catch of the blades
+knob  swirl     1         0..3     The water going past them
+knob  creak     1         0..3     The rowlocks
+knob  drip      1         0..3     What runs off the blades as they come out
+knob  level     1         0..4     Loudness
+
+t       = clock
+vary    = chance  low=0.88 high=1.14 seed=5
+white   = noise   seed=1
+other   = noise   seed=2
+
+# the catch
+caught  = envelope attack=0.02 decay=0.22
+slap    = bandpass in=white*caught hz=vary*(600+1800*pow(0.002,t/0.35)) q=0.7
+
+# the pull
+through = envelope at=0.08 attack=0.25 decay=0.4
+rush    = lowpass  in=other*through hz=vary*(380+420*force)
+
+# the looms in the rowlocks: a knock at the catch and at the finish, and wood that complains between
+knock1  = envelope attack=0.001 decay=0.04
+knock2  = envelope at=0.85 attack=0.001 decay=0.05
+wood1   = bandpass in=white*(knock1+0.7*knock2) hz=430*vary q=9
+wood2   = bandpass in=white*(knock1+0.7*knock2) hz=1130*vary q=11
+strain  = envelope at=0.2 attack=0.2 decay=0.3
+groan   = bandpass in=other*strain hz=vary*(310+90*t) q=24
+
+# out of the water, dripping
+out_of  = envelope at=0.9 attack=0.03 decay=0.5
+drops   = grains   rate=130*pow(0.01,max(0,t-0.9)/0.6) hz=2500 spread=0.8 length=0.009 thump=0.5 seed=8
+
+strength = 0.25+0.75*force
+ends    = envelope hold=1.45 decay=0.2
+whole   = level*ends*strength*(0.9*splash*slap + 1.3*swirl*rush + creak*(3*wood1+2*wood2+2.2*groan) + 0.5*drip*drops*out_of)
+out     = highpass in=whole hz=60

@@ -164,6 +164,7 @@ pub struct World {
     pub relief: bool, // the mountain layer (worldgen::relief); FANG_RELIEF=1 turns it on (off by default)
     pub island: u32,  // island mode radius in game units (worldgen::island); 0 means off
     pub rivers: bool, // the island's rivers (worldgen::islerivers); FANG_RIVERS=1 turns them on (off by default)
+    pub sea: bool,    // a deep sea to swim and sail in (docs/design/water.md); FANG_SEA=1 turns it on (off by default)
     pub roads: bool,  // one network of roads for the island (worldgen::isleroads); FANG_ROADS=1 turns it on (off by default)
     pub built_detail: u32, // chunks built so far, by variant (counters for the hosts' reports)
     pub built_far: u32,
@@ -196,7 +197,7 @@ impl World {
         for _i in 0..(w * w) {
             slots.push(Chunk::empty());
         }
-        let mut world = World { seed: Seed::new(names), seed_idx: 0, live: 0, cache: Cache::new(), look: Look::new(), pal: Pal::new(), slots: slots, radius: R_DEFAULT, rmax: rm, w: w, detail: DETAIL_ALL, organic: true, grown: true, collide: true, airfield: true, relief: false, island: 0, rivers: false, roads: false, built_detail: 0, built_far: 0, epoch: 0, houses: false, plans: Vec::new(), doors: Doors::none(), eye_cx: 0, eye_cy: 0, plans_made: 0, interiors_built: 0, house_tris_built: 0, edits: Edits::none(), edits_stamp: 0, pieces_changed: 0, log: Vec::new(), house_log: Vec::new(), made: 0 };
+        let mut world = World { seed: Seed::new(names), seed_idx: 0, live: 0, cache: Cache::new(), look: Look::new(), pal: Pal::new(), slots: slots, radius: R_DEFAULT, rmax: rm, w: w, detail: DETAIL_ALL, organic: true, grown: true, collide: true, airfield: true, relief: false, island: 0, rivers: false, roads: false, sea: false, built_detail: 0, built_far: 0, epoch: 0, houses: false, plans: Vec::new(), doors: Doors::none(), eye_cx: 0, eye_cy: 0, plans_made: 0, interiors_built: 0, house_tris_built: 0, edits: Edits::none(), edits_stamp: 0, pieces_changed: 0, log: Vec::new(), house_log: Vec::new(), made: 0 };
         world.cache = world.fresh_cache();
         world.seed.grown = true;
         world
@@ -390,6 +391,7 @@ impl World {
         self.seed.relief = self.relief;
         self.seed.island = self.island;
         self.seed.rivers = self.rivers;
+        self.seed.sea = self.sea;
         self.seed.roads = self.roads;
         self.seed.grown = self.grown;
         self.seed_idx = idx;
@@ -479,6 +481,15 @@ impl World {
         self.renew_cache(); // the land, its lakes and where the towns stand differ
         self.install_edits();
         self.doors.list.clear();
+        self.drop_all();
+    }
+
+    // The deep sea on or off (off: 1 m deep, with a wall in it); every chunk is dropped.
+    pub fn set_sea(&mut self, on: bool) {
+        self.sea = on;
+        self.seed.sea = on;
+        self.renew_cache(); // it keeps the heights of the ground
+        self.install_edits();
         self.drop_all();
     }
 
@@ -1083,6 +1094,20 @@ impl World {
         match self.get(cx, cy) {
             Some(i) => surf(&self.slots[i].wn, gx - (cx as f64) * 1000.0, gy - (cy as f64) * 1000.0),
             None => WATER_Y,
+        }
+    }
+
+    // How deep the still water is over what one stands on at a point, game units; 0 or less: dry. (Under a bridge the deck counts.)
+    pub fn water_over(&self, gx: f64, gy: f64) -> f64 {
+        self.water(gx, gy) - self.footing(gx, gy)
+    }
+
+    // How much of the sea's swell reaches a point of the water (waves.rs): 1 on the sea, little on a lake or river.
+    pub fn openness(&self, gx: f64, gy: f64) -> f64 {
+        if self.seed.island > 0 && worldgen::island::sea_depth(&self.seed, gx, gy) > 0.0 {
+            1.0
+        } else {
+            crate::waves::LAKE
         }
     }
 

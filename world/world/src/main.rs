@@ -180,6 +180,9 @@ fn main() {
         if let Some(c) = &game.cars {
             c.draw(&mut r, game.ccx, game.ccy, game.ox, game.oy, game.world.radius);
         }
+        if let Some(b) = &game.boats {
+            b.draw(&mut r, &game.world, game.ccx, game.ccy, game.ox, game.oy, game.seconds);
+        }
         if game.character_visible() {
             game.ch.draw(&mut r, game.ox, game.oy);
         }

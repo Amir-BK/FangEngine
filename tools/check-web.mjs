@@ -23,6 +23,8 @@ const VIEWS = {
   coast: `${FAR} FANG_ISLAND=1 FANG_VK_START=0,-420000,100000,180,-24`, // the shore of far.frag: bays, lagoons, the islets
   mountain: `${FAR} FANG_ISLAND=1 FANG_VK_START=45500,196000,2900,56,2`, // chunks and far ground meet on it: the fine map of fardetail.rs
   rivers: `${FAR} FANG_ISLAND=1 FANG_RIVERS=1 FANG_VK_START=-60000,-20000,16000,90,-20`, // lakes and rivers near and far: the field of far.frag
+  sea: `${FAR} FANG_ISLAND=1 FANG_SEA=1 FANG_VK_CLOUDS=1 FANG_VK_START=311000,0,90,20,-12`, // the see-through water, the surf and the sheet on the sand (FANG_SEA=1)
+  boat: `${FAR} FANG_SURVIVAL=1 FANG_RIVERS=1 FANG_SEA=1 FANG_VK_START=28671,-213459,600,337.7,-10`, // a boat at the shore, and the lid that keeps the water out of it
   roads: `${FAR} FANG_ISLAND=1 FANG_ROADS=1 FANG_VK_START=0,9000,3500,0,-20`, // the island's own roads, near and far, and a town on them
   // on a device that cannot filter float textures: the heights are packed in RGBA8 (the native build is told to do the same);
   // with the small plain trees
