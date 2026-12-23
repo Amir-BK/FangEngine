@@ -6,7 +6,11 @@
 // The rules: a car stands half on the pavement of a lattice street, 10 to either side of the asphalt's edge (of an organic one, hw - 48 to hw - 54, inside
 // its asphalt), along the street, either way round; no two cars closer than CAR_GAP; none near a junction or the end of a street,
 // across another street, on a house, at an airfield, in water or at the spawn point; at most MAX_PER_CHUNK in a chunk.
+//
+// In a world with public buildings (Seed::civic) up to two police cars stand at the kerb before a police station, one to each side of
+// its door. They come on top of the others and give way to them: where a kerb car could be too close there is none.
 
+use worldgen::civic;
 use worldgen::edits::{self, chunk_of, Edits, Place};
 use worldgen::hash::{hash2, js_round, Key};
 use worldgen::organic::OPiece;
@@ -17,7 +21,7 @@ use worldgen::terrain::Ctx;
 
 use crate::carbody;
 use crate::cardrive::{hits_box, CarState};
-use crate::carmodel::{PAINTS, PICKUP, SEDAN};
+use crate::carmodel::{PAINTS, PICKUP, POLICE, SEDAN};
 use crate::town;
 
 // The chance of a car in each slot (a slot is 480 units of street, two to a lattice segment). The original rolls 0.1 for a car at
@@ -28,12 +32,15 @@ pub const PICKUP_SHARE: f64 = 0.35;
 pub const MAX_PER_CHUNK: usize = 3;
 pub const CAR_GAP: f64 = 220.0;
 pub const SPAWN_CLEAR: f64 = 450.0 + 90.0;
+pub const STATION_N: i32 = 1_500_000_000; // the numbers of the police cars (Parked::n) start here, above those of an edit file's cars
 
 const SLOT: f64 = 480.0;
 const MIN_HW: f64 = ROAD_HW - 5.0; // a narrower organic street (a close, a dirt track) has no room for a parked car and a passing one
 const HOUSE_MARGIN: f64 = 20.0;
 const AIRFIELD_CLEAR: f64 = 300.0;
 const WATER_CLEAR: f64 = 40.0;
+const STATION_SIDE: f64 = 185.0; // a police car's middle from the station's door, along the street: the way to the door stays open
+const STATION_REACH: f64 = 1100.0; // from the middle of an organic town's station to the street it faces, at the most
 
 #[derive(Clone, Copy)]
 pub struct Parked {
@@ -44,7 +51,7 @@ pub struct Parked {
     pub paint: u8,
     pub look: u8,   // its shape and wear in the richer look (carbody::variant), from the same draws
     pub n: i32,     // which car of its chunk it is, however an edit file changes the list: its number among the generated ones, or
-                    // for one the file places a number from MAX_PER_CHUNK up, of its place (placed_numbers)
+                    // for one the file places a number from MAX_PER_CHUNK up, of its place (placed_numbers); a police car: STATION_N
     rank: f64,      // of two cars too close, the one with the higher rank stays
     across: bool,   // on an organic street: the other streets have to be checked
 }
@@ -265,6 +272,86 @@ fn pose_is_free(ctx: &Ctx, c: &Parked) -> bool {
     true
 }
 
+// A police car at (x, y) heading along (ux, uy).
+fn police_car(x: f64, y: f64, ux: f64, uy: f64, across: bool) -> Parked {
+    Parked { x: x, y: y, angle: atan2_fine(uy, ux), style: POLICE, paint: 0, look: carbody::BODY_POLICE, rank: 0.0, n: 0, across: across }
+}
+
+// The two places before every police station near the chunk. Each car heads away from the door, so neither stands in the other's way.
+fn station_candidates(ctx: &Ctx, out: &mut Vec<Parked>) {
+    if !ctx.seed.civic {
+        return;
+    }
+    for k in 0..ctx.nlots {
+        let lot = ctx.lots[k];
+        if lot.civic != civic::POLICE {
+            continue;
+        }
+        let s = town::grid_spec_of(&ctx.seed, &lot, 0.0);
+        let (lx, ly) = (-s.fy, s.fx);
+        for side in [-1.0, 1.0] {
+            // half on the pavement, as the other cars of a lattice street
+            let a = s.shift + side * STATION_SIDE;
+            let b = OMT_F - ROAD_HW;
+            out.push(police_car(s.lcx + lx * a + s.fx * b, s.lcy + ly * a + s.fy * b, side * lx, side * ly, false));
+        }
+    }
+    for k in 0..ctx.olots.len() {
+        let lot = ctx.olots[k];
+        if lot.civic != civic::POLICE {
+            continue;
+        }
+        let s = town::organic_spec_of(&ctx.seed, &lot);
+        let (lx, ly) = (-s.fy, s.fx);
+        let c = town::house_centre(&s);
+        for side in [-1.0, 1.0] {
+            // the first street met going straight out from there, if it runs along the front
+            let px = c.0 + lx * side * STATION_SIDE;
+            let py = c.1 + ly * side * STATION_SIDE;
+            let mut best = STATION_REACH;
+            let mut found: Option<OPiece> = None;
+            for i in 0..ctx.opieces.len() {
+                let p = ctx.opieces[i];
+                let (dx, dy) = (p.x2 - p.x1, p.y2 - p.y1);
+                let cross = s.fx * dy - s.fy * dx;
+                if cross.abs() < 1.0e-9 {
+                    continue;
+                }
+                let t = ((p.x1 - px) * dy - (p.y1 - py) * dx) / cross; // out from the house
+                let v = ((p.x1 - px) * s.fy - (p.y1 - py) * s.fx) / cross; // along the piece
+                if t > 0.0 && t < best && v >= 0.0 && v <= 1.0 {
+                    best = t;
+                    found = Some(p);
+                }
+            }
+            if let Some(p) = found {
+                let len = parking_length(&p);
+                if len < 1.0 {
+                    continue;
+                }
+                let mut ux = (p.x2 - p.x1) / len;
+                let mut uy = (p.y2 - p.y1) / len;
+                let same = (ux * lx + uy * ly) * side;
+                if same.abs() < 0.9 {
+                    continue;
+                }
+                if same < 0.0 {
+                    ux = -ux;
+                    uy = -uy;
+                }
+                // inside the asphalt, as the other cars of an organic street, on the station's side of it
+                let (mut nx, mut ny) = (-uy, ux);
+                if nx * s.fx + ny * s.fy > 0.0 {
+                    nx = -nx;
+                    ny = -ny;
+                }
+                let o = p.hw - 51.0;
+                out.push(police_car(px + s.fx * best + nx * o, py + s.fy * best + ny * o, ux, uy, true));
+            }
+        }
+    }
+}
+
 // The cars parked in the chunk of `ctx` (those whose middle is in it), into `out`, which is emptied first.
 pub fn parked_cars(ctx: &Ctx, out: &mut Vec<Parked>) {
     out.clear();
@@ -295,6 +382,27 @@ pub fn parked_cars(ctx: &Ctx, out: &mut Vec<Parked>) {
         if !beaten && pose_is_free(ctx, &c) {
             let mut c = c;
             c.n = out.len() as i32;
+            out.push(c);
+        }
+    }
+    // the police cars keep off every place another car could have, kept or not, so that neighbouring chunks agree
+    let mut police: Vec<Parked> = Vec::new();
+    station_candidates(ctx, &mut police);
+    let mut number = STATION_N;
+    for i in 0..police.len() {
+        let mut c = police[i];
+        if !(c.x >= x0 && c.x < x0 + 1000.0 && c.y >= y0 && c.y < y0 + 1000.0) {
+            continue;
+        }
+        let mut near = false;
+        for j in 0..all.len() {
+            let dx = all[j].x - c.x;
+            let dy = all[j].y - c.y;
+            near = near || dx * dx + dy * dy < CAR_GAP * CAR_GAP;
+        }
+        if !near && pose_is_free(ctx, &c) {
+            c.n = number;
+            number += 1;
             out.push(c);
         }
     }

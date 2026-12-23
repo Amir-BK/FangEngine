@@ -15,13 +15,14 @@
 use fang::host::{Input, KEY_DOWN, KEY_F, KEY_FIRE, KEY_LEFT, KEY_RESTART, KEY_RIGHT, KEY_UP};
 use fang::math::{atan2, PI, TWO_PI};
 use worldgen::terrain::{Cache, Ctx};
-use worldlib::cardrive::{blocked, step_free, world_point, CarState, HALF_LENGTH, HALF_WIDTH, MAX_SPEED};
-use worldlib::carmodel::{car_parts, PICKUP, SEDAN, STYLES};
-use worldlib::cars::{Car, Cars};
+use worldlib::cardrive::{blocked, step_free, step_tuned, world_point, CarState, HALF_LENGTH, HALF_WIDTH, MAX_SPEED};
+use worldlib::carmodel::{car_parts, PICKUP, POLICE, SEDAN, STYLES};
+use worldlib::cars::{tune_of, Car, Cars};
 use worldlib::chunk::WATER_Y;
 use worldlib::game::{Game, HudText, SEEDS};
 use worldlib::obstacle::{Obstacle, KIND_BOX, KIND_CAR};
-use worldlib::parkedcars::{parked_cars, Parked, CAR_GAP, MAX_PER_CHUNK};
+use worldlib::parkedcars::{parked_cars, Parked, CAR_GAP, MAX_PER_CHUNK, STATION_N};
+use worldlib::town;
 use worldlib::world::World;
 
 const DT: f32 = 1.0 / 60.0;
@@ -284,6 +285,240 @@ fn check_parked(rep: &mut Report, seed_name: &str, seed_idx: usize, organic: boo
         }
     }
     rep.check(tag, bad == 0, "no parked car stands in a house, a tree, a rock or water", &format!("{} of {} fouled", bad, a.len()));
+}
+
+// ---------------------------------------------------------------- police cars
+
+struct Station {
+    x: f64, // the middle of the house
+    y: f64,
+    cars: Vec<Parked>,
+}
+
+const STATION_AREA: i32 = 24;
+
+// The parked cars of the chunks round the spawn in a world with public buildings, and the police stations with their cars.
+fn stations(seed: &str, organic: bool, civic: bool, cars: &mut Vec<Parked>, out: &mut Vec<Station>) {
+    let mut s = worldgen::hash::Seed::new(seed);
+    s.civic = civic;
+    let mut cache = Cache::new();
+    cache.towns.organic = organic;
+    cache.air.on = true;
+    cars.clear();
+    out.clear();
+    let mut some: Vec<Parked> = Vec::new();
+    for cy in -STATION_AREA..STATION_AREA {
+        for cx in -STATION_AREA..STATION_AREA {
+            let ctx = Ctx::new(&s, &mut cache, cx, cy);
+            parked_cars(&ctx, &mut some);
+            for p in some.iter() {
+                cars.push(*p);
+            }
+            let mut middles: Vec<(f64, f64)> = Vec::new();
+            for k in 0..ctx.nlots {
+                if ctx.lots[k].civic == worldgen::civic::POLICE {
+                    middles.push(town::house_centre(&town::grid_spec_of(&s, &ctx.lots[k], 0.0)));
+                }
+            }
+            for k in 0..ctx.olots.len() {
+                if ctx.olots[k].civic == worldgen::civic::POLICE {
+                    middles.push(town::house_centre(&town::organic_spec_of(&s, &ctx.olots[k])));
+                }
+            }
+            for m in middles.iter() {
+                // away from the edge of the area, where its cars may be outside
+                if chunk_of(m.0) == cx && chunk_of(m.1) == cy && cx.abs() < STATION_AREA - 2 && cy.abs() < STATION_AREA - 2 {
+                    out.push(Station { x: m.0, y: m.1, cars: Vec::new() });
+                }
+            }
+        }
+    }
+    for k in 0..out.len() {
+        for p in cars.iter() {
+            let d = ((p.x - out[k].x) * (p.x - out[k].x) + (p.y - out[k].y) * (p.y - out[k].y)).sqrt();
+            if p.n >= STATION_N && d < 1100.0 {
+                out[k].cars.push(*p);
+            }
+        }
+    }
+}
+
+fn check_stations(rep: &mut Report, seed_name: &str, seed_idx: usize, organic: bool) {
+    let tag = if organic { "s.organic" } else { "s.grid" };
+    let mut plain: Vec<Parked> = Vec::new();
+    let mut all: Vec<Parked> = Vec::new();
+    let mut none: Vec<Station> = Vec::new();
+    let mut list: Vec<Station> = Vec::new();
+    stations(seed_name, organic, false, &mut plain, &mut none);
+    stations(seed_name, organic, true, &mut all, &mut list);
+    let mut with = [0usize; 3];
+    let mut held = 0;
+    for st in list.iter() {
+        with[st.cars.len().min(2)] += 1;
+        held += st.cars.len();
+    }
+    let mut police = 0;
+    let mut closest = 1.0e12f64;
+    let mut others: Vec<Parked> = Vec::new();
+    for i in 0..all.len() {
+        if all[i].n < STATION_N {
+            others.push(all[i]);
+            continue;
+        }
+        police += 1;
+        for j in 0..all.len() {
+            if j != i {
+                let dx = all[i].x - all[j].x;
+                let dy = all[i].y - all[j].y;
+                closest = closest.min((dx * dx + dy * dy).sqrt());
+            }
+        }
+    }
+    let mut same = plain.len() == others.len() && parked_hash(&plain) == parked_hash(&others);
+    for p in plain.iter() {
+        same = same && p.style != POLICE;
+    }
+    rep.check(tag, list.len() > 0 && with[0] * 10 <= list.len(), "a police station has police cars", &format!("seed {}: {} stations, {} without a car, {} with one, {} with two", seed_idx, list.len(), with[0], with[1], with[2]));
+    rep.check(tag, police >= held && closest >= CAR_GAP, "and they keep their distance", &format!("{} police cars, the nearest other car {} units away", police, fx(closest, 1)));
+    let mut facing = 0;
+    for st in list.iter() {
+        if st.cars.len() == 2 {
+            for k in 0..2 {
+                let (a, b) = (st.cars[k], st.cars[1 - k]);
+                let nose = world_point(&CarState::at(a.x, a.y, a.angle), 1.0, 0.0);
+                if (nose.0 - a.x) * (b.x - a.x) + (nose.1 - a.y) * (b.y - a.y) > 0.0 {
+                    facing += 1;
+                }
+            }
+        }
+    }
+    rep.check(tag, facing == 0, "neither of two has the other ahead of it", &format!("{} do", facing));
+    rep.check(tag, same, "the other parked cars are the ones there were", &format!("{} cars", others.len()));
+    // the built world round each of the first stations
+    let mut bad = 0;
+    let mut seen = 0;
+    let mut obs: Vec<Obstacle> = Vec::new();
+    for k in 0..list.len().min(4) {
+        let mut w = World::with_max(seed_name, 4);
+        w.seed.civic = true;
+        w.set_organic(organic);
+        w.set_rich(true);
+        w.radius = 4;
+        w.stream(chunk_of(list[k].x), chunk_of(list[k].y), 3, 0);
+        for p in list[k].cars.iter() {
+            seen += 1;
+            if blocked(&CarState::at(p.x, p.y, p.angle), &w, None, &mut obs) {
+                bad += 1;
+                println!("     blocked: x {} y {}", fx(p.x, 0), fx(p.y, 0));
+            }
+        }
+    }
+    rep.check(tag, bad == 0 && seen > 0, "none stands in a house, a tree, a rock or water", &format!("{} of {} fouled", bad, seen));
+}
+
+// Its engine alone, and then in the game: get into one before a station and drive off.
+fn check_police(rep: &mut Report) {
+    let mut tops = [0.0f64; 3];
+    let mut after = [0.0f64; 3];
+    for style in 0..STYLES {
+        let mut c = CarState::at(0.0, 0.0, 0.0);
+        for i in 0..600 {
+            c = step_tuned(&c, tune_of(style as u8), 1.0, 0.0, 1.0 / 60.0);
+            if i == 59 {
+                after[style] = c.speed;
+            }
+        }
+        tops[style] = c.speed;
+    }
+    let sedan = SEDAN as usize;
+    let pickup = PICKUP as usize;
+    let cop = POLICE as usize;
+    rep.check("s.speed", tops[sedan] == MAX_SPEED && tops[pickup] == MAX_SPEED && tops[cop] > MAX_SPEED * 1.3 && after[cop] > after[sedan] && after[sedan] == after[pickup], "only the police car is faster", &format!("sedan {}, pickup {}, police {} km/h; after a second {}, {}, {}", fx(tops[sedan] * 0.108, 1), fx(tops[pickup] * 0.108, 1), fx(tops[cop] * 0.108, 1), fx(after[sedan] * 0.108, 1), fx(after[pickup] * 0.108, 1), fx(after[cop] * 0.108, 1)));
+    // the same bend at the same speed
+    let mut a = CarState::at(0.0, 0.0, 0.0);
+    a.speed = 400.0;
+    let mut b = a;
+    for _i in 0..60 {
+        a = step_tuned(&a, tune_of(SEDAN), 0.0, 1.0, 1.0 / 60.0);
+        b = step_tuned(&b, tune_of(POLICE), 0.0, 1.0, 1.0 / 60.0);
+    }
+    rep.check("s.steer", a.angle == b.angle && a.speed == b.speed, "it steers as the others do", &format!("{} radians in a second", fx(a.angle, 3)));
+    let mut all: Vec<Parked> = Vec::new();
+    let mut list: Vec<Station> = Vec::new();
+    stations(SEEDS[0], false, true, &mut all, &mut list);
+    let mut pick: Option<Parked> = None;
+    for st in list.iter() {
+        for p in st.cars.iter() {
+            if pick.is_none() {
+                pick = Some(*p);
+            }
+        }
+    }
+    let p = match pick {
+        Some(p) => p,
+        None => {
+            rep.check("s.game", false, "a police car to drive", "none");
+            return;
+        }
+    };
+    let mut g = new_game(false, true);
+    g.world.seed.civic = true;
+    g.enable_houses();
+    let door = world_point(&CarState::at(p.x, p.y, p.angle), 20.0, 75.0);
+    g.world.stream(chunk_of(door.0), chunk_of(door.1), 1, 0);
+    g.ch.place(door.0, door.1, 0.0);
+    g.ch.z = g.world.footing(door.0, door.1);
+    settle(&mut g);
+    let mut near: Vec<Car> = Vec::new();
+    standing(&g, chunk_of(p.x), chunk_of(p.y), 1, &mut near);
+    let mut there = 0;
+    for c in near.iter() {
+        if c.style == POLICE {
+            there += 1;
+            if fouled(&g, &c.state) {
+                there = -100;
+            }
+        }
+    }
+    step(&mut g, KEY_F);
+    step(&mut g, 0);
+    let style = match &cars(&g).driven {
+        Some(d) => d.style as i32,
+        None => -1,
+    };
+    rep.check("s.in", there > 0 && style == POLICE as i32, "F gets into a police car at its station", &format!("at x {} y {}, {} there", fx(p.x, 0), fx(p.y, 0), there));
+    if style < 0 {
+        return;
+    }
+    // straight off, a little out into the lane
+    let s0 = driven(&g);
+    let ahead = world_point(&s0, 1.0, 0.0);
+    let line = (s0.y / 960.0 + 0.5).floor() * 960.0;
+    let line_x = (s0.x / 960.0 + 0.5).floor() * 960.0;
+    let along_x = (ahead.0 - s0.x).abs() > 0.5;
+    let mut top = 0.0f64;
+    for _i in 0..90 {
+        let s = driven(&g);
+        let tx = if along_x { s.x + (ahead.0 - s0.x) * 220.0 } else { line_x };
+        let ty = if along_x { line } else { s.y + (ahead.1 - s0.y) * 220.0 };
+        step(&mut g, KEY_UP | steer_to(&s, tx, ty));
+        top = top.max(driven(&g).speed);
+    }
+    rep.check("s.go", top > MAX_SPEED * 1.1, "and it goes faster than another car can", &format!("{} km/h after a second and a half", fx(top * 0.108, 1)));
+    // left somewhere, it is still a police car and the station does not get another one
+    for _i in 0..120 {
+        step(&mut g, KEY_FIRE);
+    }
+    step(&mut g, KEY_F);
+    settle(&mut g);
+    standing(&g, chunk_of(p.x), chunk_of(p.y), 2, &mut near);
+    let mut now = 0;
+    for c in near.iter() {
+        if c.style == POLICE {
+            now += 1;
+        }
+    }
+    rep.check("s.left", !g.driving() && now == there, "left in the street it stays, and no new one takes its place", &format!("{} there", now));
 }
 
 // ---------------------------------------------------------------- the drive
@@ -817,6 +1052,13 @@ fn main() {
     for i in 0..SEEDS.len() {
         check_parked(&mut rep, SEEDS[i], i, false, rich);
         check_parked(&mut rep, SEEDS[i], i, true, rich);
+    }
+    if !rich {
+        for i in 0..SEEDS.len().min(3) {
+            check_stations(&mut rep, SEEDS[i], i, false);
+            check_stations(&mut rep, SEEDS[i], i, true);
+        }
+        check_police(&mut rep);
     }
     check_drive(&mut rep, rich);
     check_crashes(&mut rep, rich);
