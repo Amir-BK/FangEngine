@@ -3,10 +3,11 @@
 # The same script gives the same frames, so a sheet from before a change and one from after it are the same moments.
 # Usage (Git Bash, after tools/build-vk-rustc.sh): bash tools/motion-sheet.sh NAME SCRIPT [EVERY]     writes build/motion/NAME.png; 10 to 30 s
 #   SCRIPT is [[frames,keys,dx,dy,buttons,wheel],...] (bridge/README.md; a frame is 16 ms) or the name of a scene: idle walk run sneak fists bat shoot chase bitten shot pick door
+#   FANG_SEA=1 with the sea (swimming, boats)
 #   CMD="tp town; time 12:00"   console commands before the first frame     FROM=60  first frame shown     CROP=x,y,w,h  of the 1280 x 720 frame
 #   COLS=6  pictures in a row   BIN=path/to/another/worldvk-rustc  another build, for a sheet from before     (all before the command)
-[ "$1" = "--help" ] && { sed -n '2,8p' "$0"; exit 0; }
-[ $# -ge 2 ] || { sed -n '4,8p' "$0" >&2; exit 2; }
+[ "$1" = "--help" ] && { sed -n '2,9p' "$0"; exit 0; }
+[ $# -ge 2 ] || { sed -n '4,9p' "$0" >&2; exit 2; }
 cd "$(dirname "$0")/.."
 W=$(pwd -W 2>/dev/null || pwd)
 case "$W" in [A-Za-z]:*) d=$(echo "${W:0:1}" | tr 'A-Z' 'a-z'); W="/mnt/$d${W:2}" ;; esac
@@ -24,7 +25,9 @@ case "$script" in
   chase)  script="[[260,0]]"; give="zombies 6; "; from=20; every=${3:-10} ;;
   bitten) script="[[420,0]]"; give="zombies 3; "; from=240; every=${3:-7} ;;
   shot)   script="[[90,0,0,0,2],[4,0,0,0,3],[30,0,0,0,2],[4,0,0,0,3],[30,0,0,0,2],[4,0,0,0,3],[60,0,0,0,2]]"; give="give pistol; give ammo9 30; zombies 3; "; from=84 ;;
-  pick)   script="[[60,0],[30,$UP],[4,$E],[60,0]]" ;;
+  # a tin dropped out of the inventory, a step back, then the camera swung to the side and E
+  pick)   INV=$((1 << 33)); DROP=128; LOOK=$((1 << 42)); give="give beans 1; "; from=80; every=${3:-2}
+          script="[[60,0],[1,$INV],[2,0],[1,$DROP],[2,0],[1,$INV],[2,0],[14,$DOWN],[1,$LOOK,850,0],[20,$LOOK],[1,$((LOOK + E))],[40,$LOOK]]" ;;
   door)   script="[[60,0],[4,$E],[60,0]]" ;;
 esac
 from=${FROM:-$from}
@@ -36,7 +39,7 @@ echo "$script" > "$D/script.json"
 export MSYS_NO_PATHCONV=1
 node bridge/snapshot.mjs --script "$D/script.json" --every "$every" --crop "${CROP:-320,90,640,600}" --out "$D/f.png" -- wsl -d rattle -u root -- env \
   VK_ICD_FILENAMES=/opt/mesa-dzn/share/vulkan/icd.d/dzn_icd.x86_64.json LD_LIBRARY_PATH=/usr/lib/wsl/lib \
-  FANG_SURVIVAL=1 FANG_VK_LOOK=1 FANG_HOUSES=1 FANG_VK_SIZE=1280x720 "FANG_CMD=$give${CMD:-tp town; time 12:00}" "$bin" > "$D/log.txt" 2>&1 || { tail -5 "$D/log.txt"; exit 1; }
+  FANG_SURVIVAL=1 FANG_VK_LOOK=1 FANG_HOUSES=1 "FANG_SEA=${FANG_SEA:-0}" FANG_VK_SIZE=1280x720 "FANG_CMD=$give${CMD:-tp town; time 12:00}" "$bin" > "$D/log.txt" 2>&1 || { tail -5 "$D/log.txt"; exit 1; }
 python - "$D" "build/motion/$name.png" "$from" "${COLS:-6}" <<'P'
 import os, re, sys
 from PIL import Image, ImageDraw

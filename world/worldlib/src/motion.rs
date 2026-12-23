@@ -1,0 +1,937 @@
+// motion - what the player's figure does on top of its gait: weight (lean, turning on the spot in steps, standing about), feet fitted to
+// the ground, crouched walking from its own clips, blows and recoil with the whole body, flinching, falling dead, reaching for things.
+// Only for drawing: nothing here is read by the rules, and nothing here is on without survival or the dressed figure (character.rs
+// keeps its old path then). Owner: docs/design/motion-and-things.md, slice 2.
+//
+// Time moves on in Character::animate and settle; pose() only reads. An action begins at t = 0 with no weight, so that a weapon put in
+// the hand before the action was known (survive_fight.rs, pose_hands) still fits the figure drawn after it. Blows and shots are the
+// exception: the rules let them count in the step of the click, so they are read a step ahead (LEAD).
+//
+// Model space: +Y up, +Z forward, +X the figure's left, metres. A turn about +X leans forward, about +Y turns left, about +Z leans
+// to the right.
+
+use fang::anim::{Animator, Pose, Skeleton};
+use fang::math::{atan2, cos, sin, Quat, Vec3, PI, TWO_PI};
+use survival::item;
+use survival::weapon;
+
+use crate::character::{wrap_angle, Character};
+use crate::rigdata;
+use crate::survive::{Event, EventKind};
+use crate::survive_held::{self, Reach};
+use crate::world::World;
+
+const SPINE0: usize = 1;
+const SPINE1: usize = 2;
+const SPINE2: usize = 3;
+const NECK: usize = 4;
+const HEAD: usize = 5;
+const ARM_L: [usize; 3] = [7, 8, 9];
+const ARM_R: [usize; 3] = [11, 12, 13];
+const LEGS: [[usize; 3]; 2] = [[14, 15, 16], [18, 19, 20]];
+
+// How much of a clip laid over the gait each bone takes: the trunk and the arms, the legs none.
+const UPPER: [f32; 14] = [0.0, 0.5, 0.85, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0];
+// ... of a punch: less of the boxer's hunch, and the eyes stay on what is struck
+const PUNCH: [f32; 14] = [0.0, 0.3, 0.45, 0.65, 0.2, 0.1, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0];
+const EVERY: [f32; 22] = [1.0; 22];
+
+const LEAD: f32 = 1.0 / 60.0; // a blow and a shot are read this far ahead
+const CROUCH_SHARE: f32 = 0.84; // of the crouched clips in a full crouch: as they are, the figure all but kneels
+const CROUCH_FORWARD: f32 = 0.16; // the crouched clips stand this far behind their place
+const CROUCH_LIFT: f32 = 0.14; // the hips over where those clips have them, metres,
+const CROUCH_GATHER: f32 = 0.25; // and the feet this much nearer under them
+const STEP_SECONDS: f32 = 0.16; // one small step of the feet of a figure that turns where it stands
+const STEP_LIFT: f32 = 0.07;
+const FOOT_SLACK: f32 = 0.16; // how far a planted foot may be from where the clip has it before it steps, metres
+const FOOT_TWIST: f32 = 0.6; // ... or how far turned, radians
+const FOOT_FAR: f32 = 0.36; // never farther than this: it is dragged
+const CONTACT: f32 = 0.118; // a clip's ankle lower than this is a foot that is down (model metres)
+const HELD_MOST: f32 = 0.3; // a foot held where it came down lets go when the clip has gone this far from it
+const CROUCH_SPEED: f32 = 0.5; // the crouched walk's planted feet, metres a second: they ease in and out, so the hold below does the rest
+const GROUND_MOST: f32 = 0.5; // the most a foot is moved up or down to the ground, metres
+const DEATH_RATE: f32 = 1.35; // the fall is played this much faster than it was made
+const HURTS: usize = 2; // blows taken that are still felt at once
+
+fn smooth(t: f32) -> f32 {
+    let u = t.max(0.0).min(1.0);
+    u * u * (3.0 - 2.0 * u)
+}
+
+// 0 to 1 in `up` seconds, held for `hold`, back to 0 in `down`.
+fn pulse(t: f32, up: f32, hold: f32, down: f32) -> f32 {
+    if t < up {
+        smooth(t / up)
+    } else if t < up + hold {
+        1.0
+    } else {
+        1.0 - smooth((t - up - hold) / down)
+    }
+}
+
+fn towards(v: f32, goal: f32, rate: f32) -> f32 {
+    v + (goal - v) * rate.max(0.0).min(1.0)
+}
+
+fn about_x(a: f32) -> Quat {
+    Quat::from_axis_angle(Vec3::new(1.0, 0.0, 0.0), a)
+}
+fn about_y(a: f32) -> Quat {
+    Quat::from_axis_angle(Vec3::new(0.0, 1.0, 0.0), a)
+}
+fn about_z(a: f32) -> Quat {
+    Quat::from_axis_angle(Vec3::new(0.0, 0.0, 1.0), a)
+}
+
+// What the hand that is not holding anything does.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Gesture {
+    None,
+    Take,    // something lying somewhere
+    Stow,    // something out of an open window: no place to reach to
+    Work,    // a door, a cupboard
+    Eat,     // food and drink
+    Bandage, // and what else mends
+}
+
+#[derive(Clone, Copy)]
+struct Foot {
+    planted: bool,
+    x: f64, // where it stands, the world's
+    y: f64,
+    yaw: f32,    // and which way it points: the figure's heading when it was put down
+    step: f32,   // 0..1 of a step under way, below 0: none
+    from_x: f64, // where that step began
+    from_y: f64,
+    from_yaw: f32,
+    left: Vec3,   // what was still off when the figure walked away, model metres
+    left_yaw: f32,
+    w: f32,       // how much of that is left
+    spent: bool,  // it let go while still down: not to be held again before it has been lifted
+    ground: f32,  // the ground under it above the figure's feet, model metres, eased
+}
+
+const FOOT: Foot = Foot { planted: false, x: 0.0, y: 0.0, yaw: 0.0, step: -1.0, from_x: 0.0, from_y: 0.0, from_yaw: 0.0, left: Vec3::ZERO, left_yaw: 0.0, w: 0.0, spent: false, ground: 0.0 };
+
+#[derive(Clone, Copy)]
+struct Hurt {
+    t: f32,
+    from: Vec3, // towards who did it, model space, level
+    force: f32, // 0..1; 0: none
+}
+
+const NO_HURT: Hurt = Hurt { t: 10.0, from: Vec3::ZERO, force: 0.0 };
+
+pub struct Motion {
+    pub survival: bool, // survival is on: the rest comes with it (the dressed figure alone moves with weight)
+    crouched: Animator,
+    carried: Pose,  // the gait's pose when its clip changed in the middle of a change,
+    carry: f32,     // and how much of it is still seen
+    time: f32,
+    speed: f32,     // of the step before
+    heading: f32,   // of the step before
+    pub lean: f32,  // forward, radians
+    pub roll: f32,  // into a turn, to the right
+    exert: f32,     // 0 rested .. 1 just sprinted
+    calm: f32,      // 0 busy .. 1 standing about
+    still: f32,     // seconds of that
+    feet: [Foot; 2],
+    lag: f32,       // the hips come after a stair's sudden step, model metres
+    height: f64,    // the figure's feet the step before
+    settled: bool,  // settle() has run since the figure was placed
+    blow: u8,       // weapon::*
+    swung: f32,
+    swings: u32,
+    shot: f32,
+    shot_force: f32,
+    hurts: [Hurt; HURTS],
+    wince: f32,
+    gesture: Gesture,
+    gesture_t: f32,
+    goal: [f64; 3], // where the gesture reaches, game units
+    at: [f64; 3],   // the same, eased
+    pub dead: bool,
+    dead_t: f32,
+    fall_yaw: f32,   // turned so as to fall where there is room
+    fall_tilt: f32,  // the ground along the body
+    fall_looked: bool,
+}
+
+impl Motion {
+    pub fn new(skel: &Skeleton) -> Motion {
+        Motion {
+            survival: false,
+            crouched: Animator::new(skel, rigdata::CLIP_CROUCH_IDLE),
+            carried: skel.rest_pose(),
+            carry: 0.0,
+            time: 0.0,
+            speed: 0.0,
+            heading: 0.0,
+            lean: 0.0,
+            roll: 0.0,
+            exert: 0.0,
+            calm: 0.0,
+            still: 0.0,
+            feet: [FOOT; 2],
+            lag: 0.0,
+            height: 0.0,
+            settled: false,
+            blow: weapon::FISTS,
+            swung: 10.0,
+            swings: 0,
+            shot: 10.0,
+            shot_force: 0.0,
+            hurts: [NO_HURT; HURTS],
+            wince: 10.0,
+            gesture: Gesture::None,
+            gesture_t: 10.0,
+            goal: [0.0; 3],
+            at: [0.0; 3],
+            dead: false,
+            dead_t: 0.0,
+            fall_yaw: 0.0,
+            fall_tilt: 0.0,
+            fall_looked: false,
+        }
+    }
+
+    pub(crate) fn carry_over(&mut self, seen: &Pose) {
+        let mut now = Pose::new(rigdata::BONES);
+        now.copy_from(seen);
+        if self.carry > 0.0 {
+            Pose::blend(seen, &self.carried, smooth(self.carry), &mut now);
+        }
+        self.carried.copy_from(&now);
+        self.carry = 1.0;
+    }
+
+    // The blow and the shot as the rules have them this step (survive_fight.rs); `weapon::FISTS` and times of 10 when there is neither.
+    pub fn arms_at(&mut self, w: u8, swung: f32, swings: u32, shot: f32) {
+        self.blow = w;
+        self.swung = swung;
+        self.swings = swings;
+        self.shot = shot;
+        self.shot_force = match w {
+            weapon::PISTOL => 0.45,
+            weapon::SHOTGUN => 1.0,
+            weapon::RIFLE => 0.95,
+            weapon::MOSIN => 1.0,
+            weapon::GARAND => 0.75,
+            weapon::WINCHESTER => 0.8,
+            _ => 0.0,
+        };
+    }
+
+    // How far the figure has fallen, 0..1.
+    pub fn fallen(&self) -> f32 {
+        if self.dead { smooth(self.dead_t / 0.2) } else { 0.0 }
+    }
+
+    // The turn and the tip of the whole figure about its feet: (heading added, forward, to the right), radians.
+    pub fn tip(&self) -> (f32, f32, f32) {
+        let f = self.fallen();
+        let along = smooth((self.dead_t * DEATH_RATE - 0.5) / 0.6);
+        (self.fall_yaw * smooth(self.dead_t / 0.45), self.fall_tilt * along, self.roll * (1.0 - f))
+    }
+
+    fn gesture_length(g: Gesture) -> f32 {
+        match g {
+            Gesture::Take | Gesture::Stow => 0.45,
+            Gesture::Work => 0.55,
+            Gesture::Eat => 1.2,
+            Gesture::Bandage => 1.5,
+            Gesture::None => 0.0,
+        }
+    }
+
+    fn begin(&mut self, g: Gesture, goal: [f64; 3]) {
+        let busy = self.gesture != Gesture::None && self.gesture_t < Motion::gesture_length(self.gesture) * 0.6;
+        if busy && self.gesture == g {
+            self.goal = goal; // the same again before the hand is back: it goes on to the new place
+            self.gesture_t = self.gesture_t.min(0.18);
+            return;
+        }
+        self.gesture = g;
+        self.gesture_t = 0.0;
+        self.goal = goal;
+        self.at = goal;
+    }
+
+    // Where the gesture's hand is on its way there, 0..1.
+    fn gesture_weight(&self) -> f32 {
+        let t = self.gesture_t;
+        match self.gesture {
+            Gesture::Take | Gesture::Stow => pulse(t, 0.18, 0.06, 0.21),
+            Gesture::Work => pulse(t, 0.2, 0.1, 0.25),
+            Gesture::Eat => pulse(t, 0.3, 0.6, 0.3),
+            Gesture::Bandage => pulse(t, 0.25, 1.0, 0.25),
+            Gesture::None => 0.0,
+        }
+    }
+}
+
+// The two ankles of a pose (model space) and the way each foot is turned.
+fn feet_of(skel: &Skeleton, pose: &Pose) -> [(Vec3, Quat); 2] {
+    [survive_held::bone_frame(skel, pose, LEGS[0][2]), survive_held::bone_frame(skel, pose, LEGS[1][2])]
+}
+
+// A leg bent so that the ankle is at `to`, the knee staying on the side it is on, the foot turned `turn`.
+fn leg(skel: &Skeleton, pose: &mut Pose, bones: [usize; 3], to: Vec3, turn: Quat) {
+    let (hip, _) = survive_held::bone_frame(skel, pose, bones[0]);
+    let (knee, _) = survive_held::bone_frame(skel, pose, bones[1]);
+    let (ankle, foot) = survive_held::bone_frame(skel, pose, bones[2]);
+    let a = skel.rest_pos[bones[1]].length();
+    let b = skel.rest_pos[bones[2]].length();
+    let way = to - hip;
+    let d = way.length().max((a - b).max(b - a) + 0.01).min(a + b - 0.006);
+    let u = way.normalized();
+    let x = (a * a - b * b + d * d) / (2.0 * d);
+    let h = (a * a - x * x).max(0.0).sqrt();
+    // forward counts for a little, so that a leg that is straight does not bend backwards
+    let pole = knee - (hip + ankle) * 0.5 + turn.rotate(Vec3::new(0.0, 0.0, 0.05));
+    let side = (pole - u * pole.dot(u)).normalized();
+    let new_knee = hip + u * x + side * h;
+    survive_held::point(skel, pose, bones[0], new_knee - hip, 1.0);
+    let (from, _) = survive_held::bone_frame(skel, pose, bones[1]);
+    survive_held::point(skel, pose, bones[1], hip + u * d - from, 1.0);
+    let parent = survive_held::bone_frame(skel, pose, bones[1]).1;
+    pose.rot[bones[2]] = parent.conjugate().mul(turn.mul(foot)).normalized();
+}
+
+impl Character {
+    // Weight and the rest are on: the richer look's figure, or survival.
+    pub(crate) fn lively(&self) -> bool {
+        self.motion.survival || self.dressed.is_some()
+    }
+
+    // Is a foot held to a spot of the ground? (survivalcheck: never while swimming)
+    pub fn planted(&self) -> bool {
+        self.motion.feet[0].planted || self.motion.feet[1].planted
+    }
+
+    // A point of the world in the model's space.
+    fn to_model(&self, x: f64, y: f64, z: f64) -> Vec3 {
+        let v = Vec3::new(((x - self.x) as f32) / self.units_per_metre, ((z - self.z) as f32) / self.units_per_metre, ((y - self.y) as f32) / self.units_per_metre);
+        about_y(self.yaw + PI).conjugate().rotate(v)
+    }
+
+    // And back: where in the world (x, y) a point of the model is.
+    fn to_world(&self, p: Vec3) -> (f64, f64) {
+        let v = about_y(self.yaw + PI).rotate(p);
+        (self.x + (v.x * self.units_per_metre) as f64, self.y + (v.z * self.units_per_metre) as f64)
+    }
+
+    // The legs' phase of the crouched walk.
+    pub(crate) fn crouched_stride(&self) -> Option<f32> {
+        if self.motion.crouched.current() != rigdata::CLIP_CROUCH_WALK {
+            return None;
+        }
+        let p = self.motion.crouched.phase() - rigdata::CLIP_SYNC[rigdata::CLIP_CROUCH_WALK] + rigdata::CLIP_SYNC[rigdata::CLIP_WALK];
+        Some(p - p.floor())
+    }
+
+    // Moves on everything that takes time; after the gait's clip has been advanced.
+    pub(crate) fn motion_advance(&mut self, dt: f32) {
+        // crouched: its own clip, the stride in step with the walk's
+        let want = if self.speed > 6.0 { rigdata::CLIP_CROUCH_WALK } else if self.speed < 3.0 { rigdata::CLIP_CROUCH_IDLE } else { self.motion.crouched.current() };
+        if want != self.motion.crouched.current() {
+            let phase = if want == rigdata::CLIP_CROUCH_WALK { self.anim.phase() - rigdata::CLIP_SYNC[rigdata::CLIP_WALK] + rigdata::CLIP_SYNC[want] } else { 0.0 };
+            self.motion.crouched.play(want, phase, 0.22);
+        }
+        let natural = CROUCH_SPEED * self.units_per_metre;
+        let mut rate = if natural > 0.0 { (self.speed / natural).max(0.6).min(3.3) } else { 1.0 };
+        if self.back {
+            rate = -rate;
+        }
+        let (r, p) = (self.motion.crouched.current(), self.motion.crouched.previous());
+        let rr = if r == rigdata::CLIP_CROUCH_WALK { rate } else { 1.0 };
+        let pr = if p == rigdata::CLIP_CROUCH_WALK { rate } else { 1.0 };
+        self.motion.crouched.advance(&self.clips, dt, rr, pr);
+
+        let speed = self.speed;
+        let yaw = self.yaw;
+        let aside = self.aside;
+        let m = &mut self.motion;
+        m.time += dt;
+        if m.time > 3600.0 {
+            m.time -= 3600.0;
+        }
+        if dt > 0.0 {
+            // leaning: with the pace, into its changes, and into a turn
+            let change = ((speed - m.speed) / dt).max(-1400.0).min(900.0);
+            let forward = cos(aside);
+            let goal = (change * 0.00018 + (speed - 100.0).max(0.0) * 0.0005) * forward;
+            m.lean = towards(m.lean, goal.max(-0.17).min(0.2), 7.0 * dt);
+            let turn = wrap_angle(yaw - m.heading) / dt;
+            let into = -turn.max(-6.0).min(6.0) * (speed / 185.0).min(1.3) * 0.035;
+            let step = sin(aside) * (speed / 185.0).min(1.0) * -0.07; // and a little into a side step
+            m.roll = towards(m.roll, (into + step).max(-0.17).min(0.17), 6.0 * dt);
+        }
+        m.speed = speed;
+        m.heading = yaw;
+        if speed > 230.0 {
+            m.exert = (m.exert + dt * 0.3).min(1.0);
+        } else {
+            m.exert = (m.exert - dt * 0.12).max(0.0);
+        }
+        let busy = speed > 3.0 || m.dead || m.swung < 2.0 || m.shot < 3.0 || m.gesture != Gesture::None;
+        if busy {
+            m.still = 0.0;
+            m.calm = towards(m.calm, 0.0, 8.0 * dt);
+        } else {
+            m.still += dt;
+            m.calm = towards(m.calm, smooth((m.still - 0.4) / 0.8), 4.0 * dt);
+        }
+        for i in 0..HURTS {
+            m.hurts[i].t += dt;
+        }
+        m.wince += dt;
+        if m.gesture != Gesture::None {
+            m.gesture_t += dt;
+            if m.gesture_t >= Motion::gesture_length(m.gesture) {
+                m.gesture = Gesture::None;
+            }
+        }
+        for i in 0..3 {
+            m.at[i] += (m.goal[i] - m.at[i]) * ((16.0 * dt).min(1.0) as f64);
+        }
+        if m.dead {
+            m.dead_t += dt;
+        }
+        m.lag = towards(m.lag, 0.0, 11.0 * dt);
+        m.carry = (m.carry - dt / 0.22).max(0.0);
+    }
+
+    // After the figure has moved and been animated: the ground under each foot, the feet of a standing figure planted and stepping,
+    // and where there is room to fall.
+    pub fn settle(&mut self, world: &World, dt: f32) {
+        if !self.lively() {
+            return;
+        }
+        let upm = self.units_per_metre;
+        // a stair lifts the figure at once: the hips come after
+        let rise = (self.z - self.motion.height) as f32;
+        if self.motion.settled && rise.abs() < 24.0 && !self.swimming {
+            self.motion.lag = (self.motion.lag - rise / upm).max(-0.4).min(0.4);
+        }
+        self.motion.height = self.z;
+        self.motion.settled = true;
+
+        let gait = self.gait_pose();
+        let base = feet_of(&self.skel, &gait);
+        // (not while a stride is still fading into the stand: a foot put down then would stay where no stand has it)
+        // (a swimmer has no feet on anything: what was planted is let go of as on a step)
+        let standing = !self.swimming && self.speed < 4.0 && !self.motion.dead && self.aside == 0.0 && self.gait == rigdata::CLIP_IDLE && self.anim.weight() >= 1.0;
+        for i in 0..2 {
+            let home = base[i].0;
+            let (hx, hy) = self.to_world(home);
+            let other_steps = self.motion.feet[1 - i].step >= 0.0;
+            let yaw = self.yaw;
+            let mut f = self.motion.feet[i];
+            if standing {
+                let far = self.to_model(f.x, f.y, self.z) - Vec3::new(home.x, 0.0, home.z);
+                if !f.planted || far.x * far.x + far.z * far.z > 1.0 {
+                    // put down where it is drawn now, what was left over and all
+                    let (x, y) = self.to_world(home + f.left * f.w);
+                    f.planted = true;
+                    f.x = x;
+                    f.y = y;
+                    f.yaw = wrap_angle(yaw + f.left_yaw * f.w);
+                    f.step = -1.0;
+                }
+                let off = self.to_model(f.x, f.y, self.z) - home;
+                let far = (off.x * off.x + off.z * off.z).sqrt();
+                let turned = wrap_angle(f.yaw - yaw);
+                if f.step < 0.0 && !other_steps && (far > FOOT_SLACK || turned.abs() > FOOT_TWIST) {
+                    f.step = 0.0;
+                    f.from_x = f.x;
+                    f.from_y = f.y;
+                    f.from_yaw = f.yaw;
+                }
+                if f.step >= 0.0 {
+                    f.step += dt / STEP_SECONDS;
+                    let e = smooth(f.step);
+                    f.x = f.from_x + (hx - f.from_x) * (e as f64);
+                    f.y = f.from_y + (hy - f.from_y) * (e as f64);
+                    f.yaw = wrap_angle(f.from_yaw + wrap_angle(yaw - f.from_yaw) * e);
+                    if f.step >= 1.0 {
+                        f.step = -1.0;
+                    }
+                }
+                f.w = 0.0;
+            } else {
+                // on the move a foot that is down is held where it came down, so that it does not slide, and let go as it lifts
+                let down = home.y < CONTACT && !self.motion.dead && !self.swimming && self.speed >= 4.0;
+                if !down {
+                    f.spent = false;
+                }
+                if f.planted {
+                    let off = self.to_model(f.x, f.y, self.z) - home;
+                    let far = (off.x * off.x + off.z * off.z).sqrt();
+                    if !down || far > HELD_MOST || f.step >= 0.0 {
+                        f.left = Vec3::new(off.x.max(-HELD_MOST).min(HELD_MOST), 0.0, off.z.max(-HELD_MOST).min(HELD_MOST));
+                        f.left_yaw = wrap_angle(f.yaw - yaw).max(-1.0).min(1.0);
+                        f.w = 1.0;
+                        f.planted = false;
+                        f.spent = down;
+                        f.step = -1.0;
+                    }
+                } else if down && !f.spent {
+                    // where it is drawn now, what was left over and all
+                    let (x, y) = self.to_world(home + f.left * f.w);
+                    f.planted = true;
+                    f.x = x;
+                    f.y = y;
+                    f.yaw = wrap_angle(yaw + f.left_yaw * f.w);
+                    f.step = -1.0;
+                }
+                if !f.planted {
+                    f.w = towards(f.w, 0.0, 12.0 * dt);
+                }
+            }
+            // the ground under where it is drawn
+            let (at_x, at_y) = if f.planted { (f.x, f.y) } else { (hx, hy) };
+            let mut ground = 0.0;
+            if !self.wading && !self.swimming {
+                ground = ((world.stand(at_x, at_y, self.z + 16.0) - self.z) as f32) / upm;
+                if ground.abs() > GROUND_MOST {
+                    ground = 0.0; // a ledge or a roof's edge: not something to put a foot to
+                }
+            }
+            f.ground = towards(f.ground, ground, 16.0 * dt);
+            self.motion.feet[i] = f;
+        }
+        if self.motion.dead && !self.motion.fall_looked {
+            self.motion.fall_looked = true;
+            self.look_for_room(world);
+        }
+    }
+
+    // The clip falls on its back: turned, if a wall is behind and there is room another way. And the ground along the body.
+    fn look_for_room(&mut self, world: &World) {
+        let turns: [f32; 5] = [0.0, PI, PI * 0.5, -PI * 0.5, PI * 0.75];
+        let chest = [self.x, self.y, self.z + 22.0];
+        let mut scratch = Vec::new();
+        for k in 0..turns.len() {
+            let yaw = self.yaw + turns[k];
+            let far = [chest[0] + (sin(yaw) as f64) * 60.0, chest[1] + (cos(yaw) as f64) * 60.0, chest[2]];
+            if world.sight_blocked(chest, far, &mut scratch).is_none() {
+                self.motion.fall_yaw = turns[k];
+                break;
+            }
+        }
+        let yaw = self.yaw + self.motion.fall_yaw;
+        let back = [self.x + (sin(yaw) as f64) * 42.0, self.y + (cos(yaw) as f64) * 42.0];
+        let rise = (world.stand(back[0], back[1], self.z + 20.0) - self.z) as f32;
+        // tipped forward (about +X) the back goes up
+        self.motion.fall_tilt = if rise.abs() < 30.0 { atan2(rise, 42.0).max(-0.5).min(0.5) } else { 0.0 };
+    }
+
+    // What happened in a step of survival, the player then at (px, py).
+    pub fn notice(&mut self, events: &[Event], px: f64, py: f64) {
+        self.motion.survival = true;
+        for i in 0..events.len() {
+            let e = events[i];
+            match e.kind {
+                EventKind::Hurt => {
+                    if e.x == px && e.y == py {
+                        // hunger, bleeding: nobody did it
+                        if self.motion.wince > 2.5 {
+                            self.motion.wince = 0.0;
+                        }
+                    } else {
+                        let v = self.to_model(e.x, e.y, self.z);
+                        let from = Vec3::new(v.x, 0.0, v.z).normalized();
+                        let mut oldest = 0;
+                        for k in 1..HURTS {
+                            if self.motion.hurts[k].t > self.motion.hurts[oldest].t {
+                                oldest = k;
+                            }
+                        }
+                        let force = (e.amount as f32 / 16.0).max(0.45).min(1.0);
+                        self.motion.hurts[oldest] = Hurt { t: 0.0, from: from, force: force };
+                    }
+                }
+                EventKind::PickedUp => {
+                    // out of a window the place is the player's own
+                    let g = if e.x == px && e.y == py { Gesture::Stow } else { Gesture::Take };
+                    self.motion.begin(g, [e.x, e.y, e.z]);
+                }
+                EventKind::Door => self.motion.begin(Gesture::Work, [e.x, e.y, self.z + 34.0]),
+                EventKind::Opened => self.motion.begin(Gesture::Work, [e.x, e.y, e.z]),
+                EventKind::Used => {
+                    let what = e.amount as u8;
+                    match item::def(what).kind {
+                        item::Kind::Food | item::Kind::Drink => self.motion.begin(Gesture::Eat, [e.x, e.y, e.z]),
+                        item::Kind::Heal => self.motion.begin(Gesture::Bandage, [e.x, e.y, e.z]),
+                        _ => {}
+                    }
+                }
+                EventKind::PlayerDied => {
+                    self.motion.dead = true;
+                    self.motion.dead_t = 0.0;
+                    self.motion.fall_looked = false;
+                    self.motion.gesture = Gesture::None;
+                }
+                _ => {}
+            }
+        }
+    }
+
+    // The gait's pose: the clip, crouched as far as the figure is, turned for a step aside.
+    pub(crate) fn gait_pose(&self) -> Pose {
+        let mut p = Pose::new(rigdata::BONES);
+        if self.crouch > 0.0 {
+            let w = self.crouch * self.crouch * (3.0 - 2.0 * self.crouch);
+            let mut low = Pose::new(rigdata::BONES);
+            low.copy_from(&self.motion.crouched.pose);
+            low.root.z += CROUCH_FORWARD;
+            Pose::blend(&self.anim.pose, &low, w * CROUCH_SHARE, &mut p);
+            // as blended the back knee is all but on the ground: the hips up, the feet under them
+            let as_made = feet_of(&self.skel, &p);
+            p.root.y += CROUCH_LIFT * w;
+            for i in 0..2 {
+                let (hip, _) = survive_held::bone_frame(&self.skel, &p, LEGS[i][0]);
+                let (foot, _) = as_made[i];
+                let under = Vec3::new(foot.x, foot.y, hip.z + (foot.z - hip.z) * (1.0 - CROUCH_GATHER * w));
+                leg(&self.skel, &mut p, LEGS[i], under, about_y(0.0));
+            }
+            // the clips look at the ground; a sneaking person looks ahead
+            survive_held::turn(&self.skel, &mut p, NECK, about_x(-0.2 * w));
+            survive_held::turn(&self.skel, &mut p, HEAD, about_x(-0.2 * w));
+        } else {
+            p.copy_from(&self.anim.pose);
+        }
+        if self.motion.carry > 0.0 {
+            let mut q = Pose::new(rigdata::BONES);
+            Pose::blend(&p, &self.motion.carried, smooth(self.motion.carry), &mut q);
+            p = q;
+        }
+        self.sidestep(&p)
+    }
+
+    // The whole pose of a lively figure: in the water the clips alone, and between, the layers fade with the figure's sinking in.
+    pub(crate) fn motion_pose(&self) -> Pose {
+        let dry = if self.limp { 0.0 } else { self.dry() };
+        if dry >= 1.0 {
+            return self.land_pose();
+        }
+        let mut wet = Pose::new(rigdata::BONES);
+        if self.motion.carry > 0.0 {
+            Pose::blend(&self.anim.pose, &self.motion.carried, smooth(self.motion.carry), &mut wet);
+        } else {
+            wet.copy_from(&self.anim.pose);
+        }
+        if dry <= 0.0 {
+            return wet;
+        }
+        let mut p = Pose::new(rigdata::BONES);
+        Pose::blend(&wet, &self.land_pose(), dry, &mut p);
+        p
+    }
+
+    // The pose on land, with all the layers.
+    fn land_pose(&self) -> Pose {
+        let mut p = self.gait_pose();
+        let base = feet_of(&self.skel, &p);
+        let m = &self.motion;
+        let mut forward = [0.0f32; 2]; // how far a blow puts each foot forward
+        let mut lifted = [0.0f32; 2];
+        self.weigh(&mut p);
+        self.blows(&mut p, &mut forward, &mut lifted);
+        self.recoil(&mut p);
+        self.flinch(&mut p);
+        self.gesture_body(&mut p);
+        if self.arms.on {
+            survive_held::pose_arms(&self.skel, &mut p, &self.arms);
+        }
+        self.gesture_hands(&mut p);
+
+        // the legs: the feet where they stand, on the ground that is there
+        let low = m.feet[0].ground.min(m.feet[1].ground).min(0.0);
+        p.root.y += low + m.lag;
+        for i in 0..2 {
+            let f = m.feet[i];
+            let (home, _) = base[i];
+            let mut off = f.left * f.w;
+            let mut turned = f.left_yaw * f.w;
+            let mut lift = lifted[i];
+            if f.planted {
+                let v = self.to_model(f.x, f.y, self.z) - home;
+                off = Vec3::new(v.x.max(-FOOT_FAR).min(FOOT_FAR), 0.0, v.z.max(-FOOT_FAR).min(FOOT_FAR));
+                turned = wrap_angle(f.yaw - self.yaw).max(-1.0).min(1.0);
+                if f.step >= 0.0 {
+                    lift += STEP_LIFT * sin(f.step.min(1.0) * PI);
+                }
+            }
+            let to = home + off + Vec3::new(0.0, f.ground + lift, forward[i]);
+            let (now, _) = survive_held::bone_frame(&self.skel, &p, LEGS[i][2]);
+            if (to - now).length() > 0.002 || turned.abs() > 0.01 {
+                leg(&self.skel, &mut p, LEGS[i], to, about_y(turned));
+            }
+        }
+
+        if m.dead {
+            let mut fall = Pose::new(rigdata::BONES);
+            self.clips[rigdata::CLIP_DEATH].sample_once(m.dead_t * DEATH_RATE, &mut fall);
+            p.layer(&fall, &EVERY, m.fallen());
+        }
+        p
+    }
+
+    // Lean, breath, the shifting of weight and the looking round.
+    fn weigh(&self, p: &mut Pose) {
+        let m = &self.motion;
+        let skel = &self.skel;
+        let lean = m.lean * (1.0 - self.crouch * 0.6);
+        if lean != 0.0 {
+            survive_held::turn(skel, p, SPINE0, about_x(lean * 0.55));
+            survive_held::turn(skel, p, SPINE2, about_x(lean * 0.45));
+            survive_held::turn(skel, p, NECK, about_x(-lean * 0.6));
+            p.root.z += lean * 0.12;
+            p.root.y -= lean.abs() * 0.08;
+        }
+        // breathing: quicker and deeper after a sprint
+        let fast = m.exert;
+        let breath = sin(m.time * TWO_PI * 0.27) * (1.0 - fast) + sin(m.time * TWO_PI * 0.75) * fast;
+        let deep = 0.016 + 0.05 * fast;
+        let quiet = if self.speed < 3.0 { 1.0 } else { 0.35 };
+        survive_held::turn(skel, p, SPINE2, about_x(-breath * deep * quiet));
+        survive_held::turn(skel, p, NECK, about_x(breath * deep * 0.7 * quiet));
+        if fast > 0.01 {
+            survive_held::turn(skel, p, SPINE0, about_x(0.1 * fast * quiet)); // and stooped a little
+        }
+        let calm = m.calm;
+        if calm > 0.001 {
+            // from one leg to the other, and back
+            let shift = sin(m.time * TWO_PI / 7.3) + 0.35 * sin(m.time * TWO_PI / 3.1);
+            let side = shift.max(-1.0).min(1.0) * calm;
+            p.root.x += 0.05 * side;
+            p.root.y -= (0.012 + 0.012 * side.abs()) * calm;
+            survive_held::turn(skel, p, SPINE0, about_z(0.045 * side)); // the chest stays over the middle
+            // a look to one side, then after a while to the other
+            let t = m.time - (m.time / 11.0).floor() * 11.0;
+            let look = pulse(t - 2.0, 0.6, 1.1, 0.7) - 0.8 * pulse(t - 7.0, 0.5, 0.9, 0.6);
+            let look = if self.arms.on { look * 0.6 } else { look } * calm;
+            survive_held::turn(skel, p, SPINE1, about_y(look * 0.14));
+            survive_held::turn(skel, p, NECK, about_y(look * 0.3));
+            survive_held::turn(skel, p, HEAD, about_y(look * 0.36).mul(about_x(0.07 * look.abs())));
+        }
+    }
+
+    // The trunk, the legs and, for the fists, the arms of a blow. The arms of the rest are survive_held's.
+    fn blows(&self, p: &mut Pose, forward: &mut [f32; 2], lifted: &mut [f32; 2]) {
+        let m = &self.motion;
+        let w = m.blow;
+        if weapon::def(w).gun || m.swung > 1.0 || m.dead {
+            return;
+        }
+        let r = m.swung + LEAD;
+        let hit = smooth(r / 0.05); // there, when the rules say it lands
+        let through = smooth((r - 0.05) / 0.15);
+        // a fist is snapped back; a weapon takes longer to bring home
+        let back = if w == weapon::FISTS { smooth((r - 0.1) / 0.26) } else { smooth((r - 0.24) / 0.4) };
+        let e = hit * (1.0 - back);
+        if e <= 0.0 && r > 0.5 {
+            return;
+        }
+        let skel = &self.skel;
+        let jab = w == weapon::FISTS && m.swings % 2 == 1;
+        if w == weapon::FISTS {
+            // the clip, its own time bent so that the arm is out at the third step
+            let (clip, from, out, held, end) = if jab { (rigdata::CLIP_JAB, 4.0, 6.2, 9.0, 23.0) } else { (rigdata::CLIP_CROSS, 6.0, 9.0, 14.0, 28.0) };
+            let frame = if r < 0.05 {
+                from + (out - from) * (r / 0.05)
+            } else if r < 0.1 {
+                out + (held - out) * ((r - 0.05) / 0.05)
+            } else {
+                held + (end - held) * ((r - 0.1) / 0.24).min(1.0)
+            };
+            let mut c = Pose::new(rigdata::BONES);
+            self.clips[clip].sample_once(frame / rigdata::CLIP_FPS, &mut c);
+            p.layer(&c, &PUNCH, smooth(r / 0.05) * (1.0 - smooth((r - 0.2) / 0.26)));
+        }
+        // the trunk turns through it (the right shoulder comes forward with a turn to the left), leans and drives from the hips
+        let (yaw, lean, drop, go) = match w {
+            weapon::BAT => (0.42, 0.24, 0.1, 0.11),
+            weapon::HATCHET => (0.32, 0.45, 0.14, 0.1),
+            weapon::KNIFE => (0.34, 0.26, 0.1, 0.17),
+            _ => (if jab { -0.16 } else { 0.32 }, 0.14, 0.05, 0.1),
+        };
+        // the fists stop at what they hit; a weapon goes on through, to the left or, every other stab, out to the right
+        let past = if w == weapon::FISTS { 0.0 } else { through * (1.0 - back) };
+        let way = if w == weapon::KNIFE && m.swings % 2 == 1 { -1.0 } else { 1.0 };
+        let twist = yaw * (e + if way > 0.0 { 0.5 * past } else { -1.8 * past });
+        survive_held::turn(skel, p, 0, about_y(twist * 0.5));
+        survive_held::turn(skel, p, SPINE1, about_y(twist * 0.4));
+        survive_held::turn(skel, p, NECK, about_y(-twist * 0.7));
+        survive_held::turn(skel, p, SPINE0, about_x(lean * e * 0.6));
+        survive_held::turn(skel, p, SPINE2, about_x(lean * e * 0.4));
+        survive_held::turn(skel, p, NECK, about_x(-lean * e * 0.6));
+        survive_held::turn(skel, p, HEAD, about_x(-lean * e * 0.4));
+        p.root.y -= drop * e;
+        p.root.z += go * e;
+        p.root.x += 0.1 * way * past; // the weight goes over after the weapon
+        // a step into it, with the foot across from the striking hand, if the legs are not busy
+        let free = 1.0 - smooth(self.speed / 40.0);
+        let lead = if jab { 1 } else { 0 };
+        forward[lead] += 0.27 * e * free;
+        lifted[lead] += 0.07 * sin((r / 0.11).min(1.0) * PI) * free;
+    }
+
+    // A shot goes up the arm into the shoulder and the back.
+    fn recoil(&self, p: &mut Pose) {
+        let m = &self.motion;
+        if m.shot > 0.6 || m.shot_force <= 0.0 || m.dead {
+            return;
+        }
+        let t = m.shot + LEAD;
+        let e = smooth(t / 0.04) * (1.0 - smooth((t - 0.05) / (0.18 + 0.2 * m.shot_force))) * m.shot_force;
+        if e <= 0.0 {
+            return;
+        }
+        let skel = &self.skel;
+        survive_held::turn(skel, p, SPINE1, about_x(-0.09 * e));
+        survive_held::turn(skel, p, SPINE2, about_y(-0.16 * e).mul(about_x(-0.11 * e)));
+        survive_held::turn(skel, p, NECK, about_y(0.1 * e).mul(about_x(0.1 * e)));
+        survive_held::turn(skel, p, HEAD, about_x(-0.07 * e));
+        p.root.z -= 0.04 * e;
+    }
+
+    // Flinching away from what hurt.
+    fn flinch(&self, p: &mut Pose) {
+        let m = &self.motion;
+        if m.dead {
+            return;
+        }
+        let skel = &self.skel;
+        for i in 0..HURTS {
+            let h = m.hurts[i];
+            if h.force <= 0.0 || h.t > 0.75 {
+                continue;
+            }
+            let e = pulse(h.t, 0.07, 0.04, 0.5) * h.force;
+            // the clips begin at the worst of it and come back; hard blows throw the head
+            let clip = if h.force > 0.75 { rigdata::CLIP_HIT_HEAD } else { rigdata::CLIP_HIT_CHEST };
+            let mut c = Pose::new(rigdata::BONES);
+            self.clips[clip].sample_once((h.t - 0.07).max(0.0) * 0.8, &mut c);
+            p.layer(&c, &UPPER, e);
+            // bent away from it, the shoulder on that side going back
+            let (front, side) = (h.from.z, h.from.x);
+            survive_held::turn(skel, p, SPINE0, about_x(-0.2 * front * e).mul(about_z(0.2 * side * e)));
+            survive_held::turn(skel, p, SPINE2, about_y(-0.42 * side * e).mul(about_x(-0.2 * front * e)).mul(about_z(0.12 * side * e)));
+            survive_held::turn(skel, p, HEAD, about_x(-0.26 * front * e).mul(about_z(0.22 * side * e)));
+            survive_held::turn(skel, p, ARM_L[0], about_z(0.35 * e));
+            survive_held::turn(skel, p, ARM_R[0], about_z(-0.35 * e));
+            // and knocked off the spot, the knees giving
+            p.root.x -= side * 0.11 * e;
+            p.root.z -= front * 0.11 * e;
+            p.root.y -= 0.07 * e;
+        }
+        let w = pulse(m.wince, 0.15, 0.1, 0.4);
+        if w > 0.0 {
+            survive_held::turn(skel, p, SPINE2, about_x(0.1 * w));
+            survive_held::turn(skel, p, HEAD, about_x(0.16 * w));
+        }
+    }
+
+    // How high above the feet the gesture's place is, model metres.
+    fn gesture_height(&self) -> f32 {
+        ((self.motion.at[2] - self.z) as f32) / self.units_per_metre
+    }
+
+    // Down to it, round to it, head back for a drink.
+    fn gesture_body(&self, p: &mut Pose) {
+        let m = &self.motion;
+        if m.gesture == Gesture::None || m.dead {
+            return;
+        }
+        let e = m.gesture_weight();
+        let skel = &self.skel;
+        match m.gesture {
+            Gesture::Take | Gesture::Work => {
+                let to = self.to_model(m.at[0], m.at[1], m.at[2]);
+                let turn = atan2(to.x, to.z.max(0.1)).max(-0.8).min(0.8);
+                survive_held::turn(skel, p, SPINE1, about_y(turn * 0.4 * e));
+                survive_held::turn(skel, p, SPINE2, about_y(turn * 0.4 * e));
+                survive_held::turn(skel, p, NECK, about_y(turn * 0.2 * e));
+                let h = self.gesture_height();
+                if m.gesture == Gesture::Take {
+                    // 1: on the floor, a crouch; 0: from table height on, a lean
+                    let deep = 1.0 - smooth((h - 0.2) / 0.7);
+                    let walking = 1.0 - 0.75 * smooth(self.speed / 60.0);
+                    let stand = (1.0 - self.crouch) * walking;
+                    p.root.y -= 0.48 * deep * e * stand;
+                    p.root.z -= 0.04 * deep * e * stand;
+                    let bend = 0.22 + 0.8 * deep;
+                    survive_held::turn(skel, p, SPINE0, about_x(bend * 0.6 * e * walking));
+                    survive_held::turn(skel, p, SPINE2, about_x(bend * 0.4 * e * walking));
+                    survive_held::turn(skel, p, NECK, about_x(-0.2 * e));
+                    if deep < 0.5 && h < 1.3 {
+                        let mut c = Pose::new(rigdata::BONES);
+                        self.clips[rigdata::CLIP_PICK_UP].sample_once(m.gesture_t * 1.9, &mut c);
+                        p.layer(&c, &UPPER, e * 0.5);
+                    }
+                }
+            }
+            Gesture::Stow => {
+                survive_held::turn(skel, p, HEAD, about_x(0.2 * e));
+            }
+            Gesture::Eat => {
+                let swallow = e * (0.8 + 0.2 * sin(m.gesture_t * 9.0));
+                survive_held::turn(skel, p, NECK, about_x(-0.1 * swallow));
+                survive_held::turn(skel, p, HEAD, about_x(-0.22 * swallow));
+            }
+            Gesture::Bandage => {
+                survive_held::turn(skel, p, SPINE2, about_x(0.12 * e));
+                survive_held::turn(skel, p, HEAD, about_x(0.3 * e));
+            }
+            Gesture::None => {}
+        }
+    }
+
+    // One hand (the left: the right has the weapon) or, for a bandage, both.
+    fn gesture_hands(&self, p: &mut Pose) {
+        let m = &self.motion;
+        if m.gesture == Gesture::None || m.dead {
+            return;
+        }
+        let e = m.gesture_weight();
+        let skel = &self.skel;
+        let shoulder_l = survive_held::bone_frame(skel, p, ARM_L[0]).0;
+        let shoulder_r = survive_held::bone_frame(skel, p, ARM_R[0]).0;
+        let middle = (shoulder_l + shoulder_r) * 0.5;
+        let out = Vec3::new(0.7, -1.0, -0.25);
+        let (to, hand) = match m.gesture {
+            Gesture::Take | Gesture::Work => {
+                let to = self.to_model(m.at[0], m.at[1], m.at[2]);
+                // never through the body to what is behind it
+                let to = Vec3::new(to.x, to.y, to.z.max(0.25));
+                (to, (to - shoulder_l).normalized())
+            }
+            Gesture::Stow => {
+                // to the hip, where the bag's strap is
+                (Vec3::new(0.24, middle.y - 0.5, -0.02), Vec3::new(0.1, -1.0, 0.1).normalized())
+            }
+            Gesture::Eat => {
+                let head = survive_held::bone_frame(skel, p, HEAD).0;
+                (head + Vec3::new(0.03, -0.01, 0.13), Vec3::new(-0.5, 0.75, -0.2).normalized())
+            }
+            Gesture::Bandage => {
+                // the right hand winds round the left forearm
+                let a = m.gesture_t * TWO_PI * 2.2;
+                let arm = middle + Vec3::new(0.02, -0.24, 0.3);
+                let wound = arm + Vec3::new(-0.06 + 0.03 * sin(a * 0.5), 0.09 * sin(a), 0.09 * cos(a));
+                let r = Reach { grip: wound - middle, hand: Vec3::new(0.9, -0.1, 0.3).normalized(), pole: Vec3::new(-0.7, -1.0, -0.25), palm: Vec3::ZERO };
+                survive_held::arm(skel, p, ARM_R, middle, r, e);
+                (arm, Vec3::new(-0.9, 0.05, 0.4).normalized())
+            }
+            Gesture::None => {
+                return;
+            }
+        };
+        // `to` is where the middle of the fist goes
+        let r = Reach { grip: to - middle, hand: if hand.length_sq() > 0.0001 { hand } else { Vec3::new(0.0, 0.0, 1.0) }, pole: out, palm: Vec3::ZERO };
+        survive_held::arm(skel, p, ARM_L, middle, r, e);
+    }
+}
