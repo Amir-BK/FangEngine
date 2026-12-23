@@ -27,10 +27,30 @@ text is byte for byte as before.
 | In the air | streaks and flakes in two boxes round the camera, repeating through the world; none under a building's roof |
 | Lightning | the strikes of the rules: a flash of the sky and the light, and a bolt; never more than three flashes a second |
 
-## Not in this slice
+## What is heard
 
-Sound (rain, thunder, wind with the weather): the branch `audio-design` rewrites every sound file; it came in while this was made, so the sound of the weather is the next slice. Tracks in the snow, wet or white cars that shed it,
-warmth, slippery roads, wind on aeroplanes.
+With the sound on (`FANG_VK_SOUND=1`) and weather on. Everything is synthesised (`docs/design/audio.md`), from three patches in `sounds/`; the game only says what the weather is.
+
+| Sound | What it follows |
+|---|---|
+| `rain` | how hard it rains and how much of a storm it is: the wash of all drops, louder and brighter in a storm, and single drops over it that crowd as it rains harder. In a car or a cockpit drops drum on the roof |
+| `gale` | the strength of the wind **with the gust of the moment**, over the breeze that is always there: three bands that whistle higher as it blows harder. Silent below a strength of 0.3, softer and lower in snow. A blizzard adds the hiss of driven snow |
+| `thunder` | one for every strike, from the side where it struck. Within 3,500 units it cracks, the more the nearer; the farther off, the longer, duller and fainter it rolls |
+
+- **The rules are ported, the timbre is a patch.** Loudness and pitch of the wind, what walls take away and the delay, loudness, crack and length of a thunder are `worldgen/src/weather_sound.rs`, compared
+  with ZombieGame's `weather-sound-look.js` by the same golden check as the weather. Its numbers for the rain, the drops and the shape of a roll are knobs of the patches, to be tuned by ear.
+- **Indoors** everything loses half its loudness and what is above 600 Hz; **in a car** or a cockpit a quarter and what is above 3,500 Hz. A car counts as closed although the camera is behind it, as in the original.
+- **Thunder waits for its distance**: 2,500 units a second, at most 5 s, as in the original. That is the distance of the rules; the bolt is drawn eight times farther off, so by the eye the sound comes at about 600 m/s.
+- **Every strike thunders**, also one whose flash was held back because another had just been. Strikes are looked for within 6,000 units, as in the original, so the end of the curve (silence at 12,000) is not reached.
+  At most three ring at once; of four the quietest is left out, and the log says so.
+- **Thunder is kept in `Skies`** (`claps`), on the weather's own clock: a pause holds back what is still on its way, and the same strike always gives the same thunder.
+  The menu and the F8 question both stop that clock: a thunder due meanwhile comes after them, one that already rings rings out, and rain and wind go on sounding.
+- **In the browser** it is the same mixer and the same patches; mixing everything in a storm takes about 1.5% of a core there, 0.6% without weather. The page keeps 80 ms of sound, so below about 12 frames a second any sound has gaps, this one too.
+- **Height**: no drop is heard landing from 120 m above the ground on, only those on the roof of the cockpit; above the clouds there is no rain and no snow.
+
+## Not in these slices
+
+Tracks in the snow, wet or white cars that shed it, warmth, slippery roads, wind on aeroplanes.
 
 ## As built
 
@@ -48,3 +68,17 @@ warmth, slippery roads, wind on aeroplanes.
 
 Not done: plants do not sway more in a wind (only the clouds, the rain and the snow feel it); puddles lie under porches too; the rain is kept off by a building's box, so a
 porch or a tree gives no shelter; there is no fog spell, as the original has none; the hour of the weather is not saved, a run starts at the seed's first spell.
+
+## As built: the sound
+
+- **Off is as before**: without weather the six older recordings of `tools/hear-world.sh` and the 80 older sounds of `tools/hear.sh` have the same samples as before the slice.
+- **The rules** agree with the JavaScript in 1,464 more numbers, to 2e-12.
+- **`tools/hear-world.sh rain wind thunder`** (45 s) records the world and holds the recording against the log. Rain at 1 to 2 kHz: -43 dB in the open, -63 in a house, -47 in a car and -61 there after `weather clear`.
+  The wind's band follows its strength with a correlation of 0.94, from a calm through `weather windy` with its gusts; driven snow brings 11 dB above 4 kHz. Three strikes, 2,138, 496 and 5,370 units
+  away: each thunder begins within 20 ms of when it is due and stands 9 to 13 dB over the second before (250 to 500 Hz). A thunder made late or taken out of the log makes the run fail.
+- **Loudness** was set by numbers: full rain a little under the footsteps, a storm 6 dB over that, a near thunder about as loud as a pistol. **Nobody has listened to it yet.** The first knobs to turn: `level` in each patch, `carry` for far thunder,
+  `sharp` for how much the wind whistles, `drum` for the roof of a car.
+- **Cost** (`hear.sh speed`, with rain, wind and crack at their full: `speed rain open rain=1 storm=1`): 0.2 % of a core for each voice of rain, wind or thunder, the same as the breeze; one of the runs on a machine under
+  load showed up to 0.4 %. Rain and wind are two voices each, one on each side, so a storm with three thunders takes about 1.4 %, on the sound's own thread. Without weather nothing.
+
+Not done: rain sounds the same on a road, on grass and on water; the engine and the tyres of a car are not muffled in it, as before; a porch or a tree gives no shelter for the ear either.

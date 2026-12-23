@@ -210,3 +210,7 @@ At its top speed the car sits at the red line, 5200 rpm, as in the listening tes
 - **Cost:** 0.2 to 0.4% of a core for each while it lasts. Added up from `hear.sh speed`: 4% walking among zombies, about 10% at the height of the siege (36 at once), over the 5% aimed at
   above. It is on the sound's own thread. Most of it is voices that are silent already but whose patch lasts longer: ending those early is the first thing to do about it.
   The owner's idea for later: render a few zombie calls once and play them from several places, a little shifted in time and pitch, instead of one voice for each zombie.
+
+## The weather
+
+Rain, wind and thunder are three more patches (`rain`, `gale`, `thunder`) and `worldlib/src/weather_sounds.rs`, which adds them to the frame's list; what they do and cost is in [weather.md](weather.md).

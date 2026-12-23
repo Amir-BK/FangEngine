@@ -9,6 +9,7 @@ use worldgen::hash::Seed;
 use worldgen::weather::{blizzard_amount, exp, flash_envelope, forced, gust_at, gust_lift, hash32, last_spike_ms, ln};
 use worldgen::weather::{spell_named, spike_ms, storm_dim, strike_brightness, strike_spikes, strikes_in, snow_slant, sway_gain};
 use worldgen::weather::{step_cover, thaw_intensity, wetness, Strike, Timeline, Weather, Winds, BLIZZARD, CLEAR, RAIN, SAFE_GAP_MS, SNOW, STORM, WINDY, WORDS};
+use worldgen::weather_sound::{crack_share, enclosure_cutoff, enclosure_gain, rumble_seconds, thunder_delay, thunder_level, wind_level, wind_pitch};
 
 const NAMES: [&str; 3] = ["dead-signal", "ashfall", "mirelands"];
 
@@ -203,6 +204,10 @@ fn golden() {
             let b = -0.2 + 0.1 * (j as f64);
             println!("G blizzard {} {} {}", a, b, blizzard_amount(a, b));
             println!("G gustlift {} {} {}", a, b, gust_lift(a, b));
+            println!("G windlevel {} {} {}", a, b, wind_level(a, b));
+            println!("G windpitch {} {} {}", a, b, wind_pitch(a, b));
+            println!("G cutoff {} {} {}", a, b, enclosure_cutoff(a, b));
+            println!("G enclosed {} {} {}", a, b, enclosure_gain(a, b));
         }
     }
     for i in 0..41 {
@@ -214,6 +219,11 @@ fn golden() {
         let c = -0.2 + 0.05 * (i as f64);
         println!("G thaw {} 0 {}", c, thaw_intensity(c, false));
         println!("G thaw {} 1 {}", c, thaw_intensity(c, true));
+    }
+    for i in 0..141 {
+        let d = -200.0 + 100.0 * (i as f64);
+        let power = 0.5 + 0.1 * ((i % 7) as f64);
+        println!("G thunder {} {} {} {} {} {}", d, power, thunder_delay(d), thunder_level(d, power), crack_share(d), rumble_seconds(d));
     }
     let words = ["clear", "windy", "rain", "storm", "snow", "blizzard", "fog", ""];
     for k in 0..words.len() {

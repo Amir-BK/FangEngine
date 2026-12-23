@@ -2,6 +2,8 @@
 
 use worldlib::cardrive::{self, CarState};
 use worldlib::drivetrain::{Drivetrain, Rules, CAR, PICKUP};
+use worldgen::weather::blizzard_amount;
+use worldgen::weather_sound::{wind_level, wind_pitch};
 
 #[derive(Clone, Copy)]
 pub struct Moment {
@@ -13,9 +15,22 @@ pub struct Moment {
     pub ground: (f32, f32, f32), // asphalt, sand, mud
     pub height: f32, // 0 to 1: how much wind there is
     pub shelter: f32,
+    pub weather: Weather,
 }
 
-const STILL: Moment = Moment { rpm: 0.0, load: 0.0, pop: 0.0, speed: 0.0, skid: 0.0, ground: (0.0, 0.0, 0.0), height: 0.0, shelter: 0.0 };
+// What the weather tells rain.patch and gale.patch.
+#[derive(Clone, Copy)]
+pub struct Weather {
+    pub rain: f32,
+    pub storm: f32,
+    pub cabin: f32,
+    pub blow: f64, // the wind's strength with its gust
+    pub snow: f64,
+}
+
+const FAIR: Weather = Weather { rain: 0.0, storm: 0.0, cabin: 0.0, blow: 0.0, snow: 0.0 };
+
+const STILL: Moment = Moment { rpm: 0.0, load: 0.0, pop: 0.0, speed: 0.0, skid: 0.0, ground: (0.0, 0.0, 0.0), height: 0.0, shelter: 0.0, weather: FAIR };
 
 impl Moment {
     // The value of a patch's input, by its name.
@@ -31,13 +46,20 @@ impl Moment {
             "mud" => Some(self.ground.2),
             "breeze" => Some(0.2 + 0.5 * self.height),
             "leaves" => Some(0.7 * (1.0 - self.height)),
-            "shelter" => Some(self.shelter),
+            "shelter" | "house" => Some(self.shelter),
+            "rain" => Some(self.weather.rain),
+            "storm" => Some(self.weather.storm),
+            "cabin" => Some(self.weather.cabin),
+            "ground" => Some(1.0),
+            "wind" => Some(wind_level(self.weather.blow, self.weather.snow) as f32),
+            "pitch" => Some(wind_pitch(self.weather.blow, self.weather.snow) as f32),
+            "driven" => Some(blizzard_amount(self.weather.snow, self.weather.blow) as f32),
             _ => None,
         }
     }
 }
 
-pub const NAMES: &str = "idle, sweep, drive (car and pickup), flight (aeroplane), road, grass, sand, mud (tyres), air (wind), or a steady RPM@LOAD such as 3000@1";
+pub const NAMES: &str = "idle, sweep, drive (car and pickup), flight (aeroplane), road, grass, sand, mud (tyres), air (wind), shower (rain), gusts, blizzard (gale), or a steady RPM@LOAD such as 3000@1";
 const FRAME: f32 = 1.0 / 60.0;
 
 fn frames(seconds: f32) -> usize {
@@ -114,6 +136,30 @@ fn air() -> Vec<Moment> {
     out
 }
 
+// Three seconds each: a drizzle, rain, a downpour, a thunderstorm, that in a house, and in a car.
+fn shower() -> Vec<Moment> {
+    let mut out: Vec<Moment> = Vec::new();
+    for i in 0..frames(18.0) {
+        let part = i / frames(3.0);
+        let rain = [0.15f32, 0.5, 1.0, 1.0, 1.0, 1.0][part];
+        let w = Weather { rain: rain, storm: if part > 2 { 1.0 } else { 0.0 }, cabin: if part == 5 { 1.0 } else { 0.0 }, ..FAIR };
+        out.push(Moment { shelter: if part == 4 { 1.0 } else { 0.0 }, weather: w, ..STILL });
+    }
+    out
+}
+
+// Two seconds each: a breeze, and the wind stronger and stronger; then a gust of the full 0.35 in a wind of 0.6. `snow`: in a snow spell.
+fn gusts(snow: f64) -> Vec<Moment> {
+    let mut out: Vec<Moment> = Vec::new();
+    for i in 0..frames(18.0) {
+        let t = (i as f64) / 60.0;
+        let steady = [0.3f64, 0.45, 0.6, 0.75, 0.9, 1.0, 0.6, 0.6, 0.6][i / frames(2.0)];
+        let u = ((t - 14.0) / 3.0).max(0.0).min(1.0);
+        out.push(Moment { weather: Weather { blow: steady + 0.35 * 4.0 * u * (1.0 - u), snow: snow, ..FAIR }, ..STILL });
+    }
+    out
+}
+
 pub fn play(name: &str, preset: &str) -> Option<Vec<Moment>> {
     let r = rules(preset);
     let mut out: Vec<Moment> = Vec::new();
@@ -144,6 +190,9 @@ pub fn play(name: &str, preset: &str) -> Option<Vec<Moment>> {
         "sand" => return Some(roll((0.0, 1.0, 0.0))),
         "mud" => return Some(roll((0.0, 0.0, 1.0))),
         "air" => return Some(air()),
+        "shower" => return Some(shower()),
+        "gusts" => return Some(gusts(0.0)),
+        "blizzard" => return Some(gusts(1.0)),
         _ => {
             let at = name.find('@')?;
             match (name[..at].parse::<f32>(), name[at + 1..].parse::<f32>()) {

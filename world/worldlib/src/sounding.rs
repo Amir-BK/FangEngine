@@ -1,5 +1,5 @@
 // sounding - what makes a sound in the world this frame: the engine and tyres of the driven car, the player's aeroplane, the nearest of
-// the others, the air, and what rings once (survive_sounds.rs: steps, shots, doors, voices). Data only: it reads the game and changes nothing, knows no synthesiser, and names patches (sounds/*.patch),
+// the others, the air, the weather (weather_sounds.rs), and what rings once (survive_sounds.rs: steps, shots, doors, voices). Data only: it reads the game and changes nothing, knows no synthesiser, and names patches (sounds/*.patch),
 // presets and inputs by their words. Whoever plays it (worldvk's sound.rs) looks them up.
 //
 // Places are metres from the camera, in the renderer's axes (x east, y up, z south); `motion` is how fast the thing moves away from
@@ -15,6 +15,7 @@ use crate::flight::GU;
 use crate::game::Game;
 use crate::obstacle::Obstacle;
 use crate::survive_sounds::Once;
+use crate::weather_sounds::{self, Ear};
 use crate::world::World;
 
 pub const NEAREST: usize = 3; // of the other aeroplanes, so many are heard,
@@ -159,6 +160,12 @@ pub fn sounds(game: &Game, once: &mut Once, dt: f32, out: &mut Vec<Emitter>) {
     for i in 0..2 {
         let side = if i == 0 { -0.75 } else { 0.75 };
         out.push(Emitter { key: AIR + i, patch: "wind", preset: "open", at: Vec3::ZERO, motion: Vec3::ZERO, near: 1.0, gain: 0.7, passes: OPEN, side: Some(side), once: None, inputs: vec![("breeze", breeze), ("leaves", leaves), ("rush", rush), ("shelter", shelter)] });
+    }
+
+    if let Some(s) = &game.skies {
+        let cabin = if game.driving() || passes < OPEN { 1.0 } else { 0.0 };
+        let ear = Ear { house: if indoors { 1.0 } else { 0.0 }, cabin: cabin, over: over, high: (cam.2 / GU) as f32, leaves: leaves };
+        weather_sounds::sounds(s, &ear, dt, out);
     }
 
     // what rings; from the other side of a house wall it is dull and faint, but not through an open door or a window

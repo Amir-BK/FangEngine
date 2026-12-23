@@ -1,0 +1,47 @@
+patch rain
+about Rain on the ground: the wash of all the drops together, and over it single drops that can be told apart. Under a roof the wash is thinner; in
+about a car the drops also drum on the metal overhead. What walls take away is not here: the game muffles the whole sound (weather_sound.rs).
+
+in    rain       0         0..1    smooth 250 ms   How hard it rains
+in    storm      0         0..1    smooth 250 ms   How much of a thunderstorm it is: louder, brighter, heavier drops
+in    house      0         0..1    smooth 130 ms   1 under the roof of a house
+in    cabin      0         0..1    smooth 130 ms   1 in a car or a cockpit
+in    ground     1         0..1    smooth 250 ms   Ground near by for it to fall on
+
+knob  wash       1         0..3         The drops together
+knob  wash_hz    1600 Hz   400..6000    and how bright they are,
+knob  storm_hz   2200 Hz   400..6000    in a storm
+knob  thin_hz    350  Hz   50..1500     No wash below this:
+knob  house_hz   450  Hz   50..1500     under a roof,
+knob  cabin_hz   550  Hz   50..1500     and in a car
+knob  drops      1         0..3         The single drops
+knob  most       42   /s   0..80        So many of them a second in full rain, half on each side
+knob  drop_hz    2850 Hz   500..6000    Their pitch,
+knob  heavy_hz   1650 Hz   300..6000    and in a storm
+knob  drum       1         0..3         On the roof of a car
+knob  boom_hz    140  Hz   60..400      and what the car answers with
+knob  surge      0.12      0..0.5       How much it comes and goes
+knob  level      1         0..4         Loudness
+
+air     = noise     seed=1
+come    = drift     seconds=1.7 seed=2
+falls   = rain * (1+0.6*storm) * (1+surge*come)
+
+thin    = highpass  in=air hz=max(thin_hz+(house_hz-thin_hz)*house,thin_hz+(cabin_hz-thin_hz)*cabin) q=0.7
+broad   = lowpass   in=thin hz=wash_hz+(storm_hz-wash_hz)*storm q=0.7
+
+# the drops crowd as it rains harder; below a drizzle there are none
+any     = clamp(rain*50-1, 0, 1)
+crowd   = 0.5 * any * (1+(most-1)*pow(rain,1.5)) * (1+0.5*storm)
+tick    = grains    rate=crowd hz=2*(drop_hz+(heavy_hz-drop_hz)*storm) spread=0.55 length=0.009 seed=3
+ticks   = bandpass  in=tick hz=drop_hz+(heavy_hz-drop_hz)*storm q=0.9
+each    = drops * any * (0.4+0.6*rain) * (1+0.8*storm)
+
+# a roof of metal a hand above the head
+patter  = grains    rate=any*(8+130*rain)*(1+0.3*storm) hz=1500 spread=0.6 length=0.012 thump=0.5 seed=4
+metal   = bandpass  in=patter hz=780 q=1.6
+hollow  = bandpass  in=patter hz=boom_hz q=2.5
+onroof  = drum * cabin * (0.3+0.7*rain) * (1+0.6*storm)
+
+wet     = 0.082*wash*falls*ground*broad + 0.063*each*ground*ticks + onroof*(0.07*metal+0.075*hollow)
+out     = limiter   in=level*wet at=0.4
