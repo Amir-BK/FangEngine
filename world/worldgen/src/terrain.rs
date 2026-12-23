@@ -140,6 +140,8 @@ pub const LOT_OFF_RIVER: f64 = 900.0; // from the middle of a lot to the water
 pub const NO_WATER: f64 = -1.0e9;
 const CAUSEWAY: f64 = 330.0; // a road's middle to where a river may begin to dig, and how far until it digs fully
 const CAUSEWAY_SIDE: f64 = 200.0;
+const ABUTMENT: f64 = 60.0; // from the water's edge to where the ground carries the road again
+pub const DECK: f64 = 45.0; // a bridge's road over the water, at least
 const SHORE_RUN: f64 = 6.0; // so far from the shore for each unit of depth, for the look of the water and its banks
 const SEA: f64 = -1.5; // worldlib's WATER_Y
 pub const HOUSE_BANK: f64 = 160.0;
@@ -294,11 +296,12 @@ pub struct Fresh {
     pub level: [f64; 121],
     pub under: [bool; 121],
     lake: [bool; 121],
+    pub deck: [f64; 121], // how far a road on a bridge stands over the ground at a node (0: no bridge)
 }
 
 impl Fresh {
     pub fn empty(cx: i32, cy: i32) -> Fresh {
-        Fresh { none: true, cx: cx, cy: cy, segs: Vec::new(), level: [NO_WATER; 121], under: [false; 121], lake: [false; 121] }
+        Fresh { none: true, cx: cx, cy: cy, segs: Vec::new(), level: [NO_WATER; 121], under: [false; 121], lake: [false; 121], deck: [0.0; 121] }
     }
 
     // What the island's network has for chunk (cx, cy). The nodes at rivers follow with `dig`.
@@ -346,7 +349,7 @@ impl Fresh {
     }
 
     // The land's height `h` at node (a, b) of the chunk with the rivers in it, `reach` from the middle of the nearest road; notes the water's level
-    // there (so it is to be asked once a node). A road crosses on the land as it is.
+    // there and how high a bridge stands (so it is to be asked once a node).
     pub fn dig(&mut self, seed: &Seed, a: usize, b: usize, h: f64, reach: f64) -> f64 {
         if self.segs.len() == 0 {
             return h;
@@ -356,15 +359,22 @@ impl Fresh {
         let y = ((self.cy * 10 + (b as i32)) as f64) * NODE;
         // (no bank is raised in a lake nor at the sea)
         let open = self.lake[k] || crate::island::main_dist(seed.sh, seed.island, x, y) < 150.0;
-        let (g, level, bed) = crate::islerivers::shape(&self.segs, x, y, h, open);
+        let (g, level, edge) = crate::islerivers::shape(&self.segs, x, y, h, open);
         if level > NO_WATER && !self.lake[k] {
-            self.level[k] = if bed { level } else { self.level[k].max(level) };
-            self.under[k] = bed;
+            self.level[k] = if edge <= 0.0 { level } else { self.level[k].max(level) };
+            self.under[k] = edge <= 0.0;
         }
         let road = smooth(((reach - CAUSEWAY) / CAUSEWAY_SIDE).max(0.0).min(1.0));
-        let v = h + (g - h) * road;
-        if reach < CAUSEWAY && !self.lake[k] {
-            return v.max(level + 12.0); // where the land is lower than the water the road is raised over it
+        let mut v = h + (g - h) * road;
+        if reach < CAUSEWAY && level > NO_WATER && !self.lake[k] {
+            v = v.max(level + DECK); // where the land is lower the road is raised over the water
+        }
+        if edge < ABUTMENT {
+            // the river runs through; a road goes over on a bridge
+            if reach < CAUSEWAY {
+                self.deck[k] = (v - g).max(0.0);
+            }
+            return g;
         }
         v
     }

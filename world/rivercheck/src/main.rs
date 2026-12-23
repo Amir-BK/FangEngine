@@ -9,6 +9,7 @@
 //   rivercheck roll seed                      how flat the island's ground is and what flattens it, without and with the rolling land
 //   rivercheck shores seed ...                 the lakes and rivers on the ground of the game: borders, roads, lots, shores
 //   rivercheck places seed                     where the lakes and rivers nearest to the start are
+//   rivercheck bridges seed                    where roads cross the rivers
 //   rivercheck over seed ...                  the ground of the game over the land the water is laid on; the airfield nearest the start
 //   rivercheck land seed out [half]           shaded maps out-before.png and out-after.png: the land, its lakes and where the rivers go
 //   rivercheck height seed x,y ...            the ground there in game units, without and with the rolling land
@@ -1707,7 +1708,7 @@ fn shores(name: &str, skip: usize) -> bool {
                 }
             }
             if hn[k] < wn[k] {
-                if ctx.road_reach(x, y) < 130.0 {
+                if ctx.road_reach(x, y) < 130.0 && hn[k] + ctx.fresh.deck[k] < wn[k] + 0.9 * worldgen::terrain::DECK {
                     road += 1;
                 }
                 if ctx.on_pad(x, y) {
@@ -1740,6 +1741,52 @@ fn shores(name: &str, skip: usize) -> bool {
     println!("{} chunks agree at their borders: {} nodes differ, by {:.1} at most (at {:.0} {:.0})", if differ == 0 { "PASS" } else { "FAIL" }, differ, apart.0, apart.1, apart.2);
     println!("{} no road or lot under water: {} nodes of roads, {} of lots", if road == 0 && pad == 0 { "PASS" } else { "FAIL" }, road, pad);
     ok
+}
+
+// Where the lattice's roads cross the rivers, the nearest to the start first, and how squarely.
+fn bridges(name: &str) {
+    let seed = island_seed(name);
+    let mut cache = Cache::new();
+    cache.air.on = true;
+    cache.ready_isle(&seed);
+    let mut segs: Vec<Seg> = Vec::new();
+    if let Some(net) = cache.network(&seed) {
+        for k in 0..net.segs.len() {
+            if !net.segs[k].lake {
+                segs.push(net.segs[k]);
+            }
+        }
+    }
+    segs.sort_by(|p, q| (p.a[0] * p.a[0] + p.a[1] * p.a[1]).total_cmp(&(q.a[0] * q.a[0] + q.a[1] * q.a[1])));
+    let o = worldgen::roads::OMT_F;
+    let mut found: Vec<[f64; 2]> = Vec::new();
+    let mut angles = [0usize; 3];
+    for k in 0..segs.len() {
+        let g = segs[k];
+        let lat = worldgen::roads::build_lattice(&seed, &mut cache.towns, ((g.a[0] / o).floor() as i32) - 6, ((g.a[1] / o).floor() as i32) - 6);
+        for q in 0..lat.nseg {
+            let s = lat.seg[q];
+            let flat = s[1] == s[3];
+            let (x0, y0) = ((s[0] as f64) * o, (s[1] as f64) * o);
+            let (u, v) = if flat { (g.a[1] - y0, g.b[1] - y0) } else { (g.a[0] - x0, g.b[0] - x0) };
+            if (u < 0.0) == (v < 0.0) {
+                continue;
+            }
+            let f = u / (u - v);
+            let (x, y) = (g.a[0] + (g.b[0] - g.a[0]) * f, g.a[1] + (g.b[1] - g.a[1]) * f);
+            let t = if flat { x - x0 } else { y - y0 };
+            if t < 0.0 || t > o || found.iter().any(|c| (c[0] - x).abs() + (c[1] - y).abs() < 600.0) {
+                continue;
+            }
+            let c = (if flat { g.b[1] - g.a[1] } else { g.b[0] - g.a[0] }).abs() / len2(g.a, g.b).max(1.0);
+            angles[if c > 0.85 { 0 } else if c > 0.5 { 1 } else { 2 }] += 1;
+            found.push([x, y]);
+            if found.len() <= 14 {
+                println!("{} at {:.0} {:.0}: half {:.0}, level {:.0}, land {:.0}, road along {}, squareness {:.2}", name, x, y, g.ha, g.la, basins::land(&seed, x, y), if flat { "x" } else { "y" }, c);
+            }
+        }
+    }
+    println!("== {}: {} bridges; {} within 32 degrees of square, {} within 60, {} flatter", name, found.len(), angles[0], angles[1], angles[2]);
 }
 
 // Places to look at: the lakes nearest to the start, and river pieces of each class.
@@ -1803,6 +1850,8 @@ fn main() {
         if !ok {
             std::process::exit(1);
         }
+    } else if mode == "bridges" && args.len() > 2 {
+        bridges(args[2].as_str());
     } else if mode == "places" && args.len() > 2 {
         places(args[2].as_str());
     } else if mode == "over" && args.len() > 2 {
@@ -1820,7 +1869,7 @@ fn main() {
     } else if mode == "map" && args.len() > 3 {
         map(args[2].as_str(), args[3].as_str(), if args.len() > 4 { args[4].parse::<f64>().unwrap() } else { 64000.0 });
     } else {
-        eprintln!("usage: rivercheck dump | time [seed] | fit [seed [island]] | map seed out.png [half] | isle seed out.png | roll seed ... | land seed out [half] | height seed x,y ... | over seed ... | shores seed ... | places seed | islecheck [seed ...]");
+        eprintln!("usage: rivercheck dump | time [seed] | fit [seed [island]] | map seed out.png [half] | isle seed out.png | roll seed ... | land seed out [half] | height seed x,y ... | over seed ... | shores seed ... | places seed | bridges seed | islecheck [seed ...]");
         std::process::exit(2);
     }
 }

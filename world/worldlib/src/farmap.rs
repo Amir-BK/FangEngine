@@ -104,9 +104,9 @@ impl IsleWater {
                 for k in 0..near.len() {
                     segs.push(net.segs[near[k] as usize]);
                 }
-                let (top, level, bed) = islerivers::shape(&segs, x, y, 1.0e9, false);
+                let (top, level, edge) = islerivers::shape(&segs, x, y, 1.0e9, false);
                 let (low, _, _) = islerivers::shape(&segs, x, y, -1.0e9, false);
-                w.cuts[j * CUTS + i] = if bed { [level as f32, level as f32] } else { [top as f32, low as f32] };
+                w.cuts[j * CUTS + i] = if edge <= 0.0 { [level as f32, level as f32] } else { [top as f32, low as f32] };
             }
         }
         w

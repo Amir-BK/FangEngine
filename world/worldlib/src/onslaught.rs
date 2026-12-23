@@ -324,7 +324,8 @@ fn ground_at(world: &World, x: f64, y: f64) -> Option<(f64, f64)> {
     if !world.has(cx, cy) {
         return None;
     }
-    Some((world.surface(x, y), world.footing(x, y)))
+    let (g, lift) = world.base(x, y);
+    Some((g, g + lift))
 }
 
 const ARM_L: usize = 7; // LeftArm; its parent, the shoulder, is bone 6

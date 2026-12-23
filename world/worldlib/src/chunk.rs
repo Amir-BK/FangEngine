@@ -39,6 +39,7 @@ pub struct Chunk {
     pub land: Batch,
     pub hn: [f32; 121], // mesh height of every node, game units
     pub wn: [f32; 121], // the height of the water's surface at every node: WATER_Y but for the lakes and rivers of the rolling land (World::water)
+    pub rn: [f32; 121], // the mesh the roads are laid on: hn, but for a bridge (bridge.rs)
     pub lift: Vec<u8>,  // how far the road surface stands above the terrain in each 20-unit cell (LIFT_N x LIFT_N), 0 off the roads
     pub obs: Vec<Obstacle>, // what stops a walker or an aeroplane here: houses that reach into the chunk, trees, rocks, the hangar
     pub detail: bool, // built with everything (false: the far variant: simple trees and rocks, asphalt only)
@@ -65,7 +66,7 @@ pub const LIFT_N: usize = 50;
 
 impl Chunk {
     pub fn empty() -> Chunk {
-        Chunk { live: false, cx: 0, cy: 0, land: Batch::new(), hn: [0.0f32; 121], wn: [WATER_Y as f32; 121], lift: Vec::new(), obs: Vec::new(), detail: true, tris: 0, lots: Vec::new(), open: Vec::new(), inner: false, sheds: 0, ajar: 0, made: 0, stale: false, gcol: Vec::new(), forest: false, air: Vec::new(), keep: Vec::new(), grove: Grove::empty(), lamps: Vec::new() }
+        Chunk { live: false, cx: 0, cy: 0, land: Batch::new(), hn: [0.0f32; 121], wn: [WATER_Y as f32; 121], rn: [0.0f32; 121], lift: Vec::new(), obs: Vec::new(), detail: true, tris: 0, lots: Vec::new(), open: Vec::new(), inner: false, sheds: 0, ajar: 0, made: 0, stale: false, gcol: Vec::new(), forest: false, air: Vec::new(), keep: Vec::new(), grove: Grove::empty(), lamps: Vec::new() }
     }
 }
 
@@ -238,6 +239,7 @@ pub fn build_with(seed: &Seed, cache: &mut Cache, look: &Look, pal: &Pal, cx: i3
             let h = ctx.ground(x, y) + ctx.bed(x, y);
             ch.hn[j * NODES + i] = h as f32;
             ch.wn[j * NODES + i] = ctx.water_node(j * NODES + i, h) as f32;
+            ch.rn[j * NODES + i] = (h + ctx.fresh.deck[j * NODES + i]) as f32;
         }
     }
     let mut b = Batch::new();
@@ -323,9 +325,12 @@ pub fn build_with(seed: &Seed, cache: &mut Cache, look: &Look, pal: &Pal, cx: i3
     }
     b.mat = MAT_PLAIN;
     let mut lift = vec![0u8; LIFT_N * LIFT_N];
-    town::add_roads(&mut b, &ctx, pal, &ch.hn, &mut lift, cx, cy, detail);
-    town::add_organic_roads(&mut b, &ctx, pal, &ch.hn, &mut lift, cx, cy, detail);
+    town::add_roads(&mut b, &ctx, pal, &ch.rn, &mut lift, cx, cy, detail);
+    town::add_organic_roads(&mut b, &ctx, pal, &ch.rn, &mut lift, cx, cy, detail);
     let mut obs: Vec<Obstacle> = Vec::new();
+    if !ctx.fresh.none {
+        crate::bridge::add(&mut b, &ctx, pal, &ch.hn, &ch.rn, &mut obs, ox, oy, detail);
+    }
     if houses && detail {
         town::openable_lots(&ctx, cx, cy, &mut ch.lots);
         airfield::add_lots(&ctx, cx, cy, &mut ch.lots);

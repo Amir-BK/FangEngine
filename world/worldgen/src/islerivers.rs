@@ -830,8 +830,8 @@ const VALLEY_SIDE: f64 = 0.5; // the slope from there up to the land
 const RAISED: f64 = 150.0; // so far from the water's edge the land is never lower than the bank: past the next node, a slanting step too
 
 // What the rivers `near` make of the ground at a node: the land `h` with their beds, banks and valleys, the level of the water over or beside the
-// node (-1e9: none near) and whether the node lies in a bed. `lake`: the node is under a lake's water, where a river raises no bank.
-pub fn shape(near: &Vec<Seg>, x: f64, y: f64, h: f64, lake: bool) -> (f64, f64, bool) {
+// node (-1e9: none near) and how far the node is from the water's edge, 0 or less in a bed (1e9: no river near). `lake`: the node is under a lake's water, where a river raises no bank.
+pub fn shape(near: &Vec<Seg>, x: f64, y: f64, h: f64, lake: bool) -> (f64, f64, f64) {
     let mut cap = 1.0e9f64;
     let mut floor = -1.0e9f64;
     let mut bed = 1.0e9f64;
@@ -862,13 +862,13 @@ pub fn shape(near: &Vec<Seg>, x: f64, y: f64, h: f64, lake: bool) -> (f64, f64, 
         }
     }
     if edge <= 0.0 {
-        return (h.min(bed), level, true);
+        return (h.min(bed), level, edge);
     }
     let mut g = h.min(cap);
     if !lake {
         g = g.max(floor);
     }
-    (g, level, false)
+    (g, level, edge)
 }
 
 // ---------------------------------------------------------------- the network

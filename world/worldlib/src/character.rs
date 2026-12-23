@@ -273,8 +273,7 @@ impl Character {
 
     // Stands the figure on the ground at its position (waist deep in water: it wades below the surface instead of sinking).
     pub fn ground(&mut self, world: &World) {
-        let g = world.surface(self.x, self.y);
-        let step = world.footing(self.x, self.y) - g;
+        let (g, step) = world.base(self.x, self.y);
         self.road += (step - self.road) * 0.3;
         let water = world.water(self.x, self.y);
         self.wading = g < water - 2.0;
