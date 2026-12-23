@@ -411,7 +411,7 @@ fn look(game: &mut Game, chunks: &mut Chunks, kind: Option<u8>, eye: [f64; 3], d
                 wall_at = None;
             }
             // (a house can be listed here and be another chunk's)
-            if roof_only && rooms.is_some() {
+            if roof_only && rooms.is_some() && o.civic != sites::SHED {
                 if let Some(j) = game.world.get(o.own_cx, o.own_cy) {
                     let open = &game.world.slots[j].open;
                     for n in 0..open.len() {

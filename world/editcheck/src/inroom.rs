@@ -2,13 +2,14 @@
 // would be with that text from the start; only the chunk of an open house that a line meets is built again, in one step with the
 // house's pieces; nothing outdoors is touched.
 
-use worldgen::edits::{chunk_of, Edits, FURNITURE};
+use worldgen::edits::{self, chunk_of, Edits, FURNITURE};
 use worldgen::furnish::{Piece, NIGHTSTAND, OF_SEED, PICTURE, RUG, TABLE_LAMP};
 use worldlib::editfile;
 use worldlib::editor;
 use worldlib::game::Game;
 use worldlib::housewalk::{self, piece_at, to_world};
 use worldlib::indoors;
+use worldlib::things::Chunks;
 use worldlib::town::{house_centre, HouseSpec};
 use worldlib::world::World;
 
@@ -788,6 +789,28 @@ fn refusals(t: &mut Tally, p: &mut Play) {
     p.all_back();
 }
 
+// A walk-in shed stays a thing where there are rooms: its walls are not a house's.
+fn shed(t: &mut Tally, p: &mut Play) {
+    let mut chunks = Chunks::new();
+    let (hx, hy) = house_centre(&p.s);
+    let mut list = chunks.within(&mut p.g.world, edits::SHED, hx, hy, 3000.0);
+    list.truncate(12);
+    let (mut seen, mut wrong) = (0, String::new());
+    for (_far, q) in list.iter() {
+        // (open only near the camera)
+        settle(&mut p.g.world, chunk_of(q.x), chunk_of(q.y));
+        for c in [(90.0, 0.0), (-90.0, 0.0), (0.0, 90.0), (0.0, -90.0)] {
+            let said = p.say("what", [q.x + c.0, q.y + c.1, q.z0 + 25.0], [q.x, q.y, q.z0 + 25.0]);
+            seen += said.starts_with("shed at ") as usize;
+            if said.starts_with("house at ") {
+                wrong = said;
+            }
+        }
+    }
+    p.settle();
+    t.check(seen > 0 && wrong.is_empty(), &format!("a walk-in shed is a shed where there are rooms ({} looks at {} sheds): {}", seen, list.len(), wrong));
+}
+
 // A garden's name for what is indoors.
 fn hint(t: &mut Tally, p: &mut Play) {
     let s = p.s;
@@ -836,6 +859,7 @@ fn console(t: &mut Tally) {
     by_look(t, &mut p);
     put_by_look(t, &mut p);
     hint(t, &mut p);
+    shed(t, &mut p);
     refusals(t, &mut p);
     unloaded(t, &mut p);
     let help = editor::command(&mut p.g, "help edit", [0.0, 0.0, 0.0], [1.0, 0.0, 0.0]).unwrap_or_default();

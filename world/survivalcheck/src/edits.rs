@@ -12,6 +12,7 @@ use worldgen::furnish::{front_of, Piece, NO_ROOM, OF_SEED, PLACED, REMOVED};
 use worldgen::organic_rng::js_atan2;
 use worldgen::terrain::Ctx;
 use worldlib::editfile;
+use worldlib::editor;
 use worldlib::game::Game;
 use worldlib::housechange::over;
 use worldlib::housewalk::{self, HouseWalk, PlanSlot};
@@ -1052,6 +1053,50 @@ fn put_on_zombies(c: &mut Check) {
     c.line(body_left && thing_left, "changed in play: the dead one and the thing under a new piece stay where they are");
 }
 
+// What the console answers in a life under way.
+fn typed(g: &mut Game, line: &str) -> String {
+    let eye = [g.ch.x, g.ch.y, g.ch.z + 500.0];
+    editor::command(g, line, eye, [0.0, 0.0, -1.0]).map_or(String::new(), |v| v[0].clone())
+}
+
+// No piece that stops walkers rises round the player, typed or by undo; removing is never refused.
+fn not_on_the_player(c: &mut Check) {
+    let mut g = new_game();
+    let s = match home(&mut g) {
+        Some(s) => s,
+        None => {
+            c.line(false, "changed in play: an open home of two storeys");
+            return;
+        }
+    };
+    let (low, high) = (places(&g, &s, 0), places(&g, &s, 1));
+    if low.len() < 2 || high.len() < 1 {
+        c.line(false, "changed in play: room to stand in");
+        return;
+    }
+    let (spot, away, up) = (low[0], low[low.len() - 1], high[0]);
+    let tenth = |v: f64| (v * 10.0).round() / 10.0;
+    let put = format!("place wardrobe {} {}", tenth(spot.0), tenth(spot.1));
+    let take = format!("remove wardrobe {} {} floor 1 within 1", tenth(spot.0), tenth(spot.1));
+    let back = "you are standing there: step back";
+    let on = stands_at(&mut g, spot);
+    let said = typed(&mut g, &put);
+    c.line(on && said == back, &format!("changed in play: a wardrobe where the player stands: {}", said));
+    let upstairs = stands_at(&mut g, up);
+    let said = typed(&mut g, &put);
+    built(&mut g);
+    c.line(upstairs && said.contains("adds 1"), "changed in play: under a player on the floor above it is put");
+    let on = stands_at(&mut g, spot);
+    let said = typed(&mut g, &take);
+    built(&mut g);
+    c.line(on && said.contains("takes out 1"), &format!("changed in play: round the player it is taken, which is never refused: {}", said));
+    let said = typed(&mut g, "undo");
+    c.line(said == back, &format!("changed in play: and undo does not bring it back round him: {}", said));
+    let off = stands_at(&mut g, away);
+    let said = typed(&mut g, "undo");
+    c.line(off && said.starts_with("undone"), "changed in play: a step aside, undo does");
+}
+
 pub fn run(c: &mut Check) {
     taken_away(c);
     put_down(c);
@@ -1063,4 +1108,5 @@ pub fn run(c: &mut Check) {
     in_no_room(c);
     changed_while_searched(c);
     put_on_zombies(c);
+    not_on_the_player(c);
 }

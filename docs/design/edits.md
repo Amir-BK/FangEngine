@@ -133,8 +133,7 @@ The console (`` ` `` or F1) edits the same text the file holds. By hand in the w
 | `save [FILE]` | writes the text: to FILE, else to the file it came from (FANG_EDITS or the last save) |
 | `edits` | how many edits there are, how many changes are not saved, which file |
 | `help edit` | these |
-
-Furniture has the same commands, and `remove furniture` ("Furniture" below).
+| furniture | has the same commands, and `remove furniture` ("Furniture" below) |
 
 - **One truth, the text.** `Editor` (worldlib/src/editor.rs, on `Game`) keeps the file's lines, comments included, and the parser is the only reader of them: a command makes, adds or deletes lines,
   and the whole is parsed again. What the console did and what is written to the file therefore cannot differ. `undo` is the list of lines as it was before. `Editor` has the eye and the direction handed to it, so that the checks can drive it without a renderer, and what it finds does not
@@ -584,7 +583,7 @@ Slice C. What differs from the design above, or was not said there:
 - **A house taken or changed** with furniture lines in it: the answer ends `; N lines of furniture were for the house as it was`. Not said by `undo`.
 - **A garden's name** for what is indoors (`remove table` at a dining table) names the indoor word.
 - **Survival** (`Survival::follow_furniture`). A search or a window on a piece that goes, or whose line is changed, ends; on another piece of the house it goes on. What was taken stays taken. Once the chunks in view are built, zombies standing in a new
-  piece are pushed out by the collision there is; where that would leave one in a wall or take it through one (5 of 18 in the check), it goes to the nearest clear place of the same floor instead. Things on floors and bodies stay.
+  piece are pushed out by the collision there is; where that would leave one in a wall or take it through one (about a quarter of those tried), it goes to the nearest clear place of the same floor instead. Things on floors and bodies stay.
 - **Cost** (start town, rustc -O, the world's part on one core): the first look into a house 19 ms (its furniture is made), then 0.02 ms. A command, all in the frame it is typed in: `place` 10 to 12 ms (the check furnishes the house anew), `remove` by
   look 4 ms, `undo` 2 ms; then 1.8 ms to build the one chunk again. The longest frame: 14 ms.
 
