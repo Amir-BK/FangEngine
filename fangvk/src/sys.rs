@@ -236,6 +236,7 @@ pub const FRONT_FACE_COUNTER_CLOCKWISE: u32 = 0;
 pub const FRONT_FACE_CLOCKWISE: u32 = 1;
 pub const COMPARE_OP_ALWAYS: u32 = 7;
 pub const COMPARE_OP_GREATER: u32 = 4;
+pub const COMPARE_OP_GREATER_OR_EQUAL: u32 = 6;
 pub const STENCIL_OP_KEEP: u32 = 0;
 pub const BLEND_FACTOR_ZERO: u32 = 0;
 pub const BLEND_FACTOR_ONE: u32 = 1;

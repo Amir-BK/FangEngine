@@ -85,7 +85,7 @@ pub struct Look {
     casters: Vec<Caster>,
     sea: f32,                    // 0, or 1 + the wind with a sea (Gpu::look_sea)
     swell: [f32; 4],             // the phases of its waves
-    waters: Vec<(MeshId, Vec3)>, // the see-through water of the frame being recorded, drawn after everything opaque
+    waters: Vec<(f32, MeshId, Vec3)>, // the see-through water of the frame being recorded (how far off, squared), drawn after everything opaque
     // the time of day: the block's content, its buffer, and the twins that read it (made at the first look_day)
     day_on: bool,
     day: Vec<f32>,
@@ -222,7 +222,8 @@ impl Gpu {
             self.stats.culled += 1;
             return false;
         }
-        self.look.waters.push((id, offset));
+        let eye = Vec3::new(self.frame_pc[20], self.frame_pc[21], self.frame_pc[22]);
+        self.look.waters.push(((self.meshes[id].center + offset - eye).length_sq(), id, offset));
         true
     }
 
@@ -232,14 +233,7 @@ impl Gpu {
             return;
         }
         let mut list = std::mem::take(&mut self.look.waters);
-        let eye = Vec3::new(self.frame_pc[20], self.frame_pc[21], self.frame_pc[22]);
-        for i in 1..list.len() {
-            let mut k = i;
-            while k > 0 && (self.meshes[list[k].0].center + list[k].1 - eye).length_sq() < (self.meshes[list[k - 1].0].center + list[k - 1].1 - eye).length_sq() {
-                list.swap(k, k - 1);
-                k -= 1;
-            }
-        }
+        list.sort_by(|a, b| a.0.total_cmp(&b.0));
         let mut pc = self.frame_pc;
         for k in 0..4 {
             pc[28 + k] = self.look.swell[k];
@@ -249,7 +243,7 @@ impl Gpu {
             // SAFETY: recording inside the scene's pass; the pipeline belongs to it
             unsafe { vkCmdBindPipeline(self.cmd, PIPELINE_BIND_POINT_GRAPHICS, pipe) };
             self.look_bind_set();
-            for &(id, offset) in list.iter() {
+            for &(_, id, offset) in list.iter() {
                 pc[16] = offset.x;
                 pc[17] = offset.y;
                 pc[18] = offset.z;
@@ -675,6 +669,8 @@ impl Gpu {
         depth_none.depth_write_enable = FALSE;
         let mut depth_seen = depth; // see-through: tested, not written
         depth_seen.depth_write_enable = FALSE;
+        let mut depth_again = depth_seen; // the second pass over the water: only the nearest surface, which the first one left in the depth, gives light
+        depth_again.depth_compare_op = COMPARE_OP_GREATER_OR_EQUAL;
         let mut depth_far = depth; // the far pass writes the depth its shader gives
         depth_far.depth_compare_op = COMPARE_OP_ALWAYS;
         let mut depth_shadow = depth; // the nearest to the sun stays
@@ -774,10 +770,10 @@ impl Gpu {
         infos[P_GROVE].p_vertex_input_state = &in_grove;
         infos[P_GROVE].p_rasterization_state = &raster_screen;
         infos[P_WATER_THROUGH].p_stages = s_through.as_ptr();
-        infos[P_WATER_THROUGH].p_depth_stencil_state = &depth_seen;
         infos[P_WATER_THROUGH].p_color_blend_state = &blend_through;
         infos[P_WATER].p_stages = s_water.as_ptr();
         infos[P_WATER].p_color_blend_state = &blend_water;
+        infos[P_WATER].p_depth_stencil_state = &depth_again;
         for k in [P_SHADOW, P_SHADOW_HORDE, P_SHADOW_PEOPLE, P_SHADOW_GROVE] {
             infos[k].stage_count = 1;
             infos[k].p_rasterization_state = &raster_shadow;

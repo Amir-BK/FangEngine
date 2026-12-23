@@ -1,10 +1,11 @@
 #version 450
 #extension GL_GOOGLE_include_directive : require
-// The see-through water near the eye (the richer look with a sea), drawn after everything opaque, twice over the same triangles:
-// with THROUGH what is behind it is multiplied by what the surface lets through, then what the water itself gives is added (the sky it
-// mirrors, the sun's glitter, foam). What lies under the sea has been coloured by the way through the water already (look.frag), so
-// for the sea the first pass only takes off what is mirrored away and darkens wet sand; lakes and rivers above the sea's level take
-// their colour from the depth at the water's own corners. Far off the surface goes over into far.frag's water, which lets nothing through.
+// The see-through water near the eye (the richer look with a sea), drawn after everything opaque, twice over the same triangles: with
+// THROUGH what is behind it is multiplied by what the surface lets through, and the nearest surface goes into the depth; then what that
+// one gives itself is added (the sky it mirrors, the sun's glitter, foam). One pass with dual-source blending was tried: no faster.
+// What lies under the sea has been coloured by the way through the water already (look.frag), so for the sea the first pass only takes
+// off what is mirrored away and darkens wet sand; lakes and rivers above the sea's level take their colour from the depth at the
+// water's own corners. Far off the surface goes over into far.frag's water, which lets nothing through.
 // The shore (lace, thin sheet, wet sand) takes ideas from LonelyIsland's foam.wgsl and water.wgsl, commit 68df25d, MIT licence,
 // (c) 2026 Zicore (THIRD-PARTY-NOTICES.md); modified: none of its code is run as it was, it drives all from a distance to the shore.
 layout(push_constant) uniform Frame {
@@ -120,38 +121,50 @@ void main() {
     float s = shore + near * (26.0 * (rough_a - 0.5) + 9.0 * (rough_b - 0.5)); // the shore distance, made uneven
 
     // ---- the sheet that runs up the beach and drains ----
-    float period = sea ? SF_PERIOD : 4.0;
-    float beat = t / period + 0.55 * sf_noise(p + 17.0, 0.0625) + 0.20 * sf_noise(p + 41.0, 0.25);
-    float tau = fract(beat);
-    int wave = int(floor(beat));
-    float reach = sea ? 25.0 + 95.0 * sf_size(p, wave) : 9.0;
-    float reach_before = sea ? 25.0 + 95.0 * sf_size(p, wave - 1) : 9.0;
-    float x = -s; // inland of the still shore line
-    float front = x + 4.0 - reach * run_up(tau); // below 0: the sheet covers this place
-    float sheet = 1.0 - smoothstep(-3.0 - 60.0 * pixel, 3.0 + 60.0 * pixel, front);
-    float still_water = smoothstep(-0.2, 0.5 + min(20.0 * pixel, 2.0), depth - near * (1.6 * rough_a + 0.5 * rough_b));
-    float inland = 1.0 - smoothstep(105.0, 150.0, x); // the sand ends somewhere: nothing of this beyond
-    float there = max(still_water, sheet) * inland;
-    // wet sand: how long ago the sheet was here
-    float age = 9.0;
-    float from = max(x + 4.0, 0.0);
-    if (from < reach && tau > left_at(from / reach)) {
-        age = tau - left_at(from / reach);
-    } else if (from < reach_before) {
-        age = max(tau + 1.0 - left_at(from / reach_before), 0.0);
-    }
-    float wet = max(exp(-1.5 * age), 0.85 * (1.0 - smoothstep(0.0, 35.0, x))) * (1.0 - smoothstep(110.0, 150.0, x));
-    wet = max(wet, sheet * (1.0 - smoothstep(110.0, 150.0, x))) * (1.0 - farness); // (under the sheet it is wet)
-    if (there <= 0.003 && wet <= 0.03) {
-        discard;
+    float sheet = 1.0;
+    float wet = 1.0 - farness; // (under the sheet it is wet)
+    float there = 1.0;
+    float thick = 0.0; // of the foam
+    float surf_far = 1.0 - smoothstep(150.0, 320.0, dist);
+    if (s < 260.0) { // (beyond, all of this is as set above)
+        float period = sea ? SF_PERIOD : 4.0;
+        float beat = t / period + 0.55 * sf_noise(p + 17.0, 0.0625) + 0.20 * sf_noise(p + 41.0, 0.25);
+        float tau = fract(beat);
+        int wave = int(floor(beat));
+        float reach = sea ? 25.0 + 95.0 * sf_size(p, wave) : 9.0;
+        float reach_before = sea ? 25.0 + 95.0 * sf_size(p, wave - 1) : 9.0;
+        float x = -s; // inland of the still shore line
+        float front = x + 4.0 - reach * run_up(tau); // below 0: the sheet covers this place
+        sheet = 1.0 - smoothstep(-3.0 - 60.0 * pixel, 3.0 + 60.0 * pixel, front);
+        float still_water = smoothstep(-0.2, 0.5 + min(20.0 * pixel, 2.0), depth - near * (1.6 * rough_a + 0.5 * rough_b));
+        float inland = 1.0 - smoothstep(105.0, 150.0, x); // the sand ends somewhere: nothing of this beyond
+        there = max(still_water, sheet) * inland;
+        // wet sand: how long ago the sheet was here
+        float age = 9.0;
+        float from = max(x + 4.0, 0.0);
+        if (from < reach && tau > left_at(from / reach)) {
+            age = tau - left_at(from / reach);
+        } else if (from < reach_before) {
+            age = max(tau + 1.0 - left_at(from / reach_before), 0.0);
+        }
+        wet = max(exp(-1.5 * age), 0.85 * (1.0 - smoothstep(0.0, 35.0, x))) * (1.0 - smoothstep(110.0, 150.0, x));
+        wet = max(wet, sheet * (1.0 - smoothstep(110.0, 150.0, x))) * (1.0 - farness); // (under the sheet it is wet)
+        if (there <= 0.003 && wet <= 0.03) {
+            discard;
+        }
+        // the sheet's own foam: a bright line at its front and lace behind, thinner as it drains
+        float drain = 1.0 - 0.75 * smoothstep(0.3, 1.0, tau);
+        float big = sea ? clamp(reach / 90.0, 0.0, 1.0) : 0.25;
+        float line = exp(-max(-front, 0.0) / (sea ? 9.0 : 3.0));
+        thick = max(thick, sheet * big * drain * (0.90 * line + 0.45 * exp(-max(-front, 0.0) / 70.0)) * surf_far);
+        // and what stays at the still line
+        thick = max(thick, (sea ? 0.45 : 0.25) * exp(-abs(s - 10.0) / 22.0) * (0.4 + 0.6 * rough_a) * surf_far);
     }
 
     // ---- the surf: swell that stands up, breaks and leaves foam ----
-    float thick = 0.0;
     float face = 0.0; // the shaded front of a swell
     float hump = 0.0; // its slope towards the open water
-    float surf_far = 1.0 - smoothstep(150.0, 320.0, dist);
-    if (sea) {
+    if (sea && (s < 720.0 || wind > 0.45)) {
         float phase = sf_phase(p, s, t);
         float f = fract(phase);
         int k = int(floor(phase));
@@ -163,7 +176,7 @@ void main() {
         float ashore = smoothstep(-30.0, 25.0, s);
         float trail = exp(-6.0 * f) * behind;
         float lip = smoothstep(0.93, 0.995, f) * ahead;
-        thick = 1.15 * breaking * ashore * max(trail, lip) * surf_far;
+        thick = max(thick, 1.15 * breaking * ashore * max(trail, lip) * surf_far);
         float swell = smoothstep(720.0, 420.0, s) * (1.0 - 0.6 * breaking) * ashore * size;
         float q = c / 0.085;
         float bump = exp(-q * q);
@@ -179,13 +192,6 @@ void main() {
             thick = max(thick, 0.7 * cap * smoothstep(550.0, 800.0, shore) * (1.0 - smoothstep(60.0, 140.0, dist)));
         }
     }
-    // the sheet's own foam: a bright line at its front and lace behind, thinner as it drains
-    float drain = 1.0 - 0.75 * smoothstep(0.3, 1.0, tau);
-    float big = sea ? clamp(reach / 90.0, 0.0, 1.0) : 0.25;
-    float line = exp(-max(-front, 0.0) / (sea ? 9.0 : 3.0));
-    thick = max(thick, sheet * big * drain * (0.90 * line + 0.45 * exp(-max(-front, 0.0) / 70.0)) * surf_far);
-    // and what stays at the still line
-    thick = max(thick, (sea ? 0.45 : 0.25) * exp(-abs(s - 10.0) / 22.0) * (0.4 + 0.6 * rough_a) * surf_far);
     float foam = foam_cover(p, t, clamp(thick, 0.0, 1.0), pixel) * there;
 
     // ---- the surface ----
