@@ -866,7 +866,7 @@ impl Scene {
             }
             if let (Some(tf), Some(fv)) = (self.trees.as_mut(), self.far.as_ref()) {
                 let edge = if game.world.pal.forest {
-                    self.tree_edge.follow(game, self.tree_fill);
+                    self.tree_edge.follow(game, self.dt as f32, self.tree_fill);
                     Some(self.tree_edge)
                 } else {
                     None

@@ -910,7 +910,7 @@ pub struct Edge {
 
 const EDGE_SHARE: f32 = 0.22; // the ring's width as a share of `end`
 const EDGE_WIDEST: f32 = 46.0;
-const EDGE_RISE: f32 = 0.3; // units a frame, at the least
+const EDGE_RISE: f32 = 18.0; // units a second, at the least
 
 impl Edge {
     pub fn new() -> Edge {
@@ -921,8 +921,9 @@ impl Edge {
         Edge { end: 0.0, wide: 1.0, spare: spare, shift: shift }
     }
 
-    // The next frame's; `fill`: the host builds the whole view at once.
-    pub fn follow(&mut self, game: &Game, fill: bool) {
+    // The next frame's, `dt` seconds of the game after the last: nothing for a frame that is drawn again, as a report's picture is (a replay has
+    // to come to the same). `fill`: the host builds the whole view at once.
+    pub fn follow(&mut self, game: &Game, dt: f32, fill: bool) {
         let rad = game.world.radius;
         let (x, z) = (game.cam_pos.x, game.cam_pos.z);
         let gap = |lo: f32, v: f32| (lo - v).max(v - lo - 10.0).max(0.0);
@@ -938,7 +939,7 @@ impl Edge {
         if fill || free <= self.end {
             self.end = free;
         } else {
-            self.end = free.min(self.end + EDGE_RISE.max(0.04 * (free - self.end)));
+            self.end = free.min(self.end + dt.min(0.1) * EDGE_RISE.max(2.4 * (free - self.end)));
         }
         self.wide = (EDGE_SHARE * self.end).min(EDGE_WIDEST).max(1.0);
     }
