@@ -171,6 +171,7 @@ pub struct Weather {
     pub cloud_pace: f64, // how much faster than on a fair day the clouds go
     pub brought: bool,   // the time of day is on for the weather's sake alone
     pub closed: f32,     // how far they close the sky
+    pub wind: f32,       // how hard it blows, 0 to 1
 }
 
 fn part(x: f64) -> f32 {
@@ -276,6 +277,7 @@ impl Weather {
             cloud_pace: 1.0,
             brought: false,
             closed: 0.0,
+            wind: 0.0,
         }
     }
 
@@ -286,6 +288,7 @@ impl Weather {
             None => {
                 self.cloud_pace = 1.0;
                 self.closed = 0.0;
+                self.wind = 0.0;
                 return None;
             }
         };
@@ -305,6 +308,7 @@ impl Weather {
         self.eye = eye;
         self.cloud_pace = 1.0 + 3.0 * (s.wind.strength - 0.3).max(0.0);
         self.closed = air.closed;
+        self.wind = s.wind.strength as f32;
         Some(air)
     }
 

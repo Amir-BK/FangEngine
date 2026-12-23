@@ -60,29 +60,7 @@ const int LAMPGLASS = 29; // the glass of a street lamp or a porch lamp (fang::b
 #define WEATHER 1
 #endif
 
-// How much of the sun reaches the point: the finest shadow map it is inside, nine taps of the hardware's 2 x 2 filter.
-float sun_shadow(vec3 pos, vec3 n, float nl) {
-    for (int i = 0; i < 4; i++) {
-        vec3 p = pos + n * (lk.texel[i] * (1.0 + 2.0 * (1.0 - nl)));
-        vec3 s = (lk.cascade[i] * vec4(p, 1.0)).xyz;
-        vec2 e = abs(s.xy - 0.5);
-        float m = max(e.x, e.y);
-        if (m > 0.492 || s.z <= 0.0 || s.z >= 1.0) {
-            continue;
-        }
-        vec2 base = vec2(float(i & 1), float(i >> 1)) * 0.5;
-        float t = 1.0 / 4096.0;
-        float sum = 0.0;
-        for (int y = -1; y <= 1; y++) {
-            for (int x = -1; x <= 1; x++) {
-                sum += texture(u_shadow, vec3(base + s.xy * 0.5 + vec2(float(x), float(y)) * t, s.z));
-            }
-        }
-        sum /= 9.0;
-        return i == 3 ? mix(sum, 1.0, smoothstep(0.42, 0.492, m)) : sum;
-    }
-    return 1.0;
-}
+#include "look_shadow.glsl"
 
 // 1 while a pattern of `size` units is several pixels wide, 0 when it is smaller than about two.
 float seen(float size, float pixel) {
@@ -485,7 +463,17 @@ void main() {
     }
     shine = max(shine, glow * (1.0 - 0.5 * smoothstep(60.0, 400.0, length(v_rel))));
 #endif
-    out_color = vec4(lk_finish(lk_haze(lit, v_rel, l, pc.offset_fog_start.w, pc.cam_fog_end.w)), 1.0 - shine);
+    // with a sea the water is drawn over this and lets it through (water.frag): what lies under the sea's level has the light of
+    // the way through the water already
+    vec3 hazed = v_rel; // under the sea the air ends at the surface
+    if (lk.origin.w > 0.0 && pos.y < LK_SEA_Y) {
+        if (pc.cam_fog_end.y > LK_SEA_Y) {
+            hazed *= (LK_SEA_Y - pc.cam_fog_end.y) / min(v_rel.y, -1.0e-4);
+        }
+        vec3 falls = lk_sun(l) * (max(l.y, 0.0) * lk_cloud_shade(w, l)) + lk_ambient(vec3(0.0, 1.0, 0.0));
+        lit = lk_water_under(lit, (LK_SEA_Y - pos.y) * 100.0, -view.y, falls);
+    }
+    out_color = vec4(lk_finish(lk_haze(lit, hazed, l, pc.offset_fog_start.w, pc.cam_fog_end.w)), 1.0 - shine);
 #ifdef ROAD
     out_color.a = min(length(v_normal), 1.0); // the distant road strips blend over the ground (tree.vert, road.frag)
 #endif

@@ -37,6 +37,7 @@ pub struct Chunk {
     pub cx: i32,
     pub cy: i32,
     pub land: Batch,
+    pub water: Batch, // the see-through water of the richer look with a sea (empty otherwise: the water is in `land`)
     pub hn: [f32; 121], // mesh height of every node, game units
     pub wn: [f32; 121], // the height of the water's surface at every node: WATER_Y but for the lakes and rivers of the rolling land (World::water)
     pub rn: [f32; 121], // the mesh the roads are laid on: hn, but for a bridge (bridge.rs)
@@ -66,7 +67,7 @@ pub const LIFT_N: usize = 50;
 
 impl Chunk {
     pub fn empty() -> Chunk {
-        Chunk { live: false, cx: 0, cy: 0, land: Batch::new(), hn: [0.0f32; 121], wn: [WATER_Y as f32; 121], rn: [0.0f32; 121], lift: Vec::new(), obs: Vec::new(), detail: true, tris: 0, lots: Vec::new(), open: Vec::new(), inner: false, sheds: 0, ajar: 0, made: 0, stale: false, gcol: Vec::new(), forest: false, air: Vec::new(), keep: Vec::new(), grove: Grove::empty(), lamps: Vec::new() }
+        Chunk { live: false, cx: 0, cy: 0, land: Batch::new(), water: Batch::new(), hn: [0.0f32; 121], wn: [WATER_Y as f32; 121], rn: [0.0f32; 121], lift: Vec::new(), obs: Vec::new(), detail: true, tris: 0, lots: Vec::new(), open: Vec::new(), inner: false, sheds: 0, ajar: 0, made: 0, stale: false, gcol: Vec::new(), forest: false, air: Vec::new(), keep: Vec::new(), grove: Grove::empty(), lamps: Vec::new() }
     }
 }
 
@@ -183,6 +184,38 @@ fn water_data(ctx: &Ctx, x: f64, y: f64, h: f64, level: f64) -> Color {
     Color::rgb((depth.max(0.0).min(1.0) * 255.0 + 0.5) as u8, (shore.max(0.0).min(1.0) * 255.0 + 0.5) as u8, (smooth(deep.max(0.0).min(1.0)) * 255.0 + 0.5) as u8)
 }
 
+// The same for the see-through water (fangvk's water.vert). The colour: red the depth of the still water over the mesh's bed (-12 to 52
+// units), green the distance into the water from the shore (-200 to 800), blue the share of the swell (World::openness). The "normal":
+// x the depth beyond 52 units (in 384ths), z 1 for water above the sea's level, which look.frag does not colour from below.
+fn sea_data(ctx: &Ctx, x: f64, y: f64, h: f64, level: f64) -> (Color, Vec3) {
+    let depth = level - h;
+    let fine = (depth + 12.0) / 64.0;
+    let shore = (ctx.depth(x, y) + 200.0) / 1000.0;
+    // (dry nodes of the beach are the sea's too, or the sheet would end in a straight line; no swell moves them, having no depth)
+    let s = worldgen::island::sea_depth(&ctx.seed, x, y);
+    let open = if s > 0.0 || (depth <= 0.0 && level < WATER_Y + 0.5 && s > -FILM_REACH - 200.0) { 1.0 } else { crate::waves::LAKE };
+    let c = Color::rgb((fine.max(0.0).min(1.0) * 255.0 + 0.5) as u8, (shore.max(0.0).min(1.0) * 255.0 + 0.5) as u8, (open * 255.0 + 0.5) as u8);
+    let deep = ((depth - 52.0) / 384.0).max(0.0).min(1.0);
+    let fresh = if level > WATER_Y + 0.5 { 1.0 } else { 0.0 };
+    (c, Vec3::new(deep as f32, 0.0, fresh))
+}
+
+// Where the sea's surface is drawn at a node: at the still level, but where the beach stands a little above it, just over the sand, so that
+// the sheet that runs up the beach has something to be drawn on (the shader says how far it comes).
+fn film_level(ctx: &Ctx, x: f64, y: f64, h: f64, level: f64) -> f64 {
+    let s = worldgen::island::sea_depth(&ctx.seed, x, y);
+    // (farther than the quads go: a corner beyond the reach must stay over the sand too, or the quad dips under it in a straight line)
+    if level < WATER_Y + 0.5 && s > -FILM_REACH - 200.0 && h + FILM_LIFT > level && h < level + FILM_HIGH {
+        h + FILM_LIFT
+    } else {
+        level
+    }
+}
+
+const FILM_REACH: f64 = 200.0; // how far inland of the shore line the film's quads go, units
+const FILM_LIFT: f64 = 0.8;
+const FILM_HIGH: f64 = 14.0; // no film on ground that stands higher over the sea than this
+
 // The ground nodes' own colours and normals, for a renderer that blends them across the triangles. Both are functions of the place, so
 // the chunks on either side of an edge agree. The heights just outside the chunk come from the same relief; a lot's pad that only the
 // neighbour knows can turn a normal at the edge by a hair.
@@ -265,6 +298,8 @@ pub fn build_with(seed: &Seed, cache: &mut Cache, look: &Look, pal: &Pal, cx: i3
     // water_data of the nodes under water quads, each worked out once
     let mut wet = [Color::BLACK; 121];
     let mut known = [false; 121];
+    let see = pal.rich && seed.sea;
+    let mut sea = Batch::new();
     for j in 0..CELLS {
         for i in 0..CELLS {
             let k = j * NODES + i;
@@ -291,7 +326,37 @@ pub fn build_with(seed: &Seed, cache: &mut Cache, look: &Look, pal: &Pal, cx: i3
             b.add_tri(v10, v01, v11, cb);
             // water: a quad over every cell with a corner below the surface (the depth test cuts the shore), flat but in a river
             let w4 = [ch.wn[k] as f64, ch.wn[k + NODES] as f64, ch.wn[k + 1] as f64, ch.wn[k + NODES + 1] as f64];
-            if h00 < w4[0] || h01 < w4[1] || h10 < w4[2] || h11 < w4[3] {
+            if see {
+                let corners = [k, k + NODES, k + 1, k + NODES + 1];
+                let mut under = false;
+                let mut beach = false;
+                let mut high = false;
+                for q in 0..4 {
+                    let n = corners[q];
+                    let h = ch.hn[n] as f64;
+                    under = under || h < w4[q];
+                    let s = worldgen::island::sea_depth(&ctx.seed, ox + ((n % NODES) as f64) * 100.0, oy + ((n / NODES) as f64) * 100.0);
+                    beach = beach || s > -FILM_REACH * 0.8;
+                    high = high || h >= w4[q] + FILM_HIGH;
+                }
+                if under || (beach && !high && ctx.road_near(xc, yc) > ROAD_HALF + 90.0) {
+                    let at = sea.positions.len() as u32;
+                    for q in 0..4 {
+                        let n = corners[q];
+                        let x = ox + ((n % NODES) as f64) * 100.0;
+                        let y = oy + ((n / NODES) as f64) * 100.0;
+                        let h = ch.hn[n] as f64;
+                        let level = ch.wn[n] as f64;
+                        sea.add_vertex(pt(((n % NODES) as f64) * 100.0, film_level(&ctx, x, y, h, level), ((n / NODES) as f64) * 100.0));
+                        let (c, data) = sea_data(&ctx, x, y, h, level);
+                        sea.smooth_colors.push(c);
+                        sea.smooth_normals.push(data);
+                    }
+                    sea.mat = MAT_WATER;
+                    tri_out(&mut sea, at, at + 1, at + 2, up, Color::BLACK);
+                    tri_out(&mut sea, at + 2, at + 1, at + 3, up, Color::BLACK);
+                }
+            } else if h00 < w4[0] || h01 < w4[1] || h10 < w4[2] || h11 < w4[3] {
                 let x0 = (i as f64) * 100.0;
                 let y0 = (j as f64) * 100.0;
                 let a = b.add_vertex(pt(x0, w4[0], y0));
@@ -381,5 +446,6 @@ pub fn build_with(seed: &Seed, cache: &mut Cache, look: &Look, pal: &Pal, cx: i3
     ch.tris = b.triangle_count() as u32;
     ch.obs = obs;
     ch.land = b;
+    ch.water = sea;
     ch
 }

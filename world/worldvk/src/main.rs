@@ -65,6 +65,7 @@ use fangvk::mesh::{push_batch, push_ribbon, push_skinned, HordeInstance, Vertex}
 use fangvk::window::Window;
 use worldlib::game::{push_label, push_value, Game, HudText, FOG, MOUSE_SENS, SKY_TOP};
 use worldlib::onslaught::{Figure, BUCKETS};
+use worldlib::waves;
 use worldlib::world;
 
 mod cardraw;
@@ -129,6 +130,7 @@ fn frame_size() -> (i32, i32, bool) {
 #[derive(Clone, Copy)]
 struct Resident {
     mesh: Option<MeshId>,
+    water: Option<MeshId>, // its see-through water (FANG_SEA=1 with the look)
     cx: i32,
     cy: i32,
     detail: bool,
@@ -701,7 +703,7 @@ impl Scene {
             }
         };
         Scene {
-            resident: vec![Resident { mesh: None, cx: 0, cy: 0, detail: true, inner: false, ajar: 0, made: 0, epoch: 0 }; game.world.slots.len()],
+            resident: vec![Resident { mesh: None, water: None, cx: 0, cy: 0, detail: true, inner: false, ajar: 0, made: 0, epoch: 0 }; game.world.slots.len()],
             verts: Vec::new(),
             skin_verts: Vec::new(),
             skin_mats: Vec::new(),
@@ -795,6 +797,9 @@ impl Scene {
                 if !s.live || s.cx != r.cx || s.cy != r.cy || s.detail != r.detail || s.inner != r.inner || s.ajar != r.ajar || s.made != r.made || r.epoch != game.world.epoch {
                     gpu.release_mesh(m);
                     self.resident[i].mesh = None;
+                    if let Some(w) = self.resident[i].water.take() {
+                        gpu.release_mesh(w);
+                    }
                 }
             }
         }
@@ -809,9 +814,18 @@ impl Scene {
                         self.verts.clear();
                         push_batch(&s.land, &mut self.verts);
                         match gpu.upload_mesh(&self.verts) {
-                            Ok(m) => self.resident[i] = Resident { mesh: Some(m), cx: s.cx, cy: s.cy, detail: s.detail, inner: s.inner, ajar: s.ajar, made: s.made, epoch: game.world.epoch },
+                            Ok(m) => self.resident[i] = Resident { mesh: Some(m), water: None, cx: s.cx, cy: s.cy, detail: s.detail, inner: s.inner, ajar: s.ajar, made: s.made, epoch: game.world.epoch },
                             Err(e) => fail("cannot upload a chunk", e),
                         }
+                        if !s.water.positions.is_empty() {
+                            self.verts.clear();
+                            push_batch(&s.water, &mut self.verts);
+                            match gpu.upload_mesh(&self.verts) {
+                                Ok(m) => self.resident[i].water = Some(m),
+                                Err(e) => fail("cannot upload a chunk's water", e),
+                            }
+                        }
+                        game.world.slots[i].water = Batch::new();
                         // the GPU has it: the CPU copy of the geometry (the biggest part of a chunk) is not needed again
                         game.world.slots[i].land = Batch::new();
                     }
@@ -945,6 +959,7 @@ impl Scene {
         }
         gpu.look_origin(game.ox * 0.01, game.oy * 0.01);
         gpu.look_time(game.seconds); // the waves of the richer look's water
+        gpu.look_sea(if game.world.sea { Some((waves::phases(game.seconds), self.weather.wind)) } else { None });
         let mut env = environment(game.reach, far_radius, self.light);
         if self.range > 0 {
             let c = if self.range == 1 { Color::rgb(0, 0, 0) } else { Color::rgb(255, 255, 255) };
@@ -1030,6 +1045,16 @@ impl Scene {
             self.draw_horde(gpu, game);
         }
         self.held.draw(gpu, game);
+        // the sea's and the lakes' water near the eye (the backend draws it when everything opaque has been)
+        for dy in -rad..(rad + 1) {
+            for dx in -rad..(rad + 1) {
+                if let Some(i) = game.world.get(game.ccx + dx, game.ccy + dy) {
+                    if let Some(m) = self.resident[i].water {
+                        gpu.draw_water(m, Vec3::new((dx * 10) as f32, 0.0, (dy * 10) as f32));
+                    }
+                }
+            }
+        }
         // the see-through propeller disc goes over everything opaque (zombies and tracers included)
         for v in game.plane_views().iter() {
             if let Some(f) = &game.flight {
