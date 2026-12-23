@@ -2352,7 +2352,7 @@ impl Survival {
             zombie_pose::advance(&mut z.anim, &seen);
             self.foes.list[i] = z;
         }
-        self.foes.pose_near(s.crowd, p.x, p.y, dt);
+        self.foes.pose_near(s.crowd, p.x, p.y, s.aim.eye, s.aim.look, dt);
     }
 
     // The near zombies' own bones, for Onslaught::set_own.
@@ -2439,8 +2439,9 @@ impl Foes {
         }
     }
 
-    // Gives the `own_most` nearest to (px, py) bones of their own (one that has them keeps them a little longer), and poses them.
-    fn pose_near(&mut self, crowd: &Onslaught, px: f64, py: f64, dt: f32) {
+    // Gives the `own_most` nearest to (px, py) bones of their own, those the camera looks at first (one that has them keeps them a
+    // little longer), and poses them. One that loses them eases back to its shared pose before its slot is free.
+    fn pose_near(&mut self, crowd: &Onslaught, px: f64, py: f64, eye: [f64; 3], look: [f64; 3], dt: f32) {
         let (rig, skel, clips) = crowd.posing();
         while self.own.len() < zombie_pose::OWN_MAX {
             self.own.push(Slot::new(skel));
@@ -2452,11 +2453,17 @@ impl Foes {
                 continue;
             }
             let mut d = flat(px, py, z.x, z.y);
-            if self.slot_of(z.id).is_some() {
-                d -= zombie_pose::OWN_KEEP;
+            if let Some(k) = self.slot_of(z.id) {
+                if self.own[k].going <= 0.0 {
+                    d -= zombie_pose::OWN_KEEP;
+                }
             }
             if d >= zombie_pose::OWN_DIST {
                 continue;
+            }
+            // one the camera has its back to is as good as farther off
+            if (z.x - eye[0]) * look[0] + (z.y - eye[1]) * look[1] < 0.0 {
+                d += zombie_pose::OWN_DIST;
             }
             // into its place among the nearest
             let most = self.own_most.min(zombie_pose::OWN_MAX);
@@ -2469,19 +2476,44 @@ impl Foes {
                 self.near.truncate(most);
             }
         }
-        for k in 0..self.own.len() {
-            if self.own[k].used {
-                let mut kept = false;
-                for n in 0..self.near.len() {
-                    if self.list[self.near[n].1].id == self.own[k].id {
-                        kept = true;
-                    }
-                }
-                self.own[k].used = kept;
-            }
-        }
         let mut want = skel.rest_pose();
         let mut tmp = skel.rest_pose();
+        // those that are no longer among them go back to their shared poses, and then let go
+        for k in 0..self.own.len() {
+            if !self.own[k].used {
+                continue;
+            }
+            let mut kept = false;
+            for n in 0..self.near.len() {
+                if self.list[self.near[n].1].id == self.own[k].id {
+                    kept = true;
+                }
+            }
+            if kept {
+                self.own[k].going = 0.0;
+                continue;
+            }
+            let mut at = self.list.len();
+            for i in 0..self.list.len() {
+                if self.list[i].id == self.own[k].id && self.list[i].alive() {
+                    at = i;
+                }
+            }
+            if at == self.list.len() {
+                self.own[k].used = false;
+                continue;
+            }
+            let z = self.list[at];
+            let (a, variant) = zombie_pose::shared_anim(zombie_pose::shared_index(&z.anim, z.id));
+            zombie_pose::pose(rig, skel, clips, &a, variant, &mut want, &mut tmp);
+            let slot = &mut self.own[k];
+            slot.going += dt;
+            let left = zombie_pose::follow(&mut slot.shown, &want, &z.anim, dt, 0.3);
+            skel.world(&slot.shown, &mut slot.bones);
+            if left < 0.08 || slot.going > 0.6 {
+                slot.used = false;
+            }
+        }
         for n in 0..self.near.len() {
             let z = self.list[self.near[n].1];
             let k = match self.slot_of(z.id) {
@@ -2492,19 +2524,31 @@ impl Foes {
                         free += 1;
                     }
                     if free == self.own.len() {
-                        continue;
+                        // none free: one that is on its way out gives way
+                        free = 0;
+                        while free < self.own.len() && self.own[free].going <= 0.0 {
+                            free += 1;
+                        }
+                        if free == self.own.len() {
+                            continue;
+                        }
                     }
                     // from the shared pose it was drawn with until now
                     let (a, variant) = zombie_pose::shared_anim(zombie_pose::shared_index(&z.anim, z.id));
                     zombie_pose::pose(rig, skel, clips, &a, variant, &mut self.own[free].shown, &mut tmp);
                     self.own[free].id = z.id;
                     self.own[free].used = true;
+                    self.own[free].since = 0.0;
+                    self.own[free].going = 0.0;
                     free
                 }
             };
             zombie_pose::pose(rig, skel, clips, &z.anim, zombie_pose::variant_of(z.id), &mut want, &mut tmp);
             let slot = &mut self.own[k];
-            zombie_pose::follow(&mut slot.shown, &want, &z.anim, dt);
+            slot.since += dt;
+            // (a newcomer eases over, unless it is at a blow or has just taken one)
+            let busy = z.anim.cock > 0.0 || z.anim.strike > 0.0 || z.anim.hit_age < 0.25;
+            zombie_pose::follow(&mut slot.shown, &want, &z.anim, dt, if slot.since < 0.4 && !busy { 0.3 } else { 1.0 });
             skel.world(&slot.shown, &mut slot.bones);
         }
     }

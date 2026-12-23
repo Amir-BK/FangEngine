@@ -1477,6 +1477,64 @@ fn check_motion(c: &mut Check) {
     slide(c, foe::FERAL, Mind::Hunt, 1050.0, "runs as a feral", 15.0);
 }
 
+// Through a whole attack: the claws are down when the bite lands, and the feet do not drag along the ground.
+fn check_blow(c: &mut Check, kind: u8, name: &str) {
+    let mut g = moving_game();
+    let (ux, uy) = lane(&mut g, 460.0);
+    let (px, py, z) = (g.ch.x, g.ch.y, g.ch.z);
+    let id = survival_mut(&mut g).foes.spawn(kind, px + ux * 250.0, py + uy * 250.0, z, yaw_to(-ux, -uy), Mind::Hunt, true);
+    let mut short = 0.0f32; // the widest an arm still was from where it is meant to be as a bite landed
+    let mut bites = 0;
+    let mut drag = 0.0; // units a foot travelled on the ground in one attack, the most
+    let mut now = [0.0f64, 0.0];
+    let mut at = [(0.0, 0.0, 0.0), (0.0, 0.0, 0.0)];
+    let mut was_act = Move::Free;
+    let mut floor = [1000.0f64, 1000.0];
+    for f in 0..600 {
+        survival_mut(&mut g).needs.health = 100.0;
+        frame(&mut g, &input(0, 0));
+        let zed = get(&g, id);
+        if f < 30 || shown(&g, id).is_none() {
+            was_act = zed.act;
+            continue;
+        }
+        for k in 0..2 {
+            let p = bone_at(&g, id, if k == 0 { 16 } else { 20 });
+            floor[k] = floor[k].min(p.2);
+            if zed.act != Move::Free && was_act != Move::Free && p.2 < floor[k] + 1.0 && at[k].2 < floor[k] + 1.0 {
+                now[k] += flat(at[k].0, at[k].1, p.0, p.1);
+            }
+            at[k] = p;
+        }
+        if zed.act == Move::Free && was_act != Move::Free {
+            drag = f64::max(drag, f64::max(now[0], now[1]));
+            now = [0.0, 0.0];
+        }
+        if zed.act == Move::Recover && was_act == Move::Lunge && zed.bitten {
+            bites += 1;
+            let want = g.onslaught.wanted_pose(&zed.anim, zombie_pose::variant_of(id));
+            if let Some(have) = shown(&g, id) {
+                for b in [7, 8, 11, 12] {
+                    short = short.max(turn_between(have[b], want.rot[b]));
+                }
+            }
+        }
+        was_act = zed.act;
+    }
+    let mut said = String::from("the claws of one that ");
+    said.push_str(name);
+    said.push_str(" are where they are meant to be as the bite lands (");
+    said.push_str(&bites.to_string());
+    said.push_str(" bites, ");
+    said.push_str(&((short * 100.0).round() / 100.0).to_string());
+    said.push_str(" rad short at the most)");
+    c.line(bites >= 2 && short < 0.2, &said);
+    let mut said = String::from("and its feet drag ");
+    said.push_str(&((drag * 10.0).round() / 10.0).to_string());
+    said.push_str(" units along the ground in an attack at the most (of 75 and more that it lunges)");
+    c.line(drag < 25.0, &said);
+}
+
 pub fn run(c: &mut Check) {
     check_life(c);
     check_senses(c);
@@ -1498,6 +1556,8 @@ pub fn run(c: &mut Check) {
     check_far(c);
     check_stealth_and_pack(c);
     check_motion(c);
+    check_blow(c, foe::WALKER, "walks");
+    check_blow(c, foe::FERAL, "is feral");
 }
 
 // ---- golden ---------------------------------------------------------------------------------------------------------------

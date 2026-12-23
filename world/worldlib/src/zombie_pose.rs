@@ -74,6 +74,7 @@ pub struct Anim {
     pub alert: f32,    // 0 unaware .. 1 after somebody, arms out
     pub cock: f32,     // arms back for a blow
     pub strike: f32,   // and down on it
+    pub leap: f32,     // off the ground, in the middle of a lunge
     pub act: u8,       // ACT_*
     pub side: i8,      // which arm strikes: 1 left, -1 right, 0 both
     pub swings: u8,    // blows begun
@@ -92,7 +93,7 @@ const NO_HIT: f32 = 100.0;
 
 impl Anim {
     pub fn none() -> Anim {
-        Anim { live: false, phase: 0.0, moving: 0.0, urge: 0.0, run: false, alert: 0.0, cock: 0.0, strike: 0.0, act: ACT_FREE, side: 0, swings: 0, look: 0.0, hit_age: NO_HIT, hit_left: 0.0, hit_front: 0.0, hit_head: false, clock: 0.0, seed: 0, x: 0.0, y: 0.0 }
+        Anim { live: false, phase: 0.0, moving: 0.0, urge: 0.0, run: false, alert: 0.0, cock: 0.0, strike: 0.0, leap: 0.0, act: ACT_FREE, side: 0, swings: 0, look: 0.0, hit_age: NO_HIT, hit_left: 0.0, hit_front: 0.0, hit_head: false, clock: 0.0, seed: 0, x: 0.0, y: 0.0 }
     }
 
     // A blow has landed, pushing along (left, front) of its own frame (a unit vector or nothing).
@@ -181,6 +182,9 @@ pub fn advance(a: &mut Anim, s: &Seen) {
         a.phase += gone / (stride * s.upm.max(1.0));
         a.phase -= a.phase.floor();
     }
+    // a lunge goes faster than any legs: it leaves the ground
+    let leaping = s.act == ACT_LUNGE && speed > 90.0;
+    a.leap = towards(a.leap, if leaping { 1.0 } else { 0.0 }, if leaping { 14.0 * dt } else { 9.0 * dt });
     a.alert = towards(a.alert, if s.after { 1.0 } else { 0.0 }, if s.after { 1.4 * dt } else { 0.6 * dt });
     // the blow: arms back through the wind-up, down by the time it lands, back again while it recovers
     let mut cock = 0.0;
@@ -435,10 +439,16 @@ pub fn pose(rig: &Rig, skel: &Skeleton, clips: &[Clip], a: &Anim, variant: usize
         // toes down as a foot leaves the ground, and a dragged one scrapes on them
         pitch[k] = m * if q >= duty { 0.7 * sin(PI * (q - duty) / (1.0 - duty)) * if bad && tr.drag { 1.6 } else { 1.0 } } else { 0.0 };
     }
-    // a lunge is a long step
+    // a blow is a step into it; a lunge is off the ground, one leg thrown ahead and the other trailing
     let lead = if a.side < 0 { 1 } else { 0 };
-    foot_z[lead] += 0.34 * strike * still;
-    foot_z[1 - lead] -= 0.16 * strike * still;
+    foot_z[lead] += 0.2 * strike * still;
+    foot_y[lead] += 0.07 * sin(PI * strike) * still;
+    let leap = a.leap;
+    foot_z[lead] = mix(foot_z[lead], 0.42, leap);
+    foot_y[lead] = mix(foot_y[lead], 0.17, leap);
+    foot_z[1 - lead] = mix(foot_z[1 - lead], -0.45, leap);
+    foot_y[1 - lead] = mix(foot_y[1 - lead], 0.15, leap);
+    pitch[1 - lead] += 0.9 * leap;
 
     // ---- the hips: no higher than both legs reach from
     let knees = g.crouch * (0.4 + 0.6 * m) + 0.04 * alert * still + 0.07 * slump + 0.05 * strike + 0.02 * cock;
@@ -656,13 +666,15 @@ pub fn shared_index(a: &Anim, id: u32) -> usize {
 pub struct Slot {
     pub id: u32,
     pub used: bool,
+    pub since: f32, // seconds since it was taken: at first it eases over from the shared pose
+    pub going: f32, // seconds it has been on its way back to a shared pose (0: it stays)
     pub shown: Pose,
     pub bones: Vec<Mat4>, // model space
 }
 
 impl Slot {
     pub fn new(skel: &Skeleton) -> Slot {
-        Slot { id: 0, used: false, shown: skel.rest_pose(), bones: Vec::new() }
+        Slot { id: 0, used: false, since: 0.0, going: 0.0, shown: skel.rest_pose(), bones: Vec::new() }
     }
 }
 
@@ -682,19 +694,23 @@ pub fn rate(a: &Anim, b: usize) -> f32 {
     }
 }
 
-// Moves what is shown towards `want`, each bone by no more than its rate lets it in `dt`.
-pub fn follow(shown: &mut Pose, want: &Pose, a: &Anim, dt: f32) {
+// Moves what is shown towards `want`, each bone by no more than `ease` of its rate lets it in `dt`. Answers the widest turn that
+// is left.
+pub fn follow(shown: &mut Pose, want: &Pose, a: &Anim, dt: f32, ease: f32) -> f32 {
+    let mut left = 0.0f32;
     for b in 0..shown.rot.len().min(want.rot.len()) {
-        let most = rate(a, b) * dt;
+        let most = rate(a, b) * ease * dt;
         let from = shown.rot[b];
         let to = want.rot[b];
         let d = from.dot(to).abs().min(1.0);
         let angle = 2.0 * atan2((1.0 - d * d).sqrt(), d);
         // (slerp: nlerp goes faster than its share in the middle of a wide turn)
         shown.rot[b] = if angle <= most { to } else { from.slerp(to, most / angle) };
+        left = left.max(angle - most);
     }
     let way = want.root - shown.root;
     let far = way.length();
     let most = RATE_ROOT * dt;
     shown.root = if far <= most { want.root } else { shown.root + way * (most / far) };
+    left
 }

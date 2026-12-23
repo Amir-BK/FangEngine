@@ -615,6 +615,14 @@ impl Onslaught {
         self.upm * KIND_SCALE[kind as usize] * wide
     }
 
+    // The pose the richer look would give a zombie that does `a`, bones local (for the checks of how it follows).
+    pub fn wanted_pose(&self, a: &Anim, variant: usize) -> Pose {
+        let mut out = self.skel.rest_pose();
+        let mut tmp = self.skel.rest_pose();
+        zombie_pose::pose(&self.rig, &self.skel, &self.clips, a, variant, &mut out, &mut tmp);
+        out
+    }
+
     // The bones of pose number `pose` (0..POSES) of the look that is on, in `out`.
     pub fn pose_bones(&mut self, pose: usize, out: &mut Vec<Mat4>) {
         if self.rich() {
@@ -1317,6 +1325,7 @@ impl Onslaught {
             } else if attack < 0.55 {
                 a.strike = (attack - 0.4) / 0.15;
                 a.cock = 1.0 - a.strike;
+                a.act = zombie_pose::ACT_LUNGE;
             } else {
                 a.strike = (1.0 - attack) / 0.45;
                 a.act = zombie_pose::ACT_RECOVER;
