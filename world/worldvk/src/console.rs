@@ -21,11 +21,10 @@ use crate::daylight::Daylight;
 const LINES: usize = 14; // of what was said, over the line being typed
 const MAX_LINE: usize = 100;
 const WIDE: usize = 100; // of an answer: longer ones go on in the next line
-const HELP: [&str; 15] = [
+const HELP: [&str; 14] = [
     "tp town        the nearest town (tp town 2: the second nearest ...)",
     "tp airfield    nearest field    heli / plane    beside that one there",
-    "tp car         beside the nearest parked car (F gets in)",
-    "tp boat        beside the nearest boat at a shore (F gets in; Survival's island with FANG_SEA=1)",
+    "tp car         beside the nearest parked car, tp boat: beside the nearest boat at a shore (F gets in)",
     "car TYPE 3     drive a sedan hatch estate pickup van police sports suv truck ambulance (paint 0-7)",
     "tp spawn       where the world starts (tp coast: beach; tp back: last tp)",
     "tp X Y         a place, in the units that where shows",

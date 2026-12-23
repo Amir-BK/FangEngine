@@ -76,7 +76,8 @@ Not built or not good yet:
 - From about 100 m up the lines of surf are faint. Close by the lace is large and regular.
 - At a river's mouth the bar the rivers have there makes a step between its water and the sea, with a cell or two left dry.
 - No refraction: what is under the water is not shifted by the waves.
-- It costs, with the screen full of water, about 0.7 ms a frame more than the old opaque water at 2560x1440 (7.05 against 6.35 ms, RTX 5080, the Windows build).
+- It costs, at 2560x1440 on an RTX 5080 (the Windows build, a still camera): about 0.3 ms a frame more than the old opaque water over the open sea (5.8 against 5.5 ms)
+  and 0.4 to 0.7 ms more at the shore (7.1 against 6.6 ms). The aim was 5 %; it is 5 to 10 %.
 - No check of its own: pictures (`node tools/check-web.mjs sea` compares the browser with the native build).
 
 ### 2. Swimming (built)
