@@ -85,7 +85,7 @@ fn begun(log: &str) -> Vec<(f32, f32)> {
             let words: Vec<&str> = line[at + 8..].split_whitespace().collect();
             if words.len() > 2 {
                 if let Ok(t) = words[0].parse::<f32>() {
-                    let works = words[2].starts_with("door/") || words[2].starts_with("gun/") || words[2].starts_with("handling/");
+                    let works = words[2].starts_with("door/") || words[2].starts_with("gun/") || words[2].starts_with("handling/") || words[2].starts_with("thunder/");
                     out.push((t, if works { WORKS } else { JUST }));
                 }
             }
@@ -95,7 +95,7 @@ fn begun(log: &str) -> Vec<(f32, f32)> {
 }
 
 const JUST: f32 = 0.15; // seconds: a step, a blow
-const WORKS: f32 = 0.6; // what has a latch, a bolt or a magazine that falls into place later
+const WORKS: f32 = 0.6; // what has a latch, a bolt or a magazine that falls into place later, and a thunder that cracks again
 const EARLY: f32 = 0.05; // the log says when a frame ended
 
 // `log`: of a run with shots and steps in it, which begin as hard as a break does: a click where one of them has just begun is no fault.

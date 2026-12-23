@@ -5,6 +5,7 @@
 
 use worldgen::hash::Seed;
 use worldgen::weather::{self, Strike, Timeline, Weather, Wind, Winds};
+use worldgen::weather_sound as heard;
 
 const EASE: f64 = 8.0; // seconds that a change by hand takes; the spells' own changes are slower than that and pass unchanged
 const STORM_MIN: f64 = 0.6; // lightning from this much of a storm on (lightning-view.js)
@@ -20,6 +21,17 @@ pub struct Bolt {
     pub bright: f64,      // by its distance and its power, 0 to 1
 }
 
+// A thunder on its way or ringing. Every strike has one, also one whose flash was not let through, as in the original.
+#[derive(Clone, Copy)]
+pub struct Clap {
+    pub strike: Strike,
+    pub from: (f64, f64), // where the camera was
+    pub away: f64,        // game units from there to the strike
+    pub due: f64,         // when it is heard, in Skies::time
+    pub level: f64,       // 0 to 1
+    pub quiet: bool,      // left out: louder ones ring
+}
+
 pub struct Skies {
     pub time: f64,         // seconds of weather gone by
     pub held: Option<u8>,  // a spell set by hand (weather::CLEAR ...); None: the seed's own
@@ -32,6 +44,7 @@ pub struct Skies {
     pub cover: f64,        // snow on the ground, 0 to 1
     pub wet: f64,          // wet ground, 0 to 1
     pub bolt: Option<Bolt>,
+    pub claps: Vec<Clap>,  // the thunders of the last seconds, oldest first
     seed: Seed,
     line: Timeline,
     winds: Winds,
@@ -60,6 +73,7 @@ impl Skies {
             cover: 0.0,
             wet: 0.0,
             bolt: None,
+            claps: Vec::new(),
             seed: *seed,
             line: Timeline::new(seed),
             winds: winds,
@@ -87,6 +101,7 @@ impl Skies {
                 s.step(dt.max(1.0e-3), 0.0, 0.0);
             }
             s.bolt = None;
+            s.claps.clear();
             return Some(s);
         }
         let spell = weather::spell_named(t)?;
@@ -150,10 +165,13 @@ impl Skies {
         self.cover = weather::step_cover(self.cover, &self.now, dt);
         let feed = (if self.now.raining { self.now.intensity } else { 0.0 }).max(weather::thaw_intensity(self.cover, self.now.snowing));
         self.wet = weather::wetness(self.wet, feed, dt);
+        let now = self.time;
+        self.claps.retain(|c| now < c.due + heard::rumble_seconds(c.away) + 1.0);
         if self.storm > STORM_MIN && dt < JUMP {
             weather::strikes_in(was, self.time, &self.seed, x, y, SEARCH, &mut self.strikes);
             for i in 0..self.strikes.len() {
                 let s = self.strikes[i];
+                self.thunder(s, x, y);
                 if s.t < self.last_spike + weather::SAFE_GAP_MS * 0.001 {
                     continue; // too soon after the last flash
                 }
@@ -162,6 +180,31 @@ impl Skies {
                 self.bolt = Some(Bolt { strike: s, from: (x, y), bright: weather::strike_brightness(d) * s.power });
             }
         }
+    }
+
+    // The thunder of a strike sets out. At most three ring at once: of four the quietest is left out (chooseSlot of the original).
+    fn thunder(&mut self, s: Strike, x: f64, y: f64) {
+        let away = ((s.x - x) * (s.x - x) + (s.y - y) * (s.y - y)).sqrt();
+        let mut c = Clap { strike: s, from: (x, y), away: away, due: s.t + heard::thunder_delay(away), level: heard::thunder_level(away, s.power), quiet: false };
+        let mut ringing = 0;
+        let mut least = 0;
+        for i in 0..self.claps.len() {
+            if self.claps[i].quiet {
+                continue;
+            }
+            if ringing == 0 || self.claps[i].level < self.claps[least].level {
+                least = i;
+            }
+            ringing += 1;
+        }
+        if ringing >= heard::MAX_THUNDERS {
+            if c.level <= self.claps[least].level {
+                c.quiet = true;
+            } else {
+                self.claps[least].quiet = true;
+            }
+        }
+        self.claps.push(c);
     }
 
     // How bright the sky is from the last strike now, 0 to 1, and how long ago that was, ms. `gentle`: one slow weak glow and no spikes.
