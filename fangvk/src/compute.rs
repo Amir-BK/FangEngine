@@ -111,7 +111,8 @@ fn shader_module(device: VkDevice, words: &[u32]) -> Result<u64, String> {
     Ok(m)
 }
 
-fn barrier(cmd: VkCommandBuffer, src_stage: u32, dst_stage: u32, src_access: u32, dst_access: u32) {
+// A global memory barrier, outside a render pass.
+pub(crate) fn barrier(cmd: VkCommandBuffer, src_stage: u32, dst_stage: u32, src_access: u32, dst_access: u32) {
     let b = VkMemoryBarrier { s_type: STRUCTURE_TYPE_MEMORY_BARRIER, p_next: null(), src_access_mask: src_access, dst_access_mask: dst_access };
     // SAFETY: the command buffer is recording, outside a render pass; `b` outlives the call
     unsafe { vkCmdPipelineBarrier(cmd, src_stage, dst_stage, 0, 1, &b as *const VkMemoryBarrier as *const u8, 0, std::ptr::null(), 0, std::ptr::null()) };
