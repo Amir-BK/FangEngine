@@ -38,12 +38,13 @@
 use fang::batch::MAT_BRICK;
 use fang::color::Color;
 use worldgen::airfield::Airfield;
+use worldgen::edits;
 use worldgen::hash::Seed;
 use worldgen::organic::OLot;
 use worldgen::outposts::{Site, NUCLEAR};
 use worldgen::organic_rng::js_atan2;
 use worldgen::roads::{build_lattice, floor_div, lot_at, TownCache, OMT, OMT_F, WN};
-use worldgen::terrain::{altitude_with, Cache};
+use worldgen::terrain::{altitude_with, house_level, Cache};
 use worldgen::zones::{lake_with, Lake, REGION};
 
 use crate::airfield::{tower_paint, TOWER, TOWER_RISE, TOWER_ROOF};
@@ -51,7 +52,7 @@ use crate::farforest::{in_town, town_reaches, towns_near, TreeInst, SPAN_GU, TIL
 use crate::farmap::{Layer, LAKE_SHARE};
 use crate::gfx::Pal;
 use crate::outposts::{FAR_PLANT, PLANT_CONCRETE};
-use crate::town::{far_rise, grid_spec_of, house_centre, house_gone, organic_spec_of, wall_material, HouseSpec};
+use crate::town::{far_rise, grid_spec_of, house_centre, house_gone, organic_spec_of, placed_spec, wall_material, HouseSpec};
 
 pub const MARGIN_GU: f64 = 1000.0; // how far outside its tile's corner the record's frame starts
 pub const POS_STEP: f64 = SPAN_GU / 4096.0; // a step of x and z
@@ -347,5 +348,19 @@ pub fn build_tile(seed: &Seed, cache: &mut Cache, layer: &Layer, pal: &Pal, tx: 
                 owners.push(chunk_in_tile(lot.px, lot.py, ox, oy));
             }
         }
+    }
+    // the houses an edit file places in the tile
+    for k in 0..cache.edits.places.len() {
+        let p = cache.edits.places[k];
+        if p.kind != edits::HOUSE || p.x < ox || p.x >= x1 || p.y < oy || p.y >= y1 {
+            continue;
+        }
+        let spec = placed_spec(&p, house_level(seed, cache, p.x, p.y));
+        let ground = match layer.ground_at(p.x, p.y) {
+            Some(g) => g.h,
+            None => spec.base,
+        };
+        out.push(record(&house(&spec, ground, pal), ox, oy));
+        owners.push(chunk_in_tile(p.x, p.y, ox, oy));
     }
 }

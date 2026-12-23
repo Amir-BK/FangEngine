@@ -257,9 +257,9 @@ pub fn sort_near(list: &mut Vec<(f64, Thing)>) {
     }
 }
 
-// The houses a `remove house` takes within r of (x, y), by the middle of the footprint, as things of kind HOUSE with their distance:
-// those of the world as its installed edits leave it, without the outposts' buildings. Apart from the chunks' listings
-// (Info::things): no look and no click finds a house.
+// The houses within r of (x, y), by the middle of the footprint, as things of kind HOUSE with their distance: those of the world as its
+// installed edits leave it, placed ones included (a `remove house` takes only the seed's), without the outposts' buildings. Apart from
+// the chunks' listings (Info::things): no look and no click finds a house.
 pub fn houses_within(w: &mut World, x: f64, y: f64, r: f64) -> Vec<(f64, Thing)> {
     let seed = w.seed;
     let mut out = Vec::new();
@@ -285,9 +285,9 @@ pub fn houses_within(w: &mut World, x: f64, y: f64, r: f64) -> Vec<(f64, Thing)>
     out
 }
 
-// Is an outpost's building (a prison's, a base's, a lookout: it stays) within r of (x, y)? The outposts stand where the seed has its
-// public buildings only (survival, FANG_CIVIC=1), so that is asked for whether `w` has them or not.
-pub fn outpost_within(w: &mut World, x: f64, y: f64, r: f64) -> bool {
+// The buildings of the outposts of the tiles round (x, y), r and a house's reach out. The outposts stand where the seed has its public
+// buildings only (survival, FANG_CIVIC=1), so that is asked for whether `w` has them or not.
+pub fn outpost_houses(w: &mut World, x: f64, y: f64, r: f64) -> Vec<town::HouseSpec> {
     let mut seed = w.seed;
     seed.civic = true;
     let tile = |v: f64| floor_div(edits::chunk_of(v), 8);
@@ -299,8 +299,18 @@ pub fn outpost_within(w: &mut World, x: f64, y: f64, r: f64) -> bool {
             }
         }
     }
+    let mut out = Vec::new();
     for i in 0..lots.len() {
-        let (hx, hy) = town::house_centre(&town::organic_spec_of(&seed, &lots[i]));
+        out.push(town::organic_spec_of(&seed, &lots[i]));
+    }
+    out
+}
+
+// Is an outpost's building (a prison's, a base's, a lookout: it stays) within r of (x, y)?
+pub fn outpost_within(w: &mut World, x: f64, y: f64, r: f64) -> bool {
+    let list = outpost_houses(w, x, y, r);
+    for i in 0..list.len() {
+        let (hx, hy) = town::house_centre(&list[i]);
         if (hx - x) * (hx - x) + (hy - y) * (hy - y) <= r * r {
             return true;
         }

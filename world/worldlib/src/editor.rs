@@ -512,6 +512,10 @@ impl Editor {
 
     fn place(&mut self, game: &mut Game, chunks: &mut Chunks, w: &[&str], eye: [f64; 3], dir: [f64; 3]) -> Result<String, String> {
         self.here(game)?;
+        // (rebuilding what is round a new house while playing is not there yet)
+        if w.len() > 1 && w[1] == "house" {
+            return Err(String::from("a house cannot be placed from here yet: write the line into the edit file"));
+        }
         let fixed = if w.len() > 1 && (w[1] == "tree" || w[1] == "car") { 3 } else { 2 };
         let has_xy = w.len() > fixed && w[fixed].parse::<f64>().is_ok();
         // the line, with a place to stand in for the one to be looked up

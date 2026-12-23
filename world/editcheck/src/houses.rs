@@ -28,15 +28,15 @@ const REACH: f64 = 1500.0; // a chunk keeps the box of a house whose owner's pla
 const AROUND: f64 = 70.0; // nothing a house is made of is farther from its footprint: steps, eaves, a canopy
 
 // A house that stands and its owner's place.
-type House = (HouseSpec, f64, f64);
+pub type House = (HouseSpec, f64, f64);
 
-struct Built {
-    c: Chunk,
-    p: Print,
-    open: Vec<(f64, f64)>, // the lots of the houses that may be opened
+pub struct Built {
+    pub c: Chunk,
+    pub p: Print,
+    pub open: Vec<(f64, f64)>, // the lots of the houses that may be opened
 }
 
-fn built(w: &mut World, look: &Look, cx: i32, cy: i32, detail: bool) -> Built {
+pub fn built(w: &mut World, look: &Look, cx: i32, cy: i32, detail: bool) -> Built {
     let c = things::build(w, look, cx, cy, detail);
     let p = same::print(w, look, cx, cy, detail);
     let seed = w.seed;
@@ -59,7 +59,7 @@ fn in_chunk(w: &mut World, cx: i32, cy: i32) -> Vec<House> {
 }
 
 // The first house near the start town that `want` takes.
-fn find(w: &mut World, want: fn(&HouseSpec) -> bool) -> Option<House> {
+pub fn find(w: &mut World, want: fn(&HouseSpec) -> bool) -> Option<House> {
     for ring in 0..13 {
         for dy in -ring..(ring + 1) {
             for dx in -ring..(ring + 1) {
@@ -105,7 +105,7 @@ fn has_roof_box(s: &HouseSpec) -> bool {
 }
 
 // Puts `lines` into the world, whose towns may be organic.
-fn edit(w: &mut World, lines: &str) {
+pub fn edit(w: &mut World, lines: &str) {
     let text = format!("world dead-signal {}\n{}", if w.organic { "organic" } else { "grid" }, lines);
     match editfile::parse(&text) {
         Ok(e) => w.set_edits(e),
@@ -124,7 +124,7 @@ fn remove_at(s: &HouseSpec, more: &str) -> String {
 }
 
 // The house's own boxes among a chunk's obstacles.
-fn boxes(c: &Chunk, s: &HouseSpec) -> usize {
+pub fn boxes(c: &Chunk, s: &HouseSpec) -> usize {
     let mut n = 0;
     for o in c.obs.iter() {
         if o.house && o.lot_x == s.lcx && o.lot_y == s.lcy {
@@ -154,7 +154,7 @@ fn outside(c: &Chunk, s: &HouseSpec) -> Vec<u64> {
 }
 
 // The distant tile's houses: a fingerprint of each record with its chunk, sorted, and the records.
-fn tile(w: &mut World, baker: &FarBaker, tx: i32, ty: i32) -> (Vec<u64>, Vec<(u64, TreeInst, u8)>) {
+pub fn tile(w: &mut World, baker: &FarBaker, tx: i32, ty: i32) -> (Vec<u64>, Vec<(u64, TreeInst, u8)>) {
     let seed = w.seed;
     let mut list: Vec<TreeInst> = Vec::new();
     let mut owners: Vec<u8> = Vec::new();
@@ -175,7 +175,7 @@ fn tile(w: &mut World, baker: &FarBaker, tx: i32, ty: i32) -> (Vec<u64>, Vec<(u6
 }
 
 // One house taken by one line: everything that shows or holds it, and everything else.
-fn one(t: &mut Tally, w: &mut World, look: &Look, what: &str, house: House) {
+fn one(t: &mut Tally, w: &mut World, look: &Look, baker: &FarBaker, what: &str, house: House) {
     let (s, px, py) = house;
     let (ocx, ocy) = (chunk_of(px), chunk_of(py));
     let line = remove_at(&s, "");
@@ -233,14 +233,11 @@ fn one(t: &mut Tally, w: &mut World, look: &Look, what: &str, house: House) {
     t.check(rest && props == porch && lamps == porch, &format!("{}: {} porch and {} porch lamp go; the ground, the cars and the rest of the dressing stay", what, porch, porch));
     t.check(open, &format!("{}: it is not among the houses that open", what));
 
-    let mut baker = FarBaker::new();
-    let seed = w.seed;
-    baker.bake_now(&w.pal, &seed, px, py);
     let (tx, ty) = ((px / TILE_GU).floor() as i32, (py / TILE_GU).floor() as i32);
     w.set_edits(Edits::none());
-    let a = tile(w, &baker, tx, ty);
+    let a = tile(w, baker, tx, ty);
     edit(w, &line);
-    let b = tile(w, &baker, tx, ty);
+    let b = tile(w, baker, tx, ty);
     let (ox, oy) = ((tx as f64) * TILE_GU, (ty as f64) * TILE_GU);
     let (x, y) = house_centre(&s);
     let chunk = (chunk_of(px - ox) + 8 * chunk_of(py - oy)) as u8;
@@ -271,7 +268,7 @@ fn not_by_all(t: &mut Tally, w: &mut World, look: &Look, house: House) {
 }
 
 // A removal with a radius takes the houses whose middle is in it, and no other.
-fn radius(t: &mut Tally, w: &mut World, look: &Look, house: House) {
+fn radius(t: &mut Tally, w: &mut World, look: &Look, baker: &FarBaker, house: House) {
     let (cx0, cy0) = house_centre(&house.0);
     let (x, y) = (cx0.round(), cy0.round());
     let r = 1500.0;
@@ -280,10 +277,7 @@ fn radius(t: &mut Tally, w: &mut World, look: &Look, house: House) {
     let before = things::houses_within(w, x, y, r + 1500.0);
     let tx = (house.1 / TILE_GU).floor() as i32;
     let ty = (house.2 / TILE_GU).floor() as i32;
-    let mut baker = FarBaker::new();
-    let seed = w.seed;
-    baker.bake_now(&w.pal, &seed, x, y);
-    let a_tile = tile(w, &baker, tx, ty);
+    let a_tile = tile(w, baker, tx, ty);
     // how many of those taken have their record in that tile
     let mut in_tile = 0;
     for cy in (chunk_of(y) - 3)..(chunk_of(y) + 4) {
@@ -300,7 +294,7 @@ fn radius(t: &mut Tally, w: &mut World, look: &Look, house: House) {
     let line = format!("remove house {} {} within {}\n", x, y, r);
     edit(w, &line);
     let after = things::houses_within(w, x, y, r + 1500.0);
-    let b_tile = tile(w, &baker, tx, ty);
+    let b_tile = tile(w, baker, tx, ty);
     let mut left = Vec::new();
     let mut taken = 0;
     for i in 0..before.len() {
@@ -460,7 +454,7 @@ fn told(t: &mut Tally) {
         Err(_) => false,
     };
     t.check(right, "remove house X Y within R is read");
-    let bad = [("place house medium 1 2", "expected a thing after 'place'"), ("remove house 1", "found the end of the line"), ("remove house 1 2 within 3000", "expected R from 0 to 2000"), ("remove barn 1 2", "house")];
+    let bad = [("remove house 1", "found the end of the line"), ("remove house 1 2 within 3000", "expected R from 0 to 2000"), ("remove barn 1 2", "house")];
     for i in 0..bad.len() {
         let (line, says) = bad[i];
         let ok = match editfile::parse(&format!("world dead-signal grid\n{}\n", line)) {
@@ -497,13 +491,18 @@ pub fn run(t: &mut Tally) {
             return;
         }
     };
-    one(t, &mut w, &look, "a lattice house", home);
-    one(t, &mut w, &look, "a town's public building", civic);
-    one(t, &mut o, &look, "an organic town's house", organic);
+    // one far map for all that is near the start: a texel is the same in every map that holds it
+    let mut baker = FarBaker::new();
+    let seed = w.seed;
+    baker.bake_now(&w.pal, &seed, 0.0, 0.0);
+    one(t, &mut w, &look, &baker, "a lattice house", home);
+    one(t, &mut w, &look, &baker, "a town's public building", civic);
+    one(t, &mut o, &look, &baker, "an organic town's house", organic);
     not_by_all(t, &mut w, &look, home);
-    radius(t, &mut w, &look, civic);
+    radius(t, &mut w, &look, &baker, civic);
     from_afar(t, &mut w, &look);
     stays(t, &mut w, &look, post);
+    crate::placed::run(t, &baker);
     bounds(t, &mut w, "grid towns");
     bounds(t, &mut o, "organic towns");
 }

@@ -456,7 +456,7 @@ fn spec_of(o: &Obstacle) -> HouseSpec {
     let dy = o.y - o.lot_y;
     let base = o.z0 + 10.0;
     let d = o.hv * 2.0;
-    HouseSpec { civic: o.civic, lcx: o.lot_x, lcy: o.lot_y, fx: fx, fy: fy, w: o.hu * 2.0, d: d, front_b: dx * fx + dy * fy + d * 0.5, shift: dx * o.ux + dy * o.uy, storeys: ((o.top - base) / STOREY).round() as i32, wi: 0, ri: 0, pitched: false, ridge_lat: false, base: base }
+    HouseSpec { civic: o.civic, lcx: o.lot_x, lcy: o.lot_y, fx: fx, fy: fy, w: o.hu * 2.0, d: d, front_b: dx * fx + dy * fy + d * 0.5, shift: dx * o.ux + dy * o.uy, storeys: ((o.top - base) / STOREY).round() as i32, wi: 0, ri: 0, pitched: false, ridge_lat: false, base: base, door_side: o.door_side }
 }
 
 // The houses whose lot is in a loaded chunk, appended to `out`.

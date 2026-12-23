@@ -1290,7 +1290,7 @@ fn placed_prop(p: &Place) -> Option<Prop> {
 // list_props, with the removed props in `gone` and the number of the first placed one in the list returned (its length when none).
 fn list_edited(ctx: &Ctx, cx: i32, cy: i32, out: &mut Vec<Prop>, gone: &mut Vec<Prop>) -> usize {
     generated_props(ctx, cx, cy, out);
-    if ctx.edits.removals.len() > 0 {
+    if ctx.edits.removals.len() > 0 || ctx.hpads.len() > 0 {
         let mut kept = 0;
         for i in 0..out.len() {
             if removed(ctx, &out[i]) {

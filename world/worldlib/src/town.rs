@@ -287,6 +287,7 @@ pub struct HouseSpec {
     pub pitched: bool,
     pub ridge_lat: bool,
     pub base: f64,
+    pub door_side: i8, // the side an edit file set the door on (+1 or -1 along `a`), 0: the lot's own draw
 }
 
 impl HouseSpec {
@@ -298,7 +299,13 @@ impl HouseSpec {
             return self.shift;
         }
         let part = if crate::housewalk::modules_for(self) == 2 { 0.25 } else { 1.0 / 12.0 };
-        let side = if hash2(self.lcx.floor() as i32, self.lcy.floor() as i32, 347) < 0.5 { -1.0 } else { 1.0 };
+        let side = if self.door_side != 0 {
+            self.door_side as f64
+        } else if hash2(self.lcx.floor() as i32, self.lcy.floor() as i32, 347) < 0.5 {
+            -1.0
+        } else {
+            1.0
+        };
         self.shift + side * part * self.w
     }
 
@@ -347,7 +354,7 @@ pub fn grid_spec_of(seed: &Seed, lot: &Lot, base: f64) -> HouseSpec {
     let ridge_lat = r.next() < 0.7;
     let fx = dir_x(lot.front) as f64;
     let fy = dir_y(lot.front) as f64;
-    crate::civic::spec(HouseSpec { civic: if seed.civic { lot.civic } else { 0 }, lcx: (lot.x * OMT) as f64, lcy: (lot.y * OMT) as f64, fx: fx, fy: fy, w: w, d: d, front_b: front_b, shift: shift, storeys: storeys, wi: wi, ri: ri, pitched: pitched, ridge_lat: ridge_lat, base: base })
+    crate::civic::spec(HouseSpec { civic: if seed.civic { lot.civic } else { 0 }, lcx: (lot.x * OMT) as f64, lcy: (lot.y * OMT) as f64, fx: fx, fy: fy, w: w, d: d, front_b: front_b, shift: shift, storeys: storeys, wi: wi, ri: ri, pitched: pitched, ridge_lat: ridge_lat, base: base, door_side: 0 })
 }
 
 // The house of organic lot k of the context: it faces its street, at the angle of the street there.
@@ -377,7 +384,14 @@ pub fn organic_spec_of(seed: &Seed, lot: &OLot) -> HouseSpec {
     }
     let pitched = r.next() < 0.7;
     let ridge_lat = r.next() < 0.7;
-    crate::civic::spec(HouseSpec { civic: if seed.civic { lot.civic } else { 0 }, lcx: lot.x, lcy: lot.y, fx: lot.fx, fy: lot.fy, w: lot.w, d: lot.d, front_b: lot.front_b, shift: lot.shift, storeys: storeys, wi: wi, ri: ri, pitched: pitched, ridge_lat: ridge_lat, base: lot.alt })
+    crate::civic::spec(HouseSpec { civic: if seed.civic { lot.civic } else { 0 }, lcx: lot.x, lcy: lot.y, fx: lot.fx, fy: lot.fy, w: lot.w, d: lot.d, front_b: lot.front_b, shift: lot.shift, storeys: storeys, wi: wi, ri: ri, pitched: pitched, ridge_lat: ridge_lat, base: lot.alt, door_side: 0 })
+}
+
+// The house a line of an edit file places, on the level `base` (terrain.rs: its pad). Its middle is the line's place, which names it
+// as a lot's origin names a lot's; nothing is drawn by a hash.
+pub fn placed_spec(p: &edits::Place, base: f64) -> HouseSpec {
+    let (w, d) = p.dimensions();
+    HouseSpec { civic: 0, lcx: p.x, lcy: p.y, fx: p.fx, fy: p.fy, w: w, d: d, front_b: d * 0.5, shift: 0.0, storeys: p.storeys as i32, wi: p.walls as usize, ri: p.roof as usize, pitched: p.shape != edits::SHAPE_FLAT, ridge_lat: p.shape != edits::SHAPE_FRONT, base: base, door_side: p.door }
 }
 
 // The four corners of the house (back-left, back-right, front-right, front-left) in game coordinates, as (x, y).
@@ -447,6 +461,7 @@ fn house_obstacle(s: &HouseSpec) -> Obstacle {
     o.civic = s.civic;
     o.lot_x = s.lcx;
     o.lot_y = s.lcy;
+    o.door_side = s.door_side;
     if s.pitched {
         o.rise = roof_rise(s);
         o.ridge = if s.ridge_lat { RIDGE_U } else { RIDGE_V }; // lateral ridge: along the lot's lateral axis (u)
@@ -801,10 +816,11 @@ fn light_doors(h: &mut HouseWalk, plan: &HousePlan) {
 }
 
 // The houses round chunk (cx, cy) with their owner's places: those whose place is in the chunk or within `reach` of it, the lattice's
-// lots first, then the organic towns'. A lattice house's place is its lot's origin, an organic one's the middle of its footprint.
+// lots first, then the organic towns', then those an edit file places. A lattice house's place is its lot's origin, an organic or a
+// placed one's the middle of its footprint.
 // Those an edit file took (house_gone) are left out: whoever needs the houses that stand there asks here, so that all agree. (What
 // grows from the lots whether a house stands or not, gardens and the parked cars' rule, reads the lots; and no bush grows where one
-// was taken, since the lot's pad keeps them off.) The houses an edit file places, once it can, are a third source here.
+// was taken, since the lot's pad keeps them off.)
 pub fn houses(ctx: &Ctx, cx: i32, cy: i32, reach: f64, out: &mut Vec<(HouseSpec, f64, f64)>) {
     let x_lo = (cx as f64) * 1000.0 - reach;
     let y_lo = (cy as f64) * 1000.0 - reach;
@@ -828,6 +844,19 @@ pub fn houses(ctx: &Ctx, cx: i32, cy: i32, reach: f64, out: &mut Vec<(HouseSpec,
             if !house_gone(&ctx.edits, &spec) {
                 out.push((spec, lot.px, lot.py));
             }
+        }
+    }
+    // the context's pads are those of its placed houses, in the same order
+    let mut n = 0;
+    for k in 0..ctx.edits.places.len() {
+        let p = ctx.edits.places[k];
+        if p.kind != edits::HOUSE {
+            continue;
+        }
+        let base = ctx.hpads[n][6];
+        n += 1;
+        if p.x >= x_lo && p.x < x_hi && p.y >= y_lo && p.y < y_hi {
+            out.push((placed_spec(&p, base), p.x, p.y));
         }
     }
 }

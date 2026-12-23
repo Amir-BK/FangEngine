@@ -163,6 +163,7 @@ impl World {
         self.live = 0;
         self.epoch = self.epoch.wrapping_add(1);
         self.plans.clear();
+        self.cache.levels.clear();
     }
 
     // Puts the edits that hold in the current world, or none, into the cache the generators read. To be called wherever the seed, the
@@ -172,6 +173,7 @@ impl World {
         let s = &self.seed;
         let same = e.organic == self.organic && e.world.len() == s.len && e.world.as_bytes() == &s.name[..s.len];
         self.cache.edits = if same { e.clone() } else { Edits::none() };
+        self.cache.levels.clear();
     }
 
     // The edits of a file (or Edits::none()); every chunk is dropped.

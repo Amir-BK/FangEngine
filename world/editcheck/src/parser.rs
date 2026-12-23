@@ -42,7 +42,7 @@ pub fn run(t: &mut Tally) {
     refused(t, &format!("{}remove tree 1 2e8\n", w), 2, "expected a number for Y");
     refused(t, &format!("{}remove tree 1 2 within 3000\n", w), 2, "expected R from 0 to 2000");
     refused(t, &format!("{}remove tree 1 2 near 3\n", w), 2, "expected 'within R'");
-    refused(t, &format!("{}place house 1 2\n", w), 2, "expected a thing after 'place'");
+    refused(t, &format!("{}place barn 1 2\n", w), 2, "expected a thing after 'place'");
     refused(t, &format!("{}place tree oak 1 2\n", w), 2, "expected pine, leafy, autumn, cypress or cactus");
     refused(t, &format!("{}place car 1 2\n", w), 2, "expected sedan or pickup");
     refused(t, &format!("{}place rock 1 2 size 3\n", w), 2, "expected a size from 0.5 to 2");

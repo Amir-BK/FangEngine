@@ -6,11 +6,14 @@ use worldgen::outposts::NUCLEAR;
 use worldlib::cardrive::{HALF_LENGTH, HALF_WIDTH};
 use worldlib::chunk::{surf, LIFT_N, WATER_Y};
 use worldlib::editfile;
+use worldlib::town::{self, HouseSpec};
 use worldlib::world::World;
 
 use crate::things::{self, Chunks};
 
 const LOOK_ROUND: f64 = 1000.0; // how far a removal that takes nothing is helped to the nearest thing
+const SAMPLE: f64 = 32.0; // a placed house's footprint is looked at this finely
+const UNEVEN: f64 = 60.0; // ground that differs by more under a placed house is warned of
 
 fn switches(e_world: &str, organic: bool, relief: bool) {
     println!("world {} {}: richer look, cars, airfields, mountain layer {}", e_world, if organic { "organic" } else { "grid" }, if relief { "on" } else { "off" });
@@ -101,6 +104,124 @@ fn room(p: &Place) -> f64 {
     }
 }
 
+// A rectangle: its middle, the unit vector of its first side and half of each side.
+#[derive(Clone, Copy)]
+struct Rect {
+    x: f64,
+    y: f64,
+    ux: f64,
+    uy: f64,
+    hu: f64,
+    hv: f64,
+}
+
+fn footprint(p: &Place) -> Rect {
+    let (w, d) = p.dimensions();
+    Rect { x: p.x, y: p.y, ux: -p.fy, uy: p.fx, hu: w * 0.5, hv: d * 0.5 }
+}
+
+fn seeded(s: &HouseSpec) -> Rect {
+    let (x, y) = town::house_centre(s);
+    Rect { x: x, y: y, ux: -s.fy, uy: s.fx, hu: s.w * 0.5, hv: s.d * 0.5 }
+}
+
+// Do two rectangles cover common ground? They do not when along a side of one of them they are apart.
+fn cross(a: &Rect, b: &Rect) -> bool {
+    let axes = [[a.ux, a.uy], [-a.uy, a.ux], [b.ux, b.uy], [-b.uy, b.ux]];
+    for i in 0..4 {
+        let (nx, ny) = (axes[i][0], axes[i][1]);
+        let half = |r: &Rect| r.hu * (r.ux * nx + r.uy * ny).abs() + r.hv * (r.ux * ny - r.uy * nx).abs();
+        if ((b.x - a.x) * nx + (b.y - a.y) * ny).abs() >= half(a) + half(b) {
+            return false;
+        }
+    }
+    true
+}
+
+// How many generated things the placed house takes that the file's removals do not take already.
+fn taken(w: &mut World, chunks: &mut Chunks, e: &Edits, p: &Place) -> usize {
+    let mut removals = e.clone();
+    removals.places.clear();
+    let (width, depth) = p.dimensions();
+    let list = chunks.within(w, edits::ALL, p.x, p.y, (width * width + depth * depth).sqrt() * 0.5 + edits::TAKEN_ROUND);
+    let mut n = 0;
+    for (_d, t) in list.iter() {
+        if p.from_footprint(t.x, t.y) <= edits::TAKEN_ROUND && !removals.gone(t.kind, t.x, t.y) {
+            n += 1;
+        }
+    }
+    n
+}
+
+// What is wrong with where a placed house stands: by the seed's own world, which `w` is.
+pub fn house_trouble(w: &mut World, chunks: &mut Chunks, e: &Edits, p: &Place) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    let (width, depth) = p.dimensions();
+    let (na, nf) = ((width / SAMPLE).ceil() as usize, (depth / SAMPLE).ceil() as usize);
+    let (mut road, mut water) = (false, false);
+    let (mut low, mut high) = (1.0e9f64, -1.0e9f64);
+    for j in 0..(nf + 1) {
+        for i in 0..(na + 1) {
+            let a = width * ((i as f64) / (na as f64) - 0.5);
+            let f = depth * ((j as f64) / (nf as f64) - 0.5);
+            let x = p.x - p.fy * a + p.fx * f;
+            let y = p.y + p.fx * a + p.fy * f;
+            let cx = chunk_of(x);
+            let cy = chunk_of(y);
+            let k = chunks.get(w, cx, cy);
+            let c = &chunks.list[k];
+            let lx = x - (cx as f64) * 1000.0;
+            let ly = y - (cy as f64) * 1000.0;
+            let cell = |v: f64| ((v * (LIFT_N as f64) / 1000.0) as usize).min(LIFT_N - 1);
+            road = road || (c.lift.len() == LIFT_N * LIFT_N && c.lift[cell(ly) * LIFT_N + cell(lx)] > 0);
+            let g = surf(&c.hn, lx, ly);
+            water = water || g < WATER_Y;
+            low = low.min(g);
+            high = high.max(g);
+        }
+    }
+    if road {
+        out.push(String::from("on a road"));
+    }
+    if water {
+        out.push(String::from("in water"));
+    }
+    if high - low > UNEVEN {
+        out.push(format!("on ground that differs by {} under it", (high - low).round()));
+    }
+    let here = footprint(p);
+    let k = chunks.get(w, chunk_of(p.x), chunk_of(p.y));
+    let (mut house, mut name) = (false, false);
+    for o in chunks.list[k].houses.iter() {
+        if o.rooftop || !o.house || (o.civic < NUCLEAR && e.gone(edits::HOUSE, o.x, o.y)) {
+            continue;
+        }
+        house = house || cross(&here, &Rect { x: o.x, y: o.y, ux: o.ux, uy: o.uy, hu: o.hu, hv: o.hv });
+        name = name || (o.lot_x == p.x && o.lot_y == p.y);
+    }
+    let posts = things::outpost_houses(w, p.x, p.y, 0.0);
+    for i in 0..posts.len() {
+        house = house || cross(&here, &seeded(&posts[i]));
+    }
+    if house {
+        out.push(String::from("on another house"));
+    }
+    if name {
+        out.push(String::from("named as the house of the lot there is: move it a little"));
+    }
+    for q in e.places.iter() {
+        if q.kind != edits::HOUSE || q.line >= p.line {
+            continue;
+        }
+        if q.x == p.x && q.y == p.y {
+            out.push(format!("at the same place as the house of line {}", q.line));
+        } else if cross(&here, &footprint(q)) {
+            out.push(format!("on the house of line {}", q.line));
+        }
+    }
+    out
+}
+
 // What is wrong with where a placing stands.
 fn trouble(w: &mut World, chunks: &mut Chunks, e: &Edits, p: &Place) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
@@ -129,8 +250,12 @@ fn trouble(w: &mut World, chunks: &mut Chunks, e: &Edits, p: &Place) -> Vec<Stri
             break;
         }
     }
+    let placed = e.places.iter().any(|q| q.kind == edits::HOUSE && q.from_footprint(p.x, p.y) <= 0.0);
+    if placed && !out.iter().any(|m| m == "in a house") {
+        out.push(String::from("in a house"));
+    }
     for q in e.places.iter() {
-        if q.line < p.line && overlap(p, q) {
+        if q.kind != edits::HOUSE && q.line < p.line && overlap(p, q) {
             out.push(format!("on the thing of line {}", q.line));
             break;
         }
@@ -203,8 +328,13 @@ pub fn check(path: &str, relief: bool) -> i32 {
             if p.line != n {
                 continue;
             }
-            let bad = trouble(&mut w, &mut chunks, &e, p);
-            if bad.len() == 0 {
+            let house = p.kind == edits::HOUSE;
+            let bad = if house { house_trouble(&mut w, &mut chunks, &e, p) } else { trouble(&mut w, &mut chunks, &e, p) };
+            if house {
+                let k = taken(&mut w, &mut chunks, &e, p);
+                let goes = if k == 0 { String::new() } else if k == 1 { String::from(", and 1 thing that stood there goes") } else { format!(", and {} things that stood there go", k) };
+                println!("line {}: {}: adds 1{}", n, code, goes);
+            } else if bad.len() == 0 {
                 println!("line {}: {}: ok", n, code);
             }
             for m in bad.iter() {

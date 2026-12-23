@@ -3,6 +3,8 @@
 //
 // Everything is decided by a thing's own place, so that a chunk, its neighbour, its far variant and the distant stand-ins agree.
 
+use crate::organic_rng::{js_cos, js_sin};
+
 // What a removal takes. TREE is cacti and cypresses too; FENCE is picket, rail and board.
 pub const TREE: u8 = 0;
 pub const ROCK: u8 = 1;
@@ -40,7 +42,17 @@ pub const TREE_CACTUS: u8 = 4;
 pub const TREES: [&str; 5] = ["pine", "leafy", "autumn", "cypress", "cactus"];
 pub const CARS: [&str; 2] = ["sedan", "pickup"];
 
-const PLACEABLE: [&str; 12] = ["tree", "rock", "car", "lamp", "mailbox", "bin", "bench", "hydrant", "sign", "shed", "table", "shrub"];
+const PLACEABLE: [&str; 13] = ["tree", "rock", "car", "lamp", "mailbox", "bin", "bench", "hydrant", "sign", "shed", "table", "shrub", "house"];
+
+// A placed house: its sizes (`variant`), width across the front by depth, its shapes and the side of its front door.
+pub const SIZES: [&str; 3] = ["small", "medium", "large"];
+pub const HOUSE_SIZES: [[f64; 2]; 3] = [[512.0, 416.0], [608.0, 480.0], [768.0, 544.0]];
+pub const SHAPE_LONG: u8 = 0;  // a gable along the street
+pub const SHAPE_FRONT: u8 = 1; // one facing it
+pub const SHAPE_FLAT: u8 = 2;
+pub const SHAPES: [&str; 3] = ["long", "front", "flat"];
+pub const SIDES: [&str; 2] = ["left", "right"]; // of the door, seen from the street
+pub const TAKEN_ROUND: f64 = 40.0; // a placed house takes what stands in its footprint or this near it
 
 pub const DEFAULT_WITHIN: f64 = 12.0;
 pub const MAX_WITHIN: f64 = 2000.0;
@@ -61,14 +73,39 @@ pub struct Removal {
 
 #[derive(Clone, Copy)]
 pub struct Place {
-    pub kind: u8,    // TREE, ROCK, CAR or a dressing kind
-    pub variant: u8, // TREE_* for a tree, the style for a car
-    pub x: f64,
+    pub kind: u8,    // TREE, ROCK, CAR, a dressing kind or HOUSE
+    pub variant: u8, // TREE_* for a tree, the style for a car, the size of a house
+    pub x: f64,      // a house: the middle of its footprint
     pub y: f64,
     pub size: f64,   // tree and rock
     pub turn: f64,   // degrees: 0 east, 90 south
     pub paint: u32,  // car
+    pub storeys: u8, // house, as the four below
+    pub walls: u8,
+    pub roof: u8,
+    pub shape: u8,
+    pub door: i8,    // +1 left, -1 right: the sign of the door's place along the house's `a` axis (-fy, fx)
+    pub fx: f64,     // where a house's front door looks: `turn` as a vector
+    pub fy: f64,
     pub line: u32,
+}
+
+impl Place {
+    // A placed house's width across its front and its depth.
+    pub fn dimensions(&self) -> (f64, f64) {
+        let s = HOUSE_SIZES[self.variant as usize];
+        (s[0], s[1])
+    }
+
+    // How far (x, y) is from a placed house's footprint, 0 in it.
+    pub fn from_footprint(&self, x: f64, y: f64) -> f64 {
+        let (w, d) = self.dimensions();
+        let dx = x - self.x;
+        let dy = y - self.y;
+        let a = ((dy * self.fx - dx * self.fy).abs() - w * 0.5).max(0.0);
+        let f = ((dx * self.fx + dy * self.fy).abs() - d * 0.5).max(0.0);
+        (a * a + f * f).sqrt()
+    }
 }
 
 #[derive(Clone)]
@@ -88,7 +125,8 @@ impl Edits {
         self.removals.len() == 0 && self.places.len() == 0
     }
 
-    // Is the generated thing of `kind` whose own place is (x, y) taken away?
+    // Is the generated thing of `kind` whose own place is (x, y) taken away: by a removal, or by a placed house that stands there? No
+    // house is taken by a house.
     pub fn gone(&self, kind: u8, x: f64, y: f64) -> bool {
         for i in 0..self.removals.len() {
             let r = &self.removals[i];
@@ -101,10 +139,19 @@ impl Edits {
                 }
             }
         }
+        if kind != HOUSE {
+            for i in 0..self.places.len() {
+                let p = &self.places[i];
+                if p.kind == HOUSE && p.from_footprint(x, y) <= TAKEN_ROUND {
+                    return true;
+                }
+            }
+        }
         false
     }
 
-    // Those that can matter in the rectangle (x0, y0)-(x1, y1): the removals that reach into it and the placings in it.
+    // Those that can matter in the rectangle (x0, y0)-(x1, y1): the removals that reach into it, the placings in it, and the placed
+    // houses that reach into it (their ground and what they take).
     pub fn near(&self, x0: f64, y0: f64, x1: f64, y1: f64) -> Edits {
         let mut out = Edits::none();
         for i in 0..self.removals.len() {
@@ -119,7 +166,8 @@ impl Edits {
         }
         for i in 0..self.places.len() {
             let p = self.places[i];
-            if p.x >= x0 && p.x <= x1 && p.y >= y0 && p.y <= y1 {
+            let out_by = if p.kind == HOUSE { HOUSE_OFF } else { 0.0 };
+            if p.x >= x0 - out_by && p.x <= x1 + out_by && p.y >= y0 - out_by && p.y <= y1 + out_by {
                 out.places.push(p);
             }
         }
@@ -171,6 +219,18 @@ fn number(w: &[&str], i: usize, what: &str) -> Result<f64, String> {
         }
     }
     Err(format!("expected a number for {} (at most 1e8 either way), {}", what, found(w, i)))
+}
+
+// A whole number from `lo` to `hi`, the value of an option.
+fn whole(w: &[&str], i: usize, what: &str, lo: u32, hi: u32) -> Result<u8, String> {
+    if i < w.len() {
+        if let Ok(n) = w[i].parse::<u32>() {
+            if n >= lo && n <= hi {
+                return Ok(n as u8);
+            }
+        }
+    }
+    Err(format!("expected {} from {} to {}, {}", what, lo, hi, found(w, i)))
 }
 
 fn removal(w: &[&str], line: u32) -> Result<Removal, String> {
@@ -225,10 +285,10 @@ fn placing(w: &[&str], line: u32) -> Result<Place, String> {
         Some(k) => k,
         None => return Err(format!("expected a thing after 'place' ({}), {}", words_of(&PLACEABLE), found(w, 1))),
     };
-    let mut p = Place { kind: kind, variant: 0, x: 0.0, y: 0.0, size: 1.0, turn: 0.0, paint: 0, line: line };
+    let mut p = Place { kind: kind, variant: 0, x: 0.0, y: 0.0, size: 1.0, turn: 0.0, paint: 0, storeys: 0, walls: 0, roof: 0, shape: SHAPE_LONG, door: 1, fx: 1.0, fy: 0.0, line: line };
     let mut at = 2;
-    if kind == TREE || kind == CAR {
-        let list: &[&str] = if kind == TREE { &TREES } else { &CARS };
+    if kind == TREE || kind == CAR || kind == HOUSE {
+        let list: &[&str] = if kind == TREE { &TREES } else if kind == CAR { &CARS } else { &SIZES };
         let v = match w.get(2) {
             Some(k) => find(list, k),
             None => None,
@@ -246,33 +306,59 @@ fn placing(w: &[&str], line: u32) -> Result<Place, String> {
         &["size"]
     } else if kind == CAR {
         &["turn", "paint"]
+    } else if kind == HOUSE {
+        &["turn", "storeys", "walls", "roof", "shape", "door"]
     } else {
         &["turn"]
     };
-    let mut seen = [false; 3];
+    let mut seen = [false; 6];
     while at < w.len() {
-        if find(options, w[at]).is_none() {
-            return Err(format!("expected {} or the end of the line for a {}, {}", words_of(options), w[1], found(w, at)));
-        }
-        let which = if w[at] == "size" { 0 } else if w[at] == "turn" { 1 } else { 2 };
+        let which = match find(options, w[at]) {
+            Some(i) => i,
+            None => return Err(format!("expected {} or the end of the line for a {}, {}", words_of(options), w[1], found(w, at))),
+        };
         if seen[which] {
             return Err(format!("expected '{}' once, found it again", w[at]));
         }
         seen[which] = true;
-        if which == 0 {
+        if w[at] == "size" {
             p.size = number(w, at + 1, "S")?;
             if p.size < 0.5 || p.size > 2.0 {
                 return Err(format!("expected a size from 0.5 to 2, {}", found(w, at + 1)));
             }
-        } else if which == 1 {
+        } else if w[at] == "turn" {
             p.turn = number(w, at + 1, "D")?;
-        } else {
+        } else if w[at] == "paint" {
             p.paint = match w.get(at + 1).map(|s| s.parse::<u32>()) {
                 Some(Ok(n)) => n,
                 _ => return Err(format!("expected a paint number, {}", found(w, at + 1))),
             };
+        } else if w[at] == "storeys" {
+            p.storeys = whole(w, at + 1, "storeys", 1, 3)?;
+        } else if w[at] == "walls" {
+            p.walls = whole(w, at + 1, "walls", 0, 3)?;
+        } else if w[at] == "roof" {
+            p.roof = whole(w, at + 1, "roof", 0, 3)?;
+        } else if w[at] == "shape" {
+            p.shape = match w.get(at + 1).and_then(|s| find(&SHAPES, s)) {
+                Some(i) => i as u8,
+                None => return Err(format!("expected {} after 'shape', {}", words_of(&SHAPES), found(w, at + 1))),
+            };
+        } else {
+            p.door = match w.get(at + 1).and_then(|s| find(&SIDES, s)) {
+                Some(i) => if i == 0 { 1 } else { -1 },
+                None => return Err(format!("expected {} after 'door', {}", words_of(&SIDES), found(w, at + 1))),
+            };
         }
         at += 2;
+    }
+    if kind == HOUSE {
+        if p.storeys == 0 {
+            p.storeys = if p.variant == 0 { 1 } else { 2 };
+        }
+        let a = p.turn * (3.141592653589793 / 180.0);
+        p.fx = js_cos(a);
+        p.fy = js_sin(a);
     }
     Ok(p)
 }

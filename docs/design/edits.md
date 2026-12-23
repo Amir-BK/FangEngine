@@ -40,13 +40,17 @@ to undo a placing, delete its line.
 veg flowers table shrub fence` (picket, rail, board) `hedge path drive paving soil`. `all` is all of these and the bushes. A fence or a path is made of short pieces, each with its own middle.
 A pole takes the wires that end at it. `house` is a house ("Houses" below); `all` does not take it. Roads, water, ground, grass and airfields cannot be removed.
 
-**place** `tree pine|leafy|autumn|cypress|cactus`, `rock`, `car sedan|pickup`, `lamp`, `mailbox`, `bin`, `bench`, `hydrant`, `sign`, `shed`, `table`, `shrub`, then X Y and in any order:
+**place** `tree pine|leafy|autumn|cypress|cactus`, `rock`, `car sedan|pickup`, `lamp`, `mailbox`, `bin`, `bench`, `hydrant`, `sign`, `shed`, `table`, `shrub`, `house small|medium|large` ("Houses" below), then X Y and in any order:
 
 | Option | For | Default |
 |---|---|---|
 | `size S` (0.5 to 2) | tree, rock | 1 |
-| `turn D` | car and the dressing | 0 |
+| `turn D` | car, the dressing, house | 0 |
 | `paint N` (0 to the number of paints less 1) | car | 0 |
+| `storeys N` (1 to 3) | house | 1 for small, else 2 |
+| `walls N`, `roof N` (0 to 3) | house | 0 |
+| `shape long\|front\|flat` | house | long |
+| `door left\|right`, seen from the street | house | left |
 
 What a hash of the place decides for a generated thing (exact height, tint, the small differences) it decides for a placed one. The dressing is there with the richer look only, like the towns' own.
 Nothing stops a thing from being placed on a road or in a wall; the check says it.
@@ -349,3 +353,19 @@ Slice A, `remove house` in the file. What differs from the design above, or was 
   `remove house` there says why it takes nothing. A thing placed where the file removed a house is not "in a house".
 - **While playing** (slice C): `change_edits` does not yet give a house's rectangle its 1500, and the distant houses' tiles are not built again for a change.
 - **Survival** rolls a chunk's residents from the houses round it, so with a house gone from the file the chunks next to it can have other residents.
+
+### As built: houses, placing
+
+Slice B, `place house` in the file. What differs from the design above, or was not said there:
+
+- **The house.** `town::houses` lists placed ones after the lots' (`town::placed_spec`: the line's place is the house's name and the middle of its footprint). The door's side is in `HouseSpec::door_side` and in the
+  `Obstacle`. It has no garden, path, drive or porch lamp: those grow from lots.
+- **Ground.** `Ctx::ground` is the seed's ground (`Ctx::seed_ground`, which also says a level for any place of the context's chunk) plus the term above. Levels are found by `terrain::house_level` and kept in
+  `Cache::levels`, which `World` empties with the edits, the seed, the layout and the airfields. Where the banks of two placed houses meet, each keeps its own level under itself. Where a footprint reaches a lot's
+  plot or bank, the plot wins, and the ground there is not level. The mesh has a node every 100 units, so right beside a wall on a slope it can be a little off (0.4 in the check), far below the floor.
+- **What stood there.** Besides `Edits::gone`, what the chunk judges by the ground's height (water, the tree line) is judged by the seed's mesh (`Ctx::seed_hn`), so that a bank takes nothing. A bush 40 to 45
+  from the walls goes too: a house's box keeps bushes that far off. A fence piece or a wire whose own place is outside stays, though it reaches in.
+- **The check** says `adds 1, and N things that stood there go` (`adds 1` when none did) and warns: on a road, in water, on ground that differs by more than 60 under it, on another house (the seed's, an
+  outpost's or a placed one), at the same place as another placed one, and at the very origin of a lot, whose house would share its name (plan, doors).
+- **While playing** (slice C) nothing is rebuilt for a house: the console refuses `place house`.
+- **Cost.** A chunk's context takes 0.31 ms without placed houses and 0.33 to 0.42 ms with 50 in the file (40 near); the first contexts round them find the levels, 2 to 3 ms each, once.

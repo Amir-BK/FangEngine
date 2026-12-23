@@ -2,7 +2,8 @@
 //   editcheck check FILE                          what each edit of a file does: warnings for what takes nothing or lands badly
 //   editcheck things SEED grid|organic X Y R      what can be removed there, nearest first
 //   editcheck                                     the self-check: PASS and FAIL lines, "ALL PASS" last
-//   editcheck times                               what a console command costs with the listings kept and without
+//   editcheck times                               what a console command costs with the listings kept and without, and a context with
+//                                                 placed houses near
 // `relief` as a last word turns the mountain layer on (it takes trees off the heights). tools/edits.sh builds and runs this.
 
 mod cars;
@@ -12,6 +13,7 @@ mod houses;
 mod kept;
 mod parser;
 mod partial;
+mod placed;
 mod pointer;
 mod report;
 mod same;
@@ -56,6 +58,7 @@ fn main() {
     }
     if args.len() == 1 && args[0] == "times" {
         kept::times();
+        placed::times();
         return;
     }
     if args.len() != 0 {
