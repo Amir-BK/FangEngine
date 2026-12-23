@@ -526,6 +526,29 @@ impl Game {
         Some(boat)
     }
 
+    // The wake on the water, for a renderer that draws one (fangvk's Gpu::look_wake): its line in renderer units from the camera chunk's origin,
+    // the oldest point first (x, z, the age and how strong, 0 to 1), behind the boat the player is in or the player who swims. Returns
+    // half the beam of what leaves it.
+    pub fn wake_line(&self, out: &mut Vec<[f32; 4]>) -> f32 {
+        if self.boating() {
+            return match &self.boats {
+                Some(b) => b.wake_line(self.ox, self.oy, out),
+                None => 0.0,
+            };
+        }
+        if !self.char_mode || !self.ch.swimming {
+            return 0.0;
+        }
+        let (fx, fy) = (-sin(self.ch.yaw), -cos(self.ch.yaw));
+        let (x, z) = (((self.ch.x - self.ox) * 0.01) as f32, ((self.ch.y - self.oy) * 0.01) as f32);
+        let pace = (self.ch.speed / 85.0).max(0.0).min(1.0);
+        let strong = 0.35 + 0.45 * pace;
+        for (along, age) in [(-0.25 - 0.9 * pace, 0.55), (-0.12, 0.05), (0.18, 0.0)] {
+            out.push([x + fx * along, z + fy * along, age, strong]);
+        }
+        0.11
+    }
+
     // F in a boat: once it is slow, the figure on the nearest dry or shallow ground within reach, else in the water beside it.
     fn leave_boat(&mut self) {
         let mut out: Option<(f64, f64, f32)> = None;

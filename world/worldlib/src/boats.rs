@@ -44,7 +44,7 @@ pub const STROKE_SECONDS: f64 = 1.8;
 const ROW_PULL: f64 = 120.0; // the hardest push of a stroke
 const MOTOR_PUSH: f64 = 167.0; // the drag at MOTOR_SPEED
 const BACKWARDS: f64 = 0.55; // backing water, against pulling
-const SCREW_BACKWARDS: f64 = 0.35;
+const SCREW_BACKWARDS: f64 = 0.55;
 
 const TAU64: f64 = 6.283185307179586;
 
@@ -156,7 +156,7 @@ pub struct WakePoint {
 }
 
 const WAKE_POINTS: usize = 24;
-const WAKE_EVERY: f64 = 0.12;
+const WAKE_EVERY: f64 = 0.25;
 const WAKE_LASTS: f64 = 6.0;
 
 // A boat as a renderer draws it: the mesh (Boats::mesh), its bones and the model matrix.
@@ -624,6 +624,13 @@ fn lift(kind: u8, trim: f64, lean: f64) -> f64 {
 fn model_matrix(x: f64, y: f64, angle: f64, pose: &Pose, ox: f64, oy: f64) -> Mat4 {
     let t = Vec3::new(((x - ox) * 0.01) as f32, (pose.z * 0.01) as f32, ((y - oy) * 0.01) as f32);
     Mat4::translation(t).mul(&Mat4::rotation_y(-(angle as f32))).mul(&Mat4::rotation_z(pose.pitch as f32)).mul(&Mat4::rotation_x(pose.roll as f32))
+}
+
+// How a boat that was left lies on the swell at time t.
+fn riding(world: &World, b: &Boat, t: f64) -> Pose {
+    let w = swell(world, b.kind, b.x, b.y, b.angle, t);
+    let still = resting(world, b.kind, b.x, b.y, b.angle);
+    Pose { z: still.z + w[0], pitch: still.pitch + w[1], roll: w[2] }
 }
 
 fn mesh_index(kind: u8, paint: u8, far: bool) -> usize {
@@ -1316,8 +1323,24 @@ impl Boats {
         }
     }
 
-    pub fn wake(&self) -> &Vec<WakePoint> {
-        &self.wake
+    // The wake of the driven boat for drawing it (Game::wake_line): its line relative to (ox, oy) in renderer units, the oldest point first
+    // (x, z, the age and how strong, 0 to 1), ending along the hull. Returns half the beam; nothing on land.
+    pub fn wake_line(&self, ox: f64, oy: f64, out: &mut Vec<[f32; 4]>) -> f32 {
+        let d = match &self.driven {
+            Some(d) => d,
+            None => return 0.0,
+        };
+        let strong = |speed: f64| -> f32 { ((speed / 260.0).min(1.0) as f32).sqrt() };
+        for p in self.wake.iter() {
+            out.push([((p.x - ox) * 0.01) as f32, ((p.y - oy) * 0.01) as f32, (p.age / WAKE_LASTS) as f32, strong(p.speed)]);
+        }
+        let h = hull(d.kind);
+        let s = &d.state;
+        for along in [h.stern as f64, 0.35 * (h.bow as f64)] {
+            let p = hull_point(s.x, s.y, s.angle, along, 0.0);
+            out.push([((p.0 - ox) * 0.01) as f32, ((p.1 - oy) * 0.01) as f32, 0.0, strong(s.speed())]);
+        }
+        h.half * 0.01
     }
 
     // One frame in the boat: up and down are ahead and astern, left and right steer, the mouse looks around. `t` is Game::seconds.
@@ -1609,12 +1632,34 @@ impl Boats {
             if (b.x - ox).abs() > reach || (b.y - oy).abs() > reach {
                 continue;
             }
-            let w = swell(world, b.kind, b.x, b.y, b.angle, t);
-            let still = resting(world, b.kind, b.x, b.y, b.angle);
-            let pose = Pose { z: still.z + w[0], pitch: still.pitch + w[1], roll: w[2] };
+            let pose = riding(world, b, t);
             out.push(BoatView { mesh: mesh_index(b.kind, b.paint, false), bones: boatmodel::bones(b.kind, &at_rest()), model: model_matrix(b.x, b.y, b.angle, &pose, ox, oy) });
         }
         out
+    }
+
+    // The lids (boatmodel::lid) of every boat within `reach` game units of (x, y), as triangles relative to (ox, oy), renderer units.
+    pub fn lids(&self, world: &World, x: f64, y: f64, reach: f64, ox: f64, oy: f64, t: f64, out: &mut Vec<Vec3>) {
+        let mut add = |b: &Boat, pose: &Pose| {
+            let m = model_matrix(b.x, b.y, b.angle, pose, ox, oy);
+            for p in boatmodel::lid(b.kind).iter() {
+                out.push(m.transform_point(*p));
+            }
+        };
+        let near = |b: &Boat| (b.x - x).abs() < reach && (b.y - y).abs() < reach;
+        for s in self.standing.iter() {
+            if !s.taken && near(&s.boat) {
+                add(&s.boat, &s.boat.pose);
+            }
+        }
+        for b in self.left.iter() {
+            if near(b) {
+                add(b, &riding(world, b, t));
+            }
+        }
+        if let Some(d) = &self.driven {
+            add(&Boat { kind: d.kind, paint: d.paint, x: d.state.x, y: d.state.y, angle: d.state.angle, pose: d.pose }, &d.pose);
+        }
     }
 
     pub fn group_count(&self) -> usize {

@@ -513,7 +513,9 @@ fn getting_out(c: &mut Check, g: &mut Game, fleet: &mut Boats) {
         fleet.step(&mut g.world, &input(KEY_UP, 0), 0.0, t);
         t += DT as f64;
     }
-    c.line(fleet.leave(&mut g.world).is_none() && fleet.wake().len() > 5, "not at speed; the wake follows");
+    let mut wake = Vec::new();
+    fleet.wake_line(0.0, 0.0, &mut wake);
+    c.line(fleet.leave(&mut g.world).is_none() && wake.len() > 5, "not at speed; the wake follows");
     // a boat in the way stops another
     load(g, x, 0.0);
     fleet.stream(&mut g.world, chunk(x), 0);

@@ -628,6 +628,7 @@ impl FarView {
 // The game's world on the GPU: which chunk is in which mesh, and the scratch space of a frame.
 struct Scene {
     resident: Vec<Resident>,
+    wake: Vec<[f32; 4]>, // of a boat or a swimmer (Game::wake_line)
     verts: Vec<Vertex>,
     skin_verts: Vec<Vertex>,
     skin_mats: Vec<Mat4>,
@@ -706,6 +707,7 @@ impl Scene {
         };
         Scene {
             resident: vec![Resident { mesh: None, water: None, cx: 0, cy: 0, detail: true, inner: false, ajar: 0, made: 0, epoch: 0 }; game.world.slots.len()],
+            wake: Vec::new(),
             verts: Vec::new(),
             skin_verts: Vec::new(),
             skin_mats: Vec::new(),
@@ -965,6 +967,9 @@ impl Scene {
         }
         gpu.look_origin(game.ox * 0.01, game.oy * 0.01);
         gpu.look_time(game.seconds); // the waves of the richer look's water
+        self.wake.clear();
+        let beam = game.wake_line(&mut self.wake);
+        gpu.look_wake(beam, &self.wake);
         gpu.look_sea(if game.world.sea { Some((waves::phases(game.seconds), self.weather.wind)) } else { None });
         let mut env = environment(game.reach, far_radius, self.light);
         if self.range > 0 {

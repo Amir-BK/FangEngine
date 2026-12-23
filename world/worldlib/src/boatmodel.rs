@@ -89,6 +89,28 @@ pub fn beam_at(kind: u8, x: f32) -> f32 {
     h.half * (1.0 - t * t * (0.45 + 0.55 * t))
 }
 
+// What closes the hull just under the gunwale, as triangles in the boat's space (renderer units): a wave that stands higher than the
+// floor must not be seen inside (Boats::lids).
+pub fn lid(kind: u8) -> Vec<Vec3> {
+    const PARTS: usize = 10;
+    let h = hull(kind);
+    let y = (h.sheer - 2.0) * 0.01;
+    let mut out: Vec<Vec3> = Vec::new();
+    for i in 0..PARTS {
+        let mut c = [Vec3::ZERO; 4];
+        for k in 0..2 {
+            let x = h.stern + (h.bow - h.stern) * ((i + k) as f32) / (PARTS as f32);
+            let z = (0.95 * beam_at(kind, x)).max(0.0) * 0.01;
+            c[k] = Vec3::new(x * 0.01, y, -z);
+            c[2 + k] = Vec3::new(x * 0.01, y, z);
+        }
+        for k in [0, 1, 2, 2, 1, 3] {
+            out.push(c[k]);
+        }
+    }
+    out
+}
+
 fn keel_at(kind: u8, x: f32) -> f32 {
     let h = hull(kind);
     let u = along(&h, x);

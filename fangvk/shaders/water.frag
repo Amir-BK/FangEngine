@@ -76,6 +76,42 @@ float foam_cover(vec2 p, float t, float thick, float pixel) {
     return white;
 }
 
+// The wake at `at` (renderer units): x the foam's thickness, yz the slope of the waves that spread from it.
+vec3 wake_at(vec2 at) {
+    vec3 sum = vec3(0.0);
+    if (lk.wake_about.z <= 0.0 || distance(at, lk.wake_about.xy) > lk.wake_about.z) {
+        return sum;
+    }
+    float beam = lk.wake_about.w;
+    for (int i = 0; i < 25; i++) {
+        vec4 a = lk.wake[i];
+        vec4 b = lk.wake[i + 1];
+        if (b.w < 0.0) {
+            break;
+        }
+        vec2 ab = b.xy - a.xy;
+        float u = dot(at - a.xy, ab) / max(dot(ab, ab), 1.0e-6);
+        float k = clamp(u, 0.0, 1.0);
+        vec2 d = at - (a.xy + ab * k);
+        float off = length(d);
+        float age = mix(a.z, b.z, k);
+        float power = mix(a.w, b.w, k) * (1.0 - age);
+        // the churned water astern, and the two arms that run apart
+        float c = off / (beam * (0.55 + 1.3 * age));
+        sum.x = max(sum.x, 0.95 * power * (1.0 - age) * exp(-c * c));
+        float beside = smoothstep(-0.25, 0.0, u) * (1.0 - smoothstep(1.0, 1.25, u));
+        float width = beam * (0.16 + 0.7 * age);
+        float q = (off - beam * (0.95 + 6.0 * age)) / width;
+        float arm = exp(-q * q) * beside * power;
+        sum.x = max(sum.x, 0.75 * arm * (1.0 - age));
+        vec2 slope = d / max(off, 1.0e-3) * (-0.55 * q * arm);
+        if (dot(slope, slope) > dot(sum.yz, sum.yz)) {
+            sum.yz = slope;
+        }
+    }
+    return sum;
+}
+
 // How far up the sand a wave's sheet is (0 to 1) at `tau` of its period, and when in it the sheet has left a place that lies `x` of
 // the whole way up.
 float run_up(float tau) {
@@ -192,13 +228,15 @@ void main() {
             thick = max(thick, 0.7 * cap * smoothstep(550.0, 800.0, shore) * (1.0 - smoothstep(60.0, 140.0, dist)));
         }
     }
+    vec3 wake = wake_at(pos.xz);
+    thick = max(thick, wake.x * surf_far);
     float foam = foam_cover(p, t, clamp(thick, 0.0, 1.0), pixel) * there;
 
     // ---- the surface ----
     float lost;
     vec3 ripple = lk_water_normal(p, t, pixel, lost);
     vec2 slope = -ripple.xz / ripple.y * smoothstep(0.0, 18.0, depth + 3.0);
-    slope += v_slope * (1.0 - smoothstep(8.0, 70.0, dist)) + off * hump * surf_far;
+    slope += v_slope * (1.0 - smoothstep(8.0, 70.0, dist)) + off * hump * surf_far + wake.yz * surf_far;
 #ifdef LK_TIME
     if (day.air.z > 0.0) {
         slope += wx_rings(p, t, day.air.z, pixel);

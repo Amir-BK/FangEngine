@@ -11,6 +11,8 @@ use worldlib::game::Game;
 
 // As the cars': a chunk farther from the camera than this (renderer units of 3 m) shows the far mesh.
 const NEAR: f32 = 20.0;
+// No water is drawn inside a hull this near (game units); farther it is a few pixels.
+const DRY: f64 = 6000.0;
 
 #[derive(Clone, Copy)]
 struct Resident {
@@ -22,11 +24,12 @@ struct Resident {
 pub struct BoatDraw {
     resident: Vec<Resident>, // by group of Boats
     verts: Vec<Vertex>,
+    lids: Vec<Vec3>,
 }
 
 impl BoatDraw {
     pub fn new() -> BoatDraw {
-        BoatDraw { resident: Vec::new(), verts: Vec::new() }
+        BoatDraw { resident: Vec::new(), verts: Vec::new(), lids: Vec::new() }
     }
 
     // Before begin_frame: the meshes of the boats that came into view go up, the others that left it go.
@@ -108,5 +111,12 @@ impl BoatDraw {
         if let Some(v) = boats.driven_view(game.ox, game.oy) {
             self.skinned(gpu, boats, &v, skin_mats, skin_posed);
         }
+        self.lids.clear();
+        boats.lids(&game.world, game.cam.x, game.cam.y, DRY, game.ox, game.oy, game.seconds, &mut self.lids);
+        self.verts.clear();
+        for p in self.lids.iter() {
+            self.verts.push(Vertex { pos: [p.x, p.y, p.z], normal: [0, 127, 0, 0], color: [0, 0, 0, 255] });
+        }
+        gpu.draw_water_lid(&self.verts);
     }
 }

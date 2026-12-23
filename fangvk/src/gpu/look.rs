@@ -20,9 +20,11 @@ pub(super) const RADII: [f32; CASCADES] = [9.0, 34.0, 120.0, 330.0]; // half the
 const MAP_SIDE: i32 = 4096; // the whole image; a tile is half of it each way
 const TILE: i32 = MAP_SIDE / 2;
 pub(super) const REACH_UP: f32 = 160.0; // how far towards the sun beyond the square something can still throw a shadow into it
-const BLOCK_BYTES: usize = CASCADES * 64 + 48;
+pub const WAKE_POINTS: usize = 26;
+const BLOCK_WAKE: usize = CASCADES * 16 + 12; // where the wake begins in the block, floats
+const BLOCK_BYTES: usize = (BLOCK_WAKE + 4 + WAKE_POINTS * 4) * 4;
 const LOOK_MODULES: usize = 17;
-const LOOK_PIPES: usize = 16;
+const LOOK_PIPES: usize = 17;
 // the block of the time of day (shaders/night.glsl): 13 vectors and the lamps
 pub const DAY_LAMPS: usize = 48;
 pub const DAY_HEAD: usize = 13;
@@ -44,6 +46,7 @@ const P_GROVE: usize = 12; // the branching trees (grove.rs) ...
 const P_SHADOW_GROVE: usize = 13; // ... and their shadows
 const P_WATER_THROUGH: usize = 14; // the see-through water: what it lets through (water.frag with THROUGH) ...
 const P_WATER: usize = 15; // ... and what it gives itself
+const P_WATER_LID: usize = 16; // what keeps it out of a boat: depth and no colour (Gpu::draw_water_lid)
 
 // Something a frame drew that throws a shadow: `verts` vertices at `offset` of `buffer`, moved by `at`; with `count` above 0 a crowd of
 // that many instances whose records start at `inst` of the same buffer (a crowd has no bounding sphere: radius below 0).
@@ -85,7 +88,9 @@ pub struct Look {
     casters: Vec<Caster>,
     sea: f32,                    // 0, or 1 + the wind with a sea (Gpu::look_sea)
     swell: [f32; 4],             // the phases of its waves
+    wake: [f32; 4 + WAKE_POINTS * 4], // as the block has it (Gpu::look_wake)
     waters: Vec<(f32, MeshId, Vec3)>, // the see-through water of the frame being recorded (how far off, squared), drawn after everything opaque
+    lids: Vec<(u64, u32)>, // where in the dynamic buffer the triangles are that keep it out of the boats, and how many corners
     // the time of day: the block's content, its buffer, and the twins that read it (made at the first look_day)
     day_on: bool,
     day: Vec<f32>,
@@ -128,7 +133,9 @@ impl Look {
             casters: Vec::new(),
             sea: 0.0,
             swell: [0.0; 4],
+            wake: [0.0; 4 + WAKE_POINTS * 4],
             waters: Vec::new(),
+            lids: Vec::new(),
             day_on: false,
             day: Vec::new(),
             day_buf: 0,
@@ -208,6 +215,35 @@ impl Gpu {
         }
     }
 
+    // The wake on the see-through water for the frames that follow: its line in the renderer's space, the oldest point first (x, z, the age and
+    // how strong it is, both 0 to 1), and half the beam of what leaves it. Fewer than two points: none. Call before begin_frame.
+    pub fn look_wake(&mut self, beam: f32, line: &[[f32; 4]]) {
+        let n = line.len().min(WAKE_POINTS);
+        self.look.wake = [0.0; 4 + WAKE_POINTS * 4];
+        if n < 2 {
+            return;
+        }
+        let line = &line[line.len() - n..];
+        let (mut lo, mut hi) = ([line[0][0], line[0][1]], [line[0][0], line[0][1]]);
+        for i in 0..WAKE_POINTS {
+            let p = if i < n { line[i] } else { [0.0, 0.0, 1.0, -1.0] };
+            for k in 0..4 {
+                self.look.wake[4 + i * 4 + k] = p[k];
+            }
+            if i < n {
+                for k in 0..2 {
+                    lo[k] = lo[k].min(p[k]);
+                    hi[k] = hi[k].max(p[k]);
+                }
+            }
+        }
+        let (w, h) = (hi[0] - lo[0], hi[1] - lo[1]);
+        self.look.wake[0] = 0.5 * (lo[0] + hi[0]);
+        self.look.wake[1] = 0.5 * (lo[1] + hi[1]);
+        self.look.wake[2] = 0.5 * (w * w + h * h).sqrt() + 9.0 * beam; // (the arms run 7 beams apart and fade)
+        self.look.wake[3] = beam;
+    }
+
     // See-through water (a mesh of water.vert's corners), moved by `offset`. It is drawn when everything opaque has been, before the
     // clouds; it throws no shadow. Without the look the mesh is drawn as any other. False if it was not in view.
     pub fn draw_water(&mut self, id: MeshId, offset: Vec3) -> bool {
@@ -227,6 +263,19 @@ impl Gpu {
         true
     }
 
+    // Triangles in the renderer's space behind which draw_water shows no water, though what is there stays in the picture: the hull of a
+    // boat. Without the look nothing happens.
+    pub fn draw_water_lid(&mut self, verts: &[Vertex]) {
+        let bytes = verts.len() * VERTEX_BYTES;
+        if !self.look.on || !self.in_frame || verts.is_empty() || self.dyn_cursor + bytes > DYNAMIC_BYTES {
+            return;
+        }
+        // SAFETY: dyn_ptr maps DYNAMIC_BYTES bytes and the range [cursor, cursor + bytes) is inside them
+        unsafe { std::ptr::copy_nonoverlapping(verts.as_ptr() as *const u8, self.dyn_ptr.add(self.dyn_cursor), bytes) };
+        self.look.lids.push((self.dyn_cursor as u64, verts.len() as u32));
+        self.dyn_cursor += (bytes + 15) & !15usize;
+    }
+
     // Records the water queued by draw_water: the nearest meshes first, so that where one lies behind another it is left out.
     pub(super) fn water_flush(&mut self) {
         if self.look.waters.is_empty() || !self.in_frame {
@@ -237,6 +286,28 @@ impl Gpu {
         let mut pc = self.frame_pc;
         for k in 0..4 {
             pc[28 + k] = self.look.swell[k];
+        }
+        if !self.look.lids.is_empty() {
+            let pipe = self.look_timed(P_WATER_LID);
+            // SAFETY: recording inside the scene's pass; the pipeline belongs to it
+            unsafe { vkCmdBindPipeline(self.cmd, PIPELINE_BIND_POINT_GRAPHICS, pipe) };
+            self.look_bind_set();
+            for k in 0..self.look.lids.len() {
+                let (at, n) = self.look.lids[k];
+                let mut lid_pc = self.frame_pc;
+                for q in 16..19 {
+                    lid_pc[q] = 0.0;
+                }
+                let offs: [u64; 1] = [at];
+                let bufs: [u64; 1] = [self.dyn_buf];
+                // SAFETY: recording with a pipeline bound that takes the scenery's vertices; draw_water_lid wrote them at that offset
+                unsafe {
+                    vkCmdPushConstants(self.cmd, self.layout, SHADER_STAGE_VERTEX_BIT | SHADER_STAGE_FRAGMENT_BIT, 0, FRAME_PUSH_BYTES, lid_pc.as_ptr() as *const u8);
+                    vkCmdBindVertexBuffers(self.cmd, 0, 1, bufs.as_ptr(), offs.as_ptr());
+                    vkCmdDraw(self.cmd, n, 1, 0, 0);
+                }
+                self.stats.draws += 1;
+            }
         }
         for pass in [P_WATER_THROUGH, P_WATER] {
             let pipe = self.look_timed(pass);
@@ -714,6 +785,10 @@ impl Gpu {
         att_water.dst_color_blend_factor = BLEND_FACTOR_ONE;
         let mut blend_water = blend;
         blend_water.p_attachments = &att_water;
+        let mut att_lid = att;
+        att_lid.color_write_mask = 0;
+        let mut blend_lid = blend;
+        blend_lid.p_attachments = &att_lid;
         let mut blend_none = blend;
         blend_none.attachment_count = 0;
         blend_none.p_attachments = null();
@@ -774,6 +849,8 @@ impl Gpu {
         infos[P_WATER].p_stages = s_water.as_ptr();
         infos[P_WATER].p_color_blend_state = &blend_water;
         infos[P_WATER].p_depth_stencil_state = &depth_again;
+        infos[P_WATER_LID].p_color_blend_state = &blend_lid;
+        infos[P_WATER_LID].p_rasterization_state = &raster_screen;
         for k in [P_SHADOW, P_SHADOW_HORDE, P_SHADOW_PEOPLE, P_SHADOW_GROVE] {
             infos[k].stage_count = 1;
             infos[k].p_rasterization_state = &raster_shadow;
@@ -911,6 +988,7 @@ impl Gpu {
     pub(super) fn look_begin(&mut self, camera: &Camera, sun: Vec3) {
         self.look.casters.clear();
         self.look.waters.clear();
+        self.look.lids.clear();
         let side = Vec3::new(0.0, 1.0, 0.0).cross(sun);
         let right = if side.length_sq() > 1.0e-6 { side.normalized() } else { Vec3::new(1.0, 0.0, 0.0) };
         let up = sun.cross(right);
@@ -957,6 +1035,9 @@ impl Gpu {
         block[CASCADES * 16 + 5] = self.look.origin[1];
         block[CASCADES * 16 + 6] = self.look.time;
         block[CASCADES * 16 + 7] = self.look.sea;
+        for i in 0..self.look.wake.len() {
+            block[BLOCK_WAKE + i] = self.look.wake[i];
+        }
         if self.cloud.on {
             let v = self.cloud.for_look(self.look.origin);
             for i in 0..4 {
