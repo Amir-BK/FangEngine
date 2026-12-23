@@ -183,10 +183,11 @@ fn main() {
     let mut seed = Seed::new(SEEDS[0]);
     seed.civic = true;
     seed.relief = true;
-    let mut cache = Cache::new();
-    cache.air.on = true;
     let mut ok = density();
     for organic in [false, true] {
+        seed.grown = organic; // as the game has them
+        let mut cache = Cache::new();
+        cache.air.on = true;
         cache.towns.organic = organic;
         let mut counts = [0; 7];
         let mut signs = [0; 7];
@@ -256,7 +257,9 @@ fn main() {
             }
         }
     }
-    cache.towns.organic = false;
+    seed.grown = false;
+    let mut cache = Cache::new();
+    cache.air.on = true;
     let mut seen = [false; 11];
     for r in 0i32..80 {
         for j in -r..r+1 {

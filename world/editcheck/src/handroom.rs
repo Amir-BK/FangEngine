@@ -511,7 +511,7 @@ fn lists(t: &mut Tally, p: &mut Play) {
     t.check(held(p).starts_with("in hand: house large"), &format!("and Q out of doors the last of that one: {}", held(p)));
 
     // no rooms, no indoor list
-    let mut g = Game::new();
+    let mut g = crate::things::grid_game();
     press(&mut g, KEY_F2);
     camera(&mut g, [hx, hy, p.floor_z(0) + 60.0], [hx, hy, p.floor_z(0)]);
     settle(&mut g);
@@ -953,7 +953,7 @@ fn ghosts(t: &mut Tally, p: &mut Play) {
     p.all_back();
 
     // a public building
-    let mut g = Game::new();
+    let mut g = crate::things::grid_game();
     g.world.set_rich(true);
     g.world.seed.civic = true;
     g.world.radius = 2;

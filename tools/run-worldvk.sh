@@ -9,7 +9,7 @@
 #   NAME=value extra environment for the run, for instance FANG_VK_VSYNC=0 FANG_VK_FRAMES=600 FANG_VK_VALIDATE=1 (see fangvk/README.md).
 #   BIN=path   (environment) another binary, e.g. BIN=build/worldvk-rustc.
 # Without --window the program speaks the FANG protocol on stdin and stdout, so run it from the bridge (see bridge/README.md), not on a
-# terminal. In a window: arrows or WASD, Shift, Ctrl, Space, Enter, X, C, Q, E, O (the onslaught mode), T (organic towns), - and + (or [ and ]), the right mouse button held plus motion = look, the wheel; Escape or closing the
+# terminal. In a window: arrows or WASD, Shift, Ctrl, Space, Enter, X, C, Q, E, O (the onslaught mode), - and + (or [ and ]), the right mouse button held plus motion = look, the wheel; Escape or closing the
 # window ends it. FANG_HORDE=n starts the onslaught mode with n zombies (press O); see fangvk/README.md.
 set -eo pipefail
 P=$(cd "$(dirname "$0")/.." && pwd)

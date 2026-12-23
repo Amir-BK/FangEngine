@@ -12,7 +12,7 @@ use worldlib::things::{self, Info};
 use crate::Tally;
 
 fn game() -> Game {
-    let mut g = Game::new();
+    let mut g = crate::things::grid_game();
     g.world.set_rich(true);
     g.enable_cars();
     g

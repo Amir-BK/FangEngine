@@ -103,6 +103,7 @@ fn main() {
     let name = worldlib::game::SEEDS[0]; // the game's first seed
     let mut world = World::new(name);
     world.set_relief(true);
+    world.set_organic(false); // first
     // with the word `forest`: the tall branching trees of the richer look (worldlib's grove.rs) in place of the plain ones
     if std::env::args().any(|a| a == "forest") {
         world.set_rich(true);
@@ -198,6 +199,7 @@ fn main() {
 
     for organic in [false, true] {
         world.set_organic(organic);
+        let seed = world.seed;
         for place in places.iter() {
             baker.bake_now(&world.pal, &seed, place.1, place.2);
             let tx0 = ((place.1 - TILE_GU * 0.5) / TILE_GU).floor() as i32;

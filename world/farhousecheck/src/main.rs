@@ -263,6 +263,7 @@ fn main() {
     let name = worldlib::game::SEEDS[0];
     let mut world = World::new(name);
     world.set_relief(true);
+    world.set_organic(false); // first
     let seed = world.seed;
     let look = Look::new();
     let mut baker = FarBaker::new();
@@ -306,6 +307,7 @@ fn main() {
 
     for organic in [false, true] {
         world.set_organic(organic);
+        let seed = world.seed;
         for place in places.iter() {
             let at = place.1;
             baker.bake_now(&world.pal, &seed, at.0, at.1);

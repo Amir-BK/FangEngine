@@ -4,10 +4,17 @@
 use worldgen::colour::Look;
 use worldgen::terrain::Ctx;
 use worldlib::chunk::{self, Chunk};
-use worldlib::game::SEEDS;
+use worldlib::game::{Game, SEEDS};
 use worldlib::parkedcars::{parked_cars, Parked};
 use worldlib::townprops::{self, Prop};
 use worldlib::world::World;
+
+// A game in the original's grid towns, where these checks know their places; what they do in the game's own (organic) towns they ask for.
+pub fn grid_game() -> Game {
+    let mut g = Game::new();
+    g.start_grid_towns();
+    g
+}
 
 // A world as the tool builds it: the richer look, airfields, the mountain layer only when asked for. No edits.
 pub fn world_for(idx: usize, organic: bool, relief: bool) -> World {

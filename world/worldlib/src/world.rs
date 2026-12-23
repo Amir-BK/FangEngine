@@ -156,7 +156,9 @@ pub struct World {
     pub rmax: i32,   // the largest radius this world can hold
     pub w: i32,      // slots per side: 2 * rmax + 1
     pub detail: i32, // chunks within this distance of the camera get everything; farther ones the far variant (DETAIL_ALL: all)
-    pub organic: bool, // organic towns (worldgen::organic) instead of grid towns
+    pub organic: bool, // organic towns (worldgen::organic), always so in the game; false: the original's grid towns, for the checks that ask for them
+    // and for a session recorded while there was a choice (set_organic)
+    pub grown: bool, // those towns are as large as the grid's were (Seed::grown), always so in the game
     pub collide: bool, // buildings, trunks and rocks stop the figure and the zombies (FANG_COLLIDE=0 turns it off)
     pub airfield: bool, // airfields (worldgen::airfield); FANG_AIRFIELD=0 turns them off
     pub relief: bool, // the mountain layer (worldgen::relief); FANG_RELIEF=1 turns it on (off by default)
@@ -195,8 +197,9 @@ impl World {
         for _i in 0..(w * w) {
             slots.push(Chunk::empty());
         }
-        let mut world = World { seed: Seed::new(names), seed_idx: 0, live: 0, cache: Cache::new(), look: Look::new(), pal: Pal::new(), slots: slots, radius: R_DEFAULT, rmax: rm, w: w, detail: DETAIL_ALL, organic: false, collide: true, airfield: true, relief: false, island: 0, rivers: false, roads: false, sea: false, built_detail: 0, built_far: 0, epoch: 0, houses: false, plans: Vec::new(), doors: Doors::none(), eye_cx: 0, eye_cy: 0, plans_made: 0, interiors_built: 0, house_tris_built: 0, edits: Edits::none(), edits_stamp: 0, pieces_changed: 0, log: Vec::new(), house_log: Vec::new(), made: 0 };
-        world.cache.air.on = true;
+        let mut world = World { seed: Seed::new(names), seed_idx: 0, live: 0, cache: Cache::new(), look: Look::new(), pal: Pal::new(), slots: slots, radius: R_DEFAULT, rmax: rm, w: w, detail: DETAIL_ALL, organic: true, grown: true, collide: true, airfield: true, relief: false, island: 0, rivers: false, roads: false, sea: false, built_detail: 0, built_far: 0, epoch: 0, houses: false, plans: Vec::new(), doors: Doors::none(), eye_cx: 0, eye_cy: 0, plans_made: 0, interiors_built: 0, house_tris_built: 0, edits: Edits::none(), edits_stamp: 0, pieces_changed: 0, log: Vec::new(), house_log: Vec::new(), made: 0 };
+        world.cache = world.fresh_cache();
+        world.seed.grown = true;
         world
     }
 
@@ -390,7 +393,7 @@ impl World {
         self.seed.rivers = self.rivers;
         self.seed.sea = self.sea;
         self.seed.roads = self.roads;
-        self.seed.grown = self.roads;
+        self.seed.grown = self.grown;
         self.seed_idx = idx;
         self.renew_cache();
         self.install_edits();
@@ -398,17 +401,26 @@ impl World {
         self.drop_all();
     }
 
-    // Switches between grid and organic towns, in place: the seed stays, every chunk is dropped and generated again as the camera
-    // needs it (the plans of the organic towns are kept: they do not depend on the option).
-    // The roads of an island lead into organic towns, so there it stays on.
+    // The game's towns, or the original's grid towns (for the checks that compare with it, and old sessions), in place: the seed stays, every
+    // chunk is dropped and generated again as the camera needs it. The roads of an island lead into organic towns, so there it stays on.
     pub fn set_organic(&mut self, on: bool) {
         let on = on || self.seed.laid();
-        self.organic = on;
-        self.cache.towns.organic = on;
-        self.cache.ready_isle(&self.seed);
+        self.set_towns(on, on);
+    }
+
+    fn set_towns(&mut self, organic: bool, grown: bool) {
+        self.organic = organic;
+        self.grown = grown;
+        self.seed.grown = grown;
+        self.renew_cache();
         self.install_edits();
         self.doors.list.clear();
         self.drop_all();
+    }
+
+    // The organic towns of a session recorded before they were as large as they are now (Game::start_small_towns).
+    pub fn set_small_towns(&mut self) {
+        self.set_towns(true, false);
     }
 
     pub fn is_rich(&self) -> bool {
@@ -491,9 +503,10 @@ impl World {
         }
         self.roads = on;
         self.seed.roads = on;
-        self.seed.grown = on;
         if on {
             self.organic = true;
+            self.grown = true;
+            self.seed.grown = true;
             self.rivers = true;
             self.seed.rivers = true;
             self.seed.civic = true;
@@ -509,8 +522,8 @@ impl World {
         self.detail = chunks.max(1).min(DETAIL_ALL);
     }
 
-    // Makes the plan of the nearest organic town around the camera that has none yet (one per call: a plan takes a few
-    // milliseconds, so they are spread over frames instead of landing in the frame of the first chunk that needs one).
+    // Takes a step (OrganicCache::step) towards the plan of the nearest organic town around the camera that has none yet, so that plans are
+    // spread over frames instead of landing in the frame of the first chunk that needs one.
     pub fn prefetch_organic(&mut self, ccx: i32, ccy: i32) {
         if !self.organic {
             return;
@@ -541,7 +554,7 @@ impl World {
             }
         }
         if found {
-            self.cache.org.slot(&self.seed, &mut self.cache.lakes, &bt);
+            self.cache.org.step(&self.seed, &mut self.cache.lakes, &bt);
         }
     }
 
@@ -671,8 +684,8 @@ impl World {
     }
 
     // Builds the lake shape of the nearest region around the camera that has none yet (one per call: a shape takes a few
-    // milliseconds, so they are spread over frames instead of landing in the frame that needs them).
-    pub fn prefetch_lakes(&mut self, ccx: i32, ccy: i32) {
+    // milliseconds, so they are spread over frames instead of landing in the frame that needs them). True if it did, and there is a lake.
+    pub fn prefetch_lakes(&mut self, ccx: i32, ccy: i32) -> bool {
         let rx = floor_div(ccx, 8);
         let ry = floor_div(ccy, 8);
         let mut best = 1 << 20;
@@ -691,9 +704,11 @@ impl World {
                 }
             }
         }
-        if best != (1 << 20) {
-            self.cache.lakes.slot(&self.seed, rx + bx, ry + by);
+        if best == (1 << 20) {
+            return false;
         }
+        let i = self.cache.lakes.slot(&self.seed, rx + bx, ry + by);
+        self.cache.lakes.s[i].has
     }
 
     // The next chunk to build around (ccx, ccy), nearest first: a missing one, a stale one (as it is), or one of the wrong variant (a far chunk that came

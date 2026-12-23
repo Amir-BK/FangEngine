@@ -228,5 +228,5 @@ pub fn run(c: &mut Check) {
     let mut flat = new_game();
     flat.set_island(0);
     flat.set_roads(true);
-    c.line(!flat.world.organic && flat.world.cache.roads.is_none(), "and without an island the switch does nothing");
+    c.line(!flat.world.seed.laid() && flat.world.cache.roads.is_none(), "and without an island the switch does nothing");
 }

@@ -8,7 +8,7 @@ rem Extra NAME=value pairs go to worldvk; quote each one, for instance   tools\s
 rem The world has its own weather; "FANG_WEATHER=storm" (clear, windy, rain, snow, blizzard) holds one, "FANG_REDUCE_FLASHES=1" softens lightning.
 rem Island mode is on by default (10 km radius): "FANG_ISLAND_KM=6" resizes it, "FANG_ISLAND=0" returns to the endless continent.
 rem The island has rolling land, lakes, rivers and bridges, and one network of roads that joins its towns, airfields and sites; "FANG_ROADS=0" is the
-rem grid of roads there was before, "FANG_RIVERS=0" the flatter land before that.
+rem straight country roads there were before, "FANG_RIVERS=0" the flatter land before that.
 rem The sea and the lakes are deep and clear, to swim and to go by boat in; "FANG_SEA=0" is the shallow, opaque water there was before.
 rem With sound: "FANG_SOUND_VOLUME=0.4" makes it quieter, "FANG_VK_SOUND=0" turns it off. A value must not have a comma in it.
 rem "FANG_TAPE=build\my.tape" writes the session down, so that it can be played again exactly: bash tools/tape.sh (docs/design/feedback.md)
