@@ -28,7 +28,7 @@ try {
   const stages = [];
   for (let last = '', up = false; !up; await sleep(100)) {
     const [text, hidden, message] = await page.evaluate("[document.getElementById('loading').textContent, document.getElementById('loading').hidden, document.getElementById('message').hidden ? '' : document.getElementById('message').innerText]");
-    const stage = text.replace(/[:.\d].*$/, '');
+    const stage = text.replace(/[:.\d].*$/s, '');
     if (stage !== last) stages.push(`${((Date.now() - t0) / 1000).toFixed(1)} s ${stage}`);
     last = stage;
     if (message) throw new Error(message);
