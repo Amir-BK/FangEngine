@@ -464,7 +464,7 @@ fn told(t: &mut Tally) {
         t.check(ok, &format!("'{}' is refused: {}", line, says));
     }
     // where there is no house the console adds no line
-    let mut g = Game::new();
+    let mut g = crate::things::grid_game();
     g.world.set_rich(true);
     let said = match editor::command(&mut g, "remove house 1 2", [0.0, 0.0, 3000.0], [0.0, 0.0, -1.0]) {
         Some(lines) => lines[0].clone(),

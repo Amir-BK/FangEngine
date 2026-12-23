@@ -466,6 +466,7 @@ fn house(c: &mut Check) -> Option<Case> {
     c.line(gone_for_good && other_waits, "what was taken is still taken, and the piece not searched yet still is to search");
 
     // a full bag: what does not go in stays in the piece
+    survival_mut(&mut g).bag.clear(); // (or rounds would still go onto those of their kind)
     survival_mut(&mut g).bag.add(item::BAT, 10);
     search(&mut g);
     let found = window(&g);

@@ -1052,6 +1052,8 @@ fn wet(name: &str, half_km: f64, centre: [f64; 2]) {
     for pass in 0..2 {
         let mut cache = Cache::new();
         cache.towns.organic = pass == 1;
+        let mut seed = seed;
+        seed.grown = pass == 1; // as the game has them
         let mut lakes = 0;
         let mut wet_roads = 0;
         let mut wet_pads = 0;

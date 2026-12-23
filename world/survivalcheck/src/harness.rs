@@ -54,6 +54,14 @@ pub fn survival_mut(g: &mut Game) -> &mut Survival {
     }
 }
 
+// The same in the original's grid towns, for the checks that know their places in them.
+pub fn new_grid_game() -> Game {
+    let mut g = Game::with_options(6, true, true, false);
+    g.start_grid_towns();
+    g.enable_survival();
+    g
+}
+
 // One frame, as the binaries do it.
 pub fn frame(g: &mut Game, i: &Input) {
     g.update(i);

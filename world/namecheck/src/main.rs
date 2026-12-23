@@ -260,7 +260,8 @@ fn main() {
     pal.rich = true;
     let look = Look::new();
     for mode in 0..2 {
-        let seed = Seed::new(SEEDS[0]);
+        let mut seed = Seed::new(SEEDS[0]);
+        seed.grown = mode == 1; // as the game has them
         let mut cache = Cache::new();
         cache.towns.organic = mode == 1;
         cache.air.on = true;

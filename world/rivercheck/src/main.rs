@@ -1638,7 +1638,8 @@ fn over(name: &str) {
 // The water on the ground of the game: contexts of the chunks round every `skip`th lake and river piece, and what their nodes say.
 // With "+organic" after the seed: with organic towns.
 fn shores(name: &str, skip: usize) -> bool {
-    let seed = island_seed(name.trim_end_matches("+organic"));
+    let mut seed = island_seed(name.trim_end_matches("+organic"));
+    seed.grown = name.ends_with("+organic"); // as the game has them
     let mut cache = Cache::new();
     cache.towns.organic = name.ends_with("+organic");
     cache.air.on = true;
@@ -1746,7 +1747,8 @@ fn shores(name: &str, skip: usize) -> bool {
 
 // Where the lattice's roads cross the rivers, the nearest to the start first, and how squarely.
 fn bridges(name: &str) {
-    let seed = island_seed(name.trim_end_matches("+organic"));
+    let mut seed = island_seed(name.trim_end_matches("+organic"));
+    seed.grown = name.ends_with("+organic"); // as the game has them
     let mut cache = Cache::new();
     cache.towns.organic = name.ends_with("+organic");
     cache.air.on = true;
