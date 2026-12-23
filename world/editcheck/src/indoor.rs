@@ -373,6 +373,9 @@ pub fn list(w: &mut World, x: f64, y: f64, r: f64, out: &mut Vec<String>) {
         let storeys = (s.storeys as usize).min(slot.plan.floors.len());
         let (a0, f0) = (s.shift - s.w * 0.5, s.front_b - s.d);
         let (cell_a, cell_f) = (s.w / (slot.plan.cw as f64), s.d / (slot.plan.ch as f64));
+        let (cw, ch) = (slot.plan.cw as f64, slot.plan.ch as f64);
+        // a wall between two rooms stands half a cell beyond the boundary of their rectangles; an outer one is the footprint's edge
+        let wall = |c: f64, end: f64| if c > 0.01 && c < end - 0.01 { c + 0.5 } else { c };
         for k in 0..storeys {
             for i in 0..slot.plan.floors[k].rooms.len() {
                 let room = &slot.plan.floors[k].rooms[i];
@@ -381,7 +384,7 @@ pub fn list(w: &mut World, x: f64, y: f64, r: f64, out: &mut Vec<String>) {
                     let cells = [[q[0], q[1]], [q[2], q[1]], [q[2], q[3]], [q[0], q[3]]];
                     let mut line = format!("room floor={} kind={} n={}", k + 1, room_name(room.kind), i + 1);
                     for c in 0..4 {
-                        let (px, py) = to_world(&s, a0 + cells[c][0] * cell_a, f0 + cells[c][1] * cell_f);
+                        let (px, py) = to_world(&s, a0 + wall(cells[c][0], cw) * cell_a, f0 + wall(cells[c][1], ch) * cell_f);
                         line.push_str(&format!(" x{}={} y{}={}", c, tenth(px), c, tenth(py)));
                     }
                     out.push(line);

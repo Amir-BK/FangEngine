@@ -547,6 +547,7 @@ Slice B. What differs from the design above, or was not said there:
 - **Contents.** A placed cupboard is rolled by the house's loot seed, its storey, kind and place (to a tenth), over a list of itself alone; what that roll would lay on the floor is not laid. Its room's kind is the roll's; in no room it is a hall's.
   In a public building it is the building's, wherever in it the piece stands, so a lobby's cupboard is not always bare. A public building's cupboard holds one thing or, one time in three, nothing.
 - **The look without `look`** is, in a house of the planner's, the tint the room's own pieces of the kind have or would have; in a public one, that of its first piece of the kind (in the room if there is one).
+- **The rooms listing** now puts a room's corners where its walls are: they stand half a cell beyond the plan's rectangles, and the corners of slice A were those.
 - **From the console** `place` of a piece is refused as `remove` is.
 
 A bedroom corner by hand, in the big room west of the hall of the start town's house at 996 3445 (`check` warns of nothing):

@@ -416,6 +416,54 @@ fn round_trip(t: &mut Tally, h: &mut Home) {
     t.check(wrong == 0 && tried > 8, &format!("{}: {} listed things written as `place` draw their own triangles again ({} not)", h.what, tried, wrong));
 }
 
+// The listing's rooms and doors are of one house: every door between two rooms stands on a side of a room's corners.
+fn corners(t: &mut Tally, h: &mut Home) {
+    let (mx, my) = house_centre(&h.s);
+    let mut out = Vec::new();
+    indoor::list(&mut h.w, mx, my, 0.0, &mut out);
+    let s = h.s;
+    let number = |line: &str, key: &str| -> f64 {
+        for word in line.split_whitespace() {
+            if word.starts_with(key) && word[key.len()..].starts_with('=') {
+                return word[(key.len() + 1)..].parse::<f64>().unwrap_or(1.0e9);
+            }
+        }
+        1.0e9
+    };
+    // the plan's point of a world's
+    let local = |x: f64, y: f64| -> (f64, f64) {
+        let (a, f) = housewalk::to_local(&s, x, y);
+        (a - s.shift + s.w * 0.5, f - s.front_b + s.d)
+    };
+    let (mut doors, mut off, mut within) = (0, 0, false);
+    for line in out.iter() {
+        if line.starts_with("house ") {
+            within = (number(line, "x") - mx).abs() < 0.1 && (number(line, "y") - my).abs() < 0.1;
+        }
+        if !within || !line.starts_with("door ") {
+            continue;
+        }
+        let (x, y) = local(number(line, "x"), number(line, "y"));
+        // (an outer door is in the footprint's wall)
+        if x < 12.0 || y < 12.0 || x > s.w - 12.0 || y > s.d - 12.0 {
+            continue;
+        }
+        doors += 1;
+        let mut on = false;
+        for room in out.iter() {
+            if !room.starts_with("room ") || number(room, "floor") != number(line, "floor") {
+                continue;
+            }
+            let (ax, ay) = local(number(room, "x0"), number(room, "y0"));
+            let (bx, by) = local(number(room, "x2"), number(room, "y2"));
+            on = on || (((x - ax).abs() < 0.2 || (x - bx).abs() < 0.2) && y > ay.min(by) && y < ay.max(by))
+                || (((y - ay).abs() < 0.2 || (y - by).abs() < 0.2) && x > ax.min(bx) && x < ax.max(bx));
+        }
+        off += !on as u32;
+    }
+    t.check(doors >= 2 && off == 0, &format!("{}: each of its {} inner doors stands on a side of a listed room ({} not)", h.what, doors, off));
+}
+
 // With a copy of every cupboard placed a little beside it, every room rolls what it rolled, and nothing falls to a placed one.
 fn rolls_apart(t: &mut Tally, h: &mut Home) {
     let all = h.seed_pieces.clone();
@@ -1047,6 +1095,7 @@ pub fn run(t: &mut Tally) {
             every_kind(t, h);
             round_trip(t, h);
             placed_partly(t, h);
+            corners(t, h);
             rolls_apart(t, h);
         } else {
             t.check(false, "a house with rooms");
