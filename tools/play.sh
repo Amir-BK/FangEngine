@@ -5,7 +5,7 @@
 set -eo pipefail
 P=$(cd "$(dirname "$0")/.." && pwd)
 GPU=0
-envs=()
+envs=(FANG_RIVERS=1) # Survival's island with rolling land, lakes and rivers; FANG_RIVERS=0 after it: without
 while [ $# -gt 0 ]; do
   case $1 in
     --gpu) GPU=1 ;;
