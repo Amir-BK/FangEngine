@@ -369,4 +369,4 @@ Slice B, `place house` in the file. What differs from the design above, or was n
 - **The check** says `adds 1, and N things that stood there go` (`adds 1` when none did) and warns: on a road, in water, on ground that differs by more than 60 under it, on another house (the seed's, an
   outpost's or a placed one), at the same place as another placed one, and at the very origin of a lot, whose house would share its name (plan, doors).
 - **While playing** (slice C) nothing is rebuilt for a house: the console refuses `place house`.
-- **Cost.** A chunk's context takes 0.31 ms without placed houses and 0.33 to 0.42 ms with 50 in the file (40 near); the first contexts round them find the levels, 2 to 3 ms each, once.
+- **Cost.** A chunk's context takes about 0.2 ms with no placed house and the same with 50 in the file (40 near), within the noise of the measurement; the first contexts round them find the levels, 1 to 3 ms each, once.
