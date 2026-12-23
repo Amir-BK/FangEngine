@@ -5,6 +5,8 @@
 # take-off (centre line, lift-off before the end of the strip, 90 s of flight), a crash into the hangar and one into the control tower. The result texts are
 # build/air/check-{rustc,dev,o3}.txt. The same run with the mountain layer on (`aircheck relief`, which also checks that chunk borders in the ranges
 # agree bit for bit) is required to pass too, with the same text from the three builds: build/air/check-relief-{rustc,dev,o3}.txt.
+# `aircheck roads` (islands with their own roads, where the airfields are fenced compounds: parked, taxi and take-off both ways past the fence)
+# is run by the rustc and -O3 builds: build/air/check-roads-{rustc,o3}.txt.
 #   bash tools/check-air.sh            build and check
 #   bash tools/check-air.sh --no-build check the binaries already in build/
 # Run from Git Bash on Windows (the compilers are in the WSL distro `rattle`, as for tools/build.sh) or on Linux.
@@ -61,6 +63,11 @@ build/aircheck-rustc relief forest > "$O/check-forest-rustc.txt" & build/airchec
 echo "== forest: $(tail -1 "$O/check-forest-rustc.txt")"
 grep '^FAIL' "$O/check-forest-rustc.txt" || true
 grep -q '^ALL PASS$' "$O/check-forest-rustc.txt" && cmp "$O/check-forest-rustc.txt" "$O/check-forest-o3.txt" || status=1
+# the airfields' compounds on islands with their own roads (`aircheck roads`)
+build/aircheck-rustc roads > "$O/check-roads-rustc.txt" & build/aircheck-o3 roads > "$O/check-roads-o3.txt" & wait
+echo "== roads: $(tail -1 "$O/check-roads-rustc.txt")"
+grep '^FAIL' "$O/check-roads-rustc.txt" || true
+grep -q '^ALL PASS$' "$O/check-roads-rustc.txt" && cmp "$O/check-roads-rustc.txt" "$O/check-roads-o3.txt" || status=1
 cat "$O/check-rustc.txt"
 H=$(sha256sum "$O/check-rustc.txt" | cut -d' ' -f1)
 for v in dev o3; do

@@ -80,11 +80,13 @@ pub struct Airfield {
     pub bank: f64,  // how wide the blend into the surroundings is: BANK, more on the rolling land where much is cut or filled
     pub track: [[f64; 4]; 2], // the dirt track (from the apron to the nearest road), world coordinates, for grid and organic towns
     pub has_track: [bool; 2],
+    pub fenced: bool, // a compound (airbase.rs): the airfields of an island with its own roads
+    pub fence_out: [f64; 2], // how far beyond the runway's ends its fence stands (airbase.rs)
 }
 
 impl Airfield {
     pub fn none(sh: u32, tx: i32, ty: i32) -> Airfield {
-        Airfield { ok: false, sh: sh, island: 0, tx: tx, ty: ty, relaxed: 0, cx: 0.0, cy: 0.0, dx: 1.0, dy: 0.0, alt: 0.0, side: 1.0, end: 1.0, range: 0.0, bank: BANK, track: [[0.0; 4]; 2], has_track: [false; 2] }
+        Airfield { ok: false, sh: sh, island: 0, tx: tx, ty: ty, relaxed: 0, cx: 0.0, cy: 0.0, dx: 1.0, dy: 0.0, alt: 0.0, side: 1.0, end: 1.0, range: 0.0, bank: BANK, track: [[0.0; 4]; 2], has_track: [false; 2], fenced: false, fence_out: [crate::airbase::END_OUT; 2] }
     }
 
     // Runway frame to world.
@@ -216,7 +218,7 @@ impl Airfield {
 
     // Is a point on the runway, the apron or the track, or within `clear` of them?
     pub fn clear_of(&self, organic: bool, x: f64, y: f64, clear: f64) -> bool {
-        self.footprint_distance(x, y) > clear && self.track_distance(organic, x, y) > clear * 0.4
+        self.footprint_distance(x, y) > clear && self.track_distance(organic, x, y) > clear * 0.4 && (!self.fenced || crate::airbase::keeps_off(self, x, y, clear))
     }
 }
 

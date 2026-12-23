@@ -39,7 +39,8 @@ pub fn wall_colour(pal: &Pal, s: &HouseSpec) -> Color {
     match s.civic {
         WATCH => pal.hex(0x9a7850),
         PRISON => pal.hex(0xb9b5a6),
-        BASE => pal.hex(0xc3c1a2),
+        BASE | crate::sites::GATEHOUSE => pal.hex(0xc3c1a2),
+        crate::sites::STORE => pal.hex(0x80877c),
         _ => pal.walls[s.wi],
     }
 }

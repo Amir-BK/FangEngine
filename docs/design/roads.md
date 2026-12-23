@@ -39,3 +39,18 @@ cars and obstacles treat a road as they treat a street. Far roads, far forest, f
 
 `roadcheck plan SEED out.png` measures and draws it: no town cut off, no crossing without a junction, no piece in a lake, no road that ends in nothing.
 `roadcheck spots SEED` prints places worth a picture.
+
+## Airfields
+
+With the roads an airfield is a compound (`Airfield::fenced`, `airbase.rs` in worldgen and worldlib). worldgen's file lays it out once, in the runway's
+own frame: `a` along the runway from the apron's middle towards the near end, `b` out from the runway's edge on the apron's side. Meshes, obstacles,
+stand-ins, plants and the map read it.
+
+- **Fence**: chain link and barbed wire, `FENCE_OUT` outside the runway and the apron. Past a runway end it stands up to 600 out, nearer where the ground
+  rises into the climb-out (`fit_ends`); it is lowered to stay under `headroom`, to 36 at least. None in water. Where two airfields of an islet run
+  into each other, one line goes round both.
+- **Gate** at `isleroads::field_goal`: posts, open leaves, raised barrier, signs, two blocks a car steers between.
+- **Inside**, on the apron: a gatehouse and an arched store (`sites::GATEHOUSE`, `STORE`: one-room plans), a barracks (a `civic::BASE` lot), fuel tanks
+  in a bund, floodlight masts, crates, sandbags, three parked cars. Far away the buildings are stand-ins; the fence is not.
+
+`tools/check-airbase.sh` checks it on nine seeds; `aircheck roads` (in `check-air.sh`) parks, taxis and takes off inside it.
