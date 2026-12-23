@@ -63,6 +63,10 @@ const STUCK_FLIP: f64 = 3.5; // and before it tries the other side
 const ANCHOR: f64 = 60.0; // one that wants to walk and does not get this far from a spot
 const GIVE_UP: f64 = 8.0; // in this many seconds gives up,
 const REST: f64 = 5.0; // and takes no notice of anything for this long
+const ALERT_NOTICE: f64 = 180.0; // nearby idle/wandering zombies alerted when one spots the player
+const ALERT_ATTACK: f64 = 240.0; // and when one begins an attack
+const CROWD_FLANK_DIST: f64 = 180.0; // range within which another chasing/hunting zombie triggers flanking spread
+const FLANK_ANGLES: [f32; 5] = [0.0, 0.24, -0.24, 0.42, -0.42];
 const TURN: f32 = 7.0; // radians a second
 const FOREVER: f64 = 1.0e18;
 const ATTEMPTS: usize = 50; // at finding a resident a place
@@ -349,6 +353,24 @@ impl Foes {
             }
         }
         n
+    }
+
+    // Stealth awareness indicator: 0 hidden, 1 caution (investigating/hunting), 2 spotted (seen/chasing).
+    pub fn alert_level(&self) -> u8 {
+        let mut lvl = 0u8;
+        for i in 0..self.list.len() {
+            let z = self.list[i];
+            if !z.alive() {
+                continue;
+            }
+            if z.sees || z.mind == Mind::Chase {
+                return 2;
+            }
+            if z.mind == Mind::Hunt || z.mind == Mind::Investigate {
+                lvl = 1;
+            }
+        }
+        lvl
     }
 
     // All that are alive.
@@ -1723,6 +1745,70 @@ impl Survival {
         z.legs(dt as f32, if gone > 5.0 { foe_cycles(s, z.kind, gone.min(z.speed)) } else { 0.0 });
     }
 
+    // Propagate an alert when a zombie spots the player or begins an attack, waking nearby idle/wandering zombies.
+    fn foes_alert(&mut self, world: &World, src: usize, x: f64, y: f64, z_h: f64, tx: f64, ty: f64, radius: f64) {
+        let ear_src = [x, y, z_h + EYE];
+        for j in 0..self.foes.list.len() {
+            if j == src {
+                continue;
+            }
+            let o = self.foes.list[j];
+            if !o.alive() || o.rest > 0.0 || (o.mind != Mind::Idle && o.mind != Mind::Wander) || (o.z - z_h).abs() > RISE_LIMIT {
+                continue;
+            }
+            let dist = flat(x, y, o.x, o.y);
+            if dist > radius {
+                continue;
+            }
+            let wall = dist > radius * senses::WALL_HEARING
+                && world.sight_blocked(ear_src, [o.x, o.y, o.z + EYE * foe::def(o.kind).scale], &mut self.scratch).is_some();
+            if senses::hears(dist, radius, 1.0, wall) {
+                let mut w = self.foes.list[j];
+                w.mind = Mind::Investigate;
+                w.goal_x = tx;
+                w.goal_y = ty;
+                w.timer = senses::INVESTIGATE_NOISE;
+                self.foes.list[j] = w;
+            }
+        }
+    }
+
+    // Whether another chasing/hunting zombie is nearby (triggers crowd flanking spread).
+    fn foes_crowd_nearby(&self, i: usize, z: &Zombie) -> bool {
+        let cell = if i < self.foes.cell_of.len() { self.foes.cell_of[i] } else { NO_CELL };
+        if cell == NO_CELL {
+            return false;
+        }
+        let gxi = (cell as usize) % GRID;
+        let gyi = (cell as usize) / GRID;
+        let span = 3usize;
+        let x0 = gxi.saturating_sub(span);
+        let y0 = gyi.saturating_sub(span);
+        let r2 = CROWD_FLANK_DIST * CROWD_FLANK_DIST;
+        for gy in y0..(gyi + span + 1).min(GRID) {
+            for gx in x0..(gxi + span + 1).min(GRID) {
+                let c = gy * GRID + gx;
+                let from = self.foes.cell_start[c] as usize;
+                let to = self.foes.cell_start[c + 1] as usize;
+                for k in from..to {
+                    let j = self.foes.cell_items[k] as usize;
+                    if j == i || j >= self.foes.list.len() {
+                        continue;
+                    }
+                    let o = &self.foes.list[j];
+                    if o.alive() && (o.mind == Mind::Chase || o.mind == Mind::Hunt) && (z.z - o.z).abs() <= RISE_LIMIT {
+                        let dx = z.x - o.x;
+                        let dy = z.y - o.y;
+                        if dx * dx + dy * dy <= r2 {
+                            return true;
+                        }
+                    }
+                }
+            }
+        }
+        false
+    }
+
     // One living zombie's step: senses, mind, attack, walking.
     fn foe_step(&mut self, s: &Step, world: &World, i: usize, prey: &Prey) {
         let dt = s.dt;
@@ -1798,6 +1884,7 @@ impl Survival {
         z.face_y = brain.face_y;
         if z.mind == Mind::Chase && (was == Mind::Idle || was == Mind::Wander || was == Mind::Investigate) {
             self.event(EventKind::Noticed, z.x, z.y, z.z, z.kind as f64);
+            self.foes_alert(world, i, z.x, z.y, z.z, prey.x, prey.y, ALERT_NOTICE);
         }
         // ---- attack
         let reach = foe::PLAYER_RADIUS + def.radius + prey.girth;
@@ -1811,6 +1898,7 @@ impl Survival {
                 z.dir_x = if d > 0.001 { dx / d } else { z.face_x };
                 z.dir_y = if d > 0.001 { dy / d } else { z.face_y };
                 self.event(EventKind::Attack, z.x, z.y, z.z, z.kind as f64);
+                self.foes_alert(world, i, z.x, z.y, z.z, prey.x, prey.y, ALERT_ATTACK);
             }
         } else {
             z.act_t += dt;
@@ -1841,22 +1929,48 @@ impl Survival {
                     my *= pace;
                 } else {
                     let looking = z.mind == Mind::Investigate;
+                    let urgency = if looking {
+                        0.85
+                    } else if z.mind == Mind::Chase && z.sees && z.kind == foe::FERAL {
+                        1.05
+                    } else {
+                        1.0
+                    };
                     let tz = if looking { z.z } else { prey.z };
                     let goal = if looking { house_at(world, z.goal_x, z.goal_y, z.z) } else { prey.house };
                     // by a house a way point is kept for a moment: finding it takes a few lines of sight
                     let (mut wx, mut wy) = (z.way_x, z.way_y);
+                    let routed;
                     if z.way_t <= 0.0 || flat(z.x, z.y, wx, wy) < 8.0 {
                         let way = route(&mut self.foes.graphs, world, [z.x, z.y, z.z], [z.goal_x, z.goal_y, tz], wall_radius(z.kind), goal);
                         wx = way.0;
                         wy = way.1;
+                        routed = way.2;
                         z.way_x = wx;
                         z.way_y = wy;
                         z.way_t = if way.2 { WAY_KEEP } else { 0.0 };
+                    } else {
+                        routed = z.way_t > 0.0;
                     }
                     let to = flat(z.x, z.y, wx, wy);
-                    let step = to.min(z.speed * dt * pace);
+                    let step = to.min(z.speed * dt * pace * urgency);
                     mx = if to > 0.001 { (wx - z.x) / to * step } else { 0.0 };
                     my = if to > 0.001 { (wy - z.y) / to * step } else { 0.0 };
+                    // crowd flanking: fan groups out laterally when approaching outdoors together
+                    if !routed && !looking && (z.mind == Mind::Chase || z.mind == Mind::Hunt) && d > reach * 1.8 && d < 340.0 && self.foes_crowd_nearby(i, &z) {
+                        let mut ang = FLANK_ANGLES[(z.id as usize) % FLANK_ANGLES.len()];
+                        if z.kind == foe::FERAL {
+                            ang *= 1.25;
+                        }
+                        let taper = ((d - reach * 1.8) / 140.0).min(1.0) as f32;
+                        let a = ang * taper;
+                        let ca = cos(a) as f64;
+                        let sa = sin(a) as f64;
+                        let rmx = mx * ca - my * sa;
+                        let rmy = mx * sa + my * ca;
+                        mx = rmx;
+                        my = rmy;
+                    }
                 }
             }
             // near enough to the player: no further
@@ -1997,7 +2111,12 @@ impl Survival {
             fy = dy;
         }
         if fx * fx + fy * fy > 1.0e-12 {
-            z.yaw = turned(z.yaw, atan2(-(fx as f32), -(fy as f32)), TURN * dt as f32);
+            let mut want = atan2(-(fx as f32), -(fy as f32));
+            // active look-around scan when investigating near the goal or about to give up
+            if z.act == Move::Free && z.mind == Mind::Investigate && (flat(z.x, z.y, z.goal_x, z.goal_y) < 60.0 || z.timer < 1.5) {
+                want += 0.85 * sin((z.timer * 2.6 + (z.id as f64) * 1.1) as f32);
+            }
+            z.yaw = turned(z.yaw, want, TURN * dt as f32);
         }
         self.foes.list[i] = z;
     }
@@ -2211,6 +2330,16 @@ impl Foes {
             let sway = self.age * 0.21 + own * 0.619;
             pose = onslaught::idle_pose((breath - breath.floor()) as f32);
             lean = SWAY * sin((sway - sway.floor()) as f32 * TWO_PI);
+        } else {
+            // on the move: a chase leans forward, a search a little, and all sway with the step
+            if z.mind == Mind::Chase {
+                lean = if z.kind == foe::FERAL { 0.20 } else { 0.14 };
+            } else if z.mind == Mind::Investigate {
+                lean = 0.06;
+            }
+            if z.mind != Mind::Idle {
+                lean += 0.04 * sin(z.phase * TWO_PI);
+            }
         }
         Figure { x: z.x, y: z.y, z: z.z, yaw: z.yaw, lean: lean, kind: kind, variant: (z.id % 4) as u8, pose: pose, id: z.id, doll: 0 }
     }

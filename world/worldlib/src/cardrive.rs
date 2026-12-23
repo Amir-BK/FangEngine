@@ -9,6 +9,7 @@
 use fang::math::atan2;
 use worldgen::organic_rng::{js_cos, js_sin};
 
+use crate::carmodel::{AMBULANCE, POLICE, SPORTS, SUV, TRUCK};
 use crate::chunk::WATER_Y;
 use crate::flight::Flight;
 use crate::obstacle::{Obstacle, KIND_CAR};
@@ -24,6 +25,98 @@ pub const STEER_SPEED: f64 = 200.0;
 pub const STEER_IN: f64 = 2.5;
 pub const STEER_OUT: f64 = 5.0;
 pub const HIGH_SPEED_GRIP: f64 = 0.45;
+
+// Per-style handling parameters. Default matches ZombieGame's exact DRIVE constants above.
+#[derive(Clone, Copy)]
+pub struct VehicleSpec {
+    pub accel: f64,
+    pub max_speed: f64,
+    pub reverse_max: f64,
+    pub brake: f64,
+    pub coast: f64,
+    pub steer_rate: f64,
+    pub steer_speed: f64,
+    pub steer_in: f64,
+    pub steer_out: f64,
+    pub high_speed_grip: f64,
+}
+
+pub fn vehicle_spec(style: u8) -> VehicleSpec {
+    match style {
+        SPORTS => VehicleSpec {
+            accel: 560.0,
+            max_speed: 780.0,
+            reverse_max: 160.0,
+            brake: 840.0,
+            coast: 280.0,
+            steer_rate: 2.55,
+            steer_speed: 190.0,
+            steer_in: 3.2,
+            steer_out: 5.8,
+            high_speed_grip: 0.35,
+        },
+        POLICE => VehicleSpec {
+            accel: 500.0,
+            max_speed: 700.0,
+            reverse_max: 155.0,
+            brake: 800.0,
+            coast: 290.0,
+            steer_rate: 2.40,
+            steer_speed: 195.0,
+            steer_in: 2.9,
+            steer_out: 5.4,
+            high_speed_grip: 0.40,
+        },
+        AMBULANCE => VehicleSpec {
+            accel: 470.0,
+            max_speed: 660.0,
+            reverse_max: 145.0,
+            brake: 750.0,
+            coast: 290.0,
+            steer_rate: 2.25,
+            steer_speed: 200.0,
+            steer_in: 2.6,
+            steer_out: 5.0,
+            high_speed_grip: 0.42,
+        },
+        SUV => VehicleSpec {
+            accel: 460.0,
+            max_speed: 580.0,
+            reverse_max: 145.0,
+            brake: 740.0,
+            coast: 310.0,
+            steer_rate: 2.35,
+            steer_speed: 190.0,
+            steer_in: 2.7,
+            steer_out: 5.2,
+            high_speed_grip: 0.42,
+        },
+        TRUCK => VehicleSpec {
+            accel: 310.0,
+            max_speed: 480.0,
+            reverse_max: 120.0,
+            brake: 560.0,
+            coast: 240.0,
+            steer_rate: 1.85,
+            steer_speed: 220.0,
+            steer_in: 2.1,
+            steer_out: 4.4,
+            high_speed_grip: 0.50,
+        },
+        _ => VehicleSpec {
+            accel: ACCEL,
+            max_speed: MAX_SPEED,
+            reverse_max: REVERSE_MAX,
+            brake: BRAKE,
+            coast: COAST,
+            steer_rate: STEER_RATE,
+            steer_speed: STEER_SPEED,
+            steer_in: STEER_IN,
+            steer_out: STEER_OUT,
+            high_speed_grip: HIGH_SPEED_GRIP,
+        },
+    }
+}
 
 pub const HALF_LENGTH: f64 = 90.0;
 pub const HALF_WIDTH: f64 = 45.0;
@@ -109,6 +202,55 @@ pub fn step_free(car: &CarState, throttle: f64, steer: f64, dt: f64) -> CarState
     let grip = 1.0 - HIGH_SPEED_GRIP * (speed.abs() / MAX_SPEED).min(1.0);
     let turn = (speed / STEER_SPEED).min(1.0).max(-1.0) * grip;
     let angle = car.angle - wheel * STEER_RATE * turn * dt;
+    let c = js_cos(angle);
+    let s = js_sin(angle);
+    CarState { x: car.x + c * speed * dt, y: car.y + s * speed * dt, angle: angle, speed: speed, steer: wheel }
+}
+
+// One step using explicit per-style handling parameters.
+pub fn step_free_spec(car: &CarState, spec: &VehicleSpec, throttle: f64, steer: f64, dt: f64) -> CarState {
+    let t = throttle.min(1.0).max(-1.0);
+    let st = steer.min(1.0).max(-1.0);
+    let mut speed = car.speed;
+    if t > 0.0 {
+        if speed < 0.0 {
+            speed += spec.brake * dt;
+            if speed > 0.0 {
+                speed = 0.0;
+            }
+        } else {
+            speed += spec.accel * t * dt;
+        }
+        speed = speed.min(spec.max_speed.max(car.speed - spec.coast * dt));
+    } else if t < 0.0 {
+        if speed > 0.0 {
+            speed -= spec.brake * (-t) * dt;
+            if speed < 0.0 {
+                speed = 0.0;
+            }
+        } else {
+            speed -= spec.accel * (-t) * dt;
+        }
+        speed = speed.max(-spec.reverse_max);
+    } else {
+        if speed > 0.0 {
+            speed -= spec.coast * dt;
+            if speed < 0.0 {
+                speed = 0.0;
+            }
+        } else if speed < 0.0 {
+            speed += spec.coast * dt;
+            if speed > 0.0 {
+                speed = 0.0;
+            }
+        }
+    }
+    let mut wheel = car.steer;
+    let rate = if st == 0.0 || (wheel != 0.0 && sign(st) != sign(wheel)) { spec.steer_out } else { spec.steer_in };
+    wheel += (-rate * dt).max((rate * dt).min(st - wheel));
+    let grip = 1.0 - spec.high_speed_grip * (speed.abs() / spec.max_speed).min(1.0);
+    let turn = (speed / spec.steer_speed).min(1.0).max(-1.0) * grip;
+    let angle = car.angle - wheel * spec.steer_rate * turn * dt;
     let c = js_cos(angle);
     let s = js_sin(angle);
     CarState { x: car.x + c * speed * dt, y: car.y + s * speed * dt, angle: angle, speed: speed, steer: wheel }
@@ -238,6 +380,35 @@ pub fn drive(car: &CarState, throttle: f64, steer: f64, handbrake: bool, dt: f32
             }
         }
         c = step_car(&c, t, steer, h, world, plane, scratch);
+    }
+    c
+}
+
+// One frame of the driver's controls using per-style handling parameters.
+pub fn step_car_spec(car: &CarState, spec: &VehicleSpec, throttle: f64, steer: f64, dt: f64, world: &World, plane: Option<&Flight>, scratch: &mut Vec<Obstacle>) -> CarState {
+    let next = step_free_spec(car, spec, throttle, steer, dt);
+    if blocked(&next, world, plane, scratch) {
+        return CarState { x: car.x, y: car.y, angle: car.angle, speed: 0.0, steer: next.steer };
+    }
+    next
+}
+
+pub fn drive_style(car: &CarState, style: u8, throttle: f64, steer: f64, handbrake: bool, dt: f32, world: &World, plane: Option<&Flight>, scratch: &mut Vec<Obstacle>) -> CarState {
+    let spec = vehicle_spec(style);
+    let n = ((dt / SUBSTEP) as i32 + 1).max(1).min(8);
+    let h = (dt as f64) / (n as f64);
+    let mut c = *car;
+    for _i in 0..n {
+        let mut t = throttle;
+        if handbrake {
+            t = 0.0;
+            if c.speed > 0.0 {
+                c.speed = (c.speed - spec.brake * h).max(0.0);
+            } else {
+                c.speed = (c.speed + spec.brake * h).min(0.0);
+            }
+        }
+        c = step_car_spec(&c, &spec, t, steer, h, world, plane, scratch);
     }
     c
 }

@@ -1,18 +1,18 @@
 #!/bin/bash
 # Checks rattlib: rattlibcheck passes, each game's examples/NAME/play.txt passes with no warning, and two runs give the same bytes.
 # No sound is played: each game's mix is written to build/rattlib/NAME.wav (rattlibcheck leaves sound-NAME.wav of the ready sounds).
-#   bash tools/check-rattlib.sh                    build with rustc and check bricks, roller, rattlibcheck, pictures and skyhop
+#   bash tools/check-rattlib.sh                    build with rustc and check bricks, roller, rattlibcheck, pictures, skyhop, starlane, gallery, invaders, jumper and snake
 #   EXAMPLES=mygame bash tools/check-rattlib.sh    only your own program examples/mygame (it needs a play.txt)
 #   --no-build         check the programs already in build/
 #   --allow-warnings   a warn line does not fail the check
-#   --vk               also play roller and pictures on Vulkan, offscreen: the same text but for the pixels; counts the pixels
+#   --vk               also play roller, pictures and starlane on Vulkan, offscreen: the same text but for the pixels; counts the pixels
 #                      that differ in pictures
 #   --rattle           also build with the Rattle compiler (dev and -O3) and require the same text as rustc's
 # Run from Git Bash on Windows (it goes on in the WSL distro) or on Linux. The texts are kept in build/rattlib/.
 [ "$1" = "--help" ] && { sed -n '2,10p' "$0"; exit 0; }
 set -euo pipefail
 cd "$(dirname "$0")/.."
-EXAMPLES=${EXAMPLES:-"bricks roller rattlibcheck pictures skyhop"}
+EXAMPLES=${EXAMPLES:-"bricks roller rattlibcheck pictures skyhop starlane gallery invaders jumper snake"}
 EXAMPLES=${EXAMPLES//,/ }
 if [ "$(uname -s)" != Linux ] && command -v wsl.exe >/dev/null 2>&1; then
   exec bash tools/wsl.sh "EXAMPLES=${EXAMPLES// /,}" tools/check-rattlib.sh "$@"   # no spaces cross into WSL
@@ -30,6 +30,7 @@ done
 export RUSTUP_TOOLCHAIN=${RUSTUP_TOOLCHAIN:-nightly-2026-08-15}
 O=build/rattlib
 mkdir -p "$O"
+mkdir -p build/shots   # some play.txt take a picture there
 status=0
 fail() { echo "FAIL $*" >&2; status=1; }
 
@@ -76,7 +77,7 @@ for ex in $EXAMPLES; do
   [ "$ex" = rattlibcheck ] || [ -f "examples/$ex/play.txt" ] || { echo "error: examples/$ex/play.txt is missing" >&2; exit 1; }
 done
 if [ $BUILD = 1 ]; then
-  more=""; [ $VK = 1 ] && more="rollervk picturesvk"
+  more=""; [ $VK = 1 ] && more="rollervk picturesvk starlanevk"
   EXAMPLES="$EXAMPLES $more" bash tools/build-rattlib.sh
 fi
 
@@ -138,6 +139,18 @@ if [ $VK = 1 ]; then
     if [ $samples = 1 ]; then limit=250; else limit=1500; fi
     [ -n "$three" ] && [ "$three" -le $limit ] || fail "picturesvk: the 3D page differs from software in more than $limit pixels"
   done
+
+  # Vulkan: starlanelib's game again.
+  [ -x build/starlanevk-rustc ] || { echo "missing build/starlanevk-rustc" >&2; exit 1; }
+  rm -f "$O/starlane-vk.wav" "$O/starlane-sw.wav" "$O/starlane-vk2.wav"
+  build/starlane-rustc --run examples/starlane/play.txt --wav "$O/starlane-vk.wav" > "$O/starlane-sw.txt" || fail "starlane: exit status not 0"
+  [ ! -f "$O/starlane-vk.wav" ] || cp "$O/starlane-vk.wav" "$O/starlane-sw.wav"
+  build/starlanevk-rustc --run examples/starlane/play.txt --wav "$O/starlane-vk.wav" > "$O/starlanevk-rustc.txt" 2> "$O/starlanevk-rustc.txt.log" || fail "starlanevk: exit status not 0 (see $O/starlanevk-rustc.txt.log)"
+  build/starlanevk-rustc --run examples/starlane/play.txt --wav "$O/starlane-vk.wav" > "$O/starlanevk-again.txt" 2> "$O/starlanevk-again.txt.log" || true
+  cmp -s "$O/starlanevk-rustc.txt" "$O/starlanevk-again.txt" || fail "starlanevk: two runs differ"
+  [ "$(no_pixels "$O/starlane-sw.txt")" = "$(no_pixels "$O/starlanevk-rustc.txt")" ] || fail "starlanevk: its text is not starlane's"
+  cmp -s "$O/starlane-sw.wav" "$O/starlane-vk.wav" || fail "starlanevk: its sound is not starlane's"
+  echo "== starlanevk: $(tail -1 "$O/starlanevk-rustc.txt")"
 fi
 
 if [ $RATTLE_TOO = 1 ]; then
@@ -163,6 +176,14 @@ if [ $RATTLE_TOO = 1 ]; then
         echo "rollervk: $v text identical to roller's"
       else
         fail "rollervk: $v text differs from roller's"
+      fi
+      if [ $v = o3 ]; then TARGET=starlanevk bash tools/build-vk.sh -O3; sbin=build/starlanevk-o3
+      else TARGET=starlanevk bash tools/build-vk.sh; sbin=build/starlanevk; fi
+      "$sbin" --run examples/starlane/play.txt --wav "$O/starlane-vk.wav" > "$O/starlanevk-$v.txt" 2> "$O/starlanevk-$v.txt.log" || fail "starlanevk ($v): exit status not 0"
+      if [ "$(no_pixels "$O/starlane-sw.txt")" = "$(no_pixels "$O/starlanevk-$v.txt")" ]; then
+        echo "starlanevk: $v text identical to starlane's"
+      else
+        fail "starlanevk: $v text differs from starlane's"
       fi
     done
   fi

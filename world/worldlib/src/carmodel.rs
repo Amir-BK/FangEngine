@@ -1,6 +1,6 @@
 // carmodel - the cars of the ZombieGame JavaScript game (public/car-model.js, carParts) for three of its styles, sedan, pickup and
 // police, undamaged: the same boxes and wheels in the same order with the same numbers (tools/golden/cars.mjs compares them with the
-// original), and the fang mesh made of them. The damage states, the monster truck, the military pickup and the two-wheelers are not here.
+// original), and the fang mesh made of them. Beyond STYLES (3), Fang adds sports, suv, truck and ambulance on the same 180 x 90 footprint.
 //
 // Car-local units are game units: x forward, +y the driver's side, z up from the ground. A box is (length, width, height) at the
 // middle of its underside; a wheel is (radius, width) at its centre, with the axle along y. In the world, car-local y is turned by the
@@ -15,7 +15,12 @@ use fang::skin::SkinMesh;
 pub const SEDAN: u8 = 0;
 pub const PICKUP: u8 = 1;
 pub const POLICE: u8 = 2;
-pub const STYLES: usize = 3;
+pub const STYLES: usize = 3; // original ZombieGame styles checked by tools/golden/cars.mjs
+pub const SPORTS: u8 = 3;
+pub const SUV: u8 = 4;
+pub const TRUCK: u8 = 5;
+pub const AMBULANCE: u8 = 6;
+pub const ALL_STYLES: usize = 7;
 pub const PAINTS: usize = 8;
 
 pub const LENGTH: f64 = 180.0; // the footprint of every car (CAR in public/vehicles.js)
@@ -24,6 +29,30 @@ pub const WHEEL_X: f64 = 56.0; // the axles, from the middle of the car
 pub const WHEEL_Y: f64 = WIDTH / 2.0 - 4.0;
 pub const WHEEL_R: f64 = 15.0;
 pub const ROOF_TOP: f64 = 57.0; // the top of the roof slab: what a walker or an aeroplane meets
+
+// Top collision height of a vehicle style.
+pub fn roof_top(style: u8) -> f64 {
+    match style {
+        SPORTS => 50.0,
+        SUV => 62.0,
+        TRUCK => 74.0,
+        AMBULANCE => 72.0,
+        _ => ROOF_TOP,
+    }
+}
+
+pub fn style_name(style: u8) -> &'static str {
+    match style {
+        SEDAN => "SEDAN",
+        PICKUP => "PICKUP",
+        POLICE => "POLICE",
+        SPORTS => "SPORTS",
+        SUV => "SUV",
+        TRUCK => "TRUCK",
+        AMBULANCE => "AMBULANCE",
+        _ => "CAR",
+    }
+}
 
 pub const ROLE_BODY: u8 = 0;
 pub const ROLE_BED: u8 = 1;
@@ -35,6 +64,8 @@ pub const ROLE_TAIL: u8 = 6;
 pub const ROLE_BLUE: u8 = 7;
 pub const ROLE_RED: u8 = 8;
 pub const ROLE_INSIDE: u8 = 11; // (9 and 10 are the military pickup's post and gun in the original)
+pub const ROLE_WHITE: u8 = 12;
+pub const ROLE_DARK: u8 = 13;
 
 const L: f64 = LENGTH;
 const W: f64 = WIDTH;
@@ -231,8 +262,20 @@ fn tailgate(p: &mut Parts) {
     p.add(ROLE_BODY, 4.0, W - 4.0, 12.0, -86.0, 0.0, SILL);
 }
 
-// The pieces of one style (SEDAN, PICKUP or POLICE; anything else is a sedan), in the order of carParts.
+// The pieces of one style (SEDAN, PICKUP or POLICE use the exact ZombieGame layout; SPORTS, SUV, TRUCK and AMBULANCE are Fang's additions).
 pub fn car_parts(style: u8) -> Vec<CarBox> {
+    if style == SPORTS {
+        return sports_parts();
+    }
+    if style == SUV {
+        return suv_parts();
+    }
+    if style == TRUCK {
+        return truck_parts();
+    }
+    if style == AMBULANCE {
+        return ambulance_parts();
+    }
     let s = spec(style);
     let mut p = Parts { out: Vec::new(), part: 0 };
     core(&mut p, &s);
@@ -288,6 +331,176 @@ pub fn car_parts(style: u8) -> Vec<CarBox> {
     p.out
 }
 
+fn add_wheels_all(p: &mut Parts) {
+    for ex in SIDES {
+        for side in SIDES {
+            wheels(p, ex, side);
+            p.next();
+        }
+    }
+}
+
+fn sports_parts() -> Vec<CarBox> {
+    let mut p = Parts { out: Vec::new(), part: 0 };
+    let sill = SILL - 2.0; // 30
+    let roof = ROOF - 6.0; // 46
+    // Low wide body
+    p.add(ROLE_BODY, L - 4.0, W - 2.0, 20.0, 0.0, 0.0, sill - 20.0);
+    // Long low hood and short tail deck
+    p.add(ROLE_BODY, 64.0, W - 8.0, 3.0, 56.0, 0.0, sill);
+    p.add(ROLE_BODY, 28.0, W - 8.0, 3.0, -72.0, 0.0, sill);
+    // Twin racing stripes along hood, roof and tail
+    for side in SIDES {
+        p.add(ROLE_WHITE, 62.0, 7.0, 0.8, 56.0, side * 7.5, sill + 3.0);
+        p.add(ROLE_WHITE, 62.0, 7.0, 0.8, -14.0, side * 7.5, roof + 4.0);
+        p.add(ROLE_WHITE, 26.0, 7.0, 0.8, -72.0, side * 7.5, sill + 3.0);
+    }
+    // Swept low cabin
+    p.add(ROLE_GLASS, 64.0, W - 16.0, 16.0, -14.0, 0.0, sill);
+    p.add(ROLE_INSIDE, 48.0, W - 28.0, 12.0, -14.0, 0.0, sill);
+    p.add(ROLE_BODY, 62.0, W - 14.0, 4.0, -14.0, 0.0, roof);
+    // Dark front splitter and rear wing spoiler
+    p.add(ROLE_DARK, 8.0, W, 3.5, L / 2.0 - 2.0, 0.0, 8.5);
+    p.add(ROLE_DARK, 6.0, W, 5.0, -(L / 2.0 - 2.0), 0.0, 9.0);
+    for side in SIDES {
+        p.add(ROLE_DARK, 6.0, 3.5, 11.0, -76.0, side * 26.0, sill + 3.0);
+    }
+    p.add(ROLE_DARK, 16.0, W - 4.0, 3.0, -78.0, 0.0, sill + 13.5);
+    p.next();
+    for side in SIDES {
+        lamp(&mut p, false, side);
+        p.next();
+    }
+    for side in SIDES {
+        lamp(&mut p, true, side);
+        p.next();
+    }
+    add_wheels_all(&mut p);
+    p.out
+}
+
+fn suv_parts() -> Vec<CarBox> {
+    let mut p = Parts { out: Vec::new(), part: 0 };
+    let sill = SILL + 2.0; // 34
+    let roof = ROOF + 5.0; // 57
+    // Tall boxy lower body
+    p.add(ROLE_BODY, L - 4.0, W - 4.0, 22.0, 0.0, 0.0, sill - 22.0);
+    // Hood
+    p.add(ROLE_BODY, 50.0, W - 8.0, 4.0, 62.0, 0.0, sill);
+    // Full-length boxy cabin
+    p.add(ROLE_GLASS, 112.0, W - 14.0, 23.0, -20.0, 0.0, sill);
+    p.add(ROLE_INSIDE, 92.0, W - 26.0, 18.0, -20.0, 0.0, sill);
+    for x in [-74.0, -34.0, 6.0, 34.0] {
+        for side in SIDES {
+            p.add(ROLE_BODY, 5.0, 4.0, 23.0, x, side * (W / 2.0 - 7.5), sill);
+        }
+    }
+    p.add(ROLE_BODY, 116.0, W - 10.0, 5.0, -20.0, 0.0, roof);
+    // Tough dark bumpers + front bullbar
+    p.add(ROLE_DARK, 7.0, W, 9.0, L / 2.0 - 2.5, 0.0, 10.0);
+    p.add(ROLE_DARK, 7.0, W, 9.0, -(L / 2.0 - 2.5), 0.0, 10.0);
+    p.add(ROLE_DARK, 4.0, 50.0, 3.0, L / 2.0 + 1.0, 0.0, 28.0);
+    p.add(ROLE_DARK, 4.0, 50.0, 3.0, L / 2.0 + 1.0, 0.0, 20.0);
+    for side in SIDES {
+        p.add(ROLE_DARK, 4.0, 3.5, 16.0, L / 2.0 + 1.0, side * 16.0, 16.0);
+    }
+    // Roof luggage rack
+    for side in SIDES {
+        p.add(ROLE_DARK, 90.0, 3.0, 3.0, -26.0, side * 30.0, roof + 5.0);
+    }
+    for x in [-66.0, -40.0, -14.0, 12.0] {
+        p.add(ROLE_DARK, 3.0, 60.0, 2.5, x, 0.0, roof + 5.0);
+    }
+    // Rear-mounted spare tire box
+    p.add(ROLE_TIRE, 9.0, 28.0, 28.0, -(L / 2.0 + 1.0), 0.0, 22.0);
+    p.add(ROLE_CHROME, 10.0, 12.0, 12.0, -(L / 2.0 + 1.5), 0.0, 30.0);
+    p.next();
+    for side in SIDES {
+        lamp(&mut p, false, side);
+        p.next();
+    }
+    for side in SIDES {
+        lamp(&mut p, true, side);
+        p.next();
+    }
+    add_wheels_all(&mut p);
+    p.out
+}
+
+fn truck_parts() -> Vec<CarBox> {
+    let mut p = Parts { out: Vec::new(), part: 0 };
+    // Dark chassis rails & heavy bumpers
+    p.add(ROLE_DARK, L - 6.0, W - 16.0, 14.0, 0.0, 0.0, 10.0);
+    p.add(ROLE_DARK, 8.0, W, 9.0, L / 2.0 - 2.0, 0.0, 10.0);
+    p.add(ROLE_DARK, 8.0, W, 9.0, -(L / 2.0 - 2.0), 0.0, 10.0);
+    // Forward painted cab
+    p.add(ROLE_BODY, 64.0, W - 6.0, 22.0, 52.0, 0.0, 16.0);
+    p.add(ROLE_GLASS, 56.0, W - 12.0, 18.0, 54.0, 0.0, 38.0);
+    p.add(ROLE_INSIDE, 42.0, W - 24.0, 14.0, 52.0, 0.0, 38.0);
+    p.add(ROLE_BODY, 62.0, W - 10.0, 5.0, 52.0, 0.0, 55.0);
+    // Tall white rear cargo box
+    p.add(ROLE_WHITE, 102.0, W - 2.0, 50.0, -35.0, 0.0, 24.0);
+    p.add(ROLE_DARK, 4.0, W - 2.0, 4.0, -87.0, 0.0, 22.0);
+    for side in SIDES {
+        p.add(ROLE_RED, 6.0, 8.0, 3.0, -85.0, side * 34.0, 70.0);
+        p.add(ROLE_HEAD, 4.0, 8.0, 3.0, 14.0, side * 34.0, 70.0);
+    }
+    p.next();
+    for side in SIDES {
+        lamp(&mut p, false, side);
+        p.next();
+    }
+    for side in SIDES {
+        lamp(&mut p, true, side);
+        p.next();
+    }
+    add_wheels_all(&mut p);
+    p.out
+}
+
+fn ambulance_parts() -> Vec<CarBox> {
+    let mut p = Parts { out: Vec::new(), part: 0 };
+    // Dark frame & bumpers
+    p.add(ROLE_DARK, L - 6.0, W - 14.0, 14.0, 0.0, 0.0, 10.0);
+    p.add(ROLE_DARK, 7.0, W, 9.0, L / 2.0 - 2.0, 0.0, 10.0);
+    p.add(ROLE_DARK, 7.0, W, 9.0, -(L / 2.0 - 2.0), 0.0, 10.0);
+    // White forward cab
+    p.add(ROLE_WHITE, 64.0, W - 6.0, 22.0, 52.0, 0.0, 16.0);
+    p.add(ROLE_GLASS, 56.0, W - 12.0, 18.0, 54.0, 0.0, 38.0);
+    p.add(ROLE_INSIDE, 42.0, W - 24.0, 14.0, 52.0, 0.0, 38.0);
+    p.add(ROLE_WHITE, 62.0, W - 10.0, 5.0, 52.0, 0.0, 55.0);
+    // Tall white medical box
+    p.add(ROLE_WHITE, 100.0, W - 2.0, 48.0, -36.0, 0.0, 24.0);
+    // Red rescue stripe & crosses on both sides and rear
+    for side in SIDES {
+        p.add(ROLE_RED, 100.5, 2.0, 6.0, -36.0, side * (W / 2.0 - 1.0), 34.0);
+        p.add(ROLE_RED, 22.0, 2.5, 7.0, -36.0, side * (W / 2.0 - 0.8), 52.0);
+        p.add(ROLE_RED, 7.0, 2.5, 22.0, -36.0, side * (W / 2.0 - 0.8), 44.5);
+    }
+    p.add(ROLE_RED, 2.0, W - 2.0, 6.0, -86.5, 0.0, 34.0);
+    p.add(ROLE_RED, 2.5, 20.0, 6.0, -86.5, 0.0, 52.0);
+    p.add(ROLE_RED, 2.5, 6.0, 20.0, -86.5, 0.0, 45.0);
+    // Red & white roof lightbar on the cab
+    p.add(ROLE_RED, 10.0, 20.0, 6.0, 46.0, -14.0, 60.0);
+    p.add(ROLE_WHITE, 10.0, 8.0, 6.0, 46.0, 0.0, 60.0);
+    p.add(ROLE_RED, 10.0, 20.0, 6.0, 46.0, 14.0, 60.0);
+    // Rear upper red beacons
+    for side in SIDES {
+        p.add(ROLE_RED, 5.0, 10.0, 5.0, -85.0, side * 32.0, 67.0);
+    }
+    p.next();
+    for side in SIDES {
+        lamp(&mut p, false, side);
+        p.next();
+    }
+    for side in SIDES {
+        lamp(&mut p, true, side);
+        p.next();
+    }
+    add_wheels_all(&mut p);
+    p.out
+}
+
 // ---------------------------------------------------------------- the mesh
 
 pub const BONES: usize = 5; // the body and the four wheels (front left, front right, rear left, rear right, in carParts order)
@@ -317,9 +530,9 @@ pub fn paint_colour(paint: u8) -> Color {
     }
 }
 
-// The colour of a role on a car (PALETTE.car of the game; a police car is white whatever its paint; the bed is a shade darker).
+// The colour of a role on a car (PALETTE.car of the game; police and ambulance are white whatever their paint; the bed is a shade darker).
 fn role_colour(role: u8, style: u8, paint: u8) -> Color {
-    let body = if style == POLICE { Color::rgb(255, 255, 255) } else { paint_colour(paint) };
+    let body = if style == POLICE || style == AMBULANCE { Color::rgb(255, 255, 255) } else { paint_colour(paint) };
     match role {
         ROLE_BODY => body,
         ROLE_BED => body.scaled(0.84),
@@ -330,6 +543,8 @@ fn role_colour(role: u8, style: u8, paint: u8) -> Color {
         ROLE_TAIL => Color::rgb(217, 101, 90),
         ROLE_BLUE => Color::rgb(76, 116, 201),
         ROLE_RED => Color::rgb(204, 100, 100),
+        ROLE_WHITE => Color::rgb(240, 242, 246),
+        ROLE_DARK => Color::rgb(42, 44, 48),
         _ => Color::rgb(93, 88, 82),
     }
 }
@@ -423,7 +638,7 @@ pub fn car_mesh(style: u8, paint: u8) -> SkinMesh {
     for b in boxes.iter() {
         let col = role_colour(b.role, style, paint);
         m.mat = match b.role {
-            ROLE_BODY | ROLE_BED | ROLE_CHROME | ROLE_BLUE | ROLE_RED => MAT_ENAMEL,
+            ROLE_BODY | ROLE_BED | ROLE_CHROME | ROLE_BLUE | ROLE_RED | ROLE_WHITE => MAT_ENAMEL,
             ROLE_GLASS => MAT_GLASS,
             _ => MAT_PLAIN,
         };

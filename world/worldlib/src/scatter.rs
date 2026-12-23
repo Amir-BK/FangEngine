@@ -15,7 +15,7 @@ use fang::math::{cos, sin};
 use worldgen::biome::{DESERT, SWAMP};
 use worldgen::edits::{self, chunk_of, Place};
 use worldgen::hash::{js_round, roll, Seed};
-use worldgen::noise::smooth;
+use worldgen::noise::{smooth, vnoise2};
 use worldgen::roads::ROAD_HALF;
 use worldgen::terrain::Ctx;
 use worldgen::trees::{tree_style_of, TreeStyle, AUTUMN, LEAFY_BLOBS, PINE};
@@ -59,12 +59,17 @@ pub fn tree_chance(forest: bool, bi: i32) -> f64 {
     0.2
 }
 
-// The share of the spots that hold a saguaro (the desert's, which has no trees): a cell's roll 21 is below this.
-pub fn cactus_chance(bi: i32) -> f64 {
-    if bi == DESERT {
-        return 0.07;
+// The share of the spots that hold a saguaro (the desert's, which has no trees): a cell's roll 21 is below this. They stand in loose
+// groves some 50 m across with a few loners between, CACTUS_MOST in the middle of a grove and about 0.02 over a whole desert.
+pub const CACTUS_MOST: f64 = 0.07;
+const CACTUS_LONE: f64 = 0.003;
+const GROVE: f64 = 1600.0;
+pub fn cactus_chance(bi: i32, x: f64, y: f64) -> f64 {
+    if bi != DESERT {
+        return 0.0;
     }
-    0.0
+    let grove = smooth(((vnoise2(x / GROVE, y / GROVE, 80) - 0.5) / 0.35).max(0.0).min(1.0));
+    CACTUS_LONE + (CACTUS_MOST - CACTUS_LONE) * grove
 }
 
 // A saguaro's height, game units.
@@ -143,7 +148,7 @@ pub fn bush_spot(ctx: &Ctx, hn: &[f32; 121], obs: &[Obstacle], keep: &[[f64; 6]]
     let x = ((gx as f64) + 0.15 + 0.7 * roll(gx, gy, 52)) * 200.0;
     let y = ((gy as f64) + 0.15 + 0.7 * roll(gx, gy, 53)) * 200.0;
     let bi = spot_biome(&ctx.seed, x, y);
-    let p = if bi == DESERT { 0.02 } else if forest { 0.26 } else if bi == SWAMP { 0.16 } else { 0.09 };
+    let p = if bi == DESERT { 0.06 } else if forest { 0.26 } else if bi == SWAMP { 0.16 } else { 0.09 };
     if roll(gx, gy, 51) >= p || !may_stand(ctx.road_near(x, y), ctx.on_pad(x, y), ctx.air_clear(x, y, AIR_CLEAR)) {
         return None;
     }
@@ -328,11 +333,34 @@ fn draw_tree(b: &mut Batch, pal: &Pal, obs: &mut Vec<Obstacle>, wood: &mut Grove
     obs.push(tree);
 }
 
-// A saguaro `ch` high and `s` times as thick as a generated one.
-fn draw_cactus(b: &mut Batch, pal: &Pal, obs: &mut Vec<Obstacle>, lx: f64, ly: f64, h: f64, x: f64, y: f64, ch: f64, s: f64, detail: bool) {
+// The arms of a saguaro `ch` high: none on a young one, else up to three by the hash of its cell.
+fn cactus_arms(gx: i32, gy: i32, ch: f64) -> i32 {
+    let r = roll(gx, gy, 81);
+    if ch < 90.0 || r < 0.2 {
+        0
+    } else if r < 0.6 {
+        1
+    } else if r < 0.88 {
+        2
+    } else {
+        3
+    }
+}
+
+// A saguaro `ch` high and `s` times as thick as a generated one; the hash of (gx, gy) shapes its arms.
+fn draw_cactus(b: &mut Batch, pal: &Pal, obs: &mut Vec<Obstacle>, lx: f64, ly: f64, h: f64, x: f64, y: f64, ch: f64, s: f64, gx: i32, gy: i32, detail: bool) {
     prism(b, lx, ly, h - 3.0, 9.0 * s, ch, 5, true, pal.saguaro);
     if detail {
-        prism(b, lx + 16.0 * s, ly + 4.0 * s, h + ch * 0.35, 5.5 * s, ch * 0.4, 4, true, pal.saguaro);
+        let turn = 6.283 * roll(gx, gy, 82);
+        for k in 0..cactus_arms(gx, gy, ch) {
+            // round the trunk by a third of a turn and a bit, each from its own height; a short stub joins it to the trunk
+            let a = (turn + (k as f64) * (1.9 + 0.5 * roll(gx, gy, 83))) as f32;
+            let (dx, dy) = ((cos(a) as f64) * s, (sin(a) as f64) * s);
+            let from = h + ch * (0.25 + 0.2 * roll(gx, gy, 84 + k));
+            let long = ch * (0.2 + 0.2 * roll(gx, gy, 87 + k));
+            prism(b, lx + 10.0 * dx, ly + 10.0 * dy, from, 4.5 * s, 9.0 * s, 4, true, pal.saguaro);
+            prism(b, lx + 16.5 * dx, ly + 16.5 * dy, from, 5.5 * s, long, 4, true, pal.saguaro);
+        }
         obs.push(Obstacle::circle(KIND_TRUNK, x, y, 9.0 * s, h - 3.0, h + ch));
     }
 }
@@ -381,7 +409,7 @@ pub fn draw_placed(b: &mut Batch, pal: &Pal, hn: &[f32; 121], obs: &mut Vec<Obst
     if p.kind == edits::ROCK {
         draw_rock(b, pal, hn, obs, lx, ly, h, p.x, p.y, (18.0 + 40.0 * roll(gx, gy, 24)) * p.size, gx, gy, detail);
     } else if p.variant == edits::TREE_CACTUS {
-        draw_cactus(b, pal, obs, lx, ly, h, p.x, p.y, cactus_height(gx, gy) * p.size, p.size, detail);
+        draw_cactus(b, pal, obs, lx, ly, h, p.x, p.y, cactus_height(gx, gy) * p.size, p.size, gx, gy, detail);
     } else {
         let (ts, swamp, _, gx, gy) = placed_tree(p.variant, p.x, p.y, hs, p.size);
         let ts = grove::raised(pal, ts, p.x, p.y, hs);
@@ -422,7 +450,7 @@ pub fn add_scatter(b: &mut Batch, ctx: &Ctx, pal: &Pal, hn: &[f32; 121], obs: &m
             let bi = spot_biome(&ctx.seed, x, y);
             let tree_p = grove::chance(pal, forest, bi);
             let mut rock_p = 0.05;
-            let cactus_p = cactus_chance(bi);
+            let cactus_p = cactus_chance(bi, x, y);
             if bi == DESERT {
                 rock_p = 0.09;
             } else if bi == SWAMP {
@@ -469,7 +497,7 @@ pub fn add_scatter(b: &mut Batch, ctx: &Ctx, pal: &Pal, hn: &[f32; 121], obs: &m
                 let th = if swamp { ts.height * 1.15 } else { ts.height };
                 draw_tree(b, pal, obs, wood, lx, ly, h, x, y, &ts, swamp, th, gx, gy, detail);
             } else if is_cactus {
-                draw_cactus(b, pal, obs, lx, ly, h, x, y, cactus_height(gx, gy), 1.0, detail);
+                draw_cactus(b, pal, obs, lx, ly, h, x, y, cactus_height(gx, gy), 1.0, gx, gy, detail);
             } else {
                 draw_rock(b, pal, hn, obs, lx, ly, h, x, y, 18.0 + 40.0 * roll(gx, gy, 24), gx, gy, detail);
             }

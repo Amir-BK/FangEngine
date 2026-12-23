@@ -3,6 +3,7 @@
 use worldgen::biome::field_weights;
 use worldgen::colour::Look;
 use worldgen::edits;
+use worldgen::hash::Seed;
 use worldlib::chunk::Chunk;
 use worldlib::farforest::{build_tile, TreeInst, SPAN_GU, TILE_GU};
 use worldlib::farmap::FarBaker;
@@ -180,7 +181,7 @@ fn tile(t: &mut Tally, w: &mut World, look: &Look, baker: &FarBaker, tx: i32, ty
 }
 
 // The first point, ring by ring round the start, with nothing but desert across a tile.
-fn desert(sh: u32) -> (f64, f64) {
+fn desert(seed: &Seed) -> (f64, f64) {
     for ring in 1..600 {
         for k in 0..32 {
             let a = (k as f64) * 0.19634954084936207;
@@ -192,7 +193,7 @@ fn desert(sh: u32) -> (f64, f64) {
             for c in 0..5 {
                 let px = (tx + if c == 1 || c == 3 { 1.0 } else if c == 4 { 0.5 } else { 0.0 }) * TILE_GU;
                 let py = (ty + if c == 2 || c == 3 { 1.0 } else if c == 4 { 0.5 } else { 0.0 }) * TILE_GU;
-                all = all && field_weights(sh, px, py).desert >= 1.0;
+                all = all && field_weights(seed, px, py).desert >= 1.0;
             }
             if all {
                 return ((tx + 0.5) * TILE_GU, (ty + 0.5) * TILE_GU);
@@ -319,7 +320,7 @@ pub fn run(t: &mut Tally) {
     w.set_edits(edits::Edits::none());
     baker.bake_now(&w.pal, &seed, 4000.0, -4000.0);
     tile(t, &mut w, &look, &baker, 0, -1, "start town");
-    let d = desert(seed.sh);
+    let d = desert(&seed);
     let (tx, ty) = ((d.0 / TILE_GU).floor() as i32, (d.1 / TILE_GU).floor() as i32);
     baker.bake_now(&w.pal, &seed, d.0, d.1);
     tile(t, &mut w, &look, &baker, tx, ty, "desert");

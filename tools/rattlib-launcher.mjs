@@ -36,8 +36,9 @@ const WORLD_VARIANTS = [
   { name: 'survival-fast', base: ['survive'], env: { FANG_DAY: '10' }, summary: 'Survival with a whole day in 10 minutes' },
   { name: 'world-flight', base: ['fly'], env: { FANG_VK_LOOK: '1', FANG_VK_CLOUDS: '1', FANG_TRAFFIC: '4' }, summary: 'Flight: starts between the An-2 and the helicopter (F boards the nearer), air traffic' },
   { name: 'world-helicopter', base: ['fly'], env: { FANG_VK_LOOK: '1', FANG_VK_CLOUDS: '1', FANG_TRAFFIC: '4', FANG_CMD: 'heli' }, summary: 'Flight from beside the helicopter (Shift climbs, Ctrl descends, B hovers)' },
-  { name: 'world-sandbox', base: ['survive'], env: { FANG_SURVIVAL: '0', FANG_VK_BIRDS: '2048' }, summary: 'The world without the survival game: full look, cars, houses, birds' },
-  { name: 'world-drive', base: ['survive'], env: { FANG_SURVIVAL: '0', FANG_VK_BIRDS: '2048', FANG_ORGANIC: '1' }, summary: 'The same with organic towns, for driving (F1: tp car)' },
+  { name: 'world-sandbox', base: ['world'], summary: 'The world without the survival game: full look, cars, houses, birds' },
+  { name: 'world-drive', base: ['drive'], summary: 'The same with organic towns, for driving (F1: car sports, truck, ambulance ...)' },
+  { name: 'world-onslaught', base: ['onslaught'], summary: 'The zombie horde (O ends it and begins again)' },
   { name: 'survival-browser', env: { FANG_SURVIVAL: '1', FANG_CARS: '1', FANG_HOUSES: '1' }, summary: 'Survival in the software renderer, at http://localhost:8787' },
   { name: 'world-browser', env: { FANG_CARS: '1', FANG_HOUSES: '1' }, summary: 'The world in the software renderer, at http://localhost:8787' },
 ];
