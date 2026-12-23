@@ -69,7 +69,7 @@ fn main() {
     let name = worldlib::game::SEEDS[0]; // the game's first seed
     let mut world = World::new(name);
     world.set_relief(true);
-    // with the word `forest`: the tall branching trees of FANG_VK_FOREST=1 (worldlib's grove.rs) in place of the plain ones
+    // with the word `forest`: the tall branching trees of the richer look (worldlib's grove.rs) in place of the plain ones
     if std::env::args().any(|a| a == "forest") {
         world.set_rich(true);
         world.set_forest(true);

@@ -56,7 +56,7 @@ for v in dev o3; do
   fi
 done
 grep -q '^ALL PASS$' "$O/check-relief-rustc.txt" || status=1
-# and among the tall branching trees (`aircheck relief forest`, FANG_VK_FOREST=1 in worldvk): the climb-outs and approaches are clear
+# and among the tall branching trees (`aircheck relief forest`, worldvk's with the richer look): the climb-outs and approaches are clear
 build/aircheck-rustc relief forest > "$O/check-forest-rustc.txt" & build/aircheck-o3 relief forest > "$O/check-forest-o3.txt" & wait
 echo "== forest: $(tail -1 "$O/check-forest-rustc.txt")"
 grep '^FAIL' "$O/check-forest-rustc.txt" || true

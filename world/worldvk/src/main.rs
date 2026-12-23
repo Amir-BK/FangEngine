@@ -640,7 +640,7 @@ struct Scene {
     figures: figures::Figures,
     range: u8,            // FANG_VK_RANGE: this frame shows distance, 1 in black, 2 in white (0: the usual picture)
     plants: Option<plants::PlantField>, // ground cover and leaf sprays (the richer look), made at the first frame
-    groves: Option<groves::Groves>,     // the branching trees (FANG_VK_FOREST=1 with the richer look), made at the first frame
+    groves: Option<groves::Groves>,     // the branching trees (with the richer look, unless FANG_VK_FOREST=0), made at the first frame
     day: daylight::Daylight,            // the time of day (the richer look)
     weather: weather::Weather,          // what the weather looks like
     cloud_time: f64,      // seconds of game time (the sum of the frames' dt): the wind of the clouds (FANG_VK_CLOUDS)
@@ -1218,7 +1218,7 @@ fn new_game(host_streams: bool, settings: Option<&settings::Settings>) -> Game {
     };
     if look_on {
         game.world.set_rich(true); // the richer look: smooth ground and houses with eaves, framed windows and chimneys
-        game.world.set_forest(env_on("FANG_VK_FOREST")); // tall branching trees (groves.rs), docs/design/forest.md
+        game.world.set_forest(!env_off("FANG_VK_FOREST")); // tall branching trees (groves.rs, docs/design/forest.md); FANG_VK_FOREST=0: the small plain ones
         game.ch.set_rich(true); // ... and dressed figures
         game.onslaught.set_rich(true);
     }

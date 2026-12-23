@@ -1,9 +1,9 @@
 # Forests of branching trees
 
-`FANG_VK_FOREST=1` (needs `FANG_VK_LOOK=1`; off by default, and then every frame is what it was). Trees get real branches, thousands of
+Part of the richer look (`FANG_VK_LOOK=1`); `FANG_VK_FOREST=0` brings back its small plain trees, and then every frame is what it was. Trees get real branches, thousands of
 leaves and their natural size: 12 to 20 m in a forest, where the plain ones are 4 to 6.5 m. The branching follows EZ-Tree
 (github.com/dgreenheck/ez-tree, MIT, Copyright (c) 2024 Daniel Greenheck; the licence is in `THIRD-PARTY-NOTICES.md`), written again for Fang. None
-of its textures are used. To see it: `tools\fly.cmd "FANG_VK_LOOK=1" "FANG_VK_FOREST=1"`, then for instance `tp 1862500 28500` in the console (F1).
+of its textures are used. To see it: `tools\fly.cmd "FANG_VK_LOOK=1"`, then for instance `tp 1862500 28500` in the console (F1).
 
 ## One mesh a variant, drawn many times
 
