@@ -12,7 +12,8 @@ set FANG_REPORT=1
 :args
 shift
 if "%~1"=="" goto run
-set "%~1"
+rem PowerShell drops the quotes, and cmd then splits NAME=value at the = sign: take the next word as the value
+for /f "tokens=1* delims==" %%a in ("%~1") do if "%%b"=="" (set "%~1=%~2" & shift) else set "%~1"
 goto args
 :run
 "build\%GAME%.exe" --window
