@@ -10,5 +10,6 @@ pub mod math;
 pub mod mesh;
 pub mod pad;
 pub mod render;
+pub mod reports;
 pub mod rng;
 pub mod skin;

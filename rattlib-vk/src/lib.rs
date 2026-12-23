@@ -6,7 +6,9 @@
 //
 // In a window: the frame keeps the program's size and is scaled to the window; Escape closes it; mouse motion arrives while the
 // right button is held. FANG_VK_HEADLESS=1 makes a window that is never shown and FANG_VK_FRAMES=N ends after N frames: both
-// are for trying the window path where nothing may appear on the desktop.
+// are for trying the window path where nothing may appear on the desktop. FANG_VK_TYPE=TEXT types there, a character a frame: ~ is F8,
+// | Enter; FANG_VK_REPORT_AT=X,Y puts the pointer of a report,
+// FANG_VK_REPORT_FORM=FILE.png keeps a picture of its form.
 //
 // Sound: a window opens the default device (fangsound, which names its switches: FANG_SOUND=0, FANG_SOUND_VOLUME, FANG_SOUND_LOG);
 // a hidden window sends it silence. On Windows a program started with no argument opens its window, so that a double click plays.
@@ -20,8 +22,9 @@ use fang::math::tan;
 use fang::pad::{Pad, PadKeys, GAME, GAME_LOOK};
 use fangvk::gpu::{Environment, Gpu, PictureVertex, WindowTarget};
 use fangvk::mesh::{push_ribbon, Vertex};
+use fangvk::typing;
 use fangvk::window::Window;
-use rattlib::backend::Backend;
+use rattlib::backend::{Backend, Waiting};
 use rattlib::geom::{self, Segment, Span, TexTri, Tri};
 use rattlib::image::{sprite_map, tinted};
 use rattlib::list::{Assets, Cmd, DrawList, Kind};
@@ -63,6 +66,11 @@ pub struct VkBackend {
     last: Instant,
     frames: u64,
     max_frames: u64, // 0: until the window is closed
+    asked: bool,     // F8 was pressed
+    held_escape: bool, // the Escape that closed a report is still down: it does not end the program
+    waiting: bool, // a report's form is open
+    cursor: (i32, i32),
+    to_type: Vec<char>, // FANG_VK_TYPE, the last first
     told: bool,      // the overlay was too small once, and that was said
     verts: Vec<Vertex>,
     tris: Vec<Tri>,
@@ -93,6 +101,11 @@ impl VkBackend {
             last: Instant::now(),
             frames: 0,
             max_frames: 0,
+            asked: false,
+            held_escape: false,
+            waiting: false,
+            cursor: (0, 0),
+            to_type: Vec::new(),
             told: false,
             verts: Vec::new(),
             tris: Vec::new(),
@@ -377,6 +390,9 @@ impl Backend for VkBackend {
             };
         }
         let window = if hidden { Window::open_unmapped(title, width, height)? } else { Window::open(title, width, height)? };
+        if hidden {
+            self.to_type = std::env::var("FANG_VK_TYPE").unwrap_or(String::new()).chars().rev().collect();
+        }
         let target = WindowTarget { connection: window.connection(), window: window.id() as usize };
         let gpu = Gpu::new_windowed(width, height, &target, true, false)?;
         self.window = Some(window);
@@ -401,7 +417,13 @@ impl Backend for VkBackend {
             gpu.note_window_size(w, h);
         }
         let keys = window.keys();
-        if window.closed() || keys & KEY_ESCAPE != 0 || (self.max_frames > 0 && self.frames >= self.max_frames) {
+        self.waiting = false;
+        self.asked = window.take_typed().contains(typing::REPORT);
+        if self.frames > 0 && self.to_type.last().is_some() {
+            self.asked = self.asked || self.to_type.pop() == Some('~');
+        }
+        self.held_escape = self.held_escape && keys & KEY_ESCAPE != 0;
+        if window.closed() || (keys & KEY_ESCAPE != 0 && !self.held_escape) || (self.max_frames > 0 && self.frames >= self.max_frames) {
             return Ok(None);
         }
         gpu.sync_window()?;
@@ -434,10 +456,68 @@ impl Backend for VkBackend {
             self.told = true;
             eprintln!("rattlib-vk: a frame has more 2D than the window's overlay takes ({} rectangles of {}); the rest is not shown", self.patches.len(), MAX_RECTS);
         }
+        let form = if self.waiting { std::env::var("FANG_VK_REPORT_FORM").ok() } else { None };
+        let mut fb = Framebuffer::new(if form.is_some() { self.width } else { 1 }, if form.is_some() { self.height } else { 1 });
         match self.gpu.as_mut() {
-            Some(gpu) => gpu.end_frame_present(None),
+            Some(gpu) => gpu.end_frame_present(if form.is_some() { Some(&mut fb) } else { None })?,
+            None => return Err("Vulkan: no window".to_string()),
+        }
+        match form {
+            Some(file) => std::fs::write(file, rattlib::png::encode(&fb)).map_err(|e| format!("FANG_VK_REPORT_FORM: {}", e)),
+            None => Ok(()),
+        }
+    }
+
+    fn present_kept(&mut self, list: &DrawList, assets: &Assets, fb: &mut Framebuffer) -> Result<(), String> {
+        self.record(list, assets)?;
+        match self.gpu.as_mut() {
+            Some(gpu) => gpu.end_frame_present(Some(fb)),
             None => Err("Vulkan: no window".to_string()),
         }
+    }
+
+    fn report_key(&mut self) -> bool {
+        let asked = self.asked;
+        self.asked = false;
+        if let Some(w) = self.window.as_ref() {
+            if asked {
+                self.cursor = w.cursor();
+            }
+        }
+        asked
+    }
+
+    fn wait(&mut self) -> Result<Option<Waiting>, String> {
+        let (window, gpu) = match (self.window.as_mut(), self.gpu.as_mut()) {
+            (Some(w), Some(g)) => (w, g),
+            _ => return Ok(None),
+        };
+        window.poll()?;
+        if window.take_resized() {
+            let (w, h) = window.size();
+            gpu.note_window_size(w, h);
+        }
+        gpu.sync_window()?;
+        window.take_mouse(); // the program does not turn by it afterwards
+        let mut typed = window.take_typed();
+        if let Some(c) = self.to_type.pop() {
+            typed.push(if c == '|' { typing::ENTER } else { c });
+        }
+        let now = window.cursor();
+        let moved = now != self.cursor;
+        self.cursor = now;
+        let mut cursor = if moved { Some(gpu.window_to_frame(now.0, now.1)) } else { None };
+        if let Ok(v) = std::env::var("FANG_VK_REPORT_AT") {
+            if let Some((x, y)) = v.split_once(',') {
+                cursor = Some((x.parse::<i32>().unwrap_or(0), y.parse::<i32>().unwrap_or(0)));
+            }
+        }
+        let escape = window.keys() & KEY_ESCAPE != 0;
+        self.held_escape = escape;
+        self.waiting = !typed.contains(typing::ENTER); // then the next picture is the program's
+        self.last = Instant::now(); // the program's time stood still
+        typed.retain(|c| c == typing::ENTER || c == typing::BACKSPACE || (c >= ' ' && c != typing::CONSOLE));
+        Ok(Some(Waiting { typed: typed, cursor: cursor, escape: escape, closed: window.closed() }))
     }
 
     fn sound_wanted(&mut self) -> Option<usize> {

@@ -164,7 +164,7 @@ impl Recorder {
             }
         };
         let mut head = String::from("tape 1\n");
-        head.push_str(&format!("build {}\n", build()));
+        head.push_str(&format!("build {}\n", fang::reports::build()));
         head.push_str(&format!("settings {}\n", settings));
         for i in 0..SWITCHES.len() {
             if let Ok(v) = std::env::var(SWITCHES[i]) {
@@ -296,13 +296,6 @@ impl Recorder {
         self.write();
         eprintln!("worldvk: tape: {} frames recorded, in {} us altogether, at most {} us in a frame", self.frames, self.cost_us, self.worst_us);
     }
-}
-
-// What the build scripts wrote beside the program: the commit.
-pub fn build() -> String {
-    let program = std::env::args().next().unwrap_or(String::new());
-    let text = std::fs::read_to_string(format!("{}.build", program.trim_end_matches(".exe"))).unwrap_or(String::from("unknown"));
-    text.lines().next().unwrap_or("unknown").to_string()
 }
 
 fn every() -> u64 {

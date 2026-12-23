@@ -13,6 +13,7 @@ use std::time::Instant;
 use fang::color::Color;
 use fang::frame::Framebuffer;
 use fang::host::KEY_ESCAPE;
+use fang::reports::{self, Session};
 use fangvk::gpu::Gpu;
 use fangvk::typing;
 use fangvk::window::Window;
@@ -24,7 +25,7 @@ use crate::menu::Menu;
 use crate::settings::Settings;
 use crate::frames::Frame;
 use crate::screen::Screen;
-use crate::tape::{self, Recorder};
+use crate::tape::Recorder;
 use crate::{fail, write_ppm, Rates, Scene};
 
 const KEPT: usize = 600; // frames whose times a report has
@@ -36,65 +37,22 @@ const GREY: Color = Color { r: 200, g: 200, b: 200 };
 const DARK: Color = Color { r: 16, g: 16, b: 16 };
 
 pub struct Reports {
-    folder: String,
-    session: String, // S12
+    session: Session,
     pub taped: bool, // the session's tape is good so far
-    keep: bool,      // a report was filed or tried: the tape stays
     times: Vec<Frame>, // a ring
     at: usize,
     note: String,
     noted: Option<Instant>,
 }
 
-// Makes FOLDER/<letter><n> with the first free number after the highest there is. Making the folder is what takes the number.
-fn take(folder: &str, letter: char) -> Result<String, String> {
-    let why = |e: std::io::Error| format!("cannot make a folder in {}: {}", folder, e);
-    std::fs::create_dir_all(folder).map_err(why)?;
-    let mut top: u64 = 0;
-    for entry in std::fs::read_dir(folder).map_err(why)? {
-        if let Ok(e) = entry {
-            let name = e.file_name().to_string_lossy().to_string();
-            if let Some(n) = name.strip_prefix(letter) {
-                top = top.max(n.parse::<u64>().unwrap_or(0).min(999_999_999));
-            }
-        }
-    }
-    let mut last = String::new();
-    for i in 1..100 {
-        let name = format!("{}{}", letter, top + i);
-        match std::fs::create_dir(format!("{}/{}", folder, name)) {
-            Ok(()) => return Ok(name),
-            Err(e) => last = why(e),
-        }
-    }
-    Err(last)
-}
-
-fn place() -> Option<String> {
-    if let Ok(f) = std::env::var("FANG_REPORTS") {
-        if f.len() > 0 {
-            return Some(f);
-        }
-    }
-    let home = std::env::var("USERPROFILE").or(std::env::var("HOME")).ok()?;
-    Some(format!("{}/FangReports", home))
-}
-
 impl Reports {
     // None without FANG_REPORT=1, or when the folder cannot be made (said on stderr; the game goes on without).
     pub fn from_env() -> Option<Reports> {
-        if std::env::var("FANG_REPORT").map_or(true, |v| v != "1") {
+        if !reports::wanted() {
             return None;
         }
-        let folder = match place() {
-            Some(f) => f,
-            None => {
-                eprintln!("worldvk: report: no folder: neither FANG_REPORTS nor a home is set");
-                return None;
-            }
-        };
-        match take(&format!("{}/sessions", folder), 'S') {
-            Ok(session) => Some(Reports { folder: folder, session: session, taped: true, keep: false, times: Vec::with_capacity(KEPT), at: 0, note: String::new(), noted: None }),
+        match reports::place().and_then(|f| Session::open(&f)) {
+            Ok(session) => Some(Reports { session: session, taped: true, times: Vec::with_capacity(KEPT), at: 0, note: String::new(), noted: None }),
             Err(e) => {
                 eprintln!("worldvk: report: {}", e);
                 None
@@ -103,7 +61,7 @@ impl Reports {
     }
 
     pub fn tape(&self) -> String {
-        format!("{}/sessions/{}/tape", self.folder, self.session)
+        self.session.tape()
     }
 
     pub fn frame(&mut self, f: &Frame) {
@@ -118,43 +76,10 @@ impl Reports {
         }
     }
 
-    // The session has ended as it should (its tape is closed): without a report it leaves nothing, but for the copy FANG_TAPE=FILE asks for.
     pub fn close(&self) {
-        let tape = self.tape();
-        if let Ok(to) = std::env::var("FANG_TAPE") {
-            if to.len() > 0 {
-                let copied = match std::fs::read(&tape) {
-                    Ok(b) => std::fs::write(&to, b),
-                    Err(e) => Err(e),
-                };
-                if let Err(e) = copied {
-                    eprintln!("worldvk: report: {} is not copied to {}: {}", tape, to, e);
-                    return;
-                }
-            }
+        if let Err(e) = self.session.close() {
+            eprintln!("worldvk: report: {}", e);
         }
-        if !self.keep && !self.named() {
-            let _ = std::fs::remove_file(&tape);
-            let _ = std::fs::remove_dir(format!("{}/sessions/{}", self.folder, self.session));
-        }
-    }
-
-    // Is there a report on this session by another way (report.sh new, while the game runs)?
-    fn named(&self) -> bool {
-        let line = format!("session {}", self.session);
-        let entries = match std::fs::read_dir(&self.folder) {
-            Ok(e) => e,
-            Err(_) => return true,
-        };
-        for entry in entries {
-            if let Ok(e) = entry {
-                let text = std::fs::read_to_string(format!("{}/{}/report.txt", self.folder, e.file_name().to_string_lossy())).unwrap_or(String::new());
-                if text.lines().any(|l| l.trim_end() == line) {
-                    return true;
-                }
-            }
-        }
-        false
     }
 
     // F8. The game stands still in here: `frames` have been played, the last one is on the screen. `keys`: what a run without a person types.
@@ -257,10 +182,8 @@ impl Reports {
     }
 
     fn write(&mut self, game: &Game, picture: &Framebuffer, frames: u64, text: &str, at: (i32, i32), thing: &str) -> Result<String, String> {
-        self.keep = true;
-        let name = take(&self.folder, 'R')?;
-        let dir = format!("{}/{}", self.folder, name);
-        let mut s = format!("report 1\ntext {}\nsession {}\nframe {}\nseconds {:.2}\nbuild {}\n", text, self.session, frames, game.seconds, tape::build());
+        let name = self.session.begin()?;
+        let mut s = format!("report 1\ntext {}\nsession {}\nframe {}\nseconds {:.2}\nbuild {}\n", text, self.session.name, frames, game.seconds, reports::build());
         s.push_str(&format!("pointer {} {} of {} {}\n", at.0, at.1, picture.width, picture.height));
         if thing.len() > 0 {
             s.push_str(&format!("thing {}\n", thing));
@@ -271,10 +194,8 @@ impl Reports {
             None => s.push_str(&format!("player x={:.1} y={:.1} z={:.1}\n", x, y, game.cam.alt)),
         }
         s.push_str(&self.lines());
-        write_ppm(&format!("{}/picture.ppm", dir), picture)?;
-        // last, and what the tools look for: a folder with it is whole
-        let part = format!("{}/report.part", dir);
-        std::fs::write(&part, s).and_then(|_| std::fs::rename(&part, format!("{}/report.txt", dir))).map_err(|e| format!("cannot write in {}: {}", dir, e))?;
+        write_ppm(&self.session.beside(&name, "picture.ppm"), picture)?;
+        self.session.finish(&name, &s)?;
         Ok(name)
     }
 
@@ -285,14 +206,8 @@ impl Reports {
         }
         let mut sorted = self.times.clone();
         sorted.sort_by(|a, b| b.ms.total_cmp(&a.ms));
-        let mut sum = 0.0;
-        let mut over = (0, 0);
-        for f in sorted.iter() {
-            sum += f.ms;
-            over.0 += if f.ms > 16.0 { 1 } else { 0 };
-            over.1 += if f.ms > 33.0 { 1 } else { 0 };
-        }
-        let mut s = format!("times frames={} mean={:.1} worst={:.1} over16={} over33={}\n", sorted.len(), sum / (sorted.len() as f64), sorted[0].ms, over.0, over.1);
+        let ms: Vec<f64> = sorted.iter().map(|f| f.ms).collect();
+        let mut s = reports::times(&ms);
         for f in sorted.iter().take(SLOWEST) {
             // the frame's number as on the tape: from 1
             s.push_str(&format!("slow frame={} ms={:.1} game={} sim={} stream={} upload={} record={} wait={} present={} built={}\n", f.frame + 1, f.ms, f.game, f.sim, f.stream, f.upload, f.record, f.wait, f.present, f.built));
