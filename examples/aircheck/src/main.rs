@@ -10,18 +10,24 @@
 //   `aircheck relief session X Y KEYS` is a tool, not a check: it plays a key list (T Shift, Q, E, S Space, U up, D down, X, C Ctrl, R flaps; 0 nothing; ":" seconds) from the
 //   airfield nearest game point (X, Y) and prints where the plane is (runway frame) twice a second, for writing the scripts of the taxi pictures.
 // Every number is printed as an integer or a fixed-point text built by hand (no float formatting), so the text is the same from every build;
-// tools/check-air.sh compares them. Exit status 1 if anything fails.
+// tools/check-air.sh compares them. Exit status 1 if anything fails. It also checks that the richer look's ground normals and colours agree
+// across chunk borders.
 
 use fang::host::{Input, KEY_B, KEY_CTRL, KEY_UP, KEY_E, KEY_F, KEY_FIRE, KEY_G, KEY_Q, KEY_RESTART, KEY_THRUST};
 use fang::math::{Vec3, PI};
+use fang::batch::Batch;
 use flightlib::model::{Controls, Crash, Plane};
 use worldgen::airfield::{HALF_LEN, HALF_WID};
 use worldgen::airfield::Airfield;
 use worldgen::hash::Seed;
+use worldgen::colour::Look;
 use worldgen::relief;
+use worldgen::roads::{town_at, OMT_F};
 use worldgen::terrain::{Cache, Ctx};
 use worldlib::flight::{Flight, WorldGround, GU};
+use worldlib::chunk;
 use worldlib::game::Game;
+use worldlib::gfx::Pal;
 
 const DT: f32 = 1.0 / 60.0;
 const SEEDS: usize = 6;
@@ -937,6 +943,138 @@ fn key_of(c: char) -> u64 {
     }
 }
 
+// ---------------------------------------------------------------- the richer look: ground normals and colours across chunk borders
+// Chunks are built as the richer look builds them, in blocks of 3 x 3 round airfields, towns (roads and houses), open country and, with the
+// mountain layer, ranges, for three seeds, with grid and with organic towns. Every ground node on an east or south border has its own normal and
+// colour in both chunks, and they must agree. Both sides compute them from the same heights rounded to f32, so no difference is expected: the
+// normals are allowed 0.00001 per component (far less than one shade of light), the colours nothing.
+struct Edges {
+    borders: i32,
+    nodes: i32,
+    bad_normals: i32,
+    bad_colours: i32,
+    worst_normal: f32,
+    worst_colour: i32,
+}
+
+fn edge_node(a: &Batch, b: &Batch, i: usize, j: usize, acc: &mut Edges) {
+    let na = a.smooth_normals[i];
+    let nb = b.smooth_normals[j];
+    let dn = (na.x - nb.x).abs().max((na.y - nb.y).abs()).max((na.z - nb.z).abs());
+    let ca = a.smooth_colors[i];
+    let cb = b.smooth_colors[j];
+    let dc = (ca.r as i32 - cb.r as i32).abs().max((ca.g as i32 - cb.g as i32).abs()).max((ca.b as i32 - cb.b as i32).abs());
+    acc.nodes += 1;
+    if dn > 0.00001 {
+        acc.bad_normals += 1;
+    }
+    if dc > 0 {
+        acc.bad_colours += 1;
+    }
+    acc.worst_normal = acc.worst_normal.max(dn);
+    acc.worst_colour = acc.worst_colour.max(dc);
+}
+
+fn edge_block(seed: &Seed, cache: &mut Cache, look: &Look, pal: &Pal, cx: i32, cy: i32, acc: &mut Edges) {
+    let mut block: Vec<Batch> = Vec::new();
+    for j in 0..3 {
+        for i in 0..3 {
+            block.push(chunk::build(seed, cache, look, pal, cx - 1 + i, cy - 1 + j, true).land);
+        }
+    }
+    for j in 0..3 {
+        for i in 0..3 {
+            let at = j * 3 + i;
+            // the ground's 121 nodes are the first vertices, row by row
+            if i < 2 {
+                for k in 0..11 {
+                    edge_node(&block[at], &block[at + 1], k * 11 + 10, k * 11, acc);
+                }
+                acc.borders += 1;
+            }
+            if j < 2 {
+                for k in 0..11 {
+                    edge_node(&block[at], &block[at + 3], 110 + k, k, acc);
+                }
+                acc.borders += 1;
+            }
+        }
+    }
+}
+
+fn check_smooth_edges(r: &mut Report) {
+    let look = Look::new();
+    let mut pal = Pal::new();
+    pal.rich = true;
+    let names = ["dead-signal", "ashfall", "mirelands"];
+    let mut acc = Edges { borders: 0, nodes: 0, bad_normals: 0, bad_colours: 0, worst_normal: 0.0, worst_colour: 0 };
+    let mut airfields = 0;
+    let mut towns = 0;
+    for n in 0..names.len() {
+        for o in 0..2 {
+            let mut seed = Seed::new(names[n]);
+            seed.relief = relief_on();
+            seed.civic = true;
+            let mut cache = Cache::new();
+            cache.towns.organic = o == 1;
+            cache.air.on = true;
+            let mut spots: Vec<(i32, i32)> = Vec::new();
+            // the first two airfields: the middle of the runway and one end of it
+            let mut air: Vec<Airfield> = Vec::new();
+            cache.air.near(&seed, &mut cache.towns, &mut cache.lakes, -60000.0, -60000.0, 60000.0, 60000.0, &mut air);
+            for k in 0..air.len().min(2) {
+                let a = air[k];
+                spots.push(((a.cx / 1000.0).floor() as i32, (a.cy / 1000.0).floor() as i32));
+                let c = a.world(HALF_LEN, 0.0);
+                spots.push(((c.0 / 1000.0).floor() as i32, (c.1 / 1000.0).floor() as i32));
+                airfields += 1;
+            }
+            // three towns: their middles
+            let mut found = 0;
+            for ry in -2..3 {
+                for rx in -2..3 {
+                    let t = town_at(&seed, rx, ry);
+                    if t.ok && found < 3 {
+                        spots.push((((t.cx as f64) * OMT_F / 1000.0).floor() as i32, ((t.cy as f64) * OMT_F / 1000.0).floor() as i32));
+                        found += 1;
+                        towns += 1;
+                    }
+                }
+            }
+            // open country
+            spots.push((37, -53));
+            spots.push((-71, 29));
+            spots.push((113, 87));
+            // the ranges of the mountain layer
+            if seed.relief {
+                let mut picked = 0;
+                let mut j = -60;
+                while j < 60 && picked < 3 {
+                    let mut i = -60;
+                    while i < 60 && picked < 3 {
+                        if relief::height(&seed, ((i * 7) as f64) * 1000.0 + 500.0, ((j * 7) as f64) * 1000.0 + 500.0) > 1200.0 {
+                            spots.push((i * 7, j * 7));
+                            picked += 1;
+                        }
+                        i += 1;
+                    }
+                    j += 1;
+                }
+            }
+            for k in 0..spots.len() {
+                edge_block(&seed, &mut cache, &look, &pal, spots[k].0, spots[k].1, &mut acc);
+            }
+        }
+    }
+    r.check(
+        "s2",
+        acc.bad_normals == 0 && acc.nodes > 0,
+        "the richer look's ground normals on a chunk border are the same in both chunks",
+        &format!("{} borders ({} airfields, {} towns, open country), {} nodes, {} different, worst {}", acc.borders, airfields, towns, acc.nodes, acc.bad_normals, fx(acc.worst_normal, 5)),
+    );
+    r.check("s3", acc.bad_colours == 0 && acc.nodes > 0, "the richer look's ground colours on a chunk border are the same in both chunks", &format!("{} nodes different, worst {} of 255", acc.bad_colours, acc.worst_colour));
+}
+
 // `aircheck [relief] session X Y KEYS`: as FANG_VK_START=X,Y puts the camera there, G goes to the nearest airfield, F boards, then the keys, in
 // 16 ms frames like the bridge's snapshot tool; prints where the plane is (runway frame) twice a second.
 fn session(x: f64, y: f64, keys: &str) {
@@ -1013,6 +1151,7 @@ fn main() {
     if relief_on() {
         check_seams(&mut r);
     }
+    check_smooth_edges(&mut r);
     for k in 0..SEEDS {
         check_parked(&mut r, k);
     }

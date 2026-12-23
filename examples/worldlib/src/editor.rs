@@ -38,7 +38,7 @@ struct Step {
 pub struct Editor {
     lines: Vec<String>, // the file's, comments included; empty until there is a file or an edit
     file: String,       // the one it came from or was last saved to; empty: none
-    known: Vec<String>, // the files it has read or written: `save` writes over no other
+    known: Vec<(String, String)>, // the files read or written, each with its text then: `save` writes over no other, nor over a change
     past: Vec<Step>,
     saved: Vec<u32>, // the numbers of the changes the file has
     ids: u32,
@@ -432,7 +432,17 @@ impl Editor {
             self.lines.push(String::from(line));
         }
         self.file = String::from(path);
-        self.known.push(String::from(path));
+        // as it is on disk: the lines lose its CRs
+        self.known.push((String::from(path), String::from(text)));
+    }
+
+    fn known_at(&self, path: &str) -> Option<usize> {
+        for i in 0..self.known.len() {
+            if self.known[i].0 == path {
+                return Some(i);
+            }
+        }
+        None
     }
 
     // The kept listings, and dropping them (for the checks: what is kept must not change an answer).
@@ -700,8 +710,20 @@ impl Editor {
         if path.len() == 0 {
             return Err(String::from("there is no file yet: save FILE"));
         }
-        if !over && !self.known.contains(&path) && std::fs::metadata(path.as_str()).is_ok() {
-            return Err(format!("{} is there already and was neither read nor written: save {} over", path, path));
+        let known = self.known_at(&path);
+        // a file that is gone is written anew; one that cannot be read counts as changed
+        if !over && std::fs::metadata(path.as_str()).is_ok() {
+            let i = match known {
+                Some(i) => i,
+                None => return Err(format!("{} is there already and was neither read nor written: save {} over", path, path)),
+            };
+            let same = match std::fs::read_to_string(path.as_str()) {
+                Ok(now) => now == self.known[i].1,
+                Err(_) => false,
+            };
+            if !same {
+                return Err(format!("{} was changed outside the game: save {} over replaces it", path, path));
+            }
         }
         // a text with nothing in it yet still says its world, so that it can be read back
         let text = if self.lines.len() == 0 { format!("{}\n", world_line(game)) } else { text_of(&self.lines) };
@@ -712,8 +734,9 @@ impl Editor {
         for i in 0..self.past.len() {
             self.saved.push(self.past[i].id);
         }
-        if !self.known.contains(&path) {
-            self.known.push(path.clone());
+        match known {
+            Some(i) => self.known[i].1 = text,
+            None => self.known.push((path.clone(), text)),
         }
         self.file = path.clone();
         let e = parsed(&self.lines)?;

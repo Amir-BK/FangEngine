@@ -66,6 +66,7 @@ const WADE_FACTOR: f32 = 0.55;
 const SEP_SPEED: f32 = 90.0;
 const SEP_NEIGHBOURS: usize = 8;
 const ATTACK_REACH: f32 = 22.0; // beyond the zombie's radius
+const BLOW_RISE: f64 = 40.0; // no blow from another storey, as in survival
 const WINDUP: f32 = 0.25;
 const STAGGER: f32 = 0.15;
 const STAGGER_GAP: f32 = 0.5;
@@ -224,6 +225,7 @@ pub struct Onslaught {
     pub time: f32,
     pub hp: f32,
     pub safe: bool, // the player cannot be hurt (set by the game while the aeroplane is high above the ground)
+    pub lift: f64,  // how far cz is above the player's feet (set by the game aboard the aeroplane, whose cz is its middle)
     pub level: i32,
     pub xp: i32,
     pub kills: i32,
@@ -455,6 +457,7 @@ impl Onslaught {
             time: 0.0,
             hp: PLAYER_HP,
             safe: false,
+            lift: 0.0,
             level: 1,
             xp: 0,
             kills: 0,
@@ -707,6 +710,18 @@ impl Onslaught {
         true
     }
 
+    // For the checks: one zombie of a kind with its feet at a chosen place. False where there is no land loaded.
+    pub fn put_zombie(&mut self, world: &World, kind: usize, x: f64, y: f64, z: f64) -> bool {
+        if !self.spawn_at(world, x, y, x, y) {
+            return false;
+        }
+        let last = self.zs.len() - 1;
+        self.zs[last].kind = kind as u8;
+        self.zs[last].hp = KIND_HP[kind];
+        self.zs[last].z = z;
+        true
+    }
+
     // A zombie on the spawn ring around the character (a few tries to find land).
     fn spawn_on_ring(&mut self, world: &World, cx: f64, cy: f64) {
         for _t in 0..4 {
@@ -742,7 +757,7 @@ impl Onslaught {
             self.time += dt;
         }
         self.direct(world, cx, cy, dt);
-        self.move_zombies(world, cx, cy, dt);
+        self.move_zombies(world, cx, cy, cz - self.lift, dt);
         if self.state == STATE_RUNNING {
             self.shoot(cx, cy, cz, dt);
         }
@@ -778,7 +793,8 @@ impl Onslaught {
         }
     }
 
-    fn move_zombies(&mut self, world: &World, cx: f64, cy: f64, dt: f32) {
+    // (cx, cy) is the player, pz the height of the feet.
+    fn move_zombies(&mut self, world: &World, cx: f64, cy: f64, pz: f64, dt: f32) {
         // zombies left far behind go back to the spawn ring
         let mut i = 0;
         while i < self.zs.len() {
@@ -899,7 +915,13 @@ impl Onslaught {
             let max_turn = TURN_RATE * dt;
             z.yaw = wrap_angle(z.yaw + clampf(diff, -max_turn, max_turn));
             // the blow
-            let in_reach = dist < KIND_RADIUS[kind] + ATTACK_REACH;
+            let mut in_reach = dist < KIND_RADIUS[kind] + ATTACK_REACH;
+            // not through a wall or a floor: about the same level, and nothing between the chests (the dearest test last, for the
+            // few that are near). One that is kept off is not in reach: it walks on. Without collision there are no walls.
+            if in_reach && world.collide {
+                let chest = [z.x, z.y, z.z + (CHEST * KIND_SCALE[kind]) as f64];
+                in_reach = (pz - z.z).abs() < BLOW_RISE && world.sight_blocked(chest, [cx, cy, pz + (CHEST as f64)], &mut self.obs_scratch).is_none();
+            }
             if in_reach && !over {
                 if !z.engaged {
                     z.engaged = true;

@@ -12,8 +12,8 @@
 // order and stored as they are made, so dropping a Gpu (also one whose creation failed half way) destroys exactly what exists.
 // Tuning from the environment: FANG_VK_VALIDATE=1 enables the Khronos validation layer (messages go to stderr and are
 // counted), FANG_VK_MSAA=1|2|4|8 asks for a sample count, FANG_VK_DEVICE=n picks a physical device, FANG_VK_STAGING=1
-// forces static meshes through a staging buffer even where they could be written directly, FANG_VK_HLSL=1 takes the sky from its
-// HLSL port. The window (xcb, or Win32) is made by
+// forces static meshes through a staging buffer even where they could be written directly, FANG_VK_BAR_MB=n (a test switch) treats
+// direct mesh blocks past n MB as failed allocations, FANG_VK_HLSL=1 takes the sky from its HLSL port. The window (xcb, or Win32) is made by
 // fangvk::window; this module only gets its connection and id.
 
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -26,7 +26,7 @@ use fang::frame::Framebuffer;
 use fang::math::Vec3;
 
 use crate::clouds::{self, CloudPass};
-use crate::compute::{Compute, Device};
+use crate::compute::{self, Compute, Device};
 use crate::mesh::{HordeInstance, TreeInstance, Vertex, INSTANCE_BYTES, TREE_INSTANCE_BYTES, VERTEX_BYTES};
 use crate::spv;
 use crate::sys::*;
@@ -236,7 +236,8 @@ pub struct Gpu {
     samples: u32,
     depth_format: u32,
     device_name: String,
-    staging: bool,
+    staging: bool, // new mesh blocks are filled through the staging buffer (blocks already made keep how they are written: Block::ptr)
+    bar_limit: u64, // FANG_VK_BAR_MB in bytes: no more direct mesh blocks than this
     cmd_pool: u64,
     cmd: VkCommandBuffer,
     xfer_cmd: VkCommandBuffer,
@@ -465,6 +466,7 @@ impl Gpu {
             depth_format: FORMAT_D32_SFLOAT,
             device_name: String::new(),
             staging: false,
+            bar_limit: u64::MAX,
             cmd_pool: 0,
             cmd: 0,
             xfer_cmd: 0,
@@ -1276,6 +1278,13 @@ impl Gpu {
         self.staging = match std::env::var("FANG_VK_STAGING") {
             Ok(v) => v == "1",
             Err(_) => false,
+        };
+        self.bar_limit = match std::env::var("FANG_VK_BAR_MB") {
+            Ok(v) => match v.parse::<u64>() {
+                Ok(n) => n.saturating_mul(1 << 20),
+                Err(_) => u64::MAX,
+            },
+            Err(_) => u64::MAX,
         };
 
         self.post_prepare();
@@ -2828,40 +2837,59 @@ impl Gpu {
     fn new_block(&mut self, size: u64) -> Result<usize, String> {
         let t = Instant::now();
         let usage = BUFFER_USAGE_VERTEX_BUFFER_BIT | BUFFER_USAGE_TRANSFER_DST_BIT;
-        let visible = MEMORY_PROPERTY_HOST_VISIBLE_BIT | MEMORY_PROPERTY_HOST_COHERENT_BIT;
         let mut made = None;
         if !self.staging {
-            let (buf, mem, flags) = self.create_buffer(size, usage, 0, MEMORY_PROPERTY_DEVICE_LOCAL_BIT | visible)?;
-            if flags & visible == visible {
-                made = Some((buf, mem, true));
-            } else {
+            match self.direct_block(size, usage) {
+                Ok(Some(x)) => made = Some(x),
                 // no device-local memory the host can write (dzn has none): from here on every block is filled through the staging
                 // buffer, without first allocating one that is thrown away (a few milliseconds each time)
-                self.destroy_buffer(buf, mem);
-                self.staging = true;
+                Ok(None) => self.staging = true,
+                // without Resizable BAR the host sees only a small window of video memory (often 256 MB): when it is full, the rest
+                // of the video memory is still there for staged blocks
+                Err(e) => {
+                    eprintln!("fangvk: no more mesh blocks in host-visible video memory ({}); new blocks go through the staging buffer", e);
+                    self.staging = true;
+                }
             }
         }
-        let (buf, mem, direct) = match made {
+        let (buf, mem, ptr) = match made {
             Some(x) => x,
             None => {
                 let (buf, mem, _flags) = self.create_buffer(size, usage, 0, MEMORY_PROPERTY_DEVICE_LOCAL_BIT)?;
-                (buf, mem, false)
+                (buf, mem, std::ptr::null_mut())
             }
         };
-        let mut ptr: *mut u8 = std::ptr::null_mut();
-        if direct {
-            ptr = match self.map(mem) {
-                Ok(p) => p,
-                Err(e) => {
-                    self.destroy_buffer(buf, mem);
-                    return Err(e);
-                }
-            };
-        }
         self.blocks.push(Block { buffer: buf, memory: mem, size: size, ptr: ptr, free: vec![(0, size)] });
         self.work.blocks += 1;
         self.work.block_us += t.elapsed().as_micros() as u64;
         Ok(self.blocks.len() - 1)
+    }
+
+    // A block's buffer in device-local memory that the host can write, mapped: (buffer, memory, pointer). None if the device has no
+    // such memory type. On error nothing is left allocated.
+    fn direct_block(&mut self, size: u64, usage: u32) -> Result<Option<(u64, u64, *mut u8)>, String> {
+        let visible = MEMORY_PROPERTY_HOST_VISIBLE_BIT | MEMORY_PROPERTY_HOST_COHERENT_BIT;
+        let mut direct_bytes = size;
+        for b in self.blocks.iter() {
+            if !b.ptr.is_null() {
+                direct_bytes += b.size;
+            }
+        }
+        if direct_bytes > self.bar_limit {
+            return Err("over FANG_VK_BAR_MB".to_string());
+        }
+        let (buf, mem, flags) = self.create_buffer(size, usage, 0, MEMORY_PROPERTY_DEVICE_LOCAL_BIT | visible)?;
+        if flags & visible != visible {
+            self.destroy_buffer(buf, mem);
+            return Ok(None);
+        }
+        match self.map(mem) {
+            Ok(p) => Ok(Some((buf, mem, p))),
+            Err(e) => {
+                self.destroy_buffer(buf, mem);
+                Err(e)
+            }
+        }
     }
 
     // Gives a range back to its block's free list, merged with the ranges that touch it.
@@ -2965,6 +2993,8 @@ impl Gpu {
             // SAFETY: every region is inside the staging buffer and inside the destination block, both with the transfer usages
             unsafe { vkCmdCopyBuffer(self.xfer_cmd, self.staging_buf, dst, regions.len() as u32, regions.as_ptr()) };
         }
+        // the fence below does not make the writes visible to the vertex fetches of later submissions; this barrier does
+        compute::barrier(self.xfer_cmd, PIPELINE_STAGE_TRANSFER_BIT, PIPELINE_STAGE_VERTEX_INPUT_BIT, ACCESS_TRANSFER_WRITE_BIT, ACCESS_VERTEX_ATTRIBUTE_READ_BIT);
         // SAFETY: the command buffer is recording
         let r = unsafe { vkEndCommandBuffer(self.xfer_cmd) };
         vk("vkEndCommandBuffer", r)?;

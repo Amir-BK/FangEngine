@@ -475,10 +475,15 @@ impl Ctx {
         (alt + h - ditch).max(0.0)
     }
 
+    // The relief node (i, j): the chunk's own are kept, one just outside is worked out again, so that the normals and slopes on the
+    // border see the neighbour's ground and not a copy of the edge.
     pub fn node(&self, i: i32, j: i32) -> f64 {
-        let a = clampi(i - self.cx * 10, 0, 10) as usize;
-        let b = clampi(j - self.cy * 10, 0, 10) as usize;
-        self.nodes[b * 11 + a]
+        let a = i - self.cx * 10;
+        let b = j - self.cy * 10;
+        if a < 0 || a > 10 || b < 0 || b > 10 {
+            return self.relief_node(i, j);
+        }
+        self.nodes[(b * 11 + a) as usize]
     }
 
     // legacyFree: the nodes interpolated bilinearly.
@@ -489,7 +494,11 @@ impl Ctx {
         let j = fj as i32;
         let u = x / NODE - fi;
         let v = y / NODE - fj;
-        (self.node(i, j) * (1.0 - u) + self.node(i + 1, j) * u) * (1.0 - v) + (self.node(i, j + 1) * (1.0 - u) + self.node(i + 1, j + 1) * u) * v
+        // a node that weighs nothing is not asked for: outside the chunk it would be worked out for nothing
+        let n10 = if u == 0.0 { 0.0 } else { self.node(i + 1, j) };
+        let n01 = if v == 0.0 { 0.0 } else { self.node(i, j + 1) };
+        let n11 = if u == 0.0 || v == 0.0 { 0.0 } else { self.node(i + 1, j + 1) };
+        (self.node(i, j) * (1.0 - u) + n10 * u) * (1.0 - v) + (n01 * (1.0 - u) + n11 * u) * v
     }
 
     // legacyGround: the free field with the lot pads blended in (pads weigh 1 on the pad and 0 at the end of their bank).
@@ -569,10 +578,13 @@ impl Ctx {
         let fj = (y / NODE).floor();
         let i = fi as i32;
         let j = fj as i32;
-        let u = x / NODE - fi;
-        let v = y / NODE - fj;
-        let a = clampi(i - self.cx * 10, 0, 9) as usize;
-        let b = clampi(j - self.cy * 10, 0, 9) as usize;
+        let a = clampi(i - self.cx * 10, 0, 9);
+        let b = clampi(j - self.cy * 10, 0, 9);
+        // from the clamped cell, so that the far border (cell 10) reads node 10
+        let u = (x / NODE - ((self.cx * 10 + a) as f64)).max(0.0).min(1.0);
+        let v = (y / NODE - ((self.cy * 10 + b) as f64)).max(0.0).min(1.0);
+        let a = a as usize;
+        let b = b as usize;
         let n = &self.road_nodes;
         (n[b * 11 + a] * (1.0 - u) + n[b * 11 + a + 1] * u) * (1.0 - v) + (n[(b + 1) * 11 + a] * (1.0 - u) + n[(b + 1) * 11 + a + 1] * u) * v
     }
