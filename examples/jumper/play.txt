@@ -1,0 +1,37 @@
+# Jump from platform 1 to platform 5, then walk off and fall once.
+wait 1
+look
+expect platform 1
+expect on_ground true
+
+up+space 1
+up 47
+wait 60
+expect platform 2
+expect on_ground true
+
+up+space 1
+up 47
+wait 60
+expect platform 3
+expect on_ground true
+
+up+space 1
+up 47
+wait 60
+expect platform 4
+expect on_ground true
+
+up+space 1
+up 47
+wait 60
+expect platform 5
+expect on_ground true
+
+up 60
+wait 120
+expect falls 1
+expect platform 1
+expect on_ground true
+print
+look
