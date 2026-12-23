@@ -3,7 +3,7 @@
 // house's pieces; nothing outdoors is touched.
 
 use worldgen::edits::{self, chunk_of, Edits, FURNITURE};
-use worldgen::furnish::{Piece, NIGHTSTAND, OF_SEED, PICTURE, RUG, TABLE_LAMP};
+use worldgen::furnish::{stands_on, Piece, NIGHTSTAND, OF_SEED, PICTURE, RUG, TABLE_LAMP};
 use worldlib::editfile;
 use worldlib::editor;
 use worldlib::game::Game;
@@ -440,10 +440,10 @@ pub(crate) fn front(s: &HouseSpec, q: &Piece) -> ([f64; 3], [f64; 3]) {
 fn by_look(t: &mut Tally, p: &mut Play) {
     let s = p.s;
     let list = p.pieces();
-    // a nightstand that is seen from before it, with the seed's sizes
+    // a nightstand without a lamp that is seen from before it, with the seed's sizes
     let mut found = None;
     for q in list.iter() {
-        if q.kind == NIGHTSTAND && found.is_none() {
+        if q.kind == NIGHTSTAND && found.is_none() && !list.iter().any(|l| stands_on(l, q)) {
             let (eye, at) = front(&s, q);
             let (xs, ys, _, _) = mid(&s, q);
             if p.say("what", eye, at).starts_with(&format!("nightstand at {} {} floor {}, ", xs, ys, q.floor + 1)) {
