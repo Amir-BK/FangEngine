@@ -217,8 +217,8 @@ const FILM_LIFT: f64 = 0.8;
 const FILM_HIGH: f64 = 14.0; // no film on ground that stands higher over the sea than this
 
 // The ground nodes' own colours and normals, for a renderer that blends them across the triangles. Both are functions of the place, so
-// the chunks on either side of an edge agree. The heights just outside the chunk come from the same relief; a lot's pad that only the
-// neighbour knows can turn a normal at the edge by a hair.
+// the chunks on either side of an edge nearly agree: Ctx::ground answers beyond the chunk with the height at its border, so there the slope
+// across the edge comes out about half as steep, on each side from its own ground (streetcheck's `seam` says how much that shows).
 fn smooth_ground(b: &mut Batch, ctx: &Ctx, look: &Look, pal: &Pal, hn: &[f32; 121], ox: f64, oy: f64) {
     let n = NODES as i32;
     for j in 0..n {

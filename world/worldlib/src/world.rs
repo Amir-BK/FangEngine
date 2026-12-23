@@ -70,9 +70,30 @@ fn reach_of(m: &Mark) -> [f64; 4] {
     [m[1] - r, m[2] - r, m[1] + r, m[2] + r]
 }
 
-// The rectangles of the marks that only one of the two lists has, appended to `out`. An edit at a time leaves the two alike at both
-// ends, so only what is between is matched one for one.
-fn changed(a: &[Mark], b: &[Mark], out: &mut Vec<[f64; 4]>) {
+// The furniture lines as marks: kind, x, y, a removal's radius or -1 for a placing, the floor, and the placing's turn, size, height
+// above the floor and look (0: none said). They are of a sort of their own: they change only what stands in rooms, so they are not
+// logged, and `touched` does not answer to them.
+fn piece_marks(e: &Edits) -> Vec<Mark> {
+    let mut out: Vec<Mark> = Vec::new();
+    for i in 0..e.pieces_gone.len() {
+        let r = e.pieces_gone[i];
+        out.push([r.kind as f64, r.x, r.y, r.r, r.floor as f64, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]);
+    }
+    for i in 0..e.pieces_placed.len() {
+        let p = e.pieces_placed[i];
+        let look = match p.look {
+            Some(v) => v as f64 + 1.0,
+            None => 0.0,
+        };
+        out.push([p.kind as f64, p.x, p.y, -1.0, p.floor as f64, p.turn, p.wide, p.deep, p.high, p.up, look, 0.0, 0.0]);
+    }
+    out
+}
+
+// The marks that only one of the two lists has. An edit at a time leaves the two alike at both ends, so only what is between is
+// matched one for one.
+fn differ(a: &[Mark], b: &[Mark]) -> Vec<Mark> {
+    let mut out: Vec<Mark> = Vec::new();
     let mut lo = 0;
     while lo < a.len() && lo < b.len() && a[lo] == b[lo] {
         lo += 1;
@@ -94,13 +115,22 @@ fn changed(a: &[Mark], b: &[Mark], out: &mut Vec<[f64; 4]>) {
             }
         }
         if !found {
-            out.push(reach_of(&a[i]));
+            out.push(a[i]);
         }
     }
     for j in lo..hb {
         if !used[j - lo] {
-            out.push(reach_of(&b[j]));
+            out.push(b[j]);
         }
+    }
+    out
+}
+
+// The rectangles of the marks that only one of the two lists has, appended to `out`.
+fn changed(a: &[Mark], b: &[Mark], out: &mut Vec<[f64; 4]>) {
+    let list = differ(a, b);
+    for i in 0..list.len() {
+        out.push(reach_of(&list[i]));
     }
 }
 
@@ -147,6 +177,7 @@ pub struct World {
     pub house_tris_built: u32, // triangles of house interiors made by chunk builds
     pub edits: Edits,      // the edit file's (worldgen::edits); `cache.edits` has them only in the world they are for
     pub edits_stamp: u32,  // goes up whenever `edits` is replaced: what is kept of the old world asks `touched` since the number it has
+    pub pieces_changed: u32, // goes up whenever a change while playing is one of furniture lines (change_edits)
     log: Vec<(u32, [f64; 4])>, // the rectangles each of those changes reaches, with the number it made
     house_log: Vec<(u32, [f64; 4])>, // and those of them that a line of a house reaches
     made: u32,             // chunks built, ever: the number the last one got (Chunk::made)
@@ -164,7 +195,7 @@ impl World {
         for _i in 0..(w * w) {
             slots.push(Chunk::empty());
         }
-        let mut world = World { seed: Seed::new(names), seed_idx: 0, live: 0, cache: Cache::new(), look: Look::new(), pal: Pal::new(), slots: slots, radius: R_DEFAULT, rmax: rm, w: w, detail: DETAIL_ALL, organic: false, collide: true, airfield: true, relief: false, island: 0, rivers: false, roads: false, sea: false, built_detail: 0, built_far: 0, epoch: 0, houses: false, plans: Vec::new(), doors: Doors::none(), eye_cx: 0, eye_cy: 0, plans_made: 0, interiors_built: 0, house_tris_built: 0, edits: Edits::none(), edits_stamp: 0, log: Vec::new(), house_log: Vec::new(), made: 0 };
+        let mut world = World { seed: Seed::new(names), seed_idx: 0, live: 0, cache: Cache::new(), look: Look::new(), pal: Pal::new(), slots: slots, radius: R_DEFAULT, rmax: rm, w: w, detail: DETAIL_ALL, organic: false, collide: true, airfield: true, relief: false, island: 0, rivers: false, roads: false, sea: false, built_detail: 0, built_far: 0, epoch: 0, houses: false, plans: Vec::new(), doors: Doors::none(), eye_cx: 0, eye_cy: 0, plans_made: 0, interiors_built: 0, house_tris_built: 0, edits: Edits::none(), edits_stamp: 0, pieces_changed: 0, log: Vec::new(), house_log: Vec::new(), made: 0 };
         world.cache.air.on = true;
         world
     }
@@ -213,6 +244,31 @@ impl World {
         self.cache.edits = if same { e.clone() } else { Edits::none() };
     }
 
+    // The edits' furniture lines on the house of plans[i], unless it has had those of now; a partly furnished one too, since a chunk
+    // may be built with what there is. Called for the houses of a chunk in the step that builds it, and for a house being furnished
+    // ahead, which is not open: what is seen, what stops a walker and what E finds in an open house are of one moment.
+    fn apply_to_plan(&mut self, i: usize) {
+        if self.plans[i].stamp != self.edits_stamp {
+            self.plans[i].apply(&self.cache.edits, self.edits_stamp);
+        }
+    }
+
+    // A furniture line's place, or a removal's circle, met an open house: its chunk is to be built again, and no other.
+    fn stale_rooms(&mut self, marks: &Vec<Mark>) {
+        for i in 0..self.slots.len() {
+            if !self.slots[i].live {
+                continue;
+            }
+            for k in 0..self.slots[i].open.len() {
+                let s = self.slots[i].open[k].spec;
+                if marks.iter().any(|m| housewalk::footprint_away(&s, m[1], m[2]) <= m[3].max(0.0)) {
+                    self.slots[i].stale = true;
+                    break;
+                }
+            }
+        }
+    }
+
     // The edits of a file (or Edits::none()); every chunk is dropped.
     pub fn set_edits(&mut self, edits: Edits) {
         self.edits = edits;
@@ -228,9 +284,11 @@ impl World {
     pub fn change_edits(&mut self, edits: Edits) {
         let was = self.cache.edits.clone();
         let old = marks(&was);
+        let old_pieces = piece_marks(&was);
         self.edits = edits;
         self.install_edits();
         let new = marks(&self.cache.edits);
+        let pieces = differ(&old_pieces, &piece_marks(&self.cache.edits));
         let mut rects: Vec<[f64; 4]> = Vec::new();
         changed(&old.0, &new.0, &mut rects);
         changed(&old.1, &new.1, &mut rects);
@@ -255,6 +313,10 @@ impl World {
                 self.house_log.push((self.edits_stamp, homes[i]));
             }
             self.forget_houses(HouseChange::new(was, homes));
+        }
+        if pieces.len() > 0 {
+            self.pieces_changed = self.pieces_changed.wrapping_add(1);
+            self.stale_rooms(&pieces);
         }
     }
 
@@ -540,6 +602,13 @@ impl World {
                 }
             }
         }
+        if inner {
+            for i in 0..self.plans.len() {
+                if self.plans[i].cx == cx && self.plans[i].cy == cy {
+                    self.apply_to_plan(i);
+                }
+            }
+        }
         let mut ch = build_with(&self.seed, &mut self.cache, &self.look, &self.pal, cx, cy, detail, self.houses, inner, &self.plans, &self.doors);
         self.made = self.made.wrapping_add(1);
         ch.made = self.made;
@@ -743,7 +812,10 @@ impl World {
         if best <= INNER_R * INNER_R {
             let s = self.slots[slot].lots[lot];
             match housewalk::find_plan(&self.plans, &s) {
-                Some(p) => self.plans[p].furnish_next(&self.seed, &s),
+                Some(p) => {
+                    self.plans[p].furnish_next(&self.seed, &s);
+                    self.apply_to_plan(p);
+                }
                 None => {
                     let (cx, cy) = (self.slots[slot].cx, self.slots[slot].cy);
                     self.plans.push(PlanSlot::new(&self.seed, &s, cx, cy));

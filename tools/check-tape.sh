@@ -32,13 +32,18 @@ record car 640 "$CAR" "FANG_CMD=tp car" FANG_VK_SIZE=1280x720 FANG_VK_CAPTURE=$D
 # in a storm that a typed command turns into snow
 record storm 300 "[[120,4],[60,0,3,2],[60,4]]" "FANG_CMD=tp town; time 14:00" FANG_WEATHER=storm FANG_REDUCE_FLASHES=1 FANG_VK_SIZE=1280x720 FANG_VK_CAPTURE=$D/storm.ppm FANG_VK_TYPE='`weather snow|`' &
 wait
-# (alone, so that the three above are as loaded as they were)
-# houses while playing: typed, then by clicks in edit mode (a large one put down, picked up, moved; what is aimed at removed; both taken back)
+# (after those, so that the three above are as loaded as they were; two at a time)
+# houses while playing: typed, then by clicks in edit mode (a large one put down, picked up, moved; what is aimed at removed; both taken back);
+# and typed before them, a room of a house near the player: its ground floor emptied and a sofa placed there
 HOUSES="[[200,0],[1,0,0,20],[10,0],[1,512],[2,0],[1,0,0,0,1],[8,0],[1,0,0,0,2],[6,0],[1,0,0,0,1],[6,0],[1,0,240,0],[8,0],[1,0,0,0,1],[8,0],[1,0,240,0],[8,0],[1,0,0,0,2],[8,0],[1,2199023255552],[6,0],[1,2199023255552],[6,0],[1,1099511627776],[4,0],[100,4],[60,0]]"
 record boat 920 "$BOAT" "FANG_CMD=tp boat; time 11:00" FANG_VK_SIZE=1280x720 &
-# (on the land without rivers: the clicks and the typed places are houses of that land)
-record houses 470 "$HOUSES" FANG_RIVERS=0 "FANG_CMD=tp town; time 13:00; edit; at 440; save $D/houses.txt" FANG_VK_SIZE=1280x720 FANG_VK_TYPE='`place house small 700 -1200|remove house 2340 -1894|undo|`'
+# (both on the land without rivers: the clicks and the typed places are houses of that land)
+record houses 470 "$HOUSES" FANG_RIVERS=0 "FANG_CMD=tp town; time 13:00; edit; at 440; save $D/houses.txt" FANG_VK_SIZE=1280x720 FANG_VK_TYPE='`place house small 700 -1200|remove house 2340 -1894|undo|remove furniture 955 -552.3 floor 1|place sofa 1139 -561 floor 1|`' &
+# (beside it, without survival, the eye in a room: the dining table picked up by a click and put down further right)
+ROOM="[[200,0],[1,0,-54,-76],[8,0],[1,0,0,0,1],[6,0],[1,0,150,70],[8,0],[1,0,0,0,1],[8,0],[75,0]]"
+record room 310 "$ROOM" FANG_SURVIVAL=0 FANG_RIVERS=0 FANG_VK_START=1110,-748,62,180,-22 "FANG_CMD=edit; at 280; save $D/room.txt" FANG_VK_SIZE=1280x720 &
 wait
+rm -f $D/room.txt.recorded; [ -f $D/room.txt ] && mv $D/room.txt $D/room.txt.recorded
 rm -f $D/houses.txt.recorded; [ -f $D/houses.txt ] && mv $D/houses.txt $D/houses.txt.recorded
 rm -f $D/saved.txt.recorded; [ -f $D/saved.txt ] && mv $D/saved.txt $D/saved.txt.recorded
 has() { grep -qE -- "$2" $D/$1.tape; verdict $? "$1: the session has $3"; }
@@ -62,7 +67,7 @@ sed 's/^go$/set FANG_VK_CAPTURE=build\/tape-check\/stolen.ppm\ngo/' $D/car.tape 
 
 play() { local n=$1; shift; bash tools/tape.sh play $D/$n.tape "$@" > $D/$n.play.log 2>&1; echo $? > $D/$n.status; }
 linux() { bash tools/wsl.sh tools/tape.sh play $D/foot.tape > $D/linux.play.log 2>&1; echo $? > $D/linux.status; }
-play foot --picture $D/foot.png & play car & play key & play step & play houses & play boat & { [ -f build/worldvk-rustc ] && linux; } &
+play foot --picture $D/foot.png & play car & play key & play step & play houses & play room & play boat & { [ -f build/worldvk-rustc ] && linux; } &
 wait
 cp $D/foot.tape $D/full.tape; cp $D/car.tape $D/seen.tape
 play chunks & play cut & play stranger & play full --full --picture $D/full.png & play seen --full --picture $D/seen.png &
@@ -76,8 +81,13 @@ for what in 'edit: place house large.*adds 1' 'edit: place house large.*moved fr
   sed 's/\[game\] //g' $D/houses.record.log | grep -qE "$what"; verdict $? "houses: the session had '$what'"
 done
 # the typed house stays, the typed removal was taken back by the typed undo, and of the clicks the two Z took back two
-[ "$(grep -c '^place house' $D/houses.txt.recorded)" = 2 ] && grep -q '^place house small 700 -1200' $D/houses.txt.recorded && ! grep -q '^remove' $D/houses.txt.recorded; verdict $? "houses: the session had houses typed, and saved the two that stayed"
+[ "$(grep -c '^place house' $D/houses.txt.recorded)" = 2 ] && grep -q '^place house small 700 -1200' $D/houses.txt.recorded && ! grep -q '^remove house' $D/houses.txt.recorded; verdict $? "houses: the session had houses typed, and saved the two that stayed"
+grep -q '^remove furniture 955 -552.3 floor 1' $D/houses.txt.recorded && grep -q '^place sofa 1139 -561 floor 1' $D/houses.txt.recorded; verdict $? "houses: the session edited a room, and saved the two lines"
 [ ! -e $D/houses.txt ]; verdict $? "houses: playing it wrote no edit file"
+result room 0 '^same frames=310 of=310 .*tape=whole' "a piece of furniture moved by click: played again, the same"
+sed 's/\[game\] //g' $D/room.record.log | grep -qE 'edit: place dining-table .*moved from'; verdict $? "room: the session had a piece moved by click"
+grep -q '^remove dining-table ' $D/room.txt.recorded && grep -q '^place dining-table .* look ' $D/room.txt.recorded; verdict $? "room: and saved its two lines"
+[ ! -e $D/room.txt ]; verdict $? "room: playing it wrote no edit file"
 left=$(sed -n 's/^survival .* rounds \([0-9]*\)+\([0-9]*\) .*/\1 \2/p' $D/foot.play.log | awk '{ print $1 + $2 }')
 [ "${left:-0}" -gt 0 ] && [ "$left" -lt 30 ]; verdict $? "foot: shots were fired (${left:-?} of 30 rounds left)"
 [ ! -e $D/saved.txt ]; verdict $? "car: playing it wrote no edit file"

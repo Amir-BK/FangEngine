@@ -3,8 +3,9 @@
 The owner, 2026-12-23: swimmable, "realistically stylized" water, shorelines, swimming animations and boats; `D:\LonelyIsland` (a fork of
 Swash, https://github.com/Zicore/swash, MIT) as a starting point for the shore. **Status: built**, and on by default in Survival and Airlift since 2026-12-23; what is not done stands with each part.
 
-**The switch** is `FANG_SEA=1`, like `FANG_RIVERS`: `survive.cmd`, `survive.sh`, `play.cmd`, `play.sh` and `web/main.mjs` set it, the program does not (`FANG_SEA=0` after a script takes it back), and `worldvk` heeds it only with an island: the endless world's ponds are 1 m deep and look like puddles when clear; and an old tape or report plays
-as it was recorded. Whatever changes the ground, movement or any state goes behind it (`World::sea`, `Seed::sea`).
+**The switch** is `FANG_SEA=1`, like `FANG_RIVERS`: `survive.cmd`, `survive.sh`, `play.cmd`, `play.sh` and `web/main.mjs` set it, the program does not, so an old
+tape or report plays as it was recorded; `FANG_SEA=0` after a script takes it back. `worldvk` heeds it only with an island: the endless world's ponds are 1 m deep
+and look like puddles when clear. Whatever changes the ground, movement or any state goes behind it (`World::sea`, `Seed::sea`).
 
 ## What we do not do
 

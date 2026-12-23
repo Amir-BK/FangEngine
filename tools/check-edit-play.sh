@@ -6,9 +6,11 @@
 #   and keys places, turns, moves and removes things and takes one back, leaves the mode and saves; its second run has the same mouse
 #   motion and no click or key. With the richer look, cars, walk-in houses and the far pass with its stand-ins (out to 6 km, so that
 #   they are all built before the commands). Then the same for houses: placed, moved and one of the seed's removed, typed (near and
-#   2 km off, where the stand-ins show it) and by clicks; and undone, the far view is the first one again. Pictures, logs and the
-#   saved files in build/editplay/.
-[ "$1" = "--help" ] && { sed -n '2,10p' "$0"; exit 0; }
+#   2 km off, where the stand-ins show it) and by clicks; and undone, the far view is the first one again. And furniture, typed in a
+#   room of a house with the eye in it (placed, by its place and by the look, removed, a floor emptied) and undone, and by clicks
+#   there (a plant put down turned, in another size and look, the dining table moved, a chair removed and brought back). Pictures,
+#   logs and the saved files in build/editplay/.
+[ "$1" = "--help" ] && { sed -n '2,11p' "$0"; exit 0; }
 cd "$(dirname "$0")/.."
 W=$(pwd -W 2>/dev/null || pwd)
 case "$W" in [A-Za-z]:*) d=$(echo "${W:0:1}" | tr 'A-Z' 'a-z'); W="/mnt/$d${W:2}" ;; esac
@@ -37,6 +39,15 @@ HOUSES="[[200,0],[1,512],[2,0],[1,262144],[2,0],[1,131072],[2,0],[1,268435456],[
 # typed: placed, moved (taken out and placed elsewhere) and a house of the seed's removed
 HCMD="place house large 750 -1800 storeys 3 walls 2; remove house 750 -1800; place house large 1300 -1700 storeys 3 roof 2; remove house 2340 -1894"
 FAR=900,64000,12000,0,-10
+# furniture, seen from inside the house it stands in: the dining table, a chair and its rug taken, an armchair placed and a plant put
+# where one looks, a sofa placed and taken back, the upper floor emptied
+ROOM=1110,-748,62,180,-22
+RCMD="remove dining-table 1139.3 -561.4 floor 1; remove chair 1139.3 -521.9 floor 1 within 1; remove rug 1139.3 -561.4 floor 1 within 1"
+RCMD="$RCMD; place armchair 1150 -520; place plant; place sofa 1110 -620; undo; remove furniture 955 -552.3 floor 2"
+
+# Furniture by clicks, in that room: Q to a plant, a notch of the wheel, its next size and look, put down; the hand emptied; the
+# dining table picked up and put down further right, turned; a chair removed by the right button and brought back with Z; F2 leaves.
+RCLICKS='[[200,0],[1,512],[2,0],[1,512],[2,0],[1,512],[2,0],[1,512],[2,0],[1,512],[2,0],[1,0,0,0,0,1],[2,0],[1,268435456],[2,0],[1,262144],[2,0],[1,0,0,0,1],[6,0],[1,0,0,0,2],[4,0],[1,0,-54,-76],[8,0],[1,0,0,0,1],[6,0],[1,0,150,70],[8,0],[1,0,0,0,0,1],[2,0],[1,0,0,0,1],[6,0],[1,0,-190,-60],[8,0],[1,0,0,0,2],[6,0],[1,2199023255552],[6,0],[1,1099511627776],[2,0],[1,0,94,66],[8,0],[144,0]]'
 
 # run NAME SCRIPT CAMERA [NAME=value ...]     -e: no shell between, so that the commands arrive as they are
 run() {
@@ -53,6 +64,8 @@ echo "$HOUSES" > $D/houses.json
 looks() { node -e 'const fs = require("fs"); const s = JSON.parse(fs.readFileSync(process.argv[1])); console.log(JSON.stringify(s.map(g => [g[0], 0, g[2] || 0, g[3] || 0])))' $1; }
 looks $D/clicks.json > $D/looks.json
 looks $D/houses.json > $D/hlooks.json
+echo "$RCLICKS" > $D/rclicks.json
+looks $D/rclicks.json > $D/rlooks.json
 
 # pair FIRST SCRIPT SECOND SCRIPT CAMERA FILE [NAME=value ...]     the second run starts when the first has written FILE
 pair() {
@@ -83,9 +96,21 @@ b=$!
 # (far off the chunks below the eye are still coming at frame 200, so the last pictures are compared with those of a run without edits)
 run hplain script $FAR &
 c=$!
+pair room script roomload script $ROOM $D/room.txt "FANG_CMD=$RCMD; save $W/$D/room.txt" FANG_CMD_AT=$AT &
+e=$!
+run rundone script $ROOM "FANG_CMD=$RCMD; undo; undo; undo; undo; undo; undo" FANG_CMD_AT=$AT &
+f=$!
+run rplain script $ROOM &
+g=$!
+pair rclicked rclicks rreloaded rlooks $ROOM $D/rclicked.txt "FANG_CMD=edit; at $SAVED; save $W/$D/rclicked.txt" &
+h=$!
 wait $a || rc=1
 wait $b || rc=1
 wait $c || rc=1
+wait $e || rc=1
+wait $f || rc=1
+wait $g || rc=1
+wait $h || rc=1
 
 fail() { echo "FAIL  $1"; rc=1; }
 pass() { echo "PASS  $1"; }
@@ -122,6 +147,20 @@ answers hnear console 5
 answers hfar console 5
 answers hclicked edit 3
 answers hundone console 8
+# furn NAME WHAT COUNT: as many furniture commands were answered, and none was refused
+furn() {
+  said $1 console > $D/$1.said
+  local n=$(grep -cE "worldvk: console: (place |remove |undone:|saved [0-9]+ edits)" $D/$1.said)
+  if [ "$n" = $2 ] && ! grep -qE "takes nothing|adds nothing|no rooms|no house|step back|nothing to undo|cannot|you are|look at a floor" $D/$1.said; then pass "$1: every change did what it says"; else fail "$1: the answers ($2 expected, see $D/$1.said):"; cat $D/$1.said; fi
+}
+furn room 9
+furn rundone 14
+same room roomload $D/room.txt 6 "furniture typed in a room"
+if [ "$(sha1sum < $D/rundone.png)" = "$(sha1sum < $D/rplain.png)" ]; then pass "furniture undone: the picture of the world without edits"; else fail "furniture undone: the picture differs from that of the world without edits"; fi
+said rclicked edit > $D/redit.txt
+n=$(grep -cE "adds 1|takes [0-9]|moved from|undone:" $D/redit.txt)
+if [ "$n" = 4 ] && [ "$(wc -l < $D/redit.txt)" = 4 ] && grep -q "wide 15 deep 15 high 34 look 0" $D/redit.txt; then pass "furniture: every click did what it says"; else fail "the answers to the clicks in the room (4 expected, see $D/redit.txt):"; cat $D/redit.txt; fi
+same rclicked rreloaded $D/rclicked.txt 3 "furniture clicked in a room"
 same hnear hnearload $D/hnear.txt 2 "houses typed, near"
 same hfar hfarload $D/hfar.txt 2 "houses typed, 2 km off"
 same hclicked hreloaded $D/hclicked.txt 2 "houses clicked"

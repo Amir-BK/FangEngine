@@ -192,6 +192,7 @@ pub struct Survival {
     houses_seen: u32,
     houses_looked: u32,
     edits_seen: Edits,
+    pieces_seen: u32, // World::pieces_changed whose furniture the zombies have been moved out of
 }
 
 fn distance(a: [f64; 3], b: [f64; 3]) -> f64 {
@@ -238,6 +239,7 @@ impl Survival {
             houses_seen: world.edits_stamp,
             houses_looked: world.edits_stamp,
             edits_seen: world.cache.edits.clone(),
+            pieces_seen: world.pieces_changed,
         }
     }
 
@@ -367,6 +369,7 @@ impl Survival {
         let s = Step { dt: dt, keys: keys, aim: aim, crowd: crowd, cars: cars, flight: flight };
         world.step_doors(dt);
         self.follow_houses(world);
+        self.follow_furniture(world);
         self.foes_step(&s, world, ch, boom);
         self.knock_doors(world);
         self.door = None;
@@ -426,6 +429,23 @@ impl Survival {
         self.loot_follow_houses(world, &mut change);
         self.houses_seen = world.edits_stamp;
         self.edits_seen = world.cache.edits.clone();
+    }
+
+    // Furniture lines too may change while this life goes on: a house's pieces change in the step that builds its chunk again. A
+    // search or a window on a piece that went ends with it; then, when the chunks in view are built, nobody is left standing in one.
+    // What was taken stays taken, and what is on a floor, or lies dead, stays where it is.
+    fn follow_furniture(&mut self, world: &mut World) {
+        self.loot_follow_furniture(world);
+        if world.pieces_changed == self.pieces_seen {
+            return;
+        }
+        if world.rebuilding() {
+            // (a way found now may be round a piece that is gone)
+            self.foes.forget_ways();
+            return;
+        }
+        self.foes.follow_furniture(world);
+        self.pieces_seen = world.pieces_changed;
     }
 
     // The keys this file answers: C sneak, I bag, X drop, 1 to 9 the hotbar.

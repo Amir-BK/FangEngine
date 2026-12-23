@@ -3,12 +3,15 @@
 // stops you cannot disagree. Everything is in the house's own frame: `a` across the front, `f` forward (both game units from the lot's
 // origin, as town.rs has it), and the height in game units.
 
-use worldgen::furnish::{furnish_room, Piece};
+use worldgen::edits::{Edits, PiecePlace, PieceRemoval, ALL_FURNITURE};
+use worldgen::furnish::{self, furnish_room, stands_on, Piece, Trouble, OF_SEED, PLACED, REMOVED};
 use worldgen::hash::Seed;
 use worldgen::houseplan::{HousePlan, OPEN_FRONT, OPEN_WINDOW};
+use worldgen::organic_rng::{js_cos, js_sin};
 use worldgen::terrain::{Ctx, STOREY};
 
 use worldgen::houseplanner::house_plan;
+use worldgen::outposts::WATCH;
 use crate::doors::{hole, Door, Doors, FRONT_HALF};
 use crate::furniture::piece_box;
 use crate::sites;
@@ -295,6 +298,68 @@ pub fn fits(s: &HouseSpec, p: &HousePlan) -> bool {
     p.cw > 0 && p.ch > 0 && s.w / (p.cw as f64) >= CELL_MIN && s.d / (p.ch as f64) >= CELL_MIN && p.floors.len() >= (s.storeys as usize)
 }
 
+// The middle of a piece of the house in the world: what a furniture line names it by.
+pub fn piece_at(s: &HouseSpec, p: &Piece) -> (f64, f64) {
+    to_world(s, s.shift - s.w * 0.5 + p.x, s.front_b - s.d + p.y)
+}
+
+// How far (x, y) is from the house's footprint, 0 in it. A control tower's cab counts.
+pub fn footprint_away(s: &HouseSpec, x: f64, y: f64) -> f64 {
+    let (a, f) = to_local(s, x, y);
+    let over = sites::over(s);
+    let da = ((a - s.shift).abs() - s.w * 0.5 - over).max(0.0);
+    let df = ((f - (s.front_b - s.d * 0.5)).abs() - s.d * 0.5 - over).max(0.0);
+    (da * da + df * df).sqrt()
+}
+
+// The way a quarter turn of the house looks in the world, as a vector (Piece::turn: 0 the front of the house).
+pub fn looks(s: &HouseSpec, turn: u8) -> (f64, f64) {
+    let (a, f) = furnish::front_of(turn);
+    (-s.fy * a + s.fx * f, s.fx * a + s.fy * f)
+}
+
+// The house's quarter turn nearest to `degrees` of the world (0 east, 90 south).
+pub fn quarter(s: &HouseSpec, degrees: f64) -> u8 {
+    let t = degrees * (3.141592653589793 / 180.0);
+    let (x, y) = (js_cos(t), js_sin(t));
+    let (mut turn, mut best) = (0u8, -2.0);
+    for q in 0..4u8 {
+        let (vx, vy) = looks(s, q);
+        if vx * x + vy * y > best {
+            turn = q;
+            best = vx * x + vy * y;
+        }
+    }
+    turn
+}
+
+// The furniture of one room of an open house, added to `out`; `seed` is the house's.
+fn furnish_one(plan: &HousePlan, s: &HouseSpec, seed: u32, k: usize, r: usize, out: &mut Vec<Piece>) {
+    if s.civic >= sites::CONTROL {
+        sites::furnish(s, seed, k, r, out);
+    } else if s.civic != 0 {
+        crate::civic::furnish(s, seed, k, r, out);
+    } else {
+        furnish_room(plan, s.w, s.d, seed, k, r, out);
+    }
+}
+
+// Does a furniture line name this piece of the house: by its floor, and by its kind and middle, or by the house's footprint
+// (`remove furniture`)?
+pub fn names_piece(s: &HouseSpec, g: &PieceRemoval, p: &Piece) -> bool {
+    if g.floor != 0 && p.floor + 1 != g.floor as usize {
+        return false;
+    }
+    if g.kind == ALL_FURNITURE {
+        return footprint_away(s, g.x, g.y) <= 0.0;
+    }
+    if p.kind != g.kind {
+        return false;
+    }
+    let (x, y) = piece_at(s, p);
+    (x - g.x) * (x - g.x) + (y - g.y) * (y - g.y) <= g.r * g.r
+}
+
 // A plan kept while its chunk is near.
 pub struct PlanSlot {
     pub x: f64, // the lot's origin, which names the house
@@ -305,15 +370,133 @@ pub struct PlanSlot {
     pub pieces: Vec<Piece>, // the furniture of the rooms done so far, storey by storey
     pub floor: usize,       // the next room to furnish; past the last storey when all are done
     pub room: usize,
+    pub spec: HouseSpec,
+    pub stamp: u32,         // World::edits_stamp of the edits applied to the pieces, NOT_APPLIED while some have had none
+    seed: u32,              // the house's
 }
+
+pub(crate) const NOT_APPLIED: u32 = u32::MAX;
 
 impl PlanSlot {
     pub fn new(seed: &Seed, s: &HouseSpec, cx: i32, cy: i32) -> PlanSlot {
-        PlanSlot { x: s.lcx, y: s.lcy, cx: cx, cy: cy, plan: make_plan(seed, s), pieces: Vec::new(), floor: 0, room: 0 }
+        PlanSlot { x: s.lcx, y: s.lcy, cx: cx, cy: cy, plan: make_plan(seed, s), pieces: Vec::new(), floor: 0, room: 0, spec: *s, stamp: NOT_APPLIED, seed: house_seed(seed, s) }
     }
 
     pub fn ready(&self) -> bool {
         self.floor >= self.plan.floors.len()
+    }
+
+    // The edit file's furniture lines on the furnished house: marks on the seed's list and the placed pieces after it, always from
+    // the start, so that doing it again with other lines is as good as the first time. What the seed put on a removed piece goes with
+    // it. `stamp`: World::edits_stamp of these edits.
+    pub fn apply(&mut self, edits: &Edits, stamp: u32) {
+        self.stamp = stamp;
+        self.cut_placed();
+        for n in 0..self.pieces.len() {
+            self.pieces[n].state = OF_SEED;
+        }
+        if edits.pieces_gone.len() > 0 {
+            self.mark(edits);
+        }
+        for i in 0..edits.pieces_placed.len() {
+            if let Some(p) = self.placed_piece(&edits.pieces_placed[i]) {
+                self.pieces.push(p);
+            }
+        }
+    }
+
+    // Takes the placed pieces off the end of the list: the seed's keep their places in it.
+    fn cut_placed(&mut self) {
+        while self.pieces.len() > 0 && self.pieces[self.pieces.len() - 1].state == PLACED {
+            self.pieces.pop();
+        }
+    }
+
+    fn mark(&mut self, edits: &Edits) {
+        for n in 0..self.pieces.len() {
+            let p = self.pieces[n];
+            if edits.pieces_gone.iter().any(|g| names_piece(&self.spec, g, &p)) {
+                self.pieces[n].state = REMOVED;
+            }
+        }
+        for n in 0..self.pieces.len() {
+            let q = self.pieces[n];
+            if self.pieces.iter().any(|p| p.state == REMOVED && stands_on(&q, p)) {
+                self.pieces[n].state = REMOVED;
+            }
+        }
+    }
+
+    // How far the walls of storey k stand out beyond the footprint: the control tower's cab.
+    pub fn over(&self, k: usize) -> f64 {
+        if k + 1 == self.spec.storeys as usize {
+            sites::over(&self.spec)
+        } else {
+            0.0
+        }
+    }
+
+    // Does the opening of the stairs count as floor on storey k? On the lookout's top storey, whose desk stands over it.
+    fn well(&self, k: usize) -> bool {
+        self.spec.civic == WATCH && k + 1 == self.spec.storeys as usize
+    }
+
+    // The piece a `place` line puts into this house; None when the line's place is not in its footprint or it has no such floor.
+    // The same line gives the same piece, however far the house is furnished.
+    pub fn placed_piece(&self, line: &PiecePlace) -> Option<Piece> {
+        let s = self.spec;
+        let k = line.floor as usize - 1;
+        if footprint_away(&s, line.x, line.y) > 0.0 || k >= s.storeys as usize || k >= self.plan.floors.len() {
+            return None;
+        }
+        let (a, f) = to_local(&s, line.x, line.y);
+        let (x, y) = (a - s.shift + s.w * 0.5, f - s.front_b + s.d);
+        let turn = quarter(&s, line.turn);
+        let (hx, hy) = if turn % 2 == 0 { (line.wide * 0.5, line.deep * 0.5) } else { (line.deep * 0.5, line.wide * 0.5) };
+        let planned = s.civic == 0;
+        let room = furnish::room_of(&self.plan, s.w, s.d, self.over(k), planned, self.well(k), k, x, y);
+        let tint = match line.look {
+            Some(t) => t,
+            None => {
+                if planned {
+                    furnish::piece_tint(self.seed, k, room, line.kind)
+                } else {
+                    self.public_tint(k, room, line.kind)
+                }
+            }
+        };
+        // (the colour seed this house's own pieces have, by calculation: it may have none)
+        let house = if planned { furnish::house_colour(self.seed) } else { self.seed };
+        Some(Piece { kind: line.kind, floor: k, room: room, x: x, y: y, hx: hx, hy: hy, base: if furnish::may_rise(line.kind) { line.up } else { 0.0 }, height: line.high, turn: turn, blocks: furnish::blocks(line.kind), house: house, tint: tint, state: PLACED })
+    }
+
+    // A public building's tints go by the place in its list: that of its own piece of the kind, in the room if it has one there.
+    fn public_tint(&self, k: usize, room: usize, kind: u8) -> u32 {
+        let mut all: Vec<Piece> = Vec::new();
+        for f in 0..self.plan.floors.len() {
+            for r in 0..self.plan.floors[f].rooms.len() {
+                furnish_one(&self.plan, &self.spec, self.seed, f, r, &mut all);
+            }
+        }
+        let mut tint = None;
+        for i in 0..all.len() {
+            let p = all[i];
+            if p.kind == kind && p.floor == k && p.room == room {
+                return p.tint;
+            }
+            if p.kind == kind && tint.is_none() {
+                tint = Some(p.tint);
+            }
+        }
+        match tint {
+            Some(t) => t,
+            None => furnish::piece_tint(self.seed, k, room, kind),
+        }
+    }
+
+    // What is wrong with `p` where it stands in this house (furnish::trouble); `me` is its place in the list, or past the end.
+    pub fn trouble(&self, me: usize, p: Piece) -> Vec<Trouble> {
+        furnish::trouble(&self.plan, self.spec.w, self.spec.d, self.over(p.floor), self.spec.civic == 0, self.well(p.floor), &self.pieces, me, p)
     }
 
     // Furnishes one more room.
@@ -322,14 +505,11 @@ impl PlanSlot {
             return;
         }
         if self.room < self.plan.floors[self.floor].rooms.len() {
-            if s.civic >= sites::CONTROL {
-                sites::furnish(s, house_seed(seed, s), self.floor, self.room, &mut self.pieces);
-            } else if s.civic != 0 {
-                crate::civic::furnish(s, house_seed(seed, s), self.floor, self.room, &mut self.pieces);
-            } else {
-                furnish_room(&self.plan, s.w, s.d, house_seed(seed, s), self.floor, self.room, &mut self.pieces);
-            }
+            // (a public building's tints go by the place in the list: the seed's pieces come first, and the edits after)
+            self.cut_placed();
+            furnish_one(&self.plan, s, house_seed(seed, s), self.floor, self.room, &mut self.pieces);
             self.room += 1;
+            self.stamp = NOT_APPLIED; // the new pieces have not had the edits
         }
         if self.room >= self.plan.floors[self.floor].rooms.len() {
             self.floor += 1;
@@ -399,8 +579,22 @@ fn push_rect(a: &mut f64, f: &mut f64, r: f64, b: &Block) -> bool {
     true
 }
 
+// The box of a piece in its house's frame, heights as the world has them: what stops a walker, and what a look meets.
+pub fn piece_block(s: &HouseSpec, p: &Piece) -> Block {
+    let b = piece_box(p);
+    let (a0, f0, z) = (s.shift - s.w * 0.5, s.front_b - s.d, s.base + GROUND_UP);
+    Block::new(a0 + b.x0, a0 + b.x1, f0 + b.y0, f0 + b.y1, z + b.z0, z + b.z1)
+}
+
+// Does a walker (a disc of radius r at (a, f), feet at z) stand in a piece's box, so that `HouseWalk::push` moves it?
+pub fn holds(b: &Block, a: f64, f: f64, z: f64, r: f64) -> bool {
+    let ea = a - a.max(b.a0).min(b.a1);
+    let ef = f - f.max(b.f0).min(b.f1);
+    z + HEAD > b.z0 && z < b.z1 - 1.0 && ea * ea + ef * ef < r * r
+}
+
 // Where the segment from p to q (a, f, height) first enters the box grown by `g`, as a fraction of it; 2 if it does not.
-fn enter_box(p: [f64; 3], q: [f64; 3], b: &Block, g: f64) -> f64 {
+pub(crate) fn enter_box(p: [f64; 3], q: [f64; 3], b: &Block, g: f64) -> f64 {
     let lo = [b.a0 - g, b.f0 - g, b.z0 - g];
     let hi = [b.a1 + g, b.f1 + g, b.z1 + g];
     let mut t0 = 0.0f64;
@@ -557,10 +751,8 @@ impl HouseWalk {
     pub fn add_pieces(&mut self, pieces: &Vec<Piece>) {
         for n in 0..pieces.len() {
             let p = &pieces[n];
-            if p.blocks {
-                let b = piece_box(p);
-                let z = self.floor_z(0);
-                self.pieces.push(Block::new(self.a0 + b.x0, self.a0 + b.x1, self.f0 + b.y0, self.f0 + b.y1, z + b.z0, z + b.z1));
+            if p.blocks && p.state != REMOVED {
+                self.pieces.push(piece_block(&self.spec, p));
             }
         }
     }

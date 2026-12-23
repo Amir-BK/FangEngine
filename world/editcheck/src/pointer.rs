@@ -537,9 +537,9 @@ fn bag(t: &mut Tally) {
 // ---- the ghost -----------------------------------------------------------------------------------------------------------
 
 // A triangle: its corners, colour and material.
-type Tri = ([f32; 9], [u8; 3], u8);
+pub(crate) type Tri = ([f32; 9], [u8; 3], u8);
 
-fn tris(b: &Batch) -> Vec<Tri> {
+pub(crate) fn tris(b: &Batch) -> Vec<Tri> {
     let mut out = Vec::new();
     for t in 0..b.colors.len() {
         let mut p = [0.0f32; 9];
@@ -555,7 +555,7 @@ fn tris(b: &Batch) -> Vec<Tri> {
     out
 }
 
-fn alike(a: &Tri, b: &Tri) -> bool {
+pub(crate) fn alike(a: &Tri, b: &Tri) -> bool {
     let mut same = a.1 == b.1 && a.2 == b.2;
     for i in 0..9 {
         same = same && (a.0[i] - b.0[i]).abs() < 0.0005;
@@ -564,7 +564,7 @@ fn alike(a: &Tri, b: &Tri) -> bool {
 }
 
 // What `after` has that `before` has not, when it was put in at one place.
-fn gained(before: &[Tri], after: &[Tri]) -> Option<Vec<Tri>> {
+pub(crate) fn gained(before: &[Tri], after: &[Tri]) -> Option<Vec<Tri>> {
     if after.len() < before.len() {
         return None;
     }

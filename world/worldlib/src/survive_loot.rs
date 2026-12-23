@@ -13,14 +13,15 @@ use survival::bag::Stack;
 use survival::foe::FoeKind;
 use survival::item;
 use survival::loot::{self, Rolled};
-use worldgen::furnish::Piece;
+use worldgen::furnish::{Piece, NO_ROOM, PLACED, REMOVED};
+use worldgen::houseplan::{HousePlan, ROOM_HALL};
 
 use crate::character::Boom;
 use crate::character::Character;
 use crate::fingerprint::Mix;
 use crate::furniture::piece_box;
 use crate::housechange::{self, HouseChange};
-use crate::housewalk::{self, HouseWalk};
+use crate::housewalk::{self, piece_block, HouseWalk};
 use crate::shapes::{prism, pt, quad_pts};
 use crate::survive::{EventKind, Step, Survival};
 use crate::survive_foes::Body;
@@ -173,17 +174,70 @@ pub fn room_seed(house: u32, floor: usize, room: usize) -> u32 {
 }
 
 // What room `room` of storey `floor` holds, `kind` being its houseplan kind and `pieces` the house's furniture. `at` is an index
-// into `pieces`, or loot::NOWHERE for a thing on the floor.
+// into `pieces`, or loot::NOWHERE for a thing on the floor. A piece an edit file removed counts here all the same, so that the others
+// hold what they held; what falls to it cannot be got at. One a file placed does not count (placed_things has its contents).
 pub fn room_things(house: u32, pieces: &Vec<Piece>, floor: usize, room: usize, kind: u8, out: &mut Vec<Rolled>) {
     let mut own: Vec<usize> = Vec::new();
     let mut kinds: Vec<u8> = Vec::new();
     for i in 0..pieces.len() {
-        if pieces[i].floor == floor && pieces[i].room == room {
+        if pieces[i].floor == floor && pieces[i].room == room && pieces[i].state != PLACED {
             own.push(i);
             kinds.push(pieces[i].kind);
         }
     }
-    let seed = room_seed(house, floor, room);
+    roll_for(room_seed(house, floor, room), kind, &kinds, out);
+    for i in 0..out.len() {
+        if out[i].at != loot::NOWHERE {
+            out[i].at = own[out[i].at];
+        }
+    }
+}
+
+// What a piece a file placed holds, as `at` 0: by its house, storey, kind and place alone, so that no other line changes it. `kind`
+// is the houseplan kind of its room, as if it were the only piece there.
+pub fn placed_things(house: u32, p: &Piece, kind: u8, out: &mut Vec<Rolled>) {
+    roll_for(mix(house, place_hash(p)), kind, &vec![p.kind], out);
+}
+
+// The houseplan kind a piece a file placed is rolled as: a public building's by the building, wherever in it it stands; a house's by
+// its room's kind, a hall's if it is in none.
+pub fn placed_room_kind(spec: &HouseSpec, plan: &HousePlan, p: &Piece) -> u8 {
+    if spec.civic != 0 {
+        crate::civic::SERVICE + spec.civic
+    } else if p.room == NO_ROOM {
+        ROOM_HALL
+    } else {
+        plan.floors[p.floor].rooms[p.room].kind
+    }
+}
+
+fn place_hash(p: &Piece) -> u32 {
+    let tenth = |v: f64| (v * 10.0).round() as i64 as u32;
+    mix(mix(mix(p.floor as u32 + 1, p.kind as u32 + 1), tenth(p.x)), tenth(p.y))
+}
+
+// The number a piece's contents are kept under (Key::n): its place in the house's list for one of the seed's; for one a file placed,
+// whose place in the list goes by the other lines, its storey, kind and place, with the top bit set.
+pub fn piece_key(n: usize, p: &Piece) -> u32 {
+    if p.state == PLACED {
+        0x8000_0000 | place_hash(p)
+    } else {
+        n as u32
+    }
+}
+
+// Where the piece kept under `key` is in the list now.
+fn piece_of(pieces: &Vec<Piece>, key: u32) -> Option<usize> {
+    for n in 0..pieces.len() {
+        if piece_key(n, &pieces[n]) == key {
+            return Some(n);
+        }
+    }
+    None
+}
+
+// The roll of one seed over a list of pieces of the kinds `kinds` in a room of houseplan kind `kind`: `at` indexes `kinds`.
+fn roll_for(seed: u32, kind: u8, kinds: &Vec<u8>, out: &mut Vec<Rolled>) {
     if kind >= crate::civic::SERVICE {
         use worldgen::civic::{FIRE, POLICE, POWER, SCHOOL};
         use worldgen::outposts::{BASE, LAB, NUCLEAR, PRISON, WATCH};
@@ -214,16 +268,16 @@ pub fn room_things(house: u32, pieces: &Vec<Piece>, floor: usize, room: usize, k
             crate::sites::STORE => if roll < 6 { item::AMMO_308 } else if roll < 26 { item::MRE } else if roll < 44 { item::TAPE } else { item::SCRAP },
             _ => return,
         };
-        for n in 0..own.len() {
-            let i = (n + mix(seed, 714) as usize) % own.len();
+        for n in 0..kinds.len() {
+            let i = (n + mix(seed, 714) as usize) % kinds.len();
             if loot::searchable(kinds[i]) {
-                out.push(Rolled { stack: Stack { item: pick, count: item::def(pick).pickup }, at: own[i] });
+                out.push(Rolled { stack: Stack { item: pick, count: item::def(pick).pickup }, at: i });
                 break;
             }
         }
         return;
     }
-    loot::room_loot(seed, kind, &kinds, out);
+    loot::room_loot(seed, kind, kinds, out);
     // Keep the room's food budget. Where it landed determines what keeps there.
     for i in 0..out.len() {
         let at = out[i].at;
@@ -275,9 +329,6 @@ pub fn room_things(house: u32, pieces: &Vec<Piece>, floor: usize, room: usize, k
             } else if v == 2 {
                 out[i].stack.item = item::VEST;
             }
-        }
-        if out[i].at != loot::NOWHERE {
-            out[i].at = own[out[i].at];
         }
     }
 }
@@ -635,16 +686,16 @@ impl Survival {
                     let (hx, hy) = house_key(&h.spec);
                     for n in 0..world.plans[at].pieces.len() {
                         let p = world.plans[at].pieces[n];
-                        if !loot::searchable(p.kind) || p.floor >= h.storeys {
+                        if p.state == REMOVED || !loot::searchable(p.kind) || p.floor >= h.storeys {
                             continue;
                         }
-                        let key = Key { what: IN_PIECE, hx: hx, hy: hy, n: n as u32 };
+                        let key = Key { what: IN_PIECE, hx: hx, hy: hy, n: piece_key(n, &p) };
                         if self.emptied(key) {
                             continue;
                         }
                         let b = piece_box(&p);
                         let (x, y) = housewalk::to_world(&h.spec, h.a0 + p.x, h.f0 + p.y);
-                        let t = Target { key: key, thing: p.kind, index: 0, x: x, y: y, z: h.floor_z(p.floor), house: Some(h.spec), a0: h.a0 + b.x0, a1: h.a0 + b.x1, f0: h.f0 + b.y0, f1: h.f0 + b.y1 };
+                        let t = Target { key: key, thing: p.kind, index: n, x: x, y: y, z: h.floor_z(p.floor), house: Some(h.spec), a0: h.a0 + b.x0, a1: h.a0 + b.x1, f0: h.f0 + b.y0, f1: h.f0 + b.y1 };
                         if let Some(s) = self.score(world, &t, near) {
                             near = s;
                             best = Some(t);
@@ -679,13 +730,27 @@ impl Survival {
             Some(p) => p,
             None => return out,
         };
-        let n = t.key.n as usize;
+        // (by the key: a change of the file may have moved it in the list since)
+        let n = match piece_of(&world.plans[at].pieces, t.key.n) {
+            Some(n) => n,
+            None => return out,
+        };
         let p = world.plans[at].pieces[n];
-        let kind = world.plans[at].plan.floors[p.floor].rooms[p.room].kind;
+        if p.state == REMOVED {
+            return out;
+        }
+        let house = self.house_loot_seed(world, &spec);
         let mut rolled: Vec<Rolled> = Vec::new();
-        room_things(self.house_loot_seed(world, &spec), &world.plans[at].pieces, p.floor, p.room, kind, &mut rolled);
+        let mut at_piece = n;
+        if p.state == PLACED {
+            placed_things(house, &p, placed_room_kind(&spec, &world.plans[at].plan, &p), &mut rolled);
+            at_piece = 0;
+        } else {
+            let kind = world.plans[at].plan.floors[p.floor].rooms[p.room].kind;
+            room_things(house, &world.plans[at].pieces, p.floor, p.room, kind, &mut rolled);
+        }
         for i in 0..rolled.len() {
-            if rolled[i].at == n {
+            if rolled[i].at == at_piece {
                 loot::put_in(&mut out, rolled[i].stack);
             }
         }
@@ -979,6 +1044,35 @@ impl Survival {
         }
     }
 
+    // A search or a window on a piece that the edits took away, or put another in the place of, ends. (Its place in the list may
+    // have moved: the key says which it is.)
+    pub(crate) fn loot_follow_furniture(&mut self, world: &World) {
+        let t = match self.loot.source {
+            Some(t) => t,
+            None => return,
+        };
+        let spec = match t.house {
+            Some(h) => h,
+            None => return,
+        };
+        let at = match housewalk::find_plan(&world.plans, &spec) {
+            Some(p) if world.plans[p].ready() => p,
+            _ => return,
+        };
+        let pieces = &world.plans[at].pieces;
+        let there = match piece_of(pieces, t.key.n) {
+            Some(n) => {
+                let p = pieces[n];
+                let b = piece_block(&spec, &p);
+                p.state != REMOVED && p.kind == t.thing && b.a0 == t.a0 && b.a1 == t.a1 && b.f0 == t.f0 && b.f1 == t.f1
+            }
+            None => false,
+        };
+        if !there {
+            self.close_container();
+        }
+    }
+
     // Shuts the window and ends a search.
     pub fn close_container(&mut self) {
         self.loot.closed = self.loot.container.is_some();
@@ -999,7 +1093,8 @@ impl Survival {
         }
     }
 
-    // How many stacks are left in the piece at place `n` of the list of furniture of the house at `spec`; None if not searched.
+    // How many stacks are left in the piece kept under `n` (piece_key: its place in the list for one of the seed's) of the house at
+    // `spec`; None if not searched.
     pub fn left_in_piece(&self, spec: &HouseSpec, n: usize) -> Option<usize> {
         let (hx, hy) = house_key(spec);
         let i = self.loot.stored_at(Key { what: IN_PIECE, hx: hx, hy: hy, n: n as u32 })?;

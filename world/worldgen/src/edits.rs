@@ -3,6 +3,7 @@
 //
 // Everything is decided by a thing's own place, so that a chunk, its neighbour, its far variant and the distant stand-ins agree.
 
+use crate::furnish;
 use crate::organic_rng::{js_cos, js_sin};
 
 // What a removal takes. TREE is cacti and cypresses too; FENCE is picket, rail and board.
@@ -32,6 +33,14 @@ pub const ALL: u8 = 22;  // everything above, and the bushes
 pub const BUSH: u8 = 23; // a bush: no file names one, only `all` takes it
 pub const HOUSE: u8 = 24; // a house, by the middle of its footprint: `all` does not take it, a file must name it
 pub const KINDS: [&str; 25] = ["tree", "rock", "car", "lamp", "pole", "mailbox", "bin", "bench", "hydrant", "sign", "shed", "washing", "veg", "flowers", "table", "shrub", "fence", "hedge", "path", "drive", "paving", "soil", "all", "bush", "house"];
+
+// Furniture, by furnish.rs's kind numbers: names that nothing outdoors has (`table` and `lamp` stay the garden's and the street's).
+pub const FURNITURE: [&str; furnish::KINDS] = [
+    "bed", "nightstand", "table-lamp", "wardrobe", "dresser", "desk", "chair", "bookshelf", "sofa", "armchair", "coffee-table", "tv", "rug",
+    "dining-table", "counter", "stove", "fridge", "kitchen-sink", "bath", "toilet", "basin", "floor-lamp", "plant", "picture", "mirror", "shoe-cabinet", "coat-stand",
+];
+pub const ALL_FURNITURE: u8 = furnish::KINDS as u8; // `remove furniture`: all that the seed put into a house
+pub const MAX_FLOOR: u32 = 10; // the control tower's
 
 // The variants of a placed tree (the first three are trees.rs's PINE, LEAFY and AUTUMN) and of a placed car (carmodel's styles).
 pub const TREE_PINE: u8 = 0;
@@ -68,6 +77,34 @@ pub struct Removal {
     pub x: f64,
     pub y: f64,
     pub r: f64,
+    pub line: u32,
+}
+
+// A removal indoors. The generators outdoors never look at these; a house's furniture is edited when it has been made (worldlib's
+// housewalk.rs, PlanSlot::apply).
+#[derive(Clone, Copy)]
+pub struct PieceRemoval {
+    pub kind: u8,  // furnish.rs's, or ALL_FURNITURE
+    pub floor: u8, // 1 the ground floor; 0 every floor (`remove furniture` without one)
+    pub x: f64,
+    pub y: f64,
+    pub r: f64,    // 0 for `remove furniture`, whose measure is the house
+    pub line: u32,
+}
+
+// A piece a file places indoors, as its line says it (what it leaves out is furnish.rs's first choice).
+#[derive(Clone, Copy)]
+pub struct PiecePlace {
+    pub kind: u8,
+    pub floor: u8,         // 1 the ground floor
+    pub x: f64,
+    pub y: f64,
+    pub turn: f64,         // degrees: 0 east, 90 south, the way its front looks
+    pub wide: f64,
+    pub deep: f64,
+    pub high: f64,
+    pub up: f64,           // its bottom above the floor
+    pub look: Option<u32>, // the piece's tint; None: that of the room's own piece of the kind
     pub line: u32,
 }
 
@@ -114,15 +151,17 @@ pub struct Edits {
     pub organic: bool,
     pub removals: Vec<Removal>,
     pub places: Vec<Place>,
+    pub pieces_gone: Vec<PieceRemoval>,
+    pub pieces_placed: Vec<PiecePlace>,
 }
 
 impl Edits {
     pub fn none() -> Edits {
-        Edits { world: String::new(), organic: false, removals: Vec::new(), places: Vec::new() }
+        Edits { world: String::new(), organic: false, removals: Vec::new(), places: Vec::new(), pieces_gone: Vec::new(), pieces_placed: Vec::new() }
     }
 
     pub fn is_empty(&self) -> bool {
-        self.removals.len() == 0 && self.places.len() == 0
+        self.removals.len() == 0 && self.places.len() == 0 && self.pieces_gone.len() == 0 && self.pieces_placed.len() == 0
     }
 
     // Is the generated thing of `kind` whose own place is (x, y) taken away: by a removal, or by a placed house that stands there? No
@@ -151,7 +190,7 @@ impl Edits {
     }
 
     // Those that can matter in the rectangle (x0, y0)-(x1, y1): the removals that reach into it, the placings in it, and the placed
-    // houses that reach into it (their ground and what they take).
+    // houses that reach into it (their ground and what they take). No furniture: nothing outdoors asks for it.
     pub fn near(&self, x0: f64, y0: f64, x1: f64, y1: f64) -> Edits {
         let mut out = Edits::none();
         for i in 0..self.removals.len() {
@@ -248,7 +287,7 @@ fn removal(w: &[&str], line: u32) -> Result<Removal, String> {
     };
     let kind = match kind {
         Some(k) => k,
-        None => return Err(format!("expected a kind after 'remove' ({}), {}", words_of(&kinds), found(w, 1))),
+        None => return Err(format!("expected a kind after 'remove' ({}; indoors: furniture, or a piece such as sofa or table-lamp), {}", words_of(&kinds), found(w, 1))),
     };
     let x = number(w, 2, "X")?;
     let y = number(w, 3, "Y")?;
@@ -268,6 +307,96 @@ fn removal(w: &[&str], line: u32) -> Result<Removal, String> {
         return Err(format!("expected the end of the line, {}", found(w, end)));
     }
     Ok(Removal { kind: kind, x: x, y: y, r: r, line: line })
+}
+
+// `remove KIND X Y [floor N] [within R]` for a piece's name, `remove furniture X Y [floor N]` for a house's.
+fn piece_removal(w: &[&str], line: u32) -> Result<PieceRemoval, String> {
+    let kind = match find(&FURNITURE, w[1]) {
+        Some(i) => i as u8,
+        None => ALL_FURNITURE,
+    };
+    let all = kind == ALL_FURNITURE;
+    let x = number(w, 2, "X")?;
+    let y = number(w, 3, "Y")?;
+    let mut floor = if all { 0 } else { 1 };
+    let mut r = if all { 0.0 } else { DEFAULT_WITHIN };
+    let mut end = 4;
+    let mut can = if all { "'floor N' or the end of the line" } else { "'floor N', 'within R' or the end of the line" };
+    if w.len() > end && w[end] == "floor" {
+        floor = whole(w, end + 1, "a floor", 1, MAX_FLOOR)?;
+        end += 2;
+        can = if all { "the end of the line" } else { "'within R' or the end of the line" };
+    }
+    if !all && w.len() > end && w[end] == "within" {
+        r = number(w, end + 1, "R")?;
+        if r < 0.0 || r > MAX_WITHIN {
+            return Err(format!("expected R from 0 to {}, {}", MAX_WITHIN, found(w, end + 1)));
+        }
+        end += 2;
+        can = "the end of the line";
+    }
+    if w.len() > end {
+        return Err(format!("expected {}, {}", can, found(w, end)));
+    }
+    Ok(PieceRemoval { kind: kind, floor: floor, x: x, y: y, r: r, line: line })
+}
+
+// `place KIND X Y` for a piece's name, with its options in any order.
+fn piece_placing(w: &[&str], line: u32) -> Result<PiecePlace, String> {
+    let kind = match find(&FURNITURE, w[1]) {
+        Some(i) => i as u8,
+        None => return Err(format!("expected one piece a line after 'place', such as sofa or table-lamp, {}", found(w, 1))),
+    };
+    let x = number(w, 2, "X")?;
+    let y = number(w, 3, "Y")?;
+    let size = furnish::first_size(kind);
+    let mut p = PiecePlace { kind: kind, floor: 1, x: x, y: y, turn: 0.0, wide: size[0], deep: size[1], high: size[2], up: furnish::first_up(kind), look: None, line: line };
+    let rising: [&str; 7] = ["floor", "turn", "wide", "deep", "high", "look", "up"];
+    let standing: [&str; 6] = ["floor", "turn", "wide", "deep", "high", "look"];
+    let options: &[&str] = if furnish::may_rise(kind) { &rising } else { &standing };
+    let mut seen = [false; 7];
+    let mut at = 4;
+    while at < w.len() {
+        let which = match find(options, w[at]) {
+            Some(i) => i,
+            None => return Err(format!("expected {} or the end of the line for the {}, {}", words_of(options), w[1], found(w, at))),
+        };
+        if seen[which] {
+            return Err(format!("expected '{}' once, found it again", w[at]));
+        }
+        seen[which] = true;
+        if w[at] == "floor" {
+            p.floor = whole(w, at + 1, "a floor", 1, MAX_FLOOR)?;
+        } else if w[at] == "turn" {
+            p.turn = number(w, at + 1, "D")?;
+        } else if w[at] == "look" {
+            p.look = match w.get(at + 1).map(|s| s.parse::<u32>()) {
+                Some(Ok(n)) => Some(n),
+                _ => return Err(format!("expected a look from 0 to 4294967295, {}", found(w, at + 1))),
+            };
+        } else if w[at] == "up" {
+            p.up = number(w, at + 1, "U")?;
+            if p.up < 0.0 || p.up > furnish::CEILING {
+                return Err(format!("expected up from 0 to {}, {}", furnish::CEILING, found(w, at + 1)));
+            }
+        } else {
+            let (which, what) = if w[at] == "wide" { (0, "a width") } else if w[at] == "deep" { (1, "a depth") } else { (2, "a height") };
+            let v = number(w, at + 1, if which == 0 { "W" } else if which == 1 { "D" } else { "H" })?;
+            let (lo, hi) = furnish::size_limits(kind, which);
+            if v < lo || v > hi {
+                return Err(format!("expected {} from {} to {} for the {}, {}", what, lo, hi, w[1], found(w, at + 1)));
+            }
+            if which == 0 {
+                p.wide = v;
+            } else if which == 1 {
+                p.deep = v;
+            } else {
+                p.high = v;
+            }
+        }
+        at += 2;
+    }
+    Ok(p)
 }
 
 fn placing(w: &[&str], line: u32) -> Result<Place, String> {
@@ -407,14 +536,24 @@ pub fn read(text: &str) -> (Edits, Vec<(u32, String)>) {
             errors.push((line, format!("expected 'remove' or 'place', {}", found(&w, 0))));
             continue;
         }
-        if e.removals.len() + e.places.len() >= MAX_EDITS {
+        if e.removals.len() + e.places.len() + e.pieces_gone.len() + e.pieces_placed.len() >= MAX_EDITS {
             if !full {
                 errors.push((line, format!("expected at most {} edits, found more", MAX_EDITS)));
                 full = true;
             }
             continue;
         }
-        if w[0] == "remove" {
+        if w[0] == "remove" && w.len() > 1 && (w[1] == "furniture" || find(&FURNITURE, w[1]).is_some()) {
+            match piece_removal(&w, line) {
+                Ok(r) => e.pieces_gone.push(r),
+                Err(m) => errors.push((line, m)),
+            }
+        } else if w[0] == "place" && w.len() > 1 && (w[1] == "furniture" || find(&FURNITURE, w[1]).is_some()) {
+            match piece_placing(&w, line) {
+                Ok(p) => e.pieces_placed.push(p),
+                Err(m) => errors.push((line, m)),
+            }
+        } else if w[0] == "remove" {
             match removal(&w, line) {
                 Ok(r) => e.removals.push(r),
                 Err(m) => errors.push((line, m)),
