@@ -350,6 +350,17 @@ impl Game {
         }
     }
 
+    // FANG_SEA=1: a deep sea to swim and sail in (docs/design/water.md). Call it before set_rivers, which streams the chunks again.
+    pub fn set_sea(&mut self, on: bool) {
+        self.world.set_sea(on);
+        let ccx = (self.cam.x / 1000.0).floor() as i32;
+        let ccy = (self.cam.y / 1000.0).floor() as i32;
+        self.world.stream(ccx, ccy, 3, 0);
+        if self.char_mode {
+            self.ch.ground(&self.world);
+        }
+    }
+
     // FANG_SURVIVAL=1: the survival game, with houses one can walk into, cars, and island mode on by default. The player is put on foot where the camera is.
     // Call it last, after the other switches.
     pub fn enable_survival(&mut self) {

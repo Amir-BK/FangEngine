@@ -260,7 +260,12 @@ impl Character {
         for _i in 0..n {
             self.x += sx;
             self.y += sy;
-            if world.collide_circle(&mut self.x, &mut self.y, BODY_RADIUS, self.z, scratch) {
+            let met = if world.sea {
+                world.collide_solid(&mut self.x, &mut self.y, BODY_RADIUS, self.z, scratch)
+            } else {
+                world.collide_circle(&mut self.x, &mut self.y, BODY_RADIUS, self.z, scratch)
+            };
+            if met {
                 hit = true;
             }
         }

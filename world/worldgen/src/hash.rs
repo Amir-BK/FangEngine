@@ -130,6 +130,7 @@ pub struct Seed {
     pub rolled: bool, // lakes lie where the original game rolls them, on roads too (zones.rs): only for comparing with it (worldcheck)
     pub island: u32,  // island mode radius in game units (island.rs); 0 means off (endless continent)
     pub rivers: bool, // the island has rivers (islerivers.rs); counts only with `island` and `relief`
+    pub sea: bool, // the sea round the island is deep (terrain.rs, `bed`; docs/design/water.md)
 }
 
 impl Seed {
@@ -147,7 +148,7 @@ impl Seed {
         for i in 0..n {
             h = (h ^ (name[i] as u32)).wrapping_mul(16777619);
         }
-        Seed { sh: h, name: name, len: n, relief: false, civic: false, rolled: false, island: 0, rivers: false }
+        Seed { sh: h, name: name, len: n, relief: false, civic: false, rolled: false, island: 0, rivers: false, sea: false }
     }
     // A key that starts with the seed name: seed|...
     pub fn key(&self) -> Key {

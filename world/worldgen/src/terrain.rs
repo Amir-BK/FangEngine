@@ -915,6 +915,12 @@ impl Ctx {
         if d <= 0.0 {
             return 0.0;
         }
+        if self.seed.sea && self.seed.island > 0 {
+            let s = crate::island::sea_depth(&self.seed, x, y);
+            if s >= d {
+                return -crate::island::sea_floor(s);
+            }
+        }
         -(5.0 * smooth((d / 60.0).min(1.0)) + 30.0 * smooth((d / 700.0).min(1.0)))
     }
 }

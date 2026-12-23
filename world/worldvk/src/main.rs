@@ -1337,6 +1337,10 @@ fn new_game(host_streams: bool, settings: Option<&settings::Settings>) -> Game {
     }
     // FANG_EDITS=FILE: hand-made changes on top of the seed (docs/design/edits.md), after the town layout is chosen
     worldlib::editfile::from_env(&mut game, "worldvk");
+    // FANG_SEA=1: a deep sea to swim and sail in (docs/design/water.md)
+    if env_on("FANG_SEA") {
+        game.set_sea(true);
+    }
     // FANG_RIVERS=1: the island's rivers, made now, while the world loads (FANG_SURVIVAL changes nothing about them)
     if env_on("FANG_RIVERS") {
         game.set_rivers(true);
