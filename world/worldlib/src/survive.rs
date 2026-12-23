@@ -363,8 +363,10 @@ impl Survival {
         }
         let regions = world.houses_changed_since(self.houses_seen);
         if regions.len() == 0 {
+            // no line of a house changed: the edits as they are now are what the next change is measured from
             self.houses_seen = world.edits_stamp;
             self.houses_looked = world.edits_stamp;
+            self.edits_seen = world.cache.edits.clone();
             return;
         }
         let mut change = HouseChange::new(self.edits_seen.clone(), regions);

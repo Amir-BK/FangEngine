@@ -155,7 +155,7 @@ circle, and for `pole` and `all` 480 more, for the wires.
 - A touched chunk stays live and is marked stale; `next_job` builds stale ones again in place, by distance, before chunks that are missing farther out, with the detail and the rooms they have (a house does not close because of an edit beside it).
   The old one is drawn until then. A chunk has a number of its build (`Chunk::made`),
   which the hosts' copies (main.rs `Resident`, plants.rs) compare, since place, variant and epoch are now the same.
-- A touched tile of the trees' stand-ins is built again in place as for a change of band. The distant houses and roads take no part: no edit changes them.
+- A touched tile of the trees' or the distant houses' stand-ins is built again in place as for a change of band. The distant roads take no part: no edit changes them.
 - A car the file placed is numbered by a hash of its place (at least MAX_PER_CHUNK, no two alike in a chunk), not by its rank, so that other edits do not turn it into another. One the player took is forgotten when its line goes, so placing it again shows it.
 
 Proof that this is enough: after any list of changes and the streaming that follows, every chunk, group and tile is the same as in a world that had the resulting text from the start; and what is not touched is not built again.
@@ -351,7 +351,7 @@ Slice A, `remove house` in the file. What differs from the design above, or was 
 - **Not found by a look or a click,** and the console refuses `remove house` (with a line in the file it works as said). Both are slice D's; until then the console cannot say that a building is an outpost's.
 - **The check** builds its world without the public buildings, as before: a town's police or fire station is listed and taken as the house on its lot, which has the same middle. An outpost's buildings are looked for with them on, so that
   `remove house` there says why it takes nothing. A thing placed where the file removed a house is not "in a house".
-- **While playing** (slice C): `change_edits` does not yet give a house's rectangle its 1500, and the distant houses' tiles are not built again for a change.
+- **While playing** is slice C, below.
 - **Survival** rolls a chunk's residents from the houses round it, so with a house gone from the file the chunks next to it can have other residents.
 
 ### As built: houses, placing
@@ -361,12 +361,31 @@ Slice B, `place house` in the file. What differs from the design above, or was n
 - **The house.** `town::houses` lists placed ones after the lots' (`town::placed_spec`: the line's place is the house's name and the middle of its footprint). The door's side is in `HouseSpec::door_side` and in the
   `Obstacle`. It has no garden, path, drive or porch lamp: those grow from lots. Outside, only which windows are lit still comes from the place (`nightlights::at_home`).
 - **Ground.** `Ctx::ground` is the seed's ground (`Ctx::seed_ground`, which also says a level for any place of the context's chunk) plus the term above. Levels are found by `terrain::house_level` and kept in
-  `Cache::levels`, which `World` empties with the edits, the seed, the layout and the airfields. Where the banks of two placed houses meet, each keeps its own level under itself. Where a footprint reaches a lot's
+  `Cache::levels`, which `World` empties whenever it drops every chunk (a new file, seed, layout and the like); an edit made while playing keeps them. Where the banks of two placed houses meet, each keeps its own level under itself. Where a footprint reaches a lot's
   plot or bank, the plot wins, and the ground there is not level. The road's distance is read up to the chunk's far border (`Ctx::road_to_edge`), not by `road_near`, which answers there with the node before
   the last: two chunks would give a bank two heights along their border. The mesh has a node every 100 units, so right beside a wall on a slope it can be a little off (0.4 in the check), far below the floor.
 - **What stood there.** Besides `Edits::gone`, what the chunk judges by the ground's height (water, the tree line) is judged by the seed's mesh (`Ctx::seed_hn`), so that a bank takes nothing. A house's box keeps bushes 45 off on each
   side, so one a little past the 40 goes too (up to 64 away off a corner), and the check's count leaves it out. A fence piece or a wire whose own place is outside stays, though it reaches in.
 - **The check** says `adds 1, and N things that stood there go` (`adds 1` when none did) and warns: on a road, in water, on ground that differs by more than 60 under it, on another house (the seed's, an
   outpost's or a placed one), at the same place as another placed one, and at the very origin of a lot, whose house would share its name (plan, doors).
-- **While playing** (slice C) nothing is rebuilt for a house: the console refuses `place house`.
+- **While playing:** the console still refuses `place house`; what `change_edits` does with houses is below.
 - **Cost.** A chunk's context takes about 0.2 ms with no placed house and the same with 50 in the file (40 near), within the noise of the measurement; the first contexts round them find the levels, 1 to 3 ms each, once.
+
+### As built: houses, while playing
+
+Slice C: `World::change_edits` with houses placed, changed or removed. The console and edit mode still refuse them (slice D).
+
+- **What is rebuilt.** The marks hold every option of a placed house. A house's rectangle reaches 1500 round its place or its removal's circle. Trees, cars and dressing that a placed house took come back with the chunks, groups and
+  tiles that are built again; the branching trees are lists of their chunk and follow it. The distant houses' tiles are now built again like the forest's (`worldvk/src/trees.rs`).
+- **Which houses changed** (`housechange.rs`): those listed for a chunk under the old edits and not under the new, and the other way, compared by all they are built from but the level of the ground. Only their names lose what is kept under
+  them: the plan and the door records at once (`change_edits`), a house beside keeps both.
+- **Rooms.** A stale chunk that had rooms gets every plan it lacks in the step that builds it (`World::plan_at_once`), not in `change_edits`: until then the old house is still open and must not meet the new one's plan. So a change shows
+  no house shut, and it goes by no clock, so a replayed tape does the same. A plan with its furniture costs about 4 ms for a small house, 6 for a medium and 9 for a large one (rustc -O), once per changed house.
+- **Levels** of placed houses are kept over a change: each is of the seed's ground at one place.
+- **Indices of doors.** `DoorAt` counts a chunk's open houses, sheds among them. Its holders are `Foes::knocks` and `Survival::door`, and both are filled and read within one step. The console, edit mode, the pad, the tape and the reports hold none.
+- **Survival** (`Survival::follow_houses`). A search or container on a piece of a changed house ends at once. The rest waits until no chunk in view is stale. Then residents of a changed house, in the world or waiting, are out of doors where
+  they are; zombies, bodies and things in a new house's footprint are moved beside it; what was on a floor that is gone is on the ground; what the changed house's cupboards held is forgotten. A body by a changed house is let fall again. The player
+  falls by `Game::update`. A changed option counts as the old house gone and a new one come.
+- **Kept as it was:** the residents already drawn for a chunk (a chunk drawn later counts the houses that are there then), and that a house's floor things have been laid out: a changed or returned house gets no new ones.
+- **Not handled:** a house placed over the player, or over a car or an animal, is left to their collision. It cannot happen until slice D, and should be decided there.
+- **The check** also warns "on another house" for a house placed on an airfield's hangar or control tower, which stay. A garden shed under one goes, without a warning.
