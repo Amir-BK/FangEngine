@@ -310,7 +310,7 @@ impl Survival {
             }
         }
         let held = self.gait(input);
-        self.player.sneaking = self.sneaking;
+        self.player.sneaking = self.sneaking && !swimming;
         self.player.sprinting = self.player.moving && held.sprint;
         self.player.aiming = on_foot && !swimming && !self.ui_open() && input.buttons & BUTTON_RIGHT != 0;
         if swimming {

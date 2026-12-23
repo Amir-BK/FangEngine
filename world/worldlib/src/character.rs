@@ -332,8 +332,9 @@ impl Character {
         let r = (self.x * self.x + self.y * self.y).sqrt().max(1.0);
         let (ux, uy) = (self.x / r, self.y / r);
         if -(sin(self.yaw) as f64) * ux - (cos(self.yaw) as f64) * uy > 0.0 {
+            // (more than the player's own turn can take back, so that halfway in the band one swims along the edge)
             let near = (((end + EDGE) / EDGE).min(1.0)) as f32;
-            let max_turn = EDGE_TURN * near * dt;
+            let max_turn = (SWIM_TURN + EDGE_TURN) * near * dt;
             self.yaw = wrap_angle(self.yaw + clampf(wrap_angle(atan2(ux as f32, uy as f32) - self.yaw), -max_turn, max_turn));
         }
         if end > 0.0 {

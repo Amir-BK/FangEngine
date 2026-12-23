@@ -3,7 +3,7 @@
 // those of the first seed (rivercheck places).
 
 use fang::host::{Input, BUTTON_LEFT, BUTTON_RIGHT, KEY_1, KEY_C, KEY_R, KEY_THRUST, KEY_UP};
-use fang::math::{atan2, PI};
+use fang::math::{atan2, cos, sin, PI};
 use survival::foe;
 use survival::item;
 use survival::needs;
@@ -18,6 +18,7 @@ use crate::harness::{frame, new_game, survival, survival_mut, Check};
 const STEP: f32 = 0.05; // seconds a frame: the long ways take a third of the frames
 const LAKES: [[f64; 2]; 2] = [[19000.0, 8000.0], [8000.0, -22000.0]];
 const RIVER: [f64; 4] = [-10855.0, -42080.0, -10552.0, -42158.0]; // a stretch of its middle line
+const FALL: [f64; 4] = [-8300.0, -48501.0, 0.667, 0.745]; // a deep spot of a river, and the way across it there
 
 fn keys(k: u64, buttons: u8) -> Input {
     let mut i = Input::idle(STEP);
@@ -273,7 +274,7 @@ fn hands(c: &mut Check) {
     c.line(survival(&g).dead && g.ch.limp && under > 15.0 && under < 55.0, &format!("dead in the water, one floats {:.0} under the still level", under));
 }
 
-fn foes(c: &mut Check) {
+fn foes(c: &mut Check, kind: foe::FoeKind) {
     let mut g = new_game();
     g.set_sea(true);
     let edge = east(&mut g, SWIM_IN);
@@ -283,13 +284,14 @@ fn foes(c: &mut Check) {
         let s = survival_mut(&mut g);
         for i in 0..4 {
             let y = -60.0 + 40.0 * (i as f64);
-            s.foes.spawn(foe::WALKER, edge - 250.0, y, z0, -PI / 2.0, Mind::Chase, false);
+            s.foes.spawn(kind, edge - 250.0, y, z0, -PI / 2.0, Mind::Chase, false);
         }
     }
     let ids: Vec<u32> = survival(&g).foes.list.iter().map(|z| z.id).collect();
     let mut deepest = -1000.0f64;
     let mut under = 0.0f64;
     let mut nearest = 1.0e9f64;
+    let mut head = 1.0e9f64; // the lowest any head (52 up, by its size) is over the still water
     let mut idle = [false; 4];
     let mut alive = 0;
     let mut bitten = false;
@@ -302,6 +304,7 @@ fn foes(c: &mut Check) {
                     alive += 1;
                     deepest = deepest.max(g.world.water_over(z.x, z.y));
                     under = under.max(g.world.water(z.x, z.y) - z.z);
+                    head = head.min(z.z + 52.0 * foe::def(z.kind).scale - g.world.water(z.x, z.y));
                     nearest = nearest.min(edge - z.x);
                     idle[k] = idle[k] || (z.rest > 0.0 && (z.mind == Mind::Idle || z.mind == Mind::Wander));
                 }
@@ -309,8 +312,9 @@ fn foes(c: &mut Check) {
         }
         bitten = bitten || survival(&g).needs.health < 100.0;
     }
-    c.line(alive == 4 && nearest < 40.0, &format!("four walkers come to within {:.0} of where swimming begins", nearest));
-    c.line(deepest <= SWIM_IN + 0.01 && under <= SWIM_IN + 0.01 && !bitten, &format!("and no deeper: {:.1} at the most, feet {:.1} under the water, nobody bitten", deepest, under));
+    let most = SWIM_IN * foe::def(kind).scale.min(1.0);
+    c.line(alive == 4 && nearest < 350.0, &format!("four {}s come to within {:.0} of where swimming begins", foe::def(kind).name, nearest));
+    c.line(deepest <= most + 0.01 && under <= most + 0.01 && head > 0.0 && !bitten, &format!("and no deeper than {:.1}: {:.1} at the most, heads {:.1} or more out, nobody bitten", most, deepest, head));
     c.line(idle[0] && idle[1] && idle[2] && idle[3], "in 40 s each has lost interest");
 }
 
@@ -353,7 +357,7 @@ fn shores(c: &mut Check) {
         }
         c.line(out == 8 && rise < 8.0, &format!("lake at {:.0} {:.0}: {} of 8 shores climbed, at most {:.1} up or down in a frame", x, y, out, rise));
     }
-    // a river is nowhere deeper than one can stand in (45): waded over, from bank to bank
+    // most of a river is just shallow enough to stand in (45): waded over, from bank to bank
     let (x, y) = ((RIVER[0] + RIVER[2]) / 2.0, (RIVER[1] + RIVER[3]) / 2.0);
     let len = ((RIVER[2] - RIVER[0]) * (RIVER[2] - RIVER[0]) + (RIVER[3] - RIVER[1]) * (RIVER[3] - RIVER[1])).sqrt();
     let (ax, ay) = (-(RIVER[3] - RIVER[1]) / len, (RIVER[2] - RIVER[0]) / len); // across
@@ -368,6 +372,13 @@ fn shores(c: &mut Check) {
         swam = swam || g.ch.swimming;
     }
     c.line(t.frames < 1500 && !swam && deep > 40.0 && deep <= SWIM_IN && t.rise < 8.0, &format!("a river {:.0} deep is waded across, at most {:.1} up or down in a frame", deep, t.rise));
+    // where its level falls it is a little deeper in places, and there one swims; out on both banks
+    let (x, y) = (FALL[0], FALL[1]);
+    g.world.stream((x / 1000.0).floor() as i32, (y / 1000.0).floor() as i32, 2, 0);
+    let deep = g.world.water_over(x, y);
+    let a = climb(&mut g, x, y, FALL[2], FALL[3]);
+    let b = climb(&mut g, x, y, -FALL[2], -FALL[3]);
+    c.line(deep > SWIM_IN && a.0 > 0 && b.0 > 0 && a.1 < 8.0 && b.1 < 8.0, &format!("a river {:.1} deep in a spot: swum there and climbed out on both banks, at most {:.1} up or down in a frame", deep, a.1.max(b.1)));
 }
 
 fn edge(c: &mut Check) {
@@ -385,7 +396,9 @@ fn edge(c: &mut Check) {
         t.alone(&mut g, &keys(KEY_UP, 0));
         most = most.max(island::sea_end(&g.world.seed, g.ch.x, g.ch.y));
     }
-    c.line(went && g.ch.swimming && most < 1.0, &format!("at the end of the sea one is turned back ({:.0} from it at the nearest)", -most));
+    let r = (g.ch.x * g.ch.x + g.ch.y * g.ch.y).sqrt();
+    let outward = (-(sin(g.ch.yaw) as f64) * g.ch.x - (cos(g.ch.yaw) as f64) * g.ch.y) / r;
+    c.line(went && g.ch.swimming && most < -100.0 && outward < 0.1, &format!("at the end of the sea one is turned aside, {:.0} short of it, with the key still held", -most));
 }
 
 pub fn run(c: &mut Check) {
@@ -393,7 +406,8 @@ pub fn run(c: &mut Check) {
     beach(c);
     far(c);
     hands(c);
-    foes(c);
+    foes(c, foe::WALKER);
+    foes(c, foe::FERAL);
     shores(c);
     edge(c);
 }

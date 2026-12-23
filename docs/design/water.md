@@ -66,20 +66,21 @@ only move what is drawn, so no rule depends on them.
 
 **Moving**: 45 units a second, 85 with the sprint key, 2.4 radians a second at most in a turn, soft to start and gliding on to a stop; no sidestep or backing.
 Wading slows from 3 deep on, to 30 % of the pace where swimming begins. The camera looks at a point at least 26 above the still water and keeps over the
-swell's highest crest. Within 600 of `island::sea_end` the swimmer is turned round.
+swell's highest crest. Within 600 of `island::sea_end` the swimmer is turned aside, more than a held key can take back.
 
 **Survival**: fast costs 9 stamina a second (half a sprint). No stamina comes back while swimming; easy strokes cost none. With none left one goes easy, and
 after 6 s loses 3 health a second (`Needs::swim`). No blows, shots, reloading or aiming, nothing in hand, no sneaking, no boarding a car or plane; the hotbar
 still eats and drinks. Strokes are heard by foes at 60 (between sneaking's 25 and walking's 110). What is dropped goes to the nearest dry ground within
 100 m, else floats. Dead, one floats face down. The HUD says one is too tired when the stamina is gone.
 
-**Foes** do not step into water deeper than 45.5 unless it leads out; they move along the shore, stand there 8 s and then lose interest (those of the night's
+**Foes** do not step into water deeper than 45.5 (less for the small, by their size: a feral 31) unless it leads out; they move along the shore, stand there 8 s and then lose interest (those of the night's
 pack do not). One thrown in wades back, its head out; bodies float. With the sea on nobody is lifted to 25 under the surface as before.
 
 **Sounds**: `step.patch` with its water alone (presets `stroke` and `splash`), in the rhythm of the clip.
 
 **Not done, or to know**:
-- Rivers are 45 deep at most, so they are waded, never swum. 45.5 rather than 45 keeps rounding from deciding it.
+- Rivers are mostly 45 deep in the middle and so are waded (45.5 rather than 45 keeps rounding from deciding it). Where the level falls, and by
+  some bridges, they reach about 47: one swims there, and stays swimming until it is under 40. A car or plane is not boarded from the water.
 - The swimmer rides the swell; until the water's shader draws the same swell (slice 1, `waves.glsl`), troughs hide the figure and crests lift it off.
 - The onslaught mode's zombies (`onslaught.rs`) are as they were.
 - `Sitting_Idle_Loop` and `Driving_Loop` are exported (30 a second like the rest) for the boats; nothing plays them yet.
