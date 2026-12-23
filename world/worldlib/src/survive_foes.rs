@@ -419,7 +419,6 @@ impl Foes {
         best
     }
 
-    // Is there a record of the chunk, and at which place is it (or would it be)?
     // Houses changed (survive.rs, follow_houses), at once: those who live in a changed one are out of doors.
     pub(crate) fn turn_out(&mut self, world: &mut World, change: &mut HouseChange) {
         for i in 0..self.list.len() {
@@ -471,6 +470,7 @@ impl Foes {
         self.graphs.clear();
     }
 
+    // Is there a record of the chunk, and at which place is it (or would it be)?
     fn record(&self, cx: i32, cy: i32) -> (bool, usize) {
         let mut lo = 0;
         let mut hi = self.records.len();

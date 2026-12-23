@@ -894,7 +894,6 @@ impl Survival {
         }
     }
 
-    // Shuts the window and ends a search.
     // Houses changed, at once: the pieces of a changed house's furniture are numbered anew, so a search or a window on one ends, and
     // what its cupboards held is forgotten.
     pub(crate) fn loot_forget_houses(&mut self, world: &mut World, change: &mut HouseChange) {
@@ -942,6 +941,7 @@ impl Survival {
         }
     }
 
+    // Shuts the window and ends a search.
     pub fn close_container(&mut self) {
         self.loot.closed = self.loot.container.is_some();
         self.loot.container = None;
