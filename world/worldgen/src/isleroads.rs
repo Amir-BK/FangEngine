@@ -36,7 +36,7 @@ pub const CELL: f64 = 600.0;
 const SHORE: f64 = 1900.0; // a road keeps this far from the sea
 const LAKE_BANK: f64 = 450.0;
 const RIVER_BANK: f64 = 120.0;
-const FENCE: f64 = 700.0; // round an airfield's pads
+const FENCE: f64 = 700.0; // round an airfield's compound
 const YARD: f64 = 330.0; // round a site's square
 const RING: f64 = 420.0; // beyond a town's circle: where its gates are looked for
 const NEW_GATE: f32 = 5000.0; // what one more way into a town costs
@@ -885,7 +885,8 @@ impl IsleRoads {
             for i in 0..fields.len() {
                 let f = &fields[i];
                 if (f.cx - x).abs().max((f.cy - y).abs()) < 16000.0 {
-                    let pads = f.pads();
+                    let mut pads = f.pads();
+                    pads[0][4] += crate::airbase::END_OUT; // (its fence goes round the runway's ends too)
                     if rpad_distance(&pads[0], x, y, 1.0).min(rpad_distance(&pads[1], x, y, 1.0)) < FENCE {
                         net.stamp[k] = 1;
                     }

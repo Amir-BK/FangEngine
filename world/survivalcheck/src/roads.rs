@@ -27,6 +27,13 @@ fn stream(g: &mut Game, x: f64, y: f64, near: i32) {
 // in its way.
 fn stand(g: &mut Game, roads: &Vec<(u8, Vec<[f64; 2]>)>, sx: f64, sy: f64, around: f64) -> ([usize; 5], [usize; 5]) {
     let mut scratch: Vec<Obstacle> = Vec::new();
+    let mut gates: Vec<[f64; 2]> = Vec::new();
+    for f in g.world.cache.air.fixed.iter() {
+        if f.ok {
+            let q = worldgen::isleroads::field_goal(f);
+            gates.push([q.x, q.y]);
+        }
+    }
     let mut stood = [0usize; 5];
     let mut stuck = [0usize; 5];
     let mut said = 0;
@@ -45,6 +52,10 @@ fn stand(g: &mut Game, roads: &Vec<(u8, Vec<[f64; 2]>)>, sx: f64, sy: f64, aroun
                     let t = l * (0.25 + 0.5 * (q as f64));
                     let o = if side == 0 { lane } else { -lane };
                     let (x, y) = (a[0] + ux * t - uy * o, a[1] + uy * t + ux * o);
+                    // (at an airfield's gate one steers between two blocks, down the middle: tools/check-airbase.sh drives that)
+                    if gates.iter().any(|q| ((q[0] - x) * (q[0] - x) + (q[1] - y) * (q[1] - y)).sqrt() < 450.0) {
+                        continue;
+                    }
                     stream(g, x, y, 1);
                     stood[kind] += 1;
                     if blocked(&CarState::at(x, y, heading(a, b)), &g.world, None, &mut scratch) {

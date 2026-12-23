@@ -670,7 +670,8 @@ fn plan(name: &str, out: &str) -> bool {
     // (an island's few airfields are to be flown from: no hill in the climb-out)
     let rise = net.fields.iter().filter(|f| f.ok).map(|f| f.rise(&seed)).fold(-1.0e9, f64::max);
     println!("  the ground stays {:.0} under every airfield's climb-out", -rise);
-    let good = parts == isles(&seed, &towns) && unmet == 0 && corners <= CORNERS && net.cut_off.len() == 0 && crossings == 0 && wet == 0 && loose == 0 && in_water == 0 && bent <= BENT && on_foot <= 2 * m.air.len() && rise <= 0.0;
+    // (`on_foot`: the last pieces go in at the gate, and up to the memorial's plaza)
+    let good = parts == isles(&seed, &towns) && unmet == 0 && corners <= CORNERS && net.cut_off.len() == 0 && crossings == 0 && wet == 0 && loose == 0 && in_water == 0 && bent <= BENT && on_foot <= 2 * m.air.len() + 2 && rise <= 0.0;
     println!("{} {}", if good { "PASS" } else { "FAIL" }, name);
     let half = (seed.island as f64) * 1.02;
     let mut pic = land(&seed, &cache, half, 1400);
