@@ -1345,8 +1345,11 @@ fn new_game(host_streams: bool, settings: Option<&settings::Settings>) -> Game {
     }
     // FANG_EDITS=FILE: hand-made changes on top of the seed (docs/design/edits.md), after the town layout is chosen
     worldlib::editfile::from_env(&mut game, "worldvk");
-    // FANG_RIVERS=1: the island's rivers, made now, while the world loads (FANG_SURVIVAL changes nothing about them)
-    if env_on("FANG_RIVERS") {
+    // FANG_ROADS=1: the island's roads, and with them its rivers, organic towns and sites; FANG_RIVERS=1: its rivers alone. Made now, while the
+    // world loads (FANG_SURVIVAL changes nothing about them)
+    if env_on("FANG_ROADS") && !env_off("FANG_RIVERS") {
+        game.set_roads(true);
+    } else if env_on("FANG_RIVERS") {
         game.set_rivers(true);
     }
     // FANG_SURVIVAL=1: the survival game (worldlib's survive.rs). Last: the player goes on foot where the camera is by now.
@@ -1962,29 +1965,30 @@ fn apply_live_settings(
             eprintln!("worldvk: fullscreen: {}", e);
         }
     }
-    if s.fullscreen {
-        if s.width == 0 || s.height == 0 {
-            gpu.set_follow_window(true);
-        } else {
-            gpu.set_follow_window(false);
-            if let Err(e) = gpu.set_frame_size(s.width, s.height) {
-                eprintln!("worldvk: set_frame_size: {}", e);
-            }
-        }
-    } else {
-        gpu.set_follow_window(true);
-        if s.width >= 64 && s.height >= 64 {
-            let (cw, ch) = window.size();
-            if cw != s.width || ch != s.height {
-                if let Err(e) = window.resize(s.width, s.height) {
-                    eprintln!("worldvk: resize: {}", e);
-                }
+    apply_frame_size(s, gpu);
+    if !s.fullscreen && s.width >= 64 && s.height >= 64 {
+        let (cw, ch) = window.size();
+        if cw != s.width || ch != s.height {
+            if let Err(e) = window.resize(s.width, s.height) {
+                eprintln!("worldvk: resize: {}", e);
             }
         }
     }
     gpu.set_vsync(s.vsync);
     sound.set_volume(s.sound, s.volume_f32());
     apply_game_settings(s, gpu, game, screen);
+}
+
+// Full screen may draw at a fixed size; a window is followed.
+fn apply_frame_size(s: &settings::Settings, gpu: &mut Gpu) {
+    if s.fullscreen && s.width != 0 && s.height != 0 {
+        gpu.set_follow_window(false);
+        if let Err(e) = gpu.set_frame_size(s.width, s.height) {
+            eprintln!("worldvk: set_frame_size: {}", e);
+        }
+    } else {
+        gpu.set_follow_window(true);
+    }
 }
 
 // Those of them that change the game or the picture: a tape that is played has them too.
@@ -2082,7 +2086,11 @@ fn open_launcher_screen(window: &mut Window, settings: &settings::Settings, head
         let (wx, wy) = window.cursor();
         let (fx, fy) = gpu.window_to_frame(wx, wy);
         let act = m.update(keys, buttons, fx, fy, dt, gpu.width(), gpu.height(), settings, save_path.as_deref());
-        if act == menu::MenuAction::SettingsChanged && !headless {
+        let toggled = window.take_fullscreen_toggle();
+        if toggled {
+            settings.fullscreen = !window.fullscreen();
+        }
+        if (toggled || act == menu::MenuAction::SettingsChanged) && !headless {
             if window.fullscreen() != settings.fullscreen {
                 let _ = window.set_fullscreen(settings.fullscreen);
             }
@@ -2445,6 +2453,14 @@ fn open_session(
         if window.take_resized() {
             let (w, h) = window.size();
             gpu.note_window_size(w, h);
+        }
+        // Alt+Enter and F11: the menu's Display Mode from anywhere. The window goes back to the place it had.
+        if window.take_fullscreen_toggle() && !headless && play.is_none() {
+            settings.fullscreen = !window.fullscreen();
+            if let Err(e) = window.set_fullscreen(settings.fullscreen) {
+                eprintln!("worldvk: fullscreen: {}", e);
+            }
+            apply_frame_size(settings, &mut gpu);
         }
         for i in 0..resizes.len() {
             if resizes[i].0 == frame {

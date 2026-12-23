@@ -36,7 +36,7 @@ use worldgen::biome::{biome_weights, field_weights, DESERT, SWAMP, TEMPERATE};
 use worldgen::edits;
 use worldgen::hash::{roll, Seed};
 use worldgen::noise::{exp, smooth, soft_min};
-use worldgen::organic::{lot_pad, rpad_distance, town_gates, OGate};
+use worldgen::organic::{lot_near, lot_pad, rpad_distance, town_gates, OGate};
 use worldgen::relief;
 use worldgen::roads::{build_lattice, dir_x, dir_y, floor_div, lot_at, organic_radius, region_of, town_at, Lattice, Lot, Town, TownCache, FOOTPRINT_EXTRA, OMT, OMT_F};
 use worldgen::terrain::{Fresh, altitude_at, has_hills, hills_raw, pad_distance, rect_distance, spawn_mask, Cache, BANK, FLAT_ROAD, FLAT_WATER, GUARD, HILL_CAP, NODE, REACH, TOUCH_BANK};
@@ -664,6 +664,10 @@ impl TileGround {
             if ddx * ddx + ddy * ddy >= r * r {
                 continue;
             }
+            if !plans && seed.laid() {
+                g.closed.push(t);
+                continue;
+            }
             if !plans {
                 // the stubs that join the lattice's roads to the town need no plan
                 let gates = town_gates(seed, &t, organic_radius(&t));
@@ -683,17 +687,34 @@ impl TileGround {
                 g.add_stub(&plan.gates[m]);
             }
             for m in 0..plan.lots.len() {
-                let p = lot_pad(&plan.lots[m]);
-                let h = (p[4] * p[4] + p[5] * p[5]).sqrt() + BANK;
-                let c = chunks_of(ox, oy, p[0] - h, p[1] - h, p[0] + h, p[1] + h);
-                for j in c[1]..(c[3] + 1) {
-                    for i in c[0]..(c[2] + 1) {
-                        g.rpads[(j * TILE_CHUNKS + i) as usize].push(p);
-                    }
+                g.add_pad(lot_pad(&plan.lots[m]));
+            }
+        }
+        // the roads between them, and the houses there, of an island that has its own (isleroads.rs)
+        if let Some(net) = cache.laid(seed) {
+            let mut pieces = Vec::new();
+            net.pieces_near(ox, oy, x1, y1, 1000.0, &mut pieces);
+            for m in 0..pieces.len() {
+                let p = pieces[m];
+                g.add_road([p.x1, p.y1, p.x2, p.y2]);
+            }
+            for m in 0..net.lots.len() {
+                if lot_near(&net.lots[m], ox, oy, x1, y1, 1000.0) {
+                    g.add_pad(lot_pad(&net.lots[m]));
                 }
             }
         }
         g
+    }
+
+    fn add_pad(&mut self, p: [f64; 9]) {
+        let h = (p[4] * p[4] + p[5] * p[5]).sqrt() + BANK;
+        let c = chunks_of(self.ox, self.oy, p[0] - h, p[1] - h, p[0] + h, p[1] + h);
+        for j in c[1]..(c[3] + 1) {
+            for i in c[0]..(c[2] + 1) {
+                self.rpads[(j * TILE_CHUNKS + i) as usize].push(p);
+            }
+        }
     }
 
     // The lakes near the tile (lake_regions), as terrain.rs has them for its chunks (zones::lakes_near).

@@ -121,6 +121,7 @@ pub struct LeafTree {
 pub struct TreeField {
     kind: usize, // 0 trees, 1 houses, 2 road strips
     organic: bool,
+    laid: bool,
     edits: u32, // World::edits_stamp the tiles have seen
     pub radius: f64, // game units
     roads_radius: f64, // game units: kind 2 builds the ordinary roads of the tiles within this, the airfields only beyond
@@ -312,6 +313,7 @@ impl TreeField {
         TreeField {
             kind: kind,
             organic: false,
+            laid: false,
             edits: 0,
             radius: radius,
             roads_radius: rkm * 1000.0 / 0.03,
@@ -467,7 +469,7 @@ impl TreeField {
         let t0 = Instant::now();
         self.frames += 1;
         let seed = game.world.seed;
-        if !self.seeded || seed.sh != self.sh || seed.relief != self.relief || seed.island != self.island || game.world.organic != self.organic {
+        if !self.seeded || seed.sh != self.sh || seed.relief != self.relief || seed.island != self.island || seed.laid() != self.laid || game.world.organic != self.organic {
             for s in 0..self.tiles.len() {
                 self.release(gpu, s);
             }
@@ -475,6 +477,7 @@ impl TreeField {
             self.relief = seed.relief;
             self.island = seed.island;
             self.organic = game.world.organic;
+            self.laid = seed.laid();
             self.edits = game.world.edits_stamp;
             self.seeded = true;
             self.scanned = false;

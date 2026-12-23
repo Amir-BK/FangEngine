@@ -132,6 +132,7 @@ pub struct World {
     pub relief: bool, // the mountain layer (worldgen::relief); FANG_RELIEF=1 turns it on (off by default)
     pub island: u32,  // island mode radius in game units (worldgen::island); 0 means off
     pub rivers: bool, // the island's rivers (worldgen::islerivers); FANG_RIVERS=1 turns them on (off by default)
+    pub roads: bool,  // one network of roads for the island (worldgen::isleroads); FANG_ROADS=1 turns it on (off by default)
     pub built_detail: u32, // chunks built so far, by variant (counters for the hosts' reports)
     pub built_far: u32,
     pub epoch: u32, // goes up whenever every chunk is dropped: a copy of a chunk made under another number is of an older world
@@ -162,7 +163,7 @@ impl World {
         for _i in 0..(w * w) {
             slots.push(Chunk::empty());
         }
-        let mut world = World { seed: Seed::new(names), seed_idx: 0, live: 0, cache: Cache::new(), look: Look::new(), pal: Pal::new(), slots: slots, radius: R_DEFAULT, rmax: rm, w: w, detail: DETAIL_ALL, organic: false, collide: true, airfield: true, relief: false, island: 0, rivers: false, built_detail: 0, built_far: 0, epoch: 0, houses: false, plans: Vec::new(), doors: Doors::none(), eye_cx: 0, eye_cy: 0, plans_made: 0, interiors_built: 0, house_tris_built: 0, edits: Edits::none(), edits_stamp: 0, log: Vec::new(), house_log: Vec::new(), made: 0 };
+        let mut world = World { seed: Seed::new(names), seed_idx: 0, live: 0, cache: Cache::new(), look: Look::new(), pal: Pal::new(), slots: slots, radius: R_DEFAULT, rmax: rm, w: w, detail: DETAIL_ALL, organic: false, collide: true, airfield: true, relief: false, island: 0, rivers: false, roads: false, built_detail: 0, built_far: 0, epoch: 0, houses: false, plans: Vec::new(), doors: Doors::none(), eye_cx: 0, eye_cy: 0, plans_made: 0, interiors_built: 0, house_tris_built: 0, edits: Edits::none(), edits_stamp: 0, log: Vec::new(), house_log: Vec::new(), made: 0 };
         world.cache.air.on = true;
         world
     }
@@ -180,11 +181,15 @@ impl World {
         c
     }
 
-    // A fresh cache that keeps the island's rivers, which are made again only if they are of another world.
+    // A fresh cache that keeps the island's rivers and roads, which are made again only if they are of another world.
     fn renew_cache(&mut self) {
         let kept = self.cache.isle.take();
+        let laid = self.cache.roads.take();
+        let signs = self.cache.signs.take();
         self.cache = self.fresh_cache();
         self.cache.isle = kept;
+        self.cache.roads = laid;
+        self.cache.signs = signs;
         self.cache.ready_isle(&self.seed);
     }
 
@@ -320,6 +325,8 @@ impl World {
         self.seed.relief = self.relief;
         self.seed.island = self.island;
         self.seed.rivers = self.rivers;
+        self.seed.roads = self.roads;
+        self.seed.grown = self.roads;
         self.seed_idx = idx;
         self.renew_cache();
         self.install_edits();
@@ -329,7 +336,9 @@ impl World {
 
     // Switches between grid and organic towns, in place: the seed stays, every chunk is dropped and generated again as the camera
     // needs it (the plans of the organic towns are kept: they do not depend on the option).
+    // The roads of an island lead into organic towns, so there it stays on.
     pub fn set_organic(&mut self, on: bool) {
+        let on = on || self.seed.laid();
         self.organic = on;
         self.cache.towns.organic = on;
         self.cache.ready_isle(&self.seed);
@@ -394,6 +403,29 @@ impl World {
         self.rivers = on;
         self.seed.rivers = on;
         self.renew_cache(); // the land, its lakes and where the towns stand differ
+        self.install_edits();
+        self.doors.list.clear();
+        self.drop_all();
+    }
+
+    // One network of roads for the island in place of the lattice's, on or off. It is laid last, round everything else, and leads to all of it:
+    // so with it the island has its rivers, organic towns and the public buildings and sites too. Like `set_rivers`, a host asks last.
+    // Without an island with mountains it does nothing.
+    pub fn set_roads(&mut self, on: bool) {
+        let on = on && self.seed.island > 0 && self.seed.relief;
+        if !on && !self.roads {
+            return;
+        }
+        self.roads = on;
+        self.seed.roads = on;
+        self.seed.grown = on;
+        if on {
+            self.organic = true;
+            self.rivers = true;
+            self.seed.rivers = true;
+            self.seed.civic = true;
+        }
+        self.renew_cache();
         self.install_edits();
         self.doors.list.clear();
         self.drop_all();

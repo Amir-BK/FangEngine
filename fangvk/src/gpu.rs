@@ -3029,6 +3029,11 @@ impl Gpu {
         vk("vkResetFences", r)
     }
 
+    // A mesh's bounding sphere: its middle, in the mesh's own coordinates, and its radius.
+    pub fn mesh_sphere(&self, id: MeshId) -> (Vec3, f32) {
+        (self.meshes[id].center, self.meshes[id].radius)
+    }
+
     // Gives a mesh's range back to the pool. Safe to call between frames only (not between begin_frame and end_frame).
     pub fn release_mesh(&mut self, id: MeshId) {
         if id >= self.meshes.len() || !self.meshes[id].live {

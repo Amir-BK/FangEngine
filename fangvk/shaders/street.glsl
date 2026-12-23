@@ -17,6 +17,18 @@ const vec3 SK_ASPHALT = vec3(0.145, 0.148, 0.156); // the average of the road, a
 const vec3 SK_PAVE = vec3(0.355, 0.342, 0.314);
 const vec3 SK_STONE = vec3(0.435, 0.425, 0.400);
 const vec3 SK_GRAVEL = vec3(0.300, 0.260, 0.200);
+const vec3 SK_SHOULDER = vec3(0.262, 0.236, 0.190); // the compacted gravel beside an asphalt road outside the towns
+const vec3 SK_EARTH = vec3(0.228, 0.158, 0.090);    // the bare earth of a track
+
+// What a road's data says it is (worldlib street.rs, CODE_): 0 a town's street or a lattice road, then organic::OPiece::road
+const int SK_MAJOR = 1;
+const int SK_PAVED = 2;
+const int SK_GRAVEL_ROAD = 3;
+const int SK_TRACK = 4;
+const int SK_SPILL_GRAVEL = 5;
+const int SK_SPILL_EARTH = 6;
+const int SK_DISC_GRAVEL = 7;
+const int SK_DISC_TRACK = 8;
 
 // What a pixel covers on the ground: its two sides, units.
 struct Foot {
@@ -100,9 +112,19 @@ float sk_wander(vec2 p, float freq, float rough, float half_width, Foot f) {
     return sk_line(d, half_width, sk_wide(f, dir));
 }
 
+// The gravel of a shoulder, also where it reaches into a ragged edge of asphalt.
+vec3 sk_shoulder(vec2 p, int kind, Foot f) {
+    vec3 col = (kind == SK_PAVED ? SK_SHOULDER * vec3(1.05, 0.99, 0.91) : SK_SHOULDER) * (0.82 + 0.24 * lk_noise(p + 4.0, 1.0) + 0.12 * lk_noise(p + 8.0, 8.0));
+    float tone;
+    float s = sk_stones(p + 0.13, 32.0, 181, 0.8, f, tone);
+    return mix(col, col * (0.45 + 1.15 * tone), 0.85 * s);
+}
+
 // The road. `p` renderer units; `across` units from the centre line; `dir` the road's direction; `half_width` of the asphalt;
-// `wear` 1 in the middle of a block, 0 at a junction. Returns the albedo.
-vec3 sk_asphalt(vec2 p, float across, vec2 dir, float half_width, float wear, Foot f, inout float spec, inout float gloss) {
+// `wear` 1 in the middle of a block, 0 at a junction; `kind`: 0, SK_MAJOR or SK_PAVED; `rag`: how ragged a country road's edge is here,
+// below zero: how far the road has gone over into a town's street.
+// Returns the albedo.
+vec3 sk_asphalt(vec2 p, float across, vec2 dir, float half_width, float wear, int kind, float rag, Foot f, inout float spec, inout float gloss) {
     vec2 nrm = vec2(-dir.y, dir.x);
     vec2 u = p * 100.0;
     float along = dot(p, dir); // renderer units
@@ -122,6 +144,9 @@ vec3 sk_asphalt(vec2 p, float across, vec2 dir, float half_width, float wear, Fo
         float lane = 0.5 * half_width;
         float off = (abs(a_across - lane) - 0.27 * half_width) / 9.0;
         track = exp(-off * off) * wear * (0.75 + 0.5 * lk_noise(vec2(along, lane), 0.5));
+        if (kind == SK_MAJOR) {
+            track *= 0.45; // newer asphalt
+        }
         col *= 1.0 - 0.23 * track;
         float mid = (a_across - lane) / 8.0;
         float drip = smoothstep(0.55, 0.85, lk_noise(p + 31.0, 4.0)) * (0.5 + lk_noise(vec2(along, 3.0), 0.5));
@@ -140,10 +165,10 @@ vec3 sk_asphalt(vec2 p, float across, vec2 dir, float half_width, float wear, Fo
     // old repairs: soft-edged rectangles along the road, sealed round with tar
     float perp = dot(u, nrm) - across; // where this road's centre line runs, the same all along a lattice road
     int road = int(floor(perp / 960.0 + 0.5));
-    if (half_width > 40.0) {
+    if (half_width > 40.0 && kind != SK_MAJOR) {
         float cell = floor(along / 8.0);
         ivec2 id = ivec2(int(cell) & 511, road & 1023);
-        if (sk_hash(id, 41) < 0.38) {
+        if (sk_hash(id, 41) < (kind == SK_PAVED ? 0.70 : 0.38)) {
             float len = 35.0 + 120.0 * sk_hash(id, 42) * sk_hash(id, 43);
             float at = 170.0 + 460.0 * sk_hash(id, 44);
             float side = sk_hash(id, 45);
@@ -165,12 +190,13 @@ vec3 sk_asphalt(vec2 p, float across, vec2 dir, float half_width, float wear, Fo
     }
 
     // cracks along the road: by the centre and in the lanes, over some stretches
-    if (half_width > 40.0) {
+    if (half_width > 40.0 && kind != SK_MAJOR) {
         for (int k = 0; k < 3; k++) {
             float at = k == 0 ? 8.0 : (k == 1 ? -0.56 : 0.58) * half_width;
             float seed = float(k) * 7.0 + float(road & 63);
-            float there = smoothstep(0.63, 0.74, lk_noise(vec2(along, seed), 0.25));
-            if (there > 0.0) {
+            float there = smoothstep(kind == SK_PAVED ? 0.48 : 0.63, kind == SK_PAVED ? 0.62 : 0.74, lk_noise(vec2(along, seed), 0.25));
+            // (it wanders less than 11 units: on a road outside the towns the noise of that is only worked out near it)
+            if (there > 0.0 && (kind == 0 || abs(across - at) < 11.0 + wide_across)) {
                 float wig = 15.0 * (lk_noise(vec2(along, seed + 3.0), 1.0) - 0.5) + 4.0 * (lk_noise(vec2(along, seed + 5.0), 8.0) - 0.5) + 1.6 * (lk_noise(vec2(along, seed + 9.0), 32.0) - 0.5);
                 float crack = sk_line(across - at - wig, 0.42 * there, wide_across);
                 col *= 1.0 - 0.40 * crack * smoothstep(0.0, 0.3, wear);
@@ -179,8 +205,8 @@ vec3 sk_asphalt(vec2 p, float across, vec2 dir, float half_width, float wear, Fo
         // and across it, now and then
         float cell = floor(along / 4.0);
         ivec2 id = ivec2(int(cell) & 1023, road & 1023);
-        if (sk_hash(id, 51) < 0.28) {
-            float at = 60.0 + 280.0 * sk_hash(id, 52);
+        float at = 60.0 + 280.0 * sk_hash(id, 52);
+        if (sk_hash(id, 51) < (kind == SK_PAVED ? 0.66 : 0.28) && (kind == 0 || abs((along - cell * 4.0) * 100.0 - at) < 11.0 + wide_along)) {
             float wig = 14.0 * (lk_noise(vec2(across * 0.01, cell), 4.0) - 0.5) + 4.0 * (lk_noise(vec2(across * 0.01, cell + 9.0), 16.0) - 0.5);
             float crack = sk_line((along - cell * 4.0) * 100.0 - at + wig, 0.6, wide_along);
             col *= 1.0 - 0.38 * crack * smoothstep(0.0, 0.3, wear);
@@ -188,11 +214,11 @@ vec3 sk_asphalt(vec2 p, float across, vec2 dir, float half_width, float wear, Fo
     }
     // wandering cracks and tar sealed ones, anywhere
     float area = lk_noise(p + 17.0, 0.25);
-    if (area > 0.66) {
-        col *= 1.0 - 0.26 * smoothstep(0.66, 0.78, area) * sk_wander(p, 1.0, 0.09, 0.28, f);
+    if (area > (kind == SK_PAVED ? 0.58 : 0.66) && kind != SK_MAJOR) {
+        col *= 1.0 - 0.26 * smoothstep(kind == SK_PAVED ? 0.58 : 0.66, 0.78, area) * sk_wander(p, 1.0, 0.09, 0.28, f);
     }
     float sealed = lk_noise(p + 71.0, 0.125);
-    if (sealed > 0.68) {
+    if (sealed > 0.68 && kind != SK_MAJOR) {
         float tar = smoothstep(0.68, 0.76, sealed) * sk_wander(p + 40.0, 0.5, 0.05, 1.4, f);
         col = mix(col, vec3(0.050, 0.051, 0.055), 0.62 * tar);
         spec += 0.14 * tar;
@@ -201,7 +227,7 @@ vec3 sk_asphalt(vec2 p, float across, vec2 dir, float half_width, float wear, Fo
 
     // the gutter: darker, with a line of grit against the kerb
     float edge = half_width - a_across;
-    if (edge < 16.0) {
+    if (edge < 16.0 && kind == 0) {
         col *= 1.0 - 0.22 * smoothstep(14.0, 4.0, edge);
         float grit = smoothstep(9.0, 1.0, edge) * smoothstep(0.35, 0.75, lk_noise(p + 13.0, 2.0));
         s = sk_stones(p + 0.71, 32.0, 67, 0.9, f, tone);
@@ -211,7 +237,7 @@ vec3 sk_asphalt(vec2 p, float across, vec2 dir, float half_width, float wear, Fo
     }
 
     // drains against the kerbs
-    if (half_width > 75.0 && edge < 14.0 && wear > 0.3) {
+    if (half_width > 75.0 && edge < 14.0 && wear > 0.3 && kind == 0) {
         float x = (fract(along / 8.0 + 0.37) - 0.5) * 800.0;
         float dx = abs(x) - 11.0;
         float dy = abs(edge - 6.0) - 4.2;
@@ -226,7 +252,7 @@ vec3 sk_asphalt(vec2 p, float across, vec2 dir, float half_width, float wear, Fo
         }
     }
     // a manhole in one lane, now and then
-    if (half_width > 75.0) {
+    if (half_width > 75.0 && kind == 0) {
         float cell = floor(along / 16.0);
         ivec2 id = ivec2(int(cell) & 255, road & 1023);
         if (sk_hash(id, 61) < 0.70) {
@@ -249,6 +275,126 @@ vec3 sk_asphalt(vec2 p, float across, vec2 dir, float half_width, float wear, Fo
             }
         }
     }
+    if (kind == SK_MAJOR) {
+        // clean dark asphalt and a white line along each edge, which stops at junctions
+        col *= mix(vec3(0.84, 0.85, 0.89), vec3(1.0), clamp(-rag, 0.0, 1.0));
+        float line = sk_line(edge - 14.0, 3.5, wide_across) * smoothstep(0.02, 0.25, wear);
+        if (line > 0.0) {
+            float worn = 0.82 - 0.30 * smoothstep(0.55, 0.80, lk_noise(p + 3.0, 8.0)) * sk_seen(12.0, f);
+            col = mix(col, vec3(0.56, 0.56, 0.53), line * worn);
+        }
+    } else if (kind == SK_PAVED) {
+        // old asphalt: faded to a brownish grey in blotches, its edge broken off into the gravel
+        col *= mix(vec3(1.34, 1.27, 1.12) * (0.86 + 0.28 * a), vec3(1.0), clamp(-rag, 0.0, 1.0));
+        // (the bite reaches 26 units at most; its middle size of noise is `b`, worked out above)
+        if (rag > 0.01 && edge < 27.0 + wide_across) {
+            float bite = edge - rag * (2.0 + 26.0 * max(b - 0.3, 0.0) + 11.0 * (lk_noise(p + 9.0, 8.0) - 0.5) * sk_seen(10.0, f));
+            float gone = sk_inside(bite, wide_across);
+            if (gone > 0.0) {
+                col = mix(col, sk_shoulder(p, kind, f), gone);
+                spec *= 1.0 - gone;
+            }
+        }
+    }
+    return col;
+}
+
+// The samples of a pixel that a surface covering `cover` of it takes: the rest see what lies under it.
+int sk_mask(float cover) {
+    int n = int(clamp(cover, 0.0, 1.0) * 4.0 + 0.5);
+    return n == 0 ? 0 : (n == 1 ? 0x22 : (n == 2 ? 0x55 : (n == 3 ? 0x77 : -1)));
+}
+
+// Loose gravel, and the paler gravel packed where the wheels go.
+const vec3 SK_LOOSE = vec3(0.232, 0.196, 0.142);
+const vec3 SK_RUT = vec3(0.375, 0.335, 0.255);
+
+// A gravel road, a dirt track, and what of them lies on the asphalt they join. `across` as for asphalt (on a disc: from its middle);
+// `solid`: 1 on a bridge's deck (spilt: how much lies here). `cover`: how much of the pixel is road; the rest is the ground beneath.
+vec3 sk_loose(vec2 p, float across, vec2 dir, float half_width, float wear, float solid, int kind, Foot f, inout float spec, inout float gloss, out float cover) {
+    float a = abs(across);
+    float wide = sk_wide(f, vec2(-dir.y, dir.x));
+    bool disc = kind == SK_DISC_GRAVEL || kind == SK_DISC_TRACK;
+    bool earth = kind == SK_TRACK || kind == SK_SPILL_EARTH || kind == SK_DISC_TRACK;
+    // wandering at three sizes: a step, a stride and a hand
+    float n1 = lk_noise(p + 2.0, 1.0) - 0.5;
+    float n2 = (lk_noise(p + 6.0, 4.0) - 0.5) * sk_seen(16.0, f);
+    float n3 = (lk_noise(p + 11.0, 16.0) - 0.5) * sk_seen(5.0, f);
+    float n4 = (lk_noise(p + 23.0, 64.0) - 0.5) * sk_seen(1.5, f); // and a crumb
+    float mott = lk_noise(p + 31.0, 0.25);
+    float ragged = a + 34.0 * n1 + 20.0 * n2 + 9.0 * n3;
+    float tone;
+    vec3 col;
+    spec = 0.0;
+    if (kind == SK_SPILL_GRAVEL || kind == SK_SPILL_EARTH) {
+        // gravel: a tongue of it over the asphalt's end, its front uneven; earth: mud off the two ruts. Then thrown stones,
+        // thinning further out and towards the sides
+        float much = solid * (1.0 - smoothstep(half_width - 30.0, half_width + 10.0, ragged));
+        vec3 thrown = (earth ? SK_EARTH * 1.15 : SK_GRAVEL) * (0.80 + 0.40 * mott);
+        float s = sk_stones(p + 0.2, 32.0, 211, (earth ? 0.45 : 0.95) * much, f, tone);
+        thrown *= 1.0 + s * (tone - 0.5) * 0.7;
+        float big = sk_stones(p + 0.45, 16.0, 213, (earth ? 0.20 : 0.55) * much, f, tone);
+        float dust = smoothstep(0.0, 0.20, much - 0.58 - 0.9 * n1 - 0.6 * n2 - 0.4 * n3);
+        // the tongue is the road itself carried on (its colours, stones and tracks), so that no line shows where that ends
+        if (earth) {
+            float off = abs(a - 0.43 * half_width + 9.0 * n1 + 5.0 * n2);
+            col = SK_EARTH * (0.78 + 0.44 * mott + 0.25 * n2 + 0.16 * n3) * (1.0 - 0.30 * (1.0 - smoothstep(4.0, 15.0, off)));
+            dust *= 1.0 - smoothstep(9.0, 22.0, off + 16.0 * n3);
+        } else {
+            col = SK_LOOSE * (0.80 + 0.40 * mott + 0.20 * n2);
+            float rut = (1.0 - smoothstep(11.0, 25.0, abs(a - 0.43 * half_width + 13.0 * n1 + 5.0 * n2))) * (0.30 + 0.70 * wear);
+            rut = mix(0.30, rut, clamp(1.7 - 1.4 * wide / 26.0, 0.0, 1.0));
+            col = mix(col, SK_RUT * (0.90 + 0.20 * mott), rut);
+            float g = sk_stones(p, 32.0, 201, 0.78, f, tone);
+            col *= 1.0 + g * (1.0 - 0.75 * rut) * (tone > 0.55 ? 0.90 * (tone - 0.3) : -0.38);
+        }
+        col = mix(thrown, col, dust);
+        cover = max(max(s, big), dust);
+        return col;
+    }
+    if (!earth) {
+        // two compacted wheel tracks, paler and smooth; loose darker stones between them and beside them
+        col = SK_LOOSE * (0.80 + 0.40 * mott + 0.20 * n2 + 0.30 * (lk_noise(p + 2.0, 32.0) - 0.5) * sk_seen(3.0, f));
+        float rut = disc ? 0.0 : (1.0 - smoothstep(11.0, 25.0, abs(a - 0.43 * half_width + 13.0 * n1 + 5.0 * n2))) * (0.30 + 0.70 * wear);
+        // (far off the two tracks are one tone: narrower than a pixel they would break into squares)
+        rut = mix(disc ? 0.0 : 0.30, rut, clamp(1.7 - 1.4 * wide / 26.0, 0.0, 1.0));
+        col = mix(col, SK_RUT * (0.90 + 0.20 * mott), rut);
+        float s = sk_stones(p, 32.0, 201, 0.78, f, tone);
+        col *= 1.0 + s * (1.0 - 0.75 * rut) * (tone > 0.55 ? 0.90 * (tone - 0.3) : -0.38);
+        s = sk_stones(p + 0.31, 16.0, 203, 0.34 * (1.0 - rut) + 0.04, f, tone);
+        col = mix(col, mix(vec3(0.135, 0.118, 0.092), vec3(0.43, 0.40, 0.32), tone), 0.9 * s);
+        // earth shows towards the edges, which fray into stray stones and tufts
+        col = mix(col, vec3(0.175, 0.130, 0.080), 0.55 * smoothstep(half_width - 40.0, half_width, ragged));
+        cover = sk_inside(ragged + 9.0 * n4 - half_width - 2.0, wide + 9.0);
+        // (finer noise breaks its outline, the side across the road too: smooth, it reads close up as a hole with straight sides)
+        float tuft = smoothstep(0.56, 0.72, lk_noise(p + 19.0, 4.0) + 0.35 * n3 + 0.20 * n2) * smoothstep(half_width - 34.0, half_width - 4.0, ragged);
+        cover *= 1.0 - 0.9 * tuft;
+        float stray = sk_stones(p + 0.6, 32.0, 207, 0.55 * (1.0 - smoothstep(half_width - 6.0, half_width + 20.0, a)), f, tone);
+        cover = max(cover, stray);
+    } else {
+        // two ruts of bare earth, grass down the middle and beyond them
+        float off = abs(a - 0.43 * half_width + 9.0 * n1 + 5.0 * n2);
+        col = SK_EARTH * (0.78 + 0.44 * mott + 0.25 * n2 + 0.16 * n3);
+        float deep = disc ? 0.0 : 1.0 - smoothstep(4.0, 15.0, off);
+        col *= 1.0 - 0.30 * deep;
+        float s = sk_stones(p, 32.0, 221, 0.45, f, tone);
+        col *= 1.0 + s * (tone > 0.55 ? 0.55 : -0.35);
+        // wet here and there in the ruts
+        float wet = smoothstep(0.62, 0.72, lk_noise(p + 43.0, 0.5)) * (1.0 - smoothstep(3.0, 13.0, off + 8.0 * n2)) * (disc ? 0.0 : 1.0);
+        col = mix(col, vec3(0.052, 0.040, 0.028), wet);
+        spec = 0.30 * wet;
+        gloss = mix(gloss, 90.0, wet);
+        float ruts = disc ? sk_inside(ragged - half_width + 12.0, wide + 8.0) : sk_inside(off - 17.0 + 14.0 * n3 + 10.0 * n4, wide + 9.0);
+        // trodden patches: between the ruts and beside them, and all of the middle where a track meets another
+        float patchy = 0.55 * lk_noise(p + 29.0, 1.0) + 0.45 * lk_noise(p + 3.0, 4.0) + 0.22 * n3 + 0.12 * n4;
+        float inside = 1.0 - smoothstep(half_width - 20.0, half_width + 8.0, ragged);
+        float junction = disc ? 1.0 : 1.0 - smoothstep(0.0, 0.7, wear);
+        float worn = smoothstep(0.64, 0.76, patchy + 0.20 * junction) * inside;
+        cover = max(ruts, worn * (disc ? 1.0 : 0.85));
+        // (a bridge's deck is earth from side to side)
+        col = mix(col, SK_EARTH * 1.12 * (0.80 + 0.40 * mott), solid * (1.0 - ruts));
+    }
+    cover = max(cover, solid);
     return col;
 }
 

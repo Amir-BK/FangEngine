@@ -72,6 +72,7 @@ fn key_bit(code: u8) -> u64 {
         18 => KEY_9,
         58 => KEY_M,
         68 => KEY_F2,
+        64 | 108 => KEY_ALT, // either Alt
         52 => KEY_Z,
         23 => KEY_TAB,
         112 => KEY_PAGE_UP,
@@ -315,6 +316,11 @@ impl Window {
     // The latest pointer position inside the window, in pixels.
     pub fn cursor(&self) -> (i32, i32) {
         (self.cursor_x, self.cursor_y)
+    }
+
+    // No full screen key here (window_win.rs has Alt+Enter and F11).
+    pub fn take_fullscreen_toggle(&mut self) -> bool {
+        false
     }
 
     pub fn fullscreen(&self) -> bool {
