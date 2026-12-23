@@ -1,10 +1,10 @@
-// worldgen::upland - the high ground of an island: rolling hills and plateaus of up to about 90 m, with valleys between them.
+// worldgen::upland - the high ground of an island: rolling hills and plateaus of up to about 130 m, with valleys between them.
 //
 // The altitude of terrain.rs is 11 m at most and falls to 0 at every lake, since all water stands at height 0. The uplands come on top
-// of it, and unlike the mountain layer (relief.rs) they go under everything: towns, roads, lots and sites stand on them, so they are gentle
-// (about 3% on the median where the ground rises, 10% at the steepest: upland_slope in survivalcheck). They are exactly 0 on the valley
-// floors, about a third of the land, and that is where the lakes are (zones.rs); an airfield wants level ground and no hill beside its
-// circuit (airfield.rs). They are 0 round the spawn, on the beaches and on the small islands.
+// of it, and unlike the mountain layer (relief.rs) they go under everything: towns, roads, lots and sites stand on them. Where the
+// ground rises it does so by 7% on the median and 30% at the 99th percentile; a road takes that, a town moves to a gentler place of its
+// region (roads.rs) and a lot on a steeper one stays empty (`gentle`). They are exactly 0 on the valley floors, a third to a half of the
+// land, and that is where the lakes are (zones.rs); an airfield wants level ground and no hill beside its circuit (airfield.rs). They are 0 round the spawn, on the beaches and on the small islands.
 // A pure function of the seed and the point that knows nothing of water, so that all who ask get the same answer: ask for the ground's
 // base through terrain::altitude_at, which adds it. Only with `Seed::island` and `Seed::relief`, like the cliffs.
 
@@ -67,7 +67,7 @@ pub fn gentle(seed: &Seed, x: f64, y: f64, r: f64, most: f64) -> bool {
 
 // Is the ground within `r` of (x, y) all valley floor?
 pub fn is_floor(seed: &Seed, x: f64, y: f64, r: f64) -> bool {
-    highest_round(seed, x, y, r) <= 0.0
+    highest_round(seed, x, y, r) <= 0.0 && highest_round(seed, x, y, r * 0.75) <= 0.0 && highest_round(seed, x, y, r * 0.5) <= 0.0
 }
 
 // The highest upland at (x, y) and at eight points on the circle of radius `r` round it.
