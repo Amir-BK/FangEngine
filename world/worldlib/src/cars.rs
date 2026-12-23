@@ -18,7 +18,7 @@ use worldgen::terrain::Ctx;
 
 use crate::carbody;
 use crate::cardrive::{self, car_obstacle, ground_pose, hits_circle, hits_obstacle, world_point, CarState, HALF_LENGTH, HALF_WIDTH};
-use crate::carmodel::{bone_rest, car_mesh, BONES, PAINTS, PICKUP, ROOF_TOP, STYLES, WHEEL_R, WHEEL_X, WHEEL_Y};
+use crate::carmodel::{bone_rest, car_mesh, roof_top, style_name, ALL_STYLES, AMBULANCE, BONES, PAINTS, PICKUP, TRUCK, WHEEL_R, WHEEL_X, WHEEL_Y};
 use crate::character::BODY_RADIUS;
 use crate::chunk::WATER_Y;
 use crate::drivetrain::{self, Drivetrain, Rules};
@@ -89,9 +89,14 @@ struct LeftCar {
     look: u8,
 }
 
+// Has it the pickup's engine (slower, deeper), and not a car's?
+pub fn heavy(style: u8) -> bool {
+    style == PICKUP || style == TRUCK || style == AMBULANCE
+}
+
 // The engine and gears of a style of car.
 fn rules_of(style: u8) -> &'static Rules {
-    if style == PICKUP { &drivetrain::PICKUP } else { &drivetrain::CAR }
+    if heavy(style) { &drivetrain::PICKUP } else { &drivetrain::CAR }
 }
 
 // The car the player is in.
@@ -191,6 +196,7 @@ impl Cars {
     // For Game::fingerprint.
     pub(crate) fn mix(&self, m: &mut Mix) {
         if let Some(d) = &self.driven {
+            m.int(d.style as i64);
             let v = [d.state.x, d.state.y, d.state.angle, d.state.speed, d.state.steer, d.z];
             for i in 0..v.len() {
                 m.long(v[i]);
@@ -214,7 +220,7 @@ impl Cars {
 
     pub fn new() -> Cars {
         let mut meshes: Vec<SkinMesh> = Vec::new();
-        for s in 0..STYLES {
+        for s in 0..ALL_STYLES {
             for p in 0..PAINTS {
                 meshes.push(car_mesh(s as u8, p as u8));
             }
@@ -434,7 +440,7 @@ impl Cars {
         }
         obs.truncate(keep);
         for c in g.cars.iter() {
-            obs.push(car_obstacle(&c.state, c.z, ROOF_TOP));
+            obs.push(car_obstacle(&c.state, c.z, roof_top(c.style)));
         }
         g.dirty = false;
     }
@@ -680,11 +686,15 @@ impl Cars {
 
     // ---------------------------------------------------------------- driving
 
-    // Puts the player into a car at a place (the checks of carcheck; nothing in the game calls it).
+    // Puts the player into a car at a place (the checks of carcheck and the console's `car` command).
     pub fn put_driven(&mut self, world: &World, x: f64, y: f64, angle: f64, style: u8, paint: u8) {
+        let look = carbody::look_for_style(style);
+        self.put_driven_look(world, x, y, angle, style, look, paint);
+    }
+
+    pub fn put_driven_look(&mut self, world: &World, x: f64, y: f64, angle: f64, style: u8, look: u8, paint: u8) {
         let state = CarState::at(x, y, angle);
         self.retag(world);
-        let look = style; // carbody's first three shapes are carmodel's styles
         if self.rich {
             self.ensure(look, paint);
         }
@@ -695,6 +705,19 @@ impl Cars {
         self.look_yaw = 0.0;
         self.look_pitch = 0.0;
         self.idle = LOOK_HOLD;
+    }
+
+    pub fn driven_label(&self) -> &'static str {
+        match &self.driven {
+            Some(d) => {
+                if self.rich {
+                    carbody::body_name(d.look)
+                } else {
+                    style_name(d.style)
+                }
+            }
+            None => "CAR",
+        }
     }
 
     // One frame behind the wheel: up and down are the throttle and the brake (then reverse), left and right steer, fire is the
@@ -721,12 +744,12 @@ impl Cars {
         }
         world.stream((d.state.x / 1000.0).floor() as i32, (d.state.y / 1000.0).floor() as i32, 1, 0);
         let before = d.state;
-        d.state = cardrive::drive(&before, throttle, steer, input.fire(), dt, world, plane, &mut self.scratch);
+        d.state = cardrive::drive_style(&before, d.style, throttle, steer, input.fire(), dt, world, plane, &mut self.scratch);
         d.state.angle = wrap64(d.state.angle);
         d.braking = cardrive::braking(&before, throttle, input.fire());
         // the handbrake is a brake to the engine too, whichever way the car goes
         let pedal = if input.fire() { -(before.speed.max(-1.0).min(1.0)) } else { throttle };
-        d.train.step(rules_of(d.style), d.state.speed as f32, cardrive::MAX_SPEED as f32, pedal as f32, steer as f32, dt);
+        d.train.step(rules_of(d.style), d.state.speed as f32, cardrive::vehicle_spec(d.style).max_speed as f32, pedal as f32, steer as f32, dt);
         // the wheels turn with the distance covered along the car's heading
         let h = world_point(&d.state, 1.0, 0.0);
         let along = (d.state.x - before.x) * (h.0 - d.state.x) + (d.state.y - before.y) * (h.1 - d.state.y);

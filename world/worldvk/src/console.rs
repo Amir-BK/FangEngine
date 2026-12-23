@@ -9,6 +9,8 @@ use fangvk::gpu::Gpu;
 use fangvk::typing;
 use worldgen::roads::{floor_div, town_at, OMT_F, TOWN_REGION};
 use worldgen::townname::town_name;
+use worldlib::carbody::{BODY_AMBULANCE, BODY_ESTATE, BODY_HATCH, BODY_PICKUP, BODY_POLICE, BODY_SEDAN, BODY_SPORTS, BODY_SUV, BODY_TRUCK, BODY_VAN};
+use worldlib::carmodel::{AMBULANCE, PAINTS, PICKUP, POLICE, SEDAN, SPORTS, SUV, TRUCK};
 use worldlib::editor;
 use worldlib::game::Game;
 
@@ -17,10 +19,11 @@ use crate::daylight::Daylight;
 const LINES: usize = 14; // of what was said, over the line being typed
 const MAX_LINE: usize = 100;
 const WIDE: usize = 100; // of an answer: longer ones go on in the next line
-const HELP: [&str; 12] = [
+const HELP: [&str; 14] = [
     "tp town        the nearest town (tp town 2: the second nearest ...)",
     "tp airfield    nearest field    heli / plane    beside that one there",
     "tp car         beside the nearest parked car (F gets in)",
+    "car TYPE [0-7] drive one: sedan, hatch, estate, pickup, van, police, sports, suv, truck or ambulance, in that paint",
     "tp spawn       where the world starts (tp coast: beach; tp back: last tp)",
     "tp X Y         a place, in the units that where shows",
     "towns          the towns around, nearest first",
@@ -28,6 +31,7 @@ const HELP: [&str; 12] = [
     "where          where you are",
     "time 21:30     the time of day (with the richer look)",
     "weather rain   or clear, windy, storm, snow, blizzard, auto (the world's own), off (with the richer look)",
+    "onslaught      the zombie horde begins (as O does)",
     "settings       open the settings menu (or press Esc)",
     "help edit      changing the world; edit (F2): aim and click",
 ];
@@ -226,6 +230,15 @@ impl Console {
                 self.say("no airfield nearby");
             }
             "tp" => return self.travel(arg, arg2, game),
+            "car" => return self.spawn_car(arg, arg2, game),
+            "onslaught" => {
+                if game.survival.is_some() {
+                    self.say("not in survival (zombies N brings some)");
+                    return false;
+                }
+                game.start_onslaught();
+                return true;
+            }
             "map" => {
                 self.map_toggle = true;
                 return true;
@@ -275,6 +288,33 @@ impl Console {
             }
             _ => self.say(&format!("no command {} (type help)", words[0])),
         }
+        false
+    }
+
+    fn spawn_car(&mut self, arg: &str, arg2: &str, game: &mut Game) -> bool {
+        let (style, look) = match arg.to_ascii_lowercase().as_str() {
+            "sedan" => (SEDAN, BODY_SEDAN),
+            "hatch" => (SEDAN, BODY_HATCH),
+            "estate" => (SEDAN, BODY_ESTATE),
+            "pickup" => (PICKUP, BODY_PICKUP),
+            "van" => (PICKUP, BODY_VAN),
+            "police" => (POLICE, BODY_POLICE),
+            "sports" => (SPORTS, BODY_SPORTS),
+            "suv" => (SUV, BODY_SUV),
+            "truck" => (TRUCK, BODY_TRUCK),
+            "ambulance" => (AMBULANCE, BODY_AMBULANCE),
+            _ => {
+                self.say("car sedan, hatch, estate, pickup, van, police, sports, suv, truck or ambulance, and a paint from 0 to 7");
+                return false;
+            }
+        };
+        let paint = arg2.parse::<usize>().unwrap_or(0) % PAINTS;
+        let from = game.at();
+        if game.spawn_vehicle(style, look, paint as u8) {
+            self.back = Some(from);
+            return true;
+        }
+        self.say("no room for a car here");
         false
     }
 
