@@ -89,6 +89,9 @@ pub fn town_at(seed: &Seed, tx: i32, ty: i32) -> Town {
     k.int(ty as i64);
     let mut r = MixRng::from_key(&k);
     let spawn = tx == 0 && ty == 0;
+    if crate::island::village_at(seed, tx, ty) {
+        return Town { ok: true, tx: tx, ty: ty, cx: tx * TOWN_REGION, cy: ty * TOWN_REGION, size: 4, class: VILLAGE };
+    }
     let b = biome_at(seed, (tx * TOWN_REGION * OMT) as f64, (ty * TOWN_REGION * OMT) as f64);
     let mut chance = 0.85;
     let mut w_hamlet = 0.45;

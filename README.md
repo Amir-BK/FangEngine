@@ -541,8 +541,8 @@ from ZombieGame and compared with its JavaScript. `tools\survive.cmd` starts it 
 life by script with three compilers' builds and compares the text. Whoever is shot, clubbed or run over falls as a ragdoll
 (`worldlib/src/ragdoll.rs`). Towns have a police station, a school, a fire station and a power station, and the country has bases,
 prisons, laboratories, fire lookouts, water towers and a rare nuclear station; `FANG_CIVIC=1` shows them without the game, and
-`tools/check-civic.sh` finds and builds each kind. Island mode (`worldgen/src/island.rs`, 6 km radius by default) surrounds the map
-with sandy beaches, shallow surf and endless ocean; `FANG_ISLAND_KM=k` resizes it, `FANG_ISLAND=0` brings back the endless continent and
+`tools/check-civic.sh` finds and builds each kind. Island mode (`worldgen/src/island.rs`, 10 km radius by default, with up to six small islands round it) surrounds the map
+with bays, cliffs, beaches, lagoons and endless ocean; `FANG_ISLAND_KM=k` resizes it, `FANG_ISLAND=0` brings back the endless continent and
 `FANG_ISLAND=1` turns it on outside survival. Design, keys and what is missing: [docs/design/survival.md](docs/design/survival.md).
 
 ### Gamepad

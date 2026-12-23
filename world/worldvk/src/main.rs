@@ -537,7 +537,7 @@ impl FarView {
         let cx = (ux + (camera.position.x as f64)) as f32;
         let cz = (uz + (camera.position.z as f64)) as f32;
         let rad = game.world.radius as f64;
-        let mut b: Vec<u8> = Vec::with_capacity(288);
+        let mut b: Vec<u8> = Vec::with_capacity(480);
         push4(&mut b, fwd.x, fwd.y, fwd.z, tan_x);
         push4(&mut b, right.x, right.y, right.z, tan_y);
         push4(&mut b, up.x, up.y, up.z, if self.kind == farmap::KIND_RGBA8 { 1.0 } else { 0.0 });
@@ -563,8 +563,14 @@ impl FarView {
         // island mode coastline (v[16], v[17]): land radius in renderer units (0: off), wobble, beach width, phases
         let island_lr = if l.island > 0 { (worldgen::island::land_radius(l.island) * 0.01) as f32 } else { 0.0 };
         let ph = worldgen::island::phases(l.sh);
-        push4(&mut b, island_lr, worldgen::island::WOBBLE as f32, (worldgen::island::BEACH * 0.01) as f32, 0.0);
+        push4(&mut b, island_lr, worldgen::island::WOBBLE as f32, (worldgen::island::BEACH * 0.01) as f32, if l.island > 0 { worldgen::island::main_scale(l.island) as f32 } else { 0.0 });
         push4(&mut b, ph[0] as f32, ph[1] as f32, ph[2] as f32, ph[3] as f32);
+        // the small islands (v[18]..v[29]): the middle, the reach (0: none), then the phases of the shore
+        for i in 0..worldgen::island::ISLETS {
+            let e = worldgen::island::islet(l.sh, l.island, i);
+            push4(&mut b, (e.x * 0.01) as f32, (e.y * 0.01) as f32, (e.r * 0.01) as f32, 0.0);
+            push4(&mut b, e.wave[0] as f32, e.wave[1] as f32, e.wave[2] as f32, e.wave[3] as f32);
+        }
         gpu.draw_far(&b);
     }
 
