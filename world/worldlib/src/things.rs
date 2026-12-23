@@ -4,14 +4,18 @@
 // (world/editcheck) do not depend on what happens to be loaded.
 
 use fang::batch::Batch;
-use worldgen::edits;
-use worldgen::terrain::Ctx;
+use worldgen::edits::{self, Place};
+use worldgen::outposts::{self, NUCLEAR};
+use worldgen::roads::floor_div;
+use worldgen::terrain::{Ctx, STOREY};
 
+use crate::airfield;
 use crate::chunk::{self, surf};
 use crate::grove::Grove;
 use crate::obstacle::{Obstacle, KIND_BOX, KIND_ROCK, KIND_TRUNK};
 use crate::parkedcars::parked_cars;
 use crate::scatter;
+use crate::town;
 use crate::townprops;
 use crate::world::World;
 
@@ -253,4 +257,113 @@ pub fn sort_near(list: &mut Vec<(f64, Thing)>) {
             j -= 1;
         }
     }
+}
+
+// The things that stand where a placed house takes them (edits.rs): those a removal or another house took are not listed.
+pub fn under_house(w: &mut World, chunks: &mut Chunks, p: &Place) -> Vec<Thing> {
+    let (width, depth) = p.dimensions();
+    let list = chunks.within(w, edits::ALL, p.x, p.y, (width * width + depth * depth).sqrt() * 0.5 + edits::TAKEN_ROUND);
+    let mut out = Vec::new();
+    for (_d, t) in list.iter() {
+        if p.from_footprint(t.x, t.y) <= edits::TAKEN_ROUND {
+            out.push(*t);
+        }
+    }
+    out
+}
+
+// The houses of the world as its installed edits leave it that are named where one within r of (x, y) can be: placed ones included,
+// the outposts' among them.
+pub fn house_specs_near(w: &mut World, x: f64, y: f64, r: f64) -> Vec<(town::HouseSpec, i32, i32)> {
+    let seed = w.seed;
+    let mut out = Vec::new();
+    // (a chunk lists a house by its owner's place, which can be in the next one)
+    let far = r + edits::HOUSE_OFF;
+    let mut list = Vec::new();
+    for cy in edits::chunk_of(y - far)..(edits::chunk_of(y + far) + 1) {
+        for cx in edits::chunk_of(x - far)..(edits::chunk_of(x + far) + 1) {
+            let ctx = Ctx::new(&seed, &mut w.cache, cx, cy);
+            list.clear();
+            town::houses(&ctx, cx, cy, 0.0, &mut list);
+            for k in 0..list.len() {
+                out.push((list[k].0, cx, cy));
+            }
+        }
+    }
+    out
+}
+
+// The houses within r of (x, y), by the middle of the footprint, as things of kind HOUSE with their distance: those of the world as its
+// installed edits leave it, placed ones included (a `remove house` takes only the seed's), without the outposts' buildings. Apart from
+// the chunks' listings (Info::things): a look finds a house by its box (editor.rs).
+pub fn houses_within(w: &mut World, x: f64, y: f64, r: f64) -> Vec<(f64, Thing)> {
+    let mut out = Vec::new();
+    let list = house_specs_near(w, x, y, r);
+    for k in 0..list.len() {
+        let (s, cx, cy) = list[k];
+        let (hx, hy) = town::house_centre(&s);
+        let d = (hx - x) * (hx - x) + (hy - y) * (hy - y);
+        if s.civic >= NUCLEAR || d > r * r {
+            continue;
+        }
+        out.push((d.sqrt(), Thing { kind: edits::HOUSE, x: hx, y: hy, cx: cx, cy: cy, n: 0, r: s.w.max(s.d) * 0.5, z0: s.base - 10.0, top: s.base + (s.storeys as f64) * STOREY }));
+    }
+    out
+}
+
+// Is something that stays within r of (x, y): an outpost's building (only where the world has them), or an airfield's hangar or control
+// tower?
+pub fn fixed_within(w: &mut World, x: f64, y: f64, r: f64) -> bool {
+    if w.seed.civic && outpost_within(w, x, y, r) {
+        return true;
+    }
+    let seed = w.seed;
+    let mut posts = Vec::new();
+    let far = r + edits::HOUSE_OFF;
+    for cy in edits::chunk_of(y - far)..(edits::chunk_of(y + far) + 1) {
+        for cx in edits::chunk_of(x - far)..(edits::chunk_of(x + far) + 1) {
+            let ctx = Ctx::new(&seed, &mut w.cache, cx, cy);
+            airfield::add_lots(&ctx, cx, cy, &mut posts);
+        }
+    }
+    for i in 0..posts.len() {
+        let (hx, hy) = town::house_centre(&posts[i]);
+        if (hx - x) * (hx - x) + (hy - y) * (hy - y) <= r * r {
+            return true;
+        }
+    }
+    false
+}
+
+// The buildings of the outposts of the tiles round (x, y), r and a house's reach out. The outposts stand where the seed has its public
+// buildings only (survival, FANG_CIVIC=1), so that is asked for whether `w` has them or not.
+pub fn outpost_houses(w: &mut World, x: f64, y: f64, r: f64) -> Vec<town::HouseSpec> {
+    let mut seed = w.seed;
+    seed.civic = true;
+    let tile = |v: f64| floor_div(edits::chunk_of(v), 8);
+    let mut lots = Vec::new();
+    for ty in tile(y - r - edits::HOUSE_OFF)..(tile(y + r + edits::HOUSE_OFF) + 1) {
+        for tx in tile(x - r - edits::HOUSE_OFF)..(tile(x + r + edits::HOUSE_OFF) + 1) {
+            if let Some(site) = outposts::site(&seed, &mut w.cache, tx, ty) {
+                site.buildings(&mut lots);
+            }
+        }
+    }
+    let mut out = Vec::new();
+    for i in 0..lots.len() {
+        out.push(town::organic_spec_of(&seed, &lots[i]));
+    }
+    out
+}
+
+// Is an outpost's building (a prison's, a base's, a lookout: it stays) within r of (x, y)?
+pub fn outpost_within(w: &mut World, x: f64, y: f64, r: f64) -> bool {
+    let list = outpost_houses(w, x, y, r);
+    for i in 0..list.len() {
+        let (hx, hy) = town::house_centre(&list[i]);
+        if (hx - x) * (hx - x) + (hy - y) * (hy - y) <= r * r {
+            return true;
+        }
+    }
+    false
 }

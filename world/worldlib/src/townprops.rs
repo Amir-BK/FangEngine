@@ -58,6 +58,7 @@ pub const PROP_FLOWERS: u8 = 17;
 pub const PROP_TABLE: u8 = 20; // a garden table with its chairs
 pub const PROP_SHRUB: u8 = 21;
 pub const PROP_PORCH: u8 = 22; // the ground under the steps of a front door, which town.rs draws: nothing grows there
+const PORCH_BARE: u8 = 1; // the tint of the porch of a house an edit removed: it goes with the house (`removed`)
 pub const PROP_KINDS: usize = 23;
 
 #[derive(Clone, Copy)]
@@ -141,6 +142,7 @@ struct Plot {
     hx: i32,       // what its draws are hashed from
     hy: i32,
     street: i32,   // what its street's draws are hashed from
+    bare: bool,    // an edit removed the house: the garden stays, the porch goes
 }
 
 // A tree, a cactus or a rock that may stand here: what is kept off it.
@@ -251,6 +253,7 @@ impl Plot {
             hx: 0,
             hy: 0,
             street: 0,
+            bare: false,
         }
     }
 }
@@ -343,6 +346,7 @@ fn grid_plot(ctx: &Ctx, k: usize) -> Plot {
     let lot = ctx.lots[k];
     let s = town::grid_spec_of(&ctx.seed, &lot, 0.0);
     let mut p = Plot::of_spec(&s);
+    p.bare = town::house_gone(&ctx.edits, &s);
     p.grid = true;
     p.kerbed = true;
     p.town = lot.town;
@@ -410,6 +414,7 @@ fn organic_plot(ctx: &Ctx, k: usize) -> Plot {
     let lot = ctx.olots[k];
     let s = town::organic_spec_of(&ctx.seed, &lot);
     let mut p = Plot::of_spec(&s);
+    p.bare = town::house_gone(&ctx.edits, &s);
     p.rank = lot.idx;
     p.hx = lot.x.floor() as i32;
     p.hy = lot.y.floor() as i32;
@@ -849,7 +854,10 @@ fn strip(sc: &mut Scene, own: usize, kind: u8, a: f64, f0: f64, f1: f64, wid: f6
     let r = p.at(a, f1);
     // the end of a path or drive at a street is marked (bit 7), and which kind of street (bit 6: a lattice road, its kerb higher)
     let street = (kind == PROP_PATH || kind == PROP_DRIVE) && p.kerbed;
-    let tint = if street && p.grid { 64 } else { 0 };
+    let mut tint = if street && p.grid { 64 } else { 0 };
+    if kind == PROP_PORCH && p.bare {
+        tint = PORCH_BARE;
+    }
     lay(sc, kind, q.0, q.1, r.0, r.1, wid, tint, 0, street);
 }
 
@@ -1241,10 +1249,10 @@ fn edit_kind(kind: u8) -> u8 {
     }
 }
 
-// Is a prop of the seed's own taken away? A wire goes with either of its poles; the ground before a door stays.
+// Is a prop of the seed's own taken away? A wire goes with either of its poles; the ground before a door goes only with its house.
 fn removed(ctx: &Ctx, p: &Prop) -> bool {
     if p.kind == PROP_PORCH {
-        return false;
+        return p.tint == PORCH_BARE;
     }
     if p.kind == PROP_WIRE {
         return ctx.edits.gone(edits::POLE, p.x, p.y) || ctx.edits.gone(edits::POLE, p.x + p.ux * p.len, p.y + p.uy * p.len);
@@ -1285,7 +1293,7 @@ fn placed_prop(p: &Place) -> Option<Prop> {
 // list_props, with the removed props in `gone` and the number of the first placed one in the list returned (its length when none).
 fn list_edited(ctx: &Ctx, cx: i32, cy: i32, out: &mut Vec<Prop>, gone: &mut Vec<Prop>) -> usize {
     generated_props(ctx, cx, cy, out);
-    if ctx.edits.removals.len() > 0 {
+    if ctx.edits.removals.len() > 0 || ctx.hpads.len() > 0 {
         let mut kept = 0;
         for i in 0..out.len() {
             if removed(ctx, &out[i]) {
@@ -2080,11 +2088,11 @@ pub fn add_props_lit(b: &mut Batch, ctx: &Ctx, pal: &Pal, hn: &[f32; 121], obs: 
             sites::name(&mut list[last], &s);
         }
     }
-    // the ground a removed path, drive or bed covered stays as bare as it was, and nothing grows where a removed fence stood
+    // the ground a removed path, drive, bed or porch covered stays as bare as it was, and nothing grows where a removed fence stood
     if detail {
         for i in 0..gone.len() {
             let p = gone[i];
-            if p.kind == PROP_PATH || p.kind == PROP_DRIVE || p.kind == PROP_SLAB || p.kind == PROP_SOIL {
+            if p.kind == PROP_PATH || p.kind == PROP_DRIVE || p.kind == PROP_SLAB || p.kind == PROP_SOIL || p.kind == PROP_PORCH {
                 keep.push([p.x, p.y, p.ux, p.uy, p.len * 0.5, p.wid * 0.5]);
             }
             obstacle_of(&p, surf(hn, p.x - ox, p.y - oy), &mut moved.gone);

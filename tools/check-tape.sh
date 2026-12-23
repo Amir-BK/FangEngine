@@ -1,5 +1,5 @@
 #!/bin/bash
-# Checks that a session in the window can be recorded and played again exactly (docs/design/feedback.md): records two scripted survival sessions
+# Checks that a session in the window can be recorded and played again exactly (docs/design/feedback.md): records scripted survival sessions
 # with build/worldvk.exe in hidden windows, plays them, and plays copies with one thing changed, which must be found out.
 # Usage (Git Bash): bash tools/check-tape.sh     first: bash tools/wsl.sh tools/build-vk-win.sh; tapes and logs in build/tape-check/. About a minute and a half.
 #   With build/worldvk-rustc there too, a tape recorded on Windows is also played on Linux.
@@ -30,6 +30,11 @@ record car 640 "$CAR" "FANG_CMD=tp car" FANG_VK_SIZE=1280x720 FANG_VK_CAPTURE=$D
 # in a storm that a typed command turns into snow
 record storm 300 "[[120,4],[60,0,3,2],[60,4]]" "FANG_CMD=tp town; time 14:00" FANG_WEATHER=storm FANG_REDUCE_FLASHES=1 FANG_VK_SIZE=1280x720 FANG_VK_CAPTURE=$D/storm.ppm FANG_VK_TYPE='`weather snow|`' &
 wait
+# (alone, so that the three above are as loaded as they were)
+# houses while playing: typed, then by clicks in edit mode (a large one put down, picked up, moved; what is aimed at removed; both taken back)
+HOUSES="[[200,0],[1,0,0,20],[10,0],[1,512],[2,0],[1,0,0,0,1],[8,0],[1,0,0,0,2],[6,0],[1,0,0,0,1],[6,0],[1,0,240,0],[8,0],[1,0,0,0,1],[8,0],[1,0,240,0],[8,0],[1,0,0,0,2],[8,0],[1,2199023255552],[6,0],[1,2199023255552],[6,0],[1,1099511627776],[4,0],[100,4],[60,0]]"
+record houses 470 "$HOUSES" "FANG_CMD=tp town; time 13:00; edit; at 440; save $D/houses.txt" FANG_VK_SIZE=1280x720 FANG_VK_TYPE='`place house small 700 -1200|remove house 2340 -1894|undo|`'
+rm -f $D/houses.txt.recorded; [ -f $D/houses.txt ] && mv $D/houses.txt $D/houses.txt.recorded
 rm -f $D/saved.txt.recorded; [ -f $D/saved.txt ] && mv $D/saved.txt $D/saved.txt.recorded
 has() { grep -qE -- "$2" $D/$1.tape; verdict $? "$1: the session has $3"; }
 [ "$(grep -cE '^f.* e=1' $D/foot.tape)" = 2 ]; verdict $? "foot: the session has the map and the bag closed with Escape"
@@ -51,7 +56,7 @@ sed 's/^go$/set FANG_VK_CAPTURE=build\/tape-check\/stolen.ppm\ngo/' $D/car.tape 
 
 play() { local n=$1; shift; bash tools/tape.sh play $D/$n.tape "$@" > $D/$n.play.log 2>&1; echo $? > $D/$n.status; }
 linux() { bash tools/wsl.sh tools/tape.sh play $D/foot.tape > $D/linux.play.log 2>&1; echo $? > $D/linux.status; }
-play foot --picture $D/foot.png & play car & play key & play step & { [ -f build/worldvk-rustc ] && linux; } &
+play foot --picture $D/foot.png & play car & play key & play step & play houses & { [ -f build/worldvk-rustc ] && linux; } &
 wait
 cp $D/foot.tape $D/full.tape; cp $D/car.tape $D/seen.tape
 play chunks & play cut & play stranger & play full --full --picture $D/full.png & play seen --full --picture $D/seen.png &
@@ -59,6 +64,13 @@ wait
 result() { [ "$(cat $D/$1.status)" = $2 ] && grep -q "$3" $D/$1.play.log; verdict $? "$1: $4"; }
 result foot 0 '^same frames=820 of=820 .*tape=whole' "played again, the same"
 result car 0 '^same frames=640 of=640 .*tape=whole' "played again, the same"
+result houses 0 '^same frames=470 of=470 .*tape=whole' "houses typed and clicked: played again, the same"
+for what in 'edit: place house large.*adds 1' 'edit: place house large.*moved from' 'edit: place house large.*line taken out' 'edit: undone:'; do
+  sed 's/\[game\] //g' $D/houses.record.log | grep -qE "$what"; verdict $? "houses: the session had '$what'"
+done
+# the typed house stays, the typed removal was taken back by the typed undo, and of the clicks the two Z took back two
+[ "$(grep -c '^place house' $D/houses.txt.recorded)" = 2 ] && grep -q '^place house small 700 -1200' $D/houses.txt.recorded && ! grep -q '^remove' $D/houses.txt.recorded; verdict $? "houses: the session had houses typed, and saved the two that stayed"
+[ ! -e $D/houses.txt ]; verdict $? "houses: playing it wrote no edit file"
 left=$(sed -n 's/^survival .* rounds \([0-9]*\)+\([0-9]*\) .*/\1 \2/p' $D/foot.play.log | awk '{ print $1 + $2 }')
 [ "${left:-0}" -gt 0 ] && [ "$left" -lt 30 ]; verdict $? "foot: shots were fired (${left:-?} of 30 rounds left)"
 [ ! -e $D/saved.txt ]; verdict $? "car: playing it wrote no edit file"

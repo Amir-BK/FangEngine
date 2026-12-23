@@ -21,6 +21,7 @@ use crate::character::Boom;
 use crate::character::Character;
 use crate::chunk::WATER_Y;
 use crate::doors::DoorAt;
+use crate::housechange::{self, HouseChange};
 use crate::farforest::{in_town, towns_near};
 use crate::fingerprint::Mix;
 use crate::housewalk::{self, to_local, to_world, Block, Cut, Flight, HouseWalk, WallRun, HEAD};
@@ -418,6 +419,57 @@ impl Foes {
         best
     }
 
+    // Houses changed (survive.rs, follow_houses), at once: those who live in a changed one are out of doors.
+    pub(crate) fn turn_out(&mut self, world: &mut World, change: &mut HouseChange) {
+        for i in 0..self.list.len() {
+            let mut z = self.list[i];
+            turned_out(&mut z, world, change);
+            self.list[i] = z;
+        }
+        for r in 0..self.records.len() {
+            for i in 0..self.records[r].waiting.len() {
+                let mut z = self.records[r].waiting[i];
+                turned_out(&mut z, world, change);
+                self.records[r].waiting[i] = z;
+            }
+        }
+        self.graphs.clear();
+    }
+
+    // The ways through houses are found anew where somebody walks.
+    pub(crate) fn forget_ways(&mut self) {
+        self.graphs.clear();
+    }
+
+    // Then, when the chunks are built again: everybody, in the world or waiting, and the bodies.
+    pub(crate) fn follow_houses(&mut self, world: &mut World, change: &mut HouseChange) {
+        for i in 0..self.list.len() {
+            let mut z = self.list[i];
+            house_moved(&mut z, world, change);
+            self.list[i] = z;
+        }
+        for r in 0..self.records.len() {
+            for i in 0..self.records[r].waiting.len() {
+                let mut z = self.records[r].waiting[i];
+                house_moved(&mut z, world, change);
+                self.records[r].waiting[i] = z;
+            }
+        }
+        // a body sleeps where it came to rest: one in or by a changed house falls, or lies again
+        const BY_IT: f64 = 250.0;
+        for k in 0..self.dolls.len() {
+            let (x, y) = (self.dolls[k].x, self.dolls[k].y);
+            let new = change.over(world, x, y, 12.0, true);
+            if let Some(h) = new {
+                let (bx, by) = housechange::beside(&h, x, y, 30.0);
+                self.dolls[k].stir(bx - x, by - y);
+            } else if change.over(world, x, y, BY_IT, true).is_some() || change.over(world, x, y, BY_IT, false).is_some() {
+                self.dolls[k].stir(0.0, 0.0);
+            }
+        }
+        self.graphs.clear();
+    }
+
     // Is there a record of the chunk, and at which place is it (or would it be)?
     fn record(&self, cx: i32, cy: i32) -> (bool, usize) {
         let mut lo = 0;
@@ -496,7 +548,7 @@ fn spec_of(o: &Obstacle) -> HouseSpec {
     let dy = o.y - o.lot_y;
     let base = o.z0 + 10.0;
     let d = o.hv * 2.0;
-    HouseSpec { civic: o.civic, lcx: o.lot_x, lcy: o.lot_y, fx: fx, fy: fy, w: o.hu * 2.0, d: d, front_b: dx * fx + dy * fy + d * 0.5, shift: dx * o.ux + dy * o.uy, storeys: ((o.top - base) / STOREY).round() as i32, wi: 0, ri: 0, pitched: false, ridge_lat: false, base: base }
+    HouseSpec { civic: o.civic, lcx: o.lot_x, lcy: o.lot_y, fx: fx, fy: fy, w: o.hu * 2.0, d: d, front_b: dx * fx + dy * fy + d * 0.5, shift: dx * o.ux + dy * o.uy, storeys: ((o.top - base) / STOREY).round() as i32, wi: 0, ri: 0, pitched: false, ridge_lat: false, base: base, door_side: o.door_side }
 }
 
 // The houses whose lot is in a loaded chunk, appended to `out`.
@@ -523,6 +575,53 @@ fn open_house(world: &World, lot_x: f64, lot_y: f64) -> Option<(usize, usize)> {
         }
     }
     None
+}
+
+// What a zombie was walking to, or keeps to, is where it is now.
+fn stay_here(z: &mut Zombie) {
+    z.goal_x = z.x;
+    z.goal_y = z.y;
+    z.anchor_x = z.x;
+    z.anchor_y = z.y;
+    z.home_x = z.x;
+    z.home_y = z.y;
+    z.way_x = z.x;
+    z.way_y = z.y;
+    z.way_t = 0.0;
+}
+
+// One whose own house changed is out of doors from here on, a resident still.
+fn turned_out(z: &mut Zombie, world: &mut World, change: &mut HouseChange) -> bool {
+    let out = z.inside != OUTDOORS && change.renamed(world, z.lot_x, z.lot_y);
+    if out {
+        z.inside = OUTDOORS;
+        stay_here(z);
+    }
+    out
+}
+
+// A zombie after houses changed and their chunks are built again: one in a new house's way is put beside it, and whoever is out of
+// doors stands on what is there now.
+fn house_moved(z: &mut Zombie, world: &mut World, change: &mut HouseChange) {
+    // (one drawn for a chunk in the meantime, from a house that still stood)
+    let mut moved = turned_out(z, world, change);
+    if z.inside != OUTDOORS {
+        return;
+    }
+    let r = wall_radius(z.kind);
+    if let Some(h) = change.over(world, z.x, z.y, r, true) {
+        let (x, y) = housechange::beside(&h, z.x, z.y, r);
+        z.x = x;
+        z.y = y;
+        moved = true;
+    }
+    // what it was walking to, or keeps to, may be a room of the new house
+    if moved || change.over(world, z.anchor_x, z.anchor_y, r, true).is_some() || change.over(world, z.home_x, z.home_y, r, true).is_some() {
+        stay_here(z);
+    }
+    if world.has(chunk_of(z.x), chunk_of(z.y)) {
+        z.z = world.stand(z.x, z.y, z.z);
+    }
 }
 
 // The open house a point (feet at z) is in.

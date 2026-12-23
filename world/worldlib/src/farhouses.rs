@@ -6,7 +6,8 @@
 // the grid's lots come from the same lattice window, the same lot rule and the same filters (not inside an organic town, not near an
 // airfield) as a chunk's context (terrain.rs), the organic towns' from their cached plans, and each house is made by the same functions
 // (town.rs: grid_spec_of, organic_spec_of) from the same draws as the one a chunk draws, so a stand-in is exactly where the real house will
-// be, as wide, as deep, as many storeys, with the same wall and roof colours and at the same height. A tile also holds the hangar (the
+// be, as wide, as deep, as many storeys, with the same wall and roof colours and at the same height. A house an edit file removed has
+// none (town.rs: house_gone). A tile also holds the hangar (the
 // big building airfield.rs draws, with its big door) of each airfield whose hangar's middle is in it, and likewise the control tower, as one
 // record for each of its boxes (airfield::TOWER: houses without a pitched roof, on top of each other). What differs: a house has no plinth, door
 // or window, a flat roof is a gable 6 units high, and the width and the depth are rounded to steps of 32 units.
@@ -37,12 +38,13 @@
 use fang::batch::MAT_BRICK;
 use fang::color::Color;
 use worldgen::airfield::Airfield;
+use worldgen::edits;
 use worldgen::hash::Seed;
 use worldgen::organic::OLot;
 use worldgen::outposts::{Site, NUCLEAR};
 use worldgen::organic_rng::js_atan2;
 use worldgen::roads::{build_lattice, floor_div, lot_at, TownCache, OMT, OMT_F, WN};
-use worldgen::terrain::{altitude_at, Cache};
+use worldgen::terrain::{altitude_at, house_level, Cache};
 use worldgen::zones::{lake_with, Lake, REGION};
 
 use crate::airfield::{tower_paint, TOWER, TOWER_RISE, TOWER_ROOF};
@@ -50,7 +52,7 @@ use crate::farforest::{in_town, town_reaches, towns_near, TreeInst, SPAN_GU, TIL
 use crate::farmap::{Layer, LAKE_SHARE};
 use crate::gfx::Pal;
 use crate::outposts::{FAR_PLANT, PLANT_CONCRETE};
-use crate::town::{far_rise, grid_spec_of, house_centre, organic_spec_of, wall_material, HouseSpec};
+use crate::town::{far_rise, grid_spec_of, house_centre, house_gone, organic_spec_of, placed_spec, wall_material, HouseSpec};
 
 pub const MARGIN_GU: f64 = 1000.0; // how far outside its tile's corner the record's frame starts
 pub const POS_STEP: f64 = SPAN_GU / 4096.0; // a step of x and z
@@ -275,6 +277,9 @@ pub fn build_tile(seed: &Seed, cache: &mut Cache, layer: &Layer, pal: &Pal, tx: 
             }
             lot.civic = worldgen::civic::grid(seed, &mut cache.towns, &mut cache.districts, &lot);
             let spec = grid_spec_of(seed, &lot, lot_alt(seed, &lakes, lcx, lcy));
+            if house_gone(&cache.edits, &spec) {
+                continue;
+            }
             let (cx, cy) = house_centre(&spec);
             let g = match layer.ground_at(cx, cy) {
                 Some(g) => g,
@@ -331,6 +336,9 @@ pub fn build_tile(seed: &Seed, cache: &mut Cache, layer: &Layer, pal: &Pal, tx: 
                     continue;
                 }
                 let spec = organic_spec_of(seed, &lot);
+                if house_gone(&cache.edits, &spec) {
+                    continue;
+                }
                 let (cx, cy) = house_centre(&spec);
                 let ground = match layer.ground_at(cx, cy) {
                     Some(g) => g.h,
@@ -340,5 +348,19 @@ pub fn build_tile(seed: &Seed, cache: &mut Cache, layer: &Layer, pal: &Pal, tx: 
                 owners.push(chunk_in_tile(lot.px, lot.py, ox, oy));
             }
         }
+    }
+    // the houses an edit file places in the tile
+    for k in 0..cache.edits.places.len() {
+        let p = cache.edits.places[k];
+        if p.kind != edits::HOUSE || p.x < ox || p.x >= x1 || p.y < oy || p.y >= y1 {
+            continue;
+        }
+        let spec = placed_spec(&p, house_level(seed, cache, p.x, p.y));
+        let ground = match layer.ground_at(p.x, p.y) {
+            Some(g) => g.h,
+            None => spec.base,
+        };
+        out.push(record(&house(&spec, ground, pal), ox, oy));
+        owners.push(chunk_in_tile(p.x, p.y, ox, oy));
     }
 }

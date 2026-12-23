@@ -19,6 +19,7 @@ use crate::character::Boom;
 use crate::character::Character;
 use crate::fingerprint::Mix;
 use crate::furniture::piece_box;
+use crate::housechange::{self, HouseChange};
 use crate::housewalk::{self, HouseWalk};
 use crate::shapes::{prism, pt, quad_pts};
 use crate::survive::{EventKind, Step, Survival};
@@ -890,6 +891,53 @@ impl Survival {
         while i > 0 {
             i -= 1;
             self.take_from_container(i);
+        }
+    }
+
+    // Houses changed, at once: the pieces of a changed house's furniture are numbered anew, so a search or a window on one ends, and
+    // what its cupboards held is forgotten.
+    pub(crate) fn loot_forget_houses(&mut self, world: &mut World, change: &mut HouseChange) {
+        let on = match &self.loot.source {
+            Some(t) => t.house,
+            None => None,
+        };
+        if let Some(h) = on {
+            if change.renamed(world, h.lcx, h.lcy) {
+                self.close_container();
+            }
+        }
+        let mut k = 0;
+        while k < self.loot.stored.len() {
+            let key = self.loot.stored[k].key;
+            if key.what == IN_PIECE && change.renamed(world, key.hx as f64, key.hy as f64) {
+                self.loot.stored.remove(k);
+            } else {
+                k += 1;
+            }
+        }
+    }
+
+    // Then, when the chunks are built again: what lay on their floors, or lies where a new one stands, lies on the ground beside.
+    pub(crate) fn loot_follow_houses(&mut self, world: &mut World, change: &mut HouseChange) {
+        for k in 0..self.loot.ground.len() {
+            let (mut x, mut y, mut z) = (self.loot.ground[k].x, self.loot.ground[k].y, self.loot.ground[k].z);
+            if !world.has((x / 1000.0).floor() as i32, (y / 1000.0).floor() as i32) {
+                continue;
+            }
+            if let Some(h) = change.over(world, x, y, 8.0, true) {
+                let (bx, by) = housechange::beside(&h, x, y, 8.0);
+                x = bx;
+                y = by;
+                z = world.stand(x, y, z);
+            } else if change.over(world, x, y, 8.0, false).is_some() {
+                z = world.stand(x, y, z);
+            } else {
+                // (a new house's ground may have come up over it)
+                z = z.max(world.footing(x, y));
+            }
+            self.loot.ground[k].x = x;
+            self.loot.ground[k].y = y;
+            self.loot.ground[k].z = z;
         }
     }
 

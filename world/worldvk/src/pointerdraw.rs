@@ -57,7 +57,12 @@ pub fn hud(gpu: &mut Gpu, game: &Game, camera: &Camera, rich: bool, scale: i32) 
     let u = ((h as f32) / 720.0).max(0.7);
     let s = if rich { screen::size(14.0 * u) } else { scale };
     if let Some(t) = p.frame() {
-        brackets(gpu, game, camera, &t, u);
+        // round a house's box, round a thing's cylinder
+        let points: Vec<[f64; 3]> = match p.frame_box() {
+            Some(b) => b.to_vec(),
+            None => ring(&t),
+        };
+        brackets(gpu, game, camera, &points, u);
     }
     // the middle of the view, which is what is aimed with (rich survival has its own ticks there)
     if !(rich && game.survival.is_some()) {
@@ -139,17 +144,24 @@ fn pairs(gpu: &mut Gpu, rich: bool, y: i32, scale: i32, list: &[&str]) {
     }
 }
 
-// The screen rectangle round a thing's cylinder: left, top, right, bottom. None if it is all behind the eye or off the screen.
-fn bounds(game: &Game, camera: &Camera, t: &Thing, w: i32, h: i32) -> Option<(i32, i32, i32, i32)> {
+// Points round a thing's cylinder, at its foot and its top in turn.
+fn ring(t: &Thing) -> Vec<[f64; 3]> {
+    let mut out = Vec::new();
+    for k in 0..16 {
+        let a = ((k / 2) as f32) * PI / 4.0;
+        out.push([t.x + t.r * (cos(a) as f64), t.y + t.r * (sin(a) as f64), if k % 2 == 0 { t.z0 } else { t.top }]);
+    }
+    out
+}
+
+// The screen rectangle round some points (x, y, height): left, top, right, bottom. None if it is all behind the eye or off the screen.
+fn bounds(game: &Game, camera: &Camera, points: &[[f64; 3]], w: i32, h: i32) -> Option<(i32, i32, i32, i32)> {
     let (forward, right, up) = (camera.forward(), camera.right(), camera.up());
     let focal = 0.5 * (h as f32) / tan(0.5 * camera.fov_y);
     let (mut x0, mut y0, mut x1, mut y1) = (1.0e9f32, 1.0e9f32, -1.0e9f32, -1.0e9f32);
     let mut ahead = 0;
-    for k in 0..16 {
-        let a = ((k / 2) as f32) * PI / 4.0;
-        let x = t.x + t.r * (cos(a) as f64);
-        let y = t.y + t.r * (sin(a) as f64);
-        let z = if k % 2 == 0 { t.z0 } else { t.top };
+    for k in 0..points.len() {
+        let (x, y, z) = (points[k][0], points[k][1], points[k][2]);
         let at = Vec3::new(((x - game.ox) * 0.01) as f32, (z * 0.01) as f32, ((y - game.oy) * 0.01) as f32);
         let v = at - camera.position;
         let d = v.dot(forward);
@@ -182,8 +194,8 @@ fn widened(a: i32, b: i32, least: i32) -> (i32, i32) {
     (a, a + least)
 }
 
-fn brackets(gpu: &mut Gpu, game: &Game, camera: &Camera, t: &Thing, u: f32) {
-    let (x0, y0, x1, y1) = match bounds(game, camera, t, gpu.width(), gpu.height()) {
+fn brackets(gpu: &mut Gpu, game: &Game, camera: &Camera, points: &[[f64; 3]], u: f32) {
+    let (x0, y0, x1, y1) = match bounds(game, camera, points, gpu.width(), gpu.height()) {
         Some(b) => b,
         None => return,
     };

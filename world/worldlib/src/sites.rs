@@ -60,11 +60,11 @@ impl Ask<'_> {
 }
 
 pub fn control_spec(x: f64, y: f64, fx: f64, fy: f64, half: f64, alt: f64) -> HouseSpec {
-    HouseSpec { civic: CONTROL, lcx: x, lcy: y, fx: fx, fy: fy, w: half * 2.0, d: half * 2.0, front_b: half, shift: 0.0, storeys: 10, wi: 0, ri: 0, pitched: false, ridge_lat: false, base: alt }
+    HouseSpec { civic: CONTROL, lcx: x, lcy: y, fx: fx, fy: fy, w: half * 2.0, d: half * 2.0, front_b: half, shift: 0.0, storeys: 10, wi: 0, ri: 0, pitched: false, ridge_lat: false, base: alt, door_side: 0 }
 }
 
 pub fn hangar_spec(x: f64, y: f64, fx: f64, fy: f64, hu: f64, hv: f64, alt: f64) -> HouseSpec {
-    HouseSpec { civic: HANGAR, lcx: x, lcy: y, fx: fx, fy: fy, w: hu * 2.0, d: hv * 2.0, front_b: hv, shift: 0.0, storeys: 1, wi: 1, ri: 1, pitched: true, ridge_lat: true, base: alt + HANGAR_UP - GROUND_UP }
+    HouseSpec { civic: HANGAR, lcx: x, lcy: y, fx: fx, fy: fy, w: hu * 2.0, d: hv * 2.0, front_b: hv, shift: 0.0, storeys: 1, wi: 1, ri: 1, pitched: true, ridge_lat: true, base: alt + HANGAR_UP - GROUND_UP, door_side: 0 }
 }
 
 // A box obstacle becomes the box of this building: who asks can tell whether it is open (World::opened).
@@ -446,7 +446,7 @@ pub fn shed_spec(x: f64, y: f64, fx: f64, fy: f64, w: f64, d: f64, g: f64, high:
     if rise > SHED_SLOPE {
         return None;
     }
-    Some(HouseSpec { civic: SHED, lcx: x, lcy: y, fx: fx, fy: fy, w: w, d: d, front_b: d * 0.5, shift: 0.0, storeys: 1, wi: tint as usize, ri: 0, pitched: true, ridge_lat: true, base: g + rise + SHED_UP - GROUND_UP })
+    Some(HouseSpec { civic: SHED, lcx: x, lcy: y, fx: fx, fy: fy, w: w, d: d, front_b: d * 0.5, shift: 0.0, storeys: 1, wi: tint as usize, ri: 0, pitched: true, ridge_lat: true, base: g + rise + SHED_UP - GROUND_UP, door_side: 0 })
 }
 
 // A shed's walls, floor and door. `foot`: where its walls begin; `before`: the ground before its door.

@@ -7,12 +7,12 @@
 // overlapping lot pads.
 
 use crate::airfield::{AirCache, Airfield};
-use crate::edits::Edits;
+use crate::edits::{self, Edits};
 use crate::hash::Seed;
 use crate::noise::{exp, smooth, soft_min, vnoise_t};
 use crate::relief::height;
 use crate::organic::{lot_near, lot_pad, rpad_distance, OGate, ONode, OLot, OPiece, OrganicCache};
-use crate::roads::{build_lattice, floor_div, lot_at, organic_radius, region_of, town_at, Lattice, Lot, TownCache, OMT, OMT_F, WN};
+use crate::roads::{build_lattice, floor_div, lot_at, organic_radius, region_of, town_at, Lattice, Lot, TownCache, OMT, OMT_F, ROAD_HALF, WN};
 use crate::water::{deepness, depth};
 use crate::zones::{dune_at_chunk, lakes_depth, lakes_near, regional_at_chunk, LakeCache, Lakes, Lobes, CHUNK, CHUNK_F};
 
@@ -126,6 +126,14 @@ fn seg_dist(x: f64, y: f64, ax: f64, ay: f64, bx: f64, by: f64) -> f64 {
     (dx * dx + dy * dy).sqrt()
 }
 
+// The ground of a house an edit file places (docs/design/edits.md, "Houses"): level under it and HOUSE_ROUND round it, running out
+// into the land over HOUSE_BANK. It leaves the roads alone: none of it nearer than HOUSE_ROAD to a road's edge, all of it
+// HOUSE_ROAD_RISE farther out.
+pub const HOUSE_ROUND: f64 = 60.0;
+pub const HOUSE_BANK: f64 = 160.0;
+const HOUSE_ROAD: f64 = 40.0;
+const HOUSE_ROAD_RISE: f64 = 100.0;
+
 // A context keeps the edits this far round its chunk: the neighbour it may be asked about (1000), and the far end of a wire that
 // starts in that neighbour (480 more).
 const EDIT_REACH: f64 = 1500.0;
@@ -140,11 +148,14 @@ pub struct Cache {
     pub org: OrganicCache,
     pub air: AirCache, // the airfields (airfield.rs); off until `air.on` is set
     pub edits: Edits,  // the edits that hold in the current world (edits.rs); empty when there are none
+    // the levels of placed houses, found so far: [x, y, 1 with the public buildings, level]. Whoever changes what the ground is made
+    // of (edits, seed, layout, airfields) empties it (world.rs).
+    pub levels: Vec<[f64; 4]>,
 }
 
 impl Cache {
     pub fn new() -> Cache {
-        Cache { sites: Vec::new(), given: Vec::new(), districts: Vec::new(), towns: TownCache::new(), lakes: LakeCache::new(), org: OrganicCache::new(), air: AirCache::new(), edits: Edits::none() }
+        Cache { sites: Vec::new(), given: Vec::new(), districts: Vec::new(), towns: TownCache::new(), lakes: LakeCache::new(), org: OrganicCache::new(), air: AirCache::new(), edits: Edits::none(), levels: Vec::new() }
     }
 }
 
@@ -177,6 +188,8 @@ pub struct Ctx {
     pub apads: Vec<[f64; 9]>,
     pub organic: bool, // the towns are organic (the track of an airfield differs)
     pub edits: Edits,  // those that can matter to this chunk and its neighbours
+    pub hpads: Vec<[f64; 9]>, // the pads of its placed houses, in the order of edits.places: [x, y, ax, ay, hw, hd, level, 0, 0]
+    pub seed_hn: [f32; 121],  // with such pads: the chunk's mesh as it would be without them, for what is judged by the ground's height
 }
 
 pub fn clampi(v: i32, lo: i32, hi: i32) -> i32 {
@@ -199,8 +212,66 @@ fn sgn(v: i32) -> i32 {
     0
 }
 
+// The level a house placed with its middle at (x, y) stands on: the seed's ground there, by the context of the middle's own chunk
+// without any placed house, so that every chunk that asks gets the same number. Kept in the cache.
+pub fn house_level(seed: &Seed, cache: &mut Cache, x: f64, y: f64) -> f64 {
+    if let Some(v) = kept_level(seed, cache, x, y) {
+        return v;
+    }
+    let c = Ctx::bare(seed, cache, chunk_of(x), chunk_of(y));
+    let v = c.seed_ground(x, y);
+    cache.levels.push([x, y, if seed.civic { 1.0 } else { 0.0 }, v]);
+    v
+}
+
+fn kept_level(seed: &Seed, cache: &Cache, x: f64, y: f64) -> Option<f64> {
+    let civic = if seed.civic { 1.0 } else { 0.0 };
+    for i in 0..cache.levels.len() {
+        let l = cache.levels[i];
+        if l[0] == x && l[1] == y && l[2] == civic {
+            return Some(l[3]);
+        }
+    }
+    None
+}
+
 impl Ctx {
     pub fn new(seed: &Seed, cache: &mut Cache, cx: i32, cy: i32) -> Ctx {
+        let mut c = Ctx::bare(seed, cache, cx, cy);
+        if c.edits.places.len() > 0 {
+            c.add_houses(seed, cache);
+        }
+        c
+    }
+
+    // The pads of the placed houses among the context's edits.
+    fn add_houses(&mut self, seed: &Seed, cache: &mut Cache) {
+        for k in 0..self.edits.places.len() {
+            let p = self.edits.places[k];
+            if p.kind != edits::HOUSE {
+                continue;
+            }
+            // (a middle in this chunk: this context is the one house_level would build)
+            if chunk_of(p.x) == self.cx && chunk_of(p.y) == self.cy && kept_level(seed, cache, p.x, p.y).is_none() {
+                cache.levels.push([p.x, p.y, if seed.civic { 1.0 } else { 0.0 }, self.seed_ground(p.x, p.y)]);
+            }
+            let level = house_level(seed, cache, p.x, p.y);
+            let (w, d) = p.dimensions();
+            self.hpads.push([p.x, p.y, -p.fy, p.fx, w * 0.5 + HOUSE_ROUND, d * 0.5 + HOUSE_ROUND, level, 0.0, 0.0]);
+        }
+        if self.hpads.len() > 0 {
+            for j in 0..11 {
+                for i in 0..11 {
+                    let x = (self.cx as f64) * CHUNK_F + (i as f64) * NODE;
+                    let y = (self.cy as f64) * CHUNK_F + (j as f64) * NODE;
+                    self.seed_hn[j * 11 + i] = (self.seed_ground(x, y) + self.bed(x, y)) as f32;
+                }
+            }
+        }
+    }
+
+    // The context without the pads of placed houses.
+    fn bare(seed: &Seed, cache: &mut Cache, cx: i32, cy: i32) -> Ctx {
         let mut water: Vec<[f64; 4]> = Vec::new();
         let lakes = lakes_near(seed, &mut cache.lakes, cx, cy, &mut water);
         let mut lobes = Lobes::new();
@@ -242,6 +313,8 @@ impl Ctx {
             apads: Vec::new(),
             organic: cache.towns.organic,
             edits: cache.edits.near((cx as f64) * CHUNK_F - EDIT_REACH, (cy as f64) * CHUNK_F - EDIT_REACH, (cx as f64) * CHUNK_F + CHUNK_F + EDIT_REACH, (cy as f64) * CHUNK_F + CHUNK_F + EDIT_REACH),
+            hpads: Vec::new(),
+            seed_hn: [0.0f32; 121],
         };
         if cache.towns.organic {
             c.add_organic(seed, cache, cx, cy);
@@ -505,8 +578,65 @@ impl Ctx {
         (self.node(i, j) * (1.0 - u) + self.node(i + 1, j) * u) * (1.0 - v) + (self.node(i, j + 1) * (1.0 - u) + self.node(i + 1, j + 1) * u) * v
     }
 
-    // legacyGround: the free field with the lot pads blended in (pads weigh 1 on the pad and 0 at the end of their bank).
+    // The ground: the seed's, and where a placed house brings its own, that.
     pub fn ground(&self, x: f64, y: f64) -> f64 {
+        let (g, pads) = self.lot_ground(x, y);
+        if self.hpads.len() == 0 {
+            return g;
+        }
+        self.house_ground(x, y, g, pads)
+    }
+
+    // The ground without the placed houses. At a house's middle it is the level that house gets (house_level, which keeps it), so one
+    // context can say it for any place of its chunk.
+    pub fn seed_ground(&self, x: f64, y: f64) -> f64 {
+        self.lot_ground(x, y).0
+    }
+
+    // Blends the pads of the placed houses into the seed's ground `g`, where `pads` is the weight the seed's own pads have there: they
+    // and the roads keep what is theirs. Each house's own level wins under it where the banks of two meet.
+    fn house_ground(&self, x: f64, y: f64, g: f64, pads: f64) -> f64 {
+        let mut cover = 0.0;
+        let mut sum = 0.0;
+        let mut weighted = 0.0;
+        for k in 0..self.hpads.len() {
+            let d = rpad_distance(&self.hpads[k], x, y, HOUSE_BANK);
+            if d >= 1.0 {
+                continue;
+            }
+            let w = 1.0 - smooth(d);
+            let q = w / (1.0 - w + 1.0e-12);
+            cover += w;
+            sum += q;
+            weighted += q * self.hpads[k][6];
+        }
+        if cover == 0.0 || sum == 0.0 {
+            return g;
+        }
+        let level = weighted / sum;
+        let road = ((self.road_to_edge(x, y) - ROAD_HALF - HOUSE_ROAD) / HOUSE_ROAD_RISE).max(0.0).min(1.0);
+        let s = (1.0 - pads.min(1.0)) * cover.min(1.0) * road;
+        if s >= 1.0 {
+            return level;
+        }
+        g + s * (level - self.free(x, y))
+    }
+
+    // road_near, but right up to the chunk's far border: there road_near answers with the node before the last (close enough for
+    // colours), and two chunks would give a house's bank two heights at the nodes they share.
+    fn road_to_edge(&self, x: f64, y: f64) -> f64 {
+        let a = clampi((x / NODE).floor() as i32 - self.cx * 10, 0, 9);
+        let b = clampi((y / NODE).floor() as i32 - self.cy * 10, 0, 9);
+        let u = (x / NODE - ((self.cx * 10 + a) as f64)).max(0.0).min(1.0);
+        let v = (y / NODE - ((self.cy * 10 + b) as f64)).max(0.0).min(1.0);
+        let at = (b * 11 + a) as usize;
+        let n = &self.road_nodes;
+        (n[at] * (1.0 - u) + n[at + 1] * u) * (1.0 - v) + (n[at + 11] * (1.0 - u) + n[at + 12] * u) * v
+    }
+
+    // legacyGround: the free field with the lot pads blended in (pads weigh 1 on the pad and 0 at the end of their bank), and the sum
+    // of their weights.
+    fn lot_ground(&self, x: f64, y: f64) -> (f64, f64) {
         let free = self.free(x, y);
         let mut sum = 0.0;
         let mut weighted = 0.0;
@@ -538,12 +668,12 @@ impl Ctx {
             weighted += w * self.apads[k][6];
         }
         if sum == 0.0 {
-            return free;
+            return (free, 0.0);
         }
         if sum >= 1.0 {
-            return weighted / sum;
+            return (weighted / sum, sum);
         }
-        weighted + (1.0 - sum) * free
+        (weighted + (1.0 - sum) * free, sum)
     }
 
     // slopeAt(): the gradient magnitude of the ground over +-10 units.

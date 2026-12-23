@@ -325,6 +325,19 @@ impl Doll {
         (worst, deep)
     }
 
+    // Lies again, moved by (dx, dy): what it lay on or in has changed (an edit's house).
+    pub fn stir(&mut self, dx: f64, dy: f64) {
+        self.ox += dx;
+        self.oy += dy;
+        self.x += dx;
+        self.y += dy;
+        if !self.rising {
+            self.awake = true;
+            self.age = 1.0e-6;
+            self.calm = 0.0;
+        }
+    }
+
     // The height of what is under a point, in the points' frame.
     fn ground(&self, world: &World, p: Vec3) -> f32 {
         let h = world.stand(self.ox + p.x as f64, self.oy + p.z as f64, self.oz + p.y as f64).max(WATER_Y - 25.0);

@@ -150,7 +150,9 @@ pub fn bush_spot(ctx: &Ctx, hn: &[f32; 121], obs: &[Obstacle], keep: &[[f64; 6]]
     let lx = x - ox;
     let ly = y - oy;
     let h = surf(hn, lx, ly);
-    if h < WATER_Y + 5.0 || (ctx.seed.relief && h > 3000.0) {
+    // (by the seed's mesh, as below: a placed house's bank moves what is near it up or down and takes nothing)
+    let by = if ctx.hpads.len() == 0 { h } else { surf(&ctx.seed_hn, lx, ly) };
+    if by < WATER_Y + 5.0 || (ctx.seed.relief && by > 3000.0) {
         return None;
     }
     if ctx.seed.island > 0 && worldgen::island::coast_dist(&ctx.seed, x, y) < worldgen::island::BEACH * 0.75 {
@@ -441,7 +443,10 @@ pub fn add_scatter(b: &mut Batch, ctx: &Ctx, pal: &Pal, hn: &[f32; 121], obs: &m
             let lx = x - ox;
             let ly = y - oy;
             let h = surf(hn, lx, ly);
-            if too_wet(h) {
+            // whether a thing stands there is judged by the seed's mesh, so that a placed house's bank moves what is near it up or down
+            // and takes nothing (the distant trees are judged by the seed's ground too)
+            let by = if ctx.hpads.len() == 0 { h } else { surf(&ctx.seed_hn, lx, ly) };
+            if too_wet(by) {
                 continue;
             }
             if ctx.seed.island > 0 && !is_rock && worldgen::island::coast_dist(&ctx.seed, x, y) < worldgen::island::BEACH * 0.75 {
@@ -449,7 +454,7 @@ pub fn add_scatter(b: &mut Batch, ctx: &Ctx, pal: &Pal, hn: &[f32; 121], obs: &m
             }
             // the mountain layer's tree line
             if ctx.seed.relief && !is_rock {
-                if roll(gx, gy, 28) >= tree_line(h, steep_at(hn, lx, ly)) {
+                if roll(gx, gy, 28) >= tree_line(by, steep_at(if ctx.hpads.len() == 0 { hn } else { &ctx.seed_hn }, lx, ly)) {
                     continue;
                 }
             }

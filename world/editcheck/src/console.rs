@@ -109,7 +109,7 @@ fn words(t: &mut Tally, g: &mut Game) {
     }
     t.check(others, "console: other words are not the editor's");
     let help = editor::command(g, "help edit", [0.0, 0.0, 100.0], [1.0, 0.0, 0.0]).unwrap_or(Vec::new());
-    let mut ok = help.len() == 8;
+    let mut ok = help.len() == 9;
     for i in 0..help.len() {
         ok = ok && help[i].len() <= 100 && !has(&help[i], "[") && !has(&help[i], "|");
     }
@@ -120,7 +120,7 @@ fn words(t: &mut Tally, g: &mut Game) {
         }
         ok = ok && found;
     }
-    t.check(ok, "console: help edit: 8 lines of at most 100 letters, every command in them");
+    t.check(ok, "console: help edit: 9 lines of at most 100 letters, every command in them");
 }
 
 // place, what, remove and undo with the eye on things.
@@ -348,7 +348,7 @@ fn looking(t: &mut Tally) {
     let rock = ground(&mut g, o.x + d, o.y);
     let said = say(&mut g, "what", [o.x - d, o.y, o.z0 + 90.0], [o.x + d, o.y, rock + 8.0]);
     let over = say(&mut g, "what", [o.x + d, o.y, rock + 500.0], [o.x + d, o.y, rock]);
-    t.check(has(&said, "nothing there: a house at ") && has(&over, "rock at "), "console: a rock behind a house is not found; from above it is");
+    t.check(said.starts_with("house at ") && has(&said, ", of the seed") && has(&over, "rock at "), "console: a rock behind a house is not found; from above it is");
     // a place at a wall is in front of it, on the side looked from; from straight above there is no such side
     let wall = say(&mut g, "place car sedan", [o.x - d - 300.0, o.y, o.z0 + 90.0], [o.x, o.y, o.z0 + 60.0]);
     let p = g.world.edits.places[g.world.edits.places.len() - 1];
