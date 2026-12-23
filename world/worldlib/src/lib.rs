@@ -31,6 +31,7 @@ pub mod groundcover;
 pub mod grove; // the tall branching trees (Pal::forest)
 pub mod housechange; // which houses a change of the edits touched
 pub mod housewalk;
+pub mod indoors;
 pub mod interior;
 pub mod nightlights;
 pub mod obstacle;
