@@ -32,6 +32,7 @@ pub(crate) struct Keeper {
     path: String,
     program: String,
     stamped: u32, // the frame of the last `same`
+    pub failures: usize, // reports of failed checks that were made
     ms: Vec<f64>, // a ring of the frames' times
     at: usize,
 }
@@ -76,7 +77,7 @@ impl Keeper {
         if path.is_empty() {
             return None;
         }
-        let mut k = Keeper { session: session, file: None, path: path, program: program_name(name), stamped: 0, ms: Vec::new(), at: 0 };
+        let mut k = Keeper { session: session, file: None, path: path, program: program_name(name), stamped: 0, failures: 0, ms: Vec::new(), at: 0 };
         match File::create(k.path.as_str()) {
             Ok(f) => k.file = Some(f),
             Err(e) => eprintln!("{}: the session is not written down: {}: {}", k.program, k.path, e),
@@ -193,6 +194,7 @@ impl Keeper {
             }
         }
         let name = s.begin()?;
+        self.failures += if fails.is_empty() { 0 } else { 1 };
         let mut t = format!("report 1\ntext {}\nprogram {}\nsession {}\nframe {}\nseconds {:.2}\nbuild {}\n", flat(text), self.program, s.name, m.frame, m.seconds, reports::build());
         if let Some((x, y, thing)) = at {
             t.push_str(&format!("pointer {} {}\nthing {}\n", x, y, flat(thing)));

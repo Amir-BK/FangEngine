@@ -2135,13 +2135,16 @@ fn sessions(t: &mut Tally) {
         t.text(&format!("sessions: {}", name), a.output().contains(" same: ") == (status == 1) && a.output().contains("done frames=40 "), &a.output());
     }
     let folder = format!("{}/many", base);
-    let mut app = window(&folder, 30, 0, "", false);
-    while app.next() {
-        app.clear(Color::BLACK);
-        let text = format!("at {}", app.frame());
-        app.check(false, &text);
+    for (name, first, none) in [("sessions: three failed checks are filed, not one a frame", 3, 4), ("sessions: ... and those that are known do not keep new ones out", 6, 7)] {
+        let mut app = window(&folder, 30, 0, "", false);
+        while app.next() {
+            app.clear(Color::BLACK);
+            let text = format!("at {}", app.frame());
+            app.check(false, &text);
+        }
+        t.check(name, there(&format!("{}/R{}/report.txt", folder, first)) && !there(&format!("{}/R{}", folder, none)));
     }
-    t.check("sessions: three failed checks are filed, not one a frame", there(&format!("{}/R3/report.txt", folder)) && !there(&format!("{}/R4", folder)));
+    t.check("sessions: ... which get a line in their logs", read(&format!("{}/R1/log.txt", folder)).lines().count() == 1);
 
     // a script that fails
     let folder = format!("{}/script", base);

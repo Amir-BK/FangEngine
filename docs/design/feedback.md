@@ -159,7 +159,7 @@ library knows which call owns each pixel, so the report names what is pointed at
 
 Only with `FANG_REPORT=1`: a program that is being written fails its checks all day, and nobody wants a report of that. Then:
 
-- **In a window** the first failure of each `check` files a report at that frame, and the game goes on. At most three in a session: a check whose text changes from frame to frame is a new one each time.
+- **In a window** the first failure of each `check` files a report at that frame, and the game goes on. At most three new reports in a session (one that is known already only gets its note and does not count): a check whose text changes from frame to frame is a new one each time.
 - **With `--run`** a run in which a `check`, an `expect` or a `same` failed, or whose program left its loop, files one report at its end, at the frame of its first failure, with every `fail` line. The session's script is the script itself, its `shot` steps made into comments. A picture or sound file that cannot be written fails the run but is no finding about the program: it is not filed.
 - **Once.** When an open report has the same `program` and `failed`, its log gets `note machine again frame=88 commit=... changed=...` instead: the build in which it came again. (Not the session: that one goes.) After `fixed` or `seen` a failure is new again; after `declined` it only gets the note.
 - Nothing is added to the text of the run: what is filed is said on stderr. Runs captured by `rattlibcheck` file nothing.

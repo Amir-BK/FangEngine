@@ -95,7 +95,7 @@ pub struct App {
     note: (String, u32),       // what became of a report, shown in the window for so many frames more
 }
 
-const FILED: usize = 3; // reports of failed checks in one session of a window
+const FILED: usize = 3; // new reports of failed checks in one session of a window; one that is known already does not count
 
 enum Source {
     Args(Vec<String>),
@@ -643,22 +643,22 @@ impl App {
         if self.filed == all || !self.keeper.as_ref().map_or(false, |k| k.reports()) {
             return;
         }
-        if self.filed >= FILED {
-            if self.filed == FILED {
-                eprintln!("{}: report: more checks fail; only the first {} of a session are filed", self.title, FILED);
-            }
+        if self.keeper.as_ref().map_or(0, |k| k.failures) >= FILED {
             self.filed = all;
             return;
         }
         self.keep_same();
         let picture = self.seen_picture();
         let m = self.moment(picture);
-        while self.filed < all.min(FILED) {
+        while self.filed < all && self.keeper.as_ref().map_or(0, |k| k.failures) < FILED {
             let f = &self.report.get_mut().fails[self.filed];
             let (text, lines) = (format!("a check failed: {}", f.key), vec![f.key.clone(), f.line.clone()]);
             self.filed += 1;
             if let Some(k) = self.keeper.as_mut() {
                 self.note = (k.file(&text, &m, None, &lines, true), form::NOTE_FRAMES);
+                if k.failures == FILED {
+                    eprintln!("{}: report: that was the last failed check that this session files", self.title);
+                }
             }
         }
     }
