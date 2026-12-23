@@ -109,6 +109,9 @@ from above or all kinds in rows. Neither is in the default list of `tools/build-
 - **Ground cover is a layer of its own**, not part of the chunk mesh: `worldlib/src/groundcover.rs` places plants from what a chunk keeps after its mesh is uploaded (heights, road lift cells, ground colours, obstacles),
   `worldvk/src/plants.rs` makes the chunks near the camera two a frame, before they are close enough to see, and `fangvk/shaders/plant.vert` draws each kind instanced. A plant shrinks into its foot between about half of its
   range and the end of it (60 m on the ground, 84 m for leaves in the crowns), each at its own distance, so nothing pops. Above 4000 units nothing is made or drawn. Plants receive shadows and throw none.
+- **Turf** (`TURF`): between the tufts stand up to four patches of 16 thin blades a spot, out to 39 m, mown on lawns, thin under trees. `FANG_VK_GRASS=0` leaves them out. A chunk's plants are sorted by rank, and a chunk
+  some way off draws only those that still stand. **Bushes** (`SHRUB`), waist high, stand at the edge of woods and here and there in them; they stop nobody.
+- **No occlusion on thin things** (`post_ao.frag`, `THIN`): to a depth buffer the ground before an upright blade is a wall, so every blade was a dark spike. What has nothing beside it within 5 cm is left light.
 - **Grass grows out of its ground:** a tuft has the ground's own colour at that spot, the same light and the same noise as the ground under it, darker at the foot and lighter at the tip.
 - **Trees** (`worldlib/src/foliage.rs`): the same spot, height, crown width, colour and obstacle as before. A broadleaf crown has the same four lumps plus three small ones, a pine five drooping tiers, both have roots.
   The sprays of leaves round them are near detail only, part of the ground cover's layer, so the far chunks and the stand-ins beyond them are untouched.

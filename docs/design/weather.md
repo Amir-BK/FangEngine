@@ -24,7 +24,8 @@ text is byte for byte as before.
 | Clouds | the share of the sky covered rises (`Gpu::close_sky`), the wind drives them faster (their clock runs faster) |
 | Haze | rain and snow thicken the air near the ground: a haze with a density and a height, in `lk_haze`, so that from an aeroplane it lies below |
 | Ground | wet: darker, glossy, puddles where it is flat, rings in them; snow: by the way a surface faces, soft ground first, roads later and never all |
-| In the air | streaks and flakes in two boxes round the camera, repeating through the world; none under a building's roof |
+| In the air | streaks and flakes in two boxes round the camera, repeating through the world; none under a building's roof. The air goes along with a camera that moves (below) |
+| Plants and trees | grass, flowers, bushes, trees and the trees' shadows bow with the wind's direction and strength, in gusts that run over the land |
 | Lightning | the strikes of the rules: a flash of the sky and the light, and a bolt; never more than three flashes a second |
 
 ## What is heard
@@ -66,8 +67,18 @@ Tracks in the snow, wet or white cars that shed it, warmth, slippery roads, wind
   machine. The number of drops (`DROPS`, `FLAKES` in `worldvk/src/weather.rs`) is what to turn down.
 - **The seam to the distant ground** (`check-pop.sh --quick`): 0.7 % of its pixels differ in snow, 6.7 % on a clear day.
 
-Not done: plants do not sway more in a wind (only the clouds, the rain and the snow feel it); puddles lie under porches too; the rain is kept off by a building's box, so a
+Not done: the distant stand-in trees and the plain trees (`FANG_VK_FOREST=0`) stand still, and the clouds drift one way whatever the wind; puddles lie under porches too; the rain is kept off by a building's box, so a
 porch or a tree gives no shelter; there is no fog spell, as the original has none; the hour of the weather is not saved, a run starts at the seed's first spell.
+
+## As built: the wind, and weather that does not fly at the camera
+
+- **What was wrong.** Drops had their place in the world and the streaks showed their way as the camera sees it. That is right, and looks wrong: a drop falls at 9 m/s and a flake at
+  1.3, so to somebody who runs (5.5 m/s) or drives all of it comes straight at the eye. Now the air goes along with the camera, but for `own_way`: the camera's own speed counts in full
+  up to about 1 m/s (snow 0.15) and by its logarithm beyond. Running leans the rain by about 12 degrees, flight at 60 m/s by about 25. The speed is eased, so a turn of a camera behind the figure does not whip the rain about.
+- **Rain comes in sheets** (`sheet`): the share of drops that fall at a place follows a pattern that the wind carries over the land.
+- **The wind in what grows** (`shaders/wind.glsl`, `Gpu::look_wind`). One float carries direction and strength, as the 128 bytes of push constants were full but for that one. The way the wind has come is summed on the
+  CPU and taken off the plants' places, so gusts travel with it and nothing jumps when it turns or grows. Without weather the float is 0 and a branch keeps the old small sway: pictures without `FANG_WEATHER` were the same to the byte.
+- **Drops keep their fall whatever the camera does**, so where one is now depends on the camera's way too. A tape replays that way, so it still plays the same (`tools/check-tape.sh`).
 
 ## As built: the sound
 

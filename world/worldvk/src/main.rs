@@ -26,7 +26,7 @@
 // when the run is over), FANG_VK_HIST_AFTER=n (the end's counts of slow frames and the five worst begin n seconds into the script, default 5; frames.rs).
 // FANG_VK_FAR=1 (with FANG_RELIEF=1 for something to see): the distant terrain, a ray-marched height map out to about 16 km behind the chunks, with sun shadows and haze (off by default; for the GPU path, see fangvk/README.md). FANG_VK_SUN=azimuth,elevation (degrees) moves the sun.
 // FANG_VK_CLOUDS=1 (off by default; fangvk's clouds.rs, "Clouds" in fangvk/README.md): cumulus to fly through, FANG_VK_CLOUD_COVER=0..1, FANG_VK_CLOUD_HALF=0|1 (else by frame size).
-// FANG_WEATHER=auto|clear|windy|rain|storm|snow|blizzard (off by default; needs the look): weather.rs; FANG_REDUCE_FLASHES=1: gentle lightning.
+// FANG_VK_GRASS=0 leaves out the thin blades between the tufts (plants.rs). FANG_WEATHER=auto|clear|windy|rain|storm|snow|blizzard (off by default; needs the look): weather.rs; FANG_REDUCE_FLASHES=1: gentle lightning.
 // FANG_VK_SOUND=1 (off by default): the world is heard; see sound.rs for its other switches.
 // FANG_CMD="tp town; time 21:00": console commands to start with (console.rs; ` or F1 opens the console in the window), before the
 // first frame or, with FANG_CMD_AT=N, after the Nth frame's update; `at N` among them holds back what follows it in the same way.
