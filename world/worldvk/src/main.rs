@@ -70,6 +70,7 @@ mod console; // the line for commands (` or F1): teleporting, the time of day, e
 mod daylight; // the time of day (FANG_TIME, FANG_DAY, the period key)
 mod dash; // the instruments of the car and the plane, in the richer look
 mod figures; // the dressed player and crowd of the richer look
+mod groves;
 mod plants;
 mod pointerdraw; // edit mode: the thing in the hand, the frame round the one aimed at, the words
 mod screen; // the clean overlay of the richer look
@@ -630,6 +631,7 @@ struct Scene {
     figures: figures::Figures,
     range: u8,            // FANG_VK_RANGE: this frame shows distance, 1 in black, 2 in white (0: the usual picture)
     plants: Option<plants::PlantField>, // ground cover and leaf sprays (the richer look), made at the first frame
+    groves: Option<groves::Groves>,     // the branching trees (FANG_VK_FOREST=1 with the richer look), made at the first frame
     day: daylight::Daylight,            // the time of day (the richer look)
     weather: weather::Weather,          // what the weather looks like
     cloud_time: f64,      // seconds of game time (the sum of the frames' dt): the wind of the clouds (FANG_VK_CLOUDS)
@@ -704,6 +706,7 @@ impl Scene {
             figures: figures::Figures::new(),
             range: 0,
             plants: None,
+            groves: None,
             day: daylight::Daylight::new(look_on),
             weather: weather::Weather::new(),
             cloud_time: 0.0,
@@ -894,6 +897,12 @@ impl Scene {
                     Err(e) => fail("cannot make the plants", e),
                 });
             }
+            if game.world.pal.forest && self.groves.is_none() {
+                self.groves = Some(match groves::Groves::new(gpu) {
+                    Ok(g) => g,
+                    Err(e) => fail("cannot make the branching trees", e),
+                });
+            }
             if let Some(pf) = self.plants.as_mut() {
                 if let Err(e) = pf.update(gpu, game) {
                     fail("cannot upload the plants", e);
@@ -934,6 +943,9 @@ impl Scene {
         }
         if let Some(pf) = self.plants.as_ref() {
             pf.draw(gpu, game);
+        }
+        if let Some(g) = self.groves.as_mut() {
+            g.draw(gpu, game, rad);
         }
         self.split.chunks = micros(t);
         let t = Instant::now();
@@ -1197,6 +1209,7 @@ fn new_game(host_streams: bool, settings: Option<&settings::Settings>) -> Game {
     };
     if look_on {
         game.world.set_rich(true); // the richer look: smooth ground and houses with eaves, framed windows and chimneys
+        game.world.set_forest(env_on("FANG_VK_FOREST")); // tall branching trees (groves.rs), docs/design/forest.md
         game.ch.set_rich(true); // ... and dressed figures
         game.onslaught.set_rich(true);
     }

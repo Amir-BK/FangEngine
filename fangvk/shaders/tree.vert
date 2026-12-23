@@ -238,6 +238,21 @@ void main() {
         v_rel = hworld - eye;
         return;
     }
+#ifdef LOOK
+    // the branching trees' stand-ins (FANG_VK_FOREST): one shape holds a pine (the colour's fourth byte 1) and a round crown (2), and the
+    // lowest bit of the turn says which of them this tree is; the bit above it that it is a saguaro, in the pine's shape
+    uint part = uint(in_color.a * 255.0 + 0.5);
+    if (part < 3u && part - 1u != ((packed_turn >> 8) & 1u)) {
+        gl_Position = vec4(0.0, 0.0, -1.0, 1.0);
+        v_normal = vec3(0.0, 1.0, 0.0);
+        v_color = vec3(0.0);
+        v_rel = vec3(0.0);
+        return;
+    }
+    if (part < 3u && (packed_turn & 512u) == 0u) {
+        v_mat = 31.0; // look.frag's FARCROWN: lit as the trees of the chunks
+    }
+#endif
     float shape = float(packed_turn & 255u) / 255.0;
     float height = in_tint.a * 255.0 * 0.03;
     float radius = shape * 0.6 * height; // the crown radius is up to 0.6 of the height

@@ -11,6 +11,7 @@ use worldgen::terrain::Ctx;
 use crate::carmodel::PAINTS;
 use crate::editor::{self, Editor};
 use crate::game::Game;
+use crate::grove::{self, Grove};
 use crate::scatter;
 use crate::things::Thing;
 use crate::townprops;
@@ -63,6 +64,7 @@ pub struct Pointer {
     ghost_of: String,    // the line it was built from, with the chunk's build and the world it stands on
     ghost_on: (u32, u32),
     ghost_chunk: (i32, i32),
+    shapes: grove::Shapes,
     taller: (i32, i32, u32, f64), // a chunk, the world, and how tall its trees are (scatter::height_scale)
     said: String,
     said_left: f32,
@@ -122,7 +124,7 @@ pub fn aim(game: &mut Game) {
 
 impl Pointer {
     pub fn new() -> Pointer {
-        Pointer { on: false, console: false, hold_right: false, was_on: false, prev_keys: 0, prev_buttons: 0, muted_keys: 0, muted_buttons: 0, right_down: false, right_moved: 0, hand: None, seen: false, thing: None, point: None, line: String::new(), why: String::new(), label: String::new(), origin: None, stamp: 0, epoch: 0, ghost: Batch::new(), ghost_of: String::new(), ghost_on: (0, 0), ghost_chunk: (0, 0), taller: (0, 0, u32::MAX, 1.0), said: String::new(), said_left: 0.0, news: Vec::new() }
+        Pointer { on: false, console: false, hold_right: false, was_on: false, prev_keys: 0, prev_buttons: 0, muted_keys: 0, muted_buttons: 0, right_down: false, right_moved: 0, hand: None, seen: false, thing: None, point: None, line: String::new(), why: String::new(), label: String::new(), origin: None, stamp: 0, epoch: 0, ghost: Batch::new(), ghost_of: String::new(), ghost_on: (0, 0), ghost_chunk: (0, 0), shapes: grove::Shapes::new(), taller: (0, 0, u32::MAX, 1.0), said: String::new(), said_left: 0.0, news: Vec::new() }
     }
 
     // Is the mode at work and to be seen? Not while the console or a window of survival is open, nor on its screen of death.
@@ -420,7 +422,11 @@ impl Pointer {
                 self.taller = (cx, cy, game.world.epoch, scatter::height_scale(&ctx.seed, &ctx.lakes, cx, cy));
             }
             let c = &game.world.slots[i];
-            scatter::draw_placed(&mut b, &game.world.pal, &c.hn, &mut Vec::new(), &p, cx, cy, true, self.taller.3);
+            let mut wood = Grove::empty();
+            scatter::draw_placed(&mut b, &game.world.pal, &c.hn, &mut Vec::new(), &p, cx, cy, true, self.taller.3, &mut wood);
+            for t in wood.trees.iter() {
+                grove::ghost(&mut b, &mut self.shapes, t); // Pal::forest: a branching tree
+            }
         } else if p.kind == edits::CAR {
             let there = match game.cars.as_mut() {
                 Some(c) => c.ghost(&game.world, &p, &mut b),

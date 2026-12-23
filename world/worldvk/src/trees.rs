@@ -228,7 +228,10 @@ impl TreeField {
         let shape = if kind == 0 {
             let mut v = tree_shape(game);
             near_verts = v.len() as u32;
-            let far = far_tree_shape();
+            let mut far = far_tree_shape();
+            if game.world.pal.forest {
+                with_round(&mut far, 3);
+            }
             far_verts = far.len() as u32;
             for k in 0..far.len() {
                 v.push(far[k]);
@@ -880,10 +883,13 @@ fn built_square(game: &Game) -> i32 {
 // The one shape every stand-in is drawn as, in the units tree.vert expects: crown radius 1 across and height 1 up, the foot at 0. Two
 // flat cones (a pine's layers, as scatter.rs's far_pine) of five sides, shaded grey so that the instance's colour tints it, the lower one
 // a little darker: ten triangles with their own face normals. Winding is made to face outwards by the faces' own normals.
-fn tree_shape(_game: &Game) -> Vec<Vertex> {
+fn tree_shape(game: &Game) -> Vec<Vertex> {
     let mut v: Vec<Vertex> = Vec::new();
     cone(&mut v, 0.12, 0.9, 0.72, Color::rgb(214, 214, 214));
     cone(&mut v, 0.45, 0.6, 0.97, Color::rgb(255, 255, 255));
+    if game.world.pal.forest {
+        with_round(&mut v, SIDES);
+    }
     v
 }
 
@@ -904,6 +910,47 @@ fn far_tree_shape() -> Vec<Vertex> {
         face(&mut v, [apex, b0, b1], Vec3::new(cos(mid), 1.1, sin(mid)), col);
     }
     v
+}
+
+// Of the branching trees' stand-ins (Pal::forest): marks the shape so far as the pines' and adds the round crown of the broadleaf trees
+// (tree.vert draws one of the two): a ring at a third of the height, a wider one above it and a blunt top, lit as the round thing it
+// stands for.
+fn with_round(v: &mut Vec<Vertex>, sides: usize) {
+    for q in v.iter_mut() {
+        q.color[3] = 1;
+    }
+    let rings = [(0.24f32, 0.62f32, 176u8), (0.60, 1.0, 226), (0.90, 0.52, 255)];
+    let at = |k: usize, i: usize| {
+        let a = 2.0 * PI * ((i % sides) as f32 + 0.5 * ((k % 2) as f32)) / (sides as f32);
+        let (y, r, g) = rings[k];
+        let n = Vec3::new(cos(a) * r, (y - 0.42) * 2.0, sin(a) * r).normalized();
+        Vertex { pos: [r * cos(a), y, r * sin(a)], normal: [snorm(n.x), snorm(n.y), snorm(n.z), 0], color: [g, g, g, 2] }
+    };
+    let top = Vertex { pos: [0.0, 1.0, 0.0], normal: [0, 127, 0, 0], color: [255, 255, 255, 2] };
+    for i in 0..sides {
+        for k in 0..2 {
+            // the rings are half a step apart: which corner of the one lies between two of the other
+            let (up, down) = if k == 0 { (i, i + 1) } else { (i + 1, i) };
+            outward(v, at(k, i), at(k, i + 1), at(k + 1, up));
+            outward(v, at(k + 1, i), at(k + 1, i + 1), at(k, down));
+        }
+        outward(v, at(2, i), at(2, i + 1), top);
+    }
+}
+
+// A triangle wound to face away from the shape's axis.
+fn outward(v: &mut Vec<Vertex>, a: Vertex, b: Vertex, c: Vertex) {
+    let p = |q: &Vertex| Vec3::new(q.pos[0], q.pos[1], q.pos[2]);
+    let n = (p(&b) - p(&a)).cross(p(&c) - p(&a));
+    let mid = p(&a) + p(&b) + p(&c) - Vec3::new(0.0, 1.5, 0.0);
+    v.push(a);
+    if n.dot(mid) < 0.0 {
+        v.push(c);
+        v.push(b);
+    } else {
+        v.push(b);
+        v.push(c);
+    }
 }
 
 fn cone(out: &mut Vec<Vertex>, y0: f32, r: f32, y1: f32, col: Color) {

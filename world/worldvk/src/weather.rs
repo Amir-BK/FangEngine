@@ -20,8 +20,8 @@ use worldlib::skies::Skies;
 
 use crate::daylight::Row;
 
-const RAINDROP: i8 = 30; // the materials of weather_scene.glsl
-const SNOWFLAKE: i8 = 31;
+const RAINDROP: i8 = 94; // the materials of weather_scene.glsl
+const SNOWFLAKE: i8 = 95;
 
 // The boxes: half their width and half their height, renderer units (3 m).
 const NEAR: [f32; 2] = [3.2, 2.4];

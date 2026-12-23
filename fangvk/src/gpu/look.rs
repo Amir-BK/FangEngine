@@ -13,15 +13,16 @@
 // fragment shaders read it (the LK_TIME variants). Until it is asked for, none of that exists and the look draws as it always did.
 
 use super::*;
+use crate::mesh::GROVE_INSTANCE_BYTES;
 
 pub const CASCADES: usize = 4;
-const RADII: [f32; CASCADES] = [9.0, 34.0, 120.0, 330.0]; // half the side of each map's square, renderer units (3 m)
+pub(super) const RADII: [f32; CASCADES] = [9.0, 34.0, 120.0, 330.0]; // half the side of each map's square, renderer units (3 m)
 const MAP_SIDE: i32 = 4096; // the whole image; a tile is half of it each way
 const TILE: i32 = MAP_SIDE / 2;
-const REACH_UP: f32 = 160.0; // how far towards the sun beyond the square something can still throw a shadow into it
+pub(super) const REACH_UP: f32 = 160.0; // how far towards the sun beyond the square something can still throw a shadow into it
 const BLOCK_BYTES: usize = CASCADES * 64 + 48;
-const LOOK_MODULES: usize = 12;
-const LOOK_PIPES: usize = 12;
+const LOOK_MODULES: usize = 14;
+const LOOK_PIPES: usize = 14;
 // the block of the time of day (shaders/night.glsl): 13 vectors and the lamps
 pub const DAY_LAMPS: usize = 48;
 pub const DAY_HEAD: usize = 13;
@@ -39,6 +40,8 @@ const P_PLANTS: usize = 8; // ground cover and the sprays of leaves (draw_plants
 const P_ROADS: usize = 9; // the distant road strips, which blend by the alpha road.frag would give (look.frag with ROAD)
 const P_PEOPLE: usize = 10; // the dressed crowd (people_draw) ...
 const P_SHADOW_PEOPLE: usize = 11; // ... and its shadows
+const P_GROVE: usize = 12; // the branching trees (grove.rs) ...
+const P_SHADOW_GROVE: usize = 13; // ... and their shadows
 
 // Something a frame drew that throws a shadow: `verts` vertices at `offset` of `buffer`, moved by `at`; with `count` above 0 a crowd of
 // that many instances whose records start at `inst` of the same buffer (a crowd has no bounding sphere: radius below 0).
@@ -49,6 +52,8 @@ struct Caster {
     verts: u32,
     inst: u64,
     count: u32,
+    inst_buffer: u64, // where those records are: `buffer`, but for a grove
+    grove: Option<([f32; 4], usize)>, // a list of branching trees: what grove.vert's `wind` holds, and the one shadow map it is for
     at: Vec3,
     center: Vec3,
     radius: f32,
@@ -57,7 +62,7 @@ struct Caster {
 
 pub struct Look {
     pub on: bool,
-    origin: [f32; 2], // where the renderer's origin is in the world, repeating every 4096 units (Gpu::look_origin)
+    pub(super) origin: [f32; 2], // where the renderer's origin is in the world, repeating every 4096 units (Gpu::look_origin)
     pub(super) time: f32, // seconds, repeating (Gpu::look_time)
     cmd: VkCommandBuffer,
     set_layout: u64,
@@ -86,10 +91,10 @@ pub struct Look {
     day_pipes: [u64; LOOK_PIPES],
     far_layout: u64, // the far set as set 0 and the look's as set 1
     // of the frame being recorded: the directions across the shadow maps, and the middle of each square
-    right: Vec3,
-    up: Vec3,
-    sun: Vec3,
-    middle: [Vec3; CASCADES],
+    pub(super) right: Vec3,
+    pub(super) up: Vec3,
+    pub(super) sun: Vec3,
+    pub(super) middle: [Vec3; CASCADES],
     clip: [[f32; 16]; CASCADES],
 }
 
@@ -441,6 +446,9 @@ impl Gpu {
         self.look.modules[9] = self.shader_module(&spv::LOOK_ROAD_FRAG)?;
         self.look.modules[10] = self.shader_module(&spv::PEOPLE_VERT)?;
         self.look.modules[11] = self.shader_module(&spv::PEOPLE_SHADOW_VERT)?;
+        let grove = self.grove_modules()?;
+        self.look.modules[12] = grove.0;
+        self.look.modules[13] = grove.1;
         let m = self.look.modules;
         let mut pipes = [0u64; LOOK_PIPES];
         let range = VkPushConstantRange { stage_flags: SHADER_STAGE_VERTEX_BIT | SHADER_STAGE_FRAGMENT_BIT, offset: 0, size: FRAME_PUSH_BYTES };
@@ -483,6 +491,9 @@ impl Gpu {
         let s_people: [VkPipelineShaderStageCreateInfo; 2] = [stage(v, m[10]), stage(f, scenery)];
         let s_shadow_people: [VkPipelineShaderStageCreateInfo; 1] = [stage(v, m[11])];
 
+        let s_grove: [VkPipelineShaderStageCreateInfo; 2] = [stage(v, m[12]), stage(f, scenery)];
+        let s_shadow_grove: [VkPipelineShaderStageCreateInfo; 1] = [stage(v, m[13])];
+
         // the vertex layouts of the scenery, the crowd and the stand-ins (as gpu.rs has them)
         let per_vertex = VkVertexInputBindingDescription { binding: 0, stride: VERTEX_BYTES as u32, input_rate: VERTEX_INPUT_RATE_VERTEX };
         let b_world: [VkVertexInputBindingDescription; 1] = [per_vertex];
@@ -500,6 +511,10 @@ impl Gpu {
         // the dressed crowd reads its colour bytes in the shadow pass too: they say which part a vertex belongs to
         let a_shadow_people: [VkVertexInputAttributeDescription; 6] = [a_pos, a_color, rows[0], rows[1], rows[2], attr(6, 1, FORMAT_R8G8B8A8_UNORM, 48)];
         let in_shadow_people = vertex_input(&b_horde, &a_shadow_people);
+        // the branching trees: their shadows read all of it too, a blade's corners are in the colour bytes
+        let b_grove: [VkVertexInputBindingDescription; 2] = [per_vertex, VkVertexInputBindingDescription { binding: 1, stride: GROVE_INSTANCE_BYTES as u32, input_rate: VERTEX_INPUT_RATE_INSTANCE }];
+        let a_grove: [VkVertexInputAttributeDescription; 7] = [a_pos, a_normal, a_color, rows[0], rows[1], attr(5, 1, FORMAT_R8G8B8A8_UNORM, 32), attr(6, 1, FORMAT_R8G8B8A8_UNORM, 36)];
+        let in_grove = vertex_input(&b_grove, &a_grove);
         let in_none = vertex_input(&[], &[]);
         let in_world = vertex_input(&b_world, &a_world);
         let in_horde = vertex_input(&b_horde, &a_horde);
@@ -650,7 +665,10 @@ impl Gpu {
         infos[P_FAR].layout = far_layout;
         infos[P_PEOPLE].p_stages = s_people.as_ptr();
         infos[P_PEOPLE].p_vertex_input_state = &in_horde;
-        for k in [P_SHADOW, P_SHADOW_HORDE, P_SHADOW_PEOPLE] {
+        infos[P_GROVE].p_stages = s_grove.as_ptr();
+        infos[P_GROVE].p_vertex_input_state = &in_grove;
+        infos[P_GROVE].p_rasterization_state = &raster_screen;
+        for k in [P_SHADOW, P_SHADOW_HORDE, P_SHADOW_PEOPLE, P_SHADOW_GROVE] {
             infos[k].stage_count = 1;
             infos[k].p_rasterization_state = &raster_shadow;
             infos[k].p_multisample_state = &samples_shadow;
@@ -664,6 +682,8 @@ impl Gpu {
         infos[P_SHADOW_HORDE].p_vertex_input_state = &in_shadow_horde;
         infos[P_SHADOW_PEOPLE].p_stages = s_shadow_people.as_ptr();
         infos[P_SHADOW_PEOPLE].p_vertex_input_state = &in_shadow_people;
+        infos[P_SHADOW_GROVE].p_stages = s_shadow_grove.as_ptr();
+        infos[P_SHADOW_GROVE].p_vertex_input_state = &in_grove;
         // SAFETY: the infos and all they point to (locals above) live until the call returns; `pipes` has room for all of them
         let r = unsafe { vkCreateGraphicsPipelines(self.device, 0, LOOK_PIPES as u32, infos.as_ptr(), null(), pipes.as_mut_ptr()) };
         vk("vkCreateGraphicsPipelines", r)
@@ -681,6 +701,8 @@ impl Gpu {
             P_ROADS
         } else if which == BOUND_PLANTS {
             P_PLANTS
+        } else if which == BOUND_GROVE {
+            P_GROVE
         } else if which == BOUND_PEOPLE {
             P_PEOPLE
         } else {
@@ -844,13 +866,20 @@ impl Gpu {
     // Notes of what the frame draws (see Caster).
     pub(super) fn look_cast(&mut self, buffer: u64, offset: u64, verts: u32, at: Vec3, center: Vec3, radius: f32) {
         if self.look.on {
-            self.look.casters.push(Caster { buffer: buffer, offset: offset, verts: verts, inst: 0, count: 0, at: at, center: center, radius: radius, people: false });
+            self.look.casters.push(Caster { buffer: buffer, offset: offset, verts: verts, inst: 0, count: 0, inst_buffer: buffer, grove: None, at: at, center: center, radius: radius, people: false });
         }
     }
 
     pub(super) fn look_cast_crowd(&mut self, buffer: u64, offset: u64, verts: u32, inst: u64, count: u32, people: bool) {
         if self.look.on {
-            self.look.casters.push(Caster { buffer: buffer, offset: offset, verts: verts, inst: inst, count: count, at: Vec3::ZERO, center: Vec3::ZERO, radius: -1.0, people: people });
+            self.look.casters.push(Caster { buffer: buffer, offset: offset, verts: verts, inst: inst, count: count, inst_buffer: buffer, grove: None, at: Vec3::ZERO, center: Vec3::ZERO, radius: -1.0, people: people });
+        }
+    }
+
+    // As look_cast_crowd for a list of branching trees whose records are in a buffer of their own, for shadow map `map` alone.
+    pub(super) fn look_cast_grove(&mut self, buffer: u64, offset: u64, verts: u32, inst_buffer: u64, inst: u64, count: u32, wind: [f32; 4], map: usize) {
+        if self.look.on {
+            self.look.casters.push(Caster { buffer: buffer, offset: offset, verts: verts, inst: inst, count: count, inst_buffer: inst_buffer, grove: Some((wind, map)), at: Vec3::ZERO, center: Vec3::ZERO, radius: -1.0, people: false });
         }
     }
 
@@ -896,11 +925,19 @@ impl Gpu {
                         continue;
                     }
                 }
-                let want = if c.people { P_SHADOW_PEOPLE } else if c.count > 0 { P_SHADOW_HORDE } else { P_SHADOW };
+                if let Some((wind, map)) = c.grove {
+                    if map != i {
+                        continue;
+                    }
+                    for k in 0..4 {
+                        pc[28 + k] = wind[k];
+                    }
+                }
+                let want = if c.grove.is_some() { P_SHADOW_GROVE } else if c.people { P_SHADOW_PEOPLE } else if c.count > 0 { P_SHADOW_HORDE } else { P_SHADOW };
                 pc[16] = c.at.x;
                 pc[17] = c.at.y;
                 pc[18] = c.at.z;
-                let bufs: [u64; 2] = [c.buffer, c.buffer];
+                let bufs: [u64; 2] = [c.buffer, c.inst_buffer];
                 let offs: [u64; 2] = [c.offset, c.inst];
                 // SAFETY: recording inside the pass the pipelines were made for; the caster's buffers hold what the frame's own draw call
                 // read from them; pc is FRAME_PUSH_BYTES long

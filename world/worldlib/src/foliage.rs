@@ -40,7 +40,7 @@ fn between(p: u8, q: u8, t: f64) -> u8 {
     ((p as f64) * (1.0 - t) + (q as f64) * t).max(0.0).min(255.0) as u8
 }
 
-fn mixed(a: Color, b: Color, t: f64) -> Color {
+pub fn mixed(a: Color, b: Color, t: f64) -> Color {
     Color::rgb(between(a.r, b.r, t), between(a.g, b.g, t), between(a.b, b.b, t))
 }
 
@@ -53,7 +53,7 @@ fn scaled_channel(v: u8, f: f64) -> u8 {
 }
 
 // Each tree a little warmer or cooler than the palette, so that a wood is not one flat green.
-fn hued(c: Color, gx: i32, gy: i32) -> Color {
+pub fn hued(c: Color, gx: i32, gy: i32) -> Color {
     let k = 2.0 * roll(gx, gy, 45) - 1.0;
     Color::rgb(scaled_channel(c.r, 1.0 + 0.10 * k), scaled_channel(c.g, 1.0 + 0.01 * k), scaled_channel(c.b, 1.0 - 0.09 * k))
 }

@@ -1,8 +1,10 @@
 // weather_scene.glsl - a surface of the scenery in the rain and under the snow (weather.glsl has the air and the ground far away). Included by
 // look.frag when it is compiled with LK_TIME, after the materials' names and seen().
 
-const int RAINDROP = 30;  // a streak of rain or a flake (fang::batch has no name for them: only worldvk's weather.rs makes them)
-const int SNOWFLAKE = 31;
+// A streak of rain and a flake: only worldvk's weather.rs makes them. All numbers below LIT are taken, so these are two that no surface can have, the
+// branching trees' crowns (30 and 31) inside a house (64 more).
+const int RAINDROP = 94;
+const int SNOWFLAKE = 95;
 
 // The rain and the snow in the air are not a surface: they have the light of the sky round them and of the lamps.
 vec3 wx_falling(int mat, vec3 pos) {
@@ -42,7 +44,7 @@ vec3 wx_lamps(vec3 pos, vec3 n, vec3 view, float gloss) {
 float wx_surface(int mat, vec3 w, vec3 pos, vec3 gn, vec3 view, float pixel, inout vec3 col, inout vec3 n, inout float spec, inout float gloss, inout float mirror, inout float through) {
     float wet = day.air.x;
     float cover = day.air.y;
-    bool leafy = mat == FOLIAGE || mat == LEAF;
+    bool leafy = mat == FOLIAGE || mat == LEAF || mat == CROWN || mat == FARCROWN;
     bool hard = mat == STREET || mat == ASPHALT || mat == PAINT || mat == KERB || mat == CONCRETE;
     bool soft = mat == GROUND || mat == VERGE || mat == DIRT || mat == GRASS;
     bool roof = mat == SHINGLE || mat == TILE;
