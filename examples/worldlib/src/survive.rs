@@ -188,6 +188,7 @@ pub struct Survival {
     pub gaze: f32, // which way the camera looks
     pub torch: bool, // Q: it shines by night, and is seen
     pub door_left: f64, // what the door last struck near by still bears, 0 to 1,
+    pub door_at: (f64, f64, f64), // where it is,
     pub door_told: f64, // and for how many seconds the screen says so
     pub night: Night,
     pub director: Director,
@@ -238,6 +239,7 @@ impl Survival {
             gaze: 0.0,
             torch: true,
             door_left: 1.0,
+            door_at: (0.0, 0.0, 0.0),
             door_told: 0.0,
             night: Night::new(seed ^ 0x2167),
             director: Director::new(seed ^ 0xd12ec),

@@ -7,6 +7,7 @@ use fang::math::{cos, sin, tan, PI};
 use fangvk::gpu::Gpu;
 use survival::bag::{Stack, HOTBAR, POCKETS};
 use survival::item::{self, Kind};
+use survival::senses::Mind;
 use survival::weapon;
 use worldlib::game::Game;
 use worldlib::survive::Survival;
@@ -23,6 +24,21 @@ const FOV_Y: f32 = 60.0; // degrees, fang's camera
 const FOOT: f32 = 46.0;
 // ... and the line of what E or F would do, over that row.
 pub const PROMPT: f32 = 122.0;
+
+const CLOSE_BEHIND: f64 = 150.0; // game units
+
+// Which edge of the picture points at (dx, dy) from the player: 0 top, 1 bottom, 2 left, 3 right.
+fn side_of(yaw: f32, dx: f64, dy: f64) -> i32 {
+    let fwd = dx * -(sin(yaw) as f64) + dy * -(cos(yaw) as f64);
+    let side = dx * (cos(yaw) as f64) - dy * (sin(yaw) as f64);
+    if side.abs() > fwd.abs() {
+        if side > 0.0 { 3 } else { 2 }
+    } else if fwd > 0.0 {
+        0
+    } else {
+        1
+    }
+}
 
 impl SurvHud {
     pub fn draw(&self, gpu: &mut Gpu, game: &Game, _u: f32) {
@@ -72,7 +88,11 @@ impl SurvHud {
             strip(gpu, &l, base + (6.0 * l.u) as i32, done, WHITE);
             word(gpu, &l, l.w / 2, base - 7 * l.text, "barring the door", GREY, 1.0);
         } else if let Some(p) = s.use_prompt() {
-            prompt(gpu, base, l.u, "E", &p);
+            if p == "Doorway blocked" {
+                word(gpu, &l, l.w / 2, base - 7 * l.text, "somebody stands in the doorway", GREY, 1.0);
+            } else {
+                prompt(gpu, base, l.u, "E", &p);
+            }
             if s.bar_prompt() {
                 prompt(gpu, base - (30.0 * l.u) as i32, l.u, "B", "bar the door");
             }
@@ -85,7 +105,22 @@ impl SurvHud {
             let y = base - (78.0 * l.u) as i32;
             let gone = s.door_left <= 0.0;
             let red = s.door_left < 0.35;
-            word(gpu, &l, l.w / 2, y - 10 * l.text, if gone { "a door is down" } else { "the door holds" }, if red { RED } else { WHITE }, 1.0);
+            let mut told = "the door ".to_string();
+            let (dx, dy, dz) = (s.door_at.0 - s.player.x, s.door_at.1 - s.player.y, s.door_at.2 - s.player.z);
+            told.push_str(if dz > 60.0 {
+                "upstairs"
+            } else if dz < -60.0 {
+                "downstairs"
+            } else {
+                match side_of(game.cam.yaw, dx, dy) {
+                    0 => "ahead",
+                    1 => "behind you",
+                    2 => "to the left",
+                    _ => "to the right",
+                }
+            });
+            told.push_str(if gone { " is down" } else { " holds" });
+            word(gpu, &l, l.w / 2, y - 10 * l.text, &told, if red { RED } else { WHITE }, 1.0);
             strip(gpu, &l, y, s.door_left, if red { RED } else { WHITE });
         }
         if self.keys_left > 0.0 {
@@ -114,25 +149,35 @@ impl SurvHud {
                 edge(gpu, l, side, deep, BLACK, 0.6);
             }
         }
+        // one that is after the player and close, out of the picture: a faint edge on its side
+        if self.flash <= 0.0 && s.player.on_foot && !s.dead {
+            let mut near = CLOSE_BEHIND;
+            let mut side = 0;
+            for i in 0..s.foes.list.len() {
+                let z = &s.foes.list[i];
+                if !z.alive() || z.knock > 0.0 || z.mind != Mind::Hunt || (z.z - s.player.z).abs() > 40.0 {
+                    continue;
+                }
+                let dx = z.x - s.player.x;
+                let dy = z.y - s.player.y;
+                let d = (dx * dx + dy * dy).sqrt();
+                let which = side_of(game.cam.yaw, dx, dy);
+                if d < near && which != 0 {
+                    near = d;
+                    side = which;
+                }
+            }
+            if side != 0 {
+                edge(gpu, l, side, deep / 2, RED, 0.2 + 0.45 * (1.0 - near / CLOSE_BEHIND) as f32);
+            }
+        }
         if self.flash <= 0.0 {
             return;
         }
         let a = 0.95 * (2.0 * self.flash / FLASH).min(1.0); // full for half the time, then fading
         match self.flash_from {
             Some((x, y)) => {
-                let yaw = game.cam.yaw;
-                let dx = x - s.player.x;
-                let dy = y - s.player.y;
-                let fwd = dx * -(sin(yaw) as f64) + dy * -(cos(yaw) as f64);
-                let side = dx * (cos(yaw) as f64) - dy * (sin(yaw) as f64);
-                // 0 top, 1 bottom, 2 left, 3 right
-                let which = if side.abs() > fwd.abs() {
-                    if side > 0.0 { 3 } else { 2 }
-                } else if fwd > 0.0 {
-                    0
-                } else {
-                    1
-                };
+                let which = side_of(game.cam.yaw, x - s.player.x, y - s.player.y);
                 edge(gpu, l, which, deep, RED, a);
             }
             None => {

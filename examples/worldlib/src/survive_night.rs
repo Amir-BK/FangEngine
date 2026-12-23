@@ -298,6 +298,9 @@ impl Survival {
         if rag {
             return "Bleeding: bind it with the clothes in your bag".to_string();
         }
+        if self.needs.bleeding > 0 {
+            return "Bleeding: find a bandage, or clothes to bind it".to_string();
+        }
         if self.clock.is_night() {
             let mut line = "Hold out until dawn, ".to_string();
             line.push_str(&minutes(self.clock.seconds_until(night::NIGHT_UNTIL)));

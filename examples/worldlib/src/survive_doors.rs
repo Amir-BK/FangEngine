@@ -12,6 +12,7 @@ use crate::world::World;
 
 const BODY: f64 = 12.0; // the player's radius
 const EYE: f64 = 40.0; // what one sees from, above the feet
+const LOOK_COST: f64 = 60.0; // of two doors in reach the one looked at goes first: game units for a quarter turn away from it
 const TOLD: f64 = 500.0; // the screen tells of blows on a door this near
 const BURST: f64 = 260.0; // when a door breaks, those who hunt somebody this near it
 const BURST_HUNT: f64 = 30.0; // still know for so many seconds where the player is
@@ -46,7 +47,7 @@ impl Survival {
     // The door E would work, if none of its score is better than `best` (less is better, as in survive_loot.rs).
     pub fn find_door(&mut self, world: &World, best: f64) -> Option<DoorUse> {
         let (px, py, pz) = (self.player.x, self.player.y, self.player.z);
-        let mut near = best;
+        let mut near = 1.0e9;
         let mut found: Option<DoorUse> = None;
         let ccx = (px / 1000.0).floor() as i32;
         let ccy = (py / 1000.0).floor() as i32;
@@ -80,9 +81,11 @@ impl Survival {
                             Some(s) => s,
                             None => continue,
                         };
-                        if s >= near {
+                        let look = -((fang::math::sin(self.gaze) as f64) * (m.0 - px) + (fang::math::cos(self.gaze) as f64) * (m.1 - py)) / whole.max(1.0);
+                        if s >= best || s + LOOK_COST * (1.0 - look) >= near {
                             continue;
                         }
+                        let s = s + LOOK_COST * (1.0 - look);
                         // a clear line, to a point a little on this side of it
                         let back = if gap > 6.0 { 3.0 / gap } else { 0.0 };
                         let to = [q.0 + (px - q.0) * back, q.1 + (py - q.1) * back, pz + EYE];
@@ -195,6 +198,7 @@ impl Survival {
                 let whole = world.doors.full + if world.door_barred(at) { door::BARS } else { 0.0 };
                 self.door_left = (world.door_hp(at).max(0.0) / whole).min(1.0);
                 self.door_told = 3.0;
+                self.door_at = (x, y, z);
             }
             self.event(EventKind::DoorHit, x, y, z, damage);
             self.foes.noise(x, y, z, door::THUD);
