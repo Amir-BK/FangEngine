@@ -10,7 +10,7 @@
 //   edits N                      the edit file (FANG_EDITS): N lines follow, each after "| "
 // then a line for every frame, `f` and those of these that are not as usual (nothing pressed, nothing built, the step, size and r of the frame before):
 //   t=HEX    the time step, the bits of the f32         k=HEX  keys          b=N  buttons     m=DX,DY  mouse    w=N  wheel     s=WxH  size
-//   x=1      Escape closed the console                  e=1    Escape closed survival's window              l=1  the view is being filled
+//   x=1      Escape closed the console                  e=1    Escape closed the map or survival's window              l=1  the view is being filled
 //   r=1/0    from here on the window cannot / can capture the mouse (edit mode turns the view otherwise)
 //   p=1      the menu is open: the game stands still
 //   c=N      always there, and the last: chunks built beyond the 3 x 3. All before the N is in the file before the frame is worked out, so a
@@ -33,7 +33,7 @@ const EVERY: u64 = 60; // frames between two fingerprints (FANG_TAPE_EVERY=N: an
 
 // The switches that change the game or the picture: the only ones a tape keeps, and the only ones tools/tape.sh takes from one (it reads
 // this list). None may name a file or a folder. Sound is not among them: it changes nothing in the game.
-pub const SWITCHES: [&str; 51] = [
+pub const SWITCHES: [&str; 53] = [
     "FANG_AIRFIELD",
     "FANG_AUTOPILOT",
     "FANG_CARS",
@@ -50,6 +50,7 @@ pub const SWITCHES: [&str; 51] = [
     "FANG_ISLAND",
     "FANG_ISLAND_KM",
     "FANG_ORGANIC",
+    "FANG_REDUCE_FLASHES",
     "FANG_RELIEF",
     "FANG_SURVHUD_DEMO",
     "FANG_SURVIVAL",
@@ -85,6 +86,7 @@ pub const SWITCHES: [&str; 51] = [
     "FANG_VK_TREES_KM",
     "FANG_VK_TREES_RATE",
     "FANG_VK_VIEW",
+    "FANG_WEATHER",
 ];
 
 // All that entered the game in a frame.

@@ -26,6 +26,7 @@ use crate::grove::Grove;
 use crate::sites::Ask;
 use crate::town::{self, HouseSpec};
 use crate::townprops;
+use crate::townsign;
 
 pub const WATER_Y: f64 = -1.5; // game units
 pub const CELLS: usize = 10;
@@ -354,6 +355,7 @@ pub fn build_with(seed: &Seed, cache: &mut Cache, look: &Look, pal: &Pal, cx: i3
             ch.ajar += if doors.front_open(&moved.sheds[i]) { 1 } else { 0 };
         }
         if detail {
+            townsign::add_signs(&mut b, &ctx, pal, &ch.hn, &mut obs, &mut ch.keep, cx, cy);
             let n = obs.len();
             for i in 0..moved.gone.len() {
                 obs.push(moved.gone[i]);

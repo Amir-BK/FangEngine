@@ -43,7 +43,7 @@ zombies, kill them, live through one night's pack, then die and start again. And
 | E | use: search, pick up, door | 1 to 9 | the hotbar |
 | F | get in or out of a car or the plane | wheel | next, previous weapon |
 | I | bag (the world goes on) | X | drop what is selected in the bag |
-| M | map (second round) | Enter | after death: start again |
+| M | map (in the bag: move a stack) | Enter | after death: start again |
 
 Free-fly, seed change, G, O and T do nothing in survival (the console has `fly`, `tp`, and new `give`, `heal`, `night`). Tab stays the debug text. New bits in `fang/src/host.rs`: `KEY_I` 33, `KEY_5` to `KEY_9` 34 to 38, `KEY_M` 39; the X, Win32 and browser key maps and `bridge/README.md` follow. Only wave 0 touches these.
 
@@ -219,7 +219,7 @@ joined zombies and weapons. The sizes stay the original's halves.
 - **The scripted life** (`survivalcheck/src/life.rs`, part of `tools/check-survival.sh`, which `check-all.sh` runs): with keys and buttons it picks up the things at the start, searches cupboards until it has supplies, is hungry and thirsty by 17:00, eats and drinks,
   fires a shot that draws a walker, lives through night 1, stands still through night 2, dies, starts again. The same text from rustc, Rattle and Rattle `-O3`. Three things are not played: it is put in front of each cupboard (the walk into a house is loot's check), the pistol comes from `give`, and night 2 is brought on by `night`.
 - **To play on Windows:** `tools\survive.cmd`.
-- **Not there yet:** fuel and damage of cars, the map on M (M moves a stack between bag and container), saving.
+- **Not there yet:** fuel and damage of cars, saving.
 
 ## As built: loot
 
@@ -379,3 +379,17 @@ Shared files touched: `worldlib/src/game.rs` (the car's drag after the step), `s
 - The numbers and the timing of the blows are compared with the original by `tools/golden/survival-foes.mjs`. Different on purpose: front doors are single, 42 wide
   (the plan has double ones), and the player cannot break a door.
 - **Not there:** mending and boarding up, the player breaking a door, zombies that open one.
+
+## As built: the map
+
+M opens and closes it (`worldvk/src/map.rs`: keys and drawing; `worldlib/src/worldmap.rs`: what is on it), on foot, in a car and in the air, in survival and without it, with the richer look. It began as the map of the town-names slice, which has the names.
+
+- **What it shows** is asked of the functions the world is made of, so it is true: the road lattice or the organic towns' plans, the houses, the lakes, the runways, woods, biomes and mountains, and the towns' names. It does not show police stations, bases and the like: those are for finding (or for a better map).
+- **Five zooms**, 1.5 to 32 km across, by the wheel or - and +. Houses and true shores to 4 km, streets to 8 km, runways and lakes to 16 km. The left button drags.
+- **The world goes on.** One walks and drives with it open, but the mouse buttons and the wheel are the map's (`MapView::for_game` takes them out of the input before the game sees it). The bars, the red edge, the weapon and the plane's warnings stay on the screen. In a car or a plane the map is smaller and at the top, clear of the instruments. The bag takes its place, and the dead have none.
+- **Two items to be.** `Survival::map` (without it M does nothing) and `Survival::gps` (the arrow, the nearest town in the title, the map following the player; without it the map stays where it was dragged to, at first round the start). Both are true for everybody now; making them items means setting them from the bag. `FANG_SURVHUD_DEMO=nomap` and `nogps` show the game without.
+- **Cost.** A sheet half as large again as the view is made in counted steps over 30 to 130 frames; the runways are added after that at the pace the world places them. Measured on the endless continent, before the island, in two runs of 640 frames over all five zooms (rustc build, 1280x720): on average 0.3 to 2 ms a frame while a sheet is made, 95 of 100 frames under 6.3 ms, single frames up to 13 ms and one of 28 ms; nothing once it is done. Drawing it is 0.2 to 0.7 ms a frame on average, with single frames up to 14 ms. On the island with its islets the ground takes 2 to 3 ms a frame for its ten frames.
+- **Checks:** `bash tools/check-map.sh` (keys, mouse, bag, death, no map, no GPS, every zoom).
+- **The island.** The sea and the beach are in the ground's colours, the shore is a line through the cells of the ground with land and sea at their corners, so it follows bays, lagoons and islets; lots on the beach are left out as the world does it.
+- **Edit mode** (F2) rests while the map is open, as it does with the console: the mouse is the map's.
+- **Not there:** marks of one's own.

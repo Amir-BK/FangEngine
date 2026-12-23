@@ -1998,6 +1998,11 @@ impl Gpu {
         self.cloud.anchor(x, z, time);
     }
 
+    // How far the weather closes the sky with clouds from now on, 0 (as it is without any) to 1. Before begin_frame.
+    pub fn close_sky(&mut self, closed: f32) {
+        self.cloud.close(closed);
+    }
+
     // Draws the clouds, once a frame, when the opaque scene is complete: before the see-through draw or the overlay.
     fn cloud_pass(&mut self) {
         if self.cloud.on && !self.cloud.done && self.in_frame {

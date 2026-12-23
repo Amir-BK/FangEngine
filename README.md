@@ -51,6 +51,13 @@ What you run depends on the compiler that built it:
 - **An endless world from a seed:** terrain, three biomes, lakes, towns on a road network, mountain
   ranges, airfields. Much of the generator is ported from a JavaScript game, and the ported parts are
   checked value by value against it; the mountains and airfields are new.
+- **Seeded Slavic town names, Cyrillic signs and an English map:** each town gets a deterministic
+  Cyrillic name from a feature-aware Russian/Czech morpheme composer (mountains, lakes, forests,
+  swamps, deserts, airfields, power/industrial sites and paired neighbor towns) blended with a tiny
+  trained fixed-point neural network (`world/worldgen/src/townname.rs`,
+  `tools/train-townname-nn.py`). Under `FANG_VK_LOOK=1`, towns get 3D vector-stroke Cyrillic
+  entrance/exit signs (`world/worldlib/src/townsign.rs`, red diagonal slash on the back) and an
+  map with the real roads, houses, lakes and runways on it (`M`, `FANG_MAP=1`, or console `map`; also `towns`, `tp town <name>`).
 - **A long view:** real geometry to 720 m, then ray-marched terrain to 42 km with stand-in forests to
   24 km, houses to 12 km, roads and runways ([Flying](#flying-an-an-2-airfields-and-a-far-view)).
 - **A look without texture files:** sun shadows, surface patterns computed in shaders, swaying grass,
@@ -442,6 +449,11 @@ biplane stands on the apron: walk up, press `F` to board, and fly.
   flying) and `FANG_DAY=20` lets a whole day pass in 20 minutes of play: dawn, noon, dusk and a blue moonlit night with stars in which
   one still sees where one walks. At night street lamps light the road below them, windows and porch lamps are warm, the rooms with
   somebody at home are lit in an open house too, and the car one drives has headlamps. With none of the three every picture is as before.
+- **Weather** (in the richer look; `FANG_WEATHER=auto` or `clear`, `windy`, `rain`, `storm`, `snow`, `blizzard`; the console's `weather WORD`;
+  `world/worldgen/src/weather.rs`, `world/worldlib/src/skies.rs`, `world/worldvk/src/weather.rs`, `docs/design/weather.md`): the
+  world's own spells, a function of its seed, or one that is held. Rain wets the ground and fills puddles, snow settles and thaws, clouds
+  close, a storm brings lightning (`FANG_REDUCE_FLASHES=1`: a soft glow); above the clouds the sun shines. Rain hides and drowns out the
+  player in survival. Without the switch every picture is as before.
 - **Distant trees** (`FANG_VK_TREES=1` with `FANG_VK_FAR=1`, off by default; `FANG_VK_TREES_KM`, default
   24, at most 32; `world/worldlib/src/farforest.rs`, `world/worldvk/src/trees.rs`,
   `fangvk/shaders/tree.vert`): beyond the chunks with real trees the forest goes on as stand-ins, two

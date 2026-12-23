@@ -56,6 +56,7 @@ const int LIT = 32; // added to a material that can give light of its own
 #ifdef LK_TIME
 const int LAMPGLASS = 29; // the glass of a street lamp or a porch lamp (fang::batch MAT_LAMP)
 #include "night_scene.glsl"
+#define WEATHER 1
 #endif
 
 // How much of the sun reaches the point: the finest shadow map it is inside, nine taps of the hardware's 2 x 2 filter.
@@ -86,6 +87,10 @@ float sun_shadow(vec3 pos, vec3 n, float nl) {
 float seen(float size, float pixel) {
     return clamp(1.6 - 3.2 * pixel / size, 0.0, 1.0);
 }
+
+#ifdef WEATHER
+#include "weather_scene.glsl"
+#endif
 
 // What the ground and the blades of grass on it have alike, so that a tuft grows out of the colour under it: wide patches, and
 // darker and dried ones. `c` is the noise of the patches a step across.
@@ -132,6 +137,12 @@ vec3 water(vec3 pos, vec3 w, vec3 view, vec3 l, float pixel) {
     vec3 albedo = mix(lk_water_albedo(deep), bed * vec3(0.62, 0.86, 0.80), 0.85 * clear);
     float lost;
     vec3 n = lk_water_normal(p, t, pixel, lost);
+#ifdef WEATHER
+    if (day.air.z > 0.0) {
+        vec2 rings = wx_rings(p, t, day.air.z, pixel);
+        n = normalize(n + vec3(-rings.x, 0.0, -rings.y));
+    }
+#endif
     vec3 col = lk_water_light(albedo, n, view, l, sun, w, lost);
     // foam: a broken line at the edge and a fainter one a little out that comes and goes
     float line = smoothstep(-0.2, 0.6, in_water) * (1.0 - smoothstep(0.9, 2.2, in_water));
@@ -162,6 +173,12 @@ void main() {
     mat = indoor ? mat - INDOOR : mat;
     bool shines = mat >= LIT; // nothing glows yet: the light of the night is docs/design/round3.md part 4
     mat = shines ? mat - LIT : mat;
+#ifdef WEATHER
+    if (indoor && !shines && mat + INDOOR >= RAINDROP) {
+        out_color = vec4(lk_finish(lk_haze(wx_falling(mat + INDOOR, pos), v_rel, l, pc.offset_fog_start.w, pc.cam_fog_end.w)), 1.0);
+        return;
+    }
+#endif
     // the streets' own normal is that of the triangle, as theirs carries data
     bool road = mat >= STREET && mat <= VERGE;
     Foot foot = sk_foot(dx, dy);
@@ -409,6 +426,14 @@ void main() {
     }
 
     vec3 gn = road ? face : normalize(v_normal);
+#ifdef WEATHER
+    float wet = 0.0;
+    if (!indoor && day.air.x + day.air.y > 0.0) {
+        float before = through;
+        wet = wx_surface(mat, w, pos, gn, view, pixel, col, n, spec, gloss, mirror, through);
+        inner *= before > 0.0 ? through / before : 1.0; // no light comes through snow
+    }
+#endif
     float nl = dot(n, l);
     float diff = clamp((nl + wrap) / (1.0 + wrap), 0.0, 1.0);
     float sun = 0.0;
@@ -448,6 +473,9 @@ void main() {
 #ifdef LK_TIME
     float glow;
     lit = nt_surface(lit, col, v_color, n, pos, w, mat, indoor, shines, glow);
+    if (wet > 0.0 && day.horizon.w > 0.0) {
+        lit += wet * wx_lamps(pos, n, view, mix(36.0, 120.0, wet));
+    }
     shine = max(shine, glow * (1.0 - 0.5 * smoothstep(60.0, 400.0, length(v_rel))));
 #endif
     out_color = vec4(lk_finish(lk_haze(lit, v_rel, l, pc.offset_fog_start.w, pc.cam_fog_end.w)), 1.0 - shine);

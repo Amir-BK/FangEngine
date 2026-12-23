@@ -1,0 +1,190 @@
+// skies - the weather as the game has it (docs/design/weather.md): which spell it is now, the wind, how wet the ground is, how much snow lies and
+// where lightning strikes. The rules are worldgen's (weather.rs, exact ports); here is their state, moved on by the steps' own dt and nothing
+// else, so that a run is a function of its input. Nobody who draws is known here: worldvk's weather.rs reads it. Off (Game::skies is None) unless
+// FANG_WEATHER or the console asks for it.
+
+use worldgen::hash::Seed;
+use worldgen::weather::{self, Strike, Timeline, Weather, Wind, Winds};
+
+const EASE: f64 = 8.0; // seconds that a change by hand takes; the spells' own changes are slower than that and pass unchanged
+const STORM_MIN: f64 = 0.6; // lightning from this much of a storm on (lightning-view.js)
+const SEARCH: f64 = 6000.0; // and from so far round the camera, game units
+const JUMP: f64 = 1.5; // a longer step than this strikes nothing
+const HELD_COVER: f64 = 0.8; // the snow that lies when a run starts in a snow spell (a blizzard: all of it)
+
+// The last strike that was let through (at most three spikes a second are: weather.rs SAFE_GAP_MS).
+#[derive(Clone, Copy)]
+pub struct Bolt {
+    pub strike: Strike,
+    pub from: (f64, f64), // where the camera was
+    pub bright: f64,      // by its distance and its power, 0 to 1
+}
+
+pub struct Skies {
+    pub time: f64,         // seconds of weather gone by
+    pub held: Option<u8>,  // a spell set by hand (weather::CLEAR ...); None: the seed's own
+    pub now: Weather,      // what the rules say
+    pub rain: f64,         // how hard it rains and snows and how much of a storm it is, 0 to 1, eased
+    pub snow: f64,
+    pub storm: f64,
+    pub wind: Wind,        // eased too; without the gust of the moment
+    pub blow: f64,         // its strength with that gust
+    pub cover: f64,        // snow on the ground, 0 to 1
+    pub wet: f64,          // wet ground, 0 to 1
+    pub bolt: Option<Bolt>,
+    seed: Seed,
+    line: Timeline,
+    winds: Winds,
+    last_spike: f64, // when the last flash had its last spike, seconds
+    strikes: Vec<Strike>,
+}
+
+fn towards(v: f64, to: f64, step: f64) -> f64 {
+    if v < to { (v + step).min(to) } else { (v - step).max(to) }
+}
+
+impl Skies {
+    pub fn new(seed: &Seed) -> Skies {
+        let now = weather::forced(weather::CLEAR);
+        let winds = Winds::new(seed);
+        let wind = winds.at(0.0, &now);
+        Skies {
+            time: 0.0,
+            held: None,
+            now: now,
+            rain: 0.0,
+            snow: 0.0,
+            storm: 0.0,
+            wind: wind,
+            blow: wind.strength,
+            cover: 0.0,
+            wet: 0.0,
+            bolt: None,
+            seed: *seed,
+            line: Timeline::new(seed),
+            winds: winds,
+            last_spike: -1.0e9,
+            strikes: Vec::new(),
+        }
+    }
+
+    // FANG_WEATHER: `auto`, `auto:SECONDS` (the seed's weather from that moment on) or a spell's name, which a run then starts in the middle of.
+    pub fn start(seed: &Seed, text: &str) -> Option<Skies> {
+        let mut s = Skies::new(seed);
+        let t = text.trim();
+        if t == "auto" {
+            return Some(s);
+        }
+        if t.len() > 5 && &t[..5] == "auto:" {
+            let to = match t[5..].parse::<f64>() {
+                Ok(x) if x >= 0.0 && x < 1.0e7 => x,
+                _ => return None,
+            };
+            // the ground as the last hour has left it
+            s.time = (to - 3600.0).max(0.0);
+            while s.time < to {
+                let dt = (to - s.time).min(1.0);
+                s.step(dt.max(1.0e-3), 0.0, 0.0);
+            }
+            s.bolt = None;
+            return Some(s);
+        }
+        let spell = weather::spell_named(t)?;
+        s.held = Some(spell);
+        s.now = weather::forced(spell);
+        s.settle();
+        s.wind = s.winds.at(0.0, &s.now);
+        s.wet = s.rain;
+        s.cover = if spell == weather::BLIZZARD { 1.0 } else if s.now.snowing { HELD_COVER } else { 0.0 };
+        Some(s)
+    }
+
+    // The console: `auto` or a spell. False if it is neither.
+    pub fn set(&mut self, word: &str) -> bool {
+        if word == "auto" {
+            self.held = None;
+            return true;
+        }
+        match weather::spell_named(word) {
+            Some(k) => {
+                self.held = Some(k);
+                true
+            }
+            None => false,
+        }
+    }
+
+    pub fn word(&self) -> &'static str {
+        weather::WORDS[self.now.spell as usize]
+    }
+
+    // The seed the weather belongs to is not this one any more.
+    pub fn of_another(&self, seed: &Seed) -> bool {
+        self.seed.sh != seed.sh
+    }
+
+    fn settle(&mut self) {
+        self.rain = if self.now.raining { self.now.intensity } else { 0.0 };
+        self.snow = if self.now.snowing { self.now.intensity } else { 0.0 };
+        self.storm = self.now.storm;
+    }
+
+    // One step; (x, y) is the camera, game units.
+    pub fn step(&mut self, dt: f64, x: f64, y: f64) {
+        if dt <= 0.0 {
+            return;
+        }
+        let was = self.time;
+        self.time += dt;
+        self.now = match self.held {
+            Some(k) => weather::forced(k),
+            None => self.line.at(self.time),
+        };
+        let part = dt / EASE;
+        self.rain = towards(self.rain, if self.now.raining { self.now.intensity } else { 0.0 }, part);
+        self.snow = towards(self.snow, if self.now.snowing { self.now.intensity } else { 0.0 }, part);
+        self.storm = towards(self.storm, self.now.storm, part);
+        let w = self.winds.at(self.time, &self.now);
+        self.wind = Wind { dir: w.dir, strength: towards(self.wind.strength, w.strength, part), gust: towards(self.wind.gust, w.gust, part) };
+        self.blow = self.wind.strength + weather::gust_lift(weather::gust_at(self.time, &self.seed), self.wind.gust);
+        self.cover = weather::step_cover(self.cover, &self.now, dt);
+        let feed = (if self.now.raining { self.now.intensity } else { 0.0 }).max(weather::thaw_intensity(self.cover, self.now.snowing));
+        self.wet = weather::wetness(self.wet, feed, dt);
+        if self.storm > STORM_MIN && dt < JUMP {
+            weather::strikes_in(was, self.time, &self.seed, x, y, SEARCH, &mut self.strikes);
+            for i in 0..self.strikes.len() {
+                let s = self.strikes[i];
+                if s.t < self.last_spike + weather::SAFE_GAP_MS * 0.001 {
+                    continue; // too soon after the last flash
+                }
+                self.last_spike = s.t + weather::last_spike_ms(s.spikes) * 0.001;
+                let d = ((s.x - x) * (s.x - x) + (s.y - y) * (s.y - y)).sqrt();
+                self.bolt = Some(Bolt { strike: s, from: (x, y), bright: weather::strike_brightness(d) * s.power });
+            }
+        }
+    }
+
+    // How bright the sky is from the last strike now, 0 to 1, and how long ago that was, ms. `gentle`: one slow weak glow and no spikes.
+    pub fn flash(&self, gentle: bool) -> (f64, f64) {
+        match &self.bolt {
+            Some(b) => {
+                let age = (self.time - b.strike.t) * 1000.0;
+                let level = if !gentle {
+                    weather::flash_envelope(age, b.strike.spikes)
+                } else if age > 0.0 && age < 600.0 {
+                    let u = age / 300.0 - 1.0;
+                    0.4 * (1.0 - u * u) * (1.0 - u * u)
+                } else {
+                    0.0
+                };
+                (level * b.bright, age)
+            }
+            None => (0.0, 1.0e9),
+        }
+    }
+
+    // How far zombies see and hear in this rain, as shares of what they do in dry weather (weather.js).
+    pub fn senses(&self) -> (f64, f64) {
+        (self.now.sight, self.now.hearing)
+    }
+}
