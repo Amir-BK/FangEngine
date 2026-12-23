@@ -144,7 +144,8 @@ impl Screen {
             // what F would do here (in survival: over the hotbar and over what E would do, and not with a window open)
             let (foot, open) = match &game.survival {
                 Some(s) => {
-                    let above = if s.use_prompt().is_some() || s.search_progress().is_some() { 30.0 } else { 0.0 };
+                    let tired = s.player.swimming && s.needs.stamina <= 0.0;
+                    let above = if s.use_prompt().is_some() || s.search_progress().is_some() || tired { 30.0 } else { 0.0 };
                     ((h - (survhud_draw::PROMPT + above) * u) as i32, s.ui_open() || s.dead || self.map.open)
                 }
                 None => (foot, self.map.open),

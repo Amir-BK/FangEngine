@@ -83,7 +83,7 @@ pack do not). One thrown in wades back, its head out; bodies float. With the sea
   some bridges, they reach about 47: one swims there, and stays swimming until it is under 40. A car or plane is not boarded from the water.
 - The swimmer rides the swell; until the water's shader draws the same swell (slice 1, `waves.glsl`), troughs hide the figure and crests lift it off.
 - The onslaught mode's zombies (`onslaught.rs`) are as they were.
-- `Sitting_Idle_Loop` and `Driving_Loop` are exported (30 a second like the rest) for the boats; nothing plays them yet.
+- `Sitting_Idle_Loop` and `Driving_Loop` (30 a second like the rest) are for the boats.
 
 ### 3. Boats
 

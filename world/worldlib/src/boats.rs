@@ -1503,31 +1503,35 @@ impl Boats {
         let s = d.state;
         let out = h.half as f64 + BODY_RADIUS + 6.0;
         let level = level_at(world, d.kind, s.x, s.y, s.angle);
-        for ring in 0..6 {
-            let more = (ring as f64) * 18.0;
-            let mut best = 1.0e9;
-            let mut found: Option<(f64, f64)> = None;
-            for k in 0..16 {
-                let (lx, ly) = if k < 10 {
-                    // beside the hull, both sides
-                    let along = h.stern as f64 + length(d.kind) * ((k / 2) as f64) / 4.0;
-                    (along, if k % 2 == 0 { -out - more } else { out + more })
-                } else {
-                    // past the ends
-                    let side = ((k % 3) as f64 - 1.0) * 30.0;
-                    let end = if k < 13 { h.bow as f64 + BODY_RADIUS + 6.0 + more } else { h.stern as f64 - BODY_RADIUS - 6.0 - more };
-                    (end, side)
-                };
-                let p = hull_point(s.x, s.y, s.angle, lx, ly);
-                let deep = world.water_over(p.0, p.1);
-                let up = world.footing(p.0, p.1) - level;
-                if deep <= STANDING_DEPTH && up < 45.0 && deep < best && self.free_spot(world, p.0, p.1) {
-                    best = deep;
-                    found = Some(p);
+        // dry ground if there is any within reach, else shallows
+        for pass in 0..2 {
+            let most = if pass == 0 { 0.0 } else { STANDING_DEPTH };
+            for ring in 0..6 {
+                let more = (ring as f64) * 18.0;
+                let mut best = 1.0e9;
+                let mut found: Option<(f64, f64)> = None;
+                for k in 0..16 {
+                    let (lx, ly) = if k < 10 {
+                        // beside the hull, both sides
+                        let along = h.stern as f64 + length(d.kind) * ((k / 2) as f64) / 4.0;
+                        (along, if k % 2 == 0 { -out - more } else { out + more })
+                    } else {
+                        // past the ends
+                        let side = ((k % 3) as f64 - 1.0) * 30.0;
+                        let end = if k < 13 { h.bow as f64 + BODY_RADIUS + 6.0 + more } else { h.stern as f64 - BODY_RADIUS - 6.0 - more };
+                        (end, side)
+                    };
+                    let p = hull_point(s.x, s.y, s.angle, lx, ly);
+                    let deep = world.water_over(p.0, p.1);
+                    let up = world.footing(p.0, p.1) - level;
+                    if deep <= most && up < 45.0 && deep < best && self.free_spot(world, p.0, p.1) {
+                        best = deep;
+                        found = Some(p);
+                    }
                 }
-            }
-            if found.is_some() {
-                return found;
+                if found.is_some() {
+                    return found;
+                }
             }
         }
         for side in 0..2 {

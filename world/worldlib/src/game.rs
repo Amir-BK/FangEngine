@@ -1144,6 +1144,11 @@ impl Game {
         let flying = self.aboard();
         let driving = self.driving();
         let boating = self.boating();
+        if !boating && self.ch.seated() {
+            // another world (another island, rivers or town layout) took the boat away from under him
+            let (x, y, yaw) = (self.ch.x, self.ch.y, self.cam.yaw);
+            self.put_figure(x, y, yaw);
+        }
         if input.camera() && !self.prev_camera && !flying && !driving && !boating && !survival {
             self.char_mode = !self.char_mode;
             self.snap = true;
@@ -1220,7 +1225,7 @@ impl Game {
                 if let Some(d) = &b.driven {
                     self.ch.x = d.state.x;
                     self.ch.y = d.state.y;
-                    self.ch.z = d.pose.z;
+                    self.ch.z = boats::level_at(&self.world, d.kind, d.state.x, d.state.y, d.state.angle);
                     self.ch.yaw = atan2(-(cos(d.state.angle as f32)), -(sin(d.state.angle as f32)));
                     speed = d.state.speed();
                 }
@@ -1643,10 +1648,10 @@ impl Game {
                     push_label(out, 8 * s, height - 24 * s, s, "YOU DIED  ENTER TO START AGAIN");
                 } else if let Some(p) = sv.use_prompt() {
                     push_label(out, 8 * s, height - 24 * s, s, &format!("E {}", p));
-                } else if ch.swimming && sv.needs.stamina <= 0.0 {
-                    push_label(out, 8 * s, height - 24 * s, s, "TOO TIRED TO SWIM FAST - GET ASHORE");
                 } else if let Some(word) = self.boat_prompt() {
                     push_label(out, 8 * s, height - 24 * s, s, &format!("F {}", word));
+                } else if ch.swimming && sv.needs.stamina <= 0.0 {
+                    push_label(out, 8 * s, height - 24 * s, s, "TOO TIRED TO SWIM FAST - GET ASHORE");
                 } else if self.car_in_reach().is_some() {
                     push_label(out, 8 * s, height - 24 * s, s, "F DRIVE");
                 } else if self.plane_in_reach() {

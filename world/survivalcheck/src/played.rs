@@ -236,22 +236,34 @@ fn trip(c: &mut Check, kind: u8) {
     c.line(!through, &format!("{}: a swimmer pushing at it stays out of the hull", name));
     press(&mut g);
     c.line(g.boating() && !g.ch.swimming, &format!("{}: F from the water, and one is back aboard", name));
-    // home and up the beach
-    let home = steer_to(&mut g, b.0, b.1, 300.0, 6000);
-    let shore = (b.0 - cos(inland as f32) as f64 * 250.0, b.1 - sin(inland as f32) as f64 * 250.0);
+    // home, and up the beach the way it lay: from the sea side, bow first
+    let (ax, ay) = (cos(b.2 as f32) as f64, sin(b.2 as f32) as f64);
+    let home = steer_to(&mut g, b.0 - ax * 500.0, b.1 - ay * 500.0, 120.0, 9000);
+    let shore = (b.0 + ax * 250.0, b.1 + ay * 250.0);
     steer_to(&mut g, shore.0, shore.1, 40.0, 1500);
-    run(&mut g, 0, 120);
-    let aground = match &g.boats {
-        Some(bb) => match &bb.driven {
-            Some(d) => d.aground,
-            None => false,
-        },
-        None => false,
-    };
+    // ahead until the shore stops her: no way on, and a little further would put her on the ground
+    run(&mut g, KEY_UP, 900);
+    let stopped = speed(&g) < 8.0 && on_the_ground_ahead(&g, kind);
     let s = survival(&g);
-    c.line(home && speed(&g) < boats::EXIT_SPEED && s.player.in_reach, &format!("{}: driven back and beached (aground {}), where foes can get at one", name, aground));
+    c.line(home && stopped && s.player.in_reach, &format!("{}: driven back up to where the shore stops her, where foes can get at one", name));
     press(&mut g);
-    c.line(!g.boating() && !g.ch.swimming && g.world.water_over(g.ch.x, g.ch.y) <= 40.0, &format!("{}: F, and one stands on the shore", name));
+    let deep = g.world.water_over(g.ch.x, g.ch.y);
+    c.line(!g.boating() && !g.ch.swimming && deep <= 40.0, &format!("{}: F, and one stands with {:.0} of water at the feet", name, deep.max(0.0)));
+    for _i in 0..600 {
+        if g.world.water_over(g.ch.x, g.ch.y) <= 0.0 {
+            break;
+        }
+        face(&mut g, ax, ay);
+        tick(&mut g, KEY_UP);
+    }
+    c.line(!g.ch.swimming && g.world.water_over(g.ch.x, g.ch.y) <= 0.0, &format!("{}: and walks up on to dry land", name));
+}
+
+// Would the driven boat be on the ground a little further on?
+fn on_the_ground_ahead(g: &Game, kind: u8) -> bool {
+    let p = at(g);
+    let (ax, ay) = (cos(p.2 as f32) as f64, sin(p.2 as f32) as f64);
+    boats::grounding(&g.world, kind, p.0 + ax * 12.0, p.1 + ay * 12.0, p.2) > 0.0
 }
 
 fn at_left(g: &Game) -> (f64, f64, f64) {
@@ -362,6 +374,12 @@ fn endings(c: &mut Check) {
     ok = ok && g.teleport(start.0, start.1, 0.0);
     tick(&mut g, 0);
     c.line(ok && !g.boating(), "a teleport takes one out of the boat");
+    // another island under one's seat
+    let ok = aboard(&mut g, ROW);
+    g.set_island(island::DEFAULT_RADIUS / 2);
+    run(&mut g, 0, 30);
+    c.line(ok && !g.boating() && !g.ch.seated(), "the world changed under a boat: on foot, not left sitting");
+    g.set_island(island::DEFAULT_RADIUS);
     // the switch off while in one
     let ok = aboard(&mut g, ROW);
     g.set_sea(false);

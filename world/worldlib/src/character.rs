@@ -200,6 +200,10 @@ impl Character {
         self.seated = None;
     }
 
+    pub fn seated(&self) -> bool {
+        self.seated.is_some()
+    }
+
     // Once a frame in a boat, in place of step(), ground() and animate(): the figure sits where `s` says.
     pub fn sit(&mut self, s: Seated, dt: f32) {
         if self.seated.is_none() || self.gait != s.clip {
