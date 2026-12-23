@@ -788,18 +788,22 @@ impl Gpu {
     // Draws one kind of plant: the mesh `shape` (upload_mesh) once for every instance of `batch` (upload_trees, whose records
     // shaders/plant.vert reads its own way), placed by `offset`. `time` (seconds) moves the wind; the plants have shrunk to nothing
     // `end` renderer units from the eye. Only with the look on; false if nothing was drawn.
-    // `bends` false: the wind of the weather leaves them alone (stones). The first `most` records are drawn.
-    pub fn draw_plants(&mut self, shape: MeshId, batch: MeshId, offset: Vec3, time: f32, end: f32, bends: bool, most: u32) -> bool {
+    // `bends` false: the wind of the weather leaves them alone (stones). Of the records `most` are
+    // drawn, from `first` on; `part` is the middle and the radius of the sphere they stand in if that is not the whole batch's.
+    pub fn draw_plants(&mut self, shape: MeshId, batch: MeshId, offset: Vec3, time: f32, end: f32, bends: bool, first: u32, most: u32, part: Option<(Vec3, f32)>) -> bool {
         if !self.look.on || !self.in_frame || shape >= self.meshes.len() || batch >= self.meshes.len() || !self.meshes[shape].live || !self.meshes[batch].live {
             return false;
         }
-        let count = self.meshes[batch].vertices.min(most);
+        let count = if first < self.meshes[batch].vertices { (self.meshes[batch].vertices - first).min(most) } else { 0 };
         let verts = self.meshes[shape].vertices;
         if count == 0 || verts == 0 {
             return false;
         }
-        let center = self.meshes[batch].center + offset;
-        if !self.visible(center, self.meshes[batch].radius) {
+        let (middle, radius) = match part {
+            Some(p) => p,
+            None => (self.meshes[batch].center, self.meshes[batch].radius),
+        };
+        if !self.visible(middle + offset, radius) {
             self.stats.culled += 1;
             return false;
         }
@@ -817,9 +821,9 @@ impl Gpu {
         pc[31] = end;
         // SAFETY: recording; pc is FRAME_PUSH_BYTES long
         unsafe { vkCmdPushConstants(self.cmd, self.layout, SHADER_STAGE_VERTEX_BIT | SHADER_STAGE_FRAGMENT_BIT, 0, FRAME_PUSH_BYTES, pc.as_ptr() as *const u8) };
-        let offs: [u64; 2] = [self.meshes[shape].offset, self.meshes[batch].offset];
+        let offs: [u64; 2] = [self.meshes[shape].offset, self.meshes[batch].offset + (first as u64) * (std::mem::size_of::<crate::mesh::TreeInstance>() as u64)];
         let bufs: [u64; 2] = [self.meshes[shape].buffer, self.meshes[batch].buffer];
-        // SAFETY: recording with the plant pipeline bound; binding 0 holds `verts` vertices (the shape), binding 1 `count` records
+        // SAFETY: recording with the plant pipeline bound; binding 0 holds `verts` vertices (the shape), binding 1 `count` records from `first` on
         unsafe {
             vkCmdBindVertexBuffers(self.cmd, 0, 2, bufs.as_ptr(), offs.as_ptr());
             vkCmdDraw(self.cmd, verts, count, 0, 0);
