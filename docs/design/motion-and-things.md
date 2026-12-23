@@ -54,9 +54,9 @@ each frame, the state in a book by house and `piece_key` that outlives the chunk
 - Without survival nothing changes: furniture is as it was, to the byte.
 
 **As built (slice 3).** `worldlib/src/spots.rs` lays the rolled things out; `furniture.rs` has the carcasses, fronts and shelf numbers; `survive_loot.rs` keeps which
-pieces stand open and draws the fronts (not `draw_doors`: both renderers already draw `props`). Over 200 houses 2149 things lie out, 1673 on or in furniture, 601
-behind a front; 4305 of 4862 pieces that open hold nothing. A removed or moved piece takes its untaken things with it. The garden sheds' furniture stays solid. The far
-fronts are the same meshes as near ones, out to 1500 units.
+pieces stand open and draws the fronts (not `draw_doors`: both renderers already draw `props`). Over 200 houses of organic towns 2128 things lie out, 1623 on or in
+furniture, 591 behind a front; 4093 of 4649 pieces that open hold nothing. A removed or moved piece takes its untaken things with it. The garden sheds' furniture stays
+solid. Fronts are drawn out to 1500 units; a shut piece more than 500 beyond its house's reach is one board.
 
 ## All three
 
