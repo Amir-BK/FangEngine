@@ -429,6 +429,37 @@ impl Plane {
         }
     }
 
+    // How far below 'pos' the wreck's lowest point is, as it is turned.
+    pub fn wreck_height(&self) -> f32 {
+        if self.heli.is_none() {
+            return self.lowest_point();
+        }
+        let s = crate::helicopter::SKID;
+        let pts = [Vec3::new(-1.1, -s, -1.5), Vec3::new(1.1, -s, -1.5), Vec3::new(-1.1, -s, 1.5), Vec3::new(1.1, -s, 1.5), Vec3::new(0.0, 0.0, -2.6), Vec3::new(0.0, 0.98, 6.46)];
+        let mut m = 0.0f32;
+        for i in 0..pts.len() {
+            m = m.max(-self.att.rotate(pts[i]).y);
+        }
+        m
+    }
+
+    // What has run into something in the air does not stay there: it drops until its lowest point is at 'floor' (metres). Once a
+    // frame, before the step; nothing happens to a plane that has not crashed, or crashed on the ground.
+    pub fn fall(&mut self, dt: f32, floor: f32) {
+        if self.crash != Crash::Obstacle {
+            return;
+        }
+        let rest = floor + self.wreck_height();
+        if self.pos.y <= rest {
+            self.vel = Vec3::ZERO;
+            return;
+        }
+        let h = dt.max(0.0).min(0.1);
+        self.vel.y = self.vel.y - GRAVITY * h;
+        self.pos.y = (self.pos.y + self.vel.y * h).max(rest);
+        self.hold_drawn();
+    }
+
     // Moves the plane and its cameras over the ground plan by (dx, dz) metres: for a host that keeps its own origin near the plane, so
     // that the f32 positions stay small (at 48 km one f32 step is 3.9 mm, which shows as a shaking picture). Nothing else changes.
     pub fn shift(&mut self, dx: f32, dz: f32) {

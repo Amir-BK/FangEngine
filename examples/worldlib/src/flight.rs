@@ -489,6 +489,10 @@ impl Flight {
         let (px, py, _pz) = self.pos_game();
         world.stream((px / 1000.0).floor() as i32, (py / 1000.0).floor() as i32, 1, 0);
         self.refresh_near(world);
+        if self.plane.crashed() {
+            let floor = self.under_wreck(&*world);
+            self.plane.fall(dt, floor);
+        }
         let before = self.plane;
         {
             let g = WorldGround::new(&*world, self.near, self.origin);
@@ -622,6 +626,25 @@ impl Flight {
                 return;
             }
         }
+    }
+
+    // The height (metres) of what a wreck comes down on: the ground, the water, or the roof it is over. Never above the wreck.
+    fn under_wreck(&mut self, world: &World) -> f32 {
+        let (x, y, z) = self.pos_game();
+        let bottom = z - (self.plane.wreck_height() as f64) * GU;
+        let mut floor = world.footing(x, y).max(WATER_Y);
+        if world.collide {
+            world.obstacles_near(x, y, GU, &mut self.scratch);
+            for k in 0..self.scratch.len() {
+                let o = self.scratch[k];
+                let mut px = x;
+                let mut py = y;
+                if o.is_box() && o.push_out(&mut px, &mut py, 1.0) {
+                    floor = floor.max((o.top + o.rise).min(bottom));
+                }
+            }
+        }
+        (floor / GU) as f32
     }
 
     // The camera, kept off the ground, the water and the buildings: sets the world camera (game units) and the orientation. Call after the

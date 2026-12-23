@@ -15,8 +15,9 @@ use fang::skin::{SkinMesh, SoftMesh};
 
 use crate::body;
 use crate::chunk::WATER_Y;
-use crate::obstacle::Obstacle;
+use crate::obstacle::{Obstacle, KIND_CAR};
 use crate::people;
+use crate::ragdoll::{Doll, Kick};
 use crate::rigdata;
 use crate::survive_held::{self, Overlay};
 use crate::world::World;
@@ -76,6 +77,7 @@ pub struct Character {
     clips: Vec<Clip>,
     mesh: SkinMesh,
     dressed: Option<SoftMesh>, // the survivor of the richer look (people.rs); None: the clay figure
+    pub fallen: Option<Doll>, // the body of a player who has died: drawn in place of the standing figure
     pub arms: Overlay, // survival's blows and aiming, on top of the clip (survive_held.rs); off without survival
     anim: Animator,
     mats: Vec<Mat4>,
@@ -101,7 +103,7 @@ impl Character {
             natural[c] = rigdata::CLIP_SPEED[c] * upm;
         }
         let anim = Animator::new(&skel, rigdata::CLIP_IDLE);
-        Character { x: 0.0, y: 0.0, z: 0.0, road: 0.0, yaw: 0.0, speed: 0.0, aside: 0.0, legs: 0.0, back: false, wading: false, gait: rigdata::CLIP_IDLE, skel: skel, clips: clips, mesh: mesh, dressed: None, arms: Overlay::none(), anim: anim, mats: Vec::new(), units_per_metre: upm, natural: natural }
+        Character { x: 0.0, y: 0.0, z: 0.0, road: 0.0, yaw: 0.0, speed: 0.0, aside: 0.0, legs: 0.0, back: false, wading: false, gait: rigdata::CLIP_IDLE, skel: skel, clips: clips, mesh: mesh, dressed: None, fallen: None, arms: Overlay::none(), anim: anim, mats: Vec::new(), units_per_metre: upm, natural: natural }
     }
 
     // The dressed figure on or off (the richer look). It stands, moves and is sized exactly as the clay one.
@@ -125,6 +127,26 @@ impl Character {
         self.back = false;
         self.gait = rigdata::CLIP_IDLE;
         self.anim = Animator::new(&self.skel, rigdata::CLIP_IDLE);
+        self.fallen = None;
+    }
+
+    // The figure goes down as it stands, pushed by 'kick'; it stays down until it is placed again.
+    pub fn fall(&mut self, kick: &Kick) {
+        let model = self.pose(self.x, self.y);
+        let mut body = Mat4::IDENTITY;
+        for k in 0..12 {
+            body.m[k] = model.m[k] * 100.0; // game units about its feet
+        }
+        body.m[3] = 0.0;
+        body.m[7] = 0.0;
+        body.m[11] = 0.0;
+        let mut bones: Vec<Mat4> = Vec::new();
+        for b in 0..self.mats.len() {
+            bones.push(body.mul(&self.mats[b]));
+        }
+        let mut doll = Doll::new(0, 0, self.x, self.y, self.z, &bones, 1.0);
+        doll.kick(kick);
+        self.fallen = Some(doll);
     }
 
     // Turns on the spot towards `yaw`, as fast as when walking.
@@ -361,6 +383,14 @@ impl Character {
     // in bones() and the mesh in mesh(), for a renderer that skins the figure itself. (ox, oy) is the origin the renderer's
     // coordinates are relative to, in game units (the camera chunk).
     pub fn pose(&mut self, ox: f64, oy: f64) -> Mat4 {
+        if let Some(d) = &self.fallen {
+            self.mats.clear();
+            for b in 0..d.bones.len() {
+                self.mats.push(d.bones[b]);
+            }
+            let pos = Vec3::new(((d.x - ox) * 0.01) as f32, (d.z * 0.01) as f32, ((d.y - oy) * 0.01) as f32);
+            return Mat4::trs(pos, Quat::IDENTITY, 0.01);
+        }
         if self.arms.on {
             let mut p = self.sidestep(); // the clip's pose unchanged when the legs are straight
             survive_held::pose_arms(&self.skel, &mut p, &self.arms);
@@ -415,6 +445,7 @@ const AIM_PIVOT: f32 = 46.0;
 pub const LEVEL_TILT: f32 = -0.13; // the tilt survival starts with: nearly level, the cross-hair on a zombie down the street
 const BOOM_MIN_T: f32 = 0.15;
 const CLEARANCE: f64 = 10.0; // game units kept between the camera and the ground
+const CAR_GAP: f64 = 10.0; // and between it and a parked car (a police car's lights stand above the box it collides as)
 // Indoors in an open house (world.houses): a shorter boom, more to the right and lower, over the shoulder, blended in as the figure
 // goes in. The camera then stands about 58 above the floor, under the lowest ceiling (71).
 const IN_BACK: f32 = 96.0;
@@ -446,6 +477,50 @@ pub struct Boom {
     pub side: f32,   // the share of the right offset in use: less where a wall or a door post is in the way of the full one
     pub close: bool, // the camera is about to be in the figure: do not draw it
     pub door: f32,   // as t, for an outer door the camera has to come in through: eased, not snapped
+}
+
+// Is (x, y, z) in a parked car, or too near one for the camera?
+fn in_car(cars: &Vec<Obstacle>, p: [f64; 3], q: [f64; 3], f: f32) -> bool {
+    let f = f as f64;
+    let x = p[0] + (q[0] - p[0]) * f;
+    let y = p[1] + (q[1] - p[1]) * f;
+    let z = p[2] + (q[2] - p[2]) * f;
+    for k in 0..cars.len() {
+        if cars[k].kind == KIND_CAR && cars[k].sphere_hit(x, y, z, CAR_GAP).is_some() {
+            return true;
+        }
+    }
+    false
+}
+
+// The farthest the camera may stand on the way from p to q (x, y, height), 't' of it or less, without being in a parked car. The way
+// may lead through one: what counts is where it stands.
+fn clear_of_cars(world: &World, p: [f64; 3], q: [f64; 3], t: f32, scratch: &mut Vec<Obstacle>) -> f32 {
+    let far = ((q[0] - p[0]) * (q[0] - p[0]) + (q[1] - p[1]) * (q[1] - p[1])).sqrt();
+    world.obstacles_near(p[0], p[1], far + CAR_GAP, scratch);
+    if !in_car(scratch, p, q, t) {
+        return t;
+    }
+    let mut out = 0.0f32;
+    let mut into = t;
+    for k in 1..16 {
+        let f = t * (1.0 - (k as f32) / 16.0);
+        if !in_car(scratch, p, q, f) {
+            out = f;
+            break;
+        }
+        into = f;
+    }
+    // the very place where it comes out, so that the camera holds still there
+    for _k in 0..10 {
+        let mid = (out + into) * 0.5;
+        if in_car(scratch, p, q, mid) {
+            into = mid;
+        } else {
+            out = mid;
+        }
+    }
+    out
 }
 
 pub struct View {
@@ -574,6 +649,13 @@ impl Boom {
                 self.door += (goal - self.door) * (6.0 * dt).min(1.0);
             }
             reach = reach.min(self.door);
+        }
+        if world.collide {
+            let clear = clear_of_cars(world, [px, py, pa], [cx, cy, ca], reach, scratch);
+            if clear < reach {
+                reach = clear;
+                self.t = clear;
+            }
         }
         let t = reach as f64;
         let x = px + (cx - px) * t;

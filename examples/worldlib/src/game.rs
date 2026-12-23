@@ -323,6 +323,7 @@ impl Game {
     // Survival from the beginning, where the figure stands.
     fn new_life(&mut self) {
         self.world.reset_doors();
+        self.ch.fallen = None;
         let mut s = Survival::new(&self.world);
         if let Some(old) = &self.survival {
             s.clock = old.clock_at_start;

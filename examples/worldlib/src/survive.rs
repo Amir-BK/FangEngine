@@ -21,7 +21,7 @@ use crate::flight::Flight;
 use crate::game::Cam;
 use crate::obstacle::Obstacle;
 use crate::onslaught::{Figure, Onslaught, Tracer};
-use crate::ragdoll::Doll;
+use crate::ragdoll::{Doll, Kick};
 use crate::survive_doors::DoorUse;
 use crate::survive_fight::Fight;
 use crate::survive_foes::Foes;
@@ -337,8 +337,32 @@ impl Survival {
                 self.event(EventKind::PlayerDied, x, y, z, kills);
             }
         }
+        if self.dead && on_foot {
+            self.lie(dt, world, ch);
+        }
         // last, so that whoever was hit in this step is already falling in this frame's picture
         self.foes_dolls(&s, world);
+    }
+
+    // The dead player goes down, away from the blow if there was one, else forwards; from the next step on the body moves by itself.
+    fn lie(&mut self, dt: f64, world: &World, ch: &mut Character) {
+        if let Some(d) = ch.fallen.as_mut() {
+            d.step(dt as f32, world, None, &mut self.scratch);
+            return;
+        }
+        let mut dx = -(sin(ch.yaw) as f64);
+        let mut dy = -(cos(ch.yaw) as f64);
+        for i in 0..self.events.len() {
+            let e = self.events[i];
+            let ax = ch.x - e.x;
+            let ay = ch.y - e.y;
+            let d = (ax * ax + ay * ay).sqrt();
+            if e.kind == EventKind::Hurt && d > 1.0 {
+                dx = ax / d;
+                dy = ay / d;
+            }
+        }
+        ch.fall(&Kick { dx: dx, dy: dy, low: 10.0, high: 60.0, up: 0.0, spin: 0.8 });
     }
 
     // The keys this file answers: C sneak, I bag, X drop, 1 to 9 the hotbar.

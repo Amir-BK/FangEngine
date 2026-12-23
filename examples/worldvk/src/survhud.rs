@@ -335,6 +335,18 @@ impl SurvHud {
             self.px = (self.px + input.dx).max(0).min(self.width - 1);
             self.py = (self.py + input.dy).max(0).min(self.height - 1);
             self.by_mouse = true;
+            // the mark goes with the pointer, so that the keys mean what is shown as pointed at
+            if self.drag.is_none() {
+                if let Some(i) = l.pocket_at(self.px, self.py) {
+                    self.in_found = false;
+                    s.selected = i;
+                } else if self.carry.is_none() {
+                    if let Some(i) = l.thing_at(self.px, self.py, n) {
+                        self.in_found = true;
+                        self.found_at = i;
+                    }
+                }
+            }
         }
         if clicked {
             self.by_mouse = true;
