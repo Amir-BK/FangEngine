@@ -33,6 +33,7 @@ pub mod rivers;
 pub mod rivers_ground;
 pub mod rivers_levels;
 pub mod islerivers;
+pub mod isleroads;
 pub mod rivers_query;
 pub mod rng;
 pub mod roads;

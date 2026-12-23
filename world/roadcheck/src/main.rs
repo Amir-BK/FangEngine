@@ -1,0 +1,505 @@
+// roadcheck: the roads of the island, drawn and measured.
+//
+//   roadcheck now SEED out.png                 the roads as the lattice makes them: how many networks, what they reach, a map
+//   roadcheck plan SEED out.png                the island's own network (worldgen::isleroads), measured and drawn
+
+use worldgen::hash::Seed;
+use worldgen::island::{coast_dist, main_dist, DEFAULT_RADIUS};
+use worldgen::isleroads::{keep_fields, IsleRoads};
+use worldgen::organic_streets::{COUNTRY, HIGHWAY, RURAL};
+use worldgen::outposts;
+use worldgen::relief;
+use worldgen::roads::{build_town, connector, hub, iabs, town_at, OMT_F, TOWN_REGION, VILLAGE};
+use worldgen::terrain::Cache;
+use worldgen::zones::REGION;
+
+const N: i32 = 1100; // the lattice cells of the map, each way
+const SEEDS: [&str; 6] = ["dead-signal", "ashfall", "mirelands", "hollow-creek", "northwind", "salt-and-iron"];
+
+struct Picture {
+    w: usize,
+    h: usize,
+    px: Vec<u8>,
+    x0: f64,
+    y0: f64,
+    scale: f64,
+}
+
+impl Picture {
+    fn put(&mut self, x: i64, y: i64, c: [u8; 3]) {
+        if x < 0 || y < 0 || x >= self.w as i64 || y >= self.h as i64 {
+            return;
+        }
+        let k = (y as usize * self.w + x as usize) * 3;
+        self.px[k] = c[0];
+        self.px[k + 1] = c[1];
+        self.px[k + 2] = c[2];
+    }
+
+    fn sx(&self, x: f64) -> f64 {
+        (x - self.x0) / self.scale
+    }
+    fn sy(&self, y: f64) -> f64 {
+        (y - self.y0) / self.scale
+    }
+
+    fn disc(&mut self, x: f64, y: f64, r: f64, c: [u8; 3]) {
+        let cx = self.sx(x);
+        let cy = self.sy(y);
+        let pr = r / self.scale;
+        let n = pr.ceil() as i64 + 1;
+        for j in -n..(n + 1) {
+            for i in -n..(n + 1) {
+                let px = (cx + i as f64).floor();
+                let py = (cy + j as f64).floor();
+                let dx = px + 0.5 - cx;
+                let dy = py + 0.5 - cy;
+                if dx * dx + dy * dy <= pr * pr {
+                    self.put(px as i64, py as i64, c);
+                }
+            }
+        }
+    }
+
+    // A line `width` world units wide, at least `least` pixels.
+    fn line(&mut self, x1: f64, y1: f64, x2: f64, y2: f64, width: f64, least: f64, c: [u8; 3]) {
+        let r = if width / 2.0 > least / 2.0 * self.scale { width / 2.0 } else { least / 2.0 * self.scale };
+        let dx = x2 - x1;
+        let dy = y2 - y1;
+        let n = ((dx * dx + dy * dy).sqrt() / (self.scale * 0.5)).ceil() as i64 + 1;
+        for k in 0..(n + 1) {
+            let t = (k as f64) / (n as f64);
+            self.disc(x1 + dx * t, y1 + dy * t, r, c);
+        }
+    }
+}
+
+fn crc32(data: &[u8]) -> u32 {
+    let mut c = 0xffff_ffffu32;
+    for i in 0..data.len() {
+        c ^= data[i] as u32;
+        for _ in 0..8 {
+            c = if c & 1 != 0 { 0xedb8_8320 ^ (c >> 1) } else { c >> 1 };
+        }
+    }
+    c ^ 0xffff_ffff
+}
+
+fn chunk(out: &mut Vec<u8>, kind: &[u8], data: &[u8]) {
+    out.extend_from_slice(&(data.len() as u32).to_be_bytes());
+    let from = out.len();
+    out.extend_from_slice(kind);
+    out.extend_from_slice(data);
+    let c = crc32(&out[from..]);
+    out.extend_from_slice(&c.to_be_bytes());
+}
+
+// A PNG with stored (uncompressed) deflate blocks.
+fn png(pic: &Picture) -> Vec<u8> {
+    let mut raw: Vec<u8> = Vec::new();
+    for y in 0..pic.h {
+        raw.push(0);
+        raw.extend_from_slice(&pic.px[y * pic.w * 3..(y + 1) * pic.w * 3]);
+    }
+    let mut z: Vec<u8> = vec![0x78, 0x01];
+    let mut at = 0;
+    while at < raw.len() {
+        let n = if raw.len() - at > 65535 { 65535 } else { raw.len() - at };
+        z.push(if at + n == raw.len() { 1 } else { 0 });
+        z.extend_from_slice(&(n as u16).to_le_bytes());
+        z.extend_from_slice(&(!(n as u16)).to_le_bytes());
+        z.extend_from_slice(&raw[at..at + n]);
+        at += n;
+    }
+    let mut a = 1u32;
+    let mut bb = 0u32;
+    for i in 0..raw.len() {
+        a = (a + raw[i] as u32) % 65521;
+        bb = (bb + a) % 65521;
+    }
+    z.extend_from_slice(&(bb * 65536 + a).to_be_bytes());
+    let mut head: Vec<u8> = Vec::new();
+    head.extend_from_slice(&(pic.w as u32).to_be_bytes());
+    head.extend_from_slice(&(pic.h as u32).to_be_bytes());
+    head.extend_from_slice(&[8, 2, 0, 0, 0]);
+    let mut out: Vec<u8> = vec![0x89, b'P', b'N', b'G', 13, 10, 26, 10];
+    chunk(&mut out, b"IHDR", &head);
+    chunk(&mut out, b"IDAT", &z);
+    chunk(&mut out, b"IEND", &[]);
+    out
+}
+
+const KINDS: [(u8, &str); 7] = [(outposts::NUCLEAR, "nuclear"), (outposts::LAB, "lab"), (outposts::PRISON, "prison"), (outposts::BASE, "base"), (outposts::WATCH, "lookout"), (outposts::WATER, "water tower"), (outposts::MEMORIAL, "memorial")];
+
+fn world(name: &str) -> (Seed, Cache) {
+    let mut s = Seed::new(name);
+    s.relief = true;
+    s.civic = true;
+    s.island = DEFAULT_RADIUS;
+    s.rivers = std::env::var("FANG_RIVERS").map(|v| v != "0").unwrap_or(true);
+    let mut c = Cache::new();
+    c.air.on = true;
+    c.ready_isle(&s);
+    (s, c)
+}
+
+// The land in shades, with its lakes and rivers.
+fn land(seed: &Seed, cache: &Cache, half: f64, size: usize) -> Picture {
+    let mut pic = Picture { w: size, h: size, px: vec![0u8; size * size * 3], x0: -half, y0: -half, scale: 2.0 * half / (size as f64) };
+    for j in 0..size {
+        for i in 0..size {
+            let x = pic.x0 + (i as f64 + 0.5) * pic.scale;
+            let y = pic.y0 + (j as f64 + 0.5) * pic.scale;
+            let c = if coast_dist(seed, x, y) <= 0.0 {
+                [66, 104, 140]
+            } else {
+                let m = relief::height(seed, x, y);
+                let k = (m / 3000.0).min(1.0);
+                [(122.0 + 60.0 * k) as u8, (146.0 + 10.0 * k) as u8, (96.0 + 60.0 * k) as u8]
+            };
+            pic.put(i as i64, j as i64, c);
+        }
+    }
+    if let Some(net) = cache.network(seed) {
+        for k in 0..net.pools.len() {
+            let p = &net.pools[k];
+            for b in 0..p.h {
+                for a in 0..p.w {
+                    if p.wet[(b * p.w + a) as usize] != 0 {
+                        pic.disc(((p.i0 + a) as f64) * 100.0, ((p.j0 + b) as f64) * 100.0, 60.0, [66, 104, 140]);
+                    }
+                }
+            }
+        }
+        for k in 0..net.segs.len() {
+            let s = &net.segs[k];
+            pic.line(s.a[0], s.a[1], s.b[0], s.b[1], s.ha + s.hb, 1.0, [66, 104, 140]);
+        }
+    }
+    pic
+}
+
+struct Marks {
+    towns: Vec<(f64, f64, i32)>,
+    air: Vec<worldgen::airfield::Airfield>,
+    sites: Vec<outposts::Site>,
+}
+
+fn marks(seed: &Seed, cache: &mut Cache) -> Marks {
+    let mut m = Marks { towns: Vec::new(), air: Vec::new(), sites: Vec::new() };
+    let t = ((seed.island as f64) / ((TOWN_REGION as f64) * OMT_F)).ceil() as i32 + 1;
+    for ty in -t..t + 1 {
+        for tx in -t..t + 1 {
+            let town = town_at(seed, tx, ty);
+            if !town.ok {
+                continue;
+            }
+            m.towns.push(((town.cx as f64) * OMT_F, (town.cy as f64) * OMT_F, town.class));
+            if town.class >= VILLAGE {
+                let af = cache.air.get(seed, &mut cache.towns, &mut cache.lakes, &town);
+                if af.ok {
+                    m.air.push(af);
+                }
+            }
+        }
+    }
+    let q = ((seed.island as f64) / REGION).ceil() as i32 + 1;
+    for ty in -q..q {
+        for tx in -q..q {
+            if let Some(s) = outposts::site(seed, cache, tx, ty) {
+                m.sites.push(s);
+            }
+        }
+    }
+    m
+}
+
+fn draw_marks(pic: &mut Picture, m: &Marks) {
+    for a in m.air.iter() {
+        let p = a.threshold_a();
+        let q = a.threshold_b();
+        pic.line(p.0, p.1, q.0, q.1, 1330.0, 4.0, [40, 40, 44]);
+    }
+    for s in m.sites.iter() {
+        let c = match s.kind {
+            outposts::NUCLEAR => [230, 60, 200],
+            outposts::MEMORIAL => [255, 230, 60],
+            outposts::WATCH | outposts::WATER => [90, 60, 40],
+            _ => [210, 50, 40],
+        };
+        pic.disc(s.x, s.y, if s.kind == outposts::WATCH || s.kind == outposts::WATER { 1100.0 } else { 2200.0 }, c);
+    }
+}
+
+fn median(v: &mut Vec<f64>) -> f64 {
+    if v.len() == 0 {
+        return 0.0;
+    }
+    v.sort_by(|a, b| a.partial_cmp(b).unwrap());
+    v[v.len() / 2]
+}
+
+const M: f64 = 0.03; // metres in a unit
+
+// Today's lattice: the grid towns' streets and the connectors, as cells.
+fn now(name: &str, out: &str) {
+    let (seed, mut cache) = world(name);
+    let mut cell = vec![0u8; (N * N) as usize];
+    let at = |x: i32, y: i32| ((y + N / 2) * N + x + N / 2) as usize;
+    let t = ((seed.island as f64) / ((TOWN_REGION as f64) * OMT_F)).ceil() as i32 + 1;
+    let mut dropped = 0;
+    let mut kept = 0;
+    for ty in -t..t + 1 {
+        for tx in -t..t + 1 {
+            let town = town_at(&seed, tx, ty);
+            if town.ok {
+                let g = build_town(&seed, &town);
+                for y in town.cy - 24..town.cy + 25 {
+                    for x in town.cx - 24..town.cx + 25 {
+                        if g.has(x, y) {
+                            cell[at(x, y)] = 1;
+                        }
+                    }
+                }
+            }
+            let a = hub(&seed, tx, ty);
+            for way in 0..2 {
+                let b = if way == 0 { hub(&seed, tx + 1, ty) } else { hub(&seed, tx, ty + 1) };
+                if worldgen::roads::connector_raw(&seed, a.0, a.1, b.0, b.1, way == 0).n == 0 {
+                    continue;
+                }
+                let r = connector(&seed, a.0, a.1, b.0, b.1, way == 0);
+                if r.n == 0 {
+                    dropped += 1;
+                    continue;
+                }
+                kept += 1;
+                for q in 0..r.n {
+                    let e = r.r[q];
+                    let n = iabs(e[2] - e[0]).max(iabs(e[3] - e[1])).max(1);
+                    for k in 0..n + 1 {
+                        let x = e[0] + (e[2] - e[0]) / n * k;
+                        let y = e[1] + (e[3] - e[1]) / n * k;
+                        if cell[at(x, y)] == 0 {
+                            cell[at(x, y)] = 2;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    // the separate networks
+    let mut net = vec![0usize; cell.len()];
+    let mut sizes: Vec<usize> = vec![0];
+    for s in 0..cell.len() {
+        if cell[s] == 0 || net[s] != 0 {
+            continue;
+        }
+        let id = sizes.len();
+        sizes.push(0);
+        let mut todo = vec![s];
+        net[s] = id;
+        while let Some(k) = todo.pop() {
+            sizes[id] += 1;
+            for d in [1usize, N as usize] {
+                for k2 in [k + d, k - d] {
+                    if cell[k2] != 0 && net[k2] == 0 {
+                        net[k2] = id;
+                        todo.push(k2);
+                    }
+                }
+            }
+        }
+    }
+    let m = marks(&seed, &mut cache);
+    let mut towns_in = vec![0usize; sizes.len()];
+    for w in m.towns.iter() {
+        towns_in[net[at((w.0 / OMT_F).round() as i32, (w.1 / OMT_F).round() as i32)]] += 1;
+    }
+    let mut ends = 0;
+    for k in 0..cell.len() {
+        if cell[k] == 2 && [k + 1, k - 1, k + N as usize, k - N as usize].iter().filter(|q| cell[**q] != 0).count() == 1 {
+            ends += 1;
+        }
+    }
+    let nearest = |x: f64, y: f64| -> f64 {
+        let mut best = 1.0e12f64;
+        for j in -40i32..41 {
+            for i in -40i32..41 {
+                let cx = (x / OMT_F).round() as i32 + i;
+                let cy = (y / OMT_F).round() as i32 + j;
+                if cx.abs() < N / 2 && cy.abs() < N / 2 && cell[at(cx, cy)] != 0 {
+                    let (dx, dy) = ((cx as f64) * OMT_F - x, (cy as f64) * OMT_F - y);
+                    best = best.min((dx * dx + dy * dy).sqrt());
+                }
+            }
+        }
+        best
+    };
+    let mut order: Vec<usize> = (1..sizes.len()).collect();
+    order.sort_by(|a, b| sizes[*b].cmp(&sizes[*a]));
+    println!("{}: {} separate networks for {} towns; the largest has {} towns; {} country roads end in nothing; {} connectors, {} dropped", name, order.len(), m.towns.len(), towns_in[order[0]], ends, kept, dropped);
+    let with_track = m.air.iter().filter(|a| a.has_track[0]).count();
+    println!("  {} airfields for {} towns, {} with a track", m.air.len(), m.towns.len(), with_track);
+    for (kind, label) in KINDS {
+        let mut d: Vec<f64> = m.sites.iter().filter(|s| s.kind == kind).map(|s| (nearest(s.x, s.y) - s.half).max(0.0) * M).collect();
+        let n = d.len();
+        println!("  {} {}: {:.0} m from a road in the median", n, label, median(&mut d));
+    }
+    let half = (seed.island as f64) * 1.02;
+    let mut pic = land(&seed, &cache, half, 1400);
+    let tint = [[250, 245, 225], [240, 170, 60], [230, 90, 70], [150, 90, 210], [70, 200, 200], [240, 130, 190], [130, 220, 90]];
+    let mut rank = vec![0usize; sizes.len()];
+    for i in 0..order.len() {
+        rank[order[i]] = i;
+    }
+    for y in -N / 2 + 1..N / 2 - 1 {
+        for x in -N / 2 + 1..N / 2 - 1 {
+            let k = at(x, y);
+            if cell[k] == 0 {
+                continue;
+            }
+            let c = tint[rank[net[k]] % tint.len()];
+            for (dx, dy) in [(1, 0), (0, 1)] {
+                if cell[at(x + dx, y + dy)] != 0 {
+                    pic.line((x as f64) * OMT_F, (y as f64) * OMT_F, ((x + dx) as f64) * OMT_F, ((y + dy) as f64) * OMT_F, 260.0, 2.0, c);
+                }
+            }
+        }
+    }
+    draw_marks(&mut pic, &m);
+    std::fs::write(out, png(&pic)).unwrap();
+}
+
+fn cross(a: [f64; 2], b: [f64; 2], c: [f64; 2], d: [f64; 2]) -> bool {
+    let s = |p: [f64; 2], q: [f64; 2], r: [f64; 2]| (q[0] - p[0]) * (r[1] - p[1]) - (q[1] - p[1]) * (r[0] - p[0]);
+    s(a, b, c) * s(a, b, d) < 0.0 && s(c, d, a) * s(c, d, b) < 0.0
+}
+
+fn plan(name: &str, out: &str) {
+    let (seed, mut cache) = world(name);
+    let mut m = marks(&seed, &mut cache);
+    let all = m.air.len();
+    m.air = keep_fields(&seed, &m.air);
+    let mut towns = Vec::new();
+    let t = ((seed.island as f64) / ((TOWN_REGION as f64) * OMT_F)).ceil() as i32 + 1;
+    // the start's town first
+    towns.push(town_at(&seed, 0, 0));
+    for ty in -t..t + 1 {
+        for tx in -t..t + 1 {
+            let w = town_at(&seed, tx, ty);
+            if w.ok && (tx != 0 || ty != 0) {
+                towns.push(w);
+            }
+        }
+    }
+    let from = std::time::Instant::now();
+    let net = IsleRoads::build(&seed, cache.isle.as_ref().unwrap(), &towns, &m.air, &m.sites);
+    let took = from.elapsed().as_secs_f64();
+    let mut km = [0.0f64; 4];
+    let mut steep: Vec<f64> = Vec::new();
+    let mut bent = 0;
+    let mut wet = 0;
+    let mut on_foot = 0;
+    let rivers = cache.isle.as_ref().unwrap();
+    let mut all_segs: Vec<([f64; 2], [f64; 2])> = Vec::new();
+    for r in net.roads.iter() {
+        let c = if r.cls == HIGHWAY { 0 } else if r.cls == COUNTRY { 1 } else if r.cls == RURAL { 2 } else { 3 };
+        for i in 1..r.pts.len() {
+            let (a, b) = (r.pts[i - 1], r.pts[i]);
+            let l = ((b[0] - a[0]) * (b[0] - a[0]) + (b[1] - a[1]) * (b[1] - a[1])).sqrt();
+            km[c] += l * M / 1000.0;
+            let up = (worldgen::basins::land(&seed, b[0], b[1]) - worldgen::basins::land(&seed, a[0], a[1])).abs() / l.max(1.0);
+            steep.push(up);
+            if i + 1 < r.pts.len() {
+                let d = r.pts[i + 1];
+                let k = ((b[0] - a[0]) * (d[0] - b[0]) + (b[1] - a[1]) * (d[1] - b[1])) / (l * ((d[0] - b[0]) * (d[0] - b[0]) + (d[1] - b[1]) * (d[1] - b[1])).sqrt()).max(1.0);
+                if k < 0.8 {
+                    bent += 1;
+                }
+            }
+            let (x, y) = ((a[0] + b[0]) * 0.5, (a[1] + b[1]) * 0.5);
+            if rivers.lake_at(x, y) != 0xffff_ffff {
+                wet += 1;
+            }
+            for f in m.air.iter() {
+                if f.footprint_distance(x, y) < 200.0 {
+                    on_foot += 1;
+                }
+            }
+            for f in m.sites.iter() {
+                if (f.x - x).abs().max((f.y - y).abs()) < f.half - 1.0 {
+                    on_foot += 1;
+                }
+            }
+            all_segs.push((a, b));
+        }
+    }
+    for c in net.cut_off.iter() {
+        println!("  cut off: {:.0} {:.0}", c[0], c[1]);
+        let r = worldgen::roads::organic_radius(&towns.iter().find(|w| (w.cx as f64) * OMT_F == c[0] && (w.cy as f64) * OMT_F == c[1]).unwrap()) + 420.0;
+        for i in 0..24 {
+            let (x, y) = (c[0] + r * ((i as f64) * 0.2618).cos(), c[1] + r * ((i as f64) * 0.2618).sin());
+            print!(" {:.0}/{}", main_dist(seed.sh, seed.island, x, y), rivers.lake_at(x, y) as i32);
+        }
+        println!();
+    }
+    let mut crossings = 0;
+    for i in 0..all_segs.len() {
+        for j in 0..i {
+            let (a, b) = all_segs[i];
+            let (c, d) = all_segs[j];
+            if (a[0] - c[0]).abs() < 900.0 && (a[1] - c[1]).abs() < 900.0 && cross(a, b, c, d) {
+                crossings += 1;
+            }
+        }
+    }
+    let mut bridges = 0;
+    for s in rivers.segs.iter() {
+        for (a, b) in all_segs.iter() {
+            if (a[0] - s.a[0]).abs() < 900.0 && (a[1] - s.a[1]).abs() < 900.0 && cross(*a, *b, s.a, s.b) {
+                bridges += 1;
+            }
+        }
+    }
+    let mainland = towns.iter().filter(|w| main_dist(seed.sh, seed.island, (w.cx as f64) * OMT_F, (w.cy as f64) * OMT_F) > 0.0).count();
+    println!("{}: {} towns on the main island, {} cut off, {} roads only to join; {} gates; {:.2} s", name, mainland, net.cut_off.len(), net.joined, net.entries.len(), took);
+    println!("  km: highway {:.0}, country {:.0}, gravel {:.0}, dirt {:.0}; {} bridges; {} of {} airfields", km[0], km[1], km[2], km[3], bridges, m.air.len(), all);
+    let n = steep.len();
+    let over = steep.iter().filter(|s| **s > 0.12).count();
+    println!("  slope: median {:.3}; {} of {} pieces over 12 %; {} sharp bends, {} crossings with no junction, {} pieces in a lake, {} on an airfield or site", median(&mut steep), over, n, bent, crossings, wet, on_foot);
+    let half = (seed.island as f64) * 1.02;
+    let mut pic = land(&seed, &cache, half, 1400);
+    draw_marks(&mut pic, &m);
+    for w in towns.iter() {
+        let r = worldgen::roads::organic_radius(w);
+        pic.disc((w.cx as f64) * OMT_F, (w.cy as f64) * OMT_F, r, [150, 140, 128]);
+    }
+    let dirt_first = |c: i32| if c == HIGHWAY { 3 } else if c == COUNTRY { 2 } else if c == RURAL { 1 } else { 0 };
+    for pass in 0..4 {
+        for r in net.roads.iter() {
+            if dirt_first(r.cls) != pass {
+                continue;
+            }
+            let (c, w) = [([120, 82, 44], 1.6), ([222, 196, 140], 2.0), ([250, 245, 225], 2.6), ([245, 170, 60], 3.6)][pass];
+            for i in 1..r.pts.len() {
+                pic.line(r.pts[i - 1][0], r.pts[i - 1][1], r.pts[i][0], r.pts[i][1], 200.0, w, c);
+            }
+        }
+    }
+    std::fs::write(out, png(&pic)).unwrap();
+}
+
+fn main() {
+    let args: Vec<String> = std::env::args().collect();
+    match args.get(1).map(|s| s.as_str()) {
+        Some("now") if args.len() == 4 => now(&args[2], &args[3]),
+        Some("plan") if args.len() == 4 => plan(&args[2], &args[3]),
+        Some("now") => {
+            for s in SEEDS {
+                now(s, "/dev/null");
+            }
+        }
+        _ => eprintln!("usage: roadcheck now [SEED out.png]"),
+    }
+}
