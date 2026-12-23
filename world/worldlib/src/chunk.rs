@@ -22,6 +22,7 @@ use crate::nightlights::Lamp;
 use crate::obstacle::Obstacle;
 use crate::scatter;
 use crate::shapes::{pt, tri_out};
+use crate::sites::Ask;
 use crate::town::{self, HouseSpec};
 use crate::townprops;
 use crate::townsign;
@@ -45,6 +46,7 @@ pub struct Chunk {
     pub lots: Vec<HouseSpec>,
     pub open: Vec<HouseWalk>,
     pub inner: bool,
+    pub sheds: u32, // how many sheds it draws closed that could have a room (sites.rs)
     pub ajar: u32, // how many of its closed houses show an open front door (doors.rs)
     pub made: u32,   // which build of its world this is (World::build_at): a chunk built again in its place has another
     pub stale: bool, // an edit has touched it since: to be built again, and drawn as it is until then
@@ -60,7 +62,7 @@ pub const LIFT_N: usize = 50;
 
 impl Chunk {
     pub fn empty() -> Chunk {
-        Chunk { live: false, cx: 0, cy: 0, land: Batch::new(), hn: [0.0f32; 121], lift: Vec::new(), obs: Vec::new(), detail: true, tris: 0, lots: Vec::new(), open: Vec::new(), inner: false, ajar: 0, made: 0, stale: false, gcol: Vec::new(), forest: false, air: Vec::new(), keep: Vec::new(), lamps: Vec::new() }
+        Chunk { live: false, cx: 0, cy: 0, land: Batch::new(), hn: [0.0f32; 121], lift: Vec::new(), obs: Vec::new(), detail: true, tris: 0, lots: Vec::new(), open: Vec::new(), inner: false, sheds: 0, ajar: 0, made: 0, stale: false, gcol: Vec::new(), forest: false, air: Vec::new(), keep: Vec::new(), lamps: Vec::new() }
     }
 }
 
@@ -319,26 +321,36 @@ pub fn build_with(seed: &Seed, cache: &mut Cache, look: &Look, pal: &Pal, cx: i3
     town::add_roads(&mut b, &ctx, pal, &ch.hn, &mut lift, cx, cy, detail);
     town::add_organic_roads(&mut b, &ctx, pal, &ch.hn, &mut lift, cx, cy, detail);
     let mut obs: Vec<Obstacle> = Vec::new();
-    airfield::add_airfields(&mut b, &ctx, pal, &ch.hn, &mut lift, &mut obs, cx, cy);
+    if houses && detail {
+        town::openable_lots(&ctx, cx, cy, &mut ch.lots);
+        airfield::add_lots(&ctx, cx, cy, &mut ch.lots);
+        ch.inner = inner && town::all_planned(&ch.lots, plans);
+    }
+    let ask = Ask { houses: houses, inner: ch.inner, plans: plans, doors: doors };
+    airfield::add_airfields(&mut b, &ctx, pal, &ch.hn, &mut lift, &mut obs, cx, cy, &ask, &mut ch.open);
     if let Some(site) = ctx.site {
         crate::outposts::add(&mut b, &mut obs, &mut lift, site, pal, cx, cy);
     }
     ch.lift = lift;
-    if houses && detail {
-        town::openable_lots(&ctx, cx, cy, &mut ch.lots);
-        ch.inner = inner && town::all_planned(&ch.lots, plans);
-    }
     town::add_buildings(&mut b, &ctx, pal, &mut obs, cx, cy, detail, ch.inner, plans, doors, &mut ch.open);
     if !doors.list.is_empty() {
         let mut lots: Vec<HouseSpec> = Vec::new(); // `ch.lots` is empty in a far chunk
         town::openable_lots(&ctx, cx, cy, &mut lots);
+        if houses {
+            airfield::add_lots(&ctx, cx, cy, &mut lots);
+        }
         ch.ajar = town::count_ajar(&lots, &ch.open, doors);
     }
     let mut empty: Vec<(i32, i32)> = Vec::new();
     scatter::add_scatter(&mut b, &ctx, pal, &ch.hn, &mut obs, cx, cy, detail, &mut empty);
     if pal.rich {
+        // fences, lamps, gardens
         let mut moved = townprops::Moved::new();
-        townprops::add_props_lit(&mut b, &ctx, pal, &ch.hn, &mut obs, &mut ch.keep, &mut ch.lamps, &mut moved, cx, cy, detail); // fences, lamps, gardens
+        townprops::add_props_lit(&mut b, &ctx, pal, &ch.hn, &mut obs, &mut ch.keep, &mut ch.lamps, &mut moved, cx, cy, detail, &ask, &mut ch.open);
+        for i in 0..moved.sheds.len() {
+            ch.sheds += 1;
+            ch.ajar += if doors.front_open(&moved.sheds[i]) { 1 } else { 0 };
+        }
         if detail {
             townsign::add_signs(&mut b, &ctx, pal, &ch.hn, &mut obs, &mut ch.keep, cx, cy);
             let n = obs.len();

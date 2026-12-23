@@ -170,7 +170,8 @@ pub fn room_things(house: u32, pieces: &Vec<Piece>, floor: usize, room: usize, k
             LAB => if roll < 14 { item::MEDKIT } else if roll < 44 { item::BANDAGE } else { item::SOAP },
             PRISON => if roll < 8 { item::KNIFE } else if roll < 35 { item::CLOTH } else { item::BEANS },
             BASE => if roll < 4 { item::MOSIN } else if roll < 31 { item::AMMO_308 } else { item::MRE },
-            WATCH => if roll < 28 { item::BATTERIES } else { item::WATER },
+            WATCH | crate::sites::CONTROL => if roll < 28 { item::BATTERIES } else { item::WATER },
+            crate::sites::HANGAR => if roll < 24 { item::TAPE } else if roll < 38 { item::BATTERIES } else { item::SCRAP },
             _ => return,
         };
         for n in 0..own.len() {
