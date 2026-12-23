@@ -56,7 +56,7 @@ F=$(sed -n 's/^frame //p' $R/report.txt)
 bash tools/tape.sh play $S > $D/whole.log 2>&1; [ $? = 0 ] && tail -1 $D/whole.log | grep -qx 'same frames=300'; verdict $? "the whole session plays the same"
 bash tools/tape.sh play $S --frame $F --picture $D/again.png > $D/part.log 2>&1; [ $? = 0 ] && cmp -s $D/again.png $R/picture.png; verdict $? "its picture at the report's frame is the report's, byte for byte"
 FANG_REPORTS=$D/person bash tools/report.sh check R1 > $D/check.log 2>&1; [ $? = 0 ] && grep -q "^reproduced machine same frames=$F" $R/log.txt; verdict $? "report.sh check: reproduced"
-awk '/^tick/ { if (++n > 180 && n < 200) sub(/ up/, "") } { print }' $S > $D/other.tape
+awk '/^tick/ { if (++n > 180 && n < 200) sub(/ up( |$)/, " ") } { print }' $S > $D/other.tape
 sed '/^tick/{s/^tick 0\.00[0-9]*/tick 0.0123/;}' $S > $D/slower.tape
 bash tools/tape.sh play $D/slower.tape > $D/slower.log 2>&1; [ $? = 1 ] && tail -1 $D/slower.log | grep -qx different; verdict $? "other time steps are found out"
 bash tools/tape.sh play $D/other.tape > $D/other.log 2>&1; [ $? = 1 ]; verdict $? "a key let go for 19 frames is found out"
