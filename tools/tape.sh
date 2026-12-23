@@ -76,6 +76,7 @@ rattlib() {
   c=$work/log.txt; clean < "$work/log" > "$c"
   cat "$c"
   stamp=build/$name.build; [ "$(uname)" = Linux ] && stamp=build/$name-rustc.build
+  [ -n "${BIN:-}" ] && stamp=$BIN.build
   here=$(head -n 1 "$stamp" 2> /dev/null | tr -d '\r')
   [ "$here" = "$there" ] || echo "note: recorded with ${there:-unknown}, played with ${here:-unknown}" | clean
   if grep -qE '^died frame=[0-9]' "$c"; then
@@ -163,6 +164,7 @@ else
 fi
 rc=$?
 stamp=build/worldvk.build; [ "$(uname)" = Linux ] && stamp=build/worldvk-rustc.build
+[ -n "${BIN:-}" ] && stamp=$BIN.build
 here=$(cat "$stamp" 2> /dev/null); there=$(sed -n 's/^build //p;/^go$/q' "$f" | head -1)
 [ "$here" = "$there" ] || echo "note: recorded with $there, played with ${here:-unknown}" | clean
 grep -a 'tape: ' "$work/log" | sed 's/^worldvk: tape: //' | clean

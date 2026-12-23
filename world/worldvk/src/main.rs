@@ -11,7 +11,8 @@
 // stderr). Window: FANG_VK_VSYNC=0|1 (default 1), FANG_VK_FRAMES=n (leave after n frames), FANG_VK_KEYS=mask (keys held all the time:
 // the bridge's key mask, decimal or 0x..), FANG_VK_SCRIPT=[[frames,mask],...] or [[frames,mask,dx,dy,buttons,wheel],...] (the
 // snapshot tool's script format: keys and mouse for a number of frames, in turn; then none; the mask bit 0x8000 is Escape), FANG_VK_RESIZE=frame:WxH[,frame:WxH...] (ask the window
-// manager for a new window size at a frame), FANG_VK_CAPTURE=path (write the last frame, HUD included, as a PPM), FANG_VK_HEADLESS=1 (create
+// manager for a new window size at a frame), FANG_VK_CAPTURE=path (write the last frame, HUD included, as a PPM; with
+// FANG_VK_CAPTURE_LAST=N,STEP and a tape also every STEPth of the last N, to path.FRAME.ppm), FANG_VK_HEADLESS=1 (create
 // the window but never map it: for test runs, nothing appears on the desktop; the swapchain, presents and key script work as usual).
 // Organic towns (key T, or FANG_ORGANIC=1 to start with them): free-angle streets and lots instead of the lattice (worldgen::organic).
 // Onslaught mode (key O, see worldlib's onslaught.rs): the zombies are instanced posed meshes (fangvk's horde_draw: one draw per pose);
@@ -2285,6 +2286,10 @@ fn open_session(
         Ok(v) => Some(v),
         Err(_) => None,
     };
+    let capture_last: Vec<i64> = match std::env::var("FANG_VK_CAPTURE_LAST") {
+        Ok(v) => v.split(',').map(|w| w.trim().parse::<i64>().unwrap_or(1)).collect(),
+        Err(_) => Vec::new(),
+    };
 
     let (win_w, win_h) = window.size();
     let (init_w, init_h) = if explicit_size || (settings.fullscreen && settings.width >= 64 && settings.height >= 64) {
@@ -2651,7 +2656,12 @@ fn open_session(
             Some(n) => frame + 1 >= n,
             None => false,
         };
-        let capturing = final_frame && capture_path.is_some();
+        // the last frames of a run whose length is known, one in STEP, for a clip
+        let in_clip = match (&play, max_frames) {
+            (Some(p), _) if capture_last.len() == 2 => p.in_last(frame, max_frames, capture_last[0], capture_last[1]),
+            _ => false,
+        };
+        let capturing = (final_frame || in_clip) && capture_path.is_some();
         if quit && !capturing {
             break;
         }
@@ -2899,7 +2909,8 @@ fn open_session(
         }
         if capturing {
             if let Some(path) = capture_path.as_ref() {
-                if let Err(e) = write_ppm(path, &capture_fb) {
+                let file = if in_clip { format!("{}.{:06}.ppm", path, frame + 1) } else { path.clone() };
+                if let Err(e) = write_ppm(&file, &capture_fb) {
                     fail("capture", e);
                 }
             }

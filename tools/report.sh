@@ -12,6 +12,10 @@
 #   bash tools/report.sh approve|decline|seen ID [NOTE]     the owner's decisions (FANG_OWNER=1)
 #   bash tools/report.sh new SESSION_OR_TAPE FRAME TEXT...  files a report on a session (S12, worldvk or rattlib) or on a tape file
 #   bash tools/report.sh trouble [--about WHAT] [--file PATH]... TEXT...   files trouble with the engine: no session, up to 4 files of 64 KB
+#   bash tools/report.sh search WHAT [QUESTION] [--from COMMIT] [--to COMMIT] [--fixed]   the first commit in which it is there (--fixed: gone)
+#   bash tools/report.sh shorten WHAT [QUESTION] [--on COMMIT|here] [--minutes N]   leaves out of the session what does not matter for it
+#       WHAT: a report, a session (S12) or a file. QUESTION, when no check failed and nothing died: --says REGEX (a line of the replay's text) or
+#       --ask COMMAND (status 1: it is there, 0: it is not; it gets PROGRAM, SESSION, FRAME), for search also --changed; [--frame N]
 #   bash tools/report.sh folder                             prints the folder
 # Exit: 0 done; 1 refused; 2 cannot run (bad use or a bad value). play, check and crash pass tape.sh's status on.
 [ "${1:-}" = --help ] && { sed -n '2,/^# Exit/p' "$0"; exit 0; }
@@ -274,6 +278,56 @@ cmd_new() {
   say "R$NUM"
 }
 
+feedback() {  # runs tools/feedback/$1.py on Linux with the arguments after it; RC and RUN_OUT. The arguments go through a file: wsl.exe gives
+  # its command line to a shell, and what a report says must not reach one
+  local p=$1 a=$WORK/arguments log=$ROOT/$WORK/log; shift
+  printf '%s\0' "$@" > "$ROOT/$a"
+  if [ "$(uname)" = Linux ]; then bash "$ROOT/tools/feedback/run.sh" "$p" "$a" 2>&1 | out | tee "$log"; RC=${PIPESTATUS[0]}
+  else bash "$ROOT/tools/wsl.sh" tools/feedback/run.sh "$p" "$a" 2>&1 | out | tee "$log"; RC=${PIPESTATUS[0]}; fi
+  RUN_OUT=$(cat "$log")
+}
+
+subject() {  # what search, shorten and clip are about: N and D for a report (else empty), WORK with a copy of the session, KEY and FRAME
+  local src=$1; N=; D=; KEY=; FRAME=
+  if [[ $src =~ ^[Rr]?[0-9]+$ ]]; then
+    load "$src"; fields; playable; tape_of "$SESSION"; KEY=$(field failed); NAME=R$N
+  elif [[ $src =~ ^S[0-9]+$ ]]; then tape_of "$src"; NAME=$src
+  elif [ -f "$src" ]; then TAPEF=$src; NAME=$(basename -- "$src" | LC_ALL=C tr -c 'A-Za-z0-9._\n-' _)
+  else die "not a report, a session (S12) or a file: $src"; fi
+  mkdir -p "$ROOT/build/feedback" && WORK=$(cd "$ROOT" && mktemp -d "build/feedback/work.XXXXXX") || die "cannot write $ROOT/build/feedback"
+  trap 'rm -rf "${ROOT:?}/${WORK:?}"' EXIT   # in this checkout, where Linux finds it too
+  cp "$TAPEF" "$ROOT/$WORK/session" || die "cannot write $ROOT/$WORK"
+}
+
+ask_with() {  # ARGS: the words after the subject, with the report's own question and frame when none is given
+  ARGS=("$@")
+  case " $* " in *" --says "*|*" --ask "*|*" --changed "*|*" --key "*) ;; *) [ -n "$KEY" ] && ARGS+=(--key "$KEY") ;; esac
+  case " $* " in *" --frame "*) ;; *) [ -n "$FRAME" ] && ARGS+=(--frame "$FRAME") ;; esac
+}
+
+cmd_search() {
+  local c word=broken-by
+  [ $# -ge 1 ] || die "usage: search WHAT [QUESTION] [--from COMMIT] [--to COMMIT] [--fixed]"
+  subject "$1"; shift; ask_with "$@"
+  feedback search "$WORK/session" "${ARGS[@]}"
+  case " $* " in *" --fixed "*) word=gone-with ;; esac
+  c=$(sed -n 's/^found \([0-9a-f]\{7,40\}\) .*/\1/p' <<< "$RUN_OUT" | tail -n 1)
+  [ -n "$N" ] && [ $RC = 0 ] && [ -n "$c" ] && addlog "note machine $word commit=$c"
+  exit $RC
+}
+
+cmd_shorten() {
+  local e
+  [ $# -ge 1 ] || die "usage: shorten WHAT [QUESTION] [--on COMMIT|here] [--minutes N]"
+  subject "$1"; shift; ask_with "$@"
+  e=txt; [ "$(head -n 1 "$ROOT/$WORK/session" | tr -d '\r')" = "tape 1" ] && e=tape
+  feedback shorten "$WORK/session" "$WORK/short.$e" "${ARGS[@]}"
+  [ $RC = 0 ] || exit $RC
+  if [ -n "$N" ]; then cp "$ROOT/$WORK/short.$e" "$D/short.$e" && say "short: $(own "$D/short.$e")"
+  else cp "$ROOT/$WORK/short.$e" "$ROOT/build/feedback/$NAME.short.$e" && say "short: $(own "$ROOT/build/feedback/$NAME.short.$e")"; fi
+  exit 0
+}
+
 cmd_trouble() {  # a report on the engine or its pages: no session; up to 4 files, checked before anything is made
   local about= text build p b q re size i names=() files=() list
   while [ $# -gt 0 ]; do
@@ -320,6 +374,8 @@ case $cmd in
   approve|decline|seen) cmd_mark "$cmd" "$@" ;;
   new) cmd_new "$@" ;;
   trouble) cmd_trouble "$@" ;;
+  search) cmd_search "$@" ;;
+  shorten) cmd_shorten "$@" ;;
   folder) say "$F" ;;
   *) sed -n '2,/^# Exit/p' "$0" >&2; exit 2 ;;
 esac
