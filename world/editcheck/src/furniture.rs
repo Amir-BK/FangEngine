@@ -936,8 +936,8 @@ fn streamed(t: &mut Tally, h: &mut Home, extra: &str) {
     let organic = h.w.organic;
     let mut kind = 0;
     for p in h.seed_pieces.iter() {
-        if p.floor == 0 {
-            kind = p.kind;
+        if p.floor == 0 && p.kind != NIGHTSTAND {
+            kind = p.kind; // (a nightstand would take its lamp along)
         }
     }
     let put = format!("place plant {} {} floor 2\n", tenth(mx), tenth(my));
@@ -956,6 +956,16 @@ fn streamed(t: &mut Tally, h: &mut Home, extra: &str) {
     let mut b = build(read(extra, organic));
     let look = Look::new();
     let (mut same_drawn, mut same_stops, mut went) = (false, false, false);
+    // the kind goes from the houses near by too
+    for k in 0..b.plans.len() {
+        let s = b.plans[k].spec;
+        if s.lcx != h.s.lcx || s.lcy != h.s.lcy {
+            b.plans[k].pieces.retain(|p| {
+                let (x, y) = piece_at(&s, p);
+                p.floor != 0 || p.kind != kind || (x - mx) * (x - mx) + (y - my) * (y - my) > 2000.0 * 2000.0
+            });
+        }
+    }
     for k in 0..b.plans.len() {
         if b.plans[k].x != h.s.lcx || b.plans[k].y != h.s.lcy {
             continue;
