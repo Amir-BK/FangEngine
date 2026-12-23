@@ -94,6 +94,9 @@ pub fn lake_with(seed: &Seed, towns: &mut TownCache, rx: i32, ry: i32) -> Option
 
 fn place_lake(seed: &Seed, towns: &mut TownCache, c: &Candidate, rx: i32, ry: i32) -> Option<Lake> {
     if seed.island > 0 {
+        if seed.rivers && seed.relief {
+            return None; // its lakes lie where the rain gathers (basins.rs)
+        }
         if crate::island::main_dist(seed.sh, seed.island, c.x, c.y) < 0.0 {
             return None; // the small islands have no lakes
         }

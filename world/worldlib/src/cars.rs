@@ -19,8 +19,7 @@ use worldgen::terrain::Ctx;
 use crate::carbody;
 use crate::cardrive::{self, car_obstacle, ground_pose, hits_circle, hits_obstacle, world_point, CarState, HALF_LENGTH, HALF_WIDTH};
 use crate::carmodel::{bone_rest, car_mesh, roof_top, style_name, ALL_STYLES, AMBULANCE, BONES, PAINTS, PICKUP, TRUCK, WHEEL_R, WHEEL_X, WHEEL_Y};
-use crate::character::BODY_RADIUS;
-use crate::chunk::WATER_Y;
+use crate::character::{eased_back, BODY_RADIUS};
 use crate::drivetrain::{self, Drivetrain, Rules};
 use crate::editfile;
 use crate::fingerprint::Mix;
@@ -138,6 +137,7 @@ pub struct Cars {
     off: [f64; 3],
     follow_yaw: f32,
     look_yaw: f32,
+    freed: bool, // Alt was held: once it is let go the look goes back at once
     look_pitch: f32,
     idle: f32,
     pub cam_yaw: f32,
@@ -244,6 +244,7 @@ impl Cars {
             off: [0.0, 0.0, 0.0],
             follow_yaw: 0.0,
             look_yaw: 0.0,
+            freed: false,
             look_pitch: 0.0,
             idle: 0.0,
             cam_yaw: 0.0,
@@ -609,7 +610,7 @@ impl Cars {
     // May a walker stand at (x, y) beside the car?
     fn free_spot(&mut self, world: &World, plane: Option<&Flight>, x: f64, y: f64) -> bool {
         let z = world.footing(x, y);
-        if z < WATER_Y {
+        if z < world.water(x, y) {
             return false;
         }
         let mut px = x;
@@ -785,6 +786,14 @@ impl Cars {
                 self.look_pitch = self.look_pitch * k;
             }
         }
+        if input.alt() {
+            self.idle = 0.0;
+            self.freed = true;
+        } else if self.freed {
+            self.look_yaw = eased_back(self.look_yaw, dt);
+            self.look_pitch = eased_back(self.look_pitch, dt);
+            self.freed = dx == 0 && dy == 0 && (self.look_yaw != 0.0 || self.look_pitch != 0.0);
+        }
         self.cam_yaw = wrap(self.follow_yaw + self.look_yaw);
         self.cam_pitch = clamp(CAM_PITCH + self.look_pitch, -1.0, 0.18);
         let back = CAM_BACK * (cos(self.cam_pitch) as f64);
@@ -818,7 +827,7 @@ impl Cars {
         let x = px + self.off[0] * t;
         let y = py + self.off[1] * t;
         let mut alt = pz + self.off[2] * t;
-        let g = world.footing(x, y).max(WATER_Y) + 30.0;
+        let g = world.footing(x, y).max(world.water(x, y)) + 30.0;
         if alt < g {
             alt = g;
         }

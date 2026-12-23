@@ -21,7 +21,7 @@
 // instead (for comparison; the dynamic vertex buffer holds about a hundred).
 // Far view: FANG_VK_MAXVIEW=n (the farthest - and + go, default 48, at most 64; it sizes the chunk store), FANG_VK_DETAIL=n (chunks farther than n from
 // the camera are the far variant, default 16), FANG_VK_STREAM_MS=n (window: chunk-building budget per frame, default 2). Airfields (key G goes to the
-// nearest) and collision: FANG_AIRFIELD=0 and FANG_COLLIDE=0 turn them off; FANG_RELIEF=1 adds the mountain layer (worldgen's relief.rs; off by default, and then every frame is as before). The An-2 (worldlib's flight.rs) stands on the apron of the airfield the figure arrives at (F boards it near the plane): FANG_AUTOPILOT=takeoff|circuit flies it by script (take-off, or take-off, a left-hand circuit and a landing on the same strip), FANG_FLIGHT_CAM=chase|cockpit|flyby picks the camera it starts with (key V cycles), and the plane is skinned on the CPU into the dynamic vertex buffer like the figure. FANG_CARS=1 parks cars in the towns (worldlib's cars.rs, cardraw.rs; off by default). Window measurement: FANG_VK_SECONDS=n (leave after n seconds), FANG_VK_STILL_SECONDS=n
+// nearest) and collision: FANG_AIRFIELD=0 and FANG_COLLIDE=0 turn them off; FANG_RELIEF=1 adds the mountain layer (worldgen's relief.rs; off by default, and then every frame is as before). FANG_RIVERS=1 makes the rivers of an island with that layer (worldgen's islerivers.rs; off by default; nothing draws them yet). The An-2 (worldlib's flight.rs) stands on the apron of the airfield the figure arrives at (F boards it near the plane): FANG_AUTOPILOT=takeoff|circuit flies it by script (take-off, or take-off, a left-hand circuit and a landing on the same strip), FANG_FLIGHT_CAM=chase|cockpit|flyby picks the camera it starts with (key V cycles), and the plane is skinned on the CPU into the dynamic vertex buffer like the figure. FANG_CARS=1 parks cars in the towns (worldlib's cars.rs, cardraw.rs; off by default). Window measurement: FANG_VK_SECONDS=n (leave after n seconds), FANG_VK_STILL_SECONDS=n
 // (hold the script back and fill the view first), FANG_VK_SCRIPT_MS=1 (script times in milliseconds), FANG_VK_SLOW_MS=n (report frames slower than n ms,
 // when the run is over), FANG_VK_HIST_AFTER=n (the end's counts of slow frames and the five worst begin n seconds into the script, default 5; frames.rs).
 // FANG_VK_FAR=1 (with FANG_RELIEF=1 for something to see): the distant terrain, a ray-marched height map out to about 16 km behind the chunks, with sun shadows and haze (off by default; for the GPU path, see fangvk/README.md). FANG_VK_SUN=azimuth,elevation (degrees) moves the sun.
@@ -79,6 +79,7 @@ mod pointerdraw; // edit mode: the thing in the hand, the frame round the one ai
 mod screen; // the clean overlay of the richer look
 mod weather; // rain, snow, storms (FANG_WEATHER)
 mod sound; // what is heard (FANG_VK_SOUND=1)
+mod ridges; // the far ground's fine heights on the mountains
 mod report; // F8: what is wrong, said from inside the session (FANG_REPORT)
 mod tape; // a session written down and played again (FANG_TAPE, FANG_TAPE_PLAY)
 mod held; // survival: what is drawn in the hand and on the ground
@@ -229,6 +230,7 @@ fn lake_texture(gpu: &mut Gpu) -> usize {
 
 struct FarView {
     baker: FarBaker,
+    ridges: ridges::Ridges,
     color: usize,  // the textures the far pass reads
     height: usize,
     lakes: usize, // the lake table (farmap::Layer::lakes)
@@ -306,6 +308,7 @@ impl FarView {
         let fc = pal.canopy[0];
         let mut fv = FarView {
             baker: FarBaker::new(),
+            ridges: ridges::Ridges::new(gpu, hf, kind),
             color: color,
             height: height,
             lakes: lakes,
@@ -352,10 +355,9 @@ impl FarView {
         fv.last_y = py;
         let t = Instant::now();
         fv.bake_whole(gpu, game);
+        fv.ridges.update(gpu, &game.world.seed, px, py);
         fv.first_ms = (micros(t) as f64) / 1000.0;
-        if let Err(e) = gpu.far_set(fv.color, fv.height, fv.lakes) {
-            fail("far_set", e);
-        }
+        fv.bind(gpu);
         // all rows but the last to every texture, which changes nothing (a copy waits for all of them): the staging buffers are made and
         // their memory is touched now, and not in the first upload (a band then took 2 to 3 ms)
         let (c, h, l, sc, sh, sl) = (fv.color, fv.height, fv.lakes, fv.spare_color, fv.spare_height, fv.spare_lakes);
@@ -431,12 +433,10 @@ impl FarView {
         self.up_rows = j1;
         if j1 >= farmap::N {
             self.baker.swap();
-            if let Err(e) = gpu.far_set(self.spare_color, self.spare_height, self.spare_lakes) {
-                fail("far_set", e);
-            }
             std::mem::swap(&mut self.color, &mut self.spare_color);
             std::mem::swap(&mut self.height, &mut self.spare_height);
             std::mem::swap(&mut self.lakes, &mut self.spare_lakes);
+            self.bind(gpu);
             self.highest = (((self.up_top as f64) * farmap::HSPAN / 65535.0 - farmap::HZERO) * 0.01) as f32 + 0.05;
             self.uploading = false;
             self.bakes += 1;
@@ -449,9 +449,16 @@ impl FarView {
     fn bake_whole(&mut self, gpu: &mut Gpu, game: &Game) {
         let (px, py) = FarView::camera_xy(game);
         let seed = game.world.seed;
+        self.baker.set_water(&seed, &game.world.cache);
         self.baker.bake_now(&game.world.pal, &seed, px, py);
         self.uploading = false;
         self.upload(gpu);
+    }
+
+    fn bind(&self, gpu: &mut Gpu) {
+        if let Err(e) = gpu.far_set(self.color, self.height, self.lakes, self.ridges.texture) {
+            fail("far_set", e);
+        }
     }
 
     // How far a point is from the centre of the maps in use, game units, the larger axis.
@@ -483,6 +490,9 @@ impl FarView {
         self.frames += 1;
         let (px, py) = FarView::camera_xy(game);
         let seed = game.world.seed;
+        if self.ridges.update(gpu, &seed, px, py) {
+            self.bind(gpu);
+        }
         let ext = farmap::extent();
         let moved = (px - self.last_x).abs().max((py - self.last_y).abs());
         self.last_x = px;
@@ -506,6 +516,7 @@ impl FarView {
             if self.baker.covers(&seed, px, py, self.trigger) {
                 return;
             }
+            self.baker.set_water(&seed, &game.world.cache);
             self.baker.start(&seed, px, py);
             self.started.push(self.frames);
             self.bake_frame = self.frames;
@@ -544,7 +555,7 @@ impl FarView {
         let cx = (ux + (camera.position.x as f64)) as f32;
         let cz = (uz + (camera.position.z as f64)) as f32;
         let rad = game.world.radius as f64;
-        let mut b: Vec<u8> = Vec::with_capacity(480);
+        let mut b: Vec<u8> = Vec::with_capacity(512);
         push4(&mut b, fwd.x, fwd.y, fwd.z, tan_x);
         push4(&mut b, right.x, right.y, right.z, tan_y);
         push4(&mut b, up.x, up.y, up.z, if self.kind == farmap::KIND_RGBA8 { 1.0 } else { 0.0 });
@@ -553,7 +564,7 @@ impl FarView {
         push4(&mut b, light.x, light.y, light.z, env.ambient);
         push4(&mut b, (env.fog_color.r as f32) / 255.0, (env.fog_color.g as f32) / 255.0, (env.fog_color.b as f32) / 255.0, env.fog_start);
         push4(&mut b, (env.sky_top.r as f32) / 255.0, (env.sky_top.g as f32) / 255.0, (env.sky_top.b as f32) / 255.0, env.fog_end);
-        push4(&mut b, env.sun_glow, FAR_SHADOW_FLOOR, self.highest, game.reach);
+        push4(&mut b, env.sun_glow, FAR_SHADOW_FLOOR, self.highest + self.ridges.lift(), game.reach);
         push4(&mut b, game.reach * 1.6, self.forest[0], self.forest[1], self.forest[2]);
         push4(&mut b, self.water[0], self.water[1], self.water[2], FAR_BIAS);
         // the square the chunks fill (chunk (ccx + dx) spans x from ox + dx * 1000), in the maps' frame
@@ -561,9 +572,9 @@ impl FarView {
         push4(&mut b, 20.0, if self.depth { 1.0 } else { 0.0 }, camera.near, camera.far);
         // the pale rim of the water, and the radius of the stand-in trees
         push4(&mut b, self.shallow[0], self.shallow[1], self.shallow[2], self.tree_radius);
-        // where the maps' corner lies in the first region of the lake table, and in the world
+        // where the maps' corner lies in the first region of the lake table (-1: the table is a field round the world's middle), and in the world
         let region = worldgen::zones::REGION;
-        push4(&mut b, ((l.ox - (l.ox / region).floor() * region) * 0.01) as f32, ((l.oy - (l.oy / region).floor() * region) * 0.01) as f32, (l.ox * 0.01) as f32, (l.oy * 0.01) as f32);
+        push4(&mut b, if l.rivers { -1.0 } else { ((l.ox - (l.ox / region).floor() * region) * 0.01) as f32 }, ((l.oy - (l.oy / region).floor() * region) * 0.01) as f32, (l.ox * 0.01) as f32, (l.oy * 0.01) as f32);
         // for the chunks' ground patches near the join: the mean the colour map holds, and the seed's offsets of the noise
         let m = self.baker.means.grass;
         push4(&mut b, m[0], m[1], m[2], ((l.sh % 997) + 1000 * (l.sh % 991)) as f32);
@@ -578,10 +589,14 @@ impl FarView {
             push4(&mut b, (e.x * 0.01) as f32, (e.y * 0.01) as f32, (e.r * 0.01) as f32, 0.0);
             push4(&mut b, e.wave[0] as f32, e.wave[1] as f32, e.wave[2] as f32, e.wave[3] as f32);
         }
+        for v in self.ridges.block(l.ox, l.oy, (rad * 10.0) as f32) {
+            push_f32(&mut b, v);
+        }
         gpu.draw_far(&b);
     }
 
     fn report(&self) {
+        self.ridges.report();
         let n = self.steps.max(1);
         eprintln!(
             "worldvk: far terrain: {} background bakes ({} frames for the last, {} us a frame on average, the worst {} us; the swap, a band of rows a frame, the worst {} us; the most work asked of a frame {} units), {} whole bakes (the last {} us)",
@@ -1322,6 +1337,10 @@ fn new_game(host_streams: bool, settings: Option<&settings::Settings>) -> Game {
     }
     // FANG_EDITS=FILE: hand-made changes on top of the seed (docs/design/edits.md), after the town layout is chosen
     worldlib::editfile::from_env(&mut game, "worldvk");
+    // FANG_RIVERS=1: the island's rivers, made now, while the world loads (FANG_SURVIVAL changes nothing about them)
+    if env_on("FANG_RIVERS") {
+        game.set_rivers(true);
+    }
     // FANG_SURVIVAL=1: the survival game (worldlib's survive.rs). Last: the player goes on foot where the camera is by now.
     // FANG_TIME=HH:MM and FANG_DAY=minutes set its clock.
     let want_survival = if from_launcher {
@@ -1935,29 +1954,30 @@ fn apply_live_settings(
             eprintln!("worldvk: fullscreen: {}", e);
         }
     }
-    if s.fullscreen {
-        if s.width == 0 || s.height == 0 {
-            gpu.set_follow_window(true);
-        } else {
-            gpu.set_follow_window(false);
-            if let Err(e) = gpu.set_frame_size(s.width, s.height) {
-                eprintln!("worldvk: set_frame_size: {}", e);
-            }
-        }
-    } else {
-        gpu.set_follow_window(true);
-        if s.width >= 64 && s.height >= 64 {
-            let (cw, ch) = window.size();
-            if cw != s.width || ch != s.height {
-                if let Err(e) = window.resize(s.width, s.height) {
-                    eprintln!("worldvk: resize: {}", e);
-                }
+    apply_frame_size(s, gpu);
+    if !s.fullscreen && s.width >= 64 && s.height >= 64 {
+        let (cw, ch) = window.size();
+        if cw != s.width || ch != s.height {
+            if let Err(e) = window.resize(s.width, s.height) {
+                eprintln!("worldvk: resize: {}", e);
             }
         }
     }
     gpu.set_vsync(s.vsync);
     sound.set_volume(s.sound, s.volume_f32());
     apply_game_settings(s, gpu, game, screen);
+}
+
+// Full screen may draw at a fixed size; a window is followed.
+fn apply_frame_size(s: &settings::Settings, gpu: &mut Gpu) {
+    if s.fullscreen && s.width != 0 && s.height != 0 {
+        gpu.set_follow_window(false);
+        if let Err(e) = gpu.set_frame_size(s.width, s.height) {
+            eprintln!("worldvk: set_frame_size: {}", e);
+        }
+    } else {
+        gpu.set_follow_window(true);
+    }
 }
 
 // Those of them that change the game or the picture: a tape that is played has them too.
@@ -2055,7 +2075,11 @@ fn open_launcher_screen(window: &mut Window, settings: &settings::Settings, head
         let (wx, wy) = window.cursor();
         let (fx, fy) = gpu.window_to_frame(wx, wy);
         let act = m.update(keys, buttons, fx, fy, dt, gpu.width(), gpu.height(), settings, save_path.as_deref());
-        if act == menu::MenuAction::SettingsChanged && !headless {
+        let toggled = window.take_fullscreen_toggle();
+        if toggled {
+            settings.fullscreen = !window.fullscreen();
+        }
+        if (toggled || act == menu::MenuAction::SettingsChanged) && !headless {
             if window.fullscreen() != settings.fullscreen {
                 let _ = window.set_fullscreen(settings.fullscreen);
             }
@@ -2418,6 +2442,14 @@ fn open_session(
         if window.take_resized() {
             let (w, h) = window.size();
             gpu.note_window_size(w, h);
+        }
+        // Alt+Enter and F11: the menu's Display Mode from anywhere. The window goes back to the place it had.
+        if window.take_fullscreen_toggle() && !headless && play.is_none() {
+            settings.fullscreen = !window.fullscreen();
+            if let Err(e) = window.set_fullscreen(settings.fullscreen) {
+                eprintln!("worldvk: fullscreen: {}", e);
+            }
+            apply_frame_size(settings, &mut gpu);
         }
         for i in 0..resizes.len() {
             if resizes[i].0 == frame {

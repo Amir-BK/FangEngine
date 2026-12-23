@@ -18,6 +18,7 @@ use worldgen::biome::biome_weights;
 use worldgen::edits::{self, Edits};
 use worldgen::hash::Seed;
 use worldgen::island::{coast_dist, on_land, BEACH, SURF};
+use worldgen::islerivers::IsleRivers;
 use worldgen::relief;
 use worldgen::roads::{connector, hub, lattice_of, lot_at, organic_radius, region_of, town_at, Lattice, Town, TownCache, KIND_STREET, LOT_SLOPE, OMT_F, ROAD_HW, TOWN_REGION, VILLAGE, WN};
 use worldgen::upland::gentle;
@@ -50,6 +51,7 @@ pub const ROAD_STREET: u8 = 1;
 pub const ROAD_RUNWAY: u8 = 2;
 pub const BUILDING: u8 = 3;
 pub const COAST: u8 = 4;
+pub const STREAM: u8 = 5;
 
 // A straight strip from (x0, y0) to (x1, y1), `hw` to each side.
 #[derive(Clone, Copy)]
@@ -90,6 +92,7 @@ pub struct Sheet {
     shore: Vec<f64>, // on an island: how far each corner is from the shore, below 0 at sea
     pub water: Vec<[f64; 4]>, // rectangles x0, y0, x1, y1
     pub discs: Vec<[f64; 3]>, // x, y, radius
+    pub streams: Vec<Strip>, // rivers
     pub roads: Vec<Strip>,
     pub houses: Vec<House>, // the seed's
     pub placed: Vec<Strip>, // those the edit file places
@@ -97,6 +100,7 @@ pub struct Sheet {
     sh: u32, // the world it is of
     relief: bool,
     island: u32,
+    rivers: bool,
     organic: bool,
     stamp: u32,    // World::edits_stamp as the houses were last marked
     marked: usize, // and how many of the seed's have been
@@ -131,8 +135,47 @@ impl Sheet {
         (x - self.cx).abs() + half <= self.half && (y - self.cy).abs() + half <= self.half
     }
     fn of_world(&self, w: &World) -> bool {
-        self.sh == w.seed.sh && self.relief == w.seed.relief && self.island == w.seed.island && self.organic == w.organic
+        self.sh == w.seed.sh && self.relief == w.seed.relief && self.island == w.seed.island && self.rivers == w.seed.rivers && self.organic == w.organic
     }
+}
+
+// The lakes and rivers of the rolling land that lie on the sheet: the lakes as rows of rectangles, wider rows the wider the view.
+fn fresh_water(s: &mut Sheet, net: &IsleRivers) -> bool {
+    let step = [1i32, 2, 4, 8, 16][s.zoom.min(4)]; // nodes of the ground, 100 units apart
+    let (x0, y0, x1, y1) = (s.cx - s.half, s.cy - s.half, s.cx + s.half, s.cy + s.half);
+    let at = |i: i32| (i as f64) * 100.0;
+    for q in 0..net.pools.len() {
+        let p = &net.pools[q];
+        if at(p.i0) > x1 || at(p.j0) > y1 || at(p.i0 + p.w) < x0 || at(p.j0 + p.h) < y0 {
+            continue;
+        }
+        let r = 0.5 * at(step);
+        let mut j = p.j0;
+        while j < p.j0 + p.h {
+            let mut from = -1;
+            let mut i = p.i0;
+            while i < p.i0 + p.w + step {
+                let wet = p.has(i, j);
+                if wet && from == -1 {
+                    from = i - p.i0;
+                }
+                if !wet && from != -1 {
+                    s.water.push([at(p.i0 + from) - r, at(j) - r, at(i - step) + r, at(j) + r]);
+                    from = -1;
+                }
+                i += step;
+            }
+            j += step;
+        }
+    }
+    for k in 0..net.segs.len() {
+        let g = &net.segs[k];
+        if g.lake || g.a[0].min(g.b[0]) > x1 || g.a[1].min(g.b[1]) > y1 || g.a[0].max(g.b[0]) < x0 || g.a[1].max(g.b[1]) < y0 {
+            continue;
+        }
+        s.streams.push(Strip { x0: g.a[0], y0: g.a[1], x1: g.b[0], y1: g.b[1], hw: 0.5 * (g.ha + g.hb), kind: STREAM });
+    }
+    true
 }
 
 const GROUND: i32 = 0;
@@ -253,7 +296,10 @@ impl Baker {
             ROADS => self.roads(&mut s, world),
             PLANS => self.plans(&mut s, world),
             NAMES => self.names(&mut s, &world.seed),
-            _ => self.water(&mut s, &world.seed),
+            _ => match world.cache.network(&world.seed) {
+                Some(net) => fresh_water(&mut s, net),
+                None => self.water(&mut s, &world.seed),
+            },
         };
         if over {
             self.stage += 1;
@@ -287,6 +333,7 @@ impl Baker {
             shore: Vec::new(),
             water: Vec::new(),
             discs: Vec::new(),
+            streams: Vec::new(),
             roads: Vec::new(),
             houses: Vec::new(),
             placed: Vec::new(),
@@ -296,6 +343,7 @@ impl Baker {
             sh: world.seed.sh,
             relief: world.seed.relief,
             island: world.seed.island,
+            rivers: world.seed.rivers,
             organic: world.organic,
         });
         self.stage = GROUND;
@@ -386,7 +434,7 @@ impl Baker {
             for j in 1..(WN - 1) {
                 for i in 1..(WN - 1) {
                     let l = lot_at(seed, &lat, lat.x0 + i, lat.y0 + j);
-                    if l.ok && on_land(seed, (l.x as f64) * OMT_F, (l.y as f64) * OMT_F, BEACH + 600.0) && gentle(seed, (l.x as f64) * OMT_F, (l.y as f64) * OMT_F, 480.0, LOT_SLOPE) && !(world.organic && self.in_town(seed, l.x, l.y)) {
+                    if l.ok && on_land(seed, (l.x as f64) * OMT_F, (l.y as f64) * OMT_F, BEACH + 600.0) && gentle(seed, (l.x as f64) * OMT_F, (l.y as f64) * OMT_F, 480.0, LOT_SLOPE) && !world.cache.river_at_lot(seed, (l.x as f64) * OMT_F, (l.y as f64) * OMT_F) && !(world.organic && self.in_town(seed, l.x, l.y)) {
                         if seed.civic && !world.organic && worldgen::civic::park(worldgen::civic::grid(seed, &mut world.cache.towns, &mut world.cache.districts, &l)) {
                             continue;
                         }

@@ -737,22 +737,12 @@ fn warnings(t: &mut Tally, p: &mut Play) {
     empty(p);
 }
 
-// Is a point on or in an open house's box?
-fn on_a_house(g: &Game, q: [f64; 3]) -> bool {
-    g.world.slots.iter().any(|c| {
-        c.live && c.open.iter().any(|h| {
-            let (a, f) = to_local(&h.spec, q[0], q[1]);
-            a >= h.a0 - 1.0 && a <= h.a1 + 1.0 && f >= h.f0 - 1.0 && f <= h.f1 + 1.0 && q[2] >= h.spec.base - 1.0 && q[2] <= h.top() + 1.0
-        })
-    })
-}
-
 // Looked at from all round, what an empty hand meets outdoors is the same with the rooms' pieces as without them.
 fn outdoors_as_before(t: &mut Tally, p: &mut Play) {
     let s = p.s;
     p.all_back();
     let (hx, hy) = house_centre(&s);
-    let (mut rays, mut pieces, mut walled, mut unlike) = (0, 0, 0, String::new());
+    let (mut rays, mut pieces, mut unlike) = (0, 0, String::new());
     let eyes = [(hx, hy, p.floor_z(0) + 45.0), (hx + s.fx * 500.0, hy + s.fy * 500.0, p.floor_z(0) + 80.0), (hx + 700.0, hy - 650.0, p.floor_z(0) + 500.0)];
     for e in eyes {
         for i in 0..48 {
@@ -765,19 +755,15 @@ fn outdoors_as_before(t: &mut Tally, p: &mut Play) {
                 let with = editor::looked(&mut p.g, eye, dir, true);
                 let without = editor::looked(&mut p.g, eye, dir, false);
                 rays += 1;
-                let far = |q: Option<[f64; 3]>| q.map_or(1.0e9, |q| (q[0] - eye[0]) * (q[0] - eye[0]) + (q[1] - eye[1]) * (q[1] - eye[1]));
                 if with.1 {
                     pieces += 1;
-                } else if with.0 != without.0 && far(with.2) + 1.0 < far(without.2) && with.2.map_or(false, |q| on_a_house(&p.g, q)) {
-                    // (walls that the look without rooms goes through: a house's whose own chunk is not along the way)
-                    walled += 1;
                 } else if with.0 != without.0 && unlike.len() == 0 {
                     unlike = format!("eye {} {} {} dir {} {}: {} / {}", eye[0], eye[1], eye[2], i, k, with.0, without.0);
                 }
             }
         }
     }
-    t.check(unlike.len() == 0 && pieces > 20, &format!("where no piece is met a look is as it was, but that it stops at walls it went through ({} rays, {} on pieces, {} at such a wall) {}", rays, pieces, walled, unlike));
+    t.check(unlike.len() == 0 && pieces > 20, &format!("where no piece is met a look is the same as without the rooms ({} rays, {} on pieces) {}", rays, pieces, unlike));
 }
 
 // A tree outside a window is aimed at from inside with an empty hand, as ever.

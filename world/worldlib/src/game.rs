@@ -34,7 +34,7 @@
 use fang::color::Color;
 use fang::font;
 use fang::frame::Framebuffer;
-use fang::host::Input;
+use fang::host::{Input, BUTTON_LEFT, BUTTON_RIGHT};
 use fang::math::{cos, sin, Quat, Vec3};
 use flightlib::model::CameraKind;
 use worldgen::airfield::Airfield;
@@ -47,7 +47,6 @@ use crate::cars::{Cars, EXIT_SPEED};
 use crate::editor::Editor;
 use crate::pointer::Pointer;
 use crate::character::{Boom, Character, BODY_RADIUS, GAIT_NAMES};
-use crate::chunk::WATER_Y;
 use crate::flight::{self, Flight, PlaneView, GU};
 use crate::obstacle::Obstacle;
 use crate::onslaught::{self, Onslaught};
@@ -126,7 +125,7 @@ fn begin_seed(world: &mut World, cam: &mut Cam, ch: &mut Character, boom: &mut B
     let ccx = (cam.x / 1000.0).floor() as i32;
     let ccy = (cam.y / 1000.0).floor() as i32;
     world.stream(ccx, ccy, 3, 0);
-    cam.alt = world.surface(cam.x, cam.y).max(WATER_Y) + 1400.0;
+    cam.alt = world.surface(cam.x, cam.y).max(world.water(cam.x, cam.y)) + 1400.0;
     ch.place(cam.x, cam.y, 0.0);
     ch.ground(world);
     *boom = Boom::new(0.0);
@@ -337,6 +336,17 @@ impl Game {
             if self.char_mode {
                 self.ch.ground(&self.world);
             }
+        }
+    }
+
+    // FANG_RIVERS=1: the rivers of the island (World::set_rivers). Call it once the world's island, mountains and town layout are chosen.
+    pub fn set_rivers(&mut self, on: bool) {
+        self.world.set_rivers(on);
+        let ccx = (self.cam.x / 1000.0).floor() as i32;
+        let ccy = (self.cam.y / 1000.0).floor() as i32;
+        self.world.stream(ccx, ccy, 3, 0);
+        if self.char_mode {
+            self.ch.ground(&self.world);
         }
     }
 
@@ -658,7 +668,7 @@ impl Game {
     // Is there dry ground at a place, with nothing on it within a step? (The chunks around it have to exist.)
     pub fn can_stand(&mut self, x: f64, y: f64) -> bool {
         let z = self.world.footing(x, y);
-        if z < WATER_Y {
+        if z < self.world.water(x, y) {
             return false;
         }
         let mut px = x;
@@ -693,7 +703,7 @@ impl Game {
         self.cam.x = x;
         self.cam.y = y;
         self.cam.yaw = yaw;
-        let ground = self.world.surface(x, y).max(WATER_Y);
+        let ground = self.world.surface(x, y).max(self.world.water(x, y));
         let above = ((alt - ground) / 4000.0).max(0.0).min(1.0);
         let level = (pitch * 0.017453292519943295) as f32;
         self.cam.alt = alt;
@@ -755,7 +765,7 @@ impl Game {
         }
         let dx = self.cam.x - self.ch.x;
         let dy = self.cam.y - self.ch.y;
-        let up = self.cam.alt - self.world.surface(self.ch.x, self.ch.y);
+        let up = self.cam.alt - self.world.base(self.ch.x, self.ch.y).0;
         dx * dx + dy * dy > 30.0 * 30.0 || up < -10.0 || up > 110.0
     }
 
@@ -1067,9 +1077,25 @@ impl Game {
                 Some(s) => s.gait(input),
                 None => Gait::plain(input),
             };
+            // Freelook: not while survival aims or strikes. Its shots follow the camera (survive.rs, `aim`), so the camera is
+            // back behind the figure at once then.
+            let armed = self.survival.is_some() && input.buttons & (BUTTON_LEFT | BUTTON_RIGHT) != 0;
+            if armed {
+                self.boom.free_yaw = 0.0;
+                self.boom.free_tilt = 0.0;
+            }
+            let free = input.alt() && !armed;
             // the mouse turns and tilts the camera first, so that this frame's run direction follows it (dx right = turn right)
             if (mouse_dx != 0 || mouse_dy != 0) && gait.look {
-                self.boom.look(-(mouse_dx as f32) * self.mouse_sens, (mouse_dy as f32) * self.mouse_sens);
+                let (dyaw, dtilt) = (-(mouse_dx as f32) * self.mouse_sens, (mouse_dy as f32) * self.mouse_sens);
+                if free {
+                    self.boom.free_look(dyaw, dtilt);
+                } else {
+                    self.boom.look(dyaw, dtilt);
+                }
+            }
+            if !free {
+                self.boom.free_return(dt);
             }
             // controls: the move direction is relative to the camera; going sideways or back the figure keeps facing where it looks
             let mut fwd = 0.0f32;
@@ -1273,8 +1299,9 @@ impl Game {
             if ahead > g {
                 g = ahead;
             }
-            if g < WATER_Y {
-                g = WATER_Y;
+            let water = self.world.water(self.cam.x, self.cam.y);
+            if g < water {
+                g = water;
             }
             ground = g;
             let floor_alt = ground + EYE;

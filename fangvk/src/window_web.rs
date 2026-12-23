@@ -184,6 +184,11 @@ impl Window {
         None
     }
 
+    // No full screen key here: F11 is the browser's own.
+    pub fn take_fullscreen_toggle(&mut self) -> bool {
+        false
+    }
+
     pub fn fullscreen(&self) -> bool {
         self.fullscreen
     }

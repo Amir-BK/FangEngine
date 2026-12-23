@@ -14,7 +14,6 @@ use survival::weapon;
 
 use crate::character::Boom;
 use crate::character::Character;
-use crate::chunk::WATER_Y;
 use crate::clock::Turn;
 use crate::survive::{Aim, EventKind, Step, Survival};
 use crate::world::World;
@@ -245,7 +244,7 @@ impl Survival {
             return false;
         }
         let z = world.footing(x, y);
-        if z < WATER_Y || world.indoors(x, y, z + 30.0) || world.inside_building(x, y, z + 10.0, &mut self.scratch) {
+        if z < world.water(x, y) || world.indoors(x, y, z + 30.0) || world.inside_building(x, y, z + 10.0, &mut self.scratch) {
             return false;
         }
         let (mut cx, mut cy) = (x, y);

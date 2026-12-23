@@ -10,7 +10,6 @@ use flightlib::model::CameraKind;
 use worldgen::biome::{biome_at, DESERT, SWAMP};
 
 use crate::cars::heavy;
-use crate::chunk::WATER_Y;
 use crate::flight::GU;
 use crate::game::Game;
 use crate::obstacle::Obstacle;
@@ -53,7 +52,7 @@ pub struct Emitter {
 // What wheels stand on: (asphalt, sand, mud), each 0 or 1; all 0 is grass.
 pub fn ground(world: &World, x: f64, y: f64) -> (f32, f32, f32) {
     let foot = world.footing(x, y);
-    if foot < WATER_Y {
+    if foot < world.water(x, y) {
         return (0.0, 0.0, 1.0);
     }
     if foot > world.surface(x, y) {
@@ -151,7 +150,7 @@ pub fn sounds(game: &Game, once: &mut Once, dt: f32, out: &mut Vec<Emitter>) {
     }
 
     // the air: more wind higher up, leaves only near the ground and not in a desert
-    let over = ((cam.2 - game.world.footing(cam.0, cam.1).max(WATER_Y)) / GU).max(0.0) as f32;
+    let over = ((cam.2 - game.world.footing(cam.0, cam.1).max(game.world.water(cam.0, cam.1))) / GU).max(0.0) as f32;
     let dry = biome_at(&game.world.seed, cam.0, cam.1) == DESERT;
     let breeze = 0.22 + 0.45 * unit(over / 300.0);
     let leaves = (if dry { 0.1 } else { 0.7 }) * unit(1.0 - over / 45.0);

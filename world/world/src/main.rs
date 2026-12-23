@@ -3,6 +3,7 @@
 // The terrain, roads, lots, biomes, trees and colours come from worldgen (a port of the game's generators); worldlib has the
 // geometry, the figure and its camera, the modes, the chunk ring and the HUD. This file is the software-rasterized picture of
 // it, 640 x 360 (world/worldvk draws the same world with Vulkan).
+// FANG_RIVERS=1 (with island mode and FANG_RELIEF=1) makes the island's rivers (worldgen's islerivers.rs); nothing draws them yet.
 
 use fang::batch::Batch;
 use fang::host::Host;
@@ -104,6 +105,10 @@ fn main() {
     }
     // FANG_EDITS=FILE: hand-made changes on top of the seed (docs/design/edits.md), after the town layout is chosen
     worldlib::editfile::from_env(&mut game, "world");
+    // FANG_RIVERS=1: the island's rivers, made now, while the world loads
+    if env_on("FANG_RIVERS") {
+        game.set_rivers(true);
+    }
     // FANG_SURVIVAL=1: the survival game (worldlib's survive.rs). Last: the player goes on foot where the camera is by now.
     // FANG_TIME=HH:MM and FANG_DAY=minutes set its clock.
     if env_on("FANG_SURVIVAL") {

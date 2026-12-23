@@ -7,7 +7,7 @@
 // fog numbers are literally the scenery's. The view ray is built as sky.frag builds it; a ray that finds no ground gets the sky's
 // colour, so the pass joins the sky pass without a seam. The shading is world.frag's (ambient + diffuse from the normal of the height
 // field), times a soft sun shadow found by a second march towards the light, then the same linear fog. Parameters (Gpu::draw_far,
-// 256 bytes, v[n].xyzw):
+// 512 bytes, v[n].xyzw):
 //   v[0]  camera forward xyz, tan(fov_x / 2)          v[1]  right xyz, tan(fov_y / 2)          v[2]  up xyz, height format (0 R16 or
 //   R32, 1 two bytes of RGBA8)                         v[3]  camera xyz relative to the maps' corner, radius of the pass R
 //   v[4]  map width, texel width, height span, height zero (all units)       v[5]  light xyz (unit), ambient
@@ -15,22 +15,26 @@
 //   ground, forest ramp start                          v[9]  forest ramp end, forest rgb        v[10] water rgb, height bias
 //   v[11] the chunk view's square (min x, min z, max x, max z)                                  v[12] bias feather, depth switch, near, far
 //   v[13] the pale rim of the water rgb (v[10] is the deep), the stand-in trees' radius (0: none)
-//   v[14] the maps' corner within the lake table's first region (xy) and in the world (zw)
+//   v[14] the maps' corner within the lake table's first region (xy; x below 0: the table is a field, field_distance) and in the world (zw)
 //   v[15] the mean grass colour the colour map holds (sRGB), the seed's offsets of the ground noise (grass + 1000 * cover)
 //   v[16] island land radius in renderer units (0: off), shoreline wobble, beach width, the size of the bays (worldgen::island::main_scale)
 //   v[17] island coastline harmonic phases (radians)
 //   v[18]..v[29] six small islands, two each: the middle (xy, world units) and the reach of the shore (z, 0: none); the phases of its
 //         second and third harmonic as unit vectors (worldgen::island::islet_dist)
+//   v[30] the fine height map of the mountains (worldlib::fardetail): its corner relative to the maps' corner (xy), width (0: off), texel
+//   v[31] where it fades out, from and to (distance from the eye), and what it stores for no difference
 // Depth: with the depth switch off (v[12].y = 0) the pass writes 0, the cleared value, so nothing changes (the scenery covers it, as it
 // always did). With it on (distant trees) the pass writes the depth of the ground it found, by the formula the scenery's projection gives
-// (reversed: 1 at the near plane, 0 at the far one, n (f - d) / ((f - n) d) for a point d in front of the eye), but only where that ground
-// is outside the chunk view's square; inside it the chunks cover the ground and the pass writes 0 as before.
+// (reversed: 1 at the near plane, 0 at the far one, n (f - d) / ((f - n) d) for a point d in front of the eye). Inside the chunk view's
+// square the chunks must win over it wherever it stands higher than they do, so there it writes the depth at which the ray leaves the
+// square, behind every chunk. (Not 0: that is the sky, and the clouds would be drawn over the ground wherever the chunks leave some of it bare.)
 layout(set = 0, binding = 0) uniform sampler2D u_color;
 layout(set = 0, binding = 1) uniform sampler2D u_height;
 layout(set = 0, binding = 2) uniform Far {
-    vec4 v[30];
+    vec4 v[32];
 } far;
 layout(set = 0, binding = 3) uniform sampler2D u_lakes; // worldlib::farmap: the lake table, four texels a region
+layout(set = 0, binding = 4) uniform sampler2D u_fine;  // worldlib::fardetail: what u_height misses of the mountains
 
 layout(location = 0) in vec2 v_ndc;
 layout(location = 0) out vec4 out_color;
@@ -52,6 +56,8 @@ const float GAP_NEAR = 30.0; // units: the far surface is lowered fully within t
 const float GAP_FAR = 300.0;
 const float LAKE_REGION = 80.0; // worldgen::zones::REGION, in units
 const int LAKE_REGIONS = 513;   // worldlib::farmap::LAKE_REGIONS
+const int FIELD = 4 * LAKE_REGIONS; // and its FIELD and FIELD_TEXEL (units)
+const float FIELD_TEXEL = 3.28;
 
 float g_extent;
 float g_texel;
@@ -64,6 +70,33 @@ float g_bias;
 float g_feather;
 vec2 g_eye;
 float g_gap;
+
+// How much of the fine map counts at a point: all of it round the eye, none far off, and on the way the ground changes its shape slowly.
+float fine_share(vec2 p) {
+    return far.v[30].z > 0.0 ? 1.0 - smoothstep(far.v[31].x, far.v[31].y, length(p - g_eye)) : 0.0;
+}
+
+float fine_texel(ivec2 i, int last) {
+    vec4 t = texelFetch(u_fine, clamp(i, ivec2(0), ivec2(last)), 0);
+    return (t.r * 65280.0 + t.g * 255.0) / 65535.0;
+}
+
+// The mountains' height that the far map's texels miss at a point, units.
+float fine_height(vec2 p) {
+    vec4 f = far.v[30];
+    vec2 q = p - f.xy;
+    float h;
+    if (g_packed) {
+        vec2 t = q / f.w - 0.5;
+        vec2 u = fract(t);
+        ivec2 i = ivec2(floor(t));
+        int last = int(f.z / f.w + 0.5) - 1;
+        h = mix(mix(fine_texel(i, last), fine_texel(i + ivec2(1, 0), last), u.x), mix(fine_texel(i + ivec2(0, 1), last), fine_texel(i + ivec2(1, 1), last), u.x), u.y);
+    } else {
+        h = textureLod(u_fine, q / f.z, 0.0).r;
+    }
+    return h * g_span - far.v[31].z;
+}
 
 float texel_height(ivec2 i) {
     int n = int(g_n);
@@ -92,6 +125,10 @@ float ground(vec2 p) {
         h = textureLod(u_height, p / g_extent, 0.0).r;
     }
     h = h * g_span - g_zero;
+    float share = fine_share(p);
+    if (share > 0.0) {
+        h += share * fine_height(p);
+    }
     if (g_bias > 0.0) {
         h -= g_bias * (1.0 - smoothstep(0.0, g_feather, beyond_chunks(p)));
     }
@@ -110,9 +147,31 @@ float lobe(float s, vec2 q, vec3 b, float rm) {
     return min(s, t) - h * h * k * 0.25;
 }
 
+// The lake table of the rolling land (worldlib::farmap, IsleWater): a byte for every FIELD_TEXEL of the island, the distance to the nearest shore.
+float field_texel(ivec2 i) {
+    vec4 t = texelFetch(u_lakes, ivec2((i.y & 3) * LAKE_REGIONS + (i.x >> 2), i.y >> 2), 0); // (the texture is four rows of it wide)
+    return t[i.x & 3];
+}
+
+// The distance from w, in the world, to the nearest shore of a lake or river, units, negative in the water.
+float field_distance(vec2 w) {
+    vec2 t = w / FIELD_TEXEL + 0.5 * float(FIELD) - 0.5;
+    ivec2 i = ivec2(floor(t));
+    if (i.x < 0 || i.y < 0 || i.x >= FIELD - 1 || i.y >= FIELD - 1) {
+        return 1.0e6;
+    }
+    vec2 f = t - vec2(i);
+    float a = mix(field_texel(i), field_texel(i + ivec2(1, 0)), f.x);
+    float b = mix(field_texel(i + ivec2(0, 1)), field_texel(i + ivec2(1, 1)), f.x);
+    return (mix(a, b, f.y) * 255.0 - 128.0) * 0.08;
+}
+
 // The distance from p to the shore of the lake of its region, units, negative in the water (worldlib::farmap: the table and its records; a
 // lake's water lies wholly inside its region, so there is no other to look at). Large where the region has none.
 float shore_distance(vec2 p) {
+    if (far.v[14].x < 0.0) {
+        return field_distance(p + far.v[14].zw);
+    }
     vec2 w = p + far.v[14].xy;
     ivec2 r = clamp(ivec2(floor(w / LAKE_REGION)), ivec2(0), ivec2(LAKE_REGIONS - 1));
     ivec2 at = ivec2(4 * r.x, r.y);
@@ -315,6 +374,8 @@ const vec3 LITTER_0 = vec3(0.485150, 0.266356, 0.090842);
 const vec3 LITTER_1 = vec3(0.323143, 0.162029, 0.051269);
 const vec3 BARE_SOIL = vec3(0.391572, 0.296138, 0.162029);
 const vec3 OCHRE = vec3(0.564712, 0.274677, 0.093059);
+const vec3 ROCK = vec3(0.266356, 0.238398, 0.194618); // MOUNTAIN_ROCK, MOUNTAIN_HIGH
+const vec3 ROCK_HIGH = vec3(0.473531, 0.445201, 0.401978);
 
 float cover_share(float n, float at, float most) {
     return clamp((n - at) / (1.0 - at) * 2.2, 0.0, 1.0) * most;
@@ -433,7 +494,8 @@ void main() {
             break;
         }
         float c = p.y - ground(p.xz);
-        float floor_step = 0.016 * t + 0.05;
+        // (shorter where the fine heights are: their crests are sharp, and a long step passes over one)
+        float floor_step = (far.v[30].z > 0.0 && t < far.v[31].y ? 0.005 : 0.016) * t + 0.05;
         if (c < 0.0) {
             if (above) {
                 hit = true;
@@ -466,18 +528,26 @@ void main() {
     t = 0.5 * (a + b);
     vec3 p = o + ray * t;
 
-    // depth of the ground found (see the top): only outside the chunk view's square
+    // depth of the ground found (see the top)
     vec4 v12 = far.v[12];
     if (v12.y > 0.5) {
-        bool inside = p.x >= g_square.x - 1.0 && p.x <= g_square.z + 1.0 && p.z >= g_square.y - 1.0 && p.z <= g_square.w + 1.0;
-        float d = t * dot(ray, v0.xyz);
-        if (!inside && d > v12.z) {
+        vec4 sq = g_square + vec4(-1.0, -1.0, 1.0, 1.0);
+        float td = t;
+        if (p.x >= sq.x && p.x <= sq.z && p.z >= sq.y && p.z <= sq.w) {
+            vec2 way = max(abs(ray.xz), vec2(1.0e-6));
+            vec2 side = vec2(ray.x > 0.0 ? sq.z : sq.x, ray.z > 0.0 ? sq.w : sq.y);
+            vec2 leave = abs(side - o.xz) / way;
+            td = max(t, min(leave.x, leave.y));
+        }
+        float d = td * dot(ray, v0.xyz);
+        if (d > v12.z) {
             gl_FragDepth = clamp(v12.z * (v12.w - d) / ((v12.w - v12.z) * d), 0.0, 1.0);
         }
     }
 
     // the surface: normal from the height field, colour from the colour map
-    float e = 0.6 * g_texel;
+    float share = fine_share(p.xz);
+    float e = mix(0.6 * g_texel, 1.2 * far.v[30].w, share);
     float hx = ground(p.xz + vec2(e, 0.0)) - ground(p.xz - vec2(e, 0.0));
     float hz = ground(p.xz + vec2(0.0, e)) - ground(p.xz - vec2(0.0, e));
     vec3 n = normalize(vec3(-hx, 2.0 * e, -hz));
@@ -525,6 +595,22 @@ void main() {
         float m = world_noise((p.xz + corner) * 100.0 / 7000.0 + vec2(3.0, -7.0), 5);
         col = mix(col, srgb_of(OCHRE), sand * press * max(m - 0.55, 0.0) * 0.8);
     }
+    // the strata of the mountains' rock (worldgen::colour, mountain_colour), of which the colour map has the mean, while they are to be seen.
+    // (The chunks have them at their nodes only, 3 m apart, which takes a good part of the contrast: 0.5 here for 0.8 there.)
+    float high = height * 100.0;
+    float bands = 1.0 - smoothstep(0.35, 1.1, t * pixel);
+    if (bands > 0.0 && (high > 3000.0 || steep > 0.26)) {
+        vec2 w = (p.xz + corner) * 100.0;
+        float jitter = world_noise(w / 800.0, 41);
+        float grit = world_noise(w / 130.0, 42);
+        float rock = max(0.6 * step01((high - 4200.0 - (jitter - 0.5) * 2400.0) / 5000.0), 0.95 * step01((steep - 0.26) / 0.36));
+        float up = step01((high - 6000.0) / 14000.0);
+        float snow = step01((high - 17000.0 - (jitter - 0.5) * 5200.0) / 3200.0) * (1.0 - 0.9 * step01((steep - 0.46) / 0.4));
+        float band = step01(abs(fract(high / 380.0 + jitter * 5.0 + grit * 0.6) * 2.0 - 1.0));
+        vec3 dark = mix(ROCK * vec3(0.776, 0.760, 0.744), ROCK, 0.5 * up);
+        vec3 pale = mix(ROCK, ROCK_HIGH, up);
+        col = srgb_of(max(linear_of(col) + (pale - dark) * (0.5 * (band - 0.5) * rock * (1.0 - snow) * bands), vec3(0.0)));
+    }
     // forest: tinted in beyond the stand-in trees (their radius, v[13].w; 0 without them: then beyond the chunk view, as the chunks
     // past the detail radius have no trees, so near the join the ground is bare)
     float ramp = far.v[13].w > 0.0 ? smoothstep(0.85 * far.v[13].w, 1.05 * far.v[13].w, t) : smoothstep(v8.w, v9.x, t);
@@ -540,8 +626,9 @@ void main() {
 #endif
     n = normalize(mix(n, vec3(0.0, 1.0, 0.0), wet));
     // detail the texels cannot hold: roughens the shading normal (more where the ground is steep) and varies the colour a little, less
-    // and less with distance (it is far smaller than a pixel beyond a few kilometres)
-    float dfade = 1.0 - smoothstep(600.0, 2800.0, t);
+    // and less with distance (it is far smaller than a pixel beyond a few kilometres). Not where the fine heights are: the chunks' ground has none
+    // of it, and the join would show.
+    float dfade = (1.0 - smoothstep(600.0, 2800.0, t)) * (1.0 - share);
     float rough = (0.12 + smoothstep(0.06, 0.35, steep)) * dfade * (1.0 - wet);
     vec2 q = p.xz;
     float gdx = ground_detail(q + vec2(0.7, 0.0)) - ground_detail(q - vec2(0.7, 0.0));

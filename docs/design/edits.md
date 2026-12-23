@@ -596,8 +596,7 @@ undone) and `tools/check-tape.sh` (a session that edits a room).
 
 `worldlib/src/pointer_rooms.rs` (the piece in the hand, its ghost and the words), which `pointer.rs` calls; `editor_rooms.rs` (`lift`, `would`, `set_down`, `take_piece`); `indoors.rs` (`line_from_look`, `Copies`). What differs from the design above, or was not said there:
 
-- **One look.** An empty hand meets what the console's `what` meets (`editor.rs`, `look`). So it now also stops at the walls of an open house whose own chunk is not along the way, which it went through before; a thing in the hand that stands
-  outdoors goes by the old look, which still does.
+- **One look.** An empty hand meets what the console's `what` meets (`editor.rs`, `look`). Every look, with a thing in the hand too, now stops at the walls of an open house whose own chunk is not along the way; before, it went through them.
 - **One copy a frame** (`Copies::ready`): the aim has no target until every house the look needs is furnished. All that are needed are kept, however many, so that it comes to an end; else the last 8.
 - **Moving** writes one change. A piece of the seed: a `remove` line (`within 1` where the default radius would take a second one) and a `place` line with every size that differs from the first choice, to a tenth, `up` for what may rise, and `look` always.
   A placed one: its line replaced, a note after it kept; put down where it already stands: `it is there already`. What stands on it keeps its place on it (moved in where the new size is smaller) and turns with it. A click that is refused lets go, as with a house.

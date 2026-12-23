@@ -8,7 +8,6 @@ use worldgen::hash::mix;
 
 use crate::animal;
 use crate::character::wrap_angle;
-use crate::chunk::WATER_Y;
 use crate::housechange::{self, Raised};
 use crate::obstacle::{Obstacle, KIND_BOX, KIND_TRUNK};
 use crate::survive::Player;
@@ -65,7 +64,7 @@ fn clear(world: &World, x: f64, y: f64, r: f64, scratch: &mut Vec<Obstacle>) -> 
         None => return None,
     };
     let z = world.surface(x, y);
-    if z <= WATER_Y || world.footing(x, y) > z {
+    if z <= world.water(x, y) || world.footing(x, y) > z {
         return None;
     }
     for a in slot.air.iter() {
@@ -76,7 +75,7 @@ fn clear(world: &World, x: f64, y: f64, r: f64, scratch: &mut Vec<Obstacle>) -> 
     for d in [-r, r] {
         let h = world.surface(x + d, y);
         let k = world.surface(x, y + d);
-        if h.min(k) <= WATER_Y || (h - z).abs().max((k - z).abs()) > r * 0.34 {
+        if h <= world.water(x + d, y) || k <= world.water(x, y + d) || (h - z).abs().max((k - z).abs()) > r * 0.34 {
             return None;
         }
     }

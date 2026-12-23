@@ -172,6 +172,9 @@ impl MapView {
         for i in 0..sheet.discs.len() {
             disc(gpu, &v, sheet.discs[i]);
         }
+        for i in 0..sheet.streams.len() {
+            strip(gpu, &v, &sheet.streams[i], 1.3 * u, WATER);
+        }
         // the narrowest a road is drawn, pixels
         let thin = if self.zoom <= 1 { 2.2 } else { 1.5 } * u;
         for i in 0..sheet.houses.len() {

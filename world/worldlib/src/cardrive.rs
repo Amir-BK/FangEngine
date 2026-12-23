@@ -10,7 +10,6 @@ use fang::math::atan2;
 use worldgen::organic_rng::{js_cos, js_sin};
 
 use crate::carmodel::{AMBULANCE, POLICE, SPORTS, SUV, TRUCK};
-use crate::chunk::WATER_Y;
 use crate::flight::Flight;
 use crate::obstacle::{Obstacle, KIND_CAR};
 use crate::world::World;
@@ -329,7 +328,7 @@ fn sample(car: &CarState, k: usize) -> (f64, f64) {
 pub fn blocked(car: &CarState, world: &World, plane: Option<&Flight>, scratch: &mut Vec<Obstacle>) -> bool {
     for k in 0..9 {
         let p = sample(car, k);
-        if world.footing(p.0, p.1) < WATER_Y {
+        if world.footing(p.0, p.1) < world.water(p.0, p.1) {
             return true; // no car drives into a lake
         }
     }
@@ -421,7 +420,7 @@ pub fn ground_pose(world: &World, car: &CarState, wheel_x: f64, wheel_y: f64) ->
         let lx = if k < 2 { wheel_x } else { -wheel_x };
         let ly = if k % 2 == 0 { -wheel_y } else { wheel_y };
         let p = world_point(car, lx, ly);
-        h[k] = world.footing(p.0, p.1).max(WATER_Y);
+        h[k] = world.footing(p.0, p.1).max(world.water(p.0, p.1));
     }
     let z = (h[0] + h[1] + h[2] + h[3]) * 0.25;
     let pitch = atan2(((h[0] + h[1] - h[2] - h[3]) * 0.5) as f32, (2.0 * wheel_x) as f32);

@@ -79,7 +79,8 @@ What you run depends on the compiler that built it:
   zombies drawn as instances.
 - **A survival game** ([Survival](#survival)): search houses by day and hold out by night, with food, water, a bag, guns,
   doors that zombies beat down, sneaking, packs that call each other, public buildings to search, town squares, a 90 m sword memorial, and a map. It plays on an
-  island with beaches, cliffs and an ocean.
+  island with beaches, cliffs and an ocean, rolling land, lakes, rivers and bridges.
+- **Dress the character:** clothes, hair, a hat and a backpack, from the settings menu or the console (`outfit`, `pack`, `hat`).
 - **Sound without recordings:** motors, tyres, steps, weather, guns and voices are synthesised from short text files in `sounds/`,
   each heard from where it is ([docs/design/audio.md](docs/design/audio.md)).
 - **A world that can be edited:** trees, things and houses are taken away or placed on top of the seed, from a file, in the
@@ -306,7 +307,8 @@ Add `--headless` to run the windowed path without showing a window (for tests).
 Run `bash tools/run-worldvk.sh --window` for a window (`--gpu` selects the D3D12 driver in WSL), or
 run the `worldvk` binary through the bridge like the others. See `fangvk/README.md`.
 On Windows without WSLg: `bash tools/build-vk-win.sh` in the WSL distro cross-compiles `build/worldvk.exe` (rustc, its own Win32 window,
-the GPU's `vulkan-1.dll`), and `tools\fly.cmd` opens the flight demo in a window; click in it to capture the mouse, Esc releases it.
+the GPU's `vulkan-1.dll`), and `tools\fly.cmd` opens the flight demo in a window; click in it to capture the mouse, Esc releases it, Alt+Enter or F11 switches full screen.
+Hold Alt to look around without turning: the run, the aim and the flight stick stay, and the view comes back when you let go.
 See "Native Windows build" in `fangvk/README.md`.
 In a browser with WebGPU: `bash tools/wsl.sh tools/build-web.sh`, then `tools\web.cmd`, opens the launcher and plays every mode in the page
 (rustc for WebAssembly, the same renderer over WebGPU, not proved). See "In a browser" in `fangvk/README.md`.
@@ -437,7 +439,8 @@ biplane stands on the apron: walk up, press `F` to board, and fly.
   lots as the chunks hold them, airfields excepted), and a full-screen fragment shader marches
   a ray through that height field for every pixel, with sun shadows cast by the mountains (faded in
   outside the chunk view, where nothing casts them), the chunks' own ground patches near the join, a
-  little fine noise, the same fog as the chunks and a fade into the sky at 42 km. Unless
+  second, finer height map for the mountains within 2.6 km (7.5 m texels, `world/worldlib/src/fardetail.rs`:
+  60 m texels cut up to 19 m off a crest, which grew when its chunks came) with their strata, a little fine noise, the same fog as the chunks and a fade into the sky at 42 km. Unless
   `FANG_VK_SUN` says otherwise, the pass turns the sun down to 27 degrees above the horizon in the
   west-south-west, so that the ranges have a lit and a shaded side and cast shadows (with the pass
   off the light is the usual one). When the camera has moved an eighth of the map's width from its
@@ -590,7 +593,8 @@ life by script with three compilers' builds and compares the text. Whoever is sh
 prisons, laboratories, fire lookouts, water towers, a rare nuclear station and one sword memorial; towns have a square and a playground too; `FANG_CIVIC=1` shows them without the game, and
 `tools/check-civic.sh` finds and builds each kind. Island mode (`worldgen/src/island.rs`, 10 km radius by default, with up to six small islands round it) surrounds the map
 with bays, cliffs, beaches, lagoons and endless ocean, and gives it hills of up to 130 m (`worldgen/src/upland.rs`) and no desert (what would be desert is temperate country); `FANG_ISLAND_KM=k` resizes it, `FANG_ISLAND=0` brings back the endless continent and
-`FANG_ISLAND=1` turns it on outside survival. Design, keys and what is missing: [docs/design/survival.md](docs/design/survival.md).
+`FANG_ISLAND=1` turns it on outside survival. `FANG_RIVERS=1` (with `FANG_RELIEF=1`; `tools\survive.cmd`, `tools\play.cmd` and the browser set it, `FANG_RIVERS=0` after them takes it back)
+gives the island rolling land, lakes at their own height, rivers and bridges ([docs/design/rolling-land.md](docs/design/rolling-land.md)). Design, keys and what is missing: [docs/design/survival.md](docs/design/survival.md).
 
 ### Gamepad
 

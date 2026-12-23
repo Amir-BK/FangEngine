@@ -14,7 +14,7 @@ use worldgen::roads::{floor_div, town_at, Town, OMT_F, TOWN_REGION};
 use worldgen::terrain::{Cache, Ctx, STOREY};
 
 use crate::airfield;
-use crate::chunk::{build_with, surf, Chunk, LIFT_N};
+use crate::chunk::{build_with, surf, WATER_Y, Chunk, LIFT_N};
 use crate::doors::Doors;
 use crate::gfx::Pal;
 use crate::housechange::{self, HouseChange};
@@ -161,6 +161,7 @@ pub struct World {
     pub airfield: bool, // airfields (worldgen::airfield); FANG_AIRFIELD=0 turns them off
     pub relief: bool, // the mountain layer (worldgen::relief); FANG_RELIEF=1 turns it on (off by default)
     pub island: u32,  // island mode radius in game units (worldgen::island); 0 means off
+    pub rivers: bool, // the island's rivers (worldgen::islerivers); FANG_RIVERS=1 turns them on (off by default)
     pub built_detail: u32, // chunks built so far, by variant (counters for the hosts' reports)
     pub built_far: u32,
     pub epoch: u32, // goes up whenever every chunk is dropped: a copy of a chunk made under another number is of an older world
@@ -192,7 +193,7 @@ impl World {
         for _i in 0..(w * w) {
             slots.push(Chunk::empty());
         }
-        let mut world = World { seed: Seed::new(names), seed_idx: 0, live: 0, cache: Cache::new(), look: Look::new(), pal: Pal::new(), slots: slots, radius: R_DEFAULT, rmax: rm, w: w, detail: DETAIL_ALL, organic: false, collide: true, airfield: true, relief: false, island: 0, built_detail: 0, built_far: 0, epoch: 0, houses: false, plans: Vec::new(), doors: Doors::none(), eye_cx: 0, eye_cy: 0, plans_made: 0, interiors_built: 0, house_tris_built: 0, edits: Edits::none(), edits_stamp: 0, pieces_changed: 0, log: Vec::new(), house_log: Vec::new(), made: 0 };
+        let mut world = World { seed: Seed::new(names), seed_idx: 0, live: 0, cache: Cache::new(), look: Look::new(), pal: Pal::new(), slots: slots, radius: R_DEFAULT, rmax: rm, w: w, detail: DETAIL_ALL, organic: false, collide: true, airfield: true, relief: false, island: 0, rivers: false, built_detail: 0, built_far: 0, epoch: 0, houses: false, plans: Vec::new(), doors: Doors::none(), eye_cx: 0, eye_cy: 0, plans_made: 0, interiors_built: 0, house_tris_built: 0, edits: Edits::none(), edits_stamp: 0, pieces_changed: 0, log: Vec::new(), house_log: Vec::new(), made: 0 };
         world.cache.air.on = true;
         world
     }
@@ -208,6 +209,14 @@ impl World {
         c.towns.organic = self.organic;
         c.air.on = self.airfield;
         c
+    }
+
+    // A fresh cache that keeps the island's rivers, which are made again only if they are of another world.
+    fn renew_cache(&mut self) {
+        let kept = self.cache.isle.take();
+        self.cache = self.fresh_cache();
+        self.cache.isle = kept;
+        self.cache.ready_isle(&self.seed);
     }
 
     fn drop_all(&mut self) {
@@ -372,8 +381,9 @@ impl World {
         self.seed.civic = civic;
         self.seed.relief = self.relief;
         self.seed.island = self.island;
+        self.seed.rivers = self.rivers;
         self.seed_idx = idx;
-        self.cache = self.fresh_cache();
+        self.renew_cache();
         self.install_edits();
         self.doors.list.clear();
         self.drop_all();
@@ -384,6 +394,7 @@ impl World {
     pub fn set_organic(&mut self, on: bool) {
         self.organic = on;
         self.cache.towns.organic = on;
+        self.cache.ready_isle(&self.seed);
         self.install_edits();
         self.doors.list.clear();
         self.drop_all();
@@ -415,6 +426,7 @@ impl World {
     pub fn set_airfield(&mut self, on: bool) {
         self.airfield = on;
         self.cache.air.on = on;
+        self.cache.ready_isle(&self.seed);
         self.drop_all();
     }
 
@@ -423,7 +435,7 @@ impl World {
     pub fn set_relief(&mut self, on: bool) {
         self.relief = on;
         self.seed.relief = on;
-        self.cache = self.fresh_cache();
+        self.renew_cache();
         self.install_edits();
         self.drop_all();
     }
@@ -432,7 +444,18 @@ impl World {
     pub fn set_island(&mut self, radius: u32) {
         self.island = radius;
         self.seed.island = radius;
-        self.cache = self.fresh_cache();
+        self.renew_cache();
+        self.install_edits();
+        self.doors.list.clear();
+        self.drop_all();
+    }
+
+    // The island's rivers on or off (off: the world as it was without them); every chunk is dropped. They are made now if the world is
+    // an island with mountains, and again when it changes to another: a host that knows its world asks last.
+    pub fn set_rivers(&mut self, on: bool) {
+        self.rivers = on;
+        self.seed.rivers = on;
+        self.renew_cache(); // the land, its lakes and where the towns stand differ
         self.install_edits();
         self.doors.list.clear();
         self.drop_all();
@@ -1004,25 +1027,50 @@ impl World {
         }
     }
 
+    // The height of the water's surface at a point: that of the lake or river there, WATER_Y everywhere else. Where it is above `surface` there is
+    // water. (On land beside a lake or river it passes just under the ground.)
+    pub fn water(&self, gx: f64, gy: f64) -> f64 {
+        if !self.rivers {
+            return WATER_Y;
+        }
+        let cx = (gx / 1000.0).floor() as i32;
+        let cy = (gy / 1000.0).floor() as i32;
+        match self.get(cx, cy) {
+            Some(i) => surf(&self.slots[i].wn, gx - (cx as f64) * 1000.0, gy - (cy as f64) * 1000.0),
+            None => WATER_Y,
+        }
+    }
+
     // Height of what is drawn to stand on: the terrain mesh, or the road surface where there is one.
     pub fn footing(&self, gx: f64, gy: f64) -> f64 {
+        let (base, lift) = self.base(gx, gy);
+        base + lift
+    }
+
+    // The same in two parts: the terrain mesh (at a road on a bridge the mesh it is laid on), and how far a road surface stands above it.
+    pub fn base(&self, gx: f64, gy: f64) -> (f64, f64) {
         let cx = (gx / 1000.0).floor() as i32;
         let cy = (gy / 1000.0).floor() as i32;
         match self.get(cx, cy) {
             Some(i) => {
                 let c = &self.slots[i];
-                let lx = gx - (cx as f64) * 1000.0;
-                let ly = gy - (cy as f64) * 1000.0;
-                let mut h = surf(&c.hn, lx, ly);
-                if c.lift.len() == LIFT_N * LIFT_N {
-                    let n = LIFT_N as f64;
-                    let xi = ((lx * n / 1000.0) as usize).min(LIFT_N - 1);
-                    let yi = ((ly * n / 1000.0) as usize).min(LIFT_N - 1);
-                    h += c.lift[yi * LIFT_N + xi] as f64;
-                }
-                h
+                base_of(&c.hn, &c.rn, &c.lift, gx - (cx as f64) * 1000.0, gy - (cy as f64) * 1000.0)
             }
-            None => 0.0,
+            None => (0.0, 0.0),
         }
     }
+}
+
+// World::base in a chunk, at (lx, ly) of it.
+pub fn base_of(hn: &[f32; 121], rn: &[f32; 121], lift: &Vec<u8>, lx: f64, ly: f64) -> (f64, f64) {
+    if lift.len() == LIFT_N * LIFT_N {
+        let n = LIFT_N as f64;
+        let xi = ((lx * n / 1000.0) as usize).min(LIFT_N - 1);
+        let yi = ((ly * n / 1000.0) as usize).min(LIFT_N - 1);
+        let l = lift[yi * LIFT_N + xi];
+        if l > 0 {
+            return (surf(rn, lx, ly), l as f64);
+        }
+    }
+    (surf(hn, lx, ly), 0.0)
 }

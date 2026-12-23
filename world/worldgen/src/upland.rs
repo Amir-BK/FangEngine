@@ -24,7 +24,45 @@ const SPAWN_RAMP: f64 = 45000.0;
 const COAST_CLEAR: f64 = 12000.0;
 const COAST_RAMP: f64 = 60000.0;
 
+// The rolling land (only with `Seed::rivers`, whose lakes stand at levels of their own): gentle rises and hollows under everything on the main
+// island, the valley floors and the start too, which the uplands leave flat. Crest to crest some 500 m, 15 to 35 m from hollow to rise; the
+// shortest wave is two texels of the far map long from low to high. Lower round the start, none on the beaches.
+const ROLL: f64 = 1200.0;
+const ROLL_WAVE: f64 = 9500.0; // from a low to a high
+const ROLL_LESSER: f64 = 260.0;
+const ROLL_LESSER_WAVE: f64 = 4300.0;
+const ROLL_START: f64 = 0.7; // its share at the start
+const ROLL_SHORE: f64 = 2600.0; // from the shore, and the ramp behind it
+const ROLL_SHORE_RAMP: f64 = 15000.0;
+
+fn roll(seed: &Seed, x: f64, y: f64) -> f64 {
+    let shore = clamp01((island::main_dist(seed.sh, seed.island, x, y) - ROLL_SHORE) / ROLL_SHORE_RAMP);
+    if shore <= 0.0 {
+        return 0.0;
+    }
+    let sh = seed.sh;
+    let u = x + 5000.0 * vnoise_t(sh, 0x7f11, x, y, 17000.0);
+    let v = y + 5000.0 * vnoise_t(sh, 0x7f12, x, y, 17000.0);
+    let n = ROLL * vnoise_t(sh, 0x7f13, u, v, ROLL_WAVE) + ROLL_LESSER * vnoise_t(sh, 0x7f14, 0.8 * x + 0.6 * y, 0.8 * y - 0.6 * x, ROLL_LESSER_WAVE);
+    let wild = 0.5 + 0.7 * vnoise_t(sh, 0x7f15, x, y, 42000.0);
+    let near = ROLL_START + (1.0 - ROLL_START) * smooth(clamp01(((x * x + y * y).sqrt() - 5000.0) / 12000.0));
+    n * wild * near * smooth(shore)
+}
+
+// All the high ground at a point.
 pub fn height(seed: &Seed, x: f64, y: f64) -> f64 {
+    if seed.island == 0 || !seed.relief {
+        return 0.0;
+    }
+    let h = plateau(seed, x, y);
+    if seed.rivers {
+        return h + roll(seed, x, y);
+    }
+    h
+}
+
+// The uplands without the rolling land.
+pub fn plateau(seed: &Seed, x: f64, y: f64) -> f64 {
     if seed.island == 0 || !seed.relief {
         return 0.0;
     }
@@ -65,21 +103,28 @@ pub fn gentle(seed: &Seed, x: f64, y: f64, r: f64, most: f64) -> bool {
     s.abs() <= step && n.abs() <= step
 }
 
+// The same of the uplands alone: a town looks for its place by them, so that the rolling land moves no town.
+pub fn gentle_plateau(seed: &Seed, x: f64, y: f64, r: f64, most: f64) -> bool {
+    let mut s = *seed;
+    s.rivers = false;
+    gentle(&s, x, y, r, most)
+}
+
 // Is the ground within `r` of (x, y) all valley floor?
 pub fn is_floor(seed: &Seed, x: f64, y: f64, r: f64) -> bool {
     highest_round(seed, x, y, r) <= 0.0 && highest_round(seed, x, y, r * 0.75) <= 0.0 && highest_round(seed, x, y, r * 0.5) <= 0.0
 }
 
-// The highest upland at (x, y) and at eight points on the circle of radius `r` round it.
+// The highest upland (the rolling land not counted) at (x, y) and at eight points on the circle of radius `r` round it.
 pub fn highest_round(seed: &Seed, x: f64, y: f64, r: f64) -> f64 {
     if seed.island == 0 || !seed.relief {
         return 0.0;
     }
     let q = r * 0.7071;
     let ring = [[r, 0.0], [q, q], [0.0, r], [-q, q], [-r, 0.0], [-q, -q], [0.0, -r], [q, -q]];
-    let mut top = height(seed, x, y);
+    let mut top = plateau(seed, x, y);
     for p in ring {
-        top = top.max(height(seed, x + p[0], y + p[1]));
+        top = top.max(plateau(seed, x + p[0], y + p[1]));
     }
     top
 }

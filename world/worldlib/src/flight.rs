@@ -25,7 +25,8 @@ use flightlib::player::{Keys, Player, key_stick};
 use flightlib::units;
 use worldgen::airfield::{Airfield, HALF_LEN, HALF_WID};
 
-use crate::chunk::WATER_Y;
+use crate::character::{eased_back, wrap_angle};
+use crate::game::MOUSE_SENS;
 use crate::obstacle::Obstacle;
 use crate::world::World;
 
@@ -47,6 +48,11 @@ const ARRIVE_Z: f32 = -4.2;
 const DOOR_X: f32 = -2.7; // where it steps out (F): beside the door, behind the wing
 const DOOR_Z: f32 = 2.0;
 const LEAVE_KMH: f32 = 5.0; // F leaves the plane on the ground below this speed
+// What of the mouse moves the stick: none of it while freelook is held.
+fn stick_motion(input: &Input) -> (i32, i32) {
+    if input.alt() { (0, 0) } else { (input.mouse_dx(), input.mouse_dy()) }
+}
+
 const SWEEP_POINTS: [usize; 9] = [0, 1, 2, 3, 4, 5, 6, 8, 9]; // crash points swept against the obstacles (geom::CRASH_POINTS indices)
 const SWEEP_RADIUS: f64 = 10.0; // game units (30 cm)
 const NEAR_REFRESH: f64 = 3000.0; // the airfield under the plane is looked up again after this many game units
@@ -105,11 +111,11 @@ impl<'a> Ground for WorldGround<'a> {
     fn height(&self, x: f32, z: f32) -> f32 {
         let (gx, gy) = self.game(x, z);
         let f = self.world.footing(gx, gy);
-        (f.max(WATER_Y) / GU) as f32
+        (f.max(self.world.water(gx, gy)) / GU) as f32
     }
     fn surface(&self, x: f32, z: f32) -> Surface {
         let (gx, gy) = self.game(x, z);
-        if self.world.footing(gx, gy) < WATER_Y {
+        if self.world.footing(gx, gy) < self.world.water(gx, gy) {
             return Surface::Water;
         }
         if let Some(af) = self.near {
@@ -279,6 +285,9 @@ pub struct Flight {
     pub look: Quat, // the camera's orientation in the renderer's axes (with roll)
     pub cam_pitch: f32,
     pub cam_yaw: f32,
+    // freelook: the camera's turn (left +) and pitch (up +) off where it would look
+    free_yaw: f32,
+    free_pitch: f32,
     home_checked: bool,
     spawn: (f64, f64),
     near: Option<Airfield>,
@@ -314,6 +323,8 @@ impl Flight {
             look: Quat::IDENTITY,
             cam_pitch: 0.0,
             cam_yaw: 0.0,
+            free_yaw: 0.0,
+            free_pitch: 0.0,
             home_checked: false,
             spawn: (0.0, 0.0),
             near: None,
@@ -598,7 +609,8 @@ impl Flight {
                     self.ctl.assist = !self.ctl.assist;
                 }
                 self.stick.sensitivity = (1.0 / 90.0) * mouse_scale;
-                self.stick.feed(input.mouse_dx(), input.mouse_dy(), dt);
+                let (mx, my) = stick_motion(input);
+                self.stick.feed(mx, my, dt);
                 let axis = |a: bool, b: bool| -> f32 { (if a { 1.0 } else { 0.0 }) - (if b { 1.0 } else { 0.0 }) };
                 let pitch = clamp(self.stick.elevator() + 0.78 * axis(input.down(), input.up()), -1.0, 1.0);
                 let roll = clamp(self.stick.aileron() + 0.80 * axis(input.right(), input.left()), -1.0, 1.0);
@@ -639,6 +651,39 @@ impl Flight {
         }
         self.tgt = tgt;
         self.up = up;
+        self.freelook(input, mouse_scale);
+    }
+
+    // Alt held: the mouse looks around. Outside the camera goes around the aircraft; from the cockpit, and from where the fly-by
+    // camera stands, it turns on the spot.
+    fn freelook(&mut self, input: &Input, mouse_scale: f32) {
+        if input.alt() {
+            let sens = MOUSE_SENS * mouse_scale;
+            self.free_yaw = wrap_angle(self.free_yaw - (input.mouse_dx() as f32) * sens);
+            self.free_pitch = (self.free_pitch - (input.mouse_dy() as f32) * sens).max(-1.2).min(1.2);
+        } else {
+            self.free_yaw = eased_back(self.free_yaw, input.dt);
+            self.free_pitch = eased_back(self.free_pitch, input.dt);
+        }
+        if self.free_yaw == 0.0 && self.free_pitch == 0.0 {
+            return;
+        }
+        let up = self.up.normalized();
+        let turn = Quat::from_axis_angle(up, self.free_yaw);
+        let across = turn.rotate((self.tgt - self.eye).cross(up));
+        if across.length_sq() < 1.0e-6 {
+            return;
+        }
+        let tip = Quat::from_axis_angle(across.normalized(), self.free_pitch);
+        let rot = |v: Vec3| tip.rotate(turn.rotate(v));
+        if self.cam_kind == CameraKind::Chase {
+            let at = self.plane.drawn_pos();
+            self.eye = at + rot(self.eye - at);
+            self.tgt = at + rot(self.tgt - at);
+            self.up = rot(self.up);
+        } else {
+            self.tgt = self.eye + rot(self.tgt - self.eye);
+        }
     }
 
     // The keys and the mouse as controls (as in world/flightview): the stick and the pedal keys here, the lever, the brakes and the
@@ -658,7 +703,8 @@ impl Flight {
             };
         }
         self.stick.sensitivity = (1.0 / 90.0) * mouse_scale;
-        self.stick.feed(input.mouse_dx(), input.mouse_dy(), dt);
+        let (mx, my) = stick_motion(input);
+        self.stick.feed(mx, my, dt);
         // down pulls, up pushes, left and right roll
         let (e, a) = key_stick(self.stick.elevator(), self.stick.aileron(), input.down(), input.up(), input.right(), input.left());
         let mut ru = 0.0;
@@ -763,7 +809,7 @@ impl Flight {
                 ez = pz + dz * t;
             }
         }
-        let g = world.footing(ex, ey).max(WATER_Y);
+        let g = world.footing(ex, ey).max(world.water(ex, ey));
         if ez < g + GU {
             ez = g + GU;
         }

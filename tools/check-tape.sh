@@ -14,7 +14,7 @@ verdict() { if [ "$1" = 0 ]; then echo "PASS tape: $2"; else echo "FAIL tape: $2
 # record NAME FRAMES SCRIPT [NAME=value ...]: the clock is the real one, so no two recordings are alike
 record() {
   local n=$1 frames=$2 script=$3; shift 3
-  env FANG_VK_HEADLESS=1 FANG_VK_VSYNC=0 FANG_VK_FPS=75 FANG_SURVIVAL=1 FANG_VK_LOOK=1 FANG_VK_CLOUDS=1 FANG_CARS=1 FANG_HOUSES=1 FANG_RELIEF=1 FANG_VK_FAR=1 FANG_VK_TREES=1 \
+  env FANG_VK_HEADLESS=1 FANG_VK_VSYNC=0 FANG_VK_FPS=75 FANG_SURVIVAL=1 FANG_VK_LOOK=1 FANG_VK_CLOUDS=1 FANG_CARS=1 FANG_HOUSES=1 FANG_RELIEF=1 FANG_RIVERS=1 FANG_VK_FAR=1 FANG_VK_TREES=1 \
     FANG_VK_FRAMES=$frames FANG_VK_SCRIPT="$script" FANG_TAPE=$D/$n.tape "$@" ./build/worldvk.exe --window > $D/$n.record.log 2>&1
 }
 I=8589934592; E=1024; F=65536; ESC=32768; R=262144
@@ -34,10 +34,11 @@ wait
 # houses while playing: typed, then by clicks in edit mode (a large one put down, picked up, moved; what is aimed at removed; both taken back);
 # and typed before them, a room of a house near the player: its ground floor emptied and a sofa placed there
 HOUSES="[[200,0],[1,0,0,20],[10,0],[1,512],[2,0],[1,0,0,0,1],[8,0],[1,0,0,0,2],[6,0],[1,0,0,0,1],[6,0],[1,0,240,0],[8,0],[1,0,0,0,1],[8,0],[1,0,240,0],[8,0],[1,0,0,0,2],[8,0],[1,2199023255552],[6,0],[1,2199023255552],[6,0],[1,1099511627776],[4,0],[100,4],[60,0]]"
-record houses 470 "$HOUSES" "FANG_CMD=tp town; time 13:00; edit; at 440; save $D/houses.txt" FANG_VK_SIZE=1280x720 FANG_VK_TYPE='`place house small 700 -1200|remove house 2340 -1894|undo|remove furniture 955 -552.3 floor 1|place sofa 1139 -561 floor 1|`' &
+# (both on the land without rivers: the clicks and the typed places are houses of that land)
+record houses 470 "$HOUSES" FANG_RIVERS=0 "FANG_CMD=tp town; time 13:00; edit; at 440; save $D/houses.txt" FANG_VK_SIZE=1280x720 FANG_VK_TYPE='`place house small 700 -1200|remove house 2340 -1894|undo|remove furniture 955 -552.3 floor 1|place sofa 1139 -561 floor 1|`' &
 # (beside it, without survival, the eye in a room: the dining table picked up by a click and put down further right)
 ROOM="[[200,0],[1,0,-54,-76],[8,0],[1,0,0,0,1],[6,0],[1,0,150,70],[8,0],[1,0,0,0,1],[8,0],[75,0]]"
-record room 310 "$ROOM" FANG_SURVIVAL=0 FANG_VK_START=1110,-748,62,180,-22 "FANG_CMD=edit; at 280; save $D/room.txt" FANG_VK_SIZE=1280x720 &
+record room 310 "$ROOM" FANG_SURVIVAL=0 FANG_RIVERS=0 FANG_VK_START=1110,-748,62,180,-22 "FANG_CMD=edit; at 280; save $D/room.txt" FANG_VK_SIZE=1280x720 &
 wait
 rm -f $D/room.txt.recorded; [ -f $D/room.txt ] && mv $D/room.txt $D/room.txt.recorded
 rm -f $D/houses.txt.recorded; [ -f $D/houses.txt ] && mv $D/houses.txt $D/houses.txt.recorded
