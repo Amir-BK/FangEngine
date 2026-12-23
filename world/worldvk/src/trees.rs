@@ -54,7 +54,7 @@ use fang::color::Color;
 use fang::math::{cos, sin, Vec3, PI};
 use fangvk::gpu::{Gpu, MeshId};
 use fangvk::mesh::{TreeInstance, Vertex};
-use worldlib::farforest::{band_for, build_tile, lakes_ready, tile_is_covered, tile_ready, TreeInst, PLAN_BAND, SPAN_GU, TILE_CHUNKS, TILE_GU};
+use worldlib::farforest::{band_for, build_tile, lakes_ready, tile_is_covered, tile_is_within, tile_ready, TreeInst, PLAN_BAND, SPAN_GU, TILE_CHUNKS, TILE_GU};
 use worldlib::farhouses;
 use worldlib::farroads;
 use worldlib::farmap::Layer;
@@ -122,6 +122,7 @@ pub struct TreeField {
     scan_x: f64,                  // where, and the tile, chunk and ring it was for
     scan_y: f64,
     scan_at: (i32, i32, i32, i32, i32, i32),
+    inner: i32, // branching trees: no stand-in is seen nearer than this (steps of 5 renderer units), -1 for the plain trees' ring
     held: Vec<(f64, usize, i32, i32, i32)>, // wanted tiles that wait for their airfields or plans in this frame
     sh: u32,
     relief: bool,
@@ -227,12 +228,10 @@ impl TreeField {
         let mut near_verts = 0u32;
         let mut far_verts = 0u32;
         let shape = if kind == 0 {
-            let mut v = tree_shape(game);
+            let forest = game.world.pal.forest;
+            let mut v = if forest { forest_shape(SIDES, &[0, 1, 2, 3], true) } else { tree_shape() };
             near_verts = v.len() as u32;
-            let mut far = far_tree_shape();
-            if game.world.pal.forest {
-                with_round(&mut far, 3);
-            }
+            let far = if forest { forest_shape(3, &[0, 1, 3], false) } else { far_tree_shape() };
             far_verts = far.len() as u32;
             for k in 0..far.len() {
                 v.push(far[k]);
@@ -297,6 +296,7 @@ impl TreeField {
             scan_x: 0.0,
             scan_y: 0.0,
             scan_at: (0, 0, 0, 0, 0, 0),
+            inner: -1,
             held: Vec::new(),
             sh: 0,
             relief: false,
@@ -407,7 +407,7 @@ impl TreeField {
 
     // Between frames, before begin_frame: drops what is out of range, builds the nearest wanted tiles (a count a frame). `layer` is the far
     // map in use; `fill` is true while the host is filling the view; `may_make` is the frame's one airfield step or town plan (see the header).
-    pub fn update(&mut self, gpu: &mut Gpu, game: &mut Game, layer: &Layer, fill: bool, may_make: &mut bool) {
+    pub fn update(&mut self, gpu: &mut Gpu, game: &mut Game, layer: &Layer, edge: Option<Edge>, fill: bool, may_make: &mut bool) {
         let t0 = Instant::now();
         self.frames += 1;
         let seed = game.world.seed;
@@ -438,7 +438,15 @@ impl TreeField {
         let ctx = (px / TILE_GU).floor() as i32;
         let cty = (py / TILE_GU).floor() as i32;
         let (rad, d2) = self.ring_of(game);
-        let at = (ctx, cty, game.ccx, game.ccy, rad, d2);
+        if let Some(e) = edge {
+            gpu.trees_edge(e.end, e.wide, e.shift);
+        }
+        // up to where no stand-in of the branching trees is seen, in steps
+        self.inner = match edge {
+            Some(e) => ((((e.end - e.wide) / 5.0).floor() - 1.0) as i32).max(0),
+            None => -1,
+        };
+        let at = (ctx, cty, game.ccx, game.ccy, rad, if self.inner >= 0 { self.inner } else { d2 });
         let (at_ctx, at_cty, at_ccx, at_ccy, at_rad, at_d2) = self.scan_at;
         if !self.scanned
             || at_ctx != ctx
@@ -446,7 +454,7 @@ impl TreeField {
             || at_ccx != game.ccx
             || at_ccy != game.ccy
             || at_rad != rad
-            || at_d2 != d2
+            || at_d2 != at.5
             || (px - self.scan_x).abs() > SCAN_STEP
             || (py - self.scan_y).abs() > SCAN_STEP
         {
@@ -569,7 +577,14 @@ impl TreeField {
                 let my = ((ty as f64) + 0.5) * TILE_GU - py;
                 let dist = (mx * mx + my * my).sqrt();
                 let t = self.tiles[s];
-                let wanted = dist - half_diag < self.radius && (self.kind != 0 || !tile_is_covered(tx, ty, game.ccx, game.ccy, rad, d2));
+                let covered = if self.kind != 0 {
+                    false
+                } else if self.inner >= 0 {
+                    tile_is_within(tx, ty, px, py, (self.inner as f64) * 500.0 - SCAN_STEP)
+                } else {
+                    tile_is_covered(tx, ty, game.ccx, game.ccy, rad, d2)
+                };
+                let wanted = dist - half_diag < self.radius && !covered;
                 if !wanted {
                     if t.live && t.tx == tx && t.ty == ty {
                         self.release(gpu, s);
@@ -881,16 +896,60 @@ fn built_square(game: &Game) -> i32 {
     miss - 1
 }
 
+// Where the forest's real trees end (docs/design/forest.md): `end` from the camera along the ground, in renderer units, with the last ring
+// of `wide` in which they give way to the stand-ins. All of it lies over chunks that are built, so a chunk comes and goes unseen: `end`
+// is the way to the nearest missing one. It falls with that at once, and rises only slowly when a late chunk has come.
+#[derive(Clone, Copy)]
+pub struct Edge {
+    pub end: f32,
+    pub wide: f32,
+    spare: f32, // so much less of `end` while measuring, room for the shift
+    pub shift: f32, // 0, or FANG_VK_FOREST_SHIFT: distances are taken from so many units north of the camera, to see what they alone change
+}
+
+const EDGE_SHARE: f32 = 0.22; // the ring's width as a share of `end`
+const EDGE_WIDEST: f32 = 46.0;
+const EDGE_RISE: f32 = 0.3; // units a frame, at the least
+
+impl Edge {
+    pub fn new() -> Edge {
+        let (shift, spare) = match std::env::var("FANG_VK_FOREST_SHIFT") {
+            Ok(v) => (v.trim().parse::<f32>().unwrap_or(0.0).max(-20.0).min(20.0), 20.0),
+            Err(_) => (0.0, 0.0),
+        };
+        Edge { end: 0.0, wide: 1.0, spare: spare, shift: shift }
+    }
+
+    // The next frame's; `fill`: the host builds the whole view at once.
+    pub fn follow(&mut self, game: &Game, fill: bool) {
+        let rad = game.world.radius;
+        let (x, z) = (game.cam_pos.x, game.cam_pos.z);
+        let gap = |lo: f32, v: f32| (lo - v).max(v - lo - 10.0).max(0.0);
+        let mut free = (rad as f32) * 10.0 - self.spare;
+        for dy in -rad..(rad + 1) {
+            for dx in -rad..(rad + 1) {
+                if !game.world.has(game.ccx + dx, game.ccy + dy) {
+                    let (a, b) = (gap((dx * 10) as f32, x), gap((dy * 10) as f32, z));
+                    free = free.min((a * a + b * b).sqrt());
+                }
+            }
+        }
+        if fill || free <= self.end {
+            self.end = free;
+        } else {
+            self.end = free.min(self.end + EDGE_RISE.max(0.04 * (free - self.end)));
+        }
+        self.wide = (EDGE_SHARE * self.end).min(EDGE_WIDEST).max(1.0);
+    }
+}
+
 // The one shape every stand-in is drawn as, in the units tree.vert expects: crown radius 1 across and height 1 up, the foot at 0. Two
 // flat cones (a pine's layers, as scatter.rs's far_pine) of five sides, shaded grey so that the instance's colour tints it, the lower one
 // a little darker: ten triangles with their own face normals. Winding is made to face outwards by the faces' own normals.
-fn tree_shape(game: &Game) -> Vec<Vertex> {
+fn tree_shape() -> Vec<Vertex> {
     let mut v: Vec<Vertex> = Vec::new();
     cone(&mut v, 0.12, 0.9, 0.72, Color::rgb(214, 214, 214));
     cone(&mut v, 0.45, 0.6, 0.97, Color::rgb(255, 255, 255));
-    if game.world.pal.forest {
-        with_round(&mut v, SIDES);
-    }
     v
 }
 
@@ -913,30 +972,45 @@ fn far_tree_shape() -> Vec<Vertex> {
     v
 }
 
-// Of the branching trees' stand-ins (Pal::forest): marks the shape so far as the pines' and adds the round crown of the broadleaf trees
-// (tree.vert draws one of the two): a ring at a third of the height, a wider one above it and a blunt top, lit as the round thing it
-// stands for.
-fn with_round(v: &mut Vec<Vertex>, sides: usize) {
-    for q in v.iter_mut() {
-        q.color[3] = 1;
-    }
-    let rings = [(0.24f32, 0.62f32, 176u8), (0.60, 1.0, 226), (0.90, 0.52, 255)];
-    let at = |k: usize, i: usize| {
-        let a = 2.0 * PI * ((i % sides) as f32 + 0.5 * ((k % 2) as f32)) / (sides as f32);
-        let (y, r, g) = rings[k];
-        let n = Vec3::new(cos(a) * r, (y - 0.42) * 2.0, sin(a) * r).normalized();
-        Vertex { pos: [r * cos(a), y, r * sin(a)], normal: [snorm(n.x), snorm(n.y), snorm(n.z), 0], color: [g, g, g, 2] }
+// The branching trees' stand-in (Pal::forest): rings of `sides` corners, the numbers of the outline's rings in `rings`, closed by a top, and
+// a trunk of three sides. What the corners are is worked out in tree_forest.glsl from the numbers here: the ring in the red, how far the
+// outline goes out there in the green (so that no crown is turned on a lathe), a trunk in the blue; alpha 0 tells the shape from the plain
+// one. The positions are a round crown's, for the plain shader (a frame that measures distances).
+fn forest_shape(sides: usize, rings: &[usize], trunk: bool) -> Vec<Vertex> {
+    let mut v: Vec<Vertex> = Vec::new();
+    let high = [0.30f32, 0.50, 0.75, 0.92, 1.0];
+    let wide = [0.6f32, 1.0, 0.9, 0.5, 0.0];
+    let at = |ring: usize, i: usize| {
+        let i = i % sides;
+        let a = 2.0 * PI * ((i as f32) + 0.5 * ((ring % 2) as f32)) / (sides as f32);
+        let lump = ((i * 97 + ring * 61 + i * ring * 37) % 256) as u8;
+        Vertex { pos: [wide[ring] * cos(a), high[ring], wide[ring] * sin(a)], normal: [snorm(cos(a)), 0, snorm(sin(a)), 0], color: [ring as u8, lump, 0, 0] }
     };
-    let top = Vertex { pos: [0.0, 1.0, 0.0], normal: [0, 127, 0, 0], color: [255, 255, 255, 2] };
-    for i in 0..sides {
-        for k in 0..2 {
-            // the rings are half a step apart: which corner of the one lies between two of the other
-            let (up, down) = if k == 0 { (i, i + 1) } else { (i + 1, i) };
-            outward(v, at(k, i), at(k, i + 1), at(k + 1, up));
-            outward(v, at(k + 1, i), at(k + 1, i + 1), at(k, down));
+    for k in 0..rings.len() {
+        for i in 0..sides {
+            let r = rings[k];
+            if k + 1 == rings.len() {
+                outward(&mut v, at(r, i), at(r, i + 1), at(4, i));
+                continue;
+            }
+            // odd rings are turned by half a step: which corner of the one lies between two of the other
+            let q = rings[k + 1];
+            let (up, down) = if r % 2 == q % 2 { (i, i + 1) } else if r % 2 == 0 { (i, i + 1) } else { (i + 1, i) };
+            outward(&mut v, at(r, i), at(r, i + 1), at(q, up));
+            outward(&mut v, at(q, i), at(q, i + 1), at(r, down));
         }
-        outward(v, at(2, i), at(2, i + 1), top);
     }
+    if trunk {
+        let foot = |ring: usize, i: usize| {
+            let a = 2.0 * PI * ((i % 3) as f32) / 3.0;
+            Vertex { pos: [0.05 * cos(a), 0.3 * (ring as f32), 0.05 * sin(a)], normal: [snorm(cos(a)), 0, snorm(sin(a)), 0], color: [ring as u8, 0, 255, 0] }
+        };
+        for i in 0..3 {
+            outward(&mut v, foot(0, i), foot(0, i + 1), foot(1, i));
+            outward(&mut v, foot(1, i), foot(1, i + 1), foot(0, i + 1));
+        }
+    }
+    v
 }
 
 // A triangle wound to face away from the shape's axis.

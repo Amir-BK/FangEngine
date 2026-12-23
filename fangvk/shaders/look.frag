@@ -44,6 +44,7 @@ const int GRASS = 18;
 const int LEAF = 19;
 const int CROWN = 30; // the leaves of the branching trees (grove.vert gives them this number)
 const int FARCROWN = 31; // a branching tree's stand-in beyond the chunks (tree.vert)
+const float FAR_SUN = 0.62; // of the sun reaches the leaves of a crown, on average
 const int CARPAINT = 23;
 const int CARGLASS = 24;
 const int TAILLAMP = 25;
@@ -195,6 +196,7 @@ void main() {
     float wrap = 0.0;   // light that goes round (leaves)
     float through = 0.0; // light that comes through from behind (leaves and blades against the sun)
     float inner = 0.0; // light scattered inside a crown
+    float shaded = 1.0; // of the sunlight that the shadow maps let through
     // along the wall (horizontal) and up it, or across a roof and down its slope
     vec2 flat_n = length(n.xz) > 0.02 ? normalize(n.xz) : vec2(1.0, 0.0);
     float along = dot(w.xz, vec2(-flat_n.y, flat_n.x));
@@ -371,6 +373,8 @@ void main() {
         wrap = 0.60;
         through = 0.30;
         inner = 0.75;
+        // a crown shades itself: the leaves near by do so in the shadow maps, the stand-in's smooth faces have to be told
+        shaded = mat == FARCROWN ? FAR_SUN : 1.0;
     } else if (mat == WOOD) {
         float k = floor(along / 0.09);
         float f = fract(along / 0.09);
@@ -378,7 +382,10 @@ void main() {
         col *= 1.0 + s * (0.18 * (lk_hash(ivec2(int(k), 3)) - 0.5) - 0.5 * smoothstep(0.90, 0.98, f));
         col *= 0.86 + 0.28 * lk_noise(vec2(along * 8.0, up), 2.0);
     } else if (mat == BARK) {
-        col *= 0.70 + 0.55 * lk_noise(vec2(along * 6.0, up), 4.0);
+        float birch = smoothstep(0.30, 0.45, min(col.r, col.b)); // the only bark that is near white: smooth, with dark dashes across it
+        float round_it = atan(n.z, n.x); // (`along` runs wild where the normal turns with the trunk)
+        float dash = 0.65 * lk_noise(vec2(round_it * 1.1 + w.x, w.y * 40.0), 1.0) + 0.35 * lk_noise(vec2(round_it * 0.6 + w.z, w.y * 5.0), 1.0);
+        col *= mix(0.70 + 0.55 * lk_noise(vec2(along * 6.0, up), 4.0), 1.0 - 0.80 * smoothstep(0.66, 0.74, dash) * seen(0.03, pixel), birch);
     } else if (mat == ROCK) {
         vec2 q = vec2(w.x + 0.8 * w.y, w.z + 0.5 * w.y);
         float a = lk_noise(q, 4.0);
@@ -438,7 +445,7 @@ void main() {
     float diff = clamp((nl + wrap) / (1.0 + wrap), 0.0, 1.0);
     float sun = 0.0;
     if (diff > 0.0) {
-        sun = sun_shadow(pos, gn, clamp(dot(gn, l), 0.0, 1.0)) * lk_cloud_shade(w, l);
+        sun = shaded * sun_shadow(pos, gn, clamp(dot(gn, l), 0.0, 1.0)) * lk_cloud_shade(w, l);
 #ifdef LK_TIME
         sun = nt_sun(sun, w, l, indoor);
 #endif

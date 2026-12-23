@@ -39,14 +39,13 @@ use worldgen::organic::{lot_pad, rpad_distance, town_gates, OGate};
 use worldgen::relief;
 use worldgen::roads::{build_lattice, dir_x, dir_y, floor_div, lot_at, organic_radius, region_of, town_at, Lattice, Lot, Town, TownCache, FOOTPRINT_EXTRA, OMT, OMT_F};
 use worldgen::terrain::{altitude_at, hills_raw, pad_distance, rect_distance, spawn_mask, Cache, BANK, FLAT_ROAD, FLAT_WATER, GUARD, HILL_CAP, NODE, REACH, TOUCH_BANK};
-use worldgen::trees::{TreeStyle, PINE};
+use worldgen::trees::PINE;
 use worldgen::water::{depth, Field};
 use worldgen::zones::{chunk_biome, forest_chunk, lake_with, lakes_near, spot_biome, zone_factor, zone_for_chunk, Lobes, REGION, ZONE_FOREST, ZONE_LAKE, ZONE_PLAIN};
 
 use crate::chunk::{surf, WATER_Y};
 use crate::farmap::Layer;
 use crate::gfx::Pal;
-use crate::eztree;
 use crate::grove;
 use crate::scatter::{cactus_chance, cactus_height, CACTUS_MOST, far_colour, may_stand, placed_cell, placed_tree, spot_of, steep_at, too_wet, tree_line, ROAD_CLEAR, STAND_IN_LIFT};
 
@@ -224,24 +223,27 @@ fn stand_in(x: f64, y: f64, ox: f64, oy: f64, ground: f64, height: f64, ratio: f
     }
 }
 
-// The stand-in of a branching tree (grove.rs), `th` high as drawn. Where the band asks for a bigger one it grows wider, and higher only by
-// the root of that and up to what the record can say: such trees nearly touch, so it is the ground between them that has to be covered.
-fn tall_stand_in(x: f64, y: f64, ox: f64, oy: f64, ground: f64, th: f64, scale: f64, ts: &TreeStyle, swamp: bool, col: Color, turn_roll: f64) -> TreeInst {
-    let height = (th * scale.sqrt()).min(grove::TALLEST);
-    let radius = eztree::CROWN_R[grove::species_of(ts, swamp)] * grove::spread_of(ts, swamp) * th * scale;
-    let mut t = stand_in(x, y, ox, oy, ground, height, (radius / height).min(0.6), col, turn_roll);
-    // the lowest two bits of the turn: a pine (0) or a round crown (1), see tree.vert
-    t.w = (t.w & 0xfcff) | if grove::species_of(ts, swamp) == eztree::PINE { 0 } else { 256 };
+// The stand-in of a branching tree (grove.rs), `th` high as drawn. tree.vert has the outlines of the species and thins the forest out itself,
+// tree by tree as the distance grows and the others wider for it, so a record is the same whatever band its tile was built for; a band only
+// leaves out the trees that are gone at every distance it is for. `rank` (0 to 1) says how early the tree goes. The fourth number, from
+// the top: turn 3 bits, species 3 (CACTUS: a saguaro), the rank's low 2, how wide it is for its species 4 (0.80 to 1.25), the rank's high 4.
+fn tall_stand_in(x: f64, y: f64, ox: f64, oy: f64, ground: f64, th: f64, spread: f64, kind: usize, rank: f64, col: Color, turn_roll: f64) -> TreeInst {
+    let mut t = stand_in(x, y, ox, oy, ground, th.min(grove::TALLEST), 0.0, col, 0.0);
+    let turn = ((turn_roll * 8.0) as u16).min(7);
+    let wide = ((spread - 0.80) / 0.03 + 0.5).max(0.0).min(15.0) as u16;
+    let early = ((rank * 64.0) as u16).min(63);
+    t.w = (turn << 13) | ((kind as u16) << 10) | ((early & 3) << 8) | (wide << 4) | (early >> 2);
     t
 }
 
-// The stand-in of a saguaro. Among branching trees the second bit of the turn says that it is none of them.
-fn cactus_stand_in(pal: &Pal, x: f64, y: f64, ox: f64, oy: f64, ground: f64, height: f64, ratio: f64, turn_roll: f64) -> TreeInst {
-    let mut t = stand_in(x, y, ox, oy, ground, height, ratio, pal.saguaro, turn_roll);
+const CACTUS: usize = 7; // the species number of a saguaro among them
+
+// The stand-in of a saguaro `height` high, `scale` times that in its band (branching trees around it: tree.vert does that).
+fn cactus_stand_in(pal: &Pal, x: f64, y: f64, ox: f64, oy: f64, ground: f64, height: f64, scale: f64, ratio: f64, rank: f64, turn_roll: f64) -> TreeInst {
     if pal.forest {
-        t.w = (t.w & 0xfcff) | 512;
+        return tall_stand_in(x, y, ox, oy, ground, height, 1.0, CACTUS, rank, pal.saguaro, turn_roll);
     }
-    t
+    stand_in(x, y, ox, oy, ground, height * scale, ratio, pal.saguaro, turn_roll)
 }
 
 // The trees an edit file places in the tile (by their own place alone), thinned and enlarged by the band as the others are, by a hash of
@@ -268,7 +270,7 @@ fn placed(seed: &Seed, cache: &mut Cache, layer: &Layer, pal: &Pal, tx: i32, ty:
         };
         if cactus {
             let ch = cactus_height(gx, gy) * p.size;
-            out.push(cactus_stand_in(pal, p.x, p.y, ox, oy, g.h, ch * scale, CACTUS_R * p.size / ch, roll(gx, gy, 29)));
+            out.push(cactus_stand_in(pal, p.x, p.y, ox, oy, g.h, ch, scale, CACTUS_R * p.size / ch, roll(gx, gy, 63), roll(gx, gy, 29)));
             continue;
         }
         // a forest's trees are taller: the chunk's own rule in band 0, by the far map's water beyond
@@ -289,14 +291,16 @@ fn placed(seed: &Seed, cache: &mut Cache, layer: &Layer, pal: &Pal, tx: i32, ty:
         };
         let hs = if forest { 1.45 } else { 1.0 };
         let (ts, swamp, _, _, _) = placed_tree(p.variant, p.x, p.y, hs, p.size);
-        let ts = grove::raised(pal, ts, p.x, p.y, hs);
+        let kind = grove::placed_species(p.variant, p.x, p.y);
+        let ts = grove::raised(pal, ts, p.x, p.y, hs, kind);
         let th = if swamp { ts.height * 1.15 } else { ts.height };
         let pine = ts.kind == PINE && !swamp;
         let ratio = if pine { ts.canopy_r / ts.height } else { 0.4 };
         let lift = if pine { 1.0 } else { STAND_IN_LIFT };
         let col = far_colour(pal, ts.kind, swamp, ts.tint * lift);
         if pal.forest {
-            out.push(tall_stand_in(p.x, p.y, ox, oy, g.h, th, scale, &ts, swamp, col, roll(gx, gy, 29)));
+            let col = grove::crown_colour(pal, &ts, kind, gx, gy);
+            out.push(tall_stand_in(p.x, p.y, ox, oy, g.h, th, grove::spread_of(&ts), kind, roll(gx, gy, 63), col, roll(gx, gy, 29)));
         } else {
             out.push(stand_in(p.x, p.y, ox, oy, g.h, th * scale, ratio, col, roll(gx, gy, 29)));
         }
@@ -412,7 +416,8 @@ fn generated(seed: &Seed, cache: &mut Cache, layer: &Layer, pal: &Pal, tx: i32, 
             let chunk = ((jj / 5) * TILE_CHUNKS + ii / 5) as usize;
             let in_forest = forest[chunk];
             // a tree, or in the desert a saguaro (one of the two is 0)
-            if rt >= (grove::chance(pal, in_forest, bi) + cactus_chance(bi, x, y)) * keep_b {
+            let p = grove::chance(pal, in_forest, bi) + cactus_chance(bi, x, y);
+            if rt >= p * keep_b {
                 continue;
             }
             // off the roads and the pads, and (with `clear_air`, as the chunks keep) away from a runway, an apron and the airfield's track
@@ -450,7 +455,9 @@ fn generated(seed: &Seed, cache: &mut Cache, layer: &Layer, pal: &Pal, tx: i32, 
                 }
             }
             let hs = if in_forest { 1.45 } else { 1.0 };
-            let ts = grove::lowered(pal, grove::style(pal, x, y, hs), &air, x, y);
+            // (beyond band 0 no lake is gathered: an alder on a shore is another tree there, too far off to tell)
+            let kind = if pal.forest { grove::species(seed, in_forest, bi, ground.lake_depth(x, y), x, y) } else { 0 };
+            let ts = grove::lowered(pal, grove::style(pal, x, y, hs, kind), &air, x, y);
             let swamp = bi == SWAMP;
             let mut height = ts.height * scale;
             if swamp {
@@ -461,18 +468,19 @@ fn generated(seed: &Seed, cache: &mut Cache, layer: &Layer, pal: &Pal, tx: i32, 
             let col = far_colour(pal, ts.kind, swamp, ts.tint * lift);
             if bi == DESERT {
                 let ch = cactus_height(gx, gy);
-                height = ch * scale;
+                height = ch;
                 ratio = CACTUS_R / ch;
             }
             if gone.gone(edits::TREE, x, y) {
                 continue;
             }
             if bi == DESERT {
-                out.push(cactus_stand_in(pal, x, y, ox, oy, g.h, height, ratio, roll(gx, gy, 29)));
+                out.push(cactus_stand_in(pal, x, y, ox, oy, g.h, height, scale, ratio, rt / p, roll(gx, gy, 29)));
                 continue;
             }
             if pal.forest {
-                out.push(tall_stand_in(x, y, ox, oy, g.h, height / scale, scale, &ts, swamp, col, roll(gx, gy, 29)));
+                let col = grove::crown_colour(pal, &ts, kind, gx, gy);
+                out.push(tall_stand_in(x, y, ox, oy, g.h, height / scale, grove::spread_of(&ts), kind, rt / p, col, roll(gx, gy, 29)));
                 continue;
             }
             out.push(stand_in(x, y, ox, oy, g.h, height, ratio, col, roll(gx, gy, 29)));
@@ -929,4 +937,12 @@ pub fn tile_is_covered(tx: i32, ty: i32, ccx: i32, ccy: i32, rad: i32, d2: i32) 
         }
     }
     true
+}
+
+// The same for the branching trees, whose stand-ins fade in with the distance (worldvk's trees.rs): does nothing of the tile lie `from` game
+// units or more from the camera at (px, py)?
+pub fn tile_is_within(tx: i32, ty: i32, px: f64, py: f64, from: f64) -> bool {
+    let x = (((tx as f64) + 0.5) * TILE_GU - px).abs() + 0.5 * TILE_GU;
+    let y = (((ty as f64) + 0.5) * TILE_GU - py).abs() + 0.5 * TILE_GU;
+    x * x + y * y < from * from
 }

@@ -16,6 +16,8 @@ use worldlib::eztree::{self, Vert, BARKS, LEAF_REACH, SPECIES, VARIANTS};
 use worldlib::game::Game;
 use worldlib::grove::GroveTree;
 
+use crate::trees::Edge;
+
 const SHAPES: usize = SPECIES * VARIANTS;
 const STEPS: usize = 9; // lists by the share of the blades kept: more than 1/2, more than 1/4 ...
 const PARTS: usize = STEPS + BARKS + 1; // of a shape: its lists of leaves, those of its bark, and one of the leaflets
@@ -33,9 +35,11 @@ const WHOLE: f32 = 4.0 / 3.0; // the share kept at which no blade is shrinking (
 const FINE: f32 = 1.2;
 const COARSE: f32 = 1.8;
 const SPRAY: usize = 5; // leaflets of a blade
+const LEAFLET_WIDE: [f32; SPECIES] = [0.14, 0.44, 0.16, 0.60, 0.72, 0.80]; // to their length: needles, oak, needles, birch, alder, aspen
 const FEWEST: f32 = 30.0; // blades of the farthest tree
 const BARK_NEAR: f32 = 4.0; // heights from the eye up to which the bark has every twig, and then its larger branches
 const BARK_MIDDLE: f32 = 22.0;
+const BARK_THIN: f32 = 0.35; // over the last share of the way to a coarser bark the branches that it is without get thinner, down to nothing
 // Of a tree in each shadow map: how many blades, and which bark (BARKS: none).
 const MAP_BLADES: [f32; MAPS] = [1600.0, 420.0, 60.0, 24.0];
 const MAP_BARK: [usize; MAPS] = [1, 1, 2, BARKS];
@@ -193,11 +197,11 @@ impl Groves {
                     shape.bark_verts[k] = verts.len() as u32;
                 }
                 vertices(&t.leaves, &mut verts);
-                if s == eztree::PINE {
+                if s == eztree::PINE || s == eztree::SPRUCE {
                     slimmer(&t.leaves, &mut verts);
                 }
                 shape.leaves = gpu.upload_mesh(&verts)?;
-                leaflets(&t.leaves, if s == eztree::PINE { 0.16 } else { 0.42 }, &mut verts);
+                leaflets(&t.leaves, LEAFLET_WIDE[s], &mut verts);
                 shape.fine = gpu.upload_mesh(&verts)?;
                 shapes.push(shape);
             }
@@ -220,24 +224,25 @@ impl Groves {
         Ok(Groves { shapes: shapes, lists: empty_lists(), leaves: leaves, kept: kept, frame: 0, picture: 0, timing: timing, us: [0, 0], drawn: 0 })
     }
 
-    fn put(&mut self, t: &GroveTree, foot: Vec3, keep: f32, bark: usize, fine: f32) {
+    // `whole`: 1, or less where it gives way to its stand-in; `twigs`: the girth of the branches that the next bark is without.
+    fn put(&mut self, t: &GroveTree, foot: Vec3, keep: f32, bark: usize, twigs: f32, fine: f32, whole: f32) {
         let a = (t.turn as f32) * (6.2831853 / 256.0);
         let shape = (t.species as usize) * VARIANTS + (t.variant as usize);
         let mut r = GroveInstance {
             foot: [foot.x, foot.y, foot.z, t.height * 0.01],
             form: [cos(a), sin(a), t.spread, keep],
-            leaf: [t.leaf.r, t.leaf.g, t.leaf.b, 255],
-            bark: [t.bark.r, t.bark.g, t.bark.b, 255],
+            leaf: [t.leaf.r, t.leaf.g, t.leaf.b, (whole * 255.0) as u8],
+            bark: [t.bark.r, t.bark.g, t.bark.b, (twigs * 255.0) as u8],
         };
         if bark < BARKS {
             self.lists[shape * PARTS + STEPS + bark].trees.push(r);
         }
         if fine > 0.0 {
-            r.leaf[3] = (fine * 255.0) as u8;
+            r.leaf[3] = (fine * whole * 255.0) as u8;
             self.lists[shape * PARTS + LEAFLETS].trees.push(r);
         }
         if fine < 1.0 {
-            r.leaf[3] = ((1.0 - fine) * 255.0) as u8;
+            r.leaf[3] = ((1.0 - fine) * whole * 255.0) as u8;
             let l = &mut self.lists[shape * PARTS + step_of(keep)];
             l.keep = l.keep.max(keep);
             l.trees.push(r);
@@ -283,9 +288,12 @@ impl Groves {
         }
     }
 
-    // The trees of the chunks within `rad` of the camera's.
-    pub fn draw(&mut self, gpu: &mut Gpu, game: &Game, rad: i32) {
-        let eye = game.cam_pos;
+    // The trees of the chunks within `rad` of the camera's, up to `edge` if there are stand-ins beyond it.
+    pub fn draw(&mut self, gpu: &mut Gpu, game: &Game, rad: i32, edge: Option<Edge>) {
+        let mut eye = game.cam_pos;
+        if let Some(e) = edge {
+            eye.z -= e.shift;
+        }
         let time = (game.seconds - (game.seconds / 3600.0).floor() * 3600.0) as f32;
         if !gpu.look_on() {
             return; // a frame that measures distances (FANG_VK_RANGE): nothing here would be drawn, and the lists it kept would be empty
@@ -336,10 +344,21 @@ impl Groves {
                         let foot = Vec3::new((dx * 10) as f32 + t.x * 0.01, t.h * 0.01, (dy * 10) as f32 + t.y * 0.01);
                         let height = t.height * 0.01;
                         let c = Vec3::new(foot.x, foot.y + 0.5 * height, foot.z);
+                        // the stand-in has nearly grown before the crown begins to go (tree_forest.glsl)
+                        let mut whole = 1.0f32;
+                        if let Some(e) = edge {
+                            let (ax, az) = (foot.x - eye.x, foot.z - eye.z);
+                            let t = (((ax * ax + az * az).sqrt() - e.end + e.wide) / e.wide - 0.4) / 0.6;
+                            if t >= 1.0 {
+                                continue;
+                            }
+                            let t = t.max(0.0);
+                            whole = 1.0 - t * t * (3.0 - 2.0 * t);
+                        }
                         let blades = self.shapes[(t.species as usize) * VARIANTS + (t.variant as usize)].blades as f32;
                         if pass > 0 {
                             if gpu.in_shadow_map(pass - 1, c, 0.68 * height + slack) {
-                                self.put(&t, foot, (MAP_BLADES[pass - 1] / blades).min(1.0), MAP_BARK[pass - 1], 0.0);
+                                self.put(&t, foot, (MAP_BLADES[pass - 1] / blades).min(1.0), MAP_BARK[pass - 1], 1.0, 0.0, whole);
                             }
                             continue;
                         }
@@ -351,7 +370,9 @@ impl Groves {
                         let keep = (near * near * self.leaves).max(FEWEST / blades).min(WHOLE);
                         let fine = ((COARSE - away) / (COARSE - FINE)).max(0.0).min(1.0);
                         let bark = if away < BARK_NEAR { 0 } else if away < BARK_MIDDLE { 1 } else { 2 };
-                        self.put(&t, foot, keep, bark, fine);
+                        let next = if bark == 0 { BARK_NEAR } else { BARK_MIDDLE };
+                        let twigs = if bark < 2 { ((next - away) / (BARK_THIN * next)).max(0.0).min(1.0) } else { 1.0 };
+                        self.put(&t, foot, keep, bark, twigs, fine, whole);
                         self.drawn += 1;
                     }
                 }

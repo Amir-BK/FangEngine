@@ -642,6 +642,7 @@ struct Scene {
     range: u8,            // FANG_VK_RANGE: this frame shows distance, 1 in black, 2 in white (0: the usual picture)
     plants: Option<plants::PlantField>, // ground cover and leaf sprays (the richer look), made at the first frame
     groves: Option<groves::Groves>,     // the branching trees (with the richer look, unless FANG_VK_FOREST=0), made at the first frame
+    tree_edge: trees::Edge,             // ... and how far they go before the stand-ins take over
     day: daylight::Daylight,            // the time of day (the richer look)
     weather: weather::Weather,          // what the weather looks like
     cloud_time: f64,      // seconds of game time (the sum of the frames' dt): the wind of the clouds (FANG_VK_CLOUDS)
@@ -717,6 +718,7 @@ impl Scene {
             range: 0,
             plants: None,
             groves: None,
+            tree_edge: trees::Edge::new(),
             day: daylight::Daylight::new(look_on),
             weather: weather::Weather::new(),
             cloud_time: 0.0,
@@ -863,7 +865,13 @@ impl Scene {
                 self.trees = Some(trees::TreeField::new(gpu, game, 0));
             }
             if let (Some(tf), Some(fv)) = (self.trees.as_mut(), self.far.as_ref()) {
-                tf.update(gpu, game, &fv.baker.front, self.tree_fill, &mut may_make);
+                let edge = if game.world.pal.forest {
+                    self.tree_edge.follow(game, self.tree_fill);
+                    Some(self.tree_edge)
+                } else {
+                    None
+                };
+                tf.update(gpu, game, &fv.baker.front, edge, self.tree_fill, &mut may_make);
             }
             self.split.trees = micros(t);
             let t = Instant::now();
@@ -872,7 +880,7 @@ impl Scene {
                     self.houses = Some(trees::TreeField::new(gpu, game, 1));
                 }
                 if let (Some(hf), Some(fv)) = (self.houses.as_mut(), self.far.as_ref()) {
-                    hf.update(gpu, game, &fv.baker.front, self.tree_fill, &mut may_make);
+                    hf.update(gpu, game, &fv.baker.front, None, self.tree_fill, &mut may_make);
                 }
             }
             self.split.houses = micros(t);
@@ -882,7 +890,7 @@ impl Scene {
                     self.roads = Some(trees::TreeField::new(gpu, game, 2));
                 }
                 if let (Some(rf), Some(fv)) = (self.roads.as_mut(), self.far.as_ref()) {
-                    rf.update(gpu, game, &fv.baker.front, self.tree_fill, &mut may_make);
+                    rf.update(gpu, game, &fv.baker.front, None, self.tree_fill, &mut may_make);
                 }
             }
             self.split.roads = micros(t);
@@ -955,7 +963,8 @@ impl Scene {
             pf.draw(gpu, game);
         }
         if let Some(g) = self.groves.as_mut() {
-            g.draw(gpu, game, rad);
+            let edge = if self.trees.is_some() { Some(self.tree_edge) } else { None };
+            g.draw(gpu, game, rad, edge);
         }
         self.split.chunks = micros(t);
         let t = Instant::now();

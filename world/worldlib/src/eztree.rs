@@ -25,7 +25,7 @@ pub const BARKS: usize = 3; // levels of detail of the bark
 pub const BARK_REACH: f32 = 0.05; // the largest radius a bark vertex can tell (color[3]), in tree heights
 pub const RINGS: usize = 4; // of the body of revolution that stands in for a far tree
 // For each species the rings from the crown's foot upwards, each a height and a radius in tree heights; above the last one the body closes
-// at y = 1. It is the outline that holds 85% of the blades, on the average of the variants (world/eztreecheck measures it).
+// at y = 1. It is the outline that holds 85% of the blades, on the average of the variants (world/eztreecheck measures it). fangvk/shaders/tree_forest.glsl has a copy.
 pub const FAR: [[[f32; 2]; RINGS]; SPECIES] = [
     [[0.60, 0.106], [0.70, 0.112], [0.82, 0.169], [0.92, 0.122]],
     [[0.35, 0.291], [0.50, 0.330], [0.68, 0.308], [0.86, 0.238]],

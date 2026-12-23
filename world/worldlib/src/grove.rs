@@ -7,11 +7,13 @@ use fang::color::Color;
 use fang::math::{cos, sin, Vec3};
 use worldgen::airfield::Airfield;
 use worldgen::biome::{DESERT, SWAMP};
-use worldgen::hash::{mixed, roll, unit};
-use worldgen::noise::vnoise2;
+use worldgen::edits;
+use worldgen::hash::{roll, unit, Seed};
+use worldgen::noise::{smooth, vnoise2};
+use worldgen::relief;
 use worldgen::trees::{tree_style, tree_style_of, TreeStyle, AUTUMN, LEAFY, PINE};
 
-use crate::eztree::{self, TreeMesh, LEAF_REACH};
+use crate::eztree::{self, TreeMesh, ALDER, ASPEN, BIRCH, LEAF_REACH, OAK, SPECIES, SPRUCE};
 use crate::foliage;
 use crate::gfx::Pal;
 use crate::obstacle::{Obstacle, KIND_TRUNK};
@@ -22,6 +24,12 @@ pub const DENSEST: f64 = 0.72; // the highest chance there is
 const TALLER_WOOD: f64 = 3.0; // than the plain tree of the same spot, in a forest chunk
 const TALLER_OPEN: f64 = 2.7;
 const GHOST_BLADES: usize = 1200;
+// By species, in eztree.rs's order (Scots pine, oak, spruce, birch, alder, aspen): the height against the plain tree's, the two colours a
+// crown is between (sRGB) and the bark's. Muted on purpose: a wood of the Polish or Belarusian plain in late summer, not a jungle.
+const TALL: [f64; SPECIES] = [1.10, 0.92, 1.12, 0.98, 0.88, 1.02];
+const CROWNS: [[u32; 2]; SPECIES] = [[0x4c6648, 0x6d8258], [0x54683a, 0x74814a], [0x34503c, 0x4d6a4a], [0x6f8650, 0x93a066], [0x40573a, 0x5a6f46], [0x74866a, 0x949f7c]];
+const BARKS: [u32; SPECIES] = [0xb07046, 0x685a4a, 0x624e3e, 0xd6d2c8, 0x544c42, 0x969884];
+const DAMP: f64 = -480.0; // the depth of the nearest lake (minus the distance to its shore) from which on the ground is an alder's
 const AIR_ROOM: f64 = 1300.0; // nothing this tall stands nearer than 39 m to a runway, an apron or a track
 
 // One tree: its foot (x and y local to the chunk) and height in game units, how much wider than its shape it is, its shape, its turn
@@ -82,29 +90,70 @@ pub fn air_room(pal: &Pal) -> f64 {
     }
 }
 
-// The kind and proportions of the tree at a point. Broadleaf trees and pines stand in patches of some hundred metres, mixed where these meet.
-pub fn style(pal: &Pal, x: f64, y: f64, height_scale: f64) -> TreeStyle {
+// Which of eztree.rs's species stands at a point. Only from what a chunk and a distant tile know alike (the place, the biome, the chunk's
+// forest flag, the mountain layer, and `depth`, worldgen's lakes_depth there), so that a tree and its stand-in are one species. Scots pine
+// makes most of a wood, in stands of some hundred metres with birch, oak and aspen between them; spruce takes over up the mountains
+// and alder on wet ground. In the open stand the trees that seed themselves there.
+pub fn species(seed: &Seed, forest: bool, bi: i32, depth: f64, x: f64, y: f64) -> usize {
+    let r = unit(x, y, 9);
+    let q = unit(x, y, 10);
+    if bi == SWAMP {
+        return if r < 0.62 { ALDER } else if r < 0.88 { BIRCH } else { eztree::PINE };
+    }
+    if depth > DAMP && r < 0.75 {
+        return ALDER;
+    }
+    if seed.relief && r < smooth(((relief::height(seed, x, y) - 900.0) / 2200.0).max(0.0).min(1.0)) {
+        return SPRUCE;
+    }
+    if !forest {
+        return if q < 0.36 { BIRCH } else if q < 0.62 { OAK } else if q < 0.80 { eztree::PINE } else if q < 0.92 { ASPEN } else { SPRUCE };
+    }
+    let stand = ((vnoise2(x / 5200.0, y / 5200.0, 91) - 0.5) * 3.4 + 0.60).max(0.08).min(0.93);
+    if q < stand {
+        // under and among the pines the odd spruce, thicker in places
+        let dark = ((vnoise2(x / 2600.0, y / 2600.0, 92) - 0.52) * 2.5).max(0.04).min(0.55);
+        return if unit(x, y, 11) < dark { SPRUCE } else { eztree::PINE };
+    }
+    // the leafy part: birch, oak or aspen lead by turns
+    let lead = vnoise2(x / 2300.0, y / 2300.0, 93);
+    let pick = unit(x, y, 11);
+    if pick < 0.15 {
+        ALDER
+    } else if pick < 0.15 + 0.85 * smooth(((lead - 0.30) / 0.36).max(0.0).min(1.0)) {
+        if unit(x, y, 12) < 0.78 { BIRCH } else { ASPEN }
+    } else {
+        OAK
+    }
+}
+
+// The species of a tree an edit file asks for: its names are the plain trees'.
+pub fn placed_species(variant: u8, x: f64, y: f64) -> usize {
+    if variant == edits::TREE_CYPRESS {
+        return ALDER; // a swamp's tree
+    }
+    if variant as i32 == PINE {
+        return eztree::PINE;
+    }
+    let r = unit(x, y, 9);
+    if r < 0.45 { OAK } else if r < 0.85 { BIRCH } else { ASPEN }
+}
+
+// The kind and proportions of the tree at a point, whose species is `kind` (it counts only with Pal::forest).
+pub fn style(pal: &Pal, x: f64, y: f64, height_scale: f64, kind: usize) -> TreeStyle {
     if !pal.forest {
         return tree_style(x, y, height_scale);
     }
-    let patch = ((vnoise2(x / 5200.0, y / 5200.0, 91) - 0.5) * 3.2 + 0.55).max(0.10).min(0.92);
-    let gold = if vnoise2(x / 3100.0, y / 3100.0, 92) > 0.66 { 0.30 } else { 0.03 };
-    let kind = if mixed(x, y, 5) >= patch {
-        PINE
-    } else if mixed(x, y, 6) < gold {
-        AUTUMN
-    } else {
-        LEAFY
-    };
-    raised(pal, tree_style_of(x, y, height_scale, kind), x, y, height_scale)
+    let plain = if kind == eztree::PINE || kind == SPRUCE { PINE } else { LEAFY };
+    raised(pal, tree_style_of(x, y, height_scale, plain), x, y, height_scale, kind)
 }
 
 // The same tree at its natural height: `ts` as it is without Pal::forest. One in six is young.
-pub fn raised(pal: &Pal, ts: TreeStyle, x: f64, y: f64, height_scale: f64) -> TreeStyle {
+pub fn raised(pal: &Pal, ts: TreeStyle, x: f64, y: f64, height_scale: f64, kind: usize) -> TreeStyle {
     if !pal.forest {
         return ts;
     }
-    let mut k = if height_scale > 1.0 { TALLER_WOOD } else { TALLER_OPEN };
+    let mut k = TALL[kind] * if height_scale > 1.0 { TALLER_WOOD } else { TALLER_OPEN };
     if unit(x, y, 7) < 0.167 {
         k *= 0.30 + 0.25 * unit(x, y, 8);
     }
@@ -134,52 +183,38 @@ pub fn lowered(pal: &Pal, ts: TreeStyle, air: &Vec<Airfield>, x: f64, y: f64) ->
     t
 }
 
-pub fn species_of(ts: &TreeStyle, swamp: bool) -> usize {
-    if foliage::is_pine(ts, swamp) {
-        eztree::PINE
-    } else {
-        eztree::BROAD
-    }
-}
-
 // How much wider than its shape a tree is.
-pub fn spread_of(ts: &TreeStyle, swamp: bool) -> f64 {
+pub fn spread_of(ts: &TreeStyle) -> f64 {
     // canopy_r is 0.26 to 0.36 of the height by the tree's own roll
     let k = ((ts.canopy_r / ts.height - 0.26) * 10.0).max(0.0).min(1.0);
-    if species_of(ts, swamp) == eztree::PINE {
-        0.86 + 0.34 * k
+    0.86 + 0.32 * k
+}
+
+// The colour of a crown: the same for a tree and its stand-in.
+pub fn crown_colour(pal: &Pal, ts: &TreeStyle, kind: usize, gx: i32, gy: i32) -> Color {
+    let r = roll(gx, gy, 111);
+    let base = if ts.kind == AUTUMN {
+        foliage::mixed(pal.autumn[0], pal.autumn[1], r) // only where an edit file asks for one
     } else {
-        0.88 + 0.28 * k
-    }
+        foliage::mixed(pal.hex(CROWNS[kind][0]), pal.hex(CROWNS[kind][1]), 0.15 + 0.7 * r)
+    };
+    foliage::hued(base.scaled((0.90 + 0.10 * ts.tint) as f32), gx, gy)
 }
 
 // The tree with its foot at (lx, ly) in its chunk on ground of height h; (gx, gy) are the numbers its looks are hashed from, `th` its
 // height as drawn.
-pub fn tree(pal: &Pal, ts: &TreeStyle, swamp: bool, th: f64, lx: f64, ly: f64, h: f64, gx: i32, gy: i32) -> GroveTree {
-    let species = species_of(ts, swamp);
-    let r = roll(gx, gy, 111);
-    let base = if swamp {
-        foliage::mixed(pal.cypress[0], pal.cypress[1], r)
-    } else if species == eztree::PINE {
-        foliage::mixed(pal.canopy[0], pal.canopy[2], 0.25 + 0.55 * r)
-    } else if ts.kind == AUTUMN {
-        foliage::mixed(pal.autumn[0], pal.autumn[1], r)
-    } else {
-        foliage::mixed(pal.leaf[0], pal.leaf[1], 0.8 * r)
-    };
-    let leaf = foliage::hued(base.scaled((0.90 + 0.10 * ts.tint) as f32), gx, gy);
-    let wood = if swamp { pal.cypress_trunk } else { foliage::mixed(pal.trunk, Color::rgb(148, 132, 112), 0.62 + 0.33 * roll(gx, gy, 112)) };
+pub fn tree(pal: &Pal, ts: &TreeStyle, kind: usize, th: f64, lx: f64, ly: f64, h: f64, gx: i32, gy: i32) -> GroveTree {
     GroveTree {
         x: lx as f32,
         y: ly as f32,
         h: h as f32,
         height: th as f32,
-        spread: spread_of(ts, swamp) as f32,
-        species: species as u8,
+        spread: spread_of(ts) as f32,
+        species: kind as u8,
         variant: ((roll(gx, gy, 113) * (eztree::VARIANTS as f64)) as usize).min(eztree::VARIANTS - 1) as u8,
         turn: (roll(gx, gy, 114) * 255.0) as u8,
-        leaf: leaf,
-        bark: wood,
+        leaf: crown_colour(pal, ts, kind, gx, gy),
+        bark: pal.hex(BARKS[kind]).scaled((0.86 + 0.28 * roll(gx, gy, 112)) as f32),
     }
 }
 
@@ -235,7 +270,7 @@ pub fn ghost(b: &mut Batch, shapes: &mut Shapes, t: &GroveTree) {
     let bark = &shape.bark[1];
     for k in 0..(bark.len() / 3) {
         let v = &bark[k * 3..k * 3 + 3];
-        b.add_tri_pts(place(v[0].pos), place(v[1].pos), place(v[2].pos), t.bark.scaled((v[0].color[0] as f32) / 200.0));
+        b.add_tri_pts(place(v[0].pos), place(v[1].pos), place(v[2].pos), toned(t.bark, v[0].color));
     }
     let blades = shape.leaves.len() / 6;
     let n = blades.min(GHOST_BLADES);
@@ -254,4 +289,10 @@ pub fn ghost(b: &mut Batch, shapes: &mut Shapes, t: &GroveTree) {
         b.add_tri_pts(p, q, r, col);
         b.add_tri_pts(p, r, q, col); // see-through things are drawn from the front only, and a blade has two
     }
+}
+
+// The bark's colour by a corner's factor (200 is 1), channel by channel: a pine's trunk is grey below and orange above.
+fn toned(c: Color, by: [u8; 4]) -> Color {
+    let t = |a: u8, b: u8| ((a as u32) * (b as u32) / 200).min(255) as u8;
+    Color::rgb(t(c.r, by[0]), t(c.g, by[1]), t(c.b, by[2]))
 }
