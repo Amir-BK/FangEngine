@@ -46,7 +46,7 @@ const SUBSTEP: f64 = 6.0; // the figure moves in steps no longer than this again
 pub const GAIT_NAMES: [&str; rigdata::CLIPS] = ["IDLE", "WALK", "RUN", "SPRINT", "TREAD", "SWIM", "SIT", "DRIVE"];
 
 // Swimming (World::sea only). One swims where the still water is deeper than SWIM_IN over what one stands on, and stands again below SWIM_OUT.
-pub const SWIM_IN: f64 = 45.0;
+pub const SWIM_IN: f64 = 45.5; // 45, and clear of the rivers' beds, which are exactly that deep: they are waded
 pub const SWIM_OUT: f64 = 40.0;
 pub const SWIM_DEPTH: f64 = 45.0; // a swimmer's feet, as the rules have them, are no deeper than this under the still surface
 pub const SWIM_SPEED: f32 = 45.0;
