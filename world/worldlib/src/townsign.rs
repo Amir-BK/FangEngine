@@ -9,6 +9,7 @@ use fang::color::Color;
 use fang::math::{cos, sin, Vec3};
 use worldgen::roads::{dir_x, dir_y, region_of, town_at, KIND_CONN, KIND_STREET, OMT_F, ROAD_HALF};
 use worldgen::terrain::Ctx;
+use worldgen::signs::GATE;
 use worldgen::townname::town_name;
 
 use crate::chunk::surf;
@@ -48,6 +49,16 @@ fn push_unique(out: &mut Vec<EntranceSign>, s: EntranceSign) {
 // Find all town-entrance signs owned by chunk (cx, cy).
 pub fn list_signs(ctx: &Ctx, cx: i32, cy: i32, out: &mut Vec<EntranceSign>) {
     out.clear();
+    // an island with its own roads has listed them, one before every gate (signs.rs)
+    if ctx.seed.laid() {
+        for i in 0..ctx.signs.len() {
+            let s = ctx.signs[i];
+            if s.kind == GATE {
+                out.push(EntranceSign { x: s.x, y: s.y, dx: s.dx, dy: s.dy, tx: s.tx, ty: s.ty });
+            }
+        }
+        return;
+    }
     let x_lo = (cx as f64) * 1000.0;
     let y_lo = (cy as f64) * 1000.0;
     let x_hi = x_lo + 1000.0;
@@ -117,7 +128,7 @@ pub fn list_signs(ctx: &Ctx, cx: i32, cy: i32, out: &mut Vec<EntranceSign>) {
     }
 }
 
-fn add_box_oriented(b: &mut Batch, center: Vec3, right: Vec3, up: Vec3, fwd: Vec3, hw: f32, hh: f32, ht: f32, col: Color) {
+pub(crate) fn add_box_oriented(b: &mut Batch, center: Vec3, right: Vec3, up: Vec3, fwd: Vec3, hw: f32, hh: f32, ht: f32, col: Color) {
     let c000 = center + right * -hw + up * -hh + fwd * -ht;
     let c100 = center + right * hw + up * -hh + fwd * -ht;
     let c110 = center + right * hw + up * hh + fwd * -ht;
@@ -135,6 +146,9 @@ fn add_box_oriented(b: &mut Batch, center: Vec3, right: Vec3, up: Vec3, fwd: Vec
 }
 
 pub fn add_signs(b: &mut Batch, ctx: &Ctx, pal: &Pal, hn: &[f32; 121], obs: &mut Vec<Obstacle>, keep: &mut Vec<[f64; 6]>, cx: i32, cy: i32) {
+    if ctx.seed.laid() {
+        crate::roadsigns::add(b, ctx, pal, hn, obs, keep, cx, cy);
+    }
     let mut signs: Vec<EntranceSign> = Vec::new();
     list_signs(ctx, cx, cy, &mut signs);
     if signs.is_empty() {

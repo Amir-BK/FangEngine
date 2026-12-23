@@ -73,6 +73,7 @@ mod daylight; // the time of day (FANG_TIME, FANG_DAY, the period key)
 mod dash; // the instruments of the car and the plane, in the richer look
 mod figures; // the dressed player and crowd of the richer look
 mod groves;
+mod landmarks; // an island's compounds and its memorial, beyond the chunks
 mod map; // the map on M
 mod plants;
 mod pointerdraw; // edit mode: the thing in the hand, the frame round the one aimed at, the words
@@ -654,6 +655,7 @@ struct Scene {
     air_placed: bool,     // the host placed an airfield ahead of need this frame: the stand-ins make nothing (trees.rs)
     light: Vec3,          // towards the sun
     cars: cardraw::CarDraw, // FANG_CARS=1: the cars on the GPU
+    landmarks: landmarks::Landmarks,
     figures: figures::Figures,
     range: u8,            // FANG_VK_RANGE: this frame shows distance, 1 in black, 2 in white (0: the usual picture)
     plants: Option<plants::PlantField>, // ground cover and leaf sprays (the richer look), made at the first frame
@@ -730,6 +732,7 @@ impl Scene {
             tree_far: if trees_on { trees::far_plane() } else { 0.0 },
             light: sun_direction(far_on),
             cars: cardraw::CarDraw::new(),
+            landmarks: landmarks::Landmarks::new(),
             figures: figures::Figures::new(),
             range: 0,
             plants: None,
@@ -787,6 +790,9 @@ impl Scene {
     fn upload(&mut self, gpu: &mut Gpu, game: &mut Game) {
         if let Err(e) = self.cars.upload(gpu, game) {
             fail("cannot upload the cars", e);
+        }
+        if let Err(e) = self.landmarks.update(gpu, game) {
+            fail("cannot upload the landmarks", e);
         }
         for i in 0..game.world.slots.len() {
             let s = &game.world.slots[i];
@@ -966,6 +972,7 @@ impl Scene {
         let t = Instant::now();
         if let Some(fv) = self.far.as_ref() {
             fv.draw(gpu, &self.camera, game, &env);
+            self.landmarks.draw(gpu, game, &fv.baker.front, self.camera.position);
         }
         for dy in -rad..(rad + 1) {
             for dx in -rad..(rad + 1) {
@@ -1338,8 +1345,11 @@ fn new_game(host_streams: bool, settings: Option<&settings::Settings>) -> Game {
     }
     // FANG_EDITS=FILE: hand-made changes on top of the seed (docs/design/edits.md), after the town layout is chosen
     worldlib::editfile::from_env(&mut game, "worldvk");
-    // FANG_RIVERS=1: the island's rivers, made now, while the world loads (FANG_SURVIVAL changes nothing about them)
-    if env_on("FANG_RIVERS") {
+    // FANG_ROADS=1: the island's roads, and with them its rivers, organic towns and sites; FANG_RIVERS=1: its rivers alone. Made now, while the
+    // world loads (FANG_SURVIVAL changes nothing about them)
+    if env_on("FANG_ROADS") && !env_off("FANG_RIVERS") {
+        game.set_roads(true);
+    } else if env_on("FANG_RIVERS") {
         game.set_rivers(true);
     }
     // FANG_SURVIVAL=1: the survival game (worldlib's survive.rs). Last: the player goes on foot where the camera is by now.
@@ -1955,29 +1965,30 @@ fn apply_live_settings(
             eprintln!("worldvk: fullscreen: {}", e);
         }
     }
-    if s.fullscreen {
-        if s.width == 0 || s.height == 0 {
-            gpu.set_follow_window(true);
-        } else {
-            gpu.set_follow_window(false);
-            if let Err(e) = gpu.set_frame_size(s.width, s.height) {
-                eprintln!("worldvk: set_frame_size: {}", e);
-            }
-        }
-    } else {
-        gpu.set_follow_window(true);
-        if s.width >= 64 && s.height >= 64 {
-            let (cw, ch) = window.size();
-            if cw != s.width || ch != s.height {
-                if let Err(e) = window.resize(s.width, s.height) {
-                    eprintln!("worldvk: resize: {}", e);
-                }
+    apply_frame_size(s, gpu);
+    if !s.fullscreen && s.width >= 64 && s.height >= 64 {
+        let (cw, ch) = window.size();
+        if cw != s.width || ch != s.height {
+            if let Err(e) = window.resize(s.width, s.height) {
+                eprintln!("worldvk: resize: {}", e);
             }
         }
     }
     gpu.set_vsync(s.vsync);
     sound.set_volume(s.sound, s.volume_f32());
     apply_game_settings(s, gpu, game, screen);
+}
+
+// Full screen may draw at a fixed size; a window is followed.
+fn apply_frame_size(s: &settings::Settings, gpu: &mut Gpu) {
+    if s.fullscreen && s.width != 0 && s.height != 0 {
+        gpu.set_follow_window(false);
+        if let Err(e) = gpu.set_frame_size(s.width, s.height) {
+            eprintln!("worldvk: set_frame_size: {}", e);
+        }
+    } else {
+        gpu.set_follow_window(true);
+    }
 }
 
 // Those of them that change the game or the picture: a tape that is played has them too.
@@ -2075,7 +2086,11 @@ fn open_launcher_screen(window: &mut Window, settings: &settings::Settings, head
         let (wx, wy) = window.cursor();
         let (fx, fy) = gpu.window_to_frame(wx, wy);
         let act = m.update(keys, buttons, fx, fy, dt, gpu.width(), gpu.height(), settings, save_path.as_deref());
-        if act == menu::MenuAction::SettingsChanged && !headless {
+        let toggled = window.take_fullscreen_toggle();
+        if toggled {
+            settings.fullscreen = !window.fullscreen();
+        }
+        if (toggled || act == menu::MenuAction::SettingsChanged) && !headless {
             if window.fullscreen() != settings.fullscreen {
                 let _ = window.set_fullscreen(settings.fullscreen);
             }
@@ -2438,6 +2453,14 @@ fn open_session(
         if window.take_resized() {
             let (w, h) = window.size();
             gpu.note_window_size(w, h);
+        }
+        // Alt+Enter and F11: the menu's Display Mode from anywhere. The window goes back to the place it had.
+        if window.take_fullscreen_toggle() && !headless && play.is_none() {
+            settings.fullscreen = !window.fullscreen();
+            if let Err(e) = window.set_fullscreen(settings.fullscreen) {
+                eprintln!("worldvk: fullscreen: {}", e);
+            }
+            apply_frame_size(settings, &mut gpu);
         }
         for i in 0..resizes.len() {
             if resizes[i].0 == frame {

@@ -106,7 +106,7 @@ const CODES = {
   LEFT: 'ArrowLeft', RIGHT: 'ArrowRight', UP: 'ArrowUp', DOWN: 'ArrowDown', THRUST: 'ShiftLeft', FIRE: 'Space', RESTART: 'Enter', BRAKE: 'KeyX',
   C: 'KeyC', Q: 'KeyQ', E: 'KeyE', LESS: 'Minus', MORE: 'Equal', O: 'KeyO', T: 'KeyT', ESCAPE: 'Escape', F: 'KeyF', G: 'KeyG', R: 'KeyR', V: 'KeyV', B: 'KeyB',
   1: 'Digit1', 2: 'Digit2', 3: 'Digit3', 4: 'Digit4', TAB: 'Tab', PAGE_UP: 'PageUp', PAGE_DOWN: 'PageDown', COMMA: 'Comma', PERIOD: 'Period', CTRL: 'ControlLeft',
-  I: 'KeyI', 5: 'Digit5', 6: 'Digit6', 7: 'Digit7', 8: 'Digit8', 9: 'Digit9', M: 'KeyM', F2: 'F2', Z: 'KeyZ',
+  I: 'KeyI', 5: 'Digit5', 6: 'Digit6', 7: 'Digit7', 8: 'Digit8', 9: 'Digit9', M: 'KeyM', F2: 'F2', Z: 'KeyZ', Alt: 'AltLeft',
 };
 for (const [name, code] of Object.entries(CODES)) check(`key ${name} (${code})`, String(KEYS[code]), String(host.get(name)));
 check('A is left and A', String(KEYS.KeyA), String(host.get('LEFT') | host.get('A')));
@@ -146,10 +146,17 @@ check('Ctrl held types nothing', [f.typed, String(f.keys)], [[], String(KEYS.Con
 let prevented = 0;
 const press = (code, extra) => window_.fire('keydown', { code, preventDefault: () => prevented++, ...extra });
 press('KeyR', { ctrlKey: true });
-press('KeyR', { altKey: true });
-check("Ctrl+R and Alt+R stay the browser's", [prevented, String(frame().keys)], [0, String(KEYS.ControlLeft | KEYS.KeyW)]);
+press('KeyL', { altKey: true });
+check("Ctrl+R and Alt+L stay the browser's", [prevented, String(frame().keys)], [0, String(KEYS.ControlLeft | KEYS.KeyW)]);
 press('ArrowUp', { ctrlKey: true });
 check('Ctrl+arrow is the game\'s', [prevented, String(frame().keys)], [1, String(KEYS.ControlLeft | KEYS.KeyW | KEYS.ArrowUp)]);
+window_.fire('blur');
+for (const code of ['AltLeft', 'KeyW']) window_.fire('keydown', { code, altKey: true });
+f = frame();
+check('Alt held (freelook) still walks, and types nothing', [f.typed, String(f.keys)], [[], String(KEYS.AltLeft | KEYS.KeyW)]);
+for (const code of ['AltLeft', 'KeyW']) window_.fire('keyup', { code });
+check('and lets go', String(frame().keys), '0');
+for (const code of ['ControlLeft', 'KeyW', 'ArrowUp']) window_.fire('keydown', { code });
 window_.fire('blur');
 check('blur lets go of everything', String(frame().keys), '0');
 

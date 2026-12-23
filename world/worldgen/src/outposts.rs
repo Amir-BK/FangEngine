@@ -5,7 +5,7 @@ use crate::island::{coast_dist, islet, main_dist, on_land, BEACH, ISLETS, ISLET_
 use crate::organic::OLot;
 use crate::relief::range_near;
 use crate::rng::MixRng;
-use crate::roads::{build_lattice, floor_div, lot_at, organic_radius, region_of, LAND_MIN_X, OMT_F};
+use crate::roads::{floor_div, lattice_of, lot_at, organic_radius, region_of, LAND_MIN_X, OMT_F};
 use crate::terrain::{altitude_at, Cache};
 use crate::zones::{candidate, forest_chunk, Lobes, CAND_LAKE, REGION};
 
@@ -71,6 +71,9 @@ pub struct Entry {
 pub fn site(seed: &Seed, cache: &mut Cache, tx: i32, ty: i32) -> Option<Site> {
     if !seed.civic {
         return None;
+    }
+    if let Some(net) = cache.laid(seed) {
+        return net.site(tx, ty);
     }
     for i in 0..cache.sites.len() {
         let e = cache.sites[i];
@@ -259,7 +262,8 @@ fn place(seed: &Seed, cache: &mut Cache, tx: i32, ty: i32, kind: u8, half: f64) 
         return None;
     }
     // Include the lot's eccentric footprint and a strip beyond the terrain bank.
-    let lat = build_lattice(seed, &mut cache.towns, ix - 7, iy - 7);
+    let organic = cache.towns.organic;
+    let lat = lattice_of(seed, &mut cache.towns, organic, ix - 7, iy - 7);
     for j in iy - 3..iy + 4 {
         for i in ix - 3..ix + 4 {
             let edge = (x - i as f64 * OMT_F).abs().max((y - j as f64 * OMT_F).abs()) - half;

@@ -5,14 +5,15 @@
 
 use fang::batch::{Batch, MAT_CONCRETE};
 use worldgen::roads::OMT;
-use worldgen::terrain::Ctx;
+use worldgen::organic::{band_of, PAVED};
+use worldgen::terrain::{seg_dist, Ctx};
 
 use crate::chunk::surf;
 use crate::gfx::Pal;
 use crate::obstacle::{Obstacle, KIND_FENCE};
-use crate::shapes::{pt, quad_pts};
-use crate::street::VERGE_W;
-use crate::town::{HALF, LIFT_KERB};
+use crate::shapes::{pt, quad_pts, tri_pts};
+use crate::street::{mitre_at, slide, VERGE_W};
+use crate::town::{clip_chunk, lift_of, mark_poly, HALF, LIFT_KERB};
 
 const SLICE: f64 = 24.0; // along the road, 40 to a segment
 const SIDE: f64 = HALF + VERGE_W; // from the middle of the road to the side of the deck
@@ -60,13 +61,138 @@ fn upright(b: &mut Batch, way: &Way, t: f64, o: f64, l: f64, w: f64, lo: f64, hi
     }
 }
 
+// How much of the way t0 .. t1 at offset `o` lies in the chunk.
+fn within(way: &Way, t0: f64, t1: f64, o: f64) -> (f64, f64) {
+    let (mut lo, mut hi) = (t0, t1);
+    let p = way.at(0.0, o);
+    let ends = [(p.0, way.dx), (p.1, way.dy)];
+    for k in 0..2 {
+        let (at, d) = ends[k];
+        if d.abs() < 1.0e-9 {
+            if at < 0.0 || at >= 1000.0 {
+                return (0.0, 0.0);
+            }
+            continue;
+        }
+        let (a, b) = ((0.0 - at) / d, (999.99 - at) / d);
+        lo = lo.max(a.min(b));
+        hi = hi.min(a.max(b));
+    }
+    (lo, hi)
+}
+
+// The bridges of the roads that run any way they like (isleroads.rs): piece by piece, the sides carried round the bends as the road's are.
+fn add_pieces(b: &mut Batch, ctx: &Ctx, pal: &Pal, hn: &[f32; 121], rn: &[f32; 121], lifts: &mut Vec<u8>, obs: &mut Vec<Obstacle>, ox: f64, oy: f64, detail: bool) {
+    let deck = pal.hex(0x9a9892);
+    let rail = pal.hex(0x6f7478);
+    let gap = |p: (f64, f64)| surf(rn, p.0, p.1) - surf(hn, p.0, p.1);
+    for k in 0..ctx.opieces.len() {
+        let p = ctx.opieces[k];
+        let side = p.hw + band_of(p.road);
+        let m = side + 40.0;
+        if p.x1.min(p.x2) - m > ox + 1000.0 || p.x1.max(p.x2) + m < ox || p.y1.min(p.y2) - m > oy + 1000.0 || p.y1.max(p.y2) + m < oy {
+            continue;
+        }
+        let len = ((p.x2 - p.x1) * (p.x2 - p.x1) + (p.y2 - p.y1) * (p.y2 - p.y1)).sqrt();
+        if len < 1.0 {
+            continue;
+        }
+        let way = Way { ax: p.x1 - ox, ay: p.y1 - oy, dx: (p.x2 - p.x1) / len, dy: (p.y2 - p.y1) / len };
+        let ends = [mitre_at(ctx, p.x1, p.y1, way.dx, way.dy), mitre_at(ctx, p.x2, p.y2, -way.dx, -way.dy)];
+        let n = (len / SLICE).ceil() as i32;
+        for i in 0..n {
+            let t0 = len * (i as f64) / (n as f64);
+            let t1 = len * ((i + 1) as f64) / (n as f64);
+            let t = (t0 + t1) * 0.5;
+            if gap(way.at(t, 0.0)).max(gap(way.at(t, side))).max(gap(way.at(t, -side))) < GAP {
+                continue;
+            }
+            // where the slice begins and ends at an offset
+            let span = |o: f64| {
+                let a = if i == 0 { slide(ends[0], way.dx, way.dy, o, len * 0.5) } else { t0 };
+                let c = if i == n - 1 { len + slide(ends[1], way.dx, way.dy, o, len * 0.5) } else { t1 };
+                (a, c)
+            };
+            let height = |q: (f64, f64)| surf(rn, q.0, q.1) + LIFT_KERB;
+            let mid = way.at(t, 0.0);
+            // the underside
+            let (l, r) = (span(side), span(-side));
+            let under = clip_chunk(&[way.at(l.0, side), way.at(l.1, side), way.at(r.1, -side), way.at(r.0, -side)]);
+            for q in 1..under.len().max(2) - 1 {
+                let c = [under[0], under[q], under[q + 1]];
+                tri_pts(b, pt(c[0].0, height(c[0]) - DEPTH, c[0].1), pt(c[1].0, height(c[1]) - DEPTH, c[1].1), pt(c[2].0, height(c[2]) - DEPTH, c[2].1), pt(mid.0, height(mid) + 500.0, mid.1), deck);
+            }
+            if p.road > PAVED {
+                // these roads have no shoulder of their own: the deck shows between their edge and the railing, and carries there too
+                for s in 0..2 {
+                    let (e, f) = if s == 0 { (side, p.hw) } else { (-side, -p.hw) };
+                    let (u, w) = (span(e), span(f));
+                    let top = clip_chunk(&[way.at(u.0, e), way.at(u.1, e), way.at(w.1, f), way.at(w.0, f)]);
+                    for q in 1..top.len().max(2) - 1 {
+                        let c = [top[0], top[q], top[q + 1]];
+                        tri_pts(b, pt(c[0].0, height(c[0]), c[0].1), pt(c[1].0, height(c[1]), c[1].1), pt(c[2].0, height(c[2]), c[2].1), pt(mid.0, height(mid) - 500.0, mid.1), deck);
+                    }
+                }
+                mark_poly(lifts, &under, lift_of(p.road)); // (as much as the road's own cells have)
+            }
+            for s in 0..2 {
+                let e = if s == 0 { side } else { -side };
+                let all = span(e);
+                let (a, c) = within(&way, all.0, all.1, e);
+                if c - a < 0.05 {
+                    continue;
+                }
+                let (u, w) = (way.at(a, e), way.at(c, e));
+                let (z0, z1) = (height(u), height(w));
+                quad_pts(b, pt(u.0, z0 - DEPTH, u.1), pt(w.0, z1 - DEPTH, w.1), pt(w.0, z1, w.1), pt(u.0, z0, u.1), pt(mid.0, (z0 + z1) * 0.5, mid.1), deck);
+                // open where another road comes in
+                let q = way.at((a + c) * 0.5, e);
+                let mut open = false;
+                for j in 0..ctx.opieces.len() {
+                    let o = ctx.opieces[j];
+                    open = open || (j != k && seg_dist(q.0 + ox, q.1 + oy, o.x1, o.y1, o.x2, o.y2) < o.hw + band_of(o.road) - 6.0);
+                }
+                if open {
+                    continue;
+                }
+                bar(b, &way, a, c, e, z0, z1, RAIL, 4.0, 4.0, rail);
+                if detail {
+                    bar(b, &way, a, c, e, z0, z1, RAIL * 0.55, 2.0, 3.0, rail);
+                    if i % 3 == 0 {
+                        upright(b, &way, (a + c) * 0.5, e, 4.0, 4.0, (z0 + z1) * 0.5 - 4.0, (z0 + z1) * 0.5 + RAIL, rail);
+                    }
+                }
+                let mut f = Obstacle::new(KIND_FENCE);
+                f.x = q.0 + ox;
+                f.y = q.1 + oy;
+                f.ux = way.dx;
+                f.uy = way.dy;
+                f.hu = (c - a) * 0.5 + 0.5;
+                f.hv = 4.0;
+                f.z0 = surf(hn, q.0, q.1).min(z0) - 30.0;
+                f.top = z0.max(z1) + RAIL;
+                obs.push(f);
+            }
+            // a pier every 8 slices or so where the road stands high enough
+            let turn = ((p.along + t) / SLICE).floor() as i32;
+            if turn % 8 == 4 && inside(mid) && gap(mid) > DEPTH + 25.0 {
+                upright(b, &way, t, 0.0, 16.0, side * 1.5, surf(hn, mid.0, mid.1) - 25.0, height(mid) - DEPTH + 2.0, deck);
+            }
+        }
+    }
+}
+
 // `hn` is the ground's mesh, `rn` the one the road is laid on.
-pub fn add(b: &mut Batch, ctx: &Ctx, pal: &Pal, hn: &[f32; 121], rn: &[f32; 121], obs: &mut Vec<Obstacle>, ox: f64, oy: f64, detail: bool) {
+pub fn add(b: &mut Batch, ctx: &Ctx, pal: &Pal, hn: &[f32; 121], rn: &[f32; 121], lifts: &mut Vec<u8>, obs: &mut Vec<Obstacle>, ox: f64, oy: f64, detail: bool) {
     let o = OMT as f64;
     let deck = pal.hex(0x9a9892);
     let rail = pal.hex(0x6f7478);
     let gap = |p: (f64, f64)| surf(rn, p.0, p.1) - surf(hn, p.0, p.1);
     b.mat = MAT_CONCRETE;
+    if ctx.seed.laid() {
+        add_pieces(b, ctx, pal, hn, rn, lifts, obs, ox, oy, detail);
+        return;
+    }
     for k in 0..ctx.lat.nseg {
         let s = ctx.lat.seg[k];
         let flat = s[1] == s[3];

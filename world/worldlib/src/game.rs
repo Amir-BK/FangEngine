@@ -34,7 +34,7 @@
 use fang::color::Color;
 use fang::font;
 use fang::frame::Framebuffer;
-use fang::host::Input;
+use fang::host::{Input, BUTTON_LEFT, BUTTON_RIGHT};
 use fang::math::{cos, sin, Quat, Vec3};
 use flightlib::model::CameraKind;
 use worldgen::airfield::Airfield;
@@ -342,6 +342,17 @@ impl Game {
     // FANG_RIVERS=1: the rivers of the island (World::set_rivers). Call it once the world's island, mountains and town layout are chosen.
     pub fn set_rivers(&mut self, on: bool) {
         self.world.set_rivers(on);
+        let ccx = (self.cam.x / 1000.0).floor() as i32;
+        let ccy = (self.cam.y / 1000.0).floor() as i32;
+        self.world.stream(ccx, ccy, 3, 0);
+        if self.char_mode {
+            self.ch.ground(&self.world);
+        }
+    }
+
+    // FANG_ROADS=1: the roads of the island (World::set_roads), with its rivers. In place of `set_rivers`, and as late.
+    pub fn set_roads(&mut self, on: bool) {
+        self.world.set_roads(on);
         let ccx = (self.cam.x / 1000.0).floor() as i32;
         let ccy = (self.cam.y / 1000.0).floor() as i32;
         self.world.stream(ccx, ccy, 3, 0);
@@ -1077,9 +1088,25 @@ impl Game {
                 Some(s) => s.gait(input),
                 None => Gait::plain(input),
             };
+            // Freelook: not while survival aims or strikes. Its shots follow the camera (survive.rs, `aim`), so the camera is
+            // back behind the figure at once then.
+            let armed = self.survival.is_some() && input.buttons & (BUTTON_LEFT | BUTTON_RIGHT) != 0;
+            if armed {
+                self.boom.free_yaw = 0.0;
+                self.boom.free_tilt = 0.0;
+            }
+            let free = input.alt() && !armed;
             // the mouse turns and tilts the camera first, so that this frame's run direction follows it (dx right = turn right)
             if (mouse_dx != 0 || mouse_dy != 0) && gait.look {
-                self.boom.look(-(mouse_dx as f32) * self.mouse_sens, (mouse_dy as f32) * self.mouse_sens);
+                let (dyaw, dtilt) = (-(mouse_dx as f32) * self.mouse_sens, (mouse_dy as f32) * self.mouse_sens);
+                if free {
+                    self.boom.free_look(dyaw, dtilt);
+                } else {
+                    self.boom.look(dyaw, dtilt);
+                }
+            }
+            if !free {
+                self.boom.free_return(dt);
             }
             // controls: the move direction is relative to the camera; going sideways or back the figure keeps facing where it looks
             let mut fwd = 0.0f32;

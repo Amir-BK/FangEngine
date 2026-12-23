@@ -1,7 +1,7 @@
 #!/bin/bash
 # Checks that the native Windows window keeps drawing while Windows is in its move, size or menu loop: runs build/worldvk.exe with
 # FANG_VK_WINTEST=1, which drives the never-shown window (on a desktop of its own) into each real modal loop with posted messages,
-# counts the frames inside, resizes to and from no client area, and closes inside a loop. It uses the mouse forms of move and size
+# counts the frames inside, resizes to and from no client area, and closes inside a loop; first that Alt+Enter and F11 ask for full screen. It uses the mouse forms of move and size
 # (the keyboard forms move the real cursor); measured with them: the cursor and the foreground window stay as they were.
 # Prints PASS or FAIL per case and overall; a hang is a FAIL.
 # Usage (Git Bash): bash tools/check-win-window.sh     first: bash tools/wsl.sh tools/build-vk-win.sh

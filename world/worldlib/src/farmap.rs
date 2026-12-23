@@ -637,6 +637,7 @@ pub struct FarBaker {
     town_cols: usize,
     town_count: usize,
     town_next: usize,
+    islet_roads: Vec<[f64; 4]>, // the pieces of the island's roads that run where there are hills to hold down, as boxes
 }
 
 impl FarBaker {
@@ -668,6 +669,7 @@ impl FarBaker {
             town_cols: 1,
             town_count: 0,
             town_next: 0,
+            islet_roads: Vec::new(),
         }
     }
 
@@ -678,6 +680,15 @@ impl FarBaker {
 
     // The lakes and rivers of the rolling land, if the seed has them: to be called before a bake, with the world's cache.
     pub fn set_water(&mut self, seed: &Seed, cache: &Cache) {
+        self.islet_roads.clear();
+        if let Some(net) = cache.laid(seed) {
+            for i in 0..net.pieces.len() {
+                let p = net.pieces[i];
+                if has_hills(seed, p.x1, p.y1) {
+                    self.islet_roads.push([p.x1.min(p.x2), p.y1.min(p.y2), p.x1.max(p.x2), p.y1.max(p.y2)]);
+                }
+            }
+        }
         match cache.network(seed) {
             Some(net) => {
                 if let Some(w) = &self.water {
@@ -922,6 +933,16 @@ impl FarBaker {
 
     // The connectors from region (tx, ty)'s hub to the next one east and south, with the lots beside them inside the two towns.
     fn stamp_connectors(&mut self, tx: i32, ty: i32) {
+        if self.seed.laid() {
+            // its roads run where there are no hills to hold down (terrain::has_hills), but for the small islands' (set_water)
+            for i in 0..self.islet_roads.len() {
+                let r = self.islet_roads[i];
+                if region_of((r[0] / OMT_F).floor() as i32) == tx && region_of((r[1] / OMT_F).floor() as i32) == ty {
+                    self.stamp(r[0], r[1], r[2], r[3], ROAD_KEEP);
+                }
+            }
+            return;
+        }
         let a = hub(&self.seed, tx, ty);
         for pass in 0..2 {
             let (nx, ny) = if pass == 0 { (tx + 1, ty) } else { (tx, ty + 1) };

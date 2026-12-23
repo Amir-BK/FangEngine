@@ -3,7 +3,7 @@
 // `survivalcheck golden-fight` also prints the tables and shot geometry that tools/golden/survival-fight.mjs compares with
 // the JavaScript.
 
-use fang::host::{BUTTON_LEFT, BUTTON_RIGHT, KEY_2, KEY_R};
+use fang::host::{BUTTON_LEFT, BUTTON_RIGHT, KEY_2, KEY_ALT, KEY_R};
 use fang::math::{atan2, cos, sin, PI};
 use fang::rng::Rng;
 use survival::foe::{self, FoeKind};
@@ -621,8 +621,25 @@ fn check_cover(c: &mut Check, g: &mut Game, yaw: f32) {
     }
 }
 
+// Freelook (Alt): the view turns and the heading stays. Shots follow the camera, so a button held ends it at once.
+fn check_freelook(c: &mut Check) {
+    let mut g = new_game();
+    arm(&mut g, weapon::PISTOL);
+    wait(&mut g, 30, 0, 0);
+    let yaw = g.boom.yaw;
+    for _f in 0..20 {
+        let mut i = input(KEY_ALT, 0);
+        i.dx = 20;
+        frame(&mut g, &i);
+    }
+    c.line(g.boom.yaw == yaw && g.cam.yaw != yaw, "freelook turns the view and not the heading");
+    frame(&mut g, &input(KEY_ALT, BUTTON_RIGHT));
+    c.line(g.cam.yaw == g.boom.yaw, "aiming ends freelook: the camera is behind the figure");
+}
+
 pub fn run(c: &mut Check) {
     check_start(c);
+    check_freelook(c);
     let mut g = new_game();
     wait(&mut g, 600, 0, 0);
     let yaw = clear_way(&mut g, 560.0);

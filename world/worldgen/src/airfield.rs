@@ -21,7 +21,7 @@
 use crate::hash::Seed;
 use crate::relief::{range_near, AIR_MARGIN};
 use crate::rng::MixRng;
-use crate::roads::{build_lattice, floor_div, organic_radius, town_at, Town, TownCache, LAND_MIN_X, OMT, OMT_F, TOWN_REGION, VILLAGE, WN};
+use crate::roads::{floor_div, lattice_of, organic_radius, town_at, Town, TownCache, LAND_MIN_X, OMT, OMT_F, TOWN_REGION, VILLAGE, WN};
 use crate::terrain::{altitude_at, rect_distance};
 use crate::water::{cos64, sin64};
 use crate::zones::{lake_with, Lake, LakeCache, REGION};
@@ -80,11 +80,13 @@ pub struct Airfield {
     pub bank: f64,  // how wide the blend into the surroundings is: BANK, more on the rolling land where much is cut or filled
     pub track: [[f64; 4]; 2], // the dirt track (from the apron to the nearest road), world coordinates, for grid and organic towns
     pub has_track: [bool; 2],
+    pub fenced: bool, // a compound (airbase.rs): the airfields of an island with its own roads
+    pub fence_out: [f64; 2], // how far beyond the runway's ends its fence stands (airbase.rs)
 }
 
 impl Airfield {
     pub fn none(sh: u32, tx: i32, ty: i32) -> Airfield {
-        Airfield { ok: false, sh: sh, island: 0, tx: tx, ty: ty, relaxed: 0, cx: 0.0, cy: 0.0, dx: 1.0, dy: 0.0, alt: 0.0, side: 1.0, end: 1.0, range: 0.0, bank: BANK, track: [[0.0; 4]; 2], has_track: [false; 2] }
+        Airfield { ok: false, sh: sh, island: 0, tx: tx, ty: ty, relaxed: 0, cx: 0.0, cy: 0.0, dx: 1.0, dy: 0.0, alt: 0.0, side: 1.0, end: 1.0, range: 0.0, bank: BANK, track: [[0.0; 4]; 2], has_track: [false; 2], fenced: false, fence_out: [crate::airbase::END_OUT; 2] }
     }
 
     // Runway frame to world.
@@ -214,9 +216,28 @@ impl Airfield {
         60.0 + 0.065 * d
     }
 
+    // How far the ground beyond its ends rises into the climb-out, game units (below 0: it stays under it).
+    pub fn rise(&self, seed: &Seed) -> f64 {
+        let mut most: f64 = -1.0e9;
+        for e in [-1.0, 1.0] {
+            let mut d = 200.0;
+            while d < CLIMB_LEN {
+                for k in 0..5 {
+                    let v = ((k as f64) * 0.5 - 1.0) * (HALF_WID + 0.12 * d);
+                    let (x, y) = self.world(e * (HALF_LEN + d), v);
+                    // (the pad's bank eases into it)
+                    let up = (altitude_at(seed, x, y, crate::island::coast_dist(seed, x, y).max(0.0)) - self.alt) * (d / self.bank).min(1.0);
+                    most = most.max(up - self.headroom(x, y));
+                }
+                d += 265.0;
+            }
+        }
+        most
+    }
+
     // Is a point on the runway, the apron or the track, or within `clear` of them?
     pub fn clear_of(&self, organic: bool, x: f64, y: f64, clear: f64) -> bool {
-        self.footprint_distance(x, y) > clear && self.track_distance(organic, x, y) > clear * 0.4
+        self.footprint_distance(x, y) > clear && self.track_distance(organic, x, y) > clear * 0.4 && (!self.fenced || crate::airbase::keeps_off(self, x, y, clear))
     }
 }
 
@@ -291,7 +312,7 @@ impl AirCache {
             }
         }
         let mut af = Airfield::none(seed.sh, t.tx, t.ty);
-        if t.ok && t.class >= VILLAGE {
+        if t.ok && t.class >= VILLAGE && !seed.laid() {
             let mut old = *seed;
             old.rivers = false;
             if self.was_lakes.len() == 0 {
@@ -510,15 +531,27 @@ impl AirCache {
         true
     }
 
-    // The nearest airfield to a point among those of the towns within `reach` (placing the ones that are missing).
+    // The nearest airfield to a point among those of the towns within `reach` (placing the ones that are missing). An island with its own roads
+    // has a few, all of them in `fixed`: there it is the nearest of all.
     pub fn nearest(&mut self, seed: &Seed, towns: &mut TownCache, lakes: &mut LakeCache, px: f64, py: f64, reach: f64) -> Option<Airfield> {
         if !self.on {
             return None;
         }
-        let mut ts: Vec<Town> = Vec::new();
-        self.towns_within(seed, px, py, reach, &mut ts);
         let mut best: f64 = 1.0e18;
         let mut found: Option<Airfield> = None;
+        if seed.laid() {
+            for k in 0..self.fixed.len() {
+                let af = self.fixed[k];
+                let d = (af.cx - px) * (af.cx - px) + (af.cy - py) * (af.cy - py);
+                if af.ok && d < best {
+                    best = d;
+                    found = Some(af);
+                }
+            }
+            return found;
+        }
+        let mut ts: Vec<Town> = Vec::new();
+        self.towns_within(seed, px, py, reach, &mut ts);
         for k in 0..ts.len() {
             let af = self.get(seed, towns, lakes, &ts[k]);
             if !af.ok {
@@ -607,7 +640,7 @@ impl Scan {
         towns.organic = organic;
         while self.wy <= self.iy1 && !b.out() {
             b.spent += 1;
-            let lat = build_lattice(seed, towns, self.wx, self.wy);
+            let lat = lattice_of(seed, towns, organic, self.wx, self.wy);
             for k in 0..lat.nseg {
                 let s = lat.seg[k];
                 self.segs.push([(s[0] as f64) * OMT_F, (s[1] as f64) * OMT_F, (s[2] as f64) * OMT_F, (s[3] as f64) * OMT_F]);

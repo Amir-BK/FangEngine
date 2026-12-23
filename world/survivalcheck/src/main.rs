@@ -15,6 +15,7 @@ mod needs;
 mod night;
 mod pads;
 mod rivers;
+mod roads;
 mod sight;
 mod sites;
 mod wildlife;
@@ -34,6 +35,9 @@ fn main() {
     }
     if loot::golden_asked() { return; } // `golden-loot`: the loot tables for tools/golden
     let mut c = harness::Check::new();
+    if roads::all_asked(&mut c) {
+        std::process::exit(if c.failures == 0 { 0 } else { 1 });
+    }
     if part("sight") { sight::run(&mut c); }
     if part("doors") { doors::run(&mut c); }
     if part("sites") { sites::run(&mut c); }
@@ -48,6 +52,7 @@ fn main() {
     if part("life") { life::run(&mut c); }
     if part("pads") { pads::run(&mut c); }
     if part("rivers") { rivers::run(&mut c); }
+    if part("roads") { roads::run(&mut c); }
     if c.failures == 0 {
         println!("ALL PASS");
     } else {
