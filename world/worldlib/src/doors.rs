@@ -12,6 +12,7 @@ use fang::math::{cos, sin, Vec3, PI};
 use crate::chunk::Chunk;
 use crate::housewalk::{to_local, to_world, Block, Cut, HouseWalk, HEAD};
 use crate::shapes::quad_pts;
+use crate::sites;
 use crate::town::{Frame, HouseSpec};
 use crate::world::World;
 
@@ -158,6 +159,11 @@ impl Turned<'_> {
 // Door `n` of a house as it stands now. `fr` is the house's frame relative to the origin of the batch.
 fn draw_door(b: &mut Batch, fr: &Frame, h: &HouseWalk, n: usize, wood: Color, brass: Color) {
     let d = &h.doors[n];
+    if h.spec.civic == sites::HANGAR {
+        let t = if d.hp <= 0.0 { 1.0 } else { d.swing + if d.open { 0.0 } else { 0.03 * d.jolt / JOLT_TIME } };
+        sites::gate(b, fr, &h.spec, t * t * (3.0 - 2.0 * t), wood);
+        return;
+    }
     let c = &h.cuts[d.cut];
     let len = c.hi - c.lo - 2.0;
     let broken = d.hp <= 0.0;
@@ -229,7 +235,7 @@ impl World {
                 let near = (h.cx - x).abs().max((h.cy - y).abs()) < INNER_FAR;
                 for n in 0..h.doors.len() {
                     if near || h.cuts[h.doors[n].cut].side >= 0 {
-                        draw_door(b, &fr, h, n, self.pal.door, brass);
+                        draw_door(b, &fr, h, n, sites::wood(&self.pal, &h.spec), brass);
                     }
                 }
             }

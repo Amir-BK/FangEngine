@@ -24,10 +24,13 @@ use worldgen::terrain::{pad_distance, Ctx};
 use worldgen::zones::{spot_biome, zone_for_chunk, Lobes, ZONE_FOREST};
 
 use crate::chunk::surf;
+use crate::doors::Doors;
 use crate::gfx::Pal;
+use crate::housewalk::HouseWalk;
 use crate::nightlights::{self, Lamp, LAMP_PORCH, LAMP_STREET};
 use crate::obstacle::{Obstacle, KIND_FENCE, KIND_POLE};
 use crate::shapes::{blob, jit, prism, pt, quad_pts, tri_pts};
+use crate::sites::{self, Ask};
 use crate::town::{self, road_poly, road_slope, HouseSpec};
 
 // Lines: (x, y) their middle, `len` along (ux, uy), `wid` across.
@@ -1705,15 +1708,23 @@ fn apron(b: &mut Batch, pal: &Pal, hn: &[f32; 121], l: &Local, p: &Prop, lift: f
     }
 }
 
-fn draw_shed(b: &mut Batch, pal: &Pal, l: &Local, p: &Prop, g: f64, near: bool) {
+// The colour of a shed's walls.
+pub(crate) fn shed_wall(pal: &Pal, tint: u8) -> Color {
+    pick(pal, [0x8c6b4a, 0x6f8468, 0x9a5b48, 0x8c6b4a], tint)
+}
+
+// `front`: with its door and window; `walls` false: only the roof and the gables (the rest is an open one's: sites.rs).
+fn draw_shed(b: &mut Batch, pal: &Pal, l: &Local, p: &Prop, g: f64, front: bool, walls: bool) {
     let hu = p.len * 0.5;
     let hv = p.wid * 0.5;
-    let wall = pick(pal, [0x8c6b4a, 0x6f8468, 0x9a5b48, 0x8c6b4a], p.tint);
+    let wall = shed_wall(pal, p.tint);
     let roof = pick(pal, [0x55585c, 0x6a4438, 0x49505a, 0x55585c], p.tint);
     let top = g + 68.0;
     let ridge = g + 94.0;
     b.mat = MAT_SIDING;
-    l.cuboid(b, -hu, hu, -hv, hv, g - 10.0, top, wall);
+    if walls {
+        l.cuboid(b, -hu, hu, -hv, hv, g - 10.0, top, wall);
+    }
     let inside = l.at(0.0, 0.0, top);
     for e in 0..2 {
         let a = if e == 0 { -hu } else { hu };
@@ -1724,7 +1735,7 @@ fn draw_shed(b: &mut Batch, pal: &Pal, l: &Local, p: &Prop, g: f64, near: bool) 
         let c = if s == 0 { -hv - 7.0 } else { hv + 7.0 };
         quad_pts(b, l.at(-hu - 6.0, c, top - 4.0), l.at(hu + 6.0, c, top - 4.0), l.at(hu + 6.0, 0.0, ridge + 4.0), l.at(-hu - 6.0, 0.0, ridge + 4.0), l.at(0.0, 0.0, g), roof);
     }
-    if near {
+    if front {
         // a door and a little window on the side towards the house (+v)
         b.mat = MAT_WOOD;
         l.sheet(b, -30.0, -2.0, hv + 1.0, g, g + 56.0, g, g + 56.0, wall.scaled(0.65));
@@ -1939,7 +1950,7 @@ fn draw_prop(b: &mut Batch, pal: &Pal, hn: &[f32; 121], l: &Local, p: &Prop, g: 
     } else if p.kind == PROP_PATH || p.kind == PROP_DRIVE || p.kind == PROP_SLAB || p.kind == PROP_SOIL {
         draw_strip(b, pal, hn, l, p);
     } else if p.kind == PROP_SHED {
-        draw_shed(b, pal, l, p, g, true);
+        draw_shed(b, pal, l, p, g, true, true);
     } else if p.kind == PROP_WASHING {
         draw_washing(b, pal, l, p, g, hn);
     } else if p.kind == PROP_VEG {
@@ -1968,11 +1979,32 @@ pub fn draw_placed(b: &mut Batch, pal: &Pal, hn: &[f32; 121], place: &Place, cx:
     true
 }
 
+// A shed where houses can be walked into: with its room, or with the front it will then have. None if the ground under it is too steep for
+// a floor; then it shows no door at all.
+fn open_shed(b: &mut Batch, pal: &Pal, hn: &[f32; 121], l: &Local, p: &Prop, g: f64, ask: &Ask, moved: &mut Moved, open: &mut Vec<HouseWalk>) -> Option<HouseSpec> {
+    let ground = |a: f64, c: f64| surf(hn, l.x + l.ux * a - l.uy * c, l.y + l.uy * a + l.ux * c);
+    let (hu, hv) = (p.len * 0.5, p.wid * 0.5);
+    let mut high = g;
+    for k in 0..4 {
+        high = high.max(ground(if k & 1 == 0 { -hu } else { hu }, if k & 2 == 0 { -hv } else { hv }));
+    }
+    let spec = sites::shed_spec(p.x, p.y, -p.uy, p.ux, p.len, p.wid, g, high, p.tint);
+    let mut roomy = false;
+    if let Some(s) = &spec {
+        roomy = sites::add_shed(b, pal, p.x - l.x, p.y - l.y, s, g, ground(-22.0, hv + 40.0), ask, open);
+        if !roomy {
+            moved.sheds.push(*s);
+        }
+    }
+    draw_shed(b, pal, l, p, g, false, !roomy);
+    spec
+}
+
 // The props of the chunk drawn into its batch, and what of them stops people and cars. `detail` false (a chunk hundreds of metres
 // away, where a fence is a pixel high): only the sheds, plainly, so that nothing big turns up on the way there.
 pub fn add_props(b: &mut Batch, ctx: &Ctx, pal: &Pal, hn: &[f32; 121], obs: &mut Vec<Obstacle>, keep: &mut Vec<[f64; 6]>, cx: i32, cy: i32, detail: bool) {
     let mut moved = Moved::new();
-    add_props_lit(b, ctx, pal, hn, obs, keep, &mut Vec::new(), &mut moved, cx, cy, detail);
+    add_props_lit(b, ctx, pal, hn, obs, keep, &mut Vec::new(), &mut moved, cx, cy, detail, &Ask { houses: false, inner: false, plans: &Vec::new(), doors: &Doors::none() }, &mut Vec::new());
     for i in 0..moved.placed.len() {
         obs.push(moved.placed[i]);
     }
@@ -1984,17 +2016,18 @@ pub fn add_props(b: &mut Batch, ctx: &Ctx, pal: &Pal, hn: &[f32; 121], obs: &mut
 pub struct Moved {
     pub gone: Vec<Obstacle>,
     pub placed: Vec<Obstacle>,
+    pub sheds: Vec<HouseSpec>, // not an edit: the sheds drawn closed that could have a room
 }
 
 impl Moved {
     pub fn new() -> Moved {
-        Moved { gone: Vec::new(), placed: Vec::new() }
+        Moved { gone: Vec::new(), placed: Vec::new(), sheds: Vec::new() }
     }
 }
 
 // As add_props, and the lamps of the chunk listed: the street lamps and, by the front doors, the porch lamps. The far variant lists them
 // too, so that a town twinkles from the air.
-pub fn add_props_lit(b: &mut Batch, ctx: &Ctx, pal: &Pal, hn: &[f32; 121], obs: &mut Vec<Obstacle>, keep: &mut Vec<[f64; 6]>, lamps: &mut Vec<Lamp>, moved: &mut Moved, cx: i32, cy: i32, detail: bool) {
+pub fn add_props_lit(b: &mut Batch, ctx: &Ctx, pal: &Pal, hn: &[f32; 121], obs: &mut Vec<Obstacle>, keep: &mut Vec<[f64; 6]>, lamps: &mut Vec<Lamp>, moved: &mut Moved, cx: i32, cy: i32, detail: bool, ask: &Ask, open: &mut Vec<HouseWalk>) {
     let mut props: Vec<Prop> = Vec::new();
     let mut gone: Vec<Prop> = Vec::new();
     let first_placed = list_edited(ctx, cx, cy, &mut props, &mut gone);
@@ -2017,7 +2050,7 @@ pub fn add_props_lit(b: &mut Batch, ctx: &Ctx, pal: &Pal, hn: &[f32; 121], obs: 
         }
         if !detail {
             if p.kind == PROP_SHED {
-                draw_shed(b, pal, &l, &p, g, false);
+                draw_shed(b, pal, &l, &p, g, false, true);
             }
             continue;
         }
@@ -2027,15 +2060,24 @@ pub fn add_props_lit(b: &mut Batch, ctx: &Ctx, pal: &Pal, hn: &[f32; 121], obs: 
         if p.kind == PROP_PORCH {
             continue;
         }
+        let mut shed: Option<HouseSpec> = None;
         if p.kind == PROP_WIRE {
             draw_wire(b, pal, ctx, hn, &l, &p);
+        } else if p.kind == PROP_SHED && ask.houses {
+            // the towns' own stand with their backs to the garden, the door at the fence: one that opens is turned round
+            let way = if i < first_placed { -1.0 } else { 1.0 };
+            let mut q = p;
+            q.ux = p.ux * way;
+            q.uy = p.uy * way;
+            shed = open_shed(b, pal, hn, &Local { x: l.x, y: l.y, ux: q.ux, uy: q.uy }, &q, g, ask, moved, open);
         } else {
             draw_prop(b, pal, hn, &l, &p, g);
         }
-        if i < first_placed {
-            obstacle_of(&p, g, obs);
-        } else {
-            obstacle_of(&p, g, &mut moved.placed);
+        let list = if i < first_placed { &mut *obs } else { &mut moved.placed };
+        obstacle_of(&p, g, list);
+        if let Some(s) = shed {
+            let last = list.len() - 1;
+            sites::name(&mut list[last], &s);
         }
     }
     // the ground a removed path, drive or bed covered stays as bare as it was, and nothing grows where a removed fence stood

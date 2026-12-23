@@ -22,6 +22,9 @@ pub type Lamp = [f64; 4];
 // Is somebody at home in this part of the house? A house has four parts a storey (left or right, front or back), so that a closed house,
 // which has no rooms, and the same house open, which has, light the same windows: (a, f) is a place in the house's own frame.
 pub fn at_home(s: &HouseSpec, storey: usize, a: f64, f: f64) -> bool {
+    if s.civic >= crate::sites::CONTROL {
+        return s.civic == crate::sites::CONTROL; // the tower's cab is lit by night, also seen from afar
+    }
     let part = (if a > s.shift { 1 } else { 0 }) + (if f > s.front_b - s.d * 0.5 { 2 } else { 0 });
     hash2(s.lcx.floor() as i32, s.lcy.floor() as i32, 700 + (storey as i32) * 4 + part) < LIT_SHARE
 }

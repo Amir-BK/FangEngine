@@ -53,7 +53,10 @@ impl Survival {
                     for n in 0..h.doors.len() {
                         let d = &h.doors[n];
                         let b = hole(&h.cuts[d.cut]);
-                        let (ma, mf) = ((b.a0 + b.a1) * 0.5, (b.f0 + b.f1) * 0.5);
+                        let (mut ma, mf) = ((b.a0 + b.a1) * 0.5, (b.f0 + b.f1) * 0.5);
+                        if h.spec.civic == crate::sites::HANGAR {
+                            ma = a.max(b.a0 + 21.0).min(b.a1 - 21.0); // the big door is worked from anywhere before it
+                        }
                         let whole = ((ma - a) * (ma - a) + (mf - f) * (mf - f)).sqrt();
                         if d.hp <= 0.0 || whole > door::REACH || pz + HEAD < b.z0 || pz > b.z0 + HEAD || b.has(a, f) {
                             continue;

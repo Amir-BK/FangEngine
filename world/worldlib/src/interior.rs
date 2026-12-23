@@ -16,12 +16,12 @@ use crate::housewalk::{Block, Cut, HouseWalk, PLATFORM, TREADS, TREAD_RUN};
 use crate::shapes::quad_pts;
 use crate::town::Frame;
 
-const FACE_A: usize = 0; // a face across `a`, one across `f`, a level one
-const FACE_F: usize = 1;
-const FACE_H: usize = 2;
+pub(crate) const FACE_A: usize = 0; // a face across `a`, one across `f`, a level one
+pub(crate) const FACE_F: usize = 1;
+pub(crate) const FACE_H: usize = 2;
 
 // One face: a rectangle at `p` on the axis it faces (towards `dir`), from u0 to u1 and v0 to v1 on the two others (in the order a, f, h).
-fn face(b: &mut Batch, fr: &Frame, axis: usize, p: f64, u0: f64, u1: f64, v0: f64, v1: f64, dir: f64, col: Color) {
+pub(crate) fn face(b: &mut Batch, fr: &Frame, axis: usize, p: f64, u0: f64, u1: f64, v0: f64, v1: f64, dir: f64, col: Color) {
     if u1 - u0 < 0.01 || v1 - v0 < 0.01 {
         return;
     }
@@ -213,6 +213,10 @@ fn sides(b: &mut Batch, fr: &Frame, h: &HouseWalk, pal: &Pal, paint: &Paint, cel
         }
         for n in 0..pieces.len() {
             let (lo, hi) = pieces[n];
+            if to < 0 && h.spec.civic == crate::sites::CONTROL {
+                crate::sites::shaft_face(b, fr, h, pal, axis, p, u0, u1, lo, hi, dir);
+                continue;
+            }
             if to < 0 {
                 // outside: the plinth and the wall, as the closed house has them
                 let plinth_top = h.floor_z(0);
@@ -428,7 +432,7 @@ fn leaf(b: &mut Batch, fr: &Frame, h: &HouseWalk, pal: &Pal, n: usize, rich: boo
 }
 
 // The steps outside the outer doors and, in the richer look, the little roof over the front one.
-fn steps(b: &mut Batch, fr: &Frame, h: &HouseWalk, pal: &Pal) {
+pub(crate) fn steps(b: &mut Batch, fr: &Frame, h: &HouseWalk, pal: &Pal) {
     let sill = h.floor_z(0);
     let base = h.spec.base;
     let roof = pal.roofs[h.spec.ri];
@@ -444,7 +448,7 @@ fn steps(b: &mut Batch, fr: &Frame, h: &HouseWalk, pal: &Pal) {
             cuboid(b, fr, &s.slab(u0, u0 + TREAD_RUN, 17.0, foot, top), pal.kerb);
         }
     }
-    if !h.rich {
+    if !h.rich || h.spec.civic >= crate::sites::CONTROL {
         return;
     }
     for n in 0..h.cuts.len() {
@@ -473,7 +477,8 @@ fn steps(b: &mut Batch, fr: &Frame, h: &HouseWalk, pal: &Pal) {
     }
 }
 
-// Everything of an open house but its roof. `fr` is the house's frame relative to the chunk.
+// Everything of an open house but its roof. `fr` is the house's frame relative to the chunk. A top storey that stands out over the others
+// is left to sites.rs.
 pub(crate) fn draw(b: &mut Batch, pal: &Pal, fr: &Frame, h: &HouseWalk, plan: &HousePlan, wall_mat: u8) {
     let paint = Paint { wall: crate::civic::wall_colour(pal, &h.spec), wall_mat: wall_mat, plinth: pal.plinth, trim: pal.marker, ceiling: pal.hex(0xf4f0e6), wood: pal.hex(0x957a60), tile: pal.hex(0xbba98c) };
     // every edge of every wall, hole, room and stair cuts the grid, the same one for every storey, so that the storeys' faces meet
@@ -496,7 +501,8 @@ pub(crate) fn draw(b: &mut Batch, pal: &Pal, fr: &Frame, h: &HouseWalk, plan: &H
         add_line(lines, c.lo, lo, hi);
         add_line(lines, c.hi, lo, hi);
     }
-    for k in 0..h.storeys {
+    let storeys = if h.over > 0.0 { h.storeys - 1 } else { h.storeys };
+    for k in 0..storeys {
         let rooms = &plan.floors[k].rooms;
         for r in 0..rooms.len() {
             for q in 0..rooms[r].rects.len() {
@@ -518,7 +524,7 @@ pub(crate) fn draw(b: &mut Batch, pal: &Pal, fr: &Frame, h: &HouseWalk, plan: &H
     g.nx = g.xs.len() - 1;
     g.ny = g.ys.len() - 1;
     let mut below: Vec<Cell> = Vec::new();
-    for k in 0..h.storeys {
+    for k in 0..storeys {
         let cells = cells_of(&g, h, plan, k);
         storey(b, fr, h, pal, &paint, &g, &cells, &below, k);
         below = cells;
@@ -531,6 +537,9 @@ pub(crate) fn draw(b: &mut Batch, pal: &Pal, fr: &Frame, h: &HouseWalk, plan: &H
     }
     for n in 0..h.cuts.len() {
         let c = h.cuts[n];
+        if c.floor >= storeys {
+            continue;
+        }
         frame(b, fr, pal, &c, h.rich);
     }
     for n in 0..h.leaves.len() {
