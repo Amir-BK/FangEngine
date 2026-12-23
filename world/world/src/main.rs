@@ -181,9 +181,9 @@ fn main() {
         if game.character_visible() {
             game.ch.draw(&mut r, game.ox, game.oy);
         }
-        if let Some(v) = game.plane_view() {
+        for v in game.plane_views().iter() {
             if let Some(f) = &game.flight {
-                f.draw(&mut r, &v);
+                f.draw(&mut r, v);
             }
         }
         // the other aeroplanes (FANG_TRAFFIC)
@@ -202,9 +202,9 @@ fn main() {
             r.draw_batch(&props, Vec3::ZERO);
         }
         // the see-through propeller disc goes over everything opaque, under the HUD
-        if let Some(v) = game.plane_view() {
+        for v in game.plane_views().iter() {
             if let Some(f) = &game.flight {
-                f.draw_disc(&mut r, &v);
+                f.draw_disc(&mut r, v);
             }
         }
         if let Some(t) = &game.traffic {
