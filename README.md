@@ -321,7 +321,7 @@ a Vulkan device. No code from either is used here.
 ### Organic towns
 
 Press `T` (or start with `FANG_ORGANIC=1`) and towns are regenerated with streets grown as curves
-instead of a grid. It is off by default and changes nothing while off.
+instead of a grid. It is off by default and changes nothing while off; Survival's island always has them, joined by its own roads (`FANG_ROADS=1`).
 
 ![An organic town on the Vulkan backend](docs/organic-town.png)
 
@@ -594,7 +594,8 @@ prisons, laboratories, fire lookouts, water towers, a rare nuclear station and o
 `tools/check-civic.sh` finds and builds each kind. Island mode (`worldgen/src/island.rs`, 10 km radius by default, with up to six small islands round it) surrounds the map
 with bays, cliffs, beaches, lagoons and endless ocean, and gives it hills of up to 130 m (`worldgen/src/upland.rs`) and no desert (what would be desert is temperate country); `FANG_ISLAND_KM=k` resizes it, `FANG_ISLAND=0` brings back the endless continent and
 `FANG_ISLAND=1` turns it on outside survival. `FANG_RIVERS=1` (with `FANG_RELIEF=1`; `tools\survive.cmd`, `tools\play.cmd` and the browser set it, `FANG_RIVERS=0` after them takes it back)
-gives the island rolling land, lakes at their own height, rivers and bridges ([docs/design/rolling-land.md](docs/design/rolling-land.md)). Design, keys and what is missing: [docs/design/survival.md](docs/design/survival.md).
+gives the island rolling land, lakes at their own height, rivers and bridges ([docs/design/rolling-land.md](docs/design/rolling-land.md)). `FANG_ROADS=1` (the same scripts set it,
+`FANG_ROADS=0` takes it back) joins its towns, airfields and landmarks by one network of curved highways, country roads, gravel roads and dirt tracks ([docs/design/roads.md](docs/design/roads.md)). Design, keys and what is missing: [docs/design/survival.md](docs/design/survival.md).
 
 ### Gamepad
 

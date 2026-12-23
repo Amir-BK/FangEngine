@@ -73,11 +73,12 @@ pub struct Town {
     pub cy: i32,
     pub size: i32,
     pub class: i32,
+    pub r: f64, // the circle of its streets if it is organic (organic_radius)
 }
 
 impl Town {
     pub fn none(tx: i32, ty: i32) -> Town {
-        Town { ok: false, tx: tx, ty: ty, cx: 0, cy: 0, size: 0, class: 0 }
+        Town { ok: false, tx: tx, ty: ty, cx: 0, cy: 0, size: 0, class: 0, r: circle(0, 0, false) }
     }
 }
 
@@ -94,7 +95,7 @@ pub fn town_at(seed: &Seed, tx: i32, ty: i32) -> Town {
     let mut r = MixRng::from_key(&k);
     let spawn = tx == 0 && ty == 0;
     if crate::island::village_at(seed, tx, ty) {
-        return Town { ok: true, tx: tx, ty: ty, cx: tx * TOWN_REGION, cy: ty * TOWN_REGION, size: 4, class: VILLAGE };
+        return Town { ok: true, tx: tx, ty: ty, cx: tx * TOWN_REGION, cy: ty * TOWN_REGION, size: 4, class: VILLAGE, r: circle(VILLAGE, 4, seed.grown) };
     }
     let b = biome_at(seed, (tx * TOWN_REGION * OMT) as f64, (ty * TOWN_REGION * OMT) as f64);
     let mut chance = 0.85;
@@ -154,7 +155,7 @@ pub fn town_at(seed: &Seed, tx: i32, ty: i32) -> Town {
     }
     // the uplands: a town on a steep place moves to a gentler one of its region, or is not built
     if seed.island > 0 && !spawn {
-        let mut t = Town { ok: true, tx: tx, ty: ty, cx: cx, cy: cy, size: size, class: class };
+        let mut t = Town { ok: true, tx: tx, ty: ty, cx: cx, cy: cy, size: size, class: class, r: circle(class, size, false) };
         let need = ((size as f64) + FOOTPRINT_EXTRA) * OMT_F + crate::island::BEACH + 1200.0;
         let clear = ((size as f64) + FOOTPRINT_EXTRA) * OMT_F + TOWN_MARGIN;
         let reach = organic_radius(&t);
@@ -180,19 +181,29 @@ pub fn town_at(seed: &Seed, tx: i32, ty: i32) -> Town {
     if !spawn && range_near(seed, (cx as f64) * OMT_F, (cy as f64) * OMT_F, ((size as f64) + FOOTPRINT_EXTRA) * OMT_F + TOWN_MARGIN) {
         return Town::none(tx, ty);
     }
-    Town { ok: true, tx: tx, ty: ty, cx: cx, cy: cy, size: size, class: class }
+    Town { ok: true, tx: tx, ty: ty, cx: cx, cy: cy, size: size, class: class, r: circle(class, size, seed.grown) }
 }
 
 // Street radius used by lakes' offTowns (organicRadiusOf).
 pub fn organic_radius(t: &Town) -> f64 {
-    if t.class == HAMLET {
+    t.r
+}
+
+// The original's circle holds a quarter of the houses that the lattice's town of the class has. `grown` (Seed::grown): as far as that town's
+// streets go, which gives about as many.
+fn circle(class: i32, size: i32, grown: bool) -> f64 {
+    if grown {
+        return ((size as f64) + GROWN_EXTRA) * OMT_F;
+    }
+    if class == HAMLET {
         return 1950.0;
     }
-    if t.class == VILLAGE {
+    if class == VILLAGE {
         return 3050.0;
     }
     4450.0
 }
+const GROWN_EXTRA: f64 = 0.5;
 
 // ---------------------------------------------------------------- streets of one town (buildTown)
 
@@ -650,8 +661,15 @@ fn sign(v: i32) -> i32 {
     0
 }
 
-// Builds the window whose lower-left cell is (x0, y0).
+// Builds the window whose lower-left cell is (x0, y0): the roads that are there. An island with a network of its own (isleroads.rs) has none
+// of the lattice's; what was placed by them before it was laid asks `lattice_of`.
 pub fn build_lattice(seed: &Seed, cache: &mut TownCache, x0: i32, y0: i32) -> Lattice {
+    if seed.laid() {
+        let mut none = Lattice::empty();
+        none.x0 = x0;
+        none.y0 = y0;
+        return none;
+    }
     let organic = cache.organic;
     lattice_of(seed, cache, organic, x0, y0)
 }

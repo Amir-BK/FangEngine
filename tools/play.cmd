@@ -10,8 +10,10 @@ if not exist build\worldvk.exe (
   exit /b 1
 )
 set FANG_REPORT=1
-rem Survival's island with rolling land, lakes and rivers; "FANG_RIVERS=0": without (the other modes do not have them)
+rem Survival's island with rolling land, lakes and rivers, and its own network of roads; "FANG_ROADS=0", "FANG_RIVERS=0": without (the other modes
+rem do not have them)
 set FANG_RIVERS=1
+set FANG_ROADS=1
 :args
 if "%~1"=="" goto run
 rem PowerShell drops the quotes, and cmd then splits NAME=value at the = sign: take the next word as the value

@@ -73,6 +73,7 @@ mod daylight; // the time of day (FANG_TIME, FANG_DAY, the period key)
 mod dash; // the instruments of the car and the plane, in the richer look
 mod figures; // the dressed player and crowd of the richer look
 mod groves;
+mod landmarks; // an island's compounds and its memorial, beyond the chunks
 mod map; // the map on M
 mod plants;
 mod pointerdraw; // edit mode: the thing in the hand, the frame round the one aimed at, the words
@@ -654,6 +655,7 @@ struct Scene {
     air_placed: bool,     // the host placed an airfield ahead of need this frame: the stand-ins make nothing (trees.rs)
     light: Vec3,          // towards the sun
     cars: cardraw::CarDraw, // FANG_CARS=1: the cars on the GPU
+    landmarks: landmarks::Landmarks,
     figures: figures::Figures,
     range: u8,            // FANG_VK_RANGE: this frame shows distance, 1 in black, 2 in white (0: the usual picture)
     plants: Option<plants::PlantField>, // ground cover and leaf sprays (the richer look), made at the first frame
@@ -730,6 +732,7 @@ impl Scene {
             tree_far: if trees_on { trees::far_plane() } else { 0.0 },
             light: sun_direction(far_on),
             cars: cardraw::CarDraw::new(),
+            landmarks: landmarks::Landmarks::new(),
             figures: figures::Figures::new(),
             range: 0,
             plants: None,
@@ -787,6 +790,9 @@ impl Scene {
     fn upload(&mut self, gpu: &mut Gpu, game: &mut Game) {
         if let Err(e) = self.cars.upload(gpu, game) {
             fail("cannot upload the cars", e);
+        }
+        if let Err(e) = self.landmarks.update(gpu, game) {
+            fail("cannot upload the landmarks", e);
         }
         for i in 0..game.world.slots.len() {
             let s = &game.world.slots[i];
@@ -965,6 +971,7 @@ impl Scene {
         let t = Instant::now();
         if let Some(fv) = self.far.as_ref() {
             fv.draw(gpu, &self.camera, game, &env);
+            self.landmarks.draw(gpu, game, &fv.baker.front, self.camera.position);
         }
         for dy in -rad..(rad + 1) {
             for dx in -rad..(rad + 1) {
@@ -1337,8 +1344,11 @@ fn new_game(host_streams: bool, settings: Option<&settings::Settings>) -> Game {
     }
     // FANG_EDITS=FILE: hand-made changes on top of the seed (docs/design/edits.md), after the town layout is chosen
     worldlib::editfile::from_env(&mut game, "worldvk");
-    // FANG_RIVERS=1: the island's rivers, made now, while the world loads (FANG_SURVIVAL changes nothing about them)
-    if env_on("FANG_RIVERS") {
+    // FANG_ROADS=1: the island's roads, and with them its rivers, organic towns and sites; FANG_RIVERS=1: its rivers alone. Made now, while the
+    // world loads (FANG_SURVIVAL changes nothing about them)
+    if env_on("FANG_ROADS") && !env_off("FANG_RIVERS") {
+        game.set_roads(true);
+    } else if env_on("FANG_RIVERS") {
         game.set_rivers(true);
     }
     // FANG_SURVIVAL=1: the survival game (worldlib's survive.rs). Last: the player goes on foot where the camera is by now.
