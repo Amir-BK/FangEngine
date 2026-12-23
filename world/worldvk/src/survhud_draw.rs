@@ -71,6 +71,8 @@ impl SurvHud {
             word(gpu, &l, l.w / 2, base - 7 * l.text, "searching", GREY, 1.0);
         } else if let Some(p) = s.use_prompt() {
             prompt(gpu, base, l.u, "E", &p);
+        } else if s.player.swimming && s.needs.stamina <= 0.0 {
+            word(gpu, &l, l.w / 2, base - 7 * l.text, "too tired to swim fast: get ashore", GREY, 1.0);
         }
         if self.keys_left > 0.0 {
             let alpha = self.keys_left.min(1.0);

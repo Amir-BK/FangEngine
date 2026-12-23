@@ -3,12 +3,13 @@ rem Opens the survival game in a window on Windows, on the real GPU, with everyt
 rem Runs build\worldvk.exe, which tools/build-vk-win.sh builds (in the WSL distro).
 rem Click in the window to capture the mouse, Esc lets it go (Esc again ends the program).
 rem WASD and mouse; left button hits or fires, right button aims, R reloads, E takes, searches and works doors, I is the bag, M the map, 1 to 9 what you
-rem hold, eat or drink, C sneaks, Shift runs, F gets in and out of a car. Night falls at 20:00. F1 opens a line for commands (help lists them).
+rem hold, eat or drink, C sneaks, Shift runs, F gets in and out of a car or a boat. Night falls at 20:00. F1 opens a line for commands (help lists them).
 rem Extra NAME=value pairs go to worldvk; quote each one, for instance   tools\survive.cmd "FANG_VK_SIZE=1920x1080" "FANG_TIME=19"
 rem The world has its own weather; "FANG_WEATHER=storm" (clear, windy, rain, snow, blizzard) holds one, "FANG_REDUCE_FLASHES=1" softens lightning.
 rem Island mode is on by default (10 km radius): "FANG_ISLAND_KM=6" resizes it, "FANG_ISLAND=0" returns to the endless continent.
 rem The island has rolling land, lakes, rivers and bridges, and one network of roads that joins its towns, airfields and sites; "FANG_ROADS=0" is the
 rem grid of roads there was before, "FANG_RIVERS=0" the flatter land before that.
+rem The sea and the lakes are deep and clear, to swim and to go by boat in; "FANG_SEA=0" is the shallow, opaque water there was before.
 rem With sound: "FANG_SOUND_VOLUME=0.4" makes it quieter, "FANG_VK_SOUND=0" turns it off. A value must not have a comma in it.
 rem "FANG_TAPE=build\my.tape" writes the session down, so that it can be played again exactly: bash tools/tape.sh (docs/design/feedback.md)
 rem F8 reports what is wrong: the game stops, point with the mouse, type a line, Enter. For that every session is written down in FangReports in your
@@ -30,6 +31,7 @@ set FANG_HOUSES=1
 set FANG_RELIEF=1
 set FANG_RIVERS=1
 set FANG_ROADS=1
+set FANG_SEA=1
 set FANG_VK_FAR=1
 set FANG_VK_TREES=1
 set FANG_WEATHER=auto

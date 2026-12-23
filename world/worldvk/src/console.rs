@@ -24,7 +24,7 @@ const WIDE: usize = 100; // of an answer: longer ones go on in the next line
 const HELP: [&str; 14] = [
     "tp town        the nearest town (tp town 2: the second nearest ...)",
     "tp airfield    nearest field    heli / plane    beside that one there",
-    "tp car         beside the nearest parked car (F gets in)",
+    "tp car         beside the nearest parked car, tp boat: beside the nearest boat at a shore (F gets in)",
     "car TYPE 3     drive a sedan hatch estate pickup van police sports suv truck ambulance (paint 0-7)",
     "tp spawn       where the world starts (tp coast: beach; tp back: last tp)",
     "tp X Y         a place, in the units that where shows",
@@ -44,7 +44,7 @@ const CARS: &str = "sedan hatch estate pickup van police sports suv truck ambula
 // survival_run() or the editor goes in here too.
 fn commands(game: &Game, look: bool) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
-    out.push(format!("GO     tp town, town 2, airfield, car, spawn, {}back or X Y   heli  plane  towns  where  map", if game.world.island != 0 { "coast, " } else { "" }));
+    out.push(format!("GO     tp town, town 2, airfield, car, spawn, {}back or X Y   heli  plane  towns  where  map", if game.world.island == 0 { "" } else if game.boats.is_some() { "coast, boat, " } else { "coast, " }));
     out.push(format!("DRIVE  car {} (and a paint, 0 to 7)", CARS));
     if look {
         out.push(format!("SKY    time 21:30   weather {} auto off", worldgen::weather::WORDS.join(" ")));
@@ -481,6 +481,12 @@ impl Console {
                 return false;
             }
             done = game.teleport_car();
+        } else if arg == "boat" {
+            if game.boats.is_none() || game.world.island == 0 {
+                self.say("there are no boats (an island with FANG_SEA=1 has them)");
+                return false;
+            }
+            done = game.teleport_boat();
         } else if arg == "spawn" {
             let p = game.start_place();
             done = game.teleport(p.0, p.1, 0.0);
@@ -504,7 +510,7 @@ impl Console {
                 done = game.teleport(x, y, 0.0);
             }
         } else {
-            self.say("tp town, airfield, car, spawn, coast, back or X Y");
+            self.say("tp town, airfield, car, boat, spawn, coast, back or X Y");
             return false;
         }
         if done {
