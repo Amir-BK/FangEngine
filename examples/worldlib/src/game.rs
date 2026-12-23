@@ -61,6 +61,8 @@ pub const FOG: Color = Color { r: 223, g: 233, b: 255 };
 pub const SKY_TOP: Color = Color { r: 120, g: 168, b: 226 };
 // Mouse look: radians per pixel of a 640-pixel-wide frame (a host with another width scales it), the limit of the free-fly pitch, and
 // the factor one wheel notch changes the flight speed by (the speed stays within FLY_MUL_MIN and FLY_MUL_MAX times the base).
+const AGAIN_LOADED: u16 = 12; // of its 24 rounds are in the pistol
+const AGAIN_NIGHT: f64 = 19.7; // the same, for who died by night
 const AGAIN_HOUR: f64 = 19.0; // of the clock when a life after a death begins, if it would begin earlier in the day
 pub const MOUSE_SENS: f32 = 0.0035;
 const FLY_PITCH_LIMIT: f32 = 1.4;
@@ -333,11 +335,13 @@ impl Game {
             if old.dead {
                 // who has died once knows the start: something to fight with, and the dark is close
                 s.bag.add(survival::item::PISTOL, 1);
-                s.bag.add(survival::item::AMMO_9, 24);
+                s.bag.add(survival::item::AMMO_9, 24 - AGAIN_LOADED);
+                s.fight.loaded[survival::weapon::PISTOL as usize] = AGAIN_LOADED;
                 s.bag.add(survival::item::BAT, 1);
                 s.bag.add(survival::item::BANDAGE, 2);
-                if s.clock.hour < AGAIN_HOUR && s.clock.hour > survival::night::NIGHT_UNTIL {
-                    s.clock.hour = AGAIN_HOUR;
+                let again = if old.clock.is_night() { AGAIN_NIGHT } else { AGAIN_HOUR };
+                if s.clock.hour < again && s.clock.hour > survival::night::NIGHT_UNTIL {
+                    s.clock.hour = again;
                 }
             }
         }
@@ -362,6 +366,9 @@ impl Game {
     fn restart_survival(&mut self) {
         let (x, y) = self.start_place();
         self.abandon_car();
+        if let Some(c) = self.cars.as_mut() {
+            c.start_over();
+        }
         self.teleport(x, y, 0.0);
         self.new_life();
     }

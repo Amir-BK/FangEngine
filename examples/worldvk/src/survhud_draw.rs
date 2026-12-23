@@ -89,12 +89,12 @@ impl SurvHud {
             word(gpu, &l, l.w / 2, base - 7 * l.text, "barring the door", GREY, 1.0);
         } else if let Some(p) = s.use_prompt() {
             if p == "Doorway blocked" {
-                word(gpu, &l, l.w / 2, base - 7 * l.text, "somebody stands in the doorway", GREY, 1.0);
+                word(gpu, &l, l.w / 2, base - 7 * l.text, if s.door.map(|u| u.own).unwrap_or(false) { "step out of the doorway to shut it" } else { "somebody stands in the doorway" }, GREY, 1.0);
             } else {
                 prompt(gpu, base, l.u, "E", &p);
             }
             if s.bar_prompt() {
-                prompt(gpu, base - (30.0 * l.u) as i32, l.u, "B", "bar the door");
+                prompt(gpu, base - (30.0 * l.u) as i32, l.u, "B", if s.door.map(|u| u.open).unwrap_or(false) { "shut and bar it" } else { "bar the door" });
             }
         }
         if s.beset && s.needs.stamina >= 22.0 {

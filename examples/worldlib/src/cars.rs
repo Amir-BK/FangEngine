@@ -269,6 +269,15 @@ impl Cars {
         None
     }
 
+    // Every car stands where it is parked again, as nobody had ever driven one.
+    pub fn start_over(&mut self) {
+        self.taken.clear();
+        self.left.clear();
+        for i in 0..self.groups.len() {
+            self.groups[i].live = false;
+        }
+    }
+
     // Another seed or town layout is another world: its chunks and their cars start over.
     fn retag(&mut self, world: &World) {
         if self.rich != world.is_rich() {

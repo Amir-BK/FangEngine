@@ -52,6 +52,8 @@ const HORDE_HUNT_INDOORS: f64 = 20.0;
 const PACK_AFTER: f64 = 2200.0;
 const HORDE_EVERY: u32 = 4; // the last of so many bands, by day
 const HORDE_NIGHT_WAIT: f64 = 0.35; // times the wait, until the one of the night
+const HORDE_DUE: f64 = 30.0; // seconds of dark after which that one waits for no calm,
+const HORDE_BUSY: usize = 3; // unless more than this many are after the player already
 
 pub struct Director {
     pub on: bool,
@@ -66,6 +68,7 @@ pub struct Director {
     turned: f64,
     pause: f64,
     rng: Rng,
+    dark: f64,               // seconds this night has lasted
     pub opened: bool,        // the first morning's walkers have had their turn
     pub horde: bool,         // the band that is coming is one
     pub hordes: u32,         // that have come
@@ -78,7 +81,7 @@ pub struct Director {
 
 impl Director {
     pub fn new(seed: u32) -> Director {
-        Director { on: true, calm: 0.0, wait: FIRST_WAIT, bands: 0, coming: 0, came: 0, at: (0.0, 0.0), angle: 0.0, since: 0.0, turned: 0.0, pause: 0.0, rng: Rng::new(seed | 1), opened: false, horde: false, hordes: 0, horde_night: 0, small: 0, members: Vec::new(), size: 0, felled: 0 }
+        Director { on: true, calm: 0.0, wait: FIRST_WAIT, bands: 0, coming: 0, came: 0, at: (0.0, 0.0), angle: 0.0, since: 0.0, turned: 0.0, pause: 0.0, rng: Rng::new(seed | 1), dark: 0.0, opened: false, horde: false, hordes: 0, horde_night: 0, small: 0, members: Vec::new(), size: 0, felled: 0 }
     }
 }
 
@@ -91,6 +94,7 @@ impl Survival {
         if !self.director.on || self.dead {
             return;
         }
+        self.director.dark = if self.clock.is_night() { self.director.dark + s.dt } else { 0.0 };
         self.horde_falls(world);
         self.opening(s, world);
         if !(self.player.on_foot || driving) {
@@ -106,24 +110,24 @@ impl Survival {
         if packs && self.night.waiting > 0 {
             return;
         }
-        let mut hunted = false;
+        let nights_own = self.clock.is_night() && self.director.horde_night != self.night.nights;
+        let mut hunted = 0;
         for i in 0..self.foes.list.len() {
             let z = &self.foes.list[i];
             let after = z.mind == Mind::Chase || z.mind == Mind::Hunt;
             let coming = packs && z.pack && (z.x - self.player.x).abs() < PACK_AFTER && (z.y - self.player.y).abs() < PACK_AFTER;
             if after && z.alive() && (coming || (z.x - self.player.x).abs() < near && (z.y - self.player.y).abs() < near) {
-                hunted = true;
-                break;
+                hunted += 1;
             }
         }
-        if hunted {
+        let due = nights_own && self.director.dark >= HORDE_DUE && hunted <= HORDE_BUSY;
+        if hunted > 0 && !due {
             self.director.calm = 0.0;
             return;
         }
         self.director.calm += if self.player.indoors { s.dt * INDOOR_CALM } else { s.dt };
-        let nights_own = self.clock.is_night() && self.director.horde_night != self.night.nights;
         let sooner = if nights_own { HORDE_NIGHT_WAIT } else if driving { CAR_WAIT } else { 1.0 };
-        if self.director.calm < self.director.wait * sooner {
+        if !due && self.director.calm < self.director.wait * sooner {
             return;
         }
         self.director.horde = nights_own || self.director.small + 1 >= HORDE_EVERY;

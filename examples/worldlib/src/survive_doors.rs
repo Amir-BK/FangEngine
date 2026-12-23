@@ -4,6 +4,7 @@
 use survival::door;
 use survival::senses::Mind;
 
+use crate::character::Character;
 use crate::doors::{hole, DoorAt};
 use crate::housewalk::{to_local, to_world, Block, HEAD};
 use crate::survive::{EventKind, Survival};
@@ -12,6 +13,13 @@ use crate::world::World;
 
 const BODY: f64 = 12.0; // the player's radius
 const EYE: f64 = 40.0; // what one sees from, above the feet
+const GUIDE_FROM: f64 = 150.0; // game units before a door within which the way is mended,
+const GUIDE_BESIDE: f64 = 34.0; // for one who walks no farther beside the hole than this,
+const GUIDE_CLEAR: f64 = 17.0; // until the frame is this far from the player's middle
+const GUIDE_COS: f64 = 0.8; // and walks this straight at the wall
+const GUIDE_PACE: f64 = 95.0; // sideways, units a second
+const GUIDE_SLOWEST: f64 = 25.0;
+const GUIDE_FASTEST: f64 = 500.0;
 const LOOK_COST: f64 = 60.0; // of two doors in reach the one looked at goes first: game units for a quarter turn away from it
 const TOLD: f64 = 500.0; // the screen tells of blows on a door this near
 const BURST: f64 = 260.0; // when a door breaks, those who hunt somebody this near it
@@ -31,7 +39,8 @@ pub struct Barring {
 pub struct DoorUse {
     pub at: DoorAt,
     pub open: bool,     // it stands open
-    pub occupied: bool, // somebody is in the way of shutting it
+    pub occupied: bool, // somebody is in the way of shutting it,
+    pub own: bool,      // the player
     pub barred: bool,   // bars hold it: E takes them off
     pub bare: bool,     // it is shut and may be barred
 }
@@ -93,23 +102,90 @@ impl Survival {
                             continue;
                         }
                         near = s;
-                        found = Some(DoorUse { at: DoorAt { slot: slot, house: k, n: n }, open: d.open, occupied: false, barred: d.hp > world.doors.full, bare: !d.open && !d.barred });
+                        found = Some(DoorUse { at: DoorAt { slot: slot, house: k, n: n }, open: d.open, occupied: false, own: false, barred: d.hp > world.doors.full, bare: !d.barred });
                     }
                 }
             }
         }
         if let Some(u) = found.as_mut() {
-            u.occupied = u.open && self.occupied(world, u.at);
+            u.own = u.open && self.in_door(world, u.at);
+            u.occupied = u.own || (u.open && self.occupied(world, u.at));
         }
         found
     }
 
+    // Who walks at a doorway a little beside its middle is led into it, past the posts of a porch and the frame.
+    pub fn door_guide(&mut self, world: &World, ch: &mut Character, dt: f64) {
+        let (lx, ly) = self.guide_from;
+        self.guide_from = (ch.x, ch.y);
+        let (vx, vy) = (ch.x - lx, ch.y - ly);
+        let pace = (vx * vx + vy * vy).sqrt();
+        if dt <= 0.0 || !self.player.moving || pace < GUIDE_SLOWEST * dt || pace > GUIDE_FASTEST * dt {
+            return;
+        }
+        let mut near = GUIDE_FROM;
+        let mut to: Option<(f64, f64)> = None;
+        let ccx = (ch.x / 1000.0).floor() as i32;
+        let ccy = (ch.y / 1000.0).floor() as i32;
+        for cy in (ccy - 1)..(ccy + 2) {
+            for cx in (ccx - 1)..(ccx + 2) {
+                let slot = match world.get(cx, cy) {
+                    Some(i) => i,
+                    None => continue,
+                };
+                for k in 0..world.slots[slot].open.len() {
+                    let h = &world.slots[slot].open[k];
+                    if (h.cx - ch.x).abs() > h.reach + GUIDE_FROM || (h.cy - ch.y).abs() > h.reach + GUIDE_FROM {
+                        continue;
+                    }
+                    let (a, f) = to_local(&h.spec, ch.x, ch.y);
+                    let (a0, f0) = to_local(&h.spec, lx, ly);
+                    for n in 0..h.doors.len() {
+                        let cut = &h.cuts[h.doors[n].cut];
+                        let b = hole(cut);
+                        if ch.z + HEAD < b.z0 || ch.z > b.z0 + 30.0 {
+                            continue;
+                        }
+                        let (ma, mf) = ((b.a0 + b.a1) * 0.5, (b.f0 + b.f1) * 0.5);
+                        // along the wall, and across it
+                        let (off, across, toward, half) = if cut.along_i {
+                            (a - ma, (f - mf).abs(), (f - f0) * (mf - f), (b.a1 - b.a0) * 0.5)
+                        } else {
+                            (f - mf, (a - ma).abs(), (a - a0) * (ma - a), (b.f1 - b.f0) * 0.5)
+                        };
+                        let free = (half - GUIDE_CLEAR).max(2.0);
+                        if across >= near || across < 1.0 || toward < GUIDE_COS * pace * across || off.abs() <= free || off.abs() > half + GUIDE_BESIDE {
+                            continue;
+                        }
+                        let step = (off.abs() - free).min(GUIDE_PACE * dt);
+                        let step = if off > 0.0 { -step } else { step };
+                        near = across;
+                        to = Some(if cut.along_i { to_world(&h.spec, a + step, f) } else { to_world(&h.spec, a, f + step) });
+                    }
+                }
+            }
+        }
+        if let Some((mut x, mut y)) = to {
+            world.collide_circle(&mut x, &mut y, BODY, ch.z, &mut self.scratch);
+            world.push_houses(&mut x, &mut y, BODY, ch.z);
+            ch.x = x;
+            ch.y = y;
+            self.guide_from = (x, y);
+        }
+    }
+
     // Does the player or a living zombie stand in a doorway?
-    fn occupied(&self, world: &World, at: DoorAt) -> bool {
+    fn in_door(&self, world: &World, at: DoorAt) -> bool {
         let h = &world.slots[at.slot].open[at.house];
         let b = hole(&h.cuts[h.doors[at.n].cut]);
         let (a, f) = to_local(&h.spec, self.player.x, self.player.y);
-        if stands_in(&b, a, f, self.player.z, BODY - 1.0) {
+        stands_in(&b, a, f, self.player.z, BODY - 1.0)
+    }
+
+    fn occupied(&self, world: &World, at: DoorAt) -> bool {
+        let h = &world.slots[at.slot].open[at.house];
+        let b = hole(&h.cuts[h.doors[at.n].cut]);
+        if self.in_door(world, at) {
             return true;
         }
         for i in 0..self.foes.list.len() {
@@ -145,10 +221,20 @@ impl Survival {
         self.door_told = (self.door_told - dt).max(0.0);
         let struck = self.events.iter().any(|e| e.kind == EventKind::Hurt && (e.x != self.player.x || e.y != self.player.y));
         let here = match &self.door {
-            Some(u) if u.bare && !struck && !self.ui_open() && self.loot.search.is_none() => Some(u.at),
+            Some(u) if u.bare && !u.open && !struck && !self.ui_open() && self.loot.search.is_none() => Some(u.at),
             _ => None,
         };
         let (px, py) = (self.player.x, self.player.y);
+        // an open one is shut first, by the same key
+        if pressed && self.bar_prompt() && !self.ui_open() && self.loot.search.is_none() {
+            if let Some(u) = self.door {
+                if u.open {
+                    self.use_door(world, u);
+                    self.barring = Some(Barring { at: u.at, x: px, y: py, done: 0.0 });
+                    return;
+                }
+            }
+        }
         match (self.barring, here) {
             (Some(b), Some(at)) if b.at == at && (px - b.x).abs() + (py - b.y).abs() < 6.0 => {
                 let done = b.done + dt;
@@ -181,7 +267,7 @@ impl Survival {
     // Would B bar the door in front of the player?
     pub fn bar_prompt(&self) -> bool {
         match &self.door {
-            Some(u) => u.bare && self.barring.is_none() && self.loot.container.is_none() && !self.dead && self.player.on_foot,
+            Some(u) => u.bare && !u.occupied && self.barring.is_none() && self.loot.container.is_none() && !self.dead && self.player.on_foot,
             None => false,
         }
     }

@@ -2071,6 +2071,9 @@ impl Survival {
     }
 }
 
+const DOOR_BACK: f64 = 17.0; // game units
+const DOOR_EASE: f64 = 50.0; // units a second
+
 impl Foes {
     // How a zombie is drawn when it has no ragdoll.
     pub fn figure(&self, z: &Zombie) -> Figure {
@@ -2109,7 +2112,14 @@ impl Foes {
             pose = onslaught::idle_pose((breath - breath.floor()) as f32);
             lean = SWAY * sin((sway - sway.floor()) as f32 * TWO_PI);
         }
-        Figure { x: z.x, y: z.y, z: z.z, yaw: z.yaw, lean: lean, kind: kind, variant: (z.id % 4) as u8, pose: pose, id: z.id, doll: 0 }
+        // at a shut door it is drawn a little back, so that the head and the arms strike it and do not come through
+        let mut back = 0.0;
+        if z.bash.pressed > 0.0 && z.alive() && z.knock <= 0.0 {
+            back = (z.bash.pressed * DOOR_EASE).min(DOOR_BACK) * def.scale;
+            lean *= 0.5;
+        }
+        let (bx, by) = (sin(z.yaw) as f64 * back, cos(z.yaw) as f64 * back);
+        Figure { x: z.x + bx, y: z.y + by, z: z.z, yaw: z.yaw, lean: lean, kind: kind, variant: (z.id % 4) as u8, pose: pose, id: z.id, doll: 0 }
     }
 
     fn size_of(&self, id: u32) -> f32 {

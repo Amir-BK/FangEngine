@@ -203,6 +203,7 @@ pub struct Survival {
     pub drops: Drops, // supply crates
     pub debris: Debris,
     pub shove_wait: f64, // seconds until the next shove
+    pub guide_from: (f64, f64), // where the player was a step ago (door_guide)
     pub beset: bool,     // one of them is within arm's reach
     pub note: u32,       // the note last found, from 1 (survive_notes.rs)
     pub drawers: u32,    // pieces of furniture searched
@@ -261,6 +262,7 @@ impl Survival {
             drops: Drops::new(seed ^ 0xc4a7e),
             debris: Debris::new(seed ^ 0xdeb),
             shove_wait: 0.0,
+            guide_from: (0.0, 0.0),
             beset: false,
             note: 0,
             drawers: 0,
@@ -343,6 +345,11 @@ impl Survival {
         self.player.in_reach = on_foot || slow;
         self.player.indoors = world.indoors(ch.x, ch.y, ch.z + 30.0);
         self.player.moving = on_foot && ch.speed > 1.0;
+        if on_foot && !self.dead {
+            self.door_guide(world, ch, dt);
+            self.player.x = ch.x;
+            self.player.y = ch.y;
+        }
         if !self.dead {
             self.apply_actions();
             if on_foot {

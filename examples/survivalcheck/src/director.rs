@@ -101,6 +101,7 @@ pub fn run(c: &mut Check) {
     c.line(crowd.after > 0.0 && crowd.count >= 5 && crowd.near > 900.0 && !crowd.in_view && before * 2 > crowd.count, "a driver meets a crowd that comes from ahead");
 
     horde(c);
+    horde_is_due(c);
     opening(c);
 
     // a cry carries to one that has not seen the player
@@ -149,6 +150,34 @@ fn opening(c: &mut Check) {
     let bat = survival(&g).loot.ground.iter().filter(|q| q.stack.item == survival::item::BAT).map(|q| ((q.x - g.ch.x) * (q.x - g.ch.x) + (q.y - g.ch.y) * (q.y - g.ch.y)).sqrt()).fold(1.0e9, f64::min);
     println!("      the opening after {:.1} s: {} walkers, which came as near as {:.0}; the bat {:.0} away", told, came, near, bat);
     c.line(told > 0.0 && came >= 2 && near < 60.0 && bat < 110.0, "a first morning begins with two walkers and a bat at hand");
+}
+
+// A player who is never left alone at night meets the horde all the same.
+fn horde_is_due(c: &mut Check) {
+    let mut g = new_game();
+    survival_mut(&mut g).director.on = true;
+    survival_mut(&mut g).drops.wait = 1.0e9;
+    survival_mut(&mut g).clock.set("21:00");
+    frame(&mut g, &input(0, 0));
+    let mut after = -1.0;
+    for f in 0..((60.0 / DT) as usize) {
+        survival_mut(&mut g).foes.list.retain(|z| !z.resident && !z.pack);
+        survival_mut(&mut g).needs.health = 90.0;
+        if survival(&g).foes.list.is_empty() {
+            let (x, y, z) = (g.ch.x + 600.0, g.ch.y, g.ch.z);
+            survival_mut(&mut g).foes.spawn(survival::foe::WALKER, x, y, z, 0.0, Mind::Hunt, false);
+        }
+        for q in survival_mut(&mut g).foes.list.iter_mut() {
+            q.hunt = 60.0;
+        }
+        frame(&mut g, &input(0, 0));
+        if seen(&g, EventKind::Horde) > 0 {
+            after = (f as f32) * DT;
+            break;
+        }
+    }
+    println!("      with one always after the player the horde comes after {:.1} s", after);
+    c.line(after > 25.0 && after < 45.0, "the night's horde waits for no calm for ever");
 }
 
 // The night has its horde: many walkers from one side, told once they are there, out of sight. Felled, they leave a crate.
