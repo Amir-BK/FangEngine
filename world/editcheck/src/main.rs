@@ -14,6 +14,7 @@ mod dressing;
 mod furniture;
 mod houses;
 mod indoor;
+mod inroom;
 mod kept;
 mod live;
 mod parser;
@@ -84,6 +85,7 @@ fn main() {
     houses::run(&mut t);
     byhand::run(&mut t);
     furniture::run(&mut t);
+    inroom::run(&mut t);
     if t.failed == 0 {
         println!("ALL PASS ({} checks)", t.passed);
     } else {

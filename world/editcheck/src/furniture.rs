@@ -1011,12 +1011,13 @@ fn streamed(t: &mut Tally, h: &mut Home, extra: &str) {
     t.check(same_drawn && same_stops && went, &format!("{}: streamed with the file, the chunk and its open house are those without the named pieces and with the placed one", h.what));
 }
 
-// A house that is furnished part of the way, as between two frames: a chunk may be built with it as it is, so the lines are on it
-// too, and it takes them again when it has more.
+// A house that is furnished part of the way, as between two frames: a chunk may be built with it as it is, so it has the lines then,
+// and takes them again when it has more. Until that chunk is built, a change leaves it as it was.
 fn partly(t: &mut Tally, h: &mut Home, extra: &str) {
     let (mx, my) = house_centre(&h.s);
     let organic = h.w.organic;
     let mut w = indoor::world(0, organic, false, Some(read(extra, organic)));
+    w.set_houses(true);
     let seed = w.seed;
     let mut slot = PlanSlot::new(&seed, &h.s, h.cx, h.cy);
     while !slot.ready() && slot.pieces.is_empty() {
@@ -1025,13 +1026,15 @@ fn partly(t: &mut Tally, h: &mut Home, extra: &str) {
     let part = !slot.ready() && !slot.pieces.is_empty();
     w.plans.push(slot);
     w.change_edits(read(&format!("{}remove furniture {} {}\n", extra, tenth(mx), tenth(my)), organic));
+    let waits = w.plans[0].pieces.iter().all(|p| p.state == OF_SEED) && w.plans[0].stamp != w.edits_stamp;
+    w.stream(h.cx, h.cy, 0, 0);
     let marked = w.plans.len() == 1 && w.plans[0].pieces.iter().all(|p| p.state == REMOVED) && w.plans[0].stamp == w.edits_stamp;
     let before = w.plans[0].pieces.len();
     while !w.plans[0].ready() && w.plans[0].pieces.len() == before {
         w.plans[0].furnish_next(&seed, &h.s);
     }
     let again = w.plans[0].stamp != w.edits_stamp;
-    t.check(part && marked && again, &format!("{}: partly furnished, it has the lines on what there is and takes them again after more", h.what));
+    t.check(part && waits && marked && again, &format!("{}: partly furnished, it takes the lines when its chunk is built and again after more", h.what));
 }
 
 // A line for a dining table takes no garden table, and the chunk outdoors is as it was.
