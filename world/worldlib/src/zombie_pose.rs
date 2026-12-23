@@ -134,7 +134,7 @@ fn clamp01(v: f32) -> f32 {
     v.max(0.0).min(1.0)
 }
 
-fn smooth(v: f32) -> f32 {
+pub fn smooth(v: f32) -> f32 {
     let u = clamp01(v);
     u * u * (3.0 - 2.0 * u)
 }

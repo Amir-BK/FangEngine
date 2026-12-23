@@ -100,12 +100,12 @@ pub const POSE_DEATH: usize = 28;
 pub const POSE_IDLE: usize = 31; // standing about, one breath and sway of it (the survival game's)
 pub const IDLE_POSES: usize = 40;
 pub const CLAY_POSES: usize = 71; // the ones above; the richer look's are zombie_pose.rs's, numbered from 0 as well
-pub const POSES: usize = zombie_pose::SHARED_POSES; // the more of the two
+pub const POSES: usize = zombie_pose::SHARED_POSES; // the more of the two (buckets() is what the look that is on uses)
 pub const LODS: usize = 2;
 pub const DOLLS: usize = 72; // bodies with bones of their own at once: all that may lie, and a few that will get up again
-pub const SHARED: usize = POSES * LODS; // bucket = lod * POSES + pose; from here on SHARED + a doll's slot, then the near zombies'
 pub const SLOTS: usize = DOLLS + zombie_pose::OWN_MAX;
-pub const BUCKETS: usize = SHARED + SLOTS;
+// Buckets: lod * poses() + pose, from shared() on a doll's slot, then the near zombies'. This is the most there are.
+pub const BUCKETS: usize = POSES * LODS + SLOTS;
 
 pub const STATE_RUNNING: u8 = 0;
 pub const STATE_OVERRUN: u8 = 1;
@@ -648,14 +648,32 @@ impl Onslaught {
         }
     }
 
+    // The shared poses of the look that is on, and the buckets: the shared ones by level of detail, then those with bones of their
+    // own (without the richer look only ragdolls have them). What a renderer reserves room for.
+    fn poses(&self) -> usize {
+        if self.rich() {
+            POSES
+        } else {
+            CLAY_POSES
+        }
+    }
+
+    fn shared(&self) -> usize {
+        self.poses() * LODS
+    }
+
+    pub fn buckets(&self) -> usize {
+        self.shared() + if self.rich() { SLOTS } else { DOLLS }
+    }
+
     // The bones of what bucket `b` holds: a shared pose, or one ragdoll.
     pub fn bucket_bones(&mut self, b: usize, out: &mut Vec<Mat4>) {
-        if b < SHARED {
-            self.pose_bones(b % POSES, out);
+        if b < self.shared() {
+            self.pose_bones(b % self.poses(), out);
             return;
         }
         out.clear();
-        let own = &self.doll_bones[b - SHARED];
+        let own = &self.doll_bones[b - self.shared()];
         for i in 0..own.len() {
             out.push(own[i]);
         }
@@ -663,33 +681,36 @@ impl Onslaught {
 
     // The level of detail of a bucket.
     pub fn bucket_lod(&self, b: usize) -> usize {
-        if b < SHARED {
-            b / POSES
+        if b < self.shared() {
+            b / self.poses()
         } else {
-            self.doll_lod[b - SHARED]
+            self.doll_lod[b - self.shared()]
         }
     }
 
     // A number that is another one whenever what the bucket holds has changed (never 0): a renderer that keeps the skinned mesh of a
     // bucket keeps it until then.
     pub fn bucket_stamp(&self, b: usize) -> u32 {
-        if b < SHARED {
+        if b < self.shared() {
             1
         } else {
-            self.doll_stamp[b - SHARED]
+            self.doll_stamp[b - self.shared()]
         }
     }
 
-    // The bones of a figure as it is drawn (its turn, lean, size and build in them), in game units about its feet: what a ragdoll
-    // starts from, and what it gets up to.
+    // The bones of a figure without the richer look (its turn, lean, size and build in them), in game units about its feet: what a
+    // ragdoll starts from, and what it gets up to, with either look.
     pub fn figure_bones(&self, f: &Figure, out: &mut Vec<Mat4>) {
         let mut pose = self.skel.rest_pose();
-        if self.rich() {
-            let mut tmp = self.skel.rest_pose();
-            rich_bones(&self.skel, &self.clips, &self.rig, &mut pose, &mut tmp, f.pose as usize, out);
-        } else {
-            sample_bones(&self.skel, &self.clips, &mut pose, &self.arm_axes, f.pose as usize, out);
-        }
+        sample_bones(&self.skel, &self.clips, &mut pose, &self.arm_axes, f.pose as usize, out);
+        self.body_bones(f, out);
+    }
+
+    // The same of a figure of the richer look that is drawn as one of its shared poses.
+    pub fn shared_bones(&self, f: &Figure, out: &mut Vec<Mat4>) {
+        let mut pose = self.skel.rest_pose();
+        let mut tmp = self.skel.rest_pose();
+        rich_bones(&self.skel, &self.clips, &self.rig, &mut pose, &mut tmp, f.pose as usize, out);
         self.body_bones(f, out);
     }
 
@@ -1349,10 +1370,11 @@ impl Onslaught {
         }
         for i in 0..dolls.len() {
             let slot = dolls[i].slot;
-            if slot < DOLLS && !same_bones(&self.doll_bones[slot], &dolls[i].bones) {
+            let bones = if dolls[i].drawn.is_empty() { &dolls[i].bones } else { &dolls[i].drawn };
+            if slot < DOLLS && !same_bones(&self.doll_bones[slot], bones) {
                 self.doll_bones[slot].clear();
-                for b in 0..dolls[i].bones.len() {
-                    self.doll_bones[slot].push(dolls[i].bones[b]);
+                for b in 0..bones.len() {
+                    self.doll_bones[slot].push(bones[b]);
                 }
                 self.doll_stamp[slot] = self.doll_stamp[slot].wrapping_add(1).max(1);
             }
@@ -1421,10 +1443,10 @@ impl Onslaught {
             build = (wide, tall);
         }
         let mut model = body_matrix(pos, f.yaw, f.lean, scale, build);
-        let mut bucket = lod * POSES + f.pose as usize;
+        let mut bucket = lod * self.poses() + f.pose as usize;
         if f.own > 0 && (f.own as usize) <= zombie_pose::OWN_MAX && !self.doll_bones[DOLLS + f.own as usize - 1].is_empty() {
             let slot = DOLLS + f.own as usize - 1;
-            bucket = SHARED + slot;
+            bucket = self.shared() + slot;
             if self.doll_lod[slot] != lod {
                 self.doll_lod[slot] = lod;
                 self.doll_stamp[slot] = self.doll_stamp[slot].wrapping_add(1).max(1);
@@ -1433,7 +1455,7 @@ impl Onslaught {
         if f.doll > 0 && (f.doll as usize) <= DOLLS {
             // a ragdoll's bones have its turn, size and build in them, in game units
             let slot = f.doll as usize - 1;
-            bucket = SHARED + slot;
+            bucket = self.shared() + slot;
             model = Mat4::trs(pos, Quat::IDENTITY, 0.01);
             if self.doll_lod[slot] != lod {
                 self.doll_lod[slot] = lod;
@@ -1461,14 +1483,16 @@ impl Onslaught {
                 continue;
             }
             let lod = self.bucket_lod(b);
-            if b < SHARED && self.dressed.is_empty() {
-                sample_bones(&self.skel, &self.clips, &mut self.scratch, &self.arm_axes, b % POSES, &mut self.bones);
-            } else if b < SHARED {
-                rich_bones(&self.skel, &self.clips, &self.rig, &mut self.scratch, &mut self.tmp, b % POSES, &mut self.bones);
+            let shared = self.shared();
+            let poses = self.poses();
+            if b < shared && self.dressed.is_empty() {
+                sample_bones(&self.skel, &self.clips, &mut self.scratch, &self.arm_axes, b % poses, &mut self.bones);
+            } else if b < shared {
+                rich_bones(&self.skel, &self.clips, &self.rig, &mut self.scratch, &mut self.tmp, b % poses, &mut self.bones);
             } else {
                 self.bones.clear();
-                for i in 0..self.doll_bones[b - SHARED].len() {
-                    self.bones.push(self.doll_bones[b - SHARED][i]);
+                for i in 0..self.doll_bones[b - shared].len() {
+                    self.bones.push(self.doll_bones[b - shared][i]);
                 }
             }
             if self.naive {

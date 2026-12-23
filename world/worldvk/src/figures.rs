@@ -7,7 +7,7 @@ use fang::math::Mat4;
 use fangvk::gpu::Gpu;
 use fangvk::mesh::{push_skinned, push_soft, HordeInstance, Vertex};
 use worldlib::character::Character;
-use worldlib::onslaught::{Onslaught, BUCKETS};
+use worldlib::onslaught::Onslaught;
 
 pub struct Figures {
     posed: Vec<Vertex>,
@@ -42,11 +42,11 @@ impl Figures {
                     most = most.max(m.indices.len());
                 }
             }
-            gpu.horde_reserve(BUCKETS, most, on.horde_cap + 256)?;
-            self.kept = vec![0; BUCKETS];
+            gpu.horde_reserve(on.buckets(), most, on.horde_cap + 256)?;
+            self.kept = vec![0; on.buckets()];
         }
         let t = Instant::now();
-        for b in 0..BUCKETS {
+        for b in 0..on.buckets() {
             let (a, e) = on.bucket_range(b);
             let stamp = on.bucket_stamp(b);
             if a == e || self.kept[b] == stamp {
@@ -61,7 +61,7 @@ impl Figures {
         }
         let pose = t.elapsed().as_micros() as u64;
         let t = Instant::now();
-        for b in 0..BUCKETS {
+        for b in 0..on.buckets() {
             let (a, e) = on.bucket_range(b);
             if a == e {
                 continue;

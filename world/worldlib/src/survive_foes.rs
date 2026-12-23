@@ -7,7 +7,7 @@
 // farther than POP_OUT chunks away go back into the record of the chunk they stand in, as they are. A dead one is not in any record,
 // so it stays dead.
 
-use fang::math::{atan2, cos, sin, Mat4, PI, TWO_PI};
+use fang::math::{atan2, cos, sin, Mat4, Vec3, PI, TWO_PI};
 use fang::rng::Rng;
 use survival::door::{self, Bash};
 use survival::foe::{self, FoeKind};
@@ -26,7 +26,7 @@ use crate::fingerprint::Mix;
 use crate::housewalk::{self, to_local, to_world, Block, Cut, Flight, HouseWalk, WallRun, HEAD};
 use crate::obstacle::{Obstacle, KIND_BOX};
 use crate::onslaught::{self, Figure, Onslaught};
-use crate::ragdoll::{Bumper, Doll, Kick};
+use crate::ragdoll::{self, Bumper, Doll, Kick};
 use crate::rigdata::{CLIP_JOG, CLIP_SYNC, CLIP_WALK};
 use crate::survive::{EventKind, Step, Survival, CHEST};
 use crate::town::HouseSpec;
@@ -175,9 +175,22 @@ impl Zombie {
     }
 }
 
-// Somebody just hit so that they fall: the figure they were in the frame before, and what sends them off.
+const FALL_EASE: f32 = 0.18; // seconds the richer look takes from what was shown to the falling body
+
+// A fall being eased in what is drawn: the bones shown when it was hit, about (x, y, z), and the seconds gone. Only drawing reads it.
+struct Ease {
+    id: u32,
+    x: f64,
+    y: f64,
+    z: f64,
+    from: Vec<Mat4>,
+    t: f32,
+}
+
+// Somebody just hit so that they fall: the figure the rules let fall, the one that was shown, and what sends them off.
 struct Fling {
-    figure: Figure,
+    figure: Figure, // of the rules: the same whatever the look and the camera
+    shown: Figure,
     kick: Kick,
 }
 
@@ -270,6 +283,8 @@ pub struct Foes {
     // the richer look: the near ones' own bones (zombie_pose.rs), made at the end of each step
     pub own: Vec<Slot>,
     pub own_most: usize,        // how many may have them
+    pub pose_view: Option<[f64; 3]>, // the direction the posing takes the camera to look in, instead of the aim's (for the checks)
+    eases: Vec<Ease>,
     rich: bool,                 // the look was on at the last step
     near: Vec<(f64, usize)>,    // working space
 }
@@ -333,7 +348,7 @@ impl Foes {
             cell_pos.push(0);
         }
         cell_start.push(0);
-        Foes { list: Vec::new(), noises: Vec::new(), knocks: Vec::new(), stored: 0, dolls: Vec::new(), flings: Vec::new(), far_rng: Rng::new((seed ^ 0x5bd1e995) | 1), car_drag: 1.0, next_id: 1, rng: Rng::new(seed | 1), bite_wait: 0.0, records: Vec::new(), start_x: 0.0, start_y: 0.0, age: 0.0, step_t: 0.0, cursor: 0, around: around, cell_of: Vec::new(), cell_start: cell_start, cell_pos: cell_pos, cell_items: Vec::new(), graphs: Vec::new(), own: Vec::new(), own_most: zombie_pose::OWN, rich: false, near: Vec::new() }
+        Foes { list: Vec::new(), noises: Vec::new(), knocks: Vec::new(), stored: 0, dolls: Vec::new(), flings: Vec::new(), far_rng: Rng::new((seed ^ 0x5bd1e995) | 1), car_drag: 1.0, next_id: 1, rng: Rng::new(seed | 1), bite_wait: 0.0, records: Vec::new(), start_x: 0.0, start_y: 0.0, age: 0.0, step_t: 0.0, cursor: 0, around: around, cell_of: Vec::new(), cell_start: cell_start, cell_pos: cell_pos, cell_items: Vec::new(), graphs: Vec::new(), own: Vec::new(), own_most: zombie_pose::OWN, pose_view: None, eases: Vec::new(), rich: false, near: Vec::new() }
     }
 
     // Puts a zombie into the world (a switched-off kind becomes a walker). Answers its id.
@@ -1718,8 +1733,9 @@ impl Survival {
             let v = speed.abs() as f32;
             let spin = side.max(-40.0).min(40.0) as f32 * 0.06 * way as f32;
             let kick = Kick { dx: way * (fx * c - fy * sn), dy: way * (fx * sn + fy * c), low: v * 1.05, high: v * 0.55, up: 25.0 + v * 0.22, spin: spin };
-            let figure = self.foes.figure(&self.foes.list[i]);
-            self.foes.flings.push(Fling { figure: figure, kick: kick });
+            let figure = self.foes.plain_figure(&self.foes.list[i]);
+            let shown = self.foes.figure(&self.foes.list[i]);
+            self.foes.flings.push(Fling { figure: figure, shown: shown, kick: kick });
             z.act = Move::Free;
             if killed {
                 z.down = 0.0;
@@ -2293,7 +2309,8 @@ impl Survival {
             return false;
         }
         let mut z = self.foes.list[i];
-        let figure = self.foes.figure(&z);
+        let figure = self.foes.plain_figure(&z);
+        let shown = self.foes.figure(&z);
         let def = foe::def(z.kind);
         let done = if bullet { damage * def.bullet_factor } else { damage };
         z.hp -= done;
@@ -2328,7 +2345,7 @@ impl Survival {
             let v = 50.0 + 6.0 * push.max(0.0) as f32;
             let (ux, uy) = if d > 0.001 { (dx / d, dy / d) } else { (-z.face_x, -z.face_y) };
             let spin = if z.id & 1 == 0 { 1.2 } else { -1.2 };
-            self.foes.flings.push(Fling { figure: figure, kick: Kick { dx: ux, dy: uy, low: v * 0.2, high: v, up: 0.0, spin: spin } });
+            self.foes.flings.push(Fling { figure: figure, shown: shown, kick: Kick { dx: ux, dy: uy, low: v * 0.2, high: v, up: 0.0, spin: spin } });
         }
         self.foes.list[i] = z;
         killed
@@ -2368,6 +2385,14 @@ impl Survival {
                 // hit again: from how it lies, or from how far up it was
                 let old = &self.foes.dolls[have];
                 if old.rising {
+                    if s.crowd.rich() {
+                        let shown = if old.drawn.is_empty() { &old.bones } else { &old.drawn };
+                        let mut from = Vec::new();
+                        for b in 0..shown.len() {
+                            from.push(shown[b]);
+                        }
+                        self.foes.eases.push(Ease { id: f.id, x: old.x, y: old.y, z: old.z, from: from, t: 0.0 });
+                    }
                     let again = Doll::new(f.id, old.slot, old.x, old.y, old.z, &old.bones, size);
                     self.foes.dolls[have] = again;
                 }
@@ -2378,8 +2403,14 @@ impl Survival {
                 Some(slot) => slot,
                 None => continue,
             };
-            self.foes.bones_of(s.crowd, &f, &mut bones);
+            s.crowd.figure_bones(&f, &mut bones);
             let mut doll = Doll::new(f.id, slot, f.x, f.y, f.z, &bones, size);
+            if s.crowd.rich() {
+                let shown = self.foes.flings[n].shown;
+                let mut from = Vec::new();
+                self.foes.bones_of(s.crowd, &shown, &mut from);
+                self.foes.eases.push(Ease { id: f.id, x: shown.x, y: shown.y, z: shown.z, from: from, t: 0.0 });
+            }
             doll.kick(&kick);
             self.foes.dolls.push(doll);
         }
@@ -2406,6 +2437,9 @@ impl Survival {
             for i in 0..self.foes.list.len() {
                 if self.foes.list[i].id == id {
                     self.foe_lies(s, world, i, k);
+                    if s.crowd.rich() {
+                        self.foe_drawn(s, i, k);
+                    }
                     break;
                 }
             }
@@ -2443,7 +2477,8 @@ impl Survival {
             zombie_pose::advance(&mut z.anim, &seen);
             self.foes.list[i] = z;
         }
-        self.foes.pose_near(s.crowd, p.x, p.y, s.aim.eye, s.aim.look, dt);
+        let look = self.foes.pose_view.unwrap_or(s.aim.look);
+        self.foes.pose_near(s.crowd, p.x, p.y, s.aim.eye, look, dt);
     }
 
     // The near zombies' own bones, for Onslaught::set_own.
@@ -2481,11 +2516,49 @@ impl Survival {
             let mut up = z;
             up.knock = 0.0;
             let mut goal: Vec<Mat4> = Vec::new();
-            let shown = self.foes.figure(&up);
-            self.foes.bones_of(s.crowd, &shown, &mut goal);
+            s.crowd.figure_bones(&self.foes.plain_figure(&up), &mut goal);
             self.foes.dolls[k].rise((1.0 - z.knock / foe::GET_UP_SECONDS) as f32, &goal);
         }
         self.foes.list[i] = z;
+    }
+
+    // The richer look: what body `k` of zombie `i` is drawn as. A fall eases from the bones that were shown, a getting up towards the
+    // ones that will be; in between it is drawn as it is.
+    fn foe_drawn(&mut self, s: &Step, i: usize, k: usize) {
+        let z = self.foes.list[i];
+        let mut drawn: Vec<Mat4> = Vec::new();
+        let mut n = 0;
+        while n < self.foes.eases.len() && self.foes.eases[n].id != z.id {
+            n += 1;
+        }
+        if n < self.foes.eases.len() {
+            let e = &self.foes.eases[n];
+            let d = &self.foes.dolls[k];
+            // (about the body's place as it is now; the renderer's axes: x, up, y)
+            let off = Vec3::new((e.x - d.x) as f32, (e.z - d.z) as f32, (e.y - d.y) as f32);
+            let mut from = Vec::new();
+            for b in 0..e.from.len() {
+                let mut m = e.from[b];
+                m.m[12] += off.x;
+                m.m[13] += off.y;
+                m.m[14] += off.z;
+                from.push(m);
+            }
+            ragdoll::blend(&from, &d.bones, zombie_pose::smooth(e.t / FALL_EASE), &mut drawn);
+            self.foes.eases[n].t += s.dt as f32;
+            if self.foes.eases[n].t >= FALL_EASE {
+                self.foes.eases.remove(n);
+            }
+        } else if self.foes.dolls[k].rising {
+            let mut up = z;
+            up.knock = 0.0;
+            let mut goal: Vec<Mat4> = Vec::new();
+            let shown = self.foes.figure(&up);
+            self.foes.bones_of(s.crowd, &shown, &mut goal);
+            let u = (1.0 - z.knock / foe::GET_UP_SECONDS) as f32;
+            ragdoll::blend(&self.foes.dolls[k].bones, &goal, zombie_pose::smooth(u), &mut drawn);
+        }
+        self.foes.dolls[k].drawn = drawn;
     }
 
     pub fn foes_figures(&self, out: &mut Vec<Figure>) {
@@ -2516,7 +2589,7 @@ impl Foes {
         None
     }
 
-    // The bones of figure `f` as it is shown: what a ragdoll starts from, and gets up to.
+    // The bones of figure `f` as the richer look shows it: what the easing of a fall starts from, and of a getting up ends at.
     fn bones_of(&self, crowd: &Onslaught, f: &Figure, out: &mut Vec<Mat4>) {
         if f.own > 0 {
             let bones = &self.own[f.own as usize - 1].bones;
@@ -2526,7 +2599,7 @@ impl Foes {
             }
             crowd.body_bones(f, out);
         } else {
-            crowd.figure_bones(f, out);
+            crowd.shared_bones(f, out);
         }
     }
 
@@ -2646,10 +2719,7 @@ impl Foes {
 
     // How a zombie is drawn when it has no ragdoll.
     pub fn figure(&self, z: &Zombie) -> Figure {
-        let def = foe::def(z.kind);
-        let kind = def.figure;
-        let jog = kind == foe::FIGURE_RUNNER;
-        let mut pose = onslaught::walk_pose(jog, z.phase);
+        let kind = foe::def(z.kind).figure;
         let mut lean = 0.0f32;
         if self.rich {
             // the richer look: its own poses have the lean in them
@@ -2669,6 +2739,17 @@ impl Foes {
             }
             return Figure { x: z.x, y: z.y, z: z.z, yaw: z.yaw, lean: lean, kind: kind, variant: (z.id % 4) as u8, pose: pose as u16, id: z.id, doll: 0, own: own };
         }
+        self.plain_figure(z)
+    }
+
+    // The same without the richer look: what is drawn then, and in either case what a falling body starts from and gets up to (where it
+    // comes to lie is part of the rules).
+    fn plain_figure(&self, z: &Zombie) -> Figure {
+        let def = foe::def(z.kind);
+        let kind = def.figure;
+        let jog = kind == foe::FIGURE_RUNNER;
+        let mut pose = onslaught::walk_pose(jog, z.phase);
+        let mut lean = 0.0f32;
         if !z.alive() {
             pose = onslaught::death_pose(z.id);
             lean = onslaught::death_lean((z.down / FALL) as f32);

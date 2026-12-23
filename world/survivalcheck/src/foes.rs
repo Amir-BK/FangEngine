@@ -1603,6 +1603,187 @@ fn check_shore(c: &mut Check) {
     c.line(windows >= 2 && deep <= SWIM_IN + 1.0 && least > 3.0 && walking < 0.1, &said);
 }
 
+// Where the bones of zombie `id` are drawn, in the world (empty: it is not there).
+fn drawn_bones(g: &Game, id: u32) -> Vec<[f64; 3]> {
+    let s = survival(g);
+    let mut out = Vec::new();
+    let mut bones = Vec::new();
+    let mut at = [0.0, 0.0, 0.0];
+    for k in 0..s.foes.dolls.len() {
+        let d = &s.foes.dolls[k];
+        if d.id == id {
+            let shown = if d.drawn.is_empty() { &d.bones } else { &d.drawn };
+            for b in 0..shown.len() {
+                bones.push(shown[b]);
+            }
+            at = [d.x, d.y, d.z];
+        }
+    }
+    if bones.is_empty() {
+        let z = match find(g, id) {
+            Some(z) => z,
+            None => return out,
+        };
+        let f = s.foes.figure(&z);
+        at = [f.x, f.y, f.z];
+        if f.own > 0 {
+            let slots = s.own_poses();
+            for b in 0..slots[f.own as usize - 1].bones.len() {
+                bones.push(slots[f.own as usize - 1].bones[b]);
+            }
+            g.onslaught.body_bones(&f, &mut bones);
+        } else if g.onslaught.rich() {
+            g.onslaught.shared_bones(&f, &mut bones);
+        } else {
+            g.onslaught.figure_bones(&f, &mut bones);
+        }
+    }
+    for b in 0..bones.len() {
+        let m = &bones[b].m;
+        out.push([at[0] + m[12] as f64, at[1] + m[14] as f64, at[2] + m[13] as f64]);
+    }
+    out
+}
+
+struct Fight {
+    prints: Vec<u64>,             // Game::fingerprint every second
+    bodies: Vec<(u32, f64, f64, f64)>, // where the bodies are at the end, and whose
+    falls: u32,
+    rose: bool,
+    at_fall: f64, // the farthest a drawn bone went in the step a body was made
+    easing: f64,  // and in any step while there was one
+}
+
+// Two are killed by blows and one knocked down by the car (it gets up again), with four more about.
+fn fight(rich: bool, view: Option<[f64; 3]>) -> Fight {
+    let mut g = quiet();
+    g.onslaught.set_rich(rich);
+    let (ux, uy) = wide_lane(&mut g, 880.0, 110.0);
+    let (px, py) = (g.ch.x, g.ch.y);
+    let mut ids = Vec::new();
+    for k in 0..5 {
+        let (along, aside) = [(330.0, 0.0), (240.0, 95.0), (300.0, -95.0), (420.0, 95.0), (480.0, -95.0)][k];
+        let id = spawn(&mut g, px + ux * along - uy * aside, py + uy * along + ux * aside, yaw_to(-ux, -uy), Mind::Idle, false);
+        survival_mut(&mut g).foes.list[k].timer = 100.0;
+        ids.push(id);
+    }
+    survival_mut(&mut g).foes.own_most = 2;
+    survival_mut(&mut g).foes.pose_view = view;
+    idle(&mut g, 60);
+    let angle = atan2(uy as f32, ux as f32) as f64;
+    if let Some(cars) = g.cars.as_mut() {
+        cars.put_driven(&g.world, px + ux * 100.0, py + uy * 100.0, angle, 0, 0);
+    }
+    let mut out = Fight { prints: Vec::new(), bodies: Vec::new(), falls: 0, rose: false, at_fall: 0.0, easing: 0.0 };
+    let mut was: Vec<Vec<[f64; 3]>> = Vec::new();
+    for k in 0..ids.len() {
+        was.push(drawn_bones(&g, ids[k]));
+    }
+    let mut had = [false; 5];
+    let mut hit = -1;
+    for f in 0..900 {
+        if let Some(cars) = g.cars.as_mut() {
+            if let Some(d) = cars.driven.as_mut() {
+                if hit < 0 {
+                    d.state.speed = 200.0;
+                } else if f > hit + 9 {
+                    d.state.speed *= 0.95;
+                }
+            }
+        }
+        survival_mut(&mut g).needs.health = 100.0;
+        if f == 40 || f == 200 {
+            let id = ids[if f == 40 { 1 } else { 2 }];
+            if let Some(s) = g.survival.as_mut() {
+                for i in 0..s.foes.list.len() {
+                    if s.foes.list[i].id == id {
+                        s.hurt_zombie(&g.world, i, 100.0, false, px, py, 0.35, 9.0);
+                        break;
+                    }
+                }
+            }
+        }
+        frame(&mut g, &input(0, 0));
+        if hit < 0 && get(&g, ids[0]).knock > 0.0 {
+            hit = f;
+        }
+        for k in 0..ids.len() {
+            let mut lies = false;
+            for n in 0..survival(&g).foes.dolls.len() {
+                lies = lies || survival(&g).foes.dolls[n].id == ids[k];
+            }
+            let now = drawn_bones(&g, ids[k]);
+            for b in 0..now.len().min(was[k].len()) {
+                let (a, q) = (now[b], was[k][b]);
+                let d = ((a[0] - q[0]) * (a[0] - q[0]) + (a[1] - q[1]) * (a[1] - q[1]) + (a[2] - q[2]) * (a[2] - q[2])).sqrt();
+                if lies && !had[k] {
+                    out.at_fall = out.at_fall.max(d);
+                }
+                if lies || had[k] {
+                    out.easing = out.easing.max(d);
+                }
+            }
+            if lies && !had[k] {
+                out.falls += 1;
+            }
+            if k == 0 && had[k] && !lies {
+                out.rose = true;
+            }
+            had[k] = lies;
+            was[k] = now;
+        }
+        if f % 60 == 59 {
+            let p = g.fingerprint();
+            for k in 0..p.len() {
+                out.prints.push(p[k]);
+            }
+        }
+    }
+    let s = survival(&g);
+    for k in 0..s.foes.dolls.len() {
+        let d = &s.foes.dolls[k];
+        out.bodies.push((d.id, d.x, d.y, d.z));
+    }
+    out
+}
+
+fn same_fight(a: &Fight, b: &Fight) -> bool {
+    if a.prints.len() != b.prints.len() || a.bodies.len() != b.bodies.len() {
+        return false;
+    }
+    for k in 0..a.prints.len() {
+        if a.prints[k] != b.prints[k] {
+            return false;
+        }
+    }
+    for k in 0..a.bodies.len() {
+        let (p, q) = (a.bodies[k], b.bodies[k]);
+        if p.0 != q.0 || p.1 != q.1 || p.2 != q.2 || p.3 != q.3 {
+            return false;
+        }
+    }
+    true
+}
+
+// Bodies are searched, so where they lie is of the rules: neither the look nor the camera has a say. The look only eases what is drawn.
+fn check_look(c: &mut Check) {
+    let off = fight(false, None);
+    let ahead = fight(true, Some([1.0, 0.0, 0.0]));
+    let back = fight(true, Some([-1.0, 0.0, 0.0]));
+    let mut said = String::from("a fight with ");
+    said.push_str(&off.falls.to_string());
+    said.push_str(" falls, one of them getting up: the same fingerprint and resting places with the richer look on or off, the camera either way");
+    c.line(off.falls == 3 && off.rose && off.bodies.len() == 2 && same_fight(&off, &ahead) && same_fight(&off, &back), &said);
+    let at_fall = ahead.at_fall.max(back.at_fall);
+    let easing = ahead.easing.max(back.easing);
+    let mut said = String::from("with the look on no drawn bone leaps as a body falls (at most ");
+    said.push_str(&((at_fall * 10.0).round() / 10.0).to_string());
+    said.push_str(" units in that step) or while it falls and gets up (");
+    said.push_str(&((easing * 10.0).round() / 10.0).to_string());
+    said.push_str(" units in a step)");
+    c.line(at_fall < 3.0 && easing < 17.0, &said);
+}
+
 pub fn run(c: &mut Check) {
     check_life(c);
     check_senses(c);
@@ -1625,6 +1806,7 @@ pub fn run(c: &mut Check) {
     check_stealth_and_pack(c);
     check_motion(c);
     check_shore(c);
+    check_look(c);
     check_blow(c, foe::WALKER, "walks");
     check_blow(c, foe::FERAL, "is feral");
 }

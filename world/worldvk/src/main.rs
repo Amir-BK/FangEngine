@@ -65,7 +65,7 @@ use fangvk::sys::{FORMAT_R16_UNORM, FORMAT_R32_SFLOAT, FORMAT_R8G8B8A8_UNORM};
 use fangvk::mesh::{push_batch, push_ribbon, push_skinned, HordeInstance, Vertex};
 use fangvk::window::Window;
 use worldlib::game::{push_label, push_value, Game, HudText, FOG, MOUSE_SENS, SKY_TOP};
-use worldlib::onslaught::{Figure, BUCKETS};
+use worldlib::onslaught::Figure;
 use worldlib::waves;
 use worldlib::world;
 
@@ -1112,7 +1112,7 @@ impl Scene {
         let on = &mut game.onslaught;
         if on.naive {
             let t = Instant::now();
-            for b in 0..BUCKETS {
+            for b in 0..on.buckets() {
                 let (a, e) = on.bucket_range(b);
                 for i in a..e {
                     let model = on.instances[i].model;
@@ -1134,13 +1134,13 @@ impl Scene {
         } else {
             if !self.horde_ready {
                 let most = on.mesh(0).triangle_count().max(on.mesh(1).triangle_count()) * 3;
-                if let Err(e) = gpu.horde_reserve(BUCKETS, most, on.horde_cap + 256) {
+                if let Err(e) = gpu.horde_reserve(on.buckets(), most, on.horde_cap + 256) {
                     fail("cannot reserve the instancing buffer", e);
                 }
                 self.horde_ready = true;
             }
             let t = Instant::now();
-            for b in 0..BUCKETS {
+            for b in 0..on.buckets() {
                 let (a, e) = on.bucket_range(b);
                 if a == e {
                     continue;
@@ -1152,7 +1152,7 @@ impl Scene {
             }
             self.t_pose = micros(t);
             let t = Instant::now();
-            for b in 0..BUCKETS {
+            for b in 0..on.buckets() {
                 let (a, e) = on.bucket_range(b);
                 if a == e {
                     continue;
