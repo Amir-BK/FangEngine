@@ -14,6 +14,12 @@ The lattice (`roads.rs`) is a grid by construction, and a connector that meets w
 separate networks, half the connectors gone, the start town of `dead-signal` without a road out. Organic towns alone would have curved
 the streets inside the towns and left all of that between them.
 
+## The towns
+
+With the switch every town is organic, and as large as the lattice's town of its class (`Seed::grown`, `roads::circle`). The original's circle holds a quarter of the
+houses (a town 31 for 125, a village 11 for 60, a hamlet 5 for 23), and houses are Survival's loot; now it is about 110, 50 and 13. `roadcheck houses SEED` counts them.
+A large town's plan takes some 12 ms, so all plans are made with the roads, while the world loads (`Cache::ready_isle`).
+
 ## The order
 
 Towns, airfields and sites (placed by the lattice as before, `lattice_of`), water, **then** roads. So nothing moves because of a road. `isleroads.rs`:

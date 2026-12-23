@@ -324,6 +324,7 @@ impl World {
         self.seed.island = self.island;
         self.seed.rivers = self.rivers;
         self.seed.roads = self.roads;
+        self.seed.grown = self.roads;
         self.seed_idx = idx;
         self.renew_cache();
         self.install_edits();
@@ -415,6 +416,7 @@ impl World {
         }
         self.roads = on;
         self.seed.roads = on;
+        self.seed.grown = on;
         if on {
             self.organic = true;
             self.rivers = true;

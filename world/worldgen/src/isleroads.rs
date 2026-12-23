@@ -508,7 +508,37 @@ fn root(set: &mut Vec<usize>, i: usize) -> usize {
 }
 
 // The cells where a road may come into a town, with what it costs to do so there.
-fn doors(net: &Net, p: &Place, id: usize) -> Vec<(u32, f32)> {
+// The strip between a town's circle and its gate at cell k: the road comes in there. `close`: no later road may pass through it; else answers
+// whether none does yet.
+fn strip(net: &mut Net, p: &Place, k: usize, close: bool) -> bool {
+    let q = net.at(k);
+    let (ux, uy, l) = way([p.x, p.y], [q.0, q.1]);
+    let a = [p.x + ux * p.r.min(l), p.y + uy * p.r.min(l)];
+    for y in -2i64..3 {
+        for x in -2i64..3 {
+            let c = k as i64 + y * net.n + x;
+            if c == k as i64 || c < 0 || c >= net.n * net.n {
+                continue;
+            }
+            let c = c as usize;
+            let o = net.at(c);
+            // (a step between two cells farther from it than this does not cross it)
+            if seg_dist(o.0, o.1, a[0], a[1], q.0, q.1) > CELL * 0.71 {
+                continue;
+            }
+            if net.links[c] == 0 {
+                if close {
+                    net.cost[c] = NO;
+                }
+            } else if !close && (o.0 - p.x) * ux + (o.1 - p.y) * uy < l - CELL * 0.4 {
+                return false;
+            }
+        }
+    }
+    true
+}
+
+fn doors(net: &mut Net, p: &Place, id: usize) -> Vec<(u32, f32)> {
     let mut out = Vec::new();
     let c = net.cell(p.x, p.y) as i64;
     let m = ((p.r + RING) / CELL).ceil() as i64 + 1;
@@ -532,7 +562,7 @@ fn doors(net: &Net, p: &Place, id: usize) -> Vec<(u32, f32)> {
                     free = false;
                 }
             }
-            if free {
+            if free && strip(net, p, k, false) {
                 out.push((k as u32, if p.gates.len() == 0 { 0.0 } else { NEW_GATE }));
             }
         }
@@ -602,7 +632,9 @@ fn to_road(net: &mut Net, p: &mut Vec<Place>, k: usize) -> Option<Vec<u32>> {
         let r = net.ring[c] as usize;
         if r > 0 && c != k && p[r - 1].gates.len() == 0 {
             p[r - 1].gates.push(c as u32);
-            return Some(net.path(c));
+            let path = net.path(c);
+            strip(net, &p[r - 1], c, true);
+            return Some(path);
         }
         if !net.inside(c) {
             continue;
@@ -916,7 +948,7 @@ impl IsleRoads {
                     any = true;
                     continue;
                 }
-                let s = doors(&net, &p[i], i);
+                let s = doors(&mut net, &p[i], i);
                 for q in 0..s.len() {
                     if net.price(s[q].0 as usize) < NO {
                         net.open(s[q].0 as usize, s[q].1, 255, 0.0);
@@ -930,7 +962,7 @@ impl IsleRoads {
                 let r = net.ring[k] as usize;
                 if r > 0 && root(&mut set, r - 1) != home {
                     let mut ok = false;
-                    let s = doors(&net, &p[r - 1], r - 1);
+                    let s = doors(&mut net, &p[r - 1], r - 1);
                     for q in 0..s.len() {
                         ok = ok || s[q].0 as usize == k;
                     }
@@ -1254,6 +1286,7 @@ fn join(net: &mut Net, p: &mut Vec<Place>, path: &Vec<u32>, a: usize, b: usize, 
     for i in 0..2 {
         if !p[ends[i].1].gates.contains(&ends[i].0) {
             p[ends[i].1].gates.push(ends[i].0);
+            strip(net, &p[ends[i].1], ends[i].0 as usize, true);
         }
     }
 }

@@ -881,6 +881,7 @@ pub struct IsleRivers {
     pub island: u32,
     pub organic: bool,
     pub air: bool,
+    pub grown: bool, // Seed::grown: how large its towns are
     pub segs: Vec<Seg>,
     pub lakes: Vec<Basin>,
     pub pools: Vec<Pool>, // the same lakes on the ground's nodes
@@ -921,7 +922,7 @@ impl IsleRivers {
         let b = Basins::on(&s, &mut cache, &dry);
         let tree = courses(&s, &b, &dry);
         let segs = segments(&s, &tree, &b);
-        let mut net = IsleRivers { sh: s.sh, island: s.island, organic: organic, air: air, segs: segs, lakes: b.list, pools: b.pools, fields: cache.air.fixed.clone(), sites: sites, dry: dry, q: (s.island as f64 / CELL).ceil() as i32 + 4, start: Vec::new(), items: Vec::new() };
+        let mut net = IsleRivers { sh: s.sh, island: s.island, organic: organic, air: air, grown: s.grown, segs: segs, lakes: b.list, pools: b.pools, fields: cache.air.fixed.clone(), sites: sites, dry: dry, q: (s.island as f64 / CELL).ceil() as i32 + 4, start: Vec::new(), items: Vec::new() };
         net.index();
         net
     }

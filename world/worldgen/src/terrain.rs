@@ -209,7 +209,7 @@ impl Cache {
         }
         let mut have = false;
         if let Some(r) = &self.isle {
-            have = r.sh == seed.sh && r.island == seed.island && r.organic == self.towns.organic && r.air == self.air.on;
+            have = r.sh == seed.sh && r.island == seed.island && r.organic == self.towns.organic && r.air == self.air.on && r.grown == seed.grown;
         }
         if !have {
             self.isle = Some(crate::islerivers::IsleRivers::build(seed, self.towns.organic, self.air.on));
@@ -233,6 +233,11 @@ impl Cache {
         if let Some(r) = &self.roads {
             self.air.fixed = r.fields.clone();
             self.org.entries = r.entries.clone();
+        }
+        // the plans of its towns: a large one takes over ten milliseconds, too long for a frame
+        let towns = crate::isleroads::towns_of(seed);
+        for i in 0..towns.len() {
+            self.org.slot(seed, &mut self.lakes, &towns[i]);
         }
     }
 }

@@ -139,6 +139,7 @@ fn world(name: &str, laid: bool) -> (Seed, Cache) {
     s.island = DEFAULT_RADIUS;
     s.rivers = std::env::var("FANG_RIVERS").map(|v| v != "0").unwrap_or(true);
     s.roads = laid;
+    s.grown = laid;
     let mut c = Cache::new();
     c.air.on = true;
     c.towns.organic = laid;
@@ -497,6 +498,50 @@ fn joined(seed: &Seed, net: &IsleRoads, towns: &Vec<worldgen::roads::Town>) -> (
     (seen.len() + alone, unmet, corners, turns)
 }
 
+// How many houses a town of each class has, on the lattice and grown (the second is what an island with its own roads has).
+fn houses(name: &str) {
+    let (seed, mut cache) = world(name, true);
+    let mut old = seed;
+    old.roads = false;
+    old.grown = false;
+    let mut sum = [[0usize; 4]; 4]; // class: towns, houses on the lattice, grown, their public buildings
+    let mut all = 0;
+    let (mut took, mut longest) = (0.0f64, 0.0f64);
+    for t in towns_of(&seed) {
+        if main_dist(seed.sh, seed.island, (t.cx as f64) * OMT_F, (t.cy as f64) * OMT_F) <= 0.0 {
+            continue;
+        }
+        let c = (t.class as usize).min(3);
+        sum[c][0] += 1;
+        let reach = t.size + 3;
+        let mut plain = worldgen::roads::TownCache::new();
+        for y in t.cy - reach..t.cy + reach + 1 {
+            for x in t.cx - reach..t.cx + reach + 1 {
+                let lat = worldgen::roads::lattice_of(&old, &mut plain, false, x - 7, y - 7);
+                let l = worldgen::roads::lot_at(&old, &lat, x, y);
+                if l.ok && l.town {
+                    sum[c][1] += 1;
+                }
+            }
+        }
+        let from = std::time::Instant::now();
+        let i = cache.org.slot(&seed, &mut cache.lakes, &t);
+        took += from.elapsed().as_secs_f64();
+        longest = longest.max(from.elapsed().as_secs_f64());
+        let plan = &cache.org.slots[i];
+        sum[c][2] += plan.lots.iter().filter(|l| l.civic == 0).count();
+        sum[c][3] += plan.lots.iter().filter(|l| l.civic != 0).count();
+        all += plan.lots.len();
+    }
+    println!("{}: {} lots in grown towns; plans made in {:.0} ms, the longest {:.1}", name, all, took * 1000.0, longest * 1000.0);
+    for c in 0..4 {
+        if sum[c][0] > 0 {
+            let n = sum[c][0] as f64;
+            println!("  class {}: {} towns; houses a town: lattice {:.1}, grown {:.1}, public buildings {:.1}", c, sum[c][0], sum[c][1] as f64 / n, sum[c][2] as f64 / n, sum[c][3] as f64 / n);
+        }
+    }
+}
+
 // Whether the network passes.
 fn plan(name: &str, out: &str) -> bool {
     let (seed, mut cache) = world(name, true);
@@ -690,6 +735,11 @@ fn spots(name: &str) {
     for l in net.lots.iter().take(3) {
         say("farm", l.px, l.py, -l.fx, -l.fy);
     }
+    for class in 0..3 {
+        for t in towns_of(&seed).iter().filter(|t| t.class == class).take(2) {
+            say(["hamlet", "village", "town"][class as usize], (t.cx as f64) * OMT_F, (t.cy as f64) * OMT_F, 0.0, -1.0);
+        }
+    }
     for e in net.entries.iter().take(6) {
         say("town-gate", e.x, e.y, e.dx, e.dy);
     }
@@ -708,6 +758,7 @@ fn main() {
             }
         }
         Some("spots") if args.len() == 3 => spots(&args[2]),
+        Some("houses") if args.len() == 3 => houses(&args[2]),
         Some("now") => {
             for s in SEEDS {
                 now(s, "/dev/null");

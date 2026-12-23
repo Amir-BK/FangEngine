@@ -3,6 +3,7 @@
 
 use worldgen::isleroads::surface;
 use worldgen::organic::{half_of, TRACK};
+use worldgen::terrain::seg_dist;
 use worldgen::water::{cos64, sin64};
 use worldlib::cardrive::{blocked, drive, ground_pose, CarState};
 use worldlib::chunk::NODES;
@@ -115,7 +116,15 @@ pub fn run(c: &mut Check) {
         }
     }
     c.line(found == 8 && g.world.airfield_near(sx, sy).is_some(), "an airfield is found from everywhere on the island");
-    c.line(near < 6000.0 && !g.ch.wading, &format!("the player starts {:.0} m from a road, on dry land", near * 0.03));
+    // (the start is in a town: its streets count)
+    for t in g.world.cache.org.slots.iter() {
+        if t.live && t.ok && t.tx == 0 && t.ty == 0 {
+            for p in t.pieces.iter() {
+                near = near.min(seg_dist(sx, sy, p.x1, p.y1, p.x2, p.y2));
+            }
+        }
+    }
+    c.line(near < 1500.0 && !g.ch.wading, &format!("the player starts {:.0} m from a road or street, on dry land", near * 0.03));
 
     let (stood, stuck) = stand(&mut g, &roads, sx, sy, AROUND);
     for k in 1..5 {
