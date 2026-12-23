@@ -1,5 +1,6 @@
 // console - a line to type commands into while playing: ` (the key left of 1) or F1 opens and closes it, Escape closes it. While it is
-// open the game sees no keys and no mouse, but goes on. FANG_CMD="tp town; time 21:00" runs commands before the first frame, in any mode
+// open the game sees no keys and no mouse, but goes on. Opening it lists every command (`commands`).
+// FANG_CMD="tp town; time 21:00" runs commands before the first frame, in any mode
 // (FANG_CMD_AT=N: after the Nth frame's update instead; `at N` among them: what follows, after the Nth). The words that edit the world
 // are worldlib's (editor.rs); `edit` turns edit mode on and off (pointer.rs).
 
@@ -7,6 +8,7 @@ use fang::color::Color;
 use fang::math::{atan2, cos, sin};
 use fangvk::gpu::Gpu;
 use fangvk::typing;
+use survival::item;
 use worldgen::roads::{floor_div, town_at, OMT_F, TOWN_REGION};
 use worldgen::townname::town_name;
 use worldlib::carbody::{BODY_AMBULANCE, BODY_ESTATE, BODY_HATCH, BODY_PICKUP, BODY_POLICE, BODY_SEDAN, BODY_SPORTS, BODY_SUV, BODY_TRUCK, BODY_VAN};
@@ -23,18 +25,42 @@ const HELP: [&str; 14] = [
     "tp town        the nearest town (tp town 2: the second nearest ...)",
     "tp airfield    nearest field    heli / plane    beside that one there",
     "tp car         beside the nearest parked car (F gets in)",
-    "car TYPE [0-7] drive one: sedan, hatch, estate, pickup, van, police, sports, suv, truck or ambulance, in that paint",
+    "car TYPE 3     drive a sedan hatch estate pickup van police sports suv truck ambulance (paint 0-7)",
     "tp spawn       where the world starts (tp coast: beach; tp back: last tp)",
     "tp X Y         a place, in the units that where shows",
     "towns          the towns around, nearest first",
     "map            the map, open or closed (as M does)",
     "where          where you are",
     "time 21:30     the time of day (with the richer look)",
-    "weather rain   or clear, windy, storm, snow, blizzard, auto (the world's own), off (with the richer look)",
+    "weather rain   or clear, windy, storm, snow, blizzard, auto (the world's own), off (richer look)",
     "onslaught      the zombie horde begins (as O does)",
     "settings       open the settings menu (or press Esc)",
     "help edit      changing the world; edit (F2): aim and click",
 ];
+
+const CARS: &str = "sedan hatch estate pickup van police sports suv truck ambulance";
+
+// Every command, in at most LINES rows, for the game that runs (opening the console shows it; HELP says more). A command added to run(),
+// survival_run() or the editor goes in here too.
+fn commands(game: &Game, look: bool) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    out.push(format!("GO     tp town, town 2, airfield, car, spawn, {}back or X Y   heli  plane  towns  where  map", if game.world.island != 0 { "coast, " } else { "" }));
+    out.push(format!("DRIVE  car {} (and a paint, 0 to 7)", CARS));
+    if look {
+        out.push(format!("SKY    time 21:30   weather {} auto off", worldgen::weather::WORDS.join(" ")));
+    } else if game.survival.is_some() {
+        out.push("SKY    time 21:30".to_string());
+    }
+    if game.survival.is_some() {
+        out.push("FIGHT  heal   night   zombies 6   fly   give ITEM 5, the items:".to_string());
+        out.push(item::WORDS.join(" "));
+    } else {
+        out.push("FIGHT  onslaught".to_string());
+    }
+    out.push("BUILD  place THING   remove KIND   what   undo   save FILE   edits   edit (or F2)   help edit".to_string());
+    out.push("OTHER  help (what each does)   settings   crash or crash later (end the game, for tests)".to_string());
+    out
+}
 
 pub struct Console {
     pub open: bool,
@@ -128,8 +154,11 @@ impl Console {
                 self.open = !self.open;
                 self.line.clear();
                 self.at = self.history.len();
-                if self.open && self.said.is_empty() {
-                    self.say("Type help for the commands.");
+                if self.open {
+                    self.said.clear();
+                    for row in commands(game, look) {
+                        self.say(&row);
+                    }
                 }
             } else if !self.open {
                 continue;
@@ -214,11 +243,14 @@ impl Console {
                 return game.pointer.on; // the console closes: the mode is at work only without it
             }
             "help" => {
+                self.said.clear();
+                let survival = game.survival.is_some();
                 for i in 0..HELP.len() {
-                    self.say(HELP[i]);
-                }
-                if game.survival.is_some() {
-                    self.say("give ITEM [N]   heal   night   zombies [N]   fly   (survival)");
+                    if survival && HELP[i].starts_with("onslaught") {
+                        self.say("give beans 5   heal   night (it falls)   zombies 6   fly (up from the ground, and back)");
+                    } else {
+                        self.say(HELP[i]);
+                    }
                 }
             }
             "heli" | "plane" => {
@@ -425,7 +457,7 @@ impl Console {
                 done = game.teleport(x, y, 0.0);
             }
         } else {
-            self.say("tp town | airfield | car | spawn | coast | back | X Y");
+            self.say("tp town, airfield, car, spawn, coast, back or X Y");
             return false;
         }
         if done {
