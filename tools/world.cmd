@@ -6,6 +6,7 @@ rem Click in the window to capture the mouse, Esc lets it go (Esc again ends the
 rem Controls: WASD move, Shift walk / Space sprint, C free-fly, F board car or An-2, G airfield, O onslaught, T organic towns, F1 console.
 rem Extra NAME=value pairs go to worldvk (fangvk/README.md lists them); quote each one, for instance:
 rem   tools\world.cmd "FANG_VK_SIZE=1920x1080" "FANG_TIME=17:30"
+rem F8 reports what is wrong (tools/survive.cmd says more); "FANG_REPORT=0" and "FANG_VK_SOUND=0" turn reports and sound off.
 setlocal
 cd /d "%~dp0.."
 if not exist build\worldvk.exe (
@@ -13,6 +14,9 @@ if not exist build\worldvk.exe (
   exit /b 1
 )
 set FANG_VK_WINDOW=1
+set FANG_REPORT=1
+set FANG_VK_SOUND=1
+set FANG_WEATHER=auto
 set FANG_VK_LOOK=1
 set FANG_VK_CLOUDS=1
 set FANG_CARS=1

@@ -5,6 +5,7 @@ rem Controls: WASD move, Mouse look, Shift walk / Space sprint, O toggle onslaug
 rem Click in the window to capture the mouse, Esc lets it go (Esc again ends the program).
 rem Extra NAME=value pairs go to worldvk; quote each one, for instance:
 rem   tools\onslaught.cmd "FANG_HORDE=1000" "FANG_TIME=22:00"
+rem F8 reports what is wrong (tools/survive.cmd says more); "FANG_REPORT=0" and "FANG_VK_SOUND=0" turn reports and sound off.
 setlocal
 cd /d "%~dp0.."
 if not exist build\worldvk.exe (
@@ -12,6 +13,9 @@ if not exist build\worldvk.exe (
   exit /b 1
 )
 set FANG_VK_WINDOW=1
+set FANG_REPORT=1
+set FANG_VK_SOUND=1
+set FANG_WEATHER=auto
 set FANG_VK_LOOK=1
 set FANG_VK_CLOUDS=1
 set FANG_CARS=1
