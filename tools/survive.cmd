@@ -8,6 +8,9 @@ rem Extra NAME=value pairs go to worldvk; quote each one, for instance   tools\s
 rem The world has its own weather; "FANG_WEATHER=storm" (clear, windy, rain, snow, blizzard) holds one, "FANG_REDUCE_FLASHES=1" softens lightning.
 rem Island mode is on by default (10 km radius): "FANG_ISLAND_KM=6" resizes it, "FANG_ISLAND=0" returns to the endless continent.
 rem With sound: "FANG_SOUND_VOLUME=0.4" makes it quieter, "FANG_VK_SOUND=0" turns it off. A value must not have a comma in it.
+rem "FANG_TAPE=build\my.tape" writes the session down, so that it can be played again exactly: bash tools/tape.sh (docs/design/feedback.md)
+rem F8 reports what is wrong: the game stops, point with the mouse, type a line, Enter. For that every session is written down in FangReports in your
+rem home folder and thrown away again at its end, unless there was a report or a crash; "FANG_REPORT=0" turns it off. To read them: bash tools/report.sh list
 setlocal
 cd /d "%~dp0.."
 if not exist build\worldvk.exe (
@@ -15,6 +18,7 @@ if not exist build\worldvk.exe (
   exit /b 1
 )
 set FANG_VK_WINDOW=1
+set FANG_REPORT=1
 set FANG_VK_SOUND=1
 set FANG_SURVIVAL=1
 set FANG_VK_LOOK=1

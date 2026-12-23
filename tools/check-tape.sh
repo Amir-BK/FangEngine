@@ -1,0 +1,81 @@
+#!/bin/bash
+# Checks that a session in the window can be recorded and played again exactly (docs/design/feedback.md): records two scripted survival sessions
+# with build/worldvk.exe in hidden windows, plays them, and plays copies with one thing changed, which must be found out.
+# Usage (Git Bash): bash tools/check-tape.sh     first: bash tools/wsl.sh tools/build-vk-win.sh; tapes and logs in build/tape-check/. About a minute and a half.
+#   With build/worldvk-rustc there too, a tape recorded on Windows is also played on Linux.
+[ "$1" = "--help" ] && { sed -n '2,5p' "$0"; exit 0; }
+cd "$(dirname "$0")/.."
+[ -f build/worldvk.exe ] || { echo "FAIL tape: build/worldvk.exe not found: bash tools/wsl.sh tools/build-vk-win.sh"; exit 1; }
+D=build/tape-check; rm -rf $D; mkdir -p $D
+for v in $(compgen -e FANG_); do unset "$v"; done
+failed=0
+verdict() { if [ "$1" = 0 ]; then echo "PASS tape: $2"; else echo "FAIL tape: $2"; failed=1; fi; }
+
+# record NAME FRAMES SCRIPT [NAME=value ...]: the clock is the real one, so no two recordings are alike
+record() {
+  local n=$1 frames=$2 script=$3; shift 3
+  env FANG_VK_HEADLESS=1 FANG_VK_VSYNC=0 FANG_VK_FPS=75 FANG_SURVIVAL=1 FANG_VK_LOOK=1 FANG_VK_CLOUDS=1 FANG_CARS=1 FANG_HOUSES=1 FANG_RELIEF=1 FANG_VK_FAR=1 FANG_VK_TREES=1 \
+    FANG_VK_FRAMES=$frames FANG_VK_SCRIPT="$script" FANG_TAPE=$D/$n.tape "$@" ./build/worldvk.exe --window > $D/$n.record.log 2>&1
+}
+I=8589934592; E=1024; F=65536; ESC=32768; R=262144
+# on foot in a town at night: typed commands, the bag opened with I and closed with Escape (early: a machine under load gives the zombies time), shots, running, a door, a new window size
+FOOT="[[60,0],[4,$I],[30,0,3,2],[4,0,0,0,1],[20,0],[4,$ESC],[30,0],[4,$R],[150,0],[20,0,0,0,2],[4,0,4,0,3],[30,0,4,0,2],[4,0,4,0,3],[30,0,4,0,2],[4,0,0,0,3],[100,36,3,0],[4,$E],[60,4],[6,0,0,0,1,0],[100,37,-2,0],[60,36]]"
+# to a car, in, off with it, out again
+CAR="[[30,0],[4,$F],[60,0],[150,4],[80,5],[100,4],[60,6],[60,128],[4,$F],[60,36,3,0]]"
+printf 'world dead-signal grid\nplace rock 60 60 size 1.5\n' > $D/edits.txt
+record foot 820 "$FOOT" "FANG_CMD=tp town; time 22:30" FANG_VK_TYPE='`give pistol|give ammo9 30|`' FANG_VK_RESIZE=300:1000x700 &
+record car 640 "$CAR" "FANG_CMD=tp car" FANG_VK_SIZE=1280x720 FANG_VK_CAPTURE=$D/car.ppm FANG_EDITS=$D/edits.txt FANG_VK_TYPE="\`save $D/saved.txt|\`" &
+wait
+rm -f $D/saved.txt.recorded; [ -f $D/saved.txt ] && mv $D/saved.txt $D/saved.txt.recorded
+has() { grep -qE -- "$2" $D/$1.tape; verdict $? "$1: the session has $3"; }
+has foot '^f.* e=1' "a bag closed with Escape"
+has foot '^f.* s=1000x700' "a new window size"
+has foot '^f.* c=[1-9]' "chunks built"
+has car '^\| place rock' "an edit file"
+[ -f $D/saved.txt.recorded ]; verdict $? "car: the session saved its edits"
+# a part's fingerprint (field N of an h line) that changed at least so many times: the thing did happen
+moved() { [ "$(awk -v n=$2 '/^h/ { c[$n]++ } END { print length(c) }' $D/$1.tape)" -ge $3 ]; verdict $? "$1: $4"; }
+moved foot 6 9 "zombies are about"
+moved car 11 6 "a car is driven"
+
+# copies with one thing changed at frame 400 (or everywhere): not the same run any more
+awk '/^f/ { if (++n == 400) { sub(/ k=[0-9a-f]+/, ""); $0 = $0 " k=8" } } { print }' $D/foot.tape > $D/key.tape
+awk '/^f/ { for (i = 2; i <= NF; i++) if ($i ~ /^t=/) t = substr($i, 3); if (++n == 400) { sub(/ t=[0-9a-f]+/, ""); d = substr(t, length(t)); $0 = $0 " t=" substr(t, 1, length(t) - 1) (d == "0" ? "1" : "0") } } { print }' $D/foot.tape > $D/step.tape
+sed -E '/^f/s/ c=[0-9]+/ c=0/' $D/foot.tape > $D/chunks.tape
+head -c $(($(wc -c < $D/car.tape) * 2 / 3)) $D/car.tape > $D/cut.tape   # and one as a crash leaves it
+sed 's/^go$/set FANG_VK_CAPTURE=build\/tape-check\/stolen.ppm\ngo/' $D/car.tape > $D/stranger.tape
+
+play() { local n=$1; shift; bash tools/tape.sh play $D/$n.tape "$@" > $D/$n.play.log 2>&1; echo $? > $D/$n.status; }
+linux() { bash tools/wsl.sh tools/tape.sh play $D/foot.tape > $D/linux.play.log 2>&1; echo $? > $D/linux.status; }
+play foot --picture $D/foot.png & play car & play key & play step & { [ -f build/worldvk-rustc ] && linux; } &
+wait
+cp $D/foot.tape $D/full.tape; cp $D/car.tape $D/seen.tape
+play chunks & play cut & play stranger & play full --full --picture $D/full.png & play seen --full --picture $D/seen.png &
+wait
+result() { [ "$(cat $D/$1.status)" = $2 ] && grep -q "$3" $D/$1.play.log; verdict $? "$1: $4"; }
+result foot 0 '^same frames=820 of=820 .*tape=whole' "played again, the same"
+result car 0 '^same frames=640 of=640 .*tape=whole' "played again, the same"
+left=$(sed -n 's/^survival .* rounds \([0-9]*\)+\([0-9]*\) .*/\1 \2/p' $D/foot.play.log | awk '{ print $1 + $2 }')
+[ "${left:-0}" -gt 0 ] && [ "$left" -lt 30 ]; verdict $? "foot: shots were fired (${left:-?} of 30 rounds left)"
+[ ! -e $D/saved.txt ]; verdict $? "car: playing it wrote no edit file"
+result key 1 '^diverged after=3[0-9][0-9] by=4[0-9][0-9] parts=.*player' "another key is found out"
+result step 1 '^diverged after=3[0-9][0-9] by=4[0-9][0-9]' "another time step, by its last bits, is found out"
+result chunks 1 '^diverged .*chunks' "other chunks built are found out"
+result cut 0 '^same .*tape=cut' "a tape cut off in a line plays as far as it goes"
+result stranger 0 'FANG_VK_CAPTURE, which is not a switch of tapes: left out' "a switch that names a file is not taken from a tape"
+[ ! -e $D/stolen.ppm ]; verdict $? "stranger: no file written"
+result full 0 '^same ' "with every frame drawn, the same"
+node bridge/ppm2png.mjs $D/car.ppm $D/car.png
+[ -s $D/seen.png ] && cmp -s $D/car.png $D/seen.png; verdict $? "the last picture of the replay is the one the session showed (every frame drawn)"
+# with only the last frames drawn the birds are elsewhere and hills at the horizon a shade off (their map was made in other steps; 2 bytes in a thousand on
+# the island): at most five in a thousand by more than 8 of 255
+alike() {
+  node -e 'const { readFileSync } = require("fs"), { inflateSync } = require("zlib");
+    const read = (f) => { const b = readFileSync(f); return inflateSync(b.subarray(41, 41 + b.readUInt32BE(33))); };
+    const [a, b] = process.argv.slice(1).map(read); let n = 0, far = 0;
+    for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) { n++; if (Math.abs(a[i] - b[i]) > 8) far++; }
+    console.log(`${n} of ${a.length} bytes differ, ${far} by more than 8`); process.exit(a.length === b.length && far * 200 <= a.length ? 0 : 1);' "$1" "$2"
+}
+said=$(alike $D/foot.png $D/full.png 2>&1); verdict $? "the last picture, all frames drawn or only the last ($(echo "$said" | tail -1))"
+if [ -f $D/linux.status ]; then result linux 0 '^same ' "foot.tape from Windows, played on Linux, the same"; else echo "SKIP tape: on Linux (no build/worldvk-rustc)"; fi
+exit $failed
