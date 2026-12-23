@@ -3,6 +3,7 @@
 // (game.rs). The software binary (world/world) and the Vulkan one (world/worldvk) are both a thin loop around it.
 pub mod airfield;
 pub mod body;
+pub mod bridge;
 pub mod carbody;
 pub mod cardrive;
 pub mod carmodel;

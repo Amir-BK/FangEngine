@@ -161,7 +161,7 @@ pub fn town_at(seed: &Seed, tx: i32, ty: i32) -> Town {
         for n in 0..TOWN_SLIDES {
             let x = (t.cx as f64) * OMT_F;
             let y = (t.cy as f64) * OMT_F;
-            if crate::upland::gentle(seed, x, y, reach, TOWN_SLOPE) && crate::upland::gentle(seed, x, y, reach * 0.5, TOWN_SLOPE) {
+            if crate::upland::gentle_plateau(seed, x, y, reach, TOWN_SLOPE) && crate::upland::gentle_plateau(seed, x, y, reach * 0.5, TOWN_SLOPE) {
                 if n == 0 || (crate::island::on_land(seed, x, y, need) && !range_near(seed, x, y, clear)) {
                     cx = t.cx;
                     cy = t.cy;

@@ -27,7 +27,6 @@ use fang::skin::{PosedMesh, SkinMesh, SoftMesh};
 
 use crate::body;
 use crate::character::{wrap_angle, PLAYER_HEIGHT};
-use crate::chunk::WATER_Y;
 use crate::fingerprint::Mix;
 use crate::obstacle::Obstacle;
 use crate::people;
@@ -325,7 +324,8 @@ fn ground_at(world: &World, x: f64, y: f64) -> Option<(f64, f64)> {
     if !world.has(cx, cy) {
         return None;
     }
-    Some((world.surface(x, y), world.footing(x, y)))
+    let (g, lift) = world.base(x, y);
+    Some((g, g + lift))
 }
 
 const ARM_L: usize = 7; // LeftArm; its parent, the shoulder, is bone 6
@@ -687,7 +687,7 @@ impl Onslaught {
             Some(g) => g,
             None => return false,
         };
-        if g.0 < WATER_Y {
+        if g.0 < world.water(x, y) {
             return false;
         }
         let mix_t = if self.stress > 0 { 600.0 } else { self.time };
@@ -991,8 +991,8 @@ impl Onslaught {
             }
             // stand on the ground (wading waist deep in water, as the character does); easing steps up kerbs
             if let Some(g) = ground_at(world, z.x, z.y) {
-                z.wading = g.0 < WATER_Y - 2.0;
-                let mut target = g.1.max(WATER_Y - 25.0);
+                z.wading = g.0 < world.water(z.x, z.y) - 2.0;
+                let mut target = g.1.max(world.water(z.x, z.y) - 25.0);
                 // the floors, stairs and doorsteps of open houses, as for the figure
                 if let Some(h) = world.house_surface(z.x, z.y, z.z) {
                     target = h;

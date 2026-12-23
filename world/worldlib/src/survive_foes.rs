@@ -19,7 +19,6 @@ use worldgen::terrain::STOREY;
 use crate::cardrive::{world_point, HALF_LENGTH, HALF_WIDTH};
 use crate::character::Boom;
 use crate::character::Character;
-use crate::chunk::WATER_Y;
 use crate::doors::DoorAt;
 use crate::housechange::{self, HouseChange};
 use crate::farforest::{in_town, towns_near};
@@ -1223,7 +1222,7 @@ fn plan(world: &World, cx: i32, cy: i32, sx: f64, sy: f64, out: &mut Vec<Zombie>
                 let x = ox + r.next() * CHUNK;
                 (x, oy + r.next() * CHUNK)
             };
-            if chunk_of(x) != cx || chunk_of(y) != cy || flat(x, y, sx, sy) < foe::START_CLEAR || world.footing(x, y) < WATER_Y {
+            if chunk_of(x) != cx || chunk_of(y) != cy || flat(x, y, sx, sy) < foe::START_CLEAR || world.footing(x, y) < world.water(x, y) {
                 continue;
             }
             let mut clear = true;
@@ -1503,7 +1502,7 @@ impl Survival {
             return false;
         }
         if z.inside != INDOORS {
-            z.z = world.footing(z.x, z.y).max(WATER_Y - 25.0);
+            z.z = world.footing(z.x, z.y).max(world.water(z.x, z.y) - 25.0);
         }
         if !fresh {
             let d = flat(z.x, z.y, self.player.x, self.player.y);
@@ -1733,7 +1732,7 @@ impl Survival {
                 let mut x = z.x + mx;
                 let mut y = z.y + my;
                 world.collide_circle(&mut x, &mut y, wall_radius(z.kind), z.z, &mut self.scratch);
-                if world.has(chunk_of(x), chunk_of(y)) && world.footing(x, y) >= WATER_Y - 2.0 {
+                if world.has(chunk_of(x), chunk_of(y)) && world.footing(x, y) >= world.water(x, y) - 2.0 {
                     gone = flat(z.x, z.y, x, y) / dt.max(1.0e-6);
                     z.x = x;
                     z.y = y;
@@ -1922,7 +1921,7 @@ impl Survival {
             // one that hunts somebody on another floor has not arrived by standing beneath them
             let storey_off = z.mind == Mind::Hunt && (prey.z - z.z).abs() > RISE_LIMIT && prey.house.is_some();
             if mx * mx + my * my > 0.0 || storey_off {
-                wading = world.footing(z.x, z.y) < WATER_Y - 2.0 && world.house_surface(z.x, z.y, z.z).is_none();
+                wading = world.footing(z.x, z.y) < world.water(z.x, z.y) - 2.0 && world.house_surface(z.x, z.y, z.z).is_none();
                 let pace = if wading { WADE } else { 1.0 };
                 if z.mind == Mind::Wander {
                     mx *= pace;
@@ -2090,7 +2089,7 @@ impl Survival {
         // ---- feet and face
         let mut cycles = 0.0;
         if z.x != ox || z.y != oy {
-            let target = world.stand(z.x, z.y, z.z).max(WATER_Y - 25.0);
+            let target = world.stand(z.x, z.y, z.z).max(world.water(z.x, z.y) - 25.0);
             z.z += (target - z.z) * (30.0 * dt).min(1.0);
             let pace = flat(ox, oy, z.x, z.y) / dt.max(1.0e-6);
             if pace > 5.0 {
@@ -2248,7 +2247,7 @@ impl Survival {
             if d.awake {
                 z.x = d.x;
                 z.y = d.y;
-                z.z = world.stand(d.x, d.y, d.z).max(WATER_Y - 25.0);
+                z.z = world.stand(d.x, d.y, d.z).max(world.water(d.x, d.y) - 25.0);
             }
             if z.alive() && z.knock <= foe::GET_UP_SECONDS {
                 if d.awake && d.age < DOWN_MOST {
@@ -2259,7 +2258,7 @@ impl Survival {
                         z.yaw = atan2(-(fx as f32), -(fy as f32));
                     }
                     world.collide_circle(&mut z.x, &mut z.y, wall_radius(z.kind), z.z, &mut self.scratch);
-                    z.z = world.stand(z.x, z.y, z.z).max(WATER_Y - 25.0);
+                    z.z = world.stand(z.x, z.y, z.z).max(world.water(z.x, z.y) - 25.0);
                     z.standing = true;
                     z.stagger = 0.0;
                     self.foes.dolls[k].begin_rise(z.x, z.y, z.z);

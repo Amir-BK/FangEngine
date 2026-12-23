@@ -20,7 +20,6 @@ use crate::carbody;
 use crate::cardrive::{self, car_obstacle, ground_pose, hits_circle, hits_obstacle, world_point, CarState, HALF_LENGTH, HALF_WIDTH};
 use crate::carmodel::{bone_rest, car_mesh, roof_top, style_name, ALL_STYLES, AMBULANCE, BONES, PAINTS, PICKUP, TRUCK, WHEEL_R, WHEEL_X, WHEEL_Y};
 use crate::character::BODY_RADIUS;
-use crate::chunk::WATER_Y;
 use crate::drivetrain::{self, Drivetrain, Rules};
 use crate::editfile;
 use crate::fingerprint::Mix;
@@ -609,7 +608,7 @@ impl Cars {
     // May a walker stand at (x, y) beside the car?
     fn free_spot(&mut self, world: &World, plane: Option<&Flight>, x: f64, y: f64) -> bool {
         let z = world.footing(x, y);
-        if z < WATER_Y {
+        if z < world.water(x, y) {
             return false;
         }
         let mut px = x;
@@ -818,7 +817,7 @@ impl Cars {
         let x = px + self.off[0] * t;
         let y = py + self.off[1] * t;
         let mut alt = pz + self.off[2] * t;
-        let g = world.footing(x, y).max(WATER_Y) + 30.0;
+        let g = world.footing(x, y).max(world.water(x, y)) + 30.0;
         if alt < g {
             alt = g;
         }

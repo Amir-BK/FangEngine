@@ -21,7 +21,7 @@
 // instead (for comparison; the dynamic vertex buffer holds about a hundred).
 // Far view: FANG_VK_MAXVIEW=n (the farthest - and + go, default 48, at most 64; it sizes the chunk store), FANG_VK_DETAIL=n (chunks farther than n from
 // the camera are the far variant, default 16), FANG_VK_STREAM_MS=n (window: chunk-building budget per frame, default 2). Airfields (key G goes to the
-// nearest) and collision: FANG_AIRFIELD=0 and FANG_COLLIDE=0 turn them off; FANG_RELIEF=1 adds the mountain layer (worldgen's relief.rs; off by default, and then every frame is as before). The An-2 (worldlib's flight.rs) stands on the apron of the airfield the figure arrives at (F boards it near the plane): FANG_AUTOPILOT=takeoff|circuit flies it by script (take-off, or take-off, a left-hand circuit and a landing on the same strip), FANG_FLIGHT_CAM=chase|cockpit|flyby picks the camera it starts with (key V cycles), and the plane is skinned on the CPU into the dynamic vertex buffer like the figure. FANG_CARS=1 parks cars in the towns (worldlib's cars.rs, cardraw.rs; off by default). Window measurement: FANG_VK_SECONDS=n (leave after n seconds), FANG_VK_STILL_SECONDS=n
+// nearest) and collision: FANG_AIRFIELD=0 and FANG_COLLIDE=0 turn them off; FANG_RELIEF=1 adds the mountain layer (worldgen's relief.rs; off by default, and then every frame is as before). FANG_RIVERS=1 makes the rivers of an island with that layer (worldgen's islerivers.rs; off by default; nothing draws them yet). The An-2 (worldlib's flight.rs) stands on the apron of the airfield the figure arrives at (F boards it near the plane): FANG_AUTOPILOT=takeoff|circuit flies it by script (take-off, or take-off, a left-hand circuit and a landing on the same strip), FANG_FLIGHT_CAM=chase|cockpit|flyby picks the camera it starts with (key V cycles), and the plane is skinned on the CPU into the dynamic vertex buffer like the figure. FANG_CARS=1 parks cars in the towns (worldlib's cars.rs, cardraw.rs; off by default). Window measurement: FANG_VK_SECONDS=n (leave after n seconds), FANG_VK_STILL_SECONDS=n
 // (hold the script back and fill the view first), FANG_VK_SCRIPT_MS=1 (script times in milliseconds), FANG_VK_SLOW_MS=n (report frames slower than n ms,
 // when the run is over), FANG_VK_HIST_AFTER=n (the end's counts of slow frames and the five worst begin n seconds into the script, default 5; frames.rs).
 // FANG_VK_FAR=1 (with FANG_RELIEF=1 for something to see): the distant terrain, a ray-marched height map out to about 16 km behind the chunks, with sun shadows and haze (off by default; for the GPU path, see fangvk/README.md). FANG_VK_SUN=azimuth,elevation (degrees) moves the sun.
@@ -449,6 +449,7 @@ impl FarView {
     fn bake_whole(&mut self, gpu: &mut Gpu, game: &Game) {
         let (px, py) = FarView::camera_xy(game);
         let seed = game.world.seed;
+        self.baker.set_water(&seed, &game.world.cache);
         self.baker.bake_now(&game.world.pal, &seed, px, py);
         self.uploading = false;
         self.upload(gpu);
@@ -515,6 +516,7 @@ impl FarView {
             if self.baker.covers(&seed, px, py, self.trigger) {
                 return;
             }
+            self.baker.set_water(&seed, &game.world.cache);
             self.baker.start(&seed, px, py);
             self.started.push(self.frames);
             self.bake_frame = self.frames;
@@ -570,9 +572,9 @@ impl FarView {
         push4(&mut b, 20.0, if self.depth { 1.0 } else { 0.0 }, camera.near, camera.far);
         // the pale rim of the water, and the radius of the stand-in trees
         push4(&mut b, self.shallow[0], self.shallow[1], self.shallow[2], self.tree_radius);
-        // where the maps' corner lies in the first region of the lake table, and in the world
+        // where the maps' corner lies in the first region of the lake table (-1: the table is a field round the world's middle), and in the world
         let region = worldgen::zones::REGION;
-        push4(&mut b, ((l.ox - (l.ox / region).floor() * region) * 0.01) as f32, ((l.oy - (l.oy / region).floor() * region) * 0.01) as f32, (l.ox * 0.01) as f32, (l.oy * 0.01) as f32);
+        push4(&mut b, if l.rivers { -1.0 } else { ((l.ox - (l.ox / region).floor() * region) * 0.01) as f32 }, ((l.oy - (l.oy / region).floor() * region) * 0.01) as f32, (l.ox * 0.01) as f32, (l.oy * 0.01) as f32);
         // for the chunks' ground patches near the join: the mean the colour map holds, and the seed's offsets of the noise
         let m = self.baker.means.grass;
         push4(&mut b, m[0], m[1], m[2], ((l.sh % 997) + 1000 * (l.sh % 991)) as f32);
@@ -1335,6 +1337,10 @@ fn new_game(host_streams: bool, settings: Option<&settings::Settings>) -> Game {
     }
     // FANG_EDITS=FILE: hand-made changes on top of the seed (docs/design/edits.md), after the town layout is chosen
     worldlib::editfile::from_env(&mut game, "worldvk");
+    // FANG_RIVERS=1: the island's rivers, made now, while the world loads (FANG_SURVIVAL changes nothing about them)
+    if env_on("FANG_RIVERS") {
+        game.set_rivers(true);
+    }
     // FANG_SURVIVAL=1: the survival game (worldlib's survive.rs). Last: the player goes on foot where the camera is by now.
     // FANG_TIME=HH:MM and FANG_DAY=minutes set its clock.
     let want_survival = if from_launcher {

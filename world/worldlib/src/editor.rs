@@ -9,7 +9,7 @@ use worldgen::outposts::NUCLEAR;
 
 use crate::cardrive::{HALF_LENGTH, HALF_WIDTH};
 use crate::character::BODY_RADIUS;
-use crate::chunk::{surf, LIFT_N, WATER_Y};
+use crate::chunk::surf;
 use crate::editfile;
 use crate::game::{Game, SEEDS};
 use crate::housechange::Raised;
@@ -17,7 +17,7 @@ use crate::obstacle::{Obstacle, KIND_BOX};
 use crate::sites;
 use crate::things::{self, sort_near, Chunks, Info, Thing};
 use crate::town;
-use crate::world::World;
+use crate::world::{base_of, World};
 
 const REACH: f64 = 8000.0; // how far a look goes
 const MARCH: f64 = 10.0; // the steps in which it looks for the ground
@@ -193,14 +193,8 @@ fn nearest(game: &mut Game, chunks: &mut Chunks, kind: u8, x: f64, y: f64) -> St
 fn height(c: &Info, x: f64, y: f64) -> f64 {
     let lx = x - (c.cx as f64) * 1000.0;
     let ly = y - (c.cy as f64) * 1000.0;
-    let mut h = surf(&c.hn, lx, ly);
-    if c.lift.len() == LIFT_N * LIFT_N {
-        let n = LIFT_N as f64;
-        let xi = ((lx * n / 1000.0) as usize).min(LIFT_N - 1);
-        let yi = ((ly * n / 1000.0) as usize).min(LIFT_N - 1);
-        h += c.lift[yi * LIFT_N + xi] as f64;
-    }
-    h.max(WATER_Y)
+    let (g, lift) = base_of(&c.hn, &c.rn, &c.lift, lx, ly);
+    (g + lift).max(surf(&c.wn, lx, ly))
 }
 
 fn at(eye: [f64; 3], dir: [f64; 3], t: f64) -> [f64; 3] {
@@ -581,7 +575,7 @@ fn stands(game: &Game) -> Option<(f64, f64, f64)> {
         return Some((x, y, (HALF_LENGTH * HALF_LENGTH + HALF_WIDTH * HALF_WIDTH).sqrt()));
     }
     if game.aboard() {
-        return if game.ch.z - game.world.surface(x, y) > PLANE_CLEAR { None } else { Some((x, y, PLANE_ROUND)) };
+        return if game.ch.z - game.world.base(x, y).0 > PLANE_CLEAR { None } else { Some((x, y, PLANE_ROUND)) };
     }
     Some((x, y, BODY_RADIUS))
 }

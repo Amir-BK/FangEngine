@@ -13,7 +13,7 @@ use worldgen::noise::vnoise2;
 use worldgen::trees::{tree_style, PINE};
 use worldgen::zones::spot_biome;
 
-use crate::chunk::{surf, Chunk, LIFT_N, NODES, WATER_Y};
+use crate::chunk::{surf, Chunk, LIFT_N, NODES};
 use crate::foliage;
 use crate::scatter;
 use crate::gfx::Pal;
@@ -421,11 +421,12 @@ pub fn cover(seed: &Seed, pal: &Pal, ch: &Chunk, organic: bool, out: &mut Vec<Pl
             let dry = biome_roll < desert;
             let swamp = !dry && biome_roll < desert + swampw;
             let h = surf(&ch.hn, lx, ly);
-            if h > 65000.0 || h < WATER_Y - 6.0 {
+            let water = surf(&ch.wn, lx, ly);
+            if h > 65000.0 || h < water - 6.0 {
                 continue;
             }
             let ground = ground_at(&ch.gcol, lx, ly);
-            let wet = h < 0.0; // only the bed and banks of a lake lie below zero: low dry land and town lots are at zero or above
+            let wet = h < water + 1.5; // only the bed and banks of a lake lie below zero: low dry land and town lots are at zero or above
             let green = (ground.g as i32) - (ground.r as i32).max(ground.b as i32);
             let lush = (((green + 6) as f64) / 30.0).max(0.0).min(1.0);
             let snow = ground.r > 186 && ground.g > 186 && ground.b > 186;
@@ -443,14 +444,14 @@ pub fn cover(seed: &Seed, pal: &Pal, ch: &Chunk, organic: bool, out: &mut Vec<Pl
             let mut lawn = false; // mown grass stands closer: two tufts to a spot
             let on_beach = seed.island > 0 && worldgen::island::coast_dist(seed, x, y) < worldgen::island::BEACH * 0.65;
             if on_beach {
-                if !wet && r > 0.985 && h >= WATER_Y + 2.0 {
+                if !wet && r > 0.985 && h >= water + 2.0 {
                     kind = PEBBLE;
                     size = 2.0 + 4.0 * s * s;
                     col = Color::WHITE;
                 } else {
                     continue;
                 }
-            } else if wet || (swamp && h < WATER_Y + 14.0 && house > 380.0) {
+            } else if wet || (swamp && h < water + 14.0 && house > 380.0) {
                 // the water's edge: reeds, mostly in the swamp
                 let p = if swamp { 0.34 } else { 0.07 };
                 if r >= p || clump < 0.45 {
