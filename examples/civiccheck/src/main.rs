@@ -1,6 +1,7 @@
 // civiccheck - the public buildings of the survival world (worldgen::civic, worldgen::outposts; worldlib::civic, worldlib::outposts).
 // On the first seed it finds every kind, in the grid and in the organic towns and out in the country, plans and furnishes it, builds its
 // chunk, and asks for a front door, a flight to every storey and supplies; then how rare the country sites are on four seeds.
+use survival::item;
 use worldgen::hash::Seed;
 use worldgen::island::{coast_dist, BEACH, DEFAULT_RADIUS};
 use worldgen::colour::Look;
@@ -14,26 +15,36 @@ use worldlib::housewalk::{fits, PlanSlot};
 use worldlib::survive_loot::room_things;
 use worldlib::town::{openable_lots, HouseSpec};
 
-// Of 200 houses with this plan, how many hold anything, and how many things there are in all.
+// Of 200 houses with this plan, how many hold anything, and how many things there are in all; and of a police station or a base, how
+// many hold a submachine gun: some, and not most.
 fn supplies(slot: &PlanSlot, civic: u8) -> bool {
     let mut some = 0;
     let mut all = 0;
+    let mut armed = 0;
     let mut out = Vec::new();
     for house in 0..200u32 {
         let mut n = 0;
+        let mut smg = false;
         for floor in 0..slot.plan.floors.len() {
             for room in 0..slot.plan.floors[floor].rooms.len() {
                 room_things(house * 7919 + 1, &slot.pieces, floor, room, slot.plan.floors[floor].rooms[room].kind, &mut out);
                 n += out.len();
+                for i in 0..out.len() {
+                    smg = smg || out[i].stack.item == item::SMG;
+                }
             }
         }
         all += n;
+        if smg {
+            armed += 1;
+        }
         if n > 0 {
             some += 1;
         }
     }
-    println!("kind {} supplies: {} of 200 have some, {} things in all", civic, some, all);
-    some > 100
+    println!("kind {} supplies: {} of 200 have some, {} things in all, {} hold a submachine gun", civic, some, all, armed);
+    let may = civic == worldgen::civic::POLICE || civic == worldgen::outposts::BASE;
+    some > 100 && (if may { armed > 0 && armed < 120 } else { armed == 0 })
 }
 
 fn check(seed: &Seed, cache: &mut Cache, s: &HouseSpec, x: i32, y: i32) -> bool {

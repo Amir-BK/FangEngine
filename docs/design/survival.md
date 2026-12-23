@@ -280,8 +280,8 @@ in the manner of a Soviet or Czech small town. Without it nothing changes. `tool
   On an island every site keeps inland of the beach, and there is exactly one nuclear station (`outposts.rs`: `island_plant`).
 - **Models**: `worldlib/src/civic.rs` has the buildings (one plan gives the rooms, the doors and the windows, near and far) and
   `worldlib/src/outposts.rs` what stands in the yards: walls, watchtowers, cooling towers, tents, the shooting range.
-- **Supplies** (`survive_loot.rs`): each kind has its own, about one thing in two rooms out of three: ammunition and the odd pistol at the
-  police, medicine at the laboratory, field rations and rifle rounds at a base.
+- **Supplies** (`survive_loot.rs`): each kind has its own, about one thing in two rooms out of three: ammunition, the odd pistol and a rarer submachine gun at the
+  police, medicine at the laboratory, field rations, rifle rounds and the odd submachine gun at a base (`civiccheck` counts them).
 - **From afar** the buildings and the nuclear station have stand-ins (`farhouses.rs`). **Missing**: stand-ins for water towers, the compounds'
   walls and the laboratory's tanks, which appear with their chunk; a road to a country site; more zombies there than elsewhere.
 
@@ -296,7 +296,9 @@ bloom, the head band and 1500 whole bullets with the JavaScript), `worldlib/src/
 - Spread: the shotgun's fan is the original's (flat, 0.30), the rifle's 0.10 from the hip is the original's. Ours: 0.02 from the hip for the pistol and shotgun, 0.04 more walking, 0.10 more sprinting, all halved aimed;
   aimed, standing and rested a shot goes exactly where the cross-hair is. The recoil bloom (the original's numbers, there on automatics only) is on all three guns, and its clock starts when the gun is ready again.
   `Fight::spread_now()` is the cone's half angle in radians, for the screen's cross-hair.
-- Unlike the original: a new gun's magazine is empty (wave 0), there is no fist combination (it needs skill levels) and no weapon without an item (spear, club, nail bat, the automatics, the bows).
+- The submachine gun is ours: 0.75 a round (the pistol 1.05), every 0.09 s, 30 rounds in 2.2 s, 660 units, 0.05 from the hip, on the pistol's 9 mm. It kills a walker in 0.18 s where the pistol takes 0.23,
+  but with three rounds for two. Held down, the bloom opens it to 0.08 aimed and 0.21 from the hip within a dozen rounds, so bursts pay. Its magazine leaves the gun with the hand during a reload.
+- Unlike the original: a new gun's magazine is empty (wave 0), there is no fist combination (it needs skill levels) and no weapon without an item (spear, club, nail bat, the original's automatics, the bows).
 - Seen: right hand and left are turned to the weapon by two-bone IK on top of the clip (`Character::arms`, a `survive_held::Overlay`; off, the figure is posed as before). Aiming in survival looks over the right shoulder
   (`Boom::shoulder`), so that the figure is not in the cross-hair and the gun is seen. Tracer, muzzle flash (`MAT_LAMP + MAT_LIT`: it glows at night and lights nothing), dust on a wall, a dark fleck on a hit zombie.
 - From the default camera a thrust, a punch and the middle of a swing are partly behind the figure's back.

@@ -196,7 +196,7 @@ At its top speed the car sits at the red line, 5200 rpm, as in the listening tes
 - **A sound that is played once** is a patch with a line `once SECONDS`. Three blocks serve it: `envelope` (attack, hold, decay), `clock` (seconds since the start)
   and `chance` (a number drawn once for every time it is played, so that no two steps are the same). The game gives it a key and an age; the mixer starts it once, ends it by
   itself and never cuts it short unless the game takes it back. 48 voices at most, and it counts what found none.
-- **The patches:** `gun` (six weapons, outside and in a room), `step` (player, walker, feral; road, grass, wood, sand, mud, water), `door`, `blow`, `handling`, `voice` (walker,
+- **The patches:** `gun` (seven weapons, outside and in a room), `step` (player, walker, feral; road, grass, wood, sand, mud, water), `door`, `blow`, `handling`, `voice` (walker,
   feral, player). `hear play gun shotgun takes DIR` renders four takes and fails on an end that is cut off, on silence and on full scale.
 - **When they sound** is in `worldlib/src/survive_sounds.rs`, which only reads the game: `Survival::events`, the phase of the player's and the four nearest zombies' legs
   (a step falls where the foot lands), and a timer per zombie within 60 m for its moans. A voice follows its zombie and stops when that dies. At most four moan and four call out at once.
