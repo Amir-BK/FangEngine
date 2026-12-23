@@ -9,8 +9,9 @@ use worldgen::houseplan::{HousePlan, OPEN_FRONT, OPEN_WINDOW};
 use worldgen::terrain::{Ctx, STOREY};
 
 use worldgen::houseplanner::house_plan;
-use crate::doors::{Door, Doors, FRONT_HALF};
+use crate::doors::{hole, Door, Doors, FRONT_HALF};
 use crate::furniture::piece_box;
+use crate::sites;
 use crate::town::{self, HouseSpec};
 
 pub const OUTER_T: f64 = 12.0; // wall thickness, outer and inner
@@ -215,6 +216,7 @@ pub struct HouseWalk {
     pub f0: f64,
     pub f1: f64,
     pub storeys: usize,
+    pub over: f64, // how far the top storey stands out over the others (a control tower's cab; no house)
     pub floor_y: f64, // the foot of the outer walls, below the ground
     pub rich: bool,
     pub walls: Vec<WallRun>,
@@ -267,6 +269,9 @@ pub fn house_seed(seed: &Seed, s: &HouseSpec) -> u32 {
 
 // The one place the planner is asked for a plan.
 pub fn make_plan(seed: &Seed, s: &HouseSpec) -> HousePlan {
+    if s.civic >= sites::CONTROL {
+        return sites::plan(s);
+    }
     if s.civic != 0 {
         return crate::civic::plan(s);
     }
@@ -317,7 +322,9 @@ impl PlanSlot {
             return;
         }
         if self.room < self.plan.floors[self.floor].rooms.len() {
-            if s.civic != 0 {
+            if s.civic >= sites::CONTROL {
+                sites::furnish(s, house_seed(seed, s), self.floor, self.room, &mut self.pieces);
+            } else if s.civic != 0 {
                 crate::civic::furnish(s, house_seed(seed, s), self.floor, self.room, &mut self.pieces);
             } else {
                 furnish_room(&self.plan, s.w, s.d, house_seed(seed, s), self.floor, self.room, &mut self.pieces);
@@ -429,7 +436,7 @@ impl HouseWalk {
     }
 
     pub fn top(&self) -> f64 {
-        self.spec.base + (self.spec.storeys as f64) * STOREY
+        self.spec.base + sites::height(&self.spec)
     }
 
     pub fn ceil_z(&self, k: usize) -> f64 {
@@ -474,19 +481,41 @@ impl HouseWalk {
     // Is (x, y, z) indoors?
     pub fn indoors(&self, x: f64, y: f64, z: f64) -> bool {
         let (a, f) = to_local(&self.spec, x, y);
-        self.inside_footprint(a, f) && z > self.spec.base && z < self.top()
+        let m = if self.over > 0.0 && z > self.floor_z(self.storeys - 1) - SLAB { self.over } else { 0.0 };
+        a >= self.a0 - m && a <= self.a1 + m && f >= self.f0 - m && f <= self.f1 + m && z > self.spec.base && z < self.top()
+    }
+
+    // The footprint of storey k.
+    pub fn foot(&self, k: usize) -> (f64, f64, f64, f64) {
+        let m = if k + 1 == self.storeys { self.over } else { 0.0 };
+        (self.a0 - m, self.a1 + m, self.f0 - m, self.f1 + m)
     }
 
     // `floor_y`: the foot of the outer walls. `rich` picks the window's height (the closed house's in the same look). `doors`: whether
     // they work, and how they were left.
     pub fn new(ctx: &Ctx, spec: &HouseSpec, plan: &HousePlan, floor_y: f64, rich: bool, doors: &Doors) -> HouseWalk {
+        let mut h = HouseWalk::empty(spec, floor_y, rich);
+        h.add_walls(plan);
+        h.add_cuts(plan, doors.worked);
+        sites::reshape(&mut h);
+        h.add_stairs(plan);
+        h.add_solid();
+        h.add_leaves(doors);
+        h.add_floors();
+        h.add_rails();
+        h.add_steps(ctx);
+        h
+    }
+
+    // The footprint alone.
+    pub fn empty(spec: &HouseSpec, floor_y: f64, rich: bool) -> HouseWalk {
         let a0 = spec.shift - spec.w * 0.5;
         let a1 = spec.shift + spec.w * 0.5;
         let f0 = spec.front_b - spec.d;
         let f1 = spec.front_b;
         let (cx, cy) = town::house_centre(spec);
         let reach = (spec.w * spec.w + spec.d * spec.d).sqrt() * 0.5 + 200.0;
-        let mut h = HouseWalk {
+        HouseWalk {
             spec: *spec,
             cx: cx,
             cy: cy,
@@ -496,6 +525,7 @@ impl HouseWalk {
             f0: f0,
             f1: f1,
             storeys: spec.storeys as usize,
+            over: sites::over(spec),
             floor_y: floor_y,
             rich: rich,
             walls: Vec::new(),
@@ -510,16 +540,17 @@ impl HouseWalk {
             doors: Vec::new(),
             pieces: Vec::new(),
             tris: 0,
-        };
-        h.add_walls(plan);
-        h.add_cuts(plan, doors.worked);
-        h.add_stairs(plan);
-        h.add_solid();
-        h.add_leaves(doors);
-        h.add_floors();
-        h.add_rails();
-        h.add_steps(ctx);
-        h
+        }
+    }
+
+    // Four outer walls of storey k, `t` thick, round a footprint.
+    pub(crate) fn ring(&mut self, k: usize, a0: f64, a1: f64, f0: f64, f1: f64, t: f64) {
+        let z0 = self.wall_z0(k);
+        let z1 = self.wall_z1(k);
+        self.walls.push(WallRun { floor: k, along_i: true, b: Block::new(a0, a1, f0, f0 + t, z0, z1) });
+        self.walls.push(WallRun { floor: k, along_i: true, b: Block::new(a0, a1, f1 - t, f1, z0, z1) });
+        self.walls.push(WallRun { floor: k, along_i: false, b: Block::new(a0, a0 + t, f0 + t, f1 - t, z0, z1) });
+        self.walls.push(WallRun { floor: k, along_i: false, b: Block::new(a1 - t, a1, f0 + t, f1 - t, z0, z1) });
     }
 
     // The furniture that stops walkers.
@@ -549,10 +580,7 @@ impl HouseWalk {
             let z0 = self.wall_z0(k);
             let z1 = self.wall_z1(k);
             let (a0, a1, f0, f1) = (self.a0, self.a1, self.f0, self.f1);
-            self.walls.push(WallRun { floor: k, along_i: true, b: Block::new(a0, a1, f0, f0 + OUTER_T, z0, z1) });
-            self.walls.push(WallRun { floor: k, along_i: true, b: Block::new(a0, a1, f1 - OUTER_T, f1, z0, z1) });
-            self.walls.push(WallRun { floor: k, along_i: false, b: Block::new(a0, a0 + OUTER_T, f0 + OUTER_T, f1 - OUTER_T, z0, z1) });
-            self.walls.push(WallRun { floor: k, along_i: false, b: Block::new(a1 - OUTER_T, a1, f0 + OUTER_T, f1 - OUTER_T, z0, z1) });
+            self.ring(k, a0, a1, f0, f1, OUTER_T);
             let list = &plan.floors[k].walls;
             for n in 0..list.len() {
                 let w = list[n];
@@ -725,7 +753,7 @@ impl HouseWalk {
     }
 
     // What stops a walker: every wall less its doorways, and what is over each doorway.
-    fn add_solid(&mut self) {
+    pub(crate) fn add_solid(&mut self) {
         for i in 0..self.walls.len() {
             let w = self.walls[i];
             let mut pieces: Vec<(f64, f64)> = Vec::new();
@@ -883,6 +911,13 @@ impl HouseWalk {
             if !c.door {
                 continue;
             }
+            if self.spec.civic == sites::HANGAR {
+                // its leaves slide along the outside of the wall
+                if doors.worked {
+                    self.hang(doors, n, -1.0, 1.0, true, hole(&c), false);
+                }
+                continue;
+            }
             let len = c.hi - c.lo - 2.0;
             let z0 = c.z0 + 0.5;
             let z1 = c.z1 - 1.0;
@@ -955,7 +990,7 @@ impl HouseWalk {
     }
 
     // Hangs a door that works in hole `cut`, as it was left.
-    fn hang(&mut self, doors: &Doors, cut: usize, side: f64, dir: f64, flat: bool, rest: Block, in_way: bool) {
+    pub(crate) fn hang(&mut self, doors: &Doors, cut: usize, side: f64, dir: f64, flat: bool, rest: Block, in_way: bool) {
         let mut d = Door { cut: cut, side: side, dir: dir, flat: flat, rest: rest, in_way: in_way, open: false, hp: doors.full, swing: 0.0, jolt: 0.0, lit: [false, false] };
         if let Some(i) = doors.find(&self.spec, self.doors.len()) {
             d.open = doors.list[i].open;
@@ -971,7 +1006,8 @@ impl HouseWalk {
         self.floors.push(whole);
         for k in 1..self.storeys {
             let mut rects: Vec<Block> = Vec::new();
-            rects.push(Block::new(self.a0, self.a1, self.f0, self.f1, self.ceil_z(k - 1), self.floor_z(k)));
+            let (a0, a1, f0, f1) = self.foot(k);
+            rects.push(Block::new(a0, a1, f0, f1, self.ceil_z(k - 1), self.floor_z(k)));
             for n in 0..self.stairs.len() {
                 if self.stairs[n].floor + 1 != k {
                     continue;
@@ -1006,7 +1042,8 @@ impl HouseWalk {
             }
         }
         let top = self.ceil_z(self.storeys - 1);
-        self.cover.push(Block::new(self.a0, self.a1, self.f0, self.f1, top, self.top() + 2.0));
+        let (a0, a1, f0, f1) = self.foot(self.storeys - 1);
+        self.cover.push(Block::new(a0, a1, f0, f1, top, self.top() + 2.0));
         for n in 0..self.stairs.len() {
             for t in 0..TREADS {
                 self.cover.push(self.stairs[n].tread(t));
@@ -1073,7 +1110,7 @@ impl HouseWalk {
             k = k.max(0).min(8);
             s.n = k as usize;
             self.steps.push(s);
-            if c.front && self.rich {
+            if c.front && self.rich && self.spec.civic < sites::CONTROL {
                 let porch = s.slab(0.0, 40.0, 25.0, sill + 82.0, sill + 88.0);
                 self.cover.push(porch);
             }
