@@ -1,0 +1,70 @@
+patch thunder
+about One thunder: a rumble of several rolls that overlap, long and dull from afar, and before it the crack of a strike that is near. The game waits
+about until the sound is here and says how loud it is (weather_sound.rs); the same strike always gives the same thunder.
+once  7
+
+in    far        0         0..1         How far off it struck: longer and duller
+in    crack      0         0..1         How much of the crack comes through
+
+knob  near_long  2.5  s    1..6         How long it rolls from near by,
+knob  far_long   6    s    1..6.5       and from afar
+knob  near_hz    2000 Hz   200..6000    How bright it is from near by,
+knob  far_hz     250  Hz   60..2000     and from afar
+knob  carry      0.55      0..1         How much of its loudness the dull one from afar keeps
+knob  rumble     1         0..3         The rolls
+knob  rough      0.3       0..1         and how they crackle
+knob  weight     1         0..3         What is felt more than heard
+knob  snap       1         0..3         The crack
+knob  snap_hz    3500 Hz   500..8000    and its pitch
+knob  level      1         0..4         Loudness
+
+t       = clock
+long    = near_long + (far_long-near_long)*far
+cut     = near_hz * pow(far_hz/near_hz, far)
+makeup  = pow(near_hz/cut, carry)
+air     = noise     seed=1
+other   = noise     seed=2
+
+# the rolls: the first at once, the others over the first two thirds
+rise1   = chance    low=0.10 high=0.28 seed=11
+fall1   = chance    low=0.18 high=0.38 seed=12
+at2     = chance    low=0.08 high=0.35 seed=13
+at3     = chance    low=0.25 high=0.68 seed=14
+at4     = chance    low=0.08 high=0.68 seed=15
+rise2   = chance    low=0.25 high=0.75 seed=16
+rise3   = chance    low=0.25 high=0.75 seed=17
+fall2   = chance    low=0.18 high=0.38 seed=18
+fall3   = chance    low=0.18 high=0.38 seed=19
+loud2   = chance    low=0.35 high=0.85 seed=20
+loud3   = chance    low=0.35 high=0.85 seed=21
+loud4   = chance    low=-0.5 high=0.85 seed=22
+roll1   = envelope  attack=rise1 decay=3.1*fall1*long
+roll2   = envelope  at=at2*long attack=rise2 decay=3.1*fall2*long
+roll3   = envelope  at=at3*long attack=rise3 decay=3.1*fall3*long
+roll4   = envelope  at=at4*long attack=rise3 decay=3.1*fall2*long
+rolls   = roll1 + loud2*roll2 + loud3*roll3 + max(loud4,0)*roll4
+ends    = clamp((long-t)/(0.15*long), 0, 1)
+
+shake   = drift     seconds=0.05 seed=3
+sway    = drift     seconds=0.3 seed=4
+dull    = lowpass   in=air hz=cut*(1+0.25*sway) q=0.7
+duller  = lowpass   in=dull hz=2.2*cut q=0.6
+deep    = lowpass   in=other hz=75 q=0.9
+rolling = makeup*clamp(1+rough*shake+0.2*sway,0.2,2)*duller + 1.5*weight*deep
+
+# the crack: a burst, and again two or three times within a third of a second
+again1  = chance    low=0.07 high=0.13 seed=31
+again2  = chance    low=0.15 high=0.21 seed=32
+again3  = chance    low=0.22 high=0.29 seed=33
+last    = chance    low=-0.15 high=0.17 seed=34
+tear    = chance    low=0.14 high=0.28 seed=35
+burst1  = envelope  attack=0.003 decay=tear
+burst2  = envelope  at=again1 attack=0.003 decay=0.1
+burst3  = envelope  at=again2 attack=0.003 decay=0.09
+burst4  = envelope  at=again3 attack=0.003 decay=0.09
+cracks  = burst1 + 0.45*burst2 + 0.22*burst3 + max(last,0)*burst4
+split   = bandpass  in=other hz=snap_hz q=0.6
+
+both    = 1.15*rumble*ends*rolls*rolling + 1.15*snap*crack*cracks*split
+bent    = drive     in=both amount=1
+out     = highpass  in=0.95*level*bent hz=24

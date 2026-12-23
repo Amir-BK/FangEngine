@@ -38,7 +38,7 @@ build_rattle() { # SUFFIX [compiler flags]
     worldgen="$W/examples/worldgen/src/lib.rs",core,std flightlib="$W/examples/flightlib/src/lib.rs",core,std,fang \
     survival="$W/examples/survival/src/lib.rs",core,std,fang \
     worldlib="$W/examples/worldlib/src/lib.rs",core,std,fang,worldgen,flightlib,survival \
-    hear="$W/examples/hear/src/main.rs",core,std,fang,fangsynth,rattlib,worldlib
+    hear="$W/examples/hear/src/main.rs",core,std,fang,fangsynth,rattlib,worldgen,worldlib
   cp "$W/out" "build/hear-$sfx"
 }
 
@@ -74,15 +74,17 @@ play_all() {
       "$bin" play $m ${s%:*} ${s#*:} "$dir" > "$dir/$m-${s%:*}-${s#*:}.txt" & pids+=($!)
     done
   done
-  for s in tyres:car:road tyres:car:grass tyres:car:sand tyres:car:mud tyres:aeroplane:road wind:open:air; do
+  for s in tyres:car:road tyres:car:grass tyres:car:sand tyres:car:mud tyres:aeroplane:road wind:open:air rain:open:shower gale:open:gusts gale:open:blizzard; do
     "$bin" play ${s//:/ } "$dir" > "$dir/${s//:/-}.txt" & pids+=($!)
   done
   # what is played once: four takes of each; one job a patch, and a step on each kind of ground
-  for m in gun door blow handling voice step; do {
+  for m in gun door blow handling voice step thunder; do {
     st=0
     for s in $(sed -n 's/^preset //p' sounds/$m.presets); do
       if [ $m = step ]; then
         for g in road=0 road=1 wood=1 sand=1 mud=1 water=1; do "$bin" play step $s takes "$dir" $g > "$dir/step-$s-${g/=/}.txt" || st=1; done
+      elif [ $m = thunder ]; then
+        for g in "0.05 1" "0.3 0.15" "1 0"; do "$bin" play thunder $s takes "$dir" far=${g% *} crack=${g#* } > "$dir/thunder-far${g% *}.txt" || st=1; done
       else "$bin" play $m $s takes "$dir" > "$dir/$m-$s-takes.txt" || st=1; fi
     done
     exit $st; } & pids+=($!)
@@ -109,5 +111,5 @@ if [ $# -gt 0 ]; then
 fi
 status=0
 play_all build/hear-rustc "$O" || status=1
-for f in "$O"/motor*-*-*.txt "$O"/tyres-*.txt "$O"/wind-*.txt "$O"/{gun,door,blow,handling,voice,step}-*.txt "$O"/pass.txt; do echo "$(basename "$f" .txt): $(grep '^whole' "$f")"; grep -h '^FAIL\|^warn' "$f" || true; done
+for f in "$O"/motor*-*-*.txt "$O"/tyres-*.txt "$O"/{wind,rain,gale}-*.txt "$O"/{thunder,gun,door,blow,handling,voice,step}-*.txt "$O"/pass.txt; do echo "$(basename "$f" .txt): $(grep '^whole' "$f")"; grep -h '^FAIL\|^warn' "$f" || true; done
 exit $status

@@ -19,7 +19,7 @@ use worldlib::game::Game;
 use worldlib::sounding::{self, Emitter};
 use worldlib::survive_sounds::{name_of, Once};
 
-const PATCHES: [&str; 9] = ["motor", "tyres", "wind", "gun", "step", "door", "blow", "handling", "voice"];
+const PATCHES: [&str; 12] = ["motor", "tyres", "wind", "gun", "step", "door", "blow", "handling", "voice", "rain", "gale", "thunder"];
 const SLEEP_MS: u64 = 4;
 
 // The names of a patch, which the mixer has by number.
@@ -47,6 +47,7 @@ pub struct Sound {
     log: bool,
     since: f32,
     seconds: f64,
+    struck: f64, // Skies::time a frame ago
 }
 
 fn on(name: &str) -> bool {
@@ -127,7 +128,7 @@ fn named(all: &Vec<String>, name: &str) -> Option<usize> {
 impl Sound {
     // `window`: whether there is one, and whether it is hidden.
     pub fn new(window: Option<bool>) -> Sound {
-        let mut s = Sound { player: None, names: Vec::new(), emitters: Vec::new(), once: Once::new(), log: on("FANG_VK_SOUND_LOG"), since: 0.0, seconds: 0.0 };
+        let mut s = Sound { player: None, names: Vec::new(), emitters: Vec::new(), once: Once::new(), log: on("FANG_VK_SOUND_LOG"), since: 0.0, seconds: 0.0, struck: 0.0 };
         if !on("FANG_VK_SOUND") {
             return s;
         }
@@ -148,7 +149,7 @@ impl Sound {
 
     // Window mode initializer with explicit enable & initial volume (0..1) so sound can be toggled/adjusted live.
     pub fn new_with(window: Option<bool>, enabled: bool, volume: f32) -> Sound {
-        let mut s = Sound { player: None, names: Vec::new(), emitters: Vec::new(), once: Once::new(), log: on("FANG_VK_SOUND_LOG"), since: 0.0, seconds: 0.0 };
+        let mut s = Sound { player: None, names: Vec::new(), emitters: Vec::new(), once: Once::new(), log: on("FANG_VK_SOUND_LOG"), since: 0.0, seconds: 0.0, struck: 0.0 };
         let initial = if enabled { volume.max(0.0).min(1.0) } else { 0.0 };
         if window.is_none() && !enabled {
             return s;
@@ -227,6 +228,10 @@ impl Sound {
         if self.log {
             self.say_new(game, &list);
         }
+        self.struck = match &game.skies {
+            Some(s) => s.time,
+            None => 0.0,
+        };
         if self.log && self.since >= 1.0 {
             self.since = 0.0;
             self.say(&list);
@@ -265,6 +270,14 @@ impl Sound {
                 // hunger, thirst and bleeding hurt in every step
                 if e.x != s.player.x || e.y != s.player.y || name_of(e.kind) != "hurt" {
                     eprintln!("worldvk: event at {:.2} s: {}", self.seconds, name_of(e.kind));
+                }
+            }
+        }
+        if let Some(s) = &game.skies {
+            for c in &s.claps {
+                if c.strike.t >= self.struck {
+                    let state = if c.quiet { "silent (louder ones ring)" } else { "to come" };
+                    eprintln!("worldvk: strike at {:.2} s: {:.0} units away, thunder at {:.2} s, level {:.2}, {}", self.seconds + c.strike.t - s.time, c.away, self.seconds + c.due - s.time, c.level, state);
                 }
             }
         }
