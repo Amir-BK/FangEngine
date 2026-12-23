@@ -34,7 +34,8 @@ for r in $ran; do
     flight) record flight "[[4000,0]]" FANG_AUTOPILOT=circuit FANG_FLIGHT_CAM=cockpit & ;;
     flyby) record flyby "[[3000,0]]" FANG_AUTOPILOT=takeoff FANG_FLIGHT_CAM=flyby FANG_TRAFFIC=12 & ;;
     # E is 1024, C 256, R 262144, the 2 key 4194304; a fifth number of 1 is the left mouse button; 898 to the side turns round
-    walk) record walk "[[60,0],[190,4],[125,20],[60,0],[2,256],[250,4],[2,256],[250,5],[60,0]]" FANG_SURVIVAL=1 FANG_HOUSES=1 "FANG_CMD=tp 0 0" & ;;
+    # walk: along the road, then left and off it at a run: straight on, the zombies of the street have the player before there is any grass
+    walk) record walk "[[60,0],[190,4],[1,0,-449],[125,20],[60,0],[2,256],[250,4],[2,256],[120,4],[60,0]]" FANG_SURVIVAL=1 FANG_HOUSES=1 "FANG_CMD=tp 0 0" & ;;
     siege) record siege "[[20,0],[2,1024],[25,0],[34,4],[1,0,898,0,2],[20,0,0,0,2],[2,1024,0,0,2],[900,0],$(for i in 1 2 3 4 5 6 7 8; do echo -n "[2,0,0,0,3],[28,0,0,0,2],"; done)[240,0]]" \
       FANG_SURVIVAL=1 FANG_HOUSES=1 FANG_SURVHUD_DEMO=carry "FANG_CMD=tp 910 -290; zombies 5" & ;;
     # the keys 1, 2, 3 and 7 are 2097152, 4194304, 8388608 and 68719476736, I is 8589934592 and X 128
