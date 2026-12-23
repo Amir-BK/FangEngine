@@ -5,7 +5,7 @@ use fang::batch::{Batch, MAT_ENAMEL, MAT_PLAIN};
 use fang::color::Color;
 use fang::math::{cos, sin, Vec3};
 use worldgen::outposts::NUCLEAR;
-use worldgen::signs::{distance, number, plate_height, plate_length, text_width, words, Place, Sign, CELL_H, KM, KM_HW, PLATE_FOOT, PLATE_GAP, POST, POST_R, TIP, TO_TOWN, WARN, WARN_HW};
+use worldgen::signs::{distance, number, plate_height, text_width, words, Place, Sign, CELL_H, KM, KM_HW, PLATE_FOOT, PLATE_GAP, POST, POST_R, TIP, TO_TOWN, WARN, WARN_HW};
 use worldgen::terrain::Ctx;
 use worldgen::townname::town_name;
 
@@ -103,12 +103,13 @@ fn signpost(b: &mut Batch, ctx: &Ctx, pal: &Pal, hn: &[f32; 121], obs: &mut Vec<
     let mut foot = PLATE_FOOT;
     for i in 0..s.n {
         let p = s.plates[i];
-        let l = plate_length(&ctx.seed, &p);
+        let l = p.len;
         let h = plate_height(&p);
         let c = POST_R + l * 0.5;
         let mid = pt(x + p.dx * c, g + foot + h * 0.5, y + p.dy * c);
         let ground = if p.first.to == TO_TOWN { blue } else { brown };
-        b.mat = MAT_ENAMEL;
+        // (not enamel: its glare washed the white letters out)
+        b.mat = MAT_PLAIN;
         for k in 0..2 {
             // the two faces look to the two sides of the way the plate points: on one its point is at the right
             let side = if k == 0 { 1.0 } else { -1.0 };

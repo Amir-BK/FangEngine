@@ -45,7 +45,10 @@ pub const POST_R: f64 = 3.0; // a signpost's post: the plates begin at its side
 
 const STREET_END: f64 = 265.0; // so far from a town's gate no street of the town reaches (its widest, with the pavement)
 const CLEARING: f64 = 250.0; // from a road's middle: no tree grows nearer (scatter.rs's ROAD_CLEAR)
-const APPROACH: f64 = 300.0; // a town's sign and a warning stand so far before the gate
+// How far before its gate a warning may stand, the best first: about 300.
+const WARN_AT: [f64; 9] = [300.0, 270.0, 330.0, 240.0, 360.0, 220.0, 380.0, 200.0, 400.0];
+// And a town's sign: farther out too, past a junction that lies 420 before the gate.
+const GATE_AT: [f64; 14] = [300.0, 270.0, 330.0, 240.0, 360.0, 220.0, 380.0, 200.0, 400.0, 520.0, 580.0, 640.0, 700.0, 760.0];
 const NONE: u32 = 0xffff_ffff;
 const TILE: f64 = 4000.0;
 
@@ -64,6 +67,7 @@ pub struct Plate {
     pub first: Place,
     pub more: bool, // a second line: the next town of the first class, on a highway
     pub second: Place,
+    pub len: f64, // of the arrow, its point with it (plate_length: kept, as a town's name takes a while to make)
 }
 
 #[derive(Clone, Copy)]
@@ -76,6 +80,7 @@ pub struct Sign {
     pub tx: i32, // GATE: the town
     pub ty: i32,
     pub num: u32,
+    pub half: f64, // half the plate of a sign with one (not a signpost)
     pub jx: f64, // POST: the junction it belongs to
     pub jy: f64,
     pub n: usize,
@@ -187,26 +192,19 @@ pub fn plate_height(p: &Plate) -> f64 {
 }
 
 // The rectangles [x, y, ux, uy, hu, hv] a sign takes up: true, one that reaches the ground; false, a plate overhead.
-pub fn footprint(seed: &Seed, s: &Sign, out: &mut Vec<([f64; 6], bool)>) {
+pub fn footprint(s: &Sign, out: &mut Vec<([f64; 6], bool)>) {
     out.clear();
     if s.kind == POST {
         out.push(([s.x, s.y, 1.0, 0.0, 5.0, 5.0], true));
         for i in 0..s.n {
             let p = &s.plates[i];
-            let half = plate_length(seed, p) * 0.5;
+            let half = p.len * 0.5;
             let c = half + POST_R;
             out.push(([s.x + p.dx * c, s.y + p.dy * c, p.dx, p.dy, half, 4.0], false));
         }
         return;
     }
-    let hu = if s.kind == GATE {
-        town_width(town_name(seed, s.tx, s.ty).len) * 0.5
-    } else if s.kind == WARN {
-        WARN_HW
-    } else {
-        KM_HW
-    };
-    out.push(([s.x, s.y, -s.dy, s.dx, hu, 6.0], true));
+    out.push(([s.x, s.y, -s.dy, s.dx, s.half, 6.0], true));
 }
 
 // ---------------------------------------------------------------- the roads as a graph
@@ -398,7 +396,7 @@ struct Room<'a> {
 impl<'a> Room<'a> {
     // How much room `s` has beside the roads: the least distance to spare, or below 0 where it may not stand.
     fn spare(&mut self, s: &Sign) -> f64 {
-        footprint(self.seed, s, &mut self.foot);
+        footprint(s, &mut self.foot);
         let mut spare: f64 = 1000.0;
         for q in 0..self.foot.len() {
             let (r, ground) = self.foot[q];
@@ -460,7 +458,7 @@ impl<'a> Room<'a> {
 
     // How far a signpost's plates reach beyond the strip beside the roads where no tree grows.
     fn among_trees(&mut self, s: &Sign) -> f64 {
-        footprint(self.seed, s, &mut self.foot);
+        footprint(s, &mut self.foot);
         let mut most: f64 = 0.0;
         for q in 1..self.foot.len() {
             let r = self.foot[q].0;
@@ -481,7 +479,7 @@ impl<'a> Room<'a> {
     }
 
     fn take(&mut self, s: &Sign) {
-        footprint(self.seed, s, &mut self.foot);
+        footprint(s, &mut self.foot);
         for q in 0..self.foot.len() {
             self.taken.push(self.foot[q].0);
         }
@@ -490,7 +488,7 @@ impl<'a> Room<'a> {
 
 fn blank(kind: u8) -> Sign {
     let none = Place { to: 0, tx: 0, ty: 0, dist: 0.0 };
-    Sign { kind: kind, x: 0.0, y: 0.0, dx: 0.0, dy: 1.0, tx: 0, ty: 0, num: 0, jx: 0.0, jy: 0.0, n: 0, plates: [Plate { dx: 1.0, dy: 0.0, first: none, more: false, second: none }; PLATES] }
+    Sign { kind: kind, x: 0.0, y: 0.0, dx: 0.0, dy: 1.0, tx: 0, ty: 0, num: 0, half: 0.0, jx: 0.0, jy: 0.0, n: 0, plates: [Plate { dx: 1.0, dy: 0.0, first: none, more: false, second: none, len: 0.0 }; PLATES] }
 }
 
 // ---------------------------------------------------------------- the lists
@@ -632,7 +630,7 @@ fn posts(g: &mut Graph, room: &mut Room, out: &mut Signs) {
             let (q, _) = along(&road.pts, from_end, e.len.min(400.0));
             let (dx, dy) = (q[0] - at[0], q[1] - at[1]);
             let l = (dx * dx + dy * dy).sqrt().max(1.0e-9);
-            let mut plate = Plate { dx: dx / l, dy: dy / l, first: first, more: false, second: first };
+            let mut plate = Plate { dx: dx / l, dy: dy / l, first: first, more: false, second: first, len: 0.0 };
             if highway {
                 if let Some(t) = great {
                     if !(first.to == TO_TOWN && town_at(seed, first.tx, first.ty).class == TOWN) {
@@ -641,6 +639,7 @@ fn posts(g: &mut Graph, room: &mut Room, out: &mut Signs) {
                     }
                 }
             }
+            plate.len = plate_length(seed, &plate);
             s.plates[s.n] = plate;
             s.n += 1;
         }
@@ -696,15 +695,56 @@ fn road_to(net: &IsleRoads, x: f64, y: f64) -> Option<usize> {
     None
 }
 
-// Puts `s` on the right-hand shoulder of who drives to the gate at the start of road `i`, about APPROACH before it.
-fn before_gate(room: &mut Room, s: &mut Sign, i: usize, half: f64) -> bool {
+// The way out from the gate at the start of road `i`: that road, then the one that goes on most nearly straight from its far end.
+fn way_out(net: &IsleRoads, i: usize) -> Vec<[f64; 2]> {
+    let road = &net.roads[i];
+    let n = road.pts.len();
+    let mut out: Vec<[f64; 2]> = Vec::new();
+    for k in 0..n {
+        out.push(road.pts[k]);
+    }
+    let (_, u) = along(&road.pts, true, 0.0); // back along it from its far end
+    let mut best = 0.5; // (turned by more than 60 degrees it is another way)
+    let mut next: Option<(usize, bool)> = None;
+    for k in 0..net.roads.len() {
+        let r = &net.roads[k];
+        for from_end in [false, true] {
+            let k_end = if from_end { r.b } else { r.a };
+            if k == i || k_end != road.b {
+                continue;
+            }
+            let (_, v) = along(&r.pts, from_end, 0.0);
+            let straight = -(u[0] * v[0] + u[1] * v[1]);
+            if straight > best {
+                best = straight;
+                next = Some((k, from_end));
+            }
+        }
+    }
+    if let Some((k, from_end)) = next {
+        let r = &net.roads[k];
+        let m = r.pts.len();
+        for q in 1..m {
+            out.push(if from_end { r.pts[m - 1 - q] } else { r.pts[q] });
+        }
+    }
+    out
+}
+
+// Puts `s` on the right-hand shoulder of who drives to the gate at the start of road `i`, about APPROACH before it, at the nearest of `steps`
+// that has room.
+fn before_gate(room: &mut Room, s: &mut Sign, i: usize, half: f64, steps: &[f64]) -> bool {
     let net = room.net;
     let road = &net.roads[i];
     let kind = surface(road.cls);
-    let steps = [APPROACH, 270.0, 330.0, 240.0, 360.0, 200.0, 400.0, 160.0, 460.0, 540.0, 640.0, 760.0, 900.0];
+    let pts = way_out(net, i);
+    let long = length(&pts);
     for k in 0..steps.len() {
+        if steps[k] > long + 0.5 {
+            continue;
+        }
         for wide in 0..6 {
-            let (p, u) = along(&road.pts, false, steps[k]);
+            let (p, u) = along(&pts, false, steps[k]);
             let off = half_of(kind) + band_of(kind) + half + 12.0 + 45.0 * wide as f64;
             s.dx = -u[0];
             s.dy = -u[1];
@@ -735,9 +775,11 @@ fn warnings(room: &mut Room, out: &mut Signs) {
         };
         let mut s = blank(WARN);
         s.num = c.kind as u32;
+        s.half = WARN_HW;
         s.jx = q.x;
         s.jy = q.y;
-        if before_gate(room, &mut s, road, WARN_HW) {
+        let half = s.half;
+        if before_gate(room, &mut s, road, half, &WARN_AT) {
             room.take(&s);
             out.list.push(s);
         } else {
@@ -764,9 +806,11 @@ fn gates(room: &mut Room, out: &mut Signs) {
         let mut s = blank(GATE);
         s.tx = e.tx;
         s.ty = e.ty;
+        s.half = town_width(name.len) * 0.5;
         s.jx = e.x;
         s.jy = e.y;
-        if before_gate(room, &mut s, road, town_width(name.len) * 0.5) {
+        let half = s.half;
+        if before_gate(room, &mut s, road, half, &GATE_AT) {
             room.take(&s);
             out.list.push(s);
         } else {
@@ -804,6 +848,7 @@ fn kilometres(g: &mut Graph, room: &mut Room, out: &mut Signs) {
                 let at = km * KILOMETRE - d0;
                 let mut s = blank(KM);
                 s.num = km as u32;
+                s.half = KM_HW;
                 let mut found = false;
                 for k in 0..7 {
                     let shift = [0.0, 90.0, -90.0, 180.0, -180.0, 320.0, -320.0][k];

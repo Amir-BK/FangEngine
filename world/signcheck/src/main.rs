@@ -213,6 +213,9 @@ fn check(name: &str) -> bool {
     let (seed, mut cache) = world(name);
     let signs: Signs = cache.signs.take().expect("signs");
     let again = Signs::lay(&seed, cache.roads.as_ref().expect("roads"), cache.isle.as_ref().unwrap());
+    let took = std::time::Instant::now();
+    let _ = Signs::lay(&seed, cache.roads.as_ref().expect("roads"), cache.isle.as_ref().unwrap());
+    println!("  listed in {:.0} ms", took.elapsed().as_secs_f64() * 1000.0);
     let same = again.list.len() == signs.list.len() && again.list.iter().zip(signs.list.iter()).all(|(a, b)| a.x == b.x && a.y == b.y && a.kind == b.kind);
     cache.signs = Some(again);
     let mut bad = 0;
@@ -224,10 +227,11 @@ fn check(name: &str) -> bool {
     let mut ctxs: std::collections::HashMap<(i32, i32), Ctx> = std::collections::HashMap::new();
     let mut count = [0usize; 4];
     let mut close = 1.0e9f64;
+    let mut past = 0;
     for s in signs.list.iter() {
         count[s.kind as usize] += 1;
         let mut f = Vec::new();
-        footprint(&seed, s, &mut f);
+        footprint(s, &mut f);
         let cx = (s.x / 1000.0).floor() as i32;
         let cy = (s.y / 1000.0).floor() as i32;
         let ctx = ctxs.entry((cx, cy)).or_insert_with(|| Ctx::new(&seed, &mut cache, cx, cy));
@@ -237,6 +241,50 @@ fn check(name: &str) -> bool {
         };
         if !ctx.signs.iter().any(|q| q.x == s.x && q.y == s.y) {
             fault("its chunk does not have it");
+        }
+        // a sign before a gate stands on the right of who drives in, beside the road that ends there (200 to 400 units before the gate), or for a
+        // town beside one that goes on from it (to 770)
+        if s.kind == GATE || s.kind == WARN {
+            let net = cache.roads.as_ref().unwrap();
+            let far = if s.kind == WARN { 410.0 } else { 770.0 };
+            let mut beside = false;
+            for r in net.roads.iter() {
+                if (r.pts[0][0] - s.jx).abs() + (r.pts[0][1] - s.jy).abs() > 2.0 {
+                    continue;
+                }
+                let end = r.pts[r.pts.len() - 1];
+                let mut ways: Vec<Vec<[f64; 2]>> = vec![r.pts.clone()];
+                for q in net.roads.iter() {
+                    let same = |p: [f64; 2]| (p[0] - end[0]).abs() + (p[1] - end[1]).abs() < 2.0;
+                    let mut on: Vec<[f64; 2]> = r.pts.clone();
+                    if same(q.pts[0]) {
+                        on.extend(q.pts.iter().skip(1));
+                        ways.push(on);
+                    } else if same(q.pts[q.pts.len() - 1]) {
+                        on.extend(q.pts.iter().rev().skip(1));
+                        ways.push(on);
+                    }
+                }
+                for w in ways.iter() {
+                    let mut run = 0.0;
+                    for k in 1..w.len() {
+                        let (a, b) = (w[k - 1], w[k]);
+                        let l = (b[0] - a[0]).hypot(b[1] - a[1]).max(1.0e-9);
+                        let (ux, uy) = ((b[0] - a[0]) / l, (b[1] - a[1]) / l);
+                        let t = (s.x - a[0]) * ux + (s.y - a[1]) * uy;
+                        let off = (s.x - a[0]) * -uy + (s.y - a[1]) * ux;
+                        // (the way runs out from the gate: the right of who drives in is its left)
+                        beside = beside || (t >= -1.0 && t <= l + 1.0 && run + t >= 190.0 && run + t <= far && off < 0.0 && off > -650.0);
+                        run += l;
+                    }
+                }
+            }
+            if !beside {
+                fault("not beside its road before the gate");
+            }
+            if (s.x - s.jx).hypot(s.y - s.jy) > 560.0 {
+                past += 1;
+            }
         }
         for (r, ground) in f.iter() {
             for p in ctx.opieces.iter() {
@@ -337,7 +385,7 @@ fn check(name: &str) -> bool {
         }
     }
     // the arrows
-    let (mut lines, mut lost, mut worst) = (0, 0, 0.0f64);
+    let (mut lines, mut lost, mut worst) = ([0, 0], [0, 0], 0.0f64);
     for s in signs.list.iter().filter(|s| s.kind == POST) {
         let k = match node_of(s.jx, s.jy) {
             Some(k) => k,
@@ -357,14 +405,15 @@ fn check(name: &str) -> bool {
                 if !line {
                     continue;
                 }
-                lines += 1;
+                let which = if line && p.to == q.first.to && p.tx == q.first.tx && p.ty == q.first.ty && p.dist == q.first.dist { 0 } else { 1 };
+                lines[which] += 1;
                 // as it is printed
                 let tenths = (p.dist / KILOMETRE * 10.0).round().max(1.0);
                 let said = if tenths < 10.0 { tenths / 10.0 } else { (p.dist / KILOMETRE).round() };
                 let room = if tenths < 10.0 { 0.1 } else { 0.6 };
                 match follow(&w, net, &posts, k, a, &p) {
                     Some(f) => {
-                        lost += if f.lost { 1 } else { 0 };
+                        lost[which] += if f.lost { 1 } else { 0 };
                         let off = (f.walked / KILOMETRE - said).abs();
                         worst = worst.max(off);
                         if off > room {
@@ -380,9 +429,10 @@ fn check(name: &str) -> bool {
             }
         }
     }
+    println!("  {} signs before a gate stand past the junction that lies before it", past);
     println!(
-        "  {} town signs, {} signposts for {} junctions, {} warnings, {} km posts; nearest to a road's edge {:.0} units; {} lines followed, {} by a way where a signpost did not name the place, off by {:.2} km at the most; {:.1} s",
-        count[GATE as usize], count[POST as usize], junctions, count[WARN as usize], count[KM as usize], close, lines, lost, worst, started.elapsed().as_secs_f64()
+        "  {} town signs, {} signposts for {} junctions, {} warnings, {} km posts; nearest to a road's edge {:.0} units; {} first and {} second lines followed, {} and {} of them by a way where some signpost did not name the place, off by {:.2} km at the most; {:.1} s",
+        count[GATE as usize], count[POST as usize], junctions, count[WARN as usize], count[KM as usize], close, lines[0], lines[1], lost[0], lost[1], worst, started.elapsed().as_secs_f64()
     );
     bad == 0
 }

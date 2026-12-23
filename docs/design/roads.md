@@ -47,9 +47,9 @@ Only with `Seed::laid()`. `worldgen::signs` lists them once, when the roads are 
 
 | Sign | Where | Says |
 |---|---|---|
-| town sign | 300 units before every gate, right-hand shoulder | the name; struck through on the back |
+| town sign | about 300 units before every gate, right-hand shoulder; where crowded up to 760, past a junction | the name; struck through on the back |
 | signpost | every junction of three or more roads | an arrow plate per road: the nearest town along it, or a landmark's gate if that is nearer (brown), and the distance to the gate in km (tenths below 1). Highways: the nearest town of the first class as a second line |
-| warning | before the gate of a base, prison, laboratory, the station | СТОЙ! ЗАПРЕТНАЯ ЗОНА; the station has the trefoil |
+| warning | 200 to 400 units before the gate of a base, prison, laboratory, the station | СТОЙ! ЗАПРЕТНАЯ ЗОНА; the station has the trefoil |
 | kilometre post | each kilometre of highway, on the right going away from the start town | the distance by road from the start town |
 
 "Along a road" never comes back through the junction. The second line is left out where the road is a poor way there (over 1.25 of the shortest and
