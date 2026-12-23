@@ -282,7 +282,8 @@ kills the game) and `tools/check-clip.sh`.
 
 - **On this repository's own history** `search --changed` was asked since when a night on foot recorded in `1832edc` is another run: 9 replays among 99 commits, a minute and a half. It
   found the merge that joined the trees with the tapes, said that it is unsure, and listed the commits before it that cannot play a tape, "Forests are part of the richer look: on by
-  default" among them. `clip` on the same tape shows the same: nothing differs but the trees.
+  default" among them. `clip` between `1832edc` and that day's `HEAD` showed the same: nothing differed but the trees. Between the builds before and after the zombies learned to
+  call each other it shows them, and nothing else, in other places.
 - **When it is unsure it says so** (`unsure: ...`, and `maybe-broken-by` in the report's log): commits or a merged side that cannot say, a side that had the answer since before it
   branched off, a check whose words are not in the sources as they are. A commit whose sources lack the check cannot say, so the one that adds a check is not blamed for what it finds.
 - **Time:** a build of the world 9 s, of a rattlib game 2 s, each once; a replay of the world 10 s, nearly all of it the start of its graphics; of a rattlib game well under a second.

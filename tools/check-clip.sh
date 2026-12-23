@@ -474,6 +474,14 @@ if command -v wsl > /dev/null && git cat-file -e d29cc5f 2> /dev/null; then
   bash tools/report.sh clip "$D/roller run.txt" --frame 150 > "$D/whole.out" 2>&1; rc=$?
   O=build/feedback/roller_run.txt.clip
   ok "report.sh clip: 30 frames of two builds of a rattlib program, joined" $([ $rc = 0 ] && grep -q '^clip frames=30 before=640x360 after=640x360 ' "$D/whole.out" && [ -s $O/sheet.png ] && [ -s $O/clip.png ]; echo $?)
+  # a report: its own frame, not the session's last; after is the commit its log says fixed it; the pictures go beside it
+  P=$D/reports; mkdir -p "$P/R3" "$P/sessions/S7"; cp "$D/roller run.txt" "$P/sessions/S7/tape"
+  printf 'report 1\ntext the ball is late\nprogram roller\nsession S7\nframe 90\nbuild commit=d29cc5f changed=no\n' > "$P/R3/report.txt"
+  echo "fixed agent commit=$(git rev-parse --short=12 HEAD) as it is" > "$P/R3/log.txt"; was=$(git log -1 --format=%h)
+  FANG_REPORTS=$P bash tools/report.sh clip R3 > "$D/r3.out" 2>&1; rc=$?
+  ok "report.sh clip R3: up to the report's frame, on its build and on the one that fixed it" $([ $rc = 0 ] && grep -q '^before d29cc5f .*: 22 pictures$\|^before d29cc5f .*: 23 pictures$' "$D/r3.out" && grep -q "^after  $was .*pictures$" "$D/r3.out" && ! grep -q 'ended before' "$D/r3.out"; echo $?)
+  FANG_REPORTS=$P bash tools/report.sh show R3 > "$D/r3.show" 2>&1
+  ok "report.sh show R3 lists its sheet and its clip" $(grep -q '^sheet: .*R3/sheet.png$' "$D/r3.show" && grep -q '^clip: .*R3/clip.png$' "$D/r3.show" && [ -s "$P/R3/sheet.png" ] && [ -s "$P/R3/clip.png" ]; echo $?)
   bash tools/report.sh clip "$D/roller run.txt" --after d29cc5f > "$D/twice.out" 2>&1; rc=$?
   ok "report.sh clip: the same program twice is refused" $([ $rc = 2 ] && grep -q 'the same program' "$D/twice.out"; echo $?)
 fi
