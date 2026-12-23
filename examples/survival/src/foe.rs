@@ -1,6 +1,8 @@
 // foe - the zombie kinds and their attack. Ported from ZombieGame's public/enemy-types.js and sim/zombie-attack.js, the numbers
 // per chunk from public/population.js. Owner: the foes slice.
 // Health is in "hits": a fist does 0.7 of a walker's 2.1. Lengths are game units, times seconds.
+// Ours, not the original's (75 +- 10, ferals 145 and 8 in a hundred): they are a little faster, no two walkers alike, and more of them
+// are ferals. The player walks at 48, runs at 185 and sprints at 290.
 
 pub type FoeKind = u8;
 
@@ -51,10 +53,10 @@ const QUICK: Attack = Attack { start_range: 105.0, windup: 0.32, lunge_distance:
 const HEAVY: Attack = Attack { start_range: 95.0, windup: 0.65, lunge_distance: 75.0, lunge_time: 0.34, hit_delay: 0.10, recover_hit: 0.9, recover_miss: 1.3, interruptible: false };
 
 const FOES: [FoeDef; COUNT] = [
-    FoeDef { name: "walker", hp: 2.1, bullet_factor: 1.0, radius: 19.0, scale: 1.0, damage: 20.0, speed: 75.0, speed_spread: 20.0, bleed: 0.12, figure: FIGURE_WALKER, attack: GRUNT },
-    FoeDef { name: "feral", hp: 1.05, bullet_factor: 1.0, radius: 13.0, scale: 0.68, damage: 12.0, speed: 145.0, speed_spread: 0.0, bleed: 0.12, figure: FIGURE_RUNNER, attack: QUICK },
-    FoeDef { name: "police", hp: 3.36, bullet_factor: 0.5, radius: 19.0, scale: 1.0, damage: 20.0, speed: 75.0, speed_spread: 20.0, bleed: 0.12, figure: FIGURE_WALKER, attack: GRUNT },
-    FoeDef { name: "soldier", hp: 2.9, bullet_factor: 0.5, radius: 19.0, scale: 1.0, damage: 22.0, speed: 75.0, speed_spread: 20.0, bleed: 0.12, figure: FIGURE_WALKER, attack: GRUNT },
+    FoeDef { name: "walker", hp: 2.1, bullet_factor: 1.0, radius: 19.0, scale: 1.0, damage: 20.0, speed: 98.0, speed_spread: 44.0, bleed: 0.12, figure: FIGURE_WALKER, attack: GRUNT },
+    FoeDef { name: "feral", hp: 1.05, bullet_factor: 1.0, radius: 13.0, scale: 0.68, damage: 12.0, speed: 172.0, speed_spread: 0.0, bleed: 0.12, figure: FIGURE_RUNNER, attack: QUICK },
+    FoeDef { name: "police", hp: 3.36, bullet_factor: 0.5, radius: 19.0, scale: 1.0, damage: 20.0, speed: 92.0, speed_spread: 20.0, bleed: 0.12, figure: FIGURE_WALKER, attack: GRUNT },
+    FoeDef { name: "soldier", hp: 2.9, bullet_factor: 0.5, radius: 19.0, scale: 1.0, damage: 22.0, speed: 92.0, speed_spread: 20.0, bleed: 0.12, figure: FIGURE_WALKER, attack: GRUNT },
     FoeDef { name: "brute", hp: 6.3, bullet_factor: 1.0, radius: 30.0, scale: 1.58, damage: 30.0, speed: 50.0, speed_spread: 0.0, bleed: 0.33, figure: FIGURE_BRUTE, attack: HEAVY },
 ];
 
@@ -73,11 +75,11 @@ pub fn live_kind(kind: FoeKind) -> FoeKind {
 
 // population.js rollZombieKind, `roll` in [0, 1).
 pub fn roll_kind(roll: f64) -> FoeKind {
-    if roll < 0.08 {
+    if roll < 0.14 {
         FERAL
-    } else if roll < 0.12 {
+    } else if roll < 0.18 {
         BRUTE
-    } else if roll < 0.135 {
+    } else if roll < 0.195 {
         POLICE
     } else {
         WALKER

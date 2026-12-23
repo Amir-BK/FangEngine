@@ -15,6 +15,7 @@
 // frame: a searched container, a search under way, a hurt and bleeding player, a dead one, a few things in the bag.
 
 use fang::host::{Input, BUTTON_LEFT, KEY_BRAKE, KEY_DOWN, KEY_E, KEY_LEFT, KEY_M, KEY_RESTART, KEY_RIGHT, KEY_UP};
+use survival::senses::Mind;
 use survival::bag::{Stack, POCKETS};
 use survival::item::{self, Kind};
 use worldlib::game::Game;
@@ -162,6 +163,7 @@ pub struct SurvHud {
     bag_seen: u64,
     log: bool,
     logged: String,
+    pulse_at: f64,
     demo: String,
 }
 
@@ -224,6 +226,7 @@ impl SurvHud {
             bag_seen: 0,
             log: std::env::var("FANG_SURVHUD_LOG").is_ok(),
             logged: String::new(),
+            pulse_at: -1.0,
             demo: std::env::var("FANG_SURVHUD_DEMO").unwrap_or_default(),
         }
     }
@@ -475,6 +478,26 @@ impl SurvHud {
 
     // FANG_SURVHUD_LOG: the events (but for the zombies' own), and the bag, the windows and the ground when they change.
     fn write_log(&mut self, s: &Survival) {
+        // once a second how hot it is: health, stamina, kills, how many are after the player within 45 m, how near the nearest is (m)
+        if s.seconds.floor() != self.pulse_at {
+            self.pulse_at = s.seconds.floor();
+            let mut after = 0;
+            let mut near = 9999.0f64;
+            for i in 0..s.foes.list.len() {
+                let z = &s.foes.list[i];
+                if !z.alive() {
+                    continue;
+                }
+                let dx = z.x - s.player.x;
+                let dy = z.y - s.player.y;
+                let d = (dx * dx + dy * dy).sqrt();
+                near = near.min(d);
+                if d < 1500.0 && (z.mind == Mind::Chase || z.mind == Mind::Hunt) {
+                    after += 1;
+                }
+            }
+            eprintln!("survhud: pulse {} hp {} stamina {} kills {} after {} near {}{}", self.pulse_at as i64, s.needs.health.ceil() as i64, s.needs.stamina.ceil() as i64, s.kills, after, (near * 0.03).round() as i64, if s.dead { " DEAD" } else { "" });
+        }
         for i in 0..s.events.len() {
             let e = s.events[i];
             let name = match e.kind {
