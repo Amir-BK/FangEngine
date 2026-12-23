@@ -612,7 +612,7 @@ undone) and `tools/check-tape.sh` (a session that edits a room).
 - **The label** gives the check's words, asked again when the line or the world's edits change, and `you are standing there: step back` for what would rise round the player. Only that is refused.
 - **The ghost** is `town::draw_pieces`, the chunk's own drawing, for the pieces the click's lines say.
 - **Cost** (`editcheck times`, a room in the start town, rustc -O, 600 frames): `aim` took with an empty hand 3 us a frame still and 6 to 9 us turning (worst 1.2 ms), with a sofa held still 3 to 7 us, and with it moving, a new line in most frames, 0.4 to
-  0.5 ms (worst 1.3 to 1.7 ms). One ask of the check, parsing and all, was 0.4 ms in the middle and 0.7 ms for 1 in 100; the worst single one seen was 1.3 ms, but of 2800 asks, each timed 7 times and the best taken, none
-  was over 0.9 ms (in a public building there is no walking test). So the walking grid is not kept.
+  0.5 ms (worst 1.3 to 1.7 ms). One ask of the check, parsing and all, was 0.4 ms in the middle and 0.7 ms for 1 in 100; the worst single one seen was 1.3 ms, but of 2800 asks in the start town and its houses, and 3100 in eight large houses of 768 by 544, each
+  timed 7 times and the best taken, none was over 0.9 ms (in a public building there is no walking test). So the walking grid is not kept.
 
 Checked by `world/editcheck` (`handroom.rs`), `tools/check-edit-play.sh` (a run that clicks in a room) and `tools/check-tape.sh` (a piece moved by click). Not done: no hand was at the keys or a pad.
