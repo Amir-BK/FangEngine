@@ -457,6 +457,26 @@ impl Foes {
         self.graphs.clear();
     }
 
+    // Furniture changed (survive.rs, follow_furniture) and the chunks are built again: everybody who stands in a piece that stops
+    // walkers, in the world or waiting, is put out of it.
+    pub(crate) fn follow_furniture(&mut self, world: &mut World) {
+        for i in 0..self.list.len() {
+            let mut z = self.list[i];
+            if z.alive() {
+                out_of_furniture(&mut z, world);
+                self.list[i] = z;
+            }
+        }
+        for r in 0..self.records.len() {
+            for i in 0..self.records[r].waiting.len() {
+                let mut z = self.records[r].waiting[i];
+                out_of_furniture(&mut z, world);
+                self.records[r].waiting[i] = z;
+            }
+        }
+        self.graphs.clear();
+    }
+
     // The ways through houses are found anew where somebody walks.
     pub(crate) fn forget_ways(&mut self) {
         self.graphs.clear();
@@ -559,6 +579,8 @@ fn foe_cycles(s: &Step, kind: FoeKind, pace: f64) -> f32 {
     s.crowd.cycle_rate(def.figure == foe::FIGURE_RUNNER, pace as f32, def.scale as f32)
 }
 
+const WAYS_OUT: [(f64, f64); 8] = [(1.0, 0.0), (-1.0, 0.0), (0.0, 1.0), (0.0, -1.0), (0.7, 0.7), (-0.7, 0.7), (0.7, -0.7), (-0.7, -0.7)];
+
 // ---- houses ---------------------------------------------------------------------------------------------------------------
 
 // The house a box obstacle stands for, as far as the box says it (its looks are not in there).
@@ -642,6 +664,53 @@ fn house_moved(z: &mut Zombie, world: &mut World, change: &mut HouseChange) {
     }
     if world.has(chunk_of(z.x), chunk_of(z.y)) {
         z.z = world.stand(z.x, z.y, z.z);
+    }
+}
+
+// May one that stood at `from` in the house `h` be put at `to`: indoors on the same floor, touching nothing, no wall or shut door
+// between?
+fn clear_spot(h: &HouseWalk, from: (f64, f64), to: (f64, f64), z: f64, r: f64) -> bool {
+    let floor = match h.surface(to.0, to.1, z) {
+        Some((v, true)) => (v - z).abs() < 4.0,
+        _ => false,
+    };
+    let (mut x, mut y) = to;
+    // (low down, under every window)
+    floor && !h.push(&mut x, &mut y, r - 0.5, z) && h.sight([from.0, from.1, z + 10.0], [to.0, to.1, z + 10.0]) >= 1.0
+}
+
+// One who stands in a piece of furniture that stops walkers is put out of it by the collision there is; if that takes it through a
+// wall or leaves it in something, to the nearest clear place instead.
+fn out_of_furniture(z: &mut Zombie, world: &mut World) {
+    let (i, k) = match house_at(world, z.x, z.y, z.z) {
+        Some(v) => v,
+        None => return,
+    };
+    let r = wall_radius(z.kind);
+    let (a, f) = housewalk::to_local(&world.slots[i].open[k].spec, z.x, z.y);
+    if !world.slots[i].open[k].pieces.iter().any(|b| housewalk::holds(b, a, f, z.z, r)) {
+        return;
+    }
+    let from = (z.x, z.y);
+    let (mut x, mut y) = from;
+    let mut scratch = Vec::new();
+    world.collide_circle(&mut x, &mut y, r, z.z, &mut scratch);
+    let h = &world.slots[i].open[k];
+    let mut to = if clear_spot(h, from, (x, y), z.z, r) { Some((x, y)) } else { None };
+    let mut far = 6.0;
+    while to.is_none() && far <= 240.0 {
+        for d in WAYS_OUT {
+            let c = (from.0 + d.0 * far, from.1 + d.1 * far);
+            if to.is_none() && clear_spot(h, from, c, z.z, r) {
+                to = Some(c);
+            }
+        }
+        far += 6.0;
+    }
+    if let Some(c) = to {
+        z.x = c.0;
+        z.y = c.1;
+        stay_here(z);
     }
 }
 

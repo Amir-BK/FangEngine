@@ -52,7 +52,8 @@ pub const STAIR_ZONE: f64 = 45.0; // and at the foot and the head of a stair
 pub const LOW: f64 = 26.0; // only what is lower than this stands under a window
 pub const BODY: f64 = 14.0; // the walking test's radius
 const BODY_TEST: f64 = 14.5; // a little more than asked, so that a finer test agrees
-const WALL_GAP: f64 = 4.0; // a door's leaf may lie flat along the wall beside it
+pub const WALL_GAP: f64 = 4.0; // a door's leaf may lie flat along the wall beside it
+pub const HUNG_GAP: f64 = 0.5; // of a picture or a mirror
 const WINDOW_DEPTH: f64 = 14.0;
 const GRID: f64 = 4.0;
 
@@ -63,6 +64,11 @@ pub struct Rect {
     pub x1: f64,
     pub y1: f64,
 }
+
+// Piece::state: what an edit file has to do with a piece (docs/design/edits.md, "Furniture").
+pub const OF_SEED: u8 = 0;
+pub const REMOVED: u8 = 1; // it keeps its place in the list: what a cupboard holds is rolled over the list
+pub const PLACED: u8 = 2;  // the file's own
 
 #[derive(Clone, Copy)]
 pub struct Piece {
@@ -79,6 +85,7 @@ pub struct Piece {
     pub blocks: bool,  // does it stop a walker?
     pub house: u32,    // colour seed of the house: the same for all of its pieces
     pub tint: u32,     // colour seed of the piece
+    pub state: u8,
 }
 
 // One wall of a storey (whole, its doors not cut).
@@ -153,6 +160,114 @@ pub fn kind_name(k: u8) -> &'static str {
         "table", "counter", "stove", "fridge", "kitchen sink", "bath", "toilet", "basin", "floor lamp", "plant", "picture", "mirror", "shoe cabinet", "coat stand",
     ];
     NAMES[k as usize]
+}
+
+// The sizes the generator makes of each kind: wide (across the front), deep, high; the first row of a kind is its first choice. Those
+// of this file and of worldlib's civic.rs and sites.rs. An edit file's `place` takes its limits and defaults from here
+// (docs/design/edits.md, "Furniture"), and `editcheck` fails when a generated piece is outside them.
+pub const SIZES: [(u8, f64, f64, f64); 101] = [
+    (BED, 54.0, 70.0, 34.0), (BED, 46.0, 68.0, 34.0), (BED, 34.0, 64.0, 34.0), (BED, 30.0, 56.0, 34.0),
+    (BED, 54.0, 70.0, 24.0), (BED, 46.0, 68.0, 24.0), (BED, 34.0, 64.0, 24.0), (BED, 30.0, 56.0, 24.0),
+    (BED, 34.0, 68.0, 19.0),
+    (NIGHTSTAND, 16.0, 15.0, 17.0),
+    (TABLE_LAMP, 10.0, 10.0, 15.0),
+    (WARDROBE, 52.0, 20.0, 62.0), (WARDROBE, 38.0, 20.0, 62.0), (WARDROBE, 28.0, 20.0, 62.0), (WARDROBE, 46.0, 22.0, 62.0),
+    (WARDROBE, 44.0, 22.0, 60.0),
+    (DRESSER, 40.0, 17.0, 25.0), (DRESSER, 44.0, 15.0, 25.0), (DRESSER, 34.0, 15.0, 25.0),
+    (DESK, 40.0, 21.0, 25.0), (DESK, 80.0, 26.0, 26.0), (DESK, 68.0, 26.0, 26.0),
+    (CHAIR, 15.0, 15.0, 30.0), (CHAIR, 15.0, 15.0, 25.0), (CHAIR, 16.0, 16.0, 31.0), (CHAIR, 20.0, 20.0, 33.0),
+    (BOOKSHELF, 46.0, 12.0, 60.0), (BOOKSHELF, 30.0, 12.0, 60.0), (BOOKSHELF, 34.0, 12.0, 58.0),
+    (BOOKSHELF, 46.0, 12.0, 44.0), (BOOKSHELF, 36.0, 12.0, 58.0), (BOOKSHELF, 30.0, 12.0, 44.0),
+    (BOOKSHELF, 34.0, 12.0, 44.0), (BOOKSHELF, 48.0, 14.0, 55.0),
+    (SOFA, 68.0, 30.0, 28.0), (SOFA, 54.0, 28.0, 28.0), (SOFA, 42.0, 26.0, 28.0), (SOFA, 68.0, 30.0, 25.0),
+    (SOFA, 54.0, 28.0, 25.0), (SOFA, 42.0, 26.0, 25.0),
+    (ARMCHAIR, 30.0, 28.0, 25.0), (ARMCHAIR, 30.0, 28.0, 28.0),
+    (COFFEE_TABLE, 34.0, 20.0, 13.0),
+    (TV, 40.0, 13.0, 36.0),
+    (RUG, 100.0, 50.0, 1.0), (RUG, 92.0, 50.0, 1.0), (RUG, 80.0, 50.0, 1.0), (RUG, 76.0, 50.0, 1.0), (RUG, 78.0, 40.0, 1.0),
+    (RUG, 70.0, 40.0, 1.0), (RUG, 58.0, 40.0, 1.0), (RUG, 54.0, 40.0, 1.0), (RUG, 44.0, 30.0, 1.0), (RUG, 106.0, 86.0, 1.0),
+    (RUG, 82.0, 70.0, 1.0), (RUG, 90.0, 84.0, 1.0), (RUG, 66.0, 68.0, 1.0), (RUG, 74.0, 82.0, 1.0), (RUG, 50.0, 66.0, 1.0),
+    (RUG, 98.0, 70.0, 1.0), (RUG, 84.0, 70.0, 1.0), (RUG, 72.0, 70.0, 1.0), (RUG, 68.0, 56.0, 1.0), (RUG, 54.0, 56.0, 1.0),
+    (RUG, 42.0, 56.0, 1.0), (RUG, 48.0, 36.0, 1.0), (RUG, 32.0, 18.0, 1.0), (RUG, 22.0, 14.0, 1.0), (RUG, 28.0, 66.0, 1.0),
+    (TABLE, 62.0, 34.0, 25.0), (TABLE, 46.0, 32.0, 25.0), (TABLE, 30.0, 30.0, 25.0), (TABLE, 44.0, 20.0, 24.0),
+    (COUNTER, 24.0, 20.0, 30.0), (COUNTER, 22.0, 20.0, 30.0), (COUNTER, 30.0, 20.0, 30.0), (COUNTER, 14.0, 18.0, 30.0),
+    (COUNTER, 24.0, 18.0, 25.0), (COUNTER, 80.0, 26.0, 26.0), (COUNTER, 68.0, 26.0, 27.0), (COUNTER, 120.0, 26.0, 27.0),
+    (STOVE, 22.0, 20.0, 30.0),
+    (FRIDGE, 22.0, 21.0, 58.0), (FRIDGE, 18.0, 19.0, 54.0),
+    (SINK, 30.0, 20.0, 36.0),
+    (BATH, 58.0, 28.0, 18.0), (BATH, 46.0, 25.0, 18.0),
+    (TOILET, 17.0, 24.0, 25.0), (TOILET, 15.0, 21.0, 24.0),
+    (BASIN, 24.0, 17.0, 28.0), (BASIN, 18.0, 13.0, 25.0),
+    (FLOOR_LAMP, 14.0, 14.0, 52.0),
+    (PLANT, 14.0, 14.0, 30.0), (PLANT, 15.0, 15.0, 34.0),
+    (PICTURE, 28.0, 1.5, 17.0), (PICTURE, 22.0, 1.5, 17.0), (PICTURE, 34.0, 1.5, 17.0),
+    (MIRROR, 24.0, 1.5, 20.0), (MIRROR, 18.0, 1.5, 20.0),
+    (SHOE_CABINET, 32.0, 13.0, 19.0),
+    (COAT_STAND, 12.0, 12.0, 54.0),
+];
+
+// The first choice of a kind: wide, deep, high.
+pub fn first_size(kind: u8) -> [f64; 3] {
+    for n in 0..SIZES.len() {
+        if SIZES[n].0 == kind {
+            return [SIZES[n].1, SIZES[n].2, SIZES[n].3];
+        }
+    }
+    [0.0, 0.0, 0.0]
+}
+
+// The smallest and the largest of a kind: of wide (0), deep (1) or high (2).
+pub fn size_limits(kind: u8, which: usize) -> (f64, f64) {
+    let (mut lo, mut hi) = (1.0e9f64, 0.0f64);
+    for n in 0..SIZES.len() {
+        let s = SIZES[n];
+        if s.0 == kind {
+            let v = if which == 0 { s.1 } else if which == 1 { s.2 } else { s.3 };
+            lo = lo.min(v);
+            hi = hi.max(v);
+        }
+    }
+    (lo, hi)
+}
+
+// The kinds that can stand or hang above the floor, and where the file's stand if it says nothing.
+pub fn may_rise(kind: u8) -> bool {
+    kind == TABLE_LAMP || kind == PICTURE || kind == MIRROR
+}
+
+pub fn first_up(kind: u8) -> f64 {
+    if kind == TABLE_LAMP {
+        17.0
+    } else if kind == PICTURE {
+        40.0
+    } else if kind == MIRROR {
+        34.0
+    } else {
+        0.0
+    }
+}
+
+// Does a piece of the kind stop a walker?
+pub fn blocks(kind: u8) -> bool {
+    kind != RUG && kind != PICTURE && kind != MIRROR && kind != TABLE_LAMP
+}
+
+// The colour seed of a house of the planner's, and of a piece in it, by its house's seed, storey, room and kind.
+pub fn house_colour(seed: u32) -> u32 {
+    mix(seed, 0x4655524e)
+}
+
+fn room_tint(seed: u32, k: usize, r: usize) -> u32 {
+    mix(mix(seed, k as u32 + 1), (r as u32).wrapping_add(7))
+}
+
+pub fn piece_tint(seed: u32, k: usize, r: usize, kind: u8) -> u32 {
+    mix(room_tint(seed, k, r), (kind as u32).wrapping_add(1000))
+}
+
+// Does `q` stand on `p` (a table lamp on its nightstand)? What hangs on a wall does not.
+pub fn stands_on(q: &Piece, p: &Piece) -> bool {
+    q.floor == p.floor && q.base > 0.0 && q.kind != PICTURE && q.kind != MIRROR && (q.base - p.top()).abs() < 0.5 && p.rect().has(q.x, q.y)
 }
 
 // The way a turn faces.
@@ -544,9 +659,10 @@ fn piece(room: &Room, kind: u8, x: f64, y: f64, turn: u8, wide: f64, deep: f64, 
         base: 0.0,
         height: height,
         turn: turn,
-        blocks: kind != RUG && kind != PICTURE && kind != MIRROR && kind != TABLE_LAMP,
+        blocks: blocks(kind),
         house: room.house,
         tint: mix(room.seed, (kind as u32).wrapping_add(1000)),
+        state: OF_SEED,
     }
 }
 
@@ -788,7 +904,7 @@ const LIKE_FAR: u8 = 3; // toilets, baths: far from the door, in a corner
 
 // The best place against a wall.
 fn against_wall(st: &Storey, plan: &HousePlan, room: &mut Room, kind: u8, wide: f64, deep: f64, height: f64, like: u8, zone: f64) -> Option<Piece> {
-    let gap = if kind == PICTURE || kind == MIRROR { 0.5 } else { WALL_GAP };
+    let gap = if kind == PICTURE || kind == MIRROR { HUNG_GAP } else { WALL_GAP };
     let spots = wall_spots(room, wide, deep, gap);
     let mut list: Vec<(f64, Piece)> = Vec::new();
     for n in 0..spots.len() {
@@ -871,7 +987,7 @@ fn picture(st: &Storey, plan: &HousePlan, room: &mut Room, under: Option<Piece>)
             return;
         }
     }
-    let spots = wall_spots(room, wide, 1.5, 0.5);
+    let spots = wall_spots(room, wide, 1.5, HUNG_GAP);
     let mut list: Vec<(f64, Piece)> = Vec::new();
     for n in 0..spots.len() {
         let (x, y, turn) = spots[n];
@@ -1400,7 +1516,7 @@ fn new_room(st: &Storey, plan: &HousePlan, floor: usize, index: usize, seed: u32
         faces: Vec::new(),
         pieces: Vec::new(),
         keep: Vec::new(),
-        seed: mix(mix(seed, floor as u32 + 1), index as u32 + 7),
+        seed: room_tint(seed, floor, index),
         draws: 0,
         house: house,
     };
@@ -1508,7 +1624,7 @@ pub fn furnish(plan: &HousePlan, width: f64, depth: f64, seed: u32) -> Vec<Piece
 
 // The same for room r of storey k alone, added to `out`: a room a frame is what a game can spare (a house takes several milliseconds).
 pub fn furnish_room(plan: &HousePlan, width: f64, depth: f64, seed: u32, k: usize, r: usize, out: &mut Vec<Piece>) {
-    let house = mix(seed, 0x4655524e);
+    let house = house_colour(seed);
     let st = Storey { geo: floor_geo(plan, width, depth, k), cells: cell_rooms(plan, k), w: width, d: depth };
     let mut room = new_room(&st, plan, k, r, seed, house);
     if room.kind == ROOM_BEDROOM {
@@ -1525,4 +1641,230 @@ pub fn furnish_room(plan: &HousePlan, width: f64, depth: f64, seed: u32, k: usiz
     for n in 0..room.pieces.len() {
         out.push(room.pieces[n]);
     }
+}
+
+// Piece::room of one whose middle is in a wall, on the stairs or outside the walls (only a placed piece can be).
+pub const NO_ROOM: usize = usize::MAX;
+
+// The room of storey k that a piece with its middle at (x, y) belongs to, or NO_ROOM. `planned`: the planner made the house; a public
+// building's plan has rooms by halves of cells, which the walls' half a cell is looked up in (Floor::room_at). `over`: how far this
+// storey's walls stand out (the control tower's cab). `well`: the stairs' opening counts as floor here (the lookout's top storey,
+// whose desk the generator stands over it).
+pub fn room_of(plan: &HousePlan, w: f64, d: f64, over: f64, planned: bool, well: bool, k: usize, x: f64, y: f64) -> usize {
+    if x < OUTER_T - over || y < OUTER_T - over || x > w + over - OUTER_T || y > d + over - OUTER_T {
+        return NO_ROOM;
+    }
+    let geo = floor_geo(plan, w, d, k);
+    // (the first four are the footprint's, which stand farther out under a cab)
+    for n in 4..geo.walls.len() {
+        if geo.walls[n].r.has(x, y) {
+            return NO_ROOM;
+        }
+    }
+    for n in 0..geo.stairs.len() {
+        if !well && geo.stairs[n].r.has(x, y) {
+            return NO_ROOM;
+        }
+    }
+    let r = if planned {
+        room_at(&cell_rooms(plan, k), plan, w, d, x, y)
+    } else {
+        plan.floors[k].room_at(x * (plan.cw as f64) / w, y * (plan.ch as f64) / d, plan.cw, plan.ch)
+    };
+    if r < 0 {
+        NO_ROOM
+    } else {
+        r as usize
+    }
+}
+
+// What can be wrong with a piece where it stands, in the order of the design's list (docs/design/edits.md, "Checking").
+pub const IN_WALL: u8 = 0;
+pub const ON_STAIRS: u8 = 1;
+pub const IN_PIECE: u8 = 2;
+pub const IN_DOORWAY: u8 = 3;
+pub const AT_WINDOW: u8 = 4; // before a window that it is too tall for
+pub const IN_AIR: u8 = 5;    // a table lamp with nothing under it
+pub const NO_WALL: u8 = 6;   // a picture or mirror with no wall behind it
+pub const TOO_HIGH: u8 = 7;  // through the ceiling
+pub const NO_WAY: u8 = 8;    // a door or the stairs can no longer be reached
+pub const CEILING: f64 = 84.0; // above a storey's floor: worldlib's storey less its slab
+const SLACK: f64 = 0.2;      // two things that only touch are not in each other: a line has its numbers to a tenth
+const TUCKED: f64 = 7.5;     // a chair may stand this far under a table's or a desk's top
+
+#[derive(Clone, Copy)]
+pub struct Trouble {
+    pub code: u8,
+    pub other: usize, // IN_PIECE: the other one's place in the list
+}
+
+fn hung(kind: u8) -> bool {
+    kind == PICTURE || kind == MIRROR
+}
+
+// Are two pieces of one storey in each other? A rug lies under what stands on it, but not under another rug.
+fn overlap(p: &Piece, q: &Piece) -> bool {
+    if (p.kind == RUG) != (q.kind == RUG) {
+        return false;
+    }
+    let (a, b) = (p.rect().grown(-SLACK), q.rect());
+    if !(a.hits(&b) && p.base < q.top() - 0.4 && q.base < p.top() - 0.4) {
+        return false;
+    }
+    let chair = (p.kind == CHAIR && (q.kind == TABLE || q.kind == DESK)) || (q.kind == CHAIR && (p.kind == TABLE || p.kind == DESK));
+    !chair || (a.x1.min(b.x1) - a.x0.max(b.x0)).min(a.y1.min(b.y1) - a.y0.max(b.y0)) > TUCKED
+}
+
+// The walking test of one room: does every door still reach every other one and the stairs, with `open` the points a body can be at?
+fn reaches(room: &Room, open: &Vec<bool>) -> bool {
+    for first in 0..room.goals.len() {
+        if room.group[first] != first {
+            continue;
+        }
+        let seen = room.flood(open, &room.goals[first]);
+        for g in first..room.goals.len() {
+            if room.group[g] == first && !any_of(&seen, &room.goals[g]) {
+                return false;
+            }
+        }
+    }
+    true
+}
+
+// Takes from `open` what `q` takes from a body. (BODY, not the placer's BODY_TEST: what the placer let pass must pass here.)
+fn close(room: &Room, open: &mut Vec<bool>, q: &Piece) {
+    let r = q.rect();
+    let near = room.points_in(&r.grown(BODY), open);
+    for m in 0..near.len() {
+        let (x, y) = room.point(near[m] % room.nx, near[m] / room.nx);
+        if r.dist2(x, y) < BODY * BODY {
+            open[near[m]] = false;
+        }
+    }
+}
+
+// Does `p` shut a way: in one of the rooms it reaches into, a door or the stairs that could be got to without it, or could not even
+// if it were alone there?
+fn cuts_off(st: &Storey, plan: &HousePlan, k: usize, pieces: &Vec<Piece>, me: usize, p: &Piece) -> bool {
+    let (cell_x, cell_y) = (st.w / (plan.cw as f64), st.d / (plan.ch as f64));
+    let reach = p.rect().grown(BODY);
+    for r in 0..plan.floors[k].rooms.len() {
+        let rects = &plan.floors[k].rooms[r].rects;
+        let mut near = false;
+        for n in 0..rects.len() {
+            let c = rects[n];
+            near = near || rect(c[0] * cell_x, c[1] * cell_y, (c[2] + 1.0) * cell_x, (c[3] + 1.0) * cell_y).hits(&reach);
+        }
+        if !near {
+            continue;
+        }
+        let room = new_room(st, plan, k, r, 0, 0);
+        let mut open = room.base.clone();
+        for n in 0..pieces.len() {
+            let q = pieces[n];
+            if n != me && q.floor == k && q.blocks && q.state != REMOVED {
+                close(&room, &mut open, &q);
+            }
+        }
+        let mut with = open.clone();
+        close(&room, &mut with, p);
+        if reaches(&room, &with) {
+            continue;
+        }
+        let mut alone = room.base.clone();
+        close(&room, &mut alone, p);
+        if reaches(&room, &open) || !reaches(&room, &alone) {
+            return true;
+        }
+    }
+    false
+}
+
+// What is wrong with piece `p` where it stands in a house `w` by `d` to this plan. `pieces`: the house's list after the edits, `me`
+// the place of `p` in it (a number past the end for one that is not in it); a removed piece is in nobody's way. `planned`, `over`
+// and `well` as for room_of: what the planner did not make (a public building, a tower, a hangar) is only looked at for the footprint, the stairs
+// and the other pieces. Well under a millisecond, so that a label may ask every frame.
+pub fn trouble(plan: &HousePlan, w: f64, d: f64, over: f64, planned: bool, well: bool, pieces: &Vec<Piece>, me: usize, p: Piece) -> Vec<Trouble> {
+    let mut out: Vec<Trouble> = Vec::new();
+    let k = p.floor;
+    let st = Storey { geo: floor_geo(plan, w, d, k), cells: cell_rooms(plan, k), w: w, d: d };
+    let r = p.rect().grown(-SLACK);
+    let (mut doorway, mut window) = (false, false);
+    for n in 0..st.geo.holes.len() {
+        if !planned {
+            break;
+        }
+        let h = &st.geo.holes[n];
+        if h.door {
+            // the gap itself, and a body's half on either side
+            let z = if h.along_x { rect(h.lo, h.t0 - BODY, h.hi, h.t1 + BODY) } else { rect(h.t0 - BODY, h.lo, h.t1 + BODY, h.hi) };
+            doorway = doorway || (p.kind != RUG && z.hits(&r));
+        } else {
+            window = window || (p.top() >= LOW && window_zone(h).hits(&r));
+        }
+    }
+    // (a doorway is a gap in a wall: one of the two is said)
+    let outside = r.x0 < OUTER_T - over || r.y0 < OUTER_T - over || r.x1 > w + over - OUTER_T || r.y1 > d + over - OUTER_T;
+    let mut walled = outside;
+    for n in 0..st.geo.walls.len() {
+        walled = walled || (planned && st.geo.walls[n].r.hits(&r));
+    }
+    if walled && !doorway {
+        out.push(Trouble { code: IN_WALL, other: 0 });
+    }
+    let mut stairs = false;
+    for n in 0..st.geo.stairs.len() {
+        stairs = stairs || (!well && st.geo.stairs[n].r.hits(&r));
+    }
+    if stairs {
+        out.push(Trouble { code: ON_STAIRS, other: 0 });
+    }
+    for n in 0..pieces.len() {
+        let q = pieces[n];
+        if n == me || q.floor != k || q.state == REMOVED {
+            continue;
+        }
+        if overlap(&p, &q) {
+            out.push(Trouble { code: IN_PIECE, other: n });
+            break;
+        }
+    }
+    if doorway {
+        out.push(Trouble { code: IN_DOORWAY, other: 0 });
+    }
+    if window {
+        out.push(Trouble { code: AT_WINDOW, other: 0 });
+    }
+    let mut under = false;
+    for n in 0..pieces.len() {
+        under = under || (n != me && pieces[n].state != REMOVED && stands_on(&p, &pieces[n]));
+    }
+    if p.kind == TABLE_LAMP && p.base > 0.5 && !under {
+        out.push(Trouble { code: IN_AIR, other: 0 });
+    }
+    if planned && hung(p.kind) {
+        // just behind its back, across its width
+        let (fx, fy) = front_of(p.turn);
+        let (half_w, half_d) = if p.turn % 2 == 0 { (p.hx, p.hy) } else { (p.hy, p.hx) };
+        let mut backed = true;
+        for side in [-1.0, 0.0, 1.0] {
+            let u = side * (half_w - 3.0);
+            let (x, y) = (p.x - fx * (half_d + 2.0) + fy * u, p.y - fy * (half_d + 2.0) - fx * u);
+            let mut hit = false;
+            for n in 0..st.geo.walls.len() {
+                hit = hit || st.geo.walls[n].r.has(x, y);
+            }
+            backed = backed && hit;
+        }
+        if !backed {
+            out.push(Trouble { code: NO_WALL, other: 0 });
+        }
+    }
+    if planned && p.top() > CEILING + SLACK {
+        out.push(Trouble { code: TOO_HIGH, other: 0 });
+    }
+    if planned && p.blocks && cuts_off(&st, plan, k, pieces, me, &p) {
+        out.push(Trouble { code: NO_WAY, other: 0 });
+    }
+    out
 }

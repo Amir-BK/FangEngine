@@ -1,7 +1,7 @@
 #!/bin/bash
 # The world's edit files: world/editcheck's self-check and its report on world/editcheck/start.txt (no warning), built with rustc,
 # Rattle and Rattle -O3: all pass, and print the same text.
-# Usage (Linux; from Git Bash through tools/wsl.sh): bash tools/check-edits.sh     about 40 s
+# Usage (Linux; from Git Bash through tools/wsl.sh): bash tools/check-edits.sh     about 70 s
 #   The outputs are left in build/edits-{rustc,rattle,o3}.txt.
 [ "$1" = "--help" ] && { sed -n '2,5p' "$0"; exit 0; }
 cd "$(dirname "$0")/.."

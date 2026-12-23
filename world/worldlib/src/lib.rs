@@ -18,6 +18,7 @@ pub mod doors;
 pub mod drivetrain;
 pub mod editfile;
 pub mod editor;
+mod editor_rooms;
 pub mod eztree;
 pub mod fardetail;
 pub mod farforest;
@@ -34,6 +35,7 @@ pub mod groundcover;
 pub mod grove; // the tall branching trees (Pal::forest)
 pub mod housechange; // which houses a change of the edits touched
 pub mod housewalk;
+pub mod indoors;
 pub mod interior;
 pub mod nightlights;
 pub mod obstacle;
@@ -45,6 +47,7 @@ mod waterpoints;
 pub mod people; // the dressed figures of the richer look
 pub mod pointed;
 pub mod pointer;
+mod pointer_rooms;
 pub mod ragdoll;
 pub mod rigdata;
 pub mod scatter;

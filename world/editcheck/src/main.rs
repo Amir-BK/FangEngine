@@ -1,6 +1,7 @@
 // editcheck - the tool and the self-check of the world's edit files (worldgen::edits, docs/design/edits.md). Headless.
 //   editcheck check FILE                          what each edit of a file does: warnings for what takes nothing or lands badly
 //   editcheck things SEED grid|organic X Y R      what can be removed there, nearest first
+//   editcheck things SEED grid|organic X Y R rooms    the rooms of the houses there: corners, doors, windows and furniture
 //   editcheck                                     the self-check: PASS and FAIL lines, "ALL PASS" last
 //   editcheck times                               what a console command costs with the listings kept and without, and a context with
 //                                                 placed houses near
@@ -10,7 +11,11 @@ mod byhand;
 mod cars;
 mod console;
 mod dressing;
+mod furniture;
+mod handroom;
 mod houses;
+mod indoor;
+mod inroom;
 mod kept;
 mod live;
 mod parser;
@@ -23,7 +28,7 @@ mod things;
 mod trees;
 
 fn usage() {
-    eprintln!("usage: editcheck [check FILE | things SEED grid|organic X Y R | times] [relief]");
+    eprintln!("usage: editcheck [check FILE | things SEED grid|organic X Y R [rooms] | times] [relief]");
     std::process::exit(2);
 }
 
@@ -56,11 +61,16 @@ fn main() {
         std::process::exit(report::check(&args[1], relief));
     }
     if args.len() == 6 && args[0] == "things" {
-        std::process::exit(report::things(&args[1..], relief));
+        std::process::exit(report::things(&args[1..], relief, false));
+    }
+    if args.len() == 7 && args[0] == "things" && args[6] == "rooms" {
+        std::process::exit(report::things(&args[1..6], relief, true));
     }
     if args.len() == 1 && args[0] == "times" {
         kept::times();
         placed::times();
+        inroom::times();
+        handroom::times();
         return;
     }
     if args.len() != 0 {
@@ -77,6 +87,9 @@ fn main() {
     pointer::run(&mut t);
     houses::run(&mut t);
     byhand::run(&mut t);
+    furniture::run(&mut t);
+    inroom::run(&mut t);
+    handroom::run(&mut t);
     if t.failed == 0 {
         println!("ALL PASS ({} checks)", t.passed);
     } else {

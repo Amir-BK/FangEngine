@@ -12,7 +12,7 @@ use fang::host::Host;
 use fang::math::{Quat, Vec3, PI};
 use fang::render::Renderer;
 use worldgen::furnish::{
-    floor_geo, furnish, kind_name, Piece, Rect, KINDS,
+    floor_geo, furnish, kind_name, Piece, Rect, KINDS, OF_SEED,
 };
 use worldgen::houseplan::{ROOM_BATHROOM, ROOM_BEDROOM, ROOM_KITCHEN, ROOM_LIVING};
 use worldgen::houseplanner::house_plan;
@@ -160,7 +160,7 @@ fn draw_row(b: &mut Batch, pal: &Pal, house: u32) -> (f64, f64) {
         let (w, d, h, base) = sizes(kind as u8);
         let x = (kind % per_row) as f64 * 90.0 + 45.0;
         let y = (kind / per_row) as f64 * 100.0 + 50.0;
-        let p = Piece { kind: kind as u8, floor: 0, room: 0, x: x, y: y, hx: w * 0.5, hy: d * 0.5, base: base, height: h, turn: 0, blocks: true, house: house, tint: house.wrapping_mul(31).wrapping_add(kind as u32) };
+        let p = Piece { kind: kind as u8, floor: 0, room: 0, x: x, y: y, hx: w * 0.5, hy: d * 0.5, base: base, height: h, turn: 0, blocks: true, house: house, tint: house.wrapping_mul(31).wrapping_add(kind as u32), state: OF_SEED };
         add_piece(b, &p, &Place::flat(), pal);
     }
     let w = per_row as f64 * 90.0;

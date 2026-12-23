@@ -121,7 +121,7 @@ fn put(g: &mut Game, spec: &HouseSpec, a: f64, f: f64, yaw: f32) {
 }
 
 // The slot of the plan of an open house, if it is open and furnished.
-fn open_house(g: &Game, spec: &HouseSpec) -> Option<usize> {
+pub(crate) fn open_house(g: &Game, spec: &HouseSpec) -> Option<usize> {
     for i in 0..g.world.slots.len() {
         let chunk = &g.world.slots[i];
         if !chunk.live {
@@ -259,7 +259,7 @@ fn walk(g: &mut Game, spec: &HouseSpec, way: &Vec<(f64, f64)>) -> bool {
 }
 
 // Stacks of one search's window, in words.
-fn window(g: &Game) -> String {
+pub(crate) fn window(g: &Game) -> String {
     let mut out = String::new();
     if let Some(k) = &survival(g).loot.container {
         out.push_str(k.title);
@@ -318,7 +318,7 @@ pub fn stand_before_stock(g: &mut Game) -> bool {
 }
 
 // Faces a piece from in front of it; true if E would search it.
-fn face(g: &mut Game, spec: &HouseSpec, p: &Piece) -> bool {
+pub(crate) fn face(g: &mut Game, spec: &HouseSpec, p: &Piece) -> bool {
     let (a, f, yaw) = before(spec, p);
     put(g, spec, a, f, yaw);
     let want = format!("Search {}", loot::container_name(p.kind));
@@ -326,7 +326,7 @@ fn face(g: &mut Game, spec: &HouseSpec, p: &Piece) -> bool {
 }
 
 // Searches what E would act on and waits for it. The frames it took.
-fn search(g: &mut Game) -> u32 {
+pub(crate) fn search(g: &mut Game) -> u32 {
     press_e(g);
     let mut n = 0;
     while survival(g).search_progress().is_some() && n < 8 * SECOND {
