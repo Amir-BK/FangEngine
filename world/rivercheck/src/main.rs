@@ -5,11 +5,14 @@
 //   rivercheck time [seed]                    the cost of a fresh network, of fresh regions, of cached queries and of single steps
 //   rivercheck map seed out.png [half]        a map of the network round the spawn (half: half the side in world units, default 64000)
 //   rivercheck fit [seed [island]]            how our ground, or the island's, stands against the water levels of the network
+//   rivercheck isle seed out.png              a map of an island's own rivers (worldgen::islerivers) with their widths
+//   rivercheck islecheck [seed ...]           checks those rivers on six seeds, or the named ones (tools/check-islerivers.sh)
 
 use std::io::{Read, Write};
 use std::time::Instant;
 
 use worldgen::hash::Seed;
+use worldgen::islerivers::{self, IsleRivers, Seg};
 use worldgen::rivers::{class_name, Rivers, BROOK, OMT, REGION, VALLEY_HALF, WIDTH};
 use worldgen::rivers_levels::{lake_kind_name, EndLake, RiverLake};
 use worldgen::rivers_query::{Hit, Line};
@@ -1041,61 +1044,361 @@ fn map(seed: &str, path: &str, half: f64) {
     println!("  {} tree-end lakes, {} lakes on rivers, {} road crossings, regions {}..{}", lakes[0], lakes[1], crossings, lo, hi);
 }
 
-// The rivers of the island of a seed, from its own ground (worldgen::islerivers).
-fn isle(seed: &str, path: &str) {
+// The island of a seed as the game has it with rivers.
+fn island_seed(seed: &str) -> Seed {
     let mut seed = Seed::new(seed);
     seed.island = worldgen::island::DEFAULT_RADIUS;
     seed.relief = true;
-    seed.civic = true;
-    let mut cache = Cache::new();
+    seed.rivers = true;
+    seed
+}
+
+// A picture of the island's rivers (worldgen::islerivers): the courses with their widths, the ground, the lakes and the dry ground.
+fn isle(seed: &str, path: &str) {
+    let seed = island_seed(seed);
     let t0 = Instant::now();
-    let g = worldgen::islerivers::drain(&seed, &mut cache);
+    let net = IsleRivers::build(&seed, false, true);
     let took = t0.elapsed().as_secs_f64();
-    let mut pic = Picture { w: 2 * g.n, h: 2 * g.n, px: vec![0u8; g.n * g.n * 12], x0: 0.0, y0: 0.0, scale: 0.5 };
-    for k in 0..(g.n * g.n) {
-        let c = if g.h[k] < 0.0 || g.flag[k] & 4 != 0 {
-            [40u8, 72, 120]
-        } else {
-            let t = (g.h[k] as f64 / 4500.0).min(1.0);
-            let dry = if g.flag[k] & 1 != 0 { 40.0 } else { 0.0 };
-            [(120.0 + 110.0 * t + dry) as u8, (160.0 + 60.0 * t - dry) as u8, (100.0 + 100.0 * t) as u8]
-        };
-        for q in 0..4 {
-            pic.put((2 * (k % g.n) + q % 2) as i64, (2 * (k / g.n) + q / 2) as i64, c);
+    let size = 1600usize;
+    let half = seed.island as f64 + 5000.0;
+    let mut pic = Picture { w: size, h: size, px: vec![0u8; size * size * 3], x0: -half, y0: -half, scale: 2.0 * half / (size as f64) };
+    for y in 0..size {
+        for x in 0..size {
+            let wx = pic.x0 + ((x as f64) + 0.5) * pic.scale;
+            let wy = pic.y0 + ((y as f64) + 0.5) * pic.scale;
+            let h = net.land(&seed, wx, wy);
+            let mut dry = 0.0;
+            for i in 0..net.dry.len() {
+                if net.dry[i].distance(wx, wy) < 0.0 {
+                    dry = 40.0;
+                }
+            }
+            let c = if h < 0.0 || islerivers::in_lake(&net.lakes, wx, wy) && h < 1.0 {
+                [40u8, 72, 120]
+            } else {
+                let t = (h / 4500.0).min(1.0);
+                [(120.0 + 110.0 * t + dry) as u8, (160.0 + 60.0 * t - dry) as u8, (100.0 + 100.0 * t) as u8]
+            };
+            pic.put(x as i64, y as i64, c);
         }
     }
-    let lev = worldgen::islerivers::levels(&g);
-    let mut cuts: Vec<f64> = Vec::new();
-    let mut mouths = 0;
-    let mut low = 0;
-    let mut length = [0.0f64; 3];
-    for q in 0..g.order.len() {
-        let k = g.order[q] as usize;
-        let d = g.down[k] as usize;
-        let km2 = (g.rain[k] as f64) * 0.0009;
-        if lev[k] > 1.0e8 {
-            continue;
+    let colours: [[u8; 3]; 3] = [[60, 150, 225], [25, 95, 205], [10, 45, 140]];
+    for k in 0..net.segs.len() {
+        let s = net.segs[k];
+        let c = colours[islerivers::class_of((s.ha + s.hb) * 0.5) as usize];
+        pic.line(s.a[0], s.a[1], s.b[0], s.b[1], s.ha + s.hb, 2.0, c);
+    }
+    std::fs::write(path, png(&pic)).unwrap();
+    println!("{}: {} x {} pixels, {:.0} units a pixel, {} segments, {:.2} s; dry ground is reddish, the start in the middle", path, size, size, pic.scale, net.segs.len(), took);
+}
+
+// ---- islecheck ----
+
+struct Report {
+    bad: u32,
+}
+
+impl Report {
+    fn say(&mut self, ok: bool, what: &str, detail: String) {
+        if !ok {
+            self.bad += 1;
         }
-        let c = if km2 < 6.0 { 0 } else if km2 < 15.0 { 1 } else { 2 };
-        let a = ((k % g.n) as f64 + 0.5, (k / g.n) as f64 + 0.5);
-        let b = ((d % g.n) as f64 + 0.5, (d / g.n) as f64 + 0.5);
-        pic.line(a.0, a.1, b.0, b.1, 0.0, [2.0, 3.0, 5.0][c], [[60, 150, 225], [25, 95, 205], [10, 45, 140]][c]);
-        length[c] += ((a.0 - b.0) * (a.0 - b.0) + (a.1 - b.1) * (a.1 - b.1)).sqrt() * 0.03;
-        if g.flag[k] & 4 == 0 {
-            cuts.push((g.h[k] - lev[k]) as f64);
-            if lev[k] <= -1.5 {
+        println!("{} {}: {}", if ok { "PASS" } else { "FAIL" }, what, detail);
+    }
+}
+
+fn len2(a: [f64; 2], b: [f64; 2]) -> f64 {
+    ((b[0] - a[0]) * (b[0] - a[0]) + (b[1] - a[1]) * (b[1] - a[1])).sqrt()
+}
+
+// The distance from p to the segment a..b.
+fn off_line(p: [f64; 2], a: [f64; 2], b: [f64; 2]) -> f64 {
+    let vx = b[0] - a[0];
+    let vy = b[1] - a[1];
+    let l2 = vx * vx + vy * vy;
+    let mut t = 0.0;
+    if l2 != 0.0 {
+        t = (((p[0] - a[0]) * vx + (p[1] - a[1]) * vy) / l2).max(0.0).min(1.0);
+    }
+    len2(p, [a[0] + t * vx, a[1] + t * vy])
+}
+
+const STRAIGHT_OFF: f64 = 50.0; // a run is straight while no point of it is farther than this from its chord (1.5 m)
+const STRAIGHT_MOST: f64 = 3000.0;
+
+// The longest straight run of course downstream of a segment, outside lakes.
+fn straight_from(segs: &Vec<Seg>, first: usize) -> f64 {
+    let a = segs[first].a;
+    let mut pts: Vec<[f64; 2]> = Vec::new();
+    let mut run = 0.0;
+    let mut longest = 0.0;
+    let mut k = first;
+    loop {
+        let s = segs[k];
+        if s.lake {
+            break;
+        }
+        pts.push(s.b);
+        run += len2(s.a, s.b);
+        let mut straight = true;
+        for i in 0..pts.len() {
+            straight = straight && off_line(pts[i], a, s.b) <= STRAIGHT_OFF;
+        }
+        if !straight {
+            break;
+        }
+        longest = run;
+        if s.down == islerivers::NONE {
+            break;
+        }
+        k = s.down as usize;
+    }
+    longest
+}
+
+// The network of one seed, checked. The text is the same from every compiler but for the lines that begin with "time".
+fn islecheck_seed(name: &str, r: &mut Report) {
+    let seed = island_seed(name);
+    let t0 = Instant::now();
+    let net = IsleRivers::build(&seed, false, true);
+    let took = t0.elapsed().as_secs_f64();
+    let n = net.segs.len();
+    println!("== {}: {} segments, {} lakes, {} pieces of dry ground", name, n, net.lakes.len(), net.dry.len());
+    println!("time {}: {:.2} s", name, took);
+    let mut hash = 0xcbf2_9ce4_8422_2325u64;
+    let mut km = [0.0f64; 3];
+    let mut mouths = 0;
+    let mut fed = vec![false; n]; // something leads into it
+    let (mut rises, mut ends, mut narrows, mut breaks) = (0, 0, 0, 0);
+    let (mut shortest, mut longest) = (1.0e9f64, 0.0f64);
+    let (mut rapids, mut steepest) = (0, 0.0f64);
+    for k in 0..n {
+        let s = net.segs[k];
+        let v = [s.a[0], s.a[1], s.b[0], s.b[1], s.ha, s.hb, s.la, s.lb];
+        for i in 0..8 {
+            hash = (hash ^ v[i].to_bits()).wrapping_mul(0x100_0000_01b3);
+        }
+        hash = (hash ^ (s.down as u64)).wrapping_mul(0x100_0000_01b3);
+        let l = len2(s.a, s.b);
+        shortest = shortest.min(l);
+        longest = longest.max(l);
+        km[islerivers::class_of((s.ha + s.hb) * 0.5) as usize] += l * 0.03 / 1000.0;
+        if s.lb > s.la {
+            rises += 1;
+        }
+        if s.hb < s.ha {
+            narrows += 1;
+        }
+        if s.la - s.lb > islerivers::STEEPEST * l + 1.0e-9 {
+            rapids += 1;
+        }
+        steepest = steepest.max((s.la - s.lb) / l.max(1.0));
+        if s.down == islerivers::NONE {
+            if net.land(&seed, s.b[0], s.b[1]) < 0.0 {
+                mouths += 1;
+            } else if !islerivers::in_lake(&net.lakes, s.b[0], s.b[1]) {
+                ends += 1;
+            }
+        } else {
+            let d = net.segs[s.down as usize];
+            fed[s.down as usize] = true;
+            if d.a[0] != s.b[0] || d.a[1] != s.b[1] || d.la != s.lb || d.ha != s.hb {
+                breaks += 1;
+            }
+        }
+    }
+    // the levels against the land: at the points of the course outside the lakes, across the whole width
+    let mut cuts: Vec<f64> = Vec::new();
+    let (mut deep, mut above, mut low) = (0, 0, 0);
+    let mut highest = 0.0f64;
+    for k in 0..n {
+        let s = net.segs[k];
+        let l = len2(s.a, s.b).max(1.0);
+        let (nx, ny) = (-(s.b[1] - s.a[1]) / l, (s.b[0] - s.a[0]) / l);
+        for e in 0..3 {
+            let f = (e as f64) * 0.5;
+            let p = [s.a[0] + (s.b[0] - s.a[0]) * f, s.a[1] + (s.b[1] - s.a[1]) * f];
+            let level = s.la + (s.lb - s.la) * f;
+            let half = s.ha + (s.hb - s.ha) * f;
+            for side in 0..3 {
+                let off = ((side as f64) - 1.0) * half;
+                let h = net.land(&seed, p[0] + nx * off, p[1] + ny * off);
+                // in the sea there is no bank
+                if h >= 0.0 && level > h && level > islerivers::WATER {
+                    above += 1;
+                    highest = highest.max(level - h);
+                }
+            }
+        }
+        // every point once: the start of each segment, and the end of one that ends at a lake
+        for e in 0..2 {
+            let p = if e == 0 { s.a } else { s.b };
+            let h = net.land(&seed, p[0], p[1]);
+            if (e == 1 && s.down != islerivers::NONE) || h < 0.0 || islerivers::in_lake(&net.lakes, p[0], p[1]) {
+                continue;
+            }
+            let level = if e == 0 { s.la } else { s.lb };
+            cuts.push(h - level);
+            if h - level > islerivers::DEEPEST + 1.0e-6 {
+                deep += 1;
+            }
+            if level <= islerivers::WATER {
                 low += 1;
             }
         }
-        if g.h[d] < 0.0 {
-            mouths += 1;
+    }
+    cuts.sort_by(|a, b| a.partial_cmp(b).unwrap());
+    let m = cuts.len().max(1);
+    let (p50, p98, max) = if cuts.len() > 0 { (cuts[m / 2], cuts[m * 49 / 50], cuts[m - 1]) } else { (0.0, 0.0, 0.0) };
+    // the dry ground, every 50 units along both edges and the middle
+    let mut wet = 0;
+    let mut nearest = 1.0e9f64;
+    for k in 0..n {
+        let s = net.segs[k];
+        let pieces = (len2(s.a, s.b) / 50.0).ceil().max(1.0) as usize;
+        for q in 0..(pieces + 1) {
+            let f = (q as f64) / (pieces as f64);
+            let p = [s.a[0] + (s.b[0] - s.a[0]) * f, s.a[1] + (s.b[1] - s.a[1]) * f];
+            for i in 0..net.dry.len() {
+                let d = net.dry[i].distance(p[0], p[1]) - (s.ha + (s.hb - s.ha) * f);
+                nearest = nearest.min(d);
+                if d < 0.0 {
+                    wet += 1;
+                }
+            }
         }
     }
-    std::fs::write(path, png(&pic)).unwrap();
-    println!("{} x {} cells, {} land, {:.2} s; {} mouths; km: streams {:.1}, rivers {:.1}, wide {:.1}", g.n, g.n, g.order.len(), took, mouths, length[0], length[1], length[2]);
-    cuts.sort_by(|a, b| a.partial_cmp(b).unwrap());
-    let m = cuts.len();
-    println!("land less water level: p5 {:.0}, median {:.0}, p75 {:.0}, p90 {:.0}, p98 {:.0}, highest {:.0}; {:.0} % at the height of the sea", cuts[m / 20], cuts[m / 2], cuts[m * 3 / 4], cuts[m * 9 / 10], cuts[m * 49 / 50], cuts[m - 1], 100.0 * (low as f64) / (m as f64));
+    // crossings, every pair
+    let mut crossed = 0;
+    for k in 0..n {
+        let s = net.segs[k];
+        for j in (k + 1)..n {
+            let o = net.segs[j];
+            if (s.a[0] - o.a[0]).abs() < 2000.0 && (s.a[1] - o.a[1]).abs() < 2000.0 && islerivers::crosses(s.a, s.b, o.a, o.b) {
+                crossed += 1;
+            }
+        }
+    }
+    let mut straight = 0.0f64;
+    for k in 0..n {
+        straight = straight.max(straight_from(&net.segs, k));
+    }
+    // `at` against a search of everything `near` gives, at points on and beside the courses, and chunks of the index against a full search
+    let (mut differ, mut missed, mut jumps) = (0, 0, 0);
+    let mut list = Vec::new();
+    let mut k = 0;
+    while k < n {
+        let s = net.segs[k];
+        for q in 0..5 {
+            let off = [0.0, 90.0, -350.0, 900.0, -1700.0][q];
+            let l = len2(s.a, s.b).max(1.0);
+            let p = [s.a[0] - (s.b[1] - s.a[1]) / l * off, s.a[1] + (s.b[0] - s.a[0]) / l * off];
+            let cx = (p[0] / islerivers::CELL).floor() as i32;
+            let cy = (p[1] / islerivers::CELL).floor() as i32;
+            net.near(cx, cy, islerivers::VALLEY, &mut list);
+            let mut best = islerivers::VALLEY;
+            let mut found = false;
+            for i in 0..list.len() {
+                let o = net.segs[list[i] as usize];
+                let vx = o.b[0] - o.a[0];
+                let vy = o.b[1] - o.a[1];
+                let t = (((p[0] - o.a[0]) * vx + (p[1] - o.a[1]) * vy) / (vx * vx + vy * vy).max(1.0e-9)).max(0.0).min(1.0);
+                let d = len2(p, [o.a[0] + t * vx, o.a[1] + t * vy]) - (o.ha + (o.hb - o.ha) * t);
+                if d <= best {
+                    best = d;
+                    found = true;
+                }
+            }
+            match net.at(p[0], p[1]) {
+                Some(h) => {
+                    if !found || (h.dist - h.half - best).abs() > 1.0e-6 {
+                        differ += 1;
+                    }
+                }
+                None => {
+                    if found {
+                        differ += 1;
+                    }
+                }
+            }
+        }
+        // the level along the course and over the joint: no jumps on the centreline
+        match net.at(s.b[0], s.b[1]) {
+            Some(h) => {
+                if (h.level - s.lb).abs() > 1.0 && h.dist < 1.0 && s.down != islerivers::NONE {
+                    jumps += 1;
+                }
+            }
+            None => jumps += 1,
+        }
+        // every segment within reach of its own chunk is in that chunk's list
+        let cx = (s.a[0] / islerivers::CELL).floor() as i32 + (k % 3) as i32 - 1;
+        let cy = (s.a[1] / islerivers::CELL).floor() as i32 + (k / 3 % 3) as i32 - 1;
+        let reach = if k % 2 == 0 { islerivers::VALLEY } else { 2600.0 };
+        net.near(cx, cy, reach, &mut list);
+        let (x0, y0) = (cx as f64 * islerivers::CELL, cy as f64 * islerivers::CELL);
+        for j in 0..n {
+            let o = net.segs[j];
+            let half = o.ha.min(o.hb);
+            let mut inside = false;
+            for q in 0..9 {
+                let f = (q as f64) / 8.0;
+                let p = [o.a[0] + (o.b[0] - o.a[0]) * f, o.a[1] + (o.b[1] - o.a[1]) * f];
+                let dx = (x0 - p[0]).max(p[0] - x0 - islerivers::CELL).max(0.0);
+                let dy = (y0 - p[1]).max(p[1] - y0 - islerivers::CELL).max(0.0);
+                inside = inside || (dx * dx + dy * dy).sqrt() <= half + reach;
+            }
+            if inside && !list.contains(&(j as u32)) {
+                missed += 1;
+            }
+        }
+        k += 7;
+    }
+    let total = km[0] + km[1] + km[2];
+    let mut sources = 0;
+    for k in 0..n {
+        if !fed[k] {
+            sources += 1;
+        }
+    }
+    println!("     km: streams {:.1}, rivers {:.1}, wide {:.1}, together {:.1}; {} sources, {} mouths; segment lengths {:.0} to {:.0}", km[0], km[1], km[2], total, sources, mouths, shortest, longest);
+    println!("     cut under the land: median {:.0}, p98 {:.0}, highest {:.0}; {:.0} % at the height of the sea", p50, p98, max, 100.0 * (low as f64) / (m as f64));
+    println!("     steeper than 0.35: {} segments, steepest {:.2}; nearest dry ground to water {:.0}; hash {:016x}", rapids, steepest, nearest, hash);
+    r.say(rises == 0, "levels never rise downstream", format!("{} segments rise", rises));
+    r.say(deep == 0, "cut at most DEEPEST outside lakes", format!("{} points deeper", deep));
+    r.say(above == 0, "land at the banks not below the water", format!("{} places, the worst by {:.0}", above, highest));
+    r.say(ends == 0, "ends only at sea, lake or junction", format!("{} ends on dry land", ends));
+    r.say(breaks == 0, "segments join exactly", format!("{} joints differ", breaks));
+    r.say(crossed == 0, "no crossings", format!("{} crossings", crossed));
+    r.say(wet == 0, "off dry ground", format!("{} samples in it", wet));
+    r.say(narrows == 0, "widths never shrink downstream", format!("{} segments narrow", narrows));
+    r.say(differ == 0 && jumps == 0, "at agrees with near", format!("{} points differ, {} joints jump", differ, jumps));
+    r.say(missed == 0, "near misses nothing", format!("{} segments missed", missed));
+    r.say(straight <= STRAIGHT_MOST, "no long straight run", format!("longest {:.0} within {:.0} of its chord", straight, STRAIGHT_OFF));
+    r.say(total >= 50.0 && total <= 200.0, "length 50 to 200 km", format!("{:.1} km", total));
+    r.say(mouths >= 10, "at least 10 mouths", format!("{}", mouths));
+    // generous: the Rattle dev build is several times slower, and other work runs on the machine
+    r.say(took < 30.0, "time", "under 30 s".to_string());
+}
+
+fn islecheck(seeds: &[String]) {
+    let mut r = Report { bad: 0 };
+    let usual = ["dead-signal", "ashfall", "mirelands", "hollow-creek", "northwind", "salt-and-iron"];
+    if seeds.len() == 0 {
+        for i in 0..usual.len() {
+            islecheck_seed(usual[i], &mut r);
+        }
+    } else {
+        for i in 0..seeds.len() {
+            islecheck_seed(seeds[i].as_str(), &mut r);
+        }
+    }
+    if r.bad == 0 {
+        println!("ALL PASS");
+    } else {
+        println!("{} FAILED", r.bad);
+        std::process::exit(1);
+    }
 }
 
 fn main() {
@@ -1107,12 +1410,14 @@ fn main() {
         time(if args.len() > 2 { args[2].as_str() } else { "dead-signal" });
     } else if mode == "fit" {
         fit(if args.len() > 2 { args[2].as_str() } else { "dead-signal" }, args.len() > 3 && args[3] == "island");
+    } else if mode == "islecheck" {
+        islecheck(&args[2..]);
     } else if mode == "isle" && args.len() > 3 {
         isle(args[2].as_str(), args[3].as_str());
     } else if mode == "map" && args.len() > 3 {
         map(args[2].as_str(), args[3].as_str(), if args.len() > 4 { args[4].parse::<f64>().unwrap() } else { 64000.0 });
     } else {
-        eprintln!("usage: rivercheck dump | time [seed] | fit [seed [island]] | map seed out.png [half]");
+        eprintln!("usage: rivercheck dump | time [seed] | fit [seed [island]] | map seed out.png [half] | isle seed out.png | islecheck [seed ...]");
         std::process::exit(2);
     }
 }

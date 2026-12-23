@@ -340,6 +340,17 @@ impl Game {
         }
     }
 
+    // FANG_RIVERS=1: the rivers of the island (World::set_rivers). Call it once the world's island, mountains and town layout are chosen.
+    pub fn set_rivers(&mut self, on: bool) {
+        self.world.set_rivers(on);
+        let ccx = (self.cam.x / 1000.0).floor() as i32;
+        let ccy = (self.cam.y / 1000.0).floor() as i32;
+        self.world.stream(ccx, ccy, 3, 0);
+        if self.char_mode {
+            self.ch.ground(&self.world);
+        }
+    }
+
     // FANG_SURVIVAL=1: the survival game, with houses one can walk into, cars, and island mode on by default. The player is put on foot where the camera is.
     // Call it last, after the other switches.
     pub fn enable_survival(&mut self) {

@@ -151,11 +151,25 @@ pub struct Cache {
     // the levels of placed houses, found so far: [x, y, 1 with the public buildings, level]. Whoever changes what the ground is made
     // of (edits, seed, layout, airfields) empties it (world.rs).
     pub levels: Vec<[f64; 4]>,
+    pub isle: Option<crate::islerivers::IsleRivers>, // the rivers of an island (islerivers.rs), once `ready_isle` has made them
 }
 
 impl Cache {
     pub fn new() -> Cache {
-        Cache { sites: Vec::new(), given: Vec::new(), districts: Vec::new(), towns: TownCache::new(), lakes: LakeCache::new(), org: OrganicCache::new(), air: AirCache::new(), edits: Edits::none(), levels: Vec::new() }
+        Cache { sites: Vec::new(), given: Vec::new(), districts: Vec::new(), towns: TownCache::new(), lakes: LakeCache::new(), org: OrganicCache::new(), air: AirCache::new(), edits: Edits::none(), levels: Vec::new(), isle: None }
+    }
+
+    // Makes the island's rivers, if the seed has them and they are not there yet: a second or so, so hosts ask while the world loads.
+    pub fn ready_isle(&mut self, seed: &Seed) {
+        if !(seed.rivers && seed.island > 0 && seed.relief) {
+            return;
+        }
+        if let Some(r) = &self.isle {
+            if r.sh == seed.sh && r.island == seed.island && r.organic == self.towns.organic && r.air == self.air.on {
+                return;
+            }
+        }
+        self.isle = Some(crate::islerivers::IsleRivers::build(seed, self.towns.organic, self.air.on));
     }
 }
 
