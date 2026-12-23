@@ -104,7 +104,7 @@ fn input(keys: u64) -> Input {
 }
 
 // `aircheck relief` runs everything with the mountain layer on (worldgen::relief); no argument: the world as it was.
-// `aircheck relief forest`: among the tall branching trees of FANG_VK_FOREST=1 (worldlib's grove.rs) as well.
+// `aircheck relief forest`: among the tall branching trees of the richer look (worldlib's grove.rs) as well.
 fn relief_on() -> bool {
     said("relief")
 }

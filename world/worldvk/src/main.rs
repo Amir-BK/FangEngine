@@ -53,6 +53,7 @@ use fang::host::{Host, Input, BUTTON_LEFT, KEY_ESCAPE, KEY_O};
 use fang::math::{Mat4, Vec3};
 use fang::pad::Pad;
 use fang::render::CullView;
+use fangvk::typing;
 use fangvk::gpu::{Environment, Gpu, GpuOptions, MeshId, WindowTarget};
 use fang::math::{cos, sin, PI};
 use worldgen::colour::mix3;
@@ -75,6 +76,8 @@ mod plants;
 mod pointerdraw; // edit mode: the thing in the hand, the frame round the one aimed at, the words
 mod screen; // the clean overlay of the richer look
 mod sound; // what is heard (FANG_VK_SOUND=1)
+mod report; // F8: what is wrong, said from inside the session (FANG_REPORT)
+mod tape; // a session written down and played again (FANG_TAPE, FANG_TAPE_PLAY)
 mod held; // survival: what is drawn in the hand and on the ground
 mod survhud; // survival: its words on the screen
 mod survhud_draw;
@@ -636,7 +639,7 @@ struct Scene {
     figures: figures::Figures,
     range: u8,            // FANG_VK_RANGE: this frame shows distance, 1 in black, 2 in white (0: the usual picture)
     plants: Option<plants::PlantField>, // ground cover and leaf sprays (the richer look), made at the first frame
-    groves: Option<groves::Groves>,     // the branching trees (FANG_VK_FOREST=1 with the richer look), made at the first frame
+    groves: Option<groves::Groves>,     // the branching trees (with the richer look, unless FANG_VK_FOREST=0), made at the first frame
     day: daylight::Daylight,            // the time of day (the richer look)
     cloud_time: f64,      // seconds of game time (the sum of the frames' dt): the wind of the clouds (FANG_VK_CLOUDS)
     again: bool,          // the frame is being drawn once more: nothing is streamed, built or baked
@@ -1194,7 +1197,7 @@ fn new_game(host_streams: bool, settings: Option<&settings::Settings>) -> Game {
     };
     if look_on {
         game.world.set_rich(true); // the richer look: smooth ground and houses with eaves, framed windows and chimneys
-        game.world.set_forest(env_on("FANG_VK_FOREST")); // tall branching trees (groves.rs), docs/design/forest.md
+        game.world.set_forest(!env_off("FANG_VK_FOREST")); // tall branching trees (groves.rs, docs/design/forest.md); FANG_VK_FOREST=0: the small plain ones
         game.ch.set_rich(true); // ... and dressed figures
         game.onslaught.set_rich(true);
     }
@@ -1814,12 +1817,64 @@ struct WindowStats {
 }
 
 // a `poll` longer than this was a stall of the window system, not of a frame
+// The frame-rate line of the HUD, refreshed every quarter of a second, and what else draw_hud keeps between frames.
+struct Rates {
+    fps: u64,
+    avg_ms: f64,
+    worst_ms: f64,
+    fixed: bool, // the frame has a fixed size
+    items: Vec<HudText>,
+}
+
+// Everything over the picture of a frame.
+fn draw_hud(gpu: &mut Gpu, game: &Game, scene: &Scene, screen: &mut screen::Screen, console: &console::Console, rates: &mut Rates, menu: Option<(&menu::Menu, &settings::Settings)>) {
+    rates.items.clear();
+    // the HUD follows the frame's size: the same on-screen size of text in a bigger window (a fixed frame keeps the old rule)
+    let fw = gpu.width();
+    let fh = gpu.height();
+    let scale = if rates.fixed { (fw / 640).max(1) } else { window_hud_scale(fw, fh) };
+    game.hud_items(fw, fh, scale, gpu.stats.triangles as i32, &mut rates.items);
+    let mode = gpu.present_mode_name();
+    let short = match mode.split(' ').next() {
+        Some(m) => m.to_string(),
+        None => String::new(),
+    };
+    let mut x = push_label(&mut rates.items, 8 * scale, 76 * scale, scale, "FPS");
+    x = push_value(&mut rates.items, x, 76 * scale, scale, rates.fps as i32);
+    x = push_label(&mut rates.items, x + 6 * scale, 76 * scale, scale, "FRAME");
+    x = push_label(&mut rates.items, x, 76 * scale, scale, &format!("{} MS", tenths(rates.avg_ms)));
+    x = push_label(&mut rates.items, x + 6 * scale, 76 * scale, scale, "WORST");
+    x = push_label(&mut rates.items, x, 76 * scale, scale, &format!("{} MS", tenths(rates.worst_ms)));
+    push_label(&mut rates.items, x + 6 * scale, 76 * scale, scale, &short);
+    if hud_hidden() {
+        rates.items.clear();
+    } else if gpu.look_on() && (!screen.debug || screen.map.open) {
+        rates.items.clear(); // the richer look: the clean overlay, unless Tab asked for all of this (screen.rs)
+        screen.clean(gpu, game);
+    }
+    for it in rates.items.iter() {
+        gpu.hud_text(it.x, it.y, it.scale, it.color, &it.text);
+    }
+    if gpu.look_on() && !hud_hidden() && game.survival.is_none() {
+        scene.day.draw_label(gpu);
+    }
+    if !hud_hidden() {
+        let rich = gpu.look_on() && !screen.debug;
+        pointerdraw::hud(gpu, game, &scene.camera, rich, scale);
+    }
+    console.draw(gpu);
+    if let Some((m, s)) = menu {
+        m.draw(gpu, s);
+    }
+}
+
 const STALL_US: u64 = 50_000;
 const STEP_MEAN: usize = 12; // frames in the time step's mean
 
 #[derive(Clone, Copy, PartialEq)]
 enum SessionOutcome {
     Quit,
+    Different, // a tape was played (FANG_TAPE_PLAY) and the run was not the tape's
     ReturnToLauncher,
 }
 
@@ -1865,8 +1920,13 @@ fn apply_live_settings(
         }
     }
     gpu.set_vsync(s.vsync);
-    gpu.set_post_options(s.ao, s.bloom, s.grade);
     sound.set_volume(s.sound, s.volume_f32());
+    apply_game_settings(s, gpu, game, screen);
+}
+
+// Those of them that change the game or the picture: a tape that is played has them too.
+fn apply_game_settings(s: &settings::Settings, gpu: &mut Gpu, game: &mut Game, screen: &mut screen::Screen) {
+    gpu.set_post_options(s.ao, s.bloom, s.grade);
     game.mouse_sens = s.mouse_sens();
     game.world.radius = s.view_distance.max(world::R_MIN).min(game.world.rmax);
     screen.dash.enabled = s.dash;
@@ -2060,6 +2120,10 @@ impl Shell {
             Stage::Session(step) => match step(&mut self.window, &mut self.settings) {
                 None => return true,
                 Some(outcome) => {
+                    if outcome == SessionOutcome::Different {
+                        self.stage = Stage::Nothing;
+                        std::process::exit(1);
+                    }
                     if outcome == SessionOutcome::Quit && ends {
                         return false;
                     }
@@ -2135,6 +2199,15 @@ fn open_session(
     interactive: bool,
     save_path: Option<String>,
 ) -> SessionStep {
+    let mut play = tape::Player::from_env();
+    if let Some(line) = play.as_ref().and_then(|p| p.settings.clone()) {
+        let size = (settings.width, settings.height);
+        settings.read(&line);
+        settings.width = size.0;
+        settings.height = size.1;
+        settings.fullscreen = false;
+        settings.vsync = false;
+    }
     let vsync = settings.vsync;
     let max_frames = env_frames();
     let max_seconds: Option<f64> = match env_number("FANG_VK_SECONDS") {
@@ -2211,6 +2284,7 @@ fn open_session(
         Err(e) => fail("cannot start Vulkan with a window", e),
     };
     let mut game = new_game(true, Some(settings));
+    game.editor.sealed = play.is_some();
     game.mouse_sens = settings.mouse_sens();
     let mut scene = Scene::new(&game, Some(settings));
     if settings.from_launcher && !settings.time_preset_value().is_empty() && gpu.look_on() && game.survival.is_none() {
@@ -2223,7 +2297,6 @@ fn open_session(
     let mut sum_dx: i64 = 0;
     let mut sum_dy: i64 = 0;
     let mut sum_wheel: i64 = 0;
-    let mut items: Vec<HudText> = Vec::new();
     let mut screen = screen::Screen::new();
     screen.dash.enabled = settings.dash;
     screen.debug = settings.debug_hud;
@@ -2231,9 +2304,7 @@ fn open_session(
     let mut stats = WindowStats { frames: 0, stream_us: 0, built: 0, lag_sum: 0.0, lag_max: 0.0, lag_frames: 0, view_tris: 0, view_chunks: 0, build_max_us: 0, air_max_us: 0, filled_frames: 0, plain_sum: 0, plain_max: 0, sum_ms: 0.0, worst_ms: 0.0, poll: 0, game: 0, upload: 0, record: 0, hud: 0, wait: 0, submit: 0, acquire: 0, present: 0, triangles: 0, sim: 0, prepare: 0, pose: 0, fill: 0 };
 
     // the frame-rate line of the HUD, refreshed every quarter of a second
-    let mut hud_fps: u64 = 0;
-    let mut hud_avg_ms: f64 = 0.0;
-    let mut hud_worst_ms: f64 = 0.0;
+    let mut rates = Rates { fps: 0, avg_ms: 0.0, worst_ms: 0.0, fixed: explicit_size, items: Vec::new() };
     let mut hud_count: u64 = 0;
     let mut hud_sum_ms: f64 = 0.0;
     let mut hud_peak_ms: f64 = 0.0;
@@ -2262,6 +2333,8 @@ fn open_session(
     // mean (a hitch, another refresh rate) starts the mean again, so the game does not fall behind the clock.
     let mut step_ms: [f64; STEP_MEAN] = [16.0; STEP_MEAN];
     let mut step_at: usize = 0;
+    let mut reports = if play.is_some() { None } else { report::Reports::from_env() };
+    let mut record = if play.is_some() { None } else { report::recorder(&reports, &settings.line()) };
     // the clocks of the script and of FANG_VK_SECONDS start here, after the window, the device and the first chunks exist
     let run_start = Instant::now();
     let mut script_t0 = Instant::now();
@@ -2278,6 +2351,7 @@ fn open_session(
     let mut start_onslaught = settings.from_launcher && settings.mode == settings::GameMode::Onslaught;
     let mut console = console::Console::new();
     console.start(&mut game, &mut scene.day, gpu.look_on());
+    let mut muted_buttons: u8 = 0; // the same after a report
     if settings.from_launcher && settings.mode == settings::GameMode::Airlift {
         console.run_preset("heli;give mosin;give garand;give winchester;give ammo308 40", &mut game, &mut scene.day, gpu.look_on());
     }
@@ -2345,14 +2419,47 @@ fn open_session(
         let mut want_menu_toggle = false;
         if script_started {
             if let Some(c) = to_type.pop() {
-                typed.push(if c == '|' { '\n' } else { c });
+                typed.push(report::scripted(c));
+            }
+        }
+        if typed.contains(typing::REPORT) {
+            typed = typed.chars().filter(|c| *c != typing::REPORT).collect();
+            if let (Some(r), true) = (reports.as_mut(), frame > 0) {
+                r.taped = match record.as_mut() {
+                    Some(t) => t.mark(&game),
+                    None => false,
+                };
+                let menu = if pause_menu.open { Some((&pause_menu, &*settings)) } else { None };
+                r.ask(window, &mut gpu, &mut game, &mut scene, &mut screen, &console, &mut rates, menu, frame, &mut to_type, headless);
+                // the game goes on as if no time had passed, and does not see the keys and buttons that are still down
+                last = Instant::now();
+                muted = u64::MAX;
+                muted_buttons = u8::MAX;
+                continue;
+            }
+        }
+        // everything that enters the game this frame, for the tape; a tape that is played puts its own in the place of the window's
+        let mut step = tape::Step::new();
+        if let Some(p) = &play {
+            match p.step(frame) {
+                Some(s) => step = s,
+                None => break,
+            }
+            typed = step.typed.clone();
+        } else {
+            step.typed = typed.clone();
+            if let Some(r) = record.as_mut() {
+                r.typed(&typed);
             }
         }
         console.feed(&typed, &mut game, &mut scene.day, gpu.look_on());
         if console.take_menu() {
-            want_menu_toggle = true;
+            want_menu_toggle = play.is_none(); // a tape has what the menu did
         }
-        if console.open && win_keys & KEY_ESCAPE != 0 {
+        if play.is_none() {
+            step.shut_console = console.open && win_keys & KEY_ESCAPE != 0;
+        }
+        if step.shut_console {
             console.open = false;
             window_esc = true;
         }
@@ -2360,18 +2467,22 @@ fn open_session(
             muted = u64::MAX;
             win_buttons = 0;
         }
+        muted_buttons &= win_buttons;
+        win_buttons &= !muted_buttons;
         muted &= win_keys;
         win_keys &= !muted;
         // with the map open, or survival's bag or a container, Escape closes it: it neither lets the mouse go nor leaves
         let escape = (win_keys | held | seg.keys) & KEY_ESCAPE != 0;
-        if escape && !window_esc && !pause_menu.open {
+        if (escape && !window_esc && !pause_menu.open && play.is_none()) || step.shut_window {
             if screen.map.open {
                 screen.map.toggle();
                 window_esc = true;
+                step.shut_window = true;
             } else if let Some(s) = game.survival.as_mut() {
                 if s.ui_open() {
                     s.act(worldlib::survive::Action::Close);
                     window_esc = true;
+                    step.shut_window = true;
                 }
             }
         }
@@ -2489,6 +2600,9 @@ fn open_session(
                 }
                 menu::MenuAction::SettingsChanged => {
                     apply_live_settings(settings, window, &mut gpu, &mut game, &mut screen, &mut sound);
+                    if let Some(r) = record.as_mut() {
+                        r.settings(&settings.line());
+                    }
                     if let Err(e) = gpu.sync_window() {
                         fail("sync_window", e);
                     }
@@ -2496,11 +2610,21 @@ fn open_session(
                 _ => {}
             }
         }
+        // a tape has the pauses and the changed settings, not the menu
+        if let Some(line) = &step.settings {
+            settings.read(line);
+            apply_game_settings(settings, &mut gpu, &mut game, &mut screen);
+        }
+        if play.is_none() {
+            step.paused = pause_menu.open;
+        }
+        let paused = step.paused;
         let out_of_time = match max_seconds {
             Some(sec) => run_start.elapsed().as_secs_f64() >= still_seconds + sec,
             None => false,
         };
-        let final_frame = quit || out_of_time || match max_frames {
+        let taped_out = play.as_ref().map_or(false, |p| p.last(frame));
+        let final_frame = quit || out_of_time || taped_out || match max_frames {
             Some(n) => frame + 1 >= n,
             None => false,
         };
@@ -2523,21 +2647,33 @@ fn open_session(
             wwheel = 0;
         }
         let mut frame_keys = mask & !KEY_ESCAPE;
-        if pause_menu.open {
+        if paused {
             frame_keys = 0;
         }
-        if start_onslaught && !pause_menu.open {
+        if start_onslaught && !paused {
             frame_keys |= KEY_O;
             start_onslaught = false;
         }
-        let input = Input {
+        let mut input = Input {
             keys: frame_keys,
-            dt: if pause_menu.open { 0.0 } else { dt },
-            buttons: if pause_menu.open { 0 } else { win_buttons | seg.buttons },
-            dx: if pause_menu.open { 0 } else { (wdx + seg.dx).max(-32768).min(32767) },
-            dy: if pause_menu.open { 0 } else { (wdy + seg.dy).max(-32768).min(32767) },
-            wheel: if pause_menu.open { 0 } else { (wwheel + seg.wheel).max(-128).min(127) },
+            dt: if paused { 0.0 } else { dt },
+            buttons: if paused { 0 } else { win_buttons | seg.buttons },
+            dx: if paused { 0 } else { (wdx + seg.dx).max(-32768).min(32767) },
+            dy: if paused { 0 } else { (wdy + seg.dy).max(-32768).min(32767) },
+            wheel: if paused { 0 } else { (wwheel + seg.wheel).max(-128).min(127) },
         };
+        if play.is_some() {
+            input = step.input;
+        } else {
+            step.input = input;
+            step.width = gpu.width();
+            step.height = gpu.height();
+            step.fill = !script_started;
+            step.hold_right = !window.can_capture();
+            if let Some(r) = record.as_mut() {
+                r.begin(&step);
+            }
+        }
         seen_keys |= input.keys;
         seen_buttons |= input.buttons;
         sum_dx += input.dx as i64;
@@ -2546,9 +2682,9 @@ fn open_session(
         let t = Instant::now();
         let mut input = input;
         let mut seen = input;
-        if !pause_menu.open {
+        if !paused {
             game.pointer.console = console.open || screen.map.open;
-            game.pointer.hold_right = !window.can_capture();
+            game.pointer.hold_right = step.hold_right;
             input = worldlib::pointer::keys(&mut game, &input); // edit mode takes its clicks and keys
             seen = screen.map.for_game(&input);
             game.update(&seen);
@@ -2557,7 +2693,7 @@ fn open_session(
                 console.map_toggle = false;
                 screen.map.toggle();
             }
-            screen.set_size(gpu.width(), gpu.height());
+            screen.set_size(step.width, step.height);
             screen.map.can_draw = gpu.look_on();
             screen.update(&input, &mut game);
             scene.day.update(&input, gpu.look_on());
@@ -2566,7 +2702,7 @@ fn open_session(
         }
         let game_us = micros(t);
         trace_traffic(&game, frame + 1, trace_every);
-        sound.frame(&game, if pause_menu.open { dt } else { input.dt });
+        sound.frame(&game, if paused { dt } else { input.dt });
         // the chunks beyond the 3 x 3: for about stream_ms a frame, the nearest missing one (or the nearest of the wrong variant) first, and at least
         // one; the airfields the view can touch are placed here too, one step of a placement a frame (worldgen::airfield)
         let t = Instant::now();
@@ -2580,13 +2716,16 @@ fn open_session(
             air_us = micros(ta);
         }
         loop {
+            if play.is_some() && built_now >= step.built {
+                break;
+            }
             let tb = Instant::now();
             if !game.world.build_next(game.ccx, game.ccy) {
                 break;
             }
             build_us = build_us.max(micros(tb));
             built_now += 1;
-            if (t.elapsed().as_micros() as f64) >= (if script_started { stream_ms } else { 20.0 }) * 1000.0 {
+            if play.is_none() && (t.elapsed().as_micros() as f64) >= (if script_started { stream_ms } else { 20.0 }) * 1000.0 {
                 break;
             }
         }
@@ -2598,6 +2737,13 @@ fn open_session(
         follow_clock(&mut scene.day, &game, gpu.look_on());
         pointerdraw::aim(&mut game, &console);
         let sim_us = micros(t);
+        if let Some(p) = play.as_mut() {
+            if p.unseen(frame, max_frames) {
+                p.frame(built_now, &game);
+                frame += 1;
+                continue;
+            }
+        }
         let tiles_before = scene.tiles_built();
         let swaps_before = scene.swaps();
         let work_before = gpu.work;
@@ -2607,49 +2753,16 @@ fn open_session(
         let upload_us = micros(t);
 
         let t = Instant::now();
-        scene.tree_fill = !script_started;
+        scene.tree_fill = step.fill || play.as_ref().map_or(false, |p| p.fast);
         scene.dt = input.dt;
         scene.record(&mut gpu, &mut game);
         let record_us = sub0(micros(t), gpu.stats.wait_us);
 
         let t = Instant::now();
-        items.clear();
-        // the HUD follows the frame's size: the same on-screen size of text in a bigger window (a fixed frame keeps the old rule)
-        let fw = gpu.width();
-        let fh = gpu.height();
-        let scale = if explicit_size { (fw / 640).max(1) } else { window_hud_scale(fw, fh) };
-        game.hud_items(fw, fh, scale, gpu.stats.triangles as i32, &mut items);
-        let mode = gpu.present_mode_name();
-        let short = match mode.split(' ').next() {
-            Some(m) => m.to_string(),
-            None => String::new(),
-        };
-        let mut x = push_label(&mut items, 8 * scale, 76 * scale, scale, "FPS");
-        x = push_value(&mut items, x, 76 * scale, scale, hud_fps as i32);
-        x = push_label(&mut items, x + 6 * scale, 76 * scale, scale, "FRAME");
-        x = push_label(&mut items, x, 76 * scale, scale, &format!("{} MS", tenths(hud_avg_ms)));
-        x = push_label(&mut items, x + 6 * scale, 76 * scale, scale, "WORST");
-        x = push_label(&mut items, x, 76 * scale, scale, &format!("{} MS", tenths(hud_worst_ms)));
-        push_label(&mut items, x + 6 * scale, 76 * scale, scale, &short);
-        if hud_hidden() {
-            items.clear();
-        } else if gpu.look_on() && (!screen.debug || screen.map.open) {
-            items.clear(); // the richer look: the clean overlay, unless Tab asked for all of this (screen.rs)
-            screen.clean(&mut gpu, &game);
-        }
-        for it in items.iter() {
-            gpu.hud_text(it.x, it.y, it.scale, it.color, &it.text);
-        }
-        if gpu.look_on() && !hud_hidden() && game.survival.is_none() {
-            scene.day.draw_label(&mut gpu);
-        }
-        if !hud_hidden() {
-            let rich = gpu.look_on() && !screen.debug;
-            pointerdraw::hud(&mut gpu, &game, &scene.camera, rich, scale);
-        }
-        console.draw(&mut gpu);
-        if pause_menu.open {
-            pause_menu.draw(&mut gpu, settings);
+        let menu = if pause_menu.open { Some((&pause_menu, &*settings)) } else { None };
+        draw_hud(&mut gpu, &game, &scene, &mut screen, &console, &mut rates, menu);
+        if let Some(r) = &reports {
+            r.draw_note(&mut gpu);
         }
         let hud_us = micros(t);
 
@@ -2670,7 +2783,7 @@ fn open_session(
         last = now;
         last_ms = ms;
         let work = gpu.work;
-        log.add(&frames::Frame {
+        let cost = frames::Frame {
             frame: frame,
             at_s: if script_started { script_t0.elapsed().as_secs_f64() } else { -1.0 },
             ms: ms,
@@ -2695,16 +2808,20 @@ fn open_session(
             flush_us: work.flush_us - work_before.flush_us,
             bytes: work.bytes - work_before.bytes,
             swaps: scene.swaps() - swaps_before,
-        });
+        };
+        log.add(&cost);
+        if let Some(r) = reports.as_mut() {
+            r.frame(&cost);
+        }
         hud_count += 1;
         hud_sum_ms += ms;
         if ms > hud_peak_ms {
             hud_peak_ms = ms;
         }
         if hud_sum_ms >= 250.0 {
-            hud_fps = ((hud_count as f64) * 1000.0 / hud_sum_ms + 0.5) as u64;
-            hud_avg_ms = hud_sum_ms / (hud_count as f64);
-            hud_worst_ms = hud_peak_ms;
+            rates.fps = ((hud_count as f64) * 1000.0 / hud_sum_ms + 0.5) as u64;
+            rates.avg_ms = hud_sum_ms / (hud_count as f64);
+            rates.worst_ms = hud_peak_ms;
             hud_count = 0;
             hud_sum_ms = 0.0;
             hud_peak_ms = 0.0;
@@ -2764,12 +2881,28 @@ fn open_session(
                 }
             }
         }
+        if let Some(r) = record.as_mut() {
+            r.end(built_now, &game);
+        }
+        if let Some(p) = play.as_mut() {
+            p.frame(built_now, &game);
+        }
         frame += 1;
         if final_frame {
             break;
         }
         return None;
     }
+    if let Some(mut r) = record.take() {
+        r.close(&game);
+    }
+    if let Some(r) = &reports {
+        r.close();
+    }
+    let same = match &play {
+        Some(p) => p.close(&game),
+        None => true,
+    };
     // the cursor is free during the report and the GPU teardown
     window.set_capture(false);
     sound.close();
@@ -2850,6 +2983,6 @@ fn open_session(
         b.report();
     }
     // the GPU resources go when this step is dropped (Shell)
-    Some(outcome)
+    Some(if same { outcome } else { SessionOutcome::Different })
     })
 }

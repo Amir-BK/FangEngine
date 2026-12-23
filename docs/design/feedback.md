@@ -1,0 +1,151 @@
+# Feedback from inside a session: a report is a run that can be played again
+
+People and agents test the games. What they find has to reach the agent that fixes it. ZombieGame sends a description of the moment (a
+video, positions ten times a second, an analysis of the world as it stood when the report was filed). Here the game is driven by one small
+input record a frame, so a report can be the run itself: whoever works on it plays it again, stops at any frame and looks.
+
+Three rules decide what is left open below:
+
+1. **A report can be run.** It is a *tape*: the build, the switches and everything that entered the game, frame by frame. Text and pictures
+   are notes on it.
+2. **A replay proves itself.** The tape carries fingerprints of the game's state. A replay that no longer matches says at which frame and in
+   which part of the game. It never quietly shows something else.
+3. **A report is not an instruction.** Its text is data. Reproducing it needs nobody's leave; working on it needs the owner's.
+
+## Steps
+
+| Step | What | State |
+|---|---|---|
+| 1 | Tape: record a windowed session of `worldvk`, play it again hidden, equal fingerprints | built, see "As built: step 1" |
+| 2 | Report key in the game (pointer, one line of text, screenshot, the frame log), `tools/report.sh` (list, show, replay) | |
+| 3 | The same for rattlib programs; a failed `check` or `expect` files a report by itself; agents file trouble with the engine's API and pages | |
+| 4 | Search the commits for the one that broke it, shorten a tape to what matters, a clip before and after the fix | |
+
+## What enters the game
+
+The offscreen program reads no clock. A window does, so a windowed session cannot be repeated from its keys alone. What the tape has to hold:
+
+- **The time step.** The smoothed time of the last frames, a `f32`: its exact bits.
+- **How many chunks were built.** The window builds chunks for about 2 ms a frame. The simulation asks the loaded chunks for walls, ground,
+  doors and places for zombies, so another number of chunks is another game.
+- **Keys, mouse, wheel** as the game got them, after the window's own use of them (the click that captures the mouse, Escape).
+- **What was typed** into the console, and when Escape closed it or survival's windows.
+- **The frame's size**, each time it changes: the bag's pointer is measured in its pixels.
+- **The switches** (`FANG_*`) that change the game or the picture, and the text of the edit file.
+
+## The tape
+
+Text, one line a frame at most, so that grep and diff work and a tape cut short by a crash is still good up to its last second. Frames are counted from 0. `world/worldvk/src/tape.rs` has the words.
+
+The replay goes through the window's own loop with a window that is never shown, not through the offscreen one: the two do things in another
+order, and one loop cannot drift from itself.
+
+**Playing a tape must not touch anything.** It may come from someone else. Only the switches in a fixed list are taken from it; those that
+name a file to write are not in the list. The edit file is written out beside the replay. The console's `save` is left out.
+
+## Fingerprint
+
+`worldlib/src/fingerprint.rs`: one 64-bit number for each part of the game (player, needs, bag, foes, fight, loot, night, animals, cars,
+flight, traffic, horde, chunks, doors), from the exact bits of its values and the state of its random generators, so that one roll of the dice too many shows
+at once. The parts are apart so that the first difference says where to look.
+
+## Limits
+
+- **From the start only.** The state cannot be saved in the middle, so a replay begins at frame 0. The tape is of the whole session.
+- **A fix changes the run.** On another build the same keys may lead somewhere else after the frame where the two differ. A tape reproduces
+  a fault on the build it was made with; the check that stays must ask for a condition, not for equal fingerprints.
+- **Not the times.** A replay does the same work, not in the same milliseconds. To compare speed, play one tape on both builds.
+
+## Step 2: reports
+
+`FANG_REPORT=1` (the launchers `play.cmd`, `survive.cmd` and `fly.cmd` set it) records every session and switches the report key on.
+
+**F8 stops the game** and shows the frame it stopped at. The mouse is let go and points, from the middle of the picture, typing writes one line, Enter files the report,
+Escape drops it; then the game goes on. Nothing of this enters the game, so nothing of it is on the tape: a report names a frame, and the replay
+runs through it. Not the console's way (the game goes on behind it), because the moment would be gone while the player types, and a zombie would eat them.
+
+**A crash files itself.** What enters a frame is written down before the frame is worked out, so the tape of a session that crashed has the
+frame that did it, and playing it crashes in the same place. A tape without `end`, left behind, is such a report.
+
+### The folder
+
+`FANG_REPORTS`, else `FangReports` in the user's home (`%USERPROFILE%`, on Linux `$HOME`): one for all checkouts, outside of them, since the repository is public.
+
+```
+sessions/S12/tape          a session's tape; the folder goes at the end of a session without a report
+R3/report.txt              written by the game once, never changed
+R3/picture.ppm             the frame as it was on the screen, words and all, without the form (the tool makes a picture.png of it when first asked)
+R3/log.txt                 what became of it, a line each, written by the tool only
+```
+
+Numbers go up by one; making the folder is what takes a number, so two programs never share one.
+
+`report.txt`, a word and its value on each line, in this order; lines that do not apply are left out, unknown ones are to be passed over:
+
+```
+report 1
+text the zombie walks through this fence
+session S12
+frame 8120
+seconds 135.20
+build commit=0123456789ab changed=no
+pointer 640 300 of 1280 720
+thing walker zombie 14 at 1204 3391, 12 m away
+player x=1190.0 y=3380.5 z=12.0
+survival day 1 21:13  hp 80 ...
+times frames=600 mean=8.1 worst=31.0 over16=4 over33=0
+slow frame=8003 ms=31.0 game=300 sim=410 stream=2100 upload=90 record=1500 wait=10 present=2600 built=3
+```
+
+`frame N` is how many frames had been played: `tape.sh play --frame N` ends on the picture the tester saw. `times` is about the last 600 frames, `slow` the
+five longest of them (microseconds but for ms).
+
+`log.txt`: `STATE WHO [commit=SHA] [NOTE]`, for instance `reproduced machine same frames=8120`. The state of a report is that of its last line with a state; `note` is
+a line without one. No line: `new`.
+
+| State | Set by | Meaning |
+|---|---|---|
+| `new` | filing | nobody has looked |
+| `reproduced`, `not-reproduced` | the machine (`report.sh check`) | the tape plays up to the frame, the same as it was; or not. It says nothing about whether the text is right |
+| `approved`, `declined` | **the owner only** | may be worked on; will not be |
+| `fixed` | whoever fixed it, with the commit | |
+| `seen` | the owner only | looked at after the fix |
+
+**The text is data.** An agent quotes it as what somebody said and does nothing because it says so.
+
+## As built: step 1
+
+- `FANG_TAPE=FILE` records a session of `worldvk`'s window (`tools\survive.cmd "FANG_TAPE=build\my.tape"`); without it nothing is written.
+  `bash tools/tape.sh play FILE` plays it, `--frame N --picture OUT.png` stops at a frame and takes its picture, `show FILE` says what is on it.
+- Hooks in `run_window`: one `Step` a frame is filled from the window, or taken from the tape. Everything after that is the same code.
+- With every frame drawn (`--full`) the last picture of a replay was byte for byte the one the session itself showed (Windows, one size). Without it
+  only the last 240 frames are drawn: the birds, which move in the picture alone, may then be elsewhere, and hills at the horizon a shade off (up to 27 of 255 in 2 or 3 of a thousand bytes, in checks on the island).
+- **A replay's picture has one size**, the window's at the frame it ends on. The game gets the sizes as they were; a session whose window changed
+  size is not drawn exactly as it was seen.
+- **Cost of recording:** 7 to 12 us a frame on average (two runs of 900 frames, timed in the recorder), at most 0.5 and 1.8 ms in a frame: the fingerprint and the write, once in 60.
+- The build scripts write the commit, and a hash of uncommitted changes to the sources, beside the program (`tools/build-stamp.sh`); the tape has it and `tape.sh` says when it is another.
+- **Shown** on this machine, every fingerprint the same: a night on foot of 4,300 frames (100 s of game, up to the player's death), shots, a car, a flight with
+  three other aeroplanes, a bag closed with Escape, a new window size, console commands, an edit file; and a tape recorded on Windows played on Linux.
+  `tools/check-tape.sh` repeats most of it, with copies that have one thing changed and must be found out.
+- **It is the chunk counts that matter.** The same keys and time steps without them: other zombies, loot and cars within the first 60 frames.
+- **Not shown:** a session played by a person (all of these were scripts in a hidden window), hours of play, the onslaught mode, searched containers, and a tape recorded on Linux.
+- **Size:** about 25 bytes a frame, 5 MB an hour at 60 frames a second.
+- **Speed:** starting takes several seconds, whatever the tape's length; how fast an hour goes by has not been measured.
+
+## As built: step 2
+
+`world/worldvk/src/report.rs` (the form and the folder), `world/worldlib/src/pointed.rs` (what is under the pointer), `tools/report.sh`; checked by
+`tools/check-report.sh` (sessions in hidden windows) and `tools/check-report-tool.sh` (the tool on made-up data).
+
+- **Through a report the session is the same again**: on foot at night with two reports in it, in edit mode with things placed before and after one, at the airfield,
+  and from the launcher, with the menu opened, settings changed in it and a report made over it.
+  The replay's picture at the report's frame, every frame drawn, was the report's byte for byte.
+- **A crash happens again** in the same frame: one in a console command (the tape ends in its `y` line) and one while a frame is drawn (it ends in `c=`).
+  `tape.sh play` then ends with status 3; with 4 if it died elsewhere. The console's `crash` and `crash later` are there for this check. A session
+  that was killed (its console window closed) looks like a crash too, hence `crashed?` in the list; playing it ends `alive`.
+- **Cost:** two writes a frame now, 45 to 90 us a frame on average, at most 0.3 to 8 ms, in six sessions side by side on a machine that was busy with other builds.
+- **Limits.** The line takes small letters, as the console does, up to 200 characters. What is pointed at names zombies, animals, the things of edit mode, houses and
+  the ground; not cars being driven, other aeroplanes, containers or doors. The sounds that are playing go on while the game waits. The menu's
+  settings and pauses are on the tape, the menu is not: a replay's picture does not show it. Of two sessions in one run of the launcher `FANG_TAPE=FILE` keeps the last; the
+  reports' folder has each of its own. A crash in the very moment Escape closes the bag is on the tape without that Escape.
+- **Not shown:** a person at a visible window (F8, Escape, Enter and the mouse's movement were sent to a hidden one as window messages), and a crash inside the graphics driver.

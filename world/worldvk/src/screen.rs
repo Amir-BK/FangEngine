@@ -49,6 +49,7 @@ impl Screen {
     // The frame survival's windows are clicked in; before update.
     pub fn set_size(&mut self, width: i32, height: i32) {
         self.survival.set_size(width, height);
+        self.map.size = (width, height);
     }
 
     // Once a frame, after the game's update.

@@ -47,7 +47,7 @@ pub struct MapView {
     dragged: bool,  // it was moved by hand: it follows the player again when it is opened anew
     gps: bool,
     baker: Baker,
-    wide: f64, // pixels across, as last drawn
+    pub size: (i32, i32), // of the frame, pixels
     full: bool, // the last drawing left the overlay no room for the rest of the screen
     prev_keys: u64,
     log: bool,
@@ -60,7 +60,7 @@ impl MapView {
             Ok(v) => v == "1",
             Err(_) => false,
         };
-        MapView { open: open, can_draw: true, zoom: FIRST_ZOOM, x: 0.0, y: 0.0, placed: false, dragged: false, gps: true, baker: Baker::new(), wide: 560.0, full: false, prev_keys: 0, log: std::env::var("FANG_SURVHUD_LOG").is_ok(), logged: String::new() }
+        MapView { open: open, can_draw: true, zoom: FIRST_ZOOM, x: 0.0, y: 0.0, placed: false, dragged: false, gps: true, baker: Baker::new(), size: (1280, 720), full: false, prev_keys: 0, log: std::env::var("FANG_SURVHUD_LOG").is_ok(), logged: String::new() }
     }
 
     pub fn toggle(&mut self) {
@@ -128,7 +128,7 @@ impl MapView {
             self.placed = true;
         }
         if input.buttons & BUTTON_LEFT != 0 && (input.dx != 0 || input.dy != 0) {
-            let unit = 2.0 * ZOOMS[self.zoom] * METRE / self.wide.max(1.0); // game units a pixel
+            let unit = 2.0 * ZOOMS[self.zoom] * METRE / (side_of(self.size.0, self.size.1, game).max(1) as f64); // game units a pixel
             self.x -= (input.dx as f64) * unit;
             self.y -= (input.dy as f64) * unit;
             self.dragged = true;
@@ -149,15 +149,13 @@ impl MapView {
         let u = ((fh as f32) / 720.0).max(0.7);
         let pad = (10.0 * u) as i32;
         let head = (24.0 * u) as i32;
-        // in a car or a plane it is smaller and at the top, clear of the instruments
         let aboard = game.aboard() || game.driving();
-        let side = (fh * (if aboard { 60 } else { 80 }) / 100).min(fw * 68 / 100);
+        let side = side_of(fw, fh, game);
         let text = ((1.35 * u) + 0.5).max(1.0) as i32;
         let wide = side + 2 * pad;
         let high = side + 2 * head + 2 * pad;
         let ox = (fw - wide) / 2;
         let oy = if aboard { pad } else { ((fh - high) / 2).max(0) };
-        self.wide = side as f64;
         gpu.hud_panel(ox - 2, oy - 2, wide + 4, high + 4, BORDER, 0.85);
         gpu.hud_panel(ox, oy, wide, high, BACK, 0.96);
         let v = View { x0: ox + pad, y0: oy + pad + head, side: side, u: u, text: text, x: self.x, y: self.y, per: (side as f64) / (2.0 * ZOOMS[self.zoom] * METRE) };
@@ -301,6 +299,12 @@ impl View {
 
 fn blend(a: Color, b: Color, t: f32) -> [f32; 3] {
     [(a.r as f32) * (1.0 - t) + (b.r as f32) * t, (a.g as f32) * (1.0 - t) + (b.g as f32) * t, (a.b as f32) * (1.0 - t) + (b.b as f32) * t]
+}
+
+// The map's width in a frame of fw x fh, pixels; in a car or a plane it is smaller and at the top, clear of the instruments. Not kept from
+// the drawing: a drag has to move the map as far in a replay that does not draw (tape.rs).
+fn side_of(fw: i32, fh: i32, game: &Game) -> i32 {
+    (fh * (if game.aboard() || game.driving() { 60 } else { 80 }) / 100).min(fw * 68 / 100)
 }
 
 // The ground: the cells of the sheet that are in view, each shaded from corner to corner. Of a finer sheet (while a wider one is made)

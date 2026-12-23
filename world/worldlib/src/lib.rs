@@ -21,6 +21,7 @@ pub mod farforest;
 pub mod farhouses;
 pub mod farmap;
 pub mod farroads;
+pub mod fingerprint;
 pub mod flight;
 pub mod foliage;
 pub mod furniture;
@@ -36,6 +37,7 @@ pub mod onslaught;
 pub mod padkeys;
 pub mod parkedcars;
 pub mod people; // the dressed figures of the richer look
+pub mod pointed;
 pub mod pointer;
 pub mod ragdoll;
 pub mod rigdata;

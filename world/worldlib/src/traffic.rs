@@ -29,6 +29,7 @@ use worldgen::rng::MixRng;
 use worldgen::roads::{town_at, Town, OMT_F, TOWN_REGION, VILLAGE};
 use worldgen::terrain::altitude_with;
 
+use crate::fingerprint::Mix;
 use crate::flight::{tenths, PlaneView, GU};
 use crate::world::World;
 
@@ -475,6 +476,21 @@ pub struct Traffic {
 }
 
 impl Traffic {
+    // For Game::fingerprint.
+    pub(crate) fn mix(&self, m: &mut Mix) {
+        m.int(self.found.len() as i64);
+        m.int(self.next_town as i64);
+        for p in self.planes.iter() {
+            m.int(p.li as i64);
+            m.int(p.trips as i64);
+            m.long(p.s);
+            m.long(p.x);
+            m.long(p.y);
+            m.long(p.z);
+            m.long(p.v);
+        }
+    }
+
     pub fn new(wanted: usize) -> Traffic {
         let mut skins: Vec<An2> = Vec::new();
         for i in 0..TRIMS.len() {
