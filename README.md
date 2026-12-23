@@ -459,7 +459,7 @@ biplane stands on the apron: walk up, press `F` to board, and fly.
   `fangvk/shaders/tree.vert`): beyond the chunks with real trees the forest goes on as stand-ins, two
   stacked cones of 10 triangles, drawn as instances (12 bytes each) standing on the far terrain's
   height. They sit on the very cells the real scatter uses (the same hash, the same forest odds, no
-  trees in lakes, above the tree line or on steep ground; the desert's saguaros too, as thin cones
+  trees in lakes, above the tree line or on steep ground; the desert's saguaros too, in the same loose groves, as thin cones
   as tall as the chunks' and in their green, out to 6 km: farther they are under a pixel), so the
   density is the same at the seam, and they thin out with distance (a keep share of 1, 0.7, 0.5,
   0.35, 0.25 and 0.18, the last five from 1.5, 2.5, 4, 6 and 9 km, the kept ones grown 1.18 to 2.3 times to hold the cover). Tiles of
@@ -556,7 +556,7 @@ life by script with three compilers' builds and compares the text. Whoever is sh
 (`worldlib/src/ragdoll.rs`). Towns have a police station, a school, a fire station and a power station, and the country has bases,
 prisons, laboratories, fire lookouts, water towers and a rare nuclear station; `FANG_CIVIC=1` shows them without the game, and
 `tools/check-civic.sh` finds and builds each kind. Island mode (`worldgen/src/island.rs`, 10 km radius by default, with up to six small islands round it) surrounds the map
-with bays, cliffs, beaches, lagoons and endless ocean, and gives it hills of up to 130 m (`worldgen/src/upland.rs`); `FANG_ISLAND_KM=k` resizes it, `FANG_ISLAND=0` brings back the endless continent and
+with bays, cliffs, beaches, lagoons and endless ocean, and gives it hills of up to 130 m (`worldgen/src/upland.rs`) and no desert (what would be desert is temperate country); `FANG_ISLAND_KM=k` resizes it, `FANG_ISLAND=0` brings back the endless continent and
 `FANG_ISLAND=1` turns it on outside survival. Design, keys and what is missing: [docs/design/survival.md](docs/design/survival.md).
 
 ### Gamepad
