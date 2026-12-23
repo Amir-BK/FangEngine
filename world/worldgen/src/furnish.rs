@@ -730,6 +730,10 @@ impl Storey {
             if (p.kind == RUG) != (q.kind == RUG) {
                 continue;
             }
+            // nor is a lamp in the stand that it is on
+            if stands_on(p, q) {
+                continue;
+            }
             if q.rect().hits(&r) && p.base < q.top() + 0.4 && q.base < p.top() + 0.4 {
                 return false;
             }
