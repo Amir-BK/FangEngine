@@ -173,12 +173,17 @@ pub fn relief_colour(c: Rgb, height: f64, slope: f64, look: &Look, height_scale:
 // (about 125 m; scatter.rs has no trees above 190 m), rock shows on steep ground whatever the height and over most of the ground high up,
 // in bands (strata) of two tones that get paler with height, and snow settles above a noisy line (about 500 m) except where it is steep.
 pub fn mountain_colour(c: Rgb, height: f64, slope: f64, jitter: f64, fine: f64, look: &Look) -> Rgb {
+    let u = height / 380.0 + jitter * 5.0 + fine * 0.6;
+    mountain_banded(c, height, slope, jitter, fine, smooth(((u - u.floor()) * 2.0 - 1.0).abs()), look)
+}
+
+// The same with the place in the strata given, 0 dark to 1 pale. The far map passes the mean, 0.5: a band is 11 m of height, less than a texel of
+// it, so what a texel's middle happens to hit is noise; far.frag draws the bands.
+pub fn mountain_banded(c: Rgb, height: f64, slope: f64, jitter: f64, fine: f64, band: f64, look: &Look) -> Rgb {
     let tree = 4200.0 + (jitter - 0.5) * 2400.0;
     let alpine = smooth(clamp01((height - tree) / 5000.0));
     let steep = smooth(clamp01((slope - 0.26) / 0.36));
     let high = smooth(clamp01((height - 6000.0) / 14000.0));
-    let u = height / 380.0 + jitter * 5.0 + fine * 0.6;
-    let band = smooth(((u - u.floor()) * 2.0 - 1.0).abs());
     let dark = mix3(look.mrock, [look.mrock[0] * 0.72, look.mrock[1] * 0.70, look.mrock[2] * 0.68], 0.8);
     let pale = mix3(look.mrock, look.mhigh, high);
     let rock = mix3(mix3(dark, look.mrock, high * 0.5), pale, band * 0.8 + 0.1);

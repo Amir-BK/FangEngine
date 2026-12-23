@@ -1286,7 +1286,10 @@ fn bench(name: &str) {
 // (far minus chunk, game units) at the chunk nodes, and the colour differences (8-bit sRGB) between the map and the mean of the chunk's ground
 // colour over a 5 x 5 spread of points.
 fn far_check(name: &str, x: f64, y: f64, ring: i32, rows: usize) {
-    let seed = seed_of(name, true);
+    let mut seed = seed_of(name, true);
+    if std::env::var("FANG_ISLAND").is_ok() {
+        seed.island = worldgen::island::DEFAULT_RADIUS;
+    }
     let pal = Pal::new();
     let mut baker = farmap::FarBaker::new();
     let t = Instant::now();
@@ -1384,6 +1387,7 @@ fn far_check(name: &str, x: f64, y: f64, ring: i32, rows: usize) {
     let mut hmax = -1.0e9f64;
     let mut hmin = 1.0e9f64;
     let mut hsum = 0.0f64;
+    let mut habs = 0.0f64;
     let mut hmax_at = (0.0f64, 0.0f64, 0.0f64, 0.0f64);
     let mut hmin_at = (0.0f64, 0.0f64, 0.0f64, 0.0f64);
     let mut hn = 0u32;
@@ -1426,6 +1430,7 @@ fn far_check(name: &str, x: f64, y: f64, ring: i32, rows: usize) {
                     hmin_at = (px, py, hc, hf);
                 }
                 hsum += d;
+                habs += d.abs();
                 hn += 1;
             }
         }
@@ -1473,7 +1478,7 @@ fn far_check(name: &str, x: f64, y: f64, ring: i32, rows: usize) {
         }
         cn += 1;
     }
-    println!("ring {} (camera chunk {}, {}): height far minus chunk: max {} min {} mean {} units ({} m / {} m / {} m), {} samples", ring, ccx, ccy, fx(hmax, 1), fx(hmin, 1), fx(hsum / (hn as f64), 1), fx(hmax / GU, 1), fx(hmin / GU, 1), fx(hsum / (hn as f64) / GU, 1), hn);
+    println!("ring {} (camera chunk {}, {}): height far minus chunk: max {} min {} mean {} units ({} m / {} m / {} m), mean size {} m, {} samples", ring, ccx, ccy, fx(hmax, 1), fx(hmin, 1), fx(hsum / (hn as f64), 1), fx(hmax / GU, 1), fx(hmin / GU, 1), fx(hsum / (hn as f64) / GU, 1), fx(habs / (hn as f64) / GU, 2), hn);
     println!("largest excess at ({}, {}): chunk {} far {}; largest deficit at ({}, {}): chunk {} far {}", fx(hmax_at.0, 0), fx(hmax_at.1, 0), fx(hmax_at.2, 1), fx(hmax_at.3, 1), fx(hmin_at.0, 0), fx(hmin_at.1, 0), fx(hmin_at.2, 1), fx(hmin_at.3, 1));
     println!("colour difference (8-bit) over {} chunks ({} by lakes left out): signed mean (far minus chunk) r {} g {} b {}; largest r {} g {} b {}, mean r {} g {} b {}; the worst chunk {}, {}: {}", cn, wet_n, fx(csgn[0] / (cn as f64), 1), fx(csgn[1] / (cn as f64), 1), fx(csgn[2] / (cn as f64), 1), fx(cmax[0], 0), fx(cmax[1], 0), fx(cmax[2], 0), fx(csum[0] / (cn as f64), 1), fx(csum[1] / (cn as f64), 1), fx(csum[2] / (cn as f64), 1), worst_c.0, worst_c.1, worst_info);
 }
@@ -1648,7 +1653,7 @@ fn main() {
         let rr = args[5].parse::<f64>().unwrap_or(600000.0);
         spots(&name, cx, cy, rr);
     } else if args[1] == "far" {
-        // reliefcheck far SEED X Y [R [ROWS]]: the far maps (cost, and the agreement with the chunks along the ring of chunks R from the camera)
+        // reliefcheck far SEED X Y [R [ROWS]] (FANG_ISLAND=1: on the island): the far maps (cost, and the agreement with the chunks along the ring of chunks R from the camera)
         let x = args[3].parse::<f64>().unwrap_or(0.0);
         let y = args[4].parse::<f64>().unwrap_or(0.0);
         let ring = if args.len() > 5 { args[5].parse::<i32>().unwrap_or(48) } else { 48 };

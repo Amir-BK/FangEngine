@@ -17,6 +17,7 @@ pub mod drivetrain;
 pub mod editfile;
 pub mod editor;
 pub mod eztree;
+pub mod fardetail;
 pub mod farforest;
 pub mod farhouses;
 pub mod farmap;

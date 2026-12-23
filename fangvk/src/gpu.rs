@@ -58,7 +58,7 @@ const MAX_FRAME_DIM: i32 = 8192; // the largest frame side (the largest a window
 const HUD_VERTEX_BYTES: usize = 12;
 const HUD_MAX_VERTICES: usize = 60000;
 const MODULES: usize = 10;
-const FAR_PARAM_BYTES: usize = 480; // the uniform buffer of the far pass (Gpu::draw_far, 30 vec4s)
+const FAR_PARAM_BYTES: usize = 512; // the uniform buffer of the far pass (Gpu::draw_far, 32 vec4s)
 const BOUND_WORLD: u32 = 0; // the scenery pipelines, as bound_pipe says which one is bound
 const BOUND_HORDE: u32 = 1;
 const BOUND_BLEND: u32 = 2;
@@ -290,7 +290,8 @@ pub struct Gpu {
     far_color: usize,
     far_height: usize,
     far_lakes: usize,
-    far_bound: bool, // far_set has been called: the descriptor set holds the three textures, or will at the next begin_frame
+    far_fine: usize,
+    far_bound: bool, // far_set has been called: the descriptor set holds the four textures, or will at the next begin_frame
     far_rebind: bool, // far_set's textures are not in the descriptor set yet
     far_drawn: bool, // draw_far has been called in this frame
     textures: Vec<TextureSlot>,
@@ -518,6 +519,7 @@ impl Gpu {
             far_color: 0,
             far_height: 0,
             far_lakes: 0,
+            far_fine: 0,
             far_bound: false,
             far_rebind: false,
             far_drawn: false,
@@ -2020,8 +2022,8 @@ impl Gpu {
     // window resize leaves them alone.
     //
     // The far pass: one extra pipeline (shaders/sky.vert's screen-covering triangle and shaders/far.frag) with its own pipeline layout:
-    // the same push constants as the scenery layout and one descriptor set: bindings 0, 1 and 3 are combined image samplers (far_set
-    // picks the textures), binding 2 is a 480-byte uniform buffer (draw_far writes it).
+    // the same push constants as the scenery layout and one descriptor set: bindings 0, 1, 3 and 4 are combined image samplers (far_set
+    // picks the textures), binding 2 is a 512-byte uniform buffer (draw_far writes it).
 
     // The optimal-tiling features the device reports for a format.
     fn format_features(&self, format: u32) -> u32 {
@@ -2120,14 +2122,15 @@ impl Gpu {
         vk("vkCreateSampler", r)?;
         self.sampler = sampler;
 
-        // the descriptor set layout: three textures and the parameter block, all for the fragment stage
-        let bindings: [VkDescriptorSetLayoutBinding; 4] = [
+        // the descriptor set layout: four textures and the parameter block, all for the fragment stage
+        let bindings: [VkDescriptorSetLayoutBinding; 5] = [
             VkDescriptorSetLayoutBinding { binding: 0, descriptor_type: DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, descriptor_count: 1, stage_flags: SHADER_STAGE_FRAGMENT_BIT, p_immutable_samplers: null() },
+            VkDescriptorSetLayoutBinding { binding: 4, descriptor_type: DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, descriptor_count: 1, stage_flags: SHADER_STAGE_FRAGMENT_BIT, p_immutable_samplers: null() },
             VkDescriptorSetLayoutBinding { binding: 1, descriptor_type: DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, descriptor_count: 1, stage_flags: SHADER_STAGE_FRAGMENT_BIT, p_immutable_samplers: null() },
             VkDescriptorSetLayoutBinding { binding: 2, descriptor_type: DESCRIPTOR_TYPE_UNIFORM_BUFFER, descriptor_count: 1, stage_flags: SHADER_STAGE_FRAGMENT_BIT, p_immutable_samplers: null() },
             VkDescriptorSetLayoutBinding { binding: 3, descriptor_type: DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, descriptor_count: 1, stage_flags: SHADER_STAGE_FRAGMENT_BIT, p_immutable_samplers: null() },
         ];
-        let sl_info = VkDescriptorSetLayoutCreateInfo { s_type: STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO, p_next: null(), flags: 0, binding_count: 4, p_bindings: bindings.as_ptr() };
+        let sl_info = VkDescriptorSetLayoutCreateInfo { s_type: STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO, p_next: null(), flags: 0, binding_count: 5, p_bindings: bindings.as_ptr() };
         let mut set_layout: u64 = 0;
         // SAFETY: valid device; `bindings` outlives the call
         let r = unsafe { vkCreateDescriptorSetLayout(self.device, &sl_info, null(), &mut set_layout) };
@@ -2154,7 +2157,7 @@ impl Gpu {
 
         // the pool and the one set
         let sizes: [VkDescriptorPoolSize; 2] = [
-            VkDescriptorPoolSize { type_: DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, descriptor_count: 3 },
+            VkDescriptorPoolSize { type_: DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, descriptor_count: 4 },
             VkDescriptorPoolSize { type_: DESCRIPTOR_TYPE_UNIFORM_BUFFER, descriptor_count: 1 },
         ];
         let pinfo = VkDescriptorPoolCreateInfo { s_type: STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO, p_next: null(), flags: 0, max_sets: 1, pool_size_count: 2, p_pool_sizes: sizes.as_ptr() };
@@ -2416,7 +2419,7 @@ impl Gpu {
         if self.in_frame || id >= self.textures.len() || !self.textures[id].live {
             return false;
         }
-        if self.far_bound && (self.far_color == id || self.far_height == id || self.far_lakes == id) {
+        if self.far_bound && (self.far_color == id || self.far_height == id || self.far_lakes == id || self.far_fine == id) {
             return false;
         }
         if self.settle().is_err() {
@@ -2624,19 +2627,20 @@ impl Gpu {
         }
     }
 
-    // Binds the far pass's textures: `color` (binding 0), `height` (binding 1) and the lake table (binding 3). May be called again
+    // Binds the far pass's textures: `color` (binding 0), `height` (binding 1), the lake table (binding 3) and the fine heights (binding 4). May be called again
     // with other textures, between frames (an Err inside one). Until it has been called, draw_far draws nothing. It does not wait for the GPU: the next
     // begin_frame puts the textures in the descriptor set, once the frame before it is done with the set.
-    pub fn far_set(&mut self, color: TextureId, height: TextureId, lakes: TextureId) -> Result<(), String> {
+    pub fn far_set(&mut self, color: TextureId, height: TextureId, lakes: TextureId, fine: TextureId) -> Result<(), String> {
         if self.in_frame {
             return Err("far_set called inside a frame".to_string());
         }
-        if color >= self.textures.len() || !self.textures[color].live || height >= self.textures.len() || !self.textures[height].live || lakes >= self.textures.len() || !self.textures[lakes].live {
+        if color >= self.textures.len() || !self.textures[color].live || height >= self.textures.len() || !self.textures[height].live || lakes >= self.textures.len() || !self.textures[lakes].live || fine >= self.textures.len() || !self.textures[fine].live {
             return Err("far_set: not a texture".to_string());
         }
         self.far_color = color;
         self.far_height = height;
         self.far_lakes = lakes;
+        self.far_fine = fine;
         self.far_bound = true;
         self.far_rebind = true;
         Ok(())
@@ -2644,13 +2648,14 @@ impl Gpu {
 
     // Writes far_set's textures into the far pass's descriptor set. No submitted or recording frame may be using it (begin_frame).
     fn write_far_set(&mut self) {
-        let (color, height, lakes) = (self.far_color, self.far_height, self.far_lakes);
-        let infos: [VkDescriptorImageInfo; 3] = [
+        let (color, height, lakes, fine) = (self.far_color, self.far_height, self.far_lakes, self.far_fine);
+        let infos: [VkDescriptorImageInfo; 4] = [
             VkDescriptorImageInfo { sampler: self.sampler, image_view: self.textures[color].view, image_layout: IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL },
             VkDescriptorImageInfo { sampler: self.sampler, image_view: self.textures[height].view, image_layout: IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL },
             VkDescriptorImageInfo { sampler: self.sampler, image_view: self.textures[lakes].view, image_layout: IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL },
+            VkDescriptorImageInfo { sampler: self.sampler, image_view: self.textures[fine].view, image_layout: IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL },
         ];
-        let writes: [VkWriteDescriptorSet; 3] = [
+        let writes: [VkWriteDescriptorSet; 4] = [
             VkWriteDescriptorSet {
                 s_type: STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
                 p_next: null(),
@@ -2687,16 +2692,28 @@ impl Gpu {
                 p_buffer_info: null(),
                 p_texel_buffer_view: null(),
             },
+            VkWriteDescriptorSet {
+                s_type: STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
+                p_next: null(),
+                dst_set: self.desc_set,
+                dst_binding: 4,
+                dst_array_element: 0,
+                descriptor_count: 1,
+                descriptor_type: DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
+                p_image_info: &infos[3],
+                p_buffer_info: null(),
+                p_texel_buffer_view: null(),
+            },
         ];
         // SAFETY: valid device; the set is not in use (no frame is recording or on the queue); `writes` and `infos` outlive the call
-        unsafe { vkUpdateDescriptorSets(self.device, 3, writes.as_ptr(), 0, null()) };
+        unsafe { vkUpdateDescriptorSets(self.device, 4, writes.as_ptr(), 0, null()) };
         self.far_rebind = false;
     }
 
     // Draws the far pass: one screen-covering triangle that the far shader fills, no depth test or write (what is drawn after it,
-    // the scenery, covers it). Call it right after begin_frame, before any scenery draw. `params` (at most 480 bytes) become the
+    // the scenery, covers it). Call it right after begin_frame, before any scenery draw. `params` (at most 512 bytes) become the
     // far shader's uniform block (the rest of the block is zero); there is one block per frame, so a second call in the same frame
-    // does nothing. Returns false (and draws nothing) outside a frame, before far_set, for more than 480 bytes or a second call.
+    // does nothing. Returns false (and draws nothing) outside a frame, before far_set, for more than 512 bytes or a second call.
     pub fn draw_far(&mut self, params: &[u8]) -> bool {
         if !self.in_frame || !self.far_bound || self.far_drawn || params.len() > FAR_PARAM_BYTES {
             return false;
@@ -2715,7 +2732,7 @@ impl Gpu {
             unsafe { std::ptr::copy_nonoverlapping(e.as_ptr() as *const u8, self.far_ptr.add(13 * 16), 12) };
         }
         let sets: [u64; 1] = [self.desc_set];
-        // SAFETY: recording inside the render pass; the pipeline belongs to it and its layout to the set, which holds two textures
+        // SAFETY: recording inside the render pass; the pipeline belongs to it and its layout to the set, which holds its textures
         // (far_set) in SHADER_READ_ONLY_OPTIMAL and the uniform buffer
         unsafe {
             vkCmdBindPipeline(self.cmd, PIPELINE_BIND_POINT_GRAPHICS, pipe);
