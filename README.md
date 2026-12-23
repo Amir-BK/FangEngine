@@ -526,6 +526,9 @@ stand along the streets of the towns, grid and organic. Walk up to one, press `F
 Run `tools\airlift.cmd` for a flight and rifle demo in survival. It starts you beside a helicopter with 40 shared rifle rounds.
 Use **1** for the Mosin-Nagant (bolt action), **2** for the M1 Garand (semi-automatic) or **3** for the Winchester (lever action).
 Press **R** to load, hold the right mouse button to aim and click the left button once per shot. The rifles also turn up in houses.
+
+The **submachine gun** fires as long as the button is held: 30 rounds, on the pistol's 9 mm. About one police station in three has
+one, and one army base in four. In the console (F1): `give smg` and `give ammo9 60`.
 In the F1 console, `heli` or `plane` places that aircraft on the nearest apron and takes you there. **F** boards or exits on the ground.
 Allow two seconds for the rotors to spin up. **Shift** climbs, **Ctrl** descends, **WASD** moves, **Q/E** turn and **V** changes view.
 Release the controls to hover before landing. After a crash, **F** resets the aircraft.

@@ -163,13 +163,13 @@ pub fn room_things(house: u32, pieces: &Vec<Piece>, floor: usize, room: usize, k
             return;
         }
         let pick = match kind - crate::civic::SERVICE {
-            POLICE => if roll < 6 { item::PISTOL } else if roll < 40 { item::AMMO_9 } else { item::BANDAGE },
+            POLICE => if roll < 6 { item::PISTOL } else if roll < 40 { item::AMMO_9 } else if roll < 45 { item::SMG } else { item::BANDAGE },
             FIRE => if roll < 12 { item::HATCHET } else if roll < 22 { item::MEDKIT } else { item::BANDAGE },
             SCHOOL => if roll < 20 { item::TAPE } else if roll < 42 { item::WATER } else { item::CRACKERS },
             POWER | NUCLEAR => if roll < 25 { item::BATTERIES } else if roll < 42 { item::TAPE } else { item::SCRAP },
             LAB => if roll < 14 { item::MEDKIT } else if roll < 44 { item::BANDAGE } else { item::SOAP },
             PRISON => if roll < 8 { item::KNIFE } else if roll < 35 { item::CLOTH } else { item::BEANS },
-            BASE => if roll < 4 { item::MOSIN } else if roll < 31 { item::AMMO_308 } else { item::MRE },
+            BASE => if roll < 4 { item::MOSIN } else if roll < 31 { item::AMMO_308 } else if roll < 39 { item::SMG } else { item::MRE },
             WATCH => if roll < 28 { item::BATTERIES } else { item::WATER },
             _ => return,
         };
@@ -232,7 +232,7 @@ pub fn room_things(house: u32, pieces: &Vec<Piece>, floor: usize, room: usize, k
 
 // The word for an item in a prompt.
 fn word(id: item::ItemId) -> &'static str {
-    const SHORT: [&str; item::COUNT] = ["beans", "soup", "ration bar", "chips", "chocolate", "crackers", "apple", "peanut butter", "soda", "cereal", "MRE", "water", "bandages", "medkit", "bat", "knife", "hatchet", "pistol", "shotgun", "rifle", "rounds", "shells", "rifle rounds", "wood", "nails", "cloth", "scrap", "clothes", "Mosin-Nagant", "M1 Garand", "Winchester", "bread loaf", "cheese wedge", "pear", "strawberry jam", "wild berries", "field mushrooms", "twine", "duct tape", "batteries", "soap"];
+    const SHORT: [&str; item::COUNT] = ["beans", "soup", "ration bar", "chips", "chocolate", "crackers", "apple", "peanut butter", "soda", "cereal", "MRE", "water", "bandages", "medkit", "bat", "knife", "hatchet", "pistol", "shotgun", "rifle", "rounds", "shells", "rifle rounds", "wood", "nails", "cloth", "scrap", "clothes", "Mosin-Nagant", "M1 Garand", "Winchester", "bread loaf", "cheese wedge", "pear", "strawberry jam", "wild berries", "field mushrooms", "twine", "duct tape", "batteries", "soap", "submachine gun"];
     if (id as usize) < SHORT.len() {
         SHORT[id as usize]
     } else {
@@ -298,7 +298,7 @@ pub fn shape(out: &mut Batch, x: f64, y: f64, z: f64, turn: f32, id: item::ItemI
     let steel = Color::rgb(120, 126, 134);
     let wood = Color::rgb(146, 100, 56);
     let pale = Color::rgb(232, 230, 222);
-    if id >= item::BREAD && (id as usize) < item::COUNT {
+    if id >= item::BREAD && id <= item::SOAP {
         crate::provisions::draw(out, x, y, z, turn, id);
     } else if id == item::BEANS || id == item::SOUP || id == item::SODA || id == item::PEANUT_BUTTER {
         let label = if id == item::BEANS { Color::rgb(214, 150, 60) } else if id == item::SOUP { Color::rgb(184, 72, 52) } else if id == item::SODA { Color::rgb(206, 46, 46) } else { Color::rgb(170, 112, 54) };
@@ -320,7 +320,7 @@ pub fn shape(out: &mut Batch, x: f64, y: f64, z: f64, turn: f32, id: item::ItemI
     } else if id == item::PISTOL {
         slab(out, x, y, z, turn, 1.0, 13.0, 3.2, 2.6, dark);
         slab(out, x - (sin(turn) as f64) * -3.6, y + (cos(turn) as f64) * -3.6, z, turn, -3.5, 4.0, 6.0, 2.4, Color::rgb(70, 56, 46));
-    } else if survival::weapon::classic(item::def(id).weapon) {
+    } else if id == item::SMG || survival::weapon::classic(item::def(id).weapon) {
         let axis = Vec3::new(cos(turn), 0.0, sin(turn));
         let up = Vec3::new(sin(turn), 0.0, -cos(turn));
         crate::survive_held::build_weapon(out, item::def(id).weapon, pt(x, z + 1.0, y) - axis * 0.08, axis, up);

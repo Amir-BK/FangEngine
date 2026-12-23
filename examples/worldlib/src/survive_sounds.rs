@@ -80,6 +80,7 @@ fn shot_of(w: u8) -> &'static str {
     match w {
         weapon::PISTOL => "pistol",
         weapon::SHOTGUN => "shotgun",
+        weapon::SMG => "smg",
         weapon::MOSIN => "mosin",
         weapon::GARAND => "garand",
         weapon::WINCHESTER => "winchester",

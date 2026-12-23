@@ -479,7 +479,7 @@ impl Survival {
             let reload = if self.fight.reload_left > 0.0 { (1.0 - self.fight.reload_left / weapon::def(h.weapon).reload) as f32 } else { -1.0 };
             survive_held::draw_action(out, h.weapon, place(h.at), h.forward, h.up, self.fight.shot as f32, reload, self.fight.loaded[h.weapon as usize] == 0);
             if weapon::def(h.weapon).gun && self.fight.shot < FLASH_LIFE {
-                let size = if h.weapon == weapon::PISTOL { 2.0 } else { 3.2 };
+                let size = if h.weapon == weapon::PISTOL { 2.0 } else if h.weapon == weapon::SMG { 2.3 } else { 3.2 };
                 survive_held::build_flash(out, place(h.muzzle()), h.forward, size);
             }
         }

@@ -39,7 +39,7 @@ fn provisions(c: &mut Check) {
     }
     let mut edible = true;
     let mut drawn = true;
-    for i in item::BREAD as usize..item::COUNT {
+    for i in item::BREAD as usize..item::SOAP as usize + 1 {
         let id = i as u8;
         if id != item::MUSHROOMS && id != item::BERRIES {
             fits = fits && counts[i] > 0;

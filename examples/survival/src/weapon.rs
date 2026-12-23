@@ -16,7 +16,8 @@ pub const RIFLE: u8 = 6;
 pub const MOSIN: u8 = 7;
 pub const GARAND: u8 = 8;
 pub const WINCHESTER: u8 = 9;
-pub const COUNT: usize = 10;
+pub const SMG: u8 = 10;
+pub const COUNT: usize = 11;
 
 pub fn classic(w: u8) -> bool {
     w == MOSIN || w == GARAND || w == WINCHESTER
@@ -106,6 +107,8 @@ pub fn def(w: u8) -> WeaponDef {
         MOSIN => gun("Mosin-Nagant", 4.6, 2.5, 1.35, 5, 2.8, 1, 0.0, 0.11, 2.5, item::AMMO_308),
         GARAND => gun("M1 Garand", 2.4, 1.9, 0.35, 8, 2.2, 1, 0.0, 0.08, 2.3, item::AMMO_308),
         WINCHESTER => gun("Winchester", 3.0, 1.55, 0.85, 7, 3.2, 1, 0.0, 0.055, 2.0, item::AMMO_308),
+        // ours: more in a second than the pistol, less with each of the same rounds, and not as far
+        SMG => gun("submachine gun", 0.75, 0.6, 0.09, 30, 2.2, 1, 0.0, 0.05, 1.1, item::AMMO_9),
         _ => gun("rifle", 4.2, 2.4, 1.25, 5, 2.5, 1, 0.0, 0.10, 2.5, item::AMMO_308),
     }
 }
