@@ -317,6 +317,11 @@ impl Window {
         (self.cursor_x, self.cursor_y)
     }
 
+    // No full screen key here (window_win.rs has Alt+Enter and F11).
+    pub fn take_fullscreen_toggle(&mut self) -> bool {
+        false
+    }
+
     pub fn fullscreen(&self) -> bool {
         self.fullscreen
     }
