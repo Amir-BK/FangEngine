@@ -43,6 +43,7 @@ lying in the world. This is the design of the three slices that answer them. `su
 
 - `world/worldlib/src/motion.rs` holds the layers over the gait as state in `Character`; drawing only, nothing feeds the simulation. They are on with survival or the richer look; without both, the old path runs.
 - A blow counts in the step of the click, so there is no wind-up to show: the arm is out two steps later, then follows through (weapons) or snaps back (fists). That is why a blow may turn a bone up to 60 degrees in a step, and everything else up to 40.
+- The fists play `JAB` and `CROSS`; bat, hatchet and knife keep the hand reaches with keyed trunk, hip and step motion, not the `SWING` clip named above.
 - Feet: two-bone IK over the clips from `World::stand` under each foot; a standing figure turns by steps.
 - Dying plays `DEATH`; the death screen waits 1.5 s (`survhud_draw.rs`), Enter and the rules do not.
 - `EventKind::Opened` is read; nothing sends it until slice 3.
