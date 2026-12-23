@@ -1,7 +1,9 @@
 // settings - persistent configuration for worldvk's launcher and in-game settings menu.
 // Saved as plain key=value lines in fang-settings.txt (or FANG_SETTINGS=path; "none" disables).
 // Explicit environment variables (FANG_VK_SIZE, FANG_VK_VSYNC, FANG_SOUND_VOLUME, etc.) always override file values, for that run
-// only: a save writes what the user changed, and for every other key what the file already holds.
+// only: a save writes what the user changed, and for every other key what the file already holds. In a session started from the
+// launcher FANG_RELIEF, FANG_HOUSES and FANG_CARS also win over the mode (main.rs). FANG_SURVIVAL does not: there the player
+// picks the mode, and the mode says whether it is survival.
 
 use fangvk::gpu::GpuOptions;
 use worldlib::world;
@@ -155,7 +157,7 @@ fn env_is_zero(name: &str) -> bool {
     }
 }
 
-fn parse_bool(v: &str) -> Option<bool> {
+pub fn parse_bool(v: &str) -> Option<bool> {
     let t = v.trim();
     if t == "1" || t == "true" || t == "on" || t == "yes" {
         Some(true)

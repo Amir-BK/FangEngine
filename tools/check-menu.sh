@@ -186,4 +186,16 @@ logged return "launcher open mode=flight .* sound=1 .* view=12 look=1 clouds=1 .
 run returnmem "$(keys $TO_LAUNCHER)" FANG_SETTINGS=none -- --window
 logged returnmem "launcher open mode=sandbox .* sound=0 " "window to launcher with saving off: keeps the values in memory"
 
+# Case 11: FANG_CARS, FANG_HOUSES and FANG_RELIEF also win in a session started from the launcher. Play tab row 7 is Launch.
+LAUNCH="$DOWN $DOWN $DOWN $DOWN $DOWN $DOWN $DOWN $ENTER"
+write_settings "$D/mode.txt" mode=sandbox
+run mode "$(keys $LAUNCH)" -- --launcher
+logged mode "session open .* cars=1 houses=1 relief=1" "launcher session, variables unset: the mode decides (sandbox: all on)"
+write_settings "$D/off.txt" mode=sandbox
+run off "$(keys $LAUNCH)" FANG_CARS=0 FANG_HOUSES=0 FANG_RELIEF=0 -- --launcher
+logged off "session open .* cars=0 houses=0 relief=0" "launcher session: FANG_CARS, FANG_HOUSES, FANG_RELIEF=0 turn them off"
+write_settings "$D/on.txt" mode=flight
+run on "$(keys $LAUNCH)" FANG_CARS=1 FANG_HOUSES=1 -- --launcher
+logged on "session open .* cars=1 houses=1 " "launcher session: FANG_CARS, FANG_HOUSES=1 turn them on in flight"
+
 exit $rc
