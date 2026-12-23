@@ -44,7 +44,7 @@
 use fang::color::Color;
 use worldgen::airfield::{Airfield, HALF_LEN, HALF_WID};
 use worldgen::hash::Seed;
-use worldgen::organic::PAVED;
+use worldgen::organic::{GRAVEL, MAJOR, PAVED, TRACK};
 use worldgen::organic_rng::js_atan2;
 use worldgen::roads::{build_lattice, floor_div, OMT, OMT_F, ROAD_HW};
 use worldgen::terrain::Cache;
@@ -262,6 +262,20 @@ pub fn is_level(recs: &[TreeInst], k: usize) -> bool {
     k > 0 && recs[k].w & 128 != 0 && recs[k].x == recs[k - 1].x && recs[k].z == recs[k - 1].z && recs[k].w == recs[k - 1].w
 }
 
+// The colour of a road of isleroads.rs far off in the richer look: what look.frag's near surfaces come to on average, shoulders and
+// all. tree.vert tells a strip's material by its colour: grey is asphalt and red over green is earth.
+fn laid_colour(road: u8) -> [u8; 3] {
+    if road == MAJOR {
+        [112, 114, 119]
+    } else if road == PAVED {
+        [132, 128, 122]
+    } else if road == GRAVEL {
+        [146, 134, 112]
+    } else {
+        [120, 108, 74]
+    }
+}
+
 fn rgb(c: Color) -> [u8; 3] {
     [c.r, c.g, c.b]
 }
@@ -384,14 +398,16 @@ pub fn build_tile(seed: &Seed, cache: &mut Cache, layer: &Layer, pal: &Pal, tx: 
         net.nodes_near(ox, oy, x1, y1, 0.0, &mut nodes);
         for m in 0..pieces.len() {
             let p = pieces[m];
-            let col = if p.road <= PAVED { asphalt } else { rgb(surface_colour(pal, p.road)) };
-            strip_line(layer, out, ox, oy, p.x1, p.y1, p.x2, p.y2, p.hw, col, LIFT_ASPHALT);
+            let col = if pal.rich { laid_colour(p.road) } else if p.road <= PAVED { asphalt } else { rgb(surface_colour(pal, p.road)) };
+            // (of a track only the two ruts show from afar, with the grass between them in the colour)
+            let hw = if pal.rich && p.road == TRACK { p.hw * 0.7 } else { p.hw };
+            strip_line(layer, out, ox, oy, p.x1, p.y1, p.x2, p.y2, hw, col, LIFT_ASPHALT);
         }
         for m in 0..nodes.len() {
             let n = nodes[m];
             if n.kind == 2 {
                 let h = n.hw * 1.0196 * NODE_SHARE;
-                let col = if n.road <= PAVED { asphalt } else { rgb(surface_colour(pal, n.road)) };
+                let col = if pal.rich { laid_colour(n.road) } else if n.road <= PAVED { asphalt } else { rgb(surface_colour(pal, n.road)) };
                 rect_axis(layer, out, ox, oy, n.x - h, n.x + h, n.y - h, n.y + h, true, col, LIFT_ASPHALT);
             }
         }
