@@ -44,6 +44,8 @@ lying in the world. This is the design of the three slices that answer them. `su
 - `world/worldlib/src/motion.rs` holds the layers over the gait as state in `Character`; drawing only, nothing feeds the simulation. They are on with survival or the richer look; without both, the old path runs.
 - A blow counts in the step of the click, so there is no wind-up to show: the arm is out two steps later, then follows through (weapons) or snaps back (fists). That is why a blow may turn a bone up to 60 degrees in a step, and everything else up to 40.
 - The fists play `JAB` and `CROSS`; bat, hatchet and knife keep the hand reaches with keyed trunk, hip and step motion, not the `SWING` clip named above.
+- Seen from behind, the body hides the arms, so a weapon's blow reads by its way through: wide of the body, with the trunk and the weight after it. The knife goes out to the right and across to the left by turns.
+- Sneaking: the crouched clips as made all but kneel, so the hips are lifted and the feet brought under them; the rules' crouch and the camera are as before.
 - Feet: two-bone IK over the clips from `World::stand` under each foot; a standing figure turns by steps.
 - Dying plays `DEATH`; the death screen waits 1.5 s (`survhud_draw.rs`), Enter and the rules do not.
 - `EventKind::Opened` is read; nothing sends it until slice 3.

@@ -1,7 +1,7 @@
 // The motion checks (docs/design/motion-and-things.md, slice 2): scripted standing, starting, running, stopping, sneaking, blows, a
 // shot, being hurt, a pick-up and dying, at 60 steps a second, and what the figure's bones do in them. Numbers are printed rounded.
 
-use fang::host::{BUTTON_LEFT, BUTTON_RIGHT, KEY_C, KEY_E, KEY_THRUST, KEY_UP};
+use fang::host::{BUTTON_LEFT, BUTTON_RIGHT, KEY_C, KEY_E, KEY_RESTART, KEY_THRUST, KEY_UP};
 use fang::math::{atan2, Mat4, Vec3};
 use worldlib::game::Game;
 use worldlib::survive::EventKind;
@@ -434,6 +434,17 @@ pub fn run(c: &mut Check) {
     println!("      dead: the head {} units above the floor after 1.7 s, {} after 5 s", early.round() as i32, late.round() as i32);
     c.line(late < 12.0 && early < 14.0 && moved < 0.05, "after dying the figure lies, its head near the floor, and stays");
     r.line(c, TURN_ELSE, "dying");
+
+    // Enter: a new life, on its feet in the same step
+    still(&mut g, KEY_RESTART, 0);
+    let a = look(&mut g);
+    let head = world_of(&a, HEAD).2 - g.ch.z;
+    let (dead, waited) = match &g.survival {
+        Some(s) => (s.dead, s.dead_for),
+        None => (true, 1.0),
+    };
+    println!("      started again: the head {} units above the floor", head.round() as i32);
+    c.line(!dead && !g.ch.motion.dead && waited == 0.0 && g.ch.motion.lean == 0.0 && g.ch.crouch == 0.0 && head > 40.0, "after Enter the figure stands at once, nothing of the death left");
 }
 
 // The weapon just given, taken in hand.

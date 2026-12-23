@@ -587,24 +587,26 @@ fn melee_stance(h: Holding, f: &Frame) -> Stance {
     let t = t.min(1.0);
     // the weight stays: the last key is the ready hold itself
     let weight = 1.0;
-    // struck by 0.05 s, carried on through, brought back
+    // struck by 0.05 s, carried on through, brought back; what is seen from behind is the way through, so it goes wide of the body
     let hit = 0.05 / swing_time(h.weapon);
-    let k: [f32; 4] = [0.0, hit, 0.45, 1.0];
+    let k: [f32; 4] = [0.0, hit, 0.42, 1.0];
     let (grips, dirs, twist) = if h.weapon == weapon::BAT {
         // from over the right shoulder across to the left
-        ([f.at(0.24, -0.04, 0.12), f.at(0.07, -0.1, 0.5), f.at(-0.2, -0.14, 0.24), f.at(0.18, -0.1, 0.2)],
-         [f.at(0.8, 0.5, -0.3), f.at(0.05, 0.05, 1.0), f.at(-0.9, 0.2, -0.3), f.at(0.28, 0.88, 0.38)],
-         [-0.5, 0.1, 0.8, -0.14])
+        ([f.at(0.24, -0.04, 0.12), f.at(0.07, -0.1, 0.5), f.at(-0.38, -0.06, 0.2), f.at(0.18, -0.1, 0.2)],
+         [f.at(0.8, 0.5, -0.3), f.at(0.05, 0.05, 1.0), f.at(-1.0, 0.2, -0.2), f.at(0.28, 0.88, 0.38)],
+         [-0.5, 0.1, 0.85, -0.14])
     } else if h.weapon == weapon::HATCHET {
         // a chop from above
-        ([f.at(0.25, 0.16, 0.14), f.at(0.14, -0.06, 0.54), f.at(0.1, -0.42, 0.3), f.at(0.22, -0.26, 0.18)],
-         [f.at(0.15, 0.75, -0.65), f.at(0.0, -0.05, 1.0), f.at(-0.1, -0.85, 0.5), f.at(0.18, -0.05, 0.96)],
-         [-0.35, 0.1, 0.4, -0.05])
+        ([f.at(0.29, 0.19, 0.14), f.at(0.14, -0.06, 0.54), f.at(-0.48, -0.24, 0.2), f.at(0.22, -0.26, 0.18)],
+         [f.at(0.15, 0.75, -0.65), f.at(0.0, -0.05, 1.0), f.at(-0.95, -0.35, 0.15), f.at(0.18, -0.05, 0.96)],
+         [-0.35, 0.1, 0.95, -0.05])
     } else {
-        // a thrust
-        ([f.at(0.24, -0.2, 0.1), f.at(0.12, -0.08, 0.6), f.at(0.16, -0.12, 0.42), f.at(0.22, -0.26, 0.18)],
-         [f.at(0.0, 0.0, 1.0), f.at(-0.1, 0.0, 1.0), f.at(-0.05, -0.05, 1.0), f.at(0.18, -0.18, 0.96)],
-         [-0.3, 0.35, 0.3, -0.05])
+        // a stab, then drawn out to the side: across to the left, and the next one back out to the right
+        let (side, turned) = if h.swings % 2 == 1 { (f.at(0.64, -0.02, 0.18), -0.55) } else { (f.at(-0.46, -0.02, 0.22), 0.95) };
+        let way = if h.swings % 2 == 1 { f.at(1.0, 0.1, 0.35) } else { f.at(-1.0, 0.0, 0.3) };
+        ([f.at(0.24, -0.2, 0.1), f.at(0.12, -0.08, 0.6), side, f.at(0.22, -0.26, 0.18)],
+         [f.at(0.0, 0.0, 1.0), f.at(-0.1, 0.0, 1.0), way, f.at(0.18, -0.18, 0.96)],
+         [-0.3, 0.35, turned, -0.05])
     };
     let grip = along(&k, &grips, t);
     let forward = along(&k, &dirs, t).normalized();

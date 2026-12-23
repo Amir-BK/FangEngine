@@ -39,6 +39,8 @@ const EVERY: [f32; 22] = [1.0; 22];
 const LEAD: f32 = 1.0 / 60.0; // a blow and a shot are read this far ahead
 const CROUCH_SHARE: f32 = 0.84; // of the crouched clips in a full crouch: as they are, the figure all but kneels
 const CROUCH_FORWARD: f32 = 0.16; // the crouched clips stand this far behind their place
+const CROUCH_LIFT: f32 = 0.14; // the hips over where those clips have them, metres,
+const CROUCH_GATHER: f32 = 0.25; // and the feet this much nearer under them
 const STEP_SECONDS: f32 = 0.16; // one small step of the feet of a figure that turns where it stands
 const STEP_LIFT: f32 = 0.07;
 const FOOT_SLACK: f32 = 0.16; // how far a planted foot may be from where the clip has it before it steps, metres
@@ -46,7 +48,7 @@ const FOOT_TWIST: f32 = 0.6; // ... or how far turned, radians
 const FOOT_FAR: f32 = 0.36; // never farther than this: it is dragged
 const CONTACT: f32 = 0.118; // a clip's ankle lower than this is a foot that is down (model metres)
 const HELD_MOST: f32 = 0.3; // a foot held where it came down lets go when the clip has gone this far from it
-const CROUCH_SPEED: f32 = 0.6; // the crouched walk's planted feet, metres a second: they ease in and out, so the hold below does the rest
+const CROUCH_SPEED: f32 = 0.5; // the crouched walk's planted feet, metres a second: they ease in and out, so the hold below does the rest
 const GROUND_MOST: f32 = 0.5; // the most a foot is moved up or down to the ground, metres
 const DEATH_RATE: f32 = 1.35; // the fall is played this much faster than it was made
 const HURTS: usize = 2; // blows taken that are still felt at once
@@ -579,6 +581,15 @@ impl Character {
             low.copy_from(&self.motion.crouched.pose);
             low.root.z += CROUCH_FORWARD;
             Pose::blend(&self.anim.pose, &low, w * CROUCH_SHARE, &mut p);
+            // as blended the back knee is all but on the ground: the hips up, the feet under them
+            let as_made = feet_of(&self.skel, &p);
+            p.root.y += CROUCH_LIFT * w;
+            for i in 0..2 {
+                let (hip, _) = survive_held::bone_frame(&self.skel, &p, LEGS[i][0]);
+                let (foot, _) = as_made[i];
+                let under = Vec3::new(foot.x, foot.y, hip.z + (foot.z - hip.z) * (1.0 - CROUCH_GATHER * w));
+                leg(&self.skel, &mut p, LEGS[i], under, about_y(0.0));
+            }
             // the clips look at the ground; a sneaking person looks ahead
             survive_held::turn(&self.skel, &mut p, NECK, about_x(-0.2 * w));
             survive_held::turn(&self.skel, &mut p, HEAD, about_x(-0.2 * w));
@@ -693,7 +704,7 @@ impl Character {
         let hit = smooth(r / 0.05); // there, when the rules say it lands
         let through = smooth((r - 0.05) / 0.15);
         // a fist is snapped back; a weapon takes longer to bring home
-        let back = if w == weapon::FISTS { smooth((r - 0.1) / 0.26) } else { smooth((r - 0.22) / 0.33) };
+        let back = if w == weapon::FISTS { smooth((r - 0.1) / 0.26) } else { smooth((r - 0.24) / 0.4) };
         let e = hit * (1.0 - back);
         if e <= 0.0 && r > 0.5 {
             return;
@@ -716,14 +727,15 @@ impl Character {
         }
         // the trunk turns through it (the right shoulder comes forward with a turn to the left), leans and drives from the hips
         let (yaw, lean, drop, go) = match w {
-            weapon::BAT => (0.32, 0.22, 0.07, 0.11),
-            weapon::HATCHET => (0.2, 0.42, 0.11, 0.1),
-            weapon::KNIFE => (0.34, 0.26, 0.08, 0.17),
+            weapon::BAT => (0.42, 0.24, 0.1, 0.11),
+            weapon::HATCHET => (0.32, 0.45, 0.14, 0.1),
+            weapon::KNIFE => (0.34, 0.26, 0.1, 0.17),
             _ => (if jab { -0.16 } else { 0.32 }, 0.14, 0.05, 0.1),
         };
-        // the fists stop at what they hit; a weapon goes on through
-        let on = if w == weapon::FISTS { 0.0 } else { 0.5 * through * (1.0 - back) };
-        let twist = yaw * (e + on);
+        // the fists stop at what they hit; a weapon goes on through, to the left or, every other stab, out to the right
+        let past = if w == weapon::FISTS { 0.0 } else { through * (1.0 - back) };
+        let way = if w == weapon::KNIFE && m.swings % 2 == 1 { -1.0 } else { 1.0 };
+        let twist = yaw * (e + if way > 0.0 { 0.5 * past } else { -1.8 * past });
         survive_held::turn(skel, p, 0, about_y(twist * 0.5));
         survive_held::turn(skel, p, SPINE1, about_y(twist * 0.4));
         survive_held::turn(skel, p, NECK, about_y(-twist * 0.7));
@@ -733,6 +745,7 @@ impl Character {
         survive_held::turn(skel, p, HEAD, about_x(-lean * e * 0.4));
         p.root.y -= drop * e;
         p.root.z += go * e;
+        p.root.x += 0.1 * way * past; // the weight goes over after the weapon
         // a step into it, with the foot across from the striking hand, if the legs are not busy
         let free = 1.0 - smooth(self.speed / 40.0);
         let lead = if jab { 1 } else { 0 };
