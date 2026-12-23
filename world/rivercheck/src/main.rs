@@ -1067,12 +1067,13 @@ fn isle(seed: &str, path: &str) {
     let lev = worldgen::islerivers::levels(&g);
     let mut cuts: Vec<f64> = Vec::new();
     let mut mouths = 0;
+    let mut low = 0;
     let mut length = [0.0f64; 3];
     for q in 0..g.order.len() {
         let k = g.order[q] as usize;
         let d = g.down[k] as usize;
         let km2 = (g.rain[k] as f64) * 0.0009;
-        if g.rain[k] < worldgen::islerivers::SOURCE {
+        if lev[k] > 1.0e8 {
             continue;
         }
         let c = if km2 < 6.0 { 0 } else if km2 < 15.0 { 1 } else { 2 };
@@ -1082,6 +1083,9 @@ fn isle(seed: &str, path: &str) {
         length[c] += ((a.0 - b.0) * (a.0 - b.0) + (a.1 - b.1) * (a.1 - b.1)).sqrt() * 0.03;
         if g.flag[k] & 4 == 0 {
             cuts.push((g.h[k] - lev[k]) as f64);
+            if lev[k] <= -1.5 {
+                low += 1;
+            }
         }
         if g.h[d] < 0.0 {
             mouths += 1;
@@ -1091,7 +1095,7 @@ fn isle(seed: &str, path: &str) {
     println!("{} x {} cells, {} land, {:.2} s; {} mouths; km: streams {:.1}, rivers {:.1}, wide {:.1}", g.n, g.n, g.order.len(), took, mouths, length[0], length[1], length[2]);
     cuts.sort_by(|a, b| a.partial_cmp(b).unwrap());
     let m = cuts.len();
-    println!("land less water level: p5 {:.0}, median {:.0}, p75 {:.0}, p90 {:.0}, p98 {:.0}, highest {:.0}", cuts[m / 20], cuts[m / 2], cuts[m * 3 / 4], cuts[m * 9 / 10], cuts[m * 49 / 50], cuts[m - 1]);
+    println!("land less water level: p5 {:.0}, median {:.0}, p75 {:.0}, p90 {:.0}, p98 {:.0}, highest {:.0}; {:.0} % at the height of the sea", cuts[m / 20], cuts[m / 2], cuts[m * 3 / 4], cuts[m * 9 / 10], cuts[m * 49 / 50], cuts[m - 1], 100.0 * (low as f64) / (m as f64));
 }
 
 fn main() {

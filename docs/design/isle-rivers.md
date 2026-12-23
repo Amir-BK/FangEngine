@@ -8,11 +8,14 @@ west, no change to the towns, the start or the airfields.
 
 ## Where they run (prototype done)
 
-The land is flooded inward from the sea over a grid of 1,000 units; every cell learns the neighbour it drains to, over the lowest pass
-there is. The rain is added up; from 0.8 km2 a stream runs, from 6 a river, from 15 a wide one. Lakes lie on the way: the land falls to 0
-at each, so the water runs through them and on to the sea. Dry are the start (9,000), the towns, the airfields and the sites. Three seeds,
-one core: 0.3 s for the whole island, 120 to 132 km of water, 20 to 23 mouths, the water 83 units (2.5 m) under the land in the median, 235 to
-366 at 90 %. `rivercheck isle SEED OUT.png` draws it.
+Every cell of a grid of 1,000 units finds its cheapest way to the sea: a step costs its length, its height over the sea and a noise that makes
+the way wander over level ground. The rain is added up along the ways; from 0.8 km2 a stream runs, from 6 a river, from 15 a wide one.
+Lakes lie on the way (the land falls to 0 at each), so the water runs through them and on. A way that would have to be cut deeper than 10 m
+carries no river: what is upstream of it ends in its lake or is none, and a river begins beyond. Dry are the start (9,000) and the towns; the
+airfields and the sites are still to be added. Three seeds, one core: 0.33 to 0.45 s for the whole island, 70 to 118 km of water, 25 to 29 mouths,
+the water 41 to 53 units under the land in the median, 163 to 168 at 90 %, 215 to 252 at 98 %. A few cells are far over the limit (764 to
+1,255): the last pass, which lowers a branch to the river it joins, is not held to DEEPEST. To be fixed in slice 1. 50 to 69 % of the course stands
+at the height of the sea, since every lake does. `rivercheck isle SEED OUT.png` draws it.
 
 - **Course**: the grid's steps become a smooth line with bends (a noise in the flooding, then corners cut, then a sideways swing that grows
   with the width and fades at junctions, lakes and mouths). It never crosses itself or another river except where they join.

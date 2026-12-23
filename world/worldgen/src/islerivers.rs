@@ -30,17 +30,25 @@ pub struct Grid {
 
 pub const SOURCE: u32 = 900; // cells of rain where a stream begins: 0.8 km2
 const CUT: f32 = 25.0; // the water below the land it starts on
+const DEEPEST: f32 = 330.0; // 10 m: a way that would have to be cut deeper carries no river, and one begins beyond it
+const LOW: f32 = 60.0; // so much height makes a step twice as dear
 const STEEPEST: f32 = 0.35;
 
-// The water level of every river cell: it never rises downstream, stands below the land everywhere, and ends at the sea's.
+// The water level of every river cell (1e9: no river there): it never rises downstream, stands below the land everywhere, and ends at the
+// sea's. Where the way of a lake or of a low place leads through land too high, the river ends at the lake or is none.
 pub fn levels(g: &Grid) -> Vec<f32> {
     let mut lev = vec![1.0e9f32; g.n * g.n];
+    let mut stop = vec![false; g.n * g.n];
     for q in 0..g.order.len() {
         let k = g.order[g.order.len() - 1 - q] as usize;
         if g.rain[k] < SOURCE {
             continue;
         }
         let own = if g.flag[k] & LAKE != 0 { -1.5 } else { (g.h[k] - CUT).max(-1.5) };
+        if g.h[k] - lev[k] > DEEPEST && g.flag[k] & LAKE == 0 {
+            stop[k] = true;
+            lev[k] = own;
+        }
         lev[k] = lev[k].min(own);
         let d = g.down[k] as usize;
         lev[d] = lev[d].min(lev[k]);
@@ -48,7 +56,14 @@ pub fn levels(g: &Grid) -> Vec<f32> {
     for q in 0..g.order.len() {
         let k = g.order[q] as usize;
         let d = g.down[k] as usize;
-        if g.rain[k] >= SOURCE {
+        if g.rain[k] < SOURCE {
+            lev[k] = 1.0e9;
+        } else if stop[d] || (lev[d] > 1.0e8 && g.h[d] >= 0.0) {
+            // nothing comes in here: up to the next lake there is no river
+            if g.flag[k] & LAKE == 0 {
+                lev[k] = 1.0e9;
+            }
+        } else {
             lev[k] = lev[k].min(lev[d].max(-1.5) + STEEPEST * (CELL as f32));
         }
     }
@@ -176,11 +191,17 @@ pub fn drain(seed: &Seed, cache: &mut Cache) -> Grid {
         mark(&mut g, l[0], l[1], l[2].max(0.75 * CELL), LAKE);
     }
     let mut heap = Heap { v: Vec::new() };
-    let mut fill = vec![0.0f32; n * n];
+    let mut fill = vec![1.0e30f32; n * n];
+    let mut bend = vec![0.0f32; n * n];
     for k in 0..(n * n) {
         if g.h[k] < 0.0 {
             g.flag[k] |= DONE;
+            fill[k] = 0.0;
             heap.push(0.0, k as u32);
+        } else {
+            let (x, y) = g.at(k);
+            let w = (2.0 * vnoise_t(seed.sh, 0x7f31, x, y, 6500.0) - 1.0).abs() + 0.5 * (2.0 * vnoise_t(seed.sh, 0x7f32, x, y, 2600.0) - 1.0).abs();
+            bend[k] = 2.0 * w as f32;
         }
     }
     let ni = n as i64;
@@ -192,6 +213,10 @@ pub fn drain(seed: &Seed, cache: &mut Cache) -> Grid {
         };
         let ku = k as usize;
         if g.h[ku] >= 0.0 {
+            if g.flag[ku] & DONE != 0 {
+                continue; // an older, dearer way to it
+            }
+            g.flag[ku] |= DONE;
             g.order.push(k);
         }
         let (i, j) = ((ku % n) as i64, (ku / n) as i64);
@@ -204,13 +229,16 @@ pub fn drain(seed: &Seed, cache: &mut Cache) -> Grid {
             if g.flag[o] & (DONE | DRY) != 0 {
                 continue;
             }
-            g.flag[o] |= DONE;
+            // the longer and the higher the way, the dearer; over a level it wanders with the noise
+            let step = if s < 4 { 1.0 } else { 1.4142 };
+            let low = g.h[o].max(0.0) / LOW;
+            let cost = fill[ku] + step * (0.15 + bend[o] + low);
+            if cost >= fill[o] {
+                continue;
+            }
+            fill[o] = cost;
             g.down[o] = k;
-            let (x, y) = g.at(o);
-            // over a level the way wanders with a noise, and every step costs a little, so that it goes somewhere
-            let w = 60.0 * vnoise_t(seed.sh, 0x7f31, x, y, 5000.0) as f32;
-            fill[o] = (fill[ku] + if s < 4 { 1.0 } else { 1.4 }).max(g.h[o] + w);
-            heap.push(fill[o], o as u32);
+            heap.push(cost, o as u32);
         }
     }
     for q in 0..g.order.len() {
