@@ -1858,6 +1858,45 @@ impl Survival {
         self.foes.list[i] = z;
     }
 
+    // Moves zombie `i` straight away from (from_x, from_y), as far as there is room.
+    pub fn push_zombie(&mut self, world: &World, i: usize, from_x: f64, from_y: f64, push: f64) {
+        let mut z = self.foes.list[i];
+        let dx = z.x - from_x;
+        let dy = z.y - from_y;
+        let d = (dx * dx + dy * dy).sqrt();
+        if d > 0.001 {
+            z.x += dx / d * push;
+            z.y += dy / d * push;
+            world.collide_circle(&mut z.x, &mut z.y, wall_radius(z.kind), z.z, &mut self.scratch);
+            z.z = world.stand(z.x, z.y, z.z);
+        }
+        self.foes.list[i] = z;
+    }
+
+    // Zombie `i` falls over backwards, away from (from_x, from_y), and gets up again.
+    pub fn topple(&mut self, i: usize, from_x: f64, from_y: f64) {
+        let mut z = self.foes.list[i];
+        let figure = self.foes.figure(&z);
+        let dx = z.x - from_x;
+        let dy = z.y - from_y;
+        let d = (dx * dx + dy * dy).sqrt().max(0.001);
+        self.foes.flings.push(Fling { figure: figure, kick: Kick { dx: dx / d, dy: dy / d, low: 40.0, high: 190.0, up: 20.0, spin: 0.6 } });
+        z.act = Move::Free;
+        z.knock = foe::DOWN_SECONDS + foe::GET_UP_SECONDS;
+        self.foes.list[i] = z;
+    }
+
+    // Is one of them within arm's reach?
+    pub fn crowded(&self) -> bool {
+        for i in 0..self.foes.list.len() {
+            let z = &self.foes.list[i];
+            if z.alive() && z.knock <= 0.0 && (z.x - self.player.x).abs() < 62.0 && (z.y - self.player.y).abs() < 62.0 && (z.z - self.player.z).abs() < 40.0 {
+                return true;
+            }
+        }
+        false
+    }
+
     // A blow or a bullet lands on zombie `i` (foes.list), from (from_x, from_y): damage, the reel, the push. True if that killed it.
     pub fn hurt_zombie(&mut self, world: &World, i: usize, damage: f64, bullet: bool, from_x: f64, from_y: f64, stagger: f64, push: f64) -> bool {
         if i >= self.foes.list.len() || !self.foes.list[i].alive() {

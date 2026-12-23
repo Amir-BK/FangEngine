@@ -39,6 +39,9 @@ const FIXTURE: f32 = 40.0; // porch lanterns are drawn this near
 const DARK_MOON: f32 = 0.45;
 const DARK_SKY: f32 = 0.45;
 const DARK_AIR: f32 = 0.62;
+const GREY_SUN: f32 = 0.34; // of the sun's light, of the sky and of the light in the air, by day in survival
+const GREY_SKY: f32 = 0.62;
+const GREY_AIR: f32 = 0.86;
 const TORCH_EASE: f32 = 0.15; // of the way in a frame, as one goes in or out
 const TORCH_BY_DAY: f32 = 0.45;
 const TORCH_UP: f32 = 0.44; // the torch over the player's feet and ahead of the player, renderer units
@@ -363,6 +366,17 @@ impl Daylight {
                 k[i] *= 1.0 - DARK_AIR * night;
             }
             k[27] = -1.0; // no window is lit, and no room by day
+            // and the days are overcast: a weak sun without much colour, a grey sky, dull air
+            let day = 1.0 - night;
+            for c in [1, 5, 8, 11, 14, 17, 20] {
+                let grey = 0.3 * k[c] + 0.55 * k[c + 1] + 0.15 * k[c + 2];
+                let (dim, pale) = if c == 1 { (GREY_SUN, 0.55) } else if c < 14 { (GREY_SKY, 0.80) } else { (GREY_AIR, 0.55) };
+                for i in c..(c + 3) {
+                    let to = (k[i] + (grey - k[i]) * pale) * dim;
+                    k[i] += (to - k[i]) * day;
+                }
+            }
+            k[4] *= 1.0 - 0.45 * day;
         }
         let (saz, sel) = sun_at(h);
         let (maz, mel) = moon_at(h);

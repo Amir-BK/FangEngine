@@ -38,7 +38,9 @@ impl SurvHud {
         if !s.player.on_foot {
             // in the car and the plane only health and the clock are added, clear of the speed and the dashboards
             let x = (24.0 * l.u) as i32;
-            meter(gpu, &l, x, (24.0 * l.u) as i32, "health", s.needs.health, 30.0);
+            if s.needs.health < 99.0 {
+                meter(gpu, &l, x, (24.0 * l.u) as i32, "health", s.needs.health, 30.0);
+            }
             clock(gpu, s, &l);
             crate_line(gpu, game, s, &l);
             self.line(gpu, &l);
@@ -75,6 +77,9 @@ impl SurvHud {
                 prompt(gpu, base - (30.0 * l.u) as i32, l.u, "B", "bar the door");
             }
         }
+        if s.crowded() && s.needs.stamina >= 22.0 {
+            prompt(gpu, base - (60.0 * l.u) as i32, l.u, "V", "shove them off");
+        }
         if s.door_told > 0.0 {
             // a door near by is being beaten down
             let y = base - (78.0 * l.u) as i32;
@@ -86,7 +91,7 @@ impl SurvHud {
         if self.keys_left > 0.0 {
             let alpha = self.keys_left.min(1.0);
             if l.w >= 1000 {
-                keys(gpu, l.u, alpha, &["WASD", "move", "Shift", "sprint", "Left", "attack", "Right", "aim", "R", "reload", "C", "sneak", "E", "use", "I", "bag", "Q", "torch"]);
+                keys(gpu, l.u, alpha, &["WASD", "move", "Shift", "sprint", "Left", "attack", "Right", "aim", "R", "reload", "C", "sneak", "E", "use", "I", "bag", "V", "shove", "Q", "torch"]);
             } else {
                 // a narrow window: the ones to start with, large enough to read
                 keys(gpu, l.u, alpha, &["WASD", "move", "Left", "attack", "E", "use", "I", "bag"]);

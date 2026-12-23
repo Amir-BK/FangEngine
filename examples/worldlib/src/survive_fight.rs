@@ -130,6 +130,14 @@ fn shot_ray(world: &World, aim: Aim, x: f64, y: f64, z: f64, scratch: &mut Vec<c
     ([x, y, z + weapon::EYE_HEIGHT], aim.dir)
 }
 
+const SHOVE_COST: f64 = 22.0; // stamina
+const SHOVE_WAIT: f64 = 0.9; // seconds between two
+const SHOVE_REACH: f64 = 78.0; // game units, in front;
+const SHOVE_TOUCH: f64 = 46.0; // on every side
+const SHOVE_COS: f64 = 0.1; // the cosine of how far to the side is still in front
+const SHOVE_PUSH: f64 = 42.0;
+const SHOVE_REEL: f64 = 1.2; // seconds
+
 impl Survival {
     // Rounds in the gun in hand and in the bag (0, 0 for a blade or the fists).
     pub fn rounds(&self) -> (u16, u32) {
@@ -472,6 +480,45 @@ impl Survival {
             self.hurt_zombie(world, i, def.damage, false, px, py, def.stagger, def.push);
             self.fight.mark(at, true);
         }
+    }
+
+    // Both hands against whoever is close in front: they reel back, and the nearest falls over. It costs stamina, hurts nobody and is
+    // the way out of a crowd. Ours.
+    pub fn shove(&mut self, world: &World, yaw: f32) {
+        if self.shove_wait > 0.0 || self.needs.stamina < SHOVE_COST {
+            return;
+        }
+        self.shove_wait = SHOVE_WAIT;
+        self.needs.spend(SHOVE_COST);
+        let (px, py, pz) = (self.player.x, self.player.y, self.player.z);
+        let fx = -(sin(yaw) as f64);
+        let fy = -(cos(yaw) as f64);
+        let mut nearest: Option<usize> = None;
+        let mut near = 1.0e9;
+        let mut count = 0;
+        for i in 0..self.foes.list.len() {
+            let z = self.foes.list[i];
+            let dx = z.x - px;
+            let dy = z.y - py;
+            let d = (dx * dx + dy * dy).sqrt();
+            if !z.alive() || z.knock > 0.0 || (z.z - pz).abs() >= 40.0 || d > SHOVE_REACH || (d > SHOVE_TOUCH && dx * fx + dy * fy < SHOVE_COS * d) {
+                continue;
+            }
+            if world.sight_blocked([px, py, pz + CHEST], [z.x, z.y, z.z + CHEST], &mut self.scratch).is_some() {
+                continue;
+            }
+            count += 1;
+            if d < near {
+                near = d;
+                nearest = Some(i);
+            }
+            self.foes.list[i].stagger = z.stagger.max(SHOVE_REEL);
+            self.push_zombie(world, i, px, py, SHOVE_PUSH);
+        }
+        if let Some(i) = nearest {
+            self.topple(i, px, py);
+        }
+        self.event(EventKind::Shove, px, py, pz, count as f64);
     }
 
     // The weapon in hand, the muzzle flash and the marks, for Survival::props.

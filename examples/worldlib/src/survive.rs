@@ -7,7 +7,7 @@
 // foes, fight, loot, night, and death. `events` holds what happened in that step, for the screen, sound and checks.
 
 use fang::batch::Batch;
-use fang::host::{Input, BUTTON_LEFT, BUTTON_RIGHT, KEY_1, KEY_2, KEY_3, KEY_4, KEY_5, KEY_6, KEY_7, KEY_8, KEY_9, KEY_B, KEY_BRAKE, KEY_C, KEY_E, KEY_I, KEY_Q, KEY_R, KEY_THRUST};
+use fang::host::{Input, BUTTON_LEFT, BUTTON_RIGHT, KEY_1, KEY_2, KEY_3, KEY_4, KEY_5, KEY_6, KEY_7, KEY_8, KEY_9, KEY_B, KEY_BRAKE, KEY_C, KEY_E, KEY_I, KEY_Q, KEY_R, KEY_THRUST, KEY_V};
 use fang::math::{cos, sin};
 use survival::bag::{Bag, Stack};
 use survival::item;
@@ -57,6 +57,7 @@ pub enum EventKind {
     DoorBroken,   // and broke it down
     CrateComes,   // supply crate number `amount` is on its way down
     CrateLanded,  // and is down
+    Shove,        // `amount` zombies pushed back
     Smash,        // the car went through a fence; `amount` is its speed
     Stirs,        // the one that waited in the house knocks something over and comes
     Torch,        // the player's torch, on or off
@@ -192,6 +193,7 @@ pub struct Survival {
     pub director: Director,
     pub drops: Drops, // supply crates
     pub debris: Debris,
+    pub shove_wait: f64, // seconds until the next shove
     pub haunt: Haunt, // who is in a house that looked empty
     pub seed: u32, // from the world's seed: what loot and the rest are drawn from
     pub scratch: Vec<Obstacle>,
@@ -241,6 +243,7 @@ impl Survival {
             director: Director::new(seed ^ 0xd12ec),
             drops: Drops::new(seed ^ 0xc4a7e),
             debris: Debris::new(seed ^ 0xdeb),
+            shove_wait: 0.0,
             haunt: Haunt::new(seed ^ 0x4a0f7),
             seed: seed,
             scratch: Vec::new(),
@@ -357,6 +360,10 @@ impl Survival {
         self.door = None;
         if !self.dead {
             if on_foot {
+                self.shove_wait = (self.shove_wait - dt).max(0.0);
+                if pressed & KEY_V != 0 && !self.ui_open() {
+                    self.shove(world, boom.yaw);
+                }
                 self.fight_step(&s, world, ch, boom);
                 self.loot_step(&s, world, ch, boom);
             }

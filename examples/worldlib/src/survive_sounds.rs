@@ -132,6 +132,7 @@ pub fn name_of(kind: EventKind) -> &'static str {
         EventKind::CrateComes => "crate comes",
         EventKind::CrateLanded => "crate landed",
         EventKind::Smash => "smash",
+        EventKind::Shove => "shove",
         EventKind::Stirs => "stirs",
         EventKind::SearchStarted => "search started",
         EventKind::SearchDone => "search done",
@@ -386,6 +387,9 @@ impl Once {
                 self.ring(game, "blow", "hit_car", at, 60.0, 1.0);
             }
             EventKind::CrateComes => {}
+            EventKind::Shove => {
+                self.ring(game, "blow", if e.amount > 0.0 { "hit_blunt" } else { "swing_fists" }, chest, 5.0, 1.0);
+            }
             EventKind::Smash => {
                 self.ring(game, "door", "broken", chest, 12.0, 1.0);
             }

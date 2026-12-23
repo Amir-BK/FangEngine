@@ -88,6 +88,48 @@ fn smashing(c: &mut Check) {
     c.line(!there(&g), "and the fence stays down");
 }
 
+// V pushes who is in front away and lays the nearest down; it hurts nobody, costs stamina and has to wait before the next.
+fn shoving(c: &mut Check) {
+    let mut g = new_game();
+    for _n in 0..60 {
+        frame(&mut g, &input(0, 0));
+    }
+    let (x, y, z, yaw) = (g.ch.x, g.ch.y, g.ch.z, g.boom.yaw);
+    let fx = -(fang::math::sin(yaw) as f64);
+    let fy = -(fang::math::cos(yaw) as f64);
+    let s = survival_mut(&mut g);
+    s.drops.wait = 1.0e9;
+    s.foes.list.clear();
+    s.foes.spawn(foe::WALKER, x + fx * 40.0, y + fy * 40.0, z, yaw, Mind::Hunt, false);
+    s.foes.spawn(foe::WALKER, x + fx * 60.0 - fy * 20.0, y + fy * 60.0 + fx * 20.0, z, yaw, Mind::Hunt, false);
+    s.foes.spawn(foe::WALKER, x - fx * 68.0, y - fy * 68.0, z, yaw, Mind::Hunt, false);
+    let hp: Vec<f64> = s.foes.list.iter().map(|q| q.hp).collect();
+    let ids: Vec<u32> = s.foes.list.iter().map(|q| q.id).collect();
+    let stamina = s.needs.stamina;
+    frame(&mut g, &input(fang::host::KEY_V, 0));
+    let shoves = seen(&g, EventKind::Shove);
+    let s = survival(&g);
+    let find = |id: u32| s.foes.list.iter().find(|q| q.id == id).copied();
+    let mut fine = shoves == 1 && s.needs.stamina < stamina - 15.0;
+    let mut told = String::new();
+    for k in 0..3 {
+        match find(ids[k]) {
+            Some(q) => {
+                let d = ((q.x - x) * (q.x - x) + (q.y - y) * (q.y - y)).sqrt();
+                told = format!("{} [{:.0} off, knock {:.1}, reel {:.1}]", told, d, q.knock, q.stagger);
+                fine = fine && q.hp >= hp[k] - 1.0e-9;
+                fine = fine && if k == 0 { q.knock > 1.0 } else if k == 1 { q.knock <= 0.0 && q.stagger > 0.5 } else { q.knock <= 0.0 && q.stagger <= 0.0 };
+            }
+            None => fine = false,
+        }
+    }
+    println!("      shoved:{}", told);
+    c.line(fine, "a shove lays the nearest down, reels the next and leaves who is behind");
+    frame(&mut g, &input(0, 0));
+    frame(&mut g, &input(fang::host::KEY_V, 0));
+    c.line(seen(&g, EventKind::Shove) == 0, "and the next has to wait");
+}
+
 // A house that looks empty is not: somebody waits out of sight, then stirs and comes. Once for each house.
 fn haunted(c: &mut Check) {
     let mut g = new_game();
@@ -274,6 +316,7 @@ pub fn run(c: &mut Check) {
     supplies(c);
     haunted(c);
     smashing(c);
+    shoving(c);
 
     // Q puts the torch out and on again, once a press
     let mut g = new_game();
