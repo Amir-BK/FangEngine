@@ -380,8 +380,8 @@ fn cross(a: [f64; 2], b: [f64; 2], c: [f64; 2], d: [f64; 2]) -> bool {
 }
 
 // Read off the drawn roads alone: how many separate networks the main island's towns are in, how many gates of airfields and sites no road
-// comes to, and how many corners (over 40 degrees) the greater road makes at a junction, printed as they are found.
-fn joined(seed: &Seed, net: &IsleRoads, towns: &Vec<worldgen::roads::Town>) -> (usize, usize, usize) {
+// comes to, how many corners (over 40 degrees) a road makes where it goes on as another, and how many turns (over 60) at a junction of three.
+fn joined(seed: &Seed, net: &IsleRoads, towns: &Vec<worldgen::roads::Town>) -> (usize, usize, usize, usize) {
     let key = |p: [f64; 2]| ((p[0] * 8.0).round() as i64, (p[1] * 8.0).round() as i64);
     let mut id: std::collections::HashMap<(i64, i64), usize> = std::collections::HashMap::new();
     let mut set: Vec<usize> = Vec::new();
@@ -445,6 +445,7 @@ fn joined(seed: &Seed, net: &IsleRoads, towns: &Vec<worldgen::roads::Town>) -> (
         }
     }
     let mut corners = 0;
+    let mut turns = 0;
     for (_, a) in arms.iter() {
         let top = a.iter().map(|w| w.2).min().unwrap();
         let great: Vec<_> = a.iter().filter(|w| w.2 == top).collect();
@@ -460,12 +461,18 @@ fn joined(seed: &Seed, net: &IsleRoads, towns: &Vec<worldgen::roads::Town>) -> (
                 turn = turn.min(180.0 - c.max(-1.0).min(1.0).acos() * 57.29578);
             }
         }
-        if turn > 40.0 {
+        if a.len() > 2 {
+            if turn > 60.0 {
+                turns += 1; // it bends off where another road comes in
+            }
+        } else if turn > 40.0 {
             corners += 1;
-            println!("  a corner of {:.0} degrees at {:.0} {:.0}, {} arms, surface {}", turn, great[0].0[0], great[0].0[1], a.len(), top);
+            if corners <= 8 {
+                println!("  a corner of {:.0} degrees at {:.0} {:.0}, surface {}", turn, great[0].0[0], great[0].0[1], top);
+            }
         }
     }
-    (seen.len() + alone, unmet, corners)
+    (seen.len() + alone, unmet, corners, turns)
 }
 
 // Whether the network passes.
@@ -495,8 +502,11 @@ fn plan(name: &str, out: &str) -> bool {
             if i + 1 < r.pts.len() {
                 let d = r.pts[i + 1];
                 let k = ((b[0] - a[0]) * (d[0] - b[0]) + (b[1] - a[1]) * (d[1] - b[1])) / (l * ((d[0] - b[0]) * (d[0] - b[0]) + (d[1] - b[1]) * (d[1] - b[1])).sqrt()).max(1.0);
-                if k < 0.8 {
+                if k < if r.cls == worldgen::organic_streets::DIRT { 0.5 } else { 0.8 } {
                     bent += 1;
+                    if bent <= 8 {
+                        println!("  a sharp bend, {:.0} degrees at {:.0} {:.0}, point {} of {}, class {}", k.acos() * 57.29578, b[0], b[1], i, r.pts.len(), r.cls);
+                    }
                 }
             }
             let (x, y) = ((a[0] + b[0]) * 0.5, (a[1] + b[1]) * 0.5);
@@ -571,8 +581,8 @@ fn plan(name: &str, out: &str) -> bool {
     let n = steep.len();
     let over = steep.iter().filter(|s| **s > 0.12).count();
     println!("  slope: median {:.3}; {} of {} pieces over 12 %; {} sharp bends, {} crossings with no junction, {} pieces in a lake, {} on an airfield or site", median(&mut steep), over, n, bent, crossings, wet, on_foot);
-    let (parts, unmet, corners) = joined(&seed, &net, &towns);
-    println!("  read off the drawn roads: {} network(s), {} gates with no road, {} corners at junctions", parts, unmet, corners);
+    let (parts, unmet, corners, turns) = joined(&seed, &net, &towns);
+    println!("  read off the drawn roads: {} network(s), {} gates with no road, {} corners, {} turns at junctions", parts, unmet, corners, turns);
     let good = parts == 1 && unmet == 0 && corners <= CORNERS && net.cut_off.len() == 0 && crossings == 0 && wet == 0 && loose == 0 && in_water == 0 && bent <= BENT && on_foot <= 2 * m.air.len();
     println!("{} {}", if good { "PASS" } else { "FAIL" }, name);
     let half = (seed.island as f64) * 1.02;

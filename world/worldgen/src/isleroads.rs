@@ -25,11 +25,12 @@ use crate::islerivers::{Heap, IsleRivers};
 use crate::noise::vnoise_t;
 use crate::rng::MixRng;
 use crate::organic::{band_of, half_of, rect_seg, rects_overlap, rpad_distance, OLot, ONode, OPiece, GRAVEL, MAJOR, PAVED, TRACK};
+use crate::organic_rng::js_atan2;
 use crate::organic_streets::{COUNTRY, DIRT, HIGHWAY, RURAL};
 use crate::outposts::{Site, BASE, LAB, MEMORIAL, NUCLEAR, PRISON};
 use crate::water::{cos64, sin64};
 use crate::roads::{organic_radius, town_at, Town, HAMLET, LOT_SLOPE, OMT_F, TOWN, TOWN_REGION};
-use crate::terrain::LOT_OFF_RIVER;
+use crate::terrain::{seg_dist, LOT_OFF_RIVER};
 
 pub const CELL: f64 = 600.0;
 const SHORE: f64 = 1900.0; // a road keeps this far from the sea
@@ -894,7 +895,7 @@ impl IsleRoads {
                 ends.push((k as u32, i));
             }
         }
-        let (roads, entries) = draw(&net, &p, &goals, &ends);
+        let (roads, entries) = draw(&mut net, &p, &goals, &ends);
         let (pieces, nodes) = cut(&roads);
         let mut middles: Vec<[f64; 2]> = Vec::new();
         for i in 0..pieces.len() {
@@ -1239,8 +1240,122 @@ fn swing(net: &Net, arms: &Vec<Vec<u32>>, fixed: &Vec<bool>, pos: &mut Vec<[f64;
     }
 }
 
+const ROOM: f64 = 420.0; // from the bend before a gate to any other road
+
+// A road that leaves a gate one way and is wanted another gets a proper bend there: from its first point an arc along `out`, the way out of
+// the gate, then straight to one of its later points where it can go on without a corner. The widest arc the land has room for; none, and the
+// road stays as it is. `near`: the other roads there; `joins`: the road ends on one of them, where it may come in at any angle.
+fn approach(net: &Net, pts: &mut Vec<[f64; 2]>, out: [f64; 2], cls: i32, near: &Vec<([f64; 2], [f64; 2])>, joins: bool) -> bool {
+    let n = pts.len();
+    if n < 2 {
+        return false;
+    }
+    let p0 = pts[0];
+    let u = way(p0, pts[1]);
+    if u.0 * out[0] + u.1 * out[1] > 0.92 {
+        return false;
+    }
+    let wide = if cls == HIGHWAY { 1500.0 } else if cls == COUNTRY { 1200.0 } else if cls == RURAL { 950.0 } else { 700.0 };
+    let shares = [1.0, 0.75, 0.55, 0.42, 0.33];
+    for s in 0..shares.len() {
+        let r = wide * shares[s];
+        let mut best = 1.0e12;
+        let mut line: Vec<[f64; 2]> = Vec::new();
+        let mut upto = 0;
+        for turn in 0..2 {
+            let side = if turn == 0 { 1.0 } else { -1.0 };
+            let c = [p0[0] - out[1] * side * r, p0[1] + out[0] * side * r];
+            let from = js_atan2(p0[1] - c[1], p0[0] - c[0]);
+            let mut gone = 0.0; // along the old road to its point j
+            for j in 1..(if joins { n } else { n - 1 }).min(12) {
+                gone += way(pts[j - 1], pts[j]).2;
+                let t = pts[j];
+                let v = way(c, t);
+                if v.2 < r * 1.05 {
+                    continue;
+                }
+                // where the straight line to t leaves the arc
+                let far = (v.2 * v.2 - r * r).sqrt();
+                let to = js_atan2(v.1, v.0) - side * js_atan2(far, r);
+                let mut a = side * (to - from);
+                while a < 0.0 {
+                    a += 6.283185307179586;
+                }
+                while a >= 6.283185307179586 {
+                    a -= 6.283185307179586;
+                }
+                if a > 4.4 {
+                    continue;
+                }
+                let off = [c[0] + r * cos64(from + side * a), c[1] + r * sin64(from + side * a)];
+                let l = way(off, t);
+                if j + 1 < n {
+                    let next = way(t, pts[j + 1]);
+                    if l.2 > 1.0 && l.0 * next.0 + l.1 * next.1 < 0.86 {
+                        continue;
+                    }
+                } else if l.2 < 300.0 {
+                    continue;
+                }
+                let long = a * r + l.2 - gone;
+                if long >= best {
+                    continue;
+                }
+                let mut q: Vec<[f64; 2]> = vec![p0];
+                let m = (a * r / 300.0).ceil().max(1.0) as i32;
+                for k in 1..m + 1 {
+                    let w = from + side * a * (k as f64) / (m as f64);
+                    q.push([c[0] + r * cos64(w), c[1] + r * sin64(w)]);
+                }
+                if l.2 < 250.0 && q.len() > 2 {
+                    q.pop(); // (no two points of a curve next to each other)
+                }
+                let m = (l.2 / 450.0).ceil().max(1.0) as i32;
+                for k in 1..m {
+                    let w = (k as f64) / (m as f64);
+                    q.push([off[0] + (t[0] - off[0]) * w, off[1] + (t[1] - off[1]) * w]);
+                }
+                let mut ok = true;
+                for k in 1..q.len() {
+                    let cost = net.cost[net.cell(q[k][0], q[k][1])];
+                    ok = ok && cost >= 0.0 && cost < WATER;
+                    if j + 1 == n && way(q[k], t).2 < ROOM * 1.4 {
+                        continue;
+                    }
+                    for e in 0..near.len() {
+                        if !ok {
+                            break;
+                        }
+                        // (a link is under 2000 long)
+                        if (near[e].0[0] - q[k][0]).abs().max((near[e].0[1] - q[k][1]).abs()) > ROOM + 2000.0 {
+                            continue;
+                        }
+                        ok = seg_dist(q[k][0], q[k][1], near[e].0[0], near[e].0[1], near[e].1[0], near[e].1[1]) > ROOM;
+                    }
+                    if !ok {
+                        break;
+                    }
+                }
+                if ok {
+                    best = long;
+                    line = q;
+                    upto = j;
+                }
+            }
+        }
+        if upto > 0 {
+            for k in upto..n {
+                line.push(pts[k]);
+            }
+            *pts = line;
+            return true;
+        }
+    }
+    false
+}
+
 // The graph of the cells drawn taut and cut into roads.
-fn draw(net: &Net, p: &Vec<Place>, goals: &Vec<Goal>, ends: &Vec<(u32, usize)>) -> (Vec<Road>, Vec<Entry>) {
+fn draw(net: &mut Net, p: &Vec<Place>, goals: &Vec<Goal>, ends: &Vec<(u32, usize)>) -> (Vec<Road>, Vec<Entry>) {
     let mut id = vec![NONE; net.links.len()];
     let mut cells: Vec<u32> = Vec::new();
     for k in 0..net.links.len() {
@@ -1291,6 +1406,20 @@ fn draw(net: &Net, p: &Vec<Place>, goals: &Vec<Goal>, ends: &Vec<(u32, usize)>) 
         }
         arms.push(a);
     }
+    // (what the ground is like round a gate: `approach` asks)
+    for i in 0..cells.len() {
+        if fixed[i] && arms[i].len() == 1 {
+            for b in -5..6 {
+                for a in -5..6 {
+                    let k = cells[i] as i64 + b * net.n + a;
+                    if k >= 0 && k < net.n * net.n {
+                        net.price(k as usize);
+                    }
+                }
+            }
+        }
+    }
+    let net: &Net = net;
     relax(net, &cells, &arms, &fixed, &mut pos, RELAX);
     swing(net, &arms, &fixed, &mut pos);
     relax(net, &cells, &arms, &fixed, &mut pos, 3);
@@ -1324,6 +1453,19 @@ fn draw(net: &Net, p: &Vec<Place>, goals: &Vec<Goal>, ends: &Vec<(u32, usize)>) 
             _ => None,
         }
     };
+    let out_of = |i: usize| -> Option<[f64; 2]> {
+        if !fixed[i] || arms[i].len() != 1 {
+            return None;
+        }
+        for l in 0..lead.len() {
+            if lead[l].0 as usize == i {
+                let w = way(lead[l].1, pos[i]);
+                return Some([w.0, w.1]);
+            }
+        }
+        None
+    };
+    let mut bends: Vec<([f64; 2], [f64; 2])> = Vec::new(); // the bends before gates so far
     let mut roads: Vec<Road> = Vec::new();
     for i in 0..cells.len() {
         if !stop(i) {
@@ -1355,6 +1497,50 @@ fn draw(net: &Net, p: &Vec<Place>, goals: &Vec<Goal>, ends: &Vec<(u32, usize)>) 
                 pts.push(pos[line[q]]);
             }
             let ends = (on(i, line[1]), on(at, line[line.len() - 2]));
+            for e in 0..2 {
+                let o = match out_of(if e == 0 { i } else { at }) {
+                    Some(o) => o,
+                    None => continue,
+                };
+                if e == 1 {
+                    pts.reverse();
+                    line.reverse();
+                }
+                // the other roads about: the links between cells that are not both of this one
+                let x = pts[0];
+                let mut near: Vec<([f64; 2], [f64; 2])> = Vec::new();
+                for q in 0..cells.len() {
+                    if (pos[q][0] - x[0]).abs().max((pos[q][1] - x[1]).abs()) > 6000.0 {
+                        continue;
+                    }
+                    for b in 0..arms[q].len() {
+                        let w = arms[q][b] as usize;
+                        if w > q && !(line.contains(&q) && line.contains(&w)) {
+                            near.push((pos[q], pos[w]));
+                        }
+                    }
+                }
+                for q in 0..lead.len() {
+                    if lead[q].0 as usize != line[0] && (lead[q].1[0] - x[0]).abs().max((lead[q].1[1] - x[1]).abs()) < 6000.0 {
+                        near.push((lead[q].1, pos[lead[q].0 as usize]));
+                    }
+                }
+                for q in 0..bends.len() {
+                    if (bends[q].0[0] - x[0]).abs().max((bends[q].0[1] - x[1]).abs()) < 6000.0 {
+                        near.push(bends[q]);
+                    }
+                }
+                let far = line[line.len() - 1];
+                if approach(net, &mut pts, o, class_of(c), &near, arms[far].len() > 2 && !fixed[far]) {
+                    for q in 1..pts.len().min(40) {
+                        bends.push((pts[q - 1], pts[q]));
+                    }
+                }
+                if e == 1 {
+                    pts.reverse();
+                    line.reverse();
+                }
+            }
             roads.push(Road { cls: class_of(c), pts: curve(&pts, ends.0, ends.1), a: i as u32, b: at as u32 });
         }
     }
