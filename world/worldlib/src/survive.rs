@@ -54,7 +54,8 @@ pub enum EventKind {
     DoorBroken,   // and broke it down
     SearchStarted,
     SearchDone,   // how many things were found
-    PickedUp,     // the item
+    Opened,       // a piece of furniture was opened or shut, x y z is its front: 1 open, 0 shut
+    PickedUp,     // the item, x y z is where it lay
     Used,         // the item eaten, drunk or used
     Dropped,      // the item
     NightWarning, // dusk: the night's number
