@@ -15,7 +15,8 @@ use worldgen::biome::biome_weights;
 use worldgen::hash::Seed;
 use worldgen::island::{coast_dist, on_land, BEACH, SURF};
 use worldgen::relief;
-use worldgen::roads::{connector, hub, lattice_of, lot_at, organic_radius, region_of, town_at, Lattice, Town, TownCache, KIND_STREET, OMT_F, ROAD_HW, TOWN_REGION, VILLAGE, WN};
+use worldgen::roads::{connector, hub, lattice_of, lot_at, organic_radius, region_of, town_at, Lattice, Town, TownCache, KIND_STREET, LOT_SLOPE, OMT_F, ROAD_HW, TOWN_REGION, VILLAGE, WN};
+use worldgen::upland::gentle;
 use worldgen::townname::town_name;
 use worldgen::zones::{candidate, forest_score, lake_with, LakeCache, Lobes, CAND_LAKE, FOREST_THRESHOLD, REGION};
 
@@ -339,7 +340,7 @@ impl Baker {
             for j in 1..(WN - 1) {
                 for i in 1..(WN - 1) {
                     let l = lot_at(seed, &lat, lat.x0 + i, lat.y0 + j);
-                    if l.ok && on_land(seed, (l.x as f64) * OMT_F, (l.y as f64) * OMT_F, BEACH + 600.0) && !(world.organic && self.in_town(seed, l.x, l.y)) {
+                    if l.ok && on_land(seed, (l.x as f64) * OMT_F, (l.y as f64) * OMT_F, BEACH + 600.0) && gentle(seed, (l.x as f64) * OMT_F, (l.y as f64) * OMT_F, 480.0, LOT_SLOPE) && !(world.organic && self.in_town(seed, l.x, l.y)) {
                         s.houses.push(house(&grid_spec_of(seed, &l, 0.0), true));
                     }
                 }
