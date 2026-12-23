@@ -439,6 +439,10 @@ pub fn house_centre(s: &HouseSpec) -> (f64, f64) {
 // Is a house of the seed's taken away by an edit file (edits.rs)? By its footprint's middle. The buildings of the outposts are parts
 // of a larger thing and stay.
 pub fn house_gone(edits: &Edits, s: &HouseSpec) -> bool {
+    // No house, room plan or distant roof on a public square or a playground.
+    if worldgen::civic::park(s.civic) {
+        return true;
+    }
     if edits.removals.len() == 0 || s.civic >= NUCLEAR {
         return false;
     }

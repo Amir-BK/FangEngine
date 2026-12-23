@@ -365,7 +365,7 @@ impl Baker {
 
     // To STREETS_TO the lattice, window by window; beyond it nothing here (`names` lays the country roads). The windows are as far apart as
     // the cells inside their border are many, so that every lot and every segment is one window's.
-    fn roads(&mut self, s: &mut Sheet, world: &World) -> bool {
+    fn roads(&mut self, s: &mut Sheet, world: &mut World) -> bool {
         if s.zoom > STREETS_TO {
             return true;
         }
@@ -387,6 +387,9 @@ impl Baker {
                 for i in 1..(WN - 1) {
                     let l = lot_at(seed, &lat, lat.x0 + i, lat.y0 + j);
                     if l.ok && on_land(seed, (l.x as f64) * OMT_F, (l.y as f64) * OMT_F, BEACH + 600.0) && gentle(seed, (l.x as f64) * OMT_F, (l.y as f64) * OMT_F, 480.0, LOT_SLOPE) && !(world.organic && self.in_town(seed, l.x, l.y)) {
+                        if seed.civic && !world.organic && worldgen::civic::park(worldgen::civic::grid(seed, &mut world.cache.towns, &mut world.cache.districts, &l)) {
+                            continue;
+                        }
                         s.houses.push(house(&grid_spec_of(seed, &l, 0.0), true));
                     }
                 }
@@ -432,6 +435,9 @@ impl Baker {
             }
             if s.zoom <= HOUSES_TO {
                 for k in 0..plan.lots.len() {
+                    if world.seed.civic && worldgen::civic::park(plan.lots[k].civic) {
+                        continue;
+                    }
                     s.houses.push(house(&organic_spec_of(&world.seed, &plan.lots[k]), false));
                 }
             }
