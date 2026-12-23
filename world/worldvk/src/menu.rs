@@ -44,7 +44,6 @@ enum RowId {
     Bloom,
     Grade,
     FarTerrain,
-    Organic,
     TimePreset,
     Dash,
     DebugHud,
@@ -101,13 +100,12 @@ const TEXT_DIM: Color = Color { r: 118, g: 132, b: 150 };
 const TEXT_ACCENT: Color = Color { r: 130, g: 196, b: 255 };
 const TEXT_GOOD: Color = Color { r: 122, g: 222, b: 148 };
 
-const LAUNCHER_PLAY: [RowId; 9] = [
+const LAUNCHER_PLAY: [RowId; 8] = [
     RowId::Mode,
     RowId::Resolution,
     RowId::Fullscreen,
     RowId::Volume,
     RowId::Look,
-    RowId::Organic,
     RowId::TimePreset,
     RowId::BtnLaunch,
     RowId::BtnQuit,
@@ -417,7 +415,6 @@ impl Menu {
             RowId::Bloom => "Bloom",
             RowId::Grade => "Color Grade",
             RowId::FarTerrain => "Far Terrain",
-            RowId::Organic => "Organic Towns",
             RowId::TimePreset => "Start Time",
             RowId::Dash => "HUD Instruments",
             RowId::DebugHud => "Debug Overlay",
@@ -459,7 +456,6 @@ impl Menu {
             RowId::Bloom => on_off(s.bloom),
             RowId::Grade => on_off(s.grade),
             RowId::FarTerrain => on_off(s.far_terrain),
-            RowId::Organic => on_off(s.organic),
             RowId::TimePreset => s.time_preset_label().to_string(),
             RowId::Dash => on_off(s.dash),
             RowId::DebugHud => on_off(s.debug_hud),
@@ -547,7 +543,6 @@ impl Menu {
             RowId::Bloom => s.bloom = !s.bloom,
             RowId::Grade => s.grade = !s.grade,
             RowId::FarTerrain => s.far_terrain = !s.far_terrain,
-            RowId::Organic => s.organic = !s.organic,
             RowId::TimePreset => {
                 if TIME_PRESETS.len() > 0 {
                     s.step_time_preset(dir);

@@ -155,4 +155,4 @@ and that every street corner carries its data (`bash tools/wsl.sh EXAMPLES=stree
   (9.64 base against 10.17 ms), which is about 0.06 ms at 1280 x 720. Towns have 2 to 7% more triangles.
 - Known fault: the gravel verge and the ramps lie over ground that walkers stand on (`lift` marks only the paving, as before), so feet there are drawn up to 7 units (21 cm) inside them.
 - Not done: organic junctions have no rounded corners, crossings or stop lines. The stand-ins past the drawn chunks still show plain road.
-- An older fault seen on the way, not fixed (main.rs): with `FANG_ORGANIC=1` the start position `FANG_VK_START` is lost, because the organic restart runs after it.
+- An older fault seen on the way (with `FANG_ORGANIC=1` the start position `FANG_VK_START` was lost, because the organic restart ran after it) is gone: towns are organic from the start.

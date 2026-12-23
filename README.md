@@ -321,8 +321,8 @@ a Vulkan device. No code from either is used here.
 
 ### Organic towns
 
-Press `T` (or start with `FANG_ORGANIC=1`) and towns are regenerated with streets grown as curves
-instead of a grid. It is off by default and changes nothing while off; Survival's island always has them, joined by its own roads (`FANG_ROADS=1`).
+Every town has streets grown as curves. In the endless world the straight country roads lead into them; Survival's island has its own curved
+ones (`FANG_ROADS=1`). The grid towns of the original are still in the code, for the checks that compare with it and for sessions recorded while there was a choice.
 
 ![An organic town on the Vulkan backend](docs/organic-town.png)
 
@@ -339,10 +339,9 @@ instead of a grid. It is off by default and changes nothing while off; Survival'
   at bends and junctions cannot flicker. Lots are stepped along the street sides, houses face the
   street and get a flattened pad. Districts, parks, farms and highways of the original are left out.
 - **Cost.** Laying out a town takes 2.5 to 8 ms once (measured with the `rustc` build) and is
-  cached; the software renderer walks through a town at about 256 frames/s with organic towns on
-  against 300 off.
-- A scripted run with the option on (and a horde on the curved streets) gives the same final frame
-  in the dev, -O3, proved and `rustc` builds; toggling on, off, on returns to the same frames.
+  cached (a town as large as the grid's was, which all are now, up to 12 ms); the software renderer walked through a town of the smaller kind at
+  about 256 frames/s against 300 in a grid town.
+- A scripted run with a horde on the curved streets gives the same final frame in the dev, -O3, proved and `rustc` builds.
 
 ![A bend](docs/organic-bend.png)
 

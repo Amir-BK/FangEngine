@@ -25,7 +25,7 @@ fn has(s: &str, part: &str) -> bool {
 }
 
 fn game(cars: bool) -> Game {
-    let mut g = Game::new();
+    let mut g = crate::things::grid_game();
     g.world.set_rich(true);
     if cars {
         g.enable_cars();
@@ -291,7 +291,7 @@ fn in_the_way(t: &mut Tally) {
 
 // Animals do not walk out of a house, so they are put out of it.
 fn animals(t: &mut Tally) {
-    let mut g = Game::new();
+    let mut g = crate::things::grid_game();
     g.world.set_rich(true);
     g.enable_survival();
     for _i in 0..300 {

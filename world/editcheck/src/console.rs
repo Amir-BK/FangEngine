@@ -13,7 +13,7 @@ use crate::Tally;
 const START: &str = "world dead-signal grid\n# by hand\nremove bin 8000 -4000   # a note\n";
 
 fn game(cars: bool, rich: bool) -> Game {
-    let mut g = Game::new();
+    let mut g = crate::things::grid_game();
     g.world.set_rich(rich);
     if cars {
         g.enable_cars();

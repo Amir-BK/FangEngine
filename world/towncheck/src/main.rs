@@ -56,6 +56,7 @@ fn chunk_of(v: f64) -> i32 {
 fn seed_of(a: &Area) -> Seed {
     let mut s = Seed::new(SEEDS[0]);
     s.relief = a.relief;
+    s.grown = a.organic; // as the game has them
     s
 }
 

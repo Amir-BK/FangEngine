@@ -132,7 +132,7 @@ pub struct Settings {
     pub bloom: bool,
     pub grade: bool,
     pub far_terrain: bool,
-    pub organic: bool,
+    pub old_organic: bool, // only read, from the line of a session recorded while towns were a choice (tape::old_towns)
     pub dash: bool,
     pub debug_hud: bool,
     pub time_preset: usize,
@@ -227,7 +227,7 @@ impl Settings {
             bloom: true,
             grade: true,
             far_terrain: true,
-            organic: false,
+            old_organic: false,
             dash: true,
             debug_hud: false,
             time_preset: 0,
@@ -265,7 +265,7 @@ impl Settings {
             bloom: !env_is_zero("FANG_VK_BLOOM"),
             grade: !env_is_zero("FANG_VK_GRADE"),
             far_terrain: far,
-            organic: env_is_one("FANG_ORGANIC"),
+            old_organic: false,
             dash: !env_is_zero("FANG_VK_DASH"),
             debug_hud: false,
             time_preset: 0,
@@ -369,11 +369,6 @@ impl Settings {
                 self.far_terrain = b;
             }
         }
-        if let Ok(v) = std::env::var("FANG_ORGANIC") {
-            if let Some(b) = parse_bool(&v) {
-                self.organic = b;
-            }
-        }
         if let Ok(v) = std::env::var("FANG_VK_DASH") {
             if let Some(b) = parse_bool(&v) {
                 self.dash = b;
@@ -471,7 +466,7 @@ impl Settings {
                 }
             } else if key == "organic" {
                 if let Some(b) = parse_bool(val) {
-                    self.organic = b;
+                    self.old_organic = b;
                 }
             } else if key == "dash" {
                 if let Some(b) = parse_bool(val) {
@@ -550,7 +545,6 @@ impl Settings {
         out.push_str(&format!("bloom={}\n", if self.bloom { 1 } else { 0 }));
         out.push_str(&format!("grade={}\n", if self.grade { 1 } else { 0 }));
         out.push_str(&format!("far_terrain={}\n", if self.far_terrain { 1 } else { 0 }));
-        out.push_str(&format!("organic={}\n", if self.organic { 1 } else { 0 }));
         out.push_str(&format!("dash={}\n", if self.dash { 1 } else { 0 }));
         out.push_str(&format!("debug_hud={}\n", if self.debug_hud { 1 } else { 0 }));
         out.push_str(&format!("time_preset={}\n", self.time_preset));
@@ -650,7 +644,7 @@ impl Settings {
 
     pub fn summary(&self) -> String {
         format!(
-            "mode={} res={} fs={} vsync={} msaa={} sound={} vol={} sens={} view={} look={} clouds={} ao={} bloom={} grade={} far={} organic={} dash={}",
+            "mode={} res={} fs={} vsync={} msaa={} sound={} vol={} sens={} view={} look={} clouds={} ao={} bloom={} grade={} far={} dash={}",
             self.mode.key(),
             self.res_label(),
             if self.fullscreen { 1 } else { 0 },
@@ -666,7 +660,6 @@ impl Settings {
             if self.bloom { 1 } else { 0 },
             if self.grade { 1 } else { 0 },
             if self.far_terrain { 1 } else { 0 },
-            if self.organic { 1 } else { 0 },
             if self.dash { 1 } else { 0 }
         )
     }

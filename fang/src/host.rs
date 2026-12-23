@@ -13,8 +13,8 @@
 //
 // Key mask bits 0..7: left, right, up, down, thrust, fire, restart, brake.
 // Bits 8..15 (what the first protocol sent as its second key byte): bit 8 camera/mode (C), 9 strafe left (Q), 10 strafe right (E),
-// 11 view distance down (- or [), 12 view distance up (+ or ]), 13 O (onslaught mode, world example), 14 T (organic towns, world
-// example), 15 Escape (the window path only: the bridge page never sends it, and `Input` does not carry it).
+// 11 view distance down (- or [), 12 view distance up (+ or ]), 13 O (onslaught mode, world example), 14 T (free),
+// 15 Escape (the window path only: the bridge page never sends it, and `Input` does not carry it).
 // Bits 16..29 (new in v2): F board / leave a vehicle, G landing gear / spare, R, V camera view, B brakes, 1 2 3 4, Tab, PageUp,
 // PageDown, comma, period. Bit 30 (new, without renumbering anything): Ctrl (either one; throttle down aboard an aircraft). Bits 31 and 32: A and D, set
 // together with left and right, for a game where they do something else than the arrows (strafing). Bits 33..39: I, 5 6 7 8 9, M
@@ -141,10 +141,6 @@ impl Input {
     // O: the onslaught mode of the world example.
     pub fn onslaught(&self) -> bool {
         self.keys & KEY_O != 0
-    }
-    // T: organic towns on / off in the world example.
-    pub fn organic(&self) -> bool {
-        self.keys & KEY_T != 0
     }
     // F: board / leave a vehicle.
     pub fn board(&self) -> bool {

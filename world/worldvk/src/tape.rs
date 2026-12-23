@@ -5,7 +5,8 @@
 // A tape is text. First what the session was made with, up to `go`:
 //   tape 1                       the version of this format
 //   build WORDS                  what the file PROGRAM.build beside the program says (the build scripts write the commit there)
-//   set FANG_NAME=value          every switch of SWITCHES that was set
+//   set FANG_NAME=value          every switch of SWITCHES that was set; and FANG_ORGANIC=full, always: the towns every world has. A tape without
+//                                that is of the time when they were a choice, and plays in those that it began with (old_towns)
 //   settings KEY=VALUE;...       the menu's settings (settings.rs), with launcher=1 for a session the launcher started; the size is not taken from it
 //   edits N                      the edit file (FANG_EDITS): N lines follow, each after "| "
 // then a line for every frame, `f` and those of these that are not as usual (nothing pressed, nothing built, the step, size and r of the frame before):
@@ -93,6 +94,28 @@ pub const SWITCHES: [&str; 57] = [
     "FANG_WEATHER",
 ];
 
+const TOWNS: &str = "full"; // what a tape has for FANG_ORGANIC, which is no switch of the program otherwise ...
+const GRID: &str = "0"; // ... but for this, which the checks use
+
+// The towns of the session being played, if it was recorded while they were a choice: organic ones, smaller than today's, or a grid. And a grid
+// with FANG_ORGANIC=0, for the checks whose clicks and places are those of the original's towns (check-edit-play.sh, check-tape.sh).
+pub fn old_towns(settings: Option<&crate::settings::Settings>) -> Option<bool> {
+    let v = std::env::var("FANG_ORGANIC").unwrap_or(String::new());
+    if v == GRID {
+        return Some(false);
+    }
+    if std::env::var("FANG_TAPE_PLAY").is_err() {
+        return None;
+    }
+    if v == TOWNS {
+        return None;
+    }
+    match settings {
+        Some(s) if s.from_launcher => Some(s.old_organic),
+        _ => Some(v == "1"),
+    }
+}
+
 // All that entered the game in a frame.
 #[derive(Clone)]
 pub struct Step {
@@ -170,8 +193,11 @@ impl Recorder {
         let mut head = String::from("tape 1\n");
         head.push_str(&format!("build {}\n", fang::reports::build()));
         head.push_str(&format!("settings {}\n", settings));
+        // (its towns are the played tape's, or a check's grid)
+        let given = std::env::var("FANG_TAPE_PLAY").is_ok() || std::env::var("FANG_ORGANIC").map_or(false, |v| v == GRID);
         for i in 0..SWITCHES.len() {
-            if let Ok(v) = std::env::var(SWITCHES[i]) {
+            let towns = SWITCHES[i] == "FANG_ORGANIC" && !given;
+            if let Ok(v) = if towns { Ok(String::from(TOWNS)) } else { std::env::var(SWITCHES[i]) } {
                 if !v.contains('\n') {
                     head.push_str(&format!("set {}={}\n", SWITCHES[i], v));
                 }

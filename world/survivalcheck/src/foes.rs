@@ -69,6 +69,11 @@ fn idle(g: &mut Game, frames: u32) {
 
 // A direction from the player in which `len` units are flat open ground: nothing in the way of sight or of a walker.
 fn lane(g: &mut Game, len: f64) -> (f64, f64) {
+    wide_lane(g, len, 25.0)
+}
+
+// The same with nothing within `side` of it.
+fn wide_lane(g: &mut Game, len: f64, side: f64) -> (f64, f64) {
     let mut scratch = Vec::new();
     let (px, py, pz) = (g.ch.x, g.ch.y, g.ch.z);
     for k in 0..64 {
@@ -81,7 +86,7 @@ fn lane(g: &mut Game, len: f64) -> (f64, f64) {
             let (x0, y0) = (px + ux * d, py + uy * d);
             let (mut x, mut y) = (x0, y0);
             let ground = g.world.footing(x, y);
-            g.world.collide_circle(&mut x, &mut y, 25.0, ground, &mut scratch);
+            g.world.collide_circle(&mut x, &mut y, side, ground, &mut scratch);
             if x != x0 || y != y0 || (ground - pz).abs() > 20.0 || g.world.sight_blocked([px, py, pz + 42.0], [x0, y0, ground + 42.0], &mut scratch).is_some() {
                 free = false;
             }
@@ -898,7 +903,7 @@ struct Ride {
 
 fn ride(speed: f64, aside: f64, seconds: f64) -> Ride {
     let mut g = quiet();
-    let (ux, uy) = lane(&mut g, 600.0);
+    let (ux, uy) = wide_lane(&mut g, 880.0, 110.0); // the farthest go 850, and a parked car beside the way would spin them
     let (px, py) = (g.ch.x, g.ch.y);
     let (sx, sy) = (px + ux * 330.0 - uy * aside, py + uy * 330.0 + ux * aside);
     let id = spawn(&mut g, sx, sy, yaw_to(-ux, -uy), Mind::Idle, false);

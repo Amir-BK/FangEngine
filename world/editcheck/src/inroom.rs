@@ -330,7 +330,7 @@ impl Play {
 }
 
 pub(crate) fn play() -> Option<Play> {
-    let mut g = Game::new();
+    let mut g = crate::things::grid_game();
     g.world.set_rich(true);
     g.world.radius = 2;
     g.world.set_houses(true);
@@ -826,7 +826,7 @@ fn hint(t: &mut Tally, p: &mut Play) {
 fn unloaded(t: &mut Tally, p: &mut Play) {
     let (hx, hy) = house_centre(&p.s);
     let lines = [format!("place plant {} {}", tenth(hx), tenth(hy)), format!("remove furniture {} {} floor 2", tenth(hx), tenth(hy)), format!("remove rug {} {} within 2000", tenth(hx), tenth(hy))];
-    let mut cold = Game::new();
+    let mut cold = crate::things::grid_game();
     cold.world.set_rich(true);
     cold.world.set_houses(true);
     let mut same = true;
@@ -839,7 +839,7 @@ fn unloaded(t: &mut Tally, p: &mut Play) {
     }
     t.check(same && cold.world.get(chunk_of(hx), chunk_of(hy)).is_none(), &format!("typed commands answer the same with nothing loaded: {}", last));
     p.all_back();
-    let mut off = Game::new();
+    let mut off = crate::things::grid_game();
     off.world.set_rich(true);
     let said = editor::command(&mut off, &lines[0], [0.0, 0.0, 3000.0], [0.0, 0.0, -1.0]).map_or(String::new(), |v| v[0].clone());
     let other = editor::command(&mut off, &lines[1], [0.0, 0.0, 3000.0], [0.0, 0.0, -1.0]).map_or(String::new(), |v| v[0].clone());

@@ -14,10 +14,10 @@
 
 use crate::hash::Seed;
 use crate::organic_rng::Mulberry;
-use crate::organic_streets::{layout_town_streets, Gate, Layout, Pt, COUNTRY, HIGHWAY};
+use crate::organic_streets::{Frontage, Gate, Growing, Layout, Pt, COUNTRY, HIGHWAY};
 use crate::roads::{connector, dir_x, dir_y, hub, organic_radius, Town, KERB_W, OMT, OMT_F, ROAD_HW};
 use crate::terrain::altitude_at;
-use crate::zones::{lakes_depth, lakes_near, LakeCache, Lakes, CHUNK_F};
+use crate::zones::{lakes_depth, regions_near, LakeCache, Lakes, CHUNK_F};
 
 pub const SHOULDER: f64 = KERB_W; // the kerb band beyond the asphalt, each side
 pub const GATE_HW: f64 = ROAD_HW; // half the asphalt of the connector roads
@@ -150,6 +150,7 @@ pub struct OrganicCache {
     pub slots: Vec<OrganicTown>,
     pub tick: u32,
     pub entries: Vec<crate::isleroads::Entry>, // where the roads of isleroads.rs come into the towns (Cache::ready_isle)
+    job: Option<Job>, // a plan that is being made (`step`)
 }
 
 impl OrganicCache {
@@ -158,7 +159,7 @@ impl OrganicCache {
         for _i in 0..TOWN_SLOTS {
             slots.push(OrganicTown::empty());
         }
-        OrganicCache { slots: slots, tick: 0, entries: Vec::new() }
+        OrganicCache { slots: slots, tick: 0, entries: Vec::new(), job: None }
     }
 
     pub fn is_cached(&self, seed: &Seed, tx: i32, ty: i32) -> bool {
@@ -181,7 +182,38 @@ impl OrganicCache {
                 return i;
             }
         }
-        let mut plan = build_organic(seed, lakes, t, &self.entries);
+        // (one that was begun is finished)
+        let mut job = match self.job.take() {
+            Some(j) if j.is_for(seed, t.tx, t.ty) => j,
+            other => {
+                self.job = other;
+                Job::new(seed, t, &self.entries)
+            }
+        };
+        while !job.step(seed, lakes) {}
+        self.put(job.plan)
+    }
+
+    // One step of a plan (some 3 ms), for a caller that found that of town `t` missing: a large town takes 5 to 15 ms, too long for
+    // a frame. One that has been begun goes on first, whatever its town, so that callers that ask for different towns never put each other's off.
+    pub fn step(&mut self, seed: &Seed, lakes: &mut LakeCache, t: &Town) {
+        let mut job = match self.job.take() {
+            Some(j) if j.is_for(seed, j.t.tx, j.t.ty) && !self.is_cached(seed, j.t.tx, j.t.ty) => j,
+            _ => {
+                if self.is_cached(seed, t.tx, t.ty) {
+                    return;
+                }
+                Job::new(seed, t, &self.entries)
+            }
+        };
+        if job.step(seed, lakes) {
+            self.put(job.plan);
+        } else {
+            self.job = Some(job);
+        }
+    }
+
+    fn put(&mut self, mut plan: OrganicTown) -> usize {
         let mut victim = 0usize;
         for i in 0..TOWN_SLOTS {
             if !self.slots[i].live {
@@ -479,78 +511,193 @@ fn polyline_at(pts: &Vec<Pt>, fr: &Fr, s: f64) -> (f64, f64, f64, f64) {
     (a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t, tx, ty)
 }
 
-// (`entries`: for a seed with `laid`, the ends of the roads that reach the towns.)
-pub fn build_organic(seed: &Seed, lc: &mut LakeCache, t: &Town, entries: &Vec<crate::isleroads::Entry>) -> OrganicTown {
-    let limit = organic_radius(t);
-    let cxw = (t.cx as f64) * OMT_F;
-    let cyw = (t.cy as f64) * OMT_F;
-    let mut gates: Vec<OGate> = Vec::new();
-    let mut gl: Vec<Gate> = Vec::new();
-    if seed.laid() {
-        for i in 0..entries.len() {
-            let e = entries[i];
-            if e.tx == t.tx && e.ty == t.ty {
-                gates.push(OGate { gx: e.x, gy: e.y, dx: e.dx, dy: e.dy, kx: 0, ky: 0, back: 0 });
-                gl.push(Gate::new(e.x - cxw, e.y - cyw, e.dx, e.dy, if e.cls == HIGHWAY { HIGHWAY } else { COUNTRY }));
+// A plan that is being made. A step does a bounded amount of work, counted and not timed, and the steps are the same whoever asks for them:
+// a plan never depends on how it came about.
+struct Job {
+    t: Town,
+    plan: OrganicTown, // in local coordinates until it is done
+    stage: i32,
+    gl: Vec<Gate>,
+    begun: Mulberry, // the streets'
+    streets: Option<Growing>,
+    more: i32, // layouts to try yet
+    near: Vec<(i32, i32)>, // the regions of the lakes round the town
+    lakes: Lakes,          // those lakes, for the lots: a copy, as others use the cache between two steps
+    rects: Vec<[f64; 4]>,
+    frontages: Vec<Frontage>,
+    at: usize, // the next of them, or of `near`
+    boxes: Vec<[f64; 6]>, // Place::boxes
+    rng: Mulberry,        // the lots'
+}
+
+const GATES: i32 = 0;
+const STREETS: i32 = 1;
+const LAKES: i32 = 2;
+const LOTS: i32 = 3;
+const STEP: i32 = 2500; // what a step costs, about, in microseconds; its last turn may be a road or a lake that takes 5 ms
+
+fn streets_of(rng: Mulberry, gl: &Vec<Gate>, limit: f64) -> Growing {
+    let none: Vec<Pt> = Vec::new();
+    Growing::new(rng, gl, limit, limit * 0.92, 4, false, &none)
+}
+
+impl Job {
+    // (`entries`: for a seed with `laid`, the ends of the roads that reach the towns.)
+    fn new(seed: &Seed, t: &Town, entries: &Vec<crate::isleroads::Entry>) -> Job {
+        let limit = organic_radius(t);
+        let cxw = (t.cx as f64) * OMT_F;
+        let cyw = (t.cy as f64) * OMT_F;
+        let mut gates: Vec<OGate> = Vec::new();
+        let mut gl: Vec<Gate> = Vec::new();
+        if seed.laid() {
+            for i in 0..entries.len() {
+                let e = entries[i];
+                if e.tx == t.tx && e.ty == t.ty {
+                    gates.push(OGate { gx: e.x, gy: e.y, dx: e.dx, dy: e.dy, kx: 0, ky: 0, back: 0 });
+                    gl.push(Gate::new(e.x - cxw, e.y - cyw, e.dx, e.dy, if e.cls == HIGHWAY { HIGHWAY } else { COUNTRY }));
+                }
+            }
+        } else {
+            gates = town_gates(seed, t, limit);
+            for i in 0..gates.len() {
+                let g = gates[i];
+                gl.push(Gate::new(g.gx - cxw, g.gy - cyw, g.dx, g.dy, COUNTRY));
             }
         }
-    } else {
-        gates = town_gates(seed, t, limit);
-        for i in 0..gates.len() {
-            let g = gates[i];
-            gl.push(Gate::new(g.gx - cxw, g.gy - cyw, g.dx, g.dy, COUNTRY));
+        let mut key = seed.key();
+        key.word("organic");
+        key.int(t.tx as i64);
+        key.int(t.ty as i64);
+        let streets = Mulberry { a: key.hash() };
+        let mut key = seed.key();
+        key.word("olots");
+        key.int(t.tx as i64);
+        key.int(t.ty as i64);
+        let plan = OrganicTown { live: true, sh: seed.sh, island: seed.island, tx: t.tx, ty: t.ty, laid: seed.laid(), ok: true, cx: cxw, cy: cyw, r: limit, pieces: Vec::new(), nodes: Vec::new(), gates: gates, lots: Vec::new(), stamp: 0 };
+        // (now and then a hamlet with one road to it is left without a street: another draw)
+        Job { t: *t, plan: plan, stage: GATES, gl: gl, begun: streets, streets: None, more: if seed.laid() { 8 } else { 0 }, near: Vec::new(), lakes: Lakes::none(), rects: Vec::new(), frontages: Vec::new(), at: 0, boxes: Vec::new(), rng: Mulberry { a: key.hash() } }
+    }
+
+    fn is_for(&self, seed: &Seed, tx: i32, ty: i32) -> bool {
+        let p = &self.plan;
+        p.sh == seed.sh && p.island == seed.island && p.laid == seed.laid() && p.tx == tx && p.ty == ty
+    }
+
+    // What the next turn costs, about, in microseconds.
+    fn cost(&self, seed: &Seed, lc: &LakeCache) -> i32 {
+        if self.stage == LAKES {
+            // (one to shape is a step)
+            if self.at < self.near.len() && !lc.is_cached(seed, self.near[self.at].0, self.near[self.at].1) { STEP } else { 20 }
+        } else if self.stage == LOTS {
+            300
+        } else {
+            match &self.streets {
+                Some(g) => g.cost(),
+                None => 120,
+            }
         }
     }
-    let mut key = seed.key();
-    key.word("organic");
-    key.int(t.tx as i64);
-    key.int(t.ty as i64);
-    let mut rng = Mulberry { a: key.hash() };
-    let none: Vec<Pt> = Vec::new();
-    let mut lay = layout_town_streets(&mut rng, &gl, limit, limit * 0.92, 4, false, &none);
-    // (now and then a hamlet with one road to it is left without a street: another draw)
-    let mut more = if seed.laid() { 8 } else { 0 };
-    while more > 0 && !reaches_all(&lay, &gl) {
-        lay = layout_town_streets(&mut rng, &gl, limit, limit * 0.92, 4, false, &none);
-        more -= 1;
+
+    // As many turns as are a step, one at least; true when the plan is done.
+    fn step(&mut self, seed: &Seed, lc: &mut LakeCache) -> bool {
+        let mut spent = 0;
+        while spent == 0 || spent + self.cost(seed, lc) <= STEP {
+            spent += self.cost(seed, lc);
+            if self.turn(seed, lc) {
+                return true;
+            }
+        }
+        false
     }
 
-    // pieces, local coordinates first
-    let mut pieces: Vec<OPiece> = Vec::new();
-    for i in 0..lay.approaches.len() {
-        let s = &lay.approaches[i];
-        pieces.push(OPiece { x1: s.x1, y1: s.y1, x2: s.x2, y2: s.y2, hw: half_width(s.w), d0: 0.0, d1: 0.0, road: STREET, along: 0.0 });
+    fn turn(&mut self, seed: &Seed, lc: &mut LakeCache) -> bool {
+        if self.stage == GATES {
+            self.streets = Some(streets_of(self.begun, &self.gl, self.plan.r));
+            self.stage = STREETS;
+            return false;
+        }
+        if self.stage == STREETS {
+            let mut g = match self.streets.take() {
+                Some(g) => g,
+                None => return true,
+            };
+            if !g.step() {
+                self.streets = Some(g);
+                return false;
+            }
+            self.begun = g.rng();
+            let lay = g.layout();
+            if self.more > 0 && !reaches_all(&lay, &self.gl) {
+                self.more -= 1;
+                self.stage = GATES;
+            } else {
+                self.pave(seed, lay);
+                regions_near(seed, lc, (self.plan.cx / CHUNK_F).floor() as i32, (self.plan.cy / CHUNK_F).floor() as i32, &mut self.near);
+                self.stage = LAKES;
+            }
+            return false;
+        }
+        if self.stage == LAKES {
+            if self.at < self.near.len() {
+                self.lakes.add(seed, lc, self.near[self.at], &mut self.rects);
+                self.at += 1;
+            } else {
+                self.at = 0;
+                self.stage = LOTS;
+            }
+            return false;
+        }
+        let limit = self.plan.r;
+        let mut pl = Place { pieces: &self.plan.pieces, lakes: &self.lakes, rects: &self.rects, boxes: std::mem::replace(&mut self.boxes, Vec::new()), inner: limit - 150.0, cxw: self.plan.cx, cyw: self.plan.cy };
+        let mut tries = 0;
+        while self.at < self.frontages.len() && tries < 300 {
+            tries += place_lots(seed, &self.t, &self.frontages[self.at], &mut pl, &mut self.rng, &mut self.plan.lots);
+            self.at += 1;
+        }
+        self.boxes = pl.boxes;
+        if self.at < self.frontages.len() {
+            return false;
+        }
+        crate::civic::organic(&self.t, &mut self.plan.lots);
+        self.to_world();
+        true
     }
-    for i in 0..lay.segments.len() {
-        let s = &lay.segments[i];
-        pieces.push(OPiece { x1: s.x1, y1: s.y1, x2: s.x2, y2: s.y2, hw: half_width(s.w), d0: 0.0, d1: 0.0, road: STREET, along: 0.0 });
-    }
-    let (nodes, node_of) = make_nodes(&pieces, &gates, cxw, cyw);
-    make_dashes(&mut pieces, &nodes, &node_of);
 
-    // lakes of the town's neighbourhood, for the lots
-    let mut rects: Vec<[f64; 4]> = Vec::new();
-    let lakes = lakes_near(seed, lc, (cxw / CHUNK_F).floor() as i32, (cyw / CHUNK_F).floor() as i32, &mut rects);
-    if seed.laid() {
-        gates.clear(); // the roads reach the gates themselves: no stub
+    // The pieces of the streets, their junctions and lane marks.
+    fn pave(&mut self, seed: &Seed, lay: Layout) {
+        // local coordinates first
+        let mut pieces: Vec<OPiece> = Vec::new();
+        for i in 0..lay.approaches.len() {
+            let s = &lay.approaches[i];
+            pieces.push(OPiece { x1: s.x1, y1: s.y1, x2: s.x2, y2: s.y2, hw: half_width(s.w), d0: 0.0, d1: 0.0, road: STREET, along: 0.0 });
+        }
+        for i in 0..lay.segments.len() {
+            let s = &lay.segments[i];
+            pieces.push(OPiece { x1: s.x1, y1: s.y1, x2: s.x2, y2: s.y2, hw: half_width(s.w), d0: 0.0, d1: 0.0, road: STREET, along: 0.0 });
+        }
+        let (nodes, node_of) = make_nodes(&pieces, &self.plan.gates, self.plan.cx, self.plan.cy);
+        make_dashes(&mut pieces, &nodes, &node_of);
+        if seed.laid() {
+            self.plan.gates.clear(); // the roads reach the gates themselves: no stub
+        }
+        self.plan.pieces = pieces;
+        self.plan.nodes = nodes;
+        self.frontages = lay.frontages;
     }
-    let mut lots = place_lots(seed, t, &lay, &pieces, &lakes, &rects, limit, cxw, cyw);
-    crate::civic::organic(t, &mut lots);
 
-    // to world coordinates
-    let mut wp: Vec<OPiece> = Vec::new();
-    for i in 0..pieces.len() {
-        let p = pieces[i];
-        wp.push(OPiece { x1: p.x1 + cxw, y1: p.y1 + cyw, x2: p.x2 + cxw, y2: p.y2 + cyw, hw: p.hw, d0: p.d0, d1: p.d1, road: p.road, along: p.along });
+    fn to_world(&mut self) {
+        let (cxw, cyw) = (self.plan.cx, self.plan.cy);
+        for p in self.plan.pieces.iter_mut() {
+            p.x1 += cxw;
+            p.y1 += cyw;
+            p.x2 += cxw;
+            p.y2 += cyw;
+        }
+        for n in self.plan.nodes.iter_mut() {
+            n.x += cxw;
+            n.y += cyw;
+        }
     }
-    let mut wn: Vec<ONode> = Vec::new();
-    for i in 0..nodes.len() {
-        let mut n = nodes[i];
-        n.x += cxw;
-        n.y += cyw;
-        wn.push(n);
-    }
-    OrganicTown { live: true, sh: seed.sh, island: seed.island, tx: t.tx, ty: t.ty, laid: seed.laid(), ok: true, cx: cxw, cy: cyw, r: limit, pieces: wp, nodes: wn, gates: gates, lots: lots, stamp: 0 }
 }
 
 // Does a street begin at every gate?
@@ -783,94 +930,87 @@ impl<'a> Place<'a> {
     }
 }
 
-fn place_lots(seed: &Seed, t: &Town, lay: &Layout, pieces: &Vec<OPiece>, lakes: &Lakes, rects: &Vec<[f64; 4]>, limit: f64, cxw: f64, cyw: f64) -> Vec<OLot> {
-    let mut key = seed.key();
-    key.word("olots");
-    key.int(t.tx as i64);
-    key.int(t.ty as i64);
-    let mut rng = Mulberry { a: key.hash() };
-    let mut lots: Vec<OLot> = Vec::new();
-    let mut pl = Place { pieces: pieces, lakes: lakes, rects: rects, boxes: Vec::new(), inner: limit - 150.0, cxw: cxw, cyw: cyw };
-    for fi in 0..lay.frontages.len() {
-        let f = &lay.frontages[fi];
-        if f.pts.len() < 2 {
-            continue;
+// The lots along one side of a run of street, after those that are there already; how many places were tried.
+fn place_lots(seed: &Seed, t: &Town, f: &Frontage, pl: &mut Place, rng: &mut Mulberry, lots: &mut Vec<OLot>) -> i32 {
+    if f.pts.len() < 2 {
+        return 0;
+    }
+    let mut fr = Fr { cum: Vec::new() };
+    fr.cum.push(0.0);
+    for k in 1..f.pts.len() {
+        let dx = f.pts[k].x - f.pts[k - 1].x;
+        let dy = f.pts[k].y - f.pts[k - 1].y;
+        let last = fr.cum[k - 1];
+        fr.cum.push(last + (dx * dx + dy * dy).sqrt());
+    }
+    let total = fr.cum[f.pts.len() - 1];
+    let edge = half_width(f.w) + SHOULDER;
+    let side = if f.side < 0 { 1.0 } else { -1.0 };
+    let mut s = 40.0;
+    let mut tries = 0;
+    while s < total - 200.0 {
+        if lots.len() >= MAX_LOTS {
+            break;
         }
-        let mut fr = Fr { cum: Vec::new() };
-        fr.cum.push(0.0);
-        for k in 1..f.pts.len() {
-            let dx = f.pts[k].x - f.pts[k - 1].x;
-            let dy = f.pts[k].y - f.pts[k - 1].y;
-            let last = fr.cum[k - 1];
-            fr.cum.push(last + (dx * dx + dy * dy).sqrt());
+        let w = 520.0 + rng.next() * 280.0;
+        let d0 = 400.0 + rng.next() * 220.0;
+        let front_b = 690.0 - rng.next() * 40.0;
+        let shift = (rng.next() - 0.5) * 80.0;
+        let setback = 90.0 + rng.next() * 30.0;
+        let gap = 60.0 + rng.next() * 80.0;
+        let sc = s + w * 0.5;
+        if sc + w * 0.5 > total - 40.0 {
+            break;
         }
-        let total = fr.cum[f.pts.len() - 1];
-        let edge = half_width(f.w) + SHOULDER;
-        let side = if f.side < 0 { 1.0 } else { -1.0 };
-        let mut s = 40.0;
-        while s < total - 200.0 {
-            if lots.len() >= MAX_LOTS {
-                break;
-            }
-            let w = 520.0 + rng.next() * 280.0;
-            let d0 = 400.0 + rng.next() * 220.0;
-            let front_b = 690.0 - rng.next() * 40.0;
-            let shift = (rng.next() - 0.5) * 80.0;
-            let setback = 90.0 + rng.next() * 30.0;
-            let gap = 60.0 + rng.next() * 80.0;
-            let sc = s + w * 0.5;
-            if sc + w * 0.5 > total - 40.0 {
-                break;
-            }
-            let (px, py, tx, ty) = polyline_at(&f.pts, &fr, sc);
-            let nx = -ty * side;
-            let ny = tx * side;
-            // front direction (toward the street) and lateral
-            let fx = -nx;
-            let fy = -ny;
-            let lx = -fy;
-            let ly = fx;
-            let reach = edge + setback + front_b;
-            let ox = px + nx * reach;
-            let oy = py + ny * reach;
-            let hu = w * 0.5;
-            // the depth comes down to 320 when the block is too shallow for the one asked for
-            let mut placed = false;
-            for attempt in 0..3 {
-                let d = if attempt == 0 { d0 } else if attempt == 1 { (d0 * 0.75).max(330.0) } else { 320.0 };
-                let mid_b = front_b - d * 0.5;
-                let rcx = ox + lx * shift + fx * mid_b;
-                let rcy = oy + ly * shift + fy * mid_b;
-                let hv = d * 0.5;
-                if pl.fits(rcx, rcy, lx, ly, fx, fy, hu, hv) {
-                    let wx = rcx + cxw;
-                    let wy = rcy + cyw;
-                    if seed.island > 0 && !(crate::island::on_land(seed, wx, wy, crate::island::BEACH + 600.0) && crate::upland::gentle(seed, wx, wy, 480.0, crate::roads::LOT_SLOPE)) {
-                        continue;
-                    }
-                    let mut wd = water_dist(rects, wx, wy);
-                    if seed.island > 0 {
-                        let cd = crate::island::coast_dist(seed, wx, wy).max(0.0);
-                        if cd < wd {
-                            wd = cd;
-                        }
-                    }
-                    let alt = altitude_at(seed, wx, wy, wd);
-                    let idx = lots.len() as i32;
-                    lots.push(OLot { civic: 0, through: f.cls <= crate::organic_streets::MAIN, x: ox + cxw, y: oy + cyw, fx: fx, fy: fy, w: w, d: d, front_b: front_b, shift: shift, alt: alt, idx: idx, tx: t.tx, ty: t.ty, px: wx, py: wy, phw: hu + 60.0, phd: hv + 60.0 });
-                    pl.boxes.push([rcx, rcy, lx, ly, hu + 30.0, hv + 30.0]);
-                    placed = true;
-                    break;
+        let (px, py, tx, ty) = polyline_at(&f.pts, &fr, sc);
+        let nx = -ty * side;
+        let ny = tx * side;
+        // front direction (toward the street) and lateral
+        let fx = -nx;
+        let fy = -ny;
+        let lx = -fy;
+        let ly = fx;
+        let reach = edge + setback + front_b;
+        let ox = px + nx * reach;
+        let oy = py + ny * reach;
+        let hu = w * 0.5;
+        // the depth comes down to 320 when the block is too shallow for the one asked for
+        let mut placed = false;
+        for attempt in 0..3 {
+            let d = if attempt == 0 { d0 } else if attempt == 1 { (d0 * 0.75).max(330.0) } else { 320.0 };
+            let mid_b = front_b - d * 0.5;
+            let rcx = ox + lx * shift + fx * mid_b;
+            let rcy = oy + ly * shift + fy * mid_b;
+            let hv = d * 0.5;
+            tries += 1;
+            if pl.fits(rcx, rcy, lx, ly, fx, fy, hu, hv) {
+                let wx = rcx + pl.cxw;
+                let wy = rcy + pl.cyw;
+                if seed.island > 0 && !(crate::island::on_land(seed, wx, wy, crate::island::BEACH + 600.0) && crate::upland::gentle(seed, wx, wy, 480.0, crate::roads::LOT_SLOPE)) {
+                    continue;
                 }
+                let mut wd = water_dist(pl.rects, wx, wy);
+                if seed.island > 0 {
+                    let cd = crate::island::coast_dist(seed, wx, wy).max(0.0);
+                    if cd < wd {
+                        wd = cd;
+                    }
+                }
+                let alt = altitude_at(seed, wx, wy, wd);
+                let idx = lots.len() as i32;
+                lots.push(OLot { civic: 0, through: f.cls <= crate::organic_streets::MAIN, x: ox + pl.cxw, y: oy + pl.cyw, fx: fx, fy: fy, w: w, d: d, front_b: front_b, shift: shift, alt: alt, idx: idx, tx: t.tx, ty: t.ty, px: wx, py: wy, phw: hu + 60.0, phd: hv + 60.0 });
+                pl.boxes.push([rcx, rcy, lx, ly, hu + 30.0, hv + 30.0]);
+                placed = true;
+                break;
             }
-            if placed {
-                s += w + gap;
-            } else {
-                s += 120.0;
-            }
+        }
+        if placed {
+            s += w + gap;
+        } else {
+            s += 120.0;
         }
     }
-    lots
+    tries
 }
 
 // Normalised distance of (x, y) outside a pad (centre (px, py), unit lateral (lx, ly), front (fx, fy) = lateral turned back, half
