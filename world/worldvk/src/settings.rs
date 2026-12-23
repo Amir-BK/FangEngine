@@ -381,7 +381,18 @@ impl Settings {
             Ok(t) => t,
             Err(_) => return false,
         };
-        for raw in text.lines() {
+        self.read(&text);
+        true
+    }
+
+    // All of them in one line, for a tape (tape.rs); read() takes it.
+    pub fn line(&self) -> String {
+        format!("launcher={};{}", if self.from_launcher { 1 } else { 0 }, self.text().replace("\n", ";"))
+    }
+
+    // Lines, or a line with semicolons between them.
+    pub fn read(&mut self, text: &str) {
+        for raw in text.split(|c: char| c == '\n' || c == ';') {
             let line = raw.trim();
             if line.is_empty() || line.starts_with('#') {
                 continue;
@@ -465,6 +476,8 @@ impl Settings {
                 if let Some(b) = parse_bool(val) {
                     self.debug_hud = b;
                 }
+            } else if key == "launcher" {
+                self.from_launcher = val == "1"; // on a tape only
             } else if key == "time_preset" {
                 if let Ok(n) = val.parse::<usize>() {
                     if n < TIME_PRESETS.len() {
@@ -473,12 +486,10 @@ impl Settings {
                 }
             }
         }
-        true
     }
 
-    pub fn save(&self, path: &str) -> Result<(), String> {
+    pub fn text(&self) -> String {
         let mut out = String::new();
-        out.push_str("# FangEngine settings\n");
         out.push_str(&format!("mode={}\n", self.mode.key()));
         out.push_str(&format!("resolution={}\n", if self.width == 0 || self.height == 0 { "native".to_string() } else { format!("{}x{}", self.width, self.height) }));
         out.push_str(&format!("fullscreen={}\n", if self.fullscreen { 1 } else { 0 }));
@@ -498,7 +509,11 @@ impl Settings {
         out.push_str(&format!("dash={}\n", if self.dash { 1 } else { 0 }));
         out.push_str(&format!("debug_hud={}\n", if self.debug_hud { 1 } else { 0 }));
         out.push_str(&format!("time_preset={}\n", self.time_preset));
-        match std::fs::write(path, out) {
+        out
+    }
+
+    pub fn save(&self, path: &str) -> Result<(), String> {
+        match std::fs::write(path, format!("# FangEngine settings\n{}", self.text())) {
             Ok(()) => Ok(()),
             Err(e) => Err(format!("cannot write {}: {}", path, e)),
         }

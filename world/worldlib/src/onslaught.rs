@@ -28,6 +28,7 @@ use fang::skin::{PosedMesh, SkinMesh, SoftMesh};
 use crate::body;
 use crate::character::{wrap_angle, PLAYER_HEIGHT};
 use crate::chunk::WATER_Y;
+use crate::fingerprint::Mix;
 use crate::obstacle::Obstacle;
 use crate::people;
 use crate::ragdoll::Doll;
@@ -407,6 +408,25 @@ fn same_bones(a: &[Mat4], b: &[Mat4]) -> bool {
 }
 
 impl Onslaught {
+    // For Game::fingerprint.
+    pub(crate) fn mix(&self, m: &mut Mix) {
+        m.flag(self.on);
+        m.real(self.time);
+        m.real(self.hp);
+        m.int(self.xp as i64);
+        m.int(self.kills as i64);
+        m.word(self.rng.state as u64);
+        for z in self.zs.iter() {
+            m.int(z.id as i64);
+            m.long(z.x);
+            m.long(z.y);
+            m.long(z.z);
+            m.real(z.vx);
+            m.real(z.vy);
+            m.real(z.hp);
+        }
+    }
+
     pub fn new() -> Onslaught {
         let skel = Skeleton::new(&rigdata::PARENTS, &rigdata::REST_POS, &rigdata::REST_ROT);
         let look = body::Look::zombie();
