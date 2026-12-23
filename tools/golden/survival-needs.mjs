@@ -1,4 +1,4 @@
-// survival-needs.mjs - checks the Rust port of the needs, the items and the bag (examples/survival/src/{needs,item,bag}.rs) against the
+// survival-needs.mjs - checks the Rust port of the needs, the items and the bag (world/survival/src/{needs,item,bag}.rs) against the
 // ORIGINAL JavaScript of ZombieGame, number for number:
 //   - the tables: the rule constants, every item of the first playable (name, stack, pickup, food, water, heal, bleeding, kind) and
 //     the food weights of each context (resolveFood) for 1000 rolls each;

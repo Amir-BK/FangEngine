@@ -146,7 +146,7 @@ None of them holds up step 1.
 text. `hear.sh play motor pickup drive`, `... 3000@1` for steady revs and load, `alone=STEP`, `KNOB=VALUE`; `show`, `blocks`, `compare`, `speed`.
 
 - **`fangsynth/`** (`patch.rs` the reader, `voice.rs` the blocks), `sounds/motor.patch` (B), `sounds/motor_old.patch` (A), a `.presets` file each,
-  `examples/hear`, `worldlib/src/drivetrain.rs`. Nothing in the world or in rattlib uses them yet.
+  `world/hear`, `worldlib/src/drivetrain.rs`. Nothing in the world or in rattlib uses them yet.
 - **Blocks there are:** sine, saw, pulse, noise, drift, lowpass, highpass, bandpass, tube, drive, limiter, grains, engine. Not yet, because no sound
   needed them: sample, echo, envelope (step 4 brought envelope, clock and chance).
 - **A is the old motor.** Rendered beside the original `motor.ck` in WebChucK at eight steady states (car and pickup; 750, 3000 and 5000 rpm; open and

@@ -1,4 +1,4 @@
-// golden.mjs - checks the Rust/Rattle port in examples/worldgen against the ORIGINAL JavaScript of the game.
+// golden.mjs - checks the Rust/Rattle port in world/worldgen against the ORIGINAL JavaScript of the game.
 //
 //   node tools/golden/golden.mjs [--root D:/Repositories/ZombieGame/public] [--dump expected.bin] -- <worldcheck command...>
 //   node tools/golden/golden.mjs --file out.bin        (compare a saved worldcheck output instead of running it)

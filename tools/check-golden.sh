@@ -1,5 +1,5 @@
 #!/bin/bash
-# Checks the world generator (examples/worldgen) against the original JavaScript game: builds examples/worldcheck with rustc and compares its
+# Checks the world generator (world/worldgen) against the original JavaScript game: builds world/worldcheck with rustc and compares its
 # samples (noise, towns, roads, lots, lakes, colours) with the original's own functions (tools/golden/golden.mjs; needs the original's sources).
 # Lakes are compared as the original rolls them (Seed::rolled); that the game's keep off the roads is check-lakes.sh's to check.
 #   bash tools/check-golden.sh          from Git Bash on Windows (node here, the compiler in WSL); about 10 s

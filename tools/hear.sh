@@ -18,6 +18,7 @@ done
 export RUSTUP_TOOLCHAIN=${RUSTUP_TOOLCHAIN:-nightly-2026-08-15}
 O=build/hear
 mkdir -p "$O"
+. tools/crates.sh
 
 build_rattle() { # SUFFIX [compiler flags]
   local sfx=$1; shift
@@ -26,7 +27,8 @@ build_rattle() { # SUFFIX [compiler flags]
   local RC=${RATTLE:-$REPO/rattle/build/rattle}
   [ -x "$RC" ] || RC=$REPO/rattle/build/stage2/rattle
   local W=$(mktemp -d)   # a copy on the Linux filesystem is much faster to compile from than a Windows mount; left in /tmp
-  cp -r fang fangsynth rattlib examples "$W/"
+  cp -r fang fangsynth rattlib "$W/"
+  copy_crates "$W/examples"   # and those of world/
   "$RC" build --unproved --crate-name hear --output "$W/out" \
     --library-crates core,os,access,heap,global,alloc,std "$@" \
     core=$L/core/src/lib.rt os=$L/os/src/lib.rt,core access=$L/access/src/lib.rt,core,os \
@@ -53,13 +55,13 @@ if [ $BUILD = 1 ]; then
   lib fang fang/src/lib.rs
   lib fangsynth fangsynth/src/lib.rs $X & a=$!
   lib rattlib rattlib/src/lib.rs $X & b=$!
-  lib worldgen examples/worldgen/src/lib.rs & c=$!
-  lib flightlib examples/flightlib/src/lib.rs $X & d=$!
-  lib survival examples/survival/src/lib.rs $X & e=$!
+  lib worldgen $(crate_dir worldgen)/src/lib.rs & c=$!
+  lib flightlib $(crate_dir flightlib)/src/lib.rs $X & d=$!
+  lib survival $(crate_dir survival)/src/lib.rs $X & e=$!
   wait $a; wait $b; wait $c; wait $d; wait $e
   X="$X --extern worldgen=build/libworldgen.rlib"
-  lib worldlib examples/worldlib/src/lib.rs $X --extern flightlib=build/libflightlib.rlib --extern survival=build/libsurvival.rlib
-  rustc $F $X --extern fangsynth=build/libfangsynth.rlib --extern rattlib=build/librattlib.rlib --extern worldlib=build/libworldlib.rlib -o build/hear-rustc examples/hear/src/main.rs
+  lib worldlib $(crate_dir worldlib)/src/lib.rs $X --extern flightlib=build/libflightlib.rlib --extern survival=build/libsurvival.rlib
+  rustc $F $X --extern fangsynth=build/libfangsynth.rlib --extern rattlib=build/librattlib.rlib --extern worldlib=build/libworldlib.rlib -o build/hear-rustc $(crate_dir hear)/src/main.rs
 fi
 
 # Everything with one binary into one folder, side by side: play_all BINARY DIR

@@ -1,7 +1,7 @@
 #!/bin/bash
 # Checks that no road and no house stands in a lake: samples every road and lot in the lakes of three seeds, with grid and organic towns.
 # Usage (Linux; from Git Bash through tools/wsl.sh): bash tools/check-lakes.sh [HALF_KM]     default 12 (a square of 24 km), about 40 s
-#   Runs `reliefcheck wet SEED HALF_KM` (examples/reliefcheck), the three seeds at once. Results: build/lakes/wet-SEED.txt.
+#   Runs `reliefcheck wet SEED HALF_KM` (world/reliefcheck), the three seeds at once. Results: build/lakes/wet-SEED.txt.
 [ "$1" = "--help" ] && { sed -n '2,4p' "$0"; exit 0; }
 cd "$(dirname "$0")/.."
 O=build/lakes; mkdir -p $O
