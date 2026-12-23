@@ -8,6 +8,7 @@
 mod cars;
 mod console;
 mod dressing;
+mod houses;
 mod kept;
 mod parser;
 mod partial;
@@ -69,6 +70,7 @@ fn main() {
     console::run(&mut t);
     kept::run(&mut t);
     pointer::run(&mut t);
+    houses::run(&mut t);
     if t.failed == 0 {
         println!("ALL PASS ({} checks)", t.passed);
     } else {

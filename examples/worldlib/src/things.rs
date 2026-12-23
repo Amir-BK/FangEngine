@@ -5,12 +5,15 @@
 
 use fang::batch::Batch;
 use worldgen::edits;
-use worldgen::terrain::Ctx;
+use worldgen::outposts::{self, NUCLEAR};
+use worldgen::roads::floor_div;
+use worldgen::terrain::{Ctx, STOREY};
 
 use crate::chunk::{self, surf};
 use crate::obstacle::{Obstacle, KIND_BOX, KIND_ROCK, KIND_TRUNK};
 use crate::parkedcars::parked_cars;
 use crate::scatter;
+use crate::town;
 use crate::townprops;
 use crate::world::World;
 
@@ -252,4 +255,55 @@ pub fn sort_near(list: &mut Vec<(f64, Thing)>) {
             j -= 1;
         }
     }
+}
+
+// The houses a `remove house` takes within r of (x, y), by the middle of the footprint, as things of kind HOUSE with their distance:
+// those of the world as its installed edits leave it, without the outposts' buildings. Apart from the chunks' listings
+// (Info::things): no look and no click finds a house.
+pub fn houses_within(w: &mut World, x: f64, y: f64, r: f64) -> Vec<(f64, Thing)> {
+    let seed = w.seed;
+    let mut out = Vec::new();
+    // (a chunk lists a house by its owner's place, which can be in the next one)
+    let far = r + edits::HOUSE_OFF;
+    let mut list = Vec::new();
+    for cy in edits::chunk_of(y - far)..(edits::chunk_of(y + far) + 1) {
+        for cx in edits::chunk_of(x - far)..(edits::chunk_of(x + far) + 1) {
+            let ctx = Ctx::new(&seed, &mut w.cache, cx, cy);
+            list.clear();
+            town::houses(&ctx, cx, cy, 0.0, &mut list);
+            for k in 0..list.len() {
+                let s = list[k].0;
+                let (hx, hy) = town::house_centre(&s);
+                let d = (hx - x) * (hx - x) + (hy - y) * (hy - y);
+                if s.civic >= NUCLEAR || d > r * r {
+                    continue;
+                }
+                out.push((d.sqrt(), Thing { kind: edits::HOUSE, x: hx, y: hy, cx: cx, cy: cy, n: 0, r: s.w.max(s.d) * 0.5, z0: s.base - 10.0, top: s.base + (s.storeys as f64) * STOREY }));
+            }
+        }
+    }
+    out
+}
+
+// Is an outpost's building (a prison's, a base's, a lookout: it stays) within r of (x, y)? The outposts stand where the seed has its
+// public buildings only (survival, FANG_CIVIC=1), so that is asked for whether `w` has them or not.
+pub fn outpost_within(w: &mut World, x: f64, y: f64, r: f64) -> bool {
+    let mut seed = w.seed;
+    seed.civic = true;
+    let tile = |v: f64| floor_div(edits::chunk_of(v), 8);
+    let mut lots = Vec::new();
+    for ty in tile(y - r - edits::HOUSE_OFF)..(tile(y + r + edits::HOUSE_OFF) + 1) {
+        for tx in tile(x - r - edits::HOUSE_OFF)..(tile(x + r + edits::HOUSE_OFF) + 1) {
+            if let Some(site) = outposts::site(&seed, &mut w.cache, tx, ty) {
+                site.buildings(&mut lots);
+            }
+        }
+    }
+    for i in 0..lots.len() {
+        let (hx, hy) = town::house_centre(&town::organic_spec_of(&seed, &lots[i]));
+        if (hx - x) * (hx - x) + (hy - y) * (hy - y) <= r * r {
+            return true;
+        }
+    }
+    false
 }

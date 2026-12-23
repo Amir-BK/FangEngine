@@ -29,18 +29,22 @@ fn of(values: &[f64]) -> u64 {
     h
 }
 
+// The fingerprint of one triangle of a chunk's mesh.
+pub fn tri_print(c: &Chunk, t: usize) -> u64 {
+    let mut h: u64 = 0xcbf29ce484222325;
+    for k in 0..3 {
+        let p = c.land.positions[c.land.indices[t * 3 + k] as usize];
+        h = mix(mix(mix(h, p.x.to_bits() as u64), p.y.to_bits() as u64), p.z.to_bits() as u64);
+    }
+    let col = c.land.colors[t];
+    h = mix(h, ((col.r as u64) << 16) | ((col.g as u64) << 8) | (col.b as u64));
+    mix(h, c.land.mats[t] as u64)
+}
+
 pub fn chunk_print(c: &Chunk) -> (Vec<u64>, Vec<u64>, Vec<u64>, Vec<u64>) {
     let mut tris = Vec::new();
     for t in 0..c.land.colors.len() {
-        let mut h: u64 = 0xcbf29ce484222325;
-        for k in 0..3 {
-            let p = c.land.positions[c.land.indices[t * 3 + k] as usize];
-            h = mix(mix(mix(h, p.x.to_bits() as u64), p.y.to_bits() as u64), p.z.to_bits() as u64);
-        }
-        let col = c.land.colors[t];
-        h = mix(h, ((col.r as u64) << 16) | ((col.g as u64) << 8) | (col.b as u64));
-        h = mix(h, c.land.mats[t] as u64);
-        tris.push(h);
+        tris.push(tri_print(c, t));
     }
     let mut obs = Vec::new();
     for o in c.obs.iter() {

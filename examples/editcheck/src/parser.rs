@@ -34,7 +34,7 @@ pub fn run(t: &mut Tally) {
     refused(t, &format!("{}{}", w, w), 2, "second");
     refused(t, "world nowhere grid\n", 1, "dead-signal, ashfall");
     refused(t, &format!("{}move tree 1 2\n", w), 2, "expected 'remove' or 'place', found 'move'");
-    refused(t, &format!("{}remove house 1 2\n", w), 2, "expected a kind after 'remove'");
+    refused(t, &format!("{}remove barn 1 2\n", w), 2, "expected a kind after 'remove'");
     refused(t, &format!("{}remove bush 1 2\n", w), 2, "found 'bush'");
     refused(t, &format!("{}remove tree one 2\n", w), 2, "expected a number for X");
     refused(t, &format!("{}remove tree 1\n", w), 2, "found the end of the line");

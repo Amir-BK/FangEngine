@@ -28,7 +28,8 @@ pub const PAVING: u8 = 20;
 pub const SOIL: u8 = 21;
 pub const ALL: u8 = 22;  // everything above, and the bushes
 pub const BUSH: u8 = 23; // a bush: no file names one, only `all` takes it
-pub const KINDS: [&str; 24] = ["tree", "rock", "car", "lamp", "pole", "mailbox", "bin", "bench", "hydrant", "sign", "shed", "washing", "veg", "flowers", "table", "shrub", "fence", "hedge", "path", "drive", "paving", "soil", "all", "bush"];
+pub const HOUSE: u8 = 24; // a house, by the middle of its footprint: `all` does not take it, a file must name it
+pub const KINDS: [&str; 25] = ["tree", "rock", "car", "lamp", "pole", "mailbox", "bin", "bench", "hydrant", "sign", "shed", "washing", "veg", "flowers", "table", "shrub", "fence", "hedge", "path", "drive", "paving", "soil", "all", "bush", "house"];
 
 // The variants of a placed tree (the first three are trees.rs's PINE, LEAFY and AUTUMN) and of a placed car (carmodel's styles).
 pub const TREE_PINE: u8 = 0;
@@ -45,6 +46,9 @@ pub const DEFAULT_WITHIN: f64 = 12.0;
 pub const MAX_WITHIN: f64 = 2000.0;
 pub const MAX_EDITS: usize = 4000;
 pub const MAX_PLACE: f64 = 1.0e8;
+// A house's middle is no farther than this from its owner's place (town.rs `houses`): the chunk that lists it goes by that place,
+// a removal by the middle.
+pub const HOUSE_OFF: f64 = 1000.0;
 
 #[derive(Clone, Copy)]
 pub struct Removal {
@@ -88,7 +92,8 @@ impl Edits {
     pub fn gone(&self, kind: u8, x: f64, y: f64) -> bool {
         for i in 0..self.removals.len() {
             let r = &self.removals[i];
-            if r.kind == kind || r.kind == ALL {
+            // (`all` is what it was before there were houses to take: a file that clears trees goes on meaning that)
+            if r.kind == kind || (r.kind == ALL && kind != HOUSE) {
                 let dx = x - r.x;
                 let dy = y - r.y;
                 if dx * dx + dy * dy <= r.r * r.r {
@@ -106,7 +111,9 @@ impl Edits {
             let r = self.removals[i];
             let dx = (x0 - r.x).max(r.x - x1).max(0.0);
             let dy = (y0 - r.y).max(r.y - y1).max(0.0);
-            if dx * dx + dy * dy <= r.r * r.r {
+            // a house counts by its reach: a chunk may list one whose middle is farther out than the chunk itself looks
+            let reach = if r.kind == HOUSE { r.r + HOUSE_OFF } else { r.r };
+            if dx * dx + dy * dy <= reach * reach {
                 out.removals.push(r);
             }
         }
@@ -167,14 +174,21 @@ fn number(w: &[&str], i: usize, what: &str) -> Result<f64, String> {
 }
 
 fn removal(w: &[&str], line: u32) -> Result<Removal, String> {
-    let kinds = &KINDS[..(BUSH as usize)];
+    let mut kinds: Vec<&str> = KINDS.to_vec();
+    kinds.remove(BUSH as usize); // no file names a bush
     let kind = match w.get(1) {
-        Some(k) => find(kinds, k),
+        Some(k) => {
+            if find(&kinds, k).is_some() {
+                find(&KINDS, k).map(|i| i as u8)
+            } else {
+                None
+            }
+        }
         None => None,
     };
     let kind = match kind {
-        Some(k) => k as u8,
-        None => return Err(format!("expected a kind after 'remove' ({}), {}", words_of(kinds), found(w, 1))),
+        Some(k) => k,
+        None => return Err(format!("expected a kind after 'remove' ({}), {}", words_of(&kinds), found(w, 1))),
     };
     let x = number(w, 2, "X")?;
     let y = number(w, 3, "Y")?;

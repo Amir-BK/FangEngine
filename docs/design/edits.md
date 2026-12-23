@@ -38,7 +38,7 @@ to undo a placing, delete its line.
 
 **KIND** for remove: `tree` (cacti and cypresses too), `rock`, `car`, and of the towns' dressing `lamp pole mailbox bin bench hydrant sign shed washing
 veg flowers table shrub fence` (picket, rail, board) `hedge path drive paving soil`. `all` is all of these and the bushes. A fence or a path is made of short pieces, each with its own middle.
-A pole takes the wires that end at it. Houses, roads, water, ground, grass and airfields cannot be removed.
+A pole takes the wires that end at it. `house` is a house ("Houses" below); `all` does not take it. Roads, water, ground, grass and airfields cannot be removed.
 
 **place** `tree pine|leafy|autumn|cypress|cactus`, `rock`, `car sedan|pickup`, `lamp`, `mailbox`, `bin`, `bench`, `hydrant`, `sign`, `shed`, `table`, `shrub`, then X Y and in any order:
 
@@ -335,3 +335,17 @@ what stood there gone in all of them; a plan for every size at 40 places, and th
 at some kilometres. Without houses in the file every picture and text is as before.
 
 Built in four slices, each with its checks: **A** `remove house` in the file; **B** `place house` in the file; **C** both while playing (marks, plans, doors, survival); **D** console, edit mode, the play check. Furniture comes after these, with a design of its own.
+
+### As built: houses, removing
+
+Slice A, `remove house` in the file. What differs from the design above, or was not said there:
+
+- **One list.** `town::houses(ctx, cx, cy, reach)` gives the houses that stand, with their owner's places (a lattice lot's origin, the middle of an organic one); `add_buildings` and `openable_lots` ask it, and `farhouses.rs` asks
+  the same question (`town::house_gone`) of its own lots. `Edits::near` gives a house's removal `HOUSE_OFF` (1000) more reach, since a chunk may keep the box of a house whose middle is farther out than the chunk looks for edits.
+- **What stays.** The porch leaves the list of props, so its lamp goes, but the ground it covered stays bare, as a removed path's does. Grass grows where the house stood. No bush does: the lot's pad keeps bushes off, house or not.
+  A town's forecourt stays.
+- **Not found by a look or a click,** and the console refuses `remove house` (with a line in the file it works as said). Both are slice D's; until then the console cannot say that a building is an outpost's.
+- **The check** builds its world without the public buildings, as before: a town's police or fire station is listed and taken as the house on its lot, which has the same middle. An outpost's buildings are looked for with them on, so that
+  `remove house` there says why it takes nothing. A thing placed where the file removed a house is not "in a house".
+- **While playing** (slice C): `change_edits` does not yet give a house's rectangle its 1500, and the distant houses' tiles are not built again for a change.
+- **Survival** rolls a chunk's residents from the houses round it, so with a house gone from the file the chunks next to it can have other residents.

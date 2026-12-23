@@ -2,6 +2,7 @@
 
 use worldgen::edits::{self, chunk_of, Edits, Place};
 use worldgen::organic_rng::{js_cos, js_sin};
+use worldgen::outposts::NUCLEAR;
 use worldlib::cardrive::{HALF_LENGTH, HALF_WIDTH};
 use worldlib::chunk::{surf, LIFT_N, WATER_Y};
 use worldlib::editfile;
@@ -46,6 +47,10 @@ pub fn things(args: &[String], relief: bool) -> i32 {
     let mut w = things::world_for(idx, organic, relief);
     let mut chunks = Chunks::new();
     let mut list = chunks.within(&mut w, edits::ALL, v[0], v[1], v[2]);
+    let houses = things::houses_within(&mut w, v[0], v[1], v[2]);
+    for i in 0..houses.len() {
+        list.push(houses[i]);
+    }
     things::sort_near(&mut list);
     for (d, t) in list.iter() {
         // a bush has no name of its own: only `all` takes it
@@ -113,6 +118,10 @@ fn trouble(w: &mut World, chunks: &mut Chunks, e: &Edits, p: &Place) -> Vec<Stri
         out.push(String::from("in water"));
     }
     for o in c.houses.iter() {
+        // (not in a house the file takes away, nor in what stood on its roof)
+        if o.rooftop || (o.house && o.civic < NUCLEAR && e.gone(edits::HOUSE, o.x, o.y)) {
+            continue;
+        }
         let dx = p.x - o.x;
         let dy = p.y - o.y;
         if (dx * o.ux + dy * o.uy).abs() <= o.hu && (dy * o.ux - dx * o.uy).abs() <= o.hv {
@@ -168,14 +177,20 @@ pub fn check(path: &str, relief: bool) -> i32 {
             if r.line != n {
                 continue;
             }
-            let taken = chunks.within(&mut w, r.kind, r.x, r.y, r.r);
+            let house = r.kind == edits::HOUSE;
+            let taken = if house { things::houses_within(&mut w, r.x, r.y, r.r) } else { chunks.within(&mut w, r.kind, r.x, r.y, r.r) };
             if taken.len() > 0 {
                 println!("line {}: {}: takes {}", n, code, taken.len());
                 continue;
             }
             warnings += 1;
             let what = if r.kind == edits::ALL { "thing" } else { edits::KINDS[r.kind as usize] };
-            let mut near = chunks.within(&mut w, r.kind, r.x, r.y, r.r.max(LOOK_ROUND));
+            if house && things::outpost_within(&mut w, r.x, r.y, r.r) {
+                println!("line {}: warning: {}: an outpost's building is there, which stays", n, code);
+                continue;
+            }
+            let far = r.r.max(LOOK_ROUND);
+            let mut near = if house { things::houses_within(&mut w, r.x, r.y, far) } else { chunks.within(&mut w, r.kind, r.x, r.y, far) };
             things::sort_near(&mut near);
             if near.len() > 0 {
                 let (d, t) = near[0];

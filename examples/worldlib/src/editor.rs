@@ -94,6 +94,10 @@ pub(crate) fn probe(game: &Game, line: &str) -> Result<Edits, String> {
 
 // A kind that is not drawn is not touched.
 pub(crate) fn refused(game: &Game, kind: u8) -> Result<(), String> {
+    // (a look does not find a house, and only the chunks a change can reach are built again, which is not yet said for one)
+    if kind == edits::HOUSE {
+        return Err(String::from("a house cannot be removed from here yet: write the line into the edit file"));
+    }
     if kind == edits::CAR && game.cars.is_none() {
         return Err(String::from("there are no cars here: start with FANG_CARS=1"));
     }

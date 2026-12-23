@@ -4,9 +4,11 @@
 use fang::batch::{Batch, MAT_ASPHALT, MAT_BRICK, MAT_CONCRETE, MAT_GLASS, MAT_INDOOR, MAT_KERB, MAT_LIT, MAT_PAINT, MAT_PLAIN, MAT_PLASTER, MAT_SHINGLE, MAT_SIDING, MAT_STREET, MAT_TILE, MAT_WOOD};
 use fang::color::Color;
 use fang::math::Vec3;
+use worldgen::edits::{self, Edits};
 use worldgen::hash::{hash2, Seed};
 use worldgen::houseplan::HousePlan;
 use worldgen::organic::OLot;
+use worldgen::outposts::NUCLEAR;
 use worldgen::rng::MixRng;
 use worldgen::roads::{dir_x, dir_y, Lot, KERB_W, OMT, ROAD_HALF, ROAD_HW, SETBACK, WN};
 use worldgen::terrain::{Ctx, STOREY};
@@ -415,6 +417,16 @@ pub fn house_centre(s: &HouseSpec) -> (f64, f64) {
     (s.lcx + lx * s.shift + s.fx * bm, s.lcy + ly * s.shift + s.fy * bm)
 }
 
+// Is a house of the seed's taken away by an edit file (edits.rs)? By its footprint's middle. The buildings of the outposts are parts
+// of a larger thing and stay.
+pub fn house_gone(edits: &Edits, s: &HouseSpec) -> bool {
+    if edits.removals.len() == 0 || s.civic >= NUCLEAR {
+        return false;
+    }
+    let (x, y) = house_centre(s);
+    edits.gone(edits::HOUSE, x, y)
+}
+
 // The collision volume of a house: the footprint rectangle, from the floor to the walls' top, with the roof's profile above.
 fn house_obstacle(s: &HouseSpec) -> Obstacle {
     let lx = -s.fy;
@@ -788,20 +800,24 @@ fn light_doors(h: &mut HouseWalk, plan: &HousePlan) {
     }
 }
 
-// The houses a chunk draws that may be opened, in the order it draws them.
-pub fn openable_lots(ctx: &Ctx, cx: i32, cy: i32, out: &mut Vec<HouseSpec>) {
-    let x_lo = (cx as f64) * 1000.0;
-    let y_lo = (cy as f64) * 1000.0;
-    let x_hi = x_lo + 1000.0;
-    let y_hi = y_lo + 1000.0;
+// The houses round chunk (cx, cy) with their owner's places: those whose place is in the chunk or within `reach` of it, the lattice's
+// lots first, then the organic towns'. A lattice house's place is its lot's origin, an organic one's the middle of its footprint.
+// Those an edit file took (house_gone) are left out: whoever needs the houses that stand there asks here, so that all agree. (What
+// grows from the lots whether a house stands or not, gardens and the parked cars' rule, reads the lots; and no bush grows where one
+// was taken, since the lot's pad keeps them off.) The houses an edit file places, once it can, are a third source here.
+pub fn houses(ctx: &Ctx, cx: i32, cy: i32, reach: f64, out: &mut Vec<(HouseSpec, f64, f64)>) {
+    let x_lo = (cx as f64) * 1000.0 - reach;
+    let y_lo = (cy as f64) * 1000.0 - reach;
+    let x_hi = (cx as f64) * 1000.0 + 1000.0 + reach;
+    let y_hi = (cy as f64) * 1000.0 + 1000.0 + reach;
     for k in 0..ctx.nlots {
         let lot = ctx.lots[k];
         let lcx = (lot.x * OMT) as f64;
         let lcy = (lot.y * OMT) as f64;
         if lcx >= x_lo && lcx < x_hi && lcy >= y_lo && lcy < y_hi {
             let spec = grid_spec(ctx, k);
-            if housewalk::may_open(&spec) {
-                out.push(spec);
+            if !house_gone(&ctx.edits, &spec) {
+                out.push((spec, lcx, lcy));
             }
         }
     }
@@ -809,9 +825,20 @@ pub fn openable_lots(ctx: &Ctx, cx: i32, cy: i32, out: &mut Vec<HouseSpec>) {
         let lot = ctx.olots[k];
         if lot.px >= x_lo && lot.px < x_hi && lot.py >= y_lo && lot.py < y_hi {
             let spec = organic_spec(ctx, k);
-            if housewalk::may_open(&spec) {
-                out.push(spec);
+            if !house_gone(&ctx.edits, &spec) {
+                out.push((spec, lot.px, lot.py));
             }
+        }
+    }
+}
+
+// The houses a chunk draws that may be opened, in the order it draws them.
+pub fn openable_lots(ctx: &Ctx, cx: i32, cy: i32, out: &mut Vec<HouseSpec>) {
+    let mut list = Vec::new();
+    houses(ctx, cx, cy, 0.0, &mut list);
+    for k in 0..list.len() {
+        if housewalk::may_open(&list[k].0) {
+            out.push(list[k].0);
         }
     }
 }
@@ -964,39 +991,17 @@ pub fn add_buildings(b: &mut Batch, ctx: &Ctx, pal: &Pal, obs: &mut Vec<Obstacle
     let y_lo = (cy as f64) * 1000.0;
     let x_hi = x_lo + 1000.0;
     let y_hi = y_lo + 1000.0;
-    for k in 0..ctx.nlots {
-        let lot = ctx.lots[k];
-        let lcx = (lot.x * OMT) as f64;
-        let lcy = (lot.y * OMT) as f64;
-        let inside = lcx >= x_lo && lcx < x_hi && lcy >= y_lo && lcy < y_hi;
-        if !inside && (lcx < x_lo - HOUSE_REACH || lcx >= x_hi + HOUSE_REACH || lcy < y_lo - HOUSE_REACH || lcy >= y_hi + HOUSE_REACH) {
-            continue;
-        }
-        let spec = grid_spec(ctx, k);
-        if inside {
+    let mut list = Vec::new();
+    houses(ctx, cx, cy, HOUSE_REACH, &mut list);
+    for k in 0..list.len() {
+        let (spec, px, py) = list[k];
+        if px >= x_lo && px < x_hi && py >= y_lo && py < y_hi {
             draw_house(b, ctx, pal, x_lo, y_lo, &spec, detail, inner, plans, doors, open);
         }
         crate::civic::rooftop_collision(&spec, obs);
         let mut o = house_obstacle(&spec);
-        o.own_cx = (lcx / 1000.0).floor() as i32;
-        o.own_cy = (lcy / 1000.0).floor() as i32;
-        obs.push(o);
-    }
-    // the lots of organic towns: each house faces its street, at the angle of the street there
-    for k in 0..ctx.olots.len() {
-        let lot = ctx.olots[k];
-        let inside = lot.px >= x_lo && lot.px < x_hi && lot.py >= y_lo && lot.py < y_hi;
-        if !inside && (lot.px < x_lo - HOUSE_REACH || lot.px >= x_hi + HOUSE_REACH || lot.py < y_lo - HOUSE_REACH || lot.py >= y_hi + HOUSE_REACH) {
-            continue;
-        }
-        let spec = organic_spec(ctx, k);
-        if inside {
-            draw_house(b, ctx, pal, x_lo, y_lo, &spec, detail, inner, plans, doors, open);
-        }
-        crate::civic::rooftop_collision(&spec, obs);
-        let mut o = house_obstacle(&spec);
-        o.own_cx = (lot.px / 1000.0).floor() as i32;
-        o.own_cy = (lot.py / 1000.0).floor() as i32;
+        o.own_cx = (px / 1000.0).floor() as i32;
+        o.own_cy = (py / 1000.0).floor() as i32;
         obs.push(o);
     }
 }
