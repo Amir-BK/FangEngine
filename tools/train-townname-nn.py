@@ -4,7 +4,7 @@
 # Trains a 4-char context MLP conditioned on (flavor: Russian/Czech, class: hamlet/village/town)
 # on a curated embedded corpus of real Russian, Ukrainian, and Czech/Slovak settlement names
 # encoded as Cyrillic letter IDs (0=BOS/EOS, 1=' ', 2='-', 3..34=A..YA). Quantizes weights to i8
-# with Q10 integer scales and writes examples/worldgen/src/townname_weights.rs (pure ASCII).
+# with Q10 integer scales and writes world/worldgen/src/townname_weights.rs (pure ASCII).
 import math
 import os
 import random
@@ -502,7 +502,7 @@ def format_array(name, ty, vals, per_line=16):
 
 def main():
     repo = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-    out_path = os.path.join(repo, "examples", "worldgen", "src", "townname_weights.rs")
+    out_path = os.path.join(repo, "world", "worldgen", "src", "townname_weights.rs")
     examples = build_dataset()
     print(f"corpus: {len(CORPUS)} names, {len(examples)} training examples", file=sys.stderr)
     emb, w1, b1, w2, b2, loss = train(examples)

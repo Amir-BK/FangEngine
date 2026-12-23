@@ -59,7 +59,7 @@ offset of every field of all 93 structs with what the C compiler says (791 check
     bash tools/build-vk.sh [-O3]       # Rattle compiler; writes build/worldvk (or build/worldvk-o3)
     bash tools/build-vk-rustc.sh       # rustc stand-in; writes build/worldvk-rustc
 
-`worldvk` is the world example (`examples/worldvk`, sharing `examples/worldlib` with the software `world`). Run it through the bridge
+`worldvk` is the world example (`world/worldvk`, sharing `world/worldlib` with the software `world`). Run it through the bridge
 like any other example (`worldvk` entry in `.claude/launch.json`), or in a window (below). Needs a Vulkan driver (Mesa llvmpipe is
 enough), `libvulkan.so.1` and `libxcb.so.1` (the latter only has to be loadable; offscreen never connects to X).
 
@@ -122,7 +122,7 @@ through D3D12; experimental) instead of the default llvmpipe. A window opened fr
 
 ## Instancing (onslaught mode, "skeletal mesh instancing test")
 
-Key `O` starts and ends a run of the onslaught mode (zombie hordes, an auto-firing weapon; see `examples/worldlib/src/onslaught.rs`).
+Key `O` starts and ends a run of the onslaught mode (zombie hordes, an auto-firing weapon; see `world/worldlib/src/onslaught.rs`).
 Every zombie is an instance of one of a few shared posed meshes, so the cost of skinning depends on the number of poses in use, not on
 the number of zombies: the walk, jog, attack and death clips are sampled at a few phases each (31 poses), each pose in two levels of
 detail (62 buckets); every bucket that has an instance is skinned once per frame on the CPU, and each zombie picks its bucket from its
@@ -211,7 +211,7 @@ A full-screen "far terrain" pass that ray-marches a height map and a colour map 
 - **Shadows.** Every opaque draw call also notes what it drew. At the end of the frame the notes are drawn from the sun into four shadow maps (squares of 18, 68, 240 and 660 units round the camera, four 2048 x 2048 tiles of one depth image) in a command buffer submitted in front of the frame's. The program draws as before. The far terrain, the stand-in trees, houses and roads beyond the chunks throw no such shadows.
 - **Materials.** The fourth byte of a vertex's normal, unused before, holds a material number (`fang::batch::MAT_*`; set `Batch::mat` before adding triangles). `look.frag` has a pattern for each, a function of the world position; a pattern fades to its average before its features get smaller than a pixel.
 - **Smooth ground.** A batch may carry a colour and a normal for its first vertices (`Batch::smooth_colors`, `smooth_normals`); `push_batch` uses them. The software renderer ignores them and the material.
-- **Plants.** `Gpu::draw_plants(shape, batch, offset, time, end)` draws a shape (an ordinary mesh) once for every record of a batch (`upload_trees`, the 12-byte records read by `plant.vert` its own way) with the look's fragment shader: plants shrink into their feet between about half of `end` and `end`, sway with `time`, receive shadows and throw none. `worldvk`'s `plants.rs` keeps a batch of each kind for every chunk near the camera, made two chunks a frame from what `worldlib/src/groundcover.rs` places (checked by `examples/plantcheck`).
+- **Plants.** `Gpu::draw_plants(shape, batch, offset, time, end)` draws a shape (an ordinary mesh) once for every record of a batch (`upload_trees`, the 12-byte records read by `plant.vert` its own way) with the look's fragment shader: plants shrink into their feet between about half of `end` and `end`, sway with `time`, receive shadows and throw none. `worldvk`'s `plants.rs` keeps a batch of each kind for every chunk near the camera, made two chunks a frame from what `worldlib/src/groundcover.rs` places (checked by `world/plantcheck`).
 - **One light.** `look.glsl` (sun, sky light, clouds, haze, tone curve, the ground's wide patches) is included by the scenery's, the sky's and the far pass's shaders. The noise repeats every 4096 units (12 km), a power of two, so nothing jumps when the coordinates wrap.
 - **Distant roads and people.** The see-through road strips and the dressed crowd have pipelines of their own in the look (`look.frag` with `ROAD`; `people.vert`, whose instances carry four bytes that say who somebody is). The strips keep the scene's alpha.
 - **Measuring.** `Gpu::look_rest(true)` leaves the look out of the frames that follow. `worldvk` uses it for the frames that show distances (`FANG_VK_RANGE`), so `tools/check-pop.sh NAME=value` also measures with `FANG_VK_LOOK=1`.
@@ -226,13 +226,13 @@ A full-screen "far terrain" pass that ray-marches a height map and a colour map 
 ## Sound
 
 `FANG_VK_SOUND=1` (off by default): engines, tyres, wind and footsteps, and in survival whatever makes a noise, in stereo, placed where they are ([docs/design/audio.md](../docs/design/audio.md)). It is
-in `examples/worldvk/src/sound.rs`, and needs the folder `sounds/` where the program starts, or `FANG_VK_SOUNDS=folder`. In a window it is heard on
+in `world/worldvk/src/sound.rs`, and needs the folder `sounds/` where the program starts, or `FANG_VK_SOUNDS=folder`. In a window it is heard on
 Windows only; `FANG_SOUND_VOLUME=0..1` sets the loudness and `FANG_SOUND_LOG=1` says at the end whether the device ever ran dry. Offscreen,
 `FANG_VK_SOUND_WAV=file` records the run (`tools/hear-world.sh`). `FANG_VK_SOUND_LOG=1` prints what is heard, once a second, and every event and sound that is played once.
 
 ## Distant trees
 
-`FANG_VK_TREES=1` in `worldvk` (needs `FANG_VK_FAR=1`, off by default; with it off every frame is what it was) continues the forest beyond the chunks with stand-in trees standing on the far terrain. `FANG_VK_TREES_KM=k` is the radius (default 24, 0.5 to 32; houses and roads stay at 12 unless it is set, and go to at most 16) and `FANG_VK_TREES_RATE=n` the tiles built in a frame (default 2; the host builds 60 a frame while it fills the view before a scripted or measured run). The placement is `worldlib/src/farforest.rs` (the stand-ins stand where the chunks put their trees: the same spots, rolls and rules about roads and lot pads; airfields kept clear; water and the tree line on the chunk's own mesh in the band within 1.5 km, from the far map and only close beyond it, and organic towns bare only beyond 4 km, as `examples/treecheck` counts), the tile bookkeeping `worldvk/src/trees.rs`; this crate has the pipeline.
+`FANG_VK_TREES=1` in `worldvk` (needs `FANG_VK_FAR=1`, off by default; with it off every frame is what it was) continues the forest beyond the chunks with stand-in trees standing on the far terrain. `FANG_VK_TREES_KM=k` is the radius (default 24, 0.5 to 32; houses and roads stay at 12 unless it is set, and go to at most 16) and `FANG_VK_TREES_RATE=n` the tiles built in a frame (default 2; the host builds 60 a frame while it fills the view before a scripted or measured run). The placement is `worldlib/src/farforest.rs` (the stand-ins stand where the chunks put their trees: the same spots, rolls and rules about roads and lot pads; airfields kept clear; water and the tree line on the chunk's own mesh in the band within 1.5 km, from the far map and only close beyond it, and organic towns bare only beyond 4 km, as `world/treecheck` counts), the tile bookkeeping `worldvk/src/trees.rs`; this crate has the pipeline.
 
 - **Depth from the far pass.** With the switch on, `far.frag` writes `gl_FragDepth` for the ground it found: reversed Z like the scenery, `n (f - d) / ((f - n) d)` for a point `d` in front of the eye (`d` is the distance along the camera's forward axis, `n` and `f` the camera's near and far, passed in `v[12].zw`), but only where that ground is outside the chunk view's square; inside it, and wherever the ray finds no ground (sky), it writes 0, the cleared value, so the chunks still cover the far ground exactly as before. The far pipeline therefore has the depth test on (compare ALWAYS) and the write on; it is Vulkan that ignores the write flag when the test is off. With the switch off the pass writes 0 everywhere and the frame is the old one (checked: far `fly1` hash, `final` and `board`).
 - **One far plane.** With trees on, `worldvk` sets the camera's far plane to the trees' radius plus 30 units (1,363 units at 4 km, 2,697 at 8 km) instead of the chunk view's reach, for the chunks, the far pass and the trees alike: two planes would order the trees and the ground wrongly.  One visible consequence: the corners of the chunk view's square beyond its reach were clipped by the old far plane and now are drawn, so the join with the far ground moves out a little at the corners (trees off is unchanged). The scenery's vertex stage computes depth as `(w - z) * 0.5`, which loses about 3 m at 1,300 units in 32 bits, so `tree.vert` does not use it: `Gpu::begin_frame` also builds a second matrix whose depth row is the exact reversed-Z formula (`z' = k0 - k1 w`, `k0 = n f / (f - n)`, `k1 = n / (f - n)`) and `draw_trees` pushes that one. The far pass's per-pixel formula and this one are the same function up to float rounding; a stand-in's foot is sunk 3% of its height into the ground, so the rest never shows.
@@ -256,7 +256,7 @@ Windows only; `FANG_SOUND_VOLUME=0..1` sets the loudness and `FANG_SOUND_LOG=1` 
 
 Call `dispatch` before `begin_frame`: it records the queue into the frame's command buffer ahead of the render pass, after a barrier against the writes and vertex reads of earlier frames and before one that makes the new data visible to vertex input. `pass_create` checks the queue family and `maxComputeWorkGroupSize` / `Invocations`, `dispatch` checks `maxComputeWorkGroupCount`. A drawer is a graphics pipeline with one per-instance vertex binding (the shader makes the shape from `gl_VertexIndex`), the scenery's push constants with the tree pass's matrix, depth tested and written. Everything is destroyed with the `Gpu`. Limits: one dimension of work groups, push constants up to 128 bytes, up to 8 storage buffers a pass, no uniform buffers, images or indirect dispatch, and no reading a buffer back.
 
-The user of it so far is `worldvk`'s birds (`FANG_VK_BIRDS=n`, `examples/worldvk/src/birds.rs`, `shaders/birds.*`): flocks of boids over towns and lakes, two buffers read and written in turn.
+The user of it so far is `worldvk`'s birds (`FANG_VK_BIRDS=n`, `world/worldvk/src/birds.rs`, `shaders/birds.*`): flocks of boids over towns and lakes, two buffers read and written in turn.
 
 ## Clouds
 
@@ -282,6 +282,12 @@ The user of it so far is `worldvk`'s birds (`FANG_VK_BIRDS=n`, `examples/worldvk
 ## Launcher and settings menu
 
 `worldvk --launcher` (or `FANG_VK_LAUNCHER=1`, `tools\play.cmd`, `bash tools/play.sh`) opens a Vulkan launcher screen to pick a game mode (Survival, Airlift, Flight, Sandbox, Onslaught), resolution, display mode (windowed or borderless fullscreen), VSync, MSAA, volume, mouse sensitivity, view distance, richer look, clouds, post-processing (ambient occlusion, bloom, colour grade), far terrain, organic towns, start time, and HUD style. While playing in a window, `Esc`, or `settings` / `menu` in the F1 console opens the in-game pause/settings menu (`FANG_VK_MENU=1` enables it in headless/scripted runs; otherwise `Esc` quits there for test compatibility). Preferences are stored as plain `key=value` lines in `fang-settings.txt` (override with `FANG_SETTINGS=path`, or `FANG_SETTINGS=none` to disable); explicit environment variables (`FANG_VK_SIZE`, `FANG_VK_VSYNC`, `FANG_SOUND_VOLUME`, etc.) always override saved values. `bash tools/check-menu.sh` checks the launcher, pause menu, persistence, and overrides headlessly.
+
+## Gamepads
+
+`Window::pad` gives the first pad's state (`fang::pad::Pad`). On Windows it comes from XInput (`pad_win.rs`); on Linux there is none yet.
+A pad counts only for a shown window that is in front, so test runs never see one: `FANG_PAD=1` reads it in a hidden window too,
+`FANG_PAD=0` never. `tools/check-win-pad.sh` runs the program with a stand-in DLL in place of a pad.
 
 ## Pointer findings (WSLg, checked headless)
 

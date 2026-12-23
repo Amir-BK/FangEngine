@@ -20,7 +20,9 @@ OUT_SUFFIX=${OUT_SUFFIX:-}
 # Compile from a copy on the Linux filesystem, which is much faster than a Windows mount under WSL.
 W=$(mktemp -d)
 trap 'rm -rf "$W"' EXIT
-cp -r "$P/fang" "$P/examples" "$W/"
+cp -r "$P/fang" "$W/"
+. "$P/tools/crates.sh"
+copy_crates "$W/examples"   # and those of world/
 mkdir -p "$P/build"
 for ex in $EXAMPLES; do
   DEPS=core,std,fang

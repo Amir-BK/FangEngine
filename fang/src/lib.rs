@@ -8,6 +8,7 @@ pub mod frame;
 pub mod host;
 pub mod math;
 pub mod mesh;
+pub mod pad;
 pub mod render;
 pub mod rng;
 pub mod skin;

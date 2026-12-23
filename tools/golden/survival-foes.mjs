@@ -1,4 +1,4 @@
-// survival-foes.mjs - checks the Rust port of ZombieGame's zombie senses, minds and tables (examples/survival/src/senses.rs, foe.rs)
+// survival-foes.mjs - checks the Rust port of ZombieGame's zombie senses, minds and tables (world/survival/src/senses.rs, foe.rs)
 // against the ORIGINAL JavaScript (senses.js, public/enemy-types.js, public/zombie-attack.js, population.js, public/macro-biome.js,
 // public/structure-attack.js, public/damage-stage.js, public/door-reach.js, public/vehicles.js, sim/vehicles.js, sim/bodies.js, sim/knockdown.js).
 //
