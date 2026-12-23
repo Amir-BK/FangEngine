@@ -70,6 +70,7 @@ mod memorial;
 pub mod town;
 pub mod townprops;
 pub mod townsign;
+mod roadsigns;
 pub mod traffic;
 pub mod weather_sounds;
 pub mod world;

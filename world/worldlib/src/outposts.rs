@@ -35,6 +35,89 @@ pub const FAR_PLANT: [[f64; 7]; 18] = [
 ];
 pub const PLANT_CONCRETE: u32 = 0xb9b4a7;
 
+// A box of another landmark from afar (farhouses.rs, on an island with its own roads): its middle from the site's, its foot above the site's
+// ground, its half sides, height (100, 190 or 280) and colour; and the middle of what it stands for, whose chunk draws the real thing.
+#[derive(Clone, Copy)]
+pub struct FarPart {
+    pub x: f64,
+    pub y: f64,
+    pub foot: f64,
+    pub hw: f64,
+    pub hd: f64,
+    pub h: f64,
+    pub col: u32,
+    pub roof: usize, // one of the palette's four
+    pub ox: f64,
+    pub oy: f64,
+}
+
+fn part(out: &mut Vec<FarPart>, x: f64, y: f64, foot: f64, hw: f64, hd: f64, h: f64, col: u32) {
+    out.push(FarPart { x: x, y: y, foot: foot, hw: hw, hd: hd, h: h, col: col, roof: 2, ox: x, oy: y });
+}
+
+// The water tower, the laboratory's domes, the towers of a prison or a base, the prison's wall and the sword memorial. No box is narrower
+// than 320 (the record's least), so what is slim reads stouter; a base's low wire wall has none.
+pub fn far_parts(s: &Site, out: &mut Vec<FarPart>) {
+    out.clear();
+    if s.kind == WATER {
+        part(out, 0.0, 0.0, 0.0, 160.0, 160.0, 280.0, 0x446578);
+        part(out, 0.0, 0.0, 250.0, 160.0, 160.0, 280.0, 0x446578);
+        part(out, 0.0, 0.0, 510.0, 160.0, 160.0, 280.0, 0x446578);
+        for i in 0..out.len() {
+            out[i].roof = 1;
+        }
+    } else if s.kind == LAB {
+        for x in [-458.0, 458.0] {
+            part(out, x, 291.0, 0.0, 160.0, 160.0, 280.0, 0xe2dece);
+        }
+    } else if s.kind == PRISON || s.kind == BASE {
+        let r = s.half - 110.0;
+        for x in [-r, r] {
+            for y in [-r, r] {
+                if s.kind == PRISON || y < 0.0 {
+                    part(out, x, y, 0.0, 160.0, 160.0, 280.0, 0x70736a);
+                }
+            }
+        }
+        if s.kind == PRISON {
+            // each length of wall (Yard::perimeter) in boxes of 800 at most
+            for side in [-1.0, 1.0] {
+                for run in [(side * (r + 130.0) * 0.5, r, (r - 130.0) * 0.5, 8.0), (side * (r + 38.0) * 0.5, -r, (r - 38.0) * 0.5, 8.0), (side * r, 0.0, 8.0, r)] {
+                    let long = run.2.max(run.3);
+                    let n = (long / 400.0).ceil().max(1.0);
+                    let each = long / n;
+                    for k in 0..(n as i32) {
+                        let at = -long + each * (2 * k + 1) as f64;
+                        let (x, y, hw, hd) = if run.2 > run.3 { (run.0 + at, run.1, each, 160.0) } else { (run.0, run.1 + at, 160.0, each) };
+                        out.push(FarPart { x: x, y: y, foot: -35.0, hw: hw, hd: hd, h: 190.0, col: 0x7d7f73, roof: 2, ox: run.0, oy: run.1 });
+                    }
+                }
+            }
+        }
+    } else if s.kind == MEMORIAL {
+        part(out, 0.0, 0.0, 0.0, 400.0, 400.0, 190.0, 0x78483e);
+        part(out, 0.0, 0.0, 170.0, 350.0, 300.0, 280.0, 0xd2ccbb);
+        part(out, 0.0, 0.0, 450.0, 320.0, 240.0, 280.0, 0xd2ccbb);
+        part(out, 0.0, 0.0, 730.0, 220.0, 190.0, 280.0, 0xd2ccbb);
+        part(out, 0.0, 0.0, 1010.0, 160.0, 160.0, 280.0, 0xd2ccbb);
+        part(out, 0.0, 0.0, 1290.0, 190.0, 160.0, 280.0, 0xd2ccbb);
+        part(out, 0.0, 0.0, 1570.0, 160.0, 160.0, 280.0, 0xd2ccbb);
+        // the raised arm, the outstretched one and the windblown train; the blade is too thin for a box
+        part(out, -340.0, 60.0, 1500.0, 160.0, 160.0, 280.0, 0xd2ccbb);
+        part(out, -460.0, 100.0, 1750.0, 160.0, 160.0, 190.0, 0xd2ccbb);
+        part(out, 330.0, 60.0, 1430.0, 200.0, 160.0, 100.0, 0xd2ccbb);
+        part(out, 700.0, 110.0, 1450.0, 180.0, 160.0, 100.0, 0xd2ccbb);
+        part(out, -380.0, -180.0, 850.0, 220.0, 160.0, 280.0, 0xb7b2a4);
+        part(out, -480.0, -200.0, 1120.0, 180.0, 160.0, 190.0, 0xb7b2a4);
+        // (all of it is drawn by the plinth's chunk)
+        for i in 0..out.len() {
+            out[i].roof = 3;
+            out[i].ox = 0.0;
+            out[i].oy = 0.0;
+        }
+    }
+}
+
 struct Yard {
     s: Site,
     ox: f64,
