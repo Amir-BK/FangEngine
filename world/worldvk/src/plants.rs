@@ -6,11 +6,13 @@ use fang::math::Vec3;
 use fangvk::gpu::{Gpu, MeshId};
 use fangvk::mesh::{push_batch, TreeInstance, Vertex};
 use worldlib::game::Game;
-use worldlib::groundcover::{self, Plant, FIRST_CROWN, KINDS, PEBBLE};
+use worldlib::groundcover::{self, Plant, FIRST_CROWN, KINDS, PEBBLE, SHRUB, TURF};
 
 // Renderer units (3 m): where the last plants of the ground have shrunk away (60 m), and the leaves of the crowns (84 m).
 const END_GROUND: f32 = 20.0;
 const END_CROWN: f32 = 28.0;
+const END_TURF: f32 = 13.0; // the thin blades (39 m), which the ground's own pattern of grass takes over from
+const RANKS: usize = 16;
 const AHEAD: f64 = 800.0; // game units beyond the farthest plant drawn at which a chunk's plants are made
 const HIGH: f64 = 4000.0; // game units above the ground from which nothing is drawn or made
 const PER_FRAME: usize = 2;
@@ -23,6 +25,18 @@ struct Resident {
     epoch: u32,
     made: u32, // Chunk::made: plants of an earlier build are made again, and drawn until then
     batch: [Option<MeshId>; KINDS],
+    upto: [[u32; RANKS]; KINDS], // how many plants have a rank of 16 k or more: a batch has the last to go first
+}
+
+// How far from the eye the last plants of a kind go.
+fn end_of(kind: usize) -> f32 {
+    if kind == TURF {
+        END_TURF
+    } else if kind == SHRUB || kind >= FIRST_CROWN {
+        END_CROWN
+    } else {
+        END_GROUND
+    }
 }
 
 pub struct PlantField {
@@ -30,6 +44,8 @@ pub struct PlantField {
     slots: Vec<Resident>, // by world slot
     list: Vec<Plant>,
     records: Vec<TreeInstance>,
+    ranked: Vec<Vec<TreeInstance>>, // the same by rank, on their way there
+    turf: bool, // FANG_VK_GRASS=0: only the tufts
 }
 
 // The distance (game units) from (x, y) to the nearest point of chunk (cx, cy).
@@ -59,8 +75,12 @@ impl PlantField {
             push_batch(&groundcover::template(k), &mut verts);
             shapes[k] = gpu.upload_mesh(&verts)?;
         }
-        let empty = Resident { live: false, cx: 0, cy: 0, epoch: 0, made: 0, batch: [None; KINDS] };
-        Ok(PlantField { shapes: shapes, slots: vec![empty; game.world.slots.len()], list: Vec::new(), records: Vec::new() })
+        let empty = Resident { live: false, cx: 0, cy: 0, epoch: 0, made: 0, batch: [None; KINDS], upto: [[0; RANKS]; KINDS] };
+        let turf = match std::env::var("FANG_VK_GRASS") {
+            Ok(v) => v.trim() != "0",
+            Err(_) => true,
+        };
+        Ok(PlantField { shapes: shapes, slots: vec![empty; game.world.slots.len()], list: Vec::new(), records: Vec::new(), ranked: vec![Vec::new(); RANKS], turf: turf })
     }
 
     fn release(&mut self, gpu: &mut Gpu, i: usize) {
@@ -125,17 +145,29 @@ impl PlantField {
         let ch = &game.world.slots[i];
         groundcover::cover(&game.world.seed, &game.world.pal, ch, game.world.organic, &mut self.list);
         groundcover::crowns(&game.world.seed, &game.world.pal, ch, &mut self.list); // appends
-        self.slots[i] = Resident { live: true, cx: ch.cx, cy: ch.cy, epoch: game.world.epoch, made: ch.made, batch: [None; KINDS] };
+        self.slots[i] = Resident { live: true, cx: ch.cx, cy: ch.cy, epoch: game.world.epoch, made: ch.made, batch: [None; KINDS], upto: [[0; RANKS]; KINDS] };
         for k in 0..KINDS {
             self.records.clear();
+            if k == TURF && !self.turf {
+                continue;
+            }
             let mut lo = 1.0e18f64;
             let mut hi = -1.0e18f64;
+            // by rank, the highest first, so that a chunk some way off draws only the part of its plants that still stands
+            for n in 0..RANKS {
+                self.ranked[n].clear();
+            }
             for p in self.list.iter() {
                 if p.kind as usize == k {
-                    self.records.push(record(p));
+                    self.ranked[(p.rank >> 4) as usize].push(record(p));
                     lo = lo.min(p.h);
                     hi = hi.max(p.h);
                 }
+            }
+            for n in 0..RANKS {
+                let r = RANKS - 1 - n;
+                self.records.extend_from_slice(&self.ranked[r]);
+                self.slots[i].upto[k][r] = self.records.len() as u32;
             }
             if self.records.is_empty() {
                 continue;
@@ -164,12 +196,14 @@ impl PlantField {
             let d = reach(x, y, r.cx, r.cy);
             let offset = Vec3::new(((r.cx - game.ccx) * 10) as f32, 0.0, ((r.cy - game.ccy) * 10) as f32);
             for k in 0..KINDS {
-                let end = if k < FIRST_CROWN { END_GROUND } else { END_CROWN };
+                let end = end_of(k);
                 if d > (end as f64) * 100.0 {
                     continue;
                 }
                 if let Some(m) = r.batch[k] {
-                    gpu.draw_plants(self.shapes[k], m, offset, time, end, k != PEBBLE, u32::MAX);
+                    // plant.vert: one of rank r (0 to 1) is gone at 0.55 + 0.45 r of the end; `d` is to the chunk's nearest point
+                    let gone = (((d * 0.01) as f32 / end - 0.55) / 0.45).max(0.0).min(0.999);
+                    gpu.draw_plants(self.shapes[k], m, offset, time, end, k != PEBBLE, r.upto[k][(gone * (RANKS as f32)) as usize]);
                 }
             }
         }

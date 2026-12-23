@@ -29,11 +29,14 @@ pub const FERN: usize = 5;
 pub const DRY: usize = 6; // the thin splayed tuft of dry ground
 pub const REED: usize = 7;
 pub const PEBBLE: usize = 8;
-pub const SPRAY: usize = 9; // leaves on a broadleaf crown
-pub const NEEDLES: usize = 10; // drooping points on a pine's tiers
-pub const KINDS: usize = 11;
+pub const TURF: usize = 9; // a patch of thin blades: what makes a meadow of the tufts; only near the camera
+pub const SHRUB: usize = 10; // a bush of the wood's edge, waist high
+pub const SPRAY: usize = 11; // leaves on a broadleaf crown
+pub const NEEDLES: usize = 12; // drooping points on a pine's tiers
+pub const KINDS: usize = 13;
 pub const FIRST_CROWN: usize = SPRAY; // kinds from here on are on the trees
 
+pub const PATCHES: i32 = 4; // of turf, at most, to a spot
 pub const STEP: f64 = 26.0; // one spot for a plant in every square of this side, game units
 
 // One plant: x and y local to the chunk, h the height of its foot (game units), its turn about the vertical (256ths of a circle, from +x
@@ -214,6 +217,59 @@ fn pebble(b: &mut Batch) {
     }
 }
 
+// A patch of turf: thin blades of two triangles strewn over about two of its heights each way.
+fn turf(b: &mut Batch) {
+    b.mat = MAT_GRASS;
+    for i in 0..16 {
+        let at = around(0.618034 * (i as f64));
+        let far = 1.75 * (((i as f64) + 0.5) / 16.0).sqrt();
+        let root = (at.0 * far, at.1 * far);
+        let out = around(roll(i, 16, 110));
+        let height = 0.55 + 0.5 * roll(i, 16, 111);
+        let bend = 0.14 + 0.34 * roll(i, 16, 112);
+        let wide = 0.055 + 0.025 * roll(i, 16, 113);
+        let side = (-out.1 * wide, out.0 * wide);
+        let n = Vec3::new((out.0 * 0.2) as f32, 1.0, (out.1 * 0.2) as f32);
+        let mid = (root.0 + out.0 * bend * 0.3, root.1 + out.1 * bend * 0.3);
+        let a = vert(b, root.0 - side.0, 0.0, root.1 - side.1, n, factor(0.76));
+        let c = vert(b, root.0 + side.0, 0.0, root.1 + side.1, n, factor(0.76));
+        let m = vert(b, mid.0 + side.0 * 0.8, height * 0.55, mid.1 + side.1 * 0.8, n, factor(0.95));
+        let tip = vert(b, root.0 + out.0 * bend, height, root.1 + out.1 * bend, n, factor(1.14));
+        b.add_tri(a, c, m, Color::WHITE);
+        b.add_tri(a, m, tip, Color::WHITE);
+    }
+}
+
+// A bush: leaves on a lumpy round of boughs from the ground up, dark inside and below, light on top.
+fn shrub(b: &mut Batch) {
+    b.mat = MAT_LEAF;
+    for i in 0..6 {
+        let out = around((i as f64) / 6.0 + 0.1 * roll(i, 12, 114));
+        let far = 0.25 + 0.3 * roll(i, 12, 115);
+        stalk(b, (out.0 * 0.05, out.1 * 0.05), out.0 * far, 0.55 + 0.25 * roll(i, 12, 116), out.1 * far, 0.02, factor(0.42), factor(0.5));
+    }
+    for i in 0..84 {
+        // evenly over the dome, from its rim to its top
+        let up = ((i as f64) + 0.5) / 84.0;
+        let at = around(0.618034 * (i as f64));
+        let lump = 0.80 + 0.28 * roll(i / 7, 12, 117) + 0.12 * roll(i, 12, 118);
+        let ring = (1.0 - up * up).max(0.0).sqrt() * 0.58 * lump;
+        let y = 0.12 + 0.80 * up * lump;
+        let (x, z) = (at.0 * ring, at.1 * ring);
+        let n = Vec3::new((at.0 * (1.0 - up)) as f32, (0.35 + up) as f32, (at.1 * (1.0 - up)) as f32);
+        let f = (0.70 + 0.44 * up) * (0.88 + 0.24 * roll(i, 12, 119));
+        let t = around(roll(i, 12, 120));
+        let (l, w) = (0.13 + 0.05 * roll(i, 12, 121), 0.055);
+        let dip = 0.05 - 0.09 * roll(i, 12, 122);
+        let root = vert(b, x - t.0 * l * 0.5, y, z - t.1 * l * 0.5, n, factor(f * 0.9));
+        let tip = vert(b, x + t.0 * l, y + dip, z + t.1 * l, n, factor(f * 1.1));
+        let p = vert(b, x + t.0 * l * 0.25 - t.1 * w, y + 0.03, z + t.1 * l * 0.25 + t.0 * w, n, factor(f));
+        let q = vert(b, x + t.0 * l * 0.25 + t.1 * w, y + 0.03, z + t.1 * l * 0.25 - t.0 * w, n, factor(f));
+        b.add_tri(root, p, tip, Color::WHITE);
+        b.add_tri(root, tip, q, Color::WHITE);
+    }
+}
+
 // A few pointed leaves fanned out from the middle towards +x (outwards from the crown, once turned).
 fn spray(b: &mut Batch) {
     b.mat = MAT_LEAF;
@@ -252,7 +308,7 @@ fn needles(b: &mut Batch) {
 pub fn template(kind: usize) -> Batch {
     let mut b = Batch::new();
     if kind == GRASS {
-        tuft(&mut b, 10, 0.95, 0.24, 0.45, 0.55);
+        tuft(&mut b, 14, 0.95, 0.15, 0.45, 0.5);
     } else if kind == MEADOW {
         tuft(&mut b, 7, 0.45, 0.11, 0.38, 0.45);
         b.mat = MAT_GRASS;
@@ -285,6 +341,10 @@ pub fn template(kind: usize) -> Batch {
         reed(&mut b);
     } else if kind == PEBBLE {
         pebble(&mut b);
+    } else if kind == TURF {
+        turf(&mut b);
+    } else if kind == SHRUB {
+        shrub(&mut b);
     } else if kind == SPRAY {
         spray(&mut b);
     } else {
@@ -438,6 +498,33 @@ pub fn cover(seed: &Seed, pal: &Pal, ch: &Chunk, organic: bool, out: &mut Vec<Pl
             let clump = vnoise2(x / 130.0, y / 130.0, 72);
             let tall = vnoise2(x / 240.0, y / 240.0, 73);
             let patch = vnoise2(x / 290.0, y / 290.0, 74);
+            if !(seed.island > 0 && worldgen::island::coast_dist(seed, x, y) < worldgen::island::BEACH * 0.65) && !wet && !dry && lush > 0.0 && house > 22.0 {
+                // the turf between the tufts: dense in the open, mown on a lawn, thin under trees and where the ground is bare
+                let much = lush * if house < 380.0 { 0.95 } else if under { 0.34 } else { 0.55 + 0.45 * (clump * 1.6).min(1.0) };
+                let high = if house < 380.0 { 3.6 } else if under { 5.0 } else { 5.0 + 4.5 * tall + 2.0 * clump };
+                for n in 0..PATCHES {
+                    let q = n * 8 + 130;
+                    if roll(gx, gy, q) >= much {
+                        continue;
+                    }
+                    // one in each quarter of the spot's square
+                    let bx = ((gx as f64) + 0.5 * ((n & 1) as f64) + 0.5 * roll(gx, gy, q + 1)) * STEP - ox;
+                    let by = ((gy as f64) + 0.5 * ((n >> 1) as f64) + 0.5 * roll(gx, gy, q + 2)) * STEP - oy;
+                    if bx < 0.0 || by < 0.0 || bx >= 1000.0 || by >= 1000.0 || paved(&ch.lift, bx, by) || on_kept(&ch.keep, ox + bx, oy + by, 5.0) {
+                        continue;
+                    }
+                    let at = surf(&ch.hn, bx, by);
+                    if at < surf(&ch.wn, bx, by) + 1.5 {
+                        continue;
+                    }
+                    let mut c = ground_at(&ch.gcol, bx, by);
+                    if patch < 0.34 {
+                        c = blend(c, Color::rgb(176, 160, 96), 0.55 * (0.34 - patch) * 3.0);
+                    }
+                    let high = high * (0.8 + 0.4 * roll(gx, gy, q + 3));
+                    out.push(Plant { kind: TURF as u8, turn: (roll(gx, gy, q + 4) * 255.0) as u8, rank: (roll(gx, gy, q + 5) * 255.0) as u8, size: high as u8, x: bx, y: by, h: at.max(0.0), col: c });
+                }
+            }
             let kind: usize;
             let size: f64;
             let mut col = ground;
@@ -488,6 +575,14 @@ pub fn cover(seed: &Seed, pal: &Pal, ch: &Chunk, organic: bool, out: &mut Vec<Pl
                 } else {
                     continue;
                 }
+            } else if !under && edge && house > 500.0 && roll(gx, gy, 69) < 0.045 * lush * (clump * 2.0).min(1.0) {
+                kind = SHRUB;
+                size = 24.0 + 18.0 * s;
+                col = blend(ground, if tall > 0.5 { Color::rgb(74, 112, 48) } else { Color::rgb(96, 120, 52) }, 0.8);
+            } else if under && pal.forest && roll(gx, gy, 69) < 0.012 * lush {
+                kind = SHRUB;
+                size = 20.0 + 14.0 * s;
+                col = blend(ground, Color::rgb(66, 104, 46), 0.8);
             } else if under && pal.forest {
                 // the floor of a tall wood: ferns in drifts, thin grass between them
                 let ferns = ((clump - 0.40) * 2.4).max(0.04).min(0.44);
