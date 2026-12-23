@@ -6,6 +6,8 @@ rem F1 opens a line for commands: tp town, tp airfield, towns, time 21:30, help.
 rem Extra NAME=value pairs go to worldvk (fangvk/README.md lists them); quote each one, for instance
 rem   tools\fly.cmd "FANG_VK_SIZE=1920x1080" "FANG_VK_TREES_KM=12"
 rem With sound: "FANG_SOUND_VOLUME=0.4" makes it quieter, "FANG_VK_SOUND=0" turns it off. A value must not have a comma in it.
+rem F8 reports what is wrong: the game stops, point with the mouse, type a line, Enter. For that every session is written down in FangReports in your
+rem home folder and thrown away again at its end, unless there was a report or a crash; "FANG_REPORT=0" turns it off. To read them: bash tools/report.sh list
 setlocal
 cd /d "%~dp0.."
 if not exist build\worldvk.exe (
@@ -13,6 +15,7 @@ if not exist build\worldvk.exe (
   exit /b 1
 )
 set FANG_VK_WINDOW=1
+set FANG_REPORT=1
 set FANG_VK_SOUND=1
 set FANG_RELIEF=1
 set FANG_VK_FAR=1

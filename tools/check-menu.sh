@@ -1,11 +1,12 @@
 #!/bin/bash
 # Checks the Vulkan launcher, in-game settings menu, settings persistence, and env override precedence headlessly (no visible window).
-# Usage: bash tools/check-menu.sh     first: bash tools/wsl.sh tools/build-vk-rustc.sh
-[ "$1" = "--help" ] && { sed -n '2,3p' "$0"; exit 0; }
+# Usage (Linux; from Git Bash through tools/wsl.sh): bash tools/check-menu.sh [BINARY]     BINARY: build/worldvk-rustc (default) or build/worldvk
+#   first: bash tools/wsl.sh tools/build-vk-rustc.sh (or build-vk.sh)
+[ "$1" = "--help" ] && { sed -n '2,4p' "$0"; exit 0; }
 set -u
 cd "$(dirname "$0")/.."
 P=$(pwd)
-BIN="$P/build/worldvk-rustc"
+BIN="$P/${1:-build/worldvk-rustc}"
 if [ ! -x "$BIN" ]; then
   echo "error: $BIN not found; build it with bash tools/wsl.sh tools/build-vk-rustc.sh" >&2
   exit 1
@@ -79,6 +80,18 @@ if [ $c3 -eq 0 ] && grep -q "session open .* vsync=1 .* vol=50 " "$D/case3.log";
 else
   fail "env-override: failed (exit $c3); see $D/case3.log"
   grep "worldvk: menu:" "$D/case3.log" || tail -n 10 "$D/case3.log"
+fi
+
+# Case 4: from a session back to the launcher (row 7 of the pause menu), and out of it with ESC: the script starts again on each screen
+SCRIPT4="[[3,0],[1,$ESC],[2,0],[1,$DOWN],[1,0],[1,$DOWN],[1,0],[1,$DOWN],[1,0],[1,$DOWN],[1,0],[1,$DOWN],[1,0],[1,$DOWN],[1,0],[1,$DOWN],[1,0],[1,$ENTER],[2,0]]"
+FANG_VK_HEADLESS=1 FANG_VK_MENU=1 FANG_MENU_LOG=1 FANG_SETTINGS="$SET" FANG_VK_SCRIPT="$SCRIPT4" FANG_VK_FRAMES=60 \
+  timeout 60 "$BIN" --window > "$D/case4.log" 2>&1
+c4=$?
+if [ $c4 -eq 0 ] && grep -q "return to launcher" "$D/case4.log" && grep -q "launcher open" "$D/case4.log" && grep -q "quit (esc)" "$D/case4.log"; then
+  pass "return: session, launcher, quit"
+else
+  fail "return: failed (exit $c4); see $D/case4.log"
+  grep "worldvk: menu:" "$D/case4.log" || tail -n 10 "$D/case4.log"
 fi
 
 exit $rc

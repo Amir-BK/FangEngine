@@ -22,6 +22,7 @@ use crate::character::Character;
 use crate::chunk::WATER_Y;
 use crate::doors::DoorAt;
 use crate::farforest::{in_town, towns_near};
+use crate::fingerprint::Mix;
 use crate::housewalk::{self, to_local, to_world, Block, Cut, Flight, HouseWalk, WallRun, HEAD};
 use crate::obstacle::{Obstacle, KIND_BOX};
 use crate::onslaught::{self, Figure};
@@ -224,6 +225,18 @@ struct Rec {
     waiting: Vec<Zombie>,
 }
 
+fn mix_zombie(z: &Zombie, m: &mut Mix) {
+    m.int(z.id as i64);
+    m.int(z.kind as i64);
+    m.int(z.mind as i64);
+    m.int(z.act as i64);
+    let v = [z.x, z.y, z.z, z.hp, z.speed, z.goal_x, z.goal_y, z.timer, z.act_t, z.recover, z.stagger, z.down, z.hunt, z.look_t, z.ready, z.stuck, z.rest, z.knock, z.way_t, z.bash.pressed];
+    for i in 0..v.len() {
+        m.long(v[i]);
+    }
+    m.real(z.yaw);
+}
+
 pub struct Foes {
     pub list: Vec<Zombie>, // the ones in the world, the fallen among them
     pub noises: Vec<Noise>, // made since the last foes_step, which answers and clears them
@@ -264,6 +277,33 @@ struct Prey {
 }
 
 impl Foes {
+    // For Game::fingerprint: everything that decides where they go next, those that wait in their chunks included.
+    pub(crate) fn mix(&self, m: &mut Mix) {
+        m.word(self.rng.state as u64);
+        m.word(self.far_rng.state as u64);
+        m.int(self.next_id as i64);
+        m.long(self.bite_wait);
+        m.long(self.car_drag);
+        for i in 0..self.list.len() {
+            mix_zombie(&self.list[i], m);
+        }
+        for r in self.records.iter() {
+            m.int(r.cx as i64);
+            m.int(r.cy as i64);
+            m.flag(r.planned);
+            for i in 0..r.waiting.len() {
+                mix_zombie(&r.waiting[i], m);
+            }
+        }
+        for d in self.dolls.iter() {
+            m.int(d.id as i64);
+            m.flag(d.awake);
+            m.long(d.x);
+            m.long(d.y);
+            m.long(d.z);
+        }
+    }
+
     pub fn new(seed: u32) -> Foes {
         let mut around: Vec<(i32, i32)> = Vec::new();
         for ring in 0..(POP_IN + 1) {
@@ -465,7 +505,7 @@ fn own_houses(world: &World, cx: i32, cy: i32, out: &mut Vec<HouseSpec>) {
         let obs = &world.slots[i].obs;
         for k in 0..obs.len() {
             let o = &obs[k];
-            if o.kind == KIND_BOX && o.house && o.own_cx == cx && o.own_cy == cy {
+            if o.kind == KIND_BOX && o.house && o.civic < crate::sites::CONTROL && o.own_cx == cx && o.own_cy == cy {
                 out.push(spec_of(o));
             }
         }

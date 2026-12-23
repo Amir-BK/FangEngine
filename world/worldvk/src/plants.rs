@@ -123,7 +123,7 @@ impl PlantField {
     fn make(&mut self, gpu: &mut Gpu, game: &Game, i: usize) -> Result<(), String> {
         self.release(gpu, i); // those of the chunk as it was
         let ch = &game.world.slots[i];
-        groundcover::cover(&game.world.seed, ch, game.world.organic, &mut self.list);
+        groundcover::cover(&game.world.seed, &game.world.pal, ch, game.world.organic, &mut self.list);
         groundcover::crowns(&game.world.seed, &game.world.pal, ch, &mut self.list); // appends
         self.slots[i] = Resident { live: true, cx: ch.cx, cy: ch.cy, epoch: game.world.epoch, made: ch.made, batch: [None; KINDS] };
         for k in 0..KINDS {

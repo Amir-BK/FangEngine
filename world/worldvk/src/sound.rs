@@ -7,9 +7,13 @@
 // no device: every frame mixes its own dt, so that a scripted run gives the same samples each time; FANG_VK_SOUND_WAV=file writes them.
 // FANG_VK_SOUND_LOG=1: a line a second of what is heard, to stderr, and at the end how the device kept up. FANG_SOUND=0 and
 // FANG_SOUND_VOLUME=0..1 are fangsound's; a window that is not shown is sent silence.
+// In a browser (wasm32) there is no thread: each frame mixes what the page's sound lacks and hands it to the device.
 
+#[cfg(not(target_arch = "wasm32"))]
 use std::sync::mpsc::{channel, Receiver, Sender, TryRecvError};
+#[cfg(not(target_arch = "wasm32"))]
 use std::thread::JoinHandle;
+#[cfg(not(target_arch = "wasm32"))]
 use std::time::Duration;
 
 use fang::math::Vec3;
@@ -20,6 +24,7 @@ use worldlib::sounding::{self, Emitter};
 use worldlib::survive_sounds::{name_of, Once};
 
 const PATCHES: [&str; 12] = ["motor", "tyres", "wind", "gun", "step", "door", "blow", "handling", "voice", "rain", "gale", "thunder"];
+#[cfg(not(target_arch = "wasm32"))]
 const SLEEP_MS: u64 = 4;
 
 // The names of a patch, which the mixer has by number.
@@ -29,13 +34,17 @@ struct Names {
     once: f32, // seconds it lasts, of one that is played once
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 enum AudioCmd {
     Heard(Vec<Heard>),
     Volume(f32),
 }
 
 enum Player {
+    #[cfg(not(target_arch = "wasm32"))]
     Thread { to: Sender<AudioCmd>, thread: JoinHandle<()> },
+    #[cfg(target_arch = "wasm32")]
+    Page { mixer: Mixer, device: fangsound::Device },
     Here { mixer: Mixer, owed: f64, kept: Vec<i16>, file: Option<String>, volume: f32 },
 }
 
@@ -88,6 +97,7 @@ fn load(mixer: &mut Mixer, names: &mut Vec<Names>) -> Result<(), String> {
 }
 
 // The thread: as many samples as the device wants, until the other end of the channel is gone.
+#[cfg(not(target_arch = "wasm32"))]
 fn play(mut mixer: Mixer, lists: Receiver<AudioCmd>, hidden: bool, initial_vol: Option<f32>) {
     let mut device = match fangsound::Device::open_stereo_with_volume(hidden, initial_vol) {
         Some(d) => d,
@@ -116,6 +126,21 @@ fn play(mut mixer: Mixer, lists: Receiver<AudioCmd>, hidden: bool, initial_vol: 
     }
 }
 
+// The player of a window.
+#[cfg(not(target_arch = "wasm32"))]
+fn window_player(mixer: Mixer, hidden: bool, volume: Option<f32>) -> Option<Player> {
+    let (to, lists) = channel();
+    Some(Player::Thread { to: to, thread: std::thread::spawn(move || play(mixer, lists, hidden, volume)) })
+}
+
+#[cfg(target_arch = "wasm32")]
+fn window_player(mixer: Mixer, hidden: bool, volume: Option<f32>) -> Option<Player> {
+    match fangsound::Device::open_stereo_with_volume(hidden, volume) {
+        Some(device) => Some(Player::Page { mixer: mixer, device: device }),
+        None => None,
+    }
+}
+
 fn named(all: &Vec<String>, name: &str) -> Option<usize> {
     for i in 0..all.len() {
         if all[i] == name {
@@ -137,13 +162,10 @@ impl Sound {
             eprintln!("worldvk: no sound: {}", e);
             return s;
         }
-        s.player = Some(match window {
-            Some(hidden) => {
-                let (to, lists) = channel();
-                Player::Thread { to: to, thread: std::thread::spawn(move || play(mixer, lists, hidden, None)) }
-            }
-            None => Player::Here { mixer: mixer, owed: 0.0, kept: Vec::new(), file: std::env::var("FANG_VK_SOUND_WAV").ok(), volume: 1.0 },
-        });
+        s.player = match window {
+            Some(hidden) => window_player(mixer, hidden, None),
+            None => Some(Player::Here { mixer: mixer, owed: 0.0, kept: Vec::new(), file: std::env::var("FANG_VK_SOUND_WAV").ok(), volume: 1.0 }),
+        };
         s
     }
 
@@ -161,25 +183,30 @@ impl Sound {
             }
             return s;
         }
-        s.player = Some(match window {
-            Some(hidden) => {
-                let (to, lists) = channel();
-                Player::Thread { to: to, thread: std::thread::spawn(move || play(mixer, lists, hidden, Some(initial))) }
-            }
-            None => Player::Here { mixer: mixer, owed: 0.0, kept: Vec::new(), file: std::env::var("FANG_VK_SOUND_WAV").ok(), volume: initial },
-        });
+        s.player = match window {
+            Some(hidden) => window_player(mixer, hidden, Some(initial)),
+            None => Some(Player::Here { mixer: mixer, owed: 0.0, kept: Vec::new(), file: std::env::var("FANG_VK_SOUND_WAV").ok(), volume: initial }),
+        };
         s
     }
 
     // Live volume/mute update.
     pub fn set_volume(&mut self, enabled: bool, volume: f32) {
         let v = if enabled { volume.max(0.0).min(1.0) } else { 0.0 };
-        let mut gone = false;
-        match self.player.as_mut() {
-            Some(Player::Thread { to, .. }) => gone = to.send(AudioCmd::Volume(v)).is_err(),
-            Some(Player::Here { volume: cur, .. }) => *cur = v,
-            None => {}
-        }
+        let gone = match self.player.as_mut() {
+            #[cfg(not(target_arch = "wasm32"))]
+            Some(Player::Thread { to, .. }) => to.send(AudioCmd::Volume(v)).is_err(),
+            #[cfg(target_arch = "wasm32")]
+            Some(Player::Page { device, .. }) => {
+                device.set_volume(v);
+                false
+            }
+            Some(Player::Here { volume: cur, .. }) => {
+                *cur = v;
+                false
+            }
+            None => false,
+        };
         if gone {
             self.player = None;
         }
@@ -238,7 +265,20 @@ impl Sound {
         }
         let mut gone = false;
         match self.player.as_mut() {
+            #[cfg(not(target_arch = "wasm32"))]
             Some(Player::Thread { to, .. }) => gone = to.send(AudioCmd::Heard(list)).is_err(), // no device, or it was unplugged
+            #[cfg(target_arch = "wasm32")]
+            Some(Player::Page { mixer, device }) => {
+                mixer.hear(&list);
+                match device.wanted() {
+                    Some(n) => {
+                        let mut samples = vec![0i16; 2 * n];
+                        mixer.render(&mut samples);
+                        device.push(&samples);
+                    }
+                    None => gone = true,
+                }
+            }
             Some(Player::Here { mixer, owed, kept, file, volume }) => {
                 mixer.hear(&list);
                 *owed += (dt as f64) * (RATE as f64);
@@ -312,8 +352,9 @@ impl Sound {
     }
 
     // The end of the run: the thread closes the device, the file is written.
-    pub fn close(self) {
-        match self.player {
+    pub fn close(&mut self) {
+        match self.player.take() {
+            #[cfg(not(target_arch = "wasm32"))]
             Some(Player::Thread { to, thread }) => {
                 drop(to);
                 let _ = thread.join();

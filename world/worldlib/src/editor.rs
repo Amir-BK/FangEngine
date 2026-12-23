@@ -42,6 +42,7 @@ pub struct Editor {
     past: Vec<Step>,
     saved: Vec<u32>, // the numbers of the changes the file has
     ids: u32,
+    pub sealed: bool, // `save` writes no file (a tape is being played: it may be someone else's)
     chunks: Chunks, // the listings, kept from one command to the next
 }
 
@@ -291,6 +292,9 @@ fn look(game: &mut Game, chunks: &mut Chunks, kind: Option<u8>, eye: [f64; 3], d
             if let Some(j) = game.world.get(c.cx, c.cy) {
                 let open = &game.world.slots[j].open;
                 for k in 0..open.len() {
+                    if open[k].spec.civic == crate::sites::SHED {
+                        continue; // itself a thing to aim at
+                    }
                     let f = open[k].sight(eye, end);
                     if f < 1.0 {
                         house = house.min(f * reach);
@@ -422,7 +426,7 @@ pub(crate) fn metres_from(eye: [f64; 3], x: f64, y: f64) -> f64 {
 
 impl Editor {
     pub fn new() -> Editor {
-        Editor { lines: Vec::new(), file: String::new(), known: Vec::new(), past: Vec::new(), saved: Vec::new(), ids: 0, chunks: Chunks::new() }
+        Editor { lines: Vec::new(), file: String::new(), known: Vec::new(), past: Vec::new(), saved: Vec::new(), ids: 0, sealed: false, chunks: Chunks::new() }
     }
 
     // The file the game started with (editfile::from_env): its path and its text, which parses.
@@ -664,6 +668,11 @@ impl Editor {
 
     fn what(&mut self, game: &mut Game, chunks: &mut Chunks, eye: [f64; 3], dir: [f64; 3]) -> Result<String, String> {
         let seen = look_now(game, chunks, None, eye, dir);
+        self.tell(game, &seen, eye)
+    }
+
+    // What a look met, in words.
+    fn tell(&self, game: &Game, seen: &Seen, eye: [f64; 3]) -> Result<String, String> {
         let far = |x: f64, y: f64| metres_from(eye, x, y);
         if let Some(t) = seen.thing {
             let by = self.placing(game, &t).map(|p| p.0);
@@ -695,6 +704,9 @@ impl Editor {
         let over = w.len() == 3 && w[2] == "over";
         if w.len() > 2 && !over {
             return Err(String::from("save [FILE [over]]"));
+        }
+        if self.sealed {
+            return Err(String::from("a tape is being played: nothing is written"));
         }
         let path = if w.len() > 1 { String::from(w[1]) } else { self.file.clone() };
         if path.len() == 0 {
@@ -814,6 +826,25 @@ impl Editor {
         };
         vec![said]
     }
+}
+
+// What there is along `dir` (of length 1), in words, and how far it is (level; infinite: the sky). For a report: it has listings of its own,
+// since those the editor keeps decide when edit mode's aim is ready, and a report must leave the game as it was.
+pub fn glance(game: &mut Game, eye: [f64; 3], dir: [f64; 3]) -> (String, f64) {
+    let mut chunks = Chunks::new();
+    let seen = look_now(game, &mut chunks, None, eye, dir);
+    let far = match (&seen.thing, &seen.point) {
+        (Some(t), _) => Some((t.x, t.y)),
+        (None, Some(p)) => Some((p[0], p[1])),
+        (None, None) => None,
+    };
+    let editor = std::mem::replace(&mut game.editor, Editor::new());
+    let said = match editor.tell(game, &seen, eye) {
+        Ok(s) => s.strip_prefix("nothing there: ").unwrap_or(&s).to_string(),
+        Err(_) => String::from("the sky"),
+    };
+    game.editor = editor;
+    (said, far.map_or(f64::INFINITY, |p| ((p.0 - eye[0]) * (p.0 - eye[0]) + (p.1 - eye[1]) * (p.1 - eye[1])).sqrt()))
 }
 
 // One line of the console. None: not one of the editor's words. `eye` in game units (x east, y south, height), `dir` the way the view

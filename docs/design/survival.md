@@ -277,7 +277,14 @@ in the manner of a Soviet or Czech small town. Without it nothing changes. `tool
 - **In the country** (`worldgen/src/outposts.rs`): at most one site in a tile of 240 m, on levelled ground clear of towns, roads, lots, lakes,
   airfields and mountains. Lookouts stand in woods, water towers near a settlement. The nuclear station has one candidate tile in every
   32 x 32, so there are 0 to 2 within 6 km of a start; bases, prisons and laboratories number about 1 to 9 of each there.
-  On an island every site keeps inland of the beach, and there is exactly one nuclear station (`outposts.rs`: `island_plant`).
+  On an island every site keeps inland of the beach, and there is exactly one nuclear station (`outposts.rs`: `given`).
+- **The coast** (`worldgen/src/island.rs`): noise of four sizes, 6 km to 250 m, moves the shore in and out: bays, headlands, coves. A
+  slower noise gives each stretch its character: cliffs of 27 to 60 m with ledges (they belong to the mountain layer, so towns, roads and
+  sites keep off them), beaches, or a sand bar with a shallow lagoon behind it and inlets through it. The small wild islands are cliffs all
+  round; the ones with a base have beaches only. `far.frag` computes the same shore for the distant view: change the two together.
+- **Small islands** (`worldgen/src/island.rs`: `islet`): up to six round the main one, each there with a chance of 60 %, and one of them, a
+  large one, for certain. The large ones (about 3 km across) have a village, an airfield and a military base, the middle ones (about 1 km) a base, the small ones nothing. They are reached by
+  air: there is no boat and nobody swims.
 - **Models**: `worldlib/src/civic.rs` has the buildings (one plan gives the rooms, the doors and the windows, near and far) and
   `worldlib/src/outposts.rs` what stands in the yards: walls, watchtowers, cooling towers, tents, the shooting range.
 - **Supplies** (`survive_loot.rs`): each kind has its own, about one thing in two rooms out of three: ammunition and the odd pistol at the

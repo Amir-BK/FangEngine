@@ -22,6 +22,8 @@ use crate::nightlights::Lamp;
 use crate::obstacle::Obstacle;
 use crate::scatter;
 use crate::shapes::{pt, tri_out};
+use crate::grove::Grove;
+use crate::sites::Ask;
 use crate::town::{self, HouseSpec};
 use crate::townprops;
 
@@ -44,6 +46,7 @@ pub struct Chunk {
     pub lots: Vec<HouseSpec>,
     pub open: Vec<HouseWalk>,
     pub inner: bool,
+    pub sheds: u32, // how many sheds it draws closed that could have a room (sites.rs)
     pub ajar: u32, // how many of its closed houses show an open front door (doors.rs)
     pub made: u32,   // which build of its world this is (World::build_at): a chunk built again in its place has another
     pub stale: bool, // an edit has touched it since: to be built again, and drawn as it is until then
@@ -52,6 +55,7 @@ pub struct Chunk {
     pub forest: bool,       // a forest chunk
     pub air: Vec<Airfield>, // the airfields near enough to keep clear of
     pub keep: Vec<[f64; 6]>, // ground the towns' dressing covers (townprops.rs): x, y, direction, half its length and half its width
+    pub grove: Grove,        // its branching trees, far variant included (Pal::forest only; without it the trees are in `land`)
     pub lamps: Vec<Lamp>,    // the street and porch lamps of the chunk (nightlights.rs), far variant included; the richer look only
 }
 
@@ -59,7 +63,7 @@ pub const LIFT_N: usize = 50;
 
 impl Chunk {
     pub fn empty() -> Chunk {
-        Chunk { live: false, cx: 0, cy: 0, land: Batch::new(), hn: [0.0f32; 121], lift: Vec::new(), obs: Vec::new(), detail: true, tris: 0, lots: Vec::new(), open: Vec::new(), inner: false, ajar: 0, made: 0, stale: false, gcol: Vec::new(), forest: false, air: Vec::new(), keep: Vec::new(), lamps: Vec::new() }
+        Chunk { live: false, cx: 0, cy: 0, land: Batch::new(), hn: [0.0f32; 121], lift: Vec::new(), obs: Vec::new(), detail: true, tris: 0, lots: Vec::new(), open: Vec::new(), inner: false, sheds: 0, ajar: 0, made: 0, stale: false, gcol: Vec::new(), forest: false, air: Vec::new(), keep: Vec::new(), grove: Grove::empty(), lamps: Vec::new() }
     }
 }
 
@@ -136,6 +140,7 @@ pub fn ground_colour(ctx: &Ctx, look: &Look, pal: &Pal, x: f64, y: f64, h: f64, 
         if sd > -worldgen::island::BEACH {
             let jitter = (vnoise2(x / 350.0, y / 350.0, 43) - 0.5) * 260.0;
             let bt = 1.0 - smooth(((-sd + jitter - worldgen::island::BEACH * 0.3) / (worldgen::island::BEACH * 0.7)).max(0.0).min(1.0));
+            let bt = bt * (1.0 - worldgen::island::cliff_share(&ctx.seed, x, y)); // no sand under the cliffs
             c1 = mix3(c1, worldgen::colour::grass_colour(&ctx.seed, x, y, &look.beach), bt);
             if sd > -160.0 {
                 c1 = wet_shore(c1, sd, 140.0, look.wet, vnoise2(x / 90.0, y / 90.0, 40));
@@ -318,26 +323,36 @@ pub fn build_with(seed: &Seed, cache: &mut Cache, look: &Look, pal: &Pal, cx: i3
     town::add_roads(&mut b, &ctx, pal, &ch.hn, &mut lift, cx, cy, detail);
     town::add_organic_roads(&mut b, &ctx, pal, &ch.hn, &mut lift, cx, cy, detail);
     let mut obs: Vec<Obstacle> = Vec::new();
-    airfield::add_airfields(&mut b, &ctx, pal, &ch.hn, &mut lift, &mut obs, cx, cy);
+    if houses && detail {
+        town::openable_lots(&ctx, cx, cy, &mut ch.lots);
+        airfield::add_lots(&ctx, cx, cy, &mut ch.lots);
+        ch.inner = inner && town::all_planned(&ch.lots, plans);
+    }
+    let ask = Ask { houses: houses, inner: ch.inner, plans: plans, doors: doors };
+    airfield::add_airfields(&mut b, &ctx, pal, &ch.hn, &mut lift, &mut obs, cx, cy, &ask, &mut ch.open);
     if let Some(site) = ctx.site {
         crate::outposts::add(&mut b, &mut obs, &mut lift, site, pal, cx, cy);
     }
     ch.lift = lift;
-    if houses && detail {
-        town::openable_lots(&ctx, cx, cy, &mut ch.lots);
-        ch.inner = inner && town::all_planned(&ch.lots, plans);
-    }
     town::add_buildings(&mut b, &ctx, pal, &mut obs, cx, cy, detail, ch.inner, plans, doors, &mut ch.open);
     if !doors.list.is_empty() {
         let mut lots: Vec<HouseSpec> = Vec::new(); // `ch.lots` is empty in a far chunk
         town::openable_lots(&ctx, cx, cy, &mut lots);
+        if houses {
+            airfield::add_lots(&ctx, cx, cy, &mut lots);
+        }
         ch.ajar = town::count_ajar(&lots, &ch.open, doors);
     }
     let mut empty: Vec<(i32, i32)> = Vec::new();
-    scatter::add_scatter(&mut b, &ctx, pal, &ch.hn, &mut obs, cx, cy, detail, &mut empty);
+    scatter::add_scatter(&mut b, &ctx, pal, &ch.hn, &mut obs, cx, cy, detail, &mut empty, &mut ch.grove);
     if pal.rich {
+        // fences, lamps, gardens
         let mut moved = townprops::Moved::new();
-        townprops::add_props_lit(&mut b, &ctx, pal, &ch.hn, &mut obs, &mut ch.keep, &mut ch.lamps, &mut moved, cx, cy, detail); // fences, lamps, gardens
+        townprops::add_props_lit(&mut b, &ctx, pal, &ch.hn, &mut obs, &mut ch.keep, &mut ch.lamps, &mut moved, cx, cy, detail, &ask, &mut ch.open);
+        for i in 0..moved.sheds.len() {
+            ch.sheds += 1;
+            ch.ajar += if doors.front_open(&moved.sheds[i]) { 1 } else { 0 };
+        }
         if detail {
             let n = obs.len();
             for i in 0..moved.gone.len() {

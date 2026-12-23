@@ -273,6 +273,8 @@ run the `worldvk` binary through the bridge like the others. See `fangvk/README.
 On Windows without WSLg: `bash tools/build-vk-win.sh` in the WSL distro cross-compiles `build/worldvk.exe` (rustc, its own Win32 window,
 the GPU's `vulkan-1.dll`), and `tools\fly.cmd` opens the flight demo in a window; click in it to capture the mouse, Esc releases it.
 See "Native Windows build" in `fangvk/README.md`.
+In a browser with WebGPU: `bash tools/wsl.sh tools/build-web.sh`, then `tools\web.cmd`, opens the launcher and plays every mode in the page
+(rustc for WebAssembly, the same renderer over WebGPU, not proved). See "In a browser" in `fangvk/README.md`.
 
 Prior art: [RattleSnake](https://github.com/SamG-Coder/RattleSnake) runs Vulkan and DirectX 12
 natively on Windows by way of a forked compiler that lowers Rattle to C, and
@@ -421,6 +423,9 @@ biplane stands on the apron: walk up, press `F` to board, and fly.
   frame is exactly what it was, and the software renderer does not have it. Pictures: [a street](docs/look-street.png),
   [night](docs/look-night.png), [the crowd](docs/look-people.png), [from the air](docs/look-air.png), [clouds at sunset](docs/look-clouds.png). To try all of it on Windows:
   `tools\fly.cmd FANG_VK_LOOK=1 FANG_CARS=1 FANG_HOUSES=1`.
+- **Forests** (part of the richer look; `FANG_VK_FOREST=0` brings back the small plain trees): the trees have real branches, thousands of leaves and their natural
+  size, 12 to 20 m, and stand close; ferns cover the floor ([picture](docs/look-forest.png)). After the method of EZ-Tree ([THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md),
+  [docs/design/forest.md](docs/design/forest.md)). To try it: `tools\fly.cmd "FANG_VK_LOOK=1"`, then `tp 1862500 28500` in the console.
 - **Sound** (worldvk with `FANG_VK_SOUND=1`; the two launch scripts set it; heard on Windows): the car's engine and tyres, the aeroplanes, the
   wind and footsteps, with weather the rain, the gale and a thunder after each strike, and in survival shots, blows, doors, hands and the zombies' voices, synthesised from the text files in `sounds/`, each heard from where it is ([docs/design/audio.md](docs/design/audio.md)).
 - **The console** (worldvk's window, with or without the look; `world/worldvk/src/console.rs`): F1 or the key left of 1 opens a line for
@@ -541,8 +546,8 @@ from ZombieGame and compared with its JavaScript. `tools\survive.cmd` starts it 
 life by script with three compilers' builds and compares the text. Whoever is shot, clubbed or run over falls as a ragdoll
 (`worldlib/src/ragdoll.rs`). Towns have a police station, a school, a fire station and a power station, and the country has bases,
 prisons, laboratories, fire lookouts, water towers and a rare nuclear station; `FANG_CIVIC=1` shows them without the game, and
-`tools/check-civic.sh` finds and builds each kind. Island mode (`worldgen/src/island.rs`, 6 km radius by default) surrounds the map
-with sandy beaches, shallow surf and endless ocean; `FANG_ISLAND_KM=k` resizes it, `FANG_ISLAND=0` brings back the endless continent and
+`tools/check-civic.sh` finds and builds each kind. Island mode (`worldgen/src/island.rs`, 10 km radius by default, with up to six small islands round it) surrounds the map
+with bays, cliffs, beaches, lagoons and endless ocean; `FANG_ISLAND_KM=k` resizes it, `FANG_ISLAND=0` brings back the endless continent and
 `FANG_ISLAND=1` turns it on outside survival. Design, keys and what is missing: [docs/design/survival.md](docs/design/survival.md).
 
 ### Gamepad
@@ -580,6 +585,9 @@ treat a house as solid, as before.
 The plans come from ZombieGame's house planner (`worldgen/src/houseplanner.rs`), one for every
 lot and always the same one. `tools/check-walk.sh` walks through 24 houses and checks walls,
 floors and the camera in every frame.
+
+An airfield's control tower (nine flights up to the cab), its hangar and the garden sheds can be walked into
+too (`worldlib/src/sites.rs`).
 
 ## Example: 2D lights (`examples/radiance/`, about 700 lines)
 
