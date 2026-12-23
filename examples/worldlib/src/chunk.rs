@@ -176,8 +176,7 @@ fn water_data(ctx: &Ctx, x: f64, y: f64, h: f64) -> Color {
 }
 
 // The ground nodes' own colours and normals, for a renderer that blends them across the triangles. Both are functions of the place, so
-// the chunks on either side of an edge agree. The heights just outside the chunk come from the same relief; a lot's pad that only the
-// neighbour knows can turn a normal at the edge by a hair.
+// the chunks on either side of an edge agree. The heights just outside the chunk are the neighbour's own, rounded as its mesh heights are.
 fn smooth_ground(b: &mut Batch, ctx: &Ctx, look: &Look, pal: &Pal, hn: &[f32; 121], ox: f64, oy: f64) {
     let n = NODES as i32;
     for j in 0..n {
@@ -193,7 +192,7 @@ fn smooth_ground(b: &mut Batch, ctx: &Ctx, look: &Look, pal: &Pal, hn: &[f32; 12
                 } else {
                     let px = ox + (ii as f64) * 100.0;
                     let py = oy + (jj as f64) * 100.0;
-                    h[k] = ctx.ground(px, py) + ctx.bed(px, py);
+                    h[k] = ((ctx.ground(px, py) + ctx.bed(px, py)) as f32) as f64;
                 }
             }
             let gx = (h[1] - h[0]) / 200.0;
