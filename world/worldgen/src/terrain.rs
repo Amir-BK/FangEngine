@@ -136,6 +136,12 @@ fn seg_dist(x: f64, y: f64, ax: f64, ay: f64, bx: f64, by: f64) -> f64 {
 // into the land over HOUSE_BANK. It leaves the roads alone: none of it nearer than HOUSE_ROAD to a road's edge, all of it
 // HOUSE_ROAD_RISE farther out.
 pub const HOUSE_ROUND: f64 = 60.0;
+pub const LOT_OFF_RIVER: f64 = 900.0; // from the middle of a lot to the water
+pub const NO_WATER: f64 = -1.0e9;
+const CAUSEWAY: f64 = 330.0; // a road's middle to where a river may begin to dig, and how far until it digs fully
+const CAUSEWAY_SIDE: f64 = 200.0;
+const SHORE_RUN: f64 = 6.0; // so far from the shore for each unit of depth, for the look of the water and its banks
+const SEA: f64 = -1.5; // worldlib's WATER_Y
 pub const HOUSE_BANK: f64 = 160.0;
 const HOUSE_ROAD: f64 = 40.0;
 const HOUSE_ROAD_RISE: f64 = 100.0;
@@ -165,17 +171,39 @@ impl Cache {
         Cache { sites: Vec::new(), given: Vec::new(), districts: Vec::new(), towns: TownCache::new(), lakes: LakeCache::new(), org: OrganicCache::new(), air: AirCache::new(), edits: Edits::none(), levels: Vec::new(), isle: None }
     }
 
+    // The island's network if it is there and of this world.
+    pub fn network(&self, seed: &Seed) -> Option<&crate::islerivers::IsleRivers> {
+        if let Some(r) = &self.isle {
+            if seed.rivers && seed.relief && r.sh == seed.sh && r.island == seed.island {
+                return Some(r);
+            }
+        }
+        None
+    }
+
+    // Is there no room for a lot at (x, y), because of a river? Every list of the lattice's lots asks this.
+    pub fn river_at_lot(&self, seed: &Seed, x: f64, y: f64) -> bool {
+        match self.network(seed) {
+            Some(r) => r.edge(x, y) < LOT_OFF_RIVER,
+            None => false,
+        }
+    }
+
     // Makes the island's rivers, if the seed has them and they are not there yet: a second or so, so hosts ask while the world loads.
     pub fn ready_isle(&mut self, seed: &Seed) {
         if !(seed.rivers && seed.island > 0 && seed.relief) {
             return;
         }
+        let mut have = false;
         if let Some(r) = &self.isle {
-            if r.sh == seed.sh && r.island == seed.island && r.organic == self.towns.organic && r.air == self.air.on {
-                return;
-            }
+            have = r.sh == seed.sh && r.island == seed.island && r.organic == self.towns.organic && r.air == self.air.on;
         }
-        self.isle = Some(crate::islerivers::IsleRivers::build(seed, self.towns.organic, self.air.on));
+        if !have {
+            self.isle = Some(crate::islerivers::IsleRivers::build(seed, self.towns.organic, self.air.on));
+        }
+        if let Some(r) = &self.isle {
+            self.air.fixed = r.fields.clone();
+        }
     }
 }
 
@@ -206,6 +234,12 @@ pub struct Ctx {
     // airfields (airfield.rs): those whose pads can reach this chunk, and their pads (rotated rectangles with a bank of their own in [7])
     pub air: Vec<Airfield>,
     pub apads: Vec<[f64; 9]>,
+    // the rolling land's water (Seed::rivers): the rivers whose valley can reach the chunk, and at every node the level of the lake or river over it
+    // or beside it (NO_WATER: neither) and whether it is meant to be under water
+    pub rsegs: Vec<crate::islerivers::Seg>,
+    pub level: [f64; 121],
+    pub under: [bool; 121],
+    pub lake: [bool; 121],
     pub organic: bool, // the towns are organic (the track of an airfield differs)
     pub edits: Edits,  // those that can matter to this chunk and its neighbours
     pub hpads: Vec<[f64; 9]>, // the pads of its placed houses, in the order of edits.places: [x, y, ax, ay, hw, hd, level, 0, 0]
@@ -331,11 +365,18 @@ impl Ctx {
             rpads: Vec::new(),
             air: Vec::new(),
             apads: Vec::new(),
+            rsegs: Vec::new(),
+            level: [NO_WATER; 121],
+            under: [false; 121],
+            lake: [false; 121],
             organic: cache.towns.organic,
             edits: cache.edits.near((cx as f64) * CHUNK_F - EDIT_REACH, (cy as f64) * CHUNK_F - EDIT_REACH, (cx as f64) * CHUNK_F + CHUNK_F + EDIT_REACH, (cy as f64) * CHUNK_F + CHUNK_F + EDIT_REACH),
             hpads: Vec::new(),
             seed_hn: [0.0f32; 121],
         };
+        if let Some(net) = cache.network(seed) {
+            c.add_water(net);
+        }
         if cache.towns.organic {
             c.add_organic(seed, cache, cx, cy);
         }
@@ -375,7 +416,7 @@ impl Ctx {
                 let mut l = lot_at(seed, &c.lat, ix0 + i, iy0 + j);
                 let lx = (l.x * OMT) as f64;
                 let ly = (l.y * OMT) as f64;
-                if l.ok && c.nlots < 169 && (seed.island == 0 || (crate::island::on_land(seed, lx, ly, crate::island::BEACH + 600.0) && crate::upland::gentle(seed, lx, ly, 480.0, crate::roads::LOT_SLOPE))) && !c.in_organic(lx, ly) && c.air_clear(lx, ly, 1100.0) {
+                if l.ok && c.nlots < 169 && (seed.island == 0 || (crate::island::on_land(seed, lx, ly, crate::island::BEACH + 600.0) && crate::upland::gentle(seed, lx, ly, 480.0, crate::roads::LOT_SLOPE))) && !c.in_organic(lx, ly) && c.air_clear(lx, ly, 1100.0) && !cache.river_at_lot(seed, lx, ly) {
                     l.civic = crate::civic::grid(seed, &mut cache.towns, &mut cache.districts, &l);
                     c.lots[c.nlots] = l;
                     c.nlots += 1;
@@ -432,6 +473,7 @@ impl Ctx {
         for j in 0..11 {
             for i in 0..11 {
                 let v = c.relief_node(cx * 10 + (i as i32), cy * 10 + (j as i32));
+                let v = c.with_rivers(cx * 10 + (i as i32), cy * 10 + (j as i32), v);
                 c.nodes[j * 11 + i] = v;
                 let rr = c.road_reach(((cx * 10 + (i as i32)) as f64) * NODE, ((cy * 10 + (j as i32)) as f64) * NODE);
                 c.road_nodes[j * 11 + i] = if rr > 1.0e4 { 1.0e4 } else { rr };
@@ -469,6 +511,15 @@ impl Ctx {
 
     // Depth of the deepest lake at a point (positive in the water, about minus the distance to the shore outside), -1e9 none.
     pub fn depth(&self, x: f64, y: f64) -> f64 {
+        let g = self.laid_depth(x, y);
+        match self.fresh_depth(x, y) {
+            Some(d) => g.max(d),
+            None => g,
+        }
+    }
+
+    // The same of the sea and the lakes of zones.rs, whose beds `bed` digs.
+    fn laid_depth(&self, x: f64, y: f64) -> f64 {
         let mut g = lakes_depth(&self.lakes, x, y);
         if self.seed.island > 0 {
             g = g.max(crate::island::sea_depth(&self.seed, x, y));
@@ -491,6 +542,12 @@ impl Ctx {
             let sd = crate::island::sea_depth(&self.seed, x, y);
             if sd > bd {
                 best = crate::island::sea_deepness(sd);
+                bd = sd;
+            }
+        }
+        if let Some(d) = self.fresh_depth(x, y) {
+            if d > bd {
+                best = d - 125.0;
             }
         }
         best
@@ -542,6 +599,103 @@ impl Ctx {
         let i = clampi(fi as i32 - (self.cx - 1), 0, 1) as usize;
         let j = clampi(fj as i32 - (self.cy - 1), 0, 1) as usize;
         (v[j * 3 + i] * (1.0 - fx) + v[j * 3 + i + 1] * fx) * (1.0 - fy) + (v[(j + 1) * 3 + i] * (1.0 - fx) + v[(j + 1) * 3 + i + 1] * fx) * fy
+    }
+
+    // The lakes and rivers of the island's network that can matter to the chunk.
+    fn add_water(&mut self, net: &crate::islerivers::IsleRivers) {
+        let mut near: Vec<u32> = Vec::new();
+        net.near(self.cx, self.cy, crate::islerivers::VALLEY, &mut near);
+        for k in 0..near.len() {
+            let g = net.segs[near[k] as usize];
+            if !g.lake {
+                self.rsegs.push(g);
+            }
+        }
+        let (i0, j0) = (self.cx * 10, self.cy * 10);
+        for q in 0..net.pools.len() {
+            let p = &net.pools[q];
+            if p.i0 > i0 + 11 || p.j0 > j0 + 11 || p.i0 + p.w < i0 || p.j0 + p.h < j0 {
+                continue;
+            }
+            for b in 0..11 {
+                for a in 0..11 {
+                    let (i, j) = (i0 + a, j0 + b);
+                    let k = (b * 11 + a) as usize;
+                    if p.has(i, j) {
+                        self.lake[k] = true;
+                        self.under[k] = true;
+                        self.level[k] = p.level;
+                        continue;
+                    }
+                    let mut beside = false;
+                    for e in -1..2 {
+                        for d in -1..2 {
+                            beside = beside || p.has(i + d, j + e);
+                        }
+                    }
+                    if beside && !self.lake[k] {
+                        self.level[k] = self.level[k].max(p.level);
+                    }
+                }
+            }
+        }
+    }
+
+    // The land's height `h` at node (i, j) with the rivers in it; notes the water's level there. A road crosses on the land as it is.
+    fn with_rivers(&mut self, i: i32, j: i32, h: f64) -> f64 {
+        if self.rsegs.len() == 0 {
+            return h;
+        }
+        let k = ((j - self.cy * 10) * 11 + i - self.cx * 10) as usize;
+        let x = (i as f64) * NODE;
+        let y = (j as f64) * NODE;
+        // (no bank is raised in a lake nor at the sea)
+        let open = self.lake[k] || crate::island::main_dist(self.seed.sh, self.seed.island, x, y) < 150.0;
+        let (g, level, bed) = crate::islerivers::shape(&self.rsegs, x, y, h, open);
+        if level > NO_WATER && !self.lake[k] {
+            self.level[k] = if bed { level } else { self.level[k].max(level) };
+            self.under[k] = bed;
+        }
+        let reach = self.road_reach(x, y);
+        let road = smooth(((reach - CAUSEWAY) / CAUSEWAY_SIDE).max(0.0).min(1.0));
+        let v = h + (g - h) * road;
+        if reach < CAUSEWAY && !self.lake[k] {
+            return v.max(level + 12.0); // where the land is lower than the water the road is raised over it
+        }
+        v
+    }
+
+    // The water's surface at node k of the chunk, whose ground stands at `h`: the lake's or river's, and where the node is meant to be dry just under
+    // the ground, so that the surface meets it; the sea's everywhere else.
+    pub fn water_node(&self, k: usize, h: f64) -> f64 {
+        let l = self.level[k];
+        if l <= NO_WATER {
+            return SEA;
+        }
+        if self.under[k] && h < l {
+            return l;
+        }
+        l.min(h - 1.0)
+    }
+
+    // How deep (x, y) lies under the lakes and rivers of the rolling land, as if their shores were all as steep: units from the shore, below 0 on land.
+    // None: none is near.
+    fn fresh_depth(&self, x: f64, y: f64) -> Option<f64> {
+        let a = clampi((x / NODE).floor() as i32 - self.cx * 10, 0, 9);
+        let b = clampi((y / NODE).floor() as i32 - self.cy * 10, 0, 9);
+        let k = (b * 11 + a) as usize;
+        let four = [k, k + 1, k + 11, k + 12];
+        let mut level = NO_WATER;
+        let mut wet = false;
+        for q in 0..4 {
+            level = level.max(self.level[four[q]]);
+            wet = wet || self.under[four[q]];
+        }
+        if level <= NO_WATER {
+            return None;
+        }
+        let d = ((level - self.ground(x, y)) * SHORE_RUN).max(-1000.0).min(1000.0);
+        Some(if wet { d } else { d.min(-20.0) })
     }
 
     // reliefNode(seed, i, j): altitude + capped hills - ditch at the 100-unit node (i, j).
@@ -706,7 +860,7 @@ impl Ctx {
     // Lake bed (this port only; the game has its own water-field): the ground is 0 in a basin, this digs it from the shore
     // (a step of about 5 units, so the water plane at -1.5 meets the shore) down to about 35 units in the middle.
     pub fn bed(&self, x: f64, y: f64) -> f64 {
-        let d = self.depth(x, y);
+        let d = self.laid_depth(x, y);
         if d <= 0.0 {
             return 0.0;
         }

@@ -7,6 +7,8 @@
 //   rivercheck fit [seed [island]]            how our ground, or the island's, stands against the water levels of the network
 //   rivercheck isle seed out.png              a map of an island's own rivers (worldgen::islerivers) with their widths
 //   rivercheck roll seed                      how flat the island's ground is and what flattens it, without and with the rolling land
+//   rivercheck shores seed ...                 the lakes and rivers on the ground of the game: borders, roads, lots, shores
+//   rivercheck places seed                     where the lakes and rivers nearest to the start are
 //   rivercheck over seed ...                  the ground of the game over the land the water is laid on; the airfield nearest the start
 //   rivercheck land seed out [half]           shaded maps out-before.png and out-after.png: the land, its lakes and where the rivers go
 //   rivercheck height seed x,y ...            the ground there in game units, without and with the rolling land
@@ -1078,7 +1080,7 @@ fn isle(seed: &str, path: &str) {
                     dry = 40.0;
                 }
             }
-            let c = if h < 0.0 || islerivers::in_lake(&net.lakes, wx, wy) && h < 1.0 {
+            let c = if h < 0.0 || net.lake_at(wx, wy) != islerivers::NONE {
                 [40u8, 72, 120]
             } else {
                 let t = (h / 4500.0).min(1.0);
@@ -1201,7 +1203,7 @@ fn islecheck_seed(name: &str, r: &mut Report) {
         if s.down == islerivers::NONE {
             if net.land(&seed, s.b[0], s.b[1]) < 0.0 {
                 mouths += 1;
-            } else if !islerivers::in_lake(&net.lakes, s.b[0], s.b[1]) {
+            } else if net.lake_at(s.b[0], s.b[1]) == islerivers::NONE {
                 ends += 1;
             }
         } else {
@@ -1229,7 +1231,7 @@ fn islecheck_seed(name: &str, r: &mut Report) {
                 let off = ((side as f64) - 1.0) * half;
                 let h = net.land(&seed, p[0] + nx * off, p[1] + ny * off);
                 // in the sea there is no bank
-                if h >= 0.0 && level > h && level > islerivers::WATER {
+                if h >= 0.0 && level > h + islerivers::LEVEE && level > islerivers::WATER && net.lake_at(p[0] + nx * off, p[1] + ny * off) == islerivers::NONE {
                     above += 1;
                     highest = highest.max(level - h);
                 }
@@ -1239,7 +1241,7 @@ fn islecheck_seed(name: &str, r: &mut Report) {
         for e in 0..2 {
             let p = if e == 0 { s.a } else { s.b };
             let h = net.land(&seed, p[0], p[1]);
-            if (e == 1 && s.down != islerivers::NONE) || h < 0.0 || islerivers::in_lake(&net.lakes, p[0], p[1]) {
+            if (e == 1 && s.down != islerivers::NONE) || h < 0.0 || net.lake_at(p[0], p[1]) != islerivers::NONE {
                 continue;
             }
             let level = if e == 0 { s.la } else { s.lb };
@@ -1371,7 +1373,7 @@ fn islecheck_seed(name: &str, r: &mut Report) {
     println!("     steeper than 0.35: {} segments, steepest {:.2}; nearest dry ground to water {:.0}; hash {:016x}", rapids, steepest, nearest, hash);
     r.say(rises == 0, "levels never rise downstream", format!("{} segments rise", rises));
     r.say(deep == 0, "cut at most DEEPEST outside lakes", format!("{} points deeper", deep));
-    r.say(above == 0, "land at the banks not below the water", format!("{} places, the worst by {:.0}", above, highest));
+    r.say(above == 0, "land at the banks not below the water by more than LEVEE", format!("{} places, the worst by {:.0}", above, highest));
     r.say(ends == 0, "ends only at sea, lake or junction", format!("{} ends on dry land", ends));
     r.say(breaks == 0, "segments join exactly", format!("{} joints differ", breaks));
     r.say(crossed == 0, "no crossings", format!("{} crossings", crossed));
@@ -1418,12 +1420,30 @@ fn quantiles(name: &str, v: &mut Vec<f64>, k: f64, unit: &str) {
     println!("{:<44} 10% {:6.1}  25% {:6.1}  50% {:6.1}  75% {:6.1}  90% {:6.1}  99% {:6.1} {}", name, q(0.1), q(0.25), q(0.5), q(0.75), q(0.9), q(0.99), unit);
 }
 
+// The land with the rivers' lakes, or as it is without them, with the lakes `lakes`.
+fn land_of(seed: &Seed, lakes: &Vec<[f64; 3]>, x: f64, y: f64) -> f64 {
+    if seed.rivers {
+        basins::land(seed, x, y)
+    } else {
+        islerivers::height_at(seed, x, y, islerivers::lake_distance(lakes, x, y))
+    }
+}
+
+fn old_lakes(seed: &Seed) -> Vec<[f64; 3]> {
+    if seed.rivers {
+        return Vec::new();
+    }
+    let mut cache = Cache::new();
+    cache.towns.organic = true;
+    islerivers::island_lakes(seed, &mut cache)
+}
+
 // The highest less the lowest ground in the square of half side w, on 7 x 7 points: what one sees standing in the middle.
-fn relief_round(seed: &Seed, net: &IsleRivers, x: f64, y: f64, w: f64) -> f64 {
+fn relief_round(seed: &Seed, lakes: &Vec<[f64; 3]>, x: f64, y: f64, w: f64) -> f64 {
     let (mut lo, mut hi) = (1.0e9f64, -1.0e9f64);
     for j in -3..4 {
         for i in -3..4 {
-            let h = net.land(seed, x + (i as f64) * w / 3.0, y + (j as f64) * w / 3.0).max(0.0);
+            let h = land_of(seed, lakes, x + (i as f64) * w / 3.0, y + (j as f64) * w / 3.0).max(0.0);
             lo = lo.min(h);
             hi = hi.max(h);
         }
@@ -1431,39 +1451,14 @@ fn relief_round(seed: &Seed, net: &IsleRivers, x: f64, y: f64, w: f64) -> f64 {
     hi - lo
 }
 
-// The level of the water in every cell with a river (1e9: none), taken from the land and never rising downstream, and how deep it is cut.
-fn river_levels(b: &Basins) -> (Vec<f32>, Vec<f64>, f64) {
-    let g = &b.g;
-    let mut level = vec![1.0e9f32; g.n * g.n];
-    let mut cut: Vec<f64> = Vec::new();
-    let mut km = 0.0;
-    for q in 0..g.order.len() {
-        let k = g.order[g.order.len() - 1 - q] as usize;
-        if b.lake[k] != basins::NONE {
-            level[k] = b.list[b.lake[k] as usize].level as f32;
-        } else if g.rain[k] >= islerivers::SOURCE {
-            level[k] = level[k].min(g.h[k] - islerivers::CUT as f32);
-            cut.push((g.h[k] - level[k]) as f64);
-            km += 0.034;
-        } else {
-            continue;
-        }
-        let d = g.down[k] as usize;
-        level[d] = level[d].min(level[k]);
-    }
-    (level, cut, km)
-}
-
 // One shaded map of the island, or of the square of half side `half` round the start.
 fn shaded(seed: &Seed, path: &str, half: f64) {
-    let net = if seed.rivers { None } else { Some(IsleRivers::build(seed, true, true)) };
-    let b = Basins::build(seed, true, true);
+    let net = if seed.rivers { Some(IsleRivers::build(seed, true, true)) } else { None };
+    let lakes = old_lakes(seed);
+    let b = Basins::build(seed, true, true); // for the roads
     let size = 1500usize;
     let mut pic = Picture { w: size, h: size, px: vec![0u8; size * size * 3], x0: -half, y0: -half, scale: 2.0 * half / (size as f64) };
-    let at = |x: f64, y: f64| match &net {
-        Some(n) => n.land(seed, x, y),
-        None => basins::land(seed, x, y),
-    };
+    let at = |x: f64, y: f64| land_of(seed, &lakes, x, y);
     let mut row: Vec<f64> = (0..size + 1).map(|i| at(pic.x0 + (i as f64) * pic.scale, pic.y0)).collect();
     for y in 0..size {
         let next: Vec<f64> = (0..size + 1).map(|i| at(pic.x0 + (i as f64) * pic.scale, pic.y0 + ((y + 1) as f64) * pic.scale)).collect();
@@ -1471,8 +1466,8 @@ fn shaded(seed: &Seed, path: &str, half: f64) {
             let (wx, wy) = (pic.x0 + (x as f64) * pic.scale, pic.y0 + (y as f64) * pic.scale);
             let h = row[x];
             let wet = match &net {
-                Some(n) => islerivers::in_lake(&n.lakes, wx, wy),
-                None => b.water_at(wx, wy, h).is_some(),
+                Some(n) => n.lake_at(wx, wy) != islerivers::NONE,
+                None => islerivers::in_lake(&lakes, wx, wy),
             };
             let c = if h < 0.0 {
                 [38u8, 66, 108]
@@ -1498,17 +1493,15 @@ fn shaded(seed: &Seed, path: &str, half: f64) {
         }
     }
     if let Some(n) = &net {
-        println!("{}: {} lakes", path, n.lakes.len());
-    } else {
-        let (level, _, km) = river_levels(&b);
-        for k in 0..level.len() {
-            let d = b.g.down[k] as usize;
-            if b.g.rain[k] >= islerivers::SOURCE && b.lake[k] == basins::NONE && b.g.h[k] >= 0.0 {
-                let (p, q) = (b.g.at(k), b.g.at(d));
-                pic.line(p.0, p.1, q.0, q.1, 2.0 * islerivers::half_of(b.g.rain[k]), 1.6, [48, 110, 190]);
-            }
+        let mut km = 0.0;
+        for k in 0..n.segs.len() {
+            let g = n.segs[k];
+            km += len2(g.a, g.b) * 0.00003;
+            pic.line(g.a[0], g.a[1], g.b[0], g.b[1], g.ha + g.hb, 1.6, [48, 110, 190]);
         }
-        println!("{}: {} lakes, {:.0} km of rivers", path, b.list.len(), km);
+        println!("{}: {} lakes, {:.0} km of rivers", path, n.lakes.len(), km);
+    } else {
+        println!("{}: {} lakes", path, lakes.len());
     }
     pic.disc(0.0, 0.0, (4.0 * pic.scale).max(300.0), [235, 60, 60]);
     std::fs::write(path, png(&pic)).unwrap();
@@ -1518,7 +1511,7 @@ fn roll(name: &str, on: bool) {
     let mut seed = island_seed(name);
     seed.rivers = on;
     println!("==== {} {}", name, if on { "AFTER" } else { "BEFORE" });
-    let net = IsleRivers::build(&seed, true, true);
+    let lakes = old_lakes(&seed);
     let mut cache = Cache::new();
     cache.towns.organic = true;
     cache.air.on = true;
@@ -1549,8 +1542,8 @@ fn roll(name: &str, on: bool) {
             if x * x + y * y < 40000.0 * 40000.0 {
                 slope_near.push(s);
             }
-            r250.push(relief_round(&seed, &net, x, y, 250.0 / 0.03 / 2.0));
-            r500.push(relief_round(&seed, &net, x, y, 500.0 / 0.03 / 2.0));
+            r250.push(relief_round(&seed, &lakes, x, y, 250.0 / 0.03 / 2.0));
+            r500.push(relief_round(&seed, &lakes, x, y, 500.0 / 0.03 / 2.0));
             alt.push(g);
             free.push(worldgen::terrain::altitude_raw(seed.sh, x, y));
             lake_d.push(wd);
@@ -1568,7 +1561,7 @@ fn roll(name: &str, on: bool) {
     let open = (land - mountain).max(1) as f64;
     let pc = |v: i32| 100.0 * (v as f64) / open;
     println!("== {}: {} points on the main island, {:.0} % of them mountain; of the rest:", name, land, 100.0 * (mountain as f64) / (land.max(1) as f64));
-    println!("on the flat floor of the uplands {:.0} %, pressed down by water within 240 m {:.0} %, by a road within 90 m {:.0} %; {} lakes", pc(floor), pc(crushed), pc(shut), net.lakes.len());
+    println!("on the flat floor of the uplands {:.0} %, pressed down by water within 240 m {:.0} %, by a road within 90 m {:.0} %; {} lakes", pc(floor), pc(crushed), pc(shut), lakes.len());
     quantiles("slope of the ground over 10 m", &mut slope, 100.0, "%");
     quantiles("  within 1.2 km of the start", &mut slope_near, 100.0, "%");
     quantiles("highest less lowest in 250 m", &mut r250, 0.03, "m");
@@ -1602,12 +1595,8 @@ fn roll(name: &str, on: bool) {
         quantiles("radius of a disc as large as the lake", &mut size, 1.0, "m");
         quantiles("depth of a lake", &mut deep, 0.03, "m");
         quantiles("level of a lake", &mut level, 0.03, "m");
-        let (_, mut cut, km) = river_levels(&b);
-        println!("{:.0} km of rivers", km);
-        quantiles("river water under the land", &mut cut, 0.03, "m");
-        println!("deeper than 10 m: {:.1} % of them", 100.0 * (cut.iter().filter(|c| **c > 330.0).count() as f64) / (cut.len().max(1) as f64));
     } else {
-        let mut radii: Vec<f64> = net.lakes.iter().map(|l| l[2]).collect();
+        let mut radii: Vec<f64> = lakes.iter().map(|l| l[2]).collect();
         quantiles("radius of a lake", &mut radii, 0.03, "m");
     }
 }
@@ -1645,6 +1634,137 @@ fn over(name: &str) {
     quantiles("ground of the game over the land the water is laid on", &mut d, 0.03, "m");
 }
 
+// The water on the ground of the game: contexts of the chunks round every `skip`th lake and river piece, and what their nodes say.
+fn shores(name: &str, skip: usize) -> bool {
+    let seed = island_seed(name);
+    let mut cache = Cache::new();
+    cache.towns.organic = false;
+    cache.air.on = true;
+    cache.ready_isle(&seed);
+    let mut want: Vec<(i32, i32)> = Vec::new();
+    if let Some(net) = cache.network(&seed) {
+        for q in 0..net.pools.len() {
+            if q % skip != 0 {
+                continue;
+            }
+            let p = &net.pools[q];
+            for j in (p.j0.div_euclid(10))..((p.j0 + p.h).div_euclid(10) + 1) {
+                for i in (p.i0.div_euclid(10))..((p.i0 + p.w).div_euclid(10) + 1) {
+                    want.push((i, j));
+                }
+            }
+        }
+        for k in 0..net.segs.len() {
+            if (k / 8) % (2 * skip) == 0 {
+                let g = net.segs[k];
+                want.push(((g.a[0] / 1000.0).floor() as i32, (g.a[1] / 1000.0).floor() as i32));
+            }
+        }
+    }
+    want.sort();
+    want.dedup();
+    let mut seen: std::collections::HashMap<(i32, i32), (f64, f64)> = std::collections::HashMap::new();
+    let (mut nodes, mut dry, mut held, mut differ, mut road, mut pad, mut steep) = (0, 0, 0, 0, 0, 0, 0);
+    let mut worst = (0.0f64, 0.0, 0.0);
+    let mut apart = (0.0f64, 0.0, 0.0);
+    let mut hang = (0.0f64, 0.0, 0.0);
+    for q in 0..want.len() {
+        let (cx, cy) = want[q];
+        let ctx = worldgen::terrain::Ctx::new(&seed, &mut cache, cx, cy);
+        let mut hn = [0.0f64; 121];
+        let mut wn = [0.0f64; 121];
+        for k in 0..121 {
+            let (i, j) = (cx * 10 + (k % 11) as i32, cy * 10 + (k / 11) as i32);
+            let (x, y) = (i as f64 * 100.0, j as f64 * 100.0);
+            hn[k] = ctx.ground(x, y) + ctx.bed(x, y);
+            wn[k] = ctx.water_node(k, hn[k]);
+            match seen.get(&(i, j)) {
+                Some(o) => {
+                    let d = (o.0 - hn[k]).abs().max((o.1 - wn[k]).abs());
+                    if d > 1.0e-6 {
+                        differ += 1;
+                        if d > apart.0 {
+                            apart = (d, x, y);
+                        }
+                    }
+                }
+                None => {
+                    seen.insert((i, j), (hn[k], wn[k]));
+                }
+            }
+            if ctx.level[k] <= worldgen::terrain::NO_WATER {
+                continue;
+            }
+            nodes += 1;
+            if ctx.under[k] && hn[k] >= ctx.level[k] {
+                dry += 1;
+            }
+            if !ctx.under[k] && hn[k] < ctx.level[k] {
+                held += 1;
+                let d = ctx.level[k] - hn[k];
+                if d > worst.0 {
+                    worst = (d, x, y);
+                }
+            }
+            if hn[k] < wn[k] {
+                if ctx.road_reach(x, y) < 130.0 {
+                    road += 1;
+                }
+                if ctx.on_pad(x, y) {
+                    pad += 1;
+                }
+            }
+        }
+        for j in 0..10 {
+            for i in 0..10 {
+                let k = j * 11 + i;
+                let four = [k, k + 1, k + 11, k + 12];
+                let (mut lo, mut hi, mut wet) = (1.0e9f64, -1.0e9f64, false);
+                for a in four {
+                    lo = lo.min(wn[a]);
+                    hi = hi.max(wn[a]);
+                    wet = wet || hn[a] < wn[a];
+                }
+                if wet && hi - lo > 60.0 {
+                    steep += 1;
+                    if hi - lo > hang.0 {
+                        hang = (hi - lo, (cx * 10 + i as i32) as f64 * 100.0, (cy * 10 + j as i32) as f64 * 100.0);
+                    }
+                }
+            }
+        }
+    }
+    println!("== {}: {} chunks, {} nodes with water at or beside them", name, want.len(), nodes);
+    println!("     {} meant to be wet are dry; {} dry ones lie under the level beside them, by {:.0} at most (at {:.0} {:.0}); {} cells of water steeper than 60 in 100, the most {:.0} (at {:.0} {:.0})", dry, held, worst.0, worst.1, worst.2, steep, hang.0, hang.1, hang.2);
+    let ok = differ == 0 && road == 0 && pad == 0;
+    println!("{} chunks agree at their borders: {} nodes differ, by {:.1} at most (at {:.0} {:.0})", if differ == 0 { "PASS" } else { "FAIL" }, differ, apart.0, apart.1, apart.2);
+    println!("{} no road or lot under water: {} nodes of roads, {} of lots", if road == 0 && pad == 0 { "PASS" } else { "FAIL" }, road, pad);
+    ok
+}
+
+// Places to look at: the lakes nearest to the start, and river pieces of each class.
+fn places(name: &str) {
+    let seed = island_seed(name);
+    let net = IsleRivers::build(&seed, false, true);
+    let mut l: Vec<(i64, usize)> = (0..net.lakes.len()).map(|q| ((net.lakes[q].x * net.lakes[q].x + net.lakes[q].y * net.lakes[q].y).sqrt() as i64, q)).collect();
+    l.sort();
+    for q in 0..l.len().min(14) {
+        let b = net.lakes[l[q].1];
+        println!("lake at {:.0} {:.0}: level {:.0}, {:.0} deep, {} cells, {} from the start", b.x, b.y, b.level, b.deep, b.cells, l[q].0);
+    }
+    let mut s: Vec<(i64, usize)> = (0..net.segs.len()).filter(|k| k % 25 == 0 && !net.segs[*k].lake).map(|k| ((net.segs[k].a[0] * net.segs[k].a[0] + net.segs[k].a[1] * net.segs[k].a[1]).sqrt() as i64, k)).collect();
+    s.sort();
+    let mut n = [0; 3];
+    for q in 0..s.len() {
+        let g = net.segs[s[q].1];
+        let c = islerivers::class_of(g.ha) as usize;
+        n[c] += 1;
+        if n[c] <= 5 {
+            println!("class {} at {:.0} {:.0} to {:.0} {:.0}: half {:.0}, level {:.0} to {:.0}, land {:.0}", c, g.a[0], g.a[1], g.b[0], g.b[1], g.ha, g.la, g.lb, net.land(&seed, g.a[0], g.a[1]));
+        }
+    }
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     let mode = if args.len() > 1 { args[1].as_str() } else { "" };
@@ -1674,6 +1794,17 @@ fn main() {
             }
             println!("{} {:.0} {:.0}", args[i], out[0], out[1]);
         }
+    } else if mode == "shores" && args.len() > 2 {
+        let mut ok = true;
+        for i in 2..args.len() {
+            ok = shores(args[i].as_str(), 4) && ok;
+        }
+        println!("{}", if ok { "ALL PASS" } else { "FAILED" });
+        if !ok {
+            std::process::exit(1);
+        }
+    } else if mode == "places" && args.len() > 2 {
+        places(args[2].as_str());
     } else if mode == "over" && args.len() > 2 {
         for i in 2..args.len() {
             over(args[i].as_str());
@@ -1689,7 +1820,7 @@ fn main() {
     } else if mode == "map" && args.len() > 3 {
         map(args[2].as_str(), args[3].as_str(), if args.len() > 4 { args[4].parse::<f64>().unwrap() } else { 64000.0 });
     } else {
-        eprintln!("usage: rivercheck dump | time [seed] | fit [seed [island]] | map seed out.png [half] | isle seed out.png | roll seed ... | land seed out [half] | height seed x,y ... | over seed ... | islecheck [seed ...]");
+        eprintln!("usage: rivercheck dump | time [seed] | fit [seed [island]] | map seed out.png [half] | isle seed out.png | roll seed ... | land seed out [half] | height seed x,y ... | over seed ... | shores seed ... | places seed | islecheck [seed ...]");
         std::process::exit(2);
     }
 }

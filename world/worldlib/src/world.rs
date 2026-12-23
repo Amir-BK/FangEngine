@@ -14,7 +14,7 @@ use worldgen::roads::{floor_div, town_at, Town, OMT_F, TOWN_REGION};
 use worldgen::terrain::{Cache, Ctx, STOREY};
 
 use crate::airfield;
-use crate::chunk::{build_with, surf, Chunk, LIFT_N};
+use crate::chunk::{build_with, surf, WATER_Y, Chunk, LIFT_N};
 use crate::doors::Doors;
 use crate::gfx::Pal;
 use crate::housechange::{self, HouseChange};
@@ -952,6 +952,20 @@ impl World {
         match self.get(cx, cy) {
             Some(i) => surf(&self.slots[i].hn, gx - (cx as f64) * 1000.0, gy - (cy as f64) * 1000.0),
             None => 0.0,
+        }
+    }
+
+    // The height of the water's surface at a point: that of the lake or river there, WATER_Y everywhere else. Where it is above `surface` there is
+    // water. (On land beside a lake or river it passes just under the ground.)
+    pub fn water(&self, gx: f64, gy: f64) -> f64 {
+        if !self.rivers {
+            return WATER_Y;
+        }
+        let cx = (gx / 1000.0).floor() as i32;
+        let cy = (gy / 1000.0).floor() as i32;
+        match self.get(cx, cy) {
+            Some(i) => surf(&self.slots[i].wn, gx - (cx as f64) * 1000.0, gy - (cy as f64) * 1000.0),
+            None => WATER_Y,
         }
     }
 

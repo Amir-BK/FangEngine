@@ -1,17 +1,19 @@
 // worldgen::islerivers - the rivers of an island (Seed::island with Seed::relief and Seed::rivers), from its own ground.
 //
 // The network of rivers.rs is the game's, for an endless land whose ground is made to fit it. An island has its ground, its lakes and a sea
-// all round, so its rivers come from those (docs/design/isle-rivers.md). `drain` finds over a grid of CELL every cell's cheapest way to the
-// sea and adds up the rain along those ways. Where enough comes together a river runs: its way over the grid becomes a smooth course
+// all round, so its rivers come from those (docs/design/rolling-land.md). basins.rs finds over a grid of CELL where the lakes are, every cell's way
+// to the sea and the rain along those ways. Where enough comes together a river runs, from lake to lake: its way over the grid becomes a smooth course
 // (corners cut, a sideways swing), its width grows with the rain, and its level is taken from the land under that course and at its banks.
 // Towns, airfields, sites and the start are kept dry. The whole island is worked out once (terrain::Cache::ready_isle).
 
+use crate::airfield::Airfield;
+use crate::basins::{land, Basin, Basins, Pool};
 use crate::hash::{mix, Seed};
 use crate::island;
-use crate::noise::vnoise_t;
+use crate::noise::{smooth, vnoise_t};
 use crate::outposts;
 use crate::roads::{organic_radius, town_at, OMT_F, TOWN_REGION, VILLAGE};
-use crate::terrain::{altitude_at, Cache, ALTITUDE_REACH};
+use crate::terrain::{altitude_at, Cache};
 use crate::water::sin64;
 use crate::zones::{lake_with, REGION};
 
@@ -19,22 +21,21 @@ pub const CELL: f64 = 1000.0;
 pub const SPAWN_DRY: f64 = 9000.0;
 pub const TOWN_DRY: f64 = 900.0; // beyond the town's circle
 pub const WORKS_DRY: f64 = 300.0; // beyond an airfield's pads and a site's square
-const DRY_CELL: f64 = 700.0; // a cell this near to dry ground carries no way: a step between two others cannot cut across it
-const DRY: u8 = 1; // no river here
-const DONE: u8 = 2;
+pub const DRY_CELL: f64 = 700.0; // a cell this near to dry ground carries no way: a step between two others cannot cut across it
 pub const LAKE: u8 = 4;
 
 pub const SOURCE: u32 = 900; // cells of rain where a stream begins: 0.8 km2
 pub const CUT: f64 = 25.0; // the water below the land it starts on
 pub const DEEPEST: f64 = 330.0; // 10 m: a way that would have to be cut deeper carries no river, and one begins beyond it
-const LOW: f32 = 60.0; // so much height makes a step twice as dear
+pub const LEVEE: f64 = 60.0; // where the land beside a river is lower than its water it is raised, by so much at most
 pub const STEEPEST: f64 = 0.35; // gives way to DEEPEST where the land falls faster: rapids
-pub const WATER: f64 = -1.5; // the level of the sea and the lakes (worldlib's WATER_Y)
+pub const WATER: f64 = -1.5; // the level of the sea (worldlib's WATER_Y)
 pub const VALLEY: f64 = 1200.0; // how far beyond its water's edge a river can matter
 const SOURCE_HALF: f64 = 30.0;
 const TAPER: f64 = 0.15; // how much the half width may grow per unit of length below a source
 const STEP: f64 = 320.0; // the longest segment a course is laid out with
 const JITTER: f64 = 250.0; // a way's points move off the middles of their cells by so much
+const STRAIGHT: f64 = 2600.0;
 const FADE: f64 = 600.0; // the swing dies out this near a junction, a lake or a mouth
 pub const NONE: u32 = 0xffff_ffff;
 const TAU: f64 = 6.283185307179586;
@@ -100,7 +101,7 @@ impl Grid {
 }
 
 // The distance from (x, y) to the water of the nearest lake, for the land's height ([x, y, radius] each).
-fn lake_distance(lakes: &Vec<[f64; 3]>, x: f64, y: f64) -> f64 {
+pub fn lake_distance(lakes: &Vec<[f64; 3]>, x: f64, y: f64) -> f64 {
     let mut best = 1.0e9f64;
     for i in 0..lakes.len() {
         let l = lakes[i];
@@ -113,7 +114,7 @@ fn lake_distance(lakes: &Vec<[f64; 3]>, x: f64, y: f64) -> f64 {
     best
 }
 
-fn height_at(seed: &Seed, x: f64, y: f64, lake_d: f64) -> f64 {
+pub fn height_at(seed: &Seed, x: f64, y: f64, lake_d: f64) -> f64 {
     let d = island::main_dist(seed.sh, seed.island, x, y);
     if d <= 0.0 {
         -1.0
@@ -180,8 +181,8 @@ impl Heap {
     }
 }
 
-// The lakes of the island: the middle and the radius of the water that the land falls to.
-fn island_lakes(seed: &Seed, cache: &mut Cache) -> Vec<[f64; 3]> {
+// The lakes of the island without its rivers (`seed.rivers` off): the middle and the radius of the water that the land falls to.
+pub fn island_lakes(seed: &Seed, cache: &mut Cache) -> Vec<[f64; 3]> {
     let mut lakes: Vec<[f64; 3]> = Vec::new();
     let q = ((seed.island as f64) / REGION).ceil() as i32;
     for ry in -q..q {
@@ -228,130 +229,6 @@ pub fn dry_ground(seed: &Seed, cache: &mut Cache) -> Vec<Dry> {
         }
     }
     dry
-}
-
-// The grid with every cell's way to the sea and the rain along the ways.
-pub fn drain(seed: &Seed, lakes: &Vec<[f64; 3]>, dry: &Vec<Dry>) -> Grid {
-    let half = ((seed.island as f64) / CELL).ceil() as usize + 1;
-    let n = 2 * half + 1;
-    let mut g = Grid { n: n, h: vec![0.0f32; n * n], flag: vec![0u8; n * n], down: vec![0u32; n * n], rain: vec![0u32; n * n], order: Vec::new() };
-    // the distance to the nearest lake: the land falls to 0 there, and the way of the water leads through it
-    let mut near = vec![1.0e9f32; n * n];
-    for q in 0..lakes.len() {
-        let l = lakes[q];
-        let c = g.cover(l[0], l[1], l[2] + ALTITUDE_REACH);
-        for j in c.1..(c.3 + 1) {
-            for i in c.0..(c.2 + 1) {
-                let p = g.at(j * n + i);
-                let d = (((p.0 - l[0]) * (p.0 - l[0]) + (p.1 - l[1]) * (p.1 - l[1])).sqrt() - l[2]).max(0.0) as f32;
-                if d < near[j * n + i] {
-                    near[j * n + i] = d;
-                }
-            }
-        }
-    }
-    for k in 0..(n * n) {
-        let (x, y) = g.at(k);
-        g.down[k] = k as u32;
-        g.h[k] = height_at(seed, x, y, near[k] as f64) as f32;
-    }
-    for q in 0..dry.len() {
-        let s = dry[q];
-        let c = g.cover(s.x, s.y, s.hx + s.hy + s.r + DRY_CELL);
-        for j in c.1..(c.3 + 1) {
-            for i in c.0..(c.2 + 1) {
-                let p = g.at(j * n + i);
-                if s.distance(p.0, p.1) < DRY_CELL {
-                    g.flag[j * n + i] |= DRY;
-                }
-            }
-        }
-    }
-    for q in 0..lakes.len() {
-        let l = lakes[q];
-        let r = l[2].max(0.75 * CELL);
-        let c = g.cover(l[0], l[1], r);
-        for j in c.1..(c.3 + 1) {
-            for i in c.0..(c.2 + 1) {
-                let p = g.at(j * n + i);
-                if (p.0 - l[0]) * (p.0 - l[0]) + (p.1 - l[1]) * (p.1 - l[1]) < r * r {
-                    g.flag[j * n + i] |= LAKE;
-                }
-            }
-        }
-    }
-    let mut heap = Heap { v: Vec::new() };
-    let mut fill = vec![1.0e30f32; n * n];
-    let mut bend = vec![0.0f32; n * n];
-    for k in 0..(n * n) {
-        if g.h[k] < 0.0 {
-            g.flag[k] |= DONE;
-            fill[k] = 0.0;
-            heap.push(0.0, k as u32);
-        } else {
-            let (x, y) = g.at(k);
-            let w = (2.0 * vnoise_t(seed.sh, 0x7f31, x, y, 6500.0) - 1.0).abs() + 0.5 * (2.0 * vnoise_t(seed.sh, 0x7f32, x, y, 2600.0) - 1.0).abs();
-            bend[k] = 2.0 * w as f32;
-        }
-    }
-    let ni = n as i64;
-    let round = [(1i64, 0i64), (0, 1), (-1, 0), (0, -1), (1, 1), (-1, 1), (-1, -1), (1, -1)];
-    loop {
-        let (_, k) = match heap.pop() {
-            Some(t) => t,
-            None => break,
-        };
-        let ku = k as usize;
-        if g.h[ku] >= 0.0 {
-            if g.flag[ku] & DONE != 0 {
-                continue; // an older, dearer way to it
-            }
-            g.flag[ku] |= DONE;
-            g.order.push(k);
-            // two diagonal steps must not cross: if the other diagonal of the square is taken, drain to one of its ends instead
-            let d = g.down[ku] as usize;
-            let (i, j) = (ku % n, ku / n);
-            if d % n != i && d / n != j {
-                let a = j * n + d % n;
-                let b = (d / n) * n + i;
-                if (g.flag[a] & DONE != 0 && g.down[a] as usize == b) || (g.flag[b] & DONE != 0 && g.down[b] as usize == a) {
-                    let to = if fill[a] <= fill[b] && g.flag[a] & DONE != 0 { a } else { b };
-                    g.down[ku] = to as u32;
-                }
-            }
-        }
-        let (i, j) = ((ku % n) as i64, (ku / n) as i64);
-        for s in 0..8 {
-            let (a, b) = (i + round[s].0, j + round[s].1);
-            if a < 0 || b < 0 || a >= ni || b >= ni {
-                continue;
-            }
-            let o = (b * ni + a) as usize;
-            if g.flag[o] & (DONE | DRY) != 0 {
-                continue;
-            }
-            // the longer and the higher the way, the dearer; the noise makes it wander, down a slope too
-            let step = if s < 4 { 1.0 } else { 1.4142 };
-            let low = g.h[o].max(0.0) / LOW;
-            let cost = fill[ku] + step * (0.5 + low) * (0.25 + bend[o] * bend[o]);
-            if cost >= fill[o] {
-                continue;
-            }
-            fill[o] = cost;
-            g.down[o] = k;
-            heap.push(cost, o as u32);
-        }
-    }
-    for q in 0..g.order.len() {
-        let k = g.order[g.order.len() - 1 - q] as usize;
-        g.rain[k] += 1;
-        let d = g.down[k] as usize;
-        if d != k {
-            let r = g.rain[k];
-            g.rain[d] += r;
-        }
-    }
-    g
 }
 
 // ---------------------------------------------------------------- courses
@@ -524,7 +401,7 @@ fn swing(sh: u32, p: &Vec<[f64; 2]>, half: f64, scale: f64) -> Vec<[f64; 2]> {
         let w = (2.0 * vnoise_t(sh, 0x7f41, p[i][0], p[i][1], 1300.0) - 1.0) + 0.5 * (2.0 * vnoise_t(sh, 0x7f42, p[i][0], p[i][1], 600.0) - 1.0);
         // and regular bends, their places shifted by noise: noise alone leaves long stretches straight
         let bends = sin64(along[i] * (TAU / 2100.0) + 3.0 * vnoise_t(sh, 0x7f43, p[i][0], p[i][1], 2600.0));
-        let off = (w * (110.0 + 0.5 * half) + bends * (150.0 + 0.3 * half)) * fade * scale;
+        let off = (w * (110.0 + 0.5 * half) + bends * (190.0 + 0.3 * half)) * fade * scale;
         out[i] = [p[i][0] - dy / l * off, p[i][1] + dx / l * off];
     }
     out
@@ -543,13 +420,13 @@ struct Tree {
     p: Vec<[f64; 2]>,
     down: Vec<u32>,
     rain: Vec<u32>,
-    lake: Vec<bool>,
+    lake: Vec<u32>, // the lake the point is in, or NONE
     sea: Vec<bool>,
     blocked: Vec<bool>, // no course could be laid here
 }
 
 impl Tree {
-    fn add(&mut self, p: [f64; 2], rain: u32, lake: bool, sea: bool) -> u32 {
+    fn add(&mut self, p: [f64; 2], rain: u32, lake: u32, sea: bool) -> u32 {
         self.p.push(p);
         self.down.push(NONE);
         self.rain.push(rain);
@@ -595,9 +472,32 @@ fn line_free(g: &Grid, t: &Tree, cells: &Vec<Vec<u32>>, dry: &Vec<Dry>, pts: &Ve
     true
 }
 
+// Does the line run straight for longer than STRAIGHT, no point of it 50 off the chord?
+fn too_straight(p: &Vec<[f64; 2]>) -> bool {
+    for i in 0..p.len() {
+        let mut run = 0.0;
+        for j in (i + 1)..p.len() {
+            run += length(p[j - 1], p[j]);
+            let l = length(p[i], p[j]).max(1.0);
+            let mut straight = true;
+            for k in (i + 1)..j {
+                straight = straight && side(p[i], p[j], p[k]).abs() <= 50.0 * l;
+            }
+            if !straight {
+                break;
+            }
+            if run > STRAIGHT {
+                return true;
+            }
+        }
+    }
+    false
+}
+
 // The courses: the grid's ways from sources and junctions to junctions, lakes and the sea become smooth lines, the largest first. One that
 // meets another or itself is tried again with less wander, or swung to the other side; one that still cannot be laid carries no river.
-fn courses(seed: &Seed, g: &Grid, lakes: &Vec<[f64; 3]>, dry: &Vec<Dry>) -> Tree {
+fn courses(seed: &Seed, b: &Basins, dry: &Vec<Dry>) -> Tree {
+    let g = &b.g;
     let cells_n = g.n * g.n;
     let mut ups = vec![0u8; cells_n]; // river cells that drain into each
     for q in 0..g.order.len() {
@@ -610,7 +510,9 @@ fn courses(seed: &Seed, g: &Grid, lakes: &Vec<[f64; 3]>, dry: &Vec<Dry>) -> Tree
     let mut starts: Vec<u64> = Vec::new(); // (rain from the top, cell)
     for q in 0..g.order.len() {
         let k = g.order[q] as usize;
-        if g.rain[k] >= SOURCE && (ups[k] != 1 || g.flag[k] & LAKE != 0) {
+        // through a lake no course is laid: one begins at the last cell of it
+        let within = g.flag[k] & LAKE != 0 && g.flag[g.down[k] as usize] & LAKE != 0;
+        if g.rain[k] >= SOURCE && !within && (ups[k] != 1 || g.flag[k] & LAKE != 0) {
             starts.push((((0xffff_ffffu32 - g.rain[k]) as u64) << 32) | (k as u64));
         }
     }
@@ -654,9 +556,9 @@ fn courses(seed: &Seed, g: &Grid, lakes: &Vec<[f64; 3]>, dry: &Vec<Dry>) -> Tree
         let mut pts: Vec<[f64; 2]> = Vec::new();
         let mut free = false;
         let mut sea = false;
-        for go in 0..5 {
+        for go in 0..7 {
             // all of the wander, less of it, the same to the other side, none: (of the way's points, of the swing)
-            let tries = [[1.0, 1.0], [0.5, 0.5], [1.0, -1.0], [0.5, -0.5], [0.0, 0.0]];
+            let tries = [[1.0, 1.0], [0.5, 0.5], [1.0, -1.0], [0.5, -0.5], [1.0, 0.3], [0.7, -0.3], [0.0, 0.0]];
             let (off_grid, sway) = (tries[go][0], tries[go][1]);
             let mut line: Vec<[f64; 2]> = Vec::new();
             line.push(ends[0]);
@@ -693,6 +595,9 @@ fn courses(seed: &Seed, g: &Grid, lakes: &Vec<[f64; 3]>, dry: &Vec<Dry>) -> Tree
             if pts.len() < 2 {
                 break;
             }
+            if go < 6 && too_straight(&pts) {
+                continue;
+            }
             if line_free(g, &t, &cells, dry, &pts, &halves) {
                 free = true;
                 break;
@@ -710,7 +615,7 @@ fn courses(seed: &Seed, g: &Grid, lakes: &Vec<[f64; 3]>, dry: &Vec<Dry>) -> Tree
             let v = if end && node[c] != NONE {
                 node[c]
             } else {
-                let lake = in_lake(lakes, pts[i][0], pts[i][1]) || (end && g.flag[c] & LAKE != 0);
+                let lake = if end && g.flag[c] & LAKE != 0 { b.lake[c] } else { b.lake_at(pts[i][0], pts[i][1]) };
                 let rain = if i == n - 1 && !sea { g.rain[last] } else { top + (((bottom - top) as f64) * f) as u32 };
                 let v = t.add(pts[i], rain, lake, sea && i == n - 1);
                 if end {
@@ -787,17 +692,18 @@ fn downward(down: &Vec<u32>) -> Vec<u32> {
     order
 }
 
-// The segments of the tree. The level never rises downstream, stands at least CUT under the land at the middle and no higher than the land
-// across the whole width, where the land is above the sea, and no more than DEEPEST under the middle. Where that cannot be, there is no river
-// up to the next lake.
-fn segments(seed: &Seed, t: &Tree, lakes: &Vec<[f64; 3]>) -> Vec<Seg> {
+// The segments of the tree. A lake keeps its level. A river's never rises downstream and is never lower than the next lake's (or the sea's);
+// between those it stands at least CUT under the land at the middle and no higher than the land across the whole width, and no more than DEEPEST
+// under the middle. Where the next lake holds it above the land beside it, that is raised, by LEVEE at most (`terrain`). Where none of that can
+// be, there is no river up to the next lake.
+fn segments(seed: &Seed, t: &Tree, b: &Basins) -> Vec<Seg> {
     let n = t.p.len();
     // the lowest land under each point's water, taken across the line at it and halfway to its neighbours
     let mut low = vec![1.0e9f64; n];
     let mut top = vec![0.0f64; n]; // the land at the point itself
     for v in 0..n {
         let p = t.p[v];
-        top[v] = height_at(seed, p[0], p[1], lake_distance(lakes, p[0], p[1]));
+        top[v] = land(seed, p[0], p[1]);
         low[v] = low[v].min(top[v]);
     }
     for v in 0..n {
@@ -806,18 +712,17 @@ fn segments(seed: &Seed, t: &Tree, lakes: &Vec<[f64; 3]>) -> Vec<Seg> {
         }
         let d = t.down[v] as usize;
         let a = t.p[v];
-        let b = t.p[d];
-        let l = length(a, b).max(1.0);
-        let (nx, ny) = (-(b[1] - a[1]) / l, (b[0] - a[0]) / l);
+        let c = t.p[d];
+        let l = length(a, c).max(1.0);
+        let (nx, ny) = (-(c[1] - a[1]) / l, (c[0] - a[0]) / l);
         let h = half_of(t.rain[d]);
         for s in 0..3 {
             let f = (s as f64) * 0.5;
-            let (mx, my) = (a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f);
+            let (mx, my) = (a[0] + (c[0] - a[0]) * f, a[1] + (c[1] - a[1]) * f);
             let mut m = 1.0e9f64;
             for o in 0..9 {
                 let off = ((o as f64) - 4.0) * 0.25 * h;
-                let (x, y) = (mx + nx * off, my + ny * off);
-                m = m.min(height_at(seed, x, y, lake_distance(lakes, x, y)));
+                m = m.min(land(seed, mx + nx * off, my + ny * off));
             }
             if s < 2 {
                 low[v] = low[v].min(m);
@@ -829,24 +734,40 @@ fn segments(seed: &Seed, t: &Tree, lakes: &Vec<[f64; 3]>) -> Vec<Seg> {
     }
     let order = downward(&t.down);
     let mut blocked = t.blocked.clone();
-    let mut lev = vec![1.0e9f64; n];
-    for v in 0..n {
-        lev[v] = if t.lake[v] || t.sea[v] { WATER } else { (low[v] - CUT).max(WATER) };
-        if !t.lake[v] && !t.sea[v] && top[v] - lev[v] > DEEPEST {
+    // the level of the next lake or the sea below each point: no water above it stands lower
+    let mut least = vec![WATER; n];
+    let mut own = vec![0.0f64; n];
+    for q in 0..n {
+        let v = order[n - 1 - q] as usize;
+        let below = if t.down[v] != NONE { least[t.down[v] as usize] } else { WATER };
+        if t.lake[v] != NONE {
+            own[v] = b.pools[t.lake[v] as usize].level;
+            if own[v] < below {
+                blocked[v] = true; // it cannot run up to the next one
+            }
+            least[v] = own[v];
+            continue;
+        }
+        least[v] = below;
+        own[v] = if t.sea[v] { WATER } else { (low[v] - CUT).max(below) };
+        if !t.sea[v] && (top[v] - own[v] > DEEPEST || own[v] - low[v] > LEVEE) {
             blocked[v] = true;
         }
     }
-    let own = lev.clone();
+    let mut lev = own.clone();
     let mut stop = vec![false; n];
     for q in 0..n {
         let v = order[q] as usize;
-        if !t.lake[v] && !t.sea[v] && top[v] - lev[v] > DEEPEST {
+        let still = t.lake[v] != NONE || t.sea[v];
+        if still {
+            lev[v] = own[v];
+        } else if top[v] - lev[v] > DEEPEST {
             stop[v] = true; // what comes from above runs too low for this land
             lev[v] = own[v];
         }
         if t.down[v] != NONE && !blocked[v] {
             let d = t.down[v] as usize;
-            lev[d] = lev[d].min(lev[v]);
+            lev[d] = lev[d].min(lev[v]).max(least[d]);
         }
     }
     let mut kept = vec![false; n];
@@ -860,16 +781,17 @@ fn segments(seed: &Seed, t: &Tree, lakes: &Vec<[f64; 3]>) -> Vec<Seg> {
         let d = t.down[v];
         if d != NONE && !blocked[v] && kept[d as usize] && !stop[d as usize] {
             let d = d as usize;
-            let mut l = lev[v].min(lev[d].max(WATER) + STEEPEST * length(t.p[v], t.p[d]));
-            if !t.lake[v] && top[v] - l > DEEPEST {
-                l = lev[v].min(top[v] - DEEPEST);
+            if t.lake[v] == NONE {
+                let mut l = lev[v].min(lev[d] + STEEPEST * length(t.p[v], t.p[d]));
+                if top[v] - l > DEEPEST {
+                    l = lev[v].min(top[v] - DEEPEST);
+                }
+                lev[v] = l.max(lev[d]);
             }
-            lev[v] = l;
             kept[v] = true;
             link[v] = true;
-        } else if t.lake[v] {
+        } else if t.lake[v] != NONE {
             kept[v] = true; // the river ends here, in the lake
-            lev[v] = WATER;
         }
     }
     // the widths: the rain's, but growing from a source
@@ -890,13 +812,63 @@ fn segments(seed: &Seed, t: &Tree, lakes: &Vec<[f64; 3]>) -> Vec<Seg> {
         if link[v] {
             let d = t.down[v] as usize;
             from[v] = segs.len() as u32;
-            segs.push(Seg { a: t.p[v], b: t.p[d], ha: half[v], hb: half[d], la: lev[v], lb: lev[d], down: d as u32, lake: t.lake[v] && t.lake[d] });
+            segs.push(Seg { a: t.p[v], b: t.p[d], ha: half[v], hb: half[d], la: lev[v], lb: lev[d], down: d as u32, lake: t.lake[v] != NONE && t.lake[v] == t.lake[d] });
         }
     }
     for i in 0..segs.len() {
         segs[i].down = from[segs[i].down as usize];
     }
     segs
+}
+
+// ---------------------------------------------------------------- the ground at a river
+
+pub const NARROWEST: f64 = 75.0; // the half width of the bed on the ground's nodes, 100 apart: less would leave gaps in a slanting one
+const BANK_TOP: f64 = 15.0; // the bank over the water
+const SHELF: f64 = 60.0; // and how far it is level
+const VALLEY_SIDE: f64 = 0.5; // the slope from there up to the land
+const RAISED: f64 = 150.0; // so far from the water's edge the land is never lower than the bank: past the next node, a slanting step too
+
+// What the rivers `near` make of the ground at a node: the land `h` with their beds, banks and valleys, the level of the water over or beside the
+// node (-1e9: none near) and whether the node lies in a bed. `lake`: the node is under a lake's water, where a river raises no bank.
+pub fn shape(near: &Vec<Seg>, x: f64, y: f64, h: f64, lake: bool) -> (f64, f64, bool) {
+    let mut cap = 1.0e9f64;
+    let mut floor = -1.0e9f64;
+    let mut bed = 1.0e9f64;
+    let mut level = -1.0e9f64;
+    let mut edge = 1.0e9f64;
+    for k in 0..near.len() {
+        let g = &near[k];
+        let (d2, t) = to_segment(x, y, g.a, g.b);
+        let half = (g.ha + (g.hb - g.ha) * t).max(NARROWEST);
+        let e = d2.sqrt() - half;
+        if e > VALLEY {
+            continue;
+        }
+        let l = g.la + (g.lb - g.la) * t;
+        if e <= 0.0 {
+            bed = bed.min(l - 12.0 - 33.0 * smooth((-e / (0.8 * half)).min(1.0)));
+        } else {
+            cap = cap.min(l + BANK_TOP + (e - SHELF).max(0.0) * VALLEY_SIDE);
+            if e <= RAISED {
+                floor = floor.max(l + BANK_TOP - 3.0);
+            }
+        }
+        if e < edge {
+            edge = e;
+            if e <= RAISED {
+                level = l;
+            }
+        }
+    }
+    if edge <= 0.0 {
+        return (h.min(bed), level, true);
+    }
+    let mut g = h.min(cap);
+    if !lake {
+        g = g.max(floor);
+    }
+    (g, level, false)
 }
 
 // ---------------------------------------------------------------- the network
@@ -908,7 +880,9 @@ pub struct IsleRivers {
     pub organic: bool,
     pub air: bool,
     pub segs: Vec<Seg>,
-    pub lakes: Vec<[f64; 3]>,
+    pub lakes: Vec<Basin>,
+    pub pools: Vec<Pool>, // the same lakes on the ground's nodes
+    pub fields: Vec<Airfield>, // the airfields it was laid round (Cache::ready_isle)
     pub dry: Vec<Dry>,
     q: i32,           // the index covers the chunks -q .. q - 1 each way
     start: Vec<u32>,  // where each chunk's list begins in `items`
@@ -938,19 +912,30 @@ impl IsleRivers {
         let mut cache = Cache::new(); // its own: nothing of the world's caches changes
         cache.towns.organic = organic;
         cache.air.on = air;
-        let lakes = island_lakes(&s, &mut cache);
         let dry = dry_ground(&s, &mut cache);
-        let g = drain(&s, &lakes, &dry);
-        let tree = courses(&s, &g, &lakes, &dry);
-        let segs = segments(&s, &tree, &lakes);
-        let mut net = IsleRivers { sh: s.sh, island: s.island, organic: organic, air: air, segs: segs, lakes: lakes, dry: dry, q: (s.island as f64 / CELL).ceil() as i32 + 4, start: Vec::new(), items: Vec::new() };
+        let b = Basins::on(&s, &mut cache, &dry);
+        let tree = courses(&s, &b, &dry);
+        let segs = segments(&s, &tree, &b);
+        let mut net = IsleRivers { sh: s.sh, island: s.island, organic: organic, air: air, segs: segs, lakes: b.list, pools: b.pools, fields: cache.air.fixed.clone(), dry: dry, q: (s.island as f64 / CELL).ceil() as i32 + 4, start: Vec::new(), items: Vec::new() };
         net.index();
         net
     }
 
     // The land's height the levels were taken from (the sea: -1).
     pub fn land(&self, seed: &Seed, x: f64, y: f64) -> f64 {
-        height_at(seed, x, y, lake_distance(&self.lakes, x, y))
+        land(seed, x, y)
+    }
+
+    // The lake at the node nearest to (x, y), or NONE.
+    pub fn lake_at(&self, x: f64, y: f64) -> u32 {
+        let i = (x / 100.0 + 0.5).floor() as i32;
+        let j = (y / 100.0 + 0.5).floor() as i32;
+        for q in 0..self.pools.len() {
+            if self.pools[q].has(i, j) {
+                return q as u32;
+            }
+        }
+        NONE
     }
 
     // The chunks (i0, j0, i1, j1, the last two included) that a segment's water or valley can touch.
@@ -998,6 +983,14 @@ impl IsleRivers {
         }
         self.start = count;
         self.items = items;
+    }
+
+    // How far (x, y) is from the water of the nearest river (at most VALLEY).
+    pub fn edge(&self, x: f64, y: f64) -> f64 {
+        match self.at(x, y) {
+            Some(h) => h.dist - h.half,
+            None => VALLEY,
+        }
     }
 
     // Puts into `out`, in ascending order, every segment whose water comes within `reach` of the chunk (cx, cy).

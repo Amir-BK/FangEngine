@@ -38,6 +38,7 @@ pub struct Chunk {
     pub cy: i32,
     pub land: Batch,
     pub hn: [f32; 121], // mesh height of every node, game units
+    pub wn: [f32; 121], // the height of the water's surface at every node: WATER_Y but for the lakes and rivers of the rolling land (World::water)
     pub lift: Vec<u8>,  // how far the road surface stands above the terrain in each 20-unit cell (LIFT_N x LIFT_N), 0 off the roads
     pub obs: Vec<Obstacle>, // what stops a walker or an aeroplane here: houses that reach into the chunk, trees, rocks, the hangar
     pub detail: bool, // built with everything (false: the far variant: simple trees and rocks, asphalt only)
@@ -64,7 +65,7 @@ pub const LIFT_N: usize = 50;
 
 impl Chunk {
     pub fn empty() -> Chunk {
-        Chunk { live: false, cx: 0, cy: 0, land: Batch::new(), hn: [0.0f32; 121], lift: Vec::new(), obs: Vec::new(), detail: true, tris: 0, lots: Vec::new(), open: Vec::new(), inner: false, sheds: 0, ajar: 0, made: 0, stale: false, gcol: Vec::new(), forest: false, air: Vec::new(), keep: Vec::new(), grove: Grove::empty(), lamps: Vec::new() }
+        Chunk { live: false, cx: 0, cy: 0, land: Batch::new(), hn: [0.0f32; 121], wn: [WATER_Y as f32; 121], lift: Vec::new(), obs: Vec::new(), detail: true, tris: 0, lots: Vec::new(), open: Vec::new(), inner: false, sheds: 0, ajar: 0, made: 0, stale: false, gcol: Vec::new(), forest: false, air: Vec::new(), keep: Vec::new(), grove: Grove::empty(), lamps: Vec::new() }
     }
 }
 
@@ -174,8 +175,8 @@ fn water_colour(pal: &Pal, deepness: f64) -> Color {
 // this and draws the shore itself): red the depth of the water over the mesh's own bed (-4 to 44 units; it is below zero on land, and
 // as the quad and the ground share their triangles it is exactly zero where the two cut), green the distance into the lake from its
 // shore (-200 to 800), blue the shallow to deep share of water_colour. All three blend across the triangles.
-fn water_data(ctx: &Ctx, x: f64, y: f64, h: f64) -> Color {
-    let depth = (WATER_Y - h + 4.0) / 48.0;
+fn water_data(ctx: &Ctx, x: f64, y: f64, h: f64, level: f64) -> Color {
+    let depth = (level - h + 4.0) / 48.0;
     let shore = (ctx.depth(x, y) + 200.0) / 1000.0;
     let deep = 0.5 + ctx.deepness(x, y) / 250.0;
     Color::rgb((depth.max(0.0).min(1.0) * 255.0 + 0.5) as u8, (shore.max(0.0).min(1.0) * 255.0 + 0.5) as u8, (smooth(deep.max(0.0).min(1.0)) * 255.0 + 0.5) as u8)
@@ -234,7 +235,9 @@ pub fn build_with(seed: &Seed, cache: &mut Cache, look: &Look, pal: &Pal, cx: i3
         for i in 0..NODES {
             let x = ox + (i as f64) * 100.0;
             let y = oy + (j as f64) * 100.0;
-            ch.hn[j * NODES + i] = (ctx.ground(x, y) + ctx.bed(x, y)) as f32;
+            let h = ctx.ground(x, y) + ctx.bed(x, y);
+            ch.hn[j * NODES + i] = h as f32;
+            ch.wn[j * NODES + i] = ctx.water_node(j * NODES + i, h) as f32;
         }
     }
     let mut b = Batch::new();
@@ -284,16 +287,15 @@ pub fn build_with(seed: &Seed, cache: &mut Cache, look: &Look, pal: &Pal, cx: i3
             let sb = (((h11 - h01) * (h11 - h01) + (h11 - h10) * (h11 - h10)).sqrt()) / 100.0;
             let cb = ground_colour(&ctx, look, pal, ox + ((i as f64) + 0.6667) * 100.0, oy + ((j as f64) + 0.6667) * 100.0, hb, sb, w);
             b.add_tri(v10, v01, v11, cb);
-            // water: a flat quad over every cell with a corner below the surface (the depth test cuts the shore)
-            let lo = h00.min(h10).min(h01).min(h11);
-            if lo < WATER_Y {
-                let wy = WATER_Y;
+            // water: a quad over every cell with a corner below the surface (the depth test cuts the shore), flat but in a river
+            let w4 = [ch.wn[k] as f64, ch.wn[k + NODES] as f64, ch.wn[k + 1] as f64, ch.wn[k + NODES + 1] as f64];
+            if h00 < w4[0] || h01 < w4[1] || h10 < w4[2] || h11 < w4[3] {
                 let x0 = (i as f64) * 100.0;
                 let y0 = (j as f64) * 100.0;
-                let a = b.add_vertex(pt(x0, wy, y0));
-                let c = b.add_vertex(pt(x0, wy, y0 + 100.0));
-                let d = b.add_vertex(pt(x0 + 100.0, wy, y0));
-                let e = b.add_vertex(pt(x0 + 100.0, wy, y0 + 100.0));
+                let a = b.add_vertex(pt(x0, w4[0], y0));
+                let c = b.add_vertex(pt(x0, w4[1], y0 + 100.0));
+                let d = b.add_vertex(pt(x0 + 100.0, w4[2], y0));
+                let e = b.add_vertex(pt(x0 + 100.0, w4[3], y0 + 100.0));
                 b.mat = MAT_WATER;
                 let mut wa = Color::BLACK;
                 let mut wb = Color::BLACK;
@@ -310,7 +312,7 @@ pub fn build_with(seed: &Seed, cache: &mut Cache, look: &Look, pal: &Pal, cx: i3
                         let n = corners[q];
                         if !known[n] {
                             known[n] = true;
-                            wet[n] = water_data(&ctx, ox + ((n % NODES) as f64) * 100.0, oy + ((n / NODES) as f64) * 100.0, ch.hn[n] as f64);
+                            wet[n] = water_data(&ctx, ox + ((n % NODES) as f64) * 100.0, oy + ((n / NODES) as f64) * 100.0, ch.hn[n] as f64, ch.wn[n] as f64);
                         }
                         b.smooth_colors.push(wet[n]);
                         b.smooth_normals.push(Vec3::new(0.0, 1.0, 0.0));

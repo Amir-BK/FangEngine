@@ -7,10 +7,14 @@
 // A hollow that cannot fill to its spill (a bowl ringed by mountains, with towns in it) is drained at its lowest place instead, by a river cut
 // through where it would have spilled, and what lies in it is looked at again (`drain`): so a wide bowl has many lakes, not one.
 // The land and all that is built on it know nothing of these lakes, so nothing goes round in a circle.
+// The grid only says where a lake is. Its level and its shore come from the ground's own nodes (`pool`), 100 units apart: the water is filled in
+// there from the lowest place until it would run out or touch something dry, so it cannot hang over a rim the grid did not see.
+// Towns, airfields, sites and the start are walls to the ways of the water: it goes round them.
 
 use crate::hash::Seed;
 use crate::island;
-use crate::islerivers::{dry_ground, Grid, Heap, CELL};
+use crate::islerivers::{dry_ground, Dry, Grid, Heap, CELL, DRY_CELL, LAKE};
+use crate::noise::vnoise_t;
 use crate::roads::{lattice_of, lot_at, OMT_F, WN};
 use crate::terrain::{altitude_at, Cache, ALTITUDE_REACH};
 
@@ -22,6 +26,11 @@ const LEAST_CELLS: usize = 4; // 3,600 m2
 const LEAST_RAIN: u32 = 90; // cells: 0.08 km2
 const ROUNDS: usize = 4;
 const RAIN_SHARE: u32 = 5; // so many cells of land for a cell of water
+const WALL: f32 = 6000.0; // dry ground stands so much higher to the water's ways
+const PER: i64 = 10; // nodes of the ground (NODE apart) along a cell
+const NODE: f64 = 100.0;
+const SURE: f32 = 150.0; // a node whose four cells lie so far under the level is not looked at
+const CLIMB: f32 = 60.0; // a way out of a hollow: so much height to cut makes a step twice as dear
 
 #[derive(Clone, Copy)]
 pub struct Basin {
@@ -34,13 +43,33 @@ pub struct Basin {
     pub lowered: bool, // for the sake of something dry
 }
 
+// A lake on the ground's nodes: `wet` has a byte for each node of the box from (i0, j0), w x h nodes.
+pub struct Pool {
+    pub level: f64,
+    pub i0: i32,
+    pub j0: i32,
+    pub w: i32,
+    pub h: i32,
+    pub wet: Vec<u8>,
+}
+
+impl Pool {
+    pub fn has(&self, i: i32, j: i32) -> bool {
+        let (a, b) = (i - self.i0, j - self.j0);
+        a >= 0 && b >= 0 && a < self.w && b < self.h && self.wet[(b * self.w + a) as usize] != 0
+    }
+}
+
 pub struct Basins {
     pub g: Grid, // `h` the land, `down` the way out, `rain` what comes through, `order` from the sea inward
+    pub land: Vec<f32>, // the land itself (`g.h` has the walls on it)
+    pub wall: Vec<bool>, // dry ground no water goes through
     pub fill: Vec<f32>, // the level at which water spills there
     pub taken: Vec<bool>,
     pub road: Vec<bool>,
     pub lake: Vec<u32>, // the lake over a cell, or NONE
     pub list: Vec<Basin>,
+    pub pools: Vec<Pool>, // the same lakes on the nodes
     pub hollows: usize,
 }
 
@@ -64,6 +93,12 @@ fn beside(n: usize, k: usize, s: usize) -> usize {
     (b * (n as i64) + a) as usize
 }
 
+// How dear the ground is to a river's way, 0.25 and more: the noise makes it wander.
+fn wander(seed: &Seed, x: f64, y: f64) -> f32 {
+    let w = (2.0 * vnoise_t(seed.sh, 0x7f31, x, y, 6500.0) - 1.0).abs() + 0.5 * (2.0 * vnoise_t(seed.sh, 0x7f32, x, y, 2600.0) - 1.0).abs();
+    (0.25 + 4.0 * w * w) as f32
+}
+
 impl Basins {
     pub fn build(seed: &Seed, organic: bool, air: bool) -> Basins {
         let mut s = *seed;
@@ -71,17 +106,26 @@ impl Basins {
         let mut cache = Cache::new();
         cache.towns.organic = organic;
         cache.air.on = air;
-        let half = ((s.island as f64) / CELL).ceil() as usize + 1;
+        let dry = dry_ground(&s, &mut cache);
+        Basins::on(&s, &mut cache, &dry)
+    }
+
+    // The same for a caller that has the dry ground already (`seed.civic` on, and a cache of its own).
+    pub fn on(seed: &Seed, cache: &mut Cache, dry: &Vec<Dry>) -> Basins {
+        let half = ((seed.island as f64) / CELL).ceil() as usize + 1;
         let n = 2 * half + 1;
-        let g = Grid { n: n, h: vec![0.0f32; n * n], flag: Vec::new(), down: vec![0u32; n * n], rain: vec![0u32; n * n], order: Vec::new() };
-        let mut b = Basins { g: g, fill: vec![1.0e30f32; n * n], taken: vec![false; n * n], road: vec![false; n * n], lake: vec![NONE; n * n], list: Vec::new(), hollows: 0 };
+        let g = Grid { n: n, h: vec![0.0f32; n * n], flag: vec![0u8; n * n], down: vec![0u32; n * n], rain: vec![0u32; n * n], order: Vec::new() };
+        let mut b = Basins { g: g, land: vec![0.0f32; n * n], wall: vec![false; n * n], fill: vec![1.0e30f32; n * n], taken: vec![false; n * n], road: vec![false; n * n], lake: vec![NONE; n * n], list: Vec::new(), pools: Vec::new(), hollows: 0 };
         for k in 0..(n * n) {
             let (x, y) = b.g.at(k);
-            b.g.h[k] = land(&s, x, y) as f32;
+            b.land[k] = land(seed, x, y) as f32;
         }
-        b.settle(&s, &mut cache);
-        b.drain();
-        b.lakes();
+        b.settle(seed, cache, dry);
+        for k in 0..(n * n) {
+            b.g.h[k] = if b.wall[k] && b.land[k] >= 0.0 { b.land[k] + WALL } else { b.land[k] };
+        }
+        b.drain(seed);
+        b.lakes(seed);
         b
     }
 
@@ -172,6 +216,10 @@ impl Basins {
             }
             for s in 0..8 {
                 let o = beside(n, k, s);
+                if self.wall[o] && self.land[o] >= 0.0 && self.land[o] - BESIDE < level {
+                    level = self.land[o] - BESIDE;
+                    lowered = true;
+                }
                 if !seen[o] && self.fill[o] == spill && self.g.h[o] < spill {
                     seen[o] = true;
                     cells.push(o as u32);
@@ -181,11 +229,73 @@ impl Basins {
         (low, level, lowered)
     }
 
+    // The cheapest way for a cut from the hollow's lowest cell `low`, its water at `level`, to a place from which the land falls to the sea below that
+    // level: the cells of it, both ends too.
+    fn way_out(&self, seed: &Seed, low: usize, level: f32, cost: &mut Vec<f32>, from: &mut Vec<u32>) -> Vec<u32> {
+        let n = self.g.n;
+        let mut heap = Heap { v: Vec::new() };
+        let mut touched: Vec<u32> = Vec::new();
+        cost[low] = 0.0;
+        from[low] = low as u32;
+        touched.push(low as u32);
+        heap.push(0.0, low as u32);
+        let mut end = NONE;
+        loop {
+            let (c, k) = match heap.pop() {
+                Some(t) => t,
+                None => break,
+            };
+            let ku = k as usize;
+            if c > cost[ku] {
+                continue;
+            }
+            if self.fill[ku] <= level && ku != low {
+                end = k;
+                break;
+            }
+            for s in 0..8 {
+                let o = beside(n, ku, s);
+                if o == ku || self.wall[o] {
+                    continue;
+                }
+                let up = (self.g.h[o] - level).max(0.0) / CLIMB;
+                let p = self.g.at(o);
+                let to = c + (if s < 4 { 1.0 } else { 1.4142 }) * (0.3 + up * up) * wander(seed, p.0, p.1);
+                if to < cost[o] {
+                    if cost[o] >= 1.0e30 {
+                        touched.push(o as u32);
+                    }
+                    cost[o] = to;
+                    from[o] = k;
+                    heap.push(to, o as u32);
+                }
+            }
+        }
+        let mut way: Vec<u32> = Vec::new();
+        if end != NONE {
+            let mut k = end;
+            loop {
+                way.push(k);
+                if k as usize == low {
+                    break;
+                }
+                k = from[k as usize];
+            }
+            way.reverse();
+        }
+        for q in 0..touched.len() {
+            cost[touched[q] as usize] = 1.0e30;
+        }
+        way
+    }
+
     // The ways of the water and the rain along them.
-    fn drain(&mut self) {
+    fn drain(&mut self, seed: &Seed) {
         let n = self.g.n;
         let mut open: Vec<(u32, f32)> = Vec::new();
         let mut cuts: Vec<Vec<u32>> = Vec::new(); // a round's: cell, the next one, for the ways out of the hollows drained in it
+        let mut cost = vec![1.0e30f32; n * n];
+        let mut from = vec![0u32; n * n];
         for round in 0..ROUNDS {
             self.flood(&open);
             if round + 1 == ROUNDS {
@@ -204,16 +314,14 @@ impl Basins {
                 if !lowered || self.g.down[low] as usize == low {
                     continue;
                 }
+                let way = self.way_out(seed, low, level, &mut cost, &mut from);
+                if way.len() < 2 {
+                    continue;
+                }
                 more.push((low as u32, level));
-                let mut k = low;
-                loop {
-                    let d = self.g.down[k] as usize;
-                    if d == k {
-                        break;
-                    }
-                    cut.push(k as u32);
-                    cut.push(d as u32);
-                    k = d;
+                for w in 0..(way.len() - 1) {
+                    cut.push(way[w]);
+                    cut.push(way[w + 1]);
                 }
             }
             cuts.push(cut);
@@ -265,17 +373,20 @@ impl Basins {
     }
 
     // Marks what has to stay dry.
-    fn settle(&mut self, seed: &Seed, cache: &mut Cache) {
+    fn settle(&mut self, seed: &Seed, cache: &mut Cache, dry: &Vec<Dry>) {
         let n = self.g.n;
-        let dry = dry_ground(seed, cache);
         for q in 0..dry.len() {
             let d = dry[q];
-            let c = self.g.cover(d.x, d.y, d.hx + d.hy + d.r);
+            let c = self.g.cover(d.x, d.y, d.hx + d.hy + d.r + DRY_CELL);
             for j in c.1..(c.3 + 1) {
                 for i in c.0..(c.2 + 1) {
                     let p = self.g.at(j * n + i);
-                    if d.distance(p.0, p.1) < 0.0 {
+                    let far = d.distance(p.0, p.1);
+                    if far < 0.0 {
                         self.taken[j * n + i] = true;
+                    }
+                    if far < DRY_CELL {
+                        self.wall[j * n + i] = true;
                     }
                 }
             }
@@ -306,11 +417,11 @@ impl Basins {
         }
     }
 
-    fn lakes(&mut self) {
+    fn lakes(&mut self, seed: &Seed) {
         let n = self.g.n;
         let mut seen = vec![false; n * n];
         let mut cells: Vec<u32> = Vec::new();
-        let mut wet = vec![NONE; n * n]; // the hollow that last looked at the cell
+        let mut mark = vec![NONE; n * n]; // the hollow a cell is in or beside
         for q in 0..self.g.order.len() {
             let first = self.g.order[q] as usize;
             if seen[first] || self.fill[first] <= self.g.h[first] {
@@ -325,44 +436,142 @@ impl Basins {
             if level - self.g.h[low] < LEAST_DEPTH || rain < LEAST_RAIN {
                 continue;
             }
-            let id = self.list.len() as u32;
-            let mut water: Vec<u32> = Vec::new();
-            water.push(low as u32);
-            wet[low] = first as u32;
-            let mut at = 0;
-            while at < water.len() {
-                let k = water[at] as usize;
-                at += 1;
+            for k in 0..cells.len() {
+                mark[cells[k] as usize] = first as u32;
                 for s in 0..8 {
-                    let o = beside(n, k, s);
-                    if wet[o] != first as u32 && self.g.h[o] < level && self.g.h[o] >= 0.0 {
-                        wet[o] = first as u32;
-                        water.push(o as u32);
-                    }
+                    mark[beside(n, cells[k] as usize, s)] = first as u32;
                 }
             }
-            if water.len() < LEAST_CELLS || rain < RAIN_SHARE * (water.len() as u32) {
+            let (pool, nodes, deep) = match self.pool(seed, &cells, &mark, first as u32, low, level) {
+                Some(p) => p,
+                None => continue,
+            };
+            let water = nodes / ((PER * PER) as usize);
+            if water < LEAST_CELLS || rain < RAIN_SHARE * (water as u32) {
                 continue;
             }
-            for k in 0..water.len() {
-                self.lake[water[k] as usize] = id;
+            let id = self.list.len() as u32;
+            for k in 0..cells.len() {
+                let c = cells[k] as usize;
+                let m = (n / 2) as i64;
+                if pool.has((((c % n) as i64 - m) * PER) as i32, (((c / n) as i64 - m) * PER) as i32) {
+                    self.lake[c] = id;
+                    self.g.flag[c] |= LAKE;
+                }
             }
             let p = self.g.at(low);
-            self.list.push(Basin { x: p.0, y: p.1, level: level as f64, deep: (level - self.g.h[low]) as f64, cells: water.len(), rain: rain, lowered: lowered });
+            self.list.push(Basin { x: p.0, y: p.1, level: pool.level, deep: deep as f64, cells: water, rain: rain, lowered: lowered });
+            self.pools.push(pool);
         }
     }
 
-    // The level of the lake that has water at (x, y), if one does: `h` is the land there.
-    pub fn water_at(&self, x: f64, y: f64, h: f64) -> Option<f64> {
-        let c = self.g.cover(x, y, 0.0);
-        for j in c.1..(c.3 + 1) {
-            for i in c.0..(c.2 + 1) {
-                let id = self.lake[j * self.g.n + i];
-                if id != NONE && h < self.list[id as usize].level {
-                    return Some(self.list[id as usize].level);
+    // Fills a hollow on the ground's nodes from its lowest cell `low`, to `level` at most: the lake, its nodes and its depth. The nodes are taken in
+    // the order in which rising water would reach them; the first that lies outside the hollow is where it runs out, and the first on taken
+    // ground is where it has to stop short.
+    fn pool(&self, seed: &Seed, cells: &Vec<u32>, mark: &Vec<u32>, id: u32, low: usize, level: f32) -> Option<(Pool, usize, f32)> {
+        let n = self.g.n;
+        let (mut a0, mut b0, mut a1, mut b1) = (n, n, 0usize, 0usize);
+        for q in 0..cells.len() {
+            let c = cells[q] as usize;
+            a0 = a0.min(c % n);
+            a1 = a1.max(c % n);
+            b0 = b0.min(c / n);
+            b1 = b1.max(c / n);
+        }
+        a0 = a0.max(2) - 2;
+        b0 = b0.max(2) - 2;
+        a1 = (a1 + 2).min(n - 1);
+        b1 = (b1 + 2).min(n - 1);
+        let w = (a1 - a0) * (PER as usize) + 1;
+        let h = (b1 - b0) * (PER as usize) + 1;
+        let m = (n / 2) as i64;
+        let i0 = (a0 as i64 - m) * PER;
+        let j0 = (b0 as i64 - m) * PER;
+        for go in 0..2 {
+            let mut heap = Heap { v: Vec::new() };
+            let mut seen = vec![0u8; w * h];
+            let mut order: Vec<(f32, u32)> = Vec::new();
+            let start = ((low / n) - b0) * (PER as usize) * w + ((low % n) - a0) * (PER as usize);
+            let mut top = level;
+            let mut bottom = self.land[low];
+            seen[start] = 1;
+            heap.push(self.land[low], start as u32);
+            loop {
+                let (f, k) = match heap.pop() {
+                    Some(t) => t,
+                    None => break,
+                };
+                if f >= top {
+                    break;
+                }
+                let (i, j) = ((k as usize) % w, (k as usize) / w);
+                // the cell nearest to the node
+                let c = (b0 + (j + (PER / 2) as usize) / (PER as usize)).min(n - 1) * n + (a0 + (i + (PER / 2) as usize) / (PER as usize)).min(n - 1);
+                if self.taken[c] || self.wall[c] {
+                    top = f - BESIDE;
+                    break;
+                }
+                if mark[c] != id || i == 0 || j == 0 || i + 1 == w || j + 1 == h {
+                    top = f - UNDER;
+                    break;
+                }
+                order.push((f, k));
+                for s in 0..8 {
+                    let a = (i as i64 + ROUND[s].0) as usize;
+                    let b = (j as i64 + ROUND[s].1) as usize;
+                    let o = b * w + a;
+                    if seen[o] != 0 {
+                        continue;
+                    }
+                    seen[o] = 1;
+                    let c = (b0 + b / (PER as usize)).min(n - 2) * n + (a0 + a / (PER as usize)).min(n - 2);
+                    let four = [c, c + 1, c + n, c + n + 1];
+                    let mut sure = go == 0;
+                    let mut high = -1.0f32;
+                    for q in 0..4 {
+                        sure = sure && !self.taken[four[q]] && !self.wall[four[q]] && mark[four[q]] == id;
+                        high = high.max(self.land[four[q]]);
+                    }
+                    let g = if sure && high < level - SURE {
+                        high
+                    } else {
+                        land(seed, ((i0 + a as i64) as f64) * NODE, ((j0 + b as i64) as f64) * NODE) as f32
+                    };
+                    if g < 0.0 {
+                        continue; // the sea is outside of every hollow
+                    }
+                    bottom = bottom.min(g);
+                    heap.push(g.max(f), o as u32);
                 }
             }
+            if go == 0 && top < level - SURE + 10.0 {
+                continue; // far lower than thought: again, with every node looked at
+            }
+            if top - bottom < LEAST_DEPTH {
+                return None;
+            }
+            let mut wet = vec![0u8; w * h];
+            let mut nodes = 0;
+            for q in 0..order.len() {
+                if order[q].0 < top {
+                    wet[order[q].1 as usize] = 1;
+                    nodes += 1;
+                }
+            }
+            return Some((Pool { level: top as f64, i0: i0 as i32, j0: j0 as i32, w: w as i32, h: h as i32, wet: wet }, nodes, top - bottom));
         }
         None
+    }
+
+    // The lake at the node nearest to (x, y), if there is one.
+    pub fn lake_at(&self, x: f64, y: f64) -> u32 {
+        let i = (x / NODE + 0.5).floor() as i32;
+        let j = (y / NODE + 0.5).floor() as i32;
+        for q in 0..self.pools.len() {
+            if self.pools[q].has(i, j) {
+                return q as u32;
+            }
+        }
+        NONE
     }
 }
