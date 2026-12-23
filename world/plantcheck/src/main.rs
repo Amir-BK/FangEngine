@@ -3,12 +3,12 @@
 //
 // In squares of chunks around open country, woods, two towns, the airfield, a desert, a swamp and a mountain side, with grid and with
 // organic towns: what stops a walker is the same with the look on and off; no plant stands on a road, a kerb, a runway's paving or
-// against a house, nor on a path, a drive or a bed; only reeds stand in water; no plant of the ground is taller than a knee (reeds aside); the same chunk gives the
+// against a house, nor on a path, a drive or a bed; only reeds stand in water; no plant of the ground is taller than a knee (reeds and bushes aside); the same chunk gives the
 // same plants twice; a chunk of the plain look gives none. Prints one line per place, the longest it took to place one chunk's plants
 // (the program does that for two chunks a frame at most) and PASS or FAIL.
 
 use worldlib::chunk::{surf, LIFT_N, WATER_Y};
-use worldlib::groundcover::{self, Plant, FIRST_CROWN, KINDS, REED};
+use worldlib::groundcover::{self, Plant, FIRST_CROWN, KINDS, REED, SHRUB, TURF};
 use worldlib::obstacle::{Obstacle, KIND_BOX, KIND_FENCE, KIND_POLE};
 use worldlib::scatter::on_kept;
 use worldlib::world::World;
@@ -121,7 +121,7 @@ fn main() {
                         if surf(&a.hn, p.x, p.y) < WATER_Y - 1.0 && kind != REED {
                             wrong[3] += 1;
                         }
-                        if kind >= FIRST_CROWN || (kind != REED && p.size > 17) || p.size > 34 {
+                        if kind >= FIRST_CROWN || (kind != REED && kind != SHRUB && p.size > 17) || (kind == TURF && p.size > 14) || p.size > 42 {
                             wrong[4] += 1;
                         }
                     }

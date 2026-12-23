@@ -31,6 +31,7 @@ const vec4 TRUNKS[8] = vec4[8](
     vec4(0.60, 0.40, 0.27, 0.012), vec4(0.40, 0.35, 0.29, 0.020), vec4(0.38, 0.30, 0.24, 0.013), vec4(0.80, 0.78, 0.74, 0.010),
     vec4(0.32, 0.29, 0.25, 0.012), vec4(0.58, 0.59, 0.51, 0.011), vec4(0.0), vec4(0.0));
 const float KM = 1000.0 / 3.0; // renderer units
+const vec2 SWAP = vec2(880.0, 1120.0); // (trees.rs has the same) beyond a place of its own in here a tree has the lighter of the two shapes
 
 // The share of the trees that stand at a distance. Never more than farforest.rs has put into the tiles there (BAND_KM, BAND_KEEP), whose
 // nearest corner is 170 m nearer than the middle a band goes by.
@@ -61,6 +62,11 @@ void forest_tree() {
     float rank = (float(((w & 15u) << 2) | ((w >> 8) & 3u)) + 0.5) / 64.0;
     float kept = forest_kept(away);
     grown *= clamp((kept - rank) / (0.12 * kept), 0.0, 1.0); // the last eighth of those kept are shrinking
+    // each tree changes its shape on its own, not a whole block of them at once
+    bool light = in_color.a > 0.1;
+    if (light != (away > mix(SWAP.x, SWAP.y, fract(in_at.x * 977.0 + in_at.y * 613.0)))) {
+        grown = 0.0;
+    }
     if (grown <= 0.0) {
         gl_Position = vec4(0.0, 0.0, -1.0, 1.0);
         v_normal = vec3(0.0, 1.0, 0.0);

@@ -54,8 +54,10 @@ use std::time::Instant;
 use fang::color::Color;
 use fang::math::{cos, sin, Vec3, PI};
 use fangvk::gpu::{Gpu, MeshId};
-use fangvk::mesh::{TreeInstance, Vertex};
-use worldlib::farforest::{band_for, build_tile, lakes_ready, tile_is_covered, tile_is_within, tile_ready, TreeInst, PLAN_BAND, SPAN_GU, TILE_CHUNKS, TILE_GU};
+use fangvk::mesh::{GroveInstance, TreeInstance, Vertex};
+use worldgen::outposts::{site, Site};
+use worldlib::eztree::VARIANTS;
+use worldlib::farforest::{band_for, build_woods, FarTree, lakes_ready, tile_is_covered, tile_is_within, tile_ready, TreeInst, PLAN_BAND, SPAN_GU, TILE_CHUNKS, TILE_GU, WOODS_BAND};
 use worldlib::farhouses;
 use worldlib::farroads;
 use worldlib::farmap::Layer;
@@ -78,6 +80,10 @@ const SCAN_STEP: f64 = 500.0; // game units the camera moves before the wanted t
 const GROUP: i32 = 4; // the forest's tiles that share a buffer and a draw call: GROUP x GROUP (tree.vert's trees span GROUP * 80 units)
 const GROUP_GU: f64 = (GROUP as f64) * TILE_GU;
 const FAR_MESH_KM: f64 = 3.0; // a block whose nearest point is beyond this is drawn with the light shape
+const SWAP: [f32; 2] = [880.0, 1120.0]; // and the branching trees' change to it one by one from here to here (tree_forest.glsl), renderer units
+const LEAF_KM: f64 = 1.5; // so far the trees beyond the chunks have their leaves (FANG_VK_LEAF_KM)
+const LEAF_MOST_KM: f64 = 2.3; // the tiles list them no farther (farforest.rs: WOODS_BAND)
+const LEAF_WIDE: f32 = 0.30; // the share of that over which they give way to the smooth shape
 
 #[derive(Clone, Copy)]
 struct Tile {
@@ -100,7 +106,16 @@ struct Group {
     gy: i32,
     mesh: Option<MeshId>,
     count: u32,
+    cacti: bool, // has saguaros, which are there at any distance
     dirty: bool, // a tile of it changed: written again at the end of the frame's update
+}
+
+// A branching tree beyond the chunks: its record from the tile's corner, which of the shapes (eztree.rs) it has, and how early it goes.
+#[derive(Clone, Copy)]
+pub struct LeafTree {
+    pub rec: GroveInstance,
+    pub shape: u8,
+    pub rank: f32,
 }
 
 pub struct TreeField {
@@ -110,10 +125,16 @@ pub struct TreeField {
     edits: u32, // World::edits_stamp the tiles have seen
     pub radius: f64, // game units
     roads_radius: f64, // game units: kind 2 builds the ordinary roads of the tiles within this, the airfields only beyond
+    pub sites: Vec<Site>, // kind 1: the outposts of the live tiles (landmarks.rs draws what stands in their yards)
     pub clear_air: bool, // kind 0: leave the spots near an airfield's surfaces free, as the chunks do (on; a tile waits for its airfields)
     reach: i32,      // tiles from the camera's tile that the array has to hold each way
     w: i32,          // the array's width in tiles
     tiles: Vec<Tile>,
+    woods: Vec<Vec<LeafTree>>, // the forest's: the trees themselves of the nearer tiles, by slot (groves.rs draws them)
+    found: Vec<FarTree>,
+    smooth_from: f32, // the smooth shapes of the branching trees begin here (renderer units, 0: anywhere)
+    leaf_end: f32, // renderer units: how far they are drawn, 0 not at all
+    leaf_now: f32, // and how far now: no farther than the nearest tile that has not listed them yet (follow_woods)
     recs: Vec<Vec<TreeInstance>>, // the forest's: a tile's records in its block's frame, by slot
     gw: i32,                      // the width of the array of blocks
     groups: Vec<Group>,
@@ -236,7 +257,11 @@ impl TreeField {
             let far = if forest { forest_shape(3, &[0, 1, 3], false) } else { far_tree_shape() };
             far_verts = far.len() as u32;
             for k in 0..far.len() {
-                v.push(far[k]);
+                let mut q = far[k];
+                if forest {
+                    q.color[3] = 51; // tells the light shape from the near one (tree_forest.glsl)
+                }
+                v.push(q);
             }
             v
         } else if kind == 1 {
@@ -247,6 +272,13 @@ impl TreeField {
         if let Err(e) = gpu.trees_shape(kind, &shape) {
             fail("trees_shape", e);
         }
+        let mut leaf_km = LEAF_KM;
+        if let Ok(v) = std::env::var("FANG_VK_LEAF_KM") {
+            if let Ok(n) = v.trim().parse::<f64>() {
+                leaf_km = n.max(0.0).min(LEAF_MOST_KM);
+            }
+        }
+        let leaf_end = if kind == 0 && game.world.pal.forest { (leaf_km * 1000.0 / 3.0) as f32 } else { 0.0 };
         let radius = km * 1000.0 / 0.03;
         let rkm = roads_km();
         let reach = (radius / TILE_GU).ceil() as i32 + 1;
@@ -260,7 +292,7 @@ impl TreeField {
                 recs.push(Vec::new());
             }
             for _ in 0..(gw * gw) {
-                groups.push(Group { gx: 0, gy: 0, mesh: None, count: 0, dirty: false });
+                groups.push(Group { gx: 0, gy: 0, mesh: None, count: 0, cacti: false, dirty: false });
             }
         }
         let name = if kind == 0 {
@@ -285,10 +317,16 @@ impl TreeField {
             edits: 0,
             radius: radius,
             roads_radius: rkm * 1000.0 / 0.03,
+            sites: Vec::new(),
             clear_air: true,
             reach: reach,
             w: w,
             tiles: vec![blank; (w * w) as usize],
+            woods: vec![Vec::new(); if kind == 0 { (w * w) as usize } else { 0 }],
+            found: Vec::new(),
+            smooth_from: 0.0,
+            leaf_end: leaf_end,
+            leaf_now: 0.0,
             recs: recs,
             gw: gw,
             groups: groups,
@@ -341,15 +379,32 @@ impl TreeField {
             gpu.release_mesh(m);
         }
         if self.tiles[slot].live {
+            if self.kind == 1 {
+                self.leave(self.tiles[slot].tx, self.tiles[slot].ty);
+            }
             self.live_trees -= self.tiles[slot].count as u64;
             self.live_tiles -= 1;
             if self.kind == 0 && self.tiles[slot].count > 0 {
                 self.recs[slot] = Vec::new();
+                self.woods[slot] = Vec::new();
                 let t = self.tiles[slot];
                 self.mark(t.tx, t.ty);
             }
         }
         self.tiles[slot] = Tile { tx: 0, ty: 0, band: -1, live: false, mesh: None, count: 0, shown: 0, drawn: [0, 0], lo: 0, hi: 0 };
+    }
+
+    // Forgets the site of tile (tx, ty).
+    fn leave(&mut self, tx: i32, ty: i32) {
+        let mut k = 0;
+        while k < self.sites.len() {
+            let s = self.sites[k];
+            if (s.x / TILE_GU).floor() as i32 == tx && (s.y / TILE_GU).floor() as i32 == ty {
+                self.sites.swap_remove(k);
+            } else {
+                k += 1;
+            }
+        }
     }
 
     // The block of tile (tx, ty) is to be written again.
@@ -403,7 +458,7 @@ impl TreeField {
                     Err(e) => fail("upload_trees", e),
                 }
             }
-            self.groups[g] = Group { gx: gr.gx, gy: gr.gy, mesh: mesh, count: self.inst.len() as u32, dirty: false };
+            self.groups[g] = Group { gx: gr.gx, gy: gr.gy, mesh: mesh, count: self.inst.len() as u32, cacti: self.inst.iter().any(|i| (i.pos[3] >> 10) & 7 == 7), dirty: false };
         }
         self.dirty.clear();
     }
@@ -443,7 +498,9 @@ impl TreeField {
         let cty = (py / TILE_GU).floor() as i32;
         let (rad, d2) = self.ring_of(game);
         if let Some(e) = edge {
-            gpu.trees_edge(e.end, e.wide, e.shift);
+            let far = self.leaf_edge(&e);
+            gpu.trees_edge(far.end, far.wide, e.shift);
+            self.smooth_from = far.end - far.wide - e.shift.abs();
         }
         // up to where no stand-in of the branching trees is seen, in steps
         self.inner = match edge {
@@ -644,8 +701,12 @@ impl TreeField {
     fn build(&mut self, gpu: &mut Gpu, game: &mut Game, layer: &Layer, slot: usize, tx: i32, ty: i32, band: i32) {
         let seed = game.world.seed;
         if self.kind == 0 {
-            build_tile(&seed, &mut game.world.cache, layer, &game.world.pal, tx, ty, band, game.world.organic, self.clear_air, &mut self.scratch);
+            build_woods(&seed, &mut game.world.cache, layer, &game.world.pal, tx, ty, band, game.world.organic, self.clear_air, &mut self.scratch, &mut self.found);
         } else if self.kind == 1 {
+            self.leave(tx, ty);
+            if let Some(s) = site(&seed, &mut game.world.cache, tx, ty) {
+                self.sites.push(s);
+            }
             farhouses::build_tile(&seed, &mut game.world.cache, layer, &game.world.pal, tx, ty, &mut self.scratch, &mut self.scratch_owners);
         } else {
             farroads::build_tile(&seed, &mut game.world.cache, layer, &game.world.pal, tx, ty, band == 0, &mut self.scratch);
@@ -691,6 +752,21 @@ impl TreeField {
                 r.push(TreeInstance { pos: [x.min(65535.0) as u16, z.min(65535.0) as u16, t.y, t.w], tint: [t.r, t.g, t.b, t.size] });
             }
             self.recs[slot] = r;
+            if self.leaf_end > 0.0 {
+                let mut list: Vec<LeafTree> = Vec::new();
+                for f in self.found.iter() {
+                    let t = &f.tree;
+                    let a = (t.turn as f32) * (6.2831853 / 256.0);
+                    let rec = GroveInstance {
+                        foot: [t.x * 0.01, t.h * 0.01, t.y * 0.01, t.height * 0.01],
+                        form: [cos(a), sin(a), t.spread, 0.0],
+                        leaf: [t.leaf.r, t.leaf.g, t.leaf.b, 255],
+                        bark: [t.bark.r, t.bark.g, t.bark.b, 255],
+                    };
+                    list.push(LeafTree { rec: rec, shape: t.species * (VARIANTS as u8) + t.variant, rank: f.rank });
+                }
+                self.woods[slot] = list;
+            }
             self.mark(tx, ty);
         }
     }
@@ -733,12 +809,60 @@ impl TreeField {
         self.tiles[slot].drawn = drawn;
     }
 
+    // Where the trees with leaves beyond the chunks give way to the smooth shapes: beyond the chunks' own edge `e`, or that edge itself.
+    pub fn leaf_edge(&self, e: &Edge) -> Edge {
+        if self.leaf_now <= e.end {
+            return *e;
+        }
+        Edge { end: self.leaf_now, wide: (LEAF_WIDE * self.leaf_now).min(self.leaf_now - e.end + e.wide), spare: e.spare, shift: e.shift }
+    }
+
+    // How far the leaves reach in the next frame, `dt` seconds of the game after the last (as Edge::follow): a tile that was built for a farther
+    // band and waits to be built again has only the smooth shapes, so they are drawn from there on, at once; back out it goes slowly.
+    pub fn follow_woods(&mut self, game: &Game, dt: f32, fill: bool) {
+        if self.leaf_end <= 0.0 {
+            return;
+        }
+        let side = (TILE_GU * 0.01) as f32;
+        let (px, py) = FarView::camera_xy(game);
+        let (tx, ty) = ((px / TILE_GU).floor() as i32, (py / TILE_GU).floor() as i32);
+        let (x, y) = (((px - (tx as f64) * TILE_GU) * 0.01) as f32, ((py - (ty as f64) * TILE_GU) * 0.01) as f32);
+        let gap = |k: i32, v: f32| ((k as f32) * side - v).max(v - (k as f32) * side - side).max(0.0);
+        let reach = (self.leaf_end / side).ceil() as i32;
+        let mut free = self.leaf_end;
+        for j in -reach..(reach + 1) {
+            for i in -reach..(reach + 1) {
+                let t = self.tiles[(wrap(ty + j, self.w) * self.w + wrap(tx + i, self.w)) as usize];
+                if t.live && t.tx == tx + i && t.ty == ty + j && t.band > WOODS_BAND {
+                    let (a, b) = (gap(i, x), gap(j, y));
+                    free = free.min((a * a + b * b).sqrt());
+                }
+            }
+        }
+        if fill || free <= self.leaf_now {
+            self.leaf_now = free;
+        } else {
+            self.leaf_now = free.min(self.leaf_now + dt.min(0.1) * EDGE_RISE.max(2.4 * (free - self.leaf_now)));
+        }
+    }
+
+    // The trees with leaves of tile (tx, ty), its corner's place in the renderer's space, and the lowest and highest foot there.
+    pub fn wood(&self, game: &Game, tx: i32, ty: i32) -> Option<(&Vec<LeafTree>, Vec3, f32, f32)> {
+        let s = (wrap(ty, self.w) * self.w + wrap(tx, self.w)) as usize;
+        let t = self.tiles[s];
+        if !t.live || t.tx != tx || t.ty != ty || self.woods[s].is_empty() {
+            return None;
+        }
+        let at = Vec3::new((((tx as f64) * TILE_GU - game.ox) * 0.01) as f32, 0.0, (((ty as f64) * TILE_GU - game.oy) * 0.01) as f32);
+        Some((&self.woods[s], at, (t.lo as f32) * 0.01, (t.hi as f32) * 0.01))
+    }
+
     // After the chunks are drawn: the forest's blocks in view, or the tiles of the other kinds, one instanced draw each.
     pub fn draw(&mut self, gpu: &mut Gpu, game: &Game) {
-        let (rad, d2) = self.ring_of(game);
-        let ring = (rad as f32) * RING_SHIFT + (d2 as f32);
+        let ring = self.ring_number(game);
         let mut drawn: u64 = 0;
         let side = (GROUP_GU * 0.01) as f32;
+        let tall = game.world.pal.forest;
         let far = (FAR_MESH_KM * 1000.0 / 3.0) as f32; // renderer units (3 m each)
         for g in 0..self.groups.len() {
             let gr = self.groups[g];
@@ -746,12 +870,28 @@ impl TreeField {
                 let off = Vec3::new((((gr.gx as f64) * GROUP_GU - game.ox) * 0.01) as f32, 0.0, (((gr.gy as f64) * GROUP_GU - game.oy) * 0.01) as f32);
                 let dx = (off.x - game.cam_pos.x).max(game.cam_pos.x - off.x - side).max(0.0);
                 let dz = (off.z - game.cam_pos.z).max(game.cam_pos.z - off.z - side).max(0.0);
-                let light = dx * dx + dz * dz > far * far;
-                let first = if light { self.near_verts } else { 0 };
-                let verts = if light { self.far_verts } else { self.near_verts };
-                if gpu.draw_trees_part(self.kind, m, off, ring, first, verts) {
-                    drawn += gr.count as u64;
-                    self.sum_draws += 1;
+                let near = dx * dx + dz * dz;
+                let mut shapes = [near <= far * far, near > far * far]; // the near one, the light one
+                if tall && gpu.look_on() {
+                    // both where the trees change from the one to the other, and neither where all of them still have leaves
+                    let ex = (off.x - game.cam_pos.x).abs().max((off.x + side - game.cam_pos.x).abs());
+                    let ez = (off.z - game.cam_pos.z).abs().max((off.z + side - game.cam_pos.z).abs());
+                    let end = ex * ex + ez * ez;
+                    if !gr.cacti && self.smooth_from > 0.0 && end < self.smooth_from * self.smooth_from {
+                        continue;
+                    }
+                    shapes = [near < SWAP[1] * SWAP[1], end > SWAP[0] * SWAP[0]];
+                }
+                for light in 0..2 {
+                    if !shapes[light] {
+                        continue;
+                    }
+                    let first = if light == 1 { self.near_verts } else { 0 };
+                    let verts = if light == 1 { self.far_verts } else { self.near_verts };
+                    if gpu.draw_trees_part(self.kind, m, off, ring, first, verts) {
+                        drawn += gr.count as u64;
+                        self.sum_draws += 1;
+                    }
                 }
             }
         }
@@ -785,6 +925,12 @@ impl TreeField {
         } else {
             "roads"
         }
+    }
+
+    // ring_of as one number, as tree.vert takes it.
+    pub fn ring_number(&self, game: &Game) -> f32 {
+        let (rad, d2) = self.ring_of(game);
+        (rad as f32) * RING_SHIFT + (d2 as f32)
     }
 
     // The ring of the kind: the half-width in chunks of the square whose stand-ins are left out, and the squared radius of the disc
@@ -875,13 +1021,19 @@ fn drawn_chunks(game: &Game, tx: i32, ty: i32) -> Drawn {
         for i in 0..SIDE {
             let cx = x0 + i;
             let cy = y0 + j;
-            if (cx - game.ccx).abs() <= rad && (cy - game.ccy).abs() <= rad && game.world.has(cx, cy) {
+            if chunk_drawn(game, cx, cy) {
                 let k = (j * SIDE + i) as usize;
                 bits[k / 64] |= 1u64 << (k % 64);
             }
         }
     }
     bits
+}
+
+// Is chunk (cx, cy) in this frame's draw list?
+pub fn chunk_drawn(game: &Game, cx: i32, cy: i32) -> bool {
+    let rad = game.world.radius;
+    (cx - game.ccx).abs() <= rad && (cy - game.ccy).abs() <= rad && game.world.has(cx, cy)
 }
 
 // The half-width (in chunks) of the largest square round the camera's chunk in which every chunk is built: the view's radius when nothing

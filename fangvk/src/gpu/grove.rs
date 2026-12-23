@@ -98,9 +98,11 @@ impl Gpu {
         self.use_pipeline(BOUND_GROVE);
         // the scenery's push constants, with the fog colour (which look.frag does not read) carrying what grove.vert needs
         let mut pc = self.frame_pc;
+        let at = self.look.wind_at();
+        pc[27] = self.look.wind;
         pc[28] = d.time;
-        pc[29] = self.look.origin[0];
-        pc[30] = self.look.origin[1];
+        pc[29] = at[0];
+        pc[30] = at[1];
         pc[31] = d.blades as f32;
         let bufs: [u64; 2] = [self.meshes[d.shape].buffer, self.grove.buf];
         let offs: [u64; 2] = [self.meshes[d.shape].offset, (d.first as usize * GROVE_INSTANCE_BYTES) as u64];
@@ -121,7 +123,8 @@ impl Gpu {
         if self.grove_ok(d) {
             let at = (d.first as usize * GROVE_INSTANCE_BYTES) as u64;
             let (buffer, offset) = (self.meshes[d.shape].buffer, self.meshes[d.shape].offset);
-            let wind = [d.time, self.look.origin[0], self.look.origin[1], d.blades as f32];
+            let from = self.look.wind_at();
+            let wind = [d.time, from[0], from[1], d.blades as f32];
             self.look_cast_grove(buffer, offset, d.verts, self.grove.buf, at, d.count, wind, map);
         }
     }

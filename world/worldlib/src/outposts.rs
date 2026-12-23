@@ -10,36 +10,16 @@ use crate::obstacle::{Obstacle, KIND_BOX, KIND_POLE};
 use crate::shapes::{disc, link, pt, quad_pts, tri_pts};
 use crate::town::Frame;
 
-// The nuclear station from afar, as boxes that farhouses.rs can record (heights 100, 190 or 280, sides 320 to 800): the middle, the foot,
-// the half width and half depth, the height, and whether it has the turbine hall's red roof. The coolers' boxes are as wide as a
-// square of the same area as the round shell.
-pub const FAR_PLANT: [[f64; 7]; 18] = [
-    [-845.0, -710.0, 0.0, 303.0, 303.0, 280.0, 0.0],
-    [-845.0, -710.0, 280.0, 233.0, 233.0, 280.0, 0.0],
-    [-845.0, -710.0, 560.0, 183.0, 183.0, 280.0, 0.0],
-    [-845.0, -710.0, 840.0, 170.0, 170.0, 280.0, 0.0],
-    [-845.0, -710.0, 1120.0, 178.0, 178.0, 100.0, 0.0],
-    [-15.0, -710.0, 0.0, 303.0, 303.0, 280.0, 0.0],
-    [-15.0, -710.0, 280.0, 233.0, 233.0, 280.0, 0.0],
-    [-15.0, -710.0, 560.0, 183.0, 183.0, 280.0, 0.0],
-    [-15.0, -710.0, 840.0, 170.0, 170.0, 280.0, 0.0],
-    [-15.0, -710.0, 1120.0, 178.0, 178.0, 100.0, 0.0],
-    [790.0, -550.0, 0.0, 295.0, 295.0, 280.0, 0.0],
-    [790.0, -550.0, 280.0, 295.0, 295.0, 280.0, 0.0],
-    [790.0, -550.0, 560.0, 230.0, 230.0, 100.0, 0.0],
-    [790.0, -550.0, 660.0, 160.0, 160.0, 100.0, 0.0],
-    [735.0, 172.0, 0.0, 361.0, 255.0, 280.0, 1.0],
-    [735.0, 172.0, 280.0, 361.0, 255.0, 100.0, 1.0],
-    [735.0, 682.0, 0.0, 361.0, 255.0, 280.0, 1.0],
-    [735.0, 682.0, 280.0, 361.0, 255.0, 100.0, 1.0],
-];
-pub const PLANT_CONCRETE: u32 = 0xb9b4a7;
+const PLANT_CONCRETE: u32 = 0xb9b4a7;
+
+const FINE: f64 = 10.0; // from afar a rod or wire thinner than this (30 cm, under half a pixel there) is left out: it would only glitter
 
 struct Yard {
     s: Site,
     ox: f64,
     oy: f64,
     obs: Vec<Obstacle>,
+    far: bool,
 }
 
 impl Yard {
@@ -64,7 +44,8 @@ impl Yard {
             o.top = self.s.z+hi;
             self.obs.push(o);
         }
-        if self.owns(x,y) {
+        let slim = (w*2.0).min(d*2.0).max((w*2.0).max(d*2.0).min(hi-lo)); // the middle one of its three sizes
+        if self.owns(x,y) && !(self.far && slim < FINE) {
             let fr = Frame { x: self.s.x-self.ox, y: self.s.y-self.oy, fx: 0.0, fy: -1.0 };
             fr.cuboid(b, x-w, x+w, -y-d, -y+d, self.s.z+lo, self.s.z+hi, c);
         }
@@ -233,13 +214,43 @@ impl Yard {
     }
 }
 
+// What of a site stands in one chunk, for a view from afar (its buildings are the distant houses': farhouses.rs).
+pub struct Piece {
+    pub cx: i32,
+    pub cy: i32,
+    pub batch: Batch,
+}
+
+// All of a site as the chunks would draw it, chunk by chunk, so that each piece can be drawn exactly while its chunk is not.
+pub fn pieces(s: Site, pal: &Pal) -> Vec<Piece> {
+    let mut out: Vec<Piece> = Vec::new();
+    let mut obs: Vec<Obstacle> = Vec::new();
+    let mut lift = vec![0u8; LIFT_N * LIFT_N];
+    let at = |v: f64| (v / 1000.0).floor() as i32;
+    let reach = s.half + 1300.0; // every chunk that `lay` does not turn away
+    for cy in at(s.y - reach)..(at(s.y + reach) + 1) {
+        for cx in at(s.x - reach)..(at(s.x + reach) + 1) {
+            let mut b = Batch::new();
+            lay(&mut b, &mut obs, &mut lift, s, pal, cx, cy, true);
+            if b.positions.len() > 0 {
+                out.push(Piece { cx: cx, cy: cy, batch: b });
+            }
+        }
+    }
+    out
+}
+
 pub fn add(b: &mut Batch, obs: &mut Vec<Obstacle>, lift: &mut Vec<u8>, s: Site, pal: &Pal, cx: i32, cy: i32) {
+    lay(b, obs, lift, s, pal, cx, cy, false);
+}
+
+fn lay(b: &mut Batch, obs: &mut Vec<Obstacle>, lift: &mut Vec<u8>, s: Site, pal: &Pal, cx: i32, cy: i32, far: bool) {
     let ox = cx as f64*1000.0;
     let oy = cy as f64*1000.0;
     if (s.x-ox-500.0).abs().max((s.y-oy-500.0).abs()) > s.half+800.0 || s.kind == WATCH {
         return;
     }
-    let mut yard = Yard { s: s, ox: ox, oy: oy, obs: Vec::new() };
+    let mut yard = Yard { s: s, ox: ox, oy: oy, obs: Vec::new(), far: far };
     if s.kind == MEMORIAL {
         crate::memorial::add(b, obs, lift, s, pal, ox, oy);
     } else if s.kind == WATER {

@@ -41,6 +41,30 @@ layout(location = 0) out vec4 out_color;
 
 #ifdef LOOK
 #include "look.glsl"
+layout(set = 1, binding = 0) uniform sampler2DShadow u_shadow;
+
+// The shadow of the trees that stand on this ground beyond the chunks (and of the chunks' own at their edge): the two widest maps, as look.frag's sun_shadow.
+float near_shadow(vec3 pos, vec3 n, float nl) {
+    for (int i = 2; i < 4; i++) {
+        vec3 p = pos + n * (lk.texel[i] * (1.0 + 2.0 * (1.0 - nl)));
+        vec3 s = (lk.cascade[i] * vec4(p, 1.0)).xyz;
+        vec2 e = abs(s.xy - 0.5);
+        float m = max(e.x, e.y);
+        if (m > 0.492 || s.z <= 0.0 || s.z >= 1.0) {
+            continue;
+        }
+        vec2 base = vec2(float(i & 1), float(i >> 1)) * 0.5;
+        float sum = 0.0;
+        for (int y = -1; y <= 1; y++) {
+            for (int x = -1; x <= 1; x++) {
+                sum += textureLod(u_shadow, vec3(base + s.xy * 0.5 + vec2(float(x), float(y)) / 4096.0, s.z), 0.0);
+            }
+        }
+        sum /= 9.0;
+        return i == 3 ? mix(sum, 1.0, smoothstep(0.42, 0.492, m)) : sum;
+    }
+    return 1.0;
+}
 #endif
 
 const int MAX_STEPS = 576;
@@ -649,6 +673,9 @@ void main() {
     // the ground's own pattern as look.frag has it, as far as it shows at this distance, and the same light
     vec3 w = at + (p - o);
     float clouds = lk_cloud_shade(w, light);
+    if (length(p - o) < 700.0) {
+        sh *= near_shadow(p, n, clamp(dot(n, light), 0.0, 1.0));
+    }
 #ifdef LK_TIME
     vec3 bare = wx_ground(lk_ground(lk_linear(col), w.xz, length(p - o) / 700.0), w.xz, length(p - o) / 700.0, n.y);
     vec3 lcol = bare * (lk_sun(light) * (diff * sh * clouds) + lk_ambient(n));

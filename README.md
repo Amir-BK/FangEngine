@@ -457,7 +457,7 @@ biplane stands on the apron: walk up, press `F` to board, and fly.
   every surface has a pattern (boards, bricks, shingles, corrugated tiles, asphalt, grass, bark) worked out
   in the shader from its place in the world, so there are still no texture files. The ground is
   shaded smoothly, and houses get eaves, chimneys, framed windows on all four sides and a porch. Near the camera
-  grass, flowers, ferns, reeds and dry tufts stand on the ground and sway in the wind, the trees have roots, ragged
+  dense grass (`FANG_VK_GRASS=0`: only tufts), flowers, ferns, reeds and dry tufts stand on the ground and sway in the wind, the trees have roots, ragged
   crowns and drooping pine tiers, and bushes grow among them (`world/worldlib/src/groundcover.rs`, `foliage.rs`). With it off every
   frame is exactly what it was, and the software renderer does not have it. Pictures: [a street](docs/top-street.jpg),
   [night](docs/look-night.jpg), [the crowd](docs/look-people.png), [from the air](docs/look-air.jpg), [clouds at sunset](docs/look-clouds.png). To try all of it on Windows:
@@ -484,7 +484,7 @@ biplane stands on the apron: walk up, press `F` to board, and fly.
 - **Weather** (in the richer look; `FANG_WEATHER=auto` or `clear`, `windy`, `rain`, `storm`, `snow`, `blizzard`; the console's `weather WORD`;
   `world/worldgen/src/weather.rs`, `world/worldlib/src/skies.rs`, `world/worldvk/src/weather.rs`, `docs/design/weather.md`): the
   world's own spells, a function of its seed, or one that is held. Rain wets the ground and fills puddles, snow settles and thaws, clouds
-  close, a storm brings lightning (`FANG_REDUCE_FLASHES=1`: a soft glow); above the clouds the sun shines. Rain hides and drowns out the
+  close, a storm brings lightning (`FANG_REDUCE_FLASHES=1`: a soft glow), and grass, bushes and trees bow in its gusts; above the clouds the sun shines. Rain hides and drowns out the
   player in survival. Without the switch every picture is as before.
 - **Distant trees** (`FANG_VK_TREES=1` with `FANG_VK_FAR=1`, off by default; `FANG_VK_TREES_KM`, default
   24, at most 32; `world/worldlib/src/farforest.rs`, `world/worldvk/src/trees.rs`,
@@ -519,6 +519,8 @@ biplane stands on the apron: walk up, press `F` to board, and fly.
   stand-ins live instead of 390,000, about 400 draw calls for the trees). A full 24 km is 31,800
   tiles: at two a frame and 60 frames a second the horizon takes 4.4 minutes to fill, nearest first
   (12 km: 1.1 minutes); in cruise about 94 tiles a second are wanted of the 120 there are.
+- **Real trees and landmarks beyond the chunks** (the same switch, with the richer look): the branching trees keep their leaves and
+  their shadows to 1.5 km (`FANG_VK_LEAF_KM`), and the sites' statue, towers and walls are drawn to 12 km (`world/worldvk/src/landmarks.rs`; `docs/design/forest.md`).
 - **Distant houses** (the same switch, `FANG_VK_TREES=1` with `FANG_VK_FAR=1`, out to 12 km, or to
   `FANG_VK_TREES_KM` up to 16 if that is set; `FANG_VK_HOUSES=0` leaves them out; `world/worldlib/src/farhouses.rs`, the
   same tile bookkeeping in `world/worldvk/src/trees.rs`, the house mode of
