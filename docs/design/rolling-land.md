@@ -30,16 +30,16 @@ the game with the switch on; the lakes and rivers are only on the maps (`riverch
 | Lakes | 133 to 251 | 151 to 196 |
 | Radius of a lake (a disc as large), 10 % to 90 % | 29 to 50 m | 54 to 210 m |
 | Towns | 69 to 116 | 66 to 114 |
-| Lots in the sampled chunks | | 4 to 14 % fewer |
+| Lots in the sampled chunks | | 4 to 15 % fewer |
 | Airfields | 5 to 14 | 4 to 9 |
 
 ## What is not right yet
 
 - **Rivers.** The courses of `islerivers.rs` were laid for lakes at height 0 and may cut 10 m at most: on this land 19 to 39 km of them are
-  left (`islecheck`: "length 50 to 200 km" fails on all six seeds, "no long straight run" on one). The flood's own ways are 145 to 200 km,
+  left (`islecheck`: "length 50 to 200 km" fails on all six seeds, "no long straight run" on one). The flood's own ways are 150 to 209 km,
   but 16 to 29 % of that would be cut deeper than 10 m, and they zigzag along the grid.
-- **Airfields**: too few, and the bank beside a strip is a steep wall (20 m wide, up to 6 m high). Wider banks, then more tolerance.
-- **Lots**: `LOT_SLOPE` empties a few more than before.
+- **Airfields**: too few. A strip may cut or fill 6 m now, over a bank of 20 m, which is steep where it comes to that; wider banks would allow more.
+- **Lots**: `LOT_SLOPE` empties 4 to 15 % more places than before.
 
 ## Slices, one after the other (`terrain.rs` is a hub)
 
