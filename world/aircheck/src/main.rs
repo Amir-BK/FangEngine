@@ -486,6 +486,57 @@ fn check_crash(r: &mut Report) {
     r.check("c0b", f.placed && !f.plane.crashed() && !f.aboard, "F after a crash puts a fresh plane on the apron", &format!("{} m from the parking spot", fx((off.0 * off.0 + off.1 * off.1).sqrt(), 2)));
 }
 
+// With the walk-in houses on the hangar and the tower have rooms and the hangar's door stands open: a plane still does not fly through.
+fn check_open(r: &mut Report) {
+    for k in 0..2 {
+        let mut g = new_game(0);
+        g.enable_houses();
+        g.update(&input(KEY_G));
+        g.update(&input(0));
+        let af = home(fl(&g));
+        let mut air: Vec<Airfield> = Vec::new();
+        let seed = g.world.seed;
+        let wc = &mut g.world.cache;
+        wc.air.near(&seed, &mut wc.towns, &mut wc.lakes, af.cx - 11000.0, af.cy - 11000.0, af.cx + 11000.0, af.cy + 11000.0, &mut air);
+        let h = af.hangar();
+        let t = af.tower(&air).unwrap_or(h);
+        let (c, high, code) = if k == 0 { (af.world(h[0], h[1]), 3.0, worldlib::sites::HANGAR) } else { (af.world(t[0], t[1]), 26.0, worldlib::sites::CONTROL) };
+        for _i in 0..300 {
+            g.update(&input(0));
+        }
+        let mut roomy = false;
+        for i in 0..g.world.slots.len() {
+            for n in 0..g.world.slots[i].open.len() {
+                roomy = roomy || (g.world.slots[i].live && g.world.slots[i].open[n].spec.civic == code);
+            }
+        }
+        {
+            let f = fl_mut(&mut g);
+            let d = af.park_dir();
+            let (tx, tz) = (-(d.0 as f32), -(d.1 as f32));
+            let (px, pz) = f.rebase_at(c.0 - (tx as f64) * 60.0 * GU, c.1 - (tz as f64) * 60.0 * GU);
+            f.plane = flightlib::model::Plane::airborne(Vec3::new(px, (af.alt / GU) as f32 + high, pz), fang::math::atan2(tx, -tz), 40.0);
+            f.board();
+            f.placed = true;
+        }
+        let mut reason = "";
+        let mut before = 0.0;
+        for _i in 0..600 {
+            g.update(&input(0));
+            let f = fl(&g);
+            if f.plane.crashed() {
+                let (x, y, _z) = f.pos_game();
+                let d = af.park_dir();
+                before = ((x - c.0) * d.0 + (y - c.1) * d.1) / GU;
+                reason = f.plane.crash_reason().name();
+                break;
+            }
+        }
+        let front = if k == 0 { 12.0 } else { 6.2 };
+        r.check(if k == 0 { "c0h" } else { "c1h" }, roomy && reason == Crash::Obstacle.name() && before > front - 2.0, if k == 0 { "nor does it fly in at the open door of a hangar with rooms" } else { "nor into the cab of a tower with rooms" }, &format!("{}, {} m before its middle, rooms {}", reason, fx(before as f32, 1), roomy));
+    }
+}
+
 // The control tower: a level flight at its cab, from the runway's side and from 25 m up, is a crash by an obstacle there.
 fn check_tower(r: &mut Report) {
     let mut g = new_game(0);
@@ -1023,6 +1074,7 @@ fn main() {
         check_circuit(&mut r, k);
     }
     check_crash(&mut r);
+    check_open(&mut r);
     check_tower(&mut r);
     for k in 0..KEY_SEEDS {
         check_keys_taxi(&mut r, k);

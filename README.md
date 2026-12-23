@@ -578,6 +578,9 @@ The plans come from ZombieGame's house planner (`worldgen/src/houseplanner.rs`),
 lot and always the same one. `tools/check-walk.sh` walks through 24 houses and checks walls,
 floors and the camera in every frame.
 
+An airfield's control tower (nine flights up to the cab), its hangar and the garden sheds can be walked into
+too (`worldlib/src/sites.rs`).
+
 ## Example: 2D lights (`examples/radiance/`, about 700 lines)
 
 A top-down room with walls, coloured lights and a patch of fog. You move a box around and switch

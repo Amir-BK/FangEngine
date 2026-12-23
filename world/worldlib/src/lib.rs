@@ -53,6 +53,7 @@ pub mod survive_night;
 pub mod survive_sounds;
 pub mod things;
 mod civic;
+pub mod sites;
 mod outposts;
 pub mod town;
 pub mod townprops;
