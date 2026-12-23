@@ -66,6 +66,7 @@ pub struct Once {
     next: u32,
     foot: bool, // which half of the cycle the player's feet are in
     since: f32, // the player's last step
+    swam: bool, // the player was swimming a frame ago
     lived: f64, // Survival::seconds a frame ago
     pub quiet: Vec<(EventKind, &'static str)>, // what happened since the frame before and is not heard, and why
     pub scratch: Vec<Obstacle>, // for World::sight_blocked
@@ -136,7 +137,7 @@ pub fn name_of(kind: EventKind) -> &'static str {
 
 impl Once {
     pub fn new() -> Once {
-        Once { rings: Vec::new(), near: Vec::new(), rng: Rng::new(0x50c4d), next: FIRST_KEY, foot: false, since: 1.0, lived: 0.0, quiet: Vec::new(), scratch: Vec::new() }
+        Once { rings: Vec::new(), near: Vec::new(), rng: Rng::new(0x50c4d), next: FIRST_KEY, foot: false, since: 1.0, swam: false, lived: 0.0, quiet: Vec::new(), scratch: Vec::new() }
     }
 
     // One frame of dt seconds: what is over goes, and what the last step of the game brought begins. Once a frame, or an event is heard twice.
@@ -480,6 +481,11 @@ impl Once {
             return;
         }
         let c = &game.ch;
+        if c.swimming {
+            self.strokes(game);
+            return;
+        }
+        self.swam = false;
         let foot = match c.stride() {
             Some(p) => half(p),
             None => return,
@@ -498,6 +504,39 @@ impl Once {
         };
         let force = if sneaks { 0.15 } else { (0.25 + c.speed / 380.0).min(1.0) };
         self.tread(game, "player", (c.x, c.y, c.z), force, 5.0, c.wading);
+    }
+
+    // One who swims: the splash of going in, and then the arms, twice in each cycle of the clip. All are step.patch with nothing but
+    // its water.
+    fn strokes(&mut self, game: &Game) {
+        let c = &game.ch;
+        let at = (c.x, c.y, game.world.water(c.x, c.y));
+        if !self.swam {
+            self.swam = true;
+            self.since = 0.0;
+            self.water_sound(game, "splash", at, 1.0);
+        }
+        let foot = match c.stroke() {
+            Some(p) => half(p),
+            None => return,
+        };
+        if foot == self.foot || c.limp {
+            return;
+        }
+        self.foot = foot;
+        if self.since < STEP_GAP {
+            return;
+        }
+        self.since = 0.0;
+        let force = if c.speed > 8.0 { (0.15 + c.speed / 150.0).min(0.8) } else { 0.05 };
+        self.water_sound(game, "stroke", at, force);
+    }
+
+    fn water_sound(&mut self, game: &Game, preset: &'static str, at: (f64, f64, f64), force: f32) {
+        let i = self.ring(game, "step", preset, at, 5.0, 1.0);
+        let r = &mut self.rings[i];
+        r.inputs.push(("force", force));
+        r.inputs.push(("water", 1.0));
     }
 
     fn tread(&mut self, game: &Game, preset: &'static str, at: (f64, f64, f64), force: f32, near: f32, wades: bool) {

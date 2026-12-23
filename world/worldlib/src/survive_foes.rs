@@ -18,7 +18,7 @@ use worldgen::terrain::STOREY;
 
 use crate::cardrive::{world_point, HALF_LENGTH, HALF_WIDTH};
 use crate::character::Boom;
-use crate::character::Character;
+use crate::character::{Character, SWIM_IN};
 use crate::doors::DoorAt;
 use crate::housechange::{self, HouseChange};
 use crate::farforest::{in_town, towns_near};
@@ -527,6 +527,69 @@ impl Foes {
         let at = self.record_at(chunk_of(z.x), chunk_of(z.y));
         self.records[at].waiting.push(z);
     }
+}
+
+// The deepest water a foe of a kind goes into: where one swims from, and less for the small, so that their heads stay out.
+fn most_deep(kind: FoeKind) -> f64 {
+    SWIM_IN * foe::def(kind).scale.min(1.0)
+}
+
+// How far under the still surface its feet are held at the most: with the deep sea as deep as it goes (and whoever is thrown in
+// further stands with the head out); without it they are lifted in the shallows as they always were.
+fn under(world: &World, kind: FoeKind) -> f64 {
+    if world.sea {
+        most_deep(kind)
+    } else {
+        25.0
+    }
+}
+
+// With the deep sea, where a step from `from` to `to` may end: not in water one would have to swim in, unless it leads out of it.
+// Where the step is refused, the part of it along one axis is tried if that is most of it, so that they move along the shore.
+// The bool: it was the water that held it.
+fn ashore(world: &World, kind: FoeKind, from: (f64, f64), to: (f64, f64)) -> (f64, f64, bool) {
+    if !world.sea {
+        return (to.0, to.1, false);
+    }
+    let over = world.water_over(to.0, to.1);
+    let most = most_deep(kind);
+    if over <= most {
+        return (to.0, to.1, false);
+    }
+    let was = world.water_over(from.0, from.1);
+    if over < was {
+        return (to.0, to.1, false);
+    }
+    let dx = to.0 - from.0;
+    let dy = to.1 - from.1;
+    let least = 0.4 * (dx * dx + dy * dy).sqrt();
+    let may = |x: f64, y: f64| {
+        let o = world.water_over(x, y);
+        o <= most || o < was
+    };
+    if dx.abs() >= least && may(to.0, from.1) {
+        return (to.0, from.1, true);
+    }
+    if dy.abs() >= least && may(from.0, to.1) {
+        return (from.0, to.1, true);
+    }
+    (from.0, from.1, true)
+}
+
+// The way out of water that is too deep, for one that was thrown in: towards the shallowest of eight places round it.
+fn wade_out(world: &World, x: f64, y: f64, step: f64) -> (f64, f64) {
+    let mut best = world.water_over(x, y);
+    let mut to = (0.0, 0.0);
+    for k in 0..8 {
+        let a = (k as f32) * TWO_PI / 8.0;
+        let (ux, uy) = (cos(a) as f64, sin(a) as f64);
+        let o = world.water_over(x + ux * 200.0, y + uy * 200.0);
+        if o < best {
+            best = o;
+            to = (ux * step, uy * step);
+        }
+    }
+    to
 }
 
 fn chunk_of(v: f64) -> i32 {
@@ -1308,7 +1371,8 @@ impl Survival {
         // the player's own steps
         self.foes.step_t -= dt;
         if p.moving && p.on_foot && !self.dead && self.foes.step_t <= 0.0 {
-            self.foes.noise(p.x, p.y, p.z, senses::footstep_radius(p.sneaking, p.sprinting));
+            let loud = if p.swimming { senses::NOISE_SWIMMING } else { senses::footstep_radius(p.sneaking, p.sprinting) };
+            self.foes.noise(p.x, p.y, p.z, loud);
             self.foes.step_t = senses::STEP_EVERY;
         }
         self.foes_bury(dt);
@@ -1502,7 +1566,7 @@ impl Survival {
             return false;
         }
         if z.inside != INDOORS {
-            z.z = world.footing(z.x, z.y).max(world.water(z.x, z.y) - 25.0);
+            z.z = world.footing(z.x, z.y).max(world.water(z.x, z.y) - under(world, z.kind));
         }
         if !fresh {
             let d = flat(z.x, z.y, self.player.x, self.player.y);
@@ -2000,10 +2064,18 @@ impl Survival {
                 y = prey.y + uy * least;
             }
         }
+        let mut shored = false; // the water is in its way
+        if world.sea && z.act == Move::Free && world.water_over(ox, oy) > most_deep(z.kind) {
+            let out = wade_out(world, ox, oy, z.speed * dt * WADE);
+            x = ox + out.0;
+            y = oy + out.1;
+        }
         if x != z.x || y != z.y {
             world.collide_circle(&mut x, &mut y, r, z.z, &mut self.scratch);
-            z.x = x;
-            z.y = y;
+            let to = ashore(world, z.kind, (ox, oy), (x, y));
+            shored = to.2;
+            z.x = to.0;
+            z.y = to.1;
         }
         if z.act == Move::Lunge {
             z.moved += intended;
@@ -2044,8 +2116,21 @@ impl Survival {
             if !at_door && z.bash.pressed > 0.0 {
                 door::bash(&mut z.bash, false, z.kind, self.foes.age, dt);
             }
+            if shored && !at_door {
+                // what it wants is out in the water: it stands at the shore for a while, then loses interest (seen or not)
+                z.stuck = 0.0;
+                z.idle += dt;
+                if z.idle > GIVE_UP && !z.pack {
+                    if z.mind != Mind::Wander {
+                        z.rest = REST;
+                        z.timer = REST;
+                    }
+                    z.mind = Mind::Idle;
+                    z.sees = false;
+                    z.idle = 0.0;
+                }
+            } else if intended > 0.0 && !wading && !at_door {
             // pressed against something else: step round it, and give up if that leads nowhere
-            if intended > 0.0 && !wading && !at_door {
                 if gone < intended * 0.5 {
                     z.stuck += dt;
                     if z.stuck > STUCK_AFTER {
@@ -2056,8 +2141,9 @@ impl Survival {
                         let mut sx = z.x - my * z.side * 1.5;
                         let mut sy = z.y + mx * z.side * 1.5;
                         world.collide_circle(&mut sx, &mut sy, r, z.z, &mut self.scratch);
-                        z.x = sx;
-                        z.y = sy;
+                        let to = ashore(world, z.kind, (z.x, z.y), (sx, sy));
+                        z.x = to.0;
+                        z.y = to.1;
                     }
                 } else {
                     z.stuck = 0.0;
@@ -2089,7 +2175,7 @@ impl Survival {
         // ---- feet and face
         let mut cycles = 0.0;
         if z.x != ox || z.y != oy {
-            let target = world.stand(z.x, z.y, z.z).max(world.water(z.x, z.y) - 25.0);
+            let target = world.stand(z.x, z.y, z.z).max(world.water(z.x, z.y) - under(world, z.kind));
             z.z += (target - z.z) * (30.0 * dt).min(1.0);
             let pace = flat(ox, oy, z.x, z.y) / dt.max(1.0e-6);
             if pace > 5.0 {
@@ -2247,7 +2333,7 @@ impl Survival {
             if d.awake {
                 z.x = d.x;
                 z.y = d.y;
-                z.z = world.stand(d.x, d.y, d.z).max(world.water(d.x, d.y) - 25.0);
+                z.z = world.stand(d.x, d.y, d.z).max(world.water(d.x, d.y) - under(world, z.kind));
             }
             if z.alive() && z.knock <= foe::GET_UP_SECONDS {
                 if d.awake && d.age < DOWN_MOST {
@@ -2258,7 +2344,7 @@ impl Survival {
                         z.yaw = atan2(-(fx as f32), -(fy as f32));
                     }
                     world.collide_circle(&mut z.x, &mut z.y, wall_radius(z.kind), z.z, &mut self.scratch);
-                    z.z = world.stand(z.x, z.y, z.z).max(world.water(z.x, z.y) - 25.0);
+                    z.z = world.stand(z.x, z.y, z.z).max(world.water(z.x, z.y) - under(world, z.kind));
                     z.standing = true;
                     z.stagger = 0.0;
                     self.foes.dolls[k].begin_rise(z.x, z.y, z.z);
