@@ -412,6 +412,11 @@ impl Backend for VkBackend {
             None => return Ok(None),
         };
         window.poll()?;
+        // Alt+Enter and F11; the frame keeps its size and is drawn to fill the window
+        if window.take_fullscreen_toggle() {
+            let on = !window.fullscreen();
+            window.set_fullscreen(on)?;
+        }
         if window.take_resized() {
             let (w, h) = window.size();
             gpu.note_window_size(w, h);
