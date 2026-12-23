@@ -235,6 +235,18 @@ const LAKE_SIDE: i32 = 32;
 // The shapes of the lakes seen lately (a shape costs a few milliseconds to build and never changes).
 pub struct LakeCache {
     pub s: Vec<LakeShape>,
+    at: Vec<LakeAt>, // the same slots
+}
+
+// Where a region's lake is, without its shape: a few microseconds to find.
+#[derive(Clone, Copy)]
+struct LakeAt {
+    live: bool,
+    sh: u32,
+    island: u32,
+    rx: i32,
+    ry: i32,
+    lake: Option<Lake>,
 }
 
 // The slot of region (rx, ry).
@@ -254,7 +266,20 @@ impl LakeCache {
         for _i in 0..(LAKE_SIDE * LAKE_SIDE) {
             s.push(empty_shape());
         }
-        LakeCache { s: s }
+        let none = LakeAt { live: false, sh: 0, island: 0, rx: 0, ry: 0, lake: None };
+        LakeCache { s: s, at: vec![none; (LAKE_SIDE * LAKE_SIDE) as usize] }
+    }
+
+    // The lake of region (rx, ry), if it has one: where it is and how large.
+    fn lake_at(&mut self, seed: &Seed, rx: i32, ry: i32) -> Option<Lake> {
+        let i = lake_slot(rx, ry);
+        let e = self.at[i];
+        if e.live && e.sh == seed.sh && e.island == seed.island && e.rx == rx && e.ry == ry {
+            return e.lake;
+        }
+        let lake = lake_for_region(seed, rx, ry);
+        self.at[i] = LakeAt { live: true, sh: seed.sh, island: seed.island, rx: rx, ry: ry, lake: lake };
+        lake
     }
 
     pub fn is_cached(&self, seed: &Seed, rx: i32, ry: i32) -> bool {
@@ -274,7 +299,7 @@ impl LakeCache {
         shape.island = seed.island;
         shape.rx = rx;
         shape.ry = ry;
-        if let Some(l) = lake_for_region(seed, rx, ry) {
+        if let Some(l) = self.lake_at(seed, rx, ry) {
             let bayou = biome_weights(seed, l.x, l.y).swamp > 0.5;
             let mut rng = MixRng::region(seed, rx, ry, 0x1a4e);
             let salt = mix(seed.sh, mix(rx as u32, ry as u32));
@@ -299,34 +324,56 @@ pub struct Lakes {
     pub f: [Field; 25],
 }
 
+impl Lakes {
+    pub fn none() -> Lakes {
+        Lakes { n: 0, f: [Field::empty(); 25] }
+    }
+
+    // Adds the lake of a region, shaped now if it is not cached.
+    pub fn add(&mut self, seed: &Seed, cache: &mut LakeCache, region: (i32, i32), rects: &mut Vec<[f64; 4]>) {
+        if self.n >= MAX_LAKES {
+            return;
+        }
+        let s = cache.slot(seed, region.0, region.1);
+        self.f[self.n] = cache.s[s].field;
+        self.n += 1;
+        for q in 0..cache.s[s].rects.len() {
+            rects.push(cache.s[s].rects[q]);
+        }
+    }
+}
+
 pub fn lakes_near(seed: &Seed, cache: &mut LakeCache, cx: i32, cy: i32, rects: &mut Vec<[f64; 4]>) -> Lakes {
-    let mut out = Lakes { n: 0, f: [Field::empty(); 25] };
+    let mut out = Lakes::none();
+    let mut near: Vec<(i32, i32)> = Vec::new();
+    regions_near(seed, cache, cx, cy, &mut near);
+    for k in 0..near.len() {
+        out.add(seed, cache, near[k], rects);
+    }
+    out
+}
+
+// The regions of the lakes near a chunk, without their shapes: for a caller that has not the time for all of them at once, and adds them to
+// its own Lakes one by one (the cache may have lost the first when the last is there).
+pub fn regions_near(seed: &Seed, cache: &mut LakeCache, cx: i32, cy: i32, out: &mut Vec<(i32, i32)>) {
     let rx = ((cx as f64) * CHUNK_F / REGION).floor() as i32;
     let ry = ((cy as f64) * CHUNK_F / REGION).floor() as i32;
     let mx = ((cx as f64) + 0.5) * CHUNK_F;
     let my = ((cy as f64) + 0.5) * CHUNK_F;
     for j in (ry - 2)..(ry + 3) {
         for i in (rx - 2)..(rx + 3) {
-            let s = cache.slot(seed, i, j);
-            if !cache.s[s].has {
-                continue;
-            }
-            let l = cache.s[s].lake;
+            let l = match cache.lake_at(seed, i, j) {
+                Some(l) => l,
+                None => continue,
+            };
             let dx = mx - l.x;
             let dy = my - l.y;
             if (dx * dx + dy * dy).sqrt() - l.r - 710.0 > 8200.0 {
-                continue;
+                continue; // (and its shape, which costs a few milliseconds, is not made for this)
             }
-            if out.n < MAX_LAKES {
-                out.f[out.n] = cache.s[s].field;
-                out.n += 1;
-                for k in 0..cache.s[s].rects.len() {
-                    rects.push(cache.s[s].rects[k]);
-                }
-            }
+            out.push((i, j));
         }
     }
-    out
 }
 
 // The depth of the deepest lake at a point (positive in the water, about minus the distance to the shore outside), -1e9 none.

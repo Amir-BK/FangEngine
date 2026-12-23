@@ -90,15 +90,16 @@ fn off_digest() -> u64 {
     for k in 0..4 {
         let mut w = World::with_max("dead-signal", 6);
         w.set_rich(k % 2 == 1);
-        w.set_organic(k >= 2);
+        if k >= 2 { w.set_small_towns() } else { w.set_organic(false) }
         w.radius = 6;
         w.stream(0, 0, 3, 0);
         h = mix_world(h, &w);
     }
     for k in 0..2 {
         let mut g = Game::with_options(6, true, true, false);
+        g.start_grid_towns();
         if k == 1 {
-            g.start_organic();
+            g.start_small_towns();
         }
         let script: [(u32, u64); 7] = [(60, 0), (200, KEY_UP), (40, KEY_LEFT), (200, KEY_UP), (2, KEY_O), (200, KEY_UP), (120, KEY_RIGHT)];
         let mut items: Vec<HudText> = Vec::new();
@@ -750,8 +751,8 @@ fn quadrant(s: &HouseSpec) -> u8 {
 
 fn new_game(organic: bool, houses: bool) -> Game {
     let mut g = Game::with_options(6, true, true, false);
-    if organic {
-        g.start_organic();
+    if !organic {
+        g.start_grid_towns();
     }
     if houses {
         g.enable_houses();

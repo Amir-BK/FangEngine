@@ -563,6 +563,38 @@ pub fn add_hollow(b: &mut Batch, p: &Piece, at: &Place, pal: &Pal) {
     mesh(b, p, at, pal, true);
 }
 
+// The shut fronts as one board, for a piece too far off for more to show.
+pub fn add_board(b: &mut Batch, p: &Piece, at: &Place, pal: &Pal, light: u8) {
+    if !opens(p.kind) {
+        return;
+    }
+    let was = b.mat;
+    let c = paints(pal, p.house);
+    let (fx, fy) = front_of(p.turn);
+    let (w, d) = if p.turn % 2 == 0 { (p.hx * 2.0, p.hy * 2.0) } else { (p.hy * 2.0, p.hx * 2.0) };
+    let k = Kit { at: *at, x: p.x, y: p.y, fx: fx, fy: fy, z: piece_box(p).z0, w: w, d: d, h: p.height };
+    let (col, mat) = match p.kind {
+        FRIDGE => (c.white, MAT_ENAMEL),
+        COUNTER | SINK => (c.cabinet.scaled(1.07), MAT_PLAIN),
+        TV => (c.wood, MAT_WOOD),
+        _ => (c.wood_light, MAT_WOOD),
+    };
+    let mut list: Vec<Front> = Vec::new();
+    fronts(p.kind, w, p.height, &mut list);
+    let (mut u0, mut u1, mut h0, mut h1) = (w, -w, p.height, 0.0f64);
+    for f in list.iter() {
+        u0 = u0.min(f.u0);
+        u1 = u1.max(f.u1);
+        h0 = h0.min(f.h0);
+        h1 = h1.max(f.h1);
+    }
+    if u1 > u0 {
+        let v = d * 0.5 - 1.4;
+        k.cube(b, mat | light, col, u0, u1, v, v + 0.6, h0, h1);
+    }
+    b.mat = was;
+}
+
 // The fronts of a piece that opens, `open` from 0 (shut) to 1, in the light `light` (MAT_INDOOR, with MAT_LIT in a lit room).
 pub fn add_fronts(b: &mut Batch, p: &Piece, at: &Place, pal: &Pal, open: f64, light: u8) {
     if !opens(p.kind) {

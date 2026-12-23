@@ -129,7 +129,8 @@ fn golden() {
 
 // The parked cars of the chunks within AREA of the spawn, worked out with a cache of its own, in row or reverse order.
 fn parked_area(seed: &str, organic: bool, reverse: bool, out: &mut Vec<Parked>, per_chunk_most: &mut usize) {
-    let s = worldgen::hash::Seed::new(seed);
+    let mut s = worldgen::hash::Seed::new(seed);
+    s.grown = organic; // as the game has them
     let mut cache = Cache::new();
     cache.towns.organic = organic;
     cache.air.on = true;
@@ -176,8 +177,8 @@ fn new_game(organic: bool, rich: bool) -> Game {
         g.world.set_rich(true);
     }
     g.enable_cars();
-    if organic {
-        g.start_organic();
+    if !organic {
+        g.start_grid_towns();
     }
     g
 }

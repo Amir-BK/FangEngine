@@ -8,9 +8,10 @@
 #   they are all built before the commands). Then the same for houses: placed, moved and one of the seed's removed, typed (near and
 #   2 km off, where the stand-ins show it) and by clicks; and undone, the far view is the first one again. And furniture, typed in a
 #   room of a house with the eye in it (placed, by its place and by the look, removed, a floor emptied) and undone, and by clicks
-#   there (a plant put down turned, in another size and look, the dining table moved, a chair removed and brought back). Pictures,
+#   there (a plant put down turned, in another size and look, the dining table moved, a chair removed and brought back). All in the
+#   original's grid towns (FANG_ORGANIC=0), whose places the commands and clicks are; editcheck has the organic ones. Pictures,
 #   logs and the saved files in build/editplay/.
-[ "$1" = "--help" ] && { sed -n '2,11p' "$0"; exit 0; }
+[ "$1" = "--help" ] && { sed -n '2,12p' "$0"; exit 0; }
 cd "$(dirname "$0")/.."
 W=$(pwd -W 2>/dev/null || pwd)
 case "$W" in [A-Za-z]:*) d=$(echo "${W:0:1}" | tr 'A-Z' 'a-z'); W="/mnt/$d${W:2}" ;; esac
@@ -54,7 +55,7 @@ run() {
   local n=$1 script=$2 camera=$3; shift 3
   node bridge/snapshot.mjs --script $D/$script.json --every $AT --out $D/$n.png -- wsl -d rattle -u root -e env \
     VK_ICD_FILENAMES=/opt/mesa-dzn/share/vulkan/icd.d/dzn_icd.x86_64.json LD_LIBRARY_PATH=/usr/lib/wsl/lib \
-    FANG_RELIEF=1 FANG_VK_FAR=1 FANG_VK_TREES=1 FANG_VK_TREES_KM=6 FANG_VK_PREFILL=$FILL FANG_VK_LOOK=1 FANG_CARS=1 FANG_HOUSES=1 FANG_VK_SIZE=1280x720 FANG_VK_START=$camera \
+    FANG_RELIEF=1 FANG_VK_FAR=1 FANG_VK_TREES=1 FANG_VK_TREES_KM=6 FANG_VK_PREFILL=$FILL FANG_VK_LOOK=1 FANG_CARS=1 FANG_HOUSES=1 FANG_ORGANIC=0 FANG_VK_SIZE=1280x720 FANG_VK_START=$camera \
     "$@" "$W/build/worldvk-rustc" > $D/$n.log 2>&1
 }
 echo "[[$FRAMES,0]]" > $D/script.json

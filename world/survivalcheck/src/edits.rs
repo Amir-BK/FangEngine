@@ -26,7 +26,7 @@ use worldlib::town::{self, house_centre, placed_spec, HouseSpec};
 
 use crate::doors::quiet;
 use crate::foes::{find, spawn};
-use crate::harness::{frame, input, new_game, survival, survival_mut, Check, DT};
+use crate::harness::{frame, input, new_grid_game, survival, survival_mut, Check, DT};
 use crate::loot::{open_house, stand_to_take, take, things_of, told};
 
 fn parsed(text: &str) -> Edits {
@@ -200,7 +200,7 @@ fn offered(g: &Game) -> bool {
 }
 
 fn taken_away(c: &mut Check) {
-    let mut g = new_game();
+    let mut g = new_grid_game();
     let s = match home(&mut g) {
         Some(s) => s,
         None => {
@@ -279,7 +279,7 @@ fn open_ground(g: &mut Game, away: f64) -> Option<(f64, f64)> {
 }
 
 fn put_down(c: &mut Check) {
-    let mut g = new_game();
+    let mut g = new_grid_game();
     quiet(&mut g, 0, 400);
     survival_mut(&mut g).foes.list.clear();
     let (x, y) = match open_ground(&mut g, 700.0) {
@@ -352,7 +352,7 @@ fn held(g: &mut Game, frames: u32) {
 
 // A placed house of three storeys, in use, made one of one storey and then turned: the same name, with a smaller plan under it.
 fn made_smaller(c: &mut Check) {
-    let mut g = new_game();
+    let mut g = new_grid_game();
     quiet(&mut g, 0, 400);
     let (x, y) = match open_ground(&mut g, 700.0) {
         Some(v) => v,
@@ -509,7 +509,7 @@ fn told_rolled(rolled: &Vec<Rolled>) -> String {
 // house has on it what it had, and what lay on the removed one is not to be had.
 fn furniture(c: &mut Check, public: bool) {
     let what = if public { "a public building" } else { "a house" };
-    let mut g = new_game();
+    let mut g = new_grid_game();
     let list = candidates(&mut g, public);
     let mut found = None;
     for i in 0..list.len() {
@@ -544,7 +544,7 @@ fn furniture(c: &mut Check, public: bool) {
     let line = format!("remove {} {} {}", edits::FURNITURE[piece.kind as usize], (x * 10.0).round() / 10.0, (y * 10.0).round() / 10.0);
 
     // a new life in the world with the line
-    let mut g = new_game();
+    let mut g = new_grid_game();
     g.set_edits(parsed(&line));
     if public {
         let (x, y) = house_centre(&s);
@@ -607,7 +607,7 @@ fn like(s: &HouseSpec, p: &Piece, by: f64) -> String {
 
 // A new life in the world with the lines, the house at `s` open.
 fn life_with(lines: &str, s: &HouseSpec, public: bool) -> Option<(Game, usize)> {
-    let mut g = new_game();
+    let mut g = new_grid_game();
     g.set_edits(parsed(lines));
     if public {
         let (x, y) = house_centre(s);
@@ -624,7 +624,7 @@ fn life_with(lines: &str, s: &HouseSpec, public: bool) -> Option<(Game, usize)> 
 // Placed furniture has things of its own: other lines neither refill nor empty it, and one with its middle in a wall has them too.
 fn put_in_place(c: &mut Check, public: bool) {
     let what = if public { "a public building" } else { "a house" };
-    let mut g = new_game();
+    let mut g = new_grid_game();
     let list = candidates(&mut g, public);
     let mut found = None;
     for i in 0..list.len() {
@@ -716,7 +716,7 @@ fn put_in_place(c: &mut Check, public: bool) {
 
 // A piece with its middle in a wall belongs to no room: it has things like any other, and nothing is out of range.
 fn in_no_room(c: &mut Check) {
-    let mut g = new_game();
+    let mut g = new_grid_game();
     let list = candidates(&mut g, false);
     for i in 0..list.len() {
         let s = list[i];
@@ -787,7 +787,7 @@ fn gone_line(s: &HouseSpec, p: &Piece) -> String {
 
 // Furniture lines that change while a life goes on (docs/design/edits.md, "Furniture"): the things on the pieces, and what was taken.
 fn changed_while_looting(c: &mut Check) {
-    let mut g = new_game();
+    let mut g = new_grid_game();
     let list = candidates(&mut g, false);
     let mut found = None;
     for i in 0..list.len() {
@@ -874,7 +874,7 @@ fn changed_while_looting(c: &mut Check) {
 // Wardrobes put where zombies stand: in the middle of a room, against walls, in doorways and beside the stair's hole. Nobody stays
 // in one, goes through a wall or a floor, or ends in anything.
 fn put_on_zombies(c: &mut Check) {
-    let mut g = new_game();
+    let mut g = new_grid_game();
     let s = match home(&mut g) {
         Some(s) => s,
         None => {
@@ -997,7 +997,7 @@ fn typed(g: &mut Game, line: &str) -> String {
 
 // No piece that stops walkers rises round the player, typed or by undo; removing is never refused.
 fn not_on_the_player(c: &mut Check) {
-    let mut g = new_game();
+    let mut g = new_grid_game();
     let s = match home(&mut g) {
         Some(s) => s,
         None => {
@@ -1060,7 +1060,7 @@ fn pad_press(g: &mut Game, h: &mut Hands, buttons: u32, rt: f32, lt: f32) {
 // Indoors in edit mode, with a pad: A takes a piece of the rooms' list, X changes its look, LB and RB turn it, RT puts it down and
 // picks one up, LT empties the hand and removes.
 fn by_pad(c: &mut Check) {
-    let mut g = new_game();
+    let mut g = new_grid_game();
     let s = match home(&mut g) {
         Some(s) => s,
         None => return c.line(false, "pad in a room: a house with rooms"),

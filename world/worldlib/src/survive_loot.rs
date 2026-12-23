@@ -48,6 +48,7 @@ const AIM_WIDEN: f64 = 0.015;
 const GRACE: f64 = 0.25; // seconds after E in which the figure may still be coming to a stop
 const DRAW_RANGE: f64 = 1500.0; // things on the ground
 const INDOOR_RANGE: f64 = 800.0; // and in a house, from its middle beyond its reach
+const NEAR_FRONTS: f64 = 500.0; // a shut piece farther off than this (beyond the house's reach) is one board
 const HOUSES_A_STEP: u32 = 2; // so many houses have their things laid out in one step
 
 const ON_GROUND: u8 = 0;
@@ -151,6 +152,7 @@ pub struct Opening {
     at: Place,      // the house, about its lot's place
     light: u8,
     mesh: Batch,    // the fronts as they stand
+    board: Batch,   // and shut, as seen from far off
 }
 
 impl Opening {
@@ -167,6 +169,9 @@ impl Opening {
         let mut b = Batch::new();
         furniture::add_fronts(&mut b, &self.piece, &self.at, pal, self.swing, self.light);
         self.mesh = b;
+        let mut b = Batch::new();
+        furniture::add_board(&mut b, &self.piece, &self.at, pal, self.light);
+        self.board = b;
     }
 
     // The middle of its front, a little before it, as high as a hand goes for it.
@@ -808,7 +813,7 @@ fn openings(h: &HouseWalk, plan: &HousePlan, pieces: &Vec<Piece>) -> Vec<Opening
         let (fx, fy) = front_of(p.turn);
         let light = if nightlights::lit_at(&lit, h, plan, p.floor, a, f) { MAT_INDOOR | MAT_LIT } else { MAT_INDOOR };
         let z = h.floor_z(0) + furniture::piece_box(&p).z0;
-        out.push(Opening { key: piece_key(n, &p), piece: p, cx: cx, cy: cy, z: z, fx: -s.fy * fx + s.fx * fy, fy: s.fx * fx + s.fy * fy, swing: 0.0, at: at, light: light, mesh: Batch::new() });
+        out.push(Opening { key: piece_key(n, &p), piece: p, cx: cx, cy: cy, z: z, fx: -s.fy * fx + s.fx * fy, fy: s.fx * fx + s.fy * fy, swing: 0.0, at: at, light: light, mesh: Batch::new(), board: Batch::new() });
     }
     out
 }
@@ -1570,7 +1575,8 @@ impl Survival {
             // the fronts, farther off than the things: no window shows a piece without them
             let shift = pt(h.ox - ox, 0.0, h.oy - oy);
             for o in h.openings.iter() {
-                append(out, &o.mesh, shift);
+                let plain = o.swing == 0.0 && off > NEAR_FRONTS + h.reach;
+                append(out, if plain { &o.board } else { &o.mesh }, shift);
             }
             if off > far {
                 continue;

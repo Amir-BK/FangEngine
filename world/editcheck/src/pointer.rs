@@ -22,7 +22,7 @@ fn has(s: &str, part: &str) -> bool {
 }
 
 fn game(cars: bool, rich: bool) -> Game {
-    let mut g = Game::new();
+    let mut g = crate::things::grid_game();
     g.world.set_rich(rich);
     if cars {
         g.enable_cars();
@@ -507,7 +507,7 @@ fn settle_holding(g: &mut Game, buttons: u8) {
 
 // In survival, with the bag open, the mode does nothing.
 fn bag(t: &mut Tally) {
-    let mut g = Game::new();
+    let mut g = crate::things::grid_game();
     g.world.set_rich(true);
     g.enable_survival();
     let frame = |g: &mut Game, keys: u64, buttons: u8| {

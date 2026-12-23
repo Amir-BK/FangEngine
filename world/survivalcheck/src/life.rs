@@ -120,6 +120,8 @@ pub fn run(c: &mut Check) {
     c.line(!survival(&g).dead && food < 60.0 && water < 60.0 && ate && drank && survival(&g).needs.food > food && survival(&g).needs.water > water, "by evening it is hungry and thirsty, eats and drinks");
 
     // a shot is heard: a walker that looks the other way, first left alone, then with a real shot
+    let last = survival(&g).bag.slots.len() - 1;
+    survival_mut(&mut g).bag.take(last); // (the houses may have filled it: the rounds need a slot)
     survival_mut(&mut g).command("give", "pistol");
     survival_mut(&mut g).command("give", "ammo9 30");
     let hand = (0..survival(&g).bag.slots.len()).find(|i| survival(&g).bag.slot(*i).map(|s| s.item) == Some(item::PISTOL));

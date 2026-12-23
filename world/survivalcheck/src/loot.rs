@@ -531,6 +531,7 @@ fn house(c: &mut Check) -> Option<Case> {
     c.line(as_left && !again.iter().any(|t| t.id == first.id), "what was taken is still taken, and everything else lies where it lay");
 
     // a full bag: the thing stays
+    survival_mut(&mut g).bag.clear(); // (or rounds would still go onto those of their kind)
     survival_mut(&mut g).bag.add(item::BAT, 40);
     let second = case.second;
     let can = stand_to_take(&mut g, &spec, &second);
@@ -1067,7 +1068,7 @@ fn examine(walk: &HouseWalk, pieces: &Vec<Piece>, pal: &Pal, meshes: &Vec<Batch>
             ty = t.front.1;
         }
         let mut got = false;
-        'all: for r in [14.0, 24.0, 34.0, 44.0, 6.0, 49.0] {
+        'all: for r in [14.0, 18.0, 24.0, 30.0, 34.0, 42.0, 44.0, 6.0, 49.0] {
             for n in 0..24 {
                 let a = (n as f32) * 0.2618;
                 let (x, y) = (tx + (cos(a) as f64) * r, ty + (sin(a) as f64) * r);
