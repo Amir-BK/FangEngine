@@ -39,3 +39,25 @@ cars and obstacles treat a road as they treat a street. Far roads, far forest, f
 
 `roadcheck plan SEED out.png` measures and draws it: no town cut off, no crossing without a junction, no piece in a lake, no road that ends in nothing.
 `roadcheck spots SEED` prints places worth a picture.
+
+## Signs
+
+Only with `Seed::laid()`. `worldgen::signs` lists them once, when the roads are laid (`Cache::signs`, beside the network; a chunk gets its own in
+`Ctx::signs`): where each stands and what it says. `worldlib::roadsigns` and `townsign` draw them, in near chunks.
+
+| Sign | Where | Says |
+|---|---|---|
+| town sign | 300 units before every gate, right-hand shoulder | the name; struck through on the back |
+| signpost | every junction of three or more roads | an arrow plate per road: the nearest town along it, or a landmark's gate if that is nearer (brown), and the distance to the gate in km (tenths below 1). Highways: the nearest town of the first class as a second line |
+| warning | before the gate of a base, prison, laboratory, the station | СТОЙ! ЗАПРЕТНАЯ ЗОНА; the station has the trefoil |
+| kilometre post | each kilometre of highway, on the right going away from the start town | the distance by road from the start town |
+
+"Along a road" never comes back through the junction. The second line is left out where the road is a poor way there (over 1.25 of the shortest and
+0.5 km more). A sign stands off every road, out of water, off lots, runways and compounds and clear of the others; signposts are placed first, on the
+spot whose plates are least among the trees. A compound or gate no road ends at, or with no room beside it, has no sign. Water towers and lookouts are
+not named.
+
+**Afar** (`outposts::far_parts`, drawn by `farhouses`): the water tower, the laboratory's domes, a prison's wall and towers, a base's towers and the sword
+memorial have stand-ins of boxes. A box is at least 320 units wide, so slim things read stouter; the memorial's blade and a base's low fence have none.
+
+`tools/check-signs.sh` checks the placing and drives every arrow to the place it names.

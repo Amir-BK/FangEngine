@@ -185,9 +185,11 @@ impl World {
     fn renew_cache(&mut self) {
         let kept = self.cache.isle.take();
         let laid = self.cache.roads.take();
+        let signs = self.cache.signs.take();
         self.cache = self.fresh_cache();
         self.cache.isle = kept;
         self.cache.roads = laid;
+        self.cache.signs = signs;
         self.cache.ready_isle(&self.seed);
     }
 

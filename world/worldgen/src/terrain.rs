@@ -167,11 +167,12 @@ pub struct Cache {
     pub levels: Vec<[f64; 4]>,
     pub isle: Option<crate::islerivers::IsleRivers>, // the rivers of an island (islerivers.rs), once `ready_isle` has made them
     pub roads: Option<crate::isleroads::IsleRoads>,  // and its roads (isleroads.rs)
+    pub signs: Option<crate::signs::Signs>,          // and what stands beside them (signs.rs)
 }
 
 impl Cache {
     pub fn new() -> Cache {
-        Cache { sites: Vec::new(), given: Vec::new(), districts: Vec::new(), towns: TownCache::new(), lakes: LakeCache::new(), org: OrganicCache::new(), air: AirCache::new(), edits: Edits::none(), levels: Vec::new(), isle: None, roads: None }
+        Cache { sites: Vec::new(), given: Vec::new(), districts: Vec::new(), towns: TownCache::new(), lakes: LakeCache::new(), org: OrganicCache::new(), air: AirCache::new(), edits: Edits::none(), levels: Vec::new(), isle: None, roads: None, signs: None }
     }
 
     // The island's network if it is there and of this world.
@@ -228,11 +229,21 @@ impl Cache {
             if !have {
                 self.roads = Some(crate::isleroads::IsleRoads::lay(seed, r));
                 self.org = OrganicCache::new();
+                self.signs = None;
             }
         }
         if let Some(r) = &self.roads {
             self.air.fixed = r.fields.clone();
             self.org.entries = r.entries.clone();
+            let mut listed = false;
+            if let Some(s) = &self.signs {
+                listed = s.sh == seed.sh && s.island == seed.island;
+            }
+            if let Some(w) = &self.isle {
+                if !listed {
+                    self.signs = Some(crate::signs::Signs::lay(seed, r, w));
+                }
+            }
         }
     }
 }
@@ -257,6 +268,7 @@ pub struct Ctx {
     // organic towns (organic.rs), when the option is on: what lies within reach of this chunk
     pub otowns: Vec<[f64; 3]>,  // centre and radius of every organic town within 10 km of the chunk
     pub opieces: Vec<OPiece>,   // street pieces within 3.5 km of the chunk (the height field needs that far)
+    pub signs: Vec<crate::signs::Sign>, // the road signs that stand in this chunk (signs.rs)
     pub onodes: Vec<ONode>,     // the joints of the pieces near the chunk
     pub ostubs: Vec<OGate>,     // gates of the towns near the chunk
     pub olots: Vec<OLot>,       // lots whose pad can reach the chunk
@@ -519,6 +531,7 @@ impl Ctx {
             road_nodes: [0.0f64; 121],
             otowns: Vec::new(),
             opieces: Vec::new(),
+            signs: Vec::new(),
             onodes: Vec::new(),
             ostubs: Vec::new(),
             olots: Vec::new(),
@@ -539,6 +552,9 @@ impl Ctx {
         }
         if let Some(net) = cache.laid(seed) {
             c.add_laid(net);
+            if let Some(s) = &cache.signs {
+                s.in_chunk(cx, cy, &mut c.signs);
+            }
         }
         if cache.air.on {
             let x0 = (cx as f64) * CHUNK_F;
