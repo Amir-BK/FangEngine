@@ -26,6 +26,7 @@ cat > "$D/stub.sh" <<'EOF'
 # stands in for tape.sh: prints its arguments, then a diverged line; exits with STUB_RC
 printf 'stub:'; for a in "$@"; do printf ' [%s]' "$a"; done; echo
 echo "diverged frame 2 in chunks"
+[ -f "${STUB_EXTRA:-/nonexistent}" ] && cat "$STUB_EXTRA"   # lines the run printed too, for the fail lines of a rattlib report
 exit "${STUB_RC:-0}"
 EOF
 chmod +x "$D/stub.sh"
@@ -137,6 +138,133 @@ out=$(rep check R7 2>&1); rc=$?
 [ "$rc" = 2 ] && [ ! -f "$F/R7/log.txt" ]; ok "check: the same refused, nothing appended" $?
 out=$(rep list 2>&1); rc=$?
 [ "$rc" = 0 ] && contains "$out" "R7  unreadable" && contains "$out" "R6  new"; ok "list: a report with a bad session value is called unreadable, the others are listed" $?
+
+# tape.sh on a rattlib session: a made-up program (BIN) prints fake.out and exits with fake.rc; its arguments are shown
+cat > "$D/fake-prog" <<'EOF'
+#!/bin/bash
+# stands in for a rattlib program: prints its arguments, FANG_REPORT, the file fake.out; writes the --shot file; exits with fake.rc
+h=$(dirname "$0")
+echo "fake: args: $*"; echo "fake: FANG_REPORT=${FANG_REPORT-unset}"
+prev=; for a in "$@"; do [ "$prev" = --shot ] && echo png > "$a"; prev=$a; done
+cat "$h/fake.out"; exit "$(cat "$h/fake.rc")"
+EOF
+chmod +x "$D/fake-prog"
+fake() { printf '%b' "$1" > "$D/fake.out"; echo "${2:-0}" > "$D/fake.rc"; }   # what the program prints (%b escapes) and its status
+tp() { BIN=$D/fake-prog bash "$ROOT/tools/tape.sh" "$@"; }
+ratt() {  # FILE TICKS TAIL: a rattlib session with TICKS ticks, and TAIL as its last line (may be empty)
+  local i=0
+  { echo "# session 1 program=rc-prog size=64x36 commit=0123456789ab changed=no"
+    while [ $i -lt "$2" ]; do echo "tick 0.0$((i + 1))"; i=$((i + 1)); done
+    [ -n "$3" ] && echo "$3"; } > "$1"
+}
+ratt "$D/r3.tape" 3 ""; printf 'same state=1\n# end\n' >> "$D/r3.tape"
+ratt "$D/r3died.tape" 3 "# died frame=2"
+ratt "$D/r3cut.tape" 3 ""
+ratt "$D/r3end.tape" 3 "# end"
+
+fake "done frames=3\nx\033[2Jy\n"; out=$(tp play "$D/r3.tape"); rc=$?
+[ "$rc" = 0 ] && [ "$(tail -n 1 <<< "$out")" = "same frames=3" ] && contains "$out" "fake: args: --run" && noesc "$out" && contains "$out" "x[2Jy" && contains "$out" "played with unknown"; ok "tape.sh play: the same run is same frames=N, exit 0, the escapes cleaned, the note of the build" $?
+fake "done frames=3\nfail frame=2 line=5 same: state x=2\n" 101; out=$(tp play "$D/r3.tape"); rc=$?
+[ "$rc" = 1 ] && [ "$(tail -n 1 <<< "$out")" = different ]; ok "tape.sh play: a fail same line is different, exit 1" $?
+fake "done frames=3\nfail frame=1 check=\"x\"\n"; out=$(tp play "$D/r3end.tape"); rc=$?
+[ "$rc" = 0 ] && [ "$(tail -n 1 <<< "$out")" = "played frames=3" ]; ok "tape.sh play: no same step, a failed check is not a difference: played frames=N, exit 0" $?
+fake "done frames=2\n"; out=$(tp play "$D/r3.tape" --frame 2); rc=$?
+[ "$rc" = 0 ] && [ "$(tail -n 1 <<< "$out")" = "played frames=2" ]; ok "tape.sh play: a same step after the frame played is not counted" $?
+fake "died frame=2\n" 101; out=$(tp play "$D/r3died.tape"); rc=$?
+[ "$rc" = 3 ] && [ "$(tail -n 1 <<< "$out")" = "died in the frame the session did not finish" ]; ok "tape.sh play: died in the frame the session did not finish, exit 3" $?
+fake "died frame=3\n" 101; ratt "$D/r3nul.tape" 3 ""; out=$(tp play "$D/r3nul.tape"); rc=$?
+[ "$rc" = 3 ]; ok "tape.sh play: no end line, died at its last tick: exit 3" $?
+fake "died frame=1\n" 101; out=$(tp play "$D/r3died.tape"); rc=$?
+[ "$rc" = 4 ] && [ "$(tail -n 1 <<< "$out")" = "died elsewhere" ]; ok "tape.sh play: died in another frame, exit 4" $?
+fake "" 1; out=$(tp play "$D/r3end.tape"); rc=$?
+[ "$rc" = 4 ] && [ "$(tail -n 1 <<< "$out")" = "died without saying where" ]; ok "tape.sh play: no done line and no died line, the program's status 1: exit 4" $?
+fake "" 2; out=$(tp play "$D/r3end.tape"); rc=$?
+[ "$rc" = 2 ]; ok "tape.sh play: no done line and the program's status 2: exit 2" $?
+ratt "$D/rshot.tape" 2 ""; printf '  shot p.png\n' >> "$D/rshot.tape"
+fake "done frames=2\n"; out=$(tp play "$D/rshot.tape"); rc=$?
+[ "$rc" = 2 ] && ! contains "$out" "fake: args"; ok "tape.sh play: a shot step refused before the program runs, exit 2" $?
+printf '# session 1 program=../x size=1x1\ntick 0.1\n# end\n' > "$D/badname.tape"
+out=$(tp play "$D/badname.tape"); rc=$?
+[ "$rc" = 2 ] && ! contains "$out" "fake: args"; ok "tape.sh play: a program name like ../x refused, exit 2" $?
+out=$(tp play "$D/r3.tape" --frame 4 2>&1); rc=$?
+[ "$rc" = 2 ] && ! contains "$out" "fake: args" && contains "$out" "only 3 frames"; ok "tape.sh play: --frame beyond the ticks refused, exit 2" $?
+out=$(tp play "$D/r3.tape" --frame x); rc=$?
+[ "$rc" = 2 ]; ok "tape.sh play: --frame that is not a number refused, exit 2" $?
+fake "done frames=2\n"; rm -f "$D/pic-out.png"; out=$(tp play "$D/r3.tape" --frame 2 --picture "$D/pic-out.png" --full); rc=$?
+[ "$rc" = 0 ] && contains "$out" "fake: args: --run" && contains "$out" "--until 2" && contains "$out" "--shot " && [ -s "$D/pic-out.png" ] && contains "$out" "picture "; ok "tape.sh play: --until and --shot passed, the picture moved to its place, --full accepted" $?
+out=$(BIN= bash "$ROOT/tools/tape.sh" play "$D/r3.tape" 2>&1); rc=$?
+[ "$rc" = 2 ] && contains "$out" "build it with"; ok "tape.sh play: no program built, exit 2 and the way to build it" $?
+out=$(FANG_REPORT=1 BIN=$D/fake-prog bash "$ROOT/tools/tape.sh" play "$D/r3.tape" 2>&1)
+contains "$out" "fake: FANG_REPORT=unset"; ok "tape.sh play: the program runs with FANG_REPORT unset" $?
+out=$(tp show "$D/r3.tape"); rc=$?
+[ "$rc" = 0 ] && contains "$out" "session 1 program=rc-prog" && contains "$out" "frames 3" && contains "$out" "ended"; ok "tape.sh show: the header, the frames and ended" $?
+out=$(tp show "$D/r3died.tape"); contains "$out" "died frame=2"; ok "tape.sh show: died frame=N from the last line" $?
+out=$(tp show "$D/r3cut.tape"); contains "$out" "cut off (no end)"; ok "tape.sh show: cut off when there is no end" $?
+printf '# session 1 program=rc-prog\nsame state=1\n# end\n' > "$D/script.tape"; out=$(tp show "$D/script.tape"); contains "$out" "script"; ok "tape.sh show: a script without ticks says script" $?
+printf 'hello\n' > "$D/notape.txt"; out=$(tp show "$D/notape.txt" 2>&1); rc=$?
+[ "$rc" = 2 ] && contains "$out" "not a tape of version 1"; ok "tape.sh: a file that is no tape is still refused by the old check" $?
+
+# trouble with the engine: no session, the files copied; the limits are checked before anything is made
+printf 'fn main() {}\n' > "$D/prog.rs"; printf 'x\n' > "$D/other.rs"
+mkdir -p "$D/dir-a" "$D/dir-b"; printf 'y\n' > "$D/dir-a/prog.rs"; printf 'z\n' > "$D/dir-b/prog.rs"
+head -c 65537 /dev/zero > "$D/big.bin"; head -c 65536 /dev/zero > "$D/ok.bin"
+for i in 1 2 3 4 5; do printf '%s\n' "$i" > "$D/five$i.rs"; done
+out=$(rep trouble --about "the draw call" --file "$D/prog.rs" "the page says $(printf 'bad\033[31m X')" 2>&1); rc=$?
+[ "$rc" = 0 ] && [ "$out" = R8 ] && grep -qx 'kind trouble' "$F/R8/report.txt" && grep -qx 'about the draw call' "$F/R8/report.txt" && grep -q '^build ' "$F/R8/report.txt" && grep -qxF 'text the page says bad[31m X' "$F/R8/report.txt" && noesc "$(cat "$F/R8/report.txt")" && ! grep -q '^session ' "$F/R8/report.txt" && cmp -s "$D/prog.rs" "$F/R8/files/prog.rs"; ok "trouble: R8 with kind, about, build; the text cleaned; the file copied under its name" $?
+out=$(rep trouble --file "$D/big.bin" "too big" 2>&1); rc=$?
+[ "$rc" = 2 ] && [ ! -e "$F/R9" ]; ok "trouble: a file of 65537 bytes refused, nothing made" $?
+out=$(rep trouble --file "$D/ok.bin" "exactly the limit" 2>&1); rc=$?
+[ "$rc" = 0 ] && [ "$out" = R9 ] && cmp -s "$D/ok.bin" "$F/R9/files/ok.bin"; ok "trouble: a file of 65536 bytes is accepted" $?
+out=$(rep trouble --file "$D/five1.rs" --file "$D/five2.rs" --file "$D/five3.rs" --file "$D/five4.rs" --file "$D/five5.rs" "five" 2>&1); rc=$?
+[ "$rc" = 2 ] && [ ! -e "$F/R10" ]; ok "trouble: more than 4 files refused, nothing made" $?
+out=$(rep trouble --file "$D/dir-a/prog.rs" --file "$D/dir-b/prog.rs" "same name" 2>&1); rc=$?
+[ "$rc" = 2 ] && [ ! -e "$F/R10" ]; ok "trouble: two files of the same base name refused, nothing made" $?
+out=$(rep trouble --file "$D/nope.rs" "missing" 2>&1); rc=$?
+[ "$rc" = 2 ] && [ ! -e "$F/R10" ]; ok "trouble: a file that is not there refused, nothing made" $?
+out=$(rep trouble --file "$D/prog.rs" 2>&1); rc=$?
+[ "$rc" = 2 ] && [ ! -e "$F/R10" ]; ok "trouble: no text refused" $?
+out=$(rep trouble "nothing to play with" 2>&1); rc=$?
+[ "$rc" = 0 ] && [ "$out" = R10 ] && ! [ -e "$F/R10/files" ]; ok "trouble: without files, R10 has no files folder" $?
+out=$(rep list); contains "$out" 'R8  new  trouble  "the page says bad[31m X"  (about the draw call)' && contains "$out" 'R10  new  trouble  "nothing to play with"'; ok "list: trouble reports, with their about" $?
+out=$(rep show R8 2>&1); rc=$?
+[ "$rc" = 0 ] && contains "$out" "state: new" && contains "$out" "file: " && contains "$out" "prog.rs" && ! contains "$out" "tape:"; ok "show: the fields, the state, the files; no tape, no picture" $?
+out=$(rep play R8 2>&1); rc=$?
+[ "$rc" = 2 ] && contains "$out" "nothing to play"; ok "play: a trouble report has nothing to play, exit 2" $?
+out=$(rep check R8 2>&1); rc=$?
+[ "$rc" = 2 ] && [ ! -f "$F/R8/log.txt" ]; ok "check: the same, nothing logged" $?
+out=$(FANG_OWNER=1 rep approve R8 "looks right" 2>&1); rc=$?
+out=$(rep fixed R8 --commit abc1234 "the fix" 2>&1); rc=$?
+[ "$rc" = 0 ] && contains "$(rep list)" 'R8  fixed  trouble'; ok "approve and fixed work on a trouble report as on the others" $?
+
+# rattlib sessions and reports: a session's crash, new on it, a fail line that comes again or not, again twice
+mkdir -p "$F/sessions/S5" "$F/sessions/S6" "$F/sessions/S7"
+ratt "$F/sessions/S5/tape" 3 ""; touch -d '10 minutes ago' "$F/sessions/S5/tape"
+ratt "$F/sessions/S6/tape" 2 "# end"; touch -d '10 minutes ago' "$F/sessions/S6/tape"
+printf '# session 1 program=rc-prog commit=0123456789ab changed=no\nsame state=1\n# end\n' > "$F/sessions/S7/tape"
+out=$(rep list); contains "$out" "S5  crashed?  rc-prog  frames=3  (play it: bash tools/report.sh crash S5)" && ! contains "$out" "S6  crashed?"; ok "list: a crashed rattlib session with its program and frames; an ended one not listed" $?
+out=$(rep new S5 2 "ball leaves the floor" 2>&1); rc=$?; n=$out
+[ "$rc" = 0 ] && grep -qx 'session S5' "$F/$n/report.txt" && grep -qx 'frame 2' "$F/$n/report.txt" && grep -qx 'program rc-prog' "$F/$n/report.txt" && grep -qx 'build commit=0123456789ab changed=no' "$F/$n/report.txt"; ok "new: a rattlib session, the frame up to its ticks, program and build in the report" $?
+out=$(rep new S5 4 "too far" 2>&1); rc=$?
+[ "$rc" = 2 ] && contains "$out" "1 to 3"; ok "new: a frame past the ticks of a rattlib session refused" $?
+out=$(rep new S7 9 "a script with no ticks" 2>&1); rc=$?
+[ "$rc" = 0 ]; ok "new: a script without ticks takes any frame from 1 on" $?
+ratt "$D/rt.tape" 2 ""; out=$(rep new "$D/rt.tape" 1 "from a rattlib file" 2>&1); rc=$?
+[ "$rc" = 0 ] && grep -qx 'session S8' "$F/$out/report.txt" && [ -f "$F/sessions/S8/tape" ]; ok "new: a rattlib tape file copied into a new session" $?
+printf '# session 1 size=1x1\ntick 0.1\n' > "$D/noprog.tape"; out=$(rep new "$D/noprog.tape" 1 "no program" 2>&1); rc=$?
+[ "$rc" = 2 ]; ok "new: a rattlib session that names no program refused" $?
+
+mkdir -p "$F/R20"; printf '%s\n' "report 1" "text ball leaves the floor" "session S5" "frame 2" "program rc-prog" "build commit=0123456789ab changed=no" 'fail frame=2 check="the ball stays on the floor"' > "$F/R20/report.txt"
+printf 'tick 2: ball at 3,4\n' > "$F/R20/look.txt"
+printf '%s\n' 'fail frame=2 check="the ball stays on the floor"' > "$D/extra-fail.txt"
+out=$(STUB_RC=0 STUB_EXTRA="$D/extra-fail.txt" rep check R20 2>&1); [ "$(tail -n 1 "$F/R20/log.txt")" = "reproduced machine same frames=2" ]; ok "check: a rattlib fail line that comes again: reproduced" $?
+out=$(STUB_RC=0 rep check R20 2>&1); [ "$(tail -n 1 "$F/R20/log.txt")" = "not-reproduced machine the check holds now" ]; ok "check: a fail line that does not come again: not-reproduced, the check holds now" $?
+out=$(STUB_RC=1 STUB_EXTRA="$D/extra-fail.txt" rep check R20 2>&1); [ "$(tail -n 1 "$F/R20/log.txt")" = "not-reproduced machine diverged frame 2 in chunks; the check fails again" ]; ok "check: a run that differs and still fails the check says so" $?
+out=$(STUB_RC=1 rep check R20 2>&1); [ "$(tail -n 1 "$F/R20/log.txt")" = "not-reproduced machine diverged frame 2 in chunks; the check holds" ]; ok "check: a run that differs and no longer fails says the check holds" $?
+out=$(rep show R20 2>&1); printf '%s\n' "$out" | grep -qxF '  tick 2: ball at 3,4' && contains "$out" "look:"; ok "show: the look indented after look:" $?
+
+mkdir -p "$F/R21"; printf '%s\n' "report 1" "text again and again" "session S5" "frame 2" > "$F/R21/report.txt"
+printf 'note machine again S5 frame=2\nnote machine again S5 frame=2\n' > "$F/R21/log.txt"
+out=$(rep list); contains "$out" "R21  new again x2  S5 frame 2"; ok "list: again x2 after the state, from the machine's lines in the log" $?
 
 # the report itself never changes; the commands and their usage
 [ "$(cksum < "$F/R1/report.txt")" = "$cksum1" ]; ok "report.txt of R1 unchanged by all of it" $?

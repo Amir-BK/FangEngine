@@ -1,16 +1,17 @@
 #!/bin/bash
-# Reads, replays and tracks the reports filed from inside the game (docs/design/feedback.md, step 2). The folder is $FANG_REPORTS, else
+# Reads, replays and tracks the reports filed from inside the game (docs/design/feedback.md, steps 2 and 3). The folder is $FANG_REPORTS, else
 # FangReports in the user's home. The owner's decisions (approve, decline, seen) need FANG_OWNER=1, which an agent never sets by itself.
 # Usage (Git Bash or Linux; ID is R3, r3 or 3):
 #   bash tools/report.sh list [--all]                       one line a report, newest last; then the crashed sessions
-#   bash tools/report.sh show ID                            the report, its state and log, the picture and the tape
+#   bash tools/report.sh show ID                            the report, its state and log, the look, the picture and the tape
 #   bash tools/report.sh play ID [--frame N] [--picture OUT.png] [--full]   plays the tape to the report's frame
 #   bash tools/report.sh check ID                           plays to the frame; logs reproduced or not-reproduced (machine)
 #   bash tools/report.sh crash S12                          plays a session's tape to its end; 3: it died in the same frame again
 #   bash tools/report.sh note ID TEXT...                    a line of text, no state
 #   bash tools/report.sh fixed ID --commit SHA [NOTE...]    only from the state approved
 #   bash tools/report.sh approve|decline|seen ID [NOTE]     the owner's decisions (FANG_OWNER=1)
-#   bash tools/report.sh new SESSION_OR_TAPE FRAME TEXT...  files a report on a session (S12) or on a tape file
+#   bash tools/report.sh new SESSION_OR_TAPE FRAME TEXT...  files a report on a session (S12, worldvk or rattlib) or on a tape file
+#   bash tools/report.sh trouble [--about WHAT] [--file PATH]... TEXT...   files trouble with the engine: no session, up to 4 files of 64 KB
 #   bash tools/report.sh folder                             prints the folder
 # Exit: 0 done; 1 refused; 2 cannot run (bad use or a bad value). play, check and crash pass tape.sh's status on.
 [ "${1:-}" = --help ] && { sed -n '2,/^# Exit/p' "$0"; exit 0; }
@@ -36,11 +37,23 @@ load() {  # N and D: the report named by $1
   [ -f "$D/report.txt" ] || die "no report R$N in $F"
 }
 field() { sed -n "s/^$1 //p" "$D/report.txt" | head -n 1 | tr -d '\r'; }
-fields() {  # SESSION and FRAME of the report, checked before anything uses them
+is_rattlib() {  # the file $1 is a rattlib session: its first line starts "# session 1 "
+  case $(head -n 1 "$1" | tr -d '\r') in "# session 1 "*) return 0 ;; *) return 1 ;; esac
+}
+rattlib_program() {  # the program=NAME of rattlib session $1, if it names one that can be run
+  local h p; h=$(head -n 1 "$1" | tr -d '\r')
+  [[ $h =~ (^|[[:space:]])program=([^[:space:]]*) ]] || return 0
+  p=${BASH_REMATCH[2]}   # kept before the next match overwrites BASH_REMATCH
+  [[ $p =~ ^[A-Za-z0-9_-]+$ ]] && echo "$p"
+  return 0
+}
+fields() {  # SESSION and FRAME of the report, checked before anything uses them; a trouble report has neither
   SESSION=$(field session); FRAME=$(field frame)
+  [ "$(field kind)" = trouble ] && return 0
   [[ $SESSION =~ ^S[0-9]+$ ]] || die "R$N: bad session value"
   [[ $FRAME =~ ^[0-9]+$ ]] || die "R$N: bad frame value"
 }
+playable() { [ "$(field kind)" = trouble ] && die "R$N is a trouble report: there is no session, so nothing to play"; return 0; }
 state() {  # STATE: the state on the last line of log.txt that has one
   local l w; STATE=new
   [ -f "$D/log.txt" ] || return 0
@@ -48,6 +61,22 @@ state() {  # STATE: the state on the last line of log.txt that has one
     w=${l%% *}
     case $w in reproduced|not-reproduced|approved|declined|fixed|seen) STATE=$w ;; esac
   done < "$D/log.txt"
+}
+again() {  # " again xN" when the log has N lines of the machine meeting the same failure again, else nothing
+  local n=0
+  [ -f "$D/log.txt" ] && n=$(grep -c '^note machine again ' "$D/log.txt")
+  [ "${n:-0}" -gt 0 ] && printf ' again x%s' "$n"
+  return 0
+}
+fail_lines() {  # the fail lines of the report at the frame of its first one, one a line, as the run printed them
+  local l f1=
+  while IFS= read -r l; do
+    l=${l%$'\r'}
+    [[ $l =~ ^fail\ frame=([0-9]+)\  ]] || continue
+    [ -n "$f1" ] || f1=${BASH_REMATCH[1]}
+    [ "${BASH_REMATCH[1]}" = "$f1" ] && printf '%s\n' "$l"
+  done < "$D/report.txt"
+  return 0
 }
 tape_of() {  # TAPEF: the tape of session $1
   [[ $1 =~ ^S[0-9]+$ ]] || die "bad session value"
@@ -73,7 +102,7 @@ take() {  # makes $1/$2<n> with the next free number (plain mkdir); NUM is n
 }
 
 cmd_list() {
-  local all= n c=0 s t frames
+  local all= n c=0 s t frames p pl ab
   [ "${1:-}" = --all ] && all=1
   [ -d "$F" ] || { say "no reports: no folder $F"; return 0; }
   for n in $(for d in "$F"/R[0-9]*/; do b=${d%/}; b=${b##*/}; [ -f "$d/report.txt" ] && echo "${b#R}"; done | sort -n); do
@@ -81,13 +110,26 @@ cmd_list() {
     sound || { say "R$N  unreadable (no proper session or frame)"; c=$((c + 1)); continue; }   # one bad report hides no other
     fields; state
     if [ -z "$all" ] && [ "$STATE" = declined -o "$STATE" = seen ]; then continue; fi
-    printf 'R%s  %s  %s frame %s  "%s"\n' "$N" "$STATE" "$SESSION" "$FRAME" "$(field text)" | out
+    if [ "$(field kind)" = trouble ]; then
+      ab=$(field about); [ -n "$ab" ] && ab="  (about $ab)"
+      printf 'R%s  %s%s  trouble  "%s"%s\n' "$N" "$STATE" "$(again)" "$(field text)" "$ab" | out
+    else
+      printf 'R%s  %s%s  %s frame %s  "%s"\n' "$N" "$STATE" "$(again)" "$SESSION" "$FRAME" "$(field text)" | out
+    fi
     c=$((c + 1))
   done
   for t in "$F"/sessions/S[0-9]*/tape; do   # crashed: no end line, and not written in the last minute
     [ -f "$t" ] || continue
     s=${t%/tape}; s=${s##*/}
     [[ $s =~ ^S[0-9]+$ ]] || continue
+    if is_rattlib "$t"; then
+      [ "$(tail -n 1 "$t" | tr -d '\r')" = "# end" ] && continue
+      [ -n "$(find "$t" -mmin -1)" ] && continue
+      p=$(rattlib_program "$t"); pl=; [ -n "$p" ] && pl="$p  "
+      frames=$(grep -cE '^tick([[:space:]]|$)' "$t")
+      printf '%s  crashed?  %sframes=%s  (play it: bash tools/report.sh crash %s)\n' "$s" "$pl" "$frames" "$s" | out
+      c=$((c + 1)); continue
+    fi
     [ "$(tail -n 1 "$t" | tr -d '\r' | cut -c1-4)" = "end " ] && continue
     [ -n "$(find "$t" -mmin -1)" ] && continue
     frames=$(grep -c '^f' "$t")
@@ -99,7 +141,7 @@ cmd_list() {
 }
 
 cmd_show() {
-  local l
+  local l x n
   load "$1"; fields; state
   while IFS= read -r l; do
     l=${l%$'\r'}
@@ -107,6 +149,12 @@ cmd_show() {
   done < "$D/report.txt" | out
   say "state: $STATE"
   if [ -f "$D/log.txt" ]; then say "log:"; out < "$D/log.txt"; else say "log: none"; fi
+  if [ -f "$D/look.txt" ]; then say "look:"; sed 's/^/  /' "$D/look.txt" | out; fi
+  if [ "$(field kind)" = trouble ]; then   # no tape and no picture: the files it came with
+    n=0; for x in "$D"/files/*; do [ -f "$x" ] || continue; n=$((n + 1)); say "file: $(own "$x")"; done
+    [ $n = 0 ] && say "files: none"
+    return 0
+  fi
   if [ ! -s "$D/picture.png" ] && [ -f "$D/picture.ppm" ]; then
     node "$(own "$ROOT/bridge/ppm2png.mjs")" "$(own "$D/picture.ppm")" "$(own "$D/part.png")" > /dev/null 2>&1 && mv "$D/part.png" "$D/picture.png" || say "picture: could not make the png (node?)"
   fi
@@ -116,7 +164,7 @@ cmd_show() {
 
 cmd_play() {
   local frame pic= full= args
-  load "$1"; shift; fields; frame=$FRAME
+  load "$1"; shift; fields; playable; frame=$FRAME
   while [ $# -gt 0 ]; do
     case $1 in
       --frame|--picture) [ $# -ge 2 ] || die "$1 needs a value"
@@ -134,15 +182,21 @@ cmd_play() {
   [ -n "$full" ] && args+=(--full)
   run "${args[@]}"; exit $RC
 }
-sound() { [[ $(field session) =~ ^S[0-9]+$ ]] && [[ $(field frame) =~ ^[0-9]+$ ]]; }
+sound() { [ "$(field kind)" = trouble ] && return 0; [[ $(field session) =~ ^S[0-9]+$ ]] && [[ $(field frame) =~ ^[0-9]+$ ]]; }
 
 cmd_check() {
-  local line d
-  load "$1"; fields; tape_of "$SESSION"
+  local line d fl x printed miss=
+  load "$1"; fields; playable; tape_of "$SESSION"
   run play "$TAPEF" --frame "$FRAME"
+  # a rattlib report: its fail lines must come again, as the run printed them
+  fl=$(fail_lines); printed=$(printf '%s\n' "$RUN_OUT" | tr -d '\r')
+  if [ -n "$fl" ]; then
+    while IFS= read -r x; do grep -qxF -- "$x" <<< "$printed" || miss=1; done <<< "$fl"
+  fi
   case $RC in
-    0) line="reproduced machine same frames=$FRAME" ;;
-    1) d=$(grep -m 1 -o 'diverged.*' <<< "$RUN_OUT"); line="not-reproduced machine ${d:-diverged}" ;;
+    0) if [ -n "$miss" ]; then line="not-reproduced machine the check holds now"; else line="reproduced machine same frames=$FRAME"; fi ;;
+    1) d=$(grep -m 1 -o 'diverged.*' <<< "$RUN_OUT"); line="not-reproduced machine ${d:-diverged}"
+       if [ -n "$fl" ]; then if [ -n "$miss" ]; then line="$line; the check holds"; else line="$line; the check fails again"; fi; fi ;;
     4) line="not-reproduced machine the replay died before frame $FRAME" ;;
     *) exit $RC ;;
   esac
@@ -186,20 +240,68 @@ cmd_mark() {  # approve, decline, seen: the owner's
 }
 
 cmd_new() {
-  local src=$1 frame=$2 text build tape n
+  local src=$1 frame=$2 text build tape n max prog h extra
   [ $# -ge 3 ] || die "usage: new SESSION_OR_TAPE FRAME TEXT..."
   shift 2; text=$(clean "$*"); [ -n "$text" ] || die "new: the text is empty"
   if [[ $src =~ ^S[0-9]+$ ]]; then tape_of "$src"; tape=$TAPEF
   elif [ -f "$src" ]; then
-    [ "$(head -n 1 "$src" | tr -d '\r')" = "tape 1" ] || die "not a tape of version 1: $src"; tape=$src
+    if ! is_rattlib "$src" && [ "$(head -n 1 "$src" | tr -d '\r')" != "tape 1" ]; then die "not a tape of version 1 or a rattlib session: $src"; fi
+    tape=$src
   else die "not a session (S12) or a tape file: $src"; fi
-  n=$(grep -c '^f' "$tape")
-  [[ $frame =~ ^[0-9]+$ ]] && [ "$frame" -ge 1 ] && [ "$frame" -le "$n" ] || die "frame $frame: 1 to $n on this tape"
+  if is_rattlib "$tape"; then
+    # a script: its frames are its tick lines; without any, any frame from 1 on
+    n=$(grep -cE '^tick([[:space:]]|$)' "$tape"); max=$n; [ "$n" = 0 ] && max=
+    prog=$(rattlib_program "$tape"); [ -n "$prog" ] || die "new: the session names no program (program=NAME)"
+    [[ $frame =~ ^[0-9]+$ ]] && [ "$frame" -ge 1 ] && { [ -z "$max" ] || [ "$frame" -le "$max" ]; } || die "frame $frame: 1 to ${max:-any} on this tape"
+  else
+    n=$(grep -c '^f' "$tape")
+    [[ $frame =~ ^[0-9]+$ ]] && [ "$frame" -ge 1 ] && [ "$frame" -le "$n" ] || die "frame $frame: 1 to $n on this tape"
+  fi
   if [[ $src =~ ^S[0-9]+$ ]]; then SESSION=$src
   else take "$F/sessions" S; SESSION=S$NUM; cp "$tape" "$F/sessions/$SESSION/tape" || die "cannot copy the tape"; tape=$F/sessions/$SESSION/tape; fi
-  build=$(clean "$(sed -n 's/^build //p;/^go$/q' "$tape" | head -n 1 | tr -d '\r')")
+  if is_rattlib "$tape"; then
+    h=$(head -n 1 "$tape" | tr -d '\r'); build=
+    [[ $h =~ (commit=[^[:space:]]+[[:space:]]+changed=[^[:space:]]+) ]] && build=$(clean "${BASH_REMATCH[1]}")
+  else
+    build=$(clean "$(sed -n 's/^build //p;/^go$/q' "$tape" | head -n 1 | tr -d '\r')")
+  fi
+  extra=(); [ -n "$prog" ] && extra=("program $prog")
   take "$F" R
-  printf '%s\n' "report 1" "text $text" "session $SESSION" "frame $frame" "build ${build:-unknown}" > "$F/R$NUM/report.txt"
+  printf '%s\n' "report 1" "text $text" "session $SESSION" "frame $frame" ${extra[@]+"${extra[@]}"} "build ${build:-unknown}" > "$F/R$NUM/report.txt"
+  say "R$NUM"
+}
+
+cmd_trouble() {  # a report on the engine or its pages: no session; up to 4 files, checked before anything is made
+  local about= text build p b q re size i names=() files=() list
+  while [ $# -gt 0 ]; do
+    case $1 in
+      --about) [ $# -ge 2 ] || die "--about needs a value"; about=$(clean "$2"); shift 2 ;;
+      --file) [ $# -ge 2 ] || die "--file needs a path"; files+=("$2"); shift 2 ;;
+      --*) die "$1? (--help)" ;;
+      *) break ;;
+    esac
+  done
+  text=$(clean "$*"); [ -n "$text" ] || die "trouble: the text is empty"
+  [ "${#files[@]}" -le 4 ] || die "trouble: at most 4 files, not ${#files[@]}"
+  re='^[A-Za-z0-9][A-Za-z0-9._ -]*$'
+  for p in ${files[@]+"${files[@]}"}; do
+    [ -f "$p" ] && [ -r "$p" ] || die "trouble: not a readable file: $p"
+    size=$(wc -c < "$p" | tr -d ' ')
+    [ "$size" -le 65536 ] || die "trouble: $p is bigger than 64 KB"
+    b=$(basename -- "$p")
+    [[ $b =~ $re ]] || die "trouble: a file name with odd characters: $b"
+    for q in ${names[@]+"${names[@]}"}; do [ "$q" = "$b" ] && die "trouble: two files named $b"; done
+    names+=("$b")
+  done
+  build=$(clean "$(bash "$ROOT/tools/build-stamp.sh" 2> /dev/null)")
+  take "$F" R
+  if [ "${#files[@]}" -gt 0 ]; then
+    mkdir -p "$F/R$NUM/files"
+    for i in "${!files[@]}"; do cp -- "${files[$i]}" "$F/R$NUM/files/${names[$i]}" || die "cannot copy ${files[$i]}"; done
+  fi
+  { printf '%s\n' "report 1" "text $text" "kind trouble"
+    [ -n "$about" ] && printf '%s\n' "about $about"
+    printf '%s\n' "build ${build:-unknown}"; } > "$F/R$NUM/report.txt"
   say "R$NUM"
 }
 
@@ -214,6 +316,7 @@ case $cmd in
   fixed) cmd_fixed "$@" ;;
   approve|decline|seen) cmd_mark "$cmd" "$@" ;;
   new) cmd_new "$@" ;;
+  trouble) cmd_trouble "$@" ;;
   folder) say "$F" ;;
   *) sed -n '2,/^# Exit/p' "$0" >&2; exit 2 ;;
 esac
