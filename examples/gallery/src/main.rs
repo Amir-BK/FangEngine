@@ -1,3 +1,4 @@
+// Gallery: drive a hovercraft through six gates against the clock.
 use rattlib::{atan2, cos, sin, spheres_touch, vec2, vec3, App, Color, Key, Sound, Tone, Vec2, Vec3, Wave, PI};
 
 const W: i32 = 320;

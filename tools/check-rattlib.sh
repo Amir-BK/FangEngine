@@ -30,6 +30,7 @@ done
 export RUSTUP_TOOLCHAIN=${RUSTUP_TOOLCHAIN:-nightly-2026-08-15}
 O=build/rattlib
 mkdir -p "$O"
+mkdir -p build/shots   # some play.txt take a picture there
 status=0
 fail() { echo "FAIL $*" >&2; status=1; }
 

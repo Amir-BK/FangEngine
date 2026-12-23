@@ -1,3 +1,4 @@
+// Snake: eat, grow, and keep off the walls and your own tail.
 use rattlib::{App, Color, Key};
 
 const W: i32 = 320;

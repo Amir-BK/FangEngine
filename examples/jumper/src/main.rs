@@ -1,3 +1,4 @@
+// Jumper: hop along a row of platforms to the end.
 use rattlib::{vec3, App, Color, Key};
 
 const W: i32 = 480;

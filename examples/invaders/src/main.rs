@@ -1,3 +1,4 @@
+// Invaders: shoot the rows of aliens before they reach you.
 use rattlib::{rects_touch, App, Color, Key, Rect, Sound, Wave};
 
 const W: i32 = 320;
