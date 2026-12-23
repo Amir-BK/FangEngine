@@ -692,7 +692,8 @@ impl Character {
         let r = m.swung + LEAD;
         let hit = smooth(r / 0.05); // there, when the rules say it lands
         let through = smooth((r - 0.05) / 0.15);
-        let back = smooth((r - 0.22) / 0.33);
+        // a fist is snapped back; a weapon takes longer to bring home
+        let back = if w == weapon::FISTS { smooth((r - 0.1) / 0.26) } else { smooth((r - 0.22) / 0.33) };
         let e = hit * (1.0 - back);
         if e <= 0.0 && r > 0.5 {
             return;
@@ -704,14 +705,14 @@ impl Character {
             let (clip, from, out, held, end) = if jab { (rigdata::CLIP_JAB, 4.0, 6.2, 9.0, 23.0) } else { (rigdata::CLIP_CROSS, 6.0, 9.0, 14.0, 28.0) };
             let frame = if r < 0.05 {
                 from + (out - from) * (r / 0.05)
-            } else if r < 0.17 {
-                out + (held - out) * ((r - 0.05) / 0.12)
+            } else if r < 0.1 {
+                out + (held - out) * ((r - 0.05) / 0.05)
             } else {
-                held + (end - held) * ((r - 0.17) / 0.3).min(1.0)
+                held + (end - held) * ((r - 0.1) / 0.24).min(1.0)
             };
             let mut c = Pose::new(rigdata::BONES);
             self.clips[clip].sample_once(frame / rigdata::CLIP_FPS, &mut c);
-            p.layer(&c, &PUNCH, smooth(r / 0.05) * (1.0 - smooth((r - 0.28) / 0.3)));
+            p.layer(&c, &PUNCH, smooth(r / 0.05) * (1.0 - smooth((r - 0.2) / 0.26)));
         }
         // the trunk turns through it (the right shoulder comes forward with a turn to the left), leans and drives from the hips
         let (yaw, lean, drop, go) = match w {

@@ -39,6 +39,15 @@ lying in the world. This is the design of the three slices that answer them. `su
   eating, drinking, bandaging.
 - The rules' times do not change: a blow lands and a shot goes off when they did.
 
+### As built (slice 2)
+
+- `world/worldlib/src/motion.rs` holds the layers over the gait as state in `Character`; drawing only, nothing feeds the simulation. They are on with survival or the richer look; without both, the old path runs.
+- A blow counts in the step of the click, so there is no wind-up to show: the arm is out two steps later, then follows through (weapons) or snaps back (fists). That is why a blow may turn a bone up to 60 degrees in a step, and everything else up to 40.
+- Feet: two-bone IK over the clips from `World::stand` under each foot; a standing figure turns by steps.
+- Dying plays `DEATH`; the death screen waits 1.5 s (`survhud_draw.rs`), Enter and the rules do not.
+- `EventKind::Opened` is read; nothing sends it until slice 3.
+- Checks: `survivalcheck`, part `motion` (largest turn per step, when the hand is farthest, slip of planted feet, lying dead).
+
 ## Slice 3: things in the world (branch `things-in-place`), in two commits
 
 **First, things on surfaces.** The same things as now (the draws of `roll_room` keep their order), but placed where such a thing would be: on the desk, the table, the counter, the bedside table, the dresser,

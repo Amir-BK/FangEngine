@@ -24,7 +24,9 @@ case "$script" in
   chase)  script="[[260,0]]"; give="zombies 6; "; from=20; every=${3:-10} ;;
   bitten) script="[[420,0]]"; give="zombies 3; "; from=240; every=${3:-7} ;;
   shot)   script="[[90,0,0,0,2],[4,0,0,0,3],[30,0,0,0,2],[4,0,0,0,3],[30,0,0,0,2],[4,0,0,0,3],[60,0,0,0,2]]"; give="give pistol; give ammo9 30; zombies 3; "; from=84 ;;
-  pick)   script="[[60,0],[30,$UP],[4,$E],[60,0]]" ;;
+  # a tin dropped out of the inventory, a step back, then the camera swung to the side and E
+  pick)   INV=$((1 << 33)); DROP=128; LOOK=$((1 << 42)); give="give beans 1; "; from=80; every=${3:-2}
+          script="[[60,0],[1,$INV],[2,0],[1,$DROP],[2,0],[1,$INV],[2,0],[14,$DOWN],[1,$LOOK,850,0],[20,$LOOK],[1,$((LOOK + E))],[40,$LOOK]]" ;;
   door)   script="[[60,0],[4,$E],[60,0]]" ;;
 esac
 from=${FROM:-$from}

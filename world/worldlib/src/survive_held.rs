@@ -542,9 +542,6 @@ fn melee_stance(h: Holding, f: &Frame) -> Stance {
         return Stance { arms: Overlay::none(), follow: true, forward: f.front, up: y };
     }
     if h.swung / swing_time(h.weapon) >= 1.0 {
-        if h.weapon == weapon::FISTS {
-            return Stance { arms: Overlay::none(), follow: true, forward: f.front, up: y };
-        }
         let (sx, sy, syaw, spitch) = sway(h, 0.9);
         if h.weapon == weapon::BAT {
             // Two-handed ready carry for the bat (raised near right shoulder walking/idle, diagonal lower when sprinting).
