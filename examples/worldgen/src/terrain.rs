@@ -569,10 +569,13 @@ impl Ctx {
         let fj = (y / NODE).floor();
         let i = fi as i32;
         let j = fj as i32;
-        let u = x / NODE - fi;
-        let v = y / NODE - fj;
-        let a = clampi(i - self.cx * 10, 0, 9) as usize;
-        let b = clampi(j - self.cy * 10, 0, 9) as usize;
+        let a = clampi(i - self.cx * 10, 0, 9);
+        let b = clampi(j - self.cy * 10, 0, 9);
+        // from the clamped cell, so that the far border (cell 10) reads node 10
+        let u = (x / NODE - ((self.cx * 10 + a) as f64)).max(0.0).min(1.0);
+        let v = (y / NODE - ((self.cy * 10 + b) as f64)).max(0.0).min(1.0);
+        let a = a as usize;
+        let b = b as usize;
         let n = &self.road_nodes;
         (n[b * 11 + a] * (1.0 - u) + n[b * 11 + a + 1] * u) * (1.0 - v) + (n[(b + 1) * 11 + a] * (1.0 - u) + n[(b + 1) * 11 + a + 1] * u) * v
     }
