@@ -51,7 +51,7 @@ use crate::airfield::{tower_paint, TOWER, TOWER_RISE, TOWER_ROOF};
 use crate::farforest::{in_town, town_reaches, towns_near, TreeInst, SPAN_GU, TILE_GU};
 use crate::farmap::{Layer, LAKE_SHARE};
 use crate::gfx::Pal;
-use crate::outposts::{far_parts, FarPart, FAR_PLANT, PLANT_CONCRETE};
+use crate::outposts::{FAR_PLANT, PLANT_CONCRETE};
 use crate::town::{far_rise, grid_spec_of, house_centre, house_gone, organic_spec_of, placed_spec, wall_material, HouseSpec};
 
 pub const MARGIN_GU: f64 = 1000.0; // how far outside its tile's corner the record's frame starts
@@ -180,25 +180,6 @@ fn plant(s: &Site, layer: &Layer, pal: &Pal, out: &mut Vec<Block>) {
         let q = FAR_PLANT[k];
         let storeys = ((q[5] - 10.0) / 90.0 + 0.5) as u32 - 1;
         out.push(Block { x: s.x + q[0], y: s.y + q[1], dx: 1.0, dy: 0.0, along: code(2.0 * q[3], DIM_MIN, DIM_STEP), across: code(2.0 * q[4], DIM_MIN, DIM_STEP), storeys: storeys, rise: 6.0, floor: floor + q[2], ground: floor + q[2] + gap, wall: [c.r, c.g, c.b], roof: if q[6] > 0.0 { 0 } else { 3 } });
-    }
-}
-
-// The boxes of the other landmarks (outposts::far_parts), with the chunk each belongs to. One gap for all of a site, as for the station.
-fn landmark(s: &Site, layer: &Layer, pal: &Pal, ox: f64, oy: f64, out: &mut Vec<TreeInst>, owners: &mut Vec<u8>) {
-    let mut parts: Vec<FarPart> = Vec::new();
-    far_parts(s, &mut parts);
-    let floor = s.z - 10.0;
-    let gap = match layer.ground_at(s.x, s.y) {
-        Some(g) => g.h - floor,
-        None => 0.0,
-    };
-    for k in 0..parts.len() {
-        let q = parts[k];
-        let storeys = ((q.h - 10.0) / 90.0 + 0.5) as u32 - 1;
-        let c = pal.hex(q.col);
-        let block = Block { x: s.x + q.x, y: s.y + q.y, dx: 1.0, dy: 0.0, along: code(2.0 * q.hw, DIM_MIN, DIM_STEP), across: code(2.0 * q.hd, DIM_MIN, DIM_STEP), storeys: storeys, rise: 6.0, floor: floor + q.foot, ground: floor + q.foot + gap, wall: [c.r, c.g, c.b], roof: q.roof };
-        out.push(record(&block, ox, oy));
-        owners.push(chunk_in_tile(s.x + q.ox, s.y + q.oy, ox, oy));
     }
 }
 
@@ -349,17 +330,14 @@ pub fn build_tile(seed: &Seed, cache: &mut Cache, layer: &Layer, pal: &Pal, tx: 
                 owners.push(chunk_in_tile(l.px, l.py, ox, oy));
             }
         }
-        if site.kind == NUCLEAR {
+        // (on an island with its own roads the program draws the real thing: worldvk's landmarks.rs)
+        if site.kind == NUCLEAR && !seed.laid() {
             let mut blocks = Vec::new();
             plant(&site, layer, pal, &mut blocks);
             for i in 0..blocks.len() {
                 out.push(record(&blocks[i], ox, oy));
                 owners.push(chunk_in_tile(blocks[i].x, blocks[i].y, ox, oy));
             }
-        }
-        // (without the island's own roads nothing changes)
-        if seed.laid() {
-            landmark(&site, layer, pal, ox, oy, out, owners);
         }
     }
     // the houses along the roads of an island that has its own (isleroads.rs)

@@ -69,8 +69,8 @@ Only with `Seed::laid()`. `worldgen::signs` lists them once, when the roads are 
 spot whose plates are least among the trees. A compound or gate no road ends at, or with no room beside it, has no sign. Water towers and lookouts are
 not named.
 
-**Afar** (`outposts::far_parts`, drawn by `farhouses`): the water tower, the laboratory's domes, a prison's wall and towers, a base's towers and the sword
-memorial have stand-ins of boxes. A box is at least 320 units wide, so slim things read stouter; the memorial's blade and a base's low fence have none.
+**Afar** (`worldvk/src/landmarks.rs`): the compounds, the station, the water towers and the sword memorial keep their real shape. Each has one mesh for each
+chunk it lies in, made once for a world and drawn where that chunk is not there, up to 300 times its radius away.
 
 `tools/check-signs.sh` checks the placing and drives every arrow to the place it names.
 
