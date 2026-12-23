@@ -1260,6 +1260,11 @@ impl Game {
             Some(f) => f.aboard && f.plane.readouts().altitude_agl > 3.0,
             None => false,
         };
+        // aboard, ch.z is the aeroplane's middle: blows go for the ground under it ('safe' already says when it is too high)
+        self.onslaught.lift = 0.0;
+        if self.aboard() {
+            self.onslaught.lift = self.ch.z - self.world.footing(self.ch.x, self.ch.y);
+        }
         self.onslaught.update(input.dt, input.onslaught(), &self.world, self.ch.x, self.ch.y, self.ch.z);
     }
 
