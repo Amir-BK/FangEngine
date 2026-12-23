@@ -10,15 +10,24 @@ run from a script and checked from text, without anybody looking at a screen.
 **Nearly all of it is Rust source that the Rattle compiler also accepts, and the Windows program is built by
 `rustc`, not by Rattle:** see [Is it Rattle or Rust?](#is-it-rattle-or-rust)
 
-![A street in a generated town, on the Vulkan backend](docs/top-street.jpg)
-![The An-2 on its circuit, under volumetric clouds](docs/top-flight.jpg)
-![The same flight at dusk](docs/top-dusk.jpg)
+![Driving down a street of a generated town](docs/top-street.jpg)
+![The helicopter over the forest beside an airfield](docs/top-flight.jpg)
+![The An-2 on its circuit at dusk](docs/top-dusk.jpg)
+
+| | |
+|---|---|
+| ![The forest floor](docs/look-forest.jpg) | ![A town, its airfield and a mountain from the air](docs/look-air.jpg) |
+| ![Rain at night, with headlamps and lit windows](docs/look-night.jpg) | ![The first night of the survival game](docs/look-survival.jpg) |
+| ![The sword memorial of the survival world](docs/look-memorial.jpg) | ![A police station](docs/look-civic.jpg) |
+| ![The island from the sea](docs/look-coast.jpg) | ![The map](docs/look-map.jpg) |
+
+These are frames of the engine as it is now, drawn by the Vulkan backend with no texture files.
 
 ## Is it Rattle or Rust?
 
 Both. Rattle has two dialects, and this repository is almost entirely in the one that is also Rust:
 
-- **The Rust dialect (`.rs` files): about 280 files, all of the engine and the games.** This is ordinary Rust, kept to
+- **The Rust dialect (`.rs` files): about 320 files, all of the engine and the games.** This is ordinary Rust, kept to
   what both compilers take. Rattle can prove such a file memory-safe, but the file cannot hold a contract.
 - **Plain Rattle (`.rt` files, with proofs in `.antt` files): one small crate, [`examples/rules/`](#proved-gameplay-rules-examplesrules).**
   This is the language with contracts and proofs of behaviour, and `rustc` cannot build it. The games do not use this crate yet.
@@ -35,7 +44,7 @@ What you run depends on the compiler that built it:
 - **Why Windows is `rustc`.** The official Rattle compiler only targets x86-64 Linux. A proof is about the program that Rattle
   builds, so it does not carry over to the Windows program, though most of the source is the same.
 - **Never proved:** the Vulkan backend (`fangvk/`), the sound output (`fangsound/`), `rattlib-vk/`, the programs that open a
-  window with them (`worldvk`, `rollervk`, `picturesvk`), and a few development tools (`civiccheck`, `reliefcheck`, `farhousecheck`,
+  window with them (`worldvk`, `rollervk`, `picturesvk`, `starlanevk`), and a few development tools (`civiccheck`, `reliefcheck`, `farhousecheck`,
   `furnishview`, `tourscript`). The Rattle compiler does build all of these for Linux.
 - **Not accepted by Rattle as they are:** the three Windows-only files (`fangvk/src/window_win.rs`, `fangvk/src/win32.rs` and
   `fangsound/src/winmm.rs`, about 1,600 lines). They use `extern "system"`, `#[link]` and `read_volatile`, which the compiler
@@ -60,16 +69,31 @@ What you run depends on the compiler that built it:
   map with the real roads, houses, lakes and runways on it (`M`, `FANG_MAP=1`, or console `map`; also `towns`, `tp town <name>`).
 - **A long view:** real geometry to 720 m, then ray-marched terrain to 42 km with stand-in forests to
   24 km, houses to 12 km, roads and runways ([Flying](#flying-an-an-2-airfields-and-a-far-view)).
-- **A look without texture files:** sun shadows, surface patterns computed in shaders, swaying grass,
-  kerbs and crossings, volumetric clouds, and a day that runs into a night with street lamps and lit windows.
-- **Things to do:** fly an Antonov An-2 with a flight model that stalls, drive the cars parked in the
-  towns, walk into furnished houses, or stand against 3,000 animated zombies drawn as instances.
+- **A look without texture files:** sun shadows, surface patterns computed in shaders, forests of six East European species with real
+  branches and leaves, swaying grass, kerbs and crossings, volumetric clouds, and a day that runs into a night with
+  street lamps and lit windows.
+- **Weather:** rain that wets the ground, storms with lightning, snow that settles and thaws, seen and heard; each world
+  has its own spells.
+- **Things to do:** fly an Antonov An-2 with a flight model that stalls, or a helicopter; drive ten kinds of vehicle,
+  from a hatchback to an ambulance; walk into furnished houses, control towers and hangars; or stand against 3,000 animated
+  zombies drawn as instances.
+- **A survival game** ([Survival](#survival)): search houses by day and hold out by night, with food, water, a bag, guns,
+  doors that zombies beat down, sneaking, packs that call each other, public buildings to search, town squares, a 90 m sword memorial, and a map. It plays on an
+  island with beaches, cliffs and an ocean.
+- **Sound without recordings:** motors, tyres, steps, weather, guns and voices are synthesised from short text files in `sounds/`,
+  each heard from where it is ([docs/design/audio.md](docs/design/audio.md)).
+- **A world that can be edited:** trees, things and houses are taken away or placed on top of the seed, from a file, in the
+  console or by aiming and clicking while playing ([docs/design/edits.md](docs/design/edits.md)).
 - **On the GPU:** Vulkan through Rattle's C interface with hand-written bindings, GLSL or HLSL shaders,
-  and compute shaders (flocks of up to 16,384 birds). A native Windows build opens its own window.
+  and compute shaders (flocks of up to 16,384 birds). A native Windows build opens its own window and takes a [gamepad](#gamepad).
+- **In a browser:** the same world and its modes through WebAssembly and WebGPU (`tools/build-web.sh`), and as a zip for
+  itch.io (`node tools/pack-itch.mjs`).
+- **Small games on rattlib** ([below](#rattlib-a-small-game-library-rattlib)): bricks, roller, skyhop, snake, invaders, jumper,
+  gallery, and Starlane, a 3D space shooter that also runs on Vulkan.
 - **Other examples:** 3D asteroids playable in a browser, and 2D lighting with radiance cascades.
 
 Most of the newer features are behind switches and off by default; each section below names its
-switch. To open the **launcher & settings menu** (mode, resolution, fullscreen, VSync, volume, sensitivity, graphics): `tools\play.cmd` on Windows or `bash tools/play.sh` on Linux (`Esc` opens the in-game settings menu). To jump straight into survival on Windows: `tools\survive.cmd` ([Survival](#survival)). To try the rest: `tools\fly.cmd FANG_VK_LOOK=1 FANG_VK_CLOUDS=1 FANG_CARS=1 FANG_HOUSES=1`. `FANG_EDITS=FILE` (both renderers) applies hand-made changes on top of the seed, trees taken away, things placed, and the console (`` ` `` or F1, `help edit`) changes them while playing, as does aiming and clicking after F2 ([World edits](docs/design/edits.md)). Houses too: `remove house`, `place house small|medium|large`, and in edit mode one is aimed at, taken in the hand, placed, moved and removed like any thing, and the map on M follows. `bash tools/edits.sh check FILE` says what a file does.
+switch. To open the **launcher & settings menu** (mode, resolution, fullscreen, VSync, volume, sensitivity, graphics): `tools\play.cmd` on Windows or `bash tools/play.sh` on Linux (`Esc` opens the in-game settings menu). `tools\rattlib.cmd` lists every mode and every rattlib game in a console; it always runs what is on `master` and builds it first when it is out of date (`tools\install-start-menu.cmd` puts it in the Start Menu). To jump straight into survival on Windows: `tools\survive.cmd` ([Survival](#survival)). `tools\world.cmd`, `tools\drive.cmd` and `tools\onslaught.cmd` open the world without it, organic towns for driving, and the zombie horde. To try the rest: `tools\fly.cmd FANG_VK_LOOK=1 FANG_VK_CLOUDS=1 FANG_CARS=1 FANG_HOUSES=1`. `FANG_EDITS=FILE` (both renderers) applies hand-made changes on top of the seed, trees taken away, things placed, and the console (`` ` `` or F1, `help edit`) changes them while playing, as does aiming and clicking after F2 ([World edits](docs/design/edits.md)). Houses too: `remove house`, `place house small|medium|large`, and in edit mode one is aimed at, taken in the hand, placed, moved and removed like any thing, and the map on M follows. `bash tools/edits.sh check FILE` says what a file does.
 
 ## Built by agents, checked without eyes
 
@@ -81,6 +105,9 @@ The project is also a test of how agents build software together.
   and landings on six seeds, parked cars, walks through 24 houses: each has a shell script that answers
   in text, with a verdict or with numbers to compare. `tools/check-all.sh` runs the standard set (builds,
   proofs, flight, default pictures) in about four minutes.
+- **Sessions that can be played again.** A session in the window is recorded as a tape and replays exactly. F8 files a report
+  with that tape; `tools/report.sh` then replays it, searches the commits for the one that broke it, shortens it to what
+  matters, and makes a clip of before and after ([docs/design/feedback.md](docs/design/feedback.md)).
 - **Agents in parallel.** Each agent works in its own checkout with its own build folder, nothing
   opens a visible window, and shared resources queue behind locks ([AGENTS.md](AGENTS.md)).
 - **rattlib** ([rattlib/README.md](rattlib/README.md)) is the same idea as a library, in raylib's
@@ -193,8 +220,9 @@ three.js game by the same author, used here with permission.
   a lane is 3.9 m where it was 2.9 m, for a car of 2.7 m, and the houses of the grid towns stand 1 m farther back.)
 - **Simplified or original to this example:** tree and rock scatter rules, house shapes, lake beds,
   water shading, and roads draped on the terrain instead of cut into it.
-- **Not ported:** swamp pools, sea and coast, the game's newer simplex-based terrain, organic towns,
-  house interiors, caves and highways. Because of the missing pools and a town rule, the full height
+- **Not ported:** swamp pools, the game's newer simplex-based terrain, caves and highways. (Organic towns and house interiors came
+  later, see below; the river network is ported and checked, but the world does not use it yet:
+  [docs/design/rivers.md](docs/design/rivers.md).) Because of the missing pools and a town rule, the full height
   function agrees with the original at 77 of 90 test points, and all 17 that are away from lakes.
 
 Generation speed, same height-field workload (4 million samples, identical checksums), timed from
@@ -325,7 +353,8 @@ brutes, experience and levels that upgrade the weapon from pistol to machine gun
 level-up choices are left out. Zombies chase in a straight line, push each other apart and slide
 along buildings, trees and rocks.
 
-![3,000 zombies on the Vulkan backend](docs/horde-vulkan.png)
+![700 zombies close in, in the richer look](docs/look-horde.jpg)
+![3,000 zombies on the Vulkan backend, in the plain look](docs/horde-vulkan.png)
 
 The point is the drawing. Zombies use the character's rig with a recoloured body (1,240 triangles,
 324 in the distant variant). Each frame a small set of shared poses is skinned once (up to 31:
@@ -349,7 +378,7 @@ Every village or larger town has a 600 by 40 m grass airstrip outside it, with a
 the nearest road. Press `G` to go to the nearest one. An Antonov An-2
 biplane stands on the apron: walk up, press `F` to board, and fly.
 
-![The An-2 over the procedural world on the Vulkan backend](docs/an2-flight.png)
+![The An-2 over the procedural world on the Vulkan backend](docs/an2-flight.jpg)
 
 - **The plane** (`world/flightlib/`) is built in code: 1,704 triangles, with moving rudder,
   elevators, ailerons, flaps and propeller. The flight model is a rigid body with wings, tail,
@@ -427,17 +456,17 @@ biplane stands on the apron: walk up, press `F` to board, and fly.
   shaded smoothly, and houses get eaves, chimneys, framed windows on all four sides and a porch. Near the camera
   grass, flowers, ferns, reeds and dry tufts stand on the ground and sway in the wind, the trees have roots, ragged
   crowns and drooping pine tiers, and bushes grow among them (`world/worldlib/src/groundcover.rs`, `foliage.rs`). With it off every
-  frame is exactly what it was, and the software renderer does not have it. Pictures: [a street](docs/look-street.png),
-  [night](docs/look-night.png), [the crowd](docs/look-people.png), [from the air](docs/look-air.png), [clouds at sunset](docs/look-clouds.png). To try all of it on Windows:
+  frame is exactly what it was, and the software renderer does not have it. Pictures: [a street](docs/top-street.jpg),
+  [night](docs/look-night.jpg), [the crowd](docs/look-people.png), [from the air](docs/look-air.jpg), [clouds at sunset](docs/look-clouds.png). To try all of it on Windows:
   `tools\fly.cmd FANG_VK_LOOK=1 FANG_CARS=1 FANG_HOUSES=1`.
 - **Forests** (part of the richer look; `FANG_VK_FOREST=0` brings back the small plain trees): the trees have real branches, thousands of leaves and their natural
-  size, 12 to 20 m, and stand close; ferns cover the floor ([picture](docs/look-forest.png)). After the method of EZ-Tree ([THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md),
+  size, 12 to 20 m, and stand close: Scots pine, birch, oak, spruce, alder and aspen, each where it would grow in Eastern Europe; ferns cover the floor ([picture](docs/look-forest.jpg)). After the method of EZ-Tree ([THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md),
   [docs/design/forest.md](docs/design/forest.md)). To try it: `tools\fly.cmd "FANG_VK_LOOK=1"`, then `tp 1862500 28500` in the console.
 - **Sound** (worldvk with `FANG_VK_SOUND=1`; the two launch scripts set it; heard on Windows): the car's engine and tyres, the aeroplanes, the
   wind and footsteps, with weather the rain, the gale and a thunder after each strike, and in survival shots, blows, doors, hands and the zombies' voices, synthesised from the text files in `sounds/`, each heard from where it is ([docs/design/audio.md](docs/design/audio.md)).
 - **The console** (worldvk's window, with or without the look; `world/worldvk/src/console.rs`): F1 or the key left of 1 opens a line for
   commands: `tp town` (`tp town 2`: the second nearest), `tp airfield` (beside the plane, which comes along), `tp car` (beside the nearest parked car), `tp spawn`, `tp X Y`, `tp back`,
-  `towns`, `where`, `time 21:30`, `help`. Escape closes it. `FANG_CMD="tp town; time 21:00"` runs commands at the start, also offscreen.
+  `towns`, `where`, `time 21:30`, `help`. Opening it lists every command there is in this mode (in survival also what `give` takes). Escape closes it. `FANG_CMD="tp town; time 21:00"` runs commands at the start, also offscreen.
   Streets have raised kerbs, pavements, worn asphalt, manholes, stop lines and crossings (`world/worldlib/src/street.rs`); rocks are cut
   stone; the player is a dressed person and every zombie an individual (`world/worldlib/src/people.rs`).
   After the scene it darkens corners (ambient occlusion), lets the sun glow and tones the greens down (`FANG_VK_AO=0`,
@@ -459,7 +488,7 @@ biplane stands on the apron: walk up, press `F` to board, and fly.
   `fangvk/shaders/tree.vert`): beyond the chunks with real trees the forest goes on as stand-ins, two
   stacked cones of 10 triangles, drawn as instances (12 bytes each) standing on the far terrain's
   height. They sit on the very cells the real scatter uses (the same hash, the same forest odds, no
-  trees in lakes, above the tree line or on steep ground; the desert's saguaros too, as thin cones
+  trees in lakes, above the tree line or on steep ground; the desert's saguaros too, in the same loose groves, as thin cones
   as tall as the chunks' and in their green, out to 6 km: farther they are under a pixel), so the
   density is the same at the seam, and they thin out with distance (a keep share of 1, 0.7, 0.5,
   0.35, 0.25 and 0.18, the last five from 1.5, 2.5, 4, 6 and 9 km, the kept ones grown 1.18 to 2.3 times to hold the cover). Tiles of
@@ -515,7 +544,7 @@ biplane stands on the apron: walk up, press `F` to board, and fly.
 
 ### Driving: cars at the kerb
 
-![Driving down a street in the richer look](docs/look-drive.png)
+![An ambulance, one of the ten kinds of vehicle](docs/look-drive.jpg)
 
 With `FANG_CARS=1` (both renderers; off by default, and then every frame is as before) sedans and pickups
 stand along the streets of the towns, grid and organic. Walk up to one, press `F`, drive it, and get out.
@@ -525,7 +554,10 @@ stand along the streets of the towns, grid and organic. Walk up to one, press `F
   models and a scripted 20 s drive (6,000 numbers) with the original JavaScript: all identical to the
   last bit.
 - **In the world** (`parkedcars.rs`, `cars.rs`): where cars are parked depends on the seed and the
-  chunk only (about 25 in the 390 m square round the start of the default seed). A car follows the
+  chunk only (about 25 in the 390 m square round the start of the default seed). In addition to the
+  sedan, pickup and police car, Fang adds a sports coupe, 4x4 SUV, box truck and ambulance (all seven
+  spawn at the kerbs with distinct meshes and handling, and police cars now spawn at kerbs too; the
+  console command `car <type> [0-7]` spawns any vehicle directly). A car follows the
   ground, and stops dead at a house, a tree, a rock, the hangar, the aeroplane, another car or water.
   Standing cars stop walkers and zombies, and a car you leave stays there as long as the program runs.
   `tools/check-cars.sh` checks the parked cars of six seeds, and in the real game the walk to a car,
@@ -534,8 +566,7 @@ stand along the streets of the towns, grid and organic. Walk up to one, press `F
 - **Controls:** `F` near a car gets in (the plane keeps `F` when it is nearer); up/down or `W`/`S`
   drive and brake, then reverse; left/right or `A`/`D` steer; Space is the handbrake; the mouse looks
   around; `F` gets out once slower than 9 km/h. Top speed is 65 km/h.
-- **Not there:** damage, fuel, the other vehicles of the original, and police cars at the kerb (the
-  original parks them only at its police lots). Zombies can still reach a driver, and the driven car
+- **Not there:** damage, fuel and the other vehicles of the original. Zombies can still reach a driver, and the driven car
   does them no harm. Cars are kept and drawn within 7 chunks (210 m) of the camera.
 
 ### Survival
@@ -543,18 +574,22 @@ stand along the streets of the towns, grid and organic. Walk up to one, press `F
 Run `tools\airlift.cmd` for a flight and rifle demo in survival. It starts you beside a helicopter with 40 shared rifle rounds.
 Use **1** for the Mosin-Nagant (bolt action), **2** for the M1 Garand (semi-automatic) or **3** for the Winchester (lever action).
 Press **R** to load, hold the right mouse button to aim and click the left button once per shot. The rifles also turn up in houses.
-In the F1 console, `heli` or `plane` places that aircraft on the nearest apron and takes you there. **F** boards or exits on the ground.
+A helicopter and an An-2 stand side by side on the apron of the airfield nearest the start, in survival and in flight; **F** takes the one
+you stand beside, and the other stays where it was left. In survival that airfield is about 1 km north-east of the first start.
+In the F1 console, `heli` or `plane` puts both back on the nearest apron and takes you to that one. **F** boards or exits on the ground.
 Allow two seconds for the rotors to spin up. **Shift** climbs, **Ctrl** descends, **WASD** moves, **Q/E** turn and **V** changes view.
-Release the controls to hover before landing. After a crash, **F** resets the aircraft.
+The lift lever stays where it is let go: a tap moves it a little, holding moves it faster. Its notch in the middle (the lamp LEVEL) holds the height, and
+the lever stops there on the way. To land, slow down and tap **Ctrl**: below 25 m the helicopter lets itself down gently and stops its drift, unless it
+drops fast. **B** stops and hovers. The plane climbs at about 9 m/s with full power and the stick held back (S), one metre up for four forward. After a crash, **F** resets the aircraft.
 
 With `FANG_SURVIVAL=1` (off by default, and then every frame is as before) the town becomes a single-player survival game:
 search houses for food, water and weapons by day, and live through the pack that comes for you every night. The rules are ported
 from ZombieGame and compared with its JavaScript. `tools\survive.cmd` starts it on Windows; `tools/check-survival.sh` plays a whole
 life by script with three compilers' builds and compares the text. Whoever is shot, clubbed or run over falls as a ragdoll
 (`worldlib/src/ragdoll.rs`). Towns have a police station, a school, a fire station and a power station, and the country has bases,
-prisons, laboratories, fire lookouts, water towers and a rare nuclear station; `FANG_CIVIC=1` shows them without the game, and
+prisons, laboratories, fire lookouts, water towers, a rare nuclear station and one sword memorial; towns have a square and a playground too; `FANG_CIVIC=1` shows them without the game, and
 `tools/check-civic.sh` finds and builds each kind. Island mode (`worldgen/src/island.rs`, 10 km radius by default, with up to six small islands round it) surrounds the map
-with bays, cliffs, beaches, lagoons and endless ocean, and gives it hills of up to 130 m (`worldgen/src/upland.rs`); `FANG_ISLAND_KM=k` resizes it, `FANG_ISLAND=0` brings back the endless continent and
+with bays, cliffs, beaches, lagoons and endless ocean, and gives it hills of up to 130 m (`worldgen/src/upland.rs`) and no desert (what would be desert is temperate country); `FANG_ISLAND_KM=k` resizes it, `FANG_ISLAND=0` brings back the endless continent and
 `FANG_ISLAND=1` turns it on outside survival. Design, keys and what is missing: [docs/design/survival.md](docs/design/survival.md).
 
 ### Gamepad
@@ -630,8 +665,8 @@ the lamp, Enter the next room.
 
 A library in raylib's spirit for programs written by agents, which cannot see the screen: every run can be played from a script of key
 presses, repeats exactly, and says in text what is on the screen by name and what looks wrong. It draws in software or, with one changed
-line, on Vulkan (`rattlib-vk/`). Two small games use it (`examples/bricks/`, `examples/roller/`). To write one, read
-[rattlib/README.md](rattlib/README.md); `bash tools/check-rattlib.sh` checks the library. A game on Vulkan is also a Windows program with sound: `bash tools/wsl.sh TARGET=rollervk tools/build-vk-win.sh` writes `build/rollervk.exe`.
+line, on Vulkan (`rattlib-vk/`). Small games use it: `examples/bricks/`, `roller/`, `skyhop/`, `snake/`, `invaders/`, `jumper/`, `gallery/` (a hovercraft against the clock) and `starlane/` (a 3D space trench shooter, also on Vulkan). To write one, read
+[rattlib/README.md](rattlib/README.md); `bash tools/check-rattlib.sh` checks the library. A game on Vulkan is also a Windows program with sound: `bash tools/wsl.sh TARGET=rollervk tools/build-vk-win.sh` writes `build/rollervk.exe` (and `TARGET=starlanevk` writes `build/starlanevk.exe`).
 
 ## Proved gameplay rules (`examples/rules/`)
 

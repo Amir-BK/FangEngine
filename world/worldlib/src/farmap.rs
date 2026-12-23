@@ -913,7 +913,7 @@ impl FarBaker {
                     continue;
                 }
             }
-            let w = field_weights(seed.sh, x, y);
+            let w = field_weights(&seed, x, y);
             let mut fo = forest_share(&seed, &mut self.lobes, x, y);
             let lk = self.lake_near(x, y);
             // flat in the water, and the hills held down beside it by the chunks' own rule (terrain.rs, relief_node)
@@ -976,7 +976,7 @@ impl FarBaker {
                     mountain += 1;
                 }
             }
-            let w = field_weights(seed.sh, x, y);
+            let w = field_weights(&seed, x, y);
             let c0 = base_colour(&self.means, &w);
             let mut c = relief_colour(c0, h, slope, &self.look, height_scale(&seed));
             if mount >= 0.0 {

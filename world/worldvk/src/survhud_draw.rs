@@ -5,7 +5,7 @@
 use fang::color::Color;
 use fang::math::{cos, sin, tan, PI};
 use fangvk::gpu::Gpu;
-use survival::bag::{Stack, HOTBAR, POCKETS};
+use survival::bag::{Stack, HOTBAR};
 use survival::item::{self, Kind};
 use survival::weapon;
 use worldlib::game::Game;
@@ -31,7 +31,7 @@ impl SurvHud {
             Some(s) => s,
             None => return,
         };
-        let l = Layout::new(gpu.width(), gpu.height(), None);
+        let l = Layout::new(gpu.width(), gpu.height(), s.bag.slots.len(), None);
         if s.dead {
             death(gpu, s, &l);
             return;
@@ -199,7 +199,7 @@ impl SurvHud {
         let mut told: Option<Stack> = if self.in_found { None } else { s.bag.slot(s.selected) };
         gpu.hud_panel(l.bag.x, l.bag.y, l.bag.w, l.bag.h, BLACK, 0.68);
         gpu.hud_label(l.bag.x + l.pad, l.bag.y + l.pad, l.text, WHITE, 1.0, "Bag");
-        for i in 0..POCKETS {
+        for i in 0..s.bag.slots.len() {
             let r = l.pocket(i);
             let over = self.by_mouse && r.has(self.px, self.py);
             gpu.hud_panel(r.x, r.y, r.w, r.h, WHITE, if over { 0.2 } else { 0.08 });
@@ -262,7 +262,7 @@ impl SurvHud {
             }
         } else if let Some(i) = self.carry {
             if let Some(st) = s.bag.slot(i) {
-                let r = l.pocket(s.selected.min(POCKETS - 1));
+                let r = l.pocket(s.selected.min(l.pockets - 1));
                 icons::draw(gpu, st.item, r.x + r.w / 2 - 4 * px, r.y + r.h / 2 - 4 * px, px, 0.9);
             }
         }
@@ -325,6 +325,15 @@ fn does(st: Stack) -> String {
     }
     if d.kind == Kind::Material {
         return "Nothing to do with it yet".to_string();
+    }
+    if d.kind == Kind::Gear {
+        if let Some(cap) = item::pack_pockets(st.item) {
+            return format!("Backpack ({} pockets) - equip", cap);
+        }
+        if st.item == item::CAP || st.item == item::BEANIE || st.item == item::BOONIE {
+            return "Headwear - wear".to_string();
+        }
+        return "Clothing - wear".to_string();
     }
     let mut parts: Vec<String> = Vec::new();
     if d.food != 0.0 {
@@ -452,7 +461,15 @@ fn bars(gpu: &mut Gpu, s: &Survival, l: &Layout) {
         over -= row_high(l);
     }
     if s.sneaking {
-        gpu.hud_label(x, over, l.text, GREY, 0.9, "sneaking");
+        let level = s.foes.alert_level();
+        let (label, col) = if level >= 2 {
+            ("sneaking  spotted", RED)
+        } else if level == 1 {
+            ("sneaking  caution", Color { r: 240, g: 190, b: 70 })
+        } else {
+            ("sneaking  hidden", Color { r: 120, g: 220, b: 140 })
+        };
+        gpu.hud_label(x, over, l.text, col, 0.9, label);
     }
 }
 

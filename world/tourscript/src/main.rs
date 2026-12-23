@@ -6,7 +6,7 @@ use fang::host::{Input, KEY_C, KEY_F, KEY_LEFT, KEY_RIGHT, KEY_THRUST, KEY_UP};
 use fang::math::{atan2, cos, sin, Vec3};
 use worldgen::roads::ROAD_HW;
 use worldgen::terrain::{Cache, Ctx};
-use worldlib::cardrive::{step_free, world_point, CarState};
+use worldlib::cardrive::{step_free_spec, vehicle_spec, world_point, CarState};
 use worldlib::carmodel::{WHEEL_X, WHEEL_Y};
 use worldlib::character::{wrap_angle, BODY_RADIUS};
 use worldlib::game::{Game, MOUSE_SENS};
@@ -267,6 +267,13 @@ impl Run {
         std::process::exit(1);
     }
 
+    fn style(&self) -> u8 {
+        match &self.g.cars {
+            Some(c) => c.driven.map(|d| d.style).unwrap_or(0),
+            None => 0,
+        }
+    }
+
     fn mark(&self, what: &str) {
         eprintln!("tourscript: frame {} {} at {},{}", self.script.len(), what, self.g.ch.x.round() as i64, self.g.ch.y.round() as i64);
     }
@@ -322,6 +329,7 @@ fn drive(r: &mut Run) {
     let mut frames = 0;
     loop {
         let car = r.car();
+        let spec = vehicle_spec(r.style());
         s = line.near(s, car.x, car.y);
         let v = car.speed;
         let left = end - s;
@@ -355,10 +363,10 @@ fn drive(r: &mut Run) {
         }
         let mut steer = 0.0;
         let mut keys = 0;
-        let mut best = (step_free(&car, throttle, 0.0, dt as f64).steer - wheel).abs() - 0.01;
+        let mut best = (step_free_spec(&car, &spec, throttle, 0.0, dt as f64).steer - wheel).abs() - 0.01;
         for k in 0..2 {
             let st = if k == 0 { 1.0 } else { -1.0 };
-            let e = (step_free(&car, throttle, st, dt as f64).steer - wheel).abs();
+            let e = (step_free_spec(&car, &spec, throttle, st, dt as f64).steer - wheel).abs();
             if e < best {
                 best = e;
                 steer = st;

@@ -17,7 +17,7 @@ use worldgen::terrain::Ctx;
 
 use crate::carbody;
 use crate::cardrive::{hits_box, CarState};
-use crate::carmodel::{PAINTS, PICKUP, SEDAN};
+use crate::carmodel::{AMBULANCE, PAINTS, PICKUP, POLICE, SEDAN, SPORTS, SUV, TRUCK};
 use crate::town;
 
 // The chance of a car in each slot (a slot is 480 units of street, two to a lattice segment). The original rolls 0.1 for a car at
@@ -56,10 +56,24 @@ fn draw(r: &mut MixRng) -> (bool, f64, f64, f64, u8, u8, u8, f64) {
     let side = if r.next() < 0.5 { 1.0 } else { -1.0 };
     let off = r.next();
     let kind = r.next();
-    let style = if kind < 1.0 - PICKUP_SHARE { SEDAN } else { PICKUP };
+    let (style, norm, share) = if kind < 0.44 {
+        (SEDAN, kind / 0.44, 1.0)
+    } else if kind < 0.54 {
+        (SPORTS, 0.0, 1.0)
+    } else if kind < 0.70 {
+        (PICKUP, (kind - 0.54) / 0.16, 0.0)
+    } else if kind < 0.81 {
+        (SUV, 0.0, 1.0)
+    } else if kind < 0.89 {
+        (TRUCK, 0.0, 1.0)
+    } else if kind < 0.95 {
+        (AMBULANCE, 0.0, 1.0)
+    } else {
+        (POLICE, 0.0, 1.0)
+    };
     let tone = r.next();
     let paint = ((tone * (PAINTS as f64)) as usize).min(PAINTS - 1) as u8;
-    let look = carbody::variant(style, kind, 1.0 - PICKUP_SHARE, tone);
+    let look = carbody::variant(style, norm, share, tone);
     let rank = r.next();
     (keep < KERB_SHARE, along, side, off, style, paint, look, rank)
 }

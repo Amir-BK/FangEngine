@@ -11,7 +11,7 @@ use fang::math::{atan2, cos, sin, Vec3, PI};
 use fangvk::gpu::Gpu;
 use flightlib::helicopter::{HeliState, MIN_FLY_RPM, NOMINAL_RPM, VNE_KMH};
 use flightlib::model::stall_ias_kmh;
-use worldlib::cardrive::{KMH_PER_SPEED, MAX_SPEED};
+use worldlib::cardrive::{vehicle_spec, KMH_PER_SPEED};
 use worldlib::flight::{Flight, AUTO_OFF};
 use worldlib::game::Game;
 
@@ -27,7 +27,7 @@ const SKY: Color = Color { r: 66, g: 128, b: 200 };
 const EARTH: Color = Color { r: 128, g: 90, b: 52 };
 const FACE_COVER: f32 = 0.66;
 
-const KMH_TOP: f32 = 70.0; // the car's dial (it reaches MAX_SPEED * KMH_PER_SPEED, about 65)
+const KMH_TOP: f32 = 70.0; // the least a car's dial goes to (a sedan reaches about 65); a faster car's goes on to its own top speed
 const IDLE_RPM: f32 = 800.0;
 const AIR_TOP: f32 = 320.0; // the airspeed dial, km/h
 const LEVEL_TOP: f32 = 240.0; // about the model's greatest speed in level flight (flightcheck's check d): the green arc ends here
@@ -102,7 +102,7 @@ impl Dash {
         let u = (gpu.height() as f32 / 720.0).min(gpu.width() as f32 / 1100.0).max(0.6);
         if game.aboard() {
             if let Some(f) = &game.flight {
-                if f.helicopter.is_some() {
+                if f.rotor {
                     helicopter(gpu, f, u);
                 } else {
                     plane(gpu, f, u);
@@ -113,7 +113,7 @@ impl Dash {
         if game.driving() {
             if let Some(c) = &game.cars {
                 if let Some(d) = &c.driven {
-                    self.car(gpu, d.state.speed as f32, u);
+                    self.car(gpu, d.state.speed as f32, d.style, c.driven_label(), u);
                     return true;
                 }
             }
@@ -121,16 +121,18 @@ impl Dash {
         false
     }
 
-    fn car(&self, gpu: &mut Gpu, speed: f32, u: f32) {
+    fn car(&self, gpu: &mut Gpu, speed: f32, style: u8, label: &str, u: f32) {
         let foot = gpu.height() as f32 - 46.0 * u;
         // the speedometer
         let r = 86.0 * u;
         let (cx, cy) = (24.0 * u + r, foot - r);
         let kmh = speed.abs() * (KMH_PER_SPEED as f32);
-        let top = KMH_TOP.max((MAX_SPEED * KMH_PER_SPEED) as f32);
+        let spec_top = (((vehicle_spec(style).max_speed * KMH_PER_SPEED) as f32) / 10.0).ceil() * 10.0;
+        let top = KMH_TOP.max(spec_top);
+        let major = (top / 10.0) as i32;
         face(gpu, cx, cy, r);
-        ticks(gpu, cx, cy, r, u, 14, 2, -135.0, 135.0, WHITE);
-        for i in 0..8 {
+        ticks(gpu, cx, cy, r, u, major * 2, 2, -135.0, 135.0, WHITE);
+        for i in 0..(major + 1) {
             let v = (i * 10) as f32;
             let p = polar(cx, cy, r * 0.63, -135.0 + 270.0 * v / top);
             text(gpu, p.0, p.1, 11.0 * u, GREY, &format!("{}", i * 10));
@@ -164,7 +166,9 @@ impl Dash {
         }
         if let Some(v) = self.gauges.fuel {
             small_gauge(gpu, x + 0.5 * w, y, u, "FUEL", v, v < 0.15);
+            y -= 52.0 * u;
         }
+        text(gpu, x + 0.5 * w, y - 6.0 * u, 8.0 * u, GREY, label);
     }
 }
 
@@ -254,7 +258,7 @@ fn helicopter(gpu: &mut Gpu, f: &Flight, u: f32) {
     // status & caution lamps
     let lh = 18.0 * u;
     let gap = 4.0 * u;
-    lamp(gpu, bars, foot - 124.0 * u - lh - gap, 80.0 * u, lh, u, "HOVER", hs.auto_hover, GREEN);
+    lamp(gpu, bars, foot - 124.0 * u - lh - gap, 80.0 * u, lh, u, if hs.auto_hover { "HOVER" } else { "LEVEL" }, hs.auto_hover || (!rd.on_ground && hs.lever == 0.0), GREEN);
     let low_rpm_red = !rd.on_ground && rd.rpm < 300.0;
     let low_rpm_amber = rd.rpm < 312.0;
     lamp(

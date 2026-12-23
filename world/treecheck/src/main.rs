@@ -9,6 +9,7 @@
 // says by which rule they are not. Band 0 works out the chunks' own ground and should agree everywhere; the farther bands take water and
 // the tree line from the far map. Airfields are kept clear as worldvk asks (`clear_air`). `print` is a hash of the chunks' own geometry
 // and obstacles (both variants), to show that a change here or in farforest.rs leaves the chunks as they were.
+// (With `forest`: a tree and its stand-in must also be alike in species, size and colour, and the species are counted.)
 
 use worldgen::biome::{field_weights, DESERT, SWAMP};
 use worldgen::colour::Look;
@@ -53,6 +54,22 @@ fn cells_of(list: &[TreeInst], tx: i32, ty: i32) -> Vec<(i32, i32)> {
     }
     out.sort();
     out
+}
+
+// The same cells with what a stand-in of a branching tree looks like: its species, its height in steps of 3 and its colour, as one number.
+fn looks_of(list: &[TreeInst], tx: i32, ty: i32) -> Vec<(i32, i32, u64)> {
+    let cells = list.iter().map(|t| {
+        let x = (tx as f64) * TILE_GU + (t.x as f64) / 65535.0 * SPAN_GU;
+        let y = (ty as f64) * TILE_GU + (t.z as f64) / 65535.0 * SPAN_GU;
+        ((x / 200.0).floor() as i32, (y / 200.0).floor() as i32, looks(((t.w >> 10) & 7) as u8, t.size, [t.r, t.g, t.b]))
+    });
+    let mut out: Vec<(i32, i32, u64)> = cells.collect();
+    out.sort();
+    out
+}
+
+fn looks(species: u8, size: u8, c: [u8; 3]) -> u64 {
+    ((species as u64) << 32) | ((size as u64) << 24) | ((c[0] as u64) << 16) | ((c[1] as u64) << 8) | (c[2] as u64)
 }
 
 fn counts(n: &[u32; 8]) -> String {
@@ -143,7 +160,7 @@ fn main() {
             for c in 0..5 {
                 let px = x + if c == 1 { 12000.0 } else if c == 2 { -12000.0 } else { 0.0 };
                 let py = y + if c == 3 { 12000.0 } else if c == 4 { -12000.0 } else { 0.0 };
-                all = all && field_weights(seed.sh, px, py).desert >= 1.0;
+                all = all && field_weights(&seed, px, py).desert >= 1.0;
             }
             if all {
                 desert = (x.round(), y.round());
@@ -176,13 +193,20 @@ fn main() {
             let mut far_why = [0u32; 8];
             let mut far_extra = [0u32; BANDS];
             let mut far_n = [0u32; BANDS];
+            let mut unlike = 0u32; // branching trees whose stand-in is of another species, size or colour
+            let mut kinds = [0u32; 8]; // ... and how many there are of each species, in a wood and in the open
+            let mut open = [0u32; 8];
             for ty in ty0..(ty0 + 2) {
                 for tx in tx0..(tx0 + 2) {
                     let mut lists: Vec<Vec<(i32, i32)>> = Vec::new();
+                    let mut seen: Vec<(i32, i32, u64)> = Vec::new();
                     for band in 0..BANDS {
                         let mut out = Vec::new();
                         build_tile(&seed, &mut world.cache, &baker.front, &world.pal, tx, ty, band as i32, organic, true, &mut out); // as worldvk
                         lists.push(cells_of(&out, tx, ty));
+                        if band == 0 {
+                            seen = looks_of(&out, tx, ty);
+                        }
                     }
                     let mut all: Vec<(i32, i32)> = Vec::new();
                     for cy in (ty * 8)..(ty * 8 + 8) {
@@ -195,6 +219,16 @@ fn main() {
                                 if o.kind == KIND_TRUNK { // trees and saguaros
                                     trees.push(((o.x / 200.0).floor() as i32, (o.y / 200.0).floor() as i32));
                                 }
+                            }
+                            for t in c.grove.trees.iter() {
+                                let gx = (((cx as f64) * 1000.0 + t.x as f64) / 200.0).floor() as i32;
+                                let gy = (((cy as f64) * 1000.0 + t.y as f64) / 200.0).floor() as i32;
+                                let own = looks(t.species, (t.height / 3.0 + 0.5) as u8, [t.leaf.r, t.leaf.g, t.leaf.b]);
+                                let n = seen.partition_point(|s| (s.0, s.1) < (gx, gy));
+                                if n < seen.len() && (seen[n].0, seen[n].1) == (gx, gy) && seen[n].2 != own {
+                                    unlike += 1;
+                                }
+                                if c.forest { kinds[t.species as usize & 7] += 1 } else { open[t.species as usize & 7] += 1 }
                             }
                             real += trees.len() as u32;
                             all.extend(trees.iter());
@@ -284,6 +318,9 @@ fn main() {
                 line.push_str(&format!(" band {} {}/{}", band, far_extra[band], far_n[band]));
             }
             println!("{} [{}]", line, counts(&far_why).trim());
+            if world.pal.forest {
+                println!("    unlike their stand-in {}; pine, oak, spruce, birch, alder, aspen: in a wood {:?}, in the open {:?}", unlike, &kinds[..6], &open[..6]);
+            }
         }
     }
 }
@@ -298,7 +335,7 @@ fn rolls(seed: &Seed, forest: bool, gx: i32, gy: i32) -> bool {
     let (x, y) = spot(gx, gy);
     let bi = spot_biome(seed, x, y);
     let swamp = bi == SWAMP;
-    let chance = if bi == DESERT { 0.07 } else if forest { if swamp { 0.4 } else { 0.5 } } else if swamp { 0.28 } else { 0.2 };
+    let chance = if bi == DESERT { worldlib::scatter::cactus_chance(bi, x, y) } else if forest { if swamp { 0.4 } else { 0.5 } } else if swamp { 0.28 } else { 0.2 };
     roll(gx, gy, 21) < chance
 }
 

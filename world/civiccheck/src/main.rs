@@ -5,7 +5,7 @@ use worldgen::hash::Seed;
 use worldgen::island::{coast_dist, islet, BEACH, DEFAULT_RADIUS, ISLETS, ISLET_AIR, ISLET_BASE, ISLET_NONE};
 use worldgen::colour::Look;
 use worldgen::terrain::{Ctx, Cache};
-use worldgen::outposts::{site, BASE, WATER};
+use worldgen::outposts::{site, BASE, MEMORIAL, WATER};
 use worldlib::chunk;
 use worldlib::game::SEEDS;
 use worldlib::gfx::Pal;
@@ -83,8 +83,8 @@ fn density() -> bool {
         seed.relief = true;
         let mut cache = Cache::new();
         cache.air.on = true;
-        let mut near = [0; 11];
-        let mut all = [0; 11];
+        let mut near = [0; 17];
+        let mut all = [0; 17];
         for j in -25..25 {
             for i in -25..25 {
                 if let Some(s) = site(&seed, &mut cache, i, j) {
@@ -98,10 +98,10 @@ fn density() -> bool {
                 }
             }
         }
-        println!("{} sites nuclear, lab, prison, base, watch, water: within 3 km {:?}, 6 km {:?}", SEEDS[n], &near[5..], &all[5..]);
+        println!("{} sites nuclear, lab, prison, base, watch, water: within 3 km {:?}, 6 km {:?}", SEEDS[n], &near[5..11], &all[5..11]);
         // The same seed as the survival game's island: every site stands on dry land, and there are still some of them.
         seed.island = DEFAULT_RADIUS;
-        let mut isle = [0; 11];
+        let mut isle = [0; 17];
         let mut bases = [0; ISLETS]; // on each islet
         for j in -62..62 {
             for i in -62..62 {
@@ -122,8 +122,8 @@ fn density() -> bool {
                 }
             }
         }
-        println!("{} on the island: {:?}", SEEDS[n], &isle[5..]);
-        if isle[5] != 1 || isle[9] < 3 {
+        println!("{} on the island: {:?}", SEEDS[n], &isle[5..11]);
+        if all[MEMORIAL as usize] != 1 || isle[MEMORIAL as usize] != 1 || isle[5] != 1 || isle[9] < 3 {
             ok = false;
         }
         // The small islands: those made for a base have one, and those made for a village have it and its airfield.
@@ -164,12 +164,49 @@ fn main() {
     let mut ok = density();
     for organic in [false, true] {
         cache.towns.organic = organic;
-        let mut counts = [0; 5];
+        let mut counts = [0; 7];
+        let mut signs = [0; 7];
+        let mut water = [0; 4];
         for y in -13..14 {
             for x in -13..14 {
                 let ctx = Ctx::new(&seed, &mut cache, x, y);
                 let mut lots = Vec::new();
                 openable_lots(&ctx, x, y, &mut lots);
+                let mut props = Vec::new();
+                worldlib::townprops::list_props(&ctx, x, y, &mut props);
+                for p in props.iter() {
+                    if p.kind == worldlib::townprops::PROP_PUMP || p.kind == worldlib::townprops::PROP_WELL {
+                        let id = (p.kind - worldlib::townprops::PROP_PUMP) as usize * 2 + p.tint as usize;
+                        if water[id] == 0 {
+                            println!("water {} at {} {} height {} facing {} {}", id, p.x, p.y, ctx.ground(p.x, p.y), p.uy, -p.ux);
+                        }
+                        water[id] += 1;
+                    }
+                    if p.kind == worldlib::townprops::PROP_SIGN && p.tint >= 3 {
+                        if signs[p.tint as usize] == 0 {
+                            println!("sign {} at {} {} height {} facing {} {}", p.tint, p.x, p.y, ctx.ground(p.x, p.y), p.ux, p.uy);
+                        }
+                        signs[p.tint as usize] += 1;
+                    }
+                }
+                let mut parks = Vec::new();
+                worldlib::parks::lots(&ctx, &mut parks);
+                for i in 0..parks.len() {
+                    let s = parks[i];
+                    let (px, py) = worldlib::town::house_centre(&s);
+                    if (px / 1000.0).floor() as i32 != x || (py / 1000.0).floor() as i32 != y {
+                        continue;
+                    }
+                    counts[if s.civic == worldgen::civic::SQUARE { 5 } else { 6 }] += 1;
+                    println!("park {} centre {} {} height {} facing {} {}", s.civic, px, py, s.base, s.fx, s.fy);
+                    let mut mesh = fang::batch::Batch::new();
+                    let mut obs = Vec::new();
+                    let mut keep = Vec::new();
+                    worldlib::parks::add(&mut mesh, &ctx, &Pal::new(), &mut obs, &mut keep, x, y, true);
+                    if mesh.triangle_count() < 100 || obs.len() < 5 || keep.is_empty() || !worldlib::town::house_gone(&ctx.edits, &s) {
+                        ok = false;
+                    }
+                }
                 for i in 0..lots.len() {
                     let k = lots[i].civic as usize;
                     if k > 0 && k < 5 {
@@ -181,8 +218,15 @@ fn main() {
                 }
             }
         }
-        println!("organic {} counts {:?}", organic, counts);
-        for k in 1..5 {
+        println!("organic {} counts {:?} signs {:?}", organic, counts, signs);
+        println!("pumps and wells {:?}", water);
+        if water[0] + water[1] == 0 || water[2] + water[3] == 0 || (!organic && water.iter().any(|n| *n == 0)) {
+            ok = false;
+        }
+        if (organic && signs[6] == 0) || (!organic && (signs[3] == 0 || signs[4] == 0 || signs[5] == 0)) {
+            ok = false;
+        }
+        for k in 1..7 {
             if counts[k] != 1 {
                 ok = false;
             }
@@ -197,6 +241,16 @@ fn main() {
                     continue;
                 }
                 if let Some(s) = site(&seed, &mut cache, i, j) {
+                    if s.kind == MEMORIAL {
+                        println!("memorial {} {} {}", s.x, s.y, s.z);
+                        let cx = (s.x/1000.0).floor() as i32;
+                        let cy = (s.y/1000.0).floor() as i32;
+                        let chunk = chunk::build(&seed, &mut cache, &Look::new(), &Pal::new(), cx, cy, false);
+                        if !chunk.obs.iter().any(|o| o.top > s.z + 2700.0) {
+                            ok = false;
+                        }
+                        continue;
+                    }
                     if seen[s.kind as usize] {
                         continue;
                     }

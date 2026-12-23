@@ -276,6 +276,55 @@ impl Game {
         self.cars = Some(Cars::new());
     }
 
+    // Starts the onslaught horde mode immediately (for console/launchers).
+    pub fn start_onslaught(&mut self) {
+        if !self.onslaught.on {
+            self.onslaught.start(&self.world, self.ch.x, self.ch.y);
+        }
+    }
+
+    // Spawns a vehicle of the given style/look/paint at or near the player and puts the player behind the wheel.
+    pub fn spawn_vehicle(&mut self, style: u8, look: u8, paint: u8) -> bool {
+        if self.cars.is_none() {
+            self.enable_cars();
+        }
+        let (x, y, yaw) = self.at();
+        let angle = fang::math::atan2(-(cos(yaw)), -(sin(yaw))) as f64;
+        self.get_out();
+        self.world.stream((x / 1000.0).floor() as i32, (y / 1000.0).floor() as i32, 2, 0);
+        let mut scratch: Vec<crate::obstacle::Obstacle> = Vec::new();
+        let mut found: Option<(f64, f64)> = None;
+        for ring in 0..16 {
+            let n = if ring == 0 { 1 } else { 8 + 2 * ring };
+            for k in 0..n {
+                let a = 6.283185307179586 * (k as f64) / (n as f64);
+                let px = x + 60.0 * (ring as f64) * (cos(a as f32) as f64);
+                let py = y + 60.0 * (ring as f64) * (sin(a as f32) as f64);
+                let s = crate::cardrive::CarState::at(px, py, angle);
+                if !crate::cardrive::blocked(&s, &self.world, self.flight.as_ref(), &mut scratch) {
+                    found = Some((px, py));
+                    break;
+                }
+            }
+            if found.is_some() {
+                break;
+            }
+        }
+        let (px, py) = match found {
+            Some(p) => p,
+            None => return false,
+        };
+        let world = &self.world;
+        if let Some(c) = self.cars.as_mut() {
+            c.put_driven_look(world, px, py, angle, style, look, paint);
+        }
+        self.char_mode = true;
+        self.ch.place(px, py, yaw);
+        self.ch.ground(&self.world);
+        self.snap = true;
+        true
+    }
+
     // Island mode: 0 turns it off; non-zero clamps to [MIN_RADIUS, MAX_RADIUS] game units.
     pub fn set_island(&mut self, radius: u32) {
         let r = if radius == 0 { 0 } else { radius.max(worldgen::island::MIN_RADIUS).min(worldgen::island::MAX_RADIUS) };
@@ -538,7 +587,7 @@ impl Game {
         true
     }
 
-    // The console selects what stands on the one aircraft parking spot.
+    // The console's `heli` and `plane`: both aircraft new on the nearest airfield, the figure beside the one asked for.
     pub fn select_aircraft(&mut self, rotor: bool) -> bool {
         let p = self.at();
         let af = match self.world.airfield_near(p.0, p.1) {
@@ -548,7 +597,10 @@ impl Game {
         self.get_out();
         if let Some(f) = self.flight.as_mut() {
             f.set_auto(flight::AUTO_OFF);
-            f.helicopter = if rotor { Some(flightlib::helicopter::mesh()) } else { None };
+            if f.rotor != rotor {
+                f.swap();
+            }
+            f.placed = false; // so that the other one is put back too
         } else {
             return false;
         }
@@ -559,7 +611,7 @@ impl Game {
 
     pub fn in_helicopter(&self) -> bool {
         match &self.flight {
-            Some(f) => f.aboard && f.helicopter.is_some(),
+            Some(f) => f.aboard && f.rotor,
             None => false,
         }
     }
@@ -659,6 +711,7 @@ impl Game {
     // crash). The plane is placed here if this is its airfield and it has not been placed yet.
     fn arrive_at(&mut self, af: Airfield, fresh: bool) {
         let p = af.park_pos();
+        let mut rotor = false;
         let ccx = (p.0 / 1000.0).floor() as i32;
         let ccy = (p.1 / 1000.0).floor() as i32;
         self.world.stream(ccx, ccy, 2, 0);
@@ -667,9 +720,11 @@ impl Game {
                 f.park_fresh(&self.world, &af);
             } else {
                 f.try_place(&mut self.world);
+                f.choose_parked(&af);
             }
+            rotor = f.rotor;
         }
-        let (ax, ay, yaw) = Flight::arrival_at(&af);
+        let (ax, ay, yaw) = Flight::arrival_at(&af, rotor);
         self.ch.place(ax, ay, yaw);
         self.ch.ground(&self.world);
         self.boom = Boom::new(yaw);
@@ -712,12 +767,19 @@ impl Game {
         }
     }
 
-    // The plane as the renderers draw it this frame (None when it is not there to be seen). Call after update().
-    pub fn plane_view(&self) -> Option<PlaneView> {
-        match &self.flight {
-            Some(f) => f.view(&self.world, self.ox, self.oy, (self.cam.x, self.cam.y, self.cam.alt), self.reach),
-            None => None,
+    // The An-2 and the helicopter as the renderers draw them this frame (those that are there to be seen). Call after update().
+    pub fn plane_views(&self) -> Vec<PlaneView> {
+        let mut out: Vec<PlaneView> = Vec::new();
+        if let Some(f) = &self.flight {
+            let cam = (self.cam.x, self.cam.y, self.cam.alt);
+            if let Some(v) = f.view(&self.world, self.ox, self.oy, cam, self.reach) {
+                out.push(v);
+            }
+            if let Some(v) = f.view_other(&self.world, self.ox, self.oy, cam, self.reach) {
+                out.push(v);
+            }
         }
+        out
     }
 
     // FANG_AUTOPILOT: "takeoff" or "circuit" (anything else: off). The first frame goes to the airfield, boards and flies by itself.
@@ -841,6 +903,9 @@ impl Game {
         }
         if self.plane_in_reach() {
             if let Some(f) = self.flight.as_mut() {
+                if f.other_nearer(self.ch.x, self.ch.y) {
+                    f.swap();
+                }
                 f.board();
             }
         }
@@ -861,6 +926,9 @@ impl Game {
         self.go_to_airfield();
         if let Some(f) = self.flight.as_mut() {
             if f.placed {
+                if f.rotor {
+                    f.swap(); // the scripted pilot flies the An-2
+                }
                 if let Some(af) = f.home {
                     f.auto_setup(&af);
                     f.board();
@@ -1073,6 +1141,7 @@ impl Game {
             if !held {
                 self.ch.ground(&self.world);
             }
+            self.ch.set_sneaking(gait.sneak);
             self.ch.animate(dt);
             speed_now = self.ch.speed;
             let v = self.boom.update(&self.world, &self.ch, turn, gait.inspect, dt, self.snap, &mut self.obs_scratch);
@@ -1084,6 +1153,7 @@ impl Game {
             ground = self.ch.z;
         } else {
             // the figure stands still while the camera flies
+            self.ch.set_sneaking(false);
             self.ch.step(dt, None, None, false, false);
             self.ch.animate(dt);
             if mouse_dx != 0 {
@@ -1366,7 +1436,7 @@ impl Game {
             }
         }
         if self.in_helicopter() {
-            push_label(out, 8 * s, height - 12 * s, s, "W/S A/D CYCLIC  Q/E PEDALS  SHIFT/CTRL COLLECTIVE  B AUTO-HOVER  V VIEW  F EXIT");
+            push_label(out, 8 * s, height - 12 * s, s, "W/S A/D CYCLIC  Q/E PEDALS  SHIFT/CTRL CLIMB, SINK (STAYS SET)  B AUTO-HOVER  V VIEW  F EXIT");
         } else if aboard {
             push_label(out, 8 * s, height - 12 * s, s, "W/S PITCH  A/D ROLL  Q/E RUDDER  SHIFT/CTRL THROTTLE  SPACE BRAKES  R FLAPS  V VIEW  B ASSIST  F EXIT");
         } else if driving {
@@ -1477,7 +1547,7 @@ fn flight_hud(f: &Flight, width: i32, height: i32, s: i32, out: &mut Vec<HudText
     x = push_value(out, x, y1, s, round_i32(rd.heading_deg) % 360);
     x = push_label(out, x, y1, s, "G");
     push_value_text(out, x, y1, s, &flight::tenths(rd.g_load));
-    if f.helicopter.is_some() && !f.plane.crashed() {
+    if f.rotor && !f.plane.crashed() {
         let mut x2 = push_label(out, 8 * s, y2, s, "COL");
         if let Some(h) = f.plane.heli {
             x2 = push_value(out, x2, y2, s, round_i32(h.collective * 100.0));

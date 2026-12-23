@@ -1182,6 +1182,83 @@ fn check_stairs(c: &mut Check, high: usize, down: bool) {
     c.line(floors.len() > 0 && got == floors.len(), if down { "a hunter comes down the stairs to somebody on the ground floor" } else if high > 1 { "a hunter climbs both stairs to somebody on the top floor" } else { "a hunter climbs the stair to somebody upstairs" });
 }
 
+fn check_stealth_and_pack(c: &mut Check) {
+    // 1. Stealth crouch animation lowers head/hips & camera while keeping feet near the ground.
+    let mut g = quiet();
+    g.ch.pose(g.ox, g.oy);
+    let head_up = g.ch.bone_y(5);
+    let foot_up = g.ch.bone_y(16);
+    let cam_up = g.cam.alt;
+    let crouch0 = g.ch.crouch;
+    frame(&mut g, &input(KEY_C, 0));
+    idle(&mut g, 70);
+    g.ch.pose(g.ox, g.oy);
+    let crouch1 = g.ch.crouch;
+    let head_down = g.ch.bone_y(5);
+    let foot_down = g.ch.bone_y(16);
+    let cam_down = g.cam.alt;
+    frame(&mut g, &input(KEY_C, 0));
+    idle(&mut g, 70);
+    let crouch2 = g.ch.crouch;
+    let ok1 = crouch0 == 0.0 && crouch1 > 0.99 && crouch2 == 0.0 && (head_up - head_down) > 0.14 && (foot_up - foot_down).abs() < 0.10 && cam_down < cam_up - 5.0;
+    if !ok1 {
+        println!("      stealth: c0={} c1={} c2={} head={}->{} foot={}->{} cam={}->{}", crouch0, crouch1, crouch2, head_up, head_down, foot_up, foot_down, cam_up, cam_down);
+    }
+    c.line(ok1, "stealth crouch lowers head and camera with feet planted and returns upright");
+
+    // 2. Alert level tracks hidden (0), investigating (1), and spotted (2) + pack alert propagation.
+    let mut g = quiet();
+    let (ux, uy) = lane(&mut g, 420.0);
+    let (px, py) = (g.ch.x, g.ch.y);
+    let a = spawn(&mut g, px + ux * 280.0, py + uy * 280.0, yaw_to(-ux, -uy), Mind::Idle, false);
+    let b = spawn(&mut g, px + ux * 280.0 - uy * 110.0, py + uy * 280.0 + ux * 110.0, yaw_to(ux, uy), Mind::Idle, false);
+    survival_mut(&mut g).foes.list[0].timer = 100.0;
+    survival_mut(&mut g).foes.list[1].timer = 100.0;
+    survival_mut(&mut g).foes.list[0].look_t = 100.0;
+    survival_mut(&mut g).foes.list[1].look_t = 100.0;
+    let lvl_hidden = survival(&g).foes.alert_level();
+    let pz = g.ch.z;
+    survival_mut(&mut g).foes.noise(px + ux * 280.0 - uy * 160.0, py + uy * 280.0 + ux * 160.0, pz, 80.0);
+    frame(&mut g, &input(0, 0));
+    let lvl_caution = survival(&g).foes.alert_level();
+    survival_mut(&mut g).foes.list[0].look_t = 0.0;
+    survival_mut(&mut g).foes.list[1].mind = Mind::Idle;
+    survival_mut(&mut g).foes.list[1].timer = 100.0;
+    survival_mut(&mut g).foes.list[1].look_t = 100.0;
+    idle(&mut g, 20);
+    let lvl_spotted = survival(&g).foes.alert_level();
+    let ok2 = lvl_hidden == 0 && lvl_caution == 1 && lvl_spotted == 2 && get(&g, a).mind == Mind::Chase && get(&g, b).mind == Mind::Investigate;
+    if !ok2 {
+        println!("      alert: hidden={} caution={} spotted={} a={} b={}", lvl_hidden, lvl_caution, lvl_spotted, mind_word(get(&g, a).mind), mind_word(get(&g, b).mind));
+    }
+    c.line(ok2, "pack alert wakes nearby idle zombie and alert_level reports 0/1/2");
+
+    // 3. Crowd flanking spreads nearby hunters laterally rather than queuing on a single line.
+    let mut g = quiet();
+    let (ux, uy) = lane(&mut g, 360.0);
+    let (px, py) = (g.ch.x, g.ch.y);
+    let h0 = spawn(&mut g, px + ux * 240.0, py + uy * 240.0, yaw_to(-ux, -uy), Mind::Hunt, false);
+    let h1 = spawn(&mut g, px + ux * 245.0, py + uy * 245.0, yaw_to(-ux, -uy), Mind::Hunt, false);
+    let h2 = spawn(&mut g, px + ux * 250.0, py + uy * 250.0, yaw_to(-ux, -uy), Mind::Hunt, false);
+    let ids = [h0, h1, h2];
+    for _f in 0..60 {
+        frame(&mut g, &input(0, 0));
+    }
+    let mut min_lat = 1.0e9f64;
+    let mut max_lat = -1.0e9f64;
+    for k in 0..3 {
+        let z = get(&g, ids[k]);
+        let lat = -(z.x - px) * uy + (z.y - py) * ux;
+        if lat < min_lat {
+            min_lat = lat;
+        }
+        if lat > max_lat {
+            max_lat = lat;
+        }
+    }
+    c.line((max_lat - min_lat) > 20.0, "hunting zombies fan out laterally when moving together");
+}
+
 pub fn run(c: &mut Check) {
     check_life(c);
     check_senses(c);
@@ -1201,6 +1278,7 @@ pub fn run(c: &mut Check) {
     check_car(c);
     check_ragdoll(c);
     check_far(c);
+    check_stealth_and_pack(c);
 }
 
 // ---- golden ---------------------------------------------------------------------------------------------------------------

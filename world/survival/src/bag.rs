@@ -172,4 +172,21 @@ impl Bag {
             self.slots[i] = None;
         }
     }
+
+    // Resizes the bag between POCKETS (10) and 20 slots, returning any stacks pushed out when shrinking.
+    pub fn resize(&mut self, cap: usize) -> Vec<Stack> {
+        let want = cap.max(POCKETS).min(20);
+        let mut overflow: Vec<Stack> = Vec::new();
+        while self.slots.len() < want {
+            self.slots.push(None);
+        }
+        while self.slots.len() > want {
+            if let Some(s) = self.slots.pop() {
+                if let Some(st) = s {
+                    overflow.push(st);
+                }
+            }
+        }
+        overflow
+    }
 }

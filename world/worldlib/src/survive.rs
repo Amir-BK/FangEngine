@@ -7,7 +7,7 @@
 // foes, fight, loot, night, and death. `events` holds what happened in that step, for the screen, sound and checks.
 
 use fang::batch::Batch;
-use fang::host::{Input, BUTTON_LEFT, BUTTON_RIGHT, KEY_1, KEY_2, KEY_3, KEY_4, KEY_5, KEY_6, KEY_7, KEY_8, KEY_9, KEY_BRAKE, KEY_C, KEY_E, KEY_I, KEY_R, KEY_THRUST};
+use fang::host::{Input, BUTTON_LEFT, BUTTON_RIGHT, KEY_1, KEY_2, KEY_3, KEY_4, KEY_5, KEY_6, KEY_7, KEY_8, KEY_9, KEY_BRAKE, KEY_C, KEY_CTRL, KEY_E, KEY_I, KEY_R, KEY_THRUST};
 use fang::math::{cos, sin};
 use survival::bag::{Bag, Stack};
 use survival::item;
@@ -139,6 +139,7 @@ pub struct Step<'a> {
 pub struct Gait {
     pub walk: bool,        // Character::step's walk and sprint
     pub sprint: bool,
+    pub sneak: bool,       // crouch / stealth animation
     pub strafe_keys: bool, // Q and E strafe (in survival E is "use"; A and D always strafe)
     pub look: bool,        // the mouse turns the camera
     pub inspect: bool,     // the close camera
@@ -149,7 +150,8 @@ pub struct Gait {
 impl Gait {
     // The world without survival.
     pub fn plain(input: &Input) -> Gait {
-        Gait { walk: input.thrust(), sprint: input.fire(), strafe_keys: true, look: true, inspect: input.brake(), face_camera: false, halt: false }
+        let ctrl = input.has(KEY_CTRL);
+        Gait { walk: input.thrust() || ctrl, sprint: input.fire(), sneak: ctrl, strafe_keys: true, look: true, inspect: input.brake(), face_camera: false, halt: false }
     }
 }
 
@@ -298,9 +300,9 @@ impl Survival {
         self.player.indoors = world.indoors(ch.x, ch.y, ch.z + 30.0);
         self.player.moving = on_foot && ch.speed > 1.0;
         if !self.dead {
-            self.apply_actions();
+            self.apply_actions(ch);
             if on_foot {
-                self.own_keys(pressed);
+                self.own_keys(pressed, ch);
             }
         }
         let held = self.gait(input);
@@ -393,7 +395,7 @@ impl Survival {
     }
 
     // The keys this file answers: C sneak, I bag, X drop, 1 to 9 the hotbar.
-    fn own_keys(&mut self, pressed: u64) {
+    fn own_keys(&mut self, pressed: u64, ch: &mut Character) {
         if pressed & KEY_C != 0 {
             self.sneaking = !self.sneaking;
         }
@@ -414,6 +416,14 @@ impl Survival {
                     Some(i) => self.bag.slot(i),
                     None => None,
                 };
+                if let Some(s) = held {
+                    if item::def(s.item).kind == item::Kind::Gear {
+                        if let Some(i) = self.bag.hotbar(n) {
+                            self.equip_slot(i, ch);
+                        }
+                        continue;
+                    }
+                }
                 if self.bag.press(n, &mut self.hand, &mut self.needs) != Consumed::Nothing {
                     if let Some(s) = held {
                         self.used(s.item);
@@ -421,6 +431,67 @@ impl Survival {
                 }
             }
         }
+    }
+
+    fn equip_slot(&mut self, i: usize, ch: &mut Character) -> bool {
+        let s = match self.bag.slot(i) {
+            Some(s) => s,
+            None => return false,
+        };
+        if item::def(s.item).kind != item::Kind::Gear {
+            return false;
+        }
+        let id = s.item;
+        let mut o = ch.outfit;
+        match id {
+            item::DAYPACK => o.pack = crate::people::PACK_DAYPACK,
+            item::FIELD_PACK => o.pack = crate::people::PACK_FIELD,
+            item::HIKING_PACK => o.pack = crate::people::PACK_HIKING,
+            item::TACTICAL_PACK => o.pack = crate::people::PACK_TACTICAL,
+            item::CAP => o.hat = crate::people::HAT_CAP,
+            item::BEANIE => o.hat = crate::people::HAT_BEANIE,
+            item::BOONIE => o.hat = crate::people::HAT_BOONIE,
+            item::JACKET => {
+                if o.top == crate::people::TOP_JACKET {
+                    o.top_color = (o.top_color + 1) % crate::people::TOP_COLOR_COUNT;
+                }
+                o.top = crate::people::TOP_JACKET;
+            }
+            item::HOODIE => {
+                if o.top == crate::people::TOP_HOODIE {
+                    o.top_color = (o.top_color + 1) % crate::people::TOP_COLOR_COUNT;
+                }
+                o.top = crate::people::TOP_HOODIE;
+            }
+            item::VEST => {
+                if o.top == crate::people::TOP_VEST {
+                    o.top_color = (o.top_color + 1) % crate::people::TOP_COLOR_COUNT;
+                }
+                o.top = crate::people::TOP_VEST;
+            }
+            item::CARGO_PANTS => o.pants = crate::people::PANTS_CARGO,
+            _ => return false,
+        }
+        ch.set_outfit(o);
+        self.bag.take(i);
+        if let Some(cap) = item::pack_pockets(id) {
+            let overflow = self.bag.resize(cap);
+            let (x, y, z) = (self.player.x, self.player.y, self.player.z);
+            for k in 0..overflow.len() {
+                self.drop_stack(overflow[k], x, y, z);
+            }
+            let len = self.bag.slots.len();
+            if len > 0 {
+                if self.selected >= len {
+                    self.selected = len - 1;
+                }
+                if self.hand >= len {
+                    self.hand = len - 1;
+                }
+            }
+        }
+        self.used(id);
+        true
     }
 
     fn used(&mut self, what: item::ItemId) {
@@ -440,14 +511,16 @@ impl Survival {
         self.actions.push(a);
     }
 
-    fn apply_actions(&mut self) {
+    fn apply_actions(&mut self, ch: &mut Character) {
         for n in 0..self.actions.len() {
             let a = self.actions[n];
             match a {
                 Action::Select(i) => self.selected = i,
                 Action::Use(i) => {
                     if let Some(s) = self.bag.slot(i) {
-                        if self.bag.use_slot(i, &mut self.needs) != Consumed::Nothing {
+                        if item::def(s.item).kind == item::Kind::Gear {
+                            self.equip_slot(i, ch);
+                        } else if self.bag.use_slot(i, &mut self.needs) != Consumed::Nothing {
                             self.used(s.item);
                         }
                     }
@@ -500,20 +573,20 @@ impl Survival {
 
     pub fn gait(&self, input: &Input) -> Gait {
         if self.dead {
-            return Gait { walk: false, sprint: false, strafe_keys: false, look: true, inspect: false, face_camera: false, halt: true };
+            return Gait { walk: false, sprint: false, sneak: false, strafe_keys: false, look: true, inspect: false, face_camera: false, halt: true };
         }
         let free = !self.ui_open(); // with a window open the figure stands: the arrows are the window's
         let aim = free && input.buttons & BUTTON_RIGHT != 0;
         let attack = free && input.buttons & BUTTON_LEFT != 0;
         let sprint = !self.sneaking && input.keys & KEY_THRUST != 0 && self.needs.can_sprint();
-        Gait { walk: self.sneaking, sprint: sprint, strafe_keys: false, look: free, inspect: aim, face_camera: aim || attack || (self.fight.ready > 0.0 && !sprint), halt: !free }
+        Gait { walk: self.sneaking, sprint: sprint, sneak: self.sneaking, strafe_keys: false, look: free, inspect: aim, face_camera: aim || attack || (self.fight.ready > 0.0 && !sprint), halt: !free }
     }
 
     fn aim(&mut self, world: &World, cam: &Cam, ch: &Character) -> Aim {
         let cp = cos(cam.pitch) as f64;
         let look = [-(sin(cam.yaw) as f64) * cp, -(cos(cam.yaw) as f64) * cp, sin(cam.pitch) as f64];
         let eye = [cam.x, cam.y, cam.alt];
-        let chest = [ch.x, ch.y, ch.z + CHEST];
+        let chest = [ch.x, ch.y, ch.z + CHEST - 10.0 * (ch.crouch as f64)];
         // the ray counts from abreast of the figure: what is between the camera and the figure is not aimed at
         let along = ((chest[0] - eye[0]) * look[0] + (chest[1] - eye[1]) * look[1] + (chest[2] - eye[2]) * look[2]).max(0.0);
         let from = [eye[0] + look[0] * along, eye[1] + look[1] * along, eye[2] + look[2] * along];

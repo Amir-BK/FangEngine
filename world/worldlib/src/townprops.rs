@@ -31,6 +31,7 @@ use crate::nightlights::{self, Lamp, LAMP_PORCH, LAMP_STREET};
 use crate::obstacle::{Obstacle, KIND_FENCE, KIND_POLE};
 use crate::shapes::{blob, jit, prism, pt, quad_pts, tri_pts};
 use crate::sites::{self, Ask};
+use crate::townsign::{CROSSING, LIMIT, NAMES, STOP};
 use crate::town::{self, road_poly, road_slope, HouseSpec};
 
 // Lines: (x, y) their middle, `len` along (ux, uy), `wid` across.
@@ -59,7 +60,9 @@ pub const PROP_TABLE: u8 = 20; // a garden table with its chairs
 pub const PROP_SHRUB: u8 = 21;
 pub const PROP_PORCH: u8 = 22; // the ground under the steps of a front door, which town.rs draws: nothing grows there
 const PORCH_BARE: u8 = 1; // the tint of the porch of a house an edit removed: it goes with the house (`removed`)
-pub const PROP_KINDS: usize = 23;
+pub const PROP_PUMP: u8 = 23;
+pub const PROP_WELL: u8 = 24;
+pub const PROP_KINDS: usize = 25;
 
 #[derive(Clone, Copy)]
 pub struct Prop {
@@ -547,7 +550,7 @@ fn plots(ctx: &Ctx, sc: &mut Scene) {
     let first = sc.plots.len();
     for k in 0..ctx.olots.len() {
         let lot = ctx.olots[k];
-        if lot.civic < worldgen::outposts::NUCLEAR && near_box(sc.cx, sc.cy, lot.px, lot.py, lot.px, lot.py, PLOT_REACH) {
+        if (!ctx.seed.civic || lot.civic < worldgen::outposts::NUCLEAR || worldgen::civic::park(lot.civic)) && near_box(sc.cx, sc.cy, lot.px, lot.py, lot.px, lot.py, PLOT_REACH) {
             let p = organic_plot(ctx, k);
             sc.plots.push(p);
         }
@@ -574,7 +577,7 @@ fn spot_on(ctx: &Ctx, lobes: &mut Lobes, gx: i32, gy: i32) -> Option<Spot> {
     let mut cactus_p = 0.0;
     if bi == DESERT {
         tree_p = 0.0;
-        cactus_p = 0.07;
+        cactus_p = crate::scatter::cactus_chance(bi, x, y);
         rock_p = 0.09;
     } else if bi == SWAMP {
         tree_p = if forest { 0.4 } else { 0.28 };
@@ -1005,6 +1008,20 @@ fn plot_props(ctx: &Ctx, sc: &mut Scene, k: usize) {
         }
     }
 
+    // Leave the doorstep, bins and mailbox clear. The spout faces the street.
+    if ctx.seed.civic && draw(hx, hy, 1581) < 0.25 {
+        let tint = (draw(hx, hy, 1582) * 2.0) as u8;
+        let a = p.shift + other * (p.w * 0.5 - 56.0);
+        let front = line - p.front_b > 100.0 && (a - p.door).abs() > 110.0
+            && thing(ctx, sc, k, PROP_PUMP, a, p.front_b + 63.0, 1.0, 0.0, 50.0, 50.0, 0, tint);
+        if !front {
+            let side = p.shift + other * (p.w * 0.5 + 84.0);
+            if side > p.left + 48.0 && side < p.right - 48.0 {
+                thing(ctx, sc, k, PROP_PUMP, side, p.front_b - 38.0, 1.0, 0.0, 50.0, 50.0, 0, tint);
+            }
+        }
+    }
+
     // the back garden
     let wall = p.front_b - p.d;
     let depth = wall - p.back;
@@ -1013,7 +1030,10 @@ fn plot_props(ctx: &Ctx, sc: &mut Scene, k: usize) {
     }
     let s = if draw(hx, hy, 321) < 0.5 { -1.0 } else { 1.0 };
     let (a0, a1) = (p.left + 24.0, p.right - 24.0);
-    if draw(hx, hy, 322) < 0.55 {
+    // A well takes the shed corner in some gardens. Reserve the space to turn the crank.
+    let well = ctx.seed.civic && depth > 180.0 && a1 - a0 > 330.0 && draw(hx, hy, 1583) < 0.14
+        && thing(ctx, sc, k, PROP_WELL, corner(a0, a1, s, 54.0), p.back + 62.0, 1.0, 0.0, 98.0, 80.0, TALL, (draw(hx, hy, 1584) * 2.0) as u8);
+    if !well && draw(hx, hy, 322) < 0.55 {
         thing(ctx, sc, k, PROP_SHED, corner(a0, a1, s, 54.0), p.back + 56.0, 1.0, 0.0, 96.0, 74.0, TALL, (draw(hx, hy, 323) * 3.0) as u8);
     }
     if draw(hx, hy, 324) < 0.6 && thing(ctx, sc, k, PROP_VEG, corner(a0, a1, -s, 90.0), p.back + 80.0, 1.0, 0.0, 160.0, 96.0, 0, (draw(hx, hy, 325) * 3.0) as u8) {
@@ -1050,7 +1070,7 @@ fn plot_props(ctx: &Ctx, sc: &mut Scene, k: usize) {
             j += 1;
         }
     }
-    if draw(hx, hy, 326) < 0.6 {
+    if (!well || depth > 250.0) && draw(hx, hy, 326) < 0.6 {
         let f = wall - 54.0 - 0.2 * (depth - 130.0);
         thing(ctx, sc, k, PROP_WASHING, p.shift + s * (p.w * 0.16), f, 1.0, 0.0, 150.0, 10.0, TALL, 0);
     }
@@ -1132,7 +1152,21 @@ fn lattice_props(ctx: &Ctx, sc: &mut Scene) {
             let t = 640.0;
             verge(ctx, sc, PROP_BENCH, ax + dx * t + nx * side * LAT_BENCH, ay + dy * t + ny * side * LAT_BENCH, -nx * side, -ny * side, 20.0, 1, 0);
         }
-        if draw(hx, hy, 336) < 0.16 {
+        if ctx.seed.civic {
+            // A sign looks back along the approaching lane from its right shoulder.
+            for end in 0..2 {
+                let dir = if horizontal { 1 } else { 2 };
+                let way = if end == 0 { dir } else { (dir + 2) & 3 };
+                let marks = crate::street::arm_marks(ctx, s[2 * end], s[2 * end + 1], way);
+                if !marks.0 && !marks.1 {
+                    continue;
+                }
+                let sign = if marks.0 { STOP } else { CROSSING };
+                let back = if end == 0 { 1.0 } else { -1.0 };
+                let t = end as f64 * OMT_F + back * (crate::street::mark_reach(marks) + 22.0);
+                verge(ctx, sc, PROP_SIGN, ax + dx * t - nx * back * LAT_POST, ay + dy * t - ny * back * LAT_POST, dx * back, dy * back, 8.0, sign, 0);
+            }
+        } else if draw(hx, hy, 336) < 0.16 {
             let t = 800.0;
             verge(ctx, sc, PROP_SIGN, ax + dx * t - nx * side * LAT_POST, ay + dy * t - ny * side * LAT_POST, dx, dy, 8.0, 1 + (draw(hx, hy, 337) * 2.0) as u8, 0);
         }
@@ -1157,7 +1191,8 @@ fn lattice_props(ctx: &Ctx, sc: &mut Scene) {
             }
             let sx = if draw(x, y, 339) < 0.5 { 1.0 } else { -1.0 };
             let sy = if draw(x, y, 340) < 0.5 { 1.0 } else { -1.0 };
-            verge(ctx, sc, PROP_SIGN, px + sx * LAT_CORNER, py + sy * LAT_CORNER, 1.0, 0.0, 8.0, 0, x.wrapping_add(y));
+            let tint = if ctx.seed.civic { NAMES } else { 0 };
+            verge(ctx, sc, PROP_SIGN, px + sx * LAT_CORNER, py + sy * LAT_CORNER, 1.0, 0.0, 8.0, tint, x.wrapping_add(y));
         }
     }
 }
@@ -1209,7 +1244,9 @@ fn organic_props(ctx: &Ctx, sc: &mut Scene) {
             verge(ctx, sc, PROP_LAMP, x0 + dx * t + nx * off, y0 + dy * t + ny * off, -nx, -ny, 10.0, 0, 0);
             let hx = (x0 + dx * t).floor() as i32;
             let hy = (y0 + dy * t).floor() as i32;
-            if draw(hx, hy, 341) < 0.2 {
+            if ctx.seed.civic && draw(hx, hy, 341) > 0.82 {
+                verge(ctx, sc, PROP_SIGN, x0 + dx * t - nx * off, y0 + dy * t - ny * off, dx * side, dy * side, 8.0, LIMIT, 0);
+            } else if draw(hx, hy, 341) < 0.2 {
                 verge(ctx, sc, PROP_HYDRANT, x0 + dx * t - nx * off, y0 + dy * t - ny * off, dx, dy, 14.0, 0, 0);
             }
             n += 1.0;
@@ -1251,6 +1288,9 @@ fn edit_kind(kind: u8) -> u8 {
 
 // Is a prop of the seed's own taken away? A wire goes with either of its poles; the ground before a door goes only with its house.
 fn removed(ctx: &Ctx, p: &Prop) -> bool {
+    if p.kind == PROP_PUMP || p.kind == PROP_WELL {
+        return false;
+    }
     if p.kind == PROP_PORCH {
         return p.tint == PORCH_BARE;
     }
@@ -1472,6 +1512,10 @@ fn post_of(kind: u8) -> (f64, f64) {
         (7.0, 26.0)
     } else if kind == PROP_SIGN {
         (3.0, 90.0)
+    } else if kind == PROP_PUMP {
+        (9.0, 48.0)
+    } else if kind == PROP_WELL {
+        (31.0, 66.0)
     } else if kind == PROP_TABLE {
         (30.0, 24.0)
     } else if kind == PROP_SHRUB {
@@ -1872,7 +1916,14 @@ fn draw_table(b: &mut Batch, pal: &Pal, l: &Local, p: &Prop, g: f64) {
 }
 
 fn draw_thing(b: &mut Batch, pal: &Pal, l: &Local, p: &Prop, g: f64) {
-    if p.kind == PROP_LAMP {
+    if p.kind == PROP_PUMP || p.kind == PROP_WELL {
+        let fr = crate::town::Frame { x: l.x, y: l.y, fx: l.uy, fy: -l.ux };
+        if p.kind == PROP_WELL {
+            crate::waterpoints::well(b, pal, &fr, g, p.tint == 0);
+        } else {
+            crate::waterpoints::pump(b, pal, &fr, g, p.tint == 0);
+        }
+    } else if p.kind == PROP_LAMP {
         // u points at the road: the arm reaches over it
         let metal = pal.hex(0x3d4448);
         b.mat = MAT_ENAMEL;
@@ -1911,6 +1962,8 @@ fn draw_thing(b: &mut Batch, pal: &Pal, l: &Local, p: &Prop, g: f64) {
         prism(b, l.x, l.y, g + 20.0, 8.0, 3.0, 6, true, red);
         prism(b, l.x, l.y, g + 23.0, 4.0, 4.0, 6, true, red);
         l.cuboid(b, -3.0, 3.0, -10.0, 10.0, g + 9.0, g + 15.0, red);
+    } else if p.kind == PROP_SIGN && p.tint >= STOP {
+        crate::townsign::road_sign(b, pal, l.x, l.y, g, l.ux, l.uy, p.tint, p.x, p.y);
     } else if p.kind == PROP_SIGN {
         let metal = pal.hex(0x8d9296);
         b.mat = MAT_PLAIN;
@@ -2062,7 +2115,7 @@ pub fn add_props_lit(b: &mut Batch, ctx: &Ctx, pal: &Pal, hn: &[f32; 121], obs: 
             }
             continue;
         }
-        if p.kind == PROP_PATH || p.kind == PROP_DRIVE || p.kind == PROP_SLAB || p.kind == PROP_SOIL || p.kind == PROP_PORCH {
+        if p.kind == PROP_PATH || p.kind == PROP_DRIVE || p.kind == PROP_SLAB || p.kind == PROP_SOIL || p.kind == PROP_PORCH || p.kind == PROP_PUMP || p.kind == PROP_WELL {
             keep.push([p.x, p.y, p.ux, p.uy, p.len * 0.5, p.wid * 0.5]);
         }
         if p.kind == PROP_PORCH {

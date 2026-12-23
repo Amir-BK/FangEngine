@@ -1,5 +1,6 @@
-// flight - the An-2 (world/flightlib) in the world: the one aeroplane that stands on the apron of the airfield nearest the spawn, the
-// player boarding and leaving it, the controls, the ground the flight model flies over (the world's own footing, water and runway),
+// flight - the An-2 and the helicopter (world/flightlib) in the world: both stand on the apron of the airfield nearest the spawn. One of
+// them is in use (`plane`: what is flown, or was last), the other waits (`other`), and boarding that one swaps the two. Here are the
+// player boarding and leaving them, the controls, the ground the flight model flies over (the world's own footing, water and runway),
 // what the plane runs into, the cameras, and a scripted pilot (FANG_AUTOPILOT) for tests and captures.
 //
 // Everything about the plane that the game has to remember is in `Flight`; `Game` (game.rs) holds an `Option<Flight>` that is `Some` only
@@ -51,6 +52,11 @@ const SWEEP_RADIUS: f64 = 10.0; // game units (30 cm)
 const NEAR_REFRESH: f64 = 3000.0; // the airfield under the plane is looked up again after this many game units
 // the fuselage as three walking obstacles: (model z, radius in metres)
 const CABIN_CIRCLES: [(f32, f32); 3] = [(-1.55, 1.12), (0.2, 1.27), (1.55, 0.83)];
+const HELI_X: f64 = 24.0; // the helicopter's spot from the An-2's: metres to its right, and ahead of it
+const HELI_Z: f64 = 8.0;
+const CROWDED: f64 = 18.0; // metres: a fresh aircraft is not put this near the other one
+const AT_SPOT: f64 = 6.0; // metres from its spot within which an aircraft counts as parked there
+const BODY_TOP: f64 = 2.0; // metres above its CG up to which the other aircraft's fuselage is run into
 const BODY_CIRCLES: [(f32, f32); 3] = [(-4.0, 1.6), (-0.5, 1.9), (3.0, 1.6)];
 
 // A fixed-point text of a number with one decimal, for the HUD.
@@ -122,6 +128,7 @@ pub struct PlaneView {
     pub rpm: f32,
     pub low: bool,  // the distant variant
     pub prop: bool, // with the propeller (not in the cockpit view)
+    pub rotor: Option<f32>, // the helicopter, with its main rotor turned so far (None: an An-2)
 }
 
 // The scripted pilot: taxi to the runway, line up, take off, climb straight (and, for the circuit, fly round and land).
@@ -144,12 +151,119 @@ impl Auto {
     }
 }
 
+// The aircraft that is not in use: it stands still, wherever it was left.
+#[derive(Clone, Copy)]
+pub struct Waiting {
+    pub rotor: bool,
+    pub plane: Plane,
+    pub origin: (f64, f64), // as Flight::origin, its own
+}
+
+// The model's origin for a game point, and the point in metres from it.
+fn origin_at(gx: f64, gy: f64) -> ((f64, f64), (f32, f32)) {
+    let ox = (gx / GU / ORIGIN_STEP + 0.5).floor() * ORIGIN_STEP;
+    let oz = (gy / GU / ORIGIN_STEP + 0.5).floor() * ORIGIN_STEP;
+    ((ox, oz), ((gx / GU - ox) as f32, (gy / GU - oz) as f32))
+}
+
+// Where an aircraft of a kind is parked on an airfield (game units). The helicopter: HELI_X metres to the right of the An-2 and HELI_Z
+// ahead of it, facing the same way: clear of its wings and its way to the runway, the hangar, and where the traffic parks (traffic.rs).
+pub fn spot(af: &Airfield, rotor: bool) -> (f64, f64) {
+    let p = af.park_pos();
+    if !rotor {
+        return p;
+    }
+    let d = af.park_dir();
+    (p.0 + (d.0 * HELI_Z - d.1 * HELI_X) * GU, p.1 + (d.1 * HELI_Z + d.0 * HELI_X) * GU)
+}
+
+// An aircraft on its spot, at rest, and its origin. The An-2 is settled on its springs on level ground at that height, so that the rest
+// pose does not depend on when the chunk came.
+fn parked(world: &World, af: &Airfield, rotor: bool) -> (Plane, (f64, f64)) {
+    let p = spot(af, rotor);
+    let d = af.park_dir();
+    let heading = atan2(d.0 as f32, -(d.1 as f32));
+    let ground = (world.footing(p.0, p.1) / GU) as f32;
+    let (origin, (px, pz)) = origin_at(p.0, p.1);
+    if rotor {
+        return (Plane::helicopter(px, pz, heading, ground), origin);
+    }
+    let mut plane = Plane::parked(px, pz, heading, ground);
+    let flat = FlatGround::new(ground, Surface::Runway);
+    let mut c = Controls::new();
+    c.brakes = 1.0;
+    for _i in 0..240 {
+        plane.step(1.0 / 60.0, &c, &flat);
+    }
+    plane.vel = Vec3::ZERO;
+    plane.omega = Vec3::ZERO;
+    plane.snap_cameras();
+    (plane, origin)
+}
+
+// A point of an aircraft's frame (model metres: x to starboard, z backwards) on the ground plan, as world game units, for its heading.
+fn on_ground_plan(plane: &Plane, origin: (f64, f64), mx: f32, mz: f32) -> (f64, f64) {
+    let (_b, _p, hd) = plane.bank_pitch_heading();
+    let fx = sin(hd);
+    let fz = -cos(hd);
+    let rx = cos(hd);
+    let rz = sin(hd);
+    let ox = rx * mx + fx * (-mz);
+    let oz = rz * mx + fz * (-mz);
+    ((origin.0 + (plane.pos.x + ox) as f64) * GU, (origin.1 + (plane.pos.z + oz) as f64) * GU)
+}
+
+// The distance of a point from an aircraft's axis from the nose to the tail, on the ground plan (game units).
+fn from_axis(rotor: bool, plane: &Plane, origin: (f64, f64), x: f64, y: f64) -> f64 {
+    let (nose, tail) = if rotor { (-2.4, 1.7) } else { (-5.0, 5.5) };
+    let (nx, ny) = on_ground_plan(plane, origin, 0.0, nose);
+    let (tx, ty) = on_ground_plan(plane, origin, 0.0, tail);
+    let vx = tx - nx;
+    let vy = ty - ny;
+    let l2 = vx * vx + vy * vy;
+    let mut t = 0.0;
+    if l2 > 0.0 {
+        t = (((x - nx) * vx + (y - ny) * vy) / l2).min(1.0).max(0.0);
+    }
+    let ex = x - (nx + vx * t);
+    let ey = y - (ny + vy * t);
+    (ex * ex + ey * ey).sqrt()
+}
+
+// Moves a point (with a radius) out of an aircraft's fuselage: three circles. True if it moved.
+fn push_out(rotor: bool, plane: &Plane, origin: (f64, f64), x: &mut f64, y: &mut f64, r: f64) -> bool {
+    let mut moved = false;
+    let circles = if rotor { CABIN_CIRCLES } else { BODY_CIRCLES };
+    for _pass in 0..2 {
+        for k in 0..circles.len() {
+            let (cx, cy) = on_ground_plan(plane, origin, 0.0, circles[k].0);
+            let rr = (circles[k].1 as f64) * GU + r;
+            let dx = *x - cx;
+            let dy = *y - cy;
+            let d2 = dx * dx + dy * dy;
+            if d2 < rr * rr {
+                let d = d2.sqrt();
+                if d > 1.0e-6 {
+                    *x = cx + dx / d * rr;
+                    *y = cy + dy / d * rr;
+                } else {
+                    *x = cx + rr;
+                }
+                moved = true;
+            }
+        }
+    }
+    moved
+}
+
 pub struct Flight {
     pub an2: An2,
-    pub helicopter: Option<SkinMesh>,
+    pub heli_mesh: SkinMesh,
+    pub rotor: bool,          // `plane` is the helicopter
     pub plane: Plane,         // its positions are metres from `origin`
     pub origin: (f64, f64),   // the flight model's (x, z) = (0, 0) in metres of the world; moved by `rebase_at` only
-    pub placed: bool,  // the plane exists (it has been put on the apron)
+    pub other: Waiting,
+    pub placed: bool,  // the plane exists (it has been put on the apron), and so does the other one
     pub settled: bool, // it stands parked and is not simulated
     pub aboard: bool,
     pub cam_kind: CameraKind,
@@ -179,9 +293,11 @@ impl Flight {
         let plane = Plane::parked(0.0, 0.0, 0.0, 0.0);
         Flight {
             an2: An2::new(),
-            helicopter: None,
+            heli_mesh: helicopter::mesh(),
+            rotor: false,
             plane: plane,
             origin: (0.0, 0.0),
+            other: Waiting { rotor: true, plane: Plane::helicopter(0.0, 0.0, 0.0, 0.0), origin: (0.0, 0.0) },
             placed: false,
             settled: true,
             aboard: false,
@@ -210,10 +326,13 @@ impl Flight {
 
     // A new seed (or the first): the plane is gone until the airfield nearest to the spawn point is known and loaded.
     pub fn begin(&mut self, x: f64, y: f64) {
+        self.aboard = false;
+        if self.rotor {
+            self.swap(); // it starts with the An-2
+        }
         self.spawn = (x, y);
         self.placed = false;
         self.settled = true;
-        self.aboard = false;
         self.home = None;
         self.home_checked = false;
         self.near = None;
@@ -233,14 +352,13 @@ impl Flight {
     // metres from it (the plane, its cameras, the scripted pilot's points), and returns that point in the model's metres: whoever puts
     // a plane somewhere gives Plane the returned numbers. The shift is a whole number of metres, so it takes nothing from the positions.
     pub fn rebase_at(&mut self, gx: f64, gy: f64) -> (f32, f32) {
-        let ox = (gx / GU / ORIGIN_STEP + 0.5).floor() * ORIGIN_STEP;
-        let oz = (gy / GU / ORIGIN_STEP + 0.5).floor() * ORIGIN_STEP;
-        let dx = (self.origin.0 - ox) as f32;
-        let dz = (self.origin.1 - oz) as f32;
+        let (origin, at) = origin_at(gx, gy);
+        let dx = (self.origin.0 - origin.0) as f32;
+        let dz = (self.origin.1 - origin.1) as f32;
         self.plane.shift(dx, dz);
         self.auto.pilot.shift(dx, dz);
-        self.origin = (ox, oz);
-        ((gx / GU - ox) as f32, (gy / GU - oz) as f32)
+        self.origin = origin;
+        at
     }
 
     // Keeps the plane near the model's origin.
@@ -273,14 +391,7 @@ impl Flight {
 
     // A point of the plane's frame (model metres: x to starboard, z backwards) on the ground plan, as world game units, for the plane's heading.
     pub fn model_to_game(&self, mx: f32, mz: f32) -> (f64, f64) {
-        let (_b, _p, hd) = self.plane.bank_pitch_heading();
-        let fx = sin(hd);
-        let fz = -cos(hd);
-        let rx = cos(hd);
-        let rz = sin(hd);
-        let ox = rx * mx + fx * (-mz);
-        let oz = rz * mx + fz * (-mz);
-        ((self.origin.0 + (self.plane.pos.x + ox) as f64) * GU, (self.origin.1 + (self.plane.pos.z + oz) as f64) * GU)
+        on_ground_plan(&self.plane, self.origin, mx, mz)
     }
 
     // The airfield nearest to the spawn is the plane's home: looked up once per seed (it can place airfields: a few milliseconds each).
@@ -303,39 +414,31 @@ impl Flight {
             Some(a) => a,
             None => return false,
         };
-        let p = af.park_pos();
-        let cx = (p.0 / 1000.0).floor() as i32;
-        let cy = (p.1 / 1000.0).floor() as i32;
-        if !world.has(cx, cy) {
-            return false;
+        for k in 0..2 {
+            let p = spot(&af, k == 1);
+            if !world.has((p.0 / 1000.0).floor() as i32, (p.1 / 1000.0).floor() as i32) {
+                return false;
+            }
         }
         self.park_fresh(world, &af);
         true
     }
 
-    // A new plane on the parking spot of `af`, nose along the parking direction, settled on its wheels; the player is not aboard.
+    // The aircraft in use new on its spot of `af`, nose along the parking direction, settled; the player is not aboard. The other one stays
+    // where it was left, but comes along to another airfield, and goes to its own spot when it stands in the way.
     pub fn park_fresh(&mut self, world: &World, af: &Airfield) {
-        let p = af.park_pos();
-        let d = af.park_dir();
-        let heading = atan2(d.0 as f32, -(d.1 as f32));
-        let ground = (world.footing(p.0, p.1) / GU) as f32;
-        let (px, pz) = self.rebase_at(p.0, p.1);
-        self.plane = if self.helicopter.is_some() {
-            Plane::helicopter(px, pz, heading, ground)
-        } else {
-            let mut plane = Plane::parked(px, pz, heading, ground);
-            // settle it on its springs on level ground at that height, so that the rest pose does not depend on when the chunk came
-            let flat = FlatGround::new(ground, Surface::Runway);
-            let mut c = Controls::new();
-            c.brakes = 1.0;
-            for _i in 0..240 {
-                plane.step(1.0 / 60.0, &c, &flat);
-            }
-            plane.vel = Vec3::ZERO;
-            plane.omega = Vec3::ZERO;
-            plane.snap_cameras();
-            plane
-        };
+        let p = spot(af, self.rotor);
+        let mut along = !self.placed || from_axis(self.other.rotor, &self.other.plane, self.other.origin, p.0, p.1) < CROWDED * GU;
+        if let Some(h) = self.home {
+            along = along || h.cx != af.cx || h.cy != af.cy;
+        }
+        if along {
+            let (plane, origin) = parked(world, af, self.other.rotor);
+            self.other.plane = plane;
+            self.other.origin = origin;
+        }
+        self.rebase_at(p.0, p.1);
+        self.plane = parked(world, af, self.rotor).0;
         self.placed = true;
         self.settled = true;
         self.aboard = false;
@@ -346,9 +449,39 @@ impl Flight {
         self.home = Some(*af);
     }
 
+    // The other aircraft is the one in use from now on. Not while someone is aboard.
+    pub fn swap(&mut self) {
+        if self.aboard {
+            return;
+        }
+        let was = Waiting { rotor: self.rotor, plane: self.plane, origin: self.origin };
+        self.rotor = self.other.rotor;
+        self.plane = self.other.plane;
+        self.origin = self.other.origin;
+        self.other = was;
+        self.auto.pilot = Pilot::takeoff(&self.plane);
+        self.near_valid = false;
+    }
+
+    // For someone who comes to `af`: if the aircraft in use is not on its spot there and the other one is, that one is taken.
+    pub fn choose_parked(&mut self, af: &Airfield) {
+        let here = |rotor: bool, plane: &Plane, origin: (f64, f64)| -> bool {
+            let p = spot(af, rotor);
+            from_axis(rotor, plane, origin, p.0, p.1) < AT_SPOT * GU
+        };
+        if self.placed && !here(self.rotor, &self.plane, self.origin) && here(self.other.rotor, &self.other.plane, self.other.origin) {
+            self.swap();
+        }
+    }
+
+    // Is the other aircraft the one that F at a point means?
+    pub fn other_nearer(&self, x: f64, y: f64) -> bool {
+        self.placed && !self.aboard && from_axis(self.other.rotor, &self.other.plane, self.other.origin, x, y) < from_axis(self.rotor, &self.plane, self.origin, x, y)
+    }
+
     // Where the figure arrives (G) beside a plane parked at the spot of `af`, and the yaw it faces (towards the plane's nose).
-    pub fn arrival_at(af: &Airfield) -> (f64, f64, f32) {
-        let p = af.park_pos();
+    pub fn arrival_at(af: &Airfield, rotor: bool) -> (f64, f64, f32) {
+        let p = spot(af, rotor);
         let d = af.park_dir();
         // forward (fx, fy), left (fy, -fx), in game axes
         let fx = d.0;
@@ -361,30 +494,17 @@ impl Flight {
         (ax, ay, yaw)
     }
 
-    // Is a point (game units) within reach of the plane's door, so that F boards? The plane has to be there and stand still.
+    // Is a point (game units) within reach of a door, so that F boards? The aircraft has to be there and stand still.
     pub fn in_reach(&self, x: f64, y: f64) -> bool {
         self.axis_distance(x, y) <= BOARD_REACH * GU
     }
 
-    // The distance of a point from the fuselage's axis (game units); 1e12 when there is no plane to board.
+    // The distance of a point from the axis of the nearer aircraft's fuselage (game units); 1e12 when there is none to board.
     pub fn axis_distance(&self, x: f64, y: f64) -> f64 {
         if !self.placed || self.aboard || self.plane.crashed() {
             return 1.0e12;
         }
-        // distance to the fuselage's axis from the nose to the tail, on the ground plan
-        let (nose, tail) = if self.helicopter.is_some() { (-2.4, 1.7) } else { (-5.0, 5.5) };
-        let (nx, ny) = self.model_to_game(0.0, nose);
-        let (tx, ty) = self.model_to_game(0.0, tail);
-        let vx = tx - nx;
-        let vy = ty - ny;
-        let l2 = vx * vx + vy * vy;
-        let mut t = 0.0;
-        if l2 > 0.0 {
-            t = (((x - nx) * vx + (y - ny) * vy) / l2).min(1.0).max(0.0);
-        }
-        let ex = x - (nx + vx * t);
-        let ey = y - (ny + vy * t);
-        (ex * ex + ey * ey).sqrt()
+        from_axis(self.rotor, &self.plane, self.origin, x, y).min(from_axis(self.other.rotor, &self.other.plane, self.other.origin, x, y))
     }
 
     // The player boards: the engine runs, the parking brake is on, the assist is on, the camera is the chase.
@@ -392,11 +512,11 @@ impl Flight {
         self.aboard = true;
         self.settled = false;
         self.ctl = Controls::new();
-        self.ctl.assist = self.helicopter.is_none();
+        self.ctl.assist = !self.rotor;
         self.ctl.flaps = self.plane.flaps;
         self.player = Player::new();
         self.player.board(&self.plane);
-        if self.helicopter.is_some() {
+        if self.rotor {
             self.player.parking = false;
         }
         self.plane.snap_cameras();
@@ -415,7 +535,7 @@ impl Flight {
         self.settled = true;
         self.plane.vel = Vec3::ZERO;
         self.plane.omega = Vec3::ZERO;
-        if self.helicopter.is_some() {
+        if self.rotor {
             self.plane.rpm = 0.0;
             self.plane.power = 0.0;
             self.plane.throttle = 0.0;
@@ -427,33 +547,14 @@ impl Flight {
         (x, y, yaw)
     }
 
-    // Walkers are kept out of the fuselage: three circles. True if the point moved.
+    // Walkers are kept out of the fuselages. True if the point moved.
     pub fn push_walker(&self, x: &mut f64, y: &mut f64, r: f64) -> bool {
-        if !self.placed || self.aboard {
+        if !self.placed {
             return false;
         }
-        let mut moved = false;
-        let circles = if self.helicopter.is_some() { CABIN_CIRCLES } else { BODY_CIRCLES };
-        for _pass in 0..2 {
-            for k in 0..circles.len() {
-                let (cx, cy) = self.model_to_game(0.0, circles[k].0);
-                let rr = (circles[k].1 as f64) * GU + r;
-                let dx = *x - cx;
-                let dy = *y - cy;
-                let d2 = dx * dx + dy * dy;
-                if d2 < rr * rr {
-                    let d = d2.sqrt();
-                    if d > 1.0e-6 {
-                        *x = cx + dx / d * rr;
-                        *y = cy + dy / d * rr;
-                    } else {
-                        *x = cx + rr;
-                    }
-                    moved = true;
-                }
-            }
-        }
-        moved
+        let a = !self.aboard && push_out(self.rotor, &self.plane, self.origin, x, y, r);
+        let b = push_out(self.other.rotor, &self.other.plane, self.other.origin, x, y, r);
+        a || b
     }
 
     // The airfield nearest to the plane, kept for the ground's surface (looked up again after the plane has moved some way).
@@ -484,7 +585,7 @@ impl Flight {
                 CameraKind::FlyBy => CameraKind::Chase,
             };
         }
-        let drive = if self.helicopter.is_some() { Controls::new() } else if self.auto.mode != AUTO_OFF { self.auto_controls(dt) } else { self.keyboard_controls(input, rising, mouse_scale) };
+        let drive = if self.rotor { Controls::new() } else if self.auto.mode != AUTO_OFF { self.auto_controls(dt) } else { self.keyboard_controls(input, rising, mouse_scale) };
         // the ground under and around the plane
         let (px, py, _pz) = self.pos_game();
         world.stream((px / 1000.0).floor() as i32, (py / 1000.0).floor() as i32, 1, 0);
@@ -492,7 +593,7 @@ impl Flight {
         let before = self.plane;
         {
             let g = WorldGround::new(&*world, self.near, self.origin);
-            if self.helicopter.is_some() {
+            if self.rotor {
                 if rising & KEY_B != 0 {
                     self.ctl.assist = !self.ctl.assist;
                 }
@@ -519,7 +620,7 @@ impl Flight {
         self.sweep(&*world, &before);
         let (eye, tgt, up) = self.plane.camera(self.cam_kind);
         self.eye = eye;
-        if self.helicopter.is_some() && self.cam_kind == CameraKind::Chase {
+        if self.rotor && self.cam_kind == CameraKind::Chase {
             let ahead = self.plane.drawn_pos() - eye;
             let h2 = ahead.x * ahead.x + ahead.z * ahead.z;
             let side = if h2 > 0.25 {
@@ -589,7 +690,7 @@ impl Flight {
         if self.plane.vel.length_sq() < 0.0025 && self.plane.omega.length_sq() < 0.0001 {
             return;
         }
-        let rotor = self.helicopter.is_some();
+        let rotor = self.rotor;
         let count = if rotor { 14 } else { SWEEP_POINTS.len() };
         for k in 0..count {
             let m = if rotor {
@@ -618,6 +719,14 @@ impl Flight {
                 // the plane stops where the point touched
                 let t = (h.t as f32).max(0.0).min(1.0);
                 self.plane.pos = before.pos + (self.plane.pos - before.pos) * t;
+                self.plane.crash_into(Crash::Obstacle);
+                return;
+            }
+            // the other aircraft, standing there
+            let (mut x, mut y) = (bx, by);
+            let top = ((self.other.plane.pos.y as f64) + BODY_TOP) * GU;
+            if bh < top && push_out(self.other.rotor, &self.other.plane, self.other.origin, &mut x, &mut y, SWEEP_RADIUS) {
+                self.plane.pos = before.pos;
                 self.plane.crash_into(Crash::Obstacle);
                 return;
             }
@@ -674,11 +783,23 @@ impl Flight {
     // aboard), or farther than the fog lets it be seen. `cam` is the camera in game units, (ox, oy) the renderer's origin, `reach` the view
     // distance in renderer units.
     pub fn view(&self, world: &World, ox: f64, oy: f64, cam: (f64, f64, f64), reach: f32) -> Option<PlaneView> {
+        let rpm = if self.settled { 0.0 } else { self.plane.rpm };
+        let prop = !(self.aboard && self.cam_kind == CameraKind::Cockpit);
+        self.view_of(world, self.rotor, &self.plane, self.origin, self.aboard, rpm, prop, (ox, oy), cam, reach)
+    }
+
+    // The other aircraft, in the same way.
+    pub fn view_other(&self, world: &World, ox: f64, oy: f64, cam: (f64, f64, f64), reach: f32) -> Option<PlaneView> {
+        self.view_of(world, self.other.rotor, &self.other.plane, self.other.origin, false, 0.0, true, (ox, oy), cam, reach)
+    }
+
+    fn view_of(&self, world: &World, rotor: bool, plane: &Plane, origin: (f64, f64), aboard: bool, rpm: f32, prop: bool, (ox, oy): (f64, f64), cam: (f64, f64, f64), reach: f32) -> Option<PlaneView> {
         if !self.placed {
             return None;
         }
-        let (px, py, pz) = self.drawn_game();
-        if !self.aboard && !world.has((px / 1000.0).floor() as i32, (py / 1000.0).floor() as i32) {
+        let q = plane.drawn_pos();
+        let (px, py, pz) = ((origin.0 + q.x as f64) * GU, (origin.1 + q.z as f64) * GU, (q.y as f64) * GU);
+        if !aboard && !world.has((px / 1000.0).floor() as i32, (py / 1000.0).floor() as i32) {
             return None;
         }
         let dx = px - cam.0;
@@ -690,17 +811,17 @@ impl Flight {
             return None;
         }
         let near = 350.0 * GU;
-        let mut m = units::render_matrix(&self.plane.model_matrix(), Vec3::ZERO);
+        let mut m = units::render_matrix(&plane.model_matrix(), Vec3::ZERO);
         m.m[12] = ((px - ox) * 0.01) as f32;
         m.m[13] = (pz * 0.01) as f32;
         m.m[14] = ((py - oy) * 0.01) as f32;
-        let rpm = if self.settled { 0.0 } else { self.plane.rpm };
-        Some(PlaneView { model: m, pose: self.plane.pose(), rpm: rpm, low: d2 > near * near, prop: !(self.aboard && self.cam_kind == CameraKind::Cockpit) })
+        let turned = if rotor { Some(plane.drawn_prop_angle()) } else { None };
+        Some(PlaneView { model: m, pose: plane.pose(), rpm: rpm, low: d2 > near * near, prop: prop, rotor: turned })
     }
 
     // Draws the plane with the software renderer.
     pub fn draw(&self, r: &mut Renderer, v: &PlaneView) {
-        if self.helicopter.is_some() {
+        if v.rotor.is_some() {
             for p in self.parts(v).iter() {
                 r.draw_skinned(p.mesh, &p.bones, &v.model);
             }
@@ -711,7 +832,7 @@ impl Flight {
 
     // Draws the see-through propeller disc of a plane at full power (software renderer); call it after everything opaque.
     pub fn draw_disc(&self, r: &mut Renderer, v: &PlaneView) {
-        if self.helicopter.is_some() {
+        if v.rotor.is_some() {
             return;
         }
         self.an2.draw_disc(r, &v.model, &v.pose, v.rpm, v.low, v.prop);
@@ -724,7 +845,7 @@ impl Flight {
 
     // The disc's mesh and bone for a renderer that skins it itself, drawn blended with DISC_ALPHA after everything opaque.
     pub fn disc_part<'a>(&'a self, v: &PlaneView) -> Option<Part<'a>> {
-        if self.helicopter.is_some() {
+        if v.rotor.is_some() {
             return None;
         }
         self.an2.disc_part(&v.pose, v.rpm, v.low, v.prop)
@@ -732,11 +853,11 @@ impl Flight {
 
     // The meshes and bones of the plane for a renderer that skins it itself: with `v.model` as the model matrix.
     pub fn parts<'a>(&'a self, v: &PlaneView) -> Vec<Part<'a>> {
-        if let Some(mesh) = &self.helicopter {
+        if let Some(angle) = v.rotor {
             if !v.prop {
                 return Vec::new(); // unobstructed pilot view
             }
-            return vec![helicopter::part(mesh, self.plane.drawn_prop_angle())];
+            return vec![helicopter::part(&self.heli_mesh, angle)];
         }
         self.an2.parts(&v.pose, v.rpm, v.low, v.prop)
     }

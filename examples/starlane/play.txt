@@ -1,0 +1,46 @@
+# Starlane scripted playthrough: shoot drones, fly through rings, boost, and clear Sector 1 with all 3 shields.
+wait 1
+expect shields 3
+expect score 0
+expect won false
+look
+# Fire at Drone 0 straight ahead and pass through Ring 0
+space 1
+wait 110
+expect kills 1
+expect rings 1
+# Steer left for Drone 1 and Ring 1
+left 21
+wait 20
+space 1
+wait 110
+# Steer right for Drone 2 and Ring 2
+right 42
+wait 20
+space 1
+wait 120
+# Back to centre for Wave 2 Drone 3 and Ring 3
+left 21
+wait 30
+space 1
+wait 120
+# Boost through Wave 3 to the finish gate
+shift+space 1
+shift 120
+shift+space 1
+shift 200
+wait 30
+print
+look
+expect won true
+expect lost false
+expect shields 3
+expect kills 4
+expect rings 4
+expect score 1550
+expect sound.shoot 5
+expect sound.explosion 4
+expect sound.coin 4
+expect sound.powerup 1
+expect sound.win 1
+expect sound.lose 0
