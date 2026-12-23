@@ -119,6 +119,7 @@ pub fn name_of(kind: EventKind) -> &'static str {
         EventKind::Noticed => "noticed",
         EventKind::Attack => "attack",
         EventKind::ZombieDied => "zombie died",
+        EventKind::Headshot => "headshot",
         EventKind::Door => "door",
         EventKind::DoorHit => "door hit",
         EventKind::DoorBroken => "door broken",
@@ -362,6 +363,9 @@ impl Once {
                 }
                 let i = self.ring(game, "blow", "falls", at, 4.0, 1.0);
                 self.rings[i].age = -0.5; // it takes that long to go down
+            }
+            EventKind::Headshot => {
+                self.ring(game, "blow", "hit_blade", chest, 7.0, 1.0);
             }
             EventKind::Door => {
                 let i = self.ring(game, "door", if e.amount > 0.0 { "open" } else { "close" }, chest, 5.0, 1.0);

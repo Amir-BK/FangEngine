@@ -48,6 +48,7 @@ pub enum EventKind {
     Noticed,      // a zombie noticed the player: its kind
     Attack,       // a zombie began a wind-up: its kind
     ZombieDied,   // its kind
+    Headshot,     // and of a bullet in the head: its kind
     Door,         // a door opened or closed: 1 open, 0 closed
     DoorHit,      // a zombie struck a door: the damage
     DoorBroken,   // and broke it down

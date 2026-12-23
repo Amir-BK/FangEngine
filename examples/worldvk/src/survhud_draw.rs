@@ -32,7 +32,7 @@ impl SurvHud {
         };
         let l = Layout::new(gpu.width(), gpu.height(), None);
         if s.dead {
-            death(gpu, s, &l);
+            death(gpu, s, &l, self.best_kills, self.best_seconds);
             return;
         }
         if !s.player.on_foot {
@@ -140,6 +140,18 @@ impl SurvHud {
             let t = ticks[i];
             gpu.hud_panel(t.x - 1, t.y - 1, t.w + 2, t.h + 2, BLACK, 0.35);
             gpu.hud_panel(t.x, t.y, t.w, t.h, WHITE, alpha);
+        }
+        if self.kill > 0.0 {
+            // under the cross-hair: what the last kill was, and how many one after the other
+            let a = (self.kill * 2.0).min(1.0);
+            let y = cy + (34.0 * l.u) as i32;
+            let what = if self.head { "Headshot" } else { "Killed" };
+            word(gpu, l, cx, y, what, if self.head { RED } else { WHITE }, a);
+            if self.streak > 1 {
+                let big = size(24.0 * l.u).max(l.text + 1);
+                let n = format!("{} in a row", self.streak);
+                gpu.hud_label(cx - gpu.hud_label_width(big, &n) / 2, y + 11 * l.text, big, RED, a, &n);
+            }
         }
         if self.hit > 0.0 {
             let a = (self.hit / HIT * 2.0).min(1.0);
@@ -405,6 +417,10 @@ fn clock(gpu: &mut Gpu, s: &Survival, l: &Layout) {
     let y = (22.0 * l.u) as i32;
     word(gpu, l, l.w / 2, y, &text, WHITE, 0.9);
     word(gpu, l, l.w / 2, y + 12 * l.text, &s.objective(), GREY, 0.9);
+    if s.kills > 0 {
+        let n = format!("kills {}", s.kills);
+        gpu.hud_label(l.w - (24.0 * l.u) as i32 - gpu.hud_label_width(l.text, &n), y, l.text, WHITE, 0.9, &n);
+    }
 }
 
 fn row_high(l: &Layout) -> i32 {
@@ -486,7 +502,7 @@ fn armed(gpu: &mut Gpu, s: &Survival, l: &Layout) {
     gpu.hud_label(x, y, l.text, WHITE, 0.9, name);
 }
 
-fn death(gpu: &mut Gpu, s: &Survival, l: &Layout) {
+fn death(gpu: &mut Gpu, s: &Survival, l: &Layout, best_kills: u32, best_seconds: f64) {
     gpu.hud_panel(0, 0, l.w, l.h, BLACK, 0.55);
     let middle = 0.5 * (l.h as f32);
     banner(gpu, middle - 40.0 * l.u, 44.0 * l.u, RED, "You died");
@@ -496,5 +512,11 @@ fn death(gpu: &mut Gpu, s: &Survival, l: &Layout) {
     for i in 0..rows.len() {
         gpu.hud_label((l.w - wide) / 2, middle as i32 + 12 * l.text * (i as i32), l.text, GREY, 1.0, &rows[i]);
     }
-    word(gpu, l, l.w / 2, middle as i32 + 12 * l.text * 4, "Enter to start again", WHITE, 1.0);
+    if best_seconds > 0.0 {
+        let best = best_seconds as u64;
+        let record = s.kills > best_kills || s.seconds > best_seconds;
+        let text = if record { "Your best life so far".to_string() } else { format!("best so far: {} killed, {}:{}{}", best_kills, best / 60, best % 60 / 10, best % 10) };
+        word(gpu, l, l.w / 2, middle as i32 + 12 * l.text * 3, &text, if record { WHITE } else { GREY }, 1.0);
+    }
+    word(gpu, l, l.w / 2, middle as i32 + 12 * l.text * 5, "Enter to start again", WHITE, 1.0);
 }

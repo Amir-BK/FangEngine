@@ -604,6 +604,11 @@ impl Survival {
         let mut out: Vec<Stack> = Vec::new();
         if t.key.what == ON_BODY {
             loot::body_contents(mix(mix(self.seed, 0xb0d7), t.key.n), t.thing, &mut out);
+            if !out.iter().any(|st| st.item != item::DIRTY_CLOTHES) {
+                if let Some(id) = loot::in_pocket(mix(mix(self.seed, 0x90c7), t.key.n) % 100) {
+                    loot::put_in(&mut out, Stack { item: id, count: item::def(id).pickup });
+                }
+            }
             return out;
         }
         let spec = match &t.house {
@@ -622,6 +627,12 @@ impl Survival {
         for i in 0..rolled.len() {
             if rolled[i].at == n {
                 loot::put_in(&mut out, rolled[i].stack);
+            }
+        }
+        if out.is_empty() {
+            let roll = mix(mix(room_seed(self.house_loot_seed(world, &spec), p.floor, p.room), 0x1ef7), n as u32) % 100;
+            if let Some(id) = loot::left_over(spec.civic == worldgen::civic::POLICE, roll) {
+                loot::put_in(&mut out, Stack { item: id, count: item::def(id).pickup });
             }
         }
         out

@@ -956,6 +956,37 @@ fn plan(world: &World, cx: i32, cy: i32, sx: f64, sy: f64, out: &mut Vec<Zombie>
         }
     }
     let first = out.len();
+    // a police station is never empty, not even one near the start
+    let mut duty: Vec<HouseSpec> = Vec::new();
+    for k in 0..own.len() {
+        let s = own[k];
+        let (hx, hy) = to_world(&s, s.shift, s.front_b - s.d * 0.5);
+        if s.civic == worldgen::civic::POLICE && world.houses && housewalk::may_open(&s) && flat(hx, hy, sx, sy) >= foe::DUTY_CLEAR && duty.is_empty() {
+            duty.push(s);
+        }
+    }
+    let guards = if duty.is_empty() { 0 } else { foe::ON_DUTY.len() };
+    for n in 0..guards {
+        let s = duty[0];
+        let kind = foe::ON_DUTY[n];
+        // the numbers from the top: the others count from below
+        let mut z = blank(resident_id(cx, cy, 7 - n), kind, 0.0, 0.0, 0.0, 0.0, foe::def(kind).speed, Mind::Idle, false);
+        let (x, y) = to_world(&s, s.door(), s.front_b + 50.0);
+        z.x = x;
+        z.y = y;
+        z.resident = true;
+        z.inside = INDOORS_WAITING;
+        z.lot_x = s.lcx;
+        z.lot_y = s.lcy;
+        z.home_x = x;
+        z.home_y = y;
+        z.goal_x = x;
+        z.goal_y = y;
+        z.anchor_x = x;
+        z.anchor_y = y;
+        out.push(z);
+    }
+    let count = count.min(8 - guards);
     for n in 0..count {
         let kind = foe::live_kind(foe::roll_kind(r.next()));
         let def = foe::def(kind);
@@ -1834,6 +1865,7 @@ impl Survival {
         if killed {
             z.down = 0.0;
             self.kills += 1;
+            self.needs.stamina = (self.needs.stamina + survival::needs::KILL_STAMINA).min(survival::needs::MAX);
             self.event(EventKind::ZombieDied, z.x, z.y, z.z, z.kind as f64);
             // it goes down the way the blow went, the head first
             let v = 50.0 + 6.0 * push.max(0.0) as f32;

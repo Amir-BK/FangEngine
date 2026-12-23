@@ -423,7 +423,9 @@ impl Survival {
                 // a head shot counts two and a half times and no vest helps against it
                 let damage = if head { def.damage * weapon::HEADSHOT_MULT } else { def.damage };
                 let push = if z.kind == foe::BRUTE { weapon::KNOCK_BRUTE } else { def.push };
-                self.hurt_zombie(world, i, damage, !head, b.px, b.py, def.stagger, push);
+                if self.hurt_zombie(world, i, damage, !head, b.px, b.py, def.stagger, push) && head {
+                    self.event(EventKind::Headshot, z.x, z.y, z.z, z.kind as f64);
+                }
                 let near = (along - kind.radius * 0.6).max(0.0);
                 let at = [from[0] + b.ux * near, from[1] + b.uy * near, from[2] + b.slope * near];
                 self.fight.mark(at, true);

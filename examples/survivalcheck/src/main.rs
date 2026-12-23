@@ -14,6 +14,7 @@ mod loot;
 mod needs;
 mod night;
 mod sight;
+mod thrill;
 mod wildlife;
 
 // `survivalcheck foes loot`: only those parts (they do not depend on each other).
@@ -40,6 +41,7 @@ fn main() {
     if part("wildlife") { wildlife::run(&mut c); }
     if part("night") { night::run(&mut c); }
     if part("director") { director::run(&mut c); }
+    if part("thrill") { thrill::run(&mut c); }
     if part("island") { island::run(&mut c); }
     if part("life") { life::run(&mut c); }
     if c.failures == 0 {

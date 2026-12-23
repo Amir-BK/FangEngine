@@ -25,6 +25,8 @@ use worldlib::survive_loot::{Container, Search};
 
 pub const FLASH: f32 = 0.6; // seconds of red at the edge after a blow
 pub const HIT: f32 = 0.18; // seconds of the mark after a hit
+pub const KILL: f32 = 1.6; // and of the word after a kill
+pub const STREAK: f32 = 6.0; // seconds after a kill in which the next one counts with it
 pub const MESSAGE: f32 = 4.0; // seconds a line about dusk, night or dawn stays ...
 pub const KEYS_SECONDS: f32 = 10.0; // the keys, after a new life
 pub const HOTBAR_AWAKE: f32 = 4.0; // the hotbar stays bright this long after a change
@@ -142,6 +144,13 @@ pub struct SurvHud {
     pub flash: f32,
     pub flash_from: Option<(f64, f64)>, // where the blow came from; None: from nowhere (hunger, bleeding)
     pub hit: f32,
+    pub kill: f32,      // the word after a kill,
+    pub head: bool,     // which was a shot in the head
+    pub streak: u32,    // kills one soon after the other
+    streak_left: f32,
+    pub best_kills: u32, // of the lives before this one, since the program began
+    pub best_seconds: f64,
+    last: (u32, f64),   // kills and seconds of this life at the last frame
     pub message: &'static str,
     pub message_left: f32,
     pub keys_left: f32,
@@ -219,6 +228,13 @@ impl SurvHud {
             flash: 0.0,
             flash_from: None,
             hit: 0.0,
+            kill: 0.0,
+            head: false,
+            streak: 0,
+            streak_left: 0.0,
+            best_kills: 0,
+            best_seconds: 0.0,
+            last: (0, 0.0),
             message: "",
             message_left: 0.0,
             keys_left: KEYS_SECONDS,
@@ -269,9 +285,12 @@ impl SurvHud {
             fresh.prev_keys = input.keys;
             fresh.prev_buttons = input.buttons;
             fresh.demo = String::new();
+            fresh.best_kills = self.best_kills.max(self.last.0);
+            fresh.best_seconds = self.best_seconds.max(self.last.1);
             *self = fresh;
         }
         self.prev_seconds = s.seconds;
+        self.last = (s.kills, s.seconds);
         if !self.demo.is_empty() {
             let what = self.demo.clone();
             self.demo = String::new();
@@ -281,6 +300,11 @@ impl SurvHud {
         self.time += dt;
         self.flash = (self.flash - dt).max(0.0);
         self.hit = (self.hit - dt).max(0.0);
+        self.kill = (self.kill - dt).max(0.0);
+        self.streak_left -= dt;
+        if self.streak_left <= 0.0 {
+            self.streak = 0;
+        }
         self.message_left = (self.message_left - dt).max(0.0);
         self.keys_left = (self.keys_left - dt).max(0.0);
         self.hotbar_awake = (self.hotbar_awake - dt).max(0.0);
@@ -294,6 +318,13 @@ impl SurvHud {
                 self.flash_from = if dx * dx + dy * dy > 1.0 { Some((e.x, e.y)) } else { None };
             } else if e.kind == EventKind::Hit {
                 self.hit = HIT;
+            } else if e.kind == EventKind::ZombieDied {
+                self.kill = KILL;
+                self.head = false;
+                self.streak += 1;
+                self.streak_left = STREAK;
+            } else if e.kind == EventKind::Headshot {
+                self.head = true;
             } else if e.kind == EventKind::NightWarning {
                 self.say("It is getting dark");
             } else if e.kind == EventKind::NightFalls {

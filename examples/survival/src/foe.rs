@@ -113,6 +113,8 @@ pub const BODY_STAYS: f64 = 120.0; // each this long, seconds
 pub const START_CLEAR: f64 = 600.0; // nobody this near the place a life begins
 pub const INDOOR_SHARE: f64 = 0.5; // of a built chunk's residents, those that go indoors
 pub const OCCUPIED_CHANCE: f64 = 0.7; // of a house having anyone at all
+pub const ON_DUTY: [FoeKind; 2] = [POLICE, WALKER]; // ours: who is always in a police station,
+pub const DUTY_CLEAR: f64 = 250.0; // if it is not this near the place a life begins
 pub const PER_HOUSE: usize = 2; // residents in one house at most (the original: two a room)
 
 // The habitat of a chunk from whether it lies in a town and the front doors in the 3x3 chunks round it (chunkHabitat). Lakes have
