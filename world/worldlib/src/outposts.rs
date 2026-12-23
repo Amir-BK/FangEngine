@@ -3,7 +3,7 @@
 use fang::batch::{Batch, MAT_CLOTH, MAT_CONCRETE, MAT_ENAMEL, MAT_PLAIN};
 use fang::color::Color;
 use fang::math::{cos, sin, Vec3};
-use worldgen::outposts::{Site, BASE, LAB, NUCLEAR, PRISON, WATCH, WATER};
+use worldgen::outposts::{Site, BASE, LAB, MEMORIAL, NUCLEAR, PRISON, WATCH, WATER};
 use crate::chunk::LIFT_N;
 use crate::gfx::Pal;
 use crate::obstacle::{Obstacle, KIND_BOX, KIND_POLE};
@@ -240,7 +240,9 @@ pub fn add(b: &mut Batch, obs: &mut Vec<Obstacle>, lift: &mut Vec<u8>, s: Site, 
         return;
     }
     let mut yard = Yard { s: s, ox: ox, oy: oy, obs: Vec::new() };
-    if s.kind == WATER {
+    if s.kind == MEMORIAL {
+        crate::memorial::add(b, obs, lift, s, pal, ox, oy);
+    } else if s.kind == WATER {
         let steel = pal.hex(0x446578);
         let rust = pal.hex(0xa85139);
         b.mat = MAT_ENAMEL;

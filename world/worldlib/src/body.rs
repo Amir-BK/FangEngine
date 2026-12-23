@@ -14,6 +14,7 @@ use fang::color::Color;
 use fang::math::{cos, sin, Vec3, PI};
 use fang::skin::SkinMesh;
 
+use crate::people;
 use crate::rigdata::BONE_NAMES;
 
 const HIPS_TO_HEAD: f32 = 60.3;
@@ -56,6 +57,21 @@ impl Look {
             dark: Color::rgb(0x18, 0x10, 0x0e),
             hair: Color::rgb(0x36, 0x32, 0x2a),
             torn: true,
+        }
+    }
+
+    pub fn from_outfit(outfit: &people::Outfit) -> Look {
+        let p = outfit.palette();
+        let top = Color::rgb(p[people::R_TOP as usize][0], p[people::R_TOP as usize][1], p[people::R_TOP as usize][2]);
+        let bottom = Color::rgb(p[people::R_THIGH as usize][0], p[people::R_THIGH as usize][1], p[people::R_THIGH as usize][2]);
+        Look {
+            skin: Color::rgb(p[people::R_SKIN as usize][0], p[people::R_SKIN as usize][1], p[people::R_SKIN as usize][2]),
+            top: top,
+            bottom: bottom,
+            shoes: Color::rgb(p[people::R_BOOT as usize][0], p[people::R_BOOT as usize][1], p[people::R_BOOT as usize][2]),
+            dark: bottom.scaled(0.55),
+            hair: Color::rgb(p[people::R_HAIR as usize][0], p[people::R_HAIR as usize][1], p[people::R_HAIR as usize][2]),
+            torn: false,
         }
     }
 }
@@ -317,6 +333,31 @@ impl<'a> Body<'a> {
 // Builds the figure on `skel`'s rest pose. Returns the mesh and the figure's height (model units, feet to crown).
 pub fn build(skel: &Skeleton, look: &Look) -> (SkinMesh, f32) {
     build_detail(skel, look, false)
+}
+
+// Builds the clay figure using a customized Outfit, including a simple backpack block when equipped.
+pub fn build_with_outfit(skel: &Skeleton, outfit: &people::Outfit) -> (SkinMesh, f32) {
+    let o = outfit.clamped();
+    let look = Look::from_outfit(&o);
+    let (mut mesh, height) = build_detail(skel, &look, false);
+    if o.pack != people::PACK_NONE {
+        let p = o.palette();
+        let main = Color::rgb(p[people::R_PACK_MAIN as usize][0], p[people::R_PACK_MAIN as usize][1], p[people::R_PACK_MAIN as usize][2]);
+        let mut b = Body { skel: skel, mesh: mesh, k: 1.0, hips: Vec3::ZERO, look: look, min_y: 1.0e9, max_y: -1.0e9, low: false };
+        b.hips = b.joint("Hips");
+        let head = b.joint("Head");
+        b.k = (head - b.hips).length() / HIPS_TO_HEAD;
+        let spine1 = b.joint("Spine1");
+        let spine2 = b.joint("Spine2");
+        let bone_s2 = b.bone("Spine2");
+        let leg_z = (b.joint("LeftUpLeg").z + b.joint("RightUpLeg").z) * 0.5;
+        let a = Vec3::new(0.0, spine1.y - 4.0 * b.k, leg_z - 22.0 * b.k);
+        let c = Vec3::new(0.0, spine2.y + 8.0 * b.k, leg_z - 22.0 * b.k);
+        let (w, d) = if o.pack == people::PACK_HIKING { (31.0, 18.0) } else { (27.0, 13.0) };
+        b.block(bone_s2, main, a, c, w, d, 0.94, 0.25, 2.0);
+        mesh = b.mesh;
+    }
+    (mesh, height)
 }
 
 // The same figure with `low` true: the low-detail variant for crowds seen from afar (about a quarter of the triangles).

@@ -1,4 +1,5 @@
 #version 450
+#extension GL_GOOGLE_include_directive : enable
 // Distant trees, instanced: the scenery's vertex format from binding 0 (one small shape: a tree of height 1 above its foot and crown
 // radius 1, in a few flat faces) and, from binding 1 with one record per tree, where it stands in its tile (x and z unorm16 across
 // 128 renderer units from the tile's corner - the trees', mode 0 below, across 320 from the corner of their block of tiles -, y unorm16 in game units, so 0.01 renderer units a step), how it is turned and shaped (the
@@ -12,6 +13,8 @@
 // there would be a second tree beside the real one, so it is left out (moved out of the clip volume). Houses and roads are not left out
 // here (worldvk uploads only those whose chunk is not drawn): their R is the chunk view's square, and for the houses the number below R
 // is the half-width of the built square (both for the depth pull).
+//
+// The branching trees' stand-ins (FANG_VK_LOOK=1) have a shape and rules of their own: tree_forest.glsl.
 //
 // Three modes, by floor(fog_color.w / 2^22) (Gpu::draw_trees adds the shape's slot times 2^22 to the ring): 0 the trees above, 1 the
 // distant houses (a unit house, scaled by the record's width, depth, storeys and rise), 2 the distant roads: flat strips of road, runway
@@ -50,6 +53,10 @@ const float ROAD_FAINTEST_AREA = 0.6; // a cell of a runway or an apron: the cel
 const float ROAD_PULL_PX = 0.7;       // pixels of the ground's depth gradient a strip is nearer than where it is drawn
 const float ROAD_PULL_MAX = 0.9;      // of the distance, a stop for an eye in the strip's plane (the share below stays under 1 anyway)
 
+#ifdef LOOK
+#include "tree_forest.glsl"
+#endif
+
 const float EDGE_KEEP = 0.02; // houses: the share of the distance beyond the chunk view's square that the pulled depth keeps
 
 void main() {
@@ -58,6 +65,12 @@ void main() {
 #endif
     float ring = pc.fog_color.w;
     float mode = floor(ring / 4194304.0);
+#ifdef LOOK
+    if (mode < 0.5 && in_color.a < 0.5) {
+        forest_tree(); // the shape of the branching trees' stand-ins
+        return;
+    }
+#endif
     ring -= mode * 4194304.0;
     float lx = in_at.x * 128.0;
     float lz = in_at.y * 128.0;
@@ -238,21 +251,6 @@ void main() {
         v_rel = hworld - eye;
         return;
     }
-#ifdef LOOK
-    // the branching trees' stand-ins (FANG_VK_FOREST): one shape holds a pine (the colour's fourth byte 1) and a round crown (2), and the
-    // lowest bit of the turn says which of them this tree is; the bit above it that it is a saguaro, in the pine's shape
-    uint part = uint(in_color.a * 255.0 + 0.5);
-    if (part < 3u && part - 1u != ((packed_turn >> 8) & 1u)) {
-        gl_Position = vec4(0.0, 0.0, -1.0, 1.0);
-        v_normal = vec3(0.0, 1.0, 0.0);
-        v_color = vec3(0.0);
-        v_rel = vec3(0.0);
-        return;
-    }
-    if (part < 3u && (packed_turn & 512u) == 0u) {
-        v_mat = 31.0; // look.frag's FARCROWN: lit as the trees of the chunks
-    }
-#endif
     float shape = float(packed_turn & 255u) / 255.0;
     float height = in_tint.a * 255.0 * 0.03;
     float radius = shape * 0.6 * height; // the crown radius is up to 0.6 of the height

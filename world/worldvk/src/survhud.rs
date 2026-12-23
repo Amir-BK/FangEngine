@@ -57,11 +57,13 @@ pub struct Layout {
     pub bag: Rect,  // the bag window's panel
     pub found: Rect, // the container window's panel (w 0 without one)
     pub found_rows: usize,
+    pub pockets: usize,
 }
 
 impl Layout {
     // `found`: how many things the open container holds, None without one.
-    pub fn new(w: i32, h: i32, found: Option<usize>) -> Layout {
+    pub fn new(w: i32, h: i32, pockets: usize, found: Option<usize>) -> Layout {
+        let cap = pockets.max(POCKETS);
         let u = ((h as f32) / 720.0).min((w as f32) / 1100.0).max(0.7);
         let least = if h >= 600 { 2 } else { 1 };
         let text = crate::screen::size(14.0 * u).max(least);
@@ -71,7 +73,7 @@ impl Layout {
         let title = 7 * text + (10.0 * u) as i32;
         let columns = COLUMNS as i32;
         let wide = columns * cell + (columns - 1) * gap + 2 * pad;
-        let bag_rows = ((POCKETS + COLUMNS - 1) / COLUMNS) as i32;
+        let bag_rows = ((cap + COLUMNS - 1) / COLUMNS) as i32;
         let bag_high = title + bag_rows * cell + (bag_rows - 1) * gap + 2 * pad;
         let found_rows = match found {
             Some(n) => ((n + COLUMNS - 1) / COLUMNS).max(2),
@@ -85,7 +87,7 @@ impl Layout {
         if found.is_some() {
             if 2 * wide + between <= w {
                 bag.x = (w - 2 * wide - between) / 2;
-                bag.y = (h * 45) / 100 - found_high / 2;
+                bag.y = (h * 45) / 100 - found_high.max(bag_high) / 2;
                 chest = Rect { x: bag.x + wide + between, y: bag.y, w: wide, h: found_high };
             } else {
                 // a narrow window: one over the other
@@ -93,7 +95,7 @@ impl Layout {
                 chest = Rect { x: bag.x, y: bag.y + bag_high + between, w: wide, h: found_high };
             }
         }
-        Layout { w: w, h: h, u: u, text: text, cell: cell, gap: gap, pad: pad, title: title, bag: bag, found: chest, found_rows: found_rows }
+        Layout { w: w, h: h, u: u, text: text, cell: cell, gap: gap, pad: pad, title: title, bag: bag, found: chest, found_rows: found_rows, pockets: cap }
     }
 
     fn cell_in(&self, window: Rect, i: usize) -> Rect {
@@ -115,7 +117,7 @@ impl Layout {
     }
 
     fn pocket_at(&self, x: i32, y: i32) -> Option<usize> {
-        for i in 0..POCKETS {
+        for i in 0..self.pockets {
             if self.pocket(i).has(x, y) {
                 return Some(i);
             }
@@ -167,7 +169,9 @@ pub struct SurvHud {
 
 fn bag_stamp(s: &Survival) -> u64 {
     let mut n = s.hand as u64 + 1;
-    for i in 0..POCKETS {
+    let cap = s.bag.slots.len();
+    n = n.wrapping_mul(1000003).wrapping_add(cap as u64);
+    for i in 0..cap {
         let v = match s.bag.slot(i) {
             Some(st) => (st.item as u64) * 1000 + (st.count as u64) + 1,
             None => 0,
@@ -184,11 +188,11 @@ fn things(s: &Survival) -> Option<usize> {
     }
 }
 
-// Eat, drink or dress with it; anything else is taken in hand.
+// Eat, drink, dress with or equip it; anything else is taken in hand.
 pub fn use_of(s: &Survival, i: usize) -> Option<Action> {
     let st = s.bag.slot(i)?;
     let k = item::def(st.item).kind;
-    if k == Kind::Food || k == Kind::Drink || k == Kind::Heal {
+    if k == Kind::Food || k == Kind::Drink || k == Kind::Heal || k == Kind::Gear {
         Some(Action::Use(i))
     } else {
         Some(Action::Hold(i))
@@ -235,7 +239,7 @@ impl SurvHud {
     }
 
     pub fn layout(&self, s: &Survival) -> Layout {
-        Layout::new(self.width, self.height, things(s))
+        Layout::new(self.width, self.height, s.bag.slots.len(), things(s))
     }
 
     // Once a frame, after Game::update and before the survival step: `events` are those of the last step, each seen once.
@@ -315,7 +319,7 @@ impl SurvHud {
             self.open = true;
             self.in_found = n > 0;
             self.found_at = 0;
-            let r = if self.in_found { l.thing(0) } else { l.pocket(s.selected.min(POCKETS - 1)) };
+            let r = if self.in_found { l.thing(0) } else { l.pocket(s.selected.min(l.pockets - 1)) };
             self.px = r.x + r.w / 2;
             self.py = r.y + r.h / 2;
             self.by_mouse = false;
@@ -388,8 +392,9 @@ impl SurvHud {
             let has_found = s.loot.container.is_some();
             let stacked = has_found && l.found.x == l.bag.x;
             let columns = COLUMNS as i32;
-            let rows = if self.in_found { l.found_rows as i32 } else { ((POCKETS + COLUMNS - 1) / COLUMNS) as i32 };
-            let at = if self.in_found { self.found_at } else { s.selected.min(POCKETS - 1) } as i32;
+            let bag_rows = ((l.pockets + COLUMNS - 1) / COLUMNS) as i32;
+            let rows = if self.in_found { l.found_rows as i32 } else { bag_rows };
+            let at = if self.in_found { self.found_at } else { s.selected.min(l.pockets - 1) } as i32;
             let mut column = at % columns + dx;
             let mut row = at / columns + dy;
             let mut over = self.in_found;
@@ -398,14 +403,14 @@ impl SurvHud {
                 if !self.in_found && n > 0 && ((!stacked && column >= columns) || (stacked && row >= rows)) {
                     over = true;
                     column = if stacked { column } else { 0 };
-                    row = if stacked { 0 } else { row };
+                    row = if stacked { 0 } else { row.min(l.found_rows as i32 - 1) };
                 } else if self.in_found && ((!stacked && column < 0) || (stacked && row < 0)) {
                     over = false;
                     column = if stacked { column } else { columns - 1 };
-                    row = if stacked { 1 } else { row.min(1) };
+                    row = if stacked { bag_rows - 1 } else { row.min(bag_rows - 1) };
                 }
             }
-            let rows = if over { l.found_rows as i32 } else { ((POCKETS + COLUMNS - 1) / COLUMNS) as i32 };
+            let rows = if over { l.found_rows as i32 } else { bag_rows };
             column = column.max(0).min(columns - 1);
             row = row.max(0).min(rows - 1);
             let to = (row * columns + column) as usize;
@@ -413,7 +418,7 @@ impl SurvHud {
             if over {
                 self.found_at = if n == 0 { 0 } else { to.min(n - 1) };
             } else {
-                s.act(Action::Select(to.min(POCKETS - 1)));
+                s.act(Action::Select(to.min(l.pockets - 1)));
             }
         }
         if pressed & KEY_M != 0 && !self.in_found {
@@ -483,7 +488,7 @@ impl SurvHud {
             eprintln!("survhud: event {}: {}", name, what);
         }
         let mut line = String::from("bag");
-        for i in 0..POCKETS {
+        for i in 0..s.bag.slots.len() {
             if let Some(st) = s.bag.slot(i) {
                 line.push_str(&format!(" {}:{}x{}", i, item::WORDS[st.item as usize], st.count));
             }
