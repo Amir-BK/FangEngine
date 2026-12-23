@@ -41,7 +41,6 @@ use worldgen::airfield::Airfield;
 use worldgen::edits;
 use worldgen::hash::Seed;
 use worldgen::organic::OLot;
-use worldgen::outposts::{Site, NUCLEAR};
 use worldgen::organic_rng::js_atan2;
 use worldgen::roads::{build_lattice, floor_div, lot_at, TownCache, OMT, OMT_F, WN};
 use worldgen::terrain::{altitude_at, house_level, Cache};
@@ -51,7 +50,6 @@ use crate::airfield::{tower_paint, TOWER, TOWER_RISE, TOWER_ROOF};
 use crate::farforest::{in_town, town_reaches, towns_near, TreeInst, SPAN_GU, TILE_GU};
 use crate::farmap::{Layer, LAKE_SHARE};
 use crate::gfx::Pal;
-use crate::outposts::{FAR_PLANT, PLANT_CONCRETE};
 use crate::town::{far_rise, grid_spec_of, house_centre, house_gone, organic_spec_of, placed_spec, wall_material, HouseSpec};
 
 pub const MARGIN_GU: f64 = 1000.0; // how far outside its tile's corner the record's frame starts
@@ -165,21 +163,6 @@ fn tower(af: &Airfield, air: &Vec<Airfield>, layer: &Layer, pal: &Pal, out: &mut
         let size = code(2.0 * q[2], DIM_MIN, DIM_STEP);
         let storeys = ((q[1] - 10.0) / 90.0 + 0.5) as u32 - 1;
         out.push(Block { x: x, y: y, dx: af.dx, dy: af.dy, along: size, across: size, storeys: storeys, rise: TOWER_RISE, floor: floor + q[0], ground: floor + q[0] + gap, wall: [c.r, c.g, c.b], roof: TOWER_ROOF });
-    }
-}
-
-// The cooling towers, the reactor and the turbine hall of a nuclear station. One gap for all of them, as for an airfield's tower.
-fn plant(s: &Site, layer: &Layer, pal: &Pal, out: &mut Vec<Block>) {
-    let floor = s.z - 10.0;
-    let gap = match layer.ground_at(s.x, s.y) {
-        Some(g) => g.h - floor,
-        None => 0.0,
-    };
-    let c = pal.hex(PLANT_CONCRETE);
-    for k in 0..FAR_PLANT.len() {
-        let q = FAR_PLANT[k];
-        let storeys = ((q[5] - 10.0) / 90.0 + 0.5) as u32 - 1;
-        out.push(Block { x: s.x + q[0], y: s.y + q[1], dx: 1.0, dy: 0.0, along: code(2.0 * q[3], DIM_MIN, DIM_STEP), across: code(2.0 * q[4], DIM_MIN, DIM_STEP), storeys: storeys, rise: 6.0, floor: floor + q[2], ground: floor + q[2] + gap, wall: [c.r, c.g, c.b], roof: if q[6] > 0.0 { 0 } else { 3 } });
     }
 }
 
@@ -313,14 +296,6 @@ pub fn build_tile(seed: &Seed, cache: &mut Cache, layer: &Layer, pal: &Pal, tx: 
                 block.storeys = 1;
                 out.push(record(&block, ox, oy));
                 owners.push(chunk_in_tile(l.px, l.py, ox, oy));
-            }
-        }
-        if site.kind == NUCLEAR {
-            let mut blocks = Vec::new();
-            plant(&site, layer, pal, &mut blocks);
-            for i in 0..blocks.len() {
-                out.push(record(&blocks[i], ox, oy));
-                owners.push(chunk_in_tile(blocks[i].x, blocks[i].y, ox, oy));
             }
         }
     }

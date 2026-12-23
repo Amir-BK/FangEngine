@@ -23,6 +23,11 @@ drawn narrower, since they stand for needles.
 **The chunks' trees and the stand-ins give way to each other.** Each tree does so at its own distance from the camera, over the last 22% of the view (at
 most 140 m): the stand-in grows inside the crown first, then the leaves, the bark and the shadow go. Where the ring lies follows the nearest
 chunk that is missing (`trees.rs`: `Edge`), at once when it comes nearer and slowly when it moves out.
+**The first stand-in is the tree itself.** From the chunks out to 1.5 km (`FANG_VK_LEAF_KM`, at most 2.3; 0 for none) `farforest::build_woods` lists the
+very trees the chunks will have there, and `groves.rs` (`draw_beyond`) draws them with the same leaves, so the chunks' edge, which comes as near
+as 440 m in fast flight, shows as little as it can. They throw shadows into the two widest maps (`cast_beyond`, to 990 m), on each other and on the far ground
+(`far.frag`: `near_shadow`); leaves beyond the maps get the share of the sun that a crown gets on average. The smooth shape takes over between
+1.05 and 1.5 km, where a tree is some ten pixels high, and changes to its lighter form tree by tree round 3 km (`tree_forest.glsl`: `SWAP`).
 **Beyond, trees go one by one.** Each has a rank from its spot; `tree_forest.glsl` (`forest_kept`) says what share stands at a distance,
 and a tree near the limit shrinks while the others widen. The tiles' bands only leave out what can never be drawn.
 
@@ -125,4 +130,4 @@ only the point that distances are taken from moves (`FANG_VK_FOREST_SHIFT`).
 
 `world/eztreecheck`: the contract above for every variant, a hash of all of them, and pictures drawn by a small rasteriser of its own.
 `world/treecheck` with the word `forest`: every tree of a chunk has its stand-in of the same species, size and colour, and
-the other way round. `tools/check-forest-pop.sh` measures popping (no gate).
+the other way round; `leafy` compares the trees listed for beyond the chunks with the chunks' own, number by number. `tools/check-forest-pop.sh` measures popping (no gate).

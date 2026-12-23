@@ -16,10 +16,10 @@
 //
 // The branching trees' stand-ins (FANG_VK_LOOK=1) have a shape and rules of their own: tree_forest.glsl.
 //
-// Three modes, by floor(fog_color.w / 2^22) (Gpu::draw_trees adds the shape's slot times 2^22 to the ring): 0 the trees above, 1 the
+// Four modes, by floor(fog_color.w / 2^22) (Gpu::draw_trees adds the shape's slot times 2^22 to the ring): 0 the trees above, 1 the
 // distant houses (a unit house, scaled by the record's width, depth, storeys and rise), 2 the distant roads: flat strips of road, runway
 // and apron lying on the far ground (a quad; its length, width, slope and direction are in the record, see the road branch below and
-// worldlib's farroads.rs).
+// worldlib's farroads.rs), 3 a landmark (Gpu::draw_landmark): a mesh as the chunks have it, drawn once where it stands.
 layout(location = 0) in vec3 in_pos;
 #ifdef LOOK
 layout(location = 1) in vec4 in_normal4; // the fourth: the material
@@ -59,6 +59,27 @@ const float ROAD_PULL_MAX = 0.9;      // of the distance, a stop for an eye in t
 
 const float EDGE_KEEP = 0.02; // houses: the share of the distance beyond the chunk view's square that the pulled depth keeps
 
+// The depth of a point of a thing that stands at its real height, `gap` below the far map's ground (hills the chunks flatten), and is drawn
+// there: `c` is the point's place in clip space, `mid` the thing's middle, `ground` its floor. The far pass writes the far ground's depth, so
+// the depth (only the depth) is taken from the thing shrunk towards the eye by k, which covers the same pixels.
+//
+// Inside the chunk view's square (the chunks -rr to rr from the camera's) the far pass writes only the depth of its edge, and what the chunks draw there
+// must stay in front of a thing beyond it: a vertex is pulled no nearer than where the ray to it leaves the square (not at all
+// inside), and keeps a little of its distance past that, so that the stand-ins there keep their order.
+// One whose middle is in that square stands in for a chunk that is still missing: the stand-in trees round it are on the far
+// ground, so it is still pulled, but no nearer than the edge of the built square (half-width d2), where all the chunks are drawn.
+float pulled(vec3 p, vec4 c, vec2 mid, float k, float nearer, float rr, float d2) {
+    vec3 eye = pc.cam_fog_end.xyz;
+    float reach = abs(floor(mid.x / 10.0)) <= rr && abs(floor(mid.y / 10.0)) <= rr ? d2 : rr;
+    vec2 to = p.xz - eye.xz;
+    vec2 side = vec2(to.x > 0.0 ? (reach + 1.0) * 10.0 : -reach * 10.0, to.y > 0.0 ? (reach + 1.0) * 10.0 : -reach * 10.0);
+    vec2 at = abs(side - eye.xz) / max(abs(to), vec2(1.0e-4));
+    float leave = min(at.x, at.y); // the share of the way to the vertex that is inside the square
+    float m = max(k, min(leave + (1.0 - leave) * EDGE_KEEP, 1.0));
+    vec4 nc = pc.vp * vec4(eye + (p - eye) * (m * nearer), 1.0);
+    return nc.z * c.w / nc.w;
+}
+
 void main() {
 #ifdef LOOK
     v_mat = 9.0; // leaves
@@ -72,6 +93,24 @@ void main() {
     }
 #endif
     ring -= mode * 4194304.0;
+    if (mode > 2.5) {
+        // landmark mode: the shape is a mesh in renderer units from its chunk's corner, with its own colours and materials. The record's x
+        // says how far the far map's ground is above its floor, its y the floor (both unorm16 in game units)
+        vec3 at = in_pos + pc.offset_fog_start.xyz;
+        vec4 c = pc.vp * vec4(at, 1.0);
+        float gap = in_at.x * 655.35;
+        float over = pc.cam_fog_end.y - in_at.z * 655.35;
+        float k = gap > 0.0 ? max(1.0 - (gap + 0.1) / max(over, 0.001), 0.85) : 1.0; // (as a house's, below)
+        float rr = floor(ring / 32768.0);
+        gl_Position = vec4(c.x, -c.y, pulled(at, c, pc.offset_fog_start.xz + 5.0, k, 1.0, rr, ring - rr * 32768.0), c.w);
+#ifdef LOOK
+        v_mat = in_normal4.w * 127.0;
+#endif
+        v_normal = in_normal;
+        v_color = in_color.rgb;
+        v_rel = at - pc.cam_fog_end.xyz;
+        return;
+    }
     float lx = in_at.x * 128.0;
     float lz = in_at.y * 128.0;
     if (mode < 0.5) { // the trees come in blocks of 4 x 4 tiles (worldvk's trees.rs: GROUP)
@@ -231,20 +270,8 @@ void main() {
         float need = gap + 0.1;
         float over = eye.y - ground;
         float k = max(1.0 - need / max(over, 0.001), 0.85); // an eye below the floor pulls the most, so there is no jump
-        // Inside the chunk view's square (the chunks -rr to rr from the camera's) the far pass writes only the depth of its edge, and what the chunks draw there
-        // must stay in front of a house beyond it: a vertex is pulled no nearer than where the ray to it leaves the square (not at all
-        // inside), and keeps a little of its distance past that, so that the stand-ins there keep their order.
-        // A house whose middle is in that square stands in for a chunk that is still missing: the stand-in trees round it are on the far
-        // ground, so it is still pulled, but no nearer than the edge of the built square (half-width d2), where all the chunks are drawn.
-        float reach = abs(floor(hx / 10.0)) <= rr && abs(floor(hz / 10.0)) <= rr ? d2 : rr;
-        vec2 to = hworld.xz - eye.xz;
-        vec2 side = vec2(to.x > 0.0 ? (reach + 1.0) * 10.0 : -reach * 10.0, to.y > 0.0 ? (reach + 1.0) * 10.0 : -reach * 10.0);
-        vec2 at = abs(side - eye.xz) / max(abs(to), vec2(1.0e-4));
-        float leave = min(at.x, at.y); // the share of the way to the vertex that is inside the square
-        float m = max(k, min(leave + (1.0 - leave) * EDGE_KEEP, 1.0));
         // the door a hair nearer in depth than its wall: past the square the depths are too close together for its 2 units
-        vec4 nc = pc.vp * vec4(eye + (hworld - eye) * (door ? m * 0.9999 : m), 1.0);
-        gl_Position = vec4(hc.x, -hc.y, nc.z * hc.w / nc.w, hc.w);
+        gl_Position = vec4(hc.x, -hc.y, pulled(hworld, hc, vec2(hx, hz), k, door ? 0.9999 : 1.0, rr, d2), hc.w);
         vec3 hn = vec3(in_normal.x / hw, in_normal.y / (roof ? max(rise, 1.0e-4) : wall), in_normal.z / hd);
         v_normal = vec3(hn.x * cs + hn.z * sn, hn.y, -hn.x * sn + hn.z * cs);
         v_color = roof || door ? in_color.rgb : in_tint.rgb;

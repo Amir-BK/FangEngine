@@ -3638,6 +3638,30 @@ impl Gpu {
             self.stats.culled += 1;
             return false;
         }
+        self.draw_placed(slot, shape, id, offset, ring, first, count);
+        true
+    }
+
+    // Draws a mesh of the scenery's kind (a landmark: tree.vert's mode 3) that stands beyond the chunks, with the distant things' depth.
+    // `at` is a batch of one record (upload_trees): its x how far the far ground is above the thing's floor, its y the floor. It throws its
+    // shadow like any mesh. False if it is outside the view.
+    pub fn draw_landmark(&mut self, mesh: MeshId, at: MeshId, offset: Vec3, ring: f32) -> bool {
+        if !self.in_frame || mesh >= self.meshes.len() || at >= self.meshes.len() || !self.meshes[mesh].live || !self.meshes[at].live || self.meshes[mesh].vertices == 0 || self.meshes[at].vertices != 1 {
+            return false;
+        }
+        let center = self.meshes[mesh].center + offset;
+        let radius = self.meshes[mesh].radius;
+        self.look_cast(self.meshes[mesh].buffer, self.meshes[mesh].offset, self.meshes[mesh].vertices, offset, center, radius);
+        if !self.visible(center, radius) {
+            self.stats.culled += 1;
+            return false;
+        }
+        self.draw_placed(3, mesh, at, offset, ring, 0, u32::MAX);
+        true
+    }
+
+    // The draw of both: every record of the batch `id` as the vertices of `shape` from `first` on.
+    fn draw_placed(&mut self, slot: usize, shape: MeshId, id: MeshId, offset: Vec3, ring: f32, first: u32, count: u32) {
         let instances = self.meshes[id].vertices;
         let first = first.min(self.meshes[shape].vertices);
         let verts = count.min(self.meshes[shape].vertices - first);
@@ -3673,7 +3697,6 @@ impl Gpu {
         }
         self.stats.draws += 1;
         self.stats.triangles += (verts / 3) * instances;
-        true
     }
 
     // ---- instances from a storage buffer (compute.rs) ---------------------------------------------------------------
