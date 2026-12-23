@@ -14,7 +14,7 @@ use worldlib::game::Game;
 
 use crate::daylight::Daylight;
 
-const LINES: usize = 12; // of what was said, over the line being typed
+const LINES: usize = 14; // of what was said, over the line being typed
 const MAX_LINE: usize = 100;
 const WIDE: usize = 100; // of an answer: longer ones go on in the next line
 const HELP: [&str; 12] = [
