@@ -24,6 +24,8 @@ const VIEWS = {
   // on a device that cannot filter float textures: the heights are packed in RGBA8 (the native build is told to do the same)
   packed: `${FAR} FANG_VK_START=1627130,-262805,12000,297,-8 FANG_VK_HEIGHTFMT=rgba8`,
   birds: 'FANG_VK_LOOK=1 FANG_VK_BIRDS=4096', // the one user of compute shaders
+  forest: `${FAR} FANG_VK_FOREST=1 FANG_VK_START=1862500,28500,1500,40,-12`, // the branching trees, from above and from among them
+  wood: `${FAR} FANG_VK_FOREST=1 FANG_VK_START=1862500,28500,60,40,4`,
 };
 const [WIDTH, HEIGHT, FRAMES] = [1280, 720, 3];
 const COMMON = `FANG_VK_SIZE=${WIDTH}x${HEIGHT} FANG_VK_PREFILL=${FRAMES}`; // the whole view is built in the first frame
