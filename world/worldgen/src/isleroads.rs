@@ -673,7 +673,8 @@ pub fn site_goal(s: &Site) -> Goal {
     } else {
         DIRT
     };
-    Goal { x: s.x, y: s.y + s.half, dx: 0.0, dy: 1.0, cls: cls, inn: 0.0 }
+    // (a memorial has no yard with a lane: the road goes on to its plaza)
+    Goal { x: s.x, y: s.y + s.half, dx: 0.0, dy: 1.0, cls: cls, inn: if s.kind == MEMORIAL { s.half - 790.0 } else { 0.0 } }
 }
 
 // An airfield's gate: beside the hangar, on the far side of the apron from the runway.
