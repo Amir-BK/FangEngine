@@ -39,6 +39,7 @@ to undo a placing, delete its line.
 **KIND** for remove: `tree` (cacti and cypresses too), `rock`, `car`, and of the towns' dressing `lamp pole mailbox bin bench hydrant sign shed washing
 veg flowers table shrub fence` (picket, rail, board) `hedge path drive paving soil`. `all` is all of these and the bushes. A fence or a path is made of short pieces, each with its own middle.
 A pole takes the wires that end at it. `house` is a house ("Houses" below); `all` does not take it. Roads, water, ground, grass and airfields cannot be removed.
+What stands in the rooms has `remove` lines of its own, with their own kinds and `floor N` ("Furniture" below).
 
 **place** `tree pine|leafy|autumn|cypress|cactus`, `rock`, `car sedan|pickup`, `lamp`, `mailbox`, `bin`, `bench`, `hydrant`, `sign`, `shed`, `table`, `shrub`, `house small|medium|large` ("Houses" below), then X Y and in any order:
 
@@ -418,7 +419,7 @@ without edits. Not done: no hand was at the keys or a pad.
 
 # Furniture
 
-Design, not built yet. What stands in the rooms can be taken away, added and moved, in the file, from the console and in edit mode.
+Slice A ("Slices" below) is built: `remove` in the file, the check, the listing. The rest is design, not built yet. What stands in the rooms can be taken away, added and moved, in the file, from the console and in edit mode.
 
 ```
 remove sofa 1482 -655
@@ -512,3 +513,20 @@ place picture 1512 -640 turn 270 up 42
 **A** `remove` in the file, `check`, `things … rooms`, loot unchanged. **B** `place` in the file: options, sizes, collision, contents, warnings. **C** while playing and the console. **D** edit mode, moving, the play check.
 
 Not in it: furniture outdoors, new kinds, free angles, colours of one's own, clearing one room at a time, a floor plan that travels with its house.
+
+### As built: furniture, removing
+
+Slice A. What differs from the design above, or was not said there:
+
+- **No house of the seed has a table lamp.** The generator tries one on a nightstand and never fits it: the lamp's bottom is at the nightstand's top, and `fits` wants more room than that between two pieces. Fixing it would change pictures, so it
+  stays. What stands on a removed piece goes with it all the same, and `editcheck` tries that with a lamp put there by hand. "Stands on" means: on the same floor, its bottom above the floor and at the other's top, its middle over it; a picture and a
+  mirror hang on the wall and never do.
+- **`remove furniture` and two houses.** Where the footprints of two houses hold the point, both are emptied.
+- **Where the marks are made.** `World` applies the lines before it builds a chunk, after it has furnished a house ahead of time, and after a change of the edits. `PlanSlot::apply` first puts every piece back to the seed's, so it may run again.
+- **The check and `rooms` have the public buildings**, as survival has them, and say so (`check` for houses outdoors goes on without them). Without survival a town's police station and the like are plain houses with other rooms, and a line takes what
+  it finds there.
+- **The check says** `takes N` (with "and the lamp on it" and the like), and when it takes nothing: `nothing there` with the nearest of the kind on that floor, `in no house`, `in a house without rooms` or `no such floor`.
+- **The listing.** Each house has a line `house x= y= turn= wide= deep= floors= away=`, nearest first, with `rooms=none` for one that has none. A room's line has `n=`, its number on the floor, and four corners `x0= y0=` to `x3= y3=`; a door or window is
+  `door floor= x= y= wide=`. Where a second piece of the kind is within 12 the line needs `within 1`.
+- **From the console** a furniture line cannot be typed yet; it says to write it into the file. A file's furniture lines are kept, saved and counted among the removals.
+

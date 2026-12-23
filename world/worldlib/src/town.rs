@@ -5,7 +5,7 @@ use fang::batch::{Batch, MAT_ASPHALT, MAT_BRICK, MAT_CONCRETE, MAT_GLASS, MAT_IN
 use fang::color::Color;
 use fang::math::Vec3;
 use worldgen::edits::{self, Edits};
-use worldgen::furnish::Piece;
+use worldgen::furnish::{Piece, REMOVED};
 use worldgen::hash::{hash2, Seed};
 use worldgen::houseplan::HousePlan;
 use worldgen::organic::OLot;
@@ -800,13 +800,15 @@ fn add_open_house(b: &mut Batch, ctx: &Ctx, pal: &Pal, ox: f64, oy: f64, s: &Hou
 }
 
 // The furniture of a house with rooms.
-pub(crate) fn draw_pieces(b: &mut Batch, pal: &Pal, h: &HouseWalk, pieces: &Vec<Piece>, ox: f64, oy: f64) {
+pub fn draw_pieces(b: &mut Batch, pal: &Pal, h: &HouseWalk, pieces: &Vec<Piece>, ox: f64, oy: f64) {
     let s = &h.spec;
     let (px, py) = housewalk::to_world(s, h.a0, h.f0);
     let at = Place { x: px - ox, y: py - oy, ux: -s.fy, uy: s.fx, vx: s.fx, vy: s.fy, z: h.floor_z(0) };
     let first = b.mats.len();
     for n in 0..pieces.len() {
-        add_piece(b, &pieces[n], &at, pal);
+        if pieces[n].state != REMOVED {
+            add_piece(b, &pieces[n], &at, pal);
+        }
     }
     for n in first..b.mats.len() {
         b.mats[n] |= MAT_INDOOR;

@@ -4,7 +4,7 @@ use fang::color::Color;
 use fang::math::Vec3;
 use worldgen::civic::{FIRE, POLICE, POWER, SCHOOL};
 use worldgen::outposts::{BASE, LAB, NUCLEAR, PRISON, WATCH};
-use worldgen::furnish::{Piece, BED, BOOKSHELF, CHAIR, COUNTER, DESK, TABLE, WARDROBE};
+use worldgen::furnish::{Piece, BED, BOOKSHELF, CHAIR, COUNTER, DESK, OF_SEED, TABLE, WARDROBE};
 use worldgen::hash::mix;
 use worldgen::houseplan::{Floor, HousePlan, Opening, Room, Stair, Wall, OPEN_BACK, OPEN_FRONT, OPEN_INNER, OPEN_WINDOW};
 use worldgen::terrain::STOREY;
@@ -115,7 +115,7 @@ pub fn plan(s: &HouseSpec) -> HousePlan {
 // The inner third of each wing stays clear for the door leaf and circulation.
 pub fn furnish(s: &HouseSpec, seed: u32, floor: usize, room: usize, out: &mut Vec<Piece>) {
     let add = |out: &mut Vec<Piece>, kind, x, y, hx, hy, h, turn| {
-        out.push(Piece { kind: kind, floor: floor, room: room, x: x, y: y, hx: hx, hy: hy, base: 0.0, height: h, turn: turn, blocks: true, house: seed, tint: mix(seed, out.len() as u32) });
+        out.push(Piece { kind: kind, floor: floor, room: room, x: x, y: y, hx: hx, hy: hy, base: 0.0, height: h, turn: turn, blocks: true, house: seed, tint: mix(seed, out.len() as u32), state: OF_SEED });
     };
     if s.civic == WATCH {
         if floor == 4 {

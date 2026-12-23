@@ -6,7 +6,7 @@
 
 use fang::batch::{Batch, MAT_CONCRETE, MAT_GLASS, MAT_INDOOR, MAT_LIT, MAT_PLAIN, MAT_PLASTER, MAT_SIDING, MAT_WOOD};
 use fang::color::Color;
-use worldgen::furnish::{Piece, BOOKSHELF, CHAIR, COUNTER, DESK, WARDROBE};
+use worldgen::furnish::{Piece, BOOKSHELF, CHAIR, COUNTER, DESK, OF_SEED, WARDROBE};
 use worldgen::hash::mix;
 use worldgen::houseplan::{Floor, HousePlan, Opening, Room, OPEN_FRONT, OPEN_WINDOW};
 use worldgen::outposts::WATCH;
@@ -125,7 +125,7 @@ pub fn plan(s: &HouseSpec) -> HousePlan {
 // The controllers' desks under the cab's front windows; a workbench and shelves along the hangar's back wall.
 pub fn furnish(s: &HouseSpec, seed: u32, floor: usize, room: usize, out: &mut Vec<Piece>) {
     let add = |out: &mut Vec<Piece>, kind, x, y, hx, hy, h, turn| {
-        out.push(Piece { kind: kind, floor: floor, room: room, x: x, y: y, hx: hx, hy: hy, base: 0.0, height: h, turn: turn, blocks: true, house: seed, tint: mix(seed, out.len() as u32) });
+        out.push(Piece { kind: kind, floor: floor, room: room, x: x, y: y, hx: hx, hy: hy, base: 0.0, height: h, turn: turn, blocks: true, house: seed, tint: mix(seed, out.len() as u32), state: OF_SEED });
     };
     if s.civic == CONTROL && floor + 1 == s.storeys as usize {
         let y = s.d + CAB_OVER - OUTER_T - 16.0;

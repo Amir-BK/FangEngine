@@ -198,6 +198,17 @@ impl World {
         self.cache.edits = if same { e.clone() } else { Edits::none() };
     }
 
+    // The edits' furniture lines on every house with furniture that has not had those of now, a partly furnished one too: a chunk
+    // may be built with what there is. To be called before anything reads the pieces of a plan that was furnished, or that was there
+    // when the edits changed.
+    fn apply_to_plans(&mut self) {
+        for i in 0..self.plans.len() {
+            if self.plans[i].stamp != self.edits_stamp {
+                self.plans[i].apply(&self.cache.edits, self.edits_stamp);
+            }
+        }
+    }
+
     // The edits of a file (or Edits::none()); every chunk is dropped.
     pub fn set_edits(&mut self, edits: Edits) {
         self.edits = edits;
@@ -241,6 +252,7 @@ impl World {
             }
             self.forget_houses(HouseChange::new(was, homes));
         }
+        self.apply_to_plans();
     }
 
     // Where houses may have changed since `edits_stamp` was `since`: the rectangles, none if no line of a house changed.
@@ -474,6 +486,7 @@ impl World {
                 }
             }
         }
+        self.apply_to_plans();
         let mut ch = build_with(&self.seed, &mut self.cache, &self.look, &self.pal, cx, cy, detail, self.houses, inner, &self.plans, &self.doors);
         self.made = self.made.wrapping_add(1);
         ch.made = self.made;
@@ -677,7 +690,10 @@ impl World {
         if best <= INNER_R * INNER_R {
             let s = self.slots[slot].lots[lot];
             match housewalk::find_plan(&self.plans, &s) {
-                Some(p) => self.plans[p].furnish_next(&self.seed, &s),
+                Some(p) => {
+                    self.plans[p].furnish_next(&self.seed, &s);
+                    self.apply_to_plans();
+                }
                 None => {
                     let (cx, cy) = (self.slots[slot].cx, self.slots[slot].cy);
                     self.plans.push(PlanSlot::new(&self.seed, &s, cx, cy));

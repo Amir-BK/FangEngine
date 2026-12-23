@@ -11,6 +11,7 @@ use worldlib::editfile;
 use worldlib::town::{self, HouseSpec};
 use worldlib::world::World;
 
+use crate::indoor;
 use crate::things::{self, Chunks};
 
 const LOOK_ROUND: f64 = 1000.0; // how far a removal that takes nothing is helped to the nearest thing
@@ -21,7 +22,7 @@ fn switches(e_world: &str, organic: bool, relief: bool) {
     println!("world {} {}: richer look, cars, airfields, mountain layer {}", e_world, if organic { "organic" } else { "grid" }, if relief { "on" } else { "off" });
 }
 
-pub fn things(args: &[String], relief: bool) -> i32 {
+pub fn things(args: &[String], relief: bool, rooms: bool) -> i32 {
     let idx = match editfile::seed_index(&args[0]) {
         Some(i) => i,
         None => {
@@ -49,6 +50,16 @@ pub fn things(args: &[String], relief: bool) -> i32 {
     }
     let organic = args[1] == "organic";
     switches(&args[0], organic, relief);
+    if rooms {
+        indoor::said_world();
+        let mut w = indoor::world(idx, organic, relief, None);
+        let mut lines = Vec::new();
+        indoor::list(&mut w, v[0], v[1], v[2], &mut lines);
+        for line in lines.iter() {
+            println!("{}", line);
+        }
+        return 0;
+    }
     let mut w = things::world_for(idx, organic, relief);
     let mut chunks = Chunks::new();
     let mut list = chunks.within(&mut w, edits::ALL, v[0], v[1], v[2]);
@@ -298,6 +309,12 @@ pub fn check(path: &str, relief: bool) -> i32 {
         None => return 2,
     };
     switches(&e.world, e.organic, relief);
+    // the furniture lines' own world, made when the file has any
+    let mut inside: Option<World> = None;
+    if e.pieces_gone.len() > 0 {
+        indoor::said_world();
+        inside = Some(indoor::world(idx, e.organic, relief, Some(e.clone())));
+    }
     let mut w = things::world_for(idx, e.organic, relief);
     let mut chunks = Chunks::new();
     let mut warnings = 0;
@@ -335,6 +352,20 @@ pub fn check(path: &str, relief: bool) -> i32 {
                 println!("line {}: warning: {}: nothing there, and no {} within {}", n, code, what, r.r.max(LOOK_ROUND));
             }
         }
+        for g in e.pieces_gone.iter() {
+            if g.line != n {
+                continue;
+            }
+            if let Some(inside) = &mut inside {
+                let (warns, said) = indoor::check(inside, g);
+                if warns {
+                    warnings += 1;
+                    println!("line {}: warning: {}: {}", n, code, said);
+                } else {
+                    println!("line {}: {}: {}", n, code, said);
+                }
+            }
+        }
         for p in e.places.iter() {
             if p.line != n {
                 continue;
@@ -354,7 +385,7 @@ pub fn check(path: &str, relief: bool) -> i32 {
             }
         }
     }
-    println!("{} removals, {} placings, {} warnings", e.removals.len(), e.places.len(), warnings);
+    println!("{} removals, {} placings, {} warnings", e.removals.len() + e.pieces_gone.len(), e.places.len(), warnings);
     if warnings > 0 {
         1
     } else {

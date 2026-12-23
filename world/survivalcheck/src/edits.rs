@@ -4,21 +4,25 @@
 use fang::host::{KEY_E, KEY_UP};
 use survival::bag::Stack;
 use survival::item;
+use survival::loot::{self, Rolled};
 use survival::needs::Needs;
 use survival::senses::Mind;
-use worldgen::edits::{chunk_of, Edits};
+use worldgen::edits::{self, chunk_of, Edits};
+use worldgen::furnish::{OF_SEED, REMOVED};
 use worldgen::terrain::Ctx;
 use worldlib::editfile;
 use worldlib::game::Game;
 use worldlib::housechange::over;
 use worldlib::housewalk::{self, HouseWalk};
 use worldlib::survive_foes::{Zombie, INDOORS, OUTDOORS};
-use worldlib::survive_loot::Ground;
+use worldlib::sites;
+use worldlib::survive_loot::{room_things, Ground};
 use worldlib::town::{self, house_centre, placed_spec, HouseSpec};
 
 use crate::doors::quiet;
 use crate::foes::{find, spawn};
 use crate::harness::{frame, input, new_game, survival, survival_mut, Check};
+use crate::loot::{face, open_house, search};
 
 fn parsed(text: &str) -> Edits {
     match editfile::parse(&format!("world dead-signal grid\n{}\n", text)) {
@@ -394,8 +398,191 @@ fn made_smaller(c: &mut Check) {
     c.line(walls == 0 && walk_of(&g, &spec).map_or(false, |h| h.storeys == 3), "turned, and three storeys again: nobody is in a wall");
 }
 
+// What a search of each cupboard of a house would find, by its number in the house's list; "" for what holds nothing.
+fn cupboards(g: &Game, s: &HouseSpec, at: usize) -> Vec<String> {
+    let slot = &g.world.plans[at];
+    let house = survival(g).house_loot_seed(&g.world, s);
+    let mut out = vec![String::new(); slot.pieces.len()];
+    let mut rolled: Vec<Rolled> = Vec::new();
+    for floor in 0..slot.plan.floors.len() {
+        for room in 0..slot.plan.floors[floor].rooms.len() {
+            room_things(house, &slot.pieces, floor, room, slot.plan.floors[floor].rooms[room].kind, &mut rolled);
+            for i in 0..rolled.len() {
+                if rolled[i].at != loot::NOWHERE {
+                    out[rolled[i].at].push_str(&format!(" {} x{}", item::def(rolled[i].stack.item).name, rolled[i].stack.count));
+                }
+            }
+        }
+    }
+    out
+}
+
+// Of an open house: a cupboard on the ground floor with something in it, that E finds from in front of it, and no second of its
+// sort in that room (so that the prompt's name tells them apart); and another with something in it, of the same room if one has (a
+// public building's rooms hold one such thing each).
+fn two_cupboards(g: &mut Game, s: &HouseSpec) -> Option<(usize, usize)> {
+    let at = open_house(g, s)?;
+    let full = cupboards(g, s, at);
+    let pieces = g.world.plans[at].pieces.clone();
+    for i in 0..pieces.len() {
+        let p = pieces[i];
+        if p.floor != 0 || full[i].is_empty() {
+            continue;
+        }
+        let alone = (0..pieces.len()).all(|k| {
+            let q = pieces[k];
+            k == i || q.floor != 0 || q.room != p.room || !loot::searchable(q.kind) || loot::container_name(q.kind) != loot::container_name(p.kind)
+        });
+        if !alone || !face(g, s, &p) {
+            continue;
+        }
+        for pass in 0..2 {
+            for k in 0..pieces.len() {
+                let q = pieces[k];
+                if k != i && q.floor == 0 && (pass == 1 || q.room == p.room) && !full[k].is_empty() && face(g, s, &q) {
+                    return Some((i, k));
+                }
+            }
+        }
+    }
+    None
+}
+
+// Frames until a house is open and furnished.
+fn opens(g: &mut Game, s: &HouseSpec) -> bool {
+    for _n in 0..40 {
+        if open_house(g, s).is_some() {
+            return true;
+        }
+        quiet(g, 0, 60);
+    }
+    false
+}
+
+// The private houses that are open at the start, or the public buildings (police, school, fire, power) of the towns near.
+fn candidates(g: &mut Game, public: bool) -> Vec<HouseSpec> {
+    quiet(g, 0, 600);
+    let mut out = Vec::new();
+    let (ccx, ccy) = (chunk_of(g.ch.x), chunk_of(g.ch.y));
+    if !public {
+        for i in 0..g.world.slots.len() {
+            for k in 0..g.world.slots[i].open.len() {
+                if g.world.slots[i].open[k].spec.civic == 0 {
+                    out.push(g.world.slots[i].open[k].spec);
+                }
+            }
+        }
+        return out;
+    }
+    let seed = g.world.seed;
+    for ring in 0..25 {
+        for dy in -ring..(ring + 1) {
+            for dx in -ring..(ring + 1) {
+                let (dx, dy): (i32, i32) = (dx, dy);
+                if out.len() >= 6 || (dx.abs() != ring && dy.abs() != ring) {
+                    continue;
+                }
+                let ctx = Ctx::new(&seed, &mut g.world.cache, ccx + dx, ccy + dy);
+                let mut list = Vec::new();
+                town::houses(&ctx, ccx + dx, ccy + dy, 0.0, &mut list);
+                for i in 0..list.len() {
+                    if list[i].0.civic != 0 && list[i].0.civic < sites::CONTROL {
+                        out.push(list[i].0);
+                    }
+                }
+            }
+        }
+    }
+    out
+}
+
+// How many things the "name xN" list holds.
+fn amount(list: &str) -> u32 {
+    let mut n = 0;
+    for word in list.split_whitespace() {
+        if let Some(v) = word.strip_prefix('x') {
+            n += v.parse::<u32>().unwrap_or(0);
+        }
+    }
+    n
+}
+
+// A cupboard removed by an edit file (docs/design/edits.md, "Furniture"), in a house and in a public building: every other one of
+// the house holds what it held, to the rolls and to a search, and what was in the removed one is not to be had.
+fn furniture(c: &mut Check, public: bool) {
+    let what = if public { "a public building" } else { "a house" };
+    let mut g = new_game();
+    let list = candidates(&mut g, public);
+    let mut found = None;
+    for i in 0..list.len() {
+        let s = list[i];
+        if public {
+            let (x, y) = house_centre(&s);
+            g.teleport(x, y, 0.0);
+        }
+        if !opens(&mut g, &s) {
+            continue;
+        }
+        if let Some((gone, kept)) = two_cupboards(&mut g, &s) {
+            found = Some((s, gone, kept));
+            break;
+        }
+    }
+    let (s, gone, kept) = match found {
+        Some(v) => v,
+        None => {
+            c.line(false, &format!("{} with two cupboards that hold something", what));
+            return;
+        }
+    };
+    let at = match open_house(&g, &s) {
+        Some(a) => a,
+        None => return,
+    };
+    let before = cupboards(&g, &s, at);
+    let piece = g.world.plans[at].pieces[gone];
+    let other = g.world.plans[at].pieces[kept];
+    let (x, y) = housewalk::piece_at(&s, &piece);
+    let line = format!("remove {} {} {}", edits::FURNITURE[piece.kind as usize], (x * 10.0).round() / 10.0, (y * 10.0).round() / 10.0);
+
+    // a new life in the world with the line
+    let mut g = new_game();
+    g.set_edits(parsed(&line));
+    if public {
+        let (x, y) = house_centre(&s);
+        g.teleport(x, y, 0.0);
+    }
+    quiet(&mut g, 0, 600);
+    let at = match (opens(&mut g, &s), open_house(&g, &s)) {
+        (true, Some(a)) => a,
+        _ => {
+            c.line(false, &format!("{} opens in the world with the line", what));
+            return;
+        }
+    };
+    let after = cupboards(&g, &s, at);
+    let removed = g.world.plans[at].pieces.len() == before.len() && g.world.plans[at].pieces[gone].state == REMOVED;
+    let others = g.world.plans[at].pieces.iter().filter(|p| p.state != OF_SEED).count();
+    let same = after == before;
+    c.line(removed && others == 1 && same, &format!("{}: a removed {} stays in the list, and every cupboard rolls what it rolled", what, loot::container_name(piece.kind)));
+    let offered = face(&mut g, &s, &piece);
+    c.line(!offered, &format!("{}: E offers nothing where it stood, so what it held cannot be had ({})", what, before[gone].trim()));
+    let ready = face(&mut g, &s, &other);
+    search(&mut g);
+    let mut got = String::new();
+    if let Some(k) = &survival(&g).loot.container {
+        for i in 0..k.items.len() {
+            got.push_str(&format!(" {} x{}", item::def(k.items[i].item).name, k.items[i].count));
+        }
+    }
+    // (a window adds up the stacks of one thing: the amounts are compared)
+    c.line(ready && amount(&before[kept]) > 0 && amount(&got) == amount(&before[kept]), &format!("{}: a search of another, a {}, finds{}", what, loot::container_name(other.kind), got));
+}
+
 pub fn run(c: &mut Check) {
     taken_away(c);
     put_down(c);
     made_smaller(c);
+    furniture(c, false);
+    furniture(c, true);
 }

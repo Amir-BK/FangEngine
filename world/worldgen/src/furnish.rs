@@ -64,6 +64,11 @@ pub struct Rect {
     pub y1: f64,
 }
 
+// Piece::state: what an edit file has to do with a piece (docs/design/edits.md, "Furniture").
+pub const OF_SEED: u8 = 0;
+pub const REMOVED: u8 = 1; // it keeps its place in the list: what a cupboard holds is rolled over the list
+pub const PLACED: u8 = 2;  // the file's own
+
 #[derive(Clone, Copy)]
 pub struct Piece {
     pub kind: u8,
@@ -79,6 +84,7 @@ pub struct Piece {
     pub blocks: bool,  // does it stop a walker?
     pub house: u32,    // colour seed of the house: the same for all of its pieces
     pub tint: u32,     // colour seed of the piece
+    pub state: u8,
 }
 
 // One wall of a storey (whole, its doors not cut).
@@ -547,6 +553,7 @@ fn piece(room: &Room, kind: u8, x: f64, y: f64, turn: u8, wide: f64, deep: f64, 
         blocks: kind != RUG && kind != PICTURE && kind != MIRROR && kind != TABLE_LAMP,
         house: room.house,
         tint: mix(room.seed, (kind as u32).wrapping_add(1000)),
+        state: OF_SEED,
     }
 }
 

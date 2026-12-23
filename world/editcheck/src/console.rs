@@ -415,6 +415,39 @@ fn close_pair(t: &mut Tally) {
     t.check(has(&said, "within 1: takes 1"), "console: a second one within the default radius: the line says within 1");
 }
 
+// Furniture lines are written in a file by hand: the console keeps and saves them, counts them among the removals, goes on with the
+// other commands, and refuses them when they are typed.
+fn furniture_lines(t: &mut Tally, dir: &str) {
+    let text = "world dead-signal grid\nremove sofa 1480 -640 floor 1   # indoors\nremove furniture 100 200\n";
+    let file = format!("{}/indoors.txt", dir);
+    let _ = std::fs::write(file.as_str(), text);
+    let mut g = game(false, true);
+    let loaded = match worldlib::editfile::parse(text) {
+        Ok(e) => {
+            let n = e.pieces_gone.len();
+            g.set_edits(e);
+            n == 2
+        }
+        Err(_) => false,
+    };
+    g.editor.open(&file, text);
+    let count = tell(&mut g, "edits");
+    let typed = tell(&mut g, "remove sofa 1480 -640");
+    let all = tell(&mut g, "remove furniture 100 200");
+    let kept = g.editor.text() == text && g.editor.unsaved() == 0;
+    let (x, y) = open_ground(&mut g);
+    let placed = tell(&mut g, &format!("place rock {} {}", x, y));
+    let saved = tell(&mut g, "save");
+    let after = format!("{}place rock {} {}\n", text, x, y);
+    let back = std::fs::read_to_string(file.as_str()).unwrap_or(String::new());
+    let held = g.world.edits.pieces_gone.len();
+    let undone = tell(&mut g, "undo");
+    t.check(loaded && has(&count, "2 edits (2 remove, 0 place lines)") && kept, "console: a file with furniture lines: read, counted and kept as written");
+    t.check(has(&typed, "write the line into the edit file") && has(&all, "write the line into the edit file"), "console: a furniture line typed at the console is refused in words");
+    t.check(has(&placed, "adds 1") && has(&saved, "saved 3 edits") && back == after && held == 2 && has(&undone, "undone") && g.editor.text() == text, "console: the other commands go on beside them, and they are saved as they were");
+    let _ = std::fs::remove_file(file.as_str());
+}
+
 // Game::view: what the picture is drawn with, before the first frame and after one.
 fn view(t: &mut Tally) {
     let mut g = game(false, true);
@@ -443,6 +476,7 @@ pub fn run(t: &mut Tally) {
     words(t, &mut g);
     session(t, &dir);
     refusals(t, &dir);
+    furniture_lines(t, &dir);
     after_teleport(t);
     looking(t);
     close_pair(t);

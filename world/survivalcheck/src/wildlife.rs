@@ -3,7 +3,7 @@ use fang::batch::Batch;
 use survival::item;
 use survival::loot;
 use survival::needs::{Consumed, Needs};
-use worldgen::furnish::Piece;
+use worldgen::furnish::{Piece, OF_SEED};
 use worldgen::houseplan::ROOM_KITCHEN;
 use worldlib::chunk::WATER_Y;
 use worldlib::obstacle::{Obstacle, KIND_ROCK};
@@ -15,7 +15,7 @@ use crate::harness::{frame, input, new_game, survival, Check};
 fn provisions(c: &mut Check) {
     let mut pieces = Vec::new();
     for kind in [loot::COUNTER, loot::FRIDGE, loot::SINK, loot::DESK, loot::TV] {
-        pieces.push(Piece { kind: kind, floor: 0, room: 0, x: 0.0, y: 0.0, hx: 0.0, hy: 0.0, base: 0.0, height: 0.0, turn: 0, blocks: false, house: 0, tint: 0 });
+        pieces.push(Piece { kind: kind, floor: 0, room: 0, x: 0.0, y: 0.0, hx: 0.0, hy: 0.0, base: 0.0, height: 0.0, turn: 0, blocks: false, house: 0, tint: 0, state: OF_SEED });
     }
     let mut counts = [0u32; item::COUNT];
     let mut rolled = Vec::new();

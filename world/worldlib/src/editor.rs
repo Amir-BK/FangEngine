@@ -842,7 +842,11 @@ impl Editor {
             test.push(' ');
             test.push_str(w[i]);
         }
-        let r = probe(game, &test)?.removals[0];
+        let typed = probe(game, &test)?;
+        if typed.removals.len() == 0 {
+            return Err(String::from("furniture cannot be removed from the console yet: write the line into the edit file"));
+        }
+        let r = typed.removals[0];
         refused(game, r.kind)?;
         let within = w.len() > first;
         if r.kind == edits::ALL && !within {
@@ -987,15 +991,16 @@ impl Editor {
         }
         self.file = path.clone();
         let e = parsed(&self.lines)?;
-        let n = e.removals.len() + e.places.len();
+        let n = e.removals.len() + e.places.len() + e.pieces_gone.len();
         Ok(format!("saved {} edit{} to {}", n, if n == 1 { "" } else { "s" }, path))
     }
 
     fn count(&self) -> Result<String, String> {
         let e = parsed(&self.lines)?;
         let file = if self.file.len() == 0 { String::from("no file yet") } else { format!("file {}", self.file) };
-        let n = e.removals.len() + e.places.len();
-        Ok(format!("{} edit{} ({} remove, {} place lines), {}, {}", n, if n == 1 { "" } else { "s" }, e.removals.len(), e.places.len(), self.not_saved(), file))
+        let removes = e.removals.len() + e.pieces_gone.len();
+        let n = removes + e.places.len();
+        Ok(format!("{} edit{} ({} remove, {} place lines), {}, {}", n, if n == 1 { "" } else { "s" }, removes, e.places.len(), self.not_saved(), file))
     }
 
     // ---- the pointer's way in (pointer.rs) ----

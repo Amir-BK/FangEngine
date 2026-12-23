@@ -13,7 +13,7 @@ use survival::bag::Stack;
 use survival::foe::FoeKind;
 use survival::item;
 use survival::loot::{self, Rolled};
-use worldgen::furnish::Piece;
+use worldgen::furnish::{Piece, REMOVED};
 
 use crate::character::Boom;
 use crate::character::Character;
@@ -173,7 +173,8 @@ pub fn room_seed(house: u32, floor: usize, room: usize) -> u32 {
 }
 
 // What room `room` of storey `floor` holds, `kind` being its houseplan kind and `pieces` the house's furniture. `at` is an index
-// into `pieces`, or loot::NOWHERE for a thing on the floor.
+// into `pieces`, or loot::NOWHERE for a thing on the floor. A piece an edit file removed counts here all the same, so that the others
+// hold what they held; what falls to it cannot be got at.
 pub fn room_things(house: u32, pieces: &Vec<Piece>, floor: usize, room: usize, kind: u8, out: &mut Vec<Rolled>) {
     let mut own: Vec<usize> = Vec::new();
     let mut kinds: Vec<u8> = Vec::new();
@@ -633,7 +634,7 @@ impl Survival {
                     let (hx, hy) = house_key(&h.spec);
                     for n in 0..world.plans[at].pieces.len() {
                         let p = world.plans[at].pieces[n];
-                        if !loot::searchable(p.kind) || p.floor >= h.storeys {
+                        if p.state == REMOVED || !loot::searchable(p.kind) || p.floor >= h.storeys {
                             continue;
                         }
                         let key = Key { what: IN_PIECE, hx: hx, hy: hy, n: n as u32 };
@@ -679,6 +680,9 @@ impl Survival {
         };
         let n = t.key.n as usize;
         let p = world.plans[at].pieces[n];
+        if p.state == REMOVED {
+            return out;
+        }
         let kind = world.plans[at].plan.floors[p.floor].rooms[p.room].kind;
         let mut rolled: Vec<Rolled> = Vec::new();
         room_things(self.house_loot_seed(world, &spec), &world.plans[at].pieces, p.floor, p.room, kind, &mut rolled);
