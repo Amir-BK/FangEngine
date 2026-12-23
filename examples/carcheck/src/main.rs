@@ -15,7 +15,7 @@
 use fang::host::{Input, KEY_DOWN, KEY_F, KEY_FIRE, KEY_LEFT, KEY_RESTART, KEY_RIGHT, KEY_UP};
 use fang::math::{atan2, PI, TWO_PI};
 use worldgen::terrain::{Cache, Ctx};
-use worldlib::cardrive::{blocked, step_free, step_tuned, world_point, CarState, HALF_LENGTH, HALF_WIDTH, MAX_SPEED};
+use worldlib::cardrive::{self, blocked, step_free, step_tuned, world_point, CarState, Tune, HALF_LENGTH, HALF_WIDTH};
 use worldlib::carmodel::{car_parts, PICKUP, POLICE, SEDAN, STYLES};
 use worldlib::cars::{tune_of, Car, Cars};
 use worldlib::chunk::WATER_Y;
@@ -416,6 +416,116 @@ fn check_stations(rep: &mut Report, seed_name: &str, seed_idx: usize, organic: b
     rep.check(tag, bad == 0 && seen > 0, "none stands in a house, a tree, a rock or water", &format!("{} of {} fouled", bad, seen));
 }
 
+// ---- sedan and pickup
+
+// Seconds and units from `speed` to a stand, the brake down.
+fn stopping(tune: &Tune, speed: f64) -> (f64, f64) {
+    let mut c = CarState::at(0.0, 0.0, 0.0);
+    c.speed = speed;
+    let mut n = 0;
+    while c.speed > 0.0 && n < 600 {
+        c = step_tuned(&c, tune, -1.0, 0.0, 1.0 / 60.0);
+        n += 1;
+    }
+    ((n as f64) / 60.0, c.x)
+}
+
+// The radius of the circle a car goes round at a steady `speed` with the wheel at full lock.
+fn circle(tune: &Tune, speed: f64) -> f64 {
+    let mut c = CarState::at(0.0, 0.0, 0.0);
+    c.speed = speed;
+    c.steer = 1.0;
+    let n = step_tuned(&c, tune, 0.0, 1.0, 1.0 / 60.0);
+    n.speed / ((n.angle - c.angle).abs() * 60.0)
+}
+
+fn check_tunes(rep: &mut Report, rich: bool) {
+    let s = tune_of(SEDAN);
+    let p = tune_of(PICKUP);
+    // side by side from a stand, the pedals down
+    let mut a = CarState::at(0.0, 0.0, 0.0);
+    let mut b = a;
+    let mut lead = [0.0f64; 6];
+    for i in 0..360 {
+        a = step_tuned(&a, s, 1.0, 0.0, 1.0 / 60.0);
+        b = step_tuned(&b, p, 1.0, 0.0, 1.0 / 60.0);
+        if i % 60 == 59 {
+            lead[i / 60] = b.x - a.x;
+        }
+    }
+    rep.check("t.race", lead[0] > 20.0 && lead[5] < -200.0 && a.speed == s.top && b.speed == p.top, "the pickup leaves the line first, the sedan is ahead in the end", &format!("tops {} and {} km/h; the pickup leads by {}, {}, {}, {}, {}, {} units after each second", fx(a.speed * 0.108, 1), fx(b.speed * 0.108, 1), fx(lead[0], 0), fx(lead[1], 0), fx(lead[2], 0), fx(lead[3], 0), fx(lead[4], 0), fx(lead[5], 0)));
+    let bs = stopping(s, 500.0);
+    let bp = stopping(p, 500.0);
+    rep.check("t.brake", bp.1 > bs.1 * 1.1, "from the same speed the pickup needs longer to stop", &format!("from 54 km/h: sedan {} units, pickup {}", fx(bs.1, 0), fx(bp.1, 0)));
+    let (s2, p2, s5, p5) = (circle(s, 200.0), circle(p, 200.0), circle(s, 500.0), circle(p, 500.0));
+    rep.check("t.turn", p2 > s2 * 1.1 && p5 > s5 * 1.3 && p2 < 260.0, "it turns wider, the more so at speed, and still gets round in a street", &format!("radius at 22 km/h: sedan {}, pickup {}; at 54 km/h: {}, {}", fx(s2, 0), fx(p2, 0), fx(s5, 0), fx(p5, 0)));
+    // what one touch of the wheel does: a quarter of a second at 40 km/h
+    let mut a = CarState::at(0.0, 0.0, 0.0);
+    a.speed = 370.0;
+    let mut b = a;
+    for _i in 0..15 {
+        a = step_tuned(&a, s, 0.0, 1.0, 1.0 / 60.0);
+        b = step_tuned(&b, p, 0.0, 1.0, 1.0 / 60.0);
+    }
+    rep.check("t.wheel", a.angle.abs() > b.angle.abs() * 1.4, "and answers the wheel later", &format!("a quarter of a second of wheel turns the sedan {} radians, the pickup {}", fx(a.angle.abs(), 3), fx(b.angle.abs(), 3)));
+    // the original's car and the police car are what they were
+    let o = &cardrive::ORIGINAL;
+    let c = tune_of(POLICE);
+    rep.check("t.police", c.accel == 560.0 && c.top == 830.0 && c.brake == o.brake && c.turn == o.turn && c.wheel == o.wheel && c.fade == o.fade, "the police car is as it was", "its own engine, the original's brakes and steering");
+    // the game gives each its own, and slows to a stand with the handbrake as it should: a clear street, the same for both
+    let mut g = new_game(false, rich);
+    settle(&mut g);
+    let mut all: Vec<Car> = Vec::new();
+    standing(&g, 0, 0, 3, &mut all);
+    let mut done = false;
+    for i in 0..all.len() {
+        // out in the middle of the car's street, the way it points
+        let t = all[i].state;
+        let side = world_point(&t, 0.0, 1.0);
+        let (ux, uy) = (side.0 - t.x, side.1 - t.y);
+        let off = if ux.abs() > 0.5 { ((t.x / 960.0 + 0.5).floor() * 960.0 - t.x) * ux } else { ((t.y / 960.0 + 0.5).floor() * 960.0 - t.y) * uy };
+        let at = world_point(&t, 0.0, off);
+        let mut top = [0.0f64; 2];
+        let mut gone = [0.0f64; 2];
+        let mut frames = [0u32; 2];
+        for k in 0..2 {
+            let world = &g.world;
+            if let Some(c) = g.cars.as_mut() {
+                c.put_driven(world, at.0, at.1, t.angle, if k == 0 { SEDAN } else { PICKUP }, 1);
+            }
+            if fouled(&g, &driven(&g)) {
+                break;
+            }
+            for _f in 0..120 {
+                step(&mut g, KEY_UP);
+                top[k] = top[k].max(driven(&g).speed);
+            }
+            let from = driven(&g);
+            while driven(&g).speed > 0.0 && frames[k] < 300 {
+                step(&mut g, KEY_FIRE);
+                frames[k] += 1;
+            }
+            let to = driven(&g);
+            gone[k] = ((to.x - from.x) * (to.x - from.x) + (to.y - from.y) * (to.y - from.y)).sqrt();
+        }
+        if top[0] == s.top && top[1] == p.top {
+            done = true;
+            // the pedals are up while the handbrake holds, so the car coasts down as well
+            let mut own = true;
+            for k in 0..2 {
+                let t = if k == 0 { s } else { p };
+                let want = 60.0 * t.top / (t.brake + cardrive::COAST);
+                own = own && (frames[k] as f64 - want).abs() < 2.0;
+            }
+            rep.check("t.game", own, "in the game each reaches its own top speed, and the handbrake is its own brake", &format!("sedan {} km/h, stands after {} frames and {} units; pickup {} km/h, {} frames and {} units", fx(top[0] * 0.108, 1), frames[0], fx(gone[0], 0), fx(top[1] * 0.108, 1), frames[1], fx(gone[1], 0)));
+            break;
+        }
+    }
+    if !done {
+        rep.check("t.game", false, "in the game each reaches its own top speed", "no street clear for long enough");
+    }
+}
+
 // Its engine alone, and then in the game: get into one before a station and drive off.
 fn check_police(rep: &mut Report) {
     let mut tops = [0.0f64; 3];
@@ -433,16 +543,17 @@ fn check_police(rep: &mut Report) {
     let sedan = SEDAN as usize;
     let pickup = PICKUP as usize;
     let cop = POLICE as usize;
-    rep.check("s.speed", tops[sedan] == MAX_SPEED && tops[pickup] == MAX_SPEED && tops[cop] > MAX_SPEED * 1.3 && after[cop] > after[sedan] && after[sedan] == after[pickup], "only the police car is faster", &format!("sedan {}, pickup {}, police {} km/h; after a second {}, {}, {}", fx(tops[sedan] * 0.108, 1), fx(tops[pickup] * 0.108, 1), fx(tops[cop] * 0.108, 1), fx(after[sedan] * 0.108, 1), fx(after[pickup] * 0.108, 1), fx(after[cop] * 0.108, 1)));
+    let most = tune_of(SEDAN).top;
+    rep.check("s.speed", tops[cop] > tops[sedan] * 1.25 && tops[sedan] > tops[pickup] && after[cop] > after[pickup] && after[pickup] > after[sedan], "the police car is faster than both others", &format!("sedan {}, pickup {}, police {} km/h; after a second {}, {}, {}", fx(tops[sedan] * 0.108, 1), fx(tops[pickup] * 0.108, 1), fx(tops[cop] * 0.108, 1), fx(after[sedan] * 0.108, 1), fx(after[pickup] * 0.108, 1), fx(after[cop] * 0.108, 1)));
     // the same bend at the same speed
     let mut a = CarState::at(0.0, 0.0, 0.0);
     a.speed = 400.0;
     let mut b = a;
     for _i in 0..60 {
-        a = step_tuned(&a, tune_of(SEDAN), 0.0, 1.0, 1.0 / 60.0);
+        a = step_free(&a, 0.0, 1.0, 1.0 / 60.0);
         b = step_tuned(&b, tune_of(POLICE), 0.0, 1.0, 1.0 / 60.0);
     }
-    rep.check("s.steer", a.angle == b.angle && a.speed == b.speed, "it steers as the others do", &format!("{} radians in a second", fx(a.angle, 3)));
+    rep.check("s.steer", a.angle == b.angle && a.speed == b.speed, "it steers as the original's car does", &format!("{} radians in a second", fx(a.angle, 3)));
     let mut all: Vec<Parked> = Vec::new();
     let mut list: Vec<Station> = Vec::new();
     stations(SEEDS[0], false, true, &mut all, &mut list);
@@ -504,7 +615,7 @@ fn check_police(rep: &mut Report) {
         step(&mut g, KEY_UP | steer_to(&s, tx, ty));
         top = top.max(driven(&g).speed);
     }
-    rep.check("s.go", top > MAX_SPEED * 1.1, "and it goes faster than another car can", &format!("{} km/h after a second and a half", fx(top * 0.108, 1)));
+    rep.check("s.go", top > most * 1.1, "and it goes faster than another car can", &format!("{} km/h after a second and a half", fx(top * 0.108, 1)));
     // left somewhere, it is still a police car and the station does not get another one
     for _i in 0..120 {
         step(&mut g, KEY_FIRE);
@@ -676,7 +787,7 @@ fn check_drive(rep: &mut Report, rich: bool) {
     }
     let s1 = driven(&g);
     let run = (s1.x - start.x) * hx + (s1.y - start.y) * hy;
-    rep.check("d.street", run > 700.0 && top > 400.0 && top <= MAX_SPEED && kmh, "it drives along the street", &format!("{} units in {} frames, top speed {} ({} km/h)", fx(run, 0), 160, fx(top, 0), fx(top * 0.108, 0)));
+    rep.check("d.street", run > 700.0 && top > 400.0 && top <= tune_of(style).top && kmh, "it drives along the street", &format!("{} units in {} frames, top speed {} ({} km/h)", fx(run, 0), 160, fx(top, 0), fx(top * 0.108, 0)));
     step(&mut g, KEY_F);
     step(&mut g, KEY_UP);
     rep.check("d.fast", g.driving() && driven(&g).speed > 80.0, "F does nothing at speed", &format!("speed {}", fx(driven(&g).speed, 0)));
@@ -1059,6 +1170,7 @@ fn main() {
             check_stations(&mut rep, SEEDS[i], i, true);
         }
         check_police(&mut rep);
+        check_tunes(&mut rep, rich);
     }
     check_drive(&mut rep, rich);
     check_crashes(&mut rep, rich);

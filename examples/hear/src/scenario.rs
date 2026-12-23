@@ -1,6 +1,6 @@
 // What the game would tell a motor, frame by frame at 60 a second: the scenarios a motor is heard in.
 
-use worldlib::cardrive::{self, CarState};
+use worldlib::cardrive::{self, CarState, Tune};
 use worldlib::drivetrain::{Drivetrain, Rules, CAR, PICKUP};
 
 #[derive(Clone, Copy)]
@@ -54,14 +54,14 @@ fn rules(preset: &str) -> Rules {
 }
 
 // The real car of the game under these pedals: (seconds, throttle).
-fn drive(r: &Rules, pedals: &[(f32, f32)]) -> Vec<Moment> {
+fn drive(r: &Rules, tune: &Tune, pedals: &[(f32, f32)]) -> Vec<Moment> {
     let mut car = CarState::at(0.0, 0.0, 0.0);
     let mut d = Drivetrain::new(r);
     let mut out: Vec<Moment> = Vec::new();
     for p in pedals {
         for _ in 0..frames(p.0) {
-            car = cardrive::step_free(&car, p.1 as f64, 0.0, 1.0 / 60.0);
-            d.step(r, car.speed as f32, cardrive::MAX_SPEED as f32, p.1, 0.0, FRAME);
+            car = cardrive::step_tuned(&car, tune, p.1 as f64, 0.0, 1.0 / 60.0);
+            d.step(r, car.speed as f32, tune.top as f32, p.1, 0.0, FRAME);
             out.push(Moment { rpm: d.rpm, load: d.load, pop: d.pop, ..STILL });
         }
     }
@@ -137,7 +137,7 @@ pub fn play(name: &str, preset: &str) -> Option<Vec<Moment>> {
             }
         }
         // a gentle start through the gears, off the pedal; then the pedal flat as a player holds it, and the brake
-        "drive" => return Some(drive(&r, &[(1.5, 0.0), (6.0, 0.3), (2.5, 0.0), (3.0, 1.0), (1.0, 0.0), (0.4, -1.0), (1.8, 0.0)])),
+        "drive" => return Some(drive(&r, if preset == "pickup" { &cardrive::PICKUP } else { &cardrive::SEDAN }, &[(1.5, 0.0), (6.0, 0.3), (2.5, 0.0), (3.0, 1.0), (1.0, 0.0), (0.4, -1.0), (1.8, 0.0)])),
         "flight" => return Some(flight(&[(3.0, 0.0), (6.0, 1.0), (4.0, 0.5), (4.0, 0.0)])),
         "road" => return Some(roll((1.0, 0.0, 0.0))),
         "grass" => return Some(roll((0.0, 0.0, 0.0))),

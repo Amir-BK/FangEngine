@@ -6,8 +6,9 @@ use fang::host::{Input, KEY_C, KEY_F, KEY_LEFT, KEY_RIGHT, KEY_THRUST, KEY_UP};
 use fang::math::{atan2, cos, sin, Vec3};
 use worldgen::roads::ROAD_HW;
 use worldgen::terrain::{Cache, Ctx};
-use worldlib::cardrive::{step_free, world_point, CarState};
+use worldlib::cardrive::{step_tuned, world_point, CarState, Tune, MAX_SPEED};
 use worldlib::carmodel::{WHEEL_X, WHEEL_Y};
+use worldlib::cars::tune_of;
 use worldlib::character::{wrap_angle, BODY_RADIUS};
 use worldlib::game::{Game, MOUSE_SENS};
 use worldlib::obstacle::Obstacle;
@@ -267,6 +268,16 @@ impl Run {
         std::process::exit(1);
     }
 
+    fn tune(&self) -> &'static Tune {
+        if let Some(c) = &self.g.cars {
+            if let Some(d) = c.driven {
+                return tune_of(d.style);
+            }
+        }
+        eprintln!("tourscript: not in a car at frame {}", self.script.len());
+        std::process::exit(1);
+    }
+
     fn mark(&self, what: &str) {
         eprintln!("tourscript: frame {} {} at {},{}", self.script.len(), what, self.g.ch.x.round() as i64, self.g.ch.y.round() as i64);
     }
@@ -315,6 +326,7 @@ impl Line {
 
 // Drives to the stop. The keys are on or off, so each frame the steering key whose wheel comes nearest the wanted one is held.
 fn drive(r: &mut Run) {
+    let tune = r.tune();
     let line = Line { x0: r.car().x, bend: r.car().x - (ROAD_X - LANE + TURN_R) };
     let arc = TURN_R * PI64 * 0.5;
     let end = line.bend + arc + (STOP_Y - (ROAD_Y - LANE + TURN_R));
@@ -348,17 +360,17 @@ fn drive(r: &mut Run) {
         let dy = t.1 - car.y;
         let d = (dx * dx + dy * dy).sqrt().max(1.0);
         let alpha = wrap_angle(atan2(dy as f32, dx as f32) - car.angle as f32);
-        let turn = (v / 200.0).min(1.0) * (1.0 - 0.45 * (v / 600.0).min(1.0));
+        let turn = (v / 200.0).min(1.0) * (1.0 - tune.fade * (v / MAX_SPEED).min(1.0));
         let mut wheel = 0.0;
         if turn > 0.05 {
-            wheel = -(2.0 * v * (sin(alpha) as f64) / d) / (2.2 * turn);
+            wheel = -(2.0 * v * (sin(alpha) as f64) / d) / (tune.turn * turn);
         }
         let mut steer = 0.0;
         let mut keys = 0;
-        let mut best = (step_free(&car, throttle, 0.0, dt as f64).steer - wheel).abs() - 0.01;
+        let mut best = (step_tuned(&car, tune, throttle, 0.0, dt as f64).steer - wheel).abs() - 0.01;
         for k in 0..2 {
             let st = if k == 0 { 1.0 } else { -1.0 };
-            let e = (step_free(&car, throttle, st, dt as f64).steer - wheel).abs();
+            let e = (step_tuned(&car, tune, throttle, st, dt as f64).steer - wheel).abs();
             if e < best {
                 best = e;
                 steer = st;
