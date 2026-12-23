@@ -560,7 +560,8 @@ fn house_spot(w: &mut World, chunks: &mut Chunks, seen: &Seen, eye: [f64; 3], f:
         // (a chunk's listing has every house that reaches near it)
         let i = chunks.try_get(w, edits::chunk_of(x), edits::chunk_of(y))?;
         let here = f.footprint(eye, x, y);
-        if !chunks.list[i].houses.iter().any(|o| o.house && !moving(o.lot_x, o.lot_y, f.skip) && boxes_meet(&here, o)) {
+        // (every box: a hangar, a tower and an outpost's wall take room too)
+        if !chunks.list[i].houses.iter().any(|o| !(o.house && moving(o.lot_x, o.lot_y, f.skip)) && boxes_meet(&here, o)) {
             return Some(Ok((x, y)));
         }
         s += 10.0;

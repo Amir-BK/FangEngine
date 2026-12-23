@@ -87,7 +87,7 @@ fn inside(o: &Obstacle, x: f64, y: f64, margin: f64) -> bool {
     (dx * o.ux + dy * o.uy).abs() < o.hu + margin && (dy * o.ux - dx * o.uy).abs() < o.hv + margin
 }
 
-// Does the footprint of a placed house meet another house's? By points all over it.
+// Does the footprint of a placed house meet another building's? By points all over it.
 fn on_another(g: &mut Game, p: &Place) -> bool {
     let (w, d) = p.dimensions();
     let c = things::info(&mut g.world, chunk_of(p.x), chunk_of(p.y));
@@ -96,7 +96,7 @@ fn on_another(g: &mut Game, p: &Place) -> bool {
             let a = w * ((i as f64) / 40.0 - 0.5) * 0.99;
             let f = d * ((j as f64) / 40.0 - 0.5) * 0.99;
             let (x, y) = (p.x - p.fy * a + p.fx * f, p.y + p.fx * a + p.fy * f);
-            if c.houses.iter().any(|o| o.house && !(o.lot_x == p.x && o.lot_y == p.y) && inside(o, x, y, 0.0)) {
+            if c.houses.iter().any(|o| !(o.lot_x == p.x && o.lot_y == p.y) && inside(o, x, y, 0.0)) {
                 return true;
             }
         }
@@ -596,6 +596,17 @@ fn fixed(t: &mut Tally) {
         }
         t.check(named && kept, &format!("stays: {} is named, and neither a command nor a click takes it", name));
     }
+    // a house in the hand stands before one too
+    let z = ground(&mut g, hangar.0, hangar.1);
+    take_in_hand(&mut g, "house small");
+    camera(&mut g, [hangar.0 + 2200.0, hangar.1, z + 150.0], [hangar.0, hangar.1, z + 80.0]);
+    settle(&mut g);
+    let line = String::from(g.pointer.would());
+    let free = line.len() > 0 && {
+        let p = placing(&line);
+        !on_another(&mut g, &p)
+    };
+    t.check(free, &format!("stays: aimed at a hangar, a house in the hand stands before it: {} {}", line, g.pointer.label()));
 }
 
 pub fn run(t: &mut Tally) {
