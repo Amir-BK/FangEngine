@@ -49,6 +49,7 @@ things up in its docs instead of guessing.
 | Which commit broke it, what of a session matters, before and after | `bash tools/report.sh search R3`, `shorten R3`, `clip R3` (`--help`); checks: `bash tools/wsl.sh tools/check-search.sh`, `bash tools/check-clip.sh` | 1 to 5 min; 30 s, 15 s |
 | Browser build | `bash tools/wsl.sh tools/build-web.sh` | 20 s |
 | Browser launcher, menu, modes, kept files | `node tools/check-web-menu.mjs` (hidden) | 1 min |
+| A zip for itch.io, and that zip played in a frame | `node tools/pack-itch.mjs` (uploads nothing), then `node tools/check-itch.mjs` (hidden), after the browser build | 25 s |
 | Browser pictures against native | `node tools/check-web.mjs`, after both builds; `node tools/web-play.mjs NAME` plays the real page, hidden | 40 s |
 | The whole check matrix | `bash tools/check-all.sh` (`--quick`: without the proofs) | 4 min (3 min) |
 

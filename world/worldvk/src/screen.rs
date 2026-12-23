@@ -126,7 +126,7 @@ impl Screen {
                             }
                         }
                         if rd.on_ground && !self.map.open {
-                            banner(gpu, 0.5 * h + 120.0 * u, 18.0 * u, WHITE, if rd.rpm < 315.0 { "Rotor starting" } else { "Hold Shift to lift off  (B auto-hover)" });
+                            banner(gpu, 0.5 * h + 120.0 * u, 18.0 * u, WHITE, if rd.rpm < 315.0 { "Rotor starting" } else { "Hold Shift to lift off, tap Ctrl to sink" });
                         }
                     }
                     if f.player.parking && !self.map.open {
@@ -161,7 +161,7 @@ impl Screen {
             return; // the map and edit mode have their own line of keys
         }
         if game.in_helicopter() {
-            keys(gpu, u, shown, &["W S A D", "cyclic", "Q E", "pedals", "Shift Ctrl", "collective", "B", "auto-hover", "V", "view", "F", "leave"]);
+            keys(gpu, u, shown, &["W S A D", "cyclic", "Q E", "pedals", "Shift Ctrl", "climb, sink (stays set)", "B", "auto-hover", "V", "view", "F", "leave"]);
         } else if self.mode == PLANE {
             keys(gpu, u, shown, &["W S", "pitch", "A D", "roll", "Q E", "rudder", "Shift Ctrl", "throttle", "Space", "brakes", "B", "assist", "R", "flaps", "V", "view", "F", "leave"]);
         } else if self.mode == CAR {

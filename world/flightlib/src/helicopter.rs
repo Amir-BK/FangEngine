@@ -15,11 +15,23 @@ pub const MIN_FLY_RPM: f32 = 315.0;
 pub const VNE_KMH: f32 = 235.0;
 pub const HOVER_COLLECTIVE: f32 = 0.50;
 
+// The lever that lifts the helicopter clear of the ground without shooting up, as raising it there stops first.
+pub const LIFT_OFF: f32 = 0.08;
+// Close to the ground a helicopter that comes down slowly along its way is let down gently: the sink it is allowed, in m/s, at a height in
+// metres (a drop that is much faster than this is not caught: the help has not the power).
+pub const CUSHION_AGL: f32 = 25.0;
+
+pub fn soft_sink(agl: f32) -> f32 {
+    1.2 + 0.3 * agl
+}
+
 #[derive(Clone, Copy)]
 pub struct HeliState {
     pub collective: f32,      // 0..1 current blade pitch
     pub collective_cmd: f32,  // 0..1 commanded collective
-    pub collective_trim: f32, // -0.25..0.25 wheel trim offset
+    pub lever: f32,           // -0.5..0.5 where the pilot left the collective lever: 0 holds the height, it stays where it is let go
+    pub press: f32,           // seconds the lever has been moved the same way (+ up, - down); slow at first, for small corrections
+    pub notch: f32,           // seconds the lever still rests in its notch at 0 although it is being moved on
     pub torque: f32,          // 0..1.25 engine torque load fraction (1.0 = max continuous)
     pub vrs: f32,             // 0..1 Vortex Ring State intensity
     pub etl: f32,             // 0..1 Effective Translational Lift factor
@@ -35,7 +47,9 @@ impl HeliState {
         HeliState {
             collective: 0.0,
             collective_cmd: 0.0,
-            collective_trim: 0.0,
+            lever: 0.0,
+            press: 0.0,
+            notch: 0.0,
             torque: 0.0,
             vrs: 0.0,
             etl: 0.0,
@@ -53,7 +67,7 @@ pub struct HeliControls {
     pub pitch: f32,        // -1 nose down / forward .. +1 nose up / flare
     pub roll: f32,         // -1 bank left .. +1 bank right
     pub yaw: f32,          // -1 pedal left .. +1 pedal right
-    pub collective: f32,   // -1 lower .. 0 neutral .. +1 raise
+    pub collective: f32,   // moves the lever: -1 down .. 0 leaves it .. +1 up
     pub trim_notches: i32, // mouse wheel notches
     pub auto_hover: bool,
 }

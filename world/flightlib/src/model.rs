@@ -63,6 +63,7 @@ const CY_BETA: f32 = -0.55;
 // Engine
 const P_MAX: f32 = 745000.0;
 const T_STATIC: f32 = 14500.0;
+const CLIMB_HELP: f32 = 0.5; // the part of the weight along a climbing path that is carried at high power
 const DISC_AREA: f32 = 10.18;
 const FS_WING: f32 = 0.08; // share of the slipstream's dynamic pressure that reaches the wing
 const FS_TAIL: f32 = 0.10;
@@ -476,7 +477,8 @@ impl Plane {
         p
     }
 
-    // ARMA 2-style rotorcraft flight model: collective pitch with governor torque droop,
+    // ARMA 2-style rotorcraft flight model: a collective lever that stays where it is left (with a notch that holds the height),
+    // governor torque droop, a gentle let-down close to the ground,
     // cyclic pitch/roll attitude with inertia and gentle damping, ground effect (IGE),
     // effective translational lift (ETL), tail-rotor anti-torque coupling & weathervaning,
     // vortex ring state (VRS / settling with power) with forward-cyclic recovery,
@@ -485,7 +487,9 @@ impl Plane {
         if let Some(mut h) = self.heli {
             if !self.crashed() {
                 if !h.skid_contact && !c.auto_hover && c.trim_notches != 0 {
-                    h.collective_trim = clamp(h.collective_trim + 0.03 * clamp(c.trim_notches as f32, -20.0, 20.0), -0.25, 0.25);
+                    // the wheel moves the lever by notches, and stops at 0 on the way
+                    let to = clamp(h.lever + 0.03 * clamp(c.trim_notches as f32, -20.0, 20.0), -0.5, 0.5);
+                    h.lever = if to * h.lever < 0.0 || to.abs() < 0.001 { 0.0 } else { to };
                 }
                 h.auto_hover = c.auto_hover;
                 self.heli = Some(h);
@@ -539,38 +543,67 @@ impl Plane {
             let vrs_rate = if vrs_target > h.vrs { 1.15 } else { 2.4 };
             h.vrs = approach(h.vrs, vrs_target, vrs_rate * STEP);
 
-            // ---- collective control (manual with wheel trim, or auto-hover)
+            // ---- collective control (the lever, or auto-hover)
             let ready = self.rpm >= crate::helicopter::MIN_FLY_RPM;
             let col_in = clamp(c.collective, -1.0, 1.0);
             let hover_col = crate::helicopter::HOVER_COLLECTIVE;
             if !ready {
                 h.collective_cmd = 0.0;
             } else if h.auto_hover {
-                h.collective_trim = 0.0;
+                h.lever = 0.0;
+                h.press = 0.0;
                 if !airborne && col_in <= 0.0 {
                     h.collective_cmd = approach(h.collective_cmd, 0.0, 1.2 * STEP);
                 } else {
-                    let target_vy = if col_in > 0.0 { col_in * 6.5 } else { col_in * 3.8 };
+                    let target_vy = if col_in > 0.0 { col_in * 6.5 } else { (col_in * 3.8).max(-crate::helicopter::soft_sink(agl)) };
                     let env = (1.0 + 0.15 * h.ige) * (1.0 + 0.16 * h.etl) * up.y.max(0.5);
                     let base_c = clamp(hover_col / env, 0.22, 0.72);
                     h.collective_cmd = clamp(base_c + clamp((target_vy - self.vel.y) * 0.14, -0.45, 0.48), 0.0, 1.0);
                 }
             } else if !airborne {
-                h.collective_trim = 0.0;
+                h.press = 0.0;
+                h.notch = 0.0;
                 if col_in > 0.0 {
-                    h.collective_cmd = approach(h.collective_cmd, 1.0, 0.90 * STEP);
+                    h.lever = crate::helicopter::LIFT_OFF;
+                    h.collective_cmd = approach(h.collective_cmd, hover_col + h.lever, 0.90 * STEP);
                 } else {
+                    h.lever = 0.0;
                     h.collective_cmd = approach(h.collective_cmd, 0.0, 0.85 * STEP);
                 }
             } else {
-                let neutral = clamp(hover_col + h.collective_trim, 0.22, 0.80);
-                if col_in > 0.0 {
-                    h.collective_cmd = approach(h.collective_cmd, 1.0, 0.85 * col_in * STEP);
-                } else if col_in < 0.0 {
-                    h.collective_cmd = approach(h.collective_cmd, 0.0, 0.85 * (-col_in) * STEP);
+                // the lever: a tap moves it a little, holding moves it faster and faster, and it stays where it is let go. In its notch
+                // at 0 it rests for a moment, so that one finds the place where the height is held.
+                if col_in.abs() < 0.02 {
+                    h.press = 0.0;
+                    h.notch = 0.0;
                 } else {
-                    h.collective_cmd = approach(h.collective_cmd, neutral, 0.65 * STEP);
+                    if h.press * col_in < 0.0 {
+                        h.press = 0.0;
+                    }
+                    h.press += if col_in > 0.0 { STEP } else { -STEP };
+                    if h.notch > 0.0 {
+                        h.notch -= STEP;
+                    } else {
+                        let rate = 0.16 + 0.75 * clamp((h.press.abs() - 0.15) / 0.8, 0.0, 1.0);
+                        let to = clamp(h.lever + rate * col_in * STEP, -0.5, 0.5);
+                        if to * h.lever < 0.0 {
+                            h.lever = 0.0;
+                            h.notch = 0.4;
+                        } else {
+                            h.lever = to;
+                        }
+                    }
                 }
+                let level = hover_col / ((1.0 + 0.15 * h.ige) * (1.0 + 0.12 * h.etl));
+                let mut want = level + h.lever;
+                if h.lever == 0.0 {
+                    want += clamp(-0.14 * self.vel.y, -0.25, 0.25);
+                }
+                let soft = crate::helicopter::soft_sink(agl);
+                if h.lever <= 0.0 && agl < crate::helicopter::CUSHION_AGL && v_horiz < 14.0 && self.vel.y < -soft {
+                    want = want.max(level + clamp(0.16 * (-soft - self.vel.y), 0.0, 0.3));
+                }
+                h.collective_cmd = approach(h.collective_cmd, clamp(want, 0.0, 1.0), 1.6 * STEP);
             }
             h.collective = approach(h.collective, h.collective_cmd, 3.2 * STEP);
 
@@ -652,8 +685,15 @@ impl Plane {
                 let blowback = 0.008 * u_fwd + 0.015 * (u_fwd - 48.0).max(0.0);
                 let buff_p = h.vrs * 0.45 * cos(h.rotor_phase * 0.41);
                 let buff_r = h.vrs * 0.55 * sin(h.rotor_phase * 0.53);
-                pitch_acc = self.elev * 1.75 * auth - 2.7 * q_pitch - 2.6 * pitch + blowback + p_lim + buff_p;
-                roll_acc = self.ail * 2.25 * auth - 2.9 * p_roll - 2.4 * bank + b_lim + buff_r;
+                // coming down close to the ground with the stick let go: it leans against what is left of the drift
+                let (mut stay_p, mut stay_r) = (0.0, 0.0);
+                if agl < crate::helicopter::CUSHION_AGL && h.lever <= 0.0 && v_horiz < 9.0 && self.elev.abs() < 0.1 && self.ail.abs() < 0.1 {
+                    let near = clamp((crate::helicopter::CUSHION_AGL - agl) / 8.0, 0.0, 1.0) * clamp((9.0 - v_horiz) / 3.0, 0.0, 1.0);
+                    stay_p = near * clamp(-0.07 * vb.z, -0.16, 0.16);
+                    stay_r = near * clamp(-0.07 * vb.x, -0.16, 0.16);
+                }
+                pitch_acc = self.elev * 1.75 * auth - 2.7 * q_pitch - 2.6 * (pitch - stay_p) + blowback + p_lim + buff_p;
+                roll_acc = self.ail * 2.25 * auth - 2.9 * p_roll - 2.4 * (bank - stay_r) + b_lim + buff_r;
                 let ped_auth = (2.65 - 1.35 * clamp(u_fwd / 45.0, 0.0, 1.0)) * auth;
                 let torque_yaw = 0.34 * (h.collective - hover_col) * auth;
                 let weathervane = 0.042 * vb.x * clamp(u_fwd / 12.0, 0.0, 2.2);
@@ -822,7 +862,9 @@ impl Plane {
             a_t = clamp(2.2 * gs * (bank_t - bank), -1.0, 1.0);
             let hs = (vrel.x * vrel.x + vrel.z * vrel.z).sqrt();
             let gamma = atan2(vrel.y, hs.max(1.0));
-            let gam_t = c.elevator * 0.15;
+            // the last of the stick asks for the steep climb that full power can do, while there is the speed for it
+            let steep = clamp((c.elevator - 0.6) / 0.4, 0.0, 1.0) * clamp((self.power - 0.6) / 0.3, 0.0, 1.0) * clamp((va - 34.0) / 5.0, 0.0, 1.0);
+            let gam_t = c.elevator * 0.15 + 0.15 * steep;
             let gerr = gam_t - gamma;
             self.ap_int = clamp(self.ap_int + 0.6 * gerr * h, -0.5, 0.5);
             let qc = clamp(2.2 * gerr, -0.3, 0.3);
@@ -870,6 +912,11 @@ impl Plane {
         let q_wing = q_dyn + FS_WING * slip;
         let q_tail = q_dyn + FS_TAIL * slip;
 
+        // The climb is helped (not the real An-2, which needs 8 m forward for one up, too little for the mountains it stands among): at high
+        // power a part of the weight along the climbing path is carried. Level flight, take-off runs and landings are untouched.
+        let climb = clamp(self.vel.y / va.max(20.0), 0.0, 0.35);
+        let help = if c.engine && !on_wheels { CLIMB_HELP * clamp((self.power - 0.6) / 0.3, 0.0, 1.0) * climb * MASS * GRAVITY } else { 0.0 };
+
         // ---- lift, drag, side force (body axes)
         let cl = lift_curve(xa, xs) + 0.0;
         let aoa_abs = alpha.abs();
@@ -894,7 +941,7 @@ impl Plane {
             f_b.x = f_b.x + q_dyn * S_WING * CY_BETA * beta + q_tail * S_WING * 0.12 * delta_r;
         }
         // thrust acts along the nose
-        f_b.z = f_b.z - thrust;
+        f_b.z = f_b.z - thrust - help;
 
         // ---- moments (pilot sense), then body axes
         let vr = va.max(12.0);
