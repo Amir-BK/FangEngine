@@ -82,14 +82,14 @@ fn main() {
                     }
                     let mut list: Vec<Plant> = Vec::new();
                     let mut again: Vec<Plant> = Vec::new();
-                    groundcover::cover(&plain.seed, b, organic, &mut list);
+                    groundcover::cover(&plain.seed, &plain.pal, b, organic, &mut list);
                     if !list.is_empty() {
                         wrong[5] += 1;
                     }
                     let start = std::time::Instant::now();
-                    groundcover::cover(&rich.seed, a, organic, &mut list);
+                    groundcover::cover(&rich.seed, &rich.pal, a, organic, &mut list);
                     let mut took = start.elapsed().as_micros();
-                    groundcover::cover(&rich.seed, a, organic, &mut again);
+                    groundcover::cover(&rich.seed, &rich.pal, a, organic, &mut again);
                     if list.len() != again.len() {
                         wrong[5] += 1;
                     } else {

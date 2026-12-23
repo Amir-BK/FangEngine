@@ -344,7 +344,7 @@ fn paved(lift: &[u8], lx: f64, ly: f64) -> bool {
 
 // The plants on the ground of a chunk built with everything (empty for any other). `organic` is the world's town layout (airfields'
 // tracks differ with it).
-pub fn cover(seed: &Seed, ch: &Chunk, organic: bool, out: &mut Vec<Plant>) {
+pub fn cover(seed: &Seed, pal: &Pal, ch: &Chunk, organic: bool, out: &mut Vec<Plant>) {
     out.clear();
     if !ch.detail || ch.gcol.len() != NODES * NODES {
         return;
@@ -487,6 +487,19 @@ pub fn cover(seed: &Seed, ch: &Chunk, organic: bool, out: &mut Vec<Plant>) {
                 } else {
                     continue;
                 }
+            } else if under && pal.forest {
+                // the floor of a tall wood: ferns in drifts, thin grass between them
+                let ferns = ((clump - 0.40) * 2.4).max(0.04).min(0.44);
+                if r < ferns {
+                    kind = FERN;
+                    size = 11.0 + 13.0 * s * (0.5 + clump);
+                    col = blend(ground, if tall > 0.5 { Color::rgb(70, 118, 46) } else { Color::rgb(92, 128, 50) }, 0.75);
+                } else if r < ferns + 0.34 * lush {
+                    kind = GRASS;
+                    size = 6.0 + 6.0 * s;
+                } else {
+                    continue;
+                }
             } else if under {
                 if r < 0.07 {
                     kind = FERN;
@@ -564,8 +577,8 @@ fn turn_of(a: f64) -> u8 {
 // The sprays of leaves on the trees of a chunk: on the clumps of the broadleaf crowns and round the skirts of the pines, as foliage.rs
 // draws them.
 pub fn crowns(seed: &Seed, pal: &Pal, ch: &Chunk, out: &mut Vec<Plant>) {
-    if !ch.detail || ch.gcol.len() != NODES * NODES {
-        return;
+    if pal.forest || !ch.detail || ch.gcol.len() != NODES * NODES {
+        return; // the branching trees have leaves of their own
     }
     let ox = (ch.cx as f64) * 1000.0;
     let oy = (ch.cy as f64) * 1000.0;
