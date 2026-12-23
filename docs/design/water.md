@@ -71,6 +71,48 @@ only move what is drawn, so no rule depends on them.
 - A boat floats where `water_over` is more than its draught, runs aground gently, and pitches and rolls on `waves::height` (drawn only).
 - The figure sits in it (`Sitting_Idle_Loop`, `Driving_Loop`). The islets are what one goes to.
 
+**Part A is built** (all but `game.rs`): the models, the rules, where they lie, drawing, two sounds and the checks. In the game
+there are no boats yet; `FANG_BOAT=lying|row|motor` (with `FANG_SEA=1`, a hook in `boatdraw.rs`) shows them.
+
+| What | Where |
+|---|---|
+| The two boats, near and far (rowing about 1,700 and 400 triangles, motor 1,800 and 630; a sedan 2,600 and 1,600), four paints | `worldlib/boatmodel.rs`; `world/boatview` draws them from several sides |
+| `Boats`: where they lie, motion, chase camera, getting in and out, poses, wake, noise | `worldlib/boats.rs` |
+| `KIND_BOAT`: a lying boat stops walkers, foes and other boats (not sight) | `obstacle.rs` |
+| On the GPU | `worldvk/boatdraw.rs` |
+| `preset outboard` of `motor`, and the patch `oar` | `sounds/` |
+| Checks | `survivalcheck boats` |
+
+- **No water inside a hull** by geometry alone: the floor lies 4 (rowing) and 6 (motor) units above the still waterline, more than the
+  swell stands off a plane over the hull, and a hull that leans or trims is lifted by what an edge of its floor would dip. The water pass
+  needs no flag. The price: the boats are shallow inside.
+- **Where they lie**: `survey` notes berths from the seed (one round the coast every 400 to 900 m of sand, closer and sometimes two
+  near villages; one by the sand nearest the start; one or two on every islet with a beach; one at every other lake of 60 m), and a
+  berth is settled when the camera comes near, on the ground as the chunk generator makes it. Wild islets are cliffs all round with the
+  mountain layer on, so they have no beach and no boat. A seed has about 130 to 150 boats, half of them or more on lakes.
+- **Motion**: rowing 58 units a second (41 to 78 within a stroke), motor 330, astern slower; no turning without way on; aground it
+  stops, backs off, and is shoved off if pushed at. A river narrower than the boat is long counts as ground.
+- **The wake** is data only (`Boats::wake`): nothing draws it.
+
+**Part B calls** (`game.rs` and hosts):
+
+1. `Game::boats: Option<Boats>`, made where `set_sea(true)` is; `set_start(start_place())` there and after a change of seed. The first
+   `stream` after a new world surveys it (about 80 ms): call it while the world loads.
+2. Each frame after the world has streamed: `stream(&mut world, ccx, ccy)`.
+3. F: in a boat, `leave(&mut world)` gives where the figure is (standing or swimming) and the yaw; else `in_reach(x, y)` (compare with
+   the car's and the plane's) and `board(&mut world, i, cam_yaw, (cam.x, cam.y, cam.alt))`.
+4. While `driving()`: `step(&mut world, input, mouse_sens, seconds)`, the figure at `driven.state`, the camera from `camera(&world)`,
+   `cam_yaw`, `cam_pitch`; C and G do nothing. HUD: `driven_label()`, `driven.state.speed()` (times `KMH_PER_SPEED`).
+5. The seated figure: `seat_matrix(ox, oy)` (aft for the rower; `boatmodel::seat` has the seat), `Sitting_Idle_Loop` rowing, `Driving_Loop`
+   at the wheel; `driven.state.stroke` (0 to TAU, blades wet below PI) is the oars' phase. The height of the hips is to be fitted by eye.
+6. Teleport, new life, another world: `abandon(&mut world)`.
+7. `fingerprint.rs`: `mix` into the cars' part (a new part would change the tape's shape).
+8. `worldvk/main.rs`: `BoatDraw::upload(gpu, boats, game)` and `draw(gpu, boats, game, ..)` in place of the two `_hook` calls; the
+   software hosts `Boats::draw(r, &world, ccx, ccy, ox, oy, seconds)`.
+9. Survival: `noise()` (0 to 1; rowing 0.04, motor 0.2 to 1) into what foes hear.
+10. Sound: `"oar"` into `PATCHES` of `sound.rs`; in `sounding.rs` the motor boat as `motor`/`outboard` with `rpm = 900 + 4300 |engine|`,
+    `load = |engine|`, `pop = 0`, and a stroke as `oar`/`oars` once each time `driven.state.strokes` goes up, `force = 0.6 |engine|`.
+
 ## Checks
 
 `survivalcheck` (the bed, the wall, swimming, foes at the shore, a boat's whole trip), `check-frames.sh` (nothing changes with the switch off), `check-tape.sh`, `flight-timing.sh`

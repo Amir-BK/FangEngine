@@ -43,3 +43,21 @@ valves 0.08
 pops 0.15
 prop 0.8
 level 0.75
+
+preset outboard
+label Outboard: two cylinders and a short pipe that ends in the water
+layout inline
+cylinders 2
+rough 0.45
+bite 0.65
+runners 0.2
+pipe_len 0.8
+ring 0.35
+silencer 0.45
+box_hz 160
+box 0.9
+gas 1.2
+intake 0.3
+valves 0.03
+pops 0.2
+level 0.7

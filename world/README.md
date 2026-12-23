@@ -20,6 +20,7 @@ that uses a crate from here belongs here too, not in `examples/`.
 | `worldvk` | the world on Vulkan, in a window or offscreen: the one to play |
 | `flightview` | the An-2 alone over a flat field |
 | `furnishview` | pictures of furnished floors and of single pieces |
+| `boatview` | pictures of the two boats from several sides |
 | `hear` | plays the patches of `sounds/` without a sound device, and measures them |
 | `tourscript` | writes the input script of the ground tour |
 | `worldbench` | the height-field benchmark |
