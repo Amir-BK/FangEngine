@@ -9,6 +9,7 @@ use fang::host::{Host, Input};
 use fang::rng::Rng;
 
 use crate::backend::Backend;
+use crate::form;
 use crate::image::Extras;
 use crate::input::{button_bit, key_bit, key_names, Key, Mouse, BUTTONS};
 use crate::list::{Assets, DrawList};
@@ -17,6 +18,7 @@ use crate::raster::{Screen, Shape};
 use crate::report::*;
 use crate::script::{self, Action, Step};
 use crate::see::{self, Seen};
+use crate::session::{self, Held, Keeper, Moment};
 use crate::sound::Audio;
 use crate::types::{vec3, Color, Vec3};
 
@@ -81,11 +83,20 @@ pub struct App {
     asked_keys: Cell<u64>,
     asked_buttons: Cell<u8>,
     pub(crate) audio: RefCell<Audio>,
+    ticked: bool, // the script is a recorded session: the time adds up as it did there
+    until: u32,   // --until: no frame after this one; 0: all
+    shot: String, // --shot: the last frame's picture
+    parted: bool, // a `same` was not
+    keeper: Option<Keeper>,
+    failed_at: Option<Moment>, // with --run: the frame of the first failure
+    filed: usize,              // in a window: how many of the failures have been seen to
+    note: (String, u32),       // what became of a report, shown in the window for so many frames more
 }
 
 enum Source {
     Args(Vec<String>),
     Script(String),
+    Kept(String, String), // a script (or nothing: the backend's window) and the folder of its reports
     Help,
 }
 
@@ -108,6 +119,11 @@ impl App {
         App::start(title, width, height, Source::Script(script.to_string()), None)
     }
 
+    // For checks of the library itself: a run that is captured and kept in the reports' folder `folder`: `script`, or with a backend its window.
+    pub fn captured_session(title: &str, width: i32, height: i32, script: &str, backend: Option<Box<dyn Backend>>, folder: &str) -> App {
+        App::start(title, width, height, Source::Kept(script.to_string(), folder.to_string()), backend)
+    }
+
     // As captured, for the text of --help.
     pub fn captured_help(title: &str, width: i32, height: i32) -> App {
         App::start(title, width, height, Source::Help, None)
@@ -122,17 +138,35 @@ impl App {
         let mut problem = String::new();
         let mut text: Option<String> = None;
         let mut wav: Option<String> = None;
+        let mut until = 0;
+        let mut shot = String::new();
+        let mut folder: Option<String> = None;
+        let mut program = title.to_string();
         if width < 16 || height < 16 || width > 2048 || height > 2048 {
             problem = format!("App::new(\"{}\", {}, {}): the width and the height are each from 16 to 2048", title, width, height);
         }
         match source {
             Source::Args(args) => {
+                if args.len() > 0 {
+                    program = args[0].clone();
+                }
                 if args.len() > 1 {
                     let first = args[1].as_str();
-                    if first == "--run" && (args.len() == 3 || (args.len() == 5 && args[3] == "--wav")) {
+                    if first == "--run" && args.len() >= 3 && args.len() % 2 == 1 {
                         mode = Mode::Run;
-                        if args.len() == 5 {
-                            wav = Some(args[4].clone());
+                        let mut i = 3;
+                        while i < args.len() {
+                            let value = args[i + 1].clone();
+                            match args[i].as_str() {
+                                "--wav" => wav = Some(value),
+                                "--shot" => shot = value,
+                                "--until" => match value.parse::<u32>() {
+                                    Ok(n) if n > 0 => until = n,
+                                    _ => problem = format!("--until {}: expected the number of a frame, from 1", value),
+                                },
+                                _ => problem = format!("unknown option after --run SCRIPT: {} (expected --until FRAME, --shot FILE.png or --wav FILE)", args[i]),
+                            }
+                            i += 2;
                         }
                         match std::fs::read_to_string(args[2].as_str()) {
                             Ok(s) => text = Some(s),
@@ -146,7 +180,7 @@ impl App {
                     } else if (first == "--help" || first == "-h") && args.len() == 2 {
                         mode = Mode::Help;
                     } else {
-                        problem = format!("unknown arguments: {} (expected --run SCRIPT [--wav FILE], --window, --help or nothing)", args[1..].join(" "));
+                        problem = format!("unknown arguments: {} (expected --run SCRIPT [--until FRAME] [--shot FILE.png] [--wav FILE], --window, --help or nothing)", args[1..].join(" "));
                     }
                 } else if let Some(b) = backend.as_ref() {
                     if b.window_by_default() {
@@ -157,6 +191,13 @@ impl App {
             Source::Script(s) => {
                 mode = Mode::Run;
                 text = Some(s);
+            }
+            Source::Kept(s, f) => {
+                mode = if backend.is_some() { Mode::Window } else { Mode::Run };
+                if mode == Mode::Run {
+                    text = Some(s);
+                }
+                folder = Some(f);
             }
             Source::Help => mode = Mode::Help,
         }
@@ -169,8 +210,8 @@ impl App {
         };
         let mut steps: Vec<Step> = Vec::new();
         if problem.is_empty() {
-            if let Some(s) = text {
-                match script::parse(&s) {
+            if let Some(s) = &text {
+                match script::parse(s) {
                     Ok(v) => steps = v,
                     Err(e) => problem = format!("script {}", e),
                 }
@@ -214,7 +255,16 @@ impl App {
             asked_keys: Cell::new(0),
             asked_buttons: Cell::new(0),
             audio: RefCell::new(Audio::new()),
+            ticked: false,
+            until: until,
+            shot: shot,
+            parted: false,
+            keeper: None,
+            failed_at: None,
+            filed: 0,
+            note: (String::new(), 0),
         };
+        app.ticked = app.steps.iter().any(|s| s.tick);
         let audio = app.audio.get_mut();
         audio.keep = captured || wav.is_some();
         audio.wav = wav;
@@ -242,6 +292,9 @@ impl App {
                 eprintln!("{}: cannot open a window: {}", app.title, failed);
                 std::process::exit(1);
             }
+        }
+        if app.mode == Mode::Window || (app.mode == Mode::Run && (folder.is_some() || (!captured && fang::reports::wanted()))) {
+            app.keeper = Keeper::new(&program, w, h, text.as_deref(), folder.as_deref());
         }
         app
     }
@@ -284,12 +337,20 @@ impl App {
                 }
                 match input {
                     Ok(Some(i)) => {
+                        self.ask();
+                        if self.mode == Mode::Done {
+                            return false;
+                        }
+                        if let Some(k) = self.keeper.as_mut() {
+                            k.tick(&i); // before the program sees it: if that ends the program, it is written down
+                        }
                         self.begin(i);
                         true
                     }
                     Ok(None) => {
                         self.sound_end();
                         self.report.get_mut().settle();
+                        self.close_session();
                         self.mode = Mode::Done;
                         false
                     }
@@ -327,6 +388,10 @@ impl App {
                 return false;
             }
             if let Action::Play { input, frames } = self.steps[self.pc].action {
+                if self.until > 0 && self.frame >= self.until {
+                    self.finish_run();
+                    return false;
+                }
                 if self.left == 0 {
                     self.left = frames;
                 }
@@ -347,7 +412,7 @@ impl App {
         self.input = input;
         self.frame = self.frame.wrapping_add(1);
         // counted from the frame number in a script, so that it does not drift
-        if self.mode == Mode::Run {
+        if self.mode == Mode::Run && !self.ticked {
             self.time = ((self.frame - 1) as f32) / 60.0;
         } else if self.frame > 1 {
             self.time += self.before.dt;
@@ -391,7 +456,14 @@ impl App {
         }
         let mut failed = String::new();
         if let Some(b) = self.backend.as_mut() {
-            let result = if self.mode == Mode::Window { b.present(&rec.list, &self.assets) } else { b.render(&rec.list, &self.assets, &mut self.picture) };
+            let result = if self.mode == Mode::Window && self.note.1 > 0 {
+                self.note.1 -= 1;
+                let mut list = rec.list.clone();
+                form::note(&mut list, &self.note.0);
+                b.present(&list, &self.assets)
+            } else if self.mode == Mode::Window {
+                b.present(&rec.list, &self.assets)
+            } else { b.render(&rec.list, &self.assets, &mut self.picture) };
             if let Err(e) = result {
                 failed = e;
             }
@@ -401,6 +473,10 @@ impl App {
             return;
         }
         if self.mode == Mode::Window {
+            if frame % session::EVERY == 0 {
+                self.keep_same();
+            }
+            self.file_failures();
             return;
         }
         let shown = if self.backend.is_some() { &self.picture } else { &self.screen.fb };
@@ -416,12 +492,19 @@ impl App {
         if let Some(host) = self.host.as_mut() {
             host.present(shown);
         }
+        self.keep_failure();
     }
 
     // print, look, shot and expect: about the frame that was drawn last
     fn query(&mut self) {
+        self.answer();
+        self.keep_failure();
+    }
+
+    fn answer(&mut self) {
         let line = self.steps[self.pc].line;
         let frame = self.frame;
+        let now = self.held();
         let report = self.report.get_mut();
         match &self.steps[self.pc].action {
             Action::Play { .. } => {}
@@ -435,16 +518,21 @@ impl App {
             }
             Action::Shot { file } => {
                 let shown = if self.backend.is_some() { &self.picture } else { &self.screen.fb };
-                match std::fs::write(file.as_str(), png::encode(shown)) {
-                    Ok(_) => {
-                        let s = format!("shot frame={} file={}", frame, file);
-                        report.line(&s);
+                save_shot(shown, file, frame, &format!("line={} ", line), report);
+            }
+            Action::Same { held } => {
+                if !self.parted && *held != now {
+                    self.parted = true;
+                    report.other_failures += 1;
+                    let mut what = String::new();
+                    for (differs, part) in [(held.state != now.state, "the state values"), (held.random != now.random, "the random numbers"), (held.draw != now.draw, "what was drawn")] {
+                        if differs {
+                            what.push_str(if what.is_empty() { "" } else { " and " });
+                            what.push_str(part);
+                        }
                     }
-                    Err(e) => {
-                        report.other_failures += 1;
-                        let s = format!("fail frame={} line={} shot=\"{}\" cannot be written: {} (does the folder exist?)", frame, line, file, e);
-                        report.line(&s);
-                    }
+                    let s = format!("fail frame={} line={} same: this is no longer the run that was recorded: {} differ(s). It is another build, or the program uses something besides the App (a clock, a file)", frame, line, what);
+                    report.fail(frame, "same", &s);
                 }
             }
             Action::Expect { name, op, value, text } => {
@@ -455,6 +543,150 @@ impl App {
                 }
             }
         }
+    }
+
+    // ---- sessions and reports (session.rs) ----
+
+    fn held(&mut self) -> Held {
+        let random = self.rng.get();
+        session::held(self.report.get_mut(), random, &self.rec.get_mut().list)
+    }
+
+    fn keep_same(&mut self) {
+        let (frame, held) = (self.frame, self.held());
+        if let Some(k) = self.keeper.as_mut() {
+            k.same(frame, held);
+        }
+    }
+
+    fn close_session(&mut self) {
+        if self.keeper.is_some() && !self.open && self.mode == Mode::Window && self.frame > 0 {
+            self.keep_same();
+        }
+        if let Some(mut k) = self.keeper.take() {
+            k.close();
+        }
+    }
+
+    // The frame that was drawn last, for a report. `picture`: as the player saw it.
+    fn moment(&mut self, picture: Vec<u8>) -> Moment {
+        let frame = self.frame;
+        let (list, seen, audio) = (&self.rec.get_mut().list, &self.seen, self.audio.get_mut());
+        let report = self.report.get_mut();
+        let look = report.aside(|r: &mut Report| {
+            see::look(frame, list, seen, r);
+            audio.look(frame, r);
+        });
+        let state = report.state_line(frame);
+        let head = format!("state frame={}", frame);
+        Moment { frame: frame, seconds: self.time, picture: picture, look: look, state: state[head.len()..].trim().to_string() }
+    }
+
+    // The last frame once more in the window, and its picture.
+    fn seen_picture(&mut self) -> Vec<u8> {
+        let list = &self.rec.get_mut().list;
+        let mut failed = true;
+        if let Some(b) = self.backend.as_mut() {
+            failed = b.present_kept(list, &self.assets, &mut self.picture).is_err();
+        }
+        png::encode(if failed { &self.screen.fb } else { &self.picture })
+    }
+
+    // With --run: the first failure is what the report at the end shows.
+    fn keep_failure(&mut self) {
+        let wanted = self.failed_at.is_none() && self.mode == Mode::Run && self.report.get_mut().fails.len() > 0;
+        if wanted && self.keeper.as_ref().map_or(false, |k| k.reports()) {
+            let picture = png::encode(if self.backend.is_some() { &self.picture } else { &self.screen.fb });
+            let m = self.moment(picture);
+            self.failed_at = Some(m);
+        }
+    }
+
+    fn file_run(&mut self) {
+        let m = match self.failed_at.take() {
+            Some(m) => m,
+            None => return,
+        };
+        let fails = &self.report.get_mut().fails;
+        let mut lines = vec![fails[0].key.clone()];
+        for f in fails.iter() {
+            lines.push(f.line.clone());
+        }
+        let text = format!("a run failed: {}", fails[0].key);
+        if let Some(k) = self.keeper.as_mut() {
+            k.file(&text, &m, None, &lines, false);
+        }
+    }
+
+    // In a window: every check that has failed for the first time files its own report, and the game goes on.
+    fn file_failures(&mut self) {
+        let all = self.report.get_mut().fails.len();
+        if self.filed == all || !self.keeper.as_ref().map_or(false, |k| k.reports()) {
+            return;
+        }
+        self.keep_same();
+        let picture = self.seen_picture();
+        let m = self.moment(picture);
+        while self.filed < all {
+            let f = &self.report.get_mut().fails[self.filed];
+            let (text, lines) = (format!("a check failed: {}", f.key), vec![f.key.clone(), f.line.clone()]);
+            self.filed += 1;
+            if let Some(k) = self.keeper.as_mut() {
+                self.note = (k.file(&text, &m, None, &lines, true), form::NOTE_FRAMES);
+            }
+        }
+    }
+
+    // F8: the frame that was drawn last stands still while a line about it is typed. Nothing of that enters the program.
+    fn ask(&mut self) {
+        let asked = self.backend.as_mut().map_or(false, |b| b.report_key());
+        if !asked || self.frame == 0 || !self.keeper.as_ref().map_or(false, |k| k.reports()) {
+            return;
+        }
+        self.keep_same();
+        let picture = self.seen_picture();
+        let m = self.moment(picture);
+        let mut form = form::Form::new(self.width, self.height);
+        loop {
+            let thing = self.thing_at(form.at);
+            let mut list = self.rec.get_mut().list.clone();
+            form.draw(&mut list, &thing);
+            let mut now = Ok(None);
+            if let Some(b) = self.backend.as_mut() {
+                now = b.present(&list, &self.assets).and_then(|_| b.wait());
+            }
+            match now {
+                Err(e) => {
+                    self.broken(&e);
+                    return;
+                }
+                Ok(None) => return,
+                Ok(Some(w)) => match form.take(&w) {
+                    form::Then::Wait => {}
+                    form::Then::Drop => return,
+                    form::Then::File => {
+                        let thing = self.thing_at(form.at);
+                        if let Some(k) = self.keeper.as_mut() {
+                            let said = k.file(form.text.trim(), &m, Some((form.at.0, form.at.1, &thing)), &[], true);
+                            self.note = (said, form::NOTE_FRAMES);
+                        }
+                        return;
+                    }
+                },
+            }
+        }
+    }
+
+    // Which call owns the pixel.
+    fn thing_at(&mut self, at: (i32, i32)) -> String {
+        let i = (at.1.max(0).min(self.height - 1) * self.width + at.0.max(0).min(self.width - 1)) as usize;
+        let owner = self.screen.owner[i] as usize;
+        let cmds = &self.rec.get_mut().list.cmds;
+        if owner == 0 || owner > cmds.len() {
+            return "nothing drawn there".to_string();
+        }
+        let c = &cmds[owner - 1];
+        if c.name.is_empty() { format!("a {} without a name", c.kind.word()) } else { format!("{} ({})", c.name, c.kind.word()) }
     }
 
     // At the end of the frame: the sound calls are carried out and the frame's samples are mixed; in a window they go to the device.
@@ -468,7 +700,7 @@ impl App {
         }
         let n = match wanted {
             Some(n) => n,
-            None if self.mode == Mode::Run => (crate::synth::RATE / 60) as usize,
+            None if self.mode == Mode::Run && !self.ticked => (crate::synth::RATE / 60) as usize,
             None => audio.samples_for(self.input.dt),
         };
         audio.frame(self.frame, n, self.report.get_mut());
@@ -497,10 +729,13 @@ impl App {
     }
 
     fn finish_run(&mut self) {
-        self.mode = Mode::Done;
         self.sound_end();
         let audio = self.audio.get_mut();
         let report = self.report.get_mut();
+        if !self.shot.is_empty() {
+            let shown = if self.backend.is_some() { &self.picture } else { &self.screen.fb };
+            save_shot(shown, &self.shot, self.frame, "", report);
+        }
         if !audio.save(self.frame, report) {
             report.other_failures += 1;
         }
@@ -519,7 +754,11 @@ impl App {
         );
         report.line(&s);
         self.status = if failed > 0 { 1 } else { 0 };
-        if self.status != 0 && report.sink != Sink::Captured {
+        let leave = self.status != 0 && report.sink != Sink::Captured;
+        self.file_run();
+        self.close_session();
+        self.mode = Mode::Done;
+        if leave {
             std::process::exit(self.status);
         }
     }
@@ -537,7 +776,9 @@ impl App {
             text.push_str("  (no argument)  speaks FANG v2 on stdin and stdout, for the bridge page\n");
         }
         text.push_str("  --run SCRIPT   plays the script with no window and prints text; status 0 when every expect and check held\n");
+        text.push_str("     --until N   stops after frame N; --shot FILE.png: the picture of the last frame; --wav FILE: the sound\n");
         text.push_str("  --window       opens a window (only in a program built on rattlib-vk)\n");
+        text.push_str("                 FANG_REPORT=1: F8 reports what is wrong, and a failed check reports itself (tools/report.sh)\n");
         text.push_str("  --help         this text\n");
         text.push_str(&format!("screen: {}x{}\n", self.width, self.height));
         let keys = key_names(self.asked_keys.get());
@@ -736,6 +977,9 @@ impl App {
             self.mode = Mode::Done;
             return;
         }
+        if self.mode == Mode::Window {
+            self.close_session(); // the program ended by itself
+        }
         if self.mode != Mode::Run {
             return;
         }
@@ -758,7 +1002,9 @@ impl App {
         } else {
             self.report.get_mut().other_failures += 1;
             let s = format!("fail frame={} the program left its loop with {} script frames still to play: do not break out of `while app.next()`", self.frame, unplayed);
-            self.report.get_mut().line(&s);
+            let frame = self.frame;
+            self.report.get_mut().fail(frame, "loop", &s);
+            self.keep_failure();
         }
         self.finish_run();
     }
@@ -815,6 +1061,25 @@ impl Drop for App {
     fn drop(&mut self) {
         if !std::thread::panicking() {
             self.abandon();
+            return;
+        }
+        let frame = self.frame;
+        if self.mode == Mode::Run {
+            self.report.get_mut().line(&format!("died frame={}", frame));
+        }
+        if let Some(k) = self.keeper.as_mut() {
+            k.died(frame); // its session stays, to be played again
+        }
+    }
+}
+
+fn save_shot(shown: &Framebuffer, file: &str, frame: u32, place: &str, report: &mut Report) {
+    match std::fs::write(file, png::encode(shown)) {
+        Ok(_) => report.line(&format!("shot frame={} file={}", frame, file)),
+        Err(e) => {
+            report.other_failures += 1;
+            let s = format!("fail frame={} {}shot=\"{}\" cannot be written: {} (does the folder exist?)", frame, place, file, e);
+            report.fail(frame, &format!("shot=\"{}\"", file), &s);
         }
     }
 }

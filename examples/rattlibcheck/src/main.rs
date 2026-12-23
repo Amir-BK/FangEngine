@@ -1,9 +1,14 @@
 // rattlib's own checks: one PASS or FAIL a line, "ALL PASS" last, status 1 if anything failed. The text is the same in every
 // run and every build. Every warning has a case that triggers it and one close by that does not.
 
+use fang::frame::Framebuffer;
+use fang::host::Input;
+use rattlib::backend::{Backend, Waiting};
 use rattlib::image::ImageId;
 use rattlib::inflate::unzlib;
+use rattlib::list::{Assets, DrawList};
 use rattlib::png::decode;
+use rattlib::raster::Screen;
 use rattlib::*;
 
 const W: i32 = 320;
@@ -1608,6 +1613,7 @@ fn main() {
     textures(&mut t);
     png_files(&mut t);
     loading(&mut t);
+    sessions(&mut t);
     if t.failed > 0 {
         println!("{} FAILED", t.failed);
         std::process::exit(1);
@@ -1945,4 +1951,180 @@ fn sounds(t: &mut Tally) {
     sound_mix(t);
     sound_made(t);
     sound_files(t);
+}
+
+// ---- sessions and reports ----
+
+// A window that nobody sees: its input is made up from the number of the frame, uneven time steps and all.
+struct Pretend {
+    frames: u32,
+    of: u32,
+    f8_at: u32,         // the poll at which F8 is pressed; 0: never
+    waits: Vec<Waiting>, // what the form gets then, the last first
+}
+
+impl Pretend {
+    fn new(of: u32, f8_at: u32, typed: &str, escape: bool) -> Pretend {
+        let mut waits = vec![Waiting { typed: String::new(), cursor: None, escape: escape, closed: false }, Waiting { typed: String::new(), cursor: None, escape: false, closed: !escape }];
+        for c in typed.chars().rev() {
+            waits.push(Waiting { typed: c.to_string(), cursor: Some((45, 25)), escape: false, closed: false });
+        }
+        if typed.is_empty() {
+            waits.reverse(); // first nothing, then the Escape
+        }
+        Pretend { frames: 0, of: of, f8_at: f8_at, waits: waits }
+    }
+}
+
+impl Backend for Pretend {
+    fn render(&mut self, list: &DrawList, assets: &Assets, fb: &mut Framebuffer) -> Result<(), String> {
+        let mut screen = Screen::new(list.width, list.height);
+        screen.draw(list, assets, &mut Vec::new());
+        fb.color.copy_from_slice(&screen.fb.color);
+        Ok(())
+    }
+    fn open_window(&mut self, _title: &str, _width: i32, _height: i32) -> Result<(), String> {
+        Ok(())
+    }
+    fn poll(&mut self) -> Result<Option<Input>, String> {
+        if self.frames == self.of {
+            return Ok(None);
+        }
+        self.frames += 1;
+        let n = self.frames;
+        let mut i = Input::idle(if n == 1 { 1.0 / 60.0 } else { 0.001 + ((n * 7919) % 977) as f32 / 30011.0 });
+        i.keys = if n % 50 < 30 { rattlib::input::key_bit(Key::Right) } else { 0 } | if n % 17 == 0 { rattlib::input::key_bit(Key::Space) } else { 0 };
+        i.buttons = if n % 40 > 35 { 1 } else { 0 };
+        i.dx = (n % 5) as i32 - 2;
+        i.dy = -((n % 3) as i32);
+        i.wheel = if n % 60 == 7 { -1 } else { 0 };
+        Ok(Some(i))
+    }
+    fn present(&mut self, _list: &DrawList, _assets: &Assets) -> Result<(), String> {
+        Ok(())
+    }
+    fn report_key(&mut self) -> bool {
+        self.f8_at > 0 && self.frames == self.f8_at
+    }
+    fn wait(&mut self) -> Result<Option<Waiting>, String> {
+        Ok(self.waits.pop())
+    }
+}
+
+// A small game in which everything that enters matters. `bad`: the frame from which its check fails; `drift`: a mistake that only another run has.
+fn wander(app: &mut App, bad: i32, drift: f32) -> String {
+    let (mut x, mut look, mut hits) = (40.0f32, 0.0f32, 0);
+    let mut last = String::new();
+    while app.next() {
+        if app.down(Key::Right) {
+            x += 60.0 * app.dt() + drift;
+        }
+        look += app.mouse_dx() * 0.01 + app.mouse_dy() * 0.001 + app.mouse_wheel();
+        if app.pressed(Key::Space) || app.mouse_pressed(Mouse::Left) {
+            hits += app.random_i(1, 6);
+        }
+        if x > 200.0 {
+            x = app.random(0.0, 40.0);
+        }
+        app.clear(Color::BLACK);
+        app.name("box").rect(40, 20, 10, 10, Color::RED);
+        app.name("runner").rect(x as i32, 100, 8, 8, Color::GREEN);
+        app.state_f("x", x);
+        app.state_f("look", look);
+        app.state_f("t", app.time());
+        app.state_i("hits", hits);
+        app.check(bad == 0 || app.frame() < bad, "it stays \"well\"");
+        last = format!("{} {} {} {}", x, look, hits, app.time());
+    }
+    last
+}
+
+fn read(path: &str) -> String {
+    std::fs::read_to_string(path).unwrap_or(String::new())
+}
+
+fn there(path: &str) -> bool {
+    std::fs::metadata(path).is_ok()
+}
+
+fn sessions(t: &mut Tally) {
+    // a folder of its own for this run; nothing is taken away from an older one
+    let mut n = 1;
+    while there(&format!("build/rattlib/sessions-{}", n)) {
+        n += 1;
+    }
+    let base = format!("build/rattlib/sessions-{}", n);
+    let window = |folder: &str, of: u32, f8: u32, typed: &str, escape: bool| App::captured_session("wander", W, H, "", Some(Box::new(Pretend::new(of, f8, typed, escape))), folder);
+
+    // a person reports something at frame 90 of 150; the form does not reach the game
+    let folder = format!("{}/person", base);
+    let mut app = window(&folder, 150, 91, "it hops\u{8}s\n", false);
+    let end = wander(&mut app, 0, 0.0);
+    let report = read(&format!("{}/R1/report.txt", folder));
+    let tape = read(&format!("{}/sessions/S1/tape", folder));
+    t.text("sessions: F8 files what was typed, with the frame and the program", report.contains("\ntext it hops\n"), &report);
+    t.text("sessions: ... and names the thing under the pointer", report.contains("\npointer 45 25\nthing box (rect)\n") && report.contains("\nframe 90\n") && report.contains("\nprogram wander\n"), &report);
+    t.check("sessions: ... with what is seen and a picture", read(&format!("{}/R1/look.txt", folder)).contains("name=runner") && std::fs::read(format!("{}/R1/picture.png", folder)).map_or(false, |b| decode(&b).is_ok()));
+    t.check("sessions: the tape has every frame and its end", tape.lines().filter(|l| l.starts_with("tick ")).count() == 150 && tape.ends_with("# end\n") && tape.starts_with("# session 1 program=wander size=320x180 "));
+    let mut again = App::captured("wander", W, H, &tape);
+    let end2 = wander(&mut again, 0, 0.0);
+    t.text("sessions: the tape plays as a script, to the same values", again.status() == 0 && end == end2 && end.len() > 10, &again.output());
+    let mut other = App::captured("wander", W, H, &tape);
+    wander(&mut other, 0, 0.001);
+    t.text("sessions: another run is found out, once", other.status() == 1 && other.output().matches("same: this is no longer").count() == 1 && other.output().contains("fail frame=60 line=61 same:") && other.output().contains("the state values"), &other.output());
+    let mut cut = App::captured("wander", W, H, &tape[..tape.find("same ").unwrap_or(0)]);
+    wander(&mut cut, 0, 0.0);
+    t.check("sessions: a tape that was cut off plays as far as it goes", cut.status() == 0 && has_line(&cut, "done frames=60 "));
+
+    // Escape, and a session without a report
+    let folder = format!("{}/none", base);
+    let mut app = window(&folder, 70, 30, "", true);
+    let e1 = wander(&mut app, 0, 0.0);
+    let mut plain = window(&folder, 70, 0, "", false);
+    let e2 = wander(&mut plain, 0, 0.0);
+    t.check("sessions: Escape files nothing and changes nothing", e1 == e2 && !there(&format!("{}/R1", folder)));
+    t.check("sessions: without a report nothing stays", !there(&format!("{}/sessions/S1", folder)) && !there(&format!("{}/sessions/S2", folder)));
+
+    // a check that fails in a window
+    let folder = format!("{}/failed", base);
+    let mut app = window(&folder, 100, 0, "", false);
+    wander(&mut app, 33, 0.0);
+    let report = read(&format!("{}/R1/report.txt", folder));
+    t.text("sessions: a failed check files itself at its frame", report.contains("\nframe 33\n") && report.contains("\nfailed check=\"it stays \\\"well\\\"\"\nfail frame=33 check="), &report);
+    let mut app = window(&folder, 50, 0, "", false);
+    wander(&mut app, 40, 0.0);
+    let log = read(&format!("{}/R1/log.txt", folder));
+    t.text("sessions: the same check again is a line in its log, not a report", !there(&format!("{}/R2", folder)) && !there(&format!("{}/sessions/S2", folder)) && log == "note machine again S2 frame=40\n", &log);
+    let _ = std::fs::write(format!("{}/R1/log.txt", folder), "approved owner\nfixed agent commit=0123456\n");
+    let mut app = window(&folder, 50, 0, "", false);
+    wander(&mut app, 40, 0.0);
+    t.check("sessions: after it was fixed it is a report again", there(&format!("{}/R2/report.txt", folder)));
+
+    // a script that fails
+    let folder = format!("{}/script", base);
+    let script = "right 10\nexpect hits 3   # wrong\nshot build/rattlib/no-such-folder/a.png\nwait 5\nexpect x > 1000";
+    let mut app = App::captured_session("wander", W, H, script, None, &folder);
+    wander(&mut app, 0, 0.0);
+    let plain = {
+        let mut a = App::captured("wander", W, H, script);
+        wander(&mut a, 0, 0.0);
+        a.output()
+    };
+    let report = read(&format!("{}/R1/report.txt", folder));
+    let tape = read(&format!("{}/sessions/S1/tape", folder));
+    t.check("sessions: filing adds nothing to the text of a run", app.output() == plain);
+    t.text("sessions: a failed run files one report, with all that failed", report.contains("\nframe 10\n") && report.contains("\nfailed expect=\"hits 3\"\n") && report.matches("\nfail frame=").count() == 3 && !there(&format!("{}/R2", folder)), &report);
+    t.text("sessions: its script is kept, and writes no picture", tape.contains("\n# shot build") && tape.ends_with("expect x > 1000\n# end\n"), &tape);
+    let mut again = App::captured("wander", W, H, &tape);
+    wander(&mut again, 0, 0.0);
+    t.text("sessions: the kept script fails at the same lines", again.output().contains("fail frame=10 line=2 expect") && again.output().contains("fail frame=15 line=5 expect"), &again.output());
+    let mut good = App::captured_session("wander", W, H, "right 10\nexpect x > 41", None, &folder);
+    wander(&mut good, 0, 0.0);
+    t.check("sessions: a run that holds leaves nothing", good.status() == 0 && !there(&format!("{}/sessions/S2", folder)));
+
+    for (name, script, word) in [("no seconds", "tick", "tick SECONDS"), ("too long a step", "tick 2", "tick SECONDS"), ("a bad mouse", "tick 0.01 mouse=1", "tick SECONDS"), ("a bad same", "wait 1\nsame state=1", "same state=HEX")] {
+        let a = App::captured("wander", W, H, script);
+        t.text(&format!("sessions: script: {}", name), a.status() == 2 && a.output().contains(word), &a.output());
+    }
+    let _ = std::fs::remove_dir_all(&base); // made above, by this run
 }
