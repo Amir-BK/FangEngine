@@ -452,7 +452,15 @@ fn bars(gpu: &mut Gpu, s: &Survival, l: &Layout) {
         over -= row_high(l);
     }
     if s.sneaking {
-        gpu.hud_label(x, over, l.text, GREY, 0.9, "sneaking");
+        let level = s.foes.alert_level();
+        let (label, col) = if level >= 2 {
+            ("sneaking  spotted", RED)
+        } else if level == 1 {
+            ("sneaking  caution", Color { r: 240, g: 190, b: 70 })
+        } else {
+            ("sneaking  hidden", Color { r: 120, g: 220, b: 140 })
+        };
+        gpu.hud_label(x, over, l.text, col, 0.9, label);
     }
 }
 

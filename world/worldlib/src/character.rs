@@ -48,7 +48,15 @@ const RATE_HI: [f32; 4] = [1.0, 2.4, 1.3, 1.2];
 // bones (rigdata::BONE_NAMES)
 const HIPS: usize = 0;
 const SPINE: [usize; 3] = [1, 2, 3];
+const NECK: usize = 4;
+const HEAD: usize = 5;
+const ARM_L: usize = 7;
+const FOREARM_L: usize = 8;
+const ARM_R: usize = 11;
+const FOREARM_R: usize = 12;
 const THIGHS: [usize; 2] = [14, 18];
+const SHINS: [usize; 2] = [15, 19];
+const FEET: [usize; 2] = [16, 20];
 
 fn clampf(v: f32, lo: f32, hi: f32) -> f32 {
     v.max(lo).min(hi)
@@ -71,6 +79,8 @@ pub struct Character {
     legs: f32,      // the same as the legs have it, eased; within a quarter turn, as a step back is the clip played backwards
     back: bool,
     pub wading: bool,
+    pub sneaking: bool,
+    pub crouch: f32, // 0 upright .. 1 full stealth crouch
     pub gait: usize,
     skel: Skeleton,
     clips: Vec<Clip>,
@@ -101,7 +111,7 @@ impl Character {
             natural[c] = rigdata::CLIP_SPEED[c] * upm;
         }
         let anim = Animator::new(&skel, rigdata::CLIP_IDLE);
-        Character { x: 0.0, y: 0.0, z: 0.0, road: 0.0, yaw: 0.0, speed: 0.0, aside: 0.0, legs: 0.0, back: false, wading: false, gait: rigdata::CLIP_IDLE, skel: skel, clips: clips, mesh: mesh, dressed: None, arms: Overlay::none(), anim: anim, mats: Vec::new(), units_per_metre: upm, natural: natural }
+        Character { x: 0.0, y: 0.0, z: 0.0, road: 0.0, yaw: 0.0, speed: 0.0, aside: 0.0, legs: 0.0, back: false, wading: false, sneaking: false, crouch: 0.0, gait: rigdata::CLIP_IDLE, skel: skel, clips: clips, mesh: mesh, dressed: None, arms: Overlay::none(), anim: anim, mats: Vec::new(), units_per_metre: upm, natural: natural }
     }
 
     // The dressed figure on or off (the richer look). It stands, moves and is sized exactly as the clay one.
@@ -123,6 +133,8 @@ impl Character {
         self.aside = 0.0;
         self.legs = 0.0;
         self.back = false;
+        self.sneaking = false;
+        self.crouch = 0.0;
         self.gait = rigdata::CLIP_IDLE;
         self.anim = Animator::new(&self.skel, rigdata::CLIP_IDLE);
     }
@@ -266,8 +278,19 @@ impl Character {
         clampf(speed / self.natural[clip], RATE_LO[clip], RATE_HI[clip])
     }
 
+    pub fn set_sneaking(&mut self, on: bool) {
+        self.sneaking = on;
+    }
+
     // Picks the clip for the current speed (with hysteresis), cross-fades to it when it changes, and advances the animation.
     pub fn animate(&mut self, dt: f32) {
+        let want_crouch = if self.sneaking { 1.0 } else { 0.0 };
+        self.crouch += (want_crouch - self.crouch) * (7.5 * dt).min(1.0);
+        if self.crouch < 0.001 && !self.sneaking {
+            self.crouch = 0.0;
+        } else if self.crouch > 0.999 && self.sneaking {
+            self.crouch = 1.0;
+        }
         let s = self.speed;
         let mut g = self.gait;
         if g == rigdata::CLIP_IDLE && s > 10.0 {
@@ -302,6 +325,9 @@ impl Character {
         }
         let mut rate = self.rate_for(self.gait, s);
         let mut prev_rate = self.rate_for(self.anim.previous(), s);
+        if self.crouch > 0.0 && self.gait == rigdata::CLIP_WALK {
+            rate *= 0.88;
+        }
         if self.back {
             rate = -rate;
             prev_rate = -prev_rate;
@@ -357,13 +383,72 @@ impl Character {
         p
     }
 
+    // Model-space rotation of bone `i` in `pose`.
+    fn bone_rot(skel: &Skeleton, pose: &Pose, i: usize) -> Quat {
+        let mut path = [0usize; 12];
+        let mut n = 0;
+        let mut k = i as i32;
+        while k >= 0 && n < 12 {
+            path[n] = k as usize;
+            n += 1;
+            k = skel.parents[k as usize];
+        }
+        let mut q = pose.rot[path[n - 1]];
+        let mut m = n - 1;
+        while m > 0 {
+            m -= 1;
+            q = q.mul(pose.rot[path[m]]);
+        }
+        q
+    }
+
+    // Applies a model-space rotation `r` to bone `i`.
+    fn turn_bone(skel: &Skeleton, pose: &mut Pose, i: usize, r: Quat) {
+        let parent = Character::bone_rot(skel, pose, skel.parents[i] as usize);
+        pose.rot[i] = parent.conjugate().mul(r).mul(parent).mul(pose.rot[i]).normalized();
+    }
+
+    // Procedural stealth crouch pose: lowered hips with subtle moving cadence bob, hunched spine,
+    // level head, flexed knees with planted feet, and tucked arms.
+    fn apply_stealth(&self, p: &mut Pose) {
+        let c = self.crouch;
+        let w = c * c * (3.0 - 2.0 * c);
+        p.root.y -= 0.185 * w;
+        if self.speed > 5.0 {
+            let phase = self.anim.phase();
+            p.root.y -= 0.018 * w * sin(phase * TWO_PI * 2.0);
+            p.root.x += 0.014 * w * sin(phase * TWO_PI);
+        }
+        let right = Vec3::new(1.0, 0.0, 0.0);
+        let fwd = Vec3::new(0.0, 0.0, 1.0);
+        Character::turn_bone(&self.skel, p, SPINE[0], Quat::from_axis_angle(right, 0.17 * w));
+        Character::turn_bone(&self.skel, p, SPINE[1], Quat::from_axis_angle(right, 0.18 * w));
+        Character::turn_bone(&self.skel, p, SPINE[2], Quat::from_axis_angle(right, 0.13 * w));
+        Character::turn_bone(&self.skel, p, NECK, Quat::from_axis_angle(right, -0.24 * w));
+        Character::turn_bone(&self.skel, p, HEAD, Quat::from_axis_angle(right, -0.16 * w));
+        for i in 0..2 {
+            Character::turn_bone(&self.skel, p, THIGHS[i], Quat::from_axis_angle(right, -0.74 * w));
+            Character::turn_bone(&self.skel, p, SHINS[i], Quat::from_axis_angle(right, 1.30 * w));
+            Character::turn_bone(&self.skel, p, FEET[i], Quat::from_axis_angle(right, -0.56 * w));
+        }
+        Character::turn_bone(&self.skel, p, ARM_L, Quat::from_axis_angle(right, -0.18 * w).mul(Quat::from_axis_angle(fwd, -0.10 * w)));
+        Character::turn_bone(&self.skel, p, ARM_R, Quat::from_axis_angle(right, -0.18 * w).mul(Quat::from_axis_angle(fwd, 0.10 * w)));
+        Character::turn_bone(&self.skel, p, FOREARM_L, Quat::from_axis_angle(right, -0.48 * w));
+        Character::turn_bone(&self.skel, p, FOREARM_R, Quat::from_axis_angle(right, -0.48 * w));
+    }
+
     // Poses the skeleton for this frame and returns the matrix that places the model in the world; the bone matrices are then
     // in bones() and the mesh in mesh(), for a renderer that skins the figure itself. (ox, oy) is the origin the renderer's
     // coordinates are relative to, in game units (the camera chunk).
     pub fn pose(&mut self, ox: f64, oy: f64) -> Mat4 {
-        if self.arms.on {
+        if self.arms.on || self.crouch > 0.0 {
             let mut p = self.sidestep(); // the clip's pose unchanged when the legs are straight
-            survive_held::pose_arms(&self.skel, &mut p, &self.arms);
+            if self.crouch > 0.0 {
+                self.apply_stealth(&mut p);
+            }
+            if self.arms.on {
+                survive_held::pose_arms(&self.skel, &mut p, &self.arms);
+            }
             self.skel.world(&p, &mut self.mats);
         } else if self.legs == 0.0 {
             self.skel.world(&self.anim.pose, &mut self.mats);
@@ -389,6 +474,15 @@ impl Character {
 
     pub fn bones(&self) -> &[Mat4] {
         &self.mats
+    }
+
+    // Model-space height (metres) of a bone from the last pose() call.
+    pub fn bone_y(&self, bone: usize) -> f32 {
+        if bone < self.mats.len() {
+            self.mats[bone].m[13]
+        } else {
+            0.0
+        }
     }
 
     // Draws the figure with the software renderer; (ox, oy) as for pose.
@@ -479,6 +573,9 @@ impl Boom {
         let mut right = BOOM_RIGHT + (near_right - BOOM_RIGHT) * z;
         let mut up = BOOM_UP + (near_up - BOOM_UP) * z;
         let mut pivot_up = BOOM_PIVOT + (near_pivot - BOOM_PIVOT) * z;
+        if ch.crouch > 0.0 {
+            pivot_up -= 11.0 * ch.crouch;
+        }
         if world.houses {
             let goal = if world.indoors(ch.x, ch.y, ch.z + 30.0) { 1.0 } else { 0.0 };
             if snap {

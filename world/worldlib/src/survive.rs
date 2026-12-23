@@ -7,7 +7,7 @@
 // foes, fight, loot, night, and death. `events` holds what happened in that step, for the screen, sound and checks.
 
 use fang::batch::Batch;
-use fang::host::{Input, BUTTON_LEFT, BUTTON_RIGHT, KEY_1, KEY_2, KEY_3, KEY_4, KEY_5, KEY_6, KEY_7, KEY_8, KEY_9, KEY_BRAKE, KEY_C, KEY_E, KEY_I, KEY_R, KEY_THRUST};
+use fang::host::{Input, BUTTON_LEFT, BUTTON_RIGHT, KEY_1, KEY_2, KEY_3, KEY_4, KEY_5, KEY_6, KEY_7, KEY_8, KEY_9, KEY_BRAKE, KEY_C, KEY_CTRL, KEY_E, KEY_I, KEY_R, KEY_THRUST};
 use fang::math::{cos, sin};
 use survival::bag::{Bag, Stack};
 use survival::item;
@@ -139,6 +139,7 @@ pub struct Step<'a> {
 pub struct Gait {
     pub walk: bool,        // Character::step's walk and sprint
     pub sprint: bool,
+    pub sneak: bool,       // crouch / stealth animation
     pub strafe_keys: bool, // Q and E strafe (in survival E is "use"; A and D always strafe)
     pub look: bool,        // the mouse turns the camera
     pub inspect: bool,     // the close camera
@@ -149,7 +150,8 @@ pub struct Gait {
 impl Gait {
     // The world without survival.
     pub fn plain(input: &Input) -> Gait {
-        Gait { walk: input.thrust(), sprint: input.fire(), strafe_keys: true, look: true, inspect: input.brake(), face_camera: false, halt: false }
+        let ctrl = input.has(KEY_CTRL);
+        Gait { walk: input.thrust() || ctrl, sprint: input.fire(), sneak: ctrl, strafe_keys: true, look: true, inspect: input.brake(), face_camera: false, halt: false }
     }
 }
 
@@ -500,20 +502,20 @@ impl Survival {
 
     pub fn gait(&self, input: &Input) -> Gait {
         if self.dead {
-            return Gait { walk: false, sprint: false, strafe_keys: false, look: true, inspect: false, face_camera: false, halt: true };
+            return Gait { walk: false, sprint: false, sneak: false, strafe_keys: false, look: true, inspect: false, face_camera: false, halt: true };
         }
         let free = !self.ui_open(); // with a window open the figure stands: the arrows are the window's
         let aim = free && input.buttons & BUTTON_RIGHT != 0;
         let attack = free && input.buttons & BUTTON_LEFT != 0;
         let sprint = !self.sneaking && input.keys & KEY_THRUST != 0 && self.needs.can_sprint();
-        Gait { walk: self.sneaking, sprint: sprint, strafe_keys: false, look: free, inspect: aim, face_camera: aim || attack || (self.fight.ready > 0.0 && !sprint), halt: !free }
+        Gait { walk: self.sneaking, sprint: sprint, sneak: self.sneaking, strafe_keys: false, look: free, inspect: aim, face_camera: aim || attack || (self.fight.ready > 0.0 && !sprint), halt: !free }
     }
 
     fn aim(&mut self, world: &World, cam: &Cam, ch: &Character) -> Aim {
         let cp = cos(cam.pitch) as f64;
         let look = [-(sin(cam.yaw) as f64) * cp, -(cos(cam.yaw) as f64) * cp, sin(cam.pitch) as f64];
         let eye = [cam.x, cam.y, cam.alt];
-        let chest = [ch.x, ch.y, ch.z + CHEST];
+        let chest = [ch.x, ch.y, ch.z + CHEST - 10.0 * (ch.crouch as f64)];
         // the ray counts from abreast of the figure: what is between the camera and the figure is not aimed at
         let along = ((chest[0] - eye[0]) * look[0] + (chest[1] - eye[1]) * look[1] + (chest[2] - eye[2]) * look[2]).max(0.0);
         let from = [eye[0] + look[0] * along, eye[1] + look[1] * along, eye[2] + look[2] * along];
