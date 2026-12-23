@@ -372,6 +372,39 @@ fn from_afar(t: &mut Tally, w: &mut World, look: &Look) {
     t.check(false, "a house whose box a chunk keeps from beyond its edits' reach");
 }
 
+// What the rest rests on, for every house in 400 chunks: a removal needs no rule against bushes, since the lot's pad already keeps them
+// off the box and the 45 round it that they keep from a house (scatter.rs: bush_spot); and HOUSE_OFF is far enough.
+fn bounds(t: &mut Tally, w: &mut World, what: &str) {
+    w.set_edits(Edits::none());
+    let seed = w.seed;
+    let (mut n, mut bare, mut far) = (0, 0, 0);
+    for k in 0..400 {
+        let (cx, cy): (i32, i32) = (1 + k % 20 - 10, -2 + k / 20 - 10);
+        let list = in_chunk(w, cx, cy);
+        for i in 0..list.len() {
+            let (s, px, py) = list[i];
+            let (x, y) = house_centre(&s);
+            n += 1;
+            if (x - px) * (x - px) + (y - py) * (y - py) > edits::HOUSE_OFF * edits::HOUSE_OFF {
+                far += 1;
+            }
+            let mut open = false;
+            for q in 0..9 {
+                let a = s.shift + ((q % 3) as f64 - 1.0) * (s.w * 0.5 + 45.0);
+                let f = s.front_b - s.d * 0.5 + ((q / 3) as f64 - 1.0) * (s.d * 0.5 + 45.0);
+                let (bx, by) = housewalk::to_world(&s, a, f);
+                let ctx = Ctx::new(&seed, &mut w.cache, chunk_of(bx), chunk_of(by));
+                open = open || !ctx.on_pad(bx, by);
+            }
+            if open {
+                bare += 1;
+            }
+        }
+    }
+    t.check(n > 20 && bare == 0, &format!("{}: of {} houses, {} where a bush could grow if it were taken", what, n, bare));
+    t.check(far == 0, &format!("{}: of {} houses, {} whose middle is beyond HOUSE_OFF of the owner's place", what, n, far));
+}
+
 // The first building of an outpost round the start.
 fn outpost(w: &mut World) -> Option<House> {
     let seed = w.seed;
@@ -412,7 +445,7 @@ fn stays(t: &mut Tally, w: &mut World, look: &Look, house: House) {
     let bf = built(w, look, cx, cy, false);
     let bt = tile(w, &baker, tx, ty);
     let none = things::houses_within(w, x, y, 100.0).len() == 0;
-    t.check(boxes(&b.c, &s) == 1 && equal(&a.p, &b.p) && equal(&af.p, &bf.p) && at.0 == bt.0 && none && things::outpost_within(w, x, y, 100.0), &format!("an outpost's building (kind {}) stays, near and far, and is told apart", s.civic));
+    t.check(boxes(&b.c, &s) == 1 && equal(&a.p, &b.p) && equal(&af.p, &bf.p) && at.0 == bt.0 && none && things::outpost_within(w, x, y, 100.0), &format!("an outpost's building (kind {} at {} {}) stays, near and far, and is told apart", s.civic, x.round(), y.round()));
 }
 
 fn told(t: &mut Tally) {
@@ -471,4 +504,6 @@ pub fn run(t: &mut Tally) {
     radius(t, &mut w, &look, civic);
     from_afar(t, &mut w, &look);
     stays(t, &mut w, &look, post);
+    bounds(t, &mut w, "grid towns");
+    bounds(t, &mut o, "organic towns");
 }
