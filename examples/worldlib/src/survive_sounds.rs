@@ -4,6 +4,7 @@
 
 use fang::rng::Rng;
 use survival::foe;
+use survival::item::{self, ItemId, Kind};
 use survival::senses::Mind;
 use survival::weapon;
 
@@ -123,6 +124,8 @@ pub fn name_of(kind: EventKind) -> &'static str {
         EventKind::Door => "door",
         EventKind::DoorHit => "door hit",
         EventKind::DoorBroken => "door broken",
+        EventKind::Barred => "barred",
+        EventKind::Crash => "crash",
         EventKind::SearchStarted => "search started",
         EventKind::SearchDone => "search done",
         EventKind::PickedUp => "picked up",
@@ -371,6 +374,12 @@ impl Once {
                 let i = self.ring(game, "door", if e.amount > 0.0 { "open" } else { "close" }, chest, 5.0, 1.0);
                 self.rings[i].inside = None;
             }
+            EventKind::Crash => {
+                self.ring(game, "blow", "hit_car", chest, 8.0, 1.0);
+            }
+            EventKind::Barred => {
+                self.ring(game, "blow", "hit_blunt", chest, 5.0, 1.0);
+            }
             // the blow that breaks it is one sound, not two
             EventKind::DoorHit if of(EventKind::DoorBroken).is_none() => {
                 let i = self.ring(game, "door", "struck", chest, 7.0, 1.0);
@@ -388,7 +397,9 @@ impl Once {
                 self.ring(game, "handling", "pick_up", at, 5.0, 1.0);
             }
             EventKind::Used => {
-                self.ring(game, "handling", "eat", chest, 5.0, 1.0);
+                // a bandage is cloth, not food
+                let heals = item::def(e.amount as ItemId).kind == Kind::Heal;
+                self.ring(game, "handling", if heals { "search" } else { "eat" }, chest, 5.0, 1.0);
             }
             EventKind::Dropped => {
                 self.ring(game, "handling", "put_down", at, 5.0, 1.0);

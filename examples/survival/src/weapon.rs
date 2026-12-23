@@ -128,11 +128,16 @@ pub fn reload_amount(w: u8, loaded: u16, reserve: u32) -> u16 {
     room.min(reserve) as u16
 }
 
+// Ours: one that has hold of the player is struck wherever it stands but behind the back, this near and this far round.
+const GRAPPLE: f64 = 48.0;
+const GRAPPLE_COS: f64 = -0.25;
+
 // Does a blow of weapon `w` reach a zombie (dx, dy) away, the player facing the unit vector (fx, fy)? Walls are the caller's.
 pub fn blow_reaches(w: u8, dx: f64, dy: f64, fx: f64, fy: f64) -> bool {
     let d = def(w);
     let dist = (dx * dx + dy * dy).sqrt();
-    dist <= d.reach && dx * fx + dy * fy >= dist * (cos(d.arc as f32) as f64)
+    let least = if dist <= GRAPPLE { GRAPPLE_COS } else { cos(d.arc as f32) as f64 };
+    dist <= d.reach && dx * fx + dy * fy >= dist * least
 }
 
 // The angle of pellet `k` from the aim (weapons.js pelletAngles).

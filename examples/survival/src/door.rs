@@ -5,6 +5,9 @@
 use crate::foe::{self, FoeKind};
 
 pub const HP: f64 = 6.0;
+// ours: B bars a shut door with what stands about. It bears this much more, and is barred once: what has been beaten off it is gone.
+pub const BARS: f64 = 9.0;
+pub const BAR_SECONDS: f64 = 2.0;
 pub const REACH: f64 = 70.0; // from the player to the door's middle
 pub const BASH_DELAY: f64 = 1.0; // pressed against a door this long, a zombie begins to beat on it
 pub const BASH_GRACE: f64 = 0.4; // out of touch for less than this does not count

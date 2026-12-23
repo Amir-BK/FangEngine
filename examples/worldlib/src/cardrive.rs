@@ -247,6 +247,34 @@ pub fn step_car(car: &CarState, tune: &Tune, throttle: f64, steer: f64, dt: f64,
     next
 }
 
+// Ours: a car that ran into something at speed turns a little aside and scrapes on, if that way is free; else it is thrown back, so that
+// the driver has room to steer. `h` is the step's length.
+const GLANCE_FROM: f64 = 80.0; // slower than this it just stops
+const GLANCES: usize = 5; // how many ways are tried on each side,
+const GLANCE_TURN: f64 = 0.05; // each this much farther round, radians,
+const GLANCE_ASIDE: f64 = 3.0; // this much farther aside
+const GLANCE_LOSS: f64 = 0.06; // and this much slower
+const THROWN: f64 = 0.35; // of the speed, back
+
+fn glance(car: &CarState, h: f64, world: &World, plane: Option<&Flight>, scratch: &mut Vec<Obstacle>) -> CarState {
+    for k in 1..(GLANCES + 1) {
+        for i in 0..2 {
+            let side = if i == 0 { 1.0 } else { -1.0 };
+            let n = k as f64;
+            let angle = car.angle + side * GLANCE_TURN * n;
+            let speed = car.speed * (1.0 - GLANCE_LOSS * n);
+            let c = js_cos(angle);
+            let s = js_sin(angle);
+            let aside = side * GLANCE_ASIDE * n;
+            let next = CarState { x: car.x + c * speed * h - s * aside, y: car.y + s * speed * h + c * aside, angle: angle, speed: speed, steer: car.steer };
+            if !blocked(&next, world, plane, scratch) {
+                return next;
+            }
+        }
+    }
+    CarState { x: car.x, y: car.y, angle: car.angle, speed: (-car.speed * THROWN).max(-REVERSE_MAX), steer: car.steer }
+}
+
 // One frame of the driver's controls: the handbrake (not in the original) shuts the throttle and brakes as hard as the foot brake.
 pub fn drive(car: &CarState, tune: &Tune, throttle: f64, steer: f64, handbrake: bool, dt: f32, world: &World, plane: Option<&Flight>, scratch: &mut Vec<Obstacle>) -> CarState {
     let n = ((dt / SUBSTEP) as i32 + 1).max(1).min(8);
@@ -262,7 +290,9 @@ pub fn drive(car: &CarState, tune: &Tune, throttle: f64, steer: f64, handbrake: 
                 c.speed = (c.speed + tune.brake * h).min(0.0);
             }
         }
-        c = step_car(&c, tune, t, steer, h, world, plane, scratch);
+        let next = step_car(&c, tune, t, steer, h, world, plane, scratch);
+        // brakes do not take that much in one step: something stood in the way
+        c = if next.speed == 0.0 && c.speed.abs() > GLANCE_FROM { glance(&c, h, world, plane, scratch) } else { next };
     }
     c
 }

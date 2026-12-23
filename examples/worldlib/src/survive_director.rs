@@ -12,7 +12,7 @@ use survival::weapon;
 use crate::survive::{EventKind, Step, Survival};
 use crate::world::World;
 
-const FIRST_WAIT: f64 = 14.0; // seconds of calm before the first band
+const FIRST_WAIT: f64 = 20.0; // seconds of calm before the first band
 const WAIT: f64 = 24.0; // and before the others, or up to WAIT_SPREAD more
 const WAIT_SPREAD: f64 = 20.0;
 const NIGHT_WAIT: f64 = 1.6; // times that at night, which has its pack

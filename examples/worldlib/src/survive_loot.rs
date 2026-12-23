@@ -26,6 +26,7 @@ use crate::town::HouseSpec;
 use crate::world::World;
 
 const EYE: f64 = 40.0; // what one sees from, above the feet
+const BODY_LESS: f64 = 0.25; // what the camera looks at goes before what the figure faces
 const FACING: f64 = 0.4; // the cosine of how far to the side a thing may be and still be "in front"
 const TURN_COST: f64 = 40.0; // so much farther counts a thing that far to the side as one ahead
 const AT_FEET: f64 = 30.0; // a thing on the ground this near comes before the cupboard beside it
@@ -485,19 +486,9 @@ impl Survival {
         if d > reach_of(t) {
             return None;
         }
-        let ahead_x = -(sin(self.player.yaw) as f64);
-        let ahead_y = -(cos(self.player.yaw) as f64);
-        let toward = |x: f64, y: f64| -> f64 {
-            let dx = x - px;
-            let dy = y - py;
-            let l = (dx * dx + dy * dy).sqrt();
-            if l < 12.0 {
-                1.0
-            } else {
-                (dx * ahead_x + dy * ahead_y) / l
-            }
-        };
-        let mut facing = toward(qx, qy).max(toward(t.x, t.y));
+        let near = |x: f64, y: f64| -> f64 { ((x - px) * (x - px) + (y - py) * (y - py)).sqrt() };
+        let (lq, lt) = (near(qx, qy), near(t.x, t.y));
+        let mut facing = if lq < 12.0 || lt < 12.0 { 1.0 } else { self.facing(qx - px, qy - py, lq).max(self.facing(t.x - px, t.y - py, lt)) };
         let at_feet = t.key.what == ON_GROUND && d <= AT_FEET;
         if at_feet {
             facing = facing.max(FACING); // one need not turn round for what one stands on
@@ -741,7 +732,16 @@ impl Survival {
         self.event(EventKind::SearchStarted, t.x, t.y, t.z, 0.0);
     }
 
-    pub fn loot_step(&mut self, s: &Step, world: &mut World, _ch: &mut Character, _boom: &mut Boom) {
+    // How far in front something (dx, dy) and so `l` away is, a cosine: in front of the camera, or a little less so of the figure, which
+    // does not turn round with the camera while it stands.
+    pub fn facing(&self, dx: f64, dy: f64, l: f64) -> f64 {
+        let look = -((sin(self.gaze) as f64) * dx + (cos(self.gaze) as f64) * dy) / l;
+        let body = -((sin(self.player.yaw) as f64) * dx + (cos(self.player.yaw) as f64) * dy) / l;
+        look.max(body - BODY_LESS)
+    }
+
+    pub fn loot_step(&mut self, s: &Step, world: &mut World, _ch: &mut Character, boom: &mut Boom) {
+        self.gaze = boom.yaw;
         if !self.loot.started {
             self.loot.started = true;
             self.start_things(world);
@@ -758,7 +758,9 @@ impl Survival {
                 Some(t) => nearest_point(t, self.player.x, self.player.y).0 > reach_of(t),
                 None => false,
             };
-            if far || s.keys.attack || (s.keys.interact && empty) {
+            // nor does one go on rummaging while being bitten
+            let struck = self.events.iter().any(|e| e.kind == EventKind::Hurt && (e.x != self.player.x || e.y != self.player.y));
+            if far || struck || s.keys.attack || (s.keys.interact && empty) {
                 self.close_container();
             } else if s.keys.interact {
                 self.take_all();
@@ -794,7 +796,7 @@ impl Survival {
             return None;
         }
         if let Some(u) = &self.door {
-            return Some(if u.occupied { "Doorway blocked".to_string() } else if u.open { "Close door".to_string() } else { "Open door".to_string() });
+            return Some(if u.occupied { "Doorway blocked".to_string() } else if u.open { "Close door".to_string() } else if u.barred { "Take the bars off".to_string() } else { "Open door".to_string() });
         }
         let t = self.loot.target?;
         let mut words = String::new();

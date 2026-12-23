@@ -7,7 +7,7 @@
 // foes, fight, loot, night, and death. `events` holds what happened in that step, for the screen, sound and checks.
 
 use fang::batch::Batch;
-use fang::host::{Input, BUTTON_LEFT, BUTTON_RIGHT, KEY_1, KEY_2, KEY_3, KEY_4, KEY_5, KEY_6, KEY_7, KEY_8, KEY_9, KEY_BRAKE, KEY_C, KEY_E, KEY_I, KEY_R, KEY_THRUST};
+use fang::host::{Input, BUTTON_LEFT, BUTTON_RIGHT, KEY_1, KEY_2, KEY_3, KEY_4, KEY_5, KEY_6, KEY_7, KEY_8, KEY_9, KEY_B, KEY_BRAKE, KEY_C, KEY_E, KEY_I, KEY_R, KEY_THRUST};
 use fang::math::{cos, sin};
 use survival::bag::{Bag, Stack};
 use survival::item;
@@ -23,7 +23,7 @@ use crate::obstacle::Obstacle;
 use crate::onslaught::{Figure, Onslaught, Tracer};
 use crate::ragdoll::{Doll, Kick};
 use crate::survive_director::Director;
-use crate::survive_doors::DoorUse;
+use crate::survive_doors::{Barring, DoorUse};
 use crate::survive_fight::Fight;
 use crate::survive_foes::Foes;
 use crate::survive_loot::Loot;
@@ -52,6 +52,8 @@ pub enum EventKind {
     Door,         // a door opened or closed: 1 open, 0 closed
     DoorHit,      // a zombie struck a door: the damage
     DoorBroken,   // and broke it down
+    Crash,        // the player's car ran into something, at `amount` units a second
+    Barred,       // a hammer blow of barring a door: 1, or its bars taken off: 0
     SearchStarted,
     SearchDone,   // how many things were found
     PickedUp,     // the item
@@ -173,6 +175,10 @@ pub struct Survival {
     pub loot: Loot,
     pub wildlife: crate::wildlife::Wildlife,
     pub door: Option<DoorUse>, // the door E would work
+    pub barring: Option<Barring>, // the one being barred
+    pub gaze: f32, // which way the camera looks
+    pub door_left: f64, // what the door last struck near by still bears, 0 to 1,
+    pub door_told: f64, // and for how many seconds the screen says so
     pub night: Night,
     pub director: Director,
     pub seed: u32, // from the world's seed: what loot and the rest are drawn from
@@ -214,6 +220,10 @@ impl Survival {
             loot: Loot::new(),
             wildlife: crate::wildlife::Wildlife::new(),
             door: None,
+            barring: None,
+            gaze: 0.0,
+            door_left: 1.0,
+            door_told: 0.0,
             night: Night::new(seed ^ 0x2167),
             director: Director::new(seed ^ 0xd12ec),
             seed: seed,
@@ -275,6 +285,10 @@ impl Survival {
         if let Some(c) = cars {
             if let Some(d) = c.driven {
                 slow = d.state.speed.abs() < survival::foe::CAR_MIN_HIT;
+                if d.bump > 0.0 {
+                    self.event(EventKind::Crash, ch.x, ch.y, ch.z, d.bump);
+                    self.foes.noise(ch.x, ch.y, ch.z, survival::senses::NOISE_SHRIEK);
+                }
             }
         }
         if aboard {
@@ -329,6 +343,7 @@ impl Survival {
                 self.fight_step(&s, world, ch, boom);
                 self.loot_step(&s, world, ch, boom);
             }
+            self.bar_step(world, on_foot && pressed & KEY_B != 0, dt);
             let shot = self.events.iter().any(|e| e.kind == EventKind::Shot);
             self.wildlife.step(world, &self.player, self.seed, dt, shot, &mut self.loot);
             self.night_step(&s, world, ch, boom, turn);

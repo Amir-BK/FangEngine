@@ -61,6 +61,7 @@ pub const FOG: Color = Color { r: 223, g: 233, b: 255 };
 pub const SKY_TOP: Color = Color { r: 120, g: 168, b: 226 };
 // Mouse look: radians per pixel of a 640-pixel-wide frame (a host with another width scales it), the limit of the free-fly pitch, and
 // the factor one wheel notch changes the flight speed by (the speed stays within FLY_MUL_MIN and FLY_MUL_MAX times the base).
+const AGAIN_HOUR: f64 = 16.5; // of the clock when a life after a death begins, if it would begin earlier in the day
 pub const MOUSE_SENS: f32 = 0.0035;
 const FLY_PITCH_LIMIT: f32 = 1.4;
 const FLY_NOTCH: f64 = 1.25;
@@ -329,6 +330,13 @@ impl Game {
             s.clock = old.clock_at_start;
             s.clock_at_start = old.clock_at_start;
             s.director.on = old.director.on;
+            if old.dead {
+                // who has died once knows the start: a bat in hand, and the night not far
+                s.bag.add(survival::item::BAT, 1);
+                if s.clock.hour < AGAIN_HOUR && s.clock.hour > survival::night::NIGHT_UNTIL {
+                    s.clock.hour = AGAIN_HOUR;
+                }
+            }
         }
         s.start(&self.world, self.ch.x, self.ch.y, self.ch.z, self.ch.yaw);
         self.survival = Some(s);

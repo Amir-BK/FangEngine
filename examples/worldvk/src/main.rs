@@ -82,6 +82,7 @@ mod trees;
 mod settings;
 mod menu;
 
+const BEAM_FROM: f32 = 2.2; // a hundred game units each: a shot's beam is not drawn nearer to the camera than this
 const DEFAULT_WIDTH: i32 = 1280;
 const DEFAULT_HEIGHT: i32 = 720;
 const FAR_VIEW: i32 = 24; // the starting view with FANG_VK_FAR=1 (and no FANG_VK_VIEW)
@@ -1055,6 +1056,14 @@ impl Scene {
                 let tr = on.tracers[k];
                 let a = Vec3::new(((tr.ax - ox) * 0.01) as f32, tr.az * 0.01, ((tr.ay - oy) * 0.01) as f32);
                 let b = Vec3::new(((tr.bx - ox) * 0.01) as f32, tr.bz * 0.01, ((tr.by - oy) * 0.01) as f32);
+                // from the hip in a narrow room the camera is right behind the gun: the beam begins a little way off, or it is a wall across the view
+                let near = (a - self.camera.position).length();
+                let long = (b - a).length();
+                let skip = (BEAM_FROM - near).max(0.0);
+                if long <= skip {
+                    continue;
+                }
+                let a = a + (b - a) * (skip / long.max(0.001));
                 push_ribbon(a, b, if game.survival.is_some() { 0.0035 } else { 0.012 }, self.camera.position, light, Color::rgb(255, 236, 140), &mut self.ribbon);
             }
             gpu.draw_dynamic(&self.ribbon);

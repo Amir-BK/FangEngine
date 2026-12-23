@@ -2,7 +2,7 @@
 // one does not shut on anybody; zombies that hunt somebody behind one beat it down; and all of it is kept when the house is unloaded.
 
 use fang::batch::Batch;
-use fang::host::{KEY_E, KEY_UP};
+use fang::host::{KEY_B, KEY_DOWN, KEY_E, KEY_UP};
 use fang::math::atan2;
 use survival::door;
 use survival::foe;
@@ -233,7 +233,54 @@ fn check_use(c: &mut Check) {
     quiet(&mut g, 0, 25);
     let d = house(&g, at).doors[at.n];
     c.line(!d.open && d.swing == 0.0 && !seen_through(&g, &spec), "E shuts it");
+    check_gaze(c, &mut g, &spec);
+    check_bars(c, &mut g, &spec);
     check_bash(c, &mut g, &spec);
+}
+
+// The camera turned about while the figure stands: E works what is looked at.
+fn check_gaze(c: &mut Check, g: &mut Game, spec: &HouseSpec) {
+    stand(g, spec, 40.0);
+    let yaw = g.ch.yaw;
+    g.ch.yaw = yaw + 3.1;
+    g.boom = Boom::new(yaw);
+    quiet(g, 0, 1);
+    let looked = prompt(g) == "Open door" && (g.ch.yaw - yaw - 3.1).abs() < 0.01;
+    g.boom = Boom::new(yaw + 3.1);
+    quiet(g, 0, 1);
+    c.line(looked && prompt(g) == "", "E works the door the camera looks at, whichever way the figure stands");
+}
+
+// B bars a shut door: it takes two seconds of standing still, E takes the bars off, and struck they give out before the door.
+fn check_bars(c: &mut Check, g: &mut Game, spec: &HouseSpec) {
+    let at = match front(g, spec) {
+        Some(a) => a,
+        None => return,
+    };
+    stand(g, spec, 40.0);
+    let offered = survival(g).bar_prompt();
+    quiet(g, KEY_B, 1);
+    quiet(g, 0, 60);
+    let begun = survival(g).bar_progress().is_some() && house(g, at).doors[at.n].hp == door::HP;
+    quiet(g, KEY_DOWN, 30);
+    c.line(offered && begun && survival(g).bar_progress().is_none() && house(g, at).doors[at.n].hp == door::HP, "walking off ends barring a door");
+    stand(g, spec, 40.0);
+    quiet(g, KEY_B, 1);
+    quiet(g, 0, 130);
+    let d = house(g, at).doors[at.n];
+    c.line(d.barred && d.hp == door::HP + door::BARS && !survival(g).bar_prompt() && prompt(g) == "Take the bars off", "B bars a shut door in two seconds");
+    quiet(g, KEY_E, 1);
+    quiet(g, 0, 1);
+    let d = house(g, at).doors[at.n];
+    c.line(!d.open && d.hp == door::HP && !d.barred && prompt(g) == "Open door", "E takes the bars off and leaves it shut");
+    quiet(g, KEY_B, 1);
+    quiet(g, 0, 130);
+    g.world.hit_door(at, 1.0);
+    quiet(g, 0, 1);
+    quiet(g, KEY_E, 1);
+    quiet(g, 0, 1);
+    let d = house(g, at).doors[at.n];
+    c.line(d.hp == door::HP && d.barred && !survival(g).bar_prompt(), "bars that have been struck cannot be used again");
 }
 
 // A walker outside, the player in the hall behind the shut front door.

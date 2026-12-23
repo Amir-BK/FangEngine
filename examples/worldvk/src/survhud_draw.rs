@@ -63,8 +63,22 @@ impl SurvHud {
             gpu.hud_panel(x, y, w, high, BLACK, 0.5);
             gpu.hud_panel(x, y, ((w as f64) * done) as i32, high, WHITE, 0.9);
             word(gpu, &l, l.w / 2, base - 7 * l.text, "searching", GREY, 1.0);
+        } else if let Some(done) = s.bar_progress() {
+            strip(gpu, &l, base + (6.0 * l.u) as i32, done, WHITE);
+            word(gpu, &l, l.w / 2, base - 7 * l.text, "barring the door", GREY, 1.0);
         } else if let Some(p) = s.use_prompt() {
             prompt(gpu, base, l.u, "E", &p);
+            if s.bar_prompt() {
+                prompt(gpu, base - (30.0 * l.u) as i32, l.u, "B", "bar the door");
+            }
+        }
+        if s.door_told > 0.0 {
+            // a door near by is being beaten down
+            let y = base - (78.0 * l.u) as i32;
+            let gone = s.door_left <= 0.0;
+            let red = s.door_left < 0.35;
+            word(gpu, &l, l.w / 2, y - 10 * l.text, if gone { "the door is down" } else { "the door holds" }, if red { RED } else { WHITE }, 1.0);
+            strip(gpu, &l, y, s.door_left, if red { RED } else { WHITE });
         }
         if self.keys_left > 0.0 {
             let alpha = self.keys_left.min(1.0);
@@ -390,6 +404,15 @@ fn pointer(gpu: &mut Gpu, x: i32, y: i32, px: i32) {
         let (a, w) = ARROW[i];
         gpu.hud_panel(x + a * px, y + (i as i32) * px, w * px, px, WHITE, 1.0);
     }
+}
+
+// A bar in the middle, `part` of it full.
+fn strip(gpu: &mut Gpu, l: &Layout, y: i32, part: f64, c: Color) {
+    let w = (200.0 * l.u) as i32;
+    let x = (l.w - w) / 2;
+    let high = (5.0 * l.u) as i32;
+    gpu.hud_panel(x, y, w, high, BLACK, 0.5);
+    gpu.hud_panel(x, y, ((w as f64) * part) as i32, high, c, 0.9);
 }
 
 // A fading strip along one side: 0 top, 1 bottom, 2 left, 3 right.

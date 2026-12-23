@@ -114,6 +114,7 @@ pub struct Driven {
     pub pitch: f64,
     pub roll: f64,
     pub spin: f64,    // how far the wheels have turned, radians
+    pub bump: f64,     // the speed it ran into something at this frame, else 0
     pub braking: bool, // the brake lamps are lit
     pub train: Drivetrain, // the engine it would have, for the dials and the sound: nothing drives by it
 }
@@ -557,7 +558,7 @@ impl Cars {
                 }
             }
         }
-        self.driven = Some(Driven { state: CarState::at(c.state.x, c.state.y, c.state.angle), style: c.style, paint: c.paint, look: c.look, z: c.z, pitch: c.pitch, roll: c.roll, spin: 0.0, braking: false, train: Drivetrain::new(rules_of(c.style)) });
+        self.driven = Some(Driven { state: CarState::at(c.state.x, c.state.y, c.state.angle), style: c.style, paint: c.paint, look: c.look, z: c.z, pitch: c.pitch, roll: c.roll, spin: 0.0, bump: 0.0, braking: false, train: Drivetrain::new(rules_of(c.style)) });
         self.rebuild(i, world);
         self.sync(i, world);
         self.off = [camera.0 - c.state.x, camera.1 - c.state.y, camera.2 - (c.z + CAM_UP)];
@@ -658,7 +659,7 @@ impl Cars {
             self.ensure(look, paint);
         }
         let c = car_at(world, state, style, paint, look, -1, 0);
-        self.driven = Some(Driven { state: state, style: style, paint: paint, look: look, z: c.z, pitch: c.pitch, roll: c.roll, spin: 0.0, braking: false, train: Drivetrain::new(rules_of(style)) });
+        self.driven = Some(Driven { state: state, style: style, paint: paint, look: look, z: c.z, pitch: c.pitch, roll: c.roll, spin: 0.0, bump: 0.0, braking: false, train: Drivetrain::new(rules_of(style)) });
         self.off = [0.0, 0.0, 0.0];
         self.follow_yaw = atan2(-(cos(angle as f32)), -(sin(angle as f32)));
         self.look_yaw = 0.0;
@@ -693,6 +694,7 @@ impl Cars {
         let tune = tune_of(d.style);
         d.state = cardrive::drive(&before, tune, throttle, steer, input.fire(), dt, world, plane, &mut self.scratch);
         d.state.angle = wrap64(d.state.angle);
+        d.bump = if before.speed.abs() > 80.0 && before.speed * d.state.speed <= 0.0 { before.speed.abs() } else { 0.0 };
         d.braking = cardrive::braking(&before, throttle, input.fire());
         // the handbrake is a brake to the engine too, whichever way the car goes
         let pedal = if input.fire() { -(before.speed.max(-1.0).min(1.0)) } else { throttle };
