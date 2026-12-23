@@ -12,19 +12,24 @@
 // off is joined by the cheapest way there is; tracks where the way by road is a long way round; a road to every airfield and site; what each
 // road is, by who needs it (grade); then the cells' graph is drawn taut (relax), which makes the curves, and cut into pieces.
 //
+// What comes out is what an organic town's plan is made of (organic.rs): pieces, joints and lots, so everything that knows how to draw, walk
+// or drive on a street of such a town knows these roads. `OPiece::road` says what a road is made of.
+//
 // A pure function of the seed: ties go to the lower cell, and only sqrt, floor and the noise of noise.rs are used.
 
 use crate::airfield::Airfield;
 use crate::basins::land;
 use crate::hash::Seed;
-use crate::island::{main_dist, shore_on_ray};
+use crate::island::{main_dist, on_land, shore_on_ray, BEACH};
 use crate::islerivers::{Heap, IsleRivers};
 use crate::noise::vnoise_t;
-use crate::organic::rpad_distance;
+use crate::rng::MixRng;
+use crate::organic::{band_of, half_of, rect_seg, rects_overlap, rpad_distance, OLot, ONode, OPiece, GRAVEL, MAJOR, PAVED, TRACK};
 use crate::organic_streets::{COUNTRY, DIRT, HIGHWAY, RURAL};
 use crate::outposts::{Site, BASE, LAB, MEMORIAL, NUCLEAR, PRISON};
 use crate::water::{cos64, sin64};
-use crate::roads::{organic_radius, Town, HAMLET, OMT_F, TOWN};
+use crate::roads::{organic_radius, town_at, Town, HAMLET, LOT_SLOPE, OMT_F, TOWN, TOWN_REGION};
+use crate::terrain::LOT_OFF_RIVER;
 
 pub const CELL: f64 = 600.0;
 const SHORE: f64 = 1900.0; // a road keeps this far from the sea
@@ -59,7 +64,7 @@ pub struct Entry {
     pub cls: i32,
 }
 
-// The end of a road at an airfield or a site: the gate, and the way out of it.
+// The end of a road at an airfield or a site: the gate, the way out of it, and how far the road goes on inside.
 #[derive(Clone, Copy)]
 pub struct Goal {
     pub x: f64,
@@ -67,6 +72,7 @@ pub struct Goal {
     pub dx: f64,
     pub dy: f64,
     pub cls: i32,
+    pub inn: f64,
 }
 
 #[derive(Clone)]
@@ -86,10 +92,79 @@ struct Place {
 }
 
 pub struct IsleRoads {
+    // what it was made from
+    pub sh: u32,
+    pub island: u32,
+    pub organic: bool,
+    pub air: bool,
     pub roads: Vec<Road>,
     pub entries: Vec<Entry>,
     pub cut_off: Vec<[f64; 2]>, // towns no road could reach
     pub joined: usize,  // roads made only so that nothing is cut off
+    pub fields: Vec<Airfield>, // each town's airfield, or none: only the ones the island keeps
+    pub sites: Vec<(i32, i32, Site)>, // with their tiles
+    // the roads as they lie on the ground, and the houses beside them
+    pub pieces: Vec<OPiece>,
+    pub nodes: Vec<ONode>,
+    pub lots: Vec<OLot>,
+    piece_at: Shelf,
+    node_at: Shelf,
+}
+
+// Things by the tile their middle is in, so that a chunk finds those near it.
+struct Shelf {
+    n: i64, // tiles each way
+    start: Vec<u32>,
+    items: Vec<u32>,
+}
+
+const TILE: f64 = 4000.0;
+
+impl Shelf {
+    fn new(at: &Vec<[f64; 2]>) -> Shelf {
+        let mut far: f64 = 0.0;
+        for i in 0..at.len() {
+            far = far.max(at[i][0].abs()).max(at[i][1].abs());
+        }
+        let mut s = Shelf { n: 2 * ((far / TILE).floor() as i64 + 1), start: Vec::new(), items: vec![0; at.len()] };
+        s.start = vec![0; (s.n * s.n + 1) as usize];
+        for i in 0..at.len() {
+            let k = s.tile(at[i][0], at[i][1]);
+            s.start[k + 1] += 1;
+        }
+        for k in 1..s.start.len() {
+            s.start[k] += s.start[k - 1];
+        }
+        let mut next = s.start.clone();
+        for i in 0..at.len() {
+            let k = s.tile(at[i][0], at[i][1]);
+            s.items[next[k] as usize] = i as u32;
+            next[k] += 1;
+        }
+        s
+    }
+
+    fn row(&self, v: f64) -> i64 {
+        ((v / TILE).floor() as i64 + self.n / 2).max(0).min(self.n - 1)
+    }
+
+    fn tile(&self, x: f64, y: f64) -> usize {
+        (self.row(y) * self.n + self.row(x)) as usize
+    }
+
+    // Those whose middle may lie in the box.
+    fn near(&self, x0: f64, y0: f64, x1: f64, y1: f64) -> Vec<u32> {
+        let mut out = Vec::new();
+        for b in self.row(y0)..self.row(y1) + 1 {
+            for a in self.row(x0)..self.row(x1) + 1 {
+                let k = (b * self.n + a) as usize;
+                for i in self.start[k]..self.start[k + 1] {
+                    out.push(self.items[i as usize]);
+                }
+            }
+        }
+        out
+    }
 }
 
 struct Net<'a> {
@@ -502,7 +577,7 @@ fn to_road(net: &mut Net, k: usize) -> Option<Vec<u32>> {
     None
 }
 
-// A road's class by what it joins.
+// A road's class by what it joins: which are laid first.
 fn class_between(a: &Town, b: &Town) -> i32 {
     let hi = a.class.max(b.class);
     let lo = a.class.min(b.class);
@@ -524,7 +599,7 @@ pub fn site_goal(s: &Site) -> Goal {
     } else {
         DIRT
     };
-    Goal { x: s.x, y: s.y + s.half, dx: 0.0, dy: 1.0, cls: cls }
+    Goal { x: s.x, y: s.y + s.half, dx: 0.0, dy: 1.0, cls: cls, inn: 0.0 }
 }
 
 // An airfield's gate: beside the hangar, on the far side of the apron from the runway.
@@ -533,12 +608,100 @@ pub fn field_goal(a: &Airfield) -> Goal {
     let side = if ap[1] > 0.0 { 1.0 } else { -1.0 };
     let v = ap[1] + side * (ap[3] + FENCE_OUT);
     let (x, y) = a.world(ap[0] - a.end * 1500.0, v);
-    Goal { x: x, y: y, dx: -a.dy * side, dy: a.dx * side, cls: COUNTRY }
+    Goal { x: x, y: y, dx: -a.dy * side, dy: a.dx * side, cls: COUNTRY, inn: FENCE_OUT + 20.0 }
 }
 
 pub const FENCE_OUT: f64 = 260.0; // from the edge of the surfaces to the fence
 
+// The towns of the island, the start's first.
+pub fn towns_of(seed: &Seed) -> Vec<Town> {
+    let mut out = vec![town_at(seed, 0, 0)];
+    let t = ((seed.island as f64) / ((TOWN_REGION as f64) * OMT_F)).ceil() as i32 + 1;
+    for ty in -t..t + 1 {
+        for tx in -t..t + 1 {
+            let w = town_at(seed, tx, ty);
+            if w.ok && (tx != 0 || ty != 0) {
+                out.push(w);
+            }
+        }
+    }
+    out
+}
+
 impl IsleRoads {
+    // The roads of the island whose rivers are `water` (Seed::laid).
+    pub fn lay(seed: &Seed, water: &IsleRivers) -> IsleRoads {
+        let mut all: Vec<Airfield> = Vec::new();
+        for i in 0..water.fields.len() {
+            if water.fields[i].ok {
+                all.push(water.fields[i]);
+            }
+        }
+        let mut kept = keep_fields(seed, &all);
+        for i in 0..kept.len() {
+            kept[i].has_track = [false; 2]; // a road comes to the gate
+        }
+        let mut sites: Vec<Site> = Vec::new();
+        for i in 0..water.sites.len() {
+            sites.push(water.sites[i].2);
+        }
+        let towns = towns_of(seed);
+        let mut net = IsleRoads::build(seed, water, &towns, &kept, &sites);
+        net.organic = water.organic;
+        net.air = water.air;
+        net.sites = water.sites.clone();
+        for i in 0..water.fields.len() {
+            let f = water.fields[i];
+            let mut a = Airfield::none(f.sh, f.tx, f.ty);
+            a.island = f.island;
+            for k in 0..kept.len() {
+                if kept[k].tx == f.tx && kept[k].ty == f.ty {
+                    a = kept[k];
+                }
+            }
+            net.fields.push(a);
+        }
+        net
+    }
+
+    // The site of a tile (outposts::site).
+    pub fn site(&self, tx: i32, ty: i32) -> Option<Site> {
+        for i in 0..self.sites.len() {
+            if self.sites[i].0 == tx && self.sites[i].1 == ty {
+                return Some(self.sites[i].2);
+            }
+        }
+        None
+    }
+
+    // Adds the pieces whose surface comes within `reach` of the box.
+    pub fn pieces_near(&self, x0: f64, y0: f64, x1: f64, y1: f64, reach: f64, out: &mut Vec<OPiece>) {
+        let m = reach + 600.0;
+        let near = self.piece_at.near(x0 - m, y0 - m, x1 + m, y1 + m);
+        for i in 0..near.len() {
+            let p = self.pieces[near[i] as usize];
+            let m = p.hw + reach;
+            if p.x1.min(p.x2) - m > x1 || p.x1.max(p.x2) + m < x0 || p.y1.min(p.y2) - m > y1 || p.y1.max(p.y2) + m < y0 {
+                continue;
+            }
+            out.push(p);
+        }
+    }
+
+    // And the joints.
+    pub fn nodes_near(&self, x0: f64, y0: f64, x1: f64, y1: f64, reach: f64, out: &mut Vec<ONode>) {
+        let m = reach + 200.0;
+        let near = self.node_at.near(x0 - m, y0 - m, x1 + m, y1 + m);
+        for i in 0..near.len() {
+            let n = self.nodes[near[i] as usize];
+            let m = n.hw + reach;
+            if n.x + m < x0 || n.x - m > x1 || n.y + m < y0 || n.y - m > y1 {
+                continue;
+            }
+            out.push(n);
+        }
+    }
+
     pub fn build(seed: &Seed, water: &IsleRivers, towns: &Vec<Town>, fields: &Vec<Airfield>, sites: &Vec<Site>) -> IsleRoads {
         let mut net = Net::new(seed);
         // what no road goes through
@@ -731,8 +894,202 @@ impl IsleRoads {
                 ends.push((k as u32, i));
             }
         }
-        draw(&net, &p, &goals, &ends, cut_off, joined)
+        let (roads, entries) = draw(&net, &p, &goals, &ends);
+        let (pieces, nodes) = cut(&roads);
+        let mut middles: Vec<[f64; 2]> = Vec::new();
+        for i in 0..pieces.len() {
+            middles.push([(pieces[i].x1 + pieces[i].x2) * 0.5, (pieces[i].y1 + pieces[i].y2) * 0.5]);
+        }
+        let piece_at = Shelf::new(&middles);
+        middles.clear();
+        for i in 0..nodes.len() {
+            middles.push([nodes[i].x, nodes[i].y]);
+        }
+        let mut out = IsleRoads { sh: seed.sh, island: seed.island, organic: true, air: true, roads: roads, entries: entries, cut_off: cut_off, joined: joined, fields: Vec::new(), sites: Vec::new(), pieces: pieces, nodes: nodes, lots: Vec::new(), piece_at: piece_at, node_at: Shelf::new(&middles) };
+        out.lots = farms(seed, water, &p, fields, sites, &out);
+        out
     }
+}
+
+// What a road of a class is made of.
+pub fn surface(cls: i32) -> u8 {
+    if cls == HIGHWAY {
+        return MAJOR;
+    }
+    if cls == COUNTRY {
+        return PAVED;
+    }
+    if cls == RURAL {
+        return GRAVEL;
+    }
+    TRACK
+}
+
+fn way(a: [f64; 2], b: [f64; 2]) -> (f64, f64, f64) {
+    let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
+    let l = (dx * dx + dy * dy).sqrt().max(1.0e-9);
+    (dx / l, dy / l, l)
+}
+
+const CLEAR: f64 = 150.0; // the middle line stops this far before a junction's edge
+
+// The roads as pieces and joints.
+fn cut(roads: &Vec<Road>) -> (Vec<OPiece>, Vec<ONode>) {
+    let mut pieces: Vec<OPiece> = Vec::new();
+    let mut nodes: Vec<ONode> = Vec::new();
+    // the ways out of each junction: direction and surface
+    let mut arms: Vec<Vec<(f64, f64, u8)>> = Vec::new();
+    let mut place: Vec<[f64; 2]> = Vec::new();
+    for i in 0..roads.len() {
+        let r = &roads[i];
+        let n = r.pts.len();
+        let ends = [(r.a, r.pts[0], r.pts[1]), (r.b, r.pts[n - 1], r.pts[n - 2])];
+        for e in 0..2 {
+            let (k, at, to) = ends[e];
+            if k == NONE {
+                continue;
+            }
+            while arms.len() <= k as usize {
+                arms.push(Vec::new());
+                place.push([0.0; 2]);
+            }
+            let (ux, uy, _) = way(at, to);
+            arms[k as usize].push((ux, uy, surface(r.cls)));
+            place[k as usize] = at;
+        }
+    }
+    let mut open: Vec<bool> = Vec::new(); // a disc lies there
+    for k in 0..arms.len() {
+        let a = &arms[k];
+        let mut top = TRACK;
+        for i in 0..a.len() {
+            top = top.min(a[i].2);
+        }
+        let mut disc = a.len() > 0;
+        let mut n = ONode { x: place[k][0], y: place[k][1], kind: 2, hw: half_of(top), ax: 1.0, ay: 0.0, bx: 1.0, by: 0.0, hwa: 0.0, hwb: 0.0, gate: false, road: top };
+        if a.len() == 2 && a[0].0 * a[1].0 + a[0].1 * a[1].1 < -0.2 {
+            disc = false;
+            n.kind = 1;
+            n.ax = -a[0].0;
+            n.ay = -a[0].1;
+            n.bx = a[1].0;
+            n.by = a[1].1;
+            n.hwa = half_of(a[0].2);
+            n.hwb = half_of(a[1].2);
+        }
+        if a.len() > 0 {
+            nodes.push(n);
+        }
+        open.push(disc);
+    }
+    for i in 0..roads.len() {
+        let r = &roads[i];
+        let road = surface(r.cls);
+        let hw = half_of(road);
+        let n = r.pts.len();
+        let mut total = 0.0;
+        for k in 1..n {
+            total += way(r.pts[k - 1], r.pts[k]).2;
+        }
+        let from = if r.a != NONE && open[r.a as usize] { CLEAR + hw } else { 0.0 };
+        let to = total - if r.b != NONE && open[r.b as usize] { CLEAR + hw } else { 0.0 };
+        let mut s = 0.0;
+        for k in 1..n {
+            let (a, b) = (r.pts[k - 1], r.pts[k]);
+            let (ux, uy, l) = way(a, b);
+            let mut p = OPiece { x1: a[0], y1: a[1], x2: b[0], y2: b[1], hw: hw, d0: 0.0, d1: 0.0, road: road, along: s };
+            if road <= PAVED {
+                p.d0 = (from - s).max(0.0);
+                p.d1 = (to - s).min(l);
+            }
+            pieces.push(p);
+            if k + 1 < n {
+                let (vx, vy, _) = way(b, r.pts[k + 1]);
+                nodes.push(ONode { x: b[0], y: b[1], kind: 1, hw: hw, ax: ux, ay: uy, bx: vx, by: vy, hwa: hw, hwb: hw, gate: false, road: road });
+            }
+            s += l;
+        }
+    }
+    (pieces, nodes)
+}
+
+pub const FARM: i32 = 10_000; // OLot::tx of the houses along the roads
+const FARM_STEP: f64 = 960.0;
+const FARM_CHANCE: f64 = 0.055; // of a house on one side of the road, every FARM_STEP
+
+// Single houses beside the country and gravel roads, set back behind a yard.
+fn farms(seed: &Seed, water: &IsleRivers, p: &Vec<Place>, fields: &Vec<Airfield>, sites: &Vec<Site>, net: &IsleRoads) -> Vec<OLot> {
+    let mut lots: Vec<OLot> = Vec::new();
+    let mut boxes: Vec<[f64; 6]> = Vec::new();
+    let mut near: Vec<OPiece> = Vec::new();
+    for i in 0..net.pieces.len() {
+        let e = net.pieces[i];
+        if e.road != PAVED && e.road != GRAVEL {
+            continue;
+        }
+        let (ux, uy, l) = way([e.x1, e.y1], [e.x2, e.y2]);
+        let next = (e.along / FARM_STEP).ceil() * FARM_STEP;
+        if next >= e.along + l {
+            continue;
+        }
+        let mut key = seed.key();
+        key.word("farm");
+        key.int(e.x1.floor() as i64);
+        key.int(e.y1.floor() as i64);
+        let mut rng = MixRng::from_key(&key);
+        for q in 0..2 {
+            let side = if q == 0 { 1.0 } else { -1.0 };
+            let go = rng.next() < FARM_CHANCE;
+            let w = 520.0 + rng.next() * 260.0;
+            let d = 400.0 + rng.next() * 180.0;
+            let back = 260.0 + rng.next() * 340.0;
+            if !go {
+                continue;
+            }
+            // the front looks at the road
+            let (nx, ny) = (-uy * side, ux * side);
+            let (fx, fy) = (-nx, -ny);
+            let (lx, ly) = (-fy, fx);
+            let reach = e.hw + band_of(e.road) + back + d * 0.5;
+            let x = e.x1 + ux * (next - e.along) + nx * reach;
+            let y = e.y1 + uy * (next - e.along) + ny * reach;
+            let (hu, hv) = (w * 0.5, d * 0.5);
+            if !on_land(seed, x, y, BEACH + 600.0) || main_dist(seed.sh, seed.island, x, y) <= 0.0 || water.edge(x, y) < LOT_OFF_RIVER {
+                continue;
+            }
+            let alt = land(seed, x, y);
+            let mut free = true;
+            for c in 0..8 {
+                let (a, b) = ([1.0, 1.0, 0.0, -1.0, -1.0, -1.0, 0.0, 1.0][c], [0.0, 1.0, 1.0, 1.0, 0.0, -1.0, -1.0, -1.0][c]);
+                free = free && (land(seed, x + 480.0 * a, y + 480.0 * b) - alt).abs() < 480.0 * LOT_SLOPE && water.lake_at(x + 700.0 * a, y + 700.0 * b) == NONE;
+            }
+            for k in 0..p.len() {
+                free = free && (p[k].x - x) * (p[k].x - x) + (p[k].y - y) * (p[k].y - y) > (p[k].r + 1400.0) * (p[k].r + 1400.0);
+            }
+            for k in 0..fields.len() {
+                free = free && fields[k].footprint_distance(x, y) > 1500.0 && fields[k].headroom(x, y) > 900.0;
+            }
+            for k in 0..sites.len() {
+                free = free && (sites[k].x - x).abs().max((sites[k].y - y).abs()) > sites[k].half + 1100.0;
+            }
+            near.clear();
+            net.pieces_near(x, y, x, y, 900.0, &mut near);
+            for k in 0..near.len() {
+                let o = near[k];
+                free = free && rect_seg(x, y, lx, ly, hu, hv, o.x1, o.y1, o.x2, o.y2) > o.hw + band_of(o.road) + 90.0;
+            }
+            let me = [x, y, lx, ly, hu + 90.0, hv + 90.0];
+            for k in 0..boxes.len() {
+                free = free && !((boxes[k][0] - x).abs() < 1200.0 && (boxes[k][1] - y).abs() < 1200.0 && rects_overlap(&me, &boxes[k]));
+            }
+            if !free {
+                continue;
+            }
+            boxes.push(me);
+            lots.push(OLot { civic: 0, through: false, x: x, y: y, fx: fx, fy: fy, w: w, d: d, front_b: d * 0.5, shift: 0.0, alt: alt, idx: lots.len() as i32, tx: FARM, ty: 0, px: x, py: y, phw: hu + 60.0, phd: hv + 60.0 });
+        }
+    }
+    lots
 }
 
 // How much farther than it lies town b is by road, after `travel` from a.
@@ -859,7 +1216,7 @@ fn swing(net: &Net, arms: &Vec<Vec<u32>>, fixed: &Vec<bool>, pos: &mut Vec<[f64;
 }
 
 // The graph of the cells drawn taut and cut into roads.
-fn draw(net: &Net, p: &Vec<Place>, goals: &Vec<Goal>, ends: &Vec<(u32, usize)>, cut_off: Vec<[f64; 2]>, joined: usize) -> IsleRoads {
+fn draw(net: &Net, p: &Vec<Place>, goals: &Vec<Goal>, ends: &Vec<(u32, usize)>) -> (Vec<Road>, Vec<Entry>) {
     let mut id = vec![NONE; net.links.len()];
     let mut cells: Vec<u32> = Vec::new();
     for k in 0..net.links.len() {
@@ -898,7 +1255,7 @@ fn draw(net: &Net, p: &Vec<Place>, goals: &Vec<Goal>, ends: &Vec<(u32, usize)>, 
             pos[c] = [g.x + g.dx * out, g.y + g.dy * out];
             fixed[c] = true;
         }
-        lead.push((c as u32, [g.x, g.y]));
+        lead.push((c as u32, [g.x - g.dx * g.inn, g.y - g.dy * g.inn]));
     }
     let mut arms: Vec<Vec<u32>> = Vec::new();
     for i in 0..cells.len() {
@@ -956,9 +1313,9 @@ fn draw(net: &Net, p: &Vec<Place>, goals: &Vec<Goal>, ends: &Vec<(u32, usize)>, 
     }
     for i in 0..lead.len() {
         let c = lead[i].0 as usize;
-        roads.push(Road { cls: class_of(net.cls[cells[c] as usize]), pts: vec![lead[i].1, pos[c]], a: NONE, b: c as u32 });
+        roads.push(Road { cls: class_of(net.cls[cells[c] as usize]), pts: curve(&vec![lead[i].1, pos[c]]), a: NONE, b: c as u32 });
     }
-    IsleRoads { roads: roads, entries: entries, cut_off: cut_off, joined: joined }
+    (roads, entries)
 }
 
 fn class_of(rank: u8) -> i32 {

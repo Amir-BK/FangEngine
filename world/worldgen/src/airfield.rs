@@ -21,7 +21,7 @@
 use crate::hash::Seed;
 use crate::relief::{range_near, AIR_MARGIN};
 use crate::rng::MixRng;
-use crate::roads::{build_lattice, floor_div, organic_radius, town_at, Town, TownCache, LAND_MIN_X, OMT, OMT_F, TOWN_REGION, VILLAGE, WN};
+use crate::roads::{floor_div, lattice_of, organic_radius, town_at, Town, TownCache, LAND_MIN_X, OMT, OMT_F, TOWN_REGION, VILLAGE, WN};
 use crate::terrain::{altitude_at, rect_distance};
 use crate::water::{cos64, sin64};
 use crate::zones::{lake_with, Lake, LakeCache, REGION};
@@ -291,7 +291,7 @@ impl AirCache {
             }
         }
         let mut af = Airfield::none(seed.sh, t.tx, t.ty);
-        if t.ok && t.class >= VILLAGE {
+        if t.ok && t.class >= VILLAGE && !seed.laid() {
             let mut old = *seed;
             old.rivers = false;
             if self.was_lakes.len() == 0 {
@@ -607,7 +607,7 @@ impl Scan {
         towns.organic = organic;
         while self.wy <= self.iy1 && !b.out() {
             b.spent += 1;
-            let lat = build_lattice(seed, towns, self.wx, self.wy);
+            let lat = lattice_of(seed, towns, organic, self.wx, self.wy);
             for k in 0..lat.nseg {
                 let s = lat.seg[k];
                 self.segs.push([(s[0] as f64) * OMT_F, (s[1] as f64) * OMT_F, (s[2] as f64) * OMT_F, (s[3] as f64) * OMT_F]);

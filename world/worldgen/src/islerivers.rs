@@ -196,7 +196,8 @@ pub fn island_lakes(seed: &Seed, cache: &mut Cache) -> Vec<[f64; 3]> {
 }
 
 // All the dry ground of the island: the start, the towns, the airfields' pads and the sites' squares. `seed.civic` has to be on.
-pub fn dry_ground(seed: &Seed, cache: &mut Cache) -> Vec<Dry> {
+// The sites go into `sites`, with their tiles.
+pub fn dry_ground(seed: &Seed, cache: &mut Cache, sites: &mut Vec<(i32, i32, outposts::Site)>) -> Vec<Dry> {
     let mut dry: Vec<Dry> = Vec::new();
     dry.push(Dry::circle(0.0, 0.0, SPAWN_DRY));
     let span = (TOWN_REGION as f64) * OMT_F;
@@ -224,6 +225,7 @@ pub fn dry_ground(seed: &Seed, cache: &mut Cache) -> Vec<Dry> {
     for ty in -q..q {
         for tx in -q..q {
             if let Some(s) = outposts::site(seed, cache, tx, ty) {
+                sites.push((tx, ty, s));
                 dry.push(Dry { x: s.x, y: s.y, ax: 1.0, ay: 0.0, hx: s.half, hy: s.half, r: WORKS_DRY });
             }
         }
@@ -883,6 +885,7 @@ pub struct IsleRivers {
     pub lakes: Vec<Basin>,
     pub pools: Vec<Pool>, // the same lakes on the ground's nodes
     pub fields: Vec<Airfield>, // the airfields it was laid round (Cache::ready_isle)
+    pub sites: Vec<(i32, i32, outposts::Site)>, // and the sites, with their tiles
     pub dry: Vec<Dry>,
     q: i32,           // the index covers the chunks -q .. q - 1 each way
     start: Vec<u32>,  // where each chunk's list begins in `items`
@@ -909,14 +912,16 @@ impl IsleRivers {
     pub fn build(seed: &Seed, organic: bool, air: bool) -> IsleRivers {
         let mut s = *seed;
         s.civic = true;
+        s.roads = false; // they come after it
         let mut cache = Cache::new(); // its own: nothing of the world's caches changes
         cache.towns.organic = organic;
         cache.air.on = air;
-        let dry = dry_ground(&s, &mut cache);
+        let mut sites = Vec::new();
+        let dry = dry_ground(&s, &mut cache, &mut sites);
         let b = Basins::on(&s, &mut cache, &dry);
         let tree = courses(&s, &b, &dry);
         let segs = segments(&s, &tree, &b);
-        let mut net = IsleRivers { sh: s.sh, island: s.island, organic: organic, air: air, segs: segs, lakes: b.list, pools: b.pools, fields: cache.air.fixed.clone(), dry: dry, q: (s.island as f64 / CELL).ceil() as i32 + 4, start: Vec::new(), items: Vec::new() };
+        let mut net = IsleRivers { sh: s.sh, island: s.island, organic: organic, air: air, segs: segs, lakes: b.list, pools: b.pools, fields: cache.air.fixed.clone(), sites: sites, dry: dry, q: (s.island as f64 / CELL).ceil() as i32 + 4, start: Vec::new(), items: Vec::new() };
         net.index();
         net
     }

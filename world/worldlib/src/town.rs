@@ -1,14 +1,14 @@
 // town - the road lattice of a chunk (asphalt, kerbs, centre dashes, junction squares draped on the ground) and the simple box
 // buildings on the lots beside the roads (walls, plinth, gable or flat roof, door and windows, colours by hash from the palette).
 
-use fang::batch::{Batch, MAT_ASPHALT, MAT_BRICK, MAT_CONCRETE, MAT_GLASS, MAT_INDOOR, MAT_KERB, MAT_LIT, MAT_PAINT, MAT_PLAIN, MAT_PLASTER, MAT_SHINGLE, MAT_SIDING, MAT_STREET, MAT_TILE, MAT_WOOD};
+use fang::batch::{Batch, MAT_ASPHALT, MAT_BRICK, MAT_CONCRETE, MAT_DIRT, MAT_GLASS, MAT_INDOOR, MAT_KERB, MAT_LIT, MAT_PAINT, MAT_PLAIN, MAT_PLASTER, MAT_SHINGLE, MAT_SIDING, MAT_STREET, MAT_TILE, MAT_WOOD};
 use fang::color::Color;
 use fang::math::Vec3;
 use worldgen::edits::{self, Edits};
 use worldgen::furnish::Piece;
 use worldgen::hash::{hash2, Seed};
 use worldgen::houseplan::HousePlan;
-use worldgen::organic::OLot;
+use worldgen::organic::{band_of, OLot, PAVED, STREET};
 use worldgen::outposts::NUCLEAR;
 use worldgen::rng::MixRng;
 use worldgen::roads::{dir_x, dir_y, Lot, KERB_W, OMT, ROAD_HALF, ROAD_HW, SETBACK, WN};
@@ -389,6 +389,12 @@ pub fn organic_spec_of(seed: &Seed, lot: &OLot) -> HouseSpec {
     }
     let pitched = r.next() < 0.7;
     let ridge_lat = r.next() < 0.7;
+    let mut pitched = pitched;
+    if lot.tx == worldgen::isleroads::FARM {
+        // a house on its own in the country
+        storeys = 1 + storeys / 3;
+        pitched = true;
+    }
     crate::civic::spec(HouseSpec { civic: if seed.civic { lot.civic } else { 0 }, lcx: lot.x, lcy: lot.y, fx: lot.fx, fy: lot.fy, w: lot.w, d: lot.d, front_b: lot.front_b, shift: lot.shift, storeys: storeys, wi: wi, ri: ri, pitched: pitched, ridge_lat: ridge_lat, base: lot.alt, door_side: 0 })
 }
 
@@ -1261,19 +1267,19 @@ pub fn add_organic_roads(b: &mut Batch, ctx: &Ctx, pal: &Pal, hn: &[f32; 121], l
     let junctions = if pal.rich { street::organic_junctions(ctx, x_lo, y_lo) } else { Vec::new() };
     for k in 0..ctx.opieces.len() {
         let p = ctx.opieces[k];
-        let m = p.hw + SHOULDER + 5.0 + if pal.rich { street::VERGE_W_ORG } else { 0.0 };
+        let m = p.hw + band_of(p.road) + 5.0 + if pal.rich { street::VERGE_W_ORG } else { 0.0 };
         if p.x1.min(p.x2) - m >= x_hi || p.x1.max(p.x2) + m < x_lo || p.y1.min(p.y2) - m >= y_hi || p.y1.max(p.y2) + m < y_lo {
             continue;
         }
         if pal.rich {
             street::organic_piece(b, ctx, pal, hn, lifts, x_lo, y_lo, k, &junctions, detail);
         } else {
-            if detail {
-                b.mat = MAT_CONCRETE;
-                road_poly(b, hn, lifts, &strip(p.x1, p.y1, p.x2, p.y2, p.hw + SHOULDER, x_lo, y_lo), LIFT_O_SHOULDER, pal.kerb, true);
+            if detail && p.road <= PAVED {
+                b.mat = if p.road == STREET { MAT_CONCRETE } else { MAT_DIRT };
+                road_poly(b, hn, lifts, &strip(p.x1, p.y1, p.x2, p.y2, p.hw + band_of(p.road), x_lo, y_lo), LIFT_O_SHOULDER, if p.road == STREET { pal.kerb } else { pal.apron }, true);
             }
-            b.mat = MAT_ASPHALT;
-            road_poly(b, hn, lifts, &strip(p.x1, p.y1, p.x2, p.y2, p.hw, x_lo, y_lo), LIFT_O_ASPHALT, pal.asphalt, true);
+            b.mat = if p.road <= PAVED { MAT_ASPHALT } else { MAT_DIRT };
+            road_poly(b, hn, lifts, &strip(p.x1, p.y1, p.x2, p.y2, p.hw, x_lo, y_lo), LIFT_O_ASPHALT, street::surface_colour(pal, p.road), true);
         }
         if detail && p.d1 > p.d0 {
             let dx = p.x2 - p.x1;
@@ -1286,9 +1292,18 @@ pub fn add_organic_roads(b: &mut Batch, ctx: &Ctx, pal: &Pal, hn: &[f32; 121], l
             let n = (((span + 128.0) / 192.0).floor() as i32).max(1);
             let used = (n as f64) * 64.0 + ((n - 1) as f64) * 128.0;
             let start = p.d0 + (span - used) * 0.5;
+            let (n, start) = if p.road == STREET { (n, start) } else { ((span / 192.0) as i32 + 2, ((p.along + p.d0) / 192.0).floor() * 192.0 - p.along) };
             for q in 0..n {
-                let t0 = start + (q as f64) * 192.0;
-                let t1 = t0 + 64.0;
+                let mut t0 = start + (q as f64) * 192.0;
+                let mut t1 = t0 + 64.0;
+                if p.road != STREET {
+                    // outside the towns the row carries on from piece to piece
+                    t0 = t0.max(p.d0);
+                    t1 = t1.min(p.d1);
+                    if t1 - t0 < 1.0 {
+                        continue;
+                    }
+                }
                 let at = street::start(b);
                 b.mat = MAT_PAINT;
                 road_poly(b, hn, lifts, &strip(p.x1 + ux * t0, p.y1 + uy * t0, p.x1 + ux * t1, p.y1 + uy * t1, 5.0, x_lo, y_lo), LIFT_O_DASH, pal.dash, false);
@@ -1305,12 +1320,12 @@ pub fn add_organic_roads(b: &mut Batch, ctx: &Ctx, pal: &Pal, hn: &[f32; 121], l
             continue;
         }
         for layer in 0..2 {
-            if layer == 0 && !detail {
+            if layer == 0 && (!detail || n.road > PAVED) {
                 continue;
             }
-            let e = if layer == 0 { SHOULDER } else { 0.0 };
+            let e = if layer == 0 { band_of(n.road) } else { 0.0 };
             let lift = if layer == 0 { LIFT_O_SHOULDER } else { LIFT_O_ASPHALT };
-            let col = if layer == 0 { pal.kerb } else { pal.asphalt };
+            let col = if n.road == STREET && layer == 0 { pal.kerb } else if layer == 0 { pal.apron } else { street::surface_colour(pal, n.road) };
             let mut poly: Vec<(f64, f64)> = Vec::new();
             if n.kind == 1 {
                 // the wedge on the outside of the bend, between the corners of the two pieces' ends
@@ -1352,7 +1367,7 @@ pub fn add_organic_roads(b: &mut Batch, ctx: &Ctx, pal: &Pal, hn: &[f32; 121], l
                 street::organic_node(b, ctx, pal, hn, lifts, x_lo, y_lo, k, &poly, layer);
                 continue;
             }
-            b.mat = if col.r == pal.kerb.r { MAT_CONCRETE } else { MAT_ASPHALT };
+            b.mat = if layer == 0 && n.road == STREET { MAT_CONCRETE } else if layer == 1 && n.road <= PAVED { MAT_ASPHALT } else { MAT_DIRT };
             road_poly(b, hn, lifts, &poly, lift, col, true);
         }
     }

@@ -44,6 +44,7 @@
 use fang::color::Color;
 use worldgen::airfield::{Airfield, HALF_LEN, HALF_WID};
 use worldgen::hash::Seed;
+use worldgen::organic::PAVED;
 use worldgen::organic_rng::js_atan2;
 use worldgen::roads::{build_lattice, floor_div, OMT, OMT_F, ROAD_HW};
 use worldgen::terrain::Cache;
@@ -51,6 +52,7 @@ use worldgen::terrain::Cache;
 use crate::farforest::{town_reaches, towns_near, TreeInst, TILE_GU};
 use crate::farmap::Layer;
 use crate::gfx::Pal;
+use crate::street::surface_colour;
 
 pub const POS_STEP: f64 = 2.0; // units a step of x and z
 pub const DIM_STEP: f64 = 4.0; // units a step of the half width and the half length
@@ -370,6 +372,27 @@ pub fn build_tile(seed: &Seed, cache: &mut Cache, layer: &Layer, pal: &Pal, tx: 
             for m in 0..plan.gates.len() {
                 let g = plan.gates[m];
                 strip_line(layer, out, ox, oy, (g.kx as f64) * OMT_F, (g.ky as f64) * OMT_F, g.gx, g.gy, ROAD_HW, asphalt, LIFT_ASPHALT);
+            }
+        }
+    }
+
+    // the roads between the towns of an island that has its own (isleroads.rs)
+    if let Some(net) = cache.laid(seed) {
+        let mut pieces = Vec::new();
+        let mut nodes = Vec::new();
+        net.pieces_near(ox, oy, x1, y1, 0.0, &mut pieces);
+        net.nodes_near(ox, oy, x1, y1, 0.0, &mut nodes);
+        for m in 0..pieces.len() {
+            let p = pieces[m];
+            let col = if p.road <= PAVED { asphalt } else { rgb(surface_colour(pal, p.road)) };
+            strip_line(layer, out, ox, oy, p.x1, p.y1, p.x2, p.y2, p.hw, col, LIFT_ASPHALT);
+        }
+        for m in 0..nodes.len() {
+            let n = nodes[m];
+            if n.kind == 2 {
+                let h = n.hw * 1.0196 * NODE_SHARE;
+                let col = if n.road <= PAVED { asphalt } else { rgb(surface_colour(pal, n.road)) };
+                rect_axis(layer, out, ox, oy, n.x - h, n.x + h, n.y - h, n.y + h, true, col, LIFT_ASPHALT);
             }
         }
     }

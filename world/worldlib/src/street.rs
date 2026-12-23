@@ -13,10 +13,11 @@
 //   MAT_VERGE   colour: the ground's own colour there; normal x: 0 at the pavement to 1 where it is ground again
 // The other materials of a road keep their triangle's colour and normal (`keep`).
 
-use fang::batch::{Batch, MAT_KERB, MAT_PAINT, MAT_STREET, MAT_VERGE};
+use fang::batch::{Batch, MAT_DIRT, MAT_KERB, MAT_PAINT, MAT_STREET, MAT_VERGE};
 use fang::color::Color;
 use fang::math::{atan2, Vec3, PI};
 use worldgen::hash::hash2;
+use worldgen::organic::{band_of, GRAVEL, PAVED, STREET};
 use worldgen::roads::KIND_STREET;
 use worldgen::terrain::Ctx;
 
@@ -471,7 +472,7 @@ const MITRE_MIN: f64 = -0.2; // the cosine of the sharpest bend that is mitred (
 
 // At the end (ex, ey) of a piece whose arm leaves it along (wx, wy): where a bend carries the street on, the unit normal of the
 // mitre line, towards this piece's side. None at a junction, a gate or a dead end.
-fn mitre_at(ctx: &Ctx, ex: f64, ey: f64, wx: f64, wy: f64) -> Option<(f64, f64)> {
+pub fn mitre_at(ctx: &Ctx, ex: f64, ey: f64, wx: f64, wy: f64) -> Option<(f64, f64)> {
     for k in 0..ctx.onodes.len() {
         let n = ctx.onodes[k];
         if (n.x - ex).abs() > 1.5 || (n.y - ey).abs() > 1.5 {
@@ -504,7 +505,7 @@ pub fn mitred(ctx: &Ctx, k: usize) -> bool {
 }
 
 // How far along the piece the mitre line is at offset `o` across it.
-fn slide(m: Option<(f64, f64)>, ux: f64, uy: f64, o: f64, limit: f64) -> f64 {
+pub fn slide(m: Option<(f64, f64)>, ux: f64, uy: f64, o: f64, limit: f64) -> f64 {
     match m {
         Some((mx, my)) => {
             let along = ux * mx + uy * my;
@@ -530,6 +531,17 @@ pub fn organic_junctions(ctx: &Ctx, ox: f64, oy: f64) -> Vec<(f64, f64, f64)> {
     out
 }
 
+// The colour of a road's surface (organic::OPiece::road).
+pub fn surface_colour(pal: &Pal, road: u8) -> Color {
+    if road <= PAVED {
+        return pal.asphalt;
+    }
+    if road == GRAVEL {
+        return pal.apron;
+    }
+    pal.track
+}
+
 // Piece k of the organic streets in the richer look: the pavement band and the asphalt, their ends mitred where the street carries
 // on, the face at the asphalt's edge and the gravel beside the pavement. Lift is marked by the plain shapes, as without the look.
 pub fn organic_piece(b: &mut Batch, ctx: &Ctx, pal: &Pal, hn: &[f32; 121], lifts: &mut Vec<u8>, ox: f64, oy: f64, k: usize, junctions: &Vec<(f64, f64, f64)>, detail: bool) {
@@ -544,8 +556,10 @@ pub fn organic_piece(b: &mut Batch, ctx: &Ctx, pal: &Pal, hn: &[f32; 121], lifts
     let uy = dy / len;
     let nx = -uy;
     let ny = ux;
-    if detail {
-        town::mark_poly(lifts, &town::clip_chunk(&town::strip(p.x1, p.y1, p.x2, p.y2, p.hw + SHOULDER, ox, oy)), LIFT_O_SHOULDER);
+    let band = band_of(p.road);
+    let paved = p.road == STREET;
+    if detail && p.road <= PAVED {
+        town::mark_poly(lifts, &town::clip_chunk(&town::strip(p.x1, p.y1, p.x2, p.y2, p.hw + band, ox, oy)), LIFT_O_SHOULDER);
     }
     town::mark_poly(lifts, &town::clip_chunk(&town::strip(p.x1, p.y1, p.x2, p.y2, p.hw, ox, oy)), LIFT_O_ASPHALT);
     let m0 = mitre_at(ctx, p.x1, p.y1, ux, uy);
@@ -556,10 +570,10 @@ pub fn organic_piece(b: &mut Batch, ctx: &Ctx, pal: &Pal, hn: &[f32; 121], lifts
     let mut none: Vec<u8> = Vec::new();
     let mut run = Run::new(p.x1, p.y1, ux, uy, p.hw);
     for layer in 0..2 {
-        if layer == 0 && !detail {
+        if layer == 0 && (!detail || p.road > PAVED) {
             continue;
         }
-        let w = if layer == 0 { p.hw + SHOULDER } else { p.hw };
+        let w = if layer == 0 { p.hw + band } else { p.hw };
         let lift = hair + if layer == 0 { LIFT_O_SHOULDER } else { LIFT_O_ASPHALT };
         let mut poly: Vec<(f64, f64)> = Vec::new();
         for c in 0..4 {
@@ -568,16 +582,19 @@ pub fn organic_piece(b: &mut Batch, ctx: &Ctx, pal: &Pal, hn: &[f32; 121], lifts
             poly.push((p.x1 + ux * t + nx * o - ox, p.y1 + uy * t + ny * o - oy));
         }
         let at = start(b);
-        b.mat = if layer == 0 { MAT_KERB } else { MAT_STREET };
-        road_slope(b, hn, &mut none, &poly, lift, 0.0, 0.0, 0.0, 0.0, if layer == 0 { pal.kerb } else { pal.asphalt }, false);
-        if layer == 0 {
+        let loose = p.road > PAVED || (layer == 0 && !paved); // gravel or earth
+        b.mat = if loose { MAT_DIRT } else if layer == 0 { MAT_KERB } else { MAT_STREET };
+        road_slope(b, hn, &mut none, &poly, lift, 0.0, 0.0, 0.0, 0.0, if layer == 1 { surface_colour(pal, p.road) } else if paved { pal.kerb } else { pal.apron }, false);
+        if loose {
+            keep(b, at);
+        } else if layer == 0 {
             data_kerb(b, at, ox, oy, &run, KERB_BAND);
         } else {
             run.wear = 1.0;
             data_road(b, at, ox, oy, &run, junctions);
         }
     }
-    if !detail {
+    if !detail || !paved {
         return;
     }
     for side in 0..2 {
@@ -610,6 +627,17 @@ pub fn organic_node(b: &mut Batch, ctx: &Ctx, pal: &Pal, hn: &[f32; 121], lifts:
     }
     let mut none: Vec<u8> = Vec::new();
     let at = start(b);
+    if n.road != STREET {
+        let loose = n.road > PAVED || layer == 0;
+        b.mat = if loose { MAT_DIRT } else { MAT_STREET };
+        road_slope(b, hn, &mut none, poly, lift + 0.07, 0.0, 0.0, 0.0, 0.0, if layer == 0 { pal.apron } else { surface_colour(pal, n.road) }, false);
+        if loose {
+            keep(b, at);
+        } else {
+            data_flat(b, at);
+        }
+        return;
+    }
     b.mat = if layer == 0 { MAT_KERB } else { MAT_STREET };
     road_slope(b, hn, &mut none, poly, lift + 0.07, 0.0, 0.0, 0.0, 0.0, if layer == 0 { pal.kerb } else { pal.asphalt }, false);
     if layer == 0 {

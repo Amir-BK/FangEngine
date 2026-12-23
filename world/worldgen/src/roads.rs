@@ -650,8 +650,15 @@ fn sign(v: i32) -> i32 {
     0
 }
 
-// Builds the window whose lower-left cell is (x0, y0).
+// Builds the window whose lower-left cell is (x0, y0): the roads that are there. An island with a network of its own (isleroads.rs) has none
+// of the lattice's; what was placed by them before it was laid asks `lattice_of`.
 pub fn build_lattice(seed: &Seed, cache: &mut TownCache, x0: i32, y0: i32) -> Lattice {
+    if seed.laid() {
+        let mut none = Lattice::empty();
+        none.x0 = x0;
+        none.y0 = y0;
+        return none;
+    }
     let organic = cache.organic;
     lattice_of(seed, cache, organic, x0, y0)
 }

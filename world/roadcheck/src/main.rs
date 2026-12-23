@@ -2,10 +2,11 @@
 //
 //   roadcheck now SEED out.png                 the roads as the lattice makes them: how many networks, what they reach, a map
 //   roadcheck plan SEED out.png                the island's own network (worldgen::isleroads), measured and drawn
+//   roadcheck spots SEED                       places on it worth a picture (tools/shot.sh)
 
 use worldgen::hash::Seed;
 use worldgen::island::{coast_dist, main_dist, DEFAULT_RADIUS};
-use worldgen::isleroads::{keep_fields, IsleRoads};
+use worldgen::isleroads::{towns_of, IsleRoads};
 use worldgen::organic_streets::{COUNTRY, HIGHWAY, RURAL};
 use worldgen::outposts;
 use worldgen::relief;
@@ -131,14 +132,16 @@ fn png(pic: &Picture) -> Vec<u8> {
 
 const KINDS: [(u8, &str); 7] = [(outposts::NUCLEAR, "nuclear"), (outposts::LAB, "lab"), (outposts::PRISON, "prison"), (outposts::BASE, "base"), (outposts::WATCH, "lookout"), (outposts::WATER, "water tower"), (outposts::MEMORIAL, "memorial")];
 
-fn world(name: &str) -> (Seed, Cache) {
+fn world(name: &str, laid: bool) -> (Seed, Cache) {
     let mut s = Seed::new(name);
     s.relief = true;
     s.civic = true;
     s.island = DEFAULT_RADIUS;
     s.rivers = std::env::var("FANG_RIVERS").map(|v| v != "0").unwrap_or(true);
+    s.roads = laid;
     let mut c = Cache::new();
     c.air.on = true;
+    c.towns.organic = laid;
     c.ready_isle(&s);
     (s, c)
 }
@@ -243,7 +246,7 @@ const M: f64 = 0.03; // metres in a unit
 
 // Today's lattice: the grid towns' streets and the connectors, as cells.
 fn now(name: &str, out: &str) {
-    let (seed, mut cache) = world(name);
+    let (seed, mut cache) = world(name, false);
     let mut cell = vec![0u8; (N * N) as usize];
     let at = |x: i32, y: i32| ((y + N / 2) * N + x + N / 2) as usize;
     let t = ((seed.island as f64) / ((TOWN_REGION as f64) * OMT_F)).ceil() as i32 + 1;
@@ -377,24 +380,12 @@ fn cross(a: [f64; 2], b: [f64; 2], c: [f64; 2], d: [f64; 2]) -> bool {
 }
 
 fn plan(name: &str, out: &str) {
-    let (seed, mut cache) = world(name);
-    let mut m = marks(&seed, &mut cache);
-    let all = m.air.len();
-    m.air = keep_fields(&seed, &m.air);
-    let mut towns = Vec::new();
-    let t = ((seed.island as f64) / ((TOWN_REGION as f64) * OMT_F)).ceil() as i32 + 1;
-    // the start's town first
-    towns.push(town_at(&seed, 0, 0));
-    for ty in -t..t + 1 {
-        for tx in -t..t + 1 {
-            let w = town_at(&seed, tx, ty);
-            if w.ok && (tx != 0 || ty != 0) {
-                towns.push(w);
-            }
-        }
-    }
+    let (seed, mut cache) = world(name, true);
+    let m = marks(&seed, &mut cache);
+    let all = cache.isle.as_ref().unwrap().fields.iter().filter(|f| f.ok).count();
+    let towns = towns_of(&seed);
     let from = std::time::Instant::now();
-    let net = IsleRoads::build(&seed, cache.isle.as_ref().unwrap(), &towns, &m.air, &m.sites);
+    let net = IsleRoads::lay(&seed, cache.isle.as_ref().unwrap());
     let took = from.elapsed().as_secs_f64();
     let mut km = [0.0f64; 4];
     let mut steep: Vec<f64> = Vec::new();
@@ -462,6 +453,28 @@ fn plan(name: &str, out: &str) {
             }
         }
     }
+    // the towns' plans: does a street begin at every end of a road, and how do the lots lie?
+    let mut loose = 0;
+    let mut in_water = 0;
+    for w in towns.iter() {
+        let i = cache.org.slot(&seed, &mut cache.lakes, w);
+        let plan = &cache.org.slots[i];
+        for e in net.entries.iter().filter(|e| e.tx == w.tx && e.ty == w.ty) {
+            if !plan.pieces.iter().any(|p| (p.x1 - e.x).abs() + (p.y1 - e.y).abs() < 1.0 || (p.x2 - e.x).abs() + (p.y2 - e.y).abs() < 1.0) {
+                loose += 1;
+                println!("  no street at {:.0} {:.0} (town {} {}, class {}, {} streets, {} gates, way in {:.2} {:.2})", e.x, e.y, w.tx, w.ty, w.class, plan.pieces.len(), net.entries.iter().filter(|q| q.tx == w.tx && q.ty == w.ty).count(), e.dx, e.dy);
+                for q in net.entries.iter().filter(|q| q.tx == w.tx && q.ty == w.ty) {
+                    println!("    gate {:.0} {:.0} class {}: angle to it {:.0}", q.x, q.y, q.cls, (q.dx * e.dx + q.dy * e.dy).min(1.0).acos() * 57.3);
+                }
+            }
+        }
+        for l in plan.lots.iter() {
+            if rivers.lake_at(l.px, l.py) != 0xffff_ffff || rivers.edge(l.px, l.py) < 300.0 {
+                in_water += 1;
+            }
+        }
+    }
+    println!("{}: {} pieces, {} joints, {} houses along the roads; {} road ends with no street, {} town houses in or at water", name, net.pieces.len(), net.nodes.len(), net.lots.len(), loose, in_water);
     let mainland = towns.iter().filter(|w| main_dist(seed.sh, seed.island, (w.cx as f64) * OMT_F, (w.cy as f64) * OMT_F) > 0.0).count();
     println!("{}: {} towns on the main island, {} cut off, {} roads only to join; {} gates; {:.2} s", name, mainland, net.cut_off.len(), net.joined, net.entries.len(), took);
     println!("  km: highway {:.0}, country {:.0}, gravel {:.0}, dirt {:.0}; {} bridges; {} of {} airfields", km[0], km[1], km[2], km[3], bridges, m.air.len(), all);
@@ -474,6 +487,9 @@ fn plan(name: &str, out: &str) {
     for w in towns.iter() {
         let r = worldgen::roads::organic_radius(w);
         pic.disc((w.cx as f64) * OMT_F, (w.cy as f64) * OMT_F, r, [150, 140, 128]);
+    }
+    for l in net.lots.iter() {
+        pic.disc(l.px, l.py, 300.0, [200, 60, 50]);
     }
     let dirt_first = |c: i32| if c == HIGHWAY { 3 } else if c == COUNTRY { 2 } else if c == RURAL { 1 } else { 0 };
     for pass in 0..4 {
@@ -490,11 +506,57 @@ fn plan(name: &str, out: &str) {
     std::fs::write(out, png(&pic)).unwrap();
 }
 
+// Places worth a look: name, x, y, the ground's height and the way the road runs (compass degrees), for tools/shot.sh.
+fn spots(name: &str) {
+    let (seed, cache) = world(name, true);
+    let net = IsleRoads::lay(&seed, cache.isle.as_ref().unwrap());
+    let say = |label: &str, x: f64, y: f64, dx: f64, dy: f64| {
+        let h = worldgen::basins::land(&seed, x, y);
+        println!("{} {:.0} {:.0} {:.0} heading {:.0}", label, x, y, h, (dx.atan2(-dy) * 57.29578 + 360.0) % 360.0);
+    };
+    for road in 1..5u8 {
+        let mut n = 0;
+        for j in net.nodes.iter().filter(|j| j.kind == 2 && j.road == road) {
+            if n < 3 {
+                let p = net.pieces.iter().find(|p| (p.x1 - j.x).abs() + (p.y1 - j.y).abs() < 1.0);
+                let (dx, dy) = p.map(|p| (p.x2 - p.x1, p.y2 - p.y1)).unwrap_or((0.0, 1.0));
+                say(["", "junction-highway", "junction-country", "junction-gravel", "junction-dirt"][road as usize], j.x, j.y, dx, dy);
+            }
+            n += 1;
+        }
+    }
+    let rivers = cache.isle.as_ref().unwrap();
+    for s in rivers.segs.iter() {
+        for p in net.pieces.iter() {
+            if (p.x1 - s.a[0]).abs() < 900.0 && (p.y1 - s.a[1]).abs() < 900.0 && cross([p.x1, p.y1], [p.x2, p.y2], s.a, s.b) {
+                say(["", "bridge-highway", "bridge-country", "bridge-gravel", "bridge-dirt"][p.road as usize], p.x1, p.y1, p.x2 - p.x1, p.y2 - p.y1);
+            }
+        }
+    }
+    for f in net.fields.iter().filter(|f| f.ok) {
+        let g = worldgen::isleroads::field_goal(f);
+        say("airfield-gate", g.x, g.y, -g.dx, -g.dy);
+    }
+    for (_, _, s) in net.sites.iter() {
+        if s.kind != outposts::WATCH && s.kind != outposts::WATER {
+            let g = worldgen::isleroads::site_goal(s);
+            say(KINDS.iter().find(|k| k.0 == s.kind).unwrap().1, g.x, g.y, -g.dx, -g.dy);
+        }
+    }
+    for l in net.lots.iter().take(3) {
+        say("farm", l.px, l.py, -l.fx, -l.fy);
+    }
+    for e in net.entries.iter().take(6) {
+        say("town-gate", e.x, e.y, e.dx, e.dy);
+    }
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     match args.get(1).map(|s| s.as_str()) {
         Some("now") if args.len() == 4 => now(&args[2], &args[3]),
         Some("plan") if args.len() == 4 => plan(&args[2], &args[3]),
+        Some("spots") if args.len() == 3 => spots(&args[2]),
         Some("now") => {
             for s in SEEDS {
                 now(s, "/dev/null");

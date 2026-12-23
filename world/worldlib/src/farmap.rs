@@ -922,6 +922,9 @@ impl FarBaker {
 
     // The connectors from region (tx, ty)'s hub to the next one east and south, with the lots beside them inside the two towns.
     fn stamp_connectors(&mut self, tx: i32, ty: i32) {
+        if self.seed.laid() {
+            return; // (its roads run where there are no hills to hold down: terrain::has_hills)
+        }
         let a = hub(&self.seed, tx, ty);
         for pass in 0..2 {
             let (nx, ny) = if pass == 0 { (tx + 1, ty) } else { (tx, ty + 1) };

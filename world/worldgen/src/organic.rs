@@ -14,7 +14,7 @@
 
 use crate::hash::Seed;
 use crate::organic_rng::Mulberry;
-use crate::organic_streets::{layout_town_streets, Gate, Layout, Pt, COUNTRY};
+use crate::organic_streets::{layout_town_streets, Gate, Layout, Pt, COUNTRY, HIGHWAY};
 use crate::roads::{connector, dir_x, dir_y, hub, organic_radius, Town, KERB_W, OMT, OMT_F, ROAD_HW};
 use crate::terrain::altitude_at;
 use crate::zones::{lakes_depth, lakes_near, LakeCache, Lakes, CHUNK_F};
@@ -31,6 +31,25 @@ pub fn half_width(w: f64) -> f64 {
     w * (ROAD_HW / 340.0)
 }
 
+// What a piece of road is (OPiece::road, ONode::road): a town's street, with a pavement on each side; or outside the towns, the roads of
+// isleroads.rs: a highway or a country road (asphalt), a gravel road, a dirt track.
+pub const STREET: u8 = 0;
+pub const MAJOR: u8 = 1;
+pub const PAVED: u8 = 2;
+pub const GRAVEL: u8 = 3;
+pub const TRACK: u8 = 4;
+
+// Half the width of what is driven on, for the roads outside the towns.
+pub fn half_of(road: u8) -> f64 {
+    [ROAD_HW, 160.0, ROAD_HW, 105.0, 80.0][road as usize]
+}
+
+// The band beside it: the pavement, or the shoulder. (With it a road must not be much wider to each side than terrain.rs's CAUSEWAY less the
+// diagonal of a cell, or a bridge's deck sags at its edge.)
+pub fn band_of(road: u8) -> f64 {
+    [SHOULDER, 30.0, 30.0, 20.0, 10.0][road as usize]
+}
+
 // A straight piece of street, centre line (x1, y1)-(x2, y2), asphalt half width hw. The centre dashes run from d0 to d1
 // along it (d1 <= d0: none).
 #[derive(Clone, Copy)]
@@ -42,6 +61,8 @@ pub struct OPiece {
     pub hw: f64,
     pub d0: f64,
     pub d1: f64,
+    pub road: u8,
+    pub along: f64, // how far along its road it begins (outside the towns: what runs along a road carries on from piece to piece)
 }
 
 // Where pieces meet. kind 1: two pieces carry on (or a gate): a wedge fills the gap on the outside of the bend, between the
@@ -60,6 +81,7 @@ pub struct ONode {
     pub hwa: f64,
     pub hwb: f64,
     pub gate: bool,
+    pub road: u8, // the greatest of its roads
 }
 
 // Where a connector (lattice road) meets the organic town: the road crosses the town's circle at (gx, gy), going on into
@@ -106,6 +128,7 @@ pub struct OrganicTown {
     pub island: u32,
     pub tx: i32,
     pub ty: i32,
+    pub laid: bool, // Seed::laid
     pub ok: bool,
     pub cx: f64,
     pub cy: f64,
@@ -119,13 +142,14 @@ pub struct OrganicTown {
 
 impl OrganicTown {
     pub fn empty() -> OrganicTown {
-        OrganicTown { live: false, sh: 0, island: 0, tx: 0, ty: 0, ok: false, cx: 0.0, cy: 0.0, r: 0.0, pieces: Vec::new(), nodes: Vec::new(), gates: Vec::new(), lots: Vec::new(), stamp: 0 }
+        OrganicTown { live: false, sh: 0, island: 0, tx: 0, ty: 0, laid: false, ok: false, cx: 0.0, cy: 0.0, r: 0.0, pieces: Vec::new(), nodes: Vec::new(), gates: Vec::new(), lots: Vec::new(), stamp: 0 }
     }
 }
 
 pub struct OrganicCache {
     pub slots: Vec<OrganicTown>,
     pub tick: u32,
+    pub entries: Vec<crate::isleroads::Entry>, // where the roads of isleroads.rs come into the towns (Cache::ready_isle)
 }
 
 impl OrganicCache {
@@ -134,13 +158,13 @@ impl OrganicCache {
         for _i in 0..TOWN_SLOTS {
             slots.push(OrganicTown::empty());
         }
-        OrganicCache { slots: slots, tick: 0 }
+        OrganicCache { slots: slots, tick: 0, entries: Vec::new() }
     }
 
     pub fn is_cached(&self, seed: &Seed, tx: i32, ty: i32) -> bool {
         for i in 0..TOWN_SLOTS {
             let s = &self.slots[i];
-            if s.live && s.sh == seed.sh && s.island == seed.island && s.tx == tx && s.ty == ty {
+            if s.live && s.sh == seed.sh && s.island == seed.island && s.laid == seed.laid() && s.tx == tx && s.ty == ty {
                 return true;
             }
         }
@@ -151,13 +175,13 @@ impl OrganicCache {
     pub fn slot(&mut self, seed: &Seed, lakes: &mut LakeCache, t: &Town) -> usize {
         for i in 0..TOWN_SLOTS {
             let s = &self.slots[i];
-            if s.live && s.sh == seed.sh && s.island == seed.island && s.tx == t.tx && s.ty == t.ty {
+            if s.live && s.sh == seed.sh && s.island == seed.island && s.laid == seed.laid() && s.tx == t.tx && s.ty == t.ty {
                 self.tick = self.tick.wrapping_add(1);
                 self.slots[i].stamp = self.tick;
                 return i;
             }
         }
-        let mut plan = build_organic(seed, lakes, t);
+        let mut plan = build_organic(seed, lakes, t, &self.entries);
         let mut victim = 0usize;
         for i in 0..TOWN_SLOTS {
             if !self.slots[i].live {
@@ -211,7 +235,7 @@ pub fn seg_seg(ax: f64, ay: f64, bx: f64, by: f64, cx: f64, cy: f64, dx: f64, dy
 }
 
 // Distance from the rectangle (centre (cx, cy), unit axes (ux, uy) and (-uy, ux), half extents hu, hv) to the segment A-B.
-fn rect_seg(cx: f64, cy: f64, ux: f64, uy: f64, hu: f64, hv: f64, ax: f64, ay: f64, bx: f64, by: f64) -> f64 {
+pub fn rect_seg(cx: f64, cy: f64, ux: f64, uy: f64, hu: f64, hv: f64, ax: f64, ay: f64, bx: f64, by: f64) -> f64 {
     let vx = -uy;
     let vy = ux;
     let a_u = (ax - cx) * ux + (ay - cy) * uy;
@@ -283,7 +307,7 @@ fn rect_seg(cx: f64, cy: f64, ux: f64, uy: f64, hu: f64, hv: f64, ax: f64, ay: f
 }
 
 // Do two rectangles (centre, unit axis, half extents) overlap (separating axis test)?
-fn rects_overlap(c1: &[f64; 6], c2: &[f64; 6]) -> bool {
+pub fn rects_overlap(c1: &[f64; 6], c2: &[f64; 6]) -> bool {
     // c = [cx, cy, ux, uy, hu, hv]
     let dx = c2[0] - c1[0];
     let dy = c2[1] - c1[1];
@@ -455,15 +479,27 @@ fn polyline_at(pts: &Vec<Pt>, fr: &Fr, s: f64) -> (f64, f64, f64, f64) {
     (a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t, tx, ty)
 }
 
-pub fn build_organic(seed: &Seed, lc: &mut LakeCache, t: &Town) -> OrganicTown {
+// (`entries`: for a seed with `laid`, the ends of the roads that reach the towns.)
+pub fn build_organic(seed: &Seed, lc: &mut LakeCache, t: &Town, entries: &Vec<crate::isleroads::Entry>) -> OrganicTown {
     let limit = organic_radius(t);
     let cxw = (t.cx as f64) * OMT_F;
     let cyw = (t.cy as f64) * OMT_F;
-    let gates = town_gates(seed, t, limit);
+    let mut gates: Vec<OGate> = Vec::new();
     let mut gl: Vec<Gate> = Vec::new();
-    for i in 0..gates.len() {
-        let g = gates[i];
-        gl.push(Gate::new(g.gx - cxw, g.gy - cyw, g.dx, g.dy, COUNTRY));
+    if seed.laid() {
+        for i in 0..entries.len() {
+            let e = entries[i];
+            if e.tx == t.tx && e.ty == t.ty {
+                gates.push(OGate { gx: e.x, gy: e.y, dx: e.dx, dy: e.dy, kx: 0, ky: 0, back: 0 });
+                gl.push(Gate::new(e.x - cxw, e.y - cyw, e.dx, e.dy, if e.cls == HIGHWAY { HIGHWAY } else { COUNTRY }));
+            }
+        }
+    } else {
+        gates = town_gates(seed, t, limit);
+        for i in 0..gates.len() {
+            let g = gates[i];
+            gl.push(Gate::new(g.gx - cxw, g.gy - cyw, g.dx, g.dy, COUNTRY));
+        }
     }
     let mut key = seed.key();
     key.word("organic");
@@ -471,17 +507,23 @@ pub fn build_organic(seed: &Seed, lc: &mut LakeCache, t: &Town) -> OrganicTown {
     key.int(t.ty as i64);
     let mut rng = Mulberry { a: key.hash() };
     let none: Vec<Pt> = Vec::new();
-    let lay = layout_town_streets(&mut rng, &gl, limit, limit * 0.92, 4, false, &none);
+    let mut lay = layout_town_streets(&mut rng, &gl, limit, limit * 0.92, 4, false, &none);
+    // (now and then a hamlet with one road to it is left without a street: another draw)
+    let mut more = if seed.laid() { 8 } else { 0 };
+    while more > 0 && !reaches_all(&lay, &gl) {
+        lay = layout_town_streets(&mut rng, &gl, limit, limit * 0.92, 4, false, &none);
+        more -= 1;
+    }
 
     // pieces, local coordinates first
     let mut pieces: Vec<OPiece> = Vec::new();
     for i in 0..lay.approaches.len() {
         let s = &lay.approaches[i];
-        pieces.push(OPiece { x1: s.x1, y1: s.y1, x2: s.x2, y2: s.y2, hw: half_width(s.w), d0: 0.0, d1: 0.0 });
+        pieces.push(OPiece { x1: s.x1, y1: s.y1, x2: s.x2, y2: s.y2, hw: half_width(s.w), d0: 0.0, d1: 0.0, road: STREET, along: 0.0 });
     }
     for i in 0..lay.segments.len() {
         let s = &lay.segments[i];
-        pieces.push(OPiece { x1: s.x1, y1: s.y1, x2: s.x2, y2: s.y2, hw: half_width(s.w), d0: 0.0, d1: 0.0 });
+        pieces.push(OPiece { x1: s.x1, y1: s.y1, x2: s.x2, y2: s.y2, hw: half_width(s.w), d0: 0.0, d1: 0.0, road: STREET, along: 0.0 });
     }
     let (nodes, node_of) = make_nodes(&pieces, &gates, cxw, cyw);
     make_dashes(&mut pieces, &nodes, &node_of);
@@ -489,6 +531,9 @@ pub fn build_organic(seed: &Seed, lc: &mut LakeCache, t: &Town) -> OrganicTown {
     // lakes of the town's neighbourhood, for the lots
     let mut rects: Vec<[f64; 4]> = Vec::new();
     let lakes = lakes_near(seed, lc, (cxw / CHUNK_F).floor() as i32, (cyw / CHUNK_F).floor() as i32, &mut rects);
+    if seed.laid() {
+        gates.clear(); // the roads reach the gates themselves: no stub
+    }
     let mut lots = place_lots(seed, t, &lay, &pieces, &lakes, &rects, limit, cxw, cyw);
     crate::civic::organic(t, &mut lots);
 
@@ -496,7 +541,7 @@ pub fn build_organic(seed: &Seed, lc: &mut LakeCache, t: &Town) -> OrganicTown {
     let mut wp: Vec<OPiece> = Vec::new();
     for i in 0..pieces.len() {
         let p = pieces[i];
-        wp.push(OPiece { x1: p.x1 + cxw, y1: p.y1 + cyw, x2: p.x2 + cxw, y2: p.y2 + cyw, hw: p.hw, d0: p.d0, d1: p.d1 });
+        wp.push(OPiece { x1: p.x1 + cxw, y1: p.y1 + cyw, x2: p.x2 + cxw, y2: p.y2 + cyw, hw: p.hw, d0: p.d0, d1: p.d1, road: p.road, along: p.along });
     }
     let mut wn: Vec<ONode> = Vec::new();
     for i in 0..nodes.len() {
@@ -505,7 +550,28 @@ pub fn build_organic(seed: &Seed, lc: &mut LakeCache, t: &Town) -> OrganicTown {
         n.y += cyw;
         wn.push(n);
     }
-    OrganicTown { live: true, sh: seed.sh, island: seed.island, tx: t.tx, ty: t.ty, ok: true, cx: cxw, cy: cyw, r: limit, pieces: wp, nodes: wn, gates: gates, lots: lots, stamp: 0 }
+    OrganicTown { live: true, sh: seed.sh, island: seed.island, tx: t.tx, ty: t.ty, laid: seed.laid(), ok: true, cx: cxw, cy: cyw, r: limit, pieces: wp, nodes: wn, gates: gates, lots: lots, stamp: 0 }
+}
+
+// Does a street begin at every gate?
+fn reaches_all(lay: &Layout, gates: &Vec<Gate>) -> bool {
+    for i in 0..gates.len() {
+        let g = &gates[i];
+        let at = |x: f64, y: f64| (x - g.x).abs() + (y - g.y).abs() < 1.0;
+        let mut any = false;
+        for k in 0..lay.approaches.len() {
+            let s = &lay.approaches[k];
+            any = any || at(s.x1, s.y1) || at(s.x2, s.y2);
+        }
+        for k in 0..lay.segments.len() {
+            let s = &lay.segments[k];
+            any = any || at(s.x1, s.y1) || at(s.x2, s.y2);
+        }
+        if !any {
+            return false;
+        }
+    }
+    true
 }
 
 // The nodes where pieces meet, and for every piece the node at each end (-1: none).
@@ -540,7 +606,7 @@ fn make_nodes(pieces: &Vec<OPiece>, gates: &Vec<OGate>, cxw: f64, cyw: f64) -> (
     let mut nodes: Vec<ONode> = Vec::new();
     for k in 0..pos.len() {
         let deg = arms[k].len();
-        let mut n = ONode { x: pos[k].0, y: pos[k].1, kind: 2, hw: 0.0, ax: 1.0, ay: 0.0, bx: 1.0, by: 0.0, hwa: 0.0, hwb: 0.0, gate: false };
+        let mut n = ONode { x: pos[k].0, y: pos[k].1, kind: 2, hw: 0.0, ax: 1.0, ay: 0.0, bx: 1.0, by: 0.0, hwa: 0.0, hwb: 0.0, gate: false, road: STREET };
         let mut hwmax = 0.0;
         for q in 0..deg {
             let hw = pieces[arms[k][q].0].hw;

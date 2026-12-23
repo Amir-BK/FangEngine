@@ -215,6 +215,21 @@ fn lot_alt(seed: &Seed, lakes: &Vec<Lake>, x: f64, y: f64) -> f64 {
     altitude_at(seed, x, y, d)
 }
 
+// The stand-in of the house on an oriented lot, unless an edit has taken it away.
+fn add_lot(seed: &Seed, edits: &edits::Edits, layer: &Layer, pal: &Pal, lot: &OLot, ox: f64, oy: f64, out: &mut Vec<TreeInst>, owners: &mut Vec<u8>) {
+    let spec = organic_spec_of(seed, lot);
+    if house_gone(edits, &spec) {
+        return;
+    }
+    let (cx, cy) = house_centre(&spec);
+    let ground = match layer.ground_at(cx, cy) {
+        Some(g) => g.h,
+        None => lot.alt,
+    };
+    out.push(record(&house(&spec, ground, pal), ox, oy));
+    owners.push(chunk_in_tile(lot.px, lot.py, ox, oy));
+}
+
 // The stand-in houses, hangars and towers of tile (tx, ty), appended to `out`, and the chunk of each to `owners` (both cleared first). `cache` is the world's (the town grids, the organic
 // plans and the airfields are cached there; building some of them takes a few milliseconds, once).
 pub fn build_tile(seed: &Seed, cache: &mut Cache, layer: &Layer, pal: &Pal, tx: i32, ty: i32, out: &mut Vec<TreeInst>, owners: &mut Vec<u8>) {
@@ -324,6 +339,19 @@ pub fn build_tile(seed: &Seed, cache: &mut Cache, layer: &Layer, pal: &Pal, tx: 
             }
         }
     }
+    // the houses along the roads of an island that has its own (isleroads.rs)
+    let mut lone: Vec<OLot> = Vec::new();
+    if let Some(net) = cache.laid(seed) {
+        for m in 0..net.lots.len() {
+            let l = net.lots[m];
+            if l.px >= ox && l.px < x1 && l.py >= oy && l.py < y1 {
+                lone.push(l);
+            }
+        }
+    }
+    for m in 0..lone.len() {
+        add_lot(seed, &cache.edits, layer, pal, &lone[m], ox, oy, out, owners);
+    }
     // the organic towns' lots whose house's middle is in the tile (as add_buildings owns them)
     if organic {
         for k in 0..towns.len() {
@@ -338,17 +366,7 @@ pub fn build_tile(seed: &Seed, cache: &mut Cache, layer: &Layer, pal: &Pal, tx: 
                 if lot.px < ox || lot.px >= x1 || lot.py < oy || lot.py >= y1 {
                     continue;
                 }
-                let spec = organic_spec_of(seed, &lot);
-                if house_gone(&cache.edits, &spec) {
-                    continue;
-                }
-                let (cx, cy) = house_centre(&spec);
-                let ground = match layer.ground_at(cx, cy) {
-                    Some(g) => g.h,
-                    None => lot.alt,
-                };
-                out.push(record(&house(&spec, ground, pal), ox, oy));
-                owners.push(chunk_in_tile(lot.px, lot.py, ox, oy));
+                add_lot(seed, &cache.edits, layer, pal, &lot, ox, oy, out, owners);
             }
         }
     }

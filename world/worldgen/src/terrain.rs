@@ -119,7 +119,7 @@ pub fn pad_distance(r: &[f64; 9], x: f64, y: f64) -> f64 {
 }
 
 // Distance from a point to the segment (ax, ay)-(bx, by).
-fn seg_dist(x: f64, y: f64, ax: f64, ay: f64, bx: f64, by: f64) -> f64 {
+pub fn seg_dist(x: f64, y: f64, ax: f64, ay: f64, bx: f64, by: f64) -> f64 {
     let vx = bx - ax;
     let vy = by - ay;
     let l2 = vx * vx + vy * vy;
@@ -166,17 +166,28 @@ pub struct Cache {
     // of (edits, seed, layout, airfields) empties it (world.rs).
     pub levels: Vec<[f64; 4]>,
     pub isle: Option<crate::islerivers::IsleRivers>, // the rivers of an island (islerivers.rs), once `ready_isle` has made them
+    pub roads: Option<crate::isleroads::IsleRoads>,  // and its roads (isleroads.rs)
 }
 
 impl Cache {
     pub fn new() -> Cache {
-        Cache { sites: Vec::new(), given: Vec::new(), districts: Vec::new(), towns: TownCache::new(), lakes: LakeCache::new(), org: OrganicCache::new(), air: AirCache::new(), edits: Edits::none(), levels: Vec::new(), isle: None }
+        Cache { sites: Vec::new(), given: Vec::new(), districts: Vec::new(), towns: TownCache::new(), lakes: LakeCache::new(), org: OrganicCache::new(), air: AirCache::new(), edits: Edits::none(), levels: Vec::new(), isle: None, roads: None }
     }
 
     // The island's network if it is there and of this world.
     pub fn network(&self, seed: &Seed) -> Option<&crate::islerivers::IsleRivers> {
         if let Some(r) = &self.isle {
             if seed.rivers && seed.relief && r.sh == seed.sh && r.island == seed.island {
+                return Some(r);
+            }
+        }
+        None
+    }
+
+    // The island's roads if they are there and of this world.
+    pub fn laid(&self, seed: &Seed) -> Option<&crate::isleroads::IsleRoads> {
+        if let Some(r) = &self.roads {
+            if seed.laid() && r.sh == seed.sh && r.island == seed.island {
                 return Some(r);
             }
         }
@@ -191,7 +202,7 @@ impl Cache {
         }
     }
 
-    // Makes the island's rivers, if the seed has them and they are not there yet: a second or so, so hosts ask while the world loads.
+    // Makes the island's rivers and roads, if the seed has them and they are not there yet: a second or two, so hosts ask while the world loads.
     pub fn ready_isle(&mut self, seed: &Seed) {
         if !(seed.rivers && seed.island > 0 && seed.relief) {
             return;
@@ -205,6 +216,23 @@ impl Cache {
         }
         if let Some(r) = &self.isle {
             self.air.fixed = r.fields.clone();
+        }
+        if !seed.laid() {
+            return;
+        }
+        have = false;
+        if let Some(r) = &self.roads {
+            have = r.sh == seed.sh && r.island == seed.island && r.organic == self.towns.organic && r.air == self.air.on;
+        }
+        if let Some(r) = &self.isle {
+            if !have {
+                self.roads = Some(crate::isleroads::IsleRoads::lay(seed, r));
+                self.org = OrganicCache::new();
+            }
+        }
+        if let Some(r) = &self.roads {
+            self.air.fixed = r.fields.clone();
+            self.org.entries = r.entries.clone();
         }
     }
 }
@@ -508,6 +536,9 @@ impl Ctx {
         }
         if cache.towns.organic {
             c.add_organic(seed, cache, cx, cy);
+        }
+        if let Some(net) = cache.laid(seed) {
+            c.add_laid(net);
         }
         if cache.air.on {
             let x0 = (cx as f64) * CHUNK_F;
@@ -1019,6 +1050,23 @@ impl Ctx {
                         self.rpads.push(lot_pad(&l));
                     }
                 }
+            }
+        }
+    }
+
+    // The roads of isleroads.rs that can matter to the height field, as `add_organic` takes the streets, their joints, and the lots beside them.
+    fn add_laid(&mut self, net: &crate::isleroads::IsleRoads) {
+        let x0 = (self.cx as f64) * CHUNK_F;
+        let y0 = (self.cy as f64) * CHUNK_F;
+        let x1 = x0 + CHUNK_F;
+        let y1 = y0 + CHUNK_F;
+        net.pieces_near(x0, y0, x1, y1, 3500.0, &mut self.opieces);
+        net.nodes_near(x0, y0, x1, y1, 200.0, &mut self.onodes);
+        for k in 0..net.lots.len() {
+            let l = net.lots[k];
+            if lot_near(&l, x0, y0, x1, y1, 4100.0) {
+                self.olots.push(l);
+                self.rpads.push(lot_pad(&l));
             }
         }
     }
