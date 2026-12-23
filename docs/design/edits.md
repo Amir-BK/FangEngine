@@ -586,7 +586,7 @@ Slice C. What differs from the design above, or was not said there:
 - **A garden's name** for what is indoors (`remove table` at a dining table) names the indoor word.
 - **Survival** (`Survival::follow_furniture`). A search or a window on a piece that goes, or whose line is changed, ends; on another piece of the house it goes on. What was taken stays taken. Once the chunks in view are built, zombies standing in a new
   piece are pushed out by the collision there is; where that would leave one in a wall or take it through one (about a quarter of those tried), it goes to the nearest clear place of the same floor instead. Things on floors and bodies stay.
-- **Cost** (start town, rustc -O, the world's part on one core): the first look into a house 19 ms (its furniture is made), then 0.02 ms. A command, all in the frame it is typed in: `place` 10 to 12 ms (7 to 9 ms with edit mode's work, which lets the check use the console's copy), `remove` by
+- **Cost** (start town, rustc -O, the world's part on one core): the first look into a house 19 ms (its furniture is made), then 0.02 ms. A command, all in the frame it is typed in: `place` 7 to 9 ms (10 to 12 before edit mode, when the check furnished the house anew), `remove` by
   look 4 ms, `undo` 2 ms; then 1.8 ms to build the one chunk again. The longest frame: 14 ms.
 
 Checked by `world/editcheck` (`inroom.rs`: every command against a fresh world with that text, what is built again, what a look meets), `survivalcheck` (searches, what was taken, zombies), `tools/check-edit-play.sh` (furniture typed in a room, and
