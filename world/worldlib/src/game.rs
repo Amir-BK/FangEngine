@@ -1460,8 +1460,9 @@ impl Game {
         // streaming: the chunk ring around the camera (one new chunk per frame)
         let mut ccx = (self.cam.x / 1000.0).floor() as i32;
         let mut ccy = (self.cam.y / 1000.0).floor() as i32;
-        self.world.prefetch_lakes(ccx, ccy);
-        self.world.prefetch_organic(ccx, ccy);
+        if !self.world.prefetch_lakes(ccx, ccy) {
+            self.world.prefetch_organic(ccx, ccy);
+        }
         self.world.prefetch_house(ccx, ccy);
         if self.host_streams {
             self.world.stream(ccx, ccy, 1, 0);

@@ -2033,11 +2033,11 @@ impl Growing {
         self.stage == DONE
     }
 
-    // What the next step costs, about, in microseconds (a road's joining a few times that in some towns).
+    // What the next step costs, about, in microseconds (a road's joining: 1 to 3 ms in a village or town, less in a hamlet).
     pub fn cost(&self) -> i32 {
         let n = self.l.streets.len() as i32;
         if self.stage == JOIN && self.joined < self.rest.len() {
-            1300
+            2000
         } else if self.stage == FINISH {
             40 + n * 5
         } else if self.stage == SEGMENTS {

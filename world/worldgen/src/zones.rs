@@ -324,36 +324,38 @@ pub struct Lakes {
     pub f: [Field; 25],
 }
 
-pub fn lakes_near(seed: &Seed, cache: &mut LakeCache, cx: i32, cy: i32, rects: &mut Vec<[f64; 4]>) -> Lakes {
-    let mut out = Lakes { n: 0, f: [Field::empty(); 25] };
-    let mut near: Vec<(i32, i32)> = Vec::new();
-    regions_near(seed, cache, cx, cy, &mut near);
-    for k in 0..near.len().min(MAX_LAKES) {
-        let s = cache.slot(seed, near[k].0, near[k].1);
-        out.f[out.n] = cache.s[s].field;
-        out.n += 1;
+impl Lakes {
+    pub fn none() -> Lakes {
+        Lakes { n: 0, f: [Field::empty(); 25] }
+    }
+
+    // Adds the lake of a region, shaped now if it is not cached.
+    pub fn add(&mut self, seed: &Seed, cache: &mut LakeCache, region: (i32, i32), rects: &mut Vec<[f64; 4]>) {
+        if self.n >= MAX_LAKES {
+            return;
+        }
+        let s = cache.slot(seed, region.0, region.1);
+        self.f[self.n] = cache.s[s].field;
+        self.n += 1;
         for q in 0..cache.s[s].rects.len() {
             rects.push(cache.s[s].rects[q]);
         }
     }
-    out
 }
 
-// For a caller that asks for `lakes_near` later and has not the time for all their shapes now: makes one that is missing, true if none is.
-pub fn shape_one(seed: &Seed, cache: &mut LakeCache, cx: i32, cy: i32) -> bool {
+pub fn lakes_near(seed: &Seed, cache: &mut LakeCache, cx: i32, cy: i32, rects: &mut Vec<[f64; 4]>) -> Lakes {
+    let mut out = Lakes::none();
     let mut near: Vec<(i32, i32)> = Vec::new();
     regions_near(seed, cache, cx, cy, &mut near);
     for k in 0..near.len() {
-        if !cache.is_cached(seed, near[k].0, near[k].1) {
-            cache.slot(seed, near[k].0, near[k].1);
-            return false;
-        }
+        out.add(seed, cache, near[k], rects);
     }
-    true
+    out
 }
 
-// The regions of the lakes near a chunk.
-fn regions_near(seed: &Seed, cache: &mut LakeCache, cx: i32, cy: i32, out: &mut Vec<(i32, i32)>) {
+// The regions of the lakes near a chunk, without their shapes: for a caller that has not the time for all of them at once, and adds them to
+// its own Lakes one by one (the cache may have lost the first when the last is there).
+pub fn regions_near(seed: &Seed, cache: &mut LakeCache, cx: i32, cy: i32, out: &mut Vec<(i32, i32)>) {
     let rx = ((cx as f64) * CHUNK_F / REGION).floor() as i32;
     let ry = ((cy as f64) * CHUNK_F / REGION).floor() as i32;
     let mx = ((cx as f64) + 0.5) * CHUNK_F;

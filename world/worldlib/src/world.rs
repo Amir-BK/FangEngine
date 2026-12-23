@@ -684,8 +684,8 @@ impl World {
     }
 
     // Builds the lake shape of the nearest region around the camera that has none yet (one per call: a shape takes a few
-    // milliseconds, so they are spread over frames instead of landing in the frame that needs them).
-    pub fn prefetch_lakes(&mut self, ccx: i32, ccy: i32) {
+    // milliseconds, so they are spread over frames instead of landing in the frame that needs them). True if it did, and there is a lake.
+    pub fn prefetch_lakes(&mut self, ccx: i32, ccy: i32) -> bool {
         let rx = floor_div(ccx, 8);
         let ry = floor_div(ccy, 8);
         let mut best = 1 << 20;
@@ -704,9 +704,11 @@ impl World {
                 }
             }
         }
-        if best != (1 << 20) {
-            self.cache.lakes.slot(&self.seed, rx + bx, ry + by);
+        if best == (1 << 20) {
+            return false;
         }
+        let i = self.cache.lakes.slot(&self.seed, rx + bx, ry + by);
+        self.cache.lakes.s[i].has
     }
 
     // The next chunk to build around (ccx, ccy), nearest first: a missing one, a stale one (as it is), or one of the wrong variant (a far chunk that came

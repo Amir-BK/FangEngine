@@ -17,7 +17,7 @@ use crate::organic_rng::Mulberry;
 use crate::organic_streets::{Frontage, Gate, Growing, Layout, Pt, COUNTRY, HIGHWAY};
 use crate::roads::{connector, dir_x, dir_y, hub, organic_radius, Town, KERB_W, OMT, OMT_F, ROAD_HW};
 use crate::terrain::altitude_at;
-use crate::zones::{lakes_depth, lakes_near, shape_one, LakeCache, Lakes, CHUNK_F};
+use crate::zones::{lakes_depth, regions_near, LakeCache, Lakes, CHUNK_F};
 
 pub const SHOULDER: f64 = KERB_W; // the kerb band beyond the asphalt, each side
 pub const GATE_HW: f64 = ROAD_HW; // half the asphalt of the connector roads
@@ -521,8 +521,11 @@ struct Job {
     begun: Mulberry, // the streets'
     streets: Option<Growing>,
     more: i32, // layouts to try yet
+    near: Vec<(i32, i32)>, // the regions of the lakes round the town
+    lakes: Lakes,          // those lakes, for the lots: a copy, as others use the cache between two steps
+    rects: Vec<[f64; 4]>,
     frontages: Vec<Frontage>,
-    at: usize, // the next of them
+    at: usize, // the next of them, or of `near`
     boxes: Vec<[f64; 6]>, // Place::boxes
     rng: Mulberry,        // the lots'
 }
@@ -572,7 +575,7 @@ impl Job {
         key.int(t.ty as i64);
         let plan = OrganicTown { live: true, sh: seed.sh, island: seed.island, tx: t.tx, ty: t.ty, laid: seed.laid(), ok: true, cx: cxw, cy: cyw, r: limit, pieces: Vec::new(), nodes: Vec::new(), gates: gates, lots: Vec::new(), stamp: 0 };
         // (now and then a hamlet with one road to it is left without a street: another draw)
-        Job { t: *t, plan: plan, stage: GATES, gl: gl, begun: streets, streets: None, more: if seed.laid() { 8 } else { 0 }, frontages: Vec::new(), at: 0, boxes: Vec::new(), rng: Mulberry { a: key.hash() } }
+        Job { t: *t, plan: plan, stage: GATES, gl: gl, begun: streets, streets: None, more: if seed.laid() { 8 } else { 0 }, near: Vec::new(), lakes: Lakes::none(), rects: Vec::new(), frontages: Vec::new(), at: 0, boxes: Vec::new(), rng: Mulberry { a: key.hash() } }
     }
 
     fn is_for(&self, seed: &Seed, tx: i32, ty: i32) -> bool {
@@ -581,9 +584,10 @@ impl Job {
     }
 
     // What the next turn costs, about, in microseconds.
-    fn cost(&self) -> i32 {
+    fn cost(&self, seed: &Seed, lc: &LakeCache) -> i32 {
         if self.stage == LAKES {
-            1200
+            // (one to shape is a step)
+            if self.at < self.near.len() && !lc.is_cached(seed, self.near[self.at].0, self.near[self.at].1) { STEP } else { 20 }
         } else if self.stage == LOTS {
             300
         } else {
@@ -597,8 +601,8 @@ impl Job {
     // As many turns as are a step, one at least; true when the plan is done.
     fn step(&mut self, seed: &Seed, lc: &mut LakeCache) -> bool {
         let mut spent = 0;
-        while spent == 0 || spent + self.cost() <= STEP {
-            spent += self.cost();
+        while spent == 0 || spent + self.cost(seed, lc) <= STEP {
+            spent += self.cost(seed, lc);
             if self.turn(seed, lc) {
                 return true;
             }
@@ -628,23 +632,23 @@ impl Job {
                 self.stage = GATES;
             } else {
                 self.pave(seed, lay);
+                regions_near(seed, lc, (self.plan.cx / CHUNK_F).floor() as i32, (self.plan.cy / CHUNK_F).floor() as i32, &mut self.near);
                 self.stage = LAKES;
             }
             return false;
         }
-        // lakes of the town's neighbourhood, for the lots
-        let (cx, cy) = ((self.plan.cx / CHUNK_F).floor() as i32, (self.plan.cy / CHUNK_F).floor() as i32);
         if self.stage == LAKES {
-            if !shape_one(seed, lc, cx, cy) {
-                return false;
+            if self.at < self.near.len() {
+                self.lakes.add(seed, lc, self.near[self.at], &mut self.rects);
+                self.at += 1;
+            } else {
+                self.at = 0;
+                self.stage = LOTS;
             }
-            self.stage = LOTS;
             return false;
         }
-        let mut rects: Vec<[f64; 4]> = Vec::new();
-        let lakes = lakes_near(seed, lc, cx, cy, &mut rects);
         let limit = self.plan.r;
-        let mut pl = Place { pieces: &self.plan.pieces, lakes: &lakes, rects: &rects, boxes: std::mem::replace(&mut self.boxes, Vec::new()), inner: limit - 150.0, cxw: self.plan.cx, cyw: self.plan.cy };
+        let mut pl = Place { pieces: &self.plan.pieces, lakes: &self.lakes, rects: &self.rects, boxes: std::mem::replace(&mut self.boxes, Vec::new()), inner: limit - 150.0, cxw: self.plan.cx, cyw: self.plan.cy };
         let mut tries = 0;
         while self.at < self.frontages.len() && tries < 300 {
             tries += place_lots(seed, &self.t, &self.frontages[self.at], &mut pl, &mut self.rng, &mut self.plan.lots);
