@@ -44,7 +44,10 @@ const LEGS_RATE: f32 = 10.0; // radians per second at most
 pub const BODY_RADIUS: f64 = 12.0; // the figure's footprint for collision, game units (36 cm)
 const SUBSTEP: f64 = 6.0; // the figure moves in steps no longer than this against the obstacles, so that nothing is tunnelled
 
-pub const GAIT_NAMES: [&str; rigdata::CLIPS] = ["IDLE", "WALK", "RUN", "SPRINT", "TREAD", "SWIM", "SIT", "DRIVE"];
+// What the figure is doing, by the number of its clip (in rigdata's order).
+pub const GAIT_NAMES: [&str; rigdata::CLIPS] = [
+    "IDLE", "WALK", "RUN", "SPRINT", "CROUCH", "SNEAK", "JAB", "CROSS", "SWING", "HIT", "HIT", "DEATH", "PICK UP", "INTERACT", "TREAD", "SWIM", "SIT", "DRIVE",
+];
 
 // Swimming (World::sea only). One swims where the still water is deeper than SWIM_IN over what one stands on, and stands again below SWIM_OUT.
 pub const SWIM_IN: f64 = 45.5; // 45, and clear of the rivers' beds, which are exactly that deep: they are waded
