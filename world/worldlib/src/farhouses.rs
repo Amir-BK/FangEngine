@@ -37,6 +37,7 @@
 
 use fang::batch::MAT_BRICK;
 use fang::color::Color;
+use worldgen::airbase;
 use worldgen::airfield::Airfield;
 use worldgen::edits;
 use worldgen::hash::Seed;
@@ -168,6 +169,24 @@ fn tower(af: &Airfield, air: &Vec<Airfield>, layer: &Layer, pal: &Pal, out: &mut
     }
 }
 
+// The huts of an airfield's compound (airbase.rs): the gatehouse and the arched store.
+fn huts(af: &Airfield, air: &Vec<Airfield>, layer: &Layer, pal: &Pal, out: &mut Vec<Block>) {
+    let mut specs = Vec::new();
+    crate::airbase::huts(air, af, &mut specs);
+    for k in 0..specs.len() {
+        let s = specs[k];
+        let ground = match layer.ground_at(s.lcx, s.lcy) {
+            Some(g) => g.h,
+            None => s.base - 10.0,
+        };
+        let mut b = house(&s, ground, pal);
+        if s.civic == crate::sites::STORE {
+            b.rise = crate::sites::ARCH_RISE;
+        }
+        out.push(b);
+    }
+}
+
 // The cooling towers, the reactor and the turbine hall of a nuclear station. One gap for all of them, as for an airfield's tower.
 fn plant(s: &Site, layer: &Layer, pal: &Pal, out: &mut Vec<Block>) {
     let floor = s.z - 10.0;
@@ -250,11 +269,21 @@ pub fn build_tile(seed: &Seed, cache: &mut Cache, layer: &Layer, pal: &Pal, tx: 
         let mut blocks: Vec<Block> = Vec::new();
         blocks.push(hangar(&airfields[k], layer, pal));
         tower(&airfields[k], &airfields, layer, pal, &mut blocks);
+        if airfields[k].fenced {
+            huts(&airfields[k], &airfields, layer, pal, &mut blocks);
+        }
         for i in 0..blocks.len() {
             let block = &blocks[i];
             if block.x >= ox && block.x < x1 && block.y >= oy && block.y < y1 {
                 out.push(record(block, ox, oy));
                 owners.push(chunk_in_tile(block.x, block.y, ox, oy));
+            }
+        }
+        if airfields[k].fenced {
+            if let Some(l) = airbase::barracks_lot(&airfields[k], &airfields) {
+                if l.px >= ox && l.px < x1 && l.py >= oy && l.py < y1 {
+                    add_lot(seed, &cache.edits, layer, pal, &l, ox, oy, out, owners);
+                }
             }
         }
     }

@@ -234,6 +234,9 @@ impl Cache {
         }
         if let Some(r) = &self.roads {
             self.air.fixed = r.fields.clone();
+            for i in 0..self.air.fixed.len() {
+                self.air.fixed[i].fenced = self.air.fixed[i].ok; // their compounds (airbase.rs)
+            }
             self.org.entries = r.entries.clone();
             let mut listed = false;
             if let Some(s) = &self.signs {
@@ -249,6 +252,12 @@ impl Cache {
         let towns = crate::isleroads::towns_of(seed);
         for i in 0..towns.len() {
             self.org.slot(seed, &mut self.lakes, &towns[i]);
+        }
+        // (the ground is as the fence will find it only now)
+        for i in 0..self.air.fixed.len() {
+            if self.air.fixed[i].fenced {
+                self.air.fixed[i].fence_out = crate::airbase::fit_ends(seed, self, i);
+            }
         }
     }
 }
@@ -569,6 +578,13 @@ impl Ctx {
                 let p = c.air[k].pads();
                 c.apads.push(p[0]);
                 c.apads.push(p[1]);
+                if c.air[k].fenced {
+                    if let Some(l) = crate::airbase::barracks_lot(&c.air[k], &c.air) {
+                        if lot_near(&l, x0, y0, x0 + CHUNK_F, y0 + CHUNK_F, 4100.0) {
+                            c.olots.push(l); // on the apron's pad: no pad of its own
+                        }
+                    }
+                }
             }
         }
         if seed.civic {

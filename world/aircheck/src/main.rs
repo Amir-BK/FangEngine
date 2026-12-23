@@ -9,6 +9,8 @@
 //     heading), full pedal at 40 km/h neither strikes a wing tip nor loops it, and Shift alone rolls it down the strip and off.
 //   `aircheck relief session X Y KEYS` is a tool, not a check: it plays a key list (T Shift, Q, E, S Space, U up, D down, X, C Ctrl, R flaps; 0 nothing; ":" seconds) from the
 //   airfield nearest game point (X, Y) and prints where the plane is (runway frame) twice a second, for writing the scripts of the taxi pictures.
+//   `aircheck roads` runs what a compound's fence (worldgen::airbase) could get in the way of, on the first three seeds as islands with their own
+//   roads (FANG_ISLAND=1 FANG_ROADS=1): the apron, the plane parked, the taxi, the take-off both ways along the strip and the circuit.
 // Every number is printed as an integer or a fixed-point text built by hand (no float formatting), so the text is the same from every build;
 // tools/check-air.sh compares them. Exit status 1 if anything fails.
 
@@ -121,7 +123,7 @@ fn said(word: &str) -> bool {
 
 // A small game (the ring of chunks as small as it goes), at the start of seed `k` (Enter k times).
 fn new_game(k: usize) -> Game {
-    let mut g = Game::with_options(4, true, true, relief_on());
+    let mut g = Game::with_options(4, true, true, relief_on() || said("roads"));
     g.world.radius = 2;
     if said("forest") {
         g.world.set_rich(true);
@@ -131,7 +133,26 @@ fn new_game(k: usize) -> Game {
         g.update(&input(KEY_RESTART));
         g.update(&input(0));
     }
+    if said("roads") {
+        g.set_island(worldgen::island::DEFAULT_RADIUS);
+        g.set_roads(true);
+        to_field(&mut g);
+    }
     g
+}
+
+// With roads an island has only a few airfields, so G may find none from where the camera is: it goes over the first with a compound.
+fn to_field(g: &mut Game) {
+    if !said("roads") {
+        return;
+    }
+    for i in 0..g.world.cache.air.fixed.len() {
+        let a = g.world.cache.air.fixed[i];
+        if a.fenced {
+            g.put_camera(a.cx, a.cy, a.alt + 500.0, 0.0, -5.0);
+            return;
+        }
+    }
 }
 
 // The compass heading (degrees, 0 north, clockwise) of a direction in game axes (x east, y south).
@@ -225,6 +246,7 @@ fn check_apron(r: &mut Report, k: usize) {
     let was = g.in_helicopter();
     g.update(&input(KEY_RESTART));
     g.update(&input(0));
+    to_field(&mut g);
     g.start_at_plane();
     g.update(&input(0));
     let f = fl(&g);
@@ -441,6 +463,31 @@ fn check_takeoff(r: &mut Report, k: usize) {
             r.check(&format!("{}c", id), false, "lifts off", &format!("no lift-off, crash: {} at {} s, largest centre-line error {} m", crash_name, fx(crashed_at, 1), fx(max_err, 2)));
         }
     }
+}
+
+// rb (roads): the take-off the other way: from near the far end, Shift alone, it lifts off and passes over the fence past the near end.
+fn check_back(r: &mut Report, k: usize) {
+    let mut g = aboard_facing(k, -270.0, -1.0);
+    let af = home(fl(&g));
+    let mut lifted = false;
+    let mut over = -1000.0f32; // metres above the fence's top, where it passes over it
+    let mut t = 0.0f32;
+    let beyond = (HALF_LEN + af.fence_out[0].max(af.fence_out[1]) + 100.0) as f64;
+    while t < 60.0 && !fl(&g).plane.crashed() && over == -1000.0 {
+        g.update(&input(KEY_THRUST));
+        t += DT;
+        let f = fl(&g);
+        let rd = f.plane.readouts();
+        lifted = lifted || (!rd.on_ground && rd.altitude_agl > 0.3);
+        let (gx, gy, _gz) = f.pos_game();
+        let (u, _v) = af.local(gx, gy);
+        if u * (af.end as f64) > beyond {
+            over = world_pos(f).y - ((af.alt + worldgen::airbase::FENCE_H) / GU) as f32;
+        }
+    }
+    let f = fl(&g);
+    let crash = if f.plane.crashed() { f.plane.crash_reason().name() } else { "no crash" };
+    r.check(&format!("rb{}", k), af.fenced && lifted && !f.plane.crashed() && over > -1000.0, "the take-off the other way along the strip clears the fence", &format!("{}, {} m above the fence's top past the end, after {} s", crash, fx(over, 1), fx(t, 1)));
 }
 
 // ---------------------------------------------------------------- the scripted circuit
@@ -806,12 +853,17 @@ fn check_seams(r: &mut Report) {
 
 // A game with the player aboard on the runway of the home airfield, `along` metres from its centre in the take-off direction, facing it.
 fn aboard_on_runway(k: usize, along: f32) -> Game {
+    aboard_facing(k, along, 1.0)
+}
+
+// The same, facing the other way along the strip with `way` -1.
+fn aboard_facing(k: usize, along: f32, way: f32) -> Game {
     let mut g = new_game(k);
     g.update(&input(KEY_G));
     g.update(&input(0));
     let af = home(fl(&g));
-    let tx = (-af.end * af.dx) as f32;
-    let tz = (-af.end * af.dy) as f32;
+    let tx = way * (-af.end * af.dx) as f32;
+    let tz = way * (-af.end * af.dy) as f32;
     let heading = fang::math::atan2(tx, -tz);
     let gx = af.cx + (tx as f64) * (along as f64) * GU;
     let gy = af.cy + (tz as f64) * (along as f64) * GU;
@@ -1163,6 +1215,24 @@ fn main() {
             println!("{} FAILED", r.fails);
             std::process::exit(1);
         }
+    }
+    if said("roads") {
+        for k in 0..KEY_SEEDS {
+            let g = aboard_on_apron(k);
+            r.check(&format!("rf{}", k), home(fl(&g)).fenced, "its airfield has a compound", "");
+            check_apron(&mut r, k);
+            check_parked(&mut r, k);
+            check_takeoff(&mut r, k);
+            check_back(&mut r, k);
+            check_circuit(&mut r, k);
+        }
+        if r.fails == 0 {
+            println!("ALL PASS");
+        } else {
+            println!("{} FAILED", r.fails);
+            std::process::exit(1);
+        }
+        return;
     }
     check_helicopter(&mut r);
     for k in 0..SEEDS {

@@ -16,7 +16,7 @@ use fang::math::{cos, sin};
 use fangvk::gpu::Gpu;
 use worldgen::roads::{HAMLET, TOWN, VILLAGE};
 use worldlib::game::{Game, SEEDS};
-use worldlib::worldmap::{Baker, Sheet, Strip, GRID, METRE, COAST, ROAD_GRAVEL, ROAD_MAJOR, ROAD_RUNWAY, ROAD_STREET, ROAD_TRACK, ZOOMS};
+use worldlib::worldmap::{Baker, Sheet, Strip, GRID, METRE, COAST, ROAD_GRAVEL, ROAD_MAJOR, ROAD_RUNWAY, ROAD_STREET, ROAD_TRACK, FENCE, ZOOMS};
 
 const FIRST_ZOOM: usize = 1;
 const HAMLETS_TO: usize = 2; // the widest zoom with the hamlets' names ...
@@ -32,6 +32,7 @@ const COUNTRY: Color = Color { r: 214, g: 200, b: 160 };
 const MAJOR: Color = Color { r: 236, g: 190, b: 96 };
 const GRAVEL: Color = Color { r: 186, g: 172, b: 140 };
 const TRACK: Color = Color { r: 142, g: 112, b: 76 };
+const WIRE: Color = Color { r: 52, g: 58, b: 60 }; // a compound's fence
 const STREET: Color = Color { r: 226, g: 222, b: 208 };
 const RUNWAY: Color = Color { r: 72, g: 76, b: 84 };
 const HOUSE: Color = Color { r: 92, g: 62, b: 52 };
@@ -190,7 +191,7 @@ impl MapView {
         }
         for i in 0..sheet.roads.len() {
             let r = &sheet.roads[i];
-            let (least, colour) = if r.kind == COAST { (1.6 * u, SHORE) } else if r.kind == ROAD_RUNWAY { (2.2 * u, RUNWAY) } else if r.kind == ROAD_STREET { (thin * 0.8, STREET) } else if r.kind == ROAD_MAJOR { (thin * 1.5, MAJOR) } else if r.kind == ROAD_GRAVEL { (thin * 0.8, GRAVEL) } else if r.kind == ROAD_TRACK { (thin * 0.6, TRACK) } else { (thin, COUNTRY) };
+            let (least, colour) = if r.kind == COAST { (1.6 * u, SHORE) } else if r.kind == ROAD_RUNWAY { (2.2 * u, RUNWAY) } else if r.kind == ROAD_STREET { (thin * 0.8, STREET) } else if r.kind == ROAD_MAJOR { (thin * 1.5, MAJOR) } else if r.kind == ROAD_GRAVEL { (thin * 0.8, GRAVEL) } else if r.kind == ROAD_TRACK { (thin * 0.6, TRACK) } else if r.kind == FENCE { (thin * 0.4, WIRE) } else { (thin, COUNTRY) };
             strip(gpu, &v, r, least, colour);
         }
         for i in 1..4 {

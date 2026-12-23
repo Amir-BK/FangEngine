@@ -1759,7 +1759,7 @@ fn curve(p: &Vec<[f64; 2]>, before: Option<[f64; 2]>, after: Option<[f64; 2]>) -
     out
 }
 
-// Which airfields an island keeps: the one nearest to the start, one on each small island, and of the others the ones farthest from any
+// Which airfields an island keeps, of those with no hill in the climb-out: the one nearest to the start, one on each small island, and of the others the ones farthest from any
 // kept, as long as they are FIELD_GAP apart and there are not FIELDS of them.
 pub const FIELDS: usize = 4;
 const FIELD_GAP: f64 = 170_000.0; // 5.1 km
@@ -1767,8 +1767,17 @@ const FIELD_GAP: f64 = 170_000.0; // 5.1 km
 pub fn keep_fields(seed: &Seed, all: &Vec<Airfield>) -> Vec<Airfield> {
     let mut out: Vec<Airfield> = Vec::new();
     let mut rest: Vec<Airfield> = Vec::new();
+    let mut rises: Vec<f64> = Vec::new();
+    let mut least: f64 = 1.0e18;
     for i in 0..all.len() {
+        rises.push(all[i].rise(seed));
         if main_dist(seed.sh, seed.island, all[i].cx, all[i].cy) > 0.0 {
+            least = least.min(rises[i]);
+        }
+    }
+    for i in 0..all.len() {
+        // (where each has one, the one with the lowest)
+        if main_dist(seed.sh, seed.island, all[i].cx, all[i].cy) > 0.0 && rises[i] <= least.max(0.0) {
             rest.push(all[i]);
         }
     }

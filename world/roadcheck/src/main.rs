@@ -667,7 +667,10 @@ fn plan(name: &str, out: &str) -> bool {
     println!("  lean to a side: median {:.3}; {} of {} pieces over 10 %, {} over 18 %", median(&mut lean), lean.iter().filter(|s| **s > 0.10).count(), n, lean.iter().filter(|s| **s > 0.18).count());
     let (parts, unmet, corners, turns) = joined(&seed, &net, &towns);
     println!("  read off the drawn roads: {} network(s) on {} island(s) with towns, {} gates with no road, {} corners, {} turns at junctions", parts, isles(&seed, &towns), unmet, corners, turns);
-    let good = parts == isles(&seed, &towns) && unmet == 0 && corners <= CORNERS && net.cut_off.len() == 0 && crossings == 0 && wet == 0 && loose == 0 && in_water == 0 && bent <= BENT && on_foot <= 2 * m.air.len();
+    // (an island's few airfields are to be flown from: no hill in the climb-out)
+    let rise = net.fields.iter().filter(|f| f.ok).map(|f| f.rise(&seed)).fold(-1.0e9, f64::max);
+    println!("  the ground stays {:.0} under every airfield's climb-out", -rise);
+    let good = parts == isles(&seed, &towns) && unmet == 0 && corners <= CORNERS && net.cut_off.len() == 0 && crossings == 0 && wet == 0 && loose == 0 && in_water == 0 && bent <= BENT && on_foot <= 2 * m.air.len() && rise <= 0.0;
     println!("{} {}", if good { "PASS" } else { "FAIL" }, name);
     let half = (seed.island as f64) * 1.02;
     let mut pic = land(&seed, &cache, half, 1400);

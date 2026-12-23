@@ -13,6 +13,7 @@
 // country roads only; lakes in their true shape to 2 km, as discs beyond; neither lakes (two pixels) nor runways at the widest.
 
 use fang::color::Color;
+use worldgen::airbase;
 use worldgen::airfield::{Airfield, HALF_LEN, HALF_WID};
 use worldgen::biome::biome_weights;
 use worldgen::edits::{self, Edits};
@@ -57,6 +58,7 @@ pub const STREAM: u8 = 5;
 pub const ROAD_MAJOR: u8 = 6; // a highway, a gravel road, a dirt track (organic::OPiece::road)
 pub const ROAD_GRAVEL: u8 = 7;
 pub const ROAD_TRACK: u8 = 8;
+pub const FENCE: u8 = 9; // of an airfield's compound
 
 // A straight strip from (x0, y0) to (x1, y1), `hw` to each side.
 #[derive(Clone, Copy)]
@@ -604,9 +606,39 @@ impl Baker {
                 s.roads.push(Strip { x0: a.0, y0: a.1, x1: b.0, y1: b.1, hw: HALF_WID, kind: ROAD_RUNWAY });
                 let organic = world.organic;
                 s.houses.retain(|h| !h.grid || af.clear_of(organic, h.lot[0], h.lot[1], AIR_CLEAR));
+                if af.fenced {
+                    compound(s, &world.seed, &af, &world.cache.air.fixed);
+                }
             }
         }
         self.stage = DONE;
+    }
+}
+
+// An airfield's compound: its fence and its buildings.
+fn compound(s: &mut Sheet, seed: &Seed, af: &Airfield, all: &Vec<Airfield>) {
+    let mut sides = Vec::new();
+    airbase::stretches(af, &mut sides);
+    for i in 0..sides.len() {
+        let r = sides[i];
+        let p = airbase::at(af, r[0], r[1]);
+        let q = airbase::at(af, r[2], r[3]);
+        s.roads.push(Strip { x0: p.0, y0: p.1, x1: q.0, y1: q.1, hw: 0.0, kind: FENCE });
+    }
+    // (the island's airfields, so that two that run into each other show what stands)
+    let mut air = Vec::new();
+    for i in 0..all.len() {
+        if all[i].ok {
+            air.push(all[i]);
+        }
+    }
+    let mut specs = Vec::new();
+    crate::airbase::huts(&air, af, &mut specs);
+    if let Some(l) = airbase::barracks_lot(af, &air) {
+        specs.push(organic_spec_of(seed, &l));
+    }
+    for i in 0..specs.len() {
+        s.houses.push(house(&specs[i], false));
     }
 }
 

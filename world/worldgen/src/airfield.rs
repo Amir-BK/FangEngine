@@ -80,11 +80,13 @@ pub struct Airfield {
     pub bank: f64,  // how wide the blend into the surroundings is: BANK, more on the rolling land where much is cut or filled
     pub track: [[f64; 4]; 2], // the dirt track (from the apron to the nearest road), world coordinates, for grid and organic towns
     pub has_track: [bool; 2],
+    pub fenced: bool, // a compound (airbase.rs): the airfields of an island with its own roads
+    pub fence_out: [f64; 2], // how far beyond the runway's ends its fence stands (airbase.rs)
 }
 
 impl Airfield {
     pub fn none(sh: u32, tx: i32, ty: i32) -> Airfield {
-        Airfield { ok: false, sh: sh, island: 0, tx: tx, ty: ty, relaxed: 0, cx: 0.0, cy: 0.0, dx: 1.0, dy: 0.0, alt: 0.0, side: 1.0, end: 1.0, range: 0.0, bank: BANK, track: [[0.0; 4]; 2], has_track: [false; 2] }
+        Airfield { ok: false, sh: sh, island: 0, tx: tx, ty: ty, relaxed: 0, cx: 0.0, cy: 0.0, dx: 1.0, dy: 0.0, alt: 0.0, side: 1.0, end: 1.0, range: 0.0, bank: BANK, track: [[0.0; 4]; 2], has_track: [false; 2], fenced: false, fence_out: [crate::airbase::END_OUT; 2] }
     }
 
     // Runway frame to world.
@@ -214,9 +216,28 @@ impl Airfield {
         60.0 + 0.065 * d
     }
 
+    // How far the ground beyond its ends rises into the climb-out, game units (below 0: it stays under it).
+    pub fn rise(&self, seed: &Seed) -> f64 {
+        let mut most: f64 = -1.0e9;
+        for e in [-1.0, 1.0] {
+            let mut d = 200.0;
+            while d < CLIMB_LEN {
+                for k in 0..5 {
+                    let v = ((k as f64) * 0.5 - 1.0) * (HALF_WID + 0.12 * d);
+                    let (x, y) = self.world(e * (HALF_LEN + d), v);
+                    // (the pad's bank eases into it)
+                    let up = (altitude_at(seed, x, y, crate::island::coast_dist(seed, x, y).max(0.0)) - self.alt) * (d / self.bank).min(1.0);
+                    most = most.max(up - self.headroom(x, y));
+                }
+                d += 265.0;
+            }
+        }
+        most
+    }
+
     // Is a point on the runway, the apron or the track, or within `clear` of them?
     pub fn clear_of(&self, organic: bool, x: f64, y: f64, clear: f64) -> bool {
-        self.footprint_distance(x, y) > clear && self.track_distance(organic, x, y) > clear * 0.4
+        self.footprint_distance(x, y) > clear && self.track_distance(organic, x, y) > clear * 0.4 && (!self.fenced || crate::airbase::keeps_off(self, x, y, clear))
     }
 }
 
