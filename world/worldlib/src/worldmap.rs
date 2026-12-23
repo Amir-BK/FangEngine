@@ -18,14 +18,13 @@ use worldgen::biome::biome_weights;
 use worldgen::edits::{self, Edits};
 use worldgen::hash::Seed;
 use worldgen::island::{coast_dist, on_land, BEACH, SURF};
-use worldgen::outposts::NUCLEAR;
 use worldgen::relief;
 use worldgen::roads::{connector, hub, lattice_of, lot_at, organic_radius, region_of, town_at, Lattice, Town, TownCache, KIND_STREET, LOT_SLOPE, OMT_F, ROAD_HW, TOWN_REGION, VILLAGE, WN};
 use worldgen::upland::gentle;
 use worldgen::townname::town_name;
 use worldgen::zones::{candidate, forest_score, lake_with, LakeCache, Lobes, CAND_LAKE, FOREST_THRESHOLD, REGION};
 
-use crate::town::{grid_spec_of, house_centre, organic_spec_of, placed_spec, HouseSpec};
+use crate::town::{grid_spec_of, house_gone, organic_spec_of, placed_spec, HouseSpec};
 use crate::world::World;
 
 pub const METRE: f64 = 1.0 / 0.03; // game units
@@ -67,9 +66,8 @@ pub struct House {
     pub body: Strip, // from the back to the front
     lot: [f64; 2],   // the middle of its lot
     grid: bool,      // a lot of the lattice: it gives way to an airfield
-    centre: [f64; 2], // of the footprint: what a removal goes by
-    stays: bool,      // an outpost's building: none takes it
-    pub gone: bool,   // a removal took it (Sheet::follow)
+    spec: HouseSpec, // what a removal is asked about (town.rs house_gone)
+    pub gone: bool,  // a removal took it (Sheet::follow)
 }
 
 pub struct Place {
@@ -123,7 +121,7 @@ impl Sheet {
         // (the airfields take some away as they are found)
         for k in self.marked.min(self.houses.len())..self.houses.len() {
             let h = &mut self.houses[k];
-            h.gone = !h.stays && edits.removals.len() > 0 && edits.gone(edits::HOUSE, h.centre[0], h.centre[1]);
+            h.gone = house_gone(edits, &h.spec);
         }
         self.marked = self.houses.len();
     }
@@ -181,8 +179,7 @@ fn house(s: &HouseSpec, grid: bool) -> House {
     let ay = s.lcy + s.fx * s.shift;
     let back = s.front_b - s.d;
     let body = Strip { x0: ax + s.fx * back, y0: ay + s.fy * back, x1: ax + s.fx * s.front_b, y1: ay + s.fy * s.front_b, hw: s.w * 0.5, kind: BUILDING };
-    let (x, y) = house_centre(s);
-    House { body: body, lot: [s.lcx, s.lcy], grid: grid, centre: [x, y], stays: s.civic >= NUCLEAR, gone: false }
+    House { body: body, lot: [s.lcx, s.lcy], grid: grid, spec: *s, gone: false }
 }
 
 impl Baker {

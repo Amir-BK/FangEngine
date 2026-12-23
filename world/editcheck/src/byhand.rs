@@ -4,10 +4,14 @@
 use fang::batch::MAT_LIT;
 use fang::host::{KEY_COMMA, KEY_F2, KEY_G, KEY_R, KEY_Z};
 use worldgen::edits::{self, chunk_of, Place};
+use worldgen::terrain::Ctx;
+use worldlib::airfield;
 use worldlib::editfile;
 use worldlib::editor;
-use worldlib::game::Game;
+use worldlib::game::{Game, SEEDS};
 use worldlib::obstacle::{Obstacle, KIND_CAR};
+use worldlib::sites;
+use worldlib::town::house_centre;
 use worldlib::worldmap::Baker;
 
 use crate::pointer::{answer, at_ground, camera, empty_hand, ground, left, press, right, settle, take_in_hand, wheel};
@@ -241,15 +245,18 @@ fn in_the_way(t: &mut Tally) {
     let gave = tell(&mut g, "undo");
     t.check(kept == STEP_BACK && same && gave.starts_with("undone: remove house"), "console: nor does undo put one back over him");
 
-    // the car he drives
+    // the car he drives, put far from where the figure stood: a frame takes the figure with it
     let (x, y) = (90000.0, 91500.0);
-    stand(&mut g, x, y);
+    stand(&mut g, x, y - 5000.0);
+    g.world.stream(chunk_of(x), chunk_of(y), 2, 0);
     if let Some(c) = g.cars.as_mut() {
         c.put_driven(&g.world, x, y, 0.0, 0, 0);
     }
+    g.update(&fang::host::Input::idle(1.0 / 30.0));
+    let with_it = g.driving() && (g.ch.x - x).abs() < 1.0 && (g.ch.y - y).abs() < 1.0;
     let driven = tell(&mut g, &format!("place house small {} {} turn 0", x + 208.0 + 60.0, y));
     let far = tell(&mut g, &format!("place house small {} {} turn 0", x + 208.0 + 130.0, y));
-    t.check(driven == STEP_BACK && has(&far, ": adds 1"), "console: the car he drives counts as the player");
+    t.check(with_it && driven == STEP_BACK && has(&far, ": adds 1"), "console: the car he drives counts as the player");
     let _ = tell(&mut g, "undo");
 
     // the car he left: out of the new house's way
@@ -495,7 +502,7 @@ fn in_hand(t: &mut Tally) {
     t.check(free, &format!("pointer: aimed at another house it stands before it with its whole size free: {}", line));
 }
 
-// The map shows the houses as the edits leave them, also while it is open.
+// The map shows the houses as the edits leave them, also while it is open: in both zooms that have houses.
 fn map(t: &mut Tally) {
     let mut g = game(false);
     let o = match seen_house(&mut g) {
@@ -505,9 +512,9 @@ fn map(t: &mut Tally) {
             return;
         }
     };
-    let bake = |baker: &mut Baker, g: &mut Game| {
-        for _i in 0..4000 {
-            baker.step(&mut g.world, o.x, o.y, 0);
+    let bake = |baker: &mut Baker, g: &mut Game, zoom: usize| {
+        for _i in 0..20000 {
+            baker.step(&mut g.world, o.x, o.y, zoom);
             if baker.finished() {
                 break;
             }
@@ -518,26 +525,81 @@ fn map(t: &mut Tally) {
         Some(s) => (s.houses.len(), s.houses.iter().filter(|h| h.gone).count(), s.placed.len()),
         None => (0, 0, 0),
     };
-    let mut baker = Baker::new();
-    bake(&mut baker, &mut g);
-    let plain = count(&baker);
-    let _ = tell(&mut g, &format!("place house medium {} {}", o.x + 2000.0, o.y));
-    baker.step(&mut g.world, o.x, o.y, 0);
-    let one = count(&baker);
-    let _ = tell(&mut g, &format!("remove house {} {}", o.x, o.y));
-    baker.step(&mut g.world, o.x, o.y, 0);
-    let two = count(&baker);
-    let mut fresh = Baker::new();
-    bake(&mut fresh, &mut g);
-    let anew = count(&fresh);
-    let _ = tell(&mut g, "undo");
-    let _ = tell(&mut g, "undo");
-    baker.step(&mut g.world, o.x, o.y, 0);
-    let back = count(&baker);
-    t.check(plain.0 > 10 && plain.1 == 0 && plain.2 == 0 && one == (plain.0, 0, 1) && two == (plain.0, 1, 1) && anew == two && back == plain, &format!("map: an open map follows a house placed, removed and undone, and is as one made anew ({:?} {:?} {:?})", plain, two, back));
+    for zoom in 0..2 {
+        let mut baker = Baker::new();
+        bake(&mut baker, &mut g, zoom);
+        let plain = count(&baker);
+        let _ = tell(&mut g, &format!("place house medium {} {}", o.x + 2000.0, o.y));
+        baker.step(&mut g.world, o.x, o.y, zoom);
+        let one = count(&baker);
+        let _ = tell(&mut g, &format!("remove house {} {}", o.x, o.y));
+        baker.step(&mut g.world, o.x, o.y, zoom);
+        let two = count(&baker);
+        let mut fresh = Baker::new();
+        bake(&mut fresh, &mut g, zoom);
+        let anew = count(&fresh);
+        let _ = tell(&mut g, "undo");
+        let _ = tell(&mut g, "undo");
+        baker.step(&mut g.world, o.x, o.y, zoom);
+        let back = count(&baker);
+        t.check(plain.0 > 10 && plain.1 == 0 && plain.2 == 0 && one == (plain.0, 0, 1) && two == (plain.0, 1, 1) && anew == two && back == plain, &format!("map, zoom {}: an open map follows a house placed, removed and undone, and is as one made anew ({:?} {:?} {:?})", zoom, plain, two, back));
+    }
+}
+
+// What stays: named, and taken by no command and no click.
+fn fixed(t: &mut Tally) {
+    let mut g = game(false);
+    // (the airfield is one of the world with the mountain layer)
+    g.world.set_relief(true);
+    g.world.set_airfield(true);
+    let (seed, cx, cy) = (g.world.seed, chunk_of(1589222.0), chunk_of(-210554.0));
+    let mut lots = Vec::new();
+    for dy in -12..13 {
+        for dx in -12..13 {
+            let ctx = Ctx::new(&seed, &mut g.world.cache, cx + dx, cy + dy);
+            airfield::add_lots(&ctx, cx + dx, cy + dy, &mut lots);
+        }
+    }
+    let hangar = lots.iter().find(|s| s.civic == sites::HANGAR).map(|s| house_centre(s));
+    let tower = lots.iter().find(|s| s.civic == sites::CONTROL).map(|s| house_centre(s));
+    g.world.seed.civic = true;
+    let post = crate::houses::outpost(&mut g.world).map(|h| house_centre(&h.0));
+    g.world.seed.civic = false;
+    let (hangar, tower, post) = match (hangar, tower, post) {
+        (Some(a), Some(b), Some(c)) => (a, b, c),
+        _ => {
+            t.check(false, "stays: an airfield's hangar and tower and an outpost's building");
+            return;
+        }
+    };
+    // in a world without public buildings there is no outpost to speak of
+    let none = tell(&mut g, &format!("remove house {} {}", post.0.round(), post.1.round()));
+    t.check(has(&none, "takes nothing, no line added; ") && !has(&none, "stays"), &format!("stays: no outpost in a world without public buildings: {}", none));
+    g.world.seed.civic = true;
+    g.world.set_seed(SEEDS[0], 0);
+    press(&mut g, KEY_F2);
+    for (name, at) in [("a hangar", hangar), ("a control tower", tower), ("an outpost's building", post)] {
+        let z = ground(&mut g, at.0, at.1);
+        let (eye, to) = ([at.0 + 60.0, at.1, z + 1800.0], [at.0, at.1, z]);
+        let what = say(&mut g, "what", eye, to);
+        let typed = tell(&mut g, &format!("remove house {} {}", at.0.round(), at.1.round()));
+        let looked = say(&mut g, "remove", eye, to);
+        camera(&mut g, eye, to);
+        settle(&mut g);
+        let label = String::from(g.pointer.label());
+        right(&mut g);
+        let click = answer(&g);
+        let named = what.starts_with("a building at ") && what.ends_with("it stays") && label.starts_with("a building that stays, ");
+        let kept = has(&typed, "an outpost's building, hangar or tower stays") && has(&looked, "stays") && has(&click, "stays") && g.editor.text() == "";
+        if !(named && kept) {
+            println!("  what: {} / typed: {} / looked: {} / label: {} / click: {}", what, typed, looked, label, click);
+        }
+        t.check(named && kept, &format!("stays: {} is named, and neither a command nor a click takes it", name));
+    }
 }
 
 pub fn run(t: &mut Tally) {
+    fixed(t);
     console(t);
     in_the_way(t);
     animals(t);

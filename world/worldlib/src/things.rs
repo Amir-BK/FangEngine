@@ -311,9 +311,10 @@ pub fn houses_within(w: &mut World, x: f64, y: f64, r: f64) -> Vec<(f64, Thing)>
     out
 }
 
-// Is something that stays within r of (x, y): an outpost's building, or an airfield's hangar or control tower?
+// Is something that stays within r of (x, y): an outpost's building (only where the world has them), or an airfield's hangar or control
+// tower?
 pub fn fixed_within(w: &mut World, x: f64, y: f64, r: f64) -> bool {
-    if outpost_within(w, x, y, r) {
+    if w.seed.civic && outpost_within(w, x, y, r) {
         return true;
     }
     let seed = w.seed;

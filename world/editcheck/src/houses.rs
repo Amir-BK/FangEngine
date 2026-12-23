@@ -400,7 +400,7 @@ fn bounds(t: &mut Tally, w: &mut World, what: &str) {
 }
 
 // The first building of an outpost round the start.
-fn outpost(w: &mut World) -> Option<House> {
+pub fn outpost(w: &mut World) -> Option<House> {
     let seed = w.seed;
     for ring in 0..9 {
         for ty in -ring..(ring + 1) {
