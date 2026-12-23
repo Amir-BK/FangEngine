@@ -42,7 +42,7 @@ use worldgen::organic::OLot;
 use worldgen::outposts::{Site, NUCLEAR};
 use worldgen::organic_rng::js_atan2;
 use worldgen::roads::{build_lattice, floor_div, lot_at, TownCache, OMT, OMT_F, WN};
-use worldgen::terrain::{altitude_with, Cache};
+use worldgen::terrain::{altitude_at, Cache};
 use worldgen::zones::{lake_with, Lake, REGION};
 
 use crate::airfield::{tower_paint, TOWER, TOWER_RISE, TOWER_ROOF};
@@ -210,7 +210,7 @@ fn lot_alt(seed: &Seed, lakes: &Vec<Lake>, x: f64, y: f64) -> f64 {
             d = cd;
         }
     }
-    altitude_with(seed.sh, x, y, d)
+    altitude_at(seed, x, y, d)
 }
 
 // The stand-in houses, hangars and towers of tile (tx, ty), appended to `out`, and the chunk of each to `owners` (both cleared first). `cache` is the world's (the town grids, the organic
@@ -257,7 +257,7 @@ pub fn build_tile(seed: &Seed, cache: &mut Cache, layer: &Layer, pal: &Pal, tx: 
             if lcx < ox || lcx >= x1 || lcy < oy || lcy >= y1 {
                 continue;
             }
-            if seed.island > 0 && !worldgen::island::on_land(seed, lcx, lcy, worldgen::island::BEACH + 600.0) {
+            if seed.island > 0 && !(worldgen::island::on_land(seed, lcx, lcy, worldgen::island::BEACH + 600.0) && worldgen::upland::gentle(seed, lcx, lcy, 480.0, worldgen::roads::LOT_SLOPE)) {
                 continue;
             }
             if organic && in_town(&towns, true, lcx, lcy, 200.0) {

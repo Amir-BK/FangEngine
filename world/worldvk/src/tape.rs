@@ -10,7 +10,7 @@
 //   edits N                      the edit file (FANG_EDITS): N lines follow, each after "| "
 // then a line for every frame, `f` and those of these that are not as usual (nothing pressed, nothing built, the step, size and r of the frame before):
 //   t=HEX    the time step, the bits of the f32         k=HEX  keys          b=N  buttons     m=DX,DY  mouse    w=N  wheel     s=WxH  size
-//   x=1      Escape closed the console                  e=1    Escape closed survival's window              l=1  the view is being filled
+//   x=1      Escape closed the console                  e=1    Escape closed the map or survival's window              l=1  the view is being filled
 //   r=1/0    from here on the window cannot / can capture the mouse (edit mode turns the view otherwise)
 //   p=1      the menu is open: the game stands still
 //   c=N      always there, and the last: chunks built beyond the 3 x 3. All before the N is in the file before the frame is worked out, so a

@@ -51,6 +51,13 @@ What you run depends on the compiler that built it:
 - **An endless world from a seed:** terrain, three biomes, lakes, towns on a road network, mountain
   ranges, airfields. Much of the generator is ported from a JavaScript game, and the ported parts are
   checked value by value against it; the mountains and airfields are new.
+- **Seeded Slavic town names, Cyrillic signs and an English map:** each town gets a deterministic
+  Cyrillic name from a feature-aware Russian/Czech morpheme composer (mountains, lakes, forests,
+  swamps, deserts, airfields, power/industrial sites and paired neighbor towns) blended with a tiny
+  trained fixed-point neural network (`world/worldgen/src/townname.rs`,
+  `tools/train-townname-nn.py`). Under `FANG_VK_LOOK=1`, towns get 3D vector-stroke Cyrillic
+  entrance/exit signs (`world/worldlib/src/townsign.rs`, red diagonal slash on the back) and an
+  map with the real roads, houses, lakes and runways on it (`M`, `FANG_MAP=1`, or console `map`; also `towns`, `tp town <name>`).
 - **A long view:** real geometry to 720 m, then ray-marched terrain to 42 km with stand-in forests to
   24 km, houses to 12 km, roads and runways ([Flying](#flying-an-an-2-airfields-and-a-far-view)).
 - **A look without texture files:** sun shadows, surface patterns computed in shaders, swaying grass,
@@ -547,7 +554,7 @@ life by script with three compilers' builds and compares the text. Whoever is sh
 (`worldlib/src/ragdoll.rs`). Towns have a police station, a school, a fire station and a power station, and the country has bases,
 prisons, laboratories, fire lookouts, water towers and a rare nuclear station; `FANG_CIVIC=1` shows them without the game, and
 `tools/check-civic.sh` finds and builds each kind. Island mode (`worldgen/src/island.rs`, 10 km radius by default, with up to six small islands round it) surrounds the map
-with bays, cliffs, beaches, lagoons and endless ocean; `FANG_ISLAND_KM=k` resizes it, `FANG_ISLAND=0` brings back the endless continent and
+with bays, cliffs, beaches, lagoons and endless ocean, and gives it hills of up to 130 m (`worldgen/src/upland.rs`); `FANG_ISLAND_KM=k` resizes it, `FANG_ISLAND=0` brings back the endless continent and
 `FANG_ISLAND=1` turns it on outside survival. Design, keys and what is missing: [docs/design/survival.md](docs/design/survival.md).
 
 ### Gamepad

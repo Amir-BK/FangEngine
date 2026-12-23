@@ -7,6 +7,8 @@ use fang::color::Color;
 use fang::math::{atan2, cos, sin};
 use fangvk::gpu::Gpu;
 use fangvk::typing;
+use worldgen::roads::{floor_div, town_at, OMT_F, TOWN_REGION};
+use worldgen::townname::town_name;
 use worldlib::editor;
 use worldlib::game::Game;
 
@@ -15,13 +17,14 @@ use crate::daylight::Daylight;
 const LINES: usize = 12; // of what was said, over the line being typed
 const MAX_LINE: usize = 100;
 const WIDE: usize = 100; // of an answer: longer ones go on in the next line
-const HELP: [&str; 11] = [
+const HELP: [&str; 12] = [
     "tp town        the nearest town (tp town 2: the second nearest ...)",
     "tp airfield    nearest field    heli / plane    change aircraft",
     "tp car         beside the nearest parked car (F gets in)",
     "tp spawn       where the world starts (tp coast: beach; tp back: last tp)",
     "tp X Y         a place, in the units that where shows",
     "towns          the towns around, nearest first",
+    "map            the map, open or closed (as M does)",
     "where          where you are",
     "time 21:30     the time of day (with the richer look)",
     "weather rain   or clear, windy, storm, snow, blizzard, auto (the world's own), off (with the richer look)",
@@ -31,6 +34,7 @@ const HELP: [&str; 11] = [
 
 pub struct Console {
     pub open: bool,
+    pub map_toggle: bool,
     doomed: bool,
     pub want_menu: bool,
     line: String,
@@ -45,7 +49,7 @@ pub struct Console {
 
 impl Console {
     pub fn new() -> Console {
-        Console { open: false, doomed: false, want_menu: false, line: String::new(), said: Vec::new(), history: Vec::new(), at: 0, back: None, later: None, echo: false, scripted: false }
+        Console { open: false, doomed: false, want_menu: false, map_toggle: false, line: String::new(), said: Vec::new(), history: Vec::new(), at: 0, back: None, later: None, echo: false, scripted: false }
     }
 
     pub fn take_menu(&mut self) -> bool {
@@ -222,11 +226,20 @@ impl Console {
                 self.say("no airfield nearby");
             }
             "tp" => return self.travel(arg, arg2, game),
+            "map" => {
+                self.map_toggle = true;
+                return true;
+            }
             "towns" => {
                 let towns = game.towns_near();
                 for i in 0..towns.len().min(LINES - 1) {
                     let t = towns[i];
-                    self.say(&format!("{}  {} m to the {}   ({} {})", i + 1, (t.0 * 0.03) as i64, compass(t.1 - game.at().0, t.2 - game.at().1), t.1 as i64, t.2 as i64));
+                    let rx = floor_div((t.1 / OMT_F + 0.5).floor() as i32 + TOWN_REGION / 2, TOWN_REGION);
+                    let ry = floor_div((t.2 / OMT_F + 0.5).floor() as i32 + TOWN_REGION / 2, TOWN_REGION);
+                    let nm = town_name(&game.world.seed, rx, ry);
+                    let eng = nm.to_english();
+                    let feat = nm.feature_summary();
+                    self.say(&format!("{}  {} ({})  {} m {}  ({} {})", i + 1, eng, feat, (t.0 * 0.03) as i64, compass(t.1 - game.at().0, t.2 - game.at().1), t.1 as i64, t.2 as i64));
                 }
             }
             // on purpose, for the checks of what a crash leaves behind; `crash later`: when the frame is drawn
@@ -308,12 +321,38 @@ impl Console {
         let mut done = false;
         if arg == "town" {
             let towns = game.towns_near();
-            let n = if arg2.is_empty() { 1 } else { arg2.parse::<usize>().unwrap_or(0) };
-            if n >= 1 && n <= towns.len() {
-                done = game.teleport(towns[n - 1].1, towns[n - 1].2, 0.0);
+            if arg2.is_empty() {
+                if !towns.is_empty() {
+                    done = game.teleport(towns[0].1, towns[0].2, 0.0);
+                }
+            } else if let Ok(n) = arg2.parse::<usize>() {
+                if n >= 1 && n <= towns.len() {
+                    done = game.teleport(towns[n - 1].1, towns[n - 1].2, 0.0);
+                } else {
+                    self.say(&format!("no town {} (towns lists them)", arg2));
+                    return false;
+                }
             } else {
-                self.say(&format!("no town {} (towns lists them)", arg2));
-                return false;
+                // Case-insensitive match against nearby town English names.
+                let query = arg2.to_ascii_lowercase();
+                let mut found = false;
+                for i in 0..towns.len() {
+                    let t = towns[i];
+                    let rx = floor_div((t.1 / OMT_F + 0.5).floor() as i32 + TOWN_REGION / 2, TOWN_REGION);
+                    let ry = floor_div((t.2 / OMT_F + 0.5).floor() as i32 + TOWN_REGION / 2, TOWN_REGION);
+                    if town_at(&game.world.seed, rx, ry).ok {
+                        let eng = town_name(&game.world.seed, rx, ry).to_english().to_ascii_lowercase();
+                        if eng.contains(&query) {
+                            done = game.teleport(t.1, t.2, 0.0);
+                            found = true;
+                            break;
+                        }
+                    }
+                }
+                if !found {
+                    self.say(&format!("no nearby town matching {} (towns lists them)", arg2));
+                    return false;
+                }
             }
         } else if arg == "airfield" || arg == "plane" {
             done = game.teleport_airfield();

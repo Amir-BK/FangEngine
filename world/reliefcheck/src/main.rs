@@ -61,7 +61,7 @@ fn seed_of(name: &str, relief: bool) -> Seed {
 
 // ground of the world as the chunks draw it, roughly: the long-wave altitude (the lakes' fade left out) and the layer
 fn coarse(seed: &Seed, x: f64, y: f64) -> f64 {
-    let base = altitude_raw(seed.sh, x, y) * spawn_mask(x, y);
+    let base = altitude_raw(seed.sh, x, y) * spawn_mask(x, y) + worldgen::upland::height(seed, x, y);
     if seed.relief {
         base + relief::height(seed, x, y)
     } else {

@@ -1,0 +1,484 @@
+// map - the map on M (also the console's `map`, and FANG_MAP=1: open at the start), with the richer look. What is on it comes from
+// worldlib's worldmap.rs; here are its keys and its drawing.
+//
+// The world goes on while it is open, and one can walk, drive and fly with it. The mouse is the map's: the wheel and - / + zoom, the left
+// button drags; no click, wheel or zoom key reaches the game (`for_game`). In survival the bag and the map take turns (in the bag M
+// moves a stack), and the dead have none. Escape closes it (main.rs).
+//
+// Two things a player may one day have to find: the map (Survival::map: without it M does nothing) and a GPS (Survival::gps: the arrow, the
+// nearest town, and the map following the player). Without a GPS the map stays where it was dragged to, at first round where the world starts.
+//
+// FANG_SURVHUD_LOG=1 writes what it shows to stderr when that changes (tools/check-map.sh).
+
+use fang::color::Color;
+use fang::host::{Input, BUTTON_LEFT, BUTTON_RIGHT, KEY_LESS, KEY_M, KEY_MORE};
+use fang::math::{cos, sin};
+use fangvk::gpu::Gpu;
+use worldgen::roads::{HAMLET, TOWN, VILLAGE};
+use worldlib::game::{Game, SEEDS};
+use worldlib::worldmap::{Baker, Sheet, Strip, GRID, METRE, COAST, ROAD_RUNWAY, ROAD_STREET, ZOOMS};
+
+const FIRST_ZOOM: usize = 1;
+const HAMLETS_TO: usize = 2; // the widest zoom with the hamlets' names ...
+const VILLAGES_TO: usize = 3; // ... and with the villages', and with the hamlets' marks
+const KEEP: usize = 25000; // vertices of the overlay the names leave to what is drawn after them (one name is some 800)
+
+const BACK: Color = Color { r: 16, g: 20, b: 18 };
+const BORDER: Color = Color { r: 170, g: 176, b: 168 };
+const LINE: Color = Color { r: 220, g: 230, b: 220 };
+const WATER: Color = Color { r: 62, g: 108, b: 146 };
+const SHORE: Color = Color { r: 48, g: 74, b: 92 };
+const COUNTRY: Color = Color { r: 214, g: 200, b: 160 };
+const STREET: Color = Color { r: 226, g: 222, b: 208 };
+const RUNWAY: Color = Color { r: 72, g: 76, b: 84 };
+const HOUSE: Color = Color { r: 92, g: 62, b: 52 };
+const TOWN_NAME: Color = Color { r: 245, g: 220, b: 130 };
+const PLAYER: Color = Color { r: 235, g: 64, b: 56 };
+const WHITE: Color = Color { r: 255, g: 255, b: 255 };
+const GREY: Color = Color { r: 205, g: 210, b: 205 };
+
+pub struct MapView {
+    pub open: bool,
+    pub can_draw: bool, // the richer look is on: without it there is no map
+    zoom: usize,
+    x: f64, // the middle of the view
+    y: f64,
+    placed: bool,   // x and y say something
+    dragged: bool,  // it was moved by hand: it follows the player again when it is opened anew
+    gps: bool,
+    baker: Baker,
+    pub size: (i32, i32), // of the frame, pixels
+    full: bool, // the last drawing left the overlay no room for the rest of the screen
+    prev_keys: u64,
+    log: bool,
+    logged: String,
+}
+
+impl MapView {
+    pub fn new() -> MapView {
+        let open = match std::env::var("FANG_MAP") {
+            Ok(v) => v == "1",
+            Err(_) => false,
+        };
+        MapView { open: open, can_draw: true, zoom: FIRST_ZOOM, x: 0.0, y: 0.0, placed: false, dragged: false, gps: true, baker: Baker::new(), size: (1280, 720), full: false, prev_keys: 0, log: std::env::var("FANG_SURVHUD_LOG").is_ok(), logged: String::new() }
+    }
+
+    pub fn toggle(&mut self) {
+        self.open = !self.open;
+        self.dragged = false;
+    }
+
+    // What the game may see of this frame's input.
+    pub fn for_game(&self, input: &Input) -> Input {
+        if !self.open {
+            return *input;
+        }
+        let still = input.buttons & BUTTON_LEFT != 0; // the mouse drags the map, not the camera
+        Input {
+            keys: input.keys & !(KEY_LESS | KEY_MORE),
+            dt: input.dt,
+            buttons: input.buttons & !(BUTTON_LEFT | BUTTON_RIGHT),
+            dx: if still { 0 } else { input.dx },
+            dy: if still { 0 } else { input.dy },
+            wheel: 0,
+        }
+    }
+
+    // Once a frame, after the game's update, with the whole input.
+    pub fn update(&mut self, input: &Input, game: &mut Game) {
+        let pressed = input.keys & !self.prev_keys;
+        self.prev_keys = input.keys;
+        let mut may = self.can_draw;
+        self.gps = true;
+        if let Some(s) = &game.survival {
+            may = may && s.map && !s.dead && !s.ui_open();
+            self.gps = s.gps;
+        }
+        if may && pressed & KEY_M != 0 {
+            self.toggle();
+        }
+        if !may {
+            self.open = false;
+        }
+        if self.open {
+            self.move_view(input, pressed, game);
+            self.baker.step(&mut game.world, self.x, self.y, self.zoom);
+        }
+        if self.log {
+            let line = format!("map open {} zoom {} at {} {} dragged {} on show {} finished {} full {}", self.open, self.zoom, self.x as i64, self.y as i64, self.dragged, self.baker.on_show(), self.baker.finished(), self.full);
+            if line != self.logged {
+                eprintln!("survhud: {}", line);
+                self.logged = line;
+            }
+        }
+    }
+
+    fn move_view(&mut self, input: &Input, pressed: u64, game: &Game) {
+        let closer = pressed & KEY_MORE != 0 || input.wheel > 0;
+        let wider = pressed & KEY_LESS != 0 || input.wheel < 0;
+        if closer && self.zoom > 0 {
+            self.zoom -= 1;
+        } else if wider && self.zoom + 1 < ZOOMS.len() {
+            self.zoom += 1;
+        }
+        if !self.placed {
+            let p = game.start_place();
+            self.x = p.0;
+            self.y = p.1;
+            self.placed = true;
+        }
+        if input.buttons & BUTTON_LEFT != 0 && (input.dx != 0 || input.dy != 0) {
+            let unit = 2.0 * ZOOMS[self.zoom] * METRE / (side_of(self.size.0, self.size.1, game).max(1) as f64); // game units a pixel
+            self.x -= (input.dx as f64) * unit;
+            self.y -= (input.dy as f64) * unit;
+            self.dragged = true;
+        }
+        if self.gps && !self.dragged {
+            let p = game.at();
+            self.x = p.0;
+            self.y = p.1;
+        }
+    }
+
+    pub fn draw(&mut self, gpu: &mut Gpu, game: &Game) {
+        if !self.open {
+            return;
+        }
+        let fw = gpu.width();
+        let fh = gpu.height();
+        let u = ((fh as f32) / 720.0).max(0.7);
+        let pad = (10.0 * u) as i32;
+        let head = (24.0 * u) as i32;
+        let aboard = game.aboard() || game.driving();
+        let side = side_of(fw, fh, game);
+        let text = ((1.35 * u) + 0.5).max(1.0) as i32;
+        let wide = side + 2 * pad;
+        let high = side + 2 * head + 2 * pad;
+        let ox = (fw - wide) / 2;
+        let oy = if aboard { pad } else { ((fh - high) / 2).max(0) };
+        gpu.hud_panel(ox - 2, oy - 2, wide + 4, high + 4, BORDER, 0.85);
+        gpu.hud_panel(ox, oy, wide, high, BACK, 0.96);
+        let v = View { x0: ox + pad, y0: oy + pad + head, side: side, u: u, text: text, x: self.x, y: self.y, per: (side as f64) / (2.0 * ZOOMS[self.zoom] * METRE) };
+        let sheet = match self.baker.shown(self.x, self.y) {
+            Some(s) => s,
+            None => return,
+        };
+        ground(gpu, &v, sheet);
+        for i in 0..sheet.water.len() {
+            let r = sheet.water[i];
+            // a little over its edge, or the rows of a lake show gaps where they are rounded apart
+            v.fill(gpu, v.sx(r[0]), v.sy(r[1]), v.sx(r[2]) + 0.6, v.sy(r[3]) + 0.6, WATER);
+        }
+        for i in 0..sheet.discs.len() {
+            disc(gpu, &v, sheet.discs[i]);
+        }
+        // the narrowest a road is drawn, pixels
+        let thin = if self.zoom <= 1 { 2.2 } else { 1.5 } * u;
+        for i in 0..sheet.houses.len() {
+            strip(gpu, &v, &sheet.houses[i].body, 1.2 * u, HOUSE);
+        }
+        for i in 0..sheet.roads.len() {
+            let r = &sheet.roads[i];
+            let (least, colour) = if r.kind == COAST { (1.6 * u, SHORE) } else if r.kind == ROAD_RUNWAY { (2.2 * u, RUNWAY) } else if r.kind == ROAD_STREET { (thin * 0.8, STREET) } else { (thin, COUNTRY) };
+            strip(gpu, &v, r, least, colour);
+        }
+        for i in 1..4 {
+            gpu.hud_panel(v.x0 + side * i / 4, v.y0, 1, side, LINE, 0.18);
+            gpu.hud_panel(v.x0, v.y0 + side * i / 4, side, 1, LINE, 0.18);
+        }
+        self.names(gpu, &v, sheet);
+        if self.gps {
+            arrow(gpu, &v, game);
+        }
+        let at = (20.0 * u) as i32;
+        gpu.hud_panel(v.x0 + side - at - (6.0 * u) as i32, v.y0 + (6.0 * u) as i32, at, at, BACK, 0.78);
+        gpu.hud_label(v.x0 + side - (6.0 * u) as i32 - (at + 5 * text) / 2, v.y0 + (6.0 * u) as i32 + (at - 7 * text) / 2, text, WHITE, 1.0, "N");
+        scale_bar(gpu, &v, self.zoom);
+
+        let top = oy + pad + (head - 7 * text) / 2;
+        let title = if self.gps { nearest(sheet, game) } else { "Map".to_string() };
+        gpu.hud_label(v.x0, top, text, WHITE, 1.0, &title);
+        if game.survival.is_none() {
+            let seed = format!("seed {}", SEEDS[game.world.seed_idx]);
+            gpu.hud_label(v.x0 + side - gpu.hud_label_width(text, &seed), top, text, GREY, 1.0, &seed);
+        }
+        let foot = if self.dragged && self.gps { "M close   wheel zoom   drag move   M M back to you" } else { "M close   wheel zoom   drag move" };
+        gpu.hud_label(v.x0, v.y0 + side + (head - 7 * text) / 2 + pad / 2, text, GREY, 0.9, foot);
+        self.full = gpu.hud_room() < KEEP / 2;
+    }
+
+    // The towns' marks and names, the largest first: a name that would lie over another is left out.
+    fn names(&self, gpu: &mut Gpu, v: &View, sheet: &Sheet) {
+        // the corners with the scale and the north
+        let (left, foot, right) = (v.x0, v.y0 + v.side, v.x0 + v.side);
+        let corner = (28.0 * v.u) as i32;
+        let mut taken: Vec<[i32; 4]> = vec![[left, foot - corner, left + v.side / 4 + corner, foot], [right - corner, v.y0, right, v.y0 + corner]];
+        let mut seen: Vec<[i32; 4]> = Vec::new(); // the place, where it is and its mark's half width
+        for i in 0..sheet.places.len() {
+            let p = &sheet.places[i];
+            let x = v.sx(p.x) as i32;
+            let y = v.sy(p.y) as i32;
+            if x < v.x0 + 4 || x >= v.x0 + v.side - 4 || y < v.y0 + 4 || y >= v.y0 + v.side - 4 || (p.class == HAMLET && self.zoom > VILLAGES_TO) {
+                continue;
+            }
+            let mut r = 0;
+            if self.zoom >= 2 {
+                // near by the streets are the mark
+                r = ((if p.class >= TOWN { 4.5 } else if p.class == VILLAGE { 3.2 } else { 2.2 }) * v.u) as i32;
+                gpu.hud_panel(x - r - 1, y - r - 1, 2 * r + 2, 2 * r + 2, BACK, 1.0);
+                gpu.hud_panel(x - r, y - r, 2 * r, 2 * r, if p.class >= TOWN { TOWN_NAME } else { WHITE }, 1.0);
+            }
+            seen.push([i as i32, x, y, r]);
+        }
+        // over all the marks
+        for n in 0..seen.len() {
+            let q = seen[n];
+            let (i, x, y, r) = (q[0], q[1], q[2], q[3]);
+            let p = &sheet.places[i as usize];
+            let colour = if p.class >= TOWN { TOWN_NAME } else { WHITE };
+            let unnamed = (p.class == HAMLET && self.zoom > HAMLETS_TO) || (p.class == VILLAGE && self.zoom > VILLAGES_TO);
+            if unnamed || gpu.hud_room() < KEEP {
+                continue;
+            }
+            let w = gpu.hud_label_width(v.text, &p.name);
+            let h = 7 * v.text;
+            let lx = (x - w / 2).max(v.x0 + 3).min(v.x0 + v.side - w - 3);
+            let ly = (y - r - h - 4).max(v.y0 + 3);
+            let mut free = true;
+            for k in 0..taken.len() {
+                let t = taken[k];
+                if lx - 3 < t[2] && lx + w + 3 > t[0] && ly - 2 < t[3] && ly + h + 2 > t[1] {
+                    free = false;
+                }
+            }
+            if free {
+                gpu.hud_panel(lx - 2, ly - 1, w + 4, h + 2, BACK, 0.72);
+                gpu.hud_label(lx, ly, v.text, colour, 1.0, &p.name);
+                taken.push([lx - 3, ly - 2, lx + w + 3, ly + h + 2]);
+            }
+        }
+    }
+}
+
+// Where the world is on the screen: the square of `side` pixels from (x0, y0) on, its middle at (x, y) of the world, `per` pixels a game unit.
+struct View {
+    x0: i32,
+    y0: i32,
+    side: i32,
+    u: f32,
+    text: i32,
+    x: f64,
+    y: f64,
+    per: f64,
+}
+
+impl View {
+    fn sx(&self, x: f64) -> f32 {
+        ((x - self.x) * self.per) as f32 + (self.x0 as f32) + 0.5 * (self.side as f32)
+    }
+    fn sy(&self, y: f64) -> f32 {
+        ((y - self.y) * self.per) as f32 + (self.y0 as f32) + 0.5 * (self.side as f32)
+    }
+    // The square's edges: left, top, right, bottom.
+    fn edges(&self) -> [f32; 4] {
+        [self.x0 as f32, self.y0 as f32, (self.x0 + self.side) as f32, (self.y0 + self.side) as f32]
+    }
+
+    // A rectangle (corners in pixels), cut at the edges.
+    fn fill(&self, gpu: &mut Gpu, x0: f32, y0: f32, x1: f32, y1: f32, c: Color) {
+        let e = self.edges();
+        let (a, b, d, f) = (x0.max(e[0]), y0.max(e[1]), x1.min(e[2]), y1.min(e[3]));
+        if a >= d || b >= f {
+            return;
+        }
+        let k = [c.r, c.g, c.b, 255];
+        gpu.hud_triangle([[a, b], [d, b], [d, f]], [k, k, k]);
+        gpu.hud_triangle([[a, b], [d, f], [a, f]], [k, k, k]);
+    }
+}
+
+fn blend(a: Color, b: Color, t: f32) -> [f32; 3] {
+    [(a.r as f32) * (1.0 - t) + (b.r as f32) * t, (a.g as f32) * (1.0 - t) + (b.g as f32) * t, (a.b as f32) * (1.0 - t) + (b.b as f32) * t]
+}
+
+// The map's width in a frame of fw x fh, pixels; in a car or a plane it is smaller and at the top, clear of the instruments. Not kept from
+// the drawing: a drag has to move the map as far in a replay that does not draw (tape.rs).
+fn side_of(fw: i32, fh: i32, game: &Game) -> i32 {
+    (fh * (if game.aboard() || game.driving() { 60 } else { 80 }) / 100).min(fw * 68 / 100)
+}
+
+// The ground: the cells of the sheet that are in view, each shaded from corner to corner. Of a finer sheet (while a wider one is made)
+// every second or fourth corner does.
+fn ground(gpu: &mut Gpu, v: &View, s: &Sheet) {
+    let e = v.edges();
+    let wide = s.n + 1;
+    let across = (v.side as f64) / (s.cell * v.per); // cells in view
+    let mut skip = 1;
+    while across / (skip as f64) > 1.5 * (GRID as f64) {
+        skip *= 2;
+    }
+    let cell = s.cell * (skip as f64);
+    let mut j = 0;
+    while j + skip <= s.n {
+        let y0 = v.sy(s.gy + (j as f64) * s.cell);
+        let y1 = v.sy(s.gy + (j as f64) * s.cell + cell);
+        if y1 > e[1] && y0 < e[3] {
+            let mut i = 0;
+            while i + skip <= s.n {
+                let x0 = v.sx(s.gx + (i as f64) * s.cell);
+                let x1 = v.sx(s.gx + (i as f64) * s.cell + cell);
+                let last = ((j + skip) * wide + i + skip) as usize;
+                if x1 > e[0] && x0 < e[2] && last < s.ground.len() {
+                    let k = (j * wide + i) as usize;
+                    let below = ((j + skip) * wide + i) as usize;
+                    let corners = [s.ground[k], s.ground[k + (skip as usize)], s.ground[below], s.ground[last]];
+                    shade(gpu, &e, [x0, y0, x1, y1], &corners);
+                }
+                i += skip;
+            }
+        }
+        j += skip;
+    }
+}
+
+// One cell with a colour at each corner (top left, top right, bottom left, bottom right), cut at the edges.
+fn shade(gpu: &mut Gpu, e: &[f32; 4], r: [f32; 4], c: &[Color; 4]) {
+    let a = [r[0].max(e[0]), r[1].max(e[1]), r[2].min(e[2]), r[3].min(e[3])];
+    let at = [[a[0], a[1]], [a[2], a[1]], [a[0], a[3]], [a[2], a[3]]];
+    let mut k = [[0u8; 4]; 4];
+    for i in 0..4 {
+        let tx = (at[i][0] - r[0]) / (r[2] - r[0]);
+        let ty = (at[i][1] - r[1]) / (r[3] - r[1]);
+        let top = blend(c[0], c[1], tx);
+        let foot = blend(c[2], c[3], tx);
+        k[i] = [(top[0] + (foot[0] - top[0]) * ty) as u8, (top[1] + (foot[1] - top[1]) * ty) as u8, (top[2] + (foot[2] - top[2]) * ty) as u8, 255];
+    }
+    gpu.hud_triangle([at[0], at[1], at[3]], [k[0], k[1], k[3]]);
+    gpu.hud_triangle([at[0], at[3], at[2]], [k[0], k[3], k[2]]);
+}
+
+// A far lake: an octagon, a square when it is tiny; left out when it is not wholly in view.
+fn disc(gpu: &mut Gpu, v: &View, d: [f64; 3]) {
+    let e = v.edges();
+    let (x, y) = (v.sx(d[0]), v.sy(d[1]));
+    let r = ((d[2] * v.per) as f32).max(1.2);
+    if x - r < e[0] || y - r < e[1] || x + r > e[2] || y + r > e[3] {
+        return;
+    }
+    if r < 3.0 {
+        v.fill(gpu, x - 0.9 * r, y - 0.9 * r, x + 0.9 * r, y + 0.9 * r, WATER);
+        return;
+    }
+    let k = [WATER.r, WATER.g, WATER.b, 255];
+    let q = 0.7071 * r;
+    let rim = [[x + r, y], [x + q, y + q], [x, y + r], [x - q, y + q], [x - r, y], [x - q, y - q], [x, y - r], [x + q, y - q]];
+    for i in 1..7 {
+        gpu.hud_triangle([rim[0], rim[i], rim[i + 1]], [k, k, k]);
+    }
+}
+
+// A strip at least `least` pixels wide, its middle line cut at the edges.
+fn strip(gpu: &mut Gpu, v: &View, s: &Strip, least: f32, c: Color) {
+    let (ax, ay, bx, by) = (v.sx(s.x0), v.sy(s.y0), v.sx(s.x1), v.sy(s.y1));
+    let hw = ((s.hw * v.per) as f32).max(0.5 * least);
+    let e = v.edges();
+    if s.x0 == s.x1 || s.y0 == s.y1 {
+        // along the axes: a rectangle, and at a road's ends half its width more, so that corners are whole
+        let more = if s.kind >= ROAD_RUNWAY { 0.0 } else { hw };
+        let (ex, ey) = if s.y0 == s.y1 { (more, hw) } else { (hw, more) };
+        v.fill(gpu, ax.min(bx) - ex, ay.min(by) - ey, ax.max(bx) + ex, ay.max(by) + ey, c);
+        return;
+    }
+    // Liang and Barsky
+    let (dx, dy) = (bx - ax, by - ay);
+    let mut t0: f32 = 0.0;
+    let mut t1: f32 = 1.0;
+    let p = [-dx, dx, -dy, dy];
+    let q = [ax - e[0] - hw, e[2] - hw - ax, ay - e[1] - hw, e[3] - hw - ay];
+    for i in 0..4 {
+        let r = q[i] / p[i];
+        if p[i] < 0.0 {
+            t0 = t0.max(r);
+        } else {
+            t1 = t1.min(r);
+        }
+    }
+    if t0 >= t1 {
+        return;
+    }
+    let long = (dx * dx + dy * dy).sqrt().max(0.001);
+    let (nx, ny) = (-dy / long * hw, dx / long * hw);
+    let (x0, y0, x1, y1) = (ax + t0 * dx, ay + t0 * dy, ax + t1 * dx, ay + t1 * dy);
+    let k = [c.r, c.g, c.b, 255];
+    gpu.hud_triangle([[x0 - nx, y0 - ny], [x0 + nx, y0 + ny], [x1 + nx, y1 + ny]], [k, k, k]);
+    gpu.hud_triangle([[x0 - nx, y0 - ny], [x1 + nx, y1 + ny], [x1 - nx, y1 - ny]], [k, k, k]);
+}
+
+// The player, pointing where the camera looks (yaw 0 is north).
+fn arrow(gpu: &mut Gpu, v: &View, game: &Game) {
+    let (px, py, yaw) = game.at();
+    let (x, y) = (v.sx(px), v.sy(py));
+    let e = v.edges();
+    if x < e[0] || x > e[2] || y < e[1] || y > e[3] {
+        return;
+    }
+    let (fx, fy) = (-sin(yaw), -cos(yaw));
+    for pass in 0..2 {
+        let (z, c) = if pass == 0 { (12.0 * v.u, WHITE) } else { (8.5 * v.u, PLAYER) };
+        let k = [c.r, c.g, c.b, 255];
+        let b = 0.6 * z;
+        gpu.hud_triangle([[x + fx * z, y + fy * z], [x - fx * b + fy * b, y - fy * b - fx * b], [x - fx * b - fy * b, y - fy * b + fx * b]], [k, k, k]);
+    }
+}
+
+// A quarter of the view, low on the left, and how far that is.
+fn scale_bar(gpu: &mut Gpu, v: &View, zoom: usize) {
+    let metres = ZOOMS[zoom] * 0.5;
+    let long = v.side / 4;
+    let name = if metres < 1000.0 { format!("{} m", metres as i32) } else { format!("{} km", (metres / 1000.0) as i32) };
+    let x = v.x0 + (8.0 * v.u) as i32;
+    let y = v.y0 + v.side - (10.0 * v.u) as i32;
+    let h = 7 * v.text;
+    gpu.hud_panel(x - 4, y - h - 8, long + 8, h + 14, BACK, 0.6);
+    gpu.hud_panel(x, y, long, 2, WHITE, 1.0);
+    gpu.hud_panel(x, y - 3, 2, 5, WHITE, 1.0);
+    gpu.hud_panel(x + long - 2, y - 3, 2, 5, WHITE, 1.0);
+    gpu.hud_label(x + 6, y - h - 4, v.text, WHITE, 1.0, &name);
+}
+
+// The town the player is in or nearest to.
+fn nearest(sheet: &Sheet, game: &Game) -> String {
+    let (px, py, _) = game.at();
+    let mut best = 1.0e18;
+    let mut found = sheet.places.len();
+    for i in 0..sheet.places.len() {
+        let p = &sheet.places[i];
+        let d = (p.x - px) * (p.x - px) + (p.y - py) * (p.y - py);
+        if d < best {
+            best = d;
+            found = i;
+        }
+    }
+    if found == sheet.places.len() {
+        return "Map".to_string();
+    }
+    let p = &sheet.places[found];
+    let metres = best.sqrt() / METRE;
+    if metres < 150.0 {
+        return p.name.clone();
+    }
+    let away = if metres < 1000.0 { format!("{} m", (metres / 10.0) as i32 * 10) } else { format!("{}.{} km", metres as i32 / 1000, metres as i32 % 1000 / 100) };
+    format!("{}  {} {}", p.name, away, compass(p.x - px, p.y - py))
+}
+
+fn compass(dx: f64, dy: f64) -> &'static str {
+    let ew = dx.abs() > 0.41 * dy.abs();
+    let ns = dy.abs() > 0.41 * dx.abs();
+    if ns && ew {
+        return if dy < 0.0 { if dx > 0.0 { "NE" } else { "NW" } } else if dx > 0.0 { "SE" } else { "SW" };
+    }
+    if ns {
+        return if dy < 0.0 { "N" } else { "S" };
+    }
+    if dx > 0.0 { "E" } else { "W" }
+}

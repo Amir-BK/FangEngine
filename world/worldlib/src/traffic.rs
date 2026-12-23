@@ -27,7 +27,7 @@ use worldgen::hash::Seed;
 use worldgen::relief;
 use worldgen::rng::MixRng;
 use worldgen::roads::{town_at, Town, OMT_F, TOWN_REGION, VILLAGE};
-use worldgen::terrain::altitude_with;
+use worldgen::terrain::altitude_at;
 
 use crate::fingerprint::Mix;
 use crate::flight::{tenths, PlaneView, GU};
@@ -818,8 +818,8 @@ impl Traffic {
                 let p = l.at(s);
                 let gx = p.0 * GU;
                 let gy = p.1 * GU;
-                let hill = relief::height(&self.seed, gx, gy);
-                if hill > 0.0 && (l.height(s) - HILL_CLEAR) * GU < altitude_with(self.seed.sh, gx, gy, 1.0e9) + hill {
+                let hill = relief::height(&self.seed, gx, gy) + worldgen::upland::height(&self.seed, gx, gy);
+                if hill > 0.0 && (l.height(s) - HILL_CLEAR) * GU < altitude_at(&self.seed, gx, gy, 1.0e9) + relief::height(&self.seed, gx, gy) {
                     return false;
                 }
             }
@@ -1006,7 +1006,7 @@ impl Traffic {
             if relief_on && l.state != FINAL {
                 let gx = a.x * GU;
                 let gy = a.y * GU;
-                let ground = (altitude_with(world.seed.sh, gx, gy, 1.0e9) + relief::height(&world.seed, gx, gy)) / GU;
+                let ground = (altitude_at(&world.seed, gx, gy, 1.0e9) + relief::height(&world.seed, gx, gy)) / GU;
                 extra = (ground + 90.0 - z).max(0.0);
             }
             a.lift += (extra - a.lift).max(-4.0 * (dt as f64)).min(8.0 * (dt as f64));

@@ -6,7 +6,7 @@ use crate::organic::OLot;
 use crate::relief::range_near;
 use crate::rng::MixRng;
 use crate::roads::{build_lattice, floor_div, lot_at, organic_radius, region_of, LAND_MIN_X, OMT_F};
-use crate::terrain::{altitude_with, Cache};
+use crate::terrain::{altitude_at, Cache};
 use crate::zones::{candidate, forest_chunk, Lobes, CAND_LAKE, REGION};
 
 pub const NUCLEAR: u8 = 5;
@@ -194,7 +194,7 @@ fn place(seed: &Seed, cache: &mut Cache, tx: i32, ty: i32, kind: u8, half: f64) 
     // On an island the whole clearing and its bank stand inland of the beach; the continent has its sea in the west.
     let dry = if seed.island > 0 { on_land(seed, x, y, half * 1.5 + BEACH + 800.0) } else { x - half >= LAND_MIN_X };
     let islet = seed.island > 0 && main_dist(seed.sh, seed.island, x, y) < 0.0; // no lakes there
-    if !dry || (!islet && candidate(seed, tx, ty).kind == CAND_LAKE) || range_near(seed, x, y, half * 1.5 + 800.0) {
+    if !dry || (!islet && candidate(seed, tx, ty).kind == CAND_LAKE) || range_near(seed, x, y, half * 1.5 + 800.0) || !crate::upland::gentle(seed, x, y, half, 0.07) {
         return None;
     }
     if kind == WATCH && !forest_chunk(seed, &mut Lobes::new(), x, y) {
@@ -237,5 +237,5 @@ fn place(seed: &Seed, cache: &mut Cache, tx: i32, ty: i32, kind: u8, half: f64) 
             return None;
         }
     }
-    Some(Site { kind: kind, x: x, y: y, z: altitude_with(seed.sh, x, y, coast_dist(seed, x, y).min(REGION)), half: half })
+    Some(Site { kind: kind, x: x, y: y, z: altitude_at(seed, x, y, coast_dist(seed, x, y).min(REGION)), half: half })
 }

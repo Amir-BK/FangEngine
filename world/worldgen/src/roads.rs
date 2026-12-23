@@ -82,6 +82,10 @@ impl Town {
 }
 
 // townAt(seed, tx, ty) of town-roads.js (grid towns, no organic mode).
+const TOWN_SLIDES: i32 = 16;
+const TOWN_SLOPE: f64 = 0.07; // the steepest upland a town stands on
+pub const LOT_SLOPE: f64 = 0.11; // and a lot
+
 pub fn town_at(seed: &Seed, tx: i32, ty: i32) -> Town {
     let mut k = seed.key();
     k.word("town");
@@ -145,6 +149,30 @@ pub fn town_at(seed: &Seed, tx: i32, ty: i32) -> Town {
     } else if !spawn {
         let need = ((size as f64) + FOOTPRINT_EXTRA) * OMT_F + crate::island::BEACH + 1200.0;
         if !crate::island::on_land(seed, (cx as f64) * OMT_F, (cy as f64) * OMT_F, need) {
+            return Town::none(tx, ty);
+        }
+    }
+    // the uplands: a town on a steep place moves to a gentler one of its region, or is not built
+    if seed.island > 0 && !spawn {
+        let mut t = Town { ok: true, tx: tx, ty: ty, cx: cx, cy: cy, size: size, class: class };
+        let need = ((size as f64) + FOOTPRINT_EXTRA) * OMT_F + crate::island::BEACH + 1200.0;
+        let clear = ((size as f64) + FOOTPRINT_EXTRA) * OMT_F + TOWN_MARGIN;
+        let reach = organic_radius(&t);
+        for n in 0..TOWN_SLIDES {
+            let x = (t.cx as f64) * OMT_F;
+            let y = (t.cy as f64) * OMT_F;
+            if crate::upland::gentle(seed, x, y, reach, TOWN_SLOPE) && crate::upland::gentle(seed, x, y, reach * 0.5, TOWN_SLOPE) {
+                if n == 0 || (crate::island::on_land(seed, x, y, need) && !range_near(seed, x, y, clear)) {
+                    cx = t.cx;
+                    cy = t.cy;
+                    t.ok = false; // found
+                    break;
+                }
+            }
+            t.cx = tx * TOWN_REGION + js_round((r.next() * 2.0 - 1.0) * (room as f64)) as i32;
+            t.cy = ty * TOWN_REGION + js_round((r.next() * 2.0 - 1.0) * (room as f64)) as i32;
+        }
+        if t.ok {
             return Town::none(tx, ty);
         }
     }

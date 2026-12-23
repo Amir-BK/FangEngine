@@ -117,7 +117,7 @@ fn place_lake(seed: &Seed, towns: &mut TownCache, c: &Candidate, rx: i32, ry: i3
             break;
         }
         let dry = seed.island == 0 || crate::island::on_land(seed, c.x, c.y, r + crate::island::BEACH + 2500.0);
-        if dry && off_cells(&taken, c.x, c.y, r) && off_spawn(c.x, c.y, r) && off_towns(seed, towns, c.x, c.y, r) {
+        if dry && crate::upland::is_floor(seed, c.x, c.y, r + 1500.0) && off_cells(&taken, c.x, c.y, r) && off_spawn(c.x, c.y, r) && off_towns(seed, towns, c.x, c.y, r) {
             return Some(Lake { x: c.x, y: c.y, r: r });
         }
     }
@@ -141,7 +141,7 @@ fn place_lake(seed: &Seed, towns: &mut TownCache, c: &Candidate, rx: i32, ry: i3
                 let y = my + (j as f64) * SLIDE;
                 let d = (x - c.x) * (x - c.x) + (y - c.y) * (y - c.y);
                 let dry = seed.island == 0 || crate::island::on_land(seed, x, y, r + crate::island::BEACH + 2500.0);
-                if dry && d < best && off_cells(&taken, x, y, r) && off_spawn(x, y, r) && off_towns(seed, towns, x, y, r) && !range_near(seed, x, y, r + 710.0 + LAKE_MARGIN) {
+                if dry && d < best && off_cells(&taken, x, y, r) && off_spawn(x, y, r) && off_towns(seed, towns, x, y, r) && !range_near(seed, x, y, r + 710.0 + LAKE_MARGIN) && crate::upland::is_floor(seed, x, y, r + 1500.0) {
                     best = d;
                     found.x = x;
                     found.y = y;
