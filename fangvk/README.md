@@ -113,7 +113,7 @@ through D3D12; experimental) instead of the default llvmpipe. A window opened fr
   `[[frames,mask,dx,dy,buttons,wheel],...]` (the snapshot tool's script format with the mouse, parsed as nested JSON with signed numbers;
   played from the first frame, then no keys; the mask bit `0x8000` is Escape; scripted mouse motion is added to what the window reports); `FANG_VK_RESIZE=frame:WxH,...` (ask the
   window manager for a size at a frame, to exercise the swapchain rebuild); `FANG_VK_CAPTURE=path` (on the last frame, also read
-  the finished picture back once, HUD included, and write it as a PPM); with `FANG_VK_VALIDATE=1` all of this runs under the
+  the finished picture back once, HUD included, and write it as a PPM; with `FANG_VK_CAPTURE_LAST=N,STEP` and a tape also every STEPth of the last N frames, as `path.FRAME.ppm`); with `FANG_VK_VALIDATE=1` all of this runs under the
   validation layer.
 - **Summary.** At exit one line goes to stderr: device, present mode, frames (the first 30 are left out of the statistics),
   mean and worst frame time, the frame size and how often it was made again, the input the run saw (OR of the keys, buttons, summed mouse motion and wheel: how a script or synthetic events are checked), the mean per-frame time of each stage (window poll, game, chunk upload, recording, HUD, waiting for the
