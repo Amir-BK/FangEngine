@@ -100,7 +100,7 @@ fn parser(t: &mut Tally) {
 }
 
 // The houses whose footprint is within `clear` of the footprint of one of `size` at (x, y), about.
-fn crowded(ctx: &Ctx, x: f64, y: f64, clear: f64) -> bool {
+pub fn crowded(ctx: &Ctx, x: f64, y: f64, clear: f64) -> bool {
     let mut list = Vec::new();
     town::houses(ctx, ctx.cx, ctx.cy, REACH, &mut list);
     for i in 0..list.len() {
@@ -876,10 +876,29 @@ pub fn run(t: &mut Tally, baker: &FarBaker) {
     warned(t, &mut w);
 }
 
+// What the plan and furniture of one placed house cost, which a chunk with rooms makes at once when it is built again for an edit.
+fn plan_times(seed: &Seed) {
+    for size in 0..3 {
+        let start = std::time::Instant::now();
+        let mut pieces = 0;
+        for k in 0..600 {
+            let p = placing(&line_of(size, (k as f64) * 311.0, (k as f64) * 97.0, (k * 9) as f64, &format!(" storeys {}", 1 + k % 3)));
+            let s = placed_spec(&p, 0.0);
+            let mut slot = PlanSlot::new(seed, &s, 0, 0);
+            while !slot.ready() {
+                slot.furnish_next(seed, &s);
+            }
+            pieces += slot.pieces.len();
+        }
+        println!("plan and furniture of a {} house, 1 to 3 storeys: {:.3} ms ({} pieces each)", edits::SIZES[size], start.elapsed().as_secs_f64() * 1000.0 / 600.0, pieces / 600);
+    }
+}
+
 // What a chunk's context costs with no placed house near and with 50 (`editcheck times`).
 pub fn times() {
     let mut w = things::world_for(0, false, false);
     let seed = w.seed;
+    plan_times(&seed);
     let mut lines = String::new();
     for k in 0..50 {
         lines.push_str(&line_of(1, ((k % 10) as f64) * 700.0 - 3000.0, ((k / 10) as f64) * 700.0 - 1500.0, (k * 37) as f64, ""));

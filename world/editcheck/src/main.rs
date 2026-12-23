@@ -11,6 +11,7 @@ mod console;
 mod dressing;
 mod houses;
 mod kept;
+mod live;
 mod parser;
 mod partial;
 mod placed;

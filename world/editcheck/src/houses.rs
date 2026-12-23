@@ -503,6 +503,7 @@ pub fn run(t: &mut Tally) {
     from_afar(t, &mut w, &look);
     stays(t, &mut w, &look, post);
     crate::placed::run(t, &baker);
+    crate::live::run(t, &baker);
     bounds(t, &mut w, "grid towns");
     bounds(t, &mut o, "organic towns");
 }

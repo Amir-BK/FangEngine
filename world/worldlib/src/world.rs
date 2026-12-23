@@ -3,18 +3,21 @@
 // a few per frame, so crossing into new country costs about the same every frame. Chunks farther than `detail` chunks from the camera
 // are built as the far variant (chunk::build): when the camera moves they are rebuilt in the other variant, with a margin of
 // DETAIL_HYST chunks so that a chunk on the edge does not flap. A chunk that an edit has touched since (change_edits) is stale: it is
-// built again where it stands, and the old one serves until then.
+// built again where it stands, and the old one serves until then. A chunk whose houses have rooms has them from its new build on: the
+// plans it lacks are made at once there, so that no house of it shuts.
 
 use worldgen::airfield::Airfield;
 use worldgen::edits::{self, Edits};
 use worldgen::hash::Seed;
 use worldgen::colour::Look;
 use worldgen::roads::{floor_div, town_at, Town, OMT_F, TOWN_REGION};
-use worldgen::terrain::{Cache, STOREY};
+use worldgen::terrain::{Cache, Ctx, STOREY};
 
+use crate::airfield;
 use crate::chunk::{build_with, surf, Chunk, LIFT_N};
 use crate::doors::Doors;
 use crate::gfx::Pal;
+use crate::housechange::HouseChange;
 use crate::housewalk::{self, PlanSlot};
 use crate::obstacle::Obstacle;
 use crate::town;
@@ -29,30 +32,34 @@ pub const INNER_R: i32 = 3; // chunks this near the camera's have rooms in their
 pub const INNER_KEEP: i32 = 5; // and keep them out to here
 const HOUSE_SPAN: f64 = 1000.0; // nothing of a house is farther than this from the chunk that draws it
 const WIRE_SPAN: f64 = 480.0; // a wire goes with the pole at either of its ends, this far off (townprops.rs)
+const HOUSE_CHANGE: f64 = 1500.0; // nothing that a house changes is farther from it
 const PLANE: [f64; 4] = [-1.0e18, -1.0e18, 1.0e18, 1.0e18]; // a rectangle (x0, y0, x1, y1) that holds everything
 
 // An edit as numbers, its line left out (deleting one renumbers the rest): kind, x, y, a removal's radius or -1 for a placing, and
-// the placing's variant, size, turn and paint.
-type Mark = [f64; 8];
+// the placing's variant, size, turn, paint and, of a house, storeys, walls, roof, shape and door.
+type Mark = [f64; 13];
 
 fn marks(e: &Edits) -> (Vec<Mark>, Vec<Mark>) {
     let mut removals: Vec<Mark> = Vec::new();
     for i in 0..e.removals.len() {
         let r = e.removals[i];
-        removals.push([r.kind as f64, r.x, r.y, r.r, 0.0, 0.0, 0.0, 0.0]);
+        removals.push([r.kind as f64, r.x, r.y, r.r, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]);
     }
     let mut places: Vec<Mark> = Vec::new();
     for i in 0..e.places.len() {
         let p = e.places[i];
-        places.push([p.kind as f64, p.x, p.y, -1.0, p.variant as f64, p.size, p.turn, p.paint as f64]);
+        places.push([p.kind as f64, p.x, p.y, -1.0, p.variant as f64, p.size, p.turn, p.paint as f64, p.storeys as f64, p.walls as f64, p.roof as f64, p.shape as f64, p.door as f64]);
     }
     (removals, places)
 }
 
-// Where an edit can change anything: a placing at its own place, a removal in its circle, one that takes poles also along the wires.
+// Where an edit can change anything: a placing at its own place, a removal in its circle, one that takes poles also along the wires. A
+// house, placed or removed, also round that: its box, its ground, its porch and what it takes are kept by chunks that far off.
 fn reach_of(m: &Mark) -> [f64; 4] {
     let mut r = m[3].max(0.0);
-    if m[3] >= 0.0 && (m[0] == edits::POLE as f64 || m[0] == edits::ALL as f64) {
+    if m[0] == edits::HOUSE as f64 {
+        r += HOUSE_CHANGE;
+    } else if m[3] >= 0.0 && (m[0] == edits::POLE as f64 || m[0] == edits::ALL as f64) {
         r += WIRE_SPAN;
     }
     [m[1] - r, m[2] - r, m[1] + r, m[2] + r]
@@ -90,6 +97,16 @@ fn changed(a: &[Mark], b: &[Mark], out: &mut Vec<[f64; 4]>) {
             out.push(reach_of(&b[j]));
         }
     }
+}
+
+fn of_houses(list: &Vec<Mark>) -> Vec<Mark> {
+    let mut out: Vec<Mark> = Vec::new();
+    for i in 0..list.len() {
+        if list[i][0] == edits::HOUSE as f64 {
+            out.push(list[i]);
+        }
+    }
+    out
 }
 
 pub struct World {
@@ -173,7 +190,6 @@ impl World {
         let s = &self.seed;
         let same = e.organic == self.organic && e.world.len() == s.len && e.world.as_bytes() == &s.name[..s.len];
         self.cache.edits = if same { e.clone() } else { Edits::none() };
-        self.cache.levels.clear();
     }
 
     // The edits of a file (or Edits::none()); every chunk is dropped.
@@ -185,10 +201,12 @@ impl World {
         self.drop_all();
     }
 
-    // The edits replaced while playing (the console): nothing is dropped. Where the old and the new ones differ is logged, and the
-    // chunks there are marked stale.
+    // The edits replaced while playing (the console): nothing is dropped but what is kept under the names of changed houses. Where the
+    // old and the new ones differ is logged, and the chunks there are marked stale. The levels of placed houses (Cache::levels) stay:
+    // each is of the seed's ground at one place, which no edit changes.
     pub fn change_edits(&mut self, edits: Edits) {
-        let old = marks(&self.cache.edits);
+        let was = self.cache.edits.clone();
+        let old = marks(&was);
         self.edits = edits;
         self.install_edits();
         let new = marks(&self.cache.edits);
@@ -208,6 +226,46 @@ impl World {
                 self.slots[i].stale = true;
             }
         }
+        let mut homes: Vec<[f64; 4]> = Vec::new();
+        changed(&of_houses(&old.0), &of_houses(&new.0), &mut homes);
+        changed(&of_houses(&old.1), &of_houses(&new.1), &mut homes);
+        if homes.len() > 0 {
+            self.forget_houses(HouseChange::new(was, homes));
+        }
+    }
+
+    // What is kept under the name of a house that a line changed goes: its plan and its door records. An untouched house keeps both.
+    fn forget_houses(&mut self, mut change: HouseChange) {
+        let mut k = 0;
+        while k < self.plans.len() {
+            let (x, y) = (self.plans[k].x, self.plans[k].y);
+            if change.renamed(self, x, y) {
+                self.plans.remove(k);
+            } else {
+                k += 1;
+            }
+        }
+        let mut k = 0;
+        while k < self.doors.list.len() {
+            let (x, y) = (self.doors.list[k].lot_x, self.doors.list[k].lot_y);
+            if change.renamed(self, x, y) {
+                self.doors.list.remove(k);
+            } else {
+                k += 1;
+            }
+        }
+    }
+
+    // Is a chunk in view still to be built again for an edit? (One out of view is, when it is seen again.)
+    pub fn rebuilding(&self, ccx: i32, ccy: i32) -> bool {
+        let rad = self.radius;
+        for i in 0..self.slots.len() {
+            let s = &self.slots[i];
+            if s.live && s.stale && (s.cx - ccx).abs() <= rad && (s.cy - ccy).abs() <= rad {
+                return true;
+            }
+        }
+        false
     }
 
     // Has any change of the edits since `edits_stamp` was `since` reached the rectangle (x0, y0, x1, y1)? What every keeper of
@@ -390,6 +448,9 @@ impl World {
             // built again for an edit: a house does not close, or open, because of one beside it
             if self.slots[i].stale {
                 inner = self.slots[i].inner;
+                if inner && detail {
+                    self.plan_at_once(cx, cy);
+                }
             }
         }
         let mut ch = build_with(&self.seed, &mut self.cache, &self.look, &self.pal, cx, cy, detail, self.houses, inner, &self.plans, &self.doors);
@@ -411,6 +472,30 @@ impl World {
             self.built_far += 1;
         }
         self.slots[i] = ch;
+    }
+
+    // The plans and the furniture that chunk (cx, cy) with rooms lacks, all now: those of the houses an edit placed or changed. A step
+    // that goes by neither a clock nor a count, so that a replay does the same. They are made here and not when the edits change: the
+    // old house is still open until its chunk is built again, and must not meet the new one's plan.
+    fn plan_at_once(&mut self, cx: i32, cy: i32) {
+        let mut lots = Vec::new();
+        let ctx = Ctx::new(&self.seed, &mut self.cache, cx, cy);
+        town::openable_lots(&ctx, cx, cy, &mut lots);
+        airfield::add_lots(&ctx, cx, cy, &mut lots);
+        for n in 0..lots.len() {
+            let s = lots[n];
+            let at = match housewalk::find_plan(&self.plans, &s) {
+                Some(p) => p,
+                None => {
+                    self.plans.push(PlanSlot::new(&self.seed, &s, cx, cy));
+                    self.plans_made = self.plans_made.wrapping_add(1);
+                    self.plans.len() - 1
+                }
+            };
+            while !self.plans[at].ready() {
+                self.plans[at].furnish_next(&self.seed, &s);
+            }
+        }
     }
 
     // Builds the lake shape of the nearest region around the camera that has none yet (one per call: a shape takes a few
@@ -533,7 +618,8 @@ impl World {
                     continue;
                 }
                 if let Some(i) = self.get(ccx + dx, ccy + dy) {
-                    if self.slots[i].inner {
+                    // (a stale chunk still lists its houses as they were)
+                    if self.slots[i].inner || self.slots[i].stale {
                         continue;
                     }
                     for n in 0..self.slots[i].lots.len() {
