@@ -1,4 +1,4 @@
-// groves - the branching trees of FANG_VK_FOREST=1 on the GPU (docs/design/forest.md). The shapes (worldlib's eztree.rs) are uploaded once.
+// groves - the branching trees of the richer look on the GPU (docs/design/forest.md). The shapes (worldlib's eztree.rs) are uploaded once.
 // Every frame the trees the chunks list (worldlib's grove.rs) are sorted into lists that share a shape and about a level of detail, one
 // draw each: how many of its blades a tree keeps falls with the square of its distance, and the shader fades the surplus out, so that nothing
 // pops. The shadow maps have lists of their own, with only as many blades as their texels can show.
