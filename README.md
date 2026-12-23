@@ -457,7 +457,7 @@ biplane stands on the apron: walk up, press `F` to board, and fly.
   every surface has a pattern (boards, bricks, shingles, corrugated tiles, asphalt, grass, bark) worked out
   in the shader from its place in the world, so there are still no texture files. The ground is
   shaded smoothly, and houses get eaves, chimneys, framed windows on all four sides and a porch. Near the camera
-  grass, flowers, ferns, reeds and dry tufts stand on the ground and sway in the wind, the trees have roots, ragged
+  dense grass (`FANG_VK_GRASS=0`: only tufts), flowers, ferns, reeds and dry tufts stand on the ground and sway in the wind, the trees have roots, ragged
   crowns and drooping pine tiers, and bushes grow among them (`world/worldlib/src/groundcover.rs`, `foliage.rs`). With it off every
   frame is exactly what it was, and the software renderer does not have it. Pictures: [a street](docs/top-street.jpg),
   [night](docs/look-night.jpg), [the crowd](docs/look-people.png), [from the air](docs/look-air.jpg), [clouds at sunset](docs/look-clouds.png). To try all of it on Windows:
@@ -484,7 +484,7 @@ biplane stands on the apron: walk up, press `F` to board, and fly.
 - **Weather** (in the richer look; `FANG_WEATHER=auto` or `clear`, `windy`, `rain`, `storm`, `snow`, `blizzard`; the console's `weather WORD`;
   `world/worldgen/src/weather.rs`, `world/worldlib/src/skies.rs`, `world/worldvk/src/weather.rs`, `docs/design/weather.md`): the
   world's own spells, a function of its seed, or one that is held. Rain wets the ground and fills puddles, snow settles and thaws, clouds
-  close, a storm brings lightning (`FANG_REDUCE_FLASHES=1`: a soft glow); above the clouds the sun shines. Rain hides and drowns out the
+  close, a storm brings lightning (`FANG_REDUCE_FLASHES=1`: a soft glow), and grass, bushes and trees bow in its gusts; above the clouds the sun shines. Rain hides and drowns out the
   player in survival. Without the switch every picture is as before.
 - **Distant trees** (`FANG_VK_TREES=1` with `FANG_VK_FAR=1`, off by default; `FANG_VK_TREES_KM`, default
   24, at most 32; `world/worldlib/src/farforest.rs`, `world/worldvk/src/trees.rs`,
