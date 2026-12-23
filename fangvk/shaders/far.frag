@@ -17,8 +17,10 @@
 //   v[13] the pale rim of the water rgb (v[10] is the deep), the stand-in trees' radius (0: none)
 //   v[14] the maps' corner within the lake table's first region (xy) and in the world (zw)
 //   v[15] the mean grass colour the colour map holds (sRGB), the seed's offsets of the ground noise (grass + 1000 * cover)
-//   v[16] island land radius in renderer units (0: off), shoreline wobble, beach width, 0
+//   v[16] island land radius in renderer units (0: off), shoreline wobble, beach width, the size of the bays (worldgen::island::main_scale)
 //   v[17] island coastline harmonic phases (radians)
+//   v[18]..v[29] six small islands, two each: the middle (xy, world units) and the reach of the shore (z, 0: none); the phases of its
+//         second and third harmonic as unit vectors (worldgen::island::islet_dist)
 // Depth: with the depth switch off (v[12].y = 0) the pass writes 0, the cleared value, so nothing changes (the scenery covers it, as it
 // always did). With it on (distant trees) the pass writes the depth of the ground it found, by the formula the scenery's projection gives
 // (reversed: 1 at the near plane, 0 at the far one, n (f - d) / ((f - n) d) for a point d in front of the eye), but only where that ground
@@ -26,7 +28,7 @@
 layout(set = 0, binding = 0) uniform sampler2D u_color;
 layout(set = 0, binding = 1) uniform sampler2D u_height;
 layout(set = 0, binding = 2) uniform Far {
-    vec4 v[18];
+    vec4 v[30];
 } far;
 layout(set = 0, binding = 3) uniform sampler2D u_lakes; // worldlib::farmap: the lake table, four texels a region
 
@@ -135,7 +137,73 @@ float shore_distance(vec2 p) {
     return s;
 }
 
-// Signed distance from p to the island shoreline (units, positive on land, negative at sea; 1e6 when off).
+float world_noise(vec2 p, int salt);
+
+// worldgen::island::wave: noise in -1..1, `len` in units
+float coast_wave(vec2 w, float len, int salt) {
+    float off = far.v[15].w;
+    return 2.0 * world_noise(w / len + vec2(mod(off, 1000.0), floor(off / 1000.0)), salt) - 1.0;
+}
+
+float step01(float t) {
+    t = clamp(t, 0.0, 1.0);
+    return t * t * (3.0 - 2.0 * t);
+}
+
+float world_hash(ivec2 i, int salt);
+
+// worldgen::island::wave_d: the noise and its gradient
+vec3 coast_wave_d(vec2 w, float len, int salt) {
+    float off = far.v[15].w;
+    vec2 p = w / len + vec2(mod(off, 1000.0), floor(off / 1000.0));
+    vec2 i = floor(p);
+    vec2 t = p - i;
+    vec2 u = t * t * (3.0 - 2.0 * t);
+    vec2 g = 6.0 * t * (1.0 - t);
+    ivec2 c = ivec2(i);
+    float a = world_hash(c, salt);
+    float b = world_hash(c + ivec2(1, 0), salt);
+    float d = world_hash(c + ivec2(0, 1), salt);
+    float e = world_hash(c + ivec2(1, 1), salt);
+    float n = mix(mix(a, b, u.x), mix(d, e, u.x), u.y);
+    return vec3(2.0 * n - 1.0, 2.0 * g.x * mix(b - a, e - d, u.y) / len, 2.0 * g.y * (mix(d, e, u.x) - mix(a, b, u.x)) / len);
+}
+
+// worldgen::island::ripple; q: from the island's middle
+float coast_ripple(vec2 w, vec2 q, float d, vec4 len, vec4 amp, float scale) {
+    float most = (amp.x + amp.y + amp.z + amp.w) * scale;
+    float fade = step01((most * 1.9 - abs(d)) / (most * 0.85));
+    if (fade <= 0.0) {
+        return d;
+    }
+    vec3 s = vec3(d, -q / max(length(q), 0.01));
+    for (int i = 0; i < 4; i++) {
+        float k = scale * fade * (i < 2 ? 1.0 : step01((600.0 * scale - abs(s.x)) / (250.0 * scale)));
+        if (amp[i] > 0.0 && k > 0.0) {
+            s += amp[i] * k * coast_wave_d(w, len[i], 60 + i);
+        }
+    }
+    return s.x / (1.0 + (max(length(s.yz), 1.0) - 1.0) * (1.0 - step01((abs(s.x) - 90.0) / 300.0)));
+}
+
+// worldgen::island::lagoon
+float coast_lagoon(vec2 w, float d) {
+    if (d <= 0.0) {
+        return d;
+    }
+    float k = step01((coast_wave(w, 700.0, 64) - 0.2) / 0.3);
+    if (k <= 0.0) {
+        return d;
+    }
+    float wide = 16.0 * coast_wave(w, 200.0, 65);
+    float mid = 65.0 + wide;
+    float inlet = max((0.45 - coast_wave(w, 90.0, 66)) * 40.0 + (1.0 - k) * 160.0, d - mid);
+    float s = min(abs(d - mid) - (-81.0 + (117.0 + wide) * k), inlet);
+    return s < 0.0 ? s * 0.3 : min(d, s);
+}
+
+// Signed distance from p to the shoreline of the island or an islet, as worldgen::island::coast_dist_raw has it (units, positive on land,
+// negative at sea; 1e6 when off).
 float island_shore_distance(vec2 p) {
     float lr = far.v[16].x;
     if (lr <= 0.0) {
@@ -149,7 +217,25 @@ float island_shore_distance(vec2 p) {
             + 0.18 * sin(5.0 * a + ph.z)
             + 0.12 * sin(8.0 * a + ph.w);
     float sr = lr * (1.0 - far.v[16].y * (v + 1.0) * 0.5);
-    return sr - length(w);
+    float best = coast_lagoon(w, coast_ripple(w, w, sr - length(w), vec4(2100.0, 850.0, 300.0, 85.0), vec4(750.0, 320.0, 100.0, 22.0), far.v[16].w));
+    if (best >= 0.0) {
+        return best;
+    }
+    for (int i = 18; i < 30; i += 2) {
+        vec2 q = w - far.v[i].xy;
+        float d = length(q);
+        float r = far.v[i].z;
+        float scale = r / 450.0;
+        if (r <= 0.0 || max(r + 124.0 * scale - d, (r + 124.0 * scale - d) * 0.25) <= best) {
+            continue;
+        }
+        vec2 u = d > 0.01 ? q / d : vec2(1.0, 0.0);
+        vec4 h = far.v[i + 1];
+        float t = 0.6 * ((u.x * u.x - u.y * u.y) * h.x + 2.0 * u.x * u.y * h.y)
+                + 0.4 * (u.x * (4.0 * u.x * u.x - 3.0) * h.z + u.y * (3.0 - 4.0 * u.y * u.y) * h.w);
+        best = max(best, coast_ripple(w, q, r * (1.0 - far.v[16].y * (t + 1.0) * 0.5) - d, vec4(1.0, 450.0, 140.0, 42.0), vec4(0.0, 80.0, 35.0, 9.0), scale));
+    }
+    return best;
 }
 
 // How much of the pixel at p is water (x), how far from the shore it is, 0 the pale rim to 1 the deep (y), and the distance to the shore on

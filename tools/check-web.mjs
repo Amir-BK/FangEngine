@@ -20,6 +20,7 @@ const VIEWS = {
   look: 'FANG_VK_LOOK=1',
   survival: `${FAR} FANG_SURVIVAL=1`,
   far: `${FAR} FANG_VK_START=1627130,-262805,12000,297,-8`,
+  coast: `${FAR} FANG_ISLAND=1 FANG_VK_START=0,-420000,100000,180,-24`, // the shore of far.frag: bays, lagoons, the islets
   // on a device that cannot filter float textures: the heights are packed in RGBA8 (the native build is told to do the same)
   packed: `${FAR} FANG_VK_START=1627130,-262805,12000,297,-8 FANG_VK_HEIGHTFMT=rgba8`,
   birds: 'FANG_VK_LOOK=1 FANG_VK_BIRDS=4096', // the one user of compute shaders

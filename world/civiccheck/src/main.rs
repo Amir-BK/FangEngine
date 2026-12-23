@@ -2,10 +2,10 @@
 // On the first seed it finds every kind, in the grid and in the organic towns and out in the country, plans and furnishes it, builds its
 // chunk, and asks for a front door, a flight to every storey and supplies; then how rare the country sites are on four seeds.
 use worldgen::hash::Seed;
-use worldgen::island::{coast_dist, BEACH, DEFAULT_RADIUS};
+use worldgen::island::{coast_dist, islet, BEACH, DEFAULT_RADIUS, ISLETS, ISLET_AIR, ISLET_BASE, ISLET_NONE};
 use worldgen::colour::Look;
 use worldgen::terrain::{Ctx, Cache};
-use worldgen::outposts::{site, WATER};
+use worldgen::outposts::{site, BASE, WATER};
 use worldlib::chunk;
 use worldlib::game::SEEDS;
 use worldlib::gfx::Pal;
@@ -102,10 +102,17 @@ fn density() -> bool {
         // The same seed as the survival game's island: every site stands on dry land, and there are still some of them.
         seed.island = DEFAULT_RADIUS;
         let mut isle = [0; 11];
-        for j in -25..25 {
-            for i in -25..25 {
+        let mut bases = [0; ISLETS]; // on each islet
+        for j in -62..62 {
+            for i in -62..62 {
                 if let Some(s) = site(&seed, &mut cache, i, j) {
                     isle[s.kind as usize] += 1;
+                    for k in 0..ISLETS {
+                        let e = islet(seed.sh, seed.island, k);
+                        if e.kind != ISLET_NONE && s.kind == BASE && ((s.x - e.x) * (s.x - e.x) + (s.y - e.y) * (s.y - e.y)).sqrt() < e.r {
+                            bases[k] += 1;
+                        }
+                    }
                     for c in [(-1.0, -1.0), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)] {
                         if coast_dist(&seed, s.x + s.half * c.0, s.y + s.half * c.1) < BEACH {
                             println!("FAIL a site of kind {} at {} {} reaches the beach", s.kind, s.x, s.y);
@@ -118,6 +125,28 @@ fn density() -> bool {
         println!("{} on the island: {:?}", SEEDS[n], &isle[5..]);
         if isle[5] != 1 || isle[9] < 3 {
             ok = false;
+        }
+        // The small islands: those made for a base have one, and those made for a village have it and its airfield.
+        for k in 0..ISLETS {
+            let e = islet(seed.sh, seed.island, k);
+            if e.kind == ISLET_NONE {
+                continue;
+            }
+            let mut field = false;
+            let mut relaxed = 0;
+            if e.kind == ISLET_AIR {
+                let tx = (e.x / 38400.0).round() as i32;
+                let ty = (e.y / 38400.0).round() as i32;
+                let t = cache.towns.town(&seed, tx, ty);
+                let af = cache.air.get(&seed, &mut cache.towns, &mut cache.lakes, &t);
+                field = t.ok && af.ok;
+                relaxed = af.relaxed;
+            }
+            println!("  islet {} kind {} at {} {} reach {}: bases {}, airfield {} (rules {})", k, e.kind, e.x, e.y, e.r, bases[k], field, relaxed);
+            if (e.kind == ISLET_AIR && !field) || (e.kind >= ISLET_BASE && bases[k] == 0) {
+                println!("FAIL the islet has not what it was made for");
+                ok = false;
+            }
         }
         if all[5] > 3 || all[8] < 2 || all[8] > 20 || all[9] < 5 || all[10] < 3 {
             ok = false;

@@ -140,6 +140,7 @@ pub fn ground_colour(ctx: &Ctx, look: &Look, pal: &Pal, x: f64, y: f64, h: f64, 
         if sd > -worldgen::island::BEACH {
             let jitter = (vnoise2(x / 350.0, y / 350.0, 43) - 0.5) * 260.0;
             let bt = 1.0 - smooth(((-sd + jitter - worldgen::island::BEACH * 0.3) / (worldgen::island::BEACH * 0.7)).max(0.0).min(1.0));
+            let bt = bt * (1.0 - worldgen::island::cliff_share(&ctx.seed, x, y)); // no sand under the cliffs
             c1 = mix3(c1, worldgen::colour::grass_colour(&ctx.seed, x, y, &look.beach), bt);
             if sd > -160.0 {
                 c1 = wet_shore(c1, sd, 140.0, look.wet, vnoise2(x / 90.0, y / 90.0, 40));

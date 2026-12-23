@@ -949,6 +949,19 @@ impl FarBaker {
         let mut mountain = 0usize;
         for i in i0..i1 {
             let x = self.back.ox + ((i as f64) + 0.5) * TEXEL;
+            let mut cd = 1.0e12;
+            if seed.island > 0 {
+                cd = worldgen::island::coast_dist(&seed, x, y);
+                if cd < -4.0 * TEXEL {
+                    // the sea has the shader's colour: sand is enough here, for the blend at the shore
+                    let col = pal.c(mix3(self.look.beach[0], self.look.beach[2], 0.5));
+                    let k = (jj * N + i) * 4;
+                    self.back.color[k] = col.r;
+                    self.back.color[k + 1] = col.g;
+                    self.back.color[k + 2] = col.b;
+                    continue;
+                }
+            }
             let ii = i as i32;
             let jv = jj as i32;
             let h = self.back.texel_height(ii, jv).max(0.0);
@@ -970,9 +983,9 @@ impl FarBaker {
                 c = mountain_colour(c, h, mount, vnoise2(x / 800.0, y / 800.0, 41), 0.5, &self.look);
             }
             if seed.island > 0 {
-                let cd = worldgen::island::coast_dist(&seed, x, y);
                 if cd < worldgen::island::BEACH {
                     let bt = 1.0 - smooth(((cd - worldgen::island::BEACH * 0.3) / (worldgen::island::BEACH * 0.7)).max(0.0).min(1.0));
+                    let bt = bt * (1.0 - worldgen::island::cliff_share(&seed, x, y));
                     c = mix3(c, mix3(self.look.beach[0], self.look.beach[2], 0.5), bt);
                 }
             }
