@@ -274,6 +274,11 @@ impl Window {
         self.closed
     }
 
+    // No gamepad here yet: only the Windows window reads one (pad_win.rs).
+    pub fn pad(&mut self) -> Option<fang::pad::Pad> {
+        None
+    }
+
     // Mouse capture (cursor hidden, relative motion without a button) exists in the Windows window only; here the mouse is look-while-
     // right-button-held as ever (see "Pointer findings" in README.md), so these do nothing.
     pub fn can_capture(&self) -> bool {

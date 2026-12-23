@@ -1,6 +1,6 @@
 // bench.mjs - the height-field benchmark: the same 4M-sample workload (2000 x 2000 samples of the game's altitude + hill layer,
 // checksum of the quantised heights) in the original JavaScript under Node, and in the Rattle (-O3 and dev) and rustc -O builds
-// of examples/worldbench. Each is timed from outside, best of 3 wall-clock runs, and must print the same checksum.
+// of world/worldbench. Each is timed from outside, best of 3 wall-clock runs, and must print the same checksum.
 //   node tools/bench/bench.mjs [--root D:/Repositories/ZombieGame/public] [--runs 3]
 // Build first:  tools/build.sh -O3 with OUT_SUFFIX=-o3, tools/build.sh, tools/build-rustc.sh  (see README).
 // Node runs on Windows and the other three inside WSL, so each side's own start-up cost is measured with an empty command and

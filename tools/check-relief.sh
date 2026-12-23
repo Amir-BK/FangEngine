@@ -1,5 +1,5 @@
 #!/bin/bash
-# The settlement check of the mountain layer (FANG_RELIEF=1), by direct sampling: builds examples/reliefcheck with rustc (-D warnings), and for each of
+# The settlement check of the mountain layer (FANG_RELIEF=1), by direct sampling: builds world/reliefcheck with rustc (-D warnings), and for each of
 # three seeds runs `reliefcheck settle SEED HALF_KM`, which generates the same square of the world with the layer off and on and requires that no
 # kept town, connector road, lake, airfield pad or lot lies where the layer's height is above 0 or closer than the safety distance (600 units, 18 m)
 # to such ground (the distance is found by sampling height_at along 24 rays, not by the estimate the layer itself uses). It prints the share of towns,
