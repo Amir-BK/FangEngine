@@ -204,6 +204,10 @@ impl Game {
             m.real(f.plane.power);
             m.real(f.plane.throttle);
             m.real(f.plane.flaps);
+            m.flag(f.rotor);
+            m.long(f.other.origin.0);
+            m.long(f.other.origin.1);
+            m.vec(f.other.plane.pos);
             out[9] = m.get();
         }
         if let Some(t) = &self.traffic {

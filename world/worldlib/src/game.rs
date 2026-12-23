@@ -538,7 +538,7 @@ impl Game {
         true
     }
 
-    // The console selects what stands on the one aircraft parking spot.
+    // The console's `heli` and `plane`: both aircraft new on the nearest airfield, the figure beside the one asked for.
     pub fn select_aircraft(&mut self, rotor: bool) -> bool {
         let p = self.at();
         let af = match self.world.airfield_near(p.0, p.1) {
@@ -548,7 +548,10 @@ impl Game {
         self.get_out();
         if let Some(f) = self.flight.as_mut() {
             f.set_auto(flight::AUTO_OFF);
-            f.helicopter = if rotor { Some(flightlib::helicopter::mesh()) } else { None };
+            if f.rotor != rotor {
+                f.swap();
+            }
+            f.placed = false; // so that the other one is put back too
         } else {
             return false;
         }
@@ -559,7 +562,7 @@ impl Game {
 
     pub fn in_helicopter(&self) -> bool {
         match &self.flight {
-            Some(f) => f.aboard && f.helicopter.is_some(),
+            Some(f) => f.aboard && f.rotor,
             None => false,
         }
     }
@@ -659,6 +662,7 @@ impl Game {
     // crash). The plane is placed here if this is its airfield and it has not been placed yet.
     fn arrive_at(&mut self, af: Airfield, fresh: bool) {
         let p = af.park_pos();
+        let mut rotor = false;
         let ccx = (p.0 / 1000.0).floor() as i32;
         let ccy = (p.1 / 1000.0).floor() as i32;
         self.world.stream(ccx, ccy, 2, 0);
@@ -667,9 +671,11 @@ impl Game {
                 f.park_fresh(&self.world, &af);
             } else {
                 f.try_place(&mut self.world);
+                f.choose_parked(&af);
             }
+            rotor = f.rotor;
         }
-        let (ax, ay, yaw) = Flight::arrival_at(&af);
+        let (ax, ay, yaw) = Flight::arrival_at(&af, rotor);
         self.ch.place(ax, ay, yaw);
         self.ch.ground(&self.world);
         self.boom = Boom::new(yaw);
@@ -712,12 +718,19 @@ impl Game {
         }
     }
 
-    // The plane as the renderers draw it this frame (None when it is not there to be seen). Call after update().
-    pub fn plane_view(&self) -> Option<PlaneView> {
-        match &self.flight {
-            Some(f) => f.view(&self.world, self.ox, self.oy, (self.cam.x, self.cam.y, self.cam.alt), self.reach),
-            None => None,
+    // The An-2 and the helicopter as the renderers draw them this frame (those that are there to be seen). Call after update().
+    pub fn plane_views(&self) -> Vec<PlaneView> {
+        let mut out: Vec<PlaneView> = Vec::new();
+        if let Some(f) = &self.flight {
+            let cam = (self.cam.x, self.cam.y, self.cam.alt);
+            if let Some(v) = f.view(&self.world, self.ox, self.oy, cam, self.reach) {
+                out.push(v);
+            }
+            if let Some(v) = f.view_other(&self.world, self.ox, self.oy, cam, self.reach) {
+                out.push(v);
+            }
         }
+        out
     }
 
     // FANG_AUTOPILOT: "takeoff" or "circuit" (anything else: off). The first frame goes to the airfield, boards and flies by itself.
@@ -841,6 +854,9 @@ impl Game {
         }
         if self.plane_in_reach() {
             if let Some(f) = self.flight.as_mut() {
+                if f.other_nearer(self.ch.x, self.ch.y) {
+                    f.swap();
+                }
                 f.board();
             }
         }
@@ -861,6 +877,9 @@ impl Game {
         self.go_to_airfield();
         if let Some(f) = self.flight.as_mut() {
             if f.placed {
+                if f.rotor {
+                    f.swap(); // the scripted pilot flies the An-2
+                }
                 if let Some(af) = f.home {
                     f.auto_setup(&af);
                     f.board();
@@ -1477,7 +1496,7 @@ fn flight_hud(f: &Flight, width: i32, height: i32, s: i32, out: &mut Vec<HudText
     x = push_value(out, x, y1, s, round_i32(rd.heading_deg) % 360);
     x = push_label(out, x, y1, s, "G");
     push_value_text(out, x, y1, s, &flight::tenths(rd.g_load));
-    if f.helicopter.is_some() && !f.plane.crashed() {
+    if f.rotor && !f.plane.crashed() {
         let mut x2 = push_label(out, 8 * s, y2, s, "COL");
         if let Some(h) = f.plane.heli {
             x2 = push_value(out, x2, y2, s, round_i32(h.collective * 100.0));

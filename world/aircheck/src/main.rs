@@ -20,7 +20,7 @@ use worldgen::airfield::Airfield;
 use worldgen::hash::Seed;
 use worldgen::relief;
 use worldgen::terrain::{Cache, Ctx};
-use worldlib::flight::{Flight, WorldGround, GU};
+use worldlib::flight::{self, Flight, WorldGround, GU};
 use worldlib::game::Game;
 
 const DT: f32 = 1.0 / 60.0;
@@ -153,6 +153,98 @@ fn world_pos(f: &Flight) -> Vec3 {
     Vec3::new((f.origin.0 + f.plane.pos.x as f64) as f32, f.plane.pos.y, (f.origin.1 + f.plane.pos.z as f64) as f32)
 }
 
+// ---------------------------------------------------------------- the helicopter beside the An-2
+// The other aircraft's place in metres of the world.
+fn other_pos(f: &Flight) -> Vec3 {
+    Vec3::new((f.other.origin.0 + f.other.plane.pos.x as f64) as f32, f.other.plane.pos.y, (f.other.origin.1 + f.other.plane.pos.z as f64) as f32)
+}
+
+// The figure goes beside the cabin of the aircraft parked at `p` (metres of the world) and presses F.
+fn board_at(g: &mut Game, p: Vec3) {
+    g.ch.place(p.x as f64 * GU + 2.0 * GU, p.z as f64 * GU, 0.0);
+    g.update(&input(0));
+    g.update(&input(KEY_F));
+    g.update(&input(0));
+}
+
+fn check_apron(r: &mut Report, k: usize) {
+    let mut g = new_game(k);
+    g.start_at_plane();
+    g.update(&input(0));
+    let af = home(fl(&g));
+    let (an2, heli) = (world_pos(fl(&g)), other_pos(fl(&g)));
+    let spot = flight::spot(&af, true);
+    // nothing stands within the rotor's reach (5.3 m) and a little more
+    let (mut x, mut y) = spot;
+    let mut near = Vec::new();
+    let z = g.world.footing(x, y);
+    let hit = g.world.collide_circle(&mut x, &mut y, 7.0 * GU, z, &mut near);
+    let ok = fl(&g).placed && !fl(&g).rotor && fl(&g).other.rotor && !hit && af.footprint_distance(spot.0, spot.1) == 0.0 && g.plane_views().len() == 2;
+    r.check(&format!("h{}a", k), ok, "an An-2 and a helicopter stand on the apron, both in the picture", &format!("{} m apart, room round the rotor {}", fx(dist2(an2, heli), 1), !hit));
+    // F beside the helicopter takes it, and the An-2 stays; up, down, out, and F beside the An-2 takes that
+    board_at(&mut g, heli);
+    let took = g.in_helicopter() && dist2(other_pos(fl(&g)), an2) < 0.01;
+    for _i in 0..360 {
+        g.update(&input(KEY_THRUST));
+    }
+    let alt = fl(&g).plane.readouts().altitude_agl;
+    g.update(&input(KEY_B));
+    for _i in 0..1500 {
+        g.update(&input(KEY_CTRL));
+        if fl(&g).can_leave() {
+            break;
+        }
+    }
+    g.update(&input(KEY_F));
+    let left = world_pos(fl(&g));
+    let out = !g.aboard() && g.plane_in_reach();
+    board_at(&mut g, an2);
+    let back = g.aboard() && !g.in_helicopter() && dist2(other_pos(fl(&g)), left) < 0.01;
+    r.check(&format!("h{}b", k), took && alt > 10.0 && out && back, "F takes the one it is pressed beside, the other stays where it was left", &format!("helicopter {}, {} m up, out {}, An-2 {}", took, fx(alt, 0), out, back));
+    // running into the one that stands there is a crash, and the fresh one does not stand in it
+    let f = fl_mut(&mut g);
+    let (px, py, _pz) = f.pos_game();
+    let nose = f.plane.att.rotate(Vec3::new(0.0, 0.0, -1.0));
+    let ahead = f.plane.pos + nose * 12.0;
+    f.other.origin = f.origin;
+    f.other.plane.pos = Vec3::new(ahead.x, f.other.plane.pos.y, ahead.z);
+    f.plane.vel = nose * 8.0;
+    for _i in 0..240 {
+        g.update(&input(KEY_THRUST));
+    }
+    let crashed = fl(&g).plane.crashed() && fl(&g).plane.crash_reason().name() == Crash::Obstacle.name();
+    let (qx, qy, _qz) = fl(&g).pos_game();
+    g.update(&input(KEY_F));
+    g.update(&input(0));
+    let f = fl(&g);
+    let apart = dist2(world_pos(f), other_pos(f));
+    r.check(&format!("h{}c", k), crashed && !f.plane.crashed() && !f.aboard && apart > 20.0, "running into it is a crash, and F puts both back clear of each other", &format!("after {} m, then {} m apart", fx(((((qx - px) * (qx - px) + (qy - py) * (qy - py)).sqrt()) / GU) as f32, 1), fx(apart, 1)));
+    // a new seed while aboard the helicopter starts with both again
+    let heli = if f.rotor { world_pos(f) } else { other_pos(f) };
+    board_at(&mut g, heli);
+    let was = g.in_helicopter();
+    g.update(&input(KEY_RESTART));
+    g.update(&input(0));
+    g.start_at_plane();
+    g.update(&input(0));
+    let f = fl(&g);
+    let apart = dist2(world_pos(f), other_pos(f));
+    r.check(&format!("h{}d", k), was && f.placed && !f.aboard && !f.rotor && f.other.rotor && (apart - dist2(an2, heli)).abs() < 2.0, "the next seed has both on its own airfield", &format!("{} m apart", fx(apart, 1)));
+    // the An-2's way to the runway is clear of the helicopter: its half span is 9.1 m, the rotor's radius 5.3 m
+    let mut g = new_game(k);
+    g.set_autopilot("takeoff");
+    let mut least = 1.0e9f32;
+    for _i in 0..6000 {
+        g.update(&input(0));
+        let f = fl(&g);
+        least = least.min(dist2(world_pos(f), other_pos(f)));
+        if f.auto.phase > 1 {
+            break;
+        }
+    }
+    r.check(&format!("h{}e", k), fl(&g).auto.phase > 1 && !fl(&g).plane.crashed() && least > 14.4, "the An-2 taxies out clear of the helicopter", &format!("never nearer than {} m, middle to middle", fx(least, 1)));
+}
+
 // ---------------------------------------------------------------- the plane parked
 fn check_helicopter(r: &mut Report) {
     let mut g = new_game(0);
@@ -198,7 +290,7 @@ fn check_helicopter(r: &mut Report) {
     g.update(&input(KEY_F));
     r.check("heli", !g.aboard() && g.plane_in_reach(), "leaves beside the cabin", "");
     let switched = g.select_aircraft(false);
-    r.check("heli", switched && fl(&g).helicopter.is_none() && g.plane_in_reach(), "switches back to the An-2", "");
+    r.check("heli", switched && !fl(&g).rotor && g.plane_in_reach(), "switches back to the An-2", "");
 }
 
 fn check_parked(r: &mut Report, k: usize) {
@@ -1073,6 +1165,9 @@ fn main() {
         }
     }
     check_helicopter(&mut r);
+    for k in 0..SEEDS {
+        check_apron(&mut r, k);
+    }
     if relief_on() {
         check_seams(&mut r);
     }
