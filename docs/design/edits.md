@@ -28,7 +28,7 @@ place lamp 1310 3390 turn 180
 
 - Places are game units as the console's `where` and `tp` have them: x east, y south, 1000 to a chunk, 0.03 m each.
 - `turn` is in degrees, 0 facing east, 90 south. For a lamp it is where the arm points.
-- `world SEED grid|organic` says which world the places belong to. In any other (Enter, T) the edits do nothing, and they are back when that world is.
+- `world SEED grid|organic` says which world the places belong to; the game's towns are `organic` (a file for `grid` only applies to a recorded session of the time when towns were a choice). In any other seed (Enter) the edits do nothing, and they are back when that world is.
   A seed the game does not have is an error; a file for another world than the one the program starts in is a line on stderr that names both.
 - At most 4000 edits. A number that is not finite, or beyond 1e8, is an error.
 

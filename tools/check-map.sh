@@ -57,7 +57,7 @@ if [ -f $WIN ]; then
       timeout 60 ./$WIN --window > build/map/window.log 2>&1; echo "survhud: exit $?" >> build/map/window.log
     tr -d '\r' < build/map/window.log | grep "survhud:" > build/map/window.txt; } &
 fi
-# the five zooms, each with everything on it but the runways (the nearest: those too), and the organic towns; the three widest on the
+# the five zooms, each with everything on it but the runways (the nearest: those too); the three widest on the
 # endless continent, where there is most to draw; the island whole, and its shore from near
 S="FANG_RELIEF=1 $NEAR"
 run zoom0 carry "[[5,0],$m,$more,[60,0]]" $S
@@ -68,7 +68,6 @@ run zoom3 low,carry "[[5,0],$m,$less,$less,[140,0]]" $S FANG_ISLAND=0
 run zoom4 carry "[[5,0],$m,$less,$less,$less,[140,0]]" $S FANG_ISLAND=0
 run island carry "[[5,0],$m,$less,$less,[140,0]]" $S
 run coast carry "[[5,0],$m,$more,[60,0]]" $S "FANG_CMD=tp coast"
-run organic carry "[[5,0],$m,$more,[90,0]]" $S FANG_ORGANIC=1
 wait
 
 expect keys "map open true zoom 1" "M opens it"
@@ -106,5 +105,4 @@ if [ -f $WIN ]; then
 else
   echo "SKIP  window: no $WIN (bash tools/wsl.sh tools/build-vk-win.sh)"
 fi
-last organic "on show true" "so is a map of organic towns"
 exit $failed

@@ -97,12 +97,6 @@ fn main() {
     if let Some(n) = env_count("FANG_TRAFFIC") {
         game.set_traffic(n);
     }
-    // FANG_ORGANIC=1: start with organic towns (key T switches them on and off while running)
-    if let Ok(v) = std::env::var("FANG_ORGANIC") {
-        if v.trim() == "1" {
-            game.start_organic();
-        }
-    }
     // FANG_EDITS=FILE: hand-made changes on top of the seed (docs/design/edits.md), after the town layout is chosen
     worldlib::editfile::from_env(&mut game, "world");
     // FANG_ROADS=1: the island's roads, and with them its rivers, organic towns and sites; FANG_RIVERS=1: its rivers alone. Made now, while the

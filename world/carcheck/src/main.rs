@@ -176,8 +176,8 @@ fn new_game(organic: bool, rich: bool) -> Game {
         g.world.set_rich(true);
     }
     g.enable_cars();
-    if organic {
-        g.start_organic();
+    if !organic {
+        g.start_grid_towns();
     }
     g
 }
