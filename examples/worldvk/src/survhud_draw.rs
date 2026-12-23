@@ -42,6 +42,7 @@ impl SurvHud {
             clock(gpu, s, &l);
             crate_line(gpu, game, s, &l);
             self.line(gpu, &l);
+            self.killed(gpu, &l);
             return;
         }
         self.edges(gpu, game, s, &l);
@@ -79,7 +80,7 @@ impl SurvHud {
             let y = base - (78.0 * l.u) as i32;
             let gone = s.door_left <= 0.0;
             let red = s.door_left < 0.35;
-            word(gpu, &l, l.w / 2, y - 10 * l.text, if gone { "the door is down" } else { "the door holds" }, if red { RED } else { WHITE }, 1.0);
+            word(gpu, &l, l.w / 2, y - 10 * l.text, if gone { "a door is down" } else { "the door holds" }, if red { RED } else { WHITE }, 1.0);
             strip(gpu, &l, y, s.door_left, if red { RED } else { WHITE });
         }
         if self.keys_left > 0.0 {
@@ -157,6 +158,22 @@ impl SurvHud {
             gpu.hud_panel(t.x - 1, t.y - 1, t.w + 2, t.h + 2, BLACK, 0.35);
             gpu.hud_panel(t.x, t.y, t.w, t.h, WHITE, alpha);
         }
+        self.killed(gpu, l);
+        if self.hit > 0.0 {
+            let a = (self.hit / HIT * 2.0).min(1.0);
+            let dot = thick;
+            for k in 2..5 {
+                let d = k * dot;
+                gpu.hud_panel(cx - d - dot / 2, cy - d - dot / 2, dot, dot, WHITE, a);
+                gpu.hud_panel(cx + d - dot / 2, cy - d - dot / 2, dot, dot, WHITE, a);
+                gpu.hud_panel(cx - d - dot / 2, cy + d - dot / 2, dot, dot, WHITE, a);
+                gpu.hud_panel(cx + d - dot / 2, cy + d - dot / 2, dot, dot, WHITE, a);
+            }
+        }
+    }
+
+    fn killed(&self, gpu: &mut Gpu, l: &Layout) {
+        let (cx, cy) = (l.w / 2, l.h / 2);
         if self.kill > 0.0 {
             // under the cross-hair: what the last kill was, and how many one after the other
             let a = (self.kill * 2.0).min(1.0);
@@ -167,17 +184,6 @@ impl SurvHud {
                 let big = size(24.0 * l.u).max(l.text + 1);
                 let n = format!("{} in a row", self.streak);
                 gpu.hud_label(cx - gpu.hud_label_width(big, &n) / 2, y + 11 * l.text, big, RED, a, &n);
-            }
-        }
-        if self.hit > 0.0 {
-            let a = (self.hit / HIT * 2.0).min(1.0);
-            let dot = thick;
-            for k in 2..5 {
-                let d = k * dot;
-                gpu.hud_panel(cx - d - dot / 2, cy - d - dot / 2, dot, dot, WHITE, a);
-                gpu.hud_panel(cx + d - dot / 2, cy - d - dot / 2, dot, dot, WHITE, a);
-                gpu.hud_panel(cx - d - dot / 2, cy + d - dot / 2, dot, dot, WHITE, a);
-                gpu.hud_panel(cx + d - dot / 2, cy + d - dot / 2, dot, dot, WHITE, a);
             }
         }
     }
@@ -344,6 +350,9 @@ fn does(st: Stack) -> String {
     }
     if d.kind == Kind::Ammo {
         return "Ammunition".to_string();
+    }
+    if st.item == item::CLOTH || st.item == item::DIRTY_CLOTHES {
+        return "Stops bleeding, for want of a bandage".to_string();
     }
     if d.kind == Kind::Material {
         return "Nothing to do with it yet".to_string();

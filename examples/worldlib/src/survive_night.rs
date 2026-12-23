@@ -281,6 +281,7 @@ impl Survival {
         let mut drink = false;
         let mut armed = false;
         let mut bandage = false;
+        let mut rag = false;
         for i in 0..self.bag.slots.len() {
             if let Some(stack) = self.bag.slot(i) {
                 let what = item::def(stack.item);
@@ -288,10 +289,14 @@ impl Survival {
                 drink = drink || what.kind == Kind::Drink;
                 armed = armed || what.weapon != weapon::FISTS;
                 bandage = bandage || what.stops_bleeding;
+                rag = rag || self.rag(i);
             }
         }
         if self.needs.bleeding > 0 && bandage {
             return "Bleeding: use a bandage".to_string();
+        }
+        if rag {
+            return "Bleeding: bind it with the clothes in your bag".to_string();
         }
         if self.clock.is_night() {
             let mut line = "Hold out until dawn, ".to_string();

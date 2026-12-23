@@ -200,7 +200,7 @@ fn things(s: &Survival) -> Option<usize> {
 pub fn use_of(s: &Survival, i: usize) -> Option<Action> {
     let st = s.bag.slot(i)?;
     let k = item::def(st.item).kind;
-    if k == Kind::Food || k == Kind::Drink || k == Kind::Heal {
+    if k == Kind::Food || k == Kind::Drink || k == Kind::Heal || s.rag(i) {
         Some(Action::Use(i))
     } else {
         Some(Action::Hold(i))

@@ -418,6 +418,9 @@ impl Survival {
         }
         for n in 0..HOTBAR_KEYS.len() {
             if pressed & HOTBAR_KEYS[n] != 0 {
+                if self.bag.hotbar(n).map(|i| self.bind_with(i)) == Some(true) {
+                    continue;
+                }
                 let held = match self.bag.hotbar(n) {
                     Some(i) => self.bag.slot(i),
                     None => None,
@@ -429,6 +432,30 @@ impl Survival {
                 }
             }
         }
+    }
+
+    // Is pocket `i` cloth or clothes, and the player bleeding? Then a strip of it will do for a bandage. Ours: the rules' table of items
+    // has no use for them.
+    pub fn rag(&self, i: usize) -> bool {
+        match self.bag.slot(i) {
+            Some(s) => self.needs.bleeding > 0 && (s.item == item::CLOTH || s.item == item::DIRTY_CLOTHES),
+            None => false,
+        }
+    }
+
+    // It stops the bleeding and mends nothing.
+    fn bind_with(&mut self, i: usize) -> bool {
+        if !self.rag(i) {
+            return false;
+        }
+        if let Some(s) = self.bag.slot(i) {
+            self.bag.slots[i] = if s.count <= 1 { None } else { Some(Stack { item: s.item, count: s.count - 1 }) };
+        }
+        self.needs.bleeding = 0;
+        self.needs.bleed_tick = 0.0;
+        self.needs.bleed_left = 0.0;
+        self.used(item::BANDAGE);
+        true
     }
 
     fn used(&mut self, what: item::ItemId) {
@@ -454,6 +481,9 @@ impl Survival {
             match a {
                 Action::Select(i) => self.selected = i,
                 Action::Use(i) => {
+                    if self.bind_with(i) {
+                        continue;
+                    }
                     if let Some(s) = self.bag.slot(i) {
                         if self.bag.use_slot(i, &mut self.needs) != Consumed::Nothing {
                             self.used(s.item);

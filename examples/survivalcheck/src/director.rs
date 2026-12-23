@@ -81,6 +81,24 @@ pub fn run(c: &mut Check) {
     println!("      a late one: {} after {:.1} s", late.count, late.after);
     c.line(late.after > 0.0 && late.count >= 4 && late.count <= 7, "a late one is of up to seven");
 
+    // a driver gets a crowd, farther off and out of sight, on the side the camera looks to
+    let mut g = new_game();
+    survival_mut(&mut g).director.on = true;
+    survival_mut(&mut g).drops.wait = 1.0e9;
+    let (x, y) = (g.ch.x, g.ch.y);
+    if let Some(cars) = g.cars.as_mut() {
+        cars.put_driven(&g.world, x, y, 0.0, 0, 0);
+    }
+    let crowd = wait(&mut g, 40.0);
+    let mut before = 0;
+    for z in &survival(&g).foes.list {
+        let (dx, dy) = (z.x - g.ch.x, z.y - g.ch.y);
+        let ahead = -dx * (fang::math::sin(g.cam.yaw) as f64) - dy * (fang::math::cos(g.cam.yaw) as f64);
+        before += if !z.resident && ahead > 0.0 { 1 } else { 0 };
+    }
+    println!("      a driver's: {} after {:.1} s, {} away, {} of them ahead, in view {}", crowd.count, crowd.after, crowd.near as u32, before, crowd.in_view);
+    c.line(crowd.after > 0.0 && crowd.count >= 5 && crowd.near > 900.0 && !crowd.in_view && before * 2 > crowd.count, "a driver meets a crowd that comes from ahead");
+
     // a cry carries to one that has not seen the player
     let mut g = new_game();
     for _f in 0..60 {
