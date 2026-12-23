@@ -18,7 +18,7 @@ pub const BROAD: usize = OAK; // the old name, until the files that use it are c
 pub const SPECIES: usize = 6;
 pub const VARIANTS: usize = 3; // of each species
 pub const CROWN_R: [f64; SPECIES] = [0.19, 0.36, 0.18, 0.19, 0.18, 0.18]; // the crown's radius as a share of the height
-pub const CROWN_BASE: [f64; SPECIES] = [0.55, 0.28, 0.08, 0.32, 0.25, 0.48]; // where the crown begins, likewise
+pub const CROWN_BASE: [f64; SPECIES] = [0.55, 0.28, 0.08, 0.38, 0.25, 0.58]; // where the crown begins, likewise
 pub const TRUNK_R: [f64; SPECIES] = [0.013, 0.022, 0.014, 0.011, 0.013, 0.012]; // the trunk's radius at breast height, likewise
 pub const LEAF_REACH: f32 = 0.06; // the farthest a corner of a blade is from the blade's root
 pub const BARKS: usize = 3; // levels of detail of the bark
@@ -30,18 +30,18 @@ pub const FAR: [[[f32; 2]; RINGS]; SPECIES] = [
     [[0.60, 0.106], [0.70, 0.112], [0.82, 0.169], [0.92, 0.122]],
     [[0.35, 0.291], [0.50, 0.330], [0.68, 0.308], [0.86, 0.238]],
     [[0.14, 0.162], [0.34, 0.153], [0.56, 0.119], [0.78, 0.078]],
-    [[0.40, 0.202], [0.54, 0.183], [0.70, 0.157], [0.86, 0.117]],
+    [[0.45, 0.157], [0.58, 0.181], [0.72, 0.170], [0.87, 0.127]],
     [[0.31, 0.160], [0.48, 0.167], [0.66, 0.125], [0.84, 0.082]],
-    [[0.54, 0.101], [0.66, 0.168], [0.78, 0.151], [0.90, 0.114]],
+    [[0.64, 0.127], [0.73, 0.145], [0.83, 0.157], [0.92, 0.126]],
 ];
 // The mean shade of the blades round each of those rings (color[3] / 200), of the outer half of the crown.
 pub const FAR_SHADE: [[f32; RINGS]; SPECIES] = [
     [0.79, 0.88, 0.92, 0.98],
     [0.79, 0.78, 0.80, 0.91],
     [0.71, 0.79, 0.84, 0.87],
-    [0.81, 0.79, 0.82, 0.91],
+    [0.79, 0.80, 0.85, 0.93],
     [0.77, 0.76, 0.79, 0.89],
-    [0.78, 0.82, 0.83, 0.91],
+    [0.80, 0.78, 0.84, 0.93],
 ];
 
 const BREAST: f32 = 0.075; // breast height as a share of the height: 1.3 m of 17 m
@@ -233,6 +233,7 @@ struct Leader {
     lumps: f32,
     skirt: f32,
     point: f32,
+    foot: f32,       // how long the lowest limbs and their twigs are, as a share of what the outline gives: below 1 the crown is an egg
     kids: usize,     // twigs on a limb
     from: f32,       // the share of a limb's length where its first twig may be
     kid_len: f32,
@@ -244,19 +245,19 @@ struct Leader {
 
 fn leader(species: usize, variant: usize) -> Leader {
     // silver birch: steep thin limbs, long fine hanging twigs, a light narrow egg
-    let birch = Leader { lead: 0.95, taper: 0.88, fork: 0.40, limbs: 14, low: 0.95, high: 0.44, gnarl: 0.07, lift: 0.006,
-        wide: 0.40, boxy: 0.25,
-        lumps: 0.14, skirt: 0.40, point: 0.35, kids: 6, from: 0.48, kid_len: 0.135, kid_angle: 1.10, kid_force: -0.034, places: 10,
+    let birch = Leader { lead: 0.95, taper: 0.88, fork: 0.32, limbs: 16, low: 0.82, high: 0.46, gnarl: 0.07, lift: 0.006,
+        wide: 0.34, boxy: 0.25,
+        lumps: 0.14, skirt: 0.40, point: 0.60, foot: 0.56, kids: 6, from: 0.48, kid_len: 0.135, kid_angle: 1.10, kid_force: -0.034, places: 10,
         leaves: Foliage { blades: 5400, size: 0.0232, ratio: 0.62, clump: 0.0045, hang: 1.50 } };
     // black alder: many short level limbs, leaves close along them
     let alder = Leader { lead: 0.97, taper: 0.90, fork: 0.27, limbs: 36, low: 1.58, high: 1.08, gnarl: 0.05, lift: 0.006,
         wide: 0.22, boxy: 0.35,
-        lumps: 0.09, skirt: 0.75, point: 0.65, kids: 4, from: 0.18, kid_len: 0.052, kid_angle: 1.00, kid_force: 0.006, places: 5,
+        lumps: 0.09, skirt: 0.75, point: 0.65, foot: 1.0, kids: 4, from: 0.18, kid_len: 0.052, kid_angle: 1.00, kid_force: 0.006, places: 5,
         leaves: Foliage { blades: 8300, size: 0.028, ratio: 0.82, clump: 0.013, hang: 0.20 } };
     // aspen: a few rising limbs high on the trunk, round leaves in loose bunches towards their ends
-    let aspen = Leader { lead: 0.92, taper: 0.72, fork: 0.58, limbs: 12, low: 1.30, high: 0.55, gnarl: 0.12, lift: 0.012,
+    let aspen = Leader { lead: 0.92, taper: 0.72, fork: 0.58, limbs: 12, low: 1.02, high: 0.55, gnarl: 0.12, lift: 0.012,
         wide: 0.54, boxy: 0.45,
-        lumps: 0.16, skirt: 0.28, point: 0.0, kids: 4, from: 0.45, kid_len: 0.060, kid_angle: 0.95, kid_force: 0.004, places: 4,
+        lumps: 0.16, skirt: 0.28, point: 0.0, foot: 0.60, kids: 4, from: 0.36, kid_len: 0.060, kid_angle: 0.95, kid_force: 0.004, places: 4,
         leaves: Foliage { blades: 5400, size: 0.0255, ratio: 0.93, clump: 0.0125, hang: 0.45 } };
     let mut v = if species == BIRCH { birch } else if species == ALDER { alder } else { aspen };
     // the variants: the second one slimmer and looser, the third one fuller and lower
@@ -764,7 +765,9 @@ fn leader_skeleton(rng: &mut Rng, v: &Leader, species: usize) -> Skeleton {
         turn += 2.39996 + 0.5 * rng.sym();
         let angle = v.low + (v.high - v.low) * k + 0.14 * rng.sym();
         let d = child_dir(Sec { p: at.p, d: up, u: Vec3::new(1.0, 0.0, 0.0), r: at.r }, turn, angle);
-        let len = (outline.reach(at.p, d) * rng.range(0.72, 0.95)).max(0.025);
+        // short at the crown's foot, full from about the middle of the trunk's leafy part
+        let room = v.foot + (1.0 - v.foot) * (k / 0.4).min(1.0);
+        let len = (outline.reach(at.p, d) * rng.range(0.72, 0.95) * room).max(0.025);
         let g = Growth { sections: 6, taper: 0.75, gnarl: v.gnarl, twist: 0.0, force: v.lift };
         let limb = grow(rng, at.p, d, len, (at.r * 0.56).max(0.0016), g);
         let mass = sk.masses.len();
@@ -775,7 +778,7 @@ fn leader_skeleton(rng: &mut Rng, v: &Leader, species: usize) -> Skeleton {
             let from = along(&limb, t);
             round += 2.39996 + 0.6 * rng.sym();
             let d = child_dir(from, round, v.kid_angle + 0.25 * rng.sym());
-            let mut l = v.kid_len * rng.range(0.55, 1.20);
+            let mut l = v.kid_len * rng.range(0.55, 1.20) * room;
             if hanging {
                 // no hanging twig reaches down past the crown's foot
                 l = l.min((from.p.y - base) * 1.1).max(0.012);
