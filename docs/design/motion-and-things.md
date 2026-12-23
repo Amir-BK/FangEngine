@@ -56,3 +56,15 @@ each frame, the state in a book by house and `piece_key` that outlives the chunk
 
 - Old tapes and reports of survival no longer replay after these changes. That is accepted.
 - With `FANG_SURVIVAL` off and the richer look off every frame is as before (`check-frames.sh`), and the hashes in `check-all.sh` stay.
+
+## As built: slice 1 (zombies)
+
+`worldlib/src/zombie_pose.rs` makes every pose of the richer look from an `Anim` (a few numbers: gait phase, how fast it comes on, the blow's cock and strike, where the head looks, the last hit, the idle clock). No clip for the legs: each foot is put where a gait says (limp, dragged foot, uneven stances) and the leg reaches for it, so a planted foot does not slide; the gait's phase is the distance walked. Three gaits (stroll, shamble, a feral's run), three characters by id (bad leg, hanging arm, head to one side). Standing: sway, weight shift, shuffled step, slow look round, twitch, slump.
+
+- **Near** (survival only): the 24 nearest within 900 units get bones of their own at the end of each step (`Foes::pose_near`), followed at a limited rate per bone (legs 24, trunk 10, arms 14, a blow and a hit 36 rad/s), which is what stops any snap; a ragdoll starts from them and gets up to them. One that has bones keeps them 150 units longer. A newcomer starts from the shared pose it was drawn with.
+- **Far:** 242 shared poses (12 stroll, 20 shamble, 16 run, 24 standing, 12 attack and 1 flinch per character; 3 dead), the same function at set values. The onslaught uses these too.
+- **Without the richer look** nothing changed: the old 71 poses, the same pictures. The software renderer draws shared poses only.
+- **On purpose:** `senses.rs` IDLE 1.5 to 4 s, WANDER 3 to 7 s (was 3 to 7, 1.5 to 3).
+- **Differs by the look:** a ragdoll starts from what was shown, so where a body comes to lie can differ between the look on and off (as did the figure it started from). Tapes record the look, so they replay.
+- **Cost** (WSL, 60 zombies close by, 24 of them posed and in view): skinning +0.6 ms a frame, the survival step +0.05 ms. The pose buffer grew from 214 to 588 regions of 110 KB: 24 to 65 MB.
+- **Checks** (`survivalcheck`): no bone turns past its limit through stroll, notice, chase, attack, hits and back (most 0.6 rad in a step, the claws); head or hands move at least 5 units in every 2 s of standing; planted feet slide under 0.2 units a second at 18, 71 and 147.

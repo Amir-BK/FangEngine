@@ -864,6 +864,7 @@ impl Scene {
             // its zombies go down the onslaught's drawing path
             let cull = CullView::new(&self.camera, (gpu.width() as f32) / (gpu.height() as f32));
             s.figures(&mut self.figs);
+            game.onslaught.set_own(s.own_poses()); // the richer look: the near zombies' own bones
             game.onslaught.prepare_figures(&self.figs, s.dolls(), s.tracers(), game.ox, game.oy, &cull, game.reach - 2.0);
         }
         if self.far_on && !self.again {

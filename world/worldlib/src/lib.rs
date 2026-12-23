@@ -79,3 +79,4 @@ pub mod traffic;
 pub mod weather_sounds;
 pub mod world;
 pub mod worldmap;
+pub mod zombie_pose; // how the richer look's zombies hold themselves

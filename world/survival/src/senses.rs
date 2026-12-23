@@ -14,10 +14,11 @@ pub const WANDER_SPEED: f64 = 18.0;
 pub const INVESTIGATE_NOISE: f64 = 5.0; // seconds it goes towards a noise ...
 pub const INVESTIGATE_SIGHT: f64 = 3.0; // ... and towards where the player was last seen
 pub const HUNT_LINGER: f64 = 1.0; // and towards where it last was, once a hunt has run out
-pub const IDLE_MIN: f64 = 3.0; // it stands this long, or up to IDLE_SPREAD longer,
-pub const IDLE_SPREAD: f64 = 4.0;
-pub const WANDER_MIN: f64 = 1.5; // and strolls this long, or up to WANDER_SPREAD longer
-pub const WANDER_SPREAD: f64 = 1.5;
+// On purpose unlike the original (3 to 7 standing, 1.5 to 3 strolling): the undisturbed stroll more than they stand.
+pub const IDLE_MIN: f64 = 1.5; // it stands this long, or up to IDLE_SPREAD longer,
+pub const IDLE_SPREAD: f64 = 2.5;
+pub const WANDER_MIN: f64 = 3.0; // and strolls this long, or up to WANDER_SPREAD longer
+pub const WANDER_SPREAD: f64 = 4.0;
 pub const ARRIVED: f64 = 10.0; // this near what it went to look at, it is there
 
 // noises: how far they carry, game units
