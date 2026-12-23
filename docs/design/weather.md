@@ -74,7 +74,7 @@ porch or a tree gives no shelter; there is no fog spell, as the original has non
 
 - **What was wrong.** Drops had their place in the world and the streaks showed their way as the camera sees it. That is right, and looks wrong: a drop falls at 9 m/s and a flake at
   1.3, so to somebody who runs (5.5 m/s) or drives all of it comes straight at the eye. Now the air goes along with the camera, but for `own_way`: the camera's own speed counts in full
-  up to about 1 m/s (snow 0.15) and by its logarithm beyond. Running leans the rain by about 12 degrees, flight at 60 m/s by about 25. The speed is eased, so a turn of a camera behind the figure does not whip the rain about.
+  up to about 1 m/s (snow 0.3) and by its logarithm beyond. Running leans the rain by about 12 degrees, flight at 60 m/s by about 25. The speed is eased, so a turn of a camera behind the figure does not whip the rain about.
 - **Rain comes in sheets** (`sheet`): the share of drops that fall at a place follows a pattern that the wind carries over the land.
 - **The wind in what grows** (`shaders/wind.glsl`, `Gpu::look_wind`). One float carries direction and strength, as the 128 bytes of push constants were full but for that one. The way the wind has come is summed on the
   CPU and taken off the plants' places, so gusts travel with it and nothing jumps when it turns or grows. Without weather the float is 0 and a branch keeps the old small sway: pictures without `FANG_WEATHER` were the same to the byte.

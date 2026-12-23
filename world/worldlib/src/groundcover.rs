@@ -498,7 +498,8 @@ pub fn cover(seed: &Seed, pal: &Pal, ch: &Chunk, organic: bool, out: &mut Vec<Pl
             let clump = vnoise2(x / 130.0, y / 130.0, 72);
             let tall = vnoise2(x / 240.0, y / 240.0, 73);
             let patch = vnoise2(x / 290.0, y / 290.0, 74);
-            if !(seed.island > 0 && worldgen::island::coast_dist(seed, x, y) < worldgen::island::BEACH * 0.65) && !wet && !dry && lush > 0.0 && house > 22.0 {
+            if !(seed.island > 0 && worldgen::island::coast_dist(seed, x, y) < worldgen::island::BEACH * 0.65) && !wet && !dry && lush > 0.0 && house > 42.0 {
+                // (a patch may lie 33 from its spot and reach 7 beyond that: none comes through a wall)
                 // the turf between the tufts: dense in the open, mown on a lawn, thin under trees and where the ground is bare
                 let much = lush * if house < 380.0 { 0.95 } else if under { 0.34 } else { 0.55 + 0.45 * (clump * 1.6).min(1.0) };
                 let high = if house < 380.0 { 3.6 } else if under { 5.0 } else { 5.0 + 4.5 * tall + 2.0 * clump };
