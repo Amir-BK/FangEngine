@@ -231,7 +231,7 @@ void main() {
         float need = gap + 0.1;
         float over = eye.y - ground;
         float k = max(1.0 - need / max(over, 0.001), 0.85); // an eye below the floor pulls the most, so there is no jump
-        // Inside the chunk view's square (the chunks -rr to rr from the camera's) the far pass writes no depth, and what the chunks draw there
+        // Inside the chunk view's square (the chunks -rr to rr from the camera's) the far pass writes only the depth of its edge, and what the chunks draw there
         // must stay in front of a house beyond it: a vertex is pulled no nearer than where the ray to it leaves the square (not at all
         // inside), and keeps a little of its distance past that, so that the stand-ins there keep their order.
         // A house whose middle is in that square stands in for a chunk that is still missing: the stand-in trees round it are on the far

@@ -80,6 +80,7 @@ What you run depends on the compiler that built it:
 - **A survival game** ([Survival](#survival)): search houses by day and hold out by night, with food, water, a bag, guns,
   doors that zombies beat down, sneaking, packs that call each other, public buildings to search, town squares, a 90 m sword memorial, and a map. It plays on an
   island with beaches, cliffs and an ocean.
+- **Dress the character:** clothes, hair, a hat and a backpack, from the settings menu or the console (`outfit`, `pack`, `hat`).
 - **Sound without recordings:** motors, tyres, steps, weather, guns and voices are synthesised from short text files in `sounds/`,
   each heard from where it is ([docs/design/audio.md](docs/design/audio.md)).
 - **A world that can be edited:** trees, things and houses are taken away or placed on top of the seed, from a file, in the
@@ -437,7 +438,8 @@ biplane stands on the apron: walk up, press `F` to board, and fly.
   lots as the chunks hold them, airfields excepted), and a full-screen fragment shader marches
   a ray through that height field for every pixel, with sun shadows cast by the mountains (faded in
   outside the chunk view, where nothing casts them), the chunks' own ground patches near the join, a
-  little fine noise, the same fog as the chunks and a fade into the sky at 42 km. Unless
+  second, finer height map for the mountains within 2.6 km (7.5 m texels, `world/worldlib/src/fardetail.rs`:
+  60 m texels cut up to 19 m off a crest, which grew when its chunks came) with their strata, a little fine noise, the same fog as the chunks and a fade into the sky at 42 km. Unless
   `FANG_VK_SUN` says otherwise, the pass turns the sun down to 27 degrees above the horizon in the
   west-south-west, so that the ranges have a lit and a shaded side and cast shadows (with the pass
   off the light is the usual one). When the camera has moved an eighth of the map's width from its
