@@ -1,5 +1,7 @@
 # Rivers on the island
 
+**Continued in `rolling-land.md`**, which changes the ground and the lakes these courses were laid for; its slices replace the ones below.
+
 What Survival gets. The game's own network (`docs/design/rivers.md`, `rivers*.rs`) stays unused for now: it is made for the endless
 continent, and `rivercheck fit SEED island` says how it sits on the island: 70 to 78 % of its water lies more than 3 m under the land
 (18 to 48 m in the median) and round the start 92 to 100 % of it stands above the land. The island's rivers come from the island's

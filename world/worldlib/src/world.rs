@@ -393,7 +393,9 @@ impl World {
     pub fn set_rivers(&mut self, on: bool) {
         self.rivers = on;
         self.seed.rivers = on;
-        self.cache.ready_isle(&self.seed);
+        self.renew_cache(); // the land, its lakes and where the towns stand differ
+        self.install_edits();
+        self.doors.list.clear();
         self.drop_all();
     }
 

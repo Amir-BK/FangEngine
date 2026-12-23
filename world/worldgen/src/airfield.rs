@@ -885,10 +885,10 @@ fn try_site(job: &mut Job, seed: &Seed, towns: &mut TownCache, lakes: &mut LakeC
     }
     // the uplands: level ground, and none beside the circuit much higher than the strip (asked early: most places in the hills end here)
     if seed.island > 0 && seed.relief {
-        let up = crate::upland::height(seed, af.cx, af.cy);
+        let up = crate::upland::plateau(seed, af.cx, af.cy);
         for e in 0..2 {
             let p = af.world(if e == 0 { HALF_LEN } else { -HALF_LEN }, 0.0);
-            if (crate::upland::height(seed, p.0, p.1) - up).abs() > r.max_range {
+            if (crate::upland::plateau(seed, p.0, p.1) - up).abs() > r.max_range {
                 return NO;
             }
         }
@@ -951,7 +951,8 @@ fn try_site(job: &mut Job, seed: &Seed, towns: &mut TownCache, lakes: &mut LakeC
     }
     af.range = hi - lo;
     af.alt = (hi + lo) * 0.5;
-    if af.range > r.max_range {
+    // (the rolling land is levelled for a strip: up to 6 m cut at one place and filled at another)
+    if af.range > (if seed.rivers { r.max_range.max(400.0) } else { r.max_range }) {
         return NO;
     }
     job.cands.push(Cand { af: af });

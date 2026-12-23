@@ -88,7 +88,7 @@ impl Grid {
     }
 
     // The cells (i0, j0, i1, j1, the last two included) that cover the square of half side w round (x, y).
-    fn cover(&self, x: f64, y: f64, w: f64) -> (usize, usize, usize, usize) {
+    pub fn cover(&self, x: f64, y: f64, w: f64) -> (usize, usize, usize, usize) {
         let m = (self.n / 2) as f64;
         let last = (self.n - 1) as f64;
         let i0 = ((x - w) / CELL + m).floor().max(0.0).min(last) as usize;
@@ -135,12 +135,12 @@ pub fn in_lake(lakes: &Vec<[f64; 3]>, x: f64, y: f64) -> bool {
 }
 
 // The open cells, the lowest first (a binary heap).
-struct Heap {
-    v: Vec<(f32, u32)>,
+pub struct Heap {
+    pub v: Vec<(f32, u32)>,
 }
 
 impl Heap {
-    fn push(&mut self, p: f32, k: u32) {
+    pub fn push(&mut self, p: f32, k: u32) {
         let mut i = self.v.len();
         self.v.push((p, k));
         while i > 0 {
@@ -153,7 +153,7 @@ impl Heap {
         }
     }
 
-    fn pop(&mut self) -> Option<(f32, u32)> {
+    pub fn pop(&mut self) -> Option<(f32, u32)> {
         let n = self.v.len();
         if n == 0 {
             return None;
@@ -195,7 +195,7 @@ fn island_lakes(seed: &Seed, cache: &mut Cache) -> Vec<[f64; 3]> {
 }
 
 // All the dry ground of the island: the start, the towns, the airfields' pads and the sites' squares. `seed.civic` has to be on.
-fn dry_ground(seed: &Seed, cache: &mut Cache) -> Vec<Dry> {
+pub fn dry_ground(seed: &Seed, cache: &mut Cache) -> Vec<Dry> {
     let mut dry: Vec<Dry> = Vec::new();
     dry.push(Dry::circle(0.0, 0.0, SPAWN_DRY));
     let span = (TOWN_REGION as f64) * OMT_F;

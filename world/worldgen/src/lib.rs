@@ -5,6 +5,7 @@
 // All of it is f64/u32 maths with the same operation order as the JavaScript so results agree to the last bit
 // wherever only + - * / and floor are involved.
 pub mod airfield;
+pub mod basins;
 pub mod biome;
 pub mod civic;
 pub mod civicplan;
