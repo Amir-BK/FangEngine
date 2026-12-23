@@ -17,6 +17,7 @@ use worldgen::furnish::Piece;
 
 use crate::character::Boom;
 use crate::character::Character;
+use crate::fingerprint::Mix;
 use crate::furniture::piece_box;
 use crate::housewalk::{self, HouseWalk};
 use crate::shapes::{prism, pt, quad_pts};
@@ -114,6 +115,34 @@ pub struct Loot {
 }
 
 impl Loot {
+    // For Game::fingerprint.
+    pub(crate) fn mix(&self, m: &mut Mix) {
+        for g in self.ground.iter() {
+            m.long(g.x);
+            m.long(g.y);
+            m.long(g.z);
+            m.stack(&g.stack);
+        }
+        if let Some(s) = &self.search {
+            m.long(s.done);
+            m.long(s.need);
+        }
+        if let Some(c) = &self.container {
+            for i in c.items.iter() {
+                m.stack(i);
+            }
+        }
+        m.int(self.seeded.len() as i64);
+        for s in self.stored.iter() {
+            m.int(s.key.hx);
+            m.int(s.key.hy);
+            m.int(s.key.n as i64);
+            for i in s.items.iter() {
+                m.stack(i);
+            }
+        }
+    }
+
     pub fn new() -> Loot {
         Loot { ground: Vec::new(), search: None, container: None, bodies: Vec::new(), stored: Vec::new(), seeded: Vec::new(), started: false, target: None, source: None, pending: Vec::new(), from_x: 0.0, from_y: 0.0, noises: 0, closed: false }
     }

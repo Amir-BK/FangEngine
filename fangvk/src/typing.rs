@@ -4,6 +4,7 @@
 pub const CONSOLE: char = '`'; // the key left of 1, and F1 (where another keyboard has something else there)
 pub const ENTER: char = '\n';
 pub const BACKSPACE: char = '\u{8}';
+pub const REPORT: char = '\u{13}'; // F8: something is to be reported (worldvk's report.rs)
 pub const UP: char = '\u{11}'; // the arrow keys
 pub const DOWN: char = '\u{12}';
 
@@ -32,6 +33,8 @@ pub fn typed(scan: usize, shift: bool) -> Option<char> {
         return Some(ENTER);
     } else if scan == 0x29 || scan == 0x3B {
         return Some(CONSOLE);
+    } else if scan == 0x42 {
+        return Some(REPORT);
     } else {
         return None;
     };

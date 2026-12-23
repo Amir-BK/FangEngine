@@ -1,0 +1,221 @@
+// fingerprint - the game's state as a few numbers, one for each part, to tell whether two runs are still the same run (docs/design/feedback.md:
+// a tape and its replay). From the exact bits of the values that decide what happens next, the dice among them; what is only drawn is
+// left out. A part that is not in the game is 0.
+
+use fang::math::Vec3;
+use survival::bag::Stack;
+
+use crate::game::Game;
+
+pub const PARTS: usize = 14;
+pub const NAMES: [&str; PARTS] = ["player", "needs", "bag", "foes", "fight", "loot", "night", "animals", "cars", "flight", "traffic", "horde", "chunks", "doors"];
+
+// 64-bit FNV-1a taken a word at a time, with a shift so that the high bits come down.
+pub struct Mix {
+    h: u64,
+}
+
+impl Mix {
+    pub fn new() -> Mix {
+        Mix { h: 0xcbf29ce484222325 }
+    }
+    pub fn word(&mut self, v: u64) {
+        let x = (self.h ^ v).wrapping_mul(0x100000001b3);
+        self.h = x ^ (x >> 29);
+    }
+    pub fn int(&mut self, v: i64) {
+        self.word(v as u64);
+    }
+    pub fn flag(&mut self, v: bool) {
+        self.word(if v { 1 } else { 0 });
+    }
+    pub fn long(&mut self, v: f64) {
+        self.word(v.to_bits());
+    }
+    pub fn real(&mut self, v: f32) {
+        self.word(v.to_bits() as u64);
+    }
+    pub fn vec(&mut self, v: Vec3) {
+        self.real(v.x);
+        self.real(v.y);
+        self.real(v.z);
+    }
+    pub fn stack(&mut self, s: &Stack) {
+        self.word(((s.item as u64) << 16) | (s.count as u64));
+    }
+    pub fn get(&self) -> u64 {
+        self.h
+    }
+}
+
+fn player(g: &Game) -> u64 {
+    let mut m = Mix::new();
+    m.long(g.seconds);
+    m.flag(g.char_mode);
+    m.long(g.cam.x);
+    m.long(g.cam.y);
+    m.long(g.cam.alt);
+    m.real(g.cam.yaw);
+    m.real(g.cam.pitch);
+    m.long(g.ch.x);
+    m.long(g.ch.y);
+    m.long(g.ch.z);
+    m.real(g.ch.yaw);
+    m.real(g.ch.speed);
+    m.real(g.ch.aside);
+    m.real(g.boom.yaw);
+    m.real(g.boom.zoom);
+    m.real(g.boom.t);
+    m.real(g.boom.tilt);
+    m.real(g.boom.inside);
+    m.real(g.boom.side);
+    m.real(g.boom.door);
+    m.get()
+}
+
+// The chunks that are loaded, and how they were built. Their content follows from the seed, the edits and that.
+fn chunks(g: &Game) -> u64 {
+    let w = &g.world;
+    let mut m = Mix::new();
+    m.int(w.seed_idx as i64);
+    m.flag(w.organic);
+    m.int(w.radius as i64);
+    m.int(w.edits_stamp as i64);
+    for c in w.slots.iter() {
+        if c.live {
+            m.int(c.cx as i64);
+            m.int(c.cy as i64);
+            m.flag(c.detail);
+            m.flag(c.inner);
+            m.flag(c.stale);
+            m.int(c.ajar as i64);
+            m.int(c.obs.len() as i64);
+        }
+    }
+    m.get()
+}
+
+fn doors(g: &Game) -> u64 {
+    let mut m = Mix::new();
+    for d in g.world.doors.list.iter() {
+        m.long(d.lot_x);
+        m.long(d.lot_y);
+        m.int(d.n as i64);
+        m.flag(d.open);
+        m.long(d.hp);
+    }
+    m.get()
+}
+
+impl Game {
+    // One number a part, in the order of NAMES.
+    pub fn fingerprint(&self) -> [u64; PARTS] {
+        let mut out = [0u64; PARTS];
+        out[0] = player(self);
+        if let Some(s) = &self.survival {
+            let mut m = Mix::new();
+            let n = &s.needs;
+            let v = [n.health, n.food, n.water, n.stamina, n.heal_tick, n.starve_tick, n.bleed_tick, n.bleed_left, n.clock, n.regen_at, n.hurt_at, s.seconds, s.clock.hour];
+            for i in 0..v.len() {
+                m.long(v[i]);
+            }
+            m.int(n.bleeding as i64);
+            m.flag(n.winded);
+            m.flag(s.dead);
+            m.flag(s.sneaking);
+            m.int(s.kills as i64);
+            m.int(s.clock.day as i64);
+            out[1] = m.get();
+
+            let mut m = Mix::new();
+            m.int(s.hand as i64);
+            m.int(s.selected as i64);
+            m.flag(s.bag_open);
+            for p in s.bag.slots.iter() {
+                match p {
+                    Some(k) => m.stack(k),
+                    None => m.word(u64::MAX),
+                }
+            }
+            out[2] = m.get();
+
+            let mut m = Mix::new();
+            s.foes.mix(&mut m);
+            out[3] = m.get();
+
+            let mut m = Mix::new();
+            let f = &s.fight;
+            let v = [f.cooldown, f.reload_left, f.swung, f.shot, f.bloom, f.spread, f.ready];
+            for i in 0..v.len() {
+                m.long(v[i]);
+            }
+            for n in f.loaded.iter() {
+                m.int(*n as i64);
+            }
+            m.int(f.reloading as i64);
+            m.int(f.swings as i64);
+            m.word(f.rng.state as u64);
+            out[4] = m.get();
+
+            let mut m = Mix::new();
+            s.loot.mix(&mut m);
+            out[5] = m.get();
+
+            let mut m = Mix::new();
+            m.int(s.night.nights as i64);
+            m.int(s.night.lived as i64);
+            m.flag(s.night.out);
+            m.int(s.night.pulses as i64);
+            m.int(s.night.waiting as i64);
+            m.word(s.night.rng.state as u64);
+            out[6] = m.get();
+
+            let mut m = Mix::new();
+            for a in s.wildlife.animals.iter() {
+                m.int(a.kind as i64);
+                m.long(a.x);
+                m.long(a.y);
+                m.long(a.z);
+                m.real(a.yaw);
+                m.real(a.speed);
+                m.long(a.alarm);
+            }
+            out[7] = m.get();
+        }
+        if let Some(c) = &self.cars {
+            let mut m = Mix::new();
+            c.mix(&mut m);
+            out[8] = m.get();
+        }
+        if let Some(f) = &self.flight {
+            let mut m = Mix::new();
+            m.flag(f.placed);
+            m.flag(f.settled);
+            m.flag(f.aboard);
+            m.long(f.origin.0);
+            m.long(f.origin.1);
+            m.vec(f.plane.pos);
+            m.vec(f.plane.vel);
+            m.vec(f.plane.omega);
+            m.real(f.plane.att.x);
+            m.real(f.plane.att.y);
+            m.real(f.plane.att.z);
+            m.real(f.plane.att.w);
+            m.real(f.plane.power);
+            m.real(f.plane.throttle);
+            m.real(f.plane.flaps);
+            out[9] = m.get();
+        }
+        if let Some(t) = &self.traffic {
+            let mut m = Mix::new();
+            t.mix(&mut m);
+            out[10] = m.get();
+        }
+        let mut m = Mix::new();
+        self.onslaught.mix(&mut m);
+        out[11] = m.get();
+        out[12] = chunks(self);
+        out[13] = doors(self);
+        out
+    }
+}

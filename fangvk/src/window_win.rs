@@ -352,7 +352,7 @@ fn release_all(s: &mut State) {
     unsafe { ReleaseCapture() };
 }
 
-// What a key press (or its repeat, but for the console's key, which would open and close it) types; the arrows are the extended keys,
+// What a key press (or its repeat, but for the keys that open something: the console's, F8) types; the arrows are the extended keys,
 // not those of the number pad.
 fn type_key(s: &mut State, lparam: LPARAM) {
     let scan = ((lparam >> 16) & 0xFF) as usize;
@@ -371,7 +371,7 @@ fn type_key(s: &mut State, lparam: LPARAM) {
         typing::typed(scan, s.down[VK_LSHIFT] || s.down[VK_RSHIFT])
     };
     if let Some(c) = c {
-        if !(repeat && c == typing::CONSOLE) {
+        if !(repeat && (c == typing::CONSOLE || c == typing::REPORT)) {
             s.typed.push(c);
         }
     }
