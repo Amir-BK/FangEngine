@@ -519,6 +519,8 @@ biplane stands on the apron: walk up, press `F` to board, and fly.
   stand-ins live instead of 390,000, about 400 draw calls for the trees). A full 24 km is 31,800
   tiles: at two a frame and 60 frames a second the horizon takes 4.4 minutes to fill, nearest first
   (12 km: 1.1 minutes); in cruise about 94 tiles a second are wanted of the 120 there are.
+- **Real trees and landmarks beyond the chunks** (the same switch, with the richer look): the branching trees keep their leaves and
+  their shadows to 1.5 km (`FANG_VK_LEAF_KM`), and the sites' statue, towers and walls are drawn to 12 km (`world/worldvk/src/landmarks.rs`; `docs/design/forest.md`).
 - **Distant houses** (the same switch, `FANG_VK_TREES=1` with `FANG_VK_FAR=1`, out to 12 km, or to
   `FANG_VK_TREES_KM` up to 16 if that is set; `FANG_VK_HOUSES=0` leaves them out; `world/worldlib/src/farhouses.rs`, the
   same tile bookkeeping in `world/worldvk/src/trees.rs`, the house mode of

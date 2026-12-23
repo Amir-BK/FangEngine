@@ -60,8 +60,8 @@ const int LAMPGLASS = 29; // the glass of a street lamp or a porch lamp (fang::b
 #define WEATHER 1
 #endif
 
-// How much of the sun reaches the point: the finest shadow map it is inside, nine taps of the hardware's 2 x 2 filter.
-float sun_shadow(vec3 pos, vec3 n, float nl) {
+// How much of the sun reaches the point: the finest shadow map it is inside, nine taps of the hardware's 2 x 2 filter; `outside` beyond them all.
+float sun_shadow(vec3 pos, vec3 n, float nl, float outside) {
     for (int i = 0; i < 4; i++) {
         vec3 p = pos + n * (lk.texel[i] * (1.0 + 2.0 * (1.0 - nl)));
         vec3 s = (lk.cascade[i] * vec4(p, 1.0)).xyz;
@@ -79,9 +79,9 @@ float sun_shadow(vec3 pos, vec3 n, float nl) {
             }
         }
         sum /= 9.0;
-        return i == 3 ? mix(sum, 1.0, smoothstep(0.42, 0.492, m)) : sum;
+        return i == 3 ? mix(sum, outside, smoothstep(0.42, 0.492, m)) : sum;
     }
-    return 1.0;
+    return outside;
 }
 
 // 1 while a pattern of `size` units is several pixels wide, 0 when it is smaller than about two.
@@ -126,7 +126,7 @@ vec3 water(vec3 pos, vec3 w, vec3 view, vec3 l, float pixel) {
     float near = 1.0 - smoothstep(40.0, 200.0, length(v_rel));
     float in_water = depth - near * (3.2 * ragged * ragged + 1.2 * fine);
     float there = smoothstep(-0.3, 0.9 + min(10.0 * pixel, 2.0), in_water);
-    float sun = sun_shadow(pos, vec3(0.0, 1.0, 0.0), clamp(l.y, 0.0, 1.0)) * lk_cloud_shade(w, l);
+    float sun = sun_shadow(pos, vec3(0.0, 1.0, 0.0), clamp(l.y, 0.0, 1.0), 1.0) * lk_cloud_shade(w, l);
     vec3 up = vec3(0.0, 1.0, 0.0);
     vec3 bed = lk_water_bed(p, pixel);
     vec3 dry = bed * (lk_sun(l) * (max(l.y, 0.0) * sun) + lk_ambient(up));
@@ -197,6 +197,7 @@ void main() {
     float through = 0.0; // light that comes through from behind (leaves and blades against the sun)
     float inner = 0.0; // light scattered inside a crown
     float shaded = 1.0; // of the sunlight that the shadow maps let through
+    float outside = 1.0; // the share of the sun beyond their reach
     // along the wall (horizontal) and up it, or across a roof and down its slope
     vec2 flat_n = length(n.xz) > 0.02 ? normalize(n.xz) : vec2(1.0, 0.0);
     float along = dot(w.xz, vec2(-flat_n.y, flat_n.x));
@@ -396,7 +397,9 @@ void main() {
         through = 0.30;
         inner = 0.75;
         // a crown shades itself: the leaves near by do so in the shadow maps, the stand-in's smooth faces have to be told
+        // (so do leaves out of the maps' reach)
         shaded = mat == FARCROWN ? FAR_SUN : 1.0;
+        outside = mat == CROWN ? FAR_SUN : 1.0;
     } else if (mat == WOOD) {
         float k = floor(along / 0.09);
         float f = fract(along / 0.09);
@@ -467,7 +470,7 @@ void main() {
     float diff = clamp((nl + wrap) / (1.0 + wrap), 0.0, 1.0);
     float sun = 0.0;
     if (diff > 0.0) {
-        sun = shaded * sun_shadow(pos, gn, clamp(dot(gn, l), 0.0, 1.0)) * lk_cloud_shade(w, l);
+        sun = shaded * sun_shadow(pos, gn, clamp(dot(gn, l), 0.0, 1.0), outside) * lk_cloud_shade(w, l);
 #ifdef LK_TIME
         sun = nt_sun(sun, w, l, indoor);
 #endif

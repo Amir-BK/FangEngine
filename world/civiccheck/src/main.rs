@@ -5,14 +5,38 @@ use worldgen::hash::Seed;
 use worldgen::island::{coast_dist, islet, BEACH, DEFAULT_RADIUS, ISLETS, ISLET_AIR, ISLET_BASE, ISLET_NONE};
 use worldgen::colour::Look;
 use worldgen::terrain::{Ctx, Cache};
-use worldgen::outposts::{site, BASE, MEMORIAL, WATER};
+use worldgen::outposts::{site, Site, BASE, MEMORIAL, WATCH, WATER};
 use worldlib::chunk;
 use worldlib::game::SEEDS;
 use worldlib::gfx::Pal;
 use worldlib::doors::Doors;
 use worldlib::housewalk::{fits, PlanSlot};
+use worldlib::outposts;
 use worldlib::survive_loot::room_things;
 use worldlib::town::{openable_lots, HouseSpec};
+
+// What the far view draws of a site (outposts::pieces) must be in the site's own chunks, vertex for vertex, and be there at all.
+fn afar(seed: &Seed, cache: &mut Cache, s: &Site) -> bool {
+    let pal = Pal::new();
+    let mut all = 0;
+    let mut lost = 0;
+    let mut top = 0.0f32;
+    let list = outposts::pieces(*s, &pal);
+    for p in list.iter() {
+        let c = chunk::build(seed, cache, &Look::new(), &pal, p.cx, p.cy, false);
+        let mut own: Vec<(u32, u32, u32)> = c.land.positions.iter().map(|v| (v.x.to_bits(), v.y.to_bits(), v.z.to_bits())).collect();
+        own.sort();
+        for v in p.batch.positions.iter() {
+            all += 1;
+            top = top.max(v.y);
+            if own.binary_search(&(v.x.to_bits(), v.y.to_bits(), v.z.to_bits())).is_err() {
+                lost += 1;
+            }
+        }
+    }
+    println!("  from afar: {} chunks, {} vertices, {} not the chunks' own, {:.0} units high", list.len(), all, lost, top * 100.0 - s.z as f32);
+    lost == 0 && (all > 0 || s.kind == WATCH)
+}
 
 // Of 200 houses with this plan, how many hold anything, and how many things there are in all.
 fn supplies(slot: &PlanSlot, civic: u8) -> bool {
@@ -249,6 +273,7 @@ fn main() {
                         if !chunk.obs.iter().any(|o| o.top > s.z + 2700.0) {
                             ok = false;
                         }
+                        ok = afar(&seed, &mut cache, &s) && ok;
                         continue;
                     }
                     if seen[s.kind as usize] {
@@ -256,6 +281,7 @@ fn main() {
                     }
                     seen[s.kind as usize] = true;
                     println!("site {} {} {} {}", s.kind, s.x, s.y, s.z);
+                    ok = afar(&seed, &mut cache, &s) && ok;
                     let mut blocks = Vec::new();
                     s.buildings(&mut blocks);
                     if blocks.is_empty() && s.kind != WATER {

@@ -33,6 +33,7 @@
 // F2 (or `edit` in the console): edit mode, aim and click to place, move and remove things (worldlib's pointer.rs; drawn by pointerdraw.rs).
 // FANG_TRAFFIC=n (off by default): n other aeroplanes in the sky (worldlib's traffic.rs), drawn out to 6.5 km with FANG_VK_FAR=1, else as far as the view; FANG_TRAFFIC_TRACE=n prints
 // each one's state every n frames.
+// FANG_VK_LEAF_KM=k (default 1.5, at most 2.3, 0 for none): so far the branching trees beyond the chunks keep their leaves (trees.rs, groves.rs)
 // FANG_VK_TREES=1 (with FANG_VK_FAR=1; off by default, and then every frame is as before): stand-in trees beyond the chunks, FANG_VK_TREES_KM=k (radius, default 24,
 // at most 32; the houses and roads stay at 12 unless it is set, and go to at most 16) and FANG_VK_TREES_RATE=n (tiles built a frame, default 2); see trees.rs. The same switch brings the stand-in houses of the towns
 // beyond the chunks (FANG_VK_HOUSES=0 leaves them out), and the distant roads: flat strips of road, runway and apron on the far ground (FANG_VK_ROADS=0
@@ -73,7 +74,6 @@ mod daylight; // the time of day (FANG_TIME, FANG_DAY, the period key)
 mod dash; // the instruments of the car and the plane, in the richer look
 mod figures; // the dressed player and crowd of the richer look
 mod groves;
-mod landmarks; // an island's compounds and its memorial, beyond the chunks
 mod map; // the map on M
 mod plants;
 mod pointerdraw; // edit mode: the thing in the hand, the frame round the one aimed at, the words
@@ -90,6 +90,7 @@ mod survhud_icons;
 mod frames;
 mod birds;
 mod trees;
+mod landmarks; // the sites' towers, walls and the memorial, beyond the chunks
 mod settings;
 mod menu;
 
@@ -655,11 +656,11 @@ struct Scene {
     air_placed: bool,     // the host placed an airfield ahead of need this frame: the stand-ins make nothing (trees.rs)
     light: Vec3,          // towards the sun
     cars: cardraw::CarDraw, // FANG_CARS=1: the cars on the GPU
-    landmarks: landmarks::Landmarks,
     figures: figures::Figures,
     range: u8,            // FANG_VK_RANGE: this frame shows distance, 1 in black, 2 in white (0: the usual picture)
     plants: Option<plants::PlantField>, // ground cover and leaf sprays (the richer look), made at the first frame
     groves: Option<groves::Groves>,     // the branching trees (with the richer look, unless FANG_VK_FOREST=0), made at the first frame
+    landmarks: landmarks::Landmarks,
     tree_edge: trees::Edge,             // ... and how far they go before the stand-ins take over
     day: daylight::Daylight,            // the time of day (the richer look)
     weather: weather::Weather,          // what the weather looks like
@@ -732,11 +733,11 @@ impl Scene {
             tree_far: if trees_on { trees::far_plane() } else { 0.0 },
             light: sun_direction(far_on),
             cars: cardraw::CarDraw::new(),
-            landmarks: landmarks::Landmarks::new(),
             figures: figures::Figures::new(),
             range: 0,
             plants: None,
             groves: None,
+            landmarks: landmarks::Landmarks::new(),
             tree_edge: trees::Edge::new(),
             day: daylight::Daylight::new(look_on),
             weather: weather::Weather::new(),
@@ -790,9 +791,6 @@ impl Scene {
     fn upload(&mut self, gpu: &mut Gpu, game: &mut Game) {
         if let Err(e) = self.cars.upload(gpu, game) {
             fail("cannot upload the cars", e);
-        }
-        if let Err(e) = self.landmarks.update(gpu, game) {
-            fail("cannot upload the landmarks", e);
         }
         for i in 0..game.world.slots.len() {
             let s = &game.world.slots[i];
@@ -889,6 +887,7 @@ impl Scene {
             if let (Some(tf), Some(fv)) = (self.trees.as_mut(), self.far.as_ref()) {
                 let edge = if game.world.pal.forest {
                     self.tree_edge.follow(game, self.dt as f32, self.tree_fill);
+                    tf.follow_woods(game, self.dt as f32, self.tree_fill);
                     Some(self.tree_edge)
                 } else {
                     None
@@ -903,6 +902,7 @@ impl Scene {
                 }
                 if let (Some(hf), Some(fv)) = (self.houses.as_mut(), self.far.as_ref()) {
                     hf.update(gpu, game, &fv.baker.front, None, self.tree_fill, &mut may_make);
+                    self.landmarks.update(gpu, game, hf, &fv.baker.front, self.tree_fill);
                 }
             }
             self.split.houses = micros(t);
@@ -972,7 +972,6 @@ impl Scene {
         let t = Instant::now();
         if let Some(fv) = self.far.as_ref() {
             fv.draw(gpu, &self.camera, game, &env);
-            self.landmarks.draw(gpu, game, &fv.baker.front, self.camera.position);
         }
         for dy in -rad..(rad + 1) {
             for dx in -rad..(rad + 1) {
@@ -988,7 +987,7 @@ impl Scene {
         }
         if let Some(g) = self.groves.as_mut() {
             let edge = if self.trees.is_some() { Some(self.tree_edge) } else { None };
-            g.draw(gpu, game, rad, edge);
+            g.draw(gpu, game, rad, edge, self.trees.as_ref());
         }
         self.split.chunks = micros(t);
         let t = Instant::now();
@@ -997,6 +996,8 @@ impl Scene {
         }
         if let Some(hf) = self.houses.as_mut() {
             hf.draw(gpu, game);
+            let ring = hf.ring_number(game);
+            self.landmarks.draw(gpu, game, ring);
         }
         if let Some(rf) = self.roads.as_mut() {
             rf.draw(gpu, game);
