@@ -23,7 +23,7 @@ use worldlib::game::Game;
 use worldlib::sounding::{self, Emitter};
 use worldlib::survive_sounds::{name_of, Once};
 
-const PATCHES: [&str; 12] = ["motor", "tyres", "wind", "gun", "step", "door", "blow", "handling", "voice", "rain", "gale", "thunder"];
+const PATCHES: [&str; 13] = ["motor", "tyres", "wind", "gun", "step", "door", "blow", "handling", "voice", "rain", "gale", "thunder", "oar"];
 #[cfg(not(target_arch = "wasm32"))]
 const SLEEP_MS: u64 = 4;
 

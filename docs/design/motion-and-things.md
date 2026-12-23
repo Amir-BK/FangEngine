@@ -14,8 +14,9 @@ lying in the world. This is the design of the three slices that answer them. `su
 
 ## What there is to work with
 
-- `rigdata.rs` has fourteen clips (CC0): the four loops, crouched standing and walking, and played once (`CLIP_LOOPS` false): `JAB`, `CROSS`, `SWING` (a sword blow, right hand),
-  `HIT_CHEST`, `HIT_HEAD`, `DEATH`, `PICK_UP` (from a table), `INTERACT`. More from the same pack are one line in `tools/rig/export-rig.mjs` (append at the end), but only the lead
+- `rigdata.rs` has eighteen clips (CC0): the four loops, crouched standing and walking, and played once (`CLIP_LOOPS` false): `JAB`, `CROSS`, `SWING` (a sword blow, right hand),
+  `HIT_CHEST`, `HIT_HEAD`, `DEATH`, `PICK_UP` (from a table), `INTERACT`. The last four loop as well and belong to the water and the boats ([water.md](water.md)): `SWIM_IDLE`, `SWIM`,
+  `SIT`, `DRIVE`. More from the same pack are one line in `tools/rig/export-rig.mjs` (append at the end), but only the lead
   generates the file.
 - `Clip::sample_once(seconds)`, `Clip::length_once()`, `Pose::layer(other, mask per bone, weight)`.
 - `EventKind::Opened` for furniture; `PickedUp` and `Door` say where. The player's slice reads them; the loot slice sends them. Neither needs the other's files.

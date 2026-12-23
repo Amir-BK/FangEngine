@@ -10,12 +10,7 @@
 #ifndef LK_SET
 #define LK_SET 1
 #endif
-layout(set = LK_SET, binding = 1) uniform Look {
-    mat4 cascade[4]; // from the renderer's space to the shadow map of each distance: x and y 0 to 1, z the depth
-    vec4 texel;      // the size of one texel of each, renderer units
-    vec4 origin;     // where the renderer's origin is in the world (x, z; repeats every 4096 units); z: the time, seconds
-    vec4 vol;        // the volumetric clouds (clouds.rs): xy from places of this frame to theirs, z their base, w 1 with them on (else 0)
-} lk;
+#include "look_block.glsl"
 // What those clouds do to the light, seen on the plane of their base; one period of their field (clouds.rs, cloud.frag with SHADOW):
 // r how much of the sun they take, g how much of the sky they hide from straight below.
 layout(set = LK_SET, binding = 3) uniform sampler2D u_vol;
@@ -282,6 +277,37 @@ vec3 lk_water_sky(vec3 r, vec3 l, vec3 at) {
 #endif
 }
 
+// ---- the see-through water of the sea (lk.origin.w above 0; docs/design/water.md). Depths and paths are game units (3 cm). ----
+
+const float LK_SEA_Y = -0.015; // the still level of the sea, renderer units
+
+// How much of a light is left after `path` units of water: red goes first, then green.
+vec3 lk_water_through(float path) {
+    return exp(vec3(-0.017, -0.0058, -0.0044) * path);
+}
+
+// What is seen of something `depth` units under the still level: its own light `seen` (linear) after the way down to it and up to
+// the eye (`down` is how steeply one looks), and what the water itself sends on that way, `light` being what falls on the surface.
+vec3 lk_water_under(vec3 seen, float depth, float down, vec3 light) {
+    vec3 through = lk_water_through(depth * (1.0 + 0.8 / max(down, 0.32)));
+    vec3 own = mix(lk_water_albedo(0.0), lk_water_albedo(1.0), smoothstep(10.0, 220.0, depth));
+    return seen * through + own * light * (1.0 - through);
+}
+
+// The share of the sky a water surface mirrors. Unresolved ripples keep a flat lake from being a perfect mirror at a low angle.
+float lk_water_fresnel(vec3 n, vec3 view, float lost) {
+    float c = max(dot(-view, n), 0.0);
+    return 0.03 + (0.90 - 0.30 * lost) * pow(1.0 - c, 5.0);
+}
+
+// The sun's glitter on water, linear light.
+vec3 lk_water_glint(vec3 n, vec3 view, vec3 l, float sun, float lost) {
+    vec3 h = normalize(l - view);
+    float gloss = mix(1500.0, 110.0, lost);
+    float f = 0.02 + 0.98 * pow(1.0 - max(dot(-view, h), 0.0), 5.0);
+    return lk_sun(l) * (sun * f * (gloss + 8.0) * mix(0.016, 0.045, lost) * pow(max(dot(n, h), 0.0), gloss));
+}
+
 // The light of a water surface at `at` seen along `view`: the colour from below, the sky's reflection by the angle, and the sun's
 // glitter. `sun` is how much of the sun reaches it.
 vec3 lk_water_light(vec3 albedo, vec3 n, vec3 view, vec3 l, float sun, vec3 at, float lost) {
@@ -289,15 +315,9 @@ vec3 lk_water_light(vec3 albedo, vec3 n, vec3 view, vec3 l, float sun, vec3 at, 
     vec3 col = albedo * (light * (max(dot(n, l), 0.0) * sun) + lk_ambient(n));
     vec3 r = reflect(view, n);
     r.y = abs(r.y);
-    float c = max(dot(-view, n), 0.0);
-    // unresolved ripples keep a flat lake from being a perfect mirror at a low angle
-    float fresnel = 0.03 + (0.90 - 0.30 * lost) * pow(1.0 - c, 5.0);
-    col = mix(col, lk_water_sky(r, l, at), fresnel);
+    col = mix(col, lk_water_sky(r, l, at), lk_water_fresnel(n, view, lost));
     if (sun > 0.0) {
-        vec3 h = normalize(l - view);
-        float gloss = mix(1500.0, 110.0, lost);
-        float f = 0.02 + 0.98 * pow(1.0 - max(dot(-view, h), 0.0), 5.0);
-        col += light * (sun * f * (gloss + 8.0) * mix(0.016, 0.045, lost) * pow(max(dot(n, h), 0.0), gloss));
+        col += lk_water_glint(n, view, l, sun, lost);
     }
     return col;
 }

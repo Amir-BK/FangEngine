@@ -3,6 +3,7 @@
 // The exit code is not 0 if anything fails. No clock: the same text on every run.
 
 mod balance;
+mod boats;
 mod doors;
 mod edits;
 mod fight;
@@ -14,10 +15,13 @@ mod loot;
 mod needs;
 mod night;
 mod pads;
+mod played;
 mod rivers;
 mod roads;
+mod sea;
 mod sight;
 mod sites;
+mod swim;
 mod wildlife;
 
 // `survivalcheck foes loot`: only those parts (they do not depend on each other).
@@ -52,6 +56,12 @@ fn main() {
     if part("life") { life::run(&mut c); }
     if part("pads") { pads::run(&mut c); }
     if part("rivers") { rivers::run(&mut c); }
+    if part("sea") { sea::run(&mut c); }
+    if part("boats") {
+        boats::run(&mut c);
+        played::run_all(&mut c);
+    }
+    if part("swim") { swim::run(&mut c); }
     if part("roads") { roads::run(&mut c); }
     if c.failures == 0 {
         println!("ALL PASS");
