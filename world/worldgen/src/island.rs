@@ -158,7 +158,9 @@ fn lagoon(sh: u32, x: f64, y: f64, d: f64) -> f64 {
     if w < 0.0 {
         return w * LAGOON_SHALLOW;
     }
-    d.min(w)
+    // Behind the lagoon the distance to the sea takes over again, or it would jump where the stretch begins and the hills with it. (Not in
+    // far.frag: no lagoon reaches this far, and it looks at the shore only.)
+    d.min(w + (d - 14000.0).max(0.0) * 1.2)
 }
 
 // Distance from (0, 0) of the smooth curve the shoreline is made from, in the direction of (x, y).

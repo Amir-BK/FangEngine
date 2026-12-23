@@ -69,6 +69,7 @@ pub const ISLAND_RC_MAX: f64 = 42000.0;
 pub const ISLAND_SLOW: f64 = 200000.0;
 pub const ISLAND_W_LO: f64 = 0.25;
 pub const ISLAND_HMAX: f64 = 22000.0; // ~660 m peaks on the island
+pub const ISLAND_RIDGES: f64 = 2.2; // the ridge octaves are this much shorter than the continent's: its ranges are twice as wide
 pub const ISLAND_AMP_WL: f64 = 110000.0;
 pub const ISLAND_COAST_CLEAR: f64 = 12000.0; // ~360 m inland: mountain height is strictly 0 at coast and beaches
 pub const ISLAND_COAST_RAMP: f64 = 42000.0;
@@ -278,7 +279,7 @@ fn massif_island(seed: &Seed, x: f64, y: f64, cd: f64, l: [f64; 3]) -> f64 {
     let q = 1.0 - l[0] / rc;
     let sq = q.sqrt();
     let amp = AMP_LO + (1.0 - AMP_LO) * vnoise_t(seed.sh, 0x7e21, l[1], l[2], ISLAND_AMP_WL);
-    let r = ridges(seed.sh, l[1], l[2]);
+    let r = ridges(seed.sh, l[1] * ISLAND_RIDGES, l[2] * ISLAND_RIDGES);
     let rr = (rc / ISLAND_RC_MAX).sqrt();
     ISLAND_HMAX * amp * rr * rr.sqrt() * q * sq * sq.sqrt() * (DMIN + (1.0 - DMIN) * r)
 }

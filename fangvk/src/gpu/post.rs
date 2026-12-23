@@ -861,6 +861,11 @@ impl Gpu {
         }
     }
 
+    // How many more vertices this frame's overlay takes with the look on (a rectangle is six): beyond that nothing more is drawn, silently.
+    pub fn hud_room(&self) -> usize {
+        TEXT_MAX_VERTICES - self.post.verts.len().min(TEXT_MAX_VERTICES)
+    }
+
     // hud_rect with the look on.
     pub(super) fn post_rect(&mut self, x: i32, y: i32, w: i32, h: i32, c: Color) {
         if w > 0 && h > 0 {

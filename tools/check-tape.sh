@@ -19,16 +19,20 @@ record() {
 }
 I=8589934592; E=1024; F=65536; ESC=32768; R=262144
 # on foot in a town at night: typed commands, the bag opened with I and closed with Escape (early: a machine under load gives the zombies time), shots, running, a door, a new window size
-FOOT="[[60,0],[4,$I],[30,0,3,2],[4,0,0,0,1],[20,0],[4,$ESC],[30,0],[4,$R],[150,0],[20,0,0,0,2],[4,0,4,0,3],[30,0,4,0,2],[4,0,4,0,3],[30,0,4,0,2],[4,0,0,0,3],[100,36,3,0],[4,$E],[60,4],[6,0,0,0,1,0],[100,37,-2,0],[60,36]]"
+# (before the bag: the map with M, dragged, zoomed, closed with Escape, and opened and closed with M)
+MAP=549755813888
+FOOT="[[60,0],[2,$MAP],[6,0],[6,0,9,4,1],[4,0],[1,0,0,0,0,-1],[4,0],[2,$ESC],[8,0],[2,$MAP],[9,0],[2,$MAP],[4,0],[4,$I],[30,0,3,2],[4,0,0,0,1],[20,0],[4,$ESC],[30,0],[4,$R],[150,0],[20,0,0,0,2],[4,0,4,0,3],[30,0,4,0,2],[4,0,4,0,3],[30,0,4,0,2],[4,0,0,0,3],[100,36,3,0],[4,$E],[60,4],[6,0,0,0,1,0],[100,37,-2,0],[60,36]]"
 # to a car, in, off with it, out again
 CAR="[[30,0],[4,$F],[60,0],[150,4],[80,5],[100,4],[60,6],[60,128],[4,$F],[60,36,3,0]]"
 printf 'world dead-signal grid\nplace rock 60 60 size 1.5\n' > $D/edits.txt
 record foot 820 "$FOOT" "FANG_CMD=tp town; time 22:30" FANG_VK_TYPE='`give pistol|give ammo9 30|`' FANG_VK_RESIZE=300:1000x700 &
 record car 640 "$CAR" "FANG_CMD=tp car" FANG_VK_SIZE=1280x720 FANG_VK_CAPTURE=$D/car.ppm FANG_EDITS=$D/edits.txt FANG_VK_TYPE="\`save $D/saved.txt|\`" &
+# in a storm that a typed command turns into snow
+record storm 300 "[[120,4],[60,0,3,2],[60,4]]" "FANG_CMD=tp town; time 14:00" FANG_WEATHER=storm FANG_REDUCE_FLASHES=1 FANG_VK_SIZE=1280x720 FANG_VK_CAPTURE=$D/storm.ppm FANG_VK_TYPE='`weather snow|`' &
 wait
 rm -f $D/saved.txt.recorded; [ -f $D/saved.txt ] && mv $D/saved.txt $D/saved.txt.recorded
 has() { grep -qE -- "$2" $D/$1.tape; verdict $? "$1: the session has $3"; }
-has foot '^f.* e=1' "a bag closed with Escape"
+[ "$(grep -cE '^f.* e=1' $D/foot.tape)" = 2 ]; verdict $? "foot: the session has the map and the bag closed with Escape"
 has foot '^f.* s=1000x700' "a new window size"
 has foot '^f.* c=[1-9]' "chunks built"
 has car '^\| place rock' "an edit file"
@@ -65,6 +69,13 @@ result cut 0 '^same .*tape=cut' "a tape cut off in a line plays as far as it goe
 result stranger 0 'FANG_VK_CAPTURE, which is not a switch of tapes: left out' "a switch that names a file is not taken from a tape"
 [ ! -e $D/stolen.ppm ]; verdict $? "stranger: no file written"
 result full 0 '^same ' "with every frame drawn, the same"
+sed 's/^set FANG_WEATHER=storm$/set FANG_WEATHER=clear/' $D/storm.tape > $D/clear.tape
+play storm --full --picture $D/storm-again.png & play clear --full --picture $D/clear.png &
+wait
+result storm 0 '^same frames=300 of=300 ' "played again, the same"
+node bridge/ppm2png.mjs $D/storm.ppm $D/storm.png
+[ -s $D/storm-again.png ] && cmp -s $D/storm.png $D/storm-again.png; verdict $? "storm: the replay shows the session's weather, to the byte"
+[ -s $D/clear.png ] && ! cmp -s $D/storm.png $D/clear.png; verdict $? "storm: begun under a clear sky it is another picture"
 node bridge/ppm2png.mjs $D/car.ppm $D/car.png
 [ -s $D/seen.png ] && cmp -s $D/car.png $D/seen.png; verdict $? "the last picture of the replay is the one the session showed (every frame drawn)"
 # with only the last frames drawn the birds are elsewhere and hills at the horizon a shade off (their map was made in other steps; 2 bytes in a thousand on

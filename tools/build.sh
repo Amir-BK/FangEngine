@@ -29,8 +29,8 @@ for ex in $EXAMPLES; do
   EXTRA=""
   case $ex in
     flightcheck|flightview) DEPS=core,std,fang,flightlib; EXTRA="flightlib=$W/examples/flightlib/src/lib.rs,core,std,fang" ;;
-    world|aircheck|reliefcheck|carcheck|housecheck|walkcheck|survivalcheck|editcheck|civiccheck|eztreecheck) DEPS=core,std,fang,worldgen,flightlib,survival,worldlib; EXTRA="worldgen=$W/examples/worldgen/src/lib.rs,core,std flightlib=$W/examples/flightlib/src/lib.rs,core,std,fang survival=$W/examples/survival/src/lib.rs,core,std,fang worldlib=$W/examples/worldlib/src/lib.rs,core,std,fang,worldgen,flightlib,survival" ;;
-    world*) DEPS=core,std,fang,worldgen; EXTRA="worldgen=$W/examples/worldgen/src/lib.rs,core,std" ;;
+    world|aircheck|reliefcheck|carcheck|housecheck|walkcheck|survivalcheck|editcheck|civiccheck|eztreecheck|namecheck) DEPS=core,std,fang,worldgen,flightlib,survival,worldlib; EXTRA="worldgen=$W/examples/worldgen/src/lib.rs,core,std flightlib=$W/examples/flightlib/src/lib.rs,core,std,fang survival=$W/examples/survival/src/lib.rs,core,std,fang worldlib=$W/examples/worldlib/src/lib.rs,core,std,fang,worldgen,flightlib,survival" ;;
+    weathercheck|world*) DEPS=core,std,fang,worldgen; EXTRA="worldgen=$W/examples/worldgen/src/lib.rs,core,std" ;;
   esac
   "$RATTLE" build --unproved --crate-name $ex --output "$W/$ex" \
     --library-crates core,os,access,heap,global,alloc,std "$@" \

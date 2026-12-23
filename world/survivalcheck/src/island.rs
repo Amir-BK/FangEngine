@@ -4,7 +4,8 @@
 
 use worldgen::island;
 use worldgen::relief;
-use worldgen::roads::{town_at, LAND_MIN_X, OMT_F};
+use worldgen::upland;
+use worldgen::roads::{organic_radius, town_at, LAND_MIN_X, OMT_F};
 use worldgen::water::{cos64, sin64};
 use worldgen::zones::{lake_for_region, REGION};
 use worldlib::chunk::WATER_Y;
@@ -253,4 +254,97 @@ pub fn run(c: &mut Check) {
     }
     c.line(varied, "every coast has cliffs, lagoons and bays");
     c.line(clear, "no town stands in the water or on a cliff");
+    uplands(c);
+}
+
+// 11. The hills of four worlds: high ground and valley floors, and all that is built or wet keeps to the ground it needs
+fn uplands(c: &mut Check) {
+    let mut shaped = true;
+    let mut smooth = true;
+    let mut towns_ok = true;
+    let mut lakes_ok = true;
+    let mut air_ok = true;
+    for name in ["dead-signal", "ashfall", "mirelands", "cinder-fork"] {
+        let mut s = worldgen::hash::Seed::new(name);
+        s.relief = true;
+        s.island = island::DEFAULT_RADIUS;
+        let mut land = 0;
+        let mut floor = 0;
+        let mut top = 0.0f64;
+        for j in -100..100 {
+            for i in -100..100 {
+                let x = (i as f64) * 3800.0;
+                let y = (j as f64) * 3800.0;
+                if island::main_dist(s.sh, s.island, x, y) < 0.0 {
+                    continue;
+                }
+                land += 1;
+                let h = upland::height(&s, x, y);
+                top = top.max(h);
+                if h <= 0.0 {
+                    floor += 1;
+                }
+                if (upland::height(&s, x + 100.0, y) - h).abs() > 80.0 || (upland::height(&s, x, y + 100.0) - h).abs() > 80.0 {
+                    smooth = false;
+                }
+            }
+        }
+        let mut cache = worldgen::terrain::Cache::new();
+        cache.air.on = true;
+        cache.towns.organic = true;
+        let mut towns = 0;
+        let mut fields = 0;
+        let mut hill_towns = 0;
+        for ty in -9..10 {
+            for tx in -9..10 {
+                let t = town_at(&s, tx, ty);
+                if !t.ok {
+                    continue;
+                }
+                let x = (t.cx as f64) * OMT_F;
+                let y = (t.cy as f64) * OMT_F;
+                if island::main_dist(s.sh, s.island, x, y) < 0.0 {
+                    continue;
+                }
+                towns += 1;
+                if upland::height(&s, x, y) > 1000.0 {
+                    hill_towns += 1;
+                }
+                if (tx != 0 || ty != 0) && !upland::gentle(&s, x, y, organic_radius(&t), 0.0701) {
+                    towns_ok = false;
+                }
+                let af = cache.air.get(&s, &mut cache.towns, &mut cache.lakes, &t);
+                if af.ok {
+                    fields += 1;
+                    if af.range > 1600.0 || upland::highest_round(&s, af.cx, af.cy, 14000.0) > upland::height(&s, af.cx, af.cy) + 1000.0 {
+                        air_ok = false;
+                    }
+                }
+            }
+        }
+        let mut lakes = 0;
+        for ry in -42..42 {
+            for rx in -42..42 {
+                if let Some(l) = lake_for_region(&s, rx, ry) {
+                    lakes += 1;
+                    // (a corner of a foot may reach between the points that were asked: under a metre there)
+                    if upland::highest_round(&s, l.x, l.y, l.r).max(upland::highest_round(&s, l.x, l.y, l.r * 0.6)) > 30.0 {
+                        lakes_ok = false;
+                    }
+                }
+            }
+        }
+        println!("  {}: {} of 100 parts valley floor, hills to {} m, {} towns ({} high up), {} airfields, {} lakes", name, floor * 100 / land, (top * 0.03) as i32, towns, hill_towns, fields, lakes);
+        if top < 2700.0 || floor * 100 < land * 20 || floor * 100 > land * 70 || towns < 40 || hill_towns < 5 || lakes < 40 {
+            shaped = false;
+        }
+        if fields < 2 {
+            air_ok = false;
+        }
+    }
+    c.line(shaped, "every island has hills, valleys, lakes and towns high and low");
+    c.line(smooth, "no step in the hills");
+    c.line(towns_ok, "every town stands on gentle ground");
+    c.line(lakes_ok, "every lake lies on a valley floor");
+    c.line(air_ok, "the airfields are level, with no hill beside the circuit");
 }

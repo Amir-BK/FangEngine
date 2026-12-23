@@ -159,6 +159,8 @@ pub struct Survival {
     pub hand: usize,     // the pocket in hand
     pub selected: usize, // the pocket marked in the bag window
     pub bag_open: bool,
+    pub map: bool, // has a map to look at (worldvk's map.rs). To be an item one day; for now everybody has one ...
+    pub gps: bool, // ... and a GPS, which shows on it where one is
     pub sneaking: bool,
     pub dead: bool,
     pub seconds: f64, // lived
@@ -174,6 +176,7 @@ pub struct Survival {
     pub door: Option<DoorUse>, // the door E would work
     pub night: Night,
     pub seed: u32, // from the world's seed: what loot and the rest are drawn from
+    pub senses: (f64, f64), // how far zombies see and hear in the weather of now, as shares (skies.rs); (1, 1) in a dry one
     pub scratch: Vec<Obstacle>,
     actions: Vec<Action>,
     prev_keys: u64,
@@ -204,6 +207,8 @@ impl Survival {
             hand: 0,
             selected: 0,
             bag_open: false,
+            map: true,
+            gps: true,
             sneaking: false,
             dead: false,
             seconds: 0.0,
@@ -219,6 +224,7 @@ impl Survival {
             door: None,
             night: Night::new(seed ^ 0x2167),
             seed: seed,
+            senses: (1.0, 1.0),
             scratch: Vec::new(),
             actions: Vec::new(),
             prev_keys: 0,

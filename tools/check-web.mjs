@@ -42,10 +42,10 @@ function native(view, env) {
   const program = ['env', 'VK_ICD_FILENAMES=/opt/mesa-dzn/share/vulkan/icd.d/dzn_icd.x86_64.json', 'LD_LIBRARY_PATH=/usr/lib/wsl/lib', ...env, `${root}/build/worldvk-rustc`];
   const command = windows ? ['wsl', '-d', 'rattle', '-u', 'root', '--', ...program] : program;
   return new Promise((done, fail) => {
-    const child = spawn(process.execPath, ['bridge/snapshot.mjs', '--script', json, '--out', png, '--', ...command], { stdio: ['ignore', 'ignore', 'pipe'] });
+    const child = spawn(process.execPath, ['bridge/snapshot.mjs', '--script', json, '--out', png, '--', ...command], { stdio: ['ignore', 'ignore', 'pipe'], timeout: 120000 });
     let text = '';
     child.stderr.on('data', (d) => (text += d));
-    child.on('exit', (code) => (code === 0 ? done(png) : fail(new Error(`the native build failed: ${text.slice(-400)}`))));
+    child.on('exit', (code, signal) => (code === 0 ? done(png) : fail(new Error(`the native build ${signal ? 'was not done in 120 s' : 'failed'}: ${text.slice(-400)}`))));
   });
 }
 

@@ -71,6 +71,19 @@ pub fn altitude_with(sh: u32, x: f64, y: f64, water_d: f64) -> f64 {
     spawn_mask(x, y) * (if water_d >= ALTITUDE_REACH { raw } else { raw * smooth(water_d / ALTITUDE_REACH) })
 }
 
+// The base of the ground at a point: the altitude, and on an island the uplands. Everything that stands on the ground asks here.
+pub fn altitude_at(seed: &Seed, x: f64, y: f64, water_d: f64) -> f64 {
+    altitude_with(seed.sh, x, y, water_d) + crate::upland::height(seed, x, y)
+}
+
+// The highest the ground's tones reckon with (colour::relief_colour): more on an island, whose uplands would all have the tone of a summit.
+pub fn height_scale(seed: &Seed) -> f64 {
+    if seed.island > 0 && seed.relief {
+        return HEIGHT_SCALE + crate::upland::HIGHEST;
+    }
+    HEIGHT_SCALE
+}
+
 // The hill layer of reliefNode before the cap: clamp(hills + features + dunes, 0, MAX_HEIGHT) * regional factor.
 pub fn hills_raw(sh: u32, x: f64, y: f64, dune: f64, factor: f64) -> f64 {
     let ridge = 1.0 - (2.0 * vnoise_t(sh, 104, x, y, 3000.0) - 1.0).abs();
@@ -342,7 +355,7 @@ impl Ctx {
                 let mut l = lot_at(seed, &c.lat, ix0 + i, iy0 + j);
                 let lx = (l.x * OMT) as f64;
                 let ly = (l.y * OMT) as f64;
-                if l.ok && c.nlots < 169 && (seed.island == 0 || crate::island::on_land(seed, lx, ly, crate::island::BEACH + 600.0)) && !c.in_organic(lx, ly) && c.air_clear(lx, ly, 1100.0) {
+                if l.ok && c.nlots < 169 && (seed.island == 0 || (crate::island::on_land(seed, lx, ly, crate::island::BEACH + 600.0) && crate::upland::gentle(seed, lx, ly, 480.0, crate::roads::LOT_SLOPE))) && !c.in_organic(lx, ly) && c.air_clear(lx, ly, 1100.0) {
                     l.civic = crate::civic::grid(seed, &mut cache.towns, &mut cache.districts, &l);
                     c.lots[c.nlots] = l;
                     c.nlots += 1;
@@ -465,7 +478,7 @@ impl Ctx {
 
     // legacyAltitude(seed, x, y)
     pub fn altitude(&self, x: f64, y: f64) -> f64 {
-        altitude_with(self.seed.sh, x, y, self.water_dist(x, y))
+        altitude_at(&self.seed, x, y, self.water_dist(x, y))
     }
 
     // Distance to the nearest road centre line within the window, 1e12 when none.
@@ -532,7 +545,7 @@ impl Ctx {
         let wd = self.water_dist(x, y);
         d = d.min(wd - FLAT_WATER);
         d = (d - GUARD).max(0.0);
-        let mut alt = altitude_with(sh, x, y, wd);
+        let mut alt = altitude_at(&self.seed, x, y, wd);
         if self.seed.relief {
             alt += height(&self.seed, x, y);
         }

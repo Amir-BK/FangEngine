@@ -11,7 +11,7 @@ use worldgen::hash::Seed;
 use worldgen::relief;
 use worldgen::noise::{smooth, vnoise2};
 use worldgen::roads::ROAD_HALF;
-use worldgen::terrain::{Cache, Ctx, HEIGHT_SCALE};
+use worldgen::terrain::{height_scale, Cache, Ctx};
 use worldgen::zones::{zone_for_chunk, Lobes, ZONE_FOREST};
 
 use crate::airfield;
@@ -26,6 +26,7 @@ use crate::grove::Grove;
 use crate::sites::Ask;
 use crate::town::{self, HouseSpec};
 use crate::townprops;
+use crate::townsign;
 
 pub const WATER_Y: f64 = -1.5; // game units
 pub const CELLS: usize = 10;
@@ -130,7 +131,7 @@ pub fn ground_colour(ctx: &Ctx, look: &Look, pal: &Pal, x: f64, y: f64, h: f64, 
             sl = mount;
         }
     }
-    let mut c1 = relief_colour(c0, h, sl, look, HEIGHT_SCALE);
+    let mut c1 = relief_colour(c0, h, sl, look, height_scale(&ctx.seed));
     if mount >= 0.0 {
         c1 = mountain_colour(c1, h, mount, vnoise2(x / 800.0, y / 800.0, 41), vnoise2(x / 130.0, y / 130.0, 42), look);
     }
@@ -354,6 +355,7 @@ pub fn build_with(seed: &Seed, cache: &mut Cache, look: &Look, pal: &Pal, cx: i3
             ch.ajar += if doors.front_open(&moved.sheds[i]) { 1 } else { 0 };
         }
         if detail {
+            townsign::add_signs(&mut b, &ctx, pal, &ch.hn, &mut obs, &mut ch.keep, cx, cy);
             let n = obs.len();
             for i in 0..moved.gone.len() {
                 obs.push(moved.gone[i]);

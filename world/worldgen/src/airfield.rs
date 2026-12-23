@@ -22,7 +22,7 @@ use crate::hash::Seed;
 use crate::relief::{range_near, AIR_MARGIN};
 use crate::rng::MixRng;
 use crate::roads::{build_lattice, floor_div, organic_radius, town_at, Town, TownCache, LAND_MIN_X, OMT, OMT_F, TOWN_REGION, VILLAGE, WN};
-use crate::terrain::{altitude_with, rect_distance};
+use crate::terrain::{altitude_at, rect_distance};
 use crate::water::{cos64, sin64};
 use crate::zones::{lake_with, Lake, LakeCache, REGION};
 
@@ -883,6 +883,19 @@ fn try_site(job: &mut Job, seed: &Seed, towns: &mut TownCache, lakes: &mut LakeC
     if range_near(seed, af.cx, af.cy, air_margin) {
         return NO;
     }
+    // the uplands: level ground, and none beside the circuit much higher than the strip (asked early: most places in the hills end here)
+    if seed.island > 0 && seed.relief {
+        let up = crate::upland::height(seed, af.cx, af.cy);
+        for e in 0..2 {
+            let p = af.world(if e == 0 { HALF_LEN } else { -HALF_LEN }, 0.0);
+            if (crate::upland::height(seed, p.0, p.1) - up).abs() > r.max_range {
+                return NO;
+            }
+        }
+        if crate::upland::highest_round(seed, af.cx, af.cy, 14000.0) > up + 1000.0 || crate::upland::highest_round(seed, af.cx, af.cy, 28000.0) > up + 1000.0 {
+            return NO;
+        }
+    }
     // clear of the towns (their reach and 1500 more)
     let own = af.local(tcx, tcy);
     let mut clear = rect_distance(own.0, own.1, -HALF_LEN, -HALF_WID, HALF_LEN, HALF_WID) >= rt + 1500.0 && rect_distance(own.0, own.1, ap[0] - ap[2], ap[1] - ap[3], ap[0] + ap[2], ap[1] + ap[3]) >= rt + 1500.0;
@@ -1029,5 +1042,5 @@ fn alt_at(seed: &Seed, lakes: &Vec<(i32, i32, Lake)>, x: f64, y: f64) -> f64 {
             wd = cd;
         }
     }
-    altitude_with(seed.sh, x, y, wd)
+    altitude_at(seed, x, y, wd)
 }

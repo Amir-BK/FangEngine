@@ -22,7 +22,7 @@ use fangvk::sys::{VkVertexInputAttributeDescription, FORMAT_R32G32B32A32_SFLOAT}
 use worldgen::hash::Seed;
 use worldgen::relief;
 use worldgen::roads::{floor_div, region_of, town_at, TownCache, OMT, OMT_F};
-use worldgen::terrain::{altitude_with, hills_raw, spawn_mask, ALTITUDE_REACH, HILL_CAP, REACH};
+use worldgen::terrain::{altitude_at, hills_raw, spawn_mask, ALTITUDE_REACH, HILL_CAP, REACH};
 use worldgen::zones::{lake_with, REGION};
 use worldlib::game::Game;
 
@@ -162,7 +162,7 @@ fn floor_at(seed: &Seed, x: f64, y: f64) -> f64 {
             let px = x + ((i - 2) as f64) * 2000.0;
             let py = y + ((j - 2) as f64) * 2000.0;
             let mask = spawn_mask(px, py);
-            let mut h = altitude_with(seed.sh, px, py, ALTITUDE_REACH) + hills_raw(seed.sh, px, py, 0.0, 1.0).min(HILL_CAP * REACH) * mask;
+            let mut h = altitude_at(seed, px, py, ALTITUDE_REACH) + hills_raw(seed.sh, px, py, 0.0, 1.0).min(HILL_CAP * REACH) * mask;
             if seed.relief {
                 h += relief::height(seed, px, py);
             }

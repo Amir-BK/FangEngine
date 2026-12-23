@@ -17,6 +17,8 @@ use worldlib::game::Game;
 use worldlib::nightlights::LAMP_PORCH;
 use worldlib::shapes::quad_pts;
 
+use crate::weather::Air;
+
 const RISE: f32 = 5.75; // the sun comes up and goes down, hours
 const SET: f32 = 19.25;
 const SUN_HIGH: f32 = 42.0; // its height at noon, degrees
@@ -41,6 +43,7 @@ const LABEL_SECONDS: f32 = 3.0; // the time is shown this long after a step
 //   hour | light of the sun or moon (3), how strong its shadows are | sky overhead (3) | sky at the horizon (3) | sky round the sun (3)
 //   | light from the sky (3) | from the sides (3) | from below (3) | exposure | how much it is night | stars | lamps | windows lit
 const WIDTH: usize = 28;
+pub type Row = [f32; WIDTH];
 const ROWS: usize = 17;
 const NOON: [f32; 3] = [2.90, 2.70, 2.38];
 const KEYS: [f32; WIDTH * ROWS] = [
@@ -68,7 +71,7 @@ const KEYS: [f32; WIDTH * ROWS] = [
 ];
 
 // The colours of the hour: KEYS read between its rows.
-fn row(hours: f32) -> [f32; WIDTH] {
+fn row(hours: f32) -> Row {
     let mut i = 0;
     while i + 2 < ROWS && KEYS[(i + 1) * WIDTH] <= hours {
         i += 1;
@@ -187,6 +190,7 @@ impl Nearest {
 
 pub struct Daylight {
     pub on: bool, // a time is set
+    pub air: Option<Air>, // what the weather does to the light (weather.rs)
     hours: f32,
     rate: f32, // hours a second of game time (FANG_DAY)
     prev_key: bool,
@@ -232,6 +236,7 @@ impl Daylight {
     pub fn new(look: bool) -> Daylight {
         let mut d = Daylight {
             on: false,
+            air: None,
             hours: 12.0,
             rate: 0.0,
             prev_key: false,
@@ -313,9 +318,18 @@ impl Daylight {
         self.label = (self.label - input.dt).max(0.0);
     }
 
+    // The light of an hour in the weather of now.
+    fn light(&self, h: f32) -> Row {
+        let mut k = row(h);
+        if let Some(a) = &self.air {
+            a.tint(&mut k, light_direction(h).y);
+        }
+        k
+    }
+
     // How far the lamps are on, 0 to 1 (a driven car's head lamps with them): 0 while no time of day is set. For the dashboard.
     pub fn lamps_on(&self) -> f32 {
-        if self.on { row(self.hours)[26] } else { 0.0 }
+        if self.on { self.light(self.hours)[26] } else { 0.0 }
     }
 
     // The time on the screen for a few seconds after a step (only with the look).
@@ -339,7 +353,11 @@ impl Daylight {
             return gpu.look_day(None);
         }
         let h = self.hours;
-        let k = row(h);
+        let k = self.light(h);
+        let clear = match &self.air {
+            Some(a) => a.disc(),
+            None => 1.0,
+        };
         let (saz, sel) = sun_at(h);
         let (maz, mel) = moon_at(h);
         let sun = direction(saz, sel);
@@ -355,8 +373,8 @@ impl Daylight {
             k[5], k[6], k[7], exposure,
             k[8], k[9], k[10], lamps,
             k[11], k[12], k[13], windows,
-            k[14], k[15], k[16], smooth(-2.0, 1.0, sel),
-            k[17], k[18], k[19], smooth(2.0, 9.0, mel) * night,
+            k[14], k[15], k[16], smooth(-2.0, 1.0, sel) * clear,
+            k[17], k[18], k[19], smooth(2.0, 9.0, mel) * night * clear,
             k[20], k[21], k[22], 0.0,
         ];
         for i in 0..head.len() {
@@ -373,6 +391,12 @@ impl Daylight {
                 }
             }
         }
+        if let Some(a) = &self.air {
+            let w = a.block(camera_at.y);
+            for i in 0..8 {
+                self.block[44 + i] = w[i];
+            }
+        }
         self.extra = Batch::new();
         let count = self.lamps(game, camera_at, forward, lamps);
         self.block[35] = count as f32;
@@ -380,7 +404,7 @@ impl Daylight {
         env.light_dir = light_direction(h);
         env.fog_color = finished(k[8], k[9], k[10], exposure);
         env.sky_top = finished(k[5], k[6], k[7], exposure);
-        env.sun_glow *= 1.0 - night;
+        env.sun_glow *= (1.0 - night) * clear;
         gpu.look_day(Some(&self.block))
     }
 

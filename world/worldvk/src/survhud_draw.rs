@@ -25,7 +25,8 @@ const FOOT: f32 = 46.0;
 pub const PROMPT: f32 = 122.0;
 
 impl SurvHud {
-    pub fn draw(&self, gpu: &mut Gpu, game: &Game, _u: f32) {
+    // `map`: the map is open in the middle, and only what goes round it is drawn.
+    pub fn draw(&self, gpu: &mut Gpu, game: &Game, map: bool) {
         let s = match &game.survival {
             Some(s) => s,
             None => return,
@@ -39,15 +40,20 @@ impl SurvHud {
             // in the car and the plane only health and the clock are added, clear of the speed and the dashboards
             let x = (24.0 * l.u) as i32;
             meter(gpu, &l, x, (24.0 * l.u) as i32, "health", s.needs.health, 30.0);
-            clock(gpu, s, &l);
+            if !map {
+                clock(gpu, s, &l);
+            }
             self.line(gpu, &l);
             return;
         }
         self.edges(gpu, game, s, &l);
-        clock(gpu, s, &l);
         self.line(gpu, &l);
         bars(gpu, s, &l);
         armed(gpu, s, &l);
+        if map {
+            return;
+        }
+        clock(gpu, s, &l);
         self.hotbar(gpu, s, &l);
         if s.ui_open() {
             self.windows(gpu, s);
@@ -69,10 +75,10 @@ impl SurvHud {
         if self.keys_left > 0.0 {
             let alpha = self.keys_left.min(1.0);
             if l.w >= 1000 {
-                keys(gpu, l.u, alpha, &["WASD", "move", "Shift", "sprint", "Left", "attack", "Right", "aim", "R", "reload", "C", "sneak", "E", "use", "I", "bag"]);
+                keys(gpu, l.u, alpha, &["WASD", "move", "Shift", "sprint", "Left", "attack", "Right", "aim", "R", "reload", "C", "sneak", "E", "use", "I", "bag", "M", "map"]);
             } else {
                 // a narrow window: the ones to start with, large enough to read
-                keys(gpu, l.u, alpha, &["WASD", "move", "Left", "attack", "E", "use", "I", "bag"]);
+                keys(gpu, l.u, alpha, &["WASD", "move", "Left", "attack", "E", "use", "I", "bag", "M", "map"]);
             }
         }
     }
