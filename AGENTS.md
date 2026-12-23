@@ -48,6 +48,7 @@ things up in its docs instead of guessing.
 | A rattlib program's own checks; its sessions and reports | `bash tools/check-rattlib.sh` (`--vk --rattle`); `bash tools/check-rattlib-report.sh`, after the builds it names | 1 min (3 min); 40 s |
 | Browser build | `bash tools/wsl.sh tools/build-web.sh` | 20 s |
 | Browser launcher, menu, modes, kept files | `node tools/check-web-menu.mjs` (hidden) | 1 min |
+| A zip for itch.io, and that zip played in a frame | `node tools/pack-itch.mjs` (uploads nothing), then `node tools/check-itch.mjs` (hidden), after the browser build | 25 s |
 | Browser pictures against native | `node tools/check-web.mjs`, after both builds; `node tools/web-play.mjs NAME` plays the real page, hidden | 40 s |
 | The whole check matrix | `bash tools/check-all.sh` (`--quick`: without the proofs) | 4 min (3 min) |
 
