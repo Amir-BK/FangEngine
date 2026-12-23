@@ -35,6 +35,12 @@ const STREET_LIGHT: f32 = 8.5; // how far a lamp's light goes (night_scene.glsl)
 const PORCH_LIGHT: f32 = 2.8;
 const CONE: f32 = 1.7; // the tangent of the half angle round the view direction that holds the whole picture
 const FIXTURE: f32 = 40.0; // porch lanterns are drawn this near
+// survival's nights: how much of the moon's light, the sky's colour and the light from all sides is gone at the darkest
+const DARK_MOON: f32 = 0.45;
+const DARK_SKY: f32 = 0.45;
+const DARK_AIR: f32 = 0.62;
+const TORCH_UP: f32 = 0.44; // the torch over the player's feet and ahead of the player, renderer units
+const TORCH_AHEAD: f32 = 0.10;
 const LABEL_SECONDS: f32 = 3.0; // the time is shown this long after a step
 
 // One row an hour of the clock that has something to say. Colours are linear light.
@@ -339,12 +345,27 @@ impl Daylight {
             return gpu.look_day(None);
         }
         let h = self.hours;
-        let k = row(h);
+        let mut k = row(h);
+        if game.survival.is_some() {
+            // the power is out and nobody is at home: the moon is all there is
+            let night = k[24];
+            for i in 1..4 {
+                k[i] *= 1.0 - DARK_MOON * night;
+            }
+            for i in 5..11 {
+                k[i] *= 1.0 - DARK_SKY * night;
+            }
+            for i in 14..23 {
+                k[i] *= 1.0 - DARK_AIR * night;
+            }
+            k[27] = 0.0;
+        }
         let (saz, sel) = sun_at(h);
         let (maz, mel) = moon_at(h);
         let sun = direction(saz, sel);
         let moon = direction(maz, mel);
         let (exposure, night, stars, lamps, windows) = (k[23], k[24], k[25], k[26], k[27]);
+        let street = if game.survival.is_some() { 0.0 } else { lamps };
         for i in 0..self.block.len() {
             self.block[i] = 0.0;
         }
@@ -353,7 +374,7 @@ impl Daylight {
             moon.x, moon.y, moon.z, stars,
             k[1], k[2], k[3], k[4],
             k[5], k[6], k[7], exposure,
-            k[8], k[9], k[10], lamps,
+            k[8], k[9], k[10], street,
             k[11], k[12], k[13], windows,
             k[14], k[15], k[16], smooth(-2.0, 1.0, sel),
             k[17], k[18], k[19], smooth(2.0, 9.0, mel) * night,
@@ -373,8 +394,18 @@ impl Daylight {
                 }
             }
         }
+        if let Some(s) = &game.survival {
+            if s.torch && !s.dead && s.player.on_foot && lamps > 0.0 {
+                let at = Vec3::new(((game.ch.x - game.ox) * 0.01) as f32, (game.ch.z * 0.01) as f32 + TORCH_UP, ((game.ch.y - game.oy) * 0.01) as f32);
+                let from = at + forward * TORCH_AHEAD;
+                let torch = [from.x, from.y, from.z, lamps, forward.x, forward.y, forward.z, 0.0];
+                for i in 0..8 {
+                    self.block[36 + i] = torch[i];
+                }
+            }
+        }
         self.extra = Batch::new();
-        let count = self.lamps(game, camera_at, forward, lamps);
+        let count = self.lamps(game, camera_at, forward, street);
         self.block[35] = count as f32;
 
         env.light_dir = light_direction(h);

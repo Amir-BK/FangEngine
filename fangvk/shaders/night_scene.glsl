@@ -40,10 +40,30 @@ vec3 nt_lamps(vec3 pos, vec3 n) {
     return sum * (0.95 / day.zenith.w);
 }
 
+// The torch of the player: a bright middle and a wide faint rim. It has no shadows: its light comes from beside the eye.
+vec3 nt_torch(vec3 pos, vec3 n) {
+    vec3 v = pos - day.car.xyz;
+    float d = length(v);
+    if (d >= 16.0 || d <= 1.0e-3) {
+        return vec3(0.0);
+    }
+    vec3 u = v / d;
+    float c = dot(u, day.car_dir.xyz);
+    float beam = 0.70 * smoothstep(0.90, 0.975, c) + 0.30 * smoothstep(0.66, 0.93, c);
+    float facing = clamp((dot(n, -u) + 0.25) / 1.25, 0.0, 1.0);
+    float far = 1.0 - d / 16.0;
+    // what it throws back lights a little of what stands close by, so that nobody bites unseen
+    float halo = 0.16 * max(1.0 - d / 3.5, 0.0);
+    return nt_emit(vec3(1.0, 0.93, 0.80) * ((beam * facing * far * 4.6 / (1.0 + 0.07 * d * d) + halo) * day.car.w));
+}
+
 // Two beams from the front of the car, a little downwards.
 vec3 nt_headlamps(vec3 pos, vec3 n) {
     if (day.car.w <= 0.0) {
         return vec3(0.0);
+    }
+    if (day.car_dir.w <= 0.0) {
+        return nt_torch(pos, n);
     }
     vec3 f = day.car_dir.xyz;
     vec3 right = normalize(cross(f, vec3(0.0, 1.0, 0.0)));
@@ -78,6 +98,9 @@ vec3 nt_surface(vec3 lit, vec3 col, vec3 tint, vec3 n, vec3 pos, vec3 w, int mat
             float k = n.y > 0.0 ? mix(side, 0.92, n.y) : mix(side, 1.05, -n.y);
             lit += col * nt_emit(vec3(0.72, 0.43, 0.19) * (k * day.glow.w));
             glow = 0.05 * day.glow.w;
+        }
+        if (day.car.w > 0.0 && day.car_dir.w <= 0.0) {
+            lit += col * nt_torch(pos, n);
         }
         return lit;
     }
@@ -116,7 +139,7 @@ vec3 nt_surface(vec3 lit, vec3 col, vec3 tint, vec3 n, vec3 pos, vec3 w, int mat
     vec3 f = day.car_dir.xyz;
     float along = dot(rel, f);
     float across = dot(rel, cross(f, vec3(0.0, 1.0, 0.0)));
-    if (day.car.w > 0.0 && abs(along) < day.car_dir.w + 0.2 && abs(across) < 0.66 && rel.y > -0.2 && rel.y < 1.6) {
+    if (day.car.w > 0.0 && day.car_dir.w > 0.0 && abs(along) < day.car_dir.w + 0.2 && abs(across) < 0.66 && rel.y > -0.2 && rel.y < 1.6) {
         glow = 0.90 * day.car.w;
         vec3 out_light = red > 0.5 ? vec3(2.6 * col.r, 0.18 * col.g, 0.18 * col.b) : col * 3.5;
         return mix(lit, nt_emit(out_light), day.car.w);

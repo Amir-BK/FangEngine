@@ -83,7 +83,7 @@ impl SurvHud {
         if self.keys_left > 0.0 {
             let alpha = self.keys_left.min(1.0);
             if l.w >= 1000 {
-                keys(gpu, l.u, alpha, &["WASD", "move", "Shift", "sprint", "Left", "attack", "Right", "aim", "R", "reload", "C", "sneak", "E", "use", "I", "bag"]);
+                keys(gpu, l.u, alpha, &["WASD", "move", "Shift", "sprint", "Left", "attack", "Right", "aim", "R", "reload", "C", "sneak", "E", "use", "I", "bag", "Q", "torch"]);
             } else {
                 // a narrow window: the ones to start with, large enough to read
                 keys(gpu, l.u, alpha, &["WASD", "move", "Left", "attack", "E", "use", "I", "bag"]);
@@ -486,6 +486,10 @@ fn bars(gpu: &mut Gpu, s: &Survival, l: &Layout) {
     }
     if s.sneaking {
         gpu.hud_label(x, over, l.text, GREY, 0.9, "sneaking");
+        over -= row_high(l);
+    }
+    if s.torch && survival::night::is_night(s.clock.hour) {
+        gpu.hud_label(x, over, l.text, GREY, 0.9, "torch on");
     }
 }
 

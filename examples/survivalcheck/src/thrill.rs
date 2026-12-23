@@ -1,10 +1,12 @@
 // thrill - checks of what is ours to make a life exciting, beside the director (director.rs): somebody on duty in every police
 // station, searches that seldom end with nothing, and what a kill gives back.
 
+use fang::host::KEY_Q;
 use survival::foe;
 use survival::item;
 use survival::loot;
 use survival::needs;
+use survival::night;
 use survival::senses::Mind;
 use worldlib::survive::EventKind;
 
@@ -54,6 +56,18 @@ pub fn run(c: &mut Check) {
     }
     c.line(none == 30 && bare == 0, "three empty cupboards in ten hold nothing after all, none in a police station");
     c.line(loot::left_over(true, 99) == Some(item::MEDKIT) && loot::in_pocket(39) == Some(item::CHOCOLATE) && loot::in_pocket(40).is_none(), "the ends of the tables");
+
+    // Q puts the torch out and on again, once a press
+    let mut g = new_game();
+    let lit = survival(&g).torch;
+    for _k in 0..5 {
+        frame(&mut g, &input(KEY_Q, 0));
+    }
+    let out = !survival(&g).torch && seen(&g, EventKind::Torch) == 0;
+    frame(&mut g, &input(0, 0));
+    frame(&mut g, &input(KEY_Q, 0));
+    c.line(lit && out && survival(&g).torch && seen(&g, EventKind::Torch) == 1, "Q puts the torch out, and on again");
+    c.line(night::TORCH_SIGHT > night::NIGHT_SIGHT && night::TORCH_SIGHT < 1.0, "a torch is seen farther than the dark, not as far as by day");
 
     // a kill gives stamina back, a wound does not, and never above the full
     let mut g = new_game();

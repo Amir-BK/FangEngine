@@ -19,10 +19,11 @@ const STEP_GAP: f32 = 0.16; // seconds: no two steps of one figure are nearer (a
 const FEET_FAR: f64 = 500.0; // game units: a zombie's steps are heard this near,
 const FEET_MOST: usize = 4; // of so many of them, the nearest
 const VOICE_FAR: f64 = 2000.0; // and its voice this near
-const MOANS_MOST: usize = 4; // so many moan at once,
+const MOANS_MOST: usize = 3; // so many moan at once,
 const CALLS_MOST: usize = 4; // and beside them so many call out
 const KEEP: f32 = 3.2; // seconds a sound is kept in the list: longer than any patch is
 const HEAD: f64 = 52.0; // game units above the feet of a full-sized figure
+const HEART_FROM: f64 = 35.0; // health below which one hears it
 const FIRST_KEY: u32 = 0x10000;
 
 // Why a sound may end before it is over.
@@ -67,6 +68,7 @@ pub struct Once {
     next: u32,
     foot: bool, // which half of the cycle the player's feet are in
     since: f32, // the player's last step
+    beat: f32, // until the next beat of a heart near death
     lived: f64, // Survival::seconds a frame ago
     pub quiet: Vec<(EventKind, &'static str)>, // what happened since the frame before and is not heard, and why
     pub scratch: Vec<Obstacle>, // for World::sight_blocked
@@ -126,6 +128,7 @@ pub fn name_of(kind: EventKind) -> &'static str {
         EventKind::DoorBroken => "door broken",
         EventKind::Barred => "barred",
         EventKind::Crash => "crash",
+        EventKind::Torch => "torch",
         EventKind::SearchStarted => "search started",
         EventKind::SearchDone => "search done",
         EventKind::PickedUp => "picked up",
@@ -142,7 +145,7 @@ pub fn name_of(kind: EventKind) -> &'static str {
 
 impl Once {
     pub fn new() -> Once {
-        Once { rings: Vec::new(), near: Vec::new(), rng: Rng::new(0x50c4d), next: FIRST_KEY, foot: false, since: 1.0, lived: 0.0, quiet: Vec::new(), scratch: Vec::new() }
+        Once { rings: Vec::new(), near: Vec::new(), rng: Rng::new(0x50c4d), next: FIRST_KEY, foot: false, since: 1.0, beat: 0.0, lived: 0.0, quiet: Vec::new(), scratch: Vec::new() }
     }
 
     // One frame of dt seconds: what is over goes, and what the last step of the game brought begins. Once a frame, or an event is heard twice.
@@ -174,6 +177,7 @@ impl Once {
                 self.event(game, s, s.events[i], i);
             }
             self.zombies(game, s, dt);
+            self.heart(game, s, dt);
         }
         self.feet(game, dt);
     }
@@ -374,6 +378,9 @@ impl Once {
                 let i = self.ring(game, "door", if e.amount > 0.0 { "open" } else { "close" }, chest, 5.0, 1.0);
                 self.rings[i].inside = None;
             }
+            EventKind::Torch => {
+                self.ring(game, "handling", "dry", chest, 5.0, 0.5);
+            }
             EventKind::Crash => {
                 self.ring(game, "blow", "hit_car", chest, 8.0, 1.0);
             }
@@ -417,6 +424,20 @@ impl Once {
     }
 
     // The zombies near by: they moan now and then, more often when they are after somebody, and one hears them walk.
+    // Near death one hears one's own heart, the faster the nearer.
+    fn heart(&mut self, game: &Game, s: &Survival, dt: f32) {
+        let left = (s.needs.health / HEART_FROM) as f32;
+        if s.dead || left >= 1.0 {
+            self.beat = 0.0;
+            return;
+        }
+        self.beat -= dt;
+        if self.beat <= 0.0 {
+            self.beat = 0.5 + 0.5 * left;
+            self.ring(game, "blow", "heart", (s.player.x, s.player.y, s.player.z + 30.0), 5.0, 1.0);
+        }
+    }
+
     fn zombies(&mut self, game: &Game, s: &Survival, dt: f32) {
         for n in self.near.iter_mut() {
             n.kept = false;
@@ -437,7 +458,7 @@ impl Once {
                 }
             }
             if at == self.near.len() {
-                let wait = 9.0 * self.rng.next_f32();
+                let wait = 24.0 * self.rng.next_f32();
                 self.near.push(Near { id: z.id, wait: wait, foot: half(z.phase), since: 1.0, kept: true });
             }
             self.near[at].kept = true;
@@ -447,7 +468,7 @@ impl Once {
             self.near[at].wait = if after { wait.min(6.0) } else { wait };
             if self.near[at].wait <= 0.0 {
                 let r = self.rng.next_f32();
-                self.near[at].wait = if after { 2.5 + 3.5 * r } else { 7.0 + 10.0 * r };
+                self.near[at].wait = if after { 3.0 + 4.0 * r } else { 18.0 + 24.0 * r }; // a moan ought to mean something
                 if z.knock <= 0.0 && self.voices(true) < MOANS_MOST {
                     self.say(game, &z, 0, 0.0);
                 }

@@ -45,7 +45,7 @@ pub struct FoeDef {
     pub attack: Attack,
 }
 
-pub const BITE_GAP: f64 = 0.4; // between two bites on one player, seconds
+pub const BITE_GAP: f64 = 0.7; // between two bites on one player, seconds
 pub const INTERRUPT_DELAY: f64 = 0.4;
 
 const GRUNT: Attack = Attack { start_range: 85.0, windup: 0.45, lunge_distance: 75.0, lunge_time: 0.28, hit_delay: 0.09, recover_hit: 0.7, recover_miss: 1.0, interruptible: true };

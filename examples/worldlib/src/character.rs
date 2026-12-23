@@ -566,7 +566,9 @@ impl Boom {
             }
             if self.inside > 0.0 {
                 back += (back.min(IN_BACK) - back) * self.inside;
-                right += (right.min(IN_RIGHT) - right) * self.inside;
+                // over the shoulder the aim must be clear of one's own back
+                let widest = if self.shoulder { IN_RIGHT + (AIM_RIGHT - IN_RIGHT) * z } else { IN_RIGHT };
+                right += (right.min(widest) - right) * self.inside;
                 up += (up.min(IN_UP) - up) * self.inside;
                 pivot_up += (pivot_up.max(IN_PIVOT) - pivot_up) * self.inside;
             }

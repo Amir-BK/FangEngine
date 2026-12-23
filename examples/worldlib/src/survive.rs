@@ -7,7 +7,7 @@
 // foes, fight, loot, night, and death. `events` holds what happened in that step, for the screen, sound and checks.
 
 use fang::batch::Batch;
-use fang::host::{Input, BUTTON_LEFT, BUTTON_RIGHT, KEY_1, KEY_2, KEY_3, KEY_4, KEY_5, KEY_6, KEY_7, KEY_8, KEY_9, KEY_B, KEY_BRAKE, KEY_C, KEY_E, KEY_I, KEY_R, KEY_THRUST};
+use fang::host::{Input, BUTTON_LEFT, BUTTON_RIGHT, KEY_1, KEY_2, KEY_3, KEY_4, KEY_5, KEY_6, KEY_7, KEY_8, KEY_9, KEY_B, KEY_BRAKE, KEY_C, KEY_E, KEY_I, KEY_Q, KEY_R, KEY_THRUST};
 use fang::math::{cos, sin};
 use survival::bag::{Bag, Stack};
 use survival::item;
@@ -52,6 +52,7 @@ pub enum EventKind {
     Door,         // a door opened or closed: 1 open, 0 closed
     DoorHit,      // a zombie struck a door: the damage
     DoorBroken,   // and broke it down
+    Torch,        // the player's torch, on or off
     Crash,        // the player's car ran into something, at `amount` units a second
     Barred,       // a hammer blow of barring a door: 1, or its bars taken off: 0
     SearchStarted,
@@ -177,6 +178,7 @@ pub struct Survival {
     pub door: Option<DoorUse>, // the door E would work
     pub barring: Option<Barring>, // the one being barred
     pub gaze: f32, // which way the camera looks
+    pub torch: bool, // Q: it shines by night, and is seen
     pub door_left: f64, // what the door last struck near by still bears, 0 to 1,
     pub door_told: f64, // and for how many seconds the screen says so
     pub night: Night,
@@ -222,6 +224,7 @@ impl Survival {
             door: None,
             barring: None,
             gaze: 0.0,
+            torch: true,
             door_left: 1.0,
             door_told: 0.0,
             night: Night::new(seed ^ 0x2167),
@@ -390,6 +393,11 @@ impl Survival {
     fn own_keys(&mut self, pressed: u64) {
         if pressed & KEY_C != 0 {
             self.sneaking = !self.sneaking;
+        }
+        if pressed & KEY_Q != 0 {
+            self.torch = !self.torch;
+            let (x, y, z) = (self.player.x, self.player.y, self.player.z);
+            self.event(EventKind::Torch, x, y, z, 0.0);
         }
         if pressed & KEY_I != 0 {
             if self.loot.container.is_some() {

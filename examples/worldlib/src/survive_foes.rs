@@ -905,6 +905,14 @@ fn resident_id(cx: i32, cy: i32, n: usize) -> u32 {
     0x8000_0000 | (((cx & 0x3FFF) as u32) << 17) | (((cy & 0x3FFF) as u32) << 3) | (n as u32 & 7)
 }
 
+impl Survival {
+    // How well the player is seen at this hour: a torch gives one away.
+    fn seen_by(&self) -> f64 {
+        let light = survival::night::sight_scale(self.clock.hour);
+        if self.torch && self.player.on_foot { light.max(survival::night::TORCH_SIGHT) } else { light }
+    }
+}
+
 // The residents of a chunk, by the numbers of population.js: how many by habitat and biome, which kinds, some in the houses, the
 // rest outdoors and clear of them, half of those in a built chunk before a front door. Nobody near (sx, sy), where the life began.
 // Only what is the same however the chunk was streamed is asked of the world: its houses and its ground.
@@ -1116,7 +1124,7 @@ impl Survival {
         self.foes_bury(dt);
         self.foes_population(s, world);
         self.foes_run_over(s);
-        let prey = Prey { x: p.x, y: p.y, z: p.z, alive: !self.dead, in_reach: p.in_reach, girth: if p.on_foot { 0.0 } else { VEHICLE_GIRTH }, sneaking: p.sneaking, light: survival::night::sight_scale(self.clock.hour), house: house_at(world, p.x, p.y, p.z) };
+        let prey = Prey { x: p.x, y: p.y, z: p.z, alive: !self.dead, in_reach: p.in_reach, girth: if p.on_foot { 0.0 } else { VEHICLE_GIRTH }, sneaking: p.sneaking, light: self.seen_by(), house: house_at(world, p.x, p.y, p.z) };
         self.foes_grid();
         for i in 0..self.foes.list.len() {
             if self.foes.list[i].alive() {

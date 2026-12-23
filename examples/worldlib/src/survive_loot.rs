@@ -26,6 +26,7 @@ use crate::town::HouseSpec;
 use crate::world::World;
 
 const EYE: f64 = 40.0; // what one sees from, above the feet
+const DOOR_FIRST: f64 = 30.0; // a door may be this much farther than what else E would work, and still goes first
 const BODY_LESS: f64 = 0.25; // what the camera looks at goes before what the figure faces
 const FACING: f64 = 0.4; // the cosine of how far to the side a thing may be and still be "in front"
 const TURN_COST: f64 = 40.0; // so much farther counts a thing that far to the side as one ahead
@@ -770,7 +771,9 @@ impl Survival {
         } else if !self.bag_open {
             let (target, score) = self.find_target(world);
             self.loot.target = target;
-            self.door = self.find_door(world, score); // a door that is nearer than that
+            // a door that is nearer than that, or not much farther: bodies lie in doorways, and the door is what matters then
+            let score = score + DOOR_FIRST;
+            self.door = self.find_door(world, score);
             if s.keys.interact && !self.loot.closed {
                 if let Some(u) = self.door {
                     self.use_door(world, u);
