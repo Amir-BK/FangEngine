@@ -52,11 +52,25 @@ only move what is drawn, so no rule depends on them.
 
 ### 1. Look
 
-- **Seen through**: near the eye the water lets the real bed, legs and hulls show, fading with the length of the way through it: red first, then green. Deep water has its own colour.
-- **Surf**: lines of swell that rise, whiten and break parallel to the coast, a sheet of water that runs up the sand and drains, wet sand that dries behind it, foam that opens into
-  lace. Lakes only lap.
-- **The surface**: the swell of `waves.glsl` near the eye, ripples and gusts on it, glitter by what is too small to see.
-- **No seam** to `far.frag`'s water, no ring where a layer ends: every layer fades with the size of a pixel. Times and noise as in `look.glsl` (periods 4096 and 65536).
+Built, in the rich look (`FANG_VK_LOOK=1`) with `World::sea` on. The plain look and the sea switched off draw the water as before.
+
+- **Its own mesh.** A chunk has the water apart (`Chunk::water`, only when its palette is rich). `Gpu::draw_water` queues it and it is drawn after all
+  that is opaque, in two passes over the same triangles: THROUGH multiplies what is behind, ADD adds the light of the surface and writes depth
+  (`water.vert`, `water.frag`). Each channel fades on its own, red first.
+- **Seen through.** On the sea the bed, legs and hulls fade by their real depth: `look.frag` colours whatever it draws below the level. Lakes and
+  rivers above sea level fade by the depth of their vertices, so a thing in them does not fade by its own depth. Far off and at a glance the water
+  is opaque and takes the colour of `far.frag`'s.
+- **The swell** of `waves.glsl` (the constants of `waves.rs`, the phases pushed in by `Gpu::look_sea`), fading from 40 to 120 renderer units.
+- **Surf** (`surf.glsl`): lines that come in every 8 s, in sets and broken along the coast; a sheet with a lace front that runs up the sand and
+  drains; wet sand that dries. The water quads reach about 200 units inland as a film just over the beach sand, never near a road. Lakes only lap.
+- **The surface:** ripples, gusts, glitter, rain rings; flecks of foam on the open sea when the weather's wind is over 0.45.
+
+Not built or not good yet:
+
+- The breaking wave hardly stands up: the vertices rise little, the rest is shading.
+- From about 100 m up the lines of surf are faint. Close by the lace is large and regular.
+- No refraction: what is under the water is not shifted by the waves.
+- No check of its own: pictures (`node tools/check-web.mjs sea` compares the browser with the native build).
 
 ### 2. Swimming
 
