@@ -375,7 +375,7 @@ pub struct PlanSlot {
     seed: u32,              // the house's
 }
 
-const NOT_APPLIED: u32 = u32::MAX;
+pub(crate) const NOT_APPLIED: u32 = u32::MAX;
 
 impl PlanSlot {
     pub fn new(seed: &Seed, s: &HouseSpec, cx: i32, cy: i32) -> PlanSlot {

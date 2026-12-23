@@ -99,7 +99,7 @@ fn towns(organic: bool) -> &'static str {
 }
 
 // The `world` line of the world shown.
-fn world_line(game: &Game) -> String {
+pub(crate) fn world_line(game: &Game) -> String {
     format!("world {} {}", SEEDS[game.world.seed_idx], towns(game.world.organic))
 }
 
@@ -306,24 +306,47 @@ fn house_thing(o: &Obstacle) -> Thing {
 
 // What the ray meets in the open houses `shown` (their chunk's slot and their place in it) before `stop`: a piece first, else the
 // floor or the wall that `wall_at` names, the house that stops it. The pieces are the copies', the walls what is shown.
-fn look_indoors(game: &mut Game, copies: &mut Copies, shown: &Vec<(usize, usize)>, wall_at: Option<(usize, usize)>, eye: [f64; 3], end: [f64; 3], stop: f64, reach: f64) -> Option<(f64, Met)> {
-    let mut best: Option<(f64, Met)> = None;
+// None: the aim of edit mode, and a house along the way is still to be furnished (Copies::ready).
+fn look_indoors(game: &mut Game, copies: &mut Copies, shown: &Vec<(usize, usize)>, wall_at: Option<(usize, usize)>, eye: [f64; 3], end: [f64; 3], stop: f64, reach: f64) -> Option<Option<(f64, Met)>> {
+    // the houses that the look enters near enough
+    let mut near: Vec<(usize, usize)> = Vec::new();
+    let mut need: Vec<town::HouseSpec> = Vec::new();
     for i in 0..shown.len() {
         let (j, k) = shown[i];
         let h = &game.world.slots[j].open[k];
         let (pa, pf) = housewalk::to_local(&h.spec, eye[0], eye[1]);
         let (qa, qf) = housewalk::to_local(&h.spec, end[0], end[1]);
-        let (from, to) = ([pa, pf, eye[2]], [qa, qf, end[2]]);
-        let entered = indoors::house_along(h, from, to) * reach;
-        if entered > ROOMS_SEEN.min(stop) {
-            continue;
+        let entered = indoors::house_along(h, [pa, pf, eye[2]], [qa, qf, end[2]]) * reach;
+        if entered <= ROOMS_SEEN.min(stop) {
+            near.push((j, k));
+            need.push(h.spec);
         }
+    }
+    if copies.paced {
+        // (and the house whose wall or floor is met: a piece in the hand is put there by its plan)
+        if let Some((j, k)) = wall_at {
+            if !near.contains(&(j, k)) {
+                need.push(game.world.slots[j].open[k].spec);
+            }
+        }
+        if !copies.ready(&game.world, &need) {
+            return None;
+        }
+    }
+    let mut best: Option<(f64, Met)> = None;
+    for i in 0..near.len() {
+        let (j, k) = near[i];
+        let h = &game.world.slots[j].open[k];
+        let (pa, pf) = housewalk::to_local(&h.spec, eye[0], eye[1]);
+        let (qa, qf) = housewalk::to_local(&h.spec, end[0], end[1]);
+        let (from, to) = ([pa, pf, eye[2]], [qa, qf, end[2]]);
         let spec = h.spec;
+        let through = if copies.without_at == (spec.lcx, spec.lcy) { copies.without.clone() } else { Vec::new() };
         let slot = match copies.get(&game.world, &spec) {
             Some(v) => v,
             None => continue,
         };
-        if let Some((t, n)) = indoors::piece_along(slot, from, to) {
+        if let Some((t, n)) = indoors::piece_along(slot, from, to, &through) {
             let d = t * reach;
             let nearer = match &best {
                 Some(b) => d < b.0,
@@ -336,12 +359,15 @@ fn look_indoors(game: &mut Game, copies: &mut Copies, shown: &Vec<(usize, usize)
         }
     }
     if best.is_some() {
-        return best;
+        return Some(best);
     }
-    let (j, k) = wall_at?;
+    let (j, k) = match wall_at {
+        Some(v) => v,
+        None => return Some(None),
+    };
     let t = stop / reach;
     let p = [eye[0] + (end[0] - eye[0]) * t, eye[1] + (end[1] - eye[1]) * t, eye[2] + (end[2] - eye[2]) * t];
-    indoors::surface(&game.world.slots[j].open[k], p).map(|m| (stop, m))
+    Some(indoors::surface(&game.world.slots[j].open[k], p).map(|m| (stop, m)))
 }
 
 // The ray through the middle of the view: the first thing of `kind` (None: any that has a name) before the ground and the houses, else
@@ -450,7 +476,7 @@ fn look(game: &mut Game, chunks: &mut Chunks, kind: Option<u8>, eye: [f64; 3], d
     let mut indoor: Option<Met> = None;
     if let Some(copies) = rooms {
         let at_wall = if house <= ground { wall_at } else { None };
-        if let Some((d, met)) = look_indoors(game, copies, &open_seen, at_wall, eye, end, stop, reach) {
+        if let Some((d, met)) = look_indoors(game, copies, &open_seen, at_wall, eye, end, stop, reach)? {
             if met.piece.is_some() {
                 stop = d;
                 house = d;
@@ -750,6 +776,12 @@ impl Editor {
         }
         self.file = String::from(path);
         self.known.push(String::from(path));
+    }
+
+    // The houses kept furnished, and a look with or without them: what it meets outdoors, and whether it met a piece (the checks:
+    // rooms must not change what is met where no piece is).
+    pub fn kept_houses(&self) -> usize {
+        self.copies.len()
     }
 
     // The kept listings, and dropping them (for the checks: what is kept must not change an answer).
@@ -1149,15 +1181,21 @@ impl Editor {
 
     // The pointer's look, no farther than `reach`, with the kept listings and at most one more built: None until they are all there.
     // `held`: the kind in the hand. With one no thing is looked for, and the second value is where it would be put, or why it cannot be.
-    // `foot`: a house in the hand.
-    pub(crate) fn point(&mut self, game: &mut Game, eye: [f64; 3], dir: [f64; 3], reach: f64, held: Option<u8>, foot: Option<Footing>) -> Option<(Seen, Result<(f64, f64), String>)> {
+    // `foot`: a house in the hand. `piece`: a piece of furniture is in the hand: no thing and no place outdoors is looked for. With
+    // an empty hand or a piece the look meets what stands in the rooms, and furnishes at most one house a call (Copies::ready);
+    // the pieces named in `copies.without` are looked through.
+    pub(crate) fn point(&mut self, game: &mut Game, eye: [f64; 3], dir: [f64; 3], reach: f64, held: Option<u8>, foot: Option<Footing>, piece: bool) -> Option<(Seen, Result<(f64, f64), String>)> {
         let mut chunks = std::mem::replace(&mut self.chunks, Chunks::new());
         chunks.keep(&game.world, eye[0], eye[1]);
         chunks.allow = 1;
-        let kind = held.map(|_| NOTHING);
+        let kind = if piece { Some(NOTHING) } else { held.map(|_| NOTHING) };
+        let met = game.world.houses && (piece || held.is_none());
         let mut out = None;
-        if let Some(seen) = look(game, &mut chunks, kind, eye, dir, reach, foot.and_then(|f| f.skip), None) {
+        self.copies.paced = true;
+        let rooms = if met { Some(&mut self.copies) } else { None };
+        if let Some(seen) = look(game, &mut chunks, kind, eye, dir, reach, foot.and_then(|f| f.skip), rooms) {
             let put = match foot {
+                _ if piece => Some(Ok((0.0, 0.0))),
                 Some(f) => house_spot(&mut game.world, &mut chunks, &seen, eye, &f),
                 None => Some(spot(&chunks, &seen, eye, held.unwrap_or(edits::ROCK))),
             };
@@ -1165,6 +1203,8 @@ impl Editor {
                 out = Some((seen, p));
             }
         }
+        self.copies.paced = false;
+        self.copies.without.clear();
         self.chunks = chunks;
         out
     }
@@ -1252,6 +1292,18 @@ impl Editor {
         };
         vec![said]
     }
+}
+
+// For the checks: what a look with an empty hand meets (the thing, where it ends, the house's box) with the pieces of the rooms met,
+// or without them; and whether it was a piece.
+pub fn looked(game: &mut Game, eye: [f64; 3], dir: [f64; 3], rooms: bool) -> (String, bool, Option<[f64; 3]>) {
+    let mut chunks = Chunks::new();
+    let mut copies = Copies::new();
+    let seen = look_now(game, &mut chunks, None, eye, dir, if rooms { Some(&mut copies) } else { None });
+    let thing = seen.thing.map(|t| (t.kind, t.x, t.y));
+    let hit = seen.hit.map(|o| (o.x, o.y, o.z0));
+    let piece = seen.indoor.map_or(false, |m| m.piece.is_some());
+    (format!("{:?} {:?} {:?}", thing, seen.point, hit), piece, seen.point)
 }
 
 // What there is along `dir` (of length 1), in words, and how far it is (level; infinite: the sky). For a report: it has listings of its own,

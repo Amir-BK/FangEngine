@@ -56,12 +56,12 @@ pub fn hud(gpu: &mut Gpu, game: &Game, camera: &Camera, rich: bool, scale: i32) 
     let (w, h) = (gpu.width(), gpu.height());
     let u = ((h as f32) / 720.0).max(0.7);
     let s = if rich { screen::size(14.0 * u) } else { scale };
-    if let Some(t) = p.frame() {
-        // round a house's box, round a thing's cylinder
-        let points: Vec<[f64; 3]> = match p.frame_box() {
-            Some(b) => b.to_vec(),
-            None => ring(&t),
-        };
+    // round the box of a house or a piece of furniture, round a thing's cylinder
+    let points: Option<Vec<[f64; 3]>> = match p.frame_box() {
+        Some(b) => Some(b.to_vec()),
+        None => p.frame().map(|t| ring(&t)),
+    };
+    if let Some(points) = points {
         brackets(gpu, game, camera, &points, u);
     }
     // the middle of the view, which is what is aimed with (rich survival has its own ticks there)

@@ -2,18 +2,18 @@
 // here; what a line means in a house, and what a look meets there, is indoors.rs's.
 
 use worldgen::edits::{self, Edits, PiecePlace, PieceRemoval, ALL_FURNITURE, FURNITURE};
-use worldgen::furnish::{stands_on, Piece, OF_SEED, PLACED, REMOVED};
+use worldgen::furnish::{self, stands_on, Piece, OF_SEED, PLACED, REMOVED};
 
 use crate::character::BODY_RADIUS;
 use crate::editor::{self, Editor, Seen};
 use crate::game::Game;
-use crate::housewalk::{footprint_away, looks, names_piece, piece_at, quarter, GROUND_UP};
+use crate::housewalk::{self, footprint_away, looks, names_piece, piece_at, quarter, GROUND_UP};
 use crate::indoors::{self, and_lamps, degrees, tenth, Held, Met};
 use crate::things::Chunks;
 use crate::town::{house_centre, HouseSpec};
 
 const NO_ROOMS: &str = "there are no rooms here: start with FANG_HOUSES=1";
-const INDOORS_ONLY: &str = "furniture stands in a house: look at a floor or a wall indoors";
+pub(crate) const INDOORS_ONLY: &str = "furniture stands in a house: look at a floor or a wall indoors";
 
 // What a removal takes: the seed's pieces, the file's (by their lines), and the lamps that go with them.
 struct Taken {
@@ -48,6 +48,85 @@ fn nearest_said(game: &mut Game, g: &PieceRemoval) -> String {
         Some((d, x, y)) => format!("the nearest {} on floor {}: {} {}, {} m from there", name, g.floor, tenth(x), tenth(y), (d * editor::METRES).round()),
         None => format!("no {} on floor {} near there", name, g.floor),
     }
+}
+
+// A piece in the hand that is being moved (edit mode): as it stood when it was picked up.
+pub(crate) struct Lifted {
+    pub(crate) house: HouseSpec,
+    pub(crate) through: Vec<usize>,             // its place in the house's list, and those of what stands on it
+    pub(crate) piece: Piece,
+    pub(crate) line: Option<u32>,               // the line that placed it; None: of the seed
+    pub(crate) on: Vec<(Piece, Option<u32>)>,   // what stands on it, with its line if the file placed it
+    gone: Vec<String>,                          // the `remove` lines for those of these that are the seed's
+}
+
+// The text that a click with a piece in the hand would leave.
+pub(crate) struct Would {
+    pub(crate) lines: Vec<String>,
+    pub(crate) edits: Edits,
+    at: u32,        // the line of the piece itself
+    with: Vec<u32>, // and those of what stands on it
+}
+
+impl Would {
+    pub(crate) fn piece(&self) -> Option<PiecePlace> {
+        line_piece(&self.edits, self.at)
+    }
+
+    // The piece and what comes along, as the lines say them.
+    pub(crate) fn pieces(&self) -> Vec<PiecePlace> {
+        let mut out = Vec::new();
+        if let Some(g) = self.piece() {
+            out.push(g);
+        }
+        for i in 0..self.with.len() {
+            if let Some(g) = line_piece(&self.edits, self.with[i]) {
+                out.push(g);
+            }
+        }
+        out
+    }
+}
+
+fn line_piece(e: &Edits, line: u32) -> Option<PiecePlace> {
+    for i in 0..e.pieces_placed.len() {
+        if e.pieces_placed[i].line == line {
+            return Some(e.pieces_placed[i]);
+        }
+    }
+    None
+}
+
+// A line that takes another's place keeps that one's note.
+fn replaced(old: &str, line: &str) -> String {
+    match old.find('#') {
+        Some(i) => format!("{} {}", line, &old[i..]),
+        None => String::from(line),
+    }
+}
+
+// The size of a piece as a line has it: wide (across its front), deep, high, to a tenth.
+pub(crate) fn piece_size(p: &Piece) -> [f64; 3] {
+    let (w, d) = if p.turn % 2 == 0 { (p.hx * 2.0, p.hy * 2.0) } else { (p.hy * 2.0, p.hx * 2.0) };
+    let tenth = |v: f64| (v * 10.0).round() / 10.0;
+    [tenth(w), tenth(d), tenth(p.height)]
+}
+
+// The `place` line of a piece as it looks: every option that differs from the default, and `look` always.
+fn piece_line(kind: u8, x: f64, y: f64, floor: usize, turn: f64, up: Option<f64>, size: [f64; 3], look: u32) -> String {
+    let mut line = format!("place {} {} {} floor {} turn {}", FURNITURE[kind as usize], tenth(x), tenth(y), floor, turn);
+    if let Some(v) = up {
+        line.push_str(&format!(" up {}", (v * 10.0).round() / 10.0 + 0.0));
+    }
+    let first = furnish::first_size(kind);
+    let names = ["wide", "deep", "high"];
+    for i in 0..3 {
+        if size[i] != first[i] {
+            line.push_str(&format!(" {} {}", names[i], size[i]));
+        }
+    }
+    line.push_str(&format!(" look {}", look));
+    line
 }
 
 impl Editor {
@@ -135,9 +214,8 @@ impl Editor {
         let (px, py) = piece_at(&s, &p);
         let x = (px * 10.0).round() / 10.0;
         let y = (py * 10.0).round() / 10.0;
-        let mut g = PieceRemoval { kind: p.kind, floor: p.floor as u8 + 1, x: x, y: y, r: edits::DEFAULT_WITHIN, line: 0 };
-        let list = indoors::houses(&mut game.world, x, y, g.r);
         if p.state == PLACED {
+            let g = PieceRemoval { kind: p.kind, floor: p.floor as u8 + 1, x: x, y: y, r: edits::DEFAULT_WITHIN, line: 0 };
             let own = vec![s];
             let t = self.gather(game, &e, &own, &g, true, Some(n));
             if t.lines.len() == 0 {
@@ -147,14 +225,26 @@ impl Editor {
             let lines = self.with(game, &t.lines, None);
             return self.change(game, lines, done);
         }
+        let (line, t) = self.removal(game, &e, &s, &p);
+        self.take_out(game, &line, t)
+    }
+
+    // The line that takes the seed's piece `p` of the house `s` away, and what that takes: within 1 where the default radius would
+    // take more of the seed's than this one.
+    fn removal(&mut self, game: &mut Game, e: &Edits, s: &HouseSpec, p: &Piece) -> (String, Taken) {
+        let (px, py) = piece_at(s, p);
+        let x = (px * 10.0).round() / 10.0;
+        let y = (py * 10.0).round() / 10.0;
+        let mut g = PieceRemoval { kind: p.kind, floor: p.floor as u8 + 1, x: x, y: y, r: edits::DEFAULT_WITHIN, line: 0 };
+        let list = indoors::houses(&mut game.world, x, y, g.r);
         let mut line = format!("remove {} {} {} floor {}", FURNITURE[p.kind as usize], tenth(x), tenth(y), p.floor + 1);
-        let mut t = self.gather(game, &e, &list, &g, false, None);
+        let mut t = self.gather(game, e, &list, &g, false, None);
         if t.seed > 1 {
             line.push_str(" within 1");
             g.r = 1.0;
-            t = self.gather(game, &e, &list, &g, false, None);
+            t = self.gather(game, e, &list, &g, false, None);
         }
-        self.take_out(game, &line, t)
+        (line, t)
     }
 
     // The house one stands in, else the one looked at.
@@ -297,23 +387,168 @@ impl Editor {
                 kind: typed.kind,
                 floor: if given("floor") { Some(typed.floor as u32) } else { None },
                 turn: if given("turn") { Some(typed.turn) } else { None },
+                add: 0,
                 wide: if given("wide") { Some(typed.wide) } else { None },
                 deep: if given("deep") { Some(typed.deep) } else { None },
                 high: if given("high") { Some(typed.high) } else { None },
                 up: if given("up") { Some(typed.up) } else { None },
                 look: typed.look,
             };
-            indoors::line_from_look(&held, &met, eye)
+            match self.copies.get(&game.world, &met.house) {
+                Some(slot) => indoors::line_from_look(&held, &met, eye, slot),
+                None => return Err(String::from(INDOORS_ONLY)),
+            }
         };
         let lines = self.with(game, &[], Some(&line));
         let e = editor::parsed(&lines)?;
         let g = e.pieces_placed[e.pieces_placed.len() - 1];
-        let (wrong, said, stands) = indoors::check_placed(&mut game.world, &e, &g);
+        let list = indoors::houses(&mut game.world, g.x, g.y, 0.0);
+        let (wrong, said, stands) = indoors::check_in(&game.world, &mut self.copies, &list, &e, &g);
         if !stands {
             return Err(format!("{}: adds nothing, no line added; {}", line, said));
         }
         let done = if wrong { format!("{}: adds 1; {}", line, said) } else { format!("{}: adds 1", line) };
         self.change(game, lines, done)
+    }
+
+    // The piece a look met, taken in the hand to be moved: what its line or lines say of it now. Nothing changes by this.
+    pub(crate) fn lift(&mut self, game: &mut Game, met: &Met) -> Result<Lifted, String> {
+        self.here(game)?;
+        let (n, p) = match met.piece {
+            Some(v) => v,
+            None => return Err(String::from("nothing there to move")),
+        };
+        let e = editor::parsed(&self.lines)?;
+        let s = met.house;
+        let mut line = None;
+        let mut on: Vec<(Piece, Option<u32>)> = Vec::new();
+        let mut through = vec![n];
+        if let Some(slot) = self.copies.get(&game.world, &s) {
+            if p.state == PLACED {
+                line = indoors::line_of(slot, &e, n);
+            }
+            for m in 0..slot.pieces.len() {
+                let q = slot.pieces[m];
+                if m != n && q.state != REMOVED && stands_on(&q, &p) {
+                    on.push((q, if q.state == PLACED { indoors::line_of(slot, &e, m) } else { None }));
+                    through.push(m);
+                }
+            }
+        }
+        if p.state == PLACED && line.is_none() {
+            return Err(String::from("its line is gone"));
+        }
+        // the seed's are taken away by a line each; a seed's piece takes what stands on it
+        let mut gone = Vec::new();
+        if p.state == OF_SEED {
+            gone.push(self.removal(game, &e, &s, &p).0);
+        } else {
+            for i in 0..on.len() {
+                if on[i].0.state == OF_SEED {
+                    gone.push(self.removal(game, &e, &s, &on[i].0).0);
+                }
+            }
+        }
+        Ok(Lifted { house: s, through: through, piece: p, line: line, on: on, gone: gone })
+    }
+
+    // The text as a click would leave it that puts down, with the line `line`, the piece in the hand. For a new one, that line at
+    // the end. For one being moved (`from`): its line replaced where it stands (a note after it stays), or a `remove` line and the
+    // new one; and what stands on it, at its place on the piece, turned with it. `to`: the house the line is for.
+    pub(crate) fn would(&mut self, game: &mut Game, from: Option<&Lifted>, to: &HouseSpec, line: &str) -> Result<Would, String> {
+        let l = match from {
+            Some(v) => v,
+            None => {
+                let lines = self.with(game, &[], Some(line));
+                let at = lines.len() as u32;
+                let edits = editor::parsed(&lines)?;
+                return Ok(Would { lines: lines, edits: edits, at: at, with: Vec::new() });
+            }
+        };
+        let one = editor::probe(game, line)?;
+        if one.pieces_placed.len() == 0 {
+            return Err(String::from(INDOORS_ONLY));
+        }
+        let new = match self.copies.get(&game.world, to) {
+            Some(slot) => slot.placed_piece(&one.pieces_placed[0]),
+            None => None,
+        };
+        // the lines of what stands on it, at the same place on the piece as it now is
+        let mut lamps: Vec<(Option<u32>, String)> = Vec::new();
+        if let Some(new) = new {
+            let p = l.piece;
+            let add = (new.turn + 4 - p.turn) % 4;
+            for i in 0..l.on.len() {
+                let q = l.on[i].0;
+                let (mut dx, mut dy) = (q.x - p.x, q.y - p.y);
+                for _k in 0..add {
+                    let was = dx;
+                    dx = dy;
+                    dy = 0.0 - was;
+                }
+                let (rx, ry) = ((new.hx - 0.3).max(0.0), (new.hy - 0.3).max(0.0));
+                let (x, y) = (new.x + dx.max(-rx).min(rx), new.y + dy.max(-ry).min(ry));
+                let (wx, wy) = housewalk::to_world(to, x - to.w * 0.5 + to.shift, y - to.d + to.front_b);
+                let (vx, vy) = looks(to, (q.turn + add) % 4);
+                let text = piece_line(q.kind, wx, wy, new.floor + 1, degrees(vx, vy), Some(new.top()), piece_size(&q), q.tint);
+                lamps.push((l.on[i].1, text));
+            }
+        }
+        let mut lines = self.lines.clone();
+        if lines.len() == 0 {
+            lines.push(editor::world_line(game));
+        }
+        let mut at = 0;
+        let mut with = Vec::new();
+        if let Some(n) = l.line {
+            lines[(n - 1) as usize] = replaced(&lines[(n - 1) as usize], line);
+            at = n;
+        }
+        for i in 0..lamps.len() {
+            if let Some(n) = lamps[i].0 {
+                lines[(n - 1) as usize] = replaced(&lines[(n - 1) as usize], &lamps[i].1);
+                with.push(n);
+            }
+        }
+        for i in 0..l.gone.len() {
+            lines.push(l.gone[i].clone());
+        }
+        if l.line.is_none() {
+            lines.push(String::from(line));
+            at = lines.len() as u32;
+        }
+        for i in 0..lamps.len() {
+            if lamps[i].0.is_none() {
+                lines.push(lamps[i].1.clone());
+                with.push(lines.len() as u32);
+            }
+        }
+        let edits = editor::parsed(&lines)?;
+        Ok(Would { lines: lines, edits: edits, at: at, with: with })
+    }
+
+    // The click that puts a moved piece down: one change, and one `undo` brings all of it back.
+    pub(crate) fn set_down(&mut self, game: &mut Game, from: &Lifted, to: &HouseSpec, line: &str) -> Result<String, String> {
+        self.here(game)?;
+        let w = self.would(game, Some(from), to, line)?;
+        if w.lines == self.lines {
+            return Err(format!("{}: it is there already", line));
+        }
+        let g = match w.piece() {
+            Some(v) => v,
+            None => return Err(String::from("its line is gone")),
+        };
+        let list = indoors::houses(&mut game.world, g.x, g.y, 0.0);
+        let (wrong, said, stands) = indoors::check_in(&game.world, &mut self.copies, &list, &w.edits, &g);
+        if !stands {
+            return Err(format!("{}: adds nothing, no line added; {}", line, said));
+        }
+        let (x, y) = piece_at(&from.house, &from.piece);
+        let mut done = format!("{}: moved from {} {}{}", line, x.round(), y.round(), and_lamps(1, from.on.len()));
+        if wrong {
+            done = format!("{}; {}", done, said);
+        }
+        self.change(game, w.lines, done)
     }
 
     // `what` on a piece.

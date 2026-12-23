@@ -20,7 +20,7 @@ use crate::Tally;
 const CCX: i32 = 1; // the camera's chunk, by the start town
 const CCY: i32 = -2;
 
-fn read(text: &str) -> Edits {
+pub(crate) fn read(text: &str) -> Edits {
     match editfile::parse(&format!("world dead-signal grid\n{}", text)) {
         Ok(e) => e,
         Err(errors) => {
@@ -31,7 +31,7 @@ fn read(text: &str) -> Edits {
 }
 
 // The nine chunks round the camera, with rooms. `text`: the edits from the start.
-fn walled(text: &str) -> World {
+pub(crate) fn walled(text: &str) -> World {
     let mut w = indoor::world(0, false, false, Some(read(text)));
     w.radius = 1;
     w.set_houses(true);
@@ -39,7 +39,7 @@ fn walled(text: &str) -> World {
 }
 
 // Every chunk and every room there is to make from (cx, cy).
-fn settle(w: &mut World, cx: i32, cy: i32) {
+pub(crate) fn settle(w: &mut World, cx: i32, cy: i32) {
     let (mut idle, mut rounds) = (0, 0);
     while idle < 3 && rounds < 20000 {
         rounds += 1;
@@ -56,7 +56,7 @@ fn built(w: &World) -> u32 {
 }
 
 // The open houses of a world.
-fn opened(w: &World) -> Vec<HouseSpec> {
+pub(crate) fn opened(w: &World) -> Vec<HouseSpec> {
     let mut out = Vec::new();
     for i in 0..w.slots.len() {
         if w.slots[i].live {
@@ -68,7 +68,7 @@ fn opened(w: &World) -> Vec<HouseSpec> {
     out
 }
 
-fn pieces_of(w: &World, s: &HouseSpec) -> Vec<Piece> {
+pub(crate) fn pieces_of(w: &World, s: &HouseSpec) -> Vec<Piece> {
     match housewalk::find_plan(&w.plans, s) {
         Some(i) => w.plans[i].pieces.clone(),
         None => Vec::new(),
@@ -118,7 +118,7 @@ fn unlike(a: &World, b: &World, cx: i32, cy: i32) -> usize {
 }
 
 // Is `w` what a world with `text` from the start is: chunks, what stops a walker in the open houses, and their lists of pieces?
-fn fresh(t: &mut Tally, w: &World, cx: i32, cy: i32, text: &str, what: &str) {
+pub(crate) fn fresh(t: &mut Tally, w: &World, cx: i32, cy: i32, text: &str, what: &str) {
     let mut f = walled(text);
     f.seed.civic = w.seed.civic;
     settle(&mut f, cx, cy);
@@ -271,14 +271,14 @@ fn changes(t: &mut Tally) {
 // ---- the console ----
 
 // A game in the start town with rooms round (CCX, CCY), and what it says to a command looked from `eye` to `at`.
-struct Play {
-    g: Game,
-    s: HouseSpec,
-    said: Vec<String>, // every answer, for the font
+pub(crate) struct Play {
+    pub(crate) g: Game,
+    pub(crate) s: HouseSpec,
+    pub(crate) said: Vec<String>, // every answer, for the font
 }
 
 impl Play {
-    fn say(&mut self, line: &str, eye: [f64; 3], at: [f64; 3]) -> String {
+    pub(crate) fn say(&mut self, line: &str, eye: [f64; 3], at: [f64; 3]) -> String {
         let out = match editor::command(&mut self.g, line, eye, [at[0] - eye[0], at[1] - eye[1], at[2] - eye[2]]) {
             Some(v) => v[0].clone(),
             None => String::from("(not the editor's)"),
@@ -288,25 +288,25 @@ impl Play {
     }
 
     // A command whose view does not matter.
-    fn tell(&mut self, line: &str) -> String {
+    pub(crate) fn tell(&mut self, line: &str) -> String {
         self.say(line, [0.0, 0.0, 3000.0], [0.0, 0.0, 0.0])
     }
 
-    fn floor_z(&self, k: usize) -> f64 {
+    pub(crate) fn floor_z(&self, k: usize) -> f64 {
         self.s.base + housewalk::GROUND_UP + (k as f64) * 90.0
     }
 
     // Straight down at (x, y) from under the ceiling of storey k.
-    fn down(&mut self, line: &str, x: f64, y: f64, k: usize) -> String {
+    pub(crate) fn down(&mut self, line: &str, x: f64, y: f64, k: usize) -> String {
         let z = self.floor_z(k);
         self.say(line, [x, y, z + 60.0], [x, y, z])
     }
 
-    fn settle(&mut self) {
+    pub(crate) fn settle(&mut self) {
         settle(&mut self.g.world, CCX, CCY);
     }
 
-    fn text(&self) -> String {
+    pub(crate) fn text(&self) -> String {
         let text = self.g.editor.text();
         let mut out = String::new();
         for line in text.lines().skip(1) {
@@ -316,20 +316,20 @@ impl Play {
         out
     }
 
-    fn pieces(&mut self) -> Vec<Piece> {
+    pub(crate) fn pieces(&mut self) -> Vec<Piece> {
         self.settle();
         pieces_of(&self.g.world, &self.s)
     }
 
     // Undo everything, to the world without edits.
-    fn all_back(&mut self) {
+    pub(crate) fn all_back(&mut self) {
         while self.tell("undo").starts_with("undone") {}
         self.said.pop();
         self.settle();
     }
 }
 
-fn play() -> Option<Play> {
+pub(crate) fn play() -> Option<Play> {
     let mut g = Game::new();
     g.world.set_rich(true);
     g.world.radius = 2;
@@ -349,13 +349,13 @@ fn play() -> Option<Play> {
 }
 
 // The middle of a piece in the world, to a tenth, as the console writes it.
-fn mid(s: &HouseSpec, p: &Piece) -> (String, String, f64, f64) {
+pub(crate) fn mid(s: &HouseSpec, p: &Piece) -> (String, String, f64, f64) {
     let (x, y) = piece_at(s, p);
     (tenth(x), tenth(y), x, y)
 }
 
 // A place on storey k where the line `place KIND X Y floor N` is without a warning.
-fn free(p: &mut Play, kind: &str, k: usize) -> Option<(f64, f64)> {
+pub(crate) fn free(p: &mut Play, kind: &str, k: usize) -> Option<(f64, f64)> {
     let s = p.s;
     let mut j = 40.0;
     while j < s.d - 30.0 {
@@ -430,7 +430,7 @@ fn typed(t: &mut Tally, p: &mut Play) {
 }
 
 // An eye 40 before a piece at half its height, and the piece's middle.
-fn front(s: &HouseSpec, q: &Piece) -> ([f64; 3], [f64; 3]) {
+pub(crate) fn front(s: &HouseSpec, q: &Piece) -> ([f64; 3], [f64; 3]) {
     let (x, y) = piece_at(s, q);
     let (vx, vy) = housewalk::looks(s, q.turn);
     let z = s.base + housewalk::GROUND_UP + (q.floor as f64) * 90.0 + q.base + q.height * 0.5;
@@ -538,7 +538,7 @@ fn by_look(t: &mut Tally, p: &mut Play) {
 }
 
 // The inner faces of the house's walls on storey k: a point on the face, and the way it looks.
-fn faces(w: &World, s: &HouseSpec, k: usize) -> Vec<([f64; 2], [f64; 2])> {
+pub(crate) fn faces(w: &World, s: &HouseSpec, k: usize) -> Vec<([f64; 2], [f64; 2])> {
     let mut out = Vec::new();
     for i in 0..w.slots.len() {
         for n in 0..w.slots[i].open.len() {

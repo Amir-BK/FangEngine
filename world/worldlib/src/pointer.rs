@@ -2,17 +2,22 @@
 // click is a console command under the hood: the same lines, the same answers, the same undo and save (editor.rs). No renderer is
 // needed: `keys` takes the mode's clicks and keys out of the input before the game's update and does them, `aim` after it finds what
 // the view looks at, and the host draws what they left: a frame round a thing, the ghost of the one in the hand, and the words.
+// Furniture in the hand is pointer_rooms.rs's.
 
 use fang::batch::Batch;
 use fang::host::{Input, BUTTON_LEFT, BUTTON_RIGHT, KEY_COMMA, KEY_E, KEY_F2, KEY_G, KEY_Q, KEY_R, KEY_Z};
 use worldgen::edits::{self, chunk_of, Place};
+use worldgen::furnish;
 use worldgen::terrain::Ctx;
 
 use crate::carmodel::PAINTS;
 use crate::editor::{self, Editor, Footing};
+use crate::editor_rooms::INDOORS_ONLY;
 use crate::game::Game;
 use crate::grove::{self, Grove};
+use crate::indoors::Met;
 use crate::obstacle::Obstacle;
+use crate::pointer_rooms::{self, Furn};
 use crate::scatter;
 use crate::things::Thing;
 use crate::town;
@@ -78,11 +83,13 @@ pub struct Pointer {
     right_down: bool,
     right_moved: i32,
     hand: Option<Hand>,
+    furn: Option<Furn>, // a piece of furniture in the hand; never with `hand`
     // what the last `aim` found: what a click acts on
     seen: bool,
     thing: Option<Thing>,
     point: Option<[f64; 3]>,
     wall: Option<Obstacle>, // the box of the house aimed at
+    met: Option<Met>,       // the piece of furniture aimed at with an empty hand
     line: String,  // with a thing in the hand: the line a click would add, or empty
     why: String,   // why there is none
     label: String, // what is aimed at
@@ -154,7 +161,7 @@ pub fn aim(game: &mut Game) {
 
 impl Pointer {
     pub fn new() -> Pointer {
-        Pointer { on: false, console: false, hold_right: false, was_on: false, prev_keys: 0, prev_buttons: 0, muted_keys: 0, muted_buttons: 0, right_down: false, right_moved: 0, hand: None, seen: false, thing: None, point: None, wall: None, line: String::new(), why: String::new(), label: String::new(), origin: None, stamp: 0, epoch: 0, ghost: Batch::new(), ghost_of: String::new(), ghost_on: (0, 0), ghost_chunk: (0, 0), shapes: grove::Shapes::new(), taller: (0, 0, u32::MAX, 1.0), under: Vec::new(), said: String::new(), said_left: 0.0, news: Vec::new() }
+        Pointer { on: false, console: false, hold_right: false, was_on: false, prev_keys: 0, prev_buttons: 0, muted_keys: 0, muted_buttons: 0, right_down: false, right_moved: 0, hand: None, furn: None, seen: false, thing: None, point: None, wall: None, met: None, line: String::new(), why: String::new(), label: String::new(), origin: None, stamp: 0, epoch: 0, ghost: Batch::new(), ghost_of: String::new(), ghost_on: (0, 0), ghost_chunk: (0, 0), shapes: grove::Shapes::new(), taller: (0, 0, u32::MAX, 1.0), under: Vec::new(), said: String::new(), said_left: 0.0, news: Vec::new() }
     }
 
     // Is the mode at work and to be seen? Not while the console or a window of survival is open, nor on its screen of death.
@@ -178,6 +185,9 @@ impl Pointer {
             if h.moved.is_some() {
                 self.hand = None;
             }
+        }
+        if self.furn.as_ref().map_or(false, |f| f.from.is_some()) {
+            self.furn = None;
         }
     }
 
@@ -205,6 +215,7 @@ impl Pointer {
             self.muted_keys = input.keys & MODE_KEYS;
             self.muted_buttons = input.buttons & MODE_BUTTONS;
             self.hand = None;
+            self.furn = None;
             self.seen = false;
             self.right_down = false;
             self.said_left = 0.0;
@@ -288,6 +299,11 @@ impl Pointer {
             }
             self.hand = Some(h);
         }
+        if let Some(f) = self.furn.as_mut() {
+            if f.keys(pressed, input.wheel, input.ctrl()) {
+                self.seen = false;
+            }
+        }
         out.keys &= !MODE_KEYS;
         out.buttons &= !MODE_BUTTONS;
         out.wheel = 0;
@@ -301,9 +317,33 @@ impl Pointer {
             self.say(Err(e));
             return;
         }
+        if let Some(f) = self.furn.take() {
+            if self.line.len() == 0 {
+                let why = self.why.clone();
+                self.say(Err(why));
+                self.furn = Some(f);
+                return;
+            }
+            let line = self.line.clone();
+            let said = f.put(game, editor, &line);
+            // a new one stays in the hand
+            if f.from.is_none() {
+                self.furn = Some(f);
+            }
+            self.say(said);
+            self.stamp = game.world.edits_stamp;
+            return;
+        }
         let h = match self.hand {
             Some(h) => h,
             None => {
+                if let Some(m) = self.met {
+                    match editor.lift(game, &m) {
+                        Ok(l) => self.furn = Some(Furn::lifted(l)),
+                        Err(e) => self.say(Err(e)),
+                    }
+                    return;
+                }
                 if let Some(t) = self.thing {
                     if let Some((_, p)) = editor.placing(game, &t) {
                         // not from inside: it would not be there to stand in
@@ -337,18 +377,36 @@ impl Pointer {
 
     // The right button: empties the hand (a moved thing stays where it was), or removes the thing aimed at.
     fn right(&mut self, game: &mut Game, editor: &mut Editor) {
-        if self.hand.is_some() {
+        if self.hand.is_some() || self.furn.is_some() {
             self.hand = None;
+            self.furn = None;
             self.seen = false;
         } else if self.seen {
             self.seen = false;
-            let said = editor.click_remove(game, self.thing, self.point, self.wall);
+            let said = match self.met {
+                Some(m) => editor.take_piece(game, &m),
+                None => editor.click_remove(game, self.thing, self.point, self.wall),
+            };
             self.say(said);
         }
     }
 
-    // Q and E: along the list of what can be placed here; past either end the hand is empty.
+    // Q and E: along the list of what can be placed here; past either end the hand is empty. Here is the furniture while the eye is
+    // in a house with rooms, else what stands outdoors; with something of the other list in the hand, E takes the first of this one
+    // and Q the last.
     fn along(&mut self, game: &Game, step: i32) {
+        if pointer_rooms::in_house(game) {
+            let count = furnish::KINDS as i32;
+            let mut at = if step > 0 { -1 } else { count };
+            if let Some(f) = &self.furn {
+                at = f.kind as i32;
+            }
+            at += step;
+            self.hand = None;
+            self.furn = if at >= 0 && at < count { Some(Furn::new(at as u8)) } else { None };
+            self.seen = false;
+            return;
+        }
         let mut list: Vec<usize> = Vec::new();
         for i in 0..LIST.len() {
             if let Some(p) = item(game, i) {
@@ -367,6 +425,7 @@ impl Pointer {
         }
         at += step;
         self.hand = None;
+        self.furn = None;
         if at >= 0 && at < list.len() as i32 {
             let i = list[at as usize];
             if let Some(p) = item(game, i) {
@@ -381,6 +440,7 @@ impl Pointer {
         self.thing = None;
         self.point = None;
         self.wall = None;
+        self.met = None;
         self.line.clear();
         self.why.clear();
         self.label.clear();
@@ -391,12 +451,33 @@ impl Pointer {
         let (eye, d) = game.view();
         let n = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt().max(1.0e-9);
         let dir = [d[0] / n, d[1] / n, d[2] / n];
-        let (seen, put) = match editor.point(game, eye, dir, REACH, self.hand.map(|h| h.kind), self.hand.and_then(|h| footing(&h))) {
+        if let Some(f) = &self.furn {
+            f.hide(editor);
+        }
+        let (seen, put) = match editor.point(game, eye, dir, REACH, self.hand.map(|h| h.kind), self.hand.and_then(|h| footing(&h)), self.furn.is_some()) {
             Some(v) => v,
-            None => return, // a listing on the way is still to be built
+            None => return, // a listing on the way, or a house to furnish, is still to be done
         };
         self.seen = true;
         self.point = seen.point;
+        if let Some(f) = self.furn.as_mut() {
+            if let Err(e) = editor.may_edit(game) {
+                self.why = e;
+                return;
+            }
+            match seen.indoor {
+                Some(met) => {
+                    let (line, why) = f.aim(game, editor, &met, eye);
+                    self.line = line;
+                    self.why = why;
+                }
+                None => self.why = String::from(INDOORS_ONLY),
+            }
+            if self.line.len() > 0 {
+                self.build_piece_ghost(game);
+            }
+            return;
+        }
         let h = match self.hand {
             Some(h) => h,
             None => {
@@ -404,6 +485,11 @@ impl Pointer {
                 self.wall = seen.hit;
                 if let Some(t) = seen.thing {
                     self.label = self.describe(game, editor, &t, eye);
+                } else if let Some(m) = seen.indoor {
+                    if m.piece.is_some() {
+                        self.met = Some(m);
+                        self.label = pointer_rooms::describe(&m, eye);
+                    }
                 }
                 return;
             }
@@ -450,6 +536,25 @@ impl Pointer {
         match self.origin {
             Some(o) => o.item,
             None => None,
+        }
+    }
+
+    // The ghost of a piece in the hand, built again only when the line, the world's edits or the world have changed.
+    fn build_piece_ghost(&mut self, game: &Game) {
+        let on = (game.world.edits_stamp, game.world.epoch);
+        if on == self.ghost_on && self.line == self.ghost_of {
+            return;
+        }
+        let mut b = Batch::new();
+        match self.furn.as_ref().and_then(|f| f.draw(game, &mut b)) {
+            Some(chunk) => {
+                b.finish();
+                self.ghost = b;
+                self.ghost_of = self.line.clone();
+                self.ghost_on = on;
+                self.ghost_chunk = chunk;
+            }
+            None => self.ghost_of.clear(),
         }
     }
 
@@ -515,15 +620,21 @@ impl Pointer {
 
     // The thing to put a frame round.
     pub fn frame(&self) -> Option<Thing> {
-        if self.seen && self.hand.is_none() {
+        if self.seen && self.hand.is_none() && self.furn.is_none() {
             self.thing
         } else {
             None
         }
     }
 
-    // A house is framed by its box: the box's four corners at the foot and at the top of the roof.
+    // A house is framed by its box: the box's four corners at the foot and at the top of the roof. A piece of furniture, which is no
+    // `frame` thing, by its own box.
     pub fn frame_box(&self) -> Option<[[f64; 3]; 8]> {
+        if self.seen && self.hand.is_none() && self.furn.is_none() {
+            if let Some(m) = self.met {
+                return pointer_rooms::corners(&m);
+            }
+        }
         match self.frame() {
             Some(t) if t.kind == edits::HOUSE => {}
             _ => return None,
@@ -540,7 +651,7 @@ impl Pointer {
 
     // The ghost and its chunk: the batch is in that chunk's own coordinates, as the chunk's is.
     pub fn ghost(&self) -> Option<(&Batch, i32, i32)> {
-        if self.seen && self.hand.is_some() && self.line.len() > 0 && self.line == self.ghost_of {
+        if self.seen && (self.hand.is_some() || self.furn.is_some()) && self.line.len() > 0 && self.line == self.ghost_of {
             Some((&self.ghost, self.ghost_chunk.0, self.ghost_chunk.1))
         } else {
             None
@@ -549,7 +660,7 @@ impl Pointer {
 
     // What is said of the aim: the thing aimed at, or why there is no place for the one in the hand.
     pub fn label(&self) -> &str {
-        if self.hand.is_some() {
+        if self.hand.is_some() || self.furn.is_some() {
             &self.why
         } else {
             &self.label
@@ -572,6 +683,9 @@ impl Pointer {
 
     // What is in the hand, or nothing.
     pub fn held(&self) -> String {
+        if let Some(f) = &self.furn {
+            return f.held();
+        }
         let h = match self.hand {
             Some(h) => h,
             None => return String::new(),
@@ -594,6 +708,12 @@ impl Pointer {
 
     // The line of keys: key, what, key, what ...
     pub fn hints(&self) -> &'static [&'static str] {
+        if let Some(f) = &self.furn {
+            return f.hints();
+        }
+        if let (None, Some((_, p))) = (self.hand, self.met.and_then(|m| m.piece)) {
+            return pointer_rooms::hints_on(&p);
+        }
         match self.hand {
             None if self.thing.is_some() && self.movable().is_some() => &["Left", "move", "Right", "remove", "Q E", "take a thing", "Z", "undo", "F2", "leave"],
             None => &["Right", "remove", "Q E", "take a thing", "Z", "undo", "F2", "leave"],

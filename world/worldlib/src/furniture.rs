@@ -337,6 +337,11 @@ fn picture(k: &Kit, b: &mut Batch, c: &Paints, pal: &Pal, tint: u32) {
     k.face(b, MAT_PLAIN, pal.hex(0xf0d27a), hw * 0.4, hw * 0.4 + 3.0, v, k.h - 6.0, k.h - 3.2);
 }
 
+// Does a piece's tint (`look` in an edit file) show in its mesh? editcheck holds this to add_piece.
+pub fn has_looks(kind: u8) -> bool {
+    kind == BED || kind == BOOKSHELF || kind == RUG || kind == PLANT || kind == PICTURE || kind == COAT_STAND
+}
+
 // The mesh of one piece, added to the batch. The batch's `mat` is left as it was.
 pub fn add_piece(b: &mut Batch, p: &Piece, at: &Place, pal: &Pal) {
     let was = b.mat;

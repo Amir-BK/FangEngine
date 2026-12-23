@@ -12,6 +12,7 @@ mod cars;
 mod console;
 mod dressing;
 mod furniture;
+mod handroom;
 mod houses;
 mod indoor;
 mod inroom;
@@ -69,6 +70,7 @@ fn main() {
         kept::times();
         placed::times();
         inroom::times();
+        handroom::times();
         return;
     }
     if args.len() != 0 {
@@ -87,6 +89,7 @@ fn main() {
     byhand::run(&mut t);
     furniture::run(&mut t);
     inroom::run(&mut t);
+    handroom::run(&mut t);
     if t.failed == 0 {
         println!("ALL PASS ({} checks)", t.passed);
     } else {

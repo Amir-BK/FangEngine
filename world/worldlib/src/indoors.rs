@@ -1,16 +1,16 @@
 // indoors - what a furniture line means in the world's houses (docs/design/edits.md, "Furniture"), for whoever asks: the check of an
-// edit file (editcheck), the console (editor_rooms.rs) and, later, edit mode. Plans and furniture are made here, so that no answer
+// edit file (editcheck), the console (editor_rooms.rs) and edit mode (pointer_rooms.rs). Plans and furniture are made here, so that no answer
 // depends on what is loaded; and what a look meets indoors and the line that puts a piece there.
 
 use worldgen::edits::{self, chunk_of, Edits, PiecePlace, PieceRemoval, ALL_FURNITURE, FURNITURE};
-use worldgen::furnish::{self, front_of, may_rise, Piece, AT_WINDOW, CEILING, HUNG_GAP, IN_AIR, IN_DOORWAY, IN_PIECE, IN_WALL, MIRROR, NO_WALL, ON_STAIRS, PICTURE, PLACED, REMOVED, TABLE_LAMP, TOO_HIGH, WALL_GAP};
+use worldgen::furnish::{self, floor_geo, front_of, may_rise, rect, Piece, Rect, AT_WINDOW, CEILING, HUNG_GAP, IN_AIR, IN_DOORWAY, IN_PIECE, IN_WALL, MIRROR, NO_WALL, ON_STAIRS, OUTER_T, PICTURE, PLACED, REMOVED, TABLE_LAMP, TOO_HIGH, WALL_GAP};
 use worldgen::organic_rng::js_atan2;
 use worldgen::terrain::{Ctx, STOREY};
 
 use crate::airfield;
 use crate::housechange::{self, same_line};
 use crate::sites;
-use crate::housewalk::{self, enter_box, footprint_away, holds, looks, piece_at, piece_block, quarter, to_local, to_world, Block, HouseWalk, PlanSlot, GROUND_UP};
+use crate::housewalk::{self, enter_box, footprint_away, holds, looks, piece_at, piece_block, quarter, to_local, to_world, Block, HouseWalk, PlanSlot, GROUND_UP, NOT_APPLIED};
 use crate::survive_loot::piece_key;
 use crate::town::{self, HouseSpec};
 use crate::world::World;
@@ -38,37 +38,85 @@ pub struct Met {
     pub piece: Option<(usize, Piece)>, // the piece met, and its place in the house's list
 }
 
-// Houses furnished for the console's own use, so that what it finds does not depend on which rooms are made or open: the last few,
-// each with the world's edits on it when it is asked for.
+// Houses furnished for the console's and edit mode's own use, so that what they find does not depend on which rooms are made or open:
+// the last few, each with the world's edits on it when it is asked for.
 pub struct Copies {
     list: Vec<(u32, PlanSlot)>, // the world's epoch when it was made
+    keep: usize,                // as many as this stay: at least what the last `ready` needed
+    pub paced: bool,            // set by edit mode's aim: a look furnishes at most one house a frame (`ready`)
+    pub without: Vec<usize>,    // pieces that looks go through, by their place in the list of the house at `without_at` (the lot's
+    pub without_at: (f64, f64), // origin): the one that edit mode has in the hand, and what stands on it
 }
 
 impl Copies {
     pub fn new() -> Copies {
-        Copies { list: Vec::new() }
+        Copies { list: Vec::new(), keep: KEPT, paced: false, without: Vec::new(), without_at: (0.0, 0.0) }
     }
 
-    // The house `s` furnished; None: a house without rooms.
-    pub fn get(&mut self, w: &World, s: &HouseSpec) -> Option<&PlanSlot> {
-        let mut at = 0;
-        while at < self.list.len() && !(self.list[at].0 == w.epoch && housechange::same(&self.list[at].1.spec, s)) {
-            at += 1;
+    // How many houses are kept furnished (the checks).
+    pub fn len(&self) -> usize {
+        self.list.len()
+    }
+
+    fn find(&self, w: &World, s: &HouseSpec) -> Option<usize> {
+        for at in 0..self.list.len() {
+            if self.list[at].0 == w.epoch && housechange::same(&self.list[at].1.spec, s) {
+                return Some(at);
+            }
         }
-        if at < self.list.len() {
-            let kept = self.list.remove(at);
-            self.list.push(kept);
-        } else {
-            let slot = furnished(w, s)?;
-            self.list.push((w.epoch, slot));
-            if self.list.len() > KEPT {
-                self.list.remove(0);
+        None
+    }
+
+    // The house `s` furnished; None: a house without rooms. It is furnished now if it is not kept.
+    pub fn get(&mut self, w: &World, s: &HouseSpec) -> Option<&PlanSlot> {
+        match self.find(w, s) {
+            Some(at) => {
+                let kept = self.list.remove(at);
+                self.list.push(kept);
+            }
+            None => {
+                let slot = furnished(w, s)?;
+                self.list.push((w.epoch, slot));
+                while self.list.len() > self.keep {
+                    self.list.remove(0);
+                }
             }
         }
         let n = self.list.len() - 1;
         if self.list[n].1.stamp != w.edits_stamp {
             self.list[n].1.apply(&w.cache.edits, w.edits_stamp);
         }
+        Some(&self.list[n].1)
+    }
+
+    // Edit mode's limit on what a frame may cost: are all the houses of `need` furnished? If not, one of those missing is furnished
+    // now, and the aim has no target until a later frame finds them all. (The console's commands go by `get` and make all they need
+    // at once.) All that are needed are kept, however many, so that this comes to an end.
+    pub fn ready(&mut self, w: &World, need: &Vec<HouseSpec>) -> bool {
+        self.keep = need.len().max(KEPT);
+        // those that are there first to the back, out of the way of what is dropped
+        for i in 0..need.len() {
+            if self.find(w, &need[i]).is_some() {
+                self.get(w, &need[i]);
+            }
+        }
+        let mut made = false;
+        for i in 0..need.len() {
+            if self.find(w, &need[i]).is_none() {
+                if made {
+                    return false;
+                }
+                made = self.get(w, &need[i]).is_some();
+            }
+        }
+        true
+    }
+
+    // The house `s` as the edits `e` would leave it, on the kept copy; the next `get` puts the world's edits on it again.
+    pub fn with(&mut self, w: &World, s: &HouseSpec, e: &Edits) -> Option<&PlanSlot> {
+        self.get(w, s)?;
+        let n = self.list.len() - 1;
+        self.list[n].1.apply(e, NOT_APPLIED);
         Some(&self.list[n].1)
     }
 }
@@ -278,27 +326,31 @@ pub fn why_nothing(w: &World, list: &Vec<HouseSpec>, g: &PieceRemoval, here: boo
     }
 }
 
-// What one `place` line of the edits `e`, which the world has, gives (false), or what is wrong with it (true: all its warnings in
-// one). The third value: whether it stands in a house at all.
+// What one `place` line of the edits `e`, which the world has or is to have, gives (false), or what is wrong with it (true: all its
+// warnings in one). The third value: whether it stands in a house at all.
 pub fn check_placed(w: &mut World, e: &Edits, g: &PiecePlace) -> (bool, String, bool) {
     let list = houses(w, g.x, g.y, 0.0);
+    check_in(w, &mut Copies::new(), &list, e, g)
+}
+
+// The same, in the houses of `list` at the line's place and on the copies kept.
+pub fn check_in(w: &World, copies: &mut Copies, list: &Vec<HouseSpec>, e: &Edits, g: &PiecePlace) -> (bool, String, bool) {
     let (mut rooms, mut floors) = (false, 0);
     let mut wrong: Vec<String> = Vec::new();
     let mut stands = false;
     for s in list.iter() {
-        let mut slot = match furnished(w, s) {
+        let slot = match copies.with(w, s, e) {
             Some(v) => v,
             None => continue,
         };
         rooms = true;
         floors = floors.max(s.storeys);
-        slot.apply(e, 0);
         let p = match slot.placed_piece(g) {
             Some(p) => p,
             None => continue,
         };
         stands = true;
-        let said = wrong_in(&slot, e, g, p);
+        let said = wrong_in(slot, e, g, p);
         for i in 0..said.len() {
             if !wrong.contains(&said[i]) {
                 wrong.push(said[i].clone());
@@ -321,11 +373,11 @@ pub fn check_placed(w: &mut World, e: &Edits, g: &PiecePlace) -> (bool, String, 
 }
 
 // Where the line from p to q (the house's frame) first meets a piece of a house, as a fraction of it, and the piece's place in its
-// list.
-pub fn piece_along(slot: &PlanSlot, p: [f64; 3], q: [f64; 3]) -> Option<(f64, usize)> {
+// list. `without`: places in the list that it goes through.
+pub fn piece_along(slot: &PlanSlot, p: [f64; 3], q: [f64; 3], without: &[usize]) -> Option<(f64, usize)> {
     let mut best: Option<(f64, usize)> = None;
     for n in 0..slot.pieces.len() {
-        if slot.pieces[n].state == REMOVED {
+        if slot.pieces[n].state == REMOVED || without.contains(&n) {
             continue;
         }
         let t = enter_box(p, q, &piece_block(&slot.spec, &slot.pieces[n]), 0.0);
@@ -410,6 +462,7 @@ pub struct Held {
     pub kind: u8,
     pub floor: Option<u32>,
     pub turn: Option<f64>,
+    pub add: i32, // quarter turns on top of that, or of what the look gives: edit mode's wheel
     pub wide: Option<f64>,
     pub deep: Option<f64>,
     pub high: Option<f64>,
@@ -417,9 +470,88 @@ pub struct Held {
     pub look: Option<u32>,
 }
 
+// A quarter `q` of the house turned on by `add` quarters, the way degrees go.
+fn turned(s: &HouseSpec, q: u8, add: i32) -> u8 {
+    let (x, y) = looks(s, q);
+    quarter(s, degrees(x, y) + 90.0 * (add as f64))
+}
+
+// The walls of storey k that a piece is not to reach into (the plan's coordinates), as furnish::trouble has it: the outer ones
+// always, those between rooms where the planner made them.
+fn walls_round(slot: &PlanSlot, k: usize) -> Vec<Rect> {
+    let s = &slot.spec;
+    let over = slot.over(k);
+    let (lo, x1, y1) = (-over, s.w + over, s.d + over);
+    let mut out = vec![rect(lo, lo, x1, OUTER_T - over), rect(lo, s.d + over - OUTER_T, x1, y1), rect(lo, lo, OUTER_T - over, y1), rect(s.w + over - OUTER_T, lo, x1, y1)];
+    if s.civic == 0 {
+        // (floor_geo's first four are the outer walls, without the tower's overhang)
+        let geo = floor_geo(&slot.plan, s.w, s.d, k);
+        for n in 4..geo.walls.len() {
+            out.push(geo.walls[n].r);
+        }
+    }
+    out
+}
+
+// A piece (half sizes hx, hy at x, y in the plan's coordinates) that would reach into a wall beside it, or stands within WALL_GAP
+// of one, is moved along that wall, or off it, until it clears by WALL_GAP. One that does not fit there is left where it was, for
+// the warning to say. `axes`: whether it may move along x and along y. A doorway in a wall is no wall.
+fn off_walls(slot: &PlanSlot, k: usize, x: f64, y: f64, hx: f64, hy: f64, axes: [bool; 2]) -> (f64, f64) {
+    let s = &slot.spec;
+    let walls = walls_round(slot, k);
+    let holes = floor_geo(&slot.plan, s.w, s.d, k).holes;
+    let (mut px, mut py) = (x, y);
+    let mut settled = false;
+    for _round in 0..3 {
+        settled = true;
+        for n in 0..walls.len() {
+            let w = walls[n];
+            if !rect(px - hx, py - hy, px + hx, py + hy).grown(WALL_GAP).hits(&w) {
+                continue;
+            }
+            let along_x = w.x1 - w.x0 > w.y1 - w.y0;
+            let (s0, s1) = if along_x { (w.x0.max(px - hx), w.x1.min(px + hx)) } else { (w.y0.max(py - hy), w.y1.min(py + hy)) };
+            let mut door = false;
+            for i in 0..holes.len() {
+                let h = holes[i];
+                let across = if along_x { h.t0 < w.y1 && h.t1 > w.y0 } else { h.t0 < w.x1 && h.t1 > w.x0 };
+                door = door || (h.door && h.along_x == along_x && across && h.lo <= s0 + 0.01 && s1 <= h.hi + 0.01);
+            }
+            if door {
+                continue;
+            }
+            // the shortest way out, to the side the middle of the piece is on
+            let mut dx = 0.0;
+            let mut dy = 0.0;
+            if axes[0] && (px > w.x1 || px < w.x0) {
+                dx = if px > w.x1 { w.x1 + WALL_GAP + hx - px } else { w.x0 - WALL_GAP - hx - px };
+            }
+            if axes[1] && (py > w.y1 || py < w.y0) {
+                dy = if py > w.y1 { w.y1 + WALL_GAP + hy - py } else { w.y0 - WALL_GAP - hy - py };
+            }
+            if dx != 0.0 && (dy == 0.0 || dx.abs() <= dy.abs()) {
+                px += dx;
+                settled = false;
+            } else if dy != 0.0 {
+                py += dy;
+                settled = false;
+            }
+        }
+        if settled {
+            break;
+        }
+    }
+    if settled {
+        (px, py)
+    } else {
+        (x, y)
+    }
+}
+
 // The `place` line that puts the piece where one looks: on a floor, its front to the eye, to the nearest quarter of the house; at a
 // wall, its back to it (a picture or a mirror flat on it, at the height looked at); a table lamp looked at the top of a piece on it.
-pub fn line_from_look(h: &Held, met: &Met, eye: [f64; 3]) -> String {
+// A piece that would reach into a wall beside it moves along (off_walls). `slot`: the house met, furnished.
+pub fn line_from_look(h: &Held, met: &Met, eye: [f64; 3], slot: &PlanSlot) -> String {
     let s = &met.house;
     let size = furnish::first_size(h.kind);
     let (wide, deep, high) = (h.wide.unwrap_or(size[0]), h.deep.unwrap_or(size[1]), h.high.unwrap_or(size[2]));
@@ -436,6 +568,7 @@ pub fn line_from_look(h: &Held, met: &Met, eye: [f64; 3]) -> String {
             Some(t) => quarter(s, t),
             None => back,
         };
+        let turn = turned(s, turn, h.add);
         let (hx, hy) = if turn % 2 == 0 { (wide * 0.5, deep * 0.5) } else { (deep * 0.5, wide * 0.5) };
         let off = if hung { HUNG_GAP } else { WALL_GAP } + if met.out.0 != 0.0 { hx } else { hy };
         a += met.out.0 * off;
@@ -443,11 +576,21 @@ pub fn line_from_look(h: &Held, met: &Met, eye: [f64; 3]) -> String {
         turn
     } else {
         let (x, y) = to_world(s, a, f);
-        quarter(s, h.turn.unwrap_or_else(|| degrees(eye[0] - x, eye[1] - y)))
+        turned(s, quarter(s, h.turn.unwrap_or_else(|| degrees(eye[0] - x, eye[1] - y))), h.add)
     };
+    let floor = h.floor.unwrap_or(met.floor as u32 + 1);
+    let k = floor as usize - 1;
+    if met.face != FACE_TOP && k < s.storeys as usize && k < slot.plan.floors.len() {
+        let (hx, hy) = if turn % 2 == 0 { (wide * 0.5, deep * 0.5) } else { (deep * 0.5, wide * 0.5) };
+        // (the plan's coordinates; at a wall only along it)
+        let (x, y) = (a - s.shift + s.w * 0.5, f - s.front_b + s.d);
+        let axes = [met.face != FACE_WALL || met.out.0 == 0.0, met.face != FACE_WALL || met.out.1 == 0.0];
+        let (px, py) = off_walls(slot, k, x, y, hx, hy, axes);
+        a += px - x;
+        f += py - y;
+    }
     let (x, y) = to_world(s, a, f);
     let (vx, vy) = looks(s, turn);
-    let floor = h.floor.unwrap_or(met.floor as u32 + 1);
     let mut line = format!("place {} {} {} floor {} turn {}", FURNITURE[h.kind as usize], tenth(x), tenth(y), floor, degrees(vx, vy));
     if may_rise(h.kind) {
         let above = met.z - (s.base + GROUND_UP + (met.floor as f64) * STOREY);

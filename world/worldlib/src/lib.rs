@@ -44,6 +44,7 @@ mod waterpoints;
 pub mod people; // the dressed figures of the richer look
 pub mod pointed;
 pub mod pointer;
+mod pointer_rooms;
 pub mod ragdoll;
 pub mod rigdata;
 pub mod scatter;
