@@ -15,7 +15,9 @@ layout(push_constant) uniform Frame {
     vec4 phases;
 } pc;
 
+#ifndef THROUGH
 layout(set = 0, binding = 0) uniform sampler2DShadow u_shadow;
+#endif
 
 layout(location = 0) in vec3 v_rel;
 layout(location = 1) in vec4 v_data;  // depth (game units), shore distance, swell share, 1 above the sea's level
@@ -25,7 +27,9 @@ layout(location = 0) out vec4 out_color;
 
 #define LK_SET 0
 #include "look.glsl"
+#ifndef THROUGH
 #include "look_shadow.glsl"
+#endif
 #include "surf.glsl"
 
 // Lace: 0 on the walls of a net of cells, up to about 1 in the middle of a cell; `freq` cells to a unit (a power of two).
