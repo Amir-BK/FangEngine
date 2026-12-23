@@ -1,5 +1,5 @@
 // treecheck - do the distant forest's stand-ins (worldlib::farforest) stand where the chunks' trees (worldlib::scatter) do? Headless, with
-// rustc only: `bash tools/wsl.sh EXAMPLES=treecheck tools/build-rustc.sh`, then run build/treecheck-rustc in WSL (about a minute).
+// rustc only: `bash tools/wsl.sh EXAMPLES=treecheck tools/build-rustc.sh`, then run build/treecheck-rustc in WSL (about a minute); `treecheck-rustc forest` for the branching trees.
 //
 // Around a few places (a desert, a lake shore, open country, a country road, a grid town, the airfield, a mountain side, the flat at the start), with grid and with organic towns,
 // relief on as in the flights, every chunk of 2 x 2 tiles is built as the game builds it and its trees and saguaros are compared, spot by spot (one to a 200-unit cell),
@@ -69,6 +69,11 @@ fn main() {
     let name = worldlib::game::SEEDS[0]; // the game's first seed
     let mut world = World::new(name);
     world.set_relief(true);
+    // with the word `forest`: the tall branching trees of FANG_VK_FOREST=1 (worldlib's grove.rs) in place of the plain ones
+    if std::env::args().any(|a| a == "forest") {
+        world.set_rich(true);
+        world.set_forest(true);
+    }
     let seed = world.seed;
     let look = Look::new();
     let mut baker = FarBaker::new();

@@ -686,10 +686,64 @@ fn ghost_is_the_thing(t: &mut Tally) {
     }
 }
 
+// The branching trees (Pal::forest) are listed for the renderer instead of being part of the chunk: the ghost stands on the same foot
+// and is as tall as the tree that the click adds.
+fn ghost_in_the_forest(t: &mut Tally) {
+    let mut g = game(false, true);
+    g.world.set_forest(true);
+    press(&mut g, KEY_F2);
+    let (x, y) = (500.0, 500.0);
+    let mut good = 0;
+    for name in LIST[0..4].iter() {
+        empty_hand(&mut g);
+        if !take_in_hand(&mut g, name) {
+            continue;
+        }
+        at_ground(&mut g, x, y);
+        let (mut low, mut high, mut tris) = (f32::MAX, f32::MIN, 0);
+        if let Some((b, _, _)) = g.pointer.ghost() {
+            tris = b.triangle_count();
+            for p in b.positions.iter() {
+                low = low.min(p.y * 100.0);
+                high = high.max(p.y * 100.0);
+            }
+        }
+        let before = grove_of(&mut g, x, y);
+        left(&mut g);
+        let after = grove_of(&mut g, x, y);
+        if after.len() == before.len() + 1 {
+            let tree = after[after.len() - 1]; // placed trees come last
+            let (foot, top) = (tree.0, tree.0 + tree.1);
+            if tris > 1000 && (low - foot).abs() < 0.1 * tree.1 && (high - top).abs() < 0.1 * tree.1 {
+                good += 1;
+            } else {
+                println!("  the ghost of {}: {} triangles from {} to {}, the tree from {} to {}", name, tris, low, high, foot, top);
+            }
+        } else {
+            println!("  {}: {} trees before the click, {} after", name, before.len(), after.len());
+        }
+        press(&mut g, KEY_Z);
+    }
+    t.check(good == 4, &format!("pointer: among the branching trees the ghost is as tall as the tree that the click adds ({} of 4)", good));
+}
+
+// Foot and height of the branching trees of a point's chunk.
+fn grove_of(g: &mut Game, x: f64, y: f64) -> Vec<(f32, f32)> {
+    g.world.stream(edits::chunk_of(x), edits::chunk_of(y), 1, 0);
+    let mut out = Vec::new();
+    if let Some(i) = g.world.get(edits::chunk_of(x), edits::chunk_of(y)) {
+        for t in g.world.slots[i].grove.trees.iter() {
+            out.push((t.h, t.height));
+        }
+    }
+    out
+}
+
 pub fn run(t: &mut Tally) {
     empty_handed(t);
     with_a_thing(t);
     input(t);
     bag(t);
     ghost_is_the_thing(t);
+    ghost_in_the_forest(t);
 }

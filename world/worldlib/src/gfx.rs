@@ -28,6 +28,7 @@ fn encode(c: f64) -> f64 {
 pub struct Pal {
     lut: Vec<u8>,
     pub rich: bool, // for the Vulkan backend's richer look: smooth ground, houses with eaves, window frames and chimneys (off: as ever)
+    pub forest: bool, // with `rich`: the trees are tall and branching (grove.rs); chunks list them and draw none
     pub asphalt: Color,
     pub asphalt_patch: Color,
     pub kerb: Color,
@@ -64,6 +65,7 @@ impl Pal {
         let mut p = Pal {
             lut: lut,
             rich: false,
+            forest: false,
             asphalt: Color::BLACK,
             asphalt_patch: Color::BLACK,
             kerb: Color::BLACK,
