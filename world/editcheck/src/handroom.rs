@@ -263,7 +263,13 @@ fn moving_a_seed_piece(t: &mut Tally, p: &mut Play) {
     t.check(hinted(p, "put") && hinted(p, "empty hand") && hinted(p, "Wheel") && !hinted(p, "G"), &format!("the keys with it in the hand: {:?}", p.g.pointer.hints()));
     // the mover's own old piece does not stand in the way of the look, nor in the check
     aim(p, view.0, view.1);
-    t.check(p.g.pointer.would().len() > 0, &format!("the look goes through the piece in the hand: {}", label(p)));
+    // (the line's place is not in front of where it stands: a look that stopped at the old piece would put it there)
+    let w: Vec<String> = p.g.pointer.would().split_whitespace().map(String::from).collect();
+    let past = w.len() > 3 && match (w[2].parse::<f64>(), w[3].parse::<f64>()) {
+        (Ok(a), Ok(b)) => ((a - view.0[0]).powi(2) + (b - view.0[1]).powi(2)).sqrt() > ((x - view.0[0]).powi(2) + (y - view.0[1]).powi(2)).sqrt() - 1.0,
+        _ => false,
+    };
+    t.check(past, &format!("the look goes through the piece in the hand: {} / {}", p.g.pointer.would(), label(p)));
     right_click(p);
     t.check(held(p) == "" && whole(p) == kept, "right lets go: it stays where it was");
     aim(p, view.0, view.1);

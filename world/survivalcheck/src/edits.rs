@@ -1,7 +1,8 @@
 // Houses that an edit file removes or places while a life goes on (World::change_edits): a lived-in house taken away under everybody,
 // the player upstairs, searching; and one put down on top of zombies and things. Then a few hundred steps of each.
 
-use fang::host::{KEY_E, KEY_UP};
+use fang::host::{Input, KEY_E, KEY_F2, KEY_UP};
+use fang::pad::{Pad, PAD_LB, PAD_RB, PAD_SOUTH, PAD_WEST};
 use survival::bag::Stack;
 use survival::item;
 use survival::loot::{self, Rolled};
@@ -16,6 +17,8 @@ use worldlib::editor;
 use worldlib::game::Game;
 use worldlib::housechange::over;
 use worldlib::housewalk::{self, HouseWalk, PlanSlot};
+use worldlib::padkeys::Hands;
+use worldlib::pointer;
 use worldlib::survive_foes::{Zombie, INDOORS, OUTDOORS};
 use worldlib::sites;
 use worldlib::survive_loot::{piece_key, placed_room_kind, placed_things, room_things, Ground};
@@ -23,7 +26,7 @@ use worldlib::town::{self, house_centre, placed_spec, HouseSpec};
 
 use crate::doors::quiet;
 use crate::foes::{find, spawn};
-use crate::harness::{frame, input, new_game, survival, survival_mut, Check};
+use crate::harness::{frame, input, new_game, survival, survival_mut, Check, DT};
 use crate::loot::{face, open_house, search, window};
 
 fn parsed(text: &str) -> Edits {
@@ -1097,6 +1100,94 @@ fn not_on_the_player(c: &mut Check) {
     c.line(off && said.starts_with("undone"), "changed in play: a step aside, undo does");
 }
 
+// One frame of edit mode with these keys and this motion of the mouse, as worldvk does it.
+fn edit_frame(g: &mut Game, i: &Input) {
+    survival_mut(g).needs = Needs::new();
+    survival_mut(g).foes.list.clear();
+    let rest = pointer::keys(g, i);
+    frame(g, &rest);
+    pointer::aim(g);
+}
+
+// The same with a pad that holds `buttons` and its triggers so far down, and then let go.
+fn pad_press(g: &mut Game, h: &mut Hands, buttons: u32, rt: f32, lt: f32) {
+    let mut p = Pad::idle();
+    p.buttons = buttons;
+    p.rt = rt;
+    p.lt = lt;
+    for held in [p, Pad::idle()] {
+        let a = h.step(&held, g, DT);
+        edit_frame(g, &Input { keys: a.keys, dt: DT, buttons: a.buttons, dx: a.dx, dy: a.dy, wheel: a.wheel });
+    }
+    for _n in 0..20 {
+        edit_frame(g, &input(0, 0));
+    }
+}
+
+// Indoors in edit mode, with a pad: A takes a piece of the rooms' list, X changes its look, LB and RB turn it, RT puts it down and
+// picks one up, LT empties the hand and removes.
+fn by_pad(c: &mut Check) {
+    let mut g = new_game();
+    let s = match home(&mut g) {
+        Some(s) => s,
+        None => return c.line(false, "pad in a room: a house with rooms"),
+    };
+    let mut h = Hands::new();
+    edit_frame(&mut g, &input(KEY_F2, 0));
+    // a place in the house and a way to look from which the bed can be put down
+    let spots = places(&g, &s, 0);
+    let mut taken = String::new();
+    let mut found = false;
+    'spots: for n in 0..spots.len() {
+        if !stands_at(&mut g, spots[n]) {
+            continue;
+        }
+        if taken == "" {
+            for _n in 0..20 {
+                edit_frame(&mut g, &input(0, 0));
+            }
+            pad_press(&mut g, &mut h, PAD_SOUTH, 0.0, 0.0);
+            taken = g.pointer.held();
+        }
+        for turn in 0..8 {
+            g.ch.place(spots[n].0, spots[n].1, 0.785 * (turn as f32));
+            g.ch.z = spots[n].2;
+            for _n in 0..20 {
+                edit_frame(&mut g, &input(0, 0));
+            }
+            if g.pointer.would().starts_with("place bed ") && !g.pointer.label().starts_with("you are") {
+                found = true;
+                break 'spots;
+            }
+            let mut down = input(0, 0);
+            down.dy = if turn == 7 { -60 } else { 0 };
+            if n == 0 {
+                down.dy = 25;
+            }
+            edit_frame(&mut g, &down);
+        }
+    }
+    c.line(taken.starts_with("in hand: bed") && found, &format!("pad in a room: A takes the first piece of the rooms' list, and it has a place: {} / {}", taken, g.pointer.would()));
+    pad_press(&mut g, &mut h, PAD_WEST, 0.0, 0.0);
+    let looked = g.pointer.held();
+    pad_press(&mut g, &mut h, PAD_RB, 0.0, 0.0);
+    let turned = g.pointer.held();
+    pad_press(&mut g, &mut h, PAD_LB, 0.0, 0.0);
+    let back = g.pointer.held();
+    c.line(looked.ends_with("look 0") && turned.contains("turned") && !back.contains("turned"), &format!("pad in a room: X the next look, RB and LB turn it: {} / {} / {}", looked, turned, back));
+    pad_press(&mut g, &mut h, 0, 1.0, 0.0);
+    let put = g.pointer.answer().map_or(String::new(), String::from);
+    c.line(put.starts_with("place bed ") && put.contains("adds 1"), &format!("pad in a room: RT puts it down: {}", put));
+    pad_press(&mut g, &mut h, 0, 0.0, 1.0);
+    pad_press(&mut g, &mut h, 0, 1.0, 0.0);
+    let lifted = g.pointer.held();
+    pad_press(&mut g, &mut h, 0, 0.0, 1.0);
+    let let_go = g.pointer.held();
+    pad_press(&mut g, &mut h, 0, 0.0, 1.0);
+    let removed = g.pointer.answer().map_or(String::new(), String::from);
+    c.line(lifted.starts_with("moving: ") && let_go == "" && removed != put && removed.contains("take"), &format!("pad in a room: RT picks a piece up, LT lets it go and then removes it: {} / {}", lifted, removed));
+}
+
 pub fn run(c: &mut Check) {
     taken_away(c);
     put_down(c);
@@ -1109,4 +1200,5 @@ pub fn run(c: &mut Check) {
     changed_while_searched(c);
     put_on_zombies(c);
     not_on_the_player(c);
+    by_pad(c);
 }
