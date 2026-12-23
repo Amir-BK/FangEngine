@@ -9,7 +9,7 @@ use fang::math::Vec3;
 use flightlib::model::CameraKind;
 use worldgen::biome::{biome_at, DESERT, SWAMP};
 
-use crate::carmodel::PICKUP;
+use crate::cars::heavy;
 use crate::chunk::WATER_Y;
 use crate::flight::GU;
 use crate::game::Game;
@@ -88,7 +88,7 @@ pub fn sounds(game: &Game, once: &mut Once, dt: f32, out: &mut Vec<Emitter>) {
             ear = Vec3::new(fang::math::cos(a) * speed, 0.0, fang::math::sin(a) * speed);
             rush = speed.abs();
             let at = from_camera(s.x, s.y, d.z + 15.0);
-            let preset = if d.style == PICKUP { "pickup" } else { "car" };
+            let preset = if heavy(d.style) { "pickup" } else { "car" };
             let t = &d.train;
             out.push(Emitter { key: CAR, patch: "motor", preset: preset, at: at, motion: Vec3::ZERO, near: CAR_NEAR, gain: 0.8, passes: OPEN, side: None, once: None, inputs: vec![("rpm", t.rpm), ("load", t.load), ("pop", t.pop)] });
             out.push(tyres(CAR_TYRES, preset, at, Vec3::ZERO, CAR_NEAR, speed.abs(), t.skid, ground(&game.world, s.x, s.y)));

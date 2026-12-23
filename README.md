@@ -69,7 +69,7 @@ What you run depends on the compiler that built it:
 - **Other examples:** 3D asteroids playable in a browser, and 2D lighting with radiance cascades.
 
 Most of the newer features are behind switches and off by default; each section below names its
-switch. To open the **launcher & settings menu** (mode, resolution, fullscreen, VSync, volume, sensitivity, graphics): `tools\play.cmd` on Windows or `bash tools/play.sh` on Linux (`Esc` opens the in-game settings menu). `tools\rattlib.cmd` lists every mode and every rattlib game in a console; it always runs what is on `master` and builds it first when it is out of date (`tools\install-start-menu.cmd` puts it in the Start Menu). To jump straight into survival on Windows: `tools\survive.cmd` ([Survival](#survival)). To try the rest: `tools\fly.cmd FANG_VK_LOOK=1 FANG_VK_CLOUDS=1 FANG_CARS=1 FANG_HOUSES=1`. `FANG_EDITS=FILE` (both renderers) applies hand-made changes on top of the seed, trees taken away, things placed, and the console (`` ` `` or F1, `help edit`) changes them while playing, as does aiming and clicking after F2 ([World edits](docs/design/edits.md)). Houses too: `remove house`, `place house small|medium|large`, and in edit mode one is aimed at, taken in the hand, placed, moved and removed like any thing, and the map on M follows. `bash tools/edits.sh check FILE` says what a file does.
+switch. To open the **launcher & settings menu** (mode, resolution, fullscreen, VSync, volume, sensitivity, graphics): `tools\play.cmd` on Windows or `bash tools/play.sh` on Linux (`Esc` opens the in-game settings menu). `tools\rattlib.cmd` lists every mode and every rattlib game in a console; it always runs what is on `master` and builds it first when it is out of date (`tools\install-start-menu.cmd` puts it in the Start Menu). To jump straight into survival on Windows: `tools\survive.cmd` ([Survival](#survival)). `tools\world.cmd`, `tools\drive.cmd` and `tools\onslaught.cmd` open the world without it, organic towns for driving, and the zombie horde. To try the rest: `tools\fly.cmd FANG_VK_LOOK=1 FANG_VK_CLOUDS=1 FANG_CARS=1 FANG_HOUSES=1`. `FANG_EDITS=FILE` (both renderers) applies hand-made changes on top of the seed, trees taken away, things placed, and the console (`` ` `` or F1, `help edit`) changes them while playing, as does aiming and clicking after F2 ([World edits](docs/design/edits.md)). Houses too: `remove house`, `place house small|medium|large`, and in edit mode one is aimed at, taken in the hand, placed, moved and removed like any thing, and the map on M follows. `bash tools/edits.sh check FILE` says what a file does.
 
 ## Built by agents, checked without eyes
 
@@ -459,7 +459,7 @@ biplane stands on the apron: walk up, press `F` to board, and fly.
   `fangvk/shaders/tree.vert`): beyond the chunks with real trees the forest goes on as stand-ins, two
   stacked cones of 10 triangles, drawn as instances (12 bytes each) standing on the far terrain's
   height. They sit on the very cells the real scatter uses (the same hash, the same forest odds, no
-  trees in lakes, above the tree line or on steep ground; the desert's saguaros too, as thin cones
+  trees in lakes, above the tree line or on steep ground; the desert's saguaros too, in the same loose groves, as thin cones
   as tall as the chunks' and in their green, out to 6 km: farther they are under a pixel), so the
   density is the same at the seam, and they thin out with distance (a keep share of 1, 0.7, 0.5,
   0.35, 0.25 and 0.18, the last five from 1.5, 2.5, 4, 6 and 9 km, the kept ones grown 1.18 to 2.3 times to hold the cover). Tiles of
@@ -525,7 +525,10 @@ stand along the streets of the towns, grid and organic. Walk up to one, press `F
   models and a scripted 20 s drive (6,000 numbers) with the original JavaScript: all identical to the
   last bit.
 - **In the world** (`parkedcars.rs`, `cars.rs`): where cars are parked depends on the seed and the
-  chunk only (about 25 in the 390 m square round the start of the default seed). A car follows the
+  chunk only (about 25 in the 390 m square round the start of the default seed). In addition to the
+  sedan, pickup and police car, Fang adds a sports coupe, 4x4 SUV, box truck and ambulance (all seven
+  spawn at the kerbs with distinct meshes and handling, and police cars now spawn at kerbs too; the
+  console command `car <type> [0-7]` spawns any vehicle directly). A car follows the
   ground, and stops dead at a house, a tree, a rock, the hangar, the aeroplane, another car or water.
   Standing cars stop walkers and zombies, and a car you leave stays there as long as the program runs.
   `tools/check-cars.sh` checks the parked cars of six seeds, and in the real game the walk to a car,
@@ -556,7 +559,7 @@ life by script with three compilers' builds and compares the text. Whoever is sh
 (`worldlib/src/ragdoll.rs`). Towns have a police station, a school, a fire station and a power station, and the country has bases,
 prisons, laboratories, fire lookouts, water towers and a rare nuclear station; `FANG_CIVIC=1` shows them without the game, and
 `tools/check-civic.sh` finds and builds each kind. Island mode (`worldgen/src/island.rs`, 10 km radius by default, with up to six small islands round it) surrounds the map
-with bays, cliffs, beaches, lagoons and endless ocean, and gives it hills of up to 130 m (`worldgen/src/upland.rs`); `FANG_ISLAND_KM=k` resizes it, `FANG_ISLAND=0` brings back the endless continent and
+with bays, cliffs, beaches, lagoons and endless ocean, and gives it hills of up to 130 m (`worldgen/src/upland.rs`) and no desert (what would be desert is temperate country); `FANG_ISLAND_KM=k` resizes it, `FANG_ISLAND=0` brings back the endless continent and
 `FANG_ISLAND=1` turns it on outside survival. Design, keys and what is missing: [docs/design/survival.md](docs/design/survival.md).
 
 ### Gamepad
@@ -632,8 +635,8 @@ the lamp, Enter the next room.
 
 A library in raylib's spirit for programs written by agents, which cannot see the screen: every run can be played from a script of key
 presses, repeats exactly, and says in text what is on the screen by name and what looks wrong. It draws in software or, with one changed
-line, on Vulkan (`rattlib-vk/`). Two small games use it (`examples/bricks/`, `examples/roller/`). To write one, read
-[rattlib/README.md](rattlib/README.md); `bash tools/check-rattlib.sh` checks the library. A game on Vulkan is also a Windows program with sound: `bash tools/wsl.sh TARGET=rollervk tools/build-vk-win.sh` writes `build/rollervk.exe`.
+line, on Vulkan (`rattlib-vk/`). Small games use it: `examples/bricks/`, `roller/`, `skyhop/`, `snake/`, `invaders/`, `jumper/`, `gallery/` (a hovercraft against the clock) and `starlane/` (a 3D space trench shooter, also on Vulkan). To write one, read
+[rattlib/README.md](rattlib/README.md); `bash tools/check-rattlib.sh` checks the library. A game on Vulkan is also a Windows program with sound: `bash tools/wsl.sh TARGET=rollervk tools/build-vk-win.sh` writes `build/rollervk.exe` (and `TARGET=starlanevk` writes `build/starlanevk.exe`).
 
 ## Proved gameplay rules (`examples/rules/`)
 
