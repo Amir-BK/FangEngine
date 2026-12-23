@@ -14,7 +14,7 @@ use worldlib::indoors::{self, Copies};
 use worldlib::sites;
 use worldlib::town::{house_centre, HouseSpec};
 
-use crate::inroom::{fresh, front, opened, play, settle as rooms, Play};
+use crate::inroom::{faces, fresh, front, opened, play, settle as rooms, Play};
 use crate::pointer::{alike, camera, gained, left, press, right, settle, step, tris, wheel, Tri};
 use crate::Tally;
 
@@ -737,6 +737,35 @@ fn warnings(t: &mut Tally, p: &mut Play) {
     empty(p);
 }
 
+// With a flying camera in a room and the figure elsewhere, a click that misses a piece does not take the house; from outside it does.
+fn house_round_the_eye(t: &mut Tally, p: &mut Play) {
+    let s = p.s;
+    p.all_back();
+    empty(p);
+    let walls = faces(&p.g.world, &s, 0);
+    let z = p.floor_z(0) + 75.0;
+    let text = whole(p);
+    let mut said = String::new();
+    for &(at, n) in walls.iter() {
+        let (x, y) = to_world(&s, at[0], at[1]);
+        let (ex, ey) = to_world(&s, at[0] + n[0] * 40.0, at[1] + n[1] * 40.0);
+        if said.len() == 0 {
+            aim(p, [ex, ey, z], [x, y, z]);
+            if label(p).starts_with("the house") {
+                said = label(p);
+                right_click(p);
+            }
+        }
+    }
+    t.check(said == "the house you are in" && answer(p) == "you are standing there: step back" && whole(p) == text, &format!("a click at a wall of the house the eye is in leaves it: {} / {}", said, answer(p)));
+    let (hx, hy) = house_centre(&s);
+    aim(p, [hx, hy, s.base + 900.0], [hx + 1.0, hy, s.base]);
+    let above = label(p);
+    right_click(p);
+    t.check(above.starts_with("house, ") && answer(p).starts_with("remove house ") && whole(p) != text, &format!("and from over it the click takes it: {} / {}", above, answer(p)));
+    p.all_back();
+}
+
 // Looked at from all round, what an empty hand meets outdoors is the same with the rooms' pieces as without them.
 fn outdoors_as_before(t: &mut Tally, p: &mut Play) {
     let s = p.s;
@@ -954,6 +983,7 @@ pub fn run(t: &mut Tally) {
     corners(t, &mut p);
     standing(t, &mut p);
     warnings(t, &mut p);
+    house_round_the_eye(t, &mut p);
     outdoors_as_before(t, &mut p);
     through_a_window(t, &mut p);
     house_of_lines(t, &mut p);

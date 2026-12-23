@@ -362,6 +362,11 @@ fn aiming(t: &mut Tally) {
     stand(&mut g, 90000.0, 90000.0);
     settle(&mut g);
     right(&mut g);
+    t.check(answer(&g) == STEP_BACK && g.editor.text() == text, "pointer: nor from round a flying camera");
+    let (out, to) = beside(&o, 600.0);
+    camera(&mut g, out, to);
+    settle(&mut g);
+    right(&mut g);
     let took = has(&answer(&g), &format!("remove house {} {}: takes 1", o.x.round(), o.y.round()));
     press(&mut g, KEY_Z);
     t.check(took && g.editor.text() == text, "pointer: from outside the right button takes it, and Z gives it back");

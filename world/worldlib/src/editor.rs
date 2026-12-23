@@ -705,8 +705,12 @@ pub(crate) fn stands(game: &Game) -> Option<(f64, f64, f64)> {
     Some((x, y, BODY_RADIUS))
 }
 
-// Is the player in the house of a box: then a click does not take it from under him.
+// Is the player, or the eye (a flying camera), in the house of a box: then neither a click nor a bare `remove` takes it from round him.
 pub(crate) fn holds_player(game: &Game, o: &Obstacle) -> bool {
+    let eye = game.view().0;
+    if inside(o, eye[0], eye[1], 0.0) && eye[2] < o.top + o.rise && eye[2] > o.z0 {
+        return true;
+    }
     match stands(game) {
         Some((x, y, margin)) => inside(o, x, y, margin) && game.ch.z < o.top + o.rise && game.ch.z > o.z0 - 60.0,
         None => false,

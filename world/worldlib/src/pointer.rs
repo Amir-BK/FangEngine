@@ -525,6 +525,9 @@ impl Pointer {
         if t.kind == edits::HOUSE && t.n != 0 {
             return format!("a building that stays, {} m", m);
         }
+        if t.kind == edits::HOUSE && self.wall.map_or(false, |o| editor::holds_player(game, &o)) {
+            return format!("the house you are in{}", if self.movable().is_some() { ", placed" } else { "" });
+        }
         match self.movable() {
             Some(i) => format!("{}, {} m, placed: left button moves it, right removes it", LIST[i], m),
             None => format!("{}, {} m, of the seed: right button removes it", edits::KINDS[t.kind as usize], m),
