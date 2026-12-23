@@ -122,12 +122,14 @@ if [ "$cmd" = show ]; then
 fi
 [ "$cmd" = play ] || { echo "tape.sh: $cmd? show or play" >&2; exit 2; }
 
-frame=""; picture=""; fast=1
+frame=""; picture=""; fast=1; clip=""
 while [ $# -gt 0 ]; do
   case $1 in
     --frame) frame=$2; shift ;;
     --picture) case "$2" in /*|[A-Za-z]:*) picture=$2 ;; *) picture=$start/$2 ;; esac; shift ;;
     --full) fast=0 ;;
+    --clip) clip=$2; clipto=$3; shift 2   # for tools/feedback/frames.py: LAST,STEP FOLDER: the last frames as FOLDER/NUMBER.ppm
+      [[ $clip =~ ^[0-9]+,[0-9]+$ ]] && [ -d "$clipto" ] || { echo "tape.sh: --clip LAST,STEP FOLDER" >&2; exit 2; } ;;
     *) echo "tape.sh: $1? (--help)" >&2; exit 2 ;;
   esac
   shift
@@ -156,13 +158,18 @@ e+=(FANG_TAPE_FAST=$fast FANG_VK_VSYNC=0 "FANG_VK_SIZE=${size:-1280x720}")
 [ -n "$frame" ] && e+=(FANG_VK_FRAMES=$frame)
 e+=("FANG_TAPE_PLAY=$(own "$f")")
 [ -n "$edits" ] && e+=("FANG_EDITS=$(own "$work/edits.txt")")
-[ -n "$picture" ] && e+=("FANG_VK_CAPTURE=$(own "$work/p.ppm")")
+[ -n "$picture$clip" ] && e+=("FANG_VK_CAPTURE=$(own "$work/p.ppm")")
+[ -n "$clip" ] && e+=("FANG_VK_CAPTURE_LAST=$clip")
 if [ "$(uname)" = Linux ]; then
   BIN=${BIN:-build/worldvk-rustc} bash tools/run-worldvk.sh --gpu --headless "${e[@]}" > "$work/log" 2>&1
 else
   env "${e[@]}" FANG_VK_HEADLESS=1 "${BIN:-./build/worldvk.exe}" --window > "$work/log" 2>&1
 fi
 rc=$?
+if [ -n "$clip" ]; then
+  for p in "$work"/p.ppm.*.ppm; do [ -f "$p" ] && q=${p#"$work"/p.ppm.} && mv "$p" "$clipto/$q"; done
+  [ -f "$work/p.ppm" ] && mv "$work/p.ppm" "$clipto/$(printf %06d "${frame:-$(grep -c '^f' "$f")}").ppm"   # a build that knows no --clip
+fi
 stamp=build/worldvk.build; [ "$(uname)" = Linux ] && stamp=build/worldvk-rustc.build
 [ -n "${BIN:-}" ] && stamp=$BIN.build
 here=$(cat "$stamp" 2> /dev/null); there=$(sed -n 's/^build //p;/^go$/q' "$f" | head -1)

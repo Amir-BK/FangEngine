@@ -16,6 +16,7 @@
 #   bash tools/report.sh shorten WHAT [QUESTION] [--on COMMIT|here] [--minutes N]   leaves out of the session what does not matter for it
 #       WHAT: a report, a session (S12) or a file. QUESTION, when no check failed and nothing died: --says REGEX (a line of the replay's text) or
 #       --ask COMMAND (status 1: it is there, 0: it is not; it gets PROGRAM, SESSION, FRAME), for search also --changed; [--frame N]
+#   bash tools/report.sh clip WHAT [--before COMMIT] [--after COMMIT] [--frame N] [--seconds N]   its last seconds on two builds: sheet.png, clip.png
 #   bash tools/report.sh folder                             prints the folder
 # Exit: 0 done; 1 refused; 2 cannot run (bad use or a bad value). play, check and crash pass tape.sh's status on.
 [ "${1:-}" = --help ] && { sed -n '2,/^# Exit/p' "$0"; exit 0; }
@@ -164,6 +165,7 @@ cmd_show() {
     node "$(own "$ROOT/bridge/ppm2png.mjs")" "$(own "$D/picture.ppm")" "$(own "$D/part.png")" > /dev/null 2>&1 && mv "$D/part.png" "$D/picture.png" || say "picture: could not make the png (node?)"
   fi
   if [ -s "$D/picture.png" ]; then rm -f "$D/picture.ppm"; say "picture: $(own "$D/picture.png")"; else say "picture: none"; fi
+  for x in short.txt short.tape sheet.png clip.png; do [ -f "$D/$x" ] && say "${x%.*}: $(own "$D/$x")"; done
   if [ -f "$F/sessions/$SESSION/tape" ]; then say "tape: $(own "$F/sessions/$SESSION/tape")"; else say "tape: none for $SESSION"; fi
 }
 
@@ -328,6 +330,24 @@ cmd_shorten() {
   exit 0
 }
 
+cmd_clip() {
+  local fixed= to
+  [ $# -ge 1 ] || die "usage: clip WHAT [--before COMMIT] [--after COMMIT] [--frame N] [--seconds N]"
+  command -v node > /dev/null || die "clip needs node"
+  subject "$1"; shift; ARGS=("$@")
+  case " $* " in *" --frame "*) ;; *) [ -n "$FRAME" ] && ARGS+=(--frame "$FRAME") ;; esac
+  # after: the commit that fixed it, as the log says
+  [ -n "$N" ] && [ -f "$D/log.txt" ] && fixed=$(sed -n 's/^fixed .*commit=\([0-9a-f]\{7,40\}\).*/\1/p' "$D/log.txt" | tail -n 1)
+  case " $* " in *" --after "*) ;; *) [ -n "$fixed" ] && ARGS+=(--after "$fixed") ;; esac
+  feedback frames "$WORK/session" "$WORK/pictures" "${ARGS[@]}"
+  [ $RC = 0 ] || exit $RC
+  to=$D; [ -n "$N" ] || { to=$ROOT/build/feedback/$NAME.clip; mkdir -p "$to"; }
+  node "$(own "$ROOT/tools/feedback/clip.mjs")" "$(own "$ROOT/$WORK/pictures/before")" "$(own "$ROOT/$WORK/pictures/after")" "$(own "$to")" || exit 2
+  say "sheet (before, after, what differs): $(own "$to/sheet.png")"
+  say "clip (before left, after right): $(own "$to/clip.png")"
+  exit 0
+}
+
 cmd_trouble() {  # a report on the engine or its pages: no session; up to 4 files, checked before anything is made
   local about= text build p b q re size i names=() files=() list
   while [ $# -gt 0 ]; do
@@ -376,6 +396,7 @@ case $cmd in
   trouble) cmd_trouble "$@" ;;
   search) cmd_search "$@" ;;
   shorten) cmd_shorten "$@" ;;
+  clip) cmd_clip "$@" ;;
   folder) say "$F" ;;
   *) sed -n '2,/^# Exit/p' "$0" >&2; exit 2 ;;
 esac

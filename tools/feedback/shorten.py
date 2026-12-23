@@ -259,7 +259,7 @@ def run(words):
         if answer != s.YES:
             print("nothing to shorten: it is not there on this build")
             return 1
-        me = Shorten(question, program, minutes, work, 3 if session.world else 8)
+        me = Shorten(question, program, minutes, work, 6 if session.world else 8)  # a replay of the world is mostly the start of its graphics, which many share well
         if session.world:
             whole = Tape(session)
             if frame:
