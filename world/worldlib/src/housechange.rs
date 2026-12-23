@@ -64,7 +64,7 @@ pub fn beside(s: &HouseSpec, x: f64, y: f64, margin: f64) -> (f64, f64) {
 }
 
 // One line of a house as the same house.
-fn same_line(a: &Place, b: &Place) -> bool {
+pub(crate) fn same_line(a: &Place, b: &Place) -> bool {
     a.kind == b.kind && a.variant == b.variant && a.x == b.x && a.y == b.y && a.turn == b.turn && a.storeys == b.storeys && a.walls == b.walls && a.roof == b.roof && a.shape == b.shape && a.door == b.door
 }
 

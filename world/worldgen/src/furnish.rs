@@ -52,7 +52,8 @@ pub const STAIR_ZONE: f64 = 45.0; // and at the foot and the head of a stair
 pub const LOW: f64 = 26.0; // only what is lower than this stands under a window
 pub const BODY: f64 = 14.0; // the walking test's radius
 const BODY_TEST: f64 = 14.5; // a little more than asked, so that a finer test agrees
-const WALL_GAP: f64 = 4.0; // a door's leaf may lie flat along the wall beside it
+pub const WALL_GAP: f64 = 4.0; // a door's leaf may lie flat along the wall beside it
+pub const HUNG_GAP: f64 = 0.5; // of a picture or a mirror
 const WINDOW_DEPTH: f64 = 14.0;
 const GRID: f64 = 4.0;
 
@@ -903,7 +904,7 @@ const LIKE_FAR: u8 = 3; // toilets, baths: far from the door, in a corner
 
 // The best place against a wall.
 fn against_wall(st: &Storey, plan: &HousePlan, room: &mut Room, kind: u8, wide: f64, deep: f64, height: f64, like: u8, zone: f64) -> Option<Piece> {
-    let gap = if kind == PICTURE || kind == MIRROR { 0.5 } else { WALL_GAP };
+    let gap = if kind == PICTURE || kind == MIRROR { HUNG_GAP } else { WALL_GAP };
     let spots = wall_spots(room, wide, deep, gap);
     let mut list: Vec<(f64, Piece)> = Vec::new();
     for n in 0..spots.len() {
@@ -986,7 +987,7 @@ fn picture(st: &Storey, plan: &HousePlan, room: &mut Room, under: Option<Piece>)
             return;
         }
     }
-    let spots = wall_spots(room, wide, 1.5, 0.5);
+    let spots = wall_spots(room, wide, 1.5, HUNG_GAP);
     let mut list: Vec<(f64, Piece)> = Vec::new();
     for n in 0..spots.len() {
         let (x, y, turn) = spots[n];

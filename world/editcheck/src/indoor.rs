@@ -4,13 +4,13 @@
 // The world here has the public buildings, as survival does, so that a police station is furnished as one. Every other house is the
 // same without them.
 
-use worldgen::edits::{chunk_of, Edits, PiecePlace, PieceRemoval, ALL_FURNITURE, FURNITURE};
+use worldgen::edits::{chunk_of, Edits, PiecePlace, PieceRemoval, FURNITURE};
 use worldgen::furnish::{Piece, REMOVED};
 use worldgen::houseplan::{ROOM_BATHROOM, ROOM_BEDROOM, ROOM_HALL, ROOM_KITCHEN, ROOM_LIVING};
 use worldgen::terrain::Ctx;
 use worldlib::doors::Doors;
 use worldlib::housewalk::{footprint_away, looks, names_piece, piece_at, to_world, HouseWalk};
-use worldlib::indoors::{self, and_lamps, nearest};
+use worldlib::indoors::{self, and_lamps, why_nothing};
 pub use worldlib::indoors::{degrees, furnished, houses, tenth};
 use worldlib::town::{house_centre, HouseSpec};
 use worldlib::world::World;
@@ -71,23 +71,7 @@ pub fn check(w: &mut World, g: &PieceRemoval) -> (bool, String) {
     if named > 0 {
         return (false, format!("takes {}{}", named, and_lamps(named, lamps)));
     }
-    if !here {
-        return (true, String::from("in no house"));
-    }
-    if floors == 0 {
-        return (true, String::from("in a house without rooms"));
-    }
-    if g.floor as i32 > floors {
-        return (true, format!("no such floor, the house there has {}", floors));
-    }
-    if g.kind == ALL_FURNITURE {
-        return (true, String::from("nothing there"));
-    }
-    let name = FURNITURE[g.kind as usize];
-    match nearest(w, &list, g) {
-        Some((d, x, y)) => (true, format!("nothing there; the nearest {} on floor {} is at {} {}, {} away", name, g.floor, tenth(x), tenth(y), d.round() as i64)),
-        None => (true, format!("nothing there, and no {} on floor {} within {}", name, g.floor, far)),
-    }
+    (true, why_nothing(w, &list, g, here, floors, far))
 }
 
 // What one `place` line of a file gives (false), or what is wrong with it (true). `w`: world() with the file's edits, which `e` is.

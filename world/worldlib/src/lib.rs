@@ -16,6 +16,7 @@ pub mod doors;
 pub mod drivetrain;
 pub mod editfile;
 pub mod editor;
+mod editor_rooms;
 pub mod eztree;
 pub mod farforest;
 pub mod farhouses;

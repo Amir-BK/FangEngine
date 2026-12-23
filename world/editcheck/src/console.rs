@@ -109,7 +109,7 @@ fn words(t: &mut Tally, g: &mut Game) {
     }
     t.check(others, "console: other words are not the editor's");
     let help = editor::command(g, "help edit", [0.0, 0.0, 100.0], [1.0, 0.0, 0.0]).unwrap_or(Vec::new());
-    let mut ok = help.len() == 9;
+    let mut ok = help.len() == 11;
     for i in 0..help.len() {
         ok = ok && help[i].len() <= 100 && !has(&help[i], "[") && !has(&help[i], "|");
     }
@@ -120,7 +120,7 @@ fn words(t: &mut Tally, g: &mut Game) {
         }
         ok = ok && found;
     }
-    t.check(ok, "console: help edit: 9 lines of at most 100 letters, every command in them");
+    t.check(ok, "console: help edit: 11 lines of at most 100 letters, every command in them");
 }
 
 // place, what, remove and undo with the eye on things.
@@ -415,8 +415,8 @@ fn close_pair(t: &mut Tally) {
     t.check(has(&said, "within 1: takes 1"), "console: a second one within the default radius: the line says within 1");
 }
 
-// Furniture lines are written in a file by hand: the console keeps and saves them, counts them among the removals, goes on with the
-// other commands, and refuses them when they are typed.
+// Furniture lines of a file: the console keeps and saves them, counts them among the removals and goes on with the other commands;
+// in a game without rooms it refuses them when they are typed.
 fn furniture_lines(t: &mut Tally, dir: &str) {
     let text = "world dead-signal grid\nremove sofa 1480 -640 floor 1   # indoors\nremove furniture 100 200\nplace plant 100 200\n";
     let file = format!("{}/indoors.txt", dir);
@@ -445,9 +445,8 @@ fn furniture_lines(t: &mut Tally, dir: &str) {
     let held = g.world.edits.pieces_gone.len();
     let undone = tell(&mut g, "undo");
     t.check(loaded && has(&count, "3 edits (2 remove, 1 place lines)") && kept, "console: a file with furniture lines: read, counted and kept as written");
-    let refused = has(&typed, "write the line into the edit file") && has(&all, "write the line into the edit file")
-        && has(&put, "furniture cannot be placed from the console yet: write the line into the edit file") && has(&bare, "cannot be placed from the console");
-    t.check(refused, "console: a furniture line typed at the console is refused in words, to remove and to place");
+    let no = "there are no rooms here: start with FANG_HOUSES=1";
+    t.check(typed == no && all == no && put == no && bare == no, "console: a furniture line typed without rooms is refused with the switch to set");
     t.check(has(&placed, "adds 1") && has(&saved, "saved 4 edits") && back == after && held == 2 && has(&undone, "undone") && g.editor.text() == text, "console: the other commands go on beside them, and they are saved as they were");
     let _ = std::fs::remove_file(file.as_str());
 }

@@ -579,8 +579,22 @@ fn push_rect(a: &mut f64, f: &mut f64, r: f64, b: &Block) -> bool {
     true
 }
 
+// The box of a piece in its house's frame, heights as the world has them: what stops a walker, and what a look meets.
+pub fn piece_block(s: &HouseSpec, p: &Piece) -> Block {
+    let b = piece_box(p);
+    let (a0, f0, z) = (s.shift - s.w * 0.5, s.front_b - s.d, s.base + GROUND_UP);
+    Block::new(a0 + b.x0, a0 + b.x1, f0 + b.y0, f0 + b.y1, z + b.z0, z + b.z1)
+}
+
+// Does a walker (a disc of radius r at (a, f), feet at z) stand in a piece's box, so that `HouseWalk::push` moves it?
+pub fn holds(b: &Block, a: f64, f: f64, z: f64, r: f64) -> bool {
+    let ea = a - a.max(b.a0).min(b.a1);
+    let ef = f - f.max(b.f0).min(b.f1);
+    z + HEAD > b.z0 && z < b.z1 - 1.0 && ea * ea + ef * ef < r * r
+}
+
 // Where the segment from p to q (a, f, height) first enters the box grown by `g`, as a fraction of it; 2 if it does not.
-fn enter_box(p: [f64; 3], q: [f64; 3], b: &Block, g: f64) -> f64 {
+pub(crate) fn enter_box(p: [f64; 3], q: [f64; 3], b: &Block, g: f64) -> f64 {
     let lo = [b.a0 - g, b.f0 - g, b.z0 - g];
     let hi = [b.a1 + g, b.f1 + g, b.z1 + g];
     let mut t0 = 0.0f64;
@@ -738,9 +752,7 @@ impl HouseWalk {
         for n in 0..pieces.len() {
             let p = &pieces[n];
             if p.blocks && p.state != REMOVED {
-                let b = piece_box(p);
-                let z = self.floor_z(0);
-                self.pieces.push(Block::new(self.a0 + b.x0, self.a0 + b.x1, self.f0 + b.y0, self.f0 + b.y1, z + b.z0, z + b.z1));
+                self.pieces.push(piece_block(&self.spec, p));
             }
         }
     }
