@@ -1383,8 +1383,8 @@ fn new_game(host_streams: bool, settings: Option<&settings::Settings>) -> Game {
     }
     // FANG_EDITS=FILE: hand-made changes on top of the seed (docs/design/edits.md), after the town layout is chosen
     worldlib::editfile::from_env(&mut game, "worldvk");
-    // FANG_SEA=1: a deep sea to swim and sail in (docs/design/water.md)
-    if env_on("FANG_SEA") {
+    // FANG_SEA=1: a deep sea to swim and sail in (docs/design/water.md), round an island: the endless world has only ponds of 1 m
+    if env_on("FANG_SEA") && game.world.island != 0 {
         game.set_sea(true);
     }
     // FANG_ROADS=1: the island's roads, and with them its rivers, organic towns and sites; FANG_RIVERS=1: its rivers alone. Made now, while the

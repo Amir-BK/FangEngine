@@ -257,7 +257,9 @@ void main() {
     through *= mix(vec3(1.0), vec3(0.72, 0.83, 0.88), face);
     // wet sand is darker, under the sheet too
     vec3 wetted = mix(vec3(1.0), vec3(0.60, 0.60, 0.59), wet * (1.0 - smoothstep(2.0, 22.0, below)));
-    vec3 keep = through * (1.0 - foam);
+    // far off over deep water nothing is seen through it, and the bed behind it may not be loaded yet: it is its own colour, not what is there
+    float alone = fresh ? 0.0 : smoothstep(45.0, 75.0, dist) * smoothstep(500.0, 1200.0, below / max(down, 0.02));
+    vec3 keep = through * (1.0 - foam) * (1.0 - alone);
     vec3 keep_shown = pow(max(keep, vec3(0.0)), vec3(1.0 / 2.2)); // the picture is not linear light
     vec3 wet_shown = pow(wetted, vec3(1.0 / 2.2));
     float wet_dry = 1.0 - smoothstep(0.0, 0.2, there);

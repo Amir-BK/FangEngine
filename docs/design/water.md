@@ -3,7 +3,7 @@
 The owner, 2026-12-23: swimmable, "realistically stylized" water, shorelines, swimming animations and boats; `D:\LonelyIsland` (a fork of
 Swash, https://github.com/Zicore/swash, MIT) as a starting point for the shore. **Status: built**, and on by default in Survival and Airlift since 2026-12-23; what is not done stands with each part.
 
-**The switch** is `FANG_SEA=1`, like `FANG_RIVERS`: `survive.cmd`, `survive.sh`, `play.cmd`, `play.sh` and `web/main.mjs` set it, the program does not (`FANG_SEA=0` after a script takes it back), and an old tape or report plays
+**The switch** is `FANG_SEA=1`, like `FANG_RIVERS`: `survive.cmd`, `survive.sh`, `play.cmd`, `play.sh` and `web/main.mjs` set it, the program does not (`FANG_SEA=0` after a script takes it back), and `worldvk` heeds it only with an island: the endless world's ponds are 1 m deep and look like puddles when clear; and an old tape or report plays
 as it was recorded. Whatever changes the ground, movement or any state goes behind it (`World::sea`, `Seed::sea`).
 
 ## What we do not do
@@ -59,7 +59,7 @@ Built, in the rich look (`FANG_VK_LOOK=1`) with `World::sea` on. The plain look 
   (`water.vert`, `water.frag`). Each channel fades on its own, red first.
 - **Seen through.** On the sea the bed, legs and hulls fade by their real depth: `look.frag` colours whatever it draws below the level. Lakes and
   rivers above sea level fade by the depth of their vertices, so a thing in them does not fade by its own depth. Far off and at a glance the water
-  is opaque and takes the colour of `far.frag`'s.
+  is opaque and takes the colour of `far.frag`'s; over deep water it stands alone from 45 to 75 renderer units on, for the bed behind may not be loaded yet.
 - **The swell** of `waves.glsl` (the constants of `waves.rs`, the phases pushed in by `Gpu::look_sea`), fading from 40 to 120 renderer units.
 - **Surf** (`surf.glsl`): lines that come in every 8 s, in sets and broken along the coast; a sheet with a lace front that runs up the sand and
   drains; wet sand that dries. The water quads reach about 200 units inland as a film just over the beach sand, never near a road. Lakes only lap.
@@ -73,6 +73,7 @@ Not built or not good yet:
 
 - The breaking wave hardly stands up: the vertices rise little, the rest is shading.
 - From about 100 m up the lines of surf are faint. Close by the lace is large and regular.
+- At a river's mouth the bar the rivers have there makes a step between its water and the sea, with a cell or two left dry.
 - No refraction: what is under the water is not shifted by the waves.
 - It costs, with the screen full of water, about 0.7 ms a frame more than the old opaque water at 2560x1440 (7.05 against 6.35 ms, RTX 5080, the Windows build).
 - No check of its own: pictures (`node tools/check-web.mjs sea` compares the browser with the native build).
