@@ -71,6 +71,8 @@ fn key_bit(code: u8) -> u64 {
         17 => KEY_8,
         18 => KEY_9,
         58 => KEY_M,
+        68 => KEY_F2,
+        52 => KEY_Z,
         23 => KEY_TAB,
         112 => KEY_PAGE_UP,
         117 => KEY_PAGE_DOWN,
@@ -83,6 +85,9 @@ fn key_bit(code: u8) -> u64 {
 pub struct Window {
     conn: xcb_connection_t,
     id: u32,
+    root: u32,
+    mapped: bool,
+    fullscreen: bool,
     protocols: u32,
     delete: u32,
     width: i32,
@@ -97,6 +102,8 @@ pub struct Window {
     look: bool,              // the right button is down: motion is look
     last_x: i32,             // where the last motion event of a look was
     last_y: i32,
+    cursor_x: i32,           // latest pointer position inside the window
+    cursor_y: i32,
     mouse_dx: i32,           // look motion since take_mouse, in window pixels
     mouse_dy: i32,
     mouse_wheel: i32,        // wheel notches since take_mouse
@@ -151,7 +158,7 @@ impl Window {
             return Err("cannot connect to the X server named by DISPLAY".to_string());
         }
         // from here on a Window owns the connection, and dropping it (on an error return too) closes it
-        let mut w = Window { conn: conn, id: 0, protocols: 0, delete: 0, width: width, height: height, down: [false; 256], typed: String::new(), pending: None, pending_age: 0, closed: false, resized: false, buttons: 0, look: false, last_x: 0, last_y: 0, mouse_dx: 0, mouse_dy: 0, mouse_wheel: 0 };
+        let mut w = Window { conn: conn, id: 0, root: 0, mapped: map, fullscreen: false, protocols: 0, delete: 0, width: width, height: height, down: [false; 256], typed: String::new(), pending: None, pending_age: 0, closed: false, resized: false, buttons: 0, look: false, last_x: 0, last_y: 0, cursor_x: 0, cursor_y: 0, mouse_dx: 0, mouse_dy: 0, mouse_wheel: 0 };
         // SAFETY: the connection is valid; the setup it returns lives as long as it does
         let setup = unsafe { xcb_get_setup(conn) };
         // SAFETY: `setup` is that setup
@@ -169,7 +176,7 @@ impl Window {
         let screen = unsafe { *it.data };
         // SAFETY: valid connection
         let id = unsafe { xcb_generate_id(conn) };
-        let events: [u32; 1] = [XCB_EVENT_MASK_KEY_PRESS | XCB_EVENT_MASK_KEY_RELEASE | XCB_EVENT_MASK_BUTTON_PRESS | XCB_EVENT_MASK_BUTTON_RELEASE | XCB_EVENT_MASK_BUTTON_MOTION | XCB_EVENT_MASK_EXPOSURE | XCB_EVENT_MASK_STRUCTURE_NOTIFY | XCB_EVENT_MASK_FOCUS_CHANGE];
+        let events: [u32; 1] = [XCB_EVENT_MASK_KEY_PRESS | XCB_EVENT_MASK_KEY_RELEASE | XCB_EVENT_MASK_BUTTON_PRESS | XCB_EVENT_MASK_BUTTON_RELEASE | XCB_EVENT_MASK_POINTER_MOTION | XCB_EVENT_MASK_BUTTON_MOTION | XCB_EVENT_MASK_EXPOSURE | XCB_EVENT_MASK_STRUCTURE_NOTIFY | XCB_EVENT_MASK_FOCUS_CHANGE];
         // SAFETY: valid connection, a fresh id, the root window and visual of the screen; `events` has the one value the mask names
         let cookie = unsafe {
             xcb_create_window_checked(
@@ -192,6 +199,7 @@ impl Window {
         let e = unsafe { xcb_request_check(conn, cookie) };
         check("creating the window", e)?;
         w.id = id;
+        w.root = screen.root;
         w.set_title(title)?;
         w.protocols = w.atom("WM_PROTOCOLS")?;
         w.delete = w.atom("WM_DELETE_WINDOW")?;
@@ -266,6 +274,11 @@ impl Window {
         self.closed
     }
 
+    // No gamepad here yet: only the Windows window reads one (pad_win.rs).
+    pub fn pad(&mut self) -> Option<fang::pad::Pad> {
+        None
+    }
+
     // Mouse capture (cursor hidden, relative motion without a button) exists in the Windows window only; here the mouse is look-while-
     // right-button-held as ever (see "Pointer findings" in README.md), so these do nothing.
     pub fn can_capture(&self) -> bool {
@@ -297,6 +310,42 @@ impl Window {
     // The mouse buttons held (1 left, 2 right, 4 middle).
     pub fn buttons(&self) -> u8 {
         self.buttons
+    }
+
+    // The latest pointer position inside the window, in pixels.
+    pub fn cursor(&self) -> (i32, i32) {
+        (self.cursor_x, self.cursor_y)
+    }
+
+    pub fn fullscreen(&self) -> bool {
+        self.fullscreen
+    }
+
+    // Requests borderless fullscreen via EWMH (_NET_WM_STATE_FULLSCREEN). No-op for headless windows.
+    pub fn set_fullscreen(&mut self, on: bool) -> Result<(), String> {
+        if self.fullscreen == on {
+            return Ok(());
+        }
+        self.fullscreen = on;
+        if !self.mapped {
+            return Ok(());
+        }
+        let state_atom = self.atom("_NET_WM_STATE")?;
+        let fs_atom = self.atom("_NET_WM_STATE_FULLSCREEN")?;
+        let ev = xcb_client_message_event_t {
+            response_type: XCB_CLIENT_MESSAGE as u8,
+            format: 32,
+            sequence: 0,
+            window: self.id,
+            type_: state_atom,
+            data: [if on { 1 } else { 0 }, fs_atom, 0, 1, 0],
+        };
+        // SAFETY: valid connection and root window; `ev` is a 32-byte xcb_client_message_event_t
+        unsafe {
+            xcb_send_event(self.conn, 0, self.root, XCB_EVENT_MASK_SUBSTRUCTURE_REDIRECT | XCB_EVENT_MASK_SUBSTRUCTURE_NOTIFY, &ev as *const xcb_client_message_event_t as *const u8);
+            xcb_flush(self.conn);
+        }
+        Ok(())
     }
 
     // The look motion (right button held, in window pixels, + right and + down) and the wheel notches (+ away from the user) since
@@ -373,18 +422,17 @@ impl Window {
                         _ => typing::typed((code as usize).saturating_sub(8), shift),
                     };
                     if let Some(c) = c {
-                        let again = repeat && c == typing::CONSOLE; // held, it would open and close the console
+                        let again = repeat && c == typing::CONSOLE; // held, it would open and close
                         if self.typed.len() < typing::MAX_TYPED && !self.down[37] && !self.down[105] && !again {
                             self.typed.push(c);
                         }
-                    }
-                    if key_bit(code) == KEY_ESCAPE {
-                        self.closed = true;
                     }
                 }
             } else if kind == XCB_BUTTON_PRESS || kind == XCB_BUTTON_RELEASE {
                 // SAFETY: of these types the event is a xcb_button_press_event_t (a release has the same layout)
                 let b = unsafe { *(ev as *const xcb_button_press_event_t) };
+                self.cursor_x = b.event_x as i32;
+                self.cursor_y = b.event_y as i32;
                 let down = kind == XCB_BUTTON_PRESS;
                 // X buttons: 1 left, 2 middle, 3 right, 4 and 5 the wheel (up, down)
                 if b.detail == 1 || b.detail == 2 || b.detail == 3 {
@@ -413,6 +461,8 @@ impl Window {
             } else if kind == XCB_MOTION_NOTIFY {
                 // SAFETY: of this type the event is a xcb_motion_notify_event_t (the layout of a key press event)
                 let m = unsafe { *(ev as *const xcb_motion_notify_event_t) };
+                self.cursor_x = m.event_x as i32;
+                self.cursor_y = m.event_y as i32;
                 if self.look {
                     self.mouse_dx += (m.event_x as i32) - self.last_x;
                     self.mouse_dy += (m.event_y as i32) - self.last_y;

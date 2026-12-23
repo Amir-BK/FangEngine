@@ -1,0 +1,1570 @@
+// game - what the world example does each frame apart from drawing: reads the input (character mode with the boom camera, or
+// free-fly), moves the figure and the camera, streams the chunk ring, and works out where the camera is. Also the HUD, drawn
+// onto any framebuffer at any scale. The two binaries differ only in how they draw the chunks and the figure.
+//   character mode                                          free-fly mode
+//   up / down     run forward / back (camera relative)      up / down  forward / back
+//   left / right  turn the camera around the figure         left / right  turn
+//   A / D, Q / E  strafe left / right                       A / D  sideways, shift (thrust)  rise
+//   shift         walk (slow)                               X (brake)  descend
+//   space (fire)  sprint                                    space (fire)  go fast
+//   X (brake)     hold: close-up camera
+//   C switches between the two modes, - and + change the view distance, enter (restart) starts the next seed.
+//   The mouse (protocol v2; nothing changes while it does not move): character mode, dx turns the camera around the figure (the figure
+//   runs where the camera looks, as before) and dy tilts it up and down; free-fly, dx and dy look around (yaw, pitch) and the wheel changes
+//   the speed of flight. Sensitivity is `mouse_sens` radians per pixel of the frame; moving the mouse up looks up.
+//   O starts the onslaught mode (onslaught.rs: zombie hordes, an automatic weapon, many instanced figures); O again ends it.
+//   T switches between grid towns and organic towns (worldgen::organic), in place; the HUD says ORGANIC while they are on.
+//   G puts the figure and the camera on the apron of the nearest airfield (worldgen::airfield; FANG_AIRFIELD=0 in the binaries turns airfields off).
+//   FANG_RELIEF=1 in the binaries puts mountains in the world (worldgen::relief; off by default, and then nothing changes).
+//   Buildings, trunks and rocks stop the figure and the zombies, which slide along them (collide.rs; FANG_COLLIDE=0 turns it off).
+//   The An-2 (flight.rs): one stands on the apron of the airfield nearest the spawn; G arrives beside it. F within 6 m boards it, F again
+//   leaves it (on the ground, below 5 km/h); after a crash F or G puts a fresh plane back. Aboard (the figure is hidden, C does nothing):
+//   up / down or W / S elevator (down pulls)   left / right or A / D aileron   Q / E  rudder (on the ground the whole pedal, with the inside wheel braked)
+//   throttle up: shift, page up, mouse wheel up   throttle down: ctrl, page down, mouse wheel down, X (flying has the wheel while aboard, free-fly speed otherwise)
+//   space  wheel brakes (the parking brake is on when boarding; the first throttle-up key or a tap of space lets it go; the lever's first 30 percent ask for a taxi speed)
+//   R flaps (0, 1/2, full)   V camera (chase, cockpit, fly-by)   B assist on / off   the mouse moves a virtual stick.
+//   FANG_HOUSES=1 (both binaries; off by default, and then nothing changes) builds the houses near the camera with rooms one can walk
+//   into (housewalk.rs, interior.rs): doors, windows, stairs, and a boom camera that stays inside them.
+//   FANG_CARS=1 (both binaries; off by default, and then nothing changes) parks cars at the kerbs of the towns (cars.rs). F near one
+//   gets in (the plane keeps F when it is nearer): up / down or W / S drive and brake (then reverse), left / right or A / D steer,
+//   space handbrake, the mouse looks around, F gets out once slow. C and G do nothing in a car.
+//   FANG_AUTOPILOT=takeoff|circuit (both binaries) boards, taxis, takes off and flies by itself; FANG_FLIGHT_CAM=chase|cockpit|flyby.
+//   FANG_TRAFFIC=n (both binaries; off by default) puts n other aeroplanes in the sky (traffic.rs).
+
+use fang::color::Color;
+use fang::font;
+use fang::frame::Framebuffer;
+use fang::host::Input;
+use fang::math::{cos, sin, Quat, Vec3};
+use flightlib::model::CameraKind;
+use worldgen::airfield::Airfield;
+use worldgen::biome::{biome_at, biome_name, DESERT, SWAMP};
+use worldgen::edits::Edits;
+use worldgen::roads::{hub, town_at};
+
+use crate::cardrive::KMH_PER_SPEED;
+use crate::cars::{Cars, EXIT_SPEED};
+use crate::editor::Editor;
+use crate::pointer::Pointer;
+use crate::character::{Boom, Character, BODY_RADIUS, GAIT_NAMES};
+use crate::chunk::WATER_Y;
+use crate::flight::{self, Flight, PlaneView, GU};
+use crate::obstacle::Obstacle;
+use crate::onslaught::{self, Onslaught};
+use crate::survive::{Gait, Survival};
+use crate::traffic::{PlayerAt, Traffic, TrafficView};
+use crate::world::{self, World};
+
+pub const SEEDS: [&str; 6] = ["dead-signal", "ashfall", "mirelands", "cinder-fork", "salt-flats", "greenwater"];
+const EYE: f64 = 60.0; // game units
+pub const FOG: Color = Color { r: 223, g: 233, b: 255 };
+pub const SKY_TOP: Color = Color { r: 120, g: 168, b: 226 };
+// Mouse look: radians per pixel of a 640-pixel-wide frame (a host with another width scales it), the limit of the free-fly pitch, and
+// the factor one wheel notch changes the flight speed by (the speed stays within FLY_MUL_MIN and FLY_MUL_MAX times the base).
+pub const MOUSE_SENS: f32 = 0.0035;
+const FLY_PITCH_LIMIT: f32 = 1.4;
+const FLY_NOTCH: f64 = 1.25;
+const FLY_MUL_MIN: f64 = 0.1;
+const FLY_MUL_MAX: f64 = 30.0;
+
+pub struct Cam {
+    pub x: f64,
+    pub y: f64,
+    pub alt: f64,
+    pub yaw: f32,
+    pub pitch: f32,
+}
+
+// Where a seed starts: seed 0 at the spawn, the others at the first town in a desert or swamp (else any town) near the origin.
+fn start_point(idx: usize, name: &str, relief: bool, island: u32) -> (f64, f64) {
+    if idx == 0 {
+        return (0.0, 0.0);
+    }
+    let mut seed = worldgen::hash::Seed::new(name);
+    seed.relief = relief;
+    seed.island = island;
+    let mut any_x = 0.0;
+    let mut any_y = 0.0;
+    let mut have_any = false;
+    for ring in 1..4 {
+        for ty in -ring..(ring + 1) {
+            for tx in -ring..(ring + 1) {
+                let t = town_at(&seed, tx, ty);
+                if !t.ok {
+                    continue;
+                }
+                let px = (t.cx as f64) * 960.0;
+                let py = (t.cy as f64) * 960.0;
+                let b = biome_at(&seed, px, py);
+                if b == DESERT || b == SWAMP {
+                    return (px, py);
+                }
+                if !have_any {
+                    have_any = true;
+                    any_x = px;
+                    any_y = py;
+                }
+            }
+        }
+    }
+    if have_any {
+        return (any_x, any_y);
+    }
+    let h = hub(&seed, 1, 0);
+    ((h.0 as f64) * 960.0, (h.1 as f64) * 960.0)
+}
+
+fn begin_seed(world: &mut World, cam: &mut Cam, ch: &mut Character, boom: &mut Boom, idx: usize) {
+    let name = SEEDS[idx];
+    world.set_seed(name, idx);
+    let p = start_point(idx, name, world.relief, world.island);
+    cam.x = p.0;
+    cam.y = p.1;
+    cam.yaw = 0.0;
+    cam.pitch = -0.25;
+    let ccx = (cam.x / 1000.0).floor() as i32;
+    let ccy = (cam.y / 1000.0).floor() as i32;
+    world.stream(ccx, ccy, 3, 0);
+    cam.alt = world.surface(cam.x, cam.y).max(WATER_Y) + 1400.0;
+    ch.place(cam.x, cam.y, 0.0);
+    ch.ground(world);
+    *boom = Boom::new(0.0);
+}
+
+pub struct Game {
+    pub world: World,
+    pub cam: Cam,
+    pub ch: Character,
+    pub boom: Boom,
+    pub char_mode: bool,
+    pub onslaught: Onslaught,
+    pub survival: Option<Survival>, // the survival game (survive.rs); present with FANG_SURVIVAL=1 (enable_survival)
+    pub flight: Option<Flight>, // the aeroplane (flight.rs); present when the world has airfields
+    pub cars: Option<Cars>,     // the cars (cars.rs); present with FANG_CARS=1 (enable_cars)
+    pub traffic: Option<Traffic>, // the other aeroplanes (traffic.rs); None unless set_traffic asked for some
+    pub editor: Editor,           // the edit file as the console changes it (editor.rs)
+    island_choice: Option<u32>,   // explicit host choice for island radius (None lets enable_survival default it on)
+    pub pointer: Pointer,         // edit mode: aim and click (pointer.rs); off until F2
+    pub alt_cap: f64, // the free-fly camera goes no higher than this, game units
+    pub host_streams: bool, // the host builds the chunks beyond the 3 x 3 itself (a timed loop, world.build_next); update() builds none
+    obs_scratch: Vec<Obstacle>,
+    pub seconds: f64, // the game's own time since the start, for what moves by itself (the water)
+    pub mouse_sens: f32, // radians per pixel of mouse motion (the host sets it for its frame size)
+    fly_pitch: f32,      // the mouse's pitch of the free-fly camera on top of the automatic one (0 until the mouse moves)
+    fly_mul: f64,        // the wheel's factor on the free-fly speed (1 until the wheel moves)
+    snap: bool, // put the boom camera straight behind the figure (first frame, mode switch, new seed)
+    prev_restart: bool,
+    prev_organic: bool,
+    prev_gear: bool,
+    prev_board: bool,
+    prev_camera: bool,
+    prev_more: bool,
+    prev_less: bool,
+    // results of the last update
+    pub ccx: i32, // the chunk the camera is in
+    pub ccy: i32,
+    pub ox: f64, // the origin of the renderer's coordinates, game units (the corner of the camera chunk)
+    pub oy: f64,
+    pub ground: f64,
+    pub speed_now: f32,
+    pub reach: f32,         // view distance in fang units: the fog ends a little short of it, the far plane a little beyond
+    pub cam_pos: Vec3,      // the camera in the renderer's coordinates
+    pub cam_orient: Quat,
+}
+
+impl Game {
+    pub fn new() -> Game {
+        Game::with_options(world::R_MAX, true, true, false)
+    }
+
+    // A game whose world holds views up to `rmax` chunks, with airfields and collision on or off, and the mountain layer on (off by default).
+    pub fn with_options(rmax: i32, airfield: bool, collide: bool, relief: bool) -> Game {
+        let mut world = World::with_max(SEEDS[0], rmax);
+        world.set_airfield(airfield);
+        world.set_relief(relief);
+        world.collide = collide;
+        let mut cam = Cam { x: 0.0, y: 0.0, alt: 0.0, yaw: 0.0, pitch: -0.25 };
+        let mut ch = Character::new();
+        let mut boom = Boom::new(0.0);
+        begin_seed(&mut world, &mut cam, &mut ch, &mut boom, 0);
+        let mut flight = None;
+        if airfield {
+            let mut f = Flight::new();
+            f.begin(cam.x, cam.y);
+            flight = Some(f);
+        }
+        Game {
+            world: world,
+            cam: cam,
+            ch: ch,
+            boom: boom,
+            char_mode: true,
+            onslaught: Onslaught::new(),
+            survival: None,
+            flight: flight,
+            cars: None,
+            traffic: None,
+            editor: Editor::new(),
+            island_choice: None,
+            pointer: Pointer::new(),
+            alt_cap: 14000.0,
+            host_streams: false,
+            obs_scratch: Vec::new(),
+            seconds: 0.0,
+            mouse_sens: MOUSE_SENS,
+            fly_pitch: 0.0,
+            fly_mul: 1.0,
+            snap: true,
+            prev_restart: false,
+            prev_organic: false,
+            prev_gear: false,
+            prev_board: false,
+            prev_camera: false,
+            prev_more: false,
+            prev_less: false,
+            ccx: 0,
+            ccy: 0,
+            ox: 0.0,
+            oy: 0.0,
+            ground: 0.0,
+            speed_now: 0.0,
+            reach: (world::R_DEFAULT * 10) as f32,
+            cam_pos: Vec3::ZERO,
+            cam_orient: Quat::IDENTITY,
+        }
+    }
+
+    // Walk-in houses (FANG_HOUSES=1 in the binaries). Every chunk is dropped; the ones round the camera are made again at once, and
+    // nothing else moves.
+    pub fn enable_houses(&mut self) {
+        self.world.set_houses(true);
+        let ccx = (self.cam.x / 1000.0).floor() as i32;
+        let ccy = (self.cam.y / 1000.0).floor() as i32;
+        self.world.stream(ccx, ccy, 3, 0);
+    }
+
+    // An edit file's changes (FANG_EDITS=FILE in the binaries, editfile.rs). Every chunk is dropped; the ones round the camera are made
+    // again at once, and nothing else moves.
+    pub fn set_edits(&mut self, edits: Edits) {
+        self.world.set_edits(edits);
+        let ccx = (self.cam.x / 1000.0).floor() as i32;
+        let ccy = (self.cam.y / 1000.0).floor() as i32;
+        self.world.stream(ccx, ccy, 3, 0);
+    }
+
+    // The eye and the direction the picture is drawn with, in game units (x east, y south, height): update()'s, whoever's camera it was
+    // (free flight, the boom, a car's, the plane's, over the shoulder); before the first frame, and after a teleport until
+    // the next one, the camera as it was put.
+    pub fn view(&self) -> ([f64; 3], [f64; 3]) {
+        let (eye, q) = if self.seconds == 0.0 || self.snap {
+            let qy = Quat::from_axis_angle(Vec3::new(0.0, 1.0, 0.0), self.cam.yaw);
+            let qx = Quat::from_axis_angle(Vec3::new(1.0, 0.0, 0.0), self.cam.pitch);
+            ([self.cam.x, self.cam.y, self.cam.alt], qy.mul(qx).normalized())
+        } else {
+            let p = self.cam_pos;
+            ([self.ox + (p.x as f64) * 100.0, self.oy + (p.z as f64) * 100.0, (p.y as f64) * 100.0], self.cam_orient)
+        };
+        let f = q.rotate(Vec3::new(0.0, 0.0, -1.0));
+        (eye, [f.x as f64, f.z as f64, f.y as f64])
+    }
+
+    // Puts cars in the world (FANG_CARS=1 in the binaries).
+    pub fn enable_cars(&mut self) {
+        self.cars = Some(Cars::new());
+    }
+
+    // Island mode: 0 turns it off; non-zero clamps to [MIN_RADIUS, MAX_RADIUS] game units.
+    pub fn set_island(&mut self, radius: u32) {
+        let r = if radius == 0 { 0 } else { radius.max(worldgen::island::MIN_RADIUS).min(worldgen::island::MAX_RADIUS) };
+        self.island_choice = Some(r);
+        if self.world.island != r {
+            self.world.set_island(r);
+            let ccx = (self.cam.x / 1000.0).floor() as i32;
+            let ccy = (self.cam.y / 1000.0).floor() as i32;
+            self.world.stream(ccx, ccy, 3, 0);
+            if self.char_mode {
+                self.ch.ground(&self.world);
+            }
+        }
+    }
+
+    // FANG_SURVIVAL=1: the survival game, with houses one can walk into, cars, and island mode on by default. The player is put on foot where the camera is.
+    // Call it last, after the other switches.
+    pub fn enable_survival(&mut self) {
+        let mut island_changed = false;
+        if self.island_choice.is_none() && self.world.island == 0 {
+            self.world.set_island(worldgen::island::DEFAULT_RADIUS);
+            island_changed = true;
+        }
+        if !self.world.houses || !self.world.doors.worked || !self.world.seed.civic {
+            self.world.seed.civic = true;
+            // doors work here (doors.rs)
+            self.world.doors.worked = true;
+            self.world.doors.full = survival::door::HP;
+            self.enable_houses();
+        } else if island_changed {
+            let ccx = (self.cam.x / 1000.0).floor() as i32;
+            let ccy = (self.cam.y / 1000.0).floor() as i32;
+            self.world.stream(ccx, ccy, 3, 0);
+            if self.char_mode {
+                self.ch.ground(&self.world);
+            }
+        }
+        if self.cars.is_none() {
+            self.enable_cars();
+        }
+        if !self.char_mode {
+            let (x, y, yaw) = (self.cam.x, self.cam.y, self.cam.yaw);
+            self.teleport(x, y, yaw);
+        }
+        self.new_life();
+    }
+
+    // Survival from the beginning, where the figure stands.
+    fn new_life(&mut self) {
+        self.world.reset_doors();
+        let mut s = Survival::new(&self.world);
+        if let Some(old) = &self.survival {
+            s.clock = old.clock_at_start;
+            s.clock_at_start = old.clock_at_start;
+        }
+        s.start(&self.world, self.ch.x, self.ch.y, self.ch.z, self.ch.yaw);
+        self.survival = Some(s);
+    }
+
+    // The console's `fly` in survival: free-fly and back (C is sneak there).
+    pub fn toggle_fly(&mut self) {
+        if self.aboard() || self.driving() {
+            return;
+        }
+        self.char_mode = !self.char_mode;
+        self.snap = true;
+        self.fly_pitch = 0.0;
+        if !self.char_mode {
+            self.cam.alt = self.cam.alt.max(0.0);
+        }
+    }
+
+    // Enter after death: a new life at the seed's start.
+    fn restart_survival(&mut self) {
+        let (x, y) = self.start_place();
+        self.abandon_car();
+        self.teleport(x, y, 0.0);
+        self.new_life();
+    }
+
+    // Is the player in a car?
+    pub fn driving(&self) -> bool {
+        match &self.cars {
+            Some(c) => c.driving(),
+            None => false,
+        }
+    }
+
+    // The car F would take: one within reach of the figure, unless the plane is in reach and nearer.
+    pub fn car_in_reach(&self) -> Option<(f64, usize, usize)> {
+        let cars = match &self.cars {
+            Some(c) => c,
+            None => return None,
+        };
+        if !self.char_mode || self.aboard() || cars.driving() {
+            return None;
+        }
+        let car = match cars.in_reach(self.ch.x, self.ch.y) {
+            Some(c) => c,
+            None => return None,
+        };
+        if self.plane_in_reach() {
+            if let Some(f) = &self.flight {
+                if f.axis_distance(self.ch.x, self.ch.y) - 1.7 * GU <= car.0 {
+                    return None;
+                }
+            }
+        }
+        Some(car)
+    }
+
+    // F in a car: the figure beside it, the boom camera behind, once the car is slow and there is room.
+    fn leave_car(&mut self) {
+        let mut out: Option<(f64, f64, f32)> = None;
+        if let Some(c) = self.cars.as_mut() {
+            out = c.leave(&mut self.world, self.flight.as_ref());
+        }
+        if let Some((x, y, yaw)) = out {
+            self.ch.place(x, y, yaw);
+            self.ch.ground(&self.world);
+            self.boom = Boom::new(yaw);
+            self.cam.x = x;
+            self.cam.y = y;
+            self.snap = true;
+        }
+    }
+
+    // The world is about to change under the car (another seed or town layout): the player is out, the car stays behind.
+    fn abandon_car(&mut self) {
+        if let Some(c) = self.cars.as_mut() {
+            if c.driving() {
+                c.abandon(&mut self.world);
+                self.snap = true;
+            }
+        }
+    }
+
+    // Starts with organic towns on (FANG_ORGANIC=1 in the binaries): the current seed begun again, as at the start.
+    pub fn start_organic(&mut self) {
+        self.world.organic = true;
+        let idx = self.world.seed_idx;
+        begin_seed(&mut self.world, &mut self.cam, &mut self.ch, &mut self.boom, idx);
+        self.snap = true;
+    }
+
+    // G: the figure and the camera to the apron of the nearest airfield, beside the plane that stands there, facing it (nothing if there
+    // is no airfield).
+    pub fn go_to_airfield(&mut self) {
+        let (px, py) = if self.char_mode { (self.ch.x, self.ch.y) } else { (self.cam.x, self.cam.y) };
+        let af = match self.world.airfield_near(px, py) {
+            Some(a) => a,
+            None => return,
+        };
+        self.arrive_at(af, false);
+    }
+
+    // Where the player is (the figure, the car or the plane they are in, or the free-fly camera) and the heading of the view.
+    pub fn at(&self) -> (f64, f64, f32) {
+        if self.char_mode || self.aboard() || self.driving() {
+            (self.ch.x, self.ch.y, self.cam.yaw)
+        } else {
+            (self.cam.x, self.cam.y, self.cam.yaw)
+        }
+    }
+
+    // Where this seed starts.
+    pub fn start_place(&self) -> (f64, f64) {
+        start_point(self.world.seed_idx, SEEDS[self.world.seed_idx], self.world.relief, self.world.island)
+    }
+
+    // The towns around the player, nearest first: the distance and the middle of each, game units.
+    pub fn towns_near(&self) -> Vec<(f64, f64, f64)> {
+        let p = self.at();
+        let region = 40.0 * 960.0; // roads.rs: a region of the lattice has one town at most
+        let rx = (p.0 / region + 0.5).floor() as i32;
+        let ry = (p.1 / region + 0.5).floor() as i32;
+        let mut out: Vec<(f64, f64, f64)> = Vec::new();
+        for ty in (ry - 3)..(ry + 4) {
+            for tx in (rx - 3)..(rx + 4) {
+                let t = town_at(&self.world.seed, tx, ty);
+                if !t.ok {
+                    continue;
+                }
+                let x = (t.cx as f64) * 960.0;
+                let y = (t.cy as f64) * 960.0;
+                let d = ((x - p.0) * (x - p.0) + (y - p.1) * (y - p.1)).sqrt();
+                let mut k = out.len();
+                while k > 0 && out[k - 1].0 > d {
+                    k -= 1;
+                }
+                out.insert(k, (d, x, y));
+            }
+        }
+        out
+    }
+
+    // The player is out of whatever they are in: the car stays where it is, and so does a plane that stands; one in the air goes back to
+    // its parking spot.
+    fn get_out(&mut self) {
+        self.abandon_car();
+        if !self.aboard() {
+            return;
+        }
+        let mut home: Option<Airfield> = None;
+        if let Some(f) = self.flight.as_mut() {
+            if f.can_leave() {
+                f.leave();
+                return;
+            }
+            home = f.home;
+        }
+        if let Some(af) = home {
+            self.arrive_at(af, true);
+        } else if let Some(f) = self.flight.as_mut() {
+            f.begin(self.ch.x, self.ch.y);
+        }
+    }
+
+    // Puts the figure at a place of the world, or the nearest to it where it can stand (within 45 m), on foot. False, and nothing has
+    // happened, if there is none.
+    pub fn teleport(&mut self, x: f64, y: f64, yaw: f32) -> bool {
+        self.world.stream((x / 1000.0).floor() as i32, (y / 1000.0).floor() as i32, 2, 0);
+        let mut spot: Option<(f64, f64)> = None;
+        for ring in 0..31 {
+            let n = if ring == 0 { 1 } else { 8 + 2 * ring };
+            for k in 0..n {
+                let a = 6.283185307179586 * (k as f64) / (n as f64);
+                let px = x + 50.0 * (ring as f64) * (cos(a as f32) as f64);
+                let py = y + 50.0 * (ring as f64) * (sin(a as f32) as f64);
+                if self.can_stand(px, py) {
+                    spot = Some((px, py));
+                    break;
+                }
+            }
+            if spot.is_some() {
+                break;
+            }
+        }
+        let (px, py) = match spot {
+            Some(p) => p,
+            None => {
+                // the ground where the player still is comes back
+                self.world.stream(self.ccx, self.ccy, 1, 0);
+                return false;
+            }
+        };
+        self.get_out();
+        self.world.stream((px / 1000.0).floor() as i32, (py / 1000.0).floor() as i32, 2, 0);
+        self.char_mode = true;
+        self.ch.place(px, py, yaw);
+        self.ch.ground(&self.world);
+        self.boom = Boom::new(yaw);
+        self.cam.x = px;
+        self.cam.y = py;
+        self.cam.yaw = yaw;
+        self.cam.pitch = -0.25;
+        self.cam.alt = self.ch.z + 100.0;
+        self.snap = true;
+        self.fly_pitch = 0.0;
+        true
+    }
+
+    // The console selects what stands on the one aircraft parking spot.
+    pub fn select_aircraft(&mut self, rotor: bool) -> bool {
+        let p = self.at();
+        let af = match self.world.airfield_near(p.0, p.1) {
+            Some(a) => a,
+            None => return false,
+        };
+        self.get_out();
+        if let Some(f) = self.flight.as_mut() {
+            f.set_auto(flight::AUTO_OFF);
+            f.helicopter = if rotor { Some(flightlib::helicopter::mesh()) } else { None };
+        } else {
+            return false;
+        }
+        self.char_mode = true;
+        self.arrive_at(af, true);
+        true
+    }
+
+    pub fn in_helicopter(&self) -> bool {
+        match &self.flight {
+            Some(f) => f.aboard && f.helicopter.is_some(),
+            None => false,
+        }
+    }
+
+    // To the nearest airfield, beside the plane (key G goes there on foot only, and the plane may be at another one). False if there is none.
+    pub fn teleport_airfield(&mut self) -> bool {
+        let p = self.at();
+        let af = match self.world.airfield_near(p.0, p.1) {
+            Some(a) => a,
+            None => return false,
+        };
+        self.get_out();
+        self.char_mode = true;
+        // the world has one plane: it comes along to another airfield, and a wreck is replaced
+        let mut fresh = true;
+        if let Some(f) = &self.flight {
+            if let Some(h) = f.home {
+                fresh = !f.placed || f.crashed() || h.cx != af.cx || h.cy != af.cy;
+            }
+        }
+        self.arrive_at(af, fresh);
+        true
+    }
+
+    // Beside the nearest parked car, here or in the nearest town, so that F gets in. False: there is none (or no cars at all).
+    pub fn teleport_car(&mut self) -> bool {
+        if self.cars.is_none() {
+            return false;
+        }
+        let p = self.at();
+        let mut door = Cars::nearest_door(&mut self.world, p.0, p.1, 6);
+        if door.is_none() {
+            let towns = self.towns_near();
+            if !towns.is_empty() {
+                door = Cars::nearest_door(&mut self.world, towns[0].1, towns[0].2, 8);
+            }
+        }
+        match door {
+            Some(d) => self.teleport(d.0, d.1, d.2),
+            None => false,
+        }
+    }
+
+    // Is there dry ground at a place, with nothing on it within a step? (The chunks around it have to exist.)
+    pub fn can_stand(&mut self, x: f64, y: f64) -> bool {
+        let z = self.world.footing(x, y);
+        if z < WATER_Y {
+            return false;
+        }
+        let mut px = x;
+        let mut py = y;
+        if self.world.collide_circle(&mut px, &mut py, BODY_RADIUS + 20.0, z, &mut self.obs_scratch) {
+            return false;
+        }
+        match &self.flight {
+            Some(f) => !f.push_walker(&mut px, &mut py, BODY_RADIUS + 20.0),
+            None => true,
+        }
+    }
+
+    // Starts on foot beside the plane of the nearest airfield (worldvk's FANG_VK_AT_PLANE): what G does, as the figure, so that F boards.
+    pub fn start_at_plane(&mut self) {
+        self.go_to_airfield();
+        self.char_mode = true;
+        self.snap = true;
+    }
+
+    // Puts the free-fly camera at a point of the world, `alt` game units up, facing a compass heading in degrees (0 north, 90 east) with the
+    // free-fly height limit raised to `alt` if that is higher (FANG_VK_START in worldvk: to look at a place without flying there). The
+    // figure stands below it. `pitch` is the angle of the view above the horizon in degrees.
+    pub fn put_camera(&mut self, x: f64, y: f64, alt: f64, heading: f64, pitch: f64) {
+        let ccx = (x / 1000.0).floor() as i32;
+        let ccy = (y / 1000.0).floor() as i32;
+        self.world.stream(ccx, ccy, 3, 0);
+        let yaw = (-heading * 0.017453292519943295) as f32;
+        self.ch.place(x, y, yaw);
+        self.ch.ground(&self.world);
+        self.boom = Boom::new(yaw);
+        self.cam.x = x;
+        self.cam.y = y;
+        self.cam.yaw = yaw;
+        let ground = self.world.surface(x, y).max(WATER_Y);
+        let above = ((alt - ground) / 4000.0).max(0.0).min(1.0);
+        let level = (pitch * 0.017453292519943295) as f32;
+        self.cam.alt = alt;
+        self.alt_cap = self.alt_cap.max(alt);
+        self.char_mode = false;
+        self.snap = true;
+        self.fly_pitch = level + 0.06 + 0.5 * (above as f32); // what makes the automatic pitch come to `level`
+        self.cam.pitch = level;
+        if let Some(f) = self.flight.as_mut() {
+            f.begin(x, y);
+        }
+    }
+
+    // The figure and the camera beside the plane's parking spot of an airfield; with `fresh` a new plane is put on the spot first (after a
+    // crash). The plane is placed here if this is its airfield and it has not been placed yet.
+    fn arrive_at(&mut self, af: Airfield, fresh: bool) {
+        let p = af.park_pos();
+        let ccx = (p.0 / 1000.0).floor() as i32;
+        let ccy = (p.1 / 1000.0).floor() as i32;
+        self.world.stream(ccx, ccy, 2, 0);
+        if let Some(f) = self.flight.as_mut() {
+            if fresh {
+                f.park_fresh(&self.world, &af);
+            } else {
+                f.try_place(&mut self.world);
+            }
+        }
+        let (ax, ay, yaw) = Flight::arrival_at(&af);
+        self.ch.place(ax, ay, yaw);
+        self.ch.ground(&self.world);
+        self.boom = Boom::new(yaw);
+        self.cam.x = ax;
+        self.cam.y = ay;
+        self.cam.yaw = yaw;
+        self.cam.pitch = -0.25;
+        self.cam.alt = af.alt + 400.0;
+        self.snap = true;
+        self.fly_pitch = 0.0;
+    }
+
+    // Is the player in the plane?
+    pub fn aboard(&self) -> bool {
+        match &self.flight {
+            Some(f) => f.aboard,
+            None => false,
+        }
+    }
+
+    // The figure is drawn unless it is in the plane or a car, or the camera is in it (indoors, or flying freely where it was left).
+    pub fn character_visible(&self) -> bool {
+        if self.aboard() || self.driving() {
+            return false;
+        }
+        if self.char_mode {
+            return !self.boom.close;
+        }
+        let dx = self.cam.x - self.ch.x;
+        let dy = self.cam.y - self.ch.y;
+        let up = self.cam.alt - self.world.surface(self.ch.x, self.ch.y);
+        dx * dx + dy * dy > 30.0 * 30.0 || up < -10.0 || up > 110.0
+    }
+
+    // Is a plane within reach of the figure's F?
+    pub fn plane_in_reach(&self) -> bool {
+        match &self.flight {
+            Some(f) => self.char_mode && f.in_reach(self.ch.x, self.ch.y),
+            None => false,
+        }
+    }
+
+    // The plane as the renderers draw it this frame (None when it is not there to be seen). Call after update().
+    pub fn plane_view(&self) -> Option<PlaneView> {
+        match &self.flight {
+            Some(f) => f.view(&self.world, self.ox, self.oy, (self.cam.x, self.cam.y, self.cam.alt), self.reach),
+            None => None,
+        }
+    }
+
+    // FANG_AUTOPILOT: "takeoff" or "circuit" (anything else: off). The first frame goes to the airfield, boards and flies by itself.
+    pub fn set_autopilot(&mut self, mode: &str) {
+        let m = if mode == "takeoff" {
+            flight::AUTO_TAKEOFF
+        } else if mode == "circuit" {
+            flight::AUTO_CIRCUIT
+        } else {
+            flight::AUTO_OFF
+        };
+        if let Some(f) = self.flight.as_mut() {
+            f.set_auto(m);
+        }
+    }
+
+    // FANG_TRAFFIC: n other aeroplanes in the sky (0: none).
+    pub fn set_traffic(&mut self, n: usize) {
+        self.traffic = if n > 0 { Some(Traffic::new(n)) } else { None };
+    }
+
+    // The other aeroplanes to draw this frame, out to `range` game units from the camera. Call after update().
+    pub fn traffic_views(&self, range: f64) -> Vec<TrafficView> {
+        match &self.traffic {
+            Some(t) => t.views(self.ox, self.oy, (self.cam.x, self.cam.y, self.cam.alt), self.cam_orient.rotate(Vec3::new(0.0, 0.0, -1.0)), range),
+            None => Vec::new(),
+        }
+    }
+
+    // The other aeroplanes' step: after the player's plane has moved and the camera is placed.
+    fn update_traffic(&mut self, dt: f32) {
+        let mut home = None;
+        let mut player = PlayerAt { x: self.ch.x / GU, y: self.ch.y / GU, aboard: false };
+        if let Some(f) = &self.flight {
+            home = f.home;
+            player.aboard = f.aboard;
+        }
+        if let Some(t) = self.traffic.as_mut() {
+            t.update(&mut self.world, home, player, dt);
+        }
+    }
+
+    // FANG_FLIGHT_CAM: "chase", "cockpit" or "flyby".
+    pub fn set_flight_camera(&mut self, name: &str) {
+        if let Some(f) = self.flight.as_mut() {
+            f.cam_kind = if name == "cockpit" {
+                CameraKind::Cockpit
+            } else if name == "flyby" {
+                CameraKind::FlyBy
+            } else {
+                CameraKind::Chase
+            };
+        }
+    }
+
+    // G: the airfield (aboard it does nothing; after a crash it puts a fresh plane on the spot).
+    fn press_gear(&mut self) {
+        if self.driving() {
+            return;
+        }
+        if self.aboard() {
+            if self.crashed_aboard() {
+                self.reset_plane();
+            }
+            return;
+        }
+        self.go_to_airfield();
+    }
+
+    fn crashed_aboard(&self) -> bool {
+        match &self.flight {
+            Some(f) => f.aboard && f.plane.crashed(),
+            None => false,
+        }
+    }
+
+    // A fresh plane on the parking spot of its airfield, the figure beside it.
+    fn reset_plane(&mut self) {
+        let home = match &self.flight {
+            Some(f) => f.home,
+            None => None,
+        };
+        if let Some(af) = home {
+            self.arrive_at(af, true);
+        }
+    }
+
+    // F: board a plane within reach; aboard, leave it (on the ground, nearly stopped) or, after a crash, start with a fresh one.
+    fn press_board(&mut self) {
+        if self.aboard() {
+            if self.crashed_aboard() {
+                self.reset_plane();
+                return;
+            }
+            let mut out: Option<(f64, f64, f32)> = None;
+            if let Some(f) = self.flight.as_mut() {
+                if f.can_leave() {
+                    out = Some(f.leave());
+                }
+            }
+            if let Some((x, y, yaw)) = out {
+                self.world.stream((x / 1000.0).floor() as i32, (y / 1000.0).floor() as i32, 1, 0);
+                self.ch.place(x, y, yaw);
+                self.ch.ground(&self.world);
+                self.boom = Boom::new(yaw);
+                self.cam.x = x;
+                self.cam.y = y;
+                self.snap = true;
+            }
+            return;
+        }
+        if self.driving() {
+            self.leave_car();
+            return;
+        }
+        if let Some((_d, group, k)) = self.car_in_reach() {
+            if let Some(c) = self.cars.as_mut() {
+                c.board(&mut self.world, group, k, self.boom.yaw, (self.cam.x, self.cam.y, self.cam.alt));
+            }
+            return;
+        }
+        if self.plane_in_reach() {
+            if let Some(f) = self.flight.as_mut() {
+                f.board();
+            }
+        }
+    }
+
+    // The first frame of a scripted flight: to the airfield, into the plane.
+    fn auto_start(&mut self) {
+        let go = match &self.flight {
+            Some(f) => f.auto.mode != flight::AUTO_OFF && !f.auto.started,
+            None => false,
+        };
+        if !go {
+            return;
+        }
+        if let Some(f) = self.flight.as_mut() {
+            f.auto.started = true;
+        }
+        self.go_to_airfield();
+        if let Some(f) = self.flight.as_mut() {
+            if f.placed {
+                if let Some(af) = f.home {
+                    f.auto_setup(&af);
+                    f.board();
+                }
+            }
+        }
+    }
+
+    // One frame of input: moves the figure and the camera, streams chunks, and sets the camera pose and the view distance.
+    pub fn update(&mut self, input: &Input) {
+        let dt = input.dt;
+        let dtd = dt as f64;
+        self.seconds += dtd;
+        let survival = self.survival.is_some();
+        let mut again = false; // Enter after death, in survival
+        if let Some(s) = &self.survival {
+            again = s.dead && input.restart() && !self.prev_restart;
+        }
+        if again {
+            self.restart_survival();
+        }
+        if input.restart() && !self.prev_restart && !survival {
+            let next = (self.world.seed_idx + 1) % SEEDS.len();
+            self.abandon_car();
+            begin_seed(&mut self.world, &mut self.cam, &mut self.ch, &mut self.boom, next);
+            self.snap = true;
+            self.onslaught.stop(); // the zombies belong to the old world
+            // aboard, the plane is left behind first: the new seed has its own plane, at its own airfield
+            if let Some(f) = self.flight.as_mut() {
+                f.begin(self.cam.x, self.cam.y);
+            }
+            if let Some(t) = self.traffic.as_mut() {
+                t.reset();
+            }
+        }
+        self.prev_restart = input.restart();
+        if let Some(f) = self.flight.as_mut() {
+            if !f.placed {
+                f.try_place(&mut self.world);
+            }
+        }
+        self.auto_start();
+        // T: organic towns on / off, in place (the figure and the camera stay where they are; the ground around them is made at once)
+        if input.organic() && !self.prev_organic && !survival {
+            let on = !self.world.organic;
+            self.abandon_car();
+            self.world.set_organic(on);
+            self.world.stream((self.ch.x / 1000.0).floor() as i32, (self.ch.y / 1000.0).floor() as i32, 1, 0);
+            self.world.stream((self.cam.x / 1000.0).floor() as i32, (self.cam.y / 1000.0).floor() as i32, 1, 0);
+        }
+        self.prev_organic = input.organic();
+        if input.gear() && !self.prev_gear && !survival {
+            self.press_gear();
+        }
+        self.prev_gear = input.gear();
+        let dead = match &self.survival {
+            Some(s) => s.dead,
+            None => false,
+        };
+        if input.board() && !self.prev_board && !dead {
+            self.press_board();
+        }
+        self.prev_board = input.board();
+        let flying = self.aboard();
+        let driving = self.driving();
+        if input.camera() && !self.prev_camera && !flying && !driving && !survival {
+            self.char_mode = !self.char_mode;
+            self.snap = true;
+            self.fly_pitch = 0.0;
+            if !self.char_mode {
+                // free-fly starts where the boom camera was; the figure stays where it stands
+                self.cam.alt = self.cam.alt.max(0.0);
+            }
+        }
+        self.prev_camera = input.camera();
+        // view distance: [ and ] change how many chunks are streamed and drawn, and the fog and far plane with them
+        if input.more() && !self.prev_more && self.world.radius < self.world.rmax {
+            self.world.radius += 1;
+        }
+        if input.less() && !self.prev_less && self.world.radius > world::R_MIN {
+            self.world.radius -= 1;
+        }
+        self.prev_more = input.more();
+        self.prev_less = input.less();
+        self.reach = (self.world.radius * 10) as f32;
+
+        // the dead neither drive nor fly on
+        let mut hands = *input;
+        if dead {
+            hands.keys = 0;
+            hands.buttons = 0;
+        }
+        let mut ground = 0.0;
+        let speed_now: f32;
+        let mouse_dx = input.mouse_dx();
+        let mouse_dy = input.mouse_dy();
+        if flying {
+            // the plane flies, the figure goes with it, and the camera is the plane's
+            if let Some(f) = self.flight.as_mut() {
+                f.step_aboard(&mut self.world, &hands, self.mouse_sens / MOUSE_SENS);
+                let (px, py, pz) = f.pos_game();
+                self.ch.x = px;
+                self.ch.y = py;
+                self.ch.z = pz;
+                self.ch.speed = 0.0;
+                let (ex, ey, ez) = f.eye_game();
+                self.cam.x = ex;
+                self.cam.y = ey;
+                self.cam.alt = ez;
+                speed_now = (((f.plane.vel.x * f.plane.vel.x + f.plane.vel.z * f.plane.vel.z) as f64).sqrt() * GU) as f32;
+            } else {
+                speed_now = 0.0;
+            }
+        } else if driving {
+            // the car drives, the figure goes with it, and the camera is the car's (finished after the streaming)
+            if let Some(c) = self.cars.as_mut() {
+                c.step(&mut self.world, self.flight.as_ref(), &hands, self.mouse_sens);
+            }
+            let mut speed = 0.0;
+            if let Some(c) = &self.cars {
+                if let Some(d) = c.driven {
+                    self.ch.x = d.state.x;
+                    self.ch.y = d.state.y;
+                    self.ch.z = d.z;
+                    speed = d.state.speed;
+                }
+            }
+            self.ch.speed = 0.0;
+            self.cam.x = self.ch.x;
+            self.cam.y = self.ch.y;
+            speed_now = speed.abs() as f32;
+            ground = self.ch.z;
+        } else if self.char_mode {
+            // what the keys do on foot: survival changes some of them
+            let gait = match &self.survival {
+                Some(s) => s.gait(input),
+                None => Gait::plain(input),
+            };
+            // the mouse turns and tilts the camera first, so that this frame's run direction follows it (dx right = turn right)
+            if (mouse_dx != 0 || mouse_dy != 0) && gait.look {
+                self.boom.look(-(mouse_dx as f32) * self.mouse_sens, (mouse_dy as f32) * self.mouse_sens);
+            }
+            // controls: the move direction is relative to the camera; going sideways or back the figure keeps facing where it looks
+            let mut fwd = 0.0f32;
+            if input.up() {
+                fwd += 1.0;
+            }
+            if input.down() {
+                fwd -= 1.0;
+            }
+            let mut strafe = 0.0f32;
+            if (input.strafe_right() && gait.strafe_keys) || input.key_d() {
+                strafe += 1.0;
+            }
+            if (input.strafe_left() && gait.strafe_keys) || input.key_a() {
+                strafe -= 1.0;
+            }
+            let mut turn = 0.0f32;
+            if input.left() && !input.key_a() {
+                turn += 1.0;
+            }
+            if input.right() && !input.key_d() {
+                turn -= 1.0;
+            }
+            // the camera's forward and right in the world's (x, y) plane
+            let fx = -sin(self.boom.yaw);
+            let fy = -cos(self.boom.yaw);
+            let rx = cos(self.boom.yaw);
+            let ry = -sin(self.boom.yaw);
+            let mut dx = fx * fwd + rx * strafe;
+            let mut dy = fy * fwd + ry * strafe;
+            let len = (dx * dx + dy * dy).sqrt();
+            let mut dir = None;
+            if len > 0.001 {
+                dx /= len;
+                dy /= len;
+                dir = Some((dx, dy));
+            }
+            let mut face = if strafe != 0.0 || fwd < 0.0 || gait.face_camera { Some(self.boom.yaw) } else { None };
+            // the ground under the figure has to exist before it moves on
+            let hx = (self.ch.x / 1000.0).floor() as i32;
+            let hy = (self.ch.y / 1000.0).floor() as i32;
+            self.world.stream(hx, hy, 1, 0);
+            let ox = self.ch.x;
+            let oy = self.ch.y;
+            // standing in a house that has no rooms yet (walk-in houses): held until they are built
+            let held = self.world.shut_in(self.ch.x, self.ch.y, self.ch.z);
+            if held {
+                self.ch.speed = 0.0;
+                dir = None;
+            }
+            if gait.halt {
+                dir = None;
+                face = None;
+            }
+            self.ch.step(dt, dir, face, gait.walk, gait.sprint);
+            if gait.face_camera && dir.is_none() {
+                // standing still and aiming: the figure turns on the spot
+                self.ch.turn_to(self.boom.yaw, dt);
+            }
+            if self.world.collide && !held {
+                self.ch.collide(ox, oy, &self.world, &mut self.obs_scratch);
+                if let Some(f) = &self.flight {
+                    f.push_walker(&mut self.ch.x, &mut self.ch.y, BODY_RADIUS);
+                }
+            }
+            let nx = (self.ch.x / 1000.0).floor() as i32;
+            let ny = (self.ch.y / 1000.0).floor() as i32;
+            self.world.stream(nx, ny, 1, 0);
+            if !held {
+                self.ch.ground(&self.world);
+            }
+            self.ch.animate(dt);
+            speed_now = self.ch.speed;
+            let v = self.boom.update(&self.world, &self.ch, turn, gait.inspect, dt, self.snap, &mut self.obs_scratch);
+            self.cam.x = v.x;
+            self.cam.y = v.y;
+            self.cam.alt = v.alt;
+            self.cam.yaw = v.yaw;
+            self.cam.pitch = v.pitch;
+            ground = self.ch.z;
+        } else {
+            // the figure stands still while the camera flies
+            self.ch.step(dt, None, None, false, false);
+            self.ch.animate(dt);
+            if mouse_dx != 0 {
+                self.cam.yaw -= (mouse_dx as f32) * self.mouse_sens;
+            }
+            if mouse_dy != 0 {
+                // up looks up; the pitch is the automatic one plus the mouse's offset, which the automatic one eases towards
+                let d = -(mouse_dy as f32) * self.mouse_sens;
+                let fp = (self.fly_pitch + d).max(-FLY_PITCH_LIMIT).min(FLY_PITCH_LIMIT);
+                self.cam.pitch = (self.cam.pitch + (fp - self.fly_pitch)).max(-1.5).min(1.5);
+                self.fly_pitch = fp;
+            }
+            let wheel = input.wheel();
+            if wheel > 0 {
+                for _i in 0..wheel.min(40) {
+                    self.fly_mul = (self.fly_mul * FLY_NOTCH).min(FLY_MUL_MAX);
+                }
+            } else if wheel < 0 {
+                for _i in 0..(-wheel).min(40) {
+                    self.fly_mul = (self.fly_mul / FLY_NOTCH).max(FLY_MUL_MIN);
+                }
+            }
+            if input.left() && !input.key_a() {
+                self.cam.yaw += 1.5 * dt;
+            }
+            if input.right() && !input.key_d() {
+                self.cam.yaw -= 1.5 * dt;
+            }
+            let fast = input.fire();
+            let speed = (if fast { 2600.0 } else { 520.0 }) * self.fly_mul;
+            let fx = -(sin(self.cam.yaw) as f64);
+            let fy = -(cos(self.cam.yaw) as f64);
+            let mut move_s = 0.0;
+            if input.up() {
+                move_s += speed;
+            }
+            if input.down() {
+                move_s -= speed * 0.6;
+            }
+            self.cam.x += fx * move_s * dtd;
+            self.cam.y += fy * move_s * dtd;
+            speed_now = move_s as f32;
+            let mut side = 0.0;
+            if input.key_d() {
+                side += speed * 0.6;
+            }
+            if input.key_a() {
+                side -= speed * 0.6;
+            }
+            if side != 0.0 {
+                self.cam.x += -fy * side * dtd;
+                self.cam.y += fx * side * dtd;
+            }
+            let climb = if fast { 1500.0 } else { 450.0 };
+            if input.thrust() {
+                self.cam.alt += climb * dtd;
+            }
+            if input.brake() {
+                self.cam.alt -= climb * dtd;
+            }
+        }
+        self.snap = false;
+
+        // streaming: the chunk ring around the camera (one new chunk per frame)
+        let mut ccx = (self.cam.x / 1000.0).floor() as i32;
+        let mut ccy = (self.cam.y / 1000.0).floor() as i32;
+        self.world.prefetch_lakes(ccx, ccy);
+        self.world.prefetch_organic(ccx, ccy);
+        self.world.prefetch_house(ccx, ccy);
+        if self.host_streams {
+            self.world.stream(ccx, ccy, 1, 0);
+        } else {
+            self.world.stream(ccx, ccy, 1, if self.world.radius > world::R_DEFAULT { 3 } else { 1 });
+        }
+        if self.world.airfield && !self.host_streams {
+            self.world.prefetch_airfields(ccx, ccy);
+        }
+
+        if flying {
+            // the plane's camera, kept above the ground and water and out of buildings (the chunks around it exist now)
+            if let Some(f) = self.flight.as_mut() {
+                let mut c = (self.cam.x, self.cam.y, self.cam.alt);
+                f.finish_camera(&self.world, &mut c);
+                self.cam.x = c.0;
+                self.cam.y = c.1;
+                self.cam.alt = c.2;
+                self.cam.pitch = f.cam_pitch;
+                self.cam.yaw = f.cam_yaw;
+            }
+            ccx = (self.cam.x / 1000.0).floor() as i32;
+            ccy = (self.cam.y / 1000.0).floor() as i32;
+            self.world.stream(ccx, ccy, 1, 0);
+        }
+        if driving {
+            if let Some(c) = self.cars.as_mut() {
+                let p = c.camera(&self.world);
+                self.cam.x = p.0;
+                self.cam.y = p.1;
+                self.cam.alt = p.2;
+                self.cam.pitch = c.cam_pitch;
+                self.cam.yaw = c.cam_yaw;
+            }
+            ccx = (self.cam.x / 1000.0).floor() as i32;
+            ccy = (self.cam.y / 1000.0).floor() as i32;
+            self.world.stream(ccx, ccy, 1, 0);
+        }
+        // the parked cars of the chunks near the camera (a few chunks a frame), and their place in the collision
+        if let Some(c) = self.cars.as_mut() {
+            c.stream(&mut self.world, ccx, ccy);
+        }
+        if !self.char_mode {
+            // stay above the ground (the mesh itself, a little ahead too) and above the water
+            let fx = -(sin(self.cam.yaw) as f64);
+            let fy = -(cos(self.cam.yaw) as f64);
+            let mut g = self.world.surface(self.cam.x, self.cam.y);
+            let ahead = self.world.surface(self.cam.x + fx * 90.0, self.cam.y + fy * 90.0);
+            if ahead > g {
+                g = ahead;
+            }
+            if g < WATER_Y {
+                g = WATER_Y;
+            }
+            ground = g;
+            let floor_alt = ground + EYE;
+            if self.cam.alt < floor_alt {
+                self.cam.alt = floor_alt;
+            }
+            if self.cam.alt > self.alt_cap {
+                self.cam.alt = self.alt_cap;
+            }
+            // look down more the higher we are
+            let mut above = (self.cam.alt - ground) / 4000.0;
+            if above > 1.0 {
+                above = 1.0;
+            }
+            let target = -0.06 - 0.5 * (above as f32) + self.fly_pitch;
+            self.cam.pitch += (target - self.cam.pitch) * (3.0 * dt).min(1.0);
+        }
+
+        // camera, rebased to its chunk (positions in fang units are exact within a chunk)
+        let ox = (ccx as f64) * 1000.0;
+        let oy = (ccy as f64) * 1000.0;
+        self.cam_pos = Vec3::new(((self.cam.x - ox) * 0.01) as f32, (self.cam.alt * 0.01) as f32, ((self.cam.y - oy) * 0.01) as f32);
+        let qy = Quat::from_axis_angle(Vec3::new(0.0, 1.0, 0.0), self.cam.yaw);
+        let qx = Quat::from_axis_angle(Vec3::new(1.0, 0.0, 0.0), self.cam.pitch);
+        self.cam_orient = qy.mul(qx).normalized();
+        if flying {
+            if let Some(f) = &self.flight {
+                self.cam_orient = f.look;
+            }
+        }
+        self.ccx = ccx;
+        self.ccy = ccy;
+        self.ox = ox;
+        self.oy = oy;
+        self.ground = ground;
+        self.speed_now = speed_now;
+        self.update_traffic(dt);
+    }
+
+    // The onslaught mode's simulation for this frame (O starts and ends a run): call after update(). A separate call so that
+    // a host can time it on its own.
+    pub fn update_horde(&mut self, input: &Input) {
+        // in survival its step goes here instead: there is no onslaught
+        if let Some(s) = self.survival.as_mut() {
+            s.step(input, &mut self.world, self.cars.as_ref(), self.flight.as_ref(), &self.onslaught, &mut self.ch, &mut self.boom, &self.cam);
+            // a car that has run into zombies is that much slower (the step only reads the cars)
+            if let Some(c) = self.cars.as_mut() {
+                if let Some(d) = c.driven.as_mut() {
+                    d.state.speed *= s.foes.car_drag;
+                }
+            }
+            return;
+        }
+        // aboard and high above the ground, the zombies cannot get at the player
+        self.onslaught.safe = match &self.flight {
+            Some(f) => f.aboard && f.plane.readouts().altitude_agl > 3.0,
+            None => false,
+        };
+        self.onslaught.update(input.dt, input.onslaught(), &self.world, self.ch.x, self.ch.y, self.ch.z);
+    }
+
+    // Draws the HUD onto `fb` with every size multiplied by `scale` (1 is the 640 x 360 layout). `tris` is the number of
+    // triangles the renderer drew.
+    pub fn draw_hud(&self, fb: &mut Framebuffer, scale: i32, tris: i32) {
+        let mut items: Vec<HudText> = Vec::new();
+        self.hud_items(fb.width, fb.height, scale, tris, &mut items);
+        for it in items.iter() {
+            font::draw_text(fb, it.x, it.y, it.scale, it.color, &it.text);
+        }
+    }
+
+    // The HUD as a list of texts to draw, in drawing order (a shadow comes before the text over it): the one description that
+    // every renderer draws from. `width` and `height` are the frame's size in pixels.
+    pub fn hud_items(&self, width: i32, height: i32, scale: i32, tris: i32, out: &mut Vec<HudText>) {
+        let s = scale;
+        out.push(HudText { x: 9 * s, y: 9 * s, scale: 2 * s, color: shadow(), text: "FANG WORLD".to_string() });
+        out.push(HudText { x: 8 * s, y: 8 * s, scale: 2 * s, color: Color::WHITE, text: "FANG WORLD".to_string() });
+        let ch = &self.ch;
+        let cam = &self.cam;
+        let world = &self.world;
+        let mut x = push_label(out, 8 * s, 28 * s, s, "SEED");
+        x = push_label(out, x, 28 * s, s, SEEDS[world.seed_idx]);
+        let (bx, by) = if self.char_mode { (ch.x, ch.y) } else { (cam.x, cam.y) };
+        let b = biome_at(&world.seed, bx, by);
+        push_label(out, x, 28 * s, s, biome_name(b));
+        let aboard = self.aboard();
+        let driving = self.driving();
+        let mut x2 = push_label(out, 8 * s, 40 * s, s, if aboard { "AIRCRAFT" } else if driving { "CAR" } else if self.char_mode { "CHARACTER" } else { "FREE-FLY" });
+        x2 = push_label(out, x2, 40 * s, s, "X");
+        x2 = push_value(out, x2, 40 * s, s, clamp_i32(if self.char_mode { ch.x } else { cam.x }));
+        x2 = push_label(out, x2, 40 * s, s, "Y");
+        x2 = push_value(out, x2, 40 * s, s, clamp_i32(if self.char_mode { ch.y } else { cam.y }));
+        if aboard {
+            // the instruments are in the rows at the bottom
+        } else if driving {
+            // the speed is in the rows at the bottom
+        } else if self.char_mode {
+            x2 = push_label(out, x2, 40 * s, s, "PACE");
+            push_label(out, x2, 40 * s, s, GAIT_NAMES[ch.gait]);
+        } else {
+            x2 = push_label(out, x2, 40 * s, s, "ALT");
+            push_value(out, x2, 40 * s, s, clamp_i32(cam.alt - self.ground));
+        }
+        let mut x3 = push_label(out, 8 * s, 52 * s, s, "CHUNK");
+        x3 = push_value(out, x3, 52 * s, s, self.ccx);
+        x3 = push_value(out, x3, 52 * s, s, self.ccy);
+        x3 = push_label(out, x3 + 6 * s, 52 * s, s, "LOADED");
+        x3 = push_value(out, x3, 52 * s, s, world.live as i32);
+        x3 = push_label(out, x3 + 6 * s, 52 * s, s, "VIEW");
+        x3 = push_value(out, x3, 52 * s, s, world.radius);
+        if world.organic {
+            push_label(out, x3, 52 * s, s, "ORGANIC");
+        }
+        let mut x4 = push_label(out, 8 * s, 64 * s, s, "TRIS");
+        x4 = push_value(out, x4, 64 * s, s, tris);
+        x4 = push_label(out, x4 + 6 * s, 64 * s, s, "SPEED");
+        x4 = push_value(out, x4, 64 * s, s, clamp_i32(self.speed_now as f64));
+        if self.char_mode && !aboard && !driving {
+            x4 = push_label(out, x4 + 6 * s, 64 * s, s, "SLIDE");
+            push_value(out, x4, 64 * s, s, clamp_i32((ch.speed - ch.foot_speed()).abs() as f64));
+        }
+        if let Some(sv) = &self.survival {
+            // the state over the keys
+            let lines = sv.report_lines(((width - 16 * s) / (6 * s)).max(1) as usize);
+            for i in 0..lines.len() {
+                push_label(out, 8 * s, height - 36 * s - 10 * s * ((lines.len() - 1 - i) as i32), s, &lines[i]);
+            }
+            if !aboard && !driving {
+                push_label(out, 8 * s, height - 12 * s, s, "WASD MOVE  SHIFT SPRINT  LEFT ATTACK  C SNEAK  E USE  1-9 HOTBAR  I BAG");
+                if sv.dead {
+                    push_label(out, 8 * s, height - 24 * s, s, "YOU DIED  ENTER TO START AGAIN");
+                } else if let Some(p) = sv.use_prompt() {
+                    push_label(out, 8 * s, height - 24 * s, s, &format!("E {}", p));
+                } else if self.car_in_reach().is_some() {
+                    push_label(out, 8 * s, height - 24 * s, s, "F DRIVE");
+                } else if self.plane_in_reach() {
+                    push_label(out, 8 * s, height - 24 * s, s, "F BOARD");
+                }
+                return;
+            }
+        }
+        if self.in_helicopter() {
+            push_label(out, 8 * s, height - 12 * s, s, "W/S A/D CYCLIC  Q/E PEDALS  SHIFT/CTRL COLLECTIVE  B AUTO-HOVER  V VIEW  F EXIT");
+        } else if aboard {
+            push_label(out, 8 * s, height - 12 * s, s, "W/S PITCH  A/D ROLL  Q/E RUDDER  SHIFT/CTRL THROTTLE  SPACE BRAKES  R FLAPS  V VIEW  B ASSIST  F EXIT");
+        } else if driving {
+            push_label(out, 8 * s, height - 12 * s, s, "W/S DRIVE AND BRAKE  A/D STEER  SPACE HANDBRAKE  MOUSE LOOK  F GET OUT");
+        } else if self.char_mode {
+            push_label(out, 8 * s, height - 12 * s, s, "UP/DOWN RUN  LEFT/RIGHT TURN  Q/E STRAFE  SHIFT WALK  SPACE SPRINT  X ZOOM  C FLY  -/+ VIEW  ENTER SEED");
+        } else {
+            push_label(out, 8 * s, height - 12 * s, s, "ARROWS MOVE  SHIFT UP  X DOWN  SPACE FAST  C CHARACTER  -/+ VIEW  ENTER SEED");
+        }
+        if aboard {
+            if let Some(f) = &self.flight {
+                flight_hud(f, width, height, s, out);
+            }
+        } else if driving {
+            let kmh = round_i32(speed_kmh(self.speed_now));
+            let mut x5 = push_label(out, 8 * s, height - 24 * s, s, "KM/H");
+            x5 = push_value(out, x5, height - 24 * s, s, kmh);
+            if (self.speed_now as f64) < EXIT_SPEED {
+                push_label(out, x5, height - 24 * s, s, "F GET OUT");
+            }
+        } else if self.car_in_reach().is_some() {
+            push_label(out, 8 * s, height - 24 * s, s, if world.airfield { "G AIRFIELD  F DRIVE" } else { "F DRIVE" });
+        } else if world.airfield {
+            push_label(out, 8 * s, height - 24 * s, s, if self.plane_in_reach() { "G AIRFIELD  F BOARD" } else { "G AIRFIELD" });
+        }
+        if self.onslaught.on {
+            self.onslaught_hud(width, height, s, out);
+        }
+    }
+
+    // The onslaught rows of the HUD (two rows under the others, and a banner when the run is lost or won).
+    fn onslaught_hud(&self, width: i32, height: i32, s: i32, out: &mut Vec<HudText>) {
+        let o = &self.onslaught;
+        let (mm, ss) = o.clock();
+        let clock = format!("{}{}:{}{}", mm / 10, mm % 10, ss / 10, ss % 10);
+        let y1 = 88 * s;
+        let y2 = 100 * s;
+        let mut x = push_label(out, 8 * s, y1, s, "ONSLAUGHT");
+        x = push_label(out, x, y1, s, &clock);
+        x = push_label(out, x, y1, s, "HP");
+        x = push_value(out, x, y1, s, o.hp as i32);
+        x = push_label(out, x, y1, s, "LV");
+        x = push_value(out, x, y1, s, o.level);
+        x = push_label(out, x, y1, s, o.weapon_label());
+        x = push_label(out, x, y1, s, "KILLS");
+        x = push_value(out, x, y1, s, o.kills);
+        x = push_label(out, x, y1, s, "ALIVE");
+        push_value(out, x, y1, s, o.alive() as i32);
+        let mut x2 = push_label(out, 8 * s, y2, s, "POSES");
+        x2 = push_value(out, x2, y2, s, o.poses_used);
+        x2 = push_label(out, x2, y2, s, "INSTANCES");
+        x2 = push_label(out, x2, y2, s, &format!("{}/{}", o.drawn, o.culled));
+        push_label(out, x2, y2, s, "O ENDS");
+        if o.state == onslaught::STATE_OVERRUN {
+            let w = font::text_width("OVERRUN", 5 * s);
+            push_big(out, (width - w) / 2, height / 2 - 40 * s, 5 * s, Color::rgb(255, 70, 60), "OVERRUN");
+        } else if o.time >= onslaught::SURVIVE_TIME && o.time < onslaught::SURVIVE_TIME + 10.0 {
+            let w = font::text_width("YOU SURVIVED", 4 * s);
+            push_big(out, (width - w) / 2, height / 2 - 40 * s, 4 * s, Color::rgb(150, 255, 150), "YOU SURVIVED");
+        }
+    }
+}
+
+// One piece of HUD text: where, how big (a pixel of the 5x7 font is `scale` pixels), what colour.
+pub struct HudText {
+    pub x: i32,
+    pub y: i32,
+    pub scale: i32,
+    pub color: Color,
+    pub text: String,
+}
+
+// A text in the value colour over a shadow. Returns the x where the next item goes.
+fn push_value_text(out: &mut Vec<HudText>, x: i32, y: i32, scale: i32, text: &str) -> i32 {
+    out.push(HudText { x: x + scale, y: y + scale, scale: scale, color: shadow(), text: text.to_string() });
+    out.push(HudText { x: x, y: y, scale: scale, color: Color::rgb(255, 244, 200), text: text.to_string() });
+    x + font::text_width(text, scale) + 6 * scale
+}
+
+// A car's speed (game units a second) in km/h.
+pub fn speed_kmh(v: f32) -> f32 {
+    v * (KMH_PER_SPEED as f32)
+}
+
+fn round_i32(v: f32) -> i32 {
+    if v < 0.0 {
+        -((-v + 0.5) as i32)
+    } else {
+        (v + 0.5) as i32
+    }
+}
+
+// The instruments while aboard (two rows above the legend), the stall warning and the crash banner.
+fn flight_hud(f: &Flight, width: i32, height: i32, s: i32, out: &mut Vec<HudText>) {
+    let rd = f.plane.readouts();
+    let y1 = height - 36 * s;
+    let y2 = height - 24 * s;
+    let mut x = push_label(out, 8 * s, y1, s, "IAS");
+    x = push_value(out, x, y1, s, round_i32(rd.ias_kmh));
+    x = push_label(out, x, y1, s, "ALT");
+    x = push_value(out, x, y1, s, round_i32(rd.altitude_msl));
+    x = push_label(out, x, y1, s, "AGL");
+    x = push_value(out, x, y1, s, round_i32(rd.altitude_agl.max(0.0)));
+    x = push_label(out, x, y1, s, "VS");
+    let vs = if rd.vertical_speed > 0.05 { format!("+{}", flight::tenths(rd.vertical_speed)) } else { flight::tenths(rd.vertical_speed) };
+    x = push_value_text(out, x, y1, s, &vs);
+    x = push_label(out, x, y1, s, "HDG");
+    x = push_value(out, x, y1, s, round_i32(rd.heading_deg) % 360);
+    x = push_label(out, x, y1, s, "G");
+    push_value_text(out, x, y1, s, &flight::tenths(rd.g_load));
+    if f.helicopter.is_some() && !f.plane.crashed() {
+        let mut x2 = push_label(out, 8 * s, y2, s, "COL");
+        if let Some(h) = f.plane.heli {
+            x2 = push_value(out, x2, y2, s, round_i32(h.collective * 100.0));
+            x2 = push_label(out, x2, y2, s, "TRQ");
+            x2 = push_value(out, x2, y2, s, round_i32(h.torque * 100.0));
+            x2 = push_label(out, x2, y2, s, "RPM");
+            x2 = push_value(out, x2, y2, s, round_i32(rd.rpm));
+            if h.auto_hover {
+                x2 = push_label(out, x2, y2, s, "AUTO-HOVER");
+            }
+            if h.ige > 0.35 && !rd.on_ground {
+                x2 = push_label(out, x2, y2, s, "IGE");
+            }
+            if h.etl > 0.6 {
+                x2 = push_label(out, x2, y2, s, "ETL");
+            }
+            if h.vrs > 0.25 {
+                out.push(HudText { x: x2 + s, y: y2 + s, scale: s, color: shadow(), text: "VRS".to_string() });
+                out.push(HudText { x: x2, y: y2, scale: s, color: Color::rgb(255, 70, 60), text: "VRS".to_string() });
+                x2 += font::text_width("VRS", s) + 6 * s;
+            }
+            if rd.rpm < flightlib::helicopter::MIN_FLY_RPM {
+                x2 = push_label(out, x2, y2, s, "STARTING");
+            } else if rd.on_ground {
+                x2 = push_label(out, x2, y2, s, "SHIFT TO LIFT");
+            }
+        } else {
+            x2 = push_label(out, x2, y2, s, "RPM");
+            x2 = push_value(out, x2, y2, s, round_i32(rd.rpm));
+        }
+        let cam = match f.cam_kind {
+            CameraKind::Chase => "CHASE",
+            CameraKind::Cockpit => "COCKPIT",
+            CameraKind::FlyBy => "FLY-BY",
+        };
+        push_label(out, x2, y2, s, cam);
+        return;
+    }
+    let mut x2 = push_label(out, 8 * s, y2, s, "THR");
+    // the lever the player has set (the engine behind it follows, and on the ground at taxi power it is governed)
+    let lever = if f.auto.mode != flight::AUTO_OFF { rd.throttle } else { f.player.lever };
+    x2 = push_value(out, x2, y2, s, round_i32(lever * 100.0));
+    x2 = push_label(out, x2, y2, s, "RPM");
+    x2 = push_value(out, x2, y2, s, round_i32(rd.rpm));
+    x2 = push_label(out, x2, y2, s, "FLAPS");
+    x2 = push_value(out, x2, y2, s, round_i32(rd.flaps * 100.0));
+    if f.ctl.assist {
+        x2 = push_label(out, x2, y2, s, "ASSIST");
+    }
+    if f.player.parking {
+        x2 = push_label(out, x2, y2, s, "PARK BRAKE");
+    } else if f.player.braking {
+        x2 = push_label(out, x2, y2, s, "BRAKES");
+    }
+    let cam = match f.cam_kind {
+        CameraKind::Chase => "CHASE",
+        CameraKind::Cockpit => "COCKPIT",
+        CameraKind::FlyBy => "FLY-BY",
+    };
+    push_label(out, x2, y2, s, cam);
+    if rd.stall_warning && (f.frame / 8) % 2 == 0 && !f.plane.crashed() {
+        let w = font::text_width("STALL", 3 * s);
+        push_big(out, (width - w) / 2, height / 2 + 30 * s, 3 * s, Color::rgb(255, 80, 60), "STALL");
+    }
+    if f.player.parking && !f.plane.crashed() {
+        // why the plane does not move
+        let text = "PARKING BRAKE - THROTTLE UP OR TAP SPACE";
+        let w = font::text_width(text, 2 * s);
+        push_big(out, (width - w) / 2, height / 2 + 30 * s, 2 * s, Color::rgb(255, 200, 60), text);
+    }
+    if f.plane.crashed() {
+        let text = format!("CRASHED: {} - F TO RESET", f.plane.crash_reason().name());
+        let w = font::text_width(&text, 2 * s);
+        push_big(out, (width - w) / 2, height / 2 - 40 * s, 2 * s, Color::rgb(255, 70, 60), &text);
+    }
+}
+
+// Large text over a shadow (the banners).
+fn push_big(out: &mut Vec<HudText>, x: i32, y: i32, scale: i32, color: Color, text: &str) {
+    out.push(HudText { x: x + scale / 2, y: y + scale / 2, scale: scale, color: shadow(), text: text.to_string() });
+    out.push(HudText { x: x, y: y, scale: scale, color: color, text: text.to_string() });
+}
+
+fn shadow() -> Color {
+    Color::rgb(30, 40, 60)
+}
+
+fn clamp_i32(v: f64) -> i32 {
+    if v > 999999999.0 {
+        return 999999999;
+    }
+    if v < -999999999.0 {
+        return -999999999;
+    }
+    v as i32
+}
+
+// A label: white text over a one-pixel shadow. Returns the x where the next item goes.
+pub fn push_label(out: &mut Vec<HudText>, x: i32, y: i32, scale: i32, text: &str) -> i32 {
+    out.push(HudText { x: x + scale, y: y + scale, scale: scale, color: shadow(), text: text.to_string() });
+    out.push(HudText { x: x, y: y, scale: scale, color: Color::WHITE, text: text.to_string() });
+    x + font::text_width(text, scale) + 6 * scale
+}
+
+// A number in the value colour over a shadow. Returns the x where the next item goes.
+pub fn push_value(out: &mut Vec<HudText>, x: i32, y: i32, scale: i32, v: i32) -> i32 {
+    let text = format!("{}", v);
+    out.push(HudText { x: x + scale, y: y + scale, scale: scale, color: shadow(), text: text.clone() });
+    let next = x + font::text_width(&text, scale) + 6 * scale;
+    out.push(HudText { x: x, y: y, scale: scale, color: Color::rgb(255, 244, 200), text: text });
+    next
+}

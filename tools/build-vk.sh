@@ -1,5 +1,5 @@
 #!/bin/bash
-# Builds the Vulkan example (fangvk and examples/worldvk, or rattlib's examples/rollervk) with the Rattle compiler, on x86-64 Linux (WSL). Links libvulkan and libxcb.
+# Builds the Vulkan example (fangvk and world/worldvk, or rattlib's examples/rollervk) with the Rattle compiler, on x86-64 Linux (WSL). Links libvulkan and libxcb.
 # Usage: bash tools/build-vk.sh [-O3]        writes build/worldvk (build/worldvk-o3 with -O3)
 #   TARGET       the binary to build: worldvk (default), rollervk, picturesvk, vkcheck (the struct layout check, see tools/check-vk-layout.sh)
 #   RATTLE_REPO  a checkout of github.com/anthropics/rattle (default /root/rattle)
@@ -57,7 +57,9 @@ esac
 W=$(mktemp -d)
 NEW=""   # the standard library being compiled, until it is renamed into the cache
 trap 'rm -rf "$W" ${NEW:+"$NEW"}' EXIT
-cp -r "$P/fang" "$P/fangvk" "$P/fangsound" "$P/fangsynth" "$P/rattlib" "$P/rattlib-vk" "$P/examples" "$W/"
+cp -r "$P/fang" "$P/fangvk" "$P/fangsound" "$P/fangsynth" "$P/rattlib" "$P/rattlib-vk" "$W/"
+. "$P/tools/crates.sh"
+copy_crates "$W/examples"   # and those of world/
 mkdir -p "$P/build"
 [ "$TARGET" != vkcheck ] || { mkdir -p "$W/build/vkcheck-src"; cp "$P/build/vkcheck-src/main.rs" "$W/build/vkcheck-src/"; }
 

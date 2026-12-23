@@ -2,7 +2,7 @@
 
 `FANG_VK_FOREST=1` (needs `FANG_VK_LOOK=1`; off by default, and then every frame is what it was). Trees get real branches, thousands of
 leaves and their natural size: 12 to 20 m in a forest, where the plain ones are 4 to 6.5 m. The branching follows EZ-Tree
-(github.com/dgreenheck/ez-tree, MIT, Copyright (c) 2024 Daniel Greenheck; the licence is in `THIRD-PARTY.md`), written again for Fang. None
+(github.com/dgreenheck/ez-tree, MIT, Copyright (c) 2024 Daniel Greenheck; the licence is in `THIRD-PARTY-NOTICES.md`), written again for Fang. None
 of its textures are used. To see it: `tools\fly.cmd "FANG_VK_LOOK=1" "FANG_VK_FOREST=1"`, then for instance `tp 1862500 28500` in the console (F1).
 
 ## One mesh a variant, drawn many times
@@ -20,7 +20,7 @@ Bark has three meshes, swapped where the difference is hidden in the crown.
 heights each blade gives way to a spray of five leaflets made from it, one mesh shrinking while the other grows. A pine's blades are drawn at half
 their width, since they stand for needles.
 
-## The generator (`examples/worldlib/src/eztree.rs`)
+## The generator (`world/worldlib/src/eztree.rs`)
 
 Pure: no Vulkan, no clock, the same result on every run and with both compilers.
 
@@ -59,7 +59,7 @@ pub fn tree(species: usize, variant: usize) -> TreeMesh;
 - Bark and leaves are separate meshes because the shader finds a blade's number in `gl_VertexIndex / 6`. Neither has a colour of its
   own: an instance brings the crown's and the trunk's.
 
-## Drawing (`fangvk/src/gpu/grove.rs`, `fangvk/shaders/grove.vert`, `examples/worldvk/src/groves.rs`)
+## Drawing (`fangvk/src/gpu/grove.rs`, `fangvk/shaders/grove.vert`, `world/worldvk/src/groves.rs`)
 
 - **Lists of a frame, not batches of a chunk.** Each frame `groves.rs` goes through the chunks' trees (a chunk's sphere first, then its
   trees), gives each tree its `keep` and bark level, and sorts them into lists by variant and by the power of two above `keep`. A list is one draw:
@@ -102,5 +102,5 @@ there a tree's pixels have the distance of what is behind it.
 
 ## Checks
 
-`examples/eztreecheck`: the contract above for every variant, a hash of all of them, and pictures drawn by a small rasteriser of its own.
-`examples/treecheck` with the word `forest`: every tree of a chunk has its stand-in, and the other way round.
+`world/eztreecheck`: the contract above for every variant, a hash of all of them, and pictures drawn by a small rasteriser of its own.
+`world/treecheck` with the word `forest`: every tree of a chunk has its stand-in, and the other way round.

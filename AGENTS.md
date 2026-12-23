@@ -2,6 +2,27 @@
 
 Several agents work on this repository at the same time. These rules keep them out of each other's way.
 
+## What Rattle is
+
+Everything here is written for [Rattle](https://github.com/anthropics/rattle), Anthropic's systems language, released on
+17 December 2026 as a research preview. It looks like Rust, and its compiler can prove a program safe, or correct against a written
+contract, down to the bytes of the executable. It is probably newer than your training data, and other languages share the name: look
+things up in its docs instead of guessing.
+
+- **Two dialects.** A `.rs` file is in Rattle's Rust dialect, and `rustc` builds it too: that is nearly all of our code. A `.rt` file is
+  plain Rattle, with `requires`/`ensures` contracts and proofs in AnTT (`.antt` files), and `rustc` cannot build it: only
+  `examples/rules/` is. A `.rs` file cannot hold a contract.
+- **Not quite Rust.** In the dialect integer overflow always aborts, where `rustc -O` wraps: use `wrapping_*` when wrapping is meant. In
+  plain Rattle `x as u16` does not truncate; you have to prove that the value fits.
+- **What a proof says.** `tools/prove.sh` proves memory safety only: a proved program may still panic or draw the wrong picture.
+  `tools/build.sh` builds without proofs. The Vulkan backend and the Windows sound output are not proved.
+- **Where it runs.** The official compiler only targets x86-64 Linux, without a C library, so it runs in WSL here. The Windows exe is
+  built by `rustc`.
+- **What it lacks.** Among others `static mut`, `union`, procedural macros, build scripts and a package manager.
+- **Where to read.** `upstream/` in the main checkout is a git-ignored copy of the official repository at the commit we use (`3237c14`);
+  worktrees don't have it. Start with `rattle/docs/GUIDE.md` and `rattle/tests/dialect/README.md`. Before writing `.rt` or `.antt`, read
+  `skills/rattle/SKILL.md` and `skills/antt/SKILL.md` there. Anthropic does not maintain Rattle or take contributions.
+
 ## One checkout each
 
 - Work in your own git worktree on your own branch, never in the main checkout. `build/` is git-ignored, so every checkout has its
@@ -46,10 +67,26 @@ The locks are in the individual scripts, so they hold when you run one by itself
 - Everything else uses its own scratch folder or the checkout's `build/`, and does not wait.
 
 `tools/bootstrap-rattle.sh` changes the compiler itself and takes no lock: only the lead runs it, with nothing else running.
-The code must stay in the dialect both compilers take: no crates, no macros beyond those already used, and no feature that the
+The code must stay in the dialect both compilers take: no linked crates, no macros beyond those already used, and no feature that the
 files around yours do not already use.
+
+## Libraries: adapt, do not reinvent
+
+Everything stays buildable with Rattle, so we do not link crates. Before writing a sizeable generic piece by hand (a file format, a
+device, an algorithm), look for a good open source Rust library and adapt the part we need into the dialect:
+
+- Only permissive licences: MIT, Apache-2.0, BSD, Zlib and the like. No GPL or LGPL, and nothing without a licence. Where a library
+  offers a choice with MIT in it, take MIT.
+- The adapted file starts with the source, its commit, its licence and the word "modified". The library's copyright notice and licence
+  text go into `THIRD-PARTY-NOTICES.md` (Apache-2.0 code also needs its `NOTICE` text, if it has one).
+- Take the part that carries knowledge (tables, limits, workarounds) and leave the wrapping. Do not replace what already works.
+
+## Where a crate goes
+
+A program or library that uses a crate of the world goes in `world/`, anything else that shows the engine in `examples/`. Scripts find both by name
+(`tools/crates.sh`). `tools/check-engine.sh` (Linux) fails when one is in the wrong place or a file still names an old path.
 
 ## Files several slices touch
 
-`examples/worldvk/src/main.rs`, `README.md` and `fangvk/README.md` are edited by most slices. Keep your change there small and
+`world/worldvk/src/main.rs`, `README.md` and `fangvk/README.md` are edited by most slices. Keep your change there small and
 local (one block, one paragraph), so that merges stay mechanical.

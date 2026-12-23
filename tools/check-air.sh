@@ -1,5 +1,5 @@
 #!/bin/bash
-# Builds examples/aircheck three ways (rustc -D warnings, the Rattle compiler dev build, the Rattle compiler -O3), runs the three and requires:
+# Builds world/aircheck three ways (rustc -D warnings, the Rattle compiler dev build, the Rattle compiler -O3), runs the three and requires:
 # every line PASS ("ALL PASS" last, exit status 0), and the printed text identical between the builds (same sha256). aircheck drives the real game
 # (worldlib's Game, with the An-2) with synthetic input on the real airfields of the first three seeds: the plane parked for 60 s, the scripted
 # take-off (centre line, lift-off before the end of the strip, 90 s of flight), a crash into the hangar and one into the control tower. The result texts are

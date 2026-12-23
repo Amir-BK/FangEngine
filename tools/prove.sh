@@ -18,6 +18,7 @@ exec 9> "/tmp/fang-proof-$(printf %s "$R" | sha1sum | cut -c1-12).lock"
 flock -n 9 || { echo "waiting for another proof run in $R"; flock -w 3600 9 || { echo "error: $R is still locked after 60 min" >&2; exit 1; }; }
 rm -rf "$R" && mkdir -p "$R/fang" "$R/examples" && cd "$R" || exit 1
 cp -r "$P/fang/src" fang/src
+. "$P/tools/crates.sh"   # every crate is under examples/ here, those of world/ too
 cp "$REPO/rattle/tests/outside/.bazelrc" . 2>/dev/null || true
 sed -i "s|\.\./\.\.|$REPO/rattle|g" .bazelrc 2>/dev/null || true
 cp "$REPO/rattle/.bazelversion" . 2>/dev/null || true
@@ -56,7 +57,7 @@ rattle_library(
 B
 for lib in $LIBS; do
   D=""; case $lib in rollerlib|pictureslib) D=', "//rattlib"';; worldlib) D=', "//examples/worldgen", "//examples/flightlib", "//examples/survival"';; esac
-  mkdir -p "examples/$lib" && cp -r "$P/examples/$lib/src" "examples/$lib/src"
+  mkdir -p "examples/$lib" && cp -r "$P/$(crate_dir $lib)/src" "examples/$lib/src"
   cat > "examples/$lib/BUILD.bazel" <<B
 load("@rattle//bazel:rules.bzl", "rattle_library")
 rattle_library(
@@ -70,7 +71,7 @@ TARGETS="//fang //rattlib //fangsynth"
 for ex in $LIBS; do TARGETS="$TARGETS //examples/$ex"; done
 for ex in $BINS; do
   D=""; case $ex in hear) D=", \"//rattlib\", \"//fangsynth\", \"//examples/worldgen\", \"//examples/worldlib\", \"//examples/flightlib\", \"//examples/survival\"";; rattlibcheck|bricks|skyhop) D=", \"//rattlib\"";; roller) D=", \"//rattlib\", \"//examples/rollerlib\"";; pictures) D=", \"//rattlib\", \"//examples/pictureslib\"";; walkcheck|carcheck|housecheck|furnishcheck|towncheck|plantcheck|streetcheck|treecheck|eztreecheck|survivalcheck|editcheck) D=", \"//examples/worldgen\", \"//examples/worldlib\", \"//examples/flightlib\", \"//examples/survival\"";; flight*) D=", \"//examples/flightlib\"";; world) D=", \"//examples/worldgen\", \"//examples/worldlib\", \"//examples/flightlib\", \"//examples/survival\"";; aircheck) D=", \"//examples/worldgen\", \"//examples/worldlib\", \"//examples/flightlib\", \"//examples/survival\"";; world*) D=", \"//examples/worldgen\"";; esac
-  mkdir -p "examples/$ex" && cp -r "$P/examples/$ex/src" "examples/$ex/src"
+  mkdir -p "examples/$ex" && cp -r "$P/$(crate_dir $ex)/src" "examples/$ex/src"
   cat > "examples/$ex/BUILD.bazel" <<B
 load("@rattle//bazel:rules.bzl", "rattle_binary")
 rattle_binary(

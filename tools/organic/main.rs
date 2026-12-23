@@ -1,4 +1,4 @@
-// Checks the Rust port of organic-streets.js (examples/worldgen/src/organic_streets.rs) against the original: reads the
+// Checks the Rust port of organic-streets.js (world/worldgen/src/organic_streets.rs) against the original: reads the
 // cases of cases.txt, lays out each one and writes the same canonical text as dump.mjs does for the JavaScript.
 // Usage: organic-check cases.txt out.txt
 // (built from a folder holding main.rs and the two files side by side: Rattle does not take a #[path] out of the crate folder)

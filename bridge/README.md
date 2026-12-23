@@ -17,7 +17,7 @@ Headless snapshot (PNG, fps, mean RGB):
 
 Keyboard: arrows/WASD move, Shift thrust, Space fire, Enter restart, X brake; C, Q, E (camera mode, strafe left/right in the world
 example); - and + (or [ and ]) change the world's view distance; O starts and ends the world's onslaught mode (zombie hordes with an
-automatic weapon; see examples/worldlib/src/onslaught.rs); T switches the world between grid towns and organic towns
+automatic weapon; see world/worldlib/src/onslaught.rs); T switches the world between grid towns and organic towns
 (`FANG_ORGANIC=1` in the environment of the world binary starts with them on). G puts the world's figure and camera on the apron of the nearest airfield (`FANG_AIRFIELD=0` in the environment of the world binary turns airfields off, and with them the key; `FANG_COLLIDE=0` lets the figure and the zombies walk through buildings, trees and rocks again). `FANG_RELIEF=1` in the environment of the world binary adds mountain ranges to the ground (off by default; with it off every frame is as before; ranges up to about 1,000 m with sharp crests and side valleys, the area within 7.2 km of the start unchanged, no town, road, lake or airfield in or next to a range, see the README; in the software renderer the mountains appear at the edge of the view distance; the Vulkan `worldvk` has `FANG_VK_FAR=1`, a distant-terrain pass that draws them out to about 16 km (and `FANG_VK_TREES=1` with it, stand-in trees out to `FANG_VK_TREES_KM` km, default 4 and at most 8, so that the forests go on beyond the chunks and hide behind the ridges; `FANG_VK_TREES_RATE` tiles built a frame, default 2; about 120,000 stand-ins at 4 km, 29,000 drawn on average and 0.28 ms of frame time on the RTX 5080 at 1280x720), see fangvk/README.md; with it on the light is a low sun (27 degrees up, from the west-south-west) unless `FANG_VK_SUN=azimuth,elevation` in degrees sets the light direction (also useful for the test pictures), and `FANG_VK_START=x,y,altitude,heading[,pitch]` puts the camera there, in game units and degrees) F R V B, 1 to 4, Tab, PageUp, PageDown, comma and period
 are sent too (protocol v2; the examples do not use them yet). Keys with Alt or Meta held are left to the browser, and so are Ctrl combinations other than Ctrl itself with the arrows, Space or Shift (Ctrl is the throttle-down key aboard an aircraft; Ctrl+W would close the tab, so hold Ctrl with the arrows).
 
@@ -75,7 +75,9 @@ Key mask (a JS number below 2^53 on the bridge side; `fang::host::KEY_*` in the 
 | | | | 33 | 0x200000000 | I: the bag (survival) |
 | | | | 34..38 | 0x400000000 .. 0x4000000000 | 5 6 7 8 9: the hotbar (survival) |
 | | | | 39 | 0x8000000000 | M: map (survival, to come) |
-| | | | 40..63 | | unassigned |
+| | | | 40 | 0x10000000000 | F2: edit mode on / off (world) |
+| | | | 41 | 0x20000000000 | Z: undo in edit mode (world) |
+| | | | 42..63 | | unassigned |
 
 Bits 0..15 are what v1 sent as bytes 0 and 2 (`--keys 0x0104` = up + C). Toggles (C, O, T, Enter, F...) act on the rising edge: a
 snapshot script that presses O has to release it before pressing it a second time.
@@ -91,7 +93,7 @@ single wheel notch use a one-frame segment. Masks above 16 bits are plain JSON n
 
 ## Flying
 
-The world games (`examples/world`, `examples/worldvk`) have an Antonov An-2 biplane (`examples/flightlib`) on the apron of every airfield.
+The world games (`world/world`, `world/worldvk`) have an Antonov An-2 biplane (`world/flightlib`) on the apron of every airfield.
 `G` takes the figure to the nearest airfield, a few metres from the plane; `F` within about 6 m boards it, `F` again leaves it (on the
 ground, below 5 km/h; the figure steps out beside the door). After a crash `F` (or `G`) puts a fresh plane back on the apron.
 Aboard (the assist is on, `B` toggles it): Up/Down or `W`/`S` elevator (Down/`S` pulls), Left/Right or `A`/`D` aileron, `Q`/`E` rudder,
@@ -119,6 +121,6 @@ again, never by a route over a mountain. While the player is aboard near the hom
 strip. They are drawn out to 6.5 km with `FANG_VK_FAR=1`, else as far as the view; `FANG_TRAFFIC_TRACE=n` (Vulkan) prints where
 each is every n frames. They have no sound and nothing collides with them.
 
-`tools/check-air.sh` is the headless check (`examples/aircheck`: the parked plane, take-off and circuit on six seeds, a crash into a
+`tools/check-air.sh` is the headless check (`world/aircheck`: the parked plane, take-off and circuit on six seeds, a crash into a
 hangar; the same text from rustc and from both Rattle builds). With the mountain layer on (`aircheck relief`) it also checks that chunk borders in the ranges, including the steepest ground, agree bit for bit; `aircheck relief film X Y` flies the scripted circuit from the airfield nearest to game point (X, Y) in the layer's world (seed `dead-signal`). `tools/check-relief.sh` is the settlement check of the layer: three seeds, the world with the layer off against on, no kept town, road, lake, airfield or lot on or within 18 m of lifted ground, found by direct sampling.
 
