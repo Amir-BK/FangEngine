@@ -81,6 +81,9 @@ same time): in a forest 6.3 ms a frame without it and 10.5 with it, above one 7.
 take 0.2 to 0.6 ms of the CPU; the rest is the GPU's, most of it leaves in the picture near the camera and little of it shadows. The autopilot's circuit, a minute
 of flight on a busy machine, twice: 13.7 and 7.7 ms on average without, 17.2 and 13.5 with.
 
+**Edit mode.** The see-through tree in the hand is no part of a chunk, so `grove::ghost` builds it as plain triangles: the middle bark and
+1200 blades. `world/editcheck` compares its foot and height with the tree that the click adds.
+
 **Measuring.** The frames that show distances (`FANG_VK_RANGE`, so `tools/check-pop.sh`) are drawn without the look and so without these trees:
 there a tree's pixels have the distance of what is behind it.
 
