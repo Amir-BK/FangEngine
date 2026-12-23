@@ -400,19 +400,42 @@ o.push(`pub const CLIP_FPS: f32 = ${FPS}.0;`);
 CLIPS.forEach(([, name], i) => o.push(`pub const CLIP_${name}: usize = ${i};`));
 o.push(`// Does the clip loop (frame n is frame 0 again), or is it played through once (Clip::sample_once; its last frame is the end)?`);
 o.push(`pub const CLIP_LOOPS: [bool; ${CLIPS.length}] = [${clipData.map((c) => !c.once).join(', ')}];`);
-o.push(`// Frames per clip and where each clip starts in CLIP_ROT / CLIP_HIPS, in frames.`);
+o.push(`// Frames per clip and where each clip starts among all of them.`);
 o.push(`pub const CLIP_FRAMES: [usize; ${CLIPS.length}] = [${clipData.map((c) => c.frames).join(', ')}];`);
 let acc = 0;
 o.push(`pub const CLIP_START: [usize; ${CLIPS.length}] = [${clipData.map((c) => { const s = acc; acc += c.frames; return s; }).join(', ')}];`);
 o.push(`// Measured from the clips: the speed (m/s) the planted feet slide back at (0 for idle) and the cycle phase (0..1) at which the left foot passes back under the body.`);
 o.push(`pub const CLIP_SPEED: [f32; ${CLIPS.length}] = [${clipData.map((c) => c.speed.toFixed(3)).join(', ')}];`);
 o.push(`pub const CLIP_SYNC: [f32; ${CLIPS.length}] = [${clipData.map((c) => c.sync.toFixed(3)).join(', ')}];`);
-o.push(`// ${totalFrames} frames in all; each frame is ${BONES.length} quaternions (CLIP_ROT) and one hips translation (CLIP_HIPS).`);
-o.push(`pub static CLIP_ROT: [f32; ${totalFrames * BONES.length * 4}] = [`);
-for (const c of clipData) {
+o.push(`// ${totalFrames} frames in all; each frame is ${BONES.length} quaternions (clip_rot) and one hips translation (CLIP_HIPS).`);
+// Rattle proves nothing about a table of more than 65536 numbers, so the rotations are in parts, each of whole clips.
+const LONGEST_TABLE = 65536;
+const parts = []; // { first: its first clip, start: that clip's first frame, frames }
+clipData.forEach((c, i) => {
+  const p = parts[parts.length - 1];
+  if (p && (p.frames + c.frames) * BONES.length * 4 <= LONGEST_TABLE) p.frames += c.frames;
+  else parts.push({ first: i, start: p ? p.start + p.frames : 0, frames: c.frames });
+});
+if (totalFrames * 3 > LONGEST_TABLE || parts.some((p) => p.frames * BONES.length * 4 > LONGEST_TABLE)) throw new Error('a table is too long to be proved: split it');
+o.push(`// The rotations are in ${parts.length} tables of whole clips, because Rattle proves nothing about one of more than ${LONGEST_TABLE} numbers. These are those of clip c.`);
+o.push(`pub fn clip_rot(c: usize) -> &'static [f32] {`);
+o.push(`    let n = CLIP_FRAMES[c] * BONES * 4;`);
+for (let i = parts.length - 1; i > 0; i--) {
+  o.push(`    if c >= ${parts[i].first} {`);
+  o.push(`        let s = (CLIP_START[c] - ${parts[i].start}) * BONES * 4;`);
+  o.push(`        return &CLIP_ROT_${i}[s..s + n];`);
+  o.push(`    }`);
+}
+o.push(`    let s = CLIP_START[c] * BONES * 4;`);
+o.push(`    &CLIP_ROT_0[s..s + n]`);
+o.push(`}`);
+clipData.forEach((c, i) => {
+  const at = parts.findIndex((p) => p.first === i);
+  if (at > 0) o.push(`];`);
+  if (at >= 0) o.push(`static CLIP_ROT_${at}: [f32; ${parts[at].frames * BONES.length * 4}] = [`);
   o.push(`    // ${c.glbName}`);
   for (let f = 0; f < c.frames; f++) o.push(wrap(c.rot[f].flat().map(num), BONES.length * 4, '    '));
-}
+});
 o.push(`];`);
 o.push(`pub static CLIP_HIPS: [f32; ${totalFrames * 3}] = [`);
 for (const c of clipData) {
