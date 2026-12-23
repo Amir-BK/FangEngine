@@ -16,7 +16,7 @@ Three rules decide what is left open below:
 
 ```
 # comments and empty lines are skipped; the order of the lines means nothing, but world comes first
-world dead-signal grid
+world dead-signal organic
 remove tree 1214 3391
 remove car 1250 3380
 remove all 2000 2000 within 300

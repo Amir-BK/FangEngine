@@ -93,14 +93,19 @@ pub const SWITCHES: [&str; 56] = [
     "FANG_WEATHER",
 ];
 
-const TOWNS: &str = "full"; // what a tape has for FANG_ORGANIC, which is no switch of the program otherwise
+const TOWNS: &str = "full"; // what a tape has for FANG_ORGANIC, which is no switch of the program otherwise ...
+const GRID: &str = "0"; // ... but for this, which the checks use
 
-// The towns of the session being played, if it was recorded while they were a choice: organic ones, smaller than today's, or a grid.
+// The towns of the session being played, if it was recorded while they were a choice: organic ones, smaller than today's, or a grid. And a grid
+// with FANG_ORGANIC=0, for the checks whose clicks and places are those of the original's towns (check-edit-play.sh, check-tape.sh).
 pub fn old_towns(settings: Option<&crate::settings::Settings>) -> Option<bool> {
+    let v = std::env::var("FANG_ORGANIC").unwrap_or(String::new());
+    if v == GRID {
+        return Some(false);
+    }
     if std::env::var("FANG_TAPE_PLAY").is_err() {
         return None;
     }
-    let v = std::env::var("FANG_ORGANIC").unwrap_or(String::new());
     if v == TOWNS {
         return None;
     }
@@ -187,9 +192,10 @@ impl Recorder {
         let mut head = String::from("tape 1\n");
         head.push_str(&format!("build {}\n", fang::reports::build()));
         head.push_str(&format!("settings {}\n", settings));
-        let playing = std::env::var("FANG_TAPE_PLAY").is_ok(); // (then its towns are the played tape's)
+        // (its towns are the played tape's, or a check's grid)
+        let given = std::env::var("FANG_TAPE_PLAY").is_ok() || std::env::var("FANG_ORGANIC").map_or(false, |v| v == GRID);
         for i in 0..SWITCHES.len() {
-            let towns = SWITCHES[i] == "FANG_ORGANIC" && !playing;
+            let towns = SWITCHES[i] == "FANG_ORGANIC" && !given;
             if let Ok(v) = if towns { Ok(String::from(TOWNS)) } else { std::env::var(SWITCHES[i]) } {
                 if !v.contains('\n') {
                     head.push_str(&format!("set {}={}\n", SWITCHES[i], v));

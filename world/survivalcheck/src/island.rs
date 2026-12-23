@@ -270,7 +270,6 @@ fn uplands(c: &mut Check) {
         let mut s = worldgen::hash::Seed::new(name);
         s.relief = true;
         s.island = island::DEFAULT_RADIUS;
-        s.grown = true;
         let mut land = 0;
         let mut floor = 0;
         let mut top = 0.0f64;

@@ -24,7 +24,7 @@ MAP=549755813888
 FOOT="[[60,0],[2,$MAP],[6,0],[6,0,9,4,1],[4,0],[1,0,0,0,0,-1],[4,0],[2,$ESC],[8,0],[2,$MAP],[9,0],[2,$MAP],[4,0],[4,$I],[30,0,3,2],[4,0,0,0,1],[20,0],[4,$ESC],[30,0],[4,$R],[150,0],[20,0,0,0,2],[4,0,4,0,3],[30,0,4,0,2],[4,0,4,0,3],[30,0,4,0,2],[4,0,0,0,3],[100,36,3,0],[4,$E],[60,4],[6,0,0,0,1,0],[100,37,-2,0],[60,36]]"
 # to a car, in, off with it, out again
 CAR="[[30,0],[4,$F],[60,0],[150,4],[80,5],[100,4],[60,6],[60,128],[4,$F],[60,36,3,0]]"
-printf 'world dead-signal grid\nplace rock 60 60 size 1.5\n' > $D/edits.txt
+printf 'world dead-signal organic\nplace rock 60 60 size 1.5\n' > $D/edits.txt
 record foot 820 "$FOOT" "FANG_CMD=tp town; time 22:30" FANG_VK_TYPE='`give pistol|give ammo9 30|`' FANG_VK_RESIZE=300:1000x700 &
 record car 640 "$CAR" "FANG_CMD=tp car" FANG_VK_SIZE=1280x720 FANG_VK_CAPTURE=$D/car.ppm FANG_EDITS=$D/edits.txt FANG_VK_TYPE="\`save $D/saved.txt|\`" &
 # in a storm that a typed command turns into snow
@@ -34,11 +34,11 @@ wait
 # houses while playing: typed, then by clicks in edit mode (a large one put down, picked up, moved; what is aimed at removed; both taken back);
 # and typed before them, a room of a house near the player: its ground floor emptied and a sofa placed there
 HOUSES="[[200,0],[1,0,0,20],[10,0],[1,512],[2,0],[1,0,0,0,1],[8,0],[1,0,0,0,2],[6,0],[1,0,0,0,1],[6,0],[1,0,240,0],[8,0],[1,0,0,0,1],[8,0],[1,0,240,0],[8,0],[1,0,0,0,2],[8,0],[1,2199023255552],[6,0],[1,2199023255552],[6,0],[1,1099511627776],[4,0],[100,4],[60,0]]"
-# (both on the land without rivers: the clicks and the typed places are houses of that land)
-record houses 470 "$HOUSES" FANG_RIVERS=0 "FANG_CMD=tp town; time 13:00; edit; at 440; save $D/houses.txt" FANG_VK_SIZE=1280x720 FANG_VK_TYPE='`place house small 700 -1200|remove house 2340 -1894|undo|remove furniture 955 -552.3 floor 1|place sofa 1139 -561 floor 1|`' &
+# (both on the land without rivers and in the original's grid towns: the clicks and the typed places are houses of that world)
+record houses 470 "$HOUSES" FANG_RIVERS=0 FANG_ORGANIC=0 "FANG_CMD=tp town; time 13:00; edit; at 440; save $D/houses.txt" FANG_VK_SIZE=1280x720 FANG_VK_TYPE='`place house small 700 -1200|remove house 2340 -1894|undo|remove furniture 955 -552.3 floor 1|place sofa 1139 -561 floor 1|`' &
 # (beside it, without survival, the eye in a room: the dining table picked up by a click and put down further right)
 ROOM="[[200,0],[1,0,-54,-76],[8,0],[1,0,0,0,1],[6,0],[1,0,150,70],[8,0],[1,0,0,0,1],[8,0],[75,0]]"
-record room 310 "$ROOM" FANG_SURVIVAL=0 FANG_RIVERS=0 FANG_VK_START=1110,-748,62,180,-22 "FANG_CMD=edit; at 280; save $D/room.txt" FANG_VK_SIZE=1280x720 &
+record room 310 "$ROOM" FANG_SURVIVAL=0 FANG_RIVERS=0 FANG_ORGANIC=0 FANG_VK_START=1110,-748,62,180,-22 "FANG_CMD=edit; at 280; save $D/room.txt" FANG_VK_SIZE=1280x720 &
 wait
 rm -f $D/room.txt.recorded; [ -f $D/room.txt ] && mv $D/room.txt $D/room.txt.recorded
 rm -f $D/houses.txt.recorded; [ -f $D/houses.txt ] && mv $D/houses.txt $D/houses.txt.recorded

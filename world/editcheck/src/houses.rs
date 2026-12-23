@@ -13,7 +13,6 @@ use worldlib::editor;
 use worldlib::farforest::{TreeInst, TILE_GU};
 use worldlib::farhouses::{self, MARGIN_GU, POS_STEP};
 use worldlib::farmap::FarBaker;
-use worldlib::game::Game;
 use worldlib::housewalk;
 use worldlib::nightlights;
 use worldlib::shapes::SCALE;
