@@ -408,9 +408,10 @@ impl Survival {
     // Food, water and a bat a few steps ahead, once in a life.
     fn start_things(&mut self, world: &World) {
         let mut rng = Rng::new(mix(self.seed, 0x57a27));
-        let what = [item::random_food(false, rng.next_f32() as f64), item::WATER, item::BAT];
+        // the bat nearest: somebody is on the way (survive_director.rs, opening)
+        let what = [item::BAT, item::WATER, item::random_food(false, rng.next_f32() as f64), item::BANDAGE];
         for i in 0..what.len() {
-            let turn = self.player.yaw + ((i as f32) - 1.0) * 0.45 + 0.17;
+            let turn = self.player.yaw + [-0.10, 0.52, -0.62, 0.18][i];
             let far = 90.0 + 35.0 * (i as f64);
             let mut x = self.player.x - (sin(turn) as f64) * far;
             let mut y = self.player.y - (cos(turn) as f64) * far;

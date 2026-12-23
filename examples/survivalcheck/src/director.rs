@@ -51,6 +51,7 @@ pub fn run(c: &mut Check) {
     let mut g = new_game();
     survival_mut(&mut g).director.on = true;
     survival_mut(&mut g).drops.wait = 1.0e9; // no supply crate and its guards
+    survival_mut(&mut g).director.opened = true;
     let first = wait(&mut g, 40.0);
     println!("      the first band: {} after {:.1} s, {} away", first.count, first.after, first.near as u32);
     c.line(first.after > 13.0 && first.after < 25.0 && first.count == 1, "after a quarter of a minute of calm one walker comes");
@@ -100,6 +101,7 @@ pub fn run(c: &mut Check) {
     c.line(crowd.after > 0.0 && crowd.count >= 5 && crowd.near > 900.0 && !crowd.in_view && before * 2 > crowd.count, "a driver meets a crowd that comes from ahead");
 
     horde(c);
+    opening(c);
 
     // a cry carries to one that has not seen the player
     let mut g = new_game();
@@ -121,6 +123,32 @@ pub fn run(c: &mut Check) {
         }
     }
     c.line(told, "the cry of one that noticed the player brings another");
+}
+
+// A first morning begins with two walkers in the road before the player, who has a bat at the feet; a later life does not.
+fn opening(c: &mut Check) {
+    let mut g = new_game();
+    survival_mut(&mut g).director.on = true;
+    survival_mut(&mut g).drops.wait = 1.0e9;
+    let mut told = 0.0;
+    let mut near = 1.0e9f64;
+    let mut came = 0;
+    for f in 0..1200 {
+        frame(&mut g, &input(0, 0));
+        if seen(&g, EventKind::Opening) > 0 {
+            told = (f as f32) * DT;
+            let ids = survival(&g).foes.list.iter().filter(|z| !z.resident && z.mind == Mind::Hunt).count();
+            came = ids;
+        }
+        for z in &survival(&g).foes.list {
+            if z.alive() && !z.resident {
+                near = near.min(((z.x - g.ch.x) * (z.x - g.ch.x) + (z.y - g.ch.y) * (z.y - g.ch.y)).sqrt());
+            }
+        }
+    }
+    let bat = survival(&g).loot.ground.iter().filter(|q| q.stack.item == survival::item::BAT).map(|q| ((q.x - g.ch.x) * (q.x - g.ch.x) + (q.y - g.ch.y) * (q.y - g.ch.y)).sqrt()).fold(1.0e9, f64::min);
+    println!("      the opening after {:.1} s: {} walkers, which came as near as {:.0}; the bat {:.0} away", told, came, near, bat);
+    c.line(told > 0.0 && came >= 2 && near < 60.0 && bat < 110.0, "a first morning begins with two walkers and a bat at hand");
 }
 
 // The night has its horde: many walkers from one side, told once they are there, out of sight. Felled, they leave a crate.

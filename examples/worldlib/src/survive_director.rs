@@ -37,6 +37,10 @@ const TRIES: usize = 6; // places looked at in a step
 const RETRY: f64 = 0.4; // seconds until the next look when none was good
 const TURN_AFTER: f64 = 3.0; // seconds without a place after which it tries another side, or sets off with those that have come
 const GIVE_UP: f64 = 20.0;
+const OPENS: f64 = 1.5; // seconds into a first morning
+const OPENERS: usize = 2; // walkers have seen the player
+const OPEN_FROM: f64 = 900.0; // this far off, and the second
+const OPEN_GAP: f64 = 380.0; // so much farther
 const HORDE_FROM: f64 = 1250.0; // a horde appears this far off,
 const HORDE_SPREAD: f64 = 350.0; // or up to this much farther
 const HORDE_SIZE: usize = 10; // and two more for every night and every horde before,
@@ -62,6 +66,7 @@ pub struct Director {
     turned: f64,
     pause: f64,
     rng: Rng,
+    pub opened: bool,        // the first morning's walkers have had their turn
     pub horde: bool,         // the band that is coming is one
     pub hordes: u32,         // that have come
     pub horde_night: u32,    // the last night that has had its own
@@ -73,7 +78,7 @@ pub struct Director {
 
 impl Director {
     pub fn new(seed: u32) -> Director {
-        Director { on: true, calm: 0.0, wait: FIRST_WAIT, bands: 0, coming: 0, came: 0, at: (0.0, 0.0), angle: 0.0, since: 0.0, turned: 0.0, pause: 0.0, rng: Rng::new(seed | 1), horde: false, hordes: 0, horde_night: 0, small: 0, members: Vec::new(), size: 0, felled: 0 }
+        Director { on: true, calm: 0.0, wait: FIRST_WAIT, bands: 0, coming: 0, came: 0, at: (0.0, 0.0), angle: 0.0, since: 0.0, turned: 0.0, pause: 0.0, rng: Rng::new(seed | 1), opened: false, horde: false, hordes: 0, horde_night: 0, small: 0, members: Vec::new(), size: 0, felled: 0 }
     }
 }
 
@@ -87,6 +92,7 @@ impl Survival {
             return;
         }
         self.horde_falls(world);
+        self.opening(s, world);
         if !(self.player.on_foot || driving) {
             return;
         }
@@ -136,6 +142,52 @@ impl Survival {
         self.director.turned = 0.0;
         self.director.pause = 0.0;
         self.director.angle = self.band_side(s, driving);
+    }
+
+    // A first morning does not begin with nothing: two walkers down the road have seen the player, who has a bat lying at the feet.
+    fn opening(&mut self, s: &Step, world: &World) {
+        if self.director.opened || self.seconds < OPENS {
+            return;
+        }
+        self.director.opened = true;
+        let morning = self.clock.hour > survival::night::NIGHT_UNTIL && self.clock.hour < 12.0 && self.night.nights == 0;
+        if !morning || !self.player.on_foot || self.weapon() != weapon::FISTS || self.kills > 0 {
+            return;
+        }
+        let ahead = atan2(s.aim.look[1] as f32, s.aim.look[0] as f32);
+        let mut came = 0;
+        for k in 0..16 {
+            if came == OPENERS {
+                break;
+            }
+            let turn = (self.director.rng.next_f32() * 2.0 - 1.0) * (0.12 + 0.05 * (k as f32));
+            let far = OPEN_FROM + OPEN_GAP * (came as f64);
+            let x = self.player.x + (cos(ahead + turn) as f64) * far;
+            let y = self.player.y + (sin(ahead + turn) as f64) * far;
+            if !world.has((x / 1000.0).floor() as i32, (y / 1000.0).floor() as i32) {
+                continue;
+            }
+            let z = world.footing(x, y);
+            let (mut cx, mut cy) = (x, y);
+            let free = !world.indoors(x, y, z + 30.0) && !world.inside_building(x, y, z + 10.0, &mut self.scratch) && !world.collide_circle(&mut cx, &mut cy, 20.0, z, &mut self.scratch);
+            if !free {
+                continue;
+            }
+            let yaw = atan2((x - self.player.x) as f32, (y - self.player.y) as f32);
+            let id = self.foes.spawn(foe::WALKER, x, y, z, yaw, Mind::Hunt, false);
+            for q in self.foes.list.iter_mut() {
+                if q.id == id {
+                    q.hunt = HORDE_HUNT;
+                }
+            }
+            self.director.at = (x, y);
+            came += 1;
+        }
+        if came > 0 {
+            let (x, y) = self.director.at;
+            let z = world.footing(x, y);
+            self.event(EventKind::Opening, x, y, z, came as f64);
+        }
     }
 
     // Counts who of the last horde has fallen; when few are left of it, it is broken.

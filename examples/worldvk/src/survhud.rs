@@ -347,6 +347,8 @@ impl SurvHud {
             } else if e.kind == EventKind::Horde {
                 self.say(from_where(game.cam.yaw, e.x - s.player.x, e.y - s.player.y, true));
                 self.message_left *= 1.6;
+            } else if e.kind == EventKind::Opening {
+                self.say("They have seen you. Take the bat");
             } else if e.kind == EventKind::HordeBroken {
                 self.say("The horde is broken");
                 self.message_left *= 1.6;

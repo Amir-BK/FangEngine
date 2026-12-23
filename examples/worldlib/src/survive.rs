@@ -60,6 +60,7 @@ pub enum EventKind {
     DoorBroken,   // and broke it down
     CrateComes,   // supply crate number `amount` is on its way down
     CrateLanded,  // and is down
+    Opening,      // the first morning: `amount` have seen the player, from (x, y)
     Horde,        // many at once, from (x, y); `amount` of them
     HordeBroken,  // and most of them are down
     SecondWind,   // for `amount` kills one soon after the other

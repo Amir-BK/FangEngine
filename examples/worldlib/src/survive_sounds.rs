@@ -134,6 +134,7 @@ pub fn name_of(kind: EventKind) -> &'static str {
         EventKind::Smash => "smash",
         EventKind::Shove => "shove",
         EventKind::Horde => "horde",
+        EventKind::Opening => "opening",
         EventKind::HordeBroken => "horde broken",
         EventKind::SecondWind => "second wind",
         EventKind::Creak => "creak",
@@ -391,6 +392,9 @@ impl Once {
                 self.ring(game, "blow", "hit_car", at, 60.0, 1.0);
             }
             EventKind::CrateComes => {}
+            EventKind::Opening => {
+                self.ring(game, "voice", "walker_alert", (e.x, e.y, e.z + HEAD), 24.0, 1.0);
+            }
             EventKind::Horde => {
                 // three howls side by side, heard from far
                 self.ring(game, "voice", "howl", (e.x, e.y, e.z + HEAD), 34.0, 1.0);
