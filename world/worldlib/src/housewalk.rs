@@ -1,0 +1,1336 @@
+// housewalk - a house one can walk into (docs/design/houses.md): its plan stretched over the house's footprint as walls with holes,
+// floors, stairs and doorsteps, and what walkers and the camera ask of them. interior.rs draws the same lists, so what is seen and what
+// stops you cannot disagree. Everything is in the house's own frame: `a` across the front, `f` forward (both game units from the lot's
+// origin, as town.rs has it), and the height in game units.
+
+use worldgen::furnish::{furnish_room, Piece};
+use worldgen::hash::Seed;
+use worldgen::houseplan::{HousePlan, OPEN_FRONT, OPEN_WINDOW};
+use worldgen::terrain::{Ctx, STOREY};
+
+use worldgen::houseplanner::house_plan;
+use crate::doors::{Door, Doors, FRONT_HALF};
+use crate::furniture::piece_box;
+use crate::town::{self, HouseSpec};
+
+pub const OUTER_T: f64 = 12.0; // wall thickness, outer and inner
+pub const INNER_T: f64 = 6.0;
+pub const DOOR_MIN: f64 = 40.0; // the figure is 24 across and most zombies 26 to 38
+pub const DOOR_H: f64 = 70.0;
+pub const GROUND_UP: f64 = 18.0; // the ground floor above the house's base, as the closed house's door has it
+pub const STEP_UP: f64 = 24.0; // the most a walker steps up
+pub const HEAD: f64 = 40.0; // what starts lower than this above a walker's feet is in its way
+pub const SLAB: f64 = 6.0; // between a ceiling and the floor above
+pub const RAIL_H: f64 = 30.0;
+pub const HUNG_T: f64 = 14.0; // how thick a flight is that stands over another
+pub const PLATFORM: f64 = 30.0; // the depth of the top step outside a door
+pub const TREAD_RUN: f64 = 16.0; // the depth of each step below it
+pub const TREADS: usize = 9; // of a stair
+const FOLLOW_IN: f64 = 40.0; // the camera follows the figure through an outer door until the figure is this far in
+const CELL_MIN: f64 = 13.0; // a house whose cells would be narrower stays closed (the shallowest a town has are 320 deep: 13.3)
+const EDGE: f64 = 1.0; // a doorstep reaches this far into the wall, so that it joins the floor inside
+
+// A box in the house's frame.
+#[derive(Clone, Copy)]
+pub struct Block {
+    pub a0: f64,
+    pub a1: f64,
+    pub f0: f64,
+    pub f1: f64,
+    pub z0: f64,
+    pub z1: f64,
+}
+
+impl Block {
+    pub fn new(a0: f64, a1: f64, f0: f64, f1: f64, z0: f64, z1: f64) -> Block {
+        Block { a0: a0, a1: a1, f0: f0, f1: f1, z0: z0, z1: z1 }
+    }
+
+    pub fn has(&self, a: f64, f: f64) -> bool {
+        a >= self.a0 && a <= self.a1 && f >= self.f0 && f <= self.f1
+    }
+}
+
+// A whole wall of one storey, holes not yet cut. `along_i`: it runs along `a`.
+#[derive(Clone, Copy)]
+pub struct WallRun {
+    pub floor: usize,
+    pub along_i: bool,
+    pub b: Block,
+}
+
+// A hole in a wall: from `lo` to `hi` along it, through its whole thickness `t0` to `t1`, from height z0 to z1. `side`: the face of the
+// footprint it is in (0 back, 1 front, 2 the low `a` end, 3 the high one), or -1 for an inner wall.
+#[derive(Clone, Copy)]
+pub struct Cut {
+    pub floor: usize,
+    pub door: bool,
+    pub front: bool,
+    pub along_i: bool,
+    pub lo: f64,
+    pub hi: f64,
+    pub t0: f64,
+    pub t1: f64,
+    pub z0: f64,
+    pub z1: f64,
+    pub side: i32,
+}
+
+impl Cut {
+    // Is a point of the plan inside the hole's footprint?
+    pub fn covers(&self, a: f64, f: f64) -> bool {
+        let (u, v) = if self.along_i { (a, f) } else { (f, a) };
+        u > self.lo && u < self.hi && v > self.t0 && v < self.t1
+    }
+}
+
+// A straight flight from storey `floor` to the next over its rectangle. `up` as in the plan: 0 towards the back, 1 towards +a, 2 towards
+// the front, 3 towards -a.
+#[derive(Clone, Copy)]
+pub struct Flight {
+    pub floor: usize,
+    pub b: Block, // z0 the floor it leaves, z1 the floor it reaches
+    pub up: u8,
+    pub hung: bool, // it stands over the flight below, in the hole that one comes up through: open underneath
+}
+
+impl Flight {
+    // How long the flight is from its foot to its head.
+    pub fn run(&self) -> f64 {
+        if self.up == 1 || self.up == 3 {
+            self.b.a1 - self.b.a0
+        } else {
+            self.b.f1 - self.b.f0
+        }
+    }
+
+    // How far along the flight (from its foot) a point is, within it.
+    fn along(&self, a: f64, f: f64) -> f64 {
+        let s = if self.up == 0 {
+            self.b.f1 - f
+        } else if self.up == 1 {
+            a - self.b.a0
+        } else if self.up == 2 {
+            f - self.b.f0
+        } else {
+            self.b.a1 - a
+        };
+        s.max(0.0).min(self.run())
+    }
+
+    // The height walked on: the line through the middles of the treads.
+    pub fn height(&self, a: f64, f: f64) -> f64 {
+        let n = TREADS as f64;
+        let t = (self.along(a, f) / self.run() + 0.5 / n).min(1.0);
+        self.b.z0 + (self.b.z1 - self.b.z0) * t
+    }
+
+    // The height the flight is solid from at (a, f): the floor, or its underside where it hangs.
+    fn underside(&self, a: f64, f: f64) -> f64 {
+        if self.hung {
+            (self.height(a, f) - HUNG_T).max(self.b.z0)
+        } else {
+            self.b.z0
+        }
+    }
+
+    // Tread k (0 at the foot) as a box from the floor up, or as thick as a hung flight is.
+    pub fn tread(&self, k: usize) -> Block {
+        let n = TREADS as f64;
+        let s0 = self.run() * (k as f64) / n;
+        let s1 = self.run() * ((k + 1) as f64) / n;
+        let top = self.b.z0 + (self.b.z1 - self.b.z0) * ((k + 1) as f64) / n;
+        let b = self.b;
+        let z0 = if self.hung { (top - HUNG_T).max(b.z0) } else { b.z0 };
+        if self.up == 0 {
+            Block::new(b.a0, b.a1, b.f1 - s1, b.f1 - s0, z0, top)
+        } else if self.up == 1 {
+            Block::new(b.a0 + s0, b.a0 + s1, b.f0, b.f1, z0, top)
+        } else if self.up == 2 {
+            Block::new(b.a0, b.a1, b.f0 + s0, b.f0 + s1, z0, top)
+        } else {
+            Block::new(b.a1 - s1, b.a1 - s0, b.f0, b.f1, z0, top)
+        }
+    }
+}
+
+// The steps outside an outer door, down to the ground.
+#[derive(Clone, Copy)]
+pub struct DoorStep {
+    pub side: i32,
+    pub mid: f64,  // the door's middle, along the wall
+    pub half: f64, // and half its width
+    pub face: f64, // the wall's outer face
+    pub g: f64,    // the ground there
+    pub n: usize,  // steps below the top one
+}
+
+impl DoorStep {
+    pub fn out(&self) -> f64 {
+        if self.side == 1 || self.side == 3 {
+            1.0
+        } else {
+            -1.0
+        }
+    }
+
+    // The distance out from the wall at which the slope meets the ground.
+    pub fn end(&self) -> f64 {
+        PLATFORM + TREAD_RUN * ((self.n + 1) as f64)
+    }
+
+    // The box of the steps from `u0` to `u1` out from the wall, `extra` wider than the door on either side.
+    pub fn slab(&self, u0: f64, u1: f64, extra: f64, z0: f64, z1: f64) -> Block {
+        let v0 = self.face + self.out() * u0;
+        let v1 = self.face + self.out() * u1;
+        let lo = self.mid - self.half - extra;
+        let hi = self.mid + self.half + extra;
+        if self.side < 2 {
+            Block::new(lo, hi, v0.min(v1), v0.max(v1), z0, z1)
+        } else {
+            Block::new(v0.min(v1), v0.max(v1), lo, hi, z0, z1)
+        }
+    }
+
+    fn height(&self, a: f64, f: f64, sill: f64) -> Option<f64> {
+        let (along, across) = if self.side < 2 { (a, f) } else { (f, a) };
+        let u = (across - self.face) * self.out();
+        if u < -EDGE || u > self.end() || (along - self.mid).abs() > self.half + 17.0 {
+            return None;
+        }
+        if u <= PLATFORM {
+            return Some(sill);
+        }
+        Some(sill + (self.g - sill) * (u - PLATFORM) / (self.end() - PLATFORM))
+    }
+}
+
+pub struct HouseWalk {
+    pub spec: HouseSpec,
+    pub cx: f64, // the middle of the footprint in the world, and how far anything of the house reaches from it
+    pub cy: f64,
+    pub reach: f64,
+    pub a0: f64, // the footprint
+    pub a1: f64,
+    pub f0: f64,
+    pub f1: f64,
+    pub storeys: usize,
+    pub floor_y: f64, // the foot of the outer walls, below the ground
+    pub rich: bool,
+    pub walls: Vec<WallRun>,
+    pub cuts: Vec<Cut>,
+    pub stairs: Vec<Flight>,
+    pub solid: Vec<Block>,  // walls with the doorways cut out of them, what is over the doorways, and door leaves standing free
+    pub rails: Vec<WallRun>, // round the stair holes (floor: the storey they stand on)
+    pub floors: Vec<Block>, // what is stood on indoors: z1 the floor, z0 the ceiling below it
+    pub cover: Vec<Block>,  // only the camera minds these: the top ceiling, the roof over the front door, the treads
+    pub steps: Vec<DoorStep>,
+    pub leaves: Vec<WallRun>, // the door leaves, standing open for good (none where doors work)
+    pub doors: Vec<Door>,     // the doors that work (doors.rs; none without Doors::worked)
+    pub pieces: Vec<Block>,   // the furniture that stops a walker
+    pub tris: u32,           // triangles drawn for the inside and the openings
+}
+
+// A house's frame and the world's.
+pub fn to_local(s: &HouseSpec, x: f64, y: f64) -> (f64, f64) {
+    let dx = x - s.lcx;
+    let dy = y - s.lcy;
+    (-s.fy * dx + s.fx * dy, s.fx * dx + s.fy * dy)
+}
+
+pub fn to_world(s: &HouseSpec, a: f64, f: f64) -> (f64, f64) {
+    (s.lcx - s.fy * a + s.fx * f, s.lcy + s.fx * a + s.fy * f)
+}
+
+// The planner's size for a house: modules along the front.
+pub fn modules_for(s: &HouseSpec) -> i32 {
+    if s.storeys == 1 && s.w < 620.0 {
+        2
+    } else {
+        3
+    }
+}
+
+// May the house be walked into at all? Every house of the towns may; one too small for its plan's cells would stay closed.
+pub fn may_open(s: &HouseSpec) -> bool {
+    s.civic != 0 || s.storeys >= 1 && s.storeys <= 3 && s.w / ((12 * modules_for(s)) as f64) >= CELL_MIN && s.d / 24.0 >= CELL_MIN
+}
+
+// The seed of a house's plan: the lot's.
+pub fn house_seed(seed: &Seed, s: &HouseSpec) -> u32 {
+    let mut key = seed.key();
+    key.word("house");
+    key.int(s.lcx.floor() as i64);
+    key.int(s.lcy.floor() as i64);
+    key.hash()
+}
+
+// The one place the planner is asked for a plan.
+pub fn make_plan(seed: &Seed, s: &HouseSpec) -> HousePlan {
+    if s.civic != 0 {
+        return crate::civic::plan(s);
+    }
+    let plan = house_plan(house_seed(seed, s), modules_for(s), s.storeys);
+    let mut door = 0.0;
+    for n in 0..plan.floors[0].openings.len() {
+        let o = plan.floors[0].openings[n];
+        if o.kind == OPEN_FRONT {
+            door = (o.from + o.to) * 0.5 - (plan.cw as f64) * 0.5;
+        }
+    }
+    // the door on the side the closed house has it
+    if door * (s.door() - s.shift) < 0.0 {
+        return plan.mirrored();
+    }
+    plan
+}
+
+// Can the house be built to this plan?
+pub fn fits(s: &HouseSpec, p: &HousePlan) -> bool {
+    p.cw > 0 && p.ch > 0 && s.w / (p.cw as f64) >= CELL_MIN && s.d / (p.ch as f64) >= CELL_MIN && p.floors.len() >= (s.storeys as usize)
+}
+
+// A plan kept while its chunk is near.
+pub struct PlanSlot {
+    pub x: f64, // the lot's origin, which names the house
+    pub y: f64,
+    pub cx: i32, // the chunk it belongs to
+    pub cy: i32,
+    pub plan: HousePlan,
+    pub pieces: Vec<Piece>, // the furniture of the rooms done so far, storey by storey
+    pub floor: usize,       // the next room to furnish; past the last storey when all are done
+    pub room: usize,
+}
+
+impl PlanSlot {
+    pub fn new(seed: &Seed, s: &HouseSpec, cx: i32, cy: i32) -> PlanSlot {
+        PlanSlot { x: s.lcx, y: s.lcy, cx: cx, cy: cy, plan: make_plan(seed, s), pieces: Vec::new(), floor: 0, room: 0 }
+    }
+
+    pub fn ready(&self) -> bool {
+        self.floor >= self.plan.floors.len()
+    }
+
+    // Furnishes one more room.
+    pub fn furnish_next(&mut self, seed: &Seed, s: &HouseSpec) {
+        if self.ready() {
+            return;
+        }
+        if self.room < self.plan.floors[self.floor].rooms.len() {
+            if s.civic != 0 {
+                crate::civic::furnish(s, house_seed(seed, s), self.floor, self.room, &mut self.pieces);
+            } else {
+                furnish_room(&self.plan, s.w, s.d, house_seed(seed, s), self.floor, self.room, &mut self.pieces);
+            }
+            self.room += 1;
+        }
+        if self.room >= self.plan.floors[self.floor].rooms.len() {
+            self.floor += 1;
+            self.room = 0;
+        }
+    }
+}
+
+// The house's slot, whether or not it is ready.
+pub fn find_plan(plans: &Vec<PlanSlot>, s: &HouseSpec) -> Option<usize> {
+    for i in 0..plans.len() {
+        if plans[i].x == s.lcx && plans[i].y == s.lcy {
+            return Some(i);
+        }
+    }
+    None
+}
+
+// Splits the stretch lo..hi by a hole from c0 to c1.
+fn minus(pieces: &mut Vec<(f64, f64)>, c0: f64, c1: f64) {
+    let mut out: Vec<(f64, f64)> = Vec::new();
+    for k in 0..pieces.len() {
+        let (lo, hi) = pieces[k];
+        if c1 <= lo || c0 >= hi {
+            out.push((lo, hi));
+            continue;
+        }
+        if c0 - lo > 0.01 {
+            out.push((lo, c0));
+        }
+        if hi - c1 > 0.01 {
+            out.push((c1, hi));
+        }
+    }
+    *pieces = out;
+}
+
+// Pushes a disc of radius r at (a, f) out of a box's plan. True if it moved.
+fn push_rect(a: &mut f64, f: &mut f64, r: f64, b: &Block) -> bool {
+    let ea = *a - (*a).max(b.a0).min(b.a1);
+    let ef = *f - (*f).max(b.f0).min(b.f1);
+    let d2 = ea * ea + ef * ef;
+    if d2 > 1.0e-12 {
+        if d2 >= r * r {
+            return false;
+        }
+        let d = d2.sqrt();
+        *a += ea / d * (r - d);
+        *f += ef / d * (r - d);
+        return true;
+    }
+    // inside: out through the nearest side, and r beyond it
+    let left = *a - b.a0;
+    let right = b.a1 - *a;
+    let back = *f - b.f0;
+    let front = b.f1 - *f;
+    let m = left.min(right).min(back).min(front);
+    if m == left {
+        *a = b.a0 - r;
+    } else if m == right {
+        *a = b.a1 + r;
+    } else if m == back {
+        *f = b.f0 - r;
+    } else {
+        *f = b.f1 + r;
+    }
+    true
+}
+
+// Where the segment from p to q (a, f, height) first enters the box grown by `g`, as a fraction of it; 2 if it does not.
+fn enter_box(p: [f64; 3], q: [f64; 3], b: &Block, g: f64) -> f64 {
+    let lo = [b.a0 - g, b.f0 - g, b.z0 - g];
+    let hi = [b.a1 + g, b.f1 + g, b.z1 + g];
+    let mut t0 = 0.0f64;
+    let mut t1 = 1.0f64;
+    for k in 0..3 {
+        let d = q[k] - p[k];
+        if d.abs() < 1.0e-9 {
+            if p[k] <= lo[k] || p[k] >= hi[k] {
+                return 2.0;
+            }
+            continue;
+        }
+        let mut u = (lo[k] - p[k]) / d;
+        let mut v = (hi[k] - p[k]) / d;
+        if u > v {
+            let w = u;
+            u = v;
+            v = w;
+        }
+        t0 = t0.max(u);
+        t1 = t1.min(v);
+        if t0 >= t1 {
+            return 2.0;
+        }
+    }
+    t0
+}
+
+impl HouseWalk {
+    // The height of storey k's floor.
+    pub fn floor_z(&self, k: usize) -> f64 {
+        self.spec.base + GROUND_UP + (k as f64) * STOREY
+    }
+
+    pub fn top(&self) -> f64 {
+        self.spec.base + (self.spec.storeys as f64) * STOREY
+    }
+
+    pub fn ceil_z(&self, k: usize) -> f64 {
+        if k + 1 < self.storeys {
+            self.floor_z(k + 1) - SLAB
+        } else {
+            self.top() - 1.0
+        }
+    }
+
+    // The walls of storey k run from here to here.
+    pub fn wall_z0(&self, k: usize) -> f64 {
+        if k == 0 {
+            self.floor_y
+        } else {
+            self.floor_z(k)
+        }
+    }
+
+    pub fn wall_z1(&self, k: usize) -> f64 {
+        if k + 1 < self.storeys {
+            self.floor_z(k + 1)
+        } else {
+            self.top()
+        }
+    }
+
+    // Is there a wall of storey k at a point of the plan (holes not considered)?
+    pub fn wall_at(&self, k: usize, a: f64, f: f64) -> bool {
+        for i in 0..self.walls.len() {
+            if self.walls[i].floor == k && self.walls[i].b.has(a, f) {
+                return true;
+            }
+        }
+        false
+    }
+
+    pub fn inside_footprint(&self, a: f64, f: f64) -> bool {
+        a >= self.a0 && a <= self.a1 && f >= self.f0 && f <= self.f1
+    }
+
+    // Is (x, y, z) indoors?
+    pub fn indoors(&self, x: f64, y: f64, z: f64) -> bool {
+        let (a, f) = to_local(&self.spec, x, y);
+        self.inside_footprint(a, f) && z > self.spec.base && z < self.top()
+    }
+
+    // `floor_y`: the foot of the outer walls. `rich` picks the window's height (the closed house's in the same look). `doors`: whether
+    // they work, and how they were left.
+    pub fn new(ctx: &Ctx, spec: &HouseSpec, plan: &HousePlan, floor_y: f64, rich: bool, doors: &Doors) -> HouseWalk {
+        let a0 = spec.shift - spec.w * 0.5;
+        let a1 = spec.shift + spec.w * 0.5;
+        let f0 = spec.front_b - spec.d;
+        let f1 = spec.front_b;
+        let (cx, cy) = town::house_centre(spec);
+        let reach = (spec.w * spec.w + spec.d * spec.d).sqrt() * 0.5 + 200.0;
+        let mut h = HouseWalk {
+            spec: *spec,
+            cx: cx,
+            cy: cy,
+            reach: reach,
+            a0: a0,
+            a1: a1,
+            f0: f0,
+            f1: f1,
+            storeys: spec.storeys as usize,
+            floor_y: floor_y,
+            rich: rich,
+            walls: Vec::new(),
+            cuts: Vec::new(),
+            stairs: Vec::new(),
+            solid: Vec::new(),
+            rails: Vec::new(),
+            floors: Vec::new(),
+            cover: Vec::new(),
+            steps: Vec::new(),
+            leaves: Vec::new(),
+            doors: Vec::new(),
+            pieces: Vec::new(),
+            tris: 0,
+        };
+        h.add_walls(plan);
+        h.add_cuts(plan, doors.worked);
+        h.add_stairs(plan);
+        h.add_solid();
+        h.add_leaves(doors);
+        h.add_floors();
+        h.add_rails();
+        h.add_steps(ctx);
+        h
+    }
+
+    // The furniture that stops walkers.
+    pub fn add_pieces(&mut self, pieces: &Vec<Piece>) {
+        for n in 0..pieces.len() {
+            let p = &pieces[n];
+            if p.blocks {
+                let b = piece_box(p);
+                let z = self.floor_z(0);
+                self.pieces.push(Block::new(self.a0 + b.x0, self.a0 + b.x1, self.f0 + b.y0, self.f0 + b.y1, z + b.z0, z + b.z1));
+            }
+        }
+    }
+
+    fn cell_a(&self, plan: &HousePlan, i: f64) -> f64 {
+        self.a0 + i * self.spec.w / (plan.cw as f64)
+    }
+
+    fn cell_f(&self, plan: &HousePlan, j: f64) -> f64 {
+        self.f0 + j * self.spec.d / (plan.ch as f64)
+    }
+
+    // The four outer walls (the footprint does not change, whatever the plan lists) and the plan's inner ones, which close the corners
+    // where they meet.
+    fn add_walls(&mut self, plan: &HousePlan) {
+        for k in 0..self.storeys {
+            let z0 = self.wall_z0(k);
+            let z1 = self.wall_z1(k);
+            let (a0, a1, f0, f1) = (self.a0, self.a1, self.f0, self.f1);
+            self.walls.push(WallRun { floor: k, along_i: true, b: Block::new(a0, a1, f0, f0 + OUTER_T, z0, z1) });
+            self.walls.push(WallRun { floor: k, along_i: true, b: Block::new(a0, a1, f1 - OUTER_T, f1, z0, z1) });
+            self.walls.push(WallRun { floor: k, along_i: false, b: Block::new(a0, a0 + OUTER_T, f0 + OUTER_T, f1 - OUTER_T, z0, z1) });
+            self.walls.push(WallRun { floor: k, along_i: false, b: Block::new(a1 - OUTER_T, a1, f0 + OUTER_T, f1 - OUTER_T, z0, z1) });
+            let list = &plan.floors[k].walls;
+            for n in 0..list.len() {
+                let w = list[n];
+                let end = if w.along_i { plan.ch } else { plan.cw } as f64;
+                if w.outer || w.at <= 0.01 || w.at >= end - 0.01 {
+                    continue;
+                }
+                let ht = INNER_T * 0.5;
+                let b = if w.along_i {
+                    let f = self.cell_f(plan, w.at);
+                    let lo = (self.cell_a(plan, w.from) - ht).max(a0 + OUTER_T);
+                    let hi = (self.cell_a(plan, w.to) + ht).min(a1 - OUTER_T);
+                    Block::new(lo, hi, f - ht, f + ht, z0, z1)
+                } else {
+                    let a = self.cell_a(plan, w.at);
+                    let lo = (self.cell_f(plan, w.from) - ht).max(f0 + OUTER_T);
+                    let hi = (self.cell_f(plan, w.to) + ht).min(f1 - OUTER_T);
+                    Block::new(a - ht, a + ht, lo, hi, z0, z1)
+                };
+                self.walls.push(WallRun { floor: k, along_i: w.along_i, b: b });
+            }
+        }
+    }
+
+    // The stretch of a wall line around `mid` that no crossing wall interrupts: between the faces of the walls on either side of it.
+    fn clear_span(&self, k: usize, along_i: bool, t0: f64, t1: f64, mid: f64) -> (f64, f64) {
+        let mut lo = if along_i { self.a0 + OUTER_T } else { self.f0 + OUTER_T };
+        let mut hi = if along_i { self.a1 - OUTER_T } else { self.f1 - OUTER_T };
+        for i in 0..self.walls.len() {
+            let w = self.walls[i];
+            if w.floor != k || w.along_i == along_i {
+                continue;
+            }
+            let (u0, u1, v0, v1) = if along_i { (w.b.a0, w.b.a1, w.b.f0, w.b.f1) } else { (w.b.f0, w.b.f1, w.b.a0, w.b.a1) };
+            if v1 < t0 - 0.01 || v0 > t1 + 0.01 {
+                continue; // it does not reach the line
+            }
+            let u = (u0 + u1) * 0.5;
+            if u < mid {
+                lo = lo.max(u1);
+            } else {
+                hi = hi.min(u0);
+            }
+        }
+        (lo, hi)
+    }
+
+    // The plan's openings as holes: doors at least DOOR_MIN wide, widened about their middle but kept between the crossing walls.
+    // A front door that works (`worked`) is one leaf wide.
+    fn add_cuts(&mut self, plan: &HousePlan, worked: bool) {
+        for k in 0..self.storeys {
+            let list = &plan.floors[k].openings;
+            for n in 0..list.len() {
+                let o = list[n];
+                let end = if o.along_i { plan.ch } else { plan.cw } as f64;
+                let mut side = -1;
+                if o.at <= 0.01 {
+                    side = if o.along_i { 0 } else { 2 };
+                } else if o.at >= end - 0.01 {
+                    side = if o.along_i { 1 } else { 3 };
+                }
+                // an outer door upstairs would be a drop: a window there
+                let door = o.kind != OPEN_WINDOW && (side < 0 || k == 0);
+                let line = if o.along_i { self.cell_f(plan, o.at) } else { self.cell_a(plan, o.at) };
+                let (t0, t1) = if side == 0 || side == 2 {
+                    (line, line + OUTER_T)
+                } else if side == 1 || side == 3 {
+                    (line - OUTER_T, line)
+                } else {
+                    (line - INNER_T * 0.5, line + INNER_T * 0.5)
+                };
+                let mut lo = if o.along_i { self.cell_a(plan, o.from) } else { self.cell_f(plan, o.from) };
+                let mut hi = if o.along_i { self.cell_a(plan, o.to) } else { self.cell_f(plan, o.to) };
+                let mid = (lo + hi) * 0.5;
+                if door && hi - lo < DOOR_MIN {
+                    lo = mid - DOOR_MIN * 0.5;
+                    hi = mid + DOOR_MIN * 0.5;
+                }
+                if worked && door && o.kind == OPEN_FRONT {
+                    lo = mid - FRONT_HALF;
+                    hi = mid + FRONT_HALF;
+                }
+                let (left, right) = self.clear_span(k, o.along_i, t0, t1, mid);
+                if lo < left {
+                    hi += left - lo;
+                    lo = left;
+                }
+                if hi > right {
+                    lo -= hi - right;
+                    hi = right;
+                }
+                lo = lo.max(left);
+                if hi - lo < 4.0 {
+                    continue;
+                }
+                let z0;
+                let z1;
+                if door {
+                    z0 = self.floor_z(k);
+                    z1 = (z0 + DOOR_H).min(self.ceil_z(k) - 3.0);
+                } else {
+                    // the closed house's window heights in the same look
+                    z0 = self.spec.base + (k as f64) * STOREY + if self.rich { 44.0 } else { 40.0 };
+                    z1 = (z0 + if self.rich { 38.0 } else { 34.0 }).min(self.ceil_z(k) - 3.0);
+                }
+                self.cuts.push(Cut { floor: k, door: door, front: door && o.kind == OPEN_FRONT, along_i: o.along_i, lo: lo, hi: hi, t0: t0, t1: t1, z0: z0, z1: z1, side: side });
+            }
+        }
+    }
+
+    // How far a stair's edge has to come in because a wall of the storey or of the one above stands along it. `along_a`: the edge runs
+    // along `a` (at f = v); `dir`: which way is into the rectangle.
+    fn inset(&self, k: usize, along_a: bool, v: f64, u0: f64, u1: f64, dir: f64) -> f64 {
+        let mut in_by = 0.0f64;
+        for i in 0..self.walls.len() {
+            let w = self.walls[i];
+            if (w.floor != k && w.floor != k + 1) || w.along_i != along_a {
+                continue;
+            }
+            let (p0, p1, q0, q1) = if along_a { (w.b.a0, w.b.a1, w.b.f0, w.b.f1) } else { (w.b.f0, w.b.f1, w.b.a0, w.b.a1) };
+            if v < q0 - 0.5 || v > q1 + 0.5 || p1.min(u1) - p0.max(u0) < 8.0 {
+                continue;
+            }
+            let face = if dir > 0.0 { q1 } else { q0 };
+            in_by = in_by.max((face - v) * dir);
+        }
+        in_by
+    }
+
+    // Does a flight of storey k stand over or under `b`? (In a fire lookout they take turns from side to side, elsewhere it does.)
+    fn flight_at(&self, k: usize, b: &Block) -> bool {
+        for n in 0..self.stairs.len() {
+            let s = &self.stairs[n];
+            if s.floor == k && s.b.a0 < b.a1 && b.a0 < s.b.a1 && s.b.f0 < b.f1 && b.f0 < s.b.f1 {
+                return true;
+            }
+        }
+        false
+    }
+
+    fn add_stairs(&mut self, plan: &HousePlan) {
+        for k in 0..self.storeys - 1 {
+            let list = &plan.floors[k].stairs;
+            for n in 0..list.len() {
+                let s = list[n];
+                let mut a0 = self.cell_a(plan, s.rect[0]);
+                let mut f0 = self.cell_f(plan, s.rect[1]);
+                let mut a1 = self.cell_a(plan, s.rect[2]);
+                let mut f1 = self.cell_f(plan, s.rect[3]);
+                // the flights of a house are one above the other: all come in by as much, so that each fills the hole of the one below
+                let (mut ia0, mut ia1, mut if0, mut if1) = (0.0f64, 0.0f64, 0.0f64, 0.0f64);
+                for m in 0..self.storeys - 1 {
+                    ia0 = ia0.max(self.inset(m, false, a0, f0, f1, 1.0));
+                    ia1 = ia1.max(self.inset(m, false, a1, f0, f1, -1.0));
+                    if0 = if0.max(self.inset(m, true, f0, a0, a1, 1.0));
+                    if1 = if1.max(self.inset(m, true, f1, a0, a1, -1.0));
+                }
+                a0 += ia0;
+                a1 -= ia1;
+                f0 += if0;
+                f1 -= if1;
+                if a1 - a0 < 20.0 || f1 - f0 < 20.0 {
+                    continue;
+                }
+                let b = Block::new(a0, a1, f0, f1, self.floor_z(k), self.floor_z(k + 1));
+                let hung = k > 0 && self.flight_at(k - 1, &b);
+                self.stairs.push(Flight { floor: k, b: b, up: s.up, hung: hung });
+            }
+        }
+    }
+
+    // What stops a walker: every wall less its doorways, and what is over each doorway.
+    fn add_solid(&mut self) {
+        for i in 0..self.walls.len() {
+            let w = self.walls[i];
+            let mut pieces: Vec<(f64, f64)> = Vec::new();
+            pieces.push(if w.along_i { (w.b.a0, w.b.a1) } else { (w.b.f0, w.b.f1) });
+            for n in 0..self.cuts.len() {
+                let c = self.cuts[n];
+                let (q0, q1) = if w.along_i { (w.b.f0, w.b.f1) } else { (w.b.a0, w.b.a1) };
+                if c.door && c.floor == w.floor && c.along_i == w.along_i && c.t1.min(q1) - c.t0.max(q0) > 0.5 {
+                    minus(&mut pieces, c.lo, c.hi);
+                }
+            }
+            for n in 0..pieces.len() {
+                let (lo, hi) = pieces[n];
+                let b = if w.along_i { Block::new(lo, hi, w.b.f0, w.b.f1, w.b.z0, w.b.z1) } else { Block::new(w.b.a0, w.b.a1, lo, hi, w.b.z0, w.b.z1) };
+                self.solid.push(b);
+            }
+        }
+        for n in 0..self.cuts.len() {
+            let c = self.cuts[n];
+            if !c.door {
+                continue;
+            }
+            let z1 = self.wall_z1(c.floor);
+            let b = if c.along_i { Block::new(c.lo, c.hi, c.t0, c.t1, c.z1, z1) } else { Block::new(c.t0, c.t1, c.lo, c.hi, c.z1, z1) };
+            self.solid.push(b);
+            // under the doorway of the ground floor the wall goes on into the ground
+            if c.floor == 0 {
+                let b = if c.along_i { Block::new(c.lo, c.hi, c.t0, c.t1, self.floor_y, c.z0) } else { Block::new(c.t0, c.t1, c.lo, c.hi, self.floor_y, c.z0) };
+                self.solid.push(b);
+            }
+        }
+    }
+
+    // Is there room for a door leaf lying along the wall face `v` (towards `dir`) from u0 to u1?
+    fn face_free(&self, c: &Cut, v: f64, dir: f64, u0: f64, u1: f64) -> bool {
+        let lo = if c.along_i { self.a0 + OUTER_T } else { self.f0 + OUTER_T };
+        let hi = if c.along_i { self.a1 - OUTER_T } else { self.f1 - OUTER_T };
+        if u0 < lo || u1 > hi {
+            return false;
+        }
+        for k in 0..5 {
+            let u = u0 + (u1 - u0) * (k as f64) / 4.0;
+            let w = v + dir * 2.0;
+            let (a, f) = if c.along_i { (u, w) } else { (w, u) };
+            if self.wall_at(c.floor, a, f) {
+                return false;
+            }
+        }
+        for n in 0..self.cuts.len() {
+            let o = self.cuts[n];
+            if o.floor == c.floor && o.along_i == c.along_i && o.t1.min(c.t1) - o.t0.max(c.t0) > 0.5 && o.hi.min(u1) - o.lo.max(u0) > 0.5 {
+                return false;
+            }
+        }
+        true
+    }
+
+    // The face of a crossing wall just beside the jamb at `u` (on the side `side` of it) that reaches `len` into the room: the leaf
+    // can lie along it.
+    fn beside(&self, c: &Cut, v: f64, dir: f64, u: f64, side: f64, len: f64) -> Option<f64> {
+        for i in 0..self.walls.len() {
+            let w = self.walls[i];
+            if w.floor != c.floor || w.along_i == c.along_i {
+                continue;
+            }
+            let (p0, p1, q0, q1) = if c.along_i { (w.b.f0, w.b.f1, w.b.a0, w.b.a1) } else { (w.b.a0, w.b.a1, w.b.f0, w.b.f1) };
+            let face = if side < 0.0 { q1 } else { q0 };
+            let gap = (face - u) * side;
+            let far = v + dir * len;
+            if gap >= -0.01 && gap <= 8.0 && p0 <= v.min(far) + 1.0 && p1 >= v.max(far) - 1.0 {
+                return Some(face);
+            }
+        }
+        None
+    }
+
+    fn leaf_block(c: &Cut, u0: f64, u1: f64, v0: f64, v1: f64, z0: f64, z1: f64) -> Block {
+        if c.along_i {
+            Block::new(u0.min(u1), u0.max(u1), v0.min(v1), v0.max(v1), z0, z1)
+        } else {
+            Block::new(v0.min(v1), v0.max(v1), u0.min(u1), u0.max(u1), z0, z1)
+        }
+    }
+
+    // Is a leaf standing free from the jamb clear of walls and stairs?
+    fn leaf_clear(&self, c: &Cut, b: &Block) -> bool {
+        let am = (b.a0 + b.a1) * 0.5;
+        let fm = (b.f0 + b.f1) * 0.5;
+        for k in 1..5 {
+            let t = (k as f64) / 4.0;
+            let (a, f) = if c.along_i { (am, b.f0 + (b.f1 - b.f0) * t) } else { (b.a0 + (b.a1 - b.a0) * t, fm) };
+            if !self.inside_footprint(a, f) {
+                return false;
+            }
+            for n in 0..self.stairs.len() {
+                if self.stairs[n].floor == c.floor && self.stairs[n].b.has(a, f) {
+                    return false;
+                }
+            }
+        }
+        let (a, f) = if c.along_i { (am, (b.f0 + b.f1) * 0.5) } else { ((b.a0 + b.a1) * 0.5, fm) };
+        !self.wall_at(c.floor, a, f)
+    }
+
+    // Is there a way past the end of a leaf that stands `dir` out into the room: neither the stair nor a wall within PAST of it?
+    fn way_past(&self, c: &Cut, b: &Block, dir: f64) -> bool {
+        const PAST: f64 = 40.0;
+        let (a0, a1, f0, f1) = if c.along_i {
+            if dir > 0.0 { (b.a0, b.a1, b.f1, b.f1 + PAST) } else { (b.a0, b.a1, b.f0 - PAST, b.f0) }
+        } else if dir > 0.0 {
+            (b.a1, b.a1 + PAST, b.f0, b.f1)
+        } else {
+            (b.a0 - PAST, b.a0, b.f0, b.f1)
+        };
+        for n in 0..self.stairs.len() {
+            let s = self.stairs[n];
+            // past its foot is past it too: a body beside the leaf is as wide as the way
+            let (ga, gf) = if c.along_i { (PAST, 0.0) } else { (0.0, PAST) };
+            if s.floor == c.floor && a0 - ga < s.b.a1 && s.b.a0 < a1 + ga && f0 - gf < s.b.f1 && s.b.f0 < f1 + gf {
+                return false;
+            }
+        }
+        for n in 0..self.walls.len() {
+            let w = self.walls[n];
+            if w.floor == c.floor && a0 < w.b.a1 && w.b.a0 < a1 && f0 < w.b.f1 && w.b.f0 < f1 {
+                return false;
+            }
+        }
+        true
+    }
+
+    // Does a leaf standing there keep a walker out of another doorway?
+    fn before_door(&self, cut: usize, b: &Block) -> bool {
+        const FRONT: f64 = 28.0; // a walker's width before the wall
+        for n in 0..self.cuts.len() {
+            let o = self.cuts[n];
+            if n == cut || !o.door || o.floor != self.cuts[cut].floor {
+                continue;
+            }
+            let z = if o.along_i { Block::new(o.lo, o.hi, o.t0 - FRONT, o.t1 + FRONT, o.z0, o.z1) } else { Block::new(o.t0 - FRONT, o.t1 + FRONT, o.lo, o.hi, o.z0, o.z1) };
+            if b.a0 < z.a1 && z.a0 < b.a1 && b.f0 < z.f1 && z.f0 < b.f1 {
+                return true;
+            }
+        }
+        false
+    }
+
+    // Every door's leaf stands open where it is least in the way: flat against the wall it hangs in, or along a wall beside the jamb.
+    // An outer door's leaf stands straight into the room where neither fits, and walkers go round it, but never before another doorway or so
+    // that nobody gets past its end: a shallow house whose wide front door has no other place shows none. Where doors work
+    // that is where a leaf goes when it is opened, and one between rooms may stand into a room too (nobody has to go round that one).
+    fn add_leaves(&mut self, doors: &Doors) {
+        for n in 0..self.cuts.len() {
+            let c = self.cuts[n];
+            if !c.door {
+                continue;
+            }
+            let len = c.hi - c.lo - 2.0;
+            let z0 = c.z0 + 0.5;
+            let z1 = c.z1 - 1.0;
+            let mut done = false;
+            // an outer door swings in; an inner one either way
+            let dirs: [f64; 2] = if c.side == 0 || c.side == 2 {
+                [1.0, 1.0]
+            } else if c.side == 1 || c.side == 3 {
+                [-1.0, -1.0]
+            } else {
+                [1.0, -1.0]
+            };
+            let outer = c.side >= 0;
+            for pass in 0..3 {
+                // inner doors: flat, then beside; outer: beside, then free, then flat
+                let way = if outer { if pass == 0 { 1 } else if pass == 1 { 2 } else { 0 } } else { pass };
+                if done || (!outer && way == 2 && !doors.worked) {
+                    continue;
+                }
+                for k in 0..4 {
+                    if done {
+                        break;
+                    }
+                    let dir = dirs[k / 2];
+                    let side = if k % 2 == 0 { -1.0 } else { 1.0 }; // the jamb at lo, at hi
+                    let jamb = if side < 0.0 { c.lo } else { c.hi };
+                    let v = if dir > 0.0 { c.t1 } else { c.t0 };
+                    let mut block = None;
+                    let mut free = false;
+                    if way == 0 {
+                        let far = jamb + side * len;
+                        if self.face_free(&c, v, dir, jamb.min(far), jamb.max(far)) {
+                            block = Some(HouseWalk::leaf_block(&c, jamb, far, v + dir * 0.5, v + dir * 3.5, z0, z1));
+                        }
+                    } else if way == 1 {
+                        if let Some(face) = self.beside(&c, v, dir, jamb, side, len) {
+                            block = Some(HouseWalk::leaf_block(&c, face - side * 0.5, face - side * 3.5, v, v + dir * len, z0, z1));
+                        }
+                    } else {
+                        let b = HouseWalk::leaf_block(&c, jamb, jamb + side * 3.0, v, v + dir * len, z0, z1);
+                        if self.leaf_clear(&c, &b) {
+                            block = Some(b);
+                            free = true;
+                        }
+                    }
+                    if let Some(b) = block {
+                        if outer && (self.before_door(n, &b) || (free && !self.way_past(&c, &b, dir))) {
+                            continue;
+                        }
+                        if doors.worked {
+                            self.hang(doors, n, side, dir, way == 0, b, free && outer);
+                            done = true;
+                            continue;
+                        }
+                        self.leaves.push(WallRun { floor: c.floor, along_i: if way == 0 { c.along_i } else { !c.along_i }, b: b });
+                        if free {
+                            self.solid.push(b);
+                        }
+                        done = true;
+                    }
+                }
+            }
+            if doors.worked && !done {
+                // nowhere to go: straight into the room, through whatever is there
+                let v = if dirs[0] > 0.0 { c.t1 } else { c.t0 };
+                let b = HouseWalk::leaf_block(&c, c.lo, c.lo + 3.0, v, v + dirs[0] * len, z0, z1);
+                self.hang(doors, n, -1.0, dirs[0], false, b, false);
+            }
+        }
+    }
+
+    // Hangs a door that works in hole `cut`, as it was left.
+    fn hang(&mut self, doors: &Doors, cut: usize, side: f64, dir: f64, flat: bool, rest: Block, in_way: bool) {
+        let mut d = Door { cut: cut, side: side, dir: dir, flat: flat, rest: rest, in_way: in_way, open: false, hp: doors.full, swing: 0.0, jolt: 0.0, lit: [false, false] };
+        if let Some(i) = doors.find(&self.spec, self.doors.len()) {
+            d.open = doors.list[i].open;
+            d.hp = doors.list[i].hp;
+            d.swing = if d.open { 1.0 } else { 0.0 };
+        }
+        self.doors.push(d);
+    }
+
+    // The floors: the ground floor whole, the one above less the stair holes.
+    fn add_floors(&mut self) {
+        let whole = Block::new(self.a0, self.a1, self.f0, self.f1, self.floor_y, self.floor_z(0));
+        self.floors.push(whole);
+        for k in 1..self.storeys {
+            let mut rects: Vec<Block> = Vec::new();
+            rects.push(Block::new(self.a0, self.a1, self.f0, self.f1, self.ceil_z(k - 1), self.floor_z(k)));
+            for n in 0..self.stairs.len() {
+                if self.stairs[n].floor + 1 != k {
+                    continue;
+                }
+                let h = self.stairs[n].b;
+                let mut out: Vec<Block> = Vec::new();
+                for q in 0..rects.len() {
+                    let r = rects[q];
+                    if h.a1 <= r.a0 || h.a0 >= r.a1 || h.f1 <= r.f0 || h.f0 >= r.f1 {
+                        out.push(r);
+                        continue;
+                    }
+                    if h.a0 - r.a0 > 0.01 {
+                        out.push(Block::new(r.a0, h.a0, r.f0, r.f1, r.z0, r.z1));
+                    }
+                    if r.a1 - h.a1 > 0.01 {
+                        out.push(Block::new(h.a1, r.a1, r.f0, r.f1, r.z0, r.z1));
+                    }
+                    let lo = h.a0.max(r.a0);
+                    let hi = h.a1.min(r.a1);
+                    if h.f0 - r.f0 > 0.01 {
+                        out.push(Block::new(lo, hi, r.f0, h.f0, r.z0, r.z1));
+                    }
+                    if r.f1 - h.f1 > 0.01 {
+                        out.push(Block::new(lo, hi, h.f1, r.f1, r.z0, r.z1));
+                    }
+                }
+                rects = out;
+            }
+            for q in 0..rects.len() {
+                self.floors.push(rects[q]);
+            }
+        }
+        let top = self.ceil_z(self.storeys - 1);
+        self.cover.push(Block::new(self.a0, self.a1, self.f0, self.f1, top, self.top() + 2.0));
+        for n in 0..self.stairs.len() {
+            for t in 0..TREADS {
+                self.cover.push(self.stairs[n].tread(t));
+            }
+        }
+    }
+
+    // A rail round each stair hole, on every side but the one the stair arrives at, the one the next flight up starts from and those where
+    // a wall stands.
+    fn add_rails(&mut self) {
+        for n in 0..self.stairs.len() {
+            let s = self.stairs[n];
+            let k = s.floor + 1;
+            let h = s.b;
+            let z0 = self.floor_z(k);
+            let z1 = z0 + RAIL_H;
+            let goes_on = self.flight_at(k, &h); // the next flight starts at this hole's foot edge
+            // edge 0: f = h.f0, 1: a = h.a1, 2: f = h.f1, 3: a = h.a0; the stair's head is at edge `up`
+            for e in 0..4 {
+                if e == s.up as usize || (e == ((s.up + 2) % 4) as usize && goes_on) {
+                    continue;
+                }
+                let (am, fm) = if e == 0 {
+                    ((h.a0 + h.a1) * 0.5, h.f0 - 2.0)
+                } else if e == 1 {
+                    (h.a1 + 2.0, (h.f0 + h.f1) * 0.5)
+                } else if e == 2 {
+                    ((h.a0 + h.a1) * 0.5, h.f1 + 2.0)
+                } else {
+                    (h.a0 - 2.0, (h.f0 + h.f1) * 0.5)
+                };
+                if !self.inside_footprint(am, fm) || self.wall_at(k, am, fm) {
+                    continue;
+                }
+                let b = if e == 0 {
+                    Block::new(h.a0 - 4.0, h.a1 + 4.0, h.f0 - 4.0, h.f0, z0, z1)
+                } else if e == 1 {
+                    Block::new(h.a1, h.a1 + 4.0, h.f0, h.f1, z0, z1)
+                } else if e == 2 {
+                    Block::new(h.a0 - 4.0, h.a1 + 4.0, h.f1, h.f1 + 4.0, z0, z1)
+                } else {
+                    Block::new(h.a0 - 4.0, h.a0, h.f0, h.f1, z0, z1)
+                };
+                self.rails.push(WallRun { floor: k, along_i: e == 0 || e == 2, b: b });
+            }
+        }
+    }
+
+    // The steps outside the outer doors, and the little roof over the front one (the closed house's, in the richer look).
+    fn add_steps(&mut self, ctx: &Ctx) {
+        let sill = self.floor_z(0);
+        for n in 0..self.cuts.len() {
+            let c = self.cuts[n];
+            if !c.door || c.side < 0 {
+                continue;
+            }
+            let face = if c.side == 0 { self.f0 } else if c.side == 1 { self.f1 } else if c.side == 2 { self.a0 } else { self.a1 };
+            let mut s = DoorStep { side: c.side, mid: (c.lo + c.hi) * 0.5, half: (c.hi - c.lo) * 0.5, face: face, g: 0.0, n: 0 };
+            let v = face + s.out() * 40.0;
+            let (x, y) = if c.side < 2 { to_world(&self.spec, s.mid, v) } else { to_world(&self.spec, v, s.mid) };
+            s.g = ctx.ground(x, y).min(sill);
+            let drop = sill - s.g;
+            let mut k = (drop / 9.0).ceil() as i32 - 1;
+            k = k.max(0).min(8);
+            s.n = k as usize;
+            self.steps.push(s);
+            if c.front && self.rich {
+                let porch = s.slab(0.0, 40.0, 25.0, sill + 82.0, sill + 88.0);
+                self.cover.push(porch);
+            }
+        }
+    }
+
+    // Pushes a walker (a disc of radius r at (x, y), feet at z) out of this house's walls, rails and the high part of its stairs.
+    pub fn push(&self, x: &mut f64, y: &mut f64, r: f64, z: f64) -> bool {
+        let dx = *x - self.cx;
+        let dy = *y - self.cy;
+        if dx * dx + dy * dy > (self.reach + r) * (self.reach + r) {
+            return false;
+        }
+        let (mut a, mut f) = to_local(&self.spec, *x, *y);
+        let mut moved = false;
+        for i in 0..self.pieces.len() {
+            let b = self.pieces[i];
+            // furniture is never stepped onto, however low; walls come after it, so that a crowd is not pushed off a table into one
+            if z + HEAD > b.z0 && z < b.z1 - 1.0 && push_rect(&mut a, &mut f, r, &b) {
+                moved = true;
+            }
+        }
+        for i in 0..self.solid.len() {
+            let b = self.solid[i];
+            if z + HEAD > b.z0 && z + STEP_UP < b.z1 && push_rect(&mut a, &mut f, r, &b) {
+                moved = true;
+            }
+        }
+        for i in 0..self.doors.len() {
+            if let Some(b) = self.door_block(i) {
+                if z + HEAD > b.z0 && z + STEP_UP < b.z1 && push_rect(&mut a, &mut f, r, &b) {
+                    moved = true;
+                }
+            }
+        }
+        for i in 0..self.rails.len() {
+            let b = self.rails[i].b;
+            if z + HEAD > b.z0 && z + STEP_UP < b.z1 && push_rect(&mut a, &mut f, r, &b) {
+                moved = true;
+            }
+        }
+        for i in 0..self.stairs.len() {
+            let s = self.stairs[i];
+            // solid where it is too high to step onto, from the side and from behind; one walks under a hung one, up the flight below it
+            let (na, nf) = (a.max(s.b.a0).min(s.b.a1), f.max(s.b.f0).min(s.b.f1));
+            if z + HEAD > s.underside(na, nf) && s.height(na, nf) > z + STEP_UP && push_rect(&mut a, &mut f, r, &s.b) {
+                moved = true;
+            }
+        }
+        if moved {
+            let p = to_world(&self.spec, a, f);
+            *x = p.0;
+            *y = p.1;
+        }
+        moved
+    }
+
+    // The highest floor, stair or doorstep of this house at (x, y) that is not more than a step above z, and whether (x, y) is inside
+    // the footprint.
+    pub fn surface(&self, x: f64, y: f64, z: f64) -> Option<(f64, bool)> {
+        let dx = x - self.cx;
+        let dy = y - self.cy;
+        if dx * dx + dy * dy > self.reach * self.reach {
+            return None;
+        }
+        let (a, f) = to_local(&self.spec, x, y);
+        let mut best: Option<f64> = None;
+        let lim = z + STEP_UP;
+        for i in 0..self.floors.len() {
+            let b = self.floors[i];
+            if b.has(a, f) && b.z1 <= lim && (best.is_none() || b.z1 > best.unwrap_or(0.0)) {
+                best = Some(b.z1);
+            }
+        }
+        for i in 0..self.stairs.len() {
+            let s = self.stairs[i];
+            if s.b.has(a, f) {
+                let h = s.height(a, f);
+                if h <= lim && (best.is_none() || h > best.unwrap_or(0.0)) {
+                    best = Some(h);
+                }
+            }
+        }
+        for i in 0..self.steps.len() {
+            if let Some(h) = self.steps[i].height(a, f, self.floor_z(0)) {
+                if h <= lim && (best.is_none() || h > best.unwrap_or(0.0)) {
+                    best = Some(h);
+                }
+            }
+        }
+        match best {
+            Some(h) => Some((h, self.inside_footprint(a, f))),
+            None => None,
+        }
+    }
+
+    // As `enter`, for the outer doorways only, shut behind a figure that has gone well into the house (p is the point above it): the
+    // camera may follow it through a door, but does not stay out looking in.
+    pub fn enter_doors(&self, p: [f64; 3], q: [f64; 3]) -> f64 {
+        let (pa, pf) = to_local(&self.spec, p[0], p[1]);
+        if !self.inside_footprint(pa, pf) || p[2] <= self.spec.base || p[2] >= self.top() {
+            return 1.0;
+        }
+        let (qa, qf) = to_local(&self.spec, q[0], q[1]);
+        let mut best = 1.0f64;
+        for n in 0..self.cuts.len() {
+            let c = self.cuts[n];
+            if !c.door || c.side < 0 {
+                continue;
+            }
+            let depth = if c.side == 0 {
+                pf - c.t1
+            } else if c.side == 1 {
+                c.t0 - pf
+            } else if c.side == 2 {
+                pa - c.t1
+            } else {
+                c.t0 - pa
+            };
+            if depth < FOLLOW_IN {
+                continue;
+            }
+            let b = if c.along_i { Block::new(c.lo, c.hi, c.t0, c.t1, c.z0, c.z1) } else { Block::new(c.t0, c.t1, c.lo, c.hi, c.z0, c.z1) };
+            let t = enter_box([pa, pf, p[2]], [qa, qf, q[2]], &b, 0.5);
+            if t > 0.0 {
+                best = best.min(t);
+            }
+        }
+        best
+    }
+
+    // How far the camera may go from p towards q (x, y, height) before it comes within `grow` of a wall, floor or ceiling: a fraction
+    // of the way, 1 if nothing is there.
+    pub fn enter(&self, p: [f64; 3], q: [f64; 3], grow: f64) -> f64 {
+        let dx = p[0] - self.cx;
+        let dy = p[1] - self.cy;
+        let len = (q[0] - p[0]).abs() + (q[1] - p[1]).abs();
+        if dx * dx + dy * dy > (self.reach + len + grow) * (self.reach + len + grow) {
+            return 1.0;
+        }
+        let (pa, pf) = to_local(&self.spec, p[0], p[1]);
+        let (qa, qf) = to_local(&self.spec, q[0], q[1]);
+        let from = [pa, pf, p[2]];
+        let to = [qa, qf, q[2]];
+        let mut best = 1.0f64;
+        let n0 = self.solid.len();
+        let n1 = n0 + self.floors.len();
+        let n2 = n1 + self.cover.len();
+        let n3 = n2 + self.doors.len();
+        for i in 0..n3 {
+            let b = if i < n0 {
+                self.solid[i]
+            } else if i < n1 {
+                self.floors[i - n0]
+            } else if i < n2 {
+                self.cover[i - n1]
+            } else {
+                match self.door_block(i - n2) {
+                    Some(b) => b,
+                    None => continue,
+                }
+            };
+            let mut t = enter_box(from, to, &b, grow);
+            if t <= 0.0 {
+                // already within `grow` of it (the figure brushing a wall): only the box itself counts
+                t = enter_box(from, to, &b, 0.5);
+                if t <= 0.0 {
+                    continue;
+                }
+            }
+            best = best.min(t);
+        }
+        best
+    }
+
+    // Where a line of sight from p to q (world game units: x, y, height) is stopped by the house, as a fraction of the way; 1.0 if
+    // nothing of it is in the way. Walls stop it except through their doorways and window holes; floors and the top ceiling stop it
+    // too, and so do shut doors. Furniture, rails, stairs and open door leaves do not.
+    pub fn sight(&self, p: [f64; 3], q: [f64; 3]) -> f64 {
+        let mut best = self.sight_walls(p, q);
+        if self.doors.is_empty() || (best >= 1.0 && !self.crosses(p, q)) {
+            return best;
+        }
+        let (pa, pf) = to_local(&self.spec, p[0], p[1]);
+        let (qa, qf) = to_local(&self.spec, q[0], q[1]);
+        for n in 0..self.doors.len() {
+            if let Some(b) = self.shut_block(n) {
+                best = best.min(enter_box([pa, pf, p[2]], [qa, qf, q[2]], &b, 0.0));
+            }
+        }
+        best
+    }
+
+    // May the line from p to q touch this house at all?
+    fn crosses(&self, p: [f64; 3], q: [f64; 3]) -> bool {
+        let dx = p[0] - self.cx;
+        let dy = p[1] - self.cy;
+        let len = (q[0] - p[0]).abs() + (q[1] - p[1]).abs();
+        dx * dx + dy * dy <= (self.reach + len) * (self.reach + len)
+    }
+
+    // The same as if every door stood open: what a way through the house is found by.
+    pub fn sight_walls(&self, p: [f64; 3], q: [f64; 3]) -> f64 {
+        let dx = p[0] - self.cx;
+        let dy = p[1] - self.cy;
+        let len = (q[0] - p[0]).abs() + (q[1] - p[1]).abs();
+        if dx * dx + dy * dy > (self.reach + len) * (self.reach + len) {
+            return 1.0;
+        }
+        let (pa, pf) = to_local(&self.spec, p[0], p[1]);
+        let (qa, qf) = to_local(&self.spec, q[0], q[1]);
+        let from = [pa, pf, p[2]];
+        let to = [qa, qf, q[2]];
+        let mut best = 1.0f64;
+        for i in 0..self.walls.len() {
+            let w = self.walls[i];
+            // in at ta, out at tb
+            let ta = enter_box(from, to, &w.b, 0.0);
+            if ta >= best {
+                continue;
+            }
+            let tb = 1.0 - enter_box(to, from, &w.b, 0.0);
+            let mut through = false;
+            for n in 0..self.cuts.len() {
+                let c = self.cuts[n];
+                if c.floor != w.floor || c.along_i != w.along_i {
+                    continue;
+                }
+                let (q0, q1) = if w.along_i { (w.b.f0, w.b.f1) } else { (w.b.a0, w.b.a1) };
+                if c.t1.min(q1) - c.t0.max(q0) <= 0.5 {
+                    continue;
+                }
+                // a hole lets the line through if it is inside the hole where it enters the wall and where it leaves it
+                let k = if w.along_i { 0 } else { 1 };
+                let mut inside = true;
+                for t in [ta, tb] {
+                    let u = from[k] + (to[k] - from[k]) * t;
+                    let z = from[2] + (to[2] - from[2]) * t;
+                    if u < c.lo || u > c.hi || z < c.z0 || z > c.z1 {
+                        inside = false;
+                    }
+                }
+                if inside {
+                    through = true;
+                    break;
+                }
+            }
+            if !through {
+                best = ta;
+            }
+        }
+        let floors = self.floors.len();
+        let top = if self.cover.is_empty() { 0 } else { 1 };
+        for i in 0..floors + top {
+            let b = if i < floors { self.floors[i] } else { self.cover[0] };
+            best = best.min(enter_box(from, to, &b, 0.0));
+        }
+        best
+    }
+}

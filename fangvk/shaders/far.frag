@@ -17,6 +17,8 @@
 //   v[13] the pale rim of the water rgb (v[10] is the deep), the stand-in trees' radius (0: none)
 //   v[14] the maps' corner within the lake table's first region (xy) and in the world (zw)
 //   v[15] the mean grass colour the colour map holds (sRGB), the seed's offsets of the ground noise (grass + 1000 * cover)
+//   v[16] island land radius in renderer units (0: off), shoreline wobble, beach width, 0
+//   v[17] island coastline harmonic phases (radians)
 // Depth: with the depth switch off (v[12].y = 0) the pass writes 0, the cleared value, so nothing changes (the scenery covers it, as it
 // always did). With it on (distant trees) the pass writes the depth of the ground it found, by the formula the scenery's projection gives
 // (reversed: 1 at the near plane, 0 at the far one, n (f - d) / ((f - n) d) for a point d in front of the eye), but only where that ground
@@ -24,7 +26,7 @@
 layout(set = 0, binding = 0) uniform sampler2D u_color;
 layout(set = 0, binding = 1) uniform sampler2D u_height;
 layout(set = 0, binding = 2) uniform Far {
-    vec4 v[16];
+    vec4 v[18];
 } far;
 layout(set = 0, binding = 3) uniform sampler2D u_lakes; // worldlib::farmap: the lake table, four texels a region
 
@@ -133,10 +135,27 @@ float shore_distance(vec2 p) {
     return s;
 }
 
+// Signed distance from p to the island shoreline (units, positive on land, negative at sea; 1e6 when off).
+float island_shore_distance(vec2 p) {
+    float lr = far.v[16].x;
+    if (lr <= 0.0) {
+        return 1.0e6;
+    }
+    vec2 w = p + far.v[14].zw;
+    float a = atan(w.y, w.x);
+    vec4 ph = far.v[17];
+    float v = 0.42 * sin(2.0 * a + ph.x)
+            + 0.28 * sin(3.0 * a + ph.y)
+            + 0.18 * sin(5.0 * a + ph.z)
+            + 0.12 * sin(8.0 * a + ph.w);
+    float sr = lr * (1.0 - far.v[16].y * (v + 1.0) * 0.5);
+    return sr - length(w);
+}
+
 // How much of the pixel at p is water (x), how far from the shore it is, 0 the pale rim to 1 the deep (y), and the distance to the shore on
 // land, units (z, for the look's sand); `px` the pixel's size there.
 vec3 water(vec2 p, float px) {
-    float s = shore_distance(p);
+    float s = min(shore_distance(p), island_shore_distance(p));
     return vec3(clamp(0.5 - s / clamp(px, 1.0e-3, 8.0), 0.0, 1.0), smoothstep(0.8, 6.0, -s), s);
 }
 

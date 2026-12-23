@@ -1,5 +1,5 @@
 #!/bin/bash
-# Builds examples/flightcheck three ways (rustc -D warnings, the Rattle compiler dev build, the Rattle compiler -O3), runs the three
+# Builds world/flightcheck three ways (rustc -D warnings, the Rattle compiler dev build, the Rattle compiler -O3), runs the three
 # and requires: every line PASS ("ALL PASS" last, exit status 0), and the printed text identical between the builds (same sha256).
 # The result texts are build/flight/check-{rustc,dev,o3}.txt.
 #   bash tools/check-flight.sh            build and check

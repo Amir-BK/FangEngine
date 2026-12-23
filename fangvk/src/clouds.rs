@@ -102,9 +102,16 @@ fn shader_module(device: VkDevice, words: &[u32]) -> Result<u64, String> {
 
 // Is the switch set? `depth_format` must be the plain 32-bit one, whose view the shader can read.
 pub fn wanted(depth_format: u32) -> bool {
-    let on = match std::env::var("FANG_VK_CLOUDS") {
-        Ok(v) => v == "1",
-        Err(_) => false,
+    wanted_with(depth_format, None)
+}
+
+pub fn wanted_with(depth_format: u32, forced: Option<bool>) -> bool {
+    let on = match forced {
+        Some(v) => v,
+        None => match std::env::var("FANG_VK_CLOUDS") {
+            Ok(v) => v == "1",
+            Err(_) => false,
+        },
     };
     if on && depth_format != FORMAT_D32_SFLOAT {
         eprintln!("fangvk: no clouds: the depth buffer is not D32_SFLOAT");

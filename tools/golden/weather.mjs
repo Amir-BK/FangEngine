@@ -1,4 +1,4 @@
-// weather.mjs - checks the Rust port of the weather rules (examples/worldgen/src/weather.rs) against the ORIGINAL JavaScript of ZombieGame,
+// weather.mjs - checks the Rust port of the weather rules (world/worldgen/src/weather.rs) against the ORIGINAL JavaScript of ZombieGame,
 // number for number, for the seeds dead-signal, ashfall and mirelands:
 //   - weatherAt and windAt at 20,000 uniform times over 0..200,000 s per seed, and at every spell edge of the seed's timeline nudged 1e-9 s
 //     either side (each must straddle a change of spell in the original); forcedWeather of each word;

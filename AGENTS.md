@@ -67,10 +67,26 @@ The locks are in the individual scripts, so they hold when you run one by itself
 - Everything else uses its own scratch folder or the checkout's `build/`, and does not wait.
 
 `tools/bootstrap-rattle.sh` changes the compiler itself and takes no lock: only the lead runs it, with nothing else running.
-The code must stay in the dialect both compilers take: no crates, no macros beyond those already used, and no feature that the
+The code must stay in the dialect both compilers take: no linked crates, no macros beyond those already used, and no feature that the
 files around yours do not already use.
+
+## Libraries: adapt, do not reinvent
+
+Everything stays buildable with Rattle, so we do not link crates. Before writing a sizeable generic piece by hand (a file format, a
+device, an algorithm), look for a good open source Rust library and adapt the part we need into the dialect:
+
+- Only permissive licences: MIT, Apache-2.0, BSD, Zlib and the like. No GPL or LGPL, and nothing without a licence. Where a library
+  offers a choice with MIT in it, take MIT.
+- The adapted file starts with the source, its commit, its licence and the word "modified". The library's copyright notice and licence
+  text go into `THIRD-PARTY-NOTICES.md` (Apache-2.0 code also needs its `NOTICE` text, if it has one).
+- Take the part that carries knowledge (tables, limits, workarounds) and leave the wrapping. Do not replace what already works.
+
+## Where a crate goes
+
+A program or library that uses a crate of the world goes in `world/`, anything else that shows the engine in `examples/`. Scripts find both by name
+(`tools/crates.sh`). `tools/check-engine.sh` (Linux) fails when one is in the wrong place or a file still names an old path.
 
 ## Files several slices touch
 
-`examples/worldvk/src/main.rs`, `README.md` and `fangvk/README.md` are edited by most slices. Keep your change there small and
+`world/worldvk/src/main.rs`, `README.md` and `fangvk/README.md` are edited by most slices. Keep your change there small and
 local (one block, one paragraph), so that merges stay mechanical.

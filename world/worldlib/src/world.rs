@@ -1,0 +1,824 @@
+// world - the ring of streamed chunks around the camera. A chunk lives in the slot (cx mod W, cy mod W), W = 2 * rmax + 1 for the
+// largest view distance the host asked for (the software renderer 14, the Vulkan one up to 64); the nearest missing one is generated,
+// a few per frame, so crossing into new country costs about the same every frame. Chunks farther than `detail` chunks from the camera
+// are built as the far variant (chunk::build): when the camera moves they are rebuilt in the other variant, with a margin of
+// DETAIL_HYST chunks so that a chunk on the edge does not flap. A chunk that an edit has touched since (change_edits) is stale: it is
+// built again where it stands, and the old one serves until then.
+
+use worldgen::airfield::Airfield;
+use worldgen::edits::{self, Edits};
+use worldgen::hash::Seed;
+use worldgen::colour::Look;
+use worldgen::roads::{floor_div, town_at, Town, OMT_F, TOWN_REGION};
+use worldgen::terrain::Cache;
+
+use crate::chunk::{build_with, surf, Chunk, LIFT_N};
+use crate::doors::Doors;
+use crate::gfx::Pal;
+use crate::housewalk::{self, PlanSlot};
+use crate::obstacle::Obstacle;
+use crate::town;
+
+pub const R_MIN: i32 = 2;
+pub const R_DEFAULT: i32 = 6;
+pub const R_MAX: i32 = 14; // the most chunks loaded on each side of the camera chunk by default (the software renderer's limit)
+pub const R_LIMIT: i32 = 64; // the most any host may ask for
+pub const DETAIL_ALL: i32 = 4000; // `detail` value meaning every chunk is built with everything
+pub const DETAIL_HYST: i32 = 2;
+pub const INNER_R: i32 = 3; // chunks this near the camera's have rooms in their houses (walk-in houses),
+pub const INNER_KEEP: i32 = 5; // and keep them out to here
+const HOUSE_SPAN: f64 = 1000.0; // nothing of a house is farther than this from the chunk that draws it
+const WIRE_SPAN: f64 = 480.0; // a wire goes with the pole at either of its ends, this far off (townprops.rs)
+const PLANE: [f64; 4] = [-1.0e18, -1.0e18, 1.0e18, 1.0e18]; // a rectangle (x0, y0, x1, y1) that holds everything
+
+// An edit as numbers, its line left out (deleting one renumbers the rest): kind, x, y, a removal's radius or -1 for a placing, and
+// the placing's variant, size, turn and paint.
+type Mark = [f64; 8];
+
+fn marks(e: &Edits) -> (Vec<Mark>, Vec<Mark>) {
+    let mut removals: Vec<Mark> = Vec::new();
+    for i in 0..e.removals.len() {
+        let r = e.removals[i];
+        removals.push([r.kind as f64, r.x, r.y, r.r, 0.0, 0.0, 0.0, 0.0]);
+    }
+    let mut places: Vec<Mark> = Vec::new();
+    for i in 0..e.places.len() {
+        let p = e.places[i];
+        places.push([p.kind as f64, p.x, p.y, -1.0, p.variant as f64, p.size, p.turn, p.paint as f64]);
+    }
+    (removals, places)
+}
+
+// Where an edit can change anything: a placing at its own place, a removal in its circle, one that takes poles also along the wires.
+fn reach_of(m: &Mark) -> [f64; 4] {
+    let mut r = m[3].max(0.0);
+    if m[3] >= 0.0 && (m[0] == edits::POLE as f64 || m[0] == edits::ALL as f64) {
+        r += WIRE_SPAN;
+    }
+    [m[1] - r, m[2] - r, m[1] + r, m[2] + r]
+}
+
+// The rectangles of the marks that only one of the two lists has, appended to `out`. An edit at a time leaves the two alike at both
+// ends, so only what is between is matched one for one.
+fn changed(a: &[Mark], b: &[Mark], out: &mut Vec<[f64; 4]>) {
+    let mut lo = 0;
+    while lo < a.len() && lo < b.len() && a[lo] == b[lo] {
+        lo += 1;
+    }
+    let mut ha = a.len();
+    let mut hb = b.len();
+    while ha > lo && hb > lo && a[ha - 1] == b[hb - 1] {
+        ha -= 1;
+        hb -= 1;
+    }
+    let mut used = vec![false; hb - lo];
+    for i in lo..ha {
+        let mut found = false;
+        for j in lo..hb {
+            if !used[j - lo] && a[i] == b[j] {
+                used[j - lo] = true;
+                found = true;
+                break;
+            }
+        }
+        if !found {
+            out.push(reach_of(&a[i]));
+        }
+    }
+    for j in lo..hb {
+        if !used[j - lo] {
+            out.push(reach_of(&b[j]));
+        }
+    }
+}
+
+pub struct World {
+    pub seed: Seed,
+    pub seed_idx: usize,
+    pub live: u32,
+    pub cache: Cache,
+    pub(crate) look: Look,
+    pub pal: Pal,
+    pub slots: Vec<Chunk>,
+    pub radius: i32, // view distance: chunks streamed and drawn on each side of the camera chunk
+    pub rmax: i32,   // the largest radius this world can hold
+    pub w: i32,      // slots per side: 2 * rmax + 1
+    pub detail: i32, // chunks within this distance of the camera get everything; farther ones the far variant (DETAIL_ALL: all)
+    pub organic: bool, // organic towns (worldgen::organic) instead of grid towns
+    pub collide: bool, // buildings, trunks and rocks stop the figure and the zombies (FANG_COLLIDE=0 turns it off)
+    pub airfield: bool, // airfields (worldgen::airfield); FANG_AIRFIELD=0 turns them off
+    pub relief: bool, // the mountain layer (worldgen::relief); FANG_RELIEF=1 turns it on (off by default)
+    pub island: u32,  // island mode radius in game units (worldgen::island); 0 means off
+    pub built_detail: u32, // chunks built so far, by variant (counters for the hosts' reports)
+    pub built_far: u32,
+    pub epoch: u32, // goes up whenever every chunk is dropped: a copy of a chunk made under another number is of an older world
+    pub houses: bool, // walk-in houses (FANG_HOUSES=1; off by default, and then nothing changes)
+    pub plans: Vec<PlanSlot>, // the plans of the houses near the camera
+    pub doors: Doors, // whether doors work (survival), and those that are not as they were made
+    pub eye_cx: i32, // the chunk the camera was in when the streaming last ran
+    pub eye_cy: i32,
+    pub plans_made: u32, // counters for walkcheck
+    pub interiors_built: u32,
+    pub house_tris_built: u32, // triangles of house interiors made by chunk builds
+    pub edits: Edits,      // the edit file's (worldgen::edits); `cache.edits` has them only in the world they are for
+    pub edits_stamp: u32,  // goes up whenever `edits` is replaced: what is kept of the old world asks `touched` since the number it has
+    log: Vec<(u32, [f64; 4])>, // the rectangles each of those changes reaches, with the number it made
+    made: u32,             // chunks built, ever: the number the last one got (Chunk::made)
+}
+
+impl World {
+    pub fn new(names: &str) -> World {
+        World::with_max(names, R_MAX)
+    }
+
+    pub fn with_max(names: &str, rmax: i32) -> World {
+        let rm = rmax.max(R_MIN).min(R_LIMIT);
+        let w = 2 * rm + 1;
+        let mut slots: Vec<Chunk> = Vec::new();
+        for _i in 0..(w * w) {
+            slots.push(Chunk::empty());
+        }
+        let mut world = World { seed: Seed::new(names), seed_idx: 0, live: 0, cache: Cache::new(), look: Look::new(), pal: Pal::new(), slots: slots, radius: R_DEFAULT, rmax: rm, w: w, detail: DETAIL_ALL, organic: false, collide: true, airfield: true, relief: false, island: 0, built_detail: 0, built_far: 0, epoch: 0, houses: false, plans: Vec::new(), doors: Doors::none(), eye_cx: 0, eye_cy: 0, plans_made: 0, interiors_built: 0, house_tris_built: 0, edits: Edits::none(), edits_stamp: 0, log: Vec::new(), made: 0 };
+        world.cache.air.on = true;
+        world
+    }
+
+    pub fn slot_of(&self, cx: i32, cy: i32) -> usize {
+        let a = ((cx % self.w) + self.w) % self.w;
+        let b = ((cy % self.w) + self.w) % self.w;
+        (b * self.w + a) as usize
+    }
+
+    fn fresh_cache(&self) -> Cache {
+        let mut c = Cache::new();
+        c.towns.organic = self.organic;
+        c.air.on = self.airfield;
+        c
+    }
+
+    fn drop_all(&mut self) {
+        for i in 0..self.slots.len() {
+            self.slots[i] = Chunk::empty();
+        }
+        self.live = 0;
+        self.epoch = self.epoch.wrapping_add(1);
+        self.plans.clear();
+    }
+
+    // Puts the edits that hold in the current world, or none, into the cache the generators read. To be called wherever the seed, the
+    // town layout or the cache changes.
+    fn install_edits(&mut self) {
+        let e = &self.edits;
+        let s = &self.seed;
+        let same = e.organic == self.organic && e.world.len() == s.len && e.world.as_bytes() == &s.name[..s.len];
+        self.cache.edits = if same { e.clone() } else { Edits::none() };
+    }
+
+    // The edits of a file (or Edits::none()); every chunk is dropped.
+    pub fn set_edits(&mut self, edits: Edits) {
+        self.edits = edits;
+        self.edits_stamp = self.edits_stamp.wrapping_add(1);
+        self.log.push((self.edits_stamp, PLANE));
+        self.install_edits();
+        self.drop_all();
+    }
+
+    // The edits replaced while playing (the console): nothing is dropped. Where the old and the new ones differ is logged, and the
+    // chunks there are marked stale.
+    pub fn change_edits(&mut self, edits: Edits) {
+        let old = marks(&self.cache.edits);
+        self.edits = edits;
+        self.install_edits();
+        let new = marks(&self.cache.edits);
+        let mut rects: Vec<[f64; 4]> = Vec::new();
+        changed(&old.0, &new.0, &mut rects);
+        changed(&old.1, &new.1, &mut rects);
+        let since = self.edits_stamp;
+        self.edits_stamp = self.edits_stamp.wrapping_add(1);
+        for i in 0..rects.len() {
+            self.log.push((self.edits_stamp, rects[i]));
+        }
+        for i in 0..self.slots.len() {
+            let (live, cx, cy) = (self.slots[i].live, self.slots[i].cx, self.slots[i].cy);
+            let x = (cx as f64) * 1000.0;
+            let y = (cy as f64) * 1000.0;
+            if live && self.touched(since, [x, y, x + 1000.0, y + 1000.0]) {
+                self.slots[i].stale = true;
+            }
+        }
+    }
+
+    // Has any change of the edits since `edits_stamp` was `since` reached the rectangle (x0, y0, x1, y1)? What every keeper of
+    // something built from the world asks: the chunks, the cars' groups, the stand-ins' tiles.
+    pub fn touched(&self, since: u32, rect: [f64; 4]) -> bool {
+        let mut i = self.log.len();
+        while i > 0 && self.log[i - 1].0 > since {
+            i -= 1;
+            let r = self.log[i].1;
+            if r[0] <= rect[2] && r[2] >= rect[0] && r[1] <= rect[3] && r[3] >= rect[1] {
+                return true;
+            }
+        }
+        false
+    }
+
+    // Starts over with another seed: every chunk is dropped.
+    pub fn set_seed(&mut self, name: &str, idx: usize) {
+        let civic = self.seed.civic;
+        self.seed = Seed::new(name);
+        self.seed.civic = civic;
+        self.seed.relief = self.relief;
+        self.seed.island = self.island;
+        self.seed_idx = idx;
+        self.cache = self.fresh_cache();
+        self.install_edits();
+        self.doors.list.clear();
+        self.drop_all();
+    }
+
+    // Switches between grid and organic towns, in place: the seed stays, every chunk is dropped and generated again as the camera
+    // needs it (the plans of the organic towns are kept: they do not depend on the option).
+    pub fn set_organic(&mut self, on: bool) {
+        self.organic = on;
+        self.cache.towns.organic = on;
+        self.install_edits();
+        self.doors.list.clear();
+        self.drop_all();
+    }
+
+    pub fn is_rich(&self) -> bool {
+        self.pal.rich
+    }
+
+    // The richer geometry on or off (Pal::rich); every chunk is dropped, those built with the first view included.
+    pub fn set_rich(&mut self, on: bool) {
+        self.pal.rich = on;
+        self.drop_all();
+    }
+
+    // Walk-in houses on or off; every chunk is dropped.
+    pub fn set_houses(&mut self, on: bool) {
+        self.houses = on;
+        self.drop_all();
+    }
+
+    // Airfields on or off (off: the world as it was without them); every chunk is dropped.
+    pub fn set_airfield(&mut self, on: bool) {
+        self.airfield = on;
+        self.cache.air.on = on;
+        self.drop_all();
+    }
+
+    // The mountain layer on or off (off: the world as it was without it); every chunk is dropped and the caches start over (the lakes,
+    // towns and airfields of a seed are not the same with the layer on).
+    pub fn set_relief(&mut self, on: bool) {
+        self.relief = on;
+        self.seed.relief = on;
+        self.cache = self.fresh_cache();
+        self.install_edits();
+        self.drop_all();
+    }
+
+    // Island mode radius in game units (0 turns it off); every chunk is dropped and the caches start over.
+    pub fn set_island(&mut self, radius: u32) {
+        self.island = radius;
+        self.seed.island = radius;
+        self.cache = self.fresh_cache();
+        self.install_edits();
+        self.doors.list.clear();
+        self.drop_all();
+    }
+
+    // The largest view distance this world was made for (the host's choice), and the distance within which chunks get everything.
+    pub fn set_detail(&mut self, chunks: i32) {
+        self.detail = chunks.max(1).min(DETAIL_ALL);
+    }
+
+    // Makes the plan of the nearest organic town around the camera that has none yet (one per call: a plan takes a few
+    // milliseconds, so they are spread over frames instead of landing in the frame of the first chunk that needs one).
+    pub fn prefetch_organic(&mut self, ccx: i32, ccy: i32) {
+        if !self.organic {
+            return;
+        }
+        let reach = ((self.radius + 1) as f64) * 1000.0 + 9000.0;
+        let px = ((ccx as f64) + 0.5) * 1000.0;
+        let py = ((ccy as f64) + 0.5) * 1000.0;
+        let span = (TOWN_REGION as f64) * OMT_F;
+        let rx = (px / span + 0.5).floor() as i32;
+        let ry = (py / span + 0.5).floor() as i32;
+        let mut best = 1.0e18;
+        let mut found = false;
+        let mut bt = Town::none(0, 0);
+        for dy in -1..2 {
+            for dx in -1..2 {
+                let t = town_at(&self.seed, rx + dx, ry + dy);
+                if !t.ok || self.cache.org.is_cached(&self.seed, t.tx, t.ty) {
+                    continue;
+                }
+                let ex = (t.cx as f64) * OMT_F - px;
+                let ey = (t.cy as f64) * OMT_F - py;
+                let d = ex * ex + ey * ey;
+                if d < best && d < reach * reach {
+                    best = d;
+                    bt = t;
+                    found = true;
+                }
+            }
+        }
+        if found {
+            self.cache.org.slot(&self.seed, &mut self.cache.lakes, &bt);
+        }
+    }
+
+    // Takes a step towards placing the airfield of one town that has none yet, among those that can touch what the camera sees (a whole
+    // placement takes up to a few tens of milliseconds, a step about 3 at most: worldgen::airfield). True if it did.
+    pub fn prefetch_airfields(&mut self, ccx: i32, ccy: i32) -> bool {
+        if !self.airfield {
+            return false;
+        }
+        // the corner of the square view, and the 6500 + half a chunk that a chunk there gathers beyond itself
+        let reach = ((self.radius + 1) as f64) * 1414.3 + 8000.0;
+        let px = ((ccx as f64) + 0.5) * 1000.0;
+        let py = ((ccy as f64) + 0.5) * 1000.0;
+        self.cache.air.prefetch(&self.seed, &mut self.cache.towns, &mut self.cache.lakes, px, py, reach)
+    }
+
+    // The airfield nearest to a point (by its centre), among the towns within 100 km; None if airfields are off or there is none.
+    // Places the ones it has to (a few milliseconds each).
+    pub fn airfield_near(&mut self, x: f64, y: f64) -> Option<Airfield> {
+        self.cache.air.nearest(&self.seed, &mut self.cache.towns, &mut self.cache.lakes, x, y, 40000.0)
+    }
+
+    pub fn has(&self, cx: i32, cy: i32) -> bool {
+        let s = &self.slots[self.slot_of(cx, cy)];
+        s.live && s.cx == cx && s.cy == cy
+    }
+
+    pub fn get(&self, cx: i32, cy: i32) -> Option<usize> {
+        let i = self.slot_of(cx, cy);
+        let s = &self.slots[i];
+        if s.live && s.cx == cx && s.cy == cy {
+            return Some(i);
+        }
+        None
+    }
+
+    // Which variant a chunk at squared distance d2 (in chunks) from the camera should be: new chunks by the radius, built ones keep
+    // theirs while they are within DETAIL_HYST chunks of it.
+    fn want_detail(&self, d2: i32, current: Option<bool>) -> bool {
+        let r = self.detail;
+        match current {
+            Some(true) => d2 <= (r + DETAIL_HYST) * (r + DETAIL_HYST),
+            Some(false) => d2 <= r * r,
+            None => d2 <= r * r,
+        }
+    }
+
+    fn build_at(&mut self, cx: i32, cy: i32, detail: bool) {
+        let dx = cx - self.eye_cx;
+        let dy = cy - self.eye_cy;
+        let mut inner = self.houses && dx * dx + dy * dy <= INNER_R * INNER_R;
+        if let Some(i) = self.get(cx, cy) {
+            // built again for an edit: a house does not close, or open, because of one beside it
+            if self.slots[i].stale {
+                inner = self.slots[i].inner;
+            }
+        }
+        let mut ch = build_with(&self.seed, &mut self.cache, &self.look, &self.pal, cx, cy, detail, self.houses, inner, &self.plans, &self.doors);
+        self.made = self.made.wrapping_add(1);
+        ch.made = self.made;
+        if ch.open.len() > 0 {
+            self.interiors_built = self.interiors_built.wrapping_add(1);
+            for k in 0..ch.open.len() {
+                self.house_tris_built = self.house_tris_built.wrapping_add(ch.open[k].tris);
+            }
+        }
+        let i = self.slot_of(cx, cy);
+        if !self.slots[i].live {
+            self.live += 1;
+        }
+        if detail {
+            self.built_detail += 1;
+        } else {
+            self.built_far += 1;
+        }
+        self.slots[i] = ch;
+    }
+
+    // Builds the lake shape of the nearest region around the camera that has none yet (one per call: a shape takes a few
+    // milliseconds, so they are spread over frames instead of landing in the frame that needs them).
+    pub fn prefetch_lakes(&mut self, ccx: i32, ccy: i32) {
+        let rx = floor_div(ccx, 8);
+        let ry = floor_div(ccy, 8);
+        let mut best = 1 << 20;
+        let mut bx = 0;
+        let mut by = 0;
+        // the regions that the view reaches (a region is 8 chunks wide), at least 3 each way, and one more ring ahead of them: the
+        // chunks at the view's edge need the outermost of those the moment the camera enters a new region
+        let rr = ((self.radius + 8) / 8 + 2).max(4);
+        for dy in -rr..(rr + 1) {
+            for dx in -rr..(rr + 1) {
+                let d = dx * dx + dy * dy;
+                if d < best && !self.cache.lakes.is_cached(&self.seed, rx + dx, ry + dy) {
+                    best = d;
+                    bx = dx;
+                    by = dy;
+                }
+            }
+        }
+        if best != (1 << 20) {
+            self.cache.lakes.slot(&self.seed, rx + bx, ry + by);
+        }
+    }
+
+    // The next chunk to build around (ccx, ccy), nearest first: a missing one, a stale one (as it is), or one of the wrong variant (a far chunk that came
+    // within the detail radius is built again with everything; a detailed one that fell out of it, with the margin, in the far
+    // variant, but only when nothing else is waiting). (cx, cy, detail).
+    pub fn next_job(&self, ccx: i32, ccy: i32) -> Option<(i32, i32, bool)> {
+        let rad = self.radius;
+        let mut best = 1 << 28;
+        let mut job = (0, 0, true);
+        for dy in -rad..(rad + 1) {
+            for dx in -rad..(rad + 1) {
+                let d = dx * dx + dy * dy;
+                if d >= best {
+                    continue;
+                }
+                match self.get(ccx + dx, ccy + dy) {
+                    None => {
+                        best = d;
+                        job = (ccx + dx, ccy + dy, self.want_detail(d, None));
+                    }
+                    Some(i) => {
+                        let cur = self.slots[i].detail;
+                        if self.slots[i].stale {
+                            best = d;
+                            job = (ccx + dx, ccy + dy, cur);
+                            continue;
+                        }
+                        let want = self.want_detail(d, Some(cur));
+                        if self.houses && cur && want == cur {
+                            let prio = self.rooms_due(i, d);
+                            if prio < best {
+                                best = prio;
+                                job = (ccx + dx, ccy + dy, true);
+                            }
+                        }
+                        if want != cur {
+                            // a downgrade is only an optimisation: after everything else
+                            let prio = if want { d } else { d + (1 << 20) };
+                            if prio < best {
+                                best = prio;
+                                job = (ccx + dx, ccy + dy, want);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if best == (1 << 28) {
+            return None;
+        }
+        Some(job)
+    }
+
+    // Walk-in houses: is the chunk in slot i, at squared distance d from the camera's, to be built again with rooms in its houses, or
+    // without? Its priority for next_job, or a number nothing beats.
+    fn rooms_due(&self, i: usize, d: i32) -> i32 {
+        let c = &self.slots[i];
+        if !c.inner && d <= INNER_R * INNER_R && c.lots.len() > 0 && self.planned(i) {
+            return d;
+        }
+        if c.inner && c.open.len() > 0 && d > INNER_KEEP * INNER_KEEP {
+            return d + (1 << 20);
+        }
+        1 << 28
+    }
+
+    fn planned(&self, i: usize) -> bool {
+        town::all_planned(&self.slots[i].lots, &self.plans)
+    }
+
+    // Once a frame: makes the plan of one house that wants one, or furnishes one room of it, in the nearest chunk that is to have rooms
+    // (one such step a frame, each a millisecond or two at most), and forgets the plans of chunks far behind.
+    pub fn prefetch_house(&mut self, ccx: i32, ccy: i32) {
+        if !self.houses {
+            return;
+        }
+        self.eye_cx = ccx;
+        self.eye_cy = ccy;
+        let mut k = 0;
+        while k < self.plans.len() {
+            if (self.plans[k].cx - ccx).abs() > INNER_KEEP + 1 || (self.plans[k].cy - ccy).abs() > INNER_KEEP + 1 {
+                self.plans.swap_remove(k);
+            } else {
+                k += 1;
+            }
+        }
+        let mut best = INNER_R * INNER_R + 1;
+        let mut slot = 0;
+        let mut lot = 0;
+        for dy in -INNER_R..(INNER_R + 1) {
+            for dx in -INNER_R..(INNER_R + 1) {
+                let d = dx * dx + dy * dy;
+                if d >= best {
+                    continue;
+                }
+                if let Some(i) = self.get(ccx + dx, ccy + dy) {
+                    if self.slots[i].inner {
+                        continue;
+                    }
+                    for n in 0..self.slots[i].lots.len() {
+                        let done = match housewalk::find_plan(&self.plans, &self.slots[i].lots[n]) {
+                            Some(p) => self.plans[p].ready(),
+                            None => false,
+                        };
+                        if !done {
+                            best = d;
+                            slot = i;
+                            lot = n;
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+        if best <= INNER_R * INNER_R {
+            let s = self.slots[slot].lots[lot];
+            match housewalk::find_plan(&self.plans, &s) {
+                Some(p) => self.plans[p].furnish_next(&self.seed, &s),
+                None => {
+                    let (cx, cy) = (self.slots[slot].cx, self.slots[slot].cy);
+                    self.plans.push(PlanSlot::new(&self.seed, &s, cx, cy));
+                    self.plans_made = self.plans_made.wrapping_add(1);
+                }
+            }
+        }
+    }
+
+    // Is the house of this box obstacle open: built with rooms, so that walkers go by its walls and not by its box?
+    pub fn opened(&self, o: &Obstacle) -> bool {
+        if !o.house {
+            return false;
+        }
+        if let Some(i) = self.get(o.own_cx, o.own_cy) {
+            let open = &self.slots[i].open;
+            for k in 0..open.len() {
+                if open[k].spec.lcx == o.lot_x && open[k].spec.lcy == o.lot_y {
+                    return true;
+                }
+            }
+        }
+        false
+    }
+
+    // Pushes a walker out of the walls, rails and stairs of the open houses near it. True if it moved.
+    pub fn push_houses(&self, x: &mut f64, y: &mut f64, r: f64, z: f64) -> bool {
+        let mut moved = false;
+        let cx0 = ((*x - HOUSE_SPAN) / 1000.0).floor() as i32;
+        let cx1 = ((*x + HOUSE_SPAN) / 1000.0).floor() as i32;
+        let cy0 = ((*y - HOUSE_SPAN) / 1000.0).floor() as i32;
+        let cy1 = ((*y + HOUSE_SPAN) / 1000.0).floor() as i32;
+        for cy in cy0..(cy1 + 1) {
+            for cx in cx0..(cx1 + 1) {
+                if let Some(i) = self.get(cx, cy) {
+                    let open = &self.slots[i].open;
+                    for k in 0..open.len() {
+                        if open[k].push(x, y, r, z) {
+                            moved = true;
+                        }
+                    }
+                }
+            }
+        }
+        moved
+    }
+
+    // The highest floor, stair or doorstep of an open house at (x, y) not more than a step above z; None away from them. Outside the
+    // footprint (on a doorstep) the ground counts too.
+    pub fn house_surface(&self, x: f64, y: f64, z: f64) -> Option<f64> {
+        if !self.houses {
+            return None;
+        }
+        let mut best: Option<f64> = None;
+        let cx0 = ((x - HOUSE_SPAN) / 1000.0).floor() as i32;
+        let cx1 = ((x + HOUSE_SPAN) / 1000.0).floor() as i32;
+        let cy0 = ((y - HOUSE_SPAN) / 1000.0).floor() as i32;
+        let cy1 = ((y + HOUSE_SPAN) / 1000.0).floor() as i32;
+        for cy in cy0..(cy1 + 1) {
+            for cx in cx0..(cx1 + 1) {
+                if let Some(i) = self.get(cx, cy) {
+                    let open = &self.slots[i].open;
+                    for k in 0..open.len() {
+                        if let Some((h, inside)) = open[k].surface(x, y, z) {
+                            let h = if inside { h } else { h.max(self.footing(x, y)) };
+                            if best.is_none() || h > best.unwrap_or(0.0) {
+                                best = Some(h);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        best
+    }
+
+    // The highest floor, stair or ground not more than a step above z: what a walker at (x, y) stands on.
+    pub fn stand(&self, x: f64, y: f64, z: f64) -> f64 {
+        match self.house_surface(x, y, z) {
+            Some(h) => h,
+            None => self.footing(x, y),
+        }
+    }
+
+    // How far the camera may go from p towards q (x, y, height) before it comes within `grow` of a wall, floor or ceiling of an open
+    // house: a fraction of the way, 1 if nothing is there.
+    pub fn house_enter(&self, p: [f64; 3], q: [f64; 3], grow: f64) -> f64 {
+        let mut best = 1.0f64;
+        let cx0 = ((p[0] - HOUSE_SPAN) / 1000.0).floor() as i32;
+        let cx1 = ((p[0] + HOUSE_SPAN) / 1000.0).floor() as i32;
+        let cy0 = ((p[1] - HOUSE_SPAN) / 1000.0).floor() as i32;
+        let cy1 = ((p[1] + HOUSE_SPAN) / 1000.0).floor() as i32;
+        for cy in cy0..(cy1 + 1) {
+            for cx in cx0..(cx1 + 1) {
+                if let Some(i) = self.get(cx, cy) {
+                    let open = &self.slots[i].open;
+                    for k in 0..open.len() {
+                        best = best.min(open[k].enter(p, q, grow));
+                    }
+                }
+            }
+        }
+        best
+    }
+
+    // The same for the outer doorways alone, which shut behind a figure well inside (HouseWalk::enter_doors).
+    pub fn house_door(&self, p: [f64; 3], q: [f64; 3]) -> f64 {
+        let mut best = 1.0f64;
+        let cx = (p[0] / 1000.0).floor() as i32;
+        let cy = (p[1] / 1000.0).floor() as i32;
+        for dy in -1..2 {
+            for dx in -1..2 {
+                if let Some(i) = self.get(cx + dx, cy + dy) {
+                    let open = &self.slots[i].open;
+                    for k in 0..open.len() {
+                        best = best.min(open[k].enter_doors(p, q));
+                    }
+                }
+            }
+        }
+        best
+    }
+
+    // Is (x, y, z) indoors in an open house?
+    pub fn indoors(&self, x: f64, y: f64, z: f64) -> bool {
+        if !self.houses {
+            return false;
+        }
+        let cx = (x / 1000.0).floor() as i32;
+        let cy = (y / 1000.0).floor() as i32;
+        for dy in -1..2 {
+            for dx in -1..2 {
+                if let Some(i) = self.get(cx + dx, cy + dy) {
+                    let open = &self.slots[i].open;
+                    for k in 0..open.len() {
+                        if open[k].indoors(x, y, z) {
+                            return true;
+                        }
+                    }
+                }
+            }
+        }
+        false
+    }
+
+    // Is (x, y) inside the footprint of a house that may be opened but is not yet? (Only after the camera has left a figure standing
+    // indoors and come back: it waits for its walls.)
+    pub fn shut_in(&self, x: f64, y: f64) -> bool {
+        if !self.houses || !self.collide {
+            return false;
+        }
+        let cx = (x / 1000.0).floor() as i32;
+        let cy = (y / 1000.0).floor() as i32;
+        for dy in -1..2 {
+            for dx in -1..2 {
+                if let Some(i) = self.get(cx + dx, cy + dy) {
+                    let c = &self.slots[i];
+                    for k in 0..c.lots.len() {
+                        let s = &c.lots[k];
+                        let (a, f) = housewalk::to_local(s, x, y);
+                        if !c.inner && (a - s.shift).abs() < s.w * 0.5 && f > s.front_b - s.d && f < s.front_b {
+                            return true;
+                        }
+                    }
+                }
+            }
+        }
+        false
+    }
+
+    // The streaming frontier: how far from the camera chunk (in chunks) the nearest chunk inside the view that is not built is (about
+    // 1.41 * (radius + 1) when nothing is missing: the view is a square), and how many chunks are built in the far variant that are
+    // within the detail radius (waiting for their upgrade: they are drawn, only plainer than they will be).
+    pub fn frontier(&self, ccx: i32, ccy: i32) -> (f64, u32) {
+        let rad = self.radius;
+        let mut best = 2 * (rad + 1) * (rad + 1);
+        let mut plain = 0u32;
+        for dy in -rad..(rad + 1) {
+            for dx in -rad..(rad + 1) {
+                let d = dx * dx + dy * dy;
+                match self.get(ccx + dx, ccy + dy) {
+                    None => {
+                        if d < best {
+                            best = d;
+                        }
+                    }
+                    Some(i) => {
+                        if !self.slots[i].detail && self.want_detail(d, Some(false)) {
+                            plain += 1;
+                        }
+                    }
+                }
+            }
+        }
+        ((best as f64).sqrt(), plain)
+    }
+
+    // Builds the next chunk that next_job names. False if there is nothing to build.
+    pub fn build_next(&mut self, ccx: i32, ccy: i32) -> bool {
+        self.eye_cx = ccx;
+        self.eye_cy = ccy;
+        match self.next_job(ccx, ccy) {
+            Some((cx, cy, detail)) => {
+                self.build_at(cx, cy, detail);
+                true
+            }
+            None => false,
+        }
+    }
+
+    // Makes sure the (2 * near + 1)^2 chunks around (ccx, ccy) exist and none of them is stale (whatever it costs: a figure or a car
+    // here stands on them, and some callers never ask for more), then builds up to `budget` more, nearest first, inside the loaded
+    // square. Returns how many were built.
+    pub fn stream(&mut self, ccx: i32, ccy: i32, near: i32, budget: i32) -> i32 {
+        self.eye_cx = ccx;
+        self.eye_cy = ccy;
+        let mut built = 0;
+        for dy in -near..(near + 1) {
+            for dx in -near..(near + 1) {
+                let d = match self.get(ccx + dx, ccy + dy) {
+                    None => self.want_detail(dx * dx + dy * dy, None),
+                    Some(i) => {
+                        if !self.slots[i].stale {
+                            continue;
+                        }
+                        self.slots[i].detail
+                    }
+                };
+                self.build_at(ccx + dx, ccy + dy, d);
+                built += 1;
+            }
+        }
+        let mut n = 0;
+        while n < budget {
+            if !self.build_next(ccx, ccy) {
+                break;
+            }
+            n += 1;
+            built += 1;
+        }
+        built
+    }
+
+    // Height of the terrain mesh at a point, 0 where its chunk is not loaded.
+    pub fn surface(&self, gx: f64, gy: f64) -> f64 {
+        let cx = (gx / 1000.0).floor() as i32;
+        let cy = (gy / 1000.0).floor() as i32;
+        match self.get(cx, cy) {
+            Some(i) => surf(&self.slots[i].hn, gx - (cx as f64) * 1000.0, gy - (cy as f64) * 1000.0),
+            None => 0.0,
+        }
+    }
+
+    // Height of what is drawn to stand on: the terrain mesh, or the road surface where there is one.
+    pub fn footing(&self, gx: f64, gy: f64) -> f64 {
+        let cx = (gx / 1000.0).floor() as i32;
+        let cy = (gy / 1000.0).floor() as i32;
+        match self.get(cx, cy) {
+            Some(i) => {
+                let c = &self.slots[i];
+                let lx = gx - (cx as f64) * 1000.0;
+                let ly = gy - (cy as f64) * 1000.0;
+                let mut h = surf(&c.hn, lx, ly);
+                if c.lift.len() == LIFT_N * LIFT_N {
+                    let n = LIFT_N as f64;
+                    let xi = ((lx * n / 1000.0) as usize).min(LIFT_N - 1);
+                    let yi = ((ly * n / 1000.0) as usize).min(LIFT_N - 1);
+                    h += c.lift[yi * LIFT_N + xi] as f64;
+                }
+                h
+            }
+            None => 0.0,
+        }
+    }
+}

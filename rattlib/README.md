@@ -190,6 +190,9 @@ Keys (`Key::Left` is the script word `left`): `Left Right Up Down Shift Space En
 Num3 Num4 Tab PageUp PageDown Comma Period Ctrl`. There are no others. In a window and in the bridge page W A S D are the arrow
 keys; in a script write `up left down right`.
 
+A gamepad needs no code (in a window on Windows): left stick and cross are the arrows, A `Space`, B `Shift`, X `X`, Y `E`, LB `Q`,
+RB `R`, Start `Enter`, Back `Tab`, RT and LT the left and right mouse button, and the right stick is mouse motion.
+
 Time, size and random numbers:
 
 | Call | What it gives |
