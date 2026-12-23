@@ -1,8 +1,10 @@
 // The loot slice's checks: what is dropped lies there and can be picked up, a new life finds things near it, a real house is
-// walked into and searched, what was taken stays taken after the house was unloaded, the order of the visits changes nothing,
-// searches stop as they should, bodies can be searched, and what 200 houses of the world hold on average. `golden` prints the
-// tables and rolls for tools/golden/survival-loot.mjs.
+// walked into and a thing on its furniture picked up, what was taken stays taken after the house was unloaded, the order of the
+// visits changes nothing, searches of bodies stop as they should, what 200 houses of the world hold on average, and that in 200
+// houses every thing lies on something, stands in nothing and can be reached. `golden` prints the tables and rolls for
+// tools/golden/survival-loot.mjs.
 
+use std::time::Instant;
 use fang::host::{KEY_BRAKE, KEY_E, KEY_I, KEY_UP};
 use fang::math::{atan2, cos, sin, PI};
 use fang::rng::Rng;
@@ -10,13 +12,21 @@ use survival::foe;
 use survival::item;
 use survival::loot::{self, Rolled};
 use survival::senses::Mind;
-use worldgen::furnish::{front_of, Piece};
+use worldgen::edits::chunk_of;
+use worldgen::furnish::{Piece, REMOVED};
+use worldgen::terrain::{Ctx, STOREY};
+use worldlib::doors::Doors;
+use worldlib::furniture::{add_piece, Place};
+use worldlib::gfx::Pal;
+use worldlib::shapes::pt;
+use worldlib::spots::{Bounds, LEAN};
+use fang::batch::Batch;
 use worldgen::houseplan::OPEN_FRONT;
 use worldlib::character::Boom;
 use worldlib::game::{Game, MOUSE_SENS};
-use worldlib::housewalk::{self, PlanSlot};
-use worldlib::survive::{Action, EventKind};
-use worldlib::survive_loot::{room_things, BodyRef};
+use worldlib::housewalk::{self, HouseWalk, PlanSlot};
+use worldlib::survive::{Action, Aim, EventKind};
+use worldlib::survive_loot::{item_meshes, lay_house, place_vertex, room_things, BodyRef, Thing, NO_KEY};
 use worldlib::town::HouseSpec;
 
 use crate::harness::{frame, input, new_game, report, seen, set_all_doors, survival, survival_mut, Check, DT};
@@ -92,19 +102,6 @@ fn start(c: &mut Check) {
         }
     }
     c.line(food >= 1 && water >= 1 && bat >= 1 && near, "food, water and a bat lie a few steps from where a life begins");
-}
-
-// The point in front of a piece, in its house's frame, and the yaw that looks at the piece from there.
-fn before(spec: &HouseSpec, p: &Piece) -> (f64, f64, f32) {
-    let a0 = spec.shift - spec.w * 0.5;
-    let f0 = spec.front_b - spec.d;
-    let (dx, dy) = front_of(p.turn);
-    let out = (dx * p.hx + dy * p.hy).abs() + 17.0;
-    let a = a0 + p.x + dx * out;
-    let f = f0 + p.y + dy * out;
-    let (x, y) = housewalk::to_world(spec, a, f);
-    let (tx, ty) = housewalk::to_world(spec, a0 + p.x, f0 + p.y);
-    (a, f, atan2(-(tx - x) as f32, -(ty - y) as f32))
 }
 
 fn floor_z(spec: &HouseSpec) -> f64 {
@@ -258,7 +255,7 @@ fn walk(g: &mut Game, spec: &HouseSpec, way: &Vec<(f64, f64)>) -> bool {
     ok
 }
 
-// Stacks of one search's window, in words.
+// Stacks of the window of a search, in words.
 pub(crate) fn window(g: &Game) -> String {
     let mut out = String::new();
     if let Some(k) = &survival(g).loot.container {
@@ -270,102 +267,136 @@ pub(crate) fn window(g: &Game) -> String {
     out
 }
 
-// The pieces of a house's ground floor that hold something, by place in the house's list.
-fn stocked(g: &Game, spec: &HouseSpec, plan_at: usize) -> Vec<(usize, usize)> {
-    let slot: &PlanSlot = &g.world.plans[plan_at];
-    let house = survival(g).house_loot_seed(&g.world, spec);
-    let mut counts: Vec<usize> = vec![0; slot.pieces.len()];
-    let mut rolled: Vec<Rolled> = Vec::new();
-    for room in 0..slot.plan.floors[0].rooms.len() {
-        room_things(house, &slot.pieces, 0, room, slot.plan.floors[0].rooms[room].kind, &mut rolled);
-        for i in 0..rolled.len() {
-            if rolled[i].at != loot::NOWHERE {
-                counts[rolled[i].at] += 1;
-            }
+// The things lying in an open house, waiting until they are laid out.
+pub(crate) fn things_of(g: &mut Game, spec: &HouseSpec) -> Vec<Thing> {
+    for _n in 0..40 {
+        if let Some(t) = survival(g).things_in(spec) {
+            return t.clone();
         }
+        quiet(g, 0, 1);
     }
-    let mut out: Vec<(usize, usize)> = Vec::new();
-    for n in 0..counts.len() {
-        if counts[n] > 0 {
-            out.push((n, counts[n]));
-        }
+    Vec::new()
+}
+
+// Things in words, in the order of their ids.
+pub(crate) fn told(list: &Vec<Thing>) -> String {
+    let mut sorted = list.clone();
+    sorted.sort_by_key(|t| t.id);
+    let mut out = String::new();
+    for t in sorted.iter() {
+        out.push_str(&format!(" {} x{}", item::def(t.stack.item).name, t.stack.count));
     }
     out
 }
 
-// Puts the player before a cupboard with something in it, in an open house near by (life.rs).
-pub fn stand_before_stock(g: &mut Game) -> bool {
-    let mut specs: Vec<HouseSpec> = Vec::new();
-    for i in 0..g.world.slots.len() {
-        for k in 0..g.world.slots[i].open.len() {
-            specs.push(g.world.slots[i].open[k].spec);
+// The storey of a house that something at height z is on.
+fn storey_of(spec: &HouseSpec, z: f64) -> usize {
+    ((z - floor_z(spec) + 2.0) / STOREY).floor().max(0.0) as usize
+}
+
+// Turns the camera so that the middle of the view is on (x, y, z), as a hand on the mouse would.
+pub(crate) fn point_at(g: &mut Game, x: f64, y: f64, z: f64) {
+    g.ch.yaw = atan2(-(x - g.ch.x) as f32, -(y - g.ch.y) as f32);
+    g.boom = Boom::new(g.ch.yaw);
+    quiet(g, 0, 3);
+    for _n in 0..5 {
+        let (dx, dy, dz) = (x - g.cam.x, y - g.cam.y, z - g.cam.alt);
+        let mut turn = atan2(-dx as f32, -dy as f32) - g.cam.yaw;
+        while turn > PI {
+            turn -= 2.0 * PI;
         }
+        while turn < -PI {
+            turn += 2.0 * PI;
+        }
+        let pitch = atan2(dz as f32, (dx * dx + dy * dy).sqrt() as f32);
+        let tilt = g.boom.tilt + (g.cam.pitch - pitch);
+        g.boom.yaw += turn;
+        g.boom.look(0.0, tilt - g.boom.tilt);
+        quiet(g, 0, 2);
     }
-    for h in 0..specs.len() {
-        let at = match open_house(g, &specs[h]) {
-            Some(p) => p,
-            None => continue,
-        };
-        let full = stocked(g, &specs[h], at);
-        for n in 0..full.len() {
-            let piece = g.world.plans[at].pieces[full[n].0];
-            if face(g, &specs[h], &piece) {
+}
+
+// The middle of a thing, where one looks to take it.
+fn middle(t: &Thing) -> (f64, f64, f64) {
+    if t.lean {
+        let out = 0.5 * t.tall / (sin(LEAN) as f64) * (cos(LEAN) as f64);
+        (t.x + (cos(t.turn) as f64) * out, t.y + (sin(t.turn) as f64) * out, t.z + t.tall * 0.5)
+    } else {
+        (t.x, t.y, t.z + t.tall * 0.5)
+    }
+}
+
+// Sets the figure down where a walker can stand near the thing and looks at it, until E would take that thing. False if there is
+// no such place.
+pub(crate) fn stand_to_take(g: &mut Game, spec: &HouseSpec, t: &Thing) -> bool {
+    let k = storey_of(spec, t.z);
+    let z = floor_z(spec) + k as f64 * STOREY;
+    let (tx, ty, tz) = middle(t);
+    let mut tries = 0;
+    for r in [24.0, 34.0, 16.0, 44.0, 10.0] {
+        for n in 0..16 {
+            let a = (n as f32) * 0.3927;
+            let (x, y) = (tx + (cos(a) as f64) * r, ty + (sin(a) as f64) * r);
+            let (mut px, mut py) = (x, y);
+            if !g.world.indoors(x, y, z + 5.0) || g.world.push_houses(&mut px, &mut py, 12.5, z) || (g.world.stand(x, y, z) - z).abs() > 2.0 {
+                continue;
+            }
+            if g.world.sight_blocked([x, y, z + 40.0], [tx, ty, tz], &mut Vec::new()).is_some() {
+                continue;
+            }
+            g.ch.place(x, y, 0.0);
+            g.ch.z = z;
+            point_at(g, tx, ty, tz);
+            if survival(g).marked_thing() == Some(t.id) {
                 return true;
+            }
+            tries += 1;
+            if tries > 12 {
+                return false;
             }
         }
     }
     false
 }
 
-// Faces a piece from in front of it; true if E would search it.
-pub(crate) fn face(g: &mut Game, spec: &HouseSpec, p: &Piece) -> bool {
-    let (a, f, yaw) = before(spec, p);
-    put(g, spec, a, f, yaw);
-    let want = format!("Search {}", loot::container_name(p.kind));
-    prompt(g) == want
+// Picks a thing up as a player would; true if it is gone from the house.
+pub(crate) fn take(g: &mut Game, spec: &HouseSpec, t: &Thing) -> bool {
+    if !stand_to_take(g, spec, t) {
+        return false;
+    }
+    press_e(g);
+    !things_of(g, spec).iter().any(|o| o.id == t.id)
 }
 
-// Searches what E would act on and waits for it. The frames it took.
-pub(crate) fn search(g: &mut Game) -> u32 {
-    press_e(g);
-    let mut n = 0;
-    while survival(g).search_progress().is_some() && n < 8 * SECOND {
-        quiet(g, 0, 1);
-        n += 1;
+// The open houses, near first.
+pub(crate) fn open_specs(g: &Game) -> Vec<HouseSpec> {
+    let mut specs: Vec<HouseSpec> = Vec::new();
+    for i in 0..g.world.slots.len() {
+        for k in 0..g.world.slots[i].open.len() {
+            specs.push(g.world.slots[i].open[k].spec);
+        }
     }
-    n
+    let (x, y) = (g.ch.x, g.ch.y);
+    specs.sort_by(|a, b| ((a.lcx - x).abs() + (a.lcy - y).abs()).total_cmp(&((b.lcx - x).abs() + (b.lcy - y).abs())));
+    specs
 }
 
 struct Case {
     spec: HouseSpec,
-    first: usize,  // a piece walked to and emptied
-    second: usize, // another piece with something in it
+    first: Thing,  // walked to and taken
+    second: Thing, // another, on another piece
 }
 
-// How many things lie on the floors of a house.
-fn lying(g: &Game, spec: &HouseSpec) -> usize {
-    let mut n = 0;
-    let s = survival(g);
-    for i in 0..s.loot.ground.len() {
-        let (a, f) = housewalk::to_local(spec, s.loot.ground[i].x, s.loot.ground[i].y);
-        if (a - spec.shift).abs() < spec.w * 0.5 && f > spec.front_b - spec.d && f < spec.front_b {
-            n += 1;
-        }
-    }
-    n
+fn same_place(a: &Thing, b: &Thing) -> bool {
+    a.x == b.x && a.y == b.y && a.z == b.z && a.turn == b.turn && a.stack.item == b.stack.item && a.stack.count == b.stack.count
 }
 
-// A real house: in at the front door on foot, search, take, leave until it is gone, come back.
+// A real house: in at the front door on foot, pick up, leave until it is gone, come back.
 fn house(c: &mut Check) -> Option<Case> {
     let mut g = new_game();
     quiet(&mut g, 0, 600);
-    let mut specs: Vec<HouseSpec> = Vec::new();
-    for i in 0..g.world.slots.len() {
-        let chunk = &g.world.slots[i];
-        for k in 0..chunk.open.len() {
-            specs.push(chunk.open[k].spec);
-        }
-    }
+    survival_mut(&mut g).loot.ground.clear();
+    let specs = open_specs(&g);
     let mut walked: Option<Case> = None;
     let mut tried = 0;
     for h in 0..specs.len() {
@@ -374,139 +405,117 @@ fn house(c: &mut Check) -> Option<Case> {
             Some(p) => p,
             None => continue,
         };
-        let full = stocked(&g, &spec, at);
-        if full.len() < 2 {
-            continue;
-        }
-        // one of the pieces that can be walked to and is what E would search from in front of it
-        for n in 0..full.len() {
-            let piece = g.world.plans[at].pieces[full[n].0];
-            if !face(&mut g, &spec, &piece) {
+        // things on furniture of the ground floor, on two pieces
+        let mut on: Vec<Thing> = things_of(&mut g, &spec);
+        on.retain(|t| t.piece != NO_KEY && storey_of(&spec, t.z) == 0);
+        for n in 0..on.len() {
+            let t = on[n];
+            let other = match on.iter().find(|o| o.piece != t.piece) {
+                Some(o) => *o,
+                None => break,
+            };
+            if !stand_to_take(&mut g, &spec, &t) {
                 continue;
             }
-            let other = full[if n == 0 { 1 } else { 0 }].0;
-            let p2 = g.world.plans[at].pieces[other];
-            if !face(&mut g, &spec, &p2) {
-                continue;
-            }
-            let (ga, gf, yaw) = before(&spec, &piece);
+            let (ga, gf) = housewalk::to_local(&spec, g.ch.x, g.ch.y);
             set_all_doors(&mut g, true);
             let way = way_in(&g, &spec, at, ga, gf);
             if way.len() == 0 || tried >= 12 {
                 continue;
             }
             tried += 1;
-            put(&mut g, &spec, way[0].0, way[0].1, yaw);
+            put(&mut g, &spec, way[0].0, way[0].1, 0.0);
             let outside = !survival(&g).player.indoors;
             if !walk(&mut g, &spec, &way) {
                 continue;
             }
             let inside = survival(&g).player.indoors;
-            // the last step: turn to the piece
-            g.ch.yaw = yaw;
-            g.boom = Boom::new(yaw);
-            quiet(&mut g, 0, 2);
-            if !inside || !outside || prompt(&g) != format!("Search {}", loot::container_name(piece.kind)) {
+            let (x, y, z) = middle(&t);
+            point_at(&mut g, x, y, z);
+            if !inside || !outside || survival(&g).marked_thing() != Some(t.id) {
                 continue;
             }
-            walked = Some(Case { spec: spec, first: full[n].0, second: other });
+            walked = Some(Case { spec: spec, first: t, second: other });
             break;
         }
         if walked.is_some() {
             break;
         }
     }
-    c.line(walked.is_some(), "a real house is walked into through its front door, to a cupboard with something in it");
+    c.line(walked.is_some(), "a real house is walked into through its front door, up to a thing that lies on its furniture");
     let case = walked?;
     let spec = case.spec;
-
-    println!("      it stands at {} {}, turned {} degrees", g.ch.x.floor() as i64, g.ch.y.floor() as i64, (g.ch.yaw * 57.29578) as i32);
-    press_e(&mut g);
-    let started = seen(&g, EventKind::SearchStarted) == 1;
-    let mut noises = 0;
-    let mut loud = true;
-    let mut frames = 0;
-    while survival(&g).search_progress().is_some() && frames < 8 * SECOND {
-        survival_mut(&mut g).foes.list.clear();
-        frame(&mut g, &input(0, 0));
-        frames += 1;
-        let s = survival(&g);
-        for i in 0..s.foes.noises.len() {
-            noises += 1;
-            loud = loud && s.foes.noises[i].radius == loot::NOISE_RADIUS;
-        }
-    }
-    let found = window(&g);
-    println!("      after {} frames: {}", frames, found);
-    c.line(started && frames >= 148 && frames <= 152 && noises == 2 && loud, "E searches it for 2.5 s, heard twice from 220 units");
-    let before_bag = survival(&g).loot.container.as_ref().map(|k| k.items.len()).unwrap_or(0);
-    press_e(&mut g);
-    let emptied = survival(&g).loot.container.as_ref().map(|k| k.items.len()) == Some(0);
-    c.line(before_bag > 0 && emptied && survival(&g).left_in_piece(&spec, case.first) == Some(0) && prompt(&g) == "Close", "E takes all of it");
-    press_e(&mut g);
-    c.line(survival(&g).loot.container.is_none() && !survival(&g).ui_open(), "E closes the empty window");
+    let first = case.first;
+    println!("      it stands at {} {}: {} on a piece, {} units up", g.ch.x.floor() as i64, g.ch.y.floor() as i64, item::def(first.stack.item).name, (first.z - floor_z(&spec)).floor() as i64);
+    c.line(prompt(&g) == format!("Take {}", short(first.stack.item)), &format!("E offers to take it: {}", prompt(&g)));
+    let before = survival(&g).bag.count(first.stack.item);
+    quiet(&mut g, 0, 1);
+    frame(&mut g, &input(KEY_E, 0));
+    let s = survival(&g);
+    let there = s.events.iter().any(|e| e.kind == EventKind::PickedUp && e.x == first.x && e.y == first.y && e.z == first.z);
+    c.line(s.bag.count(first.stack.item) == before + first.stack.count as u32 && there && s.loot.search.is_none() && s.loot.container.is_none(), "E picks it up at once, heard from where it lay: no search, no window");
+    let kept = things_of(&mut g, &spec);
+    c.line(!kept.iter().any(|t| t.id == first.id), "and it is gone from where it lay");
 
     // away until the house and its plan are gone
     let home = (g.ch.x, g.ch.y);
-    let ground = lying(&g, &spec);
     g.teleport(home.0 + 40000.0, home.1 + 40000.0, 0.0);
     quiet(&mut g, 0, 600);
-    let gone = open_house(&g, &spec).is_none() && housewalk::find_plan(&g.world.plans, &spec).is_none();
+    let gone = open_house(&g, &spec).is_none() && housewalk::find_plan(&g.world.plans, &spec).is_none() && survival(&g).things_in(&spec).is_none();
     let built = g.world.interiors_built;
     g.teleport(home.0, home.1, 0.0);
     quiet(&mut g, 0, 900);
-    let back = open_house(&g, &spec);
-    c.line(gone && back.is_some() && g.world.interiors_built > built, "the house is unloaded and built again");
-    let at = back?;
-    let piece = g.world.plans[at].pieces[case.first];
-    let again = face(&mut g, &spec, &piece);
-    let gone_for_good = !again && survival(&g).left_in_piece(&spec, case.first) == Some(0) && lying(&g, &spec) == ground;
-    let other = g.world.plans[at].pieces[case.second];
-    let other_waits = face(&mut g, &spec, &other);
-    c.line(gone_for_good && other_waits, "what was taken is still taken, and the piece not searched yet still is to search");
+    c.line(gone && open_house(&g, &spec).is_some() && g.world.interiors_built > built, "the house is unloaded and built again");
+    let again = things_of(&mut g, &spec);
+    let as_left = again.len() == kept.len() && kept.iter().all(|k| again.iter().any(|a| a.id == k.id && same_place(a, k)));
+    c.line(as_left && !again.iter().any(|t| t.id == first.id), "what was taken is still taken, and everything else lies where it lay");
 
-    // a full bag: what does not go in stays in the piece
-    survival_mut(&mut g).bag.add(item::BAT, 10);
-    search(&mut g);
-    let found = window(&g);
+    // a full bag: the thing stays
+    survival_mut(&mut g).bag.add(item::BAT, 40);
+    let second = case.second;
+    let can = stand_to_take(&mut g, &spec, &second);
+    let had = survival(&g).bag.count(second.stack.item);
     press_e(&mut g);
-    let kept = window(&g) == found;
-    survival_mut(&mut g).close_container();
-    quiet(&mut g, 0, 2);
-    let open = prompt(&g) == format!("Open {}", loot::container_name(other.kind));
-    press_e(&mut g);
-    c.line(found.contains(" x") && kept && open && window(&g) == found, "with a full bag it stays in the piece, to be opened again");
+    let stays = things_of(&mut g, &spec).iter().any(|t| t.id == second.id && same_place(t, &second));
+    let full = survival(&g).bag.count(second.stack.item) == had;
+    c.line(can && (full == stays), "with a full bag what does not go in stays where it lies");
     Some(case)
 }
 
-// The same two pieces, searched in either order.
+// The same house, after others in another order, and its things taken in either order.
 fn order(c: &mut Check, case: &Case) {
     let mut got: Vec<String> = Vec::new();
     for turn in 0..2 {
         let mut g = new_game();
         quiet(&mut g, 0, 600);
-        let at = match open_house(&g, &case.spec) {
-            Some(p) => p,
-            None => break,
-        };
-        let picks = if turn == 0 { [case.first, case.second] } else { [case.second, case.first] };
-        let mut words: Vec<String> = Vec::new();
-        for k in 0..2 {
-            let piece = g.world.plans[at].pieces[picks[k]];
-            face(&mut g, &case.spec, &piece);
-            search(&mut g);
-            words.push(window(&g));
-            survival_mut(&mut g).close_container();
-        }
+        survival_mut(&mut g).loot.ground.clear();
+        let home = (g.ch.x, g.ch.y);
         if turn == 1 {
-            words.swap(0, 1);
+            // other houses first
+            g.teleport(home.0 + 13000.0, home.1, 0.0);
+            quiet(&mut g, 0, 600);
+            g.teleport(home.0, home.1, 0.0);
+            quiet(&mut g, 0, 900);
         }
-        got.push(format!("{} | {}", words[0], words[1]));
+        let all = things_of(&mut g, &case.spec);
+        let picks = if turn == 0 { [case.first, case.second] } else { [case.second, case.first] };
+        let mut ok = true;
+        for k in 0..2 {
+            ok = take(&mut g, &case.spec, &picks[k]) && ok;
+        }
+        let left = things_of(&mut g, &case.spec);
+        let mut words = format!("{} things, taken {}:", all.len(), ok);
+        for (list, what) in [(&all, "all"), (&left, "left")] {
+            let mut sorted = list.clone();
+            sorted.sort_by_key(|t| t.id);
+            words.push_str(&format!(" {}", what));
+            for t in sorted.iter() {
+                words.push_str(&format!(" {}x{}@{},{},{}", t.stack.item, t.stack.count, t.x.floor() as i64, t.y.floor() as i64, t.z.floor() as i64));
+            }
+        }
+        got.push(words);
     }
-    if got.len() == 2 {
-        println!("      {}", got[0]);
-    }
-    c.line(got.len() == 2 && got[0] == got[1] && got[0].contains(" x"), "the order of the searches changes nothing");
+    c.line(got.len() == 2 && got[0] == got[1] && got[0].contains("taken true"), "the order of the visits and of the takings changes nothing");
 }
 
 // A body before the player.
@@ -648,6 +657,202 @@ fn expected(room: u8, name: &str) -> f64 {
     0.5 * ((min + max) as f64) * mine / total + of(&chances, name) / 100.0
 }
 
+// Does a triangle touch the box of half sizes `half` about the origin? (the separating axis test)
+fn touches(tri: &[[f64; 3]; 3], half: [f64; 3]) -> bool {
+    let dot = |a: [f64; 3], b: [f64; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+    let sub = |a: [f64; 3], b: [f64; 3]| [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+    let cross = |a: [f64; 3], b: [f64; 3]| [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+    let edges = [sub(tri[1], tri[0]), sub(tri[2], tri[1]), sub(tri[0], tri[2])];
+    let mut axes: Vec<[f64; 3]> = vec![[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0], cross(edges[0], edges[1])];
+    for e in edges {
+        for u in 0..3 {
+            let mut unit = [0.0; 3];
+            unit[u] = 1.0;
+            axes.push(cross(e, unit));
+        }
+    }
+    for a in axes {
+        if dot(a, a) < 1.0e-9 {
+            continue;
+        }
+        let r = half[0] * a[0].abs() + half[1] * a[1].abs() + half[2] * a[2].abs();
+        let p = [dot(tri[0], a), dot(tri[1], a), dot(tri[2], a)];
+        if p[0].min(p[1]).min(p[2]) >= r || p[0].max(p[1]).max(p[2]) <= -r {
+            return false;
+        }
+    }
+    true
+}
+
+// The height of a triangle under (x, y), if (x, y) is over it.
+fn under(tri: &[[f64; 3]; 3], x: f64, y: f64) -> Option<f64> {
+    let (a, b, c) = (tri[0], tri[1], tri[2]);
+    let det = (b[1] - c[1]) * (a[0] - c[0]) + (c[0] - b[0]) * (a[1] - c[1]);
+    if det.abs() < 1.0e-6 {
+        return None;
+    }
+    let u = ((b[1] - c[1]) * (x - c[0]) + (c[0] - b[0]) * (y - c[1])) / det;
+    let v = ((c[1] - a[1]) * (x - c[0]) + (a[0] - c[0]) * (y - c[1])) / det;
+    if u < -0.001 || v < -0.001 || u + v > 1.001 {
+        return None;
+    }
+    Some(u * a[2] + v * b[2] + (1.0 - u - v) * c[2])
+}
+
+// What is wrong with where things lie, counted over many houses.
+struct Faults {
+    hanging: u32,
+    in_furniture: u32,
+    in_walls: u32,
+    in_things: u32,
+    out_of_reach: u32,
+    things: u32,
+    on_furniture: u32,
+    said: String,
+}
+
+impl Faults {
+    fn note(&mut self, what: &str, h: usize, t: &Thing) {
+        if self.said.len() < 600 {
+            self.said.push_str(&format!(" [{} {}: house {} {} at {:.1} {:.1} {:.1}]", what, item::def(t.stack.item).name, h, t.piece, t.x, t.y, t.z));
+        }
+    }
+}
+
+// One thing as triangles' corners in the plan's frame, heights above the ground floor.
+fn corners(walk: &HouseWalk, t: &Thing, mesh: &Batch, q: &Bounds) -> Vec<[f64; 3]> {
+    let unit = pt(1.0, 0.0, 0.0).x as f64;
+    mesh.positions.iter().map(|v| {
+        let (x, y, z) = place_vertex(t, q, v.x as f64 / unit, v.z as f64 / unit, v.y as f64 / unit);
+        let (a, f) = housewalk::to_local(&walk.spec, x, y);
+        [a - walk.a0, f - walk.f0, z - walk.floor_z(0)]
+    }).collect()
+}
+
+fn bounds_of(list: &Vec<[f64; 3]>) -> ([f64; 3], [f64; 3]) {
+    let mut lo = [1.0e12f64; 3];
+    let mut hi = [-1.0e12f64; 3];
+    for p in list {
+        for k in 0..3 {
+            lo[k] = lo[k].min(p[k]);
+            hi[k] = hi[k].max(p[k]);
+        }
+    }
+    (lo, hi)
+}
+
+// The things of one house against its furniture, its walls and each other, and whether each can be got at.
+fn examine(walk: &HouseWalk, pieces: &Vec<Piece>, pal: &Pal, meshes: &Vec<Batch>, bounds: &Vec<Bounds>, things: &Vec<Thing>, h: usize, out: &mut Faults) {
+    let unit = pt(1.0, 0.0, 0.0).x as f64;
+    let mut solid: Vec<[[f64; 3]; 3]> = Vec::new();
+    for p in pieces.iter() {
+        if p.state == REMOVED {
+            continue;
+        }
+        let mut b = Batch::new();
+        add_piece(&mut b, p, &Place::flat(), pal);
+        for i in 0..b.colors.len() {
+            let mut tri = [[0.0; 3]; 3];
+            for k in 0..3 {
+                let v = b.positions[b.indices[3 * i + k] as usize];
+                tri[k] = [v.x as f64 / unit, v.z as f64 / unit, v.y as f64 / unit];
+            }
+            solid.push(tri);
+        }
+    }
+    let mut boxes: Vec<([f64; 3], [f64; 3])> = Vec::new();
+    for t in things.iter() {
+        out.things += 1;
+        out.on_furniture += (t.piece != NO_KEY) as u32;
+        let points = corners(walk, t, &meshes[t.stack.item as usize], &bounds[t.stack.item as usize]);
+        let (lo, hi) = bounds_of(&points);
+        let k = storey_of(&walk.spec, t.z);
+        let floor = k as f64 * STOREY;
+        // on something
+        let mid = [(lo[0] + hi[0]) * 0.5, (lo[1] + hi[1]) * 0.5];
+        let held = if t.lean || t.piece == NO_KEY {
+            lo[2] - floor < 1.6 && lo[2] - floor > -0.1
+        } else {
+            let mut top = -1.0e12f64;
+            for tri in solid.iter() {
+                if let Some(z) = under(tri, mid[0], mid[1]) {
+                    if z <= lo[2] + 0.2 {
+                        top = top.max(z);
+                    }
+                }
+            }
+            lo[2] - top < 0.6
+        };
+        if !held {
+            out.hanging += 1;
+            out.note("hangs", h, t);
+        }
+        // in no furniture: its own box, turned as it is
+        let (dx, dy) = housewalk::to_local(&walk.spec, walk.spec.lcx + cos(t.turn) as f64, walk.spec.lcy + sin(t.turn) as f64);
+        let turned = |p: [f64; 3], c: [f64; 3]| {
+            let (x, y, z) = (p[0] - c[0], p[1] - c[1], p[2] - c[2]);
+            if t.lean {
+                [x, y, z]
+            } else {
+                [x * dx + y * dy, -x * dy + y * dx, z]
+            }
+        };
+        let centre = [mid[0], mid[1], (lo[2] + hi[2]) * 0.5];
+        let local: Vec<[f64; 3]> = points.iter().map(|p| turned(*p, centre)).collect();
+        let (llo, lhi) = bounds_of(&local);
+        let shrink = 0.4;
+        let half = [((lhi[0] - llo[0]) * 0.5 - shrink).max(0.05), ((lhi[1] - llo[1]) * 0.5 - shrink).max(0.05), ((lhi[2] - llo[2]) * 0.5 - shrink).max(0.05)];
+        let off = [(llo[0] + lhi[0]) * 0.5, (llo[1] + lhi[1]) * 0.5, (llo[2] + lhi[2]) * 0.5];
+        let cut = solid.iter().any(|tri| {
+            let mut m = [[0.0; 3]; 3];
+            for i in 0..3 {
+                let p = turned(tri[i], centre);
+                m[i] = [p[0] - off[0], p[1] - off[1], p[2] - off[2]];
+            }
+            // (a rug is under what lies on it)
+            touches(&m, half)
+        });
+        // a leaning thing's box is wider than itself: of it only the corners' own middle line is tried
+        let cut = if t.lean { false } else { cut };
+        if cut {
+            out.in_furniture += 1;
+            out.note("in furniture", h, t);
+        }
+        let hits = |b0: [f64; 3], b1: [f64; 3], by: f64| (0..3).all(|i| lo[i] < b1[i] - by && b0[i] < hi[i] - by);
+        let walls = walk.walls.iter().any(|w| hits([w.b.a0 - walk.a0, w.b.f0 - walk.f0, w.b.z0 - walk.floor_z(0)], [w.b.a1 - walk.a0, w.b.f1 - walk.f0, w.b.z1 - walk.floor_z(0)], 0.3))
+            || walk.stairs.iter().any(|s| s.floor == k && hits([s.b.a0 - walk.a0, s.b.f0 - walk.f0, s.b.z0 - walk.floor_z(0)], [s.b.a1 - walk.a0, s.b.f1 - walk.f0, s.b.z1 - walk.floor_z(0)], 0.3));
+        if walls {
+            out.in_walls += 1;
+            out.note("in a wall", h, t);
+        }
+        if boxes.iter().any(|b| hits(b.0, b.1, 0.3)) {
+            out.in_things += 1;
+            out.note("in a thing", h, t);
+        }
+        boxes.push((lo, hi));
+        // reached from somewhere a walker can stand
+        let z = walk.floor_z(k);
+        let (tx, ty, tz) = middle(t);
+        let mut got = false;
+        'all: for r in [14.0, 24.0, 34.0, 44.0, 6.0, 49.0] {
+            for n in 0..24 {
+                let a = (n as f32) * 0.2618;
+                let (x, y) = (tx + (cos(a) as f64) * r, ty + (sin(a) as f64) * r);
+                let (mut px, mut py) = (x, y);
+                let stands = walk.indoors(x, y, z + 5.0) && !walk.push(&mut px, &mut py, 12.0, z) && walk.surface(x, y, z).map_or(false, |v| v.1 && (v.0 - z).abs() < 2.0);
+                if stands && (t.x - x) * (t.x - x) + (t.y - y) * (t.y - y) <= loot::REACH * loot::REACH && t.z - z <= 70.0 && walk.sight_walls([x, y, z + 40.0], [tx, ty, tz]) >= 1.0 {
+                    got = true;
+                    break 'all;
+                }
+            }
+        }
+        if !got {
+            out.out_of_reach += 1;
+            out.note("out of reach", h, t);
+        }
+    }
+}
+
 // 200 houses of the world's towns, through the same rolls as the game's.
 fn census(c: &mut Check) {
     let mut g = new_game();
@@ -679,6 +884,10 @@ fn census(c: &mut Check) {
     let mut floor_things = 0;
     let mut has: Vec<(bool, bool)> = Vec::new(); // a pistol or bat, and rounds
     let mut rolled: Vec<Rolled> = Vec::new();
+    let (meshes, sizes) = item_meshes();
+    let mut faults = Faults { hanging: 0, in_furniture: 0, in_walls: 0, in_things: 0, out_of_reach: 0, things: 0, on_furniture: 0, said: String::new() };
+    let mut lost = 0;
+    let mut things: Vec<Thing> = Vec::new();
     for h in 0..specs.len() {
         let s = specs[h];
         let mut slot = PlanSlot::new(&g.world.seed, &s, 0, 0);
@@ -708,9 +917,31 @@ fn census(c: &mut Check) {
             }
         }
         has.push((weapon, rounds));
+        // and where they lie
+        let seed = g.world.seed;
+        let ctx = Ctx::new(&seed, &mut g.world.cache, chunk_of(s.lcx), chunk_of(s.lcy));
+        let mut doors = Doors::none();
+        doors.worked = true;
+        let mut walk = HouseWalk::new(&ctx, &s, &slot.plan, s.base - 10.0, g.world.pal.rich, &doors);
+        walk.add_pieces(&slot.pieces);
+        lay_house(house, &walk, &slot.plan, &slot.pieces, &sizes, &mut things);
+        let mut want = [0i32; item::COUNT];
+        for floor in 0..(s.storeys as usize) {
+            for room in 0..slot.plan.floors[floor].rooms.len() {
+                room_things(house, &slot.pieces, floor, room, slot.plan.floors[floor].rooms[room].kind, &mut rolled);
+                for r in rolled.iter() {
+                    want[r.stack.item as usize] += 1;
+                }
+            }
+        }
+        for t in things.iter() {
+            want[t.stack.item as usize] -= 1;
+        }
+        lost += want.iter().map(|n| n.unsigned_abs()).sum::<u32>();
+        examine(&walk, &slot.pieces, &g.world.pal, &meshes, &sizes, &things, h, &mut faults);
     }
     let n = specs.len().max(1) as f64;
-    println!("      {} houses, {:.2} rooms each, {:.2} things on the floor each", specs.len(), rooms as f64 / n, floor_things as f64 / n);
+    println!("      {} houses, {:.2} rooms each, {:.2} things rolled onto the floor each", specs.len(), rooms as f64 / n, floor_things as f64 / n);
     println!("      item              per house   original's tables (pieces of loot)");
     let ids = [item::BEANS, item::WATER, item::BANDAGE, item::MEDKIT, item::BAT, item::KNIFE, item::SHOTGUN, item::RIFLE, item::AMMO_9, item::SHELLS, item::AMMO_308, item::CLOTH];
     for i in 0..ids.len() {
@@ -747,6 +978,67 @@ fn census(c: &mut Check) {
     }
     println!("      a pistol or bat in {} of {} houses; with rounds too in {} of {} streets of five", pistols, has.len(), good, groups);
     c.line(specs.len() == HOUSES && groups > 0 && good * 10 >= groups * 9, "nine streets of five houses in ten have a pistol or bat and rounds");
+    println!("      {} things laid out, {} of them on furniture{}", faults.things, faults.on_furniture, faults.said);
+    c.line(lost == 0 && faults.things > 0, &format!("every thing a room holds lies somewhere, by item ({} missing or extra)", lost));
+    c.line(faults.on_furniture * 2 > faults.things, "more than half of them lie on furniture");
+    c.line(faults.hanging == 0, &format!("nothing hangs in the air ({})", faults.hanging));
+    c.line(faults.in_furniture == 0, &format!("nothing stands in a piece of furniture ({})", faults.in_furniture));
+    c.line(faults.in_walls == 0, &format!("nothing cuts through a wall or a stair ({})", faults.in_walls));
+    c.line(faults.in_things == 0, &format!("nothing stands in another thing ({})", faults.in_things));
+    c.line(faults.out_of_reach == 0, &format!("every thing can be reached from somewhere a player can stand ({})", faults.out_of_reach));
+}
+
+// The prompt's word for an item.
+fn short(id: item::ItemId) -> &'static str {
+    worldlib::survive_loot::word(id)
+}
+
+// What the things cost a frame in a town: finding what E would act on, and drawing them. The times are on lines the two
+// compilers' texts are not compared by.
+fn costs(c: &mut Check) {
+    let mut g = new_game();
+    let towns = g.towns_near();
+    if !towns.is_empty() {
+        g.teleport(towns[0].1, towns[0].2, 0.0);
+    }
+    quiet(&mut g, 0, 900);
+    let specs = open_specs(&g);
+    let mut all = 0;
+    let mut found = false;
+    for h in 0..specs.len() {
+        all += survival(&g).things_in(&specs[h]).map_or(0, |l| l.len());
+    }
+    for h in 0..specs.len().min(12) {
+        let list = things_of(&mut g, &specs[h]);
+        if list.iter().any(|t| stand_to_take(&mut g, &specs[h], t)) {
+            found = true;
+            break;
+        }
+    }
+    let eye = [g.cam.x, g.cam.y, g.cam.alt];
+    let cp = cos(g.cam.pitch) as f64;
+    let look = [-(sin(g.cam.yaw) as f64) * cp, -(cos(g.cam.yaw) as f64) * cp, sin(g.cam.pitch) as f64];
+    let aim = Aim { chest: [g.ch.x, g.ch.y, g.ch.z + 40.0], dir: look, eye: eye, look: look, target: [eye[0] + look[0] * 500.0, eye[1] + look[1] * 500.0, eye[2] + look[2] * 500.0] };
+    let start = Instant::now();
+    let mut hit = 0;
+    if let Some(s) = g.survival.as_mut() {
+        for _n in 0..2000 {
+            if s.find_probe(&g.world, &aim) {
+                hit += 1;
+            }
+        }
+    }
+    let find = start.elapsed().as_secs_f64() * 1000.0 / 2000.0;
+    let mut b = Batch::new();
+    let start = Instant::now();
+    for _n in 0..200 {
+        b = Batch::new();
+        survival(&g).props(g.ox, g.oy, &mut b);
+    }
+    let draw = start.elapsed().as_secs_f64() * 1000.0 / 200.0;
+    println!("      finding what E would act on {:.4} ms, drawing things and bodies {:.4} ms ({} vertices), {} things in {} houses open", find, draw, b.positions.len(), all, specs.len());
+    c.line(found && hit == 2000, "a thing before the player is what E would act on, frame after frame");
+    c.line(find < 0.1, "finding it takes under 0.1 ms");
 }
 
 pub fn run(c: &mut Check) {
@@ -757,6 +1049,7 @@ pub fn run(c: &mut Check) {
     }
     stops(c);
     census(c);
+    costs(c);
 }
 
 // `survivalcheck golden-loot`: prints the tables, and rolls with the numbers they were made from, for

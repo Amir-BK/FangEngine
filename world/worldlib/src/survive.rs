@@ -402,7 +402,6 @@ impl Survival {
     // search or a window on a piece that went ends with it; then, when the chunks in view are built, nobody is left standing in one.
     // What was taken stays taken, and what is on a floor, or lies dead, stays where it is.
     fn follow_furniture(&mut self, world: &mut World) {
-        self.loot_follow_furniture(world);
         if world.pieces_changed == self.pieces_seen {
             return;
         }

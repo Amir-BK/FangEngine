@@ -245,13 +245,49 @@ fn seat(k: &Kit, b: &mut Batch, c: &Paints, col: Color, shade: Color, cushions: 
     k.cube(b, MAT_PLAIN, col, hw - arm, hw, -hd, hd - 0.5, 3.5, 20.0);
 }
 
+// A row of books: on which shelf, from where to where across the shelf, how high, and which colour.
+#[derive(Clone, Copy)]
+pub struct Book {
+    pub shelf: i32,
+    pub u0: f64,
+    pub u1: f64,
+    pub tall: f64,
+    pub deep: f64, // how far short of the shelf's front it ends
+    pub colour: usize,
+}
+
+pub fn shelves(h: f64) -> i32 {
+    ((h - 3.0) / 14.0).floor().max(1.0) as i32
+}
+
+// The books of a shelf unit `w` wide and `h` high: two or three rows a shelf, with gaps between.
+pub fn books(w: f64, h: f64, tint: u32, out: &mut Vec<Book>) {
+    out.clear();
+    let hw = w * 0.5;
+    let shelves = shelves(h);
+    let step = (h - 2.0) / shelves as f64;
+    for s in 0..shelves {
+        let mut u = -hw + 2.4;
+        let mut n = 0u32;
+        while u < hw - 7.0 && n < 3 {
+            let r = mix(tint, s as u32 * 16 + n + 1);
+            let wide = 5.0 + (r % 9) as f64;
+            let tall = (step - 4.0) * (0.65 + ((r >> 8) % 8) as f64 * 0.05);
+            let u1 = (u + wide).min(hw - 2.4);
+            out.push(Book { shelf: s, u0: u, u1: u1, tall: tall, deep: 2.0 + ((r >> 20) % 3) as f64 * 0.6, colour: ((r >> 16) % 6) as usize });
+            u = u1 + 0.6 + ((r >> 24) % 5) as f64;
+            n += 1;
+        }
+    }
+}
+
 fn bookshelf(k: &Kit, b: &mut Batch, c: &Paints, tint: u32) {
     let hw = k.w * 0.5;
     let hd = k.d * 0.5;
     k.cube(b, MAT_WOOD, c.wood, -hw, -hw + 1.8, -hd, hd, 0.0, k.h);
     k.cube(b, MAT_WOOD, c.wood, hw - 1.8, hw, -hd, hd, 0.0, k.h);
     k.cube(b, MAT_WOOD, c.wood_dark, -hw + 1.8, hw - 1.8, -hd, -hd + 1.2, 0.0, k.h);
-    let shelves = ((k.h - 3.0) / 14.0).floor().max(1.0) as i32;
+    let shelves = shelves(k.h);
     let step = (k.h - 2.0) / shelves as f64;
     const BOOKS: [u32; 6] = [0x9c4a3c, 0x3f5f7a, 0x5b6f45, 0xbe9a55, 0x6b4a6a, 0xd2cbb8];
     let pal_books: [Color; 6] = [
@@ -262,21 +298,16 @@ fn bookshelf(k: &Kit, b: &mut Batch, c: &Paints, tint: u32) {
         mixed(c.fabric_dark, BOOKS[1]),
         mixed(c.wood_light, BOOKS[2]),
     ];
+    let mut rows: Vec<Book> = Vec::new();
+    books(k.w, k.h, tint, &mut rows);
     for s in 0..shelves {
         let h0 = s as f64 * step;
         k.cube(b, MAT_WOOD, c.wood, -hw + 1.8, hw - 1.8, -hd + 1.2, hd - 0.3, h0, h0 + 1.6);
-        // two or three rows of books with gaps between
-        let mut u = -hw + 2.4;
-        let mut n = 0u32;
-        while u < hw - 7.0 && n < 3 {
-            let r = mix(tint, s as u32 * 16 + n + 1);
-            let wide = 5.0 + (r % 9) as f64;
-            let tall = (step - 4.0) * (0.65 + ((r >> 8) % 8) as f64 * 0.05);
-            let u1 = (u + wide).min(hw - 2.4);
-            let col = pal_books[((r >> 16) % 6) as usize];
-            k.cube(b, MAT_PLAIN, col, u, u1, -hd + 1.5, hd - 2.0 - ((r >> 20) % 3) as f64 * 0.6, h0 + 1.6, h0 + 1.6 + tall);
-            u = u1 + 0.6 + ((r >> 24) % 5) as f64;
-            n += 1;
+        for i in 0..rows.len() {
+            let r = rows[i];
+            if r.shelf == s {
+                k.cube(b, MAT_PLAIN, pal_books[r.colour], r.u0, r.u1, -hd + 1.5, hd - r.deep, h0 + 1.6, h0 + 1.6 + r.tall);
+            }
         }
     }
     k.cube(b, MAT_WOOD, c.wood_dark, -hw, hw, -hd, hd, k.h - 1.8, k.h);
