@@ -510,15 +510,27 @@ impl AirCache {
         true
     }
 
-    // The nearest airfield to a point among those of the towns within `reach` (placing the ones that are missing).
+    // The nearest airfield to a point among those of the towns within `reach` (placing the ones that are missing). An island with its own roads
+    // has a few, all of them in `fixed`: there it is the nearest of all.
     pub fn nearest(&mut self, seed: &Seed, towns: &mut TownCache, lakes: &mut LakeCache, px: f64, py: f64, reach: f64) -> Option<Airfield> {
         if !self.on {
             return None;
         }
-        let mut ts: Vec<Town> = Vec::new();
-        self.towns_within(seed, px, py, reach, &mut ts);
         let mut best: f64 = 1.0e18;
         let mut found: Option<Airfield> = None;
+        if seed.laid() {
+            for k in 0..self.fixed.len() {
+                let af = self.fixed[k];
+                let d = (af.cx - px) * (af.cx - px) + (af.cy - py) * (af.cy - py);
+                if af.ok && d < best {
+                    best = d;
+                    found = Some(af);
+                }
+            }
+            return found;
+        }
+        let mut ts: Vec<Town> = Vec::new();
+        self.towns_within(seed, px, py, reach, &mut ts);
         for k in 0..ts.len() {
             let af = self.get(seed, towns, lakes, &ts[k]);
             if !af.ok {

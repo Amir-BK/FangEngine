@@ -3,6 +3,7 @@
 
 use worldgen::isleroads::surface;
 use worldgen::organic::{half_of, TRACK};
+use worldgen::water::{cos64, sin64};
 use worldlib::cardrive::{blocked, drive, ground_pose, CarState};
 use worldlib::chunk::NODES;
 use worldlib::game::Game;
@@ -106,6 +107,14 @@ pub fn run(c: &mut Check) {
             near = near.min(((p[0] - sx) * (p[0] - sx) + (p[1] - sy) * (p[1] - sy)).sqrt());
         }
     }
+    let mut found = 0;
+    for q in 0..8 {
+        let a = (q as f64) * 0.785;
+        if g.world.airfield_near(250_000.0 * cos64(a), 250_000.0 * sin64(a)).is_some() {
+            found += 1;
+        }
+    }
+    c.line(found == 8 && g.world.airfield_near(sx, sy).is_some(), "an airfield is found from everywhere on the island");
     c.line(near < 6000.0 && !g.ch.wading, &format!("the player starts {:.0} m from a road, on dry land", near * 0.03));
 
     let (stood, stuck) = stand(&mut g, &roads, sx, sy, AROUND);

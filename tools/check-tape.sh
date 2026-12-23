@@ -14,7 +14,7 @@ verdict() { if [ "$1" = 0 ]; then echo "PASS tape: $2"; else echo "FAIL tape: $2
 # record NAME FRAMES SCRIPT [NAME=value ...]: the clock is the real one, so no two recordings are alike
 record() {
   local n=$1 frames=$2 script=$3; shift 3
-  env FANG_VK_HEADLESS=1 FANG_VK_VSYNC=0 FANG_VK_FPS=75 FANG_SURVIVAL=1 FANG_VK_LOOK=1 FANG_VK_CLOUDS=1 FANG_CARS=1 FANG_HOUSES=1 FANG_RELIEF=1 FANG_RIVERS=1 FANG_VK_FAR=1 FANG_VK_TREES=1 \
+  env FANG_VK_HEADLESS=1 FANG_VK_VSYNC=0 FANG_VK_FPS=75 FANG_SURVIVAL=1 FANG_VK_LOOK=1 FANG_VK_CLOUDS=1 FANG_CARS=1 FANG_HOUSES=1 FANG_RELIEF=1 FANG_RIVERS=1 FANG_ROADS=1 FANG_VK_FAR=1 FANG_VK_TREES=1 \
     FANG_VK_FRAMES=$frames FANG_VK_SCRIPT="$script" FANG_TAPE=$D/$n.tape "$@" ./build/worldvk.exe --window > $D/$n.record.log 2>&1
 }
 I=8589934592; E=1024; F=65536; ESC=32768; R=262144

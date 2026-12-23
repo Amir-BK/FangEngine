@@ -3,7 +3,9 @@
 One network of roads for the survival island: it joins every town, the airfields that are left, and every site (nuclear station, laboratory, prison,
 base, memorial, water tower), bends round lakes and hills, bridges rivers, and has five kinds of surface.
 
-**The switch** is `FANG_ROADS=1` (`World::set_roads`, `Seed::roads`), off by default; with it the island has its rivers, organic towns and public buildings too.
+**The switch** is `FANG_ROADS=1` (`World::set_roads`, `Seed::roads`); with it the island has its rivers, organic towns and public buildings too.
+`survive.cmd`, `survive.sh`, `play.cmd`, `play.sh` and `web/main.mjs` set it, not the program, so old tapes and reports play on the old roads. `FANG_ROADS=0` given to a
+script turns it off, and so does `FANG_RIVERS=0`. The endless world of the other modes keeps the lattice.
 `Seed::laid()` is what code asks: roads, rivers, relief and an island. Without it nothing changes, to the bit (`check-frames.sh`).
 
 ## Why one network
@@ -38,4 +40,9 @@ cars and obstacles treat a road as they treat a street. Far roads, far forest, f
 ## Checked
 
 `roadcheck plan SEED out.png` measures and draws it: no town cut off, no crossing without a junction, no piece in a lake, no road that ends in nothing.
-`roadcheck spots SEED` prints places worth a picture.
+`tools/check-roads.sh` runs it on nine seeds, `--spots SEED` prints places worth a picture, and `--drive` stands a car on both lanes of every road of the game's six
+islands: nothing may be in its way. `survivalcheck roads` drives along one road of each kind.
+
+## Edits
+
+An edit file made for the grid (`world dead-signal grid`) says so and does not apply on this island (`world dead-signal organic`): the houses stand elsewhere.
