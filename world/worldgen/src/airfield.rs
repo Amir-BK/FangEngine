@@ -30,6 +30,9 @@ pub const HALF_LEN: f64 = 10000.0; // 600 m runway
 pub const HALF_WID: f64 = 665.0; // 40 m wide
 const CLIMB_LEN: f64 = 5500.0; // how far beyond its ends the slope of `headroom` goes, 165 m
 pub const BANK: f64 = 667.0; // the blend into the surroundings, 20 m
+const ROLL_BANK: f64 = 2.0; // on the rolling land so many times the spread under the strip: 1 : 4 where it is cut or filled most
+const ROLL_RANGE: f64 = 660.0; // and the most a new place may spread there
+const ROLL_KEEP: f64 = 1000.0; // the most for one that keeps the place it had
 pub const PAD_MARGIN: f64 = 150.0; // the pad is this much larger than what is drawn on it
 pub const GATHER: f64 = 6500.0; // a chunk gathers an airfield whose pad or track is at most this far from the chunk square
 pub const RT_CAP: f64 = 12000.0;
@@ -74,13 +77,14 @@ pub struct Airfield {
     pub side: f64,  // +1: the apron is on the left (+n) of the axis, -1 on the right
     pub end: f64,   // +1: the apron is at the B end, -1 at the A end
     pub range: f64, // the spread of the altitude under the strip before levelling
+    pub bank: f64,  // how wide the blend into the surroundings is: BANK, more on the rolling land where much is cut or filled
     pub track: [[f64; 4]; 2], // the dirt track (from the apron to the nearest road), world coordinates, for grid and organic towns
     pub has_track: [bool; 2],
 }
 
 impl Airfield {
     pub fn none(sh: u32, tx: i32, ty: i32) -> Airfield {
-        Airfield { ok: false, sh: sh, island: 0, tx: tx, ty: ty, relaxed: 0, cx: 0.0, cy: 0.0, dx: 1.0, dy: 0.0, alt: 0.0, side: 1.0, end: 1.0, range: 0.0, track: [[0.0; 4]; 2], has_track: [false; 2] }
+        Airfield { ok: false, sh: sh, island: 0, tx: tx, ty: ty, relaxed: 0, cx: 0.0, cy: 0.0, dx: 1.0, dy: 0.0, alt: 0.0, side: 1.0, end: 1.0, range: 0.0, bank: BANK, track: [[0.0; 4]; 2], has_track: [false; 2] }
     }
 
     // Runway frame to world.
@@ -161,8 +165,8 @@ impl Airfield {
         let a = self.apron();
         let ac = self.world(a[0], a[1]);
         [
-            [self.cx, self.cy, self.dx, self.dy, HALF_LEN + PAD_MARGIN, HALF_WID + PAD_MARGIN, self.alt, BANK, 0.0],
-            [ac.0, ac.1, self.dx, self.dy, a[2] + PAD_MARGIN, a[3] + PAD_MARGIN, self.alt, BANK, 0.0],
+            [self.cx, self.cy, self.dx, self.dy, HALF_LEN + PAD_MARGIN, HALF_WID + PAD_MARGIN, self.alt, self.bank, 0.0],
+            [ac.0, ac.1, self.dx, self.dy, a[2] + PAD_MARGIN, a[3] + PAD_MARGIN, self.alt, self.bank, 0.0],
         ]
     }
 
@@ -264,6 +268,9 @@ pub struct AirCache {
     slots: Vec<Entry>,
     tick: u32,
     job: Job,
+    pub fixed: Vec<Airfield>, // the rolling land's, kept for good: also what the island's network found for all towns (Cache::ready_isle)
+    was_towns: Vec<TownCache>, // one of each once asked for: the towns and lakes of the island without its rivers (the caches do not know of
+    was_lakes: Vec<LakeCache>, // `Seed::rivers`, so the two worlds may not share them)
 }
 
 impl AirCache {
@@ -272,10 +279,52 @@ impl AirCache {
         for _i in 0..AIR_SLOTS {
             slots.push(Entry { live: false, af: Airfield::none(0, 0, 0), stamp: 0 });
         }
-        AirCache { on: false, slots: slots, tick: 0, job: Job::new(0, &Town::none(0, 0)) }
+        AirCache { on: false, slots: slots, tick: 0, job: Job::new(0, &Town::none(0, 0)), fixed: Vec::new(), was_towns: Vec::new(), was_lakes: Vec::new() }
+    }
+
+    // The rolling land's airfield of a town.
+    fn rolled(&mut self, seed: &Seed, towns: &mut TownCache, lakes: &mut LakeCache, t: &Town) -> Airfield {
+        for i in 0..self.fixed.len() {
+            let a = &self.fixed[i];
+            if a.sh == seed.sh && a.island == seed.island && a.tx == t.tx && a.ty == t.ty {
+                return *a;
+            }
+        }
+        let mut af = Airfield::none(seed.sh, t.tx, t.ty);
+        if t.ok && t.class >= VILLAGE {
+            let mut old = *seed;
+            old.rivers = false;
+            if self.was_lakes.len() == 0 {
+                self.was_towns.push(TownCache::new());
+                self.was_lakes.push(LakeCache::new());
+            }
+            self.was_towns[0].organic = towns.organic;
+            af = compute(&old, &mut self.was_towns[0], &mut self.was_lakes[0], t);
+            if af.ok {
+                level(seed, &Vec::new(), &mut af);
+                if af.range > ROLL_KEEP {
+                    let new = compute(seed, towns, lakes, t);
+                    if new.ok {
+                        af = new;
+                    }
+                }
+            }
+        }
+        af.island = seed.island;
+        self.fixed.push(af);
+        af
     }
 
     pub fn is_cached(&self, seed: &Seed, tx: i32, ty: i32) -> bool {
+        if rolls(seed) {
+            for i in 0..self.fixed.len() {
+                let a = &self.fixed[i];
+                if a.sh == seed.sh && a.island == seed.island && a.tx == tx && a.ty == ty {
+                    return true;
+                }
+            }
+            return false;
+        }
         for i in 0..AIR_SLOTS {
             let e = &self.slots[i];
             if e.live && e.af.sh == seed.sh && e.af.island == seed.island && e.af.tx == tx && e.af.ty == ty {
@@ -287,6 +336,9 @@ impl AirCache {
 
     // The airfield of a town (ok false if it has none), placed when it is not cached: all at once, or the rest of it when `step` has begun it.
     pub fn get(&mut self, seed: &Seed, towns: &mut TownCache, lakes: &mut LakeCache, t: &Town) -> Airfield {
+        if rolls(seed) {
+            return self.rolled(seed, towns, lakes, t);
+        }
         for i in 0..AIR_SLOTS {
             let e = self.slots[i];
             if e.live && e.af.sh == seed.sh && e.af.island == seed.island && e.af.tx == t.tx && e.af.ty == t.ty {
@@ -310,6 +362,10 @@ impl AirCache {
     pub fn step(&mut self, seed: &Seed, towns: &mut TownCache, lakes: &mut LakeCache, t: &Town) {
         if !(self.job.live && self.job.sh == seed.sh && self.job.island == seed.island) {
             if self.is_cached(seed, t.tx, t.ty) {
+                return;
+            }
+            if rolls(seed) {
+                self.get(seed, towns, lakes, t);
                 return;
             }
             if !(t.ok && t.class >= VILLAGE) {
@@ -687,6 +743,40 @@ impl Job {
     }
 }
 
+// On the rolling land an airfield stays where it is without that and its lakes, so that nobody's airfield moves; where the ground there is now
+// too uneven for a strip the town looks for another place. A town without one gets none.
+fn rolls(seed: &Seed) -> bool {
+    seed.rivers && seed.relief && seed.island > 0
+}
+
+// The height of the pad, half way between the highest and the lowest ground under the strip and the apron, and what that takes.
+fn level(seed: &Seed, around: &Vec<(i32, i32, Lake)>, af: &mut Airfield) {
+    let ap = af.apron();
+    let mut lo: f64 = 1.0e12;
+    let mut hi: f64 = -1.0e12;
+    let mut su = -HALF_LEN;
+    while su <= HALF_LEN + 0.5 {
+        for sv in 0..3 {
+            let p = af.world(su, ((sv as f64) - 1.0) * HALF_WID);
+            let alt = alt_at(seed, around, p.0, p.1);
+            lo = lo.min(alt);
+            hi = hi.max(alt);
+        }
+        su += 1000.0;
+    }
+    for q in 0..5 {
+        let p = af.world(ap[0] + ((q as f64) - 2.0) * 1000.0, ap[1] + af.side * (APRON_HV * 0.9));
+        let alt = alt_at(seed, around, p.0, p.1);
+        lo = lo.min(alt);
+        hi = hi.max(alt);
+    }
+    af.range = hi - lo;
+    af.alt = (hi + lo) * 0.5;
+    if seed.rivers {
+        af.bank = BANK.max(af.range * ROLL_BANK);
+    }
+}
+
 fn compute(seed: &Seed, towns: &mut TownCache, lakes: &mut LakeCache, t: &Town) -> Airfield {
     let mut job = Job::new(seed.sh, t);
     job.island = seed.island;
@@ -931,28 +1021,9 @@ fn try_site(job: &mut Job, seed: &Seed, towns: &mut TownCache, lakes: &mut LakeC
         return if wet == MORE { MORE } else { NO };
     }
     // the spread of the altitude under the strip and the apron
-    let mut lo: f64 = 1.0e12;
-    let mut hi: f64 = -1.0e12;
-    let mut su = -HALF_LEN;
-    while su <= HALF_LEN + 0.5 {
-        for sv in 0..3 {
-            let p = af.world(su, ((sv as f64) - 1.0) * HALF_WID);
-            let alt = alt_at(seed, &around, p.0, p.1);
-            lo = lo.min(alt);
-            hi = hi.max(alt);
-        }
-        su += 1000.0;
-    }
-    for q in 0..5 {
-        let p = af.world(ap[0] + ((q as f64) - 2.0) * 1000.0, ap[1] + af.side * (APRON_HV * 0.9));
-        let alt = alt_at(seed, &around, p.0, p.1);
-        lo = lo.min(alt);
-        hi = hi.max(alt);
-    }
-    af.range = hi - lo;
-    af.alt = (hi + lo) * 0.5;
-    // (the rolling land is levelled for a strip: up to 6 m cut at one place and filled at another)
-    if af.range > (if seed.rivers { r.max_range.max(400.0) } else { r.max_range }) {
+    level(seed, &around, &mut af);
+    // (the rolling land is levelled for a strip: up to 10 m cut at one place and filled at another, behind a bank as much wider)
+    if af.range > (if seed.rivers { r.max_range.max(ROLL_RANGE) } else { r.max_range }) {
         return NO;
     }
     job.cands.push(Cand { af: af });

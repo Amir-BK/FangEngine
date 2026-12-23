@@ -213,7 +213,7 @@ pub fn dry_ground(seed: &Seed, cache: &mut Cache) -> Vec<Dry> {
                     let pads = af.pads();
                     for i in 0..2 {
                         let p = pads[i];
-                        dry.push(Dry { x: p[0], y: p[1], ax: p[2], ay: p[3], hx: p[4], hy: p[5], r: WORKS_DRY });
+                        dry.push(Dry { x: p[0], y: p[1], ax: p[2], ay: p[3], hx: p[4], hy: p[5], r: WORKS_DRY.max(if seed.rivers { p[7] } else { 0.0 }) });
                     }
                 }
             }

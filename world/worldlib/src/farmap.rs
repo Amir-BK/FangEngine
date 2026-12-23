@@ -25,7 +25,7 @@ use worldgen::noise::{clamp01, smooth, soft_min, vnoise2};
 use worldgen::relief;
 use worldgen::rng::MixRng;
 use worldgen::roads::{build_town, connector, hub, lot_at, region_of, town_at, Lattice, FOOTPRINT_EXTRA, GW, KIND_STREET, MARGIN, OMT_F, TownCache, TOWN_REGION, WN};
-use worldgen::terrain::{altitude_at, hills_raw, rect_distance, spawn_mask, BANK, FLAT_ROAD, FLAT_WATER, GUARD, height_scale, HILL_CAP, REACH};
+use worldgen::terrain::{altitude_at, has_hills, hills_raw, rect_distance, spawn_mask, BANK, FLAT_ROAD, FLAT_WATER, GUARD, height_scale, HILL_CAP, REACH};
 use worldgen::water::{cos64, sin64, SHORE_INSET};
 use worldgen::zones::{forest_score, lake_with, Lake, Lobes, REGION};
 
@@ -267,7 +267,7 @@ pub fn point_height(seed: &Seed, x: f64, y: f64, w: &Weights, forest: f64, water
     let mask = spawn_mask(x, y);
     let mut h = altitude_at(seed, x, y, water_d);
     let factor = (w.temperate + 0.6 * w.desert + 0.1 * w.swamp) * (0.7 + 0.3 * forest);
-    let raw = hills_raw(sh, x, y, 0.0, factor);
+    let raw = if has_hills(seed, x, y) { hills_raw(sh, x, y, 0.0, factor) } else { 0.0 };
     h += soft_min(raw, HILL_CAP * hill_d) * mask;
     if seed.relief {
         h += relief::height(seed, x, y);

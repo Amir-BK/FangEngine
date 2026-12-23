@@ -103,6 +103,13 @@ pub fn gentle(seed: &Seed, x: f64, y: f64, r: f64, most: f64) -> bool {
     s.abs() <= step && n.abs() <= step
 }
 
+// The same of the uplands alone: a town looks for its place by them, so that the rolling land moves no town.
+pub fn gentle_plateau(seed: &Seed, x: f64, y: f64, r: f64, most: f64) -> bool {
+    let mut s = *seed;
+    s.rivers = false;
+    gentle(&s, x, y, r, most)
+}
+
 // Is the ground within `r` of (x, y) all valley floor?
 pub fn is_floor(seed: &Seed, x: f64, y: f64, r: f64) -> bool {
     highest_round(seed, x, y, r) <= 0.0 && highest_round(seed, x, y, r * 0.75) <= 0.0 && highest_round(seed, x, y, r * 0.5) <= 0.0

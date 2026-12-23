@@ -39,7 +39,7 @@ use worldgen::noise::{exp, smooth, soft_min};
 use worldgen::organic::{lot_pad, rpad_distance, town_gates, OGate};
 use worldgen::relief;
 use worldgen::roads::{build_lattice, dir_x, dir_y, floor_div, lot_at, organic_radius, region_of, town_at, Lattice, Lot, Town, TownCache, FOOTPRINT_EXTRA, OMT, OMT_F};
-use worldgen::terrain::{altitude_at, hills_raw, pad_distance, rect_distance, spawn_mask, Cache, BANK, FLAT_ROAD, FLAT_WATER, GUARD, HILL_CAP, NODE, REACH, TOUCH_BANK};
+use worldgen::terrain::{altitude_at, has_hills, hills_raw, pad_distance, rect_distance, spawn_mask, Cache, BANK, FLAT_ROAD, FLAT_WATER, GUARD, HILL_CAP, NODE, REACH, TOUCH_BANK};
 use worldgen::trees::PINE;
 use worldgen::water::{depth, Field};
 use worldgen::zones::{chunk_biome, forest_chunk, lake_with, lakes_near, spot_biome, zone_factor, zone_for_chunk, Lobes, REGION, ZONE_FOREST, ZONE_LAKE, ZONE_PLAIN};
@@ -770,7 +770,8 @@ impl TileGround {
         if d > 0.0 {
             let factor = self.between_chunks(&self.regional, x, y);
             let dune = self.between_chunks(&self.dune, x, y);
-            let hills = soft_min(hills_raw(sh, x, y, dune, factor), HILL_CAP * d) * spawn_mask(x, y);
+            let raw = if has_hills(seed, x, y) { hills_raw(sh, x, y, dune, factor) } else { 0.0 };
+            let hills = soft_min(raw, HILL_CAP * d) * spawn_mask(x, y);
             let q = (road_d - GUARD - 160.0) / 100.0;
             let ditch = 8.0 * exp(-(q * q)) * (d / 100.0).min(1.0) * factor;
             h = (h + hills - ditch).max(0.0);

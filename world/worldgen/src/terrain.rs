@@ -93,6 +93,12 @@ pub fn hills_raw(sh: u32, x: f64, y: f64, dune: f64, factor: f64) -> f64 {
     (hills + features + dunes).min(MAX_HEIGHT).max(0.0) * factor
 }
 
+// Does the hill layer lie at (x, y)? Not on the main island of a seed with rivers: its rolling land (upland.rs) does that work, and its lakes
+// and rivers are laid on the land they know, `altitude_at` and `relief::height`. Every copy of the ground's formula asks this.
+pub fn has_hills(seed: &Seed, x: f64, y: f64) -> bool {
+    !(seed.rivers && seed.relief && seed.island > 0 && crate::island::main_dist(seed.sh, seed.island, x, y) > 0.0)
+}
+
 // Normalised distance outside a pad rect: 0 on the pad, 1 at the end of its bank.
 pub fn pad_distance(r: &[f64; 9], x: f64, y: f64) -> f64 {
     let dx = if x < r[0] {
@@ -568,7 +574,7 @@ impl Ctx {
         }
         let factor = self.regional_at(x, y);
         let dune = self.bilinear(&self.dune, x, y);
-        let raw = hills_raw(sh, x, y, dune, factor);
+        let raw = if has_hills(&self.seed, x, y) { hills_raw(sh, x, y, dune, factor) } else { 0.0 };
         let h = soft_min(raw, HILL_CAP * d) * spawn_mask(x, y);
         let q = (road_d - GUARD - 160.0) / 100.0;
         let ditch = 8.0 * exp(-(q * q)) * (d / 100.0).min(1.0) * factor;
