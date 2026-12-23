@@ -7,6 +7,13 @@ Server (open http://localhost:8787, or set PORT):
     PORT=8787 node server.mjs -- node fake-game.mjs
     PORT=8787 node server.mjs    # default: wsl -d rattle -u root -- /mnt/d/Rattlesnake/build/asteroids
 
+Every WebSocket connection starts a game process, so the server listens on 127.0.0.1 only; `HOST=address` chooses another address
+(a warning is printed if it is not a loopback one; there is no password, so anyone who reaches it can play). At most 4 games run at
+once (`MAX_GAMES` changes it; more get status 503). Refused with status 403: a Host header that names neither this machine's loopback
+nor `HOST` with the server's port (with `HOST=0.0.0.0` or `::`, any IP address or localhost), and a WebSocket from a page of another
+host or port (a client without an Origin header is not a browser and may connect). A message over 1024 bytes closes the connection.
+`npm test` checks all this with the fake game.
+
 Headless snapshot (PNG, fps, mean RGB):
 
     node snapshot.mjs --frames 60 --keys 0x02 --out test.png -- node fake-game.mjs
