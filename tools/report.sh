@@ -73,7 +73,6 @@ fail_lines() {  # the fail lines of the report at the frame of its first one, on
   while IFS= read -r l; do
     l=${l%$'\r'}
     [[ $l =~ ^fail\ frame=([0-9]+)\  ]] || continue
-    [[ $l =~ ^[^\"]*\ shot= ]] && continue   # a kept script takes no pictures, so this one cannot come again
     [ -n "$f1" ] || f1=${BASH_REMATCH[1]}
     [ "${BASH_REMATCH[1]}" = "$f1" ] && printf '%s\n' "$l"
   done < "$D/report.txt"

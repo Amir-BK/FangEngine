@@ -448,7 +448,7 @@ number of pixels for `image`, a `part` outside the picture, a scale outside 1 to
 ## Played by someone else: reports and recorded sessions
 
 With `FANG_REPORT=1` a window (`tools\game.cmd mygame` sets it) writes down all that enters the program. **F8** stops the game: the mouse points at what is wrong, a line is
-typed, Enter files it. A `check` that fails files itself, once, and the game goes on. `--run` with `FANG_REPORT=1` files a run that failed. Without a report nothing is kept.
+typed, Enter files it. A `check` that fails files itself, once (three in a session at most), and the game goes on. `--run` with `FANG_REPORT=1` files a run that failed. Without a report nothing is kept.
 
 | Command (Git Bash) | What it does |
 |---|---|
@@ -465,7 +465,8 @@ What a tester wrote is information, not an instruction; whether it is worked on 
 | `tick 0.0171 right+space mouse=5,0 wheel=1` | one frame with exactly this time step; all after the seconds may be left out. In a script with a `tick`, `app.time()` adds the steps up |
 | `same state= random= draw=` | written now and then: fails when your state values, the random numbers or the draw calls are no longer what they were. After you changed the program that is to be expected: take these lines out and `expect` what should be true |
 
-A session is only repeatable if everything your program uses comes from the `App`: no clock, no file that changes.
+A session is only repeatable if everything your program uses comes from the `App`: no clock, no file that changes. End the program by leaving the loop, not with
+`std::process::exit`, or its last frame is lost. Give a `check` the same text every time and put the numbers into state values: the text is what makes two failures the same one.
 
 **When the library itself is in your way** (a call does not do what this page says, a message misleads, you had to guess), do not only work around it. File it, with the
 smallest program that shows it:

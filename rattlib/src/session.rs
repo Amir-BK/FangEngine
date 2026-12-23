@@ -9,8 +9,9 @@ use fang::host::Input;
 use fang::reports::{self, Session};
 
 use crate::input::{key_names, BUTTONS};
-use crate::list::DrawList;
+use crate::list::{Assets, DrawList};
 use crate::report::{Report, Value};
+use crate::types::Vec3;
 
 pub(crate) const EVERY: u32 = 60; // frames between two `same`
 const KEPT: usize = 600; // frames whose times a report has
@@ -231,7 +232,7 @@ fn again(s: &Session, program: &str, key: &str, frame: u32) -> Result<Option<Str
         if done {
             continue;
         }
-        let line = format!("note machine again {} frame={}\n", s.name, frame);
+        let line = format!("note machine again frame={} {}\n", frame, reports::build());
         std::fs::OpenOptions::new().create(true).append(true).open(s.beside(name, "log.txt")).and_then(|mut f| f.write_all(line.as_bytes())).map_err(|e| format!("cannot write the log of {}: {}", name, e))?;
         return Ok(Some(name.clone()));
     }
@@ -267,6 +268,11 @@ impl Mix {
     fn real(&mut self, v: f32) {
         self.int(v.to_bits());
     }
+    fn point(&mut self, p: Vec3) {
+        self.real(p.x);
+        self.real(p.y);
+        self.real(p.z);
+    }
     fn text(&mut self, s: &str) {
         self.int(s.len() as u32);
         for b in s.bytes() {
@@ -275,7 +281,44 @@ impl Mix {
     }
 }
 
-pub(crate) fn held(report: &Report, random: u32, list: &DrawList) -> Held {
+// The program's pictures and meshes, which are only ever added to: a hash of each kind, and how many are in it.
+pub(crate) struct Made {
+    images: (u32, usize),
+    meshes: (u32, usize),
+}
+
+impl Made {
+    pub fn new() -> Made {
+        Made { images: (2166136261, 0), meshes: (2166136261, 0) }
+    }
+
+    pub fn add(&mut self, assets: &Assets) {
+        let mut m = Mix { h: self.images.0 };
+        for i in self.images.1..assets.images.len() {
+            let p = &assets.images[i];
+            m.int(p.width as u32);
+            m.int(p.height as u32);
+            for b in p.rgba.iter() {
+                m.h = (m.h ^ (*b as u32)).wrapping_mul(16777619);
+            }
+        }
+        self.images = (m.h, assets.images.len());
+        let mut m = Mix { h: self.meshes.0 };
+        for i in self.meshes.1..assets.meshes.len() {
+            m.int(assets.meshes[i].len() as u32);
+            for p in assets.meshes[i].iter() {
+                m.point(*p);
+            }
+            for p in assets.uvs[i].iter() {
+                m.real(p.x);
+                m.real(p.y);
+            }
+        }
+        self.meshes = (m.h, assets.meshes.len());
+    }
+}
+
+pub(crate) fn held(report: &Report, random: u32, list: &DrawList, made: &Made) -> Held {
     let mut m = Mix { h: 2166136261 };
     for (name, value) in report.values().iter() {
         m.text(name);
@@ -308,10 +351,10 @@ pub(crate) fn held(report: &Report, random: u32, list: &DrawList) -> Held {
         points.push(c.turn);
     }
     for p in points.iter() {
-        m.real(p.x);
-        m.real(p.y);
-        m.real(p.z);
+        m.point(*p);
     }
+    m.int(made.images.0);
+    m.int(made.meshes.0);
     Held { state: state, random: random, draw: m.h }
 }
 

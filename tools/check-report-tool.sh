@@ -263,7 +263,7 @@ out=$(STUB_RC=1 rep check R20 2>&1); [ "$(tail -n 1 "$F/R20/log.txt")" = "not-re
 out=$(rep show R20 2>&1); printf '%s\n' "$out" | grep -qxF '  tick 2: ball at 3,4' && contains "$out" "look:"; ok "show: the look indented after look:" $?
 
 mkdir -p "$F/R21"; printf '%s\n' "report 1" "text again and again" "session S5" "frame 2" > "$F/R21/report.txt"
-printf 'note machine again S5 frame=2\nnote machine again S5 frame=2\n' > "$F/R21/log.txt"
+printf 'note machine again frame=2 commit=0123456 changed=no\nnote machine again frame=2 commit=0123456 changed=no\n' > "$F/R21/log.txt"
 out=$(rep list); contains "$out" "R21  new again x2  S5 frame 2"; ok "list: again x2 after the state, from the machine's lines in the log" $?
 
 # the report itself never changes; the commands and their usage

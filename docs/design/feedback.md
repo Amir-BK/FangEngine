@@ -18,7 +18,7 @@ Three rules decide what is left open below:
 |---|---|---|
 | 1 | Tape: record a windowed session of `worldvk`, play it again hidden, equal fingerprints | built, see "As built: step 1" |
 | 2 | Report key in the game (pointer, one line of text, screenshot, the frame log), `tools/report.sh` (list, show, replay) | built, see "As built: step 2" |
-| 3 | The same for rattlib programs; a failed `check` or `expect` files a report by itself; agents file trouble with the engine's API and pages | |
+| 3 | The same for rattlib programs; a failed `check` or `expect` files a report by itself; agents file trouble with the engine's API and pages | built, see "As built: step 3" |
 | 4 | Search the commits for the one that broke it, shorten a tape to what matters, a clip before and after the fix | |
 
 ## What enters the game
@@ -130,14 +130,14 @@ same state=0a1b2c3d random=0a1b2c3d draw=0a1b2c3d
 
 - `tick SECONDS [KEYS] [mouse=DX,DY] [wheel=N]` is one frame with exactly that time step (the shortest decimal that gives the same `f32`). In a script that has a `tick`,
   `app.time()` adds up the steps as in a window, instead of counting frames.
-- `same` compares what rattlib itself holds with what it was: the state values, the random numbers, the draw list of the last frame. It is written every 60 frames, at a
+- `same` compares what rattlib itself holds with what it was: the state values, the random numbers, the draw list of the last frame with the pictures and meshes made so far. It is written every 60 frames, at a
   report's frame and at the end. The first one that differs is a failure (`fail frame=60 line=62 same: ...`) and the later ones are not looked at.
 - The first line is a comment to the script and is not counted in line numbers, so that a script which failed and was filed keeps its own.
 - `# end` ends a whole session, `# died frame=N` one whose program panicked. With neither, it was killed or aborted.
 - A tick is written before the program sees it, as on worldvk's tapes. A program that panics under `--run` prints `died frame=N`.
 - `--run SCRIPT` takes `--until N` (stop after frame N and the questions that follow it) and `--shot FILE.png` (the last frame), besides `--wav FILE`.
 - **Sound** is left out of `same`: a window's device decides how much is mixed. Nothing that a program can ask for depends on it.
-- A program that reads a clock or a file of its own is not repeatable; `same` finds that out.
+- A program that reads a clock or a file of its own is not repeatable; `same` finds it out once it shows in a state value, a random number or something drawn.
 
 ### Reports
 
@@ -159,9 +159,9 @@ library knows which call owns each pixel, so the report names what is pointed at
 
 Only with `FANG_REPORT=1`: a program that is being written fails its checks all day, and nobody wants a report of that. Then:
 
-- **In a window** the first failure of each `check` files a report at that frame, and the game goes on.
-- **With `--run`** a run that failed files one report at its end, at the frame of its first failure, with every `fail` line. The session's script is the script itself, its `shot` steps made into comments.
-- **Once.** When an open report has the same `program` and `failed`, its log gets `note machine again S14 frame=88` instead. After `fixed` or `seen` a failure is new again; after `declined` it only gets the note.
+- **In a window** the first failure of each `check` files a report at that frame, and the game goes on. At most three in a session: a check whose text changes from frame to frame is a new one each time.
+- **With `--run`** a run in which a `check`, an `expect` or a `same` failed, or whose program left its loop, files one report at its end, at the frame of its first failure, with every `fail` line. The session's script is the script itself, its `shot` steps made into comments. A picture or sound file that cannot be written fails the run but is no finding about the program: it is not filed.
+- **Once.** When an open report has the same `program` and `failed`, its log gets `note machine again frame=88 commit=... changed=...` instead: the build in which it came again. (Not the session: that one goes.) After `fixed` or `seen` a failure is new again; after `declined` it only gets the note.
 - Nothing is added to the text of the run: what is filed is said on stderr. Runs captured by `rattlibcheck` file nothing.
 
 `report.sh check` plays the script to the frame. It is `reproduced` when the run is the same and every `fail` line of the first failure's frame comes again.
@@ -214,3 +214,18 @@ What stops an agent is often not a game but the library or its page: a call that
   settings and pauses are on the tape, the menu is not: a replay's picture does not show it. Of two sessions in one run of the launcher `FANG_TAPE=FILE` keeps the last; the
   reports' folder has each of its own. A crash in the very moment Escape closes the bag is on the tape without that Escape.
 - **Not shown:** a person at a visible window (F8, Escape, Enter and the mouse's movement were sent to a hidden one as window messages), and a crash inside the graphics driver.
+
+## As built: step 3
+
+`fang/src/reports.rs` (the folder, shared with `worldvk`), `rattlib/src/session.rs` (sessions, `same`, filing), `rattlib/src/form.rs` (the form), the window's side in `rattlib-vk`,
+`tools/game.cmd NAME` to play with reports on. Checked by `rattlibcheck` (made-up windows, on both compilers, and proved memory safe) and `tools/check-rattlib-report.sh`
+(`rollervk.exe` in a hidden window with a stand-in gamepad; runs that fail and programs that die on Linux).
+
+- **A session plays the same again**, and its picture at a report's frame was the report's byte for byte (Windows, one graphics card).
+- **What is pointed at is exact**: rattlib knows which call owns a pixel, so the report has its name and kind.
+- **The last frame counts**: a program that ends its own loop has it finished first. One that calls `std::process::exit` in a frame loses that frame, and its session looks crashed.
+- **Keys still down when the form closes**, such as the Enter that filed the report, reach the program only after they came up.
+- **A refusal leaves nothing** (a missing picture file, status 2); a panic, an abort and a lost graphics device leave the session.
+- **Size:** about 28 bytes a frame.
+- **Limits.** Sounds that are playing go on while the form is open. A replay's picture has the program's own size, not the window's. The sound is not compared.
+- **Not shown:** a person at a visible window, hours of play, the cost of recording a frame, and a window's session recorded on Linux.

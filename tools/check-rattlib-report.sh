@@ -16,6 +16,7 @@ if [ "$1" = --linux ]; then # its other half, in the WSL distro
   printf 'wait 1\nexpect coins 0\nup 30\nexpect coins 5   # it is not\nshot build/no-such-folder/x.png\n' > $D/fails.txt
   FANG_REPORTS=$D/dies build/dies-rustc --run $D/dies.txt > $D/dies.log 2>&1; echo $? > $D/dies.rc
   FANG_REPORTS=$D/abort FANG_DIES=abort build/dies-rustc --run $D/dies.txt > $D/abort.log 2>&1; echo $? > $D/abort.rc
+  FANG_REPORTS=$D/missing FANG_DIES=missing build/dies-rustc --run $D/dies.txt > $D/missing.log 2>&1; echo $? > $D/missing.rc
   FANG_REPORTS=$D/fails build/roller-rustc --run $D/fails.txt > $D/fails.log 2> $D/fails.err; echo $? > $D/fails.rc
   FANG_REPORTS=$D/fails build/roller-rustc --run $D/fails.txt > /dev/null 2>&1
   FANG_REPORT=0 build/roller-rustc --run $D/fails.txt > $D/plain.log 2>/dev/null
@@ -56,14 +57,15 @@ F=$(sed -n 's/^frame //p' $R/report.txt)
 bash tools/tape.sh play $S > $D/whole.log 2>&1; [ $? = 0 ] && tail -1 $D/whole.log | grep -qx 'same frames=300'; verdict $? "the whole session plays the same"
 bash tools/tape.sh play $S --frame $F --picture $D/again.png > $D/part.log 2>&1; [ $? = 0 ] && cmp -s $D/again.png $R/picture.png; verdict $? "its picture at the report's frame is the report's, byte for byte"
 FANG_REPORTS=$D/person bash tools/report.sh check R1 > $D/check.log 2>&1; [ $? = 0 ] && grep -q "^reproduced machine same frames=$F" $R/log.txt; verdict $? "report.sh check: reproduced"
-awk '/^tick/ { if (++n > 180 && n < 200) sub(/ up( |$)/, " ") } { print }' $S > $D/other.tape
+awk '/^tick.* up/ { if (++n > 20 && n < 40) sub(/ up( |$)/, " ") } { print }' $S > $D/other.tape
 sed '/^tick/{s/^tick 0\.00[0-9]*/tick 0.0123/;}' $S > $D/slower.tape
 bash tools/tape.sh play $D/slower.tape > $D/slower.log 2>&1; [ $? = 1 ] && tail -1 $D/slower.log | grep -qx different; verdict $? "other time steps are found out"
 bash tools/tape.sh play $D/other.tape > $D/other.log 2>&1; [ $? = 1 ]; verdict $? "a key let go for 19 frames is found out"
 lines() { [ "$(tr '\n' ' ' < $D/$1.rc)" = "$2 " ]; }
 lines dies "101 3" && grep -qx 'died frame=20' $D/dies.log && [ "$(tail -1 $D/dies/sessions/S1/tape)" = "# died frame=20" ]; verdict $? "a program that panics says the frame, leaves its session and dies there again"
 [ "$(cat $D/abort.rc)" != 0 ] && [ "$(tail -1 $D/abort/sessions/S1/tape)" = "expect frame 40" ]; verdict $? "one that aborts leaves its session too"
+lines missing "2" && [ -z "$(ls $D/missing/sessions)" ]; verdict $? "one that lacks a file refuses, and leaves nothing"
 lines fails "1 0" && [ "$(ls $D/fails | tr '\n' ' ')" = "R1 sessions " ] && [ "$(ls $D/fails/sessions)" = S1 ]; verdict $? "a failed run files one report, and only one"
-grep -qx 'failed expect="coins 5"' $D/fails/R1/report.txt && grep -q '^note machine again S2 frame=31$' $D/fails/R1/log.txt && grep -q '^reproduced machine' $D/fails/R1/log.txt; verdict $? "its report has what failed, that it came again, and that it is reproduced"
+grep -qx 'failed expect="coins 5"' $D/fails/R1/report.txt && grep -q '^note machine again frame=31 commit=' $D/fails/R1/log.txt && grep -q '^reproduced machine' $D/fails/R1/log.txt; verdict $? "its report has what failed, that it came again, and that it is reproduced"
 cmp -s $D/fails.log $D/plain.log; verdict $? "the text of a run is the same with reports and without"
 exit $failed

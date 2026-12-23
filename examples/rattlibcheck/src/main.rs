@@ -1960,6 +1960,7 @@ struct Pretend {
     frames: u32,
     of: u32,
     f8_at: u32,         // the poll at which F8 is pressed; 0: never
+    enter: bool,
     waits: Vec<Waiting>, // what the form gets then, the last first
 }
 
@@ -1972,7 +1973,7 @@ impl Pretend {
         if typed.is_empty() {
             waits.reverse(); // first nothing, then the Escape
         }
-        Pretend { frames: 0, of: of, f8_at: f8_at, waits: waits }
+        Pretend { frames: 0, of: of, f8_at: f8_at, enter: !typed.is_empty(), waits: waits }
     }
 }
 
@@ -1994,6 +1995,9 @@ impl Backend for Pretend {
         let n = self.frames;
         let mut i = Input::idle(if n == 1 { 1.0 / 60.0 } else { 0.001 + ((n * 7919) % 977) as f32 / 30011.0 });
         i.keys = if n % 50 < 30 { rattlib::input::key_bit(Key::Right) } else { 0 } | if n % 17 == 0 { rattlib::input::key_bit(Key::Space) } else { 0 };
+        // the Enter that filed a report is still down for a while; a later one is meant
+        let e = if self.enter { self.f8_at } else { 0 };
+        i.keys |= if e > 0 && ((n > e && n < e + 5) || n == e + 9) { rattlib::input::key_bit(Key::Enter) } else { 0 };
         i.buttons = if n % 40 > 35 { 1 } else { 0 };
         i.dx = (n % 5) as i32 - 2;
         i.dy = -((n % 3) as i32);
@@ -2023,6 +2027,9 @@ fn wander(app: &mut App, bad: i32, drift: f32) -> String {
         if app.pressed(Key::Space) || app.mouse_pressed(Mouse::Left) {
             hits += app.random_i(1, 6);
         }
+        if app.pressed(Key::Enter) {
+            hits += 100;
+        }
         if x > 200.0 {
             x = app.random(0.0, 40.0);
         }
@@ -2037,6 +2044,18 @@ fn wander(app: &mut App, bad: i32, drift: f32) -> String {
         last = format!("{} {} {} {}", x, look, hits, app.time());
     }
     last
+}
+
+fn ends(app: &mut App, at: i32, score: f32, color: Color) {
+    let picture = app.image(1, 1, &[Some(color)]);
+    let mut over = false;
+    while !over && app.next() {
+        app.clear(Color::BLACK);
+        app.name("dot").sprite(picture, 10, 10, 1);
+        over = app.frame() == at;
+        app.state_f("score", if over { score } else { 0.0 });
+        app.check(!over, "lives");
+    }
 }
 
 fn read(path: &str) -> String {
@@ -2066,6 +2085,7 @@ fn sessions(t: &mut Tally) {
     t.text("sessions: ... and names the thing under the pointer", report.contains("\npointer 45 25\nthing box (rect)\n") && report.contains("\nframe 90\n") && report.contains("\nprogram wander\n"), &report);
     t.check("sessions: ... with what is seen and a picture", read(&format!("{}/R1/look.txt", folder)).contains("name=runner") && std::fs::read(format!("{}/R1/picture.png", folder)).map_or(false, |b| decode(&b).is_ok()));
     t.check("sessions: the tape has every frame and its end", tape.lines().filter(|l| l.starts_with("tick ")).count() == 150 && tape.ends_with("# end\n") && tape.starts_with("# session 1 program=wander size=320x180 "));
+    t.check("sessions: the Enter that filed it does not reach the game, the next one does", tape.matches("enter").count() == 1);
     let mut again = App::captured("wander", W, H, &tape);
     let end2 = wander(&mut again, 0, 0.0);
     t.text("sessions: the tape plays as a script, to the same values", again.status() == 0 && end == end2 && end.len() > 10, &again.output());
@@ -2094,11 +2114,34 @@ fn sessions(t: &mut Tally) {
     let mut app = window(&folder, 50, 0, "", false);
     wander(&mut app, 40, 0.0);
     let log = read(&format!("{}/R1/log.txt", folder));
-    t.text("sessions: the same check again is a line in its log, not a report", !there(&format!("{}/R2", folder)) && !there(&format!("{}/sessions/S2", folder)) && log == "note machine again S2 frame=40\n", &log);
+    t.text("sessions: the same check again is a line in its log, not a report", !there(&format!("{}/R2", folder)) && !there(&format!("{}/sessions/S2", folder)) && log.starts_with("note machine again frame=40 commit=") && log.lines().count() == 1, &log);
     let _ = std::fs::write(format!("{}/R1/log.txt", folder), "approved owner\nfixed agent commit=0123456\n");
     let mut app = window(&folder, 50, 0, "", false);
     wander(&mut app, 40, 0.0);
     t.check("sessions: after it was fixed it is a report again", there(&format!("{}/R2/report.txt", folder)));
+
+    // a program that ends its own loop at the frame that matters, and one whose check has another text each time
+    let folder = format!("{}/ends", base);
+    let mut app = window(&folder, 100, 0, "", false);
+    ends(&mut app, 40, 1.0, Color::RED);
+    drop(app);
+    let report = read(&format!("{}/R1/report.txt", folder));
+    let tape = read(&format!("{}/sessions/S1/tape", folder));
+    t.text("sessions: a check that fails in a program's last frame is filed", report.contains("\nframe 40\n") && report.contains("\nfailed check=\"lives\"\n"), &report);
+    for (name, more, color, status) in [("the last frame plays the same", 1.0, Color::RED, 0), ("another score in it is found out", 1.5, Color::RED, 1), ("another picture that was loaded is found out", 1.0, Color::BLUE, 1)] {
+        let mut a = App::captured("ends", W, H, &tape);
+        ends(&mut a, 40, more, color);
+        a.abandon();
+        t.text(&format!("sessions: {}", name), a.output().contains(" same: ") == (status == 1) && a.output().contains("done frames=40 "), &a.output());
+    }
+    let folder = format!("{}/many", base);
+    let mut app = window(&folder, 30, 0, "", false);
+    while app.next() {
+        app.clear(Color::BLACK);
+        let text = format!("at {}", app.frame());
+        app.check(false, &text);
+    }
+    t.check("sessions: three failed checks are filed, not one a frame", there(&format!("{}/R3/report.txt", folder)) && !there(&format!("{}/R4", folder)));
 
     // a script that fails
     let folder = format!("{}/script", base);
@@ -2113,7 +2156,7 @@ fn sessions(t: &mut Tally) {
     let report = read(&format!("{}/R1/report.txt", folder));
     let tape = read(&format!("{}/sessions/S1/tape", folder));
     t.check("sessions: filing adds nothing to the text of a run", app.output() == plain);
-    t.text("sessions: a failed run files one report, with all that failed", report.contains("\nframe 10\n") && report.contains("\nfailed expect=\"hits 3\"\n") && report.matches("\nfail frame=").count() == 3 && !there(&format!("{}/R2", folder)), &report);
+    t.text("sessions: a failed run files one report, with all that failed", report.contains("\nframe 10\n") && report.contains("\nfailed expect=\"hits 3\"\n") && report.matches("\nfail frame=").count() == 2 && !there(&format!("{}/R2", folder)), &report);
     t.text("sessions: its script is kept, and writes no picture", tape.contains("\n# shot build") && tape.ends_with("expect x > 1000\n# end\n"), &tape);
     let mut again = App::captured("wander", W, H, &tape);
     wander(&mut again, 0, 0.0);

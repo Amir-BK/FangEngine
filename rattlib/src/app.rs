@@ -90,8 +90,12 @@ pub struct App {
     keeper: Option<Keeper>,
     failed_at: Option<Moment>, // with --run: the frame of the first failure
     filed: usize,              // in a window: how many of the failures have been seen to
+    muted: (u64, u8),          // keys and buttons that are down since a report was written: the program sees them once they came up
+    made: session::Made,       // the pictures and meshes, for `same`
     note: (String, u32),       // what became of a report, shown in the window for so many frames more
 }
+
+const FILED: usize = 3; // reports of failed checks in one session of a window
 
 enum Source {
     Args(Vec<String>),
@@ -262,6 +266,8 @@ impl App {
             keeper: None,
             failed_at: None,
             filed: 0,
+            muted: (0, 0),
+            made: session::Made::new(),
             note: (String::new(), 0),
         };
         app.ticked = app.steps.iter().any(|s| s.tick);
@@ -336,7 +342,10 @@ impl App {
                     input = b.poll();
                 }
                 match input {
-                    Ok(Some(i)) => {
+                    Ok(Some(mut i)) => {
+                        self.muted = (self.muted.0 & i.keys, self.muted.1 & i.buttons);
+                        i.keys &= !self.muted.0;
+                        i.buttons &= !self.muted.1;
                         self.ask();
                         if self.mode == Mode::Done {
                             return false;
@@ -348,10 +357,7 @@ impl App {
                         true
                     }
                     Ok(None) => {
-                        self.sound_end();
-                        self.report.get_mut().settle();
-                        self.close_session();
-                        self.mode = Mode::Done;
+                        self.close_window();
                         false
                     }
                     Err(e) => self.broken(&e),
@@ -369,6 +375,13 @@ impl App {
             }
             Mode::Done => false,
         }
+    }
+
+    fn close_window(&mut self) {
+        self.sound_end();
+        self.report.get_mut().settle();
+        self.close_session();
+        self.mode = Mode::Done;
     }
 
     fn broken(&mut self, what: &str) -> bool {
@@ -504,7 +517,10 @@ impl App {
     fn answer(&mut self) {
         let line = self.steps[self.pc].line;
         let frame = self.frame;
-        let now = self.held();
+        let now = match self.steps[self.pc].action {
+            Action::Same { .. } => Some(self.held()),
+            _ => None,
+        };
         let report = self.report.get_mut();
         match &self.steps[self.pc].action {
             Action::Play { .. } => {}
@@ -521,6 +537,7 @@ impl App {
                 save_shot(shown, file, frame, &format!("line={} ", line), report);
             }
             Action::Same { held } => {
+                let now = now.unwrap_or(*held);
                 if !self.parted && *held != now {
                     self.parted = true;
                     report.other_failures += 1;
@@ -549,7 +566,8 @@ impl App {
 
     fn held(&mut self) -> Held {
         let random = self.rng.get();
-        session::held(self.report.get_mut(), random, &self.rec.get_mut().list)
+        self.made.add(&self.assets);
+        session::held(self.report.get_mut(), random, &self.rec.get_mut().list, &self.made)
     }
 
     fn keep_same(&mut self) {
@@ -618,16 +636,24 @@ impl App {
         }
     }
 
-    // In a window: every check that has failed for the first time files its own report, and the game goes on.
+    // In a window: a check that has failed for the first time files its own report, and the game goes on. Three in a session: a check whose text
+    // changes from frame to frame is a new one each time.
     fn file_failures(&mut self) {
         let all = self.report.get_mut().fails.len();
         if self.filed == all || !self.keeper.as_ref().map_or(false, |k| k.reports()) {
             return;
         }
+        if self.filed >= FILED {
+            if self.filed == FILED {
+                eprintln!("{}: report: more checks fail; only the first {} of a session are filed", self.title, FILED);
+            }
+            self.filed = all;
+            return;
+        }
         self.keep_same();
         let picture = self.seen_picture();
         let m = self.moment(picture);
-        while self.filed < all {
+        while self.filed < all.min(FILED) {
             let f = &self.report.get_mut().fails[self.filed];
             let (text, lines) = (format!("a check failed: {}", f.key), vec![f.key.clone(), f.line.clone()]);
             self.filed += 1;
@@ -646,6 +672,7 @@ impl App {
         self.keep_same();
         let picture = self.seen_picture();
         let m = self.moment(picture);
+        self.muted = (u64::MAX, u8::MAX);
         let mut form = form::Form::new(self.width, self.height);
         loop {
             let thing = self.thing_at(form.at);
@@ -725,6 +752,7 @@ impl App {
             return;
         }
         eprintln!("{}: {}", self.title, what);
+        self.close_session();
         std::process::exit(2);
     }
 
@@ -825,6 +853,7 @@ impl App {
             return;
         }
         eprintln!("{}: {}", self.title, problem);
+        self.close_session();
         std::process::exit(2);
     }
 
@@ -978,7 +1007,11 @@ impl App {
             return;
         }
         if self.mode == Mode::Window {
-            self.close_session(); // the program ended by itself
+            // the program ended by itself; its last frame counts, as with --run
+            if self.open {
+                self.finish_frame();
+            }
+            self.close_window();
         }
         if self.mode != Mode::Run {
             return;
@@ -1079,7 +1112,7 @@ fn save_shot(shown: &Framebuffer, file: &str, frame: u32, place: &str, report: &
         Err(e) => {
             report.other_failures += 1;
             let s = format!("fail frame={} {}shot=\"{}\" cannot be written: {} (does the folder exist?)", frame, place, file, e);
-            report.fail(frame, &format!("shot=\"{}\"", file), &s);
+            report.line(&s); // not a finding about the program: nothing to file
         }
     }
 }
