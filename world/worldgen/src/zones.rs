@@ -94,6 +94,9 @@ pub fn lake_with(seed: &Seed, towns: &mut TownCache, rx: i32, ry: i32) -> Option
 
 fn place_lake(seed: &Seed, towns: &mut TownCache, c: &Candidate, rx: i32, ry: i32) -> Option<Lake> {
     if seed.island > 0 {
+        if crate::island::main_dist(seed.sh, seed.island, c.x, c.y) < 0.0 {
+            return None; // the small islands have no lakes
+        }
         let rm = (rx as f64) * REGION + REGION * 0.5;
         let ry_m = (ry as f64) * REGION + REGION * 0.5;
         if !crate::island::on_land(seed, c.x, c.y, c.r * 0.65 + crate::island::BEACH + 2500.0)

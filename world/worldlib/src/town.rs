@@ -5,6 +5,7 @@ use fang::batch::{Batch, MAT_ASPHALT, MAT_BRICK, MAT_CONCRETE, MAT_GLASS, MAT_IN
 use fang::color::Color;
 use fang::math::Vec3;
 use worldgen::edits::{self, Edits};
+use worldgen::furnish::Piece;
 use worldgen::hash::{hash2, Seed};
 use worldgen::houseplan::HousePlan;
 use worldgen::organic::OLot;
@@ -22,6 +23,7 @@ use crate::interior;
 use crate::nightlights;
 use crate::obstacle::{Obstacle, KIND_BOX, RIDGE_NONE, RIDGE_U, RIDGE_V};
 use crate::shapes::{pt, quad_pts, tri_pts};
+use crate::sites;
 use crate::street;
 
 pub(crate) const HALF: f64 = ROAD_HALF; // half of the road with its pavements
@@ -296,6 +298,9 @@ impl HouseSpec {
     // mirrored to it (housewalk::make_plan). So the closed house, its path and its gate know the door without a plan.
     pub fn door(&self) -> f64 {
         if self.civic != 0 {
+            if self.civic == sites::SHED {
+                return sites::SHED_MID;
+            }
             return self.shift;
         }
         let part = if crate::housewalk::modules_for(self) == 2 { 0.25 } else { 1.0 / 12.0 };
@@ -772,15 +777,7 @@ fn add_open_house(b: &mut Batch, ctx: &Ctx, pal: &Pal, ox: f64, oy: f64, s: &Hou
     let before = b.colors.len();
     let fr = Frame { x: s.lcx - ox, y: s.lcy - oy, fx: s.fx, fy: s.fy };
     interior::draw(b, pal, &fr, &walk, &slot.plan, wall_mat);
-    let (px, py) = housewalk::to_world(s, walk.a0, walk.f0);
-    let at = Place { x: px - ox, y: py - oy, ux: -s.fy, uy: s.fx, vx: s.fx, vy: s.fy, z: walk.floor_z(0) };
-    let first = b.mats.len();
-    for n in 0..slot.pieces.len() {
-        add_piece(b, &slot.pieces[n], &at, pal);
-    }
-    for n in first..b.mats.len() {
-        b.mats[n] |= MAT_INDOOR;
-    }
+    draw_pieces(b, pal, &walk, &slot.pieces, ox, oy);
     if pal.rich {
         nightlights::mark_rooms(b, before, &walk, &slot.plan, ox, oy); // the rooms with somebody at home
     }
@@ -796,6 +793,20 @@ fn add_open_house(b: &mut Batch, ctx: &Ctx, pal: &Pal, ox: f64, oy: f64, s: &Hou
     }
     b.mat = MAT_PLAIN;
     walk
+}
+
+// The furniture of a house with rooms.
+pub(crate) fn draw_pieces(b: &mut Batch, pal: &Pal, h: &HouseWalk, pieces: &Vec<Piece>, ox: f64, oy: f64) {
+    let s = &h.spec;
+    let (px, py) = housewalk::to_world(s, h.a0, h.f0);
+    let at = Place { x: px - ox, y: py - oy, ux: -s.fy, uy: s.fx, vx: s.fx, vy: s.fy, z: h.floor_z(0) };
+    let first = b.mats.len();
+    for n in 0..pieces.len() {
+        add_piece(b, &pieces[n], &at, pal);
+    }
+    for n in first..b.mats.len() {
+        b.mats[n] |= MAT_INDOOR;
+    }
 }
 
 // Tells the doors that work which of the rooms beside them are lit.

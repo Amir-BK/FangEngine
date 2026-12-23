@@ -34,4 +34,5 @@ that uses a crate from here belongs here too, not in `examples/`.
 | `housecheck` `furnishcheck` | house plans; furniture |
 | `towncheck` `streetcheck` `civiccheck` | what stands in towns; streets; public buildings |
 | `plantcheck` `treecheck` `farhousecheck` | plants; distant trees and houses against the real ones |
+| `eztreecheck` | the shapes of the branching trees |
 | `reliefcheck` | mountains, and that nothing stands in a lake |

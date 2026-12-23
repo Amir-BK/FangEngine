@@ -401,6 +401,7 @@ fn main() {
     let mut g = Game::with_options(48, true, true, true);
     g.world.set_detail(16);
     g.world.set_rich(true);
+    g.world.set_forest(true);
     g.ch.set_rich(true);
     g.onslaught.set_rich(true);
     g.onslaught.horde_cap = 3000;

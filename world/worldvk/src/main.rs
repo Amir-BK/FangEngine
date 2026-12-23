@@ -53,6 +53,7 @@ use fang::host::{Host, Input, BUTTON_LEFT, KEY_ESCAPE, KEY_O};
 use fang::math::{Mat4, Vec3};
 use fang::pad::Pad;
 use fang::render::CullView;
+use fangvk::typing;
 use fangvk::gpu::{Environment, Gpu, GpuOptions, MeshId, WindowTarget};
 use fang::math::{cos, sin, PI};
 use worldgen::colour::mix3;
@@ -69,10 +70,13 @@ mod console; // the line for commands (` or F1): teleporting, the time of day, e
 mod daylight; // the time of day (FANG_TIME, FANG_DAY, the period key)
 mod dash; // the instruments of the car and the plane, in the richer look
 mod figures; // the dressed player and crowd of the richer look
+mod groves;
 mod plants;
 mod pointerdraw; // edit mode: the thing in the hand, the frame round the one aimed at, the words
 mod screen; // the clean overlay of the richer look
 mod sound; // what is heard (FANG_VK_SOUND=1)
+mod report; // F8: what is wrong, said from inside the session (FANG_REPORT)
+mod tape; // a session written down and played again (FANG_TAPE, FANG_TAPE_PLAY)
 mod held; // survival: what is drawn in the hand and on the ground
 mod survhud; // survival: its words on the screen
 mod survhud_draw;
@@ -536,7 +540,7 @@ impl FarView {
         let cx = (ux + (camera.position.x as f64)) as f32;
         let cz = (uz + (camera.position.z as f64)) as f32;
         let rad = game.world.radius as f64;
-        let mut b: Vec<u8> = Vec::with_capacity(288);
+        let mut b: Vec<u8> = Vec::with_capacity(480);
         push4(&mut b, fwd.x, fwd.y, fwd.z, tan_x);
         push4(&mut b, right.x, right.y, right.z, tan_y);
         push4(&mut b, up.x, up.y, up.z, if self.kind == farmap::KIND_RGBA8 { 1.0 } else { 0.0 });
@@ -562,8 +566,14 @@ impl FarView {
         // island mode coastline (v[16], v[17]): land radius in renderer units (0: off), wobble, beach width, phases
         let island_lr = if l.island > 0 { (worldgen::island::land_radius(l.island) * 0.01) as f32 } else { 0.0 };
         let ph = worldgen::island::phases(l.sh);
-        push4(&mut b, island_lr, worldgen::island::WOBBLE as f32, (worldgen::island::BEACH * 0.01) as f32, 0.0);
+        push4(&mut b, island_lr, worldgen::island::WOBBLE as f32, (worldgen::island::BEACH * 0.01) as f32, if l.island > 0 { worldgen::island::main_scale(l.island) as f32 } else { 0.0 });
         push4(&mut b, ph[0] as f32, ph[1] as f32, ph[2] as f32, ph[3] as f32);
+        // the small islands (v[18]..v[29]): the middle, the reach (0: none), then the phases of the shore
+        for i in 0..worldgen::island::ISLETS {
+            let e = worldgen::island::islet(l.sh, l.island, i);
+            push4(&mut b, (e.x * 0.01) as f32, (e.y * 0.01) as f32, (e.r * 0.01) as f32, 0.0);
+            push4(&mut b, e.wave[0] as f32, e.wave[1] as f32, e.wave[2] as f32, e.wave[3] as f32);
+        }
         gpu.draw_far(&b);
     }
 
@@ -628,6 +638,7 @@ struct Scene {
     figures: figures::Figures,
     range: u8,            // FANG_VK_RANGE: this frame shows distance, 1 in black, 2 in white (0: the usual picture)
     plants: Option<plants::PlantField>, // ground cover and leaf sprays (the richer look), made at the first frame
+    groves: Option<groves::Groves>,     // the branching trees (with the richer look, unless FANG_VK_FOREST=0), made at the first frame
     day: daylight::Daylight,            // the time of day (the richer look)
     cloud_time: f64,      // seconds of game time (the sum of the frames' dt): the wind of the clouds (FANG_VK_CLOUDS)
     again: bool,          // the frame is being drawn once more: nothing is streamed, built or baked
@@ -701,6 +712,7 @@ impl Scene {
             figures: figures::Figures::new(),
             range: 0,
             plants: None,
+            groves: None,
             day: daylight::Daylight::new(look_on),
             cloud_time: 0.0,
             again: false,
@@ -875,6 +887,12 @@ impl Scene {
                     Err(e) => fail("cannot make the plants", e),
                 });
             }
+            if game.world.pal.forest && self.groves.is_none() {
+                self.groves = Some(match groves::Groves::new(gpu) {
+                    Ok(g) => g,
+                    Err(e) => fail("cannot make the branching trees", e),
+                });
+            }
             if let Some(pf) = self.plants.as_mut() {
                 if let Err(e) = pf.update(gpu, game) {
                     fail("cannot upload the plants", e);
@@ -915,6 +933,9 @@ impl Scene {
         }
         if let Some(pf) = self.plants.as_ref() {
             pf.draw(gpu, game);
+        }
+        if let Some(g) = self.groves.as_mut() {
+            g.draw(gpu, game, rad);
         }
         self.split.chunks = micros(t);
         let t = Instant::now();
@@ -1175,6 +1196,7 @@ fn new_game(host_streams: bool, settings: Option<&settings::Settings>) -> Game {
     };
     if look_on {
         game.world.set_rich(true); // the richer look: smooth ground and houses with eaves, framed windows and chimneys
+        game.world.set_forest(!env_off("FANG_VK_FOREST")); // tall branching trees (groves.rs, docs/design/forest.md); FANG_VK_FOREST=0: the small plain ones
         game.ch.set_rich(true); // ... and dressed figures
         game.onslaught.set_rich(true);
     }
@@ -1315,6 +1337,33 @@ fn main() {
     } else {
         run_offscreen(width, height);
     }
+}
+
+// Runs a program with a window, a step a frame until a step says that it is over. In a browser the page calls the steps, and this returns
+// at once (fangvk's window_web.rs).
+#[cfg(target_arch = "wasm32")]
+fn run_shell(mut shell: Shell) {
+    fangvk::window::run(Box::new(move || shell.step()));
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn run_shell(mut shell: Shell) {
+    while shell.step() {}
+}
+
+// A page has no desktop to quit to: there quitting leads to the launcher.
+#[cfg(target_arch = "wasm32")]
+const QUIT_ENDS: bool = false;
+#[cfg(not(target_arch = "wasm32"))]
+const QUIT_ENDS: bool = true;
+
+// The launcher's screen rests between its frames; a browser paces them itself, and its thread cannot sleep.
+#[cfg(target_arch = "wasm32")]
+fn launcher_nap() {}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn launcher_nap() {
+    std::thread::sleep(std::time::Duration::from_millis(8));
 }
 
 // ---- offscreen: through the FANG protocol ------------------------------------------------------------------------------
@@ -1761,12 +1810,64 @@ struct WindowStats {
 }
 
 // a `poll` longer than this was a stall of the window system, not of a frame
+// The frame-rate line of the HUD, refreshed every quarter of a second, and what else draw_hud keeps between frames.
+struct Rates {
+    fps: u64,
+    avg_ms: f64,
+    worst_ms: f64,
+    fixed: bool, // the frame has a fixed size
+    items: Vec<HudText>,
+}
+
+// Everything over the picture of a frame.
+fn draw_hud(gpu: &mut Gpu, game: &Game, scene: &Scene, screen: &screen::Screen, console: &console::Console, rates: &mut Rates, menu: Option<(&menu::Menu, &settings::Settings)>) {
+    rates.items.clear();
+    // the HUD follows the frame's size: the same on-screen size of text in a bigger window (a fixed frame keeps the old rule)
+    let fw = gpu.width();
+    let fh = gpu.height();
+    let scale = if rates.fixed { (fw / 640).max(1) } else { window_hud_scale(fw, fh) };
+    game.hud_items(fw, fh, scale, gpu.stats.triangles as i32, &mut rates.items);
+    let mode = gpu.present_mode_name();
+    let short = match mode.split(' ').next() {
+        Some(m) => m.to_string(),
+        None => String::new(),
+    };
+    let mut x = push_label(&mut rates.items, 8 * scale, 76 * scale, scale, "FPS");
+    x = push_value(&mut rates.items, x, 76 * scale, scale, rates.fps as i32);
+    x = push_label(&mut rates.items, x + 6 * scale, 76 * scale, scale, "FRAME");
+    x = push_label(&mut rates.items, x, 76 * scale, scale, &format!("{} MS", tenths(rates.avg_ms)));
+    x = push_label(&mut rates.items, x + 6 * scale, 76 * scale, scale, "WORST");
+    x = push_label(&mut rates.items, x, 76 * scale, scale, &format!("{} MS", tenths(rates.worst_ms)));
+    push_label(&mut rates.items, x + 6 * scale, 76 * scale, scale, &short);
+    if hud_hidden() {
+        rates.items.clear();
+    } else if gpu.look_on() && !screen.debug {
+        rates.items.clear(); // the richer look: the clean overlay, unless Tab asked for all of this (screen.rs)
+        screen.clean(gpu, game);
+    }
+    for it in rates.items.iter() {
+        gpu.hud_text(it.x, it.y, it.scale, it.color, &it.text);
+    }
+    if gpu.look_on() && !hud_hidden() && game.survival.is_none() {
+        scene.day.draw_label(gpu);
+    }
+    if !hud_hidden() {
+        let rich = gpu.look_on() && !screen.debug;
+        pointerdraw::hud(gpu, game, &scene.camera, rich, scale);
+    }
+    console.draw(gpu);
+    if let Some((m, s)) = menu {
+        m.draw(gpu, s);
+    }
+}
+
 const STALL_US: u64 = 50_000;
 const STEP_MEAN: usize = 12; // frames in the time step's mean
 
 #[derive(Clone, Copy, PartialEq)]
 enum SessionOutcome {
     Quit,
+    Different, // a tape was played (FANG_TAPE_PLAY) and the run was not the tape's
     ReturnToLauncher,
 }
 
@@ -1812,8 +1913,13 @@ fn apply_live_settings(
         }
     }
     gpu.set_vsync(s.vsync);
-    gpu.set_post_options(s.ao, s.bloom, s.grade);
     sound.set_volume(s.sound, s.volume_f32());
+    apply_game_settings(s, gpu, game, screen);
+}
+
+// Those of them that change the game or the picture: a tape that is played has them too.
+fn apply_game_settings(s: &settings::Settings, gpu: &mut Gpu, game: &mut Game, screen: &mut screen::Screen) {
+    gpu.set_post_options(s.ao, s.bloom, s.grade);
     game.mouse_sens = s.mouse_sens();
     game.world.radius = s.view_distance.max(world::R_MIN).min(game.world.rmax);
     screen.dash.enabled = s.dash;
@@ -1836,13 +1942,12 @@ fn open_window(width: i32, height: i32, headless: bool) -> Window {
     window
 }
 
-// Runs the lightweight Vulkan launcher screen on `window`. Returns true to launch a game session, false to quit.
-fn run_launcher_screen(
-    window: &mut Window,
-    settings: &mut settings::Settings,
-    headless: bool,
-    save_path: Option<&str>,
-) -> bool {
+// One frame of a screen, and what it came to: None while it goes on. The step owns all that its screen has, the Gpu included.
+type LauncherStep = Box<dyn FnMut(&mut Window, &mut settings::Settings) -> Option<bool>>;
+type SessionStep = Box<dyn FnMut(&mut Window, &mut settings::Settings) -> Option<SessionOutcome>>;
+
+// Opens the lightweight Vulkan launcher screen on `window`. Its step comes to true to launch a game session, to false to quit.
+fn open_launcher_screen(window: &mut Window, settings: &settings::Settings, headless: bool, save_path: Option<String>) -> LauncherStep {
     let (ww, wh) = window.size();
     let target = WindowTarget { connection: window.connection(), window: window.id() as usize };
     let opts = GpuOptions { look: Some(false), clouds: Some(false), msaa: Some(1), ao: Some(false), bloom: Some(false), grade: Some(false) };
@@ -1862,6 +1967,8 @@ fn run_launcher_screen(
         max_view = (n as i32).max(world::R_MIN).min(world::R_LIMIT);
     }
     let mut m = menu::Menu::new(menu::MenuKind::Launcher, max_view);
+    // a click on "return to launcher" may still be down: it is not one on what is there now
+    m.sync_keys(window.keys(), window.buttons());
     if env_on("FANG_MENU_LOG") {
         eprintln!("worldvk: menu: launcher open {}", settings.summary());
     }
@@ -1878,8 +1985,7 @@ fn run_launcher_screen(
     let mut frame: u64 = 0;
     let mut last = Instant::now();
     let mut hands = worldlib::padkeys::Hands::new();
-    let launch: bool;
-    loop {
+    Box::new(move |window: &mut Window, settings: &mut settings::Settings| -> Option<bool> {
         if let Err(e) = window.poll() {
             fail("window", e);
         }
@@ -1891,8 +1997,7 @@ fn run_launcher_screen(
             fail("sync_window", e);
         }
         if window.closed() {
-            launch = false;
-            break;
+            return Some(false);
         }
         let dt = (last.elapsed().as_secs_f64().max(0.001).min(0.1)) as f32;
         last = Instant::now();
@@ -1905,7 +2010,7 @@ fn run_launcher_screen(
         let buttons = window.buttons() | seg.buttons;
         let (wx, wy) = window.cursor();
         let (fx, fy) = gpu.window_to_frame(wx, wy);
-        let act = m.update(keys, buttons, fx, fy, dt, gpu.width(), gpu.height(), settings, save_path);
+        let act = m.update(keys, buttons, fx, fy, dt, gpu.width(), gpu.height(), settings, save_path.as_deref());
         if act == menu::MenuAction::SettingsChanged && !headless {
             if window.fullscreen() != settings.fullscreen {
                 let _ = window.set_fullscreen(settings.fullscreen);
@@ -1947,19 +2052,101 @@ fn run_launcher_screen(
         }
         frame += 1;
         if act == menu::MenuAction::Launch {
-            launch = true;
-            break;
+            return Some(true);
         }
         if act == menu::MenuAction::Quit || limit_hit {
-            launch = false;
-            break;
+            return Some(false);
         }
         if !headless {
-            std::thread::sleep(std::time::Duration::from_millis(8));
+            launcher_nap();
         }
+        None
+    })
+}
+
+enum Stage {
+    Nothing, // between two: the old one's Gpu is gone before the new one's is made
+    Launcher(LauncherStep),
+    Session(SessionStep),
+}
+
+// The window and what is on it, the launcher or a game session, one after the other.
+struct Shell {
+    stage: Stage, // first, so that it is dropped first: a swapchain needs the window until it is gone
+    window: Window,
+    settings: settings::Settings,
+    explicit_size: bool,
+    headless: bool,
+    interactive: bool,
+    save_path: Option<String>,
+    was_full: bool, // the window filled the screen at the last step
+}
+
+impl Shell {
+    fn open_launcher(&mut self) {
+        self.stage = Stage::Nothing;
+        self.stage = Stage::Launcher(open_launcher_screen(&mut self.window, &self.settings, self.headless, self.save_path.clone()));
     }
-    drop(gpu);
-    launch
+
+    fn open_session(&mut self) {
+        self.stage = Stage::Nothing;
+        self.stage = Stage::Session(open_session(&mut self.window, &mut self.settings, self.explicit_size, self.headless, self.interactive, self.save_path.clone()));
+    }
+
+    // One frame; false: the run is over.
+    fn step(&mut self) -> bool {
+        // a browser leaves full screen by itself on Escape: the setting follows, or the next change of another one would go back in
+        let full = self.window.fullscreen();
+        if self.was_full && !full {
+            self.settings.fullscreen = false;
+        }
+        self.was_full = full;
+        let ends = QUIT_ENDS || !self.interactive;
+        let mut launch = false;
+        match &mut self.stage {
+            Stage::Nothing => return false,
+            Stage::Launcher(step) => match step(&mut self.window, &mut self.settings) {
+                None => return true,
+                Some(false) => return !ends,
+                Some(true) => launch = true,
+            },
+            Stage::Session(step) => match step(&mut self.window, &mut self.settings) {
+                None => return true,
+                Some(outcome) => {
+                    if outcome == SessionOutcome::Different {
+                        self.stage = Stage::Nothing;
+                        std::process::exit(1);
+                    }
+                    if outcome == SessionOutcome::Quit && ends {
+                        return false;
+                    }
+                }
+            },
+        }
+        if launch {
+            if !self.headless {
+                if self.window.fullscreen() != self.settings.fullscreen {
+                    if let Err(e) = self.window.set_fullscreen(self.settings.fullscreen) {
+                        eprintln!("worldvk: fullscreen: {}", e);
+                    }
+                }
+                if !self.settings.fullscreen && self.settings.width >= 64 && self.settings.height >= 64 {
+                    let (cw, ch) = self.window.size();
+                    if cw != self.settings.width || ch != self.settings.height {
+                        let _ = self.window.resize(self.settings.width, self.settings.height);
+                    }
+                }
+                let _ = self.window.poll();
+            }
+            self.open_session();
+        } else {
+            // back to the launcher: the window stays open and shows the menu again
+            self.window.set_capture(false);
+            self.settings.from_launcher = true;
+            self.open_launcher();
+        }
+        true
+    }
 }
 
 fn run_launcher(width: i32, height: i32, explicit_size: bool) {
@@ -1972,44 +2159,17 @@ fn run_launcher(width: i32, height: i32, explicit_size: bool) {
         settings.height = height;
     }
     let (init_w, init_h) = if explicit_size { (width, height) } else { settings.window_size() };
-    let mut window = open_window(init_w, init_h, headless);
-    let mut has_launched_once = false;
-    loop {
-        if has_launched_once {
-            // Returning to launcher keeps the window open and shows the menu again
-            window.set_capture(false);
-        }
-        let sp = save_path.as_deref();
-        if !run_launcher_screen(&mut window, &mut settings, headless, sp) {
-            break;
-        }
-        has_launched_once = true;
-        if !headless {
-            if window.fullscreen() != settings.fullscreen {
-                if let Err(e) = window.set_fullscreen(settings.fullscreen) {
-                    eprintln!("worldvk: fullscreen: {}", e);
-                }
-            }
-            if !settings.fullscreen && settings.width >= 64 && settings.height >= 64 {
-                let (cw, ch) = window.size();
-                if cw != settings.width || ch != settings.height {
-                    let _ = window.resize(settings.width, settings.height);
-                }
-            }
-            let _ = window.poll();
-        }
-        let outcome = run_session(&mut window, &mut settings, explicit_size, headless, interactive, sp);
-        if outcome != SessionOutcome::ReturnToLauncher {
-            break;
-        }
-    }
+    let window = open_window(init_w, init_h, headless);
+    let mut shell = Shell { stage: Stage::Nothing, window: window, settings: settings, explicit_size: explicit_size, headless: headless, interactive: interactive, save_path: save_path, was_full: false };
+    shell.open_launcher();
+    run_shell(shell);
 }
 
 fn run_window(width: i32, height: i32, explicit_size: bool) {
     let headless = env_on("FANG_VK_HEADLESS");
     let interactive = is_interactive(headless);
     let save_path = settings::settings_path(interactive);
-    let mut settings = settings::Settings::for_window(width, height, explicit_size, interactive);
+    let settings = settings::Settings::for_window(width, height, explicit_size, interactive);
     let (init_w, init_h) = if explicit_size { (width, height) } else { settings.window_size() };
     let mut window = open_window(init_w, init_h, headless);
     if settings.fullscreen && !headless {
@@ -2018,26 +2178,29 @@ fn run_window(width: i32, height: i32, explicit_size: bool) {
         }
         let _ = window.poll();
     }
-    let sp = save_path.as_deref();
-    let mut outcome = run_session(&mut window, &mut settings, explicit_size, headless, interactive, sp);
-    while outcome == SessionOutcome::ReturnToLauncher {
-        window.set_capture(false);
-        settings.from_launcher = true;
-        if !run_launcher_screen(&mut window, &mut settings, headless, sp) {
-            break;
-        }
-        outcome = run_session(&mut window, &mut settings, explicit_size, headless, interactive, sp);
-    }
+    let mut shell = Shell { stage: Stage::Nothing, window: window, settings: settings, explicit_size: explicit_size, headless: headless, interactive: interactive, save_path: save_path, was_full: false };
+    shell.open_session();
+    run_shell(shell);
 }
 
-fn run_session(
+// Sets a game session up on `window`; the step that it gives is one frame of it, and at the end its report.
+fn open_session(
     window: &mut Window,
     settings: &mut settings::Settings,
     explicit_size: bool,
     headless: bool,
     interactive: bool,
-    save_path: Option<&str>,
-) -> SessionOutcome {
+    save_path: Option<String>,
+) -> SessionStep {
+    let mut play = tape::Player::from_env();
+    if let Some(line) = play.as_ref().and_then(|p| p.settings.clone()) {
+        let size = (settings.width, settings.height);
+        settings.read(&line);
+        settings.width = size.0;
+        settings.height = size.1;
+        settings.fullscreen = false;
+        settings.vsync = false;
+    }
     let vsync = settings.vsync;
     let max_frames = env_frames();
     let max_seconds: Option<f64> = match env_number("FANG_VK_SECONDS") {
@@ -2114,6 +2277,7 @@ fn run_session(
         Err(e) => fail("cannot start Vulkan with a window", e),
     };
     let mut game = new_game(true, Some(settings));
+    game.editor.sealed = play.is_some();
     game.mouse_sens = settings.mouse_sens();
     let mut scene = Scene::new(&game, Some(settings));
     if settings.from_launcher && !settings.time_preset_value().is_empty() && gpu.look_on() && game.survival.is_none() {
@@ -2126,7 +2290,6 @@ fn run_session(
     let mut sum_dx: i64 = 0;
     let mut sum_dy: i64 = 0;
     let mut sum_wheel: i64 = 0;
-    let mut items: Vec<HudText> = Vec::new();
     let mut screen = screen::Screen::new();
     screen.dash.enabled = settings.dash;
     screen.debug = settings.debug_hud;
@@ -2134,9 +2297,7 @@ fn run_session(
     let mut stats = WindowStats { frames: 0, stream_us: 0, built: 0, lag_sum: 0.0, lag_max: 0.0, lag_frames: 0, view_tris: 0, view_chunks: 0, build_max_us: 0, air_max_us: 0, filled_frames: 0, plain_sum: 0, plain_max: 0, sum_ms: 0.0, worst_ms: 0.0, poll: 0, game: 0, upload: 0, record: 0, hud: 0, wait: 0, submit: 0, acquire: 0, present: 0, triangles: 0, sim: 0, prepare: 0, pose: 0, fill: 0 };
 
     // the frame-rate line of the HUD, refreshed every quarter of a second
-    let mut hud_fps: u64 = 0;
-    let mut hud_avg_ms: f64 = 0.0;
-    let mut hud_worst_ms: f64 = 0.0;
+    let mut rates = Rates { fps: 0, avg_ms: 0.0, worst_ms: 0.0, fixed: explicit_size, items: Vec::new() };
     let mut hud_count: u64 = 0;
     let mut hud_sum_ms: f64 = 0.0;
     let mut hud_peak_ms: f64 = 0.0;
@@ -2165,6 +2326,8 @@ fn run_session(
     // mean (a hitch, another refresh rate) starts the mean again, so the game does not fall behind the clock.
     let mut step_ms: [f64; STEP_MEAN] = [16.0; STEP_MEAN];
     let mut step_at: usize = 0;
+    let mut reports = if play.is_some() { None } else { report::Reports::from_env() };
+    let mut record = if play.is_some() { None } else { report::recorder(&reports, &settings.line()) };
     // the clocks of the script and of FANG_VK_SECONDS start here, after the window, the device and the first chunks exist
     let run_start = Instant::now();
     let mut script_t0 = Instant::now();
@@ -2181,6 +2344,7 @@ fn run_session(
     let mut start_onslaught = settings.from_launcher && settings.mode == settings::GameMode::Onslaught;
     let mut console = console::Console::new();
     console.start(&mut game, &mut scene.day, gpu.look_on());
+    let mut muted_buttons: u8 = 0; // the same after a report
     if settings.from_launcher && settings.mode == settings::GameMode::Airlift {
         console.run_preset("heli;give mosin;give garand;give winchester;give ammo308 40", &mut game, &mut scene.day, gpu.look_on());
     }
@@ -2191,6 +2355,8 @@ fn run_session(
     let mut muted: u64 = 0; // keys that were down while the console was open: the game sees them again after they are let go
     // FANG_VK_TYPE=text (a run without a person at it): typed one character a frame from the first scripted frame on, | for Enter
     let mut to_type: Vec<char> = std::env::var("FANG_VK_TYPE").unwrap_or_default().chars().rev().collect();
+    // one call, one frame: the loop's body returns at its end, and a `break` (the run is over) goes on to the report
+    Box::new(move |window: &mut Window, settings: &mut settings::Settings| -> Option<SessionOutcome> {
     loop {
         let t = Instant::now();
         if let Err(e) = window.poll() {
@@ -2246,14 +2412,47 @@ fn run_session(
         let mut want_menu_toggle = false;
         if script_started {
             if let Some(c) = to_type.pop() {
-                typed.push(if c == '|' { '\n' } else { c });
+                typed.push(report::scripted(c));
+            }
+        }
+        if typed.contains(typing::REPORT) {
+            typed = typed.chars().filter(|c| *c != typing::REPORT).collect();
+            if let (Some(r), true) = (reports.as_mut(), frame > 0) {
+                r.taped = match record.as_mut() {
+                    Some(t) => t.mark(&game),
+                    None => false,
+                };
+                let menu = if pause_menu.open { Some((&pause_menu, &*settings)) } else { None };
+                r.ask(window, &mut gpu, &mut game, &mut scene, &screen, &console, &mut rates, menu, frame, &mut to_type, headless);
+                // the game goes on as if no time had passed, and does not see the keys and buttons that are still down
+                last = Instant::now();
+                muted = u64::MAX;
+                muted_buttons = u8::MAX;
+                continue;
+            }
+        }
+        // everything that enters the game this frame, for the tape; a tape that is played puts its own in the place of the window's
+        let mut step = tape::Step::new();
+        if let Some(p) = &play {
+            match p.step(frame) {
+                Some(s) => step = s,
+                None => break,
+            }
+            typed = step.typed.clone();
+        } else {
+            step.typed = typed.clone();
+            if let Some(r) = record.as_mut() {
+                r.typed(&typed);
             }
         }
         console.feed(&typed, &mut game, &mut scene.day, gpu.look_on());
         if console.take_menu() {
-            want_menu_toggle = true;
+            want_menu_toggle = play.is_none(); // a tape has what the menu did
         }
-        if console.open && win_keys & KEY_ESCAPE != 0 {
+        if play.is_none() {
+            step.shut_console = console.open && win_keys & KEY_ESCAPE != 0;
+        }
+        if step.shut_console {
             console.open = false;
             window_esc = true;
         }
@@ -2261,15 +2460,18 @@ fn run_session(
             muted = u64::MAX;
             win_buttons = 0;
         }
+        muted_buttons &= win_buttons;
+        win_buttons &= !muted_buttons;
         muted &= win_keys;
         win_keys &= !muted;
         // survival: with the bag or a container open, Escape closes it: it neither lets the mouse go nor leaves
         let escape = (win_keys | held | seg.keys) & KEY_ESCAPE != 0;
-        if escape && !window_esc && !pause_menu.open {
+        if (escape && !window_esc && !pause_menu.open && play.is_none()) || step.shut_window {
             if let Some(s) = game.survival.as_mut() {
                 if s.ui_open() {
                     s.act(worldlib::survive::Action::Close);
                     window_esc = true;
+                    step.shut_window = true;
                 }
             }
         }
@@ -2369,7 +2571,7 @@ fn run_session(
         if pause_menu.open {
             let (wx, wy) = window.cursor();
             let (fx, fy) = gpu.window_to_frame(wx, wy);
-            let act = pause_menu.update(mask, win_buttons | seg.buttons, fx, fy, dt, gpu.width(), gpu.height(), settings, save_path);
+            let act = pause_menu.update(mask, win_buttons | seg.buttons, fx, fy, dt, gpu.width(), gpu.height(), settings, save_path.as_deref());
             match act {
                 menu::MenuAction::Resume => {
                     pause_menu.open = false;
@@ -2387,6 +2589,9 @@ fn run_session(
                 }
                 menu::MenuAction::SettingsChanged => {
                     apply_live_settings(settings, window, &mut gpu, &mut game, &mut screen, &mut sound);
+                    if let Some(r) = record.as_mut() {
+                        r.settings(&settings.line());
+                    }
                     if let Err(e) = gpu.sync_window() {
                         fail("sync_window", e);
                     }
@@ -2394,11 +2599,21 @@ fn run_session(
                 _ => {}
             }
         }
+        // a tape has the pauses and the changed settings, not the menu
+        if let Some(line) = &step.settings {
+            settings.read(line);
+            apply_game_settings(settings, &mut gpu, &mut game, &mut screen);
+        }
+        if play.is_none() {
+            step.paused = pause_menu.open;
+        }
+        let paused = step.paused;
         let out_of_time = match max_seconds {
             Some(sec) => run_start.elapsed().as_secs_f64() >= still_seconds + sec,
             None => false,
         };
-        let final_frame = quit || out_of_time || match max_frames {
+        let taped_out = play.as_ref().map_or(false, |p| p.last(frame));
+        let final_frame = quit || out_of_time || taped_out || match max_frames {
             Some(n) => frame + 1 >= n,
             None => false,
         };
@@ -2421,35 +2636,46 @@ fn run_session(
             wwheel = 0;
         }
         let mut frame_keys = mask & !KEY_ESCAPE;
-        if pause_menu.open {
+        if paused {
             frame_keys = 0;
         }
-        if start_onslaught && !pause_menu.open {
+        if start_onslaught && !paused {
             frame_keys |= KEY_O;
             start_onslaught = false;
         }
-        let input = Input {
+        let mut input = Input {
             keys: frame_keys,
-            dt: if pause_menu.open { 0.0 } else { dt },
-            buttons: if pause_menu.open { 0 } else { win_buttons | seg.buttons },
-            dx: if pause_menu.open { 0 } else { (wdx + seg.dx).max(-32768).min(32767) },
-            dy: if pause_menu.open { 0 } else { (wdy + seg.dy).max(-32768).min(32767) },
-            wheel: if pause_menu.open { 0 } else { (wwheel + seg.wheel).max(-128).min(127) },
+            dt: if paused { 0.0 } else { dt },
+            buttons: if paused { 0 } else { win_buttons | seg.buttons },
+            dx: if paused { 0 } else { (wdx + seg.dx).max(-32768).min(32767) },
+            dy: if paused { 0 } else { (wdy + seg.dy).max(-32768).min(32767) },
+            wheel: if paused { 0 } else { (wwheel + seg.wheel).max(-128).min(127) },
         };
+        if play.is_some() {
+            input = step.input;
+        } else {
+            step.input = input;
+            step.width = gpu.width();
+            step.height = gpu.height();
+            step.fill = !script_started;
+            step.hold_right = !window.can_capture();
+            if let Some(r) = record.as_mut() {
+                r.begin(&step);
+            }
+        }
         seen_keys |= input.keys;
         seen_buttons |= input.buttons;
         sum_dx += input.dx as i64;
         sum_dy += input.dy as i64;
         sum_wheel += input.wheel as i64;
         let t = Instant::now();
-        let mut input = input;
-        if !pause_menu.open {
+        if !paused {
             game.pointer.console = console.open;
-            game.pointer.hold_right = !window.can_capture();
+            game.pointer.hold_right = step.hold_right;
             input = worldlib::pointer::keys(&mut game, &input); // edit mode takes its clicks and keys
             game.update(&input);
             console.frame(frame + 1, &mut game, &mut scene.day, gpu.look_on());
-            screen.set_size(gpu.width(), gpu.height());
+            screen.set_size(step.width, step.height);
             screen.update(&input, &mut game);
             scene.day.update(&input, gpu.look_on());
             screen.dash.lamps = scene.day.lamps_on();
@@ -2457,7 +2683,7 @@ fn run_session(
         }
         let game_us = micros(t);
         trace_traffic(&game, frame + 1, trace_every);
-        sound.frame(&game, if pause_menu.open { dt } else { input.dt });
+        sound.frame(&game, if paused { dt } else { input.dt });
         // the chunks beyond the 3 x 3: for about stream_ms a frame, the nearest missing one (or the nearest of the wrong variant) first, and at least
         // one; the airfields the view can touch are placed here too, one step of a placement a frame (worldgen::airfield)
         let t = Instant::now();
@@ -2471,13 +2697,16 @@ fn run_session(
             air_us = micros(ta);
         }
         loop {
+            if play.is_some() && built_now >= step.built {
+                break;
+            }
             let tb = Instant::now();
             if !game.world.build_next(game.ccx, game.ccy) {
                 break;
             }
             build_us = build_us.max(micros(tb));
             built_now += 1;
-            if (t.elapsed().as_micros() as f64) >= (if script_started { stream_ms } else { 20.0 }) * 1000.0 {
+            if play.is_none() && (t.elapsed().as_micros() as f64) >= (if script_started { stream_ms } else { 20.0 }) * 1000.0 {
                 break;
             }
         }
@@ -2489,6 +2718,13 @@ fn run_session(
         follow_clock(&mut scene.day, &game, gpu.look_on());
         pointerdraw::aim(&mut game, &console);
         let sim_us = micros(t);
+        if let Some(p) = play.as_mut() {
+            if p.unseen(frame, max_frames) {
+                p.frame(built_now, &game);
+                frame += 1;
+                continue;
+            }
+        }
         let tiles_before = scene.tiles_built();
         let swaps_before = scene.swaps();
         let work_before = gpu.work;
@@ -2498,49 +2734,16 @@ fn run_session(
         let upload_us = micros(t);
 
         let t = Instant::now();
-        scene.tree_fill = !script_started;
+        scene.tree_fill = step.fill || play.as_ref().map_or(false, |p| p.fast);
         scene.dt = input.dt;
         scene.record(&mut gpu, &mut game);
         let record_us = sub0(micros(t), gpu.stats.wait_us);
 
         let t = Instant::now();
-        items.clear();
-        // the HUD follows the frame's size: the same on-screen size of text in a bigger window (a fixed frame keeps the old rule)
-        let fw = gpu.width();
-        let fh = gpu.height();
-        let scale = if explicit_size { (fw / 640).max(1) } else { window_hud_scale(fw, fh) };
-        game.hud_items(fw, fh, scale, gpu.stats.triangles as i32, &mut items);
-        let mode = gpu.present_mode_name();
-        let short = match mode.split(' ').next() {
-            Some(m) => m.to_string(),
-            None => String::new(),
-        };
-        let mut x = push_label(&mut items, 8 * scale, 76 * scale, scale, "FPS");
-        x = push_value(&mut items, x, 76 * scale, scale, hud_fps as i32);
-        x = push_label(&mut items, x + 6 * scale, 76 * scale, scale, "FRAME");
-        x = push_label(&mut items, x, 76 * scale, scale, &format!("{} MS", tenths(hud_avg_ms)));
-        x = push_label(&mut items, x + 6 * scale, 76 * scale, scale, "WORST");
-        x = push_label(&mut items, x, 76 * scale, scale, &format!("{} MS", tenths(hud_worst_ms)));
-        push_label(&mut items, x + 6 * scale, 76 * scale, scale, &short);
-        if hud_hidden() {
-            items.clear();
-        } else if gpu.look_on() && !screen.debug {
-            items.clear(); // the richer look: the clean overlay, unless Tab asked for all of this (screen.rs)
-            screen.clean(&mut gpu, &game);
-        }
-        for it in items.iter() {
-            gpu.hud_text(it.x, it.y, it.scale, it.color, &it.text);
-        }
-        if gpu.look_on() && !hud_hidden() && game.survival.is_none() {
-            scene.day.draw_label(&mut gpu);
-        }
-        if !hud_hidden() {
-            let rich = gpu.look_on() && !screen.debug;
-            pointerdraw::hud(&mut gpu, &game, &scene.camera, rich, scale);
-        }
-        console.draw(&mut gpu);
-        if pause_menu.open {
-            pause_menu.draw(&mut gpu, settings);
+        let menu = if pause_menu.open { Some((&pause_menu, &*settings)) } else { None };
+        draw_hud(&mut gpu, &game, &scene, &screen, &console, &mut rates, menu);
+        if let Some(r) = &reports {
+            r.draw_note(&mut gpu);
         }
         let hud_us = micros(t);
 
@@ -2561,7 +2764,7 @@ fn run_session(
         last = now;
         last_ms = ms;
         let work = gpu.work;
-        log.add(&frames::Frame {
+        let cost = frames::Frame {
             frame: frame,
             at_s: if script_started { script_t0.elapsed().as_secs_f64() } else { -1.0 },
             ms: ms,
@@ -2586,16 +2789,20 @@ fn run_session(
             flush_us: work.flush_us - work_before.flush_us,
             bytes: work.bytes - work_before.bytes,
             swaps: scene.swaps() - swaps_before,
-        });
+        };
+        log.add(&cost);
+        if let Some(r) = reports.as_mut() {
+            r.frame(&cost);
+        }
         hud_count += 1;
         hud_sum_ms += ms;
         if ms > hud_peak_ms {
             hud_peak_ms = ms;
         }
         if hud_sum_ms >= 250.0 {
-            hud_fps = ((hud_count as f64) * 1000.0 / hud_sum_ms + 0.5) as u64;
-            hud_avg_ms = hud_sum_ms / (hud_count as f64);
-            hud_worst_ms = hud_peak_ms;
+            rates.fps = ((hud_count as f64) * 1000.0 / hud_sum_ms + 0.5) as u64;
+            rates.avg_ms = hud_sum_ms / (hud_count as f64);
+            rates.worst_ms = hud_peak_ms;
             hud_count = 0;
             hud_sum_ms = 0.0;
             hud_peak_ms = 0.0;
@@ -2655,11 +2862,28 @@ fn run_session(
                 }
             }
         }
+        if let Some(r) = record.as_mut() {
+            r.end(built_now, &game);
+        }
+        if let Some(p) = play.as_mut() {
+            p.frame(built_now, &game);
+        }
         frame += 1;
         if final_frame {
             break;
         }
+        return None;
     }
+    if let Some(mut r) = record.take() {
+        r.close(&game);
+    }
+    if let Some(r) = &reports {
+        r.close();
+    }
+    let same = match &play {
+        Some(p) => p.close(&game),
+        None => true,
+    };
     // the cursor is free during the report and the GPU teardown
     window.set_capture(false);
     sound.close();
@@ -2739,6 +2963,7 @@ fn run_session(
     if let Some(b) = scene.birds.as_ref() {
         b.report();
     }
-    outcome
-    // the GPU resources go when `gpu` is dropped (then the window closes)
+    // the GPU resources go when this step is dropped (Shell)
+    Some(if same { outcome } else { SessionOutcome::Different })
+    })
 }

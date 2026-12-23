@@ -59,5 +59,6 @@ rustc $F -A dead_code -D warnings --crate-type rlib --crate-name fangsynth --ext
 # the program is linked to the loader by hand, as on Linux: nothing in the sources names the library
 rustc $F -D warnings --extern fang=$O/libfang.rlib --extern worldgen=$O/libworldgen.rlib --extern worldlib=$O/libworldlib.rlib --extern flightlib=$O/libflightlib.rlib --extern survival=$O/libsurvival.rlib --extern fangvk=$O/libfangvk.rlib --extern fangsound=$O/libfangsound.rlib --extern fangsynth=$O/libfangsynth.rlib -C link-arg=-L$O -C link-arg=-lvulkan-1 -o $O/worldvk.exe.new $(crate_dir worldvk)/src/main.rs
 mv -f $O/worldvk.exe.new build/worldvk.exe  # the old file may be running
+bash tools/build-stamp.sh > build/worldvk.build  # what a tape says it was recorded with (worldvk's tape.rs)
 ls -l build/worldvk.exe
 echo "needs: $(x86_64-w64-mingw32-objdump -p build/worldvk.exe | grep 'DLL Name' | awk '{print $3}' | tr '\n' ' ')"

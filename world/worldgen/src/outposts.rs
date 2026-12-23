@@ -1,7 +1,7 @@
 // A tile can hold one clearing. The entire site, including its bank and every
 // building, stays within the tile. Both levels of detail ask the same question.
 use crate::hash::Seed;
-use crate::island::{coast_dist, on_land, BEACH};
+use crate::island::{coast_dist, islet, main_dist, on_land, BEACH, ISLETS, ISLET_AIR, ISLET_BASE};
 use crate::organic::OLot;
 use crate::relief::range_near;
 use crate::rng::MixRng;
@@ -17,6 +17,7 @@ pub const WATCH: u8 = 9;
 pub const WATER: u8 = 10;
 
 const NUCLEAR_HALF: f64 = 1450.0;
+const BASE_HALF: f64 = 1250.0;
 
 #[derive(Clone, Copy)]
 pub struct Site {
@@ -84,31 +85,66 @@ pub fn site(seed: &Seed, cache: &mut Cache, tx: i32, ty: i32) -> Option<Site> {
     value
 }
 
-// An island has one nuclear station: the first of its tiles, drawn by the seed, that has room for one. The squares below are as large
-// as the island, and most of them would leave it without.
-fn island_plant(seed: &Seed, cache: &mut Cache) -> (i32, i32) {
-    for i in 0..cache.plants.len() {
-        let e = cache.plants[i];
+// What an island has for certain: one nuclear station, on the first of its tiles, drawn by the seed, that has room for one (the squares
+// below are nearly as large as the island, and some would leave it without), and a base on every islet that is made for one.
+#[derive(Clone, Copy)]
+pub struct Given {
+    sh: u32,
+    relief: bool,
+    island: u32,
+    organic: bool,
+    air: bool,
+    n: usize,
+    tiles: [(i32, i32, u8, f64); ISLETS + 1],
+}
+
+fn given(seed: &Seed, cache: &mut Cache) -> Given {
+    for i in 0..cache.given.len() {
+        let e = cache.given[i];
         if e.sh == seed.sh && e.relief == seed.relief && e.island == seed.island && e.organic == cache.towns.organic && e.air == cache.air.on {
-            return (e.tx, e.ty);
+            return e;
         }
     }
+    let mut g = Given { sh: seed.sh, relief: seed.relief, island: seed.island, organic: cache.towns.organic, air: cache.air.on, n: 0, tiles: [(0, 0, 0, 0.0); ISLETS + 1] };
     let mut rng = MixRng::region(seed, 0, 0, 0x8515);
     let reach = seed.island as f64 / REGION;
-    let mut tile = (i32::MAX, i32::MAX);
     for _k in 0..200 {
         let tx = ((rng.next() * 2.0 - 1.0) * reach).floor() as i32;
         let ty = ((rng.next() * 2.0 - 1.0) * reach).floor() as i32;
         if place(seed, cache, tx, ty, NUCLEAR, NUCLEAR_HALF).is_some() {
-            tile = (tx, ty);
+            g.tiles[g.n] = (tx, ty, NUCLEAR, NUCLEAR_HALF);
+            g.n += 1;
             break;
         }
     }
-    if cache.plants.len() >= 8 {
-        cache.plants.remove(0);
+    for i in 0..ISLETS {
+        let e = islet(seed.sh, seed.island, i);
+        if e.kind != ISLET_BASE && e.kind != ISLET_AIR {
+            continue;
+        }
+        let mx = (e.x / REGION).floor() as i32;
+        let my = (e.y / REGION).floor() as i32;
+        let mut done = false;
+        for ring in 0i32..5 {
+            for dy in -ring..ring + 1 {
+                for dx in -ring..ring + 1 {
+                    if done || dx.abs().max(dy.abs()) != ring {
+                        continue;
+                    }
+                    if place(seed, cache, mx + dx, my + dy, BASE, BASE_HALF).is_some() {
+                        g.tiles[g.n] = (mx + dx, my + dy, BASE, BASE_HALF);
+                        g.n += 1;
+                        done = true;
+                    }
+                }
+            }
+        }
     }
-    cache.plants.push(Entry { tx: tile.0, ty: tile.1, sh: seed.sh, relief: seed.relief, island: seed.island, organic: cache.towns.organic, air: cache.air.on, value: None });
-    tile
+    if cache.given.len() >= 8 {
+        cache.given.remove(0);
+    }
+    cache.given.push(g);
+    g
 }
 
 fn choose(seed: &Seed, cache: &mut Cache, tx: i32, ty: i32) -> Option<Site> {
@@ -120,21 +156,25 @@ fn choose(seed: &Seed, cache: &mut Cache, tx: i32, ty: i32) -> Option<Site> {
     let qx = floor_div(tx, 32);
     let qy = floor_div(ty, 32);
     let mut far = MixRng::region(seed, qx, qy, 0x8514);
-    let mut nx = qx * 32 + (far.next() * 32.0) as i32;
-    let mut ny = qy * 32 + (far.next() * 32.0) as i32;
+    let nx = qx * 32 + (far.next() * 32.0) as i32;
+    let ny = qy * 32 + (far.next() * 32.0) as i32;
     if seed.island > 0 {
-        let t = island_plant(seed, cache);
-        nx = t.0;
-        ny = t.1;
+        let g = given(seed, cache);
+        for i in 0..g.n {
+            let t = g.tiles[i];
+            if t.0 == tx && t.1 == ty {
+                return place(seed, cache, tx, ty, t.2, t.3);
+            }
+        }
     }
-    let (kind, half) = if tx == nx && ty == ny {
+    let (kind, half) = if seed.island == 0 && tx == nx && ty == ny {
         (NUCLEAR, NUCLEAR_HALF)
     } else if p < 0.0046 {
         (LAB, 800.0)
     } else if p < 0.0086 {
         (PRISON, 1100.0)
     } else if p < 0.0176 {
-        (BASE, 1250.0)
+        (BASE, BASE_HALF)
     } else if p < 0.0461 {
         (WATCH, 260.0)
     } else if p < 0.206 {
@@ -153,7 +193,8 @@ fn place(seed: &Seed, cache: &mut Cache, tx: i32, ty: i32, kind: u8, half: f64) 
     let y = (ty as f64 + 0.5) * REGION + (rng.next() - 0.5) * 1600.0;
     // On an island the whole clearing and its bank stand inland of the beach; the continent has its sea in the west.
     let dry = if seed.island > 0 { on_land(seed, x, y, half * 1.5 + BEACH + 800.0) } else { x - half >= LAND_MIN_X };
-    if !dry || candidate(seed, tx, ty).kind == CAND_LAKE || range_near(seed, x, y, half * 1.5 + 800.0) {
+    let islet = seed.island > 0 && main_dist(seed.sh, seed.island, x, y) < 0.0; // no lakes there
+    if !dry || (!islet && candidate(seed, tx, ty).kind == CAND_LAKE) || range_near(seed, x, y, half * 1.5 + 800.0) {
         return None;
     }
     if kind == WATCH && !forest_chunk(seed, &mut Lobes::new(), x, y) {

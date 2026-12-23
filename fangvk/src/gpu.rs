@@ -31,6 +31,8 @@ use crate::mesh::{HordeInstance, TreeInstance, Vertex, INSTANCE_BYTES, TREE_INST
 use crate::spv;
 use crate::sys::*;
 
+mod grove; // branching trees in great number
+pub use grove::GroveDraw;
 mod look; // the richer look: shadows, materials, clouds (FANG_VK_LOOK=1)
 pub use look::{DAY_FLOATS, DAY_HEAD, DAY_LAMPS}; // the block of the time of day (Gpu::look_day)
 mod post; // what the look does to the finished scene (ambient occlusion, glow, grade) and its overlay
@@ -56,7 +58,7 @@ const MAX_FRAME_DIM: i32 = 8192; // the largest frame side (the largest a window
 const HUD_VERTEX_BYTES: usize = 12;
 const HUD_MAX_VERTICES: usize = 60000;
 const MODULES: usize = 10;
-const FAR_PARAM_BYTES: usize = 288; // the uniform buffer of the far pass (Gpu::draw_far, 18 vec4s)
+const FAR_PARAM_BYTES: usize = 480; // the uniform buffer of the far pass (Gpu::draw_far, 30 vec4s)
 const BOUND_WORLD: u32 = 0; // the scenery pipelines, as bound_pipe says which one is bound
 const BOUND_HORDE: u32 = 1;
 const BOUND_BLEND: u32 = 2;
@@ -67,6 +69,7 @@ const BOUND_ROADS: u32 = 5; // the same for the distant road strips (slot 2), wh
 const BLEND_SRC_ALPHA: u32 = 6; // VkBlendFactor
 const BLEND_ONE_MINUS_SRC_ALPHA: u32 = 7;
 const BOUND_PLANTS: u32 = 6; // the look's plant pipeline (look.rs draw_plants); it has no twin without the look
+const BOUND_GROVE: u32 = 8; // the look's branching trees (grove.rs); no twin without the look
 const BOUND_PEOPLE: u32 = 7; // the look's dressed crowd (look.rs people_draw); no twin without the look either
 
 // What the scene looks like: the light, the fog and the sky. Colours are 8-bit, as everywhere in Fang.
@@ -292,6 +295,7 @@ pub struct Gpu {
     far_drawn: bool, // draw_far has been called in this frame
     textures: Vec<TextureSlot>,
     tex_free: Vec<usize>,
+    grove: grove::GroveBuffer, // the frame's records of the branching trees
     horde_buf: u64,
     horde_mem: u64,
     horde_ptr: *mut u8,
@@ -519,6 +523,7 @@ impl Gpu {
             far_drawn: false,
             textures: Vec::new(),
             tex_free: Vec::new(),
+            grove: grove::GroveBuffer::off(),
             horde_buf: 0,
             horde_mem: 0,
             horde_ptr: std::ptr::null_mut(),
@@ -2011,7 +2016,7 @@ impl Gpu {
     //
     // The far pass: one extra pipeline (shaders/sky.vert's screen-covering triangle and shaders/far.frag) with its own pipeline layout:
     // the same push constants as the scenery layout and one descriptor set: bindings 0, 1 and 3 are combined image samplers (far_set
-    // picks the textures), binding 2 is a 288-byte uniform buffer (draw_far writes it).
+    // picks the textures), binding 2 is a 480-byte uniform buffer (draw_far writes it).
 
     // The optimal-tiling features the device reports for a format.
     fn format_features(&self, format: u32) -> u32 {
@@ -2684,9 +2689,9 @@ impl Gpu {
     }
 
     // Draws the far pass: one screen-covering triangle that the far shader fills, no depth test or write (what is drawn after it,
-    // the scenery, covers it). Call it right after begin_frame, before any scenery draw. `params` (at most 288 bytes) become the
+    // the scenery, covers it). Call it right after begin_frame, before any scenery draw. `params` (at most 480 bytes) become the
     // far shader's uniform block (the rest of the block is zero); there is one block per frame, so a second call in the same frame
-    // does nothing. Returns false (and draws nothing) outside a frame, before far_set, for more than 288 bytes or a second call.
+    // does nothing. Returns false (and draws nothing) outside a frame, before far_set, for more than 480 bytes or a second call.
     pub fn draw_far(&mut self, params: &[u8]) -> bool {
         if !self.in_frame || !self.far_bound || self.far_drawn || params.len() > FAR_PARAM_BYTES {
             return false;
@@ -3197,6 +3202,7 @@ impl Gpu {
         }
         self.dyn_cursor = 0;
         self.horde_inst_used = 0;
+        self.grove.used = 0;
         // (with the look on, the first draw binds its own pipeline and set)
         self.bound_pipe = if self.look.on { u32::MAX } else { BOUND_WORLD };
         self.dynamic_overflow = false;
@@ -4210,6 +4216,7 @@ impl Drop for Gpu {
             self.free_pending();
             self.destroy_post();
             self.destroy_look();
+            self.destroy_grove();
             self.destroy_sprites();
             self.compute.destroy();
             let blocks: Vec<Block> = std::mem::take(&mut self.blocks);

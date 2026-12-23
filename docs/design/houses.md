@@ -100,3 +100,25 @@ stay); in the plain look the glass panes go too. A plan's upper storey with no s
 half of them furniture; the frame that makes a chunk with one takes 4.7 ms in the middle, with one of two storeys 3.4 (`walkcheck time`). Zombies find
 their way over all storeys (`survival.md`, "Ways through houses"), but not always through a room full of furniture. The richer look has no light of its own indoors: rooms are dim and ceilings darkest.
 
+## Tower, hangar and sheds
+
+`worldlib/src/sites.rs`: with the houses on, an airfield's control tower, its hangar and the garden sheds have rooms too. Each is a `HouseWalk`,
+so walking, sight, the camera, doors, zombies and loot ask it what they ask a house; `HouseSpec::civic` is `CONTROL`, `HANGAR` or `SHED`. With the
+houses off nothing of this is built and the meshes are the old ones.
+- **Control tower.** The fire lookout's plan (`civic.rs`) with ten storeys: nine flights that turn about, 24 m up to the cab. The cab is 48 wider than
+  the shaft on every side (`HouseWalk::over`, `foot`), with its own walls, three windows a side and the floor round the stair, drawn by hand. A desk and chairs
+  stand there, and the cab is lit by night. From afar its glass is dark; with the rooms there its windows are open holes, as a house's are.
+- **Hangar.** One room under the open roof. The door is two leaves that slide apart along the outside of the front wall. The wall is 82 longer on each
+  side than the shut leaves, so a leaf slides 165 and still covers its half of the old doorway: the way in is 330 wide. A workbench, shelves and a locker stand
+  at the back. The aeroplane is not kept in it.
+- **Sheds.** 88 by 66 inside, walls 4 thick, the door opening outwards. That is room for one person and a pace or two; the camera comes in close and the
+  figure is mostly not drawn. A shed needs no plan, so it is not a lot: `Chunk::sheds` counts the ones drawn closed, so that `rooms_due` builds the chunk again
+  close by. The towns place their sheds with the door to the back fence, half a metre from it; with the houses on such a shed is turned round to
+  the garden, and one that an edit file placed keeps its turn. Where the ground rises more than 5 under a shed there is no level floor to stand on: it
+  stays solid and shows no door.
+- **Boxes.** Each keeps its box obstacle, now with the lot's name on it: walkers, sight and the camera skip it while the rooms are there, cars and the
+  aeroplane never do. The aeroplane cannot be flown or taxied into the hangar, door open or not.
+- **Zombies** go up and down several storeys one at a time. None lives in these buildings (`own_houses` leaves them out), so the numbers of zombies are as before.
+- **Checks.** `walkcheck sites` walks up the tower and down, through the hangar and into the sheds of both kinds of town; `survivalcheck sites` works each
+  door with E, compares it with the one seen from afar and has a hunter come in after the player; `aircheck` flies at the hangar and the tower with rooms.
+- **Still closed:** the watchtowers of prisons and bases, the nuclear station's turbine hall and dome, and the water towers (`outposts.rs`).
