@@ -328,6 +328,7 @@ impl Game {
         if let Some(old) = &self.survival {
             s.clock = old.clock_at_start;
             s.clock_at_start = old.clock_at_start;
+            s.director.on = old.director.on;
         }
         s.start(&self.world, self.ch.x, self.ch.y, self.ch.z, self.ch.yaw);
         self.survival = Some(s);

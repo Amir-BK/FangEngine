@@ -145,3 +145,19 @@ throat 1.05
 strain 1.8
 rasp 0.4
 level 0.65
+
+preset howl
+label Far off, one has caught a scent and calls the others
+pitch 118
+long 2.2
+rise 0.9
+fall 0.35
+onset 0.25
+rough 0.5
+growl 0.35
+breath 0.3
+open 0.9
+throat 1.1
+strain 3
+rasp 0.3
+level 0.9

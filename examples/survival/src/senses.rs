@@ -28,6 +28,9 @@ pub const STEP_EVERY: f64 = 0.6; // seconds between two footstep noises
 pub const NOISE_SEARCHING: f64 = 220.0;
 pub const NOISE_SHOT: f64 = 950.0; // times the weapon's own factor
 pub const NOISE_MELEE: f64 = 60.0;
+// ours: the cry of a zombie that has noticed the player, and a feral's
+pub const NOISE_CRY: f64 = 330.0;
+pub const NOISE_SHRIEK: f64 = 650.0;
 
 // What a zombie is doing. Hunt: it knows where the player is and comes (the night's pack, and after a chase).
 #[derive(Clone, Copy, PartialEq)]

@@ -16,6 +16,7 @@
 
 use fang::host::{Input, BUTTON_LEFT, KEY_BRAKE, KEY_DOWN, KEY_E, KEY_LEFT, KEY_M, KEY_RESTART, KEY_RIGHT, KEY_UP};
 use survival::senses::Mind;
+use fang::math::{cos, sin};
 use survival::bag::{Stack, POCKETS};
 use survival::item::{self, Kind};
 use worldlib::game::Game;
@@ -197,6 +198,19 @@ pub fn use_of(s: &Survival, i: usize) -> Option<Action> {
     }
 }
 
+// Which side of the screen a band comes from.
+fn from_where(yaw: f32, dx: f64, dy: f64) -> &'static str {
+    let ahead = -dx * (sin(yaw) as f64) - dy * (cos(yaw) as f64);
+    let side = dx * (cos(yaw) as f64) - dy * (sin(yaw) as f64);
+    if side.abs() > ahead.abs() {
+        if side > 0.0 { "They have your scent: from the right" } else { "They have your scent: from the left" }
+    } else if ahead > 0.0 {
+        "They have your scent: ahead"
+    } else {
+        "They have your scent: behind you"
+    }
+}
+
 impl SurvHud {
     pub fn new() -> SurvHud {
         SurvHud {
@@ -286,6 +300,8 @@ impl SurvHud {
                 self.say("Night");
             } else if e.kind == EventKind::Dawn {
                 self.say("Dawn");
+            } else if e.kind == EventKind::Band {
+                self.say(from_where(game.cam.yaw, e.x - s.player.x, e.y - s.player.y));
             }
         }
         let stamp = bag_stamp(s);

@@ -130,6 +130,7 @@ pub fn name_of(kind: EventKind) -> &'static str {
         EventKind::NightWarning => "night warning",
         EventKind::NightFalls => "night falls",
         EventKind::Pack => "pack",
+        EventKind::Band => "band",
         EventKind::Dawn => "dawn",
         EventKind::PlayerDied => "player died",
     }
@@ -392,6 +393,10 @@ impl Once {
             EventKind::Hurt => {}
             EventKind::SearchDone => self.quiet.push((e.kind, "the window shows it")),
             EventKind::Pack => self.quiet.push((e.kind, "its zombies are heard")),
+            // a howl from where they come, loud enough to turn the head
+            EventKind::Band => {
+                self.ring(game, "voice", "howl", (e.x, e.y, e.z + HEAD), 16.0, 1.0);
+            }
             EventKind::NightWarning | EventKind::NightFalls | EventKind::Dawn => self.quiet.push((e.kind, "the screen says it")),
         }
     }

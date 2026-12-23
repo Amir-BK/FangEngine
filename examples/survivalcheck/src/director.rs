@@ -1,0 +1,103 @@
+// director - checks survive_director.rs (when it has been quiet, a band comes) and the cry of a zombie that has noticed the player.
+
+use survival::foe;
+use survival::senses::Mind;
+use worldlib::game::Game;
+use worldlib::survive::EventKind;
+
+use crate::harness::{frame, input, new_game, seen, survival, survival_mut, Check, DT};
+
+struct Came {
+    after: f32,    // seconds until the band was there; below 0: none came
+    count: usize,  // by the event
+    near: f64,     // the nearest of them to the player then
+    in_view: bool, // the game's own test said so, asked again for each
+}
+
+// Nobody but what the director brings: the residents are taken out in every step.
+fn wait(g: &mut Game, seconds: f32) -> Came {
+    let mut came = Came { after: -1.0, count: 0, near: 1.0e9, in_view: false };
+    for f in 0..((seconds / DT) as usize) {
+        survival_mut(g).foes.list.retain(|z| !z.resident);
+        frame(g, &input(0, 0));
+        if seen(g, EventKind::Band) == 0 {
+            continue;
+        }
+        came.after = (f as f32) * DT;
+        let eye = [g.cam.x, g.cam.y, g.cam.alt];
+        let mut scratch = Vec::new();
+        for z in &survival(g).foes.list {
+            if z.resident {
+                continue;
+            }
+            came.count += 1;
+            let (dx, dy) = (z.x - g.ch.x, z.y - g.ch.y);
+            came.near = came.near.min((dx * dx + dy * dy).sqrt());
+            let ahead = -dx * (fang::math::sin(g.cam.yaw) as f64) - dy * (fang::math::cos(g.cam.yaw) as f64);
+            if ahead > 0.75 * (dx * dx + dy * dy).sqrt() && g.world.sight_blocked(eye, [z.x, z.y, z.z + 45.0], &mut scratch).is_none() {
+                came.in_view = true;
+            }
+        }
+        return came;
+    }
+    came
+}
+
+pub fn run(c: &mut Check) {
+    let mut g = new_game();
+    let quiet = wait(&mut g, 40.0);
+    c.line(quiet.after < 0.0, "with the director off nobody comes for being quiet");
+
+    let mut g = new_game();
+    survival_mut(&mut g).director.on = true;
+    let first = wait(&mut g, 40.0);
+    println!("      the first band: {} after {:.1} s, {} away", first.count, first.after, first.near as u32);
+    c.line(first.after > 13.0 && first.after < 25.0 && first.count == 1, "after a quarter of a minute of calm one walker comes");
+    c.line(first.near > 700.0 && !first.in_view, "from far off and not before your eyes");
+
+    // while somebody is after the player nothing is added
+    let mut more = 0;
+    for _f in 0..600 {
+        survival_mut(&mut g).foes.list.retain(|z| !z.resident);
+        for z in survival_mut(&mut g).foes.list.iter_mut() {
+            z.mind = Mind::Hunt;
+            z.hunt = 10.0;
+            z.speed = 0.0;
+        }
+        frame(&mut g, &input(0, 0));
+        more += seen(&g, EventKind::Band);
+    }
+    c.line(more == 0 && survival(&g).director.calm == 0.0, "no other while it hunts");
+
+    // it is gone: the next is a real band, and later ones are larger but bounded
+    survival_mut(&mut g).foes.list.clear();
+    let second = wait(&mut g, 80.0);
+    println!("      the second: {} after {:.1} s", second.count, second.after);
+    c.line(second.after > 20.0 && second.count >= 2, "the next band is of two or more, and not at once");
+    survival_mut(&mut g).foes.list.clear();
+    survival_mut(&mut g).director.bands = 40;
+    let late = wait(&mut g, 80.0);
+    println!("      a late one: {} after {:.1} s", late.count, late.after);
+    c.line(late.after > 0.0 && late.count >= 4 && late.count <= 7, "a late one is of up to seven");
+
+    // a cry carries to one that has not seen the player
+    let mut g = new_game();
+    for _f in 0..60 {
+        frame(&mut g, &input(0, 0));
+    }
+    let (x, y, z) = (g.ch.x, g.ch.y, g.ch.z);
+    survival_mut(&mut g).foes.list.clear();
+    let mut told = false;
+    let yaw = 0.0;
+    survival_mut(&mut g).foes.spawn(foe::WALKER, x, y - 200.0, z, yaw + 3.1415927, Mind::Idle, false);
+    survival_mut(&mut g).foes.spawn(foe::WALKER, x, y - 440.0, z, yaw, Mind::Idle, false);
+    let far = survival(&g).foes.list[1].id;
+    for _f in 0..180 {
+        survival_mut(&mut g).foes.list.retain(|z| !z.resident);
+        frame(&mut g, &input(0, 0));
+        for z in &survival(&g).foes.list {
+            told = told || (z.id == far && z.mind != Mind::Idle && z.mind != Mind::Wander);
+        }
+    }
+    c.line(told, "the cry of one that noticed the player brings another");
+}

@@ -22,6 +22,7 @@ use crate::game::Cam;
 use crate::obstacle::Obstacle;
 use crate::onslaught::{Figure, Onslaught, Tracer};
 use crate::ragdoll::{Doll, Kick};
+use crate::survive_director::Director;
 use crate::survive_doors::DoorUse;
 use crate::survive_fight::Fight;
 use crate::survive_foes::Foes;
@@ -58,6 +59,7 @@ pub enum EventKind {
     NightWarning, // dusk: the night's number
     NightFalls,   // the night's number
     Pack,         // part of the night's pack arrived: how many
+    Band,         // a band has caught the player's scent (survive_director.rs): how many
     Dawn,         // nights lived through
     PlayerDied,   // zombies killed
 }
@@ -171,6 +173,7 @@ pub struct Survival {
     pub wildlife: crate::wildlife::Wildlife,
     pub door: Option<DoorUse>, // the door E would work
     pub night: Night,
+    pub director: Director,
     pub seed: u32, // from the world's seed: what loot and the rest are drawn from
     pub scratch: Vec<Obstacle>,
     actions: Vec<Action>,
@@ -211,6 +214,7 @@ impl Survival {
             wildlife: crate::wildlife::Wildlife::new(),
             door: None,
             night: Night::new(seed ^ 0x2167),
+            director: Director::new(seed ^ 0xd12ec),
             seed: seed,
             scratch: Vec::new(),
             actions: Vec::new(),
@@ -327,6 +331,7 @@ impl Survival {
             let shot = self.events.iter().any(|e| e.kind == EventKind::Shot);
             self.wildlife.step(world, &self.player, self.seed, dt, shot, &mut self.loot);
             self.night_step(&s, world, ch, boom, turn);
+            self.director_step(&s, world);
             self.seconds += dt;
             if self.needs.dead() {
                 self.dead = true;

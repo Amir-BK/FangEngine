@@ -227,6 +227,7 @@ struct Rec {
 pub struct Foes {
     pub list: Vec<Zombie>, // the ones in the world, the fallen among them
     pub noises: Vec<Noise>, // made since the last foes_step, which answers and clears them
+    cries: Vec<Noise>, // of those that noticed the player in this step
     pub knocks: Vec<(DoorAt, f64)>, // the blows of this step on doors, and their damage (survive_doors.rs lands and clears them)
     pub stored: usize,      // alive but not in the world (population kept per chunk)
     pub dolls: Vec<Doll>,   // the bodies of the dead and of those a car has knocked down (ragdoll.rs), by who they are
@@ -282,7 +283,7 @@ impl Foes {
             cell_pos.push(0);
         }
         cell_start.push(0);
-        Foes { list: Vec::new(), noises: Vec::new(), knocks: Vec::new(), stored: 0, dolls: Vec::new(), flings: Vec::new(), far_rng: Rng::new((seed ^ 0x5bd1e995) | 1), car_drag: 1.0, next_id: 1, rng: Rng::new(seed | 1), bite_wait: 0.0, records: Vec::new(), start_x: 0.0, start_y: 0.0, age: 0.0, step_t: 0.0, cursor: 0, around: around, cell_of: Vec::new(), cell_start: cell_start, cell_pos: cell_pos, cell_items: Vec::new(), graphs: Vec::new() }
+        Foes { list: Vec::new(), noises: Vec::new(), cries: Vec::new(), knocks: Vec::new(), stored: 0, dolls: Vec::new(), flings: Vec::new(), far_rng: Rng::new((seed ^ 0x5bd1e995) | 1), car_drag: 1.0, next_id: 1, rng: Rng::new(seed | 1), bite_wait: 0.0, records: Vec::new(), start_x: 0.0, start_y: 0.0, age: 0.0, step_t: 0.0, cursor: 0, around: around, cell_of: Vec::new(), cell_start: cell_start, cell_pos: cell_pos, cell_items: Vec::new(), graphs: Vec::new() }
     }
 
     // Puts a zombie into the world (a switched-off kind becomes a walker). Answers its id.
@@ -1093,6 +1094,12 @@ impl Survival {
         }
         // all have been heard (those of the slices after this one come at the next step)
         self.foes.noises.clear();
+        // but the cries of this step at the next one, by everybody alike
+        for i in 0..self.foes.cries.len() {
+            let n = self.foes.cries[i];
+            self.foes.noises.push(n);
+        }
+        self.foes.cries.clear();
         let mut stored = 0;
         for r in 0..self.foes.records.len() {
             stored += self.foes.records[r].waiting.len();
@@ -1589,6 +1596,9 @@ impl Survival {
         z.face_y = brain.face_y;
         if z.mind == Mind::Chase && (was == Mind::Idle || was == Mind::Wander || was == Mind::Investigate) {
             self.event(EventKind::Noticed, z.x, z.y, z.z, z.kind as f64);
+            // its cry brings those near by to look
+            let carries = if z.kind == foe::FERAL { senses::NOISE_SHRIEK } else { senses::NOISE_CRY };
+            self.foes.cries.push(Noise { x: z.x, y: z.y, z: z.z, radius: carries });
         }
         // ---- attack
         let reach = foe::PLAYER_RADIUS + def.radius + prey.girth;

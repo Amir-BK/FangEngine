@@ -240,7 +240,7 @@ impl Survival {
 
     // May one of the pack appear at (x, y)? On loaded ground, not in water, a building, a trunk or another one, and not where the
     // camera could see it.
-    fn arrival_ok(&mut self, world: &World, aim: &Aim, x: f64, y: f64, radius: f64) -> bool {
+    pub fn arrival_ok(&mut self, world: &World, aim: &Aim, x: f64, y: f64, radius: f64) -> bool {
         if !world.has((x / 1000.0).floor() as i32, (y / 1000.0).floor() as i32) {
             return false;
         }

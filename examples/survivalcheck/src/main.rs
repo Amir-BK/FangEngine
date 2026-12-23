@@ -3,6 +3,7 @@
 // The exit code is not 0 if anything fails. No clock: the same text on every run.
 
 mod balance;
+mod director;
 mod doors;
 mod fight;
 mod foes;
@@ -38,6 +39,7 @@ fn main() {
     if part("loot") { loot::run(&mut c); }
     if part("wildlife") { wildlife::run(&mut c); }
     if part("night") { night::run(&mut c); }
+    if part("director") { director::run(&mut c); }
     if part("island") { island::run(&mut c); }
     if part("life") { life::run(&mut c); }
     if c.failures == 0 {
