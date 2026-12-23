@@ -296,3 +296,7 @@ kills the game) and `tools/check-clip.sh`.
   whole. It takes for granted that a fault, once there, stays; one that came and went is found at one of its comings. A tape of the world made on another build can lead somewhere else, so
   a question about a place (`--says`) may be answered *no* because the player never got there: `clip` shows whether they did.
 - **Not shown:** a report by a person taken through all three; a search for a crash in the graphics driver.
+- **The same picture on a busy computer.** A replay's picture could differ from the report's by up to about a hundred pixels, nearly all by one shade: with every number given to the
+  shaders the same, the graphics driver changed to another compiled version of them in the middle of the run, sooner or later as the machine was busy. `tools/shaders.sh`
+  now fixes the order of the arithmetic. Under load, 30 frames of 20 replays each: one picture a frame; before, two for the one frame compared (12 replays to 8). In the
+  browser the arithmetic is still the driver's choice, and other makers' cards were not tried.
