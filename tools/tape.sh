@@ -86,6 +86,7 @@ if ! grep -aq 'tape: \(same\|different\) ' "$work/log"; then
   [ $rc = 2 ] && exit 2
   grep -av 'tape: ' "$work/log" | tail -5 | clean
   grep -aq 'tape: playing' "$work/log" || exit 2   # it never got to the tape
+  grep -aqE '^memory allocation of [0-9]+ bytes failed' "$work/log" && { echo "cannot play: the machine is out of memory"; exit 2; }
   if grep -aq 'tape: at frame=.* did not finish' "$work/log" && ! grep -aq 'tape: diverged' "$work/log"; then
     echo "died in the frame the session did not finish"; exit 3
   fi
