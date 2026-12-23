@@ -1118,6 +1118,30 @@ impl Boats {
         }
     }
 
+    // Where to stand on the land before the bow of a boat that lies near (x, y), and the way to look at it: the nearest berths' first.
+    pub fn bows(&mut self, world: &mut World, x: f64, y: f64) -> Vec<(f64, f64, f32)> {
+        self.retag(world);
+        let mut order: Vec<(f64, usize)> = Vec::new();
+        for (i, b) in self.berths.iter().enumerate() {
+            order.push(((b.x - x) * (b.x - x) + (b.y - y) * (b.y - y), i));
+        }
+        order.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(core::cmp::Ordering::Equal));
+        let mut out: Vec<(f64, f64, f32)> = Vec::new();
+        for (_, i) in order.iter().take(8) {
+            if !self.berths[*i].settled {
+                self.settle_berth(world, *i);
+            }
+            for s in self.standing.iter() {
+                if s.berth as usize == *i && !s.taken {
+                    let (c, q) = (js_cos(s.boat.angle), js_sin(s.boat.angle));
+                    let off = hull(s.boat.kind).bow as f64 + 50.0;
+                    out.push((s.boat.x + c * off, s.boat.y + q * off, atan2(c as f32, q as f32)));
+                }
+            }
+        }
+        out
+    }
+
     // Once a frame, after the world has streamed: the berths near (ccx, ccy) get their boats, and the loaded chunks know of them.
     pub fn stream(&mut self, world: &mut World, ccx: i32, ccy: i32) {
         self.retag(world);

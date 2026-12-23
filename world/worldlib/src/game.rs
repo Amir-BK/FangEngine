@@ -814,6 +814,16 @@ impl Game {
         }
     }
 
+    // Beside the nearest boat that lies at a shore, looking at it.
+    pub fn teleport_boat(&mut self) -> bool {
+        let p = self.at();
+        let places = match &mut self.boats {
+            Some(b) => b.bows(&mut self.world, p.0, p.1),
+            None => return false,
+        };
+        places.iter().any(|b| self.teleport(b.0, b.1, b.2))
+    }
+
     // With the sea on: is there open water deep enough to swim in at a place? teleport() goes there if that is where it was asked to.
     pub fn can_swim(&mut self, x: f64, y: f64) -> bool {
         if !self.world.sea || self.world.water_over(x, y) <= SWIM_IN {
