@@ -9,6 +9,7 @@ use worldgen::hash::mix;
 use crate::animal;
 use crate::character::wrap_angle;
 use crate::chunk::WATER_Y;
+use crate::housechange::{self, Raised};
 use crate::obstacle::{Obstacle, KIND_BOX, KIND_TRUNK};
 use crate::survive::Player;
 use crate::survive_loot::{Ground, Loot};
@@ -93,6 +94,25 @@ fn clear(world: &World, x: f64, y: f64, r: f64, scratch: &mut Vec<Obstacle>) -> 
 impl Wildlife {
     pub fn new() -> Wildlife {
         Wildlife { animals: Vec::new(), visited: Vec::new(), forage: Vec::new(), scratch: Vec::new(), centre: (0.0, 0.0), refresh: 0.0 }
+    }
+
+    // The animals where a house now rises go beside it: walking, they keep out of walls, and one inside would stay there.
+    pub fn make_way(&mut self, world: &mut World, raised: &Raised) {
+        const ROUND: f64 = 30.0;
+        for i in 0..self.animals.len() {
+            let (x, y) = (self.animals[i].x, self.animals[i].y);
+            if let Some(h) = raised.over(world, x, y, ROUND) {
+                let (bx, by) = housechange::beside(&h, x, y, ROUND);
+                let a = &mut self.animals[i];
+                a.x = bx;
+                a.y = by;
+                a.home = (bx, by);
+                a.moving = false;
+                if world.has((bx / 1000.0).floor() as i32, (by / 1000.0).floor() as i32) {
+                    a.z = world.surface(bx, by);
+                }
+            }
+        }
     }
 
     fn populate(&mut self, world: &World, cx: i32, cy: i32, seed: u32, loot: &mut Loot) {

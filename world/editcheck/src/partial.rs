@@ -29,7 +29,7 @@ fn add(line: String, x: f64, y: f64, reach: f64) -> Step {
     Step { add: vec![line], drop: None, at: vec![(x, y, reach)] }
 }
 
-fn parsed(lines: &[String]) -> edits::Edits {
+pub fn parsed(lines: &[String]) -> edits::Edits {
     if lines.len() == 0 {
         return edits::Edits::none();
     }
@@ -51,7 +51,7 @@ fn stream_all(w: &mut World, cx: i32, cy: i32) {
     while w.build_next(cx, cy) {}
 }
 
-fn ring(radius: i32, detail: i32) -> World {
+pub fn ring(radius: i32, detail: i32) -> World {
     let mut w = things::world_for(0, false, false);
     w.radius = radius;
     w.set_detail(detail);
@@ -71,7 +71,7 @@ fn square_touched(cx: i32, cy: i32, at: &[(f64, f64, f64)]) -> bool {
 }
 
 // Slots of the two worlds that are not the same: what is drawn, what stops, the detail.
-fn unlike(a: &World, b: &World) -> usize {
+pub fn unlike(a: &World, b: &World) -> usize {
     let mut n = 0;
     for i in 0..a.slots.len() {
         let (p, q) = (&a.slots[i], &b.slots[i]);

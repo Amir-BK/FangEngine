@@ -11,7 +11,8 @@
 // What is wanted is looked at again only when the camera has moved SCAN_STEP or crossed a tile or chunk line, or the built square changed (a
 // scan of every slot costs a good part of a millisecond at 24 km). A tile does not depend on which far map it was read from (a texel is the same
 // in every map that holds it), so baking a new map does not touch it; a new seed (or the relief switch) drops them all. An edit of the
-// world (World::touched) has the forest's tiles it reaches built again in place; no edit changes a house or a road.
+// world (World::touched) has the forest's and the houses' tiles it reaches built again in place: a removed house is left out of its
+// tile, a placed one drawn, and the forest makes room for it or takes the room back. No edit changes a road.
 //
 // The forest's records are not drawn tile by tile: a draw call a tile cost more than the trees. The tiles of a GROUP x GROUP block share one
 // buffer and one draw, their positions re-written into the block's own frame (tree.vert reads the trees' x and z across 320 units). A block
@@ -421,7 +422,7 @@ impl TreeField {
             self.edits = game.world.edits_stamp;
             self.seeded = true;
             self.scanned = false;
-        } else if self.kind == 0 && game.world.edits_stamp != self.edits {
+        } else if self.kind != 2 && game.world.edits_stamp != self.edits {
             // a touched tile counts as one built for no band: the next scan lists it, and it is drawn as it is until it is built
             for s in 0..self.tiles.len() {
                 let x = (self.tiles[s].tx as f64) * TILE_GU;

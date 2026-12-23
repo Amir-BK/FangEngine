@@ -6,12 +6,16 @@
 // steps: a call of `step` does a bounded amount of work, counted and not timed, so that opening the map does not hold up a frame and a
 // scripted run gets the same map every time. The runways come last, at the pace AirCache places them.
 //
+// The houses are those the edit file leaves and places. The seed's are all kept and the removed ones marked, so that a map that is open
+// while houses change (Sheet::follow) is right again without being made anew.
+//
 // How much is on it depends on the zoom (ZOOMS, metres from the middle to the edge): houses to 2 km, streets to 4 km, beyond that the
 // country roads only; lakes in their true shape to 2 km, as discs beyond; neither lakes (two pixels) nor runways at the widest.
 
 use fang::color::Color;
 use worldgen::airfield::{Airfield, HALF_LEN, HALF_WID};
 use worldgen::biome::biome_weights;
+use worldgen::edits::{self, Edits};
 use worldgen::hash::Seed;
 use worldgen::island::{coast_dist, on_land, BEACH, SURF};
 use worldgen::relief;
@@ -20,7 +24,7 @@ use worldgen::upland::gentle;
 use worldgen::townname::town_name;
 use worldgen::zones::{candidate, forest_score, lake_with, LakeCache, Lobes, CAND_LAKE, FOREST_THRESHOLD, REGION};
 
-use crate::town::{grid_spec_of, organic_spec_of, HouseSpec};
+use crate::town::{grid_spec_of, house_gone, organic_spec_of, placed_spec, HouseSpec};
 use crate::world::World;
 
 pub const METRE: f64 = 1.0 / 0.03; // game units
@@ -62,6 +66,8 @@ pub struct House {
     pub body: Strip, // from the back to the front
     lot: [f64; 2],   // the middle of its lot
     grid: bool,      // a lot of the lattice: it gives way to an airfield
+    spec: HouseSpec, // what a removal is asked about (town.rs house_gone)
+    pub gone: bool,  // a removal took it (Sheet::follow)
 }
 
 pub struct Place {
@@ -85,15 +91,41 @@ pub struct Sheet {
     pub water: Vec<[f64; 4]>, // rectangles x0, y0, x1, y1
     pub discs: Vec<[f64; 3]>, // x, y, radius
     pub roads: Vec<Strip>,
-    pub houses: Vec<House>,
+    pub houses: Vec<House>, // the seed's
+    pub placed: Vec<Strip>, // those the edit file places
     pub places: Vec<Place>, // the largest first
     sh: u32, // the world it is of
     relief: bool,
     island: u32,
     organic: bool,
+    stamp: u32,    // World::edits_stamp as the houses were last marked
+    marked: usize, // and how many of the seed's have been
 }
 
 impl Sheet {
+    // Marks the seed's houses that are gone, those that came since the last time, and all of them after the edits changed; and then
+    // lists the placed ones again.
+    fn follow(&mut self, stamp: u32, edits: &Edits) {
+        if self.stamp != stamp {
+            self.stamp = stamp;
+            self.marked = 0;
+            self.placed.clear();
+            if self.zoom <= HOUSES_TO {
+                for p in edits.places.iter() {
+                    if p.kind == edits::HOUSE {
+                        self.placed.push(house(&placed_spec(p, 0.0), false).body);
+                    }
+                }
+            }
+        }
+        // (the airfields take some away as they are found)
+        for k in self.marked.min(self.houses.len())..self.houses.len() {
+            let h = &mut self.houses[k];
+            h.gone = house_gone(edits, &h.spec);
+        }
+        self.marked = self.houses.len();
+    }
+
     // Is the view of `half` round (x, y) on it?
     fn covers(&self, x: f64, y: f64, half: f64) -> bool {
         (x - self.cx).abs() + half <= self.half && (y - self.cy).abs() + half <= self.half
@@ -147,7 +179,7 @@ fn house(s: &HouseSpec, grid: bool) -> House {
     let ay = s.lcy + s.fx * s.shift;
     let back = s.front_b - s.d;
     let body = Strip { x0: ax + s.fx * back, y0: ay + s.fy * back, x1: ax + s.fx * s.front_b, y1: ay + s.fy * s.front_b, hw: s.w * 0.5, kind: BUILDING };
-    House { body: body, lot: [s.lcx, s.lcy], grid: grid }
+    House { body: body, lot: [s.lcx, s.lcy], grid: grid, spec: *s, gone: false }
 }
 
 impl Baker {
@@ -191,6 +223,17 @@ impl Baker {
         if !wanted {
             self.begin(world, x, y, zoom);
         }
+        self.work(world);
+        if let Some(s) = self.sheet.as_mut() {
+            s.follow(world.edits_stamp, &world.cache.edits);
+        }
+        if let Some(s) = self.next.as_mut() {
+            s.follow(world.edits_stamp, &world.cache.edits);
+        }
+    }
+
+    // A step of the sheet that is being made.
+    fn work(&mut self, world: &mut World) {
         if self.stage == RUNWAYS {
             // the sheet is on show by now, the runways are added to it as they are found
             let mut s = match self.sheet.take() {
@@ -246,7 +289,10 @@ impl Baker {
             discs: Vec::new(),
             roads: Vec::new(),
             houses: Vec::new(),
+            placed: Vec::new(),
             places: Vec::new(),
+            stamp: world.edits_stamp.wrapping_sub(1),
+            marked: 0,
             sh: world.seed.sh,
             relief: world.seed.relief,
             island: world.seed.island,

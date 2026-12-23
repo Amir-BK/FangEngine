@@ -25,6 +25,7 @@ use crate::drivetrain::{self, Drivetrain, Rules};
 use crate::editfile;
 use crate::fingerprint::Mix;
 use crate::flight::Flight;
+use crate::housechange::{self, Raised};
 use crate::obstacle::{Obstacle, KIND_CAR};
 use crate::parkedcars::{parked_cars, placed_car, placed_numbers, Parked, MAX_PER_CHUNK};
 use crate::world::World;
@@ -293,6 +294,23 @@ impl Cars {
             self.tag = tag;
             for i in 0..self.groups.len() {
                 self.groups[i].live = false;
+            }
+        }
+    }
+
+    // The cars the player left where a house now rises go beside it (their chunks' cars are worked out again: the edits touched them).
+    pub fn make_way(&mut self, world: &mut World, raised: &Raised) {
+        let tag = (world.seed_idx as u32) * 2 + (world.organic as u32);
+        let round = (HALF_LENGTH * HALF_LENGTH + HALF_WIDTH * HALF_WIDTH).sqrt();
+        for i in 0..self.left.len() {
+            let (x, y) = (self.left[i].state.x, self.left[i].state.y);
+            if self.left[i].tag != tag {
+                continue;
+            }
+            if let Some(h) = raised.over(world, x, y, round) {
+                let (bx, by) = housechange::beside(&h, x, y, round);
+                self.left[i].state.x = bx;
+                self.left[i].state.y = by;
             }
         }
     }

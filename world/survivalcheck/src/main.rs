@@ -4,6 +4,7 @@
 
 mod balance;
 mod doors;
+mod edits;
 mod fight;
 mod foes;
 mod harness;
@@ -35,6 +36,7 @@ fn main() {
     if part("sight") { sight::run(&mut c); }
     if part("doors") { doors::run(&mut c); }
     if part("sites") { sites::run(&mut c); }
+    if part("edits") { edits::run(&mut c); }
     if part("foes") { foes::run(&mut c); }
     if part("fight") { fight::run(&mut c); }
     if part("needs") { needs::run(&mut c); }
