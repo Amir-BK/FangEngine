@@ -297,7 +297,7 @@ Its garden, path, drive and level ground stay, as rule 1 says: they are things w
 | `shape long\|front\|flat`: a gable along the street, one facing it, a flat roof | long |
 | `door left\|right`, seen from the street | left |
 
-Sizes (width by depth): small 512 by 416, medium 608 by 480, large 768 by 544: what the generator makes, and exact in the distant record's steps of 32. Every size must have a plan that fits with 1 and 2 storeys; one with 3 stays closed, as generated ones do.
+Sizes (width by depth): small 512 by 416, medium 608 by 480, large 768 by 544: what the generator makes, and exact in the distant record's steps of 32. Every size must have a plan that fits with 1, 2 and 3 storeys: all of them can be walked into, as the generated ones can.
 No option is drawn by a hash: while one aims, the place changes all the time and the look must not. Only what is inside (plan, furniture, loot) comes from the place.
 
 ## Three rules more
