@@ -1317,6 +1317,33 @@ fn main() {
     }
 }
 
+// Runs a program with a window, a step a frame until a step says that it is over. In a browser the page calls the steps, and this returns
+// at once (fangvk's window_web.rs).
+#[cfg(target_arch = "wasm32")]
+fn run_shell(mut shell: Shell) {
+    fangvk::window::run(Box::new(move || shell.step()));
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn run_shell(mut shell: Shell) {
+    while shell.step() {}
+}
+
+// A page has no desktop to quit to: there quitting leads to the launcher.
+#[cfg(target_arch = "wasm32")]
+const QUIT_ENDS: bool = false;
+#[cfg(not(target_arch = "wasm32"))]
+const QUIT_ENDS: bool = true;
+
+// The launcher's screen rests between its frames; a browser paces them itself, and its thread cannot sleep.
+#[cfg(target_arch = "wasm32")]
+fn launcher_nap() {}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn launcher_nap() {
+    std::thread::sleep(std::time::Duration::from_millis(8));
+}
+
 // ---- offscreen: through the FANG protocol ------------------------------------------------------------------------------
 
 // Time spent in each part of the frame loop, microseconds, summed over a report period.
@@ -1836,13 +1863,12 @@ fn open_window(width: i32, height: i32, headless: bool) -> Window {
     window
 }
 
-// Runs the lightweight Vulkan launcher screen on `window`. Returns true to launch a game session, false to quit.
-fn run_launcher_screen(
-    window: &mut Window,
-    settings: &mut settings::Settings,
-    headless: bool,
-    save_path: Option<&str>,
-) -> bool {
+// One frame of a screen, and what it came to: None while it goes on. The step owns all that its screen has, the Gpu included.
+type LauncherStep = Box<dyn FnMut(&mut Window, &mut settings::Settings) -> Option<bool>>;
+type SessionStep = Box<dyn FnMut(&mut Window, &mut settings::Settings) -> Option<SessionOutcome>>;
+
+// Opens the lightweight Vulkan launcher screen on `window`. Its step comes to true to launch a game session, to false to quit.
+fn open_launcher_screen(window: &mut Window, settings: &settings::Settings, headless: bool, save_path: Option<String>) -> LauncherStep {
     let (ww, wh) = window.size();
     let target = WindowTarget { connection: window.connection(), window: window.id() as usize };
     let opts = GpuOptions { look: Some(false), clouds: Some(false), msaa: Some(1), ao: Some(false), bloom: Some(false), grade: Some(false) };
@@ -1862,6 +1888,8 @@ fn run_launcher_screen(
         max_view = (n as i32).max(world::R_MIN).min(world::R_LIMIT);
     }
     let mut m = menu::Menu::new(menu::MenuKind::Launcher, max_view);
+    // a click on "return to launcher" may still be down: it is not one on what is there now
+    m.sync_keys(window.keys(), window.buttons());
     if env_on("FANG_MENU_LOG") {
         eprintln!("worldvk: menu: launcher open {}", settings.summary());
     }
@@ -1878,8 +1906,7 @@ fn run_launcher_screen(
     let mut frame: u64 = 0;
     let mut last = Instant::now();
     let mut hands = worldlib::padkeys::Hands::new();
-    let launch: bool;
-    loop {
+    Box::new(move |window: &mut Window, settings: &mut settings::Settings| -> Option<bool> {
         if let Err(e) = window.poll() {
             fail("window", e);
         }
@@ -1891,8 +1918,7 @@ fn run_launcher_screen(
             fail("sync_window", e);
         }
         if window.closed() {
-            launch = false;
-            break;
+            return Some(false);
         }
         let dt = (last.elapsed().as_secs_f64().max(0.001).min(0.1)) as f32;
         last = Instant::now();
@@ -1905,7 +1931,7 @@ fn run_launcher_screen(
         let buttons = window.buttons() | seg.buttons;
         let (wx, wy) = window.cursor();
         let (fx, fy) = gpu.window_to_frame(wx, wy);
-        let act = m.update(keys, buttons, fx, fy, dt, gpu.width(), gpu.height(), settings, save_path);
+        let act = m.update(keys, buttons, fx, fy, dt, gpu.width(), gpu.height(), settings, save_path.as_deref());
         if act == menu::MenuAction::SettingsChanged && !headless {
             if window.fullscreen() != settings.fullscreen {
                 let _ = window.set_fullscreen(settings.fullscreen);
@@ -1947,19 +1973,97 @@ fn run_launcher_screen(
         }
         frame += 1;
         if act == menu::MenuAction::Launch {
-            launch = true;
-            break;
+            return Some(true);
         }
         if act == menu::MenuAction::Quit || limit_hit {
-            launch = false;
-            break;
+            return Some(false);
         }
         if !headless {
-            std::thread::sleep(std::time::Duration::from_millis(8));
+            launcher_nap();
         }
+        None
+    })
+}
+
+enum Stage {
+    Nothing, // between two: the old one's Gpu is gone before the new one's is made
+    Launcher(LauncherStep),
+    Session(SessionStep),
+}
+
+// The window and what is on it, the launcher or a game session, one after the other.
+struct Shell {
+    stage: Stage, // first, so that it is dropped first: a swapchain needs the window until it is gone
+    window: Window,
+    settings: settings::Settings,
+    explicit_size: bool,
+    headless: bool,
+    interactive: bool,
+    save_path: Option<String>,
+    was_full: bool, // the window filled the screen at the last step
+}
+
+impl Shell {
+    fn open_launcher(&mut self) {
+        self.stage = Stage::Nothing;
+        self.stage = Stage::Launcher(open_launcher_screen(&mut self.window, &self.settings, self.headless, self.save_path.clone()));
     }
-    drop(gpu);
-    launch
+
+    fn open_session(&mut self) {
+        self.stage = Stage::Nothing;
+        self.stage = Stage::Session(open_session(&mut self.window, &mut self.settings, self.explicit_size, self.headless, self.interactive, self.save_path.clone()));
+    }
+
+    // One frame; false: the run is over.
+    fn step(&mut self) -> bool {
+        // a browser leaves full screen by itself on Escape: the setting follows, or the next change of another one would go back in
+        let full = self.window.fullscreen();
+        if self.was_full && !full {
+            self.settings.fullscreen = false;
+        }
+        self.was_full = full;
+        let ends = QUIT_ENDS || !self.interactive;
+        let mut launch = false;
+        match &mut self.stage {
+            Stage::Nothing => return false,
+            Stage::Launcher(step) => match step(&mut self.window, &mut self.settings) {
+                None => return true,
+                Some(false) => return !ends,
+                Some(true) => launch = true,
+            },
+            Stage::Session(step) => match step(&mut self.window, &mut self.settings) {
+                None => return true,
+                Some(outcome) => {
+                    if outcome == SessionOutcome::Quit && ends {
+                        return false;
+                    }
+                }
+            },
+        }
+        if launch {
+            if !self.headless {
+                if self.window.fullscreen() != self.settings.fullscreen {
+                    if let Err(e) = self.window.set_fullscreen(self.settings.fullscreen) {
+                        eprintln!("worldvk: fullscreen: {}", e);
+                    }
+                }
+                if !self.settings.fullscreen && self.settings.width >= 64 && self.settings.height >= 64 {
+                    let (cw, ch) = self.window.size();
+                    if cw != self.settings.width || ch != self.settings.height {
+                        let _ = self.window.resize(self.settings.width, self.settings.height);
+                    }
+                }
+                let _ = self.window.poll();
+            }
+            self.open_session();
+        } else {
+            // back to the launcher: the window stays open and shows the menu again
+            self.window.set_capture(false);
+            self.settings.from_launcher = true;
+            self.open_launcher();
+        }
+        true
+    }
 }
 
 fn run_launcher(width: i32, height: i32, explicit_size: bool) {
@@ -1972,44 +2076,17 @@ fn run_launcher(width: i32, height: i32, explicit_size: bool) {
         settings.height = height;
     }
     let (init_w, init_h) = if explicit_size { (width, height) } else { settings.window_size() };
-    let mut window = open_window(init_w, init_h, headless);
-    let mut has_launched_once = false;
-    loop {
-        if has_launched_once {
-            // Returning to launcher keeps the window open and shows the menu again
-            window.set_capture(false);
-        }
-        let sp = save_path.as_deref();
-        if !run_launcher_screen(&mut window, &mut settings, headless, sp) {
-            break;
-        }
-        has_launched_once = true;
-        if !headless {
-            if window.fullscreen() != settings.fullscreen {
-                if let Err(e) = window.set_fullscreen(settings.fullscreen) {
-                    eprintln!("worldvk: fullscreen: {}", e);
-                }
-            }
-            if !settings.fullscreen && settings.width >= 64 && settings.height >= 64 {
-                let (cw, ch) = window.size();
-                if cw != settings.width || ch != settings.height {
-                    let _ = window.resize(settings.width, settings.height);
-                }
-            }
-            let _ = window.poll();
-        }
-        let outcome = run_session(&mut window, &mut settings, explicit_size, headless, interactive, sp);
-        if outcome != SessionOutcome::ReturnToLauncher {
-            break;
-        }
-    }
+    let window = open_window(init_w, init_h, headless);
+    let mut shell = Shell { stage: Stage::Nothing, window: window, settings: settings, explicit_size: explicit_size, headless: headless, interactive: interactive, save_path: save_path, was_full: false };
+    shell.open_launcher();
+    run_shell(shell);
 }
 
 fn run_window(width: i32, height: i32, explicit_size: bool) {
     let headless = env_on("FANG_VK_HEADLESS");
     let interactive = is_interactive(headless);
     let save_path = settings::settings_path(interactive);
-    let mut settings = settings::Settings::for_window(width, height, explicit_size, interactive);
+    let settings = settings::Settings::for_window(width, height, explicit_size, interactive);
     let (init_w, init_h) = if explicit_size { (width, height) } else { settings.window_size() };
     let mut window = open_window(init_w, init_h, headless);
     if settings.fullscreen && !headless {
@@ -2018,26 +2095,20 @@ fn run_window(width: i32, height: i32, explicit_size: bool) {
         }
         let _ = window.poll();
     }
-    let sp = save_path.as_deref();
-    let mut outcome = run_session(&mut window, &mut settings, explicit_size, headless, interactive, sp);
-    while outcome == SessionOutcome::ReturnToLauncher {
-        window.set_capture(false);
-        settings.from_launcher = true;
-        if !run_launcher_screen(&mut window, &mut settings, headless, sp) {
-            break;
-        }
-        outcome = run_session(&mut window, &mut settings, explicit_size, headless, interactive, sp);
-    }
+    let mut shell = Shell { stage: Stage::Nothing, window: window, settings: settings, explicit_size: explicit_size, headless: headless, interactive: interactive, save_path: save_path, was_full: false };
+    shell.open_session();
+    run_shell(shell);
 }
 
-fn run_session(
+// Sets a game session up on `window`; the step that it gives is one frame of it, and at the end its report.
+fn open_session(
     window: &mut Window,
     settings: &mut settings::Settings,
     explicit_size: bool,
     headless: bool,
     interactive: bool,
-    save_path: Option<&str>,
-) -> SessionOutcome {
+    save_path: Option<String>,
+) -> SessionStep {
     let vsync = settings.vsync;
     let max_frames = env_frames();
     let max_seconds: Option<f64> = match env_number("FANG_VK_SECONDS") {
@@ -2191,6 +2262,8 @@ fn run_session(
     let mut muted: u64 = 0; // keys that were down while the console was open: the game sees them again after they are let go
     // FANG_VK_TYPE=text (a run without a person at it): typed one character a frame from the first scripted frame on, | for Enter
     let mut to_type: Vec<char> = std::env::var("FANG_VK_TYPE").unwrap_or_default().chars().rev().collect();
+    // one call, one frame: the loop's body returns at its end, and a `break` (the run is over) goes on to the report
+    Box::new(move |window: &mut Window, settings: &mut settings::Settings| -> Option<SessionOutcome> {
     loop {
         let t = Instant::now();
         if let Err(e) = window.poll() {
@@ -2369,7 +2442,7 @@ fn run_session(
         if pause_menu.open {
             let (wx, wy) = window.cursor();
             let (fx, fy) = gpu.window_to_frame(wx, wy);
-            let act = pause_menu.update(mask, win_buttons | seg.buttons, fx, fy, dt, gpu.width(), gpu.height(), settings, save_path);
+            let act = pause_menu.update(mask, win_buttons | seg.buttons, fx, fy, dt, gpu.width(), gpu.height(), settings, save_path.as_deref());
             match act {
                 menu::MenuAction::Resume => {
                     pause_menu.open = false;
@@ -2659,6 +2732,7 @@ fn run_session(
         if final_frame {
             break;
         }
+        return None;
     }
     // the cursor is free during the report and the GPU teardown
     window.set_capture(false);
@@ -2739,6 +2813,7 @@ fn run_session(
     if let Some(b) = scene.birds.as_ref() {
         b.report();
     }
-    outcome
-    // the GPU resources go when `gpu` is dropped (then the window closes)
+    // the GPU resources go when this step is dropped (Shell)
+    Some(outcome)
+    })
 }
