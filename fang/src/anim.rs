@@ -114,6 +114,21 @@ impl Pose {
         out.root = a.root.lerp(b.root, w);
     }
 
+    // Moves this pose towards `o`, each bone by its own share: `w` times `mask[bone]` (a bone the mask has not is left alone). The root's
+    // translation goes by the root bone's. A clip for the arms and the trunk over legs that keep walking.
+    pub fn layer(&mut self, o: &Pose, mask: &[f32], w: f32) {
+        let n = self.rot.len().min(o.rot.len()).min(mask.len());
+        for i in 0..n {
+            let k = w * mask[i];
+            if k > 0.0 {
+                self.rot[i] = self.rot[i].nlerp(o.rot[i], k.min(1.0));
+            }
+        }
+        if n > 0 && w * mask[0] > 0.0 {
+            self.root = self.root.lerp(o.root, (w * mask[0]).min(1.0));
+        }
+    }
+
     pub fn copy_from(&mut self, o: &Pose) {
         while self.rot.len() < o.rot.len() {
             self.rot.push(Quat::IDENTITY);
@@ -179,6 +194,33 @@ impl Clip {
             out.rot[b] = self.rot[f0 * self.bones + b].nlerp(self.rot[f1 * self.bones + b], u);
         }
         out.root = self.root[f0].lerp(self.root[f1], u);
+    }
+
+    // The pose `t` seconds into a clip that is played through once: before its start its first frame, after its end its last.
+    pub fn sample_once(&self, t: f32, out: &mut Pose) {
+        if self.frames == 0 {
+            return;
+        }
+        let last = self.frames - 1;
+        let pos = (t * self.fps).max(0.0).min(last as f32);
+        let f0 = (pos.floor() as usize).min(last);
+        let f1 = (f0 + 1).min(last);
+        let u = pos - (f0 as f32);
+        while out.rot.len() < self.bones {
+            out.rot.push(Quat::IDENTITY);
+        }
+        for b in 0..self.bones {
+            out.rot[b] = self.rot[f0 * self.bones + b].nlerp(self.rot[f1 * self.bones + b], u);
+        }
+        out.root = self.root[f0].lerp(self.root[f1], u);
+    }
+
+    // Seconds from the first frame of a clip that is played through once to its last.
+    pub fn length_once(&self) -> f32 {
+        if self.fps <= 0.0 || self.frames < 2 {
+            return 0.0;
+        }
+        ((self.frames - 1) as f32) / self.fps
     }
 }
 
