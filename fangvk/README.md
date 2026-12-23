@@ -31,6 +31,8 @@ GLSL and HLSL, both compiled ahead of time to SPIR-V for Vulkan 1.0 by `glslangV
 24.04 has no DXC package).
 
 - **GLSL**: `shaders/NAME.vert` or `NAME.frag`; add the file name to the list in `tools/shaders.sh`.
+- **Fixed arithmetic**: the script marks every sum and product `NoContraction`. NVIDIA's driver compiles a shader again while the program runs and
+  may fuse them differently then: a few dozen pixels of the sky moved by a shade at a moment that depended on the clock. No cost was measured.
 - **HLSL**: `shaders/NAME.vert.hlsl` or `NAME.frag.hlsl`, picked up without a list. The entry point must be `main` (`gpu.rs` asks
   for it in every stage). The array is `NAME_VERT` or `NAME_FRAG`, as for GLSL, so `NAME.frag` next to `NAME.frag.hlsl` is an error.
 - **Interface**: write `[[vk::location(n)]]` on everything that crosses a stage or comes from a vertex buffer, and
