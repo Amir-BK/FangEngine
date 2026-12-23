@@ -13,11 +13,10 @@ use fang::color::Color;
 use worldgen::airfield::{Airfield, HALF_LEN, HALF_WID};
 use worldgen::biome::biome_weights;
 use worldgen::hash::Seed;
-use worldgen::island::{coast_dist, on_land, shore_radius, BEACH, SURF};
+use worldgen::island::{coast_dist, on_land, BEACH, SURF};
 use worldgen::relief;
 use worldgen::roads::{connector, hub, lattice_of, lot_at, organic_radius, region_of, town_at, Lattice, Town, TownCache, KIND_STREET, OMT_F, ROAD_HW, TOWN_REGION, VILLAGE, WN};
 use worldgen::townname::town_name;
-use worldgen::water::sin64;
 use worldgen::zones::{candidate, forest_score, lake_with, LakeCache, Lobes, CAND_LAKE, FOREST_THRESHOLD, REGION};
 
 use crate::town::{grid_spec_of, organic_spec_of, HouseSpec};
@@ -31,7 +30,6 @@ const RUNWAYS_TO: usize = 3; // and lakes
 pub const GRID: i32 = 72; // cells of the ground across a view
 const MARGIN: f64 = 1.5; // the sheet's half width, of the view's
 const SPAN: f64 = (TOWN_REGION as f64) * OMT_F; // a town region
-const COAST_PIECES: i32 = 360; // of the line round the island
 const DISC: f64 = 0.6; // a far lake is drawn as a disc of this much of its bounding circle
 
 // Work of one call of `step`.
@@ -82,6 +80,7 @@ pub struct Sheet {
     pub gy: f64,
     pub n: i32,
     pub ground: Vec<Color>,
+    shore: Vec<f64>, // on an island: how far each corner is from the shore, below 0 at sea
     pub water: Vec<[f64; 4]>, // rectangles x0, y0, x1, y1
     pub discs: Vec<[f64; 3]>, // x, y, radius
     pub roads: Vec<Strip>,
@@ -241,6 +240,7 @@ impl Baker {
             gy: gy,
             n: n,
             ground: Vec::new(),
+            shore: Vec::new(),
             water: Vec::new(),
             discs: Vec::new(),
             roads: Vec::new(),
@@ -267,6 +267,9 @@ impl Baker {
                 let x = s.gx + (i as f64) * s.cell;
                 // the share of land here: the cells the shore runs through are in between, the line on it is `coast`'s
                 let shore = if seed.island > 0 { coast_dist(seed, x, y) } else { 1.0e12 };
+                if seed.island > 0 {
+                    s.shore.push(shore);
+                }
                 let land = (shore / s.cell + 0.5).max(0.0).min(1.0);
                 let deep = (-shore / SURF).max(0.0).min(1.0);
                 let sea = [mix(84.0, 40.0, deep), mix(136.0, 78.0, deep), mix(166.0, 114.0, deep)];
@@ -308,7 +311,7 @@ impl Baker {
             self.at += 1;
         }
         if self.at > s.n && seed.island > 0 {
-            coast(s, seed);
+            coast(s);
         }
         self.at > s.n
     }
@@ -495,21 +498,36 @@ impl Baker {
     }
 }
 
-// The island's shore as a line, what of it is on the sheet.
-fn coast(s: &mut Sheet, seed: &Seed) {
-    let turn = 6.283185307179586;
-    let mut from = (0.0, 0.0);
-    for i in 0..(COAST_PIECES + 1) {
-        let a = ((i % COAST_PIECES) as f64) / (COAST_PIECES as f64) * turn;
-        let dx = sin64(a + turn * 0.25);
-        let dy = sin64(a);
-        let r = shore_radius(seed.sh, seed.island, dx, dy);
-        let to = (dx * r, dy * r);
-        if i > 0 && (s.covers(from.0, from.1, 0.0) || s.covers(to.0, to.1, 0.0)) {
-            s.roads.push(Strip { x0: from.0, y0: from.1, x1: to.0, y1: to.1, hw: 0.0, kind: COAST });
+// The shore as a line, whatever its shape (bays, lagoons, islets): through every cell of the ground with land and sea at its corners, from
+// where one side of the cell crosses it to where another does.
+fn coast(s: &mut Sheet) {
+    let wide = s.n + 1;
+    for j in 0..s.n {
+        for i in 0..s.n {
+            // the corners in turn round the cell
+            let round = [(i, j), (i + 1, j), (i + 1, j + 1), (i, j + 1)];
+            let mut from = (0.0, 0.0);
+            let mut half = false; // a crossing waits for its other end
+            for k in 0..4 {
+                let a = round[k];
+                let b = round[(k + 1) % 4];
+                let da = s.shore[(a.1 * wide + a.0) as usize];
+                let db = s.shore[(b.1 * wide + b.0) as usize];
+                if (da > 0.0) == (db > 0.0) {
+                    continue;
+                }
+                let t = da / (da - db);
+                let x = s.gx + ((a.0 as f64) + ((b.0 - a.0) as f64) * t) * s.cell;
+                let y = s.gy + ((a.1 as f64) + ((b.1 - a.1) as f64) * t) * s.cell;
+                if half {
+                    s.roads.push(Strip { x0: from.0, y0: from.1, x1: x, y1: y, hw: 0.0, kind: COAST });
+                }
+                half = !half;
+                from = (x, y);
+            }
         }
-        from = to;
     }
+    s.shore = Vec::new();
 }
 
 // The segments that start in a window's inside as strips, those in one line joined.

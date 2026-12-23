@@ -277,7 +277,14 @@ in the manner of a Soviet or Czech small town. Without it nothing changes. `tool
 - **In the country** (`worldgen/src/outposts.rs`): at most one site in a tile of 240 m, on levelled ground clear of towns, roads, lots, lakes,
   airfields and mountains. Lookouts stand in woods, water towers near a settlement. The nuclear station has one candidate tile in every
   32 x 32, so there are 0 to 2 within 6 km of a start; bases, prisons and laboratories number about 1 to 9 of each there.
-  On an island every site keeps inland of the beach, and there is exactly one nuclear station (`outposts.rs`: `island_plant`).
+  On an island every site keeps inland of the beach, and there is exactly one nuclear station (`outposts.rs`: `given`).
+- **The coast** (`worldgen/src/island.rs`): noise of four sizes, 6 km to 250 m, moves the shore in and out: bays, headlands, coves. A
+  slower noise gives each stretch its character: cliffs of 27 to 60 m with ledges (they belong to the mountain layer, so towns, roads and
+  sites keep off them), beaches, or a sand bar with a shallow lagoon behind it and inlets through it. The small wild islands are cliffs all
+  round; the ones with a base have beaches only. `far.frag` computes the same shore for the distant view: change the two together.
+- **Small islands** (`worldgen/src/island.rs`: `islet`): up to six round the main one, each there with a chance of 60 %, and one of them, a
+  large one, for certain. The large ones (about 3 km across) have a village, an airfield and a military base, the middle ones (about 1 km) a base, the small ones nothing. They are reached by
+  air: there is no boat and nobody swims.
 - **Models**: `worldlib/src/civic.rs` has the buildings (one plan gives the rooms, the doors and the windows, near and far) and
   `worldlib/src/outposts.rs` what stands in the yards: walls, watchtowers, cooling towers, tents, the shooting range.
 - **Supplies** (`survive_loot.rs`): each kind has its own, about one thing in two rooms out of three: ammunition and the odd pistol at the
@@ -376,8 +383,8 @@ M opens and closes it (`worldvk/src/map.rs`: keys and drawing; `worldlib/src/wor
 - **Five zooms**, 1.5 to 32 km across, by the wheel or - and +. Houses and true shores to 4 km, streets to 8 km, runways and lakes to 16 km. The left button drags.
 - **The world goes on.** One walks and drives with it open, but the mouse buttons and the wheel are the map's (`MapView::for_game` takes them out of the input before the game sees it). The bars, the red edge, the weapon and the plane's warnings stay on the screen. In a car or a plane the map is smaller and at the top, clear of the instruments. The bag takes its place, and the dead have none.
 - **Two items to be.** `Survival::map` (without it M does nothing) and `Survival::gps` (the arrow, the nearest town in the title, the map following the player; without it the map stays where it was dragged to, at first round the start). Both are true for everybody now; making them items means setting them from the bag. `FANG_SURVHUD_DEMO=nomap` and `nogps` show the game without.
-- **Cost.** A sheet half as large again as the view is made in counted steps over 30 to 130 frames; the runways are added after that at the pace the world places them. Measured on the endless continent, before the island, in two runs of 640 frames over all five zooms (rustc build, 1280x720): on average 0.3 to 2 ms a frame while a sheet is made, 95 of 100 frames under 6.3 ms, single frames up to 13 ms and one of 28 ms; nothing once it is done. Drawing it is 0.2 to 0.7 ms a frame on average, with single frames up to 14 ms.
+- **Cost.** A sheet half as large again as the view is made in counted steps over 30 to 130 frames; the runways are added after that at the pace the world places them. Measured on the endless continent, before the island, in two runs of 640 frames over all five zooms (rustc build, 1280x720): on average 0.3 to 2 ms a frame while a sheet is made, 95 of 100 frames under 6.3 ms, single frames up to 13 ms and one of 28 ms; nothing once it is done. Drawing it is 0.2 to 0.7 ms a frame on average, with single frames up to 14 ms. On the island with its islets the ground takes 2 to 3 ms a frame for its ten frames.
 - **Checks:** `bash tools/check-map.sh` (keys, mouse, bag, death, no map, no GPS, every zoom).
-- **The island.** The sea and the beach are in the ground's colours, the shore is a line of 360 pieces from `island::shore_radius`; lots on the beach are left out as the world does it.
+- **The island.** The sea and the beach are in the ground's colours, the shore is a line through the cells of the ground with land and sea at their corners, so it follows bays, lagoons and islets; lots on the beach are left out as the world does it.
 - **Edit mode** (F2) rests while the map is open, as it does with the console: the mouse is the map's.
 - **Not there:** marks of one's own.
