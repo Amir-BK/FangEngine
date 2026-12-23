@@ -6,12 +6,12 @@ use fang::host::*;
 use fangvk::window::{self, Window};
 
 fn main() {
-    let keys: [(&str, u64); 43] = [
+    let keys: [(&str, u64); 44] = [
         ("LEFT", KEY_LEFT), ("RIGHT", KEY_RIGHT), ("UP", KEY_UP), ("DOWN", KEY_DOWN), ("THRUST", KEY_THRUST), ("FIRE", KEY_FIRE), ("RESTART", KEY_RESTART), ("BRAKE", KEY_BRAKE),
         ("C", KEY_C), ("Q", KEY_Q), ("E", KEY_E), ("LESS", KEY_LESS), ("MORE", KEY_MORE), ("O", KEY_O), ("T", KEY_T), ("ESCAPE", KEY_ESCAPE),
         ("F", KEY_F), ("G", KEY_G), ("R", KEY_R), ("V", KEY_V), ("B", KEY_B), ("1", KEY_1), ("2", KEY_2), ("3", KEY_3), ("4", KEY_4),
         ("TAB", KEY_TAB), ("PAGE_UP", KEY_PAGE_UP), ("PAGE_DOWN", KEY_PAGE_DOWN), ("COMMA", KEY_COMMA), ("PERIOD", KEY_PERIOD), ("CTRL", KEY_CTRL),
-        ("A", KEY_A), ("D", KEY_D), ("I", KEY_I), ("5", KEY_5), ("6", KEY_6), ("7", KEY_7), ("8", KEY_8), ("9", KEY_9), ("M", KEY_M), ("F2", KEY_F2), ("Z", KEY_Z),
+        ("A", KEY_A), ("D", KEY_D), ("I", KEY_I), ("5", KEY_5), ("6", KEY_6), ("7", KEY_7), ("8", KEY_8), ("9", KEY_9), ("M", KEY_M), ("F2", KEY_F2), ("Z", KEY_Z), ("Alt", KEY_ALT),
         ("BUTTON_LEFT", BUTTON_LEFT as u64),
     ];
     for (name, bit) in keys.iter() {

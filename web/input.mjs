@@ -12,6 +12,7 @@ export const KEYS = {
   Digit1: bit(21), Digit2: bit(22), Digit3: bit(23), Digit4: bit(24), Tab: bit(25), PageUp: bit(26), PageDown: bit(27), Comma: bit(28), Period: bit(29),
   ControlLeft: bit(30), ControlRight: bit(30),
   KeyI: bit(33), Digit5: bit(34), Digit6: bit(35), Digit7: bit(36), Digit8: bit(37), Digit9: bit(38), KeyM: bit(39), F2: bit(40), KeyZ: bit(41),
+  AltLeft: bit(42), AltRight: bit(42),
 };
 
 // What a key types (fangvk's typing.rs): what a US keyboard has there.
@@ -57,7 +58,7 @@ export function createInput() {
       held.add(code);
       if (!repeat) tapped.add(code);
       let c = TYPED[code];
-      if (c === undefined || typed.length >= MOST_TYPED || held.has('ControlLeft') || held.has('ControlRight')) return;
+      if (c === undefined || typed.length >= MOST_TYPED || held.has('ControlLeft') || held.has('ControlRight') || held.has('AltLeft') || held.has('AltRight')) return;
       if (shift && code === 'Semicolon') c = 0x3a;
       if (!(repeat && c === CONSOLE)) typed.push(c);
     },
@@ -162,12 +163,16 @@ export function createInput() {
       addEventListener('keydown', (e) => {
         gesture();
         // the browser keeps its own: shortcuts, reload, the developer tools, full screen
-        if (e.metaKey || e.altKey || ['F5', 'F11', 'F12'].includes(e.code)) return;
+        // with Alt held (freelook) the game's own keys go on to it; every other Alt+key stays the browser's
+        if (e.metaKey || (e.altKey && !(e.code in KEYS)) || ['F5', 'F11', 'F12'].includes(e.code)) return;
         if (e.ctrlKey && !CTRL_KEYS.has(e.code)) return;
         if (e.code in KEYS || e.code in TYPED) e.preventDefault();
         input.keyDown(e.code, { shift: e.shiftKey, repeat: e.repeat });
       });
-      addEventListener('keyup', (e) => input.keyUp(e.code));
+      addEventListener('keyup', (e) => {
+        if (e.code === 'AltLeft' || e.code === 'AltRight') e.preventDefault(); // or the browser's menu takes the keys
+        input.keyUp(e.code);
+      });
       canvas.addEventListener('mousedown', (e) => {
         e.preventDefault();
         gesture();
