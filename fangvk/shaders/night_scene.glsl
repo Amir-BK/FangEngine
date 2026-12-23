@@ -96,8 +96,8 @@ vec3 nt_surface(vec3 lit, vec3 col, vec3 tint, vec3 n, vec3 pos, vec3 w, int mat
             // a room with somebody at home
             float side = 0.74 + 0.16 * abs(n.x) + 0.05 * n.z;
             float k = n.y > 0.0 ? mix(side, 0.92, n.y) : mix(side, 1.05, -n.y);
-            lit += col * nt_emit(vec3(0.72, 0.43, 0.19) * (k * day.glow.w));
-            glow = 0.05 * day.glow.w;
+            lit += col * nt_emit(vec3(0.72, 0.43, 0.19) * (k * max(day.glow.w, 0.0)));
+            glow = 0.05 * max(day.glow.w, 0.0);
         }
         if (day.car.w > 0.0 && day.car_dir.w <= 0.0) {
             lit += col * nt_torch(pos, n);
@@ -124,7 +124,7 @@ vec3 nt_surface(vec3 lit, vec3 col, vec3 tint, vec3 n, vec3 pos, vec3 w, int mat
     }
     if (window) {
         // somebody at home: a warm room behind the pane, one in eight the blue of a television, not the same all over
-        float on = day.glow.w;
+        float on = max(day.glow.w, 0.0);
         float kind = lk_hash(ivec2(floor(w.xz * 0.5)) + 31);
         vec3 room = kind < 0.12 ? vec3(0.17, 0.28, 0.62) : mix(vec3(0.95, 0.36, 0.08), vec3(0.92, 0.56, 0.24), lk_hash(ivec2(floor(w.xz * 0.5)) + 77));
         vec2 flat_n = length(n.xz) > 0.02 ? normalize(n.xz) : vec2(1.0, 0.0);

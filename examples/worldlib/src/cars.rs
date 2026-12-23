@@ -127,7 +127,20 @@ pub struct CarView {
     pub braking: bool,
 }
 
+// Something the driven car went through: its middle, its direction and length.
+#[derive(Clone, Copy)]
+pub struct Smashed {
+    pub x: f64,
+    pub y: f64,
+    pub ux: f64,
+    pub uy: f64,
+    pub long: f64,
+    pub green: bool, // a hedge or a shrub
+}
+
 pub struct Cars {
+    pub smash: bool,           // fences give way (survival)
+    pub smashed: Vec<Smashed>, // in this frame
     meshes: Vec<SkinMesh>, // every style in every paint
     rich: bool,            // the world has the richer look: carbody's cars are drawn in place of carmodel's
     shapes: Vec<SkinMesh>, // every look in every paint, near and far, each made when a car of it first turns up
@@ -219,6 +232,8 @@ impl Cars {
             driven: None,
             tag: 0,
             edits_seen: 0,
+            smash: false,
+            smashed: Vec::new(),
             stamps: 0,
             next_left: 0,
             off: [0.0, 0.0, 0.0],
@@ -667,6 +682,37 @@ impl Cars {
         self.idle = LOOK_HOLD;
     }
 
+    // What the car would run into in this frame and can go through is knocked down, and takes some of its speed.
+    fn go_through(&mut self, world: &mut World, car: &mut CarState, dt: f32) {
+        self.smashed.clear();
+        if !self.smash || car.speed.abs() < cardrive::SMASH_FROM {
+            return;
+        }
+        let far = car.speed * (dt as f64) * 1.5 + if car.speed > 0.0 { 4.0 } else { -4.0 };
+        let ahead = world_point(car, far, 0.0);
+        let next = CarState { x: ahead.0, y: ahead.1, angle: car.angle, speed: car.speed, steer: car.steer };
+        world.obstacles_near(next.x, next.y, 160.0, &mut self.scratch);
+        let mut at: Vec<(f64, f64)> = Vec::new();
+        for i in 0..self.scratch.len() {
+            let o = self.scratch[i];
+            if cardrive::breaks(&o) && cardrive::hits_obstacle(&next, &o) {
+                at.push((o.x, o.y));
+                let round = !o.is_box();
+                self.smashed.push(Smashed { x: o.x, y: o.y, ux: o.ux, uy: o.uy, long: if round { 10.0 } else { o.hu * 2.0 }, green: !round && o.hv > 9.0 && o.top - o.z0 < 47.0 && o.top - o.z0 > 43.0 });
+            }
+        }
+        if at.is_empty() {
+            return;
+        }
+        if world.break_things(&at) {
+            for _k in 0..at.len() {
+                car.speed *= cardrive::SMASH_KEEPS;
+            }
+        } else {
+            self.smashed.clear();
+        }
+    }
+
     // One frame behind the wheel: up and down are the throttle and the brake (then reverse), left and right steer, fire is the
     // handbrake; the mouse looks around. The chunks under the car are made at once: it needs ground to stand on.
     pub fn step(&mut self, world: &mut World, plane: Option<&Flight>, input: &Input, mouse_sens: f32) {
@@ -690,6 +736,7 @@ impl Cars {
             steer -= 1.0;
         }
         world.stream((d.state.x / 1000.0).floor() as i32, (d.state.y / 1000.0).floor() as i32, 1, 0);
+        self.go_through(world, &mut d.state, dt);
         let before = d.state;
         let tune = tune_of(d.style);
         d.state = cardrive::drive(&before, tune, throttle, steer, input.fire(), dt, world, plane, &mut self.scratch);

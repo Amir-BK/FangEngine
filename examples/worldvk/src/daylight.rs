@@ -39,6 +39,8 @@ const FIXTURE: f32 = 40.0; // porch lanterns are drawn this near
 const DARK_MOON: f32 = 0.45;
 const DARK_SKY: f32 = 0.45;
 const DARK_AIR: f32 = 0.62;
+const TORCH_EASE: f32 = 0.15; // of the way in a frame, as one goes in or out
+const TORCH_BY_DAY: f32 = 0.45;
 const TORCH_UP: f32 = 0.44; // the torch over the player's feet and ahead of the player, renderer units
 const TORCH_AHEAD: f32 = 0.10;
 const LABEL_SECONDS: f32 = 3.0; // the time is shown this long after a step
@@ -197,6 +199,7 @@ pub struct Daylight {
     rate: f32, // hours a second of game time (FANG_DAY)
     prev_key: bool,
     label: f32, // seconds the time is still shown
+    inside: f32, // how far the player has gone indoors, for the torch
     block: Vec<f32>,
     street: Nearest,
     porch: Nearest,
@@ -242,6 +245,7 @@ impl Daylight {
             rate: 0.0,
             prev_key: false,
             label: 0.0,
+            inside: 0.0,
             block: vec![0.0; DAY_FLOATS],
             street: Nearest { cap: STREET_LAMPS, list: Vec::new() },
             porch: Nearest { cap: PORCH_LAMPS, list: Vec::new() },
@@ -358,7 +362,7 @@ impl Daylight {
             for i in 14..23 {
                 k[i] *= 1.0 - DARK_AIR * night;
             }
-            k[27] = 0.0;
+            k[27] = -1.0; // no window is lit, and no room by day
         }
         let (saz, sel) = sun_at(h);
         let (maz, mel) = moon_at(h);
@@ -395,6 +399,10 @@ impl Daylight {
             }
         }
         if let Some(s) = &game.survival {
+            // it shines in the dark, and by day in a house
+            let goal = if s.player.indoors { 1.0 } else { 0.0 };
+            self.inside += (goal - self.inside) * TORCH_EASE;
+            let lamps = lamps.max(if self.inside < 0.02 { 0.0 } else { self.inside * TORCH_BY_DAY });
             if s.torch && !s.dead && s.player.on_foot && lamps > 0.0 {
                 let at = Vec3::new(((game.ch.x - game.ox) * 0.01) as f32, (game.ch.z * 0.01) as f32 + TORCH_UP, ((game.ch.y - game.oy) * 0.01) as f32);
                 let from = at + forward * TORCH_AHEAD;

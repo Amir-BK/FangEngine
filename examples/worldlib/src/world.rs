@@ -16,7 +16,7 @@ use crate::chunk::{build_with, surf, Chunk, LIFT_N};
 use crate::doors::Doors;
 use crate::gfx::Pal;
 use crate::housewalk::{self, PlanSlot};
-use crate::obstacle::Obstacle;
+use crate::obstacle::{Obstacle, KIND_FENCE, KIND_POLE};
 use crate::town;
 
 pub const R_MIN: i32 = 2;
@@ -91,6 +91,9 @@ fn changed(a: &[Mark], b: &[Mark], out: &mut Vec<[f64; 4]>) {
         }
     }
 }
+
+// What a car can knock down, as removals.
+const BREAKS: [u8; 7] = [edits::FENCE, edits::HEDGE, edits::BENCH, edits::MAILBOX, edits::BIN, edits::SIGN, edits::SHRUB];
 
 pub struct World {
     pub seed: Seed,
@@ -206,6 +209,36 @@ impl World {
                 self.slots[i].stale = true;
             }
         }
+    }
+
+    // The fences, hedges, benches and small posts whose own places are `at` are knocked down (a car in survival): out of what stops
+    // one at once, and out of the picture when their chunk is made again, by a removal like the editor's. False if the edits are
+    // another world's, or too many.
+    pub fn break_things(&mut self, at: &Vec<(f64, f64)>) -> bool {
+        let mut e = self.edits.clone();
+        let mut name = String::new();
+        for i in 0..self.seed.len {
+            name.push(self.seed.name[i] as char);
+        }
+        if e.is_empty() {
+            e.world = name.clone();
+            e.organic = self.organic;
+        }
+        if e.world != name || e.organic != self.organic || e.removals.len() + e.places.len() + at.len() * BREAKS.len() > edits::MAX_EDITS {
+            return false;
+        }
+        for i in 0..at.len() {
+            for k in 0..BREAKS.len() {
+                e.removals.push(edits::Removal { kind: BREAKS[k], x: at[i].0, y: at[i].1, r: 1.5, line: 0 });
+            }
+        }
+        for i in 0..self.slots.len() {
+            if self.slots[i].live {
+                self.slots[i].obs.retain(|o| !at.iter().any(|p| (o.x - p.0).abs() < 0.01 && (o.y - p.1).abs() < 0.01 && (o.kind == KIND_FENCE || o.kind == KIND_POLE)));
+            }
+        }
+        self.change_edits(e);
+        true
     }
 
     // Has any change of the edits since `edits_stamp` was `since` reached the rectangle (x0, y0, x1, y1)? What every keeper of

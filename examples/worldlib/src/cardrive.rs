@@ -11,7 +11,7 @@ use worldgen::organic_rng::{js_cos, js_sin};
 
 use crate::chunk::WATER_Y;
 use crate::flight::Flight;
-use crate::obstacle::{Obstacle, KIND_CAR};
+use crate::obstacle::{Obstacle, KIND_CAR, KIND_FENCE, KIND_POLE};
 use crate::world::World;
 
 pub const ACCEL: f64 = 420.0;
@@ -187,6 +187,14 @@ pub fn hits_obstacle(car: &CarState, o: &Obstacle) -> bool {
         return hits_box(car, o.x, o.y, o.ux, o.uy, o.hu, o.hv);
     }
     hits_circle(car, o.x, o.y, o.hu)
+}
+
+// Ours: does a car at this speed go through it? Fences, hedges and benches, and posts no higher than a street sign.
+pub const SMASH_FROM: f64 = 170.0; // game units a second
+pub const SMASH_KEEPS: f64 = 0.86; // of its speed, after each
+pub fn breaks(o: &Obstacle) -> bool {
+    let high = o.top - o.z0;
+    if o.kind == KIND_FENCE { high < 75.0 } else { o.kind == KIND_POLE && o.hu < 11.5 && high < 100.0 }
 }
 
 // The obstacle of a car standing at height z.

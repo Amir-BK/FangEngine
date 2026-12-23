@@ -131,6 +131,8 @@ pub fn name_of(kind: EventKind) -> &'static str {
         EventKind::Torch => "torch",
         EventKind::CrateComes => "crate comes",
         EventKind::CrateLanded => "crate landed",
+        EventKind::Smash => "smash",
+        EventKind::Stirs => "stirs",
         EventKind::SearchStarted => "search started",
         EventKind::SearchDone => "search done",
         EventKind::PickedUp => "picked up",
@@ -384,6 +386,14 @@ impl Once {
                 self.ring(game, "blow", "hit_car", at, 60.0, 1.0);
             }
             EventKind::CrateComes => {}
+            EventKind::Smash => {
+                self.ring(game, "door", "broken", chest, 12.0, 1.0);
+            }
+            EventKind::Stirs => {
+                // muffled by nothing: it is meant to be heard all over the house
+                let i = self.ring(game, "door", "struck", chest, 14.0, 1.0);
+                self.rings[i].inside = None;
+            }
             EventKind::Torch => {
                 self.ring(game, "handling", "dry", chest, 5.0, 0.5);
             }

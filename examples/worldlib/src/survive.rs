@@ -23,7 +23,9 @@ use crate::obstacle::Obstacle;
 use crate::onslaught::{Figure, Onslaught, Tracer};
 use crate::ragdoll::{Doll, Kick};
 use crate::survive_crate::Drops;
+use crate::survive_debris::Debris;
 use crate::survive_director::Director;
+use crate::survive_haunt::Haunt;
 use crate::survive_doors::{Barring, DoorUse};
 use crate::survive_fight::Fight;
 use crate::survive_foes::Foes;
@@ -55,6 +57,8 @@ pub enum EventKind {
     DoorBroken,   // and broke it down
     CrateComes,   // supply crate number `amount` is on its way down
     CrateLanded,  // and is down
+    Smash,        // the car went through a fence; `amount` is its speed
+    Stirs,        // the one that waited in the house knocks something over and comes
     Torch,        // the player's torch, on or off
     Crash,        // the player's car ran into something, at `amount` units a second
     Barred,       // a hammer blow of barring a door: 1, or its bars taken off: 0
@@ -187,6 +191,8 @@ pub struct Survival {
     pub night: Night,
     pub director: Director,
     pub drops: Drops, // supply crates
+    pub debris: Debris,
+    pub haunt: Haunt, // who is in a house that looked empty
     pub seed: u32, // from the world's seed: what loot and the rest are drawn from
     pub scratch: Vec<Obstacle>,
     actions: Vec<Action>,
@@ -234,6 +240,8 @@ impl Survival {
             night: Night::new(seed ^ 0x2167),
             director: Director::new(seed ^ 0xd12ec),
             drops: Drops::new(seed ^ 0xc4a7e),
+            debris: Debris::new(seed ^ 0xdeb),
+            haunt: Haunt::new(seed ^ 0x4a0f7),
             seed: seed,
             scratch: Vec::new(),
             actions: Vec::new(),
@@ -345,6 +353,7 @@ impl Survival {
         world.step_doors(dt);
         self.foes_step(&s, world, ch, boom);
         self.knock_doors(world);
+        self.debris_step(&s, world);
         self.door = None;
         if !self.dead {
             if on_foot {
@@ -357,6 +366,7 @@ impl Survival {
             self.night_step(&s, world, ch, boom, turn);
             self.director_step(&s, world);
             self.crate_step(&s, world);
+            self.haunt_step(&s, world);
             self.seconds += dt;
             if self.needs.dead() {
                 self.dead = true;
@@ -602,6 +612,7 @@ impl Survival {
         self.loot_props(ox, oy, out);
         self.fight_props(ox, oy, out);
         self.crate_props(ox, oy, out);
+        self.debris_props(ox, oy, out);
     }
 
     // ---- words ----------------------------------------------------------------------------------------------------------

@@ -13,6 +13,149 @@ use worldlib::survive::EventKind;
 
 use crate::harness::{frame, input, new_game, seen, survival, survival_mut, Check};
 
+// A car at speed goes through a fence, which is gone for good, also when its chunk is made again; the other cars of the street stay.
+fn smashing(c: &mut Check) {
+    let mut g = new_game();
+    g.world.set_rich(true); // the towns have no fences without it
+    for _n in 0..120 {
+        frame(&mut g, &input(0, 0));
+    }
+    // the nearest fence with room before it on one side
+    let mut found = None;
+    let mut best = 1.0e12;
+    for i in 0..g.world.slots.len() {
+        for k in 0..g.world.slots[i].obs.len() {
+            let o = g.world.slots[i].obs[k];
+            let d = (o.x - g.ch.x) * (o.x - g.ch.x) + (o.y - g.ch.y) * (o.y - g.ch.y);
+            if o.kind != worldlib::obstacle::KIND_FENCE || o.hu < 35.0 || d >= best {
+                continue;
+            }
+            for side in [1.0, -1.0] {
+                let (nx, ny) = (o.uy * side, -o.ux * side);
+                let at = |far: f64| worldlib::cardrive::CarState { x: o.x + nx * far, y: o.y + ny * far, angle: fang::math::atan2(-ny as f32, -nx as f32) as f64, speed: 0.0, steer: 0.0 };
+                let mut scratch = Vec::new();
+                if d < best && !worldlib::cardrive::blocked(&at(240.0), &g.world, None, &mut scratch) && !worldlib::cardrive::blocked(&at(170.0), &g.world, None, &mut scratch) && !worldlib::cardrive::blocked(&at(108.0), &g.world, None, &mut scratch) {
+                    best = d;
+                    found = Some((o, at(240.0)));
+                }
+            }
+        }
+    }
+    let (o, car) = match found {
+        Some(f) => f,
+        None => {
+            c.line(false, "there is a fence to drive through");
+            return;
+        }
+    };
+    if let Some(cars) = g.cars.as_mut() {
+        cars.put_driven(&g.world, car.x, car.y, car.angle, 0, 0);
+        if let Some(d) = cars.driven.as_mut() {
+            d.state.speed = 500.0;
+        }
+    }
+    let there = |g: &worldlib::game::Game| -> bool {
+        let mut out = Vec::new();
+        g.world.obstacles_near(o.x, o.y, 5.0, &mut out);
+        out.iter().any(|q| q.kind == worldlib::obstacle::KIND_FENCE && (q.x - o.x).abs() < 0.01 && (q.y - o.y).abs() < 0.01)
+    };
+    let before = there(&g);
+    let mut smashed = 0;
+    let mut slowest = 0.0f64;
+    let mut speed = 0.0;
+    let mut bits = 0;
+    for n in 0..90 {
+        let t = std::time::Instant::now();
+        frame(&mut g, &input(fang::host::KEY_UP, 0));
+        slowest = slowest.max(t.elapsed().as_secs_f64() * 1000.0);
+        smashed += seen(&g, EventKind::Smash);
+        bits = bits.max(survival(&g).debris.count());
+        if n == 24 {
+            speed = g.cars.as_ref().and_then(|c| c.driven).map(|d| d.state.speed).unwrap_or(0.0);
+        }
+    }
+    let gone = !there(&g);
+    println!("      a fence {:.0} units off: {} things broken, {} pieces, speed after {:.0}, the slowest frame {:.1} ms", best.sqrt(), smashed, bits, speed, slowest);
+    c.line(before && smashed > 0 && bits >= 7 && gone && speed > 200.0, "a car goes through a fence");
+    // the chunk is made anew when the player comes back
+    let (x, y) = (g.ch.x, g.ch.y);
+    g.teleport(x + 9000.0, y, 0.0);
+    frame(&mut g, &input(0, 0));
+    g.teleport(car.x, car.y, 0.0);
+    for _n in 0..60 {
+        frame(&mut g, &input(0, 0));
+    }
+    c.line(!there(&g), "and the fence stays down");
+}
+
+// A house that looks empty is not: somebody waits out of sight, then stirs and comes. Once for each house.
+fn haunted(c: &mut Check) {
+    let mut g = new_game();
+    for _n in 0..240 {
+        frame(&mut g, &input(0, 0));
+    }
+    // a free spot in the nearest house that is no police station
+    let mut spot = (0.0, 0.0, 0.0);
+    let mut best = 1.0e12;
+    for i in 0..g.world.slots.len() {
+        for h in &g.world.slots[i].open {
+            let d = (h.cx - g.ch.x) * (h.cx - g.ch.x) + (h.cy - g.ch.y) * (h.cy - g.ch.y);
+            if h.spec.civic == worldgen::civic::POLICE || d >= best {
+                continue;
+            }
+            let z = h.floor_z(0);
+            for n in 0..400 {
+                let a = h.a0 + (h.a1 - h.a0) * (((n * 7) % 20) as f64 + 0.5) / 20.0;
+                let f = h.f0 + (h.f1 - h.f0) * ((n / 20) as f64 + 0.5) / 20.0;
+                let (x, y) = worldlib::housewalk::to_world(&h.spec, a, f);
+                let (mut qx, mut qy) = (x, y);
+                if !h.push(&mut qx, &mut qy, 14.0, z) && h.indoors(x, y, z + 30.0) && (g.world.stand(x, y, z) - z).abs() < 1.0 {
+                    spot = (x, y, z);
+                    best = d;
+                    break;
+                }
+            }
+        }
+    }
+    c.line(best < 1.0e12, "there is a house to go into");
+    g.ch.place(spot.0, spot.1, 0.0);
+    survival_mut(&mut g).director.on = true;
+    survival_mut(&mut g).director.wait = 1.0e9;
+    survival_mut(&mut g).drops.wait = 1.0e9;
+    let mut at = 0;
+    let mut stirred = 0;
+    let mut hidden = true;
+    let mut came = false;
+    for n in 0..4200 {
+        let s = survival_mut(&mut g);
+        let who = s.haunt.who;
+        // nobody else is about
+        s.foes.list.retain(|z| !z.resident);
+        s.needs = needs::Needs::new();
+        frame(&mut g, &input(0, 0));
+        if who.is_none() && survival(&g).haunt.who.is_some() {
+            at = n;
+            let eye = [g.cam.x, g.cam.y, g.cam.alt];
+            let mut scratch = Vec::new();
+            for z in &survival(&g).foes.list {
+                if Some(z.id) == survival(&g).haunt.who && g.world.sight_blocked(eye, [z.x, z.y, z.z + 45.0], &mut scratch).is_none() {
+                    hidden = false;
+                }
+            }
+        }
+        if seen(&g, EventKind::Stirs) > 0 {
+            stirred = n;
+        }
+        for z in &survival(&g).foes.list {
+            came = came || (stirred > 0 && z.alive() && (z.x - g.ch.x).abs() < 60.0 && (z.y - g.ch.y).abs() < 60.0 && (z.z - g.ch.z).abs() < 30.0);
+        }
+    }
+    println!("      indoors {}, somebody after {:.1} s, stirs after {:.1} s, came {}", survival(&g).player.indoors, at as f32 / 60.0, stirred as f32 / 60.0, came);
+    c.line(survival(&g).haunt.count == 1 && at > 0 && at < 360 && hidden, "somebody is in a house that looked empty, out of sight");
+    c.line(stirred > at + 500 && stirred < at + 1500, "and stirs after a while");
+    c.line(came, "and comes");
+}
+
 // A supply crate comes down by day, somebody stands guard, and E opens it: a gun and its rounds. Then the next is due, farther off.
 fn supplies(c: &mut Check) {
     let mut g = new_game();
@@ -129,6 +272,8 @@ pub fn run(c: &mut Check) {
     c.line(loot::left_over(true, 99) == Some(item::MEDKIT) && loot::in_pocket(39) == Some(item::CHOCOLATE) && loot::in_pocket(40).is_none(), "the ends of the tables");
 
     supplies(c);
+    haunted(c);
+    smashing(c);
 
     // Q puts the torch out and on again, once a press
     let mut g = new_game();

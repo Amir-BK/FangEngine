@@ -524,7 +524,7 @@ fn bars(gpu: &mut Gpu, s: &Survival, l: &Layout) {
         gpu.hud_label(x, over, l.text, GREY, 0.9, "sneaking");
         over -= row_high(l);
     }
-    if s.torch && survival::night::is_night(s.clock.hour) {
+    if s.torch && (survival::night::is_night(s.clock.hour) || s.player.indoors) {
         gpu.hud_label(x, over, l.text, GREY, 0.9, "torch on");
     }
 }

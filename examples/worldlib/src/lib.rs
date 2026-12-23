@@ -50,6 +50,8 @@ pub mod survive_held;
 pub mod survive_loot;
 pub mod survive_director;
 pub mod survive_crate;
+pub mod survive_debris;
+pub mod survive_haunt;
 pub mod survive_night;
 pub mod survive_sounds;
 pub mod things;

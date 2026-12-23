@@ -63,6 +63,7 @@ const GIVE_UP: f64 = 8.0; // in this many seconds gives up,
 const REST: f64 = 5.0; // and takes no notice of anything for this long
 const TURN: f32 = 7.0; // radians a second
 const FOREVER: f64 = 1.0e18;
+const UPSTAIRS: f32 = 0.45; // of those in a house of several storeys (ours: the original has them all on the ground floor)
 const ATTEMPTS: usize = 50; // at finding a resident a place
 const CELL: f64 = 64.0; // the neighbour grid: cells wider than two zombies,
 const GRID: usize = 80; // this many each way, centred on the player
@@ -617,7 +618,10 @@ fn walkable(h: &HouseWalk, p: (f64, f64), q: (f64, f64), z: f64, floor: usize, r
     // round a stair, not into its side
     for i in 0..h.stairs.len() {
         let s = h.stairs[i];
-        if s.floor == floor && !s.b.has(p.0, p.1) && !s.b.has(q.0, q.1) && meets([s.b.a0 - 4.0, s.b.f0 - 4.0], [s.b.a1 + 4.0, s.b.f1 + 4.0], p, q) {
+        // (who stands right beside one, as after coming down it, may still walk away from it)
+        let beside = p.0 > s.b.a0 - 4.0 && p.0 < s.b.a1 + 4.0 && p.1 > s.b.f0 - 4.0 && p.1 < s.b.f1 + 4.0;
+        let m = if beside { 0.0 } else { 4.0 };
+        if s.floor == floor && !s.b.has(p.0, p.1) && !s.b.has(q.0, q.1) && meets([s.b.a0 - m, s.b.f0 - m], [s.b.a1 + m, s.b.f1 + m], p, q) {
             return false;
         }
     }
@@ -691,6 +695,13 @@ fn graph_of(graphs: &mut Vec<Graph>, h: &HouseWalk, floor: usize) -> usize {
                     free = false;
                 }
             }
+            // nor is one under a stair or on its lowest steps: who made for it would climb, and be sent down again for ever
+            for o in 0..h.stairs.len() {
+                let t = h.stairs[o];
+                if t.floor == floor && a > t.b.a0 - 4.0 && a < t.b.a1 + 4.0 && f > t.b.f0 - 4.0 && f < t.b.f1 + 4.0 {
+                    free = false;
+                }
+            }
             if free && pts.len() < NODES {
                 pts.push((a, f));
             }
@@ -743,6 +754,10 @@ fn inside_the_house(graphs: &mut Vec<Graph>, h: &HouseWalk, p: (f64, f64), pz: f
         if s.b.has(p.0, p.1) && pz > h.floor_z(s.floor) + 3.0 && pz < h.floor_z(s.floor + 1) - 3.0 {
             let (foot, head) = flight_ends(&s);
             return if to > s.floor { head } else { foot };
+        }
+        // on its lowest steps, and bound for somewhere else on this storey: off it first, or the way leads up it again
+        if from == to && s.floor == from && s.b.has(p.0, p.1) && !s.b.has(q.0, q.1) && pz < h.floor_z(s.floor + 1) - 3.0 {
+            return flight_ends(&s).0;
         }
     }
     if from != to {
@@ -1072,16 +1087,17 @@ fn plan(world: &World, cx: i32, cy: i32, sx: f64, sy: f64, out: &mut Vec<Zombie>
     }
 }
 
-// A free spot on the ground floor of an open house for one of its residents, the same one for the same resident.
-fn spot_in_house(h: &HouseWalk, id: u32) -> Option<(f64, f64, f64)> {
+// A free spot in an open house for one of its residents, the same one for the same resident; upstairs for some.
+fn spot_in_house(world: &World, h: &HouseWalk, id: u32) -> Option<(f64, f64, f64)> {
     let lot = (h.spec.lcx.floor() as i64 as u32).wrapping_mul(2654435761) ^ (h.spec.lcy.floor() as i64 as u32).wrapping_mul(40503);
     let mut rng = Rng::new((id ^ lot) | 1);
-    let z = h.floor_z(0);
-    for _n in 0..60 {
+    let up = h.storeys > 1 && rng.next_f32() < UPSTAIRS;
+    for n in 0..60 {
+        let z = h.floor_z(if up && n < 40 { 1 } else { 0 });
         let a = h.a0 + 24.0 + (rng.next_f32() as f64) * (h.a1 - h.a0 - 48.0);
         let f = h.f0 + 24.0 + (rng.next_f32() as f64) * (h.f1 - h.f0 - 48.0);
         let (mut x, mut y) = to_world(&h.spec, a, f);
-        if !h.push(&mut x, &mut y, 15.0, z) && h.indoors(x, y, z + 30.0) {
+        if !h.push(&mut x, &mut y, 15.0, z) && h.indoors(x, y, z + 30.0) && (world.stand(x, y, z) - z).abs() < 1.0 {
             return Some((x, y, z));
         }
     }
@@ -1274,7 +1290,7 @@ impl Survival {
         if z.inside == INDOORS_WAITING {
             match open_house(world, z.lot_x, z.lot_y) {
                 Some((i, k)) => {
-                    match spot_in_house(&world.slots[i].open[k], z.id) {
+                    match spot_in_house(world, &world.slots[i].open[k], z.id) {
                         Some((x, y, floor)) => {
                             z.x = x;
                             z.y = y;

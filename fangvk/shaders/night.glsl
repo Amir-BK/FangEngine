@@ -35,7 +35,9 @@ vec3 lk_ambient(vec3 n) {
 vec3 lk_room(vec3 n) {
     float side = 0.74 + 0.16 * abs(n.x) + 0.05 * n.z;
     float k = n.y > 0.0 ? mix(side, 0.92, n.y) : mix(side, 1.02, -n.y);
-    return mix(vec3(1.00, 0.94, 0.85), vec3(0.165, 0.165, 0.22) * min(day.amb_side.b / 0.215, 1.0), day.sun.w) * k;
+    // the power is out (windows below zero): what gets in at the windows does not get far
+    vec3 bright = day.glow.w < 0.0 ? vec3(0.34, 0.35, 0.38) : vec3(1.00, 0.94, 0.85);
+    return mix(bright, vec3(0.165, 0.165, 0.22) * min(day.amb_side.b / 0.215, 1.0), day.sun.w) * k;
 }
 
 vec3 lk_sky(vec3 ray, vec3 l) {
