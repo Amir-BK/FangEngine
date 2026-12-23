@@ -9,7 +9,8 @@
 // says by which rule they are not. Band 0 works out the chunks' own ground and should agree everywhere; the farther bands take water and
 // the tree line from the far map. Airfields are kept clear as worldvk asks (`clear_air`). `print` is a hash of the chunks' own geometry
 // and obstacles (both variants), to show that a change here or in farforest.rs leaves the chunks as they were.
-// (With `forest`: a tree and its stand-in must also be alike in species, size and colour, and the species are counted.)
+// (With `forest`: a tree and its stand-in must also be alike in species, size and colour, and the species are counted. The trees that are drawn
+// with their leaves beyond the chunks must be the chunks' own to the last number: `leafy`.)
 
 use worldgen::biome::{field_weights, DESERT, SWAMP};
 use worldgen::colour::Look;
@@ -19,8 +20,9 @@ use worldgen::roads::{connector, floor_div, hub, region_of, town_at, OMT};
 use worldgen::terrain::Ctx;
 use worldgen::zones::{lake_for_region, spot_biome, zone_for_chunk, Lobes, REGION, ZONE_FOREST};
 use worldlib::chunk::{self, surf, WATER_Y};
-use worldlib::farforest::{build_tile, TreeInst, BANDS, SPAN_GU, TILE_GU};
+use worldlib::farforest::{build_woods, FarTree, TreeInst, BANDS, SPAN_GU, TILE_GU};
 use worldlib::farmap::FarBaker;
+use worldlib::grove::GroveTree;
 use worldlib::obstacle::KIND_TRUNK;
 use worldlib::world::World;
 
@@ -70,6 +72,21 @@ fn looks_of(list: &[TreeInst], tx: i32, ty: i32) -> Vec<(i32, i32, u64)> {
 
 fn looks(species: u8, size: u8, c: [u8; 3]) -> u64 {
     ((species as u64) << 32) | ((size as u64) << 24) | ((c[0] as u64) << 16) | ((c[1] as u64) << 8) | (c[2] as u64)
+}
+
+// Is `f`, a tree listed for tile (tx, ty), the chunk's tree `t`? Its ground may be some units off, as a stand-in's: the difference goes to `off`.
+fn is_same(f: &FarTree, t: &GroveTree, tx: i32, ty: i32, cx: i32, cy: i32, off: &mut f32) -> bool {
+    let a = &f.tree;
+    let dx = (tx as f64) * TILE_GU + a.x as f64 - (cx as f64) * 1000.0 - t.x as f64;
+    let dy = (ty as f64) * TILE_GU + a.y as f64 - (cy as f64) * 1000.0 - t.y as f64;
+    *off = off.max((a.h - t.h).abs());
+    dx.abs() < 0.01
+        && dy.abs() < 0.01
+        && a.height == t.height
+        && a.spread == t.spread
+        && (a.species, a.variant, a.turn) == (t.species, t.variant, t.turn)
+        && (a.leaf.r, a.leaf.g, a.leaf.b) == (t.leaf.r, t.leaf.g, t.leaf.b)
+        && (a.bark.r, a.bark.g, a.bark.b) == (t.bark.r, t.bark.g, t.bark.b)
 }
 
 fn counts(n: &[u32; 8]) -> String {
@@ -196,13 +213,20 @@ fn main() {
             let mut unlike = 0u32; // branching trees whose stand-in is of another species, size or colour
             let mut kinds = [0u32; 8]; // ... and how many there are of each species, in a wood and in the open
             let mut open = [0u32; 8];
+            let mut leafy = [0u32; 4]; // the chunks' trees; those of band 0's list that are not the same, that are not there, and band 1's not the same
+            let mut off = 0.0f32;
             for ty in ty0..(ty0 + 2) {
                 for tx in tx0..(tx0 + 2) {
                     let mut lists: Vec<Vec<(i32, i32)>> = Vec::new();
                     let mut seen: Vec<(i32, i32, u64)> = Vec::new();
+                    let mut woods: [Vec<FarTree>; 2] = [Vec::new(), Vec::new()];
                     for band in 0..BANDS {
                         let mut out = Vec::new();
-                        build_tile(&seed, &mut world.cache, &baker.front, &world.pal, tx, ty, band as i32, organic, true, &mut out); // as worldvk
+                        let mut list = Vec::new();
+                        build_woods(&seed, &mut world.cache, &baker.front, &world.pal, tx, ty, band as i32, organic, true, &mut out, &mut list); // as worldvk
+                        if band < 2 {
+                            woods[band] = list;
+                        }
                         lists.push(cells_of(&out, tx, ty));
                         if band == 0 {
                             seen = looks_of(&out, tx, ty);
@@ -223,6 +247,16 @@ fn main() {
                             for t in c.grove.trees.iter() {
                                 let gx = (((cx as f64) * 1000.0 + t.x as f64) / 200.0).floor() as i32;
                                 let gy = (((cy as f64) * 1000.0 + t.y as f64) / 200.0).floor() as i32;
+                                leafy[0] += 1;
+                                let near = |f: &&FarTree| ((tx as f64) * TILE_GU + f.tree.x as f64 - (cx as f64) * 1000.0 - t.x as f64).abs() < 1.0 && ((ty as f64) * TILE_GU + f.tree.y as f64 - (cy as f64) * 1000.0 - t.y as f64).abs() < 1.0;
+                                match woods[0].iter().find(near) {
+                                    Some(f) => leafy[1] += !is_same(f, t, tx, ty, cx, cy, &mut off) as u32,
+                                    None => leafy[2] += 1,
+                                }
+                                if let Some(f) = woods[1].iter().find(near) {
+                                    let mut o = 0.0;
+                                    leafy[3] += !is_same(f, t, tx, ty, cx, cy, &mut o) as u32;
+                                }
                                 let own = looks(t.species, (t.height / 3.0 + 0.5) as u8, [t.leaf.r, t.leaf.g, t.leaf.b]);
                                 let n = seen.partition_point(|s| (s.0, s.1) < (gx, gy));
                                 if n < seen.len() && (seen[n].0, seen[n].1) == (gx, gy) && seen[n].2 != own {
@@ -319,6 +353,7 @@ fn main() {
             }
             println!("{} [{}]", line, counts(&far_why).trim());
             if world.pal.forest {
+                println!("    leafy beyond the chunks: of {} trees {} differ and {} are missing (within 1.5 km), {} differ (to 2.5 km); ground at most {:.1} units off", leafy[0], leafy[1], leafy[2], leafy[3], off);
                 println!("    unlike their stand-in {}; pine, oak, spruce, birch, alder, aspen: in a wood {:?}, in the open {:?}", unlike, &kinds[..6], &open[..6]);
             }
         }

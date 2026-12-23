@@ -92,7 +92,8 @@ spot whose plates are least among the trees. A compound or gate no road ends at,
 not named.
 
 **Afar** (`worldvk/src/landmarks.rs`): the compounds, the station, the water towers and the sword memorial keep their real shape. Each has one mesh for each
-chunk it lies in, made once for a world and drawn where that chunk is not there, up to 300 times its radius away.
+chunk it lies in, drawn where that chunk is not there, up to 300 times its radius away. An island's sites are all made at the start; elsewhere they come with
+the distant houses' tiles.
 
 `tools/check-signs.sh` checks the placing and drives every arrow to the place it names.
 
