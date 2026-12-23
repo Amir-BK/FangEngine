@@ -1,6 +1,6 @@
 // Checks the browser build's page in a hidden Chrome or Edge, with real clicks and keys: the launcher, a game, the mouse capture, the Escape
 // that opens the menu, full screen, settings and edits that are kept, back to the launcher and into another game, and that nothing piles up.
-// Usage (Git Bash or PowerShell): node tools/check-web-menu.mjs        about 1 min; first: bash tools/wsl.sh tools/build-web.sh
+// Usage (Git Bash or PowerShell): node tools/check-web-menu.mjs        about 1 min; first: bash tools/wsl.sh tools/build-web.sh   (PORT=n when 8795 is taken)
 //   Not covered: the browser's own Escape, which a script cannot press; the capture is taken away instead, which is what the page sees of it.
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
@@ -19,7 +19,7 @@ const NEXT_MODE = [947, 246], NEXT_TIME = [885, 468]; // the arrows to the right
 const VK = { Escape: 27, Tab: 9, Enter: 13, ArrowDown: 40, F1: 112, F2: 113, Space: 32 };
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-const server = await serve('build/web', 8795); // the same port each time: the browser keeps shaders by site
+const server = await serve('build/web', Number(process.env.PORT || 8795)); // the same port each time: the browser keeps shaders by site
 const page = await openBrowser(WIDTH, HEIGHT, { keep: 'build/web-profile' });
 let failed = 0;
 function check(what, good, seen = '') {
