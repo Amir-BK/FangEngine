@@ -6,7 +6,7 @@
 //   height: the long-wave altitude and the hill layer of the legacy field (the hills' regional factor guessed from the biome and the
 //           forest share), plus the mountain layer when it is on; flat in the lakes, and the hills low beside them, roads and lots as the chunks have them (airfields excepted);
 //   colour: the mean of the chunks' ground patches (`Means`, all of them smaller than a texel), the three biome grounds blended by
-//           weight, then relief_colour and mountain_colour by height and slope exactly as chunk.rs does, as 8-bit sRGB (what the
+//           weight, then relief_colour and mountain_banded by height and slope exactly as chunk.rs does, as 8-bit sRGB (what the
 //           vertices hold); the alpha byte is the share of forest, which the shader tints in beyond the stand-in trees. The variation
 //           round the mean is the shader's (far.frag: the chunks' own patches near the join, a slow patchwork farther out).
 // A bake takes a few rows a call (`FarBaker::step`), so the host spreads it over frames by count: no clock in here. No drawing.
@@ -19,7 +19,7 @@
 // a map has tens of thousands. The warp cannot be added back: its wavelengths are multiples of the fitted radius.
 
 use worldgen::biome::{field_weights, Weights};
-use worldgen::colour::{cover_colour, grass_colour, mix3, mountain_colour, pow24, relief_colour, Look, Rgb};
+use worldgen::colour::{cover_colour, grass_colour, mix3, mountain_banded, pow24, relief_colour, Look, Rgb};
 use worldgen::hash::Seed;
 use worldgen::basins::Pool;
 use worldgen::islerivers::{self, IsleRivers, Seg};
@@ -1186,7 +1186,7 @@ impl FarBaker {
             let c0 = base_colour(&self.means, &w);
             let mut c = relief_colour(c0, h, slope, &self.look, height_scale(&seed));
             if mount >= 0.0 {
-                c = mountain_colour(c, h, mount, vnoise2(x / 800.0, y / 800.0, 41), 0.5, &self.look);
+                c = mountain_banded(c, h, mount, vnoise2(x / 800.0, y / 800.0, 41), 0.5, 0.5, &self.look);
             }
             if seed.island > 0 {
                 if cd < worldgen::island::BEACH {

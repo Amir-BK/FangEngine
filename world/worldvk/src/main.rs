@@ -79,6 +79,7 @@ mod pointerdraw; // edit mode: the thing in the hand, the frame round the one ai
 mod screen; // the clean overlay of the richer look
 mod weather; // rain, snow, storms (FANG_WEATHER)
 mod sound; // what is heard (FANG_VK_SOUND=1)
+mod ridges; // the far ground's fine heights on the mountains
 mod report; // F8: what is wrong, said from inside the session (FANG_REPORT)
 mod tape; // a session written down and played again (FANG_TAPE, FANG_TAPE_PLAY)
 mod held; // survival: what is drawn in the hand and on the ground
@@ -229,6 +230,7 @@ fn lake_texture(gpu: &mut Gpu) -> usize {
 
 struct FarView {
     baker: FarBaker,
+    ridges: ridges::Ridges,
     color: usize,  // the textures the far pass reads
     height: usize,
     lakes: usize, // the lake table (farmap::Layer::lakes)
@@ -306,6 +308,7 @@ impl FarView {
         let fc = pal.canopy[0];
         let mut fv = FarView {
             baker: FarBaker::new(),
+            ridges: ridges::Ridges::new(gpu, hf, kind),
             color: color,
             height: height,
             lakes: lakes,
@@ -352,10 +355,9 @@ impl FarView {
         fv.last_y = py;
         let t = Instant::now();
         fv.bake_whole(gpu, game);
+        fv.ridges.update(gpu, &game.world.seed, px, py);
         fv.first_ms = (micros(t) as f64) / 1000.0;
-        if let Err(e) = gpu.far_set(fv.color, fv.height, fv.lakes) {
-            fail("far_set", e);
-        }
+        fv.bind(gpu);
         // all rows but the last to every texture, which changes nothing (a copy waits for all of them): the staging buffers are made and
         // their memory is touched now, and not in the first upload (a band then took 2 to 3 ms)
         let (c, h, l, sc, sh, sl) = (fv.color, fv.height, fv.lakes, fv.spare_color, fv.spare_height, fv.spare_lakes);
@@ -431,12 +433,10 @@ impl FarView {
         self.up_rows = j1;
         if j1 >= farmap::N {
             self.baker.swap();
-            if let Err(e) = gpu.far_set(self.spare_color, self.spare_height, self.spare_lakes) {
-                fail("far_set", e);
-            }
             std::mem::swap(&mut self.color, &mut self.spare_color);
             std::mem::swap(&mut self.height, &mut self.spare_height);
             std::mem::swap(&mut self.lakes, &mut self.spare_lakes);
+            self.bind(gpu);
             self.highest = (((self.up_top as f64) * farmap::HSPAN / 65535.0 - farmap::HZERO) * 0.01) as f32 + 0.05;
             self.uploading = false;
             self.bakes += 1;
@@ -453,6 +453,12 @@ impl FarView {
         self.baker.bake_now(&game.world.pal, &seed, px, py);
         self.uploading = false;
         self.upload(gpu);
+    }
+
+    fn bind(&self, gpu: &mut Gpu) {
+        if let Err(e) = gpu.far_set(self.color, self.height, self.lakes, self.ridges.texture) {
+            fail("far_set", e);
+        }
     }
 
     // How far a point is from the centre of the maps in use, game units, the larger axis.
@@ -484,6 +490,9 @@ impl FarView {
         self.frames += 1;
         let (px, py) = FarView::camera_xy(game);
         let seed = game.world.seed;
+        if self.ridges.update(gpu, &seed, px, py) {
+            self.bind(gpu);
+        }
         let ext = farmap::extent();
         let moved = (px - self.last_x).abs().max((py - self.last_y).abs());
         self.last_x = px;
@@ -546,7 +555,7 @@ impl FarView {
         let cx = (ux + (camera.position.x as f64)) as f32;
         let cz = (uz + (camera.position.z as f64)) as f32;
         let rad = game.world.radius as f64;
-        let mut b: Vec<u8> = Vec::with_capacity(480);
+        let mut b: Vec<u8> = Vec::with_capacity(512);
         push4(&mut b, fwd.x, fwd.y, fwd.z, tan_x);
         push4(&mut b, right.x, right.y, right.z, tan_y);
         push4(&mut b, up.x, up.y, up.z, if self.kind == farmap::KIND_RGBA8 { 1.0 } else { 0.0 });
@@ -555,7 +564,7 @@ impl FarView {
         push4(&mut b, light.x, light.y, light.z, env.ambient);
         push4(&mut b, (env.fog_color.r as f32) / 255.0, (env.fog_color.g as f32) / 255.0, (env.fog_color.b as f32) / 255.0, env.fog_start);
         push4(&mut b, (env.sky_top.r as f32) / 255.0, (env.sky_top.g as f32) / 255.0, (env.sky_top.b as f32) / 255.0, env.fog_end);
-        push4(&mut b, env.sun_glow, FAR_SHADOW_FLOOR, self.highest, game.reach);
+        push4(&mut b, env.sun_glow, FAR_SHADOW_FLOOR, self.highest + self.ridges.lift(), game.reach);
         push4(&mut b, game.reach * 1.6, self.forest[0], self.forest[1], self.forest[2]);
         push4(&mut b, self.water[0], self.water[1], self.water[2], FAR_BIAS);
         // the square the chunks fill (chunk (ccx + dx) spans x from ox + dx * 1000), in the maps' frame
@@ -580,10 +589,14 @@ impl FarView {
             push4(&mut b, (e.x * 0.01) as f32, (e.y * 0.01) as f32, (e.r * 0.01) as f32, 0.0);
             push4(&mut b, e.wave[0] as f32, e.wave[1] as f32, e.wave[2] as f32, e.wave[3] as f32);
         }
+        for v in self.ridges.block(l.ox, l.oy, (rad * 10.0) as f32) {
+            push_f32(&mut b, v);
+        }
         gpu.draw_far(&b);
     }
 
     fn report(&self) {
+        self.ridges.report();
         let n = self.steps.max(1);
         eprintln!(
             "worldvk: far terrain: {} background bakes ({} frames for the last, {} us a frame on average, the worst {} us; the swap, a band of rows a frame, the worst {} us; the most work asked of a frame {} units), {} whole bakes (the last {} us)",
