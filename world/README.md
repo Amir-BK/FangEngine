@@ -33,6 +33,7 @@ that uses a crate from here belongs here too, not in `examples/`.
 | `carcheck` `walkcheck` | driving; walking through houses |
 | `housecheck` `furnishcheck` | house plans; furniture |
 | `towncheck` `streetcheck` `civiccheck` | what stands in towns; streets; public buildings |
+| `namecheck` | the names of towns and their signs, the same from both compilers |
 | `plantcheck` `treecheck` `farhousecheck` | plants; distant trees and houses against the real ones |
 | `eztreecheck` | the shapes of the branching trees |
 | `reliefcheck` | mountains, and that nothing stands in a lake |

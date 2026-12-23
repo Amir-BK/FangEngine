@@ -1,0 +1,562 @@
+// worldmap - what the map on M shows (worldvk's map.rs draws it): the ground, the lakes, the roads, the houses, the runways and the
+// towns with their names, in world coordinates. Everything comes from the functions the world itself is made of (the road lattice, the
+// organic towns' plans, the lakes' shapes, the airfields' places), so what is on the map is where the map says. No drawing in here.
+//
+// A Sheet covers half as much again as the view it was made for, each way, so the view can move on it for a while. Baker makes one in
+// steps: a call of `step` does a bounded amount of work, counted and not timed, so that opening the map does not hold up a frame and a
+// scripted run gets the same map every time. The runways come last, at the pace AirCache places them.
+//
+// How much is on it depends on the zoom (ZOOMS, metres from the middle to the edge): houses to 2 km, streets to 4 km, beyond that the
+// country roads only; lakes in their true shape to 2 km, as discs beyond; neither lakes (two pixels) nor runways at the widest.
+
+use fang::color::Color;
+use worldgen::airfield::{Airfield, HALF_LEN, HALF_WID};
+use worldgen::biome::biome_weights;
+use worldgen::hash::Seed;
+use worldgen::island::{coast_dist, on_land, BEACH, SURF};
+use worldgen::relief;
+use worldgen::roads::{connector, hub, lattice_of, lot_at, organic_radius, region_of, town_at, Lattice, Town, TownCache, KIND_STREET, OMT_F, ROAD_HW, TOWN_REGION, VILLAGE, WN};
+use worldgen::townname::town_name;
+use worldgen::zones::{candidate, forest_score, lake_with, LakeCache, Lobes, CAND_LAKE, FOREST_THRESHOLD, REGION};
+
+use crate::town::{grid_spec_of, organic_spec_of, HouseSpec};
+use crate::world::World;
+
+pub const METRE: f64 = 1.0 / 0.03; // game units
+pub const ZOOMS: [f64; 5] = [750.0, 2000.0, 4000.0, 8000.0, 16000.0]; // metres from the middle of the view to its edge
+const HOUSES_TO: usize = 1; // the widest zoom with houses, and with the lakes' true shapes
+const STREETS_TO: usize = 2;
+const RUNWAYS_TO: usize = 3; // and lakes
+pub const GRID: i32 = 72; // cells of the ground across a view
+const MARGIN: f64 = 1.5; // the sheet's half width, of the view's
+const SPAN: f64 = (TOWN_REGION as f64) * OMT_F; // a town region
+const DISC: f64 = 0.6; // a far lake is drawn as a disc of this much of its bounding circle
+
+// Work of one call of `step`.
+const GROUND_ROWS: i32 = 12;
+const WINDOWS: i32 = 24; // of the road lattice
+const REGIONS: i32 = 24; // town regions: a name, two country roads
+const LAKE_REGIONS: i32 = 1500; // looked at ...
+const LAKES: i32 = 24; // ... of which at most this many placed
+const SHAPES: i32 = 1; // ... or shaped (2 to 4 ms)
+
+pub const ROAD_COUNTRY: u8 = 0;
+pub const ROAD_STREET: u8 = 1;
+pub const ROAD_RUNWAY: u8 = 2;
+pub const BUILDING: u8 = 3;
+pub const COAST: u8 = 4;
+
+// A straight strip from (x0, y0) to (x1, y1), `hw` to each side.
+#[derive(Clone, Copy)]
+pub struct Strip {
+    pub x0: f64,
+    pub y0: f64,
+    pub x1: f64,
+    pub y1: f64,
+    pub hw: f64,
+    pub kind: u8,
+}
+
+pub struct House {
+    pub body: Strip, // from the back to the front
+    lot: [f64; 2],   // the middle of its lot
+    grid: bool,      // a lot of the lattice: it gives way to an airfield
+}
+
+pub struct Place {
+    pub x: f64,
+    pub y: f64,
+    pub class: i32, // roads::HAMLET, VILLAGE or TOWN
+    pub name: String,
+}
+
+pub struct Sheet {
+    pub zoom: usize,
+    pub cx: f64, // its middle
+    pub cy: f64,
+    pub half: f64, // half its width, game units
+    pub cell: f64, // the ground: (n + 1) x (n + 1) corners, `cell` apart, from (gx, gy) on, row by row
+    pub gx: f64,
+    pub gy: f64,
+    pub n: i32,
+    pub ground: Vec<Color>,
+    shore: Vec<f64>, // on an island: how far each corner is from the shore, below 0 at sea
+    pub water: Vec<[f64; 4]>, // rectangles x0, y0, x1, y1
+    pub discs: Vec<[f64; 3]>, // x, y, radius
+    pub roads: Vec<Strip>,
+    pub houses: Vec<House>,
+    pub places: Vec<Place>, // the largest first
+    sh: u32, // the world it is of
+    relief: bool,
+    island: u32,
+    organic: bool,
+}
+
+impl Sheet {
+    // Is the view of `half` round (x, y) on it?
+    fn covers(&self, x: f64, y: f64, half: f64) -> bool {
+        (x - self.cx).abs() + half <= self.half && (y - self.cy).abs() + half <= self.half
+    }
+    fn of_world(&self, w: &World) -> bool {
+        self.sh == w.seed.sh && self.relief == w.seed.relief && self.island == w.seed.island && self.organic == w.organic
+    }
+}
+
+const GROUND: i32 = 0;
+const ROADS: i32 = 1;
+const PLANS: i32 = 2; // organic towns
+const NAMES: i32 = 3;
+const WATER: i32 = 4;
+const RUNWAYS: i32 = 5;
+const DONE: i32 = 6;
+
+pub struct Baker {
+    pub sheet: Option<Sheet>,
+    next: Option<Sheet>, // the one being made
+    stage: i32,
+    at: i32, // within the stage
+    // its own, so that a wide map does not push what the chunks need out of the world's
+    towns: TownCache,
+    lakes: LakeCache,
+    lobes: Lobes,
+}
+
+fn mix(a: f64, b: f64, t: f64) -> f64 {
+    a + (b - a) * t
+}
+
+fn byte(v: f64) -> u8 {
+    v.max(0.0).min(255.0) as u8
+}
+
+// The regions of `span` that reach into the sheet, `more` beyond it: the first, and how many a side.
+fn regions(middle: f64, half: f64, span: f64, more: i32) -> (i32, i32) {
+    let a = ((middle - half) / span).floor() as i32 - more;
+    let b = ((middle + half) / span).floor() as i32 + more;
+    (a, b - a + 1)
+}
+
+// How near an airfield, and how near an organic town's circle, the world leaves a lot of the lattice out (Ctx::new in terrain.rs).
+const AIR_CLEAR: f64 = 1100.0;
+const TOWN_CLEAR: f64 = 700.0;
+
+// A house as a strip along its depth.
+fn house(s: &HouseSpec, grid: bool) -> House {
+    let ax = s.lcx - s.fy * s.shift;
+    let ay = s.lcy + s.fx * s.shift;
+    let back = s.front_b - s.d;
+    let body = Strip { x0: ax + s.fx * back, y0: ay + s.fy * back, x1: ax + s.fx * s.front_b, y1: ay + s.fy * s.front_b, hw: s.w * 0.5, kind: BUILDING };
+    House { body: body, lot: [s.lcx, s.lcy], grid: grid }
+}
+
+impl Baker {
+    pub fn new() -> Baker {
+        Baker { sheet: None, next: None, stage: DONE, at: 0, towns: TownCache::of(16, 16), lakes: LakeCache::new(), lobes: Lobes::new() }
+    }
+
+    // The sheet to draw for a view round (x, y): the finished one while that is on it, else the one being made.
+    pub fn shown(&self, x: f64, y: f64) -> Option<&Sheet> {
+        if let Some(s) = &self.sheet {
+            if self.next.is_none() || s.covers(x, y, 0.0) {
+                return Some(s);
+            }
+        }
+        self.next.as_ref()
+    }
+
+    // Is all of it there but the runways, and those too?
+    pub fn on_show(&self) -> bool {
+        self.stage >= RUNWAYS
+    }
+    pub fn finished(&self) -> bool {
+        self.stage == DONE
+    }
+
+    // Once a frame while the map is open: a little of what the view round (x, y) needs.
+    pub fn step(&mut self, world: &mut World, x: f64, y: f64, zoom: usize) {
+        let half = ZOOMS[zoom] * METRE;
+        if let Some(s) = &self.sheet {
+            if !s.of_world(world) {
+                self.sheet = None;
+            }
+        }
+        let wanted = match &self.next {
+            Some(s) => s.of_world(world) && s.zoom == zoom && s.covers(x, y, half),
+            None => match &self.sheet {
+                Some(s) => s.zoom == zoom && s.covers(x, y, half),
+                None => false,
+            },
+        };
+        if !wanted {
+            self.begin(world, x, y, zoom);
+        }
+        if self.stage == RUNWAYS {
+            // the sheet is on show by now, the runways are added to it as they are found
+            let mut s = match self.sheet.take() {
+                Some(s) => s,
+                None => return,
+            };
+            self.runway(&mut s, world);
+            self.sheet = Some(s);
+            return;
+        }
+        let mut s = match self.next.take() {
+            Some(s) => s,
+            None => return,
+        };
+        let over = match self.stage {
+            GROUND => self.ground(&mut s, &world.seed),
+            ROADS => self.roads(&mut s, world),
+            PLANS => self.plans(&mut s, world),
+            NAMES => self.names(&mut s, &world.seed),
+            _ => self.water(&mut s, &world.seed),
+        };
+        if over {
+            self.stage += 1;
+            self.at = 0;
+        }
+        if self.stage == RUNWAYS {
+            self.sheet = Some(s);
+        } else {
+            self.next = Some(s);
+        }
+    }
+
+    fn begin(&mut self, world: &World, x: f64, y: f64, zoom: usize) {
+        let view = ZOOMS[zoom] * METRE;
+        let half = view * MARGIN;
+        let cell = 2.0 * view / (GRID as f64);
+        // on whole cells of the world, so that a new sheet has the same colours in the same places
+        let gx = ((x - half) / cell).floor() * cell;
+        let gy = ((y - half) / cell).floor() * cell;
+        let n = (2.0 * half / cell).ceil() as i32 + 1;
+        self.next = Some(Sheet {
+            zoom: zoom,
+            cx: x,
+            cy: y,
+            half: half,
+            cell: cell,
+            gx: gx,
+            gy: gy,
+            n: n,
+            ground: Vec::new(),
+            shore: Vec::new(),
+            water: Vec::new(),
+            discs: Vec::new(),
+            roads: Vec::new(),
+            houses: Vec::new(),
+            places: Vec::new(),
+            sh: world.seed.sh,
+            relief: world.seed.relief,
+            island: world.seed.island,
+            organic: world.organic,
+        });
+        self.stage = GROUND;
+        self.at = 0;
+    }
+
+    // Muted greens and browns by biome, darker woods, bare mountains lit from the north-west; the island's beach and the sea round it.
+    fn ground(&mut self, s: &mut Sheet, seed: &Seed) -> bool {
+        let soft = [0.12, 0.3, 0.6, 0.9, 1.2][s.zoom]; // how gradually woods begin: far off they would be a chequerboard
+        for _k in 0..GROUND_ROWS {
+            if self.at > s.n {
+                break;
+            }
+            let y = s.gy + (self.at as f64) * s.cell;
+            for i in 0..(s.n + 1) {
+                let x = s.gx + (i as f64) * s.cell;
+                // the share of land here: the cells the shore runs through are in between, the line on it is `coast`'s
+                let shore = if seed.island > 0 { coast_dist(seed, x, y) } else { 1.0e12 };
+                if seed.island > 0 {
+                    s.shore.push(shore);
+                }
+                let land = (shore / s.cell + 0.5).max(0.0).min(1.0);
+                let deep = (-shore / SURF).max(0.0).min(1.0);
+                let sea = [mix(84.0, 40.0, deep), mix(136.0, 78.0, deep), mix(166.0, 114.0, deep)];
+                if land <= 0.0 {
+                    s.ground.push(Color::rgb(byte(sea[0]), byte(sea[1]), byte(sea[2])));
+                    continue;
+                }
+                let w = biome_weights(seed, x, y);
+                let mut c = [
+                    w.temperate * 112.0 + w.swamp * 84.0 + w.desert * 158.0,
+                    w.temperate * 130.0 + w.swamp * 106.0 + w.desert * 140.0,
+                    w.temperate * 88.0 + w.swamp * 88.0 + w.desert * 102.0,
+                ];
+                // the woods have edges and copses finer than a cell: the share of four points round the corner
+                let mut wood = 0.0;
+                for k in 0..4 {
+                    let ex = if k & 1 != 0 { 0.3 } else { -0.3 } * s.cell;
+                    let ey = if k & 2 != 0 { 0.3 } else { -0.3 } * s.cell;
+                    wood += ((forest_score(seed, &mut self.lobes, x + ex, y + ey) - FOREST_THRESHOLD) / soft + 0.5).max(0.0).min(1.0) * 0.125;
+                }
+                c = [mix(c[0], 48.0, wood), mix(c[1], 80.0, wood), mix(c[2], 46.0, wood)];
+                if seed.relief {
+                    let h = relief::height(seed, x, y);
+                    if h > 10.0 {
+                        let t = (h / 26000.0).min(1.0);
+                        c = [mix(c[0], 172.0, t), mix(c[1], 160.0, t), mix(c[2], 144.0, t)];
+                        let rise = (relief::height(seed, x + s.cell, y) + relief::height(seed, x, y + s.cell) - 2.0 * h) / s.cell;
+                        let light = (1.0 + 0.55 * rise).max(0.55).min(1.35);
+                        c = [c[0] * light, c[1] * light, c[2] * light];
+                    }
+                }
+                if shore < BEACH {
+                    let sand = (1.5 - 1.5 * shore.max(0.0) / BEACH).min(1.0) * (BEACH / s.cell).min(1.0);
+                    c = [mix(c[0], 206.0, sand), mix(c[1], 190.0, sand), mix(c[2], 142.0, sand)];
+                    c = [mix(sea[0], c[0], land), mix(sea[1], c[1], land), mix(sea[2], c[2], land)];
+                }
+                s.ground.push(Color::rgb(byte(c[0]), byte(c[1]), byte(c[2])));
+            }
+            self.at += 1;
+        }
+        if self.at > s.n && seed.island > 0 {
+            coast(s);
+        }
+        self.at > s.n
+    }
+
+    // To STREETS_TO the lattice, window by window; beyond it nothing here (`names` lays the country roads). The windows are as far apart as
+    // the cells inside their border are many, so that every lot and every segment is one window's.
+    fn roads(&mut self, s: &mut Sheet, world: &World) -> bool {
+        if s.zoom > STREETS_TO {
+            return true;
+        }
+        let seed = &world.seed;
+        let step = WN - 2;
+        let (x0, nx) = regions(s.cx, s.half, OMT_F * (step as f64), 0);
+        let (y0, ny) = regions(s.cy, s.half, OMT_F * (step as f64), 0);
+        for _k in 0..WINDOWS {
+            if self.at >= nx * ny {
+                break;
+            }
+            let lat = lattice_of(seed, &mut self.towns, world.organic, (x0 + self.at % nx) * step - 1, (y0 + self.at / nx) * step - 1);
+            self.at += 1;
+            lay(&lat, &mut s.roads);
+            if s.zoom > HOUSES_TO {
+                continue;
+            }
+            for j in 1..(WN - 1) {
+                for i in 1..(WN - 1) {
+                    let l = lot_at(seed, &lat, lat.x0 + i, lat.y0 + j);
+                    if l.ok && on_land(seed, (l.x as f64) * OMT_F, (l.y as f64) * OMT_F, BEACH + 600.0) && !(world.organic && self.in_town(seed, l.x, l.y)) {
+                        s.houses.push(house(&grid_spec_of(seed, &l, 0.0), true));
+                    }
+                }
+            }
+        }
+        self.at >= nx * ny
+    }
+
+    // Is a cell of the lattice in the circle of its region's town (organic towns)?
+    fn in_town(&mut self, seed: &Seed, x: i32, y: i32) -> bool {
+        let t = self.towns.town(seed, region_of(x), region_of(y));
+        if !t.ok {
+            return false;
+        }
+        let dx = ((x - t.cx) as f64) * OMT_F;
+        let dy = ((y - t.cy) as f64) * OMT_F;
+        let r = organic_radius(&t) + TOWN_CLEAR;
+        dx * dx + dy * dy < r * r
+    }
+
+    // The streets and houses of the organic towns, a town a call (a plan that is not there yet takes a few milliseconds).
+    fn plans(&mut self, s: &mut Sheet, world: &mut World) -> bool {
+        if !world.organic || s.zoom > STREETS_TO {
+            return true;
+        }
+        let (x0, nx) = regions(s.cx + SPAN * 0.5, s.half, SPAN, 0);
+        let (y0, ny) = regions(s.cy + SPAN * 0.5, s.half, SPAN, 0);
+        while self.at < nx * ny {
+            let t = self.towns.town(&world.seed, x0 + self.at % nx, y0 + self.at / nx);
+            self.at += 1;
+            if !t.ok {
+                continue;
+            }
+            let i = world.cache.org.slot(&world.seed, &mut world.cache.lakes, &t);
+            let plan = &world.cache.org.slots[i];
+            for k in 0..plan.pieces.len() {
+                let p = plan.pieces[k];
+                s.roads.push(Strip { x0: p.x1, y0: p.y1, x1: p.x2, y1: p.y2, hw: p.hw, kind: ROAD_STREET });
+            }
+            for k in 0..plan.gates.len() {
+                let g = plan.gates[k];
+                s.roads.push(Strip { x0: g.gx, y0: g.gy, x1: (g.kx as f64) * OMT_F, y1: (g.ky as f64) * OMT_F, hw: ROAD_HW, kind: ROAD_COUNTRY });
+            }
+            if s.zoom <= HOUSES_TO {
+                for k in 0..plan.lots.len() {
+                    s.houses.push(house(&organic_spec_of(&world.seed, &plan.lots[k]), false));
+                }
+            }
+            break;
+        }
+        self.at >= nx * ny
+    }
+
+    // The towns, and where the lattice is not on the sheet the country roads from hub to hub.
+    fn names(&mut self, s: &mut Sheet, seed: &Seed) -> bool {
+        // a region's town is within it, and its roads go to the next hubs east and south: a region more on the near sides
+        let (x0, nx) = regions(s.cx + SPAN * 0.5, s.half, SPAN, 1);
+        let (y0, ny) = regions(s.cy + SPAN * 0.5, s.half, SPAN, 1);
+        for _k in 0..REGIONS {
+            if self.at >= nx * ny {
+                break;
+            }
+            let tx = x0 + self.at % nx;
+            let ty = y0 + self.at / nx;
+            self.at += 1;
+            let t = self.towns.town(seed, tx, ty);
+            if t.ok {
+                let p = Place { x: (t.cx as f64) * OMT_F, y: (t.cy as f64) * OMT_F, class: t.class, name: town_name(seed, tx, ty).to_english() };
+                let mut k = s.places.len();
+                while k > 0 && s.places[k - 1].class < t.class {
+                    k -= 1;
+                }
+                s.places.insert(k, p);
+            }
+            if s.zoom > STREETS_TO {
+                let a = hub(seed, tx, ty);
+                for way in 0..2 {
+                    let b = if way == 0 { hub(seed, tx + 1, ty) } else { hub(seed, tx, ty + 1) };
+                    let runs = connector(seed, a.0, a.1, b.0, b.1, way == 0);
+                    for q in 0..runs.n {
+                        let r = runs.r[q];
+                        if r[0] != r[2] || r[1] != r[3] {
+                            s.roads.push(Strip { x0: (r[0] as f64) * OMT_F, y0: (r[1] as f64) * OMT_F, x1: (r[2] as f64) * OMT_F, y1: (r[3] as f64) * OMT_F, hw: ROAD_HW, kind: ROAD_COUNTRY });
+                        }
+                    }
+                }
+            }
+        }
+        self.at >= nx * ny
+    }
+
+    fn water(&mut self, s: &mut Sheet, seed: &Seed) -> bool {
+        if s.zoom > RUNWAYS_TO {
+            return true;
+        }
+        let (x0, nx) = regions(s.cx, s.half, REGION, 0);
+        let (y0, ny) = regions(s.cy, s.half, REGION, 0);
+        let near = s.zoom <= HOUSES_TO;
+        let mut left = if near { SHAPES } else { LAKES };
+        for _k in 0..LAKE_REGIONS {
+            if self.at >= nx * ny || left == 0 {
+                break;
+            }
+            let rx = x0 + self.at % nx;
+            let ry = y0 + self.at / nx;
+            self.at += 1;
+            if candidate(seed, rx, ry).kind != CAND_LAKE {
+                continue;
+            }
+            left -= 1;
+            if near {
+                let i = self.lakes.slot(seed, rx, ry);
+                let shape = &self.lakes.s[i];
+                if shape.has {
+                    for r in 0..shape.rects.len() {
+                        s.water.push(shape.rects[r]);
+                    }
+                }
+            } else if let Some(l) = lake_with(seed, &mut self.towns, rx, ry) {
+                s.discs.push([l.x, l.y, l.r * DISC]);
+            }
+        }
+        self.at >= nx * ny
+    }
+
+    // One town's airfield a call if its place is known, else a step towards it (about 3 ms: airfield.rs).
+    fn runway(&mut self, s: &mut Sheet, world: &mut World) {
+        let (x0, nx) = regions(s.cx + SPAN * 0.5, s.half, SPAN, 1);
+        let (y0, ny) = regions(s.cy + SPAN * 0.5, s.half, SPAN, 1);
+        if s.zoom > RUNWAYS_TO || !world.airfield {
+            self.stage = DONE;
+            return;
+        }
+        while self.at < nx * ny {
+            let t: Town = town_at(&world.seed, x0 + self.at % nx, y0 + self.at / nx);
+            if !t.ok || t.class < VILLAGE {
+                self.at += 1;
+                continue;
+            }
+            let c = &mut world.cache;
+            if !c.air.is_cached(&world.seed, t.tx, t.ty) {
+                c.air.step(&world.seed, &mut c.towns, &mut c.lakes, &t);
+                return;
+            }
+            let af: Airfield = c.air.get(&world.seed, &mut c.towns, &mut c.lakes, &t);
+            self.at += 1;
+            if af.ok {
+                let a = af.world(-HALF_LEN, 0.0);
+                let b = af.world(HALF_LEN, 0.0);
+                s.roads.push(Strip { x0: a.0, y0: a.1, x1: b.0, y1: b.1, hw: HALF_WID, kind: ROAD_RUNWAY });
+                let organic = world.organic;
+                s.houses.retain(|h| !h.grid || af.clear_of(organic, h.lot[0], h.lot[1], AIR_CLEAR));
+            }
+        }
+        self.stage = DONE;
+    }
+}
+
+// The shore as a line, whatever its shape (bays, lagoons, islets): through every cell of the ground with land and sea at its corners, from
+// where one side of the cell crosses it to where another does.
+fn coast(s: &mut Sheet) {
+    let wide = s.n + 1;
+    for j in 0..s.n {
+        for i in 0..s.n {
+            // the corners in turn round the cell
+            let round = [(i, j), (i + 1, j), (i + 1, j + 1), (i, j + 1)];
+            let mut from = (0.0, 0.0);
+            let mut half = false; // a crossing waits for its other end
+            for k in 0..4 {
+                let a = round[k];
+                let b = round[(k + 1) % 4];
+                let da = s.shore[(a.1 * wide + a.0) as usize];
+                let db = s.shore[(b.1 * wide + b.0) as usize];
+                if (da > 0.0) == (db > 0.0) {
+                    continue;
+                }
+                let t = da / (da - db);
+                let x = s.gx + ((a.0 as f64) + ((b.0 - a.0) as f64) * t) * s.cell;
+                let y = s.gy + ((a.1 as f64) + ((b.1 - a.1) as f64) * t) * s.cell;
+                if half {
+                    s.roads.push(Strip { x0: from.0, y0: from.1, x1: x, y1: y, hw: 0.0, kind: COAST });
+                }
+                half = !half;
+                from = (x, y);
+            }
+        }
+    }
+    s.shore = Vec::new();
+}
+
+// The segments that start in a window's inside as strips, those in one line joined.
+fn lay(lat: &Lattice, out: &mut Vec<Strip>) {
+    for along in 0..2 {
+        for line in 1..(WN - 1) {
+            let mut from = 0; // where the run began, 0: there is none
+            let mut street = false;
+            for k in 1..WN {
+                let (x, y) = if along == 0 { (lat.x0 + k, lat.y0 + line) } else { (lat.x0 + line, lat.y0 + k) };
+                let kind = lat.at(x, y);
+                let on = kind != 0;
+                // a run ends before a gap, at the window's edge and where a street becomes a country road
+                if from > 0 && (!on || k == WN - 1 || (kind == KIND_STREET) != street) {
+                    let to = if on { k } else { k - 1 };
+                    if to > from {
+                        let back = ((to - from) as f64) * OMT_F;
+                        let ex = ((if on { x } else if along == 0 { x - 1 } else { x }) as f64) * OMT_F;
+                        let ey = ((if on { y } else if along == 1 { y - 1 } else { y }) as f64) * OMT_F;
+                        let (bx, by) = if along == 0 { (ex - back, ey) } else { (ex, ey - back) };
+                        out.push(Strip { x0: bx, y0: by, x1: ex, y1: ey, hw: ROAD_HW, kind: if street { ROAD_STREET } else { ROAD_COUNTRY } });
+                    }
+                    from = 0;
+                }
+                if on && from == 0 {
+                    from = k;
+                    street = kind == KIND_STREET;
+                }
+            }
+        }
+    }
+}

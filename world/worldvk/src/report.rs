@@ -158,7 +158,7 @@ impl Reports {
     }
 
     // F8. The game stands still in here: `frames` have been played, the last one is on the screen. `keys`: what a run without a person types.
-    pub fn ask(&mut self, window: &mut Window, gpu: &mut Gpu, game: &mut Game, scene: &mut Scene, screen: &Screen, console: &Console, rates: &mut Rates, menu: Option<(&Menu, &Settings)>, frames: u64, keys: &mut Vec<char>, headless: bool) {
+    pub fn ask(&mut self, window: &mut Window, gpu: &mut Gpu, game: &mut Game, scene: &mut Scene, screen: &mut Screen, console: &Console, rates: &mut Rates, menu: Option<(&Menu, &Settings)>, frames: u64, keys: &mut Vec<char>, headless: bool) {
         let had = window.captured();
         window.set_capture(false); // the system's own pointer
         let mut cursor = window.cursor();

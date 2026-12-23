@@ -72,6 +72,7 @@ mod daylight; // the time of day (FANG_TIME, FANG_DAY, the period key)
 mod dash; // the instruments of the car and the plane, in the richer look
 mod figures; // the dressed player and crowd of the richer look
 mod groves;
+mod map; // the map on M
 mod plants;
 mod pointerdraw; // edit mode: the thing in the hand, the frame round the one aimed at, the words
 mod screen; // the clean overlay of the richer look
@@ -1488,21 +1489,27 @@ fn run_offscreen(width: i32, height: i32) {
             None => break,
         };
         let t = Instant::now();
-        game.pointer.console = console.open;
+        game.pointer.console = console.open || screen.map.open;
         let input = worldlib::pointer::keys(&mut game, &input); // edit mode takes its clicks and keys
-        game.update(&input);
+        let seen = screen.map.for_game(&input);
+        game.update(&seen);
         screen.set_size(gpu.width(), gpu.height());
+        screen.map.can_draw = gpu.look_on();
         screen.update(&input, &mut game);
         scene.day.update(&input, gpu.look_on());
         screen.dash.lamps = scene.day.lamps_on();
         scene.weather_step(&mut gpu, &game, input.dt);
         timing.update += micros(t);
         let t = Instant::now();
-        game.update_horde(&input);
+        game.update_horde(&seen);
         follow_clock(&mut scene.day, &game, gpu.look_on());
         timing.sim += micros(t);
         frame += 1;
         console.frame(frame as u64, &mut game, &mut scene.day, gpu.look_on());
+        if console.map_toggle {
+            console.map_toggle = false;
+            screen.map.toggle();
+        }
         pointerdraw::aim(&mut game, &console);
         trace_traffic(&game, frame as u64, trace_every);
         sound.frame(&game, input.dt);
@@ -1843,7 +1850,7 @@ struct Rates {
 }
 
 // Everything over the picture of a frame.
-fn draw_hud(gpu: &mut Gpu, game: &Game, scene: &Scene, screen: &screen::Screen, console: &console::Console, rates: &mut Rates, menu: Option<(&menu::Menu, &settings::Settings)>) {
+fn draw_hud(gpu: &mut Gpu, game: &Game, scene: &Scene, screen: &mut screen::Screen, console: &console::Console, rates: &mut Rates, menu: Option<(&menu::Menu, &settings::Settings)>) {
     rates.items.clear();
     // the HUD follows the frame's size: the same on-screen size of text in a bigger window (a fixed frame keeps the old rule)
     let fw = gpu.width();
@@ -1864,7 +1871,7 @@ fn draw_hud(gpu: &mut Gpu, game: &Game, scene: &Scene, screen: &screen::Screen, 
     push_label(&mut rates.items, x + 6 * scale, 76 * scale, scale, &short);
     if hud_hidden() {
         rates.items.clear();
-    } else if gpu.look_on() && !screen.debug {
+    } else if gpu.look_on() && (!screen.debug || screen.map.open) {
         rates.items.clear(); // the richer look: the clean overlay, unless Tab asked for all of this (screen.rs)
         screen.clean(gpu, game);
     }
@@ -2360,7 +2367,7 @@ fn open_session(
     let mut prev_left = false; // the left button was down at the last frame
     let mut swallow_left = false; // the click that captured is still down: the game does not see it
     let mut swallow_esc = false; // the Escape that released the capture is still down
-    let mut window_esc = false; // the Escape that closed survival's bag or container is still down
+    let mut window_esc = false; // the Escape that closed the map, or survival's bag or container, is still down
     let menu_enabled = interactive || env_on("FANG_VK_MENU") || settings.from_launcher;
     let mut pause_menu = menu::Menu::new(menu::MenuKind::Pause, game.world.rmax);
     pause_menu.open = false;
@@ -2446,7 +2453,7 @@ fn open_session(
                     None => false,
                 };
                 let menu = if pause_menu.open { Some((&pause_menu, &*settings)) } else { None };
-                r.ask(window, &mut gpu, &mut game, &mut scene, &screen, &console, &mut rates, menu, frame, &mut to_type, headless);
+                r.ask(window, &mut gpu, &mut game, &mut scene, &mut screen, &console, &mut rates, menu, frame, &mut to_type, headless);
                 // the game goes on as if no time had passed, and does not see the keys and buttons that are still down
                 last = Instant::now();
                 muted = u64::MAX;
@@ -2487,10 +2494,14 @@ fn open_session(
         win_buttons &= !muted_buttons;
         muted &= win_keys;
         win_keys &= !muted;
-        // survival: with the bag or a container open, Escape closes it: it neither lets the mouse go nor leaves
+        // with the map open, or survival's bag or a container, Escape closes it: it neither lets the mouse go nor leaves
         let escape = (win_keys | held | seg.keys) & KEY_ESCAPE != 0;
         if (escape && !window_esc && !pause_menu.open && play.is_none()) || step.shut_window {
-            if let Some(s) = game.survival.as_mut() {
+            if screen.map.open {
+                screen.map.toggle();
+                window_esc = true;
+                step.shut_window = true;
+            } else if let Some(s) = game.survival.as_mut() {
                 if s.ui_open() {
                     s.act(worldlib::survive::Action::Close);
                     window_esc = true;
@@ -2692,13 +2703,21 @@ fn open_session(
         sum_dy += input.dy as i64;
         sum_wheel += input.wheel as i64;
         let t = Instant::now();
+        let mut input = input;
+        let mut seen = input;
         if !paused {
-            game.pointer.console = console.open;
+            game.pointer.console = console.open || screen.map.open;
             game.pointer.hold_right = step.hold_right;
             input = worldlib::pointer::keys(&mut game, &input); // edit mode takes its clicks and keys
-            game.update(&input);
+            seen = screen.map.for_game(&input);
+            game.update(&seen);
             console.frame(frame + 1, &mut game, &mut scene.day, gpu.look_on());
+            if console.map_toggle {
+                console.map_toggle = false;
+                screen.map.toggle();
+            }
             screen.set_size(step.width, step.height);
+            screen.map.can_draw = gpu.look_on();
             screen.update(&input, &mut game);
             scene.day.update(&input, gpu.look_on());
             screen.dash.lamps = scene.day.lamps_on();
@@ -2737,7 +2756,7 @@ fn open_session(
         let (front, plain) = game.world.frontier(game.ccx, game.ccy);
         let lag = ((game.world.radius + 1) as f64 - front).max(0.0);
         let t = Instant::now();
-        game.update_horde(&input);
+        game.update_horde(&seen);
         follow_clock(&mut scene.day, &game, gpu.look_on());
         pointerdraw::aim(&mut game, &console);
         let sim_us = micros(t);
@@ -2764,7 +2783,7 @@ fn open_session(
 
         let t = Instant::now();
         let menu = if pause_menu.open { Some((&pause_menu, &*settings)) } else { None };
-        draw_hud(&mut gpu, &game, &scene, &screen, &console, &mut rates, menu);
+        draw_hud(&mut gpu, &game, &scene, &mut screen, &console, &mut rates, menu);
         if let Some(r) = &reports {
             r.draw_note(&mut gpu);
         }
