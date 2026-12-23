@@ -856,12 +856,12 @@ fn loose_piece(b: &mut Batch, ctx: &Ctx, pal: &Pal, hn: &[f32; 121], ox: f64, oy
             }
         }
     }
-    spill(b, ctx, pal, hn, ox, oy, k, p.x1, p.y1, ux, uy);
-    spill(b, ctx, pal, hn, ox, oy, k, p.x2, p.y2, -ux, -uy);
+    spill(b, ctx, pal, hn, ox, oy, k, p.x1, p.y1, ux, uy, junctions);
+    spill(b, ctx, pal, hn, ox, oy, k, p.x2, p.y2, -ux, -uy, junctions);
 }
 
 // Gravel (earth) carried out onto the asphalt, where the loose road of piece k, leaving (x, y) along (gx, gy), meets one there.
-fn spill(b: &mut Batch, ctx: &Ctx, pal: &Pal, hn: &[f32; 121], ox: f64, oy: f64, k: usize, x: f64, y: f64, gx: f64, gy: f64) {
+fn spill(b: &mut Batch, ctx: &Ctx, pal: &Pal, hn: &[f32; 121], ox: f64, oy: f64, k: usize, x: f64, y: f64, gx: f64, gy: f64, junctions: &Vec<(f64, f64, f64)>) {
     let p = ctx.opieces[k];
     for m in 0..ctx.onodes.len() {
         let n = ctx.onodes[m];
@@ -903,7 +903,8 @@ fn spill(b: &mut Batch, ctx: &Ctx, pal: &Pal, hn: &[f32; 121], ox: f64, oy: f64,
         let at = start(b);
         b.mat = MAT_STREET;
         road_slope(b, hn, &mut none, &poly, LIFT_O_ASPHALT + 0.3, 0.0, 0.0, 0.0, 0.0, surface_colour(pal, p.road), false);
-        data_road(b, at, ox, oy, &Run::new(x, y, gx, gy, hw), &Vec::new());
+        // (the same junctions as the road beneath, so that its wheel tracks are as worn and no edge of this shows in them)
+        data_road(b, at, ox, oy, &Run::new(x, y, gx, gy, hw), junctions);
         if whole(b) {
             let code = if p.road == GRAVEL { CODE_SPILL_GRAVEL } else { CODE_SPILL_EARTH };
             for i in at.0..b.positions.len() {
