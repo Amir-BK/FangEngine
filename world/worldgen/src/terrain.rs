@@ -601,12 +601,24 @@ impl Ctx {
             return g;
         }
         let level = weighted / sum;
-        let road = ((self.road_near(x, y) - ROAD_HALF - HOUSE_ROAD) / HOUSE_ROAD_RISE).max(0.0).min(1.0);
+        let road = ((self.road_to_edge(x, y) - ROAD_HALF - HOUSE_ROAD) / HOUSE_ROAD_RISE).max(0.0).min(1.0);
         let s = (1.0 - pads.min(1.0)) * cover.min(1.0) * road;
         if s >= 1.0 {
             return level;
         }
         g + s * (level - self.free(x, y))
+    }
+
+    // road_near, but right up to the chunk's far border: there road_near answers with the node before the last (close enough for
+    // colours), and two chunks would give a house's bank two heights at the nodes they share.
+    fn road_to_edge(&self, x: f64, y: f64) -> f64 {
+        let a = clampi((x / NODE).floor() as i32 - self.cx * 10, 0, 9);
+        let b = clampi((y / NODE).floor() as i32 - self.cy * 10, 0, 9);
+        let u = (x / NODE - ((self.cx * 10 + a) as f64)).max(0.0).min(1.0);
+        let v = (y / NODE - ((self.cy * 10 + b) as f64)).max(0.0).min(1.0);
+        let at = (b * 11 + a) as usize;
+        let n = &self.road_nodes;
+        (n[at] * (1.0 - u) + n[at + 1] * u) * (1.0 - v) + (n[at + 11] * (1.0 - u) + n[at + 12] * u) * v
     }
 
     // legacyGround: the free field with the lot pads blended in (pads weigh 1 on the pad and 0 at the end of their bank), and the sum

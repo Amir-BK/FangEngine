@@ -19,6 +19,7 @@ use worldlib::game::Game;
 use worldlib::housewalk::{self, HouseWalk, PlanSlot, GROUND_UP};
 use worldlib::shapes::SCALE;
 use worldlib::town::{self, house_centre, placed_spec};
+use worldlib::townprops;
 use worldlib::world::World;
 
 use crate::houses::{boxes, built, edit, find, tile};
@@ -30,6 +31,7 @@ use crate::Tally;
 const REACH: f64 = 1500.0; // a chunk keeps the box of a house whose owner's place is this near (town.rs: HOUSE_REACH)
 const FULL: f64 = ROAD_HALF + 140.0; // from here on a road leaves a placed house's ground alone
 const ON_IT: f64 = HOUSE_ROUND * 1.42 + HOUSE_BANK; // and a house's ground ends this far from its footprint (farthest off a corner)
+const BOXED: f64 = 45.0 * 1.42; // how far a house's box keeps bushes off, farthest off a corner
 
 fn line_of(size: usize, x: f64, y: f64, turn: f64, more: &str) -> String {
     format!("place house {} {} {} turn {}{}\n", edits::SIZES[size], x, y, turn, more)
@@ -347,6 +349,143 @@ fn level(t: &mut Tally, w: &mut World, look: &Look) {
         top = top.max(surf(&c.hn, px - (cx as f64) * 1000.0, py - (cy as f64) * 1000.0) - got);
     }
     t.check(under < 1.0e-6 && top < GROUND_UP, &format!("under it the ground is level, and the mesh of 100 rises {:.1} above that at most, below the floor", top));
+}
+
+// Where a chunk's border crosses a house's bank on the rise from a road, both chunks say the same height at every node they share.
+// Found on a mountain-layer world, where there is slope beside roads.
+fn seam_by_road(t: &mut Tally, w: &mut World) {
+    w.set_edits(Edits::none());
+    let seed = w.seed;
+    for k in 0..6000 {
+        // a house a little west of a border between two chunks
+        let cx: i32 = (k % 60) - 30;
+        let cy: i32 = (k / 60) - 50;
+        let border = ((cx + 1) as f64) * 1000.0;
+        let x = border - 320.0;
+        let y = (cy as f64) * 1000.0 + 500.0;
+        let b = Ctx::new(&seed, &mut w.cache, cx + 1, cy);
+        // a node of the border on the road's rise, where the road is nearer or farther than a node to the west
+        let mut row = -1;
+        for q in 3..8 {
+            let py = (cy as f64) * 1000.0 + (q as f64) * 100.0;
+            let here = b.road_near(border, py);
+            let ramp = |d: f64| ((d - ROAD_HALF - 40.0) / 100.0).max(0.0).min(1.0);
+            let a = Ctx::new(&seed, &mut w.cache, cx, cy);
+            if (ramp(here) - ramp(a.road_near(border - 100.0, py))).abs() > 0.3 && (a.seed_ground(x, y) - a.seed_ground(border, py)).abs() > 8.0 {
+                row = q;
+                break;
+            }
+        }
+        if row < 0 {
+            continue;
+        }
+        edit(w, &line_of(1, x, y, 0.0, ""));
+        let a = Ctx::new(&seed, &mut w.cache, cx, cy);
+        let b = Ctx::new(&seed, &mut w.cache, cx + 1, cy);
+        let (mut differ_by, mut raised) = (0.0f64, 0);
+        for q in 0..11 {
+            let py = (cy as f64) * 1000.0 + (q as f64) * 100.0;
+            differ_by = differ_by.max((a.ground(border, py) - b.ground(border, py)).abs());
+            raised += (a.ground(border, py) != a.seed_ground(border, py)) as usize;
+        }
+        if raised == 0 {
+            w.set_edits(Edits::none());
+            continue;
+        }
+        t.check(differ_by == 0.0, &format!("at {} {}, a border through its bank by a road: {} shared nodes moved, the two chunks {:.3} apart", x.round(), y.round(), raised, differ_by));
+        return;
+    }
+    t.check(false, "a border through a house's bank by a road");
+}
+
+// Steep ground on a mountain-layer world, where the tree line goes by height and slope: a bank changes both, and what stands there is
+// still judged by the seed's mesh, so nothing beyond the walls' reach comes or goes.
+fn on_slopes(t: &mut Tally, w: &mut World) {
+    let seed = w.seed;
+    let mut chunks = Chunks::new();
+    let (mut spots, mut things, mut moved, mut same) = (0, 0, 0, true);
+    for k in 0..40000 {
+        let x = (((k % 201) - 100) as f64) * 330.0 + 5000.0;
+        let y = (((k / 201) - 100) as f64) * 330.0 - 45000.0;
+        w.set_edits(Edits::none());
+        let ctx = Ctx::new(&seed, &mut w.cache, chunk_of(x), chunk_of(y));
+        if ctx.road_near(x, y) < FULL + 700.0 || ctx.water_dist(x, y) < 1500.0 || crowded(&ctx, x, y, 700.0) {
+            continue;
+        }
+        let (mut low, mut high) = (1.0e9f64, -1.0e9f64);
+        for n in 0..25 {
+            let g = ctx.seed_ground(x + ((n % 5) as f64 - 2.0) * 150.0, y + ((n / 5) as f64 - 2.0) * 120.0);
+            low = low.min(g);
+            high = high.max(g);
+        }
+        if high - low < 80.0 {
+            continue;
+        }
+        let line = line_of(2, x, y, 23.0, "");
+        let p = placing(&line);
+        let list = chunks.within(w, edits::ALL, x, y, 700.0);
+        let (_, a) = split(&list, &p, BOXED);
+        if a.len() < 5 {
+            continue;
+        }
+        edit(w, &line);
+        let after = chunks.within(w, edits::ALL, x, y, 700.0);
+        let (_, b) = split(&after, &p, BOXED);
+        same = same && a == b;
+        things += a.len();
+        for n in 0..a.len() {
+            let (tx, ty) = (f64::from_bits(a[n].1), f64::from_bits(a[n].2));
+            let c = Ctx::new(&seed, &mut w.cache, chunk_of(tx), chunk_of(ty));
+            moved += ((c.ground(tx, ty) - c.seed_ground(tx, ty)).abs() > 5.0) as usize;
+        }
+        spots += 1;
+        if spots == 8 {
+            break;
+        }
+    }
+    w.set_edits(Edits::none());
+    t.check(spots == 8 && same && moved > 20, &format!("at {} steep places with the mountain layer the {} things beyond the walls stay, {} of them on moved ground", spots, things, moved));
+}
+
+// A small house on a pole: the pole goes and every wire that ends at it, at whichever end of the wire it stands.
+fn on_a_pole(t: &mut Tally, w: &mut World) {
+    w.set_edits(Edits::none());
+    for cy in -6..7 {
+        for cx in -6..7 {
+            let list = things::props_of(w, cx, cy);
+            for i in 0..list.len() {
+                let wire = list[i];
+                if wire.kind != townprops::PROP_WIRE {
+                    continue;
+                }
+                let mut ok = true;
+                let mut gone = [0usize; 2];
+                for end in 0..2 {
+                    let far = if end == 0 { 0.0 } else { wire.len };
+                    let line = line_of(0, wire.x + wire.ux * far, wire.y + wire.uy * far, 0.0, "");
+                    let p = placing(&line);
+                    let taken = |x: f64, y: f64| p.from_footprint(x, y) <= edits::TAKEN_ROUND;
+                    let mut want = Vec::new();
+                    for n in 0..list.len() {
+                        let q = list[n];
+                        let goes = if q.kind == townprops::PROP_WIRE { taken(q.x, q.y) || taken(q.x + q.ux * q.len, q.y + q.uy * q.len) } else { taken(q.x, q.y) };
+                        if !goes {
+                            want.push((q.kind, q.x, q.y));
+                        } else if q.kind == townprops::PROP_WIRE && q.x == wire.x && q.y == wire.y && q.ux == wire.ux && q.uy == wire.uy {
+                            gone[end] += 1;
+                        }
+                    }
+                    edit(w, &line);
+                    let got: Vec<(u8, f64, f64)> = things::props_of(w, cx, cy).iter().map(|q| (q.kind, q.x, q.y)).collect();
+                    w.set_edits(Edits::none());
+                    ok = ok && got == want;
+                }
+                t.check(ok && gone[0] == 1 && gone[1] == 1, &format!("a house on a pole at either end of the wire from {} {} takes the pole, the wire and nothing beyond its walls' reach", wire.x.round(), wire.y.round()));
+                return;
+            }
+        }
+    }
+    t.check(false, "a wire in the town");
 }
 
 // A house put between a street and a neighbour: neither moves.
@@ -717,6 +856,15 @@ pub fn run(t: &mut Tally, baker: &FarBaker) {
     one(t, &mut w, &look, baker, "a medium one with a flat roof", &line_of(1, x, y, 312.0, " shape flat door right"));
     level(t, &mut w, &look);
     neighbours(t, &mut w);
+    let mut hills = things::world_for(0, false, true);
+    seam_by_road(t, &mut hills);
+    on_slopes(t, &mut hills);
+    on_a_pole(t, &mut w);
+    // and in a world with organic towns, whose lots and streets are kept apart from the grid's
+    let mut organic = things::world_for(0, true, false);
+    organic.set_edits(Edits::none());
+    let (x, y) = open_spot(&mut organic, 430.0, 270.0, 500.0, 500.0, 0);
+    one(t, &mut organic, &look, baker, "a medium one among organic towns", &line_of(1, x, y, 66.0, ""));
     in_its_place(t, &mut w);
     takes(t, &mut w, &look, baker);
     plans(t, &mut w);
