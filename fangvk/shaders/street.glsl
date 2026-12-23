@@ -218,7 +218,7 @@ vec3 sk_asphalt(vec2 p, float across, vec2 dir, float half_width, float wear, in
         col *= 1.0 - 0.26 * smoothstep(kind == SK_PAVED ? 0.58 : 0.66, 0.78, area) * sk_wander(p, 1.0, 0.09, 0.28, f);
     }
     float sealed = lk_noise(p + 71.0, 0.125);
-    if (sealed > (kind == SK_MAJOR ? 0.75 : 0.68)) {
+    if (sealed > 0.68 && kind != SK_MAJOR) {
         float tar = smoothstep(0.68, 0.76, sealed) * sk_wander(p + 40.0, 0.5, 0.05, 1.4, f);
         col = mix(col, vec3(0.050, 0.051, 0.055), 0.62 * tar);
         spec += 0.14 * tar;

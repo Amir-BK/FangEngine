@@ -50,7 +50,8 @@ plain look keeps its flat colours.
 - No drains, manholes or gutter outside the towns.
 - Shoulders, gravel and earth have no colour of the ground: `look.frag` writes only some of a pixel's samples (`sk_mask`), so the real
   ground shows. Roads throw no shadows (`shadow.vert`), so what shows is lit as ground. On a bridge's deck nothing is left out.
-- Gravel and earth lie just under asphalt. Where they join it (also at a town's gate) a thinning scatter of them lies on top.
+- Gravel and earth lie just under asphalt. Where they join it (also at a town's gate) they are carried onto it:
+  gravel as an uneven tongue of the road and thrown stones, a track as mud off its two ruts.
 - At a town's gate the road takes the street's width over 220 units (gravel and earth over 140), both are mitred, and the pavement
   grows from nothing over 110. A wide street inside the town comes to the next piece's width over 150. Only with `Seed::laid()`.
 - Far off (`farroads.rs`, `laid_colour`) each kind has one colour, what the near surface averages to; a track's strip is narrower.
