@@ -1044,7 +1044,7 @@ impl Game {
             let ox = self.ch.x;
             let oy = self.ch.y;
             // standing in a house that has no rooms yet (walk-in houses): held until they are built
-            let held = self.world.shut_in(self.ch.x, self.ch.y);
+            let held = self.world.shut_in(self.ch.x, self.ch.y, self.ch.z);
             if held {
                 self.ch.speed = 0.0;
                 dir = None;

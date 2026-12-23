@@ -292,6 +292,9 @@ fn look(game: &mut Game, chunks: &mut Chunks, kind: Option<u8>, eye: [f64; 3], d
             if let Some(j) = game.world.get(c.cx, c.cy) {
                 let open = &game.world.slots[j].open;
                 for k in 0..open.len() {
+                    if open[k].spec.civic == crate::sites::SHED {
+                        continue; // itself a thing to aim at
+                    }
                     let f = open[k].sight(eye, end);
                     if f < 1.0 {
                         house = house.min(f * reach);

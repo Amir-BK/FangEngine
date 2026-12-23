@@ -14,13 +14,14 @@ use worldlib::chunk::build_with;
 use worldlib::doors::DoorAt;
 use worldlib::game::Game;
 use worldlib::housewalk::{self, HouseWalk};
+use worldlib::sites::CONTROL;
 use worldlib::survive::EventKind;
 use worldlib::town::HouseSpec;
 
 use crate::harness::{frame, input, new_game, seen, survival, survival_mut, Check};
 
 // Frames in which no zombie is about and nothing hurts.
-fn quiet(g: &mut Game, keys: u64, frames: u32) {
+pub fn quiet(g: &mut Game, keys: u64, frames: u32) {
     for _n in 0..frames {
         survival_mut(g).foes.list.clear();
         survival_mut(g).needs = Needs::new();
@@ -28,12 +29,12 @@ fn quiet(g: &mut Game, keys: u64, frames: u32) {
     }
 }
 
-fn house(g: &Game, at: DoorAt) -> &HouseWalk {
+pub fn house(g: &Game, at: DoorAt) -> &HouseWalk {
     &g.world.slots[at.slot].open[at.house]
 }
 
 // The front door of a house that has its rooms now.
-fn front(g: &Game, spec: &HouseSpec) -> Option<DoorAt> {
+pub fn front(g: &Game, spec: &HouseSpec) -> Option<DoorAt> {
     for i in 0..g.world.slots.len() {
         for k in 0..g.world.slots[i].open.len() {
             let h = &g.world.slots[i].open[k];
@@ -51,7 +52,7 @@ fn front(g: &Game, spec: &HouseSpec) -> Option<DoorAt> {
 }
 
 // Sets the figure before a front door, `out` from the wall, facing the house.
-fn stand(g: &mut Game, spec: &HouseSpec, out: f64) {
+pub fn stand(g: &mut Game, spec: &HouseSpec, out: f64) {
     let (x, y) = housewalk::to_world(spec, spec.door(), spec.front_b + out);
     let yaw = atan2(spec.fx as f32, spec.fy as f32);
     g.ch.place(x, y, yaw);
@@ -60,7 +61,7 @@ fn stand(g: &mut Game, spec: &HouseSpec, out: f64) {
     quiet(g, 0, 2);
 }
 
-fn prompt(g: &Game) -> String {
+pub fn prompt(g: &Game) -> String {
     match survival(g).use_prompt() {
         Some(s) => s,
         None => String::new(),
@@ -68,11 +69,11 @@ fn prompt(g: &Game) -> String {
 }
 
 // How far before the wall (above 0) or behind it the figure is.
-fn before(g: &Game, spec: &HouseSpec) -> f64 {
+pub fn before(g: &Game, spec: &HouseSpec) -> f64 {
     housewalk::to_local(spec, g.ch.x, g.ch.y).1 - spec.front_b
 }
 
-fn seen_through(g: &Game, spec: &HouseSpec) -> bool {
+pub fn seen_through(g: &Game, spec: &HouseSpec) -> bool {
     let z = spec.base + housewalk::GROUND_UP + 40.0;
     let p = housewalk::to_world(spec, spec.door(), spec.front_b + 30.0);
     let q = housewalk::to_world(spec, spec.door(), spec.front_b - 30.0);
@@ -81,7 +82,7 @@ fn seen_through(g: &Game, spec: &HouseSpec) -> bool {
 }
 
 // What the triangles of the door's colour before a house's front wall cover: from, to along the wall; bottom, top.
-fn door_box(b: &Batch, ox: f64, oy: f64, spec: &HouseSpec, col: fang::color::Color) -> [f64; 4] {
+pub fn door_box(b: &Batch, ox: f64, oy: f64, spec: &HouseSpec, col: fang::color::Color) -> [f64; 4] {
     let mut out: [f64; 4] = [1.0e9, -1.0e9, 1.0e9, -1.0e9];
     for t in 0..b.colors.len() {
         let mut near = b.colors[t].r == col.r && b.colors[t].g == col.g && b.colors[t].b == col.b;
@@ -115,6 +116,9 @@ fn compare(g: &mut Game, tally: &mut (u32, u32, u32), open: bool) {
         for k in 0..g.world.slots[i].open.len() {
             let h = &g.world.slots[i].open[k];
             let spec = h.spec;
+            if spec.civic >= CONTROL {
+                continue; // sites.rs here
+            }
             tally.0 += 1;
             for n in 0..h.cuts.len() {
                 let c = h.cuts[n];
