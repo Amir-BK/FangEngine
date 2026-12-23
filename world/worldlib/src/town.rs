@@ -1256,6 +1256,11 @@ pub fn strip(x1: f64, y1: f64, x2: f64, y2: f64, hw: f64, ox: f64, oy: f64) -> V
     vec![(x1 + nx - ox, y1 + ny - oy), (x2 + nx - ox, y2 + ny - oy), (x2 - nx - ox, y2 - ny - oy), (x1 - nx - ox, y1 - ny - oy)]
 }
 
+// One channel of worn paint: most of the paint, the rest the asphalt under it.
+fn worn(paint: u8, under: u8) -> u8 {
+    (((paint as u32) * 7 + (under as u32) * 3) / 10) as u8
+}
+
 // The streets, joints, centre dashes and gate stubs of the organic towns near a chunk. Layers: the kerb band (the street widened by
 // 25 each side) at lift 3, the asphalt at lift 5, the dashes at lift 7; everything of a layer has one colour and one lift, so where
 // pieces overlap (bends, junctions) the overlap is in one plane in one colour and shows nothing.
@@ -1267,7 +1272,8 @@ pub fn add_organic_roads(b: &mut Batch, ctx: &Ctx, pal: &Pal, hn: &[f32; 121], l
     let junctions = if pal.rich { street::organic_junctions(ctx, x_lo, y_lo) } else { Vec::new() };
     for k in 0..ctx.opieces.len() {
         let p = ctx.opieces[k];
-        let m = p.hw + band_of(p.road) + 5.0 + if pal.rich { street::VERGE_W_ORG } else { 0.0 };
+        // (a road outside the towns may flare to a wider street at a gate)
+        let m = p.hw + band_of(p.road) + 5.0 + if pal.rich { street::VERGE_W_ORG } else { 0.0 } + if p.road == STREET { 0.0 } else { 90.0 };
         if p.x1.min(p.x2) - m >= x_hi || p.x1.max(p.x2) + m < x_lo || p.y1.min(p.y2) - m >= y_hi || p.y1.max(p.y2) + m < y_lo {
             continue;
         }
@@ -1306,7 +1312,9 @@ pub fn add_organic_roads(b: &mut Batch, ctx: &Ctx, pal: &Pal, hn: &[f32; 121], l
                 }
                 let at = street::start(b);
                 b.mat = MAT_PAINT;
-                road_poly(b, hn, lifts, &strip(p.x1 + ux * t0, p.y1 + uy * t0, p.x1 + ux * t1, p.y1 + uy * t1, 5.0, x_lo, y_lo), LIFT_O_DASH, pal.dash, false);
+                // (a country road's paint is old: paler into its asphalt)
+                let paint = if p.road == PAVED { Color::rgb(worn(pal.dash.r, pal.asphalt.r), worn(pal.dash.g, pal.asphalt.g), worn(pal.dash.b, pal.asphalt.b)) } else { pal.dash };
+                road_poly(b, hn, lifts, &strip(p.x1 + ux * t0, p.y1 + uy * t0, p.x1 + ux * t1, p.y1 + uy * t1, 5.0, x_lo, y_lo), LIFT_O_DASH, paint, false);
                 if pal.rich {
                     street::keep(b, at);
                 }

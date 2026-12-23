@@ -46,6 +46,27 @@ cars and obstacles treat a road as they treat a street. Far roads, far forest, f
 
 (33.33 units are a metre.) `along` is the distance along the road at the piece's start, for patterns that carry on from piece to piece.
 
+## Surfaces
+
+How each kind looks in the richer look (`street.rs` lays it and says what the corners carry; `street.glsl` and `look.frag` draw it). The
+plain look keeps its flat colours.
+
+| Kind | Surface | Edge |
+|---|---|---|
+| MAJOR | clean dark asphalt, faint wheel tracks, dashes, a white line along each side that stops at junctions | compact gravel shoulder |
+| PAVED | faded brownish asphalt with patches and cracks, worn dashes | broken into the gravel shoulder |
+| GRAVEL | two pale compacted wheel tracks, loose darker stones between and beside them | ragged, with stray stones and tufts |
+| TRACK | two bare earth ruts, wet in places, grass between and beside them | ragged patches |
+
+- No drains, manholes or gutter outside the towns.
+- Shoulders, gravel and earth have no colour of the ground: `look.frag` writes only some of a pixel's samples (`sk_mask`), so the real
+  ground shows. Roads throw no shadows (`shadow.vert`), so what shows is lit as ground. On a bridge's deck nothing is left out.
+- Gravel and earth lie just under asphalt. Where they join it (also at a town's gate) they are carried onto it:
+  gravel as an uneven tongue of the road and thrown stones, a track as mud off its two ruts.
+- At a town's gate the road takes the street's width over 220 units (gravel and earth over 140), both are mitred, and the pavement
+  grows from nothing over 110. A wide street inside the town comes to the next piece's width over 150. Only with `Seed::laid()`.
+- Far off (`farroads.rs`, `laid_colour`) each kind has one colour, what the near surface averages to; a track's strip is narrower.
+
 ## Checked
 
 `roadcheck plan SEED out.png` measures and draws it: no town cut off, no crossing without a junction, no piece in a lake, no road that ends in nothing.
