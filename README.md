@@ -514,10 +514,12 @@ stand along the streets of the towns, grid and organic. Walk up to one, press `F
   behind is still there; the text is the same from the `rustc`, Rattle and Rattle -O3 builds.
 - **Controls:** `F` near a car gets in (the plane keeps `F` when it is nearer); up/down or `W`/`S`
   drive and brake, then reverse; left/right or `A`/`D` steer; Space is the handbrake; the mouse looks
-  around; `F` gets out once slower than 9 km/h. Top speed is 65 km/h.
+  around; `F` gets out once slower than 9 km/h.
+- **Each kind drives its own way** (`cardrive::Tune`). A sedan (hatchbacks and estates too) reaches 70 km/h and is
+  quick on the wheel. A pickup (vans too) pulls away harder but tops out at 58 km/h, turns wider and needs longer to brake.
 - **Police cars** stand at the kerb before the police stations, one or two to each, wherever there are public
-  buildings (survival, or `FANG_CIVIC=1`). They reach 90 km/h and pull away harder; they steer and brake as
-  the others do.
+  buildings (survival, or `FANG_CIVIC=1`). They reach 90 km/h, pull away hardest of all, and steer and brake
+  as the car of the original game.
 - **Not there:** damage, fuel and the other vehicles of the original. Zombies can still reach a driver, and the driven car
   does them no harm. Cars are kept and drawn within 7 chunks (210 m) of the camera.
 

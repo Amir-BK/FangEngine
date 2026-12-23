@@ -92,9 +92,15 @@ fn rules_of(style: u8) -> &'static Rules {
     if style == PICKUP { &drivetrain::PICKUP } else { &drivetrain::CAR }
 }
 
-// How fast a style of car goes.
+// How a style of car goes, stops and turns.
 pub fn tune_of(style: u8) -> &'static Tune {
-    if style == POLICE { &cardrive::POLICE } else { &cardrive::CIVIL }
+    if style == POLICE {
+        &cardrive::POLICE
+    } else if style == PICKUP {
+        &cardrive::PICKUP
+    } else {
+        &cardrive::SEDAN
+    }
 }
 
 // The car the player is in.

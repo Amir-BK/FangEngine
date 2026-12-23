@@ -25,15 +25,25 @@ pub const STEER_IN: f64 = 2.5;
 pub const STEER_OUT: f64 = 5.0;
 pub const HIGH_SPEED_GRIP: f64 = 0.45;
 
-// What one car has more of than another. The brakes, the steering and the grip at a given speed are the same for all.
+// What differs from car to car. Coasting, reversing and the wheel's way back to the middle are the same for all.
 #[derive(Clone, Copy)]
 pub struct Tune {
     pub accel: f64,
     pub top: f64,
+    pub brake: f64,
+    pub turn: f64,  // radians a second at full lock
+    pub wheel: f64, // how fast the wheel goes out to lock, a second
+    pub fade: f64,  // the share of its turning a car has lost at MAX_SPEED and above
 }
 
-pub const CIVIL: Tune = Tune { accel: ACCEL, top: MAX_SPEED }; // the original's
-pub const POLICE: Tune = Tune { accel: 560.0, top: 830.0 }; // about 90 km/h
+// The original's car, which nobody drives any more: step_free.
+pub const ORIGINAL: Tune = Tune { accel: ACCEL, top: MAX_SPEED, brake: BRAKE, turn: STEER_RATE, wheel: STEER_IN, fade: HIGH_SPEED_GRIP };
+// 70 km/h, quick on the wheel, and it keeps more of its turning at speed
+pub const SEDAN: Tune = Tune { accel: 380.0, top: 648.0, brake: 700.0, turn: 2.35, wheel: 3.0, fade: 0.40 };
+// 58 km/h: it pulls away harder than the sedan, but turns wider, answers the wheel later and needs longer to stop
+pub const PICKUP: Tune = Tune { accel: 460.0, top: 540.0, brake: 600.0, turn: 1.95, wheel: 2.0, fade: 0.50 };
+// about 90 km/h, and otherwise the original's
+pub const POLICE: Tune = Tune { accel: 560.0, top: 830.0, brake: BRAKE, turn: STEER_RATE, wheel: STEER_IN, fade: HIGH_SPEED_GRIP };
 
 pub const HALF_LENGTH: f64 = 90.0;
 pub const HALF_WIDTH: f64 = 45.0;
@@ -75,17 +85,17 @@ fn sign(v: f64) -> f64 {
 
 // One step of the original's car with nothing in its way (stepCar up to its collision test). `throttle` and `steer` are -1 to 1.
 pub fn step_free(car: &CarState, throttle: f64, steer: f64, dt: f64) -> CarState {
-    step_tuned(car, &CIVIL, throttle, steer, dt)
+    step_tuned(car, &ORIGINAL, throttle, steer, dt)
 }
 
-// The same for a car with another engine.
+// The same for a car that goes, stops and turns in its own way.
 pub fn step_tuned(car: &CarState, tune: &Tune, throttle: f64, steer: f64, dt: f64) -> CarState {
     let t = throttle.min(1.0).max(-1.0);
     let st = steer.min(1.0).max(-1.0);
     let mut speed = car.speed;
     if t > 0.0 {
         if speed < 0.0 {
-            speed += BRAKE * dt;
+            speed += tune.brake * dt;
             if speed > 0.0 {
                 speed = 0.0;
             }
@@ -95,7 +105,7 @@ pub fn step_tuned(car: &CarState, tune: &Tune, throttle: f64, steer: f64, dt: f6
         speed = speed.min(tune.top.max(car.speed - COAST * dt));
     } else if t < 0.0 {
         if speed > 0.0 {
-            speed -= BRAKE * (-t) * dt;
+            speed -= tune.brake * (-t) * dt;
             if speed < 0.0 {
                 speed = 0.0;
             }
@@ -119,11 +129,11 @@ pub fn step_tuned(car: &CarState, tune: &Tune, throttle: f64, steer: f64, dt: f6
     }
     // the wheel eases towards the input (faster back to the middle than out to lock), and grip falls off with speed
     let mut wheel = car.steer;
-    let rate = if st == 0.0 || (wheel != 0.0 && sign(st) != sign(wheel)) { STEER_OUT } else { STEER_IN };
+    let rate = if st == 0.0 || (wheel != 0.0 && sign(st) != sign(wheel)) { STEER_OUT } else { tune.wheel };
     wheel += (-rate * dt).max((rate * dt).min(st - wheel));
-    let grip = 1.0 - HIGH_SPEED_GRIP * (speed.abs() / MAX_SPEED).min(1.0);
+    let grip = 1.0 - tune.fade * (speed.abs() / MAX_SPEED).min(1.0);
     let turn = (speed / STEER_SPEED).min(1.0).max(-1.0) * grip;
-    let angle = car.angle - wheel * STEER_RATE * turn * dt;
+    let angle = car.angle - wheel * tune.turn * turn * dt;
     let c = js_cos(angle);
     let s = js_sin(angle);
     CarState { x: car.x + c * speed * dt, y: car.y + s * speed * dt, angle: angle, speed: speed, steer: wheel }
@@ -247,9 +257,9 @@ pub fn drive(car: &CarState, tune: &Tune, throttle: f64, steer: f64, handbrake: 
         if handbrake {
             t = 0.0;
             if c.speed > 0.0 {
-                c.speed = (c.speed - BRAKE * h).max(0.0);
+                c.speed = (c.speed - tune.brake * h).max(0.0);
             } else {
-                c.speed = (c.speed + BRAKE * h).min(0.0);
+                c.speed = (c.speed + tune.brake * h).min(0.0);
             }
         }
         c = step_car(&c, tune, t, steer, h, world, plane, scratch);

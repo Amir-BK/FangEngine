@@ -160,7 +160,7 @@ text. `hear.sh play motor pickup drive`, `... 3000@1` for steady revs and load, 
 - **Cost:** 0.2% of a core for A, 0.7% for B (rustc build, 3000 rpm, 20 s rendered).
 - **What no number here says is whether either sounds good.**
 
-Found on the way, for step 3: the car reaches its top speed 1.4 s after the pedal goes down, so its four gears go by in about a third of a second each.
+Found on the way, for step 3: the car reaches its top speed 1.4 s after the pedal goes down (now 1.7 s in a sedan, 1.2 s in a pickup), so its four gears go by in about a third of a second each.
 The sound follows, but it can only be hurried. A softer sound needs a slower car or fewer gears.
 
 The survival design's "Sound of the world" still plans the old `synth.rs`; it should use patches instead.

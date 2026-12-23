@@ -28,7 +28,7 @@ const SKY: Color = Color { r: 66, g: 128, b: 200 };
 const EARTH: Color = Color { r: 128, g: 90, b: 52 };
 const FACE_COVER: f32 = 0.66;
 
-const KMH_TOP: f32 = 70.0; // the car's dial (it reaches about 65), but a faster car's goes on to the ten above its top speed
+const KMH_TOP: f32 = 70.0; // the car's dial (a sedan reaches it), but a faster car's goes on to the ten above its top speed
 const IDLE_RPM: f32 = 800.0;
 const AIR_TOP: f32 = 320.0; // the airspeed dial, km/h
 const LEVEL_TOP: f32 = 240.0; // about the model's greatest speed in level flight (flightcheck's check d): the green arc ends here
