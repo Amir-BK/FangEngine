@@ -44,6 +44,7 @@ things up in its docs instead of guessing.
 | Frame times in flight | `bash tools/wsl.sh tools/flight-timing.sh NAME` | 1 min, queued |
 | Windows exe | `bash tools/wsl.sh tools/build-vk-win.sh` | 1 min |
 | Browser build | `bash tools/wsl.sh tools/build-web.sh` | 20 s |
+| Browser launcher, menu, modes, kept files | `node tools/check-web-menu.mjs` (hidden) | 1 min |
 | Browser pictures against native | `node tools/check-web.mjs`, after both builds; `node tools/web-play.mjs NAME` plays the real page, hidden | 40 s |
 | The whole check matrix | `bash tools/check-all.sh` (`--quick`: without the proofs) | 4 min (3 min) |
 

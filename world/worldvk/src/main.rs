@@ -1329,6 +1329,12 @@ fn run_shell(mut shell: Shell) {
     while shell.step() {}
 }
 
+// A page has no desktop to quit to: there quitting leads to the launcher.
+#[cfg(target_arch = "wasm32")]
+const QUIT_ENDS: bool = false;
+#[cfg(not(target_arch = "wasm32"))]
+const QUIT_ENDS: bool = true;
+
 // The launcher's screen rests between its frames; a browser paces them itself, and its thread cannot sleep.
 #[cfg(target_arch = "wasm32")]
 fn launcher_nap() {}
@@ -2016,18 +2022,22 @@ impl Shell {
             self.settings.fullscreen = false;
         }
         self.was_full = full;
+        let ends = QUIT_ENDS || !self.interactive;
         let mut launch = false;
         match &mut self.stage {
             Stage::Nothing => return false,
             Stage::Launcher(step) => match step(&mut self.window, &mut self.settings) {
                 None => return true,
-                Some(false) => return false,
+                Some(false) => return !ends,
                 Some(true) => launch = true,
             },
             Stage::Session(step) => match step(&mut self.window, &mut self.settings) {
                 None => return true,
-                Some(SessionOutcome::Quit) => return false,
-                Some(SessionOutcome::ReturnToLauncher) => {}
+                Some(outcome) => {
+                    if outcome == SessionOutcome::Quit && ends {
+                        return false;
+                    }
+                }
             },
         }
         if launch {
