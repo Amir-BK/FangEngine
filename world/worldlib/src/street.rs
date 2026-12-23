@@ -22,8 +22,9 @@
 //   MAT_VERGE   the shoulder of an asphalt road: as a verge, normal y the road's kind; x stays 0 on a bridge's deck
 // Gravel and earth leave the ground beside and between them to be seen (look.frag leaves samples out), so they need no colour of it.
 //
-// Where a road of the island comes to a town (a gate) it takes the street's width over TAPER, the two are mitred, and the pavement
-// grows from nothing over NOSE; a wide street in the town comes to the next piece's width over STEP_OVER.
+// Where a road of the island comes to a town (a gate) it takes the street's width over TAPER (gravel and earth over FLARE), the
+// two are mitred, and the pavement grows from nothing over NOSE; a wide street in the town comes to the next piece's width over
+// STEP_OVER.
 
 use fang::batch::{Batch, MAT_KERB, MAT_PAINT, MAT_STREET, MAT_VERGE};
 use fang::color::Color;
@@ -62,6 +63,7 @@ const TAPER: f64 = 220.0; // a road comes to the street's width over this far be
 const NOSE: f64 = 110.0; // and the pavement comes to its full width over this far after it
 const STEP_OVER: f64 = 150.0; // a wide street in a town comes to the narrower one's width over this far
 const SPILL: f64 = 100.0; // how far gravel is carried onto asphalt
+const FLARE: f64 = 140.0; // a loose road widens to the street's width over this far before a town's gate
 
 const WEAR_RAMP: f64 = 90.0; // the wear comes and goes over this far before a junction
 const FAR: f64 = 127.0; // a corner's edge that is no road
@@ -793,32 +795,64 @@ fn loose_piece(b: &mut Batch, ctx: &Ctx, pal: &Pal, hn: &[f32; 121], ox: f64, oy
     }
     let lim = len * 0.5;
     let lift = ((k % 4) as f64) * 0.015 + if p.road == GRAVEL { LIFT_GRAVEL } else { LIFT_EARTH };
-    let core = p.hw - LOOSE_EDGE;
-    let out = p.hw + band_of(p.road);
-    let fall = (lift - VERGE_FOOT) / (out - core);
+    let band = band_of(p.road);
     let run = Run::new(p.x1, p.y1, ux, uy, p.hw);
     let mut none: Vec<u8> = Vec::new();
-    for strip in 0..3 {
-        // the middle, then the two sides
-        let s = if strip == 2 { -1.0 } else { 1.0 };
-        let inner = if strip == 0 { -core } else { core * s };
-        let outer = if strip == 0 { core } else { out * s };
-        let mut poly: Vec<(f64, f64)> = Vec::new();
-        for c in 0..4 {
-            let o = if c < 2 { outer } else { inner };
-            let t = if c == 0 || c == 3 { slide(m0, ux, uy, o, lim) } else { len + slide(m1, ux, uy, o, lim) };
-            poly.push((p.x1 + ux * t + nx * o - ox, p.y1 + uy * t + ny * o - oy));
+    // into a town's gate it widens to the street's width, so that no corner of the asphalt is left standing beside it
+    let mouth = match gate_near(ctx, p.x1, p.y1, p.x2, p.y2, FLARE) {
+        Some(n) => if n.hwb > p.hw + 1.0 { Some(n) } else { None },
+        None => None,
+    };
+    let cuts = match mouth {
+        Some(n) => gate_cuts(&n, p.x1, p.y1, p.x2, p.y2, len, FLARE),
+        None => vec![0.0, len],
+    };
+    let width = |t: f64| match mouth {
+        Some(n) => p.hw + (n.hwb - p.hw) * (1.0 - from_gate(&n, p.x1 + ux * t, p.y1 + uy * t) / FLARE).max(0.0),
+        None => p.hw,
+    };
+    for c in 1..cuts.len() {
+        let t0 = cuts[c - 1];
+        let t1 = cuts[c];
+        let run_t = t1 - t0;
+        if run_t < 0.5 {
+            continue;
         }
-        let slope = if strip == 0 { 0.0 } else { -fall * s };
-        let at = start(b);
-        b.mat = MAT_STREET;
-        road_slope(b, hn, &mut none, &poly, lift, nx * slope, ny * slope, p.x1 + nx * inner - ox, p.y1 + ny * inner - oy, surface_colour(pal, p.road), false);
-        data_road(b, at, ox, oy, &run, junctions);
-        if whole(b) {
-            for i in at.0..b.positions.len() {
-                let q = b.positions[i];
-                let deck = on_deck(ctx, (q.x as f64) * 100.0, (q.z as f64) * 100.0);
-                b.smooth_normals[i] = Vec3::new(part(p.hw), code_part(p.road), deck as f32);
+        let h0 = width(t0);
+        let h1 = width(t1);
+        let from = if t0 <= 0.0 { m0 } else { None };
+        let to = if t1 >= len { m1 } else { None };
+        for strip in 0..3 {
+            // the middle, then the two sides
+            let s = if strip == 2 { -1.0 } else { 1.0 };
+            let mut poly: Vec<(f64, f64)> = Vec::new();
+            for q in 0..4 {
+                let h = if q == 0 || q == 3 { h0 } else { h1 };
+                let inner = if strip == 0 { -(h - LOOSE_EDGE) } else { (h - LOOSE_EDGE) * s };
+                let outer = if strip == 0 { h - LOOSE_EDGE } else { (h + band) * s };
+                let o = if q < 2 { outer } else { inner };
+                let t = if q == 0 || q == 3 { t0 + slide(from, ux, uy, o, lim) } else { t1 + slide(to, ux, uy, o, lim) };
+                poly.push((p.x1 + ux * t + nx * o - ox, p.y1 + uy * t + ny * o - oy));
+            }
+            // a side falls straight across from its inner edge, which leans where the road widens
+            let lean = h1 - h0;
+            let long = (run_t * run_t + lean * lean).sqrt();
+            let mx = (nx * s * run_t - ux * lean) / long;
+            let my = (ny * s * run_t - uy * lean) / long;
+            let fall = if strip == 0 { 0.0 } else { (lift - VERGE_FOOT) / ((LOOSE_EDGE + band) * run_t / long) };
+            let edge = (h0 - LOOSE_EDGE) * s;
+            let at = start(b);
+            b.mat = MAT_STREET;
+            road_slope(b, hn, &mut none, &poly, lift, -mx * fall, -my * fall, p.x1 + ux * t0 + nx * edge - ox, p.y1 + uy * t0 + ny * edge - oy, surface_colour(pal, p.road), false);
+            data_road(b, at, ox, oy, &run, junctions);
+            if whole(b) {
+                for i in at.0..b.positions.len() {
+                    let (x, y) = at_of(b, i, ox, oy);
+                    let along = (((x - p.x1) * ux + (y - p.y1) * uy - t0) / run_t).max(0.0).min(1.0);
+                    let q = b.positions[i];
+                    let deck = on_deck(ctx, (q.x as f64) * 100.0, (q.z as f64) * 100.0);
+                    b.smooth_normals[i] = Vec3::new(part(h0 + lean * along), code_part(p.road), deck as f32);
+                }
             }
         }
     }
@@ -855,23 +889,27 @@ fn spill(b: &mut Batch, ctx: &Ctx, pal: &Pal, hn: &[f32; 121], ox: f64, oy: f64,
         }
         let near = reach - SPILL;
         let far = reach + 14.0;
+        // (at a town's gate the loose road has come to the street's width)
+        let hw = if n.gate { p.hw.max(n.hwb) } else { p.hw };
+        // (wider than the road, so that the ragged side of what is spilt ends it and not the polygon's; `across` reaches 196)
+        let side = hw + (190.0 - hw).min(35.0).max(0.0);
         let poly = vec![
-            (x + gx * near - gy * (p.hw - 25.0) - ox, y + gy * near + gx * (p.hw - 25.0) - oy),
-            (x + gx * far - gy * p.hw - ox, y + gy * far + gx * p.hw - oy),
-            (x + gx * far + gy * p.hw - ox, y + gy * far - gx * p.hw - oy),
-            (x + gx * near + gy * (p.hw - 25.0) - ox, y + gy * near - gx * (p.hw - 25.0) - oy),
+            (x + gx * near - gy * side - ox, y + gy * near + gx * side - oy),
+            (x + gx * far - gy * side - ox, y + gy * far + gx * side - oy),
+            (x + gx * far + gy * side - ox, y + gy * far - gx * side - oy),
+            (x + gx * near + gy * side - ox, y + gy * near - gx * side - oy),
         ];
         let mut none: Vec<u8> = Vec::new();
         let at = start(b);
         b.mat = MAT_STREET;
         road_slope(b, hn, &mut none, &poly, LIFT_O_ASPHALT + 0.3, 0.0, 0.0, 0.0, 0.0, surface_colour(pal, p.road), false);
-        data_road(b, at, ox, oy, &Run::new(x, y, gx, gy, p.hw), &Vec::new());
+        data_road(b, at, ox, oy, &Run::new(x, y, gx, gy, hw), &Vec::new());
         if whole(b) {
             let code = if p.road == GRAVEL { CODE_SPILL_GRAVEL } else { CODE_SPILL_EARTH };
             for i in at.0..b.positions.len() {
                 let (qx, qy) = at_of(b, i, ox, oy);
                 let amount = (((qx - x) * gx + (qy - y) * gy - near) / SPILL).max(0.0).min(1.0);
-                b.smooth_normals[i] = Vec3::new(part(p.hw), code_part(code), amount as f32);
+                b.smooth_normals[i] = Vec3::new(part(hw), code_part(code), amount as f32);
             }
         }
         return;
