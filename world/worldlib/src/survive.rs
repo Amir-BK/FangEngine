@@ -374,6 +374,7 @@ impl Survival {
         self.foes_step(&s, world, ch, boom);
         self.knock_doors(world);
         self.door = None;
+        self.loot_keep(world, dt);
         if !self.dead {
             if on_foot {
                 if !swimming {

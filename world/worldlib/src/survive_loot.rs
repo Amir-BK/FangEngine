@@ -928,6 +928,12 @@ impl Survival {
         }
     }
 
+    // The things and fronts of the houses round the player, every step: a hollow cupboard shows its fronts from a car or the air too.
+    pub fn loot_keep(&mut self, world: &World, dt: f64) {
+        self.keep_houses(world);
+        self.swing_fronts(world, dt);
+    }
+
     // Fronts on their way open or shut.
     fn swing_fronts(&mut self, world: &World, dt: f64) {
         let loot = &mut self.loot;
@@ -1340,8 +1346,6 @@ impl Survival {
             self.loot.started = true;
             self.start_things(world);
         }
-        self.keep_houses(world);
-        self.swing_fronts(world, s.dt);
         self.loot.target = None;
         if self.loot.container.is_some() {
             // the window shuts when its source is out of reach; E takes all, or shuts an empty one

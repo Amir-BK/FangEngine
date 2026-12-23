@@ -5,7 +5,7 @@
 // tools/golden/survival-loot.mjs.
 
 use std::time::Instant;
-use fang::host::{KEY_BRAKE, KEY_E, KEY_I, KEY_UP};
+use fang::host::{KEY_BRAKE, KEY_E, KEY_F, KEY_I, KEY_RESTART, KEY_UP};
 use fang::math::{atan2, cos, sin, PI};
 use fang::rng::Rng;
 use survival::foe;
@@ -647,10 +647,44 @@ fn fronts_work(c: &mut Check) {
     let heard = survival(&g).foes.noises.iter().any(|n| n.radius == loot::NOISE_RADIUS * loot::SNEAK_NOISE);
     c.line(at && heard, "sneaking, opening it is heard half as far");
 
-    let mut new = new_game();
-    quiet(&mut new, 0, 600);
-    things_of(&mut new, &spec);
-    c.line(swing_of(&new, &spec, t.piece) == Some(0.0), "in a new life it is shut");
+    // in a car the fronts are kept too: forgotten and laid out again from the driver's seat
+    if g.cars.is_none() {
+        g.enable_cars();
+    }
+    let there = g.teleport_car();
+    quiet(&mut g, 0, 5);
+    quiet(&mut g, KEY_F, 1);
+    quiet(&mut g, 0, 30);
+    survival_mut(&mut g).loot.houses.clear();
+    quiet(&mut g, 0, 300);
+    let near = open_specs(&g);
+    let (mut houses, mut bare) = (0, 0);
+    for s in near.iter() {
+        let at = match housewalk::find_plan(&g.world.plans, s) {
+            Some(p) if g.world.plans[p].ready() => p,
+            _ => continue,
+        };
+        if (s.lcx - g.ch.x).abs() > 900.0 || (s.lcy - g.ch.y).abs() > 900.0 {
+            continue;
+        }
+        let want = g.world.plans[at].pieces.iter().filter(|p| opens(p.kind) && p.state != REMOVED && p.floor < s.storeys as usize).count();
+        houses += 1;
+        bare += (survival(&g).openings_in(s).map_or(0, |l| l.len()) != want) as u32;
+    }
+    c.line(there && g.driving() && houses > 0 && bare == 0, "from a car every open house about has its fronts");
+
+    // death and a new life: the piece left open is shut
+    g.teleport(home.0, home.1, 0.0);
+    quiet(&mut g, 0, 900);
+    things_of(&mut g, &spec);
+    let open = swing_of(&g, &spec, t.piece) == Some(1.0);
+    survival_mut(&mut g).dead = true;
+    frame(&mut g, &input(KEY_RESTART, 0));
+    quiet(&mut g, 0, 30);
+    g.teleport(home.0, home.1, 0.0);
+    quiet(&mut g, 0, 900);
+    things_of(&mut g, &spec);
+    c.line(open && !survival(&g).dead && swing_of(&g, &spec, t.piece) == Some(0.0), "after death, in the new life, it is shut");
 }
 
 // The same house, after others in another order, and its things taken in either order.
@@ -1088,6 +1122,7 @@ fn census(c: &mut Check) {
     let mut lost = 0;
     let mut things: Vec<Thing> = Vec::new();
     let (mut openable, mut empty) = (0u32, 0u32);
+    let mut laying = 0.0;
     for h in 0..specs.len() {
         let s = specs[h];
         let mut slot = PlanSlot::new(&g.world.seed, &s, 0, 0);
@@ -1124,7 +1159,9 @@ fn census(c: &mut Check) {
         doors.worked = true;
         let mut walk = HouseWalk::new(&ctx, &s, &slot.plan, s.base - 10.0, g.world.pal.rich, &doors);
         walk.add_pieces(&slot.pieces);
+        let start = Instant::now();
         lay_house(house, &walk, &slot.plan, &slot.pieces, &sizes, &mut things);
+        laying += start.elapsed().as_secs_f64() * 1000.0;
         let mut want = [0i32; item::COUNT];
         for floor in 0..(s.storeys as usize) {
             for room in 0..slot.plan.floors[floor].rooms.len() {
@@ -1190,6 +1227,7 @@ fn census(c: &mut Check) {
     c.line(faults.on_furniture * 2 > faults.things, "more than half of them lie on furniture");
     let open = faults.things - faults.inside;
     c.line(open * 100 >= faults.things * 55 && open * 100 <= faults.things * 78, "about two in three lie in the open, the rest behind a front");
+    println!("      laying out one house takes {:.3} ms", laying / n);
     println!("      {} pieces that open, {} with nothing behind their fronts", openable, empty);
     c.line(openable > 0 && empty * 2 > openable, "most cupboards are empty");
     c.line(faults.hanging == 0, &format!("nothing hangs in the air ({})", faults.hanging));
