@@ -3,7 +3,7 @@
 `FANG_HOUSES=1` (both renderers, off by default, and then every frame, obstacle and text is as before): every house of the towns, of one,
 two or three storeys, can be walked into, with rooms, doors, windows and stairs.
 
-Two pieces that meet at `examples/worldgen/src/houseplan.rs` (the format, already there):
+Two pieces that meet at `world/worldgen/src/houseplan.rs` (the format, already there):
 
 ## 1. The planner (worldgen, pure)
 
@@ -12,7 +12,7 @@ stairs.js, stairs-reach.js; the walls and windows of `planTemplate` (plan-walls.
 order, so a golden comparison with the JavaScript is exact: whole plans, every seed, no tolerance. Then `house_plan(...)` turns the result
 into `HousePlan`. No furniture yet.
 
-Built (`examples/worldgen/src/house*.rs`, `houseplanner.rs` has `house_plan`; `tools/check-houses.sh` checks it): the golden text of 600 plans
+Built (`world/worldgen/src/house*.rs`, `houseplanner.rs` has `house_plan`; `tools/check-houses.sh` checks it): the golden text of 600 plans
 (bungalow 2 x 2, bungalow 3 x 2, family 3 x 2, seeds 0..199) is byte-identical to the JavaScript's, and 4800 converted plans pass the
 eight properties of `housecheck`. Differences from the JavaScript: door swings and double doors are not ported (the plan text has no
 flags for them); the reachability test for stairs is brute force over the walls, not the game's grid search (the stairs match on the golden seeds, nothing more is claimed); the WFC has no propagation
@@ -50,7 +50,7 @@ The switch is `FANG_HOUSES=1` (`Game::enable_houses`). With it off no chunk, obs
 **Files.** `worldlib/src/housewalk.rs` stretches a plan over the footprint into walls, holes, floors, stairs, rails, doorsteps and door leaves, and
 answers what walkers and the camera ask. `interior.rs` draws the same lists. `town.rs` draws an open house in place of the closed one (same walls,
 plinth, roof, chimney, porch), `chunk.rs` and `world.rs` hold the third chunk variant, the plans and the queries. The plans are `worldgen::houseplanner::house_plan`'s,
-asked for in one place (`housewalk::make_plan`): 0.4 ms each on average, 2.4 ms at worst (rustc). `examples/walkcheck` and `tools/check-walk.sh` check it.
+asked for in one place (`housewalk::make_plan`): 0.4 ms each on average, 2.4 ms at worst (rustc). `world/walkcheck` and `tools/check-walk.sh` check it.
 
 **As the design says:** which houses open, the footprint, wall thicknesses, door widening, floors 18 above the base and 90 apart, stairs, steps
 outside, plans by the lot's seed, interiors only near (3 chunks, kept to 5), at most one plan a frame, mesh and walls made together.

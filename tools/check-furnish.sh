@@ -1,5 +1,5 @@
 #!/bin/bash
-# Checks the furniture placer over 1000 seeds of each kind of house at three sizes (examples/furnishcheck), built with rustc; about 80 s.
+# Checks the furniture placer over 1000 seeds of each kind of house at three sizes (world/furnishcheck), built with rustc; about 80 s.
 # Usage (Linux; from Git Bash through tools/wsl.sh): bash tools/check-furnish.sh [--no-build] [SEEDS]
 #   The twelve kinds and sizes do not depend on each other: JOBS of them (default 6) run at a time. Texts: build/furnish/KIND-SIZE.txt.
 [ "$1" = "--help" ] && { sed -n '2,4p' "$0"; exit 0; }

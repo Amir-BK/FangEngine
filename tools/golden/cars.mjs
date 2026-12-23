@@ -1,4 +1,4 @@
-// cars.mjs - checks the Rust/Rattle port of the cars (examples/worldlib/src/{carmodel,cardrive}.rs) against the ORIGINAL JavaScript of
+// cars.mjs - checks the Rust/Rattle port of the cars (world/worldlib/src/{carmodel,cardrive}.rs) against the ORIGINAL JavaScript of
 // the game, number for number: the undamaged boxes and wheels of the sedan, the pickup and the police car (carParts) and a scripted
 // 20 s drive with nothing in the way (stepCar, 1200 steps of 1/60 s).
 //

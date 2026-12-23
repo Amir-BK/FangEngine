@@ -2,7 +2,7 @@
 // and the pictures. Pure functions of RGBA frames (Buffers of width * height * 4 bytes); no files are read, only PNGs encoded.
 import { deflateSync, crc32 } from 'node:zlib';
 
-export const RANGE_END = 800; // renderer units, as in examples/worldvk/src/main.rs: the distance at which the FANG_VK_RANGE fog is complete
+export const RANGE_END = 800; // renderer units, as in world/worldvk/src/main.rs: the distance at which the FANG_VK_RANGE fog is complete
 export const UNIT_M = 3;      // metres in a renderer unit (100 game units of 3 cm)
 // Which chunks are compared (from..to, in chunks from the camera's chunk) and within which both pictures draw the same thing (near), so
 // that any difference there is a fault of the tool. The view is a square (Chebyshev distance); the detail radius is a disc (Euclidean).

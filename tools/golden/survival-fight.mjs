@@ -1,4 +1,4 @@
-// survival-fight.mjs - checks the Rust weapon rules (examples/survival/src/weapon.rs) against the ORIGINAL JavaScript:
+// survival-fight.mjs - checks the Rust weapon rules (world/survival/src/weapon.rs) against the ORIGINAL JavaScript:
 // public/weapons.js (the table, pellet angles), recoil.js, vertical-aim.js (head band), stamina.js (swing cost), sim/weapons.js
 // (stepBullet: which zombie a bullet meets, head or body, what it does, how far it pushes), public/enemy-types.js (the vest).
 //

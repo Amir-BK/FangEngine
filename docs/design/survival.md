@@ -18,7 +18,7 @@ zombies, kill them, live through one night's pack, then die and start again. And
 
 - **Switch.** `FANG_SURVIVAL=1` in both binaries (`game.enable_survival()`). Off (the default) every frame and every text is byte for byte as before: no random draw of existing code may move. It turns
   on houses and cars by itself. The onslaught (O) stays as it is and is off limits while survival is on.
-- **Two layers.** *Rules* are in a new crate `examples/survival` (crate name `survival`; depends on `fang` for `rng` only; no world, no drawing, no floats where an integer will do): items, bag, needs, weapons,
+- **Two layers.** *Rules* are in a new crate `world/survival` (crate name `survival`; depends on `fang` for `rng` only; no world, no drawing, no floats where an integer will do): items, bag, needs, weapons,
   loot tables, zombie kinds and senses as pure functions of plain values. *Glue* is `worldlib/src/survive.rs` and files beside it (`survive_*.rs`): it owns the state (`Survival`), asks the world questions and calls the rules. Drawing is in
   `worldvk`. So the rules can be compared with the original (`tools/golden/survival.mjs`) and are covered by the automatic proof.
 - **Exact or fresh.** Tables and pure rules (weapons, foods, needs, kinds, senses, skills, recipes) are exact ports, compared value by value with the JavaScript by the golden script; a difference on purpose is written down
@@ -31,7 +31,7 @@ zombies, kill them, live through one night's pack, then die and start again. And
   "can I reach that" all use it. It is tested against the walls the walker collides with.
 - **Aim.** Along the camera: the ray through the middle of the frame, from the figure's chest to what that ray first meets. Left button attacks, right button aims (closer camera, steadier). ZombieGame's flat aim cone becomes a cone round this ray; its ranges and spreads stay.
 - **Events.** `Survival::events: Vec<Event>` is cleared at the start of a step and filled during it (`Event { kind, x, y, z, amount }`: shot, swing, hit, hurt, zombie noticed, zombie died, door, search done, picked up, night falls, dawn, died ...). The screen, sound and checks read it; nothing else reaches into the rules for them.
-- **Text for checks.** `Survival::report(&self) -> String`, one line: time, health, food, water, stamina, weapon, rounds, zombies awake/alive, kills, place. `examples/survivalcheck` plays scripts through `Game` and prints it.
+- **Text for checks.** `Survival::report(&self) -> String`, one line: time, health, food, water, stamina, weapon, rounds, zombies awake/alive, kills, place. `world/survivalcheck` plays scripts through `Game` and prints it.
 
 ### Keys, survival on foot only (in the car and the plane the keys are as now)
 
@@ -51,7 +51,7 @@ Free-fly, seed change, G, O and T do nothing in survival (the console has `fly`,
 
 Owns every shared file. A small game that runs end to end, with each rule in its simplest form behind the call that a later slice fills in:
 
-- the crate `survival` and `examples/survivalcheck`, in the tables of `build-rustc.sh`, `build-vk-rustc.sh`, `build-vk-win.sh`, `build-vk.sh`, `build.sh` and `prove.sh`;
+- the crate `survival` and `world/survivalcheck`, in the tables of `build-rustc.sh`, `build-vk-rustc.sh`, `build-vk-win.sh`, `build-vk.sh`, `build.sh` and `prove.sh`;
 - the keys, the clock, `sight_blocked`, `Figure` and `prepare_figures`, `Event`, `report`;
 - `Survival` in worldlib with `step(&mut self, input, world, cars, flight, ch, boom)`; the hooks in `game.rs`, `main.rs` (both), `screen.rs` and `console.rs`;
 - a stub file per slice with its types and signatures fixed and documented: `needs.rs`, `item.rs`, `bag.rs`, `weapon.rs`, `foe.rs`, `senses.rs`, `loot.rs`, `night.rs` in the crate; `survive_foes.rs`, `survive_fight.rs`, `survive_loot.rs`, `survive_night.rs` in worldlib; `survhud.rs`, `held.rs` in worldvk;
@@ -92,7 +92,7 @@ The rules of [round3.md](round3.md) hold (dialect, only our own work, no visible
 ## As built: wave 0
 
 The frame is in: `FANG_SURVIVAL=1` in `world` and `worldvk` puts the player on foot where the camera is (the start, or `FANG_VK_START`), with ten walkers in front who come one after another and bite;
-fists kill them; health, death, Enter for a new life. `examples/survivalcheck` checks the wiring (`bash tools/wsl.sh EXAMPLES=survivalcheck tools/build-rustc.sh`, then run `build/survivalcheck-rustc` in the WSL distro), one file per slice: a slice adds its checks to its own.
+fists kill them; health, death, Enter for a new life. `world/survivalcheck` checks the wiring (`bash tools/wsl.sh EXAMPLES=survivalcheck tools/build-rustc.sh`, then run `build/survivalcheck-rustc` in the WSL distro), one file per slice: a slice adds its checks to its own.
 It checks that the parts are connected, not the balance: ten walkers beat a player who only stands and swings (stamina gives out after eight blows).
 
 ### How it is put together
@@ -155,7 +155,7 @@ Not in wave 0: senses (the walkers just know where the player is), searching cup
 
 ## As built: needs and bag
 
-`needs.rs`, `item.rs`, `bag.rs` (crate `survival`) and `examples/survivalcheck/src/needs.rs`; the comparison is `tools/golden/survival-needs.mjs`, run as `node tools/golden/survival-needs.mjs -- <survivalcheck command>` (the printer is `survivalcheck golden-needs`; `main` runs only the printer then). It imports ZombieGame's modules (`--root`, default `D:/Repositories/ZombieGame`, read only) and calls the originals: `tickSurvival`, `tickStatuses`, `tickRegen`, `spendStamina`, `regenStamina`, `consumeItem`, `addToInventory`, `moveItem`, `dropItem`, `spendAmmo`, `resolveFood`, `applyStatus`. What the script writes itself is only the composition of one step (the order of `sim/players.js` and the stamina part of `predictStep`), a stand-in for `damagePlayer` (`hp = max(0, hp - amount)`, `lastHurtAt = now`), the hotbar's `press` and the swing's cost test.
+`needs.rs`, `item.rs`, `bag.rs` (crate `survival`) and `world/survivalcheck/src/needs.rs`; the comparison is `tools/golden/survival-needs.mjs`, run as `node tools/golden/survival-needs.mjs -- <survivalcheck command>` (the printer is `survivalcheck golden-needs`; `main` runs only the printer then). It imports ZombieGame's modules (`--root`, default `D:/Repositories/ZombieGame`, read only) and calls the originals: `tickSurvival`, `tickStatuses`, `tickRegen`, `spendStamina`, `regenStamina`, `consumeItem`, `addToInventory`, `moveItem`, `dropItem`, `spendAmmo`, `resolveFood`, `applyStatus`. What the script writes itself is only the composition of one step (the order of `sim/players.js` and the stamina part of `predictStep`), a stand-in for `damagePlayer` (`hp = max(0, hp - amount)`, `lastHurtAt = now`), the hotbar's `press` and the swing's cost test.
 
 **Result** (`node tools/golden/survival-needs.mjs -- ...`, PASS): the constants (19), all 27 items of the first playable (the pistol has no original row), the food weights of the three contexts (1000 rolls each), and 2000 seeded sequences of 100 operations each (ticks with changing exertion and dt from 16 ms to 15 s, blows, bleeds, eating and drinking, adding, moving, dropping, spending ammunition, hotbar keys, swings). 6,209,235 numbers, all bit-identical. The sequences reach every event: starve 697, bleed 8270, regen 200, winded 2866, refused 11962, merge 105, swap 1862, ate 1048, drank 110, healed 346, death 1894, ammunition 634, drop 1508, add 9094, a hotbar key that did not help 189. The script fails if one of them is zero.
 
@@ -306,7 +306,7 @@ Checks: `bash tools/wsl.sh EXAMPLES=survivalcheck tools/build-rustc.sh`, run `bu
 
 ## As built: dashboards
 
-`examples/worldvk/src/dash.rs`, drawn by `screen.rs` in place of the speed (and height) numbers, only with the look on. Dark see-through dials in the two bottom corners, sized by the frame's height; the middle of the view stays free in the chase and cockpit
+`world/worldvk/src/dash.rs`, drawn by `screen.rs` in place of the speed (and height) numbers, only with the look on. Dark see-through dials in the two bottom corners, sized by the frame's height; the middle of the view stays free in the chase and cockpit
 cameras. `FANG_VK_DASH=0` brings the numbers back; the look off, or `FANG_VK_DASH=0`, gives the same pictures byte for byte as before. Tab's text and the STALL, parking brake and CRASHED words are as they were.
 
 - **Car:** speedometer to 70 km/h (the car reaches 65) with needle and number; rev gauge with a made-up gear (R, N, 1 to 4, changed up at 14, 28 and 45 km/h) and revs from speed and pedal; lamps for the handbrake and the head lamps (lit when `daylight.rs` has its lamps on,
