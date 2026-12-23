@@ -2,15 +2,17 @@
 // and pictures of them. Headless, with rustc only: `bash tools/wsl.sh EXAMPLES=eztreecheck tools/build-rustc.sh`, then run
 // build/eztreecheck-rustc [DIR] in WSL. With DIR it also writes, as PPM, a side view of every variant (DIR/SPECIES-N.ppm) and a contact
 // sheet (DIR/sheet.ppm): the variants across, and downwards every blade, then 1/4, 1/16 and 1/64 of them, enlarged as the game will.
-// The blades are decoded here from the mesh alone, as the shader will decode them.
+// The blades are decoded here from the mesh alone, as the shader will decode them, and the needle blades are drawn at half their width, as
+// the game draws them. It prints the outline and shade of every species as measured, ready to paste into eztree.rs as FAR and FAR_SHADE.
 
 use fang::batch::{MAT_BARK, MAT_LEAF};
 use fang::math::{atan2, Vec3, PI};
-use worldlib::eztree::{self, TreeMesh, Vert, BARKS, BROAD, CROWN_BASE, CROWN_R, LEAF_REACH, SPECIES, TRUNK_R, VARIANTS};
+use worldlib::eztree::{self, TreeMesh, Vert, BARKS, BARK_REACH, BIRCH, CROWN_BASE, CROWN_R, FAR, FAR_SHADE, LEAF_REACH, PINE, RINGS};
+use worldlib::eztree::{SPECIES, SPRUCE, TRUNK_R, VARIANTS};
 
-const NAMES: [&str; SPECIES] = ["pine", "broad"];
+const NAMES: [&str; SPECIES] = ["pine", "oak", "spruce", "birch", "alder", "aspen"];
 const BARK_MAX: [usize; BARKS] = [6000, 1200, 60];
-const BLADES: [(usize, usize); SPECIES] = [(7000, 9000), (6000, 8000)];
+const BLADES: [(usize, usize); SPECIES] = [(5000, 7000), (6000, 9000), (7000, 9000), (5000, 7000), (6000, 9000), (5000, 7000)];
 
 struct Checks {
     names: Vec<String>,
@@ -102,6 +104,115 @@ struct Facts {
     cover: [f32; 3],
 }
 
+// A branch of the bark as read back from the mesh: where its axis begins and ends, and whether it goes before the next coarser bark.
+struct Limb {
+    from: Vec3,
+    to: Vec3,
+    goes: bool,
+}
+
+// Where the branch's axis is at a vertex: the vertex is at axis + normal * radius, and color[3] tells the radius.
+fn axis(v: &Vert) -> Vec3 {
+    let code = (v.color[3] & 127) as f32 / 127.0;
+    v.pos - v.normal * (code * code * BARK_REACH)
+}
+
+fn same_pos(a: &Vert, b: &Vert) -> bool {
+    a.pos.x.to_bits() == b.pos.x.to_bits() && a.pos.y.to_bits() == b.pos.y.to_bits() && a.pos.z.to_bits() == b.pos.z.to_bits()
+}
+
+// The tubes of a bark, one a branch. A tube is rings of quads (six vertices, a b c a c d): the first ring closes where a quad's b is the
+// first quad's a, and the tube goes on while the next ring's first quad starts where this one's ended. Also: every ring's vertices agree
+// on one axis, and a branch has one `goes`.
+fn limbs(b: &[Vert], on_axis: &mut bool, whole: &mut bool) -> Vec<Limb> {
+    let quads = b.len() / 6;
+    let mut out = Vec::new();
+    let mut start = 0;
+    while start < quads {
+        let mut sides = 1;
+        while start + sides < quads && !same_pos(&b[(start + sides - 1) * 6 + 1], &b[start * 6]) {
+            sides += 1;
+        }
+        let mut rings = 1;
+        while start + sides * (rings + 1) <= quads && same_pos(&b[(start + sides * rings) * 6], &b[(start + sides * (rings - 1)) * 6 + 5]) {
+            rings += 1;
+        }
+        let end = (start + sides * rings).min(quads);
+        let goes = b[start * 6].color[3] >= 128;
+        for r in 0..rings {
+            let q = start + r * sides;
+            // the lower ring's a and the upper ring's d, all round
+            for corner in [0usize, 5] {
+                let first = axis(&b[q * 6 + corner]);
+                for s in 1..sides {
+                    if q + s < quads {
+                        *on_axis = *on_axis && (axis(&b[(q + s) * 6 + corner]) - first).length() < 0.0012;
+                    }
+                }
+            }
+        }
+        for i in start * 6..end * 6 {
+            *whole = *whole && (b[i].color[3] >= 128) == goes;
+        }
+        out.push(Limb { from: axis(&b[start * 6]), to: axis(&b[(start + sides * (rings - 1)) * 6 + 5]), goes: goes });
+        start = end;
+    }
+    out
+}
+
+// The branches that stay (goes 0) are exactly those of the next coarser bark.
+fn consistent(fine: &Vec<Limb>, coarse: &Vec<Limb>) -> bool {
+    let near = |a: &Limb, b: &Limb| (a.from - b.from).length() < 0.0016 && (a.to - b.to).length() < 0.0016;
+    let mut ok = true;
+    let mut stay = 0;
+    for a in fine.iter() {
+        let mut found = false;
+        for b in coarse.iter() {
+            found = found || near(a, b);
+        }
+        ok = ok && found != a.goes;
+        if !a.goes {
+            stay += 1;
+        }
+    }
+    ok && stay == coarse.len()
+}
+
+// The colour factors of the bark: what each species promises.
+fn bark_colours(b: &[Vert], species: usize) -> bool {
+    let mut ok = true;
+    let mut dark = false;
+    let mut light = false;
+    let mut thin = false;
+    for v in b.iter() {
+        let (r, g, bl) = (v.color[0], v.color[1], v.color[2]);
+        if species == PINE {
+            // warm or grey: below the trunk's bright part the red is taken down the most
+            ok = ok && r <= g && g <= bl && r >= 90 && bl <= 200;
+            dark = dark || (v.pos.y < 0.30 && r < 130);
+            light = light || (v.pos.y > 0.47 && r == 200 && g == 200 && bl == 200);
+        } else {
+            ok = ok && r == g && g == bl;
+            if species == BIRCH {
+                dark = dark || (v.pos.y < 0.049 && r <= 70);
+                light = light || (v.pos.y > 0.07 && v.pos.y < 0.6 && r >= 190);
+                thin = thin || (v.pos.y > 0.3 && r <= 75);
+                ok = ok && (v.pos.y >= 0.049 || r <= 75) && r >= 45 && r <= 200;
+            } else {
+                ok = ok && r >= 140 && r <= 215;
+            }
+        }
+    }
+    if species == PINE {
+        ok = ok && dark && light;
+    }
+    if species == BIRCH {
+        // the coarsest bark has no twigs to be thin
+        ok = ok && dark && light && (thin || b.len() <= 180);
+    }
+    ok
+}
+
 fn examine(c: &mut Checks, t: &TreeMesh, species: usize, who: &str) -> Facts {
     let base = CROWN_BASE[species] as f32;
     let crown = CROWN_R[species] as f32;
@@ -117,7 +228,7 @@ fn examine(c: &mut Checks, t: &TreeMesh, species: usize, who: &str) -> Facts {
         for v in b.iter() {
             ok = ok && finite(v.pos) && finite(v.normal);
             units = units && (v.normal.length() - 1.0).abs() < 0.001;
-            mat = mat && v.mat == MAT_BARK && v.color[0] == v.color[1] && v.color[1] == v.color[2];
+            mat = mat && v.mat == MAT_BARK;
             low = low.min(v.pos.y);
             top = top.max(v.pos.y);
         }
@@ -133,7 +244,8 @@ fn examine(c: &mut Checks, t: &TreeMesh, species: usize, who: &str) -> Facts {
         }
         c.check("values are finite", ok, who);
         c.check("normals are unit length", units, who);
-        c.check("bark is MAT_BARK with a grey colour", mat, who);
+        c.check("bark is MAT_BARK", mat, who);
+        c.check("bark colour factors are the species'", bark_colours(b, species), who);
         c.check("bark is wound outwards", wound, who);
         c.check("the trunk goes down to y = -0.03", (low + 0.03).abs() < 0.004, who);
         // the trunk's radius at breast height: the bark's nearest to the trunk's axis band there
@@ -160,10 +272,26 @@ fn examine(c: &mut Checks, t: &TreeMesh, species: usize, who: &str) -> Facts {
         c.check("trunk radius at breast height is TRUNK_R", (r / (TRUNK_R[species] as f32) - 1.0).abs() < slack, who);
     }
 
+    let mut on_axis = true;
+    let mut whole = true;
+    let fine = limbs(&t.bark[0], &mut on_axis, &mut whole);
+    let middle = limbs(&t.bark[1], &mut on_axis, &mut whole);
+    let coarse = limbs(&t.bark[2], &mut on_axis, &mut whole);
+    c.check("a ring is at axis + normal * the radius in color[3]", on_axis, who);
+    c.check("a branch goes wholly or not at all", whole, who);
+    c.check("goes: bark 0 against bark 1", consistent(&fine, &middle), who);
+    c.check("goes: bark 1 against bark 2", consistent(&middle, &coarse), who);
+    let mut last = true;
+    for a in coarse.iter() {
+        last = last && !a.goes;
+    }
+    c.check("goes: nothing goes from the coarsest bark", last, who);
+
     let l = &t.leaves;
     let blades = l.len() / 6;
     c.check("leaves are six vertices a blade", l.len() % 6 == 0, who);
-    c.check("blades: broadleaf 6000-8000, pine 7000-9000", blades >= BLADES[species].0 && blades <= BLADES[species].1, who);
+    let (fewest, most) = BLADES[species];
+    c.check("blades: pine, birch, aspen 5000-7000, oak, alder 6000-9000, spruce 7000-9000", blades >= fewest && blades <= most, who);
     let mut fin = true;
     let mut unit = true;
     let mut mat = true;
@@ -217,6 +345,90 @@ fn examine(c: &mut Checks, t: &TreeMesh, species: usize, who: &str) -> Facts {
     c.check("first 100 blades cover it (90%)", cover[1] > 0.90, who);
     c.check("first 300 blades cover it (98%)", cover[2] > 0.98, who);
     Facts { radius: radius, top: top, below: share, cover: cover }
+}
+
+// ---------------------------------------------------------------- the far stand-in
+
+// The outline and shade at the rings' heights of FAR, on the average of the species' variants: for the blades between the middles to the
+// neighbouring rings, the radius that holds 85% of their middles, and the mean shade of those in its outer half.
+fn measure(trees: &[TreeMesh], species: usize) -> ([f32; RINGS], [f32; RINGS]) {
+    let mut radius = [0.0f32; RINGS];
+    let mut shade = [0.0f32; RINGS];
+    for ring in 0..RINGS {
+        let y = FAR[species][ring][0];
+        let lo = if ring == 0 { CROWN_BASE[species] as f32 } else { (FAR[species][ring - 1][0] + y) * 0.5 };
+        let hi = if ring + 1 == RINGS { (y + 1.0) * 0.5 } else { (FAR[species][ring + 1][0] + y) * 0.5 };
+        let mut shaded = 0; // variants with blades there, for the shade
+        for v in 0..VARIANTS {
+            let l = &trees[species * VARIANTS + v].leaves;
+            let mut far: Vec<u32> = Vec::new();
+            let mut at: Vec<(f32, u8)> = Vec::new();
+            for i in 0..l.len() / 6 {
+                let mut mid = Vec3::ZERO;
+                for k in 0..6 {
+                    mid = mid + offset(&l[i * 6 + k]) * (1.0 / 6.0);
+                }
+                let p = l[i * 6].pos + mid;
+                if p.y >= lo && p.y < hi {
+                    let d = (p.x * p.x + p.z * p.z).sqrt();
+                    far.push((d * 100000.0) as u32);
+                    at.push((d, l[i * 6].color[3]));
+                }
+            }
+            if far.is_empty() {
+                continue;
+            }
+            far.sort();
+            let r = (far[far.len() * 85 / 100] as f32) / 100000.0;
+            radius[ring] += r / (VARIANTS as f32);
+            let mut sum = 0.0;
+            let mut n = 0;
+            for k in 0..at.len() {
+                let (d, s) = at[k];
+                if d > r * 0.5 {
+                    sum += (s as f32) / 200.0;
+                    n += 1;
+                }
+            }
+            if n > 0 {
+                shade[ring] += sum / (n as f32);
+                shaded += 1;
+            }
+        }
+        shade[ring] /= shaded.max(1) as f32;
+    }
+    (radius, shade)
+}
+
+fn check_far(c: &mut Checks, trees: &[TreeMesh]) {
+    let mut radii = String::new();
+    let mut shades = String::new();
+    for s in 0..SPECIES {
+        let (radius, shade) = measure(trees, s);
+        let who = NAMES[s];
+        let mut rising = FAR[s][0][0] >= CROWN_BASE[s] as f32 && FAR[s][RINGS - 1][0] < 1.0;
+        let mut near = true;
+        let mut lit = true;
+        radii.push_str("    [");
+        shades.push_str("    [");
+        for i in 0..RINGS {
+            if i > 0 {
+                rising = rising && FAR[s][i][0] > FAR[s][i - 1][0];
+                radii.push_str(", ");
+                shades.push_str(", ");
+            }
+            near = near && (FAR[s][i][1] - radius[i]).abs() < 0.03;
+            lit = lit && (FAR_SHADE[s][i] - shade[i]).abs() < 0.06;
+            radii.push_str(&format!("[{:.2}, {:.3}]", FAR[s][i][0], radius[i]));
+            shades.push_str(&format!("{:.2}", shade[i]));
+        }
+        radii.push_str("],\n");
+        shades.push_str("],\n");
+        c.check("FAR: the rings rise from the crown's foot to under the top", rising, who);
+        c.check("FAR is within 0.03 of the measured outline", near, who);
+        c.check("FAR_SHADE is within 0.06 of the measured shade", lit, who);
+    }
+    println!("measured FAR:\n{}measured FAR_SHADE:\n{}", radii, shades);
 }
 
 // ---------------------------------------------------------------- pictures
@@ -296,12 +508,26 @@ fn lit(col: [f32; 3], light: f32) -> [u8; 3] {
     [(col[0] * light).min(255.0) as u8, (col[1] * light).min(255.0) as u8, (col[2] * light).min(255.0) as u8]
 }
 
+// The colours the game will give the trunks and the crowns.
+const BARK_RGB: [[f32; 3]; SPECIES] = [
+    [176.0, 112.0, 70.0], [104.0, 90.0, 74.0], [98.0, 78.0, 62.0],
+    [214.0, 210.0, 200.0], [84.0, 76.0, 66.0], [150.0, 152.0, 132.0],
+];
+const LEAF_RGB: [[f32; 3]; SPECIES] = [
+    [84.0, 112.0, 78.0], [98.0, 122.0, 62.0], [58.0, 86.0, 62.0],
+    [124.0, 146.0, 82.0], [70.0, 98.0, 58.0], [122.0, 140.0, 96.0],
+];
+
+// The width of a species' picture, in tree heights.
+fn wide(species: usize) -> f32 {
+    2.0 * (CROWN_R[species] as f32) + 0.12
+}
+
 // The tree from the side into a picture `high` pixels tall (supersampled twice), with the first `keep` share of its blades.
 fn view(t: &TreeMesh, species: usize, high: usize, keep: f32) -> Picture {
     let h = high * 2;
-    let wide = if species == BROAD { 0.88 } else { 0.70 };
     let scale = (h as f32) / 1.10;
-    let w = ((wide * scale) as usize) / 2 * 2;
+    let w = ((wide(species) * scale) as usize) / 2 * 2;
     let mut pic = Picture::new(w, h);
     let to = |p: Vec3| Vec3::new((w as f32) * 0.5 + p.x * scale, (1.055 - p.y) * scale, p.z);
     let sun = Vec3::new(-0.45, 0.70, 0.55).normalized();
@@ -319,26 +545,44 @@ fn view(t: &TreeMesh, species: usize, high: usize, keep: f32) -> Picture {
     while i + 2 < bark.len() {
         let n = (bark[i].normal + bark[i + 1].normal + bark[i + 2].normal).normalized();
         if n.z > -0.3 {
-            let light = (0.40 + 0.75 * n.dot(sun).max(0.0)) * (bark[i].color[0] as f32) / 200.0;
-            pic.triangle([to(bark[i].pos), to(bark[i + 1].pos), to(bark[i + 2].pos)], lit([112.0, 82.0, 58.0], light));
+            let light = 0.40 + 0.75 * n.dot(sun).max(0.0);
+            let c = bark[i].color;
+            let base = BARK_RGB[species];
+            let col = [base[0] * (c[0] as f32) / 200.0, base[1] * (c[1] as f32) / 200.0, base[2] * (c[2] as f32) / 200.0];
+            pic.triangle([to(bark[i].pos), to(bark[i + 1].pos), to(bark[i + 2].pos)], lit(col, light));
         }
         i += 3;
     }
     let blades = t.leaves.len() / 6;
     let n = (((blades as f32) * keep) as usize).min(blades);
     let grown = (1.0 / keep.max(0.0001)).sqrt().min(4.0);
+    let needles = species == PINE || species == SPRUCE;
     for i in 0..n {
         let first = t.leaves[i * 6];
-        let light = (0.42 + 0.72 * first.normal.dot(sun).max(0.0)) * (first.color[3] as f32) / 200.0;
+        // some light through and between the leaves, as the game has it
+        let light = (0.55 + 0.62 * first.normal.dot(sun).max(0.0)) * (first.color[3] as f32) / 200.0;
         // a little of each blade's own, so that the single leaves show
         let tint = ((i % 7) as f32) * 3.0;
-        let base = if species == BROAD { [88.0 + tint, 140.0 + tint, 48.0] } else { [52.0 + tint, 108.0 + tint, 66.0] };
-        let col = lit(base, light);
+        let base = LEAF_RGB[species];
+        let col = lit([base[0] + tint, base[1] + tint, base[2]], light);
+        let mut tip = Vec3::ZERO;
+        for k in 0..6 {
+            let o = offset(&t.leaves[i * 6 + k]);
+            if o.length_sq() > tip.length_sq() {
+                tip = o;
+            }
+        }
+        let along = tip.normalized();
         for k in 0..2 {
             let mut p = [Vec3::ZERO; 3];
             for c in 0..3 {
                 let v = &t.leaves[i * 6 + k * 3 + c];
-                p[c] = to(v.pos + offset(v) * grown);
+                let mut o = offset(v);
+                if needles {
+                    let on = along * o.dot(along);
+                    o = on + (o - on) * 0.5;
+                }
+                p[c] = to(v.pos + o * grown);
             }
             pic.triangle(p, col);
         }
@@ -387,7 +631,8 @@ fn main() {
             );
         }
     }
-    c.check("all 8 are generated in under a second", took < 1.0, "all");
+    c.check("all shapes are generated in under a second", took < 1.0, "all");
+    check_far(&mut c, &trees);
     let mut failed = 0;
     for i in 0..c.names.len() {
         if c.bad[i].is_empty() {
@@ -411,8 +656,13 @@ fn main() {
             }
         }
         let cell_h = 300;
-        let widths = [(0.70 / 1.10 * cell_h as f32) as usize, (0.88 / 1.10 * cell_h as f32) as usize];
-        let mut sheet = Picture::new((widths[0] + widths[1]) * VARIANTS, cell_h * 4);
+        let mut widths = [0usize; SPECIES];
+        let mut across = 0;
+        for s in 0..SPECIES {
+            widths[s] = (wide(s) / 1.10 * cell_h as f32) as usize;
+            across += widths[s] * VARIANTS;
+        }
+        let mut sheet = Picture::new(across, cell_h * 4);
         let shares = [1.0f32, 0.25, 1.0 / 16.0, 1.0 / 64.0];
         for row in 0..4 {
             let mut left = 0;
