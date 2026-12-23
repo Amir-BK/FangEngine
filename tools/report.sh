@@ -331,7 +331,7 @@ cmd_shorten() {
 }
 
 cmd_clip() {
-  local fixed= to
+  local fixed= to fps
   [ $# -ge 1 ] || die "usage: clip WHAT [--before COMMIT] [--after COMMIT] [--frame N] [--seconds N]"
   command -v node > /dev/null || die "clip needs node"
   subject "$1"; shift; ARGS=("$@")
@@ -341,8 +341,9 @@ cmd_clip() {
   case " $* " in *" --after "*) ;; *) [ -n "$fixed" ] && ARGS+=(--after "$fixed") ;; esac
   feedback frames "$WORK/session" "$WORK/pictures" "${ARGS[@]}"
   [ $RC = 0 ] || exit $RC
+  fps=15; [ "$(ls "$ROOT/$WORK/pictures/before" | wc -l)" -gt 6 ] || fps=3   # a few moments, not a motion
   to=$D; [ -n "$N" ] || { to=$ROOT/build/feedback/$NAME.clip; mkdir -p "$to"; }
-  node "$(own "$ROOT/tools/feedback/clip.mjs")" "$(own "$ROOT/$WORK/pictures/before")" "$(own "$ROOT/$WORK/pictures/after")" "$(own "$to")" || exit 2
+  node "$(own "$ROOT/tools/feedback/clip.mjs")" "$(own "$ROOT/$WORK/pictures/before")" "$(own "$ROOT/$WORK/pictures/after")" "$(own "$to")" --fps "$fps" || exit 2
   say "sheet (before, after, what differs): $(own "$to/sheet.png")"
   say "clip (before left, after right): $(own "$to/clip.png")"
   exit 0

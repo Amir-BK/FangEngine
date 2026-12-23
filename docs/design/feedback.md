@@ -19,7 +19,7 @@ Three rules decide what is left open below:
 | 1 | Tape: record a windowed session of `worldvk`, play it again hidden, equal fingerprints | built, see "As built: step 1" |
 | 2 | Report key in the game (pointer, one line of text, screenshot, the frame log), `tools/report.sh` (list, show, replay) | built, see "As built: step 2" |
 | 3 | The same for rattlib programs; a failed `check` or `expect` files a report by itself; agents file trouble with the engine's API and pages | built, see "As built: step 3" |
-| 4 | Search the commits for the one that broke it, shorten a tape to what matters, a clip before and after the fix | |
+| 4 | Search the commits for the one that broke it, shorten a tape to what matters, a clip before and after the fix | built, see "As built: step 4" |
 
 ## What enters the game
 
@@ -219,7 +219,8 @@ played once more at the end, and lies beside the report as `short.txt` or `short
 
 `report.sh clip R3 [--before COMMIT] [--after COMMIT]` plays the last two seconds up to the report's frame on both builds (default: the report's, and the one that fixed it or this checkout's
 commit) and writes `sheet.png` for agents, who see one picture at a time (six moments: before, after, and what differs), and `clip.png` for people, both sides moving (an animated PNG; browsers play it).
-A build older than `FANG_VK_CAPTURE_LAST` can only give the last frame of a tape of the world.
+A build of the world older than `FANG_VK_CAPTURE_LAST` gives one
+picture a replay: then both sides show the same six moments.
 
 ## As built: step 1
 
@@ -272,3 +273,19 @@ A build older than `FANG_VK_CAPTURE_LAST` can only give the last frame of a tape
 - **Size:** about 28 bytes a frame.
 - **Limits.** Sounds that are playing go on while the form is open. A replay's picture has the program's own size, not the window's. The sound is not compared.
 - **Not shown:** a person at a visible window, hours of play, the cost of recording a frame, and a window's session recorded on Linux.
+
+## As built: step 4
+
+`tools/report.sh search`, `shorten` and `clip`, on `tools/feedback/`: `session.py` (programs of any commit, the question), `search.py`, `shorten.py` and `frames.py` run on Linux
+with Python's own library, `clip.mjs` joins the pictures with node. Checked by `tools/check-search.sh` (a made-up history with merges, a commit that does not build and one that
+kills the game) and `tools/check-clip.sh`.
+
+- **On this repository's own history** `search --changed` was asked since when a night on foot recorded in `1832edc` is another run: 8 builds and replays among 89 commits, and it was the merge that
+  brought the new trees. `clip` on the same tape shows the same: nothing differs but the trees.
+- **Time:** a build of the world 9 s, of a rattlib game 2 s, each once; a replay of the world 10 s, nearly all of it the start of its graphics; of a rattlib game well under a second.
+- **`shorten`** made 6 frames of 206 and 13 of 213 (two crashes typed into the console: the frames are the typing), each in the 4 minutes it takes at most by itself, and in the check 51 of 400 in a rattlib session, written as `right 50`, `right+space 1`.
+- **What a report says never reaches a shell**: the words go to Linux through a file, and are only compared.
+- **Limits.** A search goes back only to the commits that can play the session: tapes and sessions are from 23 December 2026. A merge of a branch older than that is named as a
+  whole. It takes for granted that a fault, once there, stays; one that came and went is found at one of its comings. A tape of the world made on another build can lead somewhere else, so
+  a question about a place (`--says`) may be answered *no* because the player never got there: `clip` shows whether they did.
+- **Not shown:** a report by a person taken through all three; a search for a crash in the graphics driver.

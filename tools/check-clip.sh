@@ -462,5 +462,15 @@ ok "speed: 45 pairs of 1280x720 finish in under 25 s ($ms ms)" $([ $rc = 0 ] && 
 want="clip frames=45 before=1280x720 after=1280x720 differs=10.0% first=45"
 ok "speed: the line is the one expected (10.0% of the last pair, first pair 45)" $([ "$line" = "$want" ]; echo $?)
 
+# the whole of `report.sh clip`: rattlib's roller as it was at first and as it is
+if command -v wsl > /dev/null && git cat-file -e d29cc5f 2> /dev/null; then
+  { echo "# session 1 program=roller size=640x360 commit=d29cc5f changed=no"; cat examples/roller/play.txt; } > "$D/roller run.txt"
+  bash tools/report.sh clip "$D/roller run.txt" --frame 150 > "$D/whole.out" 2>&1; rc=$?
+  O=build/feedback/roller_run.txt.clip
+  ok "report.sh clip: 30 frames of two builds of a rattlib program, joined" $([ $rc = 0 ] && grep -q '^clip frames=30 before=640x360 after=640x360 ' "$D/whole.out" && [ -s $O/sheet.png ] && [ -s $O/clip.png ]; echo $?)
+  bash tools/report.sh clip "$D/roller run.txt" --after d29cc5f > "$D/twice.out" 2>&1; rc=$?
+  ok "report.sh clip: the same program twice is refused" $([ $rc = 2 ] && grep -q 'the same program' "$D/twice.out"; echo $?)
+fi
+
 echo "clip check: $checks checks, $fails failed, $(( $(date +%s%3N) - START )) ms; outputs read back with Pillow"
 [ $fails = 0 ]

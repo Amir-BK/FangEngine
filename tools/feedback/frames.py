@@ -36,21 +36,35 @@ def script(session, program, frame, last, folder):
         return r.stdout
 
 
-def tape(path, program, frame, last, folder):
-    words = ["bash", os.path.join(s.ROOT, "tools", "tape.sh"), "play", path, "--clip", "%d,%d" % (last, STEP), folder] + (["--frame", str(frame)] if frame else [])
-    return subprocess.run(words, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=dict(os.environ, BIN=program), text=True, errors="replace").stdout
+def tape(path, program, frame, last, folder, moments):
+    words = ["bash", os.path.join(s.ROOT, "tools", "tape.sh"), "play", path, "--clip"]
+    env = dict(os.environ, BIN=program)
+
+    def one(clip, n):
+        return subprocess.run(words + [clip, folder, "--frame", str(n)], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=env, text=True, errors="replace").stdout
+
+    if not moments:
+        return one("%d,%d" % (last, STEP), frame)
+    with ThreadPoolExecutor(3) as pool:
+        return list(pool.map(lambda n: one("1,1", n), moments))[-1]
 
 
-def side(session, path, name, commit, frame, last, folder):
+def clips(commit):
+    """Does this build of the world know how to give its last frames in one replay?"""
+    text = s.git("show", commit + ":world/worldvk/src/tape.rs", check=False)
+    return text is not None and "fn in_last" in text
+
+
+def side(session, path, name, commit, frame, last, folder, moments):
     program, problem = s.program_at(commit, session.program)
     if problem:
         raise s.Stop("%s, %s: %s" % (name, s.told(commit), problem))
     os.makedirs(folder)
-    said = tape(path, program, frame, last, folder) if session.world else script(session, program, frame, last, folder)
+    said = tape(path, program, frame, last, folder, moments) if session.world else script(session, program, frame, last, folder)
     n = len(os.listdir(folder))
     if n == 0:
         raise s.Stop("%s, %s: no picture: %s" % (name, s.told(commit), s.why(said.split("\n"), 0)))
-    return "%-6s %s: %d pictures%s" % (name, s.told(commit), n, " (this build can only give the last frame)" if session.world and n == 1 and last > STEP else "")
+    return "%-6s %s: %d pictures" % (name, s.told(commit), n)
 
 
 def run(words):
@@ -70,10 +84,15 @@ def run(words):
     before, after = s.commit_of(got.get("--before", session.commit)), s.commit_of(got.get("--after", "HEAD"))
     if s.source_key(before) == s.source_key(after):
         raise s.Stop("before and after are the same program: %s" % s.told(before))
-    frame = int(got["--frame"]) if "--frame" in got else None
+    frame = int(got["--frame"]) if "--frame" in got else len((shorten.Tape if session.world else lambda x: shorten.Script(x, None))(session).frames)
     last = min(int(got.get("--seconds", "2")), 4) * 60  # a fast replay of the world draws its last 240 frames
+    moments = []
+    if session.world and not (clips(before) and clips(after)):
+        # an older build gives one picture a replay: the same six moments on both
+        moments = sorted({max(1, frame - last * k // 5) for k in range(6)})
+        print("one of the builds gives one picture a replay: %d moments" % len(moments), flush=True)
     with ThreadPoolExecutor(2) as pool:
-        both = [pool.submit(side, session, path, n, c, frame, last, os.path.join(folder, n)) for n, c in (("before", before), ("after", after))]
+        both = [pool.submit(side, session, path, n, c, frame, last, os.path.join(folder, n), moments) for n, c in (("before", before), ("after", after))]
         for b in both:
             print(b.result(), flush=True)
     s.prune()

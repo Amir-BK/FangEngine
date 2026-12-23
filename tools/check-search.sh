@@ -1,5 +1,5 @@
 #!/bin/bash
-# Checks `report.sh search` and `shorten` (docs/design/feedback.md, step 4) on a history made for it: a copy of this repository in a scratch folder
+# Checks `report.sh search`, `shorten` and the pictures of `clip` (docs/design/feedback.md, step 4) on a history made for it: a copy of this repository in a scratch folder
 # gets a small rattlib game and a dozen commits, one of which, on a merged branch, lets it leave its screen, and one kills it.
 # Usage (Linux; from Git Bash: bash tools/wsl.sh tools/check-search.sh)     about 40 s; nothing in this checkout or its git is touched
 [ "$1" = "--help" ] && { sed -n '2,4p' "$0"; exit 0; }
@@ -88,6 +88,9 @@ body() { grep -v '^#' "$1" | tr '\n' ';'; }
 is short1 0 'played once more: fail frame=51 ' && [ "$(body "$FANG_REPORTS/R1/short.txt")" = "right 50;right+space 1;" ]; verdict $? "400 frames shortened to the 51 that matter, as a script to read ($(body "$FANG_REPORTS/R1/short.txt" 2> /dev/null))" "$T/short1"
 [ "$(cat "$T/short2.rc")" = 0 ] && [ "$(body build/feedback/S2.short.txt)" = "right 26;enter 1;" ]; verdict $? "a death, at the same line ($(body build/feedback/S2.short.txt 2> /dev/null))" "$T/short2"
 is short3 1 'it is not there on this build'; verdict $? "nothing to shorten where it is not there" "$T/short3"
+# the pictures of a clip (they are joined where node is: tools/check-clip.sh)
+mkdir -p build; printf '%s\0' "$FANG_REPORTS/sessions/S1/tape" "$T/clip" --after "$fix" --frame 400 > "$T/words"
+bash tools/feedback/run.sh frames "$T/words" > "$T/nine" 2>&1; [ $? = 0 ] && [ "$(ls "$T/clip/before" | wc -l) $(ls "$T/clip/after" | wc -l)" = "30 30" ] && ! cmp -s "$T/clip/before/000400.png" "$T/clip/after/000400.png"; verdict $? "the last two seconds on both builds" "$T/nine"
 [ ! -e "$T/ran" ] && [ -z "$(ls build/feedback | grep work)" ]; verdict $? "nothing that a report says is run, and no work folder stays"
 [ -z "$(git status --short)" ] && [ "$(git worktree list | wc -l)" = 1 ]; verdict $? "the checkout and its git are as they were"
 exit $failed

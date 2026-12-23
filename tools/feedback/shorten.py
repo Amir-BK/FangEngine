@@ -313,7 +313,7 @@ def run(words):
         if answer != s.YES:
             os.remove(out)
             raise s.Stop("the short one does not hold when it is played once more: %s" % line)
-        print("%d frames of %d, %d replays%s; played once more: %s" % (len(frames), whole.whole, me.plays, ", stopped by the clock (--minutes)" if me.late else "", line[:200]))
+        print("%d frames of %d, %d replays%s; played once more: %s" % (len(frames), whole.whole, me.plays, ", stopped by the clock (--minutes N gives it more, or shorten the short one again)" if me.late else "", line[:200]))
         return 0
 
 
