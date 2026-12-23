@@ -33,7 +33,10 @@ impl SurvHud {
         };
         let l = Layout::new(gpu.width(), gpu.height(), s.bag.slots.len(), None);
         if s.dead {
-            death(gpu, s, &l);
+            // not at once: the figure is seen to fall (Enter starts again whenever it is pressed)
+            if s.dead_for >= DEATH_WAIT {
+                death(gpu, s, &l);
+            }
             return;
         }
         if !s.player.on_foot {
@@ -510,6 +513,8 @@ fn armed(gpu: &mut Gpu, s: &Survival, l: &Layout) {
     let x = right - gpu.hud_label_width(l.text, name);
     gpu.hud_label(x, y, l.text, WHITE, 0.9, name);
 }
+
+const DEATH_WAIT: f64 = 1.5; // seconds of the fall before the screen says so
 
 fn death(gpu: &mut Gpu, s: &Survival, l: &Layout) {
     gpu.hud_panel(0, 0, l.w, l.h, BLACK, 0.55);

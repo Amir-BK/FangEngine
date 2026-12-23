@@ -18,6 +18,7 @@ use fang::skin::{SkinMesh, SoftMesh};
 
 use crate::boats::Seated;
 use crate::body;
+use crate::motion::Motion;
 use crate::obstacle::Obstacle;
 use crate::people;
 use crate::rigdata;
@@ -107,20 +108,21 @@ pub struct Character {
     pub speed: f32,
     pub aside: f32, // the direction of travel from the heading, radians, left positive: 0 but for a step aside or back
     legs: f32,      // the same as the legs have it, eased; within a quarter turn, as a step back is the clip played backwards
-    back: bool,
+    pub(crate) back: bool,
     pub wading: bool,
     pub sneaking: bool,
     pub crouch: f32, // 0 upright .. 1 full stealth crouch
     pub gait: usize,
-    skel: Skeleton,
-    clips: Vec<Clip>,
+    pub(crate) skel: Skeleton,
+    pub(crate) clips: Vec<Clip>,
     mesh: SkinMesh,
-    dressed: Option<SoftMesh>, // the survivor of the richer look (people.rs); None: the clay figure
+    pub(crate) dressed: Option<SoftMesh>, // the survivor of the richer look (people.rs); None: the clay figure
     pub outfit: people::Outfit,
     pub arms: Overlay, // survival's blows and aiming, on top of the clip (survive_held.rs); off without survival
-    anim: Animator,
+    pub motion: Motion, // weight, blows, falling and the rest, on top of the clips (motion.rs)
+    pub(crate) anim: Animator,
     mats: Vec<Mat4>,
-    units_per_metre: f32, // game units per model metre
+    pub(crate) units_per_metre: f32, // game units per model metre
     natural: [f32; rigdata::CLIPS], // the clips' own ground speeds in game units per second (0: none)
     // the water (all of it stays as made here unless World::sea is on)
     pub swimming: bool,
@@ -152,7 +154,8 @@ impl Character {
             natural[c] = rigdata::CLIP_SPEED[c] * upm;
         }
         let anim = Animator::new(&skel, rigdata::CLIP_IDLE);
-        Character { x: 0.0, y: 0.0, z: 0.0, road: 0.0, yaw: 0.0, speed: 0.0, aside: 0.0, legs: 0.0, back: false, wading: false, sneaking: false, crouch: 0.0, gait: rigdata::CLIP_IDLE, skel: skel, clips: clips, mesh: mesh, dressed: None, outfit: people::Outfit::default(), arms: Overlay::none(), anim: anim, mats: Vec::new(), units_per_metre: upm, natural: natural, swimming: false, limp: false, depth: 0.0, sea: false, fresh: true, afloat: 0.0, sink: SINK_TREAD, drawn: 0.0, seated: None }
+        let motion = Motion::new(&skel);
+        Character { motion: motion, x: 0.0, y: 0.0, z: 0.0, road: 0.0, yaw: 0.0, speed: 0.0, aside: 0.0, legs: 0.0, back: false, wading: false, sneaking: false, crouch: 0.0, gait: rigdata::CLIP_IDLE, skel: skel, clips: clips, mesh: mesh, dressed: None, outfit: people::Outfit::default(), arms: Overlay::none(), anim: anim, mats: Vec::new(), units_per_metre: upm, natural: natural, swimming: false, limp: false, depth: 0.0, sea: false, fresh: true, afloat: 0.0, sink: SINK_TREAD, drawn: 0.0, seated: None }
     }
 
     // The dressed figure on or off (the richer look). It stands, moves and is sized exactly as the clay one.
@@ -193,6 +196,10 @@ impl Character {
         self.crouch = 0.0;
         self.gait = rigdata::CLIP_IDLE;
         self.anim = Animator::new(&self.skel, rigdata::CLIP_IDLE);
+        let survival = self.motion.survival;
+        self.motion = Motion::new(&self.skel);
+        self.motion.survival = survival;
+        self.arms = Overlay::none();
         self.swimming = false;
         self.limp = false;
         self.depth = 0.0;
@@ -209,6 +216,12 @@ impl Character {
 
     // Once a frame in a boat, in place of step(), ground() and animate(): the figure sits where `s` says.
     pub fn sit(&mut self, s: Seated, dt: f32) {
+        if self.seated.is_none() {
+            // (the weight and the feet of the land are left at the gunwale)
+            let survival = self.motion.survival;
+            self.motion = Motion::new(&self.skel);
+            self.motion.survival = survival;
+        }
         if self.seated.is_none() || self.gait != s.clip {
             self.gait = s.clip;
             self.anim = Animator::new(&self.skel, s.clip);
@@ -515,6 +528,11 @@ impl Character {
         self.drawn = k * ((world.water(self.x, self.y) + wave - self.z) as f32 - self.sink);
     }
 
+    // How much of the figure is as on land: 1 dry .. 0 as drawn in the water.
+    pub(crate) fn dry(&self) -> f32 {
+        1.0 - self.afloat * self.afloat * (3.0 - 2.0 * self.afloat)
+    }
+
     // Height the figure is drawn at, game units (z but for the water).
     pub fn drawn_z(&self) -> f64 {
         self.z + self.drawn as f64
@@ -553,8 +571,14 @@ impl Character {
                 g = rigdata::CLIP_SWIM_IDLE;
             }
             if g != self.gait {
+                if self.lively() && self.anim.weight() < 1.0 {
+                    self.motion.carry_over(&self.anim.pose);
+                }
                 self.anim.play(g, 0.0, SWIM_FADE);
                 self.gait = g;
+            }
+            if self.lively() {
+                self.motion_advance(dt);
             }
             if self.limp {
                 if self.anim.weight() >= 1.0 {
@@ -606,6 +630,10 @@ impl Character {
                 phase = 0.0;
             }
             let fade = if from_water { SWIM_FADE } else if g == rigdata::CLIP_SPRINT || self.gait == rigdata::CLIP_SPRINT { 0.15 } else { 0.22 };
+            if self.lively() && self.anim.weight() < 1.0 {
+                // a change in the middle of a change: what is seen is carried over, or the figure would jump
+                self.motion.carry_over(&self.anim.pose);
+            }
             self.anim.play(g, phase, fade);
             self.gait = g;
         }
@@ -619,15 +647,23 @@ impl Character {
             prev_rate = -prev_rate;
         }
         self.anim.advance(&self.clips, dt, rate, prev_rate);
+        if self.lively() {
+            self.motion_advance(dt);
+        }
     }
 
     // How far the feet are through their cycle, 0..1 (survive_sounds.rs: when they land); None while it stands.
     pub fn stride(&self) -> Option<f32> {
         if self.gait == rigdata::CLIP_IDLE || self.gait == rigdata::CLIP_SWIM || self.gait == rigdata::CLIP_SWIM_IDLE || self.seated.is_some() {
-            None
-        } else {
-            Some(self.anim.phase())
+            return None;
         }
+        if self.lively() && self.crouch > 0.5 {
+            // the feet that are seen are the crouched walk's
+            if let Some(p) = self.crouched_stride() {
+                return Some(p);
+            }
+        }
+        Some(self.anim.phase())
     }
 
     // How far the arms are through their cycle, 0..1 (survive_sounds.rs: the strokes); None out of the water.
@@ -651,21 +687,21 @@ impl Character {
         self.natural[self.gait] * self.rate_for(self.gait, self.speed)
     }
 
-    // The clips' pose as a step aside: the hips and the legs turn part of the way towards where it goes, the spine turns back so that
+    // A pose as a step aside: the hips and the legs turn part of the way towards where it goes, the spine turns back so that
     // chest and head look ahead, and the thighs swing along the way it goes rather than along the knees.
-    fn sidestep(&self) -> Pose {
+    pub(crate) fn sidestep(&self, from: &Pose) -> Pose {
         let mut p = Pose::new(rigdata::BONES);
-        p.copy_from(&self.anim.pose);
+        p.copy_from(from);
         let up = Vec3::new(0.0, 1.0, 0.0);
         let turn = HIPS_SHARE * self.legs;
         let swing = Quat::from_axis_angle(up, self.legs - turn);
-        let old = self.anim.pose.rot[HIPS];
+        let old = from.rot[HIPS];
         let hips = Quat::from_axis_angle(up, turn).mul(old).normalized();
         p.rot[HIPS] = hips;
         let mut was = old; // of the bone before, in the model's space: as the clip has it, and as it is here
         let mut now = hips;
         for i in 0..SPINE.len() {
-            was = was.mul(self.anim.pose.rot[SPINE[i]]);
+            was = was.mul(from.rot[SPINE[i]]);
             let left = turn * (1.0 - ((i + 1) as f32) / (SPINE.len() as f32));
             let new = Quat::from_axis_angle(up, left).mul(was).normalized();
             p.rot[SPINE[i]] = now.conjugate().mul(new).normalized();
@@ -673,7 +709,7 @@ impl Character {
         }
         for i in 0..THIGHS.len() {
             let rest = self.skel.rest_rot[HIPS].mul(self.skel.rest_rot[THIGHS[i]]);
-            let moved = old.mul(self.anim.pose.rot[THIGHS[i]]).mul(rest.conjugate());
+            let moved = old.mul(from.rot[THIGHS[i]]).mul(rest.conjugate());
             let aside = swing.mul(moved).mul(swing.conjugate());
             let new = Quat::from_axis_angle(up, turn).mul(aside).mul(rest);
             p.rot[THIGHS[i]] = hips.conjugate().mul(new).normalized();
@@ -706,7 +742,7 @@ impl Character {
         pose.rot[i] = parent.conjugate().mul(r).mul(parent).mul(pose.rot[i]).normalized();
     }
 
-    // Procedural stealth crouch pose: lowered hips with subtle moving cadence bob, hunched spine,
+    // The crouch of a figure that is not lively (without survival and the richer look): lowered hips with subtle moving cadence bob, hunched spine,
     // level head, flexed knees with planted feet, and tucked arms.
     fn apply_stealth(&self, p: &mut Pose) {
         let c = self.crouch;
@@ -742,8 +778,12 @@ impl Character {
         if let Some(s) = self.seated {
             return self.pose_seated(s, ox, oy);
         }
-        if self.arms.on || self.crouch > 0.0 {
-            let mut p = self.sidestep(); // the clip's pose unchanged when the legs are straight
+        let lively = self.lively();
+        if lively {
+            let p = self.motion_pose();
+            self.skel.world(&p, &mut self.mats);
+        } else if self.arms.on || self.crouch > 0.0 {
+            let mut p = self.sidestep(&self.anim.pose); // the clip's pose unchanged when the legs are straight
             if self.crouch > 0.0 {
                 self.apply_stealth(&mut p);
             }
@@ -754,13 +794,21 @@ impl Character {
         } else if self.legs == 0.0 {
             self.skel.world(&self.anim.pose, &mut self.mats);
         } else {
-            let p = self.sidestep();
+            let p = self.sidestep(&self.anim.pose);
             self.skel.world(&p, &mut self.mats);
         }
         let scale = 0.01 * self.units_per_metre;
         let pos = Vec3::new(((self.x - ox) * 0.01) as f32, (self.drawn_z() * 0.01) as f32, ((self.y - oy) * 0.01) as f32);
         // the model faces +Z; a heading `yaw` looks along (-sin yaw, -cos yaw), which is the model turned by yaw + pi
-        let q = Quat::from_axis_angle(Vec3::new(0.0, 1.0, 0.0), self.yaw + PI);
+        let mut q = Quat::from_axis_angle(Vec3::new(0.0, 1.0, 0.0), self.yaw + PI);
+        if lively {
+            // leant into a turn; fallen: turned to where there was room and laid along the ground
+            let (turn, tip, roll) = self.motion.tip();
+            // none of it in the water, where one floats as the water has it
+            let dry = if self.limp { 0.0 } else { self.dry() };
+            let (turn, tip, roll) = (turn * dry, tip * dry, roll * dry);
+            q = Quat::from_axis_angle(Vec3::new(0.0, 1.0, 0.0), self.yaw + PI + turn).mul(Quat::from_axis_angle(Vec3::new(1.0, 0.0, 0.0), tip)).mul(Quat::from_axis_angle(Vec3::new(0.0, 0.0, 1.0), roll));
+        }
         Mat4::trs(pos, q, scale)
     }
 

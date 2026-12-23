@@ -171,6 +171,7 @@ pub struct Survival {
     pub sneaking: bool,
     pub dead: bool,
     pub seconds: f64, // lived
+    pub dead_for: f64, // since the death: the screen says so only when the figure has fallen
     pub kills: u32,
     pub clock: Clock,
     pub clock_at_start: Clock, // what a new life starts with
@@ -220,6 +221,7 @@ impl Survival {
             sneaking: false,
             dead: false,
             seconds: 0.0,
+            dead_for: 0.0,
             kills: 0,
             clock: Clock::new(),
             clock_at_start: Clock::new(),
@@ -396,6 +398,11 @@ impl Survival {
         }
         // last, so that whoever was hit in this step is already falling in this frame's picture
         self.foes_dolls(&s, world);
+        // what the figure is seen to do about it (motion.rs)
+        ch.notice(&self.events, self.player.x, self.player.y);
+        if self.dead {
+            self.dead_for += dt;
+        }
     }
 
     // An edit file's houses may be placed, changed and removed while this life goes on (World::change_edits). What is kept by a changed
