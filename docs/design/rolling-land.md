@@ -24,15 +24,15 @@ height, rivers between them, bridges, the distant view and the map. The endless 
   long (`dead-signal`, 230500 -22500; the owner found it on the map). It sinks into the rolling land now; ranges over 1,000 m wide keep their height.
 - **Airfields** keep today's place where the ground allows it, over a wider bank, else the town gets another place or none (`AirCache::rolled`).
 
-| Six seeds | before | after |
+| Nine seeds | before | after |
 |---|---|---|
 | Slope, median | 2.4 to 3.1 % | 4.2 to 4.9 % |
-| Slope within 1.2 km of the start, median | 1.6 to 2.0 % | 2.6 to 4.7 % |
-| Lakes | 133 to 251 | 143 to 201 |
-| Rivers | none | 67 to 92 km |
-| Bridges | none | 31 to 77 |
-| Towns, airfields | 69 to 116, 5 to 14 | the same, the start's airfield at the same place |
-| Lots in the sampled chunks | | 9 to 12 % fewer |
+| Slope within 1.2 km of the start, median | 1.6 to 2.1 % | 2.6 to 4.7 % |
+| Lakes | 133 to 251 (six seeds) | 144 to 203 |
+| Rivers | none | 67 to 95 km |
+| Bridges | none | 32 to 83 |
+| Towns, airfields | 69 to 116, 5 to 22 | the same, the start's airfield at the same place |
+| Lots in the sampled chunks | | 9 to 13 % fewer |
 
 ## The water
 
@@ -45,11 +45,13 @@ height, rivers between them, bridges, the distant view and the map. The endless 
 - **In a chunk (`terrain::Fresh`)**: the lakes' nodes, the rivers' beds, banks and valleys (`islerivers::shape`), and a water level at every node. Beside
   the water the surface passes just under the ground, so the two always meet. `World::water(x, y)` is the level for everybody who asked `WATER_Y`.
 - **Bridges (`worldlib/bridge.rs`)**: the river is dug through under a road; the road is laid on `Chunk::rn`, the ground without the river.
+  What stands on a road asks `World::footing`, or `World::base` for the two parts. No water crosses the last piece of a road that ends (`Basins::settle`).
 - **From afar**: the lake table of `farmap.rs` holds a field of distances to the shore instead of lobes, one byte for 10 m (`IsleWater`; `far.frag`,
   `field_distance`). Rivers under 10 m wide are drawn 10 m wide there.
 
 Checks: `rivercheck islecheck` (the network), `shores` (the water on the game's ground: chunks agree at their borders, no road or lot under water),
 `bridges`, `places` (where to look), `roll` (the table above), `land SEED OUT` (maps before and after). `survivalcheck rivers` plays it.
+Not looked at yet: the browser with rivers on (its shader is made, its default pictures are right), `check-pop.sh --detail` and `--motion`.
 
 ## What is left
 
@@ -57,8 +59,7 @@ Checks: `rivercheck islecheck` (the network), `shores` (the water on the game's 
 2. Water in a river is flat between its points and does not flow; the few pieces steeper than 0.35 are not drawn as rapids.
 3. Under a bridge there is no way through: the ground has one height at a point.
 
-From the rivers' session, still open: 1 to 12 pieces of river a seed fall steeper than 0.35 and need drawing as rapids; only the six tuned seeds were
-ever checked, none with organic towns or airfields off; `cache.isle` keeps an old network after the switch goes off, so check the switch and key first.
+From the rivers' session, still open: nothing was checked with organic towns (`FANG_ORGANIC=1`; the rule for dead ends looks at grid towns) or with airfields off; `cache.isle` keeps an old network after the switch goes off, so check the switch and key first.
 The ground's formula is copied in `farmap.rs`, `farforest.rs`, `farhouses.rs`, `birds.rs` and the shore of `far.frag`: change them together.
 
 Old tapes and reports play as they were recorded as long as the switch is off, which is what they have.
