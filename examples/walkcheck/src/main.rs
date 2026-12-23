@@ -10,13 +10,15 @@
 //                        N (counted from 1 through the storeys; 0: outside the front door)
 
 use fang::batch::Batch;
-use fang::host::{Input, KEY_A, KEY_D, KEY_DOWN, KEY_LEFT, KEY_O, KEY_RIGHT, KEY_THRUST, KEY_UP};
+use fang::host::{Input, KEY_A, KEY_D, KEY_DOWN, KEY_F, KEY_LEFT, KEY_O, KEY_RIGHT, KEY_THRUST, KEY_UP};
 use fang::math::atan2;
 use worldgen::houseplan::{HousePlan, OPEN_FRONT, OPEN_WINDOW};
+use worldlib::cars::Cars;
 use worldlib::character::{wrap_angle, Boom};
 use worldlib::game::{Game, HudText, MOUSE_SENS};
 use worldlib::housewalk::{self, DOOR_MIN, GROUND_UP, INNER_T, OUTER_T};
 use worldlib::obstacle::KIND_CAR;
+use worldlib::onslaught;
 use worldlib::town::HouseSpec;
 use worldlib::world::World;
 
@@ -1208,6 +1210,187 @@ fn check_zombies(rep: &mut Report, p: &Pick) {
     rep.line(floating == 0, &format!("no zombie floating ({})", floating));
 }
 
+// What a brute with its feet at `zombie` takes off a player whose feet are at `player`, in a second and a half. None: it could
+// not be put there.
+fn blows(g: &mut Game, zombie: (f64, f64, f64), player: (f64, f64, f64)) -> Option<f32> {
+    g.onslaught.stop();
+    g.onslaught.horde_cap = 0; // none but ours
+    g.onslaught.update(DT, true, &g.world, player.0, player.1, player.2);
+    if !g.onslaught.put_zombie(&g.world, onslaught::BRUTE, zombie.0, zombie.1, zombie.2) {
+        return None;
+    }
+    for _i in 0..90 {
+        g.onslaught.update(DT, false, &g.world, player.0, player.1, player.2);
+    }
+    Some(100.0 - g.onslaught.hp)
+}
+
+// The same through the game, for a player who sits in something: the zombie `off` units from it, on the ground.
+fn blows_seated(g: &mut Game, off: (f64, f64)) -> Option<f32> {
+    g.onslaught.stop();
+    g.onslaught.horde_cap = 0;
+    g.update_horde(&input(KEY_O));
+    let (x, y) = (g.ch.x + off.0, g.ch.y + off.1);
+    let z = g.world.footing(x, y);
+    if !g.onslaught.put_zombie(&g.world, onslaught::BRUTE, x, y, z) {
+        return None;
+    }
+    for _i in 0..90 {
+        g.update_horde(&input(0));
+    }
+    Some(100.0 - g.onslaught.hp)
+}
+
+fn hurts(d: Option<f32>) -> bool {
+    match d {
+        Some(v) => v > 0.0,
+        None => false,
+    }
+}
+
+fn harmless(d: Option<f32>) -> bool {
+    match d {
+        Some(v) => v == 0.0,
+        None => false,
+    }
+}
+
+// A place along the outer wall at a0 of the ground floor with no window or door near it.
+fn blind_spot(geo: &Geo) -> Option<f64> {
+    let mut f = geo.f0 + 30.0;
+    while f < geo.f1 - 30.0 {
+        let mut clear = true;
+        for n in 0..geo.plan.floors[0].openings.len() {
+            let o = geo.plan.floors[0].openings[n];
+            if !o.along_i && o.at <= 0.01 && f > geo.f(o.from) - 30.0 && f < geo.f(o.to) + 30.0 {
+                clear = false;
+            }
+        }
+        if clear {
+            return Some(f);
+        }
+        f += 4.0;
+    }
+    None
+}
+
+// A place of the ground floor, away from the stair, where a brute stands without being pushed aside.
+fn free_spot(g: &Game, geo: &Geo) -> Option<(f64, f64)> {
+    let mut scratch = Vec::new();
+    let mut a = geo.a0 + 30.0;
+    while a < geo.a1 - 30.0 {
+        let mut f = geo.f0 + 30.0;
+        while f < geo.f1 - 30.0 {
+            let by_stair = match geo.stair() {
+                Some((r, _up)) => r.has(a, f, 50.0),
+                None => false,
+            };
+            let (mut x, mut y) = housewalk::to_world(&geo.spec, a, f);
+            if !by_stair && !g.world.collide_circle(&mut x, &mut y, 15.0, geo.floor_z(0), &mut scratch) {
+                return Some((a, f));
+            }
+            f += 4.0;
+        }
+        a += 4.0;
+    }
+    None
+}
+
+// A zombie's blow needs the same level and nothing in between.
+fn check_blows(rep: &mut Report, p: &Pick) {
+    let mut g = game_for(p);
+    let geo = geo_of(&g, &p.spec);
+    let door = front_door(&geo);
+    let street = door_point(&geo, &door, 150.0);
+    put(&mut g, &geo, street.0, street.1);
+    let mut t = Tally::new();
+    let mut waited = 0;
+    while is_open(&g, &p.spec).is_none() && waited < 300 {
+        frame(&mut g, &input(0), &mut t);
+        waited += 1;
+    }
+    println!("-- blows round a house of {} storeys", geo.spec.storeys);
+    let f = match blind_spot(&geo) {
+        Some(v) => v,
+        None => {
+            rep.line(false, "a stretch of outer wall without an opening");
+            return;
+        }
+    };
+    let at = |a: f64, f: f64, z: f64| {
+        let (x, y) = housewalk::to_world(&geo.spec, a, f);
+        (x, y, z)
+    };
+    let inside = at(geo.a0 + OUTER_T + 12.0, f, geo.floor_z(0));
+    let mut outside = at(geo.a0 - 17.0, f, 0.0);
+    outside.2 = g.world.footing(outside.0, outside.1);
+    let through = blows(&mut g, outside, inside);
+    rep.line(harmless(through), &format!("none through an outer wall ({:?})", through));
+    let (sa, sf) = match free_spot(&g, &geo) {
+        Some(v) => v,
+        None => {
+            rep.line(false, "a free place on the ground floor");
+            return;
+        }
+    };
+    let above = at(sa + 6.0, sf, geo.floor_z(1));
+    let below = at(sa, sf, geo.floor_z(0));
+    let under = blows(&mut g, below, above);
+    rep.line(harmless(under), &format!("none from the floor below ({:?})", under));
+    let mut open = at(street.0, street.1, 0.0);
+    open.2 = g.world.footing(open.0, open.1);
+    let mut near = at(street.0 - (OUTER_T + 29.0), street.1, 0.0);
+    near.2 = g.world.footing(near.0, near.1);
+    let beside = blows(&mut g, near, open);
+    rep.line(hurts(beside), &format!("the same zombie beside the player in the open hurts ({:?})", beside));
+    let within = door_point(&geo, &door, -14.0);
+    let without = door_point(&geo, &door, 22.0);
+    let player = at(within.0, within.1, geo.floor_z(0));
+    let mut zombie = at(without.0, without.1, 0.0);
+    zombie.2 = g.world.footing(zombie.0, zombie.1);
+    let doorway = blows(&mut g, zombie, player);
+    rep.line(hurts(doorway), &format!("through the open front door it hurts ({:?})", doorway));
+    // in a car, which is no cover to its driver
+    g.enable_cars();
+    for _i in 0..200 {
+        frame(&mut g, &input(0), &mut t);
+    }
+    let by = Cars::nearest_door(&mut g.world, g.ch.x, g.ch.y, 2);
+    if let Some((x, y, yaw)) = by {
+        g.world.stream((x / 1000.0).floor() as i32, (y / 1000.0).floor() as i32, 1, 0);
+        g.ch.place(x, y, yaw);
+        g.ch.z = g.world.footing(x, y);
+        g.boom = Boom::new(yaw);
+        for _i in 0..200 {
+            frame(&mut g, &input(0), &mut t);
+        }
+        g.update(&input(KEY_F));
+        g.update(&input(0));
+    }
+    let seated = if g.driving() {
+        // on the side of the door the figure got in by
+        let (dx, dy) = match by {
+            Some((x, y, _yaw)) => (x - g.ch.x, y - g.ch.y),
+            None => (0.0, 0.0),
+        };
+        let d = (dx * dx + dy * dy).sqrt().max(1.0);
+        blows_seated(&mut g, (dx / d * 45.0, dy / d * 45.0))
+    } else {
+        None
+    };
+    rep.line(hurts(seated), &format!("a driver is still hurt ({:?})", seated));
+    // and in the aeroplane that stands, whose middle is well above the ground
+    let mut g = new_game(false, true);
+    g.go_to_airfield();
+    for _i in 0..300 {
+        g.update(&input(0));
+    }
+    g.update(&input(KEY_F));
+    g.update(&input(0));
+    let pilot = if g.aboard() { blows_seated(&mut g, (45.0, 0.0)) } else { None };
+    rep.line(hurts(pilot), &format!("a pilot on the ground is still hurt ({:?})", pilot));
+}
+
 // The parked cars in the collision round the spawn, and all obstacles there.
 fn car_boxes(houses: bool) -> (usize, usize) {
     let mut g = new_game(false, houses);
@@ -1278,6 +1461,12 @@ fn run_checks() -> bool {
                 check_zombies(&mut rep, &picks[n]);
                 break;
             }
+        }
+    }
+    for n in 0..picks.len() {
+        if picks[n].spec.storeys == 2 {
+            check_blows(&mut rep, &picks[n]);
+            break;
         }
     }
     let (cars_off, all_off) = car_boxes(false);
