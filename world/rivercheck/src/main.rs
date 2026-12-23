@@ -4,7 +4,7 @@
 //                                             original JavaScript (tools/check-rivers.sh runs both)
 //   rivercheck time [seed]                    the cost of a fresh network, of fresh regions, of cached queries and of single steps
 //   rivercheck map seed out.png [half]        a map of the network round the spawn (half: half the side in world units, default 64000)
-//   rivercheck fit [seed]                     how our ground stands against the water levels of the network
+//   rivercheck fit [seed [island]]            how our ground, or the island's, stands against the water levels of the network
 
 use std::io::{Read, Write};
 use std::time::Instant;
@@ -773,15 +773,20 @@ fn shares(name: &str, mut v: Vec<f64>) {
 
 // How our ground (terrain.rs, as the chunks have it) stands against the network's water levels, at points of the centrelines. What a world
 // with rivers would have to move.
-fn fit(seed: &str) {
-    let seed = Seed::new(seed);
+fn fit(seed: &str, isle: bool) {
+    let mut seed = Seed::new(seed);
+    if isle {
+        seed.island = worldgen::island::DEFAULT_RADIUS;
+        seed.relief = true;
+    }
     let mut net = Rivers::new(&seed);
     let mut cache = Cache::new();
     let mut all = Vec::new();
     let mut near = Vec::new();
     let mut levels = Vec::new();
-    for ry in -5..5 {
-        for rx in -5..5 {
+    let far = if isle { 14 } else { 5 };
+    for ry in -far..far {
+        for rx in -far..far {
             let r = net.data(rx, ry);
             for c in 0..net.regions[r].cells.len() {
                 for n in 0..net.regions[r].cells[c].pieces.len() {
@@ -790,6 +795,9 @@ fn fit(seed: &str) {
                     }
                     let x = net.regions[r].cells[c].pieces[n].pts[12];
                     let y = net.regions[r].cells[c].pieces[n].pts[13];
+                    if isle && !worldgen::island::on_land(&seed, x, y, 0.0) {
+                        continue;
+                    }
                     let level = net.levels_of_piece(r, c, n)[6];
                     let ground = ground_height(&seed, &mut cache, x, y);
                     all.push(ground - level);
@@ -1033,6 +1041,59 @@ fn map(seed: &str, path: &str, half: f64) {
     println!("  {} tree-end lakes, {} lakes on rivers, {} road crossings, regions {}..{}", lakes[0], lakes[1], crossings, lo, hi);
 }
 
+// The rivers of the island of a seed, from its own ground (worldgen::islerivers).
+fn isle(seed: &str, path: &str) {
+    let mut seed = Seed::new(seed);
+    seed.island = worldgen::island::DEFAULT_RADIUS;
+    seed.relief = true;
+    seed.civic = true;
+    let mut cache = Cache::new();
+    let t0 = Instant::now();
+    let g = worldgen::islerivers::drain(&seed, &mut cache);
+    let took = t0.elapsed().as_secs_f64();
+    let mut pic = Picture { w: 2 * g.n, h: 2 * g.n, px: vec![0u8; g.n * g.n * 12], x0: 0.0, y0: 0.0, scale: 0.5 };
+    for k in 0..(g.n * g.n) {
+        let c = if g.h[k] < 0.0 || g.flag[k] & 4 != 0 {
+            [40u8, 72, 120]
+        } else {
+            let t = (g.h[k] as f64 / 4500.0).min(1.0);
+            let dry = if g.flag[k] & 1 != 0 { 40.0 } else { 0.0 };
+            [(120.0 + 110.0 * t + dry) as u8, (160.0 + 60.0 * t - dry) as u8, (100.0 + 100.0 * t) as u8]
+        };
+        for q in 0..4 {
+            pic.put((2 * (k % g.n) + q % 2) as i64, (2 * (k / g.n) + q / 2) as i64, c);
+        }
+    }
+    let lev = worldgen::islerivers::levels(&g);
+    let mut cuts: Vec<f64> = Vec::new();
+    let mut mouths = 0;
+    let mut length = [0.0f64; 3];
+    for q in 0..g.order.len() {
+        let k = g.order[q] as usize;
+        let d = g.down[k] as usize;
+        let km2 = (g.rain[k] as f64) * 0.0009;
+        if g.rain[k] < worldgen::islerivers::SOURCE {
+            continue;
+        }
+        let c = if km2 < 6.0 { 0 } else if km2 < 15.0 { 1 } else { 2 };
+        let a = ((k % g.n) as f64 + 0.5, (k / g.n) as f64 + 0.5);
+        let b = ((d % g.n) as f64 + 0.5, (d / g.n) as f64 + 0.5);
+        pic.line(a.0, a.1, b.0, b.1, 0.0, [2.0, 3.0, 5.0][c], [[60, 150, 225], [25, 95, 205], [10, 45, 140]][c]);
+        length[c] += ((a.0 - b.0) * (a.0 - b.0) + (a.1 - b.1) * (a.1 - b.1)).sqrt() * 0.03;
+        if g.flag[k] & 4 == 0 {
+            cuts.push((g.h[k] - lev[k]) as f64);
+        }
+        if g.h[d] < 0.0 {
+            mouths += 1;
+        }
+    }
+    std::fs::write(path, png(&pic)).unwrap();
+    println!("{} x {} cells, {} land, {:.2} s; {} mouths; km: streams {:.1}, rivers {:.1}, wide {:.1}", g.n, g.n, g.order.len(), took, mouths, length[0], length[1], length[2]);
+    cuts.sort_by(|a, b| a.partial_cmp(b).unwrap());
+    let m = cuts.len();
+    println!("land less water level: p5 {:.0}, median {:.0}, p75 {:.0}, p90 {:.0}, p98 {:.0}, highest {:.0}", cuts[m / 20], cuts[m / 2], cuts[m * 3 / 4], cuts[m * 9 / 10], cuts[m * 49 / 50], cuts[m - 1]);
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     let mode = if args.len() > 1 { args[1].as_str() } else { "" };
@@ -1041,11 +1102,13 @@ fn main() {
     } else if mode == "time" {
         time(if args.len() > 2 { args[2].as_str() } else { "dead-signal" });
     } else if mode == "fit" {
-        fit(if args.len() > 2 { args[2].as_str() } else { "dead-signal" });
+        fit(if args.len() > 2 { args[2].as_str() } else { "dead-signal" }, args.len() > 3 && args[3] == "island");
+    } else if mode == "isle" && args.len() > 3 {
+        isle(args[2].as_str(), args[3].as_str());
     } else if mode == "map" && args.len() > 3 {
         map(args[2].as_str(), args[3].as_str(), if args.len() > 4 { args[4].parse::<f64>().unwrap() } else { 64000.0 });
     } else {
-        eprintln!("usage: rivercheck dump | time [seed] | fit [seed] | map seed out.png [half]");
+        eprintln!("usage: rivercheck dump | time [seed] | fit [seed [island]] | map seed out.png [half]");
         std::process::exit(2);
     }
 }
