@@ -1,7 +1,7 @@
 // The motion checks (docs/design/motion-and-things.md, slice 2): scripted standing, starting, running, stopping, sneaking, blows, a
 // shot, being hurt, a pick-up and dying, at 60 steps a second, and what the figure's bones do in them. Numbers are printed rounded.
 
-use fang::host::{BUTTON_LEFT, BUTTON_RIGHT, KEY_C, KEY_E, KEY_RESTART, KEY_THRUST, KEY_UP};
+use fang::host::{BUTTON_LEFT, BUTTON_RIGHT, KEY_C, KEY_E, KEY_F, KEY_RESTART, KEY_THRUST, KEY_UP};
 use fang::math::{atan2, Mat4, Vec3, PI};
 use worldgen::island;
 use worldlib::game::Game;
@@ -537,6 +537,50 @@ fn water(c: &mut Check) {
     c.line(g.ch.limp && head.abs() < 14.0 && w.planted == 0, "dead in the water the figure floats");
     c.line(w.jump < 6.0, "dying in the water the figure does not jump");
     w.run.line(c, TURN_ELSE, "drowning");
+
+    // killed the step it goes under, the layers of the land still nearly whole
+    let mut g = quiet();
+    g.set_sea(true);
+    g.teleport(shore - 60.0, 0.0, -PI / 2.0);
+    for _f in 0..60 {
+        still(&mut g, 0, 0);
+    }
+    g.boom.yaw = -PI / 2.0;
+    let mut w = Walk::new();
+    steps = 0;
+    while !g.ch.swimming && steps < 3000 {
+        w.go(&mut g, KEY_UP, 1);
+        steps += 1;
+    }
+    survival_mut(&mut g).needs.health = 0.0;
+    w.go(&mut g, 0, 120);
+    println!("      dead going under: the head moves {} game units in a step at most", (w.jump * 10.0).round() / 10.0);
+    c.line(g.ch.limp && w.jump < 6.0, "dying as it goes under the figure does not jump");
+    w.run.line(c, TURN_ELSE, "dying as it goes under");
+
+    // in a boat: boarded from a sneak, and dead on the seat
+    let mut g = quiet();
+    g.set_sea(true);
+    g.teleport(shore - 60.0, 0.0, -PI / 2.0);
+    still(&mut g, 0, 0);
+    let found = g.teleport_boat();
+    for _f in 0..30 {
+        still(&mut g, KEY_C, 0);
+    }
+    still(&mut g, 0, 0);
+    still(&mut g, KEY_F, 0);
+    still(&mut g, 0, 0);
+    let mut w = Walk::new();
+    w.go(&mut g, 0, 60);
+    let alive = w.head.map(|h| h.2).unwrap_or(0.0) - g.ch.z as f64;
+    let sat = w.jump;
+    survival_mut(&mut g).needs.health = 0.0;
+    w.go(&mut g, 0, 180);
+    let dead = w.head.map(|h| h.2).unwrap_or(0.0) - g.ch.z as f64;
+    println!("      in a boat: the head {} units up, dead {}; it moves {} units in a step at most alive, {} as it dies", alive.round() as i32, dead.round() as i32, (sat * 10.0).round() / 10.0, (w.jump * 10.0).round() / 10.0);
+    c.line(found && g.boating() && g.ch.seated(), "one boards a boat and sits");
+    c.line((alive - dead).abs() < 8.0 && sat < 6.0 && !g.ch.planted(), "dead in a boat the figure slumps on its seat, as the boats have it");
+    w.run.line(c, TURN_ELSE, "seated, and dead there");
 }
 
 // The weapon just given, taken in hand.

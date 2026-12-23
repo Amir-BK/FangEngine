@@ -216,6 +216,12 @@ impl Character {
 
     // Once a frame in a boat, in place of step(), ground() and animate(): the figure sits where `s` says.
     pub fn sit(&mut self, s: Seated, dt: f32) {
+        if self.seated.is_none() {
+            // (the weight and the feet of the land are left at the gunwale)
+            let survival = self.motion.survival;
+            self.motion = Motion::new(&self.skel);
+            self.motion.survival = survival;
+        }
         if self.seated.is_none() || self.gait != s.clip {
             self.gait = s.clip;
             self.anim = Animator::new(&self.skel, s.clip);
