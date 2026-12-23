@@ -68,6 +68,7 @@ use worldlib::onslaught::{Figure, BUCKETS};
 use worldlib::waves;
 use worldlib::world;
 
+mod boatdraw; // the boats (FANG_SEA=1)
 mod cardraw;
 mod console; // the line for commands (` or F1): teleporting, the time of day, editing the world
 mod daylight; // the time of day (FANG_TIME, FANG_DAY, the period key)
@@ -656,6 +657,7 @@ struct Scene {
     air_placed: bool,     // the host placed an airfield ahead of need this frame: the stand-ins make nothing (trees.rs)
     light: Vec3,          // towards the sun
     cars: cardraw::CarDraw, // FANG_CARS=1: the cars on the GPU
+    boats: boatdraw::BoatDraw, // the boats; so far only for the FANG_BOAT hook
     figures: figures::Figures,
     range: u8,            // FANG_VK_RANGE: this frame shows distance, 1 in black, 2 in white (0: the usual picture)
     plants: Option<plants::PlantField>, // ground cover and leaf sprays (the richer look), made at the first frame
@@ -732,6 +734,7 @@ impl Scene {
             tree_far: if trees_on { trees::far_plane() } else { 0.0 },
             light: sun_direction(far_on),
             cars: cardraw::CarDraw::new(),
+            boats: boatdraw::BoatDraw::new(),
             figures: figures::Figures::new(),
             range: 0,
             plants: None,
@@ -789,6 +792,9 @@ impl Scene {
     fn upload(&mut self, gpu: &mut Gpu, game: &mut Game) {
         if let Err(e) = self.cars.upload(gpu, game) {
             fail("cannot upload the cars", e);
+        }
+        if let Err(e) = self.boats.upload_hook(gpu, game) {
+            fail("cannot upload the boats", e);
         }
         for i in 0..game.world.slots.len() {
             let s = &game.world.slots[i];
@@ -1009,6 +1015,7 @@ impl Scene {
             rf.draw(gpu, game);
         }
         self.cars.draw(gpu, game, &mut self.skin_mats, &mut self.skin_posed);
+        self.boats.draw_hook(gpu, game, &mut self.skin_mats, &mut self.skin_posed);
         self.day.draw(gpu); // far lamps as points of light, porch lanterns
         self.split.standins = micros(t);
         let t = Instant::now();

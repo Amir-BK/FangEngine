@@ -24,6 +24,7 @@ pub const ARRIVED: f64 = 10.0; // this near what it went to look at, it is there
 pub const NOISE_SNEAKING: f64 = 25.0; // a footstep
 pub const NOISE_WALKING: f64 = 110.0;
 pub const NOISE_SPRINTING: f64 = 160.0;
+pub const NOISE_SWIMMING: f64 = 60.0; // the strokes of one who swims, fast or not
 pub const STEP_EVERY: f64 = 0.6; // seconds between two footstep noises
 pub const NOISE_SEARCHING: f64 = 220.0;
 pub const NOISE_SHOT: f64 = 950.0; // times the weapon's own factor

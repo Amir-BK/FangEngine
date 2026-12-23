@@ -73,18 +73,80 @@ Not built or not good yet:
 - It costs: with the screen mostly water, about 1.5 to 2 ms a frame more at 1280x720 on an RTX 5080 (measured on a busy machine; to be measured again on a quiet one).
 - No check of its own: pictures (`node tools/check-web.mjs sea` compares the browser with the native build).
 
-### 2. Swimming
+### 2. Swimming (built)
 
-- One swims where the water is deeper than about 45 units and stands again below 40. Head and shoulders out; a turn is slower than on land.
-- Clips `Swim_Idle_Loop` and `Swim_Fwd_Loop` of the same CC0 library as the walk (`tools/rig/export-rig.mjs`).
-- Survival: swimming fast costs stamina, and without any one goes slowly and then takes water. No blows, shots or reloading while swimming.
-- Foes do not follow into deep water; they wait at the shore.
+**State** (`character.rs`): one swims where `water_over` is more than 45.5 and stands again below 40. The rules have the feet 45 under the still surface
+(`SWIM_DEPTH`), on the bed where that is higher, so nothing jumps. What is drawn is apart from it (`Character::drawn_z`): at the surface, cross-faded over
+0.45 s, riding `waves::height`; treading with head and shoulders out, swimming with head and back out. No rule, collision or saved position reads it.
+
+**Moving**: 45 units a second, 85 with the sprint key, 2.4 radians a second at most in a turn, soft to start and gliding on to a stop; no sidestep or backing.
+Wading slows from 3 deep on, to 30 % of the pace where swimming begins. The camera looks at a point at least 26 above the still water and keeps over the
+swell's highest crest. Within 600 of `island::sea_end` the swimmer is turned aside, more than a held key can take back.
+
+**Survival**: fast costs 9 stamina a second (half a sprint). No stamina comes back while swimming; easy strokes cost none. With none left one goes easy, and
+after 6 s loses 3 health a second (`Needs::swim`). No blows, shots, reloading or aiming, nothing in hand, no sneaking, no boarding a car or plane; the hotbar
+still eats and drinks. Strokes are heard by foes at 60 (between sneaking's 25 and walking's 110). What is dropped goes to the nearest dry ground within
+100 m, else floats. Dead, one floats face down. The HUD says one is too tired when the stamina is gone.
+
+**Foes** do not step into water deeper than 45.5 (less for the small, by their size: a feral 31) unless it leads out; they move along the shore, stand there 8 s and then lose interest (those of the night's
+pack do not). One thrown in wades back, its head out; bodies float. With the sea on nobody is lifted to 25 under the surface as before.
+
+**Sounds**: `step.patch` with its water alone (presets `stroke` and `splash`), in the rhythm of the clip.
+
+**Not done, or to know**:
+- Rivers are mostly 45 deep in the middle and so are waded (45.5 rather than 45 keeps rounding from deciding it). Where the level falls, and by
+  some bridges, they reach about 47: one swims there, and stays swimming until it is under 40. A car or plane is not boarded from the water.
+- The swimmer rides the swell; until the water's shader draws the same swell (slice 1, `waves.glsl`), troughs hide the figure and crests lift it off.
+- The onslaught mode's zombies (`onslaught.rs`) are as they were.
+- `Sitting_Idle_Loop` and `Driving_Loop` are exported (30 a second like the rest) for the boats; nothing plays them yet.
 
 ### 3. Boats
 
 - A rowing boat (oars, slow, silent) and a motor boat (outboard, fast, loud). They lie on beaches and at lakes, the same ones for a seed. F gets in and out, as with a car.
 - A boat floats where `water_over` is more than its draught, runs aground gently, and pitches and rolls on `waves::height` (drawn only).
 - The figure sits in it (`Sitting_Idle_Loop`, `Driving_Loop`). The islets are what one goes to.
+
+**Part A is built** (all but `game.rs`): the models, the rules, where they lie, drawing, two sounds and the checks. In the game
+there are no boats yet; `FANG_BOAT=lying|row|motor` (with `FANG_SEA=1`, a hook in `boatdraw.rs`) shows them.
+
+| What | Where |
+|---|---|
+| The two boats, near and far (rowing about 1,700 and 400 triangles, motor 1,800 and 630; a sedan 2,600 and 1,600), four paints | `worldlib/boatmodel.rs`; `world/boatview` draws them from several sides |
+| `Boats`: where they lie, motion, chase camera, getting in and out, poses, wake, noise | `worldlib/boats.rs` |
+| `KIND_BOAT`: a lying boat stops walkers, foes and other boats (not sight) | `obstacle.rs` |
+| On the GPU | `worldvk/boatdraw.rs` |
+| `preset outboard` of `motor`, and the patch `oar` | `sounds/` |
+| Checks | `survivalcheck boats` |
+
+- **No water inside a hull** by geometry alone: the floor lies 4 (rowing) and 6 (motor) units above the still waterline, more than the
+  swell stands off a plane over the hull, and a hull that leans or trims is lifted by what an edge of its floor would dip. The water pass
+  needs no flag. The price: the boats are shallow inside.
+- **Where they lie**: `survey` notes berths from the seed (one round the coast every 400 to 900 m of sand, closer and sometimes two
+  near villages; one by the sand nearest the start; one or two on every islet with a beach; one at every other lake of 60 m), and a
+  berth is settled when the camera comes near, on the ground as the chunk generator makes it. Wild islets are cliffs all round with the
+  mountain layer on, so they have no beach and no boat. A seed has about 130 to 150 boats, half of them or more on lakes.
+- **Motion**: rowing 58 units a second (41 to 78 within a stroke), motor 330, astern slower; no turning without way on; aground it
+  stops, backs off, and is shoved off if pushed at. A river narrower than the boat is long counts as ground.
+- **The wake** is data only (`Boats::wake`): nothing draws it.
+
+**Part B calls** (`game.rs` and hosts):
+
+1. `Game::boats: Option<Boats>`, made where `set_sea(true)` is; `set_start(start_place())` there and after a change of seed. The first
+   `stream` after a new world surveys it (about 80 ms): call it while the world loads.
+2. Each frame after the world has streamed: `stream(&mut world, ccx, ccy)`.
+3. F: in a boat, `leave(&mut world)` gives where the figure is (standing or swimming) and the yaw; else `in_reach(x, y)` (compare with
+   the car's and the plane's) and `board(&mut world, i, cam_yaw, (cam.x, cam.y, cam.alt))`.
+4. While `driving()`: `step(&mut world, input, mouse_sens, seconds)`, the figure at `driven.state`, the camera from `camera(&world)`,
+   `cam_yaw`, `cam_pitch`; C and G do nothing. HUD: `driven_label()`, `driven.state.speed()` (times `KMH_PER_SPEED`).
+5. The seated figure: `seat_matrix(ox, oy)` (aft for the rower; `boatmodel::seat` has the seat), `Sitting_Idle_Loop` rowing, `Driving_Loop`
+   at the wheel; `driven.state.stroke` (0 to TAU, blades wet below PI) is the oars' phase. The height of the hips is to be fitted by eye.
+6. Teleport, new life, another world: `abandon(&mut world)`.
+7. `fingerprint.rs`: `mix` into the cars' part (a new part would change the tape's shape).
+8. `worldvk/main.rs`: `BoatDraw::upload(gpu, boats, game)` and `draw(gpu, boats, game, ..)` in place of the two `_hook` calls; the
+   software hosts `Boats::draw(r, &world, ccx, ccy, ox, oy, seconds)`.
+9. Survival: `noise()` (0 to 1; rowing 0.04, motor 0.2 to 1) into what foes hear.
+10. Sound: `"oar"` into `PATCHES` of `sound.rs`; in `sounding.rs` the motor boat as `motor`/`outboard` with `rpm = 900 + 4300 |engine|`,
+    `load = |engine|`, `pop = 0`, and a stroke as `oar`/`oars` once each time `driven.state.strokes` goes up, `force = 0.6 |engine|`.
 
 ## Checks
 
