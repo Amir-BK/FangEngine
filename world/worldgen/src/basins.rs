@@ -398,6 +398,38 @@ impl Basins {
                 let x0 = wx * inner - 1;
                 let y0 = wy * inner - 1;
                 let lat = lattice_of(seed, &mut cache.towns, false, x0, y0);
+                // no water crosses the last piece of a road that ends: it would be a bridge to nowhere
+                for s in 0..lat.nseg {
+                    let s = lat.seg[s];
+                    for e in 0..2 {
+                        let (ex, ey) = (s[2 * e], s[2 * e + 1]);
+                        if ex <= x0 || ey <= y0 || ex >= x0 + WN - 1 || ey >= y0 + WN - 1 {
+                            continue; // another window's
+                        }
+                        let mut n = 0;
+                        for r in 0..lat.nseg {
+                            let r = lat.seg[r];
+                            if (r[0] == ex && r[1] == ey) || (r[2] == ex && r[3] == ey) {
+                                n += 1;
+                            }
+                        }
+                        if n > 1 {
+                            continue;
+                        }
+                        let half = OMT_F * 0.5;
+                        let (mx, my) = (((s[0] + s[2]) as f64) * half, ((s[1] + s[3]) as f64) * half);
+                        let d = Dry { x: mx, y: my, ax: 1.0, ay: 0.0, hx: half, hy: half, r: 0.0 };
+                        let c = self.g.cover(mx, my, OMT_F + DRY_CELL);
+                        for b in c.1..(c.3 + 1) {
+                            for a in c.0..(c.2 + 1) {
+                                let p = self.g.at(b * self.g.n + a);
+                                if d.distance(p.0, p.1) < DRY_CELL {
+                                    self.wall[b * self.g.n + a] = true;
+                                }
+                            }
+                        }
+                    }
+                }
                 for j in 1..(WN - 1) {
                     for i in 1..(WN - 1) {
                         let street = lat.at(x0 + i, y0 + j) != 0;

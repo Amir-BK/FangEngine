@@ -1761,6 +1761,7 @@ fn bridges(name: &str) {
     let o = worldgen::roads::OMT_F;
     let mut found: Vec<[f64; 2]> = Vec::new();
     let mut angles = [0usize; 3];
+    let mut ends = 0;
     for k in 0..segs.len() {
         let g = segs[k];
         let lat = worldgen::roads::build_lattice(&seed, &mut cache.towns, ((g.a[0] / o).floor() as i32) - 6, ((g.a[1] / o).floor() as i32) - 6);
@@ -1780,13 +1781,26 @@ fn bridges(name: &str) {
             }
             let c = (if flat { g.b[1] - g.a[1] } else { g.b[0] - g.a[0] }).abs() / len2(g.a, g.b).max(1.0);
             angles[if c > 0.85 { 0 } else if c > 0.5 { 1 } else { 2 }] += 1;
+            // a road that ends right behind the river
+            for e in 0..2 {
+                let (ex, ey) = (s[2 * e], s[2 * e + 1]);
+                let mut n = 0;
+                for r in 0..lat.nseg {
+                    let r = lat.seg[r];
+                    n += ((r[0] == ex && r[1] == ey) || (r[2] == ex && r[3] == ey)) as i32;
+                }
+                if n < 2 {
+                    ends += 1;
+                    println!("{} at {:.0} {:.0}: the road ends behind it at {:.0} {:.0}", name, x, y, (ex as f64) * o, (ey as f64) * o);
+                }
+            }
             found.push([x, y]);
             if found.len() <= 14 {
                 println!("{} at {:.0} {:.0}: half {:.0}, level {:.0}, land {:.0}, road along {}, squareness {:.2}", name, x, y, g.ha, g.la, basins::land(&seed, x, y), if flat { "x" } else { "y" }, c);
             }
         }
     }
-    println!("== {}: {} bridges; {} within 32 degrees of square, {} within 60, {} flatter", name, found.len(), angles[0], angles[1], angles[2]);
+    println!("== {}: {} bridges; {} within 32 degrees of square, {} within 60, {} flatter; {} to a road's dead end", name, found.len(), angles[0], angles[1], angles[2], ends);
 }
 
 // Places to look at: the lakes nearest to the start, and river pieces of each class.

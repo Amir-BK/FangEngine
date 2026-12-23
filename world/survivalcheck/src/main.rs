@@ -14,6 +14,7 @@ mod loot;
 mod needs;
 mod night;
 mod pads;
+mod rivers;
 mod sight;
 mod sites;
 mod wildlife;
@@ -46,6 +47,7 @@ fn main() {
     if part("island") { island::run(&mut c); }
     if part("life") { life::run(&mut c); }
     if part("pads") { pads::run(&mut c); }
+    if part("rivers") { rivers::run(&mut c); }
     if c.failures == 0 {
         println!("ALL PASS");
     } else {
