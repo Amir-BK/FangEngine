@@ -5,7 +5,7 @@
 use fang::batch::{Batch, MAT_LIT};
 use fang::host::{KEY_COMMA, KEY_CTRL, KEY_E, KEY_F2, KEY_G, KEY_Q, KEY_R, KEY_Z};
 use worldgen::edits::FURNITURE;
-use worldgen::furnish::{self, stands_on, Piece, OF_SEED, PLACED, REMOVED, SIZES, TABLE_LAMP};
+use worldgen::furnish::{self, stands_on, Piece, PLACED, REMOVED, SIZES, TABLE_LAMP};
 use worldlib::editor;
 use worldlib::furniture::{add_piece, has_looks, Place};
 use worldlib::game::Game;
@@ -376,23 +376,26 @@ fn editfile_of(text: &str) -> worldgen::edits::Edits {
     }
 }
 
-// A lamp on a stand goes where the stand goes: onto one of the seed's by a line, and onto one of the file's.
+// A lamp on a stand goes where the stand goes: the file's on a stand of the seed's that has none, the file's on one of the file's, and
+// the seed's own.
 fn stands(t: &mut Tally, p: &mut Play) {
     let s = p.s;
-    let seed_lamps = p.pieces().iter().filter(|q| q.kind == TABLE_LAMP && q.state == OF_SEED).count();
-    t.check(seed_lamps == 0, "this house's seed puts no lamp on a stand (if it did, moving one is to be checked here)");
-    for placed in 0..2 {
+    p.all_back();
+    let lit = |list: &Vec<Piece>| list.iter().filter(|q| q.kind == TABLE_LAMP && q.state != REMOVED).count();
+    let seed_lamps = lit(&p.pieces());
+    t.check(seed_lamps > 0, &format!("this house's seed puts lamps on its stands: {}", seed_lamps));
+    for placed in 0..3 {
         p.all_back();
         empty(p);
         let list = p.pieces();
-        let stand = match list.iter().find(|q| FURNITURE[q.kind as usize] == "nightstand") {
+        let stand = match list.iter().find(|q| FURNITURE[q.kind as usize] == "nightstand" && list.iter().any(|l| stands_on(l, q)) == (placed == 2)) {
             Some(v) => *v,
             None => {
                 t.check(false, "a nightstand");
                 return;
             }
         };
-        let stand = if placed == 0 {
+        let stand = if placed != 1 {
             stand
         } else {
             let at = match spot(p, "nightstand", stand.floor) {
@@ -409,8 +412,11 @@ fn stands(t: &mut Tally, p: &mut Play) {
             }
         };
         let (x, y) = piece_at(&s, &stand);
-        let lamp = format!("place table-lamp {} {} floor {} turn 0 up {}", indoors::tenth(x + 2.0), indoors::tenth(y + 1.0), stand.floor + 1, stand.height);
-        p.tell(&lamp);
+        let (lx, ly) = if placed == 2 { (0.0, 0.0) } else { (2.0, 1.0) }; // where on the stand
+        if placed != 2 {
+            p.tell(&format!("place table-lamp {} {} floor {} turn 0 up {}", indoors::tenth(x + lx), indoors::tenth(y + ly), stand.floor + 1, stand.height));
+        }
+        let lamps = seed_lamps + (placed != 2) as usize;
         let kept = whole(p);
         // the stand from before it, under the lamp
         let view = front(&s, &stand);
@@ -429,16 +435,16 @@ fn stands(t: &mut Tally, p: &mut Play) {
             Some(a) => list.iter().filter(|q| q.kind == TABLE_LAMP && q.state != REMOVED && stands_on(q, &a)).count(),
             None => 0,
         };
-        t.check(has(&what, "moving: nightstand") && on == 1 && has(&said, ", and the lamp on it") && list.iter().filter(|q| q.kind == TABLE_LAMP && q.state != REMOVED).count() == 1, &format!("a stand {} moved with the file's lamp: {}", if placed == 0 { "of the seed" } else { "placed" }, said));
-        // at its place on the stand, turned with it: 2 and 1 off, in the stand's own axes
+        t.check(has(&what, "moving: nightstand") && on == 1 && has(&said, ", and the lamp on it") && lit(&list) == lamps, &format!("{}: {}", ["a stand of the seed moved with the file's lamp", "a stand placed moved with the file's lamp", "a stand of the seed moved with its own lamp"][placed], said));
+        // at its place on the stand, turned with it, in the stand's own axes
         let turned_with = match at {
             Some(a) => list.iter().any(|q| {
-                if q.kind != TABLE_LAMP || q.state == REMOVED {
+                if q.kind != TABLE_LAMP || q.state == REMOVED || !stands_on(q, &a) {
                     return false;
                 }
-                let was = own_axes(&s, &stand, x + 2.0, y + 1.0);
-                let (lx, ly) = piece_at(&s, q);
-                let is = own_axes(&s, &a, lx, ly);
+                let was = own_axes(&s, &stand, x + lx, y + ly);
+                let (qx, qy) = piece_at(&s, q);
+                let is = own_axes(&s, &a, qx, qy);
                 (was.0 - is.0).abs() < 0.2 && (was.1 - is.1).abs() < 0.2 && a.turn != stand.turn
             }),
             None => false,
@@ -454,7 +460,7 @@ fn stands(t: &mut Tally, p: &mut Play) {
         aim(p, view.0, view.1);
         empty(p);
         right_click(p);
-        t.check(has(&answer(p), ", and the lamp on it") && p.pieces().iter().all(|q| q.kind != TABLE_LAMP || q.state == REMOVED), &format!("right removes the stand with its lamp: {}", answer(p)));
+        t.check(has(&answer(p), ", and the lamp on it") && lit(&p.pieces()) + 1 == lamps, &format!("right removes the stand with its lamp: {}", answer(p)));
     }
     p.all_back();
 }

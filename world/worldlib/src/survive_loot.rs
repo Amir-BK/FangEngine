@@ -13,7 +13,7 @@ use survival::bag::Stack;
 use survival::foe::FoeKind;
 use survival::item;
 use survival::loot::{self, Rolled};
-use worldgen::furnish::{Piece, NO_ROOM, PLACED, REMOVED};
+use worldgen::furnish::{Piece, NO_ROOM, PLACED, REMOVED, TABLE_LAMP};
 use worldgen::houseplan::{HousePlan, ROOM_HALL};
 
 use crate::character::Boom;
@@ -175,12 +175,13 @@ pub fn room_seed(house: u32, floor: usize, room: usize) -> u32 {
 
 // What room `room` of storey `floor` holds, `kind` being its houseplan kind and `pieces` the house's furniture. `at` is an index
 // into `pieces`, or loot::NOWHERE for a thing on the floor. A piece an edit file removed counts here all the same, so that the others
-// hold what they held; what falls to it cannot be got at. One a file placed does not count (placed_things has its contents).
+// hold what they held; what falls to it cannot be got at. One a file placed does not count (placed_things has its contents), nor does
+// a table lamp, which holds nothing: the rolls go by how many pieces there are.
 pub fn room_things(house: u32, pieces: &Vec<Piece>, floor: usize, room: usize, kind: u8, out: &mut Vec<Rolled>) {
     let mut own: Vec<usize> = Vec::new();
     let mut kinds: Vec<u8> = Vec::new();
     for i in 0..pieces.len() {
-        if pieces[i].floor == floor && pieces[i].room == room && pieces[i].state != PLACED {
+        if pieces[i].floor == floor && pieces[i].room == room && pieces[i].state != PLACED && pieces[i].kind != TABLE_LAMP {
             own.push(i);
             kinds.push(pieces[i].kind);
         }

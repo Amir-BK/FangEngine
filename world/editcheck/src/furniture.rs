@@ -8,7 +8,7 @@ use fang::batch::Batch;
 use survival::loot::{self, Rolled};
 use worldgen::colour::Look;
 use worldgen::edits::{self, chunk_of, Edits, ALL_FURNITURE, FURNITURE};
-use worldgen::furnish::{self, floor_geo, Piece, NIGHTSTAND, OF_SEED, PLACED, REMOVED, RUG, TABLE_LAMP};
+use worldgen::furnish::{self, floor_geo, stands_on, Piece, NIGHTSTAND, OF_SEED, PLACED, REMOVED, RUG, TABLE_LAMP};
 use worldgen::outposts::NUCLEAR;
 use worldgen::terrain::Ctx;
 use worldlib::airfield;
@@ -617,13 +617,12 @@ fn warnings(t: &mut Tally, h: &mut Home) {
     }
     // what hangs or stands on something
     told(t, says(w, &line_at(&s, "table-lamp", fx, fy, 0, 0, "")), "hangs in the air, with nothing under it", "a table lamp over bare floor");
-    for i in 0..all.len() {
-        if all[i].kind == NIGHTSTAND {
-            let p = all[i];
+    match all.iter().find(|p| p.kind == NIGHTSTAND && !all.iter().any(|l| stands_on(l, p))) {
+        Some(p) => {
             let got = says(w, &line_at(&s, "table-lamp", p.x, p.y, p.floor, p.turn, ""));
             t.check(!got.0, &format!("a table lamp on a nightstand: no warning ({})", got.1));
-            break;
         }
+        None => t.check(false, "a nightstand without a lamp"),
     }
     told(t, says(w, &line_at(&s, "picture", fx, fy, 0, 0, "")), "no wall behind it", "a picture in the middle of a room");
     told(t, says(w, &line_at(&s, "mirror", fx, fy, 0, 0, " up 70")), "through the ceiling: up and high together are at most 84", "a mirror hung too high");
@@ -808,7 +807,7 @@ fn kinds(t: &mut Tally, h: &mut Home) {
         }
     }
     t.check(wrong == 0 && tried >= 4, &format!("{}: {} kinds by floor, all of a kind and one: exactly the named go from what is drawn and what stops a walker{}", h.what, tried, bad));
-    if all.iter().any(|p| p.kind == TABLE_LAMP) {
+    if all.iter().any(|p| p.kind == NIGHTSTAND) {
         t.check(lamps > 0, &format!("{}: a lamp goes with its stand", h.what));
     }
 
@@ -852,25 +851,9 @@ fn kinds(t: &mut Tally, h: &mut Home) {
     t.check(lines > 8 && missed == 0 && doubled == 0 && h.slot.pieces.iter().all(|p| p.state == OF_SEED), &format!("{}: {} listed things, each named by its own line with `within 1` ({} missed, {} with another)", h.what, lines, missed, doubled));
 }
 
-// With a table lamp on the first nightstand, as furnish.rs means to set one: it never fits one there (a lamp's bottom touches the
-// stand's top, which its test of room counts as overlapping), so the lamp that goes with its stand is put in by hand.
 fn home_of(mut w: World, at: (HouseSpec, i32, i32), what: &'static str) -> Option<Home> {
     let (s, cx, cy) = at;
-    let mut slot = indoor::furnished(&w, &s)?;
-    for i in 0..slot.pieces.len() {
-        let p = slot.pieces[i];
-        if p.kind == NIGHTSTAND {
-            let mut lamp = p;
-            lamp.kind = TABLE_LAMP;
-            lamp.hx = 5.0;
-            lamp.hy = 5.0;
-            lamp.base = p.height;
-            lamp.height = 15.0;
-            lamp.blocks = false;
-            slot.pieces.push(lamp);
-            break;
-        }
-    }
+    let slot = indoor::furnished(&w, &s)?;
     let seed_pieces = slot.pieces.clone();
     let seed = w.seed;
     let ctx = Ctx::new(&seed, &mut w.cache, cx, cy);

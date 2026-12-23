@@ -522,8 +522,7 @@ Not in it: furniture outdoors, new kinds, free angles, colours of one's own, cle
 
 Slice A. What differs from the design above, or was not said there:
 
-- **No house of the seed has a table lamp.** The generator tries one on a nightstand and never fits it: the lamp's bottom is at the nightstand's top, and `fits` wants more room than that between two pieces. Fixing it would change pictures, so it
-  stays. What stands on a removed piece goes with it all the same, and `editcheck` tries that with a lamp put there by hand. "Stands on" means: on the same floor, its bottom above the floor and at the other's top, its middle over it; a picture and a
+- **What stands on a removed piece goes with it.** "Stands on" means: on the same floor, its bottom above the floor and at the other's top, its middle over it; a picture and a
   mirror hang on the wall and never do.
 - **`remove furniture` and two houses.** Where the footprints of two houses hold the point, both are emptied.
 - **Where the marks are made.** `World` applies the lines before it builds a chunk, after it has furnished a house ahead of time, and after a change of the edits. `PlanSlot::apply` first puts every piece back to the seed's, so it may run again.

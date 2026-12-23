@@ -8,7 +8,7 @@
 use std::time::Instant;
 
 use fang::batch::Batch;
-use worldgen::furnish::{furnish, kind_name, Piece, BED, COUNTER, FRIDGE, MIRROR, PICTURE, RUG, SOFA, TOILET};
+use worldgen::furnish::{furnish, kind_name, stands_on, Piece, BED, COUNTER, FRIDGE, MIRROR, NIGHTSTAND, PICTURE, RUG, SOFA, TABLE_LAMP, TOILET};
 use worldgen::houseplan::{HousePlan, OPEN_WINDOW, ROOM_BATHROOM, ROOM_BEDROOM, ROOM_KITCHEN, ROOM_LIVING};
 use worldgen::houseplanner::house_plan;
 use worldlib::furniture::{add_piece, piece_box, Place};
@@ -28,7 +28,7 @@ const KINDS: [(&str, i32, i32, [(f64, f64); 3]); 4] = [
     ("three storeys", 3, 3, [(520.0, 320.0), (660.0, 478.0), (800.0, 620.0)]),
 ];
 
-const PROPS: [&str; 10] = [
+const PROPS: [&str; 11] = [
     "walls: every piece inside the house and clear of every wall",
     "doors: nothing within 45 in front of a door, on either side",
     "windows: only pieces lower than 26 under a window",
@@ -39,6 +39,7 @@ const PROPS: [&str; 10] = [
     "seed: the same arguments give the same pieces",
     "mesh: every vertex inside the piece's box, 10 to 250 triangles a piece",
     "required: bed, sofa, counter, fridge and toilet in at least 95 percent of their rooms (each size)",
+    "lamp: every table lamp on a nightstand, and one in every room with a nightstand that is not under a window",
 ];
 
 #[derive(Clone, Copy)]
@@ -338,6 +339,16 @@ fn check_floor(t: &mut Tally, plan: &HousePlan, w: f64, d: f64, k: usize, all: &
         }
     }
     for n in 0..plan.floors[k].rooms.len() {
+        let stands: Vec<&Piece> = pieces.iter().filter(|p| p.room == n && p.kind == NIGHTSTAND).collect();
+        let lamps: Vec<&Piece> = pieces.iter().filter(|p| p.room == n && p.kind == TABLE_LAMP).collect();
+        // (the placer keeps what is high 14 from a window)
+        let free = stands.iter().any(|p| {
+            let q = r(p.x - 5.0, p.y - 5.0, p.x + 5.0, p.y + 5.0);
+            !geo.holes.iter().any(|h| h.window && hit(&q, &if h.along_x { r(h.lo, h.t0 - 14.0, h.hi, h.t1 + 14.0) } else { r(h.t0 - 14.0, h.lo, h.t1 + 14.0, h.hi) }))
+        });
+        if lamps.iter().any(|l| !stands.iter().any(|p| stands_on(l, p))) || (free && lamps.len() == 0) {
+            t.fail(10, format!("{} floor {} room {}: {} stands, {} lamps", who, k, n, stands.len(), lamps.len()));
+        }
         let empty = reach(&geo, plan, w, d, n as i32, &Vec::new());
         let boxes: Vec<R> = pieces
             .iter()
