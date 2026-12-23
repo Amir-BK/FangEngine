@@ -69,7 +69,7 @@ What you run depends on the compiler that built it:
 - **Other examples:** 3D asteroids playable in a browser, and 2D lighting with radiance cascades.
 
 Most of the newer features are behind switches and off by default; each section below names its
-switch. To open the **launcher & settings menu** (mode, resolution, fullscreen, VSync, volume, sensitivity, graphics): `tools\play.cmd` on Windows or `bash tools/play.sh` on Linux (`Esc` opens the in-game settings menu). To jump straight into survival on Windows: `tools\survive.cmd` ([Survival](#survival)). To try the rest: `tools\fly.cmd FANG_VK_LOOK=1 FANG_VK_CLOUDS=1 FANG_CARS=1 FANG_HOUSES=1`. `FANG_EDITS=FILE` (both renderers) applies hand-made changes on top of the seed, trees taken away, things placed, and the console (`` ` `` or F1, `help edit`) changes them while playing, as does aiming and clicking after F2 ([World edits](docs/design/edits.md)). Houses too: `remove house`, `place house small|medium|large`, and in edit mode one is aimed at, taken in the hand, placed, moved and removed like any thing, and the map on M follows. `bash tools/edits.sh check FILE` says what a file does.
+switch. To open the **launcher & settings menu** (mode, resolution, fullscreen, VSync, volume, sensitivity, graphics): `tools\play.cmd` on Windows or `bash tools/play.sh` on Linux (`Esc` opens the in-game settings menu). `tools\rattlib.cmd` lists every mode and every rattlib game in a console; it always runs what is on `master` and builds it first when it is out of date (`tools\install-start-menu.cmd` puts it in the Start Menu). To jump straight into survival on Windows: `tools\survive.cmd` ([Survival](#survival)). To try the rest: `tools\fly.cmd FANG_VK_LOOK=1 FANG_VK_CLOUDS=1 FANG_CARS=1 FANG_HOUSES=1`. `FANG_EDITS=FILE` (both renderers) applies hand-made changes on top of the seed, trees taken away, things placed, and the console (`` ` `` or F1, `help edit`) changes them while playing, as does aiming and clicking after F2 ([World edits](docs/design/edits.md)). Houses too: `remove house`, `place house small|medium|large`, and in edit mode one is aimed at, taken in the hand, placed, moved and removed like any thing, and the map on M follows. `bash tools/edits.sh check FILE` says what a file does.
 
 ## Built by agents, checked without eyes
 
@@ -543,7 +543,9 @@ stand along the streets of the towns, grid and organic. Walk up to one, press `F
 Run `tools\airlift.cmd` for a flight and rifle demo in survival. It starts you beside a helicopter with 40 shared rifle rounds.
 Use **1** for the Mosin-Nagant (bolt action), **2** for the M1 Garand (semi-automatic) or **3** for the Winchester (lever action).
 Press **R** to load, hold the right mouse button to aim and click the left button once per shot. The rifles also turn up in houses.
-In the F1 console, `heli` or `plane` places that aircraft on the nearest apron and takes you there. **F** boards or exits on the ground.
+A helicopter and an An-2 stand side by side on the apron of the airfield nearest the start, in survival and in flight; **F** takes the one
+you stand beside, and the other stays where it was left. In survival that airfield is about 1 km north-east of the first start.
+In the F1 console, `heli` or `plane` puts both back on the nearest apron and takes you to that one. **F** boards or exits on the ground.
 Allow two seconds for the rotors to spin up. **Shift** climbs, **Ctrl** descends, **WASD** moves, **Q/E** turn and **V** changes view.
 Release the controls to hover before landing. After a crash, **F** resets the aircraft.
 

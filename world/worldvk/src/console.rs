@@ -19,7 +19,7 @@ const MAX_LINE: usize = 100;
 const WIDE: usize = 100; // of an answer: longer ones go on in the next line
 const HELP: [&str; 12] = [
     "tp town        the nearest town (tp town 2: the second nearest ...)",
-    "tp airfield    nearest field    heli / plane    change aircraft",
+    "tp airfield    nearest field    heli / plane    beside that one there",
     "tp car         beside the nearest parked car (F gets in)",
     "tp spawn       where the world starts (tp coast: beach; tp back: last tp)",
     "tp X Y         a place, in the units that where shows",

@@ -102,7 +102,7 @@ impl Dash {
         let u = (gpu.height() as f32 / 720.0).min(gpu.width() as f32 / 1100.0).max(0.6);
         if game.aboard() {
             if let Some(f) = &game.flight {
-                if f.helicopter.is_some() {
+                if f.rotor {
                     helicopter(gpu, f, u);
                 } else {
                     plane(gpu, f, u);

@@ -1085,7 +1085,7 @@ impl Traffic {
             let surfaces = Surfaces { elevator: a.elevator, aileron: 0.0, rudder: 0.0, flaps: flaps_of(a) };
             let low = d > LOW_BEYOND * GU;
             let prop = d < PROP_WITHIN * GU;
-            out.push(TrafficView { skin: i % self.skins.len(), view: PlaneView { model: m, pose: an2::pose(&surfaces, a.prop), rpm: a.rpm, low: low, prop: prop } });
+            out.push(TrafficView { skin: i % self.skins.len(), view: PlaneView { model: m, pose: an2::pose(&surfaces, a.prop), rpm: a.rpm, low: low, prop: prop, rotor: None } });
         }
         out
     }

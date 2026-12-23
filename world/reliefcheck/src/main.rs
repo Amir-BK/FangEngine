@@ -287,7 +287,7 @@ fn spots(name: &str, cx: f64, cy: f64, rr: f64) {
                         }
                     }
                     line.push_str(&format!("; seen from the airfield: foot of the nearest range {} units away, high ground (over 270 m) {} units away towards compass {} deg, {} m high on that line", fx(foot, 0), fx(fd, 0), fx(((fa.to_degrees() + 90.0) + 360.0) % 360.0, 0), fx(ft / GU, 0)));
-                    line.push_str(&format!("; airfield at ({}, {}) axis ({}, {}) alt {}, standing view yaw {} rad, looking at {} deg heading", fx(af.cx, 0), fx(af.cy, 0), fx(af.dx, 2), fx(af.dy, 2), fx(af.alt, 0), fx(Flight::arrival_at(&af).2 as f64, 3), fx(-(Flight::arrival_at(&af).2 as f64).to_degrees(), 0)));
+                    line.push_str(&format!("; airfield at ({}, {}) axis ({}, {}) alt {}, standing view yaw {} rad, looking at {} deg heading", fx(af.cx, 0), fx(af.cy, 0), fx(af.dx, 2), fx(af.dy, 2), fx(af.alt, 0), fx(Flight::arrival_at(&af, false).2 as f64, 3), fx(-(Flight::arrival_at(&af, false).2 as f64).to_degrees(), 0)));
                 }
             }
             println!("{}", line);

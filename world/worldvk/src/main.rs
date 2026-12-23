@@ -980,9 +980,9 @@ impl Scene {
             let model = game.ch.pose(game.ox, game.oy);
             self.figures.player(gpu, &game.ch, &model, &mut self.skin_posed);
         }
-        if let Some(v) = game.plane_view() {
+        for v in game.plane_views().iter() {
             if let Some(f) = &game.flight {
-                let parts = f.parts(&v);
+                let parts = f.parts(v);
                 for p in parts.iter() {
                     self.skin_verts.clear();
                     push_skinned(p.mesh, &p.bones, &v.model, &mut self.skin_mats, &mut self.skin_posed, &mut self.skin_verts);
@@ -1007,9 +1007,9 @@ impl Scene {
         }
         self.held.draw(gpu, game);
         // the see-through propeller disc goes over everything opaque (zombies and tracers included)
-        if let Some(v) = game.plane_view() {
+        for v in game.plane_views().iter() {
             if let Some(f) = &game.flight {
-                if let Some(p) = f.disc_part(&v) {
+                if let Some(p) = f.disc_part(v) {
                     self.skin_verts.clear();
                     push_skinned(p.mesh, &p.bones, &v.model, &mut self.skin_mats, &mut self.skin_posed, &mut self.skin_verts);
                     gpu.draw_dynamic_blend(&self.skin_verts, f.disc_alpha());
