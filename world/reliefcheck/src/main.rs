@@ -15,6 +15,7 @@ use worldgen::airfield::Airfield;
 use worldlib::flight::Flight;
 use worldgen::colour::Look;
 use worldlib::chunk;
+use worldlib::fardetail;
 use worldlib::farmap;
 use worldlib::gfx::Pal;
 use worldgen::hash::Seed;
@@ -1286,7 +1287,10 @@ fn bench(name: &str) {
 // (far minus chunk, game units) at the chunk nodes, and the colour differences (8-bit sRGB) between the map and the mean of the chunk's ground
 // colour over a 5 x 5 spread of points.
 fn far_check(name: &str, x: f64, y: f64, ring: i32, rows: usize) {
-    let seed = seed_of(name, true);
+    let mut seed = seed_of(name, true);
+    if std::env::var("FANG_ISLAND").is_ok() {
+        seed.island = worldgen::island::DEFAULT_RADIUS;
+    }
     let pal = Pal::new();
     let mut baker = farmap::FarBaker::new();
     let t = Instant::now();
@@ -1381,9 +1385,43 @@ fn far_check(name: &str, x: f64, y: f64, ring: i32, rows: usize) {
     let mut cache = Cache::new();
     cache.air.on = true;
     let layer = &baker.front;
+    // the fine map of the mountains: made in pieces after a move, it must be what it is when made at once
+    let mut fine = fardetail::DetailBaker::new();
+    let t = Instant::now();
+    fine.bake_now(&seed, x - 20000.0, y + 14000.0);
+    let whole = (t.elapsed().as_micros() as f64) / 1000.0;
+    fine.start(&seed, x, y);
+    let mut worst = 0.0f64;
+    let mut calls = 0;
+    loop {
+        let t = Instant::now();
+        let done = fine.step(2500);
+        worst = worst.max((t.elapsed().as_micros() as f64) / 1000.0);
+        calls += 1;
+        if done {
+            break;
+        }
+    }
+    fine.swap();
+    let mut anew = fardetail::DetailBaker::new();
+    anew.bake_now(&seed, x, y);
+    let mut other = 0u32;
+    for k in 0..(fardetail::N * fardetail::N) {
+        if anew.front.delta[k] != fine.front.delta[k] {
+            other += 1;
+        }
+    }
+    println!("fine map of the mountains: whole {} ms; after a move of 740 m in {} calls, the slowest {} ms, {} texels other than when made at once; lifts the ground by up to {} m", fx(whole, 0), calls, fx(worst, 2), other, fx(fine.front.top / GU, 1));
+    if other > 0 {
+        std::process::exit(1);
+    }
+    let mut dmax = -1.0e9f64;
+    let mut dmin = 1.0e9f64;
+    let mut dabs = 0.0f64;
     let mut hmax = -1.0e9f64;
     let mut hmin = 1.0e9f64;
     let mut hsum = 0.0f64;
+    let mut habs = 0.0f64;
     let mut hmax_at = (0.0f64, 0.0f64, 0.0f64, 0.0f64);
     let mut hmin_at = (0.0f64, 0.0f64, 0.0f64, 0.0f64);
     let mut hn = 0u32;
@@ -1425,7 +1463,12 @@ fn far_check(name: &str, x: f64, y: f64, ring: i32, rows: usize) {
                     hmin = d;
                     hmin_at = (px, py, hc, hf);
                 }
+                let near = d + fine.front.at(px, py);
+                dmax = dmax.max(near);
+                dmin = dmin.min(near);
+                dabs += near.abs();
                 hsum += d;
+                habs += d.abs();
                 hn += 1;
             }
         }
@@ -1473,7 +1516,8 @@ fn far_check(name: &str, x: f64, y: f64, ring: i32, rows: usize) {
         }
         cn += 1;
     }
-    println!("ring {} (camera chunk {}, {}): height far minus chunk: max {} min {} mean {} units ({} m / {} m / {} m), {} samples", ring, ccx, ccy, fx(hmax, 1), fx(hmin, 1), fx(hsum / (hn as f64), 1), fx(hmax / GU, 1), fx(hmin / GU, 1), fx(hsum / (hn as f64) / GU, 1), hn);
+    println!("ring {} (camera chunk {}, {}): height far minus chunk: max {} min {} mean {} units ({} m / {} m / {} m), mean size {} m, {} samples", ring, ccx, ccy, fx(hmax, 1), fx(hmin, 1), fx(hsum / (hn as f64), 1), fx(hmax / GU, 1), fx(hmin / GU, 1), fx(hsum / (hn as f64) / GU, 1), fx(habs / (hn as f64) / GU, 2), hn);
+    println!("with the fine map: max {} m min {} m, mean size {} m", fx(dmax / GU, 1), fx(dmin / GU, 1), fx(dabs / (hn as f64) / GU, 2));
     println!("largest excess at ({}, {}): chunk {} far {}; largest deficit at ({}, {}): chunk {} far {}", fx(hmax_at.0, 0), fx(hmax_at.1, 0), fx(hmax_at.2, 1), fx(hmax_at.3, 1), fx(hmin_at.0, 0), fx(hmin_at.1, 0), fx(hmin_at.2, 1), fx(hmin_at.3, 1));
     println!("colour difference (8-bit) over {} chunks ({} by lakes left out): signed mean (far minus chunk) r {} g {} b {}; largest r {} g {} b {}, mean r {} g {} b {}; the worst chunk {}, {}: {}", cn, wet_n, fx(csgn[0] / (cn as f64), 1), fx(csgn[1] / (cn as f64), 1), fx(csgn[2] / (cn as f64), 1), fx(cmax[0], 0), fx(cmax[1], 0), fx(cmax[2], 0), fx(csum[0] / (cn as f64), 1), fx(csum[1] / (cn as f64), 1), fx(csum[2] / (cn as f64), 1), worst_c.0, worst_c.1, worst_info);
 }
@@ -1648,7 +1692,7 @@ fn main() {
         let rr = args[5].parse::<f64>().unwrap_or(600000.0);
         spots(&name, cx, cy, rr);
     } else if args[1] == "far" {
-        // reliefcheck far SEED X Y [R [ROWS]]: the far maps (cost, and the agreement with the chunks along the ring of chunks R from the camera)
+        // reliefcheck far SEED X Y [R [ROWS]] (FANG_ISLAND=1: on the island): the far maps (cost, and the agreement with the chunks along the ring of chunks R from the camera)
         let x = args[3].parse::<f64>().unwrap_or(0.0);
         let y = args[4].parse::<f64>().unwrap_or(0.0);
         let ring = if args.len() > 5 { args[5].parse::<i32>().unwrap_or(48) } else { 48 };
