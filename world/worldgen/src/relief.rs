@@ -281,7 +281,10 @@ fn massif_island(seed: &Seed, x: f64, y: f64, cd: f64, l: [f64; 3]) -> f64 {
     let amp = AMP_LO + (1.0 - AMP_LO) * vnoise_t(seed.sh, 0x7e21, l[1], l[2], ISLAND_AMP_WL);
     let r = ridges(seed.sh, l[1] * ISLAND_RIDGES, l[2] * ISLAND_RIDGES);
     let rr = (rc / ISLAND_RC_MAX).sqrt();
-    ISLAND_HMAX * amp * rr * rr.sqrt() * q * sq * sq.sqrt() * (DMIN + (1.0 - DMIN) * r)
+    // Where a range is pinched to nearly nothing it was a wall of earth, 20 m high, 80 m wide and kilometres long. With the rolling land it
+    // sinks into that instead: none of it under 250 m from side to side, all of it from 1,000 m.
+    let wide = if seed.rivers { smooth(clamp01((rc / ISLAND_RC_MAX - 0.1) / 0.3)) } else { 1.0 };
+    ISLAND_HMAX * wide * amp * rr * rr.sqrt() * q * sq * sq.sqrt() * (DMIN + (1.0 - DMIN) * r)
 }
 
 // Seed-aware slope of the mountain layer (delegates to slope_at when island mode is off).

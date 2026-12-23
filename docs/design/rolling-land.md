@@ -22,12 +22,14 @@ the game with the switch on; the lakes and rivers are only on the maps (`riverch
 - **`basins.rs`**: the land without water is flooded from the sea on a 30 m grid. A hollow that rain reaches holds a lake just under its spill,
   lower where something has to stay dry; its shore is the land's own contour. A hollow that cannot fill is drained at its lowest place and
   looked at again, so a bowl between mountains has many lakes. Half a second an island. Nothing built depends on the lakes, so nothing is circular.
+- **`relief.rs`**: where a mountain range was pinched to nearly nothing it was a bare wall of earth, 20 m high, 60 to 90 m wide and kilometres
+  long (`dead-signal`, 230500 -22500; the owner found it on the map). It sinks into the rolling land now; ranges over 1,000 m wide keep their height.
 
 | Six seeds | before | after |
 |---|---|---|
 | Slope, median | 2.4 to 3.1 % | 4.5 to 5.1 % |
 | Slope within 1.2 km of the start, median | 1.6 to 2.0 % | 3.0 to 4.8 % |
-| Lakes | 133 to 251 | 151 to 196 |
+| Lakes | 133 to 251 | 150 to 200 |
 | Radius of a lake (a disc as large), 10 % to 90 % | 29 to 50 m | 54 to 210 m |
 | Towns | 69 to 116 | 66 to 114 |
 | Lots in the sampled chunks | | 4 to 15 % fewer |
@@ -35,9 +37,9 @@ the game with the switch on; the lakes and rivers are only on the maps (`riverch
 
 ## What is not right yet
 
-- **Rivers.** The courses of `islerivers.rs` were laid for lakes at height 0 and may cut 10 m at most: on this land 19 to 39 km of them are
-  left (`islecheck`: "length 50 to 200 km" fails on all six seeds, "no long straight run" on one). The flood's own ways are 150 to 209 km,
-  but 16 to 29 % of that would be cut deeper than 10 m, and they zigzag along the grid.
+- **Rivers.** The courses of `islerivers.rs` were laid for lakes at height 0 and may cut 10 m at most: on this land 19 to 38 km of them are
+  left (`islecheck`: "length 50 to 200 km" fails on all six seeds, "no long straight run" on one). The flood's own ways are 149 to 180 km,
+  but 17 to 28 % of that would be cut deeper than 10 m, and they zigzag along the grid.
 - **Airfields**: too few. A strip may cut or fill 6 m now, over a bank of 20 m, which is steep where it comes to that; wider banks would allow more.
 - **Lots**: `LOT_SLOPE` empties 4 to 15 % more places than before.
 
