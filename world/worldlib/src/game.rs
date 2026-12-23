@@ -424,6 +424,7 @@ impl Game {
         }
         s.start(&self.world, self.ch.x, self.ch.y, self.ch.z, self.ch.yaw);
         self.survival = Some(s);
+        self.ch.motion.survival = true;
     }
 
     // The console's `fly` in survival: free-fly and back (C is sneak there).
@@ -1382,6 +1383,7 @@ impl Game {
             self.ch.set_sneaking(gait.sneak);
             self.ch.animate(dt);
             self.ch.float(&self.world, self.seconds, dt);
+            self.ch.settle(&self.world, dt); // feet to the ground (motion.rs; only when the figure is lively)
             speed_now = self.ch.speed;
             let v = self.boom.update(&self.world, &self.ch, turn, gait.inspect, dt, self.snap, &mut self.obs_scratch);
             self.cam.x = v.x;

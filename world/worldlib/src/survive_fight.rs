@@ -186,6 +186,7 @@ impl Survival {
     // Nothing in the hands: in a car or the plane, and dead.
     pub fn fight_rest(&mut self, ch: &mut Character) {
         ch.arms = Overlay::none();
+        ch.motion.arms_at(weapon::FISTS, 10.0, 0, 10.0);
         self.fight.held = None;
         self.fight.reload_left = 0.0;
         self.fight.ready = 0.0;
@@ -332,7 +333,10 @@ impl Survival {
             time: self.seconds as f32,
         };
         let raw = survive_held::stance(holding);
-        let stance = self.fight.blend.step(raw, s.dt as f32, snap);
+        // a blow is not eased: it is out by the third step
+        let quick = if !def.gun && holding.swung < survive_held::swing_time(w) { (0.65 + holding.swung * 12.0).min(1.0) } else { 0.0 };
+        let stance = self.fight.blend.step(raw, s.dt as f32, snap, quick);
+        ch.motion.arms_at(w, holding.swung, holding.swings, holding.shot);
         ch.arms = stance.arms;
         self.fight.held = None;
         if w == weapon::FISTS || boom.close {
