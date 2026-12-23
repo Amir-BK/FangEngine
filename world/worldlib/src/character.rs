@@ -16,6 +16,7 @@ use fang::math::{atan2, cos, sin, Mat4, Quat, Vec3, PI, TWO_PI};
 use fang::render::Renderer;
 use fang::skin::{SkinMesh, SoftMesh};
 
+use crate::boats::Seated;
 use crate::body;
 use crate::obstacle::Obstacle;
 use crate::people;
@@ -61,6 +62,9 @@ const WADE_MOST: f32 = 0.7; // ... and by this share of the pace at SWIM_IN
 const SINK_TREAD: f32 = 45.0;
 const SINK_SWIM: f32 = 35.0;
 const SINK_LIMP: f32 = 37.0; // dead: face down, the back just out
+// Seated in a boat: how far above the seat the hip joints are, and the ankles above the floor, model metres.
+const HIP_OVER: f32 = 0.1;
+const ANKLE_OVER: f32 = 0.08;
 const EDGE: f64 = 600.0; // this near the end of the sea (island::sea_end) a swimmer is turned round
 const EDGE_TURN: f32 = 2.0;
 
@@ -124,6 +128,7 @@ pub struct Character {
     afloat: f32,  // 0 as on land .. 1 as drawn in the water
     sink: f32,    // SINK_*, eased
     drawn: f32,   // how far above z the figure is drawn, game units (no rule reads it)
+    seated: Option<Seated>, // in a boat (boats.rs)
 }
 
 impl Character {
@@ -144,7 +149,7 @@ impl Character {
             natural[c] = rigdata::CLIP_SPEED[c] * upm;
         }
         let anim = Animator::new(&skel, rigdata::CLIP_IDLE);
-        Character { x: 0.0, y: 0.0, z: 0.0, road: 0.0, yaw: 0.0, speed: 0.0, aside: 0.0, legs: 0.0, back: false, wading: false, sneaking: false, crouch: 0.0, gait: rigdata::CLIP_IDLE, skel: skel, clips: clips, mesh: mesh, dressed: None, outfit: people::Outfit::default(), arms: Overlay::none(), anim: anim, mats: Vec::new(), units_per_metre: upm, natural: natural, swimming: false, limp: false, depth: 0.0, sea: false, fresh: true, afloat: 0.0, sink: SINK_TREAD, drawn: 0.0 }
+        Character { x: 0.0, y: 0.0, z: 0.0, road: 0.0, yaw: 0.0, speed: 0.0, aside: 0.0, legs: 0.0, back: false, wading: false, sneaking: false, crouch: 0.0, gait: rigdata::CLIP_IDLE, skel: skel, clips: clips, mesh: mesh, dressed: None, outfit: people::Outfit::default(), arms: Overlay::none(), anim: anim, mats: Vec::new(), units_per_metre: upm, natural: natural, swimming: false, limp: false, depth: 0.0, sea: false, fresh: true, afloat: 0.0, sink: SINK_TREAD, drawn: 0.0, seated: None }
     }
 
     // The dressed figure on or off (the richer look). It stands, moves and is sized exactly as the clay one.
@@ -192,6 +197,69 @@ impl Character {
         self.afloat = 0.0;
         self.sink = SINK_TREAD;
         self.drawn = 0.0;
+        self.seated = None;
+    }
+
+    // Once a frame in a boat, in place of step(), ground() and animate(): the figure sits where `s` says.
+    pub fn sit(&mut self, s: Seated, dt: f32) {
+        if self.seated.is_none() || self.gait != s.clip {
+            self.gait = s.clip;
+            self.anim = Animator::new(&self.skel, s.clip);
+        }
+        self.anim.advance(&self.clips, dt, 1.0, 1.0);
+        self.speed = 0.0;
+        self.aside = 0.0;
+        self.legs = 0.0;
+        self.back = false;
+        self.sneaking = false;
+        self.crouch = 0.0;
+        self.swimming = false;
+        self.limp = false;
+        self.wading = false;
+        self.depth = 0.0;
+        self.afloat = 0.0;
+        self.drawn = 0.0;
+        self.seated = Some(s);
+    }
+
+    // The pose in a boat, and the matrix that puts it there: the hips on the seat, the feet on the floor, the back leaning and the
+    // hands where the boat has them.
+    fn pose_seated(&mut self, s: Seated, ox: f64, oy: f64) -> Mat4 {
+        let mut p = Pose::new(rigdata::BONES);
+        p.copy_from(&self.anim.pose);
+        let k = 0.01 * self.units_per_metre;
+        let q = Quat::from_axis_angle(Vec3::new(0.0, 1.0, 0.0), if s.aft { -0.5 * PI } else { 0.5 * PI });
+        // the model's point over the seat, and where the figure's origin then is in the boat's space
+        let anchor = Vec3::new(p.root.x, p.root.y - HIP_OVER, p.root.z);
+        let at = s.seat - q.rotate(anchor * k);
+        let floor = anchor.y - (s.seat.y - s.floor) / k;
+        let right = Vec3::new(1.0, 0.0, 0.0);
+        for i in 0..SPINE.len() {
+            Character::turn_bone(&self.skel, &mut p, SPINE[i], Quat::from_axis_angle(right, s.lean / (SPINE.len() as f32)));
+        }
+        Character::turn_bone(&self.skel, &mut p, NECK, Quat::from_axis_angle(right, -0.5 * s.lean));
+        for i in 0..2 {
+            // left is +x
+            let side = if i == 0 { 1.0 } else { -1.0 };
+            let ahead = if s.aft { 0.6 } else { 0.5 };
+            let ankle = Vec3::new(anchor.x + 0.13 * side, floor + ANKLE_OVER, anchor.z + ahead);
+            survive_held::pose_leg(&self.skel, &mut p, [THIGHS[i], SHINS[i], FEET[i]], ankle, Vec3::new(0.1 * side, -0.35, 1.0), Vec3::new(0.25 * side, 1.0, 0.3));
+        }
+        let middle = survive_held::shoulders(&self.skel, &p);
+        // from the boat's space into the model's
+        let back = q.conjugate();
+        let left = back.rotate(s.left - at) * (1.0 / k);
+        let ride = back.rotate(s.right - at) * (1.0 / k);
+        let mut o = Overlay::none();
+        o.on = true;
+        o.weight = 1.0;
+        o.rw = 1.0;
+        o.lw = 1.0;
+        o.left = Some(grip_at(left - middle, 1.0));
+        o.right = Some(grip_at(ride - middle, -1.0));
+        survive_held::pose_arms(&self.skel, &mut p, &o);
+        self.skel.world(&p, &mut self.mats);
+        s.frame(ox, oy).mul(&Mat4::trs(at, q, k))
     }
 
     // Turns on the spot towards `yaw`, as fast as when walking.
@@ -548,7 +616,7 @@ impl Character {
 
     // How far the feet are through their cycle, 0..1 (survive_sounds.rs: when they land); None while it stands.
     pub fn stride(&self) -> Option<f32> {
-        if self.gait == rigdata::CLIP_IDLE || self.gait == rigdata::CLIP_SWIM || self.gait == rigdata::CLIP_SWIM_IDLE {
+        if self.gait == rigdata::CLIP_IDLE || self.gait == rigdata::CLIP_SWIM || self.gait == rigdata::CLIP_SWIM_IDLE || self.seated.is_some() {
             None
         } else {
             Some(self.anim.phase())
@@ -664,6 +732,9 @@ impl Character {
     // in bones() and the mesh in mesh(), for a renderer that skins the figure itself. (ox, oy) is the origin the renderer's
     // coordinates are relative to, in game units (the camera chunk).
     pub fn pose(&mut self, ox: f64, oy: f64) -> Mat4 {
+        if let Some(s) = self.seated {
+            return self.pose_seated(s, ox, oy);
+        }
         if self.arms.on || self.crouch > 0.0 {
             let mut p = self.sidestep(); // the clip's pose unchanged when the legs are straight
             if self.crouch > 0.0 {
@@ -713,6 +784,11 @@ impl Character {
         let model = self.pose(ox, oy);
         r.draw_skinned(&self.mesh, &self.mats, &model);
     }
+}
+
+// A hand of one who sits in a boat: at `grip`, the fingers forward and a little in, the elbow out and down. side: 1 left, -1 right.
+fn grip_at(grip: Vec3, side: f32) -> survive_held::Reach {
+    survive_held::Reach { grip: grip, hand: Vec3::new(-0.3 * side, -0.1, 1.0), pole: Vec3::new(side, -0.7, -0.3), palm: Vec3::new(0.0, -1.0, 0.0) }
 }
 
 // The third-person boom camera. Game units; the camera is placed behind and above the figure, a little to its right.

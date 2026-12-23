@@ -7,6 +7,7 @@ use survival::foe;
 use survival::senses::Mind;
 use survival::weapon;
 
+use crate::boatmodel::MOTOR;
 use crate::game::Game;
 use crate::obstacle::Obstacle;
 use crate::sounding::ground;
@@ -67,6 +68,7 @@ pub struct Once {
     foot: bool, // which half of the cycle the player's feet are in
     since: f32, // the player's last step
     swam: bool, // the player was swimming a frame ago
+    strokes: u32, // the rowing boat's strokes a frame ago (boats.rs)
     lived: f64, // Survival::seconds a frame ago
     pub quiet: Vec<(EventKind, &'static str)>, // what happened since the frame before and is not heard, and why
     pub scratch: Vec<Obstacle>, // for World::sight_blocked
@@ -137,7 +139,7 @@ pub fn name_of(kind: EventKind) -> &'static str {
 
 impl Once {
     pub fn new() -> Once {
-        Once { rings: Vec::new(), near: Vec::new(), rng: Rng::new(0x50c4d), next: FIRST_KEY, foot: false, since: 1.0, swam: false, lived: 0.0, quiet: Vec::new(), scratch: Vec::new() }
+        Once { rings: Vec::new(), near: Vec::new(), rng: Rng::new(0x50c4d), next: FIRST_KEY, foot: false, since: 1.0, swam: false, strokes: 0, lived: 0.0, quiet: Vec::new(), scratch: Vec::new() }
     }
 
     // One frame of dt seconds: what is over goes, and what the last step of the game brought begins. Once a frame, or an event is heard twice.
@@ -157,6 +159,7 @@ impl Once {
                 k += 1;
             }
         }
+        self.oars(game);
         if let Some(s) = &game.survival {
             if s.seconds < self.lived {
                 // a new life
@@ -261,7 +264,7 @@ impl Once {
     fn event(&mut self, game: &Game, s: &Survival, e: Event, number: usize) {
         let at = (e.x, e.y, e.z);
         let chest = (e.x, e.y, e.z + CHEST);
-        let driving = game.driving();
+        let driving = game.driving() || game.boating();
         let of = |kind: EventKind| -> Option<Event> {
             for o in &s.events {
                 if o.kind == kind {
@@ -477,7 +480,7 @@ impl Once {
             Some(s) => s.dead,
             None => false,
         };
-        if !game.char_mode || game.aboard() || game.driving() || dead {
+        if !game.char_mode || game.aboard() || game.driving() || game.boating() || dead {
             return;
         }
         let c = &game.ch;
@@ -504,6 +507,29 @@ impl Once {
         };
         let force = if sneaks { 0.15 } else { (0.25 + c.speed / 380.0).min(1.0) };
         self.tread(game, "player", (c.x, c.y, c.z), force, 5.0, c.wading);
+    }
+
+    // The oars of the rowing boat the player is in: one sound as each stroke begins, the harder the harder he pulls.
+    fn oars(&mut self, game: &Game) {
+        let d = match &game.boats {
+            Some(b) => match &b.driven {
+                Some(d) => *d,
+                None => {
+                    self.strokes = 0;
+                    return;
+                }
+            },
+            None => return,
+        };
+        if d.kind == MOTOR || d.state.strokes == self.strokes {
+            return;
+        }
+        self.strokes = d.state.strokes;
+        if d.state.engine != 0.0 {
+            let at = (d.state.x, d.state.y, d.pose.z + 10.0);
+            let i = self.ring(game, "oar", "oars", at, 6.0, 1.0);
+            self.rings[i].inputs.push(("force", (0.6 * d.state.engine.abs()) as f32));
+        }
     }
 
     // One who swims: the splash of going in, and then the arms, twice in each cycle of the clip. All are step.patch with nothing but

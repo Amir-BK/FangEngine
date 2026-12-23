@@ -655,7 +655,7 @@ struct Scene {
     air_placed: bool,     // the host placed an airfield ahead of need this frame: the stand-ins make nothing (trees.rs)
     light: Vec3,          // towards the sun
     cars: cardraw::CarDraw, // FANG_CARS=1: the cars on the GPU
-    boats: boatdraw::BoatDraw, // the boats; so far only for the FANG_BOAT hook
+    boats: boatdraw::BoatDraw, // the boats (FANG_SEA=1)
     figures: figures::Figures,
     range: u8,            // FANG_VK_RANGE: this frame shows distance, 1 in black, 2 in white (0: the usual picture)
     plants: Option<plants::PlantField>, // ground cover and leaf sprays (the richer look), made at the first frame
@@ -791,7 +791,7 @@ impl Scene {
         if let Err(e) = self.cars.upload(gpu, game) {
             fail("cannot upload the cars", e);
         }
-        if let Err(e) = self.boats.upload_hook(gpu, game) {
+        if let Err(e) = self.boats.upload(gpu, game) {
             fail("cannot upload the boats", e);
         }
         for i in 0..game.world.slots.len() {
@@ -1000,7 +1000,7 @@ impl Scene {
             rf.draw(gpu, game);
         }
         self.cars.draw(gpu, game, &mut self.skin_mats, &mut self.skin_posed);
-        self.boats.draw_hook(gpu, game, &mut self.skin_mats, &mut self.skin_posed);
+        self.boats.draw(gpu, game, &mut self.skin_mats, &mut self.skin_posed);
         self.day.draw(gpu); // far lamps as points of light, porch lanterns
         self.split.standins = micros(t);
         let t = Instant::now();

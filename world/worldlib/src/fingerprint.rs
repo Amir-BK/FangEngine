@@ -189,9 +189,16 @@ impl Game {
             }
             out[7] = m.get();
         }
-        if let Some(c) = &self.cars {
+        // the cars and, with the sea on only so that older tapes agree, the boats
+        let boats = if self.world.sea { self.boats.as_ref() } else { None };
+        if self.cars.is_some() || boats.is_some() {
             let mut m = Mix::new();
-            c.mix(&mut m);
+            if let Some(c) = &self.cars {
+                c.mix(&mut m);
+            }
+            if let Some(b) = boats {
+                b.mix(&mut m);
+            }
             out[8] = m.get();
         }
         if let Some(f) = &self.flight {

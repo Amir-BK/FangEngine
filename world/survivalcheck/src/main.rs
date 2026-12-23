@@ -15,6 +15,7 @@ mod loot;
 mod needs;
 mod night;
 mod pads;
+mod played;
 mod rivers;
 mod sea;
 mod sight;
@@ -52,7 +53,10 @@ fn main() {
     if part("pads") { pads::run(&mut c); }
     if part("rivers") { rivers::run(&mut c); }
     if part("sea") { sea::run(&mut c); }
-    if part("boats") { boats::run(&mut c); }
+    if part("boats") {
+        boats::run(&mut c);
+        played::run_all(&mut c);
+    }
     if part("swim") { swim::run(&mut c); }
     if c.failures == 0 {
         println!("ALL PASS");

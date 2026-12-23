@@ -23,6 +23,7 @@ use crate::boatmodel::{self, at_rest, beam_at, boat_mesh, hull, Moving, KINDS, M
 use crate::character::BODY_RADIUS;
 use crate::chunk::surf;
 use crate::fingerprint::Mix;
+use crate::rigdata;
 use crate::obstacle::{Obstacle, KIND_BOAT};
 use crate::town;
 use crate::waves;
@@ -165,12 +166,71 @@ pub struct BoatView {
     pub model: Mat4,
 }
 
+// The one in the boat, for drawing him (Character::sit): where the hull is, the seat and the floor under it, and his hands.
+#[derive(Clone, Copy)]
+pub struct Seated {
+    pub clip: usize, // rigdata: sitting idle in the rowing boat, driving at the wheel
+    pub x: f64,
+    pub y: f64,
+    pub angle: f64,
+    pub pose: Pose,
+    pub seat: Vec3, // the middle of the seat's top in the boat's space (renderer units: x ahead, y up, z to starboard)
+    pub floor: f32, // the height of the floor there, renderer units
+    pub aft: bool,  // he looks aft, as a rower does
+    pub left: Vec3, // where his hands are, the boat's space
+    pub right: Vec3,
+    pub lean: f32, // of the back, radians, forward positive
+}
+
+impl Seated {
+    // The boat's space to the renderer's, relative to its origin (ox, oy).
+    pub fn frame(&self, ox: f64, oy: f64) -> Mat4 {
+        model_matrix(self.x, self.y, self.angle, &self.pose, ox, oy)
+    }
+}
+
+// The oars at `p` of a stroke (0 to TAU, the blades in the water below PI); `engine` above 0 pulling, below backing, 0 at rest.
+pub fn rowing(p: f32, engine: f64) -> Moving {
+    if engine == 0.0 {
+        // resting on the oars, the blades just clear of the water
+        return Moving { sweep: -0.25, dip: 0.16, steer: 0.0, spin: 0.0, shipped: false };
+    }
+    // in the water the blades go aft when pulling, forward when backing; they come back clear of it
+    let way = if engine > 0.0 { 1.0 } else { -1.0 };
+    let wet = sin(p);
+    let dip = if wet > 0.0 { 0.16 + 0.24 * (wet * 2.5).min(1.0) } else { 0.16 + 0.12 * wet };
+    Moving { sweep: way * 0.6 * cos(p), dip: dip, steer: 0.0, spin: 0.0, shipped: false }
+}
+
+// The one in a boat of a kind with its parts as `m` has them, at the origin on level water. A dead one slumps.
+pub fn seated_in(kind: u8, m: &Moving, dead: bool) -> Seated {
+    let (at, aft) = boatmodel::seat(kind);
+    let grips = boatmodel::grips(kind, m);
+    let motor = kind == MOTOR;
+    // the back goes with the handles: forward to the catch, back at the finish
+    let lean = if dead { 0.7 } else if motor { 0.12 } else { 0.04 + 0.42 * m.sweep };
+    Seated {
+        clip: if motor { rigdata::CLIP_DRIVE } else { rigdata::CLIP_SIT },
+        x: 0.0,
+        y: 0.0,
+        angle: 0.0,
+        pose: Pose { z: 0.0, pitch: 0.0, roll: 0.0 },
+        seat: Vec3::new(at[0] * 0.01, at[2] * 0.01, at[1] * 0.01),
+        floor: hull(kind).floor * 0.01,
+        aft: aft,
+        left: grips.0,
+        right: grips.1,
+        lean: lean,
+    }
+}
+
 pub struct Boats {
     meshes: Vec<SkinMesh>, // every kind in every paint, near and far
     pub berths: Vec<Berth>,
     standing: Vec<Standing>,
     left: Vec<Boat>,
     pub driven: Option<Driven>,
+    pub left_at: Option<(f64, f64)>, // where the boat the player got out of last lies (the map)
     start: (f64, f64),
     tag: u64,
     stamps: u32,
@@ -944,7 +1004,7 @@ impl Boats {
                 meshes.push(boat_mesh(k as u8, p as u8, true));
             }
         }
-        Boats { meshes: meshes, berths: Vec::new(), standing: Vec::new(), left: Vec::new(), driven: None, start: (0.0, 0.0), tag: 0, stamps: 0, wake: Vec::new(), wake_wait: 0.0, off: [0.0, 0.0, 0.0], follow_yaw: 0.0, look_yaw: 0.0, look_pitch: 0.0, idle: 0.0, cam_yaw: 0.0, cam_pitch: 0.0, scratch: Vec::new() }
+        Boats { meshes: meshes, berths: Vec::new(), standing: Vec::new(), left: Vec::new(), driven: None, left_at: None, start: (0.0, 0.0), tag: 0, stamps: 0, wake: Vec::new(), wake_wait: 0.0, off: [0.0, 0.0, 0.0], follow_yaw: 0.0, look_yaw: 0.0, look_pitch: 0.0, idle: 0.0, cam_yaw: 0.0, cam_pitch: 0.0, scratch: Vec::new() }
     }
 
     // Where the player of this world starts: a boat lies on the coast nearest to it.
@@ -987,6 +1047,7 @@ impl Boats {
         self.berths = survey(world, self.start);
         self.standing.clear();
         self.left.clear();
+        self.left_at = None;
         self.driven = None;
         self.wake.clear();
     }
@@ -1183,7 +1244,17 @@ impl Boats {
         best
     }
 
+    // The kind of boat i (of in_reach).
+    pub fn kind_of(&self, i: usize) -> u8 {
+        if i < self.standing.len() {
+            self.standing[i].boat.kind
+        } else {
+            self.left[i - self.standing.len()].kind
+        }
+    }
+
     fn begin(&mut self, b: &Boat) {
+        self.left_at = None;
         self.driven = Some(Driven { state: BoatState::at(b.x, b.y, b.angle), kind: b.kind, paint: b.paint, pose: b.pose, spin: 0.0, aground: false, heave: [0.0, 0.0, 0.0], trim: b.pose.pitch, lean: 0.0 });
         self.wake.clear();
         self.look_yaw = 0.0;
@@ -1409,6 +1480,7 @@ impl Boats {
         };
         let s = d.state;
         self.left.push(Boat { kind: d.kind, paint: d.paint, x: s.x, y: s.y, angle: s.angle, pose: resting(world, d.kind, s.x, s.y, s.angle) });
+        self.left_at = Some((s.x, s.y));
         self.driven = None;
         self.wake.clear();
     }
@@ -1499,29 +1571,21 @@ impl Boats {
         if d.kind == MOTOR {
             return Moving { sweep: 0.0, dip: 0.0, steer: steer, spin: d.spin as f32, shipped: false };
         }
-        if s.engine == 0.0 {
-            // resting on the oars, the blades just clear of the water
-            return Moving { sweep: -0.25, dip: 0.16, steer: 0.0, spin: 0.0, shipped: false };
-        }
-        let p = s.stroke as f32;
-        // in the water the blades go aft when pulling, forward when backing; they come back clear of it
-        let way = if s.engine > 0.0 { 1.0 } else { -1.0 };
-        let wet = sin(p);
-        let dip = if wet > 0.0 { 0.16 + 0.24 * (wet * 2.5).min(1.0) } else { 0.16 + 0.12 * wet };
-        Moving { sweep: way * 0.6 * cos(p), dip: dip, steer: 0.0, spin: 0.0, shipped: false }
+        rowing(s.stroke as f32, s.engine)
     }
 
-    // Where the one in the driven boat sits, for drawing him: a matrix from a figure's space (x ahead, y up, renderer units, its
-    // origin on the seat) to the renderer's, turned aft for a rower.
-    pub fn seat_matrix(&self, ox: f64, oy: f64) -> Option<Mat4> {
+    // How the one in the driven boat sits, or None on land. A dead one slumps.
+    pub fn seated(&self, dead: bool) -> Option<Seated> {
         let d = match &self.driven {
             Some(d) => d,
             None => return None,
         };
-        let (at, aft) = boatmodel::seat(d.kind);
-        let turn = if aft { Mat4::rotation_y(PI) } else { Mat4::IDENTITY };
-        let seat = Mat4::translation(Vec3::new(at[0] * 0.01, at[2] * 0.01, at[1] * 0.01));
-        Some(model_matrix(d.state.x, d.state.y, d.state.angle, &d.pose, ox, oy).mul(&seat).mul(&turn))
+        let mut out = seated_in(d.kind, &Boats::moving(d), dead);
+        out.x = d.state.x;
+        out.y = d.state.y;
+        out.angle = d.state.angle;
+        out.pose = d.pose;
+        Some(out)
     }
 
     // The driven boat as it is drawn, relative to the renderer's origin (ox, oy).

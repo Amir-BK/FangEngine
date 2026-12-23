@@ -9,6 +9,7 @@ use fang::math::Vec3;
 use flightlib::model::CameraKind;
 use worldgen::biome::{biome_at, DESERT, SWAMP};
 
+use crate::boatmodel::MOTOR;
 use crate::cars::heavy;
 use crate::flight::GU;
 use crate::game::Game;
@@ -32,6 +33,7 @@ const CAR_TYRES: u32 = 2;
 const PLANE: u32 = 3;
 const PLANE_TYRES: u32 = 4;
 const AIR: u32 = 5; // and 6: one on each side
+const BOAT: u32 = 7;
 const OTHERS: u32 = 100;
 
 #[derive(Clone)]
@@ -91,6 +93,22 @@ pub fn sounds(game: &Game, once: &mut Once, dt: f32, out: &mut Vec<Emitter>) {
             let t = &d.train;
             out.push(Emitter { key: CAR, patch: "motor", preset: preset, at: at, motion: Vec3::ZERO, near: CAR_NEAR, gain: 0.8, passes: OPEN, side: None, once: None, inputs: vec![("rpm", t.rpm), ("load", t.load), ("pop", t.pop)] });
             out.push(tyres(CAR_TYRES, preset, at, Vec3::ZERO, CAR_NEAR, speed.abs(), t.skid, ground(&game.world, s.x, s.y)));
+        }
+    }
+
+    // the outboard of a motor boat (the oars ring once a stroke: survive_sounds.rs)
+    if let Some(boats) = &game.boats {
+        if let Some(d) = &boats.driven {
+            let s = &d.state;
+            let speed = (s.speed() / GU) as f32;
+            let a = s.angle as f32;
+            ear = Vec3::new(fang::math::cos(a), 0.0, fang::math::sin(a)) * ((s.ahead() / GU) as f32);
+            rush = speed;
+            if d.kind == MOTOR {
+                let at = from_camera(s.x, s.y, d.pose.z + 15.0);
+                let load = s.engine.abs() as f32;
+                out.push(Emitter { key: BOAT, patch: "motor", preset: "outboard", at: at, motion: Vec3::ZERO, near: CAR_NEAR, gain: 0.8, passes: OPEN, side: None, once: None, inputs: vec![("rpm", 900.0 + 4300.0 * load), ("load", load), ("pop", 0.0)] });
+            }
         }
     }
 
@@ -154,7 +172,7 @@ pub fn sounds(game: &Game, once: &mut Once, dt: f32, out: &mut Vec<Emitter>) {
     let dry = biome_at(&game.world.seed, cam.0, cam.1) == DESERT;
     let breeze = 0.22 + 0.45 * unit(over / 300.0);
     let leaves = (if dry { 0.1 } else { 0.7 }) * unit(1.0 - over / 45.0);
-    let indoors = game.char_mode && !game.aboard() && !game.driving() && game.world.indoors(game.ch.x, game.ch.y, game.ch.z);
+    let indoors = game.char_mode && !game.aboard() && !game.driving() && !game.boating() && game.world.indoors(game.ch.x, game.ch.y, game.ch.z);
     let shelter = if indoors { 1.0 } else if passes < OPEN { 0.75 } else { 0.0 };
     for i in 0..2 {
         let side = if i == 0 { -0.75 } else { 0.75 };

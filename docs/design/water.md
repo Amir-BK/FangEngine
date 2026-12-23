@@ -91,8 +91,7 @@ pack do not). One thrown in wades back, its head out; bodies float. With the sea
 - A boat floats where `water_over` is more than its draught, runs aground gently, and pitches and rolls on `waves::height` (drawn only).
 - The figure sits in it (`Sitting_Idle_Loop`, `Driving_Loop`). The islets are what one goes to.
 
-**Part A is built** (all but `game.rs`): the models, the rules, where they lie, drawing, two sounds and the checks. In the game
-there are no boats yet; `FANG_BOAT=lying|row|motor` (with `FANG_SEA=1`, a hook in `boatdraw.rs`) shows them.
+**Built**, with the deep sea on (`FANG_SEA=1`); with it off there are no boats and nothing changes.
 
 | What | Where |
 |---|---|
@@ -101,7 +100,9 @@ there are no boats yet; `FANG_BOAT=lying|row|motor` (with `FANG_SEA=1`, a hook i
 | `KIND_BOAT`: a lying boat stops walkers, foes and other boats (not sight) | `obstacle.rs` |
 | On the GPU | `worldvk/boatdraw.rs` |
 | `preset outboard` of `motor`, and the patch `oar` | `sounds/` |
-| Checks | `survivalcheck boats` |
+| Getting in and out, the frame, the HUD's debug text | `worldlib/game.rs` |
+| The seated figure | `Character::sit` (`character.rs`), `boats::Seated`, `boatmodel::grips` |
+| Checks | `survivalcheck boats`: the rules (`boats.rs`) and played with keys through `Game::update` (`played.rs`); `boatview sit` draws the seated figure |
 
 - **No water inside a hull** by geometry alone: the floor lies 4 (rowing) and 6 (motor) units above the still waterline, more than the
   swell stands off a plane over the hull, and a hull that leans or trims is lifted by what an edge of its floor would dip. The water pass
@@ -114,24 +115,19 @@ there are no boats yet; `FANG_BOAT=lying|row|motor` (with `FANG_SEA=1`, a hook i
   stops, backs off, and is shoved off if pushed at. A river narrower than the boat is long counts as ground.
 - **The wake** is data only (`Boats::wake`): nothing draws it.
 
-**Part B calls** (`game.rs` and hosts):
+**In the game**:
 
-1. `Game::boats: Option<Boats>`, made where `set_sea(true)` is; `set_start(start_place())` there and after a change of seed. The first
-   `stream` after a new world surveys it (about 80 ms): call it while the world loads.
-2. Each frame after the world has streamed: `stream(&mut world, ccx, ccy)`.
-3. F: in a boat, `leave(&mut world)` gives where the figure is (standing or swimming) and the yaw; else `in_reach(x, y)` (compare with
-   the car's and the plane's) and `board(&mut world, i, cam_yaw, (cam.x, cam.y, cam.alt))`.
-4. While `driving()`: `step(&mut world, input, mouse_sens, seconds)`, the figure at `driven.state`, the camera from `camera(&world)`,
-   `cam_yaw`, `cam_pitch`; C and G do nothing. HUD: `driven_label()`, `driven.state.speed()` (times `KMH_PER_SPEED`).
-5. The seated figure: `seat_matrix(ox, oy)` (aft for the rower; `boatmodel::seat` has the seat), `Sitting_Idle_Loop` rowing, `Driving_Loop`
-   at the wheel; `driven.state.stroke` (0 to TAU, blades wet below PI) is the oars' phase. The height of the hips is to be fitted by eye.
-6. Teleport, new life, another world: `abandon(&mut world)`.
-7. `fingerprint.rs`: `mix` into the cars' part (a new part would change the tape's shape).
-8. `worldvk/main.rs`: `BoatDraw::upload(gpu, boats, game)` and `draw(gpu, boats, game, ..)` in place of the two `_hook` calls; the
-   software hosts `Boats::draw(r, &world, ccx, ccy, ox, oy, seconds)`.
-9. Survival: `noise()` (0 to 1; rowing 0.04, motor 0.2 to 1) into what foes hear.
-10. Sound: `"oar"` into `PATCHES` of `sound.rs`; in `sounding.rs` the motor boat as `motor`/`outboard` with `rpm = 900 + 4300 |engine|`,
-    `load = |engine|`, `pop = 0`, and a stroke as `oar`/`oars` once each time `driven.state.strokes` goes up, `force = 0.6 |engine|`.
+- **F** gets in from the beach, the shallows and while swimming (the prompt: F ROW, F DRIVE BOAT); the nearest of boat, car and plane
+  wins. Out again when slow: onto dry ground or shallows if within reach, else into the water, swimming.
+- **The figure** sits with its hips on the seat and its feet on the floor, moving with the hull; rowing, the hands are on the oar handles
+  through the stroke and the back leans with them. No weapon, no blows or shots. Dead, it slumps in its seat.
+- **Survival**: foes can bite one in a boat only when it is slow and aground or in water they can wade (45). The motor is heard at 180
+  idling to 900 flat out, rowing at 36. Stamina comes back; rowing costs none. Eating and bandaging as in a car.
+- **Other**: death, teleport, a new life, another seed and the sea switched off leave the boat where it was and the figure on foot.
+  The map marks the boat got out of last. Tapes hold the boats only with the sea on (in the cars' part of the fingerprint).
+
+**Not done, or to know**: a boat has no instruments, only the speed in km/h. The software host draws boats but has no switch for the
+sea. Boats left behind are forgotten with another seed or world layout.
 
 ## Checks
 

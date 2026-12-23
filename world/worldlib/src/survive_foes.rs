@@ -1378,6 +1378,11 @@ impl Survival {
         self.foes_bury(dt);
         self.foes_population(s, world);
         self.foes_run_over(s);
+        // a boat's engine, or its oars
+        if p.loud > 0.0 && !self.dead && self.foes.step_t <= 0.0 {
+            self.foes.noise(p.x, p.y, p.z, p.loud);
+            self.foes.step_t = senses::STEP_EVERY;
+        }
         let prey = Prey { x: p.x, y: p.y, z: p.z, alive: !self.dead, in_reach: p.in_reach, girth: if p.on_foot { 0.0 } else { VEHICLE_GIRTH }, sneaking: p.sneaking, light: survival::night::sight_scale(self.clock.hour), house: house_at(world, p.x, p.y, p.z) };
         self.foes_grid();
         for i in 0..self.foes.list.len() {
