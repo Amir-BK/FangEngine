@@ -103,6 +103,127 @@ fn paints(pal: &Pal, house: u32) -> Paints {
     }
 }
 
+// Furniture that opens where doors are worked: doors that swing, or drawers that slide (fronts.rs has which stand open).
+pub fn opens(kind: u8) -> bool {
+    kind == WARDROBE || kind == FRIDGE || kind == COUNTER || kind == SINK || kind == SHOE_CABINET || kind == DRESSER || kind == NIGHTSTAND || kind == TV
+}
+
+// The body of one that opens: how high it is with its top, how thick the top, and its fronts in columns and rows.
+struct Cab {
+    height: f64,
+    lid: f64,
+    cols: i32,
+    rows: i32,
+}
+
+fn cab(kind: u8, w: f64, h: f64) -> Cab {
+    match kind {
+        NIGHTSTAND => Cab { height: h, lid: 1.5, cols: 1, rows: 2 },
+        WARDROBE => Cab { height: h, lid: 2.5, cols: 2, rows: 1 },
+        DRESSER => Cab { height: h - 4.0, lid: 1.8, cols: 2, rows: 3 },
+        TV => Cab { height: 13.0, lid: 1.5, cols: 2, rows: 1 },
+        COUNTER => Cab { height: h, lid: 3.0, cols: if w > 26.0 { 2 } else { 1 }, rows: 1 },
+        SINK => Cab { height: h - 6.0, lid: 3.0, cols: 2, rows: 1 },
+        _ => Cab { height: h - 3.0, lid: 1.8, cols: 2, rows: 1 },
+    }
+}
+
+// A front that opens: a door hinged at one of its sides, or the face of a drawer.
+#[derive(Clone, Copy)]
+pub struct Front {
+    pub u0: f64,
+    pub u1: f64,
+    pub h0: f64,
+    pub h1: f64,
+    pub drawer: bool,
+    pub right: bool, // a door hinged at its side of higher u
+}
+
+pub fn fronts(kind: u8, w: f64, h: f64, out: &mut Vec<Front>) {
+    out.clear();
+    let hw = w * 0.5;
+    if kind == FRIDGE {
+        let split = h * 0.62;
+        out.push(Front { u0: -hw + 0.3, u1: hw - 0.3, h0: 2.5, h1: split - 0.4, drawer: false, right: true });
+        out.push(Front { u0: -hw + 0.3, u1: hw - 0.3, h0: split + 0.4, h1: h - 0.5, drawer: false, right: true });
+        return;
+    }
+    let c = cab(kind, w, h);
+    let cw = (w - 2.0) / c.cols as f64;
+    let ch = (c.height - c.lid - 4.0) / c.rows as f64;
+    for i in 0..c.cols {
+        for j in 0..c.rows {
+            let u0 = -hw + 1.0 + i as f64 * cw + 0.5;
+            let h0 = 3.5 + j as f64 * ch + 0.4;
+            out.push(Front { u0: u0, u1: u0 + cw - 1.0, h0: h0, h1: h0 + ch - 0.8, drawer: c.rows > 1, right: !(c.cols == 2 && i == 0) });
+        }
+    }
+}
+
+// How far a drawer of a piece of depth d comes out.
+pub fn draw_out(d: f64) -> f64 {
+    (d * 0.65).min(10.0)
+}
+
+// A room inside a shut piece where a thing can stand: u and v from..to, the floor of it and what fits under what is above.
+#[derive(Clone, Copy)]
+pub struct Hollow {
+    pub u0: f64,
+    pub u1: f64,
+    pub v0: f64,
+    pub v1: f64,
+    pub h: f64,
+    pub tall: f64,
+    pub slide: bool, // in a drawer, which takes it along
+}
+
+// The shelves of one with doors, as the carcass has them: the heights of their tops.
+fn boards(kind: u8, w: f64, h: f64, out: &mut Vec<f64>) {
+    out.clear();
+    if kind == FRIDGE {
+        let split = h * 0.62;
+        out.push(split * 0.42);
+        out.push(split * 0.72);
+        out.push(split + 0.8);
+        return;
+    }
+    let c = cab(kind, w, h);
+    let room = c.height - c.lid - 4.2;
+    if kind == WARDROBE {
+        out.push((c.height * 0.62).min(48.0));
+    } else if kind == COUNTER || kind == SHOE_CABINET {
+        out.push(4.2 + room * 0.5);
+    }
+}
+
+// Where things stand inside a piece that opens, by its size alone.
+pub fn hollows(kind: u8, w: f64, d: f64, h: f64, out: &mut Vec<Hollow>) {
+    out.clear();
+    let (hw, hd) = (w * 0.5, d * 0.5);
+    let c = cab(kind, w, h);
+    if kind != FRIDGE && c.rows > 1 {
+        let mut list: Vec<Front> = Vec::new();
+        fronts(kind, w, h, &mut list);
+        // in the top drawers alone: the ones below come out under them, and nothing in those would be seen
+        let top = list.iter().fold(0.0f64, |m, f| m.max(f.h0));
+        for f in list.iter().filter(|f| f.h0 >= top - 0.1) {
+            out.push(Hollow { u0: f.u0 + 0.8, u1: f.u1 - 0.8, v0: -hd + 3.0, v1: hd - 1.6, h: f.h0 + 1.0, tall: f.h1 - f.h0 - 0.5, slide: true });
+        }
+        return;
+    }
+    let mut tops: Vec<f64> = Vec::new();
+    boards(kind, w, h, &mut tops);
+    let (floor, roof, back, front) = if kind == FRIDGE { (3.5, h - 1.0, -hd + 1.2, hd - 2.4) } else { (4.2, c.height - c.lid - 0.6, -hd + 1.2, hd - 1.8) };
+    let mut low = floor;
+    for i in 0..tops.len() + 1 {
+        let next = if i < tops.len() { tops[i] - 1.0 } else { roof };
+        out.push(Hollow { u0: -hw + 1.6, u1: hw - 1.6, v0: back, v1: front, h: low, tall: next - low, slide: false });
+        if i < tops.len() {
+            low = tops[i];
+        }
+    }
+}
+
 // A piece being built.
 struct Kit {
     at: Place,
@@ -179,11 +300,69 @@ impl Kit {
         self.cube(b, MAT_WOOD, col, u - t, u, v - t, v, 0.0, h1);
     }
 
-    // A cabinet: a plinth, the body, and `cols` by `rows` fronts with knobs, under a top `lid` thick.
-    fn cabinet(&self, b: &mut Batch, body: Color, front: Color, knob: Color, top: Color, mat: u8, height: f64, lid: f64, cols: i32, rows: i32) {
+    // A box of any four corners (u, v) from h0 to h1.
+    fn prism(&self, b: &mut Batch, mat: u8, col: Color, c: [(f64, f64); 4], h0: f64, h1: f64) {
+        b.mat = mat;
+        let mut u = 0.0;
+        let mut v = 0.0;
+        for i in 0..4 {
+            u += c[i].0 * 0.25;
+            v += c[i].1 * 0.25;
+        }
+        let inside = self.p(u, v, (h0 + h1) * 0.5);
+        let p = [self.p(c[0].0, c[0].1, h0), self.p(c[1].0, c[1].1, h0), self.p(c[2].0, c[2].1, h0), self.p(c[3].0, c[3].1, h0), self.p(c[0].0, c[0].1, h1), self.p(c[1].0, c[1].1, h1), self.p(c[2].0, c[2].1, h1), self.p(c[3].0, c[3].1, h1)];
+        quad_pts(b, p[4], p[5], p[6], p[7], inside, col);
+        quad_pts(b, p[0], p[1], p[2], p[3], inside, col);
+        for i in 0..4 {
+            let j = (i + 1) % 4;
+            quad_pts(b, p[i], p[j], p[j + 4], p[i + 4], inside, col);
+        }
+    }
+
+    // What stands behind the fronts of a cabinet that opens: a back, sides, a floor and shelves, under the top.
+    fn carcass(&self, b: &mut Batch, kind: u8, body: Color, top: Color, mat: u8) {
         let hw = self.w * 0.5;
         let hd = self.d * 0.5;
+        let c = cab(kind, self.w, self.h);
+        let dim = body.scaled(0.78);
+        let roof = c.height - c.lid;
+        self.cube(b, mat, dim, -hw + 0.4, hw - 0.4, -hd, -hd + 1.0, 3.0, roof);
+        self.cube(b, mat, body, -hw + 0.4, -hw + 1.4, -hd + 1.0, hd - 1.4, 3.0, roof);
+        self.cube(b, mat, body, hw - 1.4, hw - 0.4, -hd + 1.0, hd - 1.4, 3.0, roof);
+        self.cube(b, mat, dim, -hw + 1.4, hw - 1.4, -hd + 1.0, hd - 1.4, 3.0, 4.2);
+        if c.lid > 0.0 {
+            self.cube(b, mat, top, -hw, hw, -hd, hd, roof, c.height);
+        }
+        // its underside, seen from inside
+        b.mat = mat;
+        let above = self.p(0.0, 0.0, roof + 1.0);
+        quad_pts(b, self.p(-hw + 1.4, -hd + 1.0, roof - 0.05), self.p(hw - 1.4, -hd + 1.0, roof - 0.05), self.p(hw - 1.4, hd - 1.4, roof - 0.05), self.p(-hw + 1.4, hd - 1.4, roof - 0.05), above, dim);
+        if c.rows > 1 {
+            let ch = (roof - 4.0) / c.rows as f64;
+            for j in 1..c.rows {
+                let at = 3.5 + j as f64 * ch;
+                self.cube(b, mat, body, -hw + 1.4, hw - 1.4, -hd + 1.0, hd - 1.4, at - 0.3, at + 0.3);
+            }
+        } else {
+            let mut tops: Vec<f64> = Vec::new();
+            boards(kind, self.w, self.h, &mut tops);
+            for &s in tops.iter() {
+                self.cube(b, mat, body, -hw + 1.4, hw - 1.4, -hd + 1.0, hd - 1.8, s - 1.0, s);
+            }
+        }
+    }
+
+    // A cabinet: a plinth, the body, and `cols` by `rows` fronts with knobs, under a top `lid` thick. `hollow`: the plinth and the
+    // carcass alone (its fronts are drawn by add_fronts).
+    fn cabinet(&self, b: &mut Batch, kind: u8, hollow: bool, body: Color, front: Color, knob: Color, top: Color, mat: u8) {
+        let hw = self.w * 0.5;
+        let hd = self.d * 0.5;
+        let Cab { height, lid, cols, rows } = cab(kind, self.w, self.h);
         self.cube(b, MAT_PLAIN, knob, -hw + 1.5, hw - 1.5, -hd, hd - 3.0, 0.0, 3.0);
+        if hollow {
+            self.carcass(b, kind, body, top, mat);
+            return;
+        }
         self.cube(b, mat, body, -hw + 0.4, hw - 0.4, -hd, hd - 1.4, 3.0, height - lid);
         if lid > 0.0 {
             self.cube(b, mat, top, -hw, hw, -hd, hd, height - lid, height);
@@ -374,7 +553,80 @@ pub fn has_looks(kind: u8) -> bool {
 }
 
 // The mesh of one piece, added to the batch. The batch's `mat` is left as it was.
+// A piece as it is for good: its fronts shut and solid.
 pub fn add_piece(b: &mut Batch, p: &Piece, at: &Place, pal: &Pal) {
+    mesh(b, p, at, pal, false);
+}
+
+// One that opens without its fronts, which add_fronts draws as they stand.
+pub fn add_hollow(b: &mut Batch, p: &Piece, at: &Place, pal: &Pal) {
+    mesh(b, p, at, pal, true);
+}
+
+// The fronts of a piece that opens, `open` from 0 (shut) to 1, in the light `light` (MAT_INDOOR, with MAT_LIT in a lit room).
+pub fn add_fronts(b: &mut Batch, p: &Piece, at: &Place, pal: &Pal, open: f64, light: u8) {
+    if !opens(p.kind) {
+        return;
+    }
+    let was = b.mat;
+    let c = paints(pal, p.house);
+    let (fx, fy) = front_of(p.turn);
+    let (w, d) = if p.turn % 2 == 0 { (p.hx * 2.0, p.hy * 2.0) } else { (p.hy * 2.0, p.hx * 2.0) };
+    let k = Kit { at: *at, x: p.x, y: p.y, fx: fx, fy: fy, z: piece_box(p).z0, w: w, d: d, h: p.height };
+    let hd = d * 0.5;
+    let (col, knob, mat) = match p.kind {
+        FRIDGE => (c.white, c.steel, MAT_ENAMEL),
+        COUNTER | SINK => (c.cabinet.scaled(1.07), c.black, MAT_PLAIN),
+        TV => (c.wood, c.black, MAT_WOOD),
+        _ => (c.wood_light, c.black, MAT_WOOD),
+    };
+    let mat = mat | light;
+    let knob_mat = if p.kind == FRIDGE { MAT_ENAMEL | light } else { MAT_PLAIN | light };
+    let e = open * open * (3.0 - 2.0 * open);
+    let mut list: Vec<Front> = Vec::new();
+    fronts(p.kind, w, p.height, &mut list);
+    for n in 0..list.len() {
+        let f = list[n];
+        let face_v = if p.kind == FRIDGE { hd - 1.0 } else { hd - 0.9 };
+        let tall = f.h1 - f.h0;
+        if f.drawer {
+            let off = e * draw_out(d);
+            let v = face_v - 0.5 + off;
+            k.cube(b, mat, col, f.u0, f.u1, v, v + 0.8, f.h0, f.h1);
+            if e > 0.02 {
+                let back = -hd + 2.2 + off;
+                let wall = c.wood_dark;
+                k.cube(b, mat, wall, f.u0 + 0.2, f.u1 - 0.2, back, v, f.h0 + 0.2, f.h0 + 1.0);
+                k.cube(b, mat, wall, f.u0 + 0.2, f.u0 + 0.8, back, v, f.h0 + 1.0, f.h1 - 1.2);
+                k.cube(b, mat, wall, f.u1 - 0.8, f.u1 - 0.2, back, v, f.h0 + 1.0, f.h1 - 1.2);
+                k.cube(b, mat, wall, f.u0 + 0.8, f.u1 - 0.8, back, back + 0.6, f.h0 + 1.0, f.h1 - 1.2);
+            }
+            let m = (f.u0 + f.u1) * 0.5;
+            k.cube(b, knob_mat, knob, m - 2.5, m + 2.5, v + 0.8, v + 1.3, f.h0 + tall * 0.55, f.h0 + tall * 0.55 + 1.0);
+            continue;
+        }
+        // a door: `along` it from the hinge, `out` from its back face
+        let turn = (e * 1.75) as f32;
+        let (ca, sa) = (cos(turn) as f64, sin(turn) as f64);
+        let (hinge, side) = if f.right { (f.u1, -1.0) } else { (f.u0, 1.0) };
+        let hinge_v = face_v - 0.5;
+        let at_uv = |along: f64, out: f64| (hinge + side * (along * ca - out * sa), hinge_v + along * sa + out * ca);
+        let len = f.u1 - f.u0;
+        let thick = if p.kind == FRIDGE { 1.0 } else { 0.8 };
+        k.prism(b, mat, col, [at_uv(0.0, 0.0), at_uv(len, 0.0), at_uv(len, thick), at_uv(0.0, thick)], f.h0, f.h1);
+        let (k0, k1, h0, h1) = if p.kind == FRIDGE {
+            // long handles near the middle of the front
+            let (lo, hi) = if n == 0 { (f.h1 - 15.0, f.h1 - 2.5) } else { (f.h0 + 2.5, f.h0 + 12.5) };
+            (len - 3.1, len - 1.7, lo, hi)
+        } else {
+            (len - 2.6, len - 1.6, f.h0 + tall * 0.55, f.h0 + tall * 0.55 + 4.0)
+        };
+        k.prism(b, knob_mat, knob, [at_uv(k0, thick), at_uv(k1, thick), at_uv(k1, thick + 0.8), at_uv(k0, thick + 0.8)], h0, h1);
+    }
+    b.mat = was;
+}
+
+fn mesh(b: &mut Batch, p: &Piece, at: &Place, pal: &Pal, hollow: bool) {
     let was = b.mat;
     let c = paints(pal, p.house);
     let (fx, fy) = front_of(p.turn);
@@ -388,14 +640,14 @@ pub fn add_piece(b: &mut Batch, p: &Piece, at: &Place, pal: &Pal) {
     match p.kind {
         BED => bed(&k, b, &c, other),
         NIGHTSTAND => {
-            k.cabinet(b, c.wood, c.wood_light, c.black, c.wood_dark, MAT_WOOD, h, 1.5, 1, 2);
+            k.cabinet(b, p.kind, hollow, c.wood, c.wood_light, c.black, c.wood_dark, MAT_WOOD);
         }
         TABLE_LAMP => lamp(&k, b, &c, h * 0.55),
         WARDROBE => {
-            k.cabinet(b, c.wood, c.wood_light, c.black, c.wood_dark, MAT_WOOD, h, 2.5, 2, 1);
+            k.cabinet(b, p.kind, hollow, c.wood, c.wood_light, c.black, c.wood_dark, MAT_WOOD);
         }
         DRESSER => {
-            k.cabinet(b, c.wood, c.wood_light, c.black, c.wood_dark, MAT_WOOD, h - 4.0, 1.8, 2, 3);
+            k.cabinet(b, p.kind, hollow, c.wood, c.wood_light, c.black, c.wood_dark, MAT_WOOD);
             // something on top
             k.round(b, MAT_ENAMEL, c.accent, -hw * 0.55, 0.0, 2.0, 2.8, h - 4.0, h, 1.0, 6);
             k.cube(b, MAT_PLAIN, c.linen, hw * 0.2, hw * 0.65, -hd * 0.4, hd * 0.3, h - 4.0, h - 2.0);
@@ -430,7 +682,7 @@ pub fn add_piece(b: &mut Batch, p: &Piece, at: &Place, pal: &Pal) {
             k.round(b, MAT_ENAMEL, c.accent, hw * 0.45, 0.0, 1.6, 2.0, top, h, 1.0, 6);
         }
         TV => {
-            k.cabinet(b, c.wood_dark, c.wood, c.black, c.wood, MAT_WOOD, 13.0, 1.5, 2, 1);
+            k.cabinet(b, p.kind, hollow, c.wood_dark, c.wood, c.black, c.wood, MAT_WOOD);
             k.cube(b, MAT_PLAIN, c.black, -6.0, 6.0, -3.0, 3.0, 13.0, 14.0);
             k.cube(b, MAT_PLAIN, c.black, -1.5, 1.5, -2.0, 0.0, 14.0, 17.0);
             k.cube(b, MAT_PLAIN, c.black, -hw + 1.0, hw - 1.0, -2.0, 0.2, 16.0, h);
@@ -451,12 +703,11 @@ pub fn add_piece(b: &mut Batch, p: &Piece, at: &Place, pal: &Pal) {
             k.round(b, MAT_ENAMEL, c.white, 0.0, 0.0, 2.5, 5.0, top, h, 1.0, 8);
         }
         COUNTER => {
-            let doors = if w > 26.0 { 2 } else { 1 };
-            k.cabinet(b, c.cabinet, c.cabinet.scaled(1.07), c.black, c.stone, MAT_PLAIN, h, 3.0, doors, 1);
+            k.cabinet(b, p.kind, hollow, c.cabinet, c.cabinet.scaled(1.07), c.black, c.stone, MAT_PLAIN);
         }
         SINK => {
             let top = h - 6.0;
-            k.cabinet(b, c.cabinet, c.cabinet.scaled(1.07), c.black, c.steel, MAT_PLAIN, top, 3.0, 2, 1);
+            k.cabinet(b, p.kind, hollow, c.cabinet, c.cabinet.scaled(1.07), c.black, c.steel, MAT_PLAIN);
             k.top(b, MAT_ENAMEL, c.stone, -hw * 0.6, hw * 0.6, -hd + 5.0, hd - 3.0, top + 0.15);
             k.cube(b, MAT_ENAMEL, c.steel, -1.0, 1.0, -hd + 1.5, -hd + 3.5, top, h);
             k.cube(b, MAT_ENAMEL, c.steel, -1.0, 1.0, -hd + 3.5, -hd + 9.0, h - 1.6, h);
@@ -474,6 +725,21 @@ pub fn add_piece(b: &mut Batch, p: &Piece, at: &Place, pal: &Pal) {
                     k.round(b, MAT_PLAIN, c.stone, u, v, 3.6, 3.2, top, h, 1.0, 6);
                 }
                 k.face(b, MAT_PLAIN, c.black, u - 1.2, u + 1.2, hd - 1.1, 24.5, 26.8);
+            }
+        }
+        FRIDGE if hollow => {
+            k.cube(b, MAT_PLAIN, c.black, -hw + 1.0, hw - 1.0, -hd, hd - 3.0, 0.0, 2.0);
+            let white = c.white.scaled(0.93);
+            k.cube(b, MAT_ENAMEL, white, -hw, hw, -hd, -hd + 1.0, 2.0, h);
+            k.cube(b, MAT_ENAMEL, c.white, -hw, -hw + 1.4, -hd + 1.0, hd - 2.0, 2.0, h);
+            k.cube(b, MAT_ENAMEL, c.white, hw - 1.4, hw, -hd + 1.0, hd - 2.0, 2.0, h);
+            k.cube(b, MAT_ENAMEL, white, -hw + 1.4, hw - 1.4, -hd + 1.0, hd - 2.0, 2.0, 3.5);
+            k.cube(b, MAT_ENAMEL, c.white, -hw + 1.4, hw - 1.4, -hd + 1.0, hd - 2.0, h - 1.0, h);
+            let mut tops: Vec<f64> = Vec::new();
+            boards(FRIDGE, w, h, &mut tops);
+            for i in 0..tops.len() {
+                let col = if i == 2 { c.white } else { c.steel };
+                k.cube(b, MAT_ENAMEL, col, -hw + 1.4, hw - 1.4, -hd + 1.0, hd - 2.4, tops[i] - 1.0, tops[i]);
             }
         }
         FRIDGE => {
@@ -522,7 +788,7 @@ pub fn add_piece(b: &mut Batch, p: &Piece, at: &Place, pal: &Pal) {
             k.face(b, MAT_PLAIN, pal.hex(0xdcebf0), -hw * 0.5, -hw * 0.3, hd - 0.2, 4.0, h - 4.0);
         }
         SHOE_CABINET => {
-            k.cabinet(b, c.wood, c.wood_light, c.black, c.wood_dark, MAT_WOOD, h - 3.0, 1.8, 2, 1);
+            k.cabinet(b, p.kind, hollow, c.wood, c.wood_light, c.black, c.wood_dark, MAT_WOOD);
             k.round(b, MAT_ENAMEL, c.accent, -hw * 0.45, 0.0, 2.2, 3.5, h - 3.0, h, 1.0, 6);
         }
         COAT_STAND => {

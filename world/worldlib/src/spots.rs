@@ -2,15 +2,20 @@
 // bed or along a wall, or leaning against a wall. Pure: a plan, the pieces and what the room holds give the places, in the house's own
 // frame, so that the order in which houses are visited changes nothing and checks can ask about 200 houses without streaming them.
 //
+// Where doors are worked, part of what a room holds is inside the piece it was rolled into (food in the fridge, clothes in the
+// wardrobe): behind its fronts, on a shelf or in a drawer of furniture.rs's carcass.
+//
 // What a piece offers is given in its own measures, as furniture.rs draws it: u across its front, v from its back to its front, h up
 // from its bottom. The numbers here are those of the meshes, so that things touch a surface and keep clear of what is modelled on it.
 
 use fang::math::{atan2, cos, sin};
 use fang::rng::Rng;
 use survival::item::{self, ItemId};
+
+use crate::furniture::{draw_out, hollows, opens, Hollow};
 use worldgen::furnish::{
     cell_rooms, door_zone, floor_geo, front_of, rect, room_at, stands_on, FloorGeo, Piece, Rect, ARMCHAIR, BASIN, BATH, BED, BOOKSHELF, CHAIR,
-    COFFEE_TABLE, COUNTER, DESK, DRESSER, NIGHTSTAND, NO_ROOM, PLACED, RUG, SHOE_CABINET, SINK, SOFA, TABLE, TOILET, TV,
+    COFFEE_TABLE, COUNTER, DESK, DRESSER, FRIDGE, NIGHTSTAND, NO_ROOM, PLACED, RUG, SHOE_CABINET, SINK, SOFA, TABLE, TOILET, TV, WARDROBE,
 };
 use worldgen::houseplan::HousePlan;
 
@@ -53,6 +58,8 @@ pub struct Laid {
     pub scale: f64,
     pub lean: bool,
     pub piece: usize, // what it lies on or in (an index into the pieces), or NO_PIECE
+    pub inside: bool, // behind the piece's fronts
+    pub slide: f64,   // how far the drawer it lies in takes it out, towards the piece's front
     pub ex: f64,      // half of what it covers along x and y, and its height: for keeping things apart
     pub ey: f64,
     pub tall: f64,
@@ -364,7 +371,7 @@ impl Room<'_> {
         if !self.on_floor(&r, b.z1 - b.z0, false) || !self.reachable(x, y) {
             return None;
         }
-        Some(Laid { x: x, y: y, h: 1.0, floor: self.floor, turn: turn, scale: 1.0, lean: false, piece: NO_PIECE, ex: ex, ey: ey, tall: b.z1 - b.z0 })
+        Some(Laid { x: x, y: y, h: 1.0, floor: self.floor, turn: turn, scale: 1.0, lean: false, piece: NO_PIECE, inside: false, slide: 0.0, ex: ex, ey: ey, tall: b.z1 - b.z0 })
     }
 
     // Leaning against the face of a wall, somewhere along the room's walls.
@@ -406,7 +413,7 @@ impl Room<'_> {
             if !self.reachable(x, y) || !self.on_floor(&rect(r.x0 + dx.max(0.0) * 1.2, r.y0 + dy.max(0.0) * 1.2, r.x1 + dx.min(0.0) * 1.2, r.y1 + dy.min(0.0) * 1.2), tall, true) {
                 continue;
             }
-            return Some(Laid { x: x, y: y, h: 1.0, floor: self.floor, turn: turn, scale: 1.0, lean: true, piece: NO_PIECE, ex: (r.x1 - r.x0) * 0.5, ey: (r.y1 - r.y0) * 0.5, tall: tall });
+            return Some(Laid { x: x, y: y, h: 1.0, floor: self.floor, turn: turn, scale: 1.0, lean: true, piece: NO_PIECE, inside: false, slide: 0.0, ex: (r.x1 - r.x0) * 0.5, ey: (r.y1 - r.y0) * 0.5, tall: tall });
         }
         None
     }
@@ -489,6 +496,54 @@ impl Room<'_> {
         None
     }
 
+    // A free place inside piece `at`, on a shelf or in a drawer, for a thing that one can stand before and take.
+    fn in_piece(&self, id: ItemId, b: &Bounds, at: usize, rng: &mut Rng) -> Option<Laid> {
+        let p = self.home.pieces[at];
+        let (w, d) = if p.turn % 2 == 0 { (p.hx * 2.0, p.hy * 2.0) } else { (p.hy * 2.0, p.hx * 2.0) };
+        let mut free: Vec<Hollow> = Vec::new();
+        hollows(p.kind, w, d, p.height, &mut free);
+        if free.is_empty() {
+            return None;
+        }
+        let (fx, fy) = front_of(p.turn);
+        let along = atan2(-fx as f32, fy as f32);
+        let scale = furniture_scale(id);
+        let (long, wide, tall) = ((b.x1 - b.x0) * scale, (b.y1 - b.y0) * scale, (b.z1 - b.z0) * scale);
+        let start = (rng.next_f32() * (free.len() as f32)) as usize % free.len();
+        for k in 0..free.len() {
+            let a = free[(start + k) % free.len()];
+            if tall > a.tall {
+                continue;
+            }
+            for t in 0..TRIES {
+                let quarter = if t % 2 == 0 { 0.0 } else { 1.5707964 };
+                let turn = quarter + if t < TRIES - 2 { (rng.next_f32() - 0.5) * 0.3 } else { 0.0 };
+                let (c, s) = ((cos(turn) as f64).abs(), (sin(turn) as f64).abs());
+                let (eu, ev) = ((c * long + s * wide) * 0.5, (s * long + c * wide) * 0.5);
+                let (room_u, room_v) = (a.u1 - a.u0 - 2.0 * eu, a.v1 - a.v0 - 2.0 * ev);
+                if room_u < 0.0 || room_v < 0.0 {
+                    continue;
+                }
+                let u = a.u0 + eu + room_u * rng.next_f32() as f64;
+                // towards the front, where it is seen
+                let v = a.v1 - ev - room_v * 0.6 * rng.next_f32() as f64;
+                let (x, y) = (p.x + fy * u + fx * v, p.y - fx * u + fy * v);
+                let (ex, ey) = if p.turn % 2 == 0 { (eu, ev) } else { (ev, eu) };
+                let r = rect(x - ex, y - ey, x + ex, y + ey);
+                let h = p.base + a.h;
+                // (one stands before the front)
+                let out = d * 0.5 + 1.0;
+                let front = (p.x + fy * u + fx * out, p.y - fx * u + fy * out);
+                if !clear(&self.taken, at, &r, h, h + tall) || !self.reachable(front.0, front.1) {
+                    continue;
+                }
+                let slide = if a.slide { draw_out(d) } else { 0.0 };
+                return Some(Laid { x: x, y: y, h: h, floor: p.floor, turn: along + turn, scale: scale, lean: false, piece: at, inside: true, slide: slide, ex: ex, ey: ey, tall: tall });
+            }
+        }
+        None
+    }
+
     // A free place on top of one of the pieces `on`: the likeliest kind first, the thing's own piece a little likelier.
     fn on_piece(&self, id: ItemId, b: &Bounds, own: usize, on: &Vec<usize>, rng: &mut Rng) -> Option<Laid> {
         let order = liked(id);
@@ -542,7 +597,7 @@ impl Room<'_> {
                     if self.geo.walls.iter().any(|w| w.r.hits(&r)) || !clear(&self.taken, at, &r, h, h + tall) || !self.reachable(x, y) {
                         continue;
                     }
-                    return Some(Laid { x: x, y: y, h: h, floor: p.floor, turn: along + turn, scale: scale, lean: false, piece: at, ex: ex, ey: ey, tall: tall });
+                    return Some(Laid { x: x, y: y, h: h, floor: p.floor, turn: along + turn, scale: scale, lean: false, piece: at, inside: false, slide: 0.0, ex: ex, ey: ey, tall: tall });
                 }
             }
         }
@@ -567,10 +622,22 @@ fn solid(p: &Piece, n: usize, out: &mut Vec<Taken>) {
     out.push(Taken { r: p.rect(), z0: p.base, z1: p.base + p.height, piece: n });
 }
 
+// How often a thing rolled into a piece that opens is inside it.
+fn kept_in(kind: u8) -> f32 {
+    if kind == FRIDGE {
+        0.9
+    } else if kind == WARDROBE {
+        0.8
+    } else {
+        0.6
+    }
+}
+
 // Where the things of one room lie. `things`: the item of each, and the piece it was rolled into (NO_PIECE: the floor). `own`: the
 // pieces it may use (those of the room, or one that a file placed). `bounds`: of every item. `seed` is the room's; nothing of the
 // roll's own draws is used. A thing that nothing has room for is None.
-pub fn lay(home: &Home, floor: usize, room: usize, own: &Vec<usize>, things: &Vec<(ItemId, usize)>, bounds: &Vec<Bounds>, seed: u32, out: &mut Vec<Option<Laid>>) {
+// `openable`: the house's furniture opens (doors are worked there), so things may be inside it.
+pub fn lay(home: &Home, floor: usize, room: usize, own: &Vec<usize>, things: &Vec<(ItemId, usize)>, bounds: &Vec<Bounds>, seed: u32, openable: bool, out: &mut Vec<Option<Laid>>) {
     out.clear();
     if things.is_empty() {
         return;
@@ -590,7 +657,10 @@ pub fn lay(home: &Home, floor: usize, room: usize, own: &Vec<usize>, things: &Ve
         // long things lean in a corner as often as they lie about
         let first_floor = at == NO_PIECE || (leans(id) && rng.next_f32() < 0.6);
         let mut laid = None;
-        if first_floor {
+        if openable && at != NO_PIECE && opens(home.pieces[at].kind) && rng.next_f32() < kept_in(home.pieces[at].kind) {
+            laid = r.in_piece(id, &b, at, &mut rng);
+        }
+        if laid.is_none() && first_floor {
             laid = r.floor_spot(id, &b, &mut rng);
         }
         if laid.is_none() {

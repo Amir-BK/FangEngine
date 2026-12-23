@@ -591,7 +591,8 @@ With `FANG_SURVIVAL=1` (off by default, and then every frame is as before) the t
 search houses for food, water and weapons by day, and live through the pack that comes for you every night. The rules are ported
 from ZombieGame and compared with its JavaScript. `tools\survive.cmd` starts it on Windows; `tools/check-survival.sh` plays a whole
 life by script with three compilers' builds and compares the text. Whoever is shot, clubbed or run over falls as a ragdoll
-(`worldlib/src/ragdoll.rs`). Towns have a police station, a school, a fire station and a power station, and the country has bases,
+(`worldlib/src/ragdoll.rs`). Things lie in the houses where they would (on tables, desks, beds and floors, or
+behind the doors of wardrobes, fridges and cupboards): `E` takes the thing looked at, or opens and shuts what is in front. Towns have a police station, a school, a fire station and a power station, and the country has bases,
 prisons, laboratories, fire lookouts, water towers, a rare nuclear station and one sword memorial; towns have a square and a playground too; `FANG_CIVIC=1` shows them without the game, and
 `tools/check-civic.sh` finds and builds each kind. Island mode (`worldgen/src/island.rs`, 10 km radius by default, with up to six small islands round it) surrounds the map
 with bays, cliffs, beaches, lagoons and endless ocean, and gives it hills of up to 130 m (`worldgen/src/upland.rs`) and no desert (what would be desert is temperate country); `FANG_ISLAND_KM=k` resizes it, `FANG_ISLAND=0` brings back the endless continent and

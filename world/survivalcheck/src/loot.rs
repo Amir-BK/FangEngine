@@ -16,11 +16,11 @@ use worldgen::edits::chunk_of;
 use worldgen::furnish::{Piece, REMOVED};
 use worldgen::terrain::{Ctx, STOREY};
 use worldlib::doors::Doors;
-use worldlib::furniture::{add_piece, Place};
+use worldlib::furniture::{add_fronts, add_hollow, add_piece, opens, Place};
 use worldlib::gfx::Pal;
 use worldlib::shapes::pt;
 use worldlib::spots::{Bounds, LEAN};
-use fang::batch::Batch;
+use fang::batch::{Batch, MAT_INDOOR};
 use worldgen::houseplan::OPEN_FRONT;
 use worldlib::character::Boom;
 use worldlib::game::{Game, MOUSE_SENS};
@@ -316,9 +316,12 @@ pub(crate) fn point_at(g: &mut Game, x: f64, y: f64, z: f64) {
     }
 }
 
-// The middle of a thing, where one looks to take it.
+// The middle of a thing, where one looks to take it (in a drawer: with the drawer out).
 fn middle(t: &Thing) -> (f64, f64, f64) {
-    if t.lean {
+    if t.inside {
+        let at = t.out(1.0);
+        (at.0, at.1, t.z + t.tall * 0.5)
+    } else if t.lean {
         let out = 0.5 * t.tall / (sin(LEAN) as f64) * (cos(LEAN) as f64);
         (t.x + (cos(t.turn) as f64) * out, t.y + (sin(t.turn) as f64) * out, t.z + t.tall * 0.5)
     } else {
@@ -326,9 +329,65 @@ fn middle(t: &Thing) -> (f64, f64, f64) {
     }
 }
 
+// How far the front of the piece kept under `key` is open, in an open house; None if it has no such piece.
+fn swing_of(g: &Game, spec: &HouseSpec, key: u32) -> Option<f64> {
+    survival(g).openings_in(spec)?.iter().find(|o| o.key == key).map(|o| o.swing)
+}
+
+// Sets the figure down where a walker can stand before the front of the piece kept under `key` and looks at it, until E would
+// work that one. False if there is no such place.
+fn stand_at_front(g: &mut Game, spec: &HouseSpec, key: u32) -> bool {
+    let (cx, cy, z, fx, fy, out, up) = match survival(g).openings_in(spec).and_then(|l| l.iter().find(|o| o.key == key)) {
+        Some(o) => {
+            let p = &o.piece;
+            let d = if p.turn % 2 == 0 { p.hy * 2.0 } else { p.hx * 2.0 };
+            (o.cx, o.cy, o.z, o.fx, o.fy, d * 0.5, (p.height * 0.5).min(45.0))
+        }
+        None => return false,
+    };
+    let floor = floor_z(spec) + storey_of(spec, z) as f64 * STOREY;
+    let mut tries = 0;
+    for far in [20.0, 30.0, 14.0, 40.0] {
+        for side in [0.0, 10.0, -10.0, 20.0, -20.0] {
+            let (x, y) = (cx + fx * (out + far) + fy * side, cy + fy * (out + far) - fx * side);
+            let (mut px, mut py) = (x, y);
+            if !g.world.indoors(x, y, floor + 5.0) || g.world.push_houses(&mut px, &mut py, 12.5, floor) || (g.world.stand(x, y, floor) - floor).abs() > 2.0 {
+                continue;
+            }
+            g.ch.place(x, y, 0.0);
+            g.ch.z = floor;
+            point_at(g, cx + fx * out, cy + fy * out, z + up);
+            if survival(g).marked_front() == Some(key) {
+                return true;
+            }
+            tries += 1;
+            if tries > 8 {
+                return false;
+            }
+        }
+    }
+    false
+}
+
+// Opens a shut piece with E, as a player would.
+fn open_piece(g: &mut Game, spec: &HouseSpec, key: u32) -> bool {
+    if swing_of(g, spec, key) == Some(1.0) {
+        return true;
+    }
+    if !stand_at_front(g, spec, key) {
+        return false;
+    }
+    press_e(g);
+    quiet(g, 0, 30);
+    swing_of(g, spec, key) == Some(1.0)
+}
+
 // Sets the figure down where a walker can stand near the thing and looks at it, until E would take that thing. False if there is
 // no such place.
 pub(crate) fn stand_to_take(g: &mut Game, spec: &HouseSpec, t: &Thing) -> bool {
+    if t.inside && !open_piece(g, spec, t.piece) {
+        return false;
+    }
     let k = storey_of(spec, t.z);
     let z = floor_z(spec) + k as f64 * STOREY;
     let (tx, ty, tz) = middle(t);
@@ -341,7 +400,8 @@ pub(crate) fn stand_to_take(g: &mut Game, spec: &HouseSpec, t: &Thing) -> bool {
             if !g.world.indoors(x, y, z + 5.0) || g.world.push_houses(&mut px, &mut py, 12.5, z) || (g.world.stand(x, y, z) - z).abs() > 2.0 {
                 continue;
             }
-            if g.world.sight_blocked([x, y, z + 40.0], [tx, ty, tz], &mut Vec::new()).is_some() {
+            let (sx, sy) = if t.inside { t.front } else { (tx, ty) };
+            if g.world.sight_blocked([x, y, z + 40.0], [sx, sy, tz], &mut Vec::new()).is_some() {
                 continue;
             }
             g.ch.place(x, y, 0.0);
@@ -407,7 +467,7 @@ fn house(c: &mut Check) -> Option<Case> {
         };
         // things on furniture of the ground floor, on two pieces
         let mut on: Vec<Thing> = things_of(&mut g, &spec);
-        on.retain(|t| t.piece != NO_KEY && storey_of(&spec, t.z) == 0);
+        on.retain(|t| t.piece != NO_KEY && !t.inside && storey_of(&spec, t.z) == 0);
         for n in 0..on.len() {
             let t = on[n];
             let other = match on.iter().find(|o| o.piece != t.piece) {
@@ -480,6 +540,117 @@ fn house(c: &mut Check) -> Option<Case> {
     let full = survival(&g).bag.count(second.stack.item) == had;
     c.line(can && (full == stays), "with a full bag what does not go in stays where it lies");
     Some(case)
+}
+
+// How many vertices the things and fronts round the player are drawn with.
+fn drawn(g: &Game) -> usize {
+    let mut b = Batch::new();
+    survival(g).props(g.ox, g.oy, &mut b);
+    b.positions.len()
+}
+
+// Opening and shutting: a house with a thing behind a door that swings.
+fn fronts_work(c: &mut Check) {
+    let mut g = new_game();
+    quiet(&mut g, 0, 600);
+    survival_mut(&mut g).loot.ground.clear();
+    let specs = open_specs(&g);
+    let mut found: Option<(HouseSpec, Thing)> = None;
+    for h in 0..specs.len() {
+        let spec = specs[h];
+        let list = things_of(&mut g, &spec);
+        for t in list.iter() {
+            if t.inside && t.slide == (0.0, 0.0) && swing_of(&g, &spec, t.piece) == Some(0.0) && stand_at_front(&mut g, &spec, t.piece) {
+                found = Some((spec, *t));
+                break;
+            }
+        }
+        if found.is_some() {
+            break;
+        }
+    }
+    let (spec, t) = match found {
+        Some(v) => v,
+        None => {
+            c.line(false, "a house with a thing behind a shut door");
+            return;
+        }
+    };
+    let mine: Vec<Thing> = things_of(&mut g, &spec).iter().filter(|o| o.piece == t.piece && o.inside).map(|o| *o).collect();
+    let (meshes, _sizes) = item_meshes();
+    let own: usize = mine.iter().map(|o| meshes[o.stack.item as usize].positions.len()).sum();
+    println!("      behind a shut front: {}; E: {}", told(&mine), prompt(&g));
+    c.line(prompt(&g).starts_with("Open "), "a shut piece offers to be opened");
+    // nothing behind it is offered from anywhere before it
+    let (tx, ty, tz) = middle(&t);
+    let mut offered = false;
+    let z = floor_z(&spec) + storey_of(&spec, t.z) as f64 * STOREY;
+    for r in [24.0, 34.0, 44.0] {
+        for n in 0..16 {
+            let a = (n as f32) * 0.3927;
+            let (x, y) = (t.front.0 + (cos(a) as f64) * r, t.front.1 + (sin(a) as f64) * r);
+            let (mut px, mut py) = (x, y);
+            if g.world.indoors(x, y, z + 5.0) && !g.world.push_houses(&mut px, &mut py, 12.5, z) {
+                g.ch.place(x, y, 0.0);
+                g.ch.z = z;
+                point_at(&mut g, tx, ty, tz);
+                offered = offered || mine.iter().any(|o| survival(&g).marked_thing() == Some(o.id));
+            }
+        }
+    }
+    c.line(!offered, "what is behind a shut front cannot be taken");
+
+    let back = stand_at_front(&mut g, &spec, t.piece);
+    quiet(&mut g, 0, 1);
+    let before = drawn(&g);
+    frame(&mut g, &input(KEY_E, 0));
+    let s = survival(&g);
+    let opened = s.events.iter().any(|e| e.kind == EventKind::Opened && e.amount == 1.0);
+    let heard = s.foes.noises.iter().filter(|n| n.radius == loot::NOISE_RADIUS).count();
+    quiet(&mut g, 0, 6);
+    let half = swing_of(&g, &spec, t.piece).map_or(false, |w| w > 0.2 && w < 0.8);
+    quiet(&mut g, 0, 24);
+    let after = drawn(&g);
+    println!("      opened: {} more vertices are drawn, the things in it have {}", after as i64 - before as i64, own);
+    c.line(back && opened && heard == 1 && half && swing_of(&g, &spec, t.piece) == Some(1.0), "E opens it in 0.3 s, with one noise of the loot's radius");
+    c.line(after == before + own, "what is behind a shut front is not drawn, and is when it is open");
+    let got = take(&mut g, &spec, &t);
+    c.line(got, "a thing inside is picked up");
+
+    // away and back: it stands open still, and what was taken is gone
+    let home = (g.ch.x, g.ch.y);
+    g.teleport(home.0 + 40000.0, home.1 + 40000.0, 0.0);
+    quiet(&mut g, 0, 600);
+    g.teleport(home.0, home.1, 0.0);
+    quiet(&mut g, 0, 900);
+    let still = things_of(&mut g, &spec);
+    c.line(swing_of(&g, &spec, t.piece) == Some(1.0) && !still.iter().any(|o| o.id == t.id), "after the house is built again it stands open and the thing is still gone");
+
+    // shut again: aimed at, with nothing of it chosen
+    let at = stand_at_front(&mut g, &spec, t.piece);
+    let words = prompt(&g);
+    if at {
+        press_e(&mut g);
+    }
+    let s = survival(&g);
+    let shut = s.events.iter().any(|e| e.kind == EventKind::Opened && e.amount == 0.0);
+    let silent = s.foes.noises.iter().all(|n| n.radius != loot::NOISE_RADIUS);
+    quiet(&mut g, 0, 30);
+    c.line(at && words.starts_with("Close ") && shut && silent && swing_of(&g, &spec, t.piece) == Some(0.0), &format!("E shuts it, unheard: {}", words));
+
+    // sneaking, the noise is half
+    survival_mut(&mut g).sneaking = true;
+    let at = stand_at_front(&mut g, &spec, t.piece);
+    survival_mut(&mut g).sneaking = true;
+    quiet(&mut g, 0, 1);
+    frame(&mut g, &input(KEY_E, 0));
+    let heard = survival(&g).foes.noises.iter().any(|n| n.radius == loot::NOISE_RADIUS * loot::SNEAK_NOISE);
+    c.line(at && heard, "sneaking, opening it is heard half as far");
+
+    let mut new = new_game();
+    quiet(&mut new, 0, 600);
+    things_of(&mut new, &spec);
+    c.line(swing_of(&new, &spec, t.piece) == Some(0.0), "in a new life it is shut");
 }
 
 // The same house, after others in another order, and its things taken in either order.
@@ -708,6 +879,7 @@ struct Faults {
     out_of_reach: u32,
     things: u32,
     on_furniture: u32,
+    inside: u32,
     said: String,
 }
 
@@ -741,8 +913,8 @@ fn bounds_of(list: &Vec<[f64; 3]>) -> ([f64; 3], [f64; 3]) {
     (lo, hi)
 }
 
-// The things of one house against its furniture, its walls and each other, and whether each can be got at.
-fn examine(walk: &HouseWalk, pieces: &Vec<Piece>, pal: &Pal, meshes: &Vec<Batch>, bounds: &Vec<Bounds>, things: &Vec<Thing>, h: usize, out: &mut Faults) {
+// The furniture of a house as triangles: its fronts `open` or shut.
+fn triangles(pieces: &Vec<Piece>, pal: &Pal, open: f64) -> Vec<[[f64; 3]; 3]> {
     let unit = pt(1.0, 0.0, 0.0).x as f64;
     let mut solid: Vec<[[f64; 3]; 3]> = Vec::new();
     for p in pieces.iter() {
@@ -750,7 +922,12 @@ fn examine(walk: &HouseWalk, pieces: &Vec<Piece>, pal: &Pal, meshes: &Vec<Batch>
             continue;
         }
         let mut b = Batch::new();
-        add_piece(&mut b, p, &Place::flat(), pal);
+        if opens(p.kind) {
+            add_hollow(&mut b, p, &Place::flat(), pal);
+            add_fronts(&mut b, p, &Place::flat(), pal, open, MAT_INDOOR);
+        } else {
+            add_piece(&mut b, p, &Place::flat(), pal);
+        }
         for i in 0..b.colors.len() {
             let mut tri = [[0.0; 3]; 3];
             for k in 0..3 {
@@ -760,11 +937,29 @@ fn examine(walk: &HouseWalk, pieces: &Vec<Piece>, pal: &Pal, meshes: &Vec<Batch>
             solid.push(tri);
         }
     }
+    solid
+}
+
+// The things of one house against its furniture, its walls and each other, and whether each can be got at.
+fn examine(walk: &HouseWalk, pieces: &Vec<Piece>, pal: &Pal, meshes: &Vec<Batch>, bounds: &Vec<Bounds>, things: &Vec<Thing>, h: usize, out: &mut Faults) {
+    let shut = triangles(pieces, pal, 0.0);
+    let open = triangles(pieces, pal, 1.0);
+    // (rounded to the single-precision of the meshes, a place in the house is good to a hundredth)
     let mut boxes: Vec<([f64; 3], [f64; 3])> = Vec::new();
     for t in things.iter() {
         out.things += 1;
         out.on_furniture += (t.piece != NO_KEY) as u32;
-        let points = corners(walk, t, &meshes[t.stack.item as usize], &bounds[t.stack.item as usize]);
+        // one in a drawer is looked at with the drawer out, the others as they lie behind shut fronts
+        let mut there = *t;
+        let drawn = t.slide.0 != 0.0 || t.slide.1 != 0.0;
+        if drawn {
+            let at = t.out(1.0);
+            there.x = at.0;
+            there.y = at.1;
+        }
+        let solid = if drawn { &open } else { &shut };
+        out.inside += t.inside as u32;
+        let points = corners(walk, &there, &meshes[t.stack.item as usize], &bounds[t.stack.item as usize]);
         let (lo, hi) = bounds_of(&points);
         let k = storey_of(&walk.spec, t.z);
         let floor = k as f64 * STOREY;
@@ -832,7 +1027,11 @@ fn examine(walk: &HouseWalk, pieces: &Vec<Piece>, pal: &Pal, meshes: &Vec<Batch>
         boxes.push((lo, hi));
         // reached from somewhere a walker can stand
         let z = walk.floor_z(k);
-        let (tx, ty, tz) = middle(t);
+        let (mut tx, mut ty, tz) = middle(t);
+        if t.inside {
+            tx = t.front.0;
+            ty = t.front.1;
+        }
         let mut got = false;
         'all: for r in [14.0, 24.0, 34.0, 44.0, 6.0, 49.0] {
             for n in 0..24 {
@@ -885,9 +1084,10 @@ fn census(c: &mut Check) {
     let mut has: Vec<(bool, bool)> = Vec::new(); // a pistol or bat, and rounds
     let mut rolled: Vec<Rolled> = Vec::new();
     let (meshes, sizes) = item_meshes();
-    let mut faults = Faults { hanging: 0, in_furniture: 0, in_walls: 0, in_things: 0, out_of_reach: 0, things: 0, on_furniture: 0, said: String::new() };
+    let mut faults = Faults { hanging: 0, in_furniture: 0, in_walls: 0, in_things: 0, out_of_reach: 0, things: 0, on_furniture: 0, inside: 0, said: String::new() };
     let mut lost = 0;
     let mut things: Vec<Thing> = Vec::new();
+    let (mut openable, mut empty) = (0u32, 0u32);
     for h in 0..specs.len() {
         let s = specs[h];
         let mut slot = PlanSlot::new(&g.world.seed, &s, 0, 0);
@@ -938,6 +1138,13 @@ fn census(c: &mut Check) {
             want[t.stack.item as usize] -= 1;
         }
         lost += want.iter().map(|n| n.unsigned_abs()).sum::<u32>();
+        for n in 0..slot.pieces.len() {
+            if opens(slot.pieces[n].kind) && slot.pieces[n].floor < walk.storeys {
+                let key = worldlib::survive_loot::piece_key(n, &slot.pieces[n]);
+                openable += 1;
+                empty += !things.iter().any(|t| t.inside && t.piece == key) as u32;
+            }
+        }
         examine(&walk, &slot.pieces, &g.world.pal, &meshes, &sizes, &things, h, &mut faults);
     }
     let n = specs.len().max(1) as f64;
@@ -978,9 +1185,13 @@ fn census(c: &mut Check) {
     }
     println!("      a pistol or bat in {} of {} houses; with rounds too in {} of {} streets of five", pistols, has.len(), good, groups);
     c.line(specs.len() == HOUSES && groups > 0 && good * 10 >= groups * 9, "nine streets of five houses in ten have a pistol or bat and rounds");
-    println!("      {} things laid out, {} of them on furniture{}", faults.things, faults.on_furniture, faults.said);
+    println!("      {} things laid out, {} of them on or in furniture, {} behind fronts{}", faults.things, faults.on_furniture, faults.inside, faults.said);
     c.line(lost == 0 && faults.things > 0, &format!("every thing a room holds lies somewhere, by item ({} missing or extra)", lost));
     c.line(faults.on_furniture * 2 > faults.things, "more than half of them lie on furniture");
+    let open = faults.things - faults.inside;
+    c.line(open * 100 >= faults.things * 55 && open * 100 <= faults.things * 78, "about two in three lie in the open, the rest behind a front");
+    println!("      {} pieces that open, {} with nothing behind their fronts", openable, empty);
+    c.line(openable > 0 && empty * 2 > openable, "most cupboards are empty");
     c.line(faults.hanging == 0, &format!("nothing hangs in the air ({})", faults.hanging));
     c.line(faults.in_furniture == 0, &format!("nothing stands in a piece of furniture ({})", faults.in_furniture));
     c.line(faults.in_walls == 0, &format!("nothing cuts through a wall or a stair ({})", faults.in_walls));
@@ -1044,6 +1255,7 @@ fn costs(c: &mut Check) {
 pub fn run(c: &mut Check) {
     dropped(c);
     start(c);
+    fronts_work(c);
     if let Some(case) = house(c) {
         order(c, &case);
     }

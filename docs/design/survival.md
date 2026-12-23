@@ -40,7 +40,7 @@ zombies, kill them, live through one night's pack, then die and start again. And
 | WASD, mouse | move, look | left button | attack or fire |
 | Shift | sprint (uses stamina) | right button | aim |
 | C | sneak on / off | R | reload |
-| E | use: search, pick up, door | 1 to 9 | the hotbar |
+| E | use: pick up, open, search a body, door | 1 to 9 | the hotbar |
 | F | get in or out of a car or the plane | wheel | next, previous weapon |
 | I | bag (the world goes on) | X | drop what is selected in the bag |
 | M | map (in the bag: move a stack) | Enter | after death: start again |
@@ -223,22 +223,27 @@ joined zombies and weapons. The sizes stay the original's halves.
 
 ## As built: loot
 
-Searching, the container window's state, things on the ground and the loot tables: `survival/src/loot.rs`, `worldlib/src/survive_loot.rs`, `survivalcheck` (its loot
-file) and `tools/golden/survival-loot.mjs` (`survivalcheck golden-loot` printed to a file, then `--file`; tables, lists, search numbers, 2000 room rolls and 1000 body rolls
-are equal to the JavaScript). One line in `survivalcheck/src/main.rs` answers `golden-loot`.
+The loot tables and bodies, things on the ground and in houses, and the openable furniture: `survival/src/loot.rs`, `worldlib/src/survive_loot.rs`, `worldlib/src/spots.rs`
+(where a thing lies), `worldlib/src/furniture.rs` (the hollow carcasses and fronts), `survivalcheck` (its loot file) and `tools/golden/survival-loot.mjs`
+(`survivalcheck golden-loot` printed to a file, then `--file`; tables, lists, search numbers, 2000 room rolls and 1000 body rolls are equal to the JavaScript).
+One line in `survivalcheck/src/main.rs` answers `golden-loot`.
 
 **How much.** The chances are per room, as in the original, whose houses have about 4 rooms; the world's have 6.9 on average, so a house here holds about 1.7 times as much.
 
-**Containers.** Every piece the original lists loot for: nightstand, wardrobe, dresser, desk, bookshelf, TV stand, table, counter, fridge, kitchen sink, basin, bathtub,
-toilet; and the shoe cabinet (ours). A room is rolled once as the original rolls it (zone `indoors.residential` and the room's row), from a seed of world, house, storey
-and room; each thing goes into a piece that lists it, else into any piece of the room, else onto the floor. So the order of visits changes nothing. E starts a search
-(2.5 s, a body 1.5 s; twice as long and half as loud when sneaking; one noise of radius 220 a second), then the window's state (`loot.container`) opens. E with a window
-takes all, or closes an empty one. What has been searched, and what is left in it, outlives the house.
+**Where.** A room is rolled once as the original rolls it (zone `indoors.residential` and the room's row), from a seed of world, house, storey and room; each thing is
+rolled into a piece that lists it, else into any piece of the room, else onto the floor. `spots.rs` then lays it down: about seven in ten in the open (tables, counters,
+desks, beds, chairs, shelves, the floor; long things leaning on a wall), the rest behind the fronts of a wardrobe, fridge, cupboard, dresser, nightstand, TV stand or
+shoe cabinet. Its draws are its own, so the order of visits changes nothing. `E` takes the one thing looked at, else the nearest ahead.
 
-**Differences from the original, on purpose.** Furniture is searched for 2.5 s (the original opens it at once and only bodies take time); a blow ends a search (hunger and
-bleeding do not); one rolled thing in six lies on the floor of its room (the original: only in rooms without a container); a searched and empty piece offers nothing any more;
-a bedroom has 8% for a pistol (the original's player always has one, so no table holds it); a life begins with a tin, a bottle and a bat a few steps ahead.
-Not ported: the original's sure shotgun in the building nearest the start.
+**Opening.** Those eight kinds are hollow where doors work, with doors or drawers that move in 0.3 s; what is behind is drawn and taken only when open. `E` opens with one
+noise of radius 220 (half when sneaking) and shuts without one. Which stand open outlives the house; a new life shuts them. Nothing else is searched: the window is for
+bodies (1.5 s, twice as long and half as loud when sneaking, one noise a second).
+
+**Edits.** A piece removed or moved by an edit file takes what has not been taken with it; undone, it is back, and what was taken stays taken.
+
+**Differences from the original, on purpose.** Things lie about instead of being in containers; one rolled thing in six lies on the floor of its room (the original: only
+in rooms without a container); a bedroom has 8% for a pistol (the original's player always has one, so no table holds it); a life begins with a tin, a bottle and a bat
+a few steps ahead. Not ported: the original's sure shotgun in the building nearest the start.
 
 **No item yet, so nothing is given:** pot, potatoSeed, carrotSeed, tomatoSeed, ak, ammo762, ammo556, schoolBag, hikingPack, cap, beanie, jacket, workGloves,
 workTrousers, workBoots, riotVisor, riotGloves, riotLegGuards. The rows stay in the tables, so the other chances are the original's. Which food a "food" is comes from
@@ -247,7 +252,7 @@ workTrousers, workBoots, riotVisor, riotGloves, riotLegGuards. The rows stay in 
 **Bodies.** `Survival::bodies` (private) answers `loot.bodies`, which nothing fills: joining the foes' bodies means answering from `Foes::bodies` there (`BodyRef { id,
 kind, x, y, z }`, `id` never reused in a life).
 
-**For other slices.** `use_prompt` also says `Take all` or `Close` while a window is open; `close_container` also ends a search. A search makes noise through `foes.noise`
+**For other slices.** `use_prompt` also says `Take all` or `Close` while a window is open; `close_container` also ends a search. A body search and an opening make noise through `foes.noise`
 from `loot_step`, which runs after `foes_step`: that must hear the list before clearing it (in wave 0 it clears at its start, so nothing would hear a rummage).
 
 ### Wildlife and local supplies
