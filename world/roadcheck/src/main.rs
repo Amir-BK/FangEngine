@@ -486,6 +486,7 @@ fn plan(name: &str, out: &str) -> bool {
     let took = from.elapsed().as_secs_f64();
     let mut km = [0.0f64; 4];
     let mut steep: Vec<f64> = Vec::new();
+    let mut lean: Vec<f64> = Vec::new();
     let mut bent = 0;
     let mut wet = 0;
     let mut on_foot = 0;
@@ -499,6 +500,11 @@ fn plan(name: &str, out: &str) -> bool {
             km[c] += l * M / 1000.0;
             let up = (worldgen::basins::land(&seed, b[0], b[1]) - worldgen::basins::land(&seed, a[0], a[1])).abs() / l.max(1.0);
             steep.push(up);
+            // how much it leans to a side, from edge to edge
+            let w = worldgen::organic::half_of(worldgen::isleroads::surface(r.cls));
+            let (nx, ny) = (-(b[1] - a[1]) / l.max(1.0) * w, (b[0] - a[0]) / l.max(1.0) * w);
+            let (mx, my) = ((a[0] + b[0]) * 0.5, (a[1] + b[1]) * 0.5);
+            lean.push((worldgen::basins::land(&seed, mx + nx, my + ny) - worldgen::basins::land(&seed, mx - nx, my - ny)).abs() / (2.0 * w));
             if i + 1 < r.pts.len() {
                 let d = r.pts[i + 1];
                 let k = ((b[0] - a[0]) * (d[0] - b[0]) + (b[1] - a[1]) * (d[1] - b[1])) / (l * ((d[0] - b[0]) * (d[0] - b[0]) + (d[1] - b[1]) * (d[1] - b[1])).sqrt()).max(1.0);
@@ -542,6 +548,7 @@ fn plan(name: &str, out: &str) -> bool {
             let (c, d) = all_segs[j];
             if (a[0] - c[0]).abs() < 900.0 && (a[1] - c[1]).abs() < 900.0 && cross(a, b, c, d) {
                 crossings += 1;
+                println!("  two roads cross at {:.0} {:.0}: {:.0} {:.0} to {:.0} {:.0}, {:.0} {:.0} to {:.0} {:.0}", a[0], a[1], a[0], a[1], b[0], b[1], c[0], c[1], d[0], d[1]);
             }
         }
     }
@@ -581,6 +588,16 @@ fn plan(name: &str, out: &str) -> bool {
     let n = steep.len();
     let over = steep.iter().filter(|s| **s > 0.12).count();
     println!("  slope: median {:.3}; {} of {} pieces over 12 %; {} sharp bends, {} crossings with no junction, {} pieces in a lake, {} on an airfield or site", median(&mut steep), over, n, bent, crossings, wet, on_foot);
+    if let Ok(v) = std::env::var("ROADS_AT") {
+        let q: Vec<f64> = v.split(',').map(|n| n.parse().unwrap()).collect();
+        for r in net.roads.iter() {
+            if r.pts.iter().any(|p| (p[0] - q[0]).abs().max((p[1] - q[1]).abs()) < 1500.0) {
+                let near: Vec<String> = r.pts.iter().filter(|p| (p[0] - q[0]).abs().max((p[1] - q[1]).abs()) < 1500.0).map(|p| format!("{:.0},{:.0}", p[0], p[1])).collect();
+                println!("  road class {} ends {} {}: {}", r.cls, r.a as i32, r.b as i32, near.join(" "));
+            }
+        }
+    }
+    println!("  lean to a side: median {:.3}; {} of {} pieces over 10 %, {} over 18 %", median(&mut lean), lean.iter().filter(|s| **s > 0.10).count(), n, lean.iter().filter(|s| **s > 0.18).count());
     let (parts, unmet, corners, turns) = joined(&seed, &net, &towns);
     println!("  read off the drawn roads: {} network(s), {} gates with no road, {} corners, {} turns at junctions", parts, unmet, corners, turns);
     let good = parts == 1 && unmet == 0 && corners <= CORNERS && net.cut_off.len() == 0 && crossings == 0 && wet == 0 && loose == 0 && in_water == 0 && bent <= BENT && on_foot <= 2 * m.air.len();

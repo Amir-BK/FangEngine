@@ -53,6 +53,7 @@ pub const SWITCHES: [&str; 54] = [
     "FANG_REDUCE_FLASHES",
     "FANG_RELIEF",
     "FANG_RIVERS",
+    "FANG_ROADS",
     "FANG_SURVHUD_DEMO",
     "FANG_SURVIVAL",
     "FANG_TIME",

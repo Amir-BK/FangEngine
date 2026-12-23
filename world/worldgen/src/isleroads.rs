@@ -1192,8 +1192,20 @@ fn through(net: &Net, cells: &Vec<u32>, arms: &Vec<Vec<u32>>, pos: &Vec<[f64; 2]
     pair
 }
 
+// May a point go from a to b as far as the ways into gates go (`leads`: those near it)? Not closer than ROOM to one, or it would cross it.
+fn past(leads: &Vec<([f64; 2], [f64; 2])>, a: [f64; 2], b: [f64; 2]) -> bool {
+    for i in 0..leads.len() {
+        let (p, q) = leads[i];
+        let d = seg_dist(b[0], b[1], p[0], p[1], q[0], q[1]);
+        if d < ROOM && d < seg_dist(a[0], a[1], p[0], p[1], q[0], q[1]) {
+            return false;
+        }
+    }
+    true
+}
+
 // Each point goes half way to the middle of its two neighbours, a junction's to that of the two whose road runs through it.
-fn relax(net: &Net, cells: &Vec<u32>, arms: &Vec<Vec<u32>>, fixed: &Vec<bool>, pos: &mut Vec<[f64; 2]>, times: i32) {
+fn relax(net: &Net, cells: &Vec<u32>, arms: &Vec<Vec<u32>>, fixed: &Vec<bool>, leads: &Vec<Vec<([f64; 2], [f64; 2])>>, pos: &mut Vec<[f64; 2]>, times: i32) {
     for _k in 0..times {
         let old = pos.clone();
         for i in 0..cells.len() {
@@ -1206,7 +1218,7 @@ fn relax(net: &Net, cells: &Vec<u32>, arms: &Vec<Vec<u32>>, fixed: &Vec<bool>, p
             };
             let m = [(u[0] + v[0]) * 0.5, (u[1] + v[1]) * 0.5];
             let q = [(old[i][0] + m[0]) * 0.5, (old[i][1] + m[1]) * 0.5];
-            if net.may_move(old[i], q) {
+            if net.may_move(old[i], q) && past(&leads[i], old[i], q) {
                 pos[i] = q;
             }
         }
@@ -1215,7 +1227,7 @@ fn relax(net: &Net, cells: &Vec<u32>, arms: &Vec<Vec<u32>>, fixed: &Vec<bool>, p
 
 // Swings the roads from side to side by a slow noise, junctions and all, so that there are no long straights; less and less towards what
 // is fixed and where the land does not allow it.
-fn swing(net: &Net, arms: &Vec<Vec<u32>>, fixed: &Vec<bool>, pos: &mut Vec<[f64; 2]>) {
+fn swing(net: &Net, arms: &Vec<Vec<u32>>, fixed: &Vec<bool>, leads: &Vec<Vec<([f64; 2], [f64; 2])>>, pos: &mut Vec<[f64; 2]>) {
     let mut to: Vec<[f64; 2]> = Vec::new();
     let mut much: Vec<f64> = Vec::new();
     for i in 0..pos.len() {
@@ -1234,7 +1246,7 @@ fn swing(net: &Net, arms: &Vec<Vec<u32>>, fixed: &Vec<bool>, pos: &mut Vec<[f64;
     }
     for i in 0..pos.len() {
         let q = [pos[i][0] + to[i][0] * much[i], pos[i][1] + to[i][1] * much[i]];
-        if net.may_move(pos[i], q) {
+        if net.may_move(pos[i], q) && past(&leads[i], pos[i], q) {
             pos[i] = q;
         }
     }
@@ -1420,9 +1432,24 @@ fn draw(net: &mut Net, p: &Vec<Place>, goals: &Vec<Goal>, ends: &Vec<(u32, usize
         }
     }
     let net: &Net = net;
-    relax(net, &cells, &arms, &fixed, &mut pos, RELAX);
-    swing(net, &arms, &fixed, &mut pos);
-    relax(net, &cells, &arms, &fixed, &mut pos, 3);
+    // the ways into gates near each point (it moves some hundred units at most)
+    let mut leads: Vec<Vec<([f64; 2], [f64; 2])>> = vec![Vec::new(); cells.len()];
+    for l in 0..lead.len() {
+        let c = lead[l].0 as usize;
+        let (p, q) = (lead[l].1, pos[c]);
+        let m = ((ROOM + 2600.0) / CELL) as i64;
+        for b in -m..m + 1 {
+            for a in -m..m + 1 {
+                let k = cells[c] as i64 + b * net.n + a;
+                if k >= 0 && k < net.n * net.n && id[k as usize] != NONE && id[k as usize] as usize != c {
+                    leads[id[k as usize] as usize].push((p, q));
+                }
+            }
+        }
+    }
+    relax(net, &cells, &arms, &fixed, &leads, &mut pos, RELAX);
+    swing(net, &arms, &fixed, &leads, &mut pos);
+    relax(net, &cells, &arms, &fixed, &leads, &mut pos, 3);
     // the roads from junction to junction; one ends too where its class changes
     let stop = |i: usize| -> bool {
         if arms[i].len() != 2 || fixed[i] {

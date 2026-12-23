@@ -1339,7 +1339,7 @@ fn new_game(host_streams: bool, settings: Option<&settings::Settings>) -> Game {
     worldlib::editfile::from_env(&mut game, "worldvk");
     // FANG_ROADS=1: the island's roads, and with them its rivers, organic towns and sites; FANG_RIVERS=1: its rivers alone. Made now, while the
     // world loads (FANG_SURVIVAL changes nothing about them)
-    if env_on("FANG_ROADS") {
+    if env_on("FANG_ROADS") && !env_off("FANG_RIVERS") {
         game.set_roads(true);
     } else if env_on("FANG_RIVERS") {
         game.set_rivers(true);

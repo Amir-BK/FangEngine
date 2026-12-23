@@ -407,7 +407,12 @@ impl World {
 
     // One network of roads for the island in place of the lattice's, on or off. It is laid last, round everything else, and leads to all of it:
     // so with it the island has its rivers, organic towns and the public buildings and sites too. Like `set_rivers`, a host asks last.
+    // Without an island with mountains it does nothing.
     pub fn set_roads(&mut self, on: bool) {
+        let on = on && self.seed.island > 0 && self.seed.relief;
+        if !on && !self.roads {
+            return;
+        }
         self.roads = on;
         self.seed.roads = on;
         if on {

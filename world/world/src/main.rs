@@ -107,7 +107,7 @@ fn main() {
     worldlib::editfile::from_env(&mut game, "world");
     // FANG_ROADS=1: the island's roads, and with them its rivers, organic towns and sites; FANG_RIVERS=1: its rivers alone. Made now, while the
     // world loads
-    if env_on("FANG_ROADS") {
+    if env_on("FANG_ROADS") && !env_off("FANG_RIVERS") {
         game.set_roads(true);
     } else if env_on("FANG_RIVERS") {
         game.set_rivers(true);

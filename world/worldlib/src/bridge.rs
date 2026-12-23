@@ -5,7 +5,7 @@
 
 use fang::batch::{Batch, MAT_CONCRETE};
 use worldgen::roads::OMT;
-use worldgen::organic::band_of;
+use worldgen::organic::{band_of, PAVED};
 use worldgen::terrain::{seg_dist, Ctx};
 
 use crate::chunk::surf;
@@ -13,7 +13,7 @@ use crate::gfx::Pal;
 use crate::obstacle::{Obstacle, KIND_FENCE};
 use crate::shapes::{pt, quad_pts, tri_pts};
 use crate::street::{mitre_at, slide, VERGE_W};
-use crate::town::{clip_chunk, HALF, LIFT_KERB};
+use crate::town::{clip_chunk, mark_poly, HALF, LIFT_KERB, LIFT_O_ASPHALT};
 
 const SLICE: f64 = 24.0; // along the road, 40 to a segment
 const SIDE: f64 = HALF + VERGE_W; // from the middle of the road to the side of the deck
@@ -82,7 +82,7 @@ fn within(way: &Way, t0: f64, t1: f64, o: f64) -> (f64, f64) {
 }
 
 // The bridges of the roads that run any way they like (isleroads.rs): piece by piece, the sides carried round the bends as the road's are.
-fn add_pieces(b: &mut Batch, ctx: &Ctx, pal: &Pal, hn: &[f32; 121], rn: &[f32; 121], obs: &mut Vec<Obstacle>, ox: f64, oy: f64, detail: bool) {
+fn add_pieces(b: &mut Batch, ctx: &Ctx, pal: &Pal, hn: &[f32; 121], rn: &[f32; 121], lifts: &mut Vec<u8>, obs: &mut Vec<Obstacle>, ox: f64, oy: f64, detail: bool) {
     let deck = pal.hex(0x9a9892);
     let rail = pal.hex(0x6f7478);
     let gap = |p: (f64, f64)| surf(rn, p.0, p.1) - surf(hn, p.0, p.1);
@@ -121,6 +121,19 @@ fn add_pieces(b: &mut Batch, ctx: &Ctx, pal: &Pal, hn: &[f32; 121], rn: &[f32; 1
             for q in 1..under.len().max(2) - 1 {
                 let c = [under[0], under[q], under[q + 1]];
                 tri_pts(b, pt(c[0].0, height(c[0]) - DEPTH, c[0].1), pt(c[1].0, height(c[1]) - DEPTH, c[1].1), pt(c[2].0, height(c[2]) - DEPTH, c[2].1), pt(mid.0, height(mid) + 500.0, mid.1), deck);
+            }
+            if p.road > PAVED {
+                // these roads have no shoulder of their own: the deck shows between their edge and the railing, and carries there too
+                for s in 0..2 {
+                    let (e, f) = if s == 0 { (side, p.hw) } else { (-side, -p.hw) };
+                    let (u, w) = (span(e), span(f));
+                    let top = clip_chunk(&[way.at(u.0, e), way.at(u.1, e), way.at(w.1, f), way.at(w.0, f)]);
+                    for q in 1..top.len().max(2) - 1 {
+                        let c = [top[0], top[q], top[q + 1]];
+                        tri_pts(b, pt(c[0].0, height(c[0]), c[0].1), pt(c[1].0, height(c[1]), c[1].1), pt(c[2].0, height(c[2]), c[2].1), pt(mid.0, height(mid) - 500.0, mid.1), deck);
+                    }
+                }
+                mark_poly(lifts, &under, LIFT_O_ASPHALT); // (as much as the road's own cells have)
             }
             for s in 0..2 {
                 let e = if s == 0 { side } else { -side };
@@ -170,14 +183,14 @@ fn add_pieces(b: &mut Batch, ctx: &Ctx, pal: &Pal, hn: &[f32; 121], rn: &[f32; 1
 }
 
 // `hn` is the ground's mesh, `rn` the one the road is laid on.
-pub fn add(b: &mut Batch, ctx: &Ctx, pal: &Pal, hn: &[f32; 121], rn: &[f32; 121], obs: &mut Vec<Obstacle>, ox: f64, oy: f64, detail: bool) {
+pub fn add(b: &mut Batch, ctx: &Ctx, pal: &Pal, hn: &[f32; 121], rn: &[f32; 121], lifts: &mut Vec<u8>, obs: &mut Vec<Obstacle>, ox: f64, oy: f64, detail: bool) {
     let o = OMT as f64;
     let deck = pal.hex(0x9a9892);
     let rail = pal.hex(0x6f7478);
     let gap = |p: (f64, f64)| surf(rn, p.0, p.1) - surf(hn, p.0, p.1);
     b.mat = MAT_CONCRETE;
     if ctx.seed.laid() {
-        add_pieces(b, ctx, pal, hn, rn, obs, ox, oy, detail);
+        add_pieces(b, ctx, pal, hn, rn, lifts, obs, ox, oy, detail);
         return;
     }
     for k in 0..ctx.lat.nseg {
