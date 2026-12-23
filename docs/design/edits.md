@@ -395,8 +395,8 @@ Slice C: `World::change_edits` with houses placed, changed or removed.
 
 Slice D: the console, edit mode, the map and the play check. What differs from the design above, or was not said there:
 
-- **Console.** `place house` without X Y stands where one looks; a look that meets a house comes back from there towards the eye, in steps of 10, to the first place where the whole footprint is clear of the listed houses' boxes (none before the eye:
-  `no room for it there`). `remove house` takes a placed one's line out, else adds `remove house` at the house's middle. A town's outpost buildings, hangars and towers are named as buildings that stay. The count after placing is of what would be
+- **Console.** `place house` without X Y stands where one looks; a look that meets a house comes back from there towards the eye, in steps of 10, to the first place where the whole footprint is clear of the listed boxes, of houses, hangars, towers and walls (none before the eye:
+  `no room for it there`). `remove house` takes a placed one's line out, else adds `remove house` at the house's middle. Outposts' buildings, hangars and towers are named as buildings that stay (a world without public buildings has no outposts to speak of). The count after placing is of what would be
   seen to go: the seed's trees, rocks, bushes, and in the richer look cars and dressing, not what the file places.
 - **Where a house may not go.** `place`, a move by click and `undo` are refused with `you are standing there: step back` when a house would rise round the player: the figure (also while the free camera is elsewhere), the car he drives, with its half
   diagonal round it, or the plane on the ground, with 150. In the air nothing is refused. `remove` typed inside a house is not refused (the player on an upper floor falls, as slice C has it).
