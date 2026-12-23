@@ -13,9 +13,9 @@ if (process.argv.includes('--help')) {
 }
 const [WIDTH, HEIGHT] = [1280, 720];
 const CENTRE = [640, 300]; // away from every button
-const BUTTON = [640, 505]; // "launch game" of the launcher and "return to launcher" of the menu, one over the other
-const QUIT = [640, 542]; // of both
-const NEXT_MODE = [947, 246], NEXT_TIME = [885, 468]; // the arrows to the right in the launcher
+const BUTTON = [640, 496]; // where "launch game" of the launcher (y 471 to 503) and "return to launcher" of the menu (489 to 521) lie one over the other
+const QUIT = [640, 533]; // of both (508 to 540, 526 to 558)
+const NEXT_MODE = [947, 265], NEXT_TIME = [885, 450]; // the arrows to the right in the launcher
 const VK = { Escape: 27, Tab: 9, Enter: 13, ArrowDown: 40, F1: 112, F2: 113, Space: 32 };
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
