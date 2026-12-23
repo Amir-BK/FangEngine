@@ -19,7 +19,7 @@ use worldgen::noise::{smooth, vnoise2};
 use worldgen::roads::ROAD_HALF;
 use worldgen::terrain::Ctx;
 use worldgen::trees::{tree_style_of, TreeStyle, AUTUMN, LEAFY_BLOBS, PINE};
-use worldgen::zones::{spot_biome, zone_for_chunk, Lakes, Lobes, ZONE_FOREST};
+use worldgen::zones::{lakes_depth, spot_biome, zone_for_chunk, Lakes, Lobes, ZONE_FOREST};
 
 use crate::chunk::{surf, WATER_Y};
 use crate::foliage;
@@ -259,10 +259,10 @@ pub fn placed_tree(variant: u8, x: f64, y: f64, height_scale: f64, size: f64) ->
 }
 
 // One tree with its foot at (x, y), (lx, ly) in the chunk, on ground of height h: with its trunk for the walkers (`detail`), or the far
-// variant. `swamp`: a cypress; `th`: its height as drawn; (gx, gy): what its shape is hashed from.
-fn draw_tree(b: &mut Batch, pal: &Pal, obs: &mut Vec<Obstacle>, wood: &mut Grove, lx: f64, ly: f64, h: f64, x: f64, y: f64, ts: &TreeStyle, swamp: bool, th: f64, gx: i32, gy: i32, detail: bool) {
+// variant. `swamp`: a cypress; `kind`: its species as a branching tree (grove.rs); `th`: its height as drawn; (gx, gy): what its shape is hashed from.
+fn draw_tree(b: &mut Batch, pal: &Pal, obs: &mut Vec<Obstacle>, wood: &mut Grove, lx: f64, ly: f64, h: f64, x: f64, y: f64, ts: &TreeStyle, swamp: bool, kind: usize, th: f64, gx: i32, gy: i32, detail: bool) {
     if pal.forest {
-        let t = grove::tree(pal, ts, swamp, th, lx, ly, h, gx, gy);
+        let t = grove::tree(pal, ts, kind, th, lx, ly, h, gx, gy);
         if detail {
             obs.push(grove::obstacle(&t, x, y));
         }
@@ -412,9 +412,10 @@ pub fn draw_placed(b: &mut Batch, pal: &Pal, hn: &[f32; 121], obs: &mut Vec<Obst
         draw_cactus(b, pal, obs, lx, ly, h, p.x, p.y, cactus_height(gx, gy) * p.size, p.size, gx, gy, detail);
     } else {
         let (ts, swamp, _, gx, gy) = placed_tree(p.variant, p.x, p.y, hs, p.size);
-        let ts = grove::raised(pal, ts, p.x, p.y, hs);
+        let kind = grove::placed_species(p.variant, p.x, p.y);
+        let ts = grove::raised(pal, ts, p.x, p.y, hs, kind);
         let th = if swamp { ts.height * 1.15 } else { ts.height };
-        draw_tree(b, pal, obs, wood, lx, ly, h, p.x, p.y, &ts, swamp, th, gx, gy, detail);
+        draw_tree(b, pal, obs, wood, lx, ly, h, p.x, p.y, &ts, swamp, kind, th, gx, gy, detail);
         if detail {
             let n = obs.len();
             obs[n - 1].grown = 1 + p.variant;
@@ -492,10 +493,11 @@ pub fn add_scatter(b: &mut Batch, ctx: &Ctx, pal: &Pal, hn: &[f32; 121], obs: &m
             }
             b.mat = MAT_PLAIN;
             if is_tree {
-                let ts = grove::lowered(pal, grove::style(pal, x, y, hs), &ctx.air, x, y);
+                let kind = if pal.forest { grove::species(&ctx.seed, forest, bi, lakes_depth(&ctx.lakes, x, y), x, y) } else { 0 };
+                let ts = grove::lowered(pal, grove::style(pal, x, y, hs, kind), &ctx.air, x, y);
                 let swamp = bi == SWAMP;
                 let th = if swamp { ts.height * 1.15 } else { ts.height };
-                draw_tree(b, pal, obs, wood, lx, ly, h, x, y, &ts, swamp, th, gx, gy, detail);
+                draw_tree(b, pal, obs, wood, lx, ly, h, x, y, &ts, swamp, kind, th, gx, gy, detail);
             } else if is_cactus {
                 draw_cactus(b, pal, obs, lx, ly, h, x, y, cactus_height(gx, gy), 1.0, gx, gy, detail);
             } else {

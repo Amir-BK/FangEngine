@@ -88,6 +88,44 @@ pub fn run(c: &mut Check) {
     c.line(bag2.press(0, &mut hand, &mut full) == Consumed::Nothing && bag2.count(item::BEANS) == 1, "a full player is refused food and keeps it");
     c.line(item::food_in(item::CTX_ZOMBIE, 0.0) == item::RATION_BAR && item::food_in(item::CTX_ZOMBIE, 0.99) == item::CHOCOLATE, "a zombie's food is a ration bar or chocolate");
     c.line(item::food_in(item::CTX_GENERAL, 0.0) == item::BEANS && item::food_in(item::CTX_GENERAL, 0.999) == item::CEREAL, "general food runs from beans to cereal");
+
+    // Wearable backpacks and clothing equip onto ch.outfit, resize bag, and drop overflow on downgrade.
+    let mut g = new_game();
+    survival_mut(&mut g).foes.list.clear();
+    survival_mut(&mut g).loot.ground.clear();
+    if let Some(s) = g.survival.as_mut() {
+        s.bag.clear();
+        s.command("give", "daypack 1");
+        s.command("give", "hiking_pack 1");
+        s.command("give", "beanie 1");
+        s.command("give", "hoodie 1");
+        s.command("give", "cargo_pants 1");
+        s.act(worldlib::survive::Action::Use(0)); // daypack -> 15
+        s.act(worldlib::survive::Action::Use(2)); // beanie
+        s.act(worldlib::survive::Action::Use(3)); // hoodie
+        s.act(worldlib::survive::Action::Use(4)); // cargo pants
+    }
+    frame(&mut g, &input(0, 0));
+    let equipped_ok = survival(&g).bag.slots.len() == 15
+        && g.ch.outfit.pack == worldlib::people::PACK_DAYPACK
+        && g.ch.outfit.hat == worldlib::people::HAT_BEANIE
+        && g.ch.outfit.top == worldlib::people::TOP_HOODIE
+        && g.ch.outfit.pants == worldlib::people::PANTS_CARGO;
+    c.line(equipped_ok, "wearable gear equips onto outfit and daypack gives 15 pockets");
+    if let Some(s) = g.survival.as_mut() {
+        s.act(worldlib::survive::Action::Use(1)); // hiking pack -> 20
+    }
+    frame(&mut g, &input(0, 0));
+    let upgraded = survival(&g).bag.slots.len() == 20 && g.ch.outfit.pack == worldlib::people::PACK_HIKING;
+    if let Some(s) = g.survival.as_mut() {
+        s.bag.slots[18] = Some(survival::bag::Stack { item: item::WATER, count: 2 });
+        s.command("give", "daypack 1");
+        s.act(worldlib::survive::Action::Use(0)); // downgrade 20 -> 15 drops slot 18
+    }
+    frame(&mut g, &input(0, 0));
+    let dropped_overflow = survival(&g).bag.slots.len() == 15
+        && survival(&g).loot.ground.iter().any(|it| it.stack.item == item::WATER && it.stack.count == 2);
+    c.line(upgraded && dropped_overflow, "hiking pack gives 20 pockets and downgrading drops overflow");
 }
 
 // The golden printer. Every number is printed as Rust's shortest decimal, which reads back to the same f64.
@@ -124,6 +162,7 @@ pub fn golden() {
             Kind::Weapon => 3,
             Kind::Ammo => 4,
             Kind::Material => 5,
+            Kind::Gear => 6,
         };
         println!("G i {} {} {} {} {} {} {} {} {}", id, d.name.replace(' ', "_"), d.stack, d.pickup, d.food, d.water, d.heal, stops, kind);
     }

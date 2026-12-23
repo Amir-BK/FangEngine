@@ -7,6 +7,7 @@ use fang::color::Color;
 use fang::font;
 use fang::host::{BUTTON_LEFT, KEY_DOWN, KEY_ESCAPE, KEY_FIRE, KEY_LEFT, KEY_RESTART, KEY_RIGHT, KEY_TAB, KEY_UP};
 use fangvk::gpu::Gpu;
+use worldlib::people::{self, Outfit};
 
 use crate::settings::{Settings, TIME_PRESETS};
 
@@ -51,8 +52,19 @@ enum RowId {
     BtnResume,
     BtnSave,
     BtnReset,
+    BtnCharacter,
     BtnToLauncher,
     BtnQuit,
+    CharTop,
+    CharTopColor,
+    CharPants,
+    CharPack,
+    CharHat,
+    CharHair,
+    CharHairColor,
+    CharSkin,
+    BtnRandomChar,
+    BtnCharBack,
 }
 
 #[derive(Clone, Copy)]
@@ -115,7 +127,7 @@ const LAUNCHER_GFX: [RowId; 11] = [
     RowId::FarTerrain,
 ];
 
-const LAUNCHER_AUDIO: [RowId; 7] = [
+const LAUNCHER_AUDIO: [RowId; 8] = [
     RowId::Sound,
     RowId::Volume,
     RowId::Sensitivity,
@@ -123,6 +135,7 @@ const LAUNCHER_AUDIO: [RowId; 7] = [
     RowId::DebugHud,
     RowId::BtnSave,
     RowId::BtnReset,
+    RowId::BtnCharacter,
 ];
 
 const PAUSE_MAIN: [RowId; 9] = [
@@ -150,7 +163,7 @@ const PAUSE_GFX: [RowId; 10] = [
     RowId::Clouds,
 ];
 
-const PAUSE_AUDIO: [RowId; 7] = [
+const PAUSE_AUDIO: [RowId; 8] = [
     RowId::Sound,
     RowId::Volume,
     RowId::Sensitivity,
@@ -158,6 +171,20 @@ const PAUSE_AUDIO: [RowId; 7] = [
     RowId::DebugHud,
     RowId::BtnSave,
     RowId::BtnReset,
+    RowId::BtnCharacter,
+];
+
+const CHAR_ROWS: [RowId; 10] = [
+    RowId::CharTop,
+    RowId::CharTopColor,
+    RowId::CharPants,
+    RowId::CharPack,
+    RowId::CharHat,
+    RowId::CharHair,
+    RowId::CharHairColor,
+    RowId::CharSkin,
+    RowId::BtnRandomChar,
+    RowId::BtnCharBack,
 ];
 
 fn rows_for(kind: MenuKind, tab: usize) -> &'static [RowId] {
@@ -184,7 +211,7 @@ fn tab_names(kind: MenuKind) -> [&'static str; 3] {
 
 fn is_button(id: RowId) -> bool {
     match id {
-        RowId::BtnLaunch | RowId::BtnResume | RowId::BtnSave | RowId::BtnReset | RowId::BtnToLauncher | RowId::BtnQuit => true,
+        RowId::BtnLaunch | RowId::BtnResume | RowId::BtnSave | RowId::BtnReset | RowId::BtnCharacter | RowId::BtnToLauncher | RowId::BtnQuit | RowId::BtnRandomChar | RowId::BtnCharBack => true,
         _ => false,
     }
 }
@@ -218,26 +245,27 @@ struct Layout {
 }
 
 impl Layout {
-    fn new(w: i32, h: i32, rows_count: usize) -> Layout {
+    fn new_docked(w: i32, h: i32, rows_count: usize, docked_left: bool) -> Layout {
         let u = ((h as f32) / 720.0).min((w as f32) / 1000.0).max(0.6);
         let text = ((14.0 * u) / 7.0 + 0.5).max(1.0) as i32;
         let small = ((11.0 * u) / 7.0 + 0.5).max(1.0) as i32;
         let title_scale = ((24.0 * u) / 7.0 + 0.5).max(2.0) as i32;
         let pad = (22.0 * u) as i32;
         let header_h = (74.0 * u) as i32;
-        let tabs_h = (32.0 * u) as i32;
+        let tabs_h = if docked_left { 0 } else { (32.0 * u) as i32 };
         let row_h = (32.0 * u) as i32;
         let row_gap = (5.0 * u) as i32;
         let footer_h = (54.0 * u) as i32;
 
         let max_rows = rows_count.max(7) as i32;
-        let pw = ((680.0 * u) as i32).min(w - 24).max(320);
+        let base_w = if docked_left { 480.0 } else { 680.0 };
+        let pw = ((base_w * u) as i32).min(w - 24).max(300);
         let needed_h = header_h + tabs_h + (18.0 * u) as i32 + max_rows * (row_h + row_gap) + footer_h;
         let ph = needed_h.min(h - 20);
-        let px = (w - pw) / 2;
+        let px = if docked_left { (24.0 * u) as i32 } else { (w - pw) / 2 };
         let py = (h - ph) / 2;
         let tabs_y = py + header_h + (8.0 * u) as i32;
-        let rows_y = tabs_y + tabs_h + (12.0 * u) as i32;
+        let rows_y = if docked_left { py + header_h + (14.0 * u) as i32 } else { tabs_y + tabs_h + (12.0 * u) as i32 };
         let ctrl_w = ((pw - 2 * pad) * 46 / 100).max(140);
         let ctrl_x = px + pw - pad - ctrl_w;
         let bar_w = (ctrl_w * 64 / 100).max(70);
@@ -261,6 +289,10 @@ impl Layout {
             bar_w: bar_w,
             rows_count: rows_count,
         }
+    }
+
+    fn new(w: i32, h: i32, rows_count: usize) -> Layout {
+        Layout::new_docked(w, h, rows_count, false)
     }
 
     fn tab_rect(&self, i: usize) -> Rect {
@@ -309,6 +341,8 @@ pub struct Menu {
     pub open: bool,
     pub tab: usize,
     pub selected: usize,
+    pub char_page: bool,
+    rand_seed: u32,
     prev_keys: u64,
     prev_buttons: u8,
     prev_cx: i32,
@@ -332,6 +366,8 @@ impl Menu {
             open: kind == MenuKind::Launcher,
             tab: 0,
             selected: 0,
+            char_page: false,
+            rand_seed: 1337,
             prev_keys: 0,
             prev_buttons: 0,
             prev_cx: -1,
@@ -389,12 +425,24 @@ impl Menu {
             RowId::BtnResume => "RESUME GAME",
             RowId::BtnSave => "SAVE SETTINGS",
             RowId::BtnReset => "RESET DEFAULTS",
+            RowId::BtnCharacter => "CHARACTER CUSTOMIZATION",
             RowId::BtnToLauncher => "RETURN TO LAUNCHER",
             RowId::BtnQuit => if pause { "QUIT TO DESKTOP" } else { "QUIT" },
+            RowId::CharTop => "Top",
+            RowId::CharTopColor => "Top Color",
+            RowId::CharPants => "Pants",
+            RowId::CharPack => "Backpack",
+            RowId::CharHat => "Headwear",
+            RowId::CharHair => "Hair Style",
+            RowId::CharHairColor => "Hair Color",
+            RowId::CharSkin => "Skin Tone",
+            RowId::BtnRandomChar => "RANDOMIZE",
+            RowId::BtnCharBack => "BACK",
         }
     }
 
     fn row_value(&self, id: RowId, s: &Settings) -> String {
+        let o = s.outfit.clamped();
         match id {
             RowId::Mode => s.mode.name().to_string(),
             RowId::Resolution => s.res_label(),
@@ -415,6 +463,14 @@ impl Menu {
             RowId::TimePreset => s.time_preset_label().to_string(),
             RowId::Dash => on_off(s.dash),
             RowId::DebugHud => on_off(s.debug_hud),
+            RowId::CharTop => people::TOP_NAMES[o.top as usize].to_string(),
+            RowId::CharTopColor => people::TOP_COLOR_NAMES[o.top_color as usize].to_string(),
+            RowId::CharPants => people::PANTS_NAMES[o.pants as usize].to_string(),
+            RowId::CharPack => people::PACK_NAMES[o.pack as usize].to_string(),
+            RowId::CharHat => people::HAT_NAMES[o.hat as usize].to_string(),
+            RowId::CharHair => people::HAIR_NAMES[o.hair as usize].to_string(),
+            RowId::CharHairColor => people::HAIR_COLOR_NAMES[o.hair_color as usize].to_string(),
+            RowId::CharSkin => people::SKIN_NAMES[o.skin as usize].to_string(),
             _ => String::new(),
         }
     }
@@ -499,6 +555,14 @@ impl Menu {
             }
             RowId::Dash => s.dash = !s.dash,
             RowId::DebugHud => s.debug_hud = !s.debug_hud,
+            RowId::CharTop => s.outfit.step_field("top", dir),
+            RowId::CharTopColor => s.outfit.step_field("color", dir),
+            RowId::CharPants => s.outfit.step_field("pants", dir),
+            RowId::CharPack => s.outfit.step_field("pack", dir),
+            RowId::CharHat => s.outfit.step_field("hat", dir),
+            RowId::CharHair => s.outfit.step_field("hair", dir),
+            RowId::CharHairColor => s.outfit.step_field("hair_color", dir),
+            RowId::CharSkin => s.outfit.step_field("skin", dir),
             _ => return false,
         }
         self.log_msg(&format!("changed {} -> {}", self.row_label(id), self.row_value(id, s)));
@@ -541,6 +605,28 @@ impl Menu {
                 self.set_status("Defaults restored", true);
                 self.log_msg("reset defaults");
                 MenuAction::SettingsChanged
+            }
+            RowId::BtnCharacter => {
+                self.char_page = true;
+                self.selected = 0;
+                self.dragging = None;
+                self.log_msg("character page open");
+                MenuAction::None
+            }
+            RowId::BtnRandomChar => {
+                self.rand_seed = self.rand_seed.wrapping_add(1);
+                s.outfit = Outfit::random(self.rand_seed);
+                self.set_status("Randomized look", true);
+                self.log_msg(&format!("random outfit {}", s.outfit.summary()));
+                MenuAction::SettingsChanged
+            }
+            RowId::BtnCharBack => {
+                self.char_page = false;
+                self.tab = 2;
+                self.selected = 7;
+                self.dragging = None;
+                self.log_msg("character page closed");
+                MenuAction::None
             }
             RowId::BtnToLauncher => {
                 if let Some(p) = save_path {
@@ -587,13 +673,22 @@ impl Menu {
         self.prev_cx = cx;
         self.prev_cy = cy;
 
-        let rows = rows_for(self.kind, self.tab);
+        let rows = if self.char_page { &CHAR_ROWS[..] } else { rows_for(self.kind, self.tab) };
         if self.selected >= rows.len() {
             self.selected = 0;
         }
-        let layout = Layout::new(frame_w, frame_h, rows.len());
+        let docked = self.char_page && self.kind == MenuKind::Pause;
+        let layout = if docked { Layout::new_docked(frame_w, frame_h, rows.len(), true) } else { Layout::new(frame_w, frame_h, rows.len()) };
 
         if pressed & KEY_ESCAPE != 0 {
+            if self.char_page {
+                self.char_page = false;
+                self.tab = 2;
+                self.selected = 7;
+                self.dragging = None;
+                self.log_msg("character page closed (esc)");
+                return MenuAction::None;
+            }
             return if self.kind == MenuKind::Pause {
                 self.log_msg("resume (esc)");
                 MenuAction::Resume
@@ -602,7 +697,7 @@ impl Menu {
                 MenuAction::Quit
             };
         }
-        if pressed & KEY_TAB != 0 {
+        if pressed & KEY_TAB != 0 && !self.char_page {
             self.tab = (self.tab + 1) % 3;
             self.selected = 0;
             self.dragging = None;
@@ -652,14 +747,16 @@ impl Menu {
         }
 
         if clicked {
-            if let Some(t) = layout.tab_at(cx, cy) {
-                if t != self.tab {
-                    self.tab = t;
-                    self.selected = 0;
-                    self.dragging = None;
-                    self.log_msg(&format!("tab {}", tab_names(self.kind)[self.tab]));
+            if !self.char_page {
+                if let Some(t) = layout.tab_at(cx, cy) {
+                    if t != self.tab {
+                        self.tab = t;
+                        self.selected = 0;
+                        self.dragging = None;
+                        self.log_msg(&format!("tab {}", tab_names(self.kind)[self.tab]));
+                    }
+                    return MenuAction::None;
                 }
-                return MenuAction::None;
             }
             if let Some(i) = layout.row_at(cx, cy) {
                 self.selected = i;
@@ -689,12 +786,14 @@ impl Menu {
     }
 
     pub fn draw(&self, gpu: &mut Gpu, s: &Settings) {
-        let rows = rows_for(self.kind, self.tab);
-        let l = Layout::new(gpu.width(), gpu.height(), rows.len());
+        let rows = if self.char_page { &CHAR_ROWS[..] } else { rows_for(self.kind, self.tab) };
+        let docked = self.char_page && self.kind == MenuKind::Pause;
+        let l = if docked { Layout::new_docked(gpu.width(), gpu.height(), rows.len(), true) } else { Layout::new(gpu.width(), gpu.height(), rows.len()) };
         let look = gpu.look_on();
 
         // Backdrop
-        box_fill(gpu, look, 0, 0, l.w, l.h, BACKDROP, if self.kind == MenuKind::Launcher { 1.0 } else { 0.58 });
+        let dim = if self.kind == MenuKind::Launcher { 1.0 } else if docked { 0.22 } else { 0.58 };
+        box_fill(gpu, look, 0, 0, l.w, l.h, BACKDROP, dim);
         if self.kind == MenuKind::Launcher && !look {
             // Subtle horizontal bands on the launcher canvas
             box_fill(gpu, look, 0, 0, l.w, l.h / 3, Color::rgb(12, 18, 26), 1.0);
@@ -707,22 +806,36 @@ impl Menu {
         box_fill(gpu, look, l.panel.x + 2, l.panel.y + 2, l.panel.w - 4, l.header_h - 2, HEADER_BG, 0.95);
         box_fill(gpu, look, l.panel.x, l.panel.y + l.header_h, l.panel.w, 2, TAB_ACTIVE, 0.9);
 
-        let title = if self.kind == MenuKind::Launcher { "FANG ENGINE" } else { "PAUSED" };
-        let subtitle = if self.kind == MenuKind::Launcher { s.mode.description() } else { "SETTINGS & CONTROLS" };
+        let title = if self.char_page {
+            "CHARACTER"
+        } else if self.kind == MenuKind::Launcher {
+            "FANG ENGINE"
+        } else {
+            "PAUSED"
+        };
+        let subtitle = if self.char_page {
+            "OUTFIT, BACKPACK, APPEARANCE"
+        } else if self.kind == MenuKind::Launcher {
+            s.mode.description()
+        } else {
+            "SETTINGS & CONTROLS"
+        };
         draw_centered(gpu, look, l.panel.x + l.panel.w / 2, l.panel.y + (14.0 * l.u) as i32, l.title_scale, TEXT_WHITE, title);
         draw_centered(gpu, look, l.panel.x + l.panel.w / 2, l.panel.y + (48.0 * l.u) as i32, l.small, TEXT_ACCENT, subtitle);
 
         // Tabs
-        let names = tab_names(self.kind);
-        for i in 0..3 {
-            let tr = l.tab_rect(i);
-            let active = i == self.tab;
-            box_fill(gpu, look, tr.x, tr.y, tr.w, tr.h, if active { TAB_ACTIVE } else { TAB_IDLE }, 0.95);
-            if active {
-                box_fill(gpu, look, tr.x, tr.y + tr.h - 2, tr.w, 2, TEXT_ACCENT, 1.0);
+        if !self.char_page {
+            let names = tab_names(self.kind);
+            for i in 0..3 {
+                let tr = l.tab_rect(i);
+                let active = i == self.tab;
+                box_fill(gpu, look, tr.x, tr.y, tr.w, tr.h, if active { TAB_ACTIVE } else { TAB_IDLE }, 0.95);
+                if active {
+                    box_fill(gpu, look, tr.x, tr.y + tr.h - 2, tr.w, 2, TEXT_ACCENT, 1.0);
+                }
+                let ty = tr.y + (tr.h - 7 * l.text) / 2;
+                draw_centered(gpu, look, tr.x + tr.w / 2, ty, l.text, if active { TEXT_WHITE } else { TEXT_GREY }, names[i]);
             }
-            let ty = tr.y + (tr.h - 7 * l.text) / 2;
-            draw_centered(gpu, look, tr.x + tr.w / 2, ty, l.text, if active { TEXT_WHITE } else { TEXT_GREY }, names[i]);
         }
 
         // Rows
@@ -782,7 +895,9 @@ impl Menu {
         if self.status_ttl > 0.0 && !self.status.is_empty() {
             draw_centered(gpu, look, l.panel.x + l.panel.w / 2, foot_y - (16.0 * l.u) as i32, l.small, if self.status_good { TEXT_GOOD } else { Color::rgb(255, 110, 90) }, &self.status);
         }
-        let hint = if self.kind == MenuKind::Launcher {
+        let hint = if self.char_page {
+            "UP/DN   LEFT/RIGHT   ESC BACK"
+        } else if self.kind == MenuKind::Launcher {
             "UP/DOWN SELECT   LEFT/RIGHT ADJUST   TAB SECTION   ENTER LAUNCH   ESC QUIT"
         } else {
             "UP/DOWN SELECT   LEFT/RIGHT ADJUST   TAB SECTION   ESC RESUME"

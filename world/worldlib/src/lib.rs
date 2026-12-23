@@ -37,6 +37,8 @@ pub mod obstacle;
 pub mod onslaught;
 pub mod padkeys;
 pub mod parkedcars;
+pub mod parks;
+mod waterpoints;
 pub mod people; // the dressed figures of the richer look
 pub mod pointed;
 pub mod pointer;
@@ -62,6 +64,7 @@ pub mod things;
 mod civic;
 pub mod sites;
 mod outposts;
+mod memorial;
 pub mod town;
 pub mod townprops;
 pub mod townsign;

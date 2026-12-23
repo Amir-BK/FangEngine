@@ -494,6 +494,13 @@ impl Player {
         frame + 1 >= self.steps.len() as u64
     }
 
+    // Frame `frame` is one of the last `n`, taking one in `step` and always the very last.
+    pub fn in_last(&self, frame: u64, max_frames: Option<u64>, n: i64, step: i64) -> bool {
+        let end = self.steps.len() as u64;
+        let end = max_frames.map_or(end, |m| end.min(m));
+        frame < end && end - 1 - frame < n.max(1) as u64 && (end - 1 - frame) % (step.max(1) as u64) == 0
+    }
+
     // Frame `frame` need not be drawn: the replay is a fast one and this is well before its last frame.
     pub fn unseen(&self, frame: u64, max_frames: Option<u64>) -> bool {
         let n = self.steps.len() as u64;

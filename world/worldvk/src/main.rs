@@ -11,7 +11,8 @@
 // stderr). Window: FANG_VK_VSYNC=0|1 (default 1), FANG_VK_FRAMES=n (leave after n frames), FANG_VK_KEYS=mask (keys held all the time:
 // the bridge's key mask, decimal or 0x..), FANG_VK_SCRIPT=[[frames,mask],...] or [[frames,mask,dx,dy,buttons,wheel],...] (the
 // snapshot tool's script format: keys and mouse for a number of frames, in turn; then none; the mask bit 0x8000 is Escape), FANG_VK_RESIZE=frame:WxH[,frame:WxH...] (ask the window
-// manager for a new window size at a frame), FANG_VK_CAPTURE=path (write the last frame, HUD included, as a PPM), FANG_VK_HEADLESS=1 (create
+// manager for a new window size at a frame), FANG_VK_CAPTURE=path (write the last frame, HUD included, as a PPM; with
+// FANG_VK_CAPTURE_LAST=N,STEP and a tape also every STEPth of the last N, to path.FRAME.ppm), FANG_VK_HEADLESS=1 (create
 // the window but never map it: for test runs, nothing appears on the desktop; the swapchain, presents and key script work as usual).
 // Organic towns (key T, or FANG_ORGANIC=1 to start with them): free-angle streets and lots instead of the lattice (worldgen::organic).
 // Onslaught mode (key O, see worldlib's onslaught.rs): the zombies are instanced posed meshes (fangvk's horde_draw: one draw per pose);
@@ -642,6 +643,7 @@ struct Scene {
     range: u8,            // FANG_VK_RANGE: this frame shows distance, 1 in black, 2 in white (0: the usual picture)
     plants: Option<plants::PlantField>, // ground cover and leaf sprays (the richer look), made at the first frame
     groves: Option<groves::Groves>,     // the branching trees (with the richer look, unless FANG_VK_FOREST=0), made at the first frame
+    tree_edge: trees::Edge,             // ... and how far they go before the stand-ins take over
     day: daylight::Daylight,            // the time of day (the richer look)
     weather: weather::Weather,          // what the weather looks like
     cloud_time: f64,      // seconds of game time (the sum of the frames' dt): the wind of the clouds (FANG_VK_CLOUDS)
@@ -717,6 +719,7 @@ impl Scene {
             range: 0,
             plants: None,
             groves: None,
+            tree_edge: trees::Edge::new(),
             day: daylight::Daylight::new(look_on),
             weather: weather::Weather::new(),
             cloud_time: 0.0,
@@ -863,7 +866,13 @@ impl Scene {
                 self.trees = Some(trees::TreeField::new(gpu, game, 0));
             }
             if let (Some(tf), Some(fv)) = (self.trees.as_mut(), self.far.as_ref()) {
-                tf.update(gpu, game, &fv.baker.front, self.tree_fill, &mut may_make);
+                let edge = if game.world.pal.forest {
+                    self.tree_edge.follow(game, self.dt as f32, self.tree_fill);
+                    Some(self.tree_edge)
+                } else {
+                    None
+                };
+                tf.update(gpu, game, &fv.baker.front, edge, self.tree_fill, &mut may_make);
             }
             self.split.trees = micros(t);
             let t = Instant::now();
@@ -872,7 +881,7 @@ impl Scene {
                     self.houses = Some(trees::TreeField::new(gpu, game, 1));
                 }
                 if let (Some(hf), Some(fv)) = (self.houses.as_mut(), self.far.as_ref()) {
-                    hf.update(gpu, game, &fv.baker.front, self.tree_fill, &mut may_make);
+                    hf.update(gpu, game, &fv.baker.front, None, self.tree_fill, &mut may_make);
                 }
             }
             self.split.houses = micros(t);
@@ -882,7 +891,7 @@ impl Scene {
                     self.roads = Some(trees::TreeField::new(gpu, game, 2));
                 }
                 if let (Some(rf), Some(fv)) = (self.roads.as_mut(), self.far.as_ref()) {
-                    rf.update(gpu, game, &fv.baker.front, self.tree_fill, &mut may_make);
+                    rf.update(gpu, game, &fv.baker.front, None, self.tree_fill, &mut may_make);
                 }
             }
             self.split.roads = micros(t);
@@ -955,7 +964,8 @@ impl Scene {
             pf.draw(gpu, game);
         }
         if let Some(g) = self.groves.as_mut() {
-            g.draw(gpu, game, rad);
+            let edge = if self.trees.is_some() { Some(self.tree_edge) } else { None };
+            g.draw(gpu, game, rad, edge);
         }
         self.split.chunks = micros(t);
         let t = Instant::now();
@@ -1217,6 +1227,9 @@ fn new_game(host_streams: bool, settings: Option<&settings::Settings>) -> Game {
         Some(s) => s.look && !(from_launcher && mode == settings::GameMode::Flight),
         None => env_on("FANG_VK_LOOK"),
     };
+    if let Some(s) = settings {
+        game.ch.set_outfit(s.outfit);
+    }
     if look_on {
         game.world.set_rich(true); // the richer look: smooth ground and houses with eaves, framed windows and chimneys
         game.world.set_forest(!env_off("FANG_VK_FOREST")); // tall branching trees (groves.rs, docs/design/forest.md); FANG_VK_FOREST=0: the small plain ones
@@ -1956,6 +1969,7 @@ fn apply_game_settings(s: &settings::Settings, gpu: &mut Gpu, game: &mut Game, s
     gpu.set_post_options(s.ao, s.bloom, s.grade);
     game.mouse_sens = s.mouse_sens();
     game.world.radius = s.view_distance.max(world::R_MIN).min(game.world.rmax);
+    game.ch.set_outfit(s.outfit);
     screen.dash.enabled = s.dash;
     screen.debug = s.debug_hud;
 }
@@ -2288,6 +2302,10 @@ fn open_session(
     let capture_path: Option<String> = match std::env::var("FANG_VK_CAPTURE") {
         Ok(v) => Some(v),
         Err(_) => None,
+    };
+    let capture_last: Vec<i64> = match std::env::var("FANG_VK_CAPTURE_LAST") {
+        Ok(v) => v.split(',').map(|w| w.trim().parse::<i64>().unwrap_or(1)).collect(),
+        Err(_) => Vec::new(),
     };
 
     let (win_w, win_h) = window.size();
@@ -2655,7 +2673,12 @@ fn open_session(
             Some(n) => frame + 1 >= n,
             None => false,
         };
-        let capturing = final_frame && capture_path.is_some();
+        // the last frames of a run whose length is known, one in STEP, for a clip
+        let in_clip = match (&play, max_frames) {
+            (Some(p), _) if capture_last.len() == 2 => p.in_last(frame, max_frames, capture_last[0], capture_last[1]),
+            _ => false,
+        };
+        let capturing = (final_frame || in_clip) && capture_path.is_some();
         if quit && !capturing {
             break;
         }
@@ -2903,7 +2926,8 @@ fn open_session(
         }
         if capturing {
             if let Some(path) = capture_path.as_ref() {
-                if let Err(e) = write_ppm(path, &capture_fb) {
+                let file = if in_clip { format!("{}.{:06}.ppm", path, frame + 1) } else { path.clone() };
+                if let Err(e) = write_ppm(&file, &capture_fb) {
                     fail("capture", e);
                 }
             }

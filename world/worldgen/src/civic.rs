@@ -10,6 +10,14 @@ pub const SCHOOL: u8 = 2;
 pub const FIRE: u8 = 3;
 pub const POWER: u8 = 4;
 
+// 5..13 are outposts and walk-in structures (worldlib::sites).
+pub const SQUARE: u8 = 14;
+pub const PLAYGROUND: u8 = 15;
+
+pub fn park(kind: u8) -> bool {
+    kind == SQUARE || kind == PLAYGROUND
+}
+
 // The first two draws of town::grid_spec_of.
 pub fn footprint(seed: &Seed, x: i32, y: i32) -> (MixRng, f64, f64) {
     let mut key = seed.key();
@@ -25,6 +33,8 @@ pub fn footprint(seed: &Seed, x: i32, y: i32) -> (MixRng, f64, f64) {
 struct Site {
     x: i32,
     y: i32,
+    px: f64,
+    py: f64,
     radius: f64, // from the centre, in town radii
     w: f64,
     d: f64,
@@ -36,7 +46,9 @@ fn assign(t: &Town, sites: &mut Vec<Site>) {
     if t.class == HAMLET {
         return;
     }
-    for kind in [POLICE, SCHOOL, FIRE, POWER] {
+    let mut school = (0.0, 0.0);
+    // Only take spare plots after all essential services have chosen theirs.
+    for kind in [POLICE, SCHOOL, FIRE, POWER, SQUARE, PLAYGROUND] {
         // Small villages share a district police station and power plant with town.
         if t.class != TOWN && (kind == POWER || (kind == POLICE && t.size < 6)) {
             continue;
@@ -52,6 +64,12 @@ fn assign(t: &Town, sites: &mut Vec<Site>) {
             let score = match kind {
                 POLICE => road * 0.25 - s.radius,
                 SCHOOL => s.w / 250.0 + s.d / 400.0 - (s.radius - 0.5).abs() - road * 0.3,
+                SQUARE => 0.25 * road - s.radius + s.w / 1600.0,
+                PLAYGROUND => {
+                    let dx = school.0 - s.px;
+                    let dy = school.1 - s.py;
+                    -(dx * dx + dy * dy).sqrt() / OMT_F - road * 0.8
+                }
                 FIRE => road + s.w / 400.0 - (s.radius - 0.7).abs(),
                 _ => {
                     if s.radius < 0.62 {
@@ -67,6 +85,9 @@ fn assign(t: &Town, sites: &mut Vec<Site>) {
         }
         if best < sites.len() {
             sites[best].kind = kind;
+            if kind == SCHOOL {
+                school = (sites[best].px, sites[best].py);
+            }
         }
     }
 }
@@ -77,7 +98,7 @@ pub fn organic(t: &Town, lots: &mut Vec<OLot>) {
         let l = lots[i];
         let dx = l.px - t.cx as f64 * OMT_F;
         let dy = l.py - t.cy as f64 * OMT_F;
-        sites.push(Site { x: 0, y: 0, radius: (dx * dx + dy * dy).sqrt() / organic_radius(t), w: l.w, d: l.d, through: l.through, kind: 0 });
+        sites.push(Site { x: 0, y: 0, px: dx, py: dy, radius: (dx * dx + dy * dy).sqrt() / organic_radius(t), w: l.w, d: l.d, through: l.through, kind: 0 });
     }
     assign(t, &mut sites);
     for i in 0..sites.len() {
@@ -124,7 +145,7 @@ fn district(seed: &Seed, towns: &mut TownCache, tx: i32, ty: i32) -> District {
                         let ay = dir_y(l.front);
                         let through = lat.at(x + ax - ay, y + ay + ax) != 0 && lat.at(x + ax + ay, y + ay - ax) != 0;
                         let (_, w, d) = footprint(seed, x, y);
-                        sites.push(Site { x: x, y: y, radius: radius, w: w, d: d, through: through, kind: 0 });
+                        sites.push(Site { x: x, y: y, px: dx as f64 * OMT_F, py: dy as f64 * OMT_F, radius: radius, w: w, d: d, through: through, kind: 0 });
                     }
                 }
             }

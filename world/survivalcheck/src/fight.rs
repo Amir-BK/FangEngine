@@ -418,6 +418,22 @@ fn check_hand(c: &mut Check, g: &mut Game, yaw: f32) {
         None => false,
     };
     c.line(from_muzzle, "the tracer starts at the muzzle");
+
+    // Long guns stay two-handed even when NOT aiming (both idle and sprinting).
+    let longs: [u8; 5] = [weapon::SHOTGUN, weapon::RIFLE, weapon::MOSIN, weapon::GARAND, weapon::WINCHESTER];
+    let mut two_idle = true;
+    let mut two_sprint = true;
+    for k in 0..longs.len() {
+        let w = longs[k];
+        arm(g, w);
+        g.boom.yaw = yaw;
+        wait(g, 30, 0, 0);
+        two_idle = two_idle && g.ch.arms.on && g.ch.arms.right.is_some() && g.ch.arms.left.is_some();
+        wait(g, 20, fang::host::KEY_UP | fang::host::KEY_THRUST, 0);
+        two_sprint = two_sprint && g.ch.arms.on && g.ch.arms.right.is_some() && g.ch.arms.left.is_some();
+    }
+    c.line(two_idle, "long guns are held in two hands when not aiming");
+    c.line(two_sprint, "long guns are held in two hands while sprinting");
 }
 
 // A point of a house's frame in the world.

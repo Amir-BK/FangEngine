@@ -51,7 +51,19 @@ pub const TWINE: ItemId = 37;
 pub const TAPE: ItemId = 38;
 pub const BATTERIES: ItemId = 39;
 pub const SOAP: ItemId = 40;
-pub const COUNT: usize = 41;
+// wearable backpacks, hats and clothing
+pub const DAYPACK: ItemId = 41;
+pub const FIELD_PACK: ItemId = 42;
+pub const HIKING_PACK: ItemId = 43;
+pub const TACTICAL_PACK: ItemId = 44;
+pub const CAP: ItemId = 45;
+pub const BEANIE: ItemId = 46;
+pub const BOONIE: ItemId = 47;
+pub const JACKET: ItemId = 48;
+pub const HOODIE: ItemId = 49;
+pub const VEST: ItemId = 50;
+pub const CARGO_PANTS: ItemId = 51;
+pub const COUNT: usize = 52;
 
 #[derive(Clone, Copy, PartialEq)]
 pub enum Kind {
@@ -61,6 +73,7 @@ pub enum Kind {
     Weapon,
     Ammo,
     Material,
+    Gear,
 }
 
 #[derive(Clone, Copy)]
@@ -123,7 +136,27 @@ pub fn def(id: ItemId) -> ItemDef {
         NAILS => row("Nails", Kind::Material, 50, 10, 0.0, 0.0, 0.0, false, weapon::FISTS),
         CLOTH => row("Cloth", Kind::Material, 10, 2, 0.0, 0.0, 0.0, false, weapon::FISTS),
         SCRAP => row("Scrap metal", Kind::Material, 10, 2, 0.0, 0.0, 0.0, false, weapon::FISTS),
+        DAYPACK => row("Daypack", Kind::Gear, 1, 1, 0.0, 0.0, 0.0, false, weapon::FISTS),
+        FIELD_PACK => row("Field pack", Kind::Gear, 1, 1, 0.0, 0.0, 0.0, false, weapon::FISTS),
+        HIKING_PACK => row("Hiking pack", Kind::Gear, 1, 1, 0.0, 0.0, 0.0, false, weapon::FISTS),
+        TACTICAL_PACK => row("Tactical pack", Kind::Gear, 1, 1, 0.0, 0.0, 0.0, false, weapon::FISTS),
+        CAP => row("Cap", Kind::Gear, 1, 1, 0.0, 0.0, 0.0, false, weapon::FISTS),
+        BEANIE => row("Beanie", Kind::Gear, 1, 1, 0.0, 0.0, 0.0, false, weapon::FISTS),
+        BOONIE => row("Boonie hat", Kind::Gear, 1, 1, 0.0, 0.0, 0.0, false, weapon::FISTS),
+        JACKET => row("Jacket", Kind::Gear, 1, 1, 0.0, 0.0, 0.0, false, weapon::FISTS),
+        HOODIE => row("Hoodie", Kind::Gear, 1, 1, 0.0, 0.0, 0.0, false, weapon::FISTS),
+        VEST => row("Vest", Kind::Gear, 1, 1, 0.0, 0.0, 0.0, false, weapon::FISTS),
+        CARGO_PANTS => row("Cargo pants", Kind::Gear, 1, 1, 0.0, 0.0, 0.0, false, weapon::FISTS),
         _ => row("Dirty clothes", Kind::Material, 10, 1, 0.0, 0.0, 0.0, false, weapon::FISTS),
+    }
+}
+
+// Bag capacity when wearing this backpack item; None for non-backpacks.
+pub fn pack_pockets(id: ItemId) -> Option<usize> {
+    match id {
+        DAYPACK | FIELD_PACK => Some(15),
+        HIKING_PACK | TACTICAL_PACK => Some(20),
+        _ => None,
     }
 }
 
@@ -137,7 +170,7 @@ fn lower(text: &str) -> String {
 }
 
 // The short word for each item, in the order of the ids.
-pub const WORDS: [&str; COUNT] = ["beans", "soup", "ration_bar", "chips", "chocolate", "crackers", "apple", "peanut_butter", "soda", "cereal", "mre", "water", "bandage", "medkit", "bat", "knife", "hatchet", "pistol", "shotgun", "rifle", "ammo9", "shells", "ammo308", "wood", "nails", "cloth", "scrap", "dirty_clothes", "mosin", "garand", "winchester", "bread", "cheese", "pear", "jam", "berries", "mushrooms", "twine", "tape", "batteries", "soap"];
+pub const WORDS: [&str; COUNT] = ["beans", "soup", "ration_bar", "chips", "chocolate", "crackers", "apple", "peanut_butter", "soda", "cereal", "mre", "water", "bandage", "medkit", "bat", "knife", "hatchet", "pistol", "shotgun", "rifle", "ammo9", "shells", "ammo308", "wood", "nails", "cloth", "scrap", "dirty_clothes", "mosin", "garand", "winchester", "bread", "cheese", "pear", "jam", "berries", "mushrooms", "twine", "tape", "batteries", "soap", "daypack", "field_pack", "hiking_pack", "tactical_pack", "cap", "beanie", "boonie", "jacket", "hoodie", "vest", "cargo_pants"];
 
 // The item of a short word, of a name or of a number: case does not matter and `_` stands for a space ("water", "canned_beans",
 // "9mm_rounds", "17").
