@@ -2,10 +2,13 @@
 // tower and hangar, and the garden sheds. Each is a HouseWalk like an open house, so walkers, zombies, doors, sight and the camera ask it
 // the same questions; what differs is here: the tower's cab is wider than its shaft, the hangar has one tall room behind two sliding
 // leaves, a shed has thin walls and its floor on the ground. Their HouseSpec's `civic` is one of the codes below. The tower and the hangar
-// are lots of their chunk with a plan each; a shed needs none.
+// are lots of their chunk with a plan each; a shed needs none. An airfield's compound (airbase.rs) has two more, each one room with a
+// plan: the guards' hut at its gate and an arched store.
 
 use fang::batch::{Batch, MAT_CONCRETE, MAT_GLASS, MAT_INDOOR, MAT_LIT, MAT_PLAIN, MAT_PLASTER, MAT_SIDING, MAT_WOOD};
 use fang::color::Color;
+use fang::math::{cos, sin};
+use worldgen::airbase::Place;
 use worldgen::furnish::{Piece, BOOKSHELF, CHAIR, COUNTER, DESK, OF_SEED, WARDROBE};
 use worldgen::hash::mix;
 use worldgen::houseplan::{Floor, HousePlan, Opening, Room, OPEN_FRONT, OPEN_WINDOW};
@@ -26,6 +29,8 @@ use crate::town::{Frame, HouseSpec};
 pub const CONTROL: u8 = 11; // the control tower; the codes below it are worldgen's (civic.rs, outposts.rs)
 pub const HANGAR: u8 = 12;
 pub const SHED: u8 = 13;
+pub const GATEHOUSE: u8 = 17; // (14 to 16 are worldgen's)
+pub const STORE: u8 = 18;
 
 const SOLE: f64 = 10.0; // the tower and the hangar are drawn from this far below their pad
 const CAB_OVER: f64 = 48.0; // the cab stands out this far round the shaft
@@ -97,8 +102,42 @@ pub fn over(s: &HouseSpec) -> f64 {
     }
 }
 
+pub fn hut_spec(civic: u8, p: &Place, alt: f64) -> HouseSpec {
+    HouseSpec { civic: civic, lcx: p.x, lcy: p.y, fx: p.fx, fy: p.fy, w: p.w, d: p.d, front_b: p.d * 0.5, shift: 0.0, storeys: 1, wi: 1, ri: 1, pitched: false, ridge_lat: false, base: alt, door_side: 0 }
+}
+
+pub fn is_hut(civic: u8) -> bool {
+    civic == GATEHOUSE || civic == STORE
+}
+
+// A hut is one room: its door in the front, windows in the side walls, and a gatehouse's in the back wall too.
+fn hut_plan(s: &HouseSpec) -> HousePlan {
+    let (cw, ch) = if s.civic == STORE { (24, 32) } else { (16, 16) };
+    let (w, h) = (cw as f64, ch as f64);
+    let half = 21.0 * w / s.w; // a house's door
+    let mut openings = vec![Opening { kind: OPEN_FRONT, along_i: true, at: h, from: w * 0.5 - half, to: w * 0.5 + half, a: 0, b: -1 }];
+    let window = 30.0 * h / s.d;
+    for side in [0.0, 1.0] {
+        if s.civic == STORE {
+            for at in [0.28, 0.72] {
+                openings.push(Opening { kind: OPEN_WINDOW, along_i: false, at: side * w, from: h * at - window, to: h * at + window, a: 0, b: -1 });
+            }
+        } else {
+            openings.push(Opening { kind: OPEN_WINDOW, along_i: false, at: side * w, from: h * 0.5 - window, to: h * 0.5 + window, a: 0, b: -1 });
+        }
+    }
+    if s.civic == GATEHOUSE {
+        openings.push(Opening { kind: OPEN_WINDOW, along_i: true, at: 0.0, from: w * 0.5 - 30.0 * w / s.w, to: w * 0.5 + 30.0 * w / s.w, a: 0, b: -1 });
+    }
+    let room = Room { kind: SERVICE + s.civic, rects: vec![[0.0, 0.0, w, h]] };
+    HousePlan { cw: cw, ch: ch, floors: vec![Floor { rooms: vec![room], walls: Vec::new(), openings: openings, stairs: Vec::new() }] }
+}
+
 // The tower has the fire lookout's stairs, without its windows; the hangar is one room.
 pub fn plan(s: &HouseSpec) -> HousePlan {
+    if is_hut(s.civic) {
+        return hut_plan(s);
+    }
     if s.civic == CONTROL {
         let mut like = *s;
         like.civic = WATCH;
@@ -136,6 +175,21 @@ pub fn furnish(s: &HouseSpec, seed: u32, floor: usize, room: usize, out: &mut Ve
         add(out, COUNTER, 240.0, 28.0, 60.0, 13.0, 27.0, 0);
         add(out, BOOKSHELF, 350.0, 22.0, 24.0, 7.0, 55.0, 0);
         add(out, WARDROBE, 420.0, 26.0, 23.0, 11.0, 62.0, 0);
+    } else if s.civic == GATEHOUSE {
+        // the guard's desk under the window towards the road's far end, lockers by the other wall
+        add(out, DESK, 28.0, s.d * 0.5, 13.0, 40.0, 26.0, 1);
+        add(out, CHAIR, 60.0, s.d * 0.5, 10.0, 10.0, 33.0, 3);
+        add(out, WARDROBE, s.w - 26.0, 40.0, 11.0, 23.0, 62.0, 3);
+        add(out, WARDROBE, s.w - 26.0, 92.0, 11.0, 23.0, 62.0, 3);
+    } else if s.civic == STORE {
+        // shelves along both sides, a bench at the far end
+        for k in 0..4 {
+            let y = 70.0 + (k as f64) * 130.0;
+            add(out, BOOKSHELF, 22.0, y, 7.0, 40.0, 58.0, 1);
+            add(out, BOOKSHELF, s.w - 22.0, y, 7.0, 40.0, 58.0, 3);
+        }
+        add(out, COUNTER, s.w * 0.5, 28.0, 60.0, 13.0, 27.0, 0);
+        add(out, WARDROBE, s.w * 0.5 - 110.0, 26.0, 23.0, 11.0, 62.0, 0);
     }
 }
 
@@ -435,6 +489,107 @@ pub fn hangar_front(b: &mut Batch, pal: &Pal, ox: f64, oy: f64, s: &HouseSpec, a
         b.mat = q.mat;
         fr.cuboid(b, -GATE_HALF, GATE_HALF, f - 1.0, f + 0.5, pad + 7.0, pad + GATE_TOP, q.col);
     }
+}
+
+// ---- the huts of a compound ----------------------------------------------------------------------------------------------
+
+pub const ARCH_RISE: f64 = 120.0; // the store's roof over its walls
+const ARCH_PARTS: usize = 8;
+
+// The roof: the gatehouse's flat slab, or the store's arch of corrugated sheet with its two ends, ribs and all.
+fn hut_roof(b: &mut Batch, fr: &Frame, pal: &Pal, s: &HouseSpec) {
+    let top = s.base + height(s);
+    let (hw, hd) = (s.w * 0.5, s.d * 0.5);
+    if s.civic == GATEHOUSE {
+        b.mat = MAT_CONCRETE;
+        fr.cuboid(b, -hw - 10.0, hw + 10.0, -hd - 10.0, hd + 22.0, top + 0.6, top + 8.0, pal.hex(0x4c5841));
+        return;
+    }
+    let sheet = pal.hex(0x8b9287);
+    let rib = pal.hex(0x6d746a);
+    let gable = pal.hex(0x7a8176);
+    // a point of the arch, `over` outside the walls
+    let arc = |k: usize, over: f64| {
+        let t = (k as f32) * (3.1415927 / (ARCH_PARTS as f32));
+        (-(hw + over) * (cos(t) as f64), top - 2.0 + (ARCH_RISE + over) * (sin(t) as f64))
+    };
+    let inside = fr.at(0.0, 0.0, top);
+    for k in 0..ARCH_PARTS {
+        let (a0, h0) = arc(k, 8.0);
+        let (a1, h1) = arc(k + 1, 8.0);
+        b.mat = MAT_SIDING;
+        quad_pts(b, fr.at(a0, -hd - 8.0, h0), fr.at(a1, -hd - 8.0, h1), fr.at(a1, hd + 8.0, h1), fr.at(a0, hd + 8.0, h0), inside, if k % 2 == 0 { sheet } else { sheet.scaled(0.95) });
+        for q in 0..5 {
+            let f = -hd - 8.0 + (q as f64) * (s.d + 16.0) * 0.25;
+            let (c0, g0) = arc(k, 11.0);
+            let (c1, g1) = arc(k + 1, 11.0);
+            b.mat = MAT_PLAIN;
+            quad_pts(b, fr.at(c0, f - 4.0, g0), fr.at(c1, f - 4.0, g1), fr.at(c1, f + 4.0, g1), fr.at(c0, f + 4.0, g0), inside, rib);
+        }
+        let (e0, j0) = arc(k, 0.0);
+        let (e1, j1) = arc(k + 1, 0.0);
+        b.mat = MAT_SIDING;
+        for f in [-hd, hd] {
+            tri_pts(b, fr.at(0.0, f, top - 2.0), fr.at(e0, f, j0), fr.at(e1, f, j1), fr.at(0.0, f * 0.5, top), gable);
+        }
+    }
+}
+
+// A hut with its room, if the chunk is to have it and the plan is there. False if it is to be drawn closed.
+fn add_open_hut(b: &mut Batch, ctx: &Ctx, pal: &Pal, ox: f64, oy: f64, s: &HouseSpec, ask: &Ask, open: &mut Vec<HouseWalk>) -> bool {
+    let (mut h, slot) = match open_up(ctx, pal, s, ask) {
+        Some(q) => q,
+        None => return false,
+    };
+    let fr = frame_of(s, ox, oy);
+    let before = b.colors.len();
+    interior::draw(b, pal, &fr, &h, &slot.plan, if s.civic == STORE { MAT_SIDING } else { MAT_PLASTER });
+    crate::town::draw_pieces(b, pal, &h, &slot.pieces, ox, oy);
+    if pal.rich {
+        nightlights::mark_rooms(b, before, &h, &slot.plan, ox, oy);
+    }
+    h.tris = (b.colors.len() - before) as u32;
+    open.push(h);
+    true
+}
+
+// A hut as its chunk draws it: open, or closed with its door and windows where the open one has them; and its roof.
+pub fn add_hut(b: &mut Batch, ctx: &Ctx, pal: &Pal, ox: f64, oy: f64, s: &HouseSpec, ask: &Ask, open: &mut Vec<HouseWalk>) {
+    let fr = frame_of(s, ox, oy);
+    hut_roof(b, &fr, pal, s);
+    if ask.houses && add_open_hut(b, ctx, pal, ox, oy, s, ask, open) {
+        return;
+    }
+    let (hw, hd) = (s.w * 0.5, s.d * 0.5);
+    let top = s.base + height(s);
+    let wall = crate::civic::wall_colour(pal, s);
+    let inside = fr.at(0.0, 0.0, s.base + 40.0);
+    b.mat = if s.civic == STORE { MAT_SIDING } else { MAT_PLASTER };
+    let c = [(-hw, -hd), (hw, -hd), (hw, hd), (-hw, hd)];
+    for i in 0..4 {
+        let (p, q) = (c[i], c[(i + 1) % 4]);
+        quad_pts(b, fr.at(p.0, p.1, s.base - SOLE), fr.at(q.0, q.1, s.base - SOLE), fr.at(q.0, q.1, top), fr.at(p.0, p.1, top), inside, wall);
+    }
+    let p = hut_plan(s);
+    for j in 0..p.floors[0].openings.len() {
+        let o = p.floors[0].openings[j];
+        if o.kind != OPEN_WINDOW {
+            continue;
+        }
+        let (side, start, scale) = if o.along_i {
+            (if o.at == 0.0 { 1 } else { 0 }, -hw, s.w / p.cw as f64)
+        } else {
+            (if o.at == 0.0 { 3 } else { 2 }, -hd, s.d / p.ch as f64)
+        };
+        crate::town::rich_window(b, &fr, pal, s, side, start + (o.from + o.to) * scale * 0.5, s.base + 44.0, (o.to - o.from) * scale * 0.5, 38.0, ask.inner);
+    }
+    let ajar = ask.doors.worked && ask.doors.front_open(s);
+    let col = if ajar { pal.hex(0x252524) } else { pal.door };
+    b.mat = if ajar { MAT_PLAIN } else { MAT_WOOD };
+    let u = FRONT_HALF - 1.0;
+    fr.cuboid(b, -u, u, hd - 1.0, hd + 2.5, s.base + GROUND_UP, s.base + GROUND_UP + s.door_h() - 1.0, col);
+    b.mat = MAT_CONCRETE;
+    fr.cuboid(b, -FRONT_HALF - 17.0, FRONT_HALF + 17.0, hd, hd + 30.0, s.base - 12.0, s.base + GROUND_UP, pal.kerb);
 }
 
 // ---- the sheds ------------------------------------------------------------------------------------------------------------

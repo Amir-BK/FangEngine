@@ -5,8 +5,10 @@
 //
 // The rules: a car stands half on the pavement of a lattice street, 10 to either side of the asphalt's edge (of an organic one, hw - 48 to hw - 54, inside
 // its asphalt), along the street, either way round; no two cars closer than CAR_GAP; none near a junction or the end of a street,
-// across another street, on a house, at an airfield, in water or at the spawn point; at most MAX_PER_CHUNK in a chunk.
+// across another street, on a house, at an airfield, in water or at the spawn point; at most MAX_PER_CHUNK in a chunk. (The one
+// place off the streets: the car park of an airfield's compound, on an island with its own roads.)
 
+use worldgen::airbase;
 use worldgen::edits::{self, chunk_of, Edits, Place};
 use worldgen::hash::{hash2, js_round, Key};
 use worldgen::organic::OPiece;
@@ -312,8 +314,43 @@ pub fn parked_cars(ctx: &Ctx, out: &mut Vec<Parked>) {
             out.push(c);
         }
     }
+    compound_cars(ctx, out);
     if !ctx.edits.is_empty() {
         edit_cars(ctx, out);
+    }
+}
+
+// The cars in the car park of an airfield's compound (worldgen::airbase), which the kerb's rules would keep off an airfield.
+fn compound_cars(ctx: &Ctx, out: &mut Vec<Parked>) {
+    for k in 0..ctx.air.len() {
+        let af = ctx.air[k];
+        if !af.fenced {
+            continue;
+        }
+        let bays = airbase::park_bays(&af);
+        let d = airbase::dir_b(&af);
+        for i in 0..bays.len() {
+            let (x, y) = bays[i];
+            if chunk_of(x) != ctx.cx || chunk_of(y) != ctx.cy || out.len() >= MAX_PER_CHUNK || !airbase::stands(ctx, &af, x, y) {
+                continue;
+            }
+            let hx = js_round(x) as i32;
+            let hy = js_round(y) as i32;
+            let kind = hash2(hx, hy, 365);
+            let (style, norm, share) = if i == 0 {
+                (SUV, 0.0, 1.0)
+            } else if i == 1 {
+                (PICKUP, kind, 0.0)
+            } else {
+                (SEDAN, kind, 1.0)
+            };
+            let tone = hash2(hx, hy, 366);
+            let paint = ((tone * (PAINTS as f64)) as usize).min(PAINTS - 1) as u8;
+            let way = if hash2(hx, hy, 367) < 0.7 { 1.0 } else { -1.0 }; // most are backed in
+            let angle = atan2_fine(d.1 * way, d.0 * way);
+            let n = out.len() as i32;
+            out.push(Parked { x: x, y: y, angle: angle, style: style, paint: paint, look: carbody::variant(style, norm, share, tone), n: n, rank: 0.0, across: false });
+        }
     }
 }
 

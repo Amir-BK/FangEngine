@@ -5,7 +5,7 @@ import { createInput } from './input.mjs';
 import { createSound } from './sound.mjs';
 
 // as tools/play.cmd: the launcher, where a game is chosen. ?FANG_VK_LAUNCHER=0 goes straight into survival, as tools/survive.cmd
-const ALWAYS = { FANG_VK_WINDOW: '1', FANG_VK_SOUND: '1', FANG_RIVERS: '1' }; // (rivers: Survival's island only)
+const ALWAYS = { FANG_VK_WINDOW: '1', FANG_VK_SOUND: '1', FANG_RIVERS: '1', FANG_ROADS: '1' }; // (rivers and roads: Survival's island only)
 const LAUNCHER = { FANG_VK_LAUNCHER: '1' };
 const SURVIVAL = {
   FANG_SURVIVAL: '1', FANG_VK_LOOK: '1', FANG_VK_CLOUDS: '1',

@@ -264,6 +264,8 @@ fn roll_for(seed: u32, kind: u8, kinds: &Vec<u8>, out: &mut Vec<Rolled>) {
             },
             WATCH | crate::sites::CONTROL => if roll < 28 { item::BATTERIES } else { item::WATER },
             crate::sites::HANGAR => if roll < 24 { item::TAPE } else if roll < 38 { item::BATTERIES } else { item::SCRAP },
+            crate::sites::GATEHOUSE => if roll < 20 { item::AMMO_9 } else if roll < 40 { item::BATTERIES } else { item::WATER },
+            crate::sites::STORE => if roll < 6 { item::AMMO_308 } else if roll < 26 { item::MRE } else if roll < 44 { item::TAPE } else { item::SCRAP },
             _ => return,
         };
         for n in 0..kinds.len() {
