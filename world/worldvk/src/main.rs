@@ -1227,6 +1227,9 @@ fn new_game(host_streams: bool, settings: Option<&settings::Settings>) -> Game {
         Some(s) => s.look && !(from_launcher && mode == settings::GameMode::Flight),
         None => env_on("FANG_VK_LOOK"),
     };
+    if let Some(s) = settings {
+        game.ch.set_outfit(s.outfit);
+    }
     if look_on {
         game.world.set_rich(true); // the richer look: smooth ground and houses with eaves, framed windows and chimneys
         game.world.set_forest(!env_off("FANG_VK_FOREST")); // tall branching trees (groves.rs, docs/design/forest.md); FANG_VK_FOREST=0: the small plain ones
@@ -1962,6 +1965,7 @@ fn apply_game_settings(s: &settings::Settings, gpu: &mut Gpu, game: &mut Game, s
     gpu.set_post_options(s.ao, s.bloom, s.grade);
     game.mouse_sens = s.mouse_sens();
     game.world.radius = s.view_distance.max(world::R_MIN).min(game.world.rmax);
+    game.ch.set_outfit(s.outfit);
     screen.dash.enabled = s.dash;
     screen.debug = s.debug_hud;
 }

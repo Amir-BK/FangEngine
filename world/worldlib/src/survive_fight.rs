@@ -17,7 +17,7 @@ use survival::weapon;
 use crate::character::{LEVEL_TILT, wrap_angle, Boom, Character};
 use crate::onslaught::Tracer;
 use crate::survive::{Aim, EventKind, Step, Survival, CHEST};
-use crate::survive_held::{self, Holding, Overlay, HAND_R, PALM};
+use crate::survive_held::{self, Holding, Overlay, StanceBlend, HAND_R, PALM};
 use crate::world::World;
 
 const TRACER_LIFE: f32 = 0.08;
@@ -75,11 +75,12 @@ pub struct Fight {
     pub marks: Vec<Mark>,
     pub held: Option<InHand>,
     last: u8, // the weapon of the step before
+    blend: StanceBlend,
 }
 
 impl Fight {
     pub fn new(seed: u32) -> Fight {
-        Fight { cooldown: 0.0, reload_left: 0.0, loaded: [0; weapon::COUNT], swung: 10.0, shot: 10.0, tracers: Vec::new(), rng: Rng::new(seed | 1), reloading: weapon::FISTS, bloom: weapon::BLOOM_BASE, spread: 0.0, ready: 0.0, swings: 0, marks: Vec::new(), held: None, last: weapon::FISTS }
+        Fight { cooldown: 0.0, reload_left: 0.0, loaded: [0; weapon::COUNT], swung: 10.0, shot: 10.0, tracers: Vec::new(), rng: Rng::new(seed | 1), reloading: weapon::FISTS, bloom: weapon::BLOOM_BASE, spread: 0.0, ready: 0.0, swings: 0, marks: Vec::new(), held: None, last: weapon::FISTS, blend: StanceBlend::new() }
     }
 
     // How far off the cross-hair a shot of the gun in hand may go, radians (the shotgun's fan included); 0 without a gun.
@@ -191,6 +192,7 @@ impl Survival {
         self.fight.spread = 0.0;
         self.fight.tracers.clear();
         self.fight.marks.clear();
+        self.fight.blend.reset();
     }
 
     pub fn fight_step(&mut self, s: &Step, world: &mut World, ch: &mut Character, boom: &mut Boom) {
@@ -281,7 +283,7 @@ impl Survival {
         let bloom_left = if fire { weapon::bloom_after_shot(bloom) } else { bloom };
         let cone = weapon::cone(w, self.player.aiming, self.player.moving, self.player.sprinting, bloom_left);
         self.fight.spread = if def.gun { cone + def.spread } else { 0.0 };
-        self.pose_hands(s, world, ch, boom, w);
+        self.pose_hands(s, world, ch, boom, w, fire);
         if fire {
             // the first shot of a burst leaves with the bloom as it was, not as it leaves it
             let cone = weapon::cone(w, self.player.aiming, self.player.moving, self.player.sprinting, bloom);
@@ -294,7 +296,7 @@ impl Survival {
     }
 
     // The arms for what the figure is doing, and the weapon where the posed hand then is.
-    fn pose_hands(&mut self, s: &Step, world: &mut World, ch: &mut Character, boom: &Boom, w: u8) {
+    fn pose_hands(&mut self, s: &Step, world: &mut World, ch: &mut Character, boom: &Boom, w: u8, snap: bool) {
         let def = weapon::def(w);
         let (origin, dir) = shot_ray(world, s.aim, ch.x, ch.y, ch.z, &mut self.scratch);
         // the arms point from about the shoulder at what the cross-hair is on (far enough for a wall at arm's length)
@@ -310,6 +312,10 @@ impl Survival {
         let side = atan2(want.x, want.z).max(-1.3).min(1.3);
         let rise = atan2(want.y, (want.x * want.x + want.z * want.z).sqrt()).max(-1.0).min(1.0);
         let aim = Vec3::new(sin(side) * cos(rise), sin(rise), cos(side) * cos(rise));
+        let phase = match ch.stride() {
+            Some(p) => p,
+            None => 0.0,
+        };
         let holding = Holding {
             weapon: w,
             aim: aim,
@@ -319,8 +325,14 @@ impl Survival {
             swings: self.fight.swings,
             shot: self.fight.shot as f32,
             upm: ch.units_per_metre(),
+            speed: ch.speed,
+            sprint: self.player.sprinting,
+            crouch: ch.crouch,
+            phase: phase,
+            time: self.seconds as f32,
         };
-        let stance = survive_held::stance(holding);
+        let raw = survive_held::stance(holding);
+        let stance = self.fight.blend.step(raw, s.dt as f32, snap);
         ch.arms = stance.arms;
         self.fight.held = None;
         if w == weapon::FISTS || boom.close {

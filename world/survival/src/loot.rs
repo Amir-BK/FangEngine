@@ -226,6 +226,12 @@ fn item_of(name: &str, rng: &mut Rng) -> Option<item::ItemId> {
         "rationBar" => Some(item::RATION_BAR),
         "chocolate" => Some(item::CHOCOLATE),
         "dirtyClothes" => Some(item::DIRTY_CLOTHES),
+        "schoolBag" => Some(item::DAYPACK),
+        "hikingPack" => Some(item::HIKING_PACK),
+        "cap" => Some(item::CAP),
+        "beanie" => Some(item::BEANIE),
+        "jacket" => Some(item::JACKET),
+        "workTrousers" => Some(item::CARGO_PANTS),
         _ => None,
     }
 }

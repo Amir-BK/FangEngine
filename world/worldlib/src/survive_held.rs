@@ -8,7 +8,7 @@
 use fang::anim::{Pose, Skeleton};
 use fang::batch::{Batch, MAT_LAMP, MAT_LIT, MAT_PLAIN};
 use fang::color::Color;
-use fang::math::{cos, sin, Quat, Vec3, PI, TWO_PI};
+use fang::math::{atan2, cos, sin, Quat, Vec3, PI, TWO_PI};
 use survival::weapon;
 
 pub const UPPER_R: usize = 11;
@@ -18,15 +18,18 @@ const ARM_L: [usize; 3] = [7, 8, 9];
 const SPINE1: usize = 2;
 const SPINE2: usize = 3;
 const NECK: usize = 4;
+const HEAD: usize = 5;
 
 pub const PALM: f32 = 0.065; // from the wrist to the middle of the fist, model metres
 
-// Where one hand goes: the middle of its fist from the middle of the shoulders, the way the hand points, the way the elbow goes.
+// Where one hand goes: the middle of its fist from the middle of the shoulders, the way the hand points, the way the elbow goes,
+// and the way the palm faces (ZERO skips palm roll alignment).
 #[derive(Clone, Copy)]
 pub struct Reach {
     pub grip: Vec3,
     pub hand: Vec3,
     pub pole: Vec3,
+    pub palm: Vec3,
 }
 
 // Arms turned on top of the clip (Character::pose). `on` false: the clip as it is.
@@ -34,14 +37,17 @@ pub struct Reach {
 pub struct Overlay {
     pub on: bool,
     pub twist: f32,  // the chest turned about the upright, left positive; the head still looks ahead
+    pub lean: f32,   // cheek-weld head tilt toward the right shoulder when aiming long guns
     pub weight: f32, // 0: the clip, 1: the stance
+    pub rw: f32,     // per-hand blend weights (0..1)
+    pub lw: f32,
     pub right: Option<Reach>,
     pub left: Option<Reach>,
 }
 
 impl Overlay {
     pub fn none() -> Overlay {
-        Overlay { on: false, twist: 0.0, weight: 0.0, right: None, left: None }
+        Overlay { on: false, twist: 0.0, lean: 0.0, weight: 0.0, rw: 0.0, lw: 0.0, right: None, left: None }
     }
 }
 
@@ -94,8 +100,37 @@ fn point(skel: &Skeleton, pose: &mut Pose, i: usize, dir: Vec3, weight: f32) {
     pose.rot[i] = pose.rot[i].nlerp(new, weight);
 }
 
+// Bone `i` pointed along `dir` (its own +Y) and rolled so its bind-pose palm points toward `palm`, `weight` of the way.
+fn point_palm(skel: &Skeleton, pose: &mut Pose, i: usize, dir: Vec3, palm: Vec3, weight: f32) {
+    if weight <= 0.001 {
+        return;
+    }
+    let u = dir.normalized();
+    let parent = bone_frame(skel, pose, skel.parents[i] as usize).1;
+    let now = parent.mul(pose.rot[i]);
+    let along = now.rotate(Vec3::new(0.0, 1.0, 0.0));
+    let mut world_q = between(along, u).mul(now).normalized();
+    if palm.length_sq() > 0.0001 {
+        let local_palm = skel.inverse_bind(i).transform_dir(Vec3::new(0.0, -1.0, 0.0)).normalized();
+        let cur_p = world_q.rotate(local_palm);
+        let cur_proj = cur_p - u * cur_p.dot(u);
+        let want_proj = palm - u * palm.dot(u);
+        if cur_proj.length_sq() > 0.0001 && want_proj.length_sq() > 0.0001 {
+            let a = cur_proj.normalized();
+            let b = want_proj.normalized();
+            let ang = atan2(a.cross(b).dot(u), a.dot(b));
+            world_q = Quat::from_axis_angle(u, ang).mul(world_q).normalized();
+        }
+    }
+    let new = parent.conjugate().mul(world_q).normalized();
+    pose.rot[i] = pose.rot[i].nlerp(new, weight);
+}
+
 // Two bones: the elbow is put where both reach, on the side `pole` says.
 fn arm(skel: &Skeleton, pose: &mut Pose, bones: [usize; 3], middle: Vec3, to: Reach, weight: f32) {
+    if weight <= 0.001 {
+        return;
+    }
     let shoulder = bone_frame(skel, pose, bones[0]).0;
     let hand = to.hand.normalized();
     let wrist = middle + to.grip - hand * PALM;
@@ -111,7 +146,7 @@ fn arm(skel: &Skeleton, pose: &mut Pose, bones: [usize; 3], middle: Vec3, to: Re
     point(skel, pose, bones[0], elbow - shoulder, weight);
     let from = bone_frame(skel, pose, bones[1]).0;
     point(skel, pose, bones[1], shoulder + u * d - from, weight);
-    point(skel, pose, bones[2], hand, weight);
+    point_palm(skel, pose, bones[2], hand, to.palm, weight);
 }
 
 pub fn pose_arms(skel: &Skeleton, pose: &mut Pose, o: &Overlay) {
@@ -122,12 +157,17 @@ pub fn pose_arms(skel: &Skeleton, pose: &mut Pose, o: &Overlay) {
         turn(skel, pose, SPINE2, half);
         turn(skel, pose, NECK, Quat::from_axis_angle(up, -o.twist * o.weight * 0.85));
     }
+    if o.lean != 0.0 {
+        let w = o.lean * o.weight;
+        let tilt = Quat::from_axis_angle(Vec3::new(0.0, 0.0, 1.0), -w).mul(Quat::from_axis_angle(Vec3::new(1.0, 0.0, 0.0), w * 0.45));
+        turn(skel, pose, HEAD, tilt);
+    }
     let middle = (bone_frame(skel, pose, ARM_L[0]).0 + bone_frame(skel, pose, ARM_R[0]).0) * 0.5;
     if let Some(r) = o.right {
-        arm(skel, pose, ARM_R, middle, r, o.weight);
+        arm(skel, pose, ARM_R, middle, r, o.weight * o.rw);
     }
     if let Some(r) = o.left {
-        arm(skel, pose, ARM_L, middle, r, o.weight);
+        arm(skel, pose, ARM_L, middle, r, o.weight * o.lw);
     }
 }
 
@@ -137,13 +177,18 @@ pub fn pose_arms(skel: &Skeleton, pose: &mut Pose, o: &Overlay) {
 #[derive(Clone, Copy)]
 pub struct Holding {
     pub weapon: u8,
-    pub aim: Vec3,   // where it shoots or strikes, a unit vector in the model's space
+    pub aim: Vec3,    // where it shoots or strikes, a unit vector in the model's space
     pub raised: bool, // aiming, or just fired
-    pub reload: f32, // how far a reload has come, 0..1; below 0: none
-    pub swung: f32,  // seconds since the last blow
-    pub swings: u32, // blows so far: the fists take turns
-    pub shot: f32,   // seconds since the last shot
-    pub upm: f32,    // game units to a model metre
+    pub reload: f32,  // how far a reload has come, 0..1; below 0: none
+    pub swung: f32,   // seconds since the last blow
+    pub swings: u32,  // blows so far: the fists take turns
+    pub shot: f32,    // seconds since the last shot
+    pub upm: f32,     // game units to a model metre
+    pub speed: f32,   // ground speed in game units/s
+    pub sprint: bool, // sprinting
+    pub crouch: f32,  // 0..1 stealth crouch
+    pub phase: f32,   // stride cycle 0..1
+    pub time: f32,    // elapsed seconds for subtle breathing
 }
 
 #[derive(Clone, Copy)]
@@ -152,6 +197,124 @@ pub struct Stance {
     pub follow: bool, // the weapon is carried loose: the hand, as the clip swings it, turns it
     pub forward: Vec3, // else: the weapon's x and y, in the model's space
     pub up: Vec3,
+}
+
+fn lerp_vec(a: Vec3, b: Vec3, t: f32) -> Vec3 {
+    a + (b - a) * t
+}
+
+fn lerp_reach(a: Reach, b: Reach, t: f32) -> Reach {
+    let hand = lerp_vec(a.hand, b.hand, t);
+    let pole = lerp_vec(a.pole, b.pole, t);
+    let palm = lerp_vec(a.palm, b.palm, t);
+    Reach {
+        grip: lerp_vec(a.grip, b.grip, t),
+        hand: if hand.length_sq() > 0.0001 { hand.normalized() } else { b.hand },
+        pole: if pole.length_sq() > 0.0001 { pole.normalized() } else { b.pole },
+        palm: if palm.length_sq() > 0.0001 { palm.normalized() } else { Vec3::ZERO },
+    }
+}
+
+// Smoothly interpolates stances between frames so aiming, sprinting, reloading and carrying transition organically.
+#[derive(Clone, Copy)]
+pub struct StanceBlend {
+    init: bool,
+    cur: Stance,
+}
+
+impl StanceBlend {
+    pub fn new() -> StanceBlend {
+        StanceBlend {
+            init: false,
+            cur: Stance { arms: Overlay::none(), follow: true, forward: Vec3::new(0.0, 0.0, 1.0), up: Vec3::new(0.0, 1.0, 0.0) },
+        }
+    }
+
+    pub fn reset(&mut self) {
+        self.init = false;
+        self.cur = Stance { arms: Overlay::none(), follow: true, forward: Vec3::new(0.0, 0.0, 1.0), up: Vec3::new(0.0, 1.0, 0.0) };
+    }
+
+    pub fn step(&mut self, target: Stance, dt: f32, snap: bool) -> Stance {
+        if !self.init || snap {
+            self.init = true;
+            self.cur = target;
+            return self.cur;
+        }
+        let k = (14.0 * dt).max(0.0).min(1.0);
+        let kf = (18.0 * dt).max(0.0).min(1.0);
+        if target.follow != self.cur.follow {
+            self.cur.forward = target.forward;
+            self.cur.up = target.up;
+            self.cur.follow = target.follow;
+        } else {
+            let f = lerp_vec(self.cur.forward, target.forward, kf);
+            self.cur.forward = if f.length_sq() > 0.0001 { f.normalized() } else { target.forward };
+            let u = lerp_vec(self.cur.up, target.up, kf);
+            self.cur.up = if u.length_sq() > 0.0001 { u.normalized() } else { target.up };
+        }
+        let tw = if target.arms.on { target.arms.weight } else { 0.0 };
+        self.cur.arms.weight += (tw - self.cur.arms.weight) * k;
+        if target.arms.on {
+            if !self.cur.arms.on {
+                self.cur.arms.twist = target.arms.twist;
+                self.cur.arms.lean = target.arms.lean;
+                self.cur.arms.right = target.arms.right;
+                self.cur.arms.left = target.arms.left;
+                self.cur.arms.rw = 0.0;
+                self.cur.arms.lw = 0.0;
+                self.cur.arms.on = true;
+            } else {
+                self.cur.arms.twist += (target.arms.twist - self.cur.arms.twist) * k;
+                self.cur.arms.lean += (target.arms.lean - self.cur.arms.lean) * k;
+            }
+            match (self.cur.arms.right, target.arms.right) {
+                (Some(a), Some(b)) => {
+                    self.cur.arms.right = Some(lerp_reach(a, b, k));
+                    self.cur.arms.rw += (b_w(target.arms.rw) - self.cur.arms.rw) * k;
+                }
+                (None, Some(b)) => {
+                    self.cur.arms.right = Some(b);
+                    self.cur.arms.rw = k * b_w(target.arms.rw);
+                }
+                (Some(a), None) => {
+                    self.cur.arms.rw += (0.0 - self.cur.arms.rw) * k;
+                    self.cur.arms.right = if self.cur.arms.rw < 0.02 { None } else { Some(a) };
+                }
+                (None, None) => {
+                    self.cur.arms.rw = 0.0;
+                }
+            }
+            match (self.cur.arms.left, target.arms.left) {
+                (Some(a), Some(b)) => {
+                    self.cur.arms.left = Some(lerp_reach(a, b, k));
+                    self.cur.arms.lw += (b_w(target.arms.lw) - self.cur.arms.lw) * k;
+                }
+                (None, Some(b)) => {
+                    self.cur.arms.left = Some(b);
+                    self.cur.arms.lw = k * b_w(target.arms.lw);
+                }
+                (Some(a), None) => {
+                    self.cur.arms.lw += (0.0 - self.cur.arms.lw) * k;
+                    self.cur.arms.left = if self.cur.arms.lw < 0.02 { None } else { Some(a) };
+                }
+                (None, None) => {
+                    self.cur.arms.lw = 0.0;
+                }
+            }
+        } else {
+            self.cur.arms.twist += (0.0 - self.cur.arms.twist) * k;
+            self.cur.arms.lean += (0.0 - self.cur.arms.lean) * k;
+            if self.cur.arms.weight < 0.01 {
+                self.cur.arms = Overlay::none();
+            }
+        }
+        self.cur
+    }
+}
+
+fn b_w(w: f32) -> f32 {
+    if w <= 0.0 { 0.0 } else if w >= 1.0 { 1.0 } else { w }
 }
 
 // `v` without its part along the unit vector `n`, unit length.
@@ -184,42 +347,119 @@ fn along(k: &[f32; 4], v: &[Vec3; 4], t: f32) -> Vec3 {
     let mut out = v[0];
     for i in 0..3 {
         if t >= k[i] {
-            let s = ((t - k[i]) / (k[i + 1] - k[i])).min(1.0);
-            out = v[i] + (v[i + 1] - v[i]) * s;
+            let s = ((t - k[i]) / (k[i + 1] - k[i])).max(0.0).min(1.0);
+            let e = s * s * (3.0 - 2.0 * s);
+            out = v[i] + (v[i + 1] - v[i]) * e;
         }
     }
     out
 }
 
 fn reach(f: &Frame, grip: Vec3, hand: Vec3, out: f32) -> Option<Reach> {
-    Some(Reach { grip: grip, hand: hand, pole: f.at(out, -1.0, -0.25) })
+    Some(Reach { grip: grip, hand: hand, pole: f.at(out, -1.0, -0.25), palm: Vec3::ZERO })
+}
+
+fn reach_palm(f: &Frame, grip: Vec3, hand: Vec3, out: f32, palm: Vec3) -> Option<Reach> {
+    let p = if palm.length_sq() > 0.0001 { palm.normalized() } else { Vec3::ZERO };
+    Some(Reach { grip: grip, hand: hand, pole: f.at(out, -1.0, -0.25), palm: p })
+}
+
+fn fore_len(w: u8, upm: f32) -> f32 {
+    let d = match w {
+        weapon::SHOTGUN => 11.2,
+        weapon::RIFLE => 9.5,
+        weapon::MOSIN => 12.5,
+        weapon::GARAND => 12.0,
+        weapon::WINCHESTER => 10.5,
+        _ => 9.5,
+    };
+    d / upm
 }
 
 // Both hands on a long gun: `grip` the right hand's, the left one `fore` along it.
-fn two_hands(f: &Frame, grip: Vec3, forward: Vec3, up: Vec3, fore: f32, lift: f32, twist: f32) -> Stance {
+fn two_hands(f: &Frame, grip: Vec3, forward: Vec3, up: Vec3, fore: f32, lift: f32, twist: f32, lean: f32) -> Stance {
     let side = forward.cross(up).normalized();
     let left = grip + forward * fore + up * lift;
-    let arms = Overlay { on: true, twist: twist, weight: 1.0, right: reach(f, grip, forward, 0.7), left: reach(f, left, (forward * 0.35 + side * 0.9 + up * 0.25).normalized(), -0.6) };
+    let r_palm = -side;
+    let l_palm = (up * 0.85 + side * 0.45).normalized();
+    let arms = Overlay {
+        on: true,
+        twist: twist,
+        lean: lean,
+        weight: 1.0,
+        rw: 1.0,
+        lw: 1.0,
+        right: reach_palm(f, grip, forward, 0.72, r_palm),
+        left: reach_palm(f, left, (forward * 0.35 + side * 0.85 + up * 0.28).normalized(), -0.55, l_palm),
+    };
     Stance { arms: arms, follow: false, forward: forward, up: up }
+}
+
+fn sway(h: Holding, scale: f32) -> (f32, f32, f32, f32) {
+    let breath_y = 0.005 * sin(h.time * 2.1);
+    let breath_x = 0.0025 * cos(h.time * 1.05);
+    let move_k = (h.speed / 185.0).max(0.0).min(1.3);
+    let bob_x = 0.011 * move_k * sin(h.phase * TWO_PI);
+    let bob_y = 0.012 * move_k * cos(h.phase * TWO_PI * 2.0);
+    let sx = (breath_x + bob_x) * scale;
+    let sy = (breath_y + bob_y) * scale;
+    let syaw = 0.025 * move_k * sin(h.phase * TWO_PI) * scale;
+    let spitch = 0.020 * move_k * cos(h.phase * TWO_PI * 2.0) * scale;
+    (sx, sy, syaw, spitch)
 }
 
 fn gun_stance(h: Holding, flat: &Frame) -> Stance {
     let y = Vec3::new(0.0, 1.0, 0.0);
     let long = h.weapon == weapon::SHOTGUN || h.weapon == weapon::RIFLE || weapon::classic(h.weapon);
-    let fore = (if h.weapon == weapon::SHOTGUN { 11.0 } else { 8.0 }) / h.upm;
+    let fore = fore_len(h.weapon, h.upm);
     if h.reload >= 0.0 {
-        let forward = flat.at(-0.45, 0.4, 0.75).normalized();
+        let t = h.reload.max(0.0).min(1.0);
+        let forward = flat.at(-0.46, 0.34, 0.82).normalized();
         let up = across(y, forward);
-        let grip = flat.at(0.12, -0.2, 0.26);
-        // the other hand goes back and forth with the rounds
-        let work = 0.05 * sin(h.reload * TWO_PI * 3.0);
+        let side = forward.cross(up).normalized();
+        let grip = flat.at(0.14, -0.21 + 0.03 * h.crouch, 0.22);
         let left = if weapon::classic(h.weapon) {
-            let load = loading(h.weapon, h.reload);
-            grip + (forward * load.x + up * load.y + forward.cross(up) * load.z) * (1.0 / h.upm)
+            let load = loading(h.weapon, t);
+            grip + (forward * load.x + up * load.y + side * load.z) * (1.0 / h.upm)
+        } else if h.weapon == weapon::SHOTGUN {
+            // shell-by-shell motion from hip pouch up into underside loading gate (3 shells) then back to pump fore-end
+            if t < 0.85 {
+                let s = (t / 0.85) * 3.0;
+                let f = s - s.floor();
+                let lift = sin(f * PI);
+                grip + forward * (0.09 + 0.04 * lift) - up * (0.14 - 0.13 * lift) - side * (0.07 * (1.0 - lift))
+            } else {
+                let u = (t - 0.85) / 0.15;
+                let a = grip + forward * 0.09 - up * 0.02;
+                let b = grip + forward * fore - up * (0.4 / h.upm);
+                lerp_vec(a, b, u)
+            }
+        } else if long {
+            // staged 4-phase magazine swap: magwell -> hip pouch -> insert fresh mag -> back to fore-end
+            let mag = grip + forward * 0.11 - up * 0.05;
+            let pouch = grip + forward * 0.03 - up * 0.21 - side * 0.08;
+            let fore_pt = grip + forward * fore - up * (0.4 / h.upm);
+            let k: [f32; 4] = [0.0, 0.32, 0.68, 1.0];
+            let v: [Vec3; 4] = [mag, pouch, mag, fore_pt];
+            along(&k, &v, t)
         } else {
-            grip + forward * (if long { 0.16 } else { 0.03 }) - up * (0.08 + work)
+            // pistol magazine swap from left hip into grip
+            let mag = grip - up * 0.06 - side * 0.02;
+            let pouch = grip - up * 0.22 - side * 0.10;
+            let k: [f32; 4] = [0.0, 0.35, 0.72, 1.0];
+            let v: [Vec3; 4] = [mag, pouch, mag, grip - up * 0.025 - side * 0.03];
+            along(&k, &v, t)
         };
-        let arms = Overlay { on: true, twist: -0.15, weight: 1.0, right: reach(flat, grip, forward, 0.7), left: reach(flat, left, (forward + flat.right * 0.7).normalized(), -0.6) };
+        let arms = Overlay {
+            on: true,
+            twist: -0.22,
+            lean: 0.04,
+            weight: 1.0,
+            rw: 1.0,
+            lw: 1.0,
+            right: reach_palm(flat, grip, forward, 0.7, -side),
+            left: reach_palm(flat, left, (forward * 0.6 + side * 0.75 + up * 0.2).normalized(), -0.6, (up * 0.6 + side * 0.8).normalized()),
+        };
         return Stance { arms: arms, follow: false, forward: forward, up: up };
     }
     if h.raised {
@@ -227,35 +467,113 @@ fn gun_stance(h: Holding, flat: &Frame) -> Stance {
         let r = across(flat.right, f);
         let u = r.cross(f).normalized();
         let kick = (1.0 - h.shot / 0.12).max(0.0);
+        let (sx, sy, _syaw, _spitch) = sway(h, 0.15);
         if long {
             let forward = (f + u * (0.09 * kick)).normalized();
-            let grip = r * 0.26 - u * 0.01 + f * (0.22 - 0.05 * kick);
-            let mut pose = two_hands(flat, grip, forward, across(u, forward), fore, -0.9 / h.upm, -0.55);
+            // Buttstock tucked cleanly into the right shoulder pocket.
+            let grip = r * (0.165 + sx) - u * (0.035 - sy) + f * (0.265 - 0.045 * kick);
+            let mut pose = two_hands(flat, grip, forward, across(u, forward), fore, -0.5 / h.upm, -0.44, 0.14);
             let move_by = hand_motion(h, forward, pose.up);
-            pose.arms.right = reach(flat, grip + move_by, forward, 0.7);
+            let side = forward.cross(pose.up).normalized();
+            pose.arms.right = reach_palm(flat, grip + move_by, forward, 0.72, -side);
             return pose;
         }
-        let forward = (f + u * (0.25 * kick)).normalized();
-        let grip = r * 0.20 + u * 0.06 + f * (0.42 - 0.06 * kick);
-        let cup = grip - u * 0.03 - r * 0.035;
-        let arms = Overlay { on: true, twist: -0.15, weight: 1.0, right: reach(flat, grip, forward, 0.6), left: reach(flat, cup, (forward + r * 0.55).normalized(), -0.6) };
+        let forward = (f + u * (0.22 * kick)).normalized();
+        let grip = r * (0.10 + sx) + u * (0.02 + sy) + f * (0.40 - 0.05 * kick);
+        let cup = grip - u * 0.025 - r * 0.032 - f * 0.015;
+        let arms = Overlay {
+            on: true,
+            twist: -0.18,
+            lean: 0.0,
+            weight: 1.0,
+            rw: 1.0,
+            lw: 1.0,
+            right: reach_palm(flat, grip, forward, 0.62, -r),
+            left: reach_palm(flat, cup, (forward + r * 0.55).normalized(), -0.62, r),
+        };
         return Stance { arms: arms, follow: false, forward: forward, up: across(u, forward) };
     }
     if long {
-        // carried in the right hand at the side, muzzle forward, out and down (across the body it would be hidden from behind)
-        let forward = flat.at(0.34, -0.36, 0.87).normalized();
-        let arms = Overlay { on: true, twist: 0.0, weight: 1.0, right: reach(flat, flat.at(0.29, -0.44, 0.06), forward, 0.8), left: None };
-        return Stance { arms: arms, follow: false, forward: forward, up: across(y, forward) };
+        let (sx, sy, syaw, spitch) = sway(h, 1.0);
+        if h.sprint {
+            // Two-handed diagonal port arms across the chest while sprinting.
+            let forward = flat.at(-0.76 + syaw * 0.5, 0.28 + spitch, 0.59).normalized();
+            let up = across(y, forward);
+            let grip = flat.at(0.16 + sx, -0.22 + sy, 0.17);
+            return two_hands(flat, grip, forward, up, fore, -0.4 / h.upm, -0.18, 0.0);
+        }
+        // Two-handed low-ready patrol carry: right hand on grip/wrist, left hand cradling fore-end.
+        let forward = flat.at(-0.62 + syaw, -0.16 + spitch, 0.76).normalized();
+        let up = across(y, forward);
+        let grip = flat.at(0.16 + sx, -0.21 + 0.04 * h.crouch + sy, 0.14 + 0.04 * h.crouch);
+        return two_hands(flat, grip, forward, up, fore, -0.4 / h.upm, -0.22, 0.0);
     }
-    Stance { arms: Overlay::none(), follow: true, forward: flat.front, up: y }
+    // Pistol un-aimed carry: purposeful right-hand low-ready, left arm relaxed with clip.
+    let (sx, sy, syaw, spitch) = sway(h, 0.75);
+    let forward = flat.at(-0.08 + syaw, -0.42 + spitch, 0.90).normalized();
+    let up = across(y, forward);
+    let grip = flat.at(0.18 + sx, -0.24 + 0.03 * h.crouch + sy, 0.22);
+    let arms = Overlay {
+        on: true,
+        twist: -0.06,
+        lean: 0.0,
+        weight: 1.0,
+        rw: 1.0,
+        lw: 0.0,
+        right: reach_palm(flat, grip, forward, 0.65, -flat.right),
+        left: None,
+    };
+    Stance { arms: arms, follow: false, forward: forward, up: up }
 }
 
 fn melee_stance(h: Holding, f: &Frame) -> Stance {
     let y = Vec3::new(0.0, 1.0, 0.0);
-    let idle = Stance { arms: Overlay::none(), follow: true, forward: f.front, up: y };
     let t = h.swung / swing_time(h.weapon);
     if t >= 1.0 {
-        return idle;
+        if h.weapon == weapon::FISTS {
+            return Stance { arms: Overlay::none(), follow: true, forward: f.front, up: y };
+        }
+        let (sx, sy, syaw, spitch) = sway(h, 0.9);
+        if h.weapon == weapon::BAT {
+            // Two-handed ready carry for the bat (raised near right shoulder walking/idle, diagonal lower when sprinting).
+            if h.sprint {
+                let forward = f.at(-0.55 + syaw, 0.35 + spitch, 0.76).normalized();
+                let up = across(y, forward);
+                let grip = f.at(0.14 + sx, -0.20 + sy, 0.19);
+                return two_hands(f, grip, forward, up, 0.11, 0.0, -0.18, 0.0);
+            }
+            let forward = f.at(0.28 + syaw, 0.88 + spitch * 0.5, 0.38).normalized();
+            let up = across(f.front, forward);
+            let grip = f.at(0.18 + sx, -0.10 + sy, 0.20);
+            let left = grip + forward * 0.085;
+            let side = forward.cross(up).normalized();
+            let arms = Overlay {
+                on: true,
+                twist: -0.14,
+                lean: 0.0,
+                weight: 1.0,
+                rw: 1.0,
+                lw: 1.0,
+                right: reach_palm(f, grip, across(f.front, forward), 0.72, -side),
+                left: reach_palm(f, left, across(f.front, forward), -0.58, side),
+            };
+            return Stance { arms: arms, follow: false, forward: forward, up: up };
+        }
+        // Hatchet or knife: purposeful right-hand ready hold at the right hip, clear of the leg.
+        let forward = f.at(0.18 + syaw, if h.weapon == weapon::HATCHET { -0.05 } else { -0.18 } + spitch, 0.96).normalized();
+        let up = across(y, forward);
+        let grip = f.at(0.22 + sx, -0.26 + sy, 0.18);
+        let arms = Overlay {
+            on: true,
+            twist: -0.05,
+            lean: 0.0,
+            weight: 1.0,
+            rw: 1.0,
+            lw: 0.0,
+            right: reach_palm(f, grip, forward, 0.72, -f.right),
+            left: None,
+        };
+        return Stance { arms: arms, follow: false, forward: forward, up: up };
     }
     let weight = if t < 0.65 { 1.0 } else { 1.0 - (t - 0.65) / 0.35 };
     let k: [f32; 4] = [0.0, 0.3, 0.65, 1.0];
@@ -269,7 +587,7 @@ fn melee_stance(h: Holding, f: &Frame) -> Stance {
         let b = reach(f, guard, f.at(0.2 * side, 0.8, 0.5).normalized(), -0.6 * side);
         let right = if side > 0.0 { a } else { b };
         let left = if side > 0.0 { b } else { a };
-        let arms = Overlay { on: true, twist: -0.3 * side, weight: weight, right: right, left: left };
+        let arms = Overlay { on: true, twist: -0.3 * side, lean: 0.0, weight: weight, rw: 1.0, lw: 1.0, right: right, left: left };
         return Stance { arms: arms, follow: true, forward: f.front, up: y };
     }
     let (grips, dirs, twist) = if h.weapon == weapon::BAT {
@@ -293,16 +611,19 @@ fn melee_stance(h: Holding, f: &Frame) -> Stance {
     let mut bend = twist[0];
     for i in 0..3 {
         if t >= k[i] {
-            bend = twist[i] + (twist[i + 1] - twist[i]) * ((t - k[i]) / (k[i + 1] - k[i])).min(1.0);
+            let s = ((t - k[i]) / (k[i + 1] - k[i])).max(0.0).min(1.0);
+            let e = s * s * (3.0 - 2.0 * s);
+            bend = twist[i] + (twist[i + 1] - twist[i]) * e;
         }
     }
     let hand = across(f.at(0.0, -0.2, 1.0), forward);
     let left = if h.weapon == weapon::BAT {
-        reach(f, grip - forward * 0.07, hand, -0.6)
+        reach(f, grip + forward * 0.085, hand, -0.6)
     } else {
         None
     };
-    let arms = Overlay { on: true, twist: bend, weight: weight, right: reach(f, grip, hand, 0.7), left: left };
+    let lw = if left.is_some() { 1.0 } else { 0.0 };
+    let arms = Overlay { on: true, twist: bend, lean: 0.0, weight: weight, rw: 1.0, lw: lw, right: reach(f, grip, hand, 0.7), left: left };
     Stance { arms: arms, follow: false, forward: forward, up: across(y, forward) }
 }
 

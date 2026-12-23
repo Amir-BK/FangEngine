@@ -58,6 +58,7 @@ fn commands(game: &Game, look: bool) -> Vec<String> {
         out.push("FIGHT  onslaught".to_string());
     }
     out.push("BUILD  place THING   remove KIND   what   undo   save FILE   edits   edit (or F2)   help edit".to_string());
+    out.push("LOOK   outfit [top|color|pants|pack|hat|hair|haircolor|skin|random|reset]   pack NAME   hat NAME".to_string());
     out.push("OTHER  help (what each does)   settings   crash or crash later (end the game, for tests)".to_string());
     out
 }
@@ -318,9 +319,55 @@ impl Console {
                 self.want_menu = true;
                 return true;
             }
+            "outfit" => {
+                self.outfit_cmd(arg, arg2, game);
+            }
+            "pack" => {
+                if arg.is_empty() {
+                    self.say("pack: none, daypack, field, hiking, tactical");
+                } else {
+                    self.outfit_cmd("pack", arg, game);
+                }
+            }
+            "hat" => {
+                if arg.is_empty() {
+                    self.say("hat: none, cap, beanie, boonie");
+                } else {
+                    self.outfit_cmd("hat", arg, game);
+                }
+            }
             _ => self.say(&format!("no command {} (type help)", words[0])),
         }
         false
+    }
+
+    fn outfit_cmd(&mut self, arg: &str, arg2: &str, game: &mut Game) {
+        if arg.is_empty() {
+            self.say(&game.ch.outfit.summary());
+            self.say("outfit top|color|pants|pack|hat|hair|haircolor|skin VALUE  |  outfit random  |  outfit reset");
+            return;
+        }
+        let k = arg.to_ascii_lowercase();
+        if k == "random" {
+            let seed = (game.seconds * 1000.0) as u32 ^ (game.ch.x as u32) ^ (game.ch.outfit.top as u32).wrapping_mul(31).wrapping_add(game.ch.outfit.pack as u32).wrapping_add(1);
+            let o = worldlib::people::Outfit::random(seed);
+            game.ch.set_outfit(o);
+            self.say(&format!("outfit: {}", game.ch.outfit.summary()));
+            return;
+        }
+        if k == "reset" {
+            game.ch.set_outfit(worldlib::people::Outfit::default());
+            self.say(&format!("outfit: {}", game.ch.outfit.summary()));
+            return;
+        }
+        let mut o = game.ch.outfit;
+        match o.set_part(&k, arg2) {
+            Ok(msg) => {
+                game.ch.set_outfit(o);
+                self.say(&msg);
+            }
+            Err(e) => self.say(&e),
+        }
     }
 
     fn spawn_car(&mut self, arg: &str, arg2: &str, game: &mut Game) -> bool {

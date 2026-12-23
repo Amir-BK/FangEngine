@@ -199,7 +199,15 @@ pub fn room_things(house: u32, pieces: &Vec<Piece>, floor: usize, room: usize, k
             POWER | NUCLEAR => if roll < 25 { item::BATTERIES } else if roll < 42 { item::TAPE } else { item::SCRAP },
             LAB => if roll < 14 { item::MEDKIT } else if roll < 44 { item::BANDAGE } else { item::SOAP },
             PRISON => if roll < 8 { item::KNIFE } else if roll < 35 { item::CLOTH } else { item::BEANS },
-            BASE => if roll < 4 { item::MOSIN } else if roll < 31 { item::AMMO_308 } else { item::MRE },
+            BASE => if roll < 4 {
+                item::MOSIN
+            } else if roll < 10 {
+                if roll < 7 { item::TACTICAL_PACK } else { item::BOONIE }
+            } else if roll < 31 {
+                item::AMMO_308
+            } else {
+                item::MRE
+            },
             WATCH | crate::sites::CONTROL => if roll < 28 { item::BATTERIES } else { item::WATER },
             crate::sites::HANGAR => if roll < 24 { item::TAPE } else if roll < 38 { item::BATTERIES } else { item::SCRAP },
             _ => return,
@@ -254,6 +262,17 @@ pub fn room_things(house: u32, pieces: &Vec<Piece>, floor: usize, room: usize, k
                 3 => item::WINCHESTER,
                 _ => item::RIFLE,
             };
+        } else if out[i].stack.item == item::DAYPACK {
+            if mix(seed, 900 + i as u32) % 4 == 0 {
+                out[i].stack.item = item::FIELD_PACK;
+            }
+        } else if out[i].stack.item == item::JACKET {
+            let v = mix(seed, 950 + i as u32) % 3;
+            if v == 1 {
+                out[i].stack.item = item::HOODIE;
+            } else if v == 2 {
+                out[i].stack.item = item::VEST;
+            }
         }
         if out[i].at != loot::NOWHERE {
             out[i].at = own[out[i].at];
@@ -263,7 +282,7 @@ pub fn room_things(house: u32, pieces: &Vec<Piece>, floor: usize, room: usize, k
 
 // The word for an item in a prompt.
 fn word(id: item::ItemId) -> &'static str {
-    const SHORT: [&str; item::COUNT] = ["beans", "soup", "ration bar", "chips", "chocolate", "crackers", "apple", "peanut butter", "soda", "cereal", "MRE", "water", "bandages", "medkit", "bat", "knife", "hatchet", "pistol", "shotgun", "rifle", "rounds", "shells", "rifle rounds", "wood", "nails", "cloth", "scrap", "clothes", "Mosin-Nagant", "M1 Garand", "Winchester", "bread loaf", "cheese wedge", "pear", "strawberry jam", "wild berries", "field mushrooms", "twine", "duct tape", "batteries", "soap"];
+    const SHORT: [&str; item::COUNT] = ["beans", "soup", "ration bar", "chips", "chocolate", "crackers", "apple", "peanut butter", "soda", "cereal", "MRE", "water", "bandages", "medkit", "bat", "knife", "hatchet", "pistol", "shotgun", "rifle", "rounds", "shells", "rifle rounds", "wood", "nails", "cloth", "scrap", "clothes", "Mosin-Nagant", "M1 Garand", "Winchester", "bread loaf", "cheese wedge", "pear", "strawberry jam", "wild berries", "field mushrooms", "twine", "duct tape", "batteries", "soap", "daypack", "field pack", "hiking pack", "tactical pack", "cap", "beanie", "boonie hat", "jacket", "hoodie", "vest", "cargo pants"];
     if (id as usize) < SHORT.len() {
         SHORT[id as usize]
     } else {
@@ -391,6 +410,23 @@ pub fn shape(out: &mut Batch, x: f64, y: f64, z: f64, turn: f32, id: item::ItemI
         let col = if id == item::CLOTH { Color::rgb(186, 178, 160) } else { Color::rgb(108, 98, 84) };
         slab(out, x, y, z, turn, 0.0, 11.0, 9.0, 1.6, col);
         slab(out, x, y, z + 1.6, turn + 0.7, 1.0, 7.0, 6.0, 1.4, col);
+    } else if id == item::DAYPACK || id == item::FIELD_PACK || id == item::HIKING_PACK || id == item::TACTICAL_PACK {
+        let col = if id == item::DAYPACK { Color::rgb(122, 86, 62) } else if id == item::FIELD_PACK { Color::rgb(98, 106, 72) } else if id == item::HIKING_PACK { Color::rgb(48, 96, 128) } else { Color::rgb(74, 78, 62) };
+        let h = if id == item::HIKING_PACK { 14.0 } else { 10.0 };
+        slab(out, x, y, z, turn, 0.0, 13.0, 9.0, h, col);
+        slab(out, x, y, z + h, turn, 0.0, 9.0, 4.0, 2.0, dark);
+        slab(out, x, y, z + 3.0, turn, 5.5, 4.0, 7.0, 4.0, Color::rgb(72, 54, 40));
+    } else if id == item::CAP || id == item::BEANIE || id == item::BOONIE {
+        let col = if id == item::CAP { Color::rgb(48, 108, 96) } else if id == item::BEANIE { Color::rgb(126, 64, 52) } else { Color::rgb(112, 106, 76) };
+        prism(out, x, y, z, if id == item::BOONIE { 8.0 } else { 5.0 }, 1.2, 8, true, col);
+        prism(out, x, y, z + 1.2, 4.8, 3.6, 8, true, col);
+        if id == item::CAP {
+            slab(out, x, y, z + 0.6, turn, 5.0, 5.0, 7.0, 0.9, dark);
+        }
+    } else if id == item::JACKET || id == item::HOODIE || id == item::VEST || id == item::CARGO_PANTS {
+        let col = if id == item::JACKET { Color::rgb(38, 128, 112) } else if id == item::HOODIE { Color::rgb(156, 72, 48) } else if id == item::VEST { Color::rgb(82, 98, 62) } else { Color::rgb(82, 90, 62) };
+        slab(out, x, y, z, turn, 0.0, 14.0, 11.0, 2.2, col);
+        slab(out, x, y, z + 2.2, turn + 0.2, 0.5, 10.0, 8.0, 1.8, col);
     } else {
         slab(out, x, y, z, turn, 0.0, 9.0, 5.0, 2.0, steel);
         slab(out, x, y, z + 2.0, turn + 0.9, 0.0, 7.0, 3.0, 1.6, dark);
