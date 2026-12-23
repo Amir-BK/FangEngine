@@ -437,7 +437,7 @@ biplane stands on the apron: walk up, press `F` to board, and fly.
   wind and footsteps, with weather the rain, the gale and a thunder after each strike, and in survival shots, blows, doors, hands and the zombies' voices, synthesised from the text files in `sounds/`, each heard from where it is ([docs/design/audio.md](docs/design/audio.md)).
 - **The console** (worldvk's window, with or without the look; `world/worldvk/src/console.rs`): F1 or the key left of 1 opens a line for
   commands: `tp town` (`tp town 2`: the second nearest), `tp airfield` (beside the plane, which comes along), `tp car` (beside the nearest parked car), `tp spawn`, `tp X Y`, `tp back`,
-  `towns`, `where`, `time 21:30`, `help`. Escape closes it. `FANG_CMD="tp town; time 21:00"` runs commands at the start, also offscreen.
+  `towns`, `where`, `time 21:30`, `help`. Opening it lists every command there is in this mode (in survival also what `give` takes). Escape closes it. `FANG_CMD="tp town; time 21:00"` runs commands at the start, also offscreen.
   Streets have raised kerbs, pavements, worn asphalt, manholes, stop lines and crossings (`world/worldlib/src/street.rs`); rocks are cut
   stone; the player is a dressed person and every zombie an individual (`world/worldlib/src/people.rs`).
   After the scene it darkens corners (ambient occlusion), lets the sun glow and tones the greens down (`FANG_VK_AO=0`,
