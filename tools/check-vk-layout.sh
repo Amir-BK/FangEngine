@@ -89,6 +89,10 @@ head -1 "$T/out.txt"
   echo '    use fangvk::mesh::{TreeInstance, TREE_INSTANCE_BYTES};'
   echo '    total += 1; if size_of::<TreeInstance>() != 12 || TREE_INSTANCE_BYTES != 12 || align_of::<TreeInstance>() != 2 { println!("size of TreeInstance: {} (gpu.rs assumes 12)", size_of::<TreeInstance>()); bad += 1; }'
   echo '    total += 2; if offset_of!(TreeInstance, pos) != 0 || offset_of!(TreeInstance, tint) != 8 { println!("offsets in TreeInstance differ from the attribute offsets 0, 8 of gpu.rs"); bad += 1; }'
+  # and that of the branching trees (shaders/grove.vert): attributes at offsets 0, 16, 32 and 36
+  echo '    use fangvk::mesh::{GroveInstance, GROVE_INSTANCE_BYTES};'
+  echo '    total += 1; if size_of::<GroveInstance>() != 40 || GROVE_INSTANCE_BYTES != 40 || align_of::<GroveInstance>() != 4 { println!("size of GroveInstance: {} (look.rs assumes 40)", size_of::<GroveInstance>()); bad += 1; }'
+  echo '    total += 4; if offset_of!(GroveInstance, foot) != 0 || offset_of!(GroveInstance, form) != 16 || offset_of!(GroveInstance, leaf) != 32 || offset_of!(GroveInstance, bark) != 36 { println!("offsets in GroveInstance differ from the attribute offsets 0, 16, 32, 36 of look.rs"); bad += 1; }'
   echo '    if bad != 0 { println!("{} of {} layout checks failed", bad, total); std::process::exit(1); }'
   echo '    println!("layout: all {} checks passed ({} structs)", total, '"$(echo "$structs" | wc -w)"');'
   echo '}'

@@ -15,6 +15,7 @@ pub mod doors;
 pub mod drivetrain;
 pub mod editfile;
 pub mod editor;
+pub mod eztree;
 pub mod farforest;
 pub mod farhouses;
 pub mod farmap;
@@ -25,6 +26,7 @@ pub mod furniture;
 pub mod game;
 pub mod gfx;
 pub mod groundcover;
+pub mod grove; // the tall branching trees (Pal::forest)
 pub mod housewalk;
 pub mod interior;
 pub mod nightlights;

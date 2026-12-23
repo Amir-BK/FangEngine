@@ -31,6 +31,8 @@ use crate::mesh::{HordeInstance, TreeInstance, Vertex, INSTANCE_BYTES, TREE_INST
 use crate::spv;
 use crate::sys::*;
 
+mod grove; // branching trees in great number (FANG_VK_FOREST=1)
+pub use grove::GroveDraw;
 mod look; // the richer look: shadows, materials, clouds (FANG_VK_LOOK=1)
 pub use look::{DAY_FLOATS, DAY_HEAD, DAY_LAMPS}; // the block of the time of day (Gpu::look_day)
 mod post; // what the look does to the finished scene (ambient occlusion, glow, grade) and its overlay
@@ -67,6 +69,7 @@ const BOUND_ROADS: u32 = 5; // the same for the distant road strips (slot 2), wh
 const BLEND_SRC_ALPHA: u32 = 6; // VkBlendFactor
 const BLEND_ONE_MINUS_SRC_ALPHA: u32 = 7;
 const BOUND_PLANTS: u32 = 6; // the look's plant pipeline (look.rs draw_plants); it has no twin without the look
+const BOUND_GROVE: u32 = 8; // the look's branching trees (grove.rs); no twin without the look
 const BOUND_PEOPLE: u32 = 7; // the look's dressed crowd (look.rs people_draw); no twin without the look either
 
 // What the scene looks like: the light, the fog and the sky. Colours are 8-bit, as everywhere in Fang.
@@ -292,6 +295,7 @@ pub struct Gpu {
     far_drawn: bool, // draw_far has been called in this frame
     textures: Vec<TextureSlot>,
     tex_free: Vec<usize>,
+    grove: grove::GroveBuffer, // the frame's records of the branching trees
     horde_buf: u64,
     horde_mem: u64,
     horde_ptr: *mut u8,
@@ -519,6 +523,7 @@ impl Gpu {
             far_drawn: false,
             textures: Vec::new(),
             tex_free: Vec::new(),
+            grove: grove::GroveBuffer::off(),
             horde_buf: 0,
             horde_mem: 0,
             horde_ptr: std::ptr::null_mut(),
@@ -3197,6 +3202,7 @@ impl Gpu {
         }
         self.dyn_cursor = 0;
         self.horde_inst_used = 0;
+        self.grove.used = 0;
         // (with the look on, the first draw binds its own pipeline and set)
         self.bound_pipe = if self.look.on { u32::MAX } else { BOUND_WORLD };
         self.dynamic_overflow = false;
@@ -4210,6 +4216,7 @@ impl Drop for Gpu {
             self.free_pending();
             self.destroy_post();
             self.destroy_look();
+            self.destroy_grove();
             self.destroy_sprites();
             self.compute.destroy();
             let blocks: Vec<Block> = std::mem::take(&mut self.blocks);

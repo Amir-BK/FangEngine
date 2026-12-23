@@ -8,6 +8,7 @@ use worldgen::edits;
 use worldgen::terrain::Ctx;
 
 use crate::chunk::{self, surf};
+use crate::grove::Grove;
 use crate::obstacle::{Obstacle, KIND_BOX, KIND_ROCK, KIND_TRUNK};
 use crate::parkedcars::parked_cars;
 use crate::scatter;
@@ -109,7 +110,7 @@ pub fn info(w: &mut World, cx: i32, cy: i32) -> Info {
     let ctx = Ctx::new(&seed, &mut w.cache, cx, cy);
     let mut empty: Vec<(i32, i32)> = Vec::new();
     let mut unused: Vec<Obstacle> = Vec::new();
-    scatter::add_scatter(&mut Batch::new(), &ctx, &w.pal, &ch.hn, &mut unused, cx, cy, true, &mut empty);
+    scatter::add_scatter(&mut Batch::new(), &ctx, &w.pal, &ch.hn, &mut unused, cx, cy, true, &mut empty, &mut Grove::empty());
     for i in 0..empty.len() {
         if let Some((x, y, _h)) = scatter::bush_spot(&ctx, &ch.hn, &ch.obs, &ch.keep, empty[i].0, empty[i].1, ox, oy, ch.forest) {
             let g = ground(x, y);
