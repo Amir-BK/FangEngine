@@ -851,6 +851,87 @@ fn console(t: &mut Tally) {
     t.check(bad.len() == 0 && p.said.len() > 40, &format!("the HUD's font has every character of {} answers: '{}'", p.said.len(), bad));
 }
 
+// Builds what is stale or missing, one piece of work a step: how many chunks were built, the time of all and of the longest step.
+fn rebuild(w: &mut World) -> (usize, f64, f64) {
+    let was: Vec<u32> = w.slots.iter().map(|s| s.made).collect();
+    let (mut all, mut worst) = (0.0, 0.0f64);
+    let mut n = 0;
+    while n < 1000 {
+        let start = std::time::Instant::now();
+        w.prefetch_house(CCX, CCY);
+        let built = w.build_next(CCX, CCY);
+        let ms = start.elapsed().as_secs_f64() * 1000.0;
+        if !built {
+            break;
+        }
+        all += ms;
+        worst = worst.max(ms);
+        n += 1;
+    }
+    let chunks = (0..was.len()).filter(|i| w.slots[*i].made != was[*i]).count();
+    (chunks, all, worst)
+}
+
+// `editcheck times`: one furniture edit in the start town with rooms, and a look that meets what is in them.
+pub fn times() {
+    let mut p = match play() {
+        Some(v) => v,
+        None => return,
+    };
+    let s = p.s;
+    let (x, y) = free(&mut p, "plant", 0).unwrap_or((s.lcx, s.lcy));
+    let z = p.floor_z(0);
+    let (eye, at) = ([x + 40.0, y, z + 50.0], [x, y, z]);
+    let timed = |p: &mut Play, line: &str, eye: [f64; 3], at: [f64; 3]| {
+        let start = std::time::Instant::now();
+        let said = p.say(line, eye, at);
+        (start.elapsed().as_secs_f64() * 1000.0, said)
+    };
+    let list = p.pieces();
+    // a piece of the seed seen from before it
+    let mut seen = (eye, at);
+    for q in list.iter() {
+        if q.kind == NIGHTSTAND {
+            let (e, a) = front(&s, q);
+            if p.say("what", e, a).starts_with("nightstand at ") {
+                seen = (e, a);
+                break;
+            }
+        }
+    }
+    p.g.editor.forget();
+    let first = timed(&mut p, "what", seen.0, seen.1).0;
+    let mut kept = 0.0;
+    for _n in 0..20 {
+        kept += timed(&mut p, "what", seen.0, seen.1).0 / 20.0;
+    }
+    println!("a look in a room ({} pieces in the house): the first {:.2} ms, then {:.2} ms", list.len(), first, kept);
+    let line = format!("place plant {} {}", tenth(x), tenth(y));
+    for (what, line, view) in [("place by look", "place plant", (eye, at)), ("remove by look", "remove", seen), ("place typed", line.as_str(), (eye, at)), ("undo", "undo", (eye, at))] {
+        let (mut command, mut build, mut frame, mut chunks) = (0.0f64, 0.0f64, 0.0f64, 0);
+        let mut said = String::new();
+        for _n in 0..10 {
+            if what == "undo" {
+                timed(&mut p, "place plant", eye, at);
+                rebuild(&mut p.g.world);
+            }
+            let (ms, answer) = timed(&mut p, line, view.0, view.1);
+            let r = rebuild(&mut p.g.world);
+            command += ms / 10.0;
+            build += r.1 / 10.0;
+            frame = frame.max(ms + r.2);
+            chunks = chunks.max(r.0);
+            said = answer;
+            if what != "undo" {
+                timed(&mut p, "undo", eye, at);
+                rebuild(&mut p.g.world);
+            }
+        }
+        println!("one furniture edit, {} ({}):", what, said);
+        println!("    command {:.2} ms, {} chunk built again in {:.2} ms, command and its longest build in one frame at most {:.2} ms", command, chunks, build, frame);
+    }
+}
+
 pub fn run(t: &mut Tally) {
     changes(t);
     console(t);

@@ -68,6 +68,7 @@ fn main() {
     if args.len() == 1 && args[0] == "times" {
         kept::times();
         placed::times();
+        inroom::times();
         return;
     }
     if args.len() != 0 {
