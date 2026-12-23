@@ -515,8 +515,10 @@ stand along the streets of the towns, grid and organic. Walk up to one, press `F
 - **Controls:** `F` near a car gets in (the plane keeps `F` when it is nearer); up/down or `W`/`S`
   drive and brake, then reverse; left/right or `A`/`D` steer; Space is the handbrake; the mouse looks
   around; `F` gets out once slower than 9 km/h. Top speed is 65 km/h.
-- **Not there:** damage, fuel, the other vehicles of the original, and police cars at the kerb (the
-  original parks them only at its police lots). Zombies can still reach a driver, and the driven car
+- **Police cars** stand at the kerb before the police stations, one or two to each, wherever there are public
+  buildings (survival, or `FANG_CIVIC=1`). They reach 90 km/h and pull away harder; they steer and brake as
+  the others do.
+- **Not there:** damage, fuel and the other vehicles of the original. Zombies can still reach a driver, and the driven car
   does them no harm. Cars are kept and drawn within 7 chunks (210 m) of the camera.
 
 ### Survival

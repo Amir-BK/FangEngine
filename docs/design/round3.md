@@ -57,7 +57,7 @@ wheels where they were. With the look off nothing of it is used; `carmodel.rs` i
 - **Six shapes** (sedan, hatchback, estate, pickup, van, police) and **old cars** (about one in seven: dull paint, rust, a dented door,
   a broken head lamp or a bare wheel). Both come from draws `parkedcars.rs` already made (`carbody::variant`): a sedan of the rules may
   look like a hatchback or estate and a pickup like a van. Where cars stand, their paint and the number of draws are as before. A
-  police car is never parked (the rules only make sedans and pickups); only `put_driven` with style 2 shows one.
+  police car is parked only before a police station (`parkedcars::station_candidates`, in a world with public buildings); an edit file cannot place one.
 - **Glass** is one layer that covers three of the four samples (`gl_SampleMask` in look.frag), so the inside shows through faintly in
   any draw order with no blending; at one or two samples a pixel the windows are opaque. A broad and a thin stripe of glare are
   painted across the windscreen and the rear window.

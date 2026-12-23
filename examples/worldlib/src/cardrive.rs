@@ -25,6 +25,16 @@ pub const STEER_IN: f64 = 2.5;
 pub const STEER_OUT: f64 = 5.0;
 pub const HIGH_SPEED_GRIP: f64 = 0.45;
 
+// What one car has more of than another. The brakes, the steering and the grip at a given speed are the same for all.
+#[derive(Clone, Copy)]
+pub struct Tune {
+    pub accel: f64,
+    pub top: f64,
+}
+
+pub const CIVIL: Tune = Tune { accel: ACCEL, top: MAX_SPEED }; // the original's
+pub const POLICE: Tune = Tune { accel: 560.0, top: 830.0 }; // about 90 km/h
+
 pub const HALF_LENGTH: f64 = 90.0;
 pub const HALF_WIDTH: f64 = 45.0;
 pub const KMH_PER_SPEED: f64 = 0.108; // a unit is 3 cm: units a second to km/h
@@ -63,8 +73,13 @@ fn sign(v: f64) -> f64 {
     }
 }
 
-// One step of the car with nothing in its way (stepCar up to its collision test). `throttle` and `steer` are -1 to 1.
+// One step of the original's car with nothing in its way (stepCar up to its collision test). `throttle` and `steer` are -1 to 1.
 pub fn step_free(car: &CarState, throttle: f64, steer: f64, dt: f64) -> CarState {
+    step_tuned(car, &CIVIL, throttle, steer, dt)
+}
+
+// The same for a car with another engine.
+pub fn step_tuned(car: &CarState, tune: &Tune, throttle: f64, steer: f64, dt: f64) -> CarState {
     let t = throttle.min(1.0).max(-1.0);
     let st = steer.min(1.0).max(-1.0);
     let mut speed = car.speed;
@@ -75,9 +90,9 @@ pub fn step_free(car: &CarState, throttle: f64, steer: f64, dt: f64) -> CarState
                 speed = 0.0;
             }
         } else {
-            speed += ACCEL * t * dt;
+            speed += tune.accel * t * dt;
         }
-        speed = speed.min(MAX_SPEED.max(car.speed - COAST * dt));
+        speed = speed.min(tune.top.max(car.speed - COAST * dt));
     } else if t < 0.0 {
         if speed > 0.0 {
             speed -= BRAKE * (-t) * dt;
@@ -214,8 +229,8 @@ pub fn blocked(car: &CarState, world: &World, plane: Option<&Flight>, scratch: &
 }
 
 // stepCar: the free step, and where that runs into something the car stops dead where it was (the wheel keeps turning).
-pub fn step_car(car: &CarState, throttle: f64, steer: f64, dt: f64, world: &World, plane: Option<&Flight>, scratch: &mut Vec<Obstacle>) -> CarState {
-    let next = step_free(car, throttle, steer, dt);
+pub fn step_car(car: &CarState, tune: &Tune, throttle: f64, steer: f64, dt: f64, world: &World, plane: Option<&Flight>, scratch: &mut Vec<Obstacle>) -> CarState {
+    let next = step_tuned(car, tune, throttle, steer, dt);
     if blocked(&next, world, plane, scratch) {
         return CarState { x: car.x, y: car.y, angle: car.angle, speed: 0.0, steer: next.steer };
     }
@@ -223,7 +238,7 @@ pub fn step_car(car: &CarState, throttle: f64, steer: f64, dt: f64, world: &Worl
 }
 
 // One frame of the driver's controls: the handbrake (not in the original) shuts the throttle and brakes as hard as the foot brake.
-pub fn drive(car: &CarState, throttle: f64, steer: f64, handbrake: bool, dt: f32, world: &World, plane: Option<&Flight>, scratch: &mut Vec<Obstacle>) -> CarState {
+pub fn drive(car: &CarState, tune: &Tune, throttle: f64, steer: f64, handbrake: bool, dt: f32, world: &World, plane: Option<&Flight>, scratch: &mut Vec<Obstacle>) -> CarState {
     let n = ((dt / SUBSTEP) as i32 + 1).max(1).min(8);
     let h = (dt as f64) / (n as f64);
     let mut c = *car;
@@ -237,7 +252,7 @@ pub fn drive(car: &CarState, throttle: f64, steer: f64, handbrake: bool, dt: f32
                 c.speed = (c.speed + BRAKE * h).min(0.0);
             }
         }
-        c = step_car(&c, t, steer, h, world, plane, scratch);
+        c = step_car(&c, tune, t, steer, h, world, plane, scratch);
     }
     c
 }

@@ -17,15 +17,15 @@ use worldgen::edits::Place;
 use worldgen::terrain::Ctx;
 
 use crate::carbody;
-use crate::cardrive::{self, car_obstacle, ground_pose, hits_circle, hits_obstacle, world_point, CarState, HALF_LENGTH, HALF_WIDTH};
-use crate::carmodel::{bone_rest, car_mesh, BONES, PAINTS, PICKUP, ROOF_TOP, STYLES, WHEEL_R, WHEEL_X, WHEEL_Y};
+use crate::cardrive::{self, car_obstacle, ground_pose, hits_circle, hits_obstacle, world_point, CarState, Tune, HALF_LENGTH, HALF_WIDTH};
+use crate::carmodel::{bone_rest, car_mesh, BONES, PAINTS, PICKUP, POLICE, ROOF_TOP, STYLES, WHEEL_R, WHEEL_X, WHEEL_Y};
 use crate::character::BODY_RADIUS;
 use crate::chunk::WATER_Y;
 use crate::drivetrain::{self, Drivetrain, Rules};
 use crate::editfile;
 use crate::flight::Flight;
 use crate::obstacle::{Obstacle, KIND_CAR};
-use crate::parkedcars::{parked_cars, placed_car, placed_numbers, Parked, MAX_PER_CHUNK};
+use crate::parkedcars::{parked_cars, placed_car, placed_numbers, Parked, MAX_PER_CHUNK, STATION_N};
 use crate::world::World;
 
 pub const CAR_RADIUS: i32 = 7; // cars are kept and drawn this many chunks around the camera (less when the view is smaller)
@@ -90,6 +90,11 @@ struct LeftCar {
 // The engine and gears of a style of car.
 fn rules_of(style: u8) -> &'static Rules {
     if style == PICKUP { &drivetrain::PICKUP } else { &drivetrain::CAR }
+}
+
+// How fast a style of car goes.
+pub fn tune_of(style: u8) -> &'static Tune {
+    if style == POLICE { &cardrive::POLICE } else { &cardrive::CIVIL }
 }
 
 // The car the player is in.
@@ -248,7 +253,8 @@ impl Cars {
         if world.edits_stamp != self.edits_seen {
             let mut kept = 0;
             for i in 0..self.taken.len() {
-                if self.taken[i].n < MAX_PER_CHUNK as i32 || still_placed(world, &self.taken[i]) {
+                let n = self.taken[i].n;
+                if n < MAX_PER_CHUNK as i32 || n >= STATION_N || still_placed(world, &self.taken[i]) {
                     self.taken[kept] = self.taken[i];
                     kept += 1;
                 }
@@ -678,12 +684,13 @@ impl Cars {
         }
         world.stream((d.state.x / 1000.0).floor() as i32, (d.state.y / 1000.0).floor() as i32, 1, 0);
         let before = d.state;
-        d.state = cardrive::drive(&before, throttle, steer, input.fire(), dt, world, plane, &mut self.scratch);
+        let tune = tune_of(d.style);
+        d.state = cardrive::drive(&before, tune, throttle, steer, input.fire(), dt, world, plane, &mut self.scratch);
         d.state.angle = wrap64(d.state.angle);
         d.braking = cardrive::braking(&before, throttle, input.fire());
         // the handbrake is a brake to the engine too, whichever way the car goes
         let pedal = if input.fire() { -(before.speed.max(-1.0).min(1.0)) } else { throttle };
-        d.train.step(rules_of(d.style), d.state.speed as f32, cardrive::MAX_SPEED as f32, pedal as f32, steer as f32, dt);
+        d.train.step(rules_of(d.style), d.state.speed as f32, tune.top as f32, pedal as f32, steer as f32, dt);
         // the wheels turn with the distance covered along the car's heading
         let h = world_point(&d.state, 1.0, 0.0);
         let along = (d.state.x - before.x) * (h.0 - d.state.x) + (d.state.y - before.y) * (h.1 - d.state.y);

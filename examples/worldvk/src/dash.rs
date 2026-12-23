@@ -11,7 +11,8 @@ use fang::math::{atan2, cos, sin, Vec3, PI};
 use fangvk::gpu::Gpu;
 use flightlib::helicopter::{HeliState, MIN_FLY_RPM, NOMINAL_RPM, VNE_KMH};
 use flightlib::model::stall_ias_kmh;
-use worldlib::cardrive::{KMH_PER_SPEED, MAX_SPEED};
+use worldlib::cardrive::KMH_PER_SPEED;
+use worldlib::cars::tune_of;
 use worldlib::flight::{Flight, AUTO_OFF};
 use worldlib::game::Game;
 
@@ -27,7 +28,7 @@ const SKY: Color = Color { r: 66, g: 128, b: 200 };
 const EARTH: Color = Color { r: 128, g: 90, b: 52 };
 const FACE_COVER: f32 = 0.66;
 
-const KMH_TOP: f32 = 70.0; // the car's dial (it reaches MAX_SPEED * KMH_PER_SPEED, about 65)
+const KMH_TOP: f32 = 70.0; // the car's dial (it reaches about 65), but a faster car's goes on to the ten above its top speed
 const IDLE_RPM: f32 = 800.0;
 const AIR_TOP: f32 = 320.0; // the airspeed dial, km/h
 const LEVEL_TOP: f32 = 240.0; // about the model's greatest speed in level flight (flightcheck's check d): the green arc ends here
@@ -113,7 +114,7 @@ impl Dash {
         if game.driving() {
             if let Some(c) = &game.cars {
                 if let Some(d) = &c.driven {
-                    self.car(gpu, d.state.speed as f32, u);
+                    self.car(gpu, d.state.speed as f32, (tune_of(d.style).top * KMH_PER_SPEED) as f32, u);
                     return true;
                 }
             }
@@ -121,16 +122,18 @@ impl Dash {
         false
     }
 
-    fn car(&self, gpu: &mut Gpu, speed: f32, u: f32) {
+    // `fastest` is the car's top speed, km/h.
+    fn car(&self, gpu: &mut Gpu, speed: f32, fastest: f32, u: f32) {
         let foot = gpu.height() as f32 - 46.0 * u;
         // the speedometer
         let r = 86.0 * u;
         let (cx, cy) = (24.0 * u + r, foot - r);
         let kmh = speed.abs() * (KMH_PER_SPEED as f32);
-        let top = KMH_TOP.max((MAX_SPEED * KMH_PER_SPEED) as f32);
+        let tens = (KMH_TOP.max(fastest) / 10.0).ceil() as i32;
+        let top = (tens * 10) as f32;
         face(gpu, cx, cy, r);
-        ticks(gpu, cx, cy, r, u, 14, 2, -135.0, 135.0, WHITE);
-        for i in 0..8 {
+        ticks(gpu, cx, cy, r, u, tens * 2, 2, -135.0, 135.0, WHITE);
+        for i in 0..(tens + 1) {
             let v = (i * 10) as f32;
             let p = polar(cx, cy, r * 0.63, -135.0 + 270.0 * v / top);
             text(gpu, p.0, p.1, 11.0 * u, GREY, &format!("{}", i * 10));
