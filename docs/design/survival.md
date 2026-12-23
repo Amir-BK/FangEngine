@@ -151,7 +151,7 @@ Not in wave 0: senses (the walkers just know where the player is), searching cup
   capture and quit logic, no daylight clock label in survival. `screen.rs`: `set_size`, the F prompt, survival's keys line left to survhud, `keys` is public.
 - To join: `// JOIN(fight)` in `survhud_draw.rs` (the cross-hair's spread). The night's objective line is joined.
 - Checks: `bash tools/check-survhud.sh` drives the windows with scripted mouse and keys and reads the program's log (`FANG_SURVHUD_LOG=1`). `FANG_SURVHUD_DEMO=found,search,low,die,carry` makes states a script cannot reach quickly (a searched container, a search under way).
-- Not done or doubtful: the Linux X window moves the pointer only while the right button is held (it has no capture); no scripted run walks to a real cupboard and searches it (the window checks use the made container).
+- Not done or doubtful: the Linux X window moves the pointer only while the right button is held (it has no capture); the window checks use a made container; only bodies are searched.
 
 ## As built: needs and bag
 
@@ -216,8 +216,8 @@ joined zombies and weapons. The sizes stay the original's halves.
 ## As built: joined
 
 - **In a car or plane** (`Player::in_reach`): while it stands or crawls (a car under 100 units a second, 11 km/h; a plane that could be left, or is wrecked) zombies get at the player through it, from 18 units farther off. Moving, nothing bites. The dead neither drive, fly nor get in.
-- **The scripted life** (`survivalcheck/src/life.rs`, part of `tools/check-survival.sh`, which `check-all.sh` runs): with keys and buttons it picks up the things at the start, searches cupboards until it has supplies, is hungry and thirsty by 17:00, eats and drinks,
-  fires a shot that draws a walker, lives through night 1, stands still through night 2, dies, starts again. The same text from rustc, Rattle and Rattle `-O3`. Three things are not played: it is put in front of each cupboard (the walk into a house is loot's check), the pistol comes from `give`, and night 2 is brought on by `night`.
+- **The scripted life** (`survivalcheck/src/life.rs`, part of `tools/check-survival.sh`, which `check-all.sh` runs): with keys and buttons it picks up the things at the start, takes food and drink off the furniture until it has supplies, is hungry and thirsty by 17:00, eats and drinks,
+  fires a shot that draws a walker, lives through night 1, stands still through night 2, dies, starts again. The same text from rustc, Rattle and Rattle `-O3`. Three things are not played: it is put before each thing (the walk into a house is loot's check), the pistol comes from `give`, and night 2 is brought on by `night`.
 - **To play on Windows:** `tools\survive.cmd`.
 - **Not there yet:** fuel and damage of cars, saving.
 
