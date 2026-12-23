@@ -2,7 +2,7 @@
 # Renders the sounds of sounds/*.patch without a sound device: WAV files, a picture of each and measurements as text, in build/hear/.
 #   bash tools/hear.sh                                 every preset of every patch in what suits it, and a pass-by in stereo
 #   bash tools/hear.sh play motor pickup drive         one of them; also  alone=STEP  and  KNOB=VALUE ...
-#   bash tools/hear.sh show motor | blocks | check | speed motor car | compare build/hear/A.wav build/hear/B.wav
+#   bash tools/hear.sh show motor | blocks | check | speed motor car | speed rain open rain=1 storm=1 | compare build/hear/A.wav build/hear/B.wav
 #   bash tools/hear.sh look FILE.wav                   a stereo recording of the world (FANG_VK_SOUND_WAV): loudness, sides, holes, clicks
 #   --no-build first: use build/hear-rustc as it is.   --rattle first: also build with the Rattle compiler (dev and -O3), play
 #   everything with all three and require the same samples and text. Nothing is played aloud.

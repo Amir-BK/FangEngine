@@ -76,6 +76,7 @@ porch or a tree gives no shelter; there is no fog spell, as the original has non
   away: each thunder begins within 20 ms of when it is due and stands 9 to 13 dB over the second before (250 to 500 Hz). A thunder made late or taken out of the log makes the run fail.
 - **Loudness** was set by numbers: full rain a little under the footsteps, a storm 6 dB over that, a near thunder about as loud as a pistol. **Nobody has listened to it yet.** The first knobs to turn: `level` in each patch, `carry` for far thunder,
   `sharp` for how much the wind whistles, `drum` for the roof of a car.
-- **Cost** (`hear.sh speed`): rain 0.1 %, wind 0.2 %, a thunder 0.2 % of a core for each voice. Rain and wind are two voices each, one on each side, so a storm with three thunders takes about 1.2 %, on the sound's own thread; without weather nothing.
+- **Cost** (`hear.sh speed`, with rain, wind and crack at their full: `speed rain open rain=1 storm=1`): 0.2 % of a core for each voice of rain, wind or thunder, the same as the breeze; one of the runs on a machine under
+  load showed up to 0.4 %. Rain and wind are two voices each, one on each side, so a storm with three thunders takes about 1.4 %, on the sound's own thread. Without weather nothing.
 
 Not done: rain sounds the same on a road, on grass and on water; the engine and the tyres of a car are not muffled in it, as before; a porch or a tree gives no shelter for the ear either.
