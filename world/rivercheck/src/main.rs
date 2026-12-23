@@ -1809,7 +1809,8 @@ fn bridges(name: &str) {
 
 // Places to look at: the lakes nearest to the start, and river pieces of each class.
 fn places(name: &str) {
-    let seed = island_seed(name);
+    let mut seed = island_seed(name);
+    seed.grown = true; // as the game has the towns
     let net = IsleRivers::build(&seed, false, true);
     let mut l: Vec<(i64, usize)> = (0..net.lakes.len()).map(|q| ((net.lakes[q].x * net.lakes[q].x + net.lakes[q].y * net.lakes[q].y).sqrt() as i64, q)).collect();
     l.sort();
