@@ -13,7 +13,6 @@
 //   runs where the camera looks, as before) and dy tilts it up and down; free-fly, dx and dy look around (yaw, pitch) and the wheel changes
 //   the speed of flight. Sensitivity is `mouse_sens` radians per pixel of the frame; moving the mouse up looks up.
 //   O starts the onslaught mode (onslaught.rs: zombie hordes, an automatic weapon, many instanced figures); O again ends it.
-//   T switches between grid towns and organic towns (worldgen::organic), in place; the HUD says ORGANIC while they are on.
 //   G puts the figure and the camera on the apron of the nearest airfield (worldgen::airfield; FANG_AIRFIELD=0 in the binaries turns airfields off).
 //   FANG_RELIEF=1 in the binaries puts mountains in the world (worldgen::relief; off by default, and then nothing changes).
 //   Buildings, trunks and rocks stop the figure and the zombies, which slide along them (collide.rs; FANG_COLLIDE=0 turns it off).
@@ -159,7 +158,6 @@ pub struct Game {
     fly_mul: f64,        // the wheel's factor on the free-fly speed (1 until the wheel moves)
     snap: bool, // put the boom camera straight behind the figure (first frame, mode switch, new seed)
     prev_restart: bool,
-    prev_organic: bool,
     prev_gear: bool,
     prev_board: bool,
     prev_camera: bool,
@@ -224,7 +222,6 @@ impl Game {
             fly_mul: 1.0,
             snap: true,
             prev_restart: false,
-            prev_organic: false,
             prev_gear: false,
             prev_board: false,
             prev_camera: false,
@@ -622,9 +619,19 @@ impl Game {
         }
     }
 
-    // Starts with organic towns on (FANG_ORGANIC=1 in the binaries): the current seed begun again, as at the start.
-    pub fn start_organic(&mut self) {
-        self.world.organic = true;
+    // For a session recorded while towns were a choice, right after `new`: the grid towns it began with.
+    pub fn start_grid_towns(&mut self) {
+        self.world.set_organic(false);
+        self.begin_again();
+    }
+
+    // And for one that chose the organic towns of that time, smaller than today's: where it did.
+    pub fn start_small_towns(&mut self) {
+        self.world.set_small_towns();
+        self.begin_again();
+    }
+
+    fn begin_again(&mut self) {
         let idx = self.world.seed_idx;
         begin_seed(&mut self.world, &mut self.cam, &mut self.ch, &mut self.boom, idx);
         self.snap = true;
@@ -1165,15 +1172,6 @@ impl Game {
             }
         }
         self.auto_start();
-        // T: organic towns on / off, in place (the figure and the camera stay where they are; the ground around them is made at once)
-        if input.organic() && !self.prev_organic && !survival {
-            let on = !self.world.organic;
-            self.abandon_car();
-            self.world.set_organic(on);
-            self.world.stream((self.ch.x / 1000.0).floor() as i32, (self.ch.y / 1000.0).floor() as i32, 1, 0);
-            self.world.stream((self.cam.x / 1000.0).floor() as i32, (self.cam.y / 1000.0).floor() as i32, 1, 0);
-        }
-        self.prev_organic = input.organic();
         if input.gear() && !self.prev_gear && !survival {
             self.press_gear();
         }
@@ -1464,8 +1462,9 @@ impl Game {
         // streaming: the chunk ring around the camera (one new chunk per frame)
         let mut ccx = (self.cam.x / 1000.0).floor() as i32;
         let mut ccy = (self.cam.y / 1000.0).floor() as i32;
-        self.world.prefetch_lakes(ccx, ccy);
-        self.world.prefetch_organic(ccx, ccy);
+        if !self.world.prefetch_lakes(ccx, ccy) {
+            self.world.prefetch_organic(ccx, ccy);
+        }
         self.world.prefetch_house(ccx, ccy);
         if self.host_streams {
             self.world.stream(ccx, ccy, 1, 0);
@@ -1686,10 +1685,7 @@ impl Game {
         x3 = push_label(out, x3 + 6 * s, 52 * s, s, "LOADED");
         x3 = push_value(out, x3, 52 * s, s, world.live as i32);
         x3 = push_label(out, x3 + 6 * s, 52 * s, s, "VIEW");
-        x3 = push_value(out, x3, 52 * s, s, world.radius);
-        if world.organic {
-            push_label(out, x3, 52 * s, s, "ORGANIC");
-        }
+        push_value(out, x3, 52 * s, s, world.radius);
         let mut x4 = push_label(out, 8 * s, 64 * s, s, "TRIS");
         x4 = push_value(out, x4, 64 * s, s, tris);
         x4 = push_label(out, x4 + 6 * s, 64 * s, s, "SPEED");

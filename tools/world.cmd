@@ -3,7 +3,7 @@ rem Opens the full FangWorld sandbox in a window on Windows, on the real GPU, wi
 rem the richer look, clouds, cars, walk-in houses, mountains, far terrain, distant trees/houses/roads, and bird flocks.
 rem Runs build\worldvk.exe, which tools/build-vk-win.sh builds (in the WSL distro).
 rem Click in the window to capture the mouse, Esc lets it go (Esc again ends the program).
-rem Controls: WASD move, Shift walk / Space sprint, C free-fly, F board car or An-2, G airfield, O onslaught, T organic towns, F1 console.
+rem Controls: WASD move, Shift walk / Space sprint, C free-fly, F board car or An-2, G airfield, O onslaught, F1 console.
 rem Extra NAME=value pairs go to worldvk (fangvk/README.md lists them); quote each one, for instance:
 rem   tools\world.cmd "FANG_VK_SIZE=1920x1080" "FANG_TIME=17:30"
 rem F8 reports what is wrong (tools/survive.cmd says more); "FANG_REPORT=0" and "FANG_VK_SOUND=0" turn reports and sound off.

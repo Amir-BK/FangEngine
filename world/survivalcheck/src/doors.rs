@@ -285,10 +285,11 @@ fn check_bash(c: &mut Check, g: &mut Game, spec: &HouseSpec) {
     let row = (spec.lcy / 1000.0).floor() as i32;
     g.teleport(home.0 + 5700.0, home.1, 0.0);
     quiet(g, 0, 420);
-    let far = match g.world.get(slot, row) {
+    // (its chunk: a house at a curved street may have its middle in the next one)
+    let far = (0..9).any(|k| match g.world.get(slot + k % 3 - 1, row + k / 3 - 1) {
         Some(i) => g.world.slots[i].open.is_empty() && g.world.slots[i].ajar == 1,
         None => false,
-    };
+    });
     c.line(far, "from afar the closed house shows it gone");
     g.teleport(home.0, home.1, 0.0);
     quiet(g, 0, 420);

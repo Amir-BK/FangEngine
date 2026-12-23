@@ -744,6 +744,7 @@ fn walker(t: &mut Tally, x: f64, y: f64, turn: f64) {
     let line = line_of(1, x, y, turn, " door right");
     let p = placing(&line);
     let mut g = Game::with_options(6, true, true, false);
+    g.start_grid_towns();
     g.enable_houses();
     let e = match editfile::parse(&format!("world dead-signal grid\n{}", line)) {
         Ok(e) => e,

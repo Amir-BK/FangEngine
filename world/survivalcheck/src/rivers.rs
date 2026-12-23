@@ -1,5 +1,5 @@
 // rivers - plays the rolling land (FANG_RIVERS=1): over a bridge on foot, its railing, wading and leaving a lake, cars at the water, some seconds of
-// survival beside it, and the switch off again. Places are those of the first seed (rivercheck bridges, rivercheck places).
+// survival beside it, and the switch off again. Places are those of the first seed (rivercheck bridges dead-signal+organic, rivercheck places).
 
 use worldlib::cardrive::{blocked, drive, ground_pose, CarState};
 use worldlib::chunk::WATER_Y;
@@ -8,7 +8,7 @@ use worldlib::obstacle::Obstacle;
 
 use crate::harness::{frame, input, new_game, Check, DT};
 
-const BRIDGES: [[f64; 4]; 3] = [[-6899.0, -51840.0, 1.0, 0.0], [27840.0, -36032.0, 0.0, 1.0], [-7020.0, -72960.0, 1.0, 0.0]]; // x, y, along
+const BRIDGES: [[f64; 4]; 3] = [[-126720.0, -35827.0, 0.0, 1.0], [111360.0, -138946.0, 0.0, 1.0], [113724.0, -145920.0, 1.0, 0.0]]; // x, y, along
 const LAKE: [f64; 2] = [19000.0, 8000.0];
 
 fn go(g: &mut Game, x: f64, y: f64) {

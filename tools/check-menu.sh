@@ -24,13 +24,13 @@ fail() { echo "FAIL  $1"; rc=1; }
 RIGHT=2; LEFT=1; DOWN=8; TAB=33554432; ENTER=64; ESC=32768
 
 # Case 1: Launcher UI navigation, change mode/resolution/volume, toggle VSync in Graphics tab, launch game
-# Play tab rows: 0 Mode, 1 Resolution, 2 Display, 3 Volume, 4 Look, 5 Organic, 6 TimePreset, 7 Launch, 8 Quit
+# Play tab rows: 0 Mode, 1 Resolution, 2 Display, 3 Volume, 4 Look, 5 TimePreset, 6 Launch, 7 Quit
 # Mode starts Survival -> 3x RIGHT -> Sandbox
 # Resolution starts 1280x720 -> 1x RIGHT -> 1600x900
 # Volume starts 80 -> 2x LEFT -> 70
 # TAB -> Graphics tab: 0 Res, 1 Display, 2 VSync -> 2x DOWN, 1x RIGHT -> VSync OFF
-# TAB -> Audio tab, TAB -> Play tab, 7x DOWN -> Launch, ENTER
-SCRIPT1="[[2,0],[1,$RIGHT],[1,0],[1,$RIGHT],[1,0],[1,$RIGHT],[1,0],[1,$DOWN],[1,0],[1,$RIGHT],[1,0],[1,$DOWN],[1,0],[1,$DOWN],[1,0],[1,$LEFT],[1,0],[1,$LEFT],[1,0],[1,$TAB],[1,0],[1,$DOWN],[1,0],[1,$DOWN],[1,0],[1,$RIGHT],[1,0],[1,$TAB],[1,0],[1,$TAB],[1,0],[1,$DOWN],[1,0],[1,$DOWN],[1,0],[1,$DOWN],[1,0],[1,$DOWN],[1,0],[1,$DOWN],[1,0],[1,$DOWN],[1,0],[1,$DOWN],[1,0],[1,$ENTER],[2,0]]"
+# TAB -> Audio tab, TAB -> Play tab, 6x DOWN -> Launch, ENTER
+SCRIPT1="[[2,0],[1,$RIGHT],[1,0],[1,$RIGHT],[1,0],[1,$RIGHT],[1,0],[1,$DOWN],[1,0],[1,$RIGHT],[1,0],[1,$DOWN],[1,0],[1,$DOWN],[1,0],[1,$LEFT],[1,0],[1,$LEFT],[1,0],[1,$TAB],[1,0],[1,$DOWN],[1,0],[1,$DOWN],[1,0],[1,$RIGHT],[1,0],[1,$TAB],[1,0],[1,$TAB],[1,0],[1,$DOWN],[1,0],[1,$DOWN],[1,0],[1,$DOWN],[1,0],[1,$DOWN],[1,0],[1,$DOWN],[1,0],[1,$DOWN],[1,0],[1,$ENTER],[2,0]]"
 FANG_VK_HEADLESS=1 FANG_MENU_LOG=1 FANG_SETTINGS="$SET" FANG_VK_SCRIPT="$SCRIPT1" FANG_VK_FRAMES=60 FANG_VK_CAPTURE="$D/launcher.ppm" \
   timeout 60 "$BIN" --launcher > "$D/case1.log" 2>&1
 c1=$?

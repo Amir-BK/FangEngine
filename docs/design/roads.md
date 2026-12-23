@@ -3,9 +3,9 @@
 One network of roads for the survival island: it joins every town, the airfields that are left, and every site (nuclear station, laboratory, prison,
 base, memorial, water tower), bends round lakes and hills, bridges rivers, and has five kinds of surface.
 
-**The switch** is `FANG_ROADS=1` (`World::set_roads`, `Seed::roads`); with it the island has its rivers, organic towns and public buildings too.
+**The switch** is `FANG_ROADS=1` (`World::set_roads`, `Seed::roads`); with it the island has its rivers and public buildings too.
 `survive.cmd`, `survive.sh`, `play.cmd`, `play.sh` and `web/main.mjs` set it, not the program, so old tapes and reports play on the old roads. `FANG_ROADS=0` given to a
-script turns it off, and so does `FANG_RIVERS=0`. The endless world of the other modes keeps the lattice.
+script turns it off, and so does `FANG_RIVERS=0`. The endless world of the other modes keeps the lattice's country roads.
 `Seed::laid()` is what code asks: roads, rivers, relief and an island. Without it nothing changes, to the bit (`check-frames.sh`).
 
 ## Why one network
@@ -16,9 +16,10 @@ the streets inside the towns and left all of that between them.
 
 ## The towns
 
-With the switch every town is organic, and as large as the lattice's town of its class (`Seed::grown`, `roads::circle`). The original's circle holds a quarter of the
+Every town is organic, here and in the endless world (since 2026-12-23), and as large as the lattice's town of its class (`Seed::grown`, `roads::circle`). The original's circle holds a quarter of the
 houses (a town 31 for 125, a village 11 for 60, a hamlet 5 for 23), and houses are Survival's loot; now it is about 110, 50 and 13. `roadcheck houses SEED` counts them.
 A large town's plan takes some 12 ms, so all plans are made with the roads, while the world loads (`Cache::ready_isle`).
+The endless world makes them as the player goes, in counted steps of some 2.5 ms (`OrganicCache::step`), at most one a frame for the ground nearby and one for the distant view; the open map takes three: the same plan as made at once, to the bit.
 
 ## The order
 
