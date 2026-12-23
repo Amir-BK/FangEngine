@@ -73,7 +73,7 @@ wheels where they were. With the look off nothing of it is used; `carmodel.rs` i
   small changes (the glare stripes, headrests, the wing over the arch). The shader now writes `gl_SampleMask`, which can cost the early
   depth test: offscreen at 1440p the wait for the GPU with and without that write was 2.83 and 2.76 ms (medians of three runs).
 - **Not done:** no damage from crashes, no driver in the seat, no head lamp light on the road (the night slice's), and no suspension.
-  `docs/look-drive.png` still shows the old cars.
+  (`docs/look-drive.jpg` replaced the old picture later.)
 
 ## 3. Streets and ground (branch `look-streets`)
 

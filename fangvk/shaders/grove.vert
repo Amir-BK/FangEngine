@@ -9,11 +9,11 @@
 // tree that is to have all of them whole has a keep of 4/3.)
 layout(location = 0) in vec3 in_pos;
 layout(location = 1) in vec4 in_normal4; // the fourth: the material
-layout(location = 2) in vec4 in_color;   // bark: a factor (200/255 is one); leaves: the corner's offset, and the factor in the fourth
+layout(location = 2) in vec4 in_color;   // bark: a factor a channel (200/255 is one), and the radius; leaves: the corner's offset, and the factor in the fourth
 layout(location = 3) in vec4 in_foot;    // xyz: the foot (renderer units), w: the height
 layout(location = 4) in vec4 in_form;    // cos and sin of the turn, the spread (a factor on x and z), the share of the blades to keep
-layout(location = 5) in vec4 in_leaf;    // the crown's colour, and in the fourth a factor on the size of all blades (a tree between two shapes)
-layout(location = 6) in vec4 in_bark;
+layout(location = 5) in vec4 in_leaf;    // the crown's colour, and in the fourth a factor on the size of all blades (a tree between two shapes) or on the bark's girth
+layout(location = 6) in vec4 in_bark;    // the trunk's, and in the fourth a factor on the girth of the branches that the next bark is without
 
 layout(push_constant) uniform Frame {
     mat4 vp;               // SHADOW: from the renderer's space to the shadow map's clip space
@@ -31,14 +31,15 @@ layout(location = 3) flat out float v_mat;
 #endif
 
 const float LEAF_REACH = 0.06; // eztree.rs has the same
+const float BARK_REACH = 0.05; // likewise
 const float GROW = 0.40;       // how much a crown's blades grow as it loses some: 0.5 would keep their area, and a crown overlaps itself
 const float LARGEST = 9.0;
 
 void main() {
     float mat = in_normal4.w * 127.0;
     float height = in_foot.w;
-    vec3 p = vec3(in_pos.x * in_form.z, in_pos.y, in_pos.z * in_form.z);
-    float shade = in_color.r;
+    vec3 p = in_pos;
+    vec3 shade = in_color.rgb;
     vec3 tint = in_bark.rgb;
     if (int(mat + 0.5) == 19) {
         float kept = in_form.w * pc.wind.w;
@@ -53,11 +54,19 @@ void main() {
 #endif
             return;
         }
-        p += (in_color.rgb * 2.0 - 1.0) * (LEAF_REACH * there * min(pow(min(in_form.w, 1.0), -GROW), LARGEST));
-        shade = in_color.a;
+        p += (in_color.rgb * 2.0 - 1.0) * vec3(1.0 / in_form.z, 1.0, 1.0 / in_form.z) * (LEAF_REACH * there * min(pow(min(in_form.w, 1.0), -GROW), LARGEST));
+        shade = vec3(in_color.a);
         tint = in_leaf.rgb;
         mat = 30.0; // look.frag's CROWN
+    } else {
+        // Bark: the fourth byte has the branch's radius here and whether the next coarser bark is without this branch. The corner is that far
+        // from the branch's axis along its normal, so a branch can be drawn down to a line before a coarser bark, or none, takes over.
+        float code = floor(in_color.a * 255.0 + 0.5);
+        float goes = step(127.5, code);
+        float r = (code - 128.0 * goes) / 127.0;
+        p -= in_normal4.xyz * (BARK_REACH * r * r * (1.0 - in_leaf.a * mix(1.0, in_bark.a, goes)));
     }
+    p.xz *= in_form.z;
     vec3 world = in_foot.xyz + height * vec3(p.x * in_form.x + p.z * in_form.y, p.y, -p.x * in_form.y + p.z * in_form.x);
     // the wind: the whole tree leans in slow swells that run over the forest, the outer crown stirs a little more
     vec2 at = in_foot.xz + pc.wind.yz;

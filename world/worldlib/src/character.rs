@@ -86,6 +86,7 @@ pub struct Character {
     clips: Vec<Clip>,
     mesh: SkinMesh,
     dressed: Option<SoftMesh>, // the survivor of the richer look (people.rs); None: the clay figure
+    pub outfit: people::Outfit,
     pub arms: Overlay, // survival's blows and aiming, on top of the clip (survive_held.rs); off without survival
     anim: Animator,
     mats: Vec<Mat4>,
@@ -111,12 +112,27 @@ impl Character {
             natural[c] = rigdata::CLIP_SPEED[c] * upm;
         }
         let anim = Animator::new(&skel, rigdata::CLIP_IDLE);
-        Character { x: 0.0, y: 0.0, z: 0.0, road: 0.0, yaw: 0.0, speed: 0.0, aside: 0.0, legs: 0.0, back: false, wading: false, sneaking: false, crouch: 0.0, gait: rigdata::CLIP_IDLE, skel: skel, clips: clips, mesh: mesh, dressed: None, arms: Overlay::none(), anim: anim, mats: Vec::new(), units_per_metre: upm, natural: natural }
+        Character { x: 0.0, y: 0.0, z: 0.0, road: 0.0, yaw: 0.0, speed: 0.0, aside: 0.0, legs: 0.0, back: false, wading: false, sneaking: false, crouch: 0.0, gait: rigdata::CLIP_IDLE, skel: skel, clips: clips, mesh: mesh, dressed: None, outfit: people::Outfit::default(), arms: Overlay::none(), anim: anim, mats: Vec::new(), units_per_metre: upm, natural: natural }
     }
 
     // The dressed figure on or off (the richer look). It stands, moves and is sized exactly as the clay one.
     pub fn set_rich(&mut self, on: bool) {
-        self.dressed = if on { Some(people::survivor(&self.skel, PLAYER_HEIGHT / self.units_per_metre)) } else { None };
+        self.dressed = if on { Some(people::survivor_with(&self.skel, PLAYER_HEIGHT / self.units_per_metre, &self.outfit)) } else { None };
+    }
+
+    // Changes the player's outfit (clothing, backpack, hat, hair, skin) and rebuilds the active mesh if changed.
+    pub fn set_outfit(&mut self, outfit: people::Outfit) {
+        let next = outfit.clamped();
+        if next == self.outfit {
+            return;
+        }
+        self.outfit = next;
+        if self.dressed.is_some() {
+            self.dressed = Some(people::survivor_with(&self.skel, PLAYER_HEIGHT / self.units_per_metre, &self.outfit));
+        } else {
+            let (m, _h) = body::build_with_outfit(&self.skel, &self.outfit);
+            self.mesh = m;
+        }
     }
 
     pub fn dressed(&self) -> Option<&SoftMesh> {
