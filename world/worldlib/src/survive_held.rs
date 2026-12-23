@@ -473,7 +473,7 @@ fn gun_stance(h: Holding, flat: &Frame) -> Stance {
         let u = r.cross(f).normalized();
         // the kick of the shot, by the weapon's weight, up the arms (the body's share is motion.rs's)
         let back = (1.0 - h.shot / 0.16).max(0.0);
-        let kick = back * back * if h.weapon == weapon::PISTOL { 1.1 } else if h.weapon == weapon::GARAND || h.weapon == weapon::WINCHESTER { 1.4 } else { 1.8 };
+        let kick = back * back * if h.weapon == weapon::PISTOL { 1.5 } else if h.weapon == weapon::GARAND || h.weapon == weapon::WINCHESTER { 1.4 } else { 1.8 };
         let (sx, sy, _syaw, _spitch) = sway(h, 0.15);
         if long {
             let forward = (f + u * (0.09 * kick)).normalized();

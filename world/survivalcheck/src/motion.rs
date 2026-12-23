@@ -349,6 +349,76 @@ pub fn run(c: &mut Check) {
     c.line(got && low < 0.4, "a thing on the floor is reached down to");
     r.line(c, TURN_ELSE, "picking up");
 
+    // the hands: to a cupboard's front (nobody sends Opened yet: as one would), and to the mouth
+    let mut g = quiet();
+    let mut r = Run::new();
+    play(&mut g, &mut r, 30, 0, 0);
+    let rest = look(&mut g).at[HAND_L];
+    let (x, y, z) = (g.ch.x, g.ch.y, g.ch.z);
+    let at = (x - (fang::math::sin(g.ch.yaw) as f64) * 22.0, y - (fang::math::cos(g.ch.yaw) as f64) * 22.0);
+    let s = survival_mut(&mut g);
+    s.events.clear();
+    s.event(EventKind::Opened, at.0, at.1, z + 30.0, 1.0);
+    let events = s.events.clone();
+    g.ch.notice(&events, x, y);
+    let mut ahead = 0.0f32;
+    for _f in 0..45 {
+        play(&mut g, &mut r, 1, 0, 0);
+        ahead = ahead.max(look(&mut g).at[HAND_L].z - rest.z);
+    }
+    let s = survival_mut(&mut g);
+    s.events.clear();
+    s.event(EventKind::Used, x, y, z, survival::item::WATER as f64);
+    let events = s.events.clone();
+    g.ch.notice(&events, x, y);
+    let mut near = 9.0f32;
+    for _f in 0..90 {
+        play(&mut g, &mut r, 1, 0, 0);
+        let s = look(&mut g);
+        near = near.min((s.at[HAND_L] - s.at[HEAD]).length());
+    }
+    println!("      a cupboard: the hand goes {} cm ahead; drinking: it comes to {} cm of the head", (ahead * 100.0).round() as i32, (near * 100.0).round() as i32);
+    c.line(ahead > 0.3, "a hand goes to what is opened");
+    c.line(near < 0.3, "drinking brings a hand to the mouth");
+    r.line(c, TURN_ELSE, "opening and drinking");
+
+    // standing across a kerb or a step, each foot on its own ground
+    let mut g = quiet();
+    let (x0, y0) = (g.ch.x, g.ch.y);
+    let mut found = None;
+    'scan: for i in -60..60 {
+        for j in -60..60 {
+            let x = x0 + (i as f64) * 4.0;
+            let y = y0 + (j as f64) * 4.0;
+            let a = g.world.footing(x - 4.0, y);
+            let b = g.world.footing(x + 4.0, y);
+            if (a - b).abs() > 2.5 && (a - b).abs() < 9.0 {
+                found = Some((x, y));
+                break 'scan;
+            }
+        }
+    }
+    match found {
+        Some((x, y)) => {
+            // facing along y: the feet one to each side along x
+            g.ch.place(x, y, 0.0);
+            g.ch.ground(&g.world);
+            for _f in 0..90 {
+                still(&mut g, 0, 0);
+            }
+            let s = look(&mut g);
+            let mut off = [0.0f64; 2];
+            for i in 0..2 {
+                let p = world_of(&s, FEET[i]);
+                off[i] = p.2 - g.world.stand(p.0, p.1, g.ch.z + 16.0);
+            }
+            let ground: Vec<f64> = (0..2).map(|i| { let p = world_of(&s, FEET[i]); g.world.footing(p.0, p.1) }).collect();
+            println!("      across a step of {} units: the ankles {} and {} units over their own ground", ((ground[0] - ground[1]).abs() * 10.0).round() / 10.0, (off[0] * 10.0).round() / 10.0, (off[1] * 10.0).round() / 10.0);
+            c.line((off[0] - off[1]).abs() < 1.2, "across a step each foot is on its own ground");
+        }
+        None => c.line(false, "across a step: no step found near the start"),
+    }
+
     // dying: down, and there it stays
     let mut g = quiet();
     let mut r = Run::new();

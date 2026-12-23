@@ -37,6 +37,7 @@ const PUNCH: [f32; 14] = [0.0, 0.3, 0.45, 0.65, 0.2, 0.1, 1.0, 1.0, 1.0, 1.0, 1.
 const EVERY: [f32; 22] = [1.0; 22];
 
 const LEAD: f32 = 1.0 / 60.0; // a blow and a shot are read this far ahead
+const CROUCH_SHARE: f32 = 0.84; // of the crouched clips in a full crouch: as they are, the figure all but kneels
 const CROUCH_FORWARD: f32 = 0.16; // the crouched clips stand this far behind their place
 const STEP_SECONDS: f32 = 0.16; // one small step of the feet of a figure that turns where it stands
 const STEP_LIFT: f32 = 0.07;
@@ -411,7 +412,8 @@ impl Character {
 
         let gait = self.gait_pose();
         let base = feet_of(&self.skel, &gait);
-        let standing = self.speed < 4.0 && !self.motion.dead && self.aside == 0.0;
+        // (not while a stride is still fading into the stand: a foot put down then would stay where no stand has it)
+        let standing = self.speed < 4.0 && !self.motion.dead && self.aside == 0.0 && self.gait == rigdata::CLIP_IDLE && self.anim.weight() >= 1.0;
         for i in 0..2 {
             let home = base[i].0;
             let (hx, hy) = self.to_world(home);
@@ -421,10 +423,12 @@ impl Character {
             if standing {
                 let far = self.to_model(f.x, f.y, self.z) - Vec3::new(home.x, 0.0, home.z);
                 if !f.planted || far.x * far.x + far.z * far.z > 1.0 {
+                    // put down where it is drawn now, what was left over and all
+                    let (x, y) = self.to_world(home + f.left * f.w);
                     f.planted = true;
-                    f.x = hx;
-                    f.y = hy;
-                    f.yaw = yaw;
+                    f.x = x;
+                    f.y = y;
+                    f.yaw = wrap_angle(yaw + f.left_yaw * f.w);
                     f.step = -1.0;
                 }
                 let off = self.to_model(f.x, f.y, self.z) - home;
@@ -449,7 +453,7 @@ impl Character {
                 f.w = 0.0;
             } else {
                 // on the move a foot that is down is held where it came down, so that it does not slide, and let go as it lifts
-                let down = home.y < CONTACT && !self.motion.dead;
+                let down = home.y < CONTACT && !self.motion.dead && self.speed >= 4.0;
                 if !down {
                     f.spent = false;
                 }
@@ -574,7 +578,10 @@ impl Character {
             let mut low = Pose::new(rigdata::BONES);
             low.copy_from(&self.motion.crouched.pose);
             low.root.z += CROUCH_FORWARD;
-            Pose::blend(&self.anim.pose, &low, w, &mut p);
+            Pose::blend(&self.anim.pose, &low, w * CROUCH_SHARE, &mut p);
+            // the clips look at the ground; a sneaking person looks ahead
+            survive_held::turn(&self.skel, &mut p, NECK, about_x(-0.2 * w));
+            survive_held::turn(&self.skel, &mut p, HEAD, about_x(-0.2 * w));
         } else {
             p.copy_from(&self.anim.pose);
         }
