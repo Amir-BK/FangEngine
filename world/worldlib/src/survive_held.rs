@@ -153,6 +153,17 @@ pub(crate) fn arm(skel: &Skeleton, pose: &mut Pose, bones: [usize; 3], middle: V
     point_palm(skel, pose, bones[2], hand, to.palm, weight);
 }
 
+// The point midway between the shoulders, which a Reach's grip is from.
+pub fn shoulders(skel: &Skeleton, pose: &Pose) -> Vec3 {
+    (bone_frame(skel, pose, ARM_L[0]).0 + bone_frame(skel, pose, ARM_R[0]).0) * 0.5
+}
+
+// A leg (thigh, shin, foot) bent so that the ankle is at `ankle`, the foot along `toes`, the knee towards `pole`.
+pub fn pose_leg(skel: &Skeleton, pose: &mut Pose, bones: [usize; 3], ankle: Vec3, toes: Vec3, pole: Vec3) {
+    let grip = ankle + toes.normalized() * PALM;
+    arm(skel, pose, bones, Vec3::ZERO, Reach { grip: grip, hand: toes, pole: pole, palm: Vec3::ZERO }, 1.0);
+}
+
 pub fn pose_arms(skel: &Skeleton, pose: &mut Pose, o: &Overlay) {
     let up = Vec3::new(0.0, 1.0, 0.0);
     if o.twist != 0.0 {

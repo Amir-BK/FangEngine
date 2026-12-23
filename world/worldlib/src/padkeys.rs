@@ -160,7 +160,7 @@ impl Hands {
             return a;
         }
         self.flying = false;
-        if game.driving() {
+        if game.driving() || game.boating() {
             return self.keys.step(pad, 5, &car(), look, dt);
         }
         if let Some(s) = &game.survival {

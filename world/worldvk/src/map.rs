@@ -153,7 +153,7 @@ impl MapView {
         let u = ((fh as f32) / 720.0).max(0.7);
         let pad = (10.0 * u) as i32;
         let head = (24.0 * u) as i32;
-        let aboard = game.aboard() || game.driving();
+        let aboard = game.aboard() || game.driving() || game.boating();
         let side = side_of(fw, fh, game);
         let text = ((1.35 * u) + 0.5).max(1.0) as i32;
         let wide = side + 2 * pad;
@@ -199,6 +199,11 @@ impl MapView {
             gpu.hud_panel(v.x0, v.y0 + side * i / 4, side, 1, LINE, 0.18);
         }
         self.names(gpu, &v, sheet);
+        if let Some(b) = &game.boats {
+            if let Some(at) = b.left_at {
+                boat_mark(gpu, &v, at);
+            }
+        }
         if self.gps {
             arrow(gpu, &v, game);
         }
@@ -316,7 +321,7 @@ fn blend(a: Color, b: Color, t: f32) -> [f32; 3] {
 // The map's width in a frame of fw x fh, pixels; in a car or a plane it is smaller and at the top, clear of the instruments. Not kept from
 // the drawing: a drag has to move the map as far in a replay that does not draw (tape.rs).
 fn side_of(fw: i32, fh: i32, game: &Game) -> i32 {
-    (fh * (if game.aboard() || game.driving() { 60 } else { 80 }) / 100).min(fw * 68 / 100)
+    (fh * (if game.aboard() || game.driving() || game.boating() { 60 } else { 80 }) / 100).min(fw * 68 / 100)
 }
 
 // The ground: the cells of the sheet that are in view, each shaded from corner to corner. Of a finer sheet (while a wider one is made)
@@ -440,6 +445,20 @@ fn arrow(gpu: &mut Gpu, v: &View, game: &Game) {
         let k = [c.r, c.g, c.b, 255];
         let b = 0.6 * z;
         gpu.hud_triangle([[x + fx * z, y + fy * z], [x - fx * b + fy * b, y - fy * b - fx * b], [x - fx * b - fy * b, y - fy * b + fx * b]], [k, k, k]);
+    }
+}
+
+// Where the boat one got out of last lies: a small hull in a white rim.
+fn boat_mark(gpu: &mut Gpu, v: &View, at: (f64, f64)) {
+    let (x, y) = (v.sx(at.0), v.sy(at.1));
+    let e = v.edges();
+    if x < e[0] || x > e[2] || y < e[1] || y > e[3] {
+        return;
+    }
+    for pass in 0..2 {
+        let (z, c) = if pass == 0 { (8.0 * v.u, WHITE) } else { (5.5 * v.u, PLAYER) };
+        let k = [c.r, c.g, c.b, 255];
+        gpu.hud_triangle([[x - z, y - 0.3 * z], [x + z, y - 0.3 * z], [x, y + 0.8 * z]], [k, k, k]);
     }
 }
 

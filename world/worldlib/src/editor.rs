@@ -692,12 +692,17 @@ pub(crate) fn step_back() -> String {
     String::from("you are standing there: step back")
 }
 
+const BOAT_REACH: f64 = 100.0; // about half the longer boat
+
 // Where the player stands, or the car he drives or the plane he sits in on the ground, and how far round that it reaches. None: in
 // the air. (With the free camera the figure stays where it was left.)
 pub(crate) fn stands(game: &Game) -> Option<(f64, f64, f64)> {
     let (x, y) = (game.ch.x, game.ch.y);
     if game.driving() {
         return Some((x, y, (HALF_LENGTH * HALF_LENGTH + HALF_WIDTH * HALF_WIDTH).sqrt()));
+    }
+    if game.boating() {
+        return Some((x, y, BOAT_REACH));
     }
     if game.aboard() {
         return if game.ch.z - game.world.base(x, y).0 > PLANE_CLEAR { None } else { Some((x, y, PLANE_ROUND)) };

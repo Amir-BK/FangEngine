@@ -2,7 +2,8 @@
 // shot, being hurt, a pick-up and dying, at 60 steps a second, and what the figure's bones do in them. Numbers are printed rounded.
 
 use fang::host::{BUTTON_LEFT, BUTTON_RIGHT, KEY_C, KEY_E, KEY_RESTART, KEY_THRUST, KEY_UP};
-use fang::math::{atan2, Mat4, Vec3};
+use fang::math::{atan2, Mat4, Vec3, PI};
+use worldgen::island;
 use worldlib::game::Game;
 use worldlib::survive::EventKind;
 
@@ -435,6 +436,8 @@ pub fn run(c: &mut Check) {
     c.line(late < 12.0 && early < 14.0 && moved < 0.05, "after dying the figure lies, its head near the floor, and stays");
     r.line(c, TURN_ELSE, "dying");
 
+    water(c);
+
     // Enter: a new life, on its feet in the same step
     still(&mut g, KEY_RESTART, 0);
     let a = look(&mut g);
@@ -445,6 +448,95 @@ pub fn run(c: &mut Check) {
     };
     println!("      started again: the head {} units above the floor", head.round() as i32);
     c.line(!dead && !g.ch.motion.dead && waited == 0.0 && g.ch.motion.lean == 0.0 && g.ch.crouch == 0.0 && head > 40.0, "after Enter the figure stands at once, nothing of the death left");
+}
+
+// Into the sea and out again, and drowned there: the layers of the land fade out with the sinking in, and back.
+struct Walk {
+    run: Run,
+    head: Option<(f64, f64, f64)>,
+    jump: f64,     // the most the head moved in a step, game units
+    planted: u32,  // steps with a foot held while swimming
+    swam: u32,
+}
+
+impl Walk {
+    fn new() -> Walk {
+        Walk { run: Run::new(), head: None, jump: 0.0, planted: 0, swam: 0 }
+    }
+
+    fn go(&mut self, g: &mut Game, keys: u64, frames: u32) {
+        for _f in 0..frames {
+            still(g, keys, 0);
+            let s = look(g);
+            let h = world_of(&s, HEAD);
+            if let Some(w) = self.head {
+                let d = (h.0 - w.0) * (h.0 - w.0) + (h.1 - w.1) * (h.1 - w.1) + (h.2 - w.2) * (h.2 - w.2);
+                self.jump = self.jump.max(d.sqrt());
+            }
+            self.head = Some(h);
+            if g.ch.swimming {
+                self.swam += 1;
+                // (the step it goes under still holds what stood there)
+                if self.swam > 1 && g.ch.planted() {
+                    self.planted += 1;
+                }
+            }
+            self.run.take(s);
+        }
+    }
+}
+
+fn water(c: &mut Check) {
+    let mut g = quiet();
+    g.set_sea(true);
+    let shore = island::shore_on_ray(&g.world.seed, 1.0, 0.0);
+    g.teleport(shore - 60.0, 0.0, -PI / 2.0);
+    for _f in 0..60 {
+        still(&mut g, 0, 0);
+    }
+    let dry = !g.ch.swimming && !g.ch.wading;
+    let mut w = Walk::new();
+    g.boom.yaw = -PI / 2.0; // "up" goes east, out to sea
+    let mut steps = 0;
+    while !g.ch.swimming && steps < 3000 {
+        w.go(&mut g, KEY_UP, 1);
+        steps += 1;
+    }
+    let went = g.ch.swimming;
+    w.go(&mut g, KEY_UP, 120);
+    w.go(&mut g, 0, 90); // treading
+    w.go(&mut g, KEY_UP, 30);
+    g.boom.yaw = PI / 2.0;
+    steps = 0;
+    while g.ch.swimming && steps < 3000 {
+        w.go(&mut g, KEY_UP, 1);
+        steps += 1;
+    }
+    let out = !g.ch.swimming;
+    w.go(&mut g, KEY_UP, 90);
+    w.go(&mut g, 0, 90);
+    println!("      into the sea and out: the head moves {} game units in a step at most", (w.jump * 10.0).round() / 10.0);
+    c.line(dry && went && out, "one walks into the sea, swims and walks out");
+    c.line(w.planted == 0, "a swimmer has no foot planted");
+    c.line(w.jump < 6.0, "going under and coming out the figure does not jump");
+    w.run.line(c, TURN_ELSE, "into the water and out");
+
+    // drowned: it floats as the water has it
+    g.boom.yaw = -PI / 2.0;
+    steps = 0;
+    while !g.ch.swimming && steps < 3000 {
+        still(&mut g, KEY_UP, 0);
+        steps += 1;
+    }
+    let mut w = Walk::new();
+    w.go(&mut g, KEY_UP, 90);
+    survival_mut(&mut g).needs.health = 0.0;
+    w.go(&mut g, 0, 240);
+    let head = w.head.map(|h| h.2).unwrap_or(0.0) - g.world.water(g.ch.x, g.ch.y);
+    println!("      drowned: the head {} units from the still level; it moves {} units in a step at most", head.round() as i32, (w.jump * 10.0).round() / 10.0);
+    c.line(g.ch.limp && head.abs() < 14.0 && w.planted == 0, "dead in the water the figure floats");
+    c.line(w.jump < 6.0, "dying in the water the figure does not jump");
+    w.run.line(c, TURN_ELSE, "drowning");
 }
 
 // The weapon just given, taken in hand.

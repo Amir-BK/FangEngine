@@ -130,6 +130,7 @@ pub struct Seed {
     pub rolled: bool, // lakes lie where the original game rolls them, on roads too (zones.rs): only for comparing with it (worldcheck)
     pub island: u32,  // island mode radius in game units (island.rs); 0 means off (endless continent)
     pub rivers: bool, // the island has rivers (islerivers.rs); counts only with `island` and `relief`
+    pub sea: bool, // the sea round the island is deep (terrain.rs, `bed`; docs/design/water.md)
     pub roads: bool,  // the island has one network of roads (isleroads.rs) in place of the lattice's: see `laid`
     pub grown: bool,  // organic towns are as large as the lattice's (roads::town_at); set with `roads`, and kept while its rivers are made without them
 }
@@ -149,7 +150,7 @@ impl Seed {
         for i in 0..n {
             h = (h ^ (name[i] as u32)).wrapping_mul(16777619);
         }
-        Seed { sh: h, name: name, len: n, relief: false, civic: false, rolled: false, island: 0, rivers: false, roads: false, grown: false }
+        Seed { sh: h, name: name, len: n, relief: false, civic: false, rolled: false, island: 0, rivers: false, roads: false, grown: false, sea: false }
     }
 
     // Are the roads those of isleroads.rs? They are laid round the rivers and sites of an island and into organic towns, so whoever sets

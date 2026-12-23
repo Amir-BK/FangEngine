@@ -14,8 +14,9 @@ lying in the world. This is the design of the three slices that answer them. `su
 
 ## What there is to work with
 
-- `rigdata.rs` has fourteen clips (CC0): the four loops, crouched standing and walking, and played once (`CLIP_LOOPS` false): `JAB`, `CROSS`, `SWING` (a sword blow, right hand),
-  `HIT_CHEST`, `HIT_HEAD`, `DEATH`, `PICK_UP` (from a table), `INTERACT`. More from the same pack are one line in `tools/rig/export-rig.mjs` (append at the end), but only the lead
+- `rigdata.rs` has eighteen clips (CC0): the four loops, crouched standing and walking, and played once (`CLIP_LOOPS` false): `JAB`, `CROSS`, `SWING` (a sword blow, right hand),
+  `HIT_CHEST`, `HIT_HEAD`, `DEATH`, `PICK_UP` (from a table), `INTERACT`. The last four loop as well and belong to the water and the boats ([water.md](water.md)): `SWIM_IDLE`, `SWIM`,
+  `SIT`, `DRIVE`. More from the same pack are one line in `tools/rig/export-rig.mjs` (append at the end), but only the lead
   generates the file.
 - `Clip::sample_once(seconds)`, `Clip::length_once()`, `Pose::layer(other, mask per bone, weight)`.
 - `EventKind::Opened` for furniture; `PickedUp` and `Door` say where. The player's slice reads them; the loot slice sends them. Neither needs the other's files.
@@ -46,6 +47,7 @@ lying in the world. This is the design of the three slices that answer them. `su
 - The fists play `JAB` and `CROSS`; bat, hatchet and knife keep the hand reaches with keyed trunk, hip and step motion, not the `SWING` clip named above.
 - Seen from behind, the body hides the arms, so a weapon's blow reads by its way through: wide of the body, with the trunk and the weight after it. The knife goes out to the right and across to the left by turns.
 - Sneaking: the crouched clips as made all but kneel, so the hips are lifted and the feet brought under them; the rules' crouch and the camera are as before.
+- In the water and in a boat the clips and poses of `water.md` stand alone: the layers fade out as the figure sinks in (no planted feet, fall or flinch there) and back as it comes out. Drowned, it floats.
 - Feet: two-bone IK over the clips from `World::stand` under each foot; a standing figure turns by steps.
 - Dying plays `DEATH`; the death screen waits 1.5 s (`survhud_draw.rs`), Enter and the rules do not.
 - `EventKind::Opened` is read; nothing sends it until slice 3.

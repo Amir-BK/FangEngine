@@ -283,7 +283,7 @@ fn leg(skel: &Skeleton, pose: &mut Pose, bones: [usize; 3], to: Vec3, turn: Quat
     let a = skel.rest_pos[bones[1]].length();
     let b = skel.rest_pos[bones[2]].length();
     let way = to - hip;
-    let d = way.length().max((a - b).max(b - a) + 0.01).min(a + b - 0.002);
+    let d = way.length().max((a - b).max(b - a) + 0.01).min(a + b - 0.006);
     let u = way.normalized();
     let x = (a * a - b * b + d * d) / (2.0 * d);
     let h = (a * a - x * x).max(0.0).sqrt();
@@ -302,6 +302,11 @@ impl Character {
     // Weight and the rest are on: the richer look's figure, or survival.
     pub(crate) fn lively(&self) -> bool {
         self.motion.survival || self.dressed.is_some()
+    }
+
+    // Is a foot held to a spot of the ground? (survivalcheck: never while swimming)
+    pub fn planted(&self) -> bool {
+        self.motion.feet[0].planted || self.motion.feet[1].planted
     }
 
     // A point of the world in the model's space.
@@ -406,7 +411,7 @@ impl Character {
         let upm = self.units_per_metre;
         // a stair lifts the figure at once: the hips come after
         let rise = (self.z - self.motion.height) as f32;
-        if self.motion.settled && rise.abs() < 24.0 {
+        if self.motion.settled && rise.abs() < 24.0 && !self.swimming {
             self.motion.lag = (self.motion.lag - rise / upm).max(-0.4).min(0.4);
         }
         self.motion.height = self.z;
@@ -415,7 +420,8 @@ impl Character {
         let gait = self.gait_pose();
         let base = feet_of(&self.skel, &gait);
         // (not while a stride is still fading into the stand: a foot put down then would stay where no stand has it)
-        let standing = self.speed < 4.0 && !self.motion.dead && self.aside == 0.0 && self.gait == rigdata::CLIP_IDLE && self.anim.weight() >= 1.0;
+        // (a swimmer has no feet on anything: what was planted is let go of as on a step)
+        let standing = !self.swimming && self.speed < 4.0 && !self.motion.dead && self.aside == 0.0 && self.gait == rigdata::CLIP_IDLE && self.anim.weight() >= 1.0;
         for i in 0..2 {
             let home = base[i].0;
             let (hx, hy) = self.to_world(home);
@@ -455,7 +461,7 @@ impl Character {
                 f.w = 0.0;
             } else {
                 // on the move a foot that is down is held where it came down, so that it does not slide, and let go as it lifts
-                let down = home.y < CONTACT && !self.motion.dead && self.speed >= 4.0;
+                let down = home.y < CONTACT && !self.motion.dead && !self.swimming && self.speed >= 4.0;
                 if !down {
                     f.spent = false;
                 }
@@ -486,7 +492,7 @@ impl Character {
             // the ground under where it is drawn
             let (at_x, at_y) = if f.planted { (f.x, f.y) } else { (hx, hy) };
             let mut ground = 0.0;
-            if !self.wading {
+            if !self.wading && !self.swimming {
                 ground = ((world.stand(at_x, at_y, self.z + 16.0) - self.z) as f32) / upm;
                 if ground.abs() > GROUND_MOST {
                     ground = 0.0; // a ledge or a roof's edge: not something to put a foot to
@@ -604,8 +610,28 @@ impl Character {
         self.sidestep(&p)
     }
 
-    // The whole pose of a lively figure.
+    // The whole pose of a lively figure: in the water the clips alone, and between, the layers fade with the figure's sinking in.
     pub(crate) fn motion_pose(&self) -> Pose {
+        let dry = if self.limp { 0.0 } else { self.dry() };
+        if dry >= 1.0 {
+            return self.land_pose();
+        }
+        let mut wet = Pose::new(rigdata::BONES);
+        if self.motion.carry > 0.0 {
+            Pose::blend(&self.anim.pose, &self.motion.carried, smooth(self.motion.carry), &mut wet);
+        } else {
+            wet.copy_from(&self.anim.pose);
+        }
+        if dry <= 0.0 {
+            return wet;
+        }
+        let mut p = Pose::new(rigdata::BONES);
+        Pose::blend(&wet, &self.land_pose(), dry, &mut p);
+        p
+    }
+
+    // The pose on land, with all the layers.
+    fn land_pose(&self) -> Pose {
         let mut p = self.gait_pose();
         let base = feet_of(&self.skel, &p);
         let m = &self.motion;
