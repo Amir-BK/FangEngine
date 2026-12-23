@@ -43,8 +43,10 @@ build_example() {
   fi
   rustc $F --extern fang=build/libfang.rlib --extern rattlib=build/librattlib.rlib $more -o build/$ex-rustc.new examples/$ex/src/main.rs
   mv -f build/$ex-rustc.new build/$ex-rustc  # the old file may be running
+  echo "$STAMP" > build/$ex-rustc.build  # what a session says it was recorded with (fang::reports)
 }
 JOBS=${JOBS:-4}
+STAMP=$(bash tools/build-stamp.sh)
 PIDS=()
 for ex in $EXAMPLES; do
   while [ "$(jobs -rp | wc -l)" -ge "$JOBS" ]; do wait -n || true; done

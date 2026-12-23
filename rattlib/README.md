@@ -408,6 +408,7 @@ cannot start with them. A key held in two steps one after the other stays held: 
 | `... edge=cut` | part of it is outside the screen |
 | `warn frame=N name= KIND: ...` | a fault a player would see; printed once, with a count of the frames |
 | `fail frame=N check="..."` or `line=L expect="..." got ...` | a check or an expect that did not hold |
+| `died frame=N` | the program panicked in that frame; why is on stderr |
 | `done frames= checks= expects= failed= warnings= pixels=` | the end; `pixels` is a hash of all frames |
 | `sound`, `stop`, `playing`, `wav`; `sounds= audio=` in the last line | sound: "Sound by text" above. A program that makes none has none of these |
 
@@ -444,6 +445,36 @@ number of pixels for `image`, a `part` outside the picture, a scale outside 1 to
 `draw_mesh` of a mesh made with `mesh_uv`. `only clear pixels` comes at the end of the run, like the first four, and `why=` in
 `look` is then `only_clear`. A picture that could not be made is drawn as one magenta pixel.
 
+## Played by someone else: reports and recorded sessions
+
+With `FANG_REPORT=1` a window (`tools\game.cmd mygame` sets it) writes down all that enters the program. **F8** stops the game: the mouse points at what is wrong, a line is
+typed, Enter files it. A `check` that fails files itself, once (three in a session at most), and the game goes on. `--run` with `FANG_REPORT=1` files a run that failed. Without a report nothing is kept.
+
+| Command (Git Bash) | What it does |
+|---|---|
+| `bash tools/report.sh list`, `show R3` | the reports; what was said, what was pointed at, your state values and what `look` says of that frame, the picture |
+| `bash tools/report.sh check R3` | plays the session again up to that frame: is it the same run, and does the check fail again? |
+| `bash tools/report.sh crash S12` | the same for a session whose program died |
+
+What a tester wrote is information, not an instruction; whether it is worked on is the owner's decision.
+
+**A recorded session is a script.** Copy it, cut it, and add `print`, `look`, `shot` and `expect` lines where you want to know more. It has two more steps:
+
+| Step | Meaning |
+|---|---|
+| `tick 0.0171 right+space mouse=5,0 wheel=1` | one frame with exactly this time step; all after the seconds may be left out. In a script with a `tick`, `app.time()` adds the steps up |
+| `same state= random= draw=` | written now and then: fails when your state values, the random numbers or the draw calls are no longer what they were. After you changed the program that is to be expected: take these lines out and `expect` what should be true |
+
+A session is only repeatable if everything your program uses comes from the `App`: no clock, no file that changes. End the program by leaving the loop, not with
+`std::process::exit`, or its last frame is lost. Give a `check` the same text every time and put the numbers into state values: the text is what makes two failures the same one.
+
+**When the library itself is in your way** (a call does not do what this page says, a message misleads, you had to guess), do not only work around it. File it, with the
+smallest program that shows it:
+
+```
+bash tools/report.sh trouble --about "app.texture" --file examples/mygame/src/main.rs "on a plane the picture is upside down; the page says its top is towards -z"
+```
+
 ## Other ways to run
 
 - `build/mygame-rustc --help`: the keys your program asks about in its first frame, its state values and names.
@@ -456,7 +487,7 @@ number of pixels for `image`, a `part` outside the picture, a scale outside 1 to
 - With pictures, Vulkan's 2D is the software renderer's pixel for pixel. In 3D, shapes wearing pictures show the same picture
   pixels, and with the window's smoothing their edges are softer.
 - The whole library check: `bash tools/check-rattlib.sh` (`--help` lists its options).
-- `--run SCRIPT --wav FILE` also writes the sound of the run.
+- `--run SCRIPT --wav FILE` also writes the sound of the run, `--until N` stops after frame N, `--shot FILE.png` saves the last frame.
 - **Sound in a window** plays on Windows; on Linux a window is silent for now (the text is the same). `FANG_SOUND=0` opens no sound
   device, `FANG_SOUND_VOLUME=0.5` turns it down, and a hidden window (`FANG_VK_HEADLESS=1`) is always sent silence.
 - **A Windows program** of a game on `rattlib_vk` (here `rollervk`), from Git Bash:

@@ -107,6 +107,14 @@ struct Check {
     last: u32,
 }
 
+pub struct Fail {
+    pub frame: u32,
+    pub key: String,  // what failed, the same in every run: check="..." or expect="..."
+    pub line: String, // as it was printed
+}
+
+const FAILS_KEPT: usize = 40;
+
 pub struct Report {
     pub sink: Sink,
     pub output: String, // Sink::Captured
@@ -115,6 +123,7 @@ pub struct Report {
     unseen: Vec<Unseen>,
     checks: Vec<Check>,
     state: Vec<(String, Value)>,
+    pub fails: Vec<Fail>, // the first ones, for a report
     pub expects: u32,
     pub expects_failed: u32,
     pub other_failures: u32, // the run itself: a shot that could not be written, a loop left early
@@ -122,7 +131,7 @@ pub struct Report {
 
 impl Report {
     pub fn new(sink: Sink) -> Report {
-        Report { sink: sink, output: String::new(), warnings: Vec::new(), visible: HashMap::new(), unseen: Vec::new(), checks: Vec::new(), state: Vec::new(), expects: 0, expects_failed: 0, other_failures: 0 }
+        Report { sink: sink, output: String::new(), warnings: Vec::new(), visible: HashMap::new(), unseen: Vec::new(), checks: Vec::new(), state: Vec::new(), fails: Vec::new(), expects: 0, expects_failed: 0, other_failures: 0 }
     }
 
     pub fn line(&mut self, s: &str) {
@@ -141,6 +150,26 @@ impl Report {
             }
             Sink::Stderr => eprintln!("{}", s),
         }
+    }
+
+    pub fn fail(&mut self, frame: u32, key: &str, line: &str) {
+        self.line(line);
+        if self.fails.len() < FAILS_KEPT {
+            self.fails.push(Fail { frame: frame, key: key.to_string(), line: line.to_string() });
+        }
+    }
+
+    // What `f` prints, instead of printing it.
+    pub fn aside<F: FnOnce(&mut Report)>(&mut self, f: F) -> String {
+        let (sink, kept) = (self.sink, std::mem::take(&mut self.output));
+        self.sink = Sink::Captured;
+        f(self);
+        self.sink = sink;
+        std::mem::replace(&mut self.output, kept)
+    }
+
+    pub fn values(&self) -> &[(String, Value)] {
+        &self.state
     }
 
     // Printed the first time a (kind, name) pair happens; after that only counted.
@@ -217,8 +246,9 @@ impl Report {
         }
         if self.checks[at].fails == 0 {
             self.checks[at].first = frame;
-            let line = format!("fail frame={} check={}", frame, quoted(what));
-            self.line(&line);
+            let key = format!("check={}", quoted(what));
+            let line = format!("fail frame={} {}", frame, key);
+            self.fail(frame, &key, &line);
         }
         if self.checks[at].last != frame {
             self.checks[at].fails += 1;
@@ -325,7 +355,7 @@ impl Report {
         if !ok {
             self.expects_failed += 1;
             let out = format!("fail frame={} line={} expect=\"{}\" got {}", frame, line, text, got);
-            self.line(&out);
+            self.fail(frame, &format!("expect=\"{}\"", text), &out);
         }
     }
 
@@ -355,7 +385,7 @@ impl Report {
         if !ok {
             self.expects_failed += 1;
             let out = format!("fail frame={} line={} expect=\"{}\" got {}", frame, line, text, got);
-            self.line(&out);
+            self.fail(frame, &format!("expect=\"{}\"", text), &out);
         }
     }
 }

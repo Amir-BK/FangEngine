@@ -60,6 +60,7 @@ impl Kind {
 //        turn: yaw, pitch, roll    n: grid cells, or the mesh's number
 // Pictures: sprite p = x y scale, src = the part of the picture (x y w h), flip, angle, color = the tint; a cube, plane or mesh
 // with image >= 0 wears that picture, its color the tint.
+#[derive(Clone)]
 pub struct Cmd {
     pub kind: Kind,
     pub name: String, // empty when the call has no name
@@ -82,6 +83,7 @@ impl Cmd {
     }
 }
 
+#[derive(Clone)]
 pub struct DrawList {
     pub width: i32,
     pub height: i32,

@@ -44,6 +44,7 @@ if [ "$TARGET" != worldvk ]; then
   [ "${CONSOLE:-0}" = 1 ] && sub=""
   rustc $F -D warnings $E $sub -C link-arg=-L$O -C link-arg=-lvulkan-1 -o $O/$TARGET.exe.new $main
   mv -f $O/$TARGET.exe.new build/$TARGET.exe  # the old file may be running
+  bash tools/build-stamp.sh > build/$TARGET.build  # what a session says it was recorded with (fang::reports)
   ls -l build/$TARGET.exe
   echo "needs: $(x86_64-w64-mingw32-objdump -p build/$TARGET.exe | grep 'DLL Name' | awk '{print $3}' | tr '\n' ' ')"
   exit 0
