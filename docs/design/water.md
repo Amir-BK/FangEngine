@@ -58,12 +58,31 @@ only move what is drawn, so no rule depends on them.
 - **The surface**: the swell of `waves.glsl` near the eye, ripples and gusts on it, glitter by what is too small to see.
 - **No seam** to `far.frag`'s water, no ring where a layer ends: every layer fades with the size of a pixel. Times and noise as in `look.glsl` (periods 4096 and 65536).
 
-### 2. Swimming
+### 2. Swimming (built)
 
-- One swims where the water is deeper than about 45 units and stands again below 40. Head and shoulders out; a turn is slower than on land.
-- Clips `Swim_Idle_Loop` and `Swim_Fwd_Loop` of the same CC0 library as the walk (`tools/rig/export-rig.mjs`).
-- Survival: swimming fast costs stamina, and without any one goes slowly and then takes water. No blows, shots or reloading while swimming.
-- Foes do not follow into deep water; they wait at the shore.
+**State** (`character.rs`): one swims where `water_over` is more than 45.5 and stands again below 40. The rules have the feet 45 under the still surface
+(`SWIM_DEPTH`), on the bed where that is higher, so nothing jumps. What is drawn is apart from it (`Character::drawn_z`): at the surface, cross-faded over
+0.45 s, riding `waves::height`; treading with head and shoulders out, swimming with head and back out. No rule, collision or saved position reads it.
+
+**Moving**: 45 units a second, 85 with the sprint key, 2.4 radians a second at most in a turn, soft to start and gliding on to a stop; no sidestep or backing.
+Wading slows from 3 deep on, to 30 % of the pace where swimming begins. The camera looks at a point at least 26 above the still water and keeps over the
+swell's highest crest. Within 600 of `island::sea_end` the swimmer is turned round.
+
+**Survival**: fast costs 9 stamina a second (half a sprint). No stamina comes back while swimming; easy strokes cost none. With none left one goes easy, and
+after 6 s loses 3 health a second (`Needs::swim`). No blows, shots, reloading or aiming, nothing in hand, no sneaking, no boarding a car or plane; the hotbar
+still eats and drinks. Strokes are heard by foes at 60 (between sneaking's 25 and walking's 110). What is dropped goes to the nearest dry ground within
+100 m, else floats. Dead, one floats face down. The HUD says one is too tired when the stamina is gone.
+
+**Foes** do not step into water deeper than 45.5 unless it leads out; they move along the shore, stand there 8 s and then lose interest (those of the night's
+pack do not). One thrown in wades back, its head out; bodies float. With the sea on nobody is lifted to 25 under the surface as before.
+
+**Sounds**: `step.patch` with its water alone (presets `stroke` and `splash`), in the rhythm of the clip.
+
+**Not done, or to know**:
+- Rivers are 45 deep at most, so they are waded, never swum. 45.5 rather than 45 keeps rounding from deciding it.
+- The swimmer rides the swell; until the water's shader draws the same swell (slice 1, `waves.glsl`), troughs hide the figure and crests lift it off.
+- The onslaught mode's zombies (`onslaught.rs`) are as they were.
+- `Sitting_Idle_Loop` and `Driving_Loop` are exported (30 a second like the rest) for the boats; nothing plays them yet.
 
 ### 3. Boats
 

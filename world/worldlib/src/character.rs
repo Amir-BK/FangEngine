@@ -394,6 +394,8 @@ impl Character {
             self.wading = false;
         }
         if !world.sea {
+            self.swimming = false;
+            self.depth = 0.0;
             return;
         }
         self.depth = if house.is_some() { 0.0 } else { water - (g + lift) };
