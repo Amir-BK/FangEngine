@@ -5,16 +5,17 @@
 #   linux-check.sh math     mathcheck.rs: js_sin/js_cos/js_atan2/js_hypot against node's results (build/organic/math.txt)
 set -euo pipefail
 P=$(cd "$(dirname "$0")/../.." && pwd)
+. "$P/tools/crates.sh"
 MODE=${1:?mode: rustc | rattle | math}
 export RUSTUP_TOOLCHAIN=${RUSTUP_TOOLCHAIN:-nightly-2026-08-15}
 O=$P/build/organic
 S=$O/stage-$MODE
 rm -rf "$S"
 mkdir -p "$S"
-cp "$P/examples/worldgen/src/organic_rng.rs" "$S/"
+cp "$P/$(crate_dir worldgen)/src/organic_rng.rs" "$S/"
 case $MODE in
   rustc)
-    cp "$P/tools/organic/main.rs" "$P/examples/worldgen/src/organic_streets.rs" "$S/"
+    cp "$P/tools/organic/main.rs" "$P/$(crate_dir worldgen)/src/organic_streets.rs" "$S/"
     rustc --edition 2021 -O -D warnings -o "$O/organic-check-rustc" "$S/main.rs"
     "$O/organic-check-rustc" "$P/tools/organic/cases.txt" "$O/dump-rustc.txt"
     ;;
@@ -25,7 +26,7 @@ case $MODE in
     ;;
   rattle)
     # Same invocation as tools/build.sh: the compiler builds Rattle's standard library from source in the same step.
-    cp "$P/tools/organic/main.rs" "$P/examples/worldgen/src/organic_streets.rs" "$S/"
+    cp "$P/tools/organic/main.rs" "$P/$(crate_dir worldgen)/src/organic_streets.rs" "$S/"
     REPO=${RATTLE_REPO:-/root/rattle}
     L=$REPO/rattle/library
     RATTLE=${RATTLE:-$REPO/rattle/build/rattle}

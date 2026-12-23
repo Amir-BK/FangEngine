@@ -17,6 +17,7 @@ use fang::color::Color as FColor;
 use fang::frame::Framebuffer;
 use fang::host::{Input, KEY_ESCAPE};
 use fang::math::tan;
+use fang::pad::{Pad, PadKeys, GAME, GAME_LOOK};
 use fangvk::gpu::{Environment, Gpu, PictureVertex, WindowTarget};
 use fangvk::mesh::{push_ribbon, Vertex};
 use fangvk::window::Window;
@@ -56,6 +57,7 @@ struct Patch {
 pub struct VkBackend {
     gpu: Option<Gpu>,       // declared before the window, so that it is dropped first
     window: Option<Window>, // the swapchain needs its window until the Gpu is gone
+    pad_keys: PadKeys,
     width: i32,
     height: i32,
     last: Instant,
@@ -85,6 +87,7 @@ impl VkBackend {
         VkBackend {
             gpu: None,
             window: None,
+            pad_keys: PadKeys::new(),
             width: width,
             height: height,
             last: Instant::now(),
@@ -409,10 +412,16 @@ impl Backend for VkBackend {
         let dt = if self.frames == 0 { 1.0f32 / 60.0 } else { (ms.max(1.0).min(100.0) / 1000.0) as f32 };
         self.frames += 1;
         let (dx, dy, wheel) = window.take_mouse();
+        let pad = match window.pad() {
+            Some(p) => p,
+            None => Pad::idle(),
+        };
+        let a = self.pad_keys.step(&pad, 0, &GAME, GAME_LOOK, dt);
+        let (dx, dy, wheel) = (dx + a.dx, dy + a.dy, wheel + a.wheel);
         Ok(Some(Input {
-            keys: keys & !KEY_ESCAPE,
+            keys: (keys | a.keys) & !KEY_ESCAPE,
             dt: dt,
-            buttons: window.buttons(),
+            buttons: window.buttons() | a.buttons,
             dx: dx.max(-32768).min(32767),
             dy: dy.max(-32768).min(32767),
             wheel: wheel.max(-128).min(127),

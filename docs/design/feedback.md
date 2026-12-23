@@ -35,7 +35,7 @@ The offscreen program reads no clock. A window does, so a windowed session canno
 
 ## The tape
 
-Text, one line a frame at most, so that grep and diff work and a tape cut short by a crash is still good up to its last second. Frames are counted from 0. `examples/worldvk/src/tape.rs` has the words.
+Text, one line a frame at most, so that grep and diff work and a tape cut short by a crash is still good up to its last second. Frames are counted from 0. `world/worldvk/src/tape.rs` has the words.
 
 The replay goes through the window's own loop with a window that is never shown, not through the offscreen one: the two do things in another
 order, and one loop cannot drift from itself.
@@ -134,7 +134,7 @@ a line without one. No line: `new`.
 
 ## As built: step 2
 
-`examples/worldvk/src/report.rs` (the form and the folder), `examples/worldlib/src/pointed.rs` (what is under the pointer), `tools/report.sh`; checked by
+`world/worldvk/src/report.rs` (the form and the folder), `world/worldlib/src/pointed.rs` (what is under the pointer), `tools/report.sh`; checked by
 `tools/check-report.sh` (sessions in hidden windows) and `tools/check-report-tool.sh` (the tool on made-up data).
 
 - **Through a report the session is the same again**: on foot at night with two reports in it, in edit mode with things placed before and after one, at the airfield,

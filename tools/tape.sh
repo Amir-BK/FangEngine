@@ -7,7 +7,7 @@
 #                                                       of a session that crashed: 3 (it died in the same frame again) or 4 (somewhere else)
 #     --frame N         stop after frame N              --picture OUT.png  the picture of the last frame (Git Bash only: needs node)
 #     --full            draw every frame (without it only the last ones are drawn, which is faster; the birds and a few pixels far away may then be others)
-# Takes from the tape only the switches listed in examples/worldvk/src/tape.rs, and nothing it plays is written anywhere: a tape may be someone else's.
+# Takes from the tape only the switches listed in world/worldvk/src/tape.rs, and nothing it plays is written anywhere: a tape may be someone else's.
 [ "$1" = "--help" ] && { sed -n '2,11p' "$0"; exit 0; }
 [ $# -ge 2 ] || { sed -n '4,10p' "$0" >&2; exit 2; }
 cmd=$1; f=$2; shift 2
@@ -51,7 +51,7 @@ n=$(grep -c '^f' "$f")
 
 for v in $(compgen -e FANG_); do unset "$v"; done   # the caller's switches are not the tape's
 work=$(mktemp -d "${TMPDIR:-/tmp}/tape.XXXXXX"); trap 'rm -rf "$work"' EXIT
-known=" $(sed -n '/pub const SWITCHES/,/^];/p' examples/worldvk/src/tape.rs | grep -oE 'FANG_[A-Z0-9_]+' | tr '\n' ' ') "
+known=" $(sed -n '/pub const SWITCHES/,/^];/p' world/worldvk/src/tape.rs | grep -oE 'FANG_[A-Z0-9_]+' | tr '\n' ' ') "
 e=(); size=""
 while IFS= read -r l; do
   l=${l%$'\r'}

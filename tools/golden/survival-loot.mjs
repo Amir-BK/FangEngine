@@ -1,4 +1,4 @@
-// survival-loot.mjs - checks the loot tables and rolls of the Rust port (examples/survival/src/loot.rs) against the ORIGINAL
+// survival-loot.mjs - checks the loot tables and rolls of the Rust port (world/survival/src/loot.rs) against the ORIGINAL
 // JavaScript of the game: public/loot-table.js (the residential zone, its room rows, the zombie rows), loot-rules.js rollZone,
 // sim/bodies.js rollBodyContents, the loot lists of public/furniture-types.js, the zombie amounts and SEARCH in sim/search.js.
 // `survivalcheck golden-loot` prints the port's tables and, for each case, the random numbers it drew with what they gave; the
