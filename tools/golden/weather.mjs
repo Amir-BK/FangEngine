@@ -5,7 +5,8 @@
 //   - stepCover over four runs of 1,500 steps and wetness over 2,000 steps per seed (chained, from 0);
 //   - gustAt at 20,000 times per seed; strikesIn over 100 windows per seed (some at negative places), each strike and its spikes;
 //   - hash32 on 240 keys, and stormDim, strikeBrightness, flashEnvelope, strikeSpikes, blizzardAmount, gustLift, snowSlant, swayGain and
-//     thawIntensity over grids that include out-of-range inputs; the spell names.
+//     thawIntensity over grids that include out-of-range inputs; the spell names;
+//   - the sound: windVoiceLevel, windVoicePitch, enclosureCutoff, enclosureGain and the four curves of a thunder over its distance.
 // The original functions are called as they are (weather.js, public/engine/weather/*.js). Each check is a number; a difference bigger than
 // tolerance * max(1, |original|) fails, and so does a missing count: every spell must occur in every seed, and the strikes must be compared.
 //
@@ -44,6 +45,8 @@ const { gustAt, strikesIn } = events;
 const { stormDim, strikeBrightness, flashEnvelope, strikeSpikes } = storm;
 const { blizzardAmount, snowSlant, thawIntensity } = snow;
 const { gustLift, swayGain } = windLook;
+const sound = await imp('public/engine/weather/weather-sound-look.js');
+const soundOf = { windlevel: sound.windVoiceLevel, windpitch: sound.windVoicePitch, cutoff: sound.enclosureCutoff, enclosed: sound.enclosureGain };
 
 const SPELLS = ['clear', 'windy', 'rain', 'storm', 'snow', 'blizzard'];
 const SEEDS = ['dead-signal', 'ashfall', 'mirelands'];
@@ -59,7 +62,7 @@ const lines = text.split('\n').filter((l) => l.startsWith('G ')).map((l) => l.tr
 
 // ---- comparisons: numbers within the tolerance, the rest exactly ----
 const failures = [];
-const counts = { numbers: 0, exact: 0, weather: 0, wind: 0, gust: 0, strikes: 0, strikeFields: 0, cover: 0, wet: 0, hash: 0, scalars: 0, edgeStraddles: 0, forced: 0 };
+const counts = { numbers: 0, exact: 0, weather: 0, wind: 0, gust: 0, strikes: 0, strikeFields: 0, cover: 0, wet: 0, hash: 0, scalars: 0, sound: 0, edgeStraddles: 0, forced: 0 };
 const spellsSeen = Object.fromEntries(SEEDS.map((s) => [s, new Set()]));
 let maxDiff = 0, maxWhere = '(none)';
 function near(label, got, want) {
@@ -176,6 +179,13 @@ for (const tk of lines) {
   } else if (tag === 'gustlift') {
     near(`gustlift ${tk[2]} ${tk[3]}`, num(tk[4]), gustLift(num(tk[2]), num(tk[3])));
     counts.scalars++;
+  } else if (soundOf[tag]) {
+    near(`${tag} ${tk[2]} ${tk[3]}`, num(tk[4]), soundOf[tag](num(tk[2]), num(tk[3])));
+    counts.sound++;
+  } else if (tag === 'thunder') {
+    const d = num(tk[2]), power = num(tk[3]);
+    [sound.thunderDelay(d), sound.thunderLevel(d, power), sound.crackShare(d), sound.rumbleSeconds(d)].forEach((want, k) => near(`thunder ${d} ${k}`, num(tk[4 + k]), want));
+    counts.sound += 4;
   } else if (tag === 'slant') {
     near(`slant ${tk[2]}`, num(tk[3]), snowSlant(num(tk[2])));
     counts.scalars++;
@@ -213,13 +223,14 @@ need(forcedSeen === 6, `forced words: ${forcedSeen} (need 6)`);
 need(counts.strikes > 0, 'no strike compared');
 need(Object.values(strikeQueries).reduce((a, b) => a + b, 0) >= 200, `only ${Object.values(strikeQueries).reduce((a, b) => a + b, 0)} strike windows (need 200)`);
 need(counts.cover > 0 && counts.wet > 0, 'no cover or wetness steps');
+need(counts.sound >= 1400, `only ${counts.sound} numbers of the sound (need 1400)`);
 
 console.log(`weather golden: ${counts.numbers} numbers and ${counts.exact} exact values compared (tolerance ${tolerance})`);
 console.log(`  weatherAt: ${counts.weather} times (${SEEDS.map((s) => lines.filter((tk) => tk[1] === 'weather' && tk[2] === s).length).join(', ')} per seed), of which ${counts.edgeStraddles} straddle a spell change within 1e-9 s`);
 for (const s of SEEDS) console.log(`    ${s}: spells seen ${[...spellsSeen[s]].join(" ")}`);
 console.log(`  windAt: ${counts.wind} times; gustAt: ${counts.gust}; forcedWeather: ${counts.forced} words`);
 console.log(`  strikesIn: ${counts.strikes} strikes in ${Object.values(strikeQueries).reduce((a, b) => a + b, 0)} windows (${counts.strikeFields} fields)`);
-console.log(`  stepCover: ${counts.cover} steps; wetness: ${counts.wet} steps; hash32: ${counts.hash} keys; scalar grid points: ${counts.scalars}`);
+console.log(`  stepCover: ${counts.cover} steps; wetness: ${counts.wet} steps; hash32: ${counts.hash} keys; scalar grid points: ${counts.scalars}; of the sound: ${counts.sound}`);
 console.log(`  largest difference: ${maxDiff} at ${maxWhere}`);
 for (const c of coverage) failures.push('coverage: ' + c);
 if (failures.length === 0) {

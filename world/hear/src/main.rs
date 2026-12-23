@@ -4,7 +4,7 @@
 //                                                       writes DIR/PATCH-PRESET-SCENARIO.wav and .png, prints a line for every half second
 //   hear play PATCH PRESET takes DIR [INPUT=VALUE ...]   the same for a patch that is played once: four takes, a line for each
 //   hear compare A.wav B.wav                            how B differs from A, band by band
-//   hear speed PATCH PRESET                             how much of a processor core one voice takes (reads a clock; the rest does not)
+//   hear speed PATCH PRESET [INPUT=VALUE ...]           how much of a processor core one voice takes (reads a clock; the rest does not)
 //   hear pass DIR                                       an aeroplane flies past a standing car, through the mixer, in stereo (DIR/pass.wav)
 //   hear look FILE.wav                                  a stereo recording (hear pass, or the world's FANG_VK_SOUND_WAV): loudness, sides, holes and clicks
 //                                                       (hear look FILE.wav LOG: a click is no fault where the run's log says that a shot or a step began)
@@ -295,7 +295,8 @@ fn compare(a: &str, b: &str) {
     println!("{}", line);
 }
 
-fn speed(name: &str, which: &str) {
+// `settings`: INPUT=VALUE, for a patch that is silent until the game says something.
+fn speed(name: &str, which: &str, settings: &[String]) {
     let (patch, presets) = load(name);
     let mut voice = Voice::new(&patch, Some(&presets[find(&presets, which)]));
     if let (Some(r), Some(l)) = (patch.input("rpm"), patch.input("load")) {
@@ -304,6 +305,13 @@ fn speed(name: &str, which: &str) {
     }
     if let Some(r) = patch.input("speed").or(patch.input("rush")) {
         voice.set(&patch, r, 15.0);
+    }
+    for a in settings {
+        let parts: Vec<&str> = a.split('=').collect();
+        match (patch.input(parts[0]), if parts.len() == 2 { parts[1].parse::<f32>().ok() } else { None }) {
+            (Some(i), Some(v)) => voice.set(&patch, i, v),
+            _ => stop(&format!("\"{}\": expected INPUT=VALUE, an input of {}", a, name)),
+        }
     }
     let mut s = vec![0.0f32; RATE];
     voice.render(&patch, &mut s);
@@ -327,7 +335,7 @@ fn main() {
             }
         }
         "compare" if args.len() == 3 => compare(&args[1], &args[2]),
-        "speed" if args.len() == 3 => speed(&args[1], &args[2]),
+        "speed" if args.len() >= 3 => speed(&args[1], &args[2], &args[3..]),
         "pass" if args.len() == 2 => pass::pass(&args[1]),
         "look" if args.len() == 2 || args.len() == 3 => {
             if !pass::look(&args[1], if args.len() == 3 { Some(args[2].as_str()) } else { None }) {
@@ -357,6 +365,6 @@ fn main() {
                 println!("{}{}: {}", b.name, s, b.about);
             }
         }
-        _ => stop("show PATCH | play PATCH PRESET SCENARIO DIR [alone=STEP] [KNOB=VALUE ...] | compare A.wav B.wav | speed PATCH PRESET | pass DIR | look FILE.wav [LOG] | blocks | check"),
+        _ => stop("show PATCH | play PATCH PRESET SCENARIO DIR [alone=STEP] [KNOB=VALUE ...] | compare A.wav B.wav | speed PATCH PRESET [INPUT=VALUE ...] | pass DIR | look FILE.wav [LOG] | blocks | check"),
     }
 }

@@ -33,4 +33,5 @@ pub mod trees;
 pub mod upland;
 pub mod water;
 pub mod weather;
+pub mod weather_sound;
 pub mod zones;

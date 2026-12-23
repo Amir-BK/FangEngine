@@ -65,5 +65,6 @@ pub mod town;
 pub mod townprops;
 pub mod townsign;
 pub mod traffic;
+pub mod weather_sounds;
 pub mod world;
 pub mod worldmap;
