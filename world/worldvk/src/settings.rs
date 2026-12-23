@@ -3,6 +3,7 @@
 // Explicit environment variables (FANG_VK_SIZE, FANG_VK_VSYNC, FANG_SOUND_VOLUME, etc.) always override file values.
 
 use fangvk::gpu::GpuOptions;
+use worldlib::people::Outfit;
 use worldlib::world;
 
 pub const DEFAULT_SETTINGS_FILE: &str = "fang-settings.txt";
@@ -136,6 +137,7 @@ pub struct Settings {
     pub debug_hud: bool,
     pub time_preset: usize,
     pub from_launcher: bool,
+    pub outfit: Outfit,
 }
 
 fn env_is_one(name: &str) -> bool {
@@ -230,6 +232,7 @@ impl Settings {
             debug_hud: false,
             time_preset: 0,
             from_launcher: true,
+            outfit: Outfit::default(),
         }
     }
 
@@ -267,6 +270,7 @@ impl Settings {
             debug_hud: false,
             time_preset: 0,
             from_launcher: false,
+            outfit: Outfit::default(),
         };
         if let Some(path) = settings_path(interactive) {
             let mut loaded = s.clone();
@@ -285,6 +289,7 @@ impl Settings {
                 s.bloom = loaded.bloom;
                 s.grade = loaded.grade;
                 s.debug_hud = loaded.debug_hud;
+                s.outfit = loaded.outfit;
             }
         }
         s.from_launcher = false;
@@ -484,6 +489,46 @@ impl Settings {
                         self.time_preset = n;
                     }
                 }
+            } else if key == "outfit_top" {
+                if let Ok(n) = val.parse::<u8>() {
+                    self.outfit.top = n;
+                    self.outfit = self.outfit.clamped();
+                }
+            } else if key == "outfit_color" {
+                if let Ok(n) = val.parse::<u8>() {
+                    self.outfit.top_color = n;
+                    self.outfit = self.outfit.clamped();
+                }
+            } else if key == "outfit_pants" {
+                if let Ok(n) = val.parse::<u8>() {
+                    self.outfit.pants = n;
+                    self.outfit = self.outfit.clamped();
+                }
+            } else if key == "outfit_pack" {
+                if let Ok(n) = val.parse::<u8>() {
+                    self.outfit.pack = n;
+                    self.outfit = self.outfit.clamped();
+                }
+            } else if key == "outfit_hat" {
+                if let Ok(n) = val.parse::<u8>() {
+                    self.outfit.hat = n;
+                    self.outfit = self.outfit.clamped();
+                }
+            } else if key == "outfit_hair" {
+                if let Ok(n) = val.parse::<u8>() {
+                    self.outfit.hair = n;
+                    self.outfit = self.outfit.clamped();
+                }
+            } else if key == "outfit_hair_color" {
+                if let Ok(n) = val.parse::<u8>() {
+                    self.outfit.hair_color = n;
+                    self.outfit = self.outfit.clamped();
+                }
+            } else if key == "outfit_skin" {
+                if let Ok(n) = val.parse::<u8>() {
+                    self.outfit.skin = n;
+                    self.outfit = self.outfit.clamped();
+                }
             }
         }
     }
@@ -509,6 +554,14 @@ impl Settings {
         out.push_str(&format!("dash={}\n", if self.dash { 1 } else { 0 }));
         out.push_str(&format!("debug_hud={}\n", if self.debug_hud { 1 } else { 0 }));
         out.push_str(&format!("time_preset={}\n", self.time_preset));
+        out.push_str(&format!("outfit_top={}\n", self.outfit.top));
+        out.push_str(&format!("outfit_color={}\n", self.outfit.top_color));
+        out.push_str(&format!("outfit_pants={}\n", self.outfit.pants));
+        out.push_str(&format!("outfit_pack={}\n", self.outfit.pack));
+        out.push_str(&format!("outfit_hat={}\n", self.outfit.hat));
+        out.push_str(&format!("outfit_hair={}\n", self.outfit.hair));
+        out.push_str(&format!("outfit_hair_color={}\n", self.outfit.hair_color));
+        out.push_str(&format!("outfit_skin={}\n", self.outfit.skin));
         out
     }
 

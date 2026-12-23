@@ -300,9 +300,9 @@ impl Survival {
         self.player.indoors = world.indoors(ch.x, ch.y, ch.z + 30.0);
         self.player.moving = on_foot && ch.speed > 1.0;
         if !self.dead {
-            self.apply_actions();
+            self.apply_actions(ch);
             if on_foot {
-                self.own_keys(pressed);
+                self.own_keys(pressed, ch);
             }
         }
         let held = self.gait(input);
@@ -395,7 +395,7 @@ impl Survival {
     }
 
     // The keys this file answers: C sneak, I bag, X drop, 1 to 9 the hotbar.
-    fn own_keys(&mut self, pressed: u64) {
+    fn own_keys(&mut self, pressed: u64, ch: &mut Character) {
         if pressed & KEY_C != 0 {
             self.sneaking = !self.sneaking;
         }
@@ -416,6 +416,14 @@ impl Survival {
                     Some(i) => self.bag.slot(i),
                     None => None,
                 };
+                if let Some(s) = held {
+                    if item::def(s.item).kind == item::Kind::Gear {
+                        if let Some(i) = self.bag.hotbar(n) {
+                            self.equip_slot(i, ch);
+                        }
+                        continue;
+                    }
+                }
                 if self.bag.press(n, &mut self.hand, &mut self.needs) != Consumed::Nothing {
                     if let Some(s) = held {
                         self.used(s.item);
@@ -423,6 +431,67 @@ impl Survival {
                 }
             }
         }
+    }
+
+    fn equip_slot(&mut self, i: usize, ch: &mut Character) -> bool {
+        let s = match self.bag.slot(i) {
+            Some(s) => s,
+            None => return false,
+        };
+        if item::def(s.item).kind != item::Kind::Gear {
+            return false;
+        }
+        let id = s.item;
+        let mut o = ch.outfit;
+        match id {
+            item::DAYPACK => o.pack = crate::people::PACK_DAYPACK,
+            item::FIELD_PACK => o.pack = crate::people::PACK_FIELD,
+            item::HIKING_PACK => o.pack = crate::people::PACK_HIKING,
+            item::TACTICAL_PACK => o.pack = crate::people::PACK_TACTICAL,
+            item::CAP => o.hat = crate::people::HAT_CAP,
+            item::BEANIE => o.hat = crate::people::HAT_BEANIE,
+            item::BOONIE => o.hat = crate::people::HAT_BOONIE,
+            item::JACKET => {
+                if o.top == crate::people::TOP_JACKET {
+                    o.top_color = (o.top_color + 1) % crate::people::TOP_COLOR_COUNT;
+                }
+                o.top = crate::people::TOP_JACKET;
+            }
+            item::HOODIE => {
+                if o.top == crate::people::TOP_HOODIE {
+                    o.top_color = (o.top_color + 1) % crate::people::TOP_COLOR_COUNT;
+                }
+                o.top = crate::people::TOP_HOODIE;
+            }
+            item::VEST => {
+                if o.top == crate::people::TOP_VEST {
+                    o.top_color = (o.top_color + 1) % crate::people::TOP_COLOR_COUNT;
+                }
+                o.top = crate::people::TOP_VEST;
+            }
+            item::CARGO_PANTS => o.pants = crate::people::PANTS_CARGO,
+            _ => return false,
+        }
+        ch.set_outfit(o);
+        self.bag.take(i);
+        if let Some(cap) = item::pack_pockets(id) {
+            let overflow = self.bag.resize(cap);
+            let (x, y, z) = (self.player.x, self.player.y, self.player.z);
+            for k in 0..overflow.len() {
+                self.drop_stack(overflow[k], x, y, z);
+            }
+            let len = self.bag.slots.len();
+            if len > 0 {
+                if self.selected >= len {
+                    self.selected = len - 1;
+                }
+                if self.hand >= len {
+                    self.hand = len - 1;
+                }
+            }
+        }
+        self.used(id);
+        true
     }
 
     fn used(&mut self, what: item::ItemId) {
@@ -442,14 +511,16 @@ impl Survival {
         self.actions.push(a);
     }
 
-    fn apply_actions(&mut self) {
+    fn apply_actions(&mut self, ch: &mut Character) {
         for n in 0..self.actions.len() {
             let a = self.actions[n];
             match a {
                 Action::Select(i) => self.selected = i,
                 Action::Use(i) => {
                     if let Some(s) = self.bag.slot(i) {
-                        if self.bag.use_slot(i, &mut self.needs) != Consumed::Nothing {
+                        if item::def(s.item).kind == item::Kind::Gear {
+                            self.equip_slot(i, ch);
+                        } else if self.bag.use_slot(i, &mut self.needs) != Consumed::Nothing {
                             self.used(s.item);
                         }
                     }
