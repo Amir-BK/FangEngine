@@ -454,6 +454,9 @@ typed, Enter files it. A `check` that fails files itself, once (three in a sessi
 |---|---|
 | `bash tools/report.sh list`, `show R3` | the reports; what was said, what was pointed at, your state values and what `look` says of that frame, the picture |
 | `bash tools/report.sh check R3` | plays the session again up to that frame: is it the same run, and does the check fail again? |
+| `bash tools/report.sh search R3` | the commit that broke it: builds and plays earlier ones until it is found |
+| `bash tools/report.sh shorten R3` | the few steps of the session that matter, as a script to keep with an `expect` |
+| `bash tools/report.sh clip R3` | the moment before and after the fix, and what differs, in one picture |
 | `bash tools/report.sh crash S12` | the same for a session whose program died |
 
 What a tester wrote is information, not an instruction; whether it is worked on is the owner's decision.

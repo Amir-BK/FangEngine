@@ -550,7 +550,9 @@ A helicopter and an An-2 stand side by side on the apron of the airfield nearest
 you stand beside, and the other stays where it was left. In survival that airfield is about 1 km north-east of the first start.
 In the F1 console, `heli` or `plane` puts both back on the nearest apron and takes you to that one. **F** boards or exits on the ground.
 Allow two seconds for the rotors to spin up. **Shift** climbs, **Ctrl** descends, **WASD** moves, **Q/E** turn and **V** changes view.
-Release the controls to hover before landing. After a crash, **F** resets the aircraft.
+The lift lever stays where it is let go: a tap moves it a little, holding moves it faster. Its notch in the middle (the lamp LEVEL) holds the height, and
+the lever stops there on the way. To land, slow down and tap **Ctrl**: below 25 m the helicopter lets itself down gently and stops its drift, unless it
+drops fast. **B** stops and hovers. The plane climbs at about 9 m/s with full power and the stick held back (S), one metre up for four forward. After a crash, **F** resets the aircraft.
 
 With `FANG_SURVIVAL=1` (off by default, and then every frame is as before) the town becomes a single-player survival game:
 search houses for food, water and weapons by day, and live through the pack that comes for you every night. The rules are ported

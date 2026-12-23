@@ -15,6 +15,7 @@ pub const PRISON: u8 = 7;
 pub const BASE: u8 = 8;
 pub const WATCH: u8 = 9;
 pub const WATER: u8 = 10;
+pub const MEMORIAL: u8 = 16;
 
 const NUCLEAR_HALF: f64 = 1450.0;
 const BASE_HALF: f64 = 1250.0;
@@ -95,7 +96,7 @@ pub struct Given {
     organic: bool,
     air: bool,
     n: usize,
-    tiles: [(i32, i32, u8, f64); ISLETS + 1],
+    tiles: [(i32, i32, u8, f64); ISLETS + 2],
 }
 
 fn given(seed: &Seed, cache: &mut Cache) -> Given {
@@ -105,10 +106,10 @@ fn given(seed: &Seed, cache: &mut Cache) -> Given {
             return e;
         }
     }
-    let mut g = Given { sh: seed.sh, relief: seed.relief, island: seed.island, organic: cache.towns.organic, air: cache.air.on, n: 0, tiles: [(0, 0, 0, 0.0); ISLETS + 1] };
+    let mut g = Given { sh: seed.sh, relief: seed.relief, island: seed.island, organic: cache.towns.organic, air: cache.air.on, n: 0, tiles: [(0, 0, 0, 0.0); ISLETS + 2] };
     let mut rng = MixRng::region(seed, 0, 0, 0x8515);
     let reach = seed.island as f64 / REGION;
-    for _k in 0..200 {
+    for _k in 0..if seed.island > 0 { 200 } else { 0 } {
         let tx = ((rng.next() * 2.0 - 1.0) * reach).floor() as i32;
         let ty = ((rng.next() * 2.0 - 1.0) * reach).floor() as i32;
         if place(seed, cache, tx, ty, NUCLEAR, NUCLEAR_HALF).is_some() {
@@ -117,7 +118,7 @@ fn given(seed: &Seed, cache: &mut Cache) -> Given {
             break;
         }
     }
-    for i in 0..ISLETS {
+    for i in 0..if seed.island > 0 { ISLETS } else { 0 } {
         let e = islet(seed.sh, seed.island, i);
         if e.kind != ISLET_BASE && e.kind != ISLET_AIR {
             continue;
@@ -140,6 +141,36 @@ fn given(seed: &Seed, cache: &mut Cache) -> Given {
             }
         }
     }
+    // One sword monument in the world, favouring high, temperate ground among a seed's clearings near
+    // the starting district. A separate draw keeps the island guarantees stable.
+    let mut scout = MixRng::region(seed, 0, 0, 0x8516);
+    let mut best = -1.0e9;
+    let mut found = false;
+    let radius = if seed.island > 0 { reach.min(10.0) } else { 10.0 };
+    // If every sample misses, try the remaining district in tile order.
+    for k in 0..448 {
+        let (tx, ty) = if k < 48 {
+            (((scout.next() * 2.0 - 1.0) * radius).floor() as i32, ((scout.next() * 2.0 - 1.0) * radius).floor() as i32)
+        } else if found {
+            break;
+        } else {
+            ((k - 48) % 20 - 10, (k - 48) / 20 - 10)
+        };
+        if g.tiles[..g.n].iter().any(|t| t.0 == tx && t.1 == ty) || ordinary(seed, tx, ty).is_some() {
+            continue;
+        }
+        if let Some(s) = place(seed, cache, tx, ty, MEMORIAL, 1150.0) {
+            let score = s.z + 500.0 * crate::biome::biome_weights(seed, s.x, s.y).temperate;
+            if score > best {
+                g.tiles[g.n] = (tx, ty, MEMORIAL, s.half);
+                best = score;
+                found = true;
+            }
+        }
+    }
+    if found {
+        g.n += 1;
+    }
     if cache.given.len() >= 8 {
         cache.given.remove(0);
     }
@@ -148,6 +179,22 @@ fn given(seed: &Seed, cache: &mut Cache) -> Given {
 }
 
 fn choose(seed: &Seed, cache: &mut Cache, tx: i32, ty: i32) -> Option<Site> {
+    if seed.island > 0 || (tx >= -10 && tx < 10 && ty >= -10 && ty < 10) {
+        let g = given(seed, cache);
+        for i in 0..g.n {
+            let t = g.tiles[i];
+            if t.0 == tx && t.1 == ty {
+                return place(seed, cache, tx, ty, t.2, t.3);
+            }
+        }
+    }
+    match ordinary(seed, tx, ty) {
+        Some((kind, half)) => place(seed, cache, tx, ty, kind, half),
+        None => None,
+    }
+}
+
+fn ordinary(seed: &Seed, tx: i32, ty: i32) -> Option<(u8, f64)> {
     let mut rng = MixRng::region(seed, tx, ty, 0x8513);
     let p = rng.next();
     // A tile is 240 m wide and about half the candidates find room. Within 6 km of a start that leaves about one nuclear station, a few
@@ -158,15 +205,6 @@ fn choose(seed: &Seed, cache: &mut Cache, tx: i32, ty: i32) -> Option<Site> {
     let mut far = MixRng::region(seed, qx, qy, 0x8514);
     let nx = qx * 32 + (far.next() * 32.0) as i32;
     let ny = qy * 32 + (far.next() * 32.0) as i32;
-    if seed.island > 0 {
-        let g = given(seed, cache);
-        for i in 0..g.n {
-            let t = g.tiles[i];
-            if t.0 == tx && t.1 == ty {
-                return place(seed, cache, tx, ty, t.2, t.3);
-            }
-        }
-    }
     let (kind, half) = if seed.island == 0 && tx == nx && ty == ny {
         (NUCLEAR, NUCLEAR_HALF)
     } else if p < 0.0046 {
@@ -182,7 +220,7 @@ fn choose(seed: &Seed, cache: &mut Cache, tx: i32, ty: i32) -> Option<Site> {
     } else {
         return None;
     };
-    place(seed, cache, tx, ty, kind, half)
+    Some((kind, half))
 }
 
 // The clearing of a site of this kind in this tile, if there is room for it.

@@ -258,7 +258,7 @@ fn helicopter(gpu: &mut Gpu, f: &Flight, u: f32) {
     // status & caution lamps
     let lh = 18.0 * u;
     let gap = 4.0 * u;
-    lamp(gpu, bars, foot - 124.0 * u - lh - gap, 80.0 * u, lh, u, "HOVER", hs.auto_hover, GREEN);
+    lamp(gpu, bars, foot - 124.0 * u - lh - gap, 80.0 * u, lh, u, if hs.auto_hover { "HOVER" } else { "LEVEL" }, hs.auto_hover || (!rd.on_ground && hs.lever == 0.0), GREEN);
     let low_rpm_red = !rd.on_ground && rd.rpm < 300.0;
     let low_rpm_amber = rd.rpm < 312.0;
     lamp(

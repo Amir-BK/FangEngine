@@ -50,7 +50,8 @@ rattlib() {
     shift
   done
   # a tape writes nothing; a shot step would write a picture, so it is not played at all
-  grep -qE '^[[:blank:]]*shot' "$f" && { echo "tape.sh: the session has a shot step, which is not played" >&2; exit 2; }
+  # (whatever stands before the word: a program takes more for a blank than grep does)
+  LC_ALL=C grep -aqE '^[^A-Za-z0-9#]*shot' "$f" && { echo "tape.sh: the session has a shot step, which is not played" >&2; exit 2; }
   [[ $name =~ ^[A-Za-z0-9_-]+$ ]] || { echo "tape.sh: the first line names no program (program=NAME: letters, digits, _ and -)" >&2; exit 2; }
   if [ "${frame+set}" = set ]; then
     [[ $frame =~ ^[0-9]+$ ]] || { echo "tape.sh: --frame $frame: a number of frames" >&2; exit 2; }
@@ -76,6 +77,7 @@ rattlib() {
   c=$work/log.txt; clean < "$work/log" > "$c"
   cat "$c"
   stamp=build/$name.build; [ "$(uname)" = Linux ] && stamp=build/$name-rustc.build
+  [ -n "${BIN:-}" ] && stamp=$BIN.build
   here=$(head -n 1 "$stamp" 2> /dev/null | tr -d '\r')
   [ "$here" = "$there" ] || echo "note: recorded with ${there:-unknown}, played with ${here:-unknown}" | clean
   if grep -qE '^died frame=[0-9]' "$c"; then
@@ -121,12 +123,14 @@ if [ "$cmd" = show ]; then
 fi
 [ "$cmd" = play ] || { echo "tape.sh: $cmd? show or play" >&2; exit 2; }
 
-frame=""; picture=""; fast=1
+frame=""; picture=""; fast=1; clip=""
 while [ $# -gt 0 ]; do
   case $1 in
     --frame) frame=$2; shift ;;
     --picture) case "$2" in /*|[A-Za-z]:*) picture=$2 ;; *) picture=$start/$2 ;; esac; shift ;;
     --full) fast=0 ;;
+    --clip) clip=$2; clipto=$3; shift 2   # for tools/feedback/frames.py: LAST,STEP FOLDER: the last frames as FOLDER/NUMBER.ppm
+      [[ $clip =~ ^[0-9]+,[0-9]+$ ]] && [ -d "$clipto" ] || { echo "tape.sh: --clip LAST,STEP FOLDER" >&2; exit 2; } ;;
     *) echo "tape.sh: $1? (--help)" >&2; exit 2 ;;
   esac
   shift
@@ -155,14 +159,20 @@ e+=(FANG_TAPE_FAST=$fast FANG_VK_VSYNC=0 "FANG_VK_SIZE=${size:-1280x720}")
 [ -n "$frame" ] && e+=(FANG_VK_FRAMES=$frame)
 e+=("FANG_TAPE_PLAY=$(own "$f")")
 [ -n "$edits" ] && e+=("FANG_EDITS=$(own "$work/edits.txt")")
-[ -n "$picture" ] && e+=("FANG_VK_CAPTURE=$(own "$work/p.ppm")")
+[ -n "$picture$clip" ] && e+=("FANG_VK_CAPTURE=$(own "$work/p.ppm")")
+[ -n "$clip" ] && e+=("FANG_VK_CAPTURE_LAST=$clip")
 if [ "$(uname)" = Linux ]; then
   BIN=${BIN:-build/worldvk-rustc} bash tools/run-worldvk.sh --gpu --headless "${e[@]}" > "$work/log" 2>&1
 else
   env "${e[@]}" FANG_VK_HEADLESS=1 "${BIN:-./build/worldvk.exe}" --window > "$work/log" 2>&1
 fi
 rc=$?
+if [ -n "$clip" ]; then
+  for p in "$work"/p.ppm.*.ppm; do [ -f "$p" ] && q=${p#"$work"/p.ppm.} && mv "$p" "$clipto/$q"; done
+  [ -f "$work/p.ppm" ] && mv "$work/p.ppm" "$clipto/$(printf %06d "${frame:-$(grep -c '^f' "$f")}").ppm"   # a build that knows no --clip
+fi
 stamp=build/worldvk.build; [ "$(uname)" = Linux ] && stamp=build/worldvk-rustc.build
+[ -n "${BIN:-}" ] && stamp=$BIN.build
 here=$(cat "$stamp" 2> /dev/null); there=$(sed -n 's/^build //p;/^go$/q' "$f" | head -1)
 [ "$here" = "$there" ] || echo "note: recorded with $there, played with ${here:-unknown}" | clean
 grep -a 'tape: ' "$work/log" | sed 's/^worldvk: tape: //' | clean

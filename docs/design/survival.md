@@ -268,16 +268,27 @@ twine in wardrobes, dressers or counters. These four supplies stack in the bag a
 
 ### Public buildings and compounds
 
-`Seed::civic`, which the survival game turns on (`FANG_CIVIC=1` turns it on without the game), puts ten more kinds of place in the world,
+`Seed::civic`, which the survival game turns on (`FANG_CIVIC=1` turns it on without the game), adds public spaces, buildings and compounds
 in the manner of a Soviet or Czech small town. Without it nothing changes. `tools/check-civic.sh` finds one of each on the first seed.
 
 - **In towns** (`worldgen/src/civic.rs`), on ordinary lots, at most one of each per settlement and none in a hamlet: a police station
   near the centre, a school on a large lot half way out, a fire station on a through road, and a power station at the edge of towns only.
   Small villages have no police station and no power station.
+- **Public spaces** use two spare lots after the services choose theirs. The square favours a central street. Its monument honours
+  a foundry worker or space flight. Its fountain is dry, with stained tiers, a crown of idle nozzles or exposed pipes in an
+  octagonal pool. A public pump faces the street. The playground favours a quiet
+  street near the school. Its rocket slide, swings and roundabout are static scenery. Both lots stay open on the map and from the air.
+- **Water points** in the rich look include lever pumps and handwheel standpipes in gardens, clear of gates and drives.
+  Larger gardens sometimes have a roofed timber well or an open concrete one in the shed corner. These are static props.
+- **Signs** in the rich look carry a star above the Cyrillic town name. Blue street plates follow the grid lines. A red octagon
+  marks a stop line, a pedestrian sign marks an uncontrolled crossing, and organic streets have occasional 40 km/h signs. These
+  signs are visual cues for the driver.
 - **In the country** (`worldgen/src/outposts.rs`): at most one site in a tile of 240 m, on levelled ground clear of towns, roads, lots, lakes,
   airfields and mountains. Lookouts stand in woods, water towers near a settlement. The nuclear station has one candidate tile in every
   32 x 32, so there are 0 to 2 within 6 km of a start; bases, prisons and laboratories number about 1 to 9 of each there.
   On an island every site keeps inland of the beach, and there is exactly one nuclear station (`outposts.rs`: `given`).
+- **Sword memorial** is a single figure inspired by *The Motherland Calls*. The generator samples 48 sites near the start and
+  favours high, temperate clearings, leaving reserved compounds alone. The sword tip is 90 m above the plaza, including the plinth.
 - **The coast** (`worldgen/src/island.rs`): noise of four sizes, 6 km to 250 m, moves the shore in and out: bays, headlands, coves. A
   slower noise gives each stretch its character: cliffs of 27 to 60 m with ledges (they belong to the mountain layer, so towns, roads and
   sites keep off them), beaches, or a sand bar with a shallow lagoon behind it and inlets through it. The small wild islands are cliffs all

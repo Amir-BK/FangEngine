@@ -167,7 +167,7 @@ fn check_b(r: &mut Report) {
     let rd = p.readouts();
     r.check(
         "b",
-        reached && lift_d > 100.0 && lift_d < 300.0 && climb > 2.0 && climb < 5.0 && !p.crashed(),
+        reached && lift_d > 100.0 && lift_d < 300.0 && climb > 7.0 && climb < 13.0 && !p.crashed(),
         "take-off, flaps 0.5, full power",
         &format!(
             "ground roll {} m at {} km/h, climb {} m/s at {} km/h, agl {} m, crashed {}",
@@ -1050,8 +1050,7 @@ fn check_h4(r: &mut Report) {
     let mut p = heli_ready(r, &g, 100.0);
     let dt = 1.0 / 60.0;
     let mut c = HeliControls::new();
-    c.pitch = -0.70;
-    c.collective = 0.10;
+    c.pitch = -0.70; // the lever stays in its notch
     for _ in 0..300 {
         hstep(r, &mut p, dt, &c, &g);
     }
@@ -1242,6 +1241,119 @@ fn check_h7(r: &mut Report) {
     );
 }
 
+// h9: a landing by keys alone, as a player does it: the lever tapped down from a height it holds, or Down held to the ground, or with some
+// drift left. h10: the lever stays where it is let go, and holds the height in its notch.
+fn land_by_keys(r: &mut Report, from: f32, drift: f32, tap: i32, again: i32) -> (bool, f32, f32) {
+    let g = gnd();
+    let mut p = heli_ready(r, &g, from);
+    p.vel.x = drift;
+    p.vel.z = -drift;
+    let dt = 1.0 / 60.0;
+    let mut c = HeliControls::new();
+    let mut sink = 0.0f32;
+    for i in 0..(120 * 60) {
+        c.collective = if i % again < tap && i < 3 * again { -1.0 } else { 0.0 };
+        hstep(r, &mut p, dt, &c, &g);
+        let v = if p.readouts().altitude_agl < 0.5 { p.vel.y } else { 0.0 };
+        sink = sink.max(-v);
+        if p.readouts().on_ground || p.crashed() {
+            return (p.readouts().on_ground && !p.crashed(), sink, (i as f32) * dt);
+        }
+    }
+    (false, sink, 120.0)
+}
+
+fn check_h9(r: &mut Report) {
+    let mut ok = true;
+    let mut text = String::new();
+    let ways: [(&str, f32, f32, i32, i32); 5] = [("one tap", 20.0, 0.0, 18, 100000), ("three taps", 40.0, 0.0, 18, 90), ("held", 12.0, 0.0, 6000, 6000), ("held from high", 25.0, 0.0, 6000, 6000), ("drifting", 20.0, 3.5, 18, 90)];
+    for w in ways {
+        let (landed, sink, secs) = land_by_keys(r, w.1, w.2, w.3, w.4);
+        ok = ok && landed && sink < 3.0 && secs < 60.0;
+        text.push_str(&format!("{} from {} m: landed {}, {} m/s after {} s; ", w.0, fx(w.1, 0), landed, fx(sink, 1), fx(secs, 0)));
+    }
+    r.check("h9", ok, "helicopter landings with the lever's keys alone", &text);
+}
+
+fn check_h10(r: &mut Report) {
+    let g = gnd();
+    let mut p = heli_ready(r, &g, 60.0);
+    let dt = 1.0 / 60.0;
+    let mut c = HeliControls::new();
+    // hands off, then flying off fast: the height stays
+    let y0 = p.pos.y;
+    for i in 0..(20 * 60) {
+        c.pitch = if i > 600 { -0.5 } else { 0.0 };
+        hstep(r, &mut p, dt, &c, &g);
+    }
+    let off = p.pos.y - y0;
+    // a tap down: it sinks, and goes on sinking at that rate
+    c.pitch = 0.0;
+    c.collective = -1.0;
+    for _ in 0..24 {
+        hstep(r, &mut p, dt, &c, &g);
+    }
+    c.collective = 0.0;
+    let mut rate = [0.0f32; 2];
+    for i in 0..(6 * 60) {
+        hstep(r, &mut p, dt, &c, &g);
+        if i == 180 {
+            rate[0] = p.vel.y;
+        }
+    }
+    rate[1] = p.vel.y;
+    // Up held for a second stops in the notch: level again
+    c.collective = 1.0;
+    let mut n = 0;
+    while n < 90 && !(match p.heli { Some(h) => h.lever == 0.0, None => true }) {
+        hstep(r, &mut p, dt, &c, &g);
+        n += 1;
+    }
+    c.collective = 0.0;
+    for _ in 0..180 {
+        hstep(r, &mut p, dt, &c, &g);
+    }
+    r.check(
+        "h10",
+        off.abs() < 8.0 && rate[0] < -0.8 && rate[0] > -4.0 && (rate[0] - rate[1]).abs() < 0.8 && n < 60 && p.vel.y.abs() < 0.4,
+        "helicopter lever stays where it is let go, and holds the height in its notch",
+        &format!("height kept within {} m over 20 s; after a tap {} then {} m/s; back in the notch after {} s, {} m/s", fx(off, 1), fx(rate[0], 2), fx(rate[1], 2), fx((n as f32) * dt, 2), fx(p.vel.y, 2)),
+    );
+}
+
+// k: over the mountains: full power and the stick pulled back, with the assist and without
+fn check_k(r: &mut Report) {
+    let g = gnd();
+    let mut c = Controls::new();
+    c.assist = true;
+    c.throttle = 1.0;
+    c.elevator = 1.0;
+    let mut p = Plane::airborne(Vec3::new(0.0, 60.0, 0.0), 0.0, 38.0);
+    let dt = 1.0 / 60.0;
+    let mut slow = 1000.0f32;
+    let mut n = 0;
+    while n < 300 * 60 && p.pos.y < 800.0 && !p.crashed() {
+        step(r, &mut p, dt, &c, &g);
+        slow = slow.min(p.readouts().ias_kmh);
+        n += 1;
+    }
+    let run = hdist(&p, 0.0, 0.0);
+    let secs = (n as f32) * dt;
+    // and on over the continent's highest crests (1,500 m), in thinner air
+    while n < 400 * 60 && p.pos.y < 1650.0 && !p.crashed() {
+        step(r, &mut p, dt, &c, &g);
+        slow = slow.min(p.readouts().ias_kmh);
+        n += 1;
+    }
+    let far = hdist(&p, 0.0, 0.0);
+    r.check(
+        "k",
+        p.pos.y >= 1650.0 && run < 3500.0 && far < 8000.0 && slow > 100.0,
+        "steep climb from 60 to 800 and 1,650 m, assist, full power, stick back",
+        &format!("{} s over {} m of ground: {} m/s, one up for {} forward; at 1,650 m after {} m; slowest {} km/h", fx(secs, 0), fx(run, 0), fx(740.0 / secs, 1), fx(run / 740.0, 1), fx(far, 0), fx(slow, 0)),
+    );
+}
+
 // h8: camera, rotor angle, and origin-shift smoothness under jittery 144 Hz frame times
 fn check_h8(r: &mut Report) {
     let g = gnd();
@@ -1320,6 +1432,9 @@ fn main() {
     check_h6(&mut r);
     check_h7(&mut r);
     check_h8(&mut r);
+    check_h9(&mut r);
+    check_h10(&mut r);
+    check_k(&mut r);
     if r.fails == 0 {
         println!("ALL PASS");
     } else {
