@@ -70,6 +70,7 @@ Not built or not good yet:
 - The breaking wave hardly stands up: the vertices rise little, the rest is shading.
 - From about 100 m up the lines of surf are faint. Close by the lace is large and regular.
 - No refraction: what is under the water is not shifted by the waves.
+- It costs: with the screen mostly water, about 1.5 to 2 ms a frame more at 1280x720 on an RTX 5080 (measured on a busy machine; to be measured again on a quiet one).
 - No check of its own: pictures (`node tools/check-web.mjs sea` compares the browser with the native build).
 
 ### 2. Swimming
