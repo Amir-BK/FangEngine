@@ -51,6 +51,7 @@ use fang::color::Color;
 use fang::frame::Framebuffer;
 use fang::host::{Host, Input, BUTTON_LEFT, KEY_ESCAPE, KEY_O};
 use fang::math::{Mat4, Vec3};
+use fang::pad::Pad;
 use fang::render::CullView;
 use fangvk::gpu::{Environment, Gpu, GpuOptions, MeshId, WindowTarget};
 use fang::math::{cos, sin, PI};
@@ -1898,6 +1899,7 @@ fn open_launcher_screen(window: &mut Window, settings: &settings::Settings, head
     };
     let mut frame: u64 = 0;
     let mut last = Instant::now();
+    let mut hands = worldlib::padkeys::Hands::new();
     Box::new(move |window: &mut Window, settings: &mut settings::Settings| -> Option<bool> {
         if let Err(e) = window.poll() {
             fail("window", e);
@@ -1915,7 +1917,11 @@ fn open_launcher_screen(window: &mut Window, settings: &settings::Settings, head
         let dt = (last.elapsed().as_secs_f64().max(0.001).min(0.1)) as f32;
         last = Instant::now();
         let seg = script_at(&script, frame);
-        let keys = window.keys() | seg.keys;
+        let pad = match window.pad() {
+            Some(p) if script.is_empty() => p,
+            _ => Pad::idle(),
+        };
+        let keys = window.keys() | seg.keys | hands.menu(&pad, true, dt).keys;
         let buttons = window.buttons() | seg.buttons;
         let (wx, wy) = window.cursor();
         let (fx, fy) = gpu.window_to_frame(wx, wy);
@@ -2175,6 +2181,7 @@ fn open_session(
         scene.day.set(settings.time_preset_value());
     }
     let mut capture_fb = Framebuffer::new(1, 1); // made at the frame's size when it is wanted
+    let mut hands = worldlib::padkeys::Hands::new();
     let mut seen_keys: u64 = 0; // what the input of the run came to (reported in the summary: it is how a script's keys and mouse are checked)
     let mut seen_buttons: u8 = 0;
     let mut sum_dx: i64 = 0;
@@ -2285,7 +2292,17 @@ fn open_session(
                 last_seg = idx;
             }
         }
-        let mut win_keys = window.keys();
+        // a script plays alone: no pad then
+        let pad = match window.pad() {
+            Some(p) if script.is_empty() => p,
+            _ => Pad::idle(),
+        };
+        let pad_dt = (last_ms.max(1.0).min(100.0) / 1000.0) as f32;
+        let mut pad = if pause_menu.open { hands.menu(&pad, false, pad_dt) } else { hands.step(&pad, &game, pad_dt) };
+        if !menu_enabled {
+            pad.keys &= !KEY_ESCAPE; // there Escape would end the run
+        }
+        let mut win_keys = window.keys() | pad.keys;
         let mut win_buttons = window.buttons();
         let was_open = console.open;
         let mut typed = window.take_typed();
@@ -2382,6 +2399,10 @@ fn open_session(
                 swallow_esc = false;
             }
         }
+        // after the capture above: a trigger does not capture the mouse
+        if !console.open && !was_open {
+            win_buttons |= pad.buttons;
+        }
         let mut mask = win_keys | held | seg.keys;
         if window_esc || swallow_esc {
             mask &= !KEY_ESCAPE;
@@ -2454,6 +2475,9 @@ fn open_session(
         let poll_us = micros(t);
 
         let (mut wdx, mut wdy, mut wwheel) = window.take_mouse();
+        wdx += pad.dx;
+        wdy += pad.dy;
+        wwheel += pad.wheel;
         if console.open || pause_menu.open {
             wdx = 0;
             wdy = 0;

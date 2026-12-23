@@ -31,9 +31,11 @@
 //
 // The process is made per-monitor DPI aware before the window is made, so sizes are real pixels.
 
+use crate::pad_win::Pads;
 use crate::typing;
 use crate::win32::*;
 use fang::host::*;
+use fang::pad::Pad;
 
 // The mask bit a virtual-key code sets (0 for a key that is not used).
 fn key_bit(vk: usize) -> u64 {
@@ -807,6 +809,7 @@ pub struct Window {
     hwnd: HWND,
     instance: HINSTANCE,
     test: Option<WinTest>,
+    pads: Pads,
 }
 
 impl Window {
@@ -904,7 +907,7 @@ impl Window {
             return Err("cannot create a window".to_string());
         }
         start_fibers(state);
-        let mut w = Window { state: state, hwnd: hwnd, instance: instance, test: if testing { Some(WinTest::new()) } else { None } };
+        let mut w = Window { state: state, hwnd: hwnd, instance: instance, test: if testing { Some(WinTest::new()) } else { None }, pads: Pads::new() };
         let mut client = RECT { left: 0, top: 0, right: 0, bottom: 0 };
         // SAFETY: a valid window and out pointer
         unsafe { GetClientRect(hwnd, &mut client) };
@@ -1069,6 +1072,14 @@ impl Window {
         s.mouse_dy = 0;
         s.mouse_wheel = 0;
         r
+    }
+
+    // The gamepad, if there is one and this window is the one in front: a pad reports to every program. A window that is not shown
+    // (a test run) has none, so a pad on the desk changes no picture; FANG_PAD=1 reads it there too, FANG_PAD=0 nowhere.
+    pub fn pad(&mut self) -> Option<Pad> {
+        // SAFETY: plain call
+        let front = self.s().visible && unsafe { GetForegroundWindow() } == self.hwnd;
+        self.pads.read(front)
     }
 
     // Whether the mouse can be captured at all: not in a window that is never shown.

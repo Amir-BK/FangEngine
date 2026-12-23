@@ -29,4 +29,6 @@ pub mod window;
 #[path = "window_win.rs"]
 pub mod window;
 #[cfg(windows)]
+mod pad_win;
+#[cfg(windows)]
 pub mod win32;

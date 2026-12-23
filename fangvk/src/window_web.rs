@@ -179,6 +179,11 @@ impl Window {
         self.cursor
     }
 
+    // No gamepad here yet: only the Windows window reads one (pad_win.rs).
+    pub fn pad(&mut self) -> Option<fang::pad::Pad> {
+        None
+    }
+
     pub fn fullscreen(&self) -> bool {
         self.fullscreen
     }

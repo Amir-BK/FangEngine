@@ -542,6 +542,28 @@ prisons, laboratories, fire lookouts, water towers and a rare nuclear station; `
 with sandy beaches, shallow surf and endless ocean; `FANG_ISLAND_KM=k` resizes it, `FANG_ISLAND=0` brings back the endless continent and
 `FANG_ISLAND=1` turns it on outside survival. Design, keys and what is missing: [docs/design/survival.md](docs/design/survival.md).
 
+### Gamepad
+
+Windows only, for Xbox pads and others that work through XInput; it needs no setting and can be plugged in while the game runs.
+A pad presses the keyboard's keys and moves the mouse, so every rule and replay stays as it is. Looking and flying are analog;
+walking and steering a car are on or off, as with keys.
+
+| Control | On foot (survival) | Bag open | Car | Plane, helicopter | Menu |
+|---|---|---|---|---|---|
+| Left stick | walk; press it to run | choose | steer | fly | choose |
+| Right stick | look | | look | press: view | |
+| RT / LT | attack / aim | | drive / brake, reverse | power up / down | |
+| RB / LB | next / previous weapon | drop / - | | rudder right / left | next page / - |
+| A | use | take or use | handbrake | wheel brakes | select |
+| X | reload | take all | | flaps | |
+| Y | get in | pick up, put down | get out | get out | |
+| B | sneak | close | | assist | back |
+| Cross | hotbar 1 to 4 | choose | | | choose |
+| Back | bag | close | | | |
+
+Start opens the settings menu. After death A begins again. Outside survival A (or the left stick pressed) runs and Back switches to
+the free camera, where RT and LT go up and down. `FANG_PAD=0` turns pads off. The prompts on the screen still name the keyboard's keys.
+
 ### Walk-in houses
 
 With `FANG_HOUSES=1` (both renderers; off by default, and then every frame is as before) the houses
@@ -708,4 +730,4 @@ and delegated the engine, the examples, the bridge and the language probes to ch
 
 ## Licence
 
-MIT. See [LICENSE](LICENSE).
+MIT. See [LICENSE](LICENSE). Code adapted from other projects: [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).

@@ -30,6 +30,7 @@ pub mod interior;
 pub mod nightlights;
 pub mod obstacle;
 pub mod onslaught;
+pub mod padkeys;
 pub mod parkedcars;
 pub mod people; // the dressed figures of the richer look
 pub mod pointer;
