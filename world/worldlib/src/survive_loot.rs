@@ -21,7 +21,7 @@ use crate::character::Character;
 use crate::fingerprint::Mix;
 use crate::furniture::piece_box;
 use crate::housechange::{self, HouseChange};
-use crate::housewalk::{self, HouseWalk};
+use crate::housewalk::{self, piece_block, HouseWalk};
 use crate::shapes::{prism, pt, quad_pts};
 use crate::survive::{EventKind, Step, Survival};
 use crate::survive_foes::Body;
@@ -1039,6 +1039,35 @@ impl Survival {
             self.loot.ground[k].x = x;
             self.loot.ground[k].y = y;
             self.loot.ground[k].z = z;
+        }
+    }
+
+    // A search or a window on a piece that the edits took away, or put another in the place of, ends. (Its place in the list may
+    // have moved: the key says which it is.)
+    pub(crate) fn loot_follow_furniture(&mut self, world: &World) {
+        let t = match self.loot.source {
+            Some(t) => t,
+            None => return,
+        };
+        let spec = match t.house {
+            Some(h) => h,
+            None => return,
+        };
+        let at = match housewalk::find_plan(&world.plans, &spec) {
+            Some(p) if world.plans[p].ready() => p,
+            _ => return,
+        };
+        let pieces = &world.plans[at].pieces;
+        let there = match piece_of(pieces, t.key.n) {
+            Some(n) => {
+                let p = pieces[n];
+                let b = piece_block(&spec, &p);
+                p.state != REMOVED && p.kind == t.thing && b.a0 == t.a0 && b.a1 == t.a1 && b.f0 == t.f0 && b.f1 == t.f1
+            }
+            None => false,
+        };
+        if !there {
+            self.close_container();
         }
     }
 

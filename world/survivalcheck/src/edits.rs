@@ -801,6 +801,257 @@ fn in_no_room(c: &mut Check) {
     c.line(false, "a house: a cupboard to push into its wall");
 }
 
+// Frames until the chunks in view are built again after a change, and three more.
+fn built(g: &mut Game) {
+    let mut n = 0;
+    live(g, 0, 1);
+    while g.world.rebuilding() && n < 600 {
+        live(g, 0, 1);
+        n += 1;
+    }
+    live(g, 0, 3);
+}
+
+fn change(g: &mut Game, lines: &str) {
+    g.world.change_edits(parsed(lines));
+    built(g);
+}
+
+// The line that takes one of the seed's pieces.
+fn gone_line(s: &HouseSpec, p: &Piece) -> String {
+    let (x, y) = housewalk::piece_at(s, p);
+    format!("remove {} {} {} floor {} within 1", edits::FURNITURE[p.kind as usize], (x * 10.0).round() / 10.0, (y * 10.0).round() / 10.0, p.floor + 1)
+}
+
+// Is E's word for what is in front that of a piece of this kind, searched or not?
+fn offers(g: &mut Game, s: &HouseSpec, key: u32, kind: u8) -> bool {
+    let _ = face_key(g, s, key);
+    survival(g).use_prompt().map_or(false, |p| p.ends_with(loot::container_name(kind)) && (p.starts_with("Search ") || p.starts_with("Open ")))
+}
+
+// Furniture lines that change while a life goes on (docs/design/edits.md, "Furniture"): searches and windows, and what was taken.
+fn changed_while_searched(c: &mut Check) {
+    let mut g = new_game();
+    let list = candidates(&mut g, false);
+    let mut found = None;
+    for i in 0..list.len() {
+        let s = list[i];
+        if !opens(&mut g, &s) {
+            continue;
+        }
+        if let Some((a, b)) = two_cupboards(&mut g, &s) {
+            found = Some((s, a, b));
+            break;
+        }
+    }
+    let (s, one, two) = match found {
+        Some(v) => v,
+        None => {
+            c.line(false, "changed in play: a house with two cupboards that hold something");
+            return;
+        }
+    };
+    let at = match open_house(&g, &s) {
+        Some(a) => a,
+        None => return,
+    };
+    let first = g.world.plans[at].pieces[one];
+    let second = g.world.plans[at].pieces[two];
+    let (key1, key2) = (piece_key(one, &first), piece_key(two, &second));
+
+    // a search under way ends when its piece is taken, and one on another piece goes on
+    let ready = face(&mut g, &s, &first);
+    live(&mut g, KEY_E, 1);
+    let under = survival(&g).loot.search.is_some();
+    change(&mut g, &gone_line(&s, &first));
+    let ended = survival(&g).loot.search.is_none() && survival(&g).loot.container.is_none() && survival(&g).left_in_piece(&s, key1 as usize).is_none();
+    c.line(ready && under && ended, "changed in play: the piece searched is taken: the search ends, and nothing is taken in");
+    change(&mut g, "");
+    let ready = face(&mut g, &s, &second);
+    live(&mut g, KEY_E, 1);
+    g.world.change_edits(parsed(&gone_line(&s, &first)));
+    search(&mut g);
+    let got = window(&g);
+    c.line(ready && !got.is_empty(), &format!("changed in play: another is taken during a search: it goes on: {}", got));
+
+    // the window, and what is left in the piece
+    built(&mut g);
+    let stays = window(&g) == got;
+    survival_mut(&mut g).take_from_container(0);
+    let left = window(&g);
+    let stacks = survival(&g).left_in_piece(&s, key2 as usize);
+    change(&mut g, "");
+    c.line(stays && left != got && window(&g) == left, "changed in play: and its window stays open over that and its undo");
+    change(&mut g, &gone_line(&s, &second));
+    let shut = survival(&g).loot.container.is_none() && !offers(&mut g, &s, key2, second.kind);
+    c.line(shut, "changed in play: the piece in the window is taken: the window shuts, and E offers nothing there");
+    change(&mut g, "");
+    let offered = offers(&mut g, &s, key2, second.kind);
+    search(&mut g);
+    let back = window(&g);
+    survival_mut(&mut g).close_container();
+    let kept = survival(&g).left_in_piece(&s, key2 as usize) == stacks;
+    let same = if stacks == Some(0) { !offered && back.is_empty() } else { offered && back == left };
+    c.line(kept && same, &format!("changed in play: put back, what was taken is still taken ({} stacks left)", stacks.unwrap_or(99)));
+
+    // a placed one: it moves in the list, and is replaced
+    let (ox, oy) = housewalk::piece_at(&s, &first);
+    let rug = format!("place rug {} {} floor 1", (ox * 10.0).round() / 10.0, (oy * 10.0).round() / 10.0);
+    let base = gone_line(&s, &first);
+    let mut put = None;
+    for n in 0..60 {
+        let line = like(&s, &first, (n as f64) * 0.1);
+        let (words, held, mine) = placed_window(&g, &s, &format!("{}\n{}", base, line));
+        if held >= 2 {
+            put = Some((line, words, piece_key(0, &mine)));
+            break;
+        }
+    }
+    let (line, expected, key) = match put {
+        Some(v) => v,
+        None => {
+            c.line(false, "changed in play: a placed piece with something in it");
+            return;
+        }
+    };
+    change(&mut g, &format!("{}\n{}", base, line));
+    let ready = face_key(&mut g, &s, key);
+    search(&mut g);
+    let got = window(&g);
+    survival_mut(&mut g).take_from_container(0);
+    let left = window(&g);
+    change(&mut g, &format!("{}\n{}\n{}", base, rug, line));
+    c.line(ready && got == expected && left != got && window(&g) == left, &format!("changed in play: a line before a placed piece's moves it in the list: its window stays: {}", got));
+    change(&mut g, &format!("{}\n{}\n{}", base, rug, like(&s, &first, 7.0)));
+    c.line(survival(&g).loot.container.is_none(), "changed in play: its line says another place: the window shuts");
+    let stacks = survival(&g).left_in_piece(&s, key as usize);
+    change(&mut g, &base);
+    change(&mut g, &format!("{}\n{}", base, line));
+    let _ = face_key(&mut g, &s, key);
+    search(&mut g);
+    let back = window(&g);
+    survival_mut(&mut g).close_container();
+    c.line(stacks == Some(1) && back == left, &format!("changed in play: and the line as it was again finds what was left in it: {}", back));
+}
+
+// Wardrobes put where zombies stand: in the middle of a room, against walls, in doorways and beside the stair's hole. Nobody stays
+// in one, goes through a wall or a floor, or ends in anything.
+fn put_on_zombies(c: &mut Check) {
+    let mut g = new_game();
+    let s = match home(&mut g) {
+        Some(s) => s,
+        None => {
+            c.line(false, "changed in play: an open home of two storeys");
+            return;
+        }
+    };
+    // the places, in the house's frame: (a, f, floor, turn)
+    let mut spots: Vec<(f64, f64, usize, u8)> = Vec::new();
+    if let Some(h) = walk_of(&g, &s) {
+        for cut in h.cuts.iter() {
+            if cut.door && cut.side < 0 {
+                let (m, line) = ((cut.lo + cut.hi) * 0.5, (cut.t0 + cut.t1) * 0.5);
+                let (a, f) = if cut.along_i { (m, line) } else { (line, m) };
+                spots.push((a, f, cut.floor, if cut.along_i { 0 } else { 1 }));
+            }
+        }
+        spots.truncate(3);
+        for w in h.walls.iter() {
+            if spots.len() < 7 && w.floor == 0 && w.b.a1 - w.b.a0 + w.b.f1 - w.b.f0 > 150.0 {
+                let (ma, mf) = ((w.b.a0 + w.b.a1) * 0.5, (w.b.f0 + w.b.f1) * 0.5);
+                // 2 off the face that is nearer the middle of the house
+                if w.along_i {
+                    let up = mf < (h.f0 + h.f1) * 0.5;
+                    spots.push((ma, if up { w.b.f1 + 18.0 } else { w.b.f0 - 18.0 }, 0, 0));
+                } else {
+                    let up = ma < (h.a0 + h.a1) * 0.5;
+                    spots.push((if up { w.b.a1 + 18.0 } else { w.b.a0 - 18.0 }, mf, 0, 1));
+                }
+            }
+        }
+        for flight in h.stairs.iter() {
+            if flight.floor == 0 {
+                spots.push((flight.b.a0 - 18.0, (flight.b.f0 + flight.b.f1) * 0.5, 1, 1));
+                spots.push((flight.b.a1 + 18.0, (flight.b.f0 + flight.b.f1) * 0.5, 1, 1));
+            }
+        }
+    }
+    let mut lines = String::new();
+    for &(a, f, floor, q) in spots.iter() {
+        let (x, y) = housewalk::to_world(&s, a, f);
+        let (vx, vy) = housewalk::looks(&s, q);
+        let turn = js_atan2(vy, vx) * (180.0 / 3.141592653589793);
+        lines.push_str(&format!("place wardrobe {} {} floor {} turn {}\n", (x * 10.0).round() / 10.0, (y * 10.0).round() / 10.0, floor + 1, turn.round()));
+    }
+    // the player beside the house, not in it
+    let (ox, oy) = housewalk::to_world(&s, s.shift, s.front_b + 90.0);
+    g.ch.place(ox, oy, 0.0);
+    quiet(&mut g, 0, 120);
+    let (mut put, mut caught, mut bad) = (0, 0, 0);
+    let mut said = String::new();
+    let (mut body_left, mut thing_left) = (false, false);
+    for round in 0..7 {
+        survival_mut(&mut g).foes.list.clear();
+        survival_mut(&mut g).loot.ground.clear();
+        // one in each piece, each round at another part of it: where he could stand, and will be in the way
+        let off = [(0.0, 0.0), (-22.0, -6.0), (22.0, 6.0), (-12.0, 9.0), (12.0, -9.0), (0.0, -13.0), (0.0, 13.0)][round];
+        let mut ids = Vec::new();
+        for &(a, f, floor, q) in spots.iter() {
+            let (a, f) = if q % 2 == 0 { (a + off.0, f + off.1) } else { (a + off.1, f + off.0) };
+            let h = match walk_of(&g, &s) {
+                Some(h) => h,
+                None => break,
+            };
+            let z = h.floor_z(floor);
+            let (x, y) = housewalk::to_world(&s, a, f);
+            let (mut px, mut py) = (x, y);
+            let stands = h.surface(x, y, z).map_or(false, |v| v.1 && (v.0 - z).abs() < 4.0) && !h.push(&mut px, &mut py, 9.0, z);
+            if stands {
+                ids.push((resident(&mut g, &s, (x, y, z)), x, y, z));
+            }
+        }
+        let mut dead = None;
+        if round == 0 && ids.len() > 1 {
+            // one of them dead, and a thing under another piece
+            let n = ids.len() - 1;
+            kill(&mut g, ids[n].0);
+            drop_at(&mut g, (ids[0].1, ids[0].2, ids[0].3), 91);
+            live(&mut g, 0, 120);
+            dead = find(&g, ids[n].0).map(|z| (z.id, z.x, z.y, z.z));
+            ids.truncate(n);
+        }
+        let lay = things(&g, 91);
+        change(&mut g, &lines);
+        put += ids.len();
+        for &(id, x, y, z) in ids.iter() {
+            let (now, h) = match (find(&g, id), walk_of(&g, &s)) {
+                (Some(z), Some(h)) => (z, h),
+                _ => {
+                    bad += 1;
+                    continue;
+                }
+            };
+            let (mut was_x, mut was_y) = (x, y);
+            caught += h.push(&mut was_x, &mut was_y, 6.0, z) as usize;
+            let (mut px, mut py) = (now.x, now.y);
+            let stuck = h.push(&mut px, &mut py, 6.0, now.z);
+            let fell = (now.z - z).abs() > 4.0 || !h.surface(now.x, now.y, z).map_or(false, |v| v.1 && (v.0 - z).abs() < 4.0);
+            let through = h.sight([x, y, z + 10.0], [now.x, now.y, z + 10.0]) < 1.0;
+            if stuck || fell || through {
+                bad += 1;
+                said = format!(" (at {} {} floor {}: in something {}, off its floor {}, through a wall {})", x.round(), y.round(), ((z - h.floor_z(0)) / 90.0).round() + 1.0, stuck, fell, through);
+            }
+        }
+        if let Some(d) = dead {
+            body_left = find(&g, d.0).map_or(false, |z| z.x == d.1 && z.y == d.2 && z.z == d.3);
+            thing_left = lay.is_some() && things(&g, 91) == lay;
+        }
+        change(&mut g, "");
+    }
+    c.line(caught >= 12 && bad == 0, &format!("changed in play: wardrobes put on {} zombies ({} of them in one): none is left in it, or through a wall or a floor{}", put, caught, said));
+    c.line(body_left && thing_left, "changed in play: the dead one and the thing under a new piece stay where they are");
+}
+
 pub fn run(c: &mut Check) {
     taken_away(c);
     put_down(c);
@@ -810,4 +1061,6 @@ pub fn run(c: &mut Check) {
     put_in_place(c, false);
     put_in_place(c, true);
     in_no_room(c);
+    changed_while_searched(c);
+    put_on_zombies(c);
 }
