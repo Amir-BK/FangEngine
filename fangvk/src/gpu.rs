@@ -58,7 +58,7 @@ const MAX_FRAME_DIM: i32 = 8192; // the largest frame side (the largest a window
 const HUD_VERTEX_BYTES: usize = 12;
 const HUD_MAX_VERTICES: usize = 60000;
 const MODULES: usize = 10;
-const FAR_PARAM_BYTES: usize = 288; // the uniform buffer of the far pass (Gpu::draw_far, 18 vec4s)
+const FAR_PARAM_BYTES: usize = 480; // the uniform buffer of the far pass (Gpu::draw_far, 30 vec4s)
 const BOUND_WORLD: u32 = 0; // the scenery pipelines, as bound_pipe says which one is bound
 const BOUND_HORDE: u32 = 1;
 const BOUND_BLEND: u32 = 2;
@@ -2021,7 +2021,7 @@ impl Gpu {
     //
     // The far pass: one extra pipeline (shaders/sky.vert's screen-covering triangle and shaders/far.frag) with its own pipeline layout:
     // the same push constants as the scenery layout and one descriptor set: bindings 0, 1 and 3 are combined image samplers (far_set
-    // picks the textures), binding 2 is a 288-byte uniform buffer (draw_far writes it).
+    // picks the textures), binding 2 is a 480-byte uniform buffer (draw_far writes it).
 
     // The optimal-tiling features the device reports for a format.
     fn format_features(&self, format: u32) -> u32 {
@@ -2694,9 +2694,9 @@ impl Gpu {
     }
 
     // Draws the far pass: one screen-covering triangle that the far shader fills, no depth test or write (what is drawn after it,
-    // the scenery, covers it). Call it right after begin_frame, before any scenery draw. `params` (at most 288 bytes) become the
+    // the scenery, covers it). Call it right after begin_frame, before any scenery draw. `params` (at most 480 bytes) become the
     // far shader's uniform block (the rest of the block is zero); there is one block per frame, so a second call in the same frame
-    // does nothing. Returns false (and draws nothing) outside a frame, before far_set, for more than 288 bytes or a second call.
+    // does nothing. Returns false (and draws nothing) outside a frame, before far_set, for more than 480 bytes or a second call.
     pub fn draw_far(&mut self, params: &[u8]) -> bool {
         if !self.in_frame || !self.far_bound || self.far_drawn || params.len() > FAR_PARAM_BYTES {
             return false;

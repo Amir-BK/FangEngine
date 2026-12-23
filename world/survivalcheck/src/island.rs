@@ -40,7 +40,7 @@ pub fn run(c: &mut Check) {
         let ang = (k as f64) * PI * 0.25;
         let ux = cos64(ang);
         let uy = sin64(ang);
-        let sr = island::shore_radius(seed.sh, seed.island, ux, uy);
+        let sr = island::shore_on_ray(&seed, ux, uy);
         let sx = ux * (sr + 8000.0);
         let sy = uy * (sr + 8000.0);
         let cd = island::coast_dist(&seed, sx, sy);
@@ -111,7 +111,7 @@ pub fn run(c: &mut Check) {
         let ang = (k as f64) * PI * 0.125;
         let ux = cos64(ang);
         let uy = sin64(ang);
-        let sr = island::shore_radius(rseed.sh, rseed.island, ux, uy);
+        let sr = island::shore_on_ray(&rseed, ux, uy);
         let mut d = 35_000.0;
         while d < sr - 20_000.0 {
             let h = relief::height(&rseed, ux * d, uy * d);
@@ -120,26 +120,35 @@ pub fn run(c: &mut Check) {
             }
             d += 8000.0;
         }
-        for off in [-8000.0, 0.0, 5000.0] {
-            let px = ux * (sr - off);
-            let py = uy * (sr - off);
+        for off in [150.0, 2000.0, 8000.0] {
+            let px = ux * (sr + off);
+            let py = uy * (sr + off);
             if relief::height(&rseed, px, py) != 0.0 {
                 coast_zero = false;
             }
         }
     }
-    c.line(max_h > 500.0 && coast_zero, "island relief has interior mountains and zero height at coast and sea");
+    c.line(max_h > 500.0 && coast_zero, "island relief has interior mountains and zero height at sea");
 
     // 7. Shallow surf is walkable; deep sea pushes back
-    let esr = island::shore_radius(seed.sh, seed.island, 1.0, 0.0);
+    let esr = island::shore_on_ray(&seed, 1.0, 0.0);
     let mut scratch: Vec<Obstacle> = Vec::new();
-    let mut wx = esr + 200.0;
+    // out along the ray to where the water is that deep: the shore need not lie square to it
+    let mut shallow = esr;
+    while island::sea_depth(&seed, shallow, 0.0) < 250.0 {
+        shallow += 20.0;
+    }
+    let mut deep = shallow;
+    while island::sea_depth(&seed, deep, 0.0) < 1200.0 {
+        deep += 20.0;
+    }
+    let mut wx = shallow;
     let mut wy = 0.0;
     let surf_hit = g.world.collide_circle(&mut wx, &mut wy, 12.0, WATER_Y - 5.0, &mut scratch);
-    let mut dx = esr + 1200.0;
+    let mut dx = deep;
     let mut dy = 0.0;
     let deep_hit = g.world.collide_circle(&mut dx, &mut dy, 12.0, WATER_Y - 5.0, &mut scratch);
-    c.line(!surf_hit && deep_hit && dx < esr + island::DEEP_STOP, "shallow surf allows wading and deep sea blocks walkers");
+    c.line(!surf_hit && deep_hit && island::sea_depth(&seed, dx, dy) < island::DEEP_STOP + 20.0, "shallow surf allows wading and deep sea blocks walkers");
 
     // 8. Far map agrees: ocean is WATER_Y, inland is >= 0.0
     let mut baker = FarBaker::new();
@@ -151,4 +160,97 @@ pub fn run(c: &mut Check) {
         _ => false,
     };
     c.line(far_ok, "far map reports WATER_Y at sea and non-negative height inland");
+
+    // 9. The small islands: dry in the middle, near and far; the sea between is deep, and pushes a walker back to the island he left
+    let mut n = 0;
+    let mut dry = true;
+    let mut apart = true;
+    let mut back = true;
+    for i in 0..island::ISLETS {
+        let e = island::islet(seed.sh, seed.island, i);
+        if e.kind == island::ISLET_NONE {
+            continue;
+        }
+        n += 1;
+        g.world.stream((e.x / 1000.0).floor() as i32, (e.y / 1000.0).floor() as i32, 0, 0);
+        if island::coast_dist(&seed, e.x, e.y) < island::BEACH || g.world.surface(e.x, e.y) < 0.0 {
+            dry = false;
+        }
+        baker.bake_now(&g.world.pal, &seed, e.x, e.y);
+        match baker.front.ground_at(e.x, e.y) {
+            Some(q) => if q.h < 0.0 { dry = false; },
+            None => dry = false,
+        }
+        // towards the main island: open water, all of it nearer to one shore than the other
+        let l = (e.x * e.x + e.y * e.y).sqrt();
+        let ux = -e.x / l;
+        let uy = -e.y / l;
+        if island::coast_dist(&seed, e.x + ux * (e.r + 14000.0), e.y + uy * (e.r + 14000.0)) > -island::SURF {
+            apart = false;
+        }
+        let mut px = e.x + ux * (e.r + 9000.0);
+        let mut py = e.y + uy * (e.r + 9000.0);
+        let hit = g.world.collide_circle(&mut px, &mut py, 12.0, WATER_Y - 5.0, &mut scratch);
+        let left = ((px - e.x) * (px - e.x) + (py - e.y) * (py - e.y)).sqrt();
+        if !hit || left > e.r + 9000.0 || island::sea_depth(&seed, px, py) > island::DEEP_STOP + 60.0 {
+            back = false;
+        }
+    }
+    c.line(n > 0 && dry, "small islands are dry land, near and in the far map");
+    c.line(apart && back, "deep water parts the small islands from the main one and pushes a walker back to his own");
+
+    // 10. The coast of four worlds has cliffs, lagoons and bays, and no town stands in the water or on a cliff
+    let mut varied = true;
+    let mut clear = true;
+    for name in ["dead-signal", "ashfall", "mirelands", "cinder-fork"] {
+        let mut s = worldgen::hash::Seed::new(name);
+        s.relief = true;
+        s.island = island::DEFAULT_RADIUS;
+        let mut cliffs = 0;
+        let mut lagoons = 0;
+        let mut near = 1.0e12f64;
+        let mut far = 0.0f64;
+        for k in 0..360 {
+            let ang = (k as f64) * PI / 180.0;
+            let ux = cos64(ang);
+            let uy = sin64(ang);
+            let sr = island::shore_on_ray(&s, ux, uy);
+            near = near.min(sr);
+            far = far.max(sr);
+            let mut top = 0.0f64;
+            let mut wet = false;
+            for j in 1..60 {
+                let r = sr - (j as f64) * 200.0;
+                top = top.max(island::cliff_height(&s, ux * r, uy * r, None));
+                if island::main_dist(s.sh, s.island, ux * r, uy * r) < -100.0 {
+                    wet = true;
+                }
+            }
+            if top > 800.0 {
+                cliffs += 1;
+            }
+            if wet {
+                lagoons += 1;
+            }
+        }
+        println!("  {}: of 360 stretches {} cliffs, {} with water behind the shore; shore {} to {} m out", name, cliffs, lagoons, (near * 0.03) as i32, (far * 0.03) as i32);
+        if cliffs < 30 || lagoons < 30 || far - near < 60000.0 {
+            varied = false;
+        }
+        for ty in -13..14 {
+            for tx in -13..14 {
+                let t = town_at(&s, tx, ty);
+                if t.ok {
+                    let x = (t.cx as f64) * OMT_F;
+                    let y = (t.cy as f64) * OMT_F;
+                    if island::coast_dist(&s, x, y) < island::BEACH || island::cliff_height(&s, x, y, None) > 0.0 {
+                        println!("  {}: town at {} {} is {} from the shore", name, x, y, island::coast_dist(&s, x, y));
+                        clear = false;
+                    }
+                }
+            }
+        }
+    }
+    c.line(varied, "every coast has cliffs, lagoons and bays");
+    c.line(clear, "no town stands in the water or on a cliff");
 }
