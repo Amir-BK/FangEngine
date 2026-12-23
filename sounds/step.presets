@@ -16,3 +16,19 @@ heel 0.6
 heel_hz 100
 sole 1.2
 level 0.6
+
+preset stroke
+label A swimmer's stroke: the water alone, drawn through
+heel 0
+sole 0
+loose 0
+drag 1
+level 0.5
+
+preset splash
+label Going in: a splash and its drops
+heel 0
+sole 0
+loose 0
+drag 0.4
+level 1.8

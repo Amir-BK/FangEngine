@@ -66,8 +66,10 @@ use fangvk::mesh::{push_batch, push_ribbon, push_skinned, HordeInstance, Vertex}
 use fangvk::window::Window;
 use worldlib::game::{push_label, push_value, Game, HudText, FOG, MOUSE_SENS, SKY_TOP};
 use worldlib::onslaught::{Figure, BUCKETS};
+use worldlib::waves;
 use worldlib::world;
 
+mod boatdraw; // the boats (FANG_SEA=1)
 mod cardraw;
 mod console; // the line for commands (` or F1): teleporting, the time of day, editing the world
 mod daylight; // the time of day (FANG_TIME, FANG_DAY, the period key)
@@ -131,6 +133,7 @@ fn frame_size() -> (i32, i32, bool) {
 #[derive(Clone, Copy)]
 struct Resident {
     mesh: Option<MeshId>,
+    water: Option<MeshId>, // its see-through water (FANG_SEA=1 with the look)
     cx: i32,
     cy: i32,
     detail: bool,
@@ -627,6 +630,7 @@ impl FarView {
 // The game's world on the GPU: which chunk is in which mesh, and the scratch space of a frame.
 struct Scene {
     resident: Vec<Resident>,
+    wake: Vec<[f32; 4]>, // of a boat or a swimmer (Game::wake_line)
     verts: Vec<Vertex>,
     skin_verts: Vec<Vertex>,
     skin_mats: Vec<Mat4>,
@@ -656,6 +660,7 @@ struct Scene {
     air_placed: bool,     // the host placed an airfield ahead of need this frame: the stand-ins make nothing (trees.rs)
     light: Vec3,          // towards the sun
     cars: cardraw::CarDraw, // FANG_CARS=1: the cars on the GPU
+    boats: boatdraw::BoatDraw, // the boats (FANG_SEA=1)
     figures: figures::Figures,
     range: u8,            // FANG_VK_RANGE: this frame shows distance, 1 in black, 2 in white (0: the usual picture)
     plants: Option<plants::PlantField>, // ground cover and leaf sprays (the richer look), made at the first frame
@@ -704,7 +709,8 @@ impl Scene {
             }
         };
         Scene {
-            resident: vec![Resident { mesh: None, cx: 0, cy: 0, detail: true, inner: false, ajar: 0, made: 0, epoch: 0 }; game.world.slots.len()],
+            resident: vec![Resident { mesh: None, water: None, cx: 0, cy: 0, detail: true, inner: false, ajar: 0, made: 0, epoch: 0 }; game.world.slots.len()],
+            wake: Vec::new(),
             verts: Vec::new(),
             skin_verts: Vec::new(),
             skin_mats: Vec::new(),
@@ -733,6 +739,7 @@ impl Scene {
             tree_far: if trees_on { trees::far_plane() } else { 0.0 },
             light: sun_direction(far_on),
             cars: cardraw::CarDraw::new(),
+            boats: boatdraw::BoatDraw::new(),
             figures: figures::Figures::new(),
             range: 0,
             plants: None,
@@ -792,6 +799,9 @@ impl Scene {
         if let Err(e) = self.cars.upload(gpu, game) {
             fail("cannot upload the cars", e);
         }
+        if let Err(e) = self.boats.upload(gpu, game) {
+            fail("cannot upload the boats", e);
+        }
         for i in 0..game.world.slots.len() {
             let s = &game.world.slots[i];
             let r = self.resident[i];
@@ -799,6 +809,9 @@ impl Scene {
                 if !s.live || s.cx != r.cx || s.cy != r.cy || s.detail != r.detail || s.inner != r.inner || s.ajar != r.ajar || s.made != r.made || r.epoch != game.world.epoch {
                     gpu.release_mesh(m);
                     self.resident[i].mesh = None;
+                    if let Some(w) = self.resident[i].water.take() {
+                        gpu.release_mesh(w);
+                    }
                 }
             }
         }
@@ -813,9 +826,18 @@ impl Scene {
                         self.verts.clear();
                         push_batch(&s.land, &mut self.verts);
                         match gpu.upload_mesh(&self.verts) {
-                            Ok(m) => self.resident[i] = Resident { mesh: Some(m), cx: s.cx, cy: s.cy, detail: s.detail, inner: s.inner, ajar: s.ajar, made: s.made, epoch: game.world.epoch },
+                            Ok(m) => self.resident[i] = Resident { mesh: Some(m), water: None, cx: s.cx, cy: s.cy, detail: s.detail, inner: s.inner, ajar: s.ajar, made: s.made, epoch: game.world.epoch },
                             Err(e) => fail("cannot upload a chunk", e),
                         }
+                        if !s.water.positions.is_empty() {
+                            self.verts.clear();
+                            push_batch(&s.water, &mut self.verts);
+                            match gpu.upload_mesh(&self.verts) {
+                                Ok(m) => self.resident[i].water = Some(m),
+                                Err(e) => fail("cannot upload a chunk's water", e),
+                            }
+                        }
+                        game.world.slots[i].water = Batch::new();
                         // the GPU has it: the CPU copy of the geometry (the biggest part of a chunk) is not needed again
                         game.world.slots[i].land = Batch::new();
                     }
@@ -952,6 +974,10 @@ impl Scene {
         gpu.look_origin(game.ox * 0.01, game.oy * 0.01);
         gpu.look_time(game.seconds); // the waves of the richer look's water
         gpu.look_wind(self.weather.wind(game)); // in the plants and the trees
+        self.wake.clear();
+        let beam = game.wake_line(&mut self.wake);
+        gpu.look_wake(beam, &self.wake);
+        gpu.look_sea(if game.world.sea { Some((waves::phases(game.seconds), self.weather.force)) } else { None });
         let mut env = environment(game.reach, far_radius, self.light);
         if self.range > 0 {
             let c = if self.range == 1 { Color::rgb(0, 0, 0) } else { Color::rgb(255, 255, 255) };
@@ -1003,6 +1029,7 @@ impl Scene {
             rf.draw(gpu, game);
         }
         self.cars.draw(gpu, game, &mut self.skin_mats, &mut self.skin_posed);
+        self.boats.draw(gpu, game, &mut self.skin_mats, &mut self.skin_posed);
         self.day.draw(gpu); // far lamps as points of light, porch lanterns
         self.split.standins = micros(t);
         let t = Instant::now();
@@ -1039,6 +1066,16 @@ impl Scene {
             self.draw_horde(gpu, game);
         }
         self.held.draw(gpu, game);
+        // the sea's and the lakes' water near the eye (the backend draws it when everything opaque has been)
+        for dy in -rad..(rad + 1) {
+            for dx in -rad..(rad + 1) {
+                if let Some(i) = game.world.get(game.ccx + dx, game.ccy + dy) {
+                    if let Some(m) = self.resident[i].water {
+                        gpu.draw_water(m, Vec3::new((dx * 10) as f32, 0.0, (dy * 10) as f32));
+                    }
+                }
+            }
+        }
         // the see-through propeller disc goes over everything opaque (zombies and tracers included)
         for v in game.plane_views().iter() {
             if let Some(f) = &game.flight {
@@ -1346,6 +1383,10 @@ fn new_game(host_streams: bool, settings: Option<&settings::Settings>) -> Game {
     }
     // FANG_EDITS=FILE: hand-made changes on top of the seed (docs/design/edits.md), after the town layout is chosen
     worldlib::editfile::from_env(&mut game, "worldvk");
+    // FANG_SEA=1: a deep sea to swim and sail in (docs/design/water.md), round an island: the endless world has only ponds of 1 m
+    if env_on("FANG_SEA") && game.world.island != 0 {
+        game.set_sea(true);
+    }
     // FANG_ROADS=1: the island's roads, and with them its rivers, organic towns and sites; FANG_RIVERS=1: its rivers alone. Made now, while the
     // world loads (FANG_SURVIVAL changes nothing about them)
     if env_on("FANG_ROADS") && !env_off("FANG_RIVERS") {

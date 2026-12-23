@@ -727,6 +727,7 @@ impl Gpu {
 
     // Ends the scene and whatever comes after it, up to the finished picture in the colour image (TRANSFER_SRC_OPTIMAL).
     pub(super) fn finish_picture(&mut self) {
+        self.water_flush(); // (cloud_pass has done it in any frame with something see-through)
         if !self.post.on {
             self.record_overlay();
             // SAFETY: recording, inside the render pass

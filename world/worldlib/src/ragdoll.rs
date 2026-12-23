@@ -339,7 +339,9 @@ impl Doll {
 
     // The height of what is under a point, in the points' frame.
     fn ground(&self, world: &World, p: Vec3) -> f32 {
-        let h = world.stand(self.ox + p.x as f64, self.oy + p.z as f64, self.oz + p.y as f64).max(world.water(self.ox + p.x as f64, self.oy + p.z as f64) - 25.0);
+        // in the deep sea a body floats at the surface
+        let under = if world.sea { 8.0 } else { 25.0 };
+        let h = world.stand(self.ox + p.x as f64, self.oy + p.z as f64, self.oz + p.y as f64).max(world.water(self.ox + p.x as f64, self.oy + p.z as f64) - under);
         (h - self.oz) as f32
     }
 

@@ -2009,6 +2009,7 @@ impl Gpu {
 
     // Draws the clouds, once a frame, when the opaque scene is complete: before the see-through draw or the overlay.
     fn cloud_pass(&mut self) {
+        self.water_flush();
         if self.cloud.on && !self.cloud.done && self.in_frame {
             self.cloud.record(self.cmd);
             self.bound_pipe = BOUND_FAR; // not a scenery pipeline: the next one binds its own

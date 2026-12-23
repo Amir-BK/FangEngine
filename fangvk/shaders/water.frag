@@ -1,0 +1,300 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+// The see-through water near the eye (the richer look with a sea), drawn after everything opaque, twice over the same triangles: with
+// THROUGH what is behind it is multiplied by what the surface lets through, and the nearest surface goes into the depth; then what that
+// one gives itself is added (the sky it mirrors, the sun's glitter, foam). One pass with dual-source blending was tried: no faster.
+// What lies under the sea has been coloured by the way through the water already (look.frag), so for the sea the first pass only takes
+// off what is mirrored away and darkens wet sand; lakes and rivers above the sea's level take their colour from the depth at the
+// water's own corners. Far off the surface goes over into far.frag's water, which lets nothing through.
+// The shore (lace, thin sheet, wet sand) takes ideas from LonelyIsland's foam.wgsl and water.wgsl, commit 68df25d, MIT licence,
+// (c) 2026 Zicore (THIRD-PARTY-NOTICES.md); modified: none of its code is run as it was, it drives all from a distance to the shore.
+layout(push_constant) uniform Frame {
+    mat4 vp;
+    vec4 offset_fog_start;
+    vec4 cam_fog_end;
+    vec4 light_ambient;
+    vec4 phases;
+} pc;
+
+#ifndef THROUGH
+layout(set = 0, binding = 0) uniform sampler2DShadow u_shadow;
+#endif
+
+layout(location = 0) in vec3 v_rel;
+layout(location = 1) in vec4 v_data;  // depth (game units), shore distance, swell share, 1 above the sea's level
+layout(location = 2) in vec2 v_slope; // of the swell
+
+layout(location = 0) out vec4 out_color;
+
+#define LK_SET 0
+#include "look.glsl"
+#ifndef THROUGH
+#include "look_shadow.glsl"
+#endif
+#include "surf.glsl"
+
+// Lace: 0 on the walls of a net of cells, up to about 1 in the middle of a cell; `freq` cells to a unit (a power of two).
+float lace(vec2 p, float freq) {
+    vec2 q = p * freq;
+    vec2 i = floor(q);
+    vec2 f = q - i;
+    ivec2 m = ivec2(int(4096.0 * freq) - 1);
+    float a = 8.0;
+    float b = 8.0;
+    for (int y = -1; y <= 1; y++) {
+        for (int x = -1; x <= 1; x++) {
+            ivec2 c = (ivec2(i) + ivec2(x, y)) & m;
+            vec2 d = vec2(float(x), float(y)) + vec2(sf_hash(c), sf_hash(c + ivec2(19, 7))) * 0.9 - f;
+            float r = dot(d, d);
+            if (r < a) {
+                b = a;
+                a = r;
+            } else if (r < b) {
+                b = r;
+            }
+        }
+    }
+    return sqrt(b) - sqrt(a);
+}
+
+// How much of the surface is white with foam of thickness `thick` (0 none, 1 closed): thin foam is only the walls between the holes,
+// and it opens as it ages. Far off it is its mean.
+float foam_cover(vec2 p, float t, float thick, float pixel) {
+    if (thick <= 0.02) {
+        return 0.0;
+    }
+    float far = smoothstep(0.03, 0.12, pixel);
+    float white = thick * 0.6;
+    if (far < 1.0) {
+        vec2 warp = vec2(lk_noise(p + 61.0, 2.0), lk_noise(p + 87.0, 2.0)) - 0.5;
+        float big = lace(p + 0.30 * warp + vec2(0.0625, 0.0) * t, 4.0);
+        float fine = lace(p - 0.20 * warp + vec2(0.0, 0.0625) * t, 16.0);
+        float wall = mix(big, fine, 0.35);
+        float near = smoothstep(-0.06, 0.06, thick * thick * 0.95 + thick * 0.12 - wall - 0.03);
+        white = mix(near * min(0.55 + thick, 1.0), white, far);
+    }
+    return white;
+}
+
+// The wake at `at` (renderer units): x the foam's thickness, yz the slope of the waves that spread from it.
+vec3 wake_at(vec2 at) {
+    vec3 sum = vec3(0.0);
+    if (lk.wake_about.z <= 0.0 || distance(at, lk.wake_about.xy) > lk.wake_about.z) {
+        return sum;
+    }
+    float beam = lk.wake_about.w;
+    for (int i = 0; i < 25; i++) {
+        vec4 a = lk.wake[i];
+        vec4 b = lk.wake[i + 1];
+        if (b.w < 0.0) {
+            break;
+        }
+        vec2 ab = b.xy - a.xy;
+        float u = dot(at - a.xy, ab) / max(dot(ab, ab), 1.0e-6);
+        float k = clamp(u, 0.0, 1.0);
+        vec2 d = at - (a.xy + ab * k);
+        float off = length(d);
+        float age = mix(a.z, b.z, k);
+        float power = mix(a.w, b.w, k) * (1.0 - age);
+        // the churned water astern, and the two arms that run apart
+        float c = off / (beam * (0.55 + 1.3 * age));
+        sum.x = max(sum.x, 0.95 * power * (1.0 - age) * exp(-c * c));
+        float beside = smoothstep(-0.25, 0.0, u) * (1.0 - smoothstep(1.0, 1.25, u));
+        float width = beam * (0.16 + 0.7 * age);
+        float q = (off - beam * (0.95 + 6.0 * age)) / width;
+        float arm = exp(-q * q) * beside * power;
+        sum.x = max(sum.x, 0.75 * arm * (1.0 - age));
+        vec2 slope = d / max(off, 1.0e-3) * (-0.55 * q * arm);
+        if (dot(slope, slope) > dot(sum.yz, sum.yz)) {
+            sum.yz = slope;
+        }
+    }
+    return sum;
+}
+
+// How far up the sand a wave's sheet is (0 to 1) at `tau` of its period, and when in it the sheet has left a place that lies `x` of
+// the whole way up.
+float run_up(float tau) {
+    if (tau < 0.3) {
+        float a = 1.0 - tau / 0.3;
+        return 1.0 - a * a;
+    }
+    float b = (tau - 0.3) / 0.7;
+    return 1.0 - b * sqrt(b);
+}
+
+float left_at(float x) {
+    float a = max(1.0 - x, 0.0);
+    return 0.3 + 0.7 * pow(a, 0.6667);
+}
+
+void main() {
+    vec3 l = pc.light_ambient.xyz;
+    vec3 pos = v_rel + pc.cam_fog_end.xyz;
+    vec3 w = pos + vec3(lk.origin.x, 0.0, lk.origin.y);
+    vec2 p = w.xz;
+    float t = lk.origin.z;
+    float dist = length(v_rel);
+    vec3 view = v_rel / max(dist, 1.0e-4);
+    vec2 ax = dFdx(pos.xz);
+    vec2 ay = dFdy(pos.xz);
+    float pixel = max(length(dFdx(v_rel)), length(dFdy(v_rel)));
+    float depth = v_data.x;
+    float shore = v_data.y;
+    bool sea = v_data.z > 0.5;
+    bool fresh = v_data.w > 0.5;
+    float wind = max(lk.origin.w - 1.0, 0.0);
+    // which way the shore lies (the gradient of the distance to it)
+    vec2 ds = vec2(dFdx(shore), dFdy(shore));
+    float det = ax.x * ay.y - ax.y * ay.x;
+    vec2 off = abs(det) > 1.0e-12 ? vec2(ds.x * ay.y - ds.y * ax.y, ds.y * ax.x - ds.x * ay.x) / det : vec2(0.0);
+    off /= max(length(off), 1.0e-3);
+
+    float near = 1.0 - smoothstep(40.0, 200.0, dist);
+    float farness = max(smoothstep(50.0, 170.0, dist), 1.0 - smoothstep(0.02, 0.09, -view.y)); // (nothing is seen through it at a glance)
+    float rough_a = mix(0.5, lk_noise(p, 1.0), clamp(1.6 - 3.2 * pixel, 0.0, 1.0));
+    float rough_b = mix(0.5, lk_noise(p + 5.0, 8.0), clamp(1.6 - 25.6 * pixel, 0.0, 1.0));
+    float s = shore + near * (26.0 * (rough_a - 0.5) + 9.0 * (rough_b - 0.5)); // the shore distance, made uneven
+
+    // ---- the sheet that runs up the beach and drains ----
+    float sheet = 1.0;
+    float wet = 1.0 - farness; // (under the sheet it is wet)
+    float there = 1.0;
+    float thick = 0.0; // of the foam
+    float surf_far = 1.0 - smoothstep(150.0, 320.0, dist);
+    if (s < 260.0) { // (beyond, all of this is as set above)
+        float period = sea ? SF_PERIOD : 4.0;
+        float beat = t / period + 0.55 * sf_noise(p + 17.0, 0.0625) + 0.20 * sf_noise(p + 41.0, 0.25);
+        float tau = fract(beat);
+        int wave = int(floor(beat));
+        float reach = sea ? 25.0 + 95.0 * sf_size(p, wave) : 9.0;
+        float reach_before = sea ? 25.0 + 95.0 * sf_size(p, wave - 1) : 9.0;
+        float x = -s; // inland of the still shore line
+        float front = x + 4.0 - reach * run_up(tau); // below 0: the sheet covers this place
+        sheet = 1.0 - smoothstep(-3.0 - 60.0 * pixel, 3.0 + 60.0 * pixel, front);
+        float still_water = smoothstep(-0.2, 0.5 + min(20.0 * pixel, 2.0), depth - near * (1.6 * rough_a + 0.5 * rough_b));
+        float inland = 1.0 - smoothstep(105.0, 150.0, x); // the sand ends somewhere: nothing of this beyond
+        there = max(still_water, sheet) * inland;
+        // wet sand: how long ago the sheet was here
+        float age = 9.0;
+        float from = max(x + 4.0, 0.0);
+        if (from < reach && tau > left_at(from / reach)) {
+            age = tau - left_at(from / reach);
+        } else if (from < reach_before) {
+            age = max(tau + 1.0 - left_at(from / reach_before), 0.0);
+        }
+        wet = max(exp(-1.5 * age), 0.85 * (1.0 - smoothstep(0.0, 35.0, x))) * (1.0 - smoothstep(110.0, 150.0, x));
+        wet = max(wet, sheet * (1.0 - smoothstep(110.0, 150.0, x))) * (1.0 - farness); // (under the sheet it is wet)
+        if (there <= 0.003 && wet <= 0.03) {
+            discard;
+        }
+        // the sheet's own foam: a bright line at its front and lace behind, thinner as it drains
+        float drain = 1.0 - 0.75 * smoothstep(0.3, 1.0, tau);
+        float big = sea ? clamp(reach / 90.0, 0.0, 1.0) : 0.25;
+        float line = exp(-max(-front, 0.0) / (sea ? 9.0 : 3.0));
+        thick = max(thick, sheet * big * drain * (0.90 * line + 0.45 * exp(-max(-front, 0.0) / 70.0)) * surf_far);
+        // and what stays at the still line
+        thick = max(thick, (sea ? 0.45 : 0.25) * exp(-abs(s - 10.0) / 22.0) * (0.4 + 0.6 * rough_a) * surf_far);
+    }
+
+    // ---- the surf: swell that stands up, breaks and leaves foam ----
+    float face = 0.0; // the shaded front of a swell
+    float hump = 0.0; // its slope towards the open water
+    if (sea && (s < 720.0 || wind > 0.45)) {
+        float phase = sf_phase(p, s, t);
+        float f = fract(phase);
+        int k = int(floor(phase));
+        float behind = sf_size(p, k);
+        float ahead = sf_size(p, k + 1);
+        float c = f < 0.5 ? f : f - 1.0; // from the nearest crest, above 0 on its seaward side
+        float size = f < 0.5 ? behind : ahead;
+        float breaking = 1.0 - smoothstep(150.0, 290.0, s);
+        float ashore = smoothstep(-30.0, 25.0, s);
+        float trail = exp(-6.0 * f) * behind;
+        float lip = smoothstep(0.93, 0.995, f) * ahead;
+        thick = max(thick, 1.15 * breaking * ashore * max(trail, lip) * surf_far);
+        float swell = smoothstep(720.0, 420.0, s) * (1.0 - 0.6 * breaking) * ashore * size;
+        float q = c / 0.085;
+        float bump = exp(-q * q);
+        hump = -0.34 * q * bump * swell;
+        float g = (c + 0.075) / 0.06;
+        face = exp(-g * g) * swell * surf_far;
+        thick = max(thick, 0.55 * swell * exp(-c * c / 0.0005) * smoothstep(430.0, 230.0, s) * surf_far);
+        // white horses on the open sea in a wind
+        if (wind > 0.45) {
+            float n1 = lk_noise(p + vec2(-0.1875, -0.0625) * t, 0.5);
+            float n2 = lk_noise(p + vec2(-0.25, 0.125) * t, 2.0);
+            float cap = smoothstep(0.74, 0.86, 0.6 * n1 + 0.4 * n2) * smoothstep(0.45, 0.85, wind);
+            thick = max(thick, 0.7 * cap * smoothstep(550.0, 800.0, shore) * (1.0 - smoothstep(60.0, 140.0, dist)));
+        }
+    }
+    vec3 wake = wake_at(pos.xz);
+    thick = max(thick, wake.x * surf_far);
+    float foam = foam_cover(p, t, clamp(thick, 0.0, 1.0), pixel) * there;
+
+    // ---- the surface ----
+    float lost;
+    vec3 ripple = lk_water_normal(p, t, pixel, lost);
+    vec2 slope = -ripple.xz / ripple.y * smoothstep(0.0, 18.0, depth + 3.0);
+    slope += v_slope * (1.0 - smoothstep(8.0, 70.0, dist)) + off * hump * surf_far + wake.yz * surf_far;
+#ifdef LK_TIME
+    if (day.air.z > 0.0) {
+        slope += wx_rings(p, t, day.air.z, pixel);
+    }
+#endif
+    vec3 n = normalize(vec3(-slope.x, 1.0, -slope.y));
+    n = normalize(mix(n, vec3(0.0, 1.0, 0.0), farness));
+    lost = mix(lost, 1.0, max(farness, smoothstep(12.0, 80.0, dist)));
+    float mirrored = lk_water_fresnel(n, view, lost);
+    // the shaded front of a swell mirrors less and looks deeper
+    mirrored *= 1.0 - 0.6 * face;
+    float down = max(-view.y, 0.0);
+    float below = max(depth, 0.0);
+    vec3 through = vec3(1.0 - mirrored) * (1.0 - farness);
+    if (fresh) {
+        through *= lk_water_through(below * (1.0 + 0.8 / max(down, 0.32)));
+    }
+    through *= mix(vec3(1.0), vec3(0.72, 0.83, 0.88), face);
+    // wet sand is darker, under the sheet too
+    vec3 wetted = mix(vec3(1.0), vec3(0.60, 0.60, 0.59), wet * (1.0 - smoothstep(2.0, 22.0, below)));
+    // far off over deep water nothing is seen through it, and the bed behind it may not be loaded yet: it is its own colour, not what is there
+    float alone = fresh ? 0.0 : smoothstep(45.0, 75.0, dist) * smoothstep(500.0, 1200.0, below / max(down, 0.02));
+    vec3 keep = through * (1.0 - foam) * (1.0 - alone);
+    vec3 keep_shown = pow(max(keep, vec3(0.0)), vec3(1.0 / 2.2)); // the picture is not linear light
+    vec3 wet_shown = pow(wetted, vec3(1.0 / 2.2));
+    float wet_dry = 1.0 - smoothstep(0.0, 0.2, there);
+#ifdef THROUGH
+    out_color = vec4(mix(wet_shown, keep_shown * wet_shown, there), 1.0);
+#else
+    float sun = sun_shadow(pos, vec3(0.0, 1.0, 0.0), clamp(l.y, 0.0, 1.0), 1.0) * lk_cloud_shade(w, l);
+    vec3 up = vec3(0.0, 1.0, 0.0);
+    vec3 falls = lk_sun(l) * (max(l.y, 0.0) * sun) + lk_ambient(up);
+    vec3 r = reflect(view, n);
+    r.y = abs(r.y);
+    vec3 sky = lk_water_sky(r, l, w);
+    vec3 glint = sun > 0.0 ? lk_water_glint(n, view, l, sun, lost) : vec3(0.0);
+    vec3 bed = lk_water_bed(p, pixel) * falls;
+    vec3 seen = fresh ? bed : lk_water_under(bed, below, down, falls); // what is behind, about
+    vec3 own = vec3(0.0);
+    if (fresh) {
+        vec3 tint = mix(lk_water_albedo(0.0), lk_water_albedo(1.0), smoothstep(10.0, 220.0, below));
+        own = tint * falls * (1.0 - lk_water_through(below * (1.0 + 0.8 / max(down, 0.32)))) * (1.0 - farness);
+    }
+    vec3 deep = lk_water_albedo(0.3 + 0.7 * smoothstep(80.0, 600.0, shore)) * falls * farness; // as far.frag has it
+    vec3 lit = through * seen * wetted + (1.0 - mirrored) * (own + deep) + mirrored * sky + glint;
+    vec3 white = vec3(0.80, 0.84, 0.83) * falls;
+    lit = mix(lit, white, foam);
+    float fs = pc.offset_fog_start.w;
+    float fe = pc.cam_fog_end.w;
+    vec3 want = lk_finish(lk_haze(lit, v_rel, l, fs, fe));
+    vec3 had = lk_finish(lk_haze(seen, v_rel, l, fs, fe));
+    vec3 add = max(want - had * keep_shown * wet_shown, vec3(0.0));
+    // a shine of the sky on sand that is just wet
+    float c = max(dot(-view, up), 0.0);
+    vec3 sheen = lk_finish(lk_sky(vec3(view.x, abs(view.y), view.z), l)) * (wet * wet * (0.05 + 0.35 * pow(1.0 - c, 4.0))) * wet_dry;
+    add = add * there + sheen * (1.0 - there);
+    // the sun's glitter glows (post_bright.frag)
+    float shine = 0.7 * smoothstep(1.6, 5.0, glint.g * (1.0 - foam)) * there;
+    out_color = vec4(add, 1.0 - shine);
+#endif
+}

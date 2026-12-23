@@ -21,6 +21,7 @@ const WALK: i32 = 0;
 const FLY: i32 = 1;
 const CAR: i32 = 2;
 const PLANE: i32 = 3;
+const BOAT: i32 = 4;
 
 // Plain on purpose: white and light grey, and red for what has gone wrong.
 pub const WHITE: Color = Color { r: 255, g: 255, b: 255 };
@@ -65,6 +66,8 @@ impl Screen {
             PLANE
         } else if game.driving() {
             CAR
+        } else if game.boating() {
+            BOAT
         } else if game.char_mode {
             WALK
         } else {
@@ -134,18 +137,22 @@ impl Screen {
                     }
                 }
             }
-        } else if self.mode == CAR && !dashed {
+        } else if (self.mode == CAR && !dashed) || self.mode == BOAT {
+            // (a boat has no instruments: its speed as the car's without them)
             measure(gpu, left, foot, u, &format!("{}", nearest(speed_kmh(game.speed_now))), "km/h");
         } else if self.mode == WALK {
             // what F would do here (in survival: over the hotbar and over what E would do, and not with a window open)
             let (foot, open) = match &game.survival {
                 Some(s) => {
-                    let above = if s.use_prompt().is_some() || s.search_progress().is_some() { 30.0 } else { 0.0 };
+                    let tired = s.player.swimming && s.needs.stamina <= 0.0;
+                    let above = if s.use_prompt().is_some() || s.search_progress().is_some() || tired { 30.0 } else { 0.0 };
                     ((h - (survhud_draw::PROMPT + above) * u) as i32, s.ui_open() || s.dead || self.map.open)
                 }
                 None => (foot, self.map.open),
             };
             if open {
+            } else if let Some(word) = game.boat_prompt() {
+                prompt(gpu, foot, u, "F", if word == "ROW" { "row" } else { "drive boat" });
             } else if game.car_in_reach().is_some() {
                 prompt(gpu, foot, u, "F", "drive");
             } else if game.plane_in_reach() {
@@ -164,6 +171,8 @@ impl Screen {
             keys(gpu, u, shown, &["W S A D", "cyclic", "Q E", "pedals", "Shift Ctrl", "climb, sink (stays set)", "B", "auto-hover", "V", "view", "F", "leave"]);
         } else if self.mode == PLANE {
             keys(gpu, u, shown, &["W S", "pitch", "A D", "roll", "Q E", "rudder", "Shift Ctrl", "throttle", "Space", "brakes", "B", "assist", "R", "flaps", "V", "view", "F", "leave"]);
+        } else if self.mode == BOAT {
+            keys(gpu, u, shown, &["W S", "ahead and astern", "A D", "steer", "F", "get out", ".", "time", "Tab", "info"]);
         } else if self.mode == CAR {
             keys(gpu, u, shown, &["W S", "drive and brake", "A D", "steer", "Space", "handbrake", "F", "get out", ".", "time", "Tab", "info"]);
         } else if self.mode == WALK && game.survival.is_some() {

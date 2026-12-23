@@ -439,7 +439,7 @@ impl Onslaught {
             let s = rigdata::CLIP_START[c];
             let n = rigdata::CLIP_FRAMES[c];
             let nb = rigdata::BONES;
-            clips.push(Clip::from_flat(rigdata::CLIP_FPS, n, nb, &rigdata::CLIP_ROT[s * nb * 4..(s + n) * nb * 4], &rigdata::CLIP_HIPS[s * 3..(s + n) * 3]));
+            clips.push(Clip::from_flat(rigdata::CLIP_FPS, n, nb, rigdata::clip_rot(c), &rigdata::CLIP_HIPS[s * 3..(s + n) * 3]));
         }
         let upm = PLAYER_HEIGHT / height;
         let mut meshes: Vec<SkinMesh> = Vec::new();
