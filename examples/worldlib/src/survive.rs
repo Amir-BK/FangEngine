@@ -36,6 +36,9 @@ use crate::world::World;
 pub const CHEST: f64 = 42.0; // game units above the feet: where blows and shots come from and go to
 pub const AIM_RANGE: f64 = 2800.0; // as far as the ray through the middle of the frame is followed
 const MAX_DT: f64 = 0.1;
+pub const STREAK: f64 = 6.0; // seconds after a kill in which the next one counts with it
+const WIND_EVERY: u32 = 3;
+const WIND_HEALTH: f64 = 8.0;
 const HOTBAR_KEYS: [u64; 9] = [KEY_1, KEY_2, KEY_3, KEY_4, KEY_5, KEY_6, KEY_7, KEY_8, KEY_9];
 
 // What happened. `x, y, z` is where, `amount` what it says below.
@@ -57,6 +60,10 @@ pub enum EventKind {
     DoorBroken,   // and broke it down
     CrateComes,   // supply crate number `amount` is on its way down
     CrateLanded,  // and is down
+    Horde,        // many at once, from (x, y); `amount` of them
+    HordeBroken,  // and most of them are down
+    SecondWind,   // for `amount` kills one soon after the other
+    Creak,        // somebody shifts his feet in the house
     Shove,        // `amount` zombies pushed back
     Smash,        // the car went through a fence; `amount` is its speed
     Stirs,        // the one that waited in the house knocks something over and comes
@@ -195,6 +202,13 @@ pub struct Survival {
     pub drops: Drops, // supply crates
     pub debris: Debris,
     pub shove_wait: f64, // seconds until the next shove
+    pub beset: bool,     // one of them is within arm's reach
+    pub note: u32,       // the note last found, from 1 (survive_notes.rs)
+    pub drawers: u32,    // pieces of furniture searched
+    pub note_left: f64,  // and seconds the screen still shows it
+    pub streak: u32,     // kills one soon after the other,
+    streak_left: f64,    // and seconds until that ends
+    streak_kills: u32,   // the kills counted so far
     pub haunt: Haunt, // who is in a house that looked empty
     pub seed: u32, // from the world's seed: what loot and the rest are drawn from
     pub scratch: Vec<Obstacle>,
@@ -246,6 +260,13 @@ impl Survival {
             drops: Drops::new(seed ^ 0xc4a7e),
             debris: Debris::new(seed ^ 0xdeb),
             shove_wait: 0.0,
+            beset: false,
+            note: 0,
+            drawers: 0,
+            note_left: 0.0,
+            streak: 0,
+            streak_left: 0.0,
+            streak_kills: 0,
             haunt: Haunt::new(seed ^ 0x4a0f7),
             seed: seed,
             scratch: Vec::new(),
@@ -376,6 +397,10 @@ impl Survival {
             self.director_step(&s, world);
             self.crate_step(&s, world);
             self.haunt_step(&s, world);
+            self.streak_step(dt);
+            self.beset = on_foot && self.crowded(world);
+            self.note_step(dt);
+            self.crate_solid(ch);
             self.seconds += dt;
             if self.needs.dead() {
                 self.dead = true;
@@ -391,6 +416,27 @@ impl Survival {
         }
         // last, so that whoever was hit in this step is already falling in this frame's picture
         self.foes_dolls(&s, world);
+    }
+
+    // Every third kill of a row gives the breath back, and a little health.
+    fn streak_step(&mut self, dt: f64) {
+        self.streak_left -= dt;
+        if self.streak_left <= 0.0 {
+            self.streak = 0;
+        }
+        let before = self.streak;
+        if self.kills > self.streak_kills {
+            self.streak += self.kills - self.streak_kills;
+            self.streak_left = STREAK;
+        }
+        self.streak_kills = self.kills;
+        if self.streak / WIND_EVERY > before / WIND_EVERY {
+            self.needs.stamina = survival::needs::MAX;
+            self.needs.health = (self.needs.health + WIND_HEALTH).min(survival::needs::MAX);
+            let (x, y, z) = (self.player.x, self.player.y, self.player.z);
+            let n = self.streak as f64;
+            self.event(EventKind::SecondWind, x, y, z, n);
+        }
     }
 
     // The dead player goes down, away from the blow if there was one, else forwards; from the next step on the body moves by itself.

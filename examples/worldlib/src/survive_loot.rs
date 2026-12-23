@@ -824,6 +824,14 @@ impl Survival {
         self.loot.closed = false;
     }
 
+    // Is what is being looked through a piece of furniture?
+    pub fn searched_furniture(&self) -> bool {
+        match &self.loot.source {
+            Some(t) => t.key.what != ON_GROUND && t.key.what != ON_BODY && t.key.what != IN_CRATE,
+            None => false,
+        }
+    }
+
     // What E would do here, in words; None if nothing.
     pub fn use_prompt(&self) -> Option<String> {
         if self.dead || !self.player.on_foot {

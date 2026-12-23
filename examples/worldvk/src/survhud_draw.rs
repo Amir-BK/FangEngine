@@ -59,14 +59,14 @@ impl SurvHud {
             }
             clock(gpu, s, &l);
             crate_line(gpu, game, s, &l);
-            self.line(gpu, &l);
+            self.line(gpu, s, &l);
             self.killed(gpu, &l);
             return;
         }
         self.edges(gpu, game, s, &l);
         clock(gpu, s, &l);
         crate_line(gpu, game, s, &l);
-        self.line(gpu, &l);
+        self.line(gpu, s, &l);
         bars(gpu, s, &l);
         armed(gpu, s, &l);
         self.hotbar(gpu, s, &l);
@@ -97,12 +97,12 @@ impl SurvHud {
                 prompt(gpu, base - (30.0 * l.u) as i32, l.u, "B", "bar the door");
             }
         }
-        if s.crowded() && s.needs.stamina >= 22.0 {
+        if s.beset && s.needs.stamina >= 22.0 {
             prompt(gpu, base - (60.0 * l.u) as i32, l.u, "V", "shove them off");
         }
         if s.door_told > 0.0 {
             // a door near by is being beaten down
-            let y = base - (78.0 * l.u) as i32;
+            let y = base - (108.0 * l.u) as i32;
             let gone = s.door_left <= 0.0;
             let red = s.door_left < 0.35;
             let mut told = "the door ".to_string();
@@ -134,8 +134,16 @@ impl SurvHud {
         }
     }
 
-    // Dusk, night or dawn, under the clock and the objective.
-    fn line(&self, gpu: &mut Gpu, l: &Layout) {
+    // Dusk, night or dawn, under the clock and the objective; and a note, if one was found.
+    fn line(&self, gpu: &mut Gpu, s: &Survival, l: &Layout) {
+        if s.note_left > 0.0 {
+            let (first, second) = s.note_text();
+            let a = (s.note_left as f32).min(1.0);
+            let y = (150.0 * l.u) as i32;
+            word(gpu, l, l.w / 2, y, "a note", GREY, a);
+            word(gpu, l, l.w / 2, y + 11 * l.text, first, WHITE, a);
+            word(gpu, l, l.w / 2, y + 21 * l.text, second, WHITE, a);
+        }
         if self.message_left > 0.0 {
             word(gpu, l, l.w / 2, (112.0 * l.u) as i32, self.message, WHITE, self.message_left.min(1.0));
         }

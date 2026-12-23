@@ -3,6 +3,9 @@
 // one is a single walker and comes soon; they grow with the bands before, the days and the kills. A band can be shaken off like
 // anyone who has lost sight of the player: it is no pack. A driver gets larger ones, from between the houses ahead. Its dice are its
 // own. Ours, not ZombieGame's.
+//
+// Every so often, and once in every night, the band is a horde: a dozen walkers and more, from farther off and all from one side. They
+// are slow enough to be outrun. Who fells most of them has broken it, and gets his breath back and a supply crate.
 
 use fang::math::{cos, sin, atan2, TWO_PI};
 use fang::rng::Rng;
@@ -34,6 +37,17 @@ const TRIES: usize = 6; // places looked at in a step
 const RETRY: f64 = 0.4; // seconds until the next look when none was good
 const TURN_AFTER: f64 = 3.0; // seconds without a place after which it tries another side, or sets off with those that have come
 const GIVE_UP: f64 = 20.0;
+const HORDE_FROM: f64 = 1250.0; // a horde appears this far off,
+const HORDE_SPREAD: f64 = 350.0; // or up to this much farther
+const HORDE_SIZE: usize = 10; // and two more for every night and every horde before,
+const HORDE_MOST: usize = 20; // up to this
+const HORDE_LEAST: usize = 6; // fewer than that are a band
+const HORDE_HUNT: f64 = 60.0; // seconds they know where the player is
+const BROKEN_HEALTH: f64 = 25.0; // for breaking one
+const HORDE_HUNT_INDOORS: f64 = 20.0;
+const PACK_AFTER: f64 = 2200.0;
+const HORDE_EVERY: u32 = 4; // the last of so many bands, by day
+const HORDE_NIGHT_WAIT: f64 = 0.35; // times the wait, until the one of the night
 
 pub struct Director {
     pub on: bool,
@@ -48,11 +62,18 @@ pub struct Director {
     turned: f64,
     pause: f64,
     rng: Rng,
+    pub horde: bool,         // the band that is coming is one
+    pub hordes: u32,         // that have come
+    pub horde_night: u32,    // the last night that has had its own
+    small: u32,              // bands since the last horde
+    pub members: Vec<u32>,   // of the last horde, those still up
+    size: usize,             // how many it was
+    felled: usize,
 }
 
 impl Director {
     pub fn new(seed: u32) -> Director {
-        Director { on: true, calm: 0.0, wait: FIRST_WAIT, bands: 0, coming: 0, came: 0, at: (0.0, 0.0), angle: 0.0, since: 0.0, turned: 0.0, pause: 0.0, rng: Rng::new(seed | 1) }
+        Director { on: true, calm: 0.0, wait: FIRST_WAIT, bands: 0, coming: 0, came: 0, at: (0.0, 0.0), angle: 0.0, since: 0.0, turned: 0.0, pause: 0.0, rng: Rng::new(seed | 1), horde: false, hordes: 0, horde_night: 0, small: 0, members: Vec::new(), size: 0, felled: 0 }
     }
 }
 
@@ -62,7 +83,11 @@ impl Survival {
             Some(c) => c.driving(),
             None => false,
         };
-        if !self.director.on || self.dead || !(self.player.on_foot || driving) {
+        if !self.director.on || self.dead {
+            return;
+        }
+        self.horde_falls(world);
+        if !(self.player.on_foot || driving) {
             return;
         }
         if self.director.coming > 0 {
@@ -70,11 +95,17 @@ impl Survival {
             return;
         }
         let near = if driving { CAR_AFTER } else { AFTER };
+        // the night's own pack is on its way from farther off: nothing comes on top of it
+        let packs = self.clock.is_night() && !driving;
+        if packs && self.night.waiting > 0 {
+            return;
+        }
         let mut hunted = false;
         for i in 0..self.foes.list.len() {
             let z = &self.foes.list[i];
             let after = z.mind == Mind::Chase || z.mind == Mind::Hunt;
-            if after && z.alive() && (z.x - self.player.x).abs() < near && (z.y - self.player.y).abs() < near {
+            let coming = packs && z.pack && (z.x - self.player.x).abs() < PACK_AFTER && (z.y - self.player.y).abs() < PACK_AFTER;
+            if after && z.alive() && (coming || (z.x - self.player.x).abs() < near && (z.y - self.player.y).abs() < near) {
                 hunted = true;
                 break;
             }
@@ -84,15 +115,72 @@ impl Survival {
             return;
         }
         self.director.calm += if self.player.indoors { s.dt * INDOOR_CALM } else { s.dt };
-        if self.director.calm < self.director.wait * if driving { CAR_WAIT } else { 1.0 } {
+        let nights_own = self.clock.is_night() && self.director.horde_night != self.night.nights;
+        let sooner = if nights_own { HORDE_NIGHT_WAIT } else if driving { CAR_WAIT } else { 1.0 };
+        if self.director.calm < self.director.wait * sooner {
             return;
         }
-        self.director.coming = self.band_size(driving);
+        self.director.horde = nights_own || self.director.small + 1 >= HORDE_EVERY;
+        self.director.coming = if self.director.horde {
+            let size = (HORDE_SIZE + 2 * (self.night.nights + self.director.hordes) as usize).min(HORDE_MOST);
+            // a house is a refuge: fewer find it, and they do not stay as long
+            if self.player.indoors { (size / 2).max(HORDE_LEAST) } else { size }
+        } else {
+            self.band_size(driving)
+        };
+        if self.director.horde {
+            self.director.members.clear();
+        }
         self.director.came = 0;
         self.director.since = 0.0;
         self.director.turned = 0.0;
         self.director.pause = 0.0;
         self.director.angle = self.band_side(s, driving);
+    }
+
+    // Counts who of the last horde has fallen; when few are left of it, it is broken.
+    fn horde_falls(&mut self, world: &World) {
+        if self.director.members.is_empty() || (self.director.horde && self.director.coming > 0) {
+            return;
+        }
+        let mut k = 0;
+        while k < self.director.members.len() {
+            let id = self.director.members[k];
+            let mut up = false;
+            let mut down = false;
+            for z in self.foes.list.iter() {
+                if z.id == id {
+                    up = z.alive();
+                    down = !up;
+                }
+            }
+            if up {
+                k += 1;
+                continue;
+            }
+            if down {
+                self.director.felled += 1;
+            }
+            self.director.members.remove(k);
+        }
+        if self.director.members.len() * 4 > self.director.size {
+            return;
+        }
+        if self.director.felled * 3 >= self.director.size * 2 {
+            self.director.members.clear();
+            self.needs.stamina = survival::needs::MAX;
+            self.needs.health = (self.needs.health + BROKEN_HEALTH).min(survival::needs::MAX);
+            let (x, y, z) = (self.player.x, self.player.y, self.player.z);
+            let felled = self.director.felled as f64;
+            self.event(EventKind::HordeBroken, x, y, z, felled);
+            let free = match self.drops.lying {
+                Some(c) => c.open,
+                None => true,
+            };
+            if free {
+                self.send_crate(world);
+            }
+        }
     }
 
     // From any side; from ahead for a driver.
@@ -115,6 +203,9 @@ impl Survival {
     }
 
     fn band_kind(&mut self) -> FoeKind {
+        if self.director.horde {
+            return foe::WALKER;
+        }
         let roll = self.director.rng.next_f32() as f64;
         let ferals = if self.director.bands == 0 { 0.0 } else { (0.15 + 0.05 * (self.director.bands as f64)).min(0.4) };
         if roll < ferals {
@@ -139,7 +230,7 @@ impl Survival {
         for _try in 0..TRIES {
             let turn = (self.director.rng.next_f32() as f64 * 2.0 - 1.0) * ARC * (1.0 + self.director.turned);
             let roll = self.director.rng.next_f32() as f64;
-            let far = if driving { CAR_FROM + CAR_SPREAD * roll } else { FROM + SPREAD * roll };
+            let far = if self.director.horde && !driving { HORDE_FROM + HORDE_SPREAD * roll } else if driving { CAR_FROM + CAR_SPREAD * roll } else { FROM + SPREAD * roll };
             let angle = (self.director.angle + turn) as f32;
             let x = self.player.x + (cos(angle) as f64) * far;
             let y = self.player.y + (sin(angle) as f64) * far;
@@ -149,7 +240,15 @@ impl Survival {
             let kind = self.band_kind();
             let z = world.footing(x, y);
             let yaw = atan2((x - self.player.x) as f32, (y - self.player.y) as f32); // facing the player
-            self.foes.spawn(kind, x, y, z, yaw, Mind::Hunt, false);
+            let id = self.foes.spawn(kind, x, y, z, yaw, Mind::Hunt, false);
+            if self.director.horde {
+                self.director.members.push(id);
+                for q in self.foes.list.iter_mut() {
+                    if q.id == id {
+                        q.hunt = if self.player.indoors { HORDE_HUNT_INDOORS } else { HORDE_HUNT };
+                    }
+                }
+            }
             self.director.at = (x, y);
             self.director.coming -= 1;
             self.director.came += 1;
@@ -172,7 +271,22 @@ impl Survival {
                 let (x, y) = self.director.at;
                 let z = world.footing(x, y);
                 let n = self.director.came as f64;
-                self.event(EventKind::Band, x, y, z, n);
+                let horde = self.director.horde && self.director.came >= HORDE_LEAST;
+                if horde {
+                    self.director.hordes += 1;
+                    self.director.small = 0;
+                    self.director.size = self.director.came;
+                    self.director.felled = 0;
+                    if self.clock.is_night() {
+                        self.director.horde_night = self.night.nights;
+                    }
+                } else {
+                    self.director.small += 1;
+                    if self.director.horde {
+                        self.director.members.clear();
+                    }
+                }
+                self.event(if horde { EventKind::Horde } else { EventKind::Band }, x, y, z, n);
             }
         }
     }

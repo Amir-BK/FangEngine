@@ -11,6 +11,7 @@ use survival::night;
 use survival::senses::Mind;
 
 use crate::shapes::{prism, pt, quad_pts};
+use crate::character::Character;
 use crate::survive::{EventKind, Step, Survival};
 use crate::survive_loot::slab;
 use crate::chunk::WATER_Y;
@@ -24,6 +25,7 @@ const FARTHER: f64 = 500.0; // each after it so much farther,
 const FARTHER_MOST: u32 = 5; // so many times at most,
 const SPREAD: f64 = 400.0; // or up to this much more
 const AHEAD: f32 = 0.6; // radians to either side of where the player looks
+const SOLID: f64 = 34.0; // nobody comes nearer to its middle
 const ROOM: f64 = 44.0; // it needs a free circle of this radius
 const LEVEL: f64 = 12.0; // the ground under it may rise by so much
 const HIGH: f64 = 900.0; // it appears this high up
@@ -141,6 +143,20 @@ impl Survival {
             return true;
         }
         false
+    }
+
+    // Nobody stands in a crate that is down.
+    pub fn crate_solid(&self, ch: &mut Character) {
+        if let Some(c) = self.drops.lying {
+            let dx = ch.x - c.x;
+            let dy = ch.y - c.y;
+            let d = (dx * dx + dy * dy).sqrt();
+            if c.high <= 0.0 && self.player.on_foot && d < SOLID && (ch.z - c.z).abs() < 60.0 {
+                let (ux, uy) = if d > 0.01 { (dx / d, dy / d) } else { (1.0, 0.0) };
+                ch.x = c.x + ux * SOLID;
+                ch.y = c.y + uy * SOLID;
+            }
+        }
     }
 
     // Free, level and dry ground under the open sky.

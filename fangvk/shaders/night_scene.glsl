@@ -49,12 +49,12 @@ vec3 nt_torch(vec3 pos, vec3 n) {
     }
     vec3 u = v / d;
     float c = dot(u, day.car_dir.xyz);
-    float beam = 0.70 * smoothstep(0.90, 0.975, c) + 0.30 * smoothstep(0.66, 0.93, c);
+    float beam = 0.82 * smoothstep(0.925, 0.985, c) + 0.18 * smoothstep(0.78, 0.95, c);
     float facing = clamp((dot(n, -u) + 0.25) / 1.25, 0.0, 1.0);
     float far = 1.0 - d / 16.0;
     // what it throws back lights a little of what stands close by, so that nobody bites unseen
-    float halo = 0.16 * max(1.0 - d / 3.5, 0.0);
-    return nt_emit(vec3(1.0, 0.93, 0.80) * ((beam * facing * far * 4.6 / (1.0 + 0.07 * d * d) + halo) * day.car.w));
+    float halo = 0.045 * max(1.0 - d / 3.5, 0.0);
+    return nt_emit(vec3(1.0, 0.93, 0.80) * ((beam * facing * far * 4.6 * min(0.34 + 0.20 * d, 1.0) / (1.0 + 0.07 * d * d) + halo) * day.car.w));
 }
 
 // Two beams from the front of the car, a little downwards.

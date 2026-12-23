@@ -88,6 +88,47 @@ fn smashing(c: &mut Check) {
     c.line(!there(&g), "and the fence stays down");
 }
 
+// A car that something stands in, or that leans on a hydrant, gets away: by pushing it over or by being put on free ground.
+fn stuck(c: &mut Check) {
+    let mut g = new_game();
+    g.world.set_rich(true);
+    for _n in 0..120 {
+        frame(&mut g, &input(0, 0));
+    }
+    let mut posts = 0;
+    let mut away = 0;
+    let mut worst = 0.0f64;
+    let mut at: Vec<worldlib::obstacle::Obstacle> = Vec::new();
+    for i in 0..g.world.slots.len() {
+        for k in 0..g.world.slots[i].obs.len() {
+            let o = g.world.slots[i].obs[k];
+            if (o.x - g.ch.x).abs() < 2500.0 && (o.y - g.ch.y).abs() < 2500.0 && o.kind == worldlib::obstacle::KIND_POLE && at.len() < 24 {
+                at.push(o);
+            }
+        }
+    }
+    for i in 0..at.len() {
+        let o = at[i];
+        // right in it, which nobody could drive out of
+        if let Some(cars) = g.cars.as_mut() {
+            cars.put_driven(&g.world, o.x - 40.0, o.y, 0.3, 0, 0);
+        }
+        posts += 1;
+        for n in 0..240 {
+            frame(&mut g, &input(fang::host::KEY_DOWN, 0));
+            survival_mut(&mut g).needs.health = 100.0;
+            let d = g.cars.as_ref().and_then(|c| c.driven).map(|d| ((d.state.x - o.x + 40.0) * (d.state.x - o.x + 40.0) + (d.state.y - o.y) * (d.state.y - o.y)).sqrt()).unwrap_or(0.0);
+            if d > 90.0 {
+                away += 1;
+                worst = worst.max(n as f64 / 60.0);
+                break;
+            }
+        }
+    }
+    println!("      {} cars set into posts, {} got away backwards, the last after {:.1} s", posts, away, worst);
+    c.line(posts > 8 && away == posts, "a car never stays stuck on a post");
+}
+
 // V pushes who is in front away and lays the nearest down; it hurts nobody, costs stamina and has to wait before the next.
 fn shoving(c: &mut Check) {
     let mut g = new_game();
@@ -317,6 +358,7 @@ pub fn run(c: &mut Check) {
     haunted(c);
     smashing(c);
     shoving(c);
+    stuck(c);
 
     // Q puts the torch out and on again, once a press
     let mut g = new_game();

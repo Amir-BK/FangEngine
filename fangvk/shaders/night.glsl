@@ -38,7 +38,7 @@ vec3 lk_room(vec3 n) {
     // the power is out (windows below zero): what gets in at the windows does not get far
     bool dead = day.glow.w < 0.0;
     vec3 bright = dead ? vec3(0.23, 0.24, 0.27) : vec3(1.00, 0.94, 0.85);
-    vec3 dark = dead ? vec3(0.070, 0.072, 0.105) : vec3(0.165, 0.165, 0.22) * min(day.amb_side.b / 0.215, 1.0);
+    vec3 dark = dead ? vec3(0.034, 0.036, 0.058) : vec3(0.165, 0.165, 0.22) * min(day.amb_side.b / 0.215, 1.0);
     return mix(bright, dark, day.sun.w) * k;
 }
 

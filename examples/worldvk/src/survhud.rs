@@ -208,9 +208,18 @@ pub fn use_of(s: &Survival, i: usize) -> Option<Action> {
 }
 
 // Which side of the screen a band comes from.
-fn from_where(yaw: f32, dx: f64, dy: f64) -> &'static str {
+fn from_where(yaw: f32, dx: f64, dy: f64, horde: bool) -> &'static str {
     let ahead = -dx * (sin(yaw) as f64) - dy * (cos(yaw) as f64);
     let side = dx * (cos(yaw) as f64) - dy * (sin(yaw) as f64);
+    if horde {
+        return if side.abs() > ahead.abs() {
+            if side > 0.0 { "A horde is coming from the right" } else { "A horde is coming from the left" }
+        } else if ahead > 0.0 {
+            "A horde is coming from ahead"
+        } else {
+            "A horde is coming from behind you"
+        };
+    }
     if side.abs() > ahead.abs() {
         if side > 0.0 { "They have your scent: from the right" } else { "They have your scent: from the left" }
     } else if ahead > 0.0 {
@@ -334,7 +343,15 @@ impl SurvHud {
             } else if e.kind == EventKind::CrateComes {
                 self.say("A supply crate is coming down");
             } else if e.kind == EventKind::Band {
-                self.say(from_where(game.cam.yaw, e.x - s.player.x, e.y - s.player.y));
+                self.say(from_where(game.cam.yaw, e.x - s.player.x, e.y - s.player.y, false));
+            } else if e.kind == EventKind::Horde {
+                self.say(from_where(game.cam.yaw, e.x - s.player.x, e.y - s.player.y, true));
+                self.message_left *= 1.6;
+            } else if e.kind == EventKind::HordeBroken {
+                self.say("The horde is broken");
+                self.message_left *= 1.6;
+            } else if e.kind == EventKind::SecondWind {
+                self.say("Second wind");
             }
         }
         let stamp = bag_stamp(s);

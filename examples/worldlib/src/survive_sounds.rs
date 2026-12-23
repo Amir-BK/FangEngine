@@ -133,6 +133,10 @@ pub fn name_of(kind: EventKind) -> &'static str {
         EventKind::CrateLanded => "crate landed",
         EventKind::Smash => "smash",
         EventKind::Shove => "shove",
+        EventKind::Horde => "horde",
+        EventKind::HordeBroken => "horde broken",
+        EventKind::SecondWind => "second wind",
+        EventKind::Creak => "creak",
         EventKind::Stirs => "stirs",
         EventKind::SearchStarted => "search started",
         EventKind::SearchDone => "search done",
@@ -387,6 +391,17 @@ impl Once {
                 self.ring(game, "blow", "hit_car", at, 60.0, 1.0);
             }
             EventKind::CrateComes => {}
+            EventKind::Horde => {
+                // three howls side by side, heard from far
+                self.ring(game, "voice", "howl", (e.x, e.y, e.z + HEAD), 34.0, 1.0);
+                self.ring(game, "voice", "howl", (e.x + 260.0, e.y, e.z + HEAD), 22.0, 1.0);
+                self.ring(game, "voice", "walker_alert", (e.x, e.y + 260.0, e.z + HEAD), 26.0, 1.0);
+            }
+            EventKind::HordeBroken | EventKind::SecondWind => self.quiet.push((e.kind, "the screen says it")),
+            EventKind::Creak => {
+                let i = self.ring(game, "step", "walker", (e.x, e.y, e.z + 2.0), 11.0, 1.0);
+                self.rings[i].inside = None;
+            }
             EventKind::Shove => {
                 self.ring(game, "blow", if e.amount > 0.0 { "hit_blunt" } else { "swing_fists" }, chest, 5.0, 1.0);
             }

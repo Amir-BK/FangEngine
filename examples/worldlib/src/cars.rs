@@ -127,6 +127,11 @@ pub struct CarView {
     pub braking: bool,
 }
 
+const STILL: f64 = 12.0; // slower than so many game units a second the car does not move
+const PUSHES: f32 = 0.35; // seconds on the pedals after which it pushes over what it leans on
+const WORKS_FREE: f32 = 1.0; // and after which it is put on free ground
+const ROOM_TO_GO: f64 = 45.0; // with this much room to drive on
+
 // Something the driven car went through: its middle, its direction and length.
 #[derive(Clone, Copy)]
 pub struct Smashed {
@@ -141,6 +146,7 @@ pub struct Smashed {
 pub struct Cars {
     pub smash: bool,           // fences give way (survival)
     pub smashed: Vec<Smashed>, // in this frame
+    pub stuck: f32,            // seconds the driver has been on the pedals and the car has not moved
     meshes: Vec<SkinMesh>, // every style in every paint
     rich: bool,            // the world has the richer look: carbody's cars are drawn in place of carmodel's
     shapes: Vec<SkinMesh>, // every look in every paint, near and far, each made when a car of it first turns up
@@ -234,6 +240,7 @@ impl Cars {
             edits_seen: 0,
             smash: false,
             smashed: Vec::new(),
+            stuck: 0.0,
             stamps: 0,
             next_left: 0,
             off: [0.0, 0.0, 0.0],
@@ -683,12 +690,18 @@ impl Cars {
     }
 
     // What the car would run into in this frame and can go through is knocked down, and takes some of its speed.
-    fn go_through(&mut self, world: &mut World, car: &mut CarState, dt: f32) {
+    fn go_through(&mut self, world: &mut World, car: &mut CarState, throttle: f64, dt: f32) {
         self.smashed.clear();
-        if !self.smash || car.speed.abs() < cardrive::SMASH_FROM {
+        let push = self.stuck > PUSHES;
+        if !self.smash || (car.speed.abs() < cardrive::SMASH_FROM && !push) {
             return;
         }
-        let far = car.speed * (dt as f64) * 1.5 + if car.speed > 0.0 { 4.0 } else { -4.0 };
+        // at speed what is right ahead; a car that only leans on something, what is at that end
+        let far = if push {
+            if throttle > 0.0 { 10.0 } else { -10.0 }
+        } else {
+            car.speed * (dt as f64) * 1.5 + if car.speed > 0.0 { 4.0 } else { -4.0 }
+        };
         let ahead = world_point(car, far, 0.0);
         let next = CarState { x: ahead.0, y: ahead.1, angle: car.angle, speed: car.speed, steer: car.steer };
         world.obstacles_near(next.x, next.y, 160.0, &mut self.scratch);
@@ -710,6 +723,36 @@ impl Cars {
             }
         } else {
             self.smashed.clear();
+        }
+    }
+
+    // A car in survival is never lost for good: when the pedals have done nothing for a while it is put on the nearest free ground.
+    fn work_free(&mut self, world: &World, plane: Option<&Flight>, car: &mut CarState, before: &CarState, throttle: f64, dt: f32) {
+        let gone = (car.x - before.x).abs() + (car.y - before.y).abs();
+        if !self.smash || throttle == 0.0 || gone > STILL * (dt as f64) {
+            self.stuck = 0.0;
+            return;
+        }
+        self.stuck += dt;
+        if self.stuck < WORKS_FREE {
+            return;
+        }
+        self.stuck = PUSHES;
+        let way = if throttle > 0.0 { 1.0 } else { -1.0 };
+        for ring in 1..41 {
+            for k in 0..16 {
+                let a = (k as f32) * (TWO_PI / 16.0);
+                let r = 6.0 * (ring as f64);
+                let at = CarState { x: car.x + (cos(a) as f64) * r, y: car.y + (sin(a) as f64) * r, angle: car.angle, speed: 0.0, steer: car.steer };
+                // far off either way will do, and at last any place: fences can be pushed over from there
+                let on = world_point(&at, if ring > 12 && k % 2 == 1 { -way } else { way } * ROOM_TO_GO, 0.0);
+                let next = CarState { x: on.0, y: on.1, angle: at.angle, speed: 0.0, steer: at.steer };
+                if !cardrive::blocked(&at, world, plane, &mut self.scratch) && (ring > 24 || !cardrive::blocked(&next, world, plane, &mut self.scratch)) {
+                    *car = at;
+                    self.stuck = 0.0;
+                    return;
+                }
+            }
         }
     }
 
@@ -736,11 +779,12 @@ impl Cars {
             steer -= 1.0;
         }
         world.stream((d.state.x / 1000.0).floor() as i32, (d.state.y / 1000.0).floor() as i32, 1, 0);
-        self.go_through(world, &mut d.state, dt);
+        self.go_through(world, &mut d.state, throttle, dt);
         let before = d.state;
         let tune = tune_of(d.style);
         d.state = cardrive::drive(&before, tune, throttle, steer, input.fire(), dt, world, plane, &mut self.scratch);
         d.state.angle = wrap64(d.state.angle);
+        self.work_free(world, plane, &mut d.state, &before, throttle, dt);
         d.bump = if before.speed.abs() > 80.0 && before.speed * d.state.speed <= 0.0 { before.speed.abs() } else { 0.0 };
         d.braking = cardrive::braking(&before, throttle, input.fire());
         // the handbrake is a brake to the engine too, whichever way the car goes

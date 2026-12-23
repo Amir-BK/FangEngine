@@ -16,6 +16,7 @@ const SETTLED: f64 = 3.0; // seconds in a house after which it is looked at
 const CHANCE: f32 = 0.6; // of a house that seemed empty, after the first
 const STIRS: f64 = 9.0; // seconds until it comes,
 const STIRS_SPREAD: f64 = 14.0; // or up to so many more
+const CREAKS: [f64; 4] = [8.0, 7.4, 3.2, 2.7]; // seconds before that it is heard to shift its feet
 const PATIENCE: f64 = 60.0; // seconds it goes on looking for the player
 const NEAREST: f64 = 170.0; // it is no nearer than this, on the same storey
 const TRIES: usize = 8; // places looked at in a step
@@ -109,7 +110,12 @@ impl Survival {
             Some(id) => id,
             None => return,
         };
+        let before = self.haunt.wait;
         self.haunt.wait -= s.dt;
+        let mut creaks = false;
+        for at in CREAKS {
+            creaks = creaks || (before > at && self.haunt.wait <= at);
+        }
         for i in 0..self.foes.list.len() {
             let mut z = self.foes.list[i];
             if z.id != id || !z.alive() {
@@ -120,6 +126,9 @@ impl Survival {
                 return;
             }
             if self.haunt.wait > 0.0 {
+                if creaks {
+                    self.event(EventKind::Creak, z.x, z.y, z.z, 0.0);
+                }
                 return;
             }
             // from then on it does not forget as long as the player stays: there may be doors to break on its way

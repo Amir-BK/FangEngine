@@ -1887,10 +1887,11 @@ impl Survival {
     }
 
     // Is one of them within arm's reach?
-    pub fn crowded(&self) -> bool {
+    pub fn crowded(&mut self, world: &World) -> bool {
+        let from = [self.player.x, self.player.y, self.player.z + 45.0];
         for i in 0..self.foes.list.len() {
-            let z = &self.foes.list[i];
-            if z.alive() && z.knock <= 0.0 && (z.x - self.player.x).abs() < 62.0 && (z.y - self.player.y).abs() < 62.0 && (z.z - self.player.z).abs() < 40.0 {
+            let z = self.foes.list[i];
+            if z.alive() && z.knock <= 0.0 && (z.x - self.player.x).abs() < 62.0 && (z.y - self.player.y).abs() < 62.0 && (z.z - self.player.z).abs() < 40.0 && world.sight_blocked(from, [z.x, z.y, z.z + 45.0], &mut self.scratch).is_none() {
                 return true;
             }
         }

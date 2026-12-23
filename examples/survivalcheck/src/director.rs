@@ -99,6 +99,8 @@ pub fn run(c: &mut Check) {
     println!("      a driver's: {} after {:.1} s, {} away, {} of them ahead, in view {}", crowd.count, crowd.after, crowd.near as u32, before, crowd.in_view);
     c.line(crowd.after > 0.0 && crowd.count >= 5 && crowd.near > 900.0 && !crowd.in_view && before * 2 > crowd.count, "a driver meets a crowd that comes from ahead");
 
+    horde(c);
+
     // a cry carries to one that has not seen the player
     let mut g = new_game();
     for _f in 0..60 {
@@ -119,4 +121,68 @@ pub fn run(c: &mut Check) {
         }
     }
     c.line(told, "the cry of one that noticed the player brings another");
+}
+
+// The night has its horde: many walkers from one side, told once they are there, out of sight. Felled, they leave a crate.
+fn horde(c: &mut Check) {
+    let mut g = new_game();
+    survival_mut(&mut g).director.on = true;
+    survival_mut(&mut g).drops.wait = 1.0e9;
+    survival_mut(&mut g).clock.set("21:00");
+    frame(&mut g, &input(0, 0));
+    let mut after = -1.0;
+    for f in 0..((60.0 / DT) as usize) {
+        // only the horde is of interest: not the residents, nor the night's own pack
+        survival_mut(&mut g).foes.list.retain(|z| !z.resident && !z.pack);
+        frame(&mut g, &input(0, 0));
+        if seen(&g, EventKind::Horde) > 0 {
+            after = (f as f32) * DT;
+            break;
+        }
+    }
+    let ids = survival(&g).director.members.clone();
+    let (px, py) = (g.ch.x, g.ch.y);
+    let mut near = 1.0e9f64;
+    let mut side = (0.0, 0.0);
+    for z in &survival(&g).foes.list {
+        if ids.iter().any(|q| *q == z.id) {
+            let d = ((z.x - px) * (z.x - px) + (z.y - py) * (z.y - py)).sqrt();
+            near = near.min(d);
+            side = (side.0 + (z.x - px) / d, side.1 + (z.y - py) / d);
+        }
+    }
+    let one = (side.0 * side.0 + side.1 * side.1).sqrt() / (ids.len().max(1) as f64);
+    println!("      the night's horde: {} after {:.1} s, the nearest {:.0} away, {:.2} of one mind about the side", ids.len(), after, near, one);
+    c.line(after > 0.0 && ids.len() >= 8 && near > 700.0 && one > 0.6, "a night has a horde, from one side");
+    // they come, all by themselves
+    for _f in 0..600 {
+        survival_mut(&mut g).foes.list.retain(|z| !z.resident && !z.pack);
+        survival_mut(&mut g).needs.health = 60.0;
+        frame(&mut g, &input(0, 0));
+    }
+    let mut now = 1.0e9f64;
+    for z in &survival(&g).foes.list {
+        now = now.min(((z.x - px) * (z.x - px) + (z.y - py) * (z.y - py)).sqrt());
+    }
+    let mut broken = 0;
+    let mut winds = 0;
+    for f in 0..400 {
+        survival_mut(&mut g).foes.list.retain(|z| !z.resident && !z.pack);
+        survival_mut(&mut g).needs.health = 60.0;
+        if f % 10 == 0 {
+            let at = survival(&g).foes.list.iter().position(|z| z.alive() && ids.iter().any(|q| *q == z.id));
+            if let Some(i) = at {
+                let g = &mut g;
+                if let Some(s) = g.survival.as_mut() {
+                    s.hurt_zombie(&g.world, i, 100.0, false, px, py, 0.0, 0.0);
+                }
+            }
+        }
+        frame(&mut g, &input(0, 0));
+        broken += seen(&g, EventKind::HordeBroken);
+        winds += seen(&g, EventKind::SecondWind);
+    }
+    println!("      ten seconds later the nearest is {:.0} away; broken {} times, second wind {} times", now, broken, winds);
+    c.line(now < near - 200.0, "it closes in");
+    c.line(broken == 1 && winds >= 2 && survival(&g).drops.lying.is_some(), "felled it is broken once, and a crate comes");
 }

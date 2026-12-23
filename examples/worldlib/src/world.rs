@@ -93,7 +93,8 @@ fn changed(a: &[Mark], b: &[Mark], out: &mut Vec<[f64; 4]>) {
 }
 
 // What a car can knock down, as removals.
-const BREAKS: [u8; 7] = [edits::FENCE, edits::HEDGE, edits::BENCH, edits::MAILBOX, edits::BIN, edits::SIGN, edits::SHRUB];
+const BREAKS: [u8; 9] = [edits::FENCE, edits::HEDGE, edits::BENCH, edits::MAILBOX, edits::BIN, edits::SIGN, edits::SHRUB, edits::HYDRANT, edits::WASHING];
+const WASHING_R: f64 = 80.0; // a washing line lies in the middle between its posts
 
 pub struct World {
     pub seed: Seed,
@@ -229,7 +230,7 @@ impl World {
         }
         for i in 0..at.len() {
             for k in 0..BREAKS.len() {
-                e.removals.push(edits::Removal { kind: BREAKS[k], x: at[i].0, y: at[i].1, r: 1.5, line: 0 });
+                e.removals.push(edits::Removal { kind: BREAKS[k], x: at[i].0, y: at[i].1, r: if BREAKS[k] == edits::WASHING { WASHING_R } else { 1.5 }, line: 0 });
             }
         }
         for i in 0..self.slots.len() {
