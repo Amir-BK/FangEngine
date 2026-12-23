@@ -272,6 +272,7 @@ pub struct Gpu {
     pipe_blend: u64,
     pipe_trees: u64,
     pipe_roads: u64,
+    tree_edge: [f32; 3],     // where the branching trees' stand-ins fade in: up to how far from the camera, over how wide a ring (trees_edge)
     tree_mesh: [usize; 3],   // the shared shapes (uploaded meshes) the stand-ins are instances of: 0 the tree, 1 the house, 2 the road strip; usize::MAX before trees_shape
     tree_vp: [f32; 16],      // the view-projection matrix of the tree pass: the scenery's with a depth row that keeps its precision at kilometres (begin_frame)
     // textures and the far pass (see texture_create, far_set, draw_far)
@@ -501,6 +502,7 @@ impl Gpu {
             pipe_blend: 0,
             pipe_trees: 0,
             pipe_roads: 0,
+            tree_edge: [0.0; 3],
             tree_mesh: [usize::MAX; 3],
             tree_vp: [0.0f32; 16],
             height_fmt: FORMAT_R8G8B8A8_UNORM,
@@ -3591,6 +3593,13 @@ impl Gpu {
         Ok(self.meshes.len() - 1)
     }
 
+    // Where the branching trees of the chunks give way to their stand-ins (docs/design/forest.md): the last real tree is gone at `end` from the
+    // camera along the ground, the first stand-in begins to grow `wide` nearer. For the trees of the slot 0 drawn with the richer look.
+    // `shift`: distances are taken from so far north of the camera (0; to measure popping).
+    pub fn trees_edge(&mut self, end: f32, wide: f32, shift: f32) {
+        self.tree_edge = [end, wide.max(0.01), shift];
+    }
+
     // Draws a batch of trees: the shape once for every instance, the batch placed by `offset` (renderer units). `ring` is the number
     // tree.vert reads to leave out the trees that the chunks' own trees stand for (see worldvk). False if nothing was drawn (outside
     // the view, no shape, an empty batch).
@@ -3626,6 +3635,12 @@ impl Gpu {
         pc[17] = offset.y;
         pc[18] = offset.z;
         pc[31] = ring + (slot as f32) * SHAPE_STEP; // tree.vert: the slot above the ring's 2^22
+        if slot == 0 && self.look.on {
+            // in the fog colour, which look.frag does not read
+            pc[28] = self.tree_edge[0];
+            pc[29] = self.tree_edge[1];
+            pc[30] = self.tree_edge[2];
+        }
         if slot == 2 {
             pc[17] = (self.height as f32) * 0.5; // the road strips measure their width in pixels (their offset has no height)
         }
