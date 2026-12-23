@@ -96,8 +96,9 @@ SOFTWARE.
 
 ## Swash (the LonelyIsland fork)
 
-- Source: https://github.com/Zicore/swash, commit `68df25d`, under MIT.
-- Used in: `fangvk/shaders/water.frag` and `fangvk/shaders/surf.glsl` (ideas of its foam and water shaders: foam that thins into lace, the
+- Source: LonelyIsland, a fork of Swash (https://github.com/Zicore/swash): https://github.com/Amir-BK/swash, branch `lonely-island`, commit
+  `68df25d`, under MIT.
+- Used in: `fangvk/shaders/water.frag` (ideas of its foam and water shaders: foam that thins into lace, the
   sheet that runs up the sand). Modified. No textures or other assets are taken.
 
 ```
