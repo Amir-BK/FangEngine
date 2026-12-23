@@ -178,6 +178,49 @@ What stops an agent is often not a game but the library or its page: a call that
 `tape.sh play FILE` tells it by its first line. It refuses a file with a `shot` step (a tape writes nothing), and passes `--until` and `--shot`. Exit status as for worldvk:
 0 the same (or, where there is no `same` step, played), 1 different, 2 cannot play, 3 died in the same frame as the session, 4 died elsewhere. A failed check in it is not "different".
 
+## Step 4: which commit, what matters, before and after
+
+Three more words of `tools/report.sh`. Each takes a report (`R3`), a session (`S12`) or a file, works on Linux (from Git Bash through `tools/wsl.sh`) on a copy, and writes what
+it found into the report's log or folder.
+
+### The question
+
+All three play a session on a build and ask whether *it* is there. What *it* is:
+
+| Question | There is | Default for |
+|---|---|---|
+| `check="..."`, `expect="..."` | a `fail` line of that check or expect | a report that has `failed` |
+| died | the program dies, by a panic in the same source file (shortening: at the same line) | a session that ends in a death |
+| `--says REGEX` | a line of the replay's text matches (`survival ... hp 0`, `state frame=... x=`) | |
+| `--changed` | the replay is no longer the recorded run | |
+| `--ask COMMAND` | the command ends with 1. 0: it is not; anything else: cannot say. It gets `PROGRAM`, `SESSION` and `FRAME` | |
+
+What a tester wrote is not a question a machine can ask: whoever works on such a report puts it as one of the last three. A build that does not compile, does not know the
+session's steps or has no such state value *cannot say*; that is never taken for yes or no.
+
+### `search`: the commit that broke it
+
+`report.sh search R3 [--from COMMIT] [--to COMMIT] [--fixed]` finds the first commit in which it is there; with `--fixed` the first after the report in which it is gone.
+
+- **From** the oldest commit that can play the session (the one that brought tapes, sessions or the program), **to** the report's own. Both ends are played first, so a fault that was always there is said to be that.
+- **Along the first parents**, then into the branch of the merge that is found, and so on down. A merge whose sides both do without it is itself the answer.
+- Commits are taken out of git into scratch folders on the Linux file system and built with their own build scripts, three at a time. No checkout and no branch is touched.
+- A program is kept (`~/.cache/fang/programs`) under a hash of the sources it is made from, so commits that change only pages or tools cost nothing.
+- A program is played in this checkout: a file it loads is today's.
+
+### `shorten`: what matters
+
+`report.sh shorten R3 [--minutes N]` leaves out what is not needed for it to be there: what comes after, then frames, then keys, mouse and time steps, in halves, quarters and so on down
+to one, trying several at a time. For a rattlib session the result is a script to read and keep (`right 12`, `space`, `expect coins 5`), with `tick` only if the times matter. For a tape
+of the world also what was typed, the edits and the switches; the chunks that were built in a frame left out are built in the next, so that the world is there all the same. It is always
+played once more at the end, and lies beside the report as `short.txt` or `short.tape`.
+
+### `clip`: before and after
+
+`report.sh clip R3 [--before COMMIT] [--after COMMIT]` plays the last two seconds up to the report's frame on both builds (default: the report's, and the one that fixed it or this checkout's
+commit) and writes `sheet.png` for agents, who see one picture at a time (six moments: before, after, and what differs), and `clip.png` for people, both sides moving (an animated PNG; browsers play it).
+A build older than `FANG_VK_CAPTURE_LAST` can only give the last frame of a tape of the world.
+
 ## As built: step 1
 
 - `FANG_TAPE=FILE` records a session of `worldvk`'s window (`tools\survive.cmd "FANG_TAPE=build\my.tape"`); without it nothing is written.
