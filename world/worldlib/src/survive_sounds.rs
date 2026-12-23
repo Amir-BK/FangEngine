@@ -126,6 +126,7 @@ pub fn name_of(kind: EventKind) -> &'static str {
         EventKind::DoorBroken => "door broken",
         EventKind::SearchStarted => "search started",
         EventKind::SearchDone => "search done",
+        EventKind::Opened => "opened",
         EventKind::PickedUp => "picked up",
         EventKind::Used => "used",
         EventKind::Dropped => "dropped",
@@ -381,6 +382,9 @@ impl Once {
             EventKind::SearchStarted => {
                 let i = self.ring(game, "handling", "search", chest, 5.0, 0.8);
                 self.rings[i].until = Until::SearchStops;
+            }
+            EventKind::Opened => {
+                self.ring(game, "door", if e.amount > 0.0 { "open" } else { "close" }, at, 3.0, 0.5);
             }
             EventKind::PickedUp => {
                 self.ring(game, "handling", "pick_up", at, 5.0, 1.0);

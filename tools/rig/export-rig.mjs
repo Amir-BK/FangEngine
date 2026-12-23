@@ -21,17 +21,28 @@ const DEFAULT_OUT = path.join(root, 'world', 'worldlib', 'src', 'rigdata.rs');
 
 // ---------------------------------------------------------------------------------------------------- configuration
 
-// The clips to export: [name in the GLB, name in the generated file, has planted feet]. Adding Jump or Crouch later is one line here.
-// Without planted feet (in the water, on a seat) there is no ground speed or stride to measure: both are written as 0.
+// The clips to export: [name in the GLB, name in the generated file, 'once' for one that is played through and not looped: it keeps its
+// last frame]. New ones go at the end: the first four keep their numbers and their data, and with them every picture made of them.
+// 'afloat': it loops, but no foot is planted (in the water, on a seat), so there is no ground speed or stride to measure: both are written as 0.
 const CLIPS = [
   ['Idle_Loop', 'IDLE'],
   ['Walk_Loop', 'WALK'],
   ['Jog_Fwd_Loop', 'JOG'],
   ['Sprint_Loop', 'SPRINT'],
-  ['Swim_Idle_Loop', 'SWIM_IDLE', false],
-  ['Swim_Fwd_Loop', 'SWIM', false],
-  ['Sitting_Idle_Loop', 'SIT', false], // these two are for the boats
-  ['Driving_Loop', 'DRIVE', false],
+  ['Crouch_Idle_Loop', 'CROUCH_IDLE'],
+  ['Crouch_Fwd_Loop', 'CROUCH_WALK'],
+  ['Punch_Jab', 'JAB', 'once'],
+  ['Punch_Cross', 'CROSS', 'once'],
+  ['Sword_Attack', 'SWING', 'once'],
+  ['Hit_Chest', 'HIT_CHEST', 'once'],
+  ['Hit_Head', 'HIT_HEAD', 'once'],
+  ['Death01', 'DEATH', 'once'],
+  ['PickUp_Table', 'PICK_UP', 'once'],
+  ['Interact', 'INTERACT', 'once'],
+  ['Swim_Idle_Loop', 'SWIM_IDLE', 'afloat'],
+  ['Swim_Fwd_Loop', 'SWIM', 'afloat'],
+  ['Sitting_Idle_Loop', 'SIT', 'afloat'], // these two are for the boats
+  ['Driving_Loop', 'DRIVE', 'afloat'],
 ];
 const FPS = 30; // resampling rate (the library is authored at 30 fps, so this loses nothing)
 
@@ -199,7 +210,8 @@ function sampleChannel(times, values, n, interp, t) {
 }
 
 const clipData = [];
-for (const [glbName, outName, feet = true] of CLIPS) {
+for (const [glbName, outName, kind] of CLIPS) {
+  const once = kind === 'once';
   const anim = gltf.animations.find((a) => a.name === glbName);
   if (!anim) throw new Error(`no animation ${glbName}`);
   let duration = 0;
@@ -228,8 +240,8 @@ for (const [glbName, outName, feet = true] of CLIPS) {
     }
     chan.set(`${b}/${c.target.path}`, { times, values, interp: s.interpolation || 'LINEAR' });
   }
-  const frames = Math.round(duration * FPS);
-  if (Math.abs(duration * FPS - frames) > 0.02) say(`${glbName}: duration ${duration} s is not a whole number of ${FPS} fps frames`);
+  const frames = Math.round(duration * FPS) + (once ? 1 : 0);
+  if (Math.abs(duration * FPS - Math.round(duration * FPS)) > 0.02) say(`${glbName}: duration ${duration} s is not a whole number of ${FPS} fps frames`);
   // key times on the fps grid?
   let offGrid = 0;
   for (const ch of chan.values()) for (const t of ch.times) if (Math.abs(t * FPS - Math.round(t * FPS)) > 0.02) offGrid++;
@@ -254,7 +266,7 @@ for (const [glbName, outName, feet = true] of CLIPS) {
     loopGap = Math.max(loopGap, 1 - Math.abs(qdot(a, z)));
   }
   say(`${glbName}: ${duration.toFixed(4)} s -> ${frames} frames; off-grid keys ${offGrid}; static translation dev ${maxStaticDev.toExponential(1)}; last-vs-first rotation gap ${loopGap.toExponential(1)}`);
-  if (loopGap > 1e-4) say(`  warning: the last key does not repeat the first; the loop may hitch`);
+  if (loopGap > 1e-4 && !once) say(`  warning: the last key does not repeat the first; the loop may hitch`);
 
   // resample frames 0 .. frames-1 (the repeated end frame of a closed loop is dropped)
   const rot = []; // [frame][bone] -> quat
@@ -278,7 +290,7 @@ for (const [glbName, outName, feet = true] of CLIPS) {
     for (let f = 1; f < frames; f++) if (qdot(rot[f][b], rot[f - 1][b]) < 0) rot[f][b] = qneg(rot[f][b]);
     if (frames > 1 && qdot(rot[frames - 1][b], rot[0][b]) < 0) say(`  note: bone ${BONES[b][1]} flips sign over the loop wrap in ${glbName}`);
   }
-  clipData.push({ glbName, outName, feet, frames, rot, hips });
+  clipData.push({ glbName, outName, once, feet: !kind, frames, rot, hips });
 }
 
 // ---------------------------------------------------------------------------------------------------- gait measurements (FK in the exporter)
@@ -310,6 +322,7 @@ for (const c of clipData) {
   const pos = c.rot.map((row, f) => fk(row, c.hips[f])); // [frame][bone] -> world position
   const n = c.frames;
   let sum = 0, cnt = 0, planted = 0;
+  if (c.once) { c.speed = 0; c.sync = 0; continue; } // no gait
   if (!c.feet) {
     // how high the head, the shoulders and the hips are on average: where the water stands on a swimmer (character.rs)
     const mean = (role) => pos.reduce((s, p) => s + p[boneIdx(role)][1], 0) / n;
@@ -358,7 +371,7 @@ const wrap = (items, perLine, indent) => {
 const sha = createHash('sha256').update(file).digest('hex');
 const totalFrames = clipData.reduce((s, c) => s + c.frames, 0);
 const o = [];
-o.push(`// rigdata - a humanoid skeleton and ${CLIPS.length} looping clips, GENERATED by tools/rig/export-rig.mjs. Do not edit by hand.`);
+o.push(`// rigdata - a humanoid skeleton and its clips, GENERATED by tools/rig/export-rig.mjs. Do not edit by hand.`);
 o.push(`//`);
 o.push(`// Source:  "Universal Animation Library (Standard)" by Quaternius (https://quaternius.com), file ${path.basename(glbPath)}`);
 o.push(`//          sha-256 ${sha}`);
@@ -385,7 +398,9 @@ o.push(``);
 o.push(`pub const CLIPS: usize = ${CLIPS.length};`);
 o.push(`pub const CLIP_FPS: f32 = ${FPS}.0;`);
 CLIPS.forEach(([, name], i) => o.push(`pub const CLIP_${name}: usize = ${i};`));
-o.push(`// Frames per clip (loops: frame n wraps to frame 0) and where each clip starts in CLIP_ROT / CLIP_HIPS, in frames.`);
+o.push(`// Does the clip loop (frame n is frame 0 again), or is it played through once (Clip::sample_once; its last frame is the end)?`);
+o.push(`pub const CLIP_LOOPS: [bool; ${CLIPS.length}] = [${clipData.map((c) => !c.once).join(', ')}];`);
+o.push(`// Frames per clip and where each clip starts in CLIP_ROT / CLIP_HIPS, in frames.`);
 o.push(`pub const CLIP_FRAMES: [usize; ${CLIPS.length}] = [${clipData.map((c) => c.frames).join(', ')}];`);
 let acc = 0;
 o.push(`pub const CLIP_START: [usize; ${CLIPS.length}] = [${clipData.map((c) => { const s = acc; acc += c.frames; return s; }).join(', ')}];`);
