@@ -90,7 +90,7 @@ Nothing stops a thing from being placed on a road or in a wall; the check says i
 
 ## Not now
 
-Furniture, fences to place, ground and roads. (Houses: see "Houses" below.)
+Fences to place, ground and roads. (Houses and furniture: sections of their own below.)
 
 ## As built
 
@@ -415,3 +415,97 @@ Slice D: the console, edit mode, the map and the play check. What differs from t
 
 Checked by `world/editcheck` (`byhand.rs`), and by `tools/check-edit-play.sh`: houses typed (near, and 2 km off where the stand-ins show them) and clicked, each the same picture while playing and loaded at the start, and undone the picture of the world
 without edits. Not done: no hand was at the keys or a pad.
+
+# Furniture
+
+Design, not built yet. What stands in the rooms can be taken away, added and moved, in the file, from the console and in edit mode.
+
+```
+remove sofa 1482 -655
+remove table-lamp 1390 -702 floor 2
+remove furniture 1480 -640 floor 2
+place sofa 1455 -655 turn 90
+place bed 1390 -700 floor 2 turn 180 wide 54 deep 70
+place picture 1512 -640 turn 270 up 42
+```
+
+**A piece is named as everything else is**, by its kind and its own middle in the world, and by its storey: `floor N`, 1 for the ground floor, which is also what a line without `floor` means. The console, the check and edit mode write all of it, so nobody has to measure.
+
+**KIND**: `bed nightstand table-lamp wardrobe dresser desk chair bookshelf sofa armchair coffee-table tv rug dining-table counter stove fridge kitchen-sink bath toilet basin floor-lamp plant picture mirror shoe-cabinet coat-stand`: the generator's 27, with names no thing outdoors has (`table` and `lamp` stay the garden's and the street's).
+
+**remove KIND X Y [floor N] [within R]** takes the generated pieces of that kind on that floor, by the rule of the other removals (default 12). **remove furniture X Y [floor N]** empties the house that stands at (X, Y): all that the seed put on that floor, without `floor` on every floor. It takes no `within`: a circle
+would reach into the next house. `remove all` takes nothing indoors, for the reason it takes no house. As everywhere, no removal touches what the file places.
+
+**place KIND X Y** and in any order:
+
+| Option | Default |
+|---|---|
+| `floor N`, 1 to 10 (the control tower's) | 1 |
+| `turn D`, the way its front looks | 0 |
+| `wide W`, `deep D`, `high H`, units | the generator's first choice for the kind |
+| `up U`, its bottom above the floor: `table-lamp`, `picture`, `mirror` only | 17, 40, 34 |
+| `look N`, which of the house's fabrics, books, picture | the room's |
+
+- **Sizes** go from the smallest to the largest that the generator makes of the kind (public buildings included), one table in `furnish.rs`; a number outside is an error that names both ends. So every piece of the seed can be written as a line, and no mesh is asked for a shape it was not made for.
+- **Turn** is a quarter turn of the house, whatever way the house stands: `D` is taken to the nearest of its four. Collision, the search in survival and the zombies' way round a piece all work with boxes along the walls. The check warns when `D` is more than 10 degrees off, with the four that fit.
+- **Colours** are the house's, as for its own pieces.
+
+## Rules
+
+1. **Nothing else moves.** The rooms are furnished as ever, then the edits are applied to the finished list. A removed piece keeps its place in that list, marked, and placed ones come after it: what a cupboard holds is rolled over the list of the room, and what was searched is remembered by the number in it.
+   So with a sofa gone every other cupboard holds what it held. What the rolls put into a removed piece is gone with it. One exception: a loose thing on the floor is laid where nothing stands, so in a world begun with the edits it can lie elsewhere.
+2. **What stands on a piece goes with it.** A generated lamp on a removed nightstand would hang in the air, so it counts as named too, as with what stands where a house is placed. A lamp the file placed stays, by the rule for all placed things, and the check says that it hangs.
+   Nothing gives way to a placed piece: where it stands in another, the check says so.
+3. **The house decides, once.** A line belongs to the house whose footprint its place is in; no chunk, neighbour or stand-in has to know, because furniture is only made for houses with rooms, close by. Where no house stands the line does nothing and the check says so. Every house with furniture takes part, the public ones, the outposts', control towers and hangars too.
+
+**Placed cupboards are not empty.** One is rolled by its own place and the kind of its room, as a cupboard alone in such a room would be. Placed pieces take no part in the rolls of the room. What is in one, once searched, is remembered by its place, so other edits do not change or refill it.
+
+**A moved house leaves its furniture lines behind.** Walls and doors come from the house's place, so in its new place it has other rooms, and the old positions mean nothing there. The answer says how many lines were for the old place; undo brings all back. To furnish a house by hand, settle where it stands first.
+(Rooms that stay the same wherever the house goes would need a plan the file can name. Not now.)
+
+**A blocked door.** Walkers cannot step over furniture and zombies do not break it, so a wardrobe in a doorway shuts it for them as well. This is allowed, and warned about.
+
+## Checking
+
+- `check` gives a line per edit as before. Warnings: nothing to remove (with the nearest of the kind on that floor and its distance), in no house, no such floor, in a wall, on the stairs, in another piece, in a doorway, before a window that is lower than it is high, hangs in the air, no wall behind a picture or mirror, turn off by more than 10 degrees, and that a door or the stairs can no longer be reached.
+  The last is the placer's own walking test. In public buildings, towers and hangars, which are not made by the planner, only the footprint, the floor, the stairs and the other pieces are tested.
+- `things SEED grid|organic X Y R rooms` lists, instead of what is outdoors, the rooms of the houses there: `room floor=1 kind=living x0= y0= …` with its corners, its doors and windows, and `thing kind=sofa floor=1 x= y= turn= wide= deep= high=`. Enough to furnish a room from the text alone, without looking.
+
+## How it is made
+
+- `worldgen/src/edits.rs`: removals and places of furniture are lists of their own (`Edits::pieces_gone`, `pieces_placed`), so the generators outdoors never look at them and `gone(kind, x, y)` stays as it is.
+- `Piece` gets `state`: of the seed, removed, or placed. `PlanSlot::apply(edits)` marks and appends, always from the seed's list, once a house is furnished and again after an edit. Every reader of the list:
+
+  | Reader | Removed | Placed |
+  |---|---|---|
+  | `town::draw_pieces` | skipped | drawn |
+  | `HouseWalk::add_pieces` (walkers, `round_furniture`) | skipped | in the way |
+  | `survive_loot::room_things` (the rolls) | counted | skipped |
+  | `find_target`, `roll_source` (E) | skipped | found, with contents of its own |
+
+- **Keys.** `Key.n` stays the number in the list for the seed's pieces; a placed one has the top bit set and a hash of floor, kind and place, no two alike in a house (as placed cars have).
+- **While playing.** An edit of a room changes neither the house's spec nor its plan, so the marks of `change_edits` get one more sort, which `World::touched` leaves out: only a chunk with an open house at that place goes stale. The forest, the cars, the distant houses and the neighbours are not built again. `rooms_anew` applies the edits to the houses of that chunk in the step that builds it, without furnishing anew and by no clock.
+- **Survival.** A search or an open window on a piece that goes ends. What had been taken from a cupboard is still taken when undo brings it back. A zombie in a placed piece is pushed out by the collision there is.
+- **Answers do not depend on what is loaded.** For a typed place in a house that has no rooms yet, `Editor` makes the plan and the furniture for itself and keeps the last few (4 to 9 ms a house).
+- Without `FANG_HOUSES=1` or survival there are no rooms: the console refuses with the switch to set.
+
+## In the console and in edit mode
+
+- `what`, `remove`, `place KIND` with or without X Y, `undo` as for the rest. `remove` takes the nightstand's lamp along and says so.
+- **Aiming** meets the box of a piece, through doors and windows too; what comes first counts. A wall is still the house. The frame is round the box.
+- **Every piece can be moved, the seed's too.** A tree of the seed cannot, since no line says how it looks; a piece's look is all in its options. Left button picks it up, left button puts it down: a `remove` and a `place` line, one change, one undo, and it looks the same. What stands on it comes along. Its contents do not: a moved cupboard is a new one.
+- **The list of Q and E** is the furniture while you stand in a house and the outdoor list otherwise. What is in the hand stays in it through the door.
+- **Where it stands.** Aimed at the floor: there, its front towards you, to the nearest quarter. Aimed at a wall: with its back to it, as the generator puts it; a picture or a mirror at the height aimed at. A table-lamp aimed at the top of a piece stands on it.
+- **Keys:** wheel, a quarter turn; comma, the next of the sizes the generator uses; R, the next look.
+- The label gives the check's warning before the click. Only one thing is refused: a piece that would stand round you.
+
+## Checks
+
+`editcheck`, topic `furniture`: the parser's errors; every kind removed and placed, in a town house, a placed one, an organic one and a public one, at four angles; a seed's piece written as a line gives the same triangles; a rebuild after each command equal to a fresh world with that text, and only the one chunk built again; the ghost against what lands; `rooms` read back.
+`survivalcheck`: after removing and after placing a piece, each other cupboard of the house has the same contents, searched or not; a search ends when its piece goes; undo refills nothing. `check-edit-play.sh`: typed, clicked and moved, the same picture as the saved file. `furnishcheck` as it is. Without furniture lines all pictures and texts are as before.
+
+## Slices
+
+**A** `remove` in the file, `check`, `things … rooms`, loot unchanged. **B** `place` in the file: options, sizes, collision, contents, warnings. **C** while playing and the console. **D** edit mode, moving, the play check.
+
+Not in it: furniture outdoors, new kinds, free angles, colours of one's own, clearing one room at a time, a floor plan that travels with its house.
