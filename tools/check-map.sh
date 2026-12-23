@@ -61,9 +61,9 @@ fi
 # endless continent, where there is most to draw; the island whole, and its shore from near
 S="FANG_RELIEF=1 $NEAR"
 run zoom0 carry "[[5,0],$m,$more,[60,0]]" $S
-# (its lakes are shaped one a frame, and the island has more of them since it has no desert)
-run zoom1 carry "[[5,0],$m,[200,0]]" $S
-run zoom2 carry "[[5,0],$m,$less,[180,0]]" $S FANG_ISLAND=0
+# (the island: its lakes are shaped one a frame, and it has more of them since it has no desert; the continent: it has many towns, whose plans are made first)
+run zoom1 carry "[[5,0],$m,[240,0]]" $S
+run zoom2 carry "[[5,0],$m,$less,[240,0]]" $S FANG_ISLAND=0
 run zoom3 low,carry "[[5,0],$m,$less,$less,[140,0]]" $S FANG_ISLAND=0
 run zoom4 carry "[[5,0],$m,$less,$less,$less,[140,0]]" $S FANG_ISLAND=0
 run island carry "[[5,0],$m,$less,$less,[140,0]]" $S
