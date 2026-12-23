@@ -14,6 +14,7 @@ mod needs;
 mod night;
 mod pads;
 mod sight;
+mod sites;
 mod wildlife;
 
 // `survivalcheck foes loot`: only those parts (they do not depend on each other).
@@ -33,6 +34,7 @@ fn main() {
     let mut c = harness::Check::new();
     if part("sight") { sight::run(&mut c); }
     if part("doors") { doors::run(&mut c); }
+    if part("sites") { sites::run(&mut c); }
     if part("foes") { foes::run(&mut c); }
     if part("fight") { fight::run(&mut c); }
     if part("needs") { needs::run(&mut c); }

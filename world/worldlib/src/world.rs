@@ -10,7 +10,7 @@ use worldgen::edits::{self, Edits};
 use worldgen::hash::Seed;
 use worldgen::colour::Look;
 use worldgen::roads::{floor_div, town_at, Town, OMT_F, TOWN_REGION};
-use worldgen::terrain::Cache;
+use worldgen::terrain::{Cache, STOREY};
 
 use crate::chunk::{build_with, surf, Chunk, LIFT_N};
 use crate::doors::Doors;
@@ -486,7 +486,7 @@ impl World {
     // without? Its priority for next_job, or a number nothing beats.
     fn rooms_due(&self, i: usize, d: i32) -> i32 {
         let c = &self.slots[i];
-        if !c.inner && d <= INNER_R * INNER_R && c.lots.len() > 0 && self.planned(i) {
+        if !c.inner && d <= INNER_R * INNER_R && (c.lots.len() > 0 || c.sheds > 0) && self.planned(i) {
             return d;
         }
         if c.inner && c.open.len() > 0 && d > INNER_KEEP * INNER_KEEP {
@@ -692,9 +692,9 @@ impl World {
         false
     }
 
-    // Is (x, y) inside the footprint of a house that may be opened but is not yet? (Only after the camera has left a figure standing
+    // Is (x, y) (feet at z) inside the footprint of a house that may be opened but is not yet? (Only after the camera has left a figure standing
     // indoors and come back: it waits for its walls.)
-    pub fn shut_in(&self, x: f64, y: f64) -> bool {
+    pub fn shut_in(&self, x: f64, y: f64, z: f64) -> bool {
         if !self.houses || !self.collide {
             return false;
         }
@@ -707,7 +707,8 @@ impl World {
                     for k in 0..c.lots.len() {
                         let s = &c.lots[k];
                         let (a, f) = housewalk::to_local(s, x, y);
-                        if !c.inner && (a - s.shift).abs() < s.w * 0.5 && f > s.front_b - s.d && f < s.front_b {
+                        let m = if z > s.base + STOREY { crate::sites::over(s) } else { 0.0 };
+                        if !c.inner && (a - s.shift).abs() < s.w * 0.5 + m && f > s.front_b - s.d - m && f < s.front_b + m {
                             return true;
                         }
                     }

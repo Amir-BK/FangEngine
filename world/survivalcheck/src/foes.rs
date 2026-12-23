@@ -24,7 +24,7 @@ use crate::harness::{frame, input, new_game, report, seen, set_all_doors, surviv
 
 // ---- helpers --------------------------------------------------------------------------------------------------------------
 
-fn flat(ax: f64, ay: f64, bx: f64, by: f64) -> f64 {
+pub fn flat(ax: f64, ay: f64, bx: f64, by: f64) -> f64 {
     ((bx - ax) * (bx - ax) + (by - ay) * (by - ay)).sqrt()
 }
 
@@ -33,7 +33,7 @@ fn yaw_to(dx: f64, dy: f64) -> f32 {
     atan2(-(dx as f32), -(dy as f32))
 }
 
-fn find(g: &Game, id: u32) -> Option<Zombie> {
+pub fn find(g: &Game, id: u32) -> Option<Zombie> {
     let s = survival(g);
     for i in 0..s.foes.list.len() {
         if s.foes.list[i].id == id {
@@ -53,7 +53,7 @@ fn get(g: &Game, id: u32) -> Zombie {
     }
 }
 
-fn spawn(g: &mut Game, x: f64, y: f64, yaw: f32, mind: Mind, pack: bool) -> u32 {
+pub fn spawn(g: &mut Game, x: f64, y: f64, yaw: f32, mind: Mind, pack: bool) -> u32 {
     let z = g.world.footing(x, y);
     survival_mut(g).foes.spawn(foe::WALKER, x, y, z, yaw, mind, pack)
 }

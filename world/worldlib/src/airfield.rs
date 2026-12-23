@@ -16,7 +16,9 @@ use crate::chunk::surf;
 use crate::gfx::Pal;
 use crate::obstacle::{Obstacle, KIND_BOX, KIND_POLE, RIDGE_U};
 use crate::shapes::{pt, prism, quad_pts, tri_pts};
-use crate::town::{road_poly, strip};
+use crate::housewalk::HouseWalk;
+use crate::sites::{self, Ask};
+use crate::town::{road_poly, strip, HouseSpec};
 
 const LIFT_RUNWAY: f64 = 3.0;
 const LIFT_APRON: f64 = 4.0;
@@ -24,8 +26,8 @@ const LIFT_TRACK: f64 = 3.0;
 const LIFT_MARK: f64 = 6.0;
 const TRACK_HW: f64 = 60.0; // a 4 m wide dirt track
 const MARKER_STEP: f64 = HALF_LEN * 2.0 / 12.0; // 50 m
-const HANGAR_WALL: f64 = 200.0;
-const HANGAR_RISE: f64 = 120.0;
+pub const HANGAR_WALL: f64 = 200.0;
+pub const HANGAR_RISE: f64 = 120.0;
 const POLE_H: f64 = 330.0;
 
 // The control tower: square boxes on top of each other, each (foot above the tower's floor, height, half width) in game units. The shaft
@@ -105,7 +107,41 @@ fn hangar_obstacle(af: &Airfield) -> Obstacle {
     o
 }
 
-fn add_hangar(b: &mut Batch, af: &Airfield, pal: &Pal, ox: f64, oy: f64) {
+// The hangar and the tower as buildings one can walk into (sites.rs), their fronts towards the runway.
+fn hangar_spec(af: &Airfield) -> HouseSpec {
+    let h = af.hangar();
+    let c = af.world(h[0], h[1]);
+    let d = af.park_dir();
+    sites::hangar_spec(c.0, c.1, d.0, d.1, h[2], h[3], af.alt)
+}
+
+fn tower_spec(af: &Airfield, t: &[f64; 4]) -> HouseSpec {
+    let c = af.world(t[0], t[1]);
+    let d = af.park_dir();
+    sites::control_spec(c.0, c.1, d.0, d.1, t[2], af.alt)
+}
+
+// Those of them that the chunk draws.
+pub fn add_lots(ctx: &Ctx, cx: i32, cy: i32, out: &mut Vec<HouseSpec>) {
+    let (x_lo, y_lo) = ((cx as f64) * 1000.0, (cy as f64) * 1000.0);
+    for k in 0..ctx.air.len() {
+        let af = ctx.air[k];
+        let s = hangar_spec(&af);
+        if in_chunk(s.lcx, s.lcy, x_lo, y_lo) {
+            out.push(s);
+        }
+        if let Some(t) = af.tower(&ctx.air) {
+            let s = tower_spec(&af, &t);
+            if in_chunk(s.lcx, s.lcy, x_lo, y_lo) {
+                out.push(s);
+            }
+        }
+    }
+}
+
+fn add_hangar(b: &mut Batch, ctx: &Ctx, af: &Airfield, pal: &Pal, ox: f64, oy: f64, ask: &Ask, open: &mut Vec<HouseWalk>) {
+    let spec = hangar_spec(af);
+    let roomy = ask.houses && sites::add_hangar(b, ctx, pal, ox, oy, &spec, ask, open);
     let h = af.hangar();
     let floor = af.alt - 10.0;
     let top = af.alt + HANGAR_WALL;
@@ -124,6 +160,9 @@ fn add_hangar(b: &mut Batch, af: &Airfield, pal: &Pal, ox: f64, oy: f64) {
     let wall = pal.walls[1];
     let roof = pal.roofs[1];
     for i in 0..4 {
+        if roomy {
+            break;
+        }
         let j = (i + 1) % 4;
         b.mat = MAT_SIDING;
         quad_pts(b, pt(cx[i], floor, cy[i]), pt(cx[j], floor, cy[j]), pt(cx[j], top, cy[j]), pt(cx[i], top, cy[i]), inside, wall);
@@ -142,6 +181,10 @@ fn add_hangar(b: &mut Batch, af: &Airfield, pal: &Pal, ox: f64, oy: f64) {
     quad_pts(b, pxs[2], pxs[3], mids[3], mids[1], inside, roof);
     tri_pts(b, pxs[3], pxs[0], mids[3], inside, wall);
     tri_pts(b, pxs[1], pxs[2], mids[1], inside, wall);
+    if ask.houses {
+        sites::hangar_front(b, pal, ox, oy, &spec, ask, !roomy);
+        return;
+    }
     // the big door on the front wall (edge 2, a hair in front of it), 20 m wide, 4.5 m high
     let door_hw = h[2] * 0.7;
     let a = af.world(h[0] - door_hw, h[1] - s * (h[3] + 2.0));
@@ -167,7 +210,12 @@ fn tower_obstacle(af: &Airfield, t: &[f64; 4]) -> Obstacle {
 }
 
 // The control tower: its boxes (TOWER), white posts and a sill round the cab's glass, a door that faces the runway, and a mast.
-fn add_tower(b: &mut Batch, af: &Airfield, t: &[f64; 4], pal: &Pal, ox: f64, oy: f64) {
+fn add_tower(b: &mut Batch, ctx: &Ctx, af: &Airfield, t: &[f64; 4], pal: &Pal, ox: f64, oy: f64, ask: &Ask, open: &mut Vec<HouseWalk>) {
+    let spec = tower_spec(af, t);
+    if ask.houses && sites::add_control(b, ctx, pal, ox, oy, &spec, ask, open) {
+        tower_roof(b, af, t, pal, ox, oy);
+        return;
+    }
     let mid = af.world(t[0], t[1]);
     let x = mid.0 - ox;
     let y = mid.1 - oy;
@@ -203,11 +251,11 @@ fn add_tower(b: &mut Batch, af: &Airfield, t: &[f64; 4], pal: &Pal, ox: f64, oy:
             add_box(b, p.0 - ox, p.1 - oy, foot, 6.0, 6.0, cab[1], af.dx, af.dy, pal.marker);
         }
     }
-    // the roof's slab, and the mast on it
-    b.mat = MAT_SHINGLE;
-    add_box(b, x, y, floor + TOWER_TOP, h + 4.0, h + 4.0, TOWER_RISE, af.dx, af.dy, pal.roofs[TOWER_ROOF]);
-    b.mat = MAT_PLAIN;
-    prism(b, x, y, floor + TOWER_TOP + TOWER_RISE, 5.0, TOWER_MAST, 4, true, pal.sock);
+    tower_roof(b, af, t, pal, ox, oy);
+    if ask.houses {
+        sites::control_front(b, pal, ox, oy, &spec, ask);
+        return;
+    }
     // the door
     let v = t[1] - af.side * (t[3] + 2.0);
     let a = af.world(t[0] - 32.0, v);
@@ -215,6 +263,18 @@ fn add_tower(b: &mut Batch, af: &Airfield, t: &[f64; 4], pal: &Pal, ox: f64, oy:
     let inside = pt(x, floor + 40.0, y);
     b.mat = MAT_WOOD;
     quad_pts(b, pt(a.0 - ox, floor + 10.0, a.1 - oy), pt(c.0 - ox, floor + 10.0, c.1 - oy), pt(c.0 - ox, floor + 78.0, c.1 - oy), pt(a.0 - ox, floor + 78.0, a.1 - oy), inside, pal.door);
+}
+
+// The roof's slab, and the mast on it.
+fn tower_roof(b: &mut Batch, af: &Airfield, t: &[f64; 4], pal: &Pal, ox: f64, oy: f64) {
+    let mid = af.world(t[0], t[1]);
+    let (x, y) = (mid.0 - ox, mid.1 - oy);
+    let top = af.alt - 10.0 + TOWER_TOP;
+    let h = TOWER[TOWER_CAB][2] + 4.0;
+    b.mat = MAT_SHINGLE;
+    add_box(b, x, y, top, h, h, TOWER_RISE, af.dx, af.dy, pal.roofs[TOWER_ROOF]);
+    b.mat = MAT_PLAIN;
+    prism(b, x, y, top + TOWER_RISE, 5.0, TOWER_MAST, 4, true, pal.sock);
 }
 
 // The windsock: a pole with three tapering bands (orange, white, orange) streaming downwind.
@@ -258,7 +318,7 @@ fn add_sock(b: &mut Batch, af: &Airfield, pal: &Pal, x: f64, y: f64, base: f64) 
 
 // Adds what the airfields near the chunk put in it: surfaces, markings, buildings; `obs` gets the hangar, the tower and the pole of every
 // airfield within reach (so that the chunk's collision knows what overhangs it from the next chunk).
-pub fn add_airfields(b: &mut Batch, ctx: &Ctx, pal: &Pal, hn: &[f32; 121], lifts: &mut Vec<u8>, obs: &mut Vec<Obstacle>, cx: i32, cy: i32) {
+pub fn add_airfields(b: &mut Batch, ctx: &Ctx, pal: &Pal, hn: &[f32; 121], lifts: &mut Vec<u8>, obs: &mut Vec<Obstacle>, cx: i32, cy: i32, ask: &Ask, open: &mut Vec<HouseWalk>) {
     let x_lo = (cx as f64) * 1000.0;
     let y_lo = (cy as f64) * 1000.0;
     let mx = x_lo + 500.0;
@@ -269,15 +329,23 @@ pub fn add_airfields(b: &mut Batch, ctx: &Ctx, pal: &Pal, hn: &[f32; 121], lifts
         let hg = af.hangar();
         let hgc = af.world(hg[0], hg[1]);
         if near_chunk(hgc.0, hgc.1, x_lo, y_lo, 1500.0) {
-            obs.push(hangar_obstacle(&af));
+            let mut o = hangar_obstacle(&af);
+            if ask.houses {
+                sites::name(&mut o, &hangar_spec(&af));
+            }
+            obs.push(o);
         }
         if let Some(t) = af.tower(&ctx.air) {
             let c = af.world(t[0], t[1]);
             if near_chunk(c.0, c.1, x_lo, y_lo, 500.0) {
-                obs.push(tower_obstacle(&af, &t));
+                let mut o = tower_obstacle(&af, &t);
+                if ask.houses {
+                    sites::name(&mut o, &tower_spec(&af, &t));
+                }
+                obs.push(o);
             }
             if in_chunk(c.0, c.1, x_lo, y_lo) {
-                add_tower(b, &af, &t, pal, x_lo, y_lo);
+                add_tower(b, ctx, &af, &t, pal, x_lo, y_lo, ask, open);
             }
         }
         let pole = af.pole_pos();
@@ -334,7 +402,7 @@ pub fn add_airfields(b: &mut Batch, ctx: &Ctx, pal: &Pal, hn: &[f32; 121], lifts
         }
         // the hangar and the windsock
         if in_chunk(hgc.0, hgc.1, x_lo, y_lo) {
-            add_hangar(b, &af, pal, x_lo, y_lo);
+            add_hangar(b, ctx, &af, pal, x_lo, y_lo, ask, open);
         }
         if in_chunk(pole.0, pole.1, x_lo, y_lo) {
             add_sock(b, &af, pal, pole.0 - x_lo, pole.1 - y_lo, af.alt);
