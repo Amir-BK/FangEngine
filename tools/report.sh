@@ -73,6 +73,7 @@ fail_lines() {  # the fail lines of the report at the frame of its first one, on
   while IFS= read -r l; do
     l=${l%$'\r'}
     [[ $l =~ ^fail\ frame=([0-9]+)\  ]] || continue
+    [[ $l =~ ^[^\"]*\ shot= ]] && continue   # a kept script takes no pictures, so this one cannot come again
     [ -n "$f1" ] || f1=${BASH_REMATCH[1]}
     [ "${BASH_REMATCH[1]}" = "$f1" ] && printf '%s\n' "$l"
   done < "$D/report.txt"
@@ -126,8 +127,9 @@ cmd_list() {
       [ "$(tail -n 1 "$t" | tr -d '\r')" = "# end" ] && continue
       [ -n "$(find "$t" -mmin -1)" ] && continue
       p=$(rattlib_program "$t"); pl=; [ -n "$p" ] && pl="$p  "
-      frames=$(grep -cE '^tick([[:space:]]|$)' "$t")
-      printf '%s  crashed?  %sframes=%s  (play it: bash tools/report.sh crash %s)\n' "$s" "$pl" "$frames" "$s" | out
+      frames=frames=$(grep -cE '^tick([[:space:]]|$)' "$t")
+      case $(tail -n 1 "$t") in "# died frame="*) frames=$(tail -n 1 "$t" | tr -d '\r' | cut -c3-) ;; *) [ "$frames" = frames=0 ] && frames="a script" ;; esac
+      printf '%s  crashed?  %s%s  (play it: bash tools/report.sh crash %s)\n' "$s" "$pl" "$frames" "$s" | out
       c=$((c + 1)); continue
     fi
     [ "$(tail -n 1 "$t" | tr -d '\r' | cut -c1-4)" = "end " ] && continue
@@ -189,13 +191,15 @@ cmd_check() {
   load "$1"; fields; playable; tape_of "$SESSION"
   run play "$TAPEF" --frame "$FRAME"
   # a rattlib report: its fail lines must come again, as the run printed them
-  fl=$(fail_lines); printed=$(printf '%s\n' "$RUN_OUT" | tr -d '\r')
+  fl=$(fail_lines | out); printed=$(printf '%s\n' "$RUN_OUT" | tr -d '\r')
   if [ -n "$fl" ]; then
     while IFS= read -r x; do grep -qxF -- "$x" <<< "$printed" || miss=1; done <<< "$fl"
   fi
   case $RC in
     0) if [ -n "$miss" ]; then line="not-reproduced machine the check holds now"; else line="reproduced machine same frames=$FRAME"; fi ;;
-    1) d=$(grep -m 1 -o 'diverged.*' <<< "$RUN_OUT"); line="not-reproduced machine ${d:-diverged}"
+    1) d=$(grep -m 1 -o 'diverged.*' <<< "$RUN_OUT")
+       [ -n "$d" ] || d=$(sed -n 's/^fail frame=\([0-9]*\) line=[0-9]* same:.*/diverged by frame \1/p' <<< "$RUN_OUT" | head -n 1)
+       line="not-reproduced machine ${d:-diverged}"
        if [ -n "$fl" ]; then if [ -n "$miss" ]; then line="$line; the check holds"; else line="$line; the check fails again"; fi; fi ;;
     4) line="not-reproduced machine the replay died before frame $FRAME" ;;
     *) exit $RC ;;
