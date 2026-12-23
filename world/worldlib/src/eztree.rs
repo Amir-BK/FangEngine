@@ -9,12 +9,11 @@ use fang::math::{atan2, cos, sin, Vec3, PI, TWO_PI};
 
 // The trees of an East European forest in summer. Each has to be itself by its silhouette alone, from 50 m away.
 pub const PINE: usize = 0; // Scots pine: a long bare trunk, a small open crown of needle clumps high up, dead stubs below it
-pub const OAK: usize = 1; // pedunculate oak: a short trunk, heavy limbs, a broad lumpy dome; also autumn trees and swamp cypresses
+pub const OAK: usize = 1; // pedunculate oak: a short trunk, heavy limbs, a broad lumpy dome
 pub const SPRUCE: usize = 2; // Norway spruce: a narrow sharp cone to near the ground
 pub const BIRCH: usize = 3; // silver birch: a slender white trunk nearly to the top, a light narrow crown of hanging twigs
 pub const ALDER: usize = 4; // black alder: one straight trunk, a narrow dense dark crown of short level limbs
 pub const ASPEN: usize = 5; // aspen: a tall clean pale trunk with a small rounded open crown high up
-pub const BROAD: usize = OAK; // the old name, until the files that use it are changed
 pub const SPECIES: usize = 6;
 pub const VARIANTS: usize = 3; // of each species
 pub const CROWN_R: [f64; SPECIES] = [0.19, 0.36, 0.18, 0.19, 0.18, 0.18]; // the crown's radius as a share of the height

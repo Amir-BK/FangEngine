@@ -7,7 +7,8 @@
 // no seam where the real trees end), decided by the same roll against the chunks' own probability (0.5 in a chunk of a forest zone and
 // 0.2 elsewhere, by the same forest field at the chunk's middle; a swamp has 0.4 and 0.28, and a desert no trees but saguaros, in groves: scatter.rs cactus_chance), times the keep factor of the
 // tile's distance band: the farther the tile, the thinner the forest and the bigger each stand-in, so that the crowns still cover about
-// what they would and the number of trees stays in budget. The tree line follows scatter.rs too (none above about 190 m, none on
+// what they would and the number of trees stays in budget (with the branching trees the shader thins them and makes them bigger, one by one by a
+// rank in the record: docs/design/forest.md; the band only leaves out what is never drawn). The tree line follows scatter.rs too (none above about 190 m, none on
 // ground steeper than 40%, thinned in between, mountain layer only). A stand-in's height comes from the far map that is displayed
 // (Layer::ground_at), so the trees stand on the surface the far pass marches, and beyond band 0 so do the slope and the nearness to a
 // lake; a texel is the same in every map that holds it, so a tile does not change when the map is baked again (only when the seed does).

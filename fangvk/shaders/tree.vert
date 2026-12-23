@@ -14,6 +14,8 @@
 // here (worldvk uploads only those whose chunk is not drawn): their R is the chunk view's square, and for the houses the number below R
 // is the half-width of the built square (both for the depth pull).
 //
+// The branching trees' stand-ins (FANG_VK_LOOK=1) have a shape and rules of their own: tree_forest.glsl.
+//
 // Three modes, by floor(fog_color.w / 2^22) (Gpu::draw_trees adds the shape's slot times 2^22 to the ring): 0 the trees above, 1 the
 // distant houses (a unit house, scaled by the record's width, depth, storeys and rise), 2 the distant roads: flat strips of road, runway
 // and apron lying on the far ground (a quad; its length, width, slope and direction are in the record, see the road branch below and

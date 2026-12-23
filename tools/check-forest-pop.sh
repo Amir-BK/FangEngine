@@ -1,8 +1,8 @@
 #!/bin/bash
 # Measures how much of the forest pops: what changes in the picture because detail goes by distance, and not because anything moved.
-# Usage (Git Bash): bash tools/check-forest-pop.sh [STEP]     first: bash tools/wsl.sh tools/build-vk-rustc.sh. About 40 s.
+# Usage (Git Bash): bash tools/check-forest-pop.sh [STEP]     first: bash tools/wsl.sh tools/build-vk-rustc.sh. About 50 s.
 #   The camera stands still, looking north, and only the point that distances are taken from moves on (FANG_VK_FOREST_SHIFT): by STEP metres (default
-#   1.5, one frame at 90 m/s, faster than the aeroplanes) and by 30 m (a chunk, what used to swap at once). Four views: high over the forest, above the
+#   1.5, one frame at 90 m/s, faster than the aeroplanes; on foot always 0.1, one frame at a run) and by 30 m (a chunk, what used to swap at once). Four views: high over the forest, above the
 #   crowns, among them on foot, and with a short view (8 chunks). Prints for each the share of the pixels that change by more than 24/255 in any channel, and
 #   writes the pictures to build/shots/fpop-*.png. A measurement, not a gate: with the dissolve one frame's share is a few hundredths of a percent.
 [ "$1" = "--help" ] && { sed -n '2,8p' "$0"; exit 0; }
@@ -15,7 +15,7 @@ one() { # NAME SHIFT X Y ALT PITCH [NAME=value ...]
 view() { one $1-0 0 "${@:2}" & one $1-a $step "${@:2}" & one $1-b 10 "${@:2}" & wait; }
 view high 1862500 28500 9000 -12
 view low 1862500 28500 1500 -12
-view foot 1862500 28500 60 4
+step=0.0334 view foot 1862500 28500 60 4
 view short 1862500 28500 5000 -14 FANG_VK_VIEW=8
 python - <<'P'
 from PIL import Image, ImageChops

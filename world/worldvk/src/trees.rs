@@ -28,7 +28,8 @@
 // No double trees and no hole: every chunk of the view has its own trees (detailed, or the far variant's, which are the stand-in's shape
 // where the real tree will be: scatter.rs), so tree.vert leaves out a stand-in whose chunk is in the square of chunks that are built right
 // now (the view's square once streaming has caught up; smaller while it has not, so ground whose chunk is still missing keeps its
-// stand-ins), by the number `ring` that draw_trees passes; whole tiles that are covered are not built at all. (Houses and roads go chunk
+// stand-ins), by the number `ring` that draw_trees passes; whole tiles that are covered are not built at all. With the branching trees
+// (docs/design/forest.md) there is no such line: each tree and its stand-in give way to each other by distance (Edge below). (Houses and roads go chunk
 // by chunk instead: below.)
 //
 // The same code keeps the distant houses and the airfields' hangars (kind 1: worldlib's farhouses decides where they stand; the shape is a box with a gable roof, drawn by

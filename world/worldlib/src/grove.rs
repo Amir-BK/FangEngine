@@ -29,7 +29,7 @@ const GHOST_BLADES: usize = 1200;
 const TALL: [f64; SPECIES] = [1.10, 0.92, 1.12, 0.98, 0.88, 1.02];
 const CROWNS: [[u32; 2]; SPECIES] = [[0x4c6648, 0x6d8258], [0x54683a, 0x74814a], [0x34503c, 0x4d6a4a], [0x6f8650, 0x93a066], [0x40573a, 0x5a6f46], [0x74866a, 0x949f7c]];
 const BARKS: [u32; SPECIES] = [0xb07046, 0x685a4a, 0x624e3e, 0xd6d2c8, 0x544c42, 0x969884];
-const DAMP: f64 = -480.0; // the depth of the nearest lake (minus the distance to its shore) from which on the ground is an alder's
+const DAMP: f64 = 1500.0; // alders are found this far (45 m) from a lake's shore, most of them close to the water
 const AIR_ROOM: f64 = 1300.0; // nothing this tall stands nearer than 39 m to a runway, an apron or a track
 
 // One tree: its foot (x and y local to the chunk) and height in game units, how much wider than its shape it is, its shape, its turn
@@ -100,7 +100,7 @@ pub fn species(seed: &Seed, forest: bool, bi: i32, depth: f64, x: f64, y: f64) -
     if bi == SWAMP {
         return if r < 0.62 { ALDER } else if r < 0.88 { BIRCH } else { eztree::PINE };
     }
-    if depth > DAMP && r < 0.75 {
+    if depth > -DAMP && r < 0.85 * (1.0 + depth.min(0.0) / DAMP).sqrt() {
         return ALDER;
     }
     if seed.relief && r < smooth(((relief::height(seed, x, y) - 900.0) / 2200.0).max(0.0).min(1.0)) {
