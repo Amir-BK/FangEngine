@@ -895,8 +895,9 @@ impl Survival {
     }
 
     // Shuts the window and ends a search.
-    // Houses changed: a search or a window on a piece of a changed house's furniture ends (the pieces are numbered anew).
-    pub(crate) fn end_searches(&mut self, world: &mut World, change: &mut HouseChange) {
+    // Houses changed, at once: the pieces of a changed house's furniture are numbered anew, so a search or a window on one ends, and
+    // what its cupboards held is forgotten.
+    pub(crate) fn loot_forget_houses(&mut self, world: &mut World, change: &mut HouseChange) {
         let on = match &self.loot.source {
             Some(t) => t.house,
             None => None,
@@ -906,11 +907,6 @@ impl Survival {
                 self.close_container();
             }
         }
-    }
-
-    // Houses changed (survive.rs, follow_houses): what their cupboards held is forgotten, and what lay on their floors, or lies where a
-    // new one stands, lies on the ground beside.
-    pub(crate) fn loot_follow_houses(&mut self, world: &mut World, change: &mut HouseChange) {
         let mut k = 0;
         while k < self.loot.stored.len() {
             let key = self.loot.stored[k].key;
@@ -920,6 +916,10 @@ impl Survival {
                 k += 1;
             }
         }
+    }
+
+    // Then, when the chunks are built again: what lay on their floors, or lies where a new one stands, lies on the ground beside.
+    pub(crate) fn loot_follow_houses(&mut self, world: &mut World, change: &mut HouseChange) {
         for k in 0..self.loot.ground.len() {
             let (mut x, mut y, mut z) = (self.loot.ground[k].x, self.loot.ground[k].y, self.loot.ground[k].z);
             if !world.has((x / 1000.0).floor() as i32, (y / 1000.0).floor() as i32) {

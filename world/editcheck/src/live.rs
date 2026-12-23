@@ -10,7 +10,7 @@ use worldlib::farmap::FarBaker;
 use worldlib::town::{self, house_centre};
 use worldlib::world::World;
 
-use crate::houses::tile;
+use crate::houses::{boxes, tile};
 use crate::partial::{parsed, ring, unlike};
 use crate::placed::crowded;
 use crate::same;
@@ -204,6 +204,11 @@ fn steps(t: &mut Tally, baker: &FarBaker) {
         let made = w.plans_made;
         let since = w.edits_stamp;
         w.change_edits(parsed(&c.lines));
+        for n in c.gone.iter() {
+            if let Some((i, k)) = open_in(&w, chunk_of(n.0), chunk_of(n.1), n.0, n.1) {
+                w.set_door(DoorAt { slot: i, house: k, n: 0 }, true);
+            }
+        }
         loop {
             w.prefetch_house(CCX, CCY);
             let built = w.build_next(CCX, CCY);
@@ -237,6 +242,11 @@ fn steps(t: &mut Tally, baker: &FarBaker) {
         t.check(wrong == 0 && now == c.plans && later == 0, &format!("{}: the chunks are those of a world that had the text from the start ({} are not), and {} plans are made ({})", c.what, wrong, c.plans, now));
         // the house beside keeps its open door; a door of a changed house is shut again
         doors = doors && open_in(&w, hcx, hcy, still.0, still.1).map_or(false, |(i, k)| w.slots[i].open[k].doors[0].open);
+        for n in c.gone.iter() {
+            if !c.come.iter().any(|m| m == n) {
+                doors = doors && !w.doors.list.iter().any(|r| (r.lot_x, r.lot_y) == *n);
+            }
+        }
         for n in c.come.iter() {
             if let Some((i, k)) = open_in(&w, chunk_of(n.0), chunk_of(n.1), n.0, n.1) {
                 doors = doors && !w.slots[i].open[k].doors[0].open;
@@ -247,6 +257,52 @@ fn steps(t: &mut Tally, baker: &FarBaker) {
     t.check(shut == 0, &format!("no other house shuts, at any of the {} builds", steps_seen));
     t.check(doors, "the house beside keeps its open door through all of it; a changed one is built with its doors shut");
     t.check(kept_tiles && retiled >= 6, &format!("the distant tiles that change are among the touched ({} did)", retiled));
+}
+
+// A chunk keeps the box of a house by the house's name, which is not its middle, and a removal goes by the middle: a house with a
+// chunk that keeps its box beyond 1500 of the removal's circle is removed, and that chunk follows.
+fn named_off(t: &mut Tally) {
+    let mut w = ring(3, 2);
+    let mut found = None;
+    for dy in -12..13 {
+        for dx in -12..13 {
+            let (cx, cy) = (CCX + dx, CCY + dy);
+            if found.is_some() {
+                continue;
+            }
+            let seed = w.seed;
+            let ctx = Ctx::new(&seed, &mut w.cache, cx, cy);
+            let mut listed = Vec::new();
+            town::houses(&ctx, cx, cy, 1500.0, &mut listed);
+            let (ox, oy) = ((cx as f64) * 1000.0, (cy as f64) * 1000.0);
+            for h in listed.iter() {
+                let (mx, my) = house_centre(&h.0);
+                let line = format!("remove house {} {}", mx.round(), my.round());
+                let gone = parsed(&[line.clone()]).removals[0];
+                let out = gone.r + 1500.0;
+                if found.is_none() && h.0.civic == 0 && (gone.x + out < ox || gone.x - out > ox + 1000.0 || gone.y + out < oy || gone.y - out > oy + 1000.0) {
+                    found = Some((line, cx, cy, h.0));
+                }
+            }
+        }
+    }
+    let (line, cx, cy, s) = match found {
+        Some(v) => v,
+        None => {
+            t.check(false, "a house near the start town with a chunk that lists it beyond 1500 of its removal");
+            return;
+        }
+    };
+    while w.build_next(cx, cy) {}
+    let had = w.get(cx, cy).map_or(0, |i| boxes(&w.slots[i], &s));
+    w.change_edits(parsed(&[line.clone()]));
+    while w.build_next(cx, cy) {}
+    let mut fresh = ring(3, 2);
+    fresh.set_edits(parsed(&[line]));
+    while fresh.build_next(cx, cy) {}
+    let has = w.get(cx, cy).map_or(1, |i| boxes(&w.slots[i], &s));
+    let wrong = unlike(&w, &fresh);
+    t.check(had > 0 && has == 0 && wrong == 0, &format!("a chunk that keeps a house's box beyond 1500 of its removal loses it too ({} chunks are not as from the start)", wrong));
 }
 
 // The branching trees under a placed house go with its chunk's rebuild, and come back.
@@ -297,5 +353,6 @@ fn grove(t: &mut Tally) {
 
 pub fn run(t: &mut Tally, baker: &FarBaker) {
     steps(t, baker);
+    named_off(t);
     grove(t);
 }

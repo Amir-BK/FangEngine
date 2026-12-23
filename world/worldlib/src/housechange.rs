@@ -22,7 +22,8 @@ pub struct HouseChange {
     looked: Vec<Looked>,     // the chunks asked about so far
 }
 
-fn same(a: &HouseSpec, b: &HouseSpec) -> bool {
+// One house, but for the level of its ground.
+pub fn same(a: &HouseSpec, b: &HouseSpec) -> bool {
     a.civic == b.civic && a.lcx == b.lcx && a.lcy == b.lcy && a.fx == b.fx && a.fy == b.fy && a.w == b.w && a.d == b.d && a.front_b == b.front_b && a.shift == b.shift && a.storeys == b.storeys && a.wi == b.wi && a.ri == b.ri && a.pitched == b.pitched && a.ridge_lat == b.ridge_lat && a.door_side == b.door_side
 }
 

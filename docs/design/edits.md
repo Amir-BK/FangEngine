@@ -375,17 +375,18 @@ Slice B, `place house` in the file. What differs from the design above, or was n
 
 Slice C: `World::change_edits` with houses placed, changed or removed. The console and edit mode still refuse them (slice D).
 
-- **What is rebuilt.** The marks hold every option of a placed house. A house's rectangle reaches 1500 round its place or its removal's circle. Trees, cars and dressing that a placed house took come back with the chunks, groups and
+- **What is rebuilt.** The marks hold every option of a placed house. A placed house's rectangle reaches 1500 round its place; a removal's reaches 2500 round its circle, since the chunks keep a box by the house's name, up to 1000 from
+  the middle the circle goes by. Trees, cars and dressing that a placed house took come back with the chunks, groups and
   tiles that are built again; the branching trees are lists of their chunk and follow it. The distant houses' tiles are now built again like the forest's (`worldvk/src/trees.rs`).
 - **Which houses changed** (`housechange.rs`): those listed for a chunk under the old edits and not under the new, and the other way, compared by all they are built from but the level of the ground. Only their names lose what is kept under
-  them: the plan and the door records at once (`change_edits`), a house beside keeps both.
-- **Rooms.** A stale chunk that had rooms gets every plan it lacks in the step that builds it (`World::plan_at_once`), not in `change_edits`: until then the old house is still open and must not meet the new one's plan. So a change shows
+  them: the plan and the door records at once (`change_edits`), a house beside keeps both. The old house stays open until its chunk is built, so what is noted at its doors meanwhile is dropped then.
+- **Rooms.** A stale chunk that had rooms gets every plan it lacks in the step that builds it (`World::rooms_anew`), not in `change_edits`: until then the old house is still open and must not meet the new one's plan. So a change shows
   no house shut, and it goes by no clock, so a replayed tape does the same. A plan with its furniture costs about 4 ms for a small house, 6 for a medium and 9 for a large one (rustc -O), once per changed house.
-- **Levels** of placed houses are kept over a change: each is of the seed's ground at one place.
+- **Levels** of placed houses are kept over a change, all of them: each is of the seed's ground at one place, which no edit changes. (Finding one anew costs about 0.9 ms, `editcheck times`.) The list grows by a place tried until every chunk is dropped.
 - **Indices of doors.** `DoorAt` counts a chunk's open houses, sheds among them. Its holders are `Foes::knocks` and `Survival::door`, and both are filled and read within one step. The console, edit mode, the pad, the tape and the reports hold none.
-- **Survival** (`Survival::follow_houses`). A search or container on a piece of a changed house ends at once. The rest waits until no chunk in view is stale. Then residents of a changed house, in the world or waiting, are out of doors where
-  they are; zombies, bodies and things in a new house's footprint are moved beside it; what was on a floor that is gone is on the ground; what the changed house's cupboards held is forgotten. A body by a changed house is let fall again. The player
-  falls by `Game::update`. A changed option counts as the old house gone and a new one come.
+- **Survival** (`Survival::follow_houses`). At once: a search or container on a piece of a changed house ends, what its cupboards held is forgotten, and its residents, in the world or waiting, are out of doors. Once no chunk in view is stale:
+  zombies, bodies and things in a new house's footprint are moved beside it, what was on a floor that is gone is on the ground, and a body by a changed house is let fall again. The player falls by `Game::update`. A changed option counts as
+  the old house gone and a new one come.
 - **Kept as it was:** the residents already drawn for a chunk (a chunk drawn later counts the houses that are there then), and that a house's floor things have been laid out: a changed or returned house gets no new ones.
 - **Not handled:** a house placed over the player, or over a car or an animal, is left to their collision. It cannot happen until slice D, and should be decided there.
 - **The check** also warns "on another house" for a house placed on an airfield's hangar or control tower, which stay. A garden shed under one goes, without a warning.

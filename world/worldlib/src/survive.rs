@@ -352,10 +352,10 @@ impl Survival {
         self.foes_dolls(&s, world);
     }
 
-    // An edit file's houses may be placed, changed and removed while this life goes on (World::change_edits). The searches of a
-    // changed house's furniture end at once; the rest waits until the chunks in view are built again, since what stands where is read
-    // from them. Then: residents of a changed house are out of doors, where they are; nobody and nothing is left in a new one's way; and
-    // what was on a floor that is gone is on the ground. Residents already drawn for a chunk stay as drawn; a chunk drawn later counts
+    // An edit file's houses may be placed, changed and removed while this life goes on (World::change_edits). What is kept by a changed
+    // house's name goes at once: the searches of its furniture, what its cupboards held, the ways through it, and its residents are out
+    // of doors. The rest waits until the chunks in view are built again, since what stands where is read from them. Then: nobody and
+    // nothing is left in a new house's way; and what was on a floor that is gone is on the ground. Residents already drawn for a chunk stay as drawn; a chunk drawn later counts
     // the houses that are there then. (The player falls by Game::update, which holds nobody up.)
     fn follow_houses(&mut self, world: &mut World) {
         if world.edits_stamp == self.houses_seen {
@@ -372,9 +372,12 @@ impl Survival {
         let mut change = HouseChange::new(self.edits_seen.clone(), regions);
         if world.edits_stamp != self.houses_looked {
             self.houses_looked = world.edits_stamp;
-            self.end_searches(world, &mut change);
+            self.loot_forget_houses(world, &mut change);
+            self.foes.turn_out(world, &mut change);
         }
-        if world.rebuilding((self.player.x / 1000.0).floor() as i32, (self.player.y / 1000.0).floor() as i32) {
+        if world.rebuilding() {
+            // (a way found now may be through an old house that still stands)
+            self.foes.forget_ways();
             return;
         }
         self.foes.follow_houses(world, &mut change);

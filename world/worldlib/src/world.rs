@@ -17,9 +17,10 @@ use crate::airfield;
 use crate::chunk::{build_with, surf, Chunk, LIFT_N};
 use crate::doors::Doors;
 use crate::gfx::Pal;
-use crate::housechange::HouseChange;
+use crate::housechange::{self, HouseChange};
 use crate::housewalk::{self, PlanSlot};
 use crate::obstacle::Obstacle;
+use crate::sites;
 use crate::town;
 
 pub const R_MIN: i32 = 2;
@@ -54,11 +55,15 @@ fn marks(e: &Edits) -> (Vec<Mark>, Vec<Mark>) {
 }
 
 // Where an edit can change anything: a placing at its own place, a removal in its circle, one that takes poles also along the wires. A
-// house, placed or removed, also round that: its box, its ground, its porch and what it takes are kept by chunks that far off.
+// house, placed or removed, also round that: its box, its ground, its porch and what it takes are kept by chunks that far off. They go
+// by the house's name, which for a removed one is up to HOUSE_OFF from the middle that the circle took it by.
 fn reach_of(m: &Mark) -> [f64; 4] {
     let mut r = m[3].max(0.0);
     if m[0] == edits::HOUSE as f64 {
         r += HOUSE_CHANGE;
+        if m[3] >= 0.0 {
+            r += edits::HOUSE_OFF;
+        }
     } else if m[3] >= 0.0 && (m[0] == edits::POLE as f64 || m[0] == edits::ALL as f64) {
         r += WIRE_SPAN;
     }
@@ -271,12 +276,13 @@ impl World {
         }
     }
 
-    // Is a chunk in view still to be built again for an edit? (One out of view is, when it is seen again.)
-    pub fn rebuilding(&self, ccx: i32, ccy: i32) -> bool {
+    // Is a chunk in view (round where the streaming last ran) still to be built again for an edit? (One out of view is, when it is
+    // seen again.)
+    pub fn rebuilding(&self) -> bool {
         let rad = self.radius;
         for i in 0..self.slots.len() {
             let s = &self.slots[i];
-            if s.live && s.stale && (s.cx - ccx).abs() <= rad && (s.cy - ccy).abs() <= rad {
+            if s.live && s.stale && (s.cx - self.eye_cx).abs() <= rad && (s.cy - self.eye_cy).abs() <= rad {
                 return true;
             }
         }
@@ -464,7 +470,7 @@ impl World {
             if self.slots[i].stale {
                 inner = self.slots[i].inner;
                 if inner && detail {
-                    self.plan_at_once(cx, cy);
+                    self.rooms_anew(i, cx, cy);
                 }
             }
         }
@@ -489,14 +495,30 @@ impl World {
         self.slots[i] = ch;
     }
 
-    // The plans and the furniture that chunk (cx, cy) with rooms lacks, all now: those of the houses an edit placed or changed. A step
-    // that goes by neither a clock nor a count, so that a replay does the same. They are made here and not when the edits change: the
-    // old house is still open until its chunk is built again, and must not meet the new one's plan.
-    fn plan_at_once(&mut self, cx: i32, cy: i32) {
+    // Before the stale chunk in slot i is built again with rooms.
+    // A house stays open, and its doors workable, until then: what was noted at one since the edits changed goes too, when the house is
+    // not among those listed now as it was. (A shed is no line's house.)
+    // And the plans and the furniture that the chunk lacks, those of the houses an edit placed or changed, are made now, all of them: a
+    // step that goes by neither a clock nor a count, so that a replay does the same. Not when the edits change: the old house is still
+    // open then, and must not meet the new one's plan.
+    fn rooms_anew(&mut self, i: usize, cx: i32, cy: i32) {
         let mut lots = Vec::new();
         let ctx = Ctx::new(&self.seed, &mut self.cache, cx, cy);
         town::openable_lots(&ctx, cx, cy, &mut lots);
         airfield::add_lots(&ctx, cx, cy, &mut lots);
+        for h in 0..self.slots[i].open.len() {
+            let s = self.slots[i].open[h].spec;
+            if s.civic != sites::SHED && !lots.iter().any(|n| housechange::same(n, &s)) {
+                let mut k = 0;
+                while k < self.doors.list.len() {
+                    if self.doors.list[k].lot_x == s.lcx && self.doors.list[k].lot_y == s.lcy {
+                        self.doors.list.remove(k);
+                    } else {
+                        k += 1;
+                    }
+                }
+            }
+        }
         for n in 0..lots.len() {
             let s = lots[n];
             let at = match housewalk::find_plan(&self.plans, &s) {

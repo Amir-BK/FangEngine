@@ -167,8 +167,8 @@ fn on_ground(g: &Game, p: (f64, f64, f64)) -> bool {
 }
 
 // The player upstairs beside a cupboard or bed that E searches.
-fn searching(g: &mut Game, s: &HouseSpec) -> bool {
-    let near = places(g, s, 1);
+fn searching(g: &mut Game, s: &HouseSpec, floor: usize) -> bool {
+    let near = places(g, s, floor);
     for n in 0..near.len() {
         if !stands_at(g, near[n]) {
             continue;
@@ -196,7 +196,7 @@ fn taken_away(c: &mut Check) {
             return;
         }
     };
-    let searched = searching(&mut g, &s);
+    let searched = searching(&mut g, &s, 1);
     let (low, high) = (places(&g, &s, 0), places(&g, &s, 1));
     if low.len() < 3 || high.len() < 3 {
         c.line(false, "room on both floors of the home");
@@ -250,23 +250,26 @@ fn taken_away(c: &mut Check) {
     c.line(walk_of(&g, &s).is_some() && homeless(&mut g) == 0, "the line undone, the home stands again");
 }
 
+// A spot `away` from the figure, on open ground.
+fn open_ground(g: &mut Game, away: f64) -> Option<(f64, f64)> {
+    for k in 0..32 {
+        let a = (k as f32) * 0.196;
+        let x = (g.ch.x + away * (fang::math::cos(a) as f64)).round();
+        let y = (g.ch.y + away * (fang::math::sin(a) as f64)).round();
+        let seed = g.world.seed;
+        let ctx = Ctx::new(&seed, &mut g.world.cache, chunk_of(x), chunk_of(y));
+        if ctx.road_near(x, y) > 150.0 && ctx.water_dist(x, y) > 800.0 && !g.world.indoors(x, y, g.world.footing(x, y) + 30.0) {
+            return Some((x, y));
+        }
+    }
+    None
+}
+
 fn put_down(c: &mut Check) {
     let mut g = new_game();
     quiet(&mut g, 0, 400);
     survival_mut(&mut g).foes.list.clear();
-    // a spot a little way off, on open ground
-    let mut at = None;
-    for k in 0..32 {
-        let a = (k as f32) * 0.196;
-        let x = (g.ch.x + 700.0 * (fang::math::cos(a) as f64)).round();
-        let y = (g.ch.y + 700.0 * (fang::math::sin(a) as f64)).round();
-        let seed = g.world.seed;
-        let ctx = Ctx::new(&seed, &mut g.world.cache, chunk_of(x), chunk_of(y));
-        if at.is_none() && ctx.road_near(x, y) > 150.0 && ctx.water_dist(x, y) > 800.0 && !g.world.indoors(x, y, g.world.footing(x, y) + 30.0) {
-            at = Some((x, y));
-        }
-    }
-    let (x, y) = match at {
+    let (x, y) = match open_ground(&mut g, 700.0) {
         Some(v) => v,
         None => {
             c.line(false, "open ground for a house near the start");
@@ -326,7 +329,73 @@ fn put_down(c: &mut Check) {
     c.line(walk_of(&g, &spec).is_none() && homeless(&mut g) == 0, "and the line undone, it is gone again");
 }
 
+// A step at a time, E held, with the hunter in the house: no panic is half of it. How many steps still had a search under way or a
+// window open.
+fn held(g: &mut Game, frames: u32) -> u32 {
+    let mut open = 0;
+    for _n in 0..frames {
+        live(g, KEY_E, 1);
+        let _words = survival(g).use_prompt();
+        open += (survival(g).loot.search.is_some() || survival(g).loot.container.is_some()) as u32;
+    }
+    open
+}
+
+// A placed house of three storeys, in use, made one of one storey and then turned: the same name, with a smaller plan under it.
+fn made_smaller(c: &mut Check) {
+    let mut g = new_game();
+    quiet(&mut g, 0, 400);
+    let (x, y) = match open_ground(&mut g, 700.0) {
+        Some(v) => v,
+        None => {
+            c.line(false, "open ground for a house near the start");
+            return;
+        }
+    };
+    let line = |turn: u32, storeys: u32| format!("place house large {} {} turn {} storeys {}", x, y, turn, storeys);
+    let spec = placed_spec(&parsed(&line(40, 3)).places[0], 0.0);
+    g.world.change_edits(parsed(&line(40, 3)));
+    quiet(&mut g, 0, 200);
+    let searched = searching(&mut g, &spec, 2);
+    let high = places(&g, &spec, 2);
+    if !searched || high.len() < 3 {
+        c.line(false, "a search on the third floor of a placed house");
+        return;
+    }
+    survival_mut(&mut g).foes.list.clear();
+    let id = resident(&mut g, &spec, high[high.len() - 1]);
+    let list = &mut survival_mut(&mut g).foes.list;
+    for i in 0..list.len() {
+        if list[i].id == id {
+            list[i].mind = Mind::Hunt;
+        }
+    }
+    live(&mut g, KEY_E, 30);
+    let busy = survival(&g).loot.search.is_some() || survival(&g).loot.container.is_some();
+    let top = g.ch.z;
+    g.world.change_edits(parsed(&line(40, 1)));
+    let first = held(&mut g, 1);
+    held(&mut g, 300);
+    let low = match walk_of(&g, &spec) {
+        Some(h) => h.storeys == 1 && g.ch.z < h.floor_z(0) + 40.0 && g.ch.z < top - 100.0,
+        None => false,
+    };
+    let out = find(&g, id).map_or(false, |z| z.inside == OUTDOORS && z.z < top - 100.0);
+    c.line(busy && first == 0 && low && out && homeless(&mut g) == 0, "a house of three storeys made one, searched and hunted in upstairs: the search ends, player and zombie come down");
+    g.world.change_edits(parsed(&line(130, 1)));
+    held(&mut g, 300);
+    let mut walls = 0;
+    for n in 0..survival(&g).foes.list.len() {
+        let z = survival(&g).foes.list[n];
+        walls += crate::foes::in_a_wall(&g, z.x, z.y, z.z) as usize;
+    }
+    g.world.change_edits(parsed(&line(130, 3)));
+    held(&mut g, 100);
+    c.line(walls == 0 && walk_of(&g, &spec).map_or(false, |h| h.storeys == 3), "turned, and three storeys again: nobody is in a wall");
+}
+
 pub fn run(c: &mut Check) {
     taken_away(c);
     put_down(c);
+    made_smaller(c);
 }
