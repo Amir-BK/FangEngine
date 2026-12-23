@@ -1,0 +1,182 @@
+// Checks the browser build's page in a hidden Chrome or Edge, with real clicks and keys: the launcher, a game, the mouse capture, the Escape
+// that opens the menu, full screen, settings and edits that are kept, back to the launcher and into another game, and that nothing piles up.
+// Usage (Git Bash or PowerShell): node tools/check-web-menu.mjs        about 1 min; first: bash tools/wsl.sh tools/build-web.sh
+//   Not covered: the browser's own Escape, which a script cannot press; the capture is taken away instead, which is what the page sees of it.
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { serve, openBrowser } from './web-browser.mjs';
+
+process.chdir(fileURLToPath(new URL('..', import.meta.url)));
+if (process.argv.includes('--help')) {
+  console.log(readFileSync('tools/check-web-menu.mjs', 'utf8').split('\n').slice(0, 4).join('\n'));
+  process.exit(0);
+}
+const [WIDTH, HEIGHT] = [1280, 720];
+const CENTRE = [640, 300]; // away from every button
+const BUTTON = [640, 505]; // "launch game" of the launcher and "return to launcher" of the menu, one over the other
+const QUIT = [640, 542]; // of both
+const NEXT_MODE = [947, 246], NEXT_TIME = [885, 468]; // the arrows to the right in the launcher
+const VK = { Escape: 27, Tab: 9, Enter: 13, ArrowDown: 40, F1: 112, F2: 113, Space: 32 };
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const server = await serve('build/web', 8795); // the same port each time: the browser keeps shaders by site
+const page = await openBrowser(WIDTH, HEIGHT, { keep: 'build/web-profile' });
+let failed = 0;
+function check(what, good, seen = '') {
+  if (!good) failed++;
+  console.log(`${good ? 'PASS' : 'FAIL'} ${what}${good ? '' : `: ${typeof seen === 'string' ? seen : JSON.stringify(seen)}`}`);
+}
+const key = async (code, typed = code) => {
+  const windowsVirtualKeyCode = VK[code] ?? code.slice(-1).charCodeAt(0);
+  await page.send('Input.dispatchKeyEvent', { type: 'keyDown', code, key: typed, windowsVirtualKeyCode });
+  await sleep(100);
+  await page.send('Input.dispatchKeyEvent', { type: 'keyUp', code, key: typed, windowsVirtualKeyCode });
+  await sleep(120);
+};
+const click = async ([x, y]) => {
+  for (const type of ['mouseMoved', 'mousePressed', 'mouseReleased']) {
+    await page.send('Input.dispatchMouseEvent', { type, x, y, button: type === 'mouseMoved' ? 'none' : 'left', clickCount: 1 });
+    await sleep(90);
+  }
+};
+// the loading line stays away for a while
+const ready = async () => {
+  await sleep(700);
+  for (let calm = 0, i = 0; calm < 4; i++) {
+    calm = (await page.evaluate("document.getElementById('loading').hidden")) ? calm + 1 : 0;
+    if (i > 600) throw new Error('still loading after 90 s');
+    await sleep(150);
+  }
+  await sleep(500);
+};
+const state = () => page.evaluate("({ captured: fang.input.captured, full: !!document.fullscreenElement, over: !document.getElementById('message').hidden, errors: fang.gpu.errors.slice(0, 3), objects: fang.gpu.objects.size })");
+const kept = (name) => page.evaluate(`atob(localStorage.getItem('fang/${name}') ?? '')`);
+const takeCapture = async () => {
+  await page.evaluate('document.exitPointerLock()');
+  await sleep(500);
+};
+const said = (from, text) => page.log.slice(from).some((l) => l.includes(text));
+let mark = 0;
+const since = (text) => said(mark, text);
+const visit = async (query) => {
+  await page.goto(`${server.url}/index.html?FANG_MENU_LOG=1${query}`);
+  await ready();
+};
+
+try {
+  await visit('');
+  await page.evaluate('localStorage.clear()');
+  mark = page.log.length;
+  await visit('');
+  check('the page opens the launcher', since('launcher open'));
+  await key('Escape');
+  await click(QUIT);
+  let s = await state();
+  check('quitting in the launcher stays there', since('quit (esc)') && !s.over, s);
+
+  await click(NEXT_TIME);
+  await click(NEXT_TIME);
+  await click(BUTTON);
+  await ready();
+  const first = await state();
+  check('launch: a survival session, no errors', since('session open mode=survival') && first.errors.length === 0, first);
+  await click(CENTRE);
+  await sleep(500);
+  check('a click captures the mouse', (await state()).captured);
+  await takeCapture();
+  s = await state();
+  check('losing the capture as Escape does opens the menu once', page.log.slice(mark).filter((l) => l.includes('menu: open (esc)')).length === 1 && !since('resume') && !s.captured, s);
+
+  await key('ArrowDown');
+  await key('ArrowDown');
+  await key('Enter');
+  await sleep(700);
+  check('full screen from the menu', (await state()).full);
+  await page.evaluate('document.exitFullscreen()');
+  await sleep(700);
+  await key('Tab');
+  for (let i = 0; i < 4; i++) await key('ArrowDown');
+  await key('Enter');
+  await key('Tab');
+  for (let i = 0; i < 5; i++) await key('ArrowDown');
+  await key('Enter');
+  await sleep(400);
+  const text = await kept('fang-settings.txt');
+  check('settings are kept, and full screen that the browser left stays off', /^ao=0$/m.test(text) && /^fullscreen=0$/m.test(text) && /^time_preset=2$/m.test(text) && !(await state()).full, text);
+  await key('Escape');
+  check('Escape resumes', since('resume (esc)'));
+
+  // three times round: the counts are the same each time
+  const counts = [];
+  for (let i = 0; i < 3; i++) {
+    mark = page.log.length;
+    await key('Escape');
+    if (i === 0) {
+      await key('Tab');
+    }
+    await sleep(300);
+    await click(BUTTON);
+    await ready();
+    const launcher = (await state()).objects;
+    const back = since('return to launcher') && since('launcher open') && !since('launched');
+    await click(BUTTON);
+    await ready();
+    s = await state();
+    counts.push([back, since('session open'), launcher, s.objects, s.errors.length]);
+  }
+  check('back to the launcher and into a game, three times', counts.every((c) => c[0] && c[1] && c[4] === 0), counts);
+  check('no graphics objects pile up', counts.every((c) => c[2] === counts[0][2] && c[3] === counts[0][3]) && counts[0][2] < counts[0][3], counts);
+
+  mark = page.log.length;
+  await key('Escape');
+  await click(QUIT);
+  await ready();
+  s = await state();
+  check('quitting a game leads to the launcher', since('launcher open') && !s.over, s);
+  for (const [clicks, mode] of [[1, 'airlift'], [1, 'flight'], [1, 'sandbox'], [1, 'onslaught']]) {
+    mark = page.log.length;
+    for (let i = 0; i < clicks; i++) await click(NEXT_MODE);
+    await click(BUTTON);
+    await ready();
+    s = await state();
+    check(`mode ${mode}`, since(`session open mode=${mode}`) && s.errors.length === 0 && !s.over, s);
+    await key('Escape');
+    await click(BUTTON);
+    await ready();
+  }
+
+  // an edit, saved from the console and read again
+  await visit('&FANG_VK_LAUNCHER=0');
+  await click(CENTRE);
+  await sleep(300);
+  await key('F2');
+  await key('KeyE', 'e');
+  await key('KeyE', 'e');
+  await page.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 736, y: 348, button: 'none' });
+  await sleep(300);
+  await click([736, 348]);
+  await key('F2');
+  await key('F1');
+  for (const c of 'save mine') await key(c === ' ' ? 'Space' : `Key${c.toUpperCase()}`, c);
+  await key('Enter');
+  await key('F1');
+  await sleep(400);
+  const edits = await kept('mine');
+  check('an edit is kept', /^place /m.test(edits), edits);
+  await takeCapture(); // else the page asks before it goes
+  await visit('&FANG_VK_LAUNCHER=0&FANG_EDITS=mine'); // the program ends if it cannot read the file
+  s = await state();
+  check('and read by the next visit', !s.over && s.errors.length === 0, s);
+} catch (e) {
+  check('the run', false, e.message);
+}
+if (failed) {
+  mkdirSync('build/shots', { recursive: true });
+  writeFileSync('build/shots/web-menu.png', Buffer.from((await page.send('Page.captureScreenshot', { format: 'png' })).data, 'base64'));
+  console.log(page.log.slice(mark).filter((l) => /menu:|rror|panic/.test(l)).slice(-12).map((l) => l.slice(0, 160)).join('\n'));
+}
+await page.evaluate('localStorage.clear()').catch(() => {});
+await page.close();
+server.close();
+console.log(failed ? `check-web-menu: FAIL (${failed})` : 'check-web-menu: PASS');
+process.exitCode = failed ? 1 : 0;
