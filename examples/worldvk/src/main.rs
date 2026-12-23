@@ -2016,6 +2016,11 @@ fn run_window(width: i32, height: i32, explicit_size: bool) {
     let mut outcome = run_session(&mut window, &mut settings, explicit_size, headless, interactive, sp);
     while outcome == SessionOutcome::ReturnToLauncher {
         window.set_capture(false);
+        // A --window session's sandbox defaults are not the launcher's: take the file's, which the menu has just saved.
+        // With saving off there is no file, and the values in memory stay.
+        if !settings.from_launcher && save_path.is_some() {
+            settings = settings::Settings::for_launcher(interactive);
+        }
         settings.from_launcher = true;
         if !run_launcher_screen(&mut window, &mut settings, headless, sp) {
             break;
@@ -2272,7 +2277,7 @@ fn run_session(
             } else {
                 pause_menu.open = true;
                 window.set_capture(false);
-                settings.view_distance = game.world.radius;
+                settings.sync_view(game.world.radius, game.world.rmax);
                 settings.debug_hud = screen.debug;
                 pause_menu.sync_keys(win_keys | held | seg.keys, win_buttons | seg.buttons);
                 if env_on("FANG_MENU_LOG") {
@@ -2283,7 +2288,7 @@ fn run_session(
         if !pause_menu.open && menu_enabled && raw_escape && !swallow_esc && !window_esc {
             pause_menu.open = true;
             window.set_capture(false);
-            settings.view_distance = game.world.radius;
+            settings.sync_view(game.world.radius, game.world.rmax);
             settings.debug_hud = screen.debug;
             pause_menu.sync_keys(win_keys | held | seg.keys, win_buttons | seg.buttons);
             swallow_esc = true;
