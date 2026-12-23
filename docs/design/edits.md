@@ -348,7 +348,7 @@ Slice A, `remove house` in the file. What differs from the design above, or was 
   the same question (`town::house_gone`) of its own lots. `Edits::near` gives a house's removal `HOUSE_OFF` (1000) more reach, since a chunk may keep the box of a house whose middle is farther out than the chunk looks for edits.
 - **What stays.** The porch leaves the list of props, so its lamp goes, but the ground it covered stays bare, as a removed path's does. Grass grows where the house stood. No bush does: the lot's pad keeps bushes off, house or not.
   A town's forecourt stays.
-- **Not found by a look or a click,** and the console refuses `remove house` (with a line in the file it works as said). Both are slice D's; until then the console cannot say that a building is an outpost's.
+- **From the console and by look** it is taken since slice D, below, which also says which building is an outpost's.
 - **The check** builds its world without the public buildings, as before: a town's police or fire station is listed and taken as the house on its lot, which has the same middle. An outpost's buildings are looked for with them on, so that
   `remove house` there says why it takes nothing. A thing placed where the file removed a house is not "in a house".
 - **While playing** is slice C, below.
@@ -368,12 +368,12 @@ Slice B, `place house` in the file. What differs from the design above, or was n
   side, so one a little past the 40 goes too (up to 64 away off a corner), and the check's count leaves it out. A fence piece or a wire whose own place is outside stays, though it reaches in.
 - **The check** says `adds 1, and N things that stood there go` (`adds 1` when none did) and warns: on a road, in water, on ground that differs by more than 60 under it, on another house (the seed's, an
   outpost's or a placed one), at the same place as another placed one, and at the very origin of a lot, whose house would share its name (plan, doors).
-- **While playing:** the console still refuses `place house`; what `change_edits` does with houses is below.
+- **While playing:** what `change_edits` does with houses is below, the console and edit mode after that.
 - **Cost.** A chunk's context takes about 0.2 ms with no placed house and the same with 50 in the file (40 near), within the noise of the measurement; the first contexts round them find the levels, 1 to 3 ms each, once.
 
 ### As built: houses, while playing
 
-Slice C: `World::change_edits` with houses placed, changed or removed. The console and edit mode still refuse them (slice D).
+Slice C: `World::change_edits` with houses placed, changed or removed.
 
 - **What is rebuilt.** The marks hold every option of a placed house. A placed house's rectangle reaches 1500 round its place; a removal's reaches 2500 round its circle, since the chunks keep a box by the house's name, up to 1000 from
   the middle the circle goes by. Trees, cars and dressing that a placed house took come back with the chunks, groups and
@@ -388,5 +388,30 @@ Slice C: `World::change_edits` with houses placed, changed or removed. The conso
   zombies, bodies and things in a new house's footprint are moved beside it, what was on a floor that is gone is on the ground, and a body by a changed house is let fall again. The player falls by `Game::update`. A changed option counts as
   the old house gone and a new one come.
 - **Kept as it was:** the residents already drawn for a chunk (a chunk drawn later counts the houses that are there then), and that a house's floor things have been laid out: a changed or returned house gets no new ones.
-- **Not handled:** a house placed over the player, or over a car or an animal, is left to their collision. It cannot happen until slice D, and should be decided there.
+- **A house placed over the player, a car or an animal** is decided by the editor, which alone changes the edits while playing: slice D, below.
 - **The check** also warns "on another house" for a house placed on an airfield's hangar or control tower, which stay. A garden shed under one goes, without a warning.
+
+### As built: houses, console and edit mode
+
+Slice D: the console, edit mode, the map and the play check. What differs from the design above, or was not said there:
+
+- **Console.** `place house` without X Y stands where one looks; a look that meets a house comes back from there towards the eye, in steps of 10, to the first place where the whole footprint is clear of the listed houses' boxes (none before the eye:
+  `no room for it there`). `remove house` takes a placed one's line out, else adds `remove house` at the house's middle. A town's outpost buildings, hangars and towers are named as buildings that stay. The count after placing is of what would be
+  seen to go: the seed's trees, rocks, bushes, and in the richer look cars and dressing, not what the file places.
+- **Where a house may not go.** `place`, a move by click and `undo` are refused with `you are standing there: step back` when a house would rise round the player: the figure (also while the free camera is elsewhere), the car he drives, with its half
+  diagonal round it, or the plane on the ground, with 150. In the air nothing is refused. `remove` typed inside a house is not refused (the player on an upper floor falls, as slice C has it).
+- **What is moved aside** (`housechange.rs`, `Raised`): the cars the player left and the animals under a new house go beside it (`housechange::beside`); zombies, bodies and loose things by `Survival::follow_houses`. Not moved: a parked
+  plane, the onslaught's zombies (their collision does it), and what the file places, which stays by rule 2.
+- **Aiming.** A wall or a roof is the house, unless a thing comes first; so is the ground inside its footprint. The frame is round the house's box. From inside an open house its walls are the house, and its furniture is not told apart from it.
+  The right button and picking up are refused while the player is in that house. Houses are not in a chunk's listing of things: what is aimed at is made from the obstacle that stopped the look.
+- **Keys.** The comma goes round the storeys, 1, 2, 3, not Ctrl+wheel: Ctrl is the throttle down aboard an aircraft, where the mode works too; a pad has Ctrl only there (LT); in a browser Ctrl held with W closes the tab, which a page cannot
+  prevent, and `web/input.mjs` drops other keys while it is held. G, the next roof colour, is also the mode's (outside survival it would take the player to the airfield).
+- **Gamepad.** As for other things: nothing on a pad opens edit mode or the console. In survival with the mode on, the pad puts and removes (RT, LT), turns (LB, RB), takes the next thing (A) and the next wall colour (X). It has no key for the
+  previous thing, undo, the roof, the storeys or leaving.
+- **The ghost** is `town::ghost_house`: the closed house without lit windows (which are lit goes by the name, which changes as one aims), on `Ctx::seed_ground` of one kept context, that of the chunk aimed at. In the start town (rustc -O,
+  600 frames, each twice), `aim` took on average 20 and 23 us a frame with an empty hand, 44 and 39 us with a medium house held still, 131 and 159 us flying with it (worst 1.9 ms), and drawing the ghost 60 and 49 us still, 45 and 49 us moving.
+- **The map** (`worldmap.rs`) keeps every house of the seed and marks the removed, and lists the placed ones apart, again after every change of the edits (`World::edits_stamp`): an open map is right without being made anew.
+- **Undo** takes back the last change; there is no redo.
+
+Checked by `world/editcheck` (`byhand.rs`), and by `tools/check-edit-play.sh`: houses typed (near, and 2 km off where the stand-ins show them) and clicked, each the same picture while playing and loaded at the start, and undone the picture of the world
+without edits. Not done: no hand was at the keys or a pad.
