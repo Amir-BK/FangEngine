@@ -765,7 +765,7 @@ impl Game {
         }
         let dx = self.cam.x - self.ch.x;
         let dy = self.cam.y - self.ch.y;
-        let up = self.cam.alt - self.world.surface(self.ch.x, self.ch.y);
+        let up = self.cam.alt - self.world.base(self.ch.x, self.ch.y).0;
         dx * dx + dy * dy > 30.0 * 30.0 || up < -10.0 || up > 110.0
     }
 

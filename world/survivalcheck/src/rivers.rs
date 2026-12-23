@@ -1,7 +1,7 @@
 // rivers - plays the rolling land (FANG_RIVERS=1): over a bridge on foot, its railing, wading and leaving a lake, cars at the water, some seconds of
 // survival beside it, and the switch off again. Places are those of the first seed (rivercheck bridges, rivercheck places).
 
-use worldlib::cardrive::{blocked, CarState};
+use worldlib::cardrive::{blocked, drive, ground_pose, CarState};
 use worldlib::chunk::WATER_Y;
 use worldlib::game::Game;
 use worldlib::obstacle::Obstacle;
@@ -59,7 +59,27 @@ pub fn run(c: &mut Check) {
         go(&mut g, x, y);
         walk(&mut g, dy, dx, 240);
         let off = ((g.ch.x - x) * dy + (g.ch.y - y) * dx).abs();
-        c.line(!g.ch.wading && off < 160.0 && off > 100.0, &format!("  the railing holds {:.0} from the middle", off));
+        let deck = g.world.footing(g.ch.x, g.ch.y);
+        c.line(!g.ch.wading && off < 160.0 && off > 100.0 && (g.ch.z - deck).abs() < 2.0 && deck - g.world.surface(g.ch.x, g.ch.y) > 40.0, &format!("  the railing holds {:.0} from the middle, on the deck", off));
+        go(&mut g, x, y);
+        let mut car = CarState::at(x - 700.0 * dx + 50.0 * dy, y - 700.0 * dy + 50.0 * dx, if dx > 0.0 { 0.0 } else { 1.5707963267948966 });
+        let mut low = 1.0e9f64;
+        let mut jump = 0.0f64;
+        let mut over = 0;
+        let mut last = ground_pose(&g.world, &car, 40.0, 20.0).0;
+        let mut frames = 0;
+        while (car.x - x) * dx + (car.y - y) * dy < 700.0 && frames < 1200 {
+            car = drive(&car, 1.0, 0.0, false, DT, &g.world, None, &mut scratch);
+            let z = ground_pose(&g.world, &car, 40.0, 20.0).0;
+            if g.world.surface(car.x, car.y) < g.world.water(car.x, car.y) {
+                low = low.min(z - g.world.water(car.x, car.y)); // over the river
+                over += 1;
+            }
+            jump = jump.max((z - last).abs());
+            last = z;
+            frames += 1;
+        }
+        c.line(frames < 1200 && over > 5 && low > 40.0 && jump < 12.0, &format!("  a car drives over in {} frames, {} of them over the river, {:.0} or more above it, at most {:.1} up or down in one", frames, over, low, jump));
     }
 
     go(&mut g, LAKE[0], LAKE[1]);

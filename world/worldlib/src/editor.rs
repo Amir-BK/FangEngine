@@ -575,7 +575,7 @@ fn stands(game: &Game) -> Option<(f64, f64, f64)> {
         return Some((x, y, (HALF_LENGTH * HALF_LENGTH + HALF_WIDTH * HALF_WIDTH).sqrt()));
     }
     if game.aboard() {
-        return if game.ch.z - game.world.surface(x, y) > PLANE_CLEAR { None } else { Some((x, y, PLANE_ROUND)) };
+        return if game.ch.z - game.world.base(x, y).0 > PLANE_CLEAR { None } else { Some((x, y, PLANE_ROUND)) };
     }
     Some((x, y, BODY_RADIUS))
 }
