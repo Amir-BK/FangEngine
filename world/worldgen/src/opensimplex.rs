@@ -1,6 +1,7 @@
 // worldgen::opensimplex - the one noise of FastNoiseLite that the river network reads: 2D OpenSimplex2S with no fractal and no domain
 // warp (GetNoise(x, y) after SetNoiseType(OpenSimplex2S) and SetFrequency), ported from the JavaScript file vendored in ZombieGame
 // (public/vendor/terrain/fastnoise-lite/FastNoiseLite.js). The same operations in the same order, so the values agree to the last bit.
+// Source: https://github.com/Auburn/FastNoiseLite, version 1.1.1; modified.
 //
 // FastNoiseLite, MIT License
 //
