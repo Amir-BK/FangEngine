@@ -19,6 +19,7 @@ the streets inside the towns and left all of that between them.
 Every town is organic, here and in the endless world (since 2026-12-23), and as large as the lattice's town of its class (`Seed::grown`, `roads::circle`). The original's circle holds a quarter of the
 houses (a town 31 for 125, a village 11 for 60, a hamlet 5 for 23), and houses are Survival's loot; now it is about 110, 50 and 13. `roadcheck houses SEED` counts them.
 A large town's plan takes some 12 ms, so all plans are made with the roads, while the world loads (`Cache::ready_isle`).
+The endless world makes them as the player goes, in counted steps of some 2.5 ms, one a frame (`OrganicCache::step`; the open map takes three): the same plan as made at once, to the bit.
 
 ## The order
 
