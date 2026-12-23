@@ -14,6 +14,8 @@ use survival::foe;
 use survival::needs::Needs;
 use survival::night;
 use survival::senses::{self, Brain, Mind};
+use worldgen::island;
+use worldlib::character::SWIM_IN;
 use worldlib::game::Game;
 use worldlib::housewalk::{to_local, to_world, HouseWalk};
 use worldlib::obstacle::KIND_BOX;
@@ -1535,6 +1537,67 @@ fn check_blow(c: &mut Check, kind: u8, name: &str) {
     c.line(drag < 25.0, &said);
 }
 
+// The player swims out: one that is after it stops where the water gets deep, and stands there alive (no walking on the spot).
+fn check_shore(c: &mut Check) {
+    let mut g = moving_game();
+    g.set_sea(true);
+    let shore = island::shore_on_ray(&g.world.seed, 1.0, 0.0);
+    let mut out = shore - 200.0;
+    g.world.stream((out / 1000.0).floor() as i32, 0, 2, 0);
+    while g.world.water_over(out, 0.0) < SWIM_IN + 30.0 {
+        out += 10.0;
+        g.world.stream((out / 1000.0).floor() as i32, 0, 2, 0);
+    }
+    g.teleport(out, 0.0, -1.5707963);
+    survival_mut(&mut g).foes.list.clear();
+    let z = g.world.footing(shore - 250.0, 0.0);
+    let id = survival_mut(&mut g).foes.spawn(foe::WALKER, shore - 250.0, 0.0, z, yaw_to(1.0, 0.0), Mind::Hunt, false);
+    let mut deep = 0.0f64;
+    let mut least = 1000.0f64; // the least it moved in a window of two seconds, once at the shore
+    let mut walking = 0.0f32;
+    let mut from = (0.0, 0.0, 0.0);
+    let mut far = 0.0f64;
+    let mut was = (0.0, 0.0);
+    let mut still = 0;
+    let mut windows = 0;
+    for _f in 0..1800 {
+        survival_mut(&mut g).needs.health = 100.0;
+        frame(&mut g, &input(0, 0));
+        let zed = get(&g, id);
+        deep = deep.max(g.world.water_over(zed.x, zed.y));
+        let stands = flat(was.0, was.1, zed.x, zed.y) < 0.05 && shown(&g, id).is_some();
+        was = (zed.x, zed.y);
+        if !stands || zed.mind == Mind::Idle {
+            still = 0;
+            continue;
+        }
+        still += 1;
+        if still < 60 {
+            continue;
+        }
+        walking = walking.max(zed.anim.moving);
+        let head = bone_at(&g, id, 5);
+        let hand = bone_at(&g, id, 9);
+        let at = (head.0 + hand.0, head.1 + hand.1, head.2 + hand.2);
+        if (still - 60) % 120 == 0 {
+            if still > 60 {
+                least = least.min(far);
+                windows += 1;
+            }
+            from = at;
+            far = 0.0;
+        }
+        let d = flat(from.0, from.1, at.0, at.1);
+        far = far.max((d * d + (at.2 - from.2) * (at.2 - from.2)).sqrt());
+    }
+    let mut said = String::from("one after a swimmer stops in water ");
+    said.push_str(&(deep.round()).to_string());
+    said.push_str(" deep and stands there moving (at least ");
+    said.push_str(&((least * 10.0).round() / 10.0).to_string());
+    said.push_str(" units of head and hand in 2 s), not walking on the spot");
+    c.line(windows >= 2 && deep <= SWIM_IN + 1.0 && least > 3.0 && walking < 0.1, &said);
+}
+
 pub fn run(c: &mut Check) {
     check_life(c);
     check_senses(c);
@@ -1556,6 +1619,7 @@ pub fn run(c: &mut Check) {
     check_far(c);
     check_stealth_and_pack(c);
     check_motion(c);
+    check_shore(c);
     check_blow(c, foe::WALKER, "walks");
     check_blow(c, foe::FERAL, "is feral");
 }
