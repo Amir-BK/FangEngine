@@ -1156,30 +1156,54 @@ const RELAX: i32 = 26;
 const SWING: f64 = 700.0;
 const SWING_WAVE: f64 = 4200.0;
 
-// Each point goes half way to the middle of its two neighbours, a junction's to that of the two that run straightest through it.
+// The two arms of a point whose road runs through it: of the greatest class there, if two are of it, the pair that is straightest.
+fn through(net: &Net, cells: &Vec<u32>, arms: &Vec<Vec<u32>>, pos: &Vec<[f64; 2]>, i: usize) -> Option<(usize, usize)> {
+    let mut top = 0;
+    let mut n = 0;
+    for a in 0..arms[i].len() {
+        let c = net.cls[cells[arms[i][a] as usize] as usize];
+        if c > top {
+            top = c;
+            n = 0;
+        }
+        if c == top {
+            n += 1;
+        }
+    }
+    let mut best = 2.0;
+    let mut pair = None;
+    for a in 0..arms[i].len() {
+        for b in a + 1..arms[i].len() {
+            let (p, q) = (arms[i][a] as usize, arms[i][b] as usize);
+            if n > 1 && (net.cls[cells[p] as usize] != top || net.cls[cells[q] as usize] != top) {
+                continue;
+            }
+            let (ux, uy) = (pos[p][0] - pos[i][0], pos[p][1] - pos[i][1]);
+            let (vx, vy) = (pos[q][0] - pos[i][0], pos[q][1] - pos[i][1]);
+            let l = ((ux * ux + uy * uy) * (vx * vx + vy * vy)).sqrt().max(1.0);
+            let c = (ux * vx + uy * vy) / l;
+            if c < best {
+                best = c;
+                pair = Some((p, q));
+            }
+        }
+    }
+    pair
+}
+
+// Each point goes half way to the middle of its two neighbours, a junction's to that of the two whose road runs through it.
 fn relax(net: &Net, cells: &Vec<u32>, arms: &Vec<Vec<u32>>, fixed: &Vec<bool>, pos: &mut Vec<[f64; 2]>, times: i32) {
     for _k in 0..times {
         let old = pos.clone();
         for i in 0..cells.len() {
-            if fixed[i] || arms[i].len() < 2 {
+            if fixed[i] {
                 continue;
             }
-            let mut best = 2.0;
-            let mut m = old[i];
-            for a in 0..arms[i].len() {
-                for b in a + 1..arms[i].len() {
-                    let u = old[arms[i][a] as usize];
-                    let v = old[arms[i][b] as usize];
-                    let (ux, uy) = (u[0] - old[i][0], u[1] - old[i][1]);
-                    let (vx, vy) = (v[0] - old[i][0], v[1] - old[i][1]);
-                    let l = ((ux * ux + uy * uy) * (vx * vx + vy * vy)).sqrt().max(1.0);
-                    let c = (ux * vx + uy * vy) / l;
-                    if c < best {
-                        best = c;
-                        m = [(u[0] + v[0]) * 0.5, (u[1] + v[1]) * 0.5];
-                    }
-                }
-            }
+            let (u, v) = match through(net, cells, arms, &old, i) {
+                Some((a, b)) => (old[a], old[b]),
+                None => continue,
+            };
+            let m = [(u[0] + v[0]) * 0.5, (u[1] + v[1]) * 0.5];
             let q = [(old[i][0] + m[0]) * 0.5, (old[i][1] + m[1]) * 0.5];
             if net.may_move(old[i], q) {
                 pos[i] = q;
@@ -1278,6 +1302,28 @@ fn draw(net: &Net, p: &Vec<Place>, goals: &Vec<Goal>, ends: &Vec<(u32, usize)>) 
         let c = net.cls[cells[i] as usize];
         net.cls[cells[arms[i][0] as usize] as usize] < c && net.cls[cells[arms[i][1] as usize] as usize] == c || net.cls[cells[arms[i][1] as usize] as usize] < c && net.cls[cells[arms[i][0] as usize] as usize] == c
     };
+    // what lies beyond a road's end at point i when it goes on there as another road: they share a direction, so there is no corner
+    let on = |i: usize, from: usize| -> Option<[f64; 2]> {
+        if fixed[i] {
+            // a gate: the greatest road there goes on into its lead
+            for a in 0..arms[i].len() {
+                if net.cls[cells[arms[i][a] as usize] as usize] > net.cls[cells[from] as usize] {
+                    return None;
+                }
+            }
+            for l in 0..lead.len() {
+                if lead[l].0 as usize == i {
+                    return Some(lead[l].1);
+                }
+            }
+            return None;
+        }
+        match through(net, &cells, &arms, &pos, i) {
+            Some((a, b)) if a == from => Some(pos[b]),
+            Some((a, b)) if b == from => Some(pos[a]),
+            _ => None,
+        }
+    };
     let mut roads: Vec<Road> = Vec::new();
     for i in 0..cells.len() {
         if !stop(i) {
@@ -1308,12 +1354,13 @@ fn draw(net: &Net, p: &Vec<Place>, goals: &Vec<Goal>, ends: &Vec<(u32, usize)>) 
             for q in 0..line.len() {
                 pts.push(pos[line[q]]);
             }
-            roads.push(Road { cls: class_of(c), pts: curve(&pts), a: i as u32, b: at as u32 });
+            let ends = (on(i, line[1]), on(at, line[line.len() - 2]));
+            roads.push(Road { cls: class_of(c), pts: curve(&pts, ends.0, ends.1), a: i as u32, b: at as u32 });
         }
     }
     for i in 0..lead.len() {
         let c = lead[i].0 as usize;
-        roads.push(Road { cls: class_of(net.cls[cells[c] as usize]), pts: curve(&vec![lead[i].1, pos[c]]), a: NONE, b: c as u32 });
+        roads.push(Road { cls: class_of(net.cls[cells[c] as usize]), pts: curve(&vec![lead[i].1, pos[c]], None, None), a: NONE, b: c as u32 });
     }
     (roads, entries)
 }
@@ -1333,15 +1380,15 @@ fn class_of(rank: u8) -> i32 {
 
 pub const PIECE: f64 = 330.0;
 
-// A smooth line through the points (Catmull-Rom), in pieces of about PIECE.
-fn curve(p: &Vec<[f64; 2]>) -> Vec<[f64; 2]> {
+// A smooth line through the points (Catmull-Rom), in pieces of about PIECE. `before`, `after`: the points beyond its ends, if it goes on.
+fn curve(p: &Vec<[f64; 2]>, before: Option<[f64; 2]>, after: Option<[f64; 2]>) -> Vec<[f64; 2]> {
     let n = p.len();
     let mut out = vec![p[0]];
     for i in 0..n - 1 {
-        let a = p[if i == 0 { 0 } else { i - 1 }];
+        let a = if i == 0 { before.unwrap_or(p[0]) } else { p[i - 1] };
         let b = p[i];
         let c = p[i + 1];
-        let d = p[if i + 2 < n { i + 2 } else { n - 1 }];
+        let d = if i + 2 < n { p[i + 2] } else { after.unwrap_or(p[n - 1]) };
         let l = ((c[0] - b[0]) * (c[0] - b[0]) + (c[1] - b[1]) * (c[1] - b[1])).sqrt();
         let m = (l / PIECE).ceil().max(1.0) as i32;
         for k in 1..m + 1 {

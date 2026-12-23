@@ -379,7 +379,97 @@ fn cross(a: [f64; 2], b: [f64; 2], c: [f64; 2], d: [f64; 2]) -> bool {
     s(a, b, c) * s(a, b, d) < 0.0 && s(c, d, a) * s(c, d, b) < 0.0
 }
 
-fn plan(name: &str, out: &str) {
+// Read off the drawn roads alone: how many separate networks the main island's towns are in, how many gates of airfields and sites no road
+// comes to, and how many corners (over 40 degrees) the greater road makes at a junction, printed as they are found.
+fn joined(seed: &Seed, net: &IsleRoads, towns: &Vec<worldgen::roads::Town>) -> (usize, usize, usize) {
+    let key = |p: [f64; 2]| ((p[0] * 8.0).round() as i64, (p[1] * 8.0).round() as i64);
+    let mut id: std::collections::HashMap<(i64, i64), usize> = std::collections::HashMap::new();
+    let mut set: Vec<usize> = Vec::new();
+    fn root(set: &mut Vec<usize>, mut i: usize) -> usize {
+        while set[i] != i {
+            set[i] = set[set[i]];
+            i = set[i];
+        }
+        i
+    }
+    let mut node = |set: &mut Vec<usize>, p: [f64; 2]| -> usize {
+        let n = set.len();
+        let k = *id.entry(key(p)).or_insert(n);
+        if k == n {
+            set.push(n);
+        }
+        k
+    };
+    let mut arms: std::collections::BTreeMap<usize, Vec<([f64; 2], [f64; 2], u8)>> = std::collections::BTreeMap::new();
+    for r in net.roads.iter() {
+        let n = r.pts.len();
+        let (a, b) = (node(&mut set, r.pts[0]), node(&mut set, r.pts[n - 1]));
+        arms.entry(a).or_default().push((r.pts[0], r.pts[1], worldgen::isleroads::surface(r.cls)));
+        arms.entry(b).or_default().push((r.pts[n - 1], r.pts[n - 2], worldgen::isleroads::surface(r.cls)));
+        let (a, b) = (root(&mut set, a), root(&mut set, b));
+        set[a] = b;
+    }
+    let mut roots: Vec<usize> = Vec::new();
+    let mut alone = 0;
+    for w in towns.iter() {
+        if main_dist(seed.sh, seed.island, (w.cx as f64) * OMT_F, (w.cy as f64) * OMT_F) <= 0.0 {
+            continue;
+        }
+        let gates: Vec<usize> = net.entries.iter().filter(|e| e.tx == w.tx && e.ty == w.ty).map(|e| node(&mut set, [e.x, e.y])).collect();
+        for g in 1..gates.len() {
+            let (a, b) = (root(&mut set, gates[0]), root(&mut set, gates[g])); // (its streets join its gates)
+            set[a] = b;
+        }
+        match gates.first() {
+            Some(g) => roots.push(*g),
+            None => alone += 1,
+        }
+    }
+    let mut seen: Vec<usize> = roots.iter().map(|g| root(&mut set, *g)).collect();
+    seen.sort();
+    seen.dedup();
+    let mut unmet = 0;
+    let mut goals: Vec<worldgen::isleroads::Goal> = Vec::new();
+    for f in net.fields.iter().filter(|f| f.ok && main_dist(seed.sh, seed.island, f.cx, f.cy) > 0.0) {
+        goals.push(worldgen::isleroads::field_goal(f));
+    }
+    for (_, _, s) in net.sites.iter() {
+        if main_dist(seed.sh, seed.island, s.x, s.y) > 0.0 && s.kind != outposts::WATCH {
+            goals.push(worldgen::isleroads::site_goal(s));
+        }
+    }
+    for g in goals.iter() {
+        if !net.roads.iter().any(|r| (r.pts[0][0] - g.x).abs() + (r.pts[0][1] - g.y).abs() < 400.0) {
+            unmet += 1;
+            println!("  no road to the gate at {:.0} {:.0}", g.x, g.y);
+        }
+    }
+    let mut corners = 0;
+    for (_, a) in arms.iter() {
+        let top = a.iter().map(|w| w.2).min().unwrap();
+        let great: Vec<_> = a.iter().filter(|w| w.2 == top).collect();
+        if great.len() < 2 {
+            continue;
+        }
+        let mut turn = 180.0f64;
+        for i in 0..great.len() {
+            for j in 0..i {
+                let (p, q) = (great[i], great[j]);
+                let (u, v) = ([p.1[0] - p.0[0], p.1[1] - p.0[1]], [q.1[0] - q.0[0], q.1[1] - q.0[1]]);
+                let c = (u[0] * v[0] + u[1] * v[1]) / ((u[0] * u[0] + u[1] * u[1]) * (v[0] * v[0] + v[1] * v[1])).sqrt();
+                turn = turn.min(180.0 - c.max(-1.0).min(1.0).acos() * 57.29578);
+            }
+        }
+        if turn > 40.0 {
+            corners += 1;
+            println!("  a corner of {:.0} degrees at {:.0} {:.0}, {} arms, surface {}", turn, great[0].0[0], great[0].0[1], a.len(), top);
+        }
+    }
+    (seen.len() + alone, unmet, corners)
+}
+
+// Whether the network passes.
+fn plan(name: &str, out: &str) -> bool {
     let (seed, mut cache) = world(name, true);
     let m = marks(&seed, &mut cache);
     let all = cache.isle.as_ref().unwrap().fields.iter().filter(|f| f.ok).count();
@@ -481,6 +571,10 @@ fn plan(name: &str, out: &str) {
     let n = steep.len();
     let over = steep.iter().filter(|s| **s > 0.12).count();
     println!("  slope: median {:.3}; {} of {} pieces over 12 %; {} sharp bends, {} crossings with no junction, {} pieces in a lake, {} on an airfield or site", median(&mut steep), over, n, bent, crossings, wet, on_foot);
+    let (parts, unmet, corners) = joined(&seed, &net, &towns);
+    println!("  read off the drawn roads: {} network(s), {} gates with no road, {} corners at junctions", parts, unmet, corners);
+    let good = parts == 1 && unmet == 0 && corners <= CORNERS && net.cut_off.len() == 0 && crossings == 0 && wet == 0 && loose == 0 && in_water == 0 && bent <= BENT && on_foot <= 2 * m.air.len();
+    println!("{} {}", if good { "PASS" } else { "FAIL" }, name);
     let half = (seed.island as f64) * 1.02;
     let mut pic = land(&seed, &cache, half, 1400);
     draw_marks(&mut pic, &m);
@@ -504,6 +598,7 @@ fn plan(name: &str, out: &str) {
         }
     }
     std::fs::write(out, png(&pic)).unwrap();
+    good
 }
 
 // Places worth a look: name, x, y, the ground's height and the way the road runs (compass degrees), for tools/shot.sh.
@@ -551,11 +646,18 @@ fn spots(name: &str) {
     }
 }
 
+const CORNERS: usize = 6; // the most a network may have and pass: at a junction, along a road
+const BENT: i32 = 6;
+
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     match args.get(1).map(|s| s.as_str()) {
         Some("now") if args.len() == 4 => now(&args[2], &args[3]),
-        Some("plan") if args.len() == 4 => plan(&args[2], &args[3]),
+        Some("plan") if args.len() == 4 => {
+            if !plan(&args[2], &args[3]) {
+                std::process::exit(1);
+            }
+        }
         Some("spots") if args.len() == 3 => spots(&args[2]),
         Some("now") => {
             for s in SEEDS {
