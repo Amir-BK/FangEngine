@@ -280,6 +280,8 @@ run the `worldvk` binary through the bridge like the others. See `fangvk/README.
 On Windows without WSLg: `bash tools/build-vk-win.sh` in the WSL distro cross-compiles `build/worldvk.exe` (rustc, its own Win32 window,
 the GPU's `vulkan-1.dll`), and `tools\fly.cmd` opens the flight demo in a window; click in it to capture the mouse, Esc releases it.
 See "Native Windows build" in `fangvk/README.md`.
+In a browser with WebGPU: `bash tools/wsl.sh tools/build-web.sh`, then `tools\web.cmd`, opens the launcher and plays every mode in the page
+(rustc for WebAssembly, the same renderer over WebGPU, not proved). See "In a browser" in `fangvk/README.md`.
 
 Prior art: [RattleSnake](https://github.com/SamG-Coder/RattleSnake) runs Vulkan and DirectX 12
 natively on Windows by way of a forked compiler that lowers Rattle to C, and
@@ -428,6 +430,9 @@ biplane stands on the apron: walk up, press `F` to board, and fly.
   frame is exactly what it was, and the software renderer does not have it. Pictures: [a street](docs/look-street.png),
   [night](docs/look-night.png), [the crowd](docs/look-people.png), [from the air](docs/look-air.png), [clouds at sunset](docs/look-clouds.png). To try all of it on Windows:
   `tools\fly.cmd FANG_VK_LOOK=1 FANG_CARS=1 FANG_HOUSES=1`.
+- **Forests** (`FANG_VK_FOREST=1` with the richer look, off by default): the trees have real branches, thousands of leaves and their natural
+  size, 12 to 20 m, and stand close; ferns cover the floor ([picture](docs/look-forest.png)). After the method of EZ-Tree ([THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md),
+  [docs/design/forest.md](docs/design/forest.md)). To try it: `tools\fly.cmd "FANG_VK_LOOK=1" "FANG_VK_FOREST=1"`, then `tp 1862500 28500` in the console.
 - **Sound** (worldvk with `FANG_VK_SOUND=1`; the two launch scripts set it; heard on Windows): the car's engine and tyres, the aeroplanes, the
   wind and footsteps, and in survival shots, blows, doors, hands and the zombies' voices, synthesised from the text files in `sounds/`, each heard from where it is ([docs/design/audio.md](docs/design/audio.md)).
 - **The console** (worldvk's window, with or without the look; `world/worldvk/src/console.rs`): F1 or the key left of 1 opens a line for

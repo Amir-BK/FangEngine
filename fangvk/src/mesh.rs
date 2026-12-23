@@ -216,3 +216,16 @@ pub struct TreeInstance {
 }
 
 pub const TREE_INSTANCE_BYTES: usize = 12;
+
+// One branching tree of a list (gpu/grove.rs): the layout of the per-instance vertex binding that shaders/grove.vert reads (40 bytes, no
+// padding).
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct GroveInstance {
+    pub foot: [f32; 4], // x, y, z in the renderer's space, and the height
+    pub form: [f32; 4], // cos and sin of the turn, the spread (a factor on the shape's x and z), the share of the blades to keep
+    pub leaf: [u8; 4],  // the crown's colour
+    pub bark: [u8; 4],  // the trunk's
+}
+
+pub const GROVE_INSTANCE_BYTES: usize = 40;
