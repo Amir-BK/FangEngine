@@ -40,4 +40,4 @@ pub fn cars_of(w: &mut World, cx: i32, cy: i32) -> Vec<Parked> {
     out
 }
 
-pub use worldlib::things::{houses_within, outpost_houses, outpost_within, prop_kind, sort_near, Chunks, Thing};
+pub use worldlib::things::{houses_within, info, outpost_houses, outpost_within, prop_kind, sort_near, under_house, Chunks, Thing};

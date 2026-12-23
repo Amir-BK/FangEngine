@@ -13,7 +13,6 @@ use worldlib::character::Boom;
 use worldlib::chunk::{surf, Chunk};
 use worldlib::doors::Doors;
 use worldlib::editfile;
-use worldlib::editor;
 use worldlib::farforest::{self, SPAN_GU, TILE_GU};
 use worldlib::farmap::FarBaker;
 use worldlib::game::Game;
@@ -87,18 +86,6 @@ fn parser(t: &mut Tally) {
     t.check(taken(0.0, 0.0) && taken(256.0 + 39.0, 0.0) && !taken(256.0 + 41.0, 0.0) && taken(0.0, 208.0 + 39.0) && !taken(0.0, 208.0 + 41.0) && !taken(256.0 + 30.0, 208.0 + 30.0), "a placed house takes what stands in its footprint or within 40 of it");
     t.check(e.gone(edits::BUSH, 0.0, 0.0) && e.gone(edits::CAR, 0.0, 0.0) && e.gone(edits::POLE, 0.0, 0.0) && !e.gone(edits::HOUSE, 0.0, 0.0), "bushes, cars and dressing too, and no house");
     t.check(e.near(900.0, 0.0, 950.0, 10.0).places.len() == 1 && e.near(1100.0, 0.0, 1200.0, 10.0).places.len() == 0, "a placed house counts near a rectangle by its reach");
-    // while playing it is slice C's
-    let mut g = Game::new();
-    g.world.set_rich(true);
-    let mut refused = true;
-    for line in ["place house medium 1 2", "place house medium", "place house", "place house large 1 2 turn 90"] {
-        let said = match editor::command(&mut g, line, [0.0, 0.0, 3000.0], [0.0, 0.0, -1.0]) {
-            Some(lines) => lines[0].clone(),
-            None => String::new(),
-        };
-        refused = refused && said.contains("a house cannot be placed from here yet");
-    }
-    t.check(refused && g.world.edits.is_empty(), "the console refuses 'place house' for now, with or without the rest");
 }
 
 // The houses whose footprint is within `clear` of the footprint of one of `size` at (x, y), about.

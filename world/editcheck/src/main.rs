@@ -6,6 +6,7 @@
 //                                                 placed houses near
 // `relief` as a last word turns the mountain layer on (it takes trees off the heights). tools/edits.sh builds and runs this.
 
+mod byhand;
 mod cars;
 mod console;
 mod dressing;
@@ -75,6 +76,7 @@ fn main() {
     kept::run(&mut t);
     pointer::run(&mut t);
     houses::run(&mut t);
+    byhand::run(&mut t);
     if t.failed == 0 {
         println!("ALL PASS ({} checks)", t.passed);
     } else {

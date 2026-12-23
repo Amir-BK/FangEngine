@@ -4,11 +4,12 @@
 // (world/editcheck) do not depend on what happens to be loaded.
 
 use fang::batch::Batch;
-use worldgen::edits;
+use worldgen::edits::{self, Place};
 use worldgen::outposts::{self, NUCLEAR};
 use worldgen::roads::floor_div;
 use worldgen::terrain::{Ctx, STOREY};
 
+use crate::airfield;
 use crate::chunk::{self, surf};
 use crate::grove::Grove;
 use crate::obstacle::{Obstacle, KIND_BOX, KIND_ROCK, KIND_TRUNK};
@@ -258,10 +259,22 @@ pub fn sort_near(list: &mut Vec<(f64, Thing)>) {
     }
 }
 
-// The houses within r of (x, y), by the middle of the footprint, as things of kind HOUSE with their distance: those of the world as its
-// installed edits leave it, placed ones included (a `remove house` takes only the seed's), without the outposts' buildings. Apart from
-// the chunks' listings (Info::things): no look and no click finds a house.
-pub fn houses_within(w: &mut World, x: f64, y: f64, r: f64) -> Vec<(f64, Thing)> {
+// The things that stand where a placed house takes them (edits.rs): those a removal or another house took are not listed.
+pub fn under_house(w: &mut World, chunks: &mut Chunks, p: &Place) -> Vec<Thing> {
+    let (width, depth) = p.dimensions();
+    let list = chunks.within(w, edits::ALL, p.x, p.y, (width * width + depth * depth).sqrt() * 0.5 + edits::TAKEN_ROUND);
+    let mut out = Vec::new();
+    for (_d, t) in list.iter() {
+        if p.from_footprint(t.x, t.y) <= edits::TAKEN_ROUND {
+            out.push(*t);
+        }
+    }
+    out
+}
+
+// The houses of the world as its installed edits leave it that are named where one within r of (x, y) can be: placed ones included,
+// the outposts' among them.
+pub fn house_specs_near(w: &mut World, x: f64, y: f64, r: f64) -> Vec<(town::HouseSpec, i32, i32)> {
     let seed = w.seed;
     let mut out = Vec::new();
     // (a chunk lists a house by its owner's place, which can be in the next one)
@@ -273,17 +286,52 @@ pub fn houses_within(w: &mut World, x: f64, y: f64, r: f64) -> Vec<(f64, Thing)>
             list.clear();
             town::houses(&ctx, cx, cy, 0.0, &mut list);
             for k in 0..list.len() {
-                let s = list[k].0;
-                let (hx, hy) = town::house_centre(&s);
-                let d = (hx - x) * (hx - x) + (hy - y) * (hy - y);
-                if s.civic >= NUCLEAR || d > r * r {
-                    continue;
-                }
-                out.push((d.sqrt(), Thing { kind: edits::HOUSE, x: hx, y: hy, cx: cx, cy: cy, n: 0, r: s.w.max(s.d) * 0.5, z0: s.base - 10.0, top: s.base + (s.storeys as f64) * STOREY }));
+                out.push((list[k].0, cx, cy));
             }
         }
     }
     out
+}
+
+// The houses within r of (x, y), by the middle of the footprint, as things of kind HOUSE with their distance: those of the world as its
+// installed edits leave it, placed ones included (a `remove house` takes only the seed's), without the outposts' buildings. Apart from
+// the chunks' listings (Info::things): a look finds a house by its box (editor.rs).
+pub fn houses_within(w: &mut World, x: f64, y: f64, r: f64) -> Vec<(f64, Thing)> {
+    let mut out = Vec::new();
+    let list = house_specs_near(w, x, y, r);
+    for k in 0..list.len() {
+        let (s, cx, cy) = list[k];
+        let (hx, hy) = town::house_centre(&s);
+        let d = (hx - x) * (hx - x) + (hy - y) * (hy - y);
+        if s.civic >= NUCLEAR || d > r * r {
+            continue;
+        }
+        out.push((d.sqrt(), Thing { kind: edits::HOUSE, x: hx, y: hy, cx: cx, cy: cy, n: 0, r: s.w.max(s.d) * 0.5, z0: s.base - 10.0, top: s.base + (s.storeys as f64) * STOREY }));
+    }
+    out
+}
+
+// Is something that stays within r of (x, y): an outpost's building, or an airfield's hangar or control tower?
+pub fn fixed_within(w: &mut World, x: f64, y: f64, r: f64) -> bool {
+    if outpost_within(w, x, y, r) {
+        return true;
+    }
+    let seed = w.seed;
+    let mut posts = Vec::new();
+    let far = r + edits::HOUSE_OFF;
+    for cy in edits::chunk_of(y - far)..(edits::chunk_of(y + far) + 1) {
+        for cx in edits::chunk_of(x - far)..(edits::chunk_of(x + far) + 1) {
+            let ctx = Ctx::new(&seed, &mut w.cache, cx, cy);
+            airfield::add_lots(&ctx, cx, cy, &mut posts);
+        }
+    }
+    for i in 0..posts.len() {
+        let (hx, hy) = town::house_centre(&posts[i]);
+        if (hx - x) * (hx - x) + (hy - y) * (hy - y) <= r * r {
+            return true;
+        }
+    }
+    false
 }
 
 // The buildings of the outposts of the tiles round (x, y), r and a house's reach out. The outposts stand where the seed has its public

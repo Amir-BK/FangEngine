@@ -463,14 +463,14 @@ fn told(t: &mut Tally) {
         };
         t.check(ok, &format!("'{}' is refused: {}", line, says));
     }
-    // the console does not take houses yet
+    // where there is no house the console adds no line
     let mut g = Game::new();
     g.world.set_rich(true);
     let said = match editor::command(&mut g, "remove house 1 2", [0.0, 0.0, 3000.0], [0.0, 0.0, -1.0]) {
         Some(lines) => lines[0].clone(),
         None => String::new(),
     };
-    t.check(said.contains("cannot be removed from here yet") && g.world.edits.is_empty(), &format!("the console: {}", said));
+    t.check(said.starts_with("remove house 1 2: takes nothing, no line added; the nearest house: ") && g.world.edits.is_empty(), &format!("the console: {}", said));
 }
 
 pub fn run(t: &mut Tally) {

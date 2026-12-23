@@ -447,7 +447,7 @@ pub fn house_gone(edits: &Edits, s: &HouseSpec) -> bool {
 }
 
 // The collision volume of a house: the footprint rectangle, from the floor to the walls' top, with the roof's profile above.
-fn house_obstacle(s: &HouseSpec) -> Obstacle {
+pub(crate) fn house_obstacle(s: &HouseSpec) -> Obstacle {
     let lx = -s.fy;
     let ly = s.fx;
     let am = s.shift;
@@ -921,6 +921,15 @@ fn draw_house(b: &mut Batch, ctx: &Ctx, pal: &Pal, ox: f64, oy: f64, spec: &Hous
     }
     let front = Front { working: doors.worked, open: doors.worked && doors.front_open(spec) };
     add_house(b, ctx, pal, ox, oy, spec, true, detail, front); // doors and windows at any distance: a far chunk's house would grow them on approach
+}
+
+// The closed house as edit mode shows it before it stands (pointer.rs). No window of it is lit: which are is drawn by the house's name,
+// and the name changes as one aims.
+pub fn ghost_house(b: &mut Batch, ctx: &Ctx, pal: &Pal, ox: f64, oy: f64, s: &HouseSpec, worked: bool) {
+    add_house(b, ctx, pal, ox, oy, s, true, true, Front { working: worked, open: false });
+    for i in 0..b.mats.len() {
+        b.mats[i] &= !MAT_LIT;
+    }
 }
 
 // Draws a house. `detail` false: the plain box (one quad a wall, no plinth, door or windows) with its roof.

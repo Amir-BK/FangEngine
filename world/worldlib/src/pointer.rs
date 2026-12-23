@@ -4,20 +4,23 @@
 // the view looks at, and the host draws what they left: a frame round a thing, the ghost of the one in the hand, and the words.
 
 use fang::batch::Batch;
-use fang::host::{Input, BUTTON_LEFT, BUTTON_RIGHT, KEY_E, KEY_F2, KEY_Q, KEY_R, KEY_Z};
+use fang::host::{Input, BUTTON_LEFT, BUTTON_RIGHT, KEY_COMMA, KEY_E, KEY_F2, KEY_G, KEY_Q, KEY_R, KEY_Z};
 use worldgen::edits::{self, chunk_of, Place};
 use worldgen::terrain::Ctx;
 
 use crate::carmodel::PAINTS;
-use crate::editor::{self, Editor};
+use crate::editor::{self, Editor, Footing};
 use crate::game::Game;
 use crate::grove::{self, Grove};
+use crate::obstacle::Obstacle;
 use crate::scatter;
 use crate::things::Thing;
+use crate::town;
 use crate::townprops;
 
 // The keys and buttons that are the mode's and not the game's while it is on (the wheel too).
-const MODE_KEYS: u64 = KEY_F2 | KEY_Z | KEY_R | KEY_Q | KEY_E;
+// (G would take the player to the airfield; the comma goes round a house's storeys)
+const MODE_KEYS: u64 = KEY_F2 | KEY_Z | KEY_R | KEY_Q | KEY_E | KEY_G | KEY_COMMA;
 const MODE_BUTTONS: u8 = BUTTON_LEFT | BUTTON_RIGHT;
 const REACH: f64 = 3000.0; // one wants to see what one clicks at
 const TURN: i32 = 15; // degrees: a notch of the wheel, and the steps in which a thing faces you
@@ -25,7 +28,7 @@ const SAID_SECONDS: f32 = 4.0;
 const STILL: i32 = 4; // pixels a held right button may move and still be a click (Pointer::hold_right)
 
 // The things of the list in the hand, as `place` calls them.
-pub const LIST: [&str; 17] = ["tree pine", "tree leafy", "tree autumn", "tree cypress", "tree cactus", "rock", "car sedan", "car pickup", "lamp", "mailbox", "bin", "bench", "hydrant", "sign", "shed", "table", "shrub"];
+pub const LIST: [&str; 20] = ["tree pine", "tree leafy", "tree autumn", "tree cypress", "tree cactus", "rock", "car sedan", "car pickup", "lamp", "mailbox", "bin", "bench", "hydrant", "sign", "shed", "table", "shrub", "house small", "house medium", "house large"];
 
 #[derive(Clone, Copy)]
 struct Hand {
@@ -35,7 +38,32 @@ struct Hand {
     turn: i32, // what the wheel has added, degrees
     own: Option<f64>, // the turn it stands with (a thing being moved); None: it faces you
     paint: u8,
+    storeys: u8, // a house, as the four below
+    walls: u8,
+    roof: u8,
+    shape: u8,
+    door: i8,
     moved: Option<Thing>, // the placed thing being moved: its line is replaced when it is put down
+}
+
+// The hand with the thing of a line, as the line has it; `own`: its turn is kept.
+fn hand_of(item: usize, p: &Place, own: Option<f64>, moved: Option<Thing>) -> Hand {
+    Hand { item: item, kind: p.kind, size: p.size, turn: 0, own: own, paint: p.paint as u8, storeys: p.storeys, walls: p.walls, roof: p.roof, shape: p.shape, door: p.door, moved: moved }
+}
+
+// How a house in the hand would stand.
+fn footing(h: &Hand) -> Option<Footing> {
+    if h.kind != edits::HOUSE {
+        return None;
+    }
+    let s = edits::HOUSE_SIZES[house_size(h)];
+    let skip = h.moved.map(|t| (t.x, t.y));
+    Some(Footing { w: s[0], d: s[1], own: h.own, add: h.turn as f64, step: TURN as f64, skip: skip })
+}
+
+// Which of the three sizes: the houses are the list's last.
+fn house_size(h: &Hand) -> usize {
+    h.item + edits::HOUSE_SIZES.len() - LIST.len()
 }
 
 pub struct Pointer {
@@ -54,6 +82,7 @@ pub struct Pointer {
     seen: bool,
     thing: Option<Thing>,
     point: Option<[f64; 3]>,
+    wall: Option<Obstacle>, // the box of the house aimed at
     line: String,  // with a thing in the hand: the line a click would add, or empty
     why: String,   // why there is none
     label: String, // what is aimed at
@@ -66,6 +95,7 @@ pub struct Pointer {
     ghost_chunk: (i32, i32),
     shapes: grove::Shapes,
     taller: (i32, i32, u32, f64), // a chunk, the world, and how tall its trees are (scatter::height_scale)
+    under: Vec<(i32, i32, u32, u32, Ctx)>, // one context at most: that of the chunk a house's ghost is in, the world and the edits' stamp
     said: String,
     said_left: f32,
     news: Vec<String>, // answers the host has not taken yet (for its log)
@@ -124,7 +154,7 @@ pub fn aim(game: &mut Game) {
 
 impl Pointer {
     pub fn new() -> Pointer {
-        Pointer { on: false, console: false, hold_right: false, was_on: false, prev_keys: 0, prev_buttons: 0, muted_keys: 0, muted_buttons: 0, right_down: false, right_moved: 0, hand: None, seen: false, thing: None, point: None, line: String::new(), why: String::new(), label: String::new(), origin: None, stamp: 0, epoch: 0, ghost: Batch::new(), ghost_of: String::new(), ghost_on: (0, 0), ghost_chunk: (0, 0), shapes: grove::Shapes::new(), taller: (0, 0, u32::MAX, 1.0), said: String::new(), said_left: 0.0, news: Vec::new() }
+        Pointer { on: false, console: false, hold_right: false, was_on: false, prev_keys: 0, prev_buttons: 0, muted_keys: 0, muted_buttons: 0, right_down: false, right_moved: 0, hand: None, seen: false, thing: None, point: None, wall: None, line: String::new(), why: String::new(), label: String::new(), origin: None, stamp: 0, epoch: 0, ghost: Batch::new(), ghost_of: String::new(), ghost_on: (0, 0), ghost_chunk: (0, 0), shapes: grove::Shapes::new(), taller: (0, 0, u32::MAX, 1.0), under: Vec::new(), said: String::new(), said_left: 0.0, news: Vec::new() }
     }
 
     // Is the mode at work and to be seen? Not while the console or a window of survival is open, nor on its screen of death.
@@ -230,6 +260,20 @@ impl Pointer {
                 h.paint = (((h.paint as usize) + 1) % PAINTS) as u8;
                 self.seen = false;
             }
+            if h.kind == edits::HOUSE {
+                if pressed & KEY_R != 0 {
+                    h.walls = (h.walls + 1) % 4;
+                    self.seen = false;
+                }
+                if pressed & KEY_G != 0 {
+                    h.roof = (h.roof + 1) % 4;
+                    self.seen = false;
+                }
+                if pressed & KEY_COMMA != 0 {
+                    h.storeys = h.storeys % 3 + 1;
+                    self.seen = false;
+                }
+            }
             if input.wheel != 0 {
                 if input.ctrl() {
                     if grows(h.kind) {
@@ -262,7 +306,12 @@ impl Pointer {
             None => {
                 if let Some(t) = self.thing {
                     if let Some((_, p)) = editor.placing(game, &t) {
-                        self.hand = Some(Hand { item: item_of(game, &p), kind: p.kind, size: p.size, turn: 0, own: Some(p.turn), paint: p.paint as u8, moved: Some(t) });
+                        // not from inside: it would not be there to stand in
+                        if t.kind == edits::HOUSE && self.wall.map_or(false, |o| editor::holds_player(game, &o)) {
+                            self.say(Err(String::from("you are standing there: step back")));
+                            return;
+                        }
+                        self.hand = Some(hand_of(item_of(game, &p), &p, Some(p.turn), Some(t)));
                     }
                 }
                 return;
@@ -293,7 +342,7 @@ impl Pointer {
             self.seen = false;
         } else if self.seen {
             self.seen = false;
-            let said = editor.click_remove(game, self.thing, self.point);
+            let said = editor.click_remove(game, self.thing, self.point, self.wall);
             self.say(said);
         }
     }
@@ -321,7 +370,7 @@ impl Pointer {
         if at >= 0 && at < list.len() as i32 {
             let i = list[at as usize];
             if let Some(p) = item(game, i) {
-                self.hand = Some(Hand { item: i, kind: p.kind, size: 1.0, turn: 0, own: None, paint: 0, moved: None });
+                self.hand = Some(hand_of(i, &p, None, None));
             }
         }
         self.seen = false;
@@ -331,6 +380,7 @@ impl Pointer {
         self.seen = false;
         self.thing = None;
         self.point = None;
+        self.wall = None;
         self.line.clear();
         self.why.clear();
         self.label.clear();
@@ -341,7 +391,7 @@ impl Pointer {
         let (eye, d) = game.view();
         let n = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt().max(1.0e-9);
         let dir = [d[0] / n, d[1] / n, d[2] / n];
-        let (seen, put) = match editor.point(game, eye, dir, REACH, self.hand.map(|h| h.kind)) {
+        let (seen, put) = match editor.point(game, eye, dir, REACH, self.hand.map(|h| h.kind), self.hand.and_then(|h| footing(&h))) {
             Some(v) => v,
             None => return, // a listing on the way is still to be built
         };
@@ -351,6 +401,7 @@ impl Pointer {
             Some(h) => h,
             None => {
                 self.thing = seen.thing;
+                self.wall = seen.hit;
                 if let Some(t) = seen.thing {
                     self.label = self.describe(game, editor, &t, eye);
                 }
@@ -384,6 +435,9 @@ impl Pointer {
         if !known {
             let item = editor.placing(game, t).map(|p| item_of(game, &p.1));
             self.origin = Some(Origin { stamp: stamp, epoch: epoch, kind: t.kind, x: t.x, y: t.y, item: item });
+        }
+        if t.kind == edits::HOUSE && t.n != 0 {
+            return format!("a building that stays, {} m", m);
         }
         match self.movable() {
             Some(i) => format!("{}, {} m, placed: left button moves it, right removes it", LIST[i], m),
@@ -435,6 +489,18 @@ impl Pointer {
             if !there {
                 return;
             }
+        } else if p.kind == edits::HOUSE {
+            // on the level it would get: the seed's ground at its middle, which the context of that chunk tells (terrain.rs house_level)
+            let (epoch, stamp) = (game.world.epoch, game.world.edits_stamp);
+            if self.under.len() == 0 || self.under[0].0 != cx || self.under[0].1 != cy || self.under[0].2 != epoch || self.under[0].3 != stamp {
+                let seed = game.world.seed;
+                let ctx = Ctx::new(&seed, &mut game.world.cache, cx, cy);
+                self.under.clear();
+                self.under.push((cx, cy, epoch, stamp, ctx));
+            }
+            let ctx = &self.under[0].4;
+            let spec = town::placed_spec(&p, ctx.seed_ground(p.x, p.y));
+            town::ghost_house(&mut b, ctx, &game.world.pal, (cx as f64) * 1000.0, (cy as f64) * 1000.0, &spec, game.world.doors.worked);
         } else {
             townprops::draw_placed(&mut b, &game.world.pal, &game.world.slots[i].hn, &p, cx, cy);
         }
@@ -454,6 +520,22 @@ impl Pointer {
         } else {
             None
         }
+    }
+
+    // A house is framed by its box: the box's four corners at the foot and at the top of the roof.
+    pub fn frame_box(&self) -> Option<[[f64; 3]; 8]> {
+        match self.frame() {
+            Some(t) if t.kind == edits::HOUSE => {}
+            _ => return None,
+        }
+        let o = self.wall?;
+        let mut out = [[0.0; 3]; 8];
+        for k in 0..8 {
+            let u = if k & 1 == 0 { -o.hu } else { o.hu };
+            let v = if k & 2 == 0 { -o.hv } else { o.hv };
+            out[k] = [o.x + o.ux * u - o.uy * v, o.y + o.uy * u + o.ux * v, if k & 4 == 0 { o.z0 } else { o.top + o.rise }];
+        }
+        Some(out)
     }
 
     // The ghost and its chunk: the batch is in that chunk's own coordinates, as the chunk's is.
@@ -501,6 +583,9 @@ impl Pointer {
         if h.kind == edits::CAR {
             s.push_str(&format!(", colour {}", h.paint + 1));
         }
+        if h.kind == edits::HOUSE {
+            s.push_str(&format!(", {} storey{}, wall colour {}, roof colour {}", h.storeys, if h.storeys == 1 { "" } else { "s" }, h.walls + 1, h.roof + 1));
+        }
         if h.turn != 0 {
             s.push_str(&format!(", turned {}", h.turn));
         }
@@ -515,6 +600,8 @@ impl Pointer {
             Some(h) => {
                 if grows(h.kind) {
                     &["Left", "put", "Right", "empty hand", "Ctrl Wheel", "size", "Q E", "other", "Z", "undo", "F2", "leave"]
+                } else if h.kind == edits::HOUSE {
+                    &["Left", "put", "Right", "empty hand", "Wheel", "turn", "R", "walls", "G", "roof", "Comma", "storeys", "Q E", "other", "Z", "undo", "F2", "leave"]
                 } else if h.kind == edits::CAR {
                     &["Left", "put", "Right", "empty hand", "Wheel", "turn", "R", "colour", "Q E", "other", "Z", "undo", "F2", "leave"]
                 } else {
@@ -542,7 +629,25 @@ impl Pointer {
 // moved; plus what the wheel has added.
 fn line_of(h: &Hand, eye: [f64; 3], x: f64, y: f64) -> String {
     let mut s = format!("place {} {} {}", LIST[h.item], x, y);
-    if grows(h.kind) {
+    if let Some(f) = footing(h) {
+        // an option at its default is left out, as one would write the line
+        s.push_str(&format!(" turn {}", f.turn(eye, x, y)));
+        if h.storeys != (if house_size(h) == 0 { 1 } else { 2 }) {
+            s.push_str(&format!(" storeys {}", h.storeys));
+        }
+        if h.walls > 0 {
+            s.push_str(&format!(" walls {}", h.walls));
+        }
+        if h.roof > 0 {
+            s.push_str(&format!(" roof {}", h.roof));
+        }
+        if h.shape != edits::SHAPE_LONG {
+            s.push_str(&format!(" shape {}", edits::SHAPES[h.shape as usize]));
+        }
+        if h.door < 0 {
+            s.push_str(&format!(" door {}", edits::SIDES[1]));
+        }
+    } else if grows(h.kind) {
         if h.size != 1.0 {
             s.push_str(&format!(" size {}", h.size));
         }

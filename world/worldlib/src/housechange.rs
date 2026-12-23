@@ -3,9 +3,10 @@
 // in it (survive_edits.rs). It is another house when anything it is built from differs, except the level of its ground, which a
 // neighbour's bank can move.
 
-use worldgen::edits::{chunk_of, Edits};
+use worldgen::edits::{self, chunk_of, Edits, Place};
 use worldgen::terrain::Ctx;
 
+use crate::things;
 use crate::town::{self, HouseSpec};
 use crate::world::World;
 
@@ -60,6 +61,59 @@ pub fn beside(s: &HouseSpec, x: f64, y: f64, margin: f64) -> (f64, f64) {
     }
     let (a, f) = (a + s.shift, f + mid);
     (s.lcx - s.fy * a + s.fx * f, s.lcy + s.fx * a + s.fy * f)
+}
+
+// One line of a house as the same house.
+fn same_line(a: &Place, b: &Place) -> bool {
+    a.kind == b.kind && a.variant == b.variant && a.x == b.x && a.y == b.y && a.turn == b.turn && a.storeys == b.storeys && a.walls == b.walls && a.roof == b.roof && a.shape == b.shape && a.door == b.door
+}
+
+// The houses that a change of the edits raises: those of lines that were not there, and the seed's that a removal gives back. Asked
+// before the change is made, for whoever stands where one of them will.
+pub struct Raised {
+    was: Edits,
+    now: Edits,
+}
+
+const REACH: f64 = 600.0; // no house's footprint is farther than this from its middle
+
+impl Raised {
+    pub fn new(was: Edits, now: Edits) -> Raised {
+        Raised { was: was, now: now }
+    }
+
+    // A raised house whose footprint, grown by `margin`, holds (x, y).
+    pub fn over(&self, world: &mut World, x: f64, y: f64, margin: f64) -> Option<HouseSpec> {
+        for p in self.now.places.iter() {
+            if p.kind != edits::HOUSE || self.was.places.iter().any(|q| same_line(p, q)) {
+                continue;
+            }
+            // (the level of its ground does not matter to where it stands)
+            let s = town::placed_spec(p, 0.0);
+            if over(&s, x, y, margin) {
+                return Some(s);
+            }
+        }
+        let back = self.was.removals.iter().any(|r| {
+            let (dx, dy) = (x - r.x, y - r.y);
+            let far = r.r + REACH + margin;
+            r.kind == edits::HOUSE && !self.now.removals.iter().any(|q| q.kind == r.kind && q.x == r.x && q.y == r.y && q.r == r.r) && dx * dx + dy * dy <= far * far
+        });
+        if !back {
+            return None;
+        }
+        let mut kept = self.now.clone();
+        std::mem::swap(&mut world.cache.edits, &mut kept);
+        let list = things::house_specs_near(world, x, y, REACH + margin);
+        std::mem::swap(&mut world.cache.edits, &mut kept);
+        for k in 0..list.len() {
+            let s = list[k].0;
+            if over(&s, x, y, margin) && town::house_gone(&self.was, &s) {
+                return Some(s);
+            }
+        }
+        None
+    }
 }
 
 impl HouseChange {

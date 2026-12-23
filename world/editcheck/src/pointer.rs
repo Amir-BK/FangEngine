@@ -2,7 +2,7 @@
 // mode: aim and click"), every bullet under it, and that the ghost's triangles are those the chunk, or the cars' group, gets when the
 // thing is put down. Mostly without the game's update, so that the view is exactly the camera as it is put.
 
-use fang::batch::Batch;
+use fang::batch::{Batch, MAT_GROUND, MAT_LIT};
 use fang::host::{Input, BUTTON_LEFT, BUTTON_RIGHT, KEY_BRAKE, KEY_CTRL, KEY_E, KEY_F2, KEY_I, KEY_Q, KEY_R, KEY_UP, KEY_Z};
 use worldgen::edits;
 use worldgen::terrain::Ctx;
@@ -32,7 +32,7 @@ fn game(cars: bool, rich: bool) -> Game {
 
 // One frame as a host has it, but for the game's own update: the mode's keys, then what the view looks at. The input that the game
 // would get.
-fn step(g: &mut Game, keys: u64, buttons: u8, wheel: i32) -> Input {
+pub fn step(g: &mut Game, keys: u64, buttons: u8, wheel: i32) -> Input {
     let raw = Input { keys: keys, dt: DT, buttons: buttons, dx: 0, dy: 0, wheel: wheel };
     let out = pointer::keys(g, &raw);
     pointer::aim(g);
@@ -40,7 +40,7 @@ fn step(g: &mut Game, keys: u64, buttons: u8, wheel: i32) -> Input {
 }
 
 // Idle frames until the aim has its answer (a listing a frame).
-fn settle(g: &mut Game) {
+pub fn settle(g: &mut Game) {
     for _i in 0..60 {
         step(g, 0, 0, 0);
         if !g.pointer.on || g.pointer.aimed() {
@@ -49,33 +49,33 @@ fn settle(g: &mut Game) {
     }
 }
 
-fn press(g: &mut Game, key: u64) {
+pub fn press(g: &mut Game, key: u64) {
     step(g, key, 0, 0);
     settle(g);
 }
 
-fn left(g: &mut Game) {
+pub fn left(g: &mut Game) {
     step(g, 0, BUTTON_LEFT, 0);
     settle(g);
 }
 
-fn right(g: &mut Game) {
+pub fn right(g: &mut Game) {
     step(g, 0, BUTTON_RIGHT, 0);
     settle(g);
 }
 
-fn wheel(g: &mut Game, keys: u64, n: i32) {
+pub fn wheel(g: &mut Game, keys: u64, n: i32) {
     step(g, keys, 0, n);
     settle(g);
 }
 
-fn ground(g: &mut Game, x: f64, y: f64) -> f64 {
+pub fn ground(g: &mut Game, x: f64, y: f64) -> f64 {
     g.world.stream(edits::chunk_of(x), edits::chunk_of(y), 1, 0);
     g.world.surface(x, y)
 }
 
 // The camera at `eye`, looking at `to`, with the ground round both there.
-fn camera(g: &mut Game, eye: [f64; 3], to: [f64; 3]) {
+pub fn camera(g: &mut Game, eye: [f64; 3], to: [f64; 3]) {
     let (dx, dy, dz) = (to[0] - eye[0], to[1] - eye[1], to[2] - eye[2]);
     g.cam.x = eye[0];
     g.cam.y = eye[1];
@@ -86,7 +86,7 @@ fn camera(g: &mut Game, eye: [f64; 3], to: [f64; 3]) {
 }
 
 // Look at the ground of (x, y) from 300 east of it and 600 above.
-fn at_ground(g: &mut Game, x: f64, y: f64) {
+pub fn at_ground(g: &mut Game, x: f64, y: f64) {
     let h = ground(g, x, y);
     camera(g, [x + 300.0, y, h + 600.0], [x, y, h]);
     settle(g);
@@ -107,12 +107,12 @@ fn console(g: &Game, h: &mut Game, line: &str) -> String {
     }
 }
 
-fn answer(g: &Game) -> String {
+pub fn answer(g: &Game) -> String {
     String::from(g.pointer.answer().unwrap_or(""))
 }
 
 // The hand on the thing of the list called `name`, from an empty one.
-fn take_in_hand(g: &mut Game, name: &str) -> bool {
+pub fn take_in_hand(g: &mut Game, name: &str) -> bool {
     for _i in 0..LIST.len() + 1 {
         press(g, KEY_E);
         if g.pointer.held() == format!("in hand: {}", name) || has(&g.pointer.held(), &format!("in hand: {},", name)) {
@@ -122,14 +122,14 @@ fn take_in_hand(g: &mut Game, name: &str) -> bool {
     false
 }
 
-fn empty_hand(g: &mut Game) {
+pub fn empty_hand(g: &mut Game) {
     if g.pointer.held().len() > 0 {
         right(g);
     }
 }
 
 // Places near the start town with nothing within 150 of them, at least 600 apart.
-fn open_ground(g: &mut Game, n: usize) -> Vec<(f64, f64)> {
+pub fn open_ground(g: &mut Game, n: usize) -> Vec<(f64, f64)> {
     let mut chunks = Chunks::new();
     let mut out = Vec::new();
     for cy in -12..8 {
@@ -255,15 +255,16 @@ fn empty_handed(t: &mut Tally) {
             n += 1;
         }
     }
-    t.check(last == "in hand: shrub" && past == "" && first == "in hand: tree pine" && before == "" && n == LIST.len(), "pointer: Q and E take the last or the first of the list, step along it, and past the ends the hand is empty");
+    t.check(last.starts_with("in hand: house large, 2 storeys") && past == "" && first == "in hand: tree pine" && before == "" && n == LIST.len(), "pointer: Q and E take the last or the first of the list, step along it, and past the ends the hand is empty");
     let mut bare = game(false, false);
     press(&mut bare, KEY_F2);
     let mut names = Vec::new();
-    for _i in 0..8 {
+    for _i in 0..11 {
         press(&mut bare, KEY_E);
         names.push(bare.pointer.held());
     }
-    t.check(names[5] == "in hand: rock" && names[6] == "" && names[7] == "in hand: tree pine", "pointer: without cars and the richer look their things are not in the list");
+    let houses = names[6].starts_with("in hand: house small, 1 storey,") && names[8].starts_with("in hand: house large, 2 storeys,");
+    t.check(names[5] == "in hand: rock" && houses && names[9] == "" && names[10] == "in hand: tree pine", "pointer: without cars and the richer look their things are not in the list, and the houses are");
 }
 
 fn with_a_thing(t: &mut Tally) {
@@ -603,6 +604,48 @@ fn built(g: &mut Game, cx: i32, cy: i32) -> (Vec<Tri>, Vec<Tri>) {
     (chunk, cars)
 }
 
+// The same corners but for the height, the same colour, and the same material but for a lit window.
+fn flat_alike(a: &Tri, b: &Tri, heights: bool) -> bool {
+    let mut same = a.1 == b.1 && a.2 & !MAT_LIT == b.2 & !MAT_LIT;
+    for i in 0..9 {
+        same = same && ((!heights && i % 3 == 1) || (a.0[i] - b.0[i]).abs() < 0.0005);
+    }
+    same
+}
+
+// A house's ghost against what the click adds to the chunk: every triangle of the ghost is there, but that the foot of the walls goes
+// by the ground as it then is (the eight triangles of the plinth); and every new one of the house's colours is in the ghost.
+fn house_lands(before: &[Tri], after: &[Tri], ghost: &[Tri]) -> bool {
+    let mut low = 0;
+    for g in ghost.iter() {
+        if after.iter().any(|a| flat_alike(a, g, true)) {
+            continue;
+        }
+        if !after.iter().any(|a| flat_alike(a, g, false)) {
+            return false;
+        }
+        low += 1;
+    }
+    let mine = |a: &Tri| ghost.iter().any(|g| g.1 == a.1 && g.2 & !MAT_LIT == a.2 & !MAT_LIT);
+    let extra = after.iter().filter(|a| a.2 & !MAT_LIT != MAT_GROUND && mine(a) && !before.contains(a) && over_ghost(a, ghost) && !ghost.iter().any(|g| flat_alike(a, g, false))).count();
+    ghost.len() > 20 && low <= 8 && extra == 0
+}
+
+// Is a triangle's middle within the box round the ghost?
+fn over_ghost(a: &Tri, ghost: &[Tri]) -> bool {
+    let (mut lo, mut hi) = ([f32::MAX; 3], [f32::MIN; 3]);
+    for g in ghost.iter() {
+        for i in 0..9 {
+            lo[i % 3] = lo[i % 3].min(g.0[i]);
+            hi[i % 3] = hi[i % 3].max(g.0[i]);
+        }
+    }
+    (0..3).all(|k| {
+        let m = (a.0[k] + a.0[k + 3] + a.0[k + 6]) / 3.0;
+        m >= lo[k] && m <= hi[k]
+    })
+}
+
 // For each thing of the list: the ghost against what the click adds. (Entries in the list, entries that differ.)
 fn ghosts(g: &mut Game, x: f64, y: f64, names: &[&str]) -> (usize, usize) {
     let mut wrong = 0;
@@ -633,6 +676,8 @@ fn ghosts(g: &mut Game, x: f64, y: f64, names: &[&str]) -> (usize, usize) {
             (before.1 == after.1, gained(&before.0, &after.0))
         };
         let ok = match added {
+            // a house levels its ground and takes what stands there: compared by itself
+            _ if name.starts_with("house ") => before.1 == after.1 && house_lands(&before.0, &after.0, &ghost),
             Some(a) => same && a.len() == ghost.len() && ghost.len() > 0 && (0..a.len()).all(|i| alike(&a[i], &ghost[i])),
             None => false,
         };
@@ -680,7 +725,7 @@ fn ghost_is_the_thing(t: &mut Tally) {
         press(&mut g, KEY_F2);
         let (n, wrong) = ghosts(&mut g, open.0, open.1, &LIST);
         let (m, more) = ghosts(&mut g, forest.0, forest.1, &LIST[0..5]);
-        let entries = if rich { LIST.len() } else { 8 };
+        let entries = if rich { LIST.len() } else { 11 };
         let look = if rich { "the richer look" } else { "the plain look" };
         t.check(n == entries && m == 5 && wrong + more == 0, &format!("pointer: {}: the ghost of each of {} things, and of the trees in a forest, is vertex for vertex what the click adds", look, entries));
     }

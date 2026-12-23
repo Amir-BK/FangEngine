@@ -4,11 +4,19 @@
 // The pointer (pointer.rs) clicks through the same: the crate's own functions here are its way in.
 
 use worldgen::edits::{self, Edits, Place};
+use worldgen::organic_rng::{js_cos, js_sin};
+use worldgen::outposts::NUCLEAR;
 
+use crate::cardrive::{HALF_LENGTH, HALF_WIDTH};
+use crate::character::BODY_RADIUS;
 use crate::chunk::{surf, LIFT_N, WATER_Y};
 use crate::editfile;
 use crate::game::{Game, SEEDS};
-use crate::things::{sort_near, Chunks, Info, Thing};
+use crate::housechange::Raised;
+use crate::obstacle::{Obstacle, KIND_BOX};
+use crate::sites;
+use crate::things::{self, sort_near, Chunks, Info, Thing};
+use crate::town;
 use crate::world::World;
 
 const REACH: f64 = 8000.0; // how far a look goes
@@ -16,13 +24,16 @@ const MARCH: f64 = 10.0; // the steps in which it looks for the ground
 const NEAR: f64 = 60.0; // a look at the ground takes the thing this near
 const SEARCH: f64 = 2000.0; // how far the nearest of a kind is named when a removal takes nothing
 const METRES: f64 = 0.03; // of a game unit
+const PLANE_ROUND: f64 = 150.0; // of an aeroplane one sits in, on the ground
+const PLANE_CLEAR: f64 = 600.0; // so high over the ground it is over every house
 
-const HELP: [&str; 8] = [
+const HELP: [&str; 9] = [
     "place THING X Y turn D size S paint N    all after THING may be left out, no X Y: where you look",
     "  THING: tree pine/leafy/autumn/cypress/cactus, rock, car sedan/pickup, lamp, mailbox, bin,",
-    "  bench, hydrant, sign, shed, table, shrub",
+    "  bench, hydrant, sign, shed, table, shrub, house small/medium/large",
+    "  a house: turn D storeys N walls N roof N shape long/front/flat door left/right",
     "remove KIND X Y within R    all may be left out, no KIND: what you look at, all needs within R",
-    "  KIND: those and pole washing veg flowers fence hedge path drive paving soil all",
+    "  KIND: those and house pole washing veg flowers fence hedge path drive paving soil all",
     "what   what you look at          undo   take back the last change",
     "save FILE   write the edits, no FILE: where they came from. save FILE over: over another file",
     "edits   how many edits, how many changes are not saved, which file",
@@ -52,7 +63,8 @@ const NOTHING: u8 = 255; // as the kind a look wants: no thing, only the ground 
 pub(crate) struct Seen {
     pub(crate) thing: Option<Thing>,
     pub(crate) point: Option<[f64; 3]>,
-    house: bool,
+    house: bool, // the look stops at a house or a building, not at the ground
+    pub(crate) hit: Option<Obstacle>, // the box of the house aimed at
 }
 
 fn text_of(lines: &[String]) -> String {
@@ -95,14 +107,10 @@ pub(crate) fn probe(game: &Game, line: &str) -> Result<Edits, String> {
 
 // A kind that is not drawn is not touched.
 pub(crate) fn refused(game: &Game, kind: u8) -> Result<(), String> {
-    // (a look does not find a house, and only the chunks a change can reach are built again, which is not yet said for one)
-    if kind == edits::HOUSE {
-        return Err(String::from("a house cannot be removed from here yet: write the line into the edit file"));
-    }
     if kind == edits::CAR && game.cars.is_none() {
         return Err(String::from("there are no cars here: start with FANG_CARS=1"));
     }
-    if kind != edits::CAR && kind != edits::TREE && kind != edits::ROCK && kind != edits::ALL && !game.world.is_rich() {
+    if kind != edits::CAR && kind != edits::TREE && kind != edits::ROCK && kind != edits::HOUSE && kind != edits::ALL && !game.world.is_rich() {
         return Err(format!("no {} without the richer look: start with FANG_VK_LOOK=1", edits::KINDS[kind as usize]));
     }
     Ok(())
@@ -116,7 +124,7 @@ fn shown(game: &Game, t: &Thing) -> bool {
             None => false,
         }
     } else {
-        t.kind == edits::TREE || t.kind == edits::ROCK || game.world.is_rich()
+        t.kind == edits::TREE || t.kind == edits::ROCK || t.kind == edits::HOUSE || game.world.is_rich()
     }
 }
 
@@ -132,9 +140,18 @@ fn placed_by(e: &Edits, t: &Thing) -> Option<u32> {
     line
 }
 
+// The things of `kind` within r of (x, y). (The listings hold no house: those are asked of the world.)
+fn of_kind(game: &mut Game, chunks: &mut Chunks, kind: u8, x: f64, y: f64, r: f64) -> Vec<(f64, Thing)> {
+    if kind == edits::HOUSE {
+        things::houses_within(&mut game.world, x, y, r)
+    } else {
+        chunks.within(&mut game.world, kind, x, y, r)
+    }
+}
+
 // The shown things of `kind` within r of (x, y): the seed's, and the lines of the placed ones.
 fn split(game: &mut Game, chunks: &mut Chunks, e: &Edits, kind: u8, x: f64, y: f64, r: f64) -> (usize, Vec<u32>) {
-    let list = chunks.within(&mut game.world, kind, x, y, r);
+    let list = of_kind(game, chunks, kind, x, y, r);
     let mut seed = 0;
     let mut lines: Vec<u32> = Vec::new();
     for i in 0..list.len() {
@@ -159,7 +176,7 @@ fn nearest(game: &mut Game, chunks: &mut Chunks, kind: u8, x: f64, y: f64) -> St
     let name = if kind == edits::ALL { "thing" } else { edits::KINDS[kind as usize] };
     let mut r = SEARCH * 0.25;
     while r <= SEARCH {
-        let mut list = chunks.within(&mut game.world, kind, x, y, r);
+        let mut list = of_kind(game, chunks, kind, x, y, r);
         sort_near(&mut list);
         for i in 0..list.len() {
             let (d, t) = list[i];
@@ -234,9 +251,46 @@ fn enters(t: &Thing, eye: [f64; 3], dir: [f64; 3], reach: f64) -> Option<f64> {
     }
 }
 
+// Is (x, y) in a box's footprint grown by `margin`?
+fn inside(o: &Obstacle, x: f64, y: f64, margin: f64) -> bool {
+    let dx = x - o.x;
+    let dy = y - o.y;
+    (dx * o.ux + dy * o.uy).abs() < o.hu + margin && (dy * o.ux - dx * o.uy).abs() < o.hv + margin
+}
+
+// Is the house named (x, y) the one in the hand, being moved? A look goes through it, and it does not stand in its own way.
+fn moving(x: f64, y: f64, skip: Option<(f64, f64)>) -> bool {
+    match skip {
+        Some(v) => v.0 == x && v.1 == y,
+        None => false,
+    }
+}
+
+// The house of the listed chunks `along` whose footprint holds (x, y).
+fn standing(chunks: &Chunks, along: &[usize], x: f64, y: f64, skip: Option<(f64, f64)>) -> Option<Obstacle> {
+    for i in 0..along.len() {
+        for o in chunks.list[along[i]].houses.iter() {
+            if o.house && o.civic != sites::SHED && !moving(o.lot_x, o.lot_y, skip) && inside(o, x, y, 0.0) {
+                return Some(*o);
+            }
+        }
+    }
+    None
+}
+
+// A building that no line removes: an outpost's, an airfield's hangar or tower, a wall.
+fn stays(o: &Obstacle) -> bool {
+    !o.house || o.civic >= NUCLEAR
+}
+
+// A house as a thing to aim at: its middle, and how far its box reaches; `n` is 1 for one that stays.
+fn house_thing(o: &Obstacle) -> Thing {
+    Thing { kind: edits::HOUSE, x: o.x, y: o.y, cx: edits::chunk_of(o.x), cy: edits::chunk_of(o.y), n: if stays(o) { 1 } else { 0 }, r: (o.hu * o.hu + o.hv * o.hv).sqrt(), z0: o.z0, top: o.top + o.rise }
+}
+
 // The ray through the middle of the view: the first thing of `kind` (None: any that has a name) before the ground and the houses, else
-// the one nearest to where it meets the ground.
-fn look(game: &mut Game, chunks: &mut Chunks, kind: Option<u8>, eye: [f64; 3], dir: [f64; 3], reach: f64) -> Option<Seen> {
+// the house it meets, else the thing nearest to where it meets the ground. `skip`: the house being moved.
+fn look(game: &mut Game, chunks: &mut Chunks, kind: Option<u8>, eye: [f64; 3], dir: [f64; 3], reach: f64, skip: Option<(f64, f64)>) -> Option<Seen> {
     let wanted = |k: u8| match kind {
         Some(v) => v == k,
         None => k != edits::BUSH,
@@ -279,29 +333,35 @@ fn look(game: &mut Game, chunks: &mut Chunks, kind: Option<u8>, eye: [f64; 3], d
         s = (s + 200.0).min(ground);
     }
     let mut house = reach;
+    let mut wall: Option<Obstacle> = None; // the box of the house that stops the look
     let end = at(eye, dir, reach);
     let line = [end[0] - eye[0], end[1] - eye[1], end[2] - eye[2]];
     for i in 0..along.len() {
         let c = &chunks.list[along[i]];
         for k in 0..c.houses.len() {
             let o = &c.houses[k];
+            if o.house && moving(o.lot_x, o.lot_y, skip) {
+                continue;
+            }
             // an open house hides with its roof here, with its walls below
             let roof_only = game.world.houses && game.world.opened(o);
             let f = crate::collide::sight_enter(o, eye, line, roof_only);
-            if f > 0.0 && f <= 1.0 {
-                house = house.min(f * reach);
+            if f > 0.0 && f <= 1.0 && f * reach < house {
+                house = f * reach;
+                wall = Some(*o);
             }
         }
         if game.world.houses {
             if let Some(j) = game.world.get(c.cx, c.cy) {
                 let open = &game.world.slots[j].open;
                 for k in 0..open.len() {
-                    if open[k].spec.civic == crate::sites::SHED {
-                        continue; // itself a thing to aim at
+                    if open[k].spec.civic == sites::SHED || moving(open[k].spec.lcx, open[k].spec.lcy, skip) {
+                        continue; // a shed is itself a thing to aim at
                     }
                     let f = open[k].sight(eye, end);
-                    if f < 1.0 {
-                        house = house.min(f * reach);
+                    if f < 1.0 && f * reach < house {
+                        house = f * reach;
+                        wall = Some(town::house_obstacle(&open[k].spec));
                     }
                 }
             }
@@ -325,7 +385,24 @@ fn look(game: &mut Game, chunks: &mut Chunks, kind: Option<u8>, eye: [f64; 3], d
     }
     let point = if stop < reach { Some(at(eye, dir, stop)) } else { None };
     let mut thing = best.map(|b| b.1);
-    if thing.is_none() && ground < house && kind != Some(NOTHING) {
+    // the house aimed at: the one whose wall or roof stops the look, else the one whose floor or furniture it ends on
+    let mut hit = if house < ground { wall } else { None };
+    if hit.is_none() && ground < reach {
+        let p = at(eye, dir, ground);
+        hit = standing(chunks, &along, p[0], p[1], skip);
+    }
+    if let Some(o) = hit {
+        if o.house && o.civic == sites::SHED {
+            hit = None;
+        } else if o.rooftop {
+            // what stands on a roof is that house's
+            hit = standing(chunks, &along, o.x, o.y, skip).or(Some(o));
+        }
+    }
+    if thing.is_none() && wanted(edits::HOUSE) {
+        thing = hit.map(|o| house_thing(&o));
+    }
+    if thing.is_none() && hit.is_none() && ground < house && kind != Some(NOTHING) {
         let p = at(eye, dir, ground);
         for cy in edits::chunk_of(p[1] - NEAR)..(edits::chunk_of(p[1] + NEAR) + 1) {
             for cx in edits::chunk_of(p[0] - NEAR)..(edits::chunk_of(p[0] + NEAR) + 1) {
@@ -342,15 +419,15 @@ fn look(game: &mut Game, chunks: &mut Chunks, kind: Option<u8>, eye: [f64; 3], d
             }
         }
     }
-    Some(Seen { thing: thing, point: point, house: house < ground })
+    Some(Seen { thing: thing, point: point, house: house < ground, hit: hit })
 }
 
 // A command's look: as far as typing reaches, and it builds what it needs.
 fn look_now(game: &mut Game, chunks: &mut Chunks, kind: Option<u8>, eye: [f64; 3], dir: [f64; 3]) -> Seen {
     chunks.allow = u32::MAX;
-    match look(game, chunks, kind, eye, dir, REACH) {
+    match look(game, chunks, kind, eye, dir, REACH, None) {
         Some(s) => s,
-        None => Seen { thing: None, point: None, house: false },
+        None => Seen { thing: None, point: None, house: false, hit: None },
     }
 }
 
@@ -372,9 +449,7 @@ fn at_house(chunks: &Chunks, x: f64, y: f64, gap: f64) -> bool {
             continue;
         }
         for o in chunks.list[i].houses.iter() {
-            let dx = x - o.x;
-            let dy = y - o.y;
-            if (dx * o.ux + dy * o.uy).abs() < o.hu + gap && (dy * o.ux - dx * o.uy).abs() < o.hv + gap {
+            if inside(o, x, y, gap) {
                 return true;
             }
         }
@@ -415,6 +490,140 @@ fn spot(chunks: &Chunks, seen: &Seen, eye: [f64; 3], kind: u8) -> Result<(f64, f
         };
     }
     Ok((at[0].round(), at[1].round()))
+}
+
+// A house in the hand, or one named without its place: how large it is and how it will turn where it would stand.
+#[derive(Clone, Copy)]
+pub(crate) struct Footing {
+    pub(crate) w: f64,
+    pub(crate) d: f64,
+    pub(crate) own: Option<f64>, // the turn it keeps, degrees; None: it faces you, to the nearest `step`
+    pub(crate) add: f64,         // what the wheel has added
+    pub(crate) step: f64,
+    pub(crate) skip: Option<(f64, f64)>, // the house being moved
+}
+
+impl Footing {
+    // The turn of its line at (x, y).
+    pub(crate) fn turn(&self, eye: [f64; 3], x: f64, y: f64) -> f64 {
+        let from = match self.own {
+            Some(v) => v,
+            None => (facing(eye, x, y) / self.step).round() * self.step,
+        };
+        (from + self.add) % 360.0
+    }
+
+    // Its footprint at (x, y), as a box.
+    fn footprint(&self, eye: [f64; 3], x: f64, y: f64) -> Obstacle {
+        let a = self.turn(eye, x, y) * (3.141592653589793 / 180.0);
+        let mut o = Obstacle::new(KIND_BOX);
+        o.x = x;
+        o.y = y;
+        o.ux = -js_sin(a);
+        o.uy = js_cos(a);
+        o.hu = self.w * 0.5;
+        o.hv = self.d * 0.5;
+        o
+    }
+}
+
+// Do two boxes' footprints meet? (They do not if they are apart along one of the four directions of their sides.)
+fn boxes_meet(a: &Obstacle, b: &Obstacle) -> bool {
+    let (dx, dy) = (b.x - a.x, b.y - a.y);
+    let axes = [[a.ux, a.uy], [-a.uy, a.ux], [b.ux, b.uy], [-b.uy, b.ux]];
+    for k in 0..4 {
+        let (x, y) = (axes[k][0], axes[k][1]);
+        let of = |o: &Obstacle| (x * o.ux + y * o.uy).abs() * o.hu + (y * o.ux - x * o.uy).abs() * o.hv;
+        if (dx * x + dy * y).abs() > of(a) + of(b) {
+            return false;
+        }
+    }
+    true
+}
+
+// Where a house would be put by what a look met: on the ground there, or, at a house, the first place on the way back to the eye where
+// all of its footprint is free. None: a listing for that may not be built yet.
+fn house_spot(w: &mut World, chunks: &mut Chunks, seen: &Seen, eye: [f64; 3], f: &Footing) -> Option<Result<(f64, f64), String>> {
+    let hit = match seen.point {
+        Some(v) => v,
+        None => return Some(Err(sky())),
+    };
+    if !seen.house {
+        return Some(Ok((hit[0].round(), hit[1].round())));
+    }
+    let dx = eye[0] - hit[0];
+    let dy = eye[1] - hit[1];
+    let d = (dx * dx + dy * dy).sqrt();
+    let mut s = 0.0;
+    while s < d {
+        let (x, y) = ((hit[0] + dx / d * s).round(), (hit[1] + dy / d * s).round());
+        // (a chunk's listing has every house that reaches near it)
+        let i = chunks.try_get(w, edits::chunk_of(x), edits::chunk_of(y))?;
+        let here = f.footprint(eye, x, y);
+        if !chunks.list[i].houses.iter().any(|o| o.house && !moving(o.lot_x, o.lot_y, f.skip) && boxes_meet(&here, o)) {
+            return Some(Ok((x, y)));
+        }
+        s += 10.0;
+    }
+    Some(Err(String::from("you are looking at a house: no room for it there")))
+}
+
+fn step_back() -> String {
+    String::from("you are standing there: step back")
+}
+
+// Where the player stands, or the car he drives or the plane he sits in on the ground, and how far round that it reaches. None: in
+// the air. (With the free camera the figure stays where it was left.)
+fn stands(game: &Game) -> Option<(f64, f64, f64)> {
+    let (x, y) = (game.ch.x, game.ch.y);
+    if game.driving() {
+        return Some((x, y, (HALF_LENGTH * HALF_LENGTH + HALF_WIDTH * HALF_WIDTH).sqrt()));
+    }
+    if game.aboard() {
+        return if game.ch.z - game.world.surface(x, y) > PLANE_CLEAR { None } else { Some((x, y, PLANE_ROUND)) };
+    }
+    Some((x, y, BODY_RADIUS))
+}
+
+// Is the player in the house of a box: then a click does not take it from under him.
+pub(crate) fn holds_player(game: &Game, o: &Obstacle) -> bool {
+    match stands(game) {
+        Some((x, y, margin)) => inside(o, x, y, margin) && game.ch.z < o.top + o.rise && game.ch.z > o.z0 - 60.0,
+        None => false,
+    }
+}
+
+// Before the edits change while playing: no house may rise where the player is. What else stands under one is moved by `make_way`.
+fn raised(game: &mut Game, e: &Edits) -> Result<Raised, String> {
+    let r = Raised::new(game.world.cache.edits.clone(), e.clone());
+    if let Some((x, y, margin)) = stands(game) {
+        if r.over(&mut game.world, x, y, margin).is_some() {
+            return Err(step_back());
+        }
+    }
+    Ok(r)
+}
+
+// Nothing that moves is left shut in a new house: the cars the player left and the animals go beside it. (The zombies and the dead are
+// survival's, survive.rs `follow_houses`.)
+fn make_way(game: &mut Game, r: &Raised) {
+    if let Some(c) = game.cars.as_mut() {
+        c.make_way(&mut game.world, r);
+    }
+    if let Some(s) = game.survival.as_mut() {
+        s.wildlife.make_way(&mut game.world, r);
+    }
+}
+
+// The end of the answer to a house placed: what goes with it.
+fn goes(n: usize) -> String {
+    if n == 0 {
+        String::new()
+    } else if n == 1 {
+        String::from(", and 1 thing that stood there goes")
+    } else {
+        format!(", and {} things that stood there go", n)
+    }
 }
 
 // The turn with which a thing at (x, y) faces the eye: whole degrees, 0 to 359.
@@ -486,10 +695,12 @@ impl Editor {
     // A new text, if it parses; `done` says what it did.
     fn change(&mut self, game: &mut Game, lines: Vec<String>, done: String) -> Result<String, String> {
         let e = parsed(&lines)?;
+        let r = raised(game, &e)?;
         let old = std::mem::replace(&mut self.lines, lines);
         self.ids += 1;
         self.past.push(Step { lines: old, id: self.ids, done: done.clone() });
         game.world.change_edits(e);
+        make_way(game, &r);
         Ok(format!("{} ({})", done, self.not_saved()))
     }
 
@@ -516,11 +727,7 @@ impl Editor {
 
     fn place(&mut self, game: &mut Game, chunks: &mut Chunks, w: &[&str], eye: [f64; 3], dir: [f64; 3]) -> Result<String, String> {
         self.here(game)?;
-        // (rebuilding what is round a new house while playing is not there yet)
-        if w.len() > 1 && w[1] == "house" {
-            return Err(String::from("a house cannot be placed from here yet: write the line into the edit file"));
-        }
-        let fixed = if w.len() > 1 && (w[1] == "tree" || w[1] == "car") { 3 } else { 2 };
+        let fixed = if w.len() > 1 && (w[1] == "tree" || w[1] == "car" || w[1] == "house") { 3 } else { 2 };
         let has_xy = w.len() > fixed && w[fixed].parse::<f64>().is_ok();
         // the line, with a place to stand in for the one to be looked up
         let mut words: Vec<&str> = Vec::new();
@@ -541,7 +748,17 @@ impl Editor {
         let (mut x, mut y) = (p.x, p.y);
         if !has_xy {
             let seen = look_now(game, chunks, None, eye, dir);
-            let at = spot(chunks, &seen, eye, p.kind)?;
+            let at = if p.kind == edits::HOUSE {
+                let (wide, deep) = p.dimensions();
+                let own = if words.contains(&"turn") { Some(p.turn) } else { None };
+                let foot = Footing { w: wide, d: deep, own: own, add: 0.0, step: 1.0, skip: None };
+                match house_spot(&mut game.world, chunks, &seen, eye, &foot) {
+                    Some(v) => v?,
+                    None => return Err(sky()),
+                }
+            } else {
+                spot(chunks, &seen, eye, p.kind)?
+            };
             x = at.0;
             y = at.1;
         }
@@ -562,12 +779,35 @@ impl Editor {
         if p.kind != edits::TREE && p.kind != edits::ROCK && !words.contains(&"turn") {
             out.push_str(&format!(" turn {}", facing(eye, x, y)));
         }
+        let going = self.going(game, chunks, &out)?;
         let lines = self.with(game, &[], Some(&out));
-        self.change(game, lines, format!("{}: adds 1", out))
+        self.change(game, lines, format!("{}: adds 1{}", out, goes(going)))
+    }
+
+    // How many of the things that are there a house of `line` would take. 0 for what is not a house.
+    fn going(&self, game: &mut Game, chunks: &mut Chunks, line: &str) -> Result<usize, String> {
+        let p = probe(game, line)?.places[0];
+        if p.kind != edits::HOUSE {
+            return Ok(0);
+        }
+        let e = parsed(&self.lines)?;
+        let list = things::under_house(&mut game.world, chunks, &p);
+        let mut n = 0;
+        for i in 0..list.len() {
+            let t = list[i];
+            // (not what the file placed: that stays)
+            if placed_by(&e, &t).is_none() && (t.kind == edits::BUSH || shown(game, &t)) {
+                n += 1;
+            }
+        }
+        Ok(n)
     }
 
     // Takes one thing that was looked at: its `place` line, or a `remove` line that takes it alone if it can.
     fn take(&mut self, game: &mut Game, chunks: &mut Chunks, t: Thing) -> Result<String, String> {
+        if t.kind == edits::HOUSE && t.n != 0 {
+            return Err(String::from("that building is part of a larger thing and stays"));
+        }
         let e = parsed(&self.lines)?;
         if let Some(n) = placed_by(&e, &t) {
             let done = format!("{}: line taken out", self.line_text(n));
@@ -633,6 +873,9 @@ impl Editor {
         let e = parsed(&self.lines)?;
         let (seed, placed) = split(game, chunks, &e, r.kind, x, y, r.r);
         if seed == 0 && placed.len() == 0 {
+            if r.kind == edits::HOUSE && things::fixed_within(&mut game.world, x, y, r.r) {
+                return Err(format!("{}: takes nothing, no line added; an outpost's building, hangar or tower stays", line));
+            }
             return Err(format!("{}: takes nothing, no line added; {}", line, nearest(game, chunks, r.kind, x, y)));
         }
         let done = if placed.len() == 0 {
@@ -683,6 +926,9 @@ impl Editor {
     fn tell(&self, game: &Game, seen: &Seen, eye: [f64; 3]) -> Result<String, String> {
         let far = |x: f64, y: f64| metres_from(eye, x, y);
         if let Some(t) = seen.thing {
+            if t.kind == edits::HOUSE && t.n != 0 {
+                return Ok(format!("a building at {} {}, {} m away: an outpost's, a hangar or a tower, it stays", t.x.round(), t.y.round(), far(t.x, t.y)));
+            }
             let by = self.placing(game, &t).map(|p| p.0);
             let from = match by {
                 Some(n) => format!("placed by line {}: {}", n, self.line_text(n)),
@@ -698,13 +944,16 @@ impl Editor {
 
     fn undo(&mut self, game: &mut Game) -> Result<String, String> {
         self.here(game)?;
-        let step = match self.past.pop() {
-            Some(s) => s,
-            None => return Err(String::from("nothing to undo")),
-        };
-        let e = parsed(&step.lines)?;
+        let n = self.past.len();
+        if n == 0 {
+            return Err(String::from("nothing to undo"));
+        }
+        let e = parsed(&self.past[n - 1].lines)?;
+        let r = raised(game, &e)?;
+        let step = self.past.pop().unwrap();
         self.lines = step.lines;
         game.world.change_edits(e);
+        make_way(game, &r);
         Ok(format!("undone: {} ({})", step.done, self.not_saved()))
     }
 
@@ -752,15 +1001,22 @@ impl Editor {
 
     // The pointer's look, no farther than `reach`, with the kept listings and at most one more built: None until they are all there.
     // `held`: the kind in the hand. With one no thing is looked for, and the second value is where it would be put, or why it cannot be.
-    pub(crate) fn point(&mut self, game: &mut Game, eye: [f64; 3], dir: [f64; 3], reach: f64, held: Option<u8>) -> Option<(Seen, Result<(f64, f64), String>)> {
+    // `foot`: a house in the hand.
+    pub(crate) fn point(&mut self, game: &mut Game, eye: [f64; 3], dir: [f64; 3], reach: f64, held: Option<u8>, foot: Option<Footing>) -> Option<(Seen, Result<(f64, f64), String>)> {
         let mut chunks = std::mem::replace(&mut self.chunks, Chunks::new());
         chunks.keep(&game.world, eye[0], eye[1]);
         chunks.allow = 1;
         let kind = held.map(|_| NOTHING);
-        let out = look(game, &mut chunks, kind, eye, dir, reach).map(|seen| {
-            let put = spot(&chunks, &seen, eye, held.unwrap_or(edits::ROCK));
-            (seen, put)
-        });
+        let mut out = None;
+        if let Some(seen) = look(game, &mut chunks, kind, eye, dir, reach, foot.and_then(|f| f.skip)) {
+            let put = match foot {
+                Some(f) => house_spot(&mut game.world, &mut chunks, &seen, eye, &f),
+                None => Some(spot(&chunks, &seen, eye, held.unwrap_or(edits::ROCK))),
+            };
+            if let Some(p) = put {
+                out = Some((seen, p));
+            }
+        }
         self.chunks = chunks;
         out
     }
@@ -770,7 +1026,13 @@ impl Editor {
         self.here(game)
     }
 
-    pub(crate) fn click_remove(&mut self, game: &mut Game, thing: Option<Thing>, point: Option<[f64; 3]>) -> Result<String, String> {
+    // `hit`: the box of the house aimed at.
+    pub(crate) fn click_remove(&mut self, game: &mut Game, thing: Option<Thing>, point: Option<[f64; 3]>, hit: Option<Obstacle>) -> Result<String, String> {
+        if let (Some(t), Some(o)) = (thing, hit) {
+            if t.kind == edits::HOUSE && t.n == 0 && holds_player(game, &o) {
+                return Err(step_back());
+            }
+        }
         let mut chunks = std::mem::replace(&mut self.chunks, Chunks::new());
         chunks.allow = u32::MAX;
         let said = self.remove_seen(game, &mut chunks, thing, point);
@@ -781,7 +1043,11 @@ impl Editor {
     // A `place` line with its X and Y (and a turn, for what takes one), as typed: nothing is looked for.
     pub(crate) fn click_place(&mut self, game: &mut Game, line: &str) -> Result<String, String> {
         let w: Vec<&str> = line.split_whitespace().collect();
-        self.place(game, &mut Chunks::new(), &w, [0.0, 0.0, 0.0], [0.0, 0.0, -1.0])
+        let mut chunks = std::mem::replace(&mut self.chunks, Chunks::new());
+        chunks.allow = u32::MAX;
+        let said = self.place(game, &mut chunks, &w, [0.0, 0.0, 0.0], [0.0, 0.0, -1.0]);
+        self.chunks = chunks;
+        said
     }
 
     // A placed thing put elsewhere: its line is replaced where it stands (a note after it stays), so that one `undo` brings it back.
@@ -802,7 +1068,11 @@ impl Editor {
         if lines[n - 1] == old {
             return Err(format!("{}: it is there already", line));
         }
-        self.change(game, lines, format!("{}: moved from {} {}", line, from.x.round(), from.y.round()))
+        let mut chunks = std::mem::replace(&mut self.chunks, Chunks::new());
+        chunks.allow = u32::MAX;
+        let going = self.going(game, &mut chunks, line);
+        self.chunks = chunks;
+        self.change(game, lines, format!("{}: moved from {} {}{}", line, from.x.round(), from.y.round(), goes(going?)))
     }
 
     pub(crate) fn click_undo(&mut self, game: &mut Game) -> Result<String, String> {
@@ -842,8 +1112,10 @@ pub fn glance(game: &mut Game, eye: [f64; 3], dir: [f64; 3]) -> (String, f64) {
     let mut chunks = Chunks::new();
     let seen = look_now(game, &mut chunks, None, eye, dir);
     let far = match (&seen.thing, &seen.point) {
-        (Some(t), _) => Some((t.x, t.y)),
-        (None, Some(p)) => Some((p[0], p[1])),
+        // (a house's middle is behind the wall one sees: what stands between them is nearer)
+        (Some(t), _) if t.kind != edits::HOUSE => Some((t.x, t.y)),
+        (_, Some(p)) => Some((p[0], p[1])),
+        (Some(t), None) => Some((t.x, t.y)),
         (None, None) => None,
     };
     let editor = std::mem::replace(&mut game.editor, Editor::new());
