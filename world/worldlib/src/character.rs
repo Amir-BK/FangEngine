@@ -545,6 +545,12 @@ const TILT_DEFAULT_ANGLE: f32 = 0.1853;
 pub const TILT_MIN: f32 = TILT_ANGLE_MIN - TILT_DEFAULT_ANGLE;
 pub const TILT_MAX: f32 = TILT_ANGLE_MAX - TILT_DEFAULT_ANGLE;
 
+// A freelook angle on its way back to 0.
+pub fn eased_back(a: f32, dt: f32) -> f32 {
+    let b = a * (1.0 - (12.0 * dt).min(1.0));
+    if b > -0.002 && b < 0.002 { 0.0 } else { b }
+}
+
 pub struct Boom {
     pub yaw: f32,
     pub zoom: f32, // 0 = normal view, 1 = inspect
@@ -556,6 +562,9 @@ pub struct Boom {
     pub side: f32,   // the share of the right offset in use: less where a wall or a door post is in the way of the full one
     pub close: bool, // the camera is about to be in the figure: do not draw it
     pub door: f32,   // as t, for an outer door the camera has to come in through: eased, not snapped
+    // freelook: the camera's turn and tilt on top of yaw and tilt, 0 but while it is held and on the way back
+    pub free_yaw: f32,
+    pub free_tilt: f32,
 }
 
 pub struct View {
@@ -568,13 +577,25 @@ pub struct View {
 
 impl Boom {
     pub fn new(yaw: f32) -> Boom {
-        Boom { yaw: yaw, zoom: 0.0, shoulder: false, t: 1.0, tilt: 0.0, inside: 0.0, side: 1.0, close: false, door: 1.0 }
+        Boom { yaw: yaw, zoom: 0.0, shoulder: false, t: 1.0, tilt: 0.0, inside: 0.0, side: 1.0, close: false, door: 1.0, free_yaw: 0.0, free_tilt: 0.0 }
     }
 
     // The mouse: turns the camera around the figure by `dyaw` (left positive) and tilts the boom by `dtilt` (up positive), within the limits.
     pub fn look(&mut self, dyaw: f32, dtilt: f32) {
         self.yaw = wrap_angle(self.yaw + dyaw);
         self.tilt = clampf(self.tilt + dtilt, TILT_MIN, TILT_MAX);
+    }
+
+    // The mouse while freelook is held: moves the camera as `look` does, but `yaw` (where the figure runs, aims and strikes) stays.
+    pub fn free_look(&mut self, dyaw: f32, dtilt: f32) {
+        self.free_yaw = wrap_angle(self.free_yaw + dyaw);
+        self.free_tilt = clampf(self.tilt + self.free_tilt + dtilt, TILT_MIN, TILT_MAX) - self.tilt;
+    }
+
+    // Freelook is let go: the camera swings back.
+    pub fn free_return(&mut self, dt: f32) {
+        self.free_yaw = eased_back(self.free_yaw, dt);
+        self.free_tilt = eased_back(self.free_tilt, dt);
     }
 
     // Turns the camera (`turn` -1..1, left positive as in the free-fly camera), eases the inspect zoom, and returns where the
@@ -609,18 +630,21 @@ impl Boom {
                 pivot_up += (pivot_up.max(IN_PIVOT) - pivot_up) * self.inside;
             }
         }
-        let (back, up) = if self.tilt != 0.0 {
+        // the camera's heading and tilt: with freelook not the figure's
+        let yaw = if self.free_yaw != 0.0 { wrap_angle(self.yaw + self.free_yaw) } else { self.yaw };
+        let tilt = self.tilt + self.free_tilt;
+        let (back, up) = if tilt != 0.0 {
             // the same boom length, swung up or down around the pivot
             let len = (back * back + up * up).sqrt();
-            let a = clampf(atan2(up, back) + self.tilt, TILT_ANGLE_MIN, TILT_ANGLE_MAX);
+            let a = clampf(atan2(up, back) + tilt, TILT_ANGLE_MIN, TILT_ANGLE_MAX);
             (len * cos(a), len * sin(a))
         } else {
             (back, up)
         };
-        let fx = -(sin(self.yaw) as f64);
-        let fy = -(cos(self.yaw) as f64);
-        let rx = cos(self.yaw) as f64;
-        let ry = -(sin(self.yaw) as f64);
+        let fx = -(sin(yaw) as f64);
+        let fy = -(cos(yaw) as f64);
+        let rx = cos(yaw) as f64;
+        let ry = -(sin(yaw) as f64);
         let px = ch.x;
         let py = ch.y;
         let pa = ch.z + pivot_up as f64;
@@ -715,6 +739,6 @@ impl Boom {
                 pitch = atan2((pa - ca) as f32, ((dx * dx + dy * dy) as f32).sqrt().max(1.0));
             }
         }
-        View { x: x, y: y, alt: alt, yaw: self.yaw, pitch: pitch }
+        View { x: x, y: y, alt: alt, yaw: yaw, pitch: pitch }
     }
 }

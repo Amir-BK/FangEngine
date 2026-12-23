@@ -12,7 +12,7 @@
 // Every number is printed as an integer, a fixed-point text built by hand or the hex of its bits, so the text is the same from every
 // build; tools/check-cars.sh compares them. Exit status 1 if anything fails.
 
-use fang::host::{Input, KEY_DOWN, KEY_F, KEY_FIRE, KEY_LEFT, KEY_RESTART, KEY_RIGHT, KEY_UP};
+use fang::host::{Input, KEY_ALT, KEY_DOWN, KEY_F, KEY_FIRE, KEY_LEFT, KEY_RESTART, KEY_RIGHT, KEY_UP};
 use fang::math::{atan2, PI, TWO_PI};
 use worldgen::terrain::{Cache, Ctx};
 use worldlib::cardrive::{blocked, step_free, step_free_spec, vehicle_spec, world_point, CarState, HALF_LENGTH, HALF_WIDTH};
@@ -869,6 +869,42 @@ fn check_vehicles(rep: &mut Report) {
     rep.check("v.speed", ordered, "vehicle top speeds scale TRUCK < SUV < SEDAN < AMBULANCE < POLICE < SPORTS", &format!("{} {} {} {} {} {}", fx(tops[0], 0), fx(tops[1], 0), fx(tops[2], 0), fx(tops[3], 0), fx(tops[4], 0), fx(tops[5], 0)));
 }
 
+// Freelook (Alt held) at the wheel. A standing car: a plain look stays where the mouse left it, a freelook goes back when Alt is let
+// go. A driven one: looking around with Alt changes nothing in how it drives.
+fn freelook_run(rich: bool, drive: u64, alt: u64, hold: bool) -> (f32, f32, CarState) {
+    let mut g = new_game(false, rich);
+    settle(&mut g);
+    let mut all: Vec<Car> = Vec::new();
+    standing(&g, 0, 0, 3, &mut all);
+    let t = all[0].state;
+    let world = &g.world;
+    if let Some(c) = g.cars.as_mut() {
+        c.put_driven(world, t.x, t.y, t.angle, SEDAN, 1);
+    }
+    for _k in 0..30 {
+        let mut i = input(drive | alt);
+        i.dx = if hold { 30 } else { 0 };
+        g.update(&i);
+    }
+    let during = cars(&g).cam_yaw;
+    for _k in 0..90 {
+        step(&mut g, drive);
+    }
+    (during, cars(&g).cam_yaw, driven(&g))
+}
+
+fn check_freelook(rep: &mut Report, rich: bool) {
+    let still = freelook_run(rich, 0, 0, false);
+    let plain = freelook_run(rich, 0, 0, true);
+    let free = freelook_run(rich, 0, KEY_ALT, true);
+    let turned = |a: f32, b: f32| ((a - b + 3.0 * PI) % TWO_PI - PI).abs();
+    rep.check("f.look", turned(free.0, still.0) > 0.5 && turned(free.1, still.1) < 0.02 && turned(plain.1, still.1) > 0.5, "freelook goes back when Alt is let go, a plain look stays", &format!("{} then {}, plain {}", fx(turned(free.0, still.0) as f64, 2), fx(turned(free.1, still.1) as f64, 2), fx(turned(plain.1, still.1) as f64, 2)));
+    let a = freelook_run(rich, KEY_UP | KEY_LEFT, 0, false).2;
+    let b = freelook_run(rich, KEY_UP | KEY_LEFT, KEY_ALT, true).2;
+    let same = a.x.to_bits() == b.x.to_bits() && a.y.to_bits() == b.y.to_bits() && a.angle.to_bits() == b.angle.to_bits();
+    rep.check("f.drive", same, "and the car drives the same while its driver looks around", &format!("{} {} and {} {}", fx(a.x, 1), fx(a.y, 1), fx(b.x, 1), fx(b.y, 1)));
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     let mut rich = false;
@@ -897,6 +933,7 @@ fn main() {
     }
     check_drive(&mut rep, rich);
     check_crashes(&mut rep, rich);
+    check_freelook(&mut rep, rich);
     check_vehicles(&mut rep);
     if rep.fails == 0 {
         println!("ALL PASS");

@@ -88,6 +88,7 @@ fn key_bit(vk: usize) -> u64 {
         0x39 => KEY_9,
         0x4D => KEY_M,
         0x71 => KEY_F2,
+        VK_MENU => KEY_ALT, // either Alt
         0x5A => KEY_Z,
         VK_TAB => KEY_TAB,
         VK_PRIOR => KEY_PAGE_UP,
@@ -146,6 +147,7 @@ fn us_key(scan: usize) -> usize {
 
 const VK_F4: usize = 0x73;
 const VK_F11: usize = 0x7A;
+const VK_MENU: usize = 0x12;
 const CLASS_NAME: &str = "FangEngineWindow";
 const MODAL_TIMER: usize = 1; // the id of the window timer that runs during Windows' modal loops
 const MODAL_SIZE: u8 = 1; // in the move / size loop
