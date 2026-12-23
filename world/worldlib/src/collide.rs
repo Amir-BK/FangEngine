@@ -2,7 +2,6 @@
 // buildings, trunks and rocks so that it slides along them, and a sphere swept along a segment against the obstacles and the terrain
 // (for the aeroplane of the next slice). Nothing here allocates per query: the caller passes the scratch vector.
 
-use crate::chunk::WATER_Y;
 use crate::obstacle::{Obstacle, KIND_BOX, KIND_CAR, KIND_ROCK, KIND_TRUNK, RIDGE_U, RIDGE_V};
 use crate::world::World;
 
@@ -301,7 +300,7 @@ impl World {
             let cx = (x / 1000.0).floor() as i32;
             let cy = (y / 1000.0).floor() as i32;
             if terrain && self.has(cx, cy) {
-                let g = self.footing(x, y).max(WATER_Y);
+                let g = self.footing(x, y).max(self.water(x, y));
                 if z - radius < g {
                     return Some(Hit { t: t, x: x, y: y, z: z, nx: 0.0, ny: 0.0, nz: 1.0, kind: HIT_TERRAIN });
                 }

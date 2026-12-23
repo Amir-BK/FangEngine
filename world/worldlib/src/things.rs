@@ -83,6 +83,7 @@ pub struct Info {
     pub things: Vec<Thing>,
     pub lift: Vec<u8>,
     pub hn: [f32; 121],
+    pub wn: [f32; 121], // the water over it (Chunk::wn)
     pub houses: Vec<Obstacle>,
     pub stamp: u32, // World::edits_stamp when it was built, or when it was last seen to be untouched
 }
@@ -139,7 +140,7 @@ pub fn info(w: &mut World, cx: i32, cy: i32) -> Info {
         t.n = c.n;
         things.push(t);
     }
-    Info { cx: cx, cy: cy, things: things, lift: ch.lift, hn: ch.hn, houses: houses, stamp: w.edits_stamp }
+    Info { cx: cx, cy: cy, things: things, lift: ch.lift, hn: ch.hn, wn: ch.wn, houses: houses, stamp: w.edits_stamp }
 }
 
 const KEPT: usize = 48; // listings that stay from one look to the next

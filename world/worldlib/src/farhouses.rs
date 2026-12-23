@@ -262,6 +262,9 @@ pub fn build_tile(seed: &Seed, cache: &mut Cache, layer: &Layer, pal: &Pal, tx: 
             if seed.island > 0 && !(worldgen::island::on_land(seed, lcx, lcy, worldgen::island::BEACH + 600.0) && worldgen::upland::gentle(seed, lcx, lcy, 480.0, worldgen::roads::LOT_SLOPE)) {
                 continue;
             }
+            if cache.river_at_lot(seed, lcx, lcy) {
+                continue;
+            }
             if organic && in_town(&towns, true, lcx, lcy, 200.0) {
                 continue; // the organic town's own lots stand there (terrain.rs: in_organic, the circle and 700)
             }

@@ -21,11 +21,13 @@
 use worldgen::biome::{field_weights, Weights};
 use worldgen::colour::{cover_colour, grass_colour, mix3, mountain_colour, pow24, relief_colour, Look, Rgb};
 use worldgen::hash::Seed;
+use worldgen::basins::Pool;
+use worldgen::islerivers::{self, IsleRivers, Seg};
 use worldgen::noise::{clamp01, smooth, soft_min, vnoise2};
 use worldgen::relief;
 use worldgen::rng::MixRng;
 use worldgen::roads::{build_town, connector, hub, lot_at, region_of, town_at, Lattice, FOOTPRINT_EXTRA, GW, KIND_STREET, MARGIN, OMT_F, TownCache, TOWN_REGION, WN};
-use worldgen::terrain::{altitude_at, has_hills, hills_raw, rect_distance, spawn_mask, BANK, FLAT_ROAD, FLAT_WATER, GUARD, height_scale, HILL_CAP, REACH};
+use worldgen::terrain::{Cache, altitude_at, has_hills, hills_raw, rect_distance, spawn_mask, BANK, FLAT_ROAD, FLAT_WATER, GUARD, height_scale, HILL_CAP, REACH};
 use worldgen::water::{cos64, sin64, SHORE_INSET};
 use worldgen::zones::{forest_score, lake_with, Lake, Lobes, REGION};
 
@@ -52,6 +54,172 @@ const SHORE_KEEP: f64 = 330.0; // how far out from the water `ground_at` still c
 //   7..16  the other three lobes: centre x and y from the lake's centre as (b / 127.5 - 1) main radii, radius as b / 255 main radii
 pub const LAKE_REGIONS: usize = 513; // N * TEXEL / REGION + 1 (far.frag has it too)
 pub const LAKE_BYTES: usize = 16;
+
+// The rolling land (Seed::rivers) has lakes of any shape and rivers. Its table is as large, but holds a field instead of the records: a byte for
+// every FIELD_TEXEL of the island, FIELD x FIELD of them round the world's middle, wherever the map is: the distance to the nearest shore, 128 at it,
+// one for FIELD_STEP units, less in the water. The shader is told by a negative v[14].x.
+pub const FIELD: usize = 4 * LAKE_REGIONS;
+pub const FIELD_TEXEL: f64 = 328.0; // (far.frag has these too)
+pub const FIELD_STEP: f64 = 8.0;
+const FIELD_REACH: f64 = 1024.0; // what a byte can say
+const NARROWEST: f64 = 165.0; // the half width of a river in it: a narrower one would show as dots
+const CUTS: usize = 340; // texels of the height map across the island, for IsleWater::cuts
+
+// The water of the rolling land for the far map.
+pub struct IsleWater {
+    sh: u32,
+    island: u32,
+    field: Vec<u8>,
+    cuts: Vec<[f32; 2]>, // CUTS x CUTS: the most and the least the ground may stand at a texel of the height map (a lake: its level)
+}
+
+impl IsleWater {
+    pub fn of(net: &IsleRivers) -> IsleWater {
+        let mut w = IsleWater { sh: net.sh, island: net.island, field: vec![255u8; FIELD * FIELD], cuts: vec![[1.0e9f32, -1.0e9f32]; CUTS * CUTS] };
+        for q in 0..net.pools.len() {
+            w.add_lake(&net.pools[q]);
+        }
+        for k in 0..net.segs.len() {
+            if !net.segs[k].lake {
+                w.add_river(&net.segs[k]);
+            }
+        }
+        let mut near: Vec<u32> = Vec::new();
+        let mut segs: Vec<Seg> = Vec::new();
+        for j in 0..CUTS {
+            for i in 0..CUTS {
+                let x = ((i as f64) - (CUTS as f64) * 0.5 + 0.5) * TEXEL;
+                let y = ((j as f64) - (CUTS as f64) * 0.5 + 0.5) * TEXEL;
+                let lake = net.lake_at(x, y);
+                if lake != islerivers::NONE {
+                    let l = net.pools[lake as usize].level as f32;
+                    w.cuts[j * CUTS + i] = [l, l];
+                    continue;
+                }
+                net.near((x / 1000.0).floor() as i32, (y / 1000.0).floor() as i32, islerivers::VALLEY, &mut near);
+                if near.len() == 0 {
+                    continue;
+                }
+                segs.clear();
+                for k in 0..near.len() {
+                    segs.push(net.segs[near[k] as usize]);
+                }
+                let (top, level, bed) = islerivers::shape(&segs, x, y, 1.0e9, false);
+                let (low, _, _) = islerivers::shape(&segs, x, y, -1.0e9, false);
+                w.cuts[j * CUTS + i] = if bed { [level as f32, level as f32] } else { [top as f32, low as f32] };
+            }
+        }
+        w
+    }
+
+    // The field's texels that the box (x0, y0)-(x1, y1) touches.
+    fn texels(x0: f64, y0: f64, x1: f64, y1: f64) -> [usize; 4] {
+        let at = |v: f64| (v / FIELD_TEXEL + (FIELD as f64) * 0.5).max(0.0).min((FIELD - 1) as f64) as usize;
+        [at(x0), at(y0), at(x1), at(y1)]
+    }
+
+    fn lower(&mut self, i: usize, j: usize, d: f64) {
+        let v = (128.0 + d / FIELD_STEP + 0.5).max(0.0).min(255.0) as u8;
+        let k = j * FIELD + i;
+        if v < self.field[k] {
+            self.field[k] = v;
+        }
+    }
+
+    // Both ways over the grid, w x h: every value at most its neighbours' and the way between them.
+    fn spread(d: &mut Vec<f32>, w: usize, h: usize) {
+        for j in 1..h {
+            for i in 1..(w - 1) {
+                let k = j * w + i;
+                d[k] = d[k].min(d[k - 1] + 100.0).min(d[k - w] + 100.0).min(d[k - w - 1] + 141.4).min(d[k - w + 1] + 141.4);
+            }
+        }
+        for r in 1..h {
+            let j = h - 1 - r;
+            for q in 1..(w - 1) {
+                let i = w - 1 - q;
+                let k = j * w + i;
+                d[k] = d[k].min(d[k + 1] + 100.0).min(d[k + w] + 100.0).min(d[k + w + 1] + 141.4).min(d[k + w - 1] + 141.4);
+            }
+        }
+    }
+
+    fn add_lake(&mut self, p: &Pool) {
+        let round = 12i32; // nodes round the lake's box: FIELD_REACH and more
+        let w = (p.w + 2 * round) as usize;
+        let h = (p.h + 2 * round) as usize;
+        let mut out = vec![0.0f32; w * h]; // to the nearest node under water
+        let mut within = vec![0.0f32; w * h]; // to the nearest dry one
+        for j in 0..h {
+            for i in 0..w {
+                if p.has(p.i0 - round + i as i32, p.j0 - round + j as i32) {
+                    within[j * w + i] = 1.0e6;
+                } else {
+                    out[j * w + i] = 1.0e6;
+                }
+            }
+        }
+        IsleWater::spread(&mut out, w, h);
+        IsleWater::spread(&mut within, w, h);
+        let x0 = ((p.i0 - round) as f64) * 100.0;
+        let y0 = ((p.j0 - round) as f64) * 100.0;
+        let t = IsleWater::texels(x0, y0, x0 + (w as f64) * 100.0, y0 + (h as f64) * 100.0);
+        for j in t[1]..(t[3] + 1) {
+            for i in t[0]..(t[2] + 1) {
+                let u = (((i as f64) + 0.5 - (FIELD as f64) * 0.5) * FIELD_TEXEL - x0) / 100.0;
+                let v = (((j as f64) + 0.5 - (FIELD as f64) * 0.5) * FIELD_TEXEL - y0) / 100.0;
+                if u < 0.0 || v < 0.0 || u >= (w - 1) as f64 || v >= (h - 1) as f64 {
+                    continue;
+                }
+                let k = (v as usize) * w + (u as usize);
+                let (fu, fv) = (u - u.floor(), v - v.floor());
+                let d = |k: usize| (out[k] - within[k] + if out[k] > 0.0 { -50.0 } else { 50.0 }) as f64;
+                let s = (d(k) * (1.0 - fu) + d(k + 1) * fu) * (1.0 - fv) + (d(k + w) * (1.0 - fu) + d(k + w + 1) * fu) * fv;
+                self.lower(i, j, s);
+            }
+        }
+    }
+
+    fn add_river(&mut self, g: &Seg) {
+        let m = FIELD_REACH + g.ha.max(g.hb).max(NARROWEST);
+        let t = IsleWater::texels(g.a[0].min(g.b[0]) - m, g.a[1].min(g.b[1]) - m, g.a[0].max(g.b[0]) + m, g.a[1].max(g.b[1]) + m);
+        let (dx, dy) = (g.b[0] - g.a[0], g.b[1] - g.a[1]);
+        let l2 = (dx * dx + dy * dy).max(1.0);
+        for j in t[1]..(t[3] + 1) {
+            for i in t[0]..(t[2] + 1) {
+                let x = ((i as f64) + 0.5 - (FIELD as f64) * 0.5) * FIELD_TEXEL - g.a[0];
+                let y = ((j as f64) + 0.5 - (FIELD as f64) * 0.5) * FIELD_TEXEL - g.a[1];
+                let f = ((x * dx + y * dy) / l2).max(0.0).min(1.0);
+                let d = ((x - dx * f) * (x - dx * f) + (y - dy * f) * (y - dy * f)).sqrt();
+                self.lower(i, j, d - (g.ha + (g.hb - g.ha) * f).max(NARROWEST));
+            }
+        }
+    }
+
+    // The height `h` of the height map's texel with its middle at (x, y), with the water in it.
+    fn height(&self, x: f64, y: f64, h: f64) -> f64 {
+        let i = (x / TEXEL).floor() + (CUTS as f64) * 0.5;
+        let j = (y / TEXEL).floor() + (CUTS as f64) * 0.5;
+        if i < 0.0 || j < 0.0 || i >= CUTS as f64 || j >= CUTS as f64 {
+            return h;
+        }
+        let c = self.cuts[(j as usize) * CUTS + (i as usize)];
+        h.min(c[0] as f64).max(c[1] as f64)
+    }
+}
+
+// The distance from (x, y) to the nearest shore by the field in a table, below 0 in the water; 1e6 off the island. As far.frag has it.
+fn field_distance(t: &Vec<u8>, x: f64, y: f64) -> f64 {
+    let u = x / FIELD_TEXEL + (FIELD as f64) * 0.5 - 0.5;
+    let v = y / FIELD_TEXEL + (FIELD as f64) * 0.5 - 0.5;
+    if u < 0.0 || v < 0.0 || u >= (FIELD - 1) as f64 || v >= (FIELD - 1) as f64 {
+        return 1.0e6;
+    }
+    let k = (v as usize) * FIELD + (u as usize);
+    let (fu, fv) = (u - u.floor(), v - v.floor());
+    let d = |k: usize| ((t[k] as f64) - 128.0) * FIELD_STEP;
+    (d(k) * (1.0 - fu) + d(k + 1) * fu) * (1.0 - fv) + (d(k + FIELD) * (1.0 - fu) + d(k + FIELD + 1) * fu) * fv
+}
 
 // The flat ground round roads and lots (FarBaker: the functions from towns_reach on)
 const ROOM_FULL: u16 = 2859; // REACH - GUARD, rounded up: no road or lot near
@@ -95,6 +263,7 @@ pub struct Layer {
     pub sh: u32, // the seed hash and relief switch it was baked for
     pub relief: bool,
     pub island: u32,
+    pub rivers: bool, // of the rolling land: `lakes` holds IsleWater's field
     pub valid: bool,
     pub height: Vec<u16>, // N x N, row j (world y) then column i (world x)
     pub color: Vec<u8>,   // N x N x 4: sRGB red, green, blue, share of forest (0..255)
@@ -103,7 +272,7 @@ pub struct Layer {
 
 impl Layer {
     pub fn new() -> Layer {
-        Layer { ox: 0.0, oy: 0.0, sh: 0, relief: false, island: 0, valid: false, height: vec![0u16; N * N], color: vec![0u8; N * N * 4], lakes: vec![0u8; LAKE_REGIONS * LAKE_REGIONS * LAKE_BYTES] }
+        Layer { ox: 0.0, oy: 0.0, sh: 0, relief: false, island: 0, rivers: false, valid: false, height: vec![0u16; N * N], color: vec![0u8; N * N * 4], lakes: vec![0u8; LAKE_REGIONS * LAKE_REGIONS * LAKE_BYTES] }
     }
 
     // The highest texel, game units.
@@ -196,7 +365,9 @@ impl Layer {
         let ry = ((y / REGION).floor() - (self.oy / REGION).floor()).max(0.0).min((LAKE_REGIONS - 1) as f64);
         let at = ((ry as usize) * LAKE_REGIONS + (rx as usize)) * LAKE_BYTES;
         let mut shore = 1.0e6;
-        if at + LAKE_BYTES <= self.lakes.len() && self.lakes[at + 6] > 0 {
+        if self.rivers {
+            shore = field_distance(&self.lakes, x, y);
+        } else if at + LAKE_BYTES <= self.lakes.len() && self.lakes[at + 6] > 0 {
             let mut rec = [0u8; 16];
             for b in 0..LAKE_BYTES {
                 rec[b] = self.lakes[at + b];
@@ -459,6 +630,7 @@ pub struct FarBaker {
     placed: Vec<Option<Lake>>, // lakes placed ahead of the row that needs them (place_lakes): whole rows from placed_ry on
     placed_ry: i32,
     room: Vec<u16>, // N x N: how far the hills at a texel are from the nearest road or lot, game units (ROOM_FULL: free)
+    water: Option<IsleWater>, // the rolling land's (set_water)
     beside: Lattice, // a window with one street cell, west of its middle: what lot_at is asked about a cell beside a street
     town_rx0: i32, // the town regions that reach the map: the first, how many a row and in all, and how many are stamped
     town_ry0: i32,
@@ -489,6 +661,7 @@ impl FarBaker {
             placed: Vec::new(),
             placed_ry: 0,
             room: vec![ROOM_FULL; N * N],
+            water: None,
             beside: street_window(),
             town_rx0: 0,
             town_ry0: 0,
@@ -503,6 +676,21 @@ impl FarBaker {
         ((c / TEXEL).floor() - ((N / 2) as f64)) * TEXEL
     }
 
+    // The lakes and rivers of the rolling land, if the seed has them: to be called before a bake, with the world's cache.
+    pub fn set_water(&mut self, seed: &Seed, cache: &Cache) {
+        match cache.network(seed) {
+            Some(net) => {
+                if let Some(w) = &self.water {
+                    if w.sh == net.sh && w.island == net.island {
+                        return;
+                    }
+                }
+                self.water = Some(IsleWater::of(net));
+            }
+            None => self.water = None,
+        }
+    }
+
     // Starts a bake for a seed, centred on a world point (game units). Throws away one in progress.
     pub fn start(&mut self, seed: &Seed, cam_x: f64, cam_y: f64) {
         self.seed = *seed;
@@ -512,6 +700,19 @@ impl FarBaker {
         self.back.relief = seed.relief;
         self.back.island = seed.island;
         self.back.valid = false;
+        // (a table that held the field is wiped: a region without a lake is left as it is)
+        if self.back.rivers {
+            for k in 0..self.back.lakes.len() {
+                self.back.lakes[k] = 0;
+            }
+        }
+        self.back.rivers = false;
+        if let Some(w) = &self.water {
+            if seed.rivers && w.sh == seed.sh && w.island == seed.island {
+                self.back.rivers = true;
+                self.back.lakes.copy_from_slice(&w.field);
+            }
+        }
         self.active = true;
         // a bake thrown away half way leaves stamps in the rows it did not reach (the rows made have been cleared one by one)
         if self.town_next > 0 && self.h_rows < N {
@@ -645,7 +846,7 @@ impl FarBaker {
 
     // Is the map in use the right one for this seed, and is the point within `reach` game units of its centre (both axes)?
     pub fn covers(&self, seed: &Seed, x: f64, y: f64, reach: f64) -> bool {
-        if !self.front.valid || self.front.sh != seed.sh || self.front.relief != seed.relief || self.front.island != seed.island {
+        if !self.front.valid || self.front.sh != seed.sh || self.front.relief != seed.relief || self.front.island != seed.island || self.front.rivers != (seed.rivers && self.water.is_some()) {
             return false;
         }
         let cx = self.front.ox + extent() * 0.5;
@@ -846,7 +1047,7 @@ impl FarBaker {
                     // and into the map's own table
                     let ti = rx - ((self.back.ox / REGION).floor() as i32);
                     let tj = row - ((self.back.oy / REGION).floor() as i32);
-                    if ti >= 0 && (ti as usize) < LAKE_REGIONS && tj >= 0 && (tj as usize) < LAKE_REGIONS {
+                    if !self.back.rivers && ti >= 0 && (ti as usize) < LAKE_REGIONS && tj >= 0 && (tj as usize) < LAKE_REGIONS {
                         let to = ((tj as usize) * LAKE_REGIONS + (ti as usize)) * LAKE_BYTES;
                         if to + LAKE_BYTES <= self.back.lakes.len() {
                             for b in 0..LAKE_BYTES {
@@ -934,7 +1135,12 @@ impl FarBaker {
             // and beside roads and lots (the stamps of the town regions; the row's room is free again for the next bake)
             let hill_d = hill_d.min(self.room[jj * N + i] as f64);
             self.room[jj * N + i] = ROOM_FULL;
-            let h = point_height(&seed, x, y, &w, fo, water_d, hill_d);
+            let mut h = point_height(&seed, x, y, &w, fo, water_d, hill_d);
+            if self.back.rivers {
+                if let Some(w) = &self.water {
+                    h = w.height(x, y, h);
+                }
+            }
             let s = ((h + HZERO) / HSPAN * 65535.0 + 0.5).max(0.0).min(65535.0);
             self.back.height[jj * N + i] = s as u16;
             self.back.color[(jj * N + i) * 4 + 3] = (fo * 255.0 + 0.5) as u8;

@@ -15,7 +15,7 @@
 //   ground, forest ramp start                          v[9]  forest ramp end, forest rgb        v[10] water rgb, height bias
 //   v[11] the chunk view's square (min x, min z, max x, max z)                                  v[12] bias feather, depth switch, near, far
 //   v[13] the pale rim of the water rgb (v[10] is the deep), the stand-in trees' radius (0: none)
-//   v[14] the maps' corner within the lake table's first region (xy) and in the world (zw)
+//   v[14] the maps' corner within the lake table's first region (xy; x below 0: the table is a field, field_distance) and in the world (zw)
 //   v[15] the mean grass colour the colour map holds (sRGB), the seed's offsets of the ground noise (grass + 1000 * cover)
 //   v[16] island land radius in renderer units (0: off), shoreline wobble, beach width, the size of the bays (worldgen::island::main_scale)
 //   v[17] island coastline harmonic phases (radians)
@@ -52,6 +52,8 @@ const float GAP_NEAR = 30.0; // units: the far surface is lowered fully within t
 const float GAP_FAR = 300.0;
 const float LAKE_REGION = 80.0; // worldgen::zones::REGION, in units
 const int LAKE_REGIONS = 513;   // worldlib::farmap::LAKE_REGIONS
+const int FIELD = 4 * LAKE_REGIONS; // and its FIELD and FIELD_TEXEL (units)
+const float FIELD_TEXEL = 3.28;
 
 float g_extent;
 float g_texel;
@@ -110,9 +112,31 @@ float lobe(float s, vec2 q, vec3 b, float rm) {
     return min(s, t) - h * h * k * 0.25;
 }
 
+// The lake table of the rolling land (worldlib::farmap, IsleWater): a byte for every FIELD_TEXEL of the island, the distance to the nearest shore.
+float field_texel(ivec2 i) {
+    vec4 t = texelFetch(u_lakes, ivec2((i.y & 3) * LAKE_REGIONS + (i.x >> 2), i.y >> 2), 0); // (the texture is four rows of it wide)
+    return t[i.x & 3];
+}
+
+// The distance from w, in the world, to the nearest shore of a lake or river, units, negative in the water.
+float field_distance(vec2 w) {
+    vec2 t = w / FIELD_TEXEL + 0.5 * float(FIELD) - 0.5;
+    ivec2 i = ivec2(floor(t));
+    if (i.x < 0 || i.y < 0 || i.x >= FIELD - 1 || i.y >= FIELD - 1) {
+        return 1.0e6;
+    }
+    vec2 f = t - vec2(i);
+    float a = mix(field_texel(i), field_texel(i + ivec2(1, 0)), f.x);
+    float b = mix(field_texel(i + ivec2(0, 1)), field_texel(i + ivec2(1, 1)), f.x);
+    return (mix(a, b, f.y) * 255.0 - 128.0) * 0.08;
+}
+
 // The distance from p to the shore of the lake of its region, units, negative in the water (worldlib::farmap: the table and its records; a
 // lake's water lies wholly inside its region, so there is no other to look at). Large where the region has none.
 float shore_distance(vec2 p) {
+    if (far.v[14].x < 0.0) {
+        return field_distance(p + far.v[14].zw);
+    }
     vec2 w = p + far.v[14].xy;
     ivec2 r = clamp(ivec2(floor(w / LAKE_REGION)), ivec2(0), ivec2(LAKE_REGIONS - 1));
     ivec2 at = ivec2(4 * r.x, r.y);

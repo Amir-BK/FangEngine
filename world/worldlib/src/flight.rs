@@ -25,7 +25,6 @@ use flightlib::player::{Keys, Player, key_stick};
 use flightlib::units;
 use worldgen::airfield::{Airfield, HALF_LEN, HALF_WID};
 
-use crate::chunk::WATER_Y;
 use crate::obstacle::Obstacle;
 use crate::world::World;
 
@@ -105,11 +104,11 @@ impl<'a> Ground for WorldGround<'a> {
     fn height(&self, x: f32, z: f32) -> f32 {
         let (gx, gy) = self.game(x, z);
         let f = self.world.footing(gx, gy);
-        (f.max(WATER_Y) / GU) as f32
+        (f.max(self.world.water(gx, gy)) / GU) as f32
     }
     fn surface(&self, x: f32, z: f32) -> Surface {
         let (gx, gy) = self.game(x, z);
-        if self.world.footing(gx, gy) < WATER_Y {
+        if self.world.footing(gx, gy) < self.world.water(gx, gy) {
             return Surface::Water;
         }
         if let Some(af) = self.near {
@@ -763,7 +762,7 @@ impl Flight {
                 ez = pz + dz * t;
             }
         }
-        let g = world.footing(ex, ey).max(WATER_Y);
+        let g = world.footing(ex, ey).max(world.water(ex, ey));
         if ez < g + GU {
             ez = g + GU;
         }

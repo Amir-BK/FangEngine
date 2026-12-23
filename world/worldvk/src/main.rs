@@ -449,6 +449,7 @@ impl FarView {
     fn bake_whole(&mut self, gpu: &mut Gpu, game: &Game) {
         let (px, py) = FarView::camera_xy(game);
         let seed = game.world.seed;
+        self.baker.set_water(&seed, &game.world.cache);
         self.baker.bake_now(&game.world.pal, &seed, px, py);
         self.uploading = false;
         self.upload(gpu);
@@ -506,6 +507,7 @@ impl FarView {
             if self.baker.covers(&seed, px, py, self.trigger) {
                 return;
             }
+            self.baker.set_water(&seed, &game.world.cache);
             self.baker.start(&seed, px, py);
             self.started.push(self.frames);
             self.bake_frame = self.frames;
@@ -561,9 +563,9 @@ impl FarView {
         push4(&mut b, 20.0, if self.depth { 1.0 } else { 0.0 }, camera.near, camera.far);
         // the pale rim of the water, and the radius of the stand-in trees
         push4(&mut b, self.shallow[0], self.shallow[1], self.shallow[2], self.tree_radius);
-        // where the maps' corner lies in the first region of the lake table, and in the world
+        // where the maps' corner lies in the first region of the lake table (-1: the table is a field round the world's middle), and in the world
         let region = worldgen::zones::REGION;
-        push4(&mut b, ((l.ox - (l.ox / region).floor() * region) * 0.01) as f32, ((l.oy - (l.oy / region).floor() * region) * 0.01) as f32, (l.ox * 0.01) as f32, (l.oy * 0.01) as f32);
+        push4(&mut b, if l.rivers { -1.0 } else { ((l.ox - (l.ox / region).floor() * region) * 0.01) as f32 }, ((l.oy - (l.oy / region).floor() * region) * 0.01) as f32, (l.ox * 0.01) as f32, (l.oy * 0.01) as f32);
         // for the chunks' ground patches near the join: the mean the colour map holds, and the seed's offsets of the noise
         let m = self.baker.means.grass;
         push4(&mut b, m[0], m[1], m[2], ((l.sh % 997) + 1000 * (l.sh % 991)) as f32);

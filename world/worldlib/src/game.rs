@@ -47,7 +47,6 @@ use crate::cars::{Cars, EXIT_SPEED};
 use crate::editor::Editor;
 use crate::pointer::Pointer;
 use crate::character::{Boom, Character, BODY_RADIUS, GAIT_NAMES};
-use crate::chunk::WATER_Y;
 use crate::flight::{self, Flight, PlaneView, GU};
 use crate::obstacle::Obstacle;
 use crate::onslaught::{self, Onslaught};
@@ -126,7 +125,7 @@ fn begin_seed(world: &mut World, cam: &mut Cam, ch: &mut Character, boom: &mut B
     let ccx = (cam.x / 1000.0).floor() as i32;
     let ccy = (cam.y / 1000.0).floor() as i32;
     world.stream(ccx, ccy, 3, 0);
-    cam.alt = world.surface(cam.x, cam.y).max(WATER_Y) + 1400.0;
+    cam.alt = world.surface(cam.x, cam.y).max(world.water(cam.x, cam.y)) + 1400.0;
     ch.place(cam.x, cam.y, 0.0);
     ch.ground(world);
     *boom = Boom::new(0.0);
@@ -669,7 +668,7 @@ impl Game {
     // Is there dry ground at a place, with nothing on it within a step? (The chunks around it have to exist.)
     pub fn can_stand(&mut self, x: f64, y: f64) -> bool {
         let z = self.world.footing(x, y);
-        if z < WATER_Y {
+        if z < self.world.water(x, y) {
             return false;
         }
         let mut px = x;
@@ -704,7 +703,7 @@ impl Game {
         self.cam.x = x;
         self.cam.y = y;
         self.cam.yaw = yaw;
-        let ground = self.world.surface(x, y).max(WATER_Y);
+        let ground = self.world.surface(x, y).max(self.world.water(x, y));
         let above = ((alt - ground) / 4000.0).max(0.0).min(1.0);
         let level = (pitch * 0.017453292519943295) as f32;
         self.cam.alt = alt;
@@ -1284,8 +1283,9 @@ impl Game {
             if ahead > g {
                 g = ahead;
             }
-            if g < WATER_Y {
-                g = WATER_Y;
+            let water = self.world.water(self.cam.x, self.cam.y);
+            if g < water {
+                g = water;
             }
             ground = g;
             let floor_alt = ground + EYE;

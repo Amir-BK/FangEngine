@@ -1692,16 +1692,16 @@ fn shores(name: &str, skip: usize) -> bool {
                     seen.insert((i, j), (hn[k], wn[k]));
                 }
             }
-            if ctx.level[k] <= worldgen::terrain::NO_WATER {
+            if ctx.fresh.level[k] <= worldgen::terrain::NO_WATER {
                 continue;
             }
             nodes += 1;
-            if ctx.under[k] && hn[k] >= ctx.level[k] {
+            if ctx.fresh.under[k] && hn[k] >= ctx.fresh.level[k] {
                 dry += 1;
             }
-            if !ctx.under[k] && hn[k] < ctx.level[k] {
+            if !ctx.fresh.under[k] && hn[k] < ctx.fresh.level[k] {
                 held += 1;
-                let d = ctx.level[k] - hn[k];
+                let d = ctx.fresh.level[k] - hn[k];
                 if d > worst.0 {
                     worst = (d, x, y);
                 }

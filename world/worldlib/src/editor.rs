@@ -9,7 +9,7 @@ use worldgen::outposts::NUCLEAR;
 
 use crate::cardrive::{HALF_LENGTH, HALF_WIDTH};
 use crate::character::BODY_RADIUS;
-use crate::chunk::{surf, LIFT_N, WATER_Y};
+use crate::chunk::{surf, LIFT_N};
 use crate::editfile;
 use crate::game::{Game, SEEDS};
 use crate::housechange::Raised;
@@ -200,7 +200,7 @@ fn height(c: &Info, x: f64, y: f64) -> f64 {
         let yi = ((ly * n / 1000.0) as usize).min(LIFT_N - 1);
         h += c.lift[yi * LIFT_N + xi] as f64;
     }
-    h.max(WATER_Y)
+    h.max(surf(&c.wn, lx, ly))
 }
 
 fn at(eye: [f64; 3], dir: [f64; 3], t: f64) -> [f64; 3] {

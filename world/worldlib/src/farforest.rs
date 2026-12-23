@@ -39,7 +39,7 @@ use worldgen::noise::{exp, smooth, soft_min};
 use worldgen::organic::{lot_pad, rpad_distance, town_gates, OGate};
 use worldgen::relief;
 use worldgen::roads::{build_lattice, dir_x, dir_y, floor_div, lot_at, organic_radius, region_of, town_at, Lattice, Lot, Town, TownCache, FOOTPRINT_EXTRA, OMT, OMT_F};
-use worldgen::terrain::{altitude_at, has_hills, hills_raw, pad_distance, rect_distance, spawn_mask, Cache, BANK, FLAT_ROAD, FLAT_WATER, GUARD, HILL_CAP, NODE, REACH, TOUCH_BANK};
+use worldgen::terrain::{Fresh, altitude_at, has_hills, hills_raw, pad_distance, rect_distance, spawn_mask, Cache, BANK, FLAT_ROAD, FLAT_WATER, GUARD, HILL_CAP, NODE, REACH, TOUCH_BANK};
 use worldgen::trees::PINE;
 use worldgen::water::{depth, Field};
 use worldgen::zones::{chunk_biome, forest_chunk, lake_with, lakes_near, spot_biome, zone_factor, zone_for_chunk, Lobes, REGION, ZONE_FOREST, ZONE_LAKE, ZONE_PLAIN};
@@ -379,6 +379,13 @@ fn generated(seed: &Seed, cache: &mut Cache, layer: &Layer, pal: &Pal, tx: i32, 
     }
     if near {
         ground.add_regional(seed, &mut lobes, &forest);
+        if let Some(net) = cache.network(seed) {
+            for cj in 0..TILE_CHUNKS {
+                for ci in 0..TILE_CHUNKS {
+                    ground.fresh.push(Fresh::of(net, tx * TILE_CHUNKS + ci, ty * TILE_CHUNKS + cj));
+                }
+            }
+        }
     }
 
     let site = worldgen::outposts::site(seed, cache, tx, ty);
@@ -429,13 +436,13 @@ fn generated(seed: &Seed, cache: &mut Cache, layer: &Layer, pal: &Pal, tx: i32, 
             // water and the mountain layer's tree line, as scatter.rs: by the chunk's mesh in band 0, by the far map beyond
             if near {
                 let high = seed.relief && (g.h > HIGH_H || g.slope > STEEP);
-                if high || g.h < LOW_H || (seed.island > 0 && g.low < WATER_Y + 20.0) || !ground.water[chunk].is_empty() {
+                if high || g.h < LOW_H || (seed.island > 0 && g.low < WATER_Y + 20.0) || !ground.water[chunk].is_empty() || (ground.fresh.len() > 0 && !ground.fresh[chunk].none) {
                     let cox = ox + ((ii / 5) as f64) * 1000.0;
                     let coy = oy + ((jj / 5) as f64) * 1000.0;
                     let lx = x - cox;
                     let ly = y - coy;
                     let h = ground.mesh_height(seed, chunk, cox, coy, lx, ly);
-                    if too_wet(h) {
+                    if too_wet(h) || (ground.fresh.len() > 0 && !ground.fresh[chunk].none && ground.fresh[chunk].bars(x, y, h)) {
                         continue;
                     }
                     if seed.relief {
@@ -582,6 +589,7 @@ struct TileGround {
     lakes: Vec<Field>,
     water: Vec<Vec<[f64; 4]>>,
     hn: Vec<[f32; 121]>, // empty until a node is asked for
+    fresh: Vec<Fresh>,   // the rolling land's water in each chunk (empty without it)
     regional: Vec<f64>,  // the hills' regional factor at the middles of the tile's chunks and one ring round them (RING across)
     dune: Vec<f64>,      // and 1 where those chunks have dunes (zones::dune_at_chunk)
 }
@@ -598,7 +606,7 @@ fn chunks_of(ox: f64, oy: f64, x0: f64, y0: f64, x1: f64, y1: f64) -> [i32; 4] {
 impl TileGround {
     // `plans`: take the streets and lots of organic towns from their plans (else only their gate stubs, and the town goes in `closed`).
     fn new(seed: &Seed, cache: &mut Cache, air: &Vec<Airfield>, organic: bool, plans: bool, ox: f64, oy: f64) -> TileGround {
-        let mut g = TileGround { ox: ox, oy: oy, roads: Vec::new(), pads: Vec::new(), rpads: Vec::new(), closed: Vec::new(), lakes: Vec::new(), water: Vec::new(), hn: Vec::new(), regional: Vec::new(), dune: Vec::new() };
+        let mut g = TileGround { ox: ox, oy: oy, roads: Vec::new(), pads: Vec::new(), rpads: Vec::new(), closed: Vec::new(), lakes: Vec::new(), water: Vec::new(), hn: Vec::new(), fresh: Vec::new(), regional: Vec::new(), dune: Vec::new() };
         for _k in 0..(TILE_CHUNKS * TILE_CHUNKS) {
             g.roads.push(Vec::new());
             g.pads.push(Vec::new());
@@ -798,7 +806,12 @@ impl TileGround {
         for b in j..(j + 2) {
             for a in i..(i + 2) {
                 if self.hn[chunk][b * 11 + a] == NOT_YET {
-                    let v = self.node_height(seed, chunk, cox + (a as f64) * NODE, coy + (b as f64) * NODE);
+                    let (x, y) = (cox + (a as f64) * NODE, coy + (b as f64) * NODE);
+                    let mut v = self.node_height(seed, chunk, x, y);
+                    if self.fresh.len() > 0 && !self.fresh[chunk].none {
+                        let reach = reach_of(&self.roads[chunk], x, y);
+                        v = self.fresh[chunk].dig(seed, a, b, v, reach);
+                    }
                     self.hn[chunk][b * 11 + a] = v as f32;
                 }
             }

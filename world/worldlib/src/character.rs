@@ -14,7 +14,6 @@ use fang::render::Renderer;
 use fang::skin::{SkinMesh, SoftMesh};
 
 use crate::body;
-use crate::chunk::WATER_Y;
 use crate::obstacle::Obstacle;
 use crate::people;
 use crate::rigdata;
@@ -277,10 +276,11 @@ impl Character {
         let g = world.surface(self.x, self.y);
         let step = world.footing(self.x, self.y) - g;
         self.road += (step - self.road) * 0.3;
-        self.wading = g < WATER_Y - 2.0;
+        let water = world.water(self.x, self.y);
+        self.wading = g < water - 2.0;
         // a floor, stair or doorstep of an open house, from where the feet were (None with walk-in houses off)
         let house = world.house_surface(self.x, self.y, self.z);
-        self.z = (g + self.road).max(WATER_Y - 25.0);
+        self.z = (g + self.road).max(water - 25.0);
         if let Some(h) = house {
             self.z = h;
             self.wading = false;
@@ -658,7 +658,7 @@ impl Boom {
             let sx = px + (cx - px) * f;
             let sy = py + (cy - py) * f;
             let sa = pa + (ca - pa) * f;
-            let g = world.footing(sx, sy).max(WATER_Y);
+            let g = world.footing(sx, sy).max(world.water(sx, sy));
             if sa < g + CLEARANCE {
                 limit = ((i - 1) as f32) / (steps as f32);
                 break;
@@ -692,7 +692,7 @@ impl Boom {
         let x = px + (cx - px) * t;
         let y = py + (cy - py) * t;
         let mut alt = pa + (ca - pa) * t;
-        let g = world.footing(x, y).max(WATER_Y);
+        let g = world.footing(x, y).max(world.water(x, y));
         if alt < g + CLEARANCE {
             alt = g + CLEARANCE;
         }
