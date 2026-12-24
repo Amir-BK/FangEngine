@@ -29,6 +29,8 @@ const lotOf = (kind, x, y, more = Buffer.alloc(0)) => { const b = Buffer.alloc(1
 const house = (x, y) => lotOf(7, x, y);
 function take(x, y, id, want) { const b = Buffer.alloc(9); b.writeBigUInt64LE(BigInt(id)); b[8] = want; return lotOf(8, x, y, b); }
 const move = (from, to) => Buffer.from([9, from, to]);
+const drop = from => Buffer.from([10, from]);
+function pick(id) { const b = Buffer.alloc(5); b[0] = 11; b.writeUInt32LE(id, 1); return b; }
 const keep = (line, secret = SECRET) => Buffer.concat([Buffer.from([5]), text(secret), text(line)]);
 function step(seq) {
   const b = Buffer.alloc(13);
@@ -52,6 +54,7 @@ function read(b) {
   else if (b[0] === 10) { m = { is: 'house', x: b.readDoubleLE(1), y: b.readDoubleLE(9) }; i += 16; m.seed = u32(); m.marks = u16(); i += 10 * m.marks; }
   else if (b[0] === 11) { m = { is: 'mark' }; i += 26; }
   else if (b[0] === 12) { m = { is: 'bag', pockets: [] }; for (let n = u8(); n > 0; n--) m.pockets.push([u8(), u16()]); }
+  else if (b[0] === 13) m = { is: 'lies', id: u32(), item: u8(), count: u16(), x: u32(), y: u32(), z: u32() };
   else throw new Error('unknown message ' + b[0]);
   if (i !== b.length) throw new Error(`message ${b[0]}: ${b.length} bytes, read ${i}`);
   return m;
@@ -192,9 +195,14 @@ for (const [what, first] of [['a name of 25 bytes', hello({ name: 'x'.repeat(25)
   for (const [x, y] of [[here.x + 9000, here.y], [NaN, 0], [Infinity, -Infinity], [1e300, -1e300], [-0, 4e9]]) { c.ws.send(house(x, y)); c.ws.send(take(x, y, 1, 1)); }
   for (const id of [0n, 1n, 1n << 62n, (1n << 63n) + 5n, (1n << 64n) - 1n]) for (const want of [0, 1, 255]) c.ws.send(take(...lots[0], id, want));
   for (const [from, to] of [[0, 1], [3, 3], [9, 10], [255, 0], [0, 255]]) c.ws.send(move(from, to));
-  await wait(1500);
+  await wait(700);
+  // (four wishes wait at most)
+  for (const m of [drop(0), drop(10), drop(255), pick(0)]) c.ws.send(m);
+  await wait(300);
+  for (const m of [pick(1), pick(4294967295), drop(9)]) c.ws.send(m);
+  await wait(500);
   const after = c.got.slice(n).filter(m => m.is !== 'now' && m.is !== 'came' && m.is !== 'left');
-  check(after.length === 0 && !c.closed, `houses far away or nowhere, things that are not there and empty pockets: nothing happens (${after.map(m => m.is)})`);
+  check(after.length === 0 && !c.closed, `houses far away or nowhere, things that are not there, in a house or on the ground, and empty pockets: nothing happens (${after.map(m => m.is)})`);
   c.ws.close();
 }
 

@@ -6,7 +6,9 @@
 //   netwalk URL WORD KEPT [DELAY JITTER]   milliseconds each way, 100 and 40 if not given. PASS / FAIL lines, "ALL PASS" last, exit status 1 on a failure.
 //                                    KEPT: a file for what has to be so still when the server has been started again,
 //   netwalk back URL WORD KEPT       which this looks at
+//   netwalk again URL WORD           on a server with --sooner 540: what comes back when nobody is near, and only then (ground.rs)
 
+mod ground;
 mod loot;
 
 use std::cmp::Reverse;
@@ -745,6 +747,9 @@ fn back(world: World, stamp: u32, url: &str, word: &str, kept: &str) {
         s.until(5.0, |s| s.clients[0].led.shelves.known((n[0], n[1])).is_some());
         check.line(house_of(&s.clients[0], (n[0], n[1])) == house, "and what was taken out of the house is gone from it");
     }
+    let lies = lines.next().unwrap();
+    s.until(5.0, |s| ground::lying_of(&s.clients[0]) == lies);
+    check.line(ground::lying_of(&s.clients[0]) == lies, &format!("what was dropped lies there ({})", if lies.is_empty() { "nothing" } else { lies }));
     let mut same = 0;
     let mut doors = 0;
     for l in lines {
@@ -795,6 +800,9 @@ fn main() {
     let stamp = walker::sign(stamp, walker::rules(&world));
     if args[1] == "back" {
         return back(world, stamp, &args[2], &args[3], &args[4]);
+    }
+    if args[1] == "again" {
+        return ground::again(world, stamp, &args[2], &args[3]);
     }
     let (url, word) = (args[1].clone(), args[2].clone());
     let mut s = Stage3::new(world, number(4, 100.0), number(5, 40.0));
@@ -984,6 +992,9 @@ fn main() {
     // ---- the cupboard
     let inside: Vec<usize> = (0..PLAYERS - 1).filter(|&k| { let p = s.clients[k].place(); s.world.indoors(p[0], p[1], p[2] + 1.0) && s.clients[k].way.len() < 6 && s.clients[k].way.len() > 0 }).collect();
     let lot = loot::cupboard(&mut s, &mut check, &inside);
+    if lot.is_some() {
+        ground::share(&mut s, &mut check, &inside);
+    }
 
     // ---- a line that stands still, one that breaks, one that is gone for long, a player who comes in twice, and two cheats: all at once
     let names: Vec<u16> = s.clients.iter().map(|c| c.session.who).collect();
@@ -1058,6 +1069,8 @@ fn main() {
     if let Some(l) = lot.filter(|_| inside.contains(&2) && inside.contains(&0)) {
         let (one, other) = (s.clients[0].led.shelves.known(l), s.clients[2].led.shelves.known(l));
         check.line(one.is_some() && one == other, "and it has been told again what is gone from the house");
+        let there = ground::lying_of(&s.clients[0]);
+        check.line(!there.is_empty() && there == ground::lying_of(&s.clients[2]), "and what lies on the ground");
     }
     check.line(!s.clients[0].left_heard.contains(&names[2]) && !s.clients[0].left_heard.contains(&names[4]), "and nobody was told that they left");
     println!("     the line that stood still for 1.5 s: {} corrections, {:.1} m at most", s.clients[1].led.corrected, s.clients[1].led.worst * 0.03);
@@ -1088,6 +1101,7 @@ fn main() {
     // (its bag; and the house: its seed and its marks)
     kept.push_str(&format!("{}\n", bag_of(c)));
     kept.push_str(&format!("{}\n", lot.map_or(String::new(), |l| house_of(c, l))));
+    kept.push_str(&format!("{}\n", ground::lying_of(c)));
     for d in s.world.doors.list.iter() {
         kept.push_str(&format!("{} {} {} {}\n", d.lot_x.to_bits(), d.lot_y.to_bits(), d.n, d.open as u8));
     }

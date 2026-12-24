@@ -1,7 +1,7 @@
 #!/bin/bash
 # Checks walking together (world/netplay, worldlib's led.rs and company.rs) against the proved multiplayer server: world/netwalk's eight scripted
-# players, with 100 ms of delay and 40 of unevenness each way: prediction, the others' figures, doors, two in one house and at one cupboard, cheats, broken lines; then the
-# server is started again from what it has saved. 80 seconds.
+# players, with 100 ms of delay and 40 of unevenness each way: prediction, the others' figures, doors, two in one house and at one cupboard, a thing on the ground, cheats, broken lines; then the
+# server is started again from what it has saved. Beside it: houses, doors and things that become as they were. 110 seconds.
 #   bash tools/check-together.sh [DELAY UNEVENNESS]   in milliseconds; after tools/build-server.sh
 #   bash tools/check-together.sh --build              only build/together/netwalk, which tools/check-online.mjs asks for ways
 # Linux; from Git Bash through tools/wsl.sh.
@@ -28,6 +28,18 @@ mv -f "$O/netwalk.new" "$O/netwalk"
 [ "${1:-}" != --build ] || exit 0
 # on a port of its own; it ends by itself after three minutes
 PORT=$((20000 + RANDOM % 20000))
+# beside it, on another one: what comes back when nobody is near, on a server where that takes seconds
+cat > "$T/again.sh" <<END
+build/worldserver --listen 127.0.0.1:$((PORT + 1)) --word sesame --sooner 540 --steps 5400 > "$O/again-server.txt" 2>&1 &
+server=\$!
+for _ in \$(seq 300); do grep -q 'listening on' "$O/again-server.txt" && break; sleep 0.1; done
+timeout 150 "$O/netwalk" again ws://127.0.0.1:$((PORT + 1))/ sesame
+rc=\$?
+kill \$server; wait \$server
+exit \$rc
+END
+bash "$T/again.sh" > "$O/again.txt" 2>&1 &
+again=$!
 start() {
   : > "$O/$1.txt"
   build/worldserver --listen 127.0.0.1:$PORT --word sesame --save "$T/world" --steps 5400 > "$O/$1.txt" 2>&1 &
@@ -45,10 +57,13 @@ for try in 1 2; do
 done
 grep -q '^ALL PASS' "$O/netwalk.txt"
 rc=$?
+wait $again
+cat "$O/again.txt"
+grep -q '^ALL PASS' "$O/again.txt" || rc=1
 kill $server; wait $server
 [ $? = 0 ] && build/worldserver --check "$T/world" && echo "PASS the server ends when it is told to, and its save is whole" || { echo "FAIL the server's end"; tail -3 "$O/server.txt"; rc=1; }
 start server-2
 timeout 60 "$O/netwalk" back ws://127.0.0.1:$PORT/ sesame "$O/kept.txt" | tee "$O/back.txt"
-[ "$(grep -c '^PASS' "$O/back.txt")" = 5 ] || rc=1
+[ "$(grep -c '^PASS' "$O/back.txt")" = 6 ] || rc=1
 if [ $rc = 0 ]; then echo "OK"; else echo "FAILED (see $O/)" >&2; fi
 exit $rc
