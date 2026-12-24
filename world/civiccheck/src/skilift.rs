@@ -12,6 +12,7 @@ use worldgen::skilift::{Skilift, CABIN, HANG, STATION, TRACK};
 use worldgen::terrain::{Cache, Ctx};
 use worldlib::chunk;
 use worldlib::gfx::Pal;
+use worldlib::lodge;
 use worldlib::obstacle::Obstacle;
 use worldlib::skilift;
 use worldlib::town::openable_lots;
@@ -107,6 +108,14 @@ pub fn run(name: &str) -> bool {
     openable_lots(&Ctx::new(&seed, &mut cache, cx, cy), cx, cy, &mut list);
     match list.iter().find(|s| s.civic == LODGE) {
         Some(s) => {
+            // (every place on its floors is in a room, or a wall there has nobody's colour)
+            let plan = lodge::plan(s);
+            for f in plan.floors.iter() {
+                let nobody = (0..144 * 160).filter(|n| f.room_at((n % 144) as f64 * 0.25 + 0.12, (n / 144) as f64 * 0.25 + 0.12, plan.cw, plan.ch) < 0).count();
+                if nobody > 0 {
+                    wrong.push(format!("{} places of a floor of the lodge are in no room", nobody));
+                }
+            }
             if !crate::check(&seed, &mut cache, s, cx, cy) {
                 wrong.push("the lodge is not built as it should be".to_string());
             }

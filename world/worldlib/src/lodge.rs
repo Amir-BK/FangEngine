@@ -93,7 +93,7 @@ pub fn plan(_s: &HouseSpec) -> HousePlan {
     let mut g = empty();
     g.room(HALL, vec![[0.0, 15.0, cw, ch], [13.0, 0.0, 22.0, 15.0]]);
     g.room(ROOM_KITCHEN, vec![[0.0, 0.0, 13.0, 15.0]]);
-    g.room(SKIS, vec![[23.0, 0.0, cw, 15.0]]);
+    g.room(SKIS, vec![[22.0, 0.0, cw, 15.0]]);
     g.wall(true, ROW, 0.0, LEFT);
     g.wall(true, ROW, RIGHT, cw);
     g.wall(false, LEFT, 0.0, ROW);
@@ -119,9 +119,9 @@ pub fn plan(_s: &HouseSpec) -> HousePlan {
     u.room(ROOM_BEDROOM, vec![[0.0, 0.0, 13.0, 14.0]]);
     u.room(ROOM_BEDROOM, vec![[0.0, 14.0, 13.0, 27.0]]);
     u.room(ROOM_BEDROOM, vec![[0.0, 27.0, 13.0, ch]]);
-    u.room(ROOM_BEDROOM, vec![[23.0, 0.0, cw, 14.0]]);
-    u.room(ROOM_BATHROOM, vec![[23.0, 14.0, cw, 21.0]]);
-    u.room(ROOM_BEDROOM, vec![[23.0, 21.0, cw, ch]]);
+    u.room(ROOM_BEDROOM, vec![[22.0, 0.0, cw, 14.0]]);
+    u.room(ROOM_BATHROOM, vec![[22.0, 14.0, cw, 21.0]]);
+    u.room(ROOM_BEDROOM, vec![[22.0, 21.0, cw, ch]]);
     u.wall(false, LEFT, 0.0, ch);
     u.wall(false, RIGHT, 0.0, ch);
     for at in [14.5, 27.5] {
