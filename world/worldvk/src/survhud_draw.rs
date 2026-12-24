@@ -8,6 +8,7 @@ use fangvk::gpu::Gpu;
 use survival::building;
 use survival::bag::{Stack, HOTBAR};
 use survival::item::{self, Kind};
+use survival::needs::End;
 use survival::senses::Mind;
 use survival::weapon;
 use worldlib::doors::DoorAt;
@@ -26,6 +27,8 @@ const FOV_Y: f32 = 60.0; // degrees, fang's camera
 const FOOT: f32 = 46.0;
 // ... and the line of what E or F would do, over that row.
 pub const PROMPT: f32 = 122.0;
+// Food and water below this are shown in a car or an aircraft (where Survival::objective begins to speak of them).
+const LOW_ABOARD: f64 = 40.0;
 
 const CLOSE_BEHIND: f64 = 150.0; // game units
 
@@ -128,11 +131,9 @@ impl SurvHud {
             return;
         }
         if !s.player.on_foot {
-            // in the car and the plane only health and the clock are added, clear of the speed and the dashboards
-            let x = (24.0 * l.u) as i32;
-            if s.needs.health < 99.0 {
-                meter(gpu, &l, x, (24.0 * l.u) as i32, "health", s.needs.health, 30.0);
-            }
+            // in the car and the plane only health (once hurt) and the clock are added, clear of the speed and the dashboards; food and water
+            // too once they run low
+            aboard(gpu, s, &l);
             if !map {
                 clock(gpu, s, &l);
                 crate_line(gpu, game, s, &l);
@@ -880,6 +881,31 @@ fn meter(gpu: &mut Gpu, l: &Layout, x: i32, y: i32, name: &str, value: f64, low:
     gpu.hud_panel(bx, by, ((w as f64) * part) as i32, high, c, a);
 }
 
+// Top left in a car, a boat or an aircraft: health, and what is running out, with the key that helps.
+fn aboard(gpu: &mut Gpu, s: &Survival, l: &Layout) {
+    let x = (24.0 * l.u) as i32;
+    let mut y = (24.0 * l.u) as i32;
+    if s.needs.health < 99.0 {
+        meter(gpu, l, x, y, "health", s.needs.health, 30.0);
+    }
+    let rows = [("food", s.needs.food, Kind::Food), ("water", s.needs.water, Kind::Drink)];
+    for i in 0..rows.len() {
+        let (name, value, kind) = rows[i];
+        if value >= LOW_ABOARD {
+            continue;
+        }
+        y += row_high(l);
+        meter(gpu, l, x, y, name, value, 20.0);
+        if let Some(n) = s.key_of(kind) {
+            let text = format!("key {}", n);
+            gpu.hud_label(x + bars_width(l) + 6 * l.text, y, l.text, WHITE, 0.9, &text);
+        }
+    }
+    if s.needs.bleeding > 0 {
+        gpu.hud_label(x, y + row_high(l), l.text, RED, 1.0, "bleeding");
+    }
+}
+
 fn bars(gpu: &mut Gpu, s: &Survival, l: &Layout) {
     let x = (24.0 * l.u) as i32;
     let y = l.h - (FOOT * l.u) as i32 - 4 * row_high(l);
@@ -994,10 +1020,21 @@ fn armed(gpu: &mut Gpu, s: &Survival, l: &Layout) {
 
 const DEATH_WAIT: f64 = 1.5; // seconds of the fall before the screen says so
 
+fn end_words(end: End) -> &'static str {
+    match end {
+        End::Thirst => "You died of thirst",
+        End::Hunger => "You starved",
+        End::Bleeding => "You bled to death",
+        End::Drowned => "You drowned",
+        End::Killed => "Zombies killed you",
+        End::Alive => "You died",
+    }
+}
+
 fn death(gpu: &mut Gpu, s: &Survival, l: &Layout, best_kills: u32, best_seconds: f64) {
     gpu.hud_panel(0, 0, l.w, l.h, BLACK, 0.55);
     let middle = 0.5 * (l.h as f32);
-    banner(gpu, middle - 40.0 * l.u, 44.0 * l.u, RED, "You died");
+    banner(gpu, middle - 40.0 * l.u, 44.0 * l.u, RED, end_words(s.needs.end));
     let lived = s.seconds as u64;
     let rows = [format!("nights lived   {}", s.night.lived), format!("zombies killed {}", s.kills), format!("time           {}:{}{}", lived / 60, lived % 60 / 10, lived % 10)];
     let wide = gpu.hud_label_width(l.text, &rows[0]).max(gpu.hud_label_width(l.text, &rows[1])).max(gpu.hud_label_width(l.text, &rows[2]));

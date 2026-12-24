@@ -377,14 +377,33 @@ fn solid_obstacle(s: &Solid, g: f64) -> Obstacle {
 
 // ---- all of it ------------------------------------------------------------------------------------------------------------
 
+// Whether anything of an airfield's compound can reach the chunk at (ox, oy): nothing of it is farther than this from the runway or
+// the apron.
+fn compound_reaches(af: &Airfield, ox: f64, oy: f64) -> bool {
+    af.fenced && af.footprint_distance(ox + 500.0, oy + 500.0) <= 1800.0
+}
+
+// The huts of the compound that the chunk at (ox, oy) draws, alone (farbuildings.rs).
+pub(crate) fn add_huts(b: &mut Batch, ctx: &Ctx, af: &Airfield, pal: &Pal, ox: f64, oy: f64, ask: &Ask, open: &mut Vec<HouseWalk>) {
+    if !compound_reaches(af, ox, oy) {
+        return;
+    }
+    let mut specs: Vec<HouseSpec> = Vec::new();
+    huts(&ctx.air, af, &mut specs);
+    for i in 0..specs.len() {
+        if owns(specs[i].lcx, specs[i].lcy, ox, oy) {
+            sites::add_hut(b, ctx, pal, ox, oy, &specs[i], ask, open);
+        }
+    }
+}
+
 // What the compounds of the airfields near the chunk put in it.
 pub fn add(b: &mut Batch, ctx: &Ctx, pal: &Pal, hn: &[f32; 121], lifts: &mut Vec<u8>, obs: &mut Vec<Obstacle>, lamps: &mut Vec<Lamp>, cx: i32, cy: i32, detail: bool, ask: &Ask, open: &mut Vec<HouseWalk>) {
     let ox = (cx as f64) * 1000.0;
     let oy = (cy as f64) * 1000.0;
     for n in 0..ctx.air.len() {
         let af = ctx.air[n];
-        // nothing of it reaches farther than this from the runway or the apron
-        if !af.fenced || af.footprint_distance(ox + 500.0, oy + 500.0) > 1800.0 {
+        if !compound_reaches(&af, ox, oy) {
             continue;
         }
         fence(b, ctx, pal, &af, obs, ox, oy, detail);

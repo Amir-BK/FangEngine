@@ -210,6 +210,8 @@ fn in_air(c: &mut Check, rotor: bool) {
         }
     };
     let what = if rotor { "helicopter" } else { "plane" };
+    let a = play(&mut g, &mut h, &held(PAD_UP));
+    c.line(a.keys == KEY_1, &format!("pad: the cross is the hotbar in the {}", what));
     let mut good = true;
     for n in 0..40 {
         // round the edge, and at half way a quarter of the reach
