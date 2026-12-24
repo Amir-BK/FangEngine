@@ -1206,7 +1206,8 @@ impl FarBaker {
             let w = field_weights(&seed, x, y);
             let c0 = base_colour(&self.means, &w);
             let mut c = relief_colour(c0, h, slope, &self.look, height_scale(&seed));
-            if mount >= 0.0 {
+            if mount >= 0.0 && !self.back.rivers {
+                // (of the island with its own rivers and roads the shader does this, pixel by pixel: far.frag, mountain)
                 c = mountain_banded(c, h, mount, vnoise2(x / 800.0, y / 800.0, 41), 0.5, 0.5, &self.look);
             }
             if seed.island > 0 {

@@ -544,6 +544,13 @@ impl FarView {
         }
     }
 
+    // From where to where, units from the eye, the chunks' ground gives way to this pass's (Gpu::look_join): the far end of the band is always
+    // inside the chunk view's square, whose edge would else be a line across the land. 0, 0: it does not.
+    fn join(&self, game: &Game) -> [f32; 2] {
+        let far = (game.world.radius as f32) * 10.0 - 4.0;
+        if !self.depth || far < 100.0 || env_off("FANG_VK_JOIN") { [0.0, 0.0] } else { [far * 0.62, far] }
+    }
+
     // Right after begin_frame: the far pass, with this frame's camera. Everything in renderer units, relative to the corner of the maps; the
     // camera's place is worked out in f64 from the game units.
     fn draw(&self, gpu: &mut Gpu, camera: &Camera, game: &Game, env: &Environment) {
@@ -591,12 +598,14 @@ impl FarView {
         // the small islands (v[18]..v[29]): the middle, the reach (0: none), then the phases of the shore
         for i in 0..worldgen::island::ISLETS {
             let e = worldgen::island::islet(l.sh, l.island, i);
-            push4(&mut b, (e.x * 0.01) as f32, (e.y * 0.01) as f32, (e.r * 0.01) as f32, 0.0);
+            push4(&mut b, (e.x * 0.01) as f32, (e.y * 0.01) as f32, (e.r * 0.01) as f32, if i == 0 && l.rivers { 1.0 } else { 0.0 });
             push4(&mut b, e.wave[0] as f32, e.wave[1] as f32, e.wave[2] as f32, e.wave[3] as f32);
         }
-        for v in self.ridges.block(l.ox, l.oy, (rad * 10.0) as f32) {
-            push_f32(&mut b, v);
+        let block = self.ridges.block(l.ox, l.oy, (rad * 10.0) as f32);
+        for k in 0..7 {
+            push_f32(&mut b, block[k]);
         }
+        push_f32(&mut b, if gpu.look_on() { self.join(game)[0] } else { 0.0 });
         gpu.draw_far(&b);
     }
 
@@ -973,6 +982,11 @@ impl Scene {
             }
         }
         gpu.look_origin(game.ox * 0.01, game.oy * 0.01);
+        let join = match self.far.as_ref() {
+            Some(fv) => fv.join(game),
+            None => [0.0, 0.0],
+        };
+        gpu.look_join(join[0], join[1]);
         gpu.look_time(game.seconds); // the waves of the richer look's water
         gpu.look_wind(self.weather.wind(game)); // in the plants and the trees
         self.wake.clear();
