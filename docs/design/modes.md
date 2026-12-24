@@ -22,7 +22,8 @@ In hardcore a night is dark and nothing more: nobody comes because it is night. 
 
 - **Launcher:** Game Mode, Survival Arcade or Hardcore Survival. A settings file says `mode=survival` (arcade, as it always meant) or `mode=hardcore`.
 - **Without the launcher:** `FANG_SURVIVAL=1` is arcade, `FANG_HARDCORE=1` beside it hardcore.
-- **A server** comes with the branch `mp-modes`, which waits for loot for many (`mp-loot`): `--mode arcade` or `--mode hardcore` when it is started. The world on a server has no zombies, crates or fights yet (slices 4 and 5 of
+- **A server:** `--mode arcade` or `--mode hardcore` when it is started (`tools\server.cmd --mode hardcore` for one on this machine). It says its number in the `options` of Here and Welcome, bits 1 to 3; the list of servers
+  and the console show it. It is not kept in the save. The world on a server has no zombies, crates or fights yet (slices 4 and 5 of
   [multiplayer.md](multiplayer.md)): until then the choice changes a word on the screen, and those slices must ask the mode what they may do.
 - **Checked** by `survivalcheck hardcore`: a day and a night of both side by side.
 
@@ -33,7 +34,7 @@ says "another mode" and can still join, so a mode whose rules an old game would 
 
 ## Battle royale: a plan, nothing built
 
-Written on 24 December 2026, from what the server could do that day (with the branch `mp-loot`). It is a mode of a server only: 2, `royale`. There is nobody to play it against alone.
+Written on 24 December 2026, from what the server could do that day. It is a mode of a server only: 2, `royale`. There is nobody to play it against alone.
 
 **What a round is.** Players gather, are dropped over a part of the island without anything, find weapons in the houses, and are pressed together by a zone that shrinks. The last one alive wins, and the next round begins,
 round another town and with other loot.

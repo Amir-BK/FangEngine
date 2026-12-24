@@ -68,7 +68,7 @@ pub fn run(c: &mut Check) {
     let s = survival(&g);
     let mut p = s.player;
     let mut w = Wildlife::new();
-    let mut loot = Loot::new();
+    let mut loot = Loot::new(s.seed);
     w.step(&g.world, &p, s.seed, 0.016, false, &mut loot);
     let mut ok = !w.animals.is_empty() && !loot.ground.is_empty();
     for a in w.animals.iter() {

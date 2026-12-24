@@ -1,0 +1,55 @@
+-- Lists in a file, whatever their items are: what is still to be read is the rest of what was written, and how long it gets.
+
+from Prim.Native.Nat use suc, zero
+from std.Path use ap, refl, sym, ◌∙◌
+from RattleGenerated.Prelude use List, Option, Some, ℕ, ⊤, [], length, ◌*◌, ◌+◌, ◌++◌, ◌-◌, ◌<◌, ◌≤◌, ◌≡◌, ◌∷◌
+from Rattle.core.specs.Lemmas.Auto use auto
+from std.List use append-nil, append_assoc
+from native.List use lengths
+from Rattle.areas.specs use all_of, each_bytes
+
+pub each_bytes-append : {A : Type 0} (bytes : A → List ℕ) (xs ys : List A) → each_bytes bytes (xs ++ ys) ≡ each_bytes bytes xs ++ each_bytes bytes ys
+each_bytes-append _ [] _ = refl
+each_bytes-append bytes (x ∷ xs) ys = grind (append_assoc, each_bytes-append bytes xs ys)
+
+-- What a loop has written so far, with one item more.
+pub each_bytes-one-more : {A : Type 0} (bytes : A → List ℕ) (xs : List A) (x : A) → each_bytes bytes (xs ++ [ x ]) ≡ each_bytes bytes xs ++ bytes x
+each_bytes-one-more bytes xs x = each_bytes-append bytes xs [ x ] ∙ ap (λ l. each_bytes bytes xs ++ l) (append-nil (bytes x))
+
+pub all_of-one-more : {A : Type 0} (fits : A → Type 0) (xs : List A) (x : A) → all_of fits xs → fits x → all_of fits (xs ++ [ x ])
+all_of-one-more _ [] _ _ one = (one, tt)
+all_of-one-more fits (y ∷ ys) x all one = (all.0, all_of-one-more fits ys x all.1 one)
+
+pub each_bytes-short : {A : Type 0} (bytes : A → List ℕ) (fits : A → Type 0) (most : ℕ) → ((a : A) → fits a → length (bytes a) ≤ most) →
+  (xs : List A) → all_of fits xs → length (each_bytes bytes xs) ≤ most * length xs
+each_bytes-short _ _ _ _ [] _ = omega
+each_bytes-short bytes fits most one (x ∷ xs) all =
+  let head : length (bytes x) ≤ most = one x all.0 in
+  let tail : length (each_bytes bytes xs) ≤ most * length xs = each_bytes-short bytes fits most one xs all.1 in
+  grind (lengths, head, tail)
+
+-- `all` was written; `out` is read, `r` is left, with `left` items before `rest`.
+abbrev pub Going : {A : Type 0} → (A → List ℕ) → (A → Type 0) → List A → List ℕ → List ℕ → ℕ → List A → Type 0
+Going {A} bytes fits out r rest left all = (v : List A) × (all ≡ out ++ v) × (r ≡ each_bytes bytes v ++ rest) × all_of fits v × (length v ≡ left)
+
+pub on : {A : Type 0} (bytes : A → List ℕ) (fits : A → Type 0) (out : List A) (r new rest : List ℕ) (left : ℕ) (all : List A) (o : A) →
+  ((a : A) (more : List ℕ) → fits a → r ≡ bytes a ++ more → (Some o ≡ Some a) × (new ≡ more)) →
+  0 < left → Going bytes fits out r rest left all → Going bytes fits (out ++ [ o ]) new rest (left - 1) all
+on bytes fits out r new rest left all o reads more ([], is, at, fit, long) = absurd omega
+on bytes fits out r new rest left all o reads more (a ∷ v, is, at, fit, long) =
+  let got : (Some o ≡ Some a) × (new ≡ each_bytes bytes v ++ rest) =
+    reads a (each_bytes bytes v ++ rest) fit.0 (at ∙ append_assoc (bytes a) (each_bytes bytes v) rest) in
+  (v, grind (append_assoc, got.0), got.1, fit.1, omega)
+
+-- There is one more, so reading it did not fail.
+pub more-there : {A : Type 0} (bytes : A → List ℕ) (fits : A → Type 0) (out : List A) (r rest : List ℕ) (left : ℕ) (all : List A) (result : Option A) →
+  ((a : A) (more : List ℕ) → fits a → r ≡ bytes a ++ more → result ≡ Some a) →
+  0 < left → Going bytes fits out r rest left all → (a : A) × (result ≡ Some a)
+more-there bytes fits out r rest left all result reads more ([], is, at, fit, long) = absurd omega
+more-there bytes fits out r rest left all result reads more (a ∷ v, is, at, fit, long) =
+  (a, reads a (each_bytes bytes v ++ rest) fit.0 (at ∙ append_assoc (bytes a) (each_bytes bytes v) rest))
+
+pub ended : {A : Type 0} (bytes : A → List ℕ) (fits : A → Type 0) (out : List A) (r rest : List ℕ) (left : ℕ) (all : List A) →
+  left ≤ 0 → Going bytes fits out r rest left all → (all ≡ out) × (r ≡ rest)
+ended bytes fits out r rest left all none ([], is, at, fit, long) = (is ∙ append-nil out, at)
+ended bytes fits out r rest left all none (a ∷ v, is, at, fit, long) = absurd omega

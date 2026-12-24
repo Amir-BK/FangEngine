@@ -20,6 +20,7 @@ pub mod collide;
 pub mod company; // the other players of a shared world, as a client draws them
 pub mod cyrillic;
 pub mod doors;
+pub mod doorways; // the door in front, and the way through it
 pub mod drivetrain;
 pub mod editfile;
 pub mod editor;
@@ -79,6 +80,7 @@ pub mod survive_doors;
 pub mod survive_fight;
 pub mod survive_foes;
 pub mod survive_held;
+pub mod shelves; // what lies in the houses, for one and for many
 pub mod survive_loot;
 pub mod survive_sights;
 pub mod survive_steady;

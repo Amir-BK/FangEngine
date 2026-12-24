@@ -27,7 +27,8 @@ use worldlib::character::Boom;
 use worldlib::game::{Game, MOUSE_SENS};
 use worldlib::housewalk::{self, HouseWalk, PlanSlot};
 use worldlib::survive::{Action, Aim, EventKind};
-use worldlib::survive_loot::{item_meshes, lay_house, place_vertex, things_in, BodyRef, Thing, NO_KEY};
+use worldlib::shelves::{place_vertex, Thing, NO_KEY};
+use worldlib::survive_loot::{item_meshes, lay_house, things_in, BodyRef};
 use worldlib::town::HouseSpec;
 
 use crate::harness::{frame, input, new_game, report, seen, set_all_doors, survival, survival_mut, Check, DT};
@@ -746,7 +747,7 @@ fn fronts_work(c: &mut Check) {
     quiet(&mut g, 0, 5);
     quiet(&mut g, KEY_F, 1);
     quiet(&mut g, 0, 30);
-    survival_mut(&mut g).loot.houses.clear();
+    survival_mut(&mut g).loot.shelves.houses.clear();
     quiet(&mut g, 0, 300);
     let near = open_specs(&g);
     let (mut houses, mut bare) = (0, 0);

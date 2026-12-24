@@ -36,7 +36,8 @@ use crate::survive_stalk::Stalk;
 use crate::survive_window::Leap;
 use crate::survive_hide::Hide;
 use crate::survive_held::Overlay;
-use crate::survive_doors::{Barring, DoorUse, Slip};
+use crate::doorways::DoorUse;
+use crate::survive_doors::{Barring, Slip};
 use crate::survive_fight::Fight;
 use crate::survive_foes::Foes;
 use crate::survive_loot::Loot;
@@ -190,6 +191,16 @@ pub struct Aim {
     pub eye: [f64; 3],    // the camera
     pub look: [f64; 3],   // unit, the camera's forward
     pub target: [f64; 3], // what the camera's ray first meets (world only, not zombies), else AIM_RANGE along it
+}
+
+impl Aim {
+    // The camera alone, for one who only looks: no figure, and nothing asked of what the ray meets.
+    pub fn from_eye(cam: &Cam) -> Aim {
+        let cp = cos(cam.pitch) as f64;
+        let look = [-(sin(cam.yaw) as f64) * cp, -(cos(cam.yaw) as f64) * cp, sin(cam.pitch) as f64];
+        let eye = [cam.x, cam.y, cam.alt];
+        Aim { chest: eye, dir: look, eye: eye, look: look, target: eye }
+    }
 }
 
 // What a slice's step is given to read. What it may change comes beside it, as arguments: the world, the figure and the camera's boom.
@@ -351,7 +362,7 @@ impl Survival {
             fight: Fight::new(seed ^ 0xf1647),
             sights: Sights::new(),
             steady: Steady::new(),
-            loot: Loot::new(),
+            loot: Loot::new(seed),
             wildlife: crate::wildlife::Wildlife::new(),
             door: None,
             barring: None,
@@ -1083,9 +1094,7 @@ impl Survival {
     }
 
     pub(crate) fn aim(&mut self, world: &World, cam: &Cam, ch: &Character) -> Aim {
-        let cp = cos(cam.pitch) as f64;
-        let look = [-(sin(cam.yaw) as f64) * cp, -(cos(cam.yaw) as f64) * cp, sin(cam.pitch) as f64];
-        let eye = [cam.x, cam.y, cam.alt];
+        let Aim { eye, look, .. } = Aim::from_eye(cam);
         let chest = [ch.x, ch.y, ch.z + CHEST - 10.0 * (ch.crouch as f64)];
         // the ray counts from abreast of the figure: what is between the camera and the figure is not aimed at
         let along = ((chest[0] - eye[0]) * look[0] + (chest[1] - eye[1]) * look[1] + (chest[2] - eye[2]) * look[2]).max(0.0);

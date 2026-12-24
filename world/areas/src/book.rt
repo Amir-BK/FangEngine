@@ -1,0 +1,60 @@
+//! The book of doors: a record for every door that somebody has touched, found by its lot and number.
+
+use crate::save::Door;
+
+ghost { from native.List use get_elem? };
+
+/// The most records a book has: what a save takes.
+pub const DOORS_MOST: usize = 65535;
+
+/// Where the first record of that name is.
+pub fn find(doors: &[Door], lot_x: u64, lot_y: u64, n: u16) -> Option<usize>
+    ensures hit { (i : ℕ) → result ≡ Some i → (i < length doors.now) × specs.First doors.now i lot_x lot_y n }
+    ensures miss { result ≡ None → specs.Absent doors.now lot_x lot_y n }
+{
+    let mut i = 0;
+    while i < doors.len() {
+        let d = &doors[i];
+        if d.lot_x == lot_x && d.lot_y == lot_y && d.n == n {
+            return Some(i);
+        }
+        i += 1;
+    }
+    None
+}
+
+/// Replaces the record of that name, or adds one. False, and nothing changed, if it would be the 65536th.
+pub fn put(doors: &mut Vec<Door>, d: Door) -> bool
+    ensures found { result ≡ true → (i : ℕ) × specs.First doors.new i d.lot_x d.lot_y d.n × (get_elem? doors.new i ≡ Some d) }
+    ensures kept { (j : ℕ) (e : types.save-Door) → get_elem? doors.old j ≡ Some e → (specs.Named e d.lot_x d.lot_y d.n → ⊥) → get_elem? doors.new j ≡ Some e }
+    ensures grown { length doors.new ≤ length doors.old + 1 }
+    ensures room { length doors.old ≤ 65535 → length doors.new ≤ 65535 }
+    ensures full { result ≡ false → (doors.new ≡ doors.old) × (65535 ≤ length doors.old) × specs.Absent doors.old d.lot_x d.lot_y d.n }
+{
+    match find(doors, d.lot_x, d.lot_y, d.n) {
+        Some(i) => {
+            doors[i] = d;
+            true
+        }
+        None => {
+            if doors.len() >= DOORS_MOST {
+                return false;
+            }
+            doors.push(d);
+            true
+        }
+    }
+}
+
+/// Appends the records whose area is within `reach` of this one, both ways, in the order of the book.
+pub fn near(doors: &[Door], area_x: u16, area_y: u16, reach: u16, out: &mut Vec<Door>)
+    ensures { out.new ≡ out.old ++ specs.within area_x area_y reach doors.now }
+{
+    let (x, y, r) = (area_x as u32, area_y as u32, reach as u32);
+    for d in doors {
+        let (dx, dy) = (d.area_x as u32, d.area_y as u32);
+        if x <= dx + r && dx <= x + r && y <= dy + r && dy <= y + r {
+            out.push(*d);
+        }
+    }
+}

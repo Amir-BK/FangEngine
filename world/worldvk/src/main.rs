@@ -93,6 +93,7 @@ mod housemesh; // the real buildings beyond the chunks, out to FANG_VK_HOUSE_KM
 mod landmarks; // the sites' towers, walls and the memorial, beyond the chunks
 mod settings;
 mod online; // a world shared with others
+mod onlinebag; // and what one has there
 mod menu;
 
 const BEAM_FROM: f32 = 2.2; // a hundred game units each: a shot's beam is not drawn nearer to the camera than this
@@ -2662,6 +2663,10 @@ fn open_session(
                     window_esc = true;
                     step.shut_window = true;
                 }
+            } else if let Some(l) = game.led.as_mut().filter(|l| l.bag_open) {
+                l.bag_open = false;
+                window_esc = true;
+                step.shut_window = true;
             }
         }
         window_esc = window_esc && escape;
@@ -2875,6 +2880,7 @@ fn open_session(
             seen = screen.map.for_game(&input);
             if let Some(o) = scene.online.as_mut() {
                 o.hear(&mut game, &mut settings.online, save_path.as_deref(), input.dt);
+                seen = o.input(&mut game, &seen, step.width, step.height);
             }
             game.update(&seen);
             if let Some(o) = scene.online.as_mut() {
