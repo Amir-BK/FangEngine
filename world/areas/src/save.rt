@@ -715,6 +715,7 @@ pub fn read_all(bytes: &[u8]) -> Option<Kept>
 /// Why `read_all` gives nothing, in the numbers of `why`; 0 if it gives what the file holds.
 pub fn why_all(bytes: &[u8]) -> u8
     ensures read { (k : types.save-Kept) → specs.kept_fits k → bytes.now ≡ specs.all_bytes k → result ≡ 0 }
+    ensures before { (k : types.save-Kept) → specs.save_fits k.save → specs.OfFirst bytes.now k → result ≡ 0 }
     ensures given {
         result ≡ 0 → (k : types.save-Kept) × specs.kept_fits k × ((bytes.now ≡ specs.all_bytes k) ⊎ specs.OfFirst bytes.now k)
     }
