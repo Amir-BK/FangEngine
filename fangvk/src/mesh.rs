@@ -4,7 +4,7 @@
 // own three vertices that all carry the face normal and the face colour (no sharing, no index buffer); the lighting itself
 // is done per fragment in the shader.
 
-use fang::batch::Batch;
+use fang::batch::{Batch, GRAIN_NONE};
 use fang::color::Color;
 use fang::math::{Mat4, Vec3};
 use fang::skin::{SkinMesh, SoftMesh};
@@ -14,7 +14,7 @@ use fang::skin::{SkinMesh, SoftMesh};
 pub struct Vertex {
     pub pos: [f32; 3],
     pub normal: [i8; 4], // x, y, z as signed normalized bytes, and the material (fang::batch MAT_ constants; only the richer look reads it)
-    pub color: [u8; 4],  // r, g, b, a
+    pub color: [u8; 4],  // r, g, b, a (a batch's triangles: the grain of a level one, fang::batch; 255 is none)
 }
 
 pub const VERTEX_BYTES: usize = 20;
@@ -31,13 +31,14 @@ impl Vertex {
     }
 }
 
-// Vertex i of a batch in a triangle with normal n, colour c and material m: a vertex with a colour and a normal of its own keeps those.
-fn batch_vertex(b: &Batch, i: usize, n: Vec3, c: Color, m: u8) -> Vertex {
+// Vertex i of a batch in a triangle with normal n, colour c, material m and grain g: a vertex with a colour and a normal of its own keeps those.
+fn batch_vertex(b: &Batch, i: usize, n: Vec3, c: Color, m: u8, g: u8) -> Vertex {
     let mut v = Vertex::new(b.positions[i], n, c);
     if i < b.smooth_normals.len() && i < b.smooth_colors.len() {
         v = Vertex::new(b.positions[i], b.smooth_normals[i], b.smooth_colors[i]);
     }
     v.normal[3] = m as i8;
+    v.color[3] = g;
     v
 }
 
@@ -59,9 +60,10 @@ pub fn push_batch(b: &Batch, out: &mut Vec<Vertex>) {
         let n = b.normals[t];
         let c = b.colors[t];
         let m = if t < b.mats.len() { b.mats[t] } else { 0 };
-        out.push(batch_vertex(b, ia, n, c, m));
-        out.push(batch_vertex(b, ib, n, c, m));
-        out.push(batch_vertex(b, ic, n, c, m));
+        let g = if t < b.grains.len() { b.grains[t] } else { GRAIN_NONE };
+        out.push(batch_vertex(b, ia, n, c, m, g));
+        out.push(batch_vertex(b, ib, n, c, m, g));
+        out.push(batch_vertex(b, ic, n, c, m, g));
     }
 }
 

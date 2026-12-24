@@ -20,6 +20,7 @@ use crate::gfx::Pal;
 use crate::housewalk::{self, HouseWalk, PlanSlot, DOOR_H, GROUND_UP};
 use crate::interior;
 use crate::nightlights;
+use crate::paving::Paving;
 use crate::obstacle::{Obstacle, KIND_BOX, RIDGE_NONE, RIDGE_U, RIDGE_V};
 use crate::shapes::{pt, quad_pts, tri_pts};
 use crate::sites;
@@ -436,6 +437,9 @@ fn house_corners(s: &HouseSpec, cxs: &mut [f64; 4], cys: &mut [f64; 4]) {
 
 // The height of the roof ridge above the top of the walls (a pitched roof rises to a ridge; a flat one is a slab 6 units up).
 fn roof_rise(s: &HouseSpec) -> f64 {
+    if crate::lodge::is(s.civic) {
+        return crate::lodge::rise(s);
+    }
     (if s.ridge_lat { s.d } else { s.w }) * 0.32
 }
 
@@ -504,7 +508,7 @@ pub(crate) fn house_obstacle(s: &HouseSpec) -> Obstacle {
 // What the walls of a house are made of, from its own look numbers (a brick house has the warm wall colours' tint in the pattern).
 pub fn wall_material(s: &HouseSpec) -> u8 {
     if s.civic != 0 {
-        return if s.civic == worldgen::civic::POWER { MAT_BRICK } else if s.civic == worldgen::outposts::WATCH || s.civic == worldgen::civic::BARN { MAT_SIDING } else { MAT_PLASTER };
+        return if s.civic == worldgen::civic::POWER { MAT_BRICK } else if s.civic == worldgen::outposts::WATCH || s.civic == worldgen::civic::BARN || crate::lodge::is(s.civic) { MAT_SIDING } else { MAT_PLASTER };
     }
     let k = (s.wi * 5 + s.ri * 3 + (s.storeys as usize)) % 7;
     if k < 3 {
@@ -654,7 +658,7 @@ pub(crate) fn roof_on(b: &mut Batch, fr: &Frame, pal: &Pal, s: &HouseSpec, wall_
                 quad_pts(b, at(0.0, u, top + rh - 4.0), at(v, u, low - 4.0), at(v, u, low + thick), at(0.0, u, top + rh + thick), mid, trim);
             }
         }
-        if (s.wi + s.storeys as usize) % 3 != 0 && !crate::barn::is(s.civic) {
+        if (s.wi + s.storeys as usize) % 3 != 0 && !crate::barn::is(s.civic) && !crate::lodge::is(s.civic) {
             // a chimney near one end of the ridge, a little down the slope
             let cu = (len - 18.0) * 0.55 * (if s.ri % 2 == 0 { 1.0 } else { -1.0 });
             let cv = span * 0.22;
@@ -799,6 +803,7 @@ fn add_open_house(b: &mut Batch, ctx: &Ctx, pal: &Pal, ox: f64, oy: f64, s: &Hou
     let mut walk = HouseWalk::new(ctx, s, &slot.plan, floor_y, pal.rich, doors);
     walk.add_pieces(&slot.pieces);
     crate::barn::fit(&mut walk);
+    crate::lodge::fit(&mut walk);
     if pal.rich {
         light_doors(&mut walk, &slot.plan);
     }
@@ -809,6 +814,9 @@ fn add_open_house(b: &mut Batch, ctx: &Ctx, pal: &Pal, ox: f64, oy: f64, s: &Hou
     draw_pieces(b, pal, &walk, &slot.pieces, ox, oy);
     if crate::barn::is(s.civic) {
         crate::barn::inside(b, &fr, pal, &walk, doors.worked);
+    }
+    if crate::lodge::is(s.civic) {
+        crate::lodge::inside(b, &fr, pal, s);
     }
     if pal.rich {
         nightlights::mark_rooms(b, before, &walk, &slot.plan, ox, oy); // the rooms with somebody at home
@@ -1090,6 +1098,7 @@ pub fn add_buildings(b: &mut Batch, ctx: &Ctx, pal: &Pal, obs: &mut Vec<Obstacle
         crate::civic::rooftop_collision(&spec, obs);
         crate::premises::forecourt_collision(&spec, obs);
         crate::flats::collision(&spec, obs);
+        crate::lodge::collision(&spec, obs);
         let mut o = house_obstacle(&spec);
         o.own_cx = (px / 1000.0).floor() as i32;
         o.own_cy = (py / 1000.0).floor() as i32;
@@ -1300,8 +1309,19 @@ fn worn(paint: u8, under: u8) -> u8 {
 
 // The streets, joints, centre dashes and gate stubs of the organic towns near a chunk. Layers: the kerb band (the street widened by
 // 25 each side) at lift 3, the asphalt at lift 5, the dashes at lift 7; everything of a layer has one colour and one lift, so where
-// pieces overlap (bends, junctions) the overlap is in one plane in one colour and shows nothing.
+// pieces overlap (bends, junctions) the overlap is in one plane in one colour and shows nothing. In the richer look every road's surface
+// is its own, so there the shapes are gathered first and each spot is laid once (paving.rs).
 pub fn add_organic_roads(b: &mut Batch, ctx: &Ctx, pal: &Pal, hn: &[f32; 121], lifts: &mut Vec<u8>, cx: i32, cy: i32, detail: bool) {
+    let mut pv = Paving::new();
+    if pal.rich {
+        organic_surfaces(b, &mut pv, ctx, pal, hn, lifts, cx, cy, detail);
+    }
+    pv.gathered();
+    organic_surfaces(b, &mut pv, ctx, pal, hn, lifts, cx, cy, detail);
+    gate_stubs(b, ctx, pal, hn, lifts, cx, cy, detail);
+}
+
+fn organic_surfaces(b: &mut Batch, pv: &mut Paving, ctx: &Ctx, pal: &Pal, hn: &[f32; 121], lifts: &mut Vec<u8>, cx: i32, cy: i32, detail: bool) {
     let x_lo = (cx as f64) * 1000.0;
     let y_lo = (cy as f64) * 1000.0;
     let x_hi = x_lo + 1000.0;
@@ -1315,7 +1335,7 @@ pub fn add_organic_roads(b: &mut Batch, ctx: &Ctx, pal: &Pal, hn: &[f32; 121], l
             continue;
         }
         if pal.rich {
-            street::organic_piece(b, ctx, pal, hn, lifts, x_lo, y_lo, k, &junctions, detail);
+            street::organic_piece(b, pv, ctx, pal, hn, lifts, x_lo, y_lo, k, &junctions, detail);
         } else {
             if detail && p.road <= PAVED {
                 b.mat = if p.road == STREET { MAT_CONCRETE } else { MAT_DIRT };
@@ -1324,7 +1344,7 @@ pub fn add_organic_roads(b: &mut Batch, ctx: &Ctx, pal: &Pal, hn: &[f32; 121], l
             b.mat = if p.road <= PAVED { MAT_ASPHALT } else { MAT_DIRT };
             road_poly(b, hn, lifts, &strip(p.x1, p.y1, p.x2, p.y2, p.hw, x_lo, y_lo), lift_of(p.road), street::surface_colour(pal, p.road), true);
         }
-        if detail && p.d1 > p.d0 {
+        if detail && !pv.gathering && p.d1 > p.d0 {
             let dx = p.x2 - p.x1;
             let dy = p.y2 - p.y1;
             let l = (dx * dx + dy * dy).sqrt();
@@ -1409,14 +1429,21 @@ pub fn add_organic_roads(b: &mut Batch, ctx: &Ctx, pal: &Pal, hn: &[f32; 121], l
                 }
             }
             if pal.rich {
-                street::organic_node(b, ctx, pal, hn, lifts, x_lo, y_lo, k, &poly, layer);
+                street::organic_node(b, pv, ctx, pal, hn, lifts, x_lo, y_lo, k, &poly, layer);
                 continue;
             }
             b.mat = if layer == 0 && n.road == STREET { MAT_CONCRETE } else if layer == 1 && n.road <= PAVED { MAT_ASPHALT } else { MAT_DIRT };
             road_poly(b, hn, lifts, &poly, lift, col, true);
         }
     }
-    // gate stubs: the lattice road carried on from its last cell to where it meets the town (grid style: asphalt, kerbs, dashes)
+}
+
+// Gate stubs: the lattice road carried on from its last cell to where it meets the town (grid style: asphalt, kerbs, dashes).
+fn gate_stubs(b: &mut Batch, ctx: &Ctx, pal: &Pal, hn: &[f32; 121], lifts: &mut Vec<u8>, cx: i32, cy: i32, detail: bool) {
+    let x_lo = (cx as f64) * 1000.0;
+    let y_lo = (cy as f64) * 1000.0;
+    let x_hi = x_lo + 1000.0;
+    let y_hi = y_lo + 1000.0;
     let o = OMT as f64;
     for k in 0..ctx.ostubs.len() {
         let g = ctx.ostubs[k];
@@ -1433,13 +1460,18 @@ pub fn add_organic_roads(b: &mut Batch, ctx: &Ctx, pal: &Pal, hn: &[f32; 121], l
         let dy = (g.gy - ey) / len;
         let steps = ((len / STEP).ceil() as i32).max(1);
         let mut run = street::Run::new(ex, ey, dx, dy, CURB_IN);
-        if open_node(ctx, g.kx, g.ky) {
+        // (it begins where the junction square of its last cell ends, as the lattice roads do)
+        let from = if open_node(ctx, g.kx, g.ky) { HALF } else { 0.0 };
+        if from > 0.0 {
             run.f0 = HALF;
         }
         run.f1 = len;
         for st in 0..steps {
-            let t0 = (st as f64) * STEP;
-            let t1 = (t0 + STEP).min(len);
+            let t0 = ((st as f64) * STEP).max(from);
+            let t1 = (((st + 1) as f64) * STEP).min(len);
+            if t1 - t0 < 0.01 {
+                continue;
+            }
             let at = street::start(b);
             b.mat = if pal.rich { MAT_STREET } else { MAT_ASPHALT };
             road_quad(b, hn, lifts, x_lo, y_lo, ex, ey, dx, dy, t0, t1, -CURB_IN, CURB_IN, LIFT_ASPHALT, pal.asphalt);

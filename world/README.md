@@ -38,6 +38,7 @@ that uses a crate from here belongs here too, not in `examples/`.
 | `carcheck` `walkcheck` | driving; walking through houses |
 | `manycheck` | a world that keeps chunks for several eyes (a server) against the one for one eye |
 | `housecheck` `furnishcheck` | house plans; furniture |
+| `planecheck` | no two faces that look different share a plane: furniture, rooms, roads |
 | `towncheck` `streetcheck` `civiccheck` | what stands in towns; streets; public buildings |
 | `namecheck` | the names of towns and their signs, the same from both compilers |
 | `plantcheck` `treecheck` `farhousecheck` | plants; distant trees and houses (boxes, and with `meshes` the buildings' own meshes) against the real ones |
