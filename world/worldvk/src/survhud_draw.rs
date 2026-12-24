@@ -5,7 +5,6 @@
 use fang::color::Color;
 use fang::math::{cos, sin, tan, PI};
 use fangvk::gpu::Gpu;
-use survival::breaking;
 use survival::building;
 use survival::bag::{Stack, HOTBAR};
 use survival::item::{self, Kind};
@@ -241,7 +240,7 @@ impl SurvHud {
         if s.breaking.told > 0.0 && s.door_told <= 0.0 && !s.dead {
             // what the player is breaking
             let y = base - (108.0 * l.u) as i32;
-            let mut told = breaking::name(s.breaking.what).to_string();
+            let mut told = s.breaking.named.to_string();
             told.push_str(if s.breaking.hard { ": too hard for this" } else if s.breaking.left <= 0.0 { ": broken" } else { "" });
             word(gpu, &l, l.w / 2, y - 10 * l.text, &told, if s.breaking.hard { GREY } else { WHITE }, 1.0);
             if !s.breaking.hard {

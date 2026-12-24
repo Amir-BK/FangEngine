@@ -12,6 +12,7 @@ pub mod bridge;
 pub mod carbody;
 pub mod blocks;
 pub mod breakwall;
+pub mod wreck; // broken furniture and doors
 pub mod cardrive;
 pub mod carmodel;
 pub mod cars;

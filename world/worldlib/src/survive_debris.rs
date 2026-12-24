@@ -80,6 +80,7 @@ impl Debris {
             let stone = match stuff {
                 breaking::PARTITION | breaking::RENDER => 1,
                 breaking::BRICK => 2,
+                breaking::POTTERY => 1,
                 _ => 0,
             };
             // (half of what comes off a tree is twigs)

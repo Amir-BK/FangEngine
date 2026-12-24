@@ -384,6 +384,7 @@ pub struct PlanSlot {
     pub room: usize,
     pub spec: HouseSpec,
     pub stamp: u32,         // World::edits_stamp of the edits applied to the pieces, NOT_APPLIED while some have had none
+    pub(crate) lost: Vec<Piece>, // the pieces the player broke (wreck.rs), and what stood on them
     seed: u32,              // the house's
 }
 
@@ -391,7 +392,7 @@ pub(crate) const NOT_APPLIED: u32 = u32::MAX;
 
 impl PlanSlot {
     pub fn new(seed: &Seed, s: &HouseSpec, cx: i32, cy: i32) -> PlanSlot {
-        PlanSlot { x: s.lcx, y: s.lcy, cx: cx, cy: cy, plan: make_plan(seed, s), pieces: Vec::new(), floor: 0, room: 0, spec: *s, stamp: NOT_APPLIED, seed: house_seed(seed, s) }
+        PlanSlot { x: s.lcx, y: s.lcy, cx: cx, cy: cy, plan: make_plan(seed, s), pieces: Vec::new(), floor: 0, room: 0, spec: *s, stamp: NOT_APPLIED, lost: Vec::new(), seed: house_seed(seed, s) }
     }
 
     pub fn ready(&self) -> bool {

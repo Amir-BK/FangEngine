@@ -17,7 +17,13 @@ pub const SIDING: u8 = 8; // the outer walls, by what they are made of
 pub const RENDER: u8 = 9;
 pub const BRICK: u8 = 10;
 pub const PLATE: u8 = 11; // sheet metal, which only the player builds with (building.rs)
-pub const STUFFS: usize = 12;
+pub const JOINERY: u8 = 12; // furniture of wood
+pub const CLOTH: u8 = 13; // a sofa, an armchair
+pub const APPLIANCE: u8 = 14; // a fridge, a stove
+pub const POTTERY: u8 = 15; // a bath, a basin
+pub const TRINKET: u8 = 16; // lamps, pictures, plants, a television
+pub const DOOR: u8 = 17;
+pub const STUFFS: usize = 18;
 
 pub const KNOCK: f64 = 300.0; // how far a blow on something is heard, as one on a door,
 pub const CRASH: f64 = 480.0; // and how far when it gives way
@@ -33,6 +39,8 @@ pub fn name(stuff: u8) -> &'static str {
         WINDOW => "the window",
         BRICK => "the brick wall",
         PLATE => "the metal",
+        JOINERY | CLOTH | APPLIANCE | POTTERY | TRINKET => "the furniture",
+        DOOR => "the door",
         _ => "the wall",
     }
 }
@@ -41,10 +49,10 @@ pub fn name(stuff: u8) -> &'static str {
 // fists get through a hedge or a fence at most, and in time through a wall between rooms.
 pub fn blows(w: u8, stuff: u8) -> f64 {
     let row: [f64; STUFFS] = match w {
-        weapon::BAT => [3.0, 4.0, 5.0, 24.0, 12.0, 12.0, 1.0, 6.0, 10.0, 10.0, 20.0, 16.0],
-        weapon::HATCHET => [2.0, 2.0, 4.0, 8.0, 14.0, 6.0, 1.0, 4.0, 5.0, 8.0, 16.0, 18.0],
-        weapon::KNIFE => [2.0, 12.0, 0.0, 0.0, 0.0, 0.0, 1.0, 16.0, 0.0, 0.0, 0.0, 0.0],
-        weapon::FISTS => [6.0, 10.0, 0.0, 0.0, 0.0, 0.0, 2.0, 20.0, 0.0, 0.0, 0.0, 0.0],
+        weapon::BAT => [3.0, 4.0, 5.0, 24.0, 12.0, 12.0, 1.0, 6.0, 10.0, 10.0, 20.0, 16.0, 5.0, 6.0, 10.0, 3.0, 1.0, 8.0],
+        weapon::HATCHET => [2.0, 2.0, 4.0, 8.0, 14.0, 6.0, 1.0, 4.0, 5.0, 8.0, 16.0, 18.0, 4.0, 4.0, 12.0, 4.0, 1.0, 5.0],
+        weapon::KNIFE => [2.0, 12.0, 0.0, 0.0, 0.0, 0.0, 1.0, 16.0, 0.0, 0.0, 0.0, 0.0, 14.0, 8.0, 0.0, 0.0, 1.0, 24.0],
+        weapon::FISTS => [6.0, 10.0, 0.0, 0.0, 0.0, 0.0, 2.0, 20.0, 0.0, 0.0, 0.0, 0.0, 14.0, 0.0, 0.0, 0.0, 2.0, 24.0],
         _ => [0.0; STUFFS],
     };
     row[stuff as usize % STUFFS]
@@ -80,7 +88,7 @@ pub fn tree_size(radius: f64) -> f64 {
 
 // Does it ring when it is struck?
 pub fn is_metal(stuff: u8) -> bool {
-    stuff == LAMP || stuff == POST || stuff == PLATE
+    stuff == LAMP || stuff == POST || stuff == PLATE || stuff == APPLIANCE
 }
 
 // What can be picked up where it stood: up to two kinds of thing, and how many (0: none).
@@ -94,6 +102,10 @@ pub fn remains(stuff: u8, size: f64) -> [(ItemId, u16); 2] {
         SHED => [(item::WOOD, 4), (item::NAILS, 6)],
         PARTITION => [(item::WOOD, 1), none],
         SIDING | RENDER => [(item::WOOD, 1), (item::NAILS, 2)],
+        JOINERY => [(item::WOOD, if size < 1.0 { 1 } else { 2 }), if size < 1.0 { none } else { (item::NAILS, 2) }],
+        CLOTH => [(item::CLOTH, 2), (item::WOOD, 1)],
+        APPLIANCE => [(item::SCRAP, 3), none],
+        DOOR => [(item::WOOD, 2), (item::NAILS, 2)],
         _ => [none, none],
     }
 }

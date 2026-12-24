@@ -508,7 +508,7 @@ impl Game {
                         _ => continue,
                     };
                     for p in self.world.plans[at].pieces.iter() {
-                        if p.kind != worldgen::furnish::WARDROBE || p.floor >= h.storeys {
+                        if p.kind != worldgen::furnish::WARDROBE || p.state == worldgen::furnish::REMOVED || p.floor >= h.storeys {
                             continue;
                         }
                         let f = worldgen::furnish::front_of(p.turn);

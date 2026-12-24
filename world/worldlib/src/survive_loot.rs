@@ -17,7 +17,7 @@ use survival::item;
 use survival::loot::{self, Rolled};
 use survival::weapon;
 use worldgen::furnish::front_of;
-use worldgen::furnish::{Piece, NO_ROOM, PLACED, REMOVED, TABLE_LAMP};
+use worldgen::furnish::{stands_on, Piece, NO_ROOM, PLACED, REMOVED, TABLE_LAMP};
 use worldgen::houseplan::{HousePlan, ROOM_HALL};
 
 use crate::furniture::{self, Place};
@@ -1466,6 +1466,37 @@ impl Survival {
             self.foes.noise(px, py, pz, loot::NOISE_RADIUS * quiet);
         }
         self.event(EventKind::Opened, t.x, t.y, t.z, if open { 1.0 } else { 0.0 });
+    }
+
+    // What lay on or in piece `n` of the house at `spec`, and on what stands on it, falls to the floor (at height `floor`) where the piece
+    // was: it is broken.
+    pub fn spill(&mut self, spec: &HouseSpec, pieces: &Vec<Piece>, n: usize, floor: f64) {
+        let (hx, hy) = house_key(spec);
+        let h = match self.loot.houses.iter().position(|h| h.hx == hx && h.hy == hy) {
+            Some(h) => h,
+            None => return,
+        };
+        let mut keys: Vec<u32> = Vec::new();
+        keys.push(piece_key(n, &pieces[n]));
+        for k in 0..pieces.len() {
+            if pieces[k].state != REMOVED && stands_on(&pieces[k], &pieces[n]) {
+                keys.push(piece_key(k, &pieces[k]));
+            }
+        }
+        let mut i = 0;
+        while i < self.loot.houses[h].things.len() {
+            let t = self.loot.houses[h].things[i];
+            if !keys.contains(&t.piece) {
+                i += 1;
+                continue;
+            }
+            self.loot.houses[h].things.remove(i);
+            match self.loot.gone.iter().position(|g| g.hx == hx && g.hy == hy && g.id == t.id) {
+                Some(k) => self.loot.gone[k].count += t.stack.count,
+                None => self.loot.gone.push(Gone { hx: hx, hy: hy, id: t.id, count: t.stack.count }),
+            }
+            self.loot.ground.push(Ground { x: t.x, y: t.y, z: floor, stack: t.stack });
+        }
     }
 
     // One thing of a house into the bag (as much as goes).

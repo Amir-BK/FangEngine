@@ -291,6 +291,7 @@ impl World {
     fn apply_to_plan(&mut self, i: usize) {
         if self.plans[i].stamp != self.edits_stamp {
             self.plans[i].apply(&self.cache.edits, self.edits_stamp);
+            self.plans[i].wreck(&self.doors.wrecks);
         }
     }
 
@@ -388,6 +389,15 @@ impl World {
             let (x, y) = (self.doors.list[k].lot_x, self.doors.list[k].lot_y);
             if change.renamed(self, x, y) {
                 self.doors.list.remove(k);
+            } else {
+                k += 1;
+            }
+        }
+        let mut k = 0;
+        while k < self.doors.wrecks.len() {
+            let (x, y) = (self.doors.wrecks[k].lot_x, self.doors.wrecks[k].lot_y);
+            if change.renamed(self, x, y) {
+                self.doors.wrecks.remove(k);
             } else {
                 k += 1;
             }

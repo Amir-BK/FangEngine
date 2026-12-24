@@ -4,7 +4,7 @@
 
 use fang::math::{atan2, cos, sin};
 use survival::senses::Mind;
-use worldgen::furnish::{front_of, WARDROBE};
+use worldgen::furnish::{front_of, REMOVED, WARDROBE};
 
 use crate::character::Character;
 use crate::housewalk;
@@ -77,7 +77,7 @@ impl Survival {
                         _ => continue,
                     };
                     for p in world.plans[at].pieces.iter() {
-                        if p.kind != WARDROBE || p.floor >= h.storeys || (h.floor_z(p.floor) - pz).abs() > 30.0 {
+                        if p.kind != WARDROBE || p.state == REMOVED || p.floor >= h.storeys || (h.floor_z(p.floor) - pz).abs() > 30.0 {
                             continue;
                         }
                         let (x, y) = housewalk::to_world(&h.spec, h.a0 + p.x, h.f0 + p.y);

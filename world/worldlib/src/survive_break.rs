@@ -6,13 +6,16 @@ use fang::math::{cos, sin};
 use survival::bag::Stack;
 use survival::breaking;
 use survival::building;
+use survival::door;
 use survival::weapon;
 
 use crate::breakwall::WallHit;
+use crate::doors::DoorAt;
 use crate::housewalk::to_world;
 use crate::obstacle::Obstacle;
 use crate::survive::{Aim, EventKind, Survival, CHEST};
 use crate::world::World;
+use crate::wreck::{made_of, PieceHit};
 
 const ARM: f64 = 0.8; // of a weapon's reach at a zombie, which has a body to be reached at
 const STEEP: f64 = 1.4; // no blow goes up or down more than this for each unit ahead
@@ -36,13 +39,14 @@ pub struct Breaking {
     pub left: f64, // of what was struck last, 1 to 0,
     pub told: f64, // for how many seconds the screen still says so,
     pub what: u8,  // what it is made of (survival::breaking),
+    pub named: &'static str, // what it is called,
     pub hard: bool, // and whether this weapon does it no harm
     pub broken: u32, // things and pieces of wall broken in this life
 }
 
 impl Breaking {
     pub fn new() -> Breaking {
-        Breaking { struck: Vec::new(), left: 1.0, told: 0.0, what: breaking::PLANKS, hard: false, broken: 0 }
+        Breaking { struck: Vec::new(), left: 1.0, told: 0.0, what: breaking::PLANKS, named: "", hard: false, broken: 0 }
     }
 }
 
@@ -110,7 +114,27 @@ impl Survival {
                 return true;
             }
         }
-        // a shut door, a car or a rock before it takes the blow
+        // a door, or a piece of furniture
+        let door = world.door_met(a, b);
+        let piece = world.furniture_met(a, b);
+        let td = door.map(|m| m.0).unwrap_or(2.0);
+        let tp = piece.map(|m| m.t).unwrap_or(2.0);
+        let t = td.min(tp);
+        if t <= 1.0 && t <= tw.min(tt) && stop > t - 0.08 {
+            if posts {
+                return false;
+            }
+            let at = [a[0] + fx * reach * t, a[1] + fy * reach * t, a[2] + slope * reach * t];
+            if tp <= td {
+                if let Some(m) = piece {
+                    return self.hit_piece(world, &m, w, at, (fx, fy));
+                }
+            } else if let Some((_t, d)) = door {
+                self.hit_door(world, d, w, at, (fx, fy));
+            }
+            return true;
+        }
+        // a car or a rock before it takes the blow
         if tw.min(tt) > 1.0 || stop < tw.min(tt) - 0.08 {
             return false;
         }
@@ -151,8 +175,69 @@ impl Survival {
         }
     }
 
+    // The player's blow on a door. The bars hold it as they do against zombies.
+    fn hit_door(&mut self, world: &mut World, d: DoorAt, w: u8, at: [f64; 3], way: (f64, f64)) {
+        self.fight.mark(at, false);
+        let part = breaking::blow(w, breaking::DOOR, 1.0);
+        let (x, y, z) = world.door_place(d);
+        self.event(EventKind::DoorHit, x, y, z, 1.0);
+        self.loud(door::THUD);
+        if part <= 0.0 || !world.door_breaks(d) {
+            self.tell(breaking::DOOR, 1.0, true);
+            return;
+        }
+        let whole = world.doors.full + if world.door_barred(d) { door::BARS } else { 0.0 };
+        let broken = world.hack_door(d, part);
+        self.tell(breaking::DOOR, (world.door_hp(d) / whole).max(0.0).min(1.0), false);
+        if !broken {
+            self.debris.burst(at, way, 2, 4.0, breaking::DOOR);
+            return;
+        }
+        self.debris.burst([x, y, z + 32.0], way, 9, 16.0, breaking::DOOR);
+        self.breaking.broken += 1;
+        self.event(EventKind::DoorBroken, x, y, z, 0.0);
+        self.loud(breaking::CRASH);
+        self.leave(world, breaking::DOOR, 1.0, x - way.0 * 24.0, y - way.1 * 24.0, z);
+    }
+
+    // The player's blow on a piece of furniture. False if it is one that nothing happens to.
+    fn hit_piece(&mut self, world: &mut World, m: &PieceHit, w: u8, at: [f64; 3], way: (f64, f64)) -> bool {
+        let (named, stuff, size) = match made_of(m.piece.kind) {
+            Some(q) => q,
+            None => return false,
+        };
+        self.fight.mark(at, false);
+        self.event(EventKind::Chop, at[0], at[1], at[2], stuff as f64);
+        self.loud(breaking::KNOCK);
+        let part = breaking::blow(w, stuff, size);
+        if part <= 0.0 {
+            self.tell(stuff, 1.0, true);
+            self.breaking.named = named;
+            return true;
+        }
+        let left = world.hurt_piece(m, part);
+        self.tell(stuff, left, false);
+        self.breaking.named = named;
+        if left > 0.0 {
+            self.debris.burst(at, way, 2, 4.0, stuff);
+            return true;
+        }
+        let (spec, floor, x, y) = {
+            let h = &world.slots[m.slot].open[m.house];
+            let (x, y) = to_world(&h.spec, h.a0 + m.piece.x, h.f0 + m.piece.y);
+            (h.spec, h.floor_z(m.piece.floor), x, y)
+        };
+        self.debris.burst([x, y, floor + m.piece.base + (m.piece.height * 0.6).min(40.0)], way, 8, m.piece.hx.max(m.piece.hy), stuff);
+        self.spill(&spec, &world.plans[m.plan].pieces, m.n, floor);
+        self.gone(stuff, 1.0, [x, y, floor]);
+        self.leave(world, stuff, size, x, y, floor);
+        self.foes.forget_ways();
+        true
+    }
+
     pub(crate) fn tell(&mut self, stuff: u8, left: f64, hard: bool) {
         self.breaking.what = stuff;
+        self.breaking.named = breaking::name(stuff);
         self.breaking.left = left;
         self.breaking.told = TOLD;
         self.breaking.hard = hard;

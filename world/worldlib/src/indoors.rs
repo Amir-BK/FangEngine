@@ -230,7 +230,7 @@ pub fn line_of(slot: &PlanSlot, e: &Edits, n: usize) -> Option<u32> {
         return None;
     }
     for i in 0..e.pieces_placed.len() {
-        if slot.placed_piece(&e.pieces_placed[i]).is_some() {
+        if slot.placed_piece(&e.pieces_placed[i]).map(|p| !slot.is_lost(&p)).unwrap_or(false) {
             if at == n {
                 return Some(e.pieces_placed[i].line);
             }
