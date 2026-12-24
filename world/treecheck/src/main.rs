@@ -356,7 +356,7 @@ fn main() {
             println!("{} [{}]", line, counts(&far_why).trim());
             if world.pal.forest {
                 println!("    leafy beyond the chunks: of {} trees {} differ and {} are missing (within 1.5 km), {} differ (to 2.5 km); ground at most {:.1} units off", leafy[0], leafy[1], leafy[2], leafy[3], off);
-                println!("    unlike their stand-in {}; pine, oak, spruce, birch, alder, aspen: in a wood {:?}, in the open {:?}", unlike, &kinds[..6], &open[..6]);
+                println!("    unlike their stand-in {}; pine, oak, spruce, birch, alder, aspen, timber: in a wood {:?}, in the open {:?}", unlike, &kinds[..7], &open[..7]);
             }
         }
     }
