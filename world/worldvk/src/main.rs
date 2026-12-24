@@ -93,6 +93,7 @@ mod survhud_icons;
 mod frames;
 mod birds;
 mod trees;
+mod housemesh; // the real buildings beyond the chunks, out to FANG_VK_HOUSE_KM
 mod landmarks; // the sites' towers, walls and the memorial, beyond the chunks
 mod settings;
 mod menu;
@@ -676,6 +677,7 @@ struct Scene {
     plants: Option<plants::PlantField>, // ground cover and leaf sprays (the richer look), made at the first frame
     groves: Option<groves::Groves>,     // the branching trees (with the richer look, unless FANG_VK_FOREST=0), made at the first frame
     landmarks: landmarks::Landmarks,
+    house_meshes: housemesh::HouseMeshes,
     tree_edge: trees::Edge,             // ... and how far they go before the stand-ins take over
     day: daylight::Daylight,            // the time of day (the richer look)
     weather: weather::Weather,          // what the weather looks like
@@ -755,6 +757,7 @@ impl Scene {
             plants: None,
             groves: None,
             landmarks: landmarks::Landmarks::new(),
+            house_meshes: housemesh::HouseMeshes::new(),
             tree_edge: trees::Edge::new(),
             day: daylight::Daylight::new(look_on),
             weather: weather::Weather::new(),
@@ -934,6 +937,7 @@ impl Scene {
                     self.houses = Some(trees::TreeField::new(gpu, game, 1));
                 }
                 if let (Some(hf), Some(fv)) = (self.houses.as_mut(), self.far.as_ref()) {
+                    self.house_meshes.update(gpu, game, hf, &fv.baker.front, self.tree_fill, &mut may_make);
                     hf.update(gpu, game, &fv.baker.front, None, self.tree_fill, &mut may_make);
                     self.landmarks.update(gpu, game, hf, &fv.baker.front, self.tree_fill);
                 }
@@ -1040,6 +1044,7 @@ impl Scene {
             hf.draw(gpu, game);
             let ring = hf.ring_number(game);
             self.landmarks.draw(gpu, game, ring);
+            self.house_meshes.draw(gpu, game, ring);
         }
         if let Some(rf) = self.roads.as_mut() {
             rf.draw(gpu, game);
@@ -1701,6 +1706,7 @@ fn run_offscreen(width: i32, height: i32) {
     }
     if let Some(hf) = scene.houses.as_ref() {
         hf.report();
+        scene.house_meshes.report();
     }
     if let Some(rf) = scene.roads.as_ref() {
         rf.report();
@@ -3121,6 +3127,7 @@ fn open_session(
     }
     if let Some(hf) = scene.houses.as_ref() {
         hf.report();
+        scene.house_meshes.report();
     }
     if let Some(rf) = scene.roads.as_ref() {
         rf.report();

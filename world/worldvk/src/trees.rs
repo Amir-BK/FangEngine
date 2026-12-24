@@ -126,6 +126,7 @@ pub struct TreeField {
     pub radius: f64, // game units
     roads_radius: f64, // game units: kind 2 builds the ordinary roads of the tiles within this, the airfields only beyond
     pub sites: Vec<Site>, // kind 1: the outposts of the live tiles (landmarks.rs draws what stands in their yards)
+    pub meshed: Meshed,   // kind 1: the chunks whose real buildings stand beyond the view (housemesh.rs): their boxes are left out
     pub clear_air: bool, // kind 0: leave the spots near an airfield's surfaces free, as the chunks do (on; a tile waits for its airfields)
     reach: i32,      // tiles from the camera's tile that the array has to hold each way
     w: i32,          // the array's width in tiles
@@ -318,6 +319,7 @@ impl TreeField {
             radius: radius,
             roads_radius: rkm * 1000.0 / 0.03,
             sites: Vec::new(),
+            meshed: Meshed::new(),
             clear_air: true,
             reach: reach,
             w: w,
@@ -403,6 +405,22 @@ impl TreeField {
                 self.sites.swap_remove(k);
             } else {
                 k += 1;
+            }
+        }
+    }
+
+    // Kind 1: the chunks that draw the real things of the stand-ins of the live tiles within `reach` of (px, py), appended to `out` (a
+    // chunk can be listed more than once).
+    pub fn building_chunks(&self, px: f64, py: f64, reach: f64, out: &mut Vec<(i32, i32)>) {
+        for s in 0..self.tiles.len() {
+            let t = self.tiles[s];
+            let x = ((t.tx as f64) + 0.5) * TILE_GU - px;
+            let y = ((t.ty as f64) + 0.5) * TILE_GU - py;
+            if !t.live || (x * x + y * y).sqrt() > reach + TILE_GU {
+                continue;
+            }
+            for r in self.owners[s].iter() {
+                out.push((t.tx * TILE_CHUNKS + r[0] as i32 - 1, t.ty * TILE_CHUNKS + r[2] as i32 - 1));
             }
         }
     }
@@ -571,10 +589,10 @@ impl TreeField {
         if self.kind != 0 {
             for s in 0..self.tiles.len() {
                 let t = self.tiles[s];
-                if !t.live {
+                if !t.live || t.count == 0 {
                     continue;
                 }
-                let drawn = drawn_chunks(game, t.tx, t.ty);
+                let drawn = drawn_chunks(game, &self.meshed, t.tx, t.ty);
                 if drawn != t.drawn {
                     self.place(gpu, s, drawn);
                 }
@@ -738,7 +756,7 @@ impl TreeField {
             }
             self.kept[slot] = self.scratch.clone();
             self.owners[slot] = reaches;
-            let drawn = drawn_chunks(game, tx, ty);
+            let drawn = drawn_chunks(game, &self.meshed, tx, ty);
             self.place(gpu, slot, drawn);
         } else if !self.scratch.is_empty() {
             // into the block's frame: x and z across GROUP_GU from the block's corner (about half a game unit a step)
@@ -1007,21 +1025,69 @@ fn strip_reach(t: &TreeInst) -> Reach {
     [place(x - ex), place(x + ex), place(y - ey), place(y + ey)]
 }
 
-// Which chunks of tile (tx, ty) and the ring round it are in this frame's draw list: the loaded ones of the view's square, as main.rs
-// draws them.
-fn drawn_chunks(game: &Game, tx: i32, ty: i32) -> Drawn {
+// The chunks whose real buildings are drawn beyond the view (housemesh.rs keeps it; empty for the other kinds and with that off): a
+// square of `w` x `w` slots that wraps, round the camera's chunk.
+pub struct Meshed {
+    w: i32,
+    at: Vec<Option<(i32, i32)>>,
+    mid: (i32, i32),
+    n: usize,
+}
+
+impl Meshed {
+    fn new() -> Meshed {
+        Meshed { w: 0, at: Vec::new(), mid: (0, 0), n: 0 }
+    }
+
+    // Slots for chunks up to w / 2 from the camera's, which is (cx, cy) now.
+    pub fn make_room(&mut self, w: i32, cx: i32, cy: i32) {
+        if self.w != w {
+            self.w = w;
+            self.at = vec![None; (w * w) as usize];
+            self.n = 0;
+        }
+        self.mid = (cx, cy);
+    }
+
+    pub fn set(&mut self, cx: i32, cy: i32, on: bool) {
+        let k = (cy.rem_euclid(self.w) * self.w + cx.rem_euclid(self.w)) as usize;
+        if self.at[k] == Some((cx, cy)) {
+            self.n -= 1;
+            self.at[k] = None;
+        }
+        if on {
+            self.n += 1;
+            self.at[k] = Some((cx, cy));
+        }
+    }
+
+    fn has(&self, cx: i32, cy: i32) -> bool {
+        self.n > 0 && self.at[(cy.rem_euclid(self.w) * self.w + cx.rem_euclid(self.w)) as usize] == Some((cx, cy))
+    }
+
+    // Can it have any of the `side` x `side` chunks from (x0, y0)?
+    fn near(&self, x0: i32, y0: i32, side: i32) -> bool {
+        let half = self.w / 2 + 1;
+        self.n > 0 && x0 <= self.mid.0 + half && x0 + side > self.mid.0 - half && y0 <= self.mid.1 + half && y0 + side > self.mid.1 - half
+    }
+}
+
+// Which chunks of tile (tx, ty) and the ring round it have their real things on screen: those in this frame's draw list (the loaded ones
+// of the view's square, as main.rs draws them) and those of `meshed`.
+fn drawn_chunks(game: &Game, meshed: &Meshed, tx: i32, ty: i32) -> Drawn {
     let rad = game.world.radius;
     let x0 = tx * TILE_CHUNKS - 1;
     let y0 = ty * TILE_CHUNKS - 1;
     let mut bits: Drawn = [0, 0];
-    if x0 > game.ccx + rad || x0 + SIDE <= game.ccx - rad || y0 > game.ccy + rad || y0 + SIDE <= game.ccy - rad {
+    let outside = x0 > game.ccx + rad || x0 + SIDE <= game.ccx - rad || y0 > game.ccy + rad || y0 + SIDE <= game.ccy - rad;
+    if outside && !meshed.near(x0, y0, SIDE) {
         return bits;
     }
     for j in 0..SIDE {
         for i in 0..SIDE {
             let cx = x0 + i;
             let cy = y0 + j;
-            if chunk_drawn(game, cx, cy) {
+            if chunk_drawn(game, cx, cy) || meshed.has(cx, cy) {
                 let k = (j * SIDE + i) as usize;
                 bits[k / 64] |= 1u64 << (k % 64);
             }
