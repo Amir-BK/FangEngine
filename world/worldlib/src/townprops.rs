@@ -1821,10 +1821,18 @@ fn draw_wire(b: &mut Batch, pal: &Pal, ctx: &Ctx, hn: &[f32; 121], l: &Local, p:
 // `far`: in a chunk drawn from afar, where a field's rows have the crop's colour (the plants are not drawn there).
 fn draw_strip(b: &mut Batch, pal: &Pal, hn: &[f32; 121], l: &Local, p: &Prop, far: bool) {
     let half = p.len * 0.5;
-    let w = p.wid * 0.5;
+    // The narrow parts of a yard beside a chunk's edge (`area`) reach over their neighbours and past a cut end: every part is clipped
+    // to its chunk, which would otherwise leave teeth of grass along a slanting edge. One colour at one height, so no overlap shows.
+    let narrow = p.kind == PROP_YARD && p.wid < 12.5;
+    let w = if narrow { p.wid * 1.5 } else { p.wid * 0.5 };
+    let past = |end: f64| {
+        let (x, y) = (l.x + l.ux * end, l.y + l.uy * end);
+        if narrow && (x < 0.5 || x > 999.5 || y < 0.5 || y > 999.5) { w } else { 0.0 }
+    };
+    let (back, ahead) = (past(-half), past(half));
     let mut poly: Vec<(f64, f64)> = Vec::new();
     for k in 0..4 {
-        let a = if k == 0 || k == 3 { -half } else { half };
+        let a = if k == 0 || k == 3 { -half - back } else { half + ahead };
         let c = if k < 2 { -w } else { w };
         poly.push((l.x + l.ux * a - l.uy * c, l.y + l.uy * a + l.ux * c));
     }

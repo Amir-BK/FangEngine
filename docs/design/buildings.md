@@ -162,8 +162,8 @@ says where barns stand. The farmhouse is the house along the road that stood the
   door there.
 
 Where it differs from the plan above and from what was asked: 83 farmhouses in 100 are picked for a barn rather than two in three, since about one in
-five of those has no room. Behind a few barns (34 of 695) the ground beyond the pad's bank still rises more than 9 in 20, as behind farmhouses (40 of
-those beside them). The barn's pad is not centred on it: it reaches over the field, for none of it to lie under the farmhouse. `roadcheck`'s
+five of those has no room. Behind a few barns (34 of 695) the ground beyond the pad's bank still rises more than 9 in 20, about as often as behind
+a farmhouse. The barn's pad is not centred on it: it reaches over the field, for none of it to lie under the farmhouse. `roadcheck`'s
 "houses along the roads" now counts barns too.
 
 Checks: `civiccheck` (42 lot sizes; on six seeds' islands every barn level, dry, off roads, water and lots, the ground under its farmhouse unchanged, the
