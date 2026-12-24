@@ -38,7 +38,7 @@ zombies, kill them, live through one night's pack, then die and start again. And
 | Key | Does | Key | Does |
 |---|---|---|---|
 | WASD, mouse | move, look | left button | attack or fire |
-| Shift | sprint (uses stamina) | right button | aim |
+| Shift | sprint (uses stamina) | right button | held: aim; tapped: down the sights ([aiming.md](aiming.md)) |
 | C | sneak on / off | R | reload |
 | E | use: pick up, open, search a body, door | 1 to 9 | the hotbar |
 | F | get in or out of a car or the plane | wheel | next, previous weapon |
@@ -465,3 +465,5 @@ None of this is ZombieGame's, and none of it changes a row of the tables that th
 
 **How it was measured.** Four personas (sonnet agents: one wants action, one is casual, one plays survival games, one horror) played each version for two parts of about 100 s, saw only pictures and the names of what is heard, and gave marks. The same version gets
 marks that differ by about 1, so only large differences mean something. `tools/survival-balance.sh` plays whole nights by itself and says how many are lived through.
+
+**Aiming down the sights, a scope that works and bullets that fly since 25 December 2026** ([aiming.md](aiming.md)): what is said above about a shot (one ray, on the frame of the click, exactly where the cross-hair is) holds without advanced ballistics, which is how Arcade starts.

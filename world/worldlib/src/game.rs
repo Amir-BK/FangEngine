@@ -30,11 +30,12 @@
 //   FANG_AUTOPILOT=takeoff|circuit (both binaries) boards, taxis, takes off and flies by itself; FANG_FLIGHT_CAM=chase|cockpit|flyby.
 //   FANG_TRAFFIC=n (both binaries; off by default) puts n other aeroplanes in the sky (traffic.rs).
 
+use fang::camera::Camera;
 use fang::color::Color;
 use fang::font;
 use fang::frame::Framebuffer;
 use fang::host::{Input, BUTTON_LEFT, BUTTON_RIGHT};
-use fang::math::{atan2, cos, sin, Quat, Vec3};
+use fang::math::{atan2, cos, sin, tan, Quat, Vec3};
 use flightlib::model::CameraKind;
 use survival::mode::{self, Mode};
 use worldgen::airfield::Airfield;
@@ -56,6 +57,7 @@ use crate::onslaught::{self, Onslaught};
 use crate::skies::Skies;
 use crate::survive::{Gait, Survival};
 use crate::survive_rounds;
+use crate::survive_sights;
 use crate::traffic::{PlayerAt, Traffic, TrafficView};
 use crate::world::{self, World};
 
@@ -150,6 +152,7 @@ pub struct Game {
     pub mode: Mode, // how survival is played: set it before enable_survival; every life has it
     pub ballistics: Option<bool>, // whether its rounds fly, whatever the mode says (set_ballistics)
     pub survival: Option<Survival>, // the survival game (survive.rs); present with FANG_SURVIVAL=1 (enable_survival)
+    pub sights_on: bool, // a tap of the right button looks down the gun's sights (survive_sights.rs; FANG_SIGHTS)
     pub led: Option<Led>, // a server decides where the figure is (shared.rs); present in a world shared with others (enable_shared)
     pub flight: Option<Flight>, // the aeroplane (flight.rs); present when the world has airfields
     pub newcomers: bool,        // the first life is spared a little (the game itself; checks have it off)
@@ -219,6 +222,7 @@ impl Game {
             mode: mode::ARCADE,
             ballistics: None,
             survival: None,
+            sights_on: false,
             led: None,
             flight: flight,
             cars: None,
@@ -1033,6 +1037,22 @@ impl Game {
         }
     }
 
+    // The camera's field of view, radians: Camera::new()'s own but down a gun's sights.
+    pub fn fov(&self) -> f32 {
+        match &self.survival {
+            Some(s) => s.sights.fov(self.boom.sights),
+            None => Camera::new().fov_y,
+        }
+    }
+
+    // How much slower the view turns for being narrower (1 but down sights).
+    fn zoomed(&self) -> f32 {
+        if self.boom.sights <= 0.0 {
+            return 1.0;
+        }
+        tan(self.fov() * 0.5) / tan(Camera::new().fov_y * 0.5)
+    }
+
     // The figure is drawn unless it is in the plane or a car, or the camera is in it (indoors, or flying freely where it was left).
     pub fn character_visible(&self) -> bool {
         if self.aboard() || self.driving() || !self.placed() {
@@ -1396,7 +1416,8 @@ impl Game {
             };
             // Freelook: not while survival aims or strikes. Its shots follow the camera (survive.rs, `aim`), so the camera is
             // back behind the figure at once then.
-            let armed = self.survival.is_some() && input.buttons & (BUTTON_LEFT | BUTTON_RIGHT) != 0;
+            let sighted = self.survival.as_ref().map(|s| s.sights.up).unwrap_or(false);
+            let armed = self.survival.is_some() && (input.buttons & (BUTTON_LEFT | BUTTON_RIGHT) != 0 || sighted);
             if armed {
                 self.boom.free_yaw = 0.0;
                 self.boom.free_tilt = 0.0;
@@ -1404,7 +1425,8 @@ impl Game {
             let free = input.alt() && !armed;
             // the mouse turns and tilts the camera first, so that this frame's run direction follows it (dx right = turn right)
             if (mouse_dx != 0 || mouse_dy != 0) && gait.look {
-                let (dyaw, dtilt) = (-(mouse_dx as f32) * self.mouse_sens, (mouse_dy as f32) * self.mouse_sens);
+                let sens = self.mouse_sens * self.zoomed();
+                let (dyaw, dtilt) = (-(mouse_dx as f32) * sens, (mouse_dy as f32) * sens);
                 if free {
                     self.boom.free_look(dyaw, dtilt);
                 } else {
@@ -1494,6 +1516,8 @@ impl Game {
             self.ch.float(&self.world, self.seconds, dt);
             self.ch.settle(&self.world, dt); // feet to the ground (motion.rs; only when the figure is lively)
             speed_now = self.ch.speed;
+            self.boom.raise = gait.sights;
+            let turn = turn * self.zoomed();
             let v = self.boom.update(&self.world, &self.ch, turn, gait.inspect, dt, self.snap, &mut self.obs_scratch);
             self.cam.x = v.x;
             self.cam.y = v.y;
@@ -1512,7 +1536,7 @@ impl Game {
             }
             if let Some(s) = self.survival.as_mut() {
                 let (dx, dy, dz) = (self.cam.x - self.ch.x, self.cam.y - self.ch.y, self.cam.alt - self.ch.z - CHEST);
-                s.fight.unseen = s.player.indoors && dx * dx + dy * dy + dz * dz < SQUEEZED * SQUEEZED;
+                s.fight.unseen = self.boom.sights < survive_sights::SWAP && s.player.indoors && dx * dx + dy * dy + dz * dz < SQUEEZED * SQUEEZED;
             }
             ground = self.ch.z;
         } else {
@@ -1744,6 +1768,8 @@ impl Game {
         }
         // in survival its step goes here instead: there is no onslaught
         if let Some(s) = self.survival.as_mut() {
+            s.sights.allowed = self.sights_on;
+            s.sights.blocked = self.pointer.console; // the console or the map is open
             s.step(input, &mut self.world, self.cars.as_ref(), self.boats.as_ref(), self.flight.as_ref(), &self.onslaught, &mut self.ch, &mut self.boom, &self.cam);
             // a car that has run into zombies is that much slower (the step only reads the cars)
             if let Some(c) = self.cars.as_mut() {

@@ -10,7 +10,7 @@ One set of rules, one island, and a small table that says what a mode has: `worl
 | `rewards`: a kill gives stamina, kills in a row a second wind, rounds or a crate; the screen says "Killed" | yes | no |
 | `mercy`: softer bites in the first minute and when nearly dead; a bandage and a fire bottle at the start; a pistol, a bat and an evening start after a death | yes | no: every life begins at 08:00 with a bat, food and water on the ground ahead |
 | `guides`: the screen points to the nearest door, car, crate and crowd | yes | no |
-| `ballistics`: bullets take time, drop, lose speed and drift ([aiming.md](aiming.md)); the setting "Ballistics" can say otherwise | no | yes |
+| `ballistics`: bullets take time, drop, lose speed and drift ([aiming.md](aiming.md)); the setting "Advanced Ballistics" can say otherwise | no | yes |
 | `fast`: walkers 98 plus or minus 22 units a second, ferals 172, 14 in a hundred are ferals | yes | no: ZombieGame's own, 75 plus or minus 10, 145 and 8 in a hundred |
 
 **The same in both:** the zombies that live in towns and houses, what they see and hear, their cries, the two on duty in a police station; loot; doors, bars, windows, wardrobes, fire bottles, notes, sirens; dark nights and the narrow

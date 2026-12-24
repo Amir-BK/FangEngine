@@ -858,6 +858,7 @@ impl Scene {
         gpu.cloud_anchor(game.ox * 0.01, game.oy * 0.01, self.cloud_time);
         self.camera.position = game.cam_pos;
         self.camera.orientation = game.cam_orient;
+        self.camera.fov_y = game.fov();
         self.t_prepare = 0;
         self.t_pose = 0;
         self.t_fill = 0;
@@ -884,11 +885,13 @@ impl Scene {
             let (wx, wy) = (game.ch.x - cx, game.ch.y - cy);
             let far = (wx * wx + wy * wy).sqrt().max(1.0);
             let lens = LENS.min(far * 0.42).max(24.0);
+            // (down the sights the camera is at the eye, and there is no way from it to the player to keep clear)
+            let at_eye = game.boom.sights >= worldlib::survive_sights::SWAP;
             self.figs.retain(|f| {
                 let (dx, dy, dz) = (f.x - cx, f.y - cy, f.z + 36.0 - cz);
                 let along = (dx * wx + dy * wy) / far;
                 let aside = (dx * wy - dy * wx).abs() / far;
-                f.doll > 0 || ((dx * dx + dy * dy).sqrt() > lens || dz.abs() > 50.0) && (along < 0.0 || along > far * 0.42 || aside > 34.0 || dz.abs() > 50.0)
+                at_eye || f.doll > 0 || ((dx * dx + dy * dy).sqrt() > lens || dz.abs() > 50.0) && (along < 0.0 || along > far * 0.42 || aside > 34.0 || dz.abs() > 50.0)
             });
             game.onslaught.set_own(s.own_poses()); // the richer look: the near zombies' own bones
             game.onslaught.prepare_figures(&self.figs, s.dolls(), s.tracers(), game.ox, game.oy, &cull, game.reach - 2.0);
@@ -1436,6 +1439,7 @@ fn new_game(host_streams: bool, settings: Option<&settings::Settings>) -> Game {
             None => std::env::var("FANG_BALLISTICS").ok().and_then(|v| settings::parse_bool(&v)),
         };
         game.newcomers = true;
+        game.sights_on = settings::full("FANG_SIGHTS", false);
         game.enable_survival();
         if let Some(s) = game.survival.as_mut() {
             let env_time = std::env::var("FANG_TIME").ok();

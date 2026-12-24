@@ -69,7 +69,7 @@ falls with the share of that speed left to the power 1.3, never under 0.35. The 
 
 ## The join
 
-- `Survival.ballistics: bool`. `FANG_BALLISTICS=0|1` wins, then the setting `ballistics=mode|on|off` (menu row "Ballistics"), then the mode.
+- `Survival.ballistics: bool`. `FANG_BALLISTICS=0|1` wins, then the setting `ballistics=mode|on|off` (menu row "Advanced Ballistics", on the page Audio & HUD), then the mode.
 - `pellet()` branches: off, the old way. On, `shoot` puts rounds into `Fight.rounds`, each stepped once a step from the step it is fired in: walls (`sight_blocked`), ground, zombies. A round draws the
   tracer of its last step. Out of a car window as well.
 - Wind comes from `Skies` as `senses` does: full strength is 18 m/s.
@@ -78,4 +78,32 @@ falls with the share of that speed left to the power 1.3, never under 0.35. The 
 
 ## As built
 
-(to be filled in)
+The view (ballistics and the join are not part of this). Where it differs from the plan above:
+
+- `Sights` holds more than the three fields: the switch `allowed`, `blocked` (console or map open), the eye and the look, the field of view it opens to and the
+  colours of the hands. `Boom` has `raise`, `sights` and the turn still owed.
+- The camera is not turned at once when the sights go up, which would be a jump: the turn that keeps the middle on its point is paid out over the way in. Over
+  the 0.18 s the camera still moves up to about 20 units a frame, the way being some 140 units long. The same is done again when the view comes back from a reload.
+- The point under the cross-hair is found more finely than `Aim::target` gives it on the ground (bisection), or the sights would look past a near one.
+- The view changes (gun before the eye, field of view, figure gone) half way in. In it, near zombies are not dropped for being behind the figure, and the look
+  shader's thinning of what stands before the player is off.
+- Looking up reaches 60 degrees and down 80. The tilt goes back within the boom's limits on the way out.
+- The mouse, and the arrow keys' turning, are slower by the ratio of the tangents.
+- The scope's black is a ring of triangles that both renderers draw, out to six half-heights; its soft edge and reticle are HUD panels, so the software
+  renderer, which has no survival HUD, shows the ring without them.
+- The multiplayer walk has no weapons and no sights.
+
+The join (`survive_rounds.rs`: rounds in the world; `survive_steady.rs`: what it asks of the shooter):
+
+- Rounds are stepped at the end of the step they were fired in, after the zombies have moved. Each looks for walls and the ground along its way of that step, then for the first zombie before
+  them. One that is pressed against the shooter gets a round at once, as without ballistics: the round starts abreast of the figure and would pass it.
+- Without ballistics nothing of it runs: the old ray, no more random numbers than before, nothing in the fingerprint.
+- Aimed over the shoulder, standing, a shot was exact, so the sights would have been the worse way to aim. With ballistics it strays by 0.010 there (8 units at 25 m), which the cross-hair
+  shows; down the sights only the wander, the load and a burst's bloom count.
+- The view itself wanders (`Boom::sway`), so that a shot always goes where the sights are: at 50 m 3.8 units to each side standing, half that crouched, 12 walking, 0.5 with the breath held, up to
+  2.2 times as much without stamina, 1.4 times with a pistol or submachine gun.
+- The breath costs 7 stamina a second, lasts 4 s, and needs as long to come back. When it runs out the key has to be let go first.
+- A shot throws the view up by the gun's `climb` (0.008 for a round of the submachine gun, 0.055 for the shotgun); a third of that stays.
+- Out of a car window the sights count as set to the distance of whoever is aimed at: nobody can hold over while driving.
+- The keys of aiming are shown the first three times one aims: over the shoulder that a tap looks down the sights, there what else can be done.
+- Not there: rounds that go through things or off them, a fuller sound for the scope, a zero for the pad (its sprint button holds the breath).

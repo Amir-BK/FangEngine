@@ -181,6 +181,8 @@ fn sent(g: &mut Game, w: u8, zero: u8, yaw: f32, frames: u32) -> ([f64; 3], f64)
     survival_mut(g).fight.zero[w as usize] = zero;
     g.boom.yaw = yaw;
     g.boom.tilt = -0.2;
+    g.boom.kick = [0.0; 2]; // (what is left of the shot before)
+    g.boom.back = [0.0; 2];
     wait(g, 45, 0, BUTTON_RIGHT);
     frame(g, &input(0, BUTTON_RIGHT | BUTTON_LEFT));
     if survival(g).fight.rounds.len() != 1 {

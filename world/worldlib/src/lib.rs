@@ -80,6 +80,8 @@ pub mod survive_fight;
 pub mod survive_foes;
 pub mod survive_held;
 pub mod survive_loot;
+pub mod survive_sights;
+pub mod survive_steady;
 pub mod survive_director;
 pub mod survive_crate;
 pub mod survive_debris;

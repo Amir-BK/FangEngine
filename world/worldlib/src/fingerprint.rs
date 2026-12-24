@@ -178,6 +178,22 @@ impl Game {
                 for z in f.zero.iter() {
                     m.int(*z as i64);
                 }
+                m.long(s.steady.breath);
+                m.long(s.steady.held);
+                m.flag(s.steady.gasps);
+                let b = &self.boom;
+                for v in [b.sway.0, b.sway.1, b.kick[0], b.kick[1], b.back[0], b.back[1]] {
+                    m.real(v);
+                }
+            }
+            // (only with the sights on, so that older tapes agree)
+            if self.sights_on {
+                m.flag(s.sights.up);
+                m.long(s.sights.pressed);
+                m.int(s.sights.zoom as i64);
+                m.real(self.boom.sights);
+                m.real(self.boom.owe_yaw);
+                m.real(self.boom.owe_tilt);
             }
             out[4] = m.get();
 

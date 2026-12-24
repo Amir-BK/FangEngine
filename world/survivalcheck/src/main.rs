@@ -26,8 +26,10 @@ mod roads;
 mod rounds;
 mod sea;
 mod sight;
+mod sights;
 mod thrill;
 mod sites;
+mod steady;
 mod swim;
 mod wildlife;
 
@@ -58,6 +60,8 @@ fn main() {
     if part("fight") { fight::run(&mut c); }
     if part("ballistics") { ballistics::run(&mut c); }
     if part("rounds") { rounds::run(&mut c); }
+    if part("sights") { sights::run(&mut c); }
+    if part("steady") { steady::run(&mut c); }
     if part("motion") { motion::run(&mut c); }
     if part("needs") { needs::run(&mut c); }
     if part("loot") { loot::run(&mut c); }
