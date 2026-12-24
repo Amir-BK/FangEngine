@@ -618,7 +618,9 @@ fn main() {
     }
     let mut goers = 0;
     if let Some(t) = target {
-        for k in 0..PLAYERS {
+        // (the last stays out: a cheat needs room to be too fast in)
+        s.clients[PLAYERS - 1].task = Task::Wander;
+        for k in 0..PLAYERS - 1 {
             if k > 0 {
                 let q = s.clients[k].place();
                 if (q[0] - t.0).hypot(q[1] - t.1) > 6000.0 {

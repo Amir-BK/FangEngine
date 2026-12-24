@@ -7,6 +7,9 @@ cupboard. It keeps running, and what players did to the world is still there tom
 **State: slices 1a, 1b and 2 are built.** Players walk about on one island together, from a browser and from Windows, on a proved server that walks every figure itself. There is nothing else on that island yet: no zombies, no loot, doors that
 stand open, and nothing is remembered once the server ends. On staging since 24 December 2026. A spike (`probes/server/`) came first.
 
+**Added after the owner had played it with a second player** (24 December 2026, protocol 3): everybody is seen in the clothes that they chose themselves; the launcher lists servers and takes a server's password; the
+server's owner has a [console](../../world/worldserver/README.md#the-console); and a server on one's own machine appears in the list by itself.
+
 ## What the owner asked for
 
 A server and multiplayer; the world keeps what players do to it, with barricades and destroyed buildings to come; loot and zombies that come back, by simple timed resets for now;
@@ -94,7 +97,7 @@ Measured 2026-12-24, on the owner's PC where nothing else is said. How to join a
 - **A server that is started again** while people play is no harm yet: the games find back by themselves within some seconds, as new players near one another. With slice 3 they will be where they were.
 - **The checks were tried** with five planted bugs (inputs not walked again, a correction not taken, a wrong direction sent, others drawn without a delay, the clock left out), and found each.
 - **Not tried:** players far from the server or on a poor line, other than scripted ones; more than two pages at once; any browser but Chrome. No check of the repository has a certificate, so `wss` is tried only on staging, by hand.
-- **Left for later on purpose:** what the others wear follows from their name, since the messages carry no clothes; no cars, boats or aircraft online; F8 reports of a session online have no tape to replay; a page on itch.io has no server beside it.
+- **Left for later on purpose:** no cars, boats or aircraft online; F8 reports of a session online have no tape to replay; a page on itch.io has no server beside it.
 
 ## Plain Rattle
 
