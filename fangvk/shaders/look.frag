@@ -162,13 +162,17 @@ void main() {
     mat = shines ? mat - LIT : mat;
 #if defined(LK_TIME) && !defined(ROAD)
     // a head right before the camera, and indoors (who.w 0.1, with the aim 0.15) one's own back while one aims
-    if (day.who.w > 0.0 && day.who.w < 0.5 && mat >= SKIN && mat <= SHEEN) {
+    if (day.who.w > 0.0 && day.who.w < 0.5 && (mat >= SKIN && mat <= SHEEN || mat == 0 && !indoor)) {
         vec3 q = day.who.xyz - pc.cam_fog_end.xyz;
         float far = length(q);
         float t = dot(v_rel, q) / max(far, 1.0e-3);
-        float gone = 0.85 * (1.0 - smoothstep(0.28, 0.4, t / max(far, 1.0e-3)));
+        float gone = 1.05 * (1.0 - smoothstep(0.30, 0.36, t / max(far, 1.0e-3)));
         if (day.who.w > 0.12 && day.who.w < 0.2 && length(v_rel.xz - q.xz) < 0.24) {
             gone = 0.6;
+        }
+        if (length(v_rel.xz - q.xz) < 0.2) {
+            // the camera is squeezed against one's own back: it is gone, as if one looked with one's own eyes
+            gone = max(gone, 1.05 * (1.0 - smoothstep(0.46, 0.54, far)));
         }
         ivec2 d = ivec2(gl_FragCoord.xy) & 3;
         int b = ((d.x ^ d.y) & 1) * 8 + (d.y & 1) * 4 + (((d.x ^ d.y) >> 1) & 1) * 2 + ((d.y >> 1) & 1);
@@ -181,7 +185,7 @@ void main() {
         vec3 q = day.who.xyz - pc.cam_fog_end.xyz;
         float far = length(q);
         float t = dot(v_rel, q) / max(far, 1.0e-3);
-        if (t > 0.0 && t < far - (day.who.w < 0.5 ? 0.14 : day.who.w)) {
+        if (t > 0.0 && t < far - (day.who.w < 0.5 ? 0.14 : 1.4)) {
             float off = length(v_rel - q * (t / max(far, 1.0e-3)));
             // a wall that runs along the view beside the player hides nobody: only what faces the camera goes
             float faces = abs(dot(normalize(cross(dy, dx)), view));

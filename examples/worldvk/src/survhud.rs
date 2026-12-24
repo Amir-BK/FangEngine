@@ -360,6 +360,10 @@ impl SurvHud {
                 self.big = BIG;
             } else if e.kind == EventKind::Hides && e.amount > 0.0 {
                 self.say(if s.unseen() { "Keep still. They lose the trail" } else { "They saw you get in" });
+            } else if e.kind == EventKind::TooFast {
+                self.say("Stop the car first: Space");
+            } else if e.kind == EventKind::Spoils {
+                self.say(if s.streak / 10 % 2 == 1 { "From the bonnet: 15 rounds and a bandage" } else { "From the bonnet: 15 rounds" });
             } else if e.kind == EventKind::Decoy {
                 self.say("The siren keeps them busy. Get away from it");
             } else if e.kind == EventKind::PickedUp && e.amount as u8 == item::FIRE_BOTTLE && s.bag.count(item::FIRE_BOTTLE) == 1 {

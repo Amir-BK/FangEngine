@@ -7,7 +7,7 @@
 // foes, fight, loot, night, and death. `events` holds what happened in that step, for the screen, sound and checks.
 
 use fang::batch::Batch;
-use fang::host::{Input, BUTTON_LEFT, BUTTON_RIGHT, KEY_1, KEY_2, KEY_3, KEY_4, KEY_5, KEY_6, KEY_7, KEY_8, KEY_9, KEY_A, KEY_B, KEY_BRAKE, KEY_C, KEY_D, KEY_DOWN, KEY_E, KEY_G, KEY_I, KEY_Q, KEY_R, KEY_THRUST, KEY_UP, KEY_V};
+use fang::host::{Input, BUTTON_LEFT, BUTTON_RIGHT, KEY_1, KEY_2, KEY_3, KEY_4, KEY_5, KEY_6, KEY_7, KEY_8, KEY_9, KEY_A, KEY_B, KEY_BRAKE, KEY_C, KEY_D, KEY_DOWN, KEY_E, KEY_F, KEY_G, KEY_I, KEY_Q, KEY_R, KEY_THRUST, KEY_UP, KEY_V};
 use fang::math::{cos, sin};
 use survival::bag::{Bag, Stack};
 use survival::item;
@@ -42,6 +42,7 @@ const MAX_DT: f64 = 0.1;
 pub const STREAK: f64 = 6.0; // seconds after a kill in which the next one counts with it
 const STREAK_DRIVING: f64 = 9.0; // and at the wheel
 const CRATE_EVERY: u32 = 10; // kills in a row that bring a crate
+const SPOILS: u16 = 15; // rounds for as many from a car, and every other time a bandage
 const CAR_SHELTER: f64 = 0.45; // of a bite gets through to who sits in a car
 const FIRST_MINUTE: f64 = 60.0; // seconds of a first life in which
 const FIRST_BITES: f64 = 0.6; // a bite does only so much
@@ -83,6 +84,8 @@ pub enum EventKind {
     Dragged,      // and drags them out
     Throws,       // the player throws a fire bottle
     Bursts,       // and it breaks and burns there
+    TooFast,      // F in a car that rolls
+    Spoils,       // so many rounds from the bonnet, for a row of road kills
     Decoy,        // the player has got out of the police car with its siren on
     Charge,       // a brute runs at the player
     Prowls,       // somebody goes round the house the player is in; amount: how many times it was heard before
@@ -427,6 +430,11 @@ impl Survival {
                 self.bind_aboard(pressed);
             }
             self.siren_step(cars, pressed, dt);
+            if let Some(d) = cars.and_then(|c| c.driven) {
+                if pressed & KEY_F != 0 && d.state.speed.abs() >= crate::cars::EXIT_SPEED {
+                    self.event(EventKind::TooFast, ch.x, ch.y, ch.z, d.state.speed.abs());
+                }
+            }
         }
         let held = self.gait(input);
         self.player.sneaking = self.sneaking;
@@ -553,7 +561,12 @@ impl Survival {
         for n in 0..HOTBAR_KEYS.len() {
             if pressed & HOTBAR_KEYS[n] != 0 {
                 if let Some(i) = self.bag.hotbar(n) {
-                    if self.bag.slot(i).map(|s| s.item == item::BANDAGE).unwrap_or(false) {
+                    let what = self.bag.slot(i).map(|s| s.item).unwrap_or(item::WOOD);
+                    if what == item::BANDAGE || what == item::MEDKIT {
+                        if self.bag.use_slot(i, &mut self.needs) != Consumed::Nothing {
+                            self.used(what);
+                        }
+                    } else if self.rag(i) {
                         self.bind_with(i);
                     } else if weapon::def(self.bag.slot(i).map(|s| weapon::of_item(Some(s.item))).unwrap_or(weapon::FISTS)).gun {
                         self.hand = i;
@@ -591,6 +604,15 @@ impl Survival {
             let (x, y, z) = (self.player.x, self.player.y, self.player.z);
             let n = self.streak as f64;
             self.event(EventKind::SecondWind, x, y, z, n);
+        }
+        if self.streak / CRATE_EVERY > before / CRATE_EVERY && !self.player.on_foot {
+            // whoever does it in a car has something of it there
+            self.bag.add(item::AMMO_9, SPOILS);
+            if self.streak / CRATE_EVERY % 2 == 1 {
+                self.bag.add(item::BANDAGE, 1);
+            }
+            let (x, y, z) = (self.player.x, self.player.y, self.player.z);
+            self.event(EventKind::Spoils, x, y, z, SPOILS as f64);
         }
         if self.streak / CRATE_EVERY > before / CRATE_EVERY && self.director.on && self.crate_free() && self.send_crate(world) {
             let (x, y, z) = (self.player.x, self.player.y, self.player.z);

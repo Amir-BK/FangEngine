@@ -214,6 +214,16 @@ fn siren(c: &mut Check) {
     s.kills += 10;
     frame(&mut g, &input(0, 0));
     c.line(seen(&g, EventKind::Reward) == 1 && !survival(&g).crate_free(), "ten kills in a row bring a crate");
+    c.line(seen(&g, EventKind::Spoils) == 1, "and rounds from the bonnet, in a car");
+    let s = survival_mut(&mut g);
+    s.bag.clear();
+    s.bag.add(survival::item::BANDAGE, 2);
+    s.needs.bleeding = 2;
+    s.needs.health = 40.0;
+    frame(&mut g, &input(fang::host::KEY_1, 0));
+    let s = survival(&g);
+    println!("      bandaged at the wheel: bleeding {}, health {:.0}, {} left", s.needs.bleeding, s.needs.health, s.bag.count(survival::item::BANDAGE));
+    c.line(s.needs.bleeding == 0 && s.needs.health > 50.0 && s.bag.count(survival::item::BANDAGE) == 1, "the bandage works at the wheel");
     if let Some(cars) = g.cars.as_mut() {
         cars.driven = None;
     }
