@@ -131,20 +131,23 @@ basin (`places::PORT_DECKS`).
 
 ## The wreck and the light
 
-- **The freighter** (`ship.rs`): ran ashore beside the quay on the last night, bow to the sea again since a storm turned her. She lies on the beach at `places::PORT_SHIP`, 24 by 10 m, the front of
-  the lot is the side to the quay. She must look like a ship from every side: a hull with a sheer and a raked bow, rust, a list drawn on what is outside and never on the
-  floors, a wheelhouse with a funnel aft. In at a hole torn into her side at the sand, into the hold; a stair up to the wheelhouse. Cargo that shifted, crew's bunks. Her name on the bow: НАДЕЖДА.
-  Supplies: the best of the port, and something that has been waiting in the hold.
-- **The lighthouse** (`lighthouse.rs`): at the mole's end (`places::PORT_LIGHT`), 7 m square at the foot, three storeys, white with a red band that has faded, a lantern room with a rail round it from which one sees the whole bay. The light is dead. The door looks along the mole.
+- **The freighter** (`ship.rs`): ran ashore beside the quay on the last night, bow to the sea. She lies on the beach at `places::PORT_SHIP`; the house is her after half (two storeys), and
+  the hull drawn round it is about 34 m by 10 m: sheer, raked bow, transom, rust, НАДЕЖДА on both bows, a hatched foredeck with mast, derrick and winch, a boat deck with funnel,
+  ventilators and a lifeboat. In through a hole torn in her side at the sand (a hatch hangs in it), into the hold with its shifted crates; a stair up to the crew's cabin and the
+  wheelhouse, whose windows look over the foredeck. The best supplies of the port, and somebody is always waiting.
+- **The lighthouse** (`lighthouse.rs`): at the mole's end (`places::PORT_LIGHT`), a square white tower with battered corners, about 20 m: three storeys and a lantern room one walks
+  into, windows all round, a gallery with a rail, a red dome. A faded red band. The lens is dead. The door looks along the mole.
+- Left out: no list (rooms and hull would part), no way out onto the deck or the gallery (a house's upper doorways are windows), not octagonal below the lantern (the walls are a house's).
 
 ## The fishing village
 
 A hamlet's jetty and what belongs to it. The yard is `a` -1700 to -600, `o` ±1300, the jetty at `o` = 0 out to 1700 with a head across its end.
 
-- **Sheds** (`sheds.rs`): two boat sheds of grey boards, wide doors to the water, a boat on a cradle inside, nets and oars on the walls; the smokehouse, tarred black, a low
-  chimney, fish on rods in the smoke room, a bench in the other.
-- **Outside** (`fishers.rs`): nets drying on poles, racks of split fish, lobster pots, barrels, two boats pulled up and turned over, a slip of logs into the water, a fire place with
-  benches, a lamp post at the jetty's end with nothing in it. A track from the gate to the jetty.
+- **Sheds** (`sheds.rs`): two boat sheds of grey boards, a wide doorway to the water with its leaves slid aside (and a small door in the side), a rowing boat on a cradle inside, nets
+  and oars on the walls; the smokehouse, tarred dark, a low chimney, fish on rods over a cold smoke stove, a bench in the other room.
+- **Outside** (`fishers.rs`): nets drying on poles, racks of split fish, lobster pots, barrels, two boats turned keel up, a slip of logs before a shed, a fire place with benches and
+  a pot, firewood, a lamp post at the jetty's end with nothing in it. The end of the track from the gate (the road brings the rest).
+- The boats one can take are the ones `boats.rs` lays on beaches; none were added.
 
 ## The ferry
 
