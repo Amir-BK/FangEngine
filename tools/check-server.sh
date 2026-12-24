@@ -1,0 +1,56 @@
+#!/bin/bash
+# Checks the multiplayer server and what it shares with the clients. Git Bash on Windows (it needs node), or Linux.
+#   bash tools/check-server.sh [--no-build] [SECONDS]   SECONDS: how long random bytes go on, 20 if not given. A minute after the build
+# 1. world/*_rs is what tools/strip.sh makes of the plain Rattle, 2. the proved build (tools/build-server.sh), 3. messages made up, written, read and
+# spoilt give the same text from the proved crate and from the stripped one, built by rustc and by Rattle, 4. hashes against Python's, 5. clients against the running
+# server (world/worldserver/check.mjs). The server's port is a free one, and it ends by itself.
+[ "${1:-}" = "--help" ] && { sed -n '2,6p' "$0"; exit 0; }
+set -uo pipefail
+cd "$(dirname "$0")/.."
+BUILD=1
+[ "${1:-}" = --no-build ] && { BUILD=0; shift; }
+SECONDS_OF_NOISE=${1:-20}
+O=build/server
+mkdir -p "$O"
+rm -f "$O"/*.txt
+status=0
+lin() { if [ "$(uname -s)" = Linux ]; then bash "$@"; else bash tools/wsl.sh "$@"; fi; }
+PY=python3; python3 -c "" 2>/dev/null || PY=python
+verdict() { if [ "$1" = 0 ]; then echo "PASS $2"; else echo "FAIL $2"; status=1; fi; }
+
+bash tools/strip.sh --check || status=1
+bash tools/strip.sh --file world/netcheck/src/wires.rt "$O/wires.rs" || exit 1
+if [ $BUILD = 1 ]; then
+  lin tools/build-server.sh > "$O/build.txt" 2>&1
+  rc=$?
+  grep '^PROVED' "$O/build.txt" | sed 's/, [0-9]* bytes//'
+  verdict $rc "the proved build"
+  [ $rc = 0 ] || { grep -E '^error|^FAIL|goal ' "$O/build.txt" | head -20; exit 1; }
+fi
+lin tools/server-parts.sh "$O" > "$O/parts.txt" 2>&1 || { cat "$O/parts.txt"; status=1; }
+N=20000
+cmp -s "$O/messages-proved.txt" "$O/messages-rustc.txt"; verdict $? "messages: the proved crate and the stripped one built by rustc give the same text"
+cmp -s "$O/messages-proved.txt" "$O/messages-dialect.txt"; verdict $? "and the stripped one built by Rattle"
+awk -v n=$N '$2 != "sum" && $2 < 2 && $3 != n { bad = 1 } END { exit !(NR == 16 && !bad) }' "$O/messages-proved.txt"; verdict $? "every message comes back as it was written ($((N * 8)) of them)"
+"$PY" - "$O/digests.txt" <<'E2'
+import base64, hashlib, sys
+lines = open(sys.argv[1]).read().split('\n')
+ok = 0
+for n in range(300):
+    text = bytes((n + i * 7) % 256 for i in range(n))
+    want = '%d %s %s %s' % (n, hashlib.sha1(text).hexdigest(), hashlib.sha256(text).hexdigest(), base64.b64encode(text).decode())
+    ok += lines[n].rstrip() == want.rstrip()
+sys.exit(ok != 300)
+E2
+verdict $? "SHA-1, SHA-256 and base64 of 300 texts against Python's"
+PORT=$((20000 + RANDOM % 20000))
+lin tools/server-parts.sh "$O" $PORT sesame $(((SECONDS_OF_NOISE + 60) * 30)) > "$O/server.txt" 2>&1 &
+server=$!
+for _ in $(seq 100); do grep -q '^worldserver:' "$O/server.txt" && break; sleep 0.1; done
+node world/worldserver/check.mjs $PORT sesame "$SECONDS_OF_NOISE" | tee "$O/clients.txt"
+grep -q '^ALL PASS' "$O/clients.txt" || status=1
+kill -0 $server 2>/dev/null; verdict $? "the server still runs"
+lin tools/server-parts.sh "$O" stop $PORT; wait $server 2>/dev/null
+grep '^step' "$O/server.txt" | sed 's/^/     /'
+if [ $status = 0 ]; then echo "OK"; else echo "FAILED (see $O/)" >&2; fi
+exit $status

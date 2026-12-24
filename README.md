@@ -29,14 +29,15 @@ Both. Rattle has two dialects, and this repository is almost entirely in the one
 
 - **The Rust dialect (`.rs` files): about 320 files, all of the engine and the games.** This is ordinary Rust, kept to
   what both compilers take. Rattle can prove such a file memory-safe, but the file cannot hold a contract.
-- **Plain Rattle (`.rt` files, with proofs in `.antt` files): one small crate, [`examples/rules/`](#proved-gameplay-rules-examplesrules).**
-  This is the language with contracts and proofs of behaviour, and `rustc` cannot build it. The games do not use this crate yet.
+- **Plain Rattle (`.rt` files, with proofs in `.antt` files): [`examples/rules/`](#proved-gameplay-rules-examplesrules), and the beginnings of a
+  [multiplayer server](world/worldserver/README.md).** This is the language with contracts and proofs of behaviour, and `rustc` cannot build it. The games do not use these crates yet.
 
 What you run depends on the compiler that built it:
 
 | Program | Built by | Proof |
 |---|---|---|
 | Linux, `tools/prove.sh` | Rattle | Memory safety: the engine, the libraries and the programs that script lists |
+| Linux, `tools/build-server.sh` | Rattle | The multiplayer server: memory safety, and what its crates promise |
 | Linux, `tools/build.sh` and `tools/build-vk.sh` | Rattle | None checked in these builds |
 | Linux, `tools/build-rustc.sh` and `tools/build-vk-rustc.sh` | `rustc` | None |
 | **Windows**, `tools/build-vk-win.sh` (what `tools\play.cmd` and `tools\survive.cmd` start) | **`rustc`** | **None** |
@@ -52,11 +53,12 @@ What you run depends on the compiler that built it:
 
 ## What it does now
 
-- **One source, two compilers.** Apart from those three Windows files and `examples/rules/`, the Rattle compiler and `rustc`
+- **One source, two compilers.** Apart from those three Windows files and the plain Rattle, the Rattle compiler and `rustc`
   build the same code unchanged and give byte-identical frames on scripted runs.
 - **Proved, on Linux.** Rattle proves the engine, the world and the game rules memory-safe with no annotations; the Vulkan
   and sound code and the Windows program are not proved.
-  One crate goes further and proves gameplay rules with contracts ([below](#proved-gameplay-rules-examplesrules)).
+  Two pieces go further, with contracts: gameplay rules ([below](#proved-gameplay-rules-examplesrules)) and the
+  [multiplayer server](world/worldserver/README.md), which no client connects to yet.
 - **An endless world from a seed:** terrain, three biomes, lakes, towns on a road network, mountain
   ranges, airfields. Much of the generator is ported from a JavaScript game, and the ported parts are
   checked value by value against it; the mountains and airfields are new.

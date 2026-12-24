@@ -1,0 +1,203 @@
+//! Messages of every kind with made-up content, written, read, cut short and spoilt. The text is the same from the proved crate and
+//! from what tools/strip.sh makes of it (tools/check-server.sh compares them).
+
+use wire::ask::{self, Ask};
+use wire::tell::{self, Other, Own, Tell};
+
+/// Made-up numbers, always the same ones (xorshift).
+#[derive(Drop)]
+struct Dice {
+    x: u64,
+}
+
+impl Dice {
+    fn new(seed: u64) -> Dice {
+        Dice { x: seed | 1 }
+    }
+
+    fn next(&mut self) -> u64 {
+        self.x ^= self.x << 13;
+        self.x ^= self.x >> 7;
+        self.x ^= self.x << 17;
+        self.x
+    }
+
+    fn below(&mut self, n: u64) -> u64
+        requires { 0 < n }
+        ensures { result < n }
+    {
+        self.next() % n
+    }
+
+    fn u8(&mut self) -> u8 {
+        self.below(256) as u8
+    }
+
+    fn u16(&mut self) -> u16 {
+        self.below(65536) as u16
+    }
+
+    fn u32(&mut self) -> u32 {
+        self.below(4294967296) as u32
+    }
+
+    fn bytes(&mut self, most: u8) -> Vec<u8>
+        ensures { length result ≤ most }
+    {
+        let n = self.below(most as u64 + 1) as usize;
+        let mut v: Vec<u8> = Vec::new();
+        'more: while v.len() < n {
+            let b = self.u8();
+            v.push(b);
+        }
+        v
+    }
+
+    fn ask(&mut self) -> Ask
+        ensures { specs.ask_short result }
+    {
+        if self.below(3) == 0 {
+            let (protocol, world, key) = (self.u16(), self.u32(), self.bytes(16));
+            let name = self.bytes(24);
+            let word = self.bytes(32);
+            return Ask::Hello { protocol, world, key, name, word };
+        }
+        let (seq, ahead, aside, held, yaw, pitch) = (self.u32(), self.u8(), self.u8(), self.u16(), self.u16(), self.u16());
+        Ask::Step { seq, ahead, aside, held, yaw, pitch }
+    }
+
+    fn other(&mut self) -> Other {
+        let (who, x, y, z) = (self.u16(), self.u32(), self.u32(), self.u32());
+        let (yaw, speed, aside, state) = (self.u16(), self.u16(), self.u8(), self.u8());
+        Other { who, x, y, z, yaw, speed, aside, state }
+    }
+
+    fn others(&mut self) -> Vec<Other>
+        ensures { length result ≤ 63 }
+    {
+        let n = self.below(64) as usize;
+        let mut v: Vec<Other> = Vec::new();
+        'more: while v.len() < n {
+            let o = self.other();
+            v.push(o);
+        }
+        v
+    }
+
+    fn tell(&mut self) -> Tell
+        ensures { specs.tell_short result }
+    {
+        match self.below(6) {
+            0 => {
+                let (who, step, key, seed) = (self.u16(), self.u32(), self.bytes(16), self.bytes(32));
+                let (island, options) = (self.u32(), self.u16());
+                return Tell::Welcome { who, step, key, seed, island, options };
+            }
+            1 => return Tell::No { why: self.u8() },
+            2 => {
+                let (who, name) = (self.u16(), self.bytes(24));
+                return Tell::Came { who, name };
+            }
+            3 => return Tell::Left { who: self.u16() },
+            _ => {
+                let (step, answered) = (self.u32(), self.u32());
+                let (x, y, z, road) = (self.next(), self.next(), self.next(), self.next());
+                let (yaw, speed, aside, legs, state) = (self.u32(), self.u32(), self.u32(), self.u32(), self.u16());
+                let own = Own { x, y, z, road, yaw, speed, aside, legs, state };
+                let others = self.others();
+                return Tell::Now { step, answered, own, others };
+            }
+        }
+    }
+}
+
+/// Everything that was written and read, as one number (FNV-1a).
+#[derive(Drop)]
+struct Sum {
+    h: u64,
+}
+
+impl Sum {
+    fn new() -> Sum {
+        Sum { h: 0xcbf29ce484222325 }
+    }
+
+    fn add(&mut self, bytes: &[u8]) {
+        for &b in bytes {
+            self.h = (self.h ^ b as u64).wrapping_mul(0x100000001b3);
+        }
+        self.h = (self.h ^ 256).wrapping_mul(0x100000001b3);
+    }
+
+    fn get(&self) -> u64 {
+        self.h
+    }
+}
+
+/// What a round of messages gave: how many were read back as the same bytes, and how many of the spoilt ones were taken for one.
+#[derive(Clone, Copy)]
+pub struct Tally {
+    pub back: u32,
+    pub taken: u32,
+    pub cut: u32,
+}
+
+/// Reads a message and writes it again.
+fn again(asks: bool, bytes: &[u8]) -> Option<Vec<u8>> {
+    if asks {
+        let a = ask::read(bytes)?;
+        return Some(ask::write(&a));
+    }
+    let t = tell::read(bytes)?;
+    Some(tell::write(&t))
+}
+
+/// One message's bytes: read and written again they are the same; then with a byte changed, and with the end cut off.
+fn spoil(d: &mut Dice, t: &mut Tally, s: &mut Sum, asks: bool, bytes: &[u8]) {
+    s.add(bytes);
+    if let Some(same) = again(asks, bytes) {
+        if same.as_slice() == bytes {
+            t.back = t.back.wrapping_add(1);
+        }
+    }
+    let mut other: Vec<u8> = Vec::new();
+    other.extend_from_slice(bytes);
+    if other.len() == 0 {
+        return;
+    }
+    let at = d.below(other.len() as u64) as usize;
+    other[at] = d.u8();
+    if let Some(got) = again(asks, &other) {
+        t.taken = t.taken.wrapping_add(1);
+        s.add(&got);
+    }
+    let to = d.below(bytes.len() as u64) as usize;
+    if let Some(got) = again(asks, &bytes[..to]) {
+        t.cut = t.cut.wrapping_add(1);
+        s.add(&got);
+    }
+}
+
+/// n messages each way, and n texts of random bytes.
+pub fn round(seed: u64, n: u32) -> ([Tally; 3], u64) {
+    let mut d = Dice::new(seed);
+    let mut s = Sum::new();
+    let mut asks = Tally { back: 0, taken: 0, cut: 0 };
+    let mut tells = Tally { back: 0, taken: 0, cut: 0 };
+    let mut noise = Tally { back: 0, taken: 0, cut: 0 };
+    let mut i: u32 = 0;
+    'each: while i < n {
+        let a = d.ask();
+        spoil(&mut d, &mut asks, &mut s, true, &ask::write(&a));
+        let t = d.tell();
+        spoil(&mut d, &mut tells, &mut s, false, &tell::write(&t));
+        let mut junk = d.bytes(40);
+        // (half of them begin as a message would)
+        if junk.len() > 0 && i % 2 == 0 {
+            junk[0] = 1 + junk[0] % 5;
+        }
+        spoil(&mut d, &mut noise, &mut s, i % 4 < 2, &junk);
+        i += 1;
+    }
+    ([asks, tells, noise], s.get())
+}
