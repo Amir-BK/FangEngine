@@ -355,8 +355,12 @@ fn ends(b: &mut Batch, fr: &Frame, pal: &Pal, s: &HouseSpec, near: bool) {
             b.mat = MAT_PLAIN;
             let out = fr.at(mid, sg * 600.0, s.base + d0);
             quad_pts(b, skin(fr, s, sg, k, d0, -1.5), skin(fr, s, sg, k + 1, d1, -1.5), skin_top(fr, s, sg, k + 1, d1), skin_top(fr, s, sg, k, d0), out, pal.hex(RUST));
-            link(b, skin_top(fr, s, sg, k, d0), skin_top(fr, s, sg, k + 1, d1), 3.2, 3.2, pal.hex(RUST));
-            link(b, skin(fr, s, sg, k, d0 - 2.0, 1.0), skin(fr, s, sg, k + 1, d1 - 2.0, 1.0), 3.5, 3.5, pal.hex(IRON));
+            if near {
+                link(b, skin_top(fr, s, sg, k, d0), skin_top(fr, s, sg, k + 1, d1), 3.2, 3.2, pal.hex(RUST));
+            }
+            if near {
+                link(b, skin(fr, s, sg, k, d0 - 2.0, 1.0), skin(fr, s, sg, k + 1, d1 - 2.0, 1.0), 3.5, 3.5, pal.hex(IRON));
+            }
         }
         b.mat = MAT_CONCRETE;
         quad_pts(b, skin(fr, s, -1.0, k, d0, -0.5), skin(fr, s, -1.0, k + 1, d1, -0.5), skin(fr, s, 1.0, k + 1, d1, -0.5), skin(fr, s, 1.0, k, d0, -0.5), centre(mid, KEEL), pal.hex(DECK));
@@ -429,6 +433,9 @@ fn foredeck(b: &mut Batch, fr: &Frame, pal: &Pal, s: &HouseSpec, near: bool) {
         b.mat = MAT_CONCRETE;
         fr.cuboid(b, a0, a0 + 130.0, -half, half, z - 14.0, z + 16.0, pal.hex(0x4f3a2e));
         // its boards, one of them gone on the second
+        if !near {
+            continue;
+        }
         b.mat = MAT_WOOD;
         for j in 0..5 {
             let u = a0 + 6.0 + 24.0 * (j as f64);
@@ -623,9 +630,9 @@ pub(crate) fn exterior(b: &mut Batch, fr: &Frame, pal: &Pal, s: &HouseSpec, near
     ends(b, fr, pal, s, near);
     foredeck(b, fr, pal, s, near);
     top_hamper(b, fr, pal, s, near);
-    anchor(b, fr, pal, s);
     tear(b, fr, pal, s);
     if near {
+        anchor(b, fr, pal, s);
         wear(b, fr, pal, s);
     }
     b.mat = MAT_PLAIN;
