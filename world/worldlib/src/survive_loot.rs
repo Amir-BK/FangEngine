@@ -1449,6 +1449,10 @@ impl Survival {
             }
             None => {
                 self.loot.opened.push(at);
+                if !self.drawers_seen.contains(&at) {
+                    self.drawers_seen.push(at);
+                    self.drawer_new = true;
+                }
                 true
             }
         };

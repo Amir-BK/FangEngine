@@ -59,6 +59,17 @@ fn smashing(c: &mut Check, what: usize) {
             return;
         }
     };
+    if what == 0 {
+        // held by the handbrake with the throttle open it stays where it is
+        if let Some(cars) = g.cars.as_mut() {
+            cars.put_driven(&g.world, car.x, car.y, car.angle, 0, 0);
+        }
+        for _n in 0..150 {
+            frame(&mut g, &input(fang::host::KEY_UP | fang::host::KEY_FIRE, 0));
+        }
+        let far = g.cars.as_ref().and_then(|c| c.driven).map(|d| (d.state.x - car.x).abs() + (d.state.y - car.y).abs()).unwrap_or(1.0e9);
+        c.line(far < 1.0, &format!("throttle and handbrake together leave a car where it is: moved {:.1}", far));
+    }
     if let Some(cars) = g.cars.as_mut() {
         cars.put_driven(&g.world, car.x, car.y, car.angle, 0, 0);
         if let Some(d) = cars.driven.as_mut() {
@@ -735,6 +746,24 @@ fn hiding(c: &mut Check) {
             c.line(offered && inside && dragged == 0 && health > 99.0 && survival(&g).hide.is_some(), "in a wardrobe one is not found");
             frame(&mut g, &input(KEY_B, 0));
             c.line(survival(&g).hide.is_none() && (g.ch.x - x).abs() < 30.0, "and gets out of it again");
+            // moved by the console from inside one: it is not pulled back
+            survival_mut(&mut g).foes.list.clear();
+            g.ch.place(x, y, yaw);
+            g.ch.z = z;
+            g.boom = Boom::new(yaw);
+            for _n in 0..5 {
+                frame(&mut g, &input(0, 0));
+            }
+            frame(&mut g, &input(KEY_B, 0));
+            let inside = survival(&g).hide.is_some();
+            g.teleport(x + 3000.0, y, 0.0);
+            let to = (g.ch.x, g.ch.y);
+            for _n in 0..5 {
+                frame(&mut g, &input(0, 0));
+            }
+            println!("      moved out of a wardrobe: inside {}, still {}, {:.0} {:.0} from {:.0} {:.0}", inside, survival(&g).hide.is_some(), g.ch.x, g.ch.y, to.0, to.1);
+            c.line(inside && survival(&g).hide.is_none() && (g.ch.x - to.0).abs() + (g.ch.y - to.1).abs() < 5.0, "and who is moved out of it stays moved");
+            g.teleport(x, y, 0.0);
         } else {
             c.line(inside && dragged == 1 && health < 99.0, "unless somebody has seen it");
         }

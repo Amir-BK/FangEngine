@@ -5,7 +5,7 @@
 use survival::bag::Stack;
 use survival::item;
 
-use crate::survive::{EventKind, Survival};
+use crate::survive::Survival;
 use crate::world::World;
 
 const SHOWN: f64 = 6.0; // seconds
@@ -49,7 +49,7 @@ const NOTES: [(&str, &str); 19] = [
 const LINGERS: f64 = 1.5; // seconds a note stays when the window has been shut
 
 impl Survival {
-    // A piece of furniture that has just been opened may have a note in it.
+    // A piece of furniture that has just been opened for the first time may have a note in it.
     pub fn note_step(&mut self, world: &World, dt: f64) {
         self.note_left = (self.note_left - dt).max(0.0);
         // who shuts the window has read it
@@ -59,7 +59,8 @@ impl Survival {
             self.note_read = false;
             self.note_left = self.note_left.min(LINGERS);
         }
-        let opened = self.events.iter().any(|e| e.kind == EventKind::Opened && e.amount > 0.0);
+        let opened = self.drawer_new;
+        self.drawer_new = false;
         if !opened || !self.player.indoors {
             return;
         }

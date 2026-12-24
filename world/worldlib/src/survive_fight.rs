@@ -120,6 +120,13 @@ impl Fight {
         self.marks.push(Mark { x: at[0], y: at[1], z: at[2], age: 0.0, flesh: flesh });
     }
 
+    // A swing under way comes to nothing: the player got into something.
+    pub fn drop_swing(&mut self) {
+        self.coming = 0.0;
+        self.met = false;
+        self.swung = 10.0;
+    }
+
     fn age(&mut self, dt: f64) {
         let mut k = 0;
         while k < self.tracers.len() {

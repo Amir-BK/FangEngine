@@ -267,7 +267,9 @@ pub struct Survival {
     pub beset: bool,     // one of them is within arm's reach
     pub story: u32,      // how much of Misha's story has been found, in all lives (survive_notes.rs)
     pub note: u32,       // the note last found, from 1 (survive_notes.rs)
-    pub drawers: u32,    // pieces of furniture searched
+    pub drawers: u32,    // pieces of furniture searched,
+    pub drawers_seen: Vec<(i64, i64, u32)>, // which (by house and piece),
+    pub drawer_new: bool, // and whether the one opened in this step is new
     pub note_left: f64,  // and seconds the screen still shows it
     pub note_read: bool, // with the window of what was found open
     pub heard: f64,      // how far off the player was just heard, game units,
@@ -364,6 +366,8 @@ impl Survival {
             story: 0,
             note: 0,
             drawers: 0,
+            drawers_seen: Vec::new(),
+            drawer_new: false,
             note_left: 0.0,
             note_read: false,
             heard: 0.0,
@@ -526,11 +530,12 @@ impl Survival {
             }
         }
         let free = !self.ui_open();
-        if self.dead || aboard || swimming {
+        if self.dead || aboard || boating || swimming {
             self.fight_rest(ch);
         } else if driving {
             ch.arms = Overlay::none();
             self.fight.held = None;
+            self.fight.drop_swing();
         }
         let keys = Keys {
             attack: free && !swimming && input.buttons & BUTTON_LEFT != 0,
@@ -560,6 +565,7 @@ impl Survival {
             if on_foot && self.hide.is_some() {
                 ch.arms = Overlay::none();
                 self.fight.held = None;
+                self.fight.drop_swing();
             } else if on_foot {
                 if !swimming {
                     self.shove_wait = (self.shove_wait - dt).max(0.0);

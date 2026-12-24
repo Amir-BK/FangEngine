@@ -324,9 +324,10 @@ pub fn is_heavy(o: &Obstacle) -> bool {
     (o.kind == KIND_TRUNK && o.hu < 14.0) || (o.prop && o.kind == KIND_FENCE && o.top - o.z0 >= 75.0 && o.hu < 60.0)
 }
 
+// (A village's hand pump is iron set in stone, and stands: no removal takes it out of the picture.)
 pub fn breaks(o: &Obstacle) -> bool {
     let high = o.top - o.z0;
-    o.prop && if o.kind == KIND_FENCE { high < 75.0 } else { o.kind == KIND_POLE && o.hu < 11.5 && high < 100.0 }
+    o.prop && if o.kind == KIND_FENCE { high < 75.0 } else { o.kind == KIND_POLE && o.hu < 11.5 && o.hu != crate::townprops::PUMP_R && high < 100.0 }
 }
 
 // The obstacle of a car standing at height z.

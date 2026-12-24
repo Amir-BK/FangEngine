@@ -766,6 +766,9 @@ impl Game {
     // The player is out of whatever they are in: the car stays where it is, and so does a plane that stands; one in the air goes back to
     // its parking spot.
     fn get_out(&mut self) {
+        if let Some(s) = self.survival.as_mut() {
+            s.moved_away();
+        }
         self.abandon_car();
         if !self.aboard() {
             return;
@@ -1163,6 +1166,9 @@ impl Game {
         }
         if self.boating() {
             self.leave_boat();
+            return;
+        }
+        if self.survival.as_ref().map(|s| s.tucked()).unwrap_or(false) {
             return;
         }
         if let Some((_d, i)) = self.boat_in_reach() {

@@ -506,6 +506,7 @@ fn getting_out(c: &mut Check, g: &mut Game, fleet: &mut Boats) {
         None => false,
     };
     c.line(ok, "out at sea: into the water beside the boat, which is in reach again");
+    weapon_away(c);
     // under way one stays in
     fleet.put_driven(&g.world, x, 600.0, 0.0, MOTOR, 1);
     let mut t = 0.0;
@@ -538,6 +539,30 @@ fn sizes(c: &mut Check) {
     let car_far = carbody::car_mesh(carbody::BODY_SEDAN, 0, true).triangle_count();
     c.line(row < car * 3 / 2 && motor < car * 3 / 2 && row_far < car_far * 3 / 2 && motor_far < car_far * 3 / 2, &format!("triangles: rowing {} ({} far), motor {} ({}), a sedan {} ({})", row, row_far, motor, motor_far, car, car_far));
     c.line(boatmodel::PAINTS == 4, "four paints each");
+}
+
+// Who gets into a boat puts away what the hand holds.
+fn weapon_away(c: &mut Check) {
+    let mut g = game();
+    if !g.teleport_boat() {
+        return c.line(false, "there is a boat to go to");
+    }
+    if let Some(s) = g.survival.as_mut() {
+        s.director.on = false;
+        s.bag.clear();
+        s.hand = 0;
+        s.command("give", "bat 1");
+    }
+    for _n in 0..30 {
+        g.update(&input(0, 0));
+    }
+    // (no skeleton here, so nothing is in the picture's hand: the swing under way tells)
+    g.update(&input(0, fang::host::BUTTON_LEFT));
+    let swings = g.survival.as_ref().map(|s| s.fight.coming > 0.0).unwrap_or(false);
+    g.update(&input(fang::host::KEY_F, 0));
+    g.update(&input(0, 0));
+    let away = g.survival.as_ref().map(|s| s.fight.coming == 0.0 && s.fight.held.is_none()).unwrap_or(false);
+    c.line(swings && g.boating() && away, "a swing under way ends when one gets into a boat");
 }
 
 pub fn run(c: &mut Check) {

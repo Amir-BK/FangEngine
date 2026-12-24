@@ -883,7 +883,8 @@ impl Cars {
         let before = d.state;
         d.state = cardrive::drive_style(&before, d.style, throttle, steer, input.fire(), dt, world, plane, &mut self.scratch);
         d.state.angle = wrap64(d.state.angle);
-        self.work_free(world, plane, &mut d.state, &before, throttle, dt);
+        // (held by its own handbrake it is not stuck)
+        self.work_free(world, plane, &mut d.state, &before, if input.fire() { 0.0 } else { throttle }, dt);
         d.bump = if before.speed.abs() > 80.0 && before.speed * d.state.speed <= 0.0 { before.speed.abs() } else { 0.0 };
         d.braking = cardrive::braking(&before, throttle, input.fire());
         // the handbrake is a brake to the engine too, whichever way the car goes

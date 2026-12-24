@@ -200,6 +200,18 @@ impl Survival {
         }
     }
 
+    // In a wardrobe, or on the way out of a window: nothing else can be got into.
+    pub fn tucked(&self) -> bool {
+        self.hide.is_some() || self.leap.is_some()
+    }
+
+    // The player has been put somewhere else.
+    pub fn moved_away(&mut self) {
+        self.hide = None;
+        self.leap = None;
+        self.hid = false;
+    }
+
     // Does nobody know where the player is?
     pub fn unseen(&self) -> bool {
         self.hide.map(|h| !h.found).unwrap_or(false)

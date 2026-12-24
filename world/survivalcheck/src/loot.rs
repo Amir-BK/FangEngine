@@ -729,6 +729,14 @@ fn fronts_work(c: &mut Check) {
     frame(&mut g, &input(KEY_E, 0));
     let heard = survival(&g).foes.noises.iter().any(|n| n.radius == loot::NOISE_RADIUS * loot::SNEAK_NOISE);
     c.line(at && heard, "sneaking, opening it is heard half as far");
+    let told = survival(&g).drawers;
+    for _k in 0..4 {
+        survival_mut(&mut g).close_container();
+        press_e(&mut g);
+        quiet(&mut g, 0, 30);
+    }
+    let turns = survival(&g).drawers_seen.len();
+    c.line(told >= 1 && turns >= 1 && survival(&g).drawers == told, &format!("opened again and again it holds no new note: {} pieces, {} drawers", turns, told));
 
     // in a car the fronts are kept too: forgotten and laid out again from the driver's seat
     if g.cars.is_none() {

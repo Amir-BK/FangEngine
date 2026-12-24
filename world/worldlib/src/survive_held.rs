@@ -898,7 +898,7 @@ fn ramp(t: f32, a: f32, b: f32) -> f32 {
 }
 
 const SMG_WELL: f32 = 3.45; // where along the submachine gun its magazine is
-const SMG_DROP: f32 = 5.0; // and how far down a hand takes it
+const SMG_DROP: f32 = 4.0; // and how far down a hand takes it
 
 // How far out of the gun the submachine gun's magazine is, 0 to 1, at `t` of a reload.
 fn magazine_out(t: f32) -> f32 {
