@@ -463,8 +463,9 @@ None of this is ZombieGame's, and none of it changes a row of the tables that th
 - **Not there:** the outside of public buildings, police stations and bases, furniture, rocks, parked cars, doors; zombies that break walls; anything that comes down because what held it is gone; upper-floor holes as a way for
   zombies; anything online (slice 6 of `multiplayer.md`).
 
-**Building** (rules: `survival/src/building.rs`; the blocks: `blocks.rs`; placing them, and zombies at them: `survive_build.rs`; check: `survivalcheck building`)
+**Voxel Build Mode** (rules: `survival/src/building.rs`; the blocks: `blocks.rs`; placing them, and zombies at them: `survive_build.rs`; check: `survivalcheck building`)
 
+- **Where:** in arcade, not in hardcore (`voxel_build` in [modes.md](modes.md)); `FANG_VOXEL_BUILD=0` or `1` says otherwise.
 - **T** begins and ends it. A frame shows where the next block goes, red where it cannot; the left button places, held or clicked, the right one takes back, the wheel or R changes the kind. Any number key ends it too.
 - Blocks are 40 units (1.2 m) each way: a wooden one and a flight of stairs cost 1 wood, a metal one 2 scrap. At most 1500 in a world. Taking one back gives all of that, unless less than half of its strength is left.
 - **Where it goes:** against the side of the block looked at, within 130 units of the chest; on top of that one where the player stands in the way; else on the ground, in line with a block within 140 units, or with a house. Before a doorway or a hole in

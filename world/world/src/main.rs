@@ -113,6 +113,8 @@ fn main() {
         if env_on("FANG_HARDCORE") {
             game.mode = survival::mode::HARDCORE;
         }
+        // FANG_VOXEL_BUILD=0 or 1: Voxel Build Mode, whatever the mode has
+        game.mode = game.mode.with_voxel_build(if env_on("FANG_VOXEL_BUILD") { Some(true) } else if env_off("FANG_VOXEL_BUILD") { Some(false) } else { None });
         game.newcomers = true;
         game.enable_survival();
         if let Some(s) = game.survival.as_mut() {

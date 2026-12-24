@@ -1,4 +1,4 @@
-// survive_build - the player builds: T takes the hands to it, and then the left button puts a block where the frame before the player
+// survive_build - Voxel Build Mode, the player builds with cubes: T takes the hands to it, and then the left button puts a block where the frame before the player
 // shows it, the right one takes a block back, and the wheel or R goes on to the next kind. Rules: survival::building; the blocks
 // themselves: blocks.rs. A block goes against the side of the one looked at, or else on the ground, in line with what stands near.
 // Zombies that are kept from somebody beat on what is in their way. Ours, not ZombieGame's.
@@ -60,10 +60,10 @@ impl Survival {
         self.bag.count(d.item) / (d.cost as u32)
     }
 
-    // The keys of it, before the step's others. `able`: on foot, on land and not in hiding.
+    // The keys of it, before the step's others. `able`: on foot, on land and not in hiding. Only where the mode has Voxel Build Mode (mode.rs).
     pub fn build_keys(&mut self, pressed: u64, wheel: i32, able: bool) {
         self.land();
-        if !able || self.dead {
+        if !able || self.dead || !self.mode.voxel_build {
             self.building.on = false;
         } else if !self.ui_open() && pressed & KEY_T != 0 {
             self.building.on = !self.building.on;
@@ -394,6 +394,6 @@ impl Survival {
 
     // Has the player something to build with, and never yet built?
     pub fn build_hint(&self) -> bool {
-        !self.building.on && self.building.placed == 0 && self.bag.count(item::WOOD) >= 2
+        self.mode.voxel_build && !self.building.on && self.building.placed == 0 && self.bag.count(item::WOOD) >= 2
     }
 }

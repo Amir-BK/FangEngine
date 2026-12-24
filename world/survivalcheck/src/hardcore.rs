@@ -2,7 +2,7 @@
 // while those who live here are there, at their slower pace, and come for a noise; no kill is rewarded, no bite softened, and a life after a
 // death begins like the first. Beside each the same in arcade, so that a check that looks at nothing would show.
 
-use fang::host::KEY_RESTART;
+use fang::host::{KEY_RESTART, KEY_T};
 use survival::foe;
 use survival::item;
 use survival::mode::{self, Mode, ARCADE, HARDCORE};
@@ -159,6 +159,18 @@ pub fn run(c: &mut Check) {
     let s = survival_mut(&mut g);
     let refused = ["band", "brute", "horde", "stalker", "crate"].iter().all(|w| s.command(w, "") == Some("not in hardcore survival".to_string()));
     c.line(refused, "the console sends nobody either");
+
+    // T, with wood in the bag: does it begin to build?
+    let builds = |m: Mode| -> bool {
+        let mut g = start(m);
+        survival_mut(&mut g).bag.add(item::WOOD, 10);
+        frame(&mut g, &input(0, 0));
+        let told = survival(&g).build_hint();
+        frame(&mut g, &input(KEY_T, 0));
+        told && survival(&g).building.on
+    };
+    c.line(builds(ARCADE) && !builds(HARDCORE), "Voxel Build Mode is in arcade and not in hardcore");
+    c.line(builds(HARDCORE.with_voxel_build(Some(true))) && !builds(ARCADE.with_voxel_build(Some(false))) && ARCADE.with_voxel_build(None) == ARCADE, "unless the switch says otherwise");
     s.set_clock(Some("21:00".to_string()), None);
     c.line(s.objective().starts_with("Dark until dawn, ") || s.objective().starts_with("Find"), "and the line under the clock does not speak of holding out");
 }
