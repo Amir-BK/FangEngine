@@ -1,12 +1,18 @@
 //! The island and who is on it: where everybody stands, and what is still to be done of what they pressed. The ground, the walls and the
-//! step itself are asked of worldlib (its walker.rs), which the clients walk with too.
+//! step itself are asked of worldlib (its walker.rs), which the clients walk with too. It has the book of doors as well: what is in it is so.
 
 use crate::dice::Dice;
+use areas::book;
+use areas::save::{Door, Folk, Save};
 use gate::pace::{Pace, SAVED_MOST};
+use wire::tell::Own;
 use worldlib::character::Character;
+use worldlib::doorways::{DoorLeft, DoorName};
 use worldlib::obstacle::Obstacle;
 use worldlib::walker::{self, Feet, Press};
 use worldlib::world::World;
+
+ghost { from Rattle.areas.specs use save_short as areas_save_short, folk_short as areas_folk_short };
 
 /// Chunks (30 m) round everybody that are built ahead of them.
 const VIEW: i32 = 4;
@@ -31,6 +37,17 @@ const ROUND_HOME: u32 = 1500;
 /// One spot is tried round a place each step, this far from it at most, and after so many another place is thought of.
 const ROUND_PLACE: u32 = 400;
 const TRIES: u32 = 40;
+
+/// Doors that a player has asked for and that wait, and the steps from one to the next.
+const WORKS_MOST: usize = 4;
+const HANDS: u32 = 6;
+
+/// A door that a player wants open or shut.
+#[derive(Clone, Copy)]
+pub struct Work {
+    pub name: DoorName,
+    pub opens: bool,
+}
 
 /// An input with its number.
 #[derive(Clone, Copy)]
@@ -60,6 +77,9 @@ pub struct Player {
     /// Steps that it has been here with a line.
     spent: u32,
     waiting: Vec<Asked>,
+    works: Vec<Work>,
+    /// Steps until it has a hand free for the next door.
+    busy: u32,
     pace: Pace,
     tries: u32,
 }
@@ -67,7 +87,7 @@ pub struct Player {
 impl Player {
     #[unconfined]
     pub fn new(who: u16, hash: Vec<u8>, name: Vec<u8>, looks: Vec<u8>) -> Player {
-        Player { who, hash, name, looks, restyled: false, here: true, placed: false, feet: Feet::nowhere(), answered: 0, alone: 0, spent: 0, waiting: Vec::new(), pace: Pace::new(), tries: 0 }
+        Player { who, hash, name, looks, restyled: false, here: true, placed: false, feet: Feet::nowhere(), answered: 0, alone: 0, spent: 0, waiting: Vec::new(), works: Vec::new(), busy: 0, pace: Pace::new(), tries: 0 }
     }
 
     /// Its player is there (again), with a new line: what the old one still had to say is void.
@@ -76,6 +96,7 @@ impl Player {
         self.alone = 0;
         self.answered = 0;
         self.waiting.clear();
+        self.works.clear();
     }
 
     /// It is off the island with the next step, and does not stand on.
@@ -91,6 +112,13 @@ impl Player {
     /// How many inputs wait for their step: a client that sees some all the time lets its own clock go slower.
     pub fn waits(&self) -> u8 {
         if self.waiting.len() < 255 { self.waiting.len() as u8 } else { 255 }
+    }
+
+    /// It wants to open or shut a door.
+    pub fn work(&mut self, w: Work) {
+        if self.placed && self.works.len() < WORKS_MOST {
+            self.works.push(w);
+        }
     }
 
     /// An input has come.
@@ -119,6 +147,21 @@ pub struct Island {
     /// The world in a number: a client whose own is another has other walls.
     pub stamp: u32,
     pub players: Vec<Player>,
+    /// Every door that is not as it was made.
+    pub book: Vec<Door>,
+    /// Those that have changed since somebody last took them out of here.
+    pub changed: Vec<Door>,
+}
+
+/// One of a chunk's two numbers as the book has it.
+pub fn shifted(at: i32) -> u16 {
+    if at < -32768 {
+        0
+    } else if at > 32767 {
+        65535
+    } else {
+        (at + 32768) as u16
+    }
 }
 
 /// Where a player is in a list, by its number.
@@ -135,6 +178,34 @@ pub fn index_of(players: &[Player], who: u16) -> Option<usize>
     None
 }
 
+/// A text of the save, no longer than it may be.
+fn up_to_32(bytes: &[u8]) -> Vec<u8>
+    ensures { length result ≤ 32 }
+{
+    let mut v: Vec<u8> = Vec::new();
+    if bytes.len() <= 32 {
+        v.extend_from_slice(bytes);
+    }
+    v
+}
+
+/// A player as it is saved. (Nothing of it is longer than wire has it; what were would be left out.)
+fn folk_of(p: &Player) -> Folk
+    ensures { areas_folk_short result }
+{
+    let mut name: Vec<u8> = Vec::new();
+    if p.name.len() <= 24 {
+        name.extend_from_slice(&p.name);
+    }
+    let mut looks: Vec<u8> = Vec::new();
+    if p.looks.len() <= 16 {
+        looks.extend_from_slice(&p.looks);
+    }
+    let f = &p.feet;
+    let feet = Own { x: f.x, y: f.y, z: f.z, road: f.road, depth: f.depth, yaw: f.yaw, speed: f.speed, aside: f.aside, legs: f.legs, state: f.state };
+    Folk { who: p.who, hash: up_to_32(&p.hash), name, looks, placed: if p.placed { 1 } else { 0 }, feet, spent: p.spent }
+}
+
 impl Island {
     /// Takes a few seconds: the roads and rivers of the whole island are laid.
     #[unconfined]
@@ -144,7 +215,7 @@ impl Island {
         walker::dress(&mut world);
         let stamp = walker::stamp(&mut world);
         let home = walker::home(&world);
-        Island { world, body: Character::new(), near: Vec::new(), home, stamp, players: Vec::new() }
+        Island { world, body: Character::new(), near: Vec::new(), home, stamp, players: Vec::new(), book: Vec::new(), changed: Vec::new() }
     }
 
     /// How many play. Figures that only stand on are not counted, or a few people could keep everybody else out.
@@ -305,9 +376,99 @@ impl Island {
         }
     }
 
+    /// The player at `at` opens or shuts the door it has asked for, if it can. `now`: the second since 1970.
+    #[unconfined]
+    fn work(&mut self, at: usize, now: u64) {
+        if at >= self.players.len() {
+            return;
+        }
+        if self.players[at].busy > 0 {
+            self.players[at].busy -= 1;
+            return;
+        }
+        if self.players[at].works.len() == 0 {
+            return;
+        }
+        let w = self.players[at].works.remove(0);
+        let area = match w.name.area() {
+            Some(a) => a,
+            None => return,
+        };
+        if self.book.len() >= book::DOORS_MOST && book::find(&self.book, w.name.lot_x, w.name.lot_y, w.name.n).is_none() {
+            return;
+        }
+        let mut feet: Vec<Feet> = Vec::new();
+        for p in self.players.iter() {
+            if p.here && p.placed {
+                feet.push(p.feet);
+            }
+        }
+        if at >= self.players.len() {
+            return;
+        }
+        let own = self.players[at].feet;
+        if let Some(left) = walker::work_door(&mut self.world, &own, &w.name, w.opens, &feet, &mut self.near) {
+            let (area_x, area_y) = (shifted(area[0]), shifted(area[1]));
+            let d = Door { lot_x: w.name.lot_x, lot_y: w.name.lot_y, n: w.name.n, area_x, area_y, state: left.state, points: left.points, mends: left.mends, touched: now };
+            let _ = book::put(&mut self.book, d);
+            self.changed.push(d);
+            if at < self.players.len() {
+                self.players[at].busy = HANDS;
+            }
+        }
+    }
+
+    /// What was saved. The doors are only those of the same world; in another one nobody stands where they stood.
+    #[unconfined]
+    pub fn recall(&mut self, s: Save) {
+        let same = s.stamp == self.stamp;
+        for f in s.folk.iter() {
+            if f.who == 0 || self.players.len() >= KNOWN_MOST {
+                continue;
+            }
+            let mut p = Player::new(f.who, f.hash.clone(), f.name.clone(), f.looks.clone());
+            let o = &f.feet;
+            let feet = Feet { x: o.x, y: o.y, z: o.z, road: o.road, depth: o.depth, yaw: o.yaw, speed: o.speed, aside: o.aside, legs: o.legs, state: o.state };
+            p.here = false;
+            p.placed = same && f.placed != 0 && feet.sound();
+            if p.placed {
+                p.feet = feet;
+            }
+            p.spent = f.spent;
+            self.players.push(p);
+        }
+        if same {
+            for d in s.doors.iter() {
+                let name = DoorName { lot_x: d.lot_x, lot_y: d.lot_y, n: d.n };
+                self.world.leave_door(&name, &DoorLeft { state: d.state, points: d.points, mends: d.mends });
+            }
+            self.book = s.doors;
+        }
+    }
+
+    /// What is to be saved. `word`: the password that holds, `given`: the one that the server was started with.
+    #[unconfined]
+    pub fn remember(&self, at: u64, word: &str, given: &str) -> Save
+        ensures { areas_save_short result }
+    {
+        let mut folk: Vec<Folk> = Vec::new();
+        for p in self.players.iter() {
+            if folk.len() < 65535 {
+                folk.push(folk_of(p));
+            }
+        }
+        let mut doors: Vec<Door> = Vec::new();
+        for d in self.book.iter() {
+            if doors.len() < 65535 {
+                doors.push(*d);
+            }
+        }
+        Save { stamp: self.stamp, at, word: up_to_32(word.as_bytes()), given: up_to_32(given.as_bytes()), folk, doors }
+    }
+
     /// One step of the island. Returns the numbers of those who are gone from it now.
     #[unconfined]
-    pub fn step(&mut self, dice: &mut Dice) -> Vec<u16> {
+    pub fn step(&mut self, dice: &mut Dice, now: u64) -> Vec<u16> {
         let mut gone: Vec<u16> = Vec::new();
         for p in self.players.iter_mut() {
             if p.here && p.alone == 0 {
@@ -339,6 +500,14 @@ impl Island {
                 } else {
                     self.arrive(at, dice);
                 }
+            }
+            at += 1;
+        }
+        // (when everybody has walked: so one report says where they all were before a door changed, and what they do next they do after it)
+        at = 0;
+        while at < self.players.len() {
+            if self.players[at].here && self.players[at].placed {
+                self.work(at, now);
             }
             at += 1;
         }

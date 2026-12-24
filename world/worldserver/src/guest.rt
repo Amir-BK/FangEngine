@@ -1,5 +1,7 @@
 //! One client: its socket, its line, and what is still to be sent to it.
 
+use areas::book;
+use areas::save::Door;
 use gate::frames::{put_frame, BINARY};
 use gate::line::{Got, Line};
 use std::io::{ErrorKind, Read, Write};
@@ -8,6 +10,25 @@ use wire::tell::{self, Tell};
 
 /// A client that is so far behind is let go.
 const UNSENT_MOST: usize = 262144;
+
+/// A player knows the doors within so many chunks, both ways, of where it was when it last heard, and hears again after so many more.
+const KNOWS: u16 = 14;
+const EVERY: u16 = 4;
+const DOORS_A_STEP: u32 = 64;
+
+fn apart(a: u16, b: u16) -> u16 {
+    if a < b { b - a } else { a - b }
+}
+
+fn is_near(d: &Door, x: u16, y: u16) -> bool {
+    apart(d.area_x, x) <= KNOWS && apart(d.area_y, y) <= KNOWS
+}
+
+fn how_it_is(d: &Door) -> Tell
+    ensures { specs.tell_short result }
+{
+    Tell::Door { lot_x: d.lot_x, lot_y: d.lot_y, n: d.n, state: d.state, points: d.points, mends: d.mends }
+}
 
 #[derive(Drop)]
 pub struct Guest {
@@ -18,6 +39,9 @@ pub struct Guest {
     pub behind: bool,
     /// The number of its player, 0 until it has been let in.
     pub who: u16,
+    /// The chunk (island::shifted) round which it knows every door that is not as it was made, and those it is still to hear of.
+    knows: Option<(u16, u16)>,
+    doors: Vec<Door>,
     /// Steps that have gone by before it was let in.
     pub waited: u32,
     /// It has shown the keeper's secret (keeper.rt).
@@ -34,7 +58,7 @@ pub enum Next {
 
 impl Guest {
     pub fn new(socket: TcpStream) -> Guest {
-        Guest { socket, line: Line::new(), unsent: Vec::new(), behind: false, who: 0, waited: 0, keeps: false, leaves: false }
+        Guest { socket, line: Line::new(), unsent: Vec::new(), behind: false, who: 0, knows: None, doors: Vec::new(), waited: 0, keeps: false, leaves: false }
     }
 
     /// A step has begun: takes what has come, as far as there is room. False: hang up.
@@ -70,6 +94,54 @@ impl Guest {
                 Got::Message(m) => return Next::Message(m),
                 Got::Done => {}
             }
+        }
+    }
+
+    /// Its player is in this chunk: every few chunks on its way it is to hear of the doors that have come near.
+    pub fn stands(&mut self, x: u16, y: u16, doors: &[Door]) {
+        let before = self.knows;
+        if let Some((a, b)) = before {
+            if apart(a, x) < EVERY && apart(b, y) < EVERY {
+                return;
+            }
+        }
+        self.knows = Some((x, y));
+        let mut all: Vec<Door> = Vec::new();
+        book::near(doors, x, y, KNOWS, &mut all);
+        for d in all.iter() {
+            let had = match before {
+                Some((a, b)) => is_near(d, a, b),
+                None => false,
+            };
+            if !had {
+                self.doors.push(*d);
+            }
+        }
+    }
+
+    /// A door has changed. If the news of how it was has yet to go out, it is the news of how it is now.
+    pub fn hears(&mut self, d: &Door) {
+        if let Some((x, y)) = self.knows {
+            if !is_near(d, x, y) {
+                return;
+            }
+            if book::find(&self.doors, d.lot_x, d.lot_y, d.n).is_some() {
+                let _ = book::put(&mut self.doors, *d);
+            } else {
+                self.tell(&how_it_is(d));
+            }
+        }
+    }
+
+    /// Some of the doors that it is still to hear of.
+    pub fn tell_doors(&mut self) {
+        let mut n: u32 = 0;
+        while n < DOORS_A_STEP {
+            match self.doors.pop() {
+                Some(d) => self.tell(&how_it_is(&d)),
+                None => return,
+            }
+            n += 1;
         }
     }
 

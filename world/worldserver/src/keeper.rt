@@ -7,7 +7,7 @@
 //!                 metres east and south of the island's middle, minutes played, inputs that wait, address
 //!   log           seconds ago, and what happened: the last 60 things
 //!   say TEXT      everybody reads it
-//!   word WORD     the password from now on; none if WORD is left out. It is forgotten when the server ends
+//!   word WORD     the password from now on; none if WORD is left out. It is saved with the world, until the server is started with another one
 //!   off NUMBER    that player is sent off, and may come in again
 //!   restart       the server ends in a second; what runs it (Docker) starts it again
 
@@ -44,6 +44,11 @@ pub struct Desk {
     pub worst: u64,
     /// Steps until the end, 0 if none is planned.
     pub last: u32,
+    /// The password that the server was started with.
+    pub given: String,
+    /// Whether there is something new since the last save, and how that one stands: seconds ago, or that nothing is saved here.
+    pub unsaved: bool,
+    pub saved: String,
     notes: Vec<Note>,
 }
 
@@ -68,7 +73,26 @@ fn short(text: &str) -> Vec<u8>
 
 impl Desk {
     pub fn new(title: String, word: String, secret: String) -> Desk {
-        Desk { title, word, secret, steps: 0, mean: 0, worst: 0, last: 0, notes: Vec::new() }
+        let given = word.clone();
+        Desk { title, word, secret, steps: 0, mean: 0, worst: 0, last: 0, given, unsaved: false, saved: String::from("never"), notes: Vec::new() }
+    }
+
+    /// The passwords of a save: the one that held then holds again, unless the server has now been started with another one than then.
+    pub fn recall(&mut self, word: &[u8], given: &[u8]) {
+        if given == self.given.as_bytes() {
+            if let Ok(w) = str::from_utf8(word) {
+                self.word = String::from(w);
+            }
+        }
+    }
+
+    /// The end is near: the players hear of it, and their games look for the server until it is there again.
+    pub fn ends(&mut self, guests: &mut Vec<Guest>) {
+        if self.last == 0 {
+            everybody(guests, "The server starts again. Your game will find it by itself.");
+            self.note(String::from("starts again"));
+            self.last = LAST_STEPS;
+        }
     }
 
     /// Something happened that the keeper may want to know of. It is kept here only: names and addresses are not for a log file.
@@ -220,6 +244,8 @@ pub fn keep(desk: &mut Desk, guests: &mut Vec<Guest>, isle: &mut Island, at: usi
         line(guests, at, &format!("mean\t{}", desk.mean));
         line(guests, at, &format!("worst\t{}", desk.worst));
         line(guests, at, &format!("memory\t{}", memory()));
+        line(guests, at, &format!("doors\t{}", isle.book.len()));
+        line(guests, at, &format!("saved\t{}", desk.saved));
         line(guests, at, &format!("word\t{}", desk.word));
     } else if verb == "players" {
         players(guests, isle, at);
@@ -233,6 +259,7 @@ pub fn keep(desk: &mut Desk, guests: &mut Vec<Guest>, isle: &mut Island, at: usi
         line(guests, at, "said");
     } else if verb == "word" && rest.len() <= 32 {
         desk.word = String::from(rest);
+        desk.unsaved = true;
         desk.note(String::from(if rest.len() > 0 { "the password was changed" } else { "no password is asked for any more" }));
         line(guests, at, "changed");
     } else if verb == "off" {
@@ -242,9 +269,7 @@ pub fn keep(desk: &mut Desk, guests: &mut Vec<Guest>, isle: &mut Island, at: usi
         };
         line(guests, at, if gone { "sent off" } else { "no such player is here" });
     } else if verb == "restart" {
-        everybody(guests, "The server starts again. Your game will find it by itself.");
-        desk.note(String::from("starts again"));
-        desk.last = LAST_STEPS;
+        desk.ends(guests);
         line(guests, at, "starts again");
     } else {
         line(guests, at, "status, players, log, say TEXT, word WORD, off NUMBER, restart");

@@ -2,7 +2,15 @@ from RattleGenerated.Prelude use ThisTarget
 mod proofs ⦃this_target : ThisTarget⦄ where
 
 from Rattle.core.specs.Lemmas.Auto use auto, with_elements, with_lists
+from RattleGenerated.Prelude use List, [], ◌++◌, ◌∷◌
+from Rattle.areas.specs use all_of, folk_short
+from Rattle.areas.types use save-Folk as Folk
 from std.List use append-nil, append_assoc
 from native.List use elements, lengths
 
-pub ruleset default_tactic = (auto, with_elements, with_lists, elements, lengths, append-nil, append_assoc)
+-- One more player in the list to be saved.
+pub folk-one-more : (them : List Folk) (f : Folk) → all_of folk_short them → folk_short f → all_of folk_short (them ++ [ f ])
+folk-one-more [] _ _ one = (one, tt)
+folk-one-more (g ∷ rest) f all one = (all.0, folk-one-more rest f all.1 one)
+
+pub ruleset default_tactic = (auto, with_elements, with_lists, elements, lengths, append-nil, append_assoc, folk-one-more)

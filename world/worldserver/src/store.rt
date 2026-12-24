@@ -1,0 +1,170 @@
+//! The world on disk: what the island remembers is written every half minute and at the end, and read at the start (areas' save.rt has the
+//! format). FILE is always whole: a save is written beside it as FILE.new, and takes its place only when it is on the disk. The one before is
+//! FILE.prev, and FILE.h00 to FILE.h23 are the first ones of each hour of the last day (UTC).
+//!
+//! A server never begins an empty world over one that is there: if there are files and none can be read, it does not start.
+
+use areas::save::{self, Save};
+use std::fs::{self, File, OpenOptions};
+use std::io::{self, ErrorKind, Write};
+use std::os::unix::fs::OpenOptionsExt;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::Arc;
+use std::thread;
+use std::time::Duration;
+
+#[derive(Drop)]
+pub struct Store {
+    path: String,
+    /// A save is being written.
+    busy: Arc<AtomicBool>,
+    /// The second since 1970 of the last save that is on the disk, 0 if there is none yet.
+    done: Arc<AtomicU64>,
+}
+
+/// What there is at the start.
+#[derive(Drop)]
+pub enum Found {
+    Nothing,
+    /// A save, the file it is from, and a word on the others if there is something to say.
+    World(Save, String, String),
+    /// Files, but no save that can be read, and why.
+    Broken(String),
+}
+
+/// Writes a whole file: `path` has the old content or the new one, whatever happens in between. Nobody else may read it (it has the password).
+#[unconfined]
+fn replace(path: &str, bytes: &[u8], old: Option<&str>) -> io::Result<()> {
+    let new = format!("{}.new", path);
+    let mut f = OpenOptions::new().write(true).create(true).truncate(true).mode(384).open(new.as_str())?;
+    f.write_all(bytes)?;
+    f.sync_all()?;
+    if let Some(old) = old {
+        if let Err(e) = fs::rename(path, old) {
+            if e.kind() != ErrorKind::NotFound {
+                return Err(e);
+            }
+        }
+    }
+    fs::rename(new.as_str(), path)?;
+    let folder = match path.rsplit_once('/') {
+        Some(("", _)) => "/",
+        Some((folder, _)) => folder,
+        None => ".",
+    };
+    File::open(folder)?.sync_all()
+}
+
+/// Puts the save of the second `at` on the disk, and a copy of it if it is the hour's first one. `last`: the second of the one before.
+#[unconfined]
+fn put(path: &str, at: u64, bytes: &[u8], last: u64) -> io::Result<()> {
+    let prev = format!("{}.prev", path);
+    replace(path, bytes, Some(prev.as_str()))?;
+    if at / 3600 != last / 3600 {
+        replace(&format!("{}.h{:02}", path, at / 3600 % 24), bytes, None)?;
+    }
+    Ok(())
+}
+
+impl Store {
+    pub fn new(path: String) -> Store {
+        Store { path, busy: Arc::new(AtomicBool::new(false)), done: Arc::new(AtomicU64::new(0)) }
+    }
+
+    /// The second since 1970 of the last save that is on the disk.
+    pub fn done(&self) -> u64 {
+        self.done.load(Ordering::Relaxed)
+    }
+
+    /// Has a save written, by a thread of its own: a disk may take longer than a step. False: it is still busy with the one before.
+    #[unconfined]
+    pub fn give(&self, at: u64, bytes: Vec<u8>) -> bool {
+        if self.busy.swap(true, Ordering::Acquire) {
+            return false;
+        }
+        let (path, busy, done) = (self.path.clone(), self.busy.clone(), self.done.clone());
+        thread::spawn_detached(move || {
+            match put(&path, at, &bytes, done.load(Ordering::Relaxed)) {
+                Ok(()) => done.store(at, Ordering::Relaxed),
+                Err(e) => eprintln!("worldserver: the world was not saved: {}", e),
+            }
+            busy.store(false, Ordering::Release);
+        });
+        true
+    }
+
+    /// The last save, written here: when this returns it is on the disk, or it is told why not.
+    #[unconfined]
+    pub fn end(&self, at: u64, bytes: &[u8]) -> io::Result<()> {
+        let mut waited: u32 = 0;
+        while self.busy.swap(true, Ordering::Acquire) && waited < 500 {
+            thread::sleep(Duration::from_millis(10));
+            waited += 1;
+        }
+        put(&self.path, at, bytes, self.done())
+    }
+}
+
+fn reason(why: u8) -> &'static str {
+    match why {
+        1 => "it is no save",
+        2 => "it is of another version of the server",
+        3 => "a part of it is missing",
+        4 => "it is damaged",
+        _ => "it cannot be read",
+    }
+}
+
+/// The newest save of FILE, FILE.new and FILE.prev. (Between the two renames there is no FILE, but FILE.new is whole.)
+#[unconfined]
+pub fn find(path: &str) -> Found {
+    let mut best: Option<Save> = None;
+    let mut from = String::new();
+    let mut trouble = String::new();
+    let mut there = false;
+    for tail in ["", ".new", ".prev"] {
+        let name = format!("{}{}", path, tail);
+        let bytes = match fs::read(name.as_str()) {
+            Ok(b) => b,
+            Err(e) => {
+                if e.kind() != ErrorKind::NotFound {
+                    there = true;
+                    trouble.push_str(&format!("{}: {}. ", name, e));
+                }
+                continue;
+            }
+        };
+        match save::read(&bytes) {
+            Some(s) => {
+                let newer = match &best {
+                    Some(b) => s.at > b.at,
+                    None => true,
+                };
+                if newer {
+                    best = Some(s);
+                    from = name;
+                }
+            }
+            None => {
+                // (a FILE.new that is not whole is one that was being written)
+                if tail != ".new" {
+                    there = true;
+                    trouble.push_str(&format!("{}: {}. ", name, reason(save::why(&bytes))));
+                }
+            }
+        }
+    }
+    match best {
+        Some(s) => Found::World(s, from, trouble),
+        None => if there { Found::Broken(trouble) } else { Found::Nothing },
+    }
+}
+
+/// Puts a file aside under another name before anything is written over it.
+#[unconfined]
+pub fn aside(path: &str, name: &str) -> io::Result<()> {
+    match fs::read(path) {
+        Ok(bytes) => replace(name, &bytes, None),
+        Err(e) => if e.kind() == ErrorKind::NotFound { Ok(()) } else { Err(e) },
+    }
+}
