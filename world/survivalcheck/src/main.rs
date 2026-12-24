@@ -18,6 +18,8 @@ mod motion;
 mod needs;
 mod night;
 mod pads;
+mod place_port;
+mod place_tower;
 mod places;
 mod played;
 mod rivers;

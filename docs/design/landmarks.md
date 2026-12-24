@@ -118,18 +118,23 @@ the statue's end), each a slope of `PARK_BANK` = 460 units below the next, over 
 
 ## The port
 
-The town's port, one street behind the quay: whoever comes down the road stands between the harbour master's office and the warehouse and sees the sea, the crane and the
-ship on the beach. The yard is `a` -2500 to -600, the quay -700 to 900, at `o` -1900 to 1900; the pier goes out at `o` 1450 to 1800, the mole at -2500 to -2200 and turns before the
-basin (`places::PORT_DECKS`).
+The town's port, one street behind the quay: whoever comes down the road stands between the warehouse and the harbour master's office and sees the sea and
+the crane. The yard is `a` -2500 to -600, the quay -700 to 900, at `o` -1900 to 1900; the pier goes out at `o` 1450 to 1800, the mole at -2500 to -2200 and turns
+before the basin (`places::PORT_DECKS`). Built in `port.rs` (street, edges, lamps, what was dropped), `port_crane.rs`, `port_cargo.rs` (containers, crates,
+boat, lift truck), `portside.rs` (plans, furniture, supplies) and `portside_looks.rs` (signs, roofs, outsides). `survivalcheck places` walks the ways.
 
-- **The harbour street** from the gate at `a` = -2500 to the quay, 260 wide, and along the houses: asphalt, kerbs, rails set into the quay for the crane.
-- **The crane:** a portal crane on the quay, 25 m high, one walks and drives under its legs. Its jib points at the sea. Seen from far.
-- **On the quay:** containers and crates one can climb on or hide behind, bollards, tyres along the edge, a stack of fish boxes, a forklift, coils of rope, a small
-  boat on trestles. Room to walk everywhere, and one stack that is a way up onto the warehouse's roof.
-- **The harbour master's office**, two storeys, a bay window upstairs to the sea, ПОРТ on the front: a counter and files downstairs, the office with radio and charts above.
-- **The warehouse**, one high hall with a sliding door as wide as a lorry (`barn.rs` has one), rows of racks, a gallery with an office at one end.
-- **The fish hall**, tiled, long sinks and tables, a cold room without a window behind it, РЫБА on the front.
-- **The light keeper's house**, a small home with a kitchen and a bedroom (worldgen's rooms, as the lodge has them).
+- **The street** from the road's end to the quay, kerbs, concrete yards beside it; rails in the quay for the crane, bollards, tyres, ladders, dead lamps.
+  Those who left dropped suitcases by the pier and a hand cart; a crate still hangs from the crane.
+- **The crane:** 25 m, a portal that a lorry drives through both ways, a machine house, a glass cab, a lattice jib to the sea. Seen from far.
+- **On the quay:** containers with numbers (two open), crates, barrels, rope, fish boxes, a lift truck, a boat on trestles.
+- **The way up:** crates and containers beside the warehouse, no step higher than a walker takes (24), onto its flat roof. They are stood on in the open
+  house (`portside::STACK`, `fit`); the containers also stop cars.
+- **The office**, two storeys: a counter and files downstairs, upstairs the chart office with a bay over the sea and a radio room. ПОРТ on front and end.
+- **The warehouse**, one hall 170 high with windows under the roof: racks, a sliding door that stands open (lorry wide; cars still stop at a house), a
+  person's door at each side, a gallery with the foreman's desk up a stair. СКЛАД and 7.
+- **The fish hall**, tiled: sinks, gutting tables, a cold room without a window and a store. РЫБА on the front and the end.
+- **The light keeper's house:** living room, kitchen, bedroom (worldgen's rooms).
+- Left out: maps and a flare are not items, so the office has fire bottles for the flare.
 
 ## The wreck and the light
 

@@ -191,7 +191,7 @@ impl Quay {
             out.push(s.lot(crate::civic::HARBOUR_OFFICE, -950.0, 560.0, 1.0, 0.0, 448.0, 384.0, z));
             out.push(s.lot(crate::civic::WAREHOUSE, -1000.0, -1000.0, 1.0, 0.0, 800.0, 544.0, z));
             out.push(s.lot(crate::civic::FISH_HALL, -1000.0, 1500.0, 1.0, 0.0, 704.0, 448.0, z));
-            out.push(s.lot(crate::civic::LIGHT_KEEPER, -860.0, -2150.0, 1.0, 0.0, 352.0, 352.0, z));
+            out.push(s.lot(crate::civic::LIGHT_KEEPER, -890.0, -2150.0, 1.0, 0.0, 352.0, 352.0, z));
             out.push(s.lot(crate::civic::FREIGHTER, PORT_SHIP[0], PORT_SHIP[1], 0.0, -1.0, 800.0, 320.0, z));
             let mut light = s.lot(crate::civic::LIGHTHOUSE, PORT_LIGHT[0], PORT_LIGHT[1], 0.0, -1.0, 240.0, 240.0, z);
             light.phw = 130.0; // (the bed beside the mole stays as it is)
