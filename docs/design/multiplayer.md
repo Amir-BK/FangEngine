@@ -113,9 +113,11 @@ Measured 2026-12-24 on the owner's PC, while other checks ran.
 
 - **The order in the step does it.** First every player walks, then the doors are worked, then comes the report, then the news of the doors. A client that hears of a door walks its unanswered inputs again, and so arrives where the server does. The
   design had expected a correction for whoever walks through at that moment.
-- **Nobody is shut in a door.** A walker who asks for the door to be shut while it stands in it is not heard.
+- **Nobody is shut in a door**, and no door moves for somebody who cannot reach it. A walker stands in a doorway and asks for it to be shut; all eight ask for doors behind walls and far away. Both checks were tried with the rule taken
+  out of the server, and both fail then.
 - **`--check` looks at a file**, and does not ask a running server for its health, as was planned. The console and the list of servers do that.
-- **A client that pauses for half a second is corrected once**: it sends more inputs at once than the twelve that the server lets wait. That was so in slice 2, but only a busy computer showed it.
+- **More than twelve inputs at once cost a correction**, since the server lets the oldest go. Two runs of the two-browser check on a very busy PC had one, with 16 and 18 inputs unanswered and nobody at a door. What stood still then
+  is not known; the check now has the pages log their own pauses. Both protocols, twice each in turn on the same busy PC: 3 to 5 unanswered 19 of 20 times, 6 at most, no pause, no correction.
 - **Not tried:** a full disk, and a machine that loses its power.
 
 ## Plain Rattle
