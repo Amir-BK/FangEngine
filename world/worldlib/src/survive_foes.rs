@@ -260,6 +260,7 @@ fn mix_zombie(z: &Zombie, m: &mut Mix) {
 
 pub struct Foes {
     pub list: Vec<Zombie>, // the ones in the world, the fallen among them
+    pub fast: bool, // the kinds and speeds of the mode (Survival::set_mode)
     pub noises: Vec<Noise>, // made since the last foes_step, which answers and clears them
     cries: Vec<Noise>, // of those that noticed the player in this step
     pub knocks: Vec<(DoorAt, f64)>, // the blows of this step on doors, and their damage (survive_doors.rs lands and clears them)
@@ -351,15 +352,15 @@ impl Foes {
             cell_pos.push(0);
         }
         cell_start.push(0);
-        Foes { list: Vec::new(), noises: Vec::new(), cries: Vec::new(), knocks: Vec::new(), stored: 0, dolls: Vec::new(), flings: Vec::new(), far_rng: Rng::new((seed ^ 0x5bd1e995) | 1), car_drag: 1.0, next_id: 1, rng: Rng::new(seed | 1), bite_wait: 0.0, records: Vec::new(), start_x: 0.0, start_y: 0.0, age: 0.0, step_t: 0.0, cursor: 0, around: around, cell_of: Vec::new(), cell_start: cell_start, cell_pos: cell_pos, cell_items: Vec::new(), graphs: Vec::new(), own: Vec::new(), own_most: zombie_pose::OWN, pose_view: None, eases: Vec::new(), rich: false, near: Vec::new() }
+        Foes { list: Vec::new(), fast: true, noises: Vec::new(), cries: Vec::new(), knocks: Vec::new(), stored: 0, dolls: Vec::new(), flings: Vec::new(), far_rng: Rng::new((seed ^ 0x5bd1e995) | 1), car_drag: 1.0, next_id: 1, rng: Rng::new(seed | 1), bite_wait: 0.0, records: Vec::new(), start_x: 0.0, start_y: 0.0, age: 0.0, step_t: 0.0, cursor: 0, around: around, cell_of: Vec::new(), cell_start: cell_start, cell_pos: cell_pos, cell_items: Vec::new(), graphs: Vec::new(), own: Vec::new(), own_most: zombie_pose::OWN, pose_view: None, eases: Vec::new(), rich: false, near: Vec::new() }
     }
 
     // Puts a zombie into the world (a switched-off kind becomes a walker). Answers its id.
     pub fn spawn(&mut self, kind: FoeKind, x: f64, y: f64, z: f64, yaw: f32, mind: Mind, pack: bool) -> u32 {
-        let def = foe::def(kind);
         let id = self.next_id;
         self.next_id += 1;
-        let speed = def.speed + (self.rng.next_f32() as f64 - 0.5) * def.speed_spread;
+        let (usual, wide) = foe::pace(kind, self.fast);
+        let speed = usual + (self.rng.next_f32() as f64 - 0.5) * wide;
         let mut born = blank(id, kind, x, y, z, yaw, speed, mind, pack);
         born.phase = self.rng.next_f32();
         born.timer = senses::idle_time(self.rng.next_f32() as f64);
@@ -1318,7 +1319,7 @@ impl Survival {
 // The residents of a chunk, by the numbers of population.js: how many by habitat and biome, which kinds, some in the houses, the
 // rest outdoors and clear of them, half of those in a built chunk before a front door. Nobody near (sx, sy), where the life began.
 // Only what is the same however the chunk was streamed is asked of the world: its houses and its ground.
-fn plan(world: &World, cx: i32, cy: i32, sx: f64, sy: f64, out: &mut Vec<Zombie>) {
+fn plan(world: &World, cx: i32, cy: i32, sx: f64, sy: f64, fast: bool, out: &mut Vec<Zombie>) {
     let ox = (cx as f64) * CHUNK;
     let oy = (cy as f64) * CHUNK;
     let mx = ox + CHUNK * 0.5;
@@ -1380,7 +1381,7 @@ fn plan(world: &World, cx: i32, cy: i32, sx: f64, sy: f64, out: &mut Vec<Zombie>
         let s = duty[0];
         let kind = foe::ON_DUTY[n];
         // the numbers from the top: the others count from below
-        let mut z = blank(resident_id(cx, cy, 7 - n), kind, 0.0, 0.0, 0.0, 0.0, foe::def(kind).speed, Mind::Idle, false);
+        let mut z = blank(resident_id(cx, cy, 7 - n), kind, 0.0, 0.0, 0.0, 0.0, foe::pace(kind, fast).0, Mind::Idle, false);
         let (x, y) = to_world(&s, s.door(), s.front_b + 50.0);
         z.x = x;
         z.y = y;
@@ -1398,10 +1399,12 @@ fn plan(world: &World, cx: i32, cy: i32, sx: f64, sy: f64, out: &mut Vec<Zombie>
     }
     let count = count.min(8 - guards);
     for n in 0..count {
-        let kind = foe::live_kind(foe::roll_kind(r.next()));
+        let roll = r.next();
+        let kind = foe::live_kind(if fast { foe::roll_kind(roll) } else { foe::roll_kind_slow(roll) });
         let def = foe::def(kind);
-        let spread = if kind == foe::WALKER { (r.next() - 0.5) * def.speed_spread } else { 0.0 };
-        let mut z = blank(resident_id(cx, cy, n), kind, 0.0, 0.0, 0.0, 0.0, def.speed + spread, Mind::Idle, false);
+        let (speed, wide) = foe::pace(kind, fast);
+        let spread = if kind == foe::WALKER { (r.next() - 0.5) * wide } else { 0.0 };
+        let mut z = blank(resident_id(cx, cy, n), kind, 0.0, 0.0, 0.0, 0.0, speed + spread, Mind::Idle, false);
         z.resident = true;
         let mut placed = false;
         if built && lived.len() > 0 && r.next() < foe::INDOOR_SHARE {
@@ -1655,7 +1658,7 @@ impl Survival {
             }
             let at = self.foes.record_at(cx, cy);
             let mut born: Vec<Zombie> = Vec::new();
-            plan(world, cx, cy, self.foes.start_x, self.foes.start_y, &mut born);
+            plan(world, cx, cy, self.foes.start_x, self.foes.start_y, self.foes.fast, &mut born);
             self.foes.records[at].planned = true;
             for n in 0..born.len() {
                 self.foes.records[at].waiting.push(born[n]);
@@ -2468,7 +2471,9 @@ impl Survival {
         if killed {
             z.down = 0.0;
             self.kills += 1;
-            self.needs.stamina = (self.needs.stamina + survival::needs::KILL_STAMINA).min(survival::needs::MAX);
+            if self.mode.rewards {
+                self.needs.stamina = (self.needs.stamina + survival::needs::KILL_STAMINA).min(survival::needs::MAX);
+            }
             self.event(EventKind::ZombieDied, z.x, z.y, z.z, z.kind as f64);
             // it goes down the way the blow went, the head first
             let v = 50.0 + 6.0 * push.max(0.0) as f32;

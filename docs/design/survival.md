@@ -423,6 +423,8 @@ M opens and closes it (`worldvk/src/map.rs`: keys and drawing; `worldlib/src/wor
 - **Not there:** marks of one's own.
 ## Our own additions: more excitement
 
+**Survival is two modes since 24 December 2026** ([modes.md](modes.md)): all of this is in Survival Arcade. Hardcore Survival has nobody who is sent, no crates, no rewards, no mercy, no pointers, and the original's slower zombies.
+
 None of this is ZombieGame's, and none of it changes a row of the tables that the golden checks compare. Checks: `survivalcheck/src/{director,thrill,lens}.rs`. The console's
 `band`, `brute`, `horde`, `crate`, `stalker` and `tp wardrobe` bring each thing about at once.
 

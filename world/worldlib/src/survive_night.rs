@@ -167,7 +167,7 @@ impl Survival {
 
     // The pulses that fall due, and their arrival. While the plane flies they wait; round a car or a parked plane they come.
     fn night_pack(&mut self, dt: f64, aim: &Aim, world: &World, flying: bool) {
-        if !self.night.out {
+        if !self.night.out || !self.mode.hunts {
             return;
         }
         if self.night.waiting == 0 && self.night.pulses < night::PULSES {
@@ -319,14 +319,16 @@ impl Survival {
             return if food { "Hungry: eat something" } else { "Find something to eat" }.to_string();
         }
         if self.clock.is_night() {
-            let mut line = "Hold out until dawn, ".to_string();
+            let mut line = if self.mode.hunts { "Hold out until dawn, " } else { "Dark until dawn, " }.to_string();
             line.push_str(&minutes(self.clock.seconds_until(night::NIGHT_UNTIL)));
             return line;
         }
         let dusk = self.clock.hour >= night::WARNING_AT;
         let thirsty = self.needs.water < 40.0;
         let hungry = self.needs.food < 40.0;
-        let task = if dusk {
+        let task = if dusk && !self.mode.hunts {
+            "find shelter"
+        } else if dusk {
             if armed {
                 "get indoors or be ready"
             } else {
