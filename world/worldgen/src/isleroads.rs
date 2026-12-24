@@ -1267,9 +1267,10 @@ fn gentle(seed: &Seed, pads: &[[f64; 9]; 2], ax: f64, ay: f64, bx: f64, by: f64)
 // house. Its place is as level as a farmhouse's, its level near its house's, and its pad covers the field beside it, away from
 // the house, where one fits. OLot::ty says whose it is and where the field is: 4 * the house's number, plus 1 for a field towards the
 // barn's +a (-fy, fx), 2 for one towards -a.
-const BARN_CHANCE: f64 = 0.74;
+const BARN_CHANCE: f64 = 0.83;
 const BARN_GAP: f64 = 180.0; // between the walls of house and barn
 const BARN_STEP: f64 = 24.0; // the most a barn stands above or below its house
+const BARN_SINK: f64 = 10.0; // the most its pad lies over or under its own ground
 const YARD_CLIMB: f64 = 8.0; // the most the yard between their doors rises in 20 units
 pub const YARD_GAP: f64 = 40.0; // from the barn's wall to its field's fence
 pub const YARD_W: f64 = 340.0; // the field across; along f it is as deep as the barn and 40 more, behind
@@ -1312,7 +1313,7 @@ fn barns(seed: &Seed, water: &IsleRivers, towns: &Vec<Town>, fields: &Vec<Airfie
             // itself as level as a farmhouse's place, and laid out near enough the house's level for one yard: a walker's climb between
             let own = land(seed, x, y);
             let alt = own.max(house.alt - BARN_STEP).min(house.alt + BARN_STEP);
-            let mut free = (own - house.alt).abs() < 100.0;
+            let mut free = (own - alt).abs() < BARN_SINK; // (more would leave a bank round it)
             for c in 0..8 {
                 let (a, b) = ([1.0, 1.0, 0.0, -1.0, -1.0, -1.0, 0.0, 1.0][c], [0.0, 1.0, 1.0, 1.0, 0.0, -1.0, -1.0, -1.0][c]);
                 let (sa, sb) = (a * (w * 0.5 + 80.0), b * (d * 0.5 + 80.0));

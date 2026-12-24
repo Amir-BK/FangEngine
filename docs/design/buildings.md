@@ -144,8 +144,9 @@ says where barns stand. The farmhouse is the house along the road that stood the
 - **Lots.** A barn is a lot of its own (`civic::BARN`, `tx == FARM`), after all houses in the list, so no house's number changes, and only with
   `Seed::civic`: without it there is no pad, no tree is cleared and the map shows nothing. Beside its house, else up to 540 farther back, on either side,
   with a farmhouse's tests of land, slope, water, towns, airfields, sites, roads and lots. It faces the road as the house does, and the way from its door
-  to the road passes every lot. Its level is its own ground's, held within 24 of the house's, and the ground between the two doors rises at most 8 in 20.
-  On six seeds 692 of 1064 farmhouses have one (65 %; 57 to 71 by seed). No farmhouse and no road sign moves for them.
+  to the road passes every lot. Its level is its own ground's, held within 24 of the house's; a place where that leaves the pad more than 10 over or under
+  its own ground is not taken, for no bank to stand round the barn. The ground between the two doors rises at most 8 in 20. On six seeds 695 of 1064
+  farmhouses have one (65 %; 61 to 69 by seed). No farmhouse and no road sign moves for them.
 - **Building.** 420 to 560 wide and 340 to 460 deep, one storey of 200, a pitched roof with the gables to front and back, timber boards in one of two
   dark reds or two weathered browns, a shut hay door in the front gable.
 - **Door.** A double door 110 wide and 130 high whose two leaves slide apart along the outside of the wall, worked by E as one door, as a hangar's is;
@@ -157,13 +158,15 @@ says where barns stand. The farmhouse is the house along the road that stood the
   from the house, where the ground allows (about 19 barns in 20), a field 340 wide with a rail fence, a gap of 140 towards the road, and six rows of one of
   three crops. About 1100 triangles a farm near and 400 far (the gravel and the rows as flat colour, no plants and no fence).
 - **Zombies.** None live in a barn. A hunter follows somebody in and out.
-- **From afar** a flat record with walls of 228 and on it the real one, as for the other buildings of their own height. No big door there.
+- **From afar** two records, as for a shop: a flat one 128 high and on it the pitched one, whose eaves end at the barn's own (walls 218). No big
+  door there.
 
-Where it differs from the plan above and from what was asked: 74 farmhouses in 100 are picked for a barn rather than two in three, since about one in
-eight of those has no room. The barn's pad is not centred on it: it reaches over the field, for none of it to lie under the farmhouse. `roadcheck`'s
+Where it differs from the plan above and from what was asked: 83 farmhouses in 100 are picked for a barn rather than two in three, since about one in
+five of those has no room. Behind a few barns (34 of 695) the ground beyond the pad's bank still rises more than 9 in 20, as behind farmhouses (40 of
+those beside them). The barn's pad is not centred on it: it reaches over the field, for none of it to lie under the farmhouse. `roadcheck`'s
 "houses along the roads" now counts barns too.
 
 Checks: `civiccheck` (42 lot sizes; on six seeds' islands every barn level, dry, off roads, water and lots, the ground under its farmhouse unchanged, the
 yard between the doors walkable, its door to be walked to from a road, farmhouses and signs as before; two barns a seed built, with their doors and
-supplies), `walkcheck` (from the yard in, round the hall, the walls and bales hold, out at the back), `survivalcheck` (its door from both sides and from
+supplies; the yards of four barns a seed the same from a neighbouring chunk), `walkcheck` (from the yard in, round the hall, the walls and bales hold, out at the back), `survivalcheck` (its door from both sides and from
 afar, a hunter in by the open and the shut door and out again), `farhousecheck` (the barns of a farm on the island).

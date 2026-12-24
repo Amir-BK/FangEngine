@@ -32,6 +32,7 @@ use worldlib::outposts;
 use worldlib::obstacle::KIND_STAND;
 use worldlib::parkedcars::parked_cars;
 use worldlib::premises;
+use worldlib::townprops::{list_props, PROP_YARD};
 use worldlib::survive_loot::things_in;
 use worldlib::town::{openable_lots, organic_spec_of, HouseSpec};
 
@@ -776,6 +777,9 @@ fn farms() -> bool {
         let mut fields = 0;
         let mut levels: Vec<f64> = Vec::new();
         let mut steep = 0;
+        let (mut yards, mut torn) = (0, 0); // the props of the chunks round four barns, and those a neighbour's context lists otherwise
+        let mut cut: Vec<f64> = Vec::new(); // the pad over or under the ground it was laid on
+        let mut banked = [0; 3]; // behind, and to either side
         let mut farthest: f64 = 0.0;
         for k in houses..lots.len() {
             let l = lots[k];
@@ -816,6 +820,23 @@ fn farms() -> bool {
                     wrong.push(say("on another lot"));
                 }
             }
+            // the yard's props are the same from the chunk's own context and from a neighbour's
+            if k < houses + 4 {
+                let (cx, cy) = ((l.px / 1000.0).floor() as i32, (l.py / 1000.0).floor() as i32);
+                for n in 0..9 {
+                    let (x, y) = (cx + n % 3 - 1, cy + n / 3 - 1);
+                    let mut own = Vec::new();
+                    list_props(&Ctx::new(&seed, &mut cache, x, y), x, y, &mut own);
+                    let (dx, dy) = [(1, 0), (0, 1), (-1, -1), (-1, 0)][(n % 4) as usize];
+                    let mut other = Vec::new();
+                    list_props(&Ctx::new(&seed, &mut cache, x + dx, y + dy), x, y, &mut other);
+                    yards += own.iter().filter(|p| p.kind >= PROP_YARD).count();
+                    let same = own.len() == other.len() && own.iter().zip(other.iter()).all(|(a, b)| a.kind == b.kind && a.x == b.x && a.y == b.y && a.ux == b.ux && a.uy == b.uy && a.len == b.len && a.wid == b.wid && a.tint == b.tint);
+                    if !same {
+                        torn += 1;
+                    }
+                }
+            }
             // the way from the door to a road: past every lot, dry, and nowhere too steep for a walker
             let mut reach = 0.0;
             let mut last = l.alt;
@@ -850,6 +871,25 @@ fn farms() -> bool {
                 fields += 1;
             }
             levels.push((l.alt - house.alt).abs());
+            // round it: out from the back door and from both sides, past the pad's bank
+            cut.push((worldgen::basins::land(&seed, l.x, l.y) - l.alt).abs());
+            for (way, from) in [(0, (0.0, -l.d * 0.5)), (1, (l.w * 0.5, 0.0)), (2, (-l.w * 0.5, 0.0))] {
+                let (ga, gf) = [(0.0, -1.0), (1.0, 0.0), (-1.0, 0.0)][way];
+                let mut last = l.alt;
+                for k in 0..13 {
+                    let (x, y) = at(from.0 + ga * 20.0 * k as f64, from.1 + gf * 20.0 * k as f64);
+                    let here = Ctx::new(&seed, &mut cache, (x / 1000.0).floor() as i32, (y / 1000.0).floor() as i32);
+                    let z = here.ground(x, y);
+                    if (z - last).abs() > 9.0 {
+                        banked[way] += 1;
+                        break;
+                    }
+                    last = z;
+                }
+            }
+            if (worldgen::basins::land(&seed, l.x, l.y) - l.alt).abs() > 10.01 {
+                wrong.push(say("its pad is far off its ground"));
+            }
             // the ground under its farmhouse is as without the barn
             for i in 0..5 {
                 for j in 0..5 {
@@ -890,7 +930,8 @@ fn farms() -> bool {
                 break;
             }
             let l = lots[k];
-            let (x, y) = ((l.x / 1000.0).floor() as i32, (l.y / 1000.0).floor() as i32);
+            // (a lot belongs to the chunk of its pad's middle)
+            let (x, y) = ((l.px / 1000.0).floor() as i32, (l.py / 1000.0).floor() as i32);
             let mut list = Vec::new();
             openable_lots(&Ctx::new(&seed, &mut cache, x, y), x, y, &mut list);
             match list.iter().find(|s| s.civic == BARN) {
@@ -910,6 +951,13 @@ fn farms() -> bool {
         let of = |q: f64| levels.get(((levels.len() as f64 - 1.0) * q) as usize).copied().unwrap_or(0.0);
         println!("{}: {} farmhouses, {} barns ({:.0} %), {} with a field, the farthest {:.0} from its house: {} wrong", name, houses, barns, 100.0 * barns as f64 / houses as f64, fields, farthest, wrong.len());
         println!("  barn over or under its house: median {:.0}, nine in ten within {:.0}, at most {:.0}; {} yards climb", of(0.5), of(0.9), of(1.0), steep);
+        cut.sort_by(|a, b| a.total_cmp(b));
+        let of = |q: f64| cut.get(((cut.len() as f64 - 1.0) * q) as usize).copied().unwrap_or(0.0);
+        println!("  pad over or under its own ground: median {:.0}, nine in ten within {:.0}, at most {:.0}; banks too steep behind {}, to the sides {} and {}", of(0.5), of(0.9), of(1.0), banked[0], banked[1], banked[2]);
+        println!("  {} pieces of yard round four barns, {} chunks listed otherwise from a neighbour's context", yards, torn);
+        if yards == 0 || torn > 0 {
+            wrong.push("the yards' props differ between contexts, or there are none".to_string());
+        }
         for w in wrong.iter().take(5) {
             println!("  {}", w);
         }
