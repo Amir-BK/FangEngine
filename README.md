@@ -521,6 +521,12 @@ biplane stands on the apron: walk up, press `F` to board, and fly.
   (12 km: 1.1 minutes); in cruise about 94 tiles a second are wanted of the 120 there are.
 - **Real trees and landmarks beyond the chunks** (the same switch, with the richer look): the branching trees keep their leaves and
   their shadows to 1.5 km (`FANG_VK_LEAF_KM`), and the sites' statue, towers and walls are drawn to 12 km (`world/worldvk/src/landmarks.rs`; `docs/design/forest.md`).
+- **Buildings out to 3 km** (the same switch; `FANG_VK_HOUSE_KM=k` is the radius, default 3, at most 6, 0 turns it off): beyond
+  the chunks every building keeps its own model, with its windows, doors, chimneys and parapets: houses, shops, blocks of flats,
+  barns, and the airfields' hangars, towers and huts. For each chunk with buildings `world/worldvk/src/housemesh.rs` draws one mesh
+  made by the chunk's own code (`world/worldlib/src/farbuildings.rs`) while the chunk itself is not drawn, a few chunks a frame,
+  and leaves out that chunk's boxes (below). Only beyond the radius is a building a box. Garden sheds and the things in the
+  yards that are not buildings (parked aircraft, fences, park furniture) still appear with their chunk at 720 m.
 - **Distant houses** (the same switch, `FANG_VK_TREES=1` with `FANG_VK_FAR=1`, out to 12 km, or to
   `FANG_VK_TREES_KM` up to 16 if that is set; `FANG_VK_HOUSES=0` leaves them out; `world/worldlib/src/farhouses.rs`, the
   same tile bookkeeping in `world/worldvk/src/trees.rs`, the house mode of
