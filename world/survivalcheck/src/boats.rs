@@ -9,7 +9,7 @@ use worldlib::carbody;
 use worldlib::game::{Game, SEEDS};
 use worldlib::obstacle::{Obstacle, KIND_BOAT, KIND_BOX};
 
-use crate::harness::{input, Check, DT};
+use crate::harness::{frame, input, Check, DT};
 
 const PI: f64 = 3.141592653589793;
 
@@ -554,13 +554,13 @@ fn weapon_away(c: &mut Check) {
         s.command("give", "bat 1");
     }
     for _n in 0..30 {
-        g.update(&input(0, 0));
+        frame(&mut g, &input(0, 0));
     }
     // (no skeleton here, so nothing is in the picture's hand: the swing under way tells)
-    g.update(&input(0, fang::host::BUTTON_LEFT));
+    frame(&mut g, &input(0, fang::host::BUTTON_LEFT));
     let swings = g.survival.as_ref().map(|s| s.fight.coming > 0.0).unwrap_or(false);
-    g.update(&input(fang::host::KEY_F, 0));
-    g.update(&input(0, 0));
+    frame(&mut g, &input(fang::host::KEY_F, 0));
+    frame(&mut g, &input(0, 0));
     let away = g.survival.as_ref().map(|s| s.fight.coming == 0.0 && s.fight.held.is_none()).unwrap_or(false);
     c.line(swings && g.boating() && away, "a swing under way ends when one gets into a boat");
 }
