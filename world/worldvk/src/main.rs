@@ -33,6 +33,7 @@
 // F2 (or `edit` in the console): edit mode, aim and click to place, move and remove things (worldlib's pointer.rs; drawn by pointerdraw.rs).
 // FANG_TRAFFIC=n (off by default): n other aeroplanes in the sky (worldlib's traffic.rs), drawn out to 6.5 km with FANG_VK_FAR=1, else as far as the view; FANG_TRAFFIC_TRACE=n prints
 // each one's state every n frames.
+// FANG_VK_JOIN=0: the richer look's chunks keep their ground to the edge of the view; else it gives way to the far ground before (FarView::join).
 // FANG_VK_LEAF_KM=k (default 1.5, at most 2.3, 0 for none): so far the branching trees beyond the chunks keep their leaves (trees.rs, groves.rs)
 // FANG_VK_TREES=1 (with FANG_VK_FAR=1; off by default, and then every frame is as before): stand-in trees beyond the chunks, FANG_VK_TREES_KM=k (radius, default 24,
 // at most 32; the houses and roads stay at 12 unless it is set, and go to at most 16) and FANG_VK_TREES_RATE=n (tiles built a frame, default 2); see trees.rs. The same switch brings the stand-in houses of the towns
