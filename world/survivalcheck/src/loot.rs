@@ -9,6 +9,7 @@ use fang::host::{KEY_BRAKE, KEY_E, KEY_F, KEY_I, KEY_RESTART, KEY_UP};
 use fang::math::{atan2, cos, sin, PI};
 use fang::rng::Rng;
 use survival::foe;
+use survival::bag::Stack;
 use survival::item;
 use survival::loot::{self, Rolled};
 use survival::senses::Mind;
@@ -73,6 +74,33 @@ fn dropped(c: &mut Check) {
     frame(&mut g, &input(KEY_E, 0));
     c.line(survival(&g).bag.count(item::WATER) == 3 && survival(&g).loot.ground.is_empty() && seen(&g, EventKind::PickedUp) == 1, "E picks it up");
     report(&g);
+}
+
+// What one stands on can be picked up whichever way one faces; what lies a step behind cannot.
+fn underfoot(c: &mut Check) {
+    let mut all = true;
+    let mut far = true;
+    for k in 0..8 {
+        for near in 0..2 {
+            let mut g = new_game();
+            quiet(&mut g, 0, 1);
+            survival_mut(&mut g).loot.ground.clear();
+            let (x, y, z) = (g.ch.x, g.ch.y, g.ch.z);
+            let a = g.ch.yaw + PI * 0.25 * (k as f32);
+            let d = if near == 0 { 22.0 } else { 45.0 };
+            let at = (x - (sin(a) as f64) * d, y - (cos(a) as f64) * d);
+            survival_mut(&mut g).drop_stack(Stack { item: item::WATER, count: 1 }, at.0, at.1, z);
+            quiet(&mut g, 0, 1);
+            let offered = prompt(&g) == "Take water";
+            if near == 0 {
+                all = all && offered;
+            } else if k >= 3 && k <= 5 {
+                far = far && !offered;
+            }
+        }
+    }
+    c.line(all, "a thing at one's feet is offered whichever way one faces");
+    c.line(far, "a thing a step behind is not");
 }
 
 fn start(c: &mut Check) {
@@ -845,6 +873,22 @@ fn stops(c: &mut Check) {
     let left = prompt(&g);
     c.line(survival(&g).loot.container.is_none() && left != "Search body", "a searched and emptied body is done with");
 
+    // the bag opened during a search goes into the container's window: E, which closes that, closes both
+    body(&mut g, 6);
+    quiet(&mut g, 0, 40);
+    survival_mut(&mut g).sneaking = false;
+    press_e(&mut g);
+    quiet(&mut g, 0, 10);
+    quiet(&mut g, KEY_I, 1);
+    let early = survival(&g).bag_open && survival(&g).search_progress().is_some();
+    quiet(&mut g, 0, 3 * SECOND);
+    let shown = survival(&g).loot.container.is_some();
+    survival_mut(&mut g).act(Action::TakeAll);
+    quiet(&mut g, 0, 2);
+    quiet(&mut g, KEY_E, 1);
+    quiet(&mut g, 0, 1);
+    c.line(early && shown && !survival(&g).ui_open(), "E closes a container and the bag that was opened during its search");
+
     // a real one: a walker in front is killed, and what it carried can be taken once
     survival_mut(&mut g).loot.bodies.clear();
     survival_mut(&mut g).sneaking = false;
@@ -1347,6 +1391,7 @@ fn costs(c: &mut Check) {
 
 pub fn run(c: &mut Check) {
     dropped(c);
+    underfoot(c);
     start(c);
     fronts_work(c);
     emptied_then_shut(c);

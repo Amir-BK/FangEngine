@@ -11,7 +11,7 @@ use worldgen::organic_rng::{js_cos, js_sin};
 
 use crate::carmodel::{AMBULANCE, POLICE, SPORTS, SUV, TRUCK};
 use crate::flight::Flight;
-use crate::obstacle::{Obstacle, KIND_CAR};
+use crate::obstacle::{Obstacle, KIND_CAR, KIND_FENCE, KIND_POLE, KIND_TRUNK};
 use crate::world::World;
 
 pub const ACCEL: f64 = 420.0;
@@ -309,6 +309,26 @@ pub fn hits_obstacle(car: &CarState, o: &Obstacle) -> bool {
     hits_circle(car, o.x, o.y, o.hu)
 }
 
+// Does a car at this speed go through it? Of the towns' things: fences, hedges and benches, and posts no higher than a street sign.
+pub const SMASH_FROM: f64 = 170.0; // game units a second
+pub const SMASH_KEEPS: f64 = 0.86; // of its speed, after each
+// A street lamp: a post as thin as a sign's, but higher. It takes a faster car.
+pub const LAMP_FROM: f64 = 250.0;
+pub fn is_lamp(o: &Obstacle) -> bool {
+    let high = o.top - o.z0;
+    o.prop && o.kind == KIND_POLE && o.hu < 5.5 && high > 160.0 && high < 180.0
+}
+
+// Trees and sheds take one as fast.
+pub fn is_heavy(o: &Obstacle) -> bool {
+    (o.kind == KIND_TRUNK && o.hu < 14.0) || (o.prop && o.kind == KIND_FENCE && o.top - o.z0 >= 75.0 && o.hu < 60.0)
+}
+
+pub fn breaks(o: &Obstacle) -> bool {
+    let high = o.top - o.z0;
+    o.prop && if o.kind == KIND_FENCE { high < 75.0 } else { o.kind == KIND_POLE && o.hu < 11.5 && high < 100.0 }
+}
+
 // The obstacle of a car standing at height z.
 pub fn car_obstacle(car: &CarState, z: f64, top: f64) -> Obstacle {
     let mut o = Obstacle::new(KIND_CAR);
@@ -396,6 +416,34 @@ pub fn step_car_spec(car: &CarState, spec: &VehicleSpec, throttle: f64, steer: f
     next
 }
 
+// A car that ran into something at speed turns a little aside and scrapes on, if that way is free; else it is thrown back, so that
+// the driver has room to steer. `h` is the step's length.
+const GLANCE_FROM: f64 = 80.0; // slower than this it just stops
+const GLANCES: usize = 5; // how many ways are tried on each side,
+const GLANCE_TURN: f64 = 0.05; // each this much farther round, radians,
+const GLANCE_ASIDE: f64 = 3.0; // this much farther aside
+const GLANCE_LOSS: f64 = 0.06; // and this much slower
+const THROWN: f64 = 0.35; // of the speed, back
+
+fn glance(car: &CarState, h: f64, world: &World, plane: Option<&Flight>, scratch: &mut Vec<Obstacle>) -> CarState {
+    for k in 1..(GLANCES + 1) {
+        for i in 0..2 {
+            let side = if i == 0 { 1.0 } else { -1.0 };
+            let n = k as f64;
+            let angle = car.angle + side * GLANCE_TURN * n;
+            let speed = car.speed * (1.0 - GLANCE_LOSS * n);
+            let c = js_cos(angle);
+            let s = js_sin(angle);
+            let aside = side * GLANCE_ASIDE * n;
+            let next = CarState { x: car.x + c * speed * h - s * aside, y: car.y + s * speed * h + c * aside, angle: angle, speed: speed, steer: car.steer };
+            if !blocked(&next, world, plane, scratch) {
+                return next;
+            }
+        }
+    }
+    CarState { x: car.x, y: car.y, angle: car.angle, speed: (-car.speed * THROWN).max(-REVERSE_MAX), steer: car.steer }
+}
+
 pub fn drive_style(car: &CarState, style: u8, throttle: f64, steer: f64, handbrake: bool, dt: f32, world: &World, plane: Option<&Flight>, scratch: &mut Vec<Obstacle>) -> CarState {
     let spec = vehicle_spec(style);
     let n = ((dt / SUBSTEP) as i32 + 1).max(1).min(8);
@@ -411,7 +459,9 @@ pub fn drive_style(car: &CarState, style: u8, throttle: f64, steer: f64, handbra
                 c.speed = (c.speed + spec.brake * h).min(0.0);
             }
         }
-        c = step_car_spec(&c, &spec, t, steer, h, world, plane, scratch);
+        let next = step_car_spec(&c, &spec, t, steer, h, world, plane, scratch);
+        // brakes do not take that much in one step: something stood in the way
+        c = if next.speed == 0.0 && c.speed.abs() > GLANCE_FROM { glance(&c, h, world, plane, scratch) } else { next };
     }
     c
 }

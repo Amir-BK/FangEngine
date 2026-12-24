@@ -429,6 +429,7 @@ fn fore_len(w: u8, upm: f32) -> f32 {
         weapon::MOSIN => 12.5,
         weapon::GARAND => 12.0,
         weapon::WINCHESTER => 10.5,
+        weapon::SMG => 6.8,
         _ => 9.5,
     };
     d / upm
@@ -473,7 +474,7 @@ fn sway(h: Holding, scale: f32) -> (f32, f32, f32, f32) {
 
 fn gun_stance(h: Holding, flat: &Frame) -> Stance {
     let y = Vec3::new(0.0, 1.0, 0.0);
-    let long = h.weapon == weapon::SHOTGUN || h.weapon == weapon::RIFLE || weapon::classic(h.weapon);
+    let long = h.weapon == weapon::SHOTGUN || h.weapon == weapon::RIFLE || h.weapon == weapon::SMG || weapon::classic(h.weapon);
     let fore = fore_len(h.weapon, h.upm);
     if h.reload >= 0.0 {
         let t = h.reload.max(0.0).min(1.0);
@@ -484,6 +485,9 @@ fn gun_stance(h: Holding, flat: &Frame) -> Stance {
         let left = if weapon::classic(h.weapon) {
             let load = loading(h.weapon, t);
             grip + (forward * load.x + up * load.y + side * load.z) * (1.0 / h.upm)
+        } else if h.weapon == weapon::SMG {
+            // the magazine: out, down and a full one in
+            grip + (forward * SMG_WELL - up * (3.6 + SMG_DROP * magazine_out(h.reload))) * (1.0 / h.upm)
         } else if h.weapon == weapon::SHOTGUN {
             // shell-by-shell motion from hip pouch up into underside loading gate (3 shells) then back to pump fore-end
             if t < 0.85 {
@@ -663,6 +667,7 @@ pub fn muzzle(w: u8) -> (f32, f32) {
     match w {
         weapon::PISTOL => (4.8, 1.6),
         weapon::SHOTGUN => (24.0, 1.7),
+        weapon::SMG => (12.6, 1.35),
         weapon::RIFLE => (25.0, 1.2),
         weapon::MOSIN => (30.5, 1.3),
         weapon::GARAND => (25.5, 1.3),
@@ -775,6 +780,31 @@ fn draw_sized(b: &mut Batch, w: u8, o: Vec3, forward: Vec3, up: Vec3, shot: f32,
             rod(b, s, 4.0, 20.0, 0.55, 0.0, 0.48, 0.48, black);
             slab(b, s, 8.0, 14.5, -0.15, 1.2, 0.85, wood);
         }
+        weapon::SMG => {
+            // a wire stock, the receiver with its bolt handle, a jacketed barrel and the magazine before the guard
+            slab(b, s, -8.6, -2.6, 1.25, 1.6, 0.18, steel);
+            block(b, s, -8.4, -2.6, -1.15, -0.8, 0.45, 0.8, 0.18, 0.0, steel);
+            slab(b, s, -9.0, -8.4, -1.6, 1.75, 0.42, black);
+            slab(b, s, -2.8, 5.6, 0.45, 2.1, 0.58, steel);
+            slab(b, s, -2.2, 5.0, 2.1, 2.3, 0.3, black);
+            block(b, s, -1.0, 0.5, -1.9, 0.5, -1.9, 0.5, 0.48, -0.6, black);
+            slab(b, s, 0.5, 2.3, -0.35, -0.12, 0.18, black);
+            slab(b, s, 1.3, 1.5, -0.12, 0.45, 0.12, black);
+            slab(b, s, 2.5, 4.4, -0.5, 0.45, 0.5, black);
+            slab(b, s, 5.6, 9.6, 0.65, 1.95, 0.55, black);
+            rod(b, s, 9.6, 12.6, 1.35, 0.0, 0.34, 0.34, steel);
+            slab(b, s, 9.0, 9.4, 1.95, 2.75, 0.14, black);
+            slab(b, s, -2.0, -1.6, 2.3, 2.75, 0.3, black);
+            let drop = if reload >= 0.0 { magazine_out(reload) } else { 0.0 };
+            if drop < 0.97 {
+                let y = -SMG_DROP * drop;
+                block(b, s, SMG_WELL - 0.7, SMG_WELL + 0.7, y - 5.2, y - 0.3, y - 5.2, y - 0.3, 0.36, 0.5, steel);
+            }
+            // the bolt goes back and forth once a shot, and stays back on an empty magazine
+            let t = shot / weapon::def(w).cooldown as f32;
+            let back = if empty && reload < 0.0 { ramp(t, 0.0, 0.35) } else if reload >= 0.0 { 1.0 - ramp(reload, 0.84, 0.92) } else { ramp(t, 0.0, 0.35) - ramp(t, 0.4, 0.9) };
+            slab(b, s, 3.6 - 2.4 * back, 4.2 - 2.4 * back, 1.4, 1.75, 1.15, blade);
+        }
         weapon::RIFLE => {
             block(b, s, -10.0, -2.8, -2.0, 0.4, -0.5, 1.2, 0.6, 0.0, walnut);
             slab(b, s, -2.8, 4.0, 0.3, 1.6, 0.6, steel);
@@ -865,6 +895,14 @@ pub fn build_lump(b: &mut Batch, o: Vec3, size: f32, c: Color) {
 fn ramp(t: f32, a: f32, b: f32) -> f32 {
     let v = ((t - a) / (b - a)).max(0.0).min(1.0);
     v * v * (3.0 - 2.0 * v)
+}
+
+const SMG_WELL: f32 = 3.45; // where along the submachine gun its magazine is
+const SMG_DROP: f32 = 5.0; // and how far down a hand takes it
+
+// How far out of the gun the submachine gun's magazine is, 0 to 1, at `t` of a reload.
+fn magazine_out(t: f32) -> f32 {
+    ramp(t, 0.1, 0.35) - ramp(t, 0.5, 0.76)
 }
 
 fn cycle(w: u8, shot: f32, reload: f32, empty: bool) -> (f32, f32) {

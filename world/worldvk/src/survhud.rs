@@ -15,6 +15,8 @@
 // on the first frame: a searched container, a search under way, a hurt and bleeding player, a dead one, a few things in the bag, no map, no GPS.
 
 use fang::host::{Input, BUTTON_LEFT, KEY_BRAKE, KEY_DOWN, KEY_E, KEY_LEFT, KEY_M, KEY_RESTART, KEY_RIGHT, KEY_UP};
+use survival::senses::Mind;
+use fang::math::{cos, sin};
 use survival::bag::{Stack, POCKETS};
 use survival::item::{self, Kind};
 use worldlib::game::Game;
@@ -23,9 +25,12 @@ use worldlib::survive_loot::{Container, Search};
 
 pub const FLASH: f32 = 0.6; // seconds of red at the edge after a blow
 pub const HIT: f32 = 0.18; // seconds of the mark after a hit
+pub const KILL: f32 = 1.6; // and of the word after a kill
 pub const MESSAGE: f32 = 4.0; // seconds a line about dusk, night or dawn stays ...
 pub const KEYS_SECONDS: f32 = 10.0; // the keys, after a new life
 pub const HOTBAR_AWAKE: f32 = 4.0; // the hotbar stays bright this long after a change
+const SEEN: &str = "They have seen you";
+const TAKE_BAT: &str = "They have seen you. Take the bat"; // until it is taken
 const DOUBLE_CLICK: f32 = 0.35;
 pub const COLUMNS: usize = 5;
 
@@ -142,8 +147,16 @@ pub struct SurvHud {
     pub flash: f32,
     pub flash_from: Option<(f64, f64)>, // where the blow came from; None: from nowhere (hunger, bleeding)
     pub hit: f32,
+    pub kill: f32,      // the word after a kill,
+    pub head: bool,     // which was a shot in the head
+    pub road: bool,     // the last one died under the car
+    pub streak: u32,    // kills one soon after the other
+    pub best_kills: u32, // of the lives before this one, since the program began
+    pub best_seconds: f64,
+    last: (u32, f64),   // kills and seconds of this life at the last frame
     pub message: &'static str,
     pub message_left: f32,
+    pub big: f32, // seconds the screen still says that a brute is coming
     pub keys_left: f32,
     pub hotbar_awake: f32,
     pub time: f32, // of this life, for blinking
@@ -164,6 +177,7 @@ pub struct SurvHud {
     bag_seen: u64,
     log: bool,
     logged: String,
+    pulse_at: f64,
     demo: String,
 }
 
@@ -192,12 +206,38 @@ fn things(s: &Survival) -> Option<usize> {
 pub fn use_of(s: &Survival, i: usize) -> Option<Action> {
     let st = s.bag.slot(i)?;
     let k = item::def(st.item).kind;
-    if k == Kind::Food || k == Kind::Drink || k == Kind::Heal || k == Kind::Gear {
+    if k == Kind::Food || k == Kind::Drink || k == Kind::Heal || k == Kind::Gear || s.rag(i) {
         Some(Action::Use(i))
     } else {
         Some(Action::Hold(i))
     }
 }
+
+// Which side of the screen a band comes from.
+const BIG: f32 = 6.0; // seconds
+
+fn from_where(yaw: f32, dx: f64, dy: f64, horde: bool) -> &'static str {
+    let ahead = -dx * (sin(yaw) as f64) - dy * (cos(yaw) as f64);
+    let side = dx * (cos(yaw) as f64) - dy * (sin(yaw) as f64);
+    if horde {
+        return if side.abs() > ahead.abs() {
+            if side > 0.0 { "A horde is coming from the right" } else { "A horde is coming from the left" }
+        } else if ahead > 0.0 {
+            "A horde is coming from ahead"
+        } else {
+            "A horde is coming from behind you"
+        };
+    }
+    if side.abs() > ahead.abs() {
+        if side > 0.0 { "They have your scent: from the right" } else { "They have your scent: from the left" }
+    } else if ahead > 0.0 {
+        "They have your scent: ahead"
+    } else {
+        "They have your scent: behind you"
+    }
+}
+
+const ANOTHER: &str = "Another survivor. Night is close";
 
 impl SurvHud {
     pub fn new() -> SurvHud {
@@ -207,8 +247,16 @@ impl SurvHud {
             flash: 0.0,
             flash_from: None,
             hit: 0.0,
+            kill: 0.0,
+            head: false,
+            road: false,
+            streak: 0,
+            best_kills: 0,
+            best_seconds: 0.0,
+            last: (0, 0.0),
             message: "",
             message_left: 0.0,
+            big: 0.0,
             keys_left: KEYS_SECONDS,
             hotbar_awake: HOTBAR_AWAKE,
             time: 0.0,
@@ -228,6 +276,7 @@ impl SurvHud {
             bag_seen: 0,
             log: std::env::var("FANG_SURVHUD_LOG").is_ok(),
             logged: String::new(),
+            pulse_at: -1.0,
             demo: std::env::var("FANG_SURVHUD_DEMO").unwrap_or_default(),
         }
     }
@@ -256,9 +305,17 @@ impl SurvHud {
             fresh.prev_keys = input.keys;
             fresh.prev_buttons = input.buttons;
             fresh.demo = String::new();
+            fresh.best_kills = self.best_kills.max(self.last.0);
+            fresh.best_seconds = self.best_seconds.max(self.last.1);
+            let later = s.clock.hour > 18.5;
             *self = fresh;
+            if later {
+                self.say(ANOTHER);
+                self.message_left *= 1.6;
+            }
         }
         self.prev_seconds = s.seconds;
+        self.last = (s.kills, s.seconds);
         if !self.demo.is_empty() {
             let what = self.demo.clone();
             self.demo = String::new();
@@ -268,7 +325,10 @@ impl SurvHud {
         self.time += dt;
         self.flash = (self.flash - dt).max(0.0);
         self.hit = (self.hit - dt).max(0.0);
+        self.kill = (self.kill - dt).max(0.0);
+        self.streak = s.streak;
         self.message_left = (self.message_left - dt).max(0.0);
+        self.big = (self.big - dt).max(0.0);
         self.keys_left = (self.keys_left - dt).max(0.0);
         self.hotbar_awake = (self.hotbar_awake - dt).max(0.0);
         self.since_click += dt;
@@ -281,12 +341,84 @@ impl SurvHud {
                 self.flash_from = if dx * dx + dy * dy > 1.0 { Some((e.x, e.y)) } else { None };
             } else if e.kind == EventKind::Hit {
                 self.hit = HIT;
+            } else if e.kind == EventKind::ZombieDied {
+                self.kill = KILL;
+                self.head = false;
+                self.road = !s.player.on_foot && s.fight.shot > 0.1;
+            } else if e.kind == EventKind::Headshot {
+                self.head = true;
             } else if e.kind == EventKind::NightWarning {
-                self.say("It is getting dark");
+                if self.message_left <= 0.0 || self.message != ANOTHER {
+                    self.say("It is getting dark");
+                }
             } else if e.kind == EventKind::NightFalls {
                 self.say("Night");
             } else if e.kind == EventKind::Dawn {
                 self.say("Dawn");
+            } else if e.kind == EventKind::CrateComes {
+                self.say("A supply crate is coming down");
+            } else if e.kind == EventKind::Band {
+                self.say(from_where(game.cam.yaw, e.x - s.player.x, e.y - s.player.y, false));
+            } else if e.kind == EventKind::Horde {
+                self.say(from_where(game.cam.yaw, e.x - s.player.x, e.y - s.player.y, true));
+                self.message_left *= 1.6;
+            } else if e.kind == EventKind::Brute {
+                self.big = BIG;
+            } else if e.kind == EventKind::Hides && e.amount > 0.0 {
+                self.say(if s.unseen() { "Keep still. They lose the trail" } else { "They saw you get in" });
+            } else if e.kind == EventKind::TooFast {
+                self.say("Stop the car first: Space");
+            } else if e.kind == EventKind::Spoils {
+                self.say(if s.streak / 10 % 2 == 1 { "From the bonnet: 15 rounds and a bandage" } else { "From the bonnet: 15 rounds" });
+            } else if e.kind == EventKind::Stalker {
+                self.say(if e.amount < 2.0 {
+                    "Something stands there and looks at you"
+                } else if e.amount < 3.0 {
+                    "It is still there"
+                } else if e.amount < 4.0 {
+                    "It does not leave you"
+                } else {
+                    "It has stopped hiding"
+                });
+            } else if e.kind == EventKind::Barred && e.amount > 1.0 {
+                self.say(if e.amount < 3.0 { "Barred. It holds much longer now" } else { "Nailed up again. It holds a while more" });
+            } else if e.kind == EventKind::Used && e.amount == item::BANDAGE as f64 {
+                self.say(if s.needs.bleeding > 0 { "Bandaged. You still bleed" } else { "Bandaged. Better" });
+            } else if e.kind == EventKind::Used && e.amount == item::MEDKIT as f64 {
+                self.say("Patched up. Much better");
+            } else if e.kind == EventKind::Lands && e.amount > 0.0 {
+                self.say("You come down hard");
+            } else if e.kind == EventKind::StalkerDied {
+                self.say("What followed you is dead. It had a medkit");
+            } else if e.kind == EventKind::Decoy {
+                self.say("The siren keeps them busy. Get away from it");
+            } else if e.kind == EventKind::PickedUp && e.amount as u8 == item::FIRE_BOTTLE && s.bag.count(item::FIRE_BOTTLE) == 1 {
+                self.say("G throws the fire bottle");
+            } else if e.kind == EventKind::Smelt {
+                self.say("They smell you");
+            } else if e.kind == EventKind::Dragged {
+                self.say("It drags you out");
+            } else if e.kind == EventKind::Charge {
+                self.say("It charges. Out of its way");
+            } else if e.kind == EventKind::BruteDown {
+                self.say("The brute is down. It dropped a gun");
+                self.message_left *= 1.6;
+            } else if e.kind == EventKind::Opening {
+                self.say(if s.bag.count(item::BAT) > 0 { SEEN } else { TAKE_BAT });
+            } else if e.kind == EventKind::PickedUp && e.amount as u8 == item::BAT && self.message == TAKE_BAT {
+                self.message_left = 0.0;
+            } else if e.kind == EventKind::HordeBroken {
+                self.say("The horde is broken");
+                self.message_left *= 1.6;
+            } else if e.kind == EventKind::SecondWind {
+                self.say("Second wind");
+            } else if e.kind == EventKind::Prowls && e.amount == 0.0 {
+                self.say("Something walks round the house");
+            } else if e.kind == EventKind::Rises {
+                self.say("It was not dead");
+            } else if e.kind == EventKind::Reward {
+                self.say(if e.amount < 20.0 { "Ten in a row. A crate for you" } else { "What a run. A crate for you" });
+                self.message_left *= 1.6;
             }
         }
         let stamp = bag_stamp(s);
@@ -339,6 +471,18 @@ impl SurvHud {
             self.px = (self.px + input.dx).max(0).min(self.width - 1);
             self.py = (self.py + input.dy).max(0).min(self.height - 1);
             self.by_mouse = true;
+            // the mark goes with the pointer, so that the keys mean what is shown as pointed at
+            if self.drag.is_none() {
+                if let Some(i) = l.pocket_at(self.px, self.py) {
+                    self.in_found = false;
+                    s.selected = i;
+                } else if self.carry.is_none() {
+                    if let Some(i) = l.thing_at(self.px, self.py, n) {
+                        self.in_found = true;
+                        self.found_at = i;
+                    }
+                }
+            }
         }
         if clicked {
             self.by_mouse = true;
@@ -468,6 +612,26 @@ impl SurvHud {
 
     // FANG_SURVHUD_LOG: the events (but for the zombies' own), and the bag, the windows and the ground when they change.
     fn write_log(&mut self, s: &Survival) {
+        // once a second how hot it is: health, stamina, kills, how many are after the player within 45 m, how near the nearest is (m)
+        if s.seconds.floor() != self.pulse_at {
+            self.pulse_at = s.seconds.floor();
+            let mut after = 0;
+            let mut near = 9999.0f64;
+            for i in 0..s.foes.list.len() {
+                let z = &s.foes.list[i];
+                if !z.alive() {
+                    continue;
+                }
+                let dx = z.x - s.player.x;
+                let dy = z.y - s.player.y;
+                let d = (dx * dx + dy * dy).sqrt();
+                near = near.min(d);
+                if d < 1500.0 && (z.mind == Mind::Chase || z.mind == Mind::Hunt) {
+                    after += 1;
+                }
+            }
+            eprintln!("survhud: pulse {} hp {} stamina {} kills {} after {} near {}{}", self.pulse_at as i64, s.needs.health.ceil() as i64, s.needs.stamina.ceil() as i64, s.kills, after, (near * 0.03).round() as i64, if s.dead { " DEAD" } else { "" });
+        }
         for i in 0..s.events.len() {
             let e = s.events[i];
             let name = match e.kind {

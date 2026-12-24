@@ -45,6 +45,7 @@ fn arm(g: &mut Game, w: u8) {
         weapon::MOSIN => give(g, "mosin", "1"),
         weapon::GARAND => give(g, "garand", "1"),
         weapon::WINCHESTER => give(g, "winchester", "1"),
+        weapon::SMG => give(g, "smg", "1"),
         _ => {}
     }
     if weapon::def(w).gun {
@@ -159,7 +160,7 @@ fn shots_to_kill(g: &mut Game, w: u8, high: f64) -> u32 {
     let gap = (weapon::def(w).cooldown * 60.0) as u32 + 3;
     let gun = weapon::def(w).gun;
     let hold = if gun { BUTTON_RIGHT } else { 0 };
-    for n in 1..9 {
+    for n in 1..12 {
         // back where it stood: a blow pushes it, soon out of reach
         if !gun {
             survival_mut(g).foes.list[0].x = x;
@@ -183,7 +184,7 @@ fn shots_to_kill(g: &mut Game, w: u8, high: f64) -> u32 {
 
 // Shots and blows to kill: the weapon, the zombie's kind, how far, how high it is aimed.
 fn check_kills(c: &mut Check, g: &mut Game, yaw: f32) {
-    let cases: [(u8, FoeKind, f64, f64, u32, &str); 15] = [
+    let cases: [(u8, FoeKind, f64, f64, u32, &str); 20] = [
         (weapon::FISTS, foe::WALKER, 55.0, 36.0, 3, "fists: 3 blows kill a walker"),
         (weapon::BAT, foe::WALKER, 70.0, 36.0, 2, "bat: 2 blows"),
         (weapon::KNIFE, foe::WALKER, 50.0, 36.0, 3, "knife: 3 blows"),
@@ -196,6 +197,11 @@ fn check_kills(c: &mut Check, g: &mut Game, yaw: f32) {
         (weapon::GARAND, foe::WALKER, 500.0, 34.0, 1, "Garand: 1 shot"),
         (weapon::WINCHESTER, foe::WALKER, 500.0, 34.0, 1, "Winchester: 1 shot"),
         (weapon::RIFLE, foe::WALKER, 500.0, 34.0, 1, "rifle: 1 shot"),
+        (weapon::SMG, foe::WALKER, 220.0, 34.0, 3, "submachine gun: 3 rounds to the body, one more than the pistol"),
+        (weapon::SMG, foe::WALKER, 220.0, 56.0, 2, "and 2 to the head"),
+        (weapon::SMG, foe::FERAL, 220.0, 24.0, 2, "2 for a feral"),
+        (weapon::SMG, foe::WALKER, 600.0, 34.0, 3, "the same near the end of its range"),
+        (weapon::SMG, foe::POLICE, 220.0, 34.0, 9, "and 9 against a police vest"),
         (weapon::PISTOL, foe::POLICE, 220.0, 34.0, 7, "pistol against a police vest: 7 to the body"),
         (weapon::PISTOL, foe::POLICE, 220.0, 56.0, 2, "and 2 to the head, which the vest does not cover"),
         (weapon::PISTOL, foe::WALKER, 31.0, 34.0, 2, "pistol against one that touches the player"),
@@ -206,6 +212,11 @@ fn check_kills(c: &mut Check, g: &mut Game, yaw: f32) {
         put(g, kind, yaw, far);
         g.boom.yaw = yaw;
         let n = shots_to_kill(g, w, high);
+        let told = seen(g, EventKind::Headshot) > 0;
+        let head = weapon::def(w).gun && high == 56.0;
+        if told != head {
+            c.line(false, "a kill by a shot in the head is told, and no other");
+        }
         if n != want {
             println!("      {}: took {}, the zombie has {} left", what, n, zombie_hp(g));
         }
@@ -217,6 +228,12 @@ fn check_kills(c: &mut Check, g: &mut Game, yaw: f32) {
     let before = zombie_hp(g);
     frame(g, &input(0, BUTTON_RIGHT | BUTTON_LEFT));
     c.line(seen(g, EventKind::Shot) == 1 && zombie_hp(g) == before, "a pistol's bullet ends before 1200 units");
+    arm(g, weapon::SMG);
+    put(g, foe::WALKER, yaw, 800.0);
+    aim_at(g, 34.0, BUTTON_RIGHT);
+    let before = zombie_hp(g);
+    frame(g, &input(0, BUTTON_RIGHT | BUTTON_LEFT));
+    c.line(seen(g, EventKind::Shot) == 1 && zombie_hp(g) == before, "a submachine gun's before 800, where the pistol's still hits");
     arm(g, weapon::FISTS);
     put(g, foe::WALKER, yaw, 90.0);
     g.boom.yaw = yaw;
@@ -351,6 +368,34 @@ fn check_loading(c: &mut Check, g: &mut Game) {
     c.line(first, "the shot is on the frame of the click");
     c.line(shots == 9 && survival(g).rounds().0 == 3, "held for 2 s, the pistol fires 9 times (every 0.23 s)");
 
+    // the submachine gun: automatic, from a magazine of 30, on the pistol's rounds
+    arm(g, weapon::SMG);
+    let mut shots = 0;
+    for _f in 0..120 {
+        frame(g, &input(0, BUTTON_LEFT));
+        shots += seen(g, EventKind::Shot);
+    }
+    c.line(shots == 23 && survival(g).rounds() == (7, 0), "held for 2 s, the submachine gun fires 23 times (every 0.09 s)");
+    if shots != 23 {
+        println!("      {} shots", shots);
+    }
+    wait(g, 20, 0, 0);
+    give(g, "9mm_rounds", "40");
+    frame(g, &input(KEY_R, 0));
+    let began = seen(g, EventKind::Reload) == 1;
+    wait(g, 125, 0, 0);
+    let early = survival(g).rounds() == (7, 40);
+    wait(g, 15, 0, 0);
+    c.line(began && early && survival(g).rounds() == (30, 17), "2.2 s later 23 of the pistol's rounds have filled it");
+    let mut shots = 0;
+    let mut loads = 0;
+    for _f in 0..400 {
+        frame(g, &input(0, BUTTON_LEFT));
+        shots += seen(g, EventKind::Shot);
+        loads += seen(g, EventKind::Reload);
+    }
+    c.line(shots == 47 && loads == 1 && survival(g).rounds() == (0, 0), "held on, it empties itself, loads the last 17 and fires them too");
+
     // empty: the trigger loads it, or clicks
     arm(g, weapon::SHOTGUN);
     survival_mut(g).fight.loaded[weapon::SHOTGUN as usize] = 0;
@@ -426,6 +471,14 @@ fn check_spread(c: &mut Check, g: &mut Game) {
     wait(g, 5, 0, BUTTON_RIGHT);
     let aimed = survival(g).fight.spread_now();
     c.line(hip == 0.10 && aimed == 0.0, "the rifle: 0.10 from the hip, none aimed");
+    arm(g, weapon::SMG);
+    wait(g, 5, 0, 0);
+    let hip = survival(g).fight.spread_now();
+    wait(g, 5, 0, BUTTON_RIGHT);
+    let aimed = survival(g).fight.spread_now();
+    wait(g, 60, 0, BUTTON_RIGHT | BUTTON_LEFT);
+    let burst = survival(g).fight.spread_now();
+    c.line(hip == 0.05 && aimed == 0.0 && burst > 0.05 && burst < 0.10, "the submachine gun: 0.05 from the hip, none aimed until a burst shakes it");
     arm(g, weapon::SHOTGUN);
     wait(g, 5, 0, BUTTON_RIGHT);
     c.line(survival(g).fight.spread_now() == 0.30, "the shotgun: its fan of 0.30");
@@ -436,7 +489,7 @@ fn check_spread(c: &mut Check, g: &mut Game) {
 
 // The weapon sits by the figure's hand, points where an aimed shot goes, and is drawn.
 fn check_hand(c: &mut Check, g: &mut Game, yaw: f32) {
-    let all: [u8; 9] = [weapon::BAT, weapon::KNIFE, weapon::HATCHET, weapon::PISTOL, weapon::SHOTGUN, weapon::RIFLE, weapon::MOSIN, weapon::GARAND, weapon::WINCHESTER];
+    let all: [u8; 10] = [weapon::BAT, weapon::KNIFE, weapon::HATCHET, weapon::PISTOL, weapon::SHOTGUN, weapon::RIFLE, weapon::MOSIN, weapon::GARAND, weapon::WINCHESTER, weapon::SMG];
     let mut there = true;
     let mut drawn = true;
     let mut pointing = true;
@@ -562,7 +615,7 @@ fn check_walls(c: &mut Check, g: &mut Game) {
     let to_wall = atan2(-((b.0 - a.0) as f32), -((b.1 - a.1) as f32));
     g.teleport(a.0, a.1, to_wall);
     wait(g, 30, 0, 0);
-    let weapons: [u8; 4] = [weapon::FISTS, weapon::BAT, weapon::PISTOL, weapon::RIFLE];
+    let weapons: [u8; 5] = [weapon::FISTS, weapon::BAT, weapon::PISTOL, weapon::RIFLE, weapon::SMG];
     for k in 0..weapons.len() {
         let w = weapons[k];
         let gun = weapon::def(w).gun;

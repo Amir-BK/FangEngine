@@ -78,7 +78,7 @@ play_all() {
     "$bin" play ${s//:/ } "$dir" > "$dir/${s//:/-}.txt" & pids+=($!)
   done
   # what is played once: four takes of each; one job a patch, and a step on each kind of ground
-  for m in gun door blow handling voice step thunder; do {
+  for m in gun door blow handling voice step thunder fire siren; do {
     st=0
     for s in $(sed -n 's/^preset //p' sounds/$m.presets); do
       if [ $m = step ]; then

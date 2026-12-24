@@ -68,3 +68,12 @@ smack 0.35
 smack_hz 500
 again 1
 level 0.7
+
+preset heart
+label The heart of a player near death
+thud 0.9
+thud_hz 46
+smack 0
+again 0.6
+again_at 0.24
+level 0.6

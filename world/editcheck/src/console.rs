@@ -276,6 +276,48 @@ fn session(t: &mut Tally, dir: &str) {
     }
 }
 
+// The file changed outside the game, while it runs: `save` does not write over that.
+fn outside(t: &mut Tally, dir: &str) {
+    let mut g = game(false, false);
+    let file = format!("{}/outside.txt", dir);
+    let read = |f: &str| std::fs::read_to_string(f).unwrap_or(String::new());
+    // as an editor with CRLF line ends leaves it
+    let crlf = String::from("world dead-signal grid\r\n# by hand\r\n");
+    let _ = std::fs::write(file.as_str(), crlf.as_str());
+    g.editor.open(&file, &crlf);
+    let _ = tell(&mut g, "place rock 100 100");
+    let first = tell(&mut g, "save");
+    let _ = tell(&mut g, "place rock 200 100");
+    let second = tell(&mut g, "save");
+    t.check(has(&first, "saved ") && has(&second, "saved ") && read(&file) == g.editor.text(), "console: save after open (CRLF on disk) and twice in a row");
+    let theirs = format!("{}# added by hand\n", read(&file));
+    let _ = std::fs::write(file.as_str(), theirs.as_str());
+    let _ = tell(&mut g, "place rock 300 100");
+    let mine = g.editor.text();
+    let said = tell(&mut g, "save");
+    let named = tell(&mut g, &format!("save {}", file));
+    let refused = format!("{} was changed outside the game: save {} over replaces it", file, file);
+    t.check(said == refused && named == refused && read(&file) == theirs, "console: save refuses a file changed outside the game, named or not");
+    let kept = g.editor.unsaved() == 1 && g.editor.text() == mine;
+    let undone = tell(&mut g, "undo");
+    t.check(kept && has(&undone, "undone: place rock 300 100"), "console: a refused save leaves the unsaved changes and the undo history");
+    // only the line ends differ
+    let _ = std::fs::write(file.as_str(), g.editor.text().replace("\n", "\r\n").as_str());
+    let said = tell(&mut g, "save");
+    t.check(has(&said, "was changed outside the game"), "console: save: other line ends are a change too");
+    let said = tell(&mut g, &format!("save {} over", file));
+    let again = tell(&mut g, "save");
+    t.check(has(&said, "saved ") && has(&again, "saved ") && read(&file) == g.editor.text(), "console: save FILE over replaces a changed file, and save goes on");
+    // bytes that are no text
+    let _ = std::fs::write(file.as_str(), [255u8, 254, 0, 10]);
+    let said = tell(&mut g, "save");
+    t.check(has(&said, "was changed outside the game") && std::fs::read(file.as_str()).unwrap_or(Vec::new()).len() == 4, "console: save: a file that cannot be read counts as changed");
+    let _ = std::fs::remove_file(file.as_str());
+    let said = tell(&mut g, "save");
+    t.check(has(&said, "saved ") && read(&file) == g.editor.text(), "console: save writes a file that was deleted meanwhile");
+    let _ = std::fs::remove_file(file.as_str());
+}
+
 fn refusals(t: &mut Tally, dir: &str) {
     // without the switches
     let mut g = game(false, false);
@@ -478,6 +520,7 @@ pub fn run(t: &mut Tally) {
     let mut g = game(true, true);
     words(t, &mut g);
     session(t, &dir);
+    outside(t, &dir);
     refusals(t, &dir);
     furniture_lines(t, &dir);
     after_teleport(t);

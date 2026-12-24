@@ -2312,7 +2312,11 @@ pub fn add_props_lit(b: &mut Batch, ctx: &Ctx, pal: &Pal, hn: &[f32; 121], obs: 
             draw_prop(b, pal, hn, &l, &p, g);
         }
         let list = if i < first_placed { &mut *obs } else { &mut moved.placed };
+        let from = list.len();
         obstacle_of(&p, g, list);
+        for k in from..list.len() {
+            list[k].prop = true;
+        }
         if let Some(s) = shed {
             let last = list.len() - 1;
             sites::name(&mut list[last], &s);
