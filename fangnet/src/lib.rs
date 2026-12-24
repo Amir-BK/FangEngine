@@ -92,6 +92,11 @@ fn parse(url: &str) -> Option<Url> {
     Some(Url { secure: secure, host: host.to_string(), port: port, path: path })
 }
 
+// Whether open() takes this url.
+pub fn is_url(url: &str) -> bool {
+    parse(url).is_some()
+}
+
 impl Socket {
     // Returns at once where the platform can (browser, Windows; on Linux it connects first, 3 s at most). Err only for a url that is none
     // or one this platform cannot do (wss on Linux). Everything that goes wrong later shows as State::Closed and why().

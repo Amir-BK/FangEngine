@@ -4,6 +4,7 @@ rattle_binary(
     name = "netcheck",
     o3 = True,
     deps = [
+        "//world/areas",
         "//world/gate",
         "//world/wire",
         "@rattle//library/std",

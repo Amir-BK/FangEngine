@@ -3,20 +3,28 @@
 
 use fang::camera::Camera;
 use fang::color::Color;
+use fang::host::Input;
 use fang::math::{tan, Vec3};
 use fangvk::gpu::Gpu;
 use fangvk::mesh::VERTEX_BYTES;
 use netplay::line::Line;
+use netplay::probe;
 use netplay::{reason, Player, Session, Stage};
 use worldlib::character::{Character, PLAYER_HEIGHT};
+use worldlib::company::Fellow;
 use worldlib::game::Game;
+use worldlib::led::Led;
 use worldlib::people::Outfit;
 
 use crate::figures::Figures;
+use crate::onlinebag::BagView;
 use crate::screen;
+use crate::survhud_draw::PROMPT;
 
 pub const FILE: &str = "fang-online.txt";
-const HOME: &str = "ws://127.0.0.1:3020/"; // a server on this machine
+pub const SERVERS_FILE: &str = "fang-servers.txt"; // beside it: an address a line, # for a comment
+pub const SERVERS_MOST: usize = 8;
+const HOME: &str = "ws://127.0.0.1:3020/"; // a server on this machine (tools/server.cmd starts one)
 pub const NAME_MOST: usize = 24; // bytes, as the server has them
 pub const WORD_MOST: usize = 32;
 pub const SERVER_MOST: usize = 120;
@@ -24,6 +32,7 @@ pub const SERVER_MOST: usize = 120;
 const DRAWN: f64 = 14000.0; // game units (420 m): a figure farther off is a pixel or two
 const NAMED: f64 = 34000.0; // the server tells of nobody farther than this
 const KEPT_FREE: usize = 1 << 20; // of the frame's vertex buffer, for what comes after the figures: one that overflows ends the run
+const NOTICE_SECONDS: f32 = 10.0;
 const WHITE: Color = Color { r: 255, g: 255, b: 255 };
 const GREY: Color = Color { r: 200, g: 200, b: 200 };
 
@@ -39,8 +48,12 @@ struct Known {
 #[derive(Clone)]
 pub struct Wishes {
     pub name: String,
-    pub server: String,
+    pub server: String, // the chosen one
     known: Vec<Known>,
+    given: String,       // FANG_SERVER, or nothing
+    listed: Vec<String>, // SERVERS_FILE's
+    added: Vec<String>,  // the player's own
+    pub local: bool,     // a server on this machine has answered, one that nobody has put on the list (menu.rs looks for it)
 }
 
 fn hex(bytes: &[u8]) -> String {
@@ -63,21 +76,41 @@ fn bytes_of(hex: &str) -> Vec<u8> {
     out
 }
 
-// The file beside the settings'.
-fn beside(settings: &str) -> String {
+// A file beside the settings'.
+fn beside(settings: &str, file: &str) -> String {
     match settings.rfind(|c: char| c == '/' || c == '\\') {
-        Some(i) => format!("{}{}", &settings[..i + 1], FILE),
-        None => FILE.to_string(),
+        Some(i) => format!("{}{}", &settings[..i + 1], file),
+        None => file.to_string(),
     }
+}
+
+// Where a server on this machine would be. FANG_HOME is another place for it, for the checks.
+pub fn home() -> String {
+    match std::env::var("FANG_HOME") {
+        Ok(v) => v.trim().to_string(),
+        Err(_) => HOME.to_string(),
+    }
+}
+
+fn is_server(url: &str) -> bool {
+    url.len() <= SERVER_MOST && probe::is_address(url)
 }
 
 impl Wishes {
     pub fn new() -> Wishes {
-        Wishes { name: String::new(), server: HOME.to_string(), known: Vec::new() }
+        Wishes { name: String::new(), server: HOME.to_string(), known: Vec::new(), given: String::new(), listed: Vec::new(), added: Vec::new(), local: false }
     }
 
     pub fn load(&mut self, settings: &str) {
-        if let Ok(text) = std::fs::read_to_string(beside(settings)) {
+        if let Ok(text) = std::fs::read_to_string(beside(settings, SERVERS_FILE)) {
+            for line in text.lines() {
+                let url = line.split('#').next().unwrap_or("").trim();
+                if is_server(url) {
+                    self.listed.push(url.to_string());
+                }
+            }
+        }
+        if let Ok(text) = std::fs::read_to_string(beside(settings, FILE)) {
             for line in text.lines() {
                 let (what, value) = match line.find('=') {
                     Some(i) => (&line[..i], &line[i + 1..]),
@@ -87,6 +120,8 @@ impl Wishes {
                     self.name = value.to_string();
                 } else if what == "server" {
                     self.server = value.to_string();
+                } else if what == "added" {
+                    self.added.push(value.to_string());
                 } else if what == "at" {
                     self.known.push(Known { url: value.to_string(), word: String::new(), key: Vec::new() });
                 } else if let Some(k) = self.known.last_mut() {
@@ -104,6 +139,7 @@ impl Wishes {
     pub fn from_env(&mut self) {
         if let Ok(v) = std::env::var("FANG_SERVER") {
             self.server = v.trim().to_string();
+            self.given = self.server.clone();
         }
         if let Ok(v) = std::env::var("FANG_NAME") {
             self.name = v.trim().to_string();
@@ -114,21 +150,70 @@ impl Wishes {
     }
 
     pub fn save(&self, settings: &str) -> Result<(), String> {
-        if self.name.is_empty() && self.known.is_empty() && self.server == HOME {
+        if self.name.is_empty() && self.known.is_empty() && self.added.is_empty() && self.server == HOME {
             return Ok(());
         }
         let mut s = format!("# FangEngine: playing with others. Whoever has the key of a server is this player there.\nname={}\n", self.name);
         if std::env::var("FANG_SERVER").is_err() {
             s.push_str(&format!("server={}\n", self.server));
         }
+        for url in self.added.iter() {
+            s.push_str(&format!("added={}\n", url));
+        }
         for k in self.known.iter() {
             s.push_str(&format!("at={}\nword={}\nkey={}\n", k.url, k.word, hex(&k.key)));
         }
-        let path = beside(settings);
+        let path = beside(settings, FILE);
         match std::fs::write(&path, s) {
             Ok(()) => Ok(()),
             Err(e) => Err(format!("cannot write {}: {}", path, e)),
         }
+    }
+
+    // The list of servers: FANG_SERVER's, the file's, the player's own; and one on this machine if it is there, or if there is no other (a page
+    // knows its server).
+    pub fn servers(&self) -> Vec<String> {
+        let mut list: Vec<String> = Vec::new();
+        for url in Some(&self.given).into_iter().chain(self.listed.iter()).chain(self.added.iter()) {
+            if !url.is_empty() && list.len() < SERVERS_MOST && !list.contains(url) {
+                list.push(url.clone());
+            }
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let home = home();
+            if (list.is_empty() || self.local && list.len() < SERVERS_MOST) && !list.contains(&home) {
+                list.push(home);
+            }
+        }
+        list
+    }
+
+    // Puts an address on the list, if it is not there, and says where it is.
+    pub fn add(&mut self, url: &str) -> Result<usize, &'static str> {
+        if !is_server(url) {
+            return Err("Not an address: ws:// or wss://");
+        }
+        if let Some(i) = self.servers().iter().position(|u| u == url) {
+            return Ok(i);
+        }
+        self.added.push(url.to_string());
+        match self.servers().iter().position(|u| u == url) {
+            Some(i) => Ok(i),
+            None => {
+                self.added.pop();
+                Err("The list is full")
+            }
+        }
+    }
+
+    // Takes one of the player's own off the list; false for the others.
+    pub fn remove(&mut self, url: &str) -> bool {
+        if self.given == url || self.listed.iter().any(|u| u == url) || !self.added.iter().any(|u| u == url) {
+            return false;
+        }
+        self.added.retain(|u| u != url);
+        true
     }
 
     fn here(&mut self) -> &mut Known {
@@ -156,7 +241,21 @@ impl Wishes {
     fn player(&mut self) -> Player {
         let name = if self.name.trim().is_empty() { "Survivor".to_string() } else { self.name.trim().to_string() };
         let k = self.here();
-        Player { name: name, word: k.word.clone(), key: k.key.clone() }
+        Player { name: name, word: k.word.clone(), key: k.key.clone(), looks: Vec::new() } // (what it wears is the game's to say, before the line opens)
+    }
+}
+
+// What somebody wears; if it is not said, something that follows from the name, so that everybody sees the same.
+fn worn(f: &Fellow) -> Outfit {
+    match Outfit::from_bytes(&f.looks) {
+        Some(o) => o,
+        None => {
+            let mut seed: u32 = 2166136261;
+            for c in f.name.bytes() {
+                seed = (seed ^ (c as u32)).wrapping_mul(16777619);
+            }
+            Outfit::random(seed)
+        }
     }
 }
 
@@ -174,6 +273,8 @@ pub struct Online {
     since: f32, // seconds on the island
     log: f32,   // FANG_ONLINE_LOG=n: how things stand, n times a second, for the checks
     logged: f32, // seconds since it was
+    bag: BagView,
+    notice: Option<(String, f32)>, // what the server's keeper said last, and for how many more seconds it is shown
 }
 
 impl Online {
@@ -182,13 +283,26 @@ impl Online {
             Ok(v) => v.trim().parse::<f32>().unwrap_or(0.0),
             Err(_) => 0.0,
         };
-        Online { session: Session::new(wishes.player(), stamp), line: Line::new(&wishes.server), bodies: Vec::new(), since: 0.0, log: log, logged: 0.0 }
+        Online { session: Session::new(wishes.player(), stamp), line: Line::new(&wishes.server), bodies: Vec::new(), since: 0.0, log: log, logged: 0.0, bag: BagView::new(), notice: None }
     }
 
     // Before the game's update: what the server says. `dt`: seconds since the last frame, also with the menu open.
     pub fn hear(&mut self, game: &mut Game, wishes: &mut Wishes, save: Option<&str>, dt: f32) {
+        self.session.wear(&game.ch.outfit.to_bytes());
         if let Some(led) = game.led.as_mut() {
             self.line.hear(&mut self.session, led, &mut game.world, &mut game.ch, dt);
+        }
+        for text in self.session.notices.drain(..) {
+            if self.log > 0.0 {
+                eprintln!("worldvk: online: notice {}", text);
+            }
+            self.notice = Some((text, NOTICE_SECONDS));
+        }
+        if let Some((_, left)) = self.notice.as_mut() {
+            *left -= dt;
+            if *left <= 0.0 {
+                self.notice = None;
+            }
         }
         if self.session.new_key {
             self.session.new_key = false;
@@ -198,6 +312,14 @@ impl Online {
                     eprintln!("worldvk: online: {}", e);
                 }
             }
+        }
+    }
+
+    // The frame's keys and mouse: the bag's window has them while it is open. What is left is for the figure.
+    pub fn input(&mut self, game: &mut Game, input: &Input, width: i32, height: i32) -> Input {
+        match game.led.as_mut() {
+            Some(led) => self.bag.input(led, input, width, height),
+            None => *input,
         }
     }
 
@@ -217,17 +339,19 @@ impl Online {
                 Some(k) => k,
                 None => {
                     let mut ch = Character::new();
-                    let mut seed: u32 = 2166136261; // what one wears follows from the name: everybody sees the same
-                    for c in company.list[i].name.bytes() {
-                        seed = (seed ^ (c as u32)).wrapping_mul(16777619);
-                    }
-                    ch.set_outfit(Outfit::random(seed));
                     ch.set_rich(true);
                     self.bodies.push(Body { who: who, ch: ch, seen: false, far: 0.0 });
                     self.bodies.len() - 1
                 }
             };
             let b = &mut self.bodies[at];
+            let wears = worn(&company.list[i]);
+            if b.ch.outfit != wears {
+                b.ch.set_outfit(wears);
+                if self.log > 0.0 {
+                    eprintln!("worldvk: online: {} wears {}", company.list[i].name, wears.summary());
+                }
+            }
             b.seen = shown.is_some();
             if let Some(s) = shown {
                 let (dx, dy) = (s.at[0] - game.cam.x, s.at[1] - game.cam.y);
@@ -260,6 +384,10 @@ impl Online {
                 others.push_str(&format!(" {}:{:.0},{:.0},{:.0}", b.who, b.ch.x, b.ch.y, b.ch.z));
             }
         }
+        // (what E would do in a house, one word; and the bag, pocket:item x count for each stack)
+        let hand = if led.door.is_some() { "none".to_string() } else { would(led).map_or("none".to_string(), |w| w.replace(' ', "_")) };
+        let bag: Vec<String> = led.bag.slots.iter().enumerate().filter_map(|(i, s)| s.map(|s| format!("{}:{}x{}", i, s.item, s.count))).collect();
+        let bag = if bag.is_empty() { "empty".to_string() } else { bag.join(",") };
         let stage = match self.session.stage {
             Stage::Away => "away",
             Stage::Greeted => "greeted",
@@ -267,7 +395,7 @@ impl Online {
             Stage::Here => "here",
             Stage::Refused(_) => "refused",
         };
-        eprintln!("worldvk: online: {} who {} at {:.0},{:.0},{:.0} facing {:.3} {} corrected {} waiting {} others{} {}", stage, self.session.who, p[0], p[1], p[2], game.boom.yaw, if game.world.indoors(p[0], p[1], p[2] + 1.0) { "indoors" } else { "outdoors" }, led.corrected, led.waiting(), others, self.line.trouble);
+        eprintln!("worldvk: online: {} who {} at {:.0},{:.0},{:.0} facing {:.3} {} corrected {} waiting {} door {} hand {} bag {} others{} {}", stage, self.session.who, p[0], p[1], p[2], game.boom.yaw, if game.world.indoors(p[0], p[1], p[2] + 1.0) { "indoors" } else { "outdoors" }, led.corrected, led.waiting(), match led.door { Some((_, true)) => "open", Some(_) => "shut", None => "none" }, hand, bag, others, self.line.trouble);
     }
 
     // The others' figures, the nearest first, as far as there is room for them.
@@ -318,12 +446,23 @@ impl Online {
                 }
             }
         }
+        if let Some((text, left)) = &self.notice {
+            screen::banner(gpu, 0.2 * (h as f32), 16.0 * u, if *left < 1.0 { GREY } else { WHITE }, text);
+        }
         let middle = 0.5 * (h as f32) - 40.0 * u;
         let (large, less) = match self.session.stage {
             Stage::Here => {
                 let n = self.session.company.list.len();
                 let text = if n == 0 { "nobody else is here".to_string() } else { format!("{} here with you", n) };
                 gpu.hud_label((36.0 * u) as i32, (26.0 * u) as i32, small, GREY, 0.9, &text);
+                let led = match game.led.as_ref().filter(|_| !map_open) {
+                    Some(l) => l,
+                    None => return,
+                };
+                if let Some(text) = would(led) {
+                    screen::prompt(gpu, h - (PROMPT * u) as i32, u, "E", &text);
+                }
+                self.bag.draw(gpu, led);
                 return;
             }
             Stage::Refused(why) => (reason(why).to_string(), "Esc opens the menu".to_string()),
@@ -334,6 +473,18 @@ impl Online {
         screen::banner(gpu, middle, 24.0 * u, WHITE, &large);
         screen::banner(gpu, middle + 30.0 * u, 14.0 * u, GREY, &less);
     }
+}
+
+// What E would do, in words.
+fn would(led: &Led) -> Option<String> {
+    if let Some((_, open)) = led.door {
+        return Some(if open { "Close door" } else { "Open door" }.to_string());
+    }
+    let t = led.target?;
+    if led.shelves.is_thing(&t) && !led.bag.takes(t.thing) {
+        return Some("The bag is full".to_string());
+    }
+    led.shelves.words(&t)
 }
 
 fn place(game: &Game, x: f64, y: f64, z: f64) -> Vec3 {

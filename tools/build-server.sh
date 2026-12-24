@@ -11,7 +11,7 @@ set -uo pipefail
 P=$(cd "$(dirname "$0")/.." && pwd)
 REPO=${RATTLE_REPO:-/root/rattle}
 W=${SERVER_DIR:-/root/serverproof-shared}
-CRATES="wire gate netcheck worldserver"
+CRATES="wire areas gate netcheck worldserver"
 MODE=${1:-build}
 case "$MODE" in build | dev) ;; *) echo "usage: build-server.sh [dev [CRATE]]" >&2; exit 2 ;; esac
 NOISE='^\[|^INFO|^Loading|^Analyzing|^Computing|^Starting|^Use --|^$|^WARNING: Build option'

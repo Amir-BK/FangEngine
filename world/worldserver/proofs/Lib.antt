@@ -2,7 +2,23 @@ from RattleGenerated.Prelude use ThisTarget
 mod proofs ⦃this_target : ThisTarget⦄ where
 
 from Rattle.core.specs.Lemmas.Auto use auto, with_elements, with_lists
+from RattleGenerated.Prelude use List, [], ◌++◌, ◌∷◌
+from Rattle.areas.specs use all_of, bagged_short, folk_short, house_short
+from Rattle.areas.types use goods-House as House, save-Bagged as Bagged, save-Folk as Folk
 from std.List use append-nil, append_assoc
 from native.List use elements, lengths
 
-pub ruleset default_tactic = (auto, with_elements, with_lists, elements, lengths, append-nil, append_assoc)
+-- One more record in a list to be saved: a player, a bag, a house.
+pub folk-one-more : (them : List Folk) (f : Folk) → all_of folk_short them → folk_short f → all_of folk_short (them ++ [ f ])
+folk-one-more [] _ _ one = (one, tt)
+folk-one-more (g ∷ rest) f all one = (all.0, folk-one-more rest f all.1 one)
+
+pub bag-one-more : (them : List Bagged) (b : Bagged) → all_of bagged_short them → bagged_short b → all_of bagged_short (them ++ [ b ])
+bag-one-more [] _ _ one = (one, tt)
+bag-one-more (c ∷ rest) b all one = (all.0, bag-one-more rest b all.1 one)
+
+pub house-one-more : (them : List House) (h : House) → all_of house_short them → house_short h → all_of house_short (them ++ [ h ])
+house-one-more [] _ _ one = (one, tt)
+house-one-more (g ∷ rest) h all one = (all.0, house-one-more rest h all.1 one)
+
+pub ruleset default_tactic = (auto, with_elements, with_lists, elements, lengths, append-nil, append_assoc, folk-one-more, bag-one-more, house-one-more)

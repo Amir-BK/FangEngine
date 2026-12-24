@@ -1,17 +1,22 @@
 #!/bin/bash
 # The Linux half of tools/check-server.sh, which calls it; not for use by itself.
-#   server-parts.sh OUT                     messages, digests and frames by the proved netcheck, and messages by the stripped crate built by rustc and by Rattle
-#   server-parts.sh OUT PORT WORD STEPS     the server, until it has done STEPS steps or is stopped
-#   server-parts.sh OUT stop PORT           stops that server
+#   server-parts.sh OUT                     messages, digests, frames and saves by the proved netcheck, and messages by the stripped crate built by rustc and by Rattle
+#   server-parts.sh OUT PORT WORD STEPS     the server, until it has done STEPS steps or is stopped. It keeps its world, for the next one with this OUT and PORT
+#   server-parts.sh OUT stop PORT [forget]  stops that server, and waits for its end; forget: its world too
 [ "${1:-}" = "--help" ] && { sed -n '2,5p' "$0"; exit 0; }
 set -euo pipefail
 cd "$(dirname "$0")/.."
 O=$1
-if [ $# = 3 ] && [ "$2" = stop ]; then
-  [ -s "$O/server-$3.pid" ] && kill "$(cat "$O/server-$3.pid")" 2>/dev/null || true
+if [ $# -ge 3 ] && [ "$2" = stop ]; then
+  if [ -s "$O/server-$3.pid" ]; then
+    p=$(cat "$O/server-$3.pid")
+    kill "$p" 2>/dev/null || true
+    for _ in $(seq 100); do kill -0 "$p" 2>/dev/null || break; sleep 0.1; done
+  fi
   rm -f "$O/server-$3.pid"
+  if [ "${4:-}" = forget ]; then rm -f "/tmp/fang-check-$3-world"*; fi
 elif [ $# = 4 ]; then
-  build/worldserver --listen "0.0.0.0:$2" --word "$3" --steps "$4" &
+  build/worldserver --listen "0.0.0.0:$2" --word "$3" --steps "$4" --title Check --save "/tmp/fang-check-$2-world" --keeper "$(printf %s "only for the check" | sha256sum | cut -c1-64)" &
   echo $! > "$O/server-$2.pid"
   wait $! || true
 else
@@ -39,4 +44,5 @@ else
   wait
   build/netcheck digests > "$O/digests.txt"
   build/netcheck frames > "$O/frames.txt"
+  build/netcheck saves 2000 "$T/save.bin" > "$O/saves.txt"
 fi

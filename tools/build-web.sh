@@ -40,7 +40,7 @@ start lib fangsynth fangsynth/src/lib.rs $(ext fang)
 start lib fangvk fangvk/src/lib.rs $(ext fang)
 finish
 lib worldlib $(crate_dir worldlib)/src/lib.rs $(ext fang worldgen flightlib survival)
-lib netplay $(crate_dir netplay)/src/lib.rs $(ext worldlib wire_rs fangnet)
+lib netplay $(crate_dir netplay)/src/lib.rs $(ext worldlib survival wire_rs fangnet)
 
 # the program's stack is as a native main thread's
 LINK="-C link-arg=--export=fang_frame -C link-arg=-zstack-size=8388608"

@@ -1,0 +1,64 @@
+//! A bag's pockets: what goes in, and what changes places. A pocket is empty when its count is 0, and then its item is written as 0.
+
+use wire::tell::Pocket;
+
+/// Puts up to `count` of an item in: first onto its stacks, then into empty pockets, in the order of the pockets. Answers how many went in.
+/// A pocket that holds more than `stack` already is left as it is.
+pub fn add(bag: &mut Vec<Pocket>, item: u8, count: u16, stack: u16) -> u16
+    ensures most { result ≤ count }
+    ensures counted { specs.count_in item bag.new ≡ specs.count_in item bag.old + result }
+    ensures others { (x : ℕ) → (x ≡ item → ⊥) → specs.count_in x bag.new ≡ specs.count_in x bag.old }
+    ensures long { length bag.new ≡ length bag.old }
+    ensures within { specs.Within stack bag.old bag.new }
+    ensures full { result < count → specs.NoRoom item stack bag.new }
+    ensures none { result ≡ 0 → bag.new ≡ bag.old }
+{
+    let mut left = count;
+    let mut i = 0;
+    'onto: while i < bag.len() {
+        let p = bag[i];
+        if p.item == item && p.count > 0 && p.count < stack && left > 0 {
+            let n = if left < stack - p.count { left } else { stack - p.count };
+            bag[i] = Pocket { item, count: p.count + n };
+            left -= n;
+        }
+        i += 1;
+    }
+    let mut j = 0;
+    'empty: while j < bag.len() {
+        let p = bag[j];
+        if p.count == 0 && stack > 0 && left > 0 {
+            let n = if left < stack { left } else { stack };
+            bag[j] = Pocket { item, count: n };
+            left -= n;
+        }
+        j += 1;
+    }
+    count - left
+}
+
+/// Moves a stack onto another pocket: stacks of one item merge up to `stack`, anything else changes places. False: nothing was done.
+pub fn move_slot(bag: &mut Vec<Pocket>, from: u8, to: u8, stack: u16) -> bool
+    ensures counted { (x : ℕ) → specs.count_in x bag.new ≡ specs.count_in x bag.old }
+    ensures long { length bag.new ≡ length bag.old }
+    ensures nothing { result ≡ false → bag.new ≡ bag.old }
+{
+    let (i, j) = (from as usize, to as usize);
+    if i == j || i >= bag.len() || j >= bag.len() {
+        return false;
+    }
+    let a = bag[i];
+    if a.count == 0 {
+        return false;
+    }
+    let b = bag[j];
+    if b.count > 0 && b.item == a.item && b.count < stack {
+        let n = if a.count < stack - b.count { a.count } else { stack - b.count };
+        bag[j] = Pocket { item: b.item, count: b.count + n };
+        bag[i] = if a.count == n { Pocket { item: 0, count: 0 } } else { Pocket { item: a.item, count: a.count - n } };
+        return true;
+    }
+    bag[i] = if b.count == 0 { Pocket { item: 0, count: 0 } } else { b };
+    bag[j] = a;
+    true
+}

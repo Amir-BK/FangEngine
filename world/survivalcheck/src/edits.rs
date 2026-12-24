@@ -21,7 +21,8 @@ use worldlib::padkeys::Hands;
 use worldlib::pointer;
 use worldlib::survive_foes::{Zombie, INDOORS, OUTDOORS};
 use worldlib::sites;
-use worldlib::survive_loot::{piece_key, placed_room_kind, placed_things, Ground, Thing};
+use worldlib::shelves::Thing;
+use worldlib::survive_loot::{piece_key, placed_room_kind, placed_things, Ground};
 use worldlib::town::{self, house_centre, placed_spec, HouseSpec};
 
 use crate::doors::quiet;
