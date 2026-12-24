@@ -9,6 +9,7 @@
 
 use fang::math::{atan2, cos, sin, Mat4, Vec3, PI, TWO_PI};
 use fang::rng::Rng;
+use survival::building;
 use survival::door::{self, Bash};
 use survival::foe::{self, FoeKind};
 use survival::senses::{self, Brain, Mind};
@@ -144,6 +145,7 @@ pub struct Zombie {
     pub way_y: f64,
     pub way_t: f64,     // and how long it still keeps it
     pub bash: Bash,     // the door it is beating on
+    pub kept: f64,      // for how long what the player built has kept it from somebody
     pub anim: Anim,     // how it holds itself (the richer look; drawing only, in no fingerprint)
 }
 
@@ -205,7 +207,7 @@ fn blank(id: u32, kind: FoeKind, x: f64, y: f64, z: f64, yaw: f32, speed: f64, m
         0.0
     };
     let side = if id & 1 == 0 { 1.0 } else { -1.0 };
-    Zombie { id: id, kind: kind, x: x, y: y, z: z, yaw: yaw, hp: foe::def(kind).hp, speed: speed, mind: mind, goal_x: x, goal_y: y, timer: senses::IDLE_MIN, act: Move::Free, act_t: 0.0, bitten: false, recover: 0.0, stagger: 0.0, phase: 0.0, standing: true, pack: pack, down: -1.0, hunt: hunt, face_x: -(sin(yaw) as f64), face_y: -(cos(yaw) as f64), sees: false, look_t: ((id % 12) as f64) / 60.0, ready: 0.0, dir_x: 0.0, dir_y: 0.0, moved: 0.0, stuck: 0.0, side: side, anchor_x: x, anchor_y: y, idle: 0.0, rest: 0.0, knock: 0.0, car_wait: 0.0, rush: -RUSH_REST, burn: 0.0, resident: false, home_x: x, home_y: y, inside: OUTDOORS, lot_x: 0.0, lot_y: 0.0, way_x: x, way_y: y, way_t: 0.0, bash: Bash::none(), anim: Anim::none() }
+    Zombie { id: id, kind: kind, x: x, y: y, z: z, yaw: yaw, hp: foe::def(kind).hp, speed: speed, mind: mind, goal_x: x, goal_y: y, timer: senses::IDLE_MIN, act: Move::Free, act_t: 0.0, bitten: false, recover: 0.0, stagger: 0.0, phase: 0.0, standing: true, pack: pack, down: -1.0, hunt: hunt, face_x: -(sin(yaw) as f64), face_y: -(cos(yaw) as f64), sees: false, look_t: ((id % 12) as f64) / 60.0, ready: 0.0, dir_x: 0.0, dir_y: 0.0, moved: 0.0, stuck: 0.0, side: side, anchor_x: x, anchor_y: y, idle: 0.0, rest: 0.0, knock: 0.0, car_wait: 0.0, rush: -RUSH_REST, burn: 0.0, resident: false, home_x: x, home_y: y, inside: OUTDOORS, lot_x: 0.0, lot_y: 0.0, way_x: x, way_y: y, way_t: 0.0, bash: Bash::none(), kept: 0.0, anim: Anim::none() }
 }
 
 #[derive(Clone, Copy)]
@@ -994,8 +996,8 @@ fn graph_of(graphs: &mut Vec<Graph>, h: &HouseWalk, floor: usize) -> usize {
     }
     let mut doors: Vec<Cut> = Vec::new();
     let mut pts: Vec<(f64, f64)> = Vec::new();
-    for n in 0..h.cuts.len() {
-        let c = h.cuts[n];
+    for n in 0..h.passages() {
+        let c = h.passage(n);
         if c.door && c.side < 0 && c.floor == floor {
             doors.push(c);
             pts.push(across(&c, c.t0 - BODY - 6.0));
@@ -1255,8 +1257,8 @@ fn route(graphs: &mut Vec<Graph>, world: &World, from: [f64; 3], to: [f64; 3], r
         // through an outer door
         let mut best = FOREVER;
         let mut go = q;
-        for n in 0..h.cuts.len() {
-            let c = h.cuts[n];
+        for n in 0..h.passages() {
+            let c = h.passage(n);
             if !c.door || c.side < 0 || c.floor != 0 {
                 continue;
             }
@@ -2299,6 +2301,27 @@ impl Survival {
                         self.foes.knocks.push((at, damage));
                     }
                 }
+            }
+            if !at_door && wants > 0.0 && gone < wants * 0.5 && world.blocks.any() && (z.mind == Mind::Hunt || z.mind == Mind::Chase) {
+                // the same with what the player has built, once there was no way round it
+                let met = world.blocks.ahead(z.x, z.y, z.z, r, wx / wants, wy / wants);
+                if met.is_some() {
+                    z.kept += dt;
+                }
+                if let Some(i) = met.filter(|_i| z.kept > building::TRIES) {
+                    at_door = true;
+                    if d <= door::KEEP_RANGE {
+                        z.hunt = z.hunt.max(1.0);
+                    }
+                    let damage = door::bash(&mut z.bash, true, z.kind, self.foes.age, dt);
+                    if damage > 0.0 {
+                        let b = &world.blocks.list[i];
+                        self.building.thumps.push(([b.x, b.y, b.z], damage));
+                    }
+                }
+            }
+            if !at_door && z.kept > 0.0 {
+                z.kept = (z.kept - dt * 0.4).max(0.0);
             }
             if !at_door && z.bash.pressed > 0.0 {
                 door::bash(&mut z.bash, false, z.kind, self.foes.age, dt);

@@ -967,6 +967,22 @@ fn draw_house(b: &mut Batch, ctx: &Ctx, pal: &Pal, ox: f64, oy: f64, spec: &Hous
     }
     let front = Front { working: doors.worked, open: doors.worked && doors.front_open(spec) };
     add_house(b, ctx, pal, ox, oy, spec, true, detail, front); // doors and windows at any distance: a far chunk's house would grow them on approach
+    // what is broken out of its walls is dark from there
+    let fr = Frame { x: spec.lcx - ox, y: spec.lcy - oy, fx: spec.fx, fy: spec.fy };
+    for n in 0..doors.holes.len() {
+        let h = &doors.holes[n];
+        let c = h.cut;
+        if h.left > 0.0 || c.side < 0 || h.lot_x != spec.lcx || h.lot_y != spec.lcy {
+            continue;
+        }
+        let v = if c.side == 0 || c.side == 2 { c.t0 } else { c.t1 };
+        b.mat = MAT_PLAIN;
+        if c.along_i {
+            fr.cuboid(b, c.lo, c.hi, v - 1.5, v + 1.5, c.z0, c.z1, pal.hex(0x252524));
+        } else {
+            fr.cuboid(b, v - 1.5, v + 1.5, c.lo, c.hi, c.z0, c.z1, pal.hex(0x252524));
+        }
+    }
 }
 
 // The closed house as edit mode shows it before it stands (pointer.rs). No window of it is lit: which are is drawn by the house's name,

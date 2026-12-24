@@ -1661,9 +1661,9 @@ fn check_forecourt(rep: &mut Report, p: &Pick) {
         for k in 1..n as i32 + 1 {
             let q = k as f64 / n;
             arrived = arrived && walk(&mut g, &geo, &vec![at(from.0 + dx * q, from.1 + dy * q)], &mut t, &mut script);
-            // (only the kiosk's own front may bring the camera in, when the figure walks away from it)
+            // (only the kiosk's own front, with its frames and sills, may bring the camera in, when the figure walks away from it)
             let (ca, cf) = housewalk::to_local(&s, g.cam.x, g.cam.y);
-            if !((ca - s.shift).abs() < s.w * 0.5 + 20.0 && cf - s.front_b < 20.0) {
+            if !((ca - s.shift).abs() < s.w * 0.5 + 20.0 && cf - s.front_b < 30.0) {
                 least = least.min(reach(&g));
             }
             high = high.max(g.cam.alt - s.base);

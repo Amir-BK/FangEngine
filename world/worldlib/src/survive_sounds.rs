@@ -3,6 +3,8 @@
 // It reads the game and changes nothing in it, and its dice are its own. sounding.rs puts what it finds into the frame's list.
 
 use fang::rng::Rng;
+use survival::breaking;
+use survival::building;
 use survival::foe;
 use survival::item::{self, ItemId, Kind};
 use survival::senses::Mind;
@@ -140,6 +142,10 @@ pub fn name_of(kind: EventKind) -> &'static str {
         EventKind::CrateLanded => "crate landed",
         EventKind::Smash => "smash",
         EventKind::Shove => "shove",
+        EventKind::Chop => "chop",
+        EventKind::Breaks => "breaks",
+        EventKind::Placed => "placed",
+        EventKind::TakenBack => "taken back",
         EventKind::Rises => "rises",
         EventKind::Siren => "siren",
         EventKind::Reward => "reward",
@@ -491,6 +497,26 @@ impl Once {
             }
             EventKind::Shove => {
                 self.ring(game, "blow", if e.amount > 0.0 { "hit_blunt" } else { "swing_fists" }, chest, 5.0, 1.0);
+            }
+            // (the blow that breaks it is one sound, not two)
+            EventKind::Chop if of(EventKind::Breaks).is_none() => {
+                let metal = breaking::is_metal(e.amount as u8);
+                self.ring(game, if metal { "blow" } else { "door" }, if metal { "hit_car" } else { "struck" }, at, 7.0, 0.8);
+            }
+            EventKind::Chop => self.quiet.push((e.kind, "it breaks")),
+            EventKind::Breaks => {
+                if breaking::is_metal(e.amount as u8) {
+                    self.ring(game, "blow", "hit_car", chest, 10.0, 1.0);
+                } else {
+                    self.ring(game, "door", "broken", chest, 10.0, 1.0);
+                }
+            }
+            EventKind::Placed => {
+                let metal = e.amount == building::METAL as f64;
+                self.ring(game, if metal { "blow" } else { "door" }, if metal { "hit_car" } else { "struck" }, at, 4.0, 0.5);
+            }
+            EventKind::TakenBack => {
+                self.ring(game, "door", "open", at, 4.0, 0.5);
             }
             EventKind::Smash => {
                 self.ring(game, "door", "broken", chest, 12.0, 1.0);
