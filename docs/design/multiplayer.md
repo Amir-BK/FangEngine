@@ -93,7 +93,7 @@ All in `world/`, since they use the world. About a thousand lines each at most: 
 
 `gate`, `wire` and a first `worldserver` are there, with their messages and limits in [their README](../../world/worldserver/README.md).
 
-Tools: `tools/strip.sh` (writes the `.rs` files, to `world/NAME_rs`; `check-all.sh` fails when one is out of date or when the two compilers' answers differ) and `tools/build-server.sh` (the proved build, to `build/worldserver`).
+Tools: `tools/strip.sh` (writes the `.rs` files, to `world/NAME_rs`; `check-all.sh` fails when one is out of date or when the compilers' answers differ) and `tools/build-server.sh` (the proved build, to `build/worldserver`).
 
 ## Netcode
 
@@ -202,7 +202,7 @@ Each ends with a check that runs without a window. From slice 2 on a check has s
 | | Slice | Done when |
 |---|---|---|
 | 1a | **Chunks for many** (`.rs`). `World` keeps chunks for several eyes: found by place, let go when far from all; built without keeping meshes for a server | players at both ends of the island build nothing twice; the default pictures and all checks unchanged |
-| 1b (done) | **`strip`, `gate`, `wire`** from the spike, with SHA-256 and the version check | proved; stripped files equal in both compilers; random bytes for a minute |
+| 1b (done) | **`strip`, `gate`, `wire`** from the spike, with SHA-256 and the version check | proved; stripped files equal in all compilers; random bytes for a minute |
 | 2 | **Walk together.** `worldserver`, players, prediction, others drawn as figures, browser and Windows ways in, the key, arrival | two browsers walk through one house; a cheating client gets nowhere. First version for staging |
 | 3 | **A world that remembers.** `areas`: doors, loot, things on the ground, resets, saving | stop it, start it: the same world. Killed while saving, a hundred times: always a whole one |
 | 4 | **Zombies for many.** Residents by area, senses and minds with several players to choose from | 16 scripted players in 16 places within a step's time on one core |

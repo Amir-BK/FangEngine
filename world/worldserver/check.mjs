@@ -124,7 +124,7 @@ for (const [what, first] of [['a step before the hello', step(1)], ['a name of 2
 // ---- time and answers
 let seq = 0;
 const f0 = a.last('now'), t0 = Date.now();
-const walking = setInterval(() => { a.ws.send(step(++seq)); }, 33);
+const walking = setInterval(() => { a.ws.send(step(++seq)); if (seq % 30 === 0) b.ws.send(step(seq)); }, 33);
 await wait(3000);
 const f1 = a.last('now'), secs = (f1.at - f0.at) / 1000, rate = (f1.step - f0.step) / secs;
 check(Math.abs(rate - 30) < 0.6, 'thirty steps a second');
@@ -190,6 +190,9 @@ for (const [what, greeting] of [['another version of WebSocket', GREETING.replac
   [...same, other].forEach(c => c.s.destroy());
 }
 
+// one that says hello and nothing more, for the end of a run of a minute
+const mute = client(hello({ name: 'Mute' })), muteFrom = Date.now();
+
 // ---- random bytes, before the greeting and after it, on 8 lines at a time. They come from a process of their own, so that this one
 // keeps its time (and not on more lines: Windows runs out of ports after some 16,000)
 {
@@ -209,6 +212,11 @@ for (const [what, greeting] of [['another version of WebSocket', GREETING.replac
   clearInterval(pings);
   check(quiet.closed, 'a line that says nothing is let go after ten seconds');
   check(pinging.closed && pinging.got.includes('still here'), 'and so is one that only sends pings');
+}
+if (SECONDS >= 60) {
+  await mute.until(c => c.closed, 65000 - (Date.now() - muteFrom));
+  const who = mute.last('welcome')?.who;
+  check(mute.closed && await a.until(c => c.all('left').some(m => m.who === who && m.at - muteFrom > 55000)), 'a player who is silent for a minute is let go, and not before');
 }
 clearInterval(walking);
 check(!a.closed && !b.closed && !a.error && !b.error && a.last('now').at > Date.now() - 500, 'the first two are still there, and could read all they got');
