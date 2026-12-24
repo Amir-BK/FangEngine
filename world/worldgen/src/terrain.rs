@@ -212,10 +212,11 @@ impl Cache {
         }
         let mut have = false;
         if let Some(r) = &self.isle {
-            have = r.sh == seed.sh && r.island == seed.island && r.organic == self.towns.organic && r.air == self.air.on && r.grown == seed.grown;
+            have = r.sh == seed.sh && r.island == seed.island && r.organic == self.towns.organic && r.air == self.air.on && r.grown == seed.grown && r.flow == seed.flow;
         }
         if !have {
             self.isle = Some(crate::islerivers::IsleRivers::build(seed, self.towns.organic, self.air.on));
+            self.roads = None; // laid round other rivers
         }
         if let Some(r) = &self.isle {
             self.air.fixed = r.fields.clone();
@@ -348,7 +349,7 @@ pub struct Fresh {
     pub none: bool, // there is no water in or near the chunk
     cx: i32,
     cy: i32,
-    segs: Vec<crate::islerivers::Seg>,
+    pub segs: Vec<crate::islerivers::Seg>,
     pub level: [f64; 121],
     pub under: [bool; 121],
     lake: [bool; 121],
@@ -446,6 +447,17 @@ impl Fresh {
             return l;
         }
         l.min(h - 1.0)
+    }
+
+    // The ground at a node just outside the chunk, by a river: its bed, banks and valley are known there. `h`: what the land would be. None: no river near.
+    pub fn beyond(&self, x: f64, y: f64, h: f64) -> Option<f64> {
+        let (g, _, edge) = crate::islerivers::shape(&self.segs, x, y, h, false);
+        if edge < 500.0 { Some(g) } else { None }
+    }
+
+    // How the water at (x, y) runs (Seed::flow).
+    pub fn flow(&self, x: f64, y: f64) -> crate::islerivers::Flow {
+        crate::islerivers::flow(&self.segs, x, y)
     }
 
     // How deep (x, y), whose ground stands at `h`, lies under the lakes and rivers, as if their shores were all as steep: units from the shore,

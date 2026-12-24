@@ -16,6 +16,7 @@ pub struct Moment {
     pub height: f32, // 0 to 1: how much wind there is
     pub shelter: f32,
     pub weather: Weather,
+    pub river: (f32, f32, f32), // rapid, fall, wide
 }
 
 // What the weather tells rain.patch and gale.patch.
@@ -30,7 +31,7 @@ pub struct Weather {
 
 const FAIR: Weather = Weather { rain: 0.0, storm: 0.0, cabin: 0.0, blow: 0.0, snow: 0.0 };
 
-const STILL: Moment = Moment { rpm: 0.0, load: 0.0, pop: 0.0, speed: 0.0, skid: 0.0, ground: (0.0, 0.0, 0.0), height: 0.0, shelter: 0.0, weather: FAIR };
+const STILL: Moment = Moment { rpm: 0.0, load: 0.0, pop: 0.0, speed: 0.0, skid: 0.0, ground: (0.0, 0.0, 0.0), height: 0.0, shelter: 0.0, weather: FAIR, river: (0.0, 0.0, 0.0) };
 
 impl Moment {
     // The value of a patch's input, by its name.
@@ -50,6 +51,9 @@ impl Moment {
             "rain" => Some(self.weather.rain),
             "storm" => Some(self.weather.storm),
             "cabin" => Some(self.weather.cabin),
+            "rapid" => Some(self.river.0),
+            "fall" => Some(self.river.1),
+            "wide" => Some(self.river.2),
             "ground" => Some(1.0),
             "wind" => Some(wind_level(self.weather.blow, self.weather.snow) as f32),
             "pitch" => Some(wind_pitch(self.weather.blow, self.weather.snow) as f32),
@@ -59,7 +63,7 @@ impl Moment {
     }
 }
 
-pub const NAMES: &str = "idle, sweep, drive (car and pickup), flight (aeroplane), road, grass, sand, mud (tyres), air (wind), shower (rain), gusts, blizzard (gale), or a steady RPM@LOAD such as 3000@1";
+pub const NAMES: &str = "idle, sweep, drive (car and pickup), flight (aeroplane), road, grass, sand, mud (tyres), air (wind), shower (rain), river (river), gusts, blizzard (gale), or a steady RPM@LOAD such as 3000@1";
 const FRAME: f32 = 1.0 / 60.0;
 
 fn frames(seconds: f32) -> usize {
@@ -148,6 +152,16 @@ fn shower() -> Vec<Moment> {
     out
 }
 
+// Three seconds each: a brook, a rapid, a wide river's rapid, and falls of 2, 4 and 6 metres.
+fn river() -> Vec<Moment> {
+    let mut out: Vec<Moment> = Vec::new();
+    for i in 0..frames(18.0) {
+        let river = [(0.0f32, 0.0f32, 0.0f32), (0.6, 0.0, 0.0), (1.0, 0.0, 1.0), (0.4, 0.33, 0.0), (0.6, 0.66, 0.4), (0.8, 1.0, 1.0)][i / frames(3.0)];
+        out.push(Moment { river: river, ..STILL });
+    }
+    out
+}
+
 // Two seconds each: a breeze, and the wind stronger and stronger; then a gust of the full 0.35 in a wind of 0.6. `snow`: in a snow spell.
 fn gusts(snow: f64) -> Vec<Moment> {
     let mut out: Vec<Moment> = Vec::new();
@@ -191,6 +205,7 @@ pub fn play(name: &str, preset: &str) -> Option<Vec<Moment>> {
         "mud" => return Some(roll((0.0, 0.0, 1.0))),
         "air" => return Some(air()),
         "shower" => return Some(shower()),
+        "river" => return Some(river()),
         "gusts" => return Some(gusts(0.0)),
         "blizzard" => return Some(gusts(1.0)),
         _ => {

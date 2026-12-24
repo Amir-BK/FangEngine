@@ -7,6 +7,7 @@ mod director;
 mod boats;
 mod doors;
 mod edits;
+mod flow;
 mod fight;
 mod foes;
 mod harness;
@@ -65,6 +66,7 @@ fn main() {
     if part("lens") { lens::run(&mut c); }
     if part("pads") { pads::run(&mut c); }
     if part("rivers") { rivers::run(&mut c); }
+    if part("flow") { flow::run(&mut c); }
     if part("sea") { sea::run(&mut c); }
     if part("boats") {
         boats::run(&mut c);

@@ -652,8 +652,39 @@ pub struct Seg {
     pub hb: f64,
     pub la: f64,
     pub lb: f64,
+    pub lip: f64, // where between a and b the water falls (0 to 1; 0: nowhere) ...
+    pub lc: f64,  // ... from this level
+    pub ld: f64,  // ... to this one
     pub down: u32,  // the segment that goes on from b; NONE at the sea or a lake
     pub lake: bool, // the whole piece lies in a lake
+}
+
+impl Seg {
+    // The water's level `t` of the way from a to b.
+    pub fn level(&self, t: f64) -> f64 {
+        if self.lip <= 0.0 {
+            self.la + (self.lb - self.la) * t
+        } else if t < self.lip {
+            self.la + (self.lc - self.la) * (t / self.lip)
+        } else {
+            self.ld + (self.lb - self.ld) * ((t - self.lip) / (1.0 - self.lip))
+        }
+    }
+
+    pub fn long(&self) -> f64 {
+        length(self.a, self.b).max(1.0)
+    }
+
+    // The middle of the fall's lip, and the unit vector downstream.
+    pub fn brink(&self) -> ([f64; 2], [f64; 2]) {
+        let l = self.long();
+        ([self.a[0] + (self.b[0] - self.a[0]) * self.lip, self.a[1] + (self.b[1] - self.a[1]) * self.lip], [(self.b[0] - self.a[0]) / l, (self.b[1] - self.a[1]) / l])
+    }
+
+    // Half the width of the bed at the fall.
+    pub fn brink_half(&self) -> f64 {
+        (self.ha + (self.hb - self.ha) * self.lip).max(NARROWEST)
+    }
 }
 
 // What `at` finds.
@@ -796,6 +827,9 @@ fn segments(seed: &Seed, t: &Tree, b: &Basins) -> Vec<Seg> {
             kept[v] = true; // the river ends here, in the lake
         }
     }
+    if seed.flow {
+        steps(seed, t, &order, &link, &top, &mut lev);
+    }
     // the widths: the rain's, but growing from a source
     let mut run = vec![0.0f64; n];
     let mut half = vec![0.0f64; n];
@@ -814,16 +848,171 @@ fn segments(seed: &Seed, t: &Tree, b: &Basins) -> Vec<Seg> {
         if link[v] {
             let d = t.down[v] as usize;
             from[v] = segs.len() as u32;
-            segs.push(Seg { a: t.p[v], b: t.p[d], ha: half[v], hb: half[d], la: lev[v], lb: lev[d], down: d as u32, lake: t.lake[v] != NONE && t.lake[v] == t.lake[d] });
+            segs.push(Seg { a: t.p[v], b: t.p[d], ha: half[v], hb: half[d], la: lev[v], lb: lev[d], lip: 0.0, lc: 0.0, ld: 0.0, down: d as u32, lake: t.lake[v] != NONE && t.lake[v] == t.lake[d] });
         }
     }
     for i in 0..segs.len() {
         segs[i].down = from[segs[i].down as usize];
     }
+    if seed.flow {
+        brinks(seed, b, &mut segs);
+    }
     segs
 }
 
+// ---------------------------------------------------------------- falls (Seed::flow)
+
+const LOOK_AHEAD: usize = 6; // a fall gathers what the water comes down over so many pieces at most,
+const FALL_SLOPE: f64 = 0.04; // where that is so steep on average
+const FALL_LEAST: f64 = 70.0; // 2 m: a fall is at least so high (it rolls for up to FALL_MORE more),
+const FALL_MORE: f64 = 90.0;
+const FALL_SHARE: f64 = 0.9; // has so much of what its piece comes down (the rest is the slope of the water above and below it),
+pub const FALL_MOST: f64 = 210.0; // and is never higher than 6.3 m: what is left is a chute above it
+const FALL_CHANCE: f64 = 0.7; // elsewhere the slope stays as it is: rapids
+
+// Gathers the water's way down a slope into steps: at some points the level falls at once to what it would be some pieces on, and is flat until
+// there. No level rises by it, so no water stands higher over the land than before, and none is cut deeper than DEEPEST.
+fn steps(seed: &Seed, t: &Tree, order: &Vec<u32>, link: &Vec<bool>, top: &Vec<f64>, lev: &mut Vec<f64>) {
+    let mut flat = vec![false; order.len()]; // in the pool below a fall
+    for q in 0..order.len() {
+        let v = order[q] as usize;
+        if !link[v] || flat[v] || t.lake[v] != NONE {
+            continue;
+        }
+        let want = FALL_LEAST + FALL_MORE * (mix(seed.sh ^ 0x7f61, v as u32) as f64) / 4294967296.0;
+        if (mix(seed.sh ^ 0x7f62, v as u32) as f64) / 4294967296.0 >= FALL_CHANCE {
+            continue;
+        }
+        let mut way: Vec<usize> = Vec::new();
+        let mut run = 0.0;
+        let mut at = v;
+        for _k in 0..LOOK_AHEAD {
+            let d = t.down[at] as usize;
+            run += length(t.p[at], t.p[d]);
+            let fall = lev[v] - lev[d];
+            if fall * FALL_SHARE >= want {
+                let mut holds = fall / run >= FALL_SLOPE;
+                for i in 0..way.len() {
+                    holds = holds && top[way[i]] - lev[d] <= DEEPEST;
+                }
+                if holds {
+                    for i in 0..way.len() {
+                        lev[way[i]] = lev[d];
+                        flat[way[i]] = true;
+                    }
+                }
+                break;
+            }
+            if !link[d] || t.lake[d] != NONE || t.sea[d] {
+                break;
+            }
+            way.push(d);
+            at = d;
+        }
+    }
+}
+
+// Where the pieces that come down far enough have their falls: across the river, in a stretch straight enough that the line from bank to bank is
+// nearest to this piece, off the lakes, and where the banks can hold the water above it. A piece without such a place stays a slope.
+fn brinks(seed: &Seed, b: &Basins, segs: &mut Vec<Seg>) {
+    for k in 0..segs.len() {
+        let g = segs[k];
+        let down = g.la - g.lb;
+        let l = g.long();
+        if g.lake || down * FALL_SHARE < FALL_LEAST || l < 150.0 {
+            continue;
+        }
+        let high = (down * FALL_SHARE).min(FALL_MOST);
+        let rest = down - high;
+        for go in 0..4 {
+            let mut s = g;
+            s.lip = [0.4, 0.5, 0.3, 0.6][go];
+            s.ld = g.lb + 0.3 * rest;
+            s.lc = s.ld + high;
+            let (p, dir) = s.brink();
+            let half = s.brink_half();
+            let mut good = true;
+            for e in 0..5 {
+                let off = ((e as f64) - 2.0) * 0.5 * (half + 40.0);
+                let (x, y) = (p[0] - dir[1] * off, p[1] + dir[0] * off);
+                let far = ((e as f64) - 2.0) * 0.5 * (half + RAISED + 50.0); // (where the bank is raised, and in a lake it is not)
+                let (fx, fy) = (p[0] - dir[1] * far, p[1] + dir[0] * far);
+                good = good && b.lake_at(fx, fy) == NONE && island::main_dist(seed.sh, seed.island, fx, fy) > 300.0;
+                good = good && s.lc <= land(seed, x, y) + LEVEE;
+                for j in 0..segs.len() {
+                    let o = &segs[j];
+                    if !good || j == k || (o.a[0] - x).abs() > 1400.0 || (o.a[1] - y).abs() > 1400.0 {
+                        continue;
+                    }
+                    let (d2, f) = to_segment(x, y, o.a, o.b);
+                    good = d2.sqrt() - (o.ha + (o.hb - o.ha) * f).max(NARROWEST) > off.abs() - half;
+                }
+            }
+            if good {
+                segs[k] = s;
+                break;
+            }
+        }
+    }
+}
+
+// How the water runs at a place: which way and how fast (units a second), and how white it is (0 to 1).
+#[derive(Clone, Copy)]
+pub struct Flow {
+    pub x: f64,
+    pub y: f64,
+    pub white: f64,
+}
+
+pub const FASTEST: f64 = 130.0; // 3.9 m/s
+const SLOWEST: f64 = 14.0; // what a level reach of a stream does; a wide river twice that
+
+// The flow at (x, y), a function of the place alone: `near` has every piece within VALLEY, in the network's order. Slower at the banks, none in a lake.
+pub fn flow(near: &Vec<Seg>, x: f64, y: f64) -> Flow {
+    let mut sum = [0.0f64; 5];
+    let mut foam = 0.0f64;
+    for k in 0..near.len() {
+        let g = &near[k];
+        let (d2, t) = to_segment(x, y, g.a, g.b);
+        let half = (g.ha + (g.hb - g.ha) * t).max(NARROWEST);
+        let q2 = d2 / (half * half);
+        if g.lip > 0.0 {
+            let (p, dir) = g.brink();
+            let along = (x - p[0]) * dir[0] + (y - p[1]) * dir[1];
+            let aside = ((y - p[1]) * dir[0] - (x - p[0]) * dir[1]).abs() / (g.brink_half() + 40.0);
+            if aside < 1.0 && along < 700.0 && along > -90.0 {
+                let high = ((g.lc - g.ld) / 120.0).min(1.0);
+                let far = if along < 0.0 { 0.12 * (1.0 + along / 90.0) } else { (1.0 - along / 700.0) * (1.0 - along / 700.0) };
+                foam = foam.max(high * far * smooth(((1.0 - aside) * 4.0).min(1.0)));
+            }
+        }
+        if q2 >= 1.44 {
+            continue;
+        }
+        let l = g.long();
+        let slope = if g.lip > 0.0 { 0.03 } else { (g.la - g.lb) / l };
+        // the nearer pieces count for more, and so the way bends evenly from one to the next
+        let fade = 1.0 - q2 / 1.44;
+        let w = fade * fade / ((0.05 + q2) * (0.05 + q2));
+        let fast = (SLOWEST * (1.0 + (half / 300.0).min(1.0)) + 330.0 * slope.max(0.0).sqrt()).min(FASTEST) * (1.0 - 0.6 * q2.min(1.0)) * fade.min(0.3) / 0.3;
+        sum[0] += w * fast * (g.b[0] - g.a[0]) / l;
+        sum[1] += w * fast * (g.b[1] - g.a[1]) / l;
+        let soft = fade * fade / (0.35 + q2);
+        sum[2] += soft * smooth(((slope - 0.035) / 0.13).max(0.0).min(1.0));
+        sum[3] += w;
+        sum[4] += soft;
+    }
+    if sum[3] <= 0.0 {
+        return Flow { x: 0.0, y: 0.0, white: 0.0 };
+    }
+    Flow { x: sum[0] / sum[3], y: sum[1] / sum[3], white: (sum[2] / sum[4]).max(foam).min(1.0) }
+}
+
 // ---------------------------------------------------------------- the ground at a river
+
+const UNDERCUT: f64 = 110.0; // the bed steps down so far above the lip of a fall: past the next node, so that no ground stands in front of its ledge (falls.rs)
+const PLUNGE: f64 = 65.0; // how much deeper the pool under a high fall is,
+const PLUNGE_LONG: f64 = 240.0; // and how far down the river
 
 pub const NARROWEST: f64 = 75.0; // the half width of the bed on the ground's nodes, 100 apart: less would leave gaps in a slanting one
 const BANK_TOP: f64 = 15.0; // the bank over the water
@@ -847,11 +1036,25 @@ pub fn shape(near: &Vec<Seg>, x: f64, y: f64, h: f64, lake: bool) -> (f64, f64, 
         if e > VALLEY {
             continue;
         }
-        let l = g.la + (g.lb - g.la) * t;
+        let l = g.level(t);
         if e <= 0.0 {
-            bed = bed.min(l - 12.0 - 33.0 * smooth((-e / (0.8 * half)).min(1.0)));
+            let deep = smooth((-e / (0.8 * half)).min(1.0));
+            let mut low = l - 12.0 - 33.0 * deep;
+            if g.lip > 0.0 {
+                let past = (t - g.lip) * g.long(); // the lip
+                if past > -UNDERCUT && past < PLUNGE_LONG {
+                    let pool = PLUNGE * ((g.lc - g.ld) / 120.0).min(1.0) * smooth(1.0 - past.max(0.0) / PLUNGE_LONG);
+                    low = g.level(t.max(g.lip)) - 12.0 - (33.0 + pool) * deep;
+                }
+            }
+            bed = bed.min(low);
         } else {
-            cap = cap.min(l + BANK_TOP + (e - SHELF).max(0.0) * VALLEY_SIDE);
+            let mut side = l;
+            if g.lip > 0.0 {
+                // away from the water the step evens out, or it would run up the whole side of the valley
+                side = l + (g.la + (g.lb - g.la) * t - l) * smooth(((e - SHELF) / 300.0).max(0.0).min(1.0));
+            }
+            cap = cap.min(side + BANK_TOP + (e - SHELF).max(0.0) * VALLEY_SIDE);
             if e <= RAISED {
                 floor = floor.max(l + BANK_TOP - 3.0);
             }
@@ -882,6 +1085,7 @@ pub struct IsleRivers {
     pub organic: bool,
     pub air: bool,
     pub grown: bool, // Seed::grown: how large its towns are
+    pub flow: bool,  // Seed::flow
     pub segs: Vec<Seg>,
     pub lakes: Vec<Basin>,
     pub pools: Vec<Pool>, // the same lakes on the ground's nodes
@@ -922,7 +1126,7 @@ impl IsleRivers {
         let b = Basins::on(&s, &mut cache, &dry);
         let tree = courses(&s, &b, &dry);
         let segs = segments(&s, &tree, &b);
-        let mut net = IsleRivers { sh: s.sh, island: s.island, organic: organic, air: air, grown: s.grown, segs: segs, lakes: b.list, pools: b.pools, fields: cache.air.fixed.clone(), sites: sites, dry: dry, q: (s.island as f64 / CELL).ceil() as i32 + 4, start: Vec::new(), items: Vec::new() };
+        let mut net = IsleRivers { sh: s.sh, island: s.island, organic: organic, air: air, grown: s.grown, flow: s.flow, segs: segs, lakes: b.list, pools: b.pools, fields: cache.air.fixed.clone(), sites: sites, dry: dry, q: (s.island as f64 / CELL).ceil() as i32 + 4, start: Vec::new(), items: Vec::new() };
         net.index();
         net
     }
@@ -1042,7 +1246,7 @@ impl IsleRivers {
             let dist = d2.sqrt();
             if dist - half <= best {
                 best = dist - half;
-                hit = Some(Hit { dist: dist, half: half, level: g.la + (g.lb - g.la) * t, seg: n });
+                hit = Some(Hit { dist: dist, half: half, level: g.level(t), seg: n });
             }
         }
         hit

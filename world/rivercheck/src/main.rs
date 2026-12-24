@@ -8,6 +8,7 @@
 //   rivercheck isle seed out.png              a map of an island's own rivers (worldgen::islerivers) with their widths
 //   rivercheck roll seed                      how flat the island's ground is and what flattens it, without and with the rolling land
 //   rivercheck shores seed ...                 the lakes and rivers on the ground of the game: borders, roads, lots, shores
+//   rivercheck slopes seed ...                how steep the rivers are, and the list of their falls (FANG_FLOW=0: without them)
 //   rivercheck places seed                     where the lakes and rivers nearest to the start are
 //   rivercheck bridges seed                    where roads cross the rivers
 //   rivercheck over seed ...                  the ground of the game over the land the water is laid on; the airfield nearest the start
@@ -1165,13 +1166,14 @@ fn straight_from(segs: &Vec<Seg>, first: usize) -> f64 {
 }
 
 // The network of one seed, checked. The text is the same from every compiler but for the lines that begin with "time".
-fn islecheck_seed(name: &str, r: &mut Report) {
-    let seed = island_seed(name);
+fn islecheck_seed(name: &str, flow: bool, r: &mut Report) {
+    let mut seed = island_seed(name);
+    seed.flow = flow;
     let t0 = Instant::now();
     let net = IsleRivers::build(&seed, false, true);
     let took = t0.elapsed().as_secs_f64();
     let n = net.segs.len();
-    println!("== {}: {} segments, {} lakes, {} pieces of dry ground", name, n, net.lakes.len(), net.dry.len());
+    println!("== {}{}: {} segments, {} lakes, {} pieces of dry ground", name, if flow { " with falls" } else { "" }, n, net.lakes.len(), net.dry.len());
     println!("time {}: {:.2} s", name, took);
     let mut hash = 0xcbf2_9ce4_8422_2325u64;
     let mut km = [0.0f64; 3];
@@ -1226,7 +1228,7 @@ fn islecheck_seed(name: &str, r: &mut Report) {
         for e in 0..3 {
             let f = (e as f64) * 0.5;
             let p = [s.a[0] + (s.b[0] - s.a[0]) * f, s.a[1] + (s.b[1] - s.a[1]) * f];
-            let level = s.la + (s.lb - s.la) * f;
+            let level = s.level(f);
             let half = s.ha + (s.hb - s.ha) * f;
             for side in 0..3 {
                 let off = ((side as f64) - 1.0) * half;
@@ -1394,11 +1396,13 @@ fn islecheck(seeds: &[String]) {
     let usual = ["dead-signal", "ashfall", "mirelands", "hollow-creek", "northwind", "salt-and-iron"];
     if seeds.len() == 0 {
         for i in 0..usual.len() {
-            islecheck_seed(usual[i], &mut r);
+            islecheck_seed(usual[i], false, &mut r);
+            islecheck_seed(usual[i], true, &mut r);
         }
     } else {
         for i in 0..seeds.len() {
-            islecheck_seed(seeds[i].as_str(), &mut r);
+            islecheck_seed(seeds[i].as_str(), false, &mut r);
+            islecheck_seed(seeds[i].as_str(), true, &mut r);
         }
     }
     if r.bad == 0 {
@@ -1640,6 +1644,7 @@ fn over(name: &str) {
 fn shores(name: &str, skip: usize) -> bool {
     let mut seed = island_seed(name.trim_end_matches("+organic"));
     seed.grown = name.ends_with("+organic"); // as the game has them
+    seed.flow = std::env::var("FANG_FLOW").map(|v| v != "0").unwrap_or(true);
     let mut cache = Cache::new();
     cache.towns.organic = name.ends_with("+organic");
     cache.air.on = true;
@@ -1667,6 +1672,8 @@ fn shores(name: &str, skip: usize) -> bool {
     want.sort();
     want.dedup();
     let mut seen: std::collections::HashMap<(i32, i32), (f64, f64)> = std::collections::HashMap::new();
+    let mut runs: std::collections::HashMap<(i32, i32), islerivers::Flow> = std::collections::HashMap::new();
+    let (mut moving, mut parted, mut uphill, mut still) = (0, 0, 0, 0);
     let (mut nodes, mut dry, mut held, mut differ, mut road, mut pad, mut steep) = (0, 0, 0, 0, 0, 0, 0);
     let mut worst = (0.0f64, 0.0, 0.0);
     let mut apart = (0.0f64, 0.0, 0.0);
@@ -1693,6 +1700,19 @@ fn shores(name: &str, skip: usize) -> bool {
                 }
                 None => {
                     seen.insert((i, j), (hn[k], wn[k]));
+                }
+            }
+            // the water's way: the same from every chunk, down the river, and none in the middle of a lake
+            let f = ctx.fresh.flow(x, y);
+            if let Some(o) = runs.insert((i, j), f) {
+                parted += (o.x != f.x || o.y != f.y || o.white != f.white) as i32;
+            }
+            if let Some(h) = cache.network(&seed).and_then(|n| n.at(x, y).map(|h| (h, n.segs[h.seg as usize]))) {
+                if h.0.dist < 0.5 * h.0.half && !h.1.lake {
+                    moving += 1;
+                    uphill += (f.x * (h.1.b[0] - h.1.a[0]) + f.y * (h.1.b[1] - h.1.a[1]) <= 0.0) as i32;
+                } else if h.0.dist > 1.3 * h.0.half.max(75.0) + 300.0 {
+                    still += (f.x != 0.0 || f.y != 0.0) as i32;
                 }
             }
             if ctx.fresh.level[k] <= worldgen::terrain::NO_WATER {
@@ -1739,7 +1759,8 @@ fn shores(name: &str, skip: usize) -> bool {
     }
     println!("== {}: {} chunks, {} nodes with water at or beside them", name, want.len(), nodes);
     println!("     {} meant to be wet are dry; {} dry ones lie under the level beside them, by {:.0} at most (at {:.0} {:.0}); {} cells of water steeper than 60 in 100, the most {:.0} (at {:.0} {:.0})", dry, held, worst.0, worst.1, worst.2, steep, hang.0, hang.1, hang.2);
-    let ok = differ == 0 && road == 0 && pad == 0;
+    let ok = differ == 0 && road == 0 && pad == 0 && parted == 0 && uphill * 1000 < moving && still == 0;
+    println!("{} the water runs down its river: {} nodes in midstream, {} against it (where two meet), {} beside it that run, {} that differ between chunks", if parted == 0 && uphill * 1000 < moving && still == 0 { "PASS" } else { "FAIL" }, moving, uphill, still, parted);
     println!("{} chunks agree at their borders: {} nodes differ, by {:.1} at most (at {:.0} {:.0})", if differ == 0 { "PASS" } else { "FAIL" }, differ, apart.0, apart.1, apart.2);
     println!("{} no road or lot under water: {} nodes of roads, {} of lots", if road == 0 && pad == 0 { "PASS" } else { "FAIL" }, road, pad);
     ok
@@ -1831,6 +1852,53 @@ fn places(name: &str) {
     }
 }
 
+// How steep the rivers run: the share of their length by slope, and the steepest pieces, to look at.
+fn slopes(name: &str) {
+    let mut seed = island_seed(name);
+    seed.grown = true; // as the game has the towns
+    seed.flow = std::env::var("FANG_FLOW").map(|v| v != "0").unwrap_or(true);
+    let net = IsleRivers::build(&seed, true, true);
+    let to = [0.001, 0.02, 0.05, 0.1, 0.2, 0.35, 1.0e9];
+    let mut km = [0.0f64; 7];
+    let mut v: Vec<(i64, usize)> = Vec::new();
+    let mut all = 0.0;
+    for k in 0..net.segs.len() {
+        let g = net.segs[k];
+        if g.lake {
+            continue;
+        }
+        let l = len2(g.a, g.b).max(1.0);
+        let s = (g.la - g.lb) / l;
+        all += l;
+        for i in 0..7 {
+            if s < to[i] {
+                km[i] += l;
+                break;
+            }
+        }
+        v.push((-((g.la - g.lb) * 10.0) as i64, k));
+    }
+    v.sort();
+    print!("== {}: {:.1} km; in 100 by slope:", name, all * 0.00003);
+    for i in 0..7 {
+        print!(" {}{:.1}", if i < 6 { format!("under {}: ", to[i]) } else { "more: ".to_string() }, km[i] / all * 100.0);
+    }
+    println!();
+    let mut falls: Vec<(i64, usize)> = (0..net.segs.len()).filter(|k| net.segs[*k].lip > 0.0).map(|k| (-(net.segs[k].lc - net.segs[k].ld) as i64, k)).collect();
+    falls.sort();
+    println!("   {} falls", falls.len());
+    for q in 0..falls.len().min(12) {
+        let g = net.segs[falls[q].1];
+        let (p, d) = g.brink();
+        println!("   fall at {:.0} {:.0} towards {:.2} {:.2}: from {:.0} to {:.0}, half {:.0}", p[0], p[1], d[0], d[1], g.lc, g.ld, g.brink_half());
+    }
+    v.retain(|e| net.segs[e.1].lip <= 0.0);
+    for q in 0..v.len().min(8) {
+        let g = net.segs[v[q].1];
+        println!("   rapid from {:.0} {:.0} to {:.0} {:.0}: {:.0} long, falls {:.0} from {:.0}, half {:.0}", g.a[0], g.a[1], g.b[0], g.b[1], len2(g.a, g.b), g.la - g.lb, g.la, g.ha);
+    }
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     let mode = if args.len() > 1 { args[1].as_str() } else { "" };
@@ -1869,6 +1937,10 @@ fn main() {
         if !ok {
             std::process::exit(1);
         }
+    } else if mode == "slopes" && args.len() > 2 {
+        for i in 2..args.len() {
+            slopes(args[i].as_str());
+        }
     } else if mode == "bridges" && args.len() > 2 {
         bridges(args[2].as_str());
     } else if mode == "places" && args.len() > 2 {
@@ -1888,7 +1960,7 @@ fn main() {
     } else if mode == "map" && args.len() > 3 {
         map(args[2].as_str(), args[3].as_str(), if args.len() > 4 { args[4].parse::<f64>().unwrap() } else { 64000.0 });
     } else {
-        eprintln!("usage: rivercheck dump | time [seed] | fit [seed [island]] | map seed out.png [half] | isle seed out.png | roll seed ... | land seed out [half] | height seed x,y ... | over seed ... | shores seed[+organic] ... | places seed | bridges seed[+organic] | islecheck [seed ...]");
+        eprintln!("usage: rivercheck dump | time [seed] | fit [seed [island]] | map seed out.png [half] | isle seed out.png | roll seed ... | land seed out [half] | height seed x,y ... | over seed ... | shores seed[+organic] ... | places seed | slopes seed ... | bridges seed[+organic] | islecheck [seed ...]");
         std::process::exit(2);
     }
 }

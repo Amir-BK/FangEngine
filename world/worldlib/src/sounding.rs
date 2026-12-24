@@ -35,6 +35,7 @@ const PLANE_TYRES: u32 = 4;
 const AIR: u32 = 5; // and 6: one on each side
 const BOAT: u32 = 7;
 const OTHERS: u32 = 100;
+const WATER: u32 = 0x2000_0000; // and the number of the river's piece
 
 #[derive(Clone)]
 pub struct Emitter {
@@ -70,6 +71,69 @@ fn unit(v: f32) -> f32 {
 
 fn tyres(key: u32, preset: &'static str, at: Vec3, motion: Vec3, near: f32, speed: f32, skid: f32, g: (f32, f32, f32)) -> Emitter {
     Emitter { key: key, patch: "tyres", preset: preset, at: at, motion: motion, near: near, gain: 1.0, passes: OPEN, side: None, once: None, inputs: vec![("speed", speed), ("skid", skid), ("road", g.0), ("sand", g.1), ("mud", g.2)] }
+}
+
+const RIVERS: usize = 3; // the loudest pieces of the rivers about are heard,
+const RIVER_FAR: f64 = 260.0; // within so many metres
+
+// The running water (Seed::flow): the falls and pieces of river that are loudest here, each where it is nearest.
+fn rivers(game: &Game, cam: (f64, f64, f64), passes: f32, gain: f32, out: &mut Vec<Emitter>) {
+    if !game.world.seed.flow {
+        return;
+    }
+    let net = match game.world.cache.network(&game.world.seed) {
+        Some(n) => n,
+        None => return,
+    };
+    let mut list: Vec<u32> = Vec::new();
+    net.near((cam.0 / 1000.0).floor() as i32, (cam.1 / 1000.0).floor() as i32, RIVER_FAR * GU, &mut list);
+    let mut best: Vec<(f32, Emitter)> = Vec::new();
+    for k in list {
+        let g = &net.segs[k as usize];
+        if g.lake {
+            continue;
+        }
+        let l = g.long();
+        let (dx, dy) = ((g.b[0] - g.a[0]) / l, (g.b[1] - g.a[1]) / l);
+        let (x, y, z, near, rapid, fall);
+        if g.lip > 0.0 {
+            let (p, _) = g.brink();
+            let half = g.brink_half();
+            let s = ((cam.1 - p[1]) * dx - (cam.0 - p[0]) * dy).max(-half).min(half);
+            x = p[0] - dy * s;
+            y = p[1] + dx * s;
+            z = g.ld;
+            fall = ((g.lc - g.ld) / 200.0).min(1.0) as f32;
+            rapid = 0.6;
+            near = 4.0 + 5.0 * fall;
+        } else {
+            let t = (((cam.0 - g.a[0]) * dx + (cam.1 - g.a[1]) * dy) / l).max(0.0).min(1.0);
+            x = g.a[0] + dx * l * t;
+            y = g.a[1] + dy * l * t;
+            z = g.level(t);
+            fall = 0.0;
+            rapid = unit(((g.la - g.lb) / l) as f32 * 6.0);
+            near = 1.5 + 3.5 * rapid;
+        }
+        let at = Vec3::new(((x - cam.0) / GU) as f32, ((z - cam.2) / GU) as f32, ((y - cam.1) / GU) as f32);
+        let far = at.length();
+        let edge = unit((1.0 - far / RIVER_FAR as f32) * 4.0); // no edge at the end of the range
+        let loud = (0.12 + 0.5 * rapid + 1.2 * fall) * near / far.max(near) * edge;
+        if loud < 0.004 {
+            continue;
+        }
+        let wide = unit((g.ha / 300.0) as f32);
+        let e = Emitter { key: WATER | k, patch: "river", preset: "open", at: at, motion: Vec3::ZERO, near: near, gain: 0.8 * gain * edge, passes: passes, side: None, once: None, inputs: vec![("rapid", rapid), ("fall", fall), ("wide", wide)] };
+        let mut i = 0;
+        while i < best.len() && best[i].0 >= loud {
+            i += 1;
+        }
+        best.insert(i, (loud, e));
+        best.truncate(RIVERS);
+    }
+    for b in best {
+        out.push(b.1);
+    }
 }
 
 // Once a frame, dt seconds after the last: `once` is what rings from frame to frame.
@@ -184,6 +248,9 @@ pub fn sounds(game: &Game, once: &mut Once, dt: f32, out: &mut Vec<Emitter>) {
         let ear = Ear { house: if indoors { 1.0 } else { 0.0 }, cabin: cabin, over: over, high: (cam.2 / GU) as f32, leaves: leaves };
         weather_sounds::sounds(s, &ear, dt, out);
     }
+
+    let (walls, keeps) = if indoors { (HOUSE, HOUSE_KEEPS) } else { (passes, 1.0) };
+    rivers(game, cam, walls, keeps, out);
 
     // what rings; from the other side of a house wall it is dull and faint, but not through an open door or a window
     once.step(game, dt);
