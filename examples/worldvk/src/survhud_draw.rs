@@ -41,6 +41,72 @@ fn side_of(yaw: f32, dx: f64, dy: f64) -> i32 {
     }
 }
 
+// Where the door in front of the player is, in words, and whether it is straight ahead.
+fn door_side(game: &Game, s: &Survival) -> (&'static str, bool) {
+    if let Some(u) = s.door {
+        if let Some(c) = game.world.door_corners(u.at) {
+            let (x, y) = ((c[0][0] + c[3][0]) * 0.5, (c[0][1] + c[3][1]) * 0.5);
+            return match side_of(game.cam.yaw, x - s.player.x, y - s.player.y) {
+                0 => (" ahead", true),
+                1 => (" behind you", false),
+                2 => (" to the left", false),
+                _ => (" to the right", false),
+            };
+        }
+    }
+    ("", true)
+}
+
+// Four corners round the door that E and B are about, so that of two doors side by side one sees which. Not for one behind the camera.
+fn door_marks(gpu: &mut Gpu, game: &Game, s: &Survival, l: &Layout) {
+    let corners = match s.door {
+        Some(u) => match game.world.door_corners(u.at) {
+            Some(c) => c,
+            None => return,
+        },
+        None => return,
+    };
+    let (sy, cy) = (sin(game.cam.yaw) as f64, cos(game.cam.yaw) as f64);
+    let (sp, cp) = (sin(game.cam.pitch) as f64, cos(game.cam.pitch) as f64);
+    let focal = 0.5 * (l.h as f64) / (tan(FOV_Y * PI / 360.0) as f64);
+    let (mut x0, mut y0, mut x1, mut y1) = (1.0e9f64, 1.0e9f64, -1.0e9f64, -1.0e9f64);
+    let mut before = 0;
+    for c in corners.iter() {
+        let (dx, dy, dz) = (c[0] - game.cam.x, c[1] - game.cam.y, c[2] - game.cam.alt);
+        let level = -dx * sy - dy * cy;
+        let ahead = level * cp + dz * sp;
+        if ahead > 5.0 {
+            before += 1;
+        }
+        // a corner beside or behind the eye goes far out to its side
+        let far = ahead.max(5.0);
+        let x = 0.5 * (l.w as f64) + (dx * cy - dy * sy) / far * focal;
+        let y = 0.5 * (l.h as f64) - (dz * cp - level * sp) / far * focal;
+        x0 = x0.min(x);
+        x1 = x1.max(x);
+        y0 = y0.min(y);
+        y1 = y1.max(y);
+    }
+    let edge = (6.0 * l.u) as f64;
+    let (x0, y0) = (x0.max(edge) as i32, y0.max(edge) as i32);
+    let (x1, y1) = (x1.min((l.w as f64) - edge) as i32, y1.min((l.h as f64) - edge) as i32);
+    let thick = ((2.0 * l.u) as i32).max(2);
+    let long = ((x1 - x0).min(y1 - y0) / 4).min((22.0 * l.u) as i32);
+    if before < 4 || long < 2 * thick {
+        return;
+    }
+    for pass in 0..2 {
+        let (c, g, a) = if pass == 0 { (BLACK, 1, 0.35) } else { (WHITE, 0, 0.75) };
+        for k in 0..4 {
+            let (left, top) = (k % 2 == 0, k / 2 == 0);
+            gpu.hud_panel((if left { x0 } else { x1 - long }) - g, (if top { y0 } else { y1 - thick }) - g, long + 2 * g, thick + 2 * g, c, a);
+            // the upright one starts beyond the other, so that no part is drawn twice
+            let y = if top { y0 + thick } else { y1 - long };
+            gpu.hud_panel((if left { x0 } else { x1 - thick }) - g, y + g, thick + 2 * g, long - thick, c, a);
+        }
+    }
+}
+
 impl SurvHud {
     pub fn draw(&self, gpu: &mut Gpu, game: &Game, _u: f32) {
         let s = match &game.survival {
@@ -114,15 +180,27 @@ impl SurvHud {
             word(gpu, &l, l.w / 2, base - 7 * l.text, if s.door.map(|u| u.worn).unwrap_or(false) { "nailing it up again" } else { "barring the door" }, GREY, 1.0);
         } else if let Some(p) = s.use_prompt() {
             let front = s.door.map(|u| u.front).unwrap_or(false);
+            let (side, ahead) = door_side(game, s);
+            if s.door.is_some() && s.loot.container.is_none() {
+                door_marks(gpu, game, s, &l);
+            }
             if p == "Doorway blocked" && s.door.map(|u| u.own).unwrap_or(false) {
                 prompt(gpu, base, l.u, "E", if front { "close front door" } else { "close door" });
             } else if p == "Doorway blocked" {
                 word(gpu, &l, l.w / 2, base - 7 * l.text, "somebody stands in the doorway", GREY, 1.0);
             } else {
-                prompt(gpu, base, l.u, "E", &if front { p.replace(" door", " front door") } else { p });
+                let mut words = if front { p.replace(" door", " front door") } else { p };
+                if s.door.is_some() && s.loot.container.is_none() && !ahead {
+                    words.push_str(side);
+                }
+                prompt(gpu, base, l.u, "E", &words);
             }
             if s.bar_prompt() {
-                prompt(gpu, base - (30.0 * l.u) as i32, l.u, "B", if s.door.map(|u| u.open).unwrap_or(false) { if s.player.indoors { "shut and bar it" } else { "get in and bar it" } } else if s.door.map(|u| u.worn).unwrap_or(false) { "nail it up again" } else if front { "bar the front door" } else { "bar the door" });
+                let (open, worn) = s.door.map(|u| (u.open, u.worn)).unwrap_or((false, false));
+                let mut words = (if open && s.player.indoors { "shut and bar " } else if open { "get in and bar " } else if worn { "nail up " } else { "bar " }).to_string();
+                words.push_str(if front { "the front door" } else { "the door" });
+                words.push_str(if s.door.map(|u| u.own).unwrap_or(false) { " you stand in" } else { side });
+                prompt(gpu, base - (30.0 * l.u) as i32, l.u, "B", &words);
             }
         }
         if s.hide_at.is_some() {

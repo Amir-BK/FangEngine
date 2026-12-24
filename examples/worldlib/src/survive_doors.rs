@@ -22,6 +22,7 @@ const GUIDE_PACE: f64 = 95.0; // sideways, units a second
 const GUIDE_SLOWEST: f64 = 25.0;
 const GUIDE_FASTEST: f64 = 500.0;
 const LOOK_COST: f64 = 60.0; // of two doors in reach the one looked at goes first: game units for a quarter turn away from it
+const STRUCK_FIRST: f64 = 45.0; // and one that is being beaten down before one that is not, by so much
 const TOLD: f64 = 500.0; // the screen tells of blows on a door this near
 const BURST: f64 = 260.0; // when a door breaks, those who hunt somebody this near it
 const SLIP_PACE: f64 = 190.0; // game units a second out of the doorway,
@@ -106,17 +107,18 @@ impl Survival {
                             None => continue,
                         };
                         let look = -((fang::math::sin(self.gaze) as f64) * (m.0 - px) + (fang::math::cos(self.gaze) as f64) * (m.1 - py)) / whole.max(1.0);
-                        if s >= best || s + LOOK_COST * (1.0 - look) >= near {
+                        let struck = self.door_told > 0.0 && (m.0 - self.door_at.0).abs() + (m.1 - self.door_at.1).abs() < 1.0 && (b.z0 - self.door_at.2).abs() < 1.0;
+                        let rank = s + LOOK_COST * (1.0 - look) - if struck { STRUCK_FIRST } else { 0.0 };
+                        if s >= best || rank >= near {
                             continue;
                         }
-                        let s = s + LOOK_COST * (1.0 - look);
                         // a clear line, to a point a little on this side of it
                         let back = if gap > 6.0 { 3.0 / gap } else { 0.0 };
                         let to = [q.0 + (px - q.0) * back, q.1 + (py - q.1) * back, pz + EYE];
                         if world.sight_blocked([px, py, pz + EYE], to, &mut self.scratch).is_some() {
                             continue;
                         }
-                        near = s;
+                        near = rank;
                         found = Some(DoorUse { at: DoorAt { slot: slot, house: k, n: n }, open: d.open, occupied: false, own: false, front: h.cuts[d.cut].front, barred: d.hp > world.doors.full, bare: !d.barred, worn: d.barred && !d.open && d.hp > 0.0 && d.hp < world.doors.full + door::BARS && d.mends < door::MENDS });
                     }
                 }

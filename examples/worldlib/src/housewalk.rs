@@ -27,6 +27,7 @@ pub const TREAD_RUN: f64 = 16.0; // the depth of each step below it
 pub const TREADS: usize = 9; // of a stair
 const FOLLOW_IN: f64 = 40.0; // the camera follows the figure through an outer door until the figure is this far in
 const CELL_MIN: f64 = 14.0; // a house whose cells would be narrower stays closed
+const PAINT_GAP: f64 = 3.5; // more room for the camera before a frame or sill: the richer look leaves out plain paint nearer to the lens than 11 (look.frag)
 const EDGE: f64 = 1.0; // a doorstep reaches this far into the wall, so that it joins the floor inside
 
 // A box in the house's frame.
@@ -212,6 +213,7 @@ pub struct HouseWalk {
     pub rails: Vec<WallRun>, // round the stair holes (floor: the storey they stand on)
     pub floors: Vec<Block>, // what is stood on indoors: z1 the floor, z0 the ceiling below it
     pub cover: Vec<Block>,  // only the camera minds these: the top ceiling, the roof over the front door, the treads
+    pub trim: Vec<Block>,   // and the frames and sills of the outer walls
     pub steps: Vec<DoorStep>,
     pub leaves: Vec<WallRun>, // the door leaves, standing open for good (none where doors work)
     pub doors: Vec<Door>,     // the doors that work (doors.rs; none without Doors::worked)
@@ -410,6 +412,14 @@ fn enter_box(p: [f64; 3], q: [f64; 3], b: &Block, g: f64) -> f64 {
     t0
 }
 
+// How far a point (a, f, height) is outside a box, along the axis it is farthest out on: 0 in it.
+fn box_gap(p: [f64; 3], b: &Block) -> f64 {
+    let ea = (b.a0 - p[0]).max(p[0] - b.a1);
+    let ef = (b.f0 - p[1]).max(p[1] - b.f1);
+    let ez = (b.z0 - p[2]).max(p[2] - b.z1);
+    ea.max(ef).max(ez).max(0.0)
+}
+
 impl HouseWalk {
     // The height of storey k's floor.
     pub fn floor_z(&self, k: usize) -> f64 {
@@ -493,6 +503,7 @@ impl HouseWalk {
             rails: Vec::new(),
             floors: Vec::new(),
             cover: Vec::new(),
+            trim: Vec::new(),
             steps: Vec::new(),
             leaves: Vec::new(),
             doors: Vec::new(),
@@ -507,7 +518,48 @@ impl HouseWalk {
         h.add_floors();
         h.add_rails();
         h.add_steps(ctx);
+        h.add_trim();
         h
+    }
+
+    // What stands out of the outer walls far enough to be in the camera's way: frames and sills (interior.rs, frame), and the porch,
+    // end columns and garage doors of a public building (civic.rs, exterior).
+    fn add_trim(&mut self) {
+        for n in 0..self.cuts.len() {
+            let c = self.cuts[n];
+            if c.side < 0 || !self.rich {
+                continue;
+            }
+            let far = if c.door { 5.0 } else { 9.0 };
+            let (v0, v1) = if c.side == 1 || c.side == 3 { (c.t1, c.t1 + far) } else { (c.t0 - far, c.t0) };
+            let mut lists = [(c.lo - 8.0, c.hi + 8.0, c.z0 - 3.0, c.z1 + 5.0), (0.0, 0.0, 0.0, 0.0)];
+            let mut count = 1;
+            if c.door {
+                // a frame on either side
+                lists = [(c.lo - 5.0, c.lo, c.z0, c.z1 + 5.0), (c.hi, c.hi + 5.0, c.z0, c.z1 + 5.0)];
+                count = 2;
+            }
+            for k in 0..count {
+                let (lo, hi, z0, z1) = lists[k];
+                self.trim.push(if c.along_i { Block::new(lo, hi, v0, v1, z0, z1) } else { Block::new(v0, v1, lo, hi, z0, z1) });
+            }
+        }
+        if self.spec.civic == 0 {
+            return;
+        }
+        let (z, roof) = (self.spec.base, self.top());
+        for side in [-1.0, 1.0] {
+            let a = self.spec.shift + (self.spec.w * 0.5 - 6.0) * side;
+            self.cover.push(Block::new(a - 8.0, a + 8.0, self.f1, self.f1 + 7.0, z + 12.0, roof));
+            if self.spec.civic == worldgen::civic::FIRE {
+                let u = self.spec.shift + side * self.spec.w * 0.31;
+                self.cover.push(Block::new(u - 81.0, u + 81.0, self.f1, self.f1 + 11.0, z + 5.0, z + 119.0));
+            }
+        }
+        if self.spec.civic != worldgen::outposts::WATCH {
+            let a = self.spec.shift;
+            self.cover.push(Block::new(a - 66.0, a + 66.0, self.f1, self.f1 + 54.0, z + 95.0, z + 104.0));
+        }
     }
 
     // The furniture that stops walkers.
@@ -1129,8 +1181,55 @@ impl HouseWalk {
         best
     }
 
-    // How far the camera may go from p towards q (x, y, height) before it comes within `grow` of a wall, floor or ceiling: a fraction
-    // of the way, 1 if nothing is there.
+    // What the camera keeps clear of: walls, floors, the ceiling and what stands out of the walls, furniture, doors.
+    pub fn seen_block(&self, i: usize) -> Option<Block> {
+        let mut i = i;
+        for list in [&self.solid, &self.floors, &self.cover, &self.pieces] {
+            if i < list.len() {
+                return Some(list[i]);
+            }
+            i -= list.len();
+        }
+        if i < self.trim.len() {
+            let b = self.trim[i];
+            return Some(Block::new(b.a0 - PAINT_GAP, b.a1 + PAINT_GAP, b.f0 - PAINT_GAP, b.f1 + PAINT_GAP, b.z0, b.z1));
+        }
+        self.door_block(i - self.trim.len())
+    }
+
+    pub fn seen_blocks(&self) -> usize {
+        self.solid.len() + self.floors.len() + self.cover.len() + self.pieces.len() + self.trim.len() + self.doors.len()
+    }
+
+    // Moves the point the camera looks from (x, y, height) sideways until nothing upright is within `room` of it: a body stands nearer
+    // to a window sill than the camera may.
+    pub fn stand_off(&self, p: &mut [f64; 3], room: f64) {
+        let (dx, dy) = (p[0] - self.cx, p[1] - self.cy);
+        if dx * dx + dy * dy > (self.reach + room) * (self.reach + room) {
+            return;
+        }
+        let (mut a, mut f) = to_local(&self.spec, p[0], p[1]);
+        let mut moved = false;
+        for _turn in 0..3 {
+            for i in 0..self.seen_blocks() {
+                if let Some(b) = self.seen_block(i) {
+                    // (a little way into the room kept before a sill is out of it again; deep in a thing it stays)
+                    let deep = b.has(a - 2.0, f) && b.has(a + 2.0, f) && b.has(a, f - 2.0) && b.has(a, f + 2.0);
+                    if p[2] > b.z0 - room && p[2] < b.z1 + room && !deep && push_rect(&mut a, &mut f, room, &b) {
+                        moved = true;
+                    }
+                }
+            }
+        }
+        if moved {
+            let (x, y) = to_world(&self.spec, a, f);
+            p[0] = x;
+            p[1] = y;
+        }
+    }
+
+    // How far the camera may go from p towards q (x, y, height) before it comes within `grow` of a wall, floor, ceiling, door or piece
+    // of furniture: a fraction of the way, 1 if nothing is there.
     pub fn enter(&self, p: [f64; 3], q: [f64; 3], grow: f64) -> f64 {
         let dx = p[0] - self.cx;
         let dy = p[1] - self.cy;
@@ -1143,27 +1242,15 @@ impl HouseWalk {
         let from = [pa, pf, p[2]];
         let to = [qa, qf, q[2]];
         let mut best = 1.0f64;
-        let n0 = self.solid.len();
-        let n1 = n0 + self.floors.len();
-        let n2 = n1 + self.cover.len();
-        let n3 = n2 + self.doors.len();
-        for i in 0..n3 {
-            let b = if i < n0 {
-                self.solid[i]
-            } else if i < n1 {
-                self.floors[i - n0]
-            } else if i < n2 {
-                self.cover[i - n1]
-            } else {
-                match self.door_block(i - n2) {
-                    Some(b) => b,
-                    None => continue,
-                }
+        for i in 0..self.seen_blocks() {
+            let b = match self.seen_block(i) {
+                Some(b) => b,
+                None => continue,
             };
             let mut t = enter_box(from, to, &b, grow);
             if t <= 0.0 {
-                // already within `grow` of it (the figure brushing a wall): only the box itself counts
-                t = enter_box(from, to, &b, 0.5);
+                // already within `grow` of it, where there is no more room: no nearer than that
+                t = enter_box(from, to, &b, (box_gap(from, &b) - 0.05).max(0.5).min(grow));
                 if t <= 0.0 {
                     continue;
                 }

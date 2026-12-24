@@ -67,7 +67,9 @@ the garden (`townprops.rs`: path, gate, mailbox) use the same place, so nothing 
 - A stair comes in from any wall it runs along, by that wall's half thickness.
 - The camera: indoors the boom is 96 back, 16 right, 14 up from a pivot 44 above the feet (58 above the floor), eased in as the figure goes in.
   The right offset gives way where a wall or door post is in its way. It shortens 8 short of any wall, floor or ceiling, and the figure is not
-  drawn (no fade) when the camera is within 28 of the pivot.
+  drawn (no fade) when the camera is within 28 of the pivot. Furniture stops it as walls do, and so do the frames and sills that stand out of
+  the outer walls. The point it looks from is kept that far off all of them too (`HouseWalk::stand_off`): a body stands nearer to a sill than
+  the camera may. `survivalcheck lens` looks round from every place in and beside the houses near the start.
 - "No view through a wall": the camera may follow the figure in at an outer door. While the figure is less than 40 inside that door, also when it
   stands there, the camera can be on the porch looking in through the doorway, with the front wall round it. Farther in, the doorway counts as shut
   for the camera and it comes in (eased).

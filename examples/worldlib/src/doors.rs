@@ -366,6 +366,18 @@ impl World {
     }
 
     // The middle of a door, at the height of its sill.
+    // The hole a door is in: its eight corners (x, y, height). None if there is no such door now.
+    pub fn door_corners(&self, at: DoorAt) -> Option<[[f64; 3]; 8]> {
+        let h = self.slots.get(at.slot)?.open.get(at.house)?;
+        let b = hole(&h.cuts[h.doors.get(at.n)?.cut]);
+        let mut out = [[0.0f64; 3]; 8];
+        for k in 0..8 {
+            let (x, y) = to_world(&h.spec, if k & 1 == 0 { b.a0 } else { b.a1 }, if k & 2 == 0 { b.f0 } else { b.f1 });
+            out[k] = [x, y, if k & 4 == 0 { b.z0 } else { b.z1 }];
+        }
+        Some(out)
+    }
+
     pub fn door_place(&self, at: DoorAt) -> (f64, f64, f64) {
         let h = &self.slots[at.slot].open[at.house];
         let b = hole(&h.cuts[h.doors[at.n].cut]);

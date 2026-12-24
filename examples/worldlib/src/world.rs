@@ -669,6 +669,24 @@ impl World {
         }
     }
 
+    // Where the camera looks from, for somebody whose head is at p: off the walls and what stands out of them (HouseWalk::stand_off).
+    pub fn stand_off(&self, p: [f64; 3], room: f64) -> [f64; 3] {
+        let mut out = p;
+        let cx = (p[0] / 1000.0).floor() as i32;
+        let cy = (p[1] / 1000.0).floor() as i32;
+        for dy in -1..2 {
+            for dx in -1..2 {
+                if let Some(i) = self.get(cx + dx, cy + dy) {
+                    let open = &self.slots[i].open;
+                    for k in 0..open.len() {
+                        open[k].stand_off(&mut out, room);
+                    }
+                }
+            }
+        }
+        out
+    }
+
     // How far the camera may go from p towards q (x, y, height) before it comes within `grow` of a wall, floor or ceiling of an open
     // house: a fraction of the way, 1 if nothing is there.
     pub fn house_enter(&self, p: [f64; 3], q: [f64; 3], grow: f64) -> f64 {

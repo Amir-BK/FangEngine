@@ -588,9 +588,10 @@ impl Boom {
         let fy = -(cos(self.yaw) as f64);
         let rx = cos(self.yaw) as f64;
         let ry = -(sin(self.yaw) as f64);
-        let px = ch.x;
-        let py = ch.y;
         let pa = ch.z + pivot_up as f64;
+        // beside a house the camera needs more room than the body
+        let off = if world.houses { world.stand_off([ch.x, ch.y, pa], WALL_GAP + 0.1) } else { [ch.x, ch.y, pa] };
+        let (px, py) = (off[0], off[1]);
         let ca = pa + up as f64;
         if world.houses {
             // indoors, give up some of the right offset where that lets the camera stand farther out
@@ -659,7 +660,7 @@ impl Boom {
         if world.collide {
             let mut clear = clear_of_cars(world, [px, py, pa], [cx, cy, ca], reach, scratch);
             // a car right behind the player: from over its roof, if there is room
-            let lift = clear < reach * OVER_FROM && self.inside == 0.0 && clear_of_cars(world, [px, py, pa], [cx, cy, ca + OVER_CAR / (reach.max(0.3) as f64)], reach, scratch) >= reach;
+            let lift = clear < reach * OVER_FROM && self.inside == 0.0 && (!world.houses || world.house_enter([px, py, pa], [cx, cy, ca + OVER_CAR / (reach.max(0.3) as f64)], WALL_GAP) >= reach as f64) && clear_of_cars(world, [px, py, pa], [cx, cy, ca + OVER_CAR / (reach.max(0.3) as f64)], reach, scratch) >= reach;
             let goal = if lift { 1.0 } else { 0.0 };
             self.over = if snap { goal } else { self.over + (goal - self.over) * (6.0 * dt).min(1.0) };
             if self.over < 0.01 {

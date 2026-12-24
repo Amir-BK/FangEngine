@@ -9,6 +9,7 @@ mod fight;
 mod foes;
 mod harness;
 mod island;
+mod lens;
 mod life;
 mod loot;
 mod needs;
@@ -44,6 +45,7 @@ fn main() {
     if part("thrill") { thrill::run(&mut c); }
     if part("island") { island::run(&mut c); }
     if part("life") { life::run(&mut c); }
+    if part("lens") { lens::run(&mut c); }
     if c.failures == 0 {
         println!("ALL PASS");
     } else {

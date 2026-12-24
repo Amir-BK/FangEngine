@@ -374,7 +374,7 @@ Shared files touched: `worldlib/src/game.rs` (the car's drag after the step), `s
 
 ## Our own additions: more excitement
 
-None of this is ZombieGame's, and none of it changes a row of the tables that the golden checks compare. Checks: `survivalcheck/src/{director,thrill}.rs`. The console's
+None of this is ZombieGame's, and none of it changes a row of the tables that the golden checks compare. Checks: `survivalcheck/src/{director,thrill,lens}.rs`. The console's
 `band`, `brute`, `horde`, `crate`, `stalker` and `tp wardrobe` bring each thing about at once.
 
 **Who comes**
@@ -389,7 +389,7 @@ None of this is ZombieGame's, and none of it changes a row of the tables that th
 
 **What the player can do about it**
 
-- **Doors:** B bars a shut one from the inside in 2 s (9 points more than its 6) and nails it up again three times (4 points each). The screen tells which door is being beaten and how long it holds.
+- **Doors:** B bars a shut one from the inside in 2 s (9 points more than its 6) and nails it up again three times (4 points each). The screen tells which door is being beaten and how long it holds. The door E and B are about has four white corners round it, and the words say on which side it is; of two in reach the one being beaten comes first, unless one looks straight at the other.
 - **Windows** (`survive_window.rs`): B goes out through one. More than 2 m down costs health, never the last of it; the glass is heard 19 m off. Not on the ground floor of a police station.
 - **Wardrobes** (`survive_hide.rs`): B hides in one. Hunters lose the trail unless they saw it; after 45 s one that stands close smells the player.
 - **V** shoves: the nearest falls, the others reel. It costs stamina.
