@@ -1,7 +1,7 @@
 #!/bin/bash
 # Checks walking together (world/netplay, worldlib's led.rs and company.rs) against the proved multiplayer server: world/netwalk's eight scripted
 # players, with 100 ms of delay and 40 of unevenness each way: prediction, the others' figures, doors, two in one house and at one cupboard, a thing on the ground, cheats, broken lines; then the
-# server is started again from what it has saved. Beside it: houses, doors and things that become as they were. 110 seconds.
+# server is started again from what it has saved. Beside it: houses, doors and things that become as they were. Two and a half minutes.
 #   bash tools/check-together.sh [DELAY UNEVENNESS]   in milliseconds; after tools/build-server.sh
 #   bash tools/check-together.sh --build              only build/together/netwalk, which tools/check-online.mjs asks for ways
 # Linux; from Git Bash through tools/wsl.sh.
@@ -29,16 +29,20 @@ mv -f "$O/netwalk.new" "$O/netwalk"
 # on a port of its own; it ends by itself after three minutes
 PORT=$((20000 + RANDOM % 20000))
 # beside it, on another one: what comes back when nobody is near, on a server where that takes seconds
-cat > "$T/again.sh" <<END
-build/worldserver --listen 127.0.0.1:$((PORT + 1)) --word sesame --sooner 540 --steps 5400 > "$O/again-server.txt" 2>&1 &
-server=\$!
-for _ in \$(seq 300); do grep -q 'listening on' "$O/again-server.txt" && break; sleep 0.1; done
-timeout 150 "$O/netwalk" again ws://127.0.0.1:$((PORT + 1))/ sesame
-rc=\$?
-kill \$server; wait \$server
-exit \$rc
-END
-bash "$T/again.sh" > "$O/again.txt" 2>&1 &
+again() {
+  local url=ws://127.0.0.1:$((PORT + 3))/ try s
+  for try in 1 2; do
+    : > "$O/again-server.txt"
+    build/worldserver --listen 127.0.0.1:$((PORT + 3)) --word sesame --sooner 540 --steps 7200 > "$O/again-server.txt" 2>&1 &
+    s=$!
+    for _ in $(seq 300); do grep -q 'listening on' "$O/again-server.txt" && break; sleep 0.1; done
+    timeout 220 "$O/netwalk" again $url sesame > "$O/again.txt"
+    kill $s; wait $s
+    # (what lies where is by chance here, too)
+    [ $try = 1 ] && [ "$(grep '^FAIL' "$O/again.txt" | cut -c1-32)" = "FAIL a cupboard with something i" ] || break
+  done
+}
+again &
 again=$!
 start() {
   : > "$O/$1.txt"

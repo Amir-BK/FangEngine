@@ -7,7 +7,7 @@ use worldlib::shelves::Stocks;
 use worldlib::world::World;
 
 use crate::loot::{go, have, want};
-use crate::{bag_of, houses_near, open_all, way, Check, Client, Stage3, Task, PLAYERS, SPOTS};
+use crate::{bag_of, houses_near, open_all, put_back, way, Check, Client, Stage3, Task, PLAYERS, SPOTS};
 
 // All that a client knows to lie there, in words, to compare.
 pub fn lying_of(c: &Client) -> String {
@@ -111,7 +111,7 @@ pub fn share(s: &mut Stage3, check: &mut Check, inside: &[usize]) {
     check.line(!there.is_empty() && in_all(s, &[a, b]) == all && near.iter().all(|&k| lying_of(&s.clients[k]) == there), "and one thing is left lying");
 }
 
-// How a house, a door and a thing are that A has touched: what the server says of them to one who has just joined.
+// What the server says of the house, the doors and the thing to one who has just joined.
 struct Touched {
     seed: u32,
     marks: Vec<(u64, u16)>,
@@ -119,68 +119,58 @@ struct Touched {
     lies: bool,
 }
 
-// netwalk again URL WORD, on a server with `--sooner 540`: loot 5 s, doors 13.3 s, things 3.3 s. A minute.
+fn chunk(v: f64) -> i32 {
+    (v / 1000.0).floor() as i32
+}
+
+// netwalk again URL WORD, on a server with `--sooner 540`: loot 5 s, doors 13.3 s, things 3.3 s. Two and a half minutes, most of it on foot: C stays on the
+// line all the while, and goes farther than anything is told of and back.
 pub fn again(world: World, stamp: u32, url: &str, word: &str) {
     let mut check = Check { failures: 0 };
     let mut s = Stage3::new(world, 20.0, 5.0);
+    let give_up = |check: &mut Check, what: &str| {
+        check.line(false, what);
+        std::process::exit(1);
+    };
     s.clients.push(Client::new(url, "A", word, Vec::new(), stamp));
     s.until(20.0, |s| s.clients[0].here());
     s.clients.push(Client::new(url, "C", word, Vec::new(), stamp));
     if !s.until(20.0, |s| s.clients[1].here()) {
-        check.line(false, "two players are let in");
-        std::process::exit(1);
+        give_up(&mut check, "two players are let in");
     }
     s.run(0.5, false);
-    // ---- A goes into the nearest house, and C a long way off
-    let p = s.clients[0].place();
+    // ---- both into a house
+    let (p, q) = (s.clients[0].place(), s.clients[1].place());
     s.settle_round(p[0], p[1], 6);
     open_all(&mut s.world);
-    let mut target = None;
+    let mut ways = None;
     'houses: for h in houses_near(&s.world, p).iter().take(12) {
         for d in SPOTS {
-            if let Some(w) = way(&s.world, p, (h.1 + d.0, h.2 + d.1)) {
-                target = Some((h.1, h.2));
-                s.clients[0].way = w;
+            let to = (h.1 + d.0, h.2 + d.1);
+            if let (Some(v), Some(w)) = (way(&s.world, p, to), way(&s.world, q, to)) {
+                ways = Some((h.1, h.2, v, w));
                 break 'houses;
             }
         }
     }
     s.world.reset_doors();
-    let (hx, hy) = match target {
-        Some(t) => t,
-        None => {
-            check.line(false, "a house that one has a way into");
-            std::process::exit(1);
+    let (hx, hy) = match ways {
+        Some((x, y, v, w)) => {
+            s.clients[0].way = v;
+            s.clients[1].way = w;
+            (x, y)
         }
+        None => return give_up(&mut check, "a house that both have a way into"),
     };
-    let q = s.clients[1].place();
-    s.settle_round(q[0], q[1], 8);
-    let away = |x: f64, y: f64| (chunk(x) - chunk(hx)).abs().max((chunk(y) - chunk(hy)).abs());
-    // (outdoors all the way, so that it opens no door; to the nearest of some places that are 7 chunks from the house, more than what keeps things as they are)
-    let mut places: Vec<(f64, f64, f64)> = Vec::new();
-    for k in 0..48 {
-        let a = (k as f64) * std::f64::consts::PI / 24.0;
-        let r = 8000.0 / a.cos().abs().max(a.sin().abs());
-        let (x, y) = (hx + r * a.cos(), hy + r * a.sin());
-        if s.world.water_over(x, y) <= 0.0 && away(x, y) >= 7 {
-            places.push(((x - q[0]).hypot(y - q[1]), x, y));
-        }
-    }
-    places.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap());
-    let gone = places.iter().take(10).find_map(|t| way(&s.world, q, (t.1, t.2)));
-    let far = gone.is_some();
-    if let Some(w) = gone {
-        println!("     {} houses' way for A, {:.0} m for C", s.clients[0].way.len(), (w.len() as f64) * 0.35);
-        s.clients[1].way = w;
-        s.clients[1].task = Task::Follow;
-    }
-    check.line(far, "one goes into a house, another a long way off");
+    let away = |p: [f64; 3]| (chunk(p[0]) - chunk(hx)).abs().max((chunk(p[1]) - chunk(hy)).abs());
     s.last = s.now();
-    s.clients[0].task = Task::Follow;
-    s.until(25.0, |s| s.clients[0].way.len() < 2 && s.clients[0].led.shown().speed < 1.0);
-    s.until(6.0, |s| s.clients[0].led.shelves.houses.iter().any(|h| s.clients[0].led.shelves.known(h.lot()).is_some()));
+    for c in s.clients.iter_mut() {
+        c.task = Task::Follow;
+    }
+    s.until(40.0, |s| s.clients.iter().all(|c| c.way.len() < 2 && c.led.shown().speed < 1.0));
+    s.until(6.0, |s| s.clients.iter().all(|c| c.led.shelves.houses.iter().any(|h| c.led.shelves.known(h.lot()).is_some())));
 
-    // ---- it opens a cupboard, takes a thing, and drops it
+    // ---- A opens a cupboard there, takes a thing, and drops it
     let p = s.clients[0].place();
     let mut lots: Vec<(f64, (u64, u64))> = s.clients[0].led.shelves.houses.iter().map(|h| h.lot()).map(|l| ((f64::from_bits(l.0) - p[0]).hypot(f64::from_bits(l.1) - p[1]), l)).collect();
     lots.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap());
@@ -189,7 +179,7 @@ pub fn again(world: World, stamp: u32, url: &str, word: &str) {
     let mut found = None;
     for (_, l) in lots.into_iter().take(6) {
         if let Some((seed, _)) = s.clients[0].led.shelves.known(l) {
-            if let Some(f) = go(&mut s, &mut stocks, l, seed, (0, 0), &mut been) {
+            if let Some(f) = go(&mut s, &mut stocks, l, seed, (0, 1), &mut been) {
                 found = Some((l, seed, f));
                 break;
             }
@@ -197,10 +187,8 @@ pub fn again(world: World, stamp: u32, url: &str, word: &str) {
     }
     let (lot, seed, (id, front, _)) = match found {
         Some(f) => f,
-        None => {
-            check.line(false, "a cupboard with something in it that one has a way to");
-            std::process::exit(1);
-        }
+        // (tools/check-together.sh knows these words: what lies where is by chance)
+        None => return give_up(&mut check, "a cupboard with something in it that both have a way to"),
     };
     want(&mut s, 0, lot, front, 1);
     s.run(0.6, false);
@@ -209,58 +197,100 @@ pub fn again(world: World, stamp: u32, url: &str, word: &str) {
     if let Some((slot, _)) = first_stack(&s, 0) {
         drop_it(&mut s, 0, slot);
     }
-    s.until(3.0, |s| s.clients[0].led.shelves.lying.len() == 1);
+    let known = |s: &Stage3, k: usize| s.clients[k].led.shelves.known(lot);
+    let lie = |s: &Stage3, k: usize| s.clients[k].led.shelves.lying.len();
+    s.until(3.0, |s| lie(s, 0) == 1 && lie(s, 1) == 1);
+    let since = s.now();
+    let both = known(&s, 0) == known(&s, 1) && known(&s, 0).map_or(false, |k| k.0 == seed && k.1.len() == 2);
+    check.line(both && lie(&s, 0) == 1 && lying_of(&s.clients[0]) == lying_of(&s.clients[1]), "a cupboard stands open, what was in it lies on the ground, and two know of it");
     s.clients[0].task = Task::Stand;
-    // the doors that it has opened on its way
-    let doors: Vec<(u64, u64, usize)> = s.world.doors.list.iter().filter(|d| d.open).map(|d| (d.lot_x.to_bits(), d.lot_y.to_bits(), d.n)).collect();
-    let marks = s.clients[0].led.shelves.known(lot).map_or(0, |k| k.1.len());
-    check.line(marks == 2 && doors.len() > 0 && s.clients[0].led.shelves.lying.len() == 1, &format!("it leaves {} doors and a cupboard open, and what was in there on the ground", doors.len()));
-    if check.failures > 0 {
-        std::process::exit(1);
-    }
 
-    // ---- as long as it stands there, longer than all three times, nothing comes back. It asks as one who has just joined: the server says it all again
+    // ---- C goes a long way off: to the nearest of some places 14 chunks from the house
+    let q = s.clients[1].place();
+    s.settle_round(hx, hy, 15);
+    let shut = open_all(&mut s.world);
+    let mut places: Vec<(f64, f64, f64)> = Vec::new();
+    for k in 0..48 {
+        let a = (k as f64) * std::f64::consts::PI / 24.0;
+        let r = 14000.0 / a.cos().abs().max(a.sin().abs());
+        let (x, y) = (hx + r * a.cos(), hy + r * a.sin());
+        if s.world.water_over(x, y) <= 0.0 {
+            places.push(((x - q[0]).hypot(y - q[1]), x, y));
+        }
+    }
+    places.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap());
+    let out = places.iter().take(10).find_map(|t| way(&s.world, q, (t.1, t.2)));
+    put_back(&mut s.world, shut);
+    let out = match out {
+        Some(w) => w,
+        None => return give_up(&mut check, "a way for one of them to go far off"),
+    };
+    s.last = s.now();
+    s.clients[1].way = out.clone();
+    s.clients[1].task = Task::Follow;
+    let left = s.until(60.0, |s| lie(s, 1) == 0);
+    s.clients[1].task = Task::Stand;
+    let c = away(s.clients[1].place());
+    check.line(left && lie(&s, 0) == 1 && c > 8 && known(&s, 1).is_none(), &format!("one goes {} chunks off, and there it knows neither of the thing nor of the house any more; the other does", c));
+
+    // ---- as long as A stands there, longer than all three times, nothing comes back. It asks as one who has just joined: the server says it all again
+    let doors: Vec<(u64, u64, usize)> = s.world.doors.list.iter().filter(|d| d.open).map(|d| (d.lot_x.to_bits(), d.lot_y.to_bits(), d.n)).collect();
     let look = |s: &mut Stage3| -> Touched {
         s.clients[0].cut();
         let me = s.clients[0].session.player.clone();
         let other = Client::new(url, "A", word, me.key, stamp);
         s.clients[0].socket = other.socket;
         s.clients[0].session = other.session;
-        s.until(10.0, |s| s.clients[0].here() && s.clients[0].led.shelves.known(lot).is_some());
+        s.until(10.0, |s| s.clients[0].here() && known(s, 0).is_some());
         s.run(1.5, false);
-        let (seed, marks) = s.clients[0].led.shelves.known(lot).unwrap_or((0, Vec::new()));
+        let (seed, marks) = known(s, 0).unwrap_or((0, Vec::new()));
         let open = doors.iter().all(|n| s.world.doors.list.iter().any(|d| d.open && (d.lot_x.to_bits(), d.lot_y.to_bits(), d.n) == *n));
-        Touched { seed: seed, marks: marks, open: open, lies: s.clients[0].led.shelves.lying.len() == 1 }
+        Touched { seed: seed, marks: marks, open: open, lies: lie(s, 0) == 1 }
     };
-    s.run(16.0, false);
+    while s.now() < since + 16.0 {
+        s.frame(false);
+    }
     let t = look(&mut s);
-    check.line(t.seed == seed && t.marks.len() == 2, "16 s later the house is as it left it, for somebody stands in it");
-    check.line(t.open && t.lies, "the doors are open, and the thing lies there");
+    check.line(t.seed == seed && t.marks.len() == 2, &format!("{:.0} s later the house is as it was left, for one stands in it", s.now() - since));
+    check.line(doors.len() > 0 && t.open && t.lies, &format!("{} doors are open, and the thing lies there", doors.len()));
 
-    // ---- it goes, and its figure 15 s later. C has gone on meanwhile
+    // ---- C comes nearer, until it hears of the thing again; and stays out of what keeps things as they are
+    let there = out.len() - s.clients[1].way.len();
+    s.clients[1].way = out.iter().take(there).rev().cloned().collect();
+    s.clients[1].task = Task::Follow;
+    let told = s.until(60.0, |s| lie(s, 1) == 1);
+    let here = s.clients[1].way.len(); // so many points from the house
+    let c = away(s.clients[1].place());
+    check.line(told && c > 4 && lying_of(&s.clients[0]) == lying_of(&s.clients[1]), &format!("on its way back, {} chunks off, it hears of the thing again", c));
+    s.clients[1].way = out.iter().skip(here).cloned().collect();
+    s.until(20.0, |s| away(s.clients[1].place()) >= 7);
+    let stops = out.len() - s.clients[1].way.len();
+    s.clients[1].task = Task::Stand;
+
+    // ---- A goes, and its figure 15 s later
     s.clients[0].cut();
     let told = s.clients[1].session.doors;
     let all_shut = |s: &Stage3| doors.iter().all(|n| s.world.doors.list.iter().all(|d| !d.open || (d.lot_x.to_bits(), d.lot_y.to_bits(), d.n) != *n));
     s.run(12.0, false);
-    let c = s.clients[1].place();
-    let off = away(c[0], c[1]);
-    check.line(!all_shut(&s), "nor is anything else while its figure stands on");
-    let shut = s.until(12.0, |s| all_shut(s));
-    check.line(off > 5 && shut && s.clients[1].session.doors >= told + doors.len() as u32, &format!("then the doors are shut again, and one who is {} chunks away hears of it", off));
+    check.line(!all_shut(&s) && lie(&s, 1) == 1, "nothing changes while its figure stands on");
+    let shut = s.until(12.0, |s| all_shut(s) && lie(s, 1) == 0);
+    let c = away(s.clients[1].place());
+    check.line(c > 5 && shut && s.clients[1].session.doors >= told + doors.len() as u32, &format!("then the doors are shut again and the thing is gone, and one who is {} chunks off hears of it", c));
     s.run(1.0, false);
     let t = look(&mut s);
     check.line(t.seed != seed && t.seed != 0 && t.marks.is_empty(), "the house is full again, and other things are in it");
-    check.line(!t.lies, "and what lay on the ground is gone");
-    check.line(!t.open, "and the doors are shut for one who comes back");
+    check.line(!t.lies && !t.open, "and for one who joins now the doors are shut, too, and nothing lies there");
+
+    // ---- C goes back to the house, on the line that it has had all the time
+    s.clients[1].way = out.iter().take(stops).rev().cloned().collect();
+    s.clients[1].task = Task::Follow;
+    let there = s.until(60.0, |s| known(s, 1).is_some());
+    check.line(there && known(&s, 1) == Some((t.seed, Vec::new())) && lie(&s, 1) == 0, "one who knew it as it was, and has never been off the line, finds it so when it comes back");
     let wrong: u32 = s.clients.iter().map(|c| c.led.corrected).sum();
-    check.line(wrong == 0, &format!("nobody was put elsewhere by it ({})", wrong));
+    check.line(wrong == 0, &format!("nobody was put elsewhere by any of it ({})", wrong));
     if check.failures == 0 {
         println!("ALL PASS");
     } else {
         std::process::exit(1);
     }
-}
-
-fn chunk(v: f64) -> i32 {
-    (v / 1000.0).floor() as i32
 }

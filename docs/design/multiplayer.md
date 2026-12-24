@@ -346,8 +346,10 @@ Written on 25 December 2026, before any of it. X in the bag's window drops a sta
 - **Proved in `areas`** (`ground.rt`): with `put` and `pick`, what is in the bag and on the ground together is of every item as much as before; if they say that nothing was done, nothing was. `resets.rt`: nothing changes near an eye or before its time; what goes is that one record.
 - **The save** is format 3: the body of format 2, then the things on the ground. Files of formats 2 and 1 are still read (staging has one of format 2).
 - **`--sooner N`** makes everything come back N times sooner, for the checks and for trying it out.
-- **How it is checked** (`check-together.sh`): two reach for one thing at the same moment and one has it; 24 stacks go down and up again and the bags hold what they held; the thing lies there after a restart. On a server 540 times sooner a player stands in a house for longer than all three times and nothing
-  comes back; it goes, and its figure 15 s later, and then the doors are shut for one who is 8 chunks off, the house has another seed and no marks, and the thing is gone. `check-online.mjs` has two real browsers do the first part by keys.
+- **How it is checked** (`check-together.sh`): two reach for one thing at the same moment and one has it; 24 stacks go down and up again and the bags hold what they held; the thing lies there after a restart. On a server 540 times sooner one player stands in a house for longer than all three times
+  and nothing comes back. Another, on the same line all the while, goes 12 chunks off and knows neither the thing nor the house any more, hears of the thing again on its way back, and of the doors and the thing when the first has gone; in the house it then finds another seed and no marks, as one who joins does.
+  `check-online.mjs` has two real browsers drop and pick up by keys.
+- **Not tried:** that a swimmer drops nothing, and the limits of 64 in a chunk and 4096 in all (both are proved of `put`, but no client has run into them).
 
 **Not measured, not tried.** What `sim` costs to prove: `hello.rt` needed 25 lines of invariants for 126 of code, and `survive_foes.rs` alone is 2,858 lines full of indices, so slices 4 and 5 may be cut in smaller
 ones after the first file. A save on `docker stop`, where the server is process 1. The step's time on the staging machine.
