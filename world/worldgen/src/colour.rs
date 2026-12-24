@@ -189,6 +189,15 @@ pub fn snow_of(seed: &Seed) -> Snow {
     Snow { line: 17000.0, ragged: 5200.0, grit: 900.0, fade: 3200.0, steep: 0.46 }
 }
 
+// What of it the far map's colours hold: none of an island's, whose line is too ragged for them. far.frag lays it, by the numbers above.
+pub fn far_snow_of(seed: &Seed) -> Snow {
+    let mut s = snow_of(seed);
+    if seed.island > 0 {
+        s.line = 1.0e9;
+    }
+    s
+}
+
 // How much of the ground is under it, 0 to 1; the arguments are mountain_colour's.
 pub fn snow_cover(s: &Snow, height: f64, slope: f64, jitter: f64, fine: f64) -> f64 {
     let line = s.line + (jitter - 0.5) * s.ragged + (fine - 0.5) * s.grit;

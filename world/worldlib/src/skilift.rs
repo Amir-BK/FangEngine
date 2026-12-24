@@ -219,12 +219,13 @@ impl Site<'_> {
             }
         }
         // a low roof of rusty sheet, two slopes with the ridge along the line
-        b.mat = MAT_ENAMEL;
         let rust = pal.hex(RUST);
         let mid = fr.at(0.0, 0.0, roof - 60.0);
         for side in [-1.0, 1.0] {
             let (e, f0, f1) = (side * (w + 24.0), -l - 30.0, l + 30.0);
+            b.mat = MAT_ENAMEL;
             quad_pts(b, fr.at(0.0, f0, roof + 44.0), fr.at(0.0, f1, roof + 44.0), fr.at(e, f1, roof - 4.0), fr.at(e, f0, roof - 4.0), mid, rust);
+            b.mat = MAT_WOOD;
             quad_pts(b, fr.at(0.0, f0, roof + 39.0), fr.at(0.0, f1, roof + 39.0), fr.at(e, f1, roof - 9.0), fr.at(e, f0, roof - 9.0), fr.at(0.0, 0.0, roof + 300.0), timber);
             for f in [f0, f1] {
                 quad_pts(b, fr.at(0.0, f, roof + 44.0), fr.at(e, f, roof - 4.0), fr.at(e, f, roof - 9.0), fr.at(0.0, f, roof + 39.0), mid, timber);
