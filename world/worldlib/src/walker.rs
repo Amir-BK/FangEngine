@@ -9,6 +9,7 @@ use worldgen::isleroads::towns_of;
 use worldgen::roads::{Town, HAMLET, OMT_F, VILLAGE};
 
 use crate::character::{wrap_angle, Character, BODY_RADIUS};
+use crate::doorways::{self, DoorLeft, DoorName, OPEN};
 use crate::fingerprint::Mix;
 use crate::obstacle::Obstacle;
 use crate::world::World;
@@ -234,16 +235,24 @@ pub fn go(world: &World, body: &mut Character, press: &Press, near: &mut Vec<Obs
     }
     body.collide(ox, oy, world, near);
     body.keep_swimming(ox, oy, world, STEP);
+    if !body.swimming && body.speed > 1.0 {
+        if let Some((x, y)) = doorways::guide(world, (ox, oy), (body.x, body.y), body.z, STEP as f64, near) {
+            body.x = x;
+            body.y = y;
+        }
+    }
     body.ground(world);
 }
 
 // The settings of the shared world, in the order that makes the caches only once more than needed: the game's island with everything on it that
-// stops a walker, and every door open (doors that work come with the world that remembers).
+// stops a walker, and doors that work, shut until somebody opens them. The furniture keeps its fronts until there is loot in it.
 pub fn dress(world: &mut World) {
     world.collide = true;
     world.set_airfield(true);
     world.seed.civic = true;
-    world.doors.worked = false;
+    world.doors.worked = true;
+    world.doors.whole = true;
+    world.doors.full = survival::door::HP;
     world.set_rich(true);
     world.set_forest(true);
     world.set_relief(true);
@@ -251,6 +260,29 @@ pub fn dress(world: &mut World) {
     world.set_sea(true);
     world.set_roads(true);
     world.set_houses(true);
+}
+
+// A figure works a door. `others`: where everybody stands, the figure too; nobody has a door shut on them. How it is then; None: it cannot, or is so already.
+pub fn work_door(world: &mut World, feet: &Feet, name: &DoorName, open: bool, others: &[Feet], near: &mut Vec<Obstacle>) -> Option<DoorLeft> {
+    let at = world.door_named(name)?;
+    let was = world.door_left(at);
+    if (was.state & OPEN != 0) == open || was.state & doorways::BARRED != 0 {
+        return None;
+    }
+    let p = feet.place();
+    if !world.reaches_door(at, p[0], p[1], p[2], near) {
+        return None;
+    }
+    if !open {
+        for o in others.iter() {
+            let q = o.place();
+            if doorways::in_door(world, at, q[0], q[1], q[2], BODY_RADIUS - 1.0) {
+                return None;
+            }
+        }
+    }
+    world.set_door(at, open);
+    Some(world.door_left(at))
 }
 
 // Can a figure be put at a place (its x and y): dry ground, not steep, nothing within a step of it, not in a building? As it would stand there, looking `yaw`.

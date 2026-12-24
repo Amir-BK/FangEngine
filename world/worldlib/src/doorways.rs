@@ -4,7 +4,7 @@
 use fang::math::{cos, sin};
 use survival::door;
 
-use crate::doors::{hole, DoorAt};
+use crate::doors::{hole, DoorAt, DoorRecord};
 use crate::housewalk::{to_local, to_world, Block, HEAD};
 use crate::obstacle::Obstacle;
 use crate::world::World;
@@ -188,4 +188,137 @@ pub fn guide(world: &World, (lx, ly): (f64, f64), (x, y): (f64, f64), z: f64, dt
     world.collide_circle(&mut x, &mut y, BODY, z, near_by);
     world.push_houses(&mut x, &mut y, BODY, z);
     Some((x, y))
+}
+
+// ---- doors by name, for a world shared with others: what is said of one has to outlive the chunks
+
+// Its house's lot (the bits of that place's two numbers), and which one in the house it is.
+#[derive(Clone, Copy, PartialEq)]
+pub struct DoorName {
+    pub lot_x: u64,
+    pub lot_y: u64,
+    pub n: u16,
+}
+
+// DoorLeft::state
+pub const OPEN: u8 = 1;
+pub const FRONT: u8 = 2;
+pub const BARRED: u8 = 4;
+
+// How a door was left, in whole numbers.
+#[derive(Clone, Copy, PartialEq)]
+pub struct DoorLeft {
+    pub state: u8,
+    pub points: u16,
+    pub mends: u8,
+}
+
+const SLACK: f64 = 25.0; // the server grants so much more than a client's own reach: the figure has gone on since
+const FAR: f64 = 4000000.0; // no lot is farther from the map's middle
+
+impl DoorName {
+    pub fn lot(&self) -> (f64, f64) {
+        (f64::from_bits(self.lot_x), f64::from_bits(self.lot_y))
+    }
+
+    // The chunk of its lot; None if there can be no such lot.
+    pub fn area(&self) -> Option<[i32; 2]> {
+        let (x, y) = self.lot();
+        if x.abs() < FAR && y.abs() < FAR {
+            Some([(x / 1000.0).floor() as i32, (y / 1000.0).floor() as i32])
+        } else {
+            None
+        }
+    }
+}
+
+impl World {
+    pub fn door_name(&self, at: DoorAt) -> DoorName {
+        let s = &self.slots[at.slot].open[at.house].spec;
+        DoorName { lot_x: s.lcx.to_bits(), lot_y: s.lcy.to_bits(), n: at.n as u16 }
+    }
+
+    // Where it is now, if its house has its rooms.
+    pub fn door_named(&self, name: &DoorName) -> Option<DoorAt> {
+        let area = name.area()?;
+        let (x, y) = name.lot();
+        for dy in -1..2 {
+            for dx in -1..2 {
+                let slot = match self.get(area[0] + dx, area[1] + dy) {
+                    Some(i) => i,
+                    None => continue,
+                };
+                for k in 0..self.slots[slot].open.len() {
+                    let h = &self.slots[slot].open[k];
+                    if h.spec.lcx == x && h.spec.lcy == y && (name.n as usize) < h.doors.len() {
+                        return Some(DoorAt { slot: slot, house: k, n: name.n as usize });
+                    }
+                }
+            }
+        }
+        None
+    }
+
+    pub fn door_left(&self, at: DoorAt) -> DoorLeft {
+        let h = &self.slots[at.slot].open[at.house];
+        let d = &h.doors[at.n];
+        let mut state = 0;
+        if d.open {
+            state |= OPEN;
+        }
+        if h.cuts[d.cut].front {
+            state |= FRONT;
+        }
+        if d.barred {
+            state |= BARRED;
+        }
+        DoorLeft { state: state, points: d.hp.max(0.0).min(60000.0).round() as u16, mends: d.mends }
+    }
+
+    // It is so from now on, whether its house is there or not.
+    pub fn leave_door(&mut self, name: &DoorName, left: &DoorLeft) {
+        let area = match name.area() {
+            Some(a) => a,
+            None => return,
+        };
+        let (x, y) = name.lot();
+        let r = DoorRecord { lot_x: x, lot_y: y, n: name.n as usize, front: left.state & FRONT != 0, open: left.state & OPEN != 0, hp: left.points as f64, barred: left.state & BARRED != 0, mends: left.mends };
+        match self.doors.list.iter().position(|d| d.lot_x == x && d.lot_y == y && d.n == r.n) {
+            Some(i) => self.doors.list[i] = r,
+            None => self.doors.list.push(r),
+        }
+        if let Some(at) = self.door_named(name) {
+            let d = &mut self.slots[at.slot].open[at.house].doors[at.n];
+            d.open = r.open;
+            d.hp = r.hp;
+            d.barred = r.barred;
+            d.mends = r.mends;
+        } else if r.front && self.pictures {
+            // a closed house shows its front door, too
+            if let Some(i) = self.get(area[0], area[1]) {
+                self.slots[i].stale = true;
+            }
+        }
+    }
+
+    // May somebody with the feet at (x, y, z) work the door at `at`? It is whole, within reach, and nothing is between.
+    pub fn reaches_door(&self, at: DoorAt, x: f64, y: f64, z: f64, near_by: &mut Vec<Obstacle>) -> bool {
+        let h = &self.slots[at.slot].open[at.house];
+        let d = &h.doors[at.n];
+        let b = hole(&h.cuts[d.cut]);
+        let (a, f) = to_local(&h.spec, x, y);
+        let (mut ma, mf) = ((b.a0 + b.a1) * 0.5, (b.f0 + b.f1) * 0.5);
+        if h.spec.civic == crate::sites::HANGAR || crate::barn::is(h.spec.civic) && h.cuts[d.cut].front {
+            ma = a.max(b.a0 + 21.0).min(b.a1 - 21.0);
+        }
+        let whole = ((ma - a) * (ma - a) + (mf - f) * (mf - f)).sqrt();
+        if d.hp <= 0.0 || whole > door::REACH + SLACK || z + HEAD < b.z0 || z > b.z0 + HEAD {
+            return false;
+        }
+        let (qa, qf) = (a.max(b.a0).min(b.a1), f.max(b.f0).min(b.f1));
+        let gap = ((qa - a) * (qa - a) + (qf - f) * (qf - f)).sqrt();
+        let q = to_world(&h.spec, qa, qf);
+        let back = if gap > 6.0 { 3.0 / gap } else { 0.0 };
+        self.sight_blocked([x, y, z + EYE], [q.0 + (x - q.0) * back, q.1 + (y - q.1) * back, z + EYE], near_by).is_none()
+    }
 }
