@@ -1,5 +1,6 @@
 //! One client: its socket, its line, and what is still to be sent to it.
 
+use crate::houses::News;
 use areas::book;
 use areas::save::Door;
 use gate::frames::{put_frame, BINARY};
@@ -129,6 +130,15 @@ impl Guest {
                 let _ = book::put(&mut self.doors, *d);
             } else {
                 self.tell(&how_it_is(d));
+            }
+        }
+    }
+
+    /// Something in a house has changed. Who has not asked about the house lets go of it.
+    pub fn hears_mark(&mut self, n: &News) {
+        if let Some((x, y)) = self.knows {
+            if apart(n.area_x, x) <= KNOWS && apart(n.area_y, y) <= KNOWS {
+                self.tell(&Tell::Mark { lot_x: n.lot_x, lot_y: n.lot_y, id: n.id, count: n.count });
             }
         }
     }

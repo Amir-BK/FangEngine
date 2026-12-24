@@ -1,5 +1,6 @@
 //! worldserver - the multiplayer server of Fang Survival (docs/design/multiplayer.md). So far players walk about on one island: it lets
-//! them in, finds them a spot, takes the steps of their figures, opens and shuts doors for them, and tells everybody who is near of it.
+//! them in, finds them a spot, takes the steps of their figures, opens and shuts doors and cupboards for them, puts what they take into their bags, and
+//! tells everybody who is near of it.
 //!
 //!   worldserver [--listen ADDRESS:PORT] [--word WORD] [--title NAME] [--keeper HASH] [--save FILE] [--steps N]
 //!   worldserver --check FILE      says what is in a save, and whether it is whole
@@ -7,7 +8,7 @@
 //!     --word    the password that a player has to know, whatever its case; none if not given
 //!     --title   the server's name in a list of servers
 //!     --keeper  the SHA-256, in hexadecimal digits, of the secret that opens the management console (keeper.rt); no console if not given
-//!     --save    where the world is kept (store.rt): who has been here, and every door. Nothing outlasts the server if not given
+//!     --save    where the world is kept (store.rt): who has been here with what, every door, and every house. Nothing outlasts the server if not given
 //!     --steps   ends after so many steps (30 a second), for the checks
 //!
 //! One thread, one loop, always the same length of step; a late step is caught up, at most five.
@@ -16,6 +17,7 @@
 
 mod dice;
 mod guest;
+mod houses;
 mod island;
 mod keeper;
 mod store;
@@ -24,7 +26,7 @@ use areas::save;
 use dice::Dice;
 use gate::digest::sha256;
 use guest::Guest;
-use island::{index_of, shifted, Asked, Island, Player, Work};
+use island::{index_of, pockets_of, shifted, Asked, Island, Player, Work};
 use keeper::Desk;
 use std::env;
 use std::fs;
@@ -44,7 +46,7 @@ use worldlib::doorways::DoorName;
 use worldlib::walker::{self, Feet, Press};
 
 /// Goes up with every change of the messages.
-const PROTOCOL: u16 = 4;
+const PROTOCOL: u16 = 5;
 const SEED: &str = "dead-signal";
 const ISLAND: u32 = 333333;
 /// Others are told of within 1 km, in game units.
@@ -176,7 +178,7 @@ fn sign(isle: &Island, desk: &Desk) -> Tell
     }
     let n = isle.count();
     let players = if n < 255 { n as u8 } else { 255 };
-    Tell::Here { protocol: PROTOCOL, world: isle.stamp, players, most: PLAYERS_MOST as u8, options: if desk.asks() { 1 } else { 0 }, title }
+    Tell::Here { protocol: PROTOCOL, world: isle.sign, players, most: PLAYERS_MOST as u8, options: if desk.asks() { 1 } else { 0 }, title }
 }
 
 /// A text of a message, for the keeper's notes.
@@ -223,7 +225,7 @@ fn hello(guests: &mut Vec<Guest>, isle: &mut Island, at: usize, a: &Ask, desk: &
             who = isle.players[i].who;
         }
     }
-    let why = if protocol != PROTOCOL || world != isle.stamp {
+    let why = if protocol != PROTOCOL || world != isle.sign {
         NO_VERSION
     } else if !desk.is_word(said) {
         NO_WORD
@@ -341,7 +343,28 @@ fn listen(guests: &mut Vec<Guest>, isle: &mut Island, at: usize, desk: &mut Desk
             Ask::Door { lot_x, lot_y, n, opens } => {
                 if let Some(i) = index_of(&isle.players, guests[at].who) {
                     if i < isle.players.len() {
-                        isle.players[i].work(Work { name: DoorName { lot_x, lot_y, n }, opens: opens == 1 });
+                        isle.players[i].work(Work::Door { name: DoorName { lot_x, lot_y, n }, opens: opens == 1 });
+                    }
+                }
+            }
+            Ask::House { lot_x, lot_y } => {
+                if let Some(i) = index_of(&isle.players, guests[at].who) {
+                    if isle.is_by(i, lot_x, lot_y) && at < guests.len() {
+                        guests[at].tell(&isle.houses.told(lot_x, lot_y));
+                    }
+                }
+            }
+            Ask::Take { lot_x, lot_y, id, want } => {
+                if let Some(i) = index_of(&isle.players, guests[at].who) {
+                    if i < isle.players.len() {
+                        isle.players[i].work(Work::Take { lot_x, lot_y, id, want });
+                    }
+                }
+            }
+            Ask::Move { from, to } => {
+                if let Some(i) = index_of(&isle.players, guests[at].who) {
+                    if i < isle.players.len() {
+                        isle.players[i].work(Work::Move { from, to });
                     }
                 }
             }
@@ -425,6 +448,30 @@ fn tell_doors(guests: &mut Vec<Guest>, isle: &mut Island, desk: &mut Desk) {
     }
 }
 
+/// Tells of what has changed in the houses, and everybody of their own bag.
+#[unconfined]
+fn tell_goods(guests: &mut Vec<Guest>, isle: &mut Island, desk: &mut Desk) {
+    let mut news = Vec::new();
+    std::mem::swap(&mut news, &mut isle.houses.news);
+    if news.len() > 0 {
+        desk.unsaved = true;
+    }
+    for g in guests.iter_mut() {
+        if g.who == 0 {
+            continue;
+        }
+        for n in news.iter() {
+            g.hears_mark(n);
+        }
+        if let Some(i) = index_of(&isle.players, g.who) {
+            if i < isle.players.len() && isle.players[i].rebagged {
+                isle.players[i].rebagged = false;
+                g.tell(&Tell::Bag { pockets: pockets_of(&isle.players[i].bag) });
+            }
+        }
+    }
+}
+
 /// How many lines there are from this address. A proxy's own address is no client's, so only what it says of the client counts.
 fn lines_from(guests: &[Guest], from: &[u8]) -> usize {
     let mut n = 0usize;
@@ -491,6 +538,7 @@ fn one_step(listener: &TcpListener, guests: &mut Vec<Guest>, isle: &mut Island, 
         report(guests, isle, step);
     }
     tell_doors(guests, isle, desk);
+    tell_goods(guests, isle, desk);
     for g in guests.iter_mut() {
         if !g.send() {
             g.leaves = true;
@@ -529,13 +577,14 @@ fn clock() -> u64 {
 #[unconfined]
 fn check(path: &str) -> io::Result<()> {
     let bytes = fs::read(path)?;
-    match save::read(&bytes) {
-        Some(s) => {
-            println!("{}: world {:08x}, {} players, {} doors, {} s old, {} bytes", path, s.stamp, s.folk.len(), s.doors.len(), clock().saturating_sub(s.at), bytes.len());
+    match save::read_all(&bytes) {
+        Some(k) => {
+            let s = &k.save;
+            println!("{}: world {:08x}, {} players, {} doors, {} houses, {} s old, {} bytes", path, s.stamp, s.folk.len(), s.doors.len(), k.houses.len(), clock().saturating_sub(s.at), bytes.len());
             Ok(())
         }
         None => {
-            eprintln!("{}: no save that this server can read ({})", path, save::why(&bytes));
+            eprintln!("{}: no save that this server can read ({})", path, save::why_all(&bytes));
             process::exit(1)
         }
     }
@@ -549,22 +598,26 @@ fn recall(path: &str, isle: &mut Island, desk: &mut Desk) -> bool {
             println!("worldserver: a new world, kept in {}", path);
             true
         }
-        Found::World(s, from, trouble) => {
+        Found::World(k, from, trouble) => {
             if trouble.len() > 0 {
                 eprintln!("worldserver: {}", trouble);
                 if store::aside(path, &format!("{}.bad", path)).is_err() {
                     return false;
                 }
             }
-            if s.stamp != isle.stamp {
-                println!("worldserver: the save is of world {:08x}: its players are known, its doors are not of this one", s.stamp);
-                if store::aside(&from, &format!("{}.{:08x}", path, s.stamp)).is_err() {
+            let stamp = k.save.stamp;
+            if stamp != isle.stamp {
+                println!("worldserver: the save is of world {:08x}: its players are known, its doors are not of this one", stamp);
+                if store::aside(&from, &format!("{}.{:08x}", path, stamp)).is_err() {
                     return false;
                 }
             }
-            desk.recall(&s.word, &s.given);
-            isle.recall(s);
-            println!("worldserver: {} players and {} doors from {}", isle.players.len(), isle.book.len(), from);
+            if stamp == isle.stamp && k.houses.len() > 0 && k.rules != isle.rules {
+                println!("worldserver: other things are rolled for the houses now: they are all full again");
+            }
+            desk.recall(&k.save.word, &k.save.given);
+            isle.recall(k);
+            println!("worldserver: {} players, {} doors and {} houses from {}", isle.players.len(), isle.book.len(), isle.houses.list.len(), from);
             true
         }
         Found::Broken(why) => {
@@ -602,7 +655,7 @@ fn main() -> io::Result<()> {
     let mut bytes = [0u8; 8];
     let _ = getrandom(&mut bytes, 0);
     let mut dice = Dice::new(u64::from_le_bytes(bytes));
-    println!("worldserver: protocol {}, world {:08x} in {} ms, listening on {}", PROTOCOL, isle.stamp, from.elapsed().as_millis(), o.listen);
+    println!("worldserver: protocol {}, world {:08x} in {} ms, listening on {}", PROTOCOL, isle.sign, from.elapsed().as_millis(), o.listen);
     let mut desk = Desk::new(o.title, o.word, o.keeper);
     let mut store = None;
     if o.save.len() > 0 {
@@ -611,6 +664,9 @@ fn main() -> io::Result<()> {
         }
         store = Some(Store::new(o.save));
         desk.saved = String::from("not yet");
+    }
+    if isle.houses.secret.len() < 16 {
+        isle.houses.secret = new_key();
     }
     let mut guests: Vec<Guest> = Vec::new();
     let mut step: u32 = 0;
@@ -639,7 +695,7 @@ fn main() -> io::Result<()> {
             if isle.count() > 0 {
                 desk.unsaved = true;
             }
-            if done % SAVE_EVERY == 0 && desk.unsaved && s.give(now, save::write(&isle.remember(now, &desk.word, &desk.given))) {
+            if done % SAVE_EVERY == 0 && desk.unsaved && s.give(now, save::write_all(&isle.remember(now, &desk.word, &desk.given))) {
                 desk.unsaved = false;
             }
             if done % 30 == 0 && s.done() > 0 {
@@ -673,8 +729,8 @@ fn main() -> io::Result<()> {
     }
     if let Some(s) = &store {
         let now = clock();
-        s.end(now, &save::write(&isle.remember(now, &desk.word, &desk.given)))?;
-        println!("worldserver: the world is saved, {} players and {} doors", isle.players.len(), isle.book.len());
+        s.end(now, &save::write_all(&isle.remember(now, &desk.word, &desk.given)))?;
+        println!("worldserver: the world is saved, {} players, {} doors and {} houses", isle.players.len(), isle.book.len(), isle.houses.list.len());
     }
     Ok(())
 }

@@ -60,6 +60,15 @@ impl Bag {
         count - left
     }
 
+    // Would one more of an item go in?
+    pub fn takes(&self, what: ItemId) -> bool {
+        let limit = item::def(what).stack;
+        self.slots.iter().any(|s| match s {
+            Some(s) => s.item == what && s.count < limit,
+            None => limit > 0,
+        })
+    }
+
     // How many of an item the bag holds.
     pub fn count(&self, what: ItemId) -> u32 {
         let mut n = 0u32;

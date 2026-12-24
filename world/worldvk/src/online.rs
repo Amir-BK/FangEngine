@@ -3,6 +3,7 @@
 
 use fang::camera::Camera;
 use fang::color::Color;
+use fang::host::Input;
 use fang::math::{tan, Vec3};
 use fangvk::gpu::Gpu;
 use fangvk::mesh::VERTEX_BYTES;
@@ -12,10 +13,13 @@ use netplay::{reason, Player, Session, Stage};
 use worldlib::character::{Character, PLAYER_HEIGHT};
 use worldlib::company::Fellow;
 use worldlib::game::Game;
+use worldlib::led::Led;
 use worldlib::people::Outfit;
 
 use crate::figures::Figures;
+use crate::onlinebag::BagView;
 use crate::screen;
+use crate::survhud_draw::PROMPT;
 
 pub const FILE: &str = "fang-online.txt";
 pub const SERVERS_FILE: &str = "fang-servers.txt"; // beside it: an address a line, # for a comment
@@ -269,6 +273,7 @@ pub struct Online {
     since: f32, // seconds on the island
     log: f32,   // FANG_ONLINE_LOG=n: how things stand, n times a second, for the checks
     logged: f32, // seconds since it was
+    bag: BagView,
     notice: Option<(String, f32)>, // what the server's keeper said last, and for how many more seconds it is shown
 }
 
@@ -278,7 +283,7 @@ impl Online {
             Ok(v) => v.trim().parse::<f32>().unwrap_or(0.0),
             Err(_) => 0.0,
         };
-        Online { session: Session::new(wishes.player(), stamp), line: Line::new(&wishes.server), bodies: Vec::new(), since: 0.0, log: log, logged: 0.0, notice: None }
+        Online { session: Session::new(wishes.player(), stamp), line: Line::new(&wishes.server), bodies: Vec::new(), since: 0.0, log: log, logged: 0.0, bag: BagView::new(), notice: None }
     }
 
     // Before the game's update: what the server says. `dt`: seconds since the last frame, also with the menu open.
@@ -307,6 +312,14 @@ impl Online {
                     eprintln!("worldvk: online: {}", e);
                 }
             }
+        }
+    }
+
+    // The frame's keys and mouse: the bag's window has them while it is open. What is left is for the figure.
+    pub fn input(&mut self, game: &mut Game, input: &Input, width: i32, height: i32) -> Input {
+        match game.led.as_mut() {
+            Some(led) => self.bag.input(led, input, width, height),
+            None => *input,
         }
     }
 
@@ -371,6 +384,10 @@ impl Online {
                 others.push_str(&format!(" {}:{:.0},{:.0},{:.0}", b.who, b.ch.x, b.ch.y, b.ch.z));
             }
         }
+        // (what E would do in a house, one word; and the bag, item x count for each stack)
+        let hand = if led.door.is_some() { "none".to_string() } else { would(led).map_or("none".to_string(), |w| w.replace(' ', "_")) };
+        let bag: Vec<String> = led.bag.slots.iter().flatten().map(|s| format!("{}x{}", s.item, s.count)).collect();
+        let bag = if bag.is_empty() { "empty".to_string() } else { bag.join(",") };
         let stage = match self.session.stage {
             Stage::Away => "away",
             Stage::Greeted => "greeted",
@@ -378,7 +395,7 @@ impl Online {
             Stage::Here => "here",
             Stage::Refused(_) => "refused",
         };
-        eprintln!("worldvk: online: {} who {} at {:.0},{:.0},{:.0} facing {:.3} {} corrected {} waiting {} door {} others{} {}", stage, self.session.who, p[0], p[1], p[2], game.boom.yaw, if game.world.indoors(p[0], p[1], p[2] + 1.0) { "indoors" } else { "outdoors" }, led.corrected, led.waiting(), match led.door { Some((_, true)) => "open", Some(_) => "shut", None => "none" }, others, self.line.trouble);
+        eprintln!("worldvk: online: {} who {} at {:.0},{:.0},{:.0} facing {:.3} {} corrected {} waiting {} door {} hand {} bag {} others{} {}", stage, self.session.who, p[0], p[1], p[2], game.boom.yaw, if game.world.indoors(p[0], p[1], p[2] + 1.0) { "indoors" } else { "outdoors" }, led.corrected, led.waiting(), match led.door { Some((_, true)) => "open", Some(_) => "shut", None => "none" }, hand, bag, others, self.line.trouble);
     }
 
     // The others' figures, the nearest first, as far as there is room for them.
@@ -438,9 +455,14 @@ impl Online {
                 let n = self.session.company.list.len();
                 let text = if n == 0 { "nobody else is here".to_string() } else { format!("{} here with you", n) };
                 gpu.hud_label((36.0 * u) as i32, (26.0 * u) as i32, small, GREY, 0.9, &text);
-                if let Some((_, open)) = game.led.as_ref().and_then(|l| l.door).filter(|_| !map_open) {
-                    screen::prompt(gpu, h - (86.0 * u) as i32, u, "E", if open { "close door" } else { "open door" });
+                let led = match game.led.as_ref().filter(|_| !map_open) {
+                    Some(l) => l,
+                    None => return,
+                };
+                if let Some(text) = would(led) {
+                    screen::prompt(gpu, h - (PROMPT * u) as i32, u, "E", &text);
                 }
+                self.bag.draw(gpu, led);
                 return;
             }
             Stage::Refused(why) => (reason(why).to_string(), "Esc opens the menu".to_string()),
@@ -451,6 +473,18 @@ impl Online {
         screen::banner(gpu, middle, 24.0 * u, WHITE, &large);
         screen::banner(gpu, middle + 30.0 * u, 14.0 * u, GREY, &less);
     }
+}
+
+// What E would do, in words.
+fn would(led: &Led) -> Option<String> {
+    if let Some((_, open)) = led.door {
+        return Some(if open { "Close door" } else { "Open door" }.to_string());
+    }
+    let t = led.target?;
+    if led.shelves.is_thing(&t) && !led.bag.takes(t.thing) {
+        return Some("The bag is full".to_string());
+    }
+    led.shelves.words(&t)
 }
 
 fn place(game: &Game, x: f64, y: f64, z: f64) -> Vec3 {

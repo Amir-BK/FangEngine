@@ -4,7 +4,7 @@
 //!
 //! A server never begins an empty world over one that is there: if there are files and none can be read, it does not start.
 
-use areas::save::{self, Save};
+use areas::save::{self, Kept};
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, ErrorKind, Write};
 use std::os::unix::fs::OpenOptionsExt;
@@ -27,7 +27,7 @@ pub struct Store {
 pub enum Found {
     Nothing,
     /// A save, the file it is from, and a word on the others if there is something to say.
-    World(Save, String, String),
+    World(Kept, String, String),
     /// Files, but no save that can be read, and why.
     Broken(String),
 }
@@ -118,7 +118,7 @@ fn reason(why: u8) -> &'static str {
 /// The newest save of FILE, FILE.new and FILE.prev. (Between the two renames there is no FILE, but FILE.new is whole.)
 #[unconfined]
 pub fn find(path: &str) -> Found {
-    let mut best: Option<Save> = None;
+    let mut best: Option<Kept> = None;
     let mut from = String::new();
     let mut trouble = String::new();
     let mut there = false;
@@ -134,10 +134,10 @@ pub fn find(path: &str) -> Found {
                 continue;
             }
         };
-        match save::read(&bytes) {
+        match save::read_all(&bytes) {
             Some(s) => {
                 let newer = match &best {
-                    Some(b) => s.at > b.at,
+                    Some(b) => s.save.at > b.save.at,
                     None => true,
                 };
                 if newer {
@@ -149,7 +149,7 @@ pub fn find(path: &str) -> Found {
                 // (a FILE.new that is not whole is one that was being written)
                 if tail != ".new" {
                     there = true;
-                    trouble.push_str(&format!("{}: {}. ", name, reason(save::why(&bytes))));
+                    trouble.push_str(&format!("{}: {}. ", name, reason(save::why_all(&bytes))));
                 }
             }
         }

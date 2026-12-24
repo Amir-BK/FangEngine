@@ -6,16 +6,17 @@ pub mod clock;
 pub mod line;
 pub mod probe;
 
+use survival::bag::Stack;
 use wire_rs::ask::{self, Ask};
 use wire_rs::tell::{self, Tell};
 use worldlib::character::Character;
 use worldlib::company::Company;
 use worldlib::doorways::{DoorLeft, DoorName};
-use worldlib::led::Led;
+use worldlib::led::{Led, Wish};
 use worldlib::walker::{Feet, Press, Seen};
 use worldlib::world::World;
 
-pub const PROTOCOL: u16 = 4;
+pub const PROTOCOL: u16 = 5;
 
 // Who wants to play: `key` is what the server gave this player at the first time, or nothing.
 #[derive(Clone)]
@@ -63,7 +64,7 @@ pub fn reason(why: u8) -> &'static str {
 }
 
 impl Session {
-    // `stamp` is walker::stamp of the world here: with another one than the server's one would walk through its walls.
+    // `stamp` is walker::sign of the world here: with another one than the server's one would walk through its walls, or see a can where an apple is.
     pub fn new(player: Player, stamp: u32) -> Session {
         Session { stage: Stage::Away, player: player, new_key: false, who: 0, company: Company::new(), notices: Vec::new(), silent: 0.0, reports: 0, doors: 0, stamp: stamp, out: Vec::new() }
     }
@@ -128,6 +129,20 @@ impl Session {
                 self.doors += 1;
                 led.rewalk(world, body);
             }
+            Tell::House { lot_x, lot_y, seed, marks } => {
+                let marks: Vec<(u64, u16)> = marks.iter().map(|m| (m.id, m.count)).collect();
+                led.shelves.told(lot_x, lot_y, seed, &marks);
+            }
+            Tell::Mark { lot_x, lot_y, id, count } => led.shelves.mark(lot_x, lot_y, id, count),
+            Tell::Bag { pockets } => {
+                led.bag.clear();
+                led.bag.resize(pockets.len());
+                for i in 0..pockets.len().min(led.bag.slots.len()) {
+                    if pockets[i].count > 0 {
+                        led.bag.slots[i] = Some(Stack { item: pockets[i].item, count: pockets[i].count });
+                    }
+                }
+            }
             Tell::Now { step, answered, waiting, own, others } => {
                 if self.stage != Stage::Welcome && self.stage != Stage::Here {
                     return false;
@@ -156,8 +171,15 @@ impl Session {
         for (seq, press) in led.out.drain(..) {
             self.out.push(ask::write(&Ask::Step { seq: seq, ahead: press.ahead, aside: press.aside, held: press.held, yaw: press.yaw, pitch: press.pitch }));
         }
-        for (name, open) in led.works.drain(..) {
-            self.out.push(ask::write(&Ask::Door { lot_x: name.lot_x, lot_y: name.lot_y, n: name.n, opens: open as u8 }));
+        for w in led.wishes.drain(..) {
+            self.out.push(ask::write(&match w {
+                Wish::Door { name, open } => Ask::Door { lot_x: name.lot_x, lot_y: name.lot_y, n: name.n, opens: open as u8 },
+                Wish::Take { lot_x, lot_y, id, want } => Ask::Take { lot_x: lot_x, lot_y: lot_y, id: id, want: want },
+                Wish::Move { from, to } => Ask::Move { from: from, to: to },
+            }));
+        }
+        for (lot_x, lot_y) in led.shelves.ask.drain(..) {
+            self.out.push(ask::write(&Ask::House { lot_x: lot_x, lot_y: lot_y }));
         }
     }
 

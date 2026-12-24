@@ -454,6 +454,10 @@ impl Shelves {
         }
     }
 
+    pub fn is_thing(&self, t: &Target) -> bool {
+        t.key.what == IN_HOUSE
+    }
+
     // In words, for a prompt; None for what is not of a house.
     pub fn words(&self, t: &Target) -> Option<String> {
         if t.key.what == ON_FRONT {
@@ -910,6 +914,11 @@ fn laid_house(world: &World, lot_x: u64, lot_y: u64) -> Option<(&HouseWalk, usiz
         }
     }
     None
+}
+
+// How many of an item go into one pocket.
+pub fn stack_of(item: u8) -> u16 {
+    survival::item::def(item).stack
 }
 
 // The houses laid out last.

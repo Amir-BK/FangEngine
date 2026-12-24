@@ -233,7 +233,7 @@ pub fn keep(desk: &mut Desk, guests: &mut Vec<Guest>, isle: &mut Island, at: usi
         let (protocol, most) = numbers;
         line(guests, at, &format!("title\t{}", desk.title));
         line(guests, at, &format!("protocol\t{}", protocol));
-        line(guests, at, &format!("world\t{:08x}", isle.stamp));
+        line(guests, at, &format!("world\t{:08x}", isle.sign));
         line(guests, at, &format!("up\t{}", desk.steps / 30));
         line(guests, at, &format!("players\t{}", isle.count()));
         line(guests, at, &format!("most\t{}", most));
@@ -245,6 +245,7 @@ pub fn keep(desk: &mut Desk, guests: &mut Vec<Guest>, isle: &mut Island, at: usi
         line(guests, at, &format!("worst\t{}", desk.worst));
         line(guests, at, &format!("memory\t{}", memory()));
         line(guests, at, &format!("doors\t{}", isle.book.len()));
+        line(guests, at, &format!("houses\t{}", isle.houses.list.len()));
         line(guests, at, &format!("saved\t{}", desk.saved));
         line(guests, at, &format!("word\t{}", desk.word));
     } else if verb == "players" {
