@@ -15,6 +15,10 @@ build/worldserver --listen 127.0.0.1:3020 --word sesame
 The game joins with the launcher's mode "Online" (your name, then "Choose a server": a list, the server's password, "Join"), or straight away with `FANG_ONLINE=1 FANG_SERVER=... FANG_NAME=... FANG_WORD=...`. A page
 in a browser lists the server at `ws` beside itself (`wss://.../FangSurvival/ws`); one on `localhost` for port 3020 of the same machine.
 
+**A server on this machine**, to try things: `tools\server.cmd` (after `tools/build-server.sh`) runs one in its window until Ctrl-C, with an island of its own that only this machine reaches. The Windows game
+finds it by itself: its list has a row "This machine" as long as it runs, beside the servers of `fang-servers.txt`. Without `--word sesame` it asks for no password. It prints the secret for its console, which it
+makes once and keeps in `work/server-here/secret`. `FANG_HOME=ADDRESS` makes the game look elsewhere for it, and an empty `FANG_HOME` nowhere.
+
 | Crate | What it is | What is proved, for every input |
 |---|---|---|
 | [`wire`](../wire) | the messages | What is written is what is read (`there_and_back`), and nothing else is read as a message. No bytes can crash it or keep it busy for ever |

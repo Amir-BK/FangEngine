@@ -52,6 +52,7 @@ things up in its docs instead of guessing.
 | Playing together: scripted players with a bad line; the step's bits on four builds; the sockets | `bash tools/wsl.sh tools/check-together.sh`, `bash tools/check-step.sh`, `bash tools/check-net.sh` (by itself: it measures milliseconds, so it is not in the matrix) | 70 s, 30 s, 10 s |
 | Two browsers and the Windows exe on one server, hidden; the server in its container (needs Docker) | `node tools/check-online.mjs`, `bash tools/check-container.sh`, after the server's, the browser's and the Windows build | 80 s, 80 s |
 | The server's management console (`world/worldserver/console.html`), hidden, against the server | `node tools/check-console.mjs`, after the server's build | 40 s |
+| A server on this machine for the owner's own game, which finds it by itself | `tools\server.cmd` (a window, until Ctrl-C), after the server's build | |
 | Browser build | `bash tools/wsl.sh tools/build-web.sh` | 20 s |
 | Browser launcher, menu, modes, kept files | `node tools/check-web-menu.mjs` (hidden) | 1 min |
 | A zip for itch.io, and that zip played in a frame | `node tools/pack-itch.mjs` (uploads nothing), then `node tools/check-itch.mjs` (hidden), after the browser build | 25 s |
