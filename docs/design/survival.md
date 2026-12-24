@@ -457,7 +457,18 @@ None of this is ZombieGame's, and none of it changes a row of the tables that th
 - **How long:** a new life has whole walls. Trees, fences and lamps stay down until the game is closed (removals like the editor's, at most 4000 edits; after that such things no longer break).
 - With nothing broken every picture, fingerprint and tape is as before.
 - **Not there:** the outside of public buildings, police stations and bases, furniture, rocks, parked cars, doors; zombies that break walls; anything that comes down because what held it is gone; upper-floor holes as a way for
-  zombies; placing things; anything online (slice 6 of `multiplayer.md`).
+  zombies; anything online (slice 6 of `multiplayer.md`).
+
+**Building** (rules: `survival/src/building.rs`; the blocks: `blocks.rs`; placing them, and zombies at them: `survive_build.rs`; check: `survivalcheck building`)
+
+- **T** begins and ends it. A frame shows where the next block goes, red where it cannot; the left button places, held or clicked, the right one takes back, the wheel or R changes the kind. Any number key ends it too.
+- Blocks are 40 units (1.2 m) each way: a wooden one and a flight of stairs cost 1 wood, a metal one 2 scrap. At most 1500 in a world. Taking one back gives all of that, unless less than half of its strength is left.
+- **Where it goes:** against the side of the block looked at, within 130 units of the chest; on top of that one where the player stands in the way; else on the ground, in line with a block within 140 units, or with a house. Before a doorway or a hole in
+  a wall it goes into the opening (behind a shut door), so that two close it. Its foot is made down to the ground. Nothing needs holding up, and nothing falls when what is under it goes. Looked down at, a block under the feet raises the player: there is no jump.
+- **What it stops:** walkers, zombies, sight, shots, the camera, cars, boats, aircraft and the fallen. A flight is walked as a slope from its foot and is a wall from the side. Off a block one falls in time, and more than 90 units hurts.
+- **Zombies** that a block keeps from somebody look for a way round for two seconds in all, then beat on it as on a door: a walker is through wood in about 20 s, a brute in 12; metal bears four times as much. The hatchet needs 3 blows for wood, 18 for metal.
+- **How long:** until a new life, as doors and walls. Blocks are in the fingerprint and in a tape's end only where there are any; with none everything is as before.
+- **Not there:** saving, the gamepad and online play; doors and windows to build; fire does not burn wood blocks; zombies' ways through houses do not know of blocks (they come up against them and beat).
 
 **What there is to gain**
 

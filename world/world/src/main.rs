@@ -204,6 +204,7 @@ fn main() {
             let mut props = Batch::new();
             s.props(game.ox, game.oy, &mut props);
             game.world.draw_doors(game.cam.x, game.cam.y, game.ox, game.oy, &mut props);
+            game.world.blocks.draw(game.cam.x, game.cam.y, game.ox, game.oy, &mut props);
             props.finish();
             r.draw_batch(&props, Vec3::ZERO);
         }

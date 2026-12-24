@@ -5,6 +5,7 @@
 use fang::math::{cos, sin};
 use survival::bag::Stack;
 use survival::breaking;
+use survival::building;
 use survival::weapon;
 
 use crate::breakwall::WallHit;
@@ -88,6 +89,27 @@ impl Survival {
         let stop = world.sight_blocked(a, b, &mut self.scratch).unwrap_or(2.0);
         let tw = wall.map(|m| m.t).unwrap_or(2.0);
         let tt = thing.map(|m| m.0).unwrap_or(2.0);
+        // something the player built
+        if world.blocks.any() {
+            let (t, i) = world.blocks.enter(a, b, 0.0);
+            if t <= 1.0 && t <= tw.min(tt) && stop > t - 0.08 {
+                if posts {
+                    return false;
+                }
+                let at = [a[0] + fx * reach * t, a[1] + fy * reach * t, a[2] + slope * reach * t];
+                self.fight.mark(at, false);
+                let d = building::def(world.blocks.list[i].kind);
+                let part = breaking::blow(w, d.stuff, d.size);
+                self.loud(breaking::KNOCK);
+                if part <= 0.0 {
+                    self.event(EventKind::Chop, at[0], at[1], at[2], d.stuff as f64);
+                    self.tell(d.stuff, 1.0, true);
+                } else if !self.wear_block(world, i, part, true) {
+                    self.debris.burst(at, (fx, fy), 2, 4.0, d.stuff);
+                }
+                return true;
+            }
+        }
         // a shut door, a car or a rock before it takes the blow
         if tw.min(tt) > 1.0 || stop < tw.min(tt) - 0.08 {
             return false;
@@ -129,7 +151,7 @@ impl Survival {
         }
     }
 
-    fn tell(&mut self, stuff: u8, left: f64, hard: bool) {
+    pub(crate) fn tell(&mut self, stuff: u8, left: f64, hard: bool) {
         self.breaking.what = stuff;
         self.breaking.left = left;
         self.breaking.told = TOLD;
@@ -216,7 +238,7 @@ impl Survival {
         self.leave(world, stuff, size, o.x - way.0 * 8.0, o.y - way.1 * 8.0, ground);
     }
 
-    fn gone(&mut self, stuff: u8, size: f64, at: [f64; 3]) {
+    pub(crate) fn gone(&mut self, stuff: u8, size: f64, at: [f64; 3]) {
         self.breaking.broken += 1;
         self.event(EventKind::Breaks, at[0], at[1], at[2], stuff as f64);
         let far = breaking::CRASH * size.max(1.0);
@@ -229,7 +251,7 @@ impl Survival {
     }
 
     // What can be picked up of it. `z`: about the height it lies at.
-    fn leave(&mut self, world: &World, stuff: u8, size: f64, x: f64, y: f64, z: f64) {
+    pub(crate) fn leave(&mut self, world: &World, stuff: u8, size: f64, x: f64, y: f64, z: f64) {
         let list = breaking::remains(stuff, size);
         for k in 0..list.len() {
             let (id, count) = list[k];

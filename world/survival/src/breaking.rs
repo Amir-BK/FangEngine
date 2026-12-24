@@ -16,7 +16,8 @@ pub const PARTITION: u8 = 7; // a wall between rooms
 pub const SIDING: u8 = 8; // the outer walls, by what they are made of
 pub const RENDER: u8 = 9;
 pub const BRICK: u8 = 10;
-pub const STUFFS: usize = 11;
+pub const PLATE: u8 = 11; // sheet metal, which only the player builds with (building.rs)
+pub const STUFFS: usize = 12;
 
 pub const KNOCK: f64 = 300.0; // how far a blow on something is heard, as one on a door,
 pub const CRASH: f64 = 480.0; // and how far when it gives way
@@ -31,6 +32,7 @@ pub fn name(stuff: u8) -> &'static str {
         SHED => "the shed",
         WINDOW => "the window",
         BRICK => "the brick wall",
+        PLATE => "the metal",
         _ => "the wall",
     }
 }
@@ -39,10 +41,10 @@ pub fn name(stuff: u8) -> &'static str {
 // fists get through a hedge or a fence at most, and in time through a wall between rooms.
 pub fn blows(w: u8, stuff: u8) -> f64 {
     let row: [f64; STUFFS] = match w {
-        weapon::BAT => [3.0, 4.0, 5.0, 24.0, 12.0, 12.0, 1.0, 6.0, 10.0, 10.0, 20.0],
-        weapon::HATCHET => [2.0, 2.0, 4.0, 8.0, 14.0, 6.0, 1.0, 4.0, 5.0, 8.0, 16.0],
-        weapon::KNIFE => [2.0, 12.0, 0.0, 0.0, 0.0, 0.0, 1.0, 16.0, 0.0, 0.0, 0.0],
-        weapon::FISTS => [6.0, 10.0, 0.0, 0.0, 0.0, 0.0, 2.0, 20.0, 0.0, 0.0, 0.0],
+        weapon::BAT => [3.0, 4.0, 5.0, 24.0, 12.0, 12.0, 1.0, 6.0, 10.0, 10.0, 20.0, 16.0],
+        weapon::HATCHET => [2.0, 2.0, 4.0, 8.0, 14.0, 6.0, 1.0, 4.0, 5.0, 8.0, 16.0, 18.0],
+        weapon::KNIFE => [2.0, 12.0, 0.0, 0.0, 0.0, 0.0, 1.0, 16.0, 0.0, 0.0, 0.0, 0.0],
+        weapon::FISTS => [6.0, 10.0, 0.0, 0.0, 0.0, 0.0, 2.0, 20.0, 0.0, 0.0, 0.0, 0.0],
         _ => [0.0; STUFFS],
     };
     row[stuff as usize % STUFFS]
@@ -76,12 +78,17 @@ pub fn tree_size(radius: f64) -> f64 {
     (radius / 9.0).max(0.6).min(2.5)
 }
 
+// Does it ring when it is struck?
+pub fn is_metal(stuff: u8) -> bool {
+    stuff == LAMP || stuff == POST || stuff == PLATE
+}
+
 // What can be picked up where it stood: up to two kinds of thing, and how many (0: none).
 pub fn remains(stuff: u8, size: f64) -> [(ItemId, u16); 2] {
     let none = (item::WOOD, 0);
     match stuff {
         PLANKS => [(item::WOOD, 1), none],
-        POST => [(item::SCRAP, 1), none],
+        POST | PLATE => [(item::SCRAP, 1), none],
         TREE => [(item::WOOD, (3.0 * size + 0.5).floor().max(2.0) as u16), none],
         LAMP => [(item::SCRAP, 2), none],
         SHED => [(item::WOOD, 4), (item::NAILS, 6)],

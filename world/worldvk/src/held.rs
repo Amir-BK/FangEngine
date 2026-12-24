@@ -24,6 +24,7 @@ impl Held {
         let mut batch = Batch::new();
         s.props(game.ox, game.oy, &mut batch);
         game.world.draw_doors(game.cam.x, game.cam.y, game.ox, game.oy, &mut batch);
+        game.world.blocks.draw(game.cam.x, game.cam.y, game.ox, game.oy, &mut batch);
         if batch.triangle_count() == 0 {
             return;
         }

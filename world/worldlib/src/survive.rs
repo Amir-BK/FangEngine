@@ -28,6 +28,7 @@ use crate::onslaught::{Figure, Onslaught, Tracer};
 use crate::ragdoll::Doll;
 use crate::survive_crate::Drops;
 use crate::survive_break::Breaking;
+use crate::survive_build::Building;
 use crate::survive_debris::Debris;
 use crate::survive_director::Director;
 use crate::survive_haunt::Haunt;
@@ -111,6 +112,8 @@ pub enum EventKind {
     Shove,        // `amount` zombies pushed back
     Chop,         // a blow met a thing or a wall: what it is made of (survival::breaking)
     Breaks,       // and that gave way
+    Placed,       // the player put a block there: its kind (survival::building)
+    TakenBack,    // and took one away again
     Smash,        // the car went through a fence; `amount` is its speed
     Stirs,        // the one that waited in the house knocks something over and comes
     Torch,        // the player's torch, on or off
@@ -266,6 +269,7 @@ pub struct Survival {
     pub drops: Drops, // supply crates
     pub debris: Debris,
     pub breaking: Breaking,
+    pub building: Building,
     pub shove_wait: f64, // seconds until the next shove
     pub guide_from: (f64, f64), // where the player was a step ago (door_guide)
     pub beset: bool,     // one of them is within arm's reach
@@ -365,6 +369,7 @@ impl Survival {
             drops: Drops::new(seed ^ 0xc4a7e),
             debris: Debris::new(seed ^ 0xdeb),
             breaking: Breaking::new(),
+            building: Building::new(),
             shove_wait: 0.0,
             guide_from: (0.0, 0.0),
             beset: false,
@@ -510,10 +515,11 @@ impl Survival {
                 }
             }
         }
+        self.build_keys(pressed, input.wheel, on_foot && !swimming && !self.hid);
         let held = self.gait(input);
         self.player.sneaking = self.sneaking && !swimming;
         self.player.sprinting = self.player.moving && held.sprint;
-        self.player.aiming = on_foot && !swimming && !self.ui_open() && input.buttons & BUTTON_RIGHT != 0;
+        self.player.aiming = on_foot && !swimming && !self.ui_open() && !self.building.on && input.buttons & BUTTON_RIGHT != 0;
         if swimming || (boating && world.water_over(ch.x, ch.y) > 0.0) {
             self.drop_ashore(world, lay);
         }
@@ -534,7 +540,7 @@ impl Survival {
                 self.event(EventKind::Hurt, ch.x, ch.y, ch.z, damage);
             }
         }
-        let free = !self.ui_open();
+        let free = !self.ui_open() && !self.building.on; // (the buttons and the wheel are the builder's)
         if self.dead || aboard || boating || swimming {
             self.fight_rest(ch);
         } else if driving {
@@ -546,7 +552,7 @@ impl Survival {
             attack: free && !swimming && input.buttons & BUTTON_LEFT != 0,
             attack_now: free && !swimming && clicked & BUTTON_LEFT != 0,
             aim: self.player.aiming,
-            reload: pressed & KEY_R != 0 && !swimming,
+            reload: pressed & KEY_R != 0 && !swimming && !self.building.on,
             // with only the bag open E is the window's (survhud.rs); with a container open it is loot's
             interact: pressed & KEY_E != 0 && !(self.bag_open && self.loot.container.is_none()),
             interact_held: input.keys & KEY_E != 0,
@@ -560,6 +566,7 @@ impl Survival {
         self.stalk_step(&s, world);
         self.foes_step(&s, world, ch, boom);
         self.knock_doors(world);
+        self.thump_blocks(world);
         self.hide_dragged(ch);
         self.debris_step(&s, world);
         self.break_step(dt);
@@ -579,6 +586,7 @@ impl Survival {
                         self.shove(world, boom.yaw);
                     }
                     self.fight_step(&s, world, ch, boom);
+                    self.build_step(world, &s.aim, ch, input, clicked, dt);
                 }
                 self.loot_step(&s, world, ch, boom);
             } else if driving {
@@ -791,6 +799,7 @@ impl Survival {
         }
         for n in 0..HOTBAR_KEYS.len() {
             if pressed & HOTBAR_KEYS[n] != 0 {
+                self.building.on = false; // (something is taken in hand)
                 if self.bag.hotbar(n).map(|i| self.bind_with(i)) == Some(true) {
                     continue;
                 }
@@ -1026,7 +1035,7 @@ impl Survival {
             return Gait { walk: false, sprint: false, sneak: false, strafe_keys: false, look: true, inspect: false, face_camera: false, halt: true };
         }
         let free = !self.ui_open(); // with a window open the figure stands: the arrows are the window's
-        let aim = free && input.buttons & BUTTON_RIGHT != 0;
+        let aim = free && !self.building.on && input.buttons & BUTTON_RIGHT != 0;
         let attack = free && input.buttons & BUTTON_LEFT != 0;
         if self.player.swimming {
             // the sprint key swims fast; no sneaking, aiming or facing where one looks
@@ -1094,6 +1103,7 @@ impl Survival {
         self.crate_props(ox, oy, out);
         self.debris_props(ox, oy, out);
         self.fire_props(ox, oy, out);
+        self.build_props(ox, oy, out);
     }
 
     // ---- words ----------------------------------------------------------------------------------------------------------

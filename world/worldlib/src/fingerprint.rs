@@ -119,6 +119,13 @@ fn doors(g: &Game) -> u64 {
         m.long(h.cut.z0);
         m.long(h.left);
     }
+    for b in g.world.blocks.list.iter() {
+        m.int(b.kind as i64);
+        m.long(b.x);
+        m.long(b.y);
+        m.long(b.z);
+        m.long(b.left);
+    }
     m.get()
 }
 

@@ -231,6 +231,12 @@ pub fn prompt(gpu: &mut Gpu, base: i32, u: f32, key: &str, what: &str) {
 
 // The line of keys at the bottom: `pairs` is key, what, key, what, ... It is made smaller if the frame is too narrow for it.
 pub fn keys(gpu: &mut Gpu, u: f32, alpha: f32, pairs: &[&str]) {
+    let foot = gpu.height() - (20.0 * u) as i32;
+    keys_at(gpu, foot, u, alpha, pairs);
+}
+
+// The same with its foot at another height.
+pub fn keys_at(gpu: &mut Gpu, foot: i32, u: f32, alpha: f32, pairs: &[&str]) {
     let mut units = 0; // the line's width in font pixels
     for i in 0..pairs.len() {
         units += gpu.hud_label_width(1, pairs[i]) + if i % 2 == 0 { KEY_GAP } else { PAIR_GAP };
@@ -238,7 +244,7 @@ pub fn keys(gpu: &mut Gpu, u: f32, alpha: f32, pairs: &[&str]) {
     units -= PAIR_GAP;
     let scale = size(14.0 * u).min((gpu.width() - 20) / units.max(1)).max(1);
     let mut x = (gpu.width() - units * scale) / 2;
-    let y = gpu.height() - (20.0 * u) as i32 - 7 * scale;
+    let y = foot - 7 * scale;
     for i in 0..pairs.len() {
         let key = i % 2 == 0;
         gpu.hud_label(x, y, scale, if key { WHITE } else { GREY }, alpha, pairs[i]);

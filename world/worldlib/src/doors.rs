@@ -365,6 +365,7 @@ impl World {
     // Every door as it was made (a new life). A closed house that shows an open front door is built again.
     pub fn reset_doors(&mut self) {
         self.mend_walls();
+        self.blocks.clear();
         self.doors.list.clear();
         for i in 0..self.slots.len() {
             if self.slots[i].live && self.slots[i].ajar > 0 {

@@ -96,7 +96,7 @@ impl Debris {
                 long: if stone > 0 { 4.0 + 6.0 * (r.next_f32() as f64) } else if count < 4 { 3.0 + 5.0 * (r.next_f32() as f64) } else { 10.0 + 16.0 * (r.next_f32() as f64) },
                 age: 0.0,
                 green: green,
-                metal: stuff == breaking::LAMP || stuff == breaking::POST,
+                metal: breaking::is_metal(stuff),
                 stone: stone,
             };
             self.bits.push(b);

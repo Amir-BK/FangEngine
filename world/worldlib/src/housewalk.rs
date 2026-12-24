@@ -560,7 +560,7 @@ fn minus(pieces: &mut Vec<(f64, f64)>, c0: f64, c1: f64) {
 }
 
 // Pushes a disc of radius r at (a, f) out of a box's plan. True if it moved.
-fn push_rect(a: &mut f64, f: &mut f64, r: f64, b: &Block) -> bool {
+pub(crate) fn push_rect(a: &mut f64, f: &mut f64, r: f64, b: &Block) -> bool {
     let ea = *a - (*a).max(b.a0).min(b.a1);
     let ef = *f - (*f).max(b.f0).min(b.f1);
     let d2 = ea * ea + ef * ef;
