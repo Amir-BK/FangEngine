@@ -119,7 +119,8 @@ pub fn take(marks: &mut Vec<Mark>, bag: &mut Vec<Pocket>, id: u64, item: u8, the
     ensures nothing { result ≡ 0 → (marks.new ≡ marks.old) × (bag.new ≡ bag.old) }
     ensures full { 1024 ≤ length marks.old → specs.Unmarked marks.old id → result ≡ 0 }
     ensures all {
-        specs.marked_in id marks.old + result < there → specs.NoRoom item stack bag.new ⊎ ((1024 ≤ length marks.old) × specs.Unmarked marks.old id)
+        specs.marked_in id marks.old + result < there →
+        specs.NoRoom item stack bag.new ⊎ ((1024 ≤ length marks.old) × specs.Unmarked marks.old id)
     }
     ensures room { length marks.old ≤ 1024 → length marks.new ≤ 1024 }
     ensures long { length bag.new ≡ length bag.old }

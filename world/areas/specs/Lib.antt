@@ -2,7 +2,7 @@ from RattleGenerated.Prelude use
     Bool, List, Some, [], cond, eqb, leb, length, max, true, ℕ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌++◌, ◌+◌, ◌<◌, ◌^◌, ◌≡◌, ◌≤◌, ◌∷◌
 from native.List use get_elem?
 from Rattle.core.specs.Numbers.Bits use little_endian
-from Rattle.areas.types use goods-House as House, save-Door as Door, save-Folk as Folk, save-Save as Save
+from Rattle.areas.types use goods-House as House, save-Bagged as Bagged, save-Door as Door, save-Folk as Folk, save-Kept as Kept, save-Save as Save
 from Rattle.wire.specs use text_bytes
 from Rattle.wire.types use tell-Mark as Mark, tell-Own as Own, tell-Pocket as Pocket
 
@@ -149,3 +149,65 @@ FirstHouse houses i lot_x lot_y =
 
 abbrev pub NoHouse : List House → ℕ → ℕ → Type 0
 NoHouse houses lot_x lot_y = (j : ℕ) (h : House) → get_elem? houses j ≡ Some h → OfLot h lot_x lot_y → ⊥
+
+-- Format 2 of the file. The frame is the same but for the number of the format.
+abbrev pub framed_as : ℕ → List ℕ → List ℕ
+framed_as format body =
+  [ 70, 65, 78, 71, 83, 65, 86, 69 ] ++ little_endian 2 format ++ little_endian 4 (length body) ++ little_endian 8 (sum_of body) ++ body
+
+abbrev pub saved_pocket_bytes : Pocket → List ℕ
+saved_pocket_bytes p = p.item ∷ little_endian 2 p.count
+
+abbrev pub saved_pocket_fits : Pocket → Type 0
+saved_pocket_fits p = p.count < 2 ^ 16
+
+abbrev pub saved_mark_bytes : Mark → List ℕ
+saved_mark_bytes m = little_endian 8 m.id ++ little_endian 2 m.count
+
+abbrev pub saved_mark_fits : Mark → Type 0
+saved_mark_fits m = (m.id < 2 ^ 64) × (m.count < 2 ^ 16)
+
+abbrev pub bagged_bytes : Bagged → List ℕ
+bagged_bytes b = little_endian 2 b.who ++ length b.pockets ∷ each_bytes saved_pocket_bytes b.pockets
+
+abbrev pub bagged_short : Bagged → Type 0
+bagged_short b = length b.pockets ≤ 20
+
+abbrev pub bagged_fits : Bagged → Type 0
+bagged_fits b = (b.who < 2 ^ 16) × (length b.pockets ≤ 20) × all_of saved_pocket_fits b.pockets
+
+abbrev pub house_bytes : House → List ℕ
+house_bytes h =
+  little_endian 8 h.lot_x ++ little_endian 8 h.lot_y ++ little_endian 2 h.area_x ++ little_endian 2 h.area_y ++ little_endian 4 h.round
+    ++ little_endian 8 h.touched ++ little_endian 2 (length h.marks) ++ each_bytes saved_mark_bytes h.marks
+
+abbrev pub house_short : House → Type 0
+house_short h = length h.marks ≤ 1024
+
+abbrev pub house_fits : House → Type 0
+house_fits h =
+  (h.lot_x < 2 ^ 64) × (h.lot_y < 2 ^ 64) × (h.area_x < 2 ^ 16) × (h.area_y < 2 ^ 16) × (h.round < 2 ^ 32) × (h.touched < 2 ^ 64)
+    × (length h.marks ≤ 1024) × all_of saved_mark_fits h.marks
+
+abbrev pub kept_bytes : Kept → List ℕ
+kept_bytes k =
+  body_bytes k.save ++ text_bytes k.secret ++ little_endian 4 k.rules
+    ++ little_endian 2 (length k.bags) ++ each_bytes bagged_bytes k.bags
+    ++ little_endian 2 (length k.houses) ++ each_bytes house_bytes k.houses
+
+abbrev pub all_bytes : Kept → List ℕ
+all_bytes k = framed_as 2 (kept_bytes k)
+
+abbrev pub kept_short : Kept → Type 0
+kept_short k =
+  save_short k.save × (length k.secret ≤ 32) × (length k.bags ≤ 65535) × (length k.houses ≤ 65535)
+    × all_of bagged_short k.bags × all_of house_short k.houses
+
+abbrev pub kept_fits : Kept → Type 0
+kept_fits k =
+  save_fits k.save × (length k.secret ≤ 32) × (k.rules < 2 ^ 32) × (length k.bags ≤ 65535) × (length k.houses ≤ 65535)
+    × all_of bagged_fits k.bags × all_of house_fits k.houses
+
+-- A file of format 1 says what was saved then, and there were no secret, bags or houses.
+abbrev pub OfFirst : List ℕ → Kept → Type 0
+OfFirst bytes k = (bytes ≡ file_bytes k.save) × (k.secret ≡ []) × (k.rules ≡ 0) × (k.bags ≡ []) × (k.houses ≡ [])
