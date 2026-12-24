@@ -12,6 +12,7 @@
 //
 // The towns are looked at a second time with the public buildings on (Seed::civic). One whose walls are of no record's height (a shop, a
 // diner: worldgen::civic::LOT_KINDS and on) is two stand-ins there, a flat one from its floor and on it one that ends at the real top.
+// Last, a farm of the island with its roads, for its barn.
 // A petrol station's two are of its kiosk and canopy together: from the kiosk's back to the canopy's front, as wide and as high as the
 // canopy, all of it from the two boxes the chunk has for them. A block of flats (worldlib::flats) is two, as its four storeys are of no
 // record's height, in its own colour.
@@ -20,7 +21,7 @@
 // aircraft (wings of 9 m), the windsock's pole and the hangar.
 
 use worldgen::airfield::{HALF_LEN, HALF_WID};
-use worldgen::civic::{FLATS, FUEL};
+use worldgen::civic::{BARN, FLATS, FUEL};
 use worldgen::colour::Look;
 use worldgen::roads::{floor_div, region_of, town_at, OMT};
 use worldgen::terrain::{Ctx, HOME_STOREY};
@@ -337,14 +338,29 @@ fn main() {
         .expect("no airfield at 1595953,-212432");
     let places = [("town", found[0].0), ("lake town", found[1].0), ("hamlet", found[2].0), ("airfield", hangar)];
 
-    for (civic, organic) in [(false, false), (false, true), (true, false), (true, true)] {
+    for (civic, organic, farm) in [(false, false, false), (false, true, false), (true, false, false), (true, true, false), (true, true, true)] {
+        if farm {
+            world = World::new(name);
+            world.set_relief(true);
+            world.set_island(worldgen::island::DEFAULT_RADIUS);
+            world.set_roads(true);
+        }
         world.seed.civic = civic;
-        world.set_organic(organic);
+        if !farm {
+            world.set_organic(organic);
+        }
         let seed = world.seed;
         // (the hamlet and the airfield have no public buildings; the town the game starts in has a diner as well as shops. Its pads are at
         // height 0, and no record's floor goes below that: every house there, of any kind, is 10 out at the floor and most at the eaves)
         let mut list = if civic { vec![places[0], places[1], ("start", (0.0, 0.0))] } else { places.to_vec() };
-        if civic {
+        if farm {
+            world.cache.ready_isle(&seed);
+            list.clear();
+            match world.cache.laid(&seed).and_then(|net| net.lots.iter().find(|l| l.civic == BARN)) {
+                Some(l) => list.push(("farm", (l.x, l.y))),
+                None => println!("FAIL no barn on the island"),
+            }
+        } else if civic {
             // and round the nearest petrol station to the start
             match station_near(&mut world, FUEL) {
                 Some(at) => list.push(("station", at)),
@@ -357,6 +373,7 @@ fn main() {
         }
         let mut stations_seen = 0;
         let mut blocks_seen = 0;
+        let mut barns_seen = 0;
         for place in list.iter() {
             let at = place.1;
             baker.bake_now(&world.pal, &seed, at.0, at.1);
@@ -401,7 +418,7 @@ fn main() {
                             for s in specs.iter() {
                                 let (sx, sy) = house_centre(s);
                                 if (sx - o.x).abs() < 1.0 && (sy - o.y).abs() < 1.0 {
-                                    wall = rgb(if worldlib::premises::is(s.civic) { worldlib::premises::wall_colour(&world.pal, s) } else if worldlib::flats::is(s.civic) { worldlib::flats::wall_colour(&world.pal, s) } else { world.pal.walls[s.wi] });
+                                    wall = rgb(if worldlib::premises::is(s.civic) { worldlib::premises::wall_colour(&world.pal, s) } else if worldlib::flats::is(s.civic) { worldlib::flats::wall_colour(&world.pal, s) } else if worldlib::barn::is(s.civic) { worldlib::barn::wall_colour(&world.pal, s) } else { world.pal.walls[s.wi] });
                                     roof = roofs[s.ri];
                                 }
                             }
@@ -465,7 +482,7 @@ fn main() {
                 }
             }
             let mut used = vec![false; stand.len()];
-            let (mut two, mut flat, mut eaves) = ([0u32; 4], 0.0f64, 0.0f64); // shops, diners, stations and blocks of flats
+            let (mut two, mut flat, mut eaves) = ([0u32; 5], 0.0f64, 0.0f64); // shops, diners, stations, blocks of flats and barns
             for r in real.iter() {
                 let mut best = stand.len();
                 let mut bd = 100.0;
@@ -484,7 +501,7 @@ fn main() {
                 let mut u = stand[best];
                 // a building of no record's height: the one above the flat one, which ends at its real top
                 if r.kind >= worldgen::civic::LOT_KINDS {
-                    two[if r.kind == worldgen::civic::DINER { 1 } else if r.kind == FUEL { 2 } else if r.kind == FLATS { 3 } else { 0 }] += 1;
+                    two[if r.kind == worldgen::civic::DINER { 1 } else if r.kind == FUEL { 2 } else if r.kind == FLATS { 3 } else if r.kind == BARN { 4 } else { 0 }] += 1;
                     let mut upper = stand.len();
                     for k in 0..stand.len() {
                         if !used[k] && (stand[k].x - u.x).abs() < 1.0 && (stand[k].y - u.y).abs() < 1.0 && stand[k].floor > u.floor && stand[k].floor < u.top {
@@ -566,7 +583,8 @@ fn main() {
                 w.covered
             );
             if civic {
-                println!("  {} shops, {} diners, {} petrol stations and {} blocks of flats of them two stand-ins, their eaves within {:.0}, the lower one's roof {:.0} high", two[0], two[1], two[2], two[3], eaves, flat);
+                println!("  {} shops, {} diners, {} petrol stations, {} blocks of flats and {} barns of them two stand-ins, their eaves within {:.0}, the lower one's roof {:.0} high", two[0], two[1], two[2], two[3], two[4], eaves, flat);
+                barns_seen += two[4];
                 stations_seen += stations;
                 blocks_seen += two[3];
                 if stations != two[2] {
@@ -574,14 +592,18 @@ fn main() {
                 }
             }
         }
-        if civic && blocks_seen == 0 {
+        if farm && barns_seen == 0 {
+            println!("FAIL no barn was compared");
+        }
+        if civic && !farm && blocks_seen == 0 {
             println!("FAIL no block of flats was compared");
         }
-        if civic && stations_seen == 0 {
+        if civic && !farm && stations_seen == 0 {
             println!("FAIL no petrol station was compared");
         }
     }
-    world.seed.civic = false;
+    world = World::new(name);
+    world.set_relief(true);
     world.set_organic(true);
     survey(&mut world);
 }

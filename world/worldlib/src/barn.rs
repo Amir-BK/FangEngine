@@ -252,7 +252,8 @@ pub(crate) fn exterior(b: &mut Batch, fr: &Frame, pal: &Pal, s: &HouseSpec, near
     let a = s.shift;
     rail(b, fr, pal, s);
     b.mat = MAT_WOOD;
-    fr.cuboid(b, a - 30.0, a + 30.0, f - 0.5, f + 1.6, top + 14.0, top + 70.0, pal.door);
+    // (a shade off the doors' colour, by which the checks know a door)
+    fr.cuboid(b, a - 30.0, a + 30.0, f - 0.5, f + 1.6, top + 14.0, top + 70.0, pal.door.scaled(0.9));
     if near {
         b.mat = MAT_PLAIN;
         for q in [[-34.0, -30.0, 14.0, 74.0], [30.0, 34.0, 14.0, 74.0], [-30.0, 30.0, 70.0, 74.0], [-30.0, 30.0, 10.0, 14.0], [-2.0, 2.0, 14.0, 70.0]] {
