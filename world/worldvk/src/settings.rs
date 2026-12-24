@@ -667,6 +667,7 @@ impl Settings {
             ao: Some(self.ao),
             bloom: Some(self.bloom),
             grade: Some(self.grade),
+            reserve_blocks: None,
         }
     }
 

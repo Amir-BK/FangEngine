@@ -671,9 +671,11 @@ impl Ctx {
         // relief nodes of the chunk and its far border
         for j in 0..11 {
             for i in 0..11 {
-                let v = c.relief_node(cx * 10 + (i as i32), cy * 10 + (j as i32));
+                let gi = cx * 10 + (i as i32);
+                let gj = cy * 10 + (j as i32);
+                let rr = c.road_reach((gi as f64) * NODE, (gj as f64) * NODE);
+                let v = c.relief_node_with_reach(gi, gj, rr);
                 c.nodes[j * 11 + i] = v;
-                let rr = c.road_reach(((cx * 10 + (i as i32)) as f64) * NODE, ((cy * 10 + (j as i32)) as f64) * NODE);
                 if !c.fresh.none {
                     c.nodes[j * 11 + i] = c.fresh.dig(seed, i, j, v, rr);
                 }
@@ -821,10 +823,14 @@ impl Ctx {
 
     // reliefNode(seed, i, j): altitude + capped hills - ditch at the 100-unit node (i, j).
     pub fn relief_node(&self, i: i32, j: i32) -> f64 {
+        let reach = self.road_reach((i as f64) * NODE, (j as f64) * NODE);
+        self.relief_node_with_reach(i, j, reach)
+    }
+
+    fn relief_node_with_reach(&self, i: i32, j: i32, reach: f64) -> f64 {
         let x = (i as f64) * NODE;
         let y = (j as f64) * NODE;
         let sh = self.seed.sh;
-        let reach = self.road_reach(x, y);
         let road_d = if reach >= 1.0e11 { 1.0e12 } else { (reach - 120.0).max(0.0) - FLAT_ROAD };
         let mut d = REACH.min(road_d);
         for k in 0..self.npads {
