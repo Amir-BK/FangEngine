@@ -38,12 +38,13 @@ online() {
   local name=$1 dir=$2
   shift 2
   # (FANG_HOME: somebody may have a server running on this machine, which the list would find)
-  env FANG_HOME= FANG_VK_HEADLESS=1 FANG_MENU_LOG=1 FANG_ONLINE_LOG=2 FANG_SETTINGS="$dir/settings.txt" FANG_VK_SCRIPT="$S]" FANG_MENU_TYPE="$T" "$@" \
+  # (without what is only to be looked at: it is drawn by the CPU here. Not FANG_PLAIN: that is another island than the server's)
+  env FANG_HOME= FANG_VK_FAR=0 FANG_VK_LOOK=0 FANG_VK_CLOUDS=0 FANG_VK_HEADLESS=1 FANG_MENU_LOG=1 FANG_ONLINE_LOG=2 FANG_SETTINGS="$dir/settings.txt" FANG_VK_SCRIPT="$S]" FANG_MENU_TYPE="$T" "$@" \
     timeout ${LIMIT:-180} "$BIN" --launcher > "$D/$name.log" 2>&1
 }
 online_dir() {
   mkdir -p "$1"
-  printf 'mode=online\nresolution=320x200\nfar=0\n' > "$1/settings.txt"
+  printf 'mode=online\nresolution=320x200\n' > "$1/settings.txt"
 }
 # rows of the launcher: 0 Mode, 1 Your Name, 2 Resolution, 3 Display, 4 Volume, 5 Choose a server, 6 Quit
 # rows of the page of servers: the servers, Password, Join, Add a Server, Back
@@ -96,18 +97,18 @@ homes=$!
 
 # Case 5e: without a server, a game that goes straight online runs and tries again
 O5e="$D/away"; online_dir "$O5e"
-env FANG_VK_HEADLESS=1 FANG_ONLINE=1 FANG_ONLINE_LOG=1 FANG_SERVER=ws://127.0.0.1:1/ FANG_SETTINGS="$O5e/settings.txt" FANG_VK_FRAMES=60 \
+env FANG_VK_FAR=0 FANG_VK_LOOK=0 FANG_VK_CLOUDS=0 FANG_VK_HEADLESS=1 FANG_ONLINE=1 FANG_ONLINE_LOG=1 FANG_SERVER=ws://127.0.0.1:1/ FANG_SETTINGS="$O5e/settings.txt" FANG_VK_FRAMES=60 \
   timeout 180 "$BIN" --window > "$D/case5e.log" 2>&1
 
 # Case 1: Launcher UI navigation, change mode/resolution/volume, toggle VSync in Graphics tab, launch game
-# Play tab rows: 0 Mode, 1 Resolution, 2 Display, 3 Volume, 4 Look, 5 TimePreset, 6 Launch, 7 Quit
+# Play tab rows: 0 Mode, 1 Resolution, 2 Display, 3 Volume, 4 TimePreset, 5 Launch, 6 Quit
 # Mode starts Survival -> 3x RIGHT -> Sandbox
 # Resolution starts 1280x720 -> 1x RIGHT -> 1600x900
 # Volume starts 80 -> 2x LEFT -> 70
 # TAB -> Graphics tab: 0 Res, 1 Display, 2 VSync -> 2x DOWN, 1x RIGHT -> VSync OFF
-# TAB -> Audio tab, TAB -> Play tab, 6x DOWN -> Launch, ENTER
-SCRIPT1="[[2,0],[1,$RIGHT],[1,0],[1,$RIGHT],[1,0],[1,$RIGHT],[1,0],[1,$DOWN],[1,0],[1,$RIGHT],[1,0],[1,$DOWN],[1,0],[1,$DOWN],[1,0],[1,$LEFT],[1,0],[1,$LEFT],[1,0],[1,$TAB],[1,0],[1,$DOWN],[1,0],[1,$DOWN],[1,0],[1,$RIGHT],[1,0],[1,$TAB],[1,0],[1,$TAB],[1,0],[1,$DOWN],[1,0],[1,$DOWN],[1,0],[1,$DOWN],[1,0],[1,$DOWN],[1,0],[1,$DOWN],[1,0],[1,$DOWN],[1,0],[1,$ENTER],[2,0]]"
-FANG_VK_HEADLESS=1 FANG_MENU_LOG=1 FANG_SETTINGS="$SET" FANG_VK_SCRIPT="$SCRIPT1" FANG_VK_FRAMES=60 FANG_VK_CAPTURE="$D/launcher.ppm" \
+# TAB -> Audio tab, TAB -> Play tab, 5x DOWN -> Launch, ENTER
+SCRIPT1="[[2,0],[1,$RIGHT],[1,0],[1,$RIGHT],[1,0],[1,$RIGHT],[1,0],[1,$DOWN],[1,0],[1,$RIGHT],[1,0],[1,$DOWN],[1,0],[1,$DOWN],[1,0],[1,$LEFT],[1,0],[1,$LEFT],[1,0],[1,$TAB],[1,0],[1,$DOWN],[1,0],[1,$DOWN],[1,0],[1,$RIGHT],[1,0],[1,$TAB],[1,0],[1,$TAB],[1,0],[1,$DOWN],[1,0],[1,$DOWN],[1,0],[1,$DOWN],[1,0],[1,$DOWN],[1,0],[1,$DOWN],[1,0],[1,$ENTER],[2,0]]"
+FANG_PLAIN=1 FANG_VK_HEADLESS=1 FANG_MENU_LOG=1 FANG_SETTINGS="$SET" FANG_VK_SCRIPT="$SCRIPT1" FANG_VK_FRAMES=60 FANG_VK_CAPTURE="$D/launcher.ppm" \
   timeout 180 "$BIN" --launcher > "$D/case1.log" 2>&1
 c1=$?
 if [ $c1 -eq 0 ] && grep -q "worldvk: menu: launched" "$D/case1.log"; then
@@ -131,7 +132,7 @@ fi
 # Case 2: Pause menu in --window with FANG_VK_MENU=1 loads saved settings, ESC opens menu (does not quit), adjusts volume & saves
 # Pause Menu tab rows: 0 Resume, 1 Res, 2 Display, 3 VSync, 4 Volume, 5 Sensitivity, 6 ViewDist, 7 ToLauncher, 8 Quit
 SCRIPT2="[[3,0],[1,$ESC],[2,0],[1,$DOWN],[1,0],[1,$DOWN],[1,0],[1,$DOWN],[1,0],[1,$DOWN],[1,0],[1,$LEFT],[1,0],[1,$TAB],[1,0],[1,$TAB],[1,0],[1,$DOWN],[1,0],[1,$DOWN],[1,0],[1,$DOWN],[1,0],[1,$DOWN],[1,0],[1,$DOWN],[1,0],[1,$ENTER],[2,0],[1,$ESC],[4,0]]"
-FANG_VK_HEADLESS=1 FANG_VK_MENU=1 FANG_MENU_LOG=1 FANG_SETTINGS="$SET" FANG_VK_SCRIPT="$SCRIPT2" FANG_VK_FRAMES=60 FANG_VK_CAPTURE="$D/pause.ppm" \
+FANG_PLAIN=1 FANG_VK_HEADLESS=1 FANG_VK_MENU=1 FANG_MENU_LOG=1 FANG_SETTINGS="$SET" FANG_VK_SCRIPT="$SCRIPT2" FANG_VK_FRAMES=60 FANG_VK_CAPTURE="$D/pause.ppm" \
   timeout 180 "$BIN" --window > "$D/case2.log" 2>&1
 c2=$?
 if [ $c2 -eq 0 ] && grep -q "session open .* vol=70 " "$D/case2.log" && grep -q "open (esc)" "$D/case2.log" && grep -q "resume (esc)" "$D/case2.log" && grep -q "saved " "$D/case2.log"; then
@@ -148,7 +149,7 @@ else
 fi
 
 # Case 3: Env override precedence over saved settings file
-FANG_VK_HEADLESS=1 FANG_VK_MENU=1 FANG_MENU_LOG=1 FANG_SETTINGS="$SET" FANG_VK_VSYNC=1 FANG_SOUND_VOLUME=0.5 FANG_VK_FRAMES=5 \
+FANG_PLAIN=1 FANG_VK_HEADLESS=1 FANG_VK_MENU=1 FANG_MENU_LOG=1 FANG_SETTINGS="$SET" FANG_VK_VSYNC=1 FANG_SOUND_VOLUME=0.5 FANG_VK_FRAMES=5 \
   timeout 180 "$BIN" --window > "$D/case3.log" 2>&1
 c3=$?
 if [ $c3 -eq 0 ] && grep -q "session open .* vsync=1 .* vol=50 " "$D/case3.log"; then
@@ -175,7 +176,7 @@ write_settings() {
   local f=$1 kv
   shift
   printf '%s\n' '# FangEngine settings' mode=survival resolution=1280x720 fullscreen=0 vsync=1 msaa=4 sound=1 volume=80 sensitivity=100 \
-    view_distance=24 look=1 clouds=1 ao=1 bloom=1 grade=1 far_terrain=1 dash=1 debug_hud=0 time_preset=0 \
+    view_distance=24 clouds=1 ao=1 bloom=1 grade=1 dash=1 debug_hud=0 time_preset=0 \
     outfit_top=0 outfit_color=0 outfit_pants=0 outfit_pack=1 outfit_hat=0 outfit_hair=0 outfit_hair_color=0 outfit_skin=0 > "$f"
   for kv in "$@"; do sed -i "s/^${kv%%=*}=.*/$kv/" "$f"; done
 }
@@ -187,6 +188,7 @@ run() {
   local name=$1 script=$2
   shift 2
   local envs=()
+  case " $* " in *" --window "*) envs=(FANG_PLAIN=1) ;; esac   # (quick: it is drawn by the CPU here)
   while [ "$1" != "--" ]; do envs+=("$1"); shift; done
   env FANG_VK_HEADLESS=1 FANG_VK_MENU=1 FANG_MENU_LOG=1 FANG_SETTINGS="$D/$name.txt" FANG_VK_SCRIPT="$script" FANG_VK_FRAMES=60 "${envs[@]}" \
     timeout 180 "$BIN" "$2" > "$D/$name.log" 2>&1
@@ -215,7 +217,7 @@ logged() {
 write_settings "$D/keep.txt" $OWN
 write_settings "$D/keep.want" $OWN volume=75
 run keep "$(keys $ESC $VOL $LEFT $AUDIO $SAVE)" -- --window
-check keep "window save: keeps mode, sound, look, clouds, view, far, time and outfit; writes the changed volume"
+check keep "window save: keeps mode, sound, clouds, view, time and outfit; writes the changed volume"
 write_settings "$D/clamp.txt" $OWN
 write_settings "$D/clamp.want" $OWN
 run clamp "$(keys $ESC $AUDIO $SAVE)" FANG_VK_MAXVIEW=6 -- --window
@@ -260,25 +262,25 @@ check back "change back and save: the final value is written"
 TO_LAUNCHER="$ESC $DOWN $DOWN $DOWN $DOWN $DOWN $DOWN $DOWN $ENTER"
 write_settings "$D/return.txt" $OWN
 run return "$(keys $TO_LAUNCHER)" -- --window
-logged return "launcher open mode=flight .* sound=1 .* view=12 look=1 clouds=1 .* far=1 " "window to launcher: shows the launcher's saved settings"
+logged return "launcher open mode=flight .* sound=1 .* view=12 .* clouds=1 " "window to launcher: shows the launcher's saved settings"
 run returnmem "$(keys $TO_LAUNCHER)" FANG_SETTINGS=none -- --window
 logged returnmem "launcher open mode=sandbox .* sound=0 " "window to launcher with saving off: keeps the values in memory"
 
-# Case 11: FANG_CARS, FANG_HOUSES and FANG_RELIEF also win in a session started from the launcher. Play tab row 6 is Launch.
-LAUNCH="$DOWN $DOWN $DOWN $DOWN $DOWN $DOWN $ENTER"
+# Case 11: every mode has the whole game, and FANG_CARS, FANG_HOUSES and FANG_RELIEF=0 win in a session started from the launcher. Play tab row 5 is Launch.
+LAUNCH="$DOWN $DOWN $DOWN $DOWN $DOWN $ENTER"
 write_settings "$D/mode.txt" mode=sandbox
 run mode "$(keys $LAUNCH)" -- --launcher
-logged mode "session open .* cars=1 houses=1 relief=1" "launcher session, variables unset: the mode decides (sandbox: all on)"
+logged mode "session open .* cars=1 houses=1 relief=1" "launcher session, variables unset: all on"
 write_settings "$D/off.txt" mode=sandbox
 run off "$(keys $LAUNCH)" FANG_CARS=0 FANG_HOUSES=0 FANG_RELIEF=0 -- --launcher
 logged off "session open .* cars=0 houses=0 relief=0" "launcher session: FANG_CARS, FANG_HOUSES, FANG_RELIEF=0 turn them off"
 write_settings "$D/on.txt" mode=flight
-run on "$(keys $LAUNCH)" FANG_CARS=1 FANG_HOUSES=1 -- --launcher
-logged on "session open .* cars=1 houses=1 " "launcher session: FANG_CARS, FANG_HOUSES=1 turn them on in flight"
+run on "$(keys $LAUNCH)" -- --launcher
+logged on "session open .* look=1 .* far=1 .* cars=1 houses=1 relief=1" "launcher session: flight has all of it too"
 
 # Case 12: from a session back to the launcher (row 7 of the pause menu), and out of it with ESC: the script starts again on each screen
 SCRIPT4="[[3,0],[1,$ESC],[2,0],[1,$DOWN],[1,0],[1,$DOWN],[1,0],[1,$DOWN],[1,0],[1,$DOWN],[1,0],[1,$DOWN],[1,0],[1,$DOWN],[1,0],[1,$DOWN],[1,0],[1,$ENTER],[2,0]]"
-FANG_VK_HEADLESS=1 FANG_VK_MENU=1 FANG_MENU_LOG=1 FANG_SETTINGS="$SET" FANG_VK_SCRIPT="$SCRIPT4" FANG_VK_FRAMES=60 \
+FANG_PLAIN=1 FANG_VK_HEADLESS=1 FANG_VK_MENU=1 FANG_MENU_LOG=1 FANG_SETTINGS="$SET" FANG_VK_SCRIPT="$SCRIPT4" FANG_VK_FRAMES=60 \
   timeout 180 "$BIN" --window > "$D/case4.log" 2>&1
 c4=$?
 if [ $c4 -eq 0 ] && grep -q "return to launcher" "$D/case4.log" && grep -q "launcher open" "$D/case4.log" && grep -q "quit (esc)" "$D/case4.log"; then

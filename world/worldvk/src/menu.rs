@@ -41,12 +41,10 @@ enum RowId {
     Volume,
     Sensitivity,
     ViewDistance,
-    Look,
     Clouds,
     Ao,
     Bloom,
     Grade,
-    FarTerrain,
     TimePreset,
     Dash,
     DebugHud,
@@ -111,12 +109,11 @@ const TEXT_DIM: Color = Color { r: 118, g: 132, b: 150 };
 const TEXT_ACCENT: Color = Color { r: 130, g: 196, b: 255 };
 const TEXT_GOOD: Color = Color { r: 122, g: 222, b: 148 };
 
-const LAUNCHER_PLAY: [RowId; 8] = [
+const LAUNCHER_PLAY: [RowId; 7] = [
     RowId::Mode,
     RowId::Resolution,
     RowId::Fullscreen,
     RowId::Volume,
-    RowId::Look,
     RowId::TimePreset,
     RowId::BtnLaunch,
     RowId::BtnQuit,
@@ -133,18 +130,16 @@ const LAUNCHER_ONLINE: [RowId; 7] = [
     RowId::BtnQuit,
 ];
 
-const LAUNCHER_GFX: [RowId; 11] = [
+const LAUNCHER_GFX: [RowId; 9] = [
     RowId::Resolution,
     RowId::Fullscreen,
     RowId::VSync,
     RowId::Msaa,
     RowId::ViewDistance,
-    RowId::Look,
     RowId::Clouds,
     RowId::Ao,
     RowId::Bloom,
     RowId::Grade,
-    RowId::FarTerrain,
 ];
 
 const LAUNCHER_AUDIO: [RowId; 8] = [
@@ -170,7 +165,7 @@ const PAUSE_MAIN: [RowId; 9] = [
     RowId::BtnQuit,
 ];
 
-const PAUSE_GFX: [RowId; 10] = [
+const PAUSE_GFX: [RowId; 9] = [
     RowId::Resolution,
     RowId::Fullscreen,
     RowId::VSync,
@@ -179,7 +174,6 @@ const PAUSE_GFX: [RowId; 10] = [
     RowId::Bloom,
     RowId::Grade,
     RowId::Msaa,
-    RowId::Look,
     RowId::Clouds,
 ];
 
@@ -696,12 +690,10 @@ impl Menu {
             RowId::Volume => "Master Volume",
             RowId::Sensitivity => "Mouse Sensitivity",
             RowId::ViewDistance => "View Distance",
-            RowId::Look => if pause { "Richer Look (Restart)" } else { "Richer Look" },
             RowId::Clouds => if pause { "Clouds (Restart)" } else { "Volumetric Clouds" },
             RowId::Ao => "Ambient Occlusion",
             RowId::Bloom => "Bloom",
             RowId::Grade => "Color Grade",
-            RowId::FarTerrain => "Far Terrain",
             RowId::TimePreset => "Start Time",
             RowId::Dash => "HUD Instruments",
             RowId::DebugHud => "Debug Overlay",
@@ -744,12 +736,10 @@ impl Menu {
             RowId::Volume => format!("{}%", s.volume),
             RowId::Sensitivity => format!("{}%", s.sensitivity),
             RowId::ViewDistance => format!("{} ch", s.view_distance),
-            RowId::Look => on_off(s.look),
             RowId::Clouds => on_off(s.clouds),
             RowId::Ao => on_off(s.ao),
             RowId::Bloom => on_off(s.bloom),
             RowId::Grade => on_off(s.grade),
-            RowId::FarTerrain => on_off(s.far_terrain),
             RowId::TimePreset => s.time_preset_label().to_string(),
             RowId::Dash => on_off(s.dash),
             RowId::DebugHud => on_off(s.debug_hud),
@@ -858,12 +848,6 @@ impl Menu {
             RowId::Volume => s.volume = (s.volume + dir * 5).max(0).min(100),
             RowId::Sensitivity => s.sensitivity = (s.sensitivity + dir * 5).max(25).min(250),
             RowId::ViewDistance => s.view_distance = (s.view_distance + dir * 2).max(4).min(self.max_view),
-            RowId::Look => {
-                s.look = !s.look;
-                if pause {
-                    self.set_status("Richer Look applies on next launch", true);
-                }
-            }
             RowId::Clouds => {
                 s.clouds = !s.clouds;
                 if pause {
@@ -873,7 +857,6 @@ impl Menu {
             RowId::Ao => s.ao = !s.ao,
             RowId::Bloom => s.bloom = !s.bloom,
             RowId::Grade => s.grade = !s.grade,
-            RowId::FarTerrain => s.far_terrain = !s.far_terrain,
             RowId::TimePreset => {
                 if TIME_PRESETS.len() > 0 {
                     s.step_time_preset(dir);

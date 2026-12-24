@@ -1,4 +1,4 @@
-// farforest - trees beyond the chunks: where the stand-ins of the distant forest stand (worldvk's FANG_VK_TREES=1, drawn as instances of one
+// farforest - trees beyond the chunks: where the stand-ins of the distant forest stand (worldvk's FANG_VK_FAR, drawn as instances of one
 // small shape on top of the far terrain). No drawing and no Vulkan in here, and no clock: a tile's trees are a pure function of the seed, the
 // tile, the thinning band it is built for and the far map it stands on.
 //

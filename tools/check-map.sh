@@ -20,7 +20,7 @@ run() {
   while [ "$(jobs -rp | wc -l)" -ge "${JOBS:-5}" ]; do wait -n; done
   { node bridge/snapshot.mjs --script build/map/$name.json --out build/map/$name.png -- wsl -d rattle -u root -- env \
       VK_ICD_FILENAMES=/opt/mesa-dzn/share/vulkan/icd.d/dzn_icd.x86_64.json LD_LIBRARY_PATH=/usr/lib/wsl/lib \
-      FANG_SURVIVAL=1 FANG_VK_LOOK=1 FANG_VK_SIZE=1280x720 FANG_SURVHUD_LOG=1 FANG_SURVHUD_DEMO=$demo "$@" "$W/build/worldvk-rustc" > build/map/$name.log 2>&1
+      FANG_PLAIN=1 FANG_SURVIVAL=1 FANG_VK_LOOK=1 FANG_VK_SIZE=1280x720 FANG_SURVHUD_LOG=1 FANG_SURVHUD_DEMO=$demo "$@" "$W/build/worldvk-rustc" > build/map/$name.log 2>&1
     # the snapshot tool puts "[game] " before every chunk of the program's stderr, also inside a line: taken out before looking
     sed 's/\[game\] //g' build/map/$name.log | grep -E "survhud:|worldvk: edit:" > build/map/$name.txt; } &
 }
@@ -52,7 +52,7 @@ run walk carry "[[5,0],$m,[90,4],[5,0]]" $NEAR
 # M again, and two M with a click between them, which does not fire
 WIN=build/worldvk.exe
 if [ -f $WIN ]; then
-  { FANG_VK_HEADLESS=1 FANG_VK_SECONDS=20 FANG_VK_FRAMES=300 FANG_SURVIVAL=1 FANG_VK_LOOK=1 FANG_VK_VIEW=3 FANG_VK_SIZE=1280x720 FANG_SURVHUD_LOG=1 FANG_SURVHUD_DEMO=carry FANG_VK_MENU=1 FANG_SETTINGS=build/map/settings.txt \
+  { FANG_VK_HEADLESS=1 FANG_VK_SECONDS=20 FANG_VK_FRAMES=300 FANG_PLAIN=1 FANG_SURVIVAL=1 FANG_VK_LOOK=1 FANG_VK_VIEW=3 FANG_VK_SIZE=1280x720 FANG_SURVHUD_LOG=1 FANG_SURVHUD_DEMO=carry FANG_VK_MENU=1 FANG_SETTINGS=build/map/settings.txt \
       FANG_VK_SCRIPT="[[5,0],$m,[20,0],[2,32768],[20,0],$m,[2,0,0,0,1],[5,0],[1,0,30,0,1],[5,0],$m,[2,0,0,0,1],[5,0],[1,0,0,0,0,-1],[5,0],[1,0,0,0,0,1],[5,0],$m,[20,0]]" \
       timeout 60 ./$WIN --window > build/map/window.log 2>&1; echo "survhud: exit $?" >> build/map/window.log
     tr -d '\r' < build/map/window.log | grep "survhud:" > build/map/window.txt; } &

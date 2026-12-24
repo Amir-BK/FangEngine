@@ -82,7 +82,7 @@ function wslPath(p) {
 async function render(view, settings, extra) {
   const env = {
     VK_ICD_FILENAMES: '/opt/mesa-dzn/share/vulkan/icd.d/dzn_icd.x86_64.json', LD_LIBRARY_PATH: '/usr/lib/wsl/lib',
-    FANG_RELIEF: '1', FANG_VK_FAR: '1', FANG_VK_TREES: '1', ...view[5], ...extra,
+    FANG_PLAIN: '1', FANG_RELIEF: '1', FANG_VK_FAR: '1', ...view[5], ...extra,
     // the measurement's own settings, which FANG_X=value cannot change
     FANG_VK_SIZE: SIZE, FANG_VK_HUD: '0', FANG_VK_FILL: '1', FANG_VK_TREES_RATE: '4000', ...settings, FANG_VK_START: view.slice(0, 5).join(','), FANG_VK_RANGE: String(FRAMES + 1),
   };

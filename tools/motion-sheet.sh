@@ -39,7 +39,7 @@ echo "$script" > "$D/script.json"
 export MSYS_NO_PATHCONV=1
 node bridge/snapshot.mjs --script "$D/script.json" --every "$every" --crop "${CROP:-320,90,640,600}" --out "$D/f.png" -- wsl -d rattle -u root -- env \
   VK_ICD_FILENAMES=/opt/mesa-dzn/share/vulkan/icd.d/dzn_icd.x86_64.json LD_LIBRARY_PATH=/usr/lib/wsl/lib \
-  FANG_SURVIVAL=1 FANG_VK_LOOK=1 FANG_HOUSES=1 "FANG_SEA=${FANG_SEA:-0}" FANG_VK_SIZE=1280x720 "FANG_CMD=$give${CMD:-tp town; time 12:00}" "$bin" > "$D/log.txt" 2>&1 || { tail -5 "$D/log.txt"; exit 1; }
+  FANG_PLAIN=1 FANG_SURVIVAL=1 FANG_VK_LOOK=1 FANG_HOUSES=1 "FANG_SEA=${FANG_SEA:-0}" FANG_VK_SIZE=1280x720 "FANG_CMD=$give${CMD:-tp town; time 12:00}" "$bin" > "$D/log.txt" 2>&1 || { tail -5 "$D/log.txt"; exit 1; }
 python - "$D" "build/motion/$name.png" "$from" "${COLS:-6}" <<'P'
 import os, re, sys
 from PIL import Image, ImageDraw

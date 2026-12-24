@@ -1,5 +1,5 @@
 // farhouses - houses beyond the chunks: where the stand-in houses of the distant town and the airfields' hangars stand (worldvk's
-// FANG_VK_TREES=1, drawn as instances of one small shape, a box with a gable roof, by the same pipeline as the distant trees). No drawing
+// FANG_VK_FAR, drawn as instances of one small shape, a box with a gable roof, by the same pipeline as the distant trees). No drawing
 // and no Vulkan in here, and no clock: a tile's houses are a pure function of the seed, the tile, the towns option and the far map.
 //
 // The tiles are the forest's (8 x 8 chunks, farforest::TILE_GU). A tile holds the houses whose lot is in it, and they are the real ones:

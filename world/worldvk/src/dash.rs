@@ -1,7 +1,7 @@
 // dash - the instruments on the screen with the richer look (FANG_VK_LOOK=1): in the car a speedometer, a rev gauge with the gear, lamps
 // for the handbrake and the head lamps and, once somebody gives them a value, small gauges for fuel and damage; in the plane airspeed,
 // artificial horizon, altimeter, climb, heading, revs, the throttle lever, the flaps, stall warning and brakes. They stand in the bottom
-// corners, clear of the middle of the view, and their size follows the frame's height. FANG_VK_DASH=0: the plain numbers of screen.rs.
+// corners, clear of the middle of the view, and their size follows the frame's height. Without them (the menu): the plain numbers of screen.rs.
 //
 // Drawing only: nothing here is read by the game. Revs and gear are those of the engine that is heard (worldlib's drivetrain.rs).
 
@@ -55,11 +55,7 @@ pub struct Dash {
 
 impl Dash {
     pub fn new() -> Dash {
-        let enabled = match std::env::var("FANG_VK_DASH") {
-            Ok(v) => v.trim() != "0",
-            Err(_) => true,
-        };
-        Dash { enabled: enabled, gauges: Gauges { fuel: None, damage: None }, lamps: 0.0, handbrake: false, gear: 0, rpm: IDLE_RPM }
+        Dash { enabled: true, gauges: Gauges { fuel: None, damage: None }, lamps: 0.0, handbrake: false, gear: 0, rpm: IDLE_RPM }
     }
 
     // Once a frame, after the game's update.

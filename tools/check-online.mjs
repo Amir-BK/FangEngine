@@ -198,7 +198,7 @@ try {
     windowsHide: true,
     env: {
       // (with what tools/play.cmd sets: the island is the server's all the same)
-      ...process.env, FANG_RIVERS: '1', FANG_ROADS: '1', FANG_SEA: '1', FANG_REPORT: '0', FANG_ONLINE: '1', FANG_ONLINE_LOG: '10', FANG_SERVER: SERVER, FANG_SETTINGS: `${OUT}/cid-settings.txt`, FANG_VK_HEADLESS: '1', FANG_VK_SOUND: '0',
+      ...process.env, FANG_REPORT: '0', FANG_ONLINE: '1', FANG_ONLINE_LOG: '10', FANG_SERVER: SERVER, FANG_SETTINGS: `${OUT}/cid-settings.txt`, FANG_VK_HEADLESS: '1', FANG_VK_SOUND: '0',
       FANG_VK_SIZE: '960x540', ...more,
     },
   }));
