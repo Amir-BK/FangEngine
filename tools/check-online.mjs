@@ -1,9 +1,9 @@
 // Plays the multiplayer game as people would, all hidden: the proved server, two browsers and the Windows exe. The first browser joins through the
-// launcher with real key presses (mode, name, the server of the list, its
-// password), the second by its address, and both walk into one house, steered by key and mouse
-// along ways of tools/check-together.sh's path finder; each has to draw the other where that one is. One empties a cupboard there. Then a page loaded again and an exe
-// started again are the same players, and when the server is started again the pages find back to it by themselves, and to where they stood.
-// Usage (Git Bash or PowerShell): node tools/check-online.mjs     about 80 s; writes pictures to build/online/
+// launcher with real key presses (mode, name, the server of the list, its password), the second by its address, and both walk into one house, steered by
+// key and mouse along ways of tools/check-together.sh's path finder; each has to draw the other where that one is. One empties a cupboard there, and drops
+// a thing that the other picks up. Then a page loaded again and an exe started again are the same players, and when the server is started again the pages
+// find back to it by themselves, and to where they stood.
+// Usage (Git Bash or PowerShell): node tools/check-online.mjs     about 90 s; writes pictures to build/online/
 //   first: bash tools/wsl.sh tools/build-server.sh, bash tools/wsl.sh tools/build-web.sh and bash tools/wsl.sh tools/build-vk-win.sh
 import { spawn } from 'node:child_process';
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -68,10 +68,10 @@ async function until(what, most, f) {
 
 // how things stand for a player, from the last line of its log (world/worldvk/src/online.rs)
 function standing(line) {
-  const m = /online: (\w+) who (\d+) at (\S+) facing (\S+) (\w+) corrected (\d+) waiting (\d+) door (\w+) hand (\S+) bag (\S+) others((?: \d+:\S+)*)/.exec(line ?? '');
+  const m = /online: (\w+) who (\d+) at (\S+) facing (\S+) (\w+) corrected (\d+) waiting (\d+) door (\w+) hand (\S+) bag (\S+) others((?: \d+:\S+)*) ground (\d+)/.exec(line ?? '');
   if (!m) return null;
   const others = new Map([...m[11].matchAll(/ (\d+):(\S+)/g)].map((o) => [Number(o[1]), o[2].split(',').map(Number)]));
-  return { stage: m[1], who: Number(m[2]), at: m[3].split(',').map(Number), facing: Number(m[4]), indoors: m[5] === 'indoors', corrected: Number(m[6]), waiting: Number(m[7]), door: m[8], hand: m[9], bag: m[10], others };
+  return { stage: m[1], who: Number(m[2]), at: m[3].split(',').map(Number), facing: Number(m[4]), indoors: m[5] === 'indoors', corrected: Number(m[6]), waiting: Number(m[7]), door: m[8], hand: m[9], bag: m[10], others, ground: Number(m[12]) };
 }
 const last = (lines) => standing(lines.findLast((l) => /worldvk: online: \w+ who /.test(l)));
 
@@ -306,6 +306,45 @@ try {
     const now = last(ann.log).bag;
     check('M shows the map, the bag takes its place, and there M is not for the map', maps.join() === 'true,false,false', maps);
     check('in the window of the bag a stack goes into another pocket', was.startsWith('0:') && now.split(',').includes(was.replace('0:', '9:')) && !now.startsWith('0:'), [x.bag, now]);
+
+    // ---- what one drops (X, on the marked pocket), the other sees lie there and picks up
+    const dropped = now.split(',').find((p) => p.startsWith('9:'))?.slice(2);
+    await tap(ann, 'KeyI');
+    await tap(ann, 'KeyX');
+    await tap(ann, 'KeyI');
+    await until('a thing on the ground', 5, () => pages.every((p) => last(p.log).ground === 1)).catch(() => {});
+    const lies = pages.map((p) => last(p.log));
+    check('one drops a stack, and it lies there for both', lies.every((s) => s.ground === 1) && dropped && !lies[0].bag.includes(`9:${dropped}`) && lies[1].bag === 'empty', lies.map((s) => [s.ground, s.bag]));
+    // (the cupboard is empty, so what can be taken now is what lies there: the second turns about until it has it before it, and steps nearer if it does not)
+    let turns = 0;
+    const from = lies[1];
+    const beside = () => Math.atan2(from.at[0] - lies[0].at[0], from.at[1] - lies[0].at[1]);
+    for (; turns < 24 && !last(bob.log).hand.startsWith('Take_'); turns++) {
+      if (turns === 12) {
+        // nearer: to where the first stands
+        await face(bob, lies[0].at);
+        await sleep(200);
+        await bob.evaluate("fang.input.keyDown('KeyW')");
+        await sleep(350);
+        await bob.evaluate("fang.input.keyUp('KeyW')");
+      } else {
+        const s = last(bob.log), a = beside() + (turns * Math.PI) / 6;
+        await face(bob, [s.at[0] - 100 * Math.sin(a), s.at[1] - 100 * Math.cos(a)]);
+      }
+      await sleep(400);
+    }
+    const ground = await bob.send('Page.captureScreenshot', { format: 'png' });
+    writeFileSync(`${OUT}/ground.png`, Buffer.from(ground.data, 'base64'));
+    await tap(bob, 'KeyE');
+    await until('it to be picked up', 5, () => pages.every((p) => last(p.log).ground === 0)).catch(() => {});
+    const [x2, y2] = pages.map((p) => last(p.log));
+    check('the other picks it up, and it is gone for both', x2.ground === 0 && y2.ground === 0 && y2.bag === `0:${dropped}`, [turns, x2.ground, y2.ground, y2.bag, dropped, hands()]);
+    // the second drops it again, for when the server is started again
+    await tap(bob, 'KeyI');
+    await tap(bob, 'KeyX');
+    await tap(bob, 'KeyI');
+    await until('a thing on the ground', 5, () => pages.every((p) => last(p.log).ground === 1)).catch(() => {});
+    check('and drops it again', last(bob.log).ground === 1 && last(bob.log).bag === 'empty', last(bob.log).bag);
   }
   [a1, b1] = pages.map((p) => last(p.log));
 
@@ -370,6 +409,7 @@ try {
   const back = [[a3, a4], [b3, b4]].map(([p, q]) => Math.hypot(...p.at.map((v, k) => v - q.at[k])) / METRE);
   check('as the same players, where they stood', a3.who === a4.who && b3.who === b4.who && back.every((d) => d < 0.05), back);
   check('with the same in their bags', a3.bag === a4.bag && b3.bag === b4.bag, [a4.bag, a3.bag, b4.bag, b3.bag]);
+  check('and on the ground', a4.ground === 1 && a3.ground === 1 && b3.ground === 1, [a4.ground, a3.ground, b3.ground]);
   check('with the doors as they were', / [1-9]\d* doors and [1-9]\d* houses from /.test(server.text), server.text.split('\n').slice(-3));
   check('and are not corrected without a pause', pages.every((p, i) => unexplained(p.log.slice(marks[i])) === 0), [a3, b3]);
 
