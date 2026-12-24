@@ -21,6 +21,7 @@ use worldgen::civic::{DINER, FLATS, FUEL, SHOP};
 use worldgen::houseplan::{HousePlan, OPEN_FRONT, OPEN_WINDOW};
 use worldlib::character::{wrap_angle, Boom};
 use worldlib::game::{Game, HudText, MOUSE_SENS};
+use worldlib::flats;
 use worldlib::premises;
 use worldlib::housewalk::{self, DOOR_MIN, GROUND_UP, INNER_T, OUTER_T};
 use worldlib::obstacle::KIND_CAR;
@@ -801,6 +802,57 @@ fn pick_premises(out: &mut Vec<Pick>) {
     }
 }
 
+// The balconies of a block of flats hang over somebody's head: one walks, and a zombie stands, under them; a shot does not go through.
+fn check_balconies(rep: &mut Report, p: &Pick) {
+    let mut g = game_for(p);
+    let geo = geo_of(&g, &p.spec);
+    let s = p.spec;
+    let at = |a: f64, f: f64| (s.shift + a, s.front_b + f);
+    let end = s.w * 0.5 - 30.0;
+    let lanes = [[(-end, 18.0), (-80.0, 18.0)], [(80.0, 18.0), (end, 18.0)]];
+    let balconies = flats::balconies(&s);
+    let mut t = Tally::new();
+    let mut script: Vec<(u64, i32)> = Vec::new();
+    let start = at(-end, 90.0);
+    put(&mut g, &geo, start.0, start.1);
+    wait(&mut g, 90, &mut t, &mut script);
+    let mut arrived = true;
+    let mut under = [0u32; 2];
+    for side in 0..2 {
+        let from = lanes[side][0];
+        let to = lanes[side][1];
+        arrived = arrived && walk(&mut g, &geo, &vec![at(from.0, 90.0), at(from.0, from.1)], &mut t, &mut script);
+        for k in 1..21 {
+            let q = k as f64 / 20.0;
+            arrived = arrived && walk(&mut g, &geo, &vec![at(from.0 + (to.0 - from.0) * q, to.1)], &mut t, &mut script);
+            let (a, f) = housewalk::to_local(&s, g.ch.x, g.ch.y);
+            under[side] += (f < s.front_b + 24.0 && balconies.iter().any(|b| b.1 == side && (a - b.2).abs() < 40.0)) as u32;
+        }
+        arrived = arrived && walk(&mut g, &geo, &vec![at(to.0, 90.0)], &mut t, &mut script);
+    }
+    rep.line(arrived && under[0] > 0 && under[1] > 0, &format!("walks along the front wall under the balconies of both sides ({} and {} places under one)", under[0], under[1]));
+    rep.line(t.off_floor == 0 && t.cam_wall == 0 && t.cam_line == 0, &format!("on the ground, the camera in no wall ({} off, {} and {} frames)", t.off_floor, t.cam_wall, t.cam_line));
+    let mut scratch = Vec::new();
+    let point = |a: f64, f: f64, z: f64| {
+        let q = at(a, f);
+        let (x, y) = housewalk::to_world(&s, q.0, q.1);
+        [x, y, z]
+    };
+    let (mut free_under, mut stops, mut beside, mut stands) = (true, true, true, true);
+    for b in balconies.iter() {
+        let a = b.2 - s.shift;
+        let floor = s.level(b.0 as i32) + GROUND_UP;
+        stops = stops && g.world.sight_blocked(point(a, 12.0, floor + 60.0), point(a, 12.0, floor - 30.0), &mut scratch).is_some();
+        beside = beside && g.world.sight_blocked(point(a + 60.0, 12.0, floor + 60.0), point(a + 60.0, 12.0, floor - 30.0), &mut scratch).is_none();
+        if b.0 == 1 {
+            free_under = free_under && g.world.sight_blocked(point(a - 60.0, 12.0, floor - 30.0), point(a + 60.0, 12.0, floor - 30.0), &mut scratch).is_none();
+            let q = point(a, 21.0, s.base);
+            stands = stands && free(&g, q[0], q[1], s.base, 19.0, &mut scratch);
+        }
+    }
+    rep.line(stops && beside && free_under && stands, &format!("each of the {} balconies stops a shot, one beside it or under it passes, and a zombie stands under it (stops {}, beside {}, under {}, stands {})", balconies.len(), stops, beside, free_under, stands));
+}
+
 // The game a house is checked in: every other one in the richer look, whose towns have fences, hedges and lamps.
 fn game_for(p: &Pick) -> Game {
     let mut g = if p.spec.civic != 0 { civic_game(p.organic) } else { new_game(p.organic, true) };
@@ -1425,6 +1477,9 @@ fn run_checks() -> bool {
         if p.spec.civic == FUEL {
             check_forecourt(&mut rep, p);
         }
+        if flats::is(p.spec.civic) {
+            check_balconies(&mut rep, p);
+        }
     }
     let (cars_off, all_off) = car_boxes(false);
     let (cars_on, all_on) = car_boxes(true);
@@ -1676,8 +1731,8 @@ fn check_moves() -> bool {
 
 // The frames in which a chunk with rooms is made, by the storeys of its tallest house: how many, how long they take (the whole update).
 fn print_times(picks: &Vec<Pick>) {
-    let mut ms: Vec<Vec<f64>> = vec![Vec::new(), Vec::new(), Vec::new(), Vec::new()];
-    let mut tris = [0u32; 4];
+    let mut ms: Vec<Vec<f64>> = vec![Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new()]; // (a block of flats has four storeys)
+    let mut tris = [0u32; 5];
     for p in picks.iter() {
         let mut g = game_for(p);
         g.world.set_rich(true);
@@ -1704,7 +1759,7 @@ fn print_times(picks: &Vec<Pick>) {
             }
         }
     }
-    for k in 0..4 {
+    for k in 0..5 {
         ms[k].sort_by(|a, b| a.partial_cmp(b).unwrap());
         let n = ms[k].len();
         if n > 0 {

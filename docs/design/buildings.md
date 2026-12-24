@@ -116,7 +116,9 @@ boxes, for this kind only), `editcheck` (removed by its canopy).
   before it (a nightstand between a bed and a wall).
 - **Supplies.** Half of the flats have been cleared out (`flats::EMPTY_SHARE` 50), with nothing in any room. A block holds 25.2
   things on the average where a house of three storeys holds 15.8 (1.6 times).
-- **Zombies** live in a block as in a house (by the lot, not the storeys), and on any of its storeys.
+- **Zombies** live in a block as in a house (by the lot, not the storeys), and on any of its storeys. An organic lot is drawn by the chunk of its
+  middle, which for a house as deep as a block may be the next one to its lot's; `survive_foes` looks for a block there too. (Houses are left as they
+  were: the residents of one that lies so stay outside.)
 - **Night.** The windows light by flat and by storey; the stair hall on its own.
 - **From afar** a flat record with walls of 328 and on it the real one. No balconies or bay there.
 - **Collision.** Balconies, the roof over the door and the roof hut are `rooftop` boxes: walkers and cars go under, the camera, aircraft and shots do not go through.
@@ -124,10 +126,12 @@ boxes, for this kind only), `editcheck` (removed by its canopy).
   2.6 to 3.5 ms (`walkcheck time`).
 
 Where it differs from the plan above: the flat has no hall of its own: its door opens into the living room. Balconies are scenery and have no
-door. In narrow bedrooms there is no nightstand. The editor's placed houses keep 1 to 3 storeys, and as in the other public
+door. A kitchen corner at the end of the house has no window of its own (it is open to the living room, which has two). In narrow bedrooms there is
+no nightstand. The editor's placed houses keep 1 to 3 storeys, and as in the other public
 buildings its moves inside do not see the inner walls.
 
 Checks: `civiccheck` (found on the first seed in grid and organic towns, 108 lots of many sizes and forms laid out on all four storeys with every room
 reached and nothing that holds things out of reach, supplies against houses'; over four seeds, only towns have blocks, one to three, on lots no other kind
 had), `walkcheck` (in, up all three flights, all 36 rooms, down and out, in grid and organic towns), `survivalcheck` (a hunter climbs to somebody on the top
-storey and comes down from it), `farhousecheck` (two stand-ins, same eaves and colour).
+storey and comes down from it; those who live in twelve blocks are indoors, on a floor, in no wall, on more storeys than one), `farhousecheck` (two
+stand-ins, same eaves and colour). `walkcheck` also walks along a block's front under the balconies, which stop a shot.

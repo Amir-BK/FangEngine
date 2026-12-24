@@ -691,9 +691,30 @@ fn own_houses(world: &World, cx: i32, cy: i32, out: &mut Vec<HouseSpec>) {
     }
 }
 
+// The chunk that has a lot's house: the lot's own. An organic lot is drawn by the chunk of its middle, though, and a block of flats is
+// deep enough for that to be the next one; it is looked for there. (A house's residents stay outside in that case.)
+fn drawn_in(world: &World, lot_x: f64, lot_y: f64) -> Option<usize> {
+    let (cx, cy) = (chunk_of(lot_x), chunk_of(lot_y));
+    let here = |s: &HouseSpec| s.lcx == lot_x && s.lcy == lot_y;
+    let own = world.get(cx, cy);
+    if own.map_or(false, |i| world.slots[i].lots.iter().any(|s| here(s))) {
+        return own;
+    }
+    for dy in -1..2 {
+        for dx in -1..2 {
+            if let Some(i) = world.get(cx + dx, cy + dy) {
+                if world.slots[i].lots.iter().any(|s| crate::flats::is(s.civic) && here(s)) {
+                    return Some(i);
+                }
+            }
+        }
+    }
+    own
+}
+
 // The open house of a lot: its chunk's slot and its number there.
 fn open_house(world: &World, lot_x: f64, lot_y: f64) -> Option<(usize, usize)> {
-    if let Some(i) = world.get(chunk_of(lot_x), chunk_of(lot_y)) {
+    if let Some(i) = drawn_in(world, lot_x, lot_y) {
         let open = &world.slots[i].open;
         for k in 0..open.len() {
             if open[k].spec.lcx == lot_x && open[k].spec.lcy == lot_y {
@@ -1639,7 +1660,7 @@ impl Survival {
                 }
                 None => {
                     // its chunk has its rooms and the house is not among the open ones: it never opens, so this one stays outside
-                    match world.get(chunk_of(z.lot_x), chunk_of(z.lot_y)) {
+                    match drawn_in(world, z.lot_x, z.lot_y) {
                         Some(i) => {
                             if !world.slots[i].inner {
                                 return false;
@@ -1652,7 +1673,7 @@ impl Survival {
             }
         } else if z.inside == INDOORS {
             // put away indoors: wait for the rooms
-            match world.get(chunk_of(z.lot_x), chunk_of(z.lot_y)) {
+            match drawn_in(world, z.lot_x, z.lot_y) {
                 Some(i) => {
                     if !world.slots[i].inner {
                         return false;
