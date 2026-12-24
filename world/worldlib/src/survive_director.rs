@@ -131,7 +131,7 @@ impl Survival {
             Some(c) => c.driving(),
             None => false,
         };
-        if !self.director.on || self.dead {
+        if !self.director.on || !self.mode.hunts || self.dead {
             return;
         }
         self.director.dark = if self.clock.is_night() { self.director.dark + s.dt } else { 0.0 };

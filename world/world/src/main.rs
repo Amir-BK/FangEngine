@@ -108,7 +108,11 @@ fn main() {
     }
     // FANG_SURVIVAL=1: the survival game (worldlib's survive.rs). Last: the player goes on foot where the camera is by now.
     // FANG_TIME=HH:MM and FANG_DAY=minutes set its clock.
+    // FANG_HARDCORE=1: the slow mode (the crate survival's mode.rs).
     if env_on("FANG_SURVIVAL") {
+        if env_on("FANG_HARDCORE") {
+            game.mode = survival::mode::HARDCORE;
+        }
         game.newcomers = true;
         game.enable_survival();
         if let Some(s) = game.survival.as_mut() {
