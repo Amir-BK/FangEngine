@@ -251,6 +251,7 @@ impl Character {
         self.wading = s.state & walker::WADES != 0;
         self.back = s.state & walker::BACK != 0;
         self.sneaking = s.state & walker::SNEAKS != 0;
+        self.climbing = s.state & walker::CLIMBS != 0;
         self.depth = world.water_over(self.x, self.y);
         self.limp = false;
         self.fresh = false;

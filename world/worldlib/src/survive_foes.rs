@@ -23,6 +23,7 @@ use crate::housechange::{self, HouseChange};
 use crate::farforest::{in_town, towns_near};
 use crate::fingerprint::Mix;
 use crate::housewalk::{self, to_local, to_world, Block, Cut, Flight, HouseWalk, WallRun, HEAD};
+use crate::ladders::Hold;
 use crate::obstacle::{Obstacle, KIND_BOX};
 use crate::onslaught::{self, Figure, Onslaught};
 use crate::ragdoll::{self, Bumper, Doll, Kick};
@@ -84,6 +85,17 @@ pub const OUTDOORS: u8 = 0;
 pub const INDOORS_WAITING: u8 = 1; // in a house that has not been opened yet: no place in it so far
 pub const INDOORS: u8 = 2;
 
+// Whether a ladder has taken it somewhere (Zombie::rung).
+pub const GROUNDED: u8 = 0;
+pub const GOES_UP: u8 = 1;
+pub const GOES_DOWN: u8 = 2;
+pub const ALOFT: u8 = 3; // up where one leads
+const CLIMB: f64 = 30.0; // units a second, of one that walks at CLIMB_WALK; the quicker climb quicker
+const CLIMB_WALK: f64 = 98.0;
+const CLIMB_ACROSS: f64 = 60.0; // over the edge
+const CLIMB_APART: f64 = 64.0; // from one's feet to the next one's on a ladder, and to the player's
+const CLIMB_GRAB: f64 = 72.0; // it gets at the legs of a climber over it, and at the head of one under it, from this far
+
 #[derive(Clone, Copy, PartialEq)]
 pub enum Move {
     Free,
@@ -144,6 +156,7 @@ pub struct Zombie {
     pub way_y: f64,
     pub way_t: f64,     // and how long it still keeps it
     pub bash: Bash,     // the door it is beating on
+    pub rung: u8,       // GROUNDED, GOES_UP, GOES_DOWN or ALOFT
     pub anim: Anim,     // how it holds itself (the richer look; drawing only, in no fingerprint)
 }
 
@@ -154,6 +167,10 @@ impl Zombie {
 
     // Its legs in a step of dt seconds: `rate` walk cycles a second, 0 when it does not walk. One that stops finishes the stride it is
     // in, up to where one foot passes the other.
+    pub fn climbs(&self) -> bool {
+        self.rung == GOES_UP || self.rung == GOES_DOWN
+    }
+
     fn legs(&mut self, dt: f32, rate: f32) {
         if rate > 0.0 {
             self.standing = false;
@@ -205,7 +222,7 @@ fn blank(id: u32, kind: FoeKind, x: f64, y: f64, z: f64, yaw: f32, speed: f64, m
         0.0
     };
     let side = if id & 1 == 0 { 1.0 } else { -1.0 };
-    Zombie { id: id, kind: kind, x: x, y: y, z: z, yaw: yaw, hp: foe::def(kind).hp, speed: speed, mind: mind, goal_x: x, goal_y: y, timer: senses::IDLE_MIN, act: Move::Free, act_t: 0.0, bitten: false, recover: 0.0, stagger: 0.0, phase: 0.0, standing: true, pack: pack, down: -1.0, hunt: hunt, face_x: -(sin(yaw) as f64), face_y: -(cos(yaw) as f64), sees: false, look_t: ((id % 12) as f64) / 60.0, ready: 0.0, dir_x: 0.0, dir_y: 0.0, moved: 0.0, stuck: 0.0, side: side, anchor_x: x, anchor_y: y, idle: 0.0, rest: 0.0, knock: 0.0, car_wait: 0.0, rush: -RUSH_REST, burn: 0.0, resident: false, home_x: x, home_y: y, inside: OUTDOORS, lot_x: 0.0, lot_y: 0.0, way_x: x, way_y: y, way_t: 0.0, bash: Bash::none(), anim: Anim::none() }
+    Zombie { id: id, kind: kind, x: x, y: y, z: z, yaw: yaw, hp: foe::def(kind).hp, speed: speed, mind: mind, goal_x: x, goal_y: y, timer: senses::IDLE_MIN, act: Move::Free, act_t: 0.0, bitten: false, recover: 0.0, stagger: 0.0, phase: 0.0, standing: true, pack: pack, down: -1.0, hunt: hunt, face_x: -(sin(yaw) as f64), face_y: -(cos(yaw) as f64), sees: false, look_t: ((id % 12) as f64) / 60.0, ready: 0.0, dir_x: 0.0, dir_y: 0.0, moved: 0.0, stuck: 0.0, side: side, anchor_x: x, anchor_y: y, idle: 0.0, rest: 0.0, knock: 0.0, car_wait: 0.0, rush: -RUSH_REST, burn: 0.0, resident: false, home_x: x, home_y: y, inside: OUTDOORS, lot_x: 0.0, lot_y: 0.0, way_x: x, way_y: y, way_t: 0.0, bash: Bash::none(), rung: GROUNDED, anim: Anim::none() }
 }
 
 #[derive(Clone, Copy)]
@@ -256,6 +273,9 @@ fn mix_zombie(z: &Zombie, m: &mut Mix) {
         m.long(v[i]);
     }
     m.real(z.yaw);
+    if z.rung != GROUNDED {
+        m.int(z.rung as i64);
+    }
 }
 
 pub struct Foes {
@@ -303,6 +323,7 @@ struct Prey {
     sneaking: bool,
     light: f64,
     house: Option<(usize, usize)>, // the open house the player is in (chunk slot, number)
+    perch: Option<(Hold, usize, usize)>, // the ladder the player is on, or that leads to where the player stands, and its house
 }
 
 impl Foes {
@@ -568,9 +589,32 @@ impl Foes {
         z.hunt = 0.0;
         z.stagger = 0.0;
         z.knock = 0.0;
+        if z.climbs() {
+            z.rung = GROUNDED;
+        }
         let at = self.record_at(chunk_of(z.x), chunk_of(z.y));
         self.records[at].waiting.push(z);
     }
+}
+
+// The next point on zombie `z`'s way to its end of a ladder.
+fn ladder_way(graphs: &mut Vec<Graph>, world: &World, z: &Zombie, l: &(Hold, usize, usize, bool)) -> (f64, f64, bool) {
+    let (h, slot, k, up) = l;
+    if !*up {
+        let top = h.at(0.0, -h.over);
+        return (top.0, top.1, true);
+    }
+    let foot = h.at(0.0, 2.0);
+    let r = wall_radius(z.kind);
+    let indoors = house_at(world, foot.0, foot.1, h.foot).is_some(); // (a loft's)
+    if indoors || house_at(world, z.x, z.y, z.z).is_some() {
+        let way = route(graphs, world, [z.x, z.y, z.z], [foot.0, foot.1, h.foot], r, if indoors { Some((*slot, *k)) } else { None });
+        return (way.0, way.1, true);
+    }
+    let house = &world.slots[*slot].open[*k];
+    let next = round_the_house(house, to_local(&house.spec, z.x, z.y), to_local(&house.spec, foot.0, foot.1), r);
+    let w = to_world(&house.spec, next.0, next.1);
+    (w.0, w.1, true)
 }
 
 // The deepest water a foe of a kind goes into: where one swims from, and less for the small, so that their heads stay out.
@@ -1543,7 +1587,7 @@ impl Survival {
             self.foes.noise(p.x, p.y, p.z, p.loud);
             self.foes.step_t = senses::STEP_EVERY;
         }
-        let prey = Prey { x: p.x, y: p.y, z: p.z, alive: !self.dead && !self.unseen(), in_reach: p.in_reach, girth: if p.on_foot { 0.0 } else { VEHICLE_GIRTH }, sneaking: p.sneaking, light: self.seen_by(), house: house_at(world, p.x, p.y, p.z) };
+        let prey = Prey { x: p.x, y: p.y, z: p.z, alive: !self.dead && !self.unseen(), in_reach: p.in_reach, girth: if p.on_foot { 0.0 } else { VEHICLE_GIRTH }, sneaking: p.sneaking, light: self.seen_by(), house: house_at(world, p.x, p.y, p.z), perch: if p.on_foot { world.a_ladder(p.x, p.y, p.z, !p.climbing) } else { None } };
         self.foes_grid();
         for i in 0..self.foes.list.len() {
             if self.foes.list[i].alive() {
@@ -1955,7 +1999,7 @@ impl Survival {
             z.timer = senses::idle_time(self.foes.far_rng.next_f32() as f64);
         }
         let mut gone = 0.0;
-        if z.inside == OUTDOORS && world.has(chunk_of(z.x), chunk_of(z.y)) {
+        if z.inside == OUTDOORS && z.rung == GROUNDED && world.has(chunk_of(z.x), chunk_of(z.y)) {
             let mut brain = Brain { mind: z.mind, goal_x: z.goal_x, goal_y: z.goal_y, timer: z.timer, hunt: 0.0, face_x: z.face_x, face_y: z.face_y };
             let roll1 = self.foes.far_rng.next_f32() as f64;
             let roll2 = self.foes.far_rng.next_f32() as f64;
@@ -2056,7 +2100,7 @@ impl Survival {
         z.car_wait -= dt;
         z.rest -= dt;
         z.way_t -= dt;
-        if d > SIM_FAR && !z.pack && z.mind != Mind::Hunt {
+        if d > SIM_FAR && !z.pack && z.mind != Mind::Hunt && !z.climbs() {
             z.act = Move::Free;
             z.sees = false;
             self.foe_far(s, world, &mut z);
@@ -2077,6 +2121,19 @@ impl Survival {
             z.stagger -= dt;
             self.foes.list[i] = z;
             return;
+        }
+        if z.climbs() {
+            self.foe_climbs(s, world, i, &mut z, prey);
+            self.foes.list[i] = z;
+            return;
+        }
+        if z.rung == ALOFT && world.a_ladder(z.x, z.y, z.z, true).is_none() {
+            if world.ladder_waits(z.x, z.y) {
+                // its roof is not there yet
+                self.foes.list[i] = z;
+                return;
+            }
+            z.rung = GROUNDED;
         }
         let level = (prey.z - z.z).abs() < RISE_LIMIT;
         let bites = prey.alive && prey.in_reach;
@@ -2133,6 +2190,16 @@ impl Survival {
             self.foes.cries.push(Noise { x: z.x, y: z.y, z: z.z, radius: carries });
             self.foes_alert(world, i, z.x, z.y, z.z, prey.x, prey.y, ALERT_NOTICE);
         }
+        // ---- the ladder it makes for, if any
+        let by = self.foe_ladder(world, &z, prey);
+        if let Some((h, _, _, up)) = by {
+            if z.act == Move::Free && self.foe_takes_hold(world, i, &z, &h, up) {
+                z.rung = if up { GOES_UP } else { GOES_DOWN };
+                z.way_t = 0.0;
+                self.foes.list[i] = z;
+                return;
+            }
+        }
         // ---- attack
         let reach = foe::PLAYER_RADIUS + def.radius + prey.girth;
         let mut lunge = 0.0;
@@ -2167,7 +2234,7 @@ impl Survival {
         let mut held = (0.0, 0.0); // the step it does not take because the player is that near (or behind the door it is at)
         if z.act == Move::Free {
             // one that hunts somebody on another floor has not arrived by standing beneath them
-            let storey_off = z.mind == Mind::Hunt && (prey.z - z.z).abs() > RISE_LIMIT && prey.house.is_some();
+            let storey_off = by.is_some() || (z.mind == Mind::Hunt && (prey.z - z.z).abs() > RISE_LIMIT && prey.house.is_some());
             if mx * mx + my * my > 0.0 || storey_off {
                 wading = world.footing(z.x, z.y) < world.water(z.x, z.y) - 2.0 && world.house_surface(z.x, z.y, z.z).is_none();
                 let pace = if wading { WADE } else { 1.0 };
@@ -2189,7 +2256,12 @@ impl Survival {
                     let (mut wx, mut wy) = (z.way_x, z.way_y);
                     let routed;
                     if z.way_t <= 0.0 || flat(z.x, z.y, wx, wy) < 8.0 {
-                        let way = route(&mut self.foes.graphs, world, [z.x, z.y, z.z], [z.goal_x, z.goal_y, tz], wall_radius(z.kind), goal);
+                        let way = match by {
+                            Some(l) => ladder_way(&mut self.foes.graphs, world, &z, &l),
+                            // (on a roof there is nothing to go round)
+                            None if z.rung == ALOFT => (z.goal_x, z.goal_y, true),
+                            None => route(&mut self.foes.graphs, world, [z.x, z.y, z.z], [z.goal_x, z.goal_y, tz], wall_radius(z.kind), goal),
+                        };
                         wx = way.0;
                         wy = way.1;
                         routed = way.2;
@@ -2390,13 +2462,145 @@ impl Survival {
         self.foes.list[i] = z;
     }
 
+    // The ladder zombie `z` makes for, its house, and whether it goes up it: to somebody it is after on a roof or a loft, or down again.
+    fn foe_ladder(&self, world: &World, z: &Zombie, prey: &Prey) -> Option<(Hold, usize, usize, bool)> {
+        let after = z.mind == Mind::Chase || z.mind == Mind::Hunt;
+        if z.kind == foe::BRUTE || !(after || z.mind == Mind::Investigate) {
+            return None;
+        }
+        let off = (prey.z - z.z).abs() > RISE_LIMIT;
+        if z.rung == ALOFT {
+            let (h, slot, k) = world.a_ladder(z.x, z.y, z.z, true)?;
+            let leaves = if after {
+                off || prey.perch.map_or(true, |p| !p.0.is(&h))
+            } else {
+                world.a_ladder(z.goal_x, z.goal_y, z.z, true).map_or(true, |g| !g.0.is(&h))
+            };
+            return if leaves { Some((h, slot, k, false)) } else { None };
+        }
+        if !after || !prey.alive || prey.z - z.z <= RISE_LIMIT {
+            return None;
+        }
+        prey.perch.map(|p| (p.0, p.1, p.2, true))
+    }
+
+    // Is zombie `z` at that end of the ladder, and the ladder free there?
+    fn foe_takes_hold(&self, world: &World, i: usize, z: &Zombie, h: &Hold, up: bool) -> bool {
+        let (side, out) = h.from(z.x, z.y);
+        let there = if up { out < 8.5 && out > -10.0 && (z.z - h.foot).abs() < RISE_LIMIT } else { out < 8.0 - h.over && (z.z - h.deck).abs() < 8.0 };
+        if side.abs() > 11.0 || !there || world.ladder_by(z.x, z.y, z.z).map_or(true, |l| !l.is(h)) {
+            return false;
+        }
+        let me = h.along([z.x, z.y, z.z]);
+        for j in 0..self.foes.list.len() {
+            let o = &self.foes.list[j];
+            if j == i || !o.alive() || !o.climbs() || flat(o.x, o.y, h.x, h.y) > h.over + 16.0 {
+                continue;
+            }
+            // (nobody sets out against one that comes the other way)
+            if (o.rung == GOES_UP) != up || (h.along([o.x, o.y, o.z]) - me).abs() < CLIMB_APART {
+                return false;
+            }
+        }
+        true
+    }
+
+    // The step of one on a ladder. It keeps its distance from the next one on it, turns round when its quarry does, and grabs at a climber
+    // just over or under it.
+    fn foe_climbs(&mut self, s: &Step, world: &World, i: usize, z: &mut Zombie, prey: &Prey) {
+        let dt = s.dt;
+        let h = match world.ladder_by(z.x, z.y, z.z) {
+            Some(h) => h,
+            None => {
+                if !world.ladder_waits(z.x, z.y) {
+                    z.rung = GROUNDED;
+                    z.z = world.stand(z.x, z.y, z.z);
+                }
+                return;
+            }
+        };
+        z.sees = false;
+        z.stuck = 0.0;
+        z.idle = 0.0;
+        z.yaw = turned(z.yaw, h.facing(), TURN * dt as f32);
+        z.legs(dt as f32, 0.0);
+        let mine = prey.perch.map_or(false, |p| p.0.is(&h));
+        let p = [z.x, z.y, z.z];
+        let me = h.along(p);
+        if prey.alive && (z.mind == Mind::Hunt || z.mind == Mind::Chase) {
+            z.goal_x = prey.x;
+            z.goal_y = prey.y;
+            // (over the parapet it is higher than who stands on the roof)
+            z.rung = if mine && (!self.player.climbing || h.along([prey.x, prey.y, prey.z]) >= me) { GOES_UP } else { GOES_DOWN };
+        }
+        let up = z.rung == GOES_UP;
+        // how far there is to the next
+        let mut room = FOREVER;
+        for j in 0..self.foes.list.len() {
+            let o = &self.foes.list[j];
+            if j != i && o.alive() && o.climbs() && flat(o.x, o.y, h.x, h.y) < h.over + 16.0 {
+                let ahead = (h.along([o.x, o.y, o.z]) - me) * if up { 1.0 } else { -1.0 };
+                if ahead > 0.0 || (ahead == 0.0 && j < i) {
+                    room = room.min(ahead - CLIMB_APART);
+                }
+            }
+        }
+        let on_it = self.player.climbing && mine;
+        if on_it && prey.alive {
+            let ahead = (h.along([prey.x, prey.y, prey.z]) - me) * if up { 1.0 } else { -1.0 };
+            if ahead > 0.0 {
+                room = room.min(ahead - CLIMB_APART);
+            }
+        }
+        // ---- a grab
+        let def = foe::def(z.kind);
+        let near = on_it && prey.alive && prey.in_reach && (prey.z - z.z).abs() < CLIMB_GRAB && flat(z.x, z.y, prey.x, prey.y) < 30.0;
+        if z.act == Move::Free {
+            if near && z.ready <= 0.0 {
+                z.act = Move::Windup;
+                z.act_t = 0.0;
+                self.event(EventKind::Attack, z.x, z.y, z.z, z.kind as f64);
+            }
+        } else {
+            z.act_t += dt;
+            if z.act_t >= def.attack.windup + def.attack.hit_delay {
+                z.act = Move::Free;
+                z.ready = def.attack.recover_hit;
+                if near && self.foes.bite_wait <= 0.0 {
+                    self.foes.bite_wait = foe::BITE_GAP;
+                    let bleed = (self.foes.rng.next_f32() as f64) < def.bleed;
+                    self.hurt_player(def.damage, z.x, z.y, z.z, bleed);
+                }
+            }
+        }
+        // ---- the step
+        let pace = if h.crossing(p) { CLIMB_ACROSS } else { CLIMB * (z.speed / CLIMB_WALK).max(0.8).min(1.6) };
+        let go = if z.act == Move::Free { (pace * dt).min(room).max(0.0) } else { 0.0 };
+        let (q, done) = h.step(p, if go <= 0.0 { 0.0 } else if up { 1.0 } else { -1.0 }, go, 60.0 * dt);
+        z.x = q[0];
+        z.y = q[1];
+        z.z = q[2];
+        if done {
+            z.rung = ALOFT;
+            z.z = h.deck;
+        } else if !up && !h.crossing(q) && z.z <= world.stand(z.x, z.y, z.z) {
+            z.rung = GROUNDED;
+            z.z = world.stand(z.x, z.y, z.z);
+        }
+        if !z.climbs() {
+            z.act = Move::Free;
+            z.anchor_x = z.x;
+            z.anchor_y = z.y;
+        }
+    }
+
     // Moves zombie `i` straight away from (from_x, from_y), as far as there is room.
     pub fn push_zombie(&mut self, world: &World, i: usize, from_x: f64, from_y: f64, push: f64) {
         let mut z = self.foes.list[i];
         let dx = z.x - from_x;
         let dy = z.y - from_y;
         let d = (dx * dx + dy * dy).sqrt();
-        if d > 0.001 {
+        if d > 0.001 && !z.climbs() {
             z.x += dx / d * push;
             z.y += dy / d * push;
             world.collide_circle(&mut z.x, &mut z.y, wall_radius(z.kind), z.z, &mut self.scratch);
@@ -2415,6 +2619,9 @@ impl Survival {
         let d = (dx * dx + dy * dy).sqrt().max(0.001);
         self.foes.flings.push(Fling { figure: figure, shown: shown, kick: Kick { dx: dx / d, dy: dy / d, low: 40.0, high: 190.0, up: 20.0, spin: 0.6 } });
         z.act = Move::Free;
+        if z.climbs() {
+            z.rung = GROUNDED;
+        }
         z.knock = foe::DOWN_SECONDS + foe::GET_UP_SECONDS;
         self.foes.list[i] = z;
     }
@@ -2453,6 +2660,9 @@ impl Survival {
         if d > 0.001 {
             z.face_x = -dx / d;
             z.face_y = -dy / d;
+        }
+        // (one on a ladder holds on, until it dies)
+        if d > 0.001 && !z.climbs() {
             z.x += dx / d * push;
             z.y += dy / d * push;
             world.collide_circle(&mut z.x, &mut z.y, wall_radius(z.kind), z.z, &mut self.scratch);
@@ -2602,7 +2812,7 @@ impl Survival {
                 door = (1.0 - (z.bash.next - self.foes.age) / BLOW).max(0.0).min(1.0) as f32;
             }
             let after = z.mind == Mind::Chase || z.mind == Mind::Hunt;
-            let seen = Seen { dt: dt, id: z.id, x: z.x, y: z.y, yaw: z.yaw, run: def.figure == foe::FIGURE_RUNNER, upm: s.crowd.stride_units(z.id, def.figure), after: after, act: act, act_t: z.act_t as f32, windup: def.attack.windup as f32, hit_delay: def.attack.hit_delay as f32, recover: z.recover as f32, door: door, to_x: (p.x - z.x) as f32, to_y: (p.y - z.y) as f32, age: self.foes.age as f32 };
+            let seen = Seen { dt: dt, id: z.id, x: z.x, y: z.y, yaw: z.yaw, run: def.figure == foe::FIGURE_RUNNER, upm: s.crowd.stride_units(z.id, def.figure), after: after, act: act, act_t: z.act_t as f32, windup: def.attack.windup as f32, hit_delay: def.attack.hit_delay as f32, recover: z.recover as f32, door: door, to_x: (p.x - z.x) as f32, to_y: (p.y - z.y) as f32, age: self.foes.age as f32, climb: if z.climbs() { Some(z.z) } else { None } };
             zombie_pose::advance(&mut z.anim, &seen);
             self.foes.list[i] = z;
         }
@@ -2890,6 +3100,12 @@ impl Foes {
         let jog = kind == foe::FIGURE_RUNNER;
         let mut pose = onslaught::walk_pose(jog, z.phase);
         let mut lean = 0.0f32;
+        if z.alive() && z.knock <= 0.0 && z.climbs() {
+            // hand over hand: the arms up, and down a rung
+            let u = (z.z / zombie_pose::CLIMB_CYCLE).fract() as f32;
+            let kind = if u < 0.5 { 2.0 * u } else { 2.0 - 2.0 * u };
+            return Figure { x: z.x, y: z.y, z: z.z, yaw: z.yaw, lean: 0.0, kind: def.figure, variant: (z.id % 4) as u8, pose: onslaught::attack_pose(0.2 + 0.4 * kind), id: z.id, doll: 0, own: 0 };
+        }
         if !z.alive() {
             pose = onslaught::death_pose(z.id);
             lean = onslaught::death_lean((z.down / FALL) as f32);
