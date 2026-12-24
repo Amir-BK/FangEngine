@@ -8,7 +8,8 @@ use worldgen::places::Park;
 
 use crate::landmarks::Patch;
 use crate::shapes::{boulder, link, Local};
-use crate::statuepark::{block, close, face, holds, round_stop, solid, v, BASIN};
+use crate::obstacle::KIND_STAND;
+use crate::statuepark::{block, close, face, holds, round_stop, solid, stop, v, BASIN};
 
 const PAIRS_O: f64 = 565.0; // the pairs' row, beside the pool
 const PAIRS_A: f64 = 3720.0; // the first of them, and then every so far
@@ -78,6 +79,8 @@ fn figure(p: &mut Patch, park: &Park, m: &Man, j: &[[f64; 3]; 11], with: u8) {
     let stone = pal.hex(0xbcb6a6);
     let shade = stone; // (the limbs go through each other: two tones would flicker where their faces nearly agree)
     let (hips, chest, head) = (j[0], j[1], j[2]);
+    // shots and aircraft end at the body (walkers already at the plinth)
+    stop(p, park, KIND_STAND, m.a - 24.0, m.a + 24.0, m.o - 30.0, m.o + 30.0, m.z, m.z + m.high * head[1] / 100.0);
     p.b.mat = MAT_CONCRETE;
     if !p.detail {
         // from afar: legs, a body and a head

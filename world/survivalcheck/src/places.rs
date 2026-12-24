@@ -178,7 +178,8 @@ fn park(c: &mut Check, g: &mut Game, places: &Places, p: &Park) {
 
 // Vertices of the park by chunk, as near chunks draw it and as it is seen from afar.
 fn budget(c: &mut Check, g: &mut Game, places: &Places, p: &Park) {
-    let (mut most, mut all) = (0, 0);
+    let (mut most, mut all, mut others) = (0, 0, 0);
+    let mut largest = (0.0, 0.0);
     let (x, y) = p.at.at(4500.0, 0.0);
     let (mx, my) = ((x / 1000.0).floor() as i32, (y / 1000.0).floor() as i32);
     for cy in my - 7..my + 8 {
@@ -192,7 +193,15 @@ fn budget(c: &mut Check, g: &mut Game, places: &Places, p: &Park) {
             let mut obs = Vec::new();
             let mut lifts = vec![0u8; LIFT_N * LIFT_N];
             landmarks::add(&mut b, &mut obs, &mut lifts, &hn, places, &g.world.pal, cx, cy, true);
-            most = most.max(b.positions.len());
+            let (a, o) = p.at.of((cx as f64) * 1000.0 + 500.0, (cy as f64) * 1000.0 + 500.0);
+            // (a chunk the pairs can be in may take 6,000 more)
+            if !(a > 3000.0 && a < 6000.0 && o > -200.0 && o < 1300.0) {
+                others = others.max(b.positions.len());
+            }
+            if b.positions.len() > most {
+                most = b.positions.len();
+                largest = (a, o);
+            }
             all += b.positions.len();
         }
     }
@@ -203,8 +212,8 @@ fn budget(c: &mut Check, g: &mut Game, places: &Places, p: &Park) {
             far_all += piece.batch.positions.len();
         }
     }
-    println!("      park: {} vertices, {} at most in a chunk; from afar {}, {} at most", all, most, far_all, far);
-    c.line(most < 12000 && far < 2500, "park: its chunks keep within their budget");
+    println!("      park: {} vertices, {} at most in a chunk (its middle at a {:.0} o {:.0}), {} away from the pairs; from afar {}, {} at most", all, most, largest.0, largest.1, others, far_all, far);
+    c.line(most <= 10000 && others <= 4400 && far <= 1600, "park: its chunks keep within their budget");
 }
 
 pub fn run(c: &mut Check) {

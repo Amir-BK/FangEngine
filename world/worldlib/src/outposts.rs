@@ -3,7 +3,7 @@
 use fang::batch::{Batch, MAT_CLOTH, MAT_CONCRETE, MAT_ENAMEL, MAT_PLAIN};
 use fang::color::Color;
 use fang::math::{cos, sin, Vec3};
-use worldgen::places::Places;
+use worldgen::isleroads::IsleRoads;
 use worldgen::outposts::{Site, BASE, LAB, MEMORIAL, NUCLEAR, PRISON, WATCH, WATER};
 use crate::chunk::LIFT_N;
 use crate::gfx::Pal;
@@ -222,11 +222,14 @@ pub struct Piece {
     pub batch: Batch,
 }
 
-// Where the memorial looks: down its park, where the island has one (statuepark.rs), else south.
-pub fn facing(places: Option<&Places>) -> (f64, f64) {
-    match places.and_then(|p| p.park.as_ref()) {
-        Some(p) => (p.at.ux, p.at.uy),
-        None => (0.0, 1.0),
+// Where the memorial looks: down its park, where the island has one (statuepark.rs: only with Seed::civic), else south.
+pub fn facing(net: Option<&IsleRoads>) -> (f64, f64) {
+    match net {
+        Some(n) if n.civic => match &n.places.park {
+            Some(p) => (p.at.ux, p.at.uy),
+            None => (0.0, 1.0),
+        },
+        _ => (0.0, 1.0),
     }
 }
 

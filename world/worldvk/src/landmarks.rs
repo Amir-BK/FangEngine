@@ -103,7 +103,7 @@ impl Landmarks {
                 None => Vec::new(),
             }
         } else {
-            outposts::pieces_facing(s, &game.world.pal, outposts::facing(game.world.cache.laid(&game.world.seed).map(|n| &n.places)))
+            outposts::pieces_facing(s, &game.world.pal, outposts::facing(game.world.cache.laid(&game.world.seed).as_deref()))
         };
         for p in made.iter() {
             self.verts.clear();

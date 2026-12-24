@@ -272,7 +272,7 @@ pub fn drape(p: &mut Patch, park: &Park, a0: f64, a1: f64, o0: f64, o1: f64, lif
 
 // Slabs of about `size` with joints between them, where the grass comes up.
 pub fn pave(p: &mut Patch, park: &Park, a0: f64, a1: f64, o0: f64, o1: f64, size: f64, col: Color, seed: u32) {
-    let size = if p.far { size * 2.0 } else { size };
+    let size = if p.detail { size } else { size * 2.0 };
     let (na, no) = (((a1 - a0) / size).ceil().max(1.0) as i32, ((o1 - o0) / size).ceil().max(1.0) as i32);
     let (da, dobj) = ((a1 - a0) / (na as f64), (o1 - o0) / (no as f64));
     let joint = if p.detail { 3.0 } else { 0.0 };
@@ -694,8 +694,8 @@ fn poplar(p: &mut Patch, park: &Park, a: f64, o: f64, z: f64, seed: u32) {
     p.b.mat = MAT_BARK;
     crate::shapes::prism(p.b, lx, ly, z - 6.0, 8.0, high * 0.22, 5, false, pal.hex(0x6a5a45));
     p.b.mat = MAT_FOLIAGE;
-    if p.far {
-        // from afar a spindle of eight faces
+    if !p.detail {
+        // in a far chunk and beyond them a spindle of eight faces
         let c = [pt(lx + wide, z + high * 0.45, ly), pt(lx, z + high * 0.45, ly + wide), pt(lx - wide, z + high * 0.45, ly), pt(lx, z + high * 0.45, ly - wide)];
         let (foot, tip, mid) = (pt(lx, z + high * 0.11, ly), pt(lx, z + high, ly), pt(lx, z + high * 0.5, ly));
         for i in 0..4 {
@@ -704,7 +704,7 @@ fn poplar(p: &mut Patch, park: &Park, a: f64, o: f64, z: f64, seed: u32) {
         }
         return;
     }
-    let rings = [(0.19, 0.42), (0.36, 1.0), (0.6, 0.86), (0.8, 0.55)];
+    let rings = [(0.2, 0.45), (0.4, 1.0), (0.72, 0.7)];
     let ring = |k: usize, i: usize| {
         let t = (i % 6) as f32 * 1.0471976 + 0.5 * (k as f32);
         let r = wide * rings[k].1 * (1.0 + 0.14 * jit(seed, (10 + k * 6 + i % 6) as u32));
@@ -714,10 +714,10 @@ fn poplar(p: &mut Patch, park: &Park, a: f64, o: f64, z: f64, seed: u32) {
     let mid = pt(lx, z + high * 0.5, ly);
     for i in 0..6 {
         tri_pts(p.b, ring(0, i), ring(0, i + 1), foot, mid, leaf.scaled(0.7));
-        for k in 0..3 {
-            quad_pts(p.b, ring(k, i), ring(k, i + 1), ring(k + 1, i + 1), ring(k + 1, i), mid, leaf.scaled(0.82 + 0.09 * (k as f32)));
+        for k in 0..2 {
+            quad_pts(p.b, ring(k, i), ring(k, i + 1), ring(k + 1, i + 1), ring(k + 1, i), mid, leaf.scaled(0.85 + 0.12 * (k as f32)));
         }
-        tri_pts(p.b, ring(3, i), ring(3, i + 1), tip, mid, leaf.scaled(1.08));
+        tri_pts(p.b, ring(2, i), ring(2, i + 1), tip, mid, leaf.scaled(1.08));
     }
     // the trunk stops who walks, the leaves who flies (boxes and circles, not trunks: a place's ground has none of those)
     stop(p, park, KIND_STAND, a - 8.0, a + 8.0, o - 8.0, o + 8.0, z - 6.0, z + high * 0.2);
