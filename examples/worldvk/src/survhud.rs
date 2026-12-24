@@ -374,6 +374,12 @@ impl SurvHud {
                 } else {
                     "It has stopped hiding"
                 });
+            } else if e.kind == EventKind::Barred && e.amount > 1.0 {
+                self.say(if e.amount < 3.0 { "Barred. It holds much longer now" } else { "Nailed up again. It holds a while more" });
+            } else if e.kind == EventKind::Used && e.amount == item::BANDAGE as f64 {
+                self.say(if s.needs.bleeding > 0 { "Bandaged. You still bleed" } else { "Bandaged. Better" });
+            } else if e.kind == EventKind::Used && e.amount == item::MEDKIT as f64 {
+                self.say("Patched up. Much better");
             } else if e.kind == EventKind::Lands && e.amount > 0.0 {
                 self.say("You come down hard");
             } else if e.kind == EventKind::StalkerDied {

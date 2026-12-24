@@ -726,6 +726,9 @@ fn point(b: &mut Batch, at: Vec3, look: Vec3, half: f32, col: Color) {
     let up = side.cross(look);
     b.mat = MAT_LAMP | MAT_LIT;
     quad_pts(b, at - side * half, at - up * half, at + side * half, at + up * half, at + look, col);
+    // and a second one across it, so that it is nearly round
+    let (s, u) = (side * (half * 0.707), up * (half * 0.707));
+    quad_pts(b, at - s - u, at + s - u, at + s + u, at - s + u, at + look, col);
 }
 
 // A porch lantern: a pane of glass with a dark cap, about 12 cm across.

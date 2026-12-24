@@ -166,7 +166,7 @@ void main() {
         vec3 q = day.who.xyz - pc.cam_fog_end.xyz;
         float far = length(q);
         float t = dot(v_rel, q) / max(far, 1.0e-3);
-        float gone = 1.05 * (1.0 - smoothstep(0.30, 0.36, t / max(far, 1.0e-3)));
+        float gone = 1.05 * (1.0 - smoothstep(0.20, 0.25, t / max(far, 1.0e-3)));
         if (day.who.w > 0.12 && day.who.w < 0.2 && length(v_rel.xz - q.xz) < 0.24) {
             gone = 0.6;
         }

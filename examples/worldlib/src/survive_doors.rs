@@ -329,9 +329,15 @@ impl Survival {
                 if done >= door::BAR_SECONDS {
                     if world.door_barred(at) {
                         world.mend_door(at, door::MEND, door::BARS, door::MENDS);
+                        self.event(EventKind::Barred, x, y, z, 3.0);
                     } else {
                         world.bar_door(at, door::BARS);
+                        self.event(EventKind::Barred, x, y, z, 2.0);
                     }
+                    // and how well it stands now
+                    self.door_left = (world.door_hp(at).max(0.0) / (world.doors.full + door::BARS)).min(1.0);
+                    self.door_told = 3.0;
+                    self.door_at = (x, y, z);
                     self.barring = None;
                 } else {
                     self.barring = Some(Barring { at: at, x: b.x, y: b.y, done: done });

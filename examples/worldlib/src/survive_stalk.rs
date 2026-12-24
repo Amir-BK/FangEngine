@@ -14,8 +14,8 @@ use survival::senses::Mind;
 use crate::survive::{EventKind, Step, Survival};
 use crate::world::World;
 
-const FIRST: f64 = 50.0; // seconds of a life before it comes,
-const AGAIN: f64 = 100.0; // and after it was killed or lost until the next
+const FIRST: f64 = 24.0; // seconds of a life before it comes,
+const AGAIN: f64 = 75.0; // and after it was killed or lost until the next
 const TOUGH: f64 = 2.3; // its health: an ordinary feral has 1.05
 const FROM: f64 = 780.0; // it appears this far behind the player
 const KEEPS: f64 = 460.0; // and stays this far off
@@ -27,7 +27,7 @@ const SEEN: f64 = 1000.0; // farther off it is not made out
 const SEEN_COS: f64 = 0.86; // the cosine of how far from the middle of the view
 const STARES: f64 = 1.0; // seconds it stands still when it is seen
 const AWAY: f64 = 3.2; // it slips away for so long
-const PATIENCE: f64 = 13.0; // seconds unseen and near before it comes
+const PATIENCE: f64 = 10.0; // seconds unseen and near before it comes
 const HURT: f64 = 45.0; // health below which it comes sooner
 const BOLD: u32 = 4; // seen so often, it stops hiding
 const RUSH_LASTS: f64 = 9.0;

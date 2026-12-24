@@ -86,6 +86,7 @@ const BEAM_FROM: f32 = 2.2; // a hundred game units each: a shot's beam is not d
 const DEFAULT_WIDTH: i32 = 1280;
 const DEFAULT_HEIGHT: i32 = 720;
 const FAR_VIEW: i32 = 24; // the starting view with FANG_VK_FAR=1 (and no FANG_VK_VIEW)
+const LENS: f64 = 40.0; // game units: a zombie nearer to the camera is not drawn
 const RANGE_END: f32 = 800.0; // FANG_VK_RANGE: the distance (renderer units) at which the fog is complete
 const TRAFFIC_RANGE: f64 = 6500.0 / 0.03; // FANG_TRAFFIC with the far pass: other aeroplanes are drawn this far, game units
 const DEFAULT_VIEW: i32 = 8; // chunks each way; the software world starts at 6, and a frame this size is still fast enough
@@ -810,6 +811,16 @@ impl Scene {
             // its zombies go down the onslaught's drawing path
             let cull = CullView::new(&self.camera, (gpu.width() as f32) / (gpu.height() as f32));
             s.figures(&mut self.figs);
+            // who stands right before the lens is left out whole, not cut to pieces by it
+            let (cx, cy, cz) = (game.cam.x, game.cam.y, game.cam.alt);
+            let (wx, wy) = (game.ch.x - cx, game.ch.y - cy);
+            let far = (wx * wx + wy * wy).sqrt().max(1.0);
+            self.figs.retain(|f| {
+                let (dx, dy, dz) = (f.x - cx, f.y - cy, f.z + 36.0 - cz);
+                let along = (dx * wx + dy * wy) / far;
+                let aside = (dx * wy - dy * wx).abs() / far;
+                f.doll > 0 || ((dx * dx + dy * dy).sqrt() > LENS || dz.abs() > 50.0) && (along < 0.0 || along > far * 0.42 || aside > 34.0 || dz.abs() > 50.0)
+            });
             game.onslaught.prepare_figures(&self.figs, s.dolls(), s.tracers(), game.ox, game.oy, &cull, game.reach - 2.0);
         }
         if self.far_on && !self.again {

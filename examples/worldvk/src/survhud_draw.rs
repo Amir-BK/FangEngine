@@ -9,6 +9,7 @@ use survival::bag::{Stack, HOTBAR, POCKETS};
 use survival::item::{self, Kind};
 use survival::senses::Mind;
 use survival::weapon;
+use worldlib::doors::DoorAt;
 use worldlib::game::Game;
 use worldlib::survive::Survival;
 
@@ -547,7 +548,16 @@ fn crate_line(gpu: &mut Gpu, game: &Game, s: &Survival, l: &Layout) {
             line = way_to(game, s, "supply crate", c.x, c.y);
         }
     }
-    // on foot in the street: the nearest car, until one stands beside it
+    // on foot in the street: the nearest front door,
+    if s.player.on_foot && !s.player.indoors {
+        if let Some((x, y)) = front_door(game, s) {
+            if !line.is_empty() {
+                line.push_str(",  ");
+            }
+            line.push_str(&way_to(game, s, "front door", x, y));
+        }
+    }
+    // and the nearest car, until one stands beside it
     if s.player.on_foot && !s.player.indoors {
         if let Some(cars) = &game.cars {
             if let Some((x, y)) = cars.nearest(s.player.x, s.player.y) {
@@ -561,9 +571,77 @@ fn crate_line(gpu: &mut Gpu, game: &Game, s: &Survival, l: &Layout) {
             }
         }
     }
+    // at the wheel: where most of them are
+    if !s.player.on_foot && s.police {
+        if let Some((x, y, n)) = crowd(s) {
+            if !line.is_empty() {
+                line.push_str(",  ");
+            }
+            line.push_str(&way_to(game, s, &format!("{} of them", n), x, y));
+        }
+    }
     if !line.is_empty() {
         word(gpu, l, l.w / 2, (22.0 * l.u) as i32 + 24 * l.text, &line, WHITE, 0.9);
     }
+}
+
+const CROWD_WIDE: f64 = 450.0; // game units: who stands this near to one another is a crowd,
+const CROWD_LEAST: usize = 4; // if there are so many
+const CROWD_FROM: f64 = 500.0; // and it is not here already
+
+// The thickest crowd some way off: its place and how many.
+fn crowd(s: &Survival) -> Option<(f64, f64, usize)> {
+    let mut best = None;
+    let mut most = CROWD_LEAST - 1;
+    for z in s.foes.list.iter() {
+        if !z.alive() || (z.x - s.player.x).abs() + (z.y - s.player.y).abs() < CROWD_FROM {
+            continue;
+        }
+        let mut n = 0;
+        for q in s.foes.list.iter() {
+            if q.alive() && (q.x - z.x).abs() < CROWD_WIDE && (q.y - z.y).abs() < CROWD_WIDE {
+                n += 1;
+            }
+        }
+        if n > most {
+            most = n;
+            best = Some((z.x, z.y, n));
+        }
+    }
+    best
+}
+
+const DOOR_NEAR: f64 = 62.0; // game units: at a door one sees it
+const DOOR_FAR: f64 = 620.0;
+
+// The front door nearest to the player that still stands.
+fn front_door(game: &Game, s: &Survival) -> Option<(f64, f64)> {
+    let mut near = DOOR_FAR;
+    let mut best = None;
+    let w = &game.world;
+    for i in 0..w.slots.len() {
+        if !w.slots[i].live {
+            continue;
+        }
+        for k in 0..w.slots[i].open.len() {
+            let h = &w.slots[i].open[k];
+            if (h.cx - s.player.x).abs() > h.reach + DOOR_FAR || (h.cy - s.player.y).abs() > h.reach + DOOR_FAR {
+                continue;
+            }
+            for n in 0..h.doors.len() {
+                if !h.cuts[h.doors[n].cut].front || h.doors[n].hp <= 0.0 {
+                    continue;
+                }
+                let (x, y, _z) = w.door_place(DoorAt { slot: i, house: k, n: n });
+                let d = ((x - s.player.x) * (x - s.player.x) + (y - s.player.y) * (y - s.player.y)).sqrt();
+                if d < near {
+                    near = d;
+                    best = Some((x, y));
+                }
+            }
+        }
+    }
+    if near > DOOR_NEAR { best } else { None }
 }
 
 const CAR_BESIDE: f64 = 230.0; // game units: a car nearer than that needs no pointing out,
