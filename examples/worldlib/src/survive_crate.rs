@@ -154,8 +154,16 @@ impl Survival {
     }
 
     // Nobody stands in a crate that is down.
-    pub fn crate_solid(&self, ch: &mut Character) {
+    pub fn crate_solid(&mut self, ch: &mut Character) {
         if let Some(c) = self.drops.lying {
+            for z in self.foes.list.iter_mut() {
+                let (dx, dy) = (z.x - c.x, z.y - c.y);
+                let d = (dx * dx + dy * dy).sqrt();
+                if c.high <= 0.0 && z.alive() && d < SOLID && d > 0.01 && (z.z - c.z).abs() < 60.0 {
+                    z.x = c.x + dx / d * SOLID;
+                    z.y = c.y + dy / d * SOLID;
+                }
+            }
             let dx = ch.x - c.x;
             let dy = ch.y - c.y;
             let d = (dx * dx + dy * dy).sqrt();

@@ -9,7 +9,7 @@ use survival::item;
 use crate::survive::{EventKind, Survival};
 use crate::world::World;
 
-const SHOWN: f64 = 9.0; // seconds
+const SHOWN: f64 = 6.0; // seconds
 const EVERY: u32 = 3; // every third drawer has none
 const STORY: u32 = 100; // the notes from this number on are the story
 const GIVES: u32 = 6; // the part with which one finds the gun

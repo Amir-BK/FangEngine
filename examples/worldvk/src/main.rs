@@ -1288,6 +1288,7 @@ fn new_game(host_streams: bool, settings: Option<&settings::Settings>) -> Game {
         env_on("FANG_SURVIVAL")
     };
     if want_survival {
+        game.newcomers = true;
         game.enable_survival();
         if let Some(s) = game.survival.as_mut() {
             let env_time = std::env::var("FANG_TIME").ok();

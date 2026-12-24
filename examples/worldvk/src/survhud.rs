@@ -338,7 +338,7 @@ impl SurvHud {
             } else if e.kind == EventKind::ZombieDied {
                 self.kill = KILL;
                 self.head = false;
-                self.road = !s.player.on_foot;
+                self.road = !s.player.on_foot && s.fight.shot > 0.1;
             } else if e.kind == EventKind::Headshot {
                 self.head = true;
             } else if e.kind == EventKind::NightWarning {
@@ -358,6 +358,8 @@ impl SurvHud {
                 self.message_left *= 1.6;
             } else if e.kind == EventKind::Brute {
                 self.big = BIG;
+            } else if e.kind == EventKind::Charge {
+                self.say("It charges. Out of its way");
             } else if e.kind == EventKind::BruteDown {
                 self.say("The brute is down. It dropped a gun");
                 self.message_left *= 1.6;
@@ -368,6 +370,8 @@ impl SurvHud {
                 self.message_left *= 1.6;
             } else if e.kind == EventKind::SecondWind {
                 self.say("Second wind");
+            } else if e.kind == EventKind::Prowls && e.amount == 0.0 {
+                self.say("Something walks round the house");
             } else if e.kind == EventKind::Rises {
                 self.say("It was not dead");
             } else if e.kind == EventKind::Reward {

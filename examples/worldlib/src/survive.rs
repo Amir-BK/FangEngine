@@ -26,6 +26,7 @@ use crate::survive_crate::Drops;
 use crate::survive_debris::Debris;
 use crate::survive_director::Director;
 use crate::survive_haunt::Haunt;
+use crate::survive_held::Overlay;
 use crate::survive_doors::{Barring, DoorUse, Slip};
 use crate::survive_fight::Fight;
 use crate::survive_foes::Foes;
@@ -40,6 +41,8 @@ pub const STREAK: f64 = 6.0; // seconds after a kill in which the next one count
 const STREAK_DRIVING: f64 = 9.0; // and at the wheel
 const CRATE_EVERY: u32 = 10; // kills in a row that bring a crate
 const CAR_SHELTER: f64 = 0.45; // of a bite gets through to who sits in a car
+const FIRST_MINUTE: f64 = 60.0; // seconds of a first life in which
+const FIRST_BITES: f64 = 0.6; // a bite does only so much
 const HEARD_TOLD: f64 = 1.6; // seconds
 const SIREN_EVERY: f64 = 2.35; // seconds from one wail to the next
 const SIREN_HEARD: f64 = 2600.0;
@@ -72,6 +75,8 @@ pub enum EventKind {
     Horde,        // many at once, from (x, y); `amount` of them
     HordeBroken,  // and most of them are down
     SecondWind,   // for `amount` kills one soon after the other
+    Charge,       // a brute runs at the player
+    Prowls,       // somebody goes round the house the player is in; amount: how many times it was heard before
     Creak,        // somebody shifts his feet in the house
     Rises,        // what lay there like a dead one gets up
     Siren,        // one wail of the police car's
@@ -204,6 +209,8 @@ pub struct Survival {
     pub wildlife: crate::wildlife::Wildlife,
     pub door: Option<DoorUse>, // the door E would work
     pub barring: Option<Barring>, // the one being barred
+    pub newcomer: bool, // the first life since the game was started
+    pub window_at: Option<[f64; 3]>, // whom a shot out of the car would go for
     pub slip: Option<Slip>,       // the step out of the doorway before it is shut
     pub gaze: f32, // which way the camera looks
     pub torch: bool, // Q: it shines by night, and is seen
@@ -247,9 +254,14 @@ fn distance(a: [f64; 3], b: [f64; 3]) -> f64 {
 impl Survival {
     // A new life in this world. Call start() next.
     pub fn new(world: &World) -> Survival {
+        Survival::again(world, 0)
+    }
+
+    // The so-many-th life in this world: other things lie about in it.
+    pub fn again(world: &World, life: u32) -> Survival {
         let mut key = world.seed.key();
         key.word("survival");
-        let seed = key.hash();
+        let seed = key.hash() ^ life.wrapping_mul(0x9e3779b1);
         Survival {
             needs: Needs::new(),
             bag: Bag::new(),
@@ -271,6 +283,8 @@ impl Survival {
             door: None,
             barring: None,
             slip: None,
+            window_at: None,
+            newcomer: false,
             gaze: 0.0,
             torch: true,
             door_left: 1.0,
@@ -398,8 +412,11 @@ impl Survival {
             }
         }
         let free = !self.ui_open();
-        if self.dead || !on_foot {
+        if self.dead || aboard {
             self.fight_rest(ch);
+        } else if driving {
+            ch.arms = Overlay::none();
+            self.fight.held = None;
         }
         let keys = Keys {
             attack: free && input.buttons & BUTTON_LEFT != 0,
@@ -426,6 +443,8 @@ impl Survival {
                 }
                 self.fight_step(&s, world, ch, boom);
                 self.loot_step(&s, world, ch, boom);
+            } else if driving {
+                self.drive_fight(&s, world);
             }
             self.bar_step(world, on_foot && pressed & KEY_B != 0, dt);
             let shot = self.events.iter().any(|e| e.kind == EventKind::Shot);
@@ -486,6 +505,8 @@ impl Survival {
                 if let Some(i) = self.bag.hotbar(n) {
                     if self.bag.slot(i).map(|s| s.item == item::BANDAGE).unwrap_or(false) {
                         self.bind_with(i);
+                    } else if weapon::def(self.bag.slot(i).map(|s| weapon::of_item(Some(s.item))).unwrap_or(weapon::FISTS)).gun {
+                        self.hand = i;
                     }
                 }
             }
@@ -676,6 +697,8 @@ impl Survival {
         }
         // through a car window they get at less of one
         let damage = if self.player.on_foot { damage } else { damage * CAR_SHELTER };
+        // who has only just begun is reading what the keys do
+        let damage = if self.newcomer && self.seconds < FIRST_MINUTE { damage * FIRST_BITES } else { damage };
         self.needs.hurt(damage);
         if bleed {
             self.needs.bleed();

@@ -241,7 +241,7 @@ impl Survival {
             self.haunt.stirred = false;
             self.haunt.wait = STIRS + STIRS_SPREAD * (self.haunt.rng.next_f32() as f64);
             self.haunt.count += 1;
-            self.haunt.lies = self.haunt.rng.next_f32() < self.haunt.chance;
+            self.haunt.lies = self.haunt.rng.next_f32() < self.haunt.chance && (self.haunt.count > 1 || self.haunt.chance >= 1.0);
             self.haunt.close = 0.0;
             self.haunt.nearest = 1.0e9;
             if self.haunt.lies {

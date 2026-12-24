@@ -146,6 +146,8 @@ pub fn name_of(kind: EventKind) -> &'static str {
         EventKind::Opening => "opening",
         EventKind::HordeBroken => "horde broken",
         EventKind::SecondWind => "second wind",
+        EventKind::Charge => "charge",
+        EventKind::Prowls => "prowls",
         EventKind::Creak => "creak",
         EventKind::Stirs => "stirs",
         EventKind::SearchStarted => "search started",
@@ -414,7 +416,7 @@ impl Once {
                 self.ring(game, "voice", "howl", (e.x + 260.0, e.y, e.z + HEAD), 22.0, 1.0);
                 self.ring(game, "voice", "walker_alert", (e.x, e.y + 260.0, e.z + HEAD), 26.0, 1.0);
             }
-            EventKind::Brute => {
+            EventKind::Brute | EventKind::Charge => {
                 self.ring(game, "voice", "brute_alert", (e.x, e.y, e.z + HEAD), 30.0, 1.0);
             }
             EventKind::Rises => {
@@ -424,6 +426,19 @@ impl Once {
                 self.ring(game, "siren", "wail", chest, 14.0, 0.8);
             }
             EventKind::Reward | EventKind::HordeBroken | EventKind::SecondWind | EventKind::BruteDown => self.quiet.push((e.kind, "the screen says it")),
+            EventKind::Prowls => {
+                // feet in the grass, a hand along the wall, and it tries what it finds
+                let i = self.ring(game, "step", "walker", (e.x, e.y, e.z + 2.0), 13.0, 1.0);
+                self.rings[i].inside = None;
+                if e.amount > 0.0 {
+                    let i = self.ring(game, "door", "struck", chest, 4.0, 0.5);
+                    self.rings[i].inside = None;
+                }
+                if e.amount > 2.0 {
+                    let i = self.ring(game, "voice", "walker_alert", (e.x, e.y, e.z + HEAD), 9.0, 0.8);
+                    self.rings[i].inside = None;
+                }
+            }
             EventKind::Creak => {
                 let i = self.ring(game, "step", "walker", (e.x, e.y, e.z + 2.0), 11.0, 1.0);
                 self.rings[i].inside = None;

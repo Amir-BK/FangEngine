@@ -56,6 +56,9 @@ const HORDE_SPREAD: f64 = 350.0; // or up to this much farther
 const HORDE_SIZE: usize = 10; // and two more for every night and every horde before,
 const HORDE_MOST: usize = 20; // up to this
 const HORDE_LEAST: usize = 6; // fewer than that are a band
+const PROWLS: [f64; 4] = [8.0, 6.0, 4.2, 2.6]; // seconds before a band comes to a house: somebody is heard outside,
+const PROWL_ON: f64 = 0.8; // each time so much farther round it (radians),
+const PROWL_FAR: f64 = 700.0;
 const HUNT_SPARE: f64 = 2.0; // whom the director sends knows where the player is for as long as the way takes, and so many seconds more,
 const HUNT_MOST: f64 = 26.0; // but no longer than that
 const BROKEN_HEALTH: f64 = 25.0; // for breaking one
@@ -71,6 +74,7 @@ const HORDE_BUSY: usize = 3; // unless more than this many are after the player 
 pub struct Director {
     pub on: bool,
     pub calm: f64,
+    prowl: f64, // where round the house somebody goes, as an angle
     pub wait: f64,
     pub bands: u32,       // that have come
     pub coming: usize,    // of the next one, still to be placed
@@ -98,7 +102,7 @@ pub struct Director {
 
 impl Director {
     pub fn new(seed: u32) -> Director {
-        Director { on: true, calm: 0.0, wait: FIRST_WAIT, bands: 0, coming: 0, came: 0, at: (0.0, 0.0), angle: 0.0, since: 0.0, turned: 0.0, pause: 0.0, rng: Rng::new(seed | 1), dark: 0.0, opened: false, called: false, brute: false, brutes: Vec::new(), fallen_brutes: 0, horde: false, hordes: 0, horde_night: 0, small: 0, members: Vec::new(), size: 0, felled: 0 }
+        Director { on: true, calm: 0.0, prowl: 0.0, wait: FIRST_WAIT, bands: 0, coming: 0, came: 0, at: (0.0, 0.0), angle: 0.0, since: 0.0, turned: 0.0, pause: 0.0, rng: Rng::new(seed | 1), dark: 0.0, opened: false, called: false, brute: false, brutes: Vec::new(), fallen_brutes: 0, horde: false, hordes: 0, horde_night: 0, small: 0, members: Vec::new(), size: 0, felled: 0 }
     }
 }
 
@@ -165,6 +169,9 @@ impl Survival {
         self.director.calm += if self.player.indoors { s.dt * INDOOR_CALM } else { s.dt };
         let sooner = if self.siren { SIREN_WAIT } else if nights_own { HORDE_NIGHT_WAIT } else if driving { CAR_WAIT } else { 1.0 };
         if !due && self.director.calm < self.director.wait * sooner {
+            if self.player.indoors && self.player.on_foot {
+                self.prowl(world, self.director.wait * sooner - self.director.calm, s.dt * INDOOR_CALM);
+            }
             return;
         }
         self.director.horde = nights_own || self.director.small + 1 >= HORDE_EVERY;
@@ -304,6 +311,29 @@ impl Survival {
             };
             if free {
                 self.send_crate(world);
+            }
+        }
+    }
+
+    // Before a band comes to a house, somebody is heard to go round it: four times, each a little farther on.
+    fn prowl(&mut self, world: &World, left: f64, step: f64) {
+        for n in 0..PROWLS.len() {
+            if left > PROWLS[n] || left + step <= PROWLS[n] {
+                continue;
+            }
+            if n == 0 {
+                self.director.prowl = (self.director.rng.next_f32() * TWO_PI) as f64;
+            }
+            let angle = (self.director.prowl + PROWL_ON * n as f64) as f32;
+            let (ux, uy) = (cos(angle) as f64, sin(angle) as f64);
+            let (px, py, pz) = (self.player.x, self.player.y, self.player.z);
+            let mut far = 90.0;
+            while far < PROWL_FAR && world.indoors(px + ux * far, py + uy * far, pz + 30.0) {
+                far += 20.0;
+            }
+            let (x, y) = (px + ux * (far + 20.0), py + uy * (far + 20.0));
+            if world.has((x / 1000.0).floor() as i32, (y / 1000.0).floor() as i32) {
+                self.event(EventKind::Prowls, x, y, world.footing(x, y), n as f64);
             }
         }
     }

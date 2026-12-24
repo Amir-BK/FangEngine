@@ -27,6 +27,9 @@ const MARK_LIFE: f64 = 0.22;
 const MARKS: usize = 16; // no more than these at once
 const GUN_READY: f64 = 0.7; // seconds the weapon stays up after a shot, ...
 const BLOW_READY: f64 = 0.45; // ... and the figure keeps facing after a blow
+const WINDOW_FAR: f64 = 1300.0; // game units: so far one shoots out of a car,
+const WINDOW_COS: f64 = 0.86; // so near the middle of the picture somebody has to be (30 degrees),
+const WINDOW_SHAKE: f64 = 0.03; // and so far off, in radians, the shaking car throws a shot
 const GROUND_STEP: f64 = 30.0; // between two looks for the ground along a shot
 
 // Dust where a shot met a wall or the ground, or a mark on a zombie.
@@ -190,6 +193,115 @@ impl Survival {
         self.event(EventKind::Reload, x, y, z, w as f64);
     }
 
+    // The reload under way.
+    fn reload_step(&mut self, w: u8, dt: f64) {
+        let def = weapon::def(w);
+        let (px, py, pz) = (self.player.x, self.player.y, self.player.z);
+        if self.fight.reload_left > 0.0 {
+            if self.fight.reloading != w {
+                self.fight.reload_left = 0.0;
+            } else {
+                self.fight.reload_left -= dt;
+                if self.fight.reload_left <= 1.0e-9 {
+                    self.fight.reload_left = 0.0;
+                    let n = weapon::reload_amount(w, self.fight.loaded[w as usize], self.bag.count(def.ammo));
+                    self.bag.spend(def.ammo, n as u32);
+                    self.fight.loaded[w as usize] += n;
+                    self.event(EventKind::Reloaded, px, py, pz, n as f64);
+                }
+            }
+        }
+    }
+
+    // At the wheel: the gun in hand, or the first one in the bag, out of the window. Nobody can drive and aim, so whoever is about
+    // where the camera looks is aimed at. Ours.
+    pub fn drive_fight(&mut self, s: &Step, world: &mut World) {
+        let dt = s.dt;
+        self.fight.cooldown = (self.fight.cooldown - dt).max(0.0);
+        self.fight.shot += dt;
+        self.fight.age(dt);
+        self.window_at = None;
+        if s.keys.wheel != 0 {
+            self.cycle_weapon(s.keys.wheel);
+        }
+        if !weapon::def(self.weapon()).gun {
+            for i in 0..self.bag.slots.len() {
+                let w = self.bag.slot(i).map(|x| weapon::of_item(Some(x.item))).unwrap_or(weapon::FISTS);
+                if weapon::def(w).gun && self.fight.loaded[w as usize] as u32 + self.bag.count(weapon::def(w).ammo) > 0 {
+                    self.hand = i;
+                    break;
+                }
+            }
+        }
+        let w = self.weapon();
+        let def = weapon::def(w);
+        if !def.gun {
+            return;
+        }
+        self.reload_step(w, dt);
+        let (px, py, pz) = (self.player.x, self.player.y, self.player.z);
+        let from = [px, py, pz + weapon::EYE_HEIGHT];
+        // the one nearest to the line of sight, the nearer ones first
+        let flat = (s.aim.look[0] * s.aim.look[0] + s.aim.look[1] * s.aim.look[1]).sqrt().max(0.01);
+        let (lx, ly) = (s.aim.look[0] / flat, s.aim.look[1] / flat);
+        let mut best = 1.0e9;
+        let mut at = None;
+        for i in 0..self.foes.list.len() {
+            let z = self.foes.list[i];
+            let (dx, dy) = (z.x - px, z.y - py);
+            let d = (dx * dx + dy * dy).sqrt();
+            if !z.alive() || z.knock > 0.0 || d > WINDOW_FAR.min(weapon::flight(w)) || d < 1.0 {
+                continue;
+            }
+            let ahead = (dx * lx + dy * ly) / d;
+            let score = d * (1.0 + (1.0 - ahead) * 12.0);
+            if ahead < WINDOW_COS || score >= best {
+                continue;
+            }
+            let chest = [z.x, z.y, z.z + 40.0 * foe::def(z.kind).scale];
+            if world.sight_blocked(from, chest, &mut self.scratch).is_none() {
+                best = score;
+                at = Some(chest);
+            }
+        }
+        self.window_at = at;
+        if s.keys.reload && self.fight.reload_left <= 0.0 && weapon::reload_amount(w, self.fight.loaded[w as usize], self.bag.count(def.ammo)) > 0 {
+            self.start_reload(w);
+        }
+        let pull = s.keys.attack_now || (s.keys.attack && !weapon::classic(w));
+        if !pull || self.fight.cooldown > 1.0e-9 || self.fight.reload_left > 0.0 {
+            return;
+        }
+        if self.fight.loaded[w as usize] == 0 {
+            if self.bag.count(def.ammo) > 0 {
+                self.start_reload(w);
+            } else {
+                self.fight.cooldown = weapon::DRY_WAIT;
+                self.event(EventKind::Dry, px, py, pz, w as f64);
+            }
+            return;
+        }
+        self.fight.loaded[w as usize] -= 1;
+        self.fight.cooldown = def.cooldown;
+        self.fight.shot = 0.0;
+        self.event(EventKind::Shot, px, py, pz, w as f64);
+        self.loud(NOISE_SHOT * def.noise);
+        let d = match at {
+            Some(p) => [p[0] - from[0], p[1] - from[1], p[2] - from[2]],
+            None => [lx, ly, 0.0],
+        };
+        let yaw = atan2(d[1] as f32, d[0] as f32) as f64;
+        let slope = d[2] / (d[0] * d[0] + d[1] * d[1]).sqrt().max(1.0);
+        let off = (self.fight.rng.next_f32() as f64 * 2.0 - 1.0) * WINDOW_SHAKE;
+        // out of the window on that side
+        let muzzle = [px + (cos(yaw as f32) as f64) * 48.0, py + (sin(yaw as f32) as f64) * 48.0, from[2] - 8.0];
+        for k in 0..def.pellets {
+            let a = (yaw + weapon::pellet_offset(w, k) + off) as f32;
+            let b = weapon::Bullet { px: px, py: py, x: from[0], y: from[1], z: from[2], ux: cos(a) as f64, uy: sin(a) as f64, slope: slope };
+            self.pellet(world, b, w, muzzle);
+        }
+    }
+
     // Nothing in the hands: in a car or the plane, and dead.
     pub fn fight_rest(&mut self, ch: &mut Character) {
         ch.arms = Overlay::none();
@@ -228,20 +340,7 @@ impl Survival {
             self.fight.bloom = weapon::BLOOM_BASE;
         }
         let (px, py, pz) = (self.player.x, self.player.y, self.player.z);
-        if self.fight.reload_left > 0.0 {
-            if self.fight.reloading != w {
-                self.fight.reload_left = 0.0;
-            } else {
-                self.fight.reload_left -= dt;
-                if self.fight.reload_left <= 1.0e-9 {
-                    self.fight.reload_left = 0.0;
-                    let n = weapon::reload_amount(w, self.fight.loaded[w as usize], self.bag.count(def.ammo));
-                    self.bag.spend(def.ammo, n as u32);
-                    self.fight.loaded[w as usize] += n;
-                    self.event(EventKind::Reloaded, px, py, pz, n as f64);
-                }
-            }
-        }
+        self.reload_step(w, dt);
         // the recoil comes back from when the gun is ready again (recoil.js counts from the shot; at these guns' cooldowns
         // nothing would ever be left of it)
         let bloom = weapon::bloom_recovered(self.fight.bloom, (self.fight.shot - def.cooldown).max(0.0));

@@ -143,6 +143,8 @@ pub struct Game {
     pub onslaught: Onslaught,
     pub survival: Option<Survival>, // the survival game (survive.rs); present with FANG_SURVIVAL=1 (enable_survival)
     pub flight: Option<Flight>, // the aeroplane (flight.rs); present when the world has airfields
+    pub newcomers: bool,        // the first life is spared a little (the game itself; checks have it off)
+    pub life: u32,              // how many times the player has died in the survival game
     pub cars: Option<Cars>,     // the cars (cars.rs); present with FANG_CARS=1 (enable_cars)
     pub traffic: Option<Traffic>, // the other aeroplanes (traffic.rs); None unless set_traffic asked for some
     pub editor: Editor,           // the edit file as the console changes it (editor.rs)
@@ -206,6 +208,8 @@ impl Game {
             survival: None,
             flight: flight,
             cars: None,
+            life: 0,
+            newcomers: false,
             traffic: None,
             editor: Editor::new(),
             island_choice: None,
@@ -327,7 +331,11 @@ impl Game {
     fn new_life(&mut self) {
         self.world.reset_doors();
         self.ch.fallen = None;
-        let mut s = Survival::new(&self.world);
+        if self.survival.as_ref().map(|s| s.dead).unwrap_or(false) {
+            self.life += 1;
+        }
+        let mut s = Survival::again(&self.world, self.life);
+        s.newcomer = self.life == 0 && self.newcomers;
         if let Some(old) = &self.survival {
             s.clock = old.clock_at_start;
             s.clock_at_start = old.clock_at_start;

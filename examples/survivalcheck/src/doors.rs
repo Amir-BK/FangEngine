@@ -340,6 +340,17 @@ fn check_bars(c: &mut Check, g: &mut Game, spec: &HouseSpec) {
         }
     }
     c.line(good == 4, "E and B in the doorway step out of it first");
+    // from the step before the door: in, shut and barred
+    g.world.reset_doors();
+    g.world.set_door(at, true);
+    stand(g, spec, 32.0);
+    quiet(g, 0, 30);
+    let offered = survival(g).bar_prompt() && !survival(g).player.indoors;
+    quiet(g, KEY_B, 1);
+    quiet(g, 0, 170);
+    let d = house(g, at).doors[at.n];
+    println!("      from the step: offered {}, open {}, barred {}, at {:.0}", offered, d.open, d.barred, before(g, spec));
+    c.line(offered && !d.open && d.barred && before(g, spec) < -20.0, "B on the step gets in and bars the door");
     g.world.reset_doors();
 }
 

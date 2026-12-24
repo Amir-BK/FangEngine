@@ -60,7 +60,15 @@ impl SurvHud {
             clock(gpu, s, &l);
             crate_line(gpu, game, s, &l);
             self.line(gpu, s, &l);
+            let gun = weapon::def(s.weapon()).gun;
+            if gun {
+                armed(gpu, s, &l);
+                window_cross(gpu, &l, s.window_at.is_some());
+            }
             self.killed(gpu, &l);
+            if gun && s.fight.shot > 6.0 && s.window_at.is_some() {
+                prompt(gpu, l.h - (PROMPT * l.u) as i32 - (30.0 * l.u) as i32, l.u, "Left mouse", "shoot out of the window");
+            }
             if s.police {
                 let y = l.h - (PROMPT * l.u) as i32;
                 if s.siren {
@@ -105,7 +113,7 @@ impl SurvHud {
                 prompt(gpu, base, l.u, "E", &if front { p.replace(" door", " front door") } else { p });
             }
             if s.bar_prompt() {
-                prompt(gpu, base - (30.0 * l.u) as i32, l.u, "B", if s.door.map(|u| u.open).unwrap_or(false) { "shut and bar it" } else if s.door.map(|u| u.worn).unwrap_or(false) { "nail it up again" } else if front { "bar the front door" } else { "bar the door" });
+                prompt(gpu, base - (30.0 * l.u) as i32, l.u, "B", if s.door.map(|u| u.open).unwrap_or(false) { if s.player.indoors { "shut and bar it" } else { "get in and bar it" } } else if s.door.map(|u| u.worn).unwrap_or(false) { "nail it up again" } else if front { "bar the front door" } else { "bar the door" });
             }
         }
         if s.beset && s.needs.stamina >= 22.0 {
@@ -634,6 +642,19 @@ fn bars(gpu: &mut Gpu, s: &Survival, l: &Layout) {
 }
 
 // Low right: the weapon, the rounds in it and in the bag, the reload.
+// The cross-hair at the wheel: red with somebody to shoot at.
+fn window_cross(gpu: &mut Gpu, l: &Layout, on: bool) {
+    let (cx, cy) = (l.w / 2, l.h * 41 / 100); // above the roof of the car
+    let far = (16.0 * l.u) as i32;
+    let long = (9.0 * l.u) as i32;
+    let thick = ((2.0 * l.u) as i32).max(2);
+    let col = if on { RED } else { GREY };
+    for k in [-1, 1] {
+        gpu.hud_panel(cx + k * far - long / 2, cy - thick / 2, long, thick, col, 0.85);
+        gpu.hud_panel(cx - thick / 2, cy + k * far - long / 2, thick, long, col, 0.85);
+    }
+}
+
 fn armed(gpu: &mut Gpu, s: &Survival, l: &Layout) {
     let right = l.w - (24.0 * l.u) as i32;
     let foot = l.h - (FOOT * l.u) as i32;

@@ -306,7 +306,7 @@ impl Survival {
         // an open one is shut first, by the same key
         if pressed && self.bar_prompt() && !self.ui_open() && self.loot.search.is_none() {
             if let Some(u) = self.door {
-                if u.open && u.own {
+                if u.open && (u.own || !self.player.indoors) {
                     self.begin_slip(world, u.at, true);
                     return;
                 }
@@ -353,7 +353,7 @@ impl Survival {
     // Would B bar the door in front of the player?
     pub fn bar_prompt(&self) -> bool {
         match &self.door {
-            Some(u) => (u.bare || u.worn) && (!u.occupied || u.own) && (self.player.indoors || u.own) && self.barring.is_none() && self.loot.container.is_none() && !self.dead && self.player.on_foot,
+            Some(u) => (u.bare || u.worn) && (!u.occupied || u.own) && (self.player.indoors || u.own || (u.front && u.open)) && self.barring.is_none() && self.loot.container.is_none() && !self.dead && self.player.on_foot,
             None => false,
         }
     }

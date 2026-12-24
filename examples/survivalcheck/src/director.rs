@@ -228,6 +228,7 @@ fn brute(c: &mut Check) {
     survival_mut(&mut g).director.bands = 1;
     survival_mut(&mut g).drops.wait = 1.0e9;
     let mut came = 0;
+    let mut charges = 0;
     let mut near = 1.0e9f64;
     let mut steps = 0.0;
     for f in 0..((50.0 / DT) as usize) {
@@ -235,6 +236,7 @@ fn brute(c: &mut Check) {
         survival_mut(&mut g).needs.health = 90.0;
         frame(&mut g, &input(0, 0));
         came += seen(&g, EventKind::Brute);
+        charges += seen(&g, EventKind::Charge);
         if let Some(z) = survival(&g).foes.list.first() {
             let d = ((z.x - g.ch.x) * (z.x - g.ch.x) + (z.y - g.ch.y) * (z.y - g.ch.y)).sqrt();
             if d < near {
@@ -243,7 +245,8 @@ fn brute(c: &mut Check) {
             }
         }
     }
-    println!("      brutes that came: {}; it got as near as {:.0}, after {:.1} s", came, near, steps);
+    println!("      brutes that came: {}; it got as near as {:.0}, after {:.1} s; charges {}", came, near, steps, charges);
+    c.line(charges > 0, "it charges");
     c.line(came == 1 && near < 70.0, "the second band has a brute with it, which finds the player");
     let (px, py, pz) = (g.ch.x, g.ch.y, g.ch.z);
     let mut stood = false;

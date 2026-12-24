@@ -127,6 +127,7 @@ pub struct Zombie {
     pub rest: f64,    // seconds it still takes no notice, having given up
     pub knock: f64,   // seconds it is still down, hit by a car
     pub car_wait: f64,
+    pub rush: f64, // a brute: seconds of its charge still to come; below zero: since it ended
     pub resident: bool, // one of the population
     pub home_x: f64,    // where it was first put
     pub home_y: f64,
@@ -184,7 +185,7 @@ fn blank(id: u32, kind: FoeKind, x: f64, y: f64, z: f64, yaw: f32, speed: f64, m
         0.0
     };
     let side = if id & 1 == 0 { 1.0 } else { -1.0 };
-    Zombie { id: id, kind: kind, x: x, y: y, z: z, yaw: yaw, hp: foe::def(kind).hp, speed: speed, mind: mind, goal_x: x, goal_y: y, timer: senses::IDLE_MIN, act: Move::Free, act_t: 0.0, bitten: false, recover: 0.0, stagger: 0.0, phase: 0.0, standing: true, pack: pack, down: -1.0, hunt: hunt, face_x: -(sin(yaw) as f64), face_y: -(cos(yaw) as f64), sees: false, look_t: ((id % 12) as f64) / 60.0, ready: 0.0, dir_x: 0.0, dir_y: 0.0, moved: 0.0, stuck: 0.0, side: side, anchor_x: x, anchor_y: y, idle: 0.0, rest: 0.0, knock: 0.0, car_wait: 0.0, resident: false, home_x: x, home_y: y, inside: OUTDOORS, lot_x: 0.0, lot_y: 0.0, way_x: x, way_y: y, way_t: 0.0, bash: Bash::none() }
+    Zombie { id: id, kind: kind, x: x, y: y, z: z, yaw: yaw, hp: foe::def(kind).hp, speed: speed, mind: mind, goal_x: x, goal_y: y, timer: senses::IDLE_MIN, act: Move::Free, act_t: 0.0, bitten: false, recover: 0.0, stagger: 0.0, phase: 0.0, standing: true, pack: pack, down: -1.0, hunt: hunt, face_x: -(sin(yaw) as f64), face_y: -(cos(yaw) as f64), sees: false, look_t: ((id % 12) as f64) / 60.0, ready: 0.0, dir_x: 0.0, dir_y: 0.0, moved: 0.0, stuck: 0.0, side: side, anchor_x: x, anchor_y: y, idle: 0.0, rest: 0.0, knock: 0.0, car_wait: 0.0, rush: -RUSH_REST, resident: false, home_x: x, home_y: y, inside: OUTDOORS, lot_x: 0.0, lot_y: 0.0, way_x: x, way_y: y, way_t: 0.0, bash: Bash::none() }
 }
 
 #[derive(Clone, Copy)]
@@ -1625,6 +1626,15 @@ impl Survival {
                 heard = self.foes_hears(world, &z);
             }
         }
+        // ---- a brute that sees the player from some way off charges, and is out of breath after it
+        if z.kind == foe::BRUTE {
+            z.rush -= dt;
+            if z.rush <= -RUSH_REST && z.sees && level && z.act == Move::Free && d > RUSH_FROM && d < RUSH_TO && prey.alive {
+                z.rush = RUSH_LASTS;
+                self.event(EventKind::Charge, z.x, z.y, z.z, 0.0);
+            }
+            z.speed = if z.rush > 0.0 { RUSH } else if z.rush > -RUSH_WINDED { def.speed * 0.25 } else { def.speed };
+        }
         // ---- mind
         // (dawn ends the pack: what it knew for ever it now forgets like anyone)
         if !z.pack && z.hunt > LONGEST_HUNT {
@@ -2071,6 +2081,12 @@ impl Survival {
 }
 
 const BRUTE_REELS: f64 = 0.3; // of the time another would
+const RUSH: f64 = 205.0; // game units a second a brute makes in its charge,
+const RUSH_LASTS: f64 = 2.6; // for so many seconds,
+const RUSH_WINDED: f64 = 2.2; // after which it stands about for so many
+const RUSH_REST: f64 = 7.0; // and does not charge again before so many
+const RUSH_FROM: f64 = 190.0; // it begins one from as far as this
+const RUSH_TO: f64 = 640.0; // to this
 const LONGEST_HUNT: f64 = 120.0; // seconds: whom the director sends knows for so long at most
 const DOOR_BACK: f64 = 17.0; // game units
 const DOOR_EASE: f64 = 50.0; // units a second

@@ -9,7 +9,7 @@
 // stands where it was left for as long as the program runs (in the world of its seed and town layout).
 
 use fang::batch::Batch;
-use fang::host::Input;
+use fang::host::{Input, BUTTON_LEFT};
 use fang::math::{atan2, clamp, cos, sin, Mat4, Vec3, PI, TWO_PI};
 use fang::render::Renderer;
 use fang::skin::SkinMesh;
@@ -663,6 +663,18 @@ impl Cars {
                 return Some(p);
             }
         }
+        // wedged in: anywhere round it under the open sky
+        for ring in 0..4 {
+            for k in 0..12 {
+                let a = (k as f32) * TWO_PI / 12.0;
+                let far = HALF_LENGTH + 20.0 + 30.0 * ring as f64;
+                let p = (s.x + (cos(a) as f64) * far, s.y + (sin(a) as f64) * far);
+                let z = world.footing(p.0, p.1);
+                if self.free_spot(world, plane, p.0, p.1) && !world.indoors(p.0, p.1, z + 30.0) && !world.inside_building(p.0, p.1, z + 10.0, &mut self.scratch) {
+                    return Some(p);
+                }
+            }
+        }
         None
     }
 
@@ -843,6 +855,9 @@ impl Cars {
         self.follow_yaw = wrap(self.follow_yaw + wrap(behind - self.follow_yaw) * (4.0 * dt).min(1.0));
         let dx = input.mouse_dx();
         let dy = input.mouse_dy();
+        if input.buttons & BUTTON_LEFT != 0 {
+            self.idle = 0.0; // somebody shoots where the view is turned to
+        }
         if dx != 0 || dy != 0 {
             self.look_yaw = wrap(self.look_yaw - (dx as f32) * mouse_sens);
             self.look_pitch = clamp(self.look_pitch - (dy as f32) * mouse_sens, -0.8, 0.4);
