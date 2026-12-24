@@ -1,0 +1,5 @@
+#![targets("x86_64-linux")]
+#![total]
+
+pub mod book;
+pub mod save;

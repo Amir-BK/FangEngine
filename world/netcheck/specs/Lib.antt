@@ -1,1 +1,2 @@
+pub from Rattle.areas.specs use all_of, folk_short, save_short
 pub from Rattle.wire.specs use ask_short, tell_short

@@ -1,0 +1,60 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from RattleGenerated.Prelude use List, ℕ, length, ◌+◌, ◌-◌, ◌++◌, ◌<◌, ◌≡◌, ◌≤◌, ⊤
+from native.List use get_elem?
+from Rattle.areas.crate.given use
+    book-find-given, book-near-given, save-doors-given, save-folks-given, save-put_doors-given, save-put_folks-given, save-sum-given
+from Rattle.areas.crate.proofs.Lists use Going
+from Rattle.areas.specs use
+    Unnamed, all_of, door_bytes, door_fits, each_bytes, folk_bytes, folk_fits, folk_short, sum_from, sum_of, within
+from Rattle.areas.types use save-Door as Door, save-Folk as Folk
+
+abbrev pub save-put_folks {𝓁} : save-put_folks-given {𝓁, _}
+save-put_folks = record {
+  loop-f = λ now. (now.out.old ++ each_bytes folk_bytes now.f-iterator ≡ now.args.out.old ++ each_bytes folk_bytes now.them.now)
+    × all_of folk_short now.f-iterator
+    × (all_of folk_fits now.f-iterator → all_of folk_fits now.them.now);
+}
+
+abbrev pub save-put_doors {𝓁} : save-put_doors-given {𝓁, _}
+save-put_doors = record {
+  loop-d = λ now. (now.out.old ++ each_bytes door_bytes now.d-iterator ≡ now.args.out.old ++ each_bytes door_bytes now.them.now)
+    × (all_of door_fits now.d-iterator → all_of door_fits now.them.now);
+}
+
+abbrev pub save-folks {𝓁} : save-folks-given {𝓁, _}
+save-folks = record {
+  each = λ now. (length now.out + now.left ≡ now.n)
+    × (now.args.r.old ≡ each_bytes folk_bytes now.out ++ now.r.old)
+    × all_of folk_fits now.out
+    × ((all : List Folk) (rest : List ℕ) → all_of folk_fits all → length all ≡ now.n → now.args.r.old ≡ each_bytes folk_bytes all ++ rest →
+        Going folk_bytes folk_fits now.out now.r.old rest now.left all);
+  each-measure = λ now. now.left;
+}
+
+abbrev pub save-doors {𝓁} : save-doors-given {𝓁, _}
+save-doors = record {
+  each = λ now. (length now.out + now.left ≡ now.n)
+    × (now.args.r.old ≡ each_bytes door_bytes now.out ++ now.r.old)
+    × all_of door_fits now.out
+    × ((all : List Door) (rest : List ℕ) → all_of door_fits all → length all ≡ now.n → now.args.r.old ≡ each_bytes door_bytes all ++ rest →
+        Going door_bytes door_fits now.out now.r.old rest now.left all);
+  each-measure = λ now. now.left;
+}
+
+abbrev pub save-sum {𝓁} : save-sum-given {𝓁, _}
+save-sum = record {
+  loop-b = λ now. sum_from now.h now.b-iterator ≡ sum_of now.bytes.now;
+}
+
+abbrev pub book-find {𝓁} : book-find-given {𝓁, _}
+book-find = record {
+  loop-i = λ now. Unnamed now.doors.now now.i now.lot_x now.lot_y now.n;
+  loop-i-measure = λ now. length now.doors - now.i;
+}
+
+abbrev pub book-near {𝓁} : book-near-given {𝓁, _}
+book-near = record {
+  loop-d = λ now. now.out.old ++ within now.x now.y now.r now.d-iterator ≡ now.args.out.old ++ within now.x now.y now.r now.doors.now;
+}

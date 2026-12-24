@@ -1,0 +1,329 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+from RattleGenerated.Prelude use List, Some, ℕ, ⊤, [], length, ◌++◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌, ◌≡◌, ◌∷◌
+from std.Path use ap, sym, subst, ◌∙◌
+from Rattle.core.specs.Lemmas.Auto use auto, with_elements, with_lists
+from std.List use append-nil, append_assoc
+from native.List use drop_left, elements, length-take_of_le, lengths, take-append-drop, take_left
+from std.Logic use inl, inr
+from Rattle.areas.crate.needs use
+    book-put-returns-clause-found-goal, book-put-returns-clause-kept-goal,
+    save-body_read-returns-in_err-doors_read-clause-whole-goal, save-body_read-returns-then-not-done-clause-whole-goal,
+    save-doors-each-preserved-goal, save-doors-returns-in_err-d-clause-whole-goal,
+    save-feet-returns-clause-only-goal,
+    save-folk-returns-clause-whole-goal, save-folk-returns-in_err-placed-clause-whole-goal,
+    save-folk-returns-in_err-spent-clause-whole-goal, save-folk-returns-in_err-stand-clause-whole-goal,
+    save-folks-each-preserved-goal, save-folks-returns-in_err-f-clause-whole-goal,
+    save-parse-returns-clause-only-goal, save-parse-returns-clause-whole-goal,
+    save-parse-returns-in-None-2-clause-whole-goal, save-parse-returns-in-None-3-clause-whole-goal,
+    save-parse-returns-in-None-4-clause-whole-goal, save-parse-returns-in-None-5-clause-whole-goal,
+    save-parse-returns-in-None-clause-whole-goal, save-parse-returns-then-not-done-clause-whole-goal,
+    save-write-cast-len-3-goal
+from Rattle.areas.crate.proofs.Book use append_first, append_kept, set_first, set_kept
+from Rattle.areas.crate.proofs.Lists use all_of-one-more, each_bytes-one-more, more-there, on
+from Rattle.areas.crate.proofs.Save use body-front, body-short, folk-front, header, sum_of-small, tail_at, tail_folk, tail_given, tail_word
+from Rattle.areas.specs use
+    Absent, First, Unnamed, all_of, body_bytes, door_bytes, door_fits, each_bytes, feet_bytes, folk_bytes, folk_fits, framed, sum_of
+from native.List use get_elem?, set
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_end, at_set_same
+from Rattle.wire.specs use text_bytes
+from Rattle.core.specs.Numbers.Bits use little_endian
+
+pub mod Book
+pub mod Lists
+pub mod Save
+
+pub ruleset default_tactic = (auto, with_elements, with_lists, elements, lengths, append-nil, append_assoc, take_left, drop_left, take-append-drop)
+
+-- A figure, then somebody: what is written is read.
+
+pub save-feet-returns-clause-only {𝓁} : save-feet-returns-clause-only-goal {𝓁}
+save-feet-returns-clause-only known = grind (append_assoc,
+    known.u64-x.ensures.only known.in_ok-x.field-0 known.in_ok-x.is,
+    known.u64-y.ensures.only known.in_ok-y.field-0 known.in_ok-y.is,
+    known.u64-z.ensures.only known.in_ok-z.field-0 known.in_ok-z.is,
+    known.u64-road.ensures.only known.in_ok-road.field-0 known.in_ok-road.is,
+    known.u64-depth.ensures.only known.in_ok-depth.field-0 known.in_ok-depth.is,
+    known.u32-yaw.ensures.only known.in_ok-yaw.field-0 known.in_ok-yaw.is,
+    known.u32-speed.ensures.only known.in_ok-speed.field-0 known.in_ok-speed.is,
+    known.u32-aside.ensures.only known.in_ok-aside.field-0 known.in_ok-aside.is,
+    known.u32-legs.ensures.only known.in_ok-legs.field-0 known.in_ok-legs.is,
+    known.u16-state.ensures.only known.in_ok-state.field-0 known.in_ok-state.is)
+
+pub save-folk-returns-in_err-placed-clause-whole {𝓁} : save-folk-returns-in_err-placed-clause-whole-goal {𝓁}
+save-folk-returns-in_err-placed-clause-whole known f rest fits is =
+  let flat = is ∙ folk-front f rest in
+  let a = known.u16-who.ensures.whole f.who _ fits.0 flat in
+  let b = known.text-hash.ensures.whole f.hash _ fits.1 a.1 in
+  let c = known.text-name.ensures.whole f.name _ fits.2 b.1 in
+  let d = known.text-looks.ensures.whole f.looks _ fits.3 c.1 in
+  let e = known.u8-placed.ensures.whole f.placed _ d.1 in
+  grind (e.0, known.in_err-placed.is)
+
+pub save-folk-returns-in_err-stand-clause-whole {𝓁} : save-folk-returns-in_err-stand-clause-whole-goal {𝓁}
+save-folk-returns-in_err-stand-clause-whole known f rest fits is =
+  let flat = is ∙ folk-front f rest in
+  let a = known.u16-who.ensures.whole f.who _ fits.0 flat in
+  let b = known.text-hash.ensures.whole f.hash _ fits.1 a.1 in
+  let c = known.text-name.ensures.whole f.name _ fits.2 b.1 in
+  let d = known.text-looks.ensures.whole f.looks _ fits.3 c.1 in
+  let e = known.u8-placed.ensures.whole f.placed _ d.1 in
+  let g = known.feet-stand.ensures.whole f.feet _ fits.4 e.1 in
+  grind (g.0, known.in_err-stand.is)
+
+pub save-folk-returns-in_err-spent-clause-whole {𝓁} : save-folk-returns-in_err-spent-clause-whole-goal {𝓁}
+save-folk-returns-in_err-spent-clause-whole known f rest fits is =
+  let flat = is ∙ folk-front f rest in
+  let a = known.u16-who.ensures.whole f.who _ fits.0 flat in
+  let b = known.text-hash.ensures.whole f.hash _ fits.1 a.1 in
+  let c = known.text-name.ensures.whole f.name _ fits.2 b.1 in
+  let d = known.text-looks.ensures.whole f.looks _ fits.3 c.1 in
+  let e = known.u8-placed.ensures.whole f.placed _ d.1 in
+  let g = known.feet-stand.ensures.whole f.feet _ fits.4 e.1 in
+  let h = known.u32-spent.ensures.whole f.spent rest fits.5 g.1 in
+  grind (h.0, known.in_err-spent.is)
+
+pub save-folk-returns-clause-whole {𝓁} : save-folk-returns-clause-whole-goal {𝓁}
+save-folk-returns-clause-whole known f rest fits is =
+  let flat = is ∙ folk-front f rest in
+  let a = known.u16-who.ensures.whole f.who _ fits.0 flat in
+  let b = known.text-hash.ensures.whole f.hash _ fits.1 a.1 in
+  let c = known.text-name.ensures.whole f.name _ fits.2 b.1 in
+  let d = known.text-looks.ensures.whole f.looks _ fits.3 c.1 in
+  let e = known.u8-placed.ensures.whole f.placed _ d.1 in
+  let g = known.feet-stand.ensures.whole f.feet _ fits.4 e.1 in
+  let h = known.u32-spent.ensures.whole f.spent rest fits.5 g.1 in
+  grind (a.0, b.0, c.0, d.0, e.0, g.0, h.0, h.1, known.in_ok-who.is, known.in_ok-hash.is, known.in_ok-name.is, known.in_ok-looks.is,
+    known.in_ok-placed.is, known.in_ok-stand.is, known.in_ok-spent.is)
+
+-- The two loops that read a list, the same but for the item.
+
+pub save-folks-each-preserved {𝓁} : save-folks-each-preserved-goal {𝓁}
+save-folks-each-preserved known =
+  let o = known.in_ok-f.field-0 in
+  let pushed = known.push.ensures.value in
+  let got = known.folk-f.ensures.only o known.in_ok-f.is in
+  let more : each_bytes folk_bytes known.borrow-push.new ≡ each_bytes folk_bytes known.each.out ++ folk_bytes o =
+    ap (each_bytes folk_bytes) pushed ∙ each_bytes-one-more folk_bytes known.each.out o in
+  ( grind (lengths, pushed, known.left.is, known.each-test.is, known.each.invariant.0)
+  , known.each.invariant.1 ∙ ap (λ l. each_bytes folk_bytes known.each.out ++ l) got.0
+      ∙ sym (append_assoc (each_bytes folk_bytes known.each.out) (folk_bytes o) known.borrow-folk.new)
+      ∙ ap (λ l. l ++ known.borrow-folk.new) (sym more)
+  , subst (all_of folk_fits) (sym pushed) (all_of-one-more folk_fits known.each.out o known.each.invariant.2 got.1)
+  , λ all rest fit long is.
+      let next = on folk_bytes folk_fits known.each.out known.each.r known.borrow-folk.new rest known.each.left all o
+        (λ a tail fits at. let read = known.folk-f.ensures.whole a tail fits at in (sym known.in_ok-f.is ∙ read.0, read.1))
+        known.each-test.is (known.each.invariant.3 all rest fit long is) in
+      (next.0, next.1 ∙ ap (λ l. l ++ next.0) (sym pushed), next.2, next.3, next.4 ∙ sym known.left.is) )
+
+pub save-folks-returns-in_err-f-clause-whole {𝓁} : save-folks-returns-in_err-f-clause-whole-goal {𝓁}
+save-folks-returns-in_err-f-clause-whole known v rest fit long is =
+  let there = more-there folk_bytes folk_fits known.each.out known.each.r rest known.each.left v known.folk-f.result
+    (λ a tail fits at. (known.folk-f.ensures.whole a tail fits at).0) known.each-test.is (known.each.invariant.3 v rest fit long is) in
+  grind (there.1, known.in_err-f.is)
+
+pub save-doors-each-preserved {𝓁} : save-doors-each-preserved-goal {𝓁}
+save-doors-each-preserved known =
+  let o = known.in_ok-d.field-0 in
+  let pushed = known.push.ensures.value in
+  let got = known.door-d.ensures.only o known.in_ok-d.is in
+  let more : each_bytes door_bytes known.borrow-push.new ≡ each_bytes door_bytes known.each.out ++ door_bytes o =
+    ap (each_bytes door_bytes) pushed ∙ each_bytes-one-more door_bytes known.each.out o in
+  ( grind (lengths, pushed, known.left.is, known.each-test.is, known.each.invariant.0)
+  , known.each.invariant.1 ∙ ap (λ l. each_bytes door_bytes known.each.out ++ l) got.0
+      ∙ sym (append_assoc (each_bytes door_bytes known.each.out) (door_bytes o) known.borrow-door.new)
+      ∙ ap (λ l. l ++ known.borrow-door.new) (sym more)
+  , subst (all_of door_fits) (sym pushed) (all_of-one-more door_fits known.each.out o known.each.invariant.2 got.1)
+  , λ all rest fit long is.
+      let next = on door_bytes door_fits known.each.out known.each.r known.borrow-door.new rest known.each.left all o
+        (λ a tail fits at. let read = known.door-d.ensures.whole a tail fits at in (sym known.in_ok-d.is ∙ read.0, read.1))
+        known.each-test.is (known.each.invariant.3 all rest fit long is) in
+      (next.0, next.1 ∙ ap (λ l. l ++ next.0) (sym pushed), next.2, next.3, next.4 ∙ sym known.left.is) )
+
+pub save-doors-returns-in_err-d-clause-whole {𝓁} : save-doors-returns-in_err-d-clause-whole-goal {𝓁}
+save-doors-returns-in_err-d-clause-whole known v rest fit long is =
+  let there = more-there door_bytes door_fits known.each.out known.each.r rest known.each.left v known.door-d.result
+    (λ a tail fits at. (known.door-d.ensures.whole a tail fits at).0) known.each-test.is (known.each.invariant.3 v rest fit long is) in
+  grind (there.1, known.in_err-d.is)
+
+-- The body.
+
+pub save-body_read-returns-in_err-doors_read-clause-whole {𝓁} : save-body_read-returns-in_err-doors_read-clause-whole-goal {𝓁}
+save-body_read-returns-in_err-doors_read-clause-whole known s fits is =
+  let a = known.u32-stamp.ensures.whole s.stamp (tail_at s) fits.0 (is ∙ body-front s) in
+  let b = known.u64-at.ensures.whole s.at (tail_word s) fits.1 a.1 in
+  let c = known.text-word.ensures.whole s.word (tail_given s) fits.2 b.1 in
+  let d = known.text-given.ensures.whole s.given (tail_folk s) fits.3 c.1 in
+  let e = known.u16-many.ensures.whole (length s.folk) _ omega d.1 in
+  let long : length s.folk ≡ known.in_ok-many.field-0 = grind (e.0, known.in_ok-many.is) in
+  let g = known.folks-folk_read.ensures.whole s.folk _ fits.6 long e.1 in
+  let h = known.u16-shut.ensures.whole (length s.doors) _ omega g.1 in
+  let shut : length s.doors ≡ known.in_ok-shut.field-0 = grind (h.0, known.in_ok-shut.is) in
+  let i = known.doors-doors_read.ensures.whole s.doors [] fits.7 shut (h.1 ∙ sym (append-nil (each_bytes door_bytes s.doors))) in
+  grind (i.0, known.in_err-doors_read.is)
+
+pub save-body_read-returns-then-not-done-clause-whole {𝓁} : save-body_read-returns-then-not-done-clause-whole-goal {𝓁}
+save-body_read-returns-then-not-done-clause-whole known s fits is =
+  let a = known.u32-stamp.ensures.whole s.stamp (tail_at s) fits.0 (is ∙ body-front s) in
+  let b = known.u64-at.ensures.whole s.at (tail_word s) fits.1 a.1 in
+  let c = known.text-word.ensures.whole s.word (tail_given s) fits.2 b.1 in
+  let d = known.text-given.ensures.whole s.given (tail_folk s) fits.3 c.1 in
+  let e = known.u16-many.ensures.whole (length s.folk) _ omega d.1 in
+  let long : length s.folk ≡ known.in_ok-many.field-0 = grind (e.0, known.in_ok-many.is) in
+  let g = known.folks-folk_read.ensures.whole s.folk _ fits.6 long e.1 in
+  let h = known.u16-shut.ensures.whole (length s.doors) _ omega g.1 in
+  let shut : length s.doors ≡ known.in_ok-shut.field-0 = grind (h.0, known.in_ok-shut.is) in
+  let i = known.doors-doors_read.ensures.whole s.doors [] fits.7 shut (h.1 ∙ sym (append-nil (each_bytes door_bytes s.doors))) in
+  grind (i.1, known.done.ensures.value, known.if-not-done.is)
+
+pub save-write-cast-len-3 {𝓁} : save-write-cast-len-3-goal {𝓁}
+save-write-cast-len-3 known =
+  let s = known.args.s.now in
+  let short = known.requires in
+  let folk : all_of folk_fits s.folk = grind (known.put_folks.ensures.fits, known.deref-3.ensures.value) in
+  let doors : all_of door_fits s.doors = grind (known.put_doors.ensures.fits, known.deref-4.ensures.value) in
+  let body : known.borrow-put_doors.new ≡ body_bytes s = grind only (
+      known.new-body.ensures.value, known.put_u32.ensures.value, known.put_u64.ensures.value, known.put_text.ensures.value,
+      known.put_text-2.ensures.value, known.deref.ensures.value, known.deref-2.ensures.value, known.put_u16.ensures.value,
+      known.len.ensures.value, known.put_folks.ensures.bytes, known.deref-3.ensures.value, known.put_u16-2.ensures.value,
+      known.len-2.ensures.value, known.put_doors.ensures.bytes, known.deref-4.ensures.value) in
+  let long : length (body_bytes s) < 4294967296 = body-short s short.0 short.1 short.2 folk short.3 doors in
+  grind (known.len-3.ensures.value, body, long)
+
+-- The header, then the body.
+
+pub save-parse-returns-in-None-clause-whole {𝓁} : save-parse-returns-in-None-clause-whole-goal {𝓁}
+save-parse-returns-in-None-clause-whole known s fits is =
+  let a = known.u64.ensures.whole 4996252662548545862 _ omega (known.of-r.ensures.value ∙ is) in
+  grind (a.0, known.in-None.is)
+
+pub save-parse-returns-in-None-2-clause-whole {𝓁} : save-parse-returns-in-None-2-clause-whole-goal {𝓁}
+save-parse-returns-in-None-2-clause-whole known s fits is =
+  let a = known.u64.ensures.whole 4996252662548545862 _ omega (known.of-r.ensures.value ∙ is) in
+  let b = known.u16.ensures.whole 1 _ omega a.1 in
+  grind (b.0, known.in-None-u16.is)
+
+pub save-parse-returns-in-None-3-clause-whole {𝓁} : save-parse-returns-in-None-3-clause-whole-goal {𝓁}
+save-parse-returns-in-None-3-clause-whole known s fits is =
+  let body = body_bytes s in
+  let short : length body < 4294967296 = body-short s fits.2 fits.3 fits.4 fits.6 fits.5 fits.7 in
+  let a = known.u64.ensures.whole 4996252662548545862 _ omega (known.of-r.ensures.value ∙ is) in
+  let b = known.u16.ensures.whole 1 _ omega a.1 in
+  let c = known.u32.ensures.whole (length body) _ short b.1 in
+  grind (c.0, known.in-None-u32.is)
+
+pub save-parse-returns-in-None-4-clause-whole {𝓁} : save-parse-returns-in-None-4-clause-whole-goal {𝓁}
+save-parse-returns-in-None-4-clause-whole known s fits is =
+  let body = body_bytes s in
+  let short : length body < 4294967296 = body-short s fits.2 fits.3 fits.4 fits.6 fits.5 fits.7 in
+  let a = known.u64.ensures.whole 4996252662548545862 _ omega (known.of-r.ensures.value ∙ is) in
+  let b = known.u16.ensures.whole 1 _ omega a.1 in
+  let c = known.u32.ensures.whole (length body) _ short b.1 in
+  let d = known.u64-2.ensures.whole (sum_of body) _ (sum_of-small body) c.1 in
+  grind (d.0, known.in-None-u64.is)
+
+pub save-parse-returns-in-None-5-clause-whole {𝓁} : save-parse-returns-in-None-5-clause-whole-goal {𝓁}
+save-parse-returns-in-None-5-clause-whole known s fits is =
+  let body = body_bytes s in
+  let short : length body < 4294967296 = body-short s fits.2 fits.3 fits.4 fits.6 fits.5 fits.7 in
+  let a = known.u64.ensures.whole 4996252662548545862 _ omega (known.of-r.ensures.value ∙ is) in
+  let b = known.u16.ensures.whole 1 _ omega a.1 in
+  let c = known.u32.ensures.whole (length body) _ short b.1 in
+  let d = known.u64-2.ensures.whole (sum_of body) _ (sum_of-small body) c.1 in
+  let long : length body ≡ known.in-Some-u32.field-0 = grind (c.0, known.in-Some-u32.is) in
+  let e = known.some.ensures.whole body [] long (d.1 ∙ sym (append-nil body)) in
+  grind (e.0, known.in-None-some.is)
+
+pub save-parse-returns-then-not-done-clause-whole {𝓁} : save-parse-returns-then-not-done-clause-whole-goal {𝓁}
+save-parse-returns-then-not-done-clause-whole known s fits is =
+  let body = body_bytes s in
+  let short : length body < 4294967296 = body-short s fits.2 fits.3 fits.4 fits.6 fits.5 fits.7 in
+  let a = known.u64.ensures.whole 4996252662548545862 _ omega (known.of-r.ensures.value ∙ is) in
+  let b = known.u16.ensures.whole 1 _ omega a.1 in
+  let c = known.u32.ensures.whole (length body) _ short b.1 in
+  let d = known.u64-2.ensures.whole (sum_of body) _ (sum_of-small body) c.1 in
+  let long : length body ≡ known.in-Some-u32.field-0 = grind (c.0, known.in-Some-u32.is) in
+  let e = known.some.ensures.whole body [] long (d.1 ∙ sym (append-nil body)) in
+  grind (e.1, known.done.ensures.value, known.if-not-done.is)
+
+pub save-parse-returns-clause-whole {𝓁} : save-parse-returns-clause-whole-goal {𝓁}
+save-parse-returns-clause-whole known s fits is =
+  let body = body_bytes s in
+  let short : length body < 4294967296 = body-short s fits.2 fits.3 fits.4 fits.6 fits.5 fits.7 in
+  let a = known.u64.ensures.whole 4996252662548545862 _ omega (known.of-r.ensures.value ∙ is) in
+  let b = known.u16.ensures.whole 1 _ omega a.1 in
+  let c = known.u32.ensures.whole (length body) _ short b.1 in
+  let d = known.u64-2.ensures.whole (sum_of body) _ (sum_of-small body) c.1 in
+  let long : length body ≡ known.in-Some-u32.field-0 = grind (c.0, known.in-Some-u32.is) in
+  let e = known.some.ensures.whole body [] long (d.1 ∙ sym (append-nil body)) in
+  let same : known.in-Some-some.field-0 ≡ body = grind (e.0, known.in-Some-some.is) in
+  let read = known.body_read.ensures.whole s fits (grind (known.of.ensures.value, known.deref-2.ensures.value, same)) in
+  elim known.match-body_read.branch [
+    | inl way ↦ grind (read, way.in-Some-body_read.is, way.value-is)
+    | inr way ↦ absurd (grind (read, way.in-None-body_read.is))
+  ]
+
+pub save-parse-returns-clause-only {𝓁} : save-parse-returns-clause-only-goal {𝓁}
+save-parse-returns-clause-only known s is =
+  elim known.match-body_read.branch [
+    | inl way ↦
+        let body = known.in-Some-some.field-0 in
+        let same : way.in-Some-body_read.field-0 ≡ s = grind (is, way.value-is) in
+        let read = known.body_read.ensures.only s (way.in-Some-body_read.is ∙ ap Some same) in
+        let given : body ≡ body_bytes s = grind only (read.0, known.of.ensures.value, known.deref-2.ensures.value) in
+        let taken = known.some.ensures.only body known.in-Some-some.is in
+        let sound : known.in-Some-u64.field-0 ≡ sum_of body =
+          grind only (known.sum.ensures.value, known.deref.ensures.value, known.if-sum-sound.is) in
+        let whole = header known.args.bytes.now _ _ _ _ _ body _ _ _ _
+          (sym known.of-r.ensures.value ∙ known.u64.ensures.only known.in-Some.field-0 known.in-Some.is)
+          (known.u16.ensures.only known.in-Some-u16.field-0 known.in-Some-u16.is)
+          (known.u32.ensures.only known.in-Some-u32.field-0 known.in-Some-u32.is)
+          (known.u64-2.ensures.only known.in-Some-u64.field-0 known.in-Some-u64.is)
+          taken.1
+          (known.done.ensures.value.0 known.if-not-done.is)
+          known.if-magic-ne4996252662548545862.is known.if-format-ne1.is taken.0 sound in
+        (whole ∙ ap framed given, read.1)
+    | inr way ↦ absurd (grind (is, way.value-is))
+  ]
+
+-- The book.
+
+pub book-put-returns-clause-found {𝓁} : book-put-returns-clause-found-goal {𝓁}
+book-put-returns-clause-found known _ =
+  let old = known.args.doors.old in
+  let d = known.args.d in
+  let seen : known.deref.result.now ≡ old = grind (known.deref.ensures.value) in
+  elim known.match-find.branch [
+    | inl way ↦
+        let i = way.in-Some.field-0 in
+        let hit = known.find.ensures.hit i way.in-Some.is in
+        let below : i < length old = grind (hit.0, seen) in
+        let new : known.args.doors.new ≡ set old i d =
+          grind (way.deref_mut.ensures.before, way.deref_mut.ensures.after, way.end-value) in
+        let first = set_first old i d below (subst (λ l. Unnamed l i d.lot_x d.lot_y d.n) seen hit.1.1) in
+        let both = subst (λ l. First l i d.lot_x d.lot_y d.n × (get_elem? l i ≡ Some d)) (sym new) (first, at_set_same old i d below) in
+        (i, both.0, both.1)
+    | inr way ↦
+        let none = subst (λ l. Absent l d.lot_x d.lot_y d.n) seen (known.find.ensures.miss way.in-None.is) in
+        let first = append_first old d none in
+        let both = subst (λ l. First l (length old) d.lot_x d.lot_y d.n × (get_elem? l (length old) ≡ Some d))
+          (sym way.push.ensures.value) (first, at_end old d) in
+        (length old, both.0, both.1)
+  ]
+
+pub book-put-returns-clause-kept {𝓁} : book-put-returns-clause-kept-goal {𝓁}
+book-put-returns-clause-kept known j e there other =
+  let old = known.args.doors.old in
+  let d = known.args.d in
+  let seen : known.deref.result.now ≡ old = grind (known.deref.ensures.value) in
+  elim known.match-find.branch [
+    | inl way ↦
+        let i = way.in-Some.field-0 in
+        let first = subst (λ l. First l i d.lot_x d.lot_y d.n) seen (known.find.ensures.hit i way.in-Some.is).1 in
+        let new : known.args.doors.new ≡ set old i d =
+          grind (way.deref_mut.ensures.before, way.deref_mut.ensures.after, way.end-value) in
+        subst (λ l. get_elem? l j ≡ Some e) (sym new) (set_kept old i d first.0.0 first.0.1 first.0.2 j e there other)
+    | inr way ↦
+        subst (λ l. get_elem? l j ≡ Some e) (sym way.push.ensures.value) (append_kept old d e j there)
+  ]

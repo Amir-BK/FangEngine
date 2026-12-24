@@ -42,5 +42,5 @@ that uses a crate from here belongs here too, not in `examples/`.
 | `namecheck` | the names of towns and their signs, the same from both compilers |
 | `plantcheck` `treecheck` `farhousecheck` | plants; distant trees and houses against the real ones |
 | `eztreecheck` | the shapes of the branching trees |
-| `netcheck` | the server's messages and hashes |
+| `netcheck` | the server's messages, hashes and saves |
 | `reliefcheck` | mountains, and that nothing stands in a lake |

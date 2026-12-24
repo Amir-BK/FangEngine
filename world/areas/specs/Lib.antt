@@ -1,0 +1,103 @@
+from RattleGenerated.Prelude use
+    Bool, List, Some, [], cond, leb, length, true, ℕ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌++◌, ◌+◌, ◌<◌, ◌^◌, ◌≡◌, ◌≤◌, ◌∷◌
+from native.List use get_elem?
+from Rattle.core.specs.Numbers.Bits use little_endian
+from Rattle.areas.types use save-Door as Door, save-Folk as Folk, save-Save as Save
+from Rattle.wire.specs use text_bytes
+from Rattle.wire.types use tell-Own as Own
+
+-- A list in a file is its items one after another.
+abbrev pub each_bytes : {A : Type 0} → (A → List ℕ) → List A → List ℕ
+each_bytes _ [] = []
+each_bytes bytes (a ∷ rest) = bytes a ++ each_bytes bytes rest
+
+abbrev pub all_of : {A : Type 0} → (A → Type 0) → List A → Type 0
+all_of _ [] = ⊤
+all_of fits (a ∷ rest) = fits a × all_of fits rest
+
+abbrev pub feet_bytes : Own → List ℕ
+feet_bytes o =
+  little_endian 8 o.x ++ little_endian 8 o.y ++ little_endian 8 o.z ++ little_endian 8 o.road ++ little_endian 8 o.depth
+    ++ little_endian 4 o.yaw ++ little_endian 4 o.speed ++ little_endian 4 o.aside ++ little_endian 4 o.legs ++ little_endian 2 o.state
+
+abbrev pub feet_fits : Own → Type 0
+feet_fits o =
+  (o.x < 2 ^ 64) × (o.y < 2 ^ 64) × (o.z < 2 ^ 64) × (o.road < 2 ^ 64) × (o.depth < 2 ^ 64) × (o.yaw < 2 ^ 32)
+    × (o.speed < 2 ^ 32) × (o.aside < 2 ^ 32) × (o.legs < 2 ^ 32) × (o.state < 2 ^ 16)
+
+abbrev pub folk_bytes : Folk → List ℕ
+folk_bytes f =
+  little_endian 2 f.who ++ text_bytes f.hash ++ text_bytes f.name ++ text_bytes f.looks ++ f.placed ∷ feet_bytes f.feet
+    ++ little_endian 4 f.spent
+
+-- What a writer asks of its caller: the rest of `fits` holds for any value of the type.
+abbrev pub folk_short : Folk → Type 0
+folk_short f = (length f.hash ≤ 32) × (length f.name ≤ 24) × (length f.looks ≤ 16)
+
+abbrev pub folk_fits : Folk → Type 0
+folk_fits f =
+  (f.who < 2 ^ 16) × (length f.hash ≤ 32) × (length f.name ≤ 24) × (length f.looks ≤ 16) × feet_fits f.feet × (f.spent < 2 ^ 32)
+
+abbrev pub door_bytes : Door → List ℕ
+door_bytes d =
+  little_endian 8 d.lot_x ++ little_endian 8 d.lot_y ++ little_endian 2 d.n ++ little_endian 2 d.area_x ++ little_endian 2 d.area_y
+    ++ d.state ∷ little_endian 2 d.points ++ d.mends ∷ little_endian 8 d.touched
+
+abbrev pub door_fits : Door → Type 0
+door_fits d =
+  (d.lot_x < 2 ^ 64) × (d.lot_y < 2 ^ 64) × (d.n < 2 ^ 16) × (d.area_x < 2 ^ 16) × (d.area_y < 2 ^ 16) × (d.points < 2 ^ 16)
+    × (d.touched < 2 ^ 64)
+
+abbrev pub body_bytes : Save → List ℕ
+body_bytes s =
+  little_endian 4 s.stamp ++ little_endian 8 s.at ++ text_bytes s.word ++ text_bytes s.given
+    ++ little_endian 2 (length s.folk) ++ each_bytes folk_bytes s.folk
+    ++ little_endian 2 (length s.doors) ++ each_bytes door_bytes s.doors
+
+abbrev pub save_short : Save → Type 0
+save_short s = (length s.word ≤ 32) × (length s.given ≤ 32) × (length s.folk ≤ 65535) × (length s.doors ≤ 65535) × all_of folk_short s.folk
+
+abbrev pub save_fits : Save → Type 0
+save_fits s =
+  (s.stamp < 2 ^ 32) × (s.at < 2 ^ 64) × (length s.word ≤ 32) × (length s.given ≤ 32) × (length s.folk ≤ 65535)
+    × (length s.doors ≤ 65535) × all_of folk_fits s.folk × all_of door_fits s.doors
+
+-- The checksum: each byte takes what there is times an odd number and adds itself and one. From a start, and for a byte, this can be undone,
+-- so a change of one byte always changes the end; zeros in place of the end of a file change it too.
+abbrev pub sum_from : ℕ → List ℕ → ℕ
+sum_from h [] = h
+sum_from h (b ∷ rest) = sum_from ((h * 1099511628211 % 18446744073709551616 + (b + 1)) % 18446744073709551616) rest
+
+abbrev pub sum_of : List ℕ → ℕ
+sum_of bytes = sum_from 14695981039346656037 bytes
+
+-- "FANGSAVE", format 1, the body's length and sum, the body.
+abbrev pub framed : List ℕ → List ℕ
+framed body =
+  [ 70, 65, 78, 71, 83, 65, 86, 69 ] ++ little_endian 2 1 ++ little_endian 4 (length body) ++ little_endian 8 (sum_of body) ++ body
+
+abbrev pub file_bytes : Save → List ℕ
+file_bytes s = framed (body_bytes s)
+
+-- The book of doors. A door's name is its lot and its number.
+abbrev pub Named : Door → ℕ → ℕ → ℕ → Type 0
+Named d lot_x lot_y n = (d.lot_x ≡ lot_x) × (d.lot_y ≡ lot_y) × (d.n ≡ n)
+
+-- No record before place `i` has the name.
+abbrev pub Unnamed : List Door → ℕ → ℕ → ℕ → ℕ → Type 0
+Unnamed doors i lot_x lot_y n = (j : ℕ) (e : Door) → j < i → get_elem? doors j ≡ Some e → Named e lot_x lot_y n → ⊥
+
+-- The record at `i` is the first of that name.
+abbrev pub First : List Door → ℕ → ℕ → ℕ → ℕ → Type 0
+First doors i lot_x lot_y n = ((e : Door) × (get_elem? doors i ≡ Some e) × Named e lot_x lot_y n) × Unnamed doors i lot_x lot_y n
+
+abbrev pub Absent : List Door → ℕ → ℕ → ℕ → Type 0
+Absent doors lot_x lot_y n = (j : ℕ) (e : Door) → get_elem? doors j ≡ Some e → Named e lot_x lot_y n → ⊥
+
+-- Within `reach` in both directions, as whole numbers.
+abbrev pub close : ℕ → ℕ → ℕ → Door → Bool
+close x y reach d = leb x (d.area_x + reach) && leb d.area_x (x + reach) && leb y (d.area_y + reach) && leb d.area_y (y + reach)
+
+abbrev pub within : ℕ → ℕ → ℕ → List Door → List Door
+within _ _ _ [] = []
+within x y reach (d ∷ rest) = cond (close x y reach d) [ d ] [] ++ within x y reach rest

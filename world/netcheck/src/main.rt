@@ -1,10 +1,12 @@
-//! netcheck - what tools/check-server.sh compares: messages made up, written, read and spoilt; and hashes of texts of many lengths.
+//! netcheck - what tools/check-server.sh compares: messages made up, written, read and spoilt; hashes of texts of many lengths; and saves.
 //!   netcheck messages N     N messages each way and N of random bytes, for four seeds
 //!   netcheck digests        a line for each length: length, SHA-1, SHA-256, base64 of the text
 //!   netcheck frames         a line for each length on both sides of a longer head: length, SHA-256 of the WebSocket frame
+//!   netcheck saves N FILE   N saves through FILE and back, each then spoilt three ways: one line of counts
 
 #![targets("x86_64-linux")]
 
+mod saves;
 mod wires;
 
 use gate::digest::{base64, sha1, sha256};
@@ -77,11 +79,17 @@ fn main() {
     let _ = args.next();
     let what = args.next();
     let n = args.next();
+    let file = args.next();
     match (what, n) {
         (Some(w), Some(n)) => {
             if w == "messages" {
                 if let Ok(n) = n.parse::<u32>() {
                     messages(n);
+                }
+            } else if w == "saves" {
+                if let (Ok(n), Some(file)) = (n.parse::<u32>(), file) {
+                    let (back, refused) = saves::round(n, &file);
+                    println!("saves {} back {} refused {}", n, back, refused);
                 }
             }
         }
@@ -92,6 +100,6 @@ fn main() {
                 frames();
             }
         }
-        _ => println!("usage: netcheck messages N | digests | frames"),
+        _ => println!("usage: netcheck messages N | digests | frames | saves N FILE"),
     }
 }

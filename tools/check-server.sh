@@ -2,8 +2,8 @@
 # Checks the multiplayer server and what it shares with the clients. Git Bash on Windows (it needs node), or Linux.
 #   bash tools/check-server.sh [--no-build] [SECONDS]   SECONDS: how long random bytes go on, 20 if not given (from 60 on, also that a silent player is let go). A minute after the build
 # 1. world/*_rs is what tools/strip.sh makes of the plain Rattle, 2. the proved build (tools/build-server.sh), 3. messages made up, written, read and
-# spoilt give the same text from the proved crate and from the stripped one, built by rustc and by Rattle, 4. hashes and frames against Python's, 5. clients against the running
-# server (world/worldserver/check.mjs). The server's port is a free one, and it ends by itself.
+# spoilt give the same text from the proved crate and from the stripped one, built by rustc and by Rattle, 4. hashes and frames against Python's, 5. saves through a
+# file and back, and spoilt ones refused, 6. clients against the running server (world/worldserver/check.mjs). The server's port is a free one, and it ends by itself.
 [ "${1:-}" = "--help" ] && { sed -n '2,6p' "$0"; exit 0; }
 set -uo pipefail
 cd "$(dirname "$0")/.."
@@ -52,6 +52,7 @@ for n in [0, 1, 125, 126, 127, 255, 256, 1320, 4096, 65000]:
 sys.exit(open(sys.argv[1]).read().split('\n')[:-1] != want)
 E2
 verdict $? "WebSocket frames of 0 to 65000 bytes against Python's"
+[ "$(cat "$O/saves.txt" 2>/dev/null)" = "saves 2000 back 2000 refused 6000" ]; verdict $? "2000 saves come back from a file as they were, and 6000 spoilt ones are refused"
 PORT=$((20000 + RANDOM % 20000))
 lin tools/server-parts.sh "$O" $PORT sesame $(((SECONDS_OF_NOISE + 60) * 30)) > "$O/server.txt" 2>&1 &
 server=$!
