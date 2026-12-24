@@ -35,7 +35,7 @@ function wsl(...args) {
 function watch(child) {
   child.text = '';
   for (const s of [child.stdout, child.stderr]) s.on('data', (d) => (child.text += d));
-  child.over = new Promise((r) => child.on('exit', r));
+  child.over = new Promise((r) => child.on('close', r)); // (at its exit the last of what it said may still be on the way)
   children.push(child);
   return child;
 }
