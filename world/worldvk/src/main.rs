@@ -32,6 +32,7 @@
 // first frame or, with FANG_CMD_AT=N, after the Nth frame's update; `at N` among them holds back what follows it in the same way.
 // F2 (or `edit` in the console): edit mode, aim and click to place, move and remove things (worldlib's pointer.rs; drawn by pointerdraw.rs).
 // FANG_TRAFFIC=n (off by default): n other aeroplanes in the sky (worldlib's traffic.rs), drawn out to 6.5 km.
+// FANG_VK_JOIN=0: the richer look's chunks keep their ground to the edge of the view; else it gives way to the far ground before (FarView::join).
 // FANG_VK_TREES_KM=k: the radius of the distant trees (default 24, at most 32; the houses and roads stay at 12 unless it is set, and go to at most 16);
 // FANG_VK_TREES_RATE=n: tiles built a frame (default 2); see trees.rs. The starting view is 24 chunks unless FANG_VK_VIEW says otherwise.
 // Measuring (offscreen, tools/check-pop.sh): FANG_VK_FILL=1 (the first frame builds the whole view and its stand-ins), FANG_VK_PREFILL=n (only the
@@ -88,6 +89,7 @@ mod frames;
 mod heavens; // the stars and the moon's phase
 mod birds;
 mod trees;
+mod housemesh; // the real buildings beyond the chunks, out to FANG_VK_HOUSE_KM
 mod landmarks; // the sites' towers, walls and the memorial, beyond the chunks
 mod settings;
 mod online; // a world shared with others
@@ -528,6 +530,13 @@ impl FarView {
         }
     }
 
+    // From where to where, units from the eye, the chunks' ground gives way to this pass's (Gpu::look_join): the far end of the band is always
+    // inside the chunk view's square, whose edge would else be a line across the land. 0, 0: it does not.
+    fn join(&self, game: &Game) -> [f32; 2] {
+        let far = (game.world.radius as f32) * 10.0 - 4.0;
+        if !self.depth || far < 100.0 || env_off("FANG_VK_JOIN") { [0.0, 0.0] } else { [far * 0.62, far] }
+    }
+
     // Right after begin_frame: the far pass, with this frame's camera. Everything in renderer units, relative to the corner of the maps; the
     // camera's place is worked out in f64 from the game units.
     fn draw(&self, gpu: &mut Gpu, camera: &Camera, game: &Game, env: &Environment) {
@@ -578,9 +587,11 @@ impl FarView {
             push4(&mut b, (e.x * 0.01) as f32, (e.y * 0.01) as f32, (e.r * 0.01) as f32, 0.0);
             push4(&mut b, e.wave[0] as f32, e.wave[1] as f32, e.wave[2] as f32, e.wave[3] as f32);
         }
-        for v in self.ridges.block(l.ox, l.oy, (rad * 10.0) as f32) {
-            push_f32(&mut b, v);
+        let block = self.ridges.block(l.ox, l.oy, (rad * 10.0) as f32);
+        for k in 0..7 {
+            push_f32(&mut b, block[k]);
         }
+        push_f32(&mut b, if gpu.look_on() { self.join(game)[0] } else { 0.0 });
         gpu.draw_far(&b);
     }
 
@@ -652,6 +663,7 @@ struct Scene {
     plants: Option<plants::PlantField>, // ground cover and leaf sprays (the richer look), made at the first frame
     groves: Option<groves::Groves>,     // the branching trees (with the richer look), made at the first frame
     landmarks: landmarks::Landmarks,
+    house_meshes: housemesh::HouseMeshes,
     tree_edge: trees::Edge,             // ... and how far they go before the stand-ins take over
     day: daylight::Daylight,            // the time of day (the richer look)
     weather: weather::Weather,          // what the weather looks like
@@ -712,6 +724,7 @@ impl Scene {
             plants: None,
             groves: None,
             landmarks: landmarks::Landmarks::new(),
+            house_meshes: housemesh::HouseMeshes::new(),
             tree_edge: trees::Edge::new(),
             day: daylight::Daylight::new(look_on),
             weather: weather::Weather::new(),
@@ -914,6 +927,7 @@ impl Scene {
                 self.houses = Some(trees::TreeField::new(gpu, game, 1));
             }
             if let (Some(hf), Some(fv)) = (self.houses.as_mut(), self.far.as_ref()) {
+                self.house_meshes.update(gpu, game, hf, &fv.baker.front, self.tree_fill, &mut may_make);
                 hf.update(gpu, game, &fv.baker.front, None, self.tree_fill, &mut may_make);
                 self.landmarks.update(gpu, game, hf, &fv.baker.front, self.tree_fill);
             }
@@ -960,6 +974,11 @@ impl Scene {
             }
         }
         gpu.look_origin(game.ox * 0.01, game.oy * 0.01);
+        let join = match self.far.as_ref() {
+            Some(fv) => fv.join(game),
+            None => [0.0, 0.0],
+        };
+        gpu.look_join(join[0], join[1]);
         gpu.look_time(game.seconds); // the waves of the richer look's water
         gpu.look_wind(self.weather.wind(game)); // in the plants and the trees
         self.wake.clear();
@@ -1032,6 +1051,7 @@ impl Scene {
             hf.draw(gpu, game);
             let ring = hf.ring_number(game);
             self.landmarks.draw(gpu, game, ring);
+            self.house_meshes.draw(gpu, game, ring);
         }
         if let Some(rf) = self.roads.as_mut() {
             rf.draw(gpu, game);
@@ -1695,6 +1715,7 @@ fn run_offscreen(width: i32, height: i32) {
     }
     if let Some(hf) = scene.houses.as_ref() {
         hf.report();
+        scene.house_meshes.report();
     }
     if let Some(rf) = scene.roads.as_ref() {
         rf.report();
@@ -3132,6 +3153,7 @@ fn open_session(
     }
     if let Some(hf) = scene.houses.as_ref() {
         hf.report();
+        scene.house_meshes.report();
     }
     if let Some(rf) = scene.roads.as_ref() {
         rf.report();

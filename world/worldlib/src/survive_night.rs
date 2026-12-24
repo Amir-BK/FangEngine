@@ -22,6 +22,7 @@ const TRIES: usize = 8; // places looked at in one step at most
 const RETRY: f64 = 0.5; // seconds until the next look when none of them was good
 const ANY_SIDE_AFTER: f64 = 20.0; // seconds a pulse keeps to the night's directions before it takes any
 const VIEW_COS: f64 = 0.5; // what is within 60 degrees of where the camera looks may be on the screen (16:9 shows 46)
+const DIRE: f64 = 20.0; // food or water below this goes before the time of day in what there is to do (the bars are red there)
 const CLEARANCE: f64 = 65.0; // between two arrivals (sim/horde.js)
 
 pub struct Night {
@@ -309,6 +310,13 @@ impl Survival {
         }
         if self.needs.bleeding > 0 {
             return "Bleeding: find a bandage, or clothes to bind it".to_string();
+        }
+        // about to cost health: said by night and at dusk too
+        if self.needs.water < DIRE {
+            return if drink { "Thirsty: drink something" } else { "Find something to drink" }.to_string();
+        }
+        if self.needs.food < DIRE {
+            return if food { "Hungry: eat something" } else { "Find something to eat" }.to_string();
         }
         if self.clock.is_night() {
             let mut line = "Hold out until dawn, ".to_string();

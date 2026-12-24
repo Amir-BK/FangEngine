@@ -220,6 +220,8 @@ joined zombies and weapons. The sizes stay the original's halves.
 ## As built: joined
 
 - **In a car or plane** (`Player::in_reach`): while it stands or crawls (a car under 100 units a second, 11 km/h; a plane that could be left, or is wrecked) zombies get at the player through it, from 18 units farther off. Moving, nothing bites. The dead neither drive, fly nor get in.
+- **Hunger and thirst aboard:** both go on in a car, a boat or an aircraft, and a life begun at 08:00 is out of water at 20:00 exactly. So 1 to 9 eat, drink and bandage there too (of the weapons only a gun is taken in hand, for the window), food and water are shown under health once below 40, with the
+  key that helps, and `objective()` speaks of either below 20 before it speaks of the night. The death screen says what it was (`Needs::end`).
 - **The scripted life** (`survivalcheck/src/life.rs`, part of `tools/check-survival.sh`, which `check-all.sh` runs): with keys and buttons it picks up the things at the start, takes food and drink off the furniture until it has supplies, is hungry and thirsty by 17:00, eats and drinks,
   fires a shot that draws a walker, lives through night 1, stands still through night 2, dies, starts again. The same text from rustc, Rattle and Rattle `-O3`. Three things are not played: it is put before each thing (the walk into a house is loot's check), the pistol comes from `give`, and night 2 is brought on by `night`.
 - **To play on Windows:** `tools\survive.cmd`.
