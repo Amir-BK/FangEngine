@@ -3,6 +3,7 @@
 // The exit code is not 0 if anything fails. No clock: the same text on every run.
 
 mod balance;
+mod director;
 mod boats;
 mod doors;
 mod edits;
@@ -10,6 +11,7 @@ mod fight;
 mod foes;
 mod harness;
 mod island;
+mod lens;
 mod life;
 mod loot;
 mod motion;
@@ -21,6 +23,7 @@ mod rivers;
 mod roads;
 mod sea;
 mod sight;
+mod thrill;
 mod sites;
 mod swim;
 mod wildlife;
@@ -54,8 +57,11 @@ fn main() {
     if part("loot") { loot::run(&mut c); }
     if part("wildlife") { wildlife::run(&mut c); }
     if part("night") { night::run(&mut c); }
+    if part("director") { director::run(&mut c); }
+    if part("thrill") { thrill::run(&mut c); }
     if part("island") { island::run(&mut c); }
     if part("life") { life::run(&mut c); }
+    if part("lens") { lens::run(&mut c); }
     if part("pads") { pads::run(&mut c); }
     if part("rivers") { rivers::run(&mut c); }
     if part("sea") { sea::run(&mut c); }

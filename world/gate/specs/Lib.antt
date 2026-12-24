@@ -1,0 +1,7 @@
+from RattleGenerated.Prelude use Bool, List, [], false, true, ℕ, ◌+◌, ◌∷◌
+
+-- how many steps of the server a row of events has (pace.rt): the falses in it
+abbrev pub begun : List Bool → ℕ
+begun [] = 0
+begun (true ∷ rest) = begun rest
+begun (false ∷ rest) = 1 + begun rest

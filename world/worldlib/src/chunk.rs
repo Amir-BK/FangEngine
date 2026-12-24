@@ -234,7 +234,7 @@ fn smooth_ground(b: &mut Batch, ctx: &Ctx, look: &Look, pal: &Pal, hn: &[f32; 12
                 } else {
                     let px = ox + (ii as f64) * 100.0;
                     let py = oy + (jj as f64) * 100.0;
-                    h[k] = ctx.ground(px, py) + ctx.bed(px, py);
+                    h[k] = ((ctx.ground(px, py) + ctx.bed(px, py)) as f32) as f64;
                 }
             }
             let gx = (h[1] - h[0]) / 200.0;
@@ -314,16 +314,23 @@ pub fn build_with(seed: &Seed, cache: &mut Cache, look: &Look, pal: &Pal, cx: i3
             let v10 = (k + 1) as u32;
             let v01 = (k + NODES) as u32;
             let v11 = (k + NODES + 1) as u32;
-            // (v00, v01, v10) and (v10, v01, v11), centroids a third / two thirds into the cell
-            let ha = (h00 + h01 + h10) / 3.0;
-            let sa = (((h10 - h00) * (h10 - h00) + (h01 - h00) * (h01 - h00)).sqrt()) / 100.0;
-            let ca = ground_colour(&ctx, look, pal, ox + ((i as f64) + 0.3333) * 100.0, oy + ((j as f64) + 0.3333) * 100.0, ha, sa, w);
             b.mat = MAT_GROUND;
-            b.add_tri(v00, v01, v10, ca);
-            let hb = (h10 + h01 + h11) / 3.0;
-            let sb = (((h11 - h01) * (h11 - h01) + (h11 - h10) * (h11 - h10)).sqrt()) / 100.0;
-            let cb = ground_colour(&ctx, look, pal, ox + ((i as f64) + 0.6667) * 100.0, oy + ((j as f64) + 0.6667) * 100.0, hb, sb, w);
-            b.add_tri(v10, v01, v11, cb);
+            if pal.rich && b.smooth_colors.len() >= 121 {
+                // the richer look draws with the vertices' own colours, so the triangles' face colours are never read
+                let c = b.smooth_colors[k];
+                b.add_tri(v00, v01, v10, c);
+                b.add_tri(v10, v01, v11, c);
+            } else {
+                // (v00, v01, v10) and (v10, v01, v11), centroids a third / two thirds into the cell
+                let ha = (h00 + h01 + h10) / 3.0;
+                let sa = (((h10 - h00) * (h10 - h00) + (h01 - h00) * (h01 - h00)).sqrt()) / 100.0;
+                let ca = ground_colour(&ctx, look, pal, ox + ((i as f64) + 0.3333) * 100.0, oy + ((j as f64) + 0.3333) * 100.0, ha, sa, w);
+                b.add_tri(v00, v01, v10, ca);
+                let hb = (h10 + h01 + h11) / 3.0;
+                let sb = (((h11 - h01) * (h11 - h01) + (h11 - h10) * (h11 - h10)).sqrt()) / 100.0;
+                let cb = ground_colour(&ctx, look, pal, ox + ((i as f64) + 0.6667) * 100.0, oy + ((j as f64) + 0.6667) * 100.0, hb, sb, w);
+                b.add_tri(v10, v01, v11, cb);
+            }
             // water: a quad over every cell with a corner below the surface (the depth test cuts the shore), flat but in a river
             let w4 = [ch.wn[k] as f64, ch.wn[k + NODES] as f64, ch.wn[k + 1] as f64, ch.wn[k + NODES + 1] as f64];
             if see {

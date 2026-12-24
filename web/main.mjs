@@ -3,6 +3,7 @@
 import { createWasi, Exit } from './wasi.mjs';
 import { createInput } from './input.mjs';
 import { createSound } from './sound.mjs';
+import { createNet } from './net.mjs';
 
 // as tools/play.cmd: the launcher, where a game is chosen. ?FANG_VK_LAUNCHER=0 goes straight into survival, as tools/survive.cmd
 const ALWAYS = { FANG_VK_WINDOW: '1', FANG_VK_SOUND: '1', FANG_RIVERS: '1', FANG_ROADS: '1', FANG_SEA: '1' }; // (rivers, roads and the sea: Survival's island only)
@@ -19,9 +20,18 @@ const loading = document.getElementById('loading');
 const message = document.getElementById('message');
 const lines = []; // the last of stderr
 
+// The multiplayer server is beside the page (Caddy leads .../ws to it), and for a page of this machine on its own port.
+function server() {
+  if (['localhost', '127.0.0.1', '[::1]'].includes(location.hostname)) return 'ws://127.0.0.1:3020/';
+  const url = new URL('ws', location.href);
+  url.protocol = url.protocol === 'http:' ? 'ws:' : 'wss:';
+  url.search = url.hash = '';
+  return url.href;
+}
+
 function environment() {
   const asked = Object.fromEntries([...new URLSearchParams(location.search)].filter(([name]) => name.startsWith('FANG_')));
-  return { ...ALWAYS, ...(asked.FANG_VK_LAUNCHER === '0' ? SURVIVAL : LAUNCHER), ...asked };
+  return { ...ALWAYS, FANG_SERVER: server(), ...(asked.FANG_VK_LAUNCHER === '0' ? SURVIVAL : LAUNCHER), ...asked };
 }
 
 // The storage may be full, or shut off: then a file lasts as long as the page.
@@ -61,8 +71,10 @@ function stopped(error) {
 }
 
 function fit() {
-  const width = Math.max(1, Math.round(canvas.clientWidth * devicePixelRatio));
-  const height = Math.max(1, Math.round(canvas.clientHeight * devicePixelRatio));
+  const asked = Number(new URLSearchParams(location.search).get('FANG_DPR'));
+  const raw = Number.isFinite(asked) && asked > 0 ? asked : Math.min(devicePixelRatio || 1, 1.5);
+  const width = Math.max(1, Math.round(canvas.clientWidth * raw));
+  const height = Math.max(1, Math.round(canvas.clientHeight * raw));
   if (canvas.width !== width) canvas.width = width;
   if (canvas.height !== height) canvas.height = height;
 }
@@ -95,6 +107,7 @@ async function start() {
 
   const input = createInput();
   const sound = createSound({ createContext: () => new AudioContext({ sampleRate: 44100 }) });
+  const net = createNet();
   const wasi = createWasi({
     env: environment(),
     files,
@@ -115,11 +128,13 @@ async function start() {
       fullscreen: (on) => input.fullscreen(on !== 0),
       sound: (ptr, frames, channels) => sound.push(new Int16Array(memory.buffer, ptr >>> 0, frames * channels).slice(), frames, channels),
       sound_queued: () => sound.queued(),
+      ...net.imports,
     },
     gpu: gpu.imports,
   });
   memory = instance.exports.memory;
   wasi.attach(memory);
+  net.attach(memory);
   gpu.attach(instance);
   window.fang = { gpu, input, sound }; // for the checks and the console
   input.attach(canvas, () => sound.start());

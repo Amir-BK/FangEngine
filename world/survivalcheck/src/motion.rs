@@ -193,17 +193,17 @@ fn give(g: &mut Game, what: &str) {
 }
 
 // A blow or a shot: the step it lands, and how many steps later the hand or the muzzle is farthest ahead.
-fn farthest(g: &mut Game, run: &mut Run, buttons: u8, hold: u8, kind: EventKind) -> (bool, i32) {
+fn farthest(g: &mut Game, run: &mut Run, buttons: u8, hold: u8, kind: EventKind, wind: i32) -> (bool, i32) {
     let mut landed = -1;
     let mut best = -10.0f32;
     let mut when = 0;
     for f in 0..50 {
         still(g, 0, if f < 2 { buttons } else { hold });
         if seen(g, kind) > 0 && landed < 0 {
-            landed = f;
+            landed = f + wind; // the step it counts in
         }
         let s = look(g);
-        if landed >= 0 && f < landed + 30 {
+        if landed >= 0 && f >= landed && f < landed + 30 {
             let l = s.at[HAND_L].z;
             let r = s.at[HAND_R].z;
             let reach = l.max(r);
@@ -272,7 +272,7 @@ pub fn run(c: &mut Check) {
         let mut r = Run::new();
         play(&mut g, &mut r, 40, 0, 0);
         for n in 0..2 {
-            let (landed, when) = farthest(&mut g, &mut r, BUTTON_LEFT, 0, EventKind::Swing);
+            let (landed, when) = farthest(&mut g, &mut r, BUTTON_LEFT, 0, EventKind::Swing, (survival::weapon::wind_up(k as u8) * 60.0).round() as i32);
             println!("      {} blow {}: farthest {} steps after it lands", names[k], n + 1, when);
             c.line(landed && when <= 2, &format!("{} blow {}: the hand is farthest out within 2 steps of landing", names[k], n + 1));
         }

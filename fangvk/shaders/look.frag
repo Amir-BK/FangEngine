@@ -137,7 +137,9 @@ vec3 water(vec3 pos, vec3 w, vec3 view, vec3 l, float pixel) {
 const vec3 BELOW = vec3(0.10, 0.10, 0.09);
 
 void main() {
+#ifdef SAMPLE_MASK
     gl_SampleMask[0] = -1;
+#endif
     vec3 n = normalize(v_normal);
     vec3 l = pc.light_ambient.xyz;
     vec3 pos = v_rel + pc.cam_fog_end.xyz;
@@ -156,6 +158,43 @@ void main() {
     if (indoor && !shines && mat + INDOOR >= RAINDROP) {
         out_color = vec4(lk_finish(lk_haze(wx_falling(mat + INDOOR, pos), v_rel, l, pc.offset_fog_start.w, pc.cam_fog_end.w)), 1.0);
         return;
+    }
+#endif
+#if defined(LK_TIME) && !defined(ROAD)
+    // what of somebody touches the lens, and indoors (who.w 0.1, with the aim 0.15) one's own back while one aims
+    if (day.who.w > 0.0 && day.who.w < 0.5 && (mat >= SKIN && mat <= SHEEN || mat == 0 && !indoor)) {
+        vec3 q = day.who.xyz - pc.cam_fog_end.xyz;
+        float far = length(q);
+        float gone = 1.05 * (1.0 - smoothstep(0.08, 0.11, length(v_rel)));
+        if (day.who.w > 0.12 && day.who.w < 0.2 && length(v_rel.xz - q.xz) < 0.24) {
+            gone = 0.6;
+        }
+        if (length(v_rel.xz - q.xz) < 0.2) {
+            // the camera is squeezed against one's own back: it is gone, as if one looked with one's own eyes
+            gone = max(gone, far < 0.52 ? 1.05 : 0.0);
+        }
+        ivec2 d = ivec2(gl_FragCoord.xy) & 3;
+        int b = ((d.x ^ d.y) & 1) * 8 + (d.y & 1) * 4 + (((d.x ^ d.y) >> 1) & 1) * 2 + ((d.y >> 1) & 1);
+        if (gone * 16.0 > float(b) + 0.5) {
+            discard;
+        }
+    }
+    // a post, a cupboard or a roof between the camera and the player is a sieve there; people and the ground are not
+    if (day.who.w > 0.2 && !(mat >= SKIN && mat <= SHEEN) && mat != GROUND && mat != ASPHALT && mat < STREET) {
+        vec3 q = day.who.xyz - pc.cam_fog_end.xyz;
+        float far = length(q);
+        float t = dot(v_rel, q) / max(far, 1.0e-3);
+        if (t > 0.0 && t < far - (day.who.w < 0.5 ? 0.14 : 1.4)) {
+            float off = length(v_rel - q * (t / max(far, 1.0e-3)));
+            // a wall that runs along the view beside the player hides nobody: only what faces the camera goes
+            float faces = abs(dot(normalize(cross(dy, dx)), view));
+            float gone = 0.9 * (1.0 - smoothstep(0.7, 1.0, off * far / (t * day.who.w))) * smoothstep(0.4, 0.6, faces);
+            ivec2 d = ivec2(gl_FragCoord.xy) & 3;
+            int b = ((d.x ^ d.y) & 1) * 8 + (d.y & 1) * 4 + (((d.x ^ d.y) >> 1) & 1) * 2 + ((d.y >> 1) & 1);
+            if (gone * 16.0 > float(b) + 0.5) {
+                discard;
+            }
+        }
     }
 #endif
     // the streets' own normal is that of the triangle, as theirs carries data
@@ -243,7 +282,9 @@ void main() {
         float cover = 1.0 - smoothstep(0.60, 0.92, ragged);
         float tone;
         float stray = sk_stones(w.xz + 0.91, 16.0, 191, 0.30 * (1.0 - t), foot, tone);
+#ifdef SAMPLE_MASK
         gl_SampleMask[0] = sk_mask(max(cover, stray));
+#endif
     } else if (mat == GROUND || mat == VERGE) {
         if (mat == VERGE) {
             // (nearly as flat ground: the two slopes that meet at a corner would otherwise light as a pit)
@@ -283,7 +324,9 @@ void main() {
         } else {
             float cover;
             col = sk_loose(w.xz, (v_color.r * 255.0 - 127.5) / 0.65, vec2(cos(angle), sin(angle)), v_normal.x * 254.0, v_color.b, v_normal.z, kind, foot, spec, gloss, cover);
+#ifdef SAMPLE_MASK
             gl_SampleMask[0] = sk_mask(cover);
+#endif
             // (lit nearly as flat ground, and as soft as it in the rain)
             n = normalize(mix(face, vec3(0.0, 1.0, 0.0), 0.7));
             mat = VERGE;
@@ -337,7 +380,9 @@ void main() {
         mirror = 0.24 + 0.66 * pow(1.0 - max(dot(-view, n), 0.0), 3.0);
         spec = 1.4;
         gloss = 260.0;
+#ifdef SAMPLE_MASK
         gl_SampleMask[0] = 0x77; // three in four at 4 and at 8 samples
+#endif
     } else if (mat == FOLIAGE) {
         vec2 q = vec2(w.x + 0.7 * w.y, w.z - 0.6 * w.y);
         float a = lk_noise(q, 4.0);
@@ -446,11 +491,13 @@ void main() {
 #endif
     float nl = dot(n, l);
     float diff = clamp((nl + wrap) / (1.0 + wrap), 0.0, 1.0);
+    float cshade = -1.0;
     float sun = 0.0;
     if (diff > 0.0) {
-        sun = shaded * sun_shadow(pos, gn, clamp(dot(gn, l), 0.0, 1.0), outside) * lk_cloud_shade(w, l);
+        cshade = lk_cloud_shade(w, l);
+        sun = shaded * sun_shadow(pos, gn, clamp(dot(gn, l), 0.0, 1.0), outside) * cshade;
 #ifdef LK_TIME
-        sun = nt_sun(sun, w, l, indoor);
+        sun = nt_sun(sun, cshade, indoor);
 #endif
     }
     vec3 light = lk_sun(l);
@@ -471,7 +518,10 @@ void main() {
     }
     if (through > 0.0) {
         float back = max(dot(view, l), 0.0);
-        lit += light * col * vec3(1.1, 1.15, 0.45) * (through * back * back * back * lk_cloud_shade(w, l));
+        if (cshade < 0.0) {
+            cshade = lk_cloud_shade(w, l);
+        }
+        lit += light * col * vec3(1.1, 1.15, 0.45) * (through * back * back * back * cshade);
     }
     if (spec > 0.0 && sun > 0.0) {
         vec3 h = normalize(l - view);
@@ -482,10 +532,7 @@ void main() {
     float shine = mat >= CARPAINT && mat <= TAILLAMP ? 0.0 : smoothstep(0.35, 1.2, glint);
 #ifdef LK_TIME
     float glow;
-    lit = nt_surface(lit, col, v_color, n, pos, w, mat, indoor, shines, glow);
-    if (wet > 0.0 && day.horizon.w > 0.0) {
-        lit += wet * wx_lamps(pos, n, view, mix(36.0, 120.0, wet));
-    }
+    lit = nt_surface(lit, col, v_color, n, pos, w, view, wet, mix(36.0, 120.0, wet), mat, indoor, shines, glow);
     shine = max(shine, glow * (1.0 - 0.5 * smoothstep(60.0, 400.0, length(v_rel))));
 #endif
     // with a sea the water is drawn over this and lets it through (water.frag): what lies under the sea's level has the light of
@@ -495,10 +542,13 @@ void main() {
         if (pc.cam_fog_end.y > LK_SEA_Y) {
             hazed *= (LK_SEA_Y - pc.cam_fog_end.y) / min(v_rel.y, -1.0e-4);
         }
-        vec3 falls = lk_sun(l) * (max(l.y, 0.0) * lk_cloud_shade(w, l)) + lk_ambient(vec3(0.0, 1.0, 0.0));
+        if (cshade < 0.0) {
+            cshade = lk_cloud_shade(w, l);
+        }
+        vec3 falls = lk_sun(l) * (max(l.y, 0.0) * cshade) + lk_ambient(vec3(0.0, 1.0, 0.0));
         lit = lk_water_under(lit, (LK_SEA_Y - pos.y) * 100.0, -view.y, falls);
     }
-#ifndef ROAD
+#if defined(SAMPLE_MASK) && !defined(ROAD)
     // the ground of the farthest chunks gives way to the far pass's, sample by sample (which has written its depth a little under its
     // surface there: far.frag), so that no line runs where the chunks end; the streets and what stands on the ground stay whole
     if (lk.join.y > 0.0 && (mat == GROUND || mat == VERGE || mat == ROCK) && !indoor) {

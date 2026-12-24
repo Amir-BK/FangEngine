@@ -16,6 +16,7 @@ pub mod character;
 pub mod chunk;
 pub mod clock;
 pub mod collide;
+pub mod company; // the other players of a shared world, as a client draws them
 pub mod cyrillic;
 pub mod doors;
 pub mod drivetrain;
@@ -42,6 +43,9 @@ pub mod housechange; // which houses a change of the edits touched
 pub mod housewalk;
 pub mod indoors;
 pub mod interior;
+pub mod shared; // the game in a world shared with others
+pub mod led; // the own figure when a server decides where it is
+pub mod manyeyes; // a World that keeps chunks for several eyes
 pub mod nightlights;
 pub mod obstacle;
 pub mod onslaught;
@@ -55,6 +59,7 @@ pub mod pointed;
 pub mod pointer;
 mod pointer_rooms;
 pub mod ragdoll;
+pub mod rig; // the rules of the skeleton: hands, joints, looking round
 pub mod rigdata;
 pub mod scatter;
 pub mod shapes;
@@ -65,13 +70,23 @@ pub mod street;
 pub mod provisions;
 pub mod wildlife;
 mod animal;
+pub mod strikes; // the poses of blows
 pub mod survive;
 pub mod survive_doors;
 pub mod survive_fight;
 pub mod survive_foes;
 pub mod survive_held;
 pub mod survive_loot;
+pub mod survive_director;
+pub mod survive_crate;
+pub mod survive_debris;
+pub mod survive_haunt;
+pub mod survive_fire;
+pub mod survive_hide;
+pub mod survive_stalk;
+pub mod survive_window;
 pub mod survive_night;
+pub mod survive_notes;
 pub mod survive_sounds;
 pub mod things;
 mod civic;
@@ -84,6 +99,7 @@ pub mod townprops;
 pub mod townsign;
 mod roadsigns;
 pub mod traffic;
+pub mod walker; // a step on foot as the multiplayer server and its clients take it
 pub mod waves;
 pub mod weather_sounds;
 pub mod world;

@@ -426,17 +426,25 @@ impl Voice {
             }
         }
         let mut states: Vec<State> = Vec::new();
+        let mut has_engine = false;
         for op in &patch.ops {
             if let Op::Block { kind, state, .. } = op {
+                if matches!(kind, Kind::Engine) {
+                    has_engine = true;
+                }
                 states.push(State::new(*kind, patch.seeds[*state].wrapping_add(other.wrapping_mul(7919))));
             }
         }
         let mut soft: Vec<f32> = Vec::new();
         let mut hard: Vec<f32> = Vec::new();
-        for i in 0..SHAPE {
-            let u = (i as f32) / (SHAPE_STEPS as f32);
-            soft.push(u * exp(1.0 - u));
-            hard.push(1.35 * (1.0 - exp(-12.0 * u)) * exp(-u));
+        if has_engine {
+            soft.reserve(SHAPE);
+            hard.reserve(SHAPE);
+            for i in 0..SHAPE {
+                let u = (i as f32) / (SHAPE_STEPS as f32);
+                soft.push(u * exp(1.0 - u));
+                hard.push(1.35 * (1.0 - exp(-12.0 * u)) * exp(-u));
+            }
         }
         Voice {
             wanted: inputs.clone(),

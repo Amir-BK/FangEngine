@@ -13,6 +13,8 @@ that uses a crate from here belongs here too, not in `examples/`.
 | `worldlib` | the game that does not draw: chunks and their geometry, the figure, cars, zombies, the state and its controls |
 | `flightlib` | the An-2: its mesh and flight model ([README](flightlib/README.md)) |
 | `survival` | the rules of the survival game: items, needs, weapons, zombies, loot |
+| `gate` `wire` | plain Rattle, proved: the multiplayer server's connections, and its messages ([README](worldserver/README.md)) |
+| `wire_rs` | `wire` for `rustc`, written by `tools/strip.sh` |
 
 | Programs | |
 |---|---|
@@ -21,6 +23,8 @@ that uses a crate from here belongs here too, not in `examples/`.
 | `flightview` | the An-2 alone over a flat field |
 | `furnishview` | pictures of furnished floors and of single pieces |
 | `boatview` | pictures of the two boats from several sides |
+| `posecheck` | the poses of the hands: checks every weapon at every pace and way of looking, and draws sheets of them (`tools/pose-sheet.sh`) |
+| `worldserver` | the multiplayer server, plain Rattle, proved ([README](worldserver/README.md)) |
 | `hear` | plays the patches of `sounds/` without a sound device, and measures them |
 | `tourscript` | writes the input script of the ground tour |
 | `worldbench` | the height-field benchmark |
@@ -32,9 +36,11 @@ that uses a crate from here belongs here too, not in `examples/`.
 | `survivalcheck` | the survival game, played from a script |
 | `editcheck` | the world's edit files |
 | `carcheck` `walkcheck` | driving; walking through houses |
+| `manycheck` | a world that keeps chunks for several eyes (a server) against the one for one eye |
 | `housecheck` `furnishcheck` | house plans; furniture |
 | `towncheck` `streetcheck` `civiccheck` | what stands in towns; streets; public buildings |
 | `namecheck` | the names of towns and their signs, the same from both compilers |
 | `plantcheck` `treecheck` `farhousecheck` | plants; distant trees and houses (boxes, and with `meshes` the buildings' own meshes) against the real ones |
 | `eztreecheck` | the shapes of the branching trees |
+| `netcheck` | the server's messages and hashes |
 | `reliefcheck` | mountains, and that nothing stands in a lake |

@@ -1,0 +1,126 @@
+//! The handshake's answer (RFC 6455, 4.2.2): base64 of the SHA-1 of the client's key and a fixed text.
+//! SHA-1 is only what the protocol asks for here; it keeps nothing secret.
+
+fn word(a: u8, b: u8, c: u8, d: u8) -> u32 {
+    u32::from_be_bytes([a, b, c, d])
+}
+
+/// One block of 64 bytes stirred into the state.
+fn stir(h: [u32; 5], m: &[u8]) -> [u32; 5]
+    requires { length m.now ≡ 64 }
+{
+    let mut w: Vec<u32> = Vec::new();
+    let mut i: usize = 0;
+    'load: while i < 16 {
+        w.push(word(m[i * 4], m[i * 4 + 1], m[i * 4 + 2], m[i * 4 + 3]));
+        i += 1;
+    }
+    let mut k: usize = 16;
+    'grow: while k < 80 {
+        let x = w[k - 3] ^ w[k - 8] ^ w[k - 14] ^ w[k - 16];
+        w.push(x.rotate_left(1));
+        k += 1;
+    }
+    let mut a = h[0];
+    let mut b = h[1];
+    let mut c = h[2];
+    let mut d = h[3];
+    let mut e = h[4];
+    let mut t: usize = 0;
+    'mix: while t < 80 {
+        let (f, key): (u32, u32) = if t < 20 {
+            ((b & c) | (!b & d), 0x5A827999)
+        } else if t < 40 {
+            (b ^ c ^ d, 0x6ED9EBA1)
+        } else if t < 60 {
+            ((b & c) | (b & d) | (c & d), 0x8F1BBCDC)
+        } else {
+            (b ^ c ^ d, 0xCA62C1D6)
+        };
+        let next = a.rotate_left(5).wrapping_add(f).wrapping_add(e).wrapping_add(key).wrapping_add(w[t]);
+        e = d;
+        d = c;
+        c = b.rotate_left(30);
+        b = a;
+        a = next;
+        t += 1;
+    }
+    [h[0].wrapping_add(a), h[1].wrapping_add(b), h[2].wrapping_add(c), h[3].wrapping_add(d), h[4].wrapping_add(e)]
+}
+
+/// SHA-1 of a short message.
+pub fn sha1(message: &[u8]) -> Vec<u8>
+    requires { length message.now ≤ 4096 }
+{
+    let mut m: Vec<u8> = Vec::new();
+    let mut n: usize = 0;
+    'copy: while n < message.len() {
+        m.push(message[n]);
+        n += 1;
+    }
+    m.push(128);
+    let mut left: usize = (119 - message.len() % 64) % 64;
+    'pad: while left > 0 {
+        m.push(0);
+        left -= 1;
+    }
+    let bits = (message.len() as u64) * 8;
+    m.push(0);
+    m.push(0);
+    m.push(0);
+    m.push(0);
+    m.push((bits / 16777216 % 256) as u8);
+    m.push((bits / 65536 % 256) as u8);
+    m.push((bits / 256 % 256) as u8);
+    m.push((bits % 256) as u8);
+    let mut h: [u32; 5] = [0x67452301, 0xEFCDAB89, 0x98BADCFE, 0x10325476, 0xC3D2E1F0];
+    let mut at: usize = 0;
+    'blocks: while at < m.len() && m.len() - at >= 64 {
+        h = stir(h, &m[at..at + 64]);
+        at += 64;
+    }
+    let mut out: Vec<u8> = Vec::new();
+    for x in h {
+        out.push((x >> 24) as u8);
+        out.push((x >> 16 & 255) as u8);
+        out.push((x >> 8 & 255) as u8);
+        out.push((x & 255) as u8);
+    }
+    out
+}
+
+fn letter(v: u8) -> u8
+    requires { v < 64 }
+{
+    if v < 26 {
+        65 + v
+    } else if v < 52 {
+        71 + v
+    } else if v < 62 {
+        v - 4
+    } else if v == 62 {
+        43
+    } else {
+        47
+    }
+}
+
+pub fn base64(bytes: &[u8]) -> Vec<u8> {
+    let mut out: Vec<u8> = Vec::new();
+    let mut i: usize = 0;
+    'threes: while i < bytes.len() {
+        let left = bytes.len() - i;
+        let a = bytes[i];
+        let b = if left > 1 { bytes[i + 1] } else { 0 };
+        let c = if left > 2 { bytes[i + 2] } else { 0 };
+        out.push(letter(a / 4));
+        out.push(letter(a % 4 * 16 + b / 16));
+        out.push(if left > 1 { letter(b % 16 * 4 + c / 64) } else { 61 });
+        out.push(if left > 2 { letter(c % 64) } else { 61 });
+        if left <= 3 {
+            break;
+        }
+        i += 3;
+    }
+    out
+}

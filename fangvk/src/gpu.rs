@@ -12,8 +12,8 @@
 // order and stored as they are made, so dropping a Gpu (also one whose creation failed half way) destroys exactly what exists.
 // Tuning from the environment: FANG_VK_VALIDATE=1 enables the Khronos validation layer (messages go to stderr and are
 // counted), FANG_VK_MSAA=1|2|4|8 asks for a sample count, FANG_VK_DEVICE=n picks a physical device, FANG_VK_STAGING=1
-// forces static meshes through a staging buffer even where they could be written directly, FANG_VK_HLSL=1 takes the sky from its
-// HLSL port. The window (xcb, or Win32) is made by
+// forces static meshes through a staging buffer even where they could be written directly, FANG_VK_BAR_MB=n (a test switch) treats
+// direct mesh blocks past n MB as failed allocations, FANG_VK_HLSL=1 takes the sky from its HLSL port. The window (xcb, or Win32) is made by
 // fangvk::window; this module only gets its connection and id.
 
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -26,7 +26,7 @@ use fang::frame::Framebuffer;
 use fang::math::Vec3;
 
 use crate::clouds::{self, CloudPass};
-use crate::compute::{Compute, Device};
+use crate::compute::{self, Compute, Device};
 use crate::mesh::{HordeInstance, TreeInstance, Vertex, INSTANCE_BYTES, TREE_INSTANCE_BYTES, VERTEX_BYTES};
 use crate::spv;
 use crate::sys::*;
@@ -214,11 +214,12 @@ pub struct GpuOptions {
     pub ao: Option<bool>,
     pub bloom: Option<bool>,
     pub grade: Option<bool>,
+    pub reserve_blocks: Option<usize>,
 }
 
 impl GpuOptions {
     pub fn from_env() -> GpuOptions {
-        GpuOptions { look: None, clouds: None, msaa: None, ao: None, bloom: None, grade: None }
+        GpuOptions { look: None, clouds: None, msaa: None, ao: None, bloom: None, grade: None, reserve_blocks: None }
     }
 }
 
@@ -233,13 +234,17 @@ pub struct Gpu {
     device: VkDevice,
     queue: VkQueue,
     family: u32,
+    pipeline_cache: u64,
+    cache_header: [u8; 28],
+    look_set_bound: bool,
     mem: VkPhysicalDeviceMemoryProperties,
     max_allocations: u32,
     allocations: u32,
     samples: u32,
     depth_format: u32,
     device_name: String,
-    staging: bool,
+    staging: bool, // new mesh blocks are filled through the staging buffer (blocks already made keep how they are written: Block::ptr)
+    bar_limit: u64, // FANG_VK_BAR_MB in bytes: no more direct mesh blocks than this
     cmd_pool: u64,
     cmd: VkCommandBuffer,
     xfer_cmd: VkCommandBuffer,
@@ -459,6 +464,9 @@ impl Gpu {
             device: 0,
             queue: 0,
             family: 0,
+            pipeline_cache: 0,
+            cache_header: [0u8; 28],
+            look_set_bound: false,
             mem: VkPhysicalDeviceMemoryProperties {
                 memory_type_count: 0,
                 memory_types: [VkMemoryType { property_flags: 0, heap_index: 0 }; 32],
@@ -471,6 +479,7 @@ impl Gpu {
             depth_format: FORMAT_D32_SFLOAT,
             device_name: String::new(),
             staging: false,
+            bar_limit: u64::MAX,
             cmd_pool: 0,
             cmd: 0,
             xfer_cmd: 0,
@@ -590,6 +599,7 @@ impl Gpu {
         }
         self.pick_device()?;
         self.create_device()?;
+        self.create_pipeline_cache();
         self.create_commands()?;
         self.create_targets()?;
         self.create_render_pass()?;
@@ -609,7 +619,7 @@ impl Gpu {
             self.create_post()?;
         }
         self.create_clouds()?;
-        self.compute.attach(Device { device: self.device, phys: self.phys, family: self.family, memory: self.mem, render_pass: self.render_pass, layout: self.layout, samples: self.samples, push_limit: self.push_limit });
+        self.compute.attach(Device { device: self.device, phys: self.phys, family: self.family, memory: self.mem, render_pass: self.render_pass, layout: self.layout, samples: self.samples, push_limit: self.push_limit, pipeline_cache: self.pipeline_cache });
         if self.windowed {
             self.create_sync()?;
             self.create_swapchain()?;
@@ -625,7 +635,17 @@ impl Gpu {
             if self.windowed { format!(", window {}x{}, present mode {}", self.sc_extent.width, self.sc_extent.height, self.present_mode_name()) } else { String::new() }
         );
         if self.windowed {
-            while self.blocks.len() < POOL_RESERVE_BLOCKS {
+            let reserve = match self.opts.reserve_blocks {
+                Some(n) => n,
+                None => {
+                    if cfg!(target_arch = "wasm32") {
+                        1
+                    } else {
+                        POOL_RESERVE_BLOCKS
+                    }
+                }
+            };
+            while self.blocks.len() < reserve {
                 self.new_block(POOL_BLOCK_BYTES)?;
             }
         }
@@ -951,6 +971,19 @@ impl Gpu {
         self.max_allocations = props.limits.max_memory_allocation_count;
         self.push_limit = props.limits.max_push_constants_size;
         self.ubo_limit = props.limits.max_uniform_buffer_range;
+        let mut hdr = [0u8; 28];
+        let v = props.vendor_id.to_le_bytes();
+        let d = props.device_id.to_le_bytes();
+        let drv = props.driver_version.to_le_bytes();
+        for k in 0..4 {
+            hdr[k] = v[k];
+            hdr[4 + k] = d[k];
+            hdr[8 + k] = drv[k];
+        }
+        for k in 0..16 {
+            hdr[12 + k] = props.pipeline_cache_uuid[k];
+        }
+        self.cache_header = hdr;
         self.phys = phys;
         self.family = best_family;
         // SAFETY: valid physical device and out pointer
@@ -1050,6 +1083,92 @@ impl Gpu {
         unsafe { vkGetDeviceQueue(dev, self.family, 0, &mut q) };
         self.queue = q;
         Ok(())
+    }
+
+    fn pipeline_cache_path() -> Option<std::path::PathBuf> {
+        if cfg!(target_arch = "wasm32") {
+            return None;
+        }
+        if let Ok(v) = std::env::var("FANG_VK_PIPELINE_CACHE") {
+            let t = v.trim();
+            if t == "0" {
+                return None;
+            }
+            if !t.is_empty() {
+                return Some(std::path::PathBuf::from(t));
+            }
+        }
+        Some(std::env::temp_dir().join("fang_vk_pipeline_cache.bin"))
+    }
+
+    fn create_pipeline_cache(&mut self) {
+        let mut loaded: Vec<u8> = Vec::new();
+        if let Some(path) = Self::pipeline_cache_path() {
+            if let Ok(bytes) = std::fs::read(&path) {
+                if bytes.len() > 32 && bytes[0] == b'F' && bytes[1] == b'P' && bytes[2] == b'C' && bytes[3] == b'1' && &bytes[4..32] == &self.cache_header[..] {
+                    loaded.extend_from_slice(&bytes[32..]);
+                }
+            }
+        }
+        let info = VkPipelineCacheCreateInfo {
+            s_type: STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO,
+            p_next: null(),
+            flags: 0,
+            initial_data_size: loaded.len(),
+            p_initial_data: if loaded.is_empty() { null() } else { loaded.as_ptr() },
+        };
+        let mut cache: u64 = 0;
+        // SAFETY: valid device; `info` and `loaded` outlive the call
+        let mut r = unsafe { vkCreatePipelineCache(self.device, &info, null(), &mut cache) };
+        if r != SUCCESS && !loaded.is_empty() {
+            let empty = VkPipelineCacheCreateInfo { s_type: STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO, p_next: null(), flags: 0, initial_data_size: 0, p_initial_data: null() };
+            cache = 0;
+            // SAFETY: valid device; `empty` outlives the call
+            r = unsafe { vkCreatePipelineCache(self.device, &empty, null(), &mut cache) };
+        }
+        if r == SUCCESS {
+            self.pipeline_cache = cache;
+        }
+    }
+
+    fn save_and_destroy_pipeline_cache(&mut self) {
+        let cache = self.pipeline_cache;
+        if cache == 0 {
+            return;
+        }
+        if let Some(path) = Self::pipeline_cache_path() {
+            let mut size: usize = 0;
+            // SAFETY: valid device and cache; null data queries required byte count
+            let r = unsafe { vkGetPipelineCacheData(self.device, cache, &mut size, std::ptr::null_mut()) };
+            if r == SUCCESS && size > 0 {
+                let mut out: Vec<u8> = vec![0u8; 32 + size];
+                out[0] = b'F';
+                out[1] = b'P';
+                out[2] = b'C';
+                out[3] = b'1';
+                for k in 0..28 {
+                    out[4 + k] = self.cache_header[k];
+                }
+                let mut got = size;
+                // SAFETY: valid device and cache; `out[32..]` has `got` bytes of room
+                let r2 = unsafe { vkGetPipelineCacheData(self.device, cache, &mut got, out[32..].as_mut_ptr()) };
+                if r2 == SUCCESS && got > 0 {
+                    out.truncate(32 + got);
+                    let mut tmp = path.clone();
+                    let name = match path.file_name() {
+                        Some(n) => format!("{}.tmp", n.to_string_lossy()),
+                        None => "fang_vk_pipeline_cache.bin.tmp".to_string(),
+                    };
+                    tmp.set_file_name(name);
+                    if std::fs::write(&tmp, &out).is_ok() {
+                        let _ = std::fs::rename(&tmp, &path);
+                    }
+                }
+            }
+        }
+        // SAFETY: device is idle and `cache` was made from it
+        unsafe { vkDestroyPipelineCache(self.device, cache, null()) };
+        self.pipeline_cache = 0;
     }
 
     fn create_commands(&mut self) -> Result<(), String> {
@@ -1286,6 +1405,13 @@ impl Gpu {
             Ok(v) => v == "1",
             Err(_) => false,
         };
+        self.bar_limit = match std::env::var("FANG_VK_BAR_MB") {
+            Ok(v) => match v.parse::<u64>() {
+                Ok(n) => n.saturating_mul(1 << 20),
+                Err(_) => u64::MAX,
+            },
+            Err(_) => u64::MAX,
+        };
 
         self.post_prepare();
         self.create_frame_images()
@@ -1319,6 +1445,16 @@ impl Gpu {
             self.cloud.low_view = lv;
         }
 
+        if !self.windowed {
+            self.ensure_readback()?;
+        }
+        Ok(())
+    }
+
+    fn ensure_readback(&mut self) -> Result<(), String> {
+        if self.readback_buf != 0 {
+            return Ok(());
+        }
         let bytes = (self.width as u64) * (self.height as u64) * 4;
         let (rb, rm, _f) = self.create_buffer(bytes, BUFFER_USAGE_TRANSFER_DST_BIT, MEMORY_PROPERTY_HOST_VISIBLE_BIT | MEMORY_PROPERTY_HOST_COHERENT_BIT, 0)?;
         self.readback_buf = rb;
@@ -1938,7 +2074,7 @@ impl Gpu {
         ];
         let mut pipes: [u64; 7] = [0u64; 7];
         // SAFETY: the infos and all they point to (locals above) live until the call returns; `pipes` has room for seven
-        let r = unsafe { vkCreateGraphicsPipelines(self.device, 0, 7, infos.as_ptr(), null(), pipes.as_mut_ptr()) };
+        let r = unsafe { vkCreateGraphicsPipelines(self.device, self.pipeline_cache, 7, infos.as_ptr(), null(), pipes.as_mut_ptr()) };
         // a failed call may still have made some of them, so keep whatever handles there are
         self.pipe_sky = pipes[0];
         self.pipe_world = pipes[1];
@@ -1977,7 +2113,7 @@ impl Gpu {
         self.cloud.ubo_mem = m;
         self.cloud.ubo_ptr = self.map(m)?;
         let (wv, av) = (self.textures[weather].view, self.textures[atlas].view);
-        self.cloud.create(self.device, self.render_pass, self.samples, self.modules[2], self.sampler, wv, av)?;
+        self.cloud.create(self.device, self.pipeline_cache, self.render_pass, self.samples, self.modules[2], self.sampler, wv, av)?;
         self.cloud.frame_targets(self.device, self.depth_view)?;
         if self.look.on {
             let n = clouds::SHADE_SIDE;
@@ -1986,7 +2122,7 @@ impl Gpu {
             self.cloud.shade_mem = m;
             self.cloud.shade_view = v;
             let (layout, set) = self.look_set();
-            self.cloud.create_look(self.device, self.render_pass, self.samples, self.modules[2], layout, set)?;
+            self.cloud.create_look(self.device, self.pipeline_cache, self.render_pass, self.samples, self.modules[2], layout, set)?;
             self.look_shade(v);
         }
         Ok(())
@@ -2013,6 +2149,7 @@ impl Gpu {
         if self.cloud.on && !self.cloud.done && self.in_frame {
             self.cloud.record(self.cmd);
             self.bound_pipe = BOUND_FAR; // not a scenery pipeline: the next one binds its own
+            self.look_set_bound = false;
         }
     }
 
@@ -2312,7 +2449,7 @@ impl Gpu {
         };
         let mut pipe: u64 = 0;
         // SAFETY: the info and all it points to (locals above) live until the call returns
-        let r = unsafe { vkCreateGraphicsPipelines(self.device, 0, 1, &info, null(), &mut pipe) };
+        let r = unsafe { vkCreateGraphicsPipelines(self.device, self.pipeline_cache, 1, &info, null(), &mut pipe) };
         self.pipe_far = pipe;
         vk("vkCreateGraphicsPipelines", r)
     }
@@ -2751,6 +2888,7 @@ impl Gpu {
         self.far_drawn = true;
         // the next scenery draw binds its own pipeline again
         self.bound_pipe = BOUND_FAR;
+        self.look_set_bound = false;
         true
     }
 
@@ -2858,40 +2996,59 @@ impl Gpu {
     fn new_block(&mut self, size: u64) -> Result<usize, String> {
         let t = Instant::now();
         let usage = BUFFER_USAGE_VERTEX_BUFFER_BIT | BUFFER_USAGE_TRANSFER_DST_BIT;
-        let visible = MEMORY_PROPERTY_HOST_VISIBLE_BIT | MEMORY_PROPERTY_HOST_COHERENT_BIT;
         let mut made = None;
         if !self.staging {
-            let (buf, mem, flags) = self.create_buffer(size, usage, 0, MEMORY_PROPERTY_DEVICE_LOCAL_BIT | visible)?;
-            if flags & visible == visible {
-                made = Some((buf, mem, true));
-            } else {
+            match self.direct_block(size, usage) {
+                Ok(Some(x)) => made = Some(x),
                 // no device-local memory the host can write (dzn has none): from here on every block is filled through the staging
                 // buffer, without first allocating one that is thrown away (a few milliseconds each time)
-                self.destroy_buffer(buf, mem);
-                self.staging = true;
+                Ok(None) => self.staging = true,
+                // without Resizable BAR the host sees only a small window of video memory (often 256 MB): when it is full, the rest
+                // of the video memory is still there for staged blocks
+                Err(e) => {
+                    eprintln!("fangvk: no more mesh blocks in host-visible video memory ({}); new blocks go through the staging buffer", e);
+                    self.staging = true;
+                }
             }
         }
-        let (buf, mem, direct) = match made {
+        let (buf, mem, ptr) = match made {
             Some(x) => x,
             None => {
                 let (buf, mem, _flags) = self.create_buffer(size, usage, 0, MEMORY_PROPERTY_DEVICE_LOCAL_BIT)?;
-                (buf, mem, false)
+                (buf, mem, std::ptr::null_mut())
             }
         };
-        let mut ptr: *mut u8 = std::ptr::null_mut();
-        if direct {
-            ptr = match self.map(mem) {
-                Ok(p) => p,
-                Err(e) => {
-                    self.destroy_buffer(buf, mem);
-                    return Err(e);
-                }
-            };
-        }
         self.blocks.push(Block { buffer: buf, memory: mem, size: size, ptr: ptr, free: vec![(0, size)] });
         self.work.blocks += 1;
         self.work.block_us += t.elapsed().as_micros() as u64;
         Ok(self.blocks.len() - 1)
+    }
+
+    // A block's buffer in device-local memory that the host can write, mapped: (buffer, memory, pointer). None if the device has no
+    // such memory type. On error nothing is left allocated.
+    fn direct_block(&mut self, size: u64, usage: u32) -> Result<Option<(u64, u64, *mut u8)>, String> {
+        let visible = MEMORY_PROPERTY_HOST_VISIBLE_BIT | MEMORY_PROPERTY_HOST_COHERENT_BIT;
+        let mut direct_bytes = size;
+        for b in self.blocks.iter() {
+            if !b.ptr.is_null() {
+                direct_bytes += b.size;
+            }
+        }
+        if direct_bytes > self.bar_limit {
+            return Err("over FANG_VK_BAR_MB".to_string());
+        }
+        let (buf, mem, flags) = self.create_buffer(size, usage, 0, MEMORY_PROPERTY_DEVICE_LOCAL_BIT | visible)?;
+        if flags & visible != visible {
+            self.destroy_buffer(buf, mem);
+            return Ok(None);
+        }
+        match self.map(mem) {
+            Ok(p) => Ok(Some((buf, mem, p))),
+            Err(e) => {
+                self.destroy_buffer(buf, mem);
+                Err(e)
+            }
+        }
     }
 
     // Gives a range back to its block's free list, merged with the ranges that touch it.
@@ -2995,6 +3152,8 @@ impl Gpu {
             // SAFETY: every region is inside the staging buffer and inside the destination block, both with the transfer usages
             unsafe { vkCmdCopyBuffer(self.xfer_cmd, self.staging_buf, dst, regions.len() as u32, regions.as_ptr()) };
         }
+        // the fence below does not make the writes visible to the vertex fetches of later submissions; this barrier does
+        compute::barrier(self.xfer_cmd, PIPELINE_STAGE_TRANSFER_BIT, PIPELINE_STAGE_VERTEX_INPUT_BIT, ACCESS_TRANSFER_WRITE_BIT, ACCESS_VERTEX_ATTRIBUTE_READ_BIT);
         // SAFETY: the command buffer is recording
         let r = unsafe { vkEndCommandBuffer(self.xfer_cmd) };
         vk("vkEndCommandBuffer", r)?;
@@ -3220,6 +3379,7 @@ impl Gpu {
             vkCmdSetViewport(self.cmd, 0, 1, &viewport);
             vkCmdSetScissor(self.cmd, 0, 1, &scissor);
         }
+        self.look_set_bound = false;
         if self.look.on {
             self.look_bind_set(); // its sky reads its blocks
         }
@@ -3228,7 +3388,9 @@ impl Gpu {
             vkCmdBindPipeline(self.cmd, PIPELINE_BIND_POINT_GRAPHICS, pipe_sky);
             vkCmdPushConstants(self.cmd, self.layout, SHADER_STAGE_VERTEX_BIT | SHADER_STAGE_FRAGMENT_BIT, 0, SKY_PUSH_BYTES, sky.as_ptr() as *const u8);
             vkCmdDraw(self.cmd, 3, 1, 0, 0);
-            vkCmdBindPipeline(self.cmd, PIPELINE_BIND_POINT_GRAPHICS, self.pipe_world);
+            if !self.look.on {
+                vkCmdBindPipeline(self.cmd, PIPELINE_BIND_POINT_GRAPHICS, self.pipe_world);
+            }
         }
         self.dyn_cursor = 0;
         self.horde_inst_used = 0;
@@ -3480,7 +3642,7 @@ impl Gpu {
             }
             // SAFETY: recording inside the render pass; the pipeline belongs to it
             unsafe { vkCmdBindPipeline(self.cmd, PIPELINE_BIND_POINT_GRAPHICS, pipe) };
-            if self.look.on {
+            if self.look.on && !self.look_set_bound {
                 self.look_bind_set();
             }
             self.bound_pipe = which;
@@ -3762,6 +3924,7 @@ impl Gpu {
         }
         let t0 = Instant::now();
         self.finish_picture();
+        self.ensure_readback()?;
         let region = VkBufferImageCopy {
             buffer_offset: 0,
             buffer_row_length: 0,
@@ -3851,6 +4014,7 @@ impl Gpu {
         let t0 = Instant::now();
         self.finish_picture();
         if capturing {
+            self.ensure_readback()?;
             self.record_readback();
         }
         // the next swapchain image; a swapchain that no longer fits is rebuilt first (and again if the driver says out of date)
@@ -4280,6 +4444,7 @@ impl Drop for Gpu {
             // SAFETY: valid device; nothing can still be using what is destroyed below once the queue is idle
             unsafe { vkDeviceWaitIdle(self.device) };
             self.free_pending();
+            self.save_and_destroy_pipeline_cache();
             self.destroy_post();
             self.destroy_look();
             self.destroy_grove();

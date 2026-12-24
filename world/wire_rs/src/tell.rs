@@ -1,0 +1,206 @@
+//! What the server says to a client.
+
+// Made from world/wire/src/tell.rt by tools/strip.sh: change that file, not this one.
+
+use crate::ask::{KEY, NAME_MOST};
+use crate::bytes::{put_text, put_u16, put_u32, put_u64, Rest};
+
+/// The longest name of a world's seed, in bytes.
+pub const SEED_MOST: u8 = 32;
+/// How many others one message has at most.
+pub const OTHERS_MOST: usize = 63;
+
+/// A client's own figure, to the bit: the client walks on from exactly here. The bits of the f64 and f32 of worldlib's Feet.
+#[derive(Clone, Copy)]
+pub struct Own {
+    pub x: u64,
+    pub y: u64,
+    pub z: u64,
+    pub road: u64,
+    pub depth: u64,
+    pub yaw: u32,
+    pub speed: u32,
+    pub aside: u32,
+    pub legs: u32,
+    pub state: u16,
+}
+
+/// Somebody else's figure, only to be drawn: 256ths of a game unit from the corner (-2^31, -2^31), 65536ths of a turn.
+#[derive(Clone, Copy)]
+pub struct Other {
+    pub who: u16,
+    pub x: u32,
+    pub y: u32,
+    pub z: u32,
+    pub yaw: u16,
+    pub speed: u16,
+    pub aside: u8,
+    pub state: u8,
+}
+
+pub enum Tell {
+    /// The answer to a Hello: who one is, the key to keep (empty if the client's own is good), and the world.
+    Welcome { who: u16, step: u32, key: Vec<u8>, seed: Vec<u8>, island: u32, options: u16 },
+    /// The other answer; the server hangs up after it.
+    No { why: u8 },
+    Came { who: u16, name: Vec<u8> },
+    Left { who: u16 },
+    /// How things stand after `step`; `answered` is the last input that is in it, and `waiting` how many have come but wait for their step.
+    Now { step: u32, answered: u32, waiting: u8, own: Own, others: Vec<Other> },
+}
+
+fn put_own(out: &mut Vec<u8>, o: &Own) {
+    put_u64(out, o.x);
+    put_u64(out, o.y);
+    put_u64(out, o.z);
+    put_u64(out, o.road);
+    put_u64(out, o.depth);
+    put_u32(out, o.yaw);
+    put_u32(out, o.speed);
+    put_u32(out, o.aside);
+    put_u32(out, o.legs);
+    put_u16(out, o.state);
+}
+
+fn own(r: &mut Rest) -> Option<Own> {
+    let x = r.u64()?;
+    let y = r.u64()?;
+    let z = r.u64()?;
+    let road = r.u64()?;
+    let depth = r.u64()?;
+    let yaw = r.u32()?;
+    let speed = r.u32()?;
+    let aside = r.u32()?;
+    let legs = r.u32()?;
+    let state = r.u16()?;
+    Some(Own { x, y, z, road, depth, yaw, speed, aside, legs, state })
+}
+
+fn put_other(out: &mut Vec<u8>, o: &Other) {
+    put_u16(out, o.who);
+    put_u32(out, o.x);
+    put_u32(out, o.y);
+    put_u32(out, o.z);
+    put_u16(out, o.yaw);
+    put_u16(out, o.speed);
+    out.push(o.aside);
+    out.push(o.state);
+}
+
+fn other(r: &mut Rest) -> Option<Other> {
+    let who = r.u16()?;
+    let x = r.u32()?;
+    let y = r.u32()?;
+    let z = r.u32()?;
+    let yaw = r.u16()?;
+    let speed = r.u16()?;
+    let aside = r.u8()?;
+    let state = r.u8()?;
+    Some(Other { who, x, y, z, yaw, speed, aside, state })
+}
+
+pub fn write(tell: &Tell) -> Vec<u8> {
+    let mut out: Vec<u8> = Vec::new();
+    match tell {
+        Tell::Welcome { who, step, key, seed, island, options } => {
+            out.push(1);
+            put_u16(&mut out, *who);
+            put_u32(&mut out, *step);
+            put_text(&mut out, key);
+            put_text(&mut out, seed);
+            put_u32(&mut out, *island);
+            put_u16(&mut out, *options);
+        }
+        Tell::No { why } => {
+            out.push(2);
+            out.push(*why);
+        }
+        Tell::Came { who, name } => {
+            out.push(3);
+            put_u16(&mut out, *who);
+            put_text(&mut out, name);
+        }
+        Tell::Left { who } => {
+            out.push(4);
+            put_u16(&mut out, *who);
+        }
+        Tell::Now { step, answered, waiting, own, others } => {
+            out.push(5);
+            put_u32(&mut out, *step);
+            put_u32(&mut out, *answered);
+            out.push(*waiting);
+            put_own(&mut out, own);
+            out.push(others.len() as u8);
+            put_others(&mut out, others);
+        }
+    }
+    out
+}
+
+fn put_others(out: &mut Vec<u8>, others: &[Other]) {
+    for o in others {
+        put_other(out, o);
+    }
+}
+
+/// Exactly n others, and nothing after them.
+fn others(mut r: Rest, n: u8) -> Option<Vec<Other>> {
+    let mut out: Vec<Other> = Vec::new();
+    let mut left = n;
+    while left > 0 {
+        let o = other(&mut r)?;
+        out.push(o);
+        left -= 1;
+    }
+    if !r.done() {
+        return None;
+    }
+    Some(out)
+}
+
+fn welcome(mut r: Rest) -> Option<Tell> {
+    let who = r.u16()?;
+    let step = r.u32()?;
+    let key = r.text(KEY)?;
+    let seed = r.text(SEED_MOST)?;
+    let island = r.u32()?;
+    let options = r.last_u16()?;
+    Some(Tell::Welcome { who, step, key, seed, island, options })
+}
+
+fn came(mut r: Rest) -> Option<Tell> {
+    let who = r.u16()?;
+    let name = r.last_text(NAME_MOST)?;
+    Some(Tell::Came { who, name })
+}
+
+fn now(mut r: Rest) -> Option<Tell> {
+    let step = r.u32()?;
+    let answered = r.u32()?;
+    let waiting = r.u8()?;
+    let mine = own(&mut r)?;
+    let n = r.u8()?;
+    if n as usize > OTHERS_MOST {
+        return None;
+    }
+    let them = others(r, n)?;
+    Some(Tell::Now { step, answered, waiting, own: mine, others: them })
+}
+
+/// The message these bytes are, if they are one, to the last byte.
+pub fn read(bytes: &[u8]) -> Option<Tell> {
+    let mut r = Rest::of(bytes);
+    match r.u8()? {
+        1 => return welcome(r),
+        2 => return Some(Tell::No { why: r.last_u8()? }),
+        3 => return came(r),
+        4 => return Some(Tell::Left { who: r.last_u16()? }),
+        5 => return now(r),
+        _ => return None,
+    }
+}
+
+/// The promise of this file in one line: what is written is what is read.
+pub fn there_and_back(tell: &Tell) -> Option<Tell> {
+    read(&write(tell))
+}

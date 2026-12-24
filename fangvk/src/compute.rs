@@ -37,6 +37,7 @@ pub struct Device {
     pub layout: u64, // the scenery's pipeline layout (128 bytes of push constants for the vertex and fragment stages)
     pub samples: u32,
     pub push_limit: u32,
+    pub pipeline_cache: u64,
 }
 
 #[derive(Clone, Copy)]
@@ -111,7 +112,8 @@ fn shader_module(device: VkDevice, words: &[u32]) -> Result<u64, String> {
     Ok(m)
 }
 
-fn barrier(cmd: VkCommandBuffer, src_stage: u32, dst_stage: u32, src_access: u32, dst_access: u32) {
+// A global memory barrier, outside a render pass.
+pub(crate) fn barrier(cmd: VkCommandBuffer, src_stage: u32, dst_stage: u32, src_access: u32, dst_access: u32) {
     let b = VkMemoryBarrier { s_type: STRUCTURE_TYPE_MEMORY_BARRIER, p_next: null(), src_access_mask: src_access, dst_access_mask: dst_access };
     // SAFETY: the command buffer is recording, outside a render pass; `b` outlives the call
     unsafe { vkCmdPipelineBarrier(cmd, src_stage, dst_stage, 0, 1, &b as *const VkMemoryBarrier as *const u8, 0, std::ptr::null(), 0, std::ptr::null()) };
@@ -309,7 +311,7 @@ impl Compute {
         };
         let mut pipeline: u64 = 0;
         // SAFETY: the info and what it points to live until the call returns
-        let r = unsafe { vkCreateComputePipelines(d.device, 0, 1, &info, null(), &mut pipeline) };
+        let r = unsafe { vkCreateComputePipelines(d.device, d.pipeline_cache, 1, &info, null(), &mut pipeline) };
         self.passes[id].pipeline = pipeline;
         check("vkCreateComputePipelines", r)?;
         Ok(id)
@@ -532,7 +534,7 @@ impl Compute {
         };
         let mut pipeline: u64 = 0;
         // SAFETY: the info and all it points to (locals above, and `attributes`) live until the call returns
-        let r = unsafe { vkCreateGraphicsPipelines(d.device, 0, 1, &info, null(), &mut pipeline) };
+        let r = unsafe { vkCreateGraphicsPipelines(d.device, d.pipeline_cache, 1, &info, null(), &mut pipeline) };
         self.drawers[id].pipeline = pipeline;
         check("vkCreateGraphicsPipelines", r)?;
         Ok(id)

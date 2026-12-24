@@ -16,7 +16,9 @@ use survival::item;
 use survival::weapon;
 
 use crate::character::{wrap_angle, Character};
+use crate::rig::{self, Held};
 use crate::rigdata;
+use crate::strikes;
 use crate::survive::{Event, EventKind};
 use crate::survive_held::{self, Reach};
 use crate::world::World;
@@ -133,6 +135,7 @@ pub struct Motion {
     pub lean: f32,  // forward, radians
     pub roll: f32,  // into a turn, to the right
     exert: f32,     // 0 rested .. 1 just sprinted
+    rolls: [f32; 2], // of the palms, as the step before was drawn (rig.rs)
     calm: f32,      // 0 busy .. 1 standing about
     still: f32,     // seconds of that
     feet: [Foot; 2],
@@ -170,6 +173,7 @@ impl Motion {
             lean: 0.0,
             roll: 0.0,
             exert: 0.0,
+            rolls: [0.0; 2],
             calm: 0.0,
             still: 0.0,
             feet: [FOOT; 2],
@@ -348,6 +352,9 @@ impl Character {
         let pr = if p == rigdata::CLIP_CROUCH_WALK { rate } else { 1.0 };
         self.motion.crouched.advance(&self.clips, dt, rr, pr);
 
+        if let Some(h) = self.held {
+            self.motion.rolls = h.rolls;
+        }
         let speed = self.speed;
         let yaw = self.yaw;
         let aside = self.aside;
@@ -611,7 +618,8 @@ impl Character {
     }
 
     // The whole pose of a lively figure: in the water the clips alone, and between, the layers fade with the figure's sinking in.
-    pub(crate) fn motion_pose(&self) -> Pose {
+    // With it the haft and the top of a weapon in the hands (rig::hold).
+    pub(crate) fn motion_pose(&self) -> (Pose, Option<Held>) {
         let dry = if self.limp { 0.0 } else { self.dry() };
         if dry >= 1.0 {
             return self.land_pose();
@@ -623,15 +631,16 @@ impl Character {
             wet.copy_from(&self.anim.pose);
         }
         if dry <= 0.0 {
-            return wet;
+            return (wet, None);
         }
         let mut p = Pose::new(rigdata::BONES);
-        Pose::blend(&wet, &self.land_pose(), dry, &mut p);
-        p
+        let (land, held) = self.land_pose();
+        Pose::blend(&wet, &land, dry, &mut p);
+        (p, held)
     }
 
     // The pose on land, with all the layers.
-    fn land_pose(&self) -> Pose {
+    fn land_pose(&self) -> (Pose, Option<Held>) {
         let mut p = self.gait_pose();
         let base = feet_of(&self.skel, &p);
         let m = &self.motion;
@@ -642,10 +651,14 @@ impl Character {
         self.recoil(&mut p);
         self.flinch(&mut p);
         self.gesture_body(&mut p);
+        let mut held = None;
         if self.arms.on {
-            survive_held::pose_arms(&self.skel, &mut p, &self.arms);
+            held = survive_held::pose_arms(&self.skel, &mut p, &self.arms, self.motion.rolls);
         }
         self.gesture_hands(&mut p);
+        if self.arms.on {
+            rig::neck_limit(&self.skel, &mut p);
+        }
 
         // the legs: the feet where they stand, on the ground that is there
         let low = m.feet[0].ground.min(m.feet[1].ground).min(0.0);
@@ -676,7 +689,7 @@ impl Character {
             self.clips[rigdata::CLIP_DEATH].sample_once(m.dead_t * DEATH_RATE, &mut fall);
             p.layer(&fall, &EVERY, m.fallen());
         }
-        p
+        (p, held)
     }
 
     // Lean, breath, the shifting of weight and the looking round.
@@ -712,56 +725,55 @@ impl Character {
             // a look to one side, then after a while to the other
             let t = m.time - (m.time / 11.0).floor() * 11.0;
             let look = pulse(t - 2.0, 0.6, 1.1, 0.7) - 0.8 * pulse(t - 7.0, 0.5, 0.9, 0.6);
-            let look = if self.arms.on { look * 0.6 } else { look } * calm;
+            let look = if self.arms.on { look * 0.6 * (1.0 - self.arms.head.abs()).max(0.0) } else { look } * calm;
             survive_held::turn(skel, p, SPINE1, about_y(look * 0.14));
             survive_held::turn(skel, p, NECK, about_y(look * 0.3));
             survive_held::turn(skel, p, HEAD, about_y(look * 0.36).mul(about_x(0.07 * look.abs())));
         }
     }
 
-    // The trunk, the legs and, for the fists, the arms of a blow. The arms of the rest are survive_held's.
+    // The trunk, the legs and, for the fists, the arms of a blow. The arms of the rest are rig::hold's, after this.
     fn blows(&self, p: &mut Pose, forward: &mut [f32; 2], lifted: &mut [f32; 2]) {
         let m = &self.motion;
         let w = m.blow;
-        if weapon::def(w).gun || m.swung > 1.0 || m.dead {
+        if let Some(k) = &self.arms.key {
+            // a weapon held or swung: the whole body is in its keys (strikes.rs)
+            if !m.dead {
+                let e = self.arms.weight * self.arms.kw;
+                rig::brace(&self.skel, p, k, e);
+                let free = (1.0 - smooth(self.speed / 40.0)) * (1.0 - self.crouch);
+                forward[0] += k.step * e * free;
+                lifted[0] += 0.07 * sin(((m.swung + LEAD + strikes::LAND - strikes::land(w)) / 0.11).max(0.0).min(1.0) * PI) * free * e;
+            }
+            return;
+        }
+        if w != weapon::FISTS || m.swung > 1.0 || m.dead {
             return;
         }
         let r = m.swung + LEAD;
         let hit = smooth(r / 0.05); // there, when the rules say it lands
-        let through = smooth((r - 0.05) / 0.15);
-        // a fist is snapped back; a weapon takes longer to bring home
-        let back = if w == weapon::FISTS { smooth((r - 0.1) / 0.26) } else { smooth((r - 0.24) / 0.4) };
+        let back = smooth((r - 0.1) / 0.26); // and snapped back
         let e = hit * (1.0 - back);
         if e <= 0.0 && r > 0.5 {
             return;
         }
         let skel = &self.skel;
-        let jab = w == weapon::FISTS && m.swings % 2 == 1;
-        if w == weapon::FISTS {
-            // the clip, its own time bent so that the arm is out at the third step
-            let (clip, from, out, held, end) = if jab { (rigdata::CLIP_JAB, 4.0, 6.2, 9.0, 23.0) } else { (rigdata::CLIP_CROSS, 6.0, 9.0, 14.0, 28.0) };
-            let frame = if r < 0.05 {
-                from + (out - from) * (r / 0.05)
-            } else if r < 0.1 {
-                out + (held - out) * ((r - 0.05) / 0.05)
-            } else {
-                held + (end - held) * ((r - 0.1) / 0.24).min(1.0)
-            };
-            let mut c = Pose::new(rigdata::BONES);
-            self.clips[clip].sample_once(frame / rigdata::CLIP_FPS, &mut c);
-            p.layer(&c, &PUNCH, smooth(r / 0.05) * (1.0 - smooth((r - 0.2) / 0.26)));
-        }
-        // the trunk turns through it (the right shoulder comes forward with a turn to the left), leans and drives from the hips
-        let (yaw, lean, drop, go) = match w {
-            weapon::BAT => (0.42, 0.24, 0.1, 0.11),
-            weapon::HATCHET => (0.32, 0.45, 0.14, 0.1),
-            weapon::KNIFE => (0.34, 0.26, 0.1, 0.17),
-            _ => (if jab { -0.16 } else { 0.32 }, 0.14, 0.05, 0.1),
+        let jab = m.swings % 2 == 1;
+        // the clip, its own time bent so that the arm is out at the third step
+        let (clip, from, out, held, end) = if jab { (rigdata::CLIP_JAB, 4.0, 6.2, 9.0, 23.0) } else { (rigdata::CLIP_CROSS, 6.0, 9.0, 14.0, 28.0) };
+        let frame = if r < 0.05 {
+            from + (out - from) * (r / 0.05)
+        } else if r < 0.1 {
+            out + (held - out) * ((r - 0.05) / 0.05)
+        } else {
+            held + (end - held) * ((r - 0.1) / 0.24).min(1.0)
         };
-        // the fists stop at what they hit; a weapon goes on through, to the left or, every other stab, out to the right
-        let past = if w == weapon::FISTS { 0.0 } else { through * (1.0 - back) };
-        let way = if w == weapon::KNIFE && m.swings % 2 == 1 { -1.0 } else { 1.0 };
-        let twist = yaw * (e + if way > 0.0 { 0.5 * past } else { -1.8 * past });
+        let mut c = Pose::new(rigdata::BONES);
+        self.clips[clip].sample_once(frame / rigdata::CLIP_FPS, &mut c);
+        p.layer(&c, &PUNCH, smooth(r / 0.05) * (1.0 - smooth((r - 0.2) / 0.26)));
+        // the trunk turns through it (the right shoulder comes forward with a turn to the left), leans and drives from the hips
+        let (yaw, lean, drop, go) = (if jab { -0.16 } else { 0.32 }, 0.14, 0.05, 0.1);
+        let twist = yaw * e;
         survive_held::turn(skel, p, 0, about_y(twist * 0.5));
         survive_held::turn(skel, p, SPINE1, about_y(twist * 0.4));
         survive_held::turn(skel, p, NECK, about_y(-twist * 0.7));
@@ -771,7 +783,6 @@ impl Character {
         survive_held::turn(skel, p, HEAD, about_x(-lean * e * 0.4));
         p.root.y -= drop * e;
         p.root.z += go * e;
-        p.root.x += 0.1 * way * past; // the weight goes over after the weapon
         // a step into it, with the foot across from the striking hand, if the legs are not busy
         let free = 1.0 - smooth(self.speed / 40.0);
         let lead = if jab { 1 } else { 0 };

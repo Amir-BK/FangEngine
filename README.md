@@ -29,34 +29,36 @@ Both. Rattle has two dialects, and this repository is almost entirely in the one
 
 - **The Rust dialect (`.rs` files): about 320 files, all of the engine and the games.** This is ordinary Rust, kept to
   what both compilers take. Rattle can prove such a file memory-safe, but the file cannot hold a contract.
-- **Plain Rattle (`.rt` files, with proofs in `.antt` files): one small crate, [`examples/rules/`](#proved-gameplay-rules-examplesrules).**
-  This is the language with contracts and proofs of behaviour, and `rustc` cannot build it. The games do not use this crate yet.
+- **Plain Rattle (`.rt` files, with proofs in `.antt` files): [`examples/rules/`](#proved-gameplay-rules-examplesrules), and the
+  [multiplayer server](world/worldserver/README.md).** This is the language with contracts and proofs of behaviour, and `rustc` cannot build it. The server walks its players by the engine's `.rs` code.
 
 What you run depends on the compiler that built it:
 
 | Program | Built by | Proof |
 |---|---|---|
 | Linux, `tools/prove.sh` | Rattle | Memory safety: the engine, the libraries and the programs that script lists |
+| Linux, `tools/build-server.sh` | Rattle | The multiplayer server: memory safety, and what its crates promise |
 | Linux, `tools/build.sh` and `tools/build-vk.sh` | Rattle | None checked in these builds |
 | Linux, `tools/build-rustc.sh` and `tools/build-vk-rustc.sh` | `rustc` | None |
 | **Windows**, `tools/build-vk-win.sh` (what `tools\play.cmd` and `tools\survive.cmd` start) | **`rustc`** | **None** |
 
 - **Why Windows is `rustc`.** The official Rattle compiler only targets x86-64 Linux. A proof is about the program that Rattle
   builds, so it does not carry over to the Windows program, though most of the source is the same.
-- **Never proved:** the Vulkan backend (`fangvk/`), the sound output (`fangsound/`), `rattlib-vk/`, the programs that open a
+- **Never proved:** the Vulkan backend (`fangvk/`), the sound output (`fangsound/`), the network client (`fangnet/`), `rattlib-vk/`, the programs that open a
   window with them (`worldvk`, `rollervk`, `picturesvk`, `starlanevk`), and a few development tools (`civiccheck`, `reliefcheck`, `farhousecheck`,
   `furnishview`, `tourscript`). The Rattle compiler does build all of these for Linux.
-- **Not accepted by Rattle as they are:** the three Windows-only files (`fangvk/src/window_win.rs`, `fangvk/src/win32.rs` and
-  `fangsound/src/winmm.rs`, about 1,600 lines). They use `extern "system"`, `#[link]` and `read_volatile`, which the compiler
+- **Not accepted by Rattle as they are:** the four Windows-only files (`fangvk/src/window_win.rs`, `fangvk/src/win32.rs`,
+  `fangsound/src/winmm.rs` and `fangnet/src/winhttp.rs`, about 2,200 lines). They use `extern "system"`, `#[link]` and `read_volatile`, which the compiler
   refuses at the commit we use. On Linux `#[cfg(windows)]` leaves them out, so Rattle never sees them.
 
 ## What it does now
 
-- **One source, two compilers.** Apart from those three Windows files and `examples/rules/`, the Rattle compiler and `rustc`
+- **One source, two compilers.** Apart from those four Windows files and the plain Rattle, the Rattle compiler and `rustc`
   build the same code unchanged and give byte-identical frames on scripted runs.
 - **Proved, on Linux.** Rattle proves the engine, the world and the game rules memory-safe with no annotations; the Vulkan
   and sound code and the Windows program are not proved.
-  One crate goes further and proves gameplay rules with contracts ([below](#proved-gameplay-rules-examplesrules)).
+  Two pieces go further, with contracts: gameplay rules ([below](#proved-gameplay-rules-examplesrules)) and the
+  [multiplayer server](world/worldserver/README.md).
 - **An endless world from a seed:** terrain, three biomes, lakes, towns on a road network, mountain
   ranges, airfields. Much of the generator is ported from a JavaScript game, and the ported parts are
   checked value by value against it; the mountains and airfields are new.
@@ -81,6 +83,8 @@ What you run depends on the compiler that built it:
   doors that zombies beat down, sneaking, packs that call each other, public buildings to search, town squares, a 90 m sword memorial, and a map. It plays on an
   island with beaches, cliffs and an ocean, rolling land, lakes, rivers and bridges. One swims in the sea and the lakes, and rowing boats and motor
   boats lie at the shore ([docs/design/water.md](docs/design/water.md)).
+- **Together on one island, a beginning:** in the launcher's mode "Online" players from browsers and from Windows walk about on one server, see each other and meet in houses. There is nothing to fight or to find there yet
+  ([docs/design/multiplayer.md](docs/design/multiplayer.md)).
 - **Dress the character:** clothes, hair, a hat and a backpack, from the settings menu or the console (`outfit`, `pack`, `hat`).
 - **Sound without recordings:** motors, tyres, steps, weather, guns and voices are synthesised from short text files in `sounds/`,
   each heard from where it is ([docs/design/audio.md](docs/design/audio.md)).
@@ -124,7 +128,7 @@ Earlier pictures, from the software renderer:
 
 ## Status: no mistakes (so far)
 
-**Everything here except the three Windows-only files compiles with the Rattle compiler, for Linux, and the engine, the
+**Everything here except the four Windows-only files compiles with the Rattle compiler, for Linux, and the engine, the
 libraries and most of the examples are proved memory-safe by it.** [Is it Rattle or Rust?](#is-it-rattle-or-rust) lists what
 is not.
 
@@ -578,6 +582,8 @@ stand along the streets of the towns, grid and organic. Walk up to one, press `F
 - **Controls:** `F` near a car gets in (the plane keeps `F` when it is nearer); up/down or `W`/`S`
   drive and brake, then reverse; left/right or `A`/`D` steer; Space is the handbrake; the mouse looks
   around; `F` gets out once slower than 9 km/h. Top speed is 65 km/h.
+- **Police cars** also stand at the kerb before the police stations, one or two to each, wherever there are public
+  buildings (survival, or `FANG_CIVIC=1`).
 - **Not there:** damage, fuel and the other vehicles of the original. Zombies can still reach a driver, and the driven car
   does them no harm. Cars are kept and drawn within 7 chunks (210 m) of the camera.
 
@@ -586,6 +592,9 @@ stand along the streets of the towns, grid and organic. Walk up to one, press `F
 Run `tools\airlift.cmd` for a flight and rifle demo in survival. It starts you beside a helicopter with 40 shared rifle rounds.
 Use **1** for the Mosin-Nagant (bolt action), **2** for the M1 Garand (semi-automatic) or **3** for the Winchester (lever action).
 Press **R** to load, hold the right mouse button to aim and click the left button once per shot. The rifles also turn up in houses.
+
+The **submachine gun** fires as long as the button is held: 30 rounds, on the pistol's 9 mm. Some police stations and
+army bases have one, and so does the first supply crate. In the console (F1): `give smg` and `give ammo9 60`.
 A helicopter and an An-2 stand side by side on the apron of the airfield nearest the start, in survival and in flight; **F** takes the one
 you stand beside, and the other stays where it was left. In survival that airfield is about 1 km north-east of the first start.
 In the F1 console, `heli` or `plane` puts both back on the nearest apron and takes you to that one. **F** boards or exits on the ground.

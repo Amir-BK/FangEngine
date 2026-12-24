@@ -24,11 +24,11 @@ pub const WAKE_POINTS: usize = 26;
 const BLOCK_WAKE: usize = CASCADES * 16 + 12; // where the wake begins in the block, floats
 const BLOCK_JOIN: usize = BLOCK_WAKE + 4 + WAKE_POINTS * 4; // and where the chunks' ground thins out
 const BLOCK_BYTES: usize = (BLOCK_JOIN + 4) * 4;
-const LOOK_MODULES: usize = 17;
+const LOOK_MODULES: usize = 18;
 const LOOK_PIPES: usize = 17;
-// the block of the time of day (shaders/night.glsl): 13 vectors and the lamps
+// the block of the time of day (shaders/night.glsl): 14 vectors and the lamps
 pub const DAY_LAMPS: usize = 48;
-pub const DAY_HEAD: usize = 13;
+pub const DAY_HEAD: usize = 14;
 pub const DAY_FLOATS: usize = (DAY_HEAD + DAY_LAMPS) * 4;
 
 const P_SKY: usize = 0;
@@ -101,7 +101,7 @@ pub struct Look {
     day_buf: u64,
     day_mem: u64,
     day_ptr: *mut u8,
-    day_modules: [u64; 6],
+    day_modules: [u64; 7],
     day_pipes: [u64; LOOK_PIPES],
     far_layout: u64, // the far set as set 0 and the look's as set 1
     // of the frame being recorded: the directions across the shadow maps, and the middle of each square
@@ -153,7 +153,7 @@ impl Look {
             day_buf: 0,
             day_mem: 0,
             day_ptr: std::ptr::null_mut(),
-            day_modules: [0u64; 6],
+            day_modules: [0u64; 7],
             day_pipes: [0u64; LOOK_PIPES],
             far_layout: 0,
             right: Vec3::ZERO,
@@ -326,7 +326,9 @@ impl Gpu {
             let pipe = self.look_timed(P_WATER_LID);
             // SAFETY: recording inside the scene's pass; the pipeline belongs to it
             unsafe { vkCmdBindPipeline(self.cmd, PIPELINE_BIND_POINT_GRAPHICS, pipe) };
-            self.look_bind_set();
+            if !self.look_set_bound {
+                self.look_bind_set();
+            }
             for k in 0..self.look.lids.len() {
                 let (at, n) = self.look.lids[k];
                 let mut lid_pc = self.frame_pc;
@@ -348,7 +350,9 @@ impl Gpu {
             let pipe = self.look_timed(pass);
             // SAFETY: recording inside the scene's pass; the pipeline belongs to it
             unsafe { vkCmdBindPipeline(self.cmd, PIPELINE_BIND_POINT_GRAPHICS, pipe) };
-            self.look_bind_set();
+            if !self.look_set_bound {
+                self.look_bind_set();
+            }
             for &(_, id, offset) in list.iter() {
                 pc[16] = offset.x;
                 pc[17] = offset.y;
@@ -397,13 +401,14 @@ impl Gpu {
         self.look.day_modules[3] = self.shader_module(&spv::TIME_ROAD_FRAG)?;
         self.look.day_modules[4] = self.shader_module(&spv::TIME_WATER_THROUGH_FRAG)?;
         self.look.day_modules[5] = self.shader_module(&spv::TIME_WATER_FRAG)?;
+        self.look.day_modules[6] = self.shader_module(&spv::TIME_MASK_FRAG)?;
         let m = self.look.day_modules;
         let mut pipes = [0u64; LOOK_PIPES];
-        let made = self.make_look_pipelines(m[0], m[3], m[1], m[2], [m[4], m[5]], self.look.far_layout, &mut pipes);
+        let made = self.make_look_pipelines(m[6], m[0], m[3], m[1], m[2], [m[4], m[5]], self.look.far_layout, false, &mut pipes);
         self.look.day_pipes = pipes;
         made?;
         if self.cloud.on {
-            self.cloud.create_look_pipes(self.device, self.render_pass, self.samples, self.modules[2], clouds::TIMED)?;
+            self.cloud.create_look_pipes(self.device, self.pipeline_cache, self.render_pass, self.samples, self.modules[2], clouds::TIMED)?;
         }
         Ok(())
     }
@@ -637,6 +642,7 @@ impl Gpu {
         self.look.modules[14] = self.shader_module(&spv::WATER_VERT)?;
         self.look.modules[15] = self.shader_module(&spv::WATER_THROUGH_FRAG)?;
         self.look.modules[16] = self.shader_module(&spv::WATER_FRAG)?;
+        self.look.modules[17] = self.shader_module(&spv::LOOK_MASK_FRAG)?;
         let m = self.look.modules;
         let mut pipes = [0u64; LOOK_PIPES];
         let range = VkPushConstantRange { stage_flags: SHADER_STAGE_VERTEX_BIT | SHADER_STAGE_FRAGMENT_BIT, offset: 0, size: FRAME_PUSH_BYTES };
@@ -656,30 +662,32 @@ impl Gpu {
         vk("vkCreatePipelineLayout", r)?;
         self.look.far_layout = layout;
         let far_layout = layout;
-        let made = self.make_look_pipelines(m[0], m[9], m[4], m[5], [m[15], m[16]], far_layout, &mut pipes);
+        let made = self.make_look_pipelines(m[17], m[0], m[9], m[4], m[5], [m[15], m[16]], far_layout, true, &mut pipes);
         // a failed call may still have made some of them, so keep whatever handles there are
         self.look.pipes = pipes;
         made
     }
 
-    // The pipelines of the look with these fragment shaders (scenery, distant roads, sky, far pass) into `pipes`.
-    fn make_look_pipelines(&mut self, scenery: u64, road: u64, sky: u64, far: u64, water: [u64; 2], far_layout: u64, pipes: &mut [u64; LOOK_PIPES]) -> Result<(), String> {
+    // The pipelines of the look with these fragment shaders (masked world, opaque scenery, distant roads, sky, far pass) into `pipes`.
+    fn make_look_pipelines(&mut self, frag_world: u64, frag_opaque: u64, road: u64, sky: u64, far: u64, water: [u64; 2], far_layout: u64, with_shadows: bool, pipes: &mut [u64; LOOK_PIPES]) -> Result<(), String> {
         let m = self.look.modules;
         let (v, f) = (SHADER_STAGE_VERTEX_BIT, SHADER_STAGE_FRAGMENT_BIT);
         let s_sky: [VkPipelineShaderStageCreateInfo; 2] = [stage(v, self.modules[2]), stage(f, sky)];
-        let s_world: [VkPipelineShaderStageCreateInfo; 2] = [stage(v, m[1]), stage(f, scenery)];
-        let s_horde: [VkPipelineShaderStageCreateInfo; 2] = [stage(v, m[2]), stage(f, scenery)];
-        let s_trees: [VkPipelineShaderStageCreateInfo; 2] = [stage(v, m[3]), stage(f, scenery)];
+        let s_world: [VkPipelineShaderStageCreateInfo; 2] = [stage(v, m[1]), stage(f, frag_world)];
+        let s_world_opaque: [VkPipelineShaderStageCreateInfo; 2] = [stage(v, m[1]), stage(f, frag_opaque)];
+        let s_lid: [VkPipelineShaderStageCreateInfo; 1] = [stage(v, m[1])];
+        let s_horde: [VkPipelineShaderStageCreateInfo; 2] = [stage(v, m[2]), stage(f, frag_opaque)];
+        let s_trees: [VkPipelineShaderStageCreateInfo; 2] = [stage(v, m[3]), stage(f, frag_opaque)];
         let s_roads: [VkPipelineShaderStageCreateInfo; 2] = [stage(v, m[3]), stage(f, road)];
         let s_far: [VkPipelineShaderStageCreateInfo; 2] = [stage(v, self.modules[2]), stage(f, far)];
-        let s_plants: [VkPipelineShaderStageCreateInfo; 2] = [stage(v, m[8]), stage(f, scenery)];
+        let s_plants: [VkPipelineShaderStageCreateInfo; 2] = [stage(v, m[8]), stage(f, frag_opaque)];
         let s_shadow: [VkPipelineShaderStageCreateInfo; 1] = [stage(v, m[6])];
         let s_shadow_horde: [VkPipelineShaderStageCreateInfo; 1] = [stage(v, m[7])];
 
-        let s_people: [VkPipelineShaderStageCreateInfo; 2] = [stage(v, m[10]), stage(f, scenery)];
+        let s_people: [VkPipelineShaderStageCreateInfo; 2] = [stage(v, m[10]), stage(f, frag_opaque)];
         let s_shadow_people: [VkPipelineShaderStageCreateInfo; 1] = [stage(v, m[11])];
 
-        let s_grove: [VkPipelineShaderStageCreateInfo; 2] = [stage(v, m[12]), stage(f, scenery)];
+        let s_grove: [VkPipelineShaderStageCreateInfo; 2] = [stage(v, m[12]), stage(f, frag_opaque)];
         let s_shadow_grove: [VkPipelineShaderStageCreateInfo; 1] = [stage(v, m[13])];
 
         let s_through: [VkPipelineShaderStageCreateInfo; 2] = [stage(v, m[14]), stage(f, water[0])];
@@ -856,6 +864,7 @@ impl Gpu {
         infos[P_SKY].p_depth_stencil_state = &depth_none;
         infos[P_HORDE].p_stages = s_horde.as_ptr();
         infos[P_HORDE].p_vertex_input_state = &in_horde;
+        infos[P_BLEND].p_stages = s_world_opaque.as_ptr();
         infos[P_BLEND].p_depth_stencil_state = &depth_seen;
         infos[P_BLEND].subpass = self.cloud.overlay_subpass();
         infos[P_BLEND].p_color_blend_state = &blend_on;
@@ -884,6 +893,8 @@ impl Gpu {
         infos[P_WATER].p_stages = s_water.as_ptr();
         infos[P_WATER].p_color_blend_state = &blend_water;
         infos[P_WATER].p_depth_stencil_state = &depth_again;
+        infos[P_WATER_LID].stage_count = 1;
+        infos[P_WATER_LID].p_stages = s_lid.as_ptr();
         infos[P_WATER_LID].p_color_blend_state = &blend_lid;
         infos[P_WATER_LID].p_rasterization_state = &raster_screen;
         for k in [P_SHADOW, P_SHADOW_HORDE, P_SHADOW_PEOPLE, P_SHADOW_GROVE] {
@@ -902,9 +913,24 @@ impl Gpu {
         infos[P_SHADOW_PEOPLE].p_vertex_input_state = &in_shadow_people;
         infos[P_SHADOW_GROVE].p_stages = s_shadow_grove.as_ptr();
         infos[P_SHADOW_GROVE].p_vertex_input_state = &in_grove;
-        // SAFETY: the infos and all they point to (locals above) live until the call returns; `pipes` has room for all of them
-        let r = unsafe { vkCreateGraphicsPipelines(self.device, 0, LOOK_PIPES as u32, infos.as_ptr(), null(), pipes.as_mut_ptr()) };
-        vk("vkCreateGraphicsPipelines", r)
+        if with_shadows {
+            // SAFETY: the infos and all they point to (locals above) live until the call returns; `pipes` has room for all of them
+            let r = unsafe { vkCreateGraphicsPipelines(self.device, self.pipeline_cache, LOOK_PIPES as u32, infos.as_ptr(), null(), pipes.as_mut_ptr()) };
+            vk("vkCreateGraphicsPipelines", r)
+        } else {
+            let map: [usize; 13] = [P_SKY, P_WORLD, P_HORDE, P_BLEND, P_TREES, P_FAR, P_PLANTS, P_ROADS, P_PEOPLE, P_GROVE, P_WATER_THROUGH, P_WATER, P_WATER_LID];
+            let mut active: [VkGraphicsPipelineCreateInfo; 13] = [world; 13];
+            for i in 0..13 {
+                active[i] = infos[map[i]];
+            }
+            let mut out = [0u64; 13];
+            // SAFETY: `active` and all it points to live until the call returns; `out` has room for 13 handles
+            let r = unsafe { vkCreateGraphicsPipelines(self.device, self.pipeline_cache, 13, active.as_ptr(), null(), out.as_mut_ptr()) };
+            for i in 0..13 {
+                pipes[map[i]] = out[i];
+            }
+            vk("vkCreateGraphicsPipelines", r)
+        }
     }
 
     // The twin of one of the scenery pipelines.
@@ -961,6 +987,7 @@ impl Gpu {
         let sets: [u64; 1] = [self.look.set];
         // SAFETY: recording; the set was made for this layout, its image and buffer live as long as the renderer
         unsafe { vkCmdBindDescriptorSets(self.cmd, PIPELINE_BIND_POINT_GRAPHICS, self.look.layout, 0, 1, sets.as_ptr(), 0, std::ptr::null()) };
+        self.look_set_bound = true;
     }
 
     // The eye's place in the world (repeating), as the sky and the far pass want it.
@@ -1207,7 +1234,7 @@ impl Gpu {
                 vkDestroyPipeline(d, self.look.pipes[i], null());
                 vkDestroyPipeline(d, self.look.day_pipes[i], null());
             }
-            for i in 0..6 {
+            for i in 0..7 {
                 vkDestroyShaderModule(d, self.look.day_modules[i], null());
             }
             vkDestroyPipelineLayout(d, self.look.far_layout, null());

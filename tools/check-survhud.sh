@@ -41,6 +41,10 @@ expect keys "event used: Canned beans" "E eats the beans"
 expect keys "bag .* 8:waterx2 .*mark 8" "M, down, M moves the water"
 expect keys "event dropped: Water bottle" "X drops it"
 expect keys "open 0 \| ground" "I closes"
+# the mark goes with the pointer: resting on the beans (pocket 2) E eats them, without a click
+run hover low,carry "[$open,[1,0,140,0],[3,0],[1,$E],[3,0],[1,$I],[5,0]]"
+expect hover "mark 2 open 1" "the mark goes with the pointer"
+expect hover "event used: Canned beans" "E uses what the pointer is on"
 # double click on the pistol takes it in hand; on the bat likewise
 run hold carry "[$open,[1,0,70,0],[2,0],[2,0,0,0,1],[2,0],[2,0,0,0,1],[3,0],[1,$I],[5,0]]"
 expect hold "hand 1 mark 1 open 1" "a double click takes the bat in hand"

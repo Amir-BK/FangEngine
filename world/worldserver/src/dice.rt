@@ -1,0 +1,46 @@
+//! Numbers by chance, for where players arrive. Nothing secret depends on them.
+
+#[derive(Drop)]
+pub struct Dice {
+    state: u64,
+}
+
+impl Dice {
+    pub fn new(seed: u64) -> Dice {
+        Dice { state: seed }
+    }
+
+    pub fn next(&mut self) -> u32 {
+        self.state = self.state.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        ((self.state >> 33) % 2147483648) as u32
+    }
+
+    /// One of 0 to n - 1.
+    pub fn below(&mut self, n: u32) -> u32
+        requires { 0 < n }
+        ensures { result < n }
+    {
+        self.next() % n
+    }
+
+    /// A point of the ring from `inner` to `outer` round (midst, midst), or the farthest one east if none of a hundred throws hits it.
+    pub fn ring(&mut self, midst: u32, inner: u32, outer: u32) -> (u32, u32)
+        requires { (outer ≤ midst) × (midst ≤ 10000) }
+    {
+        let mut throws = 0;
+        while throws < 100 {
+            let east = self.below(2 * outer + 1);
+            let south = self.below(2 * outer + 1);
+            let dx = if east > outer { east - outer } else { outer - east };
+            let dy = if south > outer { south - outer } else { outer - south };
+            if dx <= 10000 && dy <= 10000 {
+                let d = dx * dx + dy * dy;
+                if d >= inner.wrapping_mul(inner) && d <= outer.wrapping_mul(outer) {
+                    return (midst - outer + east, midst - outer + south);
+                }
+            }
+            throws += 1;
+        }
+        (midst + outer, midst)
+    }
+}

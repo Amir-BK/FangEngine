@@ -1,0 +1,24 @@
+//! Spike: plain Rattle that asks the Rust-dialect world. A figure walks for ten seconds at 30 steps a second, against what stands there.
+#![targets("x86_64-linux")]
+
+use worldlib::character::Character;
+use worldlib::obstacle::Obstacle;
+use worldlib::world::World;
+
+#[unconfined]
+fn main() {
+    let mut world = World::new("dead-signal");
+    world.stream(0, 0, 3, 0);
+    let mut figure = Character::new();
+    figure.place(0.0, 0.0, 0.0);
+    figure.ground(&world);
+    let mut near: Vec<Obstacle> = Vec::new();
+    for step in 0..300 {
+        let (x, y) = (figure.x, figure.y);
+        let way: (f32, f32) = if step < 150 { (0.0, -1.0) } else { (1.0, 0.0) };
+        figure.step(0.033333335, Some(way), None, false, false);
+        figure.collide(x, y, &world, &mut near);
+        figure.ground(&world);
+    }
+    println!("{:x} {:x} {:x}", figure.x.to_bits(), figure.y.to_bits(), figure.z.to_bits());
+}
