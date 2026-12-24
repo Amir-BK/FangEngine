@@ -21,7 +21,8 @@
 // on the default continent, round towns, the airfield, a farm, a petrol station and blocks of flats, the far variant of every chunk is
 // built and so are its buildings alone. Every triangle of those must be one of the chunk's (place, colour and material to the bit), every
 // building the chunk owns must have triangles among them, and the chunk must have no triangle inside a building's walls, above its floor,
-// that they lack.
+// that they lack. And the other way round, since a piece that is held hides every stand-in of its chunk: each stand-in that names a chunk
+// of the square must have its eaves in that chunk's piece. All of it in both looks, with walk-in houses on and off.
 //
 // `farhousecheck meshes` does this part alone (under a minute).
 //
@@ -339,56 +340,108 @@ fn within_walls(t: &Tri, chunk: (i32, i32), s: &HouseSpec, margin: f64) -> bool 
     high
 }
 
+// Is there anything of a mesh on the box's ground and up its height? For the shapes whose walls do not end in four corners there (the
+// arched store, a lookout): no vertex of another building is within a lot's walls.
+fn built_on(verts: &[fang::math::Vec3], chunk: (i32, i32), b: &Block) -> bool {
+    let n = (b.dx * b.dx + b.dy * b.dy).sqrt();
+    let (ux, uy) = (b.dx / n, b.dy / n);
+    verts.iter().any(|v| {
+        let x = v.x as f64 * 100.0 + chunk.0 as f64 * 1000.0 - b.x;
+        let y = v.z as f64 * 100.0 + chunk.1 as f64 * 1000.0 - b.y;
+        let high = v.y as f64 * 100.0 > b.floor + 0.5 * (b.top - b.floor);
+        high && (x * ux + y * uy).abs() < b.along * 0.5 + 30.0 && (y * ux - x * uy).abs() < b.across * 0.5 + 30.0
+    })
+}
+
 // The meshes beyond the chunk view against the chunks' own (see the header). `places`: a name and a point to look round.
 fn far_meshes(world: &mut World, name: &str, places: &[(&str, (f64, f64))]) {
     let seed = world.seed;
     let look = Look::new();
     let doors = Doors::none();
+    let mut baker = FarBaker::new();
+    let rgb = |c: fang::color::Color| [c.r, c.g, c.b];
     for place in places.iter() {
         let at = place.1;
-        let c0 = ((at.0 / 1000.0).floor() as i32 - PIECES / 2, (at.1 / 1000.0).floor() as i32 - PIECES / 2);
-        let (mut chunks, mut buildings, mut triangles, mut without, mut foreign, mut lacking) = (0u32, 0u32, 0usize, 0u32, 0usize, 0usize);
-        for cy in c0.1..(c0.1 + PIECES) {
-            for cx in c0.0..(c0.0 + PIECES) {
-                let ch = chunk::build_with(&seed, &mut world.cache, &look, &world.pal, cx, cy, false, true, false, &Vec::new(), &doors);
-                let far = farbuildings::of_chunk(&seed, &mut world.cache, &world.pal, cx, cy, true, &doors);
-                let mut own = tris(&ch.land);
-                own.sort();
-                let mine = tris(&far.batch);
-                foreign += mine.iter().filter(|t| own.binary_search(t).is_err()).count();
-                if far.lots.is_empty() {
-                    if !mine.is_empty() {
-                        println!("FAIL chunk ({}, {}): {} triangles and no building", cx, cy, mine.len());
+        // (the far map is heights here: one bake a place serves both looks, and it is the slow part)
+        baker.bake_now(&world.pal, &seed, at.0, at.1);
+        for (rich, houses) in [(true, true), (true, false), (false, true), (false, false)] {
+            world.set_rich(rich);
+            let roofs = [rgb(world.pal.roofs[0]), rgb(world.pal.roofs[1]), rgb(world.pal.roofs[2]), rgb(world.pal.roofs[3])];
+            let c0 = ((at.0 / 1000.0).floor() as i32 - PIECES / 2, (at.1 / 1000.0).floor() as i32 - PIECES / 2);
+            let (mut chunks, mut buildings, mut triangles, mut without, mut foreign, mut lacking) = (0u32, 0u32, 0usize, 0u32, 0usize, 0usize);
+            let mut meshes: Vec<((i32, i32), Vec<fang::math::Vec3>)> = Vec::new(); // each piece's vertices
+            for cy in c0.1..(c0.1 + PIECES) {
+                for cx in c0.0..(c0.0 + PIECES) {
+                    let ch = chunk::build_with(&seed, &mut world.cache, &look, &world.pal, cx, cy, false, houses, false, &Vec::new(), &doors);
+                    let far = farbuildings::of_chunk(&seed, &mut world.cache, &world.pal, cx, cy, houses, &doors);
+                    meshes.push(((cx, cy), far.batch.positions.clone()));
+                    let mut own = tris(&ch.land);
+                    own.sort();
+                    let mine = tris(&far.batch);
+                    foreign += mine.iter().filter(|t| own.binary_search(t).is_err()).count();
+                    if far.lots.is_empty() {
+                        if !mine.is_empty() {
+                            println!("FAIL chunk ({}, {}): {} triangles and no building", cx, cy, mine.len());
+                        }
+                        continue;
                     }
-                    continue;
-                }
-                chunks += 1;
-                buildings += far.lots.len() as u32;
-                triangles += mine.len();
-                let mut have = mine.clone();
-                have.sort();
-                for s in far.lots.iter() {
-                    if !mine.iter().any(|t| within_walls(t, (cx, cy), s, 60.0)) {
-                        without += 1;
-                        println!("  no triangles: chunk ({}, {}), a building of kind {} at ({:.0}, {:.0})", cx, cy, s.civic, s.lcx, s.lcy);
+                    chunks += 1;
+                    buildings += far.lots.len() as u32;
+                    triangles += mine.len();
+                    let mut have = mine.clone();
+                    have.sort();
+                    for s in far.lots.iter() {
+                        if !mine.iter().any(|t| within_walls(t, (cx, cy), s, 60.0)) {
+                            without += 1;
+                            println!("  no triangles: chunk ({}, {}), a building of kind {} at ({:.0}, {:.0})", cx, cy, s.civic, s.lcx, s.lcy);
+                        }
+                        lacking += own.iter().filter(|t| within_walls(t, (cx, cy), s, -4.0) && have.binary_search(t).is_err()).count();
                     }
-                    lacking += own.iter().filter(|t| within_walls(t, (cx, cy), s, -4.0) && have.binary_search(t).is_err()).count();
                 }
             }
+            // every stand-in that a piece of the square would hide
+            let (mut stands, mut hidden) = (0u32, 0u32);
+            let (x0, y0) = (c0.0 as f64 * 1000.0, c0.1 as f64 * 1000.0);
+            let (x1, y1) = (x0 + PIECES as f64 * 1000.0, y0 + PIECES as f64 * 1000.0);
+            for ty in ((y0 - MARGIN_GU) / TILE_GU).floor() as i32..=((y1 + MARGIN_GU) / TILE_GU).floor() as i32 {
+                for tx in ((x0 - MARGIN_GU) / TILE_GU).floor() as i32..=((x1 + MARGIN_GU) / TILE_GU).floor() as i32 {
+                    let (mut out, mut owners) = (Vec::new(), Vec::new());
+                    build_tile(&seed, &mut world.cache, &baker.front, &world.pal, tx, ty, &mut out, &mut owners);
+                    let all: Vec<Block> = out.iter().map(|t| unpack(t, tx as f64 * TILE_GU, ty as f64 * TILE_GU, &roofs)).collect();
+                    for (k, u) in all.iter().enumerate() {
+                        let owner = (tx * 8 + (owners[k] % 8) as i32, ty * 8 + (owners[k] / 8) as i32);
+                        let m = match meshes.iter().find(|m| m.0 == owner) {
+                            Some(m) => m,
+                            None => continue,
+                        };
+                        stands += 1;
+                        // (the flat lower one of a building of two: the one above it is looked for)
+                        let under = !u.hangar && all.iter().any(|o| (o.x - u.x).abs() < 1.0 && (o.y - u.y).abs() < 1.0 && o.floor > u.floor && o.floor < u.top);
+                        if !under && !drawn_by(&m.1, owner, u) && !built_on(&m.1, owner, u) {
+                            hidden += 1;
+                            println!("  a stand-in hidden without its building: chunk ({}, {}), at ({:.0}, {:.0})", owner.0, owner.1, u.x, u.y);
+                        }
+                    }
+                }
+            }
+            let bad = foreign > 0 || without > 0 || lacking > 0 || hidden > 0 || buildings == 0;
+            println!(
+                "{}far meshes, {} {} ({}, walk-in {}): {} chunks with {} buildings, {} triangles; {} not the chunk's, {} buildings without any, {} of the chunk's inside walls that they lack, {} of {} stand-ins without a building",
+                if bad { "FAIL " } else { "" },
+                name,
+                place.0,
+                if rich { "look" } else { "plain" },
+                if houses { "on" } else { "off" },
+                chunks,
+                buildings,
+                triangles,
+                foreign,
+                without,
+                lacking,
+                hidden,
+                stands
+            );
         }
-        let bad = foreign > 0 || without > 0 || lacking > 0 || buildings == 0;
-        println!(
-            "{}far meshes, {} {}: {} chunks with {} buildings, {} triangles; {} not the chunk's, {} buildings without any, {} of the chunk's inside walls that they lack",
-            if bad { "FAIL " } else { "" },
-            name,
-            place.0,
-            chunks,
-            buildings,
-            triangles,
-            foreign,
-            without,
-            lacking
-        );
     }
 }
 
@@ -741,6 +794,27 @@ fn meshes(name: &str) {
         }
         let mut air = Vec::new();
         world.cache.air.near(&seed, &mut world.cache.towns, &mut world.cache.lakes, -60000.0, -60000.0, 60000.0, 60000.0, &mut air);
+        // a site of the country's with buildings (worldgen's outposts)
+        let mut lots = Vec::new();
+        'search: for r in 0..60i32 {
+            for ty in -r..r + 1 {
+                for tx in -r..r + 1 {
+                    if tx.abs().max(ty.abs()) != r {
+                        continue;
+                    }
+                    if let Some(s) = worldgen::outposts::site(&seed, &mut world.cache, tx, ty) {
+                        s.buildings(&mut lots);
+                        if !lots.is_empty() {
+                            break 'search;
+                        }
+                    }
+                }
+            }
+        }
+        match lots.first() {
+            Some(l) => list.push(("site", (l.px, l.py))),
+            None => println!("FAIL no site with buildings"),
+        }
         if let Some(af) = air.iter().find(|af| af.fenced) {
             let h = af.hangar();
             list.push(("compound", af.world(h[0], h[1])));
