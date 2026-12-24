@@ -29,6 +29,8 @@ const STREET_LAMPS: usize = 32; // the nearest of each kind that light the world
 const PORCH_LAMPS: usize = DAY_LAMPS - STREET_LAMPS;
 const STREET_REACH: f32 = 75.0; // and no farther than this from the point the camera looks at, renderer units (3 m)
 const PORCH_REACH: f32 = 36.0;
+const FLARE_SPARKS: usize = 36; // of the flare on a supply crate,
+const FLARE_HIGH: f32 = 7.0; // and how high they go
 const GLOW_FROM: f32 = 18.0; // a lamp farther than this gets a point of light over its head, which grows until GLOW_FULL
 const GLOW_FULL: f32 = 55.0;
 const STREET_LIGHT: f32 = 8.5; // how far a lamp's light goes (night_scene.glsl), renderer units
@@ -455,9 +457,10 @@ impl Daylight {
         }
         self.extra = Batch::new();
         let count = self.lamps(game, camera_at, forward, street);
+        let count = self.flare(game, camera_at, night, count);
         self.block[35] = count as f32;
         if game.survival.as_ref().map(|s| s.siren).unwrap_or(false) {
-            self.flash(game, camera_at);
+            self.flash(game, camera_at, night, count);
         }
 
         env.light_dir = light_direction(h);
@@ -467,8 +470,46 @@ impl Daylight {
         gpu.look_day(Some(&self.block))
     }
 
+    // A supply crate that nobody has opened burns a flare: red sparks that go up from it, seen from far by day and night, and at night
+    // its light on the ground as lamp `n`. Returns the next free lamp.
+    fn flare(&mut self, game: &Game, eye: Vec3, night: f32, n: usize) -> usize {
+        let s = match &game.survival {
+            Some(s) => s,
+            None => return n,
+        };
+        let c = match s.drops.lying {
+            Some(c) if !c.open && c.high <= 0.0 => c,
+            _ => return n,
+        };
+        let foot = Vec3::new(((c.x - game.ox) * 0.01) as f32, ((c.z + 38.0) * 0.01) as f32, ((c.y - game.oy) * 0.01) as f32);
+        for k in 0..FLARE_SPARKS {
+            let part = ((s.seconds as f32 * 0.16 + (k * 7 % FLARE_SPARKS) as f32 / FLARE_SPARKS as f32) % 1.0).max(0.0);
+            let sway = part * part * 0.9 + 0.04;
+            let at = foot + Vec3::new(sway * sin(part * 9.0 + k as f32), part * FLARE_HIGH, sway * cos(part * 7.0 + k as f32 * 2.0));
+            let to = at - eye;
+            let far = to.length_sq().sqrt().max(0.1);
+            let half = 0.026f32.max(far * 0.0022) * (1.0 - part * 0.7);
+            point(&mut self.extra, at, to * (1.0 / far), half, Color::rgb(255, (40.0 + 70.0 * (1.0 - part)) as u8, 20));
+        }
+        // the fire itself keeps its size on the screen far off
+        let to = foot - eye;
+        let far = to.length_sq().sqrt().max(0.1);
+        let lick = 1.0 + 0.25 * sin(s.seconds as f32 * 23.0) + 0.15 * sin(s.seconds as f32 * 37.0);
+        point(&mut self.extra, foot, to * (1.0 / far), 0.075f32.max(far * 0.0105) * lick, Color::rgb(255, 44, 24));
+        point(&mut self.extra, foot - to * (0.02 / far), to * (1.0 / far), 0.035f32.max(far * 0.005) * lick, Color::rgb(255, 114, 70));
+        let o = (DAY_HEAD + n) * 4;
+        if night < 0.1 || o + 3 >= self.block.len() {
+            return n;
+        }
+        self.block[o] = foot.x;
+        self.block[o + 1] = foot.y + 1.2;
+        self.block[o + 2] = foot.z;
+        self.block[o + 3] = 2.0 + night * (0.78 + 0.14 * sin(s.seconds as f32 * 17.0) + 0.08 * sin(s.seconds as f32 * 29.0));
+        n + 1
+    }
+
     // The light bar of a police car whose siren is on: red and blue by turns.
-    fn flash(&mut self, game: &Game, eye: Vec3) {
+    fn flash(&mut self, game: &Game, eye: Vec3, night: f32, n: usize) {
         let d = match game.cars.as_ref().and_then(|c| c.driven) {
             Some(d) => d,
             None => return,
@@ -478,13 +519,22 @@ impl Daylight {
             None => return,
         };
         let a = d.state.angle as f32;
-        let red = (s.seconds * 5.0) as u32 % 2 == 0;
+        let red = (s.seconds * 3.2) as u32 % 2 == 0;
         let side = if red { 0.11 } else { -0.11 };
         let at = Vec3::new(((d.state.x - game.ox) * 0.01) as f32 - sin(a) * side, (d.z * 0.01) as f32 + BAR_UP, ((d.state.y - game.oy) * 0.01) as f32 + cos(a) * side);
         let to = at - eye;
         let far = to.length_sq().sqrt().max(0.1);
         let col = if red { Color::rgb(255, 40, 30) } else { Color::rgb(50, 90, 255) };
         point(&mut self.extra, at - to * (0.4 / far), to * (1.0 / far), 0.055, col);
+        let o = (DAY_HEAD + n) * 4;
+        if night > 0.1 && o + 3 < self.block.len() {
+            // it sweeps the street round the car at night
+            self.block[o] = at.x;
+            self.block[o + 1] = at.y + 0.3;
+            self.block[o + 2] = at.z;
+            self.block[o + 3] = if red { 2.0 } else { 4.0 } + 0.7 * night;
+            self.block[35] = (n + 1) as f32;
+        }
     }
 
     // The lamps of the loaded chunks: the nearest into the block, the far ones as points of light in `extra`, porch lanterns near by.

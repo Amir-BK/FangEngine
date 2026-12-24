@@ -1,7 +1,7 @@
 // thrill - checks of what is ours to make a life exciting, beside the director (director.rs): somebody on duty in every police
 // station, searches that seldom end with nothing, and what a kill gives back.
 
-use fang::host::{KEY_E, KEY_Q};
+use fang::host::{KEY_B, KEY_E, KEY_Q};
 use survival::foe;
 use survival::item;
 use survival::loot;
@@ -271,6 +271,83 @@ fn haunted(c: &mut Check, lies: bool) {
     c.line(came, "and comes");
 }
 
+// B at a wardrobe: one that hunts and has not seen it comes and finds nobody; one that has seen it drags the player out.
+fn hiding(c: &mut Check) {
+    let mut g = new_game();
+    survival_mut(&mut g).director.on = false;
+    g.world.set_rich(true); // the houses are empty without it
+    for _n in 0..240 {
+        frame(&mut g, &input(0, 0));
+    }
+    // a wardrobe near the start, with room before it
+    let mut place = None;
+    let ccx = (g.ch.x / 1000.0).floor() as i32;
+    let ccy = (g.ch.y / 1000.0).floor() as i32;
+    for cy in (ccy - 1)..(ccy + 2) {
+        for cx in (ccx - 1)..(ccx + 2) {
+            if let Some(slot) = g.world.get(cx, cy) {
+                for h in g.world.slots[slot].open.iter() {
+                    if let Some(at) = worldlib::housewalk::find_plan(&g.world.plans, &h.spec) {
+                        for p in g.world.plans[at].pieces.iter() {
+                            if p.kind == worldgen::furnish::WARDROBE && p.floor < h.storeys && place.is_none() {
+                                let (fx, fy) = worldgen::furnish::front_of(p.turn);
+                                let (x, y) = worldlib::housewalk::to_world(&h.spec, h.a0 + p.x + fx * 40.0, h.f0 + p.y + fy * 40.0);
+                                let (wx, wy) = worldlib::housewalk::to_world(&h.spec, h.a0 + p.x, h.f0 + p.y);
+                                place = Some((x, y, h.floor_z(p.floor), wx, wy));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    let (x, y, z, wx, wy) = match place {
+        Some(p) => p,
+        None => {
+            c.line(false, "there is a wardrobe near the start");
+            return;
+        }
+    };
+    println!("      a wardrobe at {:.0} {:.0}, floor {:.0}; before it {:.0} {:.0}", wx, wy, z, x, y);
+    for turn in 0..2 {
+        survival_mut(&mut g).needs = needs::Needs::new();
+        let yaw = fang::math::atan2((x - wx) as f32, (y - wy) as f32);
+        g.ch.place(x, y, yaw);
+        g.ch.z = z;
+        g.boom = worldlib::character::Boom::new(yaw);
+        for _n in 0..5 {
+            frame(&mut g, &input(0, 0));
+        }
+        let offered = survival(&g).hide_at.is_some();
+        // somebody comes from the side the wardrobe looks to
+        let (ux, uy) = ((x - wx) / 40.0, (y - wy) / 40.0);
+        let foe = survival::foe::WALKER;
+        let s = survival_mut(&mut g);
+        s.foes.list.clear();
+        let id = s.foes.spawn(foe, x + ux * 25.0, y + uy * 25.0, z, yaw, if turn == 0 { Mind::Hunt } else { Mind::Chase }, false);
+        for q in s.foes.list.iter_mut() {
+            q.sees = turn == 1 && q.id == id;
+            q.stagger = 0.5;
+        }
+        frame(&mut g, &input(KEY_B, 0));
+        let inside = survival(&g).hide.is_some();
+        let mut dragged = 0;
+        for _n in 0..600 {
+            frame(&mut g, &input(0, 0));
+            dragged += seen(&g, EventKind::Dragged);
+        }
+        let health = survival(&g).needs.health;
+        println!("      hiding, {}: offered {}, inside {}, dragged out {}, health {:.0}", if turn == 0 { "unseen" } else { "seen" }, offered, inside, dragged, health);
+        if turn == 0 {
+            c.line(offered && inside && dragged == 0 && health > 99.0 && survival(&g).hide.is_some(), "in a wardrobe one is not found");
+            frame(&mut g, &input(KEY_B, 0));
+            c.line(survival(&g).hide.is_none() && (g.ch.x - x).abs() < 30.0, "and gets out of it again");
+        } else {
+            c.line(inside && dragged == 1 && health < 99.0, "unless somebody has seen it");
+        }
+    }
+}
+
 // A supply crate comes down by day, somebody stands guard, and E opens it: a gun and its rounds. Then the next is due, farther off.
 fn supplies(c: &mut Check) {
     let mut g = new_game();
@@ -387,6 +464,7 @@ pub fn run(c: &mut Check) {
     c.line(loot::left_over(true, 99) == Some(item::MEDKIT) && loot::in_pocket(39) == Some(item::CHOCOLATE) && loot::in_pocket(40).is_none(), "the ends of the tables");
 
     supplies(c);
+    hiding(c);
     haunted(c, false);
     haunted(c, true);
     smashing(c, false);

@@ -300,6 +300,8 @@ impl Console {
             }
         } else if arg == "airfield" || arg == "plane" {
             done = game.teleport_airfield();
+        } else if arg == "wardrobe" {
+            done = game.teleport_wardrobe();
         } else if arg == "car" {
             if game.cars.is_none() {
                 self.say("there are no cars (FANG_CARS=1)");

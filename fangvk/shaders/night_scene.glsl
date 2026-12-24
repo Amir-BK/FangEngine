@@ -28,6 +28,12 @@ vec3 nt_lamps(vec3 pos, vec3 n) {
         vec3 dir = to * inversesqrt(max(d2, 1.0e-6));
         float fade = 1.0 - d2 / (reach * reach);
         float facing = clamp((dot(n, dir) + 0.35) / 1.35, 0.0, 1.0);
+        if (day.lamp[i].w > 1.5) {
+            // the flare on a supply crate and the light bar of a police car (2 and the strength red, 4 and the strength blue): to all sides
+            bool blue = day.lamp[i].w > 3.5;
+            sum += (blue ? vec3(0.10, 0.22, 1.0) : vec3(1.0, 0.16, 0.07)) * ((day.lamp[i].w - (blue ? 4.0 : 2.0)) * facing * fade * fade * 5.0 / (1.0 + 0.22 * d2));
+            continue;
+        }
         float strength = abs(day.lamp[i].w) * facing * fade * fade;
         if (porch) {
             sum += vec3(1.0, 0.54, 0.20) * (strength * 0.9 / (1.0 + 1.6 * d2));
@@ -104,7 +110,7 @@ vec3 nt_surface(vec3 lit, vec3 col, vec3 tint, vec3 n, vec3 pos, vec3 w, int mat
         }
         return lit;
     }
-    if (day.horizon.w > 0.0) {
+    if (day.amb_below.w > 0.5) {
         // in such light colours are weak: a lawn under a lamp is a warm grey-green, not a yellow one
         float grey = dot(col, vec3(0.3, 0.55, 0.15));
         lit += mix(col, vec3(grey), 0.45) * nt_lamps(pos, n);
@@ -118,6 +124,11 @@ vec3 nt_surface(vec3 lit, vec3 col, vec3 tint, vec3 n, vec3 pos, vec3 w, int mat
     bool window = mat == GLASS && tint.b > tint.r;
     if (mat == LAMPGLASS) {
         // the glass of a street lamp or a porch lamp
+        if (tint.r > tint.g * 2.2 || tint.b > tint.r) {
+            // a flare or the light bar of a police car: they need no mains
+            glow = 0.95;
+            return nt_emit(tint * tint * 2.6);
+        }
         float on = day.horizon.w;
         glow = 0.95 * on;
         return mix(lit, nt_emit(vec3(2.3, 1.12, 0.34)), on);

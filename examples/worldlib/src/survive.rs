@@ -7,7 +7,7 @@
 // foes, fight, loot, night, and death. `events` holds what happened in that step, for the screen, sound and checks.
 
 use fang::batch::Batch;
-use fang::host::{Input, BUTTON_LEFT, BUTTON_RIGHT, KEY_1, KEY_2, KEY_3, KEY_4, KEY_5, KEY_6, KEY_7, KEY_8, KEY_9, KEY_B, KEY_BRAKE, KEY_C, KEY_E, KEY_I, KEY_Q, KEY_R, KEY_THRUST, KEY_V};
+use fang::host::{Input, BUTTON_LEFT, BUTTON_RIGHT, KEY_1, KEY_2, KEY_3, KEY_4, KEY_5, KEY_6, KEY_7, KEY_8, KEY_9, KEY_A, KEY_B, KEY_BRAKE, KEY_C, KEY_D, KEY_DOWN, KEY_E, KEY_I, KEY_Q, KEY_R, KEY_THRUST, KEY_UP, KEY_V};
 use fang::math::{cos, sin};
 use survival::bag::{Bag, Stack};
 use survival::item;
@@ -26,6 +26,7 @@ use crate::survive_crate::Drops;
 use crate::survive_debris::Debris;
 use crate::survive_director::Director;
 use crate::survive_haunt::Haunt;
+use crate::survive_hide::Hide;
 use crate::survive_held::Overlay;
 use crate::survive_doors::{Barring, DoorUse, Slip};
 use crate::survive_fight::Fight;
@@ -75,6 +76,9 @@ pub enum EventKind {
     Horde,        // many at once, from (x, y); `amount` of them
     HordeBroken,  // and most of them are down
     SecondWind,   // for `amount` kills one soon after the other
+    Hides,        // the player gets into a wardrobe (amount 1) or out of it (0)
+    Smelt,        // somebody smells the player in it
+    Dragged,      // and drags them out
     Charge,       // a brute runs at the player
     Prowls,       // somebody goes round the house the player is in; amount: how many times it was heard before
     Creak,        // somebody shifts his feet in the house
@@ -210,6 +214,9 @@ pub struct Survival {
     pub door: Option<DoorUse>, // the door E would work
     pub barring: Option<Barring>, // the one being barred
     pub newcomer: bool, // the first life since the game was started
+    pub hide: Option<Hide>,    // the wardrobe the player is in,
+    pub hid: bool,             // in this step or the one before
+    pub hide_at: Option<Hide>, // or could get into with B
     pub window_at: Option<[f64; 3]>, // whom a shot out of the car would go for
     pub slip: Option<Slip>,       // the step out of the doorway before it is shut
     pub gaze: f32, // which way the camera looks
@@ -284,6 +291,9 @@ impl Survival {
             barring: None,
             slip: None,
             window_at: None,
+            hide: None,
+            hide_at: None,
+            hid: false,
             newcomer: false,
             gaze: 0.0,
             torch: true,
@@ -389,6 +399,10 @@ impl Survival {
             self.slip_step(world, ch, dt);
             self.player.x = ch.x;
             self.player.y = ch.y;
+            let away = pressed & (KEY_E | KEY_UP | KEY_DOWN | KEY_A | KEY_D | KEY_V) != 0;
+            let was_hidden = self.hide.is_some();
+            self.hide_step(world, ch, pressed & KEY_B != 0, away, dt);
+            self.hid = was_hidden || self.hide.is_some();
         }
         if !self.dead {
             self.apply_actions();
@@ -433,10 +447,14 @@ impl Survival {
         world.step_doors(dt);
         self.foes_step(&s, world, ch, boom);
         self.knock_doors(world);
+        self.hide_dragged(ch);
         self.debris_step(&s, world);
         self.door = None;
         if !self.dead {
-            if on_foot {
+            if on_foot && self.hide.is_some() {
+                ch.arms = Overlay::none();
+                self.fight.held = None;
+            } else if on_foot {
                 self.shove_wait = (self.shove_wait - dt).max(0.0);
                 if pressed & KEY_V != 0 && !self.ui_open() {
                     self.shove(world, boom.yaw);
@@ -446,7 +464,7 @@ impl Survival {
             } else if driving {
                 self.drive_fight(&s, world);
             }
-            self.bar_step(world, on_foot && pressed & KEY_B != 0, dt);
+            self.bar_step(world, on_foot && !self.hid && pressed & KEY_B != 0, dt);
             let shot = self.events.iter().any(|e| e.kind == EventKind::Shot);
             self.wildlife.step(world, &self.player, self.seed, dt, shot, &mut self.loot);
             self.night_step(&s, world, ch, boom, turn);
@@ -458,7 +476,7 @@ impl Survival {
             if self.heard_left <= 0.0 {
                 self.heard = 0.0;
             }
-            self.beset = on_foot && self.crowded(world);
+            self.beset = on_foot && self.hide.is_none() && self.crowded(world);
             self.note_step(world, dt);
             self.crate_solid(ch);
             self.seconds += dt;
@@ -716,7 +734,7 @@ impl Survival {
     }
 
     pub fn gait(&self, input: &Input) -> Gait {
-        if self.dead {
+        if self.dead || self.hide.is_some() {
             return Gait { walk: false, sprint: false, strafe_keys: false, look: true, inspect: false, face_camera: false, halt: true };
         }
         let free = !self.ui_open(); // with a window open the figure stands: the arrows are the window's
@@ -820,6 +838,10 @@ impl Survival {
             // just before dark, so that night falls in the next step as it would
             self.clock.hour = survival::night::NIGHT_FROM - 0.0001;
             return Some("night falls".to_string());
+        }
+        if word == "crate" {
+            self.drops.called = true;
+            return Some("a crate is on its way".to_string());
         }
         if word == "band" || word == "brute" || word == "horde" {
             self.director_calls(word);

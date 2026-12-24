@@ -1140,7 +1140,7 @@ impl Survival {
         self.foes_bury(dt);
         self.foes_population(s, world);
         self.foes_run_over(s);
-        let prey = Prey { x: p.x, y: p.y, z: p.z, alive: !self.dead, in_reach: p.in_reach, girth: if p.on_foot { 0.0 } else { VEHICLE_GIRTH }, sneaking: p.sneaking, light: self.seen_by(), house: house_at(world, p.x, p.y, p.z) };
+        let prey = Prey { x: p.x, y: p.y, z: p.z, alive: !self.dead && !self.unseen(), in_reach: p.in_reach, girth: if p.on_foot { 0.0 } else { VEHICLE_GIRTH }, sneaking: p.sneaking, light: self.seen_by(), house: house_at(world, p.x, p.y, p.z) };
         self.foes_grid();
         for i in 0..self.foes.list.len() {
             if self.foes.list[i].alive() {

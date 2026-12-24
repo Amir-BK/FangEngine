@@ -147,6 +147,9 @@ pub fn name_of(kind: EventKind) -> &'static str {
         EventKind::HordeBroken => "horde broken",
         EventKind::SecondWind => "second wind",
         EventKind::Charge => "charge",
+        EventKind::Hides => "hides",
+        EventKind::Smelt => "smelt",
+        EventKind::Dragged => "dragged",
         EventKind::Prowls => "prowls",
         EventKind::Creak => "creak",
         EventKind::Stirs => "stirs",
@@ -426,6 +429,14 @@ impl Once {
                 self.ring(game, "siren", "wail", chest, 14.0, 0.8);
             }
             EventKind::Reward | EventKind::HordeBroken | EventKind::SecondWind | EventKind::BruteDown => self.quiet.push((e.kind, "the screen says it")),
+            EventKind::Hides => {
+                let i = self.ring(game, "door", if e.amount > 0.0 { "close" } else { "open" }, chest, 3.0, 0.6);
+                self.rings[i].inside = None;
+            }
+            EventKind::Smelt | EventKind::Dragged => {
+                let i = self.ring(game, "voice", "walker_alert", chest, 12.0, 1.0);
+                self.rings[i].inside = None;
+            }
             EventKind::Prowls => {
                 // feet in the grass, a hand along the wall, and it tries what it finds
                 let i = self.ring(game, "step", "walker", (e.x, e.y, e.z + 2.0), 13.0, 1.0);

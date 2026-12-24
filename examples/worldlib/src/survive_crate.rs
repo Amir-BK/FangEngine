@@ -1,4 +1,4 @@
-// survive_crate - supply crates: something to go for by day. One comes down under a balloon some way off, the screen says how far it is
+// survive_crate - supply crates: something to go for by day, and at night for the brave: a flare burns on each (worldvk daylight.rs). One comes down under a balloon some way off, the screen says how far it is
 // and on which side, its landing is heard by the zombies round it, and a few stand guard. In it is a gun and what goes with it
 // (survival::loot crate_contents). While one lies unopened no other comes; the next lies farther off. Ours, not ZombieGame's.
 
@@ -19,7 +19,10 @@ use crate::world::World;
 
 const FIRST_WAIT: f64 = 10.0; // seconds of a life before the first,
 const AGAIN: f64 = 60.0; // and after one was opened until the next
-const LAST_HOUR: f64 = 18.0; // none sets out later in the day
+const LAST_HOUR: f64 = 18.0; // none sets out later in the day,
+const DARK_FROM: f64 = 21.5; // but for these hours of the night: its flare is seen from far, and by more than the player
+const DARK_UNTIL: f64 = 3.0;
+const HEARD_DARK: f64 = 1500.0; // how far its landing is heard then
 const NEAR: f64 = 1200.0; // the first comes down this far from the player, game units,
 const FARTHER: f64 = 500.0; // each after it so much farther,
 const FARTHER_MOST: u32 = 5; // so many times at most,
@@ -55,6 +58,7 @@ pub struct Crate {
 
 pub struct Drops {
     pub lying: Option<Crate>,
+    pub called: bool, // send the next one whatever the hour is (console)
     pub wait: f64,
     pub count: u32,
     rng: Rng,
@@ -62,7 +66,7 @@ pub struct Drops {
 
 impl Drops {
     pub fn new(seed: u32) -> Drops {
-        Drops { lying: None, wait: FIRST_WAIT, count: 0, rng: Rng::new(seed | 1) }
+        Drops { lying: None, called: false, wait: FIRST_WAIT, count: 0, rng: Rng::new(seed | 1) }
     }
 }
 
@@ -99,7 +103,8 @@ impl Survival {
             c.high -= FALL * s.dt;
             if c.high <= 0.0 {
                 c.high = 0.0;
-                self.foes.noise(c.x, c.y, c.z, HEARD);
+                let heard = if self.crates_by_night() { HEARD_DARK } else { HEARD };
+                self.foes.noise(c.x, c.y, c.z, heard);
                 self.event(EventKind::CrateLanded, c.x, c.y, c.z, 0.0);
             }
         }
@@ -111,13 +116,17 @@ impl Survival {
         self.drops.lying = if gone { None } else { Some(c) };
     }
 
-    // Until the next one: it sets out by day only.
+    fn crates_by_night(&self) -> bool {
+        self.clock.hour >= DARK_FROM || self.clock.hour < DARK_UNTIL
+    }
+
+    // Until the next one: it sets out by day, or in the middle of the night.
     fn crate_waits(&mut self, dt: f64, world: &World) {
         self.drops.wait -= dt;
-        if self.drops.wait > 0.0 || self.clock.hour >= LAST_HOUR || self.clock.hour < night::NIGHT_UNTIL {
-            return;
+        let by_day = self.clock.hour < LAST_HOUR && self.clock.hour >= night::NIGHT_UNTIL;
+        if self.drops.called || self.drops.wait <= 0.0 && (by_day || self.crates_by_night()) {
+            self.drops.called = !self.send_crate(world) && self.drops.called;
         }
-        self.send_crate(world);
     }
 
     // Is there none on its way or unopened?

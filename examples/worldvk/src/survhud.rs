@@ -358,6 +358,12 @@ impl SurvHud {
                 self.message_left *= 1.6;
             } else if e.kind == EventKind::Brute {
                 self.big = BIG;
+            } else if e.kind == EventKind::Hides && e.amount > 0.0 {
+                self.say(if s.unseen() { "Keep still. They lose the trail" } else { "They saw you get in" });
+            } else if e.kind == EventKind::Smelt {
+                self.say("They smell you");
+            } else if e.kind == EventKind::Dragged {
+                self.say("It drags you out");
             } else if e.kind == EventKind::Charge {
                 self.say("It charges. Out of its way");
             } else if e.kind == EventKind::BruteDown {

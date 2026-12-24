@@ -167,8 +167,10 @@ impl Survival {
                 z.mind = Mind::Hunt;
             }
             z.hunt = senses::HUNT_MEMORY;
-            z.goal_x = self.player.x;
-            z.goal_y = self.player.y;
+            if !self.unseen() {
+                z.goal_x = self.player.x;
+                z.goal_y = self.player.y;
+            }
             self.foes.list[i] = z;
             if !self.haunt.stirred {
                 self.haunt.stirred = true;

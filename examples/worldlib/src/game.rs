@@ -35,7 +35,7 @@ use fang::color::Color;
 use fang::font;
 use fang::frame::Framebuffer;
 use fang::host::Input;
-use fang::math::{cos, sin, Quat, Vec3};
+use fang::math::{atan2, cos, sin, Quat, Vec3};
 use flightlib::model::CameraKind;
 use worldgen::airfield::Airfield;
 use worldgen::biome::{biome_at, biome_name, DESERT, SWAMP};
@@ -390,6 +390,50 @@ impl Game {
         }
     }
 
+    // Before the nearest wardrobe of the open houses round here, looking at it. False: there is none.
+    pub fn teleport_wardrobe(&mut self) -> bool {
+        let mut near = 1.0e12;
+        let mut place = None;
+        let ccx = (self.ch.x / 1000.0).floor() as i32;
+        let ccy = (self.ch.y / 1000.0).floor() as i32;
+        for cy in (ccy - 1)..(ccy + 2) {
+            for cx in (ccx - 1)..(ccx + 2) {
+                let slot = match self.world.get(cx, cy) {
+                    Some(i) => i,
+                    None => continue,
+                };
+                for h in self.world.slots[slot].open.iter() {
+                    let at = match crate::housewalk::find_plan(&self.world.plans, &h.spec) {
+                        Some(p) if self.world.plans[p].ready() => p,
+                        _ => continue,
+                    };
+                    for p in self.world.plans[at].pieces.iter() {
+                        if p.kind != worldgen::furnish::WARDROBE || p.floor >= h.storeys {
+                            continue;
+                        }
+                        let f = worldgen::furnish::front_of(p.turn);
+                        let (x, y) = crate::housewalk::to_world(&h.spec, h.a0 + p.x + f.0 * 40.0, h.f0 + p.y + f.1 * 40.0);
+                        let (wx, wy) = crate::housewalk::to_world(&h.spec, h.a0 + p.x, h.f0 + p.y);
+                        let d = (x - self.ch.x) * (x - self.ch.x) + (y - self.ch.y) * (y - self.ch.y);
+                        if d < near {
+                            near = d;
+                            place = Some((x, y, h.floor_z(p.floor), atan2((x - wx) as f32, (y - wy) as f32)));
+                        }
+                    }
+                }
+            }
+        }
+        let (x, y, z, yaw) = match place {
+            Some(p) => p,
+            None => return false,
+        };
+        self.ch.place(x, y, yaw);
+        self.ch.z = z;
+        self.boom = Boom::new(yaw);
+        self.snap = true;
+        true
+    }
+
     // The car F would take: one within reach of the figure, unless the plane is in reach and nearer.
     pub fn car_in_reach(&self) -> Option<(f64, usize, usize)> {
         let cars = match &self.cars {
@@ -722,7 +766,7 @@ impl Game {
             return false;
         }
         if self.char_mode {
-            return !self.boom.close;
+            return !self.boom.close && !self.survival.as_ref().map(|s| s.hide.is_some()).unwrap_or(false);
         }
         let dx = self.cam.x - self.ch.x;
         let dy = self.cam.y - self.ch.y;
@@ -1074,7 +1118,8 @@ impl Game {
             let ox = self.ch.x;
             let oy = self.ch.y;
             // standing in a house that has no rooms yet (walk-in houses): held until they are built
-            let held = self.world.shut_in(self.ch.x, self.ch.y);
+            let hidden = self.survival.as_ref().and_then(|s| s.hide);
+            let held = self.world.shut_in(self.ch.x, self.ch.y) || hidden.is_some();
             if held {
                 self.ch.speed = 0.0;
                 dir = None;
@@ -1108,6 +1153,16 @@ impl Game {
             self.cam.alt = v.alt;
             self.cam.yaw = v.yaw;
             self.cam.pitch = v.pitch;
+            if let Some(h) = hidden {
+                // through the slats of the wardrobe
+                let (x, y, alt, yaw) = h.eye(self.boom.yaw);
+                self.boom.yaw = yaw;
+                self.cam.x = x;
+                self.cam.y = y;
+                self.cam.alt = alt;
+                self.cam.yaw = yaw;
+                self.cam.pitch = -0.04;
+            }
             ground = self.ch.z;
         } else {
             // the figure stands still while the camera flies

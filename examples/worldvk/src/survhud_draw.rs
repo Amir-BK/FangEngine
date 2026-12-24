@@ -79,6 +79,14 @@ impl SurvHud {
             }
             return;
         }
+        if s.hide.is_some() {
+            slats(gpu, &l);
+            self.edges(gpu, game, s, &l);
+            clock(gpu, s, &l);
+            self.line(gpu, s, &l);
+            prompt(gpu, l.h - (PROMPT * l.u) as i32, l.u, "B", "get out");
+            return;
+        }
         self.edges(gpu, game, s, &l);
         clock(gpu, s, &l);
         crate_line(gpu, game, s, &l);
@@ -116,6 +124,9 @@ impl SurvHud {
                 prompt(gpu, base - (30.0 * l.u) as i32, l.u, "B", if s.door.map(|u| u.open).unwrap_or(false) { if s.player.indoors { "shut and bar it" } else { "get in and bar it" } } else if s.door.map(|u| u.worn).unwrap_or(false) { "nail it up again" } else if front { "bar the front door" } else { "bar the door" });
             }
         }
+        if s.hide_at.is_some() {
+            prompt(gpu, base - (30.0 * l.u) as i32, l.u, "B", "hide in it");
+        }
         if s.beset && s.needs.stamina >= 22.0 {
             prompt(gpu, base - (60.0 * l.u) as i32, l.u, "V", "shove them off");
         }
@@ -135,7 +146,7 @@ impl SurvHud {
                 2 => "to the left",
                 _ => "to the right",
             });
-            told.push_str(if gone { " is down" } else { " holds" });
+            told.push_str(if gone { ": broken in" } else { " still holds" });
             word(gpu, &l, l.w / 2, y - 10 * l.text, &told, if red { RED } else { WHITE }, 1.0);
             strip(gpu, &l, y, s.door_left, if red { RED } else { WHITE });
         }
@@ -637,7 +648,7 @@ fn bars(gpu: &mut Gpu, s: &Survival, l: &Layout) {
     if s.heard > 0.0 {
         // how far off that was heard
         let far = (s.heard * 0.03 + 0.5) as i32;
-        gpu.hud_label(x, over, l.text, if far >= 25 { RED } else { GREY }, 0.9, &format!("heard {} m away", far));
+        gpu.hud_label(x, over, l.text, if far >= 25 { RED } else { GREY }, 0.9, &format!("your noise carries {} m", far));
     }
 }
 
@@ -653,6 +664,24 @@ fn window_cross(gpu: &mut Gpu, l: &Layout, on: bool) {
         gpu.hud_panel(cx + k * far - long / 2, cy - thick / 2, long, thick, col, 0.85);
         gpu.hud_panel(cx - thick / 2, cy + k * far - long / 2, thick, long, col, 0.85);
     }
+}
+
+// The doors of the wardrobe from the inside: dark, with slits between the slats.
+fn slats(gpu: &mut Gpu, l: &Layout) {
+    let side = l.w * 9 / 100;
+    gpu.hud_panel(0, 0, side, l.h, BLACK, 0.97);
+    gpu.hud_panel(l.w - side, 0, side, l.h, BLACK, 0.97);
+    let (top, foot) = (l.h * 15 / 100, l.h * 78 / 100);
+    gpu.hud_panel(side, 0, l.w - 2 * side, top, BLACK, 0.97);
+    gpu.hud_panel(side, foot, l.w - 2 * side, l.h - foot, BLACK, 0.97);
+    let rows = 7;
+    let step = (foot - top) / rows;
+    for k in 0..rows {
+        gpu.hud_panel(side, top + k * step + step * 74 / 100, l.w - 2 * side, step * 26 / 100, BLACK, 0.93);
+    }
+    // where the two doors meet
+    let post = l.w * 2 / 100;
+    gpu.hud_panel((l.w - post) / 2, top, post, foot - top, BLACK, 0.95);
 }
 
 fn armed(gpu: &mut Gpu, s: &Survival, l: &Layout) {
