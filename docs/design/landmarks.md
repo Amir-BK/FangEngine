@@ -52,21 +52,23 @@ cannot row under them. They lie 34 to 40 units above the water, because a boat l
 
 ## The radio tower
 
-**The tower.** 150 m of steel lattice after Shukhov's in Moscow: six stacked sections, each a hyperboloid of straight members leaning both ways between
-two rings, narrowing from a radius of 600 units at the foot to about 60 at the top, a platform with a rail and a short mast on it. Its silhouette has to be read at 4 km from the
-start, so the members are thick (radius 12 to 20 at the foot, not under 10 anywhere but on details). Rust red and a white that has gone grey, in bands. One walks in
-between its feet, on their concrete blocks. An aeroplane must not fly through it: every section stops what goes into it as a ring or a cylinder, and nobody
-on foot is stopped where there is air. A feeder cable runs on low trestles from the hall to a hut in the middle of the foot.
+**The tower** (`tower.rs`). 150 m of steel lattice after Shukhov's in Moscow: six stacked sections, each a hyperboloid of straight members leaning both ways between
+two rings, narrowing from a radius of 600 units at the foot to 72 at the top, a platform with a rail and a short mast on it. It has to be read at 4 km from the start,
+so the members are thick (radius 20 at the foot, never under 10). Rust red and a white gone grey, in bands. One walks in between its feet, on their concrete blocks,
+into a hut in the middle that the feeder reaches from the hall over low trestles. What flies into the lattice hits it at any height, up the middle there is air,
+and nobody on foot is stopped where there is none of it.
 
-**The yard.** A fence of concrete panels with a gap at the gate and one where it has fallen, a lorry that never left, two dishes on the ground, cable drums, a fuel
-tank for the generator.
+**The yard.** A fence of concrete panels, СТОЙ beside the gate, two panels down; a lorry that never left, two dishes on the ground, cable drums, barrels, the
+generator's fuel tank.
 
-**The lamp.** Red, on the mast, from dusk to dawn: lit for two seconds, dark for three, going up and down over half a second. **Never faster**: flashes harm some people (the
-siren's rule in `survival.md`). It is seen from as far as the tower is. While the tower is switched to full power it stays lit.
+**The lamp.** Red, on the mast, from dusk to dawn: lit for two seconds, dark for three, going up and down over half a second. **Never faster**: flashes harm some
+people (the siren's rule in `survival.md`); `survivalcheck places` checks the rate. It is drawn past the mist, so it is seen from as far as the tower is.
+`tower::lamp(hour, t, full)` is steady with `full`, which `daylight.rs` passes as false until the switch is wired to it.
 
 **The hall** (`transmitter.rs`), two storeys, brick, tall windows, РАДИО over the door. Downstairs one high room with the transmitter: a row of steel cabinets with
-dead dials along the back wall and one that is lit, a gap in the row where the main switch is (`transmitter::SWITCH`), the generator's room beside it. Upstairs the
-operator's room: a desk with a radio set and a Morse key, a bed, a stove, tins; a map on the wall. Somebody lived here for a long time. Supplies: batteries, tape, tins, water, a torch.
+dead dials along the back wall and one that is lit, a gap in the row where the main switch is (`transmitter::SWITCH`), the tuning coil, the loudspeaker, a clock
+that stopped; the generator's room beside it. Upstairs the operator's room: a desk with a radio set and a Morse key, a bed, a stove, tins, a map of the island,
+and a store. Supplies: batteries, tape, scrap, tins, crackers, water (there is no torch among the game's things).
 
 ## The signal
 
